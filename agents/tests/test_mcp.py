@@ -653,6 +653,22 @@ class Stdio(Session):
         self.assertEqual((info["clipped_samples"], info["non_finite"]), (2, 2))
         self.assertEqual(struct.unpack("<hhhh", pcm), (0, 0, 32767, -32768))
 
+    def test_preview_uses_container_width_and_left_aligned_precision(self):
+        for bits, valid, subtype, data, expected in [
+            (32, 24, 1, struct.pack("<ii", 0x40000000, -0x20000000), (16384, -8192)),
+            (24, 12, 1, b"\xff\x0f\x40\xff\x0f\xe0", (16384, -8192)),
+            (64, 64, 3, struct.pack("<dd", 0.5, -1e308), (16384, -32768)),
+        ]:
+            stride = bits // 8
+            fmt = struct.pack("<HHIIHHHHII", 65534, 1, 8000, 8000*stride, stride, bits, 22, valid, 4, subtype)
+            fmt += bytes.fromhex("00001000800000aa00389b71")
+            body = b"WAVEfmt " + struct.pack("<I", len(fmt)) + fmt
+            body += b"data" + struct.pack("<I", len(data)) + data
+            (self.root / "container.wav").write_bytes(b"RIFF" + struct.pack("<I", len(body)) + body)
+            info, pcm = self.listen(path="container.wav")
+            self.assertEqual(info["frames"], 2)
+            self.assertEqual(struct.unpack("<hh", pcm), expected)
+
     def test_ping_and_cancel_running_cli(self):
         (self.root / "wait.wave").touch()
         rid = self.send("tools/call", dict(name="wave_check", arguments={"path": "wait.wave"}, **MODERN))

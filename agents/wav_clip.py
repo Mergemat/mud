@@ -23,6 +23,7 @@ class Audio:
     floating: bool
     offset: int
     frames: int
+    valid: int
 
     @property
     def frame_bytes(self):
@@ -51,36 +52,44 @@ def header(stream):
         if kind == b"data":
             if not fmt or len(fmt) < 16:
                 raise ValueError("Missing WAV format before audio samples")
-            tag, channels, rate, _, stride, bits = struct.unpack_from("<HHIIHH", fmt)
+            tag, channels, rate, byte_rate, stride, bits = struct.unpack_from("<HHIIHH", fmt)
+            valid = bits
             if tag == 0xFFFE:  # WAVE_FORMAT_EXTENSIBLE
                 if (len(fmt) < 40 or int.from_bytes(fmt[16:18], "little") < 22 or
                         fmt[26:40] != bytes.fromhex("000000001000800000aa00389b71")):
                     raise ValueError("Unsupported extensible WAV format")
                 tag = int.from_bytes(fmt[24:26], "little")
-            if not (tag == 1 and bits in (8, 16, 24, 32) or tag == 3 and bits == 32):
-                raise ValueError("Expected 8/16/24/32-bit PCM or 32-bit IEEE float WAV")
+                valid = int.from_bytes(fmt[18:20], "little") or bits
+            if not (tag == 1 and bits in (8, 16, 24, 32) and valid <= bits
+                    or tag == 3 and bits in (32, 64) and valid == bits):
+                raise ValueError("Expected 8/16/24/32-bit PCM or 32/64-bit IEEE float WAV")
             if channels not in (1, 2) or not 8000 <= rate <= 384000:
                 raise ValueError("Expected mono or stereo WAV at 8000–384000 Hz")
-            if stride != channels * (bits // 8) or not length or length % stride:
+            if byte_rate != stride * rate or stride != channels * (bits // 8) or not length or length % stride:
                 raise ValueError("Invalid WAV frame layout or empty audio")
-            return Audio(rate, channels, bits, tag == 3, offset, length // stride)
+            return Audio(rate, channels, bits, tag == 3, offset, length // stride, valid)
         stream.seek(offset + length + (length & 1))
     raise ValueError("No WAV data in the first 256 chunks")
 
 
 def samples(raw, fmt):
     """Yield normalized signed samples, including separate stereo channels."""
+    if fmt.floating:
+        for (value,) in struct.iter_unpack("<d" if fmt.bits == 64 else "<f", raw):
+            yield value
+        return
+    # WAVEFORMATEXTENSIBLE stores the significant bits at the high end.
+    mask = -1 << (fmt.bits - fmt.valid)
+    scale = 1 << (fmt.bits - 1)
     if fmt.bits == 8:
         for value in raw:
-            yield (value - 128) / 128
+            yield ((value - 128) & mask) / scale
     elif fmt.bits == 24:
         for i in range(0, len(raw), 3):
-            yield int.from_bytes(raw[i:i+3], "little", signed=True) / 8388608
+            yield (int.from_bytes(raw[i:i+3], "little", signed=True) & mask) / scale
     else:
-        code = "<f" if fmt.floating else "<h" if fmt.bits == 16 else "<i"
-        scale = 1 if fmt.floating else 1 << (fmt.bits - 1)
-        for (value,) in struct.iter_unpack(code, raw):
-            yield value / scale
+        for (value,) in struct.iter_unpack("<h" if fmt.bits == 16 else "<i", raw):
+            yield (value & mask) / scale
 
 
 def frames(seconds, rate):
@@ -142,6 +151,7 @@ def listen(path, start, seconds, *, pair=None):
                 value *= math.sqrt(min(j, keep - 1 - j, fade) / fade)
         if abs(value) > 1:
             clipped += 1
+            value = math.copysign(1.0, value)
         struct.pack_into("<h", pcm, i * 2, max(-32768, min(32767, round(value * 32768))))
 
     buf = io.BytesIO()
