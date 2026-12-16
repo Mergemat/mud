@@ -113,6 +113,16 @@ class Default(Session):
             self.assertIn(flag, flags)
         self.assertEqual(flags[flags.index("--bpm") + 1], "90")
         self.assertEqual(flags.count("--vary"), 2)
+        focused = self.call("probe", path=plugin, hz=[5000], rates=[44100,48000],
+                            window=[[0.003,0.015],[0.5,0.58]])["argv"]
+        self.assertEqual(focused[focused.index("--window")+1], "0.003..0.015,0.5..0.58")
+        self.assertEqual(focused[focused.index("--rate")+1], "44100,48000")
+        self.assertFalse({"--warmup","--seconds"}.intersection(focused))
+        for invalid in ({"rates":[]}, {"rate":44100,"rates":[48000]}, {"rates":[48000,48000]},
+                        {"window":[[0,1]],"warmup":0}, {"window":[[0.1,0.1]]}, {"window":[[-1,1]]},
+                        {"window":[[0,1]]*17}, {"window":[[1]]}, {"window":[[0,1,2]]},
+                        {"rates":[44100,48000],"hz":[23000]}):
+            self.call("probe",path=plugin,failure=True,**invalid)
         exact = self.call("probe", **args, fields=["rows.0.left.gain_db"])
         self.assertEqual(exact, {"ok": True, "rows.0.left.gain_db": -6.020599913279624})
         for invalid in ({"path": "outside.wav"}, {"hz": []}, {"hz": "100,200"}, {"hz": [True]},

@@ -1,4 +1,5 @@
 //! Native agent-facing listening passes. Audio is never played automatically.
+use crate::experiments::{MAX_WINDOWS, Window};
 use crate::{Audio, Render, audio, lab, plots, protect};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -167,6 +168,8 @@ pub fn comparison(
     hz: &[f64],
     plot: Option<&Path>,
     dense: bool,
+    windows: &[Window],
+    local: bool,
 ) -> Result<Value> {
     ensure!(a.rate == b.rate, "sample rates differ");
     let nyquist = f64::from(a.rate) * 0.5;
@@ -176,7 +179,21 @@ pub fn comparison(
     );
     let l = (&a.left[..], &a.right[..]);
     let r = (&b.left[..], &b.right[..]);
+    ensure!(
+        windows.len() <= MAX_WINDOWS,
+        "at most {MAX_WINDOWS} windows"
+    );
+    let rows = windows
+        .iter()
+        .map(|w| lab::compare_window(l, r, a.rate, w.frames(a.rate)?))
+        .collect::<Result<Vec<_>>>()?;
+    if local {
+        return Ok(json!({"sample_rate":a.rate,"frames":a.frames(),"windows":rows}));
+    }
     let mut value = lab::compare(l, r, a.rate)?;
+    if !rows.is_empty() {
+        value["windows"] = Value::Array(rows);
+    }
     let map = lab::difference_map(l, r, a.rate)?;
     if let Some(dest) = plot {
         plots::comparison(a, &value, &map, dest)?;
@@ -212,7 +229,7 @@ pub fn audition(r: &Render, dry: &Audio, wet: &Audio, mut report: Value) -> Resu
         .prefix(".wave-pass-")
         .tempdir_in(parent)?;
     let path = |file: &str| tmp.path().join(file);
-    let mut cmp = comparison(dry, wet, &[], Some(&path("change.png")), false)?;
+    let mut cmp = comparison(dry, wet, &[], Some(&path("change.png")), false, &[], false)?;
     dry.write(&path("dry.wav"))?;
     wet.write(&path("wet.wav"))?;
     let mut files = vec![

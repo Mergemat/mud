@@ -264,6 +264,9 @@ enum Action {
         /// Inspect specific frequencies in the stereo Welch comparison
         #[arg(long, value_delimiter = ',')]
         hz: Vec<f64>,
+        /// RMS change in exact regions of the aligned WAVs in seconds, e.g. 0.103..0.115,0.6..0.68
+        #[arg(long, value_delimiter = ',')]
+        window: Vec<experiments::Window>,
         #[arg(long = "match")]
         matched: Option<PathBuf>,
         #[arg(long)]
@@ -860,6 +863,7 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             a,
             b,
             hz,
+            window,
             matched,
             difference,
             plot,
@@ -884,7 +888,20 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
                     "use distinct plot and audio paths"
                 );
             }
-            let mut v = listening::comparison(&x, &y, hz, plot.as_deref(), true)?;
+            let local = !window.is_empty()
+                && matched.is_none()
+                && hz.is_empty()
+                && plot.is_none()
+                && display.can_limit_to(&["windows", "sample_rate", "frames"]);
+            let mut v = listening::comparison(
+                &x,
+                &y,
+                hz,
+                plot.as_deref(),
+                display.needs("detail"),
+                window,
+                local,
+            )?;
             if matched.is_some() {
                 ensure!(v["match_gain"].as_f64().is_some(), "cannot match silence");
             }

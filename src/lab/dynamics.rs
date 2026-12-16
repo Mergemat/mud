@@ -396,6 +396,51 @@ impl Pair {
     }
 }
 
+/// Sample-accurate change in an arbitrary half-open interval. The gain is
+/// a ratio of RMS levels, not an estimate of a filter transfer function.
+pub fn compare_window(
+    a: Stereo<'_>,
+    b: Stereo<'_>,
+    rate: u32,
+    span: Range<usize>,
+) -> anyhow::Result<Value> {
+    super::check_stereo(a.0, a.1, rate)?;
+    super::check_stereo(b.0, b.1, rate)?;
+    anyhow::ensure!(a.0.len() == b.0.len(), "comparison requires equal lengths");
+    anyhow::ensure!(
+        span.start < span.end && span.end <= a.0.len(),
+        "window {}..{} is outside {} frames at {rate} Hz",
+        span.start,
+        span.end,
+        a.0.len()
+    );
+    let pair = Pair::measure(a, b, span.clone());
+    anyhow::ensure!(
+        pair.residual.is_finite(),
+        "comparison requires finite samples"
+    );
+    let level = |e: f64| db((e / span.len() as f64).sqrt());
+    let gain = |x: f64, y: f64| db((y / x).sqrt());
+    let summary = |l: Level| {
+        json!({
+            "rms_dbfs": level(l.energy()), "peak_dbfs": db(l.peak),
+            "left_dbfs":level(l.left), "right_dbfs":level(l.right),
+            "mid_dbfs":level(l.mid),"side_dbfs":level(l.side),
+            "width":l.width(), "mono_loss_db":l.mono_loss(),"mono_null":l.mono_null()
+        })
+    };
+    let delta = pair.residual_rms(span.len());
+    Ok(json!({
+        "start_frame":span.start, "end_frame":span.end, "frames":span.len(),
+        "start_s":span.start as f64 / f64::from(rate), "end_s":span.end as f64 / f64::from(rate),
+        "gain_db":gain(pair.a.energy(),pair.b.energy()),
+        "left_gain_db":gain(pair.a.left,pair.b.left),"right_gain_db":gain(pair.a.right,pair.b.right),
+        "mid_gain_db":gain(pair.a.mid,pair.b.mid),"side_gain_db":gain(pair.a.side,pair.b.side),
+        "difference_rms":delta,"difference_dbfs":db(delta),"correlation":pair.correlation(),
+        "a":summary(pair.a), "b":summary(pair.b)
+    }))
+}
+
 #[derive(Default)]
 struct Worst {
     span: Range<usize>,

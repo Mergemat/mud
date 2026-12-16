@@ -258,3 +258,16 @@ For each window, let L and R be the complex coefficients at the same frequency. 
 Phase and coherence require both channel levels to reach −144 dBFS. A zero or negligible cross-spectrum has no meaningful phase. Magnitude-squared coherence measures consistency over windows. A polarity inversion can be perfectly coherent. Stereo power below −144 dBFS has no reported fold loss. Undefined numbers are JSON null. Read `mono_null` to distinguish cancellation from silence. At several frequencies the values are under `points`. A single `--hz` selects scalars. Remove `--hz` and use `--save all.json` to keep all the bins.
 
 Plots scale the mono-loss axis to 3, 6, 12 or 24 dB and name the largest loss even beyond the drawn range. The phase panel uses unconnected dots to avoid lines across wraps. Dots fade when coherence is low. An overlaid reference appears in the top graph. The lower graphs measure the first file only.
+
+## Selected intervals
+
+```sh
+./wave probe examples/Lumen.wave --hz 5100 --rate 44100,48000,192000 --window 0.003..0.015,0.5..0.58 --plot out/attack.png
+./wave compare out/dry.wav out/wet.wav --window 0.103..0.115,0.6..0.68 --plot out/burst.png
+```
+
+Both use half-open intervals in seconds. Start and end round independently to the nearest sample, with ties rounded upward. At 44.1 kHz, 3–15 ms spans frames 132 through 661. Requested intervals keep their order and may overlap. Up to 16 fit in one call.
+
+`probe` restarts each condition (rate, input level, parameter settings and isolated frequency or chord). It runs through gaps, and fits each region against the original time origin. Tone fits describe an excitation. Use `--together` to test interactions. Pick frequencies common to all rates and resolvable in the shortest interval. The report covers up to 1024 rows, the plot up to eight overlaid series. See [probe verification](../verification/probe/README.md).
+
+`compare` examines two aligned files. `windows` reports RMS gain in dB from raw B/A. Stereo averages power across channels. Mid and side use (L+R)/2 and (L−R)/2. Use `correlation` (normalized dot product) and `difference_dbfs` to see phase or polarity changes. If either signal has zero energy the gain and correlation are null. A vanishing residual has `difference_rms` of 0 and null `difference_dbfs`. The compact `table` keeps local changes together. `--fields windows.0.start_frame,windows.0.end_frame,windows.0.left_gain_db` retrieves unrounded values.

@@ -713,7 +713,18 @@ pub use partials::harmonics;
 /// Sampled transfer at individual test tones. Lines are visual guides only.
 pub fn probe(file: &Path, v: &Value, dest: &Path) -> Result<()> {
     let rows = array(&v["rows"]);
-    let rate = num(&v["rate"]);
+    let rates = array(&v["rates"]);
+    // The tone set is valid at every rate. Use their common display range.
+    let rate = rates
+        .iter()
+        .map(num)
+        .reduce(f64::min)
+        .unwrap_or_else(|| num(&v["rate"]));
+    let subtitle = if rates.len() > 1 {
+        format!("{} sample rates", rates.len())
+    } else {
+        format!("{rate:.0} Hz")
+    };
     let n = 1 + rows
         .iter()
         .map(|r| num(&r["series"]) as usize)
@@ -724,7 +735,7 @@ pub fn probe(file: &Path, v: &Value, dest: &Path) -> Result<()> {
     ];
     ensure!(
         n <= colors.len(),
-        "overlay at most eight settings per figure, or omit --plot for the entire grid"
+        "overlay at most eight series (rates × levels × settings × windows) per figure, or omit --plot for the entire grid"
     );
     let title = if v["together"] == true {
         "Simultaneous tones"
@@ -733,9 +744,9 @@ pub fn probe(file: &Path, v: &Value, dest: &Path) -> Result<()> {
     };
     let mut fig = Figure::new(
         "Measured gain",
-        &format!("{}   ·   {:.0} Hz   ·   {}", label(file), rate, title),
+        &format!("{}   ·   {}   ·   {}", label(file), subtitle, title),
         &format!(
-            "{} tones    ·    {} samples aligned",
+            "{} measurements    ·    {} samples aligned",
             v["count"], v["latency_samples"]
         ),
         720 + 32 * n.div_ceil(2) as u32,
@@ -807,8 +818,21 @@ pub fn probe(file: &Path, v: &Value, dest: &Path) -> Result<()> {
     );
     for (series, color) in colors.iter().take(n).enumerate() {
         if let Some(row) = rows.iter().find(|r| r["series"] == series) {
-            let label = format!(
-                "{:.1} dBFS/tone   {}",
+            let mut label = String::new();
+            if rates.len() > 1 {
+                let _ = write!(label, "{} Hz  ", row["rate"]);
+            }
+            if !rates.is_empty() {
+                let _ = write!(
+                    label,
+                    "{:.5}–{:.5}s  ",
+                    num(&row["start_s"]),
+                    num(&row["end_s"])
+                );
+            }
+            let _ = write!(
+                label,
+                "{:.1} dBFS  {}",
                 num(&row["input_dbfs"]),
                 row["settings"].as_str().unwrap_or("")
             );

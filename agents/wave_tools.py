@@ -38,6 +38,8 @@ CHANNEL = string("Measured channel.", enum=["left", "right"], default="left")
 HZ = number("Return scalars at the nearest bin in Hz instead of a page.", 0, 96000)
 TIMES = dict(type="array", minItems=1, maxItems=64,
              items=number("Seconds from 0 up to but excluding the WAV duration.", 0, 720))
+WINDOWS = dict(type="array", minItems=1, maxItems=16, description="Half-open [start,end] pairs in seconds.",
+               items=dict(type="array", minItems=2, maxItems=2, items=number("Seconds.", 0, 720)))
 FREQUENCIES = dict(type="array", minItems=1, maxItems=64,
                    items=number("Frequency from DC through Nyquist in Hz.", 0, 96000))
 BIN_DATA = ["array", "number", "null"]
@@ -171,10 +173,10 @@ tool("analyze", "Measure a WAV", "Measure levels and stereo balance. Supply at f
           true_peak_dbtp=MEASUREMENT, correlation=MEASUREMENT, dynamics="object", history="object", points="array"))
 tool("compare", "Compare two WAVs", "Compare equal-length WAVs at one rate. Get B−A levels, timing and tonal shifts. Request spectral_change.bands or changes.timeline for detail.",
      dict(a=dict(WAV, description="Reference WAV."), b=dict(WAV, description="Candidate WAV."),
-          hz=FREQUENCIES),
+          hz=FREQUENCIES, window=WINDOWS),
      ["a", "b"],
      dict(difference_rms="number", difference_dbfs=MEASUREMENT, correlation=MEASUREMENT, match_gain_db=MEASUREMENT,
-          changes="object", spectral_change="object", detail="object", points="array"))
+          changes="object", spectral_change="object", detail="object", points="array", windows="array"))
 tool("spectrum", "Measure a spectrum", "Average and maximum hold per bin. Set hz for a frequency, against for a reference, channel=stereo for R−L phase, coherence and mono loss.",
      dict(path=WAV, against=dict(WAV, description="Reference WAV at the same rate."),
           fft=dict(FFT, default=4096), channel=dict(CHANNEL, enum=["left", "right", "stereo"]), hz=HZ, **BINS),
@@ -196,7 +198,8 @@ tool("harmonics", "Measure distortion", "Fit THD and THD+N for a steady sine. Re
      dict(path=WAV, channel=CHANNEL, freq=number("Fundamental in Hz, below Nyquist.", 0.001, 96000, 1000)),
      ["path"], dict(thd="number", harmonics="array"))
 tool("probe", "Probe a plugin", "Measure stereo gain and phase by tone and level. Isolated tones include distortion. Use fields like rows.0.left.gain_db for exact values.",
-     dict(SETTINGS, vary=VARY, rate=RATE, seconds=number("Measurement duration in seconds.", 0.001, 30, 0.25),
+     dict(SETTINGS, vary=VARY, rate=RATE, rates=dict(type="array",minItems=1,maxItems=16,
+          items={k:v for k,v in RATE.items() if k!="default"}), window=WINDOWS, seconds=number("Measurement duration in seconds.", 0.001, 30, 0.25),
           warmup=number("Settling time before measurement in seconds.", 0, 30, 0.25),
           hz=dict(type="array", minItems=1, maxItems=64,
                   items=number("Frequency above DC and below Nyquist.", 0.001, 96000)),
@@ -223,7 +226,7 @@ tool("test", "Test a plugin", "Run built-in checks and the plugin's sibling .tes
 DEFAULT = {
     "inspect": "Inspect a .wave path or inline source. Get IDs, units and taps, or name one symbol.",
     "audition": "Compare a .wave plugin with a demo, signal or WAV input. Preview matched A/B audio or plot. Omit out unless saving a new directory.",
-    "probe": "Measure gain, phase and distortion. hz lists tones, db lists peak dBFS per tone. Use together for a chord, vary for parameter grids, fields for exact rows.",
+    "probe": "Gain, phase and distortion. hz and db list tones and dBFS/tone. together fits chords. vary sweeps controls. rates replaces rate. window is [[start,end],…] seconds instead of warmup/seconds. fields selects rows.",
     "listen": "Read WAV audio at offset in seconds. Up to 3 s or 96000 frames.",
     "test": "Run native checks and any sibling .test.json suite.",
     "skill": "Read the built-in Wave reference.",
@@ -478,6 +481,19 @@ def render_source(args, supplied, demo=False):
     return flags
 
 
+def regions(args, supplied, fmt=None):
+    if "window" not in args:
+        return []
+    if {"warmup", "seconds"}.intersection(supplied):
+        raise ValueError("Use window or warmup/seconds")
+    args.pop("warmup", None)
+    args.pop("seconds", None)
+    for a, b in args["window"]:
+        if a >= b or fmt and wav_clip.frames(b, fmt.rate) > fmt.frames:
+            raise ValueError("Expected [start,end] within the file with start < end")
+    return ["--window", ",".join(f"{a}..{b}" for a,b in args["window"])]
+
+
 def experiment(args):
     """Map typed grids to bounded argv. Wave does parameter validation and DSP."""
     varied = args.get("vary", {})
@@ -486,13 +502,20 @@ def experiment(args):
     count = math.prod(len(values) for values in varied.values())
     flags = []
     if "db" in args:
-        if any(hz >= args["rate"] / 2 for hz in args.get("hz", ())):
+        rates = args.get("rates", [args["rate"]])
+        if len(set(rates)) != len(rates):
+            raise ValueError("Choose unique rates")
+        if any(hz >= min(rates) / 2 for hz in args.get("hz", ())):
             raise ValueError("All tones must be below Nyquist")
         # Without an explicit tone list, Wave selects reference tones below
         # Nyquist and checks the total grid size after that selection.
         count *= len(args["db"]) * (len(args["hz"]) if "hz" in args else 1)
-        if wav_clip.frames(args["seconds"] + args["warmup"], args["rate"]) > cli.MAX_FRAMES:
+        count *= len(rates) * len(args.get("window", [None]))
+        end = (max(b for _, b in args["window"]) if "window" in args else args["seconds"] + args["warmup"])
+        if wav_clip.frames(end, max(rates)) > cli.MAX_FRAMES:
             raise ValueError("Reduce measurement or warmup duration")
+        if "rates" in args:
+            args["rate"] = rates
         if args["together"]:
             flags.append("--together")
     if count > 1024:
@@ -536,6 +559,11 @@ def time_query(command, args, supplied, fmt):
                 args["fields"].extend(["hop", "gap_frames", "unused_tail_frames"])
             if args["plot"]:
                 args["fields"].append("plot")
+    return flags + projection(args)
+
+
+def projection(args):
+    flags = []
     if "fields" in args:
         # Wave writes a filename. The adapter replaces it with image metadata.
         fields = [k for k in args["fields"] if k.split(".")[0] != "plot"]
@@ -584,6 +612,7 @@ def execute(name, arguments, cancelled, *, brief=False):
             if any(hz > fmt.rate / 2 for hz in args.get("hz", ())):
                 raise ValueError("Comparison frequencies must be between DC and Nyquist")
             argv.append(path)
+        argv.extend(regions(args, arguments, fmt))
     elif command in ("analyze", "harmonics", "spectrum", "spectrogram", "focus", "decay"):
         path, fmt = cli.audio_input(args["path"])
         argv.append(path)
@@ -619,9 +648,15 @@ def execute(name, arguments, cancelled, *, brief=False):
             raise ValueError("Benchmark exceeds 50 million frames. Reduce block or iterations.")
         if command in ("render", "audition", "sweep"):
             argv.extend(render_source(args, arguments, command != "render"))
+        if command == "probe":
+            if {"rates", "rate"}.issubset(arguments):
+                raise ValueError("Use rate or rates")
+            argv.extend(regions(args, arguments))
         if command in ("probe", "sweep"):
             argv.extend(experiment(args))
 
+    if command in ("compare", "probe", "sweep", "decay"):
+        argv.extend(projection(args))
     # Never forward arbitrary flags or allow callers to name an executable.
     for key in ("rate", "seconds", "freq", "amp", "seed", "block", "fft", "hop", "iterations",
                 "tap", "tail", "channel", "hz", "query", "low", "high", "bpm", "db", "warmup"):
@@ -642,7 +677,8 @@ def execute(name, arguments, cancelled, *, brief=False):
             return data, media
     # Let the native CLI shape the common case. Exact field requests use
     # full rows before selecting, including measurements beyond a short table.
-    summary = (command in SUMMARIES and not {"fields", "precision"}.intersection(arguments)
+    local_compare = command == "compare" and "window" in args
+    summary = ((command in SUMMARIES or local_compare) and not {"fields", "precision"}.intersection(arguments)
                or brief_inspect)
     brief_levels = command == "analyze" and not {"fields", "precision"}.intersection(args)
     if args.get("plot"):
@@ -650,7 +686,7 @@ def execute(name, arguments, cancelled, *, brief=False):
     else:
         data, media = cli.run(argv, cancelled, summary=summary or brief_levels), None
     if summary:
-        if data.get("truncated") and command in SUMMARIES:
+        if data.get("truncated") and (command in SUMMARIES or local_compare):
             data["hint"] = "Use fields for exact values or full rows."
         return data, media
     if "against" in args:

@@ -155,7 +155,7 @@ def main():
     if command == "probe":
         result.update(bpm=float(args[args.index("--bpm") + 1]) if "--bpm" in args else None,
                       together="--together" in args, faults=0, latency_samples=0)
-        if "--budget" in args:
+        if "--budget" in args and "--fields" not in args:
             result.update(count=8, runs=4, columns=["group", "Hz", "L_dB", "R_dB", "L_deg", "THD_L_dB"],
                           table=[[0, 997, -12.0412, -12.0412, 0, None]] * 8)
         else:
@@ -164,7 +164,7 @@ def main():
         result.update(count=2, faults=0, clipped_settings=0, rows=[{"peak": 0.125}, {"peak": 0.25}])
     if command == "decay":
         result.update(event_count=1, onset_frame=0, sample_rate=48000, warnings=[])
-        if "--budget" in args:
+        if "--budget" in args and "--fields" not in args:
             result.update(decay_ms={"db6": 0.0})
         else:
             result.update(events=[{"frame": 0, "channel": "L"}])

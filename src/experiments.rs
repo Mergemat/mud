@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     fmt::Write,
+    ops::Range,
     path::PathBuf,
     sync::{
         OnceLock,
@@ -22,6 +23,39 @@ use std::{
 
 const MAX_ROWS: usize = 1024;
 const FRAME_LIMIT: usize = 240_000_000;
+pub(crate) const MAX_WINDOWS: usize = 16;
+
+/// A half-open interval in seconds. Round the endpoints independently so
+/// adjacent windows always meet at exactly the same sample, at every rate.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Window {
+    start: f64,
+    end: f64,
+}
+
+impl std::str::FromStr for Window {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let error = "expected START..END in seconds with 0 <= START < END";
+        let (start, end) = value.split_once("..").ok_or(error)?;
+        let start = start.trim().parse::<f64>().map_err(|_| error)?;
+        let end = end.trim().parse::<f64>().map_err(|_| error)?;
+        if !(start >= 0. && start < end && end.is_finite()) {
+            return Err(error.into());
+        }
+        Ok(Self { start, end })
+    }
+}
+
+impl Window {
+    pub(crate) fn frames(&self, rate: u32) -> Result<Range<usize>> {
+        let end = audio::num_frames(self.end, rate)?;
+        let start = (self.start * f64::from(rate)).round() as usize;
+        ensure!(start < end, "window contains no samples at {rate} Hz");
+        Ok(start..end)
+    }
+}
 
 #[derive(Args)]
 struct Settings {
@@ -112,14 +146,18 @@ pub struct Probe {
     /// Play tones simultaneously and estimate their levels jointly
     #[arg(long)]
     together: bool,
-    /// Time to let the effect settle before measuring
+    /// Seconds to settle before measuring. Omit with --window
     #[arg(long, default_value_t = 0.25)]
     warmup: f64,
-    /// Measurement duration excluding warmup and latency
+    /// Duration excluding warmup and latency. Omit with --window
     #[arg(long, default_value_t = 0.25)]
     seconds: f64,
-    #[arg(long, default_value_t = 48000)]
-    rate: u32,
+    /// Seconds from tone onset, e.g. 0.003..0.015,0.5..0.58. One continuous pass
+    #[arg(long, value_delimiter = ',', conflicts_with_all = ["warmup", "seconds"])]
+    window: Vec<Window>,
+    /// Sample rates in Hz. Comma-separated or repeated
+    #[arg(long, value_delimiter = ',', default_value = "48000")]
+    rate: Vec<u32>,
     #[command(flatten)]
     settings: Settings,
     /// Write a gain versus frequency figure
@@ -156,114 +194,236 @@ fn stimulus(tones: &[f64], amp: f64, frames: usize, rate: u32) -> Audio {
         left,
     }
 }
+
+struct Capture {
+    rate: u32,
+    windows: Vec<Range<usize>>,
+    // Sustain the input through the latency flush. A zero pad would introduce
+    // a turn-off transient in look-ahead and spectral measurements.
+    excitation: usize,
+}
+
+impl Capture {
+    fn new(args: &Probe, rate: u32, latency: usize) -> Result<Self> {
+        audio::check_rate(rate)?;
+        let windows = if args.window.is_empty() {
+            let len = audio::num_frames(args.seconds, rate)?;
+            let pre = if args.warmup == 0. {
+                0
+            } else {
+                audio::num_frames(args.warmup, rate)?
+            };
+            std::iter::once(pre..pre + len).collect()
+        } else {
+            args.window
+                .iter()
+                .map(|w| w.frames(rate))
+                .collect::<Result<Vec<_>>>()?
+        };
+        let excitation = windows.iter().map(|w| w.end).max().unwrap() + latency;
+        ensure!(
+            excitation <= 24_000_000,
+            "use fewer tones, settings or shorter captures"
+        );
+        Ok(Self {
+            rate,
+            windows,
+            excitation,
+        })
+    }
+
+    fn fits(&self, hz: f64) -> bool {
+        let f = hz / self.rate as f64;
+        self.windows.iter().all(|w| {
+            let n = w.len() as f64;
+            n >= 8. && f * n >= 3. && (0.5 - f) * n > 0.5
+        })
+    }
+}
+
+// All frequencies in an interval are estimated jointly, including a DC term.
+// Comparing to the same interval of the dry signal cancels phase at its start.
+fn measure_window(
+    wet: &Audio,
+    interval: &Range<usize>,
+    tones: &[f64],
+    dry: &[(f64, f64)],
+    mut row: Value,
+    rows: &mut Vec<Value>,
+) -> Result<()> {
+    let left = &wet.left[interval.clone()];
+    let right = &wet.right[interval.clone()];
+    let l = lab::carriers(left, wet.rate, tones)?;
+    let r = lab::carriers(right, wet.rate, tones)?;
+    let peak = left
+        .iter()
+        .chain(right)
+        .fold(0f64, |m, &x| m.max((x as f64).abs()));
+    row["peak"] = json!(peak);
+    if tones.len() == 1
+        && let Ok(m) = lab::harmonics(left, wet.rate, tones[0])
+    {
+        for key in ["thd_db", "thdn_db", "alias_candidate_dbc"] {
+            row[key] = m[key].clone();
+        }
+        row["warnings"] = m["summary"]["warnings"].clone();
+    }
+    for (idx, &h) in tones.iter().enumerate() {
+        let (a, b) = dry[idx];
+        let measure = |(x, y): (f64, f64)| {
+            let audible = x > peak * 1e-10 && x > 1e-14;
+            json!({"amplitude":x,"dbfs":db(x),"gain_db":if audible {db(x/a)}else{None},"phase_deg":audible.then(||phase(y-b))})
+        };
+        row["hz"] = json!(h);
+        row["left"] = measure(l[idx]);
+        row["right"] = measure(r[idx]);
+        rows.push(row.clone());
+    }
+    Ok(())
+}
+
 pub fn probe(args: &Probe) -> Result<Value> {
     let c = compiler::compile(&args.file)?;
     let points = args.settings.points(&c)?;
-    let sr = args.rate;
-    let frames = audio::num_frames(args.seconds, sr)?;
-    let pre = if args.warmup == 0. {
-        0
-    } else {
-        audio::num_frames(args.warmup, sr)?
-    };
-    let input_frames = frames + pre;
-    let latency = c.latency_samples;
+    ensure!(
+        args.rate.len() <= 16 && args.rate.iter().collect::<BTreeSet<_>>().len() == args.rate.len(),
+        "choose 1..16 distinct sample rates"
+    );
+    ensure!(
+        args.window.len() <= MAX_WINDOWS,
+        "choose at most {MAX_WINDOWS} windows"
+    );
+    let captures = args
+        .rate
+        .iter()
+        .map(|&rate| Capture::new(args, rate, c.latency_samples))
+        .collect::<Result<Vec<_>>>()?;
+    let window_count = args.window.len().max(1);
+    let nyquist = f64::from(*args.rate.iter().min().unwrap()) / 2.;
     let mut hz = args.hz.clone();
     if hz.is_empty() {
         hz = [100., 1000., 3200., 8000., 16000.]
             .into_iter()
-            .filter(|h| *h < sr as f64 / 2.)
+            .filter(|&h| {
+                h < nyquist && (args.window.is_empty() || captures.iter().all(|c| c.fits(h)))
+            })
             .collect();
+        ensure!(
+            !hz.is_empty(),
+            "no reference tone fits every window. Use a longer window or supply --hz"
+        );
     }
     ensure!(
-        hz.len() <= 64 && hz.iter().all(|f| *f > 0. && *f < sr as f64 / 2.),
+        hz.len() <= 64 && hz.iter().all(|&f| f > 0. && f < nyquist),
         "supply up to 64 tones above DC and below Nyquist"
     );
     ensure!(
         args.db.iter().all(|v| (-140.0..=12.).contains(v)),
         "--db expects -140..12 dBFS"
     );
-    let count = hz.len() * args.db.len() * points.len();
+    let per_group = args
+        .db
+        .len()
+        .saturating_mul(points.len())
+        .saturating_mul(hz.len());
+    let count = per_group.saturating_mul(captures.len() * window_count);
     ensure!(
         count > 0 && count <= MAX_ROWS,
         "use 1..{MAX_ROWS} tone measurements"
     );
-    ensure!(
-        (input_frames + latency) * count <= FRAME_LIMIT && input_frames + latency <= 24_000_000,
-        "use fewer tones, settings or shorter captures"
-    );
+    // Bound both rendering and fitting work. Overlapping windows reuse audio
+    // but still require separate fits. The single-interval limit is unchanged.
+    let mut work = 0usize;
+    for cap in &captures {
+        let fitted = cap.windows.iter().map(Range::len).sum::<usize>();
+        work = work.saturating_add(cap.excitation.max(fitted).saturating_mul(per_group));
+        ensure!(
+            work <= FRAME_LIMIT,
+            "use fewer tones, settings or shorter captures"
+        );
+        if !args.window.is_empty() {
+            for &h in &hz {
+                ensure!(
+                    cap.fits(h),
+                    "{h} Hz needs at least three cycles, eight samples and space below Nyquist in every window at {} Hz. Use a longer window",
+                    cap.rate
+                );
+            }
+        }
+    }
+
     let engine = Engine::load(&c)?;
-    let mut k = engine.prepare(sr)?;
     let mut rows = Vec::with_capacity(count);
     let mut runs = 0;
     let mut recovered = 0;
     let bundle = if args.together { hz.len() } else { 1 };
     let mut high = 0f64;
-    for (level, &input_db) in args.db.iter().enumerate() {
-        let amp = 10_f64.powf(input_db / 20.);
-        for tones in hz.chunks(bundle) {
-            // Continue exciting the processor while the final analyzed frames
-            // emerge. A zero flush would create a turn-off transient inside
-            // the measurement for look-ahead and spectral processors.
-            let input = stimulus(tones, amp, input_frames + latency, sr);
-            let top = input
-                .left
-                .iter()
-                .fold(0f64, |m, &v| m.max((v as f64).abs()));
-            high = high.max(top);
-            let dry = lab::carriers(&input.left[pre..input_frames], sr, tones)?;
-            for (id, point) in points.iter().enumerate() {
-                let mut wet = input.clone();
-                k.render(
-                    &mut wet,
-                    audio::Pass {
-                        params: point.params.clone(),
-                        block: args.settings.block,
-                        bpm: args.settings.bpm,
-                        timing: audio::Timing::Sustained,
-                        ..Default::default()
-                    },
-                )?;
-                let left = &wet.left[pre..];
-                let right = &wet.right[pre..];
-                let l = lab::carriers(left, sr, tones)?;
-                let r = lab::carriers(right, sr, tones)?;
-                let peak = left
+    for (rate_id, cap) in captures.iter().enumerate() {
+        let sr = cap.rate;
+        let mut k = engine.prepare(sr)?;
+        for (level, &input_db) in args.db.iter().enumerate() {
+            let amp = 10_f64.powf(input_db / 20.);
+            for tones in hz.chunks(bundle) {
+                let input = stimulus(tones, amp, cap.excitation, sr);
+                let top = input
+                    .left
                     .iter()
-                    .chain(right)
-                    .fold(0f64, |m, &x| m.max((x as f64).abs()));
-                let faults = k.faults();
-                let harmonics = if tones.len() == 1 {
-                    lab::harmonics(left, sr, tones[0]).ok()
-                } else {
-                    None
-                };
-                let series = level * points.len() + id;
-                for (idx, &h) in tones.iter().enumerate() {
-                    let (a, b) = dry[idx];
-                    let measure = |(x, y): (f64, f64)| {
-                        let audible = x > peak * 1e-10 && x > 1e-14;
-                        json!({"amplitude":x,"dbfs":db(x),"gain_db":if audible {db(x/a)}else{None},"phase_deg":audible.then(||phase(y-b))})
-                    };
-                    let mut row = json!({"series":series,"settings":point.label(),"input_dbfs":input_db,
-                        "input_peak":top,"hz":h,"left":measure(l[idx]),"right":measure(r[idx]),"peak":peak,"faults":faults});
-                    if let Some(m) = &harmonics {
-                        for key in ["thd_db", "thdn_db", "alias_candidate_dbc"] {
-                            row[key] = m[key].clone();
-                        }
-                        row["warnings"] = m["summary"]["warnings"].clone();
+                    .fold(0f64, |m, &v| m.max((v as f64).abs()));
+                high = high.max(top);
+                let dry = cap
+                    .windows
+                    .iter()
+                    .map(|w| lab::carriers(&input.left[w.clone()], sr, tones))
+                    .collect::<Result<Vec<_>>>()?;
+                let mut wet = input.clone();
+                for (id, point) in points.iter().enumerate() {
+                    if id > 0 {
+                        wet.left.clone_from(&input.left);
+                        wet.right.clone_from(&input.right);
                     }
-                    rows.push(row);
+                    k.render(
+                        &mut wet,
+                        audio::Pass {
+                            params: point.params.clone(),
+                            block: args.settings.block,
+                            bpm: args.settings.bpm,
+                            timing: audio::Timing::Sustained,
+                            ..Default::default()
+                        },
+                    )?;
+                    let faults = k.faults();
+                    recovered += faults;
+                    runs += 1;
+                    let group = (rate_id * args.db.len() + level) * points.len() + id;
+                    for (window, interval) in cap.windows.iter().enumerate() {
+                        let row = json!({
+                            "series":group * window_count + window,"settings":point.label(),"input_dbfs":input_db,
+                            "input_peak":top,"faults":faults,"rate":sr,"window":window,
+                            "start_frame":interval.start,"end_frame":interval.end,
+                            "start_s":interval.start as f64 / sr as f64,"end_s":interval.end as f64 / sr as f64
+                        });
+                        measure_window(&wet, interval, tones, &dry[window], row, &mut rows)?;
+                    }
                 }
-                recovered += faults;
-                runs += 1;
             }
         }
     }
     rows.sort_by_key(|row| row["series"].as_u64());
-    let mut report = json!({"name":c.name,"kernel_hash":engine.hash,"rate":sr,"block":args.settings.block,
-        "aligned":true,"latency_samples":latency,"warmup_frames":pre,"frames":frames,"together":args.together,
-        "runs":runs,"faults":recovered,"input_peak":high,"bpm":args.settings.bpm,"fixed":args.settings.set,"count":count,"rows":rows});
+    let mut report = json!({"name":c.name,"kernel_hash":engine.hash,"block":args.settings.block,
+        "aligned":true,"latency_samples":c.latency_samples,"together":args.together,
+        "runs":runs,"faults":recovered,"input_peak":high,"bpm":args.settings.bpm,"fixed":args.settings.set,"count":count});
+    report["rows"] = Value::Array(rows);
+    if let [capture] = captures.as_slice() {
+        report["rate"] = json!(capture.rate);
+        if let [span] = capture.windows.as_slice() {
+            report["warmup_frames"] = json!(span.start);
+            report["frames"] = json!(span.len());
+        }
+    }
+    if captures.len() > 1 || !args.window.is_empty() {
+        report["rates"] = json!(args.rate);
+        report["window_count"] = json!(window_count);
+    }
     if let Some(p) = &args.plot {
         crate::protect(&args.file, p)?;
         crate::plots::probe(&args.file, &report, p)?;
@@ -604,11 +764,74 @@ fn number(v: &Value) -> String {
 fn rows(v: &Value) -> &[Value] {
     v["rows"].as_array().expect("experiment rows")
 }
+
+fn window_text(out: &mut String, data: &[Value], series: usize, joined: bool) {
+    let ms = |x: &Value| {
+        let s = format!("{:.3}", x.as_f64().unwrap() * 1000.);
+        s.trim_end_matches('0').trim_end_matches('.').to_owned()
+    };
+    let tones = data.len() / series;
+    let grid = data.len() > 10 && tones > 1;
+    if grid {
+        out.push_str("\nL gain in dB by tone frequency (Hz)");
+    }
+    out.push_str("\nRate Hz          Window ms");
+    if grid {
+        for row in data.iter().take(tones.min(8)) {
+            let _ = write!(out, " {:>7}", row["hz"].as_f64().unwrap());
+        }
+    } else {
+        out.push_str("        Hz    L dB    R dB      L°");
+        if !joined {
+            out.push_str("    THD L dB");
+        }
+    }
+    let mut previous = None;
+    for group in data.chunks(if grid { tones } else { 1 }).take(16) {
+        let row = &group[0];
+        let condition = (&row["input_dbfs"], &row["settings"]);
+        if previous != Some(condition) {
+            let _ = write!(out, "\n{} dBFS/tone", number(condition.0));
+            if let Some(settings) = condition.1.as_str().filter(|s| !s.is_empty()) {
+                let _ = write!(out, "  {settings}");
+            }
+            previous = Some(condition);
+        }
+        let range = format!("{}..{}", ms(&row["start_s"]), ms(&row["end_s"]));
+        let _ = write!(out, "\n{:>7} {:>18}", row["rate"].as_u64().unwrap(), range);
+        if grid {
+            for tone in group.iter().take(8) {
+                let _ = write!(out, " {:>7}", number(&tone["left"]["gain_db"]));
+            }
+        } else {
+            let _ = write!(
+                out,
+                " {:>9} {:>7} {:>7} {:>7}",
+                number(&row["hz"]),
+                number(&row["left"]["gain_db"]),
+                number(&row["right"]["gain_db"]),
+                number(&row["left"]["phase_deg"])
+            );
+            if !joined {
+                let _ = write!(out, " {:>11}", number(&row["thd_db"]));
+            }
+        }
+    }
+    if series > 16 || grid && tones > 8 {
+        out.push_str("\nMore results available with --save or --fields.");
+    }
+}
+
 pub fn probe_text(v: &Value) -> String {
     let joined = v["together"] == true;
+    let rate = if let Some(rate) = v["rate"].as_u64() {
+        format!("{rate} Hz")
+    } else {
+        format!("{} rates", v["rates"].as_array().unwrap().len())
+    };
     let mut out = format!(
-        "{} Hz   {}   {} {}   latency removed {} samples   faults {}",
-        v["rate"],
+        "{}   {}   {} {}   latency removed {} samples   faults {}",
+        rate,
         if joined { "simultaneous" } else { "isolated" },
         v["runs"],
         if v["runs"] == 1 { "run" } else { "runs" },
@@ -630,6 +853,10 @@ pub fn probe_text(v: &Value) -> String {
         .and_then(|r| r["series"].as_u64())
         .unwrap_or(0) as usize
         + 1;
+    if v.get("rates").is_some() {
+        window_text(&mut out, results, series, joined);
+        return out;
+    }
     if results.len() > 10 && series > 1 {
         let width = results.len() / series;
         let _ = write!(

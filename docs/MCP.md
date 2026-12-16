@@ -254,3 +254,13 @@ uv pip install --python .tools/agents/client/bin/python 'mcp==1.30.0'
 ```
 
 Skip environment creation and installation when those clients already exist. A built executable such as `target/release/wave` also works in place of `./wave`. Set `WAVE_ROOT="$PWD"` when testing current adapter sources with a previously built executable. Omit it to test the adapter embedded at build time. The test runs in a temporary project, directs the native cache there and removes the workspace on exit.
+
+### Measurements at multiple rates and times
+
+`wave_probe` accepts `rates` in place of `rate`, and `window` in place of `seconds` and `warmup`. Each interval is a [start, end] pair in seconds with an exclusive end.
+
+```json
+{"path":"Fx.wave","hz":[5100],"rates":[44100,48000],"window":[[0.003,0.015],[0.5,0.58]],"fields":["rows.1.left.gain_db","rows.3.left.gain_db"]}
+```
+
+The expanded catalog's `wave_compare` uses the same `window` pairs on equal-length WAVs. Use `fields` such as `windows.0.left_gain_db` or `windows.1.b.peak_dbfs` for exact values. Fields are selected in the CLI before the full measurement array reaches the adapter. See [audio measurements](../guide/audio.md).

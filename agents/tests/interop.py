@@ -143,6 +143,16 @@ async def exercise(client, root, live, all_tools):
     assert abs(point["rows.0.right.phase_deg"]) < 1e-6
     await call("probe", path=plugin, hz=[24000], failure=True)
     if live:
+        windows = await call("probe", path=plugin, hz=[5000], set={"level":0.5},
+                             rates=[44100,48000], window=[[0.003,0.015],[0.5,0.58]], plot=True)
+        assert windows["count"] == 4 and windows["runs"] == 2
+        assert windows["rates"] == [44100,48000]
+        assert len(windows["groups_dbfs_settings_rate_start_s_end_s"]) == 4
+        last = await call("probe", path=plugin, hz=[5000], set={"level":0.5},
+                          rates=[44100,48000], window=[[0.003,0.015],[0.5,0.58]],
+                          fields=["rows.3.left.gain_db","rows.3.start_frame"])
+        assert last["rows.3.start_frame"] == 24000
+        assert math.isclose(last["rows.3.left.gain_db"],20*math.log10(0.5),abs_tol=1e-6)
         assert symbol["name"] == "level" and symbol["kind"] == "param"
         assert probe["columns"][:4] == ["group", "Hz", "L_dB", "R_dB"]
         for i, row in enumerate(probe["table"]):
@@ -233,6 +243,12 @@ async def exercise(client, root, live, all_tools):
         assert stable["points.0.momentary_lufs"] is None
         assert math.isfinite(stable["points.1.momentary_lufs"])
         assert stable["history.loudest_momentary"]["lufs"] >= stable["points.1.momentary_lufs"]
+    if live:
+        local = await call("compare", a=dry, b=wet, window=[[0,0.01],[0.01,0.05]])
+        assert local["count"] == 2 and "detail" not in local
+        assert math.isclose(local["table"][1][2],20*math.log10(0.5),abs_tol=0.0001)
+        precise = await call("compare", a=dry, b=wet, window=[[0.01,0.05]], fields=["windows.0.gain_db"])
+        assert math.isclose(precise["windows.0.gain_db"],20*math.log10(0.5),abs_tol=1e-7)
     comparison = await call("compare", a=dry, b=wet, plot=True)
     assert "hz" not in comparison["detail"] and "points" not in comparison
     frequencies = [0, 1000, 24000]

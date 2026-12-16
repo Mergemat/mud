@@ -938,10 +938,32 @@ fn detail(out: &mut String, v: &Value) {
 }
 
 fn compare(v: &Value) -> String {
+    let mut focused = String::new();
+    if let Some(windows) = v["windows"].as_array() {
+        focused
+            .push_str("start s    end s         Δ dB      L dB      R dB     B−A dBFS      corr");
+        for row in windows {
+            let _ = write!(
+                focused,
+                "\n{:<10} {:<10} {:>7} {:>9} {:>9} {:>12} {:>9}",
+                decimal(&row["start_s"], 6),
+                decimal(&row["end_s"], 6),
+                signed(&row["gain_db"]),
+                signed(&row["left_gain_db"]),
+                signed(&row["right_gain_db"]),
+                decimal(&row["difference_dbfs"], 2),
+                decimal(&row["correlation"], 4)
+            );
+        }
+        if v.get("a").is_none() {
+            return focused;
+        }
+        focused.push('\n');
+    }
     let s = &v["spectral_change"];
     let d = &v["changes"];
     let mut out = format!(
-        "A {} LUFS  B {} LUFS  match {} dB ({})  correlation {}\nB−A {} dBFS RMS  matched {} dBFS  level {} dB  high/low {} dB",
+        "{focused}A {} LUFS  B {} LUFS  match {} dB ({})  correlation {}\nB−A {} dBFS RMS  matched {} dBFS  level {} dB  high/low {} dB",
         decimal(&v["a"]["lufs"], 2),
         decimal(&v["b"]["lufs"], 2),
         signed(&v["match_gain_db"]),

@@ -128,18 +128,64 @@ fn shrink(v: &mut Value) {
                     map.entry("bins").or_insert(json!(n));
                 }
             }
+            if map.get("windows").is_some_and(Value::is_array)
+                && map.contains_key("sample_rate")
+                && let Some(Value::Array(rows)) = map.remove("windows")
+            {
+                map.insert("count".into(), json!(rows.len()));
+                map.insert(
+                    "columns".into(),
+                    json!([
+                        "start_s", "end_s", "gain_dB", "L_dB", "R_dB", "B-A_dBFS", "corr"
+                    ]),
+                );
+                map.insert(
+                    "table".into(),
+                    Value::Array(
+                        rows.iter()
+                            .map(|r| {
+                                json!([
+                                    r["start_s"],
+                                    r["end_s"],
+                                    r["gain_db"],
+                                    r["left_gain_db"],
+                                    r["right_gain_db"],
+                                    r["difference_dbfs"],
+                                    r["correlation"]
+                                ])
+                            })
+                            .collect(),
+                    ),
+                );
+            }
             if map.contains_key("together")
                 && map["count"] != 1
                 && let Some(Value::Array(rows)) = map.remove("rows")
             {
                 // Compact form keeps measurements for several frequencies even
                 // under a small output budget. --fields reads the original rows.
+                if map.contains_key("rates") {
+                    for key in ["kernel_hash", "block", "aligned", "warmup_frames", "frames"] {
+                        map.remove(key);
+                    }
+                    if map["fixed"] == json!([]) {
+                        map.remove("fixed");
+                    }
+                }
                 let mut groups = Vec::new();
                 let mut table = Vec::new();
                 for row in rows.iter().take(8) {
                     let group = row["series"].as_u64().unwrap_or_default() as usize;
                     if group >= groups.len() {
-                        groups.push(json!([row["input_dbfs"], row["settings"]]));
+                        let mut meta = vec![row["input_dbfs"].clone(), row["settings"].clone()];
+                        if map.contains_key("rates") {
+                            meta.extend([
+                                row["rate"].clone(),
+                                row["start_s"].clone(),
+                                row["end_s"].clone(),
+                            ]);
+                        }
+                        groups.push(Value::Array(meta));
                     }
                     table.push(json!([
                         group,
@@ -150,7 +196,12 @@ fn shrink(v: &mut Value) {
                         row["thd_db"]
                     ]));
                 }
-                map.insert("groups_dbfs_settings".into(), json!(groups));
+                let key = if map.contains_key("rates") {
+                    "groups_dbfs_settings_rate_start_s_end_s"
+                } else {
+                    "groups_dbfs_settings"
+                };
+                map.insert(key.into(), json!(groups));
                 map.insert(
                     "columns".into(),
                     json!(["group", "Hz", "L_dB", "R_dB", "L_deg", "THD_L_dB"]),
@@ -392,6 +443,16 @@ impl Display {
                     .any(|s| s.trim().split('.').next() == Some(key))
             })
     }
+    /// An explicit field outside the selection, file or full report always
+    /// wins over a focused query, even in combination with a byte budget.
+    pub fn can_limit_to(&self, fields: &[&str]) -> bool {
+        !self.full
+            && self.save.is_none()
+            && self.fields.as_ref().is_none_or(|keys| {
+                keys.split(',')
+                    .all(|s| fields.contains(&s.trim().split('.').next().unwrap_or("")))
+            })
+    }
     pub fn validate(&self) -> Result<()> {
         if !self.full {
             ensure!(
@@ -493,13 +554,18 @@ impl Display {
             "latency_samples",
             "saved",
             "plot",
-            "points",
-            "detail",
             "columns",
             "groups_dbfs_settings",
+            "groups_dbfs_settings_rate_start_s_end_s",
+            "rates",
             "table",
+            "windows",
+            "periods",
+            "rows",
             "rows_omitted",
             "count",
+            "points",
+            "detail",
             "clips",
             "input_count",
             "ranges",

@@ -7,6 +7,12 @@ pub fn comparison(a: &Audio, v: &Value, m: &DifferenceMap, dest: &Path) -> Resul
     let info = &m.summary;
     let nyq = f64::from(a.rate) / 2.;
     let seconds = (a.frames() - 1).max(1) as f64 / a.rate as f64;
+    let windows = array(&v["windows"]);
+    let extra = if windows.is_empty() {
+        0
+    } else {
+        64 + 32 * windows.len() as u32
+    };
     let mut fig = Figure::new(
         "Spectral change",
         &format!(
@@ -21,7 +27,7 @@ pub fn comparison(a: &Audio, v: &Value, m: &DifferenceMap, dest: &Path) -> Resul
             metric(&v["b"]["lufs"]),
             metric(&v["difference_dbfs"])
         ),
-        1176,
+        1176 + extra,
     );
     let level = Y {
         top: 143.,
@@ -154,6 +160,93 @@ pub fn comparison(a: &Audio, v: &Value, m: &DifferenceMap, dest: &Path) -> Resul
             style.color(m.cells[row * m.width + i % m.width] as f64)
         }),
     )?;
+    if !windows.is_empty() {
+        let cols = [
+            L,
+            L + 245.,
+            L + 384.,
+            L + 502.,
+            L + 617.,
+            L + 736.,
+            L + 856.,
+            L + W,
+        ];
+        for (i, title) in [
+            "Start   /   s",
+            "End   /   s",
+            "Stereo dB",
+            "L dB",
+            "R dB",
+            "Mid dB",
+            "Side dB",
+            "B−A   /   dBFS",
+        ]
+        .iter()
+        .enumerate()
+        {
+            fig.text(
+                cols[i],
+                1189.,
+                title,
+                16,
+                MUTED,
+                if i == 0 { "start" } else { "end" },
+            );
+        }
+        for (i, row) in windows.iter().enumerate() {
+            let line = 1221. + 32. * i as f64;
+            let color = [CYAN, AMBER, "#b99afb", "#9ee7be"][i % 4];
+            fig.line(L, line - 23., L + W, line - 23., GRID);
+            fig.text(
+                L,
+                line,
+                &format!("{:.6}", num(&row["start_s"])),
+                17,
+                color,
+                "start",
+            );
+            fig.text(
+                cols[1],
+                line,
+                &format!("{:.6}", num(&row["end_s"])),
+                17,
+                color,
+                "end",
+            );
+            for (k, key) in [
+                "gain_db",
+                "left_gain_db",
+                "right_gain_db",
+                "mid_gain_db",
+                "side_gain_db",
+                "difference_dbfs",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let value = row[key]
+                    .as_f64()
+                    .map(|db| format!("{db:+.3}"))
+                    .unwrap_or_else(|| "–".to_owned());
+                fig.text(
+                    cols[k + 2],
+                    line,
+                    &value,
+                    17,
+                    if k == 0 { color } else { INK },
+                    "end",
+                );
+            }
+            let x = L + W * (num(&row["start_s"]) / seconds).min(1.);
+            let end = L + W * (num(&row["end_s"]) / seconds).min(1.);
+            let w = (end - x).max(1.);
+            let _ = write!(
+                fig.0,
+                r#"<rect x="{x}" y="{}" width="{w}" height="{}" fill="{color}" fill-opacity=".07" stroke="{color}" stroke-opacity=".78" stroke-width="1"/>"#,
+                style.top, style.rows
+            );
+        }
+    }
     if let Some(t) = event["at_s"].as_f64() {
         let x = L + W * t / seconds;
         let _ = write!(fig.0, r#"<path d="M{x} 694l-5 -8h10Z" fill="{AMBER}"/>"#);

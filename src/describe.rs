@@ -72,7 +72,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "compare" => (
             "dry.wav wet.wav [--hz 3200,16000] [--plot change.png]",
-            "Aligned equal-length WAVs. Stereo Welch levels, change and B−A energy. Query up to 64 bins. points.0.hz reports actual frequency, points.0.delta_db is null below the input gate. detail.loss, detail.gain and detail.peak locate events. --save includes all detail.hz, a_dbfs, b_dbfs, delta_db and residual_dbfs bins. --difference diff.wav writes B−A. --match matched.wav level-matches B.",
+            "Aligned equal-length WAVs. --window 0.103..0.115,0.6..0.68 measures local RMS gain, e.g. windows.0.left_gain_db or windows.1.side_gain_db. Stereo Welch levels, change and B−A energy. Query up to 64 bins. points.0.hz reports actual frequency, points.0.delta_db is null below the input gate. detail.loss, detail.gain and detail.peak locate events. --save includes all detail.hz, a_dbfs, b_dbfs, delta_db and residual_dbfs bins. --difference diff.wav writes B−A. --match matched.wav level-matches B.",
         ),
         "bench" => (
             "FILE --rate 48000 --block 128 --iterations 20000 --automate",
@@ -132,7 +132,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "probe" => (
             "FILE --hz 440,3200,12000 --db -18,-6 --plot gain.png",
-            "Tests each sine independently or fits all at once with --together. --db is peak dBFS per tone. --vary id=0,0.5,1 tries three settings. Aligns latency, discards --warmup, then measures --seconds. rows.0.left.gain_db and phase_deg are relative to dry. THD and THD+N use the left channel for isolated tones only. No WAV files.",
+            "Tests each sine independently or fits all at once with --together. --db is peak dBFS per tone. --vary id=0,0.5,1 tries three settings. Aligns latency, discards --warmup, then measures --seconds. Use --rate 44100,48000,192000 for rate checks. To compare attack and sustain in one pass, replace warmup and seconds with --window 0.003..0.015,0.5..0.58 (seconds from onset). rows.0.left.gain_db and phase_deg are relative to dry. THD and THD+N use the left channel for isolated tones only. No WAV files.",
         ),
         "sweep" => (
             "FILE --vary mix=0,0.5,1 --input dry.wav",
