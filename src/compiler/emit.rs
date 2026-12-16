@@ -2,6 +2,8 @@ use super::ast::Type;
 use super::ir::*;
 use std::fmt::Write;
 
+mod controls;
+
 const PRELUDE: &str = include_str!("kernel.inc");
 
 fn ctype(t: Type) -> &'static str {
@@ -152,7 +154,7 @@ fn hop_values(p: &Program) -> Vec<(&'static str, String)> {
     values
 }
 
-fn spread_stage(out: &mut String, p: &Program) {
+fn spread_stage(out: &mut String, p: &Program, controls: &str) {
     let mut names = hop_values(p)
         .into_iter()
         .map(|(_, name)| name)
@@ -167,6 +169,9 @@ fn spread_stage(out: &mut String, p: &Program) {
             if (stage == 0) {
                 sp.forward();
 "#);
+    for line in controls.lines() {
+        writeln!(out, "    {line}").unwrap();
+    }
     writeln!(out, "                pending = {{{}}};", names.join(", ")).unwrap();
     out.push_str(
         r#"                active = true;
@@ -301,55 +306,7 @@ pub(super) fn kernel(p: &Program) -> String {
             instruction(&mut out, "        ", inst, p);
         }
     }
-    // A smoothed value changes only for the duration of a ramp. Calculate
-    // control-only math once on stationary blocks, and once per changing
-    // frame while moving. Keep the last result until the next target arrives.
-    let ramps = p
-        .params
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| p.smooth_ms > 0.0)
-        .map(|(i, _)| i)
-        .collect::<Vec<_>>();
-    if !ramps.is_empty() {
-        out.push_str("        int controlFrames = 1;\n");
-        for i in &ramps {
-            writeln!(
-                out,
-                "        controlFrames = std::max(controlFrames, ramp{i}.remaining);"
-            )
-            .unwrap();
-            writeln!(out, "        [[maybe_unused]] float p{i}{{}};").unwrap();
-        }
-        for inst in &p.body {
-            if let Inst::Def(v, _) = inst
-                && v.rate == Rate::Control
-            {
-                writeln!(
-                    out,
-                    "        [[maybe_unused]] {} {}{{}};",
-                    ctype(v.ty),
-                    var(*v)
-                )
-                .unwrap();
-            }
-        }
-    }
-    out.push_str("        for (int frame = 0; frame < frames; ++frame) {\n");
-    if !ramps.is_empty() {
-        out.push_str("            if (frame < controlFrames) {\n");
-        for i in &ramps {
-            writeln!(out, "                p{i} = ramp{i}.advance();").unwrap();
-        }
-        for inst in &p.body {
-            if let Inst::Def(v, op) = inst
-                && v.rate == Rate::Control
-            {
-                writeln!(out, "                {} = {};", var(*v), expression(op, p)).unwrap();
-            }
-        }
-        out.push_str("            }\n");
-    }
+    let hop_controls = controls::begin_loop(&mut out, p);
     for inst in &p.body {
         if matches!(inst,Inst::Def(v,_) if v.rate == Rate::Frame) {
             instruction(&mut out, "            ", inst, p);
@@ -366,12 +323,16 @@ pub(super) fn kernel(p: &Program) -> String {
 "#,
         );
         if p.spread {
-            spread_stage(&mut out, p);
+            spread_stage(&mut out, p, &hop_controls);
         } else {
             out.push_str(
                 r#"            if (!sp.due()) continue;
             sp.forward();
-            constexpr bool stereo = Stereo;
+"#,
+            );
+            out.push_str(&hop_controls);
+            out.push_str(
+                r#"            constexpr bool stereo = Stereo;
             for (int k = 0; k < Spectral::bins; ++k) {
 "#,
             );
