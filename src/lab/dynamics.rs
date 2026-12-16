@@ -370,7 +370,7 @@ impl AddAssign for Pair {
 }
 
 impl Pair {
-    fn measure(a: Stereo<'_>, b: Stereo<'_>, span: Range<usize>) -> Self {
+    pub(super) fn measure(a: Stereo<'_>, b: Stereo<'_>, span: Range<usize>) -> Self {
         let mut p = Self::default();
         for i in span {
             p.push([a.0[i], a.1[i]], [b.0[i], b.1[i]]);
@@ -418,16 +418,36 @@ pub fn compare_window(
         span.end,
         a.0.len()
     );
-    pair_report(Pair::measure(a, b, span.clone()), rate, span)
+    pair_report(Pair::measure(a, b, span.clone()), rate, span, None)
 }
 
-pub(super) fn pair_report(pair: Pair, rate: u32, span: Range<usize>) -> anyhow::Result<Value> {
+pub(super) fn pair_report(
+    pair: Pair,
+    rate: u32,
+    span: Range<usize>,
+    gain_gate_dbfs: Option<f64>,
+) -> anyhow::Result<Value> {
     anyhow::ensure!(
         pair.residual.is_finite(),
         "comparison requires finite samples"
     );
     let level = |e: f64| db((e / span.len() as f64).sqrt());
-    let gain = |x: f64, y: f64| db((y / x).sqrt());
+    // Gate the measured component on each side. A loud mid cannot provide
+    // support for the side ratio, or vice versa. Keep absolute levels intact.
+    let minimum = gain_gate_dbfs.map_or(0., |gate| span.len() as f64 * 10f64.powf(gate / 10.));
+    let supported = |x: f64, y: f64| x >= minimum && y >= minimum;
+    let gain = |x: f64, y: f64| {
+        if supported(x, y) {
+            db((y / x).sqrt())
+        } else {
+            None
+        }
+    };
+    let correlation = if supported(pair.a.energy(), pair.b.energy()) {
+        pair.correlation()
+    } else {
+        None
+    };
     let summary = |l: Level| {
         json!({
             "rms_dbfs": level(l.energy()), "peak_dbfs": db(l.peak),
@@ -443,7 +463,7 @@ pub(super) fn pair_report(pair: Pair, rate: u32, span: Range<usize>) -> anyhow::
         "gain_db":gain(pair.a.energy(),pair.b.energy()),
         "left_gain_db":gain(pair.a.left,pair.b.left),"right_gain_db":gain(pair.a.right,pair.b.right),
         "mid_gain_db":gain(pair.a.mid,pair.b.mid),"side_gain_db":gain(pair.a.side,pair.b.side),
-        "difference_rms":delta,"difference_dbfs":db(delta),"correlation":pair.correlation(),
+        "difference_rms":delta,"difference_dbfs":db(delta),"correlation":correlation,
         "a":summary(pair.a), "b":summary(pair.b)
     }))
 }

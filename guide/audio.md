@@ -97,7 +97,7 @@ wave decay out/ir.wav --period-ms 410 --start-ms 400 --plot out/repeats.png
 
 ## Bands
 
-`wave compare dry.wav wet.wav --bands 3000..5000,11000..18500` measures stereo RMS change in two passbands, in Hz. Align the renders first. Each range uses the `focus` filter, with four-bin cosine shoulders outside the edges and `--fft 4096` by default. Overlapping filters share energy. Use `--fields bands.gain_db` for all changes, `bands.0.a.rms_dbfs` for the first dry level. B−A measures the raw residual. A silent side gives a null gain. Add `--window 0.1..0.13,0.3..0.5` to measure the filtered audio in sample-aligned regions. Rows follow band order, then window order. `--plot change.png` includes measured levels and the residual map.
+`wave compare dry.wav wet.wav --bands 3000..5000,11000..18500` measures stereo RMS change in two passbands, in Hz. Align the renders first. Each range uses the `focus` filter, with four-bin cosine shoulders outside the edges and `--fft 4096` by default. Overlapping filters share energy. Use `--fields bands.gain_db` for all changes, `bands.0.a.rms_dbfs` for the first dry level. B−A measures the raw residual. Band gain is null if either component is below −120 dBFS RMS. Correlation uses the same gate for stereo RMS. Add `--window 0.1..0.13,0.3..0.5` to measure the filtered audio in sample-aligned regions. Rows follow band order, then window order. `--plot change.png` includes measured levels and the residual map.
 
 ## Compare
 

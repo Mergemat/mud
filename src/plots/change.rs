@@ -290,10 +290,11 @@ pub fn comparison(a: &Audio, v: &Value, m: &DifferenceMap, dest: &Path) -> Resul
             L + W,
             y,
             &format!(
-                "FFT {}   ·   {:.3} Hz/bin   ·   {:.2} Hz shoulders{note}",
+                "FFT {}   ·   {:.3} Hz/bin   ·   {:.2} Hz shoulders   ·   Δ gate {:.0} dBFS{note}",
                 bands[0]["fft_size"],
                 num(&bands[0]["bin_hz"]),
-                num(&bands[0]["transition_hz"])
+                num(&bands[0]["transition_hz"]),
+                num(&bands[0]["gain_gate_dbfs"])
             ),
             16,
             MUTED,

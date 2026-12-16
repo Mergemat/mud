@@ -72,7 +72,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "compare" => (
             "dry.wav wet.wav [--bands 3000..5000,11000..18500] [--plot change.png]",
-            "Aligned WAVs of equal length and rate. --bands measures RMS gain through the same filters as focus. --fft 4096. --fields bands.gain_db or bands.0.a.rms_dbfs. --window 0.103..0.115,0.6..0.68 limits measurements in seconds. With both, rows are band then window. --hz 3200,16000 queries stereo Welch bins. points.delta_db is null below the input gate. detail.loss, detail.gain and detail.peak locate changes. --save includes detail.hz, a_dbfs, b_dbfs, delta_db and residual_dbfs. --difference diff.wav writes B−A. --match matched.wav level-matches B.",
+            "Aligned WAVs of equal length and rate. --bands measures RMS gain through the same filters as focus. Band gain needs both levels at or above -120 dBFS. --fft 4096. --fields bands.gain_db or bands.0.a.rms_dbfs. --window 0.103..0.115,0.6..0.68 limits measurements in seconds. With both, rows are band then window. --hz 3200,16000 queries stereo Welch bins. points.delta_db is null below the input gate. detail.loss, detail.gain and detail.peak locate changes. --save includes detail.hz, a_dbfs, b_dbfs, delta_db and residual_dbfs. --difference diff.wav writes B−A. --match matched.wav level-matches B.",
         ),
         "bench" => (
             "FILE --rate 48000 --block 128 --iterations 20000 --automate",

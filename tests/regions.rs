@@ -47,6 +47,62 @@ fn fixture(dir: &Path) {
     }
 }
 #[test]
+fn focused_bands_reject_unsupported_boosts_and_cuts_but_keep_absolute_levels() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    // Both inputs contain the same 6 kHz carrier. The tiny 9 kHz component
+    // is present in A first, then B. Stay a full FFT from the transition.
+    for (file, wet) in [("a.wav", false), ("b.wav", true)] {
+        let mut wav = hound::WavWriter::create(
+            root.join(file),
+            hound::WavSpec {
+                channels: 2,
+                sample_rate: 48000,
+                bits_per_sample: 32,
+                sample_format: hound::SampleFormat::Float,
+            },
+        )
+        .unwrap();
+        for i in 0..28800 {
+            let phase = std::f64::consts::TAU * i as f64 / 48000.;
+            let level = if wet == (i < 14400) { 0.05 } else { 5e-8 };
+            let sample = (0.5 * (6000. * phase).sin() + level * (9000. * phase).sin()) as f32;
+            wav.write_sample(sample).unwrap();
+            wav.write_sample(sample).unwrap();
+        }
+        wav.finalize().unwrap();
+    }
+    let windows = "0.1..0.2,0.4..0.5";
+    let bands = "8400..9600,5700..6300";
+    let result = json(
+        root,
+        windows,
+        &["--bands", bands, "--full", "--fields", "bands,windows"],
+    );
+    for i in [0, 1] {
+        let row = &result["bands"][i];
+        assert_eq!(row["gain_gate_dbfs"], -120.);
+        for key in [
+            "gain_db",
+            "left_gain_db",
+            "right_gain_db",
+            "mid_gain_db",
+            "correlation",
+        ] {
+            assert!(row.get(key).unwrap().is_null(), "{key} = {}", row[key]);
+        }
+        let (weak, loud) = if i == 0 { ("a", "b") } else { ("b", "a") };
+        let actual = row[weak]["rms_dbfs"].as_f64().unwrap();
+        assert!((-170.0..-120.0).contains(&actual));
+        for level in [&row[loud]["rms_dbfs"], &row["difference_dbfs"]] {
+            assert!((level.as_f64().unwrap() + 29.0309).abs() < 0.0001);
+        }
+        assert!(result["bands"][i + 2]["gain_db"].as_f64().unwrap().abs() < 1e-5);
+        assert!(result["windows"][i]["gain_db"].is_number());
+    }
+}
+
+#[test]
 fn compare_regions_round_to_adjacent_samples_and_report_stereo_nulls() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

@@ -10,7 +10,7 @@ use std::{f64::consts::PI, sync::Arc};
 const WIDTH: usize = 1050;
 const HEIGHT: usize = 350;
 const FLOOR: f64 = -160.;
-const INPUT_GATE: f64 = -120.;
+pub(super) const INPUT_GATE: f64 = -120.;
 const SUPPORT: f64 = -96.;
 type Stereo<'a> = (&'a [f32], &'a [f32]);
 

@@ -222,6 +222,7 @@ fn shrink(v: &mut Value) {
                 if let Some(first) = bands.first() {
                     map.insert("fft_size".into(), first["fft_size"].clone());
                     map.insert("bin_hz".into(), first["bin_hz"].clone());
+                    map.insert("gain_gate_dbfs".into(), first["gain_gate_dbfs"].clone());
                 }
                 if !warnings.is_empty() {
                     map.insert("band_warnings".into(), Value::Array(warnings));

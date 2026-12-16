@@ -258,6 +258,8 @@ impl std::str::FromStr for Band {
 /// Measure both sides of a comparison through the same filters as focus.
 /// Filter before slicing so a transient just outside a time selection is
 /// treated identically to the corresponding part of the audition clip.
+/// A ratio requires at least -120 dBFS RMS on both sides, independently
+/// per component. Correlation requires the same support in stereo RMS.
 pub fn compare_bands(
     a: Stereo<'_>,
     b: Stereo<'_>,
@@ -266,7 +268,10 @@ pub fn compare_bands(
     bands: &[Band],
     windows: &[std::ops::Range<usize>],
 ) -> Result<Vec<Value>> {
-    use super::dynamics::{Pair, pair_report};
+    use super::{
+        difference::INPUT_GATE,
+        dynamics::{Pair, pair_report},
+    };
     check_stereo(a.0, a.1, rate)?;
     check_stereo(b.0, b.1, rate)?;
     let n = a.0.len();
@@ -313,11 +318,13 @@ pub fn compare_bands(
     let mut rows = Vec::with_capacity(bands.len() * windows.len());
     for ((gains, spec), results) in designs.into_iter().zip(pairs) {
         for (pair, window) in results.into_iter().zip(windows) {
-            let mut row = if gains.is_empty() {
-                super::compare_window(a, b, rate, window.clone())?
+            let pair = if gains.is_empty() {
+                Pair::measure(a, b, window.clone())
             } else {
-                pair_report(pair, rate, window.clone())?
+                pair
             };
+            let mut row = pair_report(pair, rate, window.clone(), Some(INPUT_GATE))?;
+            row["gain_gate_dbfs"] = json!(INPUT_GATE);
             row.as_object_mut()
                 .unwrap()
                 .extend(spec.as_object().unwrap().clone());
@@ -376,9 +383,26 @@ mod tests {
                 let (al, ar, _) = isolate(&dry, &zero, RATE, 128, low, high).unwrap();
                 let (bl, br, _) = isolate(&wet, &dry, RATE, 128, low, high).unwrap();
                 for (slot, w) in windows.iter().enumerate() {
-                    let expected =
+                    let mut expected =
                         crate::lab::compare_window((&al, &ar), (&bl, &br), RATE, w.clone())
                             .unwrap();
+                    // The raw time-domain oracle has no filter support gate.
+                    // Apply the published cutoff to its independent readings.
+                    for (ratio, level) in [
+                        ("gain_db", "rms_dbfs"),
+                        ("correlation", "rms_dbfs"),
+                        ("left_gain_db", "left_dbfs"),
+                        ("right_gain_db", "right_dbfs"),
+                        ("mid_gain_db", "mid_dbfs"),
+                        ("side_gain_db", "side_dbfs"),
+                    ] {
+                        if ["a", "b"]
+                            .iter()
+                            .any(|&k| expected[k][level].as_f64().is_none_or(|x| x < -120.))
+                        {
+                            expected[ratio] = Value::Null;
+                        }
+                    }
                     let actual = &rows[group * windows.len() + slot];
                     for (key, value) in expected.as_object().unwrap() {
                         assert_eq!(
@@ -391,6 +415,43 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn support_is_independent_for_stereo_channels_and_mid_side() {
+        let measure = |[l, r]: [f32; 2], [x, y]: [f32; 2]| {
+            compare_bands(
+                (&[l; 64], &[r; 64]),
+                (&[x; 64], &[y; 64]),
+                RATE,
+                64,
+                &[Band(0., 24000.)],
+                &[],
+            )
+            .unwrap()
+            .pop()
+            .unwrap()
+        };
+        let row = measure([1e-7, 0.5], [0.01, 0.25]);
+        assert!(row["left_gain_db"].is_null());
+        assert!(row["a"]["left_dbfs"].as_f64().unwrap() < -120.);
+        near(&row["right_gain_db"], -20. * 2f64.log10(), 1e-12);
+        assert!(row["gain_db"].is_number() && row["correlation"].is_number());
+        for sign in [-1., 1.] {
+            let row = measure([0.25, 0.5], [0.25000006, sign * 0.25]);
+            assert_eq!(row["side_gain_db"].is_null(), sign > 0.);
+            assert_eq!(row["mid_gain_db"].is_null(), sign < 0.);
+        }
+        let unsupported = measure([0.9e-6; 2], [2.2e-6; 2]);
+        assert!(unsupported["gain_db"].is_null() && unsupported["correlation"].is_null());
+        let supported = measure([1.1e-6; 2], [2.2e-6; 2]);
+        near(&supported["gain_db"], 20. * 2f64.log10(), 1e-12);
+        near(&supported["correlation"], 1., 1e-12);
+        // An explicit raw interval retains the exact mathematical ratio.
+        let quiet = &[0.9e-6; 64][..];
+        let raw = crate::lab::compare_window((quiet, quiet), (quiet, quiet), RATE, 0..64).unwrap();
+        near(&raw["gain_db"], 0., 1e-12);
+        near(&raw["correlation"], 1., 1e-12);
     }
 
     #[test]

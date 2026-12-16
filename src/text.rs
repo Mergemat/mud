@@ -990,9 +990,10 @@ fn compare(v: &Value) -> String {
         let timed = v["windows"].is_array();
         let _ = write!(
             focused,
-            "Focus  FFT {}  {} Hz/bin  RMS dBFS, gain dB\n     Low Hz    High Hz",
+            "Focus  FFT {}  {} Hz/bin  RMS dBFS, gain dB  gate {} dBFS\n     Low Hz    High Hz",
             val(&bands[0], "fft_size"),
-            decimal(&bands[0]["bin_hz"], 3)
+            decimal(&bands[0]["bin_hz"], 3),
+            decimal(&bands[0]["gain_gate_dbfs"],0)
         );
         if timed {
             focused.push_str("    Start s      End s");
