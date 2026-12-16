@@ -566,6 +566,14 @@ pub struct Validation {
     /// Test the live web player at a fixed audio checkpoint, returning JSON
     #[arg(long, requires = "play")]
     script: Option<PathBuf>,
+    /// Run a trusted web test with a steppable offline audio clock (implies --play)
+    #[arg(
+        long,
+        requires = "web",
+        conflicts_with = "script",
+        value_name = "FILE.js"
+    )]
+    timeline: Option<PathBuf>,
     /// Open each packaged editor, automate a control and verify full-rate metering
     #[arg(long, conflicts_with = "web")]
     editor: bool,
@@ -584,7 +592,7 @@ pub fn validate(c: &Compiled, settings: &Validation) -> Result<Value> {
     let out = &settings.out;
     let web = settings.web.as_deref();
     let bpm = settings.bpm;
-    let play = settings.play;
+    let play = settings.play || settings.timeline.is_some();
     if let Some(player) = web {
         ensure!(
             player.is_file(),
@@ -715,7 +723,11 @@ pub fn validate(c: &Compiled, settings: &Validation) -> Result<Value> {
         cmd.env("WAVE_TOOLS_DIR", sdk::toolchain()?.canonicalize()?)
             .arg(&player)
             .arg("--play");
-        let result = run_ui(&mut cmd, &player, settings.script.as_deref())?;
+        if settings.timeline.is_some() {
+            cmd.arg("--timeline");
+        }
+        let script = settings.timeline.as_deref().or(settings.script.as_deref());
+        let result = run_ui(&mut cmd, &player, script)?;
         ensure!(
             ["ok", "continuous", "bypass", "wav_import", "restore"]
                 .iter()

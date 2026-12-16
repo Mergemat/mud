@@ -125,6 +125,53 @@ The harness activates the Play button, changes the first editable control, engag
 
 On the test Mac, Pulse delivered 24 stereo windows, 24 spectra and 22 matching overlaps, with four complete windows in bypass. Callback counts can vary. Use the numeric comparison above for independent latency verification. The offline check measures transport behavior and data flow. It cannot predict real-time glitches, output-device latency or browser policies for physical user gestures.
 
+### Test a moving meter
+
+Run a trusted JavaScript file in a muted offline WebKit player on macOS.
+The `--timeline` option implies `--play`. Choose one of `--script` and
+`--timeline`. Both start at the same checkpoint. Only the latter provides
+`WaveTest`, a local argument that the production page never receives.
+
+```sh
+wave web examples/Trace.wave --out dist/Trace.html
+wave validate examples/Trace.wave --web dist/Trace.html --timeline test.js --fields playback.script
+```
+
+Save this as `test.js` to check the actual editor's numeric cursor across
+successive windows while the same processor instance keeps running.
+
+```js
+const child = document.querySelector('#editor').contentDocument
+const read = () => child.getElementById('reading').dataset
+const before = await WaveTest.advance()
+const next = await WaveTest.advance(3)
+if (next.end_frame <= before.end_frame || +read().end !== next.end_frame)
+  throw Error('Stale meter')
+return { frame: next.context_frame, hz: +read().hz, rms: next.rms_dbfs.output }
+```
+
+Each step advances the offline graph by 4,096 samples at 48 kHz. Call
+`await WaveTest.advance(n)` for a positive integer number of steps, one
+by default, up to 32 in total. Calls must run in sequence. Change controls
+through the editor or `Wave.begin`, `Wave.set` and `Wave.end`. Bypass via
+`WavePlayer.setBypass(true)`. Keep the transport playing, the same source
+selected and monitor gain muted. Allow at least three windows for the
+bypass fade and a settled history. Long-latency processors may need more.
+
+The clock moves only on request while the script runs. Each call waits
+for a fresh measurement and the editor's animation queue. The returned
+`context_frame` is the exact offline frame. The measurement's `end_frame`
+uses the current editor segment, which can lag the clock through latency,
+pause or batched updates. `valid_frames` counts available sample pairs.
+`bypass` is the requested state. Compare `rms_dbfs.difference` against
+the actual signal to verify the result. Zero energy reads as `null`.
+
+`playback.timeline` reports requested windows and final test position.
+`playback.frames` includes the reserved tail of the offline render,
+180,224 frames with a timeline and 49,152 otherwise. No audio buffers,
+frame-by-frame event logs or images are returned unless the author adds
+them to the script result.
+
 ## Live editor analysis
 
 A custom editor can compare input and output at the full audio context rate. For example, draw a display of the gain change at 1 kHz.

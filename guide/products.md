@@ -33,7 +33,21 @@ if (!graph?.width) throw Error('Missing canvas')
 return { width: graph.width, count: child.Wave.params.length }
 ```
 
-The UI runs with the audio clock held at frame 45,056. Don’t wait for future audio frames inside the test. `--fields playback.script,playback.checkpoint` also returns the aligned input, output and residual RMS at that instant, before the muted monitor. Use `snapshot --time` to test another instant.
+The UI runs with the audio clock held at frame 45,056. Don’t wait for future audio frames inside the test. `--fields playback.script,playback.checkpoint` also returns the aligned input, output and residual RMS at that instant, before the muted monitor. For moving meters see `wave guide timeline`.
+
+## Timeline
+
+`wave validate Name.wave --web Name.html --timeline test.js --fields playback.script` runs a trusted test in muted WebKit on macOS. In `test.js` change a control or bypass, then advance measured audio.
+
+```js
+const wet = await WaveTest.advance(2)
+WavePlayer.setBypass(true)
+const dry = await WaveTest.advance(3)
+if (dry.rms_dbfs.difference !== null) throw Error('Bypass changed audio')
+return [wet.rms_dbfs, dry.rms_dbfs]
+```
+
+Each step advances 4,096 samples at 48 kHz. Default one step, 32 total. Keep playback running. Await calls in order. Results include `context_frame`, `end_frame` of the latest editor measurement, `valid_frames`, `bypass` and `rms_dbfs` (input, output, difference, null at silence). Allow time for fades and plugin latency. Read your UI in `document.querySelector('#editor').contentDocument`.
 
 ## Player
 

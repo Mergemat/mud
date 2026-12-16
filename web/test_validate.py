@@ -109,8 +109,10 @@ class Validation(unittest.TestCase):
         target = self.build("NoControls", source=source)
         self.assertEqual(self.verify(target)["parameters"], 0)
 
-    def play(self, page, fail=None, script=None):
+    def play(self, page, fail=None, script=None, timeline=False):
         command = [ROOT / "ui/runner/run.sh", page, "--play"]
+        if timeline:
+            command.append("--timeline")
         if script:
             test = self.work / "web checks.js"
             test.write_text(script)
@@ -126,7 +128,7 @@ class Validation(unittest.TestCase):
         for key in ("ok", "continuous", "pause_resume", "bypass", "wav_import", "restore"):
             self.assertIs(report[key], True)
         self.assertEqual(report["monitor_peak"], 0)
-        self.assertEqual((report["mode"], report["rate"], report["frames"]), ("offline", 48000, 49152))
+        self.assertEqual((report["mode"], report["rate"], report["frames"]), ("offline", 48000, 180224 if timeline else 49152))
         self.assertGreater(report["bypass_callbacks"], 0)
         self.assertGreaterEqual(report["overlaps"], 6)
         self.assertGreaterEqual(report["spectrum_callbacks"], 8)
@@ -179,6 +181,61 @@ class Validation(unittest.TestCase):
         self.assertEqual(levels["output"], levels["input"])
         self.assertIsNone(levels["difference"])
         self.assertEqual(result["monitor_peak"], 0)
+
+    @unittest.skipUnless(sys.platform == "darwin", "WKWebView needs macOS")
+    def test_timeline(self):
+        source = self.work / "SweepControl.wave"
+        source.write_text('plugin SweepControl "Wswc" { param level: Float = 1 in 0..1; '
+                          'process { output = input * level; } }')
+        page = self.build("SweepControl", source=source) / "page.html"
+        data = self.play(page, timeline=True, script="""
+            const measure = async n => {
+                const s = await WaveTest.advance(n)
+                return [s.context_frame, s.end_frame, s.bypass, s.rms_dbfs]
+            }
+            Wave.begin("level")
+            Wave.set("level", 0.25)
+            Wave.end("level")
+            const wet = await measure(3)
+            WavePlayer.setBypass(true)
+            const dry = await measure(3)
+            WavePlayer.setBypass(false)
+            const back = await measure(3)
+            return [wet, dry, back]
+        """)
+        rows = data["script"]
+        self.assertEqual(data["timeline"], {"windows": 9, "context_frame": 45056 + 9 * 4096})
+        self.assertEqual([r[0] for r in rows], [57344, 69632, 81920])
+        self.assertLess(rows[0][1], rows[1][1])
+        self.assertLess(rows[1][1], rows[2][1])
+        self.assertEqual([r[2] for r in rows], [False, True, False])
+        for i, row in enumerate(rows):
+            level = row[3]
+            self.assertAlmostEqual(level["output"] - level["input"], 0 if i == 1 else -12.0412, delta=0.001)
+        self.assertIsNone(rows[1][3]["difference"])
+        for request in ("-1", "0.25", "33", "0", "'2'"):
+            self.play(page, fail="at most 32 total", script=f"await WaveTest.advance({request})", timeline=True)
+        self.play(page, fail="Await each", timeline=True,
+                  script="await Promise.all([WaveTest.advance(), WaveTest.advance()])")
+        self.play(page, fail="before returning", timeline=True,
+                  script="WaveTest.advance(); return true")
+        self.play(page, fail="at most 32 total", timeline=True,
+                  script="await WaveTest.advance(32); return WaveTest.advance()")
+        for bundle in [self.lumen, self.ember]:
+            continued = self.play(bundle / "page.html", timeline=True,
+                                  script="return (await WaveTest.advance()).context_frame")
+            self.assertEqual(continued["script"], 49152)
+        trace = self.build("Trace")
+        # This exercises the child frame's animation queue, separately from the parent.
+        self.play(trace / "page.html", timeline=True, script="""
+            const child = document.querySelector('#editor').contentWindow
+            for (const count of [1, 3, 2]) {
+                const row = await WaveTest.advance(count)
+                const d = child.document.getElementById('reading').dataset
+                if (+d.end !== row.end_frame) throw Error('stale readout')
+            }
+            return true
+        """)
 
     @unittest.skipUnless(sys.platform == "darwin", "WKWebView needs macOS")
     def test_offline_player(self):

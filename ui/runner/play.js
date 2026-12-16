@@ -3,7 +3,8 @@
 // No real-time AudioContext is created. This script runs before every frame.
 (() => {
   'use strict';
-  const rate = 48000, stride = 2048, steps = 24, frames = steps * stride;
+  const rate = 48000, stride = 2048, steps = 24, maxWindows = 32;
+  let frames = steps * stride;
   let graph, state = 'suspended';
   class OfflinePlayer extends OfflineAudioContext {
     constructor() {
@@ -148,7 +149,56 @@
     check(get('name').textContent === original && restore.hidden, 'Demo restore failed');
   }
 
+  // An author can advance the offline graph through several real windows,
+  // retaining the same DOM, parameter state, delay lines and meter callbacks.
+  // Schedule exactly one suspension at a time so an unused step cannot hang
+  // the graph. Ordinary --play and --script runs keep their original length.
+  function clock(initial, currentFrame) {
+    let frame = initial, busy = false, closed = false;
+    const end = initial + maxWindows * 2 * stride;
+    const offline = OfflineAudioContext.prototype;
+    async function advance(count = 1) {
+      check(!closed, 'Playback test has finished');
+      check(!busy, 'Await each WaveTest.advance() before starting another');
+      check(Number.isInteger(count) && count > 0 && frame + 2 * stride * count <= end,
+            'Use a positive whole window count, at most 32 total');
+      busy = true;
+      try {
+        check(state === 'running' && currentFrame(), 'Keep playback running during WaveTest.advance()');
+        const old = currentFrame().endFrame;
+        for (let i = 0; i < 2 * count; i++) {
+          const next = frame + stride;
+          const pending = offline.suspend.call(graph, next / rate);
+          await offline.resume.call(graph);
+          await pending;
+          await tick();
+          frame = Math.round(graph.currentTime * rate);
+          check(frame === next, 'Offline timeline missed a checkpoint');
+          check(!errors.length, 'Player error while advancing audio');
+        }
+        // The player and editor have separate animation queues. Wait in the
+        // child, where a subscription can enqueue its own canvas repaint.
+        const child = get('editor').contentWindow;
+        await new Promise(resolve => child.requestAnimationFrame(() => child.requestAnimationFrame(resolve)));
+        const delivered = currentFrame();
+        check(delivered && delivered.endFrame > old && delivered.validFrames > 0,
+              'No fresh editor audio during WaveTest.advance()');
+        return { ...readLevels(delivered, frame), bypass: WavePlayer.state.bypass };
+      } finally { busy = false; }
+    }
+    return {
+      api: Object.freeze({ advance }),
+      finish() {
+        closed = true;
+        check(!busy, 'Await WaveTest.advance() before returning');
+        return { windows: (frame - initial) / (2 * stride), context_frame: frame };
+      }
+    };
+  }
+
   async function validate(test) {
+    const timeline = window.__waveUITest.timeline;
+    if (timeline) frames += maxWindows * 2 * stride;
     const api = window.Wave, play = get('play'), gain = get('gain'), bypass = get('bypass');
     const latency = JSON.parse(get('wave-product').textContent).latency_samples;
     check(api && play && !play.disabled && gain && bypass, 'Expected a loaded Wave player');
@@ -216,11 +266,12 @@
     const engine = get('editor').dataset.audio;
     check(engine === 'worklet' || engine === 'compatibility', 'Missing audio processor');
     const offline = OfflineAudioContext.prototype;
-    const checkpoints = Array.from({ length: steps - 1 }, (_, i) =>
+    const last = timeline ? 22 : steps - 1;
+    const checkpoints = Array.from({ length: last }, (_, i) =>
       offline.suspend.call(graph, (i + 1) * stride / rate));
     const finished = graph.startRendering();
-    let prior = 0, script;
-    for (let i = 1; i < steps; ++i) {
+    let prior = 0, script, progress;
+    for (let i = 1; i <= last; ++i) {
       await checkpoints[i - 1];
       await tick(); // Allow worklet messages and their acknowledgements to drain.
       check(Math.round(graph.currentTime * rate) === i * stride, 'Offline audio clock discontinuity');
@@ -274,7 +325,10 @@
         // The graph is paused at a deterministic hardware-independent
         // sample. The UI and its message loop are still running.
         try {
-          const raw = JSON.stringify(await test(), (_, value) => {
+          const run = timeline && clock(i * stride, () => current);
+          const result = await test(run?.api);
+          if (run) progress = run.finish();
+          const raw = JSON.stringify(result, (_, value) => {
             if (typeof value === 'number' && !Number.isFinite(value))
               throw Error('The test returned a non-finite number');
             return value;
@@ -299,7 +353,7 @@
       'Expected a silent stereo monitor buffer');
     await importClip();
     return { mode: 'offline', engine, rate, frames: rendered.length, monitor_peak: 0,
-      wav_import: true, restore: true, script, checkpoint,
+      wav_import: true, restore: true, script, checkpoint, timeline: progress,
       continuous: true, overlaps: matches, meter_callbacks: meters, audio_callbacks: audio, spectrum_callbacks: spectra,
       parameter: param?.id ?? null, parameter_updated: param ? retained : null,
       bypass: true, bypass_callbacks: verified, pause_resume: true };

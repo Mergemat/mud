@@ -8,7 +8,7 @@ let usage = """
 Usage: ui/runner/run.sh EDITOR.html [--out PNG] [--width N] [--height N] [--scale 1|2]
        [--set id=value ...] [--script FILE.js] [--timeout SECONDS]
        ui/runner/run.sh PLAYER.html --player [--width N] [--height N] [--out FILE.png]
-       ui/runner/run.sh PLAYER.html --play [--script FILE.js]
+       ui/runner/run.sh PLAYER.html --play [--script FILE.js [--timeline]]
 Render a Wave preview in a private WKWebView. Default viewport 900 x 560, timeout 15 s.
 The script may be one expression or an async function body returning a JSON value.
 """
@@ -59,6 +59,7 @@ struct Options {
     let html: String
     let test: String?
     let probe: String
+    var timeline = false
 
     init() {
         var args = CommandLine.arguments.dropFirst().makeIterator()
@@ -77,6 +78,7 @@ struct Options {
             case "--help", "-h": print(usage); exit(0)
             case "--json": continue
             case "--play": play = true
+            case "--timeline": timeline = true
             case "--player": player = true
             case "--width", "--height":
                 guard let n = Int(value()), (1...4096).contains(n) else {
@@ -111,6 +113,9 @@ struct Options {
             }
         }
         guard let file else { fail("UI_USAGE", usage) }
+        if timeline && (!play || script == nil) {
+            fail("UI_USAGE", "--timeline requires --play and --script")
+        }
         if play && (!changes.isEmpty || output != nil) {
             fail("UI_USAGE", "--play cannot be combined with --set or --out")
         }
@@ -129,7 +134,8 @@ struct Options {
             fail("UI_USAGE", "Use the .html player from wave web, or the .wave source for editor snapshots")
         }
         let playJS = URL(fileURLWithPath: pageJS).deletingLastPathComponent().appendingPathComponent("play.js")
-        test = script.map { testFunction(read($0), path: $0) }
+        let parameter = timeline ? "WaveTest" : ""
+        test = script.map { testFunction(read($0), path: $0, parameter: parameter) }
         probe = [read(play ? playJS.path : pageJS), bridge.map(read)]
             .compactMap { $0 }.joined(separator: "\n")
     }
@@ -137,10 +143,10 @@ struct Options {
 
 // Accept both IIFEs/expressions and explicit return statements. Syntax-check
 // without executing the test, so even a throwing gesture runs exactly once.
-func testFunction(_ source: String, path: String) -> String {
+func testFunction(_ source: String, path: String, parameter: String) -> String {
     let expression = source.replacingOccurrences(of: #";\s*$"#, with: "", options: .regularExpression)
-    let candidate = "async () => (\n\(expression)\n)"
-    let body = "async () => {\n\(source)\n}"
+    let candidate = "async (\(parameter)) => (\n\(expression)\n)"
+    let body = "async (\(parameter)) => {\n\(source)\n}"
     let context = JSContext()!
     var error: JSValueRef?
     for variant in [candidate, body] {
@@ -193,7 +199,7 @@ final class RenderWindow: NSWindow {
             // A separate script gives author code a stable one-line prefix in
             // every mode. Ask WebKit for its URL rather than assuming a script ID.
             let target = options.player ? "window !== top" : "window === top"
-            let binding = "if (\(target)) { window.__waveUITest.scriptURL = new Error().sourceURL; window.__waveUITest.script = \(test); }"
+            let binding = "if (\(target)) { window.__waveUITest.timeline = \(options.timeline); window.__waveUITest.scriptURL = new Error().sourceURL; window.__waveUITest.script = \(test); }"
             config.userContentController.addUserScript(WKUserScript(
                 source: binding, injectionTime: .atDocumentStart, forMainFrameOnly: !options.player))
         }
