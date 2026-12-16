@@ -29,15 +29,16 @@ pub struct Display {
     #[arg(long, short = 'q', global = true, conflicts_with = "json")]
     quiet: bool,
 }
+/// Canonical paths are cheap even for large arrays. A name visible only in
+/// compact output (e.g. decay_ms.db60) is also a valid selector. Materialize
+/// that projection once and only on a lookup miss.
 fn select(value: &Value, fields: &str) -> Result<Value> {
-    let mut result = json!({"ok":true});
-    for key in fields.split(',').map(str::trim) {
+    fn lookup<'a>(value: &'a Value, key: &str) -> Result<&'a Value> {
         let mut v = value;
         for part in key.split('.') {
-            v = if let Ok(index) = part.parse::<usize>() {
-                v.get(index)
-            } else {
-                v.get(part)
+            v = match v {
+                Value::Array(a) => part.parse::<usize>().ok().and_then(|i| a.get(i)),
+                _ => v.get(part),
             }
             .with_context(|| {
                 let hint = match v {
@@ -53,7 +54,20 @@ fn select(value: &Value, fields: &str) -> Result<Value> {
                 format!("unknown field {key}. {hint}")
             })?;
         }
-        result[key] = v.clone();
+        Ok(v)
+    }
+    let mut result = json!({"ok":true});
+    let mut compact = None;
+    for key in fields.split(',').map(str::trim) {
+        let found = lookup(value, key).or_else(|e| {
+            let brief = compact.get_or_insert_with(|| {
+                let mut brief = value.clone();
+                shrink(&mut brief);
+                brief
+            });
+            lookup(brief, key).map_err(|_| e)
+        })?;
+        result[key] = found.clone();
     }
     Ok(result)
 }

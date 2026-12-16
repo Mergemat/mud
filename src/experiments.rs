@@ -184,7 +184,6 @@ pub fn probe(args: &Probe) -> Result<Value> {
     );
     let engine = Engine::load(&c)?;
     let mut k = engine.prepare(sr)?;
-    k.set_tempo(args.settings.bpm)?;
     let mut rows = Vec::with_capacity(count);
     let mut runs = 0;
     let mut recovered = 0;
@@ -205,17 +204,18 @@ pub fn probe(args: &Probe) -> Result<Value> {
             let dry = lab::carriers(&input.left[pre..input_frames], sr, tones)?;
             for (id, point) in points.iter().enumerate() {
                 let mut wet = input.clone();
-                k.reset();
-                audio::run(
-                    &mut k,
+                k.render(
                     &mut wet,
-                    point.params.clone(),
-                    args.settings.block,
-                    &[],
-                    None,
+                    audio::Pass {
+                        params: point.params.clone(),
+                        block: args.settings.block,
+                        bpm: args.settings.bpm,
+                        timing: audio::Timing::Sustained,
+                        ..Default::default()
+                    },
                 )?;
-                let left = &wet.left[pre + latency..];
-                let right = &wet.right[pre + latency..];
+                let left = &wet.left[pre..];
+                let right = &wet.right[pre..];
                 let l = lab::carriers(left, sr, tones)?;
                 let r = lab::carriers(right, sr, tones)?;
                 let peak = left
@@ -289,60 +289,39 @@ pub fn sweep(args: &Sweep) -> Result<Value> {
         !args.settings.vary.is_empty(),
         "pass --vary id=value,value to compare settings"
     );
-    let mut input = if let Some(path) = &args.input {
-        let mut a = Audio::read(path)?;
-        ensure!(
-            args.source.rate.is_none_or(|sr| a.rate == sr),
-            "rate does not match the input WAV"
-        );
-        ensure!(
-            args.source.amp == 0.5 && args.source.freq == 1000. && args.source.seed == 1,
-            "--amp, --freq and --seed apply to generated signals"
-        );
-        a.slice(0., args.source.seconds)?;
-        a
-    } else {
-        let signal = args.signal.as_deref().unwrap_or("demo");
-        Audio::generate(
-            signal,
-            args.source
-                .seconds
-                .unwrap_or(if signal == "demo" { 10. } else { 2. }),
-            args.source.rate.unwrap_or(48000),
-            args.source.freq,
-            args.source.amp,
-            args.source.seed,
-        )?
-    };
+    let signal = args.signal.as_deref().unwrap_or("demo");
+    let mut input = args.source.audio(
+        args.input.as_deref(),
+        signal,
+        0.,
+        if signal == "demo" { 10. } else { 2. },
+    )?;
     input.tail(args.tail)?;
     let n = input.frames();
     let latency = c.latency_samples;
-    if latency > 0 {
-        input.tail(latency as f64 / input.rate as f64)?;
-    }
     ensure!(
-        input.frames() * settings.len() <= FRAME_LIMIT,
+        (input.frames() + latency) * settings.len() <= FRAME_LIMIT,
         "over {FRAME_LIMIT} total frames. Use a shorter source or smaller grid"
     );
     let engine = Engine::load(&c)?;
     let mut k = engine.prepare(input.rate)?;
-    k.set_tempo(args.settings.bpm)?;
     let mut rows = Vec::with_capacity(settings.len());
     let mut total_faults = 0;
     let mut clips = 0usize;
     for point in settings {
-        k.reset();
         let mut wet = input.clone();
         let name = point.label();
-        audio::run(
-            &mut k,
+        k.render(
             &mut wet,
-            point.params,
-            args.settings.block,
-            &[],
-            None,
+            audio::Pass {
+                params: point.params,
+                block: args.settings.block,
+                bpm: args.settings.bpm,
+                timing: audio::Timing::Aligned,
+                ..Default::default()
+            },
         )?;
-        let m = lab::analyze(&wet.left[latency..], &wet.right[latency..], wet.rate)?;
+        let m = lab::analyze(&wet.left, &wet.right, wet.rate)?;
         let mut row = json!({"settings":name,"faults":k.faults()});
         for key in [
             "peak",

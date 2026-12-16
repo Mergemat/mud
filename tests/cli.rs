@@ -745,6 +745,21 @@ fn echo_spacing_and_decay_from_rendered_impulse() {
     let short = ok(d, &["decay", "ir.wav"]);
     assert_eq!(short["regular_spacing_ms"], 100.);
     assert!(short["decay_ms"]["db60"].is_number());
+    let picked = ok(
+        d,
+        &[
+            "decay",
+            "ir.wav",
+            "--fields",
+            "decay_ms.db60,first_ms_channel_db.1.0,events.1.elapsed_ms,first_ms_channel_db",
+        ],
+    );
+    assert_eq!(picked["decay_ms.db60"], short["decay_ms"]["db60"]);
+    assert_eq!(
+        picked["first_ms_channel_db.1.0"],
+        picked["events.1.elapsed_ms"]
+    );
+    assert_eq!(picked["first_ms_channel_db"], short["first_ms_channel_db"]);
     assert!(plain(d, &["decay", "ir.wav"]).len() <= 1024);
     assert_eq!(
         plain(d, &["describe", "spectral"]),
@@ -756,4 +771,84 @@ fn echo_spacing_and_decay_from_rendered_impulse() {
             .unwrap()
             .contains("build")
     );
+}
+
+#[test]
+fn simulated_tempo_is_sample_accurate_across_blocks_and_passes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    fs::write(
+        d.join("Clock.wave"),
+        r#"plugin Clock "Tclq" {
+        param level: Float = 1 in 0..1;
+        process {
+            observe clock = select(hasTempo, beat / 1000ms, 0.25);
+            output = input * bpm / 240 * level;
+        }
+    }"#,
+    )
+    .unwrap();
+    let base = [
+        "render",
+        "Clock.wave",
+        "--signal",
+        "silence",
+        "--tap",
+        "clock",
+        "--seconds",
+        "0.03",
+        "--bpm",
+        "96",
+        "--at",
+        "0.02:@bpm=off",
+        "--at",
+        "0.01:@bpm=150",
+        "--out",
+        "clock.wav",
+    ];
+    for block in ["1", "119", "2048"] {
+        let v = ok(d, &[&base[..], &["--block", block]].concat());
+        assert_eq!(v["faults"], 0);
+        let data = hound::WavReader::open(d.join("clock.wav"))
+            .unwrap()
+            .into_samples::<f32>()
+            .map(Result::unwrap)
+            .collect::<Vec<_>>();
+        assert_eq!(data.len(), 2880);
+        for (i, &sample) in data.iter().enumerate() {
+            let expected = if i < 960 {
+                0.625
+            } else if i < 1920 {
+                0.4
+            } else {
+                0.25
+            };
+            assert!((sample - expected).abs() < 1e-6, "{i} {block} {sample}");
+        }
+    }
+    for bpm in ["0", "NaN", "1001"] {
+        fail(d, &["render", "Clock.wave", "--bpm", bpm]);
+        fail(
+            d,
+            &["render", "Clock.wave", "--at", &format!("0:@bpm={bpm}")],
+        );
+    }
+    let probe = ok(
+        d,
+        &[
+            "probe",
+            "Clock.wave",
+            "--bpm",
+            "96",
+            "--vary",
+            "level=0.5,1,0.5",
+            "--hz",
+            "997",
+            "--full",
+        ],
+    );
+    for (i, level) in [0.2_f64, 0.4, 0.2].iter().enumerate() {
+        let m = probe["rows"][i]["left"]["gain_db"].as_f64().unwrap();
+        assert!((m - 20. * level.log10()).abs() < 1e-4);
+    }
 }

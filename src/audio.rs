@@ -350,43 +350,124 @@ pub fn events(c: &Compiled, raw: &[String], audio: &Audio) -> Result<Vec<Event>>
     events.sort_by_key(|event| event.0);
     Ok(events)
 }
-pub fn run(
-    kernel: &mut Instance<'_>,
-    audio: &mut Audio,
-    mut params: Vec<f32>,
-    block: usize,
-    events: &[Event],
-    tap: Option<usize>,
-) -> Result<()> {
-    check_block(block)?;
-    let mut taps = tap.map(|_| (vec![0.; block], vec![0.; block]));
-    let mut start = 0;
-    let mut next = 0;
-    while start < audio.frames() {
-        while let Some(&(offset, change)) = events.get(next) {
-            if offset > start {
-                break;
-            }
-            match change {
-                Change::Control(i, v) => params[i] = v,
-                Change::Tempo(bpm) => kernel.set_tempo(bpm)?,
-            }
-            next += 1;
-        }
-        let end = (start + block)
-            .min(audio.frames())
-            .min(events.get(next).map_or(usize::MAX, |e| e.0));
-        let n = end - start;
-        let l = &mut audio.left[start..end];
-        let r = &mut audio.right[start..end];
-        if let (Some(index), Some((a, b))) = (tap, &mut taps) {
-            kernel.process(l, r, &params, Some((index, &mut a[..n], &mut b[..n])));
-            l.copy_from_slice(&a[..n]);
-            r.copy_from_slice(&b[..n]);
-        } else {
-            kernel.process(l, r, &params, None);
-        }
-        start = end;
+/// How an offline pass accounts for algorithmic latency. All event offsets
+/// are on the original input timeline, including with compensation.
+#[derive(Default, Clone, Copy)]
+pub enum Timing {
+    #[default]
+    Raw,
+    /// Finite source. Continue with silence for the declared latency.
+    Aligned,
+    /// The probe already includes extra excitation through the latency.
+    Sustained,
+}
+impl Timing {
+    pub fn align(yes: bool) -> Self {
+        if yes { Self::Aligned } else { Self::Raw }
     }
-    Ok(())
+}
+
+/// One independent pass over stereo audio. The same prepared DSP can be
+/// reused across settings. No caller has to reset state between passes.
+pub struct Pass<'a> {
+    pub params: Vec<f32>,
+    pub block: usize,
+    pub bpm: Option<f64>,
+    pub events: &'a [Event],
+    pub tap: Option<usize>,
+    pub timing: Timing,
+}
+impl Default for Pass<'_> {
+    fn default() -> Self {
+        Self {
+            params: Vec::new(),
+            block: 128,
+            bpm: None,
+            events: &[],
+            tap: None,
+            timing: Timing::Raw,
+        }
+    }
+}
+
+impl Instance<'_> {
+    /// Time in the processing loop only. File I/O, setup and latency
+    /// compensation are outside the interval.
+    pub fn render(&mut self, audio: &mut Audio, pass: Pass<'_>) -> Result<f64> {
+        let Pass {
+            mut params,
+            block,
+            bpm,
+            events,
+            tap,
+            timing,
+        } = pass;
+        check_block(block)?;
+        ensure!(
+            audio.left.len() == audio.right.len(),
+            "unequal channel lengths"
+        );
+        self.start(audio.rate, bpm)?;
+        let latency = self.latency_samples();
+        let skip = match timing {
+            Timing::Raw => 0,
+            Timing::Aligned => {
+                if latency > 0 {
+                    let n = audio.frames() + latency;
+                    ensure!(
+                        n <= MAX_FRAMES,
+                        "input plus latency exceeds {MAX_FRAMES} frames"
+                    );
+                    audio.left.resize(n, 0.);
+                    audio.right.resize(n, 0.);
+                }
+                latency
+            }
+            Timing::Sustained => {
+                ensure!(
+                    audio.frames() > latency,
+                    "stimulus shorter than processor latency"
+                );
+                latency
+            }
+        };
+        let mut taps = tap.map(|_| (vec![0.; block], vec![0.; block]));
+        let t = std::time::Instant::now();
+        let mut start = 0;
+        let mut next = 0;
+        while start < audio.frames() {
+            while let Some(&(offset, change)) = events.get(next) {
+                if offset > start {
+                    break;
+                }
+                match change {
+                    Change::Control(i, v) => params[i] = v,
+                    Change::Tempo(bpm) => self.set_tempo(bpm)?,
+                }
+                next += 1;
+            }
+            let end = (start + block)
+                .min(audio.frames())
+                .min(events.get(next).map_or(usize::MAX, |e| e.0));
+            let n = end - start;
+            let l = &mut audio.left[start..end];
+            let r = &mut audio.right[start..end];
+            if let (Some(index), Some((a, b))) = (tap, &mut taps) {
+                self.process(l, r, &params, Some((index, &mut a[..n], &mut b[..n])));
+                l.copy_from_slice(&a[..n]);
+                r.copy_from_slice(&b[..n]);
+            } else {
+                self.process(l, r, &params, None);
+            }
+            start = end;
+        }
+        let elapsed = t.elapsed().as_secs_f64() * 1000.;
+        if skip != 0 {
+            for ch in [&mut audio.left, &mut audio.right] {
+                ch.copy_within(skip.., 0);
+                ch.truncate(ch.len() - skip);
+            }
+        }
+        Ok(elapsed)
+    }
 }

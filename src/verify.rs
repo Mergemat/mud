@@ -126,12 +126,7 @@ fn run_case(case: &Case, c: &Compiled, engine: &Engine) -> Result<Value> {
         1,
     )?;
     let events = audio::events(c, &case.at, &audio)?;
-    let latency = if case.align { c.latency_samples } else { 0 };
-    if latency > 0 {
-        audio.tail(latency as f64 / audio.rate as f64)?;
-    }
     let mut k = engine.prepare(audio.rate)?;
-    k.set_tempo(case.bpm)?;
     let tap = case
         .tap
         .as_ref()
@@ -142,15 +137,18 @@ fn run_case(case: &Case, c: &Compiled, engine: &Engine) -> Result<Value> {
                 .with_context(|| format!("unknown observation {id}"))
         })
         .transpose()?;
-    audio::run(
-        &mut k,
+    k.render(
         &mut audio,
-        audio::settings(c, &case.set)?,
-        case.block.unwrap_or(128),
-        &events,
-        tap,
+        audio::Pass {
+            params: audio::settings(c, &case.set)?,
+            block: case.block.unwrap_or(128),
+            bpm: case.bpm,
+            events: &events,
+            tap,
+            timing: audio::Timing::align(case.align),
+        },
     )?;
-    let mut metrics = lab::analyze(&audio.left[latency..], &audio.right[latency..], audio.rate)?;
+    let mut metrics = lab::analyze(&audio.left, &audio.right, audio.rate)?;
     metrics["latency_samples"] = json!(c.latency_samples);
     metrics["faults"] = json!(k.faults());
     ensure!(!case.expect.is_empty(), "no assertions in {}", case.name);
@@ -201,15 +199,27 @@ pub fn test(path: &Path, suite: Option<&Path>) -> Result<Value> {
         input.right.reverse();
         let params = audio::settings(&c, &[])?;
         let mut reference = input.clone();
-        audio::run(&mut kernel, &mut reference, params.clone(), 128, &[], None)?;
+        kernel.render(
+            &mut reference,
+            audio::Pass {
+                params: params.clone(),
+                ..Default::default()
+            },
+        )?;
         ensure!(
             kernel.faults() == 0,
             "invalid output or state at {rate} Hz, default settings"
         );
         for (index, block) in [1, 31, 64, 257, 1024].into_iter().enumerate() {
-            kernel.reset();
             let mut probe = input.clone();
-            audio::run(&mut kernel, &mut probe, params.clone(), block, &[], None)?;
+            kernel.render(
+                &mut probe,
+                audio::Pass {
+                    params: params.clone(),
+                    block,
+                    ..Default::default()
+                },
+            )?;
             for (&x, &y) in probe
                 .left
                 .iter()
@@ -230,7 +240,6 @@ pub fn test(path: &Path, suite: Option<&Path>) -> Result<Value> {
                 continue;
             }
             // Cover both boundaries at every rate, including live changes.
-            kernel.reset();
             let mut probe = Audio::generate(
                 "noise",
                 if index == 1 { 1.0 } else { 0.08 } + c.latency_samples as f64 / rate as f64,
@@ -250,7 +259,15 @@ pub fn test(path: &Path, suite: Option<&Path>) -> Result<Value> {
                 values[i] = v1;
                 events.push((probe.frames() / 3, audio::Change::Control(i, v2)));
             }
-            audio::run(&mut kernel, &mut probe, values, block, &events, None)?;
+            kernel.render(
+                &mut probe,
+                audio::Pass {
+                    params: values,
+                    block,
+                    events: &events,
+                    ..Default::default()
+                },
+            )?;
             ensure!(
                 kernel.faults() == 0,
                 "{} non-finite recoveries in automation at {rate} Hz, block {block}",

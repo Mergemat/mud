@@ -1,6 +1,6 @@
 //! Product assembly. Everything below this layer is independent of JUCE.
 use crate::{
-    audio::{Audio, parent_dir, write_file},
+    audio::{Audio, Pass, Timing, parent_dir, write_file},
     compiler::Compiled,
     sdk::{self, Resources},
 };
@@ -261,20 +261,16 @@ fn frames(c: &Compiled, sets: &[String], replay: &Replay) -> Result<(Value, f64)
     for ch in [&mut dry.left, &mut dry.right, &mut wet.left, &mut wet.right] {
         ch.truncate(end);
     }
-    let skip = c.latency_samples;
-    if skip > 0 {
-        wet.tail(skip as f64 / wet.rate as f64)?;
-    }
     let engine = crate::Engine::load(c)?;
     let mut k = engine.prepare(wet.rate)?;
-    k.set_tempo(replay.bpm)?;
-    crate::audio::run(
-        &mut k,
+    k.render(
         &mut wet,
-        crate::audio::settings(c, sets)?,
-        128,
-        &[],
-        None,
+        Pass {
+            params: crate::audio::settings(c, sets)?,
+            bpm: replay.bpm,
+            timing: Timing::Aligned,
+            ..Default::default()
+        },
     )?;
     ensure!(
         k.faults() == 0,
@@ -291,14 +287,9 @@ fn frames(c: &Compiled, sets: &[String], replay: &Replay) -> Result<(Value, f64)
         let start = stop.saturating_sub(N);
         let mut data = Vec::with_capacity(16 * N);
         let mut peak = [0f32; 2];
-        for (channel, signal) in [
-            &dry.left[..],
-            &dry.right[..],
-            &wet.left[skip..],
-            &wet.right[skip..],
-        ]
-        .iter()
-        .enumerate()
+        for (channel, signal) in [&dry.left[..], &dry.right[..], &wet.left[..], &wet.right[..]]
+            .iter()
+            .enumerate()
         {
             data.resize(data.len() + (N - (stop - start)) * 4, 0);
             for x in &signal[start..stop] {
@@ -315,7 +306,7 @@ fn frames(c: &Compiled, sets: &[String], replay: &Replay) -> Result<(Value, f64)
             .rev()
             .map(|j| {
                 stop.checked_sub(j * stride + 1)
-                    .map_or(0., |n| (wet.left[n + skip] + wet.right[n + skip]) * 0.5)
+                    .map_or(0., |n| (wet.left[n] + wet.right[n]) * 0.5)
             })
             .collect::<Vec<_>>();
         packets.push(json!({"peak":peak,"scope":scope,"bpm":replay.bpm,"analysis":{"rate":wet.rate,"head":0,"data":STANDARD.encode(&data)}}));
@@ -358,14 +349,13 @@ pub fn validate(c: &Compiled, out: &Path, bpm: Option<f64>) -> Result<Value> {
     signal.write(&dry)?;
     let engine = crate::Engine::load(c)?;
     let mut k = engine.prepare(signal.rate)?;
-    k.set_tempo(Some(bpm.unwrap_or(120.)))?;
-    crate::audio::run(
-        &mut k,
+    k.render(
         &mut signal,
-        crate::audio::settings(c, &[])?,
-        128,
-        &[],
-        None,
+        Pass {
+            params: crate::audio::settings(c, &[])?,
+            bpm: Some(bpm.unwrap_or(120.)),
+            ..Default::default()
+        },
     )?;
     ensure!(
         k.faults() == 0,

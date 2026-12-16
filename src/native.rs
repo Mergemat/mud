@@ -57,6 +57,7 @@ pub struct Engine {
     process: Render,
     parameters: usize,
     taps: usize,
+    latency: usize,
     pub cached: bool,
     pub load_ms: f64,
     pub hash: String,
@@ -65,6 +66,8 @@ pub struct Engine {
 pub struct Instance<'a> {
     raw: NonNull<c_void>,
     engine: &'a Engine,
+    rate: u32,
+    clean: bool,
 }
 
 pub fn cache_dir() -> Result<PathBuf> {
@@ -156,6 +159,7 @@ impl Engine {
                 _library: lib,
                 parameters: program.params.len(),
                 taps: program.observations.len(),
+                latency: program.latency_samples,
                 cached,
                 hash: blake3::hash(program.header.as_bytes()).to_hex().to_string(),
                 load_ms: start.elapsed().as_secs_f64() * 1000.,
@@ -170,7 +174,12 @@ impl Engine {
         // SAFETY: every creation has exactly one destroy, bound to the library by 'a.
         let raw = NonNull::new(unsafe { (self.create)(rate as f64) })
             .context("kernel preparation failed")?;
-        Ok(Instance { engine: self, raw })
+        Ok(Instance {
+            engine: self,
+            raw,
+            rate,
+            clean: true,
+        })
     }
 }
 impl Drop for Instance<'_> {
@@ -179,8 +188,17 @@ impl Drop for Instance<'_> {
     }
 }
 impl Instance<'_> {
-    pub fn reset(&mut self) {
-        unsafe { (self.engine.reset)(self.raw.as_ptr()) }
+    pub fn latency_samples(&self) -> usize {
+        self.engine.latency
+    }
+    pub fn start(&mut self, rate: u32, bpm: Option<f64>) -> Result<()> {
+        ensure!(rate == self.rate, "kernel and audio sample rates differ");
+        // prepare already resets on first use. Avoid zeroing a large delay twice.
+        if !self.clean {
+            unsafe { (self.engine.reset)(self.raw.as_ptr()) }
+        }
+        self.clean = true;
+        self.set_tempo(bpm)
     }
     pub fn set_tempo(&mut self, bpm: Option<f64>) -> Result<()> {
         ensure!(
@@ -202,6 +220,7 @@ impl Instance<'_> {
         p: &[f32],
         tap: Option<(usize, &mut [f32], &mut [f32])>,
     ) {
+        self.clean = false;
         assert!(
             l.len() == r.len() && l.len() <= i32::MAX as usize && p.len() == self.engine.parameters
         );

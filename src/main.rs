@@ -22,7 +22,6 @@ use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
     process::ExitCode,
-    time::Instant,
 };
 use wave::{compiler, lab};
 
@@ -322,9 +321,31 @@ struct Source {
 }
 impl Source {
     fn generate(&self, signal: &str) -> Result<Audio> {
+        self.audio(None, signal, 0., 2.)
+    }
+    fn audio(
+        &self,
+        path: Option<&Path>,
+        signal: &str,
+        offset: f64,
+        default_seconds: f64,
+    ) -> Result<Audio> {
+        if let Some(path) = path {
+            let mut a = Audio::read(path)?;
+            ensure!(
+                self.rate.is_none_or(|sr| a.rate == sr),
+                "--rate must match input sample rate"
+            );
+            ensure!(
+                self.amp == 0.5 && self.freq == 1000. && self.seed == 1,
+                "--amp, --seed and --freq apply to generated sources"
+            );
+            a.slice(offset, self.seconds)?;
+            return Ok(a);
+        }
         Audio::generate(
             signal,
-            self.seconds.unwrap_or(2.),
+            self.seconds.unwrap_or(default_seconds),
             self.rate.unwrap_or(48000),
             self.freq,
             self.amp,
@@ -409,58 +430,34 @@ fn render(r: &Render, review: bool) -> Result<Value> {
                 .with_context(|| format!("unknown tap {t}. Choices: {}", c.observations.join(", ")))
         })
         .transpose()?;
-    let mut audio = if let Some(path) = &r.input {
+    if let Some(path) = &r.input {
         protect(path, out)?;
-        let mut a = Audio::read(path)?;
-        ensure!(
-            r.source.rate.is_none_or(|sr| a.rate == sr),
-            "--rate must match input sample rate"
-        );
-        ensure!(
-            r.source.amp == 0.5 && r.source.freq == 1000. && r.source.seed == 1,
-            "--amp, --seed and --freq apply to generated sources"
-        );
-        a.slice(r.offset, r.source.seconds)?;
-        a
-    } else {
-        let signal = r
-            .signal
-            .as_deref()
-            .unwrap_or(if review { "demo" } else { "sine" });
-        if review && r.source.seconds.is_none() && signal == "demo" {
-            Audio::generate(
-                signal,
-                10.,
-                r.source.rate.unwrap_or(48000),
-                r.source.freq,
-                r.source.amp,
-                r.source.seed,
-            )?
-        } else {
-            r.source.generate(signal)?
-        }
-    };
+    }
+    let signal = r
+        .signal
+        .as_deref()
+        .unwrap_or(if review { "demo" } else { "sine" });
+    let duration = if review && signal == "demo" { 10. } else { 2. };
+    let mut audio = r
+        .source
+        .audio(r.input.as_deref(), signal, r.offset, duration)?;
     audio.tail(r.tail)?;
     let events = audio::events(&c, &r.at, &audio)?;
     protect(&r.file, out)?;
     let dry = review.then(|| audio.clone());
-    let skip = if review || r.align {
-        c.latency_samples
-    } else {
-        0
-    };
-    if skip != 0 {
-        audio.tail(skip as f64 / audio.rate as f64)?;
-    }
     let engine = Engine::load(&c)?;
     let mut k = engine.prepare(audio.rate)?;
-    k.set_tempo(r.bpm)?;
-    let t = Instant::now();
-    audio::run(&mut k, &mut audio, params, r.block, &events, tap)?;
-    let ms = t.elapsed().as_secs_f64() * 1000.;
-    if skip != 0 {
-        audio.slice(skip as f64 / audio.rate as f64, None)?;
-    }
+    let ms = k.render(
+        &mut audio,
+        audio::Pass {
+            params,
+            block: r.block,
+            bpm: r.bpm,
+            events: &events,
+            tap,
+            timing: audio::Timing::align(review || r.align),
+        },
+    )?;
     let mut report = json!({"name":c.name,"frames":audio.frames(),"rate":audio.rate,"block":r.block,"tap":r.tap,"bpm":r.bpm,
         "faults":k.faults(),"process_ms":ms,"latency_samples":c.latency_samples,"aligned":review||r.align,
         "cache_hit":engine.cached,"native_load_ms":engine.load_ms,"kernel_hash":engine.hash});
@@ -727,14 +724,13 @@ fn execute(action: &Action) -> Result<Value> {
             let c = compiler::compile(file)?;
             let engine = Engine::load(&c)?;
             let mut kernel = engine.prepare(*rate)?;
-            kernel.set_tempo(*bpm)?;
-            audio::run(
-                &mut kernel,
+            kernel.render(
                 &mut a,
-                audio::settings(&c, set)?,
-                128,
-                &[],
-                None,
+                audio::Pass {
+                    params: audio::settings(&c, set)?,
+                    bpm: *bpm,
+                    ..Default::default()
+                },
             )?;
             ensure!(kernel.faults() == 0, "non-finite response");
             a.scale(1. / *amp)?;
