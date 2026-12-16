@@ -1,4 +1,4 @@
-# Black-box host check for Parallax
+# Black-box host checks for Parallax and Lumen
 
 Run on Apple Silicon macOS from the Wave project root. This uses Python 3, Command Line Tools, the project's `.tools/JUCE` checkout with `juce_audio_processors_headless`, and `.tools/py/bin/{cmake,ninja}`. The probe only links JUCE hosting and audio file modules. It never opens an editor, DAW or audio device.
 
@@ -8,42 +8,53 @@ With the plug-ins already built in `dist/` and the matching user AU registered, 
 
 ```sh
 verification/host/run.py
+verification/host/run.py --plugin Lumen
 ```
 
-The default loads `dist/Parallax.vst3` directly and asks macOS for `aufx Wprx Wave`. It requires `~/Library/Audio/Plug-Ins/Components/Parallax.component`, checks its executable's SHA-256 against `dist/Parallax.component`, and verifies the expected binary is mapped into the host. Use `--installed-au PATH` to name a differently located registered bundle. An absent or stale AU fails this check. The runner never copies bundles into a plug-in directory or modifies the system registry.
+The default loads `dist/Parallax.vst3` directly and asks macOS for `aufx Wprx Wave`. It requires `~/Library/Audio/Plug-Ins/Components/Parallax.component`, checks its executable's SHA-256 against `dist/Parallax.component`, and verifies the expected binary is mapped into the host. Lumen uses `aufx Wlum Wave` and the corresponding Lumen bundles. Use `--installed-au PATH` to name a differently located registered bundle. An absent or stale AU fails this check. The runner never copies bundles into a plug-in directory or modifies the system registry.
 
 To test both package files before installation, select the process-local AU mode explicitly.
 
 ```sh
 verification/host/run.py --local-au
+verification/host/run.py --plugin Lumen --local-au
 ```
 
 This resolves the AUv2 factory declared in the packaged Info.plist and uses `AudioComponentRegister` inside the probe process only. The probe checks which component macOS selected. This mode leaves system discovery untested and is never an automatic fallback.
 
-Use `--format vst3` or `--format au` to isolate a format, or `--build-only` to compile the probe without running Wave. Override `--dist`, `--source` or `--wave` to point to a different build directory, Parallax source or CLI. The defaults are `dist`, `examples/Parallax.wave` and `./wave`.
+Use `--format vst3` or `--format au` to isolate a format, or `--build-only` to compile the probe without running Wave. Override `--dist`, `--source` or `--wave` to point to a different build directory, matching source or CLI. The defaults are `dist`, `examples/<plugin>.wave` and `./wave`. An explicit `--source examples/Lumen.wave` also selects Lumen unless `--plugin` overrides it.
+
+### Registered validation
+
+The separate `scripts/check-au.py --plugin Lumen` helper temporarily copies the Lumen component into the current user's Components folder for `auval` and the registered host checks. The default product is Parallax. Add `--pluginval` to run pluginval as well. The helper refuses to replace a different component and preserves a pre-existing identical one. Run `python3 verification/host/test_registration.py` for the filesystem and command-routing tests using simulated validators and temporary folders only.
 
 ## What is measured
 
-The runner checks the six declared IDs, units, limits and defaults against `./wave inspect --json --full`. It creates two independent stereo IEEE float32 inputs, each about 1.5 seconds long.
+The runner independently checks the expected latency, six declared IDs, units, limits and defaults against `./wave inspect --json --full`. It creates two independent stereo IEEE float32 inputs, each about 1.5 seconds long.
 
 | Input | Rate | Block | Left | Right | Automation frame |
 | --- | ---: | ---: | --- | --- | ---: |
 | Impulse | 48,000 Hz | 257 | +0.75 at frame 0 | −0.5 at frame 173 | 23,901 |
 | Tone | 44,100 Hz | 128 | 997 Hz at 0.31 | 1,511 Hz at 0.23, phase +0.37 radians | 22,016 |
 
-The tones stop after one second to expose the delay tail. Each input ends in a 17-frame block with a distinct final sample on each channel. Frames and channels in the JSON report are zero-based.
+Lumen's impulse input also contains two 250 ms tone bursts starting at 62.5 and 625 ms. They excite the detector before and after automation. The left burst is 3,200 Hz at 0.21 and the right burst is 2,218.75 Hz at 0.17 with a phase offset of 0.35 radians. A broadband impulse alone has a flat spectrum.
 
-Each format and stimulus runs in its own process. The probe checks stereo negotiation, automatable parameters, unique host IDs that persist across instances and processes, and normalized defaults within `1e-6`. It supplies six different normalized values corresponding to the following edit in physical units.
+The continuous tones stop after one second to expose the delay tail. Each input ends in a 17-frame block with a distinct final sample on each channel. Frames and channels in the JSON report are zero-based.
+
+Each format and stimulus runs in its own process. The probe checks stereo negotiation, automatable parameters, unique host IDs that persist across instances and processes, and normalized defaults within `1e-6`. It supplies the following edits in physical units, converted to normalized values for the host.
 
 ```text
-time=132.5  feedback=0.6825  tone=4725  drift=4.5  drive=9  mix=0.625
+Parallax  time=132.5  feedback=0.6825  tone=4725  drift=4.5  drive=9  mix=0.625
+Lumen     depth=18  focus=2218.75  span=3.21875  sensitivity=0.875  release=271.875  mix=0.5
 ```
 
 1. Render fresh defaults, all controls at minimum, all controls at maximum, the edit from the first block, and a transition from defaults at the indicated block boundary. The references use the same WAV and block size through `./wave render`, with repeated `--set` or `--at` arguments.
 2. Save the edited plug-in state, change every control and process a block, then restore and check all values. Recreate the instance, restore without any manual parameter writes, and compare its audio to both the edited CLI reference and the live edited output.
-3. Enable the native VST3 bypass parameter or AU bypass property and keep calling normal processing. Require sample-for-sample dry output, then disable bypass and confirm processing resumes.
+3. Enable the native VST3 bypass parameter or AU bypass property and keep calling normal processing. Require sample-for-sample dry output at the declared latency, then disable bypass and confirm processing resumes.
+4. For Lumen, switch to bypass for one block, resume for two, then enter bypass again for longer than 2,048 frames. Compare every sample in the resulting file to a separate uninterrupted wet render with the bypass intervals replaced by delayed input. This catches both dropped samples on entry and stale overlap on resume.
+5. For Lumen AUv2, issue `AudioUnitReset` immediately after entering bypass, again during active processing and after recalling a saved bypass state. Each reset must clear the pipeline. The probe reads the bypass property directly from the Audio Unit.
 
-The host compares both channels directly without alignment, gain adjustment or trimming. Each CLI comparison must have maximum absolute error at most `2e-6` and RMS error at most `2e-7` in linear full-scale units. Recall versus live, minimum mix versus input and bypass versus input require zero numerical error. Non-finite samples, unexpected dimensions, failed host checks or nonzero Wave DSP fault counts fail the run.
+The host compares both channels against CLI renders directly without alignment, gain adjustment or trimming. The independent dry reference delays input by exactly the expected latency (Parallax 0, Lumen 2,048 samples) and pads the start with zeros. Each CLI comparison must have maximum absolute error at most `2e-6` and RMS error at most `2e-7` in linear full-scale units. The same tolerances apply to Lumen's unity spectral mask because the FFT and overlap-add introduce rounding. Recall versus live, Parallax minimum mix versus dry, all bypass comparisons, transitions and explicit reset checks require zero numerical error. Non-finite samples, unexpected dimensions, failed host checks or nonzero Wave DSP fault counts fail the run.
 
 ## Evidence and scope
 

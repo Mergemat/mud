@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a headless host and compare the Parallax bundles with Wave's CLI."""
+"""Build a headless host and compare the Parallax or Lumen bundles with Wave's CLI."""
 import argparse
 import hashlib
 import json
@@ -22,8 +22,7 @@ PROBE = BUILD / "wave-host-qa"
 
 # Independent product expectations. Values sent to Wave are in physical units.
 # Host edits use the corresponding linear normalized values.
-NAME, CODE = "Parallax", "Wprx"
-PARAMS = [
+PARALLAX = [
     # id, unit, min, max, default, edited
     ("time",     "ms",       30,   850,  275, 132.5),
     ("feedback", "Float",     0,  0.91, 0.48, 0.6825),
@@ -32,6 +31,16 @@ PARAMS = [
     ("drive",    "dB",        0,    18,    4, 9),
     ("mix",      "Float",     0,     1, 0.38, 0.625),
 ]
+LUMEN = [
+    ("depth",       "dB",      0,    24,    9, 18),
+    ("focus",       "Hz",    250, 16000, 3200, 2218.75),
+    ("span",        "Float", 0.25,    5,  1.5, 3.21875),
+    ("sensitivity", "Float",   0,     1, 0.58, 0.875),
+    ("release",     "ms",     15,   700,  115, 271.875),
+    ("mix",         "Float",   0,     1,    1, 0.5),
+]
+# code, reported latency in frames, control contract
+PRODUCTS = {"Parallax": ("Wprx", 0, PARALLAX), "Lumen": ("Wlum", 2048, LUMEN)}
 CASES = [("impulse", 48000, 257), ("tone", 44100, 128)]
 
 
@@ -44,13 +53,21 @@ def build():
     subprocess.run([cmake, "--build", BUILD, "--parallel", "3"], check=True, stdout=sys.stderr)
 
 
-def stimulus(path, signal, rate, block):
+def stimulus(path, signal, rate, block, spectral):
     # Two independent channels and a non-silent short final block.
     frames = (rate * 3 // (2 * block)) * block + 17
     pcm = bytearray(8 * frames)
     if signal == "impulse":
         struct.pack_into("<f", pcm, 0, 0.75)
         struct.pack_into("<f", pcm, 8 * 173 + 4, -0.5)
+        # An isolated broadband impulse produces a flat mask in Lumen.
+        # Excite the detector before and after the automation transition too.
+        if spectral:
+            for start in (rate // 16, rate * 5 // 8):
+                for i in range(start, start + rate // 4):
+                    phase = math.tau * i / rate
+                    struct.pack_into("<ff", pcm, 8 * i, 0.21 * math.sin(3200 * phase),
+                                     0.17 * math.sin(2218.75 * phase + 0.35))
     else:
         for i in range(rate):
             phase = math.tau * i / rate
@@ -76,10 +93,11 @@ def wave(args, *command):
 
 def parameters(args):
     info = wave(args, "inspect", args.source)
-    if (info["name"], info["code"]) != (NAME, CODE) or len(info["params"]) != len(PARAMS):
-        raise ValueError("Unexpected source identity or parameter count")
+    if ((info["name"], info["code"], info["latency_samples"]) != (args.plugin, args.code, args.latency)
+            or len(info["params"]) != len(args.params)):
+        raise ValueError("Unexpected source identity, latency or parameter count")
     normalized = []
-    for p, (name, unit, lo, hi, initial, edited) in zip(info["params"], PARAMS):
+    for p, (name, unit, lo, hi, initial, edited) in zip(info["params"], args.params):
         if (p["id"], p["unit"]) != (name, unit) or not all(
                 math.isclose(p[k], x, rel_tol=1e-6) for k, x in
                 (("min", lo), ("max", hi), ("default", initial))):
@@ -93,7 +111,7 @@ def references(args, folder, rate, block, frames, edit_frame):
     for name in ("default", "minimum", "maximum", "edited", "automated"):
         command = ["render", args.source, "--input", folder / "input.wav", "--rate", str(rate),
                    "--block", str(block), "--out", folder / f"{name}.wav"]
-        for key, _, lo, hi, _, edit in PARAMS:
+        for key, _, lo, hi, _, edit in args.params:
             if name == "automated":
                 command += ["--at", f"{edit_frame / rate:.12f}:{key}={edit}"]
             elif name != "default":
@@ -114,11 +132,11 @@ def binary(bundle):
 
 def target(args, fmt):
     if fmt == "vst3":
-        bundle = args.dist / f"{NAME}.vst3"
+        bundle = args.dist / f"{args.plugin}.vst3"
         _, exe, digest = binary(bundle)
         return {"target": str(bundle), "binary": str(exe), "sha256": digest}
 
-    packaged = args.dist / f"{NAME}.component"
+    packaged = args.dist / f"{args.plugin}.component"
     bundle = packaged if args.local_au else args.installed_au.resolve()
     if not bundle.is_dir():
         raise ValueError(f"Missing AU bundle {bundle}")
@@ -126,12 +144,12 @@ def target(args, fmt):
     if not args.local_au and digest != binary(packaged)[2]:
         raise ValueError(f"Installed AU executable differs from {packaged}")
     component, = info["AudioComponents"]
-    if (component["type"], component["subtype"], component["manufacturer"]) != ("aufx", CODE, "Wave"):
+    if (component["type"], component["subtype"], component["manufacturer"]) != ("aufx", args.code, "Wave"):
         raise ValueError(f"Wrong AU identity in {bundle}")
-    spec = {"target": f"AudioUnit:Effects/aufx,{CODE},Wave", "binary": str(exe), "sha256": digest,
+    spec = {"target": f"AudioUnit:Effects/aufx,{args.code},Wave", "binary": str(exe), "sha256": digest,
             "au_mode": "process-local" if args.local_au else "registered"}
     if args.local_au:
-        spec.update(factory=component["factoryFunction"], version=component["version"], code=CODE)
+        spec.update(factory=component["factoryFunction"], version=component["version"], code=args.code)
     return spec
 
 
@@ -156,9 +174,9 @@ def run(args, report):
         report["executable"] = str(PROBE)
         return
     out = Path(tempfile.mkdtemp(prefix="run-", dir=CACHE))
-    report.update(artifacts=str(out), source=str(args.source), wave=str(args.wave), plugin=NAME,
+    report.update(artifacts=str(out), source=str(args.source), wave=str(args.wave), plugin=args.plugin,
                   macos=platform.mac_ver()[0], arch=platform.machine(),
-                  edited={key: value for key, *_, value in PARAMS}, targets={}, tests=[])
+                  edited={key: value for key, *_, value in args.params}, targets={}, tests=[])
     controls, info = parameters(args)
     (out / "inspect.json").write_text(json.dumps(info, indent=2) + "\n")
     report["source_kernel_hash"] = info.get("kernel_hash")
@@ -174,13 +192,14 @@ def run(args, report):
     for signal, rate, block in CASES:
         folder = out / signal
         folder.mkdir()
-        frames = stimulus(folder / "input.wav", signal, rate, block)
+        frames = stimulus(folder / "input.wav", signal, rate, block, args.latency != 0)
         edit_frame = (rate // 2 // block) * block
         references(args, folder, rate, block, frames, edit_frame)
-        case = dict(signal=signal, rate=rate, frames=frames, block=block, edit_frame=edit_frame)
+        case = dict(signal=signal, rate=rate, frames=frames, block=block, edit_frame=edit_frame,
+                    expected_latency=args.latency)
         for fmt, spec in report["targets"].items():
             try:
-                result = probe(folder / fmt, dict(case, **spec, name=NAME, parameters=controls))
+                result = probe(folder / fmt, dict(case, **spec, name=args.plugin, parameters=controls))
                 if "error" not in result and result["host_ids"] != ids.setdefault(fmt, result["host_ids"]):
                     result["error"] = "Host IDs changed between processes"
             except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as e:
@@ -196,12 +215,17 @@ def main():
     parser.add_argument("--format", choices=("vst3", "au", "both"), default="both")
     au = parser.add_mutually_exclusive_group()
     au.add_argument("--local-au", action="store_true", help="use the packaged AU factory in-process")
-    au.add_argument("--installed-au", type=Path, help="expected registered AU bundle path",
-                    default=Path.home() / f"Library/Audio/Plug-Ins/Components/{NAME}.component")
+    au.add_argument("--installed-au", type=Path, help="expected registered AU bundle path")
     parser.add_argument("--dist", type=Path, default=ROOT / "dist", help="directory of built bundles")
-    parser.add_argument("--source", type=Path, default=ROOT / "examples/Parallax.wave")
+    parser.add_argument("--plugin", choices=tuple(PRODUCTS), help="product to verify (default Parallax)")
+    parser.add_argument("--source", type=Path, help="Wave source (default examples/<plugin>.wave)")
     parser.add_argument("--wave", type=Path, default=ROOT / "wave")
     args = parser.parse_args()
+    if not args.plugin:
+        args.plugin = args.source.stem if args.source and args.source.stem in PRODUCTS else "Parallax"
+    args.code, args.latency, args.params = PRODUCTS[args.plugin]
+    args.source = args.source or ROOT / f"examples/{args.plugin}.wave"
+    args.installed_au = args.installed_au or Path.home() / f"Library/Audio/Plug-Ins/Components/{args.plugin}.component"
     args.dist, args.source, args.wave = (p.resolve() for p in (args.dist, args.source, args.wave))
     report = {"errors": []}
     try:

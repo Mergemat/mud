@@ -27,15 +27,85 @@ rejects malformed state and unrelated product codes. It opens and closes the
 editor twice, verifies the public Wave API receives native state, and exercises
 a complete browser gesture followed by host automation. It also verifies that
 closing the editor during a drag ends the gesture. For a processor with no
-parameters it reports `parameter_roundtrip: false`. It compares the first 512 frames at
-48 kHz against the two browser peaks and all 256 waveform values within
-1e-6 absolute or relative tolerance. If that interval is silent it reports
-`signal_verified: false` because an unchanged silent meter is intentionally
-suppressed. A second pass stalls the message loop to fill the display queue and
-checks 512 blocks of 128 samples for C++ heap allocations during processBlock.
-The self-tested counter covers ordinary, array and over-aligned operator new
-on the calling thread. It cannot observe direct malloc calls, allocations on
-other threads or host wrapper allocations outside the processor callback.
+parameters it reports `parameter_roundtrip: false`. After priming the declared
+latency, it compares the first 512 frames at 48 kHz against the browser's
+two peaks and all 256 waveform values within 1e-6 absolute or relative
+tolerance. If the interval is silent, `signal_verified` is false because
+the host suppresses repeated silent frames.
+
+The probe also checks the following behavior.
+
+- **Analysis.** `spectrum_verified` compares every sample in four 4096-frame
+  histories with the originals, byte for byte. Dry input leads the matching
+  output by the reported plugin latency in the host buffers. The browser
+  receives both at the same position in its history. The test uses a stereo
+  tone with opposing polarities and checks the input, output and difference
+  at FFT bin 64 against a direct Hann-windowed DFT within 0.001 dB. It also
+  checks subscription cancellation and clearing after the callbacks stop.
+- **Transport.** `queue_verified` covers a muted output with active mono
+  input, a sample-rate switch partway through a packet, overflow, visibility,
+  the longest supported analysis delay and a concurrent producer and reader.
+- **Bypass.** `bypass_verified` checks empty buffers, mono and stereo, repeated
+  ring wraps in one callback, exact dry delay and resets. A second instance
+  verifies that resuming a delayed effect preserves the wet timeline.
+- **Heap.** The probe pauses the message loop and checks 512 blocks of 128
+  samples with analysis active, including queue saturation. The allocation
+  counter also covers the bypass and transition tests. It counts ordinary,
+  array and over-aligned C++ operator new on the calling thread. Direct malloc
+  calls, other threads and work outside the processor callback are outside
+  its scope.
+
+## Live analysis
+
+The first `Wave.onAudio(fn)` or `Wave.onSpectrum(fn)` subscriber enables one
+shared stream. Call the returned function to unsubscribe. Closing or hiding the
+editor stops capture. The normal scope and meters work independently.
+
+The callback copies four full-rate lanes into a preallocated single-producer,
+single-consumer queue. It duplicates mono into left and right. Only complete
+256-frame packets containing the input and output of the same processing call
+are published. The queue holds 32,768 frames. A stalled editor can lose data
+without waiting on the audio thread. A packet carries its sample rate and a
+segment number, so a reset, overflow or rate change starts a fresh history.
+
+The message thread assembles 4096 frames per lane. For a delayed processor it
+holds back the dry input by `latency_samples` and skips the unmatched wet
+samples after starting a new segment. The first update after a gap has
+`discontinuity: true` and zero padding for missing history. As long as either
+input or output has signal, the host can send up to 30 updates per second.
+A full silent history or an idle transport clears the display once.
+
+The native `waveState` event carries optional `analysis` data. Its `rate` is
+in Hz and `head` is the next write index. `data` is base64 of four planar
+4096-frame arrays of little-endian float32 samples in dry left, dry right,
+wet left, wet right order. An explicit null clears the display. The browser
+unpacks the samples and computes the optional display FFT. This display work
+is independent of any FFT used by the effect itself.
+
+## Host latency and bypass
+
+The processor tells JUCE the generated kernel's latency in samples. During
+preparation a delayed effect reserves a stereo dry delay and scratch storage.
+The dry delay advances on every block. During bypass the processor outputs
+delayed input and keeps the wet processor running on scratch data.
+This costs DSP time during bypass and permits sample-aligned switching.
+A zero-latency effect passes dry audio through during bypass.
+
+An explicit processor reset clears both the wet state and dry delay. The first
+`latency_samples` bypass frames after reset contain zeros.
+
+The pinned JUCE AUv2 wrapper calls `Reset` synchronously when an initialized
+unit enters bypass. For a delayed AUv2 effect, the adapter supplies a private
+`getBypassParameter()` for the wrapper's bypass property. Its atomic flag
+identifies that one implicit reset so the delay stays primed. The adapter
+clears the flag during initialization and state recall. An explicit
+`AudioUnitReset` still clears the pipeline even while bypassed. The property
+is serialized in the AU's state and leaves user parameter IDs and count
+unchanged. VST3 uses JUCE's regular `processBlockBypassed` path.
+
+When updating JUCE, run `verification/host/run.py --plugin Lumen --local-au`
+on newly built bundles. It verifies the wrapper's reset sequence through real
+AUv2 bypass transitions, state recall and explicit resets.
 
 ## Boundaries
 

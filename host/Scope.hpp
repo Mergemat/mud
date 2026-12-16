@@ -4,6 +4,9 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
+#include <limits>
+#include <optional>
 
 namespace wave::host {
 
@@ -65,5 +68,209 @@ private:
     Frame partial;
     size_t cursor = 0;
     int stride = 1, countdown = 0;
+};
+
+// A single producer reserves the same positions for the dry and processed
+// samples. Only complete, paired packets enter the FIFO. Nothing in the editor
+// owns callback memory, including while an editor is being opened or closed.
+class SpectrumQueue final {
+public:
+    static constexpr int chunk = 256;
+    struct Packet {
+        std::array<std::array<float, chunk>, 4> channels;
+        std::uint64_t ticket, segment;
+        double rate;
+        int block;
+    };
+
+    // Producer only. Preparation and state resets are serialized with DSP.
+    void prepare(double rate) noexcept {
+        sampleRate = rate;
+        reset();
+    }
+    void reset() noexcept { ++segment; partial = 0; }
+
+    template <class Render>
+    void process(float* left, float* right, int count, Render render) noexcept {
+        const auto ticket = request.load(std::memory_order_relaxed);
+        if ((ticket & 1) == 0) return render();
+        if (ticket != capturing) {
+            capturing = ticket;
+            reset();
+        }
+        const int capacity = fifo.getFreeSpace() * chunk;
+        if (count > capacity - partial) reset(); // Drop a prefix, never splice across a gap.
+        if (capacity == 0) return render();
+        const int skip = std::max(0, count - capacity);
+        const int total = partial + (count - skip);
+        int start, n1, second, n2;
+        fifo.prepareToWrite((total + chunk - 1) / chunk, start, n1, second, n2);
+        // Only this thread writes. Free space can only increase between the
+        // capacity check and the reservation. The final slot may stay private.
+        jassert(n1 + n2 == (total + chunk - 1) / chunk);
+        auto copy = [&](int lane) noexcept {
+            int index = start, offset = partial;
+            for (int i = skip; i < count;) {
+                auto& packet = packets[index];
+                if (lane == 0) {
+                    packet.ticket = ticket;
+                    packet.segment = segment;
+                    packet.rate = sampleRate;
+                    packet.block = count;
+                }
+                const int n = std::min(count - i, chunk - offset);
+                std::copy_n(left + i, n, packet.channels[lane].data() + offset);
+                std::copy_n((right ? right : left) + i, n, packet.channels[lane + 1].data() + offset);
+                i += n;
+                offset = 0;
+                if (++index == slots) index = 0;
+            }
+        };
+        copy(0);
+        render(); // Exactly one original DSP call, regardless of display demand.
+        copy(2);
+        partial = total % chunk;
+        if (total >= chunk) fifo.finishedWrite(total / chunk);
+    }
+
+    // Consumer only. A new ticket invalidates a half-packet in flight without
+    // racing its writer or resetting a FIFO that may still be in use.
+    void listen(bool on) noexcept {
+        const auto current = request.load(std::memory_order_relaxed);
+        if (((current & 1) != 0) == on) return;
+        request.store(current + 1, std::memory_order_relaxed);
+        if (!on) fifo.finishedRead(fifo.getNumReady());
+    }
+    void restart() noexcept { request.fetch_add(2, std::memory_order_relaxed); }
+
+    template <class Receive>
+    void drain(Receive receive) noexcept {
+        const auto ticket = request.load(std::memory_order_relaxed);
+        auto batch = fifo.read(fifo.getNumReady());
+        batch.forEach([&](int index) noexcept {
+            const auto& packet = packets[index];
+            if (packet.ticket == ticket) receive(packet);
+        });
+    }
+private:
+    // 32768 usable frames cover one 34 ms refresh even at 768 kHz.
+    static constexpr int slots = 129;
+    static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
+    std::array<Packet, slots> packets {};
+    juce::AbstractFifo fifo { slots };
+    std::atomic<std::uint64_t> request { 0 };
+    std::uint64_t capturing = 0, segment = 0;
+    double sampleRate = 0;
+    int partial = 0;
+};
+
+// Message thread only. Native and web editors consume the same planar ring.
+// The first wet samples after a discontinuity do not have a matching input
+// until the analysis delay has filled. Omit those pairs from the history.
+template <int Delay>
+class SpectrumView final {
+public:
+    static_assert(Delay >= 0 && Delay <= 8192);
+    explicit SpectrumView(SpectrumQueue& q) : source(q) {}
+    ~SpectrumView() { source.listen(false); }
+
+    void demand(bool wanted, bool visible) noexcept {
+        requested = wanted;
+        if (!requested) sentLive = false;
+        show(visible);
+    }
+    void show(bool visible) noexcept {
+        const bool enabled = visible && requested;
+        if (enabled == listening) return;
+        listening = enabled;
+        source.listen(enabled);
+        clear();
+        receiving = false;
+    }
+
+    // No value leaves the analysis key out. A void var explicitly clears an
+    // earlier live display once, including when the host stops calling DSP.
+    std::optional<juce::var> poll(double nowMs) {
+        if (!listening) return std::nullopt;
+        source.drain([&](const SpectrumQueue::Packet& packet) noexcept {
+            if (packet.segment != segment || packet.rate != rate) {
+                clear();
+                segment = packet.segment;
+                rate = packet.rate;
+            }
+            receiving = true;
+            lastPacket = nowMs;
+            holdMs = std::max(120.0, 2000.0 * std::max(packet.block, SpectrumQueue::chunk) / rate);
+            for (int i = 0; i < SpectrumQueue::chunk; ++i)
+                append(packet.channels[0][i], packet.channels[1][i],
+                       packet.channels[2][i], packet.channels[3][i]);
+        });
+        if (receiving && nowMs - lastPacket > holdMs) {
+            receiving = false;
+            source.restart();
+            clear();
+        }
+        if (nowMs - lastSent < 1000.0 / 30.0) return std::nullopt;
+        if (audible == 0) {
+            if (!sentLive) return std::nullopt;
+            sentLive = false;
+            lastSent = nowMs;
+            return juce::var();
+        }
+        if (!dirty) return std::nullopt;
+        static_assert(JUCE_LITTLE_ENDIAN && sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
+        static_assert(sizeof(history) == 4 * size * sizeof(float));
+        auto analysis = std::make_unique<juce::DynamicObject>();
+        analysis->setProperty("rate", rate);
+        analysis->setProperty("head", head);
+        analysis->setProperty("data", juce::Base64::toBase64(history.data(), sizeof(history)));
+        if (gap) analysis->setProperty("discontinuity", true);
+        dirty = gap = false;
+        sentLive = true;
+        lastSent = nowMs;
+        return juce::var(analysis.release());
+    }
+
+private:
+    void clear() noexcept {
+        for (auto& lane : history) lane.fill(0);
+        head = audible = delayHead = filled = 0;
+        dirty = false;
+        gap = true;
+    }
+    void append(float dryL, float dryR, float wetL, float wetR) noexcept {
+        if constexpr (Delay > 0) {
+            const auto prevL = delay[0][delayHead], prevR = delay[1][delayHead];
+            delay[0][delayHead] = dryL;
+            delay[1][delayHead] = dryR;
+            if (++delayHead == Delay) delayHead = 0;
+            if (filled < Delay) { ++filled; return; }
+            dryL = prevL;
+            dryR = prevR;
+        }
+        const auto finite = [](float v) { return std::isfinite(v) ? v : 0.0f; };
+        history[0][head] = finite(dryL);
+        history[1][head] = finite(dryR);
+        history[2][head] = finite(wetL);
+        history[3][head] = finite(wetR);
+        // Keep listening when a processor mutes only its output.
+        if (history[0][head] != 0 || history[1][head] != 0
+            || history[2][head] != 0 || history[3][head] != 0)
+            audible = size;
+        else if (audible > 0)
+            --audible;
+        if (++head == size) head = 0;
+        dirty = true;
+    }
+
+    static constexpr int size = 4096;
+    SpectrumQueue& source;
+    std::array<std::array<float, size>, 4> history {};
+    std::array<std::array<float, Delay>, 2> delay {};
+    std::uint64_t segment = 0;
+    double rate = 0, lastPacket = 0, lastSent = -1000, holdMs = 120;
+    int head = 0, audible = 0, delayHead = 0, filled = 0;
+    bool requested = false, listening = false, receiving = false;
+    bool dirty = false, gap = true, sentLive = false;
 };
 } // namespace wave::host

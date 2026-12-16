@@ -2,8 +2,10 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstring>
+#include <vector>
 #include "plugin.hpp"
 #include "Scope.hpp"
 
@@ -12,11 +14,34 @@ using namespace juce;
 constexpr auto parameterCount = parameters.size();
 using Values = std::array<float, parameterCount>;
 
+// JUCE AUv2 invokes Reset synchronously on entering bypass. The host must
+// still be able to clear the pipeline with an explicit AudioUnitReset. Use
+// the wrapper's private property callback to identify just its own reset.
+// This control is intentionally absent from the public effect parameters.
+class AUBypass final : public AudioParameterBool {
+public:
+    AUBypass() : AudioParameterBool(ParameterID("wave.au.bypass", 1), "Bypass", false) {}
+
+    bool consumeEntryReset() noexcept { return pending.exchange(false); }
+    void restore(bool active) {
+        // State recall does not issue the property setter's implicit reset.
+        static_cast<AudioProcessorParameter&>(*this).setValue(active ? 1.0f : 0.0f);
+        pending.store(false);
+    }
+private:
+    void valueChanged(bool active) override { pending.store(active); }
+    static_assert(std::atomic<bool>::is_always_lock_free);
+    std::atomic<bool> pending { false };
+};
+
 class Processor final : public AudioProcessor {
 public:
     Processor() : AudioProcessor(BusesProperties()
         .withInput("Input", AudioChannelSet::stereo(), true)
         .withOutput("Output", AudioChannelSet::stereo(), true)) {
+        setLatencySamples(Kernel::latencySamples);
+        if constexpr (Kernel::latencySamples > 0)
+            if (wrapperType == wrapperType_AudioUnit) auBypass = std::make_unique<AUBypass>();
         for (size_t i = 0; i < parameterCount; ++i) {
             const auto& p = parameters[i];
             const auto label = String(p.unit) == "Float" ? String() : String(p.unit);
@@ -39,6 +64,7 @@ public:
     void changeProgramName(int, const String&) override {}
     bool hasEditor() const override { return true; }
     AudioProcessorEditor* createEditor() override;
+    AudioProcessorParameter* getBypassParameter() const override { return auBypass.get(); }
 
     bool isBusesLayoutSupported(const BusesLayout& layout) const override {
         const auto& main = layout.getMainOutputChannelSet();
@@ -48,37 +74,49 @@ public:
 
     void prepareToPlay(double rate, int) override {
         prepared = false;
+        // A property set before initialization has no paired wrapper reset.
+        if (auBypass) auBypass->consumeEntryReset();
         if (!std::isfinite(rate) || rate < 1 || rate > 768000) return;
         try {
             kernel.prepare(rate);
+            if constexpr (Kernel::latencySamples > 0) {
+                bypassRing.assign(4 * Kernel::latencySamples, 0.0f);
+                bypassHead = 0;
+            }
         } catch (const std::bad_alloc&) {
             // Keep the bus in pass-through if the requested delay memory cannot
             // be prepared. Never propagate an allocation exception into a DAW.
             return;
         }
+        setLatencySamples(Kernel::latencySamples);
         scope.prepare(rate);
+        spectrum.prepare(rate);
         prepared = true;
     }
 
-    void reset() override { if (prepared) kernel.reset(); }
+    void reset() override {
+        if (auBypass && auBypass->consumeEntryReset()) return;
+        if (prepared) {
+            kernel.reset();
+            std::fill(bypassRing.begin(), bypassRing.end(), 0.0f);
+            bypassHead = 0;
+        }
+        spectrum.reset();
+    }
     void releaseResources() override { prepared = false; }
 
     void processBlock(AudioBuffer<float>& buffer, MidiBuffer&) override {
-        const auto count = buffer.getNumSamples();
-        if (!prepared || count <= 0 || buffer.getNumChannels() == 0) return;
-        ScopedNoDenormals noDenormals;
-        Values values;
-        for (size_t i = 0; i < parameterCount; ++i) values[i] = read(i);
-        auto* left = buffer.getWritePointer(0);
-        auto* right = buffer.getNumChannels() > 1 ? buffer.getWritePointer(1) : nullptr;
-        kernel.process(left, right, count, values.data());
-        scope.push(left, right ? right : left, count);
+        process(buffer, auBypass && auBypass->get());
+    }
+    void processBlockBypassed(AudioBuffer<float>& buffer, MidiBuffer&) override {
+        process(buffer, true);
     }
 
     // Store physical values by stable ID. Reordering declarations preserves state.
     void getStateInformation(MemoryBlock& dest) override {
         XmlElement state("WaveState");
         state.setAttribute("version", 1);
+        if (auBypass) state.setAttribute("auBypass", auBypass->get());
         state.setAttribute("product", static_cast<int>(JucePlugin_PluginCode));
         for (size_t i = 0; i < parameterCount; ++i) {
             auto* entry = state.createNewChildElement("Value");
@@ -93,6 +131,8 @@ public:
         const auto state = getXmlFromBinary(data, size);
         if (!state || !state->hasTagName("WaveState") || state->getIntAttribute("version") != 1
             || state->getIntAttribute("product") != static_cast<int>(JucePlugin_PluginCode)) return;
+        if (auBypass && state->hasAttribute("auBypass"))
+            auBypass->restore(state->getBoolAttribute("auBypass"));
         for (const auto* entry : state->getChildWithTagNameIterator("Value")) {
             const auto id = entry->getStringAttribute("id");
             for (size_t i = 0; i < parameterCount; ++i) {
@@ -120,8 +160,59 @@ public:
     }
 
     Scope scope;
+    SpectrumQueue spectrum;
     std::array<AudioParameterFloat*, parameterCount> controls {};
 private:
+    void process(AudioBuffer<float>& buffer, bool bypassed) noexcept {
+        const auto count = buffer.getNumSamples();
+        if (!prepared || count <= 0 || buffer.getNumChannels() == 0) return;
+        ScopedNoDenormals noDenormals;
+        Values values;
+        if (!bypassed || Kernel::latencySamples != 0)
+            for (size_t i = 0; i < parameterCount; ++i) values[i] = read(i);
+        auto* left = buffer.getWritePointer(0);
+        auto* right = buffer.getNumChannels() > 1 ? buffer.getWritePointer(1) : nullptr;
+        spectrum.process(left, right, count, [&]() noexcept {
+            if constexpr (Kernel::latencySamples > 0)
+                advanceDry(left, right, count, values, bypassed);
+            if (!bypassed) kernel.process(left, right, count, values.data());
+        });
+        scope.push(left, right ? right : left, count);
+    }
+
+    // JUCE delegates latency compensation to the plugin during bypass. Always
+    // feed the dry ring, including active blocks. Keep the wet DSP state moving
+    // on scratch audio during bypass so resuming doesn't replay old overlap.
+    void advanceDry(float* left, float* right, int count, const Values& values, bool bypassed) noexcept {
+        constexpr int latency = Kernel::latencySamples;
+        if constexpr (latency == 0) return;
+        auto* base = bypassRing.data();
+        auto* scratchL = base + 2 * latency;
+        auto* scratchR = scratchL + latency;
+        for (int offset = 0; offset < count;) {
+            const int n = std::min(latency - bypassHead, count - offset);
+            auto* dryL = base + bypassHead;
+            auto* dryR = dryL + latency;
+            if (bypassed) {
+                std::copy_n(left + offset, n, scratchL);
+                if (right) std::copy_n(right + offset, n, scratchR);
+                kernel.process(scratchL, right ? scratchR : nullptr, n, values.data());
+                std::swap_ranges(dryL, dryL + n, left + offset);
+                if (right) std::swap_ranges(dryR, dryR + n, right + offset);
+                else std::copy_n(dryL, n, dryR);
+            } else {
+                std::copy_n(left + offset, n, dryL);
+                std::copy_n((right ? right : left) + offset, n, dryR);
+            }
+            offset += n;
+            bypassHead += n;
+            if (bypassHead == latency) bypassHead = 0;
+        }
+    }
+
+    std::unique_ptr<AUBypass> auBypass;
+    std::vector<float> bypassRing;
+    int bypassHead = 0;
     Kernel kernel;
     bool prepared = false;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Processor)
@@ -151,12 +242,13 @@ public:
         setResizeLimits(640, 400, 2400, 1600);
         setSize(900, 560);
         browser.goToURL(WebBrowserComponent::getResourceProviderRoot());
-        startTimerHz(30);
+        startTimer(34);
     }
 
     ~Editor() override {
         stopTimer();
         source.scope.setActive(false);
+        analysis.show(false);
         finishEdits();
     }
     void paint(Graphics& g) override { g.fillAll(Colours::black); }
@@ -164,6 +256,7 @@ public:
     void visibilityChanged() override {
         if (!isShowing()) {
             source.scope.setActive(false);
+            analysis.show(false);
             finishEdits();
         }
     }
@@ -185,8 +278,20 @@ private:
         const auto type = event["type"].toString();
         if (type == "ready") {
             finishEdits();
+            analysis.demand(false, isShowing());
             ready = true;
             send(true);
+            return;
+        }
+        if (type == "spectrum") {
+            const auto value = event["value"];
+            if (ready && (value.isInt() || value.isDouble() || value.isInt64())) {
+                const double v = value;
+                if (v == 0 || v == 1) {
+                    analysis.demand(v == 1, isShowing());
+                    sent = false; // Acknowledge the subscription even before the next audio block.
+                }
+            }
             return;
         }
         const auto id = event["id"].toString();
@@ -218,6 +323,7 @@ private:
     void send(bool force) {
         const bool visible = ready && isShowing();
         source.scope.setActive(visible);
+        analysis.show(visible);
         if (!visible) { sent = false; return; }
 
         Values now;
@@ -231,7 +337,8 @@ private:
             frame = {};
         }
         const auto silent = frame.left == 0 && frame.right == 0;
-        if (!force && sent && now == previous && silent == wasSilent && (!fresh || silent)) return;
+        const auto spectrum = analysis.poll(Time::getMillisecondCounterHiRes());
+        if (!spectrum && !force && sent && now == previous && silent == wasSilent && (!fresh || silent)) return;
         previous = now;
         sent = true;
         wasSilent = silent;
@@ -245,6 +352,7 @@ private:
         payload->setProperty("values", var(values.release()));
         payload->setProperty("peak", Array<var>{frame.left, frame.right});
         payload->setProperty("scope", std::move(samples));
+        if (spectrum) payload->setProperty("analysis", *spectrum);
         browser.emitEventIfBrowserIsVisible("waveState", var(payload.release()));
     }
 
@@ -252,6 +360,7 @@ private:
     std::array<bool, parameterCount> dragging {};
     Values previous {};
     Scope::Frame frame;
+    SpectrumView<Kernel::latencySamples> analysis { source.spectrum };
     uint32 lastFrame = 0;
     bool ready = false, sent = false, wasSilent = true;
     LocalBrowser browser;

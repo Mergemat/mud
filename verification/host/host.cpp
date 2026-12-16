@@ -128,14 +128,19 @@ static void verify(const File& jobFile, DynamicObject& results)
 {
     const auto job = JSON::parse(jobFile);
     const int rate = job["rate"], frames = job["frames"], block = job["block"];
-    const int editFrame = job["edit_frame"];
+    const int editFrame = job["edit_frame"], latency = job["expected_latency"];
     const auto* params = job["parameters"].getArray();
     check(params && !params->isEmpty() && rate > 0 && block > 0 && frames > block, "Invalid QA job");
     check(editFrame > 0 && editFrame < frames && editFrame % block == 0, "Invalid automation offset");
     const auto dir = jobFile.getParentDirectory();
     auto read = [&](String name) { return readWav(dir.getSiblingFile(name + ".wav"), rate, frames); };
     const auto input = read("input"), defaults = read("default"), edited = read("edited");
-    check(Error(defaults, input).peak > 1e-4 && Error(edited, input).peak > 1e-4
+    check(latency >= 0 && latency < frames, "Invalid expected latency");
+    Audio dry(2, frames);
+    dry.clear();
+    for (int c = 0; c < 2; ++c)
+        dry.copyFrom(c, latency, input, c, 0, frames - latency);
+    check(Error(defaults, dry).peak > 1e-4 && Error(edited, dry).peak > 1e-4
           && Error(edited, defaults).peak > 1e-4, "Reference failed to exercise wet or edited audio");
 
     VST3PluginFormatHeadless vst;
@@ -180,6 +185,8 @@ static void verify(const File& jobFile, DynamicObject& results)
         plugin->prepareToPlay(rate, block);
         check(plugin->getTotalNumInputChannels() == 2 && plugin->getTotalNumOutputChannels() == 2,
               "Expected stereo input and output");
+        results.setProperty("latency_samples", plugin->getLatencySamples());
+        check(plugin->getLatencySamples() == latency, "Incorrect reported latency");
         auto* bypass = plugin->getBypassParameter();
         check(bypass && bypass->getValue() == 0, "Native bypass missing or unexpectedly enabled");
         controls.clear();
@@ -239,7 +246,7 @@ static void verify(const File& jobFile, DynamicObject& results)
     auto* hostIDs = new DynamicObject;
     for (const auto& [name, id] : ids) hostIDs->setProperty(name, id);
     results.setProperty("host_ids", var(hostIDs));
-    render("default", defaults);
+    const auto wet = render("default", defaults);
 
     for (const auto* endpoint : { "minimum", "maximum" })
     {
@@ -247,8 +254,8 @@ static void verify(const File& jobFile, DynamicObject& results)
         set(endpoint);
         const auto out = render(endpoint, read(endpoint));
         expect(endpoint, endpoint);
-        // At minimum mix the dry signal must survive without any rounding.
-        if (String(endpoint) == "minimum") compare("zero_mix_vs_dry", out, input, true);
+        // A unity spectral mask still includes FFT and overlap-add roundoff.
+        if (String(endpoint) == "minimum") compare("zero_mix_vs_dry", out, dry, latency == 0);
     }
 
     open();
@@ -281,15 +288,74 @@ static void verify(const File& jobFile, DynamicObject& results)
     expect("edited", "Fresh recall");
     const auto recalled = render("recall", edited);
     compare("recall_vs_live", recalled, live, true);
+    open();
     auto& bypass = *plugin->getBypassParameter();
     bypass.setValue(1.0f);
-    render("bypass", input);
+    render("bypass", dry);
     check(bypass.getValue() == 1.0f, "Bypass failed to engage");
     bypass.setValue(0.0f);
     const auto resumed = process(*plugin, input, block);
-    const auto delta = Error(resumed, input).peak;
+    const auto delta = Error(resumed, dry).peak;
     check(bypass.getValue() == 0.0f && delta > 1e-4, "Effect did not resume after bypass");
     results.setProperty("resumed_max_diff_from_dry", delta);
+    if (latency > 0)
+    {
+        // Compare through two transitions, one shorter than the pipeline delay
+        // and one longer. The independent wet render never switched bypass.
+        const auto start = ((latency + rate / 8) / block) * block;
+        const auto second = start + 3 * block;
+        const auto end = second + (latency / block + 3) * block;
+        check(start > latency && end < frames, "Invalid transition schedule");
+        Audio expected(wet);
+        for (int c = 0; c < 2; ++c)
+        {
+            expected.copyFrom(c, start, dry, c, start, block);
+            expected.copyFrom(c, second, dry, c, second, end - second);
+        }
+        check(Error(wet, expected).peak > 1e-4, "Bypass switches would be inaudible to the probe");
+        open();
+        auto& toggle = *plugin->getBypassParameter();
+        auto switched = process(*plugin, input, block, [&](int frame)
+        {
+            if (frame == start || frame == second) toggle.setValue(1.0f);
+            if (frame == start + block || frame == end) toggle.setValue(0.0f);
+        });
+        writeWav(dir.getChildFile("switched.wav"), rate, switched);
+        compare("bypass_transitions", switched, expected, true);
+        if (target.startsWith("AudioUnit:"))
+        {
+            auto* client = plugin->getAudioUnitClient();
+            check(client && client->getAudioUnitHandle(), "Missing AU handle");
+            auto unit = client->getAudioUnitHandle();
+            // The final non-zero input sample sits in the primed dry ring.
+            // A host reset immediately after enabling bypass must clear it.
+            toggle.setValue(1.0f);
+            auto readBypass = [&]
+            {
+                UInt32 size = sizeof(UInt32), enabled = 0;
+                check(AudioUnitGetProperty(unit, kAudioUnitProperty_BypassEffect, kAudioUnitScope_Global,
+                                           0, &enabled, &size) == noErr && size == sizeof(UInt32),
+                      "Could not read AU bypass");
+                return enabled;
+            };
+            check(readBypass() == 1, "AU did not expose active bypass");
+            check(AudioUnitReset(unit, kAudioUnitScope_Global, 0) == noErr, "AU reset failed in bypass");
+            compare("au_reset_bypassed", process(*plugin, input, block), dry, true);
+            MemoryBlock bypassState;
+            plugin->getStateInformation(bypassState);
+            check(bypassState.getSize() > 0, "Empty AU state in bypass");
+            toggle.setValue(0.0f);
+            check(readBypass() == 0, "Failed to switch AU bypass off");
+            check(AudioUnitReset(unit, kAudioUnitScope_Global, 0) == noErr, "AU reset failed when active");
+            compare("au_reset_active", process(*plugin, input, block), wet, true);
+
+            // Loading a saved bypass property must never swallow a later real reset.
+            plugin->setStateInformation(bypassState.getData(), int(bypassState.getSize()));
+            check(readBypass() == 1, "AU bypass state was not restored");
+            check(AudioUnitReset(unit, kAudioUnitScope_Global, 0) == noErr, "AU reset failed after recall");
+            compare("au_bypass_recall", process(*plugin, input, block), dry, true);
+        }
+    }
     plugin->releaseResources();
 }
 
