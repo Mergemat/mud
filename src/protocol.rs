@@ -96,6 +96,32 @@ fn select(value: &Value, fields: &str) -> Result<Value> {
 fn shrink(v: &mut Value) {
     match v {
         Value::Object(map) => {
+            if map.contains_key("geometry")
+                && map.contains_key("accessibility")
+                && map.contains_key("controls")
+            {
+                // Keep both viewports and failures. Exact per-control bounds,
+                // canvases and values stay queryable via --fields or --save.
+                map.remove("controls");
+                map.remove("values");
+                map.remove("screenshot");
+                if let Some(Value::Object(g)) = map.get_mut("geometry") {
+                    g.retain(|k, _| {
+                        matches!(
+                            k.as_str(),
+                            "width" | "height" | "overflowX" | "overflowY" | "devicePixelRatio"
+                        )
+                    });
+                }
+                if let Some(Value::Object(a)) = map.get_mut("accessibility") {
+                    a.retain(|k, _| {
+                        matches!(
+                            k.as_str(),
+                            "controlCount" | "visibleCount" | "unlabeled" | "focusableAriaHidden"
+                        )
+                    });
+                }
+            }
             if map.contains_key("text") && map.contains_key("command") {
                 // Prefer the readable contract. The whole parser schema is
                 // still available via --fields arguments, --save or --full.

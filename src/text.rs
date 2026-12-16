@@ -372,11 +372,19 @@ pub fn format(action: &Action, v: &Value, full: bool) -> String {
             .join("\n"),
         Ui { .. } | Web { .. } => dst(),
         Snapshot { .. } => format!(
-            "{}  {}×{}  {} controls  {} unlabeled  {} errors{}{}",
+            "{}  {}{}×{}  {} controls  {} unlabeled  {} errors{}{}",
             if v["output"].is_null() {
                 "checked".to_owned()
             } else {
                 dst()
+            },
+            if let Some(player) = v.get("player") {
+                format!(
+                    "player {}×{}  editor ",
+                    player["geometry"]["width"], player["geometry"]["height"]
+                )
+            } else {
+                String::new()
             },
             v["geometry"]["width"],
             v["geometry"]["height"],

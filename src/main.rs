@@ -134,7 +134,7 @@ enum Action {
         #[arg(long)]
         input: Option<PathBuf>,
     },
-    /// Run the editor in WebKit and capture a PNG
+    /// Inspect a .wave editor or a built player .html in WebKit
     Snapshot {
         file: PathBuf,
         #[command(flatten)]
@@ -687,13 +687,7 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             set,
             script,
             replay,
-        } => product::snapshot(
-            &compiler::compile(file)?,
-            capture,
-            set,
-            script.as_deref(),
-            replay,
-        )?,
+        } => product::snapshot(file, capture, set, script.as_deref(), replay)?,
         Generate {
             signal,
             out,

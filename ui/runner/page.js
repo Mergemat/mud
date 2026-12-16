@@ -187,5 +187,19 @@
     if (errors.length) return JSON.stringify({ errors });
     return JSON.stringify({ ...inspect(), script, errors });
   }
-  Object.defineProperty(window, "__waveUITest", { value: { run, errors } });
+  async function player(changes) {
+    const editor = document.getElementById("editor")?.contentWindow;
+    const child = editor?.__waveUITest;
+    if (!child || !window.Wave || window.Wave !== editor.Wave || document.getElementById("play")?.disabled) {
+      record("UI_PLAYER", "Wave player did not initialize its embedded editor and loop");
+      return JSON.stringify({ errors });
+    }
+    const report = JSON.parse(await child.run(changes, child.script));
+    report.errors.push(...errors);
+    const {geometry, accessibility, controls} = inspect();
+    report.player = {geometry, accessibility, controls};
+    return JSON.stringify(report);
+  }
+
+  Object.defineProperty(window, "__waveUITest", { value: { run, player, errors } });
 })();

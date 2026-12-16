@@ -134,6 +134,36 @@ class Validation(unittest.TestCase):
         return report
 
     @unittest.skipUnless(sys.platform == "darwin", "WKWebView needs macOS")
+    def test_player_capture(self):
+        page = self.lumen / "page.html"
+        js = self.work / "capture.js"
+        js.write_text("return [innerWidth, innerHeight, window !== top, Wave.values.depth];")
+        output = self.work / "whole player.png"
+        command = [WAVE, "snapshot", page, "--script", js, "--set", "depth=12", "--json"]
+        for width, height in [(900, 560), (641, 407)]:
+            raw = subprocess.check_output([*command, "--out", output, "--scale", "1",
+                                           "--width", str(width), "--height", str(height)], env=self.env)
+            data = json.loads(raw)
+            self.assertLessEqual(len(raw), 1025)
+            self.assertNotIn("controls", data)
+            self.assertEqual(data["errors"], [])
+            self.assertEqual(data["player"]["geometry"]["width"], width)
+            self.assertEqual(data["player"]["geometry"]["height"], height)
+            self.assertLess(data["geometry"]["height"], height)
+            self.assertEqual(data["script"], [width, data["geometry"]["height"], True, 12])
+            self.assertEqual(int.from_bytes(output.read_bytes()[16:20], "big"), width)
+            self.assertEqual(int.from_bytes(output.read_bytes()[20:24], "big"), height)
+        raw = subprocess.check_output([*command, "--no-image", "--fields",
+                                       "values.depth,player.controls.0.role"], env=self.env)
+        self.assertIn(b"button", raw)
+        for extra in [["--time", "1"], ["--set", "missing=1"], ["--set", "depth=500"]]:
+            failure = subprocess.run([*command, "--no-image", *extra], env=self.env, capture_output=True)
+            self.assertNotEqual(failure.returncode, 0)
+        js.write_text("throw Error('test body in player')")
+        failure = subprocess.run([*command, "--no-image"], env=self.env, capture_output=True)
+        self.assertIn(b"test body in player", failure.stderr)
+
+    @unittest.skipUnless(sys.platform == "darwin", "WKWebView needs macOS")
     def test_offline_player(self):
         lumen = self.lumen / "page.html"
         report = self.play(lumen, script="""

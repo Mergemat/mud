@@ -42,6 +42,8 @@ Use `p.label ?? p.id` when showing a name and `p.id` to bind a control. Wrap eac
 
 - Use `wave ui FILE --out out/view.html` for a static editor or `wave web FILE --out out/play.html` for audio. `wave snapshot FILE --set id=0.5 --out out/view.png` checks the editor in WebKit. Use `--script test.js` to run an async JavaScript body and return a JSON value. Throw to fail. `--width` and `--height` set the viewport.
 
+For the whole player use `wave snapshot out/play.html --out out/player.png`. This includes the transport. `geometry` and `--script` target the embedded editor. `player.geometry` describes the full viewport. Use a `.wave` source with `--time` to replay audio.
+
 Open only trusted views. Static previews have no upstream audio or host automation.
 
 ## Wave.onSpectrum

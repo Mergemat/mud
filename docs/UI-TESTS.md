@@ -44,6 +44,18 @@ or slower than a wall clock. The default sends the last 0.2 seconds.
 of the file limits the number of available updates. `--fields audio_updates`
 gives the actual count. Without any replay options, a capture is static.
 
+## Capture a built player
+
+```sh
+./wave web examples/Lumen.wave --out out/player.html
+./wave snapshot out/player.html --set depth=11 --out out/player.png --scale 1
+./wave snapshot out/player.html --no-image --fields geometry.height,player.geometry.height,player.controls.label
+```
+
+The PNG includes the actual transport. Width and height set the outer viewport. The editor often has less space, which varies with the responsive layout. `geometry`, `controls`, `--set` and `--script` still refer to the editor inside its iframe. `player` contains the surrounding document's geometry, controls and accessibility data. `--save report.json` includes bounds for every control and both viewports.
+
+Use trusted HTML from `wave web`. Playback stays suspended for this capture. To send measured display frames to an editor, pass the source `.wave` plus `--time`. To exercise the player's embedded DSP and audio transport, use `wave validate FILE --web out/player.html --play`.
+
 ## Test a range input
 
 ```sh

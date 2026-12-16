@@ -198,7 +198,7 @@ pub struct Capture {
     height: u32,
 }
 pub fn snapshot(
-    c: &Compiled,
+    file: &Path,
     capture: &Capture,
     sets: &[String],
     script: Option<&Path>,
@@ -206,6 +206,7 @@ pub fn snapshot(
 ) -> Result<Value> {
     let out = (!capture.no_image).then_some(capture.out.as_path());
     if let Some(dest) = out {
+        crate::protect(file, dest)?;
         ensure!(
             dest.extension() == Some(OsStr::new("png")),
             "snapshot requires --out FILE.png"
@@ -218,26 +219,42 @@ pub fn snapshot(
         }
         fs::create_dir_all(parent_dir(dest))?;
     }
-    let dir = tempfile::tempdir()?;
-    let page = dir.path().join("editor.html");
-    let mut view = editor(c)?;
-    let mut at = None;
-    let mut count = 0;
-    if replay.bpm.is_some()
+    let player = file
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm"));
+    let simulate = replay.bpm.is_some()
         || replay.input.is_some()
         || replay.time.is_some()
-        || replay.history.is_some()
-    {
-        let (packets, time) = frames(c, sets, replay)?;
-        count = packets.as_array().unwrap().len();
-        at = Some(time);
-        // Data comes only from finite float samples and base64.
-        write!(
-            view,
-            r#"<script id="wave-snapshot-audio" type="application/json">{packets}</script>"#
-        )?;
-    }
-    write_file(&page, view)?;
+        || replay.history.is_some();
+    let mut at = None;
+    let mut count = 0;
+    let dir;
+    let page = if player {
+        ensure!(
+            !simulate,
+            "Use the .wave source for --time, --input, --history or --bpm. HTML previews use the embedded loop."
+        );
+        file.canonicalize()?
+    } else {
+        let c = crate::compiler::compile(file)?;
+        for setting in sets {
+            crate::audio::assignment(&c, setting)?;
+        }
+        dir = tempfile::tempdir()?;
+        let path = dir.path().join("editor.html");
+        let mut view = editor(&c)?;
+        if simulate {
+            let (packets, time) = frames(&c, sets, replay)?;
+            count = packets.as_array().unwrap().len();
+            at = Some(time);
+            write!(
+                view,
+                r#"<script id="wave-snapshot-audio" type="application/json">{packets}</script>"#
+            )?;
+        }
+        write_file(&path, view)?;
+        path
+    };
     let resources = Resources::stage(sdk::VIEW)?;
     let mut cmd = Command::new(resources.file("ui/runner/run.sh"));
     cmd.env("WAVE_TOOLS_DIR", sdk::toolchain()?.canonicalize()?)
@@ -252,11 +269,13 @@ pub fn snapshot(
             .arg("--scale")
             .arg(capture.scale.to_string());
     }
+    if player {
+        cmd.arg("--player");
+    }
     if count > 60 {
         cmd.arg("--timeout").arg("45");
     }
     for s in sets {
-        crate::audio::assignment(c, s)?;
         cmd.arg("--set").arg(s);
     }
     if let Some(p) = script {
