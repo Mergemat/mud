@@ -18,9 +18,7 @@ async function eventually(check, message) {
 exports.run = async () => {
   const base = path.resolve(__dirname, '../../.tools/editor');
   fs.mkdirSync(base, { recursive: true });
-  const workspace = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-  const testRoot = workspace && workspace.startsWith(fs.realpathSync(base) + path.sep) ? workspace : base;
-  const folder = fs.mkdtempSync(path.join(testRoot, 'extension test '));
+  const folder = fs.mkdtempSync(path.join(base, 'extension test '));
   const file = path.join(folder, 'Control.wave');
   const source = [
     'plugin Control "Wctl" {',
@@ -49,7 +47,9 @@ exports.run = async () => {
       h.contents.some(m => (m.value || '').includes('smooth 8ms')));
     await eventually(hover, 'Expected a compiler-backed parameter hover');
     const completion = await at('CompletionItem');
-    assert.ok(completion.items.some(item => item.label === 'phasor'));
+    const phasor = completion.items.find(item => item.label === 'phasor');
+    assert.ok(phasor && phasor.insertText instanceof vscode.SnippetString);
+    assert.match(phasor.insertText.value, /^phasor\(.*frequency.*\)/);
     const definitions = await at('Definition');
     assert.equal(definitions.length, 1);
     assert.equal((definitions[0].range || definitions[0].targetRange).start.line, 1);

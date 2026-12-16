@@ -1,0 +1,10 @@
+**/*.d.ts
+**/*.map
+**/*.ts
+**/test/**
+**/tests/**
+**/tsconfig*.json
+**/.bin/**
+**/node_modules/.package-lock.json
+
+.gitignore

@@ -119,6 +119,19 @@ class Text:
         return {"start": self.position(start), "end": self.position(end)}
 
 
+def read_source(path, limit=MAX_BYTES):
+    """Bound all file reads, including files growing during a workspace refresh."""
+    try:
+        if path.is_file() and path.stat().st_size <= limit:
+            with path.open("rb") as stream:
+                data = stream.read(limit + 1)
+            if len(data) <= limit:
+                return data.decode("utf-8")
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 class Document(Text):
     def __init__(self, uri, text, version=None):
         super().__init__(text)
@@ -132,11 +145,14 @@ class Document(Text):
                            for m in islice(LEX.finditer(text), 65536)]
         self.starts = [t.start for t in self.tokens]
         self.names = [t for t in self.tokens if t.kind == "word"]
+        self.fragment = bool(self.names and self.names[0].text in (
+            "state", "param", "fn", "process", "buffer", "view", "tail", "include"))
         self.links = {}
         self.calls = set()
         self.symbols = {}
         self.scopes = []
         self._scan([t for t in self.tokens if t.kind != "comment"])
+        self.scope_starts = [scope.start for scope in self.scopes]
 
     def location(self, token):
         return {"uri": self.uri, "range": self.span(token.start, token.end)}
@@ -153,8 +169,12 @@ class Document(Text):
         return None
 
     def scope_at(self, offset):
-        for scope in self.scopes:
-            if scope.start <= offset < scope.end or offset == scope.end == len(self.text):
+        index = bisect_right(self.scope_starts, offset) - 1
+        if index >= 0:
+            scope = self.scopes[index]
+            if offset < scope.end:
+                return scope
+            if offset == scope.end == len(self.text) and not self.text.endswith("}"):
                 return scope
         return None
 
@@ -214,7 +234,8 @@ class Document(Text):
                     self.scopes.append(item)
                     body_start = brace.start if brace else len(self.text)
                     if role == "fn":
-                        item.header = " ".join(self.text[word.start:body_start].split())[:512]
+                        end = min(body_start, word.start + 512)
+                        item.header = " ".join(self.text[word.start:end].split())
             else:
                 j = i + (2 if named else 1)
                 if j + 1 < len(tokens) and tokens[j].text == ":":
@@ -263,10 +284,9 @@ class Project:
                 remaining = MAX_BYTES - sum(d.size for d in self.docs.values())
                 child = opened.get(path)
                 if not child:
-                    if not path.is_file() or path.stat().st_size > remaining:
+                    text = read_source(path, remaining)
+                    if text is None:
                         continue
-                    with path.open("rb") as source:
-                        text = source.read(remaining + 1).decode("utf-8")
                     child = Document(path.as_uri(), text)
                 if child.size > remaining:
                     continue
@@ -276,6 +296,44 @@ class Project:
                 # The compiler reports missing, cyclic or out-of-bounds includes.
                 continue
 
+    @classmethod
+    def discover(cls, doc, opened, folders):
+        """Find an enclosing plugin for a fragment opened before its entry point.
+
+        Look only at nearby .wave files, inside an explicit workspace. The first
+        match in the closest directory wins. Never crawl a directory tree.
+        """
+        if not doc.path or not doc.fragment:
+            return None
+        parents = list(doc.path.parents)
+        boundary = next((i for i, p in enumerate(parents) if p in folders), None)
+        if boundary is None:
+            return None
+        remaining, budget = 64, 4 * MAX_BYTES
+        for folder in parents[:min(boundary + 1, 8)]:
+            try:
+                entries = sorted(p for p in islice(folder.iterdir(), 1024) if p.suffix == ".wave")
+            except OSError:
+                continue
+            for path in entries:
+                if path in opened or path.is_symlink():
+                    continue
+                if not remaining or budget <= 0:
+                    return None
+                remaining -= 1
+                text = read_source(path, min(budget, MAX_BYTES))
+                if not text:
+                    continue
+                budget -= len(text.encode("utf-8"))
+                if "include" not in text or "plugin" not in text:
+                    continue
+                root = Document(path.as_uri(), text)
+                if root.names and root.names[0].text == "plugin":
+                    project = cls(root, opened)
+                    if doc.uri in project.docs:
+                        return project
+        return None
+
     def inspect_params(self):
         if not self.root.path or not self.root.links:
             return {"source": self.root.text}
@@ -283,12 +341,8 @@ class Project:
         for doc in self.docs.values():
             if doc is self.root or doc.version is None:
                 continue
-            try:
-                if (doc.path.is_file() and doc.path.stat().st_size == doc.size and
-                        doc.path.read_bytes() == doc.text.encode("utf-8")):
-                    continue
-            except OSError:
-                pass
+            if read_source(doc.path, doc.size) == doc.text:
+                continue
             self.overlay = Overlay(self)
             source = self.overlay.text
             break
@@ -400,18 +454,25 @@ class Project:
                     "value": (detail + "\n\n" + notes).rstrip()}
         return {"contents": contents, "range": doc.span(token.start, token.end)}
 
-    def complete(self, doc, offset):
+    def complete(self, doc, offset, snippets=False):
         previous = doc.token_at(offset - 1)
         if previous and (previous.kind == "comment" or
                          (previous.kind == "string" and not
                           (offset == previous.end and previous.text.endswith('"') and len(previous.text) > 1))):
             return []
-        types_only = re.search(r"(?::|->)\s*[A-Za-z_]*$", doc.text[max(0, offset - 80):offset])
+        prefix = doc.text[max(0, offset - 256):offset]
+        types_only = re.search(r"(?::|->)\s*[A-Za-z_]*$", prefix)
+        param_type = re.search(r"\bparam\s+\w+\s*:\s*\w*$", prefix)
+        buffer_only = re.search(r"\b(?:read|write)\s*\(\s*\w*$", prefix)
         scope = doc.scope_at(offset)
         pure = scope and scope.role == "fn"
-        items = {}
+        items, aliases = {}, []
         for name, (kind, detail, notes) in VOCABULARY.items():
-            if types_only and name not in TYPES:
+            if buffer_only or (types_only and name not in TYPES) or (param_type and name == "Bool"):
+                continue
+            if scope and name in KEYWORDS and name not in ("let", "return", "observe", "output"):
+                continue
+            if scope and not pure and name == "return":
                 continue
             if pure and name not in TYPES and name not in FUNCTIONS and name not in (
                     "pi", "tau", "samplerate", "true", "false", "return", "let"):
@@ -420,13 +481,32 @@ class Project:
                 continue
             items[name] = {"label": name, "kind": kind, "detail": detail, "documentation": notes}
         if not types_only:
-            visible = [s for s in self.globals.values() if not pure or s.role == "fn"]
+            visible = [s for s in self.globals.values() if not pure or (s.role == "fn" and s is not scope)]
             visible.extend(s for s in self.locals.get(scope, {}).values() if s.token.end <= offset)
             for item in visible:
+                if buffer_only and item.role != "buffer":
+                    continue
                 detail, notes = self.describe(item)
-                items[item.name] = {"label": item.name, "kind": KINDS[item.role][1],
-                                    "detail": detail, "documentation": notes, "sortText": "0" + item.name}
-        return list(items.values())
+                suggestion = {"label": item.name, "kind": KINDS[item.role][1],
+                              "detail": detail, "documentation": notes, "sortText": "0" + item.name}
+                if item.name in FUNCTIONS and item.role != "fn":
+                    aliases.append(suggestion)
+                else:
+                    items[item.name] = suggestion
+        # Only suggest parentheses when they will not duplicate the user's call.
+        if snippets and not re.match(r"\w*\s*\(", doc.text[offset:offset + 256]):
+            for name, suggestion in items.items():
+                if suggestion["kind"] != 3:
+                    continue
+                if name in FUNCTIONS:
+                    args = FUNCTIONS[name][0].split("(", 1)[1].split(")", 1)[0]
+                    names = [part.split(":")[0].strip() for part in args.split(",")]
+                else:
+                    arguments = self.locals.get(self.globals[name], {})
+                    names = [s.name for s in arguments.values() if s.role == "arg"]
+                placeholders = ", ".join(f"${{{i}:{arg}}}" for i, arg in enumerate(names, 1))
+                suggestion.update(insertText=f"{name}({placeholders})$0", insertTextFormat=2)
+        return aliases + list(items.values())
 
     def document_symbols(self, doc, hierarchy):
         if not hierarchy:

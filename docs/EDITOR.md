@@ -1,0 +1,90 @@
+# Editing Wave
+
+Wave ships a standard I/O language server and a desktop VS Code extension. Both use the same compiler as `wave check`. The server requires Python 3.9 or later on the Wave host and uses only the standard library. Run the commands below from the repository root.
+
+## Try it in VS Code
+
+Install VS Code 1.82 or later, its `code` command, and Node.js with npm. Build the CLI once, install the extension's locked runtime dependencies and open a test window.
+
+```sh
+./wave --help
+npm ci --prefix editors/vscode --omit=dev --ignore-scripts
+code --new-window --extensionDevelopmentPath="$PWD/editors/vscode" "$PWD/examples/Trim.wave"
+```
+
+In the development window the extension finds this checkout's `wave` launcher automatically. Open a `.wave` file in a workspace you trust. In [Restricted Mode](https://code.visualstudio.com/api/extension-guides/workspace-trust), the TextMate grammar and language configuration are available and the Wave executable stays stopped.
+
+In [Trim.wave](../examples/Trim.wave), hover over `trim` in `gain(trim)` to see the default, range and smoothing time. Use **Go to Definition** to jump to the parameter, or **Find All References** to see its uses. Replace `trim` in the call with `1Hz` to see the compiler's `UNIT_MISMATCH` in Problems. Undo the edit to clear the diagnostic. Try completion inside `process`, or open the Outline to see the plugin's declarations.
+
+Open [Parallax.wave](../examples/Parallax.wave) and use **Go to Definition** on a quoted `include` or `view` path. Identifiers in the processor can jump to declarations in the model. **Go to Symbol in Workspace** searches the active plugins and their included files.
+
+## Install a local VSIX
+
+A packaged extension includes the language client and grammar. It needs a separate Wave checkout or toolchain with its Python server. Use Node.js 22 or later to package it locally after the npm step above.
+
+```sh
+mkdir -p .tools/editor
+(
+  cd editors/vscode
+  npx --yes @vscode/vsce@4.1.1 package --allow-missing-repository --skip-license \
+    --out ../../.tools/editor/wave-language-0.1.0.vsix
+)
+code --install-extension "$PWD/.tools/editor/wave-language-0.1.0.vsix"
+```
+
+For an installed extension, put `wave` on the extension host's PATH or set **Wave › Executable** in user settings. Use the actual absolute path from `echo "$PWD/wave"` and omit arguments. The extension invokes the executable directly with `lsp`.
+
+```json
+{
+  "wave.executable": "/absolute/path/to/wave/wave"
+}
+```
+
+Changing this setting restarts the client. After rebuilding the CLI, run **Wave: Restart Language Server** from the Command Palette. If startup fails, check **Output → Wave**, verify `python3 --version` and run `./wave check examples/Trim.wave` from the checkout. In a remote VS Code session the toolchain must be accessible on the extension host.
+
+## Other editors
+
+Register file extension `.wave` with language ID `wave`. Start the server over stdio using an argument vector like `["/absolute/path/to/wave/wave", "lsp"]`. Configure a workspace folder for include discovery. You can also launch Python directly with an already built binary.
+
+```sh
+WAVE_BIN="$PWD/target/release/wave" python3 editors/lsp.py
+```
+
+The client exchanges UTF-8 JSON-RPC messages framed by `Content-Length`. Positions and incremental edit ranges use UTF-16 code units. The server also accepts full text changes. It supports push diagnostics, completion with optional argument snippets, Markdown or plain-text hover, document and workspace symbols, definitions and references. Clients may send `workspace/didChangeWatchedFiles` events for `.wave` and `.html` files. The VS Code client supplies these events.
+
+## Project scope and diagnostics
+
+- Each server reuses a single `wave serve` process. It sends newline-delimited `inspect` requests, coalesces rapid edits and discards out-of-date results. The compiler reports the first error per plugin. Fix it to reveal the next error. A successful check adds inferred types, parameter metadata and direct dependencies to the source index.
+- Navigation and completions also work while a file is incomplete. The index distinguishes function arguments, local bindings and plugin declarations, and skips names in comments and strings. During an error or service outage this information is approximate. A `SERVICE` warning means the compiler connection failed. The next check tries to start it again.
+- Open a plugin entry file to choose a context for a fragment. When a fragment opens first, the server searches nearby `.wave` files up to the workspace boundary, with limits of eight directory levels and 64 candidates. An unmatched fragment has local navigation only. Workspace search covers open projects and their transitive includes. For a fragment shared between several open plugins, navigation uses the first matching project.
+- File-backed plugins resolve relative paths from their source files. Untitled documents support self-contained plugins. The server sends unsaved root text with its path when needed. For edits in an included file it expands fragments in memory and maps diagnostics back to their original locations. It never writes the edited sources. Malformed or repeated includes and projects near compiler limits can behave differently during expansion. Save the files and run `./wave check path/to/Plugin.wave` for a definitive check.
+
+## Regression tests
+
+Run the isolated protocol suite without a compiler, then run the same client against the repository's real `wave lsp` launcher.
+
+```sh
+python3 -B editors/tests/test_lsp.py
+python3 -B editors/tests/test_lsp.py --live
+```
+
+Set `WAVE_BIN` to an absolute executable path to select a different CLI for `--live`. The isolated suite launches a disposable test peer to exercise cancellation, stale replies and compiler failures. The live suite adds compiler-specific checks. Each mode skips cases reserved for the other. Temporary projects are created under `.tools/editor` and removed after each test.
+
+The grammar test uses TextMate and Oniguruma as development dependencies. The VSIX excludes both.
+
+```sh
+npm ci --prefix editors/vscode --include=dev --ignore-scripts
+npm test --prefix editors/vscode
+```
+
+With either npm installation, run the [VS Code extension host tests](https://code.visualstudio.com/api/working-with-extensions/testing-extension) in a separate empty test profile. This command disables workspace trust checks only for that isolated test window.
+
+```sh
+code --new-window --wait --disable-extensions --disable-workspace-trust \
+  --user-data-dir="$PWD/.tools/editor/vscode-test-profile" \
+  --extensions-dir="$PWD/.tools/editor/vscode-test-extensions" \
+  --extensionDevelopmentPath="$PWD/editors/vscode" \
+  --extensionTestsPath="$PWD/editors/tests/vscode.js"
+```
+
+The smoke test checks file activation, compiler-backed hover, completion, definitions, references, the outline, unsaved errors and fixes, and recovery after restart. When run in an untrusted workspace with trust checks enabled, it instead verifies that opening a Wave document activates the extension without providing language-server hover.

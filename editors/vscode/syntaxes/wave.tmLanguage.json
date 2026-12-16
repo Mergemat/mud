@@ -42,7 +42,7 @@
         "2": { "name": "keyword.other.unit.wave" }
       }
     },
-    { "name": "support.function.builtin.wave", "match": "\\b(read|write|gain|sin|cos|tan|atan|exp|exp2|sqrt|tanh|abs|min|max|clamp|lerp|pow|floor|ceil|round|fract|log|log2|log10|select|phasor)\\b" },
+    { "name": "support.function.builtin.wave", "match": "\\b(read|write|gain|sin|cos|tan|atan|exp|exp2|sqrt|tanh|abs|min|max|clamp|lerp|pow|floor|ceil|round|fract|log|log2|log10|select|phasor)(?=\\s*\\()" },
     { "name": "entity.name.function.call.wave", "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=\\s*\\()" },
     { "name": "variable.parameter.wave", "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=\\s*:)" },
     { "name": "keyword.operator.wave", "match": "\\.\\.|->|==|!=|<=|>=|&&|\\|\\||[-+*/%=<>!]" },

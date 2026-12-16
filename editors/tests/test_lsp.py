@@ -118,12 +118,16 @@ class Client:
             raise AssertionError(reply)
         return reply["result"]
 
-    def initialize(self, hierarchy=True):
+    def initialize(self, hierarchy=True, folder=None, snippets=False):
         capabilities = {"textDocument": {
             "hover": {"contentFormat": ["markdown", "plaintext"]},
+            "completion": {"completionItem": {"snippetSupport": snippets}},
             "documentSymbol": {"hierarchicalDocumentSymbolSupport": hierarchy}
         }}
-        result = self.request("initialize", {"capabilities": capabilities, "processId": os.getpid()})
+        params = {"capabilities": capabilities, "processId": os.getpid()}
+        if folder:
+            params["workspaceFolders"] = [{"uri": folder.as_uri(), "name": "Wave tests"}]
+        result = self.request("initialize", params)
         self.send("initialized")
         return result["capabilities"]
 
@@ -199,6 +203,20 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(c.diagnostics(self.uri, None), [])
         self.assertEqual(c.request("workspace/symbol", {"query": ""}), [])
 
+    def test_pipelined_shutdown(self):
+        c, uri = self.client, self.uri
+        c.initialize()
+        c.open(uri)
+        c.send("textDocument/hover", {"textDocument": {"uri": uri},
+                                      "position": pos(SOURCE, "trim")}, rid="hover")
+        c.send("shutdown", rid="shutdown")
+        reply = c.until(lambda m: "id" in m)
+        self.assertEqual(reply["id"], "hover")
+        self.assertIn("param trim", reply["result"]["contents"]["value"])
+        self.assertIsNone(c.until(lambda m: m.get("id") == "shutdown")["result"])
+        c.send("exit")
+        self.assertEqual(c.proc.wait(timeout=4), 0)
+
     def test_navigation_scope_and_compiler_metadata(self):
         c, uri = self.client, self.uri
         c.initialize()
@@ -245,6 +263,53 @@ class ProtocolTests(unittest.TestCase):
         found = c.request("workspace/symbol", {"query": "sHaD"})
         self.assertEqual([s["name"] for s in found], ["shade"])
         self.assertEqual(found[0]["location"], decl)
+
+    def test_contextual_completion_and_builtin_collision(self):
+        c, uri = self.client, self.uri
+        c.initialize(snippets=True)
+        text = """plugin Echo "Wech" {
+    param gain: dB = -6dB in -48dB..12dB smooth 8ms;
+    buffer tape = 1s;
+    fn scale(x: Float, amount: Float) -> Float { return x * amount; }
+    process {
+        let echo = read(tape, 20ms);
+        write(tape, input);
+        output = scale(echo, gain(gain));
+    }
+}
+"""
+        c.open(uri, text)
+        self.assertEqual(c.diagnostics(uri, 1), [])
+        for index in (1, 2):
+            buffers = c.at("completion", uri, pos(text, "tape", index))
+            self.assertEqual([b["label"] for b in buffers], ["tape"])
+        types = c.at("completion", uri, pos(text, "dB"))
+        self.assertNotIn("Bool", [t["label"] for t in types])
+        body = c.at("completion", uri, pos(text, "output"))
+        snippets = {s["label"]: s["insertText"] for s in body if s.get("insertTextFormat") == 2}
+        self.assertEqual(snippets["scale"], "scale(${1:x}, ${2:amount})$0")
+        self.assertEqual(snippets["gain"], "gain(${1:level})$0")
+        self.assertIn("phasor", snippets)
+        existing = c.at("completion", uri, pos(text, "scale", 1))
+        self.assertTrue(all("insertText" not in s for s in existing))
+        self.assertIsNone(c.at("definition", uri, pos(text, "gain", 1)))
+        self.assertEqual(c.at("definition", uri, pos(text, "gain", 2))["range"], selection(text, "gain"))
+        refs = c.at("references", uri, pos(text, "gain"), context={"includeDeclaration": False})
+        self.assertEqual([r["range"] for r in refs], [selection(text, "gain", 2)])
+
+    def test_fragment_completion_at_end_of_file(self):
+        c, uri = self.client, self.uri
+        c.initialize()
+        text = "fn level(db: dB) -> Float { return gain(db);"
+        c.open(uri, text)
+        self.assertEqual(c.diagnostics(uri, 1), [])
+        inside = c.at("completion", uri, pos(text, ";", after=1))
+        self.assertIn("db", {item["label"] for item in inside})
+        c.change(uri, 2, {"text": text + "}"})
+        outside = c.at("completion", uri, pos(text + "}", "}", after=1))
+        names = {item["label"] for item in outside}
+        self.assertNotIn("db", names)
+        self.assertIn("process", names)
 
     def test_diagnostics_incremental_edits_and_recovery(self):
         c, uri = self.client, "untitled:NewWave"
@@ -361,6 +426,48 @@ class ProtocolTests(unittest.TestCase):
         c.send("workspace/didChangeWatchedFiles", watched)
         self.assertEqual(c.diagnostics(child.as_uri(), None), [])
         self.assertEqual(root.read_text(), entry)
+
+    def test_fragment_first_and_workspace_boundaries(self):
+        c = self.client
+        sub = self.folder / "fragments"
+        sub.mkdir()
+        root = self.folder / "Drift.wave"
+        child = sub / "Effect.wave"
+        entry = ('plugin Drift "Wdft" { param trim: dB = -6dB in -48dB..12dB smooth 8ms; '
+                 'include "fragments/Effect.wave"; }')
+        body = "process { output = input * gain(trim); }"
+        root.write_text(entry)
+        child.write_text(body)
+        uri = child.as_uri()
+        c.initialize(folder=sub)
+        c.open(uri, body)
+        self.assertEqual(c.diagnostics(uri, 1), [])
+        self.assertIsNone(c.at("definition", uri, pos(body, "trim")))
+        c.send("workspace/didChangeWorkspaceFolders", {"event": {
+            "removed": [{"uri": sub.as_uri(), "name": "sub"}],
+            "added": [{"uri": self.folder.as_uri(), "name": "project"}]
+        }})
+        self.assertEqual(c.diagnostics(uri, 1), [])
+        self.assertEqual(c.at("definition", uri, pos(body, "trim")),
+                         {"uri": root.as_uri(), "range": selection(entry, "trim")})
+        c.change(uri, 2, {"text": ""})
+        self.assertEqual(c.diagnostics(uri, 2), [])
+        if LIVE:
+            self.assertEqual(c.diagnostics(root.as_uri(), None)[0]["code"], "MISSING_PROCESS")
+        c.change(uri, 3, {"text": body.replace("input", "missingValue")})
+        self.assertEqual(c.diagnostics(uri, 3)[0]["code"], "UNKNOWN_NAME")
+        if LIVE:
+            self.assertEqual(c.diagnostics(root.as_uri(), None), [])
+        c.change(uri, 4, {"text": body})
+        self.assertEqual(c.diagnostics(uri, 4), [])
+        c.open(root.as_uri(), entry.replace("-6dB", "-4dB"))
+        self.assertEqual(c.diagnostics(root.as_uri(), 1), [])
+        self.assertIn("-4dB", c.at("hover", uri, pos(body, "trim"))["contents"]["value"])
+        c.send("textDocument/didClose", {"textDocument": {"uri": root.as_uri()}})
+        self.assertEqual(c.diagnostics(root.as_uri(), None), [])
+        self.assertIn("-6dB", c.at("hover", uri, pos(body, "trim"))["contents"]["value"])
+        self.assertEqual(root.read_text(), entry)
+        self.assertEqual(child.read_text(), body)
 
     def test_isolated_projects(self):
         c = self.client

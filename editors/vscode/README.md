@@ -1,0 +1,9 @@
+# Wave DSP for VS Code
+
+Open a `.wave` file to activate syntax highlighting. In a trusted workspace, Wave also provides compiler diagnostics, completions, hover details, an outline, workspace symbols, definitions and references.
+
+Install the Wave toolchain separately and make sure `python3` is available. Set **Wave › Executable** to the absolute path of the Wave launcher, or put `wave` on the extension host's PATH. Leave off the `lsp` argument. The extension supplies it.
+
+Try hovering over a parameter to see its range and smoothing time. Use **Go to Definition** on an identifier, an include path or a custom view path. Open the plugin entry file to select the context for a shared fragment.
+
+After updating Wave, run **Wave: Restart Language Server**. The **Wave** output channel shows launch and service errors. Restricted Mode keeps syntax highlighting available and leaves the executable stopped.

@@ -20,6 +20,7 @@ CAPABILITIES = {
     "referencesProvider": True,
     "documentSymbolProvider": True,
     "workspaceSymbolProvider": True,
+    "workspace": {"workspaceFolders": {"supported": True, "changeNotifications": True}},
 }
 QUERIES = {
     "textDocument/completion", "textDocument/hover", "textDocument/definition",
@@ -133,6 +134,7 @@ class Server:
         self.initialized = self.shutdown = False
         self.compiler = Compiler()
         self.documents = {}
+        self.folders = set()
         self.projects = {}
         self.diagnostics = {}  # root URI -> (target URI, diagnostic)
         self.pending = {}      # root URI -> earliest check time
@@ -160,12 +162,30 @@ class Server:
         for doc in roots:
             if doc.uri in claimed:
                 continue
-            project = self.projects.get(doc.uri)
-            if not project or changed.intersection(project.docs) or paths.intersection(project.paths):
-                project = Project(doc, opened)
-                self.pending[doc.uri] = asyncio.get_running_loop().time() + (0.09 if debounce else 0)
-                self.ready[doc.uri] = asyncio.Event()
-            next_projects[doc.uri] = project
+            prior = self.projects.get(doc.uri)
+            if not prior:
+                prior = next((p for p in self.projects.values()
+                              if p.root.version is None and doc.uri in p.docs), None)
+            if prior and not changed.intersection(prior.docs) and not paths.intersection(prior.paths):
+                project = prior
+            else:
+                project = None
+                # Reuse a discovered parent across edits, even while the fragment
+                # is temporarily empty or ill-formed.
+                if (prior and prior.root.version is None and prior.root.path not in paths
+                        and prior.root.path not in opened and
+                        any(folder in prior.root.path.parents for folder in self.folders)):
+                    candidate = Project(prior.root, opened)
+                    if doc.uri in candidate.docs:
+                        project = candidate
+                if not project and self.folders and not (debounce and prior and prior.root.fragment):
+                    project = Project.discover(doc, opened, self.folders)
+                if not project:
+                    project = Project(doc, opened)
+                key = project.root.uri
+                self.pending[key] = asyncio.get_running_loop().time() + (0.09 if debounce else 0)
+                self.ready[key] = asyncio.Event()
+            next_projects[project.root.uri] = project
             claimed.update(project.docs)
         clear = set()
         for uri in self.projects.keys() - next_projects.keys():
@@ -198,9 +218,7 @@ class Server:
             root = project.root
             diagnostic = None
             try:
-                fragment = root.names and root.names[0].text in (
-                    "state", "param", "fn", "process", "buffer", "view", "tail", "include")
-                if not fragment:
+                if not root.fragment:
                     result, error = await asyncio.wait_for(
                         self.compiler.inspect(project.inspect_params()), timeout=15)
                     if error:
@@ -231,6 +249,13 @@ class Server:
             task = self.requests.get(params["id"])
             if task:
                 task.cancel()
+            return
+        if method == "workspace/didChangeWorkspaceFolders":
+            event = params["event"]
+            self.folders.difference_update(file_path(f["uri"]) for f in event["removed"])
+            self.folders.update(file_path(f["uri"]) for f in event["added"])
+            self.folders.discard(None)
+            self.refresh(set(self.documents))
             return
         if method == "workspace/didChangeWatchedFiles":
             self.refresh({c["uri"] for c in params["changes"]})
@@ -283,7 +308,7 @@ class Server:
             return project.document_symbols(doc, self.hierarchy)
         offset = doc.offset(params["position"])
         if method == "textDocument/completion":
-            return project.complete(doc, offset)
+            return project.complete(doc, offset, self.snippets)
         token = doc.token_at(offset, touch_word=True)
         if method == "textDocument/hover":
             return project.hover(doc, token, self.markdown)
@@ -306,7 +331,7 @@ class Server:
             traceback.print_exc(file=sys.stderr)
             fail(request_id, -32603, "Internal error")
 
-    def dispatch(self, msg):
+    async def dispatch(self, msg):
         if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or not isinstance(msg.get("method"), str):
             fail(None, -32600, "Invalid Request")
             return
@@ -324,10 +349,17 @@ class Server:
         elif self.shutdown:
             fail(rid, -32600, "Server is shutting down")
         elif method == "initialize" and not self.initialized:
+            self.folders = {file_path(f["uri"]) for f in params.get("workspaceFolders") or []}
+            if not self.folders and params.get("rootUri"):
+                self.folders.add(file_path(params["rootUri"]))
+            self.folders.discard(None)
             capabilities = params.get("capabilities", {})
             text = capabilities.get("textDocument", {})
             self.hierarchy = text.get("documentSymbol", {}).get("hierarchicalDocumentSymbolSupport", False)
-            self.markdown = "markdown" in text.get("hover", {}).get("contentFormat", [])
+            formats = text.get("hover", {}).get("contentFormat", [])
+            self.markdown = next((f for f in formats if f in ("markdown", "plaintext")), None) == "markdown"
+            completion = text.get("completion", {}).get("completionItem", {})
+            self.snippets = completion.get("snippetSupport", False)
             self.initialized = True
             send(id=rid, result={"capabilities": CAPABILITIES,
                                  "serverInfo": {"name": "Wave", "version": "0.1.0"}})
@@ -336,9 +368,11 @@ class Server:
         elif method == "initialize":
             fail(rid, -32600, "Already initialized")
         elif method == "shutdown":
+            # Queries wait at most 200 ms for metadata. Drain these before
+            # acknowledging shutdown, even when a client pipelines its requests.
+            if self.requests:
+                await asyncio.gather(*self.requests.values(), return_exceptions=True)
             self.shutdown = True
-            for task in self.requests.values():
-                task.cancel()
             send(id=rid, result=None)
         elif method in QUERIES:
             task = asyncio.create_task(self.query(method, params))
@@ -366,7 +400,7 @@ class Server:
                 if isinstance(msg, dict) and msg.get("method") == "exit" and "id" not in msg:
                     return 0 if self.shutdown else 1
                 try:
-                    self.dispatch(msg)
+                    await self.dispatch(msg)
                 except (KeyError, IndexError, ValueError, TypeError, AttributeError) as exc:
                     if isinstance(msg, dict) and "id" in msg:
                         fail(msg["id"], -32602, "Invalid request parameters")

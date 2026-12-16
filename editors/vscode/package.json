@@ -47,6 +47,11 @@
       }
     }
   },
+  "scripts": { "test": "node tests/grammar.js" },
+  "devDependencies": {
+    "vscode-oniguruma": "2.0.1",
+    "vscode-textmate": "9.4.1"
+  },
   "dependencies": {
     "vscode-languageclient": "9.0.1"
   }
