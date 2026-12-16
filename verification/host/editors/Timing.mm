@@ -114,11 +114,11 @@ static void pace(AudioPluginInstance* effect, Buffer& audio, int hz, bool stall,
     const double tickNs = double(tb.numer) / tb.denom;
     const double period = 1.e9 * block / hz / tickNs;
     const int total = audio.getNumSamples() / block;
-    std::vector<uint64_t> ticks(total);
+    std::vector<uint64_t> ticks(total), starts(total);
     std::atomic<int> progress{0};
     std::atomic<bool> done{false};
     uint64_t threadNs = 0, processNs = 0;
-    int late = 0, held = 0;
+    int held = 0;
     unsigned allocations = 0;
     std::thread worker([&] {
         MidiBuffer midi;
@@ -135,7 +135,7 @@ static void pace(AudioPluginInstance* effect, Buffer& audio, int hz, bool stall,
             const auto after = mach_absolute_time();
             allocations += finish();
             ticks[i] = after - before;
-            late += after > origin + uint64_t((i+1)*period);
+            starts[i] = before - origin;
             progress.store(i+1);
         }
         mach_wait_until(origin + uint64_t(total*period));
@@ -158,6 +158,25 @@ static void pace(AudioPluginInstance* effect, Buffer& audio, int hz, bool stall,
     worker.join();
     require(!stall || held > 32768, "Stall did not exceed queue capacity");
     const auto over = std::count_if(ticks.begin(), ticks.end(), [&](auto t) { return t > period; });
+    // Classify the two existing timestamps after the worker stops. The
+    // absolute pacing clock does not reset after a missed wake-up.
+    int late = 0, startedLate = 0, consecutive = 0, longest = 0;
+    uint64_t latest = 0;
+    for (int i = 0; i < total; ++i) {
+        const auto target = uint64_t(i * period);
+        const auto end = uint64_t((i+1) * period);
+        const auto finishTick = starts[i] + ticks[i];
+        if (finishTick > end) {
+            ++late;
+            startedLate += starts[i] > end;
+            longest = std::max(longest, ++consecutive);
+            latest = std::max(latest, finishTick - end);
+        } else {
+            consecutive = 0;
+        }
+        starts[i] = starts[i] > target ? starts[i] - target : 0;
+    }
+    std::sort(starts.begin(),starts.end());
     std::sort(ticks.begin(),ticks.end());
     const auto sum = std::accumulate(ticks.begin(),ticks.end(),uint64_t(0));
     r.setProperty("blocks", total);
@@ -168,6 +187,12 @@ static void pace(AudioPluginInstance* effect, Buffer& audio, int hz, bool stall,
     r.setProperty("max", ticks.back()*tickNs/1000.);
     r.setProperty("over", int(over));
     r.setProperty("late", late);
+    r.setProperty("started_late", startedLate);
+    r.setProperty("crossed", late - startedLate);
+    r.setProperty("longest_late_streak", longest);
+    r.setProperty("max_finish_late_us", latest*tickNs/1000.);
+    r.setProperty("p99_start_us", starts[(total*99+99)/100-1]*tickNs/1000.);
+    r.setProperty("max_start_us", starts.back()*tickNs/1000.);
     r.setProperty("alloc", int(allocations));
     if (stall) r.setProperty("held", held);
 }

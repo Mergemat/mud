@@ -128,13 +128,27 @@ def collect(reps, seconds, meters=False, pressure=False, trace=False):
 
 
 def counts(rows):
-    return {k: sum(r[k] for r in rows) for k in ("blocks", "alloc", "over", "late")}
+    keys = ("blocks", "alloc", "over", "late")
+    if "started_late" in rows[0]:
+        keys += ("started_late", "crossed")
+        for r in rows:
+            if not (0 <= r["started_late"] <= r["late"] <= r["blocks"] and
+                    r["started_late"] + r["crossed"] == r["late"] and
+                    0 <= r["longest_late_streak"] <= r["late"] and
+                    0 <= r["p99_start_us"] <= r["max_start_us"] and
+                    (r["max_finish_late_us"] > 0) == (r["late"] > 0)):
+                raise ValueError("Inconsistent host scheduling counters")
+    return {k: sum(r[k] for r in rows) for k in keys}
 
 
 def cost(rows):
     # Medians across runs for rates, maximum observed latency, total event counts.
     values = {key: round(median(r[key] for r in rows), 3) for key in ("callback", "worker", "host", "p99")}
     values.update(max=round(max(r["max"] for r in rows), 3), **counts(rows))
+    if "started_late" in rows[0]:
+        values["p99_start_us"] = round(median(r["p99_start_us"] for r in rows), 3)
+        for key in ("max_start_us", "max_finish_late_us", "longest_late_streak"):
+            values[key] = round(max(r[key] for r in rows), 3)
     if "states" in rows[0]:
         values["states"] = sum(r["states"] for r in rows)
     return values
@@ -184,7 +198,9 @@ def summarize(raw):
                     callback="Elapsed processBlock time as percent of nominal audio duration. Includes preemption.",
                     cpu="worker and host are CPU percent of one core. Host includes driver and worker, excludes WebKit child processes and GPU.",
                     statistics="Median percentages and per-run p99 in us. max is worst us. Counts are summed.",
-                    events="over counts callback times beyond one block. late counts scheduled finishes beyond their deadline.",
+                    events="over counts calls longer than a block. late counts scheduled finishes beyond the deadline.",
+                    pacing="started_late entered after the scheduled finish. crossed entered by the deadline but finished late. "
+                           "Start offset includes worker scheduling and setup. Streaks can share a cause.",
                     allocations="alloc counts calling-thread C++ new, new[] and aligned new. Three positive controls in a loaded module per process. Excludes C heaps.",
                     history="All four lanes compared bitwise. compared counts frames including overlaps. Coverage excludes initial latency. resets excludes the first snapshot.",
                     limits="Hidden window. Normal scheduling. Shared machine with concurrent work. No audio device, desktop interaction or global AU registration."),

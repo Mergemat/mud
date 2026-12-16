@@ -123,7 +123,20 @@ callback. Both durations use microseconds. Event counts are totals. `over`
 counts calls longer than one block. `late` counts finishes beyond the
 scheduled deadline, including late wake-ups. The worker runs at ordinary
 priority on a shared development machine. One-minute load averages bracket
-the observed trial starts. Scheduling, clock scaling and background work can
+the observed trial starts.
+
+The third run saves the same start and finish timestamps, then classifies
+them after the worker stops. `started_late` entered the plugin after the
+scheduled finish. `crossed` entered by the deadline and finished beyond
+it. These sum to `late`. A call can fit within one whole block and still
+finish late when the worker gives it only a fraction of that block.
+`max_start_us` and `p99_start_us` measure delay between the nominal start
+and entry into the call, including the wake-up and buffer setup.
+`max_finish_late_us` gives the longest overshoot. A single stall can cause
+several consecutive misses, recorded as `longest_late_streak`, because the
+absolute schedule continues to advance.
+
+Scheduling, clock scaling and background work can
 move the results. These measurements cannot certify real-time deadlines.
 
 `alloc` counts C++ allocations during the processing call on the worker.
@@ -152,32 +165,38 @@ recover correctly paired samples and preserve the rendered audio.
 
 ## Release observations
 
-Two full runs on an Apple M5 Pro used the same Wave executable and identical
-Parallax and Lumen kernel and view hashes. Both runs used both plugin formats.
-The first overlapped native builds of independent effects. We avoided starting
-new builds during the repeat. Background work was uncontrolled in both runs.
+All three runs on an Apple M5 Pro used the same Wave executable and
+identical Parallax and Lumen kernel and view hashes. Each covered VST3 and
+AU. The first overlapped release validation and other work. The second and
+third avoided new builds during the timed section. The third used the
+additional counters above. System load was uncontrolled throughout.
 
-| Metric | [Concurrent builds](../../reports/editors-busy.json) | [Repeat](../../reports/editors.json) |
-| --- | ---: | ---: |
-| Timed blocks | 108,000 | 108,000 |
-| Calls longer than a block | 0 | 0 |
-| Late finishes including worker wake-up | 183 | 18 |
-| C++ allocations observed in calls | 0 | 0 |
-| Exact display sample comparisons | 24,759,296 | 24,642,560 |
-| Uncovered frames in normal runs | 0 | 0 |
-| Worst call, microseconds | 238.000 | 243.583 |
+| Metric | [Concurrent work](../../reports/editors-busy.json) | [Repeat](../../reports/editors-repeat.json) | [Start and finish](../../reports/editors.json) |
+| --- | ---: | ---: | ---: |
+| Timed blocks | 108,000 | 108,000 | 108,000 |
+| Calls longer than a block | 0 | 0 | 0 |
+| Late finishes including worker wake-up | 179 | 280 | 177 |
+| C++ allocations observed in calls | 0 | 0 | 0 |
+| Exact display sample comparisons | 24,418,304 | 24,290,304 | 24,455,168 |
+| Uncovered frames in normal runs | 0 | 0 | 0 |
+| Worst call, microseconds | 249.417 | 302.125 | 360.458 |
 
-The shortest deadline was 666.667 μs at 192 kHz. The output matched across
-modes, including the forced stalls. On the repeat, median host CPU across
-eight combinations of format, plugin and rate was 3.51% of one core with
-the editor closed, 13.18% with the shipped editor and 21.10% with both
-listeners. These CPU numbers exclude WebKit child processes and the GPU.
+The shortest deadline was 666.667 µs at 192 kHz. In the third run, 175 of
+the 177 late calls started after that block's deadline, two crossed it
+during processing. The longest streak lasted eight blocks. Playback data
+matched across modes, including the forced stalls. Neither earlier run
+captured start offsets, so this breakdown applies only to the third run.
+
+Median host CPU across eight combinations of format, plugin and rate was
+2.37% of one core with the editor closed, 12.02% with the shipped editor
+and 18.38% with both listeners in the third run. These CPU measurements
+exclude WebKit child processes and the GPU.
 
 In the separate [slow-listener test](../../reports/backpressure.json),
-65 ms of deliberate work per update delayed the last peak to 127 ms after
-the render on VST3 and 80 ms on AU. At 192 kHz the 4096-frame window lasts
-just 21.33 ms. A listener doing 36 ms of work missed 113,664 VST3 frames
-and 111,104 AU frames. The gap is in the retained display history. Audio
+65 ms of deliberate work per update delayed the last peak to 103 ms after
+the render on VST3 and 142 ms on AU. At 192 kHz the 4096-frame window lasts
+just 21.33 ms. A listener doing 36 ms of work missed 99,840 VST3 frames
+and 106,496 AU frames. The gap is in the retained display history. Audio
 and the available display samples still matched. For an exhaustive record,
 render and analyze a WAV.
 

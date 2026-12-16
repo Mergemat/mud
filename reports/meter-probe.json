@@ -4,6 +4,7 @@
     "automation": true,
     "rate_change": true,
     "large_block": 1.899999976158142,
+    "split_blocks": true,
     "reopen_silent": true
   },
   "au": {
@@ -11,6 +12,7 @@
     "automation": true,
     "rate_change": true,
     "large_block": 1.899999976158142,
+    "split_blocks": true,
     "reopen_silent": true
   }
 }
