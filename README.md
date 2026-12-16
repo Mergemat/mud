@@ -11,22 +11,35 @@ plugin Trim "Wtrm" {
 }
 ```
 
+## Hear it
+
+The [Apple Silicon release](docs/RELEASE.md) includes five effects and a listening page. Open `Listen.html` in the full kit to hear the same performance dry, loudness matched and as a difference signal. Open a named player to load a file, adjust controls and save the result. Everything plays locally.
+
+- [Lumen](examples/Lumen.wave) reduces moving resonances with a stereo spectral processor. Its [WebGL editor](docs/LUMEN-UI.md) shows measured before and after spectra.
+- [Parallax](examples/Parallax.wave) is a feedback delay with fractional reads and an [interactive shader](docs/PARALLAX-UI.md).
+- [Trace](docs/TRACE.md) passes audio through unchanged. Inspect six seconds of stereo history, freeze a frame and read exact FFT bin levels.
+- [Ember](examples/Ember.wave) runs a nonlinear processor at 4× the sample rate. [Pulse](examples/Pulse.wave) follows the host clock.
+
 ## First sound
 
-The reference platform is Apple Silicon macOS. For the source checkout use a current stable Rust toolchain, Xcode Command Line Tools and Python 3.9+. The launcher builds a release binary on first use. The compiler, offline renderer and lab require no JUCE installation.
+With `wave` installed, begin in an empty folder. Give a coding agent the [authoring skill](guide/SKILL.md) and a sound to aim for. The CLI contains the [reference](guide/index.md).
 
 ```sh
-./wave doctor
-./wave new examples/Glow.wave
-./wave check examples/Glow.wave
-./wave render examples/Glow.wave --signal demo --seconds 10 --out out/glow.wav
-./wave test examples/Glow.wave
-./wave bench examples/Glow.wave --block 128 --automate
+wave doctor
+wave new Glow.wave
+wave check Glow.wave
+wave test Glow.wave
+wave audition Glow.wave
+wave bench Glow.wave --block 128 --automate
 ```
 
-`./wave skill` lists the short guides. Use `./wave COMMAND --help` for flags. The default output is short text. A successful check is silent. Use `--json` for machine-readable results or diagnostics. `--fields` reads individual fields at full precision. `--save out/result.json` keeps every value in a file and prints a summary. `--full` sends everything to stdout, including potentially large FFT arrays.
+`wave new` starts with a gain parameter. Edit `Glow.wave` to change the sound. `wave new View.html` gives you a separate, unstyled view. Add `view "View.html";` inside the plugin to use it. `wave guide api` describes parameter gestures and full-rate stereo analysis.
 
-## Ship a local build
+A successful check is silent. Use `wave guide syntax` for a short reference, `wave COMMAND --help` for flags and `--json` for machine-readable results. `--fields` reads individual fields at full precision. `--save out/result.json` keeps every value in a file. `--budget 512` caps a terminal reply at 512 bytes. Reserve `--full` for redirecting large results.
+
+## Build from this checkout
+
+Use stable Rust, Xcode Command Line Tools and Python 3.9+ on Apple Silicon macOS. `./wave` builds the release CLI on first launch. The compiler, renderer and audio lab run independently of JUCE. Run `wave setup` once for native plugin builds with the installed CLI. For checkout builds, use the following commands.
 
 ```sh
 python3 scripts/bootstrap.py
@@ -42,7 +55,7 @@ Open `dist/Parallax.html` in a modern browser and press play to audition the loo
 
 - The [model](examples/parallax/Model.wave) sets stable parameter IDs, units, ranges, defaults and smoothing. Hosts store these IDs with your session.
 - The [processor](examples/parallax/Processor.wave) runs per sample. You write the state equations, delay reads and feedback. `observe` declares a named signal you can render without editing the output.
-- The [view](examples/parallax/View.html) is HTML, CSS and JavaScript. Use WebGL, Canvas or DOM controls. Bind changes through `window.Wave`. The [entry file](examples/Parallax.wave) connects the three. Omit the view to get a working editor automatically. Build and open trusted views only.
+- The [view](examples/parallax/View.html) is HTML, CSS and JavaScript. Use WebGL, Canvas or DOM controls. Bind changes through `window.Wave`. The [entry file](examples/Parallax.wave) connects the three. Omit the view for plain, automatic controls. Build and open trusted views only.
 - Keep measurable expectations beside the entry point as [Name.test.json](examples/Parallax.test.json). Each case selects a generated source, parameters and inclusive metric bounds. `wave test` also checks reset, automation and block consistency at four rates.
 
 ## Listen, then measure
@@ -51,6 +64,7 @@ Open `dist/Parallax.html` in a modern browser and press play to audition the loo
 ./wave generate demo --seconds 10 --out out/dry.wav
 ./wave render examples/Parallax.wave --input out/dry.wav --out out/wet.wav
 ./wave compare out/dry.wav out/wet.wav --match out/matched.wav --difference out/delta.wav
+./wave spectrogram out/wet.wav --plot out/time.png --save out/time.json --fields summary.loudest.time_s
 ./wave render examples/Parallax.wave --signal impulse --seconds 3 --tap echo --out out/echo.wav
 ./wave response examples/Filter.wave --hz 1000 --fields hz,magnitude_db,phase_deg
 ./wave snapshot examples/Parallax.wave --set time=370 --out out/face.png
@@ -60,9 +74,11 @@ The level match writes a gain-adjusted copy of B. The difference file is raw B m
 
 ## Build tools and interfaces
 
+- [Builds, verification and limitations](docs/RELEASE.md)
+- [Performance and callback deadlines](docs/BENCH.md), [agent trials](docs/AGENTS.md) and [output costs](docs/CONTEXT.md)
 - [Specification](docs/SPEC.md) and [implementation contracts](docs/CONTRACT.md)
 - [Native host and bridge tests](host/README.md) and [editor capture](docs/UI-TESTS.md)
-- [MCP tools and audio clips](docs/MCP.md), `./wave lsp` for editors and `./wave serve` for newline-delimited JSON-RPC
+- [MCP tools and audio clips](docs/MCP.md), [VS Code and LSP](docs/EDITOR.md) and `./wave serve` for newline-delimited JSON-RPC
 - [Independent DSP references](verification/numeric/README.md) and [native host parity](verification/host/README.md)
 - [Ship CLI measurements](docs/SHIP.md)
 

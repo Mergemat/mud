@@ -1,0 +1,217 @@
+{
+  "ok": true,
+  "wave_sha256": "e82a512744f16d5d72baed815797d5ee411e0f8e43e73eca7e6d0d82a2696a38",
+  "numeric": {
+    "tests": 43,
+    "rates": [
+      44100,
+      48000,
+      96000
+    ],
+    "comparisons": 126,
+    "exact_required": 24,
+    "values": 420609,
+    "closest_to_limit": {
+      "test_channel_state": {
+        "fraction": 0.08460060559508284,
+        "quantity": "filtered tap",
+        "rate": 48000,
+        "error": 2.538018167852485e-08,
+        "tolerance": 3e-07
+      },
+      "test_delay_loop_and_taps": {
+        "fraction": 0.00396870252460102,
+        "quantity": "wet tap",
+        "rate": 48000,
+        "error": 6.349924039361632e-08,
+        "tolerance": 1.6e-05
+      },
+      "test_gain": {
+        "fraction": 0.27922247458622707,
+        "quantity": "6 dB",
+        "rate": 44100,
+        "error": 1.1168898983449083e-07,
+        "tolerance": 4e-07
+      },
+      "test_gain_response": {
+        "fraction": 0.005637139679492975,
+        "quantity": "flat magnitude dB",
+        "rate": 44100,
+        "error": 5.637139679492975e-07,
+        "tolerance": 0.0001
+      },
+      "test_generated_sine": {
+        "fraction": 4.560643521866754e-05,
+        "quantity": "channel 0 residual RMS",
+        "rate": 44100,
+        "error": 9.121287043733509e-09,
+        "tolerance": 0.0002
+      },
+      "test_harmonics": {
+        "fraction": 1.8260948309034575e-11,
+        "quantity": "THD dB",
+        "rate": 96000,
+        "error": 9.130474154517287e-13,
+        "tolerance": 0.05
+      },
+      "test_impulse_delay": {
+        "fraction": 0.0,
+        "quantity": "0.1953125 ms",
+        "rate": 44100,
+        "error": 0.0,
+        "tolerance": 1.6e-05
+      },
+      "test_integrated_loudness": {
+        "fraction": 0.28578910214611675,
+        "quantity": "LUFS at scale 0.32",
+        "rate": 96000,
+        "error": 0.02286312817168934,
+        "tolerance": 0.08
+      },
+      "test_levels_and_stereo": {
+        "fraction": 5.218048215738236e-09,
+        "quantity": "rms",
+        "rate": 96000,
+        "error": 1.0436096431476471e-14,
+        "tolerance": 2e-06
+      },
+      "test_response": {
+        "fraction": 2.1600499167107046e-11,
+        "quantity": "phase deg",
+        "rate": 96000,
+        "error": 5.400124791776761e-13,
+        "tolerance": 0.025
+      },
+      "test_spectrum": {
+        "fraction": 0.0,
+        "quantity": "Hz",
+        "rate": 44100,
+        "error": 0.0,
+        "tolerance": 0.002
+      },
+      "test_true_peak": {
+        "fraction": 0.11080441114169763,
+        "quantity": "true peak dBTP",
+        "rate": 44100,
+        "error": 0.03324132334250929,
+        "tolerance": 0.3
+      }
+    }
+  },
+  "spectral": {
+    "tests": 18,
+    "rates": [
+      44100,
+      48000,
+      96000
+    ],
+    "comparisons": 72,
+    "exact_required": 12,
+    "values": 1297497,
+    "closest_to_limit": {
+      "test_automation": {
+        "fraction": 0.11175870895385742,
+        "quantity": "frame gain on stepped and interrupted ramps",
+        "rate": 44100,
+        "error": 8.940696716308594e-08,
+        "tolerance": 8e-07
+      },
+      "test_complex": {
+        "fraction": 0.0868418523203296,
+        "quantity": "complex resynthesis",
+        "rate": 44100,
+        "error": 8.684185232032959e-08,
+        "tolerance": 1e-06
+      },
+      "test_gain_and_latency": {
+        "fraction": 0.14901161193847656,
+        "quantity": "Identity aligned samples",
+        "rate": 44100,
+        "error": 1.1920928955078125e-07,
+        "tolerance": 8e-07
+      },
+      "test_lumen": {
+        "fraction": 0.5997160416160163,
+        "quantity": "Lumen focus gain",
+        "rate": 96000,
+        "error": 0.05997160416160163,
+        "tolerance": 0.1
+      },
+      "test_memory": {
+        "fraction": 0.14901161193847656,
+        "quantity": "one-hop memory",
+        "rate": 44100,
+        "error": 1.1920928955078125e-07,
+        "tolerance": 8e-07
+      },
+      "test_real_mask": {
+        "fraction": 0.10710594688934094,
+        "quantity": "per-bin signed gains",
+        "rate": 96000,
+        "error": 8.568475751147275e-08,
+        "tolerance": 8e-07
+      }
+    }
+  },
+  "oversampling": {
+    "fft": 16384,
+    "bins": [
+      3085,
+      3307
+    ],
+    "renders": 162,
+    "peak": 0.6,
+    "drive": 8,
+    "summary": {
+      "1x": {
+        "latency_samples": 0,
+        "generated_delay_samples": 0,
+        "max_passband_error_db": 1.9286549331065743e-15,
+        "worst_tanh_dbc": -9.67754,
+        "min_reduction_db": 0.0,
+        "worst_cube_dbc": -9.54243
+      },
+      "2x": {
+        "latency_samples": 64,
+        "generated_delay_samples": 32,
+        "max_passband_error_db": 0.00020390474001364474,
+        "worst_tanh_dbc": -27.74827,
+        "min_reduction_db": 18.07073,
+        "worst_cube_dbc": -98.39775
+      },
+      "4x": {
+        "latency_samples": 72,
+        "generated_delay_samples": 36,
+        "max_passband_error_db": 0.00020749431373773104,
+        "worst_tanh_dbc": -55.7346,
+        "min_reduction_db": 46.05706,
+        "worst_cube_dbc": -98.95405
+      }
+    }
+  },
+  "spread": {
+    "ok": true,
+    "scenarios": 1494,
+    "pending_resets": 549,
+    "callbacks": 10606842,
+    "cpp_heap_operations": 0,
+    "exact_samples": 42268464,
+    "analytical_samples": 8771952,
+    "max_analytical_error": 1.788139343e-07,
+    "sizes": [
+      128,
+      256,
+      512,
+      1024,
+      2048,
+      4096,
+      8192
+    ],
+    "rates": [
+      44100,
+      48000,
+      192000
+    ],
+    "sanitized": false
+  }
+}

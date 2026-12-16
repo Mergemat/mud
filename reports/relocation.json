@@ -1,0 +1,89 @@
+{
+  "ok": true,
+  "wave_sha256": "e82a512744f16d5d72baed815797d5ee411e0f8e43e73eca7e6d0d82a2696a38",
+  "fresh_tools": true,
+  "CLI": 12,
+  "Studio": 175,
+  "starter_checks": 36,
+  "products": {
+    "Lumen": {
+      "checks": 57,
+      "native_max_abs": 0.0,
+      "web_max_abs": 8.940696716308594e-08,
+      "wav_max_abs": 5.960464477539063e-08,
+      "bypass_exact": true
+    },
+    "Ember": {
+      "checks": 36,
+      "native_max_abs": 0.0,
+      "web_max_abs": 8.940696716308594e-08,
+      "wav_max_abs": 5.960464477539063e-08,
+      "bypass_exact": true
+    },
+    "Pulse": {
+      "checks": 36,
+      "native_max_abs": 0.0,
+      "web_max_abs": 2.9802322387695312e-08,
+      "wav_max_abs": 1.4901161193847656e-08,
+      "bypass_exact": true
+    },
+    "Trace": {
+      "checks": 36,
+      "native_max_abs": 0.0,
+      "web_max_abs": 0,
+      "wav_max_abs": 0,
+      "bypass_exact": true
+    },
+    "Parallax": {
+      "checks": 39,
+      "native_max_abs": 0.0,
+      "web_max_abs": 4.470348358154297e-08,
+      "wav_max_abs": 1.4901161193847656e-08,
+      "bypass_exact": true
+    }
+  },
+  "listening": [
+    {
+      "engine": "webkit",
+      "version": "27.2",
+      "audio": {
+        "verifiedPaths": 15,
+        "samples": 61440,
+        "nonzero": 53504,
+        "error": 7.450580596923828e-09,
+        "tracePeak": 0
+      },
+      "ui": {
+        "selectorCount": 50,
+        "plots": 20,
+        "localOnly": true,
+        "benchmarkCells": 129,
+        "trials": 30
+      }
+    },
+    {
+      "engine": "chromium",
+      "version": "156.0.8078.4",
+      "audio": {
+        "verifiedPaths": 15,
+        "samples": 61440,
+        "nonzero": 53504,
+        "error": 7.450580596923828e-09,
+        "tracePeak": 0
+      },
+      "ui": {
+        "selectorCount": 50,
+        "plots": 20,
+        "localOnly": true,
+        "benchmarkCells": 129,
+        "trials": 30
+      }
+    }
+  ],
+  "rebuild": {
+    "same_binary": false,
+    "same_outside_uuid_and_signature": true,
+    "different_bytes": 47,
+    "wav_sha256": "ffec743a1ce315936977771c83d206700fb1ca6f7da7af6171fdbf07e8b115a6"
+  }
+}
