@@ -18,6 +18,8 @@ KEYWORDS = {
     "fn": "Define a pure function with typed arguments and a result type.",
     "return": "Return the result of a pure function.",
     "process": "Run once per sample for each channel, with both original inputs available.",
+    "spectral": ("Run once per FFT bin and channel. Choose a power of two from 128 to 8192. "
+                 "A Hann window of N samples advances by N/4 and adds N samples of latency."),
     "let": "Bind a local value, optionally with a type annotation.",
     "observe": "Expose a named signal for offline rendering with --tap.",
     "output": "Assign the current channel's output sample.",
@@ -40,6 +42,8 @@ VALUES = {
 FUNCTIONS = {
     "abs": ("abs(x)", "Absolute value."),
     "atan": ("atan(x: Float) -> Float", "Inverse tangent in radians."),
+    "atan2": ("atan2(y: Float, x: Float) -> Float",
+              "Return the signed angle of (x, y) in radians. Use atan2(imag, real) for bin phase."),
     "ceil": ("ceil(x: Float) -> Float", "Round up to the nearest integer."),
     "clamp": ("clamp(x, low, high)", "Limit a value to an interval."),
     "cos": ("cos(x: Float) -> Float", "Cosine of an angle in radians."),
@@ -72,4 +76,41 @@ VOCABULARY = {
     **{k: (7, k, v) for k, v in TYPES.items()},
     **{k: (21, f"{k}: {ty}", doc) for k, (ty, doc) in VALUES.items()},
     **{k: (3, sig, doc) for k, (sig, doc) in FUNCTIONS.items()},
+}
+
+# These names have special meaning only inside a spectral block. A time-domain
+# effect may declare its own control called 'frequency' or function called 'binMag'.
+FFT_SIZES = (128, 256, 512, 1024, 2048, 4096, 8192)
+BIN_STATE = ("Each bin and channel keeps a separate value across FFT frames. "
+             "Assignments take effect immediately. Use up to 64 state declarations.")
+BIN_VALUES = {
+    "bin": ("Float", "The current input bin index, from 0 (DC) through N/2 (Nyquist)."),
+    "frequency": ("Hz", "The center frequency of this bin, equal to bin * resolution."),
+    "resolution": ("Hz", "The frequency spacing between adjacent bins, equal to samplerate / N."),
+    "hop": ("ms", "The time between successive FFT frames, equal to N/4 samples."),
+    "magnitude": ("Float", "The linear peak magnitude of this channel's input bin."),
+    "real": ("Float", "The real part of this channel's complex input bin."),
+    "imag": ("Float", "The imaginary part of this channel's complex input bin."),
+    "otherMagnitude": ("Float", "The linear peak magnitude of the opposite channel's input bin."),
+    "otherReal": ("Float", "The real part of the opposite channel's input bin."),
+    "otherImag": ("Float", "The imaginary part of the opposite channel's input bin."),
+}
+BIN_FUNCTIONS = {}
+for prefix, channel in (("bin", "current"), ("otherBin", "opposite")):
+    for suffix, field in (("Mag", "magnitude"), ("Real", "real part"), ("Imag", "imaginary part")):
+        name = prefix + suffix
+        BIN_FUNCTIONS[name] = (
+            f"{name}(index: Float) -> Float",
+            f"Read the {field} of the {channel} channel's input at an absolute bin index. "
+            "Fractional indices interpolate linearly. Indices clamp to 0..N/2.",
+        )
+BIN_OUTPUTS = {
+    "mask": "Multiply this complex bin by one linear gain. Assign mask once or write both realOut and imagOut.",
+    "realOut": "Set the real part of the output bin. Assign both realOut and imagOut and omit mask.",
+    "imagOut": "Set the imaginary part of the output bin. Assign both realOut and imagOut and omit mask.",
+}
+BIN_VOCABULARY = {
+    **{k: (21, f"{k}: {ty}", doc) for k, (ty, doc) in BIN_VALUES.items()},
+    **{k: (3, sig, doc) for k, (sig, doc) in BIN_FUNCTIONS.items()},
+    **{k: (5, f"{k}: Float", doc) for k, doc in BIN_OUTPUTS.items()},
 }

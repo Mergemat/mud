@@ -6,4 +6,6 @@ Install the Wave toolchain separately and make sure `python3` is available. Set 
 
 Try hovering over a parameter to see its range and smoothing time. Use **Go to Definition** on an identifier, an include path or a custom view path. Open the plugin entry file to select the context for a shared fragment.
 
+Choose the `spectral` completion inside a plugin for a working FFT block. The size picker offers powers of two from 128 to 8192. Hover over the block to see its latency. Inside the block, try `binMag(bin + 0.5)`, `atan2(imag, real)` or the paired `realOut` and `imagOut` completion. The Lumen example uses per-bin state across successive frames.
+
 After updating Wave, run **Wave: Restart Language Server**. The **Wave** output channel shows launch and service errors. Restricted Mode keeps syntax highlighting available and leaves the executable stopped.

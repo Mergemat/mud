@@ -1,7 +1,7 @@
 {
   "name": "wave-language",
   "displayName": "Wave DSP",
-  "description": "Edit Wave audio plugins with syntax highlighting and the Wave language server.",
+  "description": "Edit sample and spectral Wave audio plugins with syntax highlighting and the Wave language server.",
   "version": "0.1.0",
   "publisher": "wave-lang",
   "private": true,

@@ -31,6 +31,22 @@ SOURCE = '''plugin Tide "Wtde" {
 }
 '''
 
+SPECTRAL = '''plugin Prism "Wpri" {
+    state envelope = 0;
+    fn helper(real: Float) -> Float { return 1 - clamp(real, 0, 1); }
+    spectral 2048 {
+        let center = frequency / resolution;
+        let phase = atan2(imag, real);
+        let cross = otherMagnitude + otherReal + otherImag;
+        let near = binMag(bin + 0.5) + otherBinMag(bin);
+        let x = binReal(center) + otherBinReal(center);
+        let y = binImag(center) + otherBinImag(center);
+        envelope = lerp(envelope, magnitude, clamp(hop / 25ms, 0, 1));
+        mask = helper(envelope);
+    }
+}
+'''
+
 
 def pos(source, needle, n=0, after=0):
     offset = -1
@@ -311,6 +327,76 @@ class ProtocolTests(unittest.TestCase):
         self.assertNotIn("db", names)
         self.assertIn("process", names)
 
+    def test_spectral_scope_symbols_and_snippets(self):
+        c, uri = self.client, self.uri
+        c.initialize(snippets=True)
+        c.open(uri, SPECTRAL)
+        self.assertEqual(c.diagnostics(uri, 1), [])
+        body = {s["label"]: s for s in c.at("completion", uri, pos(SPECTRAL, "mask"))}
+        values = {"bin", "frequency", "resolution", "hop", "magnitude", "real", "imag",
+                  "otherMagnitude", "otherReal", "otherImag"}
+        reads = {"binMag", "binReal", "binImag", "otherBinMag", "otherBinReal", "otherBinImag"}
+        outputs = {"mask", "realOut", "imagOut"}
+        self.assertTrue(values | reads | outputs | {"channel", "samplerate", "envelope", "helper"} <= body.keys())
+        self.assertFalse({"input", "other", "process", "output", "buffer", "phasor", "read",
+                          "write", "observe", "return"} & body.keys())
+        self.assertEqual(body["atan2"]["insertText"], "atan2(${1:y}, ${2:x})$0")
+        for name in reads:
+            self.assertEqual(body[name]["insertText"], name + "(${1:index})$0")
+            self.assertIn("absolute bin index", body[name]["documentation"])
+        self.assertNotIn("insertText", body["mask"])  # Already followed by '='.
+        rhs = c.at("completion", uri, pos(SPECTRAL, "magnitude"))
+        self.assertFalse(outputs & {s["label"] for s in rhs})
+        pure = {s["label"] for s in c.at("completion", uri, pos(SPECTRAL, "return"))}
+        self.assertTrue({"real", "atan2", "return"} <= pure)
+        self.assertFalse(((values - {"real"}) | reads | outputs | {"envelope"}) & pure)
+        for word, detail in (("spectral", "1025 bins per channel"), ("Prism", "2048 samples of latency"),
+                             ("frequency", "frequency: Hz"), ("resolution", "resolution: Hz"),
+                             ("hop", "hop: ms"), ("binMag", "interpolate linearly"),
+                             ("state", "Each bin"), ("envelope", "Each bin"), ("mask", "mask: Float")):
+            self.assertIn(detail, c.at("hover", uri, pos(SPECTRAL, word))["contents"]["value"])
+        refs = c.at("references", uri, pos(SPECTRAL, "bin +"), context={"includeDeclaration": False})
+        self.assertEqual(len(refs), 2)
+        self.assertIsNone(c.at("definition", uri, pos(SPECTRAL, "real", 2)))
+        symbols = c.request("textDocument/documentSymbol", {"textDocument": {"uri": uri}})
+        scope = next(s for s in flatten(symbols) if s["name"] == "spectral")
+        self.assertEqual(scope["detail"], "spectral 2048")
+        self.assertTrue({"near", "mask", "phase"} <= {s["name"] for s in scope["children"]})
+
+    def test_spectral_fragment_recovery_and_output_choices(self):
+        c, uri = self.client, self.uri
+        c.initialize(snippets=True)
+
+        def complete(version, text):
+            if version == 1:
+                c.open(uri, text)
+            else:
+                c.change(uri, version, {"text": text})
+            self.assertEqual(c.diagnostics(uri, version), [])
+            at_end = {"line": text.count("\n"), "character": len(text.rsplit("\n", 1)[-1])}
+            return {s["label"]: s for s in c.at("completion", uri, at_end)}
+
+        snippet = complete(1, "state gain = 0;\n")["spectral"]["insertText"]
+        self.assertIn("mask = ${2:1}", snippet)
+        self.assertIn("2048,", snippet)
+        sizes = complete(2, "spectral ")
+        self.assertEqual(set(sizes), {"128", "256", "512", "1024", "2048", "4096", "8192"})
+        self.assertIn("2048 samples per hop", sizes["8192"]["detail"])
+        start = "spectral 2048 {\n    // Choose a form\n    "
+        empty = complete(3, start)
+        self.assertEqual(empty["mask"]["insertText"], "mask = ${1:1};$0")
+        self.assertIn("imagOut = ${2:imag}", empty["realOut"]["insertText"])
+        partial = complete(4, start + "realOut = real;\n    ")
+        self.assertEqual(partial["imagOut"]["insertText"], "imagOut = ${1:imag};$0")
+        self.assertFalse({"mask", "realOut"} & partial.keys())
+        for version, line in enumerate(("mask = 1;", "realOut = real; imagOut = imag;"), 5):
+            items = complete(version, start + line + "\n")
+            self.assertFalse({"mask", "realOut", "imagOut"} & items.keys())
+        sample = complete(7, "fn binMag(x: Float) -> Float { return x; }\nprocess { let mask = binMag(input);\n")
+        self.assertEqual(sample["binMag"]["insertText"], "binMag(${1:x})$0")
+        self.assertIn("mask", sample)
+        self.assertFalse({"real", "imag", "otherMagnitude", "binReal", "imagOut"} & sample.keys())
+
     def test_diagnostics_incremental_edits_and_recovery(self):
         c, uri = self.client, "untitled:NewWave"
         c.initialize()
@@ -531,6 +617,55 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(error["range"], selection(invalid, "1Hz"))
         c.change(uri, 2, {"text": SOURCE})
         self.assertEqual(c.diagnostics(uri, 2), [])
+
+    @unittest.skipUnless(LIVE, "Compiler-specific spectral semantics")
+    def test_live_spectral_diagnostics(self):
+        c, uri = self.client, self.uri
+        c.initialize()
+        c.open(uri, SPECTRAL)
+        self.assertEqual(c.diagnostics(uri, 1), [])
+        for version, (size, body, code) in enumerate((
+            (64, "mask = 1;", "FFT_SIZE"),
+            (1536, "mask = 1;", "FFT_SIZE"),
+            (16384, "mask = 1;", "FFT_SIZE"),
+            (128, "mask = binMag(frequency);", "UNIT_MISMATCH"),
+            (512, "mask = input;", "SPECTRAL"),
+            (512, "mask = phasor(10Hz);", "SPECTRAL"),
+            (512, "realOut = real;", "MISSING_OUTPUT"),
+            (512, "mask = 1; imagOut = imag;", "DUPLICATE_OUTPUT"),
+            (128, "mask = 1;", None),
+            (8192, "realOut = real; imagOut = imag;", None),
+        ), 2):
+            text = f'plugin Test "Wtes" {{ spectral {size} {{ {body} }} }}'
+            c.change(uri, version, {"text": text})
+            errors = c.diagnostics(uri, version)
+            self.assertEqual([e["code"] for e in errors], [code] if code else [])
+            if not code:
+                info = c.at("hover", uri, pos(text, "spectral"))["contents"]["value"]
+                self.assertIn(f"{size} samples of latency", info)
+
+    @unittest.skipUnless(LIVE, "Inspect the bundled Lumen project through the compiler")
+    def test_live_lumen_fragment(self):
+        c = self.client
+        examples = ROOT / "examples"
+        processor = examples / "lumen/Processor.wave"
+        model = examples / "lumen/Model.wave"
+        uri, text = processor.as_uri(), processor.read_text()
+        c.initialize(folder=examples)
+        c.open(uri, text)
+        self.assertEqual(c.diagnostics(uri, 1), [])
+        target = c.at("definition", uri, pos(text, "sensitivity"))
+        self.assertEqual(target, {"uri": model.as_uri(), "range": selection(model.read_text(), "sensitivity")})
+        for token, expected in (("otherBinMag", "opposite channel"), ("mask =", "mask: Float"),
+                                ("reduction", "state reduction: Float"), ("spectral", "samples of latency")):
+            self.assertIn(expected, c.at("hover", uri, pos(text, token))["contents"]["value"])
+        c.change(uri, 2, {"range": selection(text, "2048"), "text": "1536"})
+        error = c.diagnostics(uri, 2)[0]
+        self.assertEqual(error["code"], "FFT_SIZE")
+        self.assertEqual(error["range"], selection(text, "spectral"))
+        c.change(uri, 3, {"text": text})
+        self.assertEqual(c.diagnostics(uri, 3), [])
+        self.assertEqual(processor.read_text(), text)
 
 
 if __name__ == "__main__":

@@ -11,7 +11,10 @@ from itertools import islice
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from wave_language import FUNCTIONS, KEYWORDS, TYPES, VOCABULARY
+from wave_language import (
+    BIN_FUNCTIONS, BIN_OUTPUTS, BIN_STATE, BIN_VOCABULARY, FFT_SIZES,
+    FUNCTIONS, KEYWORDS, TYPES, VOCABULARY,
+)
 
 MAX_BYTES = 1 << 20
 LEX = re.compile(
@@ -22,7 +25,7 @@ LEX = re.compile(
 )
 # SymbolKind and CompletionItemKind are different LSP enumerations.
 KINDS = {
-    "plugin": (2, 9), "fn": (12, 3), "process": (12, 3), "param": (7, 10),
+    "plugin": (2, 9), "fn": (12, 3), "process": (12, 3), "spectral": (12, 3), "param": (7, 10),
     "state": (13, 6), "buffer": (18, 6), "let": (13, 6), "arg": (13, 6),
     "observe": (8, 5), "output": (8, 5),
 }
@@ -146,7 +149,7 @@ class Document(Text):
         self.starts = [t.start for t in self.tokens]
         self.names = [t for t in self.tokens if t.kind == "word"]
         self.fragment = bool(self.names and self.names[0].text in (
-            "state", "param", "fn", "process", "buffer", "view", "tail", "include"))
+            "state", "param", "fn", "process", "spectral", "buffer", "view", "tail", "include"))
         self.links = {}
         self.calls = set()
         self.symbols = {}
@@ -213,16 +216,20 @@ class Document(Text):
                 continue
             if scope and scope.role == "fn" and word.start < body_start and following and following.text == ":":
                 role, named = "arg", False
+            elif role == "spectral" and (scope or word in self.symbols):
+                continue
+            elif scope and scope.role == "spectral" and role in BIN_OUTPUTS and following and following.text == "=":
+                role = "output"
             elif role == "output" and (not following or following.text != "="):
                 continue
-            elif not named and role not in ("output", "process"):
+            elif not named and role not in ("output", "process", "spectral"):
                 continue
 
             name = following if named else word
             owner = scope if role in ("arg", "let", "observe", "output") else plugin
             item = Symbol(self, name, role, word.start, boundaries[word], owner)
             self.symbols[name] = item
-            if role in ("fn", "plugin", "process"):
+            if role in ("fn", "plugin", "process", "spectral"):
                 brace = next((t for t in tokens[i + 1:i + 256]
                               if t.text in ("{", ";", "}")), None)
                 if brace in blocks:
@@ -236,6 +243,8 @@ class Document(Text):
                     if role == "fn":
                         end = min(body_start, word.start + 512)
                         item.header = " ".join(self.text[word.start:end].split())
+                    elif role == "spectral" and following and following.kind == "number":
+                        item.header = "spectral " + following.text
             else:
                 j = i + (2 if named else 1)
                 if j + 1 < len(tokens) and tokens[j].text == ":":
@@ -260,6 +269,8 @@ class Project:
             self._follow(root, opened, 1)
         self.globals = {}
         self.locals = {}
+        self.latency_samples = 0
+        self.spectral = any(scope.role == "spectral" for doc in self.docs.values() for scope in doc.scopes)
         for doc in self.docs.values():
             for item in doc.symbols.values():
                 if item.role in ("param", "state", "fn", "buffer"):
@@ -361,6 +372,7 @@ class Project:
         return doc, doc.compiler_offset(span)
 
     def inspect(self, result):
+        self.latency_samples = result.get("latency_samples", 0)
         self.params = {p["id"]: p for p in result.get("params", [])}
         for row in result.get("symbols", []):
             doc, offset = self.locate(row)
@@ -411,19 +423,31 @@ class Project:
         if not token or token.kind != "word":
             return []
         target = self.resolve(doc, token)
-        if not target and token.text not in VOCABULARY:
+        if not target and not self.builtin(doc, token):
             return []
         return [
             source.location(t)
             for source in self.docs.values() for t in source.names
             if t.text == token.text and self.resolve(source, t) is target
+            and (target or self.builtin(source, t))
             and (include_declaration or not target or t is not target.token)
         ]
+
+    def builtin(self, doc, token):
+        if token.text == "state" and self.spectral:
+            return 14, "state", BIN_STATE
+        if token.text in BIN_VOCABULARY:
+            scope = doc.scope_at(token.start)
+            if scope and scope.role == "spectral":
+                return BIN_VOCABULARY[token.text]
+        return VOCABULARY.get(token.text)
 
     def describe(self, item):
         row = self.metadata.get(item, {})
         ty = row.get("type") or item.annotation
-        label = item.name if item.role in ("arg", "process", "output") else f"{item.role} {item.name}"
+        label = item.name if item.role in ("arg", "process", "spectral", "output") else f"{item.role} {item.name}"
+        if item.role == "output" and item.name in BIN_OUTPUTS:
+            ty = "Float"
         detail = item.header or (f"{label}: {ty}" if ty else label)
         notes = []
         if item.role == "param" and item.name in self.params:
@@ -434,8 +458,15 @@ class Project:
                 detail += f" smooth {p['smooth_ms']:g}ms"
         if row.get("deps"):
             notes.append("Depends on " + ", ".join(row["deps"]) + ".")
-        if item.role in KEYWORDS:
+        if item.role == "state" and self.spectral:
+            notes.append(BIN_STATE)
+        elif item.role == "output" and item.name in BIN_OUTPUTS:
+            notes.append(BIN_OUTPUTS[item.name])
+        elif item.role in KEYWORDS:
             notes.append(KEYWORDS[item.role])
+        if item.role in ("plugin", "spectral") and self.latency_samples:
+            n = self.latency_samples
+            notes.append(f"{n // 2 + 1} bins per channel, {n // 4} samples per hop, {n} samples of latency.")
         return detail, " ".join(notes)
 
     def hover(self, doc, token, markdown):
@@ -444,15 +475,33 @@ class Project:
         item = self.resolve(doc, token)
         if item:
             detail, notes = self.describe(item)
-        elif token.text in VOCABULARY:
-            _, detail, notes = VOCABULARY[token.text]
         else:
-            return None
+            entry = self.builtin(doc, token)
+            if not entry:
+                return None
+            _, detail, notes = entry
         if markdown:
             detail = "~~~wave\n" + detail + "\n~~~"
         contents = {"kind": "markdown" if markdown else "plaintext",
                     "value": (detail + "\n\n" + notes).rstrip()}
         return {"contents": contents, "range": doc.span(token.start, token.end)}
+
+    def available_outputs(self, doc, scope, offset):
+        """Spectral outputs are assignment targets, never readable expressions."""
+        index = bisect_left(doc.starts, offset) - 1
+        if index >= 0 and doc.tokens[index].kind == "word" and doc.tokens[index].end >= offset:
+            index -= 1
+        while index >= 0 and doc.tokens[index].kind == "comment":
+            index -= 1
+        if index < 0 or doc.tokens[index].text not in ("{", ";"):
+            return set()
+        assigned = {item.name for item in self.locals.get(scope, {}).values()
+                    if item.role == "output" and not item.token.start <= offset <= item.token.end}
+        if "mask" in assigned:
+            return set()
+        if assigned:
+            return {"realOut", "imagOut"} - assigned
+        return set(BIN_OUTPUTS)
 
     def complete(self, doc, offset, snippets=False):
         previous = doc.token_at(offset - 1)
@@ -465,15 +514,32 @@ class Project:
         param_type = re.search(r"\bparam\s+\w+\s*:\s*\w*$", prefix)
         buffer_only = re.search(r"\b(?:read|write)\s*\(\s*\w*$", prefix)
         scope = doc.scope_at(offset)
+        if scope and scope.role == "spectral" and offset <= scope.token.end:
+            scope = None
         pure = scope and scope.role == "fn"
+        spectral = scope and scope.role == "spectral"
+        if spectral and re.search(r"\bspectral\s+[0-9]*$", prefix):
+            return [{"label": str(n), "kind": 12, "sortText": f"{n:04}",
+                     "detail": f"{n // 2 + 1} bins, {n // 4} samples per hop, {n} samples of latency"}
+                    for n in FFT_SIZES]
+        vocabulary = VOCABULARY | BIN_VOCABULARY if spectral else VOCABULARY
+        functions = FUNCTIONS | BIN_FUNCTIONS if spectral else FUNCTIONS
+        outputs = self.available_outputs(doc, scope, offset) if spectral else set()
         items, aliases = {}, []
-        for name, (kind, detail, notes) in VOCABULARY.items():
+        for name, (kind, detail, notes) in vocabulary.items():
             if buffer_only or (types_only and name not in TYPES) or (param_type and name == "Bool"):
                 continue
             if scope and name in KEYWORDS and name not in ("let", "return", "observe", "output"):
                 continue
             if scope and not pure and name == "return":
                 continue
+            if (spectral or (not scope and self.spectral)) and name in (
+                    "input", "other", "observe", "output", "process", "buffer", "read", "write", "phasor"):
+                continue
+            if name in BIN_OUTPUTS and name not in outputs:
+                continue
+            if name == "state" and self.spectral:
+                notes = BIN_STATE
             if pure and name not in TYPES and name not in FUNCTIONS and name not in (
                     "pi", "tau", "samplerate", "true", "false", "return", "let"):
                 continue
@@ -484,22 +550,36 @@ class Project:
             visible = [s for s in self.globals.values() if not pure or (s.role == "fn" and s is not scope)]
             visible.extend(s for s in self.locals.get(scope, {}).values() if s.token.end <= offset)
             for item in visible:
+                if spectral and item.role in ("output", "buffer"):
+                    continue
                 if buffer_only and item.role != "buffer":
                     continue
                 detail, notes = self.describe(item)
                 suggestion = {"label": item.name, "kind": KINDS[item.role][1],
                               "detail": detail, "documentation": notes, "sortText": "0" + item.name}
-                if item.name in FUNCTIONS and item.role != "fn":
+                if item.name in functions and item.role != "fn":
                     aliases.append(suggestion)
                 else:
                     items[item.name] = suggestion
         # Only suggest parentheses when they will not duplicate the user's call.
-        if snippets and not re.match(r"\w*\s*\(", doc.text[offset:offset + 256]):
+        suffix = doc.text[offset:offset + 256]
+        if snippets and not re.match(r"\w*\s*\(", suffix):
             for name, suggestion in items.items():
+                if name == "spectral" and suggestion["kind"] == 14 and not re.match(r"\w*\s*[\d{]", suffix):
+                    choices = ",".join(str(n) for n in FFT_SIZES if n != 2048)
+                    snippet = "spectral ${1|2048," + choices + "|} {\n\tmask = ${2:1};\n}$0"
+                    suggestion.update(insertText=snippet, insertTextFormat=2)
+                if name in outputs and not re.match(r"\w*\s*=", suffix):
+                    default = {"mask": "1", "realOut": "real", "imagOut": "imag"}
+                    snippet = f"{name} = ${{1:{default[name]}}};"
+                    if name != "mask" and len(outputs) == 3:
+                        other = "imagOut" if name == "realOut" else "realOut"
+                        snippet += f"\n{other} = ${{2:{default[other]}}};"
+                    suggestion.update(insertText=snippet + "$0", insertTextFormat=2)
                 if suggestion["kind"] != 3:
                     continue
-                if name in FUNCTIONS:
-                    args = FUNCTIONS[name][0].split("(", 1)[1].split(")", 1)[0]
+                if name in functions:
+                    args = functions[name][0].split("(", 1)[1].split(")", 1)[0]
                     names = [part.split(":")[0].strip() for part in args.split(",")]
                 else:
                     arguments = self.locals.get(self.globals[name], {})

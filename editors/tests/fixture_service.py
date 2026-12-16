@@ -25,7 +25,7 @@ def inspect(params):
                            for s in re.findall(r'include\s+"([^"]+)"', source))
     else:
         files = {"<memory>": params["source"]}
-    symbols, controls = [], []
+    symbols, controls, latency = [], [], 0
     for file, source in files.items():
         if "// disconnect" in source:
             sys.exit(1)
@@ -36,6 +36,8 @@ def inspect(params):
             continue
         for line, text in enumerate(source.splitlines(), 1):
             text = text.split("//")[0]
+            if size := re.search(r"\bspectral\s+(\d+)", text):
+                latency = int(size.group(1))
             span = {"file": file, "line": line}
             if "missingValue" in text:
                 error = dict(span, column=text.index("missingValue") + 1, code="UNKNOWN_NAME",
@@ -53,7 +55,7 @@ def inspect(params):
                 else:
                     deps = re.findall(r"\b[a-zA-Z_]\w*", text[m.end():].split(";")[0])
                 symbols.append(dict(span, name=name, kind=kind, column=m.start(2) + 1, type=ty, deps=deps))
-    return {"result": {"ok": True, "symbols": symbols, "params": controls}}
+    return {"result": {"ok": True, "symbols": symbols, "params": controls, "latency_samples": latency}}
 
 
 if __name__ == "__main__":

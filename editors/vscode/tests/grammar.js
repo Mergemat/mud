@@ -27,6 +27,23 @@ async function test() {
     '  fn scale(x: Float) -> Float { return x * 3e-3; }',
     '  view "ui//test.html";',
     '  process { output = scale(gain(gain) * input); } // input',
+    '}',
+    'plugin Prism "Wpri" {',
+    '  spectral 2048 {',
+    '    let angle = atan2(imag, real); // } mask',
+    '    let near = binMag(bin + 0.5) + otherBinMag(bin);',
+    '    let msPassed = hop;',
+    '    let center = frequency / resolution;',
+    '    let peaks = max(magnitude, otherMagnitude);',
+    '    realOut = (binReal(1) + otherBinReal(1) + otherReal) / 3;',
+    '    imagOut = (binImag(1) + otherBinImag(1) + otherImag) / 3;',
+    '  }',
+    '}',
+    'plugin Unity "Wunt" { spectral 128 { mask = 1; } }',
+    'plugin Tone "Wton" {',
+    '  param frequency: Hz = 440Hz in 20Hz..2000Hz;',
+    '  fn binReal(real: Float) -> Float { return real; }',
+    '  process { output = binReal(phasor(frequency)); }',
     '}'
   ];
   const tokens = [];
@@ -44,12 +61,20 @@ async function test() {
     ['.24', 'constant.numeric'], ['s', 'keyword.other.unit'], ['..', 'keyword.operator'],
     ['900', 'constant.numeric'], ['3e-3', 'constant.numeric'], ['ms', 'storage.type.primitive'],
     ['scale', 'entity.name.function.wave'], ['scale', 'entity.name.function.call'],
-    ['gain', 'support.function.builtin'], ['// input', 'comment'], ['ui//test.html', 'string']
+    ['gain', 'support.function.builtin'], ['// input', 'comment'], ['ui//test.html', 'string'],
+    ['spectral', 'keyword.control'], ['2048', 'constant.numeric'], ['// } mask', 'comment'],
+    ['binReal', 'entity.name.function.call'], ['frequency', 'variable.other.definition'],
+    ...['bin', 'hop', 'frequency', 'resolution', 'magnitude', 'real', 'imag', 'otherMagnitude',
+      'otherReal', 'otherImag', 'mask', 'realOut', 'imagOut'].map(k => [k, 'variable.language']),
+    ...['atan2', 'binMag', 'binReal', 'binImag', 'otherBinMag', 'otherBinReal', 'otherBinImag']
+      .map(k => [k, 'support.function.builtin'])
   ]) {
     assert.ok(tokens.some(([text, kind]) => text === word && kind.startsWith(scope)),
       'Expected ' + scope + ' on ' + word);
   }
   assert.equal(tokens.filter(([word, kind]) => word === 'gain' && kind.startsWith('support.')).length, 1);
+  assert.equal(tokens.filter(([word, kind]) => word === 'frequency' && kind === 'variable.language.wave').length, 1);
+  assert.equal(tokens.filter(([word, kind]) => word === 'binReal' && kind.startsWith('support.')).length, 1);
   registry.dispose();
   console.log('Wave TextMate grammar passed');
 }

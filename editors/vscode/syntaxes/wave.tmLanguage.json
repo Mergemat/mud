@@ -31,6 +31,18 @@
         "2": { "name": "variable.other.definition.wave" }
       }
     },
+    {
+      "name": "meta.spectral.wave",
+      "begin": "\\b(spectral)\\b(?=\\s*(?:[0-9.]|\\{|//|$))",
+      "beginCaptures": { "1": { "name": "keyword.control.wave" } },
+      "end": "\\}",
+      "endCaptures": { "0": { "name": "punctuation.section.block.wave" } },
+      "patterns": [
+        { "name": "variable.language.wave", "match": "\\b(bin|frequency|resolution|hop|magnitude|real|imag|otherMagnitude|otherReal|otherImag|mask|realOut|imagOut)\\b" },
+        { "name": "support.function.builtin.wave", "match": "\\b(binMag|binReal|binImag|otherBinMag|otherBinReal|otherBinImag)(?=\\s*\\()" },
+        { "include": "$self" }
+      ]
+    },
     { "name": "keyword.control.wave", "match": "\\b(plugin|param|state|buffer|fn|let|observe|process|return|in|smooth|tail|view|include)\\b" },
     { "name": "storage.type.primitive.wave", "match": "\\b(Float|Hz|ms|dB|Bool)\\b" },
     { "name": "constant.language.wave", "match": "\\b(true|false|pi|tau)\\b" },
@@ -42,7 +54,7 @@
         "2": { "name": "keyword.other.unit.wave" }
       }
     },
-    { "name": "support.function.builtin.wave", "match": "\\b(read|write|gain|sin|cos|tan|atan|exp|exp2|sqrt|tanh|abs|min|max|clamp|lerp|pow|floor|ceil|round|fract|log|log2|log10|select|phasor)(?=\\s*\\()" },
+    { "name": "support.function.builtin.wave", "match": "\\b(read|write|gain|sin|cos|tan|atan|atan2|exp|exp2|sqrt|tanh|abs|min|max|clamp|lerp|pow|floor|ceil|round|fract|log|log2|log10|select|phasor)(?=\\s*\\()" },
     { "name": "entity.name.function.call.wave", "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=\\s*\\()" },
     { "name": "variable.parameter.wave", "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=\\s*:)" },
     { "name": "keyword.operator.wave", "match": "\\.\\.|->|==|!=|<=|>=|&&|\\|\\||[-+*/%=<>!]" },

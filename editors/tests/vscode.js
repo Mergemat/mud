@@ -37,7 +37,7 @@ exports.run = async () => {
     assert.ok(ext, 'Wave extension missing from the test host');
     await eventually(() => ext.isActive, 'Opening a Wave file did not activate the extension');
     const position = doc.positionAt(source.lastIndexOf('trim'));
-    const at = name => vscode.commands.executeCommand('vscode.execute' + name + 'Provider', doc.uri, position);
+    const at = (name, pos = position) => vscode.commands.executeCommand('vscode.execute' + name + 'Provider', doc.uri, pos);
     if (!vscode.workspace.isTrusted) {
       assert.equal((await at('Hover')).length, 0);
       console.log('Wave passed Restricted Mode checks');
@@ -67,6 +67,21 @@ exports.run = async () => {
     await eventually(() => diagnostics().some(d => d.code === 'UNKNOWN_NAME'), 'Missing live diagnostic');
     await replace('missingValue', 'trim');
     await eventually(() => diagnostics().length === 0, 'Diagnostic did not clear');
+    const process = 'process { output = input * gain(trim); }';
+    const spectral = 'spectral 1024 { let phase = atan2(imag, real); mask = gain(trim); }';
+    await replace(process, spectral);
+    const locate = word => doc.positionAt(doc.getText().indexOf(word));
+    await eventually(async () => (await at('Hover', locate('spectral'))).some(h =>
+      h.contents.some(m => (m.value || '').includes('1024 samples of latency'))), 'Missing spectral latency');
+    const inBin = await at('CompletionItem', locate('mask'));
+    const read = inBin.items.find(item => item.label === 'otherBinMag');
+    assert.ok(read && read.insertText instanceof vscode.SnippetString);
+    assert.match(read.insertText.value, /^otherBinMag\(.*index.*\)/);
+    assert.ok(!inBin.items.some(item => item.label === 'phasor'));
+    await replace('1024', '1000');
+    await eventually(() => diagnostics().some(d => d.code === 'FFT_SIZE'), 'Missing FFT size diagnostic');
+    await replace(spectral.replace('1024', '1000'), process);
+    await eventually(() => diagnostics().length === 0, 'Spectral diagnostic did not clear');
     assert.equal(doc.getText(), source);
     assert.equal(fs.readFileSync(file, 'utf8'), source);
     await vscode.commands.executeCommand('wave.restartLanguageServer');

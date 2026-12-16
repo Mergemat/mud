@@ -18,6 +18,31 @@ In [Trim.wave](../examples/Trim.wave), hover over `trim` in `gain(trim)` to see 
 
 Open [Parallax.wave](../examples/Parallax.wave) and use **Go to Definition** on a quoted `include` or `view` path. Identifiers in the processor can jump to declarations in the model. **Go to Symbol in Workspace** searches the active plugins and their included files.
 
+## Edit a spectral processor
+
+In an empty plugin, choose the `spectral` completion. A snippet-capable editor inserts a unity mask and opens a size picker. You can also request completion after typing `spectral ` to see the seven powers of two from 128 through 8192. The following processor attenuates the bins nearest 1 kHz.
+
+```wave
+plugin Dip "Wdip" {
+    spectral 2048 {
+        mask = select(abs(frequency - 1000Hz) < resolution, 0.25, 1);
+    }
+}
+```
+
+Hover over `spectral` in a valid plugin to see the compiler-reported latency. At size 2048 each channel has 1025 bins from DC through Nyquist, the Hann window advances by 512 samples, and the plugin reports 2048 samples of latency. Each plugin has one `process` or `spectral` block.
+
+| What you want | What to type |
+| --- | --- |
+| Bin position and timing | `bin` is a Float index. `frequency` and `resolution` are in Hz. `hop` is the frame interval in ms. |
+| Input values | `magnitude`, `real`, `imag` or the opposite channel's `otherMagnitude`, `otherReal`, `otherImag` |
+| A different input bin | `binMag`, `binReal`, `binImag`, `otherBinMag`, `otherBinReal`, `otherBinImag` take an absolute Float index. Fractional indices interpolate linearly and clamp at either end. For a half-bin offset, use `binMag(bin + 0.5)`. |
+| Phase in radians | `atan2(imag, real)` |
+| Persistent memory | Declare `state level = 0;` before the block. Each channel and bin keeps its own value between frames. The limit is 64 state declarations. |
+| Output | Set one linear `mask` or assign both `realOut` and `imagOut`. Choosing one complex component inserts its partner when needed. |
+
+Try [Lumen](../examples/Lumen.wave) for an example with per-bin history. In [its processor](../examples/lumen/Processor.wave), hover over `reduction` to see its type and dependencies, then follow `sensitivity` to [the controls](../examples/lumen/Model.wave). Completion in the spectral block omits time-domain inputs, delay buffers, oscillators and sample taps. Names such as `frequency` remain available for your own declarations in sample processors.
+
 ## Install a local VSIX
 
 A packaged extension includes the language client and grammar. It needs a separate Wave checkout or toolchain with its Python server. Use Node.js 22 or later to package it locally after the npm step above.
@@ -87,4 +112,4 @@ code --new-window --wait --disable-extensions --disable-workspace-trust \
   --extensionTestsPath="$PWD/editors/tests/vscode.js"
 ```
 
-The smoke test checks file activation, compiler-backed hover, completion, definitions, references, the outline, unsaved errors and fixes, and recovery after restart. When run in an untrusted workspace with trust checks enabled, it instead verifies that opening a Wave document activates the extension without providing language-server hover.
+The smoke test checks file activation, compiler-backed hover, completion, definitions, references, the outline, unsaved errors and fixes, and recovery after restart. It switches a processor to spectral mode and checks latency, bin-read snippets and FFT size diagnostics. When run in an untrusted workspace with trust checks enabled, it instead verifies that opening a Wave document activates the extension without providing language-server hover.
