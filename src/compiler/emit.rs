@@ -3,6 +3,7 @@ use super::ir::*;
 use std::fmt::Write;
 
 mod controls;
+mod linked;
 
 const PRELUDE: &str = include_str!("kernel.inc");
 
@@ -154,7 +155,7 @@ fn hop_values(p: &Program) -> Vec<(&'static str, String)> {
     values
 }
 
-fn spread_stage(out: &mut String, p: &Program) {
+fn spread_stage(out: &mut String, p: &Program, forward: &str) {
     let mut names = hop_values(p)
         .into_iter()
         .map(|(_, name)| name)
@@ -167,8 +168,8 @@ fn spread_stage(out: &mut String, p: &Program) {
             if (sp.cursor & (spacing - 1)) continue;
             const int stage = (sp.cursor & (Spectral::hop - 1)) / spacing;
             if (stage == 0) {
-                sp.forward();
 "#);
+    writeln!(out, "                {forward}").unwrap();
     writeln!(out, "                pending = {{{}}};", names.join(", ")).unwrap();
     out.push_str(
         r#"                active = true;
@@ -197,6 +198,7 @@ fn spread_stage(out: &mut String, p: &Program) {
 }
 
 pub(super) fn kernel(p: &Program) -> String {
+    let linked = linked::eligible(p);
     let mut out = String::with_capacity(PRELUDE.len() + 4000 + p.body.len() * 100);
     out.push_str(PRELUDE);
     writeln!(
@@ -224,6 +226,9 @@ pub(super) fn kernel(p: &Program) -> String {
         out.push_str("    };\n");
         writeln!(out, "    static constexpr int fftSize = {};", p.fft_size).unwrap();
         out.push_str(include_str!("spectral.inc"));
+        if linked {
+            out.push_str(linked::GUARD);
+        }
         if p.spread {
             out.push_str("    bool active = false;\n    struct Hop {\n");
             for (ty, name) in hop_values(p) {
@@ -316,21 +321,38 @@ pub(super) fn kernel(p: &Program) -> String {
 "#,
         );
         out.push_str(&controls);
-        if p.spread {
-            spread_stage(&mut out, p);
+        let forward = if linked {
+            "forwardMask(Stereo);"
         } else {
+            "sp.forward();"
+        };
+        if p.spread {
+            spread_stage(&mut out, p, forward);
+        } else {
+            writeln!(
+                out,
+                "            if (!sp.due()) continue;\n            {forward}"
+            )
+            .unwrap();
             out.push_str(
-                r#"            if (!sp.due()) continue;
-            sp.forward();
-            constexpr bool stereo = Stereo;
+                r#"            constexpr bool stereo = Stereo;
             for (int k = 0; k < Spectral::bins; ++k) {
 "#,
             );
         }
+        out.push_str("                Spectral::Pair changed[2] {};\n");
+        if linked {
+            out.push_str(
+                r#"                const bool shared = linkedMask;
+                for (int c = 0; c < (stereo && !shared ? 2 : 1); ++c) {
+                    const auto before = faults;
+"#,
+            );
+        } else {
+            out.push_str("                for (int c = 0; c < (stereo ? 2 : 1); ++c) {\n");
+        }
         out.push_str(
-            r#"                Spectral::Pair changed[2] {};
-                for (int c = 0; c < (stereo ? 2 : 1); ++c) {
-                    const int oppositeIndex = stereo ? 1 - c : 0;
+            r#"                    const int oppositeIndex = stereo ? 1 - c : 0;
                     [[maybe_unused]] const auto& current = sp.source[k].channel[c];
                     [[maybe_unused]] const auto& opposite = sp.source[k].channel[oppositeIndex];
 "#,
@@ -343,8 +365,10 @@ pub(super) fn kernel(p: &Program) -> String {
             .unwrap();
         }
         for inst in &p.body {
-            if !matches!(inst,Inst::Def(v,_) if v.rate!=Rate::Channel) {
-                instruction(&mut out, "                    ", inst, p);
+            match inst {
+                Inst::Def(v, _) if v.rate != Rate::Channel => continue,
+                Inst::BinOutput("mask", v) if linked => linked::mask(&mut out, *v, p.states.len()),
+                _ => instruction(&mut out, "                    ", inst, p),
             }
         }
         out.push_str(
@@ -416,6 +440,9 @@ pub(super) fn kernel(p: &Program) -> String {
     }
     if p.fft_size > 0 {
         out.push_str("        sp.reset();\n");
+        if linked {
+            out.push_str("        linkedMask = true;\n");
+        }
         if p.spread {
             out.push_str("        active = false;\n");
         }
