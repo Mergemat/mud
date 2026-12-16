@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from wave_language import (
-    BIN_FUNCTIONS, BIN_OUTPUTS, BIN_STATE, BIN_VOCABULARY, FFT_SIZES,
+    BIN_FUNCTIONS, BIN_HELPER, BIN_OUTPUTS, BIN_READS, BIN_STATE, BIN_VOCABULARY, FFT_SIZES,
     FUNCTIONS, KEYWORDS, TYPES, VOCABULARY,
 )
 
@@ -69,6 +69,13 @@ class Symbol:
 
     def location(self):
         return self.doc.location(self.token)
+
+    def visible_at(self, offset):
+        # The expression in 'let real = real * 0.5;' reads the original bin.
+        # The local binding shadows that input only after the assignment.
+        if self.role == "arg":
+            return self.token.end <= offset
+        return self.end <= offset and self.doc.text[self.end - 1:self.end] == ";"
 
     def info(self):
         data = {"name": self.name, "kind": KINDS[self.role][0], "location": self.location()}
@@ -400,7 +407,7 @@ class Project:
             return global_item if global_item and global_item.role == "fn" else None
         scope = doc.scope_at(token.start)
         local = self.locals.get(scope, {}).get(name)
-        if local and local.token.start <= token.start:
+        if local and local.visible_at(token.start):
             return local
         if scope and scope.role == "fn":
             return None
@@ -436,11 +443,37 @@ class Project:
     def builtin(self, doc, token):
         if token.text == "state" and self.spectral:
             return 14, "state", BIN_STATE
+        if token.text == "fn" and self.spectral:
+            return 14, "fn", BIN_HELPER
         if token.text in BIN_VOCABULARY:
             scope = doc.scope_at(token.start)
             if scope and scope.role == "spectral":
                 return BIN_VOCABULARY[token.text]
+            if scope and scope.role == "fn":
+                return BIN_READS.get(token.text) if self.spectral else None
         return VOCABULARY.get(token.text)
+
+    def semantic_tokens(self, doc):
+        """Highlight immutable reads even when a helper lives in a separate include."""
+        data = []
+        if not self.spectral:
+            return {"data": data}
+        line = column = 0
+        for token in doc.names:
+            if token.text not in BIN_READS or self.resolve(doc, token):
+                continue
+            scope = doc.scope_at(token.start)
+            function = token.text in BIN_FUNCTIONS
+            if not scope or scope.role not in ("fn", "spectral") or function != (token in doc.calls):
+                continue
+            pos = doc.position(token.start)
+            row, start = pos["line"], pos["character"]
+            # Relative UTF-16 positions. Wave identifiers are ASCII. Both kinds
+            # use defaultLibrary (bit 1) and variables also use readonly (bit 0).
+            data.extend((row - line, start - column if line == row else start,
+                         len(token.text), int(function), 2 if function else 3))
+            line, column = row, start
+        return {"data": data}
 
     def describe(self, item):
         row = self.metadata.get(item, {})
@@ -460,6 +493,8 @@ class Project:
             notes.append("Depends on " + ", ".join(row["deps"]) + ".")
         if item.role == "state" and self.spectral:
             notes.append(BIN_STATE)
+        elif item.role == "fn" and self.spectral:
+            notes.append(BIN_HELPER)
         elif item.role == "output" and item.name in BIN_OUTPUTS:
             notes.append(BIN_OUTPUTS[item.name])
         elif item.role in KEYWORDS:
@@ -522,8 +557,11 @@ class Project:
             return [{"label": str(n), "kind": 12, "sortText": f"{n:04}",
                      "detail": f"{n // 2 + 1} bins, {n // 4} samples per hop, {n} samples of latency"}
                     for n in FFT_SIZES]
-        vocabulary = VOCABULARY | BIN_VOCABULARY if spectral else VOCABULARY
-        functions = FUNCTIONS | BIN_FUNCTIONS if spectral else FUNCTIONS
+        helper = pure and self.spectral
+        vocabulary = VOCABULARY
+        if spectral or helper:
+            vocabulary = vocabulary | (BIN_READS if helper else BIN_VOCABULARY)
+        functions = FUNCTIONS | BIN_FUNCTIONS if spectral or helper else FUNCTIONS
         outputs = self.available_outputs(doc, scope, offset) if spectral else set()
         items, aliases = {}, []
         for name, (kind, detail, notes) in vocabulary.items():
@@ -540,15 +578,18 @@ class Project:
                 continue
             if name == "state" and self.spectral:
                 notes = BIN_STATE
-            if pure and name not in TYPES and name not in FUNCTIONS and name not in (
-                    "pi", "tau", "samplerate", "true", "false", "return", "let"):
-                continue
-            if pure and name in ("read", "write", "phasor"):
-                continue
+            if name == "fn" and self.spectral:
+                notes = BIN_HELPER
+            if pure:
+                if name in ("read", "write", "phasor"):
+                    continue
+                if name not in TYPES and name not in functions and not (helper and name in BIN_READS):
+                    if name not in ("pi", "tau", "samplerate", "true", "false", "return", "let"):
+                        continue
             items[name] = {"label": name, "kind": kind, "detail": detail, "documentation": notes}
         if not types_only:
             visible = [s for s in self.globals.values() if not pure or (s.role == "fn" and s is not scope)]
-            visible.extend(s for s in self.locals.get(scope, {}).values() if s.token.end <= offset)
+            visible.extend(s for s in self.locals.get(scope, {}).values() if s.visible_at(offset))
             for item in visible:
                 if spectral and item.role in ("output", "buffer"):
                     continue

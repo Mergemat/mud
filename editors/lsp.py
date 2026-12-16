@@ -18,6 +18,10 @@ CAPABILITIES = {
     "hoverProvider": True,
     "definitionProvider": True,
     "referencesProvider": True,
+    "semanticTokensProvider": {
+        "legend": {"tokenTypes": ["variable", "function"], "tokenModifiers": ["readonly", "defaultLibrary"]},
+        "full": True,
+    },
     "documentSymbolProvider": True,
     "workspaceSymbolProvider": True,
     "workspace": {"workspaceFolders": {"supported": True, "changeNotifications": True}},
@@ -25,6 +29,7 @@ CAPABILITIES = {
 QUERIES = {
     "textDocument/completion", "textDocument/hover", "textDocument/definition",
     "textDocument/references", "textDocument/documentSymbol", "workspace/symbol",
+    "textDocument/semanticTokens/full",
 }
 
 
@@ -293,6 +298,8 @@ class Server:
         if project is None:
             return None
         doc = project.docs[uri]
+        if method == "textDocument/semanticTokens/full":
+            return project.semantic_tokens(doc)
         if method in ("textDocument/hover", "textDocument/completion", "textDocument/documentSymbol"):
             # On a fast compiler, attach fresh inferred types even just after didOpen.
             # The source index remains available if the service is slow or offline.

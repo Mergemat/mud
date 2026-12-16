@@ -29,6 +29,7 @@ async function test() {
     '  process { output = scale(gain(gain) * input); } // input',
     '}',
     'plugin Prism "Wpri" {',
+    '  fn linked(k: Float) -> Float { return max(binMag(k), otherBinMag(k)); }',
     '  spectral 2048 {',
     '    let angle = atan2(imag, real); // } mask',
     '    let near = binMag(bin + 0.5) + otherBinMag(bin);',
@@ -64,6 +65,7 @@ async function test() {
     ['gain', 'support.function.builtin'], ['// input', 'comment'], ['ui//test.html', 'string'],
     ['spectral', 'keyword.control'], ['2048', 'constant.numeric'], ['// } mask', 'comment'],
     ['binReal', 'entity.name.function.call'], ['frequency', 'variable.other.definition'],
+    ['linked', 'entity.name.function.wave'], ['otherBinMag', 'entity.name.function.call'],
     ...['bin', 'hop', 'frequency', 'resolution', 'magnitude', 'real', 'imag', 'otherMagnitude',
       'otherReal', 'otherImag', 'mask', 'realOut', 'imagOut'].map(k => [k, 'variable.language']),
     ...['atan2', 'binMag', 'binReal', 'binImag', 'otherBinMag', 'otherBinReal', 'otherBinImag']
@@ -75,6 +77,9 @@ async function test() {
   assert.equal(tokens.filter(([word, kind]) => word === 'gain' && kind.startsWith('support.')).length, 1);
   assert.equal(tokens.filter(([word, kind]) => word === 'frequency' && kind === 'variable.language.wave').length, 1);
   assert.equal(tokens.filter(([word, kind]) => word === 'binReal' && kind.startsWith('support.')).length, 1);
+  const mapping = manifest.contributes.semanticTokenScopes.find(m => m.language === 'wave').scopes;
+  assert.deepEqual(mapping['variable.readonly.defaultLibrary'], ['variable.language.wave']);
+  assert.deepEqual(mapping['function.defaultLibrary'], ['support.function.builtin.wave']);
   registry.dispose();
   console.log('Wave TextMate grammar passed');
 }

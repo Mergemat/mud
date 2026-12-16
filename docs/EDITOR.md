@@ -43,6 +43,26 @@ Hover over `spectral` in a valid plugin to see the compiler-reported latency. At
 
 Try [Lumen](../examples/Lumen.wave) for an example with per-bin history. In [its processor](../examples/lumen/Processor.wave), hover over `reduction` to see its type and dependencies, then follow `sensitivity` to [the controls](../examples/lumen/Model.wave). Completion in the spectral block omits time-domain inputs, delay buffers, oscillators and sample taps. Names such as `frequency` remain available for your own declarations in sample processors.
 
+### Read both channels in a helper
+
+Use **Go to Definition** on `linked` in Lumen. The helper compares both input channels at the same bin index, so both channels can use the same gain. Hover over `linked` to see the two reads the compiler found.
+
+```wave
+plugin Linked "Wlnk" {
+    param threshold: Float = 0.2 in 0..1 smooth 10ms;
+    fn linked(k: Float) -> Float {
+        return max(binMag(k), otherBinMag(k));
+    }
+    spectral 2048 {
+        mask = select(linked(bin) > threshold, 0.5, 1);
+    }
+}
+```
+
+In a spectral plugin, a pure function can read `channel`, the bin values and timing in the table, and all six indexed reads. The input spectra are immutable. Use `let` and `return` in the helper, pass parameters and state as arguments, and assign outputs in the spectral block. Arguments and local bindings can shadow spectral inputs. In `let real = real * 0.5;` the right side reads the original bin. Later uses of `real` refer to the local binding.
+
+The language server follows includes to decide which helpers have access to spectra. With semantic highlighting enabled, the editor can color the built-in reads separately from local names. Open the plugin entry file to give a standalone helper its context.
+
 ## Install a local VSIX
 
 A packaged extension includes the language client and grammar. It needs a separate Wave checkout or toolchain with its Python server. Use Node.js 22 or later to package it locally after the npm step above.
@@ -75,7 +95,7 @@ Register file extension `.wave` with language ID `wave`. Start the server over s
 WAVE_BIN="$PWD/target/release/wave" python3 editors/lsp.py
 ```
 
-The client exchanges UTF-8 JSON-RPC messages framed by `Content-Length`. Positions and incremental edit ranges use UTF-16 code units. The server also accepts full text changes. It supports push diagnostics, completion with optional argument snippets, Markdown or plain-text hover, document and workspace symbols, definitions and references. Clients may send `workspace/didChangeWatchedFiles` events for `.wave` and `.html` files. The VS Code client supplies these events.
+The client exchanges UTF-8 JSON-RPC messages framed by `Content-Length`. Positions and incremental edit ranges use UTF-16 code units. The server also accepts full text changes. It supports push diagnostics, completion with optional argument snippets, Markdown or plain-text hover, document and workspace symbols, definitions and references. Request `textDocument/semanticTokens/full` for spectral inputs and indexed reads. Clients may send `workspace/didChangeWatchedFiles` events for `.wave` and `.html` files. The VS Code client supplies these events.
 
 ## Project scope and diagnostics
 
@@ -94,6 +114,16 @@ python3 -B editors/tests/test_lsp.py --live
 ```
 
 Set `WAVE_BIN` to an absolute executable path to select a different CLI for `--live`. The isolated suite launches a disposable test peer to exercise cancellation, stale replies and compiler failures. The live suite adds compiler-specific checks. Each mode skips cases reserved for the other. Temporary projects are created under `.tools/editor` and removed after each test.
+
+To measure the language server embedded in a release build, run the benchmark separately.
+
+```sh
+mkdir -p .tools/editor
+env -u WAVE_ROOT WAVE_BIN="$PWD/target/release/wave" python3 -B editors/tests/test_lsp.py --bench \
+  > .tools/editor/lsp-bench.json
+```
+
+The benchmark opens Lumen, waits for compiler diagnostics, then discards four warmups and measures 100 sequential round trips per method. Each measurement includes client JSON encoding, standard I/O, server handling and client decoding. It validates every reply. The JSON reports median and nearest-rank p95 milliseconds for semantic tokens, helper hover, helper completion and cross-file definition. Startup, edits, rechecking and VS Code rendering are outside the timing window.
 
 The grammar test uses TextMate and Oniguruma as development dependencies. The VSIX excludes both.
 

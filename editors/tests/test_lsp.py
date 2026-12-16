@@ -1,4 +1,4 @@
-"""Black-box LSP regression tests. Run with --live to exercise the Wave launcher."""
+"""Black-box LSP tests. Use --live for the Wave launcher or --bench for warm round trips."""
 
 import json
 import os
@@ -13,8 +13,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRATCH = ROOT / ".tools" / "editor"
-LIVE = "--live" in sys.argv
-if LIVE:
+BENCH = "--bench" in sys.argv
+LIVE = "--live" in sys.argv or BENCH
+if "--live" in sys.argv:
     sys.argv.remove("--live")
 
 SOURCE = '''plugin Tide "Wtde" {
@@ -266,7 +267,10 @@ class ProtocolTests(unittest.TestCase):
         self.assertNotIn("x", names)
         function = {s["label"] for s in c.at("completion", uri, pos(SOURCE, "return"))}
         self.assertTrue({"x", "trim", "return", "sin"} <= function)
-        self.assertFalse({"input", "read", "write", "phasor", "dry"} & function)
+        self.assertFalse({"input", "read", "write", "phasor", "dry", "channel", "real", "frequency",
+                          "bin", "binMag", "otherBinReal", "magnitude"} & function)
+        self.assertEqual(c.request("textDocument/semanticTokens/full", {"textDocument": {"uri": uri}}),
+                         {"data": []})
         types = {s["label"] for s in c.at("completion", uri, pos(SOURCE, "Float"))}
         self.assertEqual(types, {"Float", "Bool", "ms", "Hz", "dB"})
         self.assertEqual(c.at("completion", uri, pos(SOURCE, "trim", 4)), [])
@@ -348,8 +352,9 @@ class ProtocolTests(unittest.TestCase):
         rhs = c.at("completion", uri, pos(SPECTRAL, "magnitude"))
         self.assertFalse(outputs & {s["label"] for s in rhs})
         pure = {s["label"] for s in c.at("completion", uri, pos(SPECTRAL, "return"))}
-        self.assertTrue({"real", "atan2", "return"} <= pure)
-        self.assertFalse(((values - {"real"}) | reads | outputs | {"envelope"}) & pure)
+        self.assertTrue(values | reads | {"channel", "atan2", "return", "pi", "tau", "samplerate"} <= pure)
+        self.assertFalse((outputs | {"envelope", "input", "other", "output", "observe", "read",
+                                     "write", "phasor", "helper"}) & pure)
         for word, detail in (("spectral", "1025 bins per channel"), ("Prism", "2048 samples of latency"),
                              ("frequency", "frequency: Hz"), ("resolution", "resolution: Hz"),
                              ("hop", "hop: ms"), ("binMag", "interpolate linearly"),
@@ -362,6 +367,60 @@ class ProtocolTests(unittest.TestCase):
         scope = next(s for s in flatten(symbols) if s["name"] == "spectral")
         self.assertEqual(scope["detail"], "spectral 2048")
         self.assertTrue({"near", "mask", "phase"} <= {s["name"] for s in scope["children"]})
+
+    def test_spectral_helper_in_separate_file(self):
+        c = self.client
+        caps = c.initialize(snippets=True)
+        provider = caps["semanticTokensProvider"]
+        self.assertTrue(provider["full"])
+        self.assertEqual(provider["legend"], {"tokenTypes": ["variable", "function"],
+                                              "tokenModifiers": ["readonly", "defaultLibrary"]})
+        root = self.folder / "Linked.wave"
+        child = self.folder / "Helpers.wave"
+        main = '''plugin Linked "Wlnk" {
+    param amount: Float = 1 in 0..1 smooth 10ms;
+    state previous = 0;
+    include "Helpers.wave";
+    spectral 1024 { mask = linked(bin) * amount + protect(real); }
+}
+'''
+        code = '''fn linked(k: Float) -> Float {
+    let peak = max(binMag(k), otherBinMag(k));
+    let real = real * 0.5;
+    return real + peak + channel;
+}
+fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
+'''
+        root.write_text(main)
+        child.write_text(code)
+        uri = child.as_uri()
+        c.open(root.as_uri(), main)
+        self.assertEqual(c.diagnostics(root.as_uri(), 1), [])
+        c.open(uri, code)
+        self.assertEqual(c.diagnostics(uri, 1), [])
+        hints = {s["label"]: s for s in c.at("completion", uri, pos(code, "return"))}
+        self.assertEqual(hints["otherBinMag"]["insertText"], "otherBinMag(${1:index})$0")
+        self.assertTrue({"real", "channel", "peak", "protect", "k"} <= hints.keys())
+        self.assertFalse({"amount", "previous", "input", "output", "mask", "linked"} & hints.keys())
+        self.assertIn("immutable", c.at("hover", uri, pos(code, "linked"))["contents"]["value"])
+        self.assertIn("opposite channel", c.at("hover", uri, pos(code, "otherBinMag"))["contents"]["value"])
+        self.assertIn("real part", c.at("hover", uri, pos(code, "real", 1))["contents"]["value"])
+        self.assertIsNone(c.at("definition", uri, pos(code, "real", 1)))
+        for index, origin in ((2, 0), (4, 3)):
+            declaration = c.at("definition", uri, pos(code, "real", index))
+            self.assertEqual(declaration, {"uri": uri, "range": selection(code, "real", origin)})
+        refs = c.at("references", uri, pos(code, "real", 1), context={"includeDeclaration": True})
+        self.assertCountEqual(refs, [{"uri": uri, "range": selection(code, "real", 1)},
+                                     {"uri": root.as_uri(), "range": selection(main, "real")}])
+        data = c.request("textDocument/semanticTokens/full", {"textDocument": {"uri": uri}})["data"]
+        decoded = []
+        row = column = 0
+        for i in range(0, len(data), 5):
+            lines, chars, length, kind, modifiers = data[i:i + 5]
+            row += lines
+            column = chars if lines else column + chars
+            decoded.append((code.splitlines()[row][column:column + length], kind, modifiers))
+        self.assertEqual(decoded, [("binMag", 1, 2), ("otherBinMag", 1, 2), ("real", 0, 3), ("channel", 0, 3)])
 
     def test_spectral_fragment_recovery_and_output_choices(self):
         c, uri = self.client, self.uri
@@ -644,6 +703,26 @@ class ProtocolTests(unittest.TestCase):
                 info = c.at("hover", uri, pos(text, "spectral"))["contents"]["value"]
                 self.assertIn(f"{size} samples of latency", info)
 
+    @unittest.skipUnless(LIVE, "Compiler-specific spectral helper semantics")
+    def test_live_spectral_helper_permissions(self):
+        c, uri = self.client, self.uri
+        c.initialize()
+        c.open(uri, SPECTRAL)
+        self.assertEqual(c.diagnostics(uri, 1), [])
+        original = "return 1 - clamp(real, 0, 1);"
+        for version, (body, code) in enumerate((
+            ("return envelope;", "EFFECT"),
+            ("return amount;", "EFFECT"),
+            ("mask = 1; return 1;", "EFFECT"),
+            ("return input;", "SPECTRAL"),
+            ("return binMag(frequency);", "UNIT_MISMATCH"),
+            ("return clamp(max(binMag(bin), otherBinMag(bin)), 0, 1);", None),
+        ), 2):
+            text = SPECTRAL.replace(original, body).replace("state envelope", "param amount: Float = 1 in 0..1; state envelope")
+            c.change(uri, version, {"text": text})
+            errors = c.diagnostics(uri, version)
+            self.assertEqual([e["code"] for e in errors], [code] if code else [], body)
+
     @unittest.skipUnless(LIVE, "Inspect the bundled Lumen project through the compiler")
     def test_live_lumen_fragment(self):
         c = self.client
@@ -656,7 +735,8 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(c.diagnostics(uri, 1), [])
         target = c.at("definition", uri, pos(text, "sensitivity"))
         self.assertEqual(target, {"uri": model.as_uri(), "range": selection(model.read_text(), "sensitivity")})
-        for token, expected in (("otherBinMag", "opposite channel"), ("mask =", "mask: Float"),
+        for token, expected in (("linked", "Depends on binMag, otherBinMag."),
+                                ("otherBinMag", "opposite channel"), ("mask =", "mask: Float"),
                                 ("reduction", "state reduction: Float"), ("spectral", "samples of latency")):
             self.assertIn(expected, c.at("hover", uri, pos(text, token))["contents"]["value"])
         c.change(uri, 2, {"range": selection(text, "2048"), "text": "1536"})
@@ -668,5 +748,66 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(processor.read_text(), text)
 
 
+def benchmark():
+    """Time real stdio requests after Lumen has finished its initial compiler check."""
+    import hashlib
+    import platform
+    import statistics
+
+    examples = ROOT / "examples"
+    path = examples / "lumen/Processor.wave"
+    text, uri = path.read_text(), path.as_uri()
+    warmups, count = 4, 100
+    results = {}
+    SCRATCH.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="LSP timing ", dir=SCRATCH) as tmp:
+        c = Client(Path(tmp))
+        try:
+            c.initialize(folder=examples, snippets=True)
+            c.open(uri, text)
+            diagnostics = c.diagnostics(uri, 1)
+            if diagnostics:
+                raise RuntimeError(diagnostics)
+            requests = [
+                ("semanticTokens/full", None, lambda r: len(r["data"]) >= 5),
+                ("hover", "linked", lambda r: "otherBinMag" in r["contents"]["value"]),
+                ("completion", "return max", lambda r: any(s["label"] == "binMag" for s in r)),
+                ("definition", "sensitivity", lambda r: r["uri"].endswith("/Model.wave")),
+            ]
+            for method, needle, valid in requests:
+                params = {"textDocument": {"uri": uri}}
+                if needle:
+                    params["position"] = pos(text, needle)
+                name = "textDocument/" + method
+                times = []
+                for trial in range(warmups + count):
+                    start = time.perf_counter_ns()
+                    answer = c.request(name, params)
+                    elapsed = time.perf_counter_ns() - start
+                    if not answer or not valid(answer):
+                        raise RuntimeError(f"Invalid {name} reply")
+                    if trial >= warmups:
+                        times.append(elapsed)
+                times.sort()
+                results[name] = {
+                    "p50_ms": round(statistics.median(times) / 1e6, 4),
+                    "p95_ms": round(times[(95 * count - 1) // 100] / 1e6, 4),
+                }
+        finally:
+            c.close()
+    report = {
+        "workload": str(path.relative_to(ROOT)),
+        "source_sha256": hashlib.sha256(text.encode()).hexdigest(),
+        "launcher_sha256": hashlib.sha256(Path(c.proc.args[0]).read_bytes()).hexdigest(),
+        "platform": platform.platform(), "python": platform.python_version(),
+        "warmups_per_method": warmups, "requests_per_method": count,
+        "warm_stdio_round_trip": results,
+    }
+    print(json.dumps(report, indent=2))
+
+
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    if BENCH:
+        benchmark()
+    else:
+        unittest.main(verbosity=2)

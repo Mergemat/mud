@@ -30,6 +30,13 @@
       "scopeName": "source.wave",
       "path": "./syntaxes/wave.tmLanguage.json"
     }],
+    "semanticTokenScopes": [{
+      "language": "wave",
+      "scopes": {
+        "variable.readonly.defaultLibrary": ["variable.language.wave"],
+        "function.defaultLibrary": ["support.function.builtin.wave"]
+      }
+    }],
     "commands": [{
       "command": "wave.restartLanguageServer",
       "title": "Wave: Restart Language Server",

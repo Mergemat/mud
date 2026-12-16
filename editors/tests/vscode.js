@@ -68,7 +68,10 @@ exports.run = async () => {
     await replace('missingValue', 'trim');
     await eventually(() => diagnostics().length === 0, 'Diagnostic did not clear');
     const process = 'process { output = input * gain(trim); }';
-    const spectral = 'spectral 1024 { let phase = atan2(imag, real); mask = gain(trim); }';
+    const spectral = [
+      'fn linked(k: Float) -> Float { return max(binMag(k), otherBinMag(k)); }',
+      '  spectral 1024 { let phase = atan2(imag, real); mask = gain(trim) * linked(bin); }'
+    ].join('\n');
     await replace(process, spectral);
     const locate = word => doc.positionAt(doc.getText().indexOf(word));
     await eventually(async () => (await at('Hover', locate('spectral'))).some(h =>
@@ -78,6 +81,10 @@ exports.run = async () => {
     assert.ok(read && read.insertText instanceof vscode.SnippetString);
     assert.match(read.insertText.value, /^otherBinMag\(.*index.*\)/);
     assert.ok(!inBin.items.some(item => item.label === 'phasor'));
+    const helper = await at('CompletionItem', locate('return'));
+    assert.ok(helper.items.some(item => item.label === 'binMag' && item.insertText instanceof vscode.SnippetString));
+    assert.ok((await at('Hover', locate('otherBinMag'))).some(h =>
+      h.contents.some(m => (m.value || '').includes('opposite channel'))));
     await replace('1024', '1000');
     await eventually(() => diagnostics().some(d => d.code === 'FFT_SIZE'), 'Missing FFT size diagnostic');
     await replace(spectral.replace('1024', '1000'), process);

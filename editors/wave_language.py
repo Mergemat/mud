@@ -78,11 +78,13 @@ VOCABULARY = {
     **{k: (3, sig, doc) for k, (sig, doc) in FUNCTIONS.items()},
 }
 
-# These names have special meaning only inside a spectral block. A time-domain
-# effect may declare its own control called 'frequency' or function called 'binMag'.
+# The enclosing plugin determines whether a helper can read spectral inputs.
+# Time-domain effects may declare a 'frequency' control or 'binMag' function.
 FFT_SIZES = (128, 256, 512, 1024, 2048, 4096, 8192)
 BIN_STATE = ("Each bin and channel keeps a separate value across FFT frames. "
              "Assignments take effect immediately. Use up to 64 state declarations.")
+BIN_HELPER = ("A pure function can read both immutable input spectra and the current channel. "
+              "Pass parameters and state as arguments. Write only let and return statements.")
 BIN_VALUES = {
     "bin": ("Float", "The current input bin index, from 0 (DC) through N/2 (Nyquist)."),
     "frequency": ("Hz", "The center frequency of this bin, equal to bin * resolution."),
@@ -109,8 +111,12 @@ BIN_OUTPUTS = {
     "realOut": "Set the real part of the output bin. Assign both realOut and imagOut and omit mask.",
     "imagOut": "Set the imaginary part of the output bin. Assign both realOut and imagOut and omit mask.",
 }
-BIN_VOCABULARY = {
+BIN_READS = {
+    "channel": VOCABULARY["channel"],
     **{k: (21, f"{k}: {ty}", doc) for k, (ty, doc) in BIN_VALUES.items()},
     **{k: (3, sig, doc) for k, (sig, doc) in BIN_FUNCTIONS.items()},
+}
+BIN_VOCABULARY = {
+    **BIN_READS,
     **{k: (5, f"{k}: Float", doc) for k, doc in BIN_OUTPUTS.items()},
 }

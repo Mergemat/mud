@@ -8,4 +8,6 @@ Try hovering over a parameter to see its range and smoothing time. Use **Go to D
 
 Choose the `spectral` completion inside a plugin for a working FFT block. The size picker offers powers of two from 128 to 8192. Hover over the block to see its latency. Inside the block, try `binMag(bin + 0.5)`, `atan2(imag, real)` or the paired `realOut` and `imagOut` completion. The Lumen example uses per-bin state across successive frames.
 
+Try **Go to Definition** on a call to `linked` in Lumen. The helper reads the two input spectra with `binMag` and `otherBinMag`. In a spectral plugin, completion and semantic highlighting recognize these reads across includes. Pass parameters and state to helpers as arguments.
+
 After updating Wave, run **Wave: Restart Language Server**. The **Wave** output channel shows launch and service errors. Restricted Mode keeps syntax highlighting available and leaves the executable stopped.
