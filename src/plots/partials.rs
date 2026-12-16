@@ -26,16 +26,32 @@ pub fn harmonics(file: &Path, v: &Value, ch: &str, dest: &Path, samples: &[f32])
         ),
         899,
     );
+    // dBc can be positive when a partial or another signal dominates
+    // the requested carrier. Preserve zero on a grid line in all cases.
+    let values = array(&spectrum["dbfs"]);
+    let highest = values
+        .iter()
+        .filter_map(Value::as_f64)
+        .map(|x| x - reference)
+        .chain(
+            array(&v["harmonics"])
+                .iter()
+                .chain(array(&v["alias_candidates"]))
+                .filter_map(|p| p["dbc"].as_f64()),
+        )
+        .fold(0., f64::max);
+    let step = (((highest + 152.) / 8. / 10.).ceil() * 10.).max(20.);
+    let up = ((highest + 6.) / step).ceil() as u32;
+    let down = (140. / step).ceil() as u32;
     let axis = Y {
         top: 148.,
         height: 356.,
-        lo: -140.,
-        hi: 20.,
+        lo: -step * down as f64,
+        hi: step * up as f64,
     };
     fig.chart_title(axis, "Level relative to carrier   /   dBc");
-    axis.grid(&mut fig, 8);
+    axis.grid(&mut fig, up + down);
     fig.freq(axis, nyq, true);
-    let values = array(&spectrum["dbfs"]);
     draw_curve(
         &mut fig,
         axis,
@@ -78,7 +94,8 @@ pub fn harmonics(file: &Path, v: &Value, ch: &str, dest: &Path, samples: &[f32])
             fig.0,
             r##"<circle cx="{x:.2}" cy="{y:.2}" r="4.7" stroke="{c}" stroke-width="2.2" fill="#0c141f"/>"##
         );
-        if occupied.len() < 8
+        if dbc >= -110.
+            && occupied.len() < 8
             && occupied
                 .iter()
                 .all(|(a, b): &(f64, f64)| (a - x).abs() > 49. || (b - y).abs() > 34.)

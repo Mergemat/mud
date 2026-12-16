@@ -240,52 +240,78 @@ fn draw_curve(
     fill: bool,
     phase: bool,
 ) {
-    if len < 2 {
+    if len == 0 {
         return;
     }
-    let step = nyq / (len - 1) as f64;
+    let step = nyq / (len - 1).max(1) as f64;
+    let x = |k: usize| W * log_pos(k as f64 * step, nyq);
     let mut d = String::new();
-    let mut i = 0;
-    let mut prev = None;
-    while i < len {
-        let pixel = |k: usize| (log_pos(k as f64 * step, nyq) * W * 2.) as usize;
-        let mut end = i + 1;
-        let (mut lo, mut hi) = (i, i);
-        let level = |k: usize| value(k).unwrap_or(y.lo);
-        while end < len && pixel(end) == pixel(i) {
-            if level(end) < level(lo) {
-                lo = end
-            }
-            if level(end) > level(hi) {
-                hi = end
-            }
-            end += 1;
+    let mut dots = String::new();
+    let mut pending: Option<(f64, f64)> = None;
+    let mut finish_dot = |point: &mut Option<(f64, f64)>| {
+        // An SVG move alone paints nothing, even with a round line cap.
+        if let Some((x, y)) = point.take() {
+            let _ = write!(dots, "M{x:.2} {y:.2}h.01");
         }
-        let mut indices = [i, lo, hi, end - 1];
-        indices.sort_unstable();
-        for (j, &k) in indices.iter().enumerate() {
-            if j > 0 && indices[j - 1] == k {
-                continue;
-            }
-            if value(k).is_none() && !fill {
+    };
+    // Detect gaps and phase wraps on the original grid, before reducing
+    // a column to its first, lowest, highest and final valid observations.
+    let mut prev = None;
+    let mut segment = 0usize;
+    let mut drawn = None;
+    let mut i = 0;
+    while i < len {
+        let pixel = (x(i) * 2.) as usize;
+        let mut column: Option<[(usize, f64, usize); 4]> = None;
+        while i < len && (x(i) * 2.) as usize == pixel {
+            let k = i;
+            i += 1;
+            let Some(v) = value(k).or_else(|| fill.then_some(y.lo)) else {
                 prev = None;
                 continue;
-            }
-            let v = level(k);
-            let op = if prev.is_none_or(|p: f64| phase && (v - p).abs() > 180.) {
-                'M'
-            } else {
-                'L'
             };
-            let _ = write!(
-                d,
-                "{op}{:.2} {:.2}",
-                L + W * log_pos(k as f64 * step, nyq),
-                y.y(v)
-            );
+            if prev.is_none_or(|p: f64| phase && (v - p).abs() > 180.) {
+                segment += 1;
+            }
             prev = Some(v);
+            let point = (k, v, segment);
+            let samples = column.get_or_insert([point; 4]);
+            if v < samples[1].1 {
+                samples[1] = point;
+            }
+            if v > samples[2].1 {
+                samples[2] = point;
+            }
+            samples[3] = point;
         }
-        i = end;
+        let Some(mut points) = column else { continue };
+        points.sort_unstable_by_key(|p| p.0);
+        for (j, &(k, v, branch)) in points.iter().enumerate() {
+            if j > 0 && points[j - 1].0 == k {
+                continue;
+            }
+            let (xp, yp) = (L + x(k), y.y(v));
+            if drawn == Some(branch) {
+                if let Some((a, b)) = pending.take() {
+                    let _ = write!(d, "M{a:.2} {b:.2}");
+                }
+                let _ = write!(d, "L{xp:.2} {yp:.2}");
+            } else {
+                finish_dot(&mut pending);
+                pending = Some((xp, yp));
+            }
+            drawn = Some(branch);
+        }
+    }
+    finish_dot(&mut pending);
+    if !dots.is_empty() {
+        let _ = write!(
+            fig.0,
+            r#"<path d="{dots}" fill="none" stroke="{color}" stroke-width="3.2" stroke-linecap="round"/>"#
+        );
+    }
+    if d.is_empty() {
+        return;
     }
     if fill {
         let _ = write!(
@@ -546,6 +572,25 @@ pub fn response(file: &Path, v: &Value, ch: &str, dest: &Path) -> Result<()> {
             hi,
         };
         fig.chart_title(y, title);
+        let valid = values.iter().filter(|v| v.is_number()).count();
+        if valid < values.len() {
+            fig.text(
+                L + W,
+                y.top - 17.,
+                &format!(
+                    "{valid} of {} bins     ·     gaps at {}",
+                    values.len(),
+                    if i == 0 {
+                        "nulls"
+                    } else {
+                        "unsupported magnitudes"
+                    }
+                ),
+                16,
+                MUTED,
+                "end",
+            );
+        }
         fig.freq(y, nyq, i == 2);
         y.grid(&mut fig, 4);
         curve(&mut fig, y, values, color, nyq, false, i == 1);

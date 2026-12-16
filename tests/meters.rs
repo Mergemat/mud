@@ -296,3 +296,96 @@ fn default_meter_summaries_fit_without_losing_timing_or_energy() {
         }
     }
 }
+
+#[test]
+fn response_keeps_isolated_bins_and_never_joins_across_nulls() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    fs::write(
+        d.join("Even.wave"),
+        r#"plugin Even "Even" {
+        buffer memory = 200ms;
+        process {
+            let delayed = read(memory, 32ms);
+            write(memory,input);
+            output = 0.5*(input+delayed);
+        }
+    }"#,
+    )
+    .unwrap();
+    // Exactly 512 samples of delay. X[k](1+(-1)^k)/2 has zeros at odd k.
+    let args = [
+        "response",
+        "Even.wave",
+        "--rate",
+        "16000",
+        "--fft",
+        "1024",
+        "--plot",
+    ];
+    let actual = run(d, &[&args[..], &["comb.svg", "--full"]].concat());
+    for key in ["magnitude_db", "phase_deg", "group_delay_samples"] {
+        for (k, v) in actual[key].as_array().unwrap().iter().enumerate() {
+            if k % 2 == 0 {
+                let expected = if key == "group_delay_samples" {
+                    256.
+                } else {
+                    0.
+                };
+                assert!((v.as_f64().unwrap() - expected).abs() < 0.001);
+            } else {
+                assert!(v.is_null());
+            }
+        }
+    }
+    let svg = fs::read_to_string(d.join("comb.svg")).unwrap();
+    assert_eq!(svg.matches("257 of 513 bins").count(), 3);
+    assert_eq!(svg.matches("h.01").count(), 257 * 3);
+    run(d, &[&args[..], &["comb.png"]].concat());
+    let png = Pixmap::load_png(d.join("comb.png")).unwrap();
+    // The low-frequency points are several pixels apart. Require actual
+    // visible dots, with no continuation through the first null.
+    for top in [144, 366, 588] {
+        let colored = |x| {
+            (top..top + 156).any(|y| {
+                let p = png.pixel(x, y).unwrap();
+                p.red().abs_diff(p.blue()) > 75
+            })
+        };
+        assert!((145..235).any(colored));
+        assert!(!(143..164).any(colored));
+    }
+}
+
+#[test]
+fn partials_above_the_requested_carrier_retain_their_real_levels() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    wav(&d.join("weak.wav"), |i| {
+        tone(i, 375., -60.) + 0.2 * tone(i, 750., 0.) + 0.05 * tone(i, 1875., 0.)
+    });
+    let levels = run(
+        d,
+        &[
+            "harmonics",
+            "weak.wav",
+            "--freq",
+            "375",
+            "--plot",
+            "weak.svg",
+            "--full",
+        ],
+    );
+    let svg = fs::read_to_string(d.join("weak.svg")).unwrap();
+    assert!(svg.contains(">60</text>"));
+    for (k, db) in [(2, 46.0206), (5, 33.9794)] {
+        let measured = levels["harmonics"][k - 1]["dbc"].as_f64().unwrap();
+        assert!((measured - db).abs() < 0.001);
+        let header = svg.split("Strongest fitted partials").next().unwrap();
+        assert!(header.contains(&format!(">H{k}</text>")));
+        assert!(header.contains(&format!(
+            "cy=\"{:.2}\"",
+            148. + 356. * (60. - measured) / 210.
+        )));
+    }
+}
