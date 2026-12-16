@@ -101,7 +101,23 @@ Spectrum, spectrogram, response and harmonics default to the left channel.
 Use `--channel right` to inspect the other. FFT sizes must be powers of two
 from 16 through 262144. The frequency grid includes both 0 Hz and Nyquist.
 Bin spacing is sample rate divided by FFT size. `--hz` returns the nearest
-bin with both requested and measured frequencies.
+bin with both requested and measured frequencies. With several frequencies
+`spectrum` and `response` return ordered `points`. Add `--against dry.wav` to
+a spectrum to see the difference between mean spectra at each point.
+
+```sh
+./wave spectrum out/wet.wav --against out/dry.wav --hz 1000,6000,16000
+./wave spectrogram out/wet.wav --at 0.25,0.5 --hz 3000,16000 --plot time.png
+./wave response examples/Filter.wave --hz 80,1000,5000 --fields points.1.phase_deg
+```
+
+`spectrogram` returns the cross product of times and frequencies in request
+order, time first. Up to 64 pairs fit in one request. `points.0.time_s`,
+`hz` and `dbfs` belong to the nearest **measured** window center and bin.
+`start_s` and `end_s` bound that window. When `covered` is false, the requested
+time falls in a gap or after the last complete window. Use `--full --fields points` or
+`--save result.json` for the whole list if the output budget is too small.
+For calibrated test tones use `probe` to evaluate an exact frequency.
 
 - **Spectrum.** `dbfs` contains one-sided RMS averages of per-window peak
   amplitudes over the entire file. The Hann window is centered at half samples.
@@ -115,7 +131,10 @@ bin with both requested and measured frequencies.
   Row i starts at sample i × `hop`. A file shorter than one window yields one
   padded row. For longer recordings, `unused_tail_frames` reports how many
   samples follow the last regular window. Up to two million cells per request.
-  Increase `--hop` or select a shorter clip for larger inputs.
+  `--hop` defaults to one quarter of the FFT length and grows if the
+  recording would exceed that limit. Check `hop_seconds` and `gap_frames`
+  for the actual spacing and uncovered frames per hop. An explicit `--hop`
+  is always honored or rejected with a minimum usable step.
 - **Harmonics.** Use a stable sine at the exact supplied frequency. Include at
   least three cycles and eight samples, and trim the startup transient. Wave
   fits DC and the sine/cosine coefficients of up to 64 in-band partials together

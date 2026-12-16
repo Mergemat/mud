@@ -201,8 +201,9 @@ enum Action {
         against: Option<PathBuf>,
         #[arg(long, default_value_t = 4096)]
         fft: usize,
-        #[arg(long)]
-        hz: Option<f64>,
+        /// Query the nearest bins to these frequencies
+        #[arg(long, value_delimiter = ',')]
+        hz: Vec<f64>,
         #[arg(long, default_value = "left")]
         channel: String,
         /// Write a labeled PNG or SVG summary
@@ -214,8 +215,15 @@ enum Action {
         file: PathBuf,
         #[arg(long, default_value_t = 1024)]
         fft: usize,
-        #[arg(long, default_value_t = 256)]
-        hop: usize,
+        /// Window step in samples. Defaults to FFT/4, increased for long files
+        #[arg(long)]
+        hop: Option<usize>,
+        /// Times in seconds. Pair with --hz for nearest measured cells
+        #[arg(long, value_delimiter = ',')]
+        at: Vec<f64>,
+        /// Frequencies to look up at each time
+        #[arg(long, value_delimiter = ',')]
+        hz: Vec<f64>,
         #[arg(long, default_value = "left")]
         channel: String,
         /// Write a labeled PNG or SVG summary
@@ -231,8 +239,9 @@ enum Action {
 
         #[arg(long, default_value_t = 8192)]
         fft: usize,
-        #[arg(long)]
-        hz: Option<f64>,
+        /// Query the nearest bins to these frequencies
+        #[arg(long, value_delimiter = ',')]
+        hz: Vec<f64>,
         #[arg(long, default_value_t = 48000)]
         rate: u32,
         #[arg(long)]
@@ -496,45 +505,58 @@ fn channel<'a>(a: &'a Audio, ch: &str) -> Result<&'a [f32]> {
 
 fn with_plot(
     mut bins: Value,
-    hz: Option<f64>,
+    hz: &[f64],
     file: &Path,
     ch: &str,
     plot: Option<&Path>,
     draw: impl FnOnce(&Path, &Value, &str, &Path) -> Result<()>,
 ) -> Result<Value> {
     bins["channel"] = json!(ch);
-    if let Some(freq) = hz {
-        ensure!(
-            freq.is_finite() && freq >= 0. && freq <= bins["sample_rate"].as_f64().unwrap() / 2.,
-            "frequency must be within the measured band"
-        );
-    }
+    let nyquist = bins["sample_rate"]
+        .as_f64()
+        .context("missing sample rate")?
+        * 0.5;
+    ensure!(
+        hz.len() <= 64 && hz.iter().all(|f| (0.0..=nyquist).contains(f)),
+        "choose up to 64 frequencies between DC and Nyquist"
+    );
     if let Some(p) = plot {
         protect(file, p)?;
         draw(file, &bins, ch, p)?;
         bins["plot"] = json!(p);
     }
-    if let Some(freq) = hz {
+    if !hz.is_empty() {
         let step = bins["bin_hz"].as_f64().context("missing bin width")?;
         let count = bins["hz"].as_array().context("no spectral data")?.len();
-        ensure!(
-            freq.is_finite() && freq >= 0. && freq <= step * (count - 1) as f64,
-            "frequency must be within the measured band"
-        );
-        let i = (freq / step).round() as usize;
-        bins["requested_hz"] = json!(freq);
-        bins["bin"] = json!(i);
-        if let Some(reference) = bins.get_mut("reference").and_then(Value::as_object_mut) {
-            for val in reference.values_mut() {
-                if val.as_array().is_some_and(|v| v.len() == count) {
-                    *val = val[i].take();
+        let mut points=hz.iter().map(|&freq|{
+            let i=((freq/step).round() as usize).min(count-1);
+            let mut p=json!({"requested_hz":freq,"bin":i});
+            for key in ["hz","dbfs","hold_dbfs","magnitude_db","phase_deg","group_delay_samples"]{
+                if let Some(Value::Array(values))=bins.get(key) {p[key]=values[i].clone();}
+            }
+            if let Some(reference)=bins.get("reference") {
+                let a=p["dbfs"].as_f64();
+                let b=reference["dbfs"][i].as_f64();
+                p["reference"]=json!({"hz":reference["hz"][i],"dbfs":b,"hold_dbfs":reference["hold_dbfs"][i]});
+                p["delta_db"]=json!(a.zip(b).map(|(a,b)|a-b));
+            }
+            p
+        }).collect::<Vec<_>>();
+        if points.len() == 1 {
+            // Keep the one-bin scalar contract used in plug-in tests.
+            let p = points.pop().unwrap();
+            for (key, value) in p.as_object().unwrap() {
+                if key == "reference" {
+                    bins["reference"]
+                        .as_object_mut()
+                        .unwrap()
+                        .extend(value.as_object().unwrap().clone());
+                } else {
+                    bins[key] = value.clone();
                 }
             }
-        }
-        for val in bins.as_object_mut().unwrap().values_mut() {
-            if val.as_array().is_some_and(|v| v.len() == count) {
-                *val = val[i].take();
-            }
+        } else {
+            bins["points"] = Value::Array(points);
         }
     }
     Ok(bins)
@@ -544,7 +566,7 @@ fn checked(c: &compiler::Compiled) -> Value {
     json!({"name":c.name,"latency_samples":c.latency_samples,"oversample":c.oversample,"fft_size":c.fft_size,"params":c.params.len(),"observations":c.observations,"symbols":c.symbols.as_array().unwrap().len()})
 }
 
-fn execute(action: &Action) -> Result<Value> {
+fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
     use Action::*;
     let mut v = match action {
         Probe(args) => experiments::probe(args)?,
@@ -722,19 +744,31 @@ fn execute(action: &Action) -> Result<Value> {
                 }
                 v["reference"] = reference;
             }
-            with_plot(v, *hz, file, ch, plot.as_deref(), plots::spectrum)?
+            with_plot(v, hz, file, ch, plot.as_deref(), plots::spectrum)?
         }
         Spectrogram {
             file,
             fft,
             hop,
+            at,
+            hz,
             channel: ch,
             plot,
         } => {
             let a = Audio::read(file)?;
             let signal = channel(&a, ch)?;
-            let v = lab::spectrogram(signal, a.rate, *fft, *hop)?;
-            with_plot(v, None, file, ch, plot.as_deref(), |file, v, ch, path| {
+            let v = lab::time_map(
+                signal,
+                a.rate,
+                *fft,
+                lab::TimeQuery {
+                    hop: *hop,
+                    at,
+                    hz,
+                    dense: plot.is_some() || display.needs("dbfs"),
+                },
+            )?;
+            with_plot(v, &[], file, ch, plot.as_deref(), |file, v, ch, path| {
                 plots::spectrogram(file, v, ch, path, signal)
             })?
         }
@@ -747,7 +781,7 @@ fn execute(action: &Action) -> Result<Value> {
             let a = Audio::read(file)?;
             let signal = channel(&a, ch)?;
             let v = lab::harmonics(signal, a.rate, *freq)?;
-            with_plot(v, None, file, ch, plot.as_deref(), |file, v, ch, path| {
+            with_plot(v, &[], file, ch, plot.as_deref(), |file, v, ch, path| {
                 plots::harmonics(file, v, ch, path, signal)
             })?
         }
@@ -798,7 +832,7 @@ fn execute(action: &Action) -> Result<Value> {
             bins["note"] = json!(
                 "Dual-mono impulse, finite window. Only LTI effects have a fixed transfer function."
             );
-            with_plot(bins, *hz, file, ch, plot.as_deref(), plots::response)?
+            with_plot(bins, hz, file, ch, plot.as_deref(), plots::response)?
         }
         Compare {
             a,
@@ -923,7 +957,7 @@ fn entry() -> Result<()> {
             Ok(())
         }
         _ => {
-            let value = execute(&cli.action)?;
+            let value = execute(&cli.action, &cli.display)?;
             use std::io::Write;
             let mut out = std::io::BufWriter::new(std::io::stdout().lock());
             cli.display.print(&cli.action, value, &mut out)?;

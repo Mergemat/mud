@@ -965,3 +965,125 @@ fn reports_use_frame_bounds_for_local_loudness_and_handle_missing_overtones() {
             .contains("Hann FFT")
     );
 }
+
+#[test]
+fn inspect_locations_and_transfer_curves_without_loading_dense_matrices() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    ok(
+        d,
+        &[
+            "generate",
+            "sine",
+            "--out",
+            "tone.wav",
+            "--amp",
+            "0.5",
+            "--freq",
+            "15000",
+            "--seconds",
+            "0.7",
+        ],
+    );
+    let args = [
+        "spectrogram",
+        "tone.wav",
+        "--at",
+        "0.6,0.08",
+        "--hz",
+        "1000,15000",
+        "--fft",
+        "1024",
+    ];
+    let v = ok(d, &args);
+    let p = v["points"].as_array().unwrap();
+    assert_eq!(p.len(), 4);
+    assert_eq!(p[2]["requested_s"], 0.08);
+    assert_eq!(p[1]["bin"], 320);
+    assert_eq!(p[1]["hz"], 15000.);
+    assert!((p[1]["dbfs"].as_f64().unwrap() + 6.0206).abs() < 0.0001);
+    let fields = ok(
+        d,
+        &[
+            &args[..],
+            &["--fields", "points.3.dbfs,dbfs.13.320,hop,auto_hop"],
+        ]
+        .concat(),
+    );
+    assert_eq!(fields["points.3.dbfs"], fields["dbfs.13.320"]);
+    assert_eq!(fields["hop"], 256);
+    assert_eq!(fields["auto_hop"], true);
+    let gap = ok(
+        d,
+        &[
+            "spectrogram",
+            "tone.wav",
+            "--at",
+            "0.05",
+            "--hz",
+            "15000",
+            "--hop",
+            "4800",
+            "--fields",
+            "points.0.covered,gap_frames",
+        ],
+    );
+    assert_eq!(gap["points.0.covered"], false);
+    assert_eq!(gap["gap_frames"], 3776);
+    for pair in [
+        &["--at", "0.1"][..],
+        &["--hz", "1"],
+        &["--at", "0.1", "--hz", "24001"],
+        &["--at", "0.7", "--hz", "16"],
+        &["--at", "NaN", "--hz", "0"],
+        &["--hop", "0"],
+    ] {
+        fail(d, &[&["spectrogram", "tone.wav"][..], pair].concat());
+    }
+    let m = ok(
+        d,
+        &[
+            "spectrum",
+            "tone.wav",
+            "--against",
+            "tone.wav",
+            "--hz",
+            "0,15000,24000",
+            "--fields",
+            "points.1.dbfs,points.1.delta_db,points.2.hz",
+        ],
+    );
+    assert_eq!(m["points.1.delta_db"], 0.);
+    assert_eq!(m["points.2.hz"], 24000.);
+    assert!((m["points.1.dbfs"].as_f64().unwrap() + 6.0206).abs() < 0.0001);
+    let single = ok(
+        d,
+        &[
+            "spectrum",
+            "tone.wav",
+            "--against",
+            "tone.wav",
+            "--hz",
+            "15000",
+            "--fields",
+            "reference.dbfs,delta_db",
+        ],
+    );
+    assert_eq!(single["reference.dbfs"], m["points.1.dbfs"]);
+    assert_eq!(single["delta_db"], 0.);
+    ok(d, &["new", "Gain.wave"]);
+    let rows = ok(
+        d,
+        &[
+            "response",
+            "Gain.wave",
+            "--hz",
+            "1500,3000",
+            "--fields",
+            "points.0.hz,points.1.phase_deg,points.1.group_delay_samples",
+        ],
+    );
+    assert_eq!(rows["points.0.hz"], 1500.);
+    assert_eq!(rows["points.1.phase_deg"], 0.);
+    assert_eq!(rows["points.1.group_delay_samples"], 0.);
+}

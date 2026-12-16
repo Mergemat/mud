@@ -48,11 +48,11 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "spectrum" => (
             "WAV --against dry.wav --fft 8192 --plot peaks.png",
-            "Hann-window power average and maximum hold. Spectrum covers DC to Nyquist. --hz selects nearest bin. summary.peaks contains interpolated frequencies and levels. summary.band_power_pct, centroid_hz, rolloff_95_hz, flatness. Raw hz, dbfs, hold_dbfs, reference. Left by default, --channel right for the other side.",
+            "Hann-window power average and maximum hold. Spectrum covers DC to Nyquist. --hz 3000,16000 selects nearest bins under points with dbfs, hold_dbfs and delta_db against a reference. One --hz gives scalars. summary.peaks contains interpolated frequencies and levels. summary.band_power_pct, centroid_hz, rolloff_95_hz, flatness. Raw hz, dbfs, hold_dbfs, reference. Left by default, --channel right for the other side.",
         ),
         "spectrogram" => (
-            "WAV --fft 2048 --hop 512 --plot time.png",
-            "Hann STFT, dbfs[time][bin]. summary.slices, loudest, brightest, largest_change. Center time = (row × hop + window_frames / 2) / sample_rate. Bin frequency = index × bin_hz. For more than 2M cells choose a larger hop or shorten the clip. Select a region with wave focus.",
+            "WAV --fft 2048 --at 0.5,1 --hz 3000,16000 --plot time.png",
+            "Hann STFT, dbfs[time][bin]. summary.slices, loudest, brightest, largest_change. Center time = (row × hop + window_frames / 2) / sample_rate. Bin frequency = index × bin_hz. --at times and --hz frequencies select up to 64 cells. points.0.time_s and hz report actual centers. --hop defaults to FFT/4, growing for long files to stay within 2M cells. gap_frames > 0 means the windows skip some input.",
         ),
         "focus" => (
             "WAV --offset 1.5 --seconds 0.8 --low 2000 --high 6000 --out band.wav",
@@ -60,7 +60,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "response" => (
             "FILE --fft 32768 --plot response.png",
-            "Measure a finite dual-mono impulse on a fresh kernel. --hz 1000 for magnitude_db, phase_deg and group_delay_samples at one bin. summary.bookmarks, nulls_hz, warnings and time. Use --amp to check level dependence. A time-varying or nonlinear processor has no single fixed response. Capture longer than the delay.",
+            "Measure a finite dual-mono impulse on a fresh kernel. --hz 1000 for magnitude_db, phase_deg and group_delay_samples. --hz 1000,3000 for multiple points. summary.bookmarks, nulls_hz, warnings and time. Use --amp to check level dependence. A time-varying or nonlinear processor has no single fixed response. Capture longer than the delay.",
         ),
         "harmonics" => (
             "WAV --freq 997 --plot partials.png",

@@ -367,6 +367,16 @@ fn shrink(v: &mut Value) {
 }
 
 impl Display {
+    /// Avoid building the large numeric matrices that would only be dropped
+    /// by the bounded text / JSON projections.
+    pub fn needs(&self, key: &str) -> bool {
+        self.full
+            || self.save.is_some()
+            || self.fields.as_ref().is_some_and(|keys| {
+                keys.split(',')
+                    .any(|s| s.trim().split('.').next() == Some(key))
+            })
+    }
     pub fn validate(&self) -> Result<()> {
         if !self.full {
             ensure!(
@@ -577,7 +587,7 @@ fn dispatch(method: &str, p: &Value) -> Result<Value> {
                 "cannot nest protocol processes"
             );
             cli.display.validate()?;
-            cli.display.present(execute(&cli.action)?)
+            cli.display.present(execute(&cli.action, &cli.display)?)
         }
         _ => bail!("method not found"),
     }

@@ -626,8 +626,22 @@ pub fn spectrogram(file: &Path, v: &Value, ch: &str, dest: &Path, signal: &[f32]
             let center = 0.5 * num(&v["window_frames"]) + (index as f64 - 0.5) * num(&v["hop"]);
             (center * w as f64 / covered as f64).round() as usize
         };
-        let x0 = boundary(i).min(w - 1);
-        let x1 = boundary(i + 1).max(x0 + 1).min(w);
+        // Sparse STFTs have real holes. Do not assign a missed impulse to
+        // the nearest measured window.
+        let gap = num(&v["gap_frames"]) > 0.;
+        let hop = num(&v["hop"]) as usize;
+        let x0 = if gap {
+            (i * hop * w / covered).min(w - 1)
+        } else {
+            boundary(i).min(w - 1)
+        };
+        let x1 = if gap {
+            ((i * hop + num(&v["window_frames"]) as usize) * w)
+                .div_ceil(covered)
+                .min(w)
+        } else {
+            boundary(i + 1).max(x0 + 1).min(w)
+        };
         for (&(y1, y2), level) in bands.iter().zip(array(row)) {
             let p = image.color(level.as_f64().unwrap_or(-160.));
             for y in y1..y2 {
@@ -662,6 +676,19 @@ pub fn spectrogram(file: &Path, v: &Value, ch: &str, dest: &Path, signal: &[f32]
         }
     }
     image.scale(&mut fig, 744.);
+    if num(&v["gap_frames"]) > 0. {
+        fig.text(
+            L + W,
+            790.,
+            &format!(
+                "Sparse sampling   ·   {} unmeasured samples between windows",
+                v["gap_frames"]
+            ),
+            15,
+            ORANGE,
+            "end",
+        );
+    }
     fig.finish(dest)
 }
 

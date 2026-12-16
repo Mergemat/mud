@@ -405,7 +405,8 @@ pub fn format(action: &Action, v: &Value, fields: Option<&str>, full: bool) -> S
             f("seconds"),
             metrics(v, false)
         ),
-        Spectrum { hz: Some(_), .. } => format!(
+        Spectrum { .. } | Response { .. } if v["points"].is_array() => frequency_rows(v),
+        Spectrum { hz, .. } if hz.len() == 1 => format!(
             "{}  {} Hz  {} dBFS  bin {}  requested {} Hz  Δ {} Hz",
             s("channel"),
             f("hz"),
@@ -416,7 +417,7 @@ pub fn format(action: &Action, v: &Value, fields: Option<&str>, full: bool) -> S
         ),
         Spectrum { .. } => spectrum(v),
         Spectrogram { .. } => spectrogram(v),
-        Response { hz: Some(_), .. } => format!(
+        Response { hz, .. } if hz.len() == 1 => format!(
             "{}  {} Hz  {} dB  {}°  group delay {} samples  requested {} Hz{}",
             s("channel"),
             f("hz"),
@@ -584,6 +585,47 @@ fn metrics(v: &Value, brief: bool) -> String {
     }
     out
 }
+fn frequency_rows(v: &Value) -> String {
+    let transfer = v.get("phase_deg").is_some();
+    let mut out = format!(
+        "{}  Δ {} Hz\nrequested Hz    bin Hz  {}",
+        val(v, "channel"),
+        decimal(&v["bin_hz"], 3),
+        if transfer {
+            " gain dB   phase °   delay smp"
+        } else if v.get("reference").is_some() {
+            " avg dBFS  hold dBFS   ref dBFS   Δ dB"
+        } else {
+            " avg dBFS  hold dBFS"
+        }
+    );
+    for p in array(&v["points"]) {
+        let _ = write!(
+            out,
+            "\n{:>12} {:>9}",
+            decimal(&p["requested_hz"], 2),
+            decimal(&p["hz"], 2)
+        );
+        let keys: &[&str] = if transfer {
+            &["magnitude_db", "phase_deg", "group_delay_samples"]
+        } else {
+            &["dbfs", "hold_dbfs"]
+        };
+        for &key in keys {
+            let _ = write!(out, " {:>9}", decimal(&p[key], 3));
+        }
+        if p.get("reference").is_some() {
+            let _ = write!(
+                out,
+                " {:>10} {:>7}",
+                decimal(&p["reference"]["dbfs"], 3),
+                decimal(&p["delta_db"], 2)
+            );
+        }
+    }
+    out.push_str(&notices(&v["summary"]));
+    out
+}
 fn spectrum(v: &Value) -> String {
     let summary = &v["summary"];
     let mut out = format!(
@@ -637,6 +679,33 @@ fn spectrogram(v: &Value) -> String {
         decimal(&v["bin_hz"], 2),
         a["silent_windows"]
     );
+    if v["gap_frames"].as_u64().is_some_and(|n| n > 0) {
+        let _ = write!(
+            out,
+            "  ! {} samples between windows not measured",
+            v["gap_frames"]
+        );
+    }
+    if let Some(points) = v["points"].as_array() {
+        out.push_str("\nrequested s      Hz    center s        Hz      dBFS");
+        for p in points {
+            let _ = write!(
+                out,
+                "\n{:>10} {:>8}  {:>10} {:>9} {:>9}{}",
+                decimal(&p["requested_s"], 4),
+                decimal(&p["requested_hz"], 1),
+                decimal(&p["time_s"], 5),
+                decimal(&p["hz"], 2),
+                decimal(&p["dbfs"], 2),
+                if p["covered"] == false {
+                    "  ! outside window"
+                } else {
+                    ""
+                }
+            );
+        }
+        return out;
+    }
     if a["silent"] == true {
         return format!("{out}\nsilence");
     }

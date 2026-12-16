@@ -334,3 +334,30 @@ fn detail_is_bounded_at_all_rates_and_grids() {
         8
     );
 }
+
+#[test]
+fn exact_projection_matches_full_map_and_long_default_hop_is_bounded() {
+    use super::{TimeQuery, time_map};
+    let x = (0..1_100_001)
+        .map(|i| ((i as f64) * 0.415).sin() as f32)
+        .collect::<Vec<_>>();
+    let q = |dense| TimeQuery {
+        at: &[3.121, 0., 3., 22.91],
+        hz: &[0., 1500., 22318., 24000.],
+        dense,
+        ..Default::default()
+    };
+    let compact = time_map(&x, RATE, 1024, q(false)).unwrap();
+    let dense = time_map(&x, RATE, 1024, q(true)).unwrap();
+    assert_eq!(compact["summary"], dense["summary"]);
+    assert_eq!(compact["points"], dense["points"]);
+    assert!(compact.get("dbfs").is_none());
+    assert!(compact["hop"].as_u64().unwrap() > 256);
+    assert!(compact["frames"].as_u64().unwrap() * 513 <= 2_000_000);
+    assert!(spectrogram(&x, RATE, 1024, 256).is_err());
+    for p in compact["points"].as_array().unwrap() {
+        let i = p["frame"].as_u64().unwrap() as usize;
+        let k = p["bin"].as_u64().unwrap() as usize;
+        assert_eq!(p["dbfs"], dense["dbfs"][i][k]);
+    }
+}

@@ -18,7 +18,7 @@ mod tones;
 pub use difference::{DifferenceMap, difference_map};
 pub use dynamics::meter_history;
 pub use focus::{focus_stats, isolate};
-pub use spectral::{response, spectrogram, spectrum};
+pub use spectral::{TimeQuery, response, spectrogram, spectrum, time_map};
 pub use tones::{carriers, harmonics};
 
 #[cfg(test)]

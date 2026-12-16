@@ -223,12 +223,76 @@ pub fn spectrum(samples: &[f32], rate: u32, fft_size: usize) -> Result<Value> {
 
 /// A regular, full-window STFT for visualizations. No implicit time-axis thinning.
 pub fn spectrogram(samples: &[f32], rate: u32, fft_size: usize, hop: usize) -> Result<Value> {
+    time_map(
+        samples,
+        rate,
+        fft_size,
+        TimeQuery {
+            hop: Some(hop),
+            dense: true,
+            ..Default::default()
+        },
+    )
+}
+
+/// Explicit hops never change. With an automatic hop, expose the actual
+/// sample spacing plus any uncovered portion of the input. A point is the
+/// same Hann-windowed cell as in a full matrix, even at the last frame.
+#[derive(Default)]
+pub struct TimeQuery<'a> {
+    pub hop: Option<usize>,
+    pub at: &'a [f64],
+    pub hz: &'a [f64],
+    pub dense: bool,
+}
+
+pub fn time_map(
+    samples: &[f32],
+    rate: u32,
+    fft_size: usize,
+    query: TimeQuery<'_>,
+) -> Result<Value> {
     validate(samples, rate, fft_size)?;
-    ensure!(hop > 0, "hop must be positive");
     let width = samples.len().min(fft_size);
-    let frames = 1 + (samples.len() - width) / hop;
     let columns = fft_size / 2 + 1;
     let limit = MAX_CELLS / columns;
+    let minimum = (samples.len() - width) / limit + 1;
+    let hop = query.hop.unwrap_or_else(|| (fft_size / 4).max(minimum));
+    ensure!(hop > 0, "hop must be positive");
+    let frames = 1 + (samples.len() - width) / hop;
+    let sr = f64::from(rate);
+    let bin_hz = sr / fft_size as f64;
+    ensure!(
+        query.at.is_empty() == query.hz.is_empty(),
+        "use --at SECONDS together with --hz FREQUENCIES"
+    );
+    ensure!(
+        query.at.len().saturating_mul(query.hz.len()) <= 64,
+        "choose up to 64 time × frequency pairs"
+    );
+    ensure!(
+        query
+            .at
+            .iter()
+            .all(|x| *x >= 0. && *x < samples.len() as f64 / sr),
+        "times must be inside the file (seconds)"
+    );
+    ensure!(
+        query.hz.iter().all(|x| *x >= 0. && *x <= sr * 0.5),
+        "frequency must be between DC and Nyquist"
+    );
+    let mut requests = Vec::with_capacity(query.at.len() * query.hz.len());
+    for &target in query.at {
+        let center = (target * sr - 0.5 * width as f64) / hop as f64;
+        let index = (center.round() as usize).min(frames - 1);
+        for &frequency in query.hz {
+            let bin = (frequency / bin_hz).round() as usize;
+            requests.push((index, bin, target, frequency, requests.len()));
+        }
+    }
+    let mut points = vec![Value::Null; requests.len()];
+    requests.sort_by_key(|v| v.0);
+    let mut requests = requests.into_iter().peekable();
     ensure!(
         frames <= limit,
         "spectrogram exceeds {MAX_CELLS} cells, use hop >= {} or shorter audio",
@@ -238,11 +302,23 @@ pub fn spectrogram(samples: &[f32], rate: u32, fft_size: usize, hop: usize) -> R
     let grid = reports::Grid::new(rate, fft_size, &window);
     let mut timeline = reports::Timeline::new(grid, frames, hop);
     let mut fft = Transform::new(fft_size);
-    let mut dbfs = Vec::with_capacity(frames);
+    let mut dbfs = Vec::with_capacity(if query.dense { frames } else { 0 });
     for index in 0..frames {
         let start = index * hop;
         fft.mono(&samples[start..start + width], &window);
-        dbfs.push(timeline.row(&fft.bins[..columns]));
+        let wanted = requests.peek().is_some_and(|q| q.0 == index);
+        let row = timeline.row(&fft.bins[..columns], query.dense || wanted);
+        if wanted {
+            while let Some((_, bin, t, f, slot)) = requests.next_if(|q| q.0 == index) {
+                points[slot] = json!({"requested_s":t,"requested_hz":f,"frame":index,"bin":bin,
+                    "time_s":(start as f64+0.5*width as f64)/sr,"hz":bin as f64*bin_hz,
+                    "dbfs":row[bin],"start_s":start as f64/sr,"end_s":(start+width) as f64/sr,
+                    "covered":t>=start as f64/sr&&t<((start+width) as f64/sr)});
+            }
+        }
+        if query.dense {
+            dbfs.push(row);
+        }
     }
     let mut result = json!({
         "sample_rate": rate, "fft_size": fft_size,
@@ -253,7 +329,20 @@ pub fn spectrogram(samples: &[f32], rate: u32, fft_size: usize, hop: usize) -> R
         "unused_tail_frames": samples.len() - ((frames-1)*hop + width)
     });
     result["summary"] = timeline.finish();
-    result["dbfs"] = Value::Array(dbfs);
+    result["gap_frames"] = json!(if frames > 1 {
+        hop.saturating_sub(width)
+    } else {
+        0
+    });
+    result["auto_hop"] = json!(query.hop.is_none());
+    if !points.is_empty() {
+        result["points"] = Value::Array(points);
+    }
+    if query.dense {
+        result["dbfs"] = Value::Array(dbfs);
+    } else {
+        result["arrays_omitted"] = json!(true);
+    }
     Ok(result)
 }
 
