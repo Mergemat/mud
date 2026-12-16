@@ -104,3 +104,33 @@ queue overflow or an audio dropout. Separate `forced_stalls` runs deliberately
 pause the host message loop for 240 ms while processing continues. Each run
 must deliver more than 32,768 frames during the pause, signal a discontinuity,
 recover correctly paired samples and preserve the rendered audio.
+## Release observations
+
+Two full runs on the Apple M5 Pro used identical Parallax and Lumen
+kernel and view hashes. Wave itself was rebuilt between them for offline
+analysis changes. Both runs used both plugin formats. The first overlapped
+development work. We avoided other Wave builds during the repeat. These
+are separate observations on a shared machine, not a controlled load test.
+
+| Metric | [Concurrent work](../../reports/editors-busy.json) | [Repeat](../../reports/editors.json) |
+| --- | ---: | ---: |
+| Timed blocks | 108,000 | 108,000 |
+| Calls longer than a block | 1 | 0 |
+| Late finishes including worker wake-up | 410 | 270 |
+| C++ allocations observed in calls | 0 | 0 |
+| Exact display sample comparisons | 26,359,808 | 24,393,728 |
+| Uncovered frames in normal runs | 0 | 0 |
+| Worst call, microseconds | 948.917 | 306.000 |
+
+The single overrun was the Lumen VST3 at 192 kHz with observers attached.
+A 128-frame block then lasts 666.667 μs. The median per-trial p99 in this
+case was 69.583 μs. The audio output matched across modes, including the
+forced stalls. On the repeat, median host CPU over the eight combinations
+of format, plugin and rate was 4.60% of a core with the editor closed,
+13.15% with the shipped editor and 19.96% with both listeners. These CPU
+numbers exclude WebKit child processes and GPU rendering.
+
+The [meter probe](../../reports/meter-probe.json) captured a last-sample peak
+of 1.75 and a peak of 1.90 in an 8192-frame block, checked automation,
+switched sample rates and reopened on silence in both packaged formats.
+It can be repeated separately with `python3 verification/host/editors.py --meters`.
