@@ -94,6 +94,21 @@ down to a multiple of the hop from sample zero. Filter first, crop both
 channels to the exact interval, then measure. This reproduces the full-file
 frame grid and avoids introducing artificial silence at the selection edges.
 
+The CLI seeks directly to this region. A short selection may come from a
+WAV longer than the 24-million-frame processing limit. The limit applies
+to the requested interval. Invalid samples outside the decoded interval
+and its context cannot affect that measurement.
+
+In the [paired benchmark](../reports/focus.json) a 2 s selection at
+327.145 s in a 500 s stereo file took 10.33 ms and 6.67 MiB, down from
+65.31 ms and 189.08 MiB when decoding the entire input. All four selections
+matched the earlier WAV and JSON byte for byte. The benchmark uses five
+alternating runs per build, a warm file cache and a new process each time.
+
+```sh
+python3 -B verification/context/focus.py --before /path/to/earlier/wave
+```
+
 ## Reconstruction and verification
 
 Wave uses weighted overlap-add with Hann analysis and synthesis windows,

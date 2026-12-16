@@ -427,7 +427,7 @@ fn frames(c: &Compiled, sets: &[String], replay: &Replay) -> Result<(Value, f64)
     // the lookahead needed for the last latency-compensated display frame.
     let duration = replay.time.unwrap_or(history.max(1.));
     let mut dry = if let Some(file) = &replay.input {
-        Audio::read_region(file, 0., Some(duration), |_| c.latency_samples)?.0
+        Audio::read_region(file, 0., Some(duration), |_, _| (0, c.latency_samples))?.0
     } else {
         Audio::generate("demo", 10., 48000, 1000., 0.5, 1)?
     };

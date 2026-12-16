@@ -1,0 +1,85 @@
+{
+  "benchmark": "wave.focus.v1",
+  "rate": 48000,
+  "frames": 24000000,
+  "channels": 2,
+  "repeats": 5,
+  "platform": "Darwin",
+  "arch": "arm64",
+  "cli_sha256": {
+    "before": "22af7e2eff9deedd01fddcb66c9cd5e1a74481ad889ea8d73d5618a3c8036c8d",
+    "wave": "b08103b815eb5a75ffdd835a3d4c09bd80f5d77379a57ed0ae96e482291f9aa1"
+  },
+  "method": "Median fresh process, warm file cache, alternating order, one unmeasured warm-up per CLI.",
+  "cases": {
+    "near_start": {
+      "command": "focus clip.wav --offset .003 --seconds .15 --fft 1024 --low 2600 --high 9200 --out result.wav --json --full",
+      "frames": 7200,
+      "wav_sha256": "1f11634366ab590d406f643aab737a6c450bf7ea1391c663e86b51a26d094e4f",
+      "response_bytes": 583,
+      "stdout_sha256": "4efb82bf18d09e2627b36347bf469795394c656cd34ca3e7d6c5f17141227e27",
+      "before": {
+        "wall_ms": 56.4634,
+        "cpu_ms": 53.505,
+        "max_rss_bytes": 197246976
+      },
+      "wave": {
+        "wall_ms": 4.8975,
+        "cpu_ms": 3.347,
+        "max_rss_bytes": 5226496
+      }
+    },
+    "middle": {
+      "command": "focus clip.wav --offset 327.145 --seconds 2 --fft 4096 --low 2600 --high 9200 --out result.wav --json --full",
+      "frames": 96000,
+      "wav_sha256": "10378421d3ece115a115b74ab5be40d2547fd4c17ef2c6c34e25f9af2eaa3f63",
+      "response_bytes": 628,
+      "stdout_sha256": "b351f491be1fdc47152a65607df166bc4efda0b8e582c796bc4f2782db124a24",
+      "before": {
+        "wall_ms": 65.3102,
+        "cpu_ms": 57.404,
+        "max_rss_bytes": 198262784
+      },
+      "wave": {
+        "wall_ms": 10.3285,
+        "cpu_ms": 8.599,
+        "max_rss_bytes": 6995968
+      }
+    },
+    "high_resolution": {
+      "command": "focus clip.wav --offset 223.234 --seconds .25 --fft 32768 --low 2600 --high 9200 --out result.wav --json --full",
+      "frames": 12000,
+      "wav_sha256": "fcc62f0448599feec650c86b48adf9bdd1c07037955c31655ad7fb54759fc065",
+      "response_bytes": 624,
+      "stdout_sha256": "005ba76cc5dcdae80178e9aff69d5b57744519ce8e2301a09ceb4ecd3156671a",
+      "before": {
+        "wall_ms": 61.9249,
+        "cpu_ms": 57.37,
+        "max_rss_bytes": 201310208
+      },
+      "wave": {
+        "wall_ms": 10.8252,
+        "cpu_ms": 8.953,
+        "max_rss_bytes": 9863168
+      }
+    },
+    "end": {
+      "command": "focus clip.wav --offset 499.75 --seconds 1 --fft 4096 --low 2600 --high 9200 --out result.wav --json --full",
+      "frames": 12000,
+      "wav_sha256": "6f2790b88fdfdd3e6b0f4d93dec0de7bc90f9a0b3c0bf14487016c6ca17f6cf2",
+      "response_bytes": 597,
+      "stdout_sha256": "9b59d8799dc7e3f832cc65a89ba2dfa0dc246960f4d4e763bcdad9225caa07d0",
+      "before": {
+        "wall_ms": 57.426,
+        "cpu_ms": 54.949,
+        "max_rss_bytes": 197541888
+      },
+      "wave": {
+        "wall_ms": 5.544,
+        "cpu_ms": 3.906,
+        "max_rss_bytes": 5652480
+      }
+    }
+  },
+  "source_sha256": "c783c47568b7994ceeb145f3534f50800b5732b14ffede626d926cdee43c122e"
+}

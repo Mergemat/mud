@@ -35,7 +35,8 @@ impl Clip {
     pub fn write(&self) -> Result<Value> {
         protect(&self.file, &self.out)?;
         if !self.preview && self.rate.is_none() && self.peak.is_none() {
-            let (a, _) = Audio::read_region(&self.file, self.offset, Some(self.seconds), |_| 0)?;
+            let (a, _) =
+                Audio::read_region(&self.file, self.offset, Some(self.seconds), |_, _| (0, 0))?;
             a.write(&self.out)?;
             let mut summary = a.summary();
             summary["output"] = json!(self.out);
@@ -54,8 +55,9 @@ impl Clip {
             "audio output needs a .wav extension"
         );
         let (mut a, frames) =
-            Audio::read_region(&self.file, self.offset, Some(self.seconds), |source| {
-                radius(source, target)
+            Audio::read_region(&self.file, self.offset, Some(self.seconds), |source, _| {
+                let pad = radius(source, target);
+                (pad, pad)
             })?;
         let source = a.rate;
         if source != target {

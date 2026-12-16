@@ -354,7 +354,7 @@ struct Source {
 }
 impl Source {
     fn read_input(&self, path: &Path, offset: f64, mixed: bool) -> Result<Audio> {
-        let (a, _) = Audio::read_region(path, offset, self.seconds, |_| 0)?;
+        let (a, _) = Audio::read_region(path, offset, self.seconds, |_, _| (0, 0))?;
         if !mixed {
             ensure!(
                 self.rate.is_none_or(|sr| a.rate == sr),

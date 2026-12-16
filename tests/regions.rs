@@ -181,3 +181,87 @@ fn compare_rejects_invalid_regions_before_writing_anything() {
         }
     }
 }
+
+#[test]
+fn cropped_focus_keeps_the_source_fft_grid_and_reads_only_its_context() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let rate = 44100;
+    let audio = d.join("clip.wav");
+    let make = |bad: usize| {
+        let mut f = hound::WavWriter::create(
+            &audio,
+            hound::WavSpec {
+                channels: 2,
+                sample_rate: rate,
+                bits_per_sample: 32,
+                sample_format: hound::SampleFormat::Float,
+            },
+        )
+        .unwrap();
+        for i in 0..12001usize {
+            f.write_sample(if i == bad {
+                f32::NAN
+            } else {
+                (i as f32 * 1.312).cos()
+            })
+            .unwrap();
+            f.write_sample(if i == 5172 {
+                1.0f32
+            } else {
+                (i as f32 * 0.434).sin()
+            })
+            .unwrap();
+        }
+        f.finalize().unwrap();
+    };
+    let render = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_wave"))
+            .current_dir(d)
+            .args([
+                "focus", "clip.wav", "--fft", "1024", "--low", "900", "--high", "7800", "--out",
+                "out.wav", "--json", "--full",
+            ])
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    let samples = || {
+        hound::WavReader::open(d.join("out.wav"))
+            .unwrap()
+            .into_samples::<f32>()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    };
+    make(usize::MAX);
+    assert!(render(&[]).status.success());
+    let all = samples();
+    let clip = |first: usize, count: usize| {
+        render(&[
+            "--offset",
+            &(first as f64 / f64::from(rate)).to_string(),
+            "--seconds",
+            &(count as f64 / f64::from(rate)).to_string(),
+        ])
+    };
+    for (first, count) in [
+        (0, 1),
+        (17, 1537),
+        (2800, 1),
+        (5121, 40),
+        (5173, 1200),
+        (11000, 3900),
+    ] {
+        let r = clip(first, count);
+        assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+        let v: Value = serde_json::from_slice(&r.stdout).unwrap();
+        let end = (first + count).min(all.len() / 2);
+        assert_eq!(v["frames"], end - first);
+        assert_eq!(samples(), all[2 * first..2 * end]);
+    }
+    // Bad input elsewhere in the file cannot affect a local measurement.
+    make(5172);
+    assert!(clip(1024, 2000).status.success());
+    assert!(!clip(5173, 50).status.success()); // within the filter context
+    assert!(!clip(5100, 110).status.success());
+}

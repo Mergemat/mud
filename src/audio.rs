@@ -109,16 +109,17 @@ impl Audio {
         self.left.len()
     }
     pub fn read(path: &Path) -> Result<Self> {
-        Self::read_region(path, 0., None, |_| 0).map(|(audio, _)| audio)
+        Self::read_region(path, 0., None, |_, _| (0, 0)).map(|(audio, _)| audio)
     }
 
-    /// Read only the selected frames and optional filter context. The returned
-    /// range indexes the selected frames in the decoded audio, excluding guards.
+    /// Read only the selection and its filter context. The callback takes
+    /// the rate and first selected frame, and returns (leading, trailing)
+    /// padding in frames. The returned range excludes the padding.
     pub fn read_region(
         path: &Path,
         offset: f64,
         seconds: Option<f64>,
-        padding: impl FnOnce(u32) -> usize,
+        padding: impl FnOnce(u32, usize) -> (usize, usize),
     ) -> Result<(Self, std::ops::Range<usize>)> {
         let mut input = wav::Input::open(path)?;
         let total = input.frames();
@@ -134,16 +135,16 @@ impl Audio {
             count <= MAX_FRAMES,
             "input must contain 1..{MAX_FRAMES} frames"
         );
-        let pad = padding(rate);
-        let first = start.saturating_sub(pad);
-        let n = (start + count + pad).min(total) - first;
+        let (before, after) = padding(rate, start);
+        let first = start.saturating_sub(before);
+        let end = (start + count + after).min(total);
         let wanted = start - first..start - first + count;
         let mut audio = Self {
             left: Vec::new(),
             right: Vec::new(),
             rate,
         };
-        input.read(first..first + n, &mut audio)?;
+        input.read(first..end, &mut audio)?;
         Ok((audio, wanted))
     }
     pub fn write(&self, path: &Path) -> Result<()> {

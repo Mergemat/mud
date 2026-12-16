@@ -36,48 +36,39 @@ pub struct Focus {
 
 pub fn focus(r: &Focus) -> Result<Value> {
     protect(&r.file, &r.out)?;
-    let a = Audio::read(&r.file)?;
-    ensure!(
-        r.offset.is_finite() && r.offset >= 0.,
-        "offset must be a finite, non-negative time"
-    );
-    let start = audio::nearest_frame(r.offset, a.rate);
-    ensure!(start < a.frames(), "offset exceeds input duration");
-    let n = r
-        .seconds
-        .map(|d| audio::num_frames(d, a.rate))
-        .transpose()?
-        .unwrap_or(a.frames())
-        .min(a.frames() - start);
     audio::check_fft(r.fft)?;
-    // The WOLA grid stays locked to the original timeline. Include both
-    // sides of a selection so cutting out a phrase cannot move the filter.
+    // Keep one analysis window on either side and align its start to
+    // the original hop grid, so a crop sounds like the full-file filter.
     let hop = r.fft / 4;
-    let left = start.saturating_sub(r.fft) / hop * hop;
-    let right = (start + n + r.fft).min(a.frames());
+    let (a, selection) = Audio::read_region(&r.file, r.offset, r.seconds, |_, first| {
+        (r.fft + first % hop, r.fft)
+    })?;
+    let n = selection.len();
     let (l, rch, mut data) = lab::isolate(
-        &a.left[left..right],
-        &a.right[left..right],
+        &a.left,
+        &a.right,
         a.rate,
         r.fft,
         r.low,
         r.high.unwrap_or(a.rate as f64 * 0.5),
     )?;
-    let from = start - left;
     let mut wet = Audio {
         left: l,
         right: rch,
         rate: a.rate,
     };
-    for channel in [&mut wet.left, &mut wet.right] {
-        channel.copy_within(from..from + n, 0);
-        channel.truncate(n);
+    let dry = (&a.left[selection.clone()], &a.right[selection.clone()]);
+    if n != a.frames() {
+        for channel in [&mut wet.left, &mut wet.right] {
+            channel.copy_within(selection.clone(), 0);
+            channel.truncate(n);
+        }
+        let region = lab::focus_stats(dry, (&wet.left, &wet.right), a.rate)?;
+        data.as_object_mut()
+            .unwrap()
+            .extend(region.as_object().unwrap().clone());
     }
-    let dry = (&a.left[start..start + n], &a.right[start..start + n]);
-    let region = lab::focus_stats(dry, (&wet.left, &wet.right), a.rate)?;
-    data.as_object_mut()
-        .unwrap()
-        .extend(region.as_object().unwrap().clone());
+    let start = audio::nearest_frame(r.offset, a.rate);
     let t = start as f64 / a.rate as f64;
     data["offset_s"] = json!(t);
     data["end_s"] = json!((start + n) as f64 / a.rate as f64);
