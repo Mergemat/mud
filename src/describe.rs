@@ -128,7 +128,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "validate" => (
             "FILE [--out dist --editor | --web Name.html --play]",
-            "Loads local VST3 and AUv2 in isolated hosts. Checks signatures, identity, controls, latency, bypass, state and 24,000 samples/channel at 48 kHz against the raw kernel. Tempo defaults to 120 BPM. --editor checks automation, spectra, bypass and reopen. Fields vst3.max_abs, au.receipt, au.editor. --web checks embedded WASM and aligned bypass in Node. Match wave web --bpm, including omission. Fields max_abs, rms, bypass_max_abs. Add --play for trusted HTML to test controls, spectra and WAV import in muted WebKit. --script test.js runs at frame 45056 and returns playback.script. Get the editor via document.querySelector('iframe').contentWindow.",
+            "Loads local VST3 and AUv2 in isolated hosts. Checks signatures, identity, controls, latency, bypass, state and 24,000 samples/channel at 48 kHz against the raw kernel. Tempo defaults to 120 BPM. --editor checks automation, spectra, bypass and reopen. Fields vst3.max_abs, au.receipt, au.editor. --web checks embedded WASM and aligned bypass in Node. Match wave web --bpm, including omission. Fields max_abs, rms, bypass_max_abs. Add --play for trusted HTML to test controls, spectra and WAV import in muted WebKit. --script test.js runs at frame 45056 and returns playback.script, playback.checkpoint.rms_dbfs. Get the editor via document.querySelector('iframe').contentWindow.",
         ),
         "probe" => (
             "FILE --hz 440,3200,12000 --db -18,-6 --plot gain.png",

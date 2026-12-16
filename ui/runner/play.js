@@ -63,6 +63,26 @@
     return ArrayBuffer.isView(samples) && samples.length === count && samples.every(Number.isFinite);
   }
 
+  // Measure what actually reached the editor before invoking a user script.
+  // The player monitor is intentionally muted and cannot answer this question.
+  function readLevels(frame, contextFrame) {
+    const n = frame.validFrames;
+    let input = 0, output = 0, difference = 0;
+    for (let ch = 0; ch < 2; ++ch) {
+      for (let i = frame.input[ch].length - n; i < frame.input[ch].length; ++i) {
+        const a = frame.input[ch][i], b = frame.output[ch][i];
+        input += a * a;
+        output += b * b;
+        difference += (b - a) ** 2;
+      }
+    }
+    const db = power => power > 0 ? 10 * Math.log10(power / (2 * n)) : null;
+    return {
+      context_frame: contextFrame, end_frame: frame.endFrame, valid_frames: n,
+      rms_dbfs: { input: db(input), output: db(output), difference: db(difference) }
+    };
+  }
+
   // Observe the control block leaving the player. An optimistic editor echo
   // alone cannot prove that a drag was forwarded to the processor.
   function observeControls(record) {
@@ -146,7 +166,7 @@
       if (message.bypass === false && bypassOn) bypassOff = true;
     });
     let meters = 0, audio = 0, spectra = 0, stops = 0, starts = 0, verified = 0;
-    let checkingBypass = false, firstSegmentEnd = 0, resumePeak;
+    let checkingBypass = false, firstSegmentEnd = 0, resumePeak, current, checkpoint;
     const stat = api.subscribe(({ values, peak, scope }) => {
       if (param && changed !== undefined && values[param.id] === changed) editSeen = true;
       if (state === 'running' && scope.length === 256) {
@@ -167,7 +187,7 @@
       spectra++;
     });
     const samples = api.onAudio(frame => {
-      if (frame.stopped) { stops++; previous = undefined; return; }
+      if (frame.stopped) { stops++; current = previous = undefined; return; }
       if (frame.discontinuity) starts++;
       check(frame.endFrame > 0 && frame.validFrames === Math.min(frame.endFrame, 4096),
         'Invalid analysis sample count');
@@ -181,6 +201,7 @@
         resumePeak = frame.output.map(side => side.reduce((p, v) => Math.max(p, Math.abs(v)), 0));
       if (previous && overlaps(previous, next)) matches++;
       previous = next;
+      current = frame;
       if (editSeen && api.values[param.id] === changed) retained = true;
       if (checkingBypass) {
         for (let ch = 0; ch < 2; ++ch)
@@ -244,6 +265,10 @@
           finally { api.end(param.id); }
         }
       }
+      if (i === 22) {
+        check(current && current.validFrames > 0, 'No aligned editor audio at the script checkpoint');
+        checkpoint = readLevels(current, i * stride);
+      }
       if (test && i === 22) {
         // The graph is paused at a deterministic hardware-independent
         // sample. The UI and its message loop are still running.
@@ -273,7 +298,7 @@
       'Expected a silent stereo monitor buffer');
     await importClip();
     return { mode: 'offline', engine, rate, frames: rendered.length, monitor_peak: 0,
-      wav_import: true, restore: true, script,
+      wav_import: true, restore: true, script, checkpoint,
       continuous: true, overlaps: matches, meter_callbacks: meters, audio_callbacks: audio, spectrum_callbacks: spectra,
       parameter: param?.id ?? null, parameter_updated: param ? retained : null,
       bypass: true, bypass_callbacks: verified, pause_resume: true };

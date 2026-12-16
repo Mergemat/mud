@@ -33,7 +33,7 @@ if (!graph?.width) throw Error('Missing canvas')
 return { width: graph.width, count: child.Wave.params.length }
 ```
 
-The UI runs at a fixed checkpoint with the audio clock held at frame 45,056. Don’t wait for future audio frames inside the test.
+The UI runs with the audio clock held at frame 45,056. Don’t wait for future audio frames inside the test. `--fields playback.script,playback.checkpoint` also returns the aligned input, output and residual RMS at that instant, before the muted monitor. Use `snapshot --time` to test another instant.
 
 ## Player
 

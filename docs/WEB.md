@@ -62,6 +62,16 @@ expression or an async body returning JSON. Throw to fail. Avoid awaiting
 future audio frames at this checkpoint. For a scrolling history with many
 updates, use `wave snapshot --history 3`.
 
+Read `--fields playback.script,playback.checkpoint` to interpret a meter.
+The checkpoint uses the most recent aligned stereo window delivered to the
+editor just before the test. `context_frame` is the graph position.
+`end_frame` counts valid pairs since resume. `valid_frames` excludes any
+startup padding. `rms_dbfs` gives input, output and output minus input,
+with JSON `null` for silence. The difference measures the residual signal,
+so a phase change alone can make it nonzero. This window can include the
+bypass fade. The intentionally muted `monitor_peak` says nothing about the
+processor's output. Check other times with `wave snapshot --time`.
+
 ```js
 const editor = document.querySelector('iframe').contentWindow
 const canvas = editor.document.querySelector('canvas')

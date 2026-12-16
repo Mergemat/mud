@@ -131,6 +131,10 @@ class Validation(unittest.TestCase):
         self.assertGreaterEqual(report["overlaps"], 6)
         self.assertGreaterEqual(report["spectrum_callbacks"], 8)
         self.assertEqual(report["audio_callbacks"], report["spectrum_callbacks"])
+        checkpoint = report["checkpoint"]
+        self.assertEqual(checkpoint["context_frame"], 45056)
+        self.assertLessEqual(checkpoint["end_frame"], 45056)
+        self.assertEqual(checkpoint["valid_frames"], min(checkpoint["end_frame"], 4096))
         return report
 
     @unittest.skipUnless(sys.platform == "darwin", "WKWebView needs macOS")
@@ -162,6 +166,19 @@ class Validation(unittest.TestCase):
         js.write_text("throw Error('test body in player')")
         failure = subprocess.run([*command, "--no-image"], env=self.env, capture_output=True)
         self.assertIn(b"test body in player", failure.stderr)
+
+    @unittest.skipUnless(sys.platform == "darwin", "WKWebView needs macOS")
+    def test_aligned_player_checkpoint(self):
+        identity = self.work / "Pass.wave"
+        identity.write_text('plugin Pass "Wpas" { process { output = input; } }')
+        bundle = self.build("Pass", source=identity)
+        result = self.play(bundle / "page.html")
+        levels = result["checkpoint"]["rms_dbfs"]
+        # 0.5 peak stereo sine, regardless of the intentionally silent monitor.
+        self.assertAlmostEqual(levels["input"], -9.0309, delta=0.1)
+        self.assertEqual(levels["output"], levels["input"])
+        self.assertIsNone(levels["difference"])
+        self.assertEqual(result["monitor_peak"], 0)
 
     @unittest.skipUnless(sys.platform == "darwin", "WKWebView needs macOS")
     def test_offline_player(self):
