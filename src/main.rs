@@ -112,18 +112,8 @@ enum Action {
     /// Check the local VST3 and AU or an offline WebAudio export against the source
     Validate {
         file: PathBuf,
-        /// An HTML player to check instead of the native product directory
-        #[arg(long, conflicts_with = "out")]
-        web: Option<PathBuf>,
-        /// Run a trusted player through Play, UI, spectrum and bypass in muted WebKit
-        #[arg(long, requires = "web")]
-        play: bool,
-        /// Native default 120. For a web export use the same tempo as wave web
-        #[arg(long, value_parser=crate::audio::tempo_value)]
-        bpm: Option<f64>,
-
-        #[arg(long, default_value = "dist")]
-        out: PathBuf,
+        #[command(flatten)]
+        options: product::Validation,
     },
     /// Emit a standalone editor preview
     Ui {
@@ -625,13 +615,7 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             json!({"name":c.name,"dir":out,"files":["kernel.hpp","metadata.json","plugin.hpp","editor.html"]})
         }
         Build { file, out } => product::build(&compiler::compile(file)?, out)?,
-        Validate {
-            file,
-            out,
-            web,
-            play,
-            bpm,
-        } => product::validate(&compiler::compile(file)?, out, web.as_deref(), *bpm, *play)?,
+        Validate { file, options } => product::validate(&compiler::compile(file)?, options)?,
 
         Ui { file, out } => {
             let c = compiler::compile(file)?;

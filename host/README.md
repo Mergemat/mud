@@ -13,8 +13,22 @@ From the repository root with the build dependencies provisioned, run
 ```sh
 python3 host/test_build.py
 ./wave build examples/Parallax.wave --out dist
+./wave validate examples/Parallax.wave --editor --out dist
 host/check-bridge.sh Parallax Wprx reports/native-editor.png
 ```
+
+Use [packaged validation](../docs/VALIDATE.md) to exercise the shipped AUv2
+and VST3 with the same public API as a custom view. The optional `--editor`
+check runs both WKWebViews in separate hidden hosts and compares automated
+audio against the offline processor. Run `python3 -B host/test_validate.py`
+for regression tests using temporary bundles.
+
+The linker exposes only `GetPluginFactory`, `bundleEntry` and `bundleExit` for
+VST3, and the AU factory named in `Info.plist` for AUv2. Keep these export lists
+when changing CMake options. macOS can merge weak C++ symbols across a host
+and plugin that each link JUCE, mixing incompatible static data and crashing
+an editor on its first WebKit message. The editor check verifies both export
+lists with `nm` before loading each product.
 
 The optional screenshot captures the actual native WKWebView. This check
 requires a graphical macOS session. It uses an offscreen panel and opens no
@@ -139,6 +153,24 @@ Native logs live under `.tools/native/CHECKOUT/NAME-CODE/` as `build.log` and
 `bridge.log`. Worktrees can share the same tools. Each CMake cache is keyed
 by the resolved source root. Run `python3 host/build.py cache Parallax Wprx`
 to locate the current checkout's native build directory.
+
+The first package build stores a private, relocatable JUCE package under
+`.tools/native/shared-v1/`. It uses the local JUCE checkout, CMake, Ninja and
+AppleClang. No system installation is required. Wave hashes the JUCE source tree,
+toolchain identity and build settings, then checks the stored package before use.
+A change selects a separate snapshot. A damaged snapshot stops the build with
+the exact directory to clear once other builds finish.
+
+Different effects can reuse JUCE objects when the compiler options and Clang's
+expanded source match. Each build still emits its own Ninja dependency files.
+The effect's DSP, editor, plugin wrappers, name-sensitive modules and compilation
+timestamp are built locally. Unrecognized compiler options bypass reuse.
+Concurrent builds publish complete files under per-key locks. A damaged object
+is rebuilt on demand. To reclaim disk space, remove `.tools/native/` while all
+builds are idle. The next build repopulates it.
+
+Run `python3 -B -m unittest host.test_share` to exercise these guards with
+small source fixtures. This test uses Clang without compiling JUCE.
 
 Review the [JUCE licensing terms](https://github.com/juce-framework/JUCE/blob/677fe413279636cbd764e2a4a1b9a266e390c489/LICENSE.md)
 before distributing a compiled product.

@@ -10,7 +10,7 @@ use std::{
     ffi::OsStr,
     fmt::Write as _,
     fs,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Output},
     time::Instant,
 };
@@ -343,16 +343,36 @@ fn frames(c: &Compiled, sets: &[String], replay: &Replay) -> Result<(Value, f64)
     Ok((Value::Array(packets), end as f64 / wet.rate as f64))
 }
 
+#[derive(clap::Args)]
+pub struct Validation {
+    /// An HTML player to check instead of the native product directory
+    #[arg(long, conflicts_with = "out")]
+    web: Option<PathBuf>,
+    /// Run a trusted player through Play, UI, spectrum and bypass in muted WebKit
+    #[arg(long, requires = "web")]
+    play: bool,
+    /// Test the live web player at a fixed audio checkpoint, returning JSON
+    #[arg(long, requires = "play")]
+    script: Option<PathBuf>,
+    /// Open each packaged editor, automate a control and verify full-rate metering
+    #[arg(long, conflicts_with = "web")]
+    editor: bool,
+    /// Native default 120. For a web export use the same tempo as wave web
+    #[arg(long, value_parser=crate::audio::tempo_value)]
+    bpm: Option<f64>,
+
+    #[arg(long, default_value = "dist")]
+    out: PathBuf,
+}
+
 /// Exercise the actual bundles in separate, process-local hosts. Inputs and
 /// references are generated in Rust, including the same untrimmed latency a
 /// DAW receives. No component installation or audio device is needed.
-pub fn validate(
-    c: &Compiled,
-    out: &Path,
-    web: Option<&Path>,
-    bpm: Option<f64>,
-    play: bool,
-) -> Result<Value> {
+pub fn validate(c: &Compiled, settings: &Validation) -> Result<Value> {
+    let out = &settings.out;
+    let web = settings.web.as_deref();
+    let bpm = settings.bpm;
+    let play = settings.play;
     if let Some(player) = web {
         ensure!(
             player.is_file(),
@@ -392,24 +412,40 @@ pub fn validate(
     signal.write(&dry)?;
     let engine = crate::Engine::load(c)?;
     let mut k = engine.prepare(signal.rate)?;
-    k.render(
-        &mut signal,
-        Pass {
-            params: crate::audio::settings(c, &[])?,
-            bpm: if web.is_some() {
-                bpm
-            } else {
-                Some(bpm.unwrap_or(120.))
-            },
-            ..Default::default()
-        },
-    )?;
-    ensure!(
-        k.faults() == 0,
-        "reference processor recovered {} non-finite values",
-        k.faults()
-    );
-    signal.write(&reference)?;
+    let mut measure =
+        |mut audio: Audio, path: &Path, events: &[crate::audio::Event]| -> Result<()> {
+            k.render(
+                &mut audio,
+                Pass {
+                    params: crate::audio::settings(c, &[])?,
+                    bpm: if web.is_some() {
+                        bpm
+                    } else {
+                        Some(bpm.unwrap_or(120.))
+                    },
+                    events,
+                    ..Default::default()
+                },
+            )?;
+            ensure!(
+                k.faults() == 0,
+                "reference processor recovered {} non-finite values",
+                k.faults()
+            );
+            audio.write(path)
+        };
+    let editor_reference = dir.join("editor.wav");
+    if settings.editor {
+        use crate::audio::Change::Control;
+        let mut events = vec![];
+        if let Some(p) = c.params.first() {
+            let high = f64::from(p.default) < (f64::from(p.min) + f64::from(p.max)) * 0.5;
+            let (first, last) = if high { (p.max, p.min) } else { (p.min, p.max) };
+            events.extend([(8192, Control(0, first)), (16384, Control(0, last))]);
+        }
+        measure(signal.clone(), &editor_reference, &events)?;
+    }
+    measure(signal, &reference, &[])?;
     let resources = Resources::stage(if web.is_some() {
         sdk::WEB_VALIDATE
     } else {
@@ -433,6 +469,9 @@ pub fn validate(
     if let Some(v) = bpm {
         adapter.arg("--bpm").arg(v.to_string());
     }
+    if settings.editor {
+        adapter.arg("--editor-reference").arg(editor_reference);
+    }
     let output = command_output(
         adapter
             .arg("--metadata")
@@ -448,19 +487,35 @@ pub fn validate(
         report["ok"] == true && report["reference"] == true,
         "product comparison failed"
     );
+    if settings.editor {
+        ensure!(
+            ["vst3", "au"]
+                .iter()
+                .all(|&fmt| report[fmt]["editor"]["ok"] == true),
+            "native editor was not verified"
+        );
+    }
     if let Some(player) = web.filter(|_| play) {
         ensure!(cfg!(target_os = "macos"), "--play needs WebKit on macOS");
         let runner = Resources::stage(sdk::VIEW)?;
-        let output = command_output(
-            Command::new(runner.file("ui/runner/run.sh"))
-                .env("WAVE_TOOLS_DIR", sdk::toolchain()?.canonicalize()?)
-                .arg(player.canonicalize()?)
-                .arg("--play"),
-        )?;
+        let mut cmd = Command::new(runner.file("ui/runner/run.sh"));
+        cmd.env("WAVE_TOOLS_DIR", sdk::toolchain()?.canonicalize()?)
+            .arg(player.canonicalize()?)
+            .arg("--play");
+        if let Some(path) = &settings.script {
+            cmd.arg("--script").arg(
+                path.canonicalize()
+                    .with_context(|| format!("reading test script {}", path.display()))?,
+            );
+        }
+        let output = command_output(&mut cmd)?;
         let result: Value =
             serde_json::from_slice(&output.stdout).context("invalid playback report")?;
         ensure!(
-            result["ok"] == true && result["continuous"] == true && result["bypass"] == true,
+            ["ok", "continuous", "bypass", "wav_import", "restore"]
+                .iter()
+                .all(|&k| result[k] == true)
+                && result["monitor_peak"] == 0,
             "browser playback check failed"
         );
         report["playback"] = result;

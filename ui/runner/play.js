@@ -87,7 +87,37 @@
     return false;
   }
 
-  async function validate() {
+  // Feed the real file input a different rate and channel count. No path,
+  // permissions or user recording are involved. Decoding and restore both
+  // run through the same handlers used by the offline player.
+  async function importClip() {
+    const rate = 44100, count = rate / 4, name = 'wave-import.wav';
+    const pcm = new DataView(new ArrayBuffer(44 + count * 2));
+    const tag = (offset, text) => [...text].forEach((ch, i) => pcm.setUint8(offset + i, ch.charCodeAt(0)));
+    tag(0, 'RIFF'); pcm.setUint32(4, pcm.byteLength - 8, true); tag(8, 'WAVEfmt ');
+    pcm.setUint32(16, 16, true); pcm.setUint16(20, 1, true); pcm.setUint16(22, 1, true);
+    pcm.setUint32(24, rate, true); pcm.setUint32(28, 2 * rate, true);
+    pcm.setUint16(32, 2, true); pcm.setUint16(34, 16, true);
+    tag(36, 'data'); pcm.setUint32(40, 2 * count, true);
+    for (let i = 0; i < count; ++i)
+      pcm.setInt16(44 + i * 2, Math.round(1024 * Math.sin(2 * Math.PI * 440 * i / rate)), true);
+    const data = new DataTransfer(), input = get('file'), restore = get('restore');
+    data.items.add(new File([pcm.buffer], name, { type: 'audio/wav' }));
+    input.files = data.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    const ready = async () => {
+      const deadline = performance.now() + 3000;
+      do { await tick(); } while (document.querySelector('.deck[aria-busy=true]') && performance.now() < deadline);
+    };
+    await ready();
+    check(get('name').textContent === name && !restore.hidden &&
+      Math.abs(parseInt(get('duration').textContent, 10) - 250) <= 1, 'WAV import or resampling failed');
+    restore.click();
+    await ready();
+    check(get('name').textContent === 'Demo loop' && restore.hidden, 'Demo restore failed');
+  }
+
+  async function validate(test) {
     const api = window.Wave, play = get('play'), gain = get('gain'), bypass = get('bypass');
     check(api && play && !play.disabled && gain && bypass, 'Expected a loaded Wave player');
     check(!graph && window.AudioContext === OfflinePlayer, 'Player must wait for Play');
@@ -144,7 +174,7 @@
     const checkpoints = Array.from({ length: steps - 1 }, (_, i) =>
       offline.suspend.call(graph, (i + 1) * stride / rate));
     const finished = graph.startRendering();
-    let prior = 0;
+    let prior = 0, script;
     for (let i = 1; i < steps; ++i) {
       await checkpoints[i - 1];
       await tick(); // Allow worklet messages and their acknowledgements to drain.
@@ -186,6 +216,17 @@
           finally { api.end(param.id); }
         }
       }
+      if (test && i === 22) {
+        // The graph is paused at a deterministic hardware-independent
+        // sample. The UI and its message loop are still running.
+        const raw = JSON.stringify(await test(), (_, value) => {
+          if (typeof value === 'number' && !Number.isFinite(value))
+            throw Error('The test returned a non-finite number');
+          return value;
+        });
+        check(raw !== undefined, 'The test must return a JSON value');
+        script = JSON.parse(raw);
+      }
       await offline.resume.call(graph);
     }
     const rendered = await finished;
@@ -197,13 +238,15 @@
     check(rendered.length === frames && rendered.numberOfChannels === 2 &&
       rendered.getChannelData(0).every(x => x === 0) && rendered.getChannelData(1).every(x => x === 0),
       'Expected a silent stereo monitor buffer');
+    await importClip();
     return { mode: 'offline', engine, rate, frames: rendered.length, monitor_peak: 0,
+      wav_import: true, restore: true, script,
       continuous: true, overlaps: matches, meter_callbacks: meters, audio_callbacks: audio, spectrum_callbacks: spectra,
       parameter: param?.id ?? null, parameter_updated: param ? retained : null,
       bypass: true, bypass_callbacks: verified, pause_resume: true };
   }
-  async function run() {
-    try { return JSON.stringify({ ...await validate(), errors }); }
+  async function run(_changes, test) {
+    try { return JSON.stringify({ ...await validate(test), errors }); }
     catch (error) { report(error); return JSON.stringify({ errors }); }
   }
   Object.defineProperty(window, '__waveUITest', { value: { run, errors } });

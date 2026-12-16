@@ -14,7 +14,10 @@ import sys
 import tempfile
 import time
 
-from build import HEADERS, HERE, JUCE, NATIVE, RECEIPT, TOOLS, fingerprint, locked
+if __package__:
+    from .build import HEADERS, HERE, JUCE, NATIVE, RECEIPT, TOOLS, fingerprint, locked
+else:
+    from build import HEADERS, HERE, JUCE, NATIVE, RECEIPT, TOOLS, fingerprint, locked
 
 
 def ensure(condition, message):
@@ -22,11 +25,13 @@ def ensure(condition, message):
         raise ValueError(message)
 
 
-def probe():
+def probe(editor=False):
     """Publish just the helper executable. Embedded sources may live in a new
     temporary directory on every invocation of the installed Wave command."""
     src = HERE / "validate"
-    sources = (src / "CMakeLists.txt", src / "Probe.cpp")
+    sources = [src / "CMakeLists.txt", src / "Probe.h", src / "Probe.cpp"]
+    if editor:
+        sources.append(src / "Editor.mm")
     ensure((JUCE / "CMakeLists.txt").is_file(), "Missing JUCE. Run wave setup first.")
     key = hashlib.sha256(platform.machine().encode())
     for path in (*sources, JUCE / "CMakeLists.txt", JUCE / "modules/juce_core/system/juce_StandardHeader.h"):
@@ -34,7 +39,7 @@ def probe():
     key.update(os.fsencode(JUCE.resolve()))
     cache = TOOLS / "wave-validator"
     cache.mkdir(exist_ok=True, parents=True)
-    dest = cache / ("probe-" + key.hexdigest()[:24])
+    dest = cache / (("editor-" if editor else "probe-") + key.hexdigest()[:24])
     with locked(dest.with_suffix(".lock")):
         if dest.is_file() and os.access(dest, os.X_OK):
             return dest, False
@@ -48,7 +53,7 @@ def probe():
             with log.open("wb") as stream:
                 for argv in ([cmake, "-S", src, "-B", output, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
                               "-DCMAKE_OSX_DEPLOYMENT_TARGET=12.0", f"-DCMAKE_MAKE_PROGRAM={ninja}",
-                              f"-DJUCE_DIR={JUCE}"],
+                              f"-DJUCE_DIR={JUCE}", f"-DWAVE_PROBE_EDITOR={'ON' if editor else 'OFF'}"],
                              [cmake, "--build", output, "--parallel", os.environ.get("WAVE_JOBS", "4")]):
                     child = subprocess.run(argv, env=env, stdout=stream, stderr=subprocess.STDOUT, timeout=600)
                     ensure(child.returncode == 0, f"Could not compile the validation host. See {log}")
@@ -98,6 +103,14 @@ def product(out, fmt, name, code, identity):
     return job, checked
 
 
+def check_exports(binary, factory):
+    """A JUCE host and bundle must not share the plugin's private C++ symbols."""
+    expected = {"_" + factory} if factory else {"_GetPluginFactory", "_bundleEntry", "_bundleExit"}
+    result = subprocess.run(["/usr/bin/nm", "-gUj", binary], text=True, capture_output=True, timeout=20)
+    ensure(result.returncode == 0 and set(result.stdout.splitlines()) == expected,
+           "Unexpected plugin exports. Rebuild with wave build before checking the editor.")
+
+
 def run_host(exe, fmt, job):
     started = time.monotonic()
     result = subprocess.run([exe], input=json.dumps(job, allow_nan=False) + "\n", text=True,
@@ -107,6 +120,8 @@ def run_host(exe, fmt, job):
         raise ValueError(f"{fmt.upper()}: {detail[0][:500]}")
     data = json.loads(result.stdout)
     ensure(data.get("ok") is True, f"{fmt.upper()} host failed to return success")
+    if "editor_reference" in job:
+        ensure(data.get("editor", {}).get("ok") is True, f"{fmt.upper()} editor check did not run")
     data["elapsed_ms"] = round(1000 * (time.monotonic() - started), 3)
     return data
 
@@ -114,6 +129,8 @@ def run_host(exe, fmt, job):
 def check(args):
     started = time.monotonic()
     ensure(bool(args.input) == bool(args.reference), "Pass --input and --reference together")
+    editor = getattr(args, "editor_reference", None)
+    ensure(not editor or args.input, "--editor-reference requires both --input and --reference")
     meta = json.loads(args.metadata.read_text())
     name, code = meta["name"], meta["code"]
     ensure(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", name) and re.fullmatch(r"[A-Z][a-zA-Z0-9]{3}", code),
@@ -127,12 +144,14 @@ def check(args):
     job = dict(name=name, code=code, params=params, latency_samples=latency, bpm=bpm)
     if args.input:
         job.update(input=str(args.input.resolve(strict=True)), reference=str(args.reference.resolve(strict=True)))
+    if editor:
+        job.update(editor_reference=str(editor.resolve(strict=True)))
     identity = fingerprint(args.metadata.parent, args.metadata)
     out = args.out.resolve()
     for ext in ("vst3", "component"):
         bundle = out / f"{name}.{ext}"
         ensure(bundle.is_dir() and not bundle.is_symlink(), f"Missing packaged {bundle.name}. Run wave build first.")
-    probe_path, built = probe()
+    probe_path, built = probe(bool(editor))
     report = dict(name=name, code=code, bpm=bpm, latency_samples=latency, rate=48000, block=128, frames=24000,
                   parameters=len(params), reference=bool(args.input), compiled_probe=built)
     # Cooperate with the native exporter so both wrappers refer to a single
@@ -142,6 +161,8 @@ def check(args):
     with locked(NATIVE / f"export-{key}.lock"):
         for fmt in ("vst3", "au"):
             spec, checked = product(out, fmt, name, code, identity)
+            if editor:
+                check_exports(spec["binary"], spec.get("factory"))
             result = run_host(probe_path, fmt, dict(job, **spec))
             report[fmt] = dict(result, receipt=checked)
     report.update(ok=True, seconds=round(time.monotonic() - started, 6))
@@ -151,7 +172,7 @@ def check(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bpm", type=float, default=120.0)
-    for name in ("metadata", "out", "input", "reference"):
+    for name in ("metadata", "out", "input", "reference", "editor-reference"):
         parser.add_argument("--" + name, type=Path, required=name in ("metadata", "out"))
     try:
         print(json.dumps(check(parser.parse_args()), allow_nan=False, separators=(",", ":")))

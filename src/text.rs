@@ -284,7 +284,7 @@ pub fn format(action: &Action, v: &Value, fields: Option<&str>, full: bool) -> S
                 if let Some(p) = v.get("playback") {
                     let _ = write!(
                         out,
-                        "\nWebKit  {}  {} frames  {} spectra  {}  bypass {}  monitor silent",
+                        "\nWebKit  {}  {} frames  {} spectra  {}  bypass {}  WAV loaded and restored  monitor silent",
                         val(p, "engine"),
                         p["frames"],
                         p["spectrum_callbacks"],
@@ -295,6 +295,9 @@ pub fn format(action: &Action, v: &Value, fields: Option<&str>, full: bool) -> S
                         },
                         val(p, "bypass")
                     );
+                    if let Some(result) = p.get("script") {
+                        let _ = write!(out, "\n{result}");
+                    }
                 }
                 return out;
             }
@@ -312,6 +315,21 @@ pub fn format(action: &Action, v: &Value, fields: Option<&str>, full: bool) -> S
                         "legacy bundle, no receipt"
                     }
                 );
+                if let Some(e) = p.get("editor") {
+                    let _ = write!(
+                        out,
+                        "\n      editor  {}  PCM error {:.2e}  {} frames  {} FFT probes  reopened {}",
+                        if e["parameter"].is_null() {
+                            "no controls".to_owned()
+                        } else {
+                            format!("{} ↔ host", val(e, "parameter"))
+                        },
+                        e["automation_max_abs"].as_f64().unwrap_or_default(),
+                        val(e, "audio_frames"),
+                        val(e, "spectrum_bins"),
+                        val(e, "reopened")
+                    );
+                }
             }
             out
         }

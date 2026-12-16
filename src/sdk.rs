@@ -43,6 +43,8 @@ pub const VALIDATE: Files = files!(
     "host/check.py",
     "host/build.py",
     "host/validate/CMakeLists.txt",
+    "host/validate/Probe.h",
+    "host/validate/Editor.mm",
     "host/validate/Probe.cpp"
 );
 const HOST: Files = files!(
@@ -50,6 +52,7 @@ const HOST: Files = files!(
     "host/WaveHost.cpp",
     "host/Scope.hpp",
     "host/build.py",
+    "host/share.py",
     "host/BridgeQA.mm",
     "host/CallbackProbe.cpp",
     "scripts/build-plugin.sh"

@@ -24,6 +24,11 @@ process {
 }
 """
 SPECTRAL = "spectral 2048 { mask = 1; }"
+OVERSAMPLED = """
+oversample 4;
+param inputLevel "Drive": Float = 0.7 in 0.1..0.9 smooth 7ms;
+process { output = tanh(input * inputLevel) * bpm / 120; }
+"""
 
 
 class ValidateTests(unittest.TestCase):
@@ -74,8 +79,9 @@ class ValidateTests(unittest.TestCase):
         self.cli("emit", self.file, "--out", self.generated)
         self.cli("build", self.file, "--out", self.out)
 
-    def verified(self, latency, controls, embedded=False):
-        report = self.cli("validate", self.file, "--out", self.out, embedded=embedded)
+    def verified(self, latency, controls, embedded=False, editor=False):
+        options = ["--editor", "--bpm", "93.125"] if editor else []
+        report = self.cli("validate", self.file, "--out", self.out, *options, embedded=embedded)
         self.assertTrue(report["ok"] and report["reference"])
         self.assertEqual((report["name"], report["code"]), ("_Silent", "Wqz0"))
         self.assertEqual((report["rate"], report["frames"], report["block"]), (48000, 24000, 128))
@@ -86,12 +92,34 @@ class ValidateTests(unittest.TestCase):
             self.assertEqual((product["latency_samples"], product["parameters"]), (latency, controls))
             self.assertLessEqual(product["max_abs"], 2e-5)
             self.assertLessEqual(product["rms"], 2e-6)
+            if not editor:
+                self.assertNotIn("editor", product)
+                continue
+            self.assertEqual(report["bpm"], 93.125)
+            view = product["editor"]
+            self.assertTrue(all(view[k] for k in ("ok", "tempo", "bypass", "reopened")))
+            self.assertEqual((view["audio_frames"], view["audio_channels"], view["spectrum_bins"]),
+                             (4096, 4, 3))
+            self.assertGreaterEqual(view["spectrum_callbacks"], 1)
+            self.assertEqual(view["audio_callbacks"], view["spectrum_callbacks"])
+            self.assertLessEqual(view["spectrum_max_db"], 0.001)
+            self.assertLessEqual(view["automation_max_abs"], 2e-5)
+            self.assertLessEqual(view["automation_rms"], 2e-6)
+            self.assertIs(view["host_to_editor"], True if controls else None)
+            self.assertIs(view["editor_to_host"], True if controls else None)
+            if controls:
+                self.assertEqual(view["parameter"], json.loads(self.meta.read_text())["params"][0]["id"])
+                self.assertEqual((view["began"], view["ended"]), (1, 1))
+                self.assertGreaterEqual(view["changes"], 1)
+            else:
+                self.assertIsNone(view["parameter"])
         return report
 
     def test_zero_controls_and_staged_resources(self):
         self.build(SILENT)
         self.verified(0, 0)
         self.assertFalse(self.verified(0, 0, embedded=True)["compiled_probe"])
+        self.verified(0, 0, editor=True, embedded=True)
         report = self.direct()
         self.assertTrue(report["ok"] and not report["reference"])
         for suffix in ("vst3", "component", "app"):
@@ -109,7 +137,7 @@ class ValidateTests(unittest.TestCase):
         self.source(labelled.replace("Time L", "Left & Mono"))
         self.cli("validate", self.file, "--out", self.out, failure="stale")
         self.build(labelled.replace("Time L", "Left & Mono"))
-        self.verified(0, 2)
+        self.verified(0, 2, editor=True)
         new = json.loads(self.meta.read_text())
         self.assertEqual(old["kernel_hash"], new["kernel_hash"])
         self.assertEqual(new["params"][0]["id"], "timeL")
@@ -127,6 +155,25 @@ class ValidateTests(unittest.TestCase):
     def test_parameterless_spectral_latency(self):
         self.build(SPECTRAL)
         self.verified(2048, 0)
+        self.build("spectral 8192 { mask = 1; }")
+        self.verified(8192, 0, editor=True)
+
+    def test_packaged_editor_automation(self):
+        # A pre-existing author subscriber must coexist with the validator.
+        self.source(OVERSAMPLED)
+        self.face.write_text("<!doctype html><head></head><body><canvas></canvas>"
+                             "<script>Wave.onSpectrum(frame => { document.title = frame.rate })</script></body>")
+        self.cli("emit", self.file, "--out", self.generated)
+        self.cli("build", self.file, "--out", self.out)
+        self.verified(72, 1, editor=True, embedded=True)
+        # A correct default render is not evidence that editor automation
+        # reached the processor. Supply it as the wrong automated reference.
+        dry, default = self.work / "dry.wav", self.work / "default.wav"
+        self.cli("generate", "demo", "--seconds", "0.5", "--rate", "48000", "--out", dry)
+        self.cli("render", self.file, "--input", dry, "--bpm", "120", "--out", default)
+        self.direct("--editor-reference", default, failure="requires")
+        self.direct("--input", dry, "--reference", default, "--editor-reference", default,
+                    failure="PCM mismatch")
 
     def test_fault_injection(self):
         self.build(SILENT)

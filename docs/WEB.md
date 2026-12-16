@@ -47,6 +47,29 @@ On macOS, add `--play` to run an offline browser check after the kernel comparis
 
 A hidden WKWebView suspends media playback before loading the page. The harness routes the actual player graph through an `OfflineAudioContext` and mutes the player's own monitor. It renders 49,152 frames at 48 kHz into RAM and requires both monitor channels to remain exactly zero. It never opens a live audio context or touches the system volume.
 
+The playback test imports a generated 250 ms mono WAV at 44.1 kHz via the
+real file input. It checks the decoded duration and restores the built-in loop.
+No personal files are used. The import happens after playback verification.
+
+To test a custom control or canvas, add `--script check.js`. The test runs in the
+player at frame 45,056 with the transport playing and the offline audio clock
+held still. The editor and UI message loop remain active. A script can be an
+expression or an async body returning JSON. Throw to fail. Avoid awaiting
+future audio frames at this checkpoint. For a scrolling history with many
+updates, use `wave snapshot --history 3`.
+
+```js
+const editor = document.querySelector('iframe').contentWindow
+const canvas = editor.document.querySelector('canvas')
+if (!canvas || !canvas.width) throw Error('No active canvas')
+return { width: canvas.width, params: editor.Wave.params.length }
+```
+
+```sh
+./wave validate examples/Lumen.wave --web dist/Lumen.html --play --script check.js --fields playback.script
+```
+
+
 The harness activates the Play button, changes the first editable control, engages bypass, pauses, resumes, disengages bypass and restores the original value. `playback.parameter_updated` checks the edit in the subscription, subsequent audio frames and the message sent to the processor. It is `null` on a plugin without controls. `playback.engine` reports `worklet` or `compatibility`. The test requires continuing full-rate `Wave.onAudio` and `Wave.onSpectrum` callbacks, overlapping four-channel sample histories and exact agreement between the aligned input and output during settled bypass. `playback.overlaps` counts successive matching windows across each uninterrupted run.
 
 On the test Mac, Pulse delivered 24 stereo windows, 24 spectra and 22 matching overlaps, with four complete windows in bypass. Callback counts can vary. Use the numeric comparison above for independent latency verification. The offline check measures transport behavior and data flow. It cannot predict real-time glitches, output-device latency or browser policies for physical user gestures.

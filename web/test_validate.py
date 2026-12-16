@@ -96,8 +96,12 @@ class Validation(unittest.TestCase):
         target = self.build("NoControls", source=source)
         self.assertEqual(self.verify(target)["parameters"], 0)
 
-    def play(self, page, fail=None):
+    def play(self, page, fail=None, script=None):
         command = [ROOT / "ui/runner/run.sh", page, "--play"]
+        if script:
+            test = self.work / "web checks.js"
+            test.write_text(script)
+            command.extend(["--script", test])
         run = subprocess.run(command, cwd=self.work, env=self.env,
                              text=True, capture_output=True, timeout=60)
         if fail:
@@ -106,7 +110,7 @@ class Validation(unittest.TestCase):
             return
         self.assertEqual(run.returncode, 0, run.stderr)
         report = json.loads(run.stdout)
-        for key in ("ok", "continuous", "pause_resume", "bypass"):
+        for key in ("ok", "continuous", "pause_resume", "bypass", "wav_import", "restore"):
             self.assertIs(report[key], True)
         self.assertEqual(report["monitor_peak"], 0)
         self.assertEqual((report["mode"], report["rate"], report["frames"]), ("offline", 48000, 49152))
@@ -119,12 +123,25 @@ class Validation(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "darwin", "WKWebView needs macOS")
     def test_offline_player(self):
         lumen = self.lumen / "page.html"
-        report = self.play(lumen)
+        report = self.play(lumen, script="""
+          const child = document.querySelector("iframe").contentWindow;
+          if (!document.getElementById("play").classList.contains("playing")) throw Error("Not playing");
+          if (Wave !== child.Wave) throw Error("Wrong editor");
+          await new Promise(requestAnimationFrame);
+          return { id: child.Wave.params[0].id, views: child.document.querySelectorAll("canvas").length }
+        """)
+        self.assertEqual(report["script"]["id"], "depth")
+        self.assertGreater(report["script"]["views"], 0)
+        self.play(lumen, fail="script failure", script="throw Error('script failure')")
         self.assertIn(report["engine"], ("worklet", "compatibility"))
         self.assertEqual(report["parameter"], "depth")
         self.assertIs(report["parameter_updated"], True)
         fixture = self.work / "alternate transport.html"
         original = lumen.read_text()
+        fixture.write_text(original.replace("selectClip(audioClip(decoded), selected.name);", ""))
+        self.play(fixture, fail="WAV import")
+        fixture.write_text(original.replace("load.focus();", "restore.hidden = false;"))
+        self.play(fixture, fail="Demo restore")
         # Exercise both public input paths without ever creating an AudioContext.
         fixture.write_text(original.replace("await worklet(audio, options);", "throw Error('fallback');"))
         self.assertEqual(self.play(fixture)["engine"], "compatibility")

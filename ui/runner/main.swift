@@ -7,7 +7,7 @@ typealias JSON = [String: Any]
 let usage = """
 Usage: ui/runner/run.sh EDITOR.html [--out PNG] [--width N] [--height N]
        [--set id=value ...] [--script FILE.js] [--timeout SECONDS]
-       ui/runner/run.sh PLAYER.html --play
+       ui/runner/run.sh PLAYER.html --play [--script FILE.js]
 Render a Wave preview in a private WKWebView. Default viewport 900 x 560, timeout 15 s.
 The script may be one expression or an async function body returning a JSON value.
 """
@@ -100,8 +100,8 @@ struct Options {
             }
         }
         guard let file else { fail("UI_USAGE", usage) }
-        if play && (script != nil || !changes.isEmpty || output != nil) {
-            fail("UI_USAGE", "--play cannot be combined with --script, --set or --out")
+        if play && (!changes.isEmpty || output != nil) {
+            fail("UI_USAGE", "--play cannot be combined with --set or --out")
         }
         for input in [file, script].compactMap({ $0 }) {
             if output?.standardizedFileURL == URL(fileURLWithPath: input).standardizedFileURL {

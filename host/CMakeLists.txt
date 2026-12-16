@@ -8,7 +8,11 @@ if(NOT WAVE_NAME MATCHES "^[a-zA-Z_][a-zA-Z0-9_]*$" OR
     message(FATAL_ERROR "Expected a plugin identifier and four-character code")
 endif()
 
-add_subdirectory("${WAVE_JUCE}" juce EXCLUDE_FROM_ALL)
+if(WAVE_SHARED)
+    find_package(JUCE CONFIG REQUIRED NO_DEFAULT_PATH)
+else()
+    add_subdirectory("${WAVE_JUCE}" juce EXCLUDE_FROM_ALL)
+endif()
 juce_add_plugin(WaveProduct
     COMPANY_NAME "Wave"
     BUNDLE_ID "dev.wavelang.fx.${WAVE_CODE}"
@@ -38,10 +42,30 @@ target_link_libraries(WaveProduct
     PRIVATE juce::juce_audio_utils juce::juce_gui_extra
     PUBLIC juce::juce_recommended_config_flags)
 
+# Only the shared-code target can reuse JUCE implementation objects. All
+# format wrappers, their definitions and their linked images stay local.
+if(WAVE_SHARED AND CMAKE_GENERATOR STREQUAL "Ninja")
+    foreach(lang C CXX OBJC OBJCXX)
+        if(CMAKE_${lang}_COMPILER_ID STREQUAL "AppleClang")
+            set_property(TARGET WaveProduct PROPERTY ${lang}_COMPILER_LAUNCHER
+                "${WAVE_PYTHON};-B;${CMAKE_CURRENT_SOURCE_DIR}/share.py;${WAVE_SHARED};${JUCE_MODULES_DIR}")
+        endif()
+    endforeach()
+endif()
+
 # Preserve exported format entry points and drop unused static module code.
 foreach(wrapper AU VST3 Standalone)
     target_link_options(WaveProduct_${wrapper} PRIVATE "LINKER:-dead_strip,-x")
 endforeach()
+
+# A host can carry another copy of JUCE. Exporting C++ weak symbols lets
+# the loader merge code that refers to different per-image static data,
+# which can crash an editor as soon as it receives a WebKit message.
+target_link_options(WaveProduct_VST3 PRIVATE
+    "LINKER:-exported_symbol,_GetPluginFactory"
+    "LINKER:-exported_symbol,_bundleEntry"
+    "LINKER:-exported_symbol,_bundleExit")
+target_link_options(WaveProduct_AU PRIVATE "LINKER:-exported_symbol,_Wave${WAVE_CODE}AUFactory")
 
 # Explicit opt-in. This reuses the exact product's compiled module and editor.
 add_executable(WaveBridgeQA EXCLUDE_FROM_ALL BridgeQA.mm CallbackProbe.cpp)

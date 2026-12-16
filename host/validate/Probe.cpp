@@ -1,23 +1,15 @@
-// One short-lived process per product format. No editor, audio device, or
-// installed plug-in is needed. The only contract with Wave is the job JSON.
-#include <juce_audio_processors_headless/juce_audio_processors_headless.h>
+// One short-lived process per product format, with in-memory PCM only.
+// The optional editor probe uses the same instance, controls and reference checks.
+#include "Probe.h"
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <AudioToolbox/AudioToolbox.h>
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
-#include <chrono>
-#include <cmath>
 #include <filesystem>
 #include <iostream>
 #include <map>
-#include <stdexcept>
 
-namespace {
-using namespace juce;
-using Buffer = juce::AudioBuffer<float>;
-using Clock = std::chrono::steady_clock;
-constexpr int rate = 48000, frames = rate / 2, block = 128;
-
+namespace wave::probe {
 double elapsed(Clock::time_point start) {
     return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
 }
@@ -149,42 +141,41 @@ void checkControls(AudioPluginInstance& instance, Controls& controls) {
         require(control.param != nullptr, "Missing parameter " + control.name);
 }
 
-Buffer render(AudioPluginInstance& instance, const Buffer& input) {
-    Buffer output(input);
+void renderRange(AudioPluginInstance& instance, Buffer& audio, int start, int end) {
     MidiBuffer midi;
     ScopedNoDenormals flush;
-    for (int i = 0; i < frames; i += block) {
-        Buffer slice(output.getArrayOfWritePointers(), 2, i, std::min(block, frames - i));
+    for (int i = start; i < end; i += block) {
+        Buffer slice(audio.getArrayOfWritePointers(), 2, i, std::min(block, end - i));
         instance.processBlock(slice, midi);
     }
+}
+
+Buffer render(AudioPluginInstance& instance, const Buffer& input) {
+    Buffer output(input);
+    renderRange(instance, output, 0, frames);
     return output;
 }
 
-struct Error {
-    double peak = 0, rms = 0;
-    int frame = 0, channel = 0;
-
-    Error(const Buffer& output, const Buffer& reference, bool exact) {
-        double magnitude = 0, power = 0;
-        for (int c = 0; c < 2; ++c) {
-            for (int i = 0; i < frames; ++i) {
-                const double sample = reference.getSample(c, i);
-                const double delta = std::abs(sample - output.getSample(c, i));
-                if (!std::isfinite(delta)) throw std::runtime_error("Non-finite output at frame " + std::to_string(i));
-                if (delta > peak) { peak = delta; frame = i; channel = c; }
-                rms += delta * delta;
-                magnitude = std::max(magnitude, std::abs(sample));
-                power += sample * sample;
-            }
+Error::Error(const Buffer& output, const Buffer& reference, bool exact) {
+    double magnitude = 0, power = 0;
+    for (int c = 0; c < 2; ++c) {
+        for (int i = 0; i < frames; ++i) {
+            const double sample = reference.getSample(c, i);
+            const double delta = std::abs(sample - output.getSample(c, i));
+            if (!std::isfinite(delta)) throw std::runtime_error("Non-finite output at frame " + std::to_string(i));
+            if (delta > peak) { peak = delta; frame = i; channel = c; }
+            rms += delta * delta;
+            magnitude = std::max(magnitude, std::abs(sample));
+            power += sample * sample;
         }
-        rms = std::sqrt(rms / (2.0 * frames));
-        const auto refRms = std::sqrt(power / (2.0 * frames));
-        bool matches = exact ? peak == 0.0 :
-            peak <= 2e-5 * std::max(1.0, magnitude) && rms <= 2e-6 * std::max(1.0, refRms);
-        require(matches, String(exact ? "Bypass" : "Reference") + " PCM mismatch at frame " + String(frame)
-                + " channel " + String(channel) + ", peak " + String(peak, 9) + ", RMS " + String(rms, 9));
     }
-};
+    rms = std::sqrt(rms / (2.0 * frames));
+    const auto refRms = std::sqrt(power / (2.0 * frames));
+    bool matches = exact ? peak == 0.0 :
+        peak <= 2e-5 * std::max(1.0, magnitude) && rms <= 2e-6 * std::max(1.0, refRms);
+    require(matches, String(exact ? "Bypass" : "Reference") + " PCM mismatch at frame " + String(frame)
+            + " channel " + String(channel) + ", peak " + String(peak, 9) + ", RMS " + String(rms, 9));
+}
 
 struct TestClock final : AudioPlayHead {
     explicit TestClock(double bpm) { current.setBpm(bpm); current.setIsPlaying(true); }
@@ -202,8 +193,13 @@ void validate(const var& job, DynamicObject& result) {
     const auto started = Clock::now();
     const bool isAU = job.hasProperty("factory");
     if (isAU) registerLocalAU(job);
+#if WAVE_PROBE_EDITOR
+    AudioUnitPluginFormat au;
+    VST3PluginFormat vst;
+#else
     AudioUnitPluginFormatHeadless au;
     VST3PluginFormatHeadless vst;
+#endif
     AudioPluginFormat& format = isAU ? static_cast<AudioPluginFormat&>(au) : vst;
     OwnedArray<PluginDescription> found;
     format.findAllTypesForFile(found, job["target"].toString());
@@ -277,17 +273,25 @@ void validate(const var& job, DynamicObject& result) {
     for (int c = 0; c < 2; ++c) dry.copyFrom(c, latency, input, c, 0, frames - latency);
     Error bypassError(bypassed, dry, true);
     checkBypass(*effect, false, true);
+#if WAVE_PROBE_EDITOR
+    open();
+    AudioProcessorParameter* param = nullptr;
+    if (!controls.empty()) {
+        const auto id = job["params"][0]["id"].toString();
+        param = controls.at(String(id.hashCode() & 0x7fffffff)).param;
+    }
+    inspectEditor(*effect, param, job, input, result);
+#endif
     effect->releaseResources();
     result.setProperty("bypass", true);
     result.setProperty("latency_samples", latency);
     result.setProperty("parameters", int(controls.size()));
     result.setProperty("ok", true);
 }
-} // namespace
 
-int main() {
+int run() {
     try {
-        juce::ScopedJuceInitialiser_GUI init; // Headless message manager, no window or device.
+        juce::ScopedJuceInitialiser_GUI init;
         std::string line;
         std::getline(std::cin, line);
         auto job = juce::JSON::parse(juce::String::fromUTF8(line.c_str()));
@@ -301,3 +305,8 @@ int main() {
         return 1;
     }
 }
+} // namespace wave::probe
+
+#if !WAVE_PROBE_EDITOR
+int main() { return wave::probe::run(); }
+#endif

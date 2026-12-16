@@ -9,9 +9,26 @@ import unittest
 from unittest.mock import patch
 
 if __package__:
-    from . import build
+    from . import build, check
 else:
     import build
+    import check
+
+
+class ExportTests(unittest.TestCase):
+    def test_only_format_entry_points_are_public(self):
+        for factory, expected in (
+            ("WaveWabcAUFactory", "_WaveWabcAUFactory\n"),
+            (None, "_GetPluginFactory\n_bundleEntry\n_bundleExit\n"),
+        ):
+            with self.subTest(factory=factory), patch.object(check.subprocess, "run") as nm:
+                nm.return_value = SimpleNamespace(returncode=0, stdout=expected)
+                check.check_exports("Delay", factory)
+                self.assertEqual(nm.call_args.args[0], ["/usr/bin/nm", "-gUj", "Delay"])
+                for invalid in ("", "_JuceAUFactory\n", expected + "__ZN4juce3varD1Ev\n"):
+                    nm.return_value.stdout = invalid
+                    with self.assertRaisesRegex(ValueError, "exports"):
+                        check.check_exports("Delay", factory)
 
 
 class BuildTests(unittest.TestCase):
