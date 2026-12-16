@@ -119,6 +119,68 @@ fn centroid_sees_late_changes() {
 }
 
 #[test]
+fn spectral_shape_conserves_energy_at_every_clip_length() {
+    // Parseval over both real channels, including DC and Nyquist. Exercise
+    // irregular hop boundaries, short files and both periodic and open ends.
+    for n in [
+        1, 2, 7, 8, 9, 15, 16, 17, 31, 111, 255, 256, 511, 1023, 2047, 2048, 2049, 4095, 4096,
+        4097, 6143, 6144, 8193, 19680, 48000,
+    ] {
+        let left = signal(n, |t| (TAU * (31. + 6500. * t) * t).cos() + 0.15);
+        let right: Vec<_> = (0..n)
+            .map(|i| if i % 2 == 0 { 0.25 } else { -0.25 })
+            .collect();
+        let power = spectral::shape_power(&left, &right);
+        let energy = left
+            .iter()
+            .chain(&right)
+            .map(|&x| f64::from(x).powi(2))
+            .sum::<f64>();
+        let recovered = power.iter().sum::<f64>() / (2 * (power.len() - 1)) as f64;
+        assert!(
+            (recovered / energy - 1.).abs() < 1e-12,
+            "n={n}: {energy} vs {recovered}"
+        );
+    }
+}
+
+#[test]
+fn endpoint_click_dominates_a_quiet_tone_in_analyze_and_decay() {
+    // Putting a sine and click in separate channels makes the power sum
+    // analytic. There is no cross term or assumption about their phase.
+    let quiet = signal(48000, |t| 1e-4 * (TAU * 375. * t).sin());
+    let tone_energy = 0.5 * quiet.len() as f64 * 1e-8;
+    let expected = (12000. + tone_energy * 375.) / (1. + tone_energy);
+    let mut pulse = vec![0.; quiet.len()];
+    for frame in [0, 1, 64, 2048, 23999, 47999] {
+        pulse[frame] = 1.;
+        let result = analyze(&quiet, &pulse, SR).unwrap();
+        let period = period_metrics(&quiet, &pulse, SR).unwrap();
+        near(&result["centroid_hz"], expected, 0.001);
+        near(&result["rolloff_95_hz"], 22_800., 6.);
+        near(
+            &result["band_power_fractions"][4],
+            0.75 / (1. + tone_energy),
+            0.00025,
+        );
+        assert_eq!(result["centroid_hz"], period["centroid_hz"]);
+        pulse[frame] = 0.;
+    }
+}
+
+#[test]
+fn discontinuous_boundaries_do_not_turn_two_clicks_into_a_short_tone() {
+    for polarity in [-1., 1.] {
+        let mut clicks = vec![0.; 8192];
+        clicks[0] = 1.;
+        clicks[8191] = polarity;
+        let shape = spectral::summary(&clicks, &clicks, SR).unwrap();
+        assert!((shape.centroid_hz - 12000.).abs() < 1e-6);
+        assert!(shape.flatness > 0.999);
+    }
+}
+
+#[test]
 fn fft_and_stft_with_dc_and_nyquist_scaling() {
     let samples = signal(3072, |t| 0.25 * (TAU * 1500. * t).cos());
     let s = spectrum(&samples, SR, 1024).unwrap();

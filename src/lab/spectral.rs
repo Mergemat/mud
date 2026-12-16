@@ -105,22 +105,86 @@ pub(super) const EDGES: [f64; 4] = [80., 250., 2000., 6000.];
 /// Additional detail for spectrum, spectrogram and comparison reports.
 pub(super) const DIAGNOSTIC_EDGES_HZ: [f64; 6] = [80., 250., 500., 2000., 6000., 12000.];
 
-/// Stereo power over the entire clip. For z = L+iR, the power sum across
-/// opposite frequencies cancels the cross term between the two real inputs.
-pub(super) fn summary(left: &[f32], right: &[f32], rate: u32) -> Option<Summary> {
-    let width = left.len().min(4096);
-    let size = width.next_power_of_two().max(16);
-    let window = hann(width);
+// A complete cycle can be joined without introducing the artificial step
+// of zero padding. Reject a join whose second difference exceeds the range
+// measured inside the adjacent blocks. Exclude the endpoint samples from
+// that reference, so two unrelated edge clicks cannot validate one another.
+fn smooth_join(x: &[f32], reach: usize) -> bool {
+    let n = x.len();
+    if n < 5 {
+        return false;
+    }
+    let bend = |a: f32, b: f32, c: f32| (f64::from(a) - 2. * f64::from(b) + f64::from(c)).abs();
+    let seam = bend(x[n - 2], x[n - 1], x[0]).max(bend(x[n - 1], x[0], x[1]));
+    let inside = &x[1..n - 1];
+    let width = reach.min(inside.len());
+    inside[..width]
+        .windows(3)
+        .chain(inside[inside.len() - width..].windows(3))
+        .any(|w| bend(w[0], w[1], w[2]) >= seam)
+}
+
+/// Folded power for whole-clip statistics, separate from the calibrated Hann
+/// tone display. Divide the clip into almost equal hops, each covered by two
+/// complementary ramps. Each sample contributes its energy once, even at
+/// the endpoints or when the last hop would otherwise be nearly empty.
+pub(super) fn shape_power(left: &[f32], right: &[f32]) -> Vec<f64> {
+    let n = left.len();
+    let size = n.min(4096).next_power_of_two().max(16);
+    let hops = n.div_ceil(size / 2);
+    let width = n / hops;
+    let extra = n % hops;
+    let boundary = |i: usize| i * width + i.min(extra);
+    // For a block of length h, rise²[i] + rise²[h - 1 - i] = 1.
+    let ramps = [width, width + 1].map(|h| {
+        (0..h)
+            .map(|i| {
+                let theta = PI * 0.5 * (i as f64 + 0.5) / h as f64;
+                (PI * 0.5 * theta.sin().powi(2)).sin()
+            })
+            .collect::<Vec<_>>()
+    });
     let mut fft = Transform::new(size);
     let mut power = vec![0.; size / 2 + 1];
-    for start in starts(left.len(), width) {
-        fft.stereo(left, right, &window, start);
+    let mut add = |rise: std::ops::Range<usize>, fall: std::ops::Range<usize>| {
+        let middle = rise.len();
+        let end = middle + fall.len();
+        for (slice, span) in [(0..middle, rise), (middle..end, fall)] {
+            if span.is_empty() {
+                continue;
+            }
+            let ramp = &ramps[span.len() - width];
+            for (i, k) in slice.zip(span) {
+                let weight = ramp[if i < middle { i } else { end - 1 - i }];
+                fft.bins[i] = Complex64::new(left[k] as f64, right[k] as f64) * weight;
+            }
+        }
+        fft.bins[end..].fill(Complex64::default());
+        fft.run();
+        // For z = L+iR, opposite frequencies cancel the cross term.
         power[0] += fft.bins[0].norm_sqr();
         power[size / 2] += fft.bins[size / 2].norm_sqr();
         for (i, p) in power.iter_mut().enumerate().take(size / 2).skip(1) {
             *p += fft.bins[i].norm_sqr() + fft.bins[size - i].norm_sqr();
         }
+    };
+    for i in 1..hops {
+        add(boundary(i - 1)..boundary(i), boundary(i)..boundary(i + 1));
     }
+    let first = 0..boundary(1);
+    let last = boundary(hops - 1)..n;
+    if hops > 1 && smooth_join(left, width) && smooth_join(right, width) {
+        add(last, first);
+    } else {
+        add(last, 0..0);
+        add(0..0, first);
+    }
+    power
+}
+
+pub(super) fn summary(left: &[f32], right: &[f32], rate: u32) -> Option<Summary> {
+    let power = shape_power(left, right);
+    let size = (power.len() - 1) * 2;
     let total = power.iter().sum::<f64>();
     if total == 0. {
         return None;
