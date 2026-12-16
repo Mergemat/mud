@@ -1000,6 +1000,7 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
                 case.as_deref(),
                 *replay,
                 out.as_deref(),
+                display,
             )?
         }
         Bench {

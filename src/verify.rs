@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, hint::black_box, path::Path, time::Instant};
 
+mod bands;
 mod stress;
 pub use stress::StressId;
 
@@ -104,14 +105,21 @@ type Expectations = BTreeMap<String, [f64; 2]>;
 struct WindowCheck {
     start: f64,
     end: f64,
+    #[serde(default)]
     expect: Expectations,
+    #[serde(default)]
+    bands: Vec<bands::Check>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Case {
     name: String,
-    signal: String,
+    signal: Option<String>,
+    input: Option<std::path::PathBuf>,
+    fft: Option<usize>,
+    #[serde(default)]
+    bands: Vec<bands::Check>,
     #[serde(default)]
     set: Vec<String>,
     #[serde(default)]
@@ -134,7 +142,7 @@ struct Case {
 
 fn run_case(case: &Case, c: &Compiled, engine: &Engine) -> Result<(Value, Audio)> {
     ensure!(
-        !case.expect.is_empty() || !case.windows.is_empty(),
+        !case.expect.is_empty() || !case.windows.is_empty() || !case.bands.is_empty(),
         "no assertions in {}",
         case.name
     );
@@ -144,14 +152,63 @@ fn run_case(case: &Case, c: &Compiled, engine: &Engine) -> Result<(Value, Audio)
         case.name,
         audio::MAX_WINDOWS
     );
-    let mut audio = Audio::generate(
-        &case.signal,
-        case.seconds.unwrap_or(1.),
-        case.rate.unwrap_or(48000),
-        case.freq.unwrap_or(1000.),
-        case.amp.unwrap_or(0.5),
-        1,
-    )?;
+    let mut audio = match (&case.signal, &case.input) {
+        (Some(signal), None) => Audio::generate(
+            signal,
+            case.seconds.unwrap_or(1.),
+            case.rate.unwrap_or(48000),
+            case.freq.unwrap_or(1000.),
+            case.amp.unwrap_or(0.5),
+            1,
+        )?,
+        (None, Some(input)) => {
+            ensure!(
+                case.amp.is_none() && case.freq.is_none(),
+                "{}: amp and freq apply to generated signals only",
+                case.name
+            );
+            let (audio, _) = Audio::read_region(input, 0., case.seconds, |_, _| (0, 0))?;
+            ensure!(
+                case.rate.is_none_or(|r| r == audio.rate),
+                "{}: rate must match input ({} Hz)",
+                case.name,
+                audio.rate
+            );
+            audio
+        }
+        _ => anyhow::bail!("{}: choose exactly one signal or input WAV", case.name),
+    };
+    let mut intervals = Vec::with_capacity(case.windows.len());
+    for item in &case.windows {
+        let span = audio::Window {
+            start: item.start,
+            end: item.end,
+        };
+        let label = || format!("{} [{}..{}s)", case.name, span.start, span.end);
+        let range = span.frames(audio.rate).with_context(label)?;
+        ensure!(
+            range.end <= audio.frames(),
+            "{}: end frame {} exceeds {} rendered frames",
+            label(),
+            range.end,
+            audio.frames()
+        );
+        ensure!(
+            !item.expect.is_empty() || !item.bands.is_empty(),
+            "{}: window has no assertions",
+            label()
+        );
+        for key in ["faults", "latency_samples"] {
+            ensure!(
+                !item.expect.contains_key(key),
+                "{}: {key} belongs in the whole-case expect",
+                label()
+            );
+        }
+        intervals.push(range);
+    }
+    let plan = bands::Plan::new(case, &audio, &intervals)?;
+    let dry = plan.active().then(|| audio.clone());
     let events = audio::events(c, &case.at, &audio)?;
     let mut k = engine.prepare(audio.rate)?;
     let tap = case
@@ -187,26 +244,8 @@ fn run_case(case: &Case, c: &Compiled, engine: &Engine) -> Result<(Value, Audio)
         // Render once. Only analysis is scoped to a slice. This preserves
         // the effect's prior history, feedback and sample-offset automation.
         let mut windows = Vec::with_capacity(case.windows.len());
-        for item in &case.windows {
-            let span = audio::Window {
-                start: item.start,
-                end: item.end,
-            };
-            let label = format!("{} [{}..{}s)", case.name, span.start, span.end);
-            let range = span.frames(audio.rate).with_context(|| label.clone())?;
-            ensure!(
-                range.end <= audio.frames(),
-                "{label}: end frame {} exceeds {} rendered frames",
-                range.end,
-                audio.frames()
-            );
-            ensure!(!item.expect.is_empty(), "{label}: window has no assertions");
-            for key in ["faults", "latency_samples"] {
-                ensure!(
-                    !item.expect.contains_key(key),
-                    "{label}: {key} belongs in the whole-case expect"
-                );
-            }
+        for (item, range) in case.windows.iter().zip(intervals) {
+            let label = format!("{} [{}..{}s)", case.name, item.start, item.end);
             let values = check_metrics(&label, &item.expect, &audio, range.clone(), None)?;
             windows.push(json!({"start_frame":range.start,"end_frame":range.end,"values":values}));
         }
@@ -218,6 +257,9 @@ fn run_case(case: &Case, c: &Compiled, engine: &Engine) -> Result<(Value, Audio)
         case.name,
         k.faults()
     );
+    if let Some(reference) = dry {
+        plan.check(&reference, &audio, &mut result)?;
+    }
     Ok((result, audio))
 }
 
@@ -274,7 +316,13 @@ fn check_metrics<'a>(
     Ok(values)
 }
 
-fn load_suite(path: &Path, suite: Option<&Path>, name: Option<&str>) -> Result<Vec<Case>> {
+fn load_suite(
+    path: &Path,
+    suite: Option<&Path>,
+    name: Option<&str>,
+    out: Option<&Path>,
+    display: &crate::protocol::Display,
+) -> Result<Vec<Case>> {
     let sibling = path.with_extension("test.json");
     let p = suite.unwrap_or(&sibling);
     if suite.is_none() && !p.try_exists()? {
@@ -299,6 +347,35 @@ fn load_suite(path: &Path, suite: Option<&Path>, name: Option<&str>) -> Result<V
             p.display()
         );
     }
+    // Resolve only selected cases. WAV fixtures travel with the suite and
+    // stay inside its directory even when reached through a symbolic link.
+    for case in &mut tests {
+        if let Some(path) = &mut case.input {
+            let root = std::path::absolute(p)?.parent().unwrap().canonicalize()?;
+            ensure!(
+                path.is_relative()
+                    && path
+                        .extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case("wav")),
+                "{}: input must be a WAV relative to the suite",
+                case.name
+            );
+            let src = root
+                .join(&path)
+                .canonicalize()
+                .with_context(|| format!("{}: reading {}", case.name, path.display()))?;
+            ensure!(
+                src.starts_with(&root) && src.is_file(),
+                "{}: expected a WAV inside the suite directory",
+                case.name
+            );
+            if let Some(dst) = out {
+                crate::protect(&src, dst)?;
+            }
+            display.protect_input(&src)?;
+            *path = src;
+        }
+    }
     Ok(tests)
 }
 
@@ -308,6 +385,7 @@ pub fn test(
     name: Option<&str>,
     replay: Option<StressId>,
     out: Option<&Path>,
+    display: &crate::protocol::Display,
 ) -> Result<Value> {
     let c = compiler::compile(path)?;
     ensure!(
@@ -315,7 +393,7 @@ pub fn test(
         "choose either an authored case or a stress replay"
     );
     let tests = if replay.is_none() {
-        load_suite(path, suite, name)?
+        load_suite(path, suite, name, out, display)?
     } else {
         Vec::new()
     };

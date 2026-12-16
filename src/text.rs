@@ -65,6 +65,21 @@ fn val(v: &Value, key: &str) -> String {
 fn array(v: &Value) -> &[Value] {
     v.as_array().map(Vec::as_slice).unwrap_or_default()
 }
+fn band_checks(out: &mut String, scope: &Value) {
+    for b in array(&scope["bands"]) {
+        let _ = write!(
+            out,
+            "  {}–{} Hz {} {} dB",
+            show(&b["hz"][0]),
+            show(&b["hz"][1]),
+            val(b, "channel"),
+            match b["gain_db"].as_f64() {
+                Some(gain) if gain != 0. && gain.abs() < 0.0005 => format!("{gain:.2e}"),
+                _ => decimal(&b["gain_db"], 3),
+            }
+        );
+    }
+}
 fn param(v: &Value, key: &str) -> String {
     // Model values are f32. Preserve the shortest round-trippable spelling.
     v[key]
@@ -547,14 +562,18 @@ pub fn format(action: &Action, v: &Value) -> String {
                 if case["values"].as_object().is_some_and(|v| !v.is_empty()) {
                     let _ = write!(out, "  {}", val(case, "values"));
                 }
+                band_checks(&mut out, case);
                 for w in array(&case["windows"]) {
                     let _ = write!(
                         out,
-                        "\n  frames [{}..{})  {}",
+                        "\n  frames [{}..{})",
                         val(w, "start_frame"),
-                        val(w, "end_frame"),
-                        val(w, "values")
+                        val(w, "end_frame")
                     );
+                    if w["values"].as_object().is_some_and(|v| !v.is_empty()) {
+                        let _ = write!(out, "  {}", val(w, "values"));
+                    }
+                    band_checks(&mut out, w);
                 }
             }
             out

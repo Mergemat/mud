@@ -2,12 +2,14 @@
   {
     "name": "Reduce the focused resonance by about 9 dB",
     "signal": "sine", "freq": 3200, "align": true,
-    "expect": {"rms_dbfs": [-18.1, -17.8], "latency_samples": [2048, 2048]}
+    "expect": {"rms_dbfs": [-18.1, -17.8], "latency_samples": [2048, 2048]},
+    "bands": [{"hz":[3000,3600], "gain_db":[-9.05,-8.75]}]
   },
   {
     "name": "Keep air above the target",
     "signal": "sine", "freq": 16000, "align": true, "block": 239,
-    "expect": {"rms_dbfs": [-9.04, -9.02], "clipped_samples": [0, 0]}
+    "expect": {"rms_dbfs": [-9.04, -9.02], "clipped_samples": [0, 0]},
+    "bands": [{"hz":[11000,19000], "gain_db":[-0.05,0.05]}]
   },
   {
     "name": "Leave bass alone",

@@ -62,13 +62,13 @@ Sources include impulse, sine, two-tone, sweep, pink, square, silence and an ori
 
 ## Tests
 
-Optional `Name.test.json` sits beside `Name.wave`. Each case specifies an input and inclusive metric bounds. Adapt the bounds to your effect.
+Optional `Name.test.json` sits beside `Name.wave`. Choose `signal` or `input` (a WAV inside the suite directory). Bounds are inclusive. Adapt them to your effect.
 
 ```json
 [{"name":"finite demo","signal":"demo","seconds":3,"expect":{"faults":[0,0],"clipped_samples":[0,0]}}]
 ```
 
-Use dotted keys like dynamics.balance_db or band_power_fractions.3. Check latency_samples for declared delay. Use "align": true to compensate FFT or oversampling delay. Set `bpm` to simulate host tempo. Other keys are `rate`, `block`, `amp`, `freq`, `tap`, `set` (e.g. `["level=-3"]`), `at` (e.g. `["1:level=-6"]`) and `windows`. See `wave guide assertions`. `wave test FILE` runs all checks. `wave test FILE --case "finite demo" --out demo.wav` runs one named case and saves its passing output.
+Use dotted keys like dynamics.balance_db or band_power_fractions.3. Check latency_samples for declared delay. Use "align": true to compensate FFT or oversampling delay. Set `bpm` to simulate host tempo. Other keys are `rate`, `block`, `amp`, `freq`, `tap`, `set` (e.g. `["level=-3"]`), `at` (e.g. `["1:level=-6"]`) and `windows`. See `wave guide assertions` for time slices and `wave guide band-test` for gain by frequency. `wave test FILE` runs all checks. `wave test FILE --case "finite demo" --out demo.wav` runs one named case and saves its passing output.
 
 ## Assertions
 
@@ -79,6 +79,16 @@ Check sections of the same render with up to 16 windows. Use half-open seconds [
 ```
 
 side_peak checks the largest absolute (L−R)/2 across every frame. mid_rms checks that the center stays audible. Read `--fields cases.0.windows` for exact frame boundaries and measured values. `peak_frame` is relative to its slice.
+
+## Band assertions
+
+Use `bands` on a test or inside a window. Each check measures the stereo RMS gain from dry input to output or tap, like `compare --bands`. Set `align` for delayed processors. An optional `channel` selects left, right, mid or side. Both levels must reach −120 dBFS. Up to 16 distinct ranges per test share one filter bank. Case `fft` defaults to 4096.
+
+```json
+[{"name":"keep air","input":"audio/ref.wav","align":true,"bands":[{"hz":[11000,19000],"gain_db":[-0.05,0.05]}]}]
+```
+
+Use a relative WAV path beside or below the suite. The recording supplies its rate and duration. Optional `seconds` selects a prefix. To generate a stimulus instead use `"signal":"stereo-noise"`. Read `--fields cases.0.bands.gain_db` or `--fields cases.0.windows.0.bands`.
 
 ## Stress replay
 

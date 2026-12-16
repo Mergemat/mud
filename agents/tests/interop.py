@@ -165,6 +165,10 @@ async def exercise(client, root, live, all_tools):
             await call("test", path=plugin, case="missing", out="absent.wav", failure=True)
             assert not (root / "absent.wav").exists()
             await call("test", path=plugin, case="--trim test", replay=key, failure=True)
+            suite.write_text(json.dumps([dict(name="bands", input="case.wav",
+                bands=[dict(hz=[300, 2500], gain_db=[-6.03, -6.02])])]))
+            gains = await call("test", path=plugin, case="bands", fields=["cases.0.bands.gain_db"])
+            assert math.isclose(gains["cases.0.bands.gain_db"][0], 20*math.log10(.5), abs_tol=1e-6)
         finally:
             suite.unlink()
     probe = await call("probe", path=plugin, hz=[997, 3200], db=[-12, -6], together=True,

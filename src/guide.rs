@@ -84,6 +84,9 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
         "impulse" | "noise" | "stereo-noise" | "sine" | "demo" => "Signals",
         "assert" | "assertion" | "test windows" | "side_peak" | "mid_peak" => "Assertions",
         "reset" => "State and smoothing",
+        "band-test" | "band tests" | "band test" | "test bands" | "band assertions" | "gain_db" => {
+            "Band assertions"
+        }
         "validator" => "Native validation",
         "audioworklet" => "Playback tests",
         "webgl" | "glsl" => "Shaders",

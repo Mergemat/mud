@@ -20,7 +20,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "test" => (
             "FILE [--suite Name.test.json --case NAME | --replay RATE/BLOCK[/stereo]] [--out WAV]",
-            "Checks reset, block boundaries and parameter extremes. --out saves the highest-peak automation run. --case NAME runs one exact named test without stress checks. Its --out saves the passing audio. --fields stress includes the exact initial and target settings. --replay 48000/31 or 48000/31/stereo runs one case, skipping suite and block comparisons. Adds Name.test.json when present. Each case takes name, signal, optional set/at arrays and expect, a map of numeric analyze metrics to inclusive [lo,hi]. Supports dotted keys and latency_samples. Set align to compensate latency. Use windows for timed checks (wave guide assertions).",
+            "Checks reset, block boundaries and parameter extremes. --out saves the highest-peak automation run. --case NAME runs one exact named test without stress checks. Its --out saves the passing audio. --fields stress includes the exact initial and target settings. --replay 48000/31 or 48000/31/stereo runs one case, skipping suite and block comparisons. Adds Name.test.json when present. Each case takes name, signal or input WAV, optional set/at, and expect bounds [lo,hi]. Use align for latency, windows for timed checks and bands for gain by frequency. See wave guide tests and wave guide band-test.",
         ),
         "render" => (
             "FILE --signal demo --seconds 10 --align --out wet.wav",

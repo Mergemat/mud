@@ -396,3 +396,45 @@ wave test examples/Sideways.wave --case "Collapse to mono after the width ramp" 
 In a test case, put up to 16 `{"start":0.265,"end":0.75,"expect":{"side_peak":[0,0],"mid_rms":[0.1,0.5]}}` entries in `windows`. The intervals can overlap. Each endpoint is independently rounded to the nearest frame. At 48 kHz this check includes frames 12,720 through 35,999. The end frame is excluded. Empty and out-of-bounds windows are errors. Timing follows the rendered audio, including latency unless `align` is true.
 
 The linear peak of the side channel is the largest absolute value of (left − right) / 2. It catches one bad frame even when the side RMS is small. The mid channel uses (left + right) / 2. Require a meaningful lower bound on its RMS so muting both channels fails the test. Use the same `side_peak`, `mid_peak`, `side_rms` and `mid_rms` fields with `wave analyze`. Measurements such as loudness or true peak start with fresh analysis state on each slice. Peak indices count from the slice start. Sample-peak failures give the absolute frame of the first maximum. In a full report, `side_peak_frame` and `mid_peak_frame` are null for a silent component. A recovered DSP fault anywhere fails the case.
+
+## Test gain by frequency
+
+Use a `bands` array inside a named case or a time window. The same
+filters, gain calculations and support threshold apply to `compare --bands`.
+The case retains the original dry signal only when a band check needs it.
+For example, measure bass, presence and air on a real recording.
+
+```json
+[{
+  "name": "soften presence",
+  "input": "audio/ref.wav",
+  "align": true,
+  "bands": [
+    {"hz": [40, 1500], "gain_db": [-0.1, 0.1]},
+    {"hz": [3000, 7000], "gain_db": [-4.5, -1.5]},
+    {"hz": [11000, 19000], "gain_db": [-0.05, 0.05]}
+  ]
+}]
+```
+
+`input` resolves relative to the directory containing the suite. Keep the
+WAV inside that directory or its subdirectories. Use either `input` or
+`signal`. An input keeps its sample rate. An explicit `rate` asserts that
+rate and `seconds` selects a prefix. The bounds include both endpoints.
+Use `align` to compensate declared latency before comparing or `tap` to
+check an observed signal.
+
+For a channel-specific reading include `"channel":"side"` in the same check.
+The alternatives are `stereo` (default, joint RMS), `left`, `right` and `mid`.
+A missing ratio fails the test. Both dry and processed levels of that
+component must reach −120 dBFS RMS. Use a peak or RMS assertion to test
+for silence. Up to 16 distinct passbands can share a run. The optional
+case `fft` sets the filter size, default 4096. Filters see the surrounding
+audio before the selected time window is measured.
+
+```sh
+wave test examples/Lumen.wave --case "Keep air above the target" --fields cases.0.bands.gain_db
+```
+
+For windows, query `cases.0.windows.0.bands`. A failed gain assertion names the
+frame range, frequency range, channel, measurement and expected bounds.
