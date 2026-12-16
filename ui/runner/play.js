@@ -24,13 +24,23 @@
     Object.defineProperty(window, name, { value: OfflinePlayer, configurable: false, writable: false });
 
   const errors = window === top ? [] : top.__waveUITest.errors;
-  function report(e) {
-    if (errors.length < 5)
-      errors.push({ code: 'WEB_PLAY', message: String(e?.message || e).slice(0, 300) });
+  function report(e, code = 'WEB_PLAY') {
+    if (errors.length >= 5) return;
+    const inTest = e?.sourceURL && e.sourceURL === window.__waveUITest?.scriptURL;
+    const location = inTest ? { inTest: true, line: e.line - 1, column: e.column } : {};
+    errors.push({ code, message: String(e?.message || e).slice(0, 300), ...location });
   }
   window.addEventListener('error', e => report(e.error || e.message || 'Player resource failed'), true);
   window.addEventListener('unhandledrejection', e => report(e.reason));
-  console.error = (...args) => report(args.map(String).join(' '));
+  function consoleFailure(args) {
+    if (errors.length >= 5) return;
+    const reason = args.length === 1 && args[0] instanceof Error
+      ? args[0] : new Error(args.map(String).join(' ') || 'console.assert');
+    errors.push({ code: 'UI_CONSOLE', message: reason.message, stack: reason.stack,
+      caller: window.__waveUITest?.scriptURL });
+  }
+  console.error = (...args) => consoleFailure(args);
+  console.assert = (ok, ...args) => { if (!ok) consoleFailure(args); };
   if (window !== top) return;
 
   const get = id => document.getElementById(id);
@@ -219,13 +229,18 @@
       if (test && i === 22) {
         // The graph is paused at a deterministic hardware-independent
         // sample. The UI and its message loop are still running.
-        const raw = JSON.stringify(await test(), (_, value) => {
-          if (typeof value === 'number' && !Number.isFinite(value))
-            throw Error('The test returned a non-finite number');
-          return value;
-        });
-        check(raw !== undefined, 'The test must return a JSON value');
-        script = JSON.parse(raw);
+        try {
+          const raw = JSON.stringify(await test(), (_, value) => {
+            if (typeof value === 'number' && !Number.isFinite(value))
+              throw Error('The test returned a non-finite number');
+            return value;
+          });
+          check(raw !== undefined, 'The test must return a JSON value');
+          script = JSON.parse(raw);
+        } catch (error) {
+          report(error, 'UI_SCRIPT');
+          return {};
+        }
       }
       await offline.resume.call(graph);
     }

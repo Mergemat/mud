@@ -36,8 +36,8 @@ pub fn command_output(cmd: &mut Command) -> Result<Output> {
     Ok(out)
 }
 
-pub fn editor(c: &Compiled) -> Result<String> {
-    let mut page = match &c.view {
+fn editor_parts(c: &Compiled) -> Result<(String, String)> {
+    let page = match &c.view {
         Some(path) => {
             fs::read_to_string(path).with_context(|| format!("view {}", path.display()))?
         }
@@ -49,21 +49,28 @@ pub fn editor(c: &Compiled) -> Result<String> {
     );
     let model = json!({"name":c.name,"params":c.params}).to_string();
     let bridge = include_str!("../ui/bridge.js").replace("__WAVE_SCHEMA__", &model);
+    Ok((page, bridge))
+}
+
+pub fn editor(c: &Compiled) -> Result<String> {
+    let (mut page, bridge) = editor_parts(c)?;
     let scripts = format!("<meta charset=\"utf-8\"><script>{bridge}\n</script>");
     let lc = page.to_ascii_lowercase();
-    if let Some(i) = lc.find("<head>").map(|i| i + 6).or_else(|| {
-        lc.find("<head ")
-            .and_then(|off| lc[off..].find('>').map(|end| off + end + 1))
-    }) {
-        page.insert_str(i, &scripts);
-    } else {
-        let start = if lc.trim_start().starts_with("<!doctype") {
-            lc.find('>').map_or(0, |i| i + 1)
-        } else {
-            0
-        };
-        page.insert_str(start, &scripts);
-    }
+    let start = lc
+        .find("<head>")
+        .map(|i| i + 6)
+        .or_else(|| {
+            lc.find("<head ")
+                .and_then(|off| lc[off..].find('>').map(|end| off + end + 1))
+        })
+        .unwrap_or_else(|| {
+            if lc.trim_start().starts_with("<!doctype") {
+                lc.find('>').map_or(0, |i| i + 1)
+            } else {
+                0
+            }
+        });
+    page.insert_str(start, &scripts);
     Ok(page)
 }
 
@@ -197,6 +204,99 @@ pub struct Capture {
     #[arg(long, default_value_t = 560)]
     height: u32,
 }
+
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct UiDiagnostic {
+    code: String,
+    message: String,
+    file: PathBuf,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    line: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    column: Option<usize>,
+}
+
+impl std::fmt::Display for UiDiagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let cwd = std::env::current_dir().unwrap_or_default();
+        write!(
+            f,
+            "{}",
+            self.file.strip_prefix(cwd).unwrap_or(&self.file).display()
+        )?;
+        if let Some(line) = self.line {
+            write!(f, ":{line}")?;
+            if let Some(column) = self.column {
+                write!(f, ":{column}")?;
+            }
+        }
+        write!(f, " [{}] {}", self.code, self.message)
+    }
+}
+impl std::error::Error for UiDiagnostic {}
+
+// Parse the first structured failure before limiting its message. A long JS
+// stack or a later console error must not displace the actual failing line.
+fn run_ui(cmd: &mut Command, input: &Path, script: Option<&Path>) -> Result<Value> {
+    let script = script
+        .map(|p| {
+            p.canonicalize()
+                .with_context(|| format!("reading test script {}", p.display()))
+        })
+        .transpose()?;
+    if let Some(path) = &script {
+        cmd.arg("--script").arg(path);
+    }
+    let output = cmd.output().context("starting the Wave WebKit runner")?;
+    if output.status.success() {
+        return serde_json::from_slice(&output.stdout).context("invalid WebKit report");
+    }
+    let error = output
+        .stderr
+        .rsplit(|b| *b == b'\n')
+        .find_map(|line| {
+            let mut report: Value = serde_json::from_slice(line).ok()?;
+            report.get_mut("error").map(Value::take)
+        })
+        .context(
+            "WebKit runner exited without a diagnostic. Check the Xcode command line tools.",
+        )?;
+    let code = error["code"].as_str().unwrap_or("UI_RUNNER");
+    let on_disk = error["file"].as_str().map(Path::new);
+    let test = script.as_deref().filter(|p| Some(*p) == on_disk);
+    let file = test.unwrap_or(input);
+    let page = cmd.get_args().next().map(Path::new);
+    let located = test.is_some() || (on_disk.is_some() && on_disk == page);
+    let coordinate = |key: &str| {
+        error[key]
+            .as_u64()
+            .filter(|n| located && *n > 0)
+            .map(|n| n as usize)
+    };
+    let mut message = error["message"]
+        .as_str()
+        .unwrap_or("WebKit validation failed")
+        .replace("wave-editor://local/editor.html", &file.to_string_lossy());
+    if let Some(page) = page.and_then(Path::to_str) {
+        message = message.replace(page, &file.to_string_lossy());
+    }
+    if message == "Script error." && test.is_none() {
+        message.push_str(" WebKit hid the frame location. Run wave snapshot on the .wave source to check its view.");
+    }
+    if message.len() > 512 {
+        message.truncate(message.floor_char_boundary(509));
+        message.push('…');
+    }
+    Err(UiDiagnostic {
+        code: code.to_owned(),
+        message,
+        file: file.to_path_buf(),
+        line: coordinate("line"),
+        column: coordinate("column"),
+    }
+    .into())
+}
+
 pub fn snapshot(
     file: &Path,
     capture: &Capture,
@@ -228,13 +328,16 @@ pub fn snapshot(
         || replay.history.is_some();
     let mut at = None;
     let mut count = 0;
+    let mut bridge = None;
+    let mut source = file.to_path_buf();
     let dir;
     let page = if player {
         ensure!(
             !simulate,
             "Use the .wave source for --time, --input, --history or --bpm. HTML previews use the embedded loop."
         );
-        file.canonicalize()?
+        source = file.canonicalize()?;
+        source.clone()
     } else {
         let c = crate::compiler::compile(file)?;
         for setting in sets {
@@ -242,7 +345,15 @@ pub fn snapshot(
         }
         dir = tempfile::tempdir()?;
         let path = dir.path().join("editor.html");
-        let mut view = editor(&c)?;
+        // Keep the original document's line and column numbers. WebKit
+        // installs the same bridge as the packaged editor at document start.
+        let (mut view, js) = editor_parts(&c)?;
+        let bootstrap = dir.path().join("bridge.js");
+        write_file(&bootstrap, js)?;
+        bridge = Some(bootstrap);
+        if let Some(view_path) = &c.view {
+            source = view_path.clone();
+        }
         if simulate {
             let (packets, time) = frames(&c, sets, replay)?;
             count = packets.as_array().unwrap().len();
@@ -258,7 +369,7 @@ pub fn snapshot(
     let resources = Resources::stage(sdk::VIEW)?;
     let mut cmd = Command::new(resources.file("ui/runner/run.sh"));
     cmd.env("WAVE_TOOLS_DIR", sdk::toolchain()?.canonicalize()?)
-        .arg(page)
+        .arg(&page)
         .arg("--width")
         .arg(capture.width.to_string())
         .arg("--height")
@@ -269,7 +380,9 @@ pub fn snapshot(
             .arg("--scale")
             .arg(capture.scale.to_string());
     }
-    if player {
+    if let Some(bridge) = bridge {
+        cmd.arg("--bridge").arg(bridge);
+    } else {
         cmd.arg("--player");
     }
     if count > 60 {
@@ -278,12 +391,7 @@ pub fn snapshot(
     for s in sets {
         cmd.arg("--set").arg(s);
     }
-    if let Some(p) = script {
-        cmd.arg("--script").arg(p.canonicalize()?);
-    }
-    let answer = command_output(&mut cmd)?;
-    let mut v: Value =
-        serde_json::from_slice(&answer.stdout).context("invalid UI runner response")?;
+    let mut v = run_ui(&mut cmd, &source, script)?;
     if let Some(time) = at {
         v["audio_time_s"] = json!(time);
         v["audio_updates"] = json!(count);
@@ -542,18 +650,11 @@ pub fn validate(c: &Compiled, settings: &Validation) -> Result<Value> {
         ensure!(cfg!(target_os = "macos"), "--play needs WebKit on macOS");
         let runner = Resources::stage(sdk::VIEW)?;
         let mut cmd = Command::new(runner.file("ui/runner/run.sh"));
+        let player = player.canonicalize()?;
         cmd.env("WAVE_TOOLS_DIR", sdk::toolchain()?.canonicalize()?)
-            .arg(player.canonicalize()?)
+            .arg(&player)
             .arg("--play");
-        if let Some(path) = &settings.script {
-            cmd.arg("--script").arg(
-                path.canonicalize()
-                    .with_context(|| format!("reading test script {}", path.display()))?,
-            );
-        }
-        let output = command_output(&mut cmd)?;
-        let result: Value =
-            serde_json::from_slice(&output.stdout).context("invalid playback report")?;
+        let result = run_ui(&mut cmd, &player, settings.script.as_deref())?;
         ensure!(
             ["ok", "continuous", "bypass", "wav_import", "restore"]
                 .iter()

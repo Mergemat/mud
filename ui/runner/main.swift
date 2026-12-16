@@ -15,8 +15,8 @@ The script may be one expression or an async function body returning a JSON valu
 
 func finish(_ report: JSON) -> Never {
     let errors = report["errors"] as? [JSON] ?? []
-    // The parent CLI keeps a bounded stderr tail. Leave the control inventory
-    // out of diagnostics so a long editor cannot obscure an assertion failure.
+    // Keep the report on one line so the CLI can distinguish a diagnostic
+    // from any warnings the platform may also have written to stderr.
     var result: JSON = errors.isEmpty ? report : ["errors": errors, "error": errors[0]]
     result["ok"] = errors.isEmpty
     let stream = errors.isEmpty ? FileHandle.standardOutput : FileHandle.standardError
@@ -57,7 +57,7 @@ struct Options {
     let inputPath: String
     let scriptPath: String?
     let html: String
-    let test: String
+    let test: String?
     let probe: String
 
     init() {
@@ -65,6 +65,7 @@ struct Options {
         guard let pageJS = args.next() else { fail("UI_USAGE", usage) }
         var file: String?
         var script: String?
+        var bridge: String?
         while let arg = args.next() {
             func value() -> String {
                 guard let s = args.next(), !s.isEmpty, !s.hasPrefix("--") else {
@@ -99,6 +100,7 @@ struct Options {
                 }
                 changes.append(["id": String(pair[0]), "value": n])
             case "--script": script = value()
+            case "--bridge": bridge = value()
             case "--out":
                 let url = URL(fileURLWithPath: value())
                 guard url.pathExtension.lowercased() == "png" else { fail("UI_USAGE", "--out requires a .png path") }
@@ -112,7 +114,10 @@ struct Options {
         if play && (!changes.isEmpty || output != nil) {
             fail("UI_USAGE", "--play cannot be combined with --set or --out")
         }
-        for input in [file, script].compactMap({ $0 }) {
+        if bridge != nil && (player || play) {
+            fail("UI_USAGE", "Web players already include their own bridge")
+        }
+        for input in [file, script, bridge].compactMap({ $0 }) {
             if output?.standardizedFileURL == URL(fileURLWithPath: input).standardizedFileURL {
                 fail("UI_USAGE", "--out must differ from the input files")
             }
@@ -124,24 +129,35 @@ struct Options {
             fail("UI_USAGE", "Use the .html player from wave web, or the .wave source for editor snapshots")
         }
         let playJS = URL(fileURLWithPath: pageJS).deletingLastPathComponent().appendingPathComponent("play.js")
-        test = script.map { testFunction(read($0)) } ?? "null"
-        // Bind editor tests in the child frame's JS realm. Identical script
-        // bodies see the same document in editor and player snapshots.
-        let bind = player ? "\nif (window !== top) window.__waveUITest.script = \(test);" : ""
-        probe = read(play ? playJS.path : pageJS) + bind
+        test = script.map { testFunction(read($0), path: $0) }
+        probe = [read(play ? playJS.path : pageJS), bridge.map(read)]
+            .compactMap { $0 }.joined(separator: "\n")
     }
 }
 
 // Accept both IIFEs/expressions and explicit return statements. Syntax-check
 // without executing the test, so even a throwing gesture runs exactly once.
-func testFunction(_ source: String) -> String {
+func testFunction(_ source: String, path: String) -> String {
     let expression = source.replacingOccurrences(of: #";\s*$"#, with: "", options: .regularExpression)
     let candidate = "async () => (\n\(expression)\n)"
-    let context = JSGlobalContextCreate(nil)
-    let code = JSStringCreateWithCFString(candidate as CFString)
-    defer { JSStringRelease(code); JSGlobalContextRelease(context) }
-    if JSCheckScriptSyntax(context, code, nil, 1, nil) { return candidate }
-    return "async () => {\n\(source)\n}"
+    let body = "async () => {\n\(source)\n}"
+    let context = JSContext()!
+    var error: JSValueRef?
+    for variant in [candidate, body] {
+        let code = JSStringCreateWithCFString(variant as CFString)
+        defer { JSStringRelease(code) }
+        if JSCheckScriptSyntax(context.jsGlobalContextRef, code, nil, 1, &error) { return variant }
+    }
+    let exception = JSValue(jsValueRef: error, in: context)
+    var diagnostic: JSON = ["code": "UI_SCRIPT", "file": path,
+                            "message": exception?.toString() ?? "Invalid test script"]
+    if let line = exception?.forProperty("line")?.toInt32(), line > 1 {
+        // The closing brace may be where the parser detected an incomplete expression.
+        let count = source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count
+        diagnostic["line"] = min(Int(line) - 1, max(1, count))
+    }
+    if let col = exception?.forProperty("column")?.toInt32(), col > 0 { diagnostic["column"] = col }
+    finish(["errors": [diagnostic]])
 }
 
 // WebKit suspends requestAnimationFrame for an occluded view. Report visibility
@@ -173,6 +189,14 @@ final class RenderWindow: NSWindow {
         config.mediaTypesRequiringUserActionForPlayback = .all
         config.userContentController.addUserScript(WKUserScript(
             source: options.probe, injectionTime: .atDocumentStart, forMainFrameOnly: !options.play && !options.player))
+        if let test = options.test {
+            // A separate script gives author code a stable one-line prefix in
+            // every mode. Ask WebKit for its URL rather than assuming a script ID.
+            let target = options.player ? "window !== top" : "window === top"
+            let binding = "if (\(target)) { window.__waveUITest.scriptURL = new Error().sourceURL; window.__waveUITest.script = \(test); }"
+            config.userContentController.addUserScript(WKUserScript(
+                source: binding, injectionTime: .atDocumentStart, forMainFrameOnly: !options.player))
+        }
         view = WKWebView(frame: bounds, configuration: config)
         super.init()
         window.isReleasedWhenClosed = false
@@ -236,7 +260,7 @@ final class RenderWindow: NSWindow {
                 // Root the promise for WebKit even if a buggy test never resolves it.
                 """
                 const harness = window.__waveUITest;
-                harness.pending = \(options.player ? "harness.player(changes)" : "harness.run(changes, \(options.test))");
+                harness.pending = \(options.player ? "harness.player(changes)" : "harness.run(changes, harness.script)");
                 return await harness.pending;
                 """,
                 arguments: ["changes": options.changes], contentWorld: .page)
@@ -262,7 +286,22 @@ final class RenderWindow: NSWindow {
     func reportFailure(_ errors: [JSON]) -> Never {
         let diagnostics = errors.map { error in
             var result = error
-            if error["file"] as? String == origin.absoluteString {
+            // A failed console.assert constructs its Error inside the harness.
+            // Only use a frame tagged with this particular test's WebKit URL.
+            if let url = result.removeValue(forKey: "caller") as? String,
+               let stack = error["stack"] as? String,
+               let frame = stack.split(separator: "\n").first(where: { $0.contains("@\(url):") }) {
+                let location = frame.split(separator: ":").suffix(2)
+                if let line = location.first.flatMap({ Int($0) }), line > 1,
+                   let column = location.last.flatMap({ Int($0) }) {
+                    result["inTest"] = true
+                    result["line"] = line - 1
+                    result["column"] = column
+                }
+            }
+            if result.removeValue(forKey: "inTest") as? Bool == true {
+                result["file"] = options.scriptPath
+            } else if error["file"] as? String == origin.absoluteString {
                 result["file"] = options.inputPath
             } else if error["code"] as? String == "UI_SCRIPT" || error["file"] as? String == "undefined" {
                 result["file"] = options.scriptPath

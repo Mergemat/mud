@@ -88,3 +88,9 @@ A test can be a single JavaScript expression or an async function body with an e
 The direct runner prints one JSON object to stdout on success with `errors: []`. On failure it exits nonzero and writes JSON to stderr with `ok: false`, the first diagnostic in `error`, and up to 20 diagnostics in `errors`. It captures uncaught exceptions, failed resource loads, unhandled rejections, console errors and failed assertions. A stalled page or test yields `UI_TIMEOUT`. An existing PNG is preserved on failure.
 
 Run `python3 ui/runner/test.py -v` to check the runner against a temporary fixture built from the real bridge. This test needs no Rust or JUCE build.
+
+## Debug a failing script
+
+`wave snapshot FILE.wave --no-image --script test.js --json` returns the first error on stderr. A source snapshot installs the bridge at document start, so view positions refer to the original HTML file. Tests run in the editor for `snapshot` and in the player for `validate --web … --play`. An exception, a rejected promise, `console.error` or a failed `console.assert` can fail the check. A failed snapshot leaves the preceding image intact.
+
+`error.code` and `error.message` describe the failure. `file`, `line` and `column` locate the expression when WebKit supplies the coordinates. Some cross-frame errors in an HTML player hide the location. Repeat the snapshot with the `.wave` source to isolate the view. The compact, structured and `wave serve` interfaces report the same diagnostic.

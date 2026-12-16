@@ -5,6 +5,13 @@
   function record(code, reason, details = {}) {
     if (errors.length === 20) return;
     const message = String(reason?.message || reason);
+    const file = details.file || reason?.sourceURL;
+    const line = details.line || reason?.line, column = details.column || reason?.column;
+    if (file && file === window.__waveUITest?.scriptURL) {
+      details = { inTest: true, line: line - 1, column };
+    } else if (typeof file === "string" && !file.startsWith("user-script:")) {
+      details = { file, line, column };
+    }
     errors.push({ code, message, ...details, ...(reason?.stack && { stack: String(reason.stack) }) });
   }
   window.addEventListener("error", event => {
@@ -23,7 +30,9 @@
     console[method] = (...args) => {
       if (method === "error" || !args[0]) {
         const parts = method === "error" ? args : args.slice(1);
-        record("UI_CONSOLE", parts.map(String).join(" ") || "console." + method);
+        const reason = parts.length === 1 && parts[0] instanceof Error
+          ? parts[0] : new Error(parts.map(String).join(" ") || "console." + method);
+        record("UI_CONSOLE", reason, { caller: window.__waveUITest?.scriptURL });
       }
       original(...args);
     };

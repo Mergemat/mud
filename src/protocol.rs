@@ -940,6 +940,9 @@ pub fn diagnostic(e: &anyhow::Error) -> Value {
     if let Some(d) = e.downcast_ref::<compiler::Diagnostic>() {
         return json!(d);
     }
+    if let Some(d) = e.downcast_ref::<crate::product::UiDiagnostic>() {
+        return json!(d);
+    }
     let text = format!("{e:#}");
     json!({"code":"WAVE","message":text.chars().take(1000).collect::<String>()})
 }
