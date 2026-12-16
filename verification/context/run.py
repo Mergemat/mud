@@ -28,6 +28,20 @@ CASES = {
     "guide.syntax": "guide syntax",
     "guide.dsp": "guide dsp",
     "guide.ui": "guide ui",
+    "guide.api": "guide api",
+    "guide.interactions": "guide interactions",
+    "guide.outside": "guide outside_db",
+    "guide.mono": "guide mono",
+    "guide.player": "guide transport",
+    "guide.export": "guide export",
+    "guide.timeline": "guide timeline",
+    "guide.layouts": "guide layouts",
+    "guide.tail": "guide tail",
+    "describe.snapshot": "describe snapshot",
+    "describe.validate": "describe validate",
+    "describe.bench": "describe bench",
+    "editor.types": "ui Parallax.wave --out Wave.d.ts",
+    "editor.html": "ui Parallax.wave --out static.html",
     "guide.drag": "guide gestures",
     "guide.assertions": "guide assertions",
     "guide.meter": "guide meter",
@@ -121,6 +135,8 @@ def main(wave):
                        check=True, cwd=tmp)
         rows = {key: contents(wave, args, tmp) for key, args in CASES.items()}
         view_source = count((tmp / "View.html").read_bytes())
+        types = count((tmp / "Wave.d.ts").read_bytes())
+        preview = count((tmp / "static.html").read_bytes())
         artifact = tmp / "time.json"
         saved_bytes = artifact.stat().st_size
         with artifact.open() as f:
@@ -145,7 +161,7 @@ def main(wave):
                 cases=rows, bounded_cases=len(defaults), maximum_bytes=max(r["bytes"] for r in defaults),
                 median_tokens=statistics.median(r["tokens"] for r in defaults),
                 spectrogram={"on_disk_bytes": saved_bytes, "cells": 1875*513},
-                editable_view=view_source, mcp=catalog, ship_stdout=other,
+                editable_view=view_source, project_types=types, editor_html=preview, mcp=catalog, ship_stdout=other,
                 guide={p.name: count(p.read_bytes()) for p in sorted((ROOT / "guide").glob("*.md"))})
 
 

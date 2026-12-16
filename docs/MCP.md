@@ -224,8 +224,8 @@ These measurements compare the previous 21-tool adapter with the current profile
 | Profile | Tools | Array bytes | Array tokens | Response bytes 2025-11-25 | Response bytes 2026-07-28 |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Previous | 21 | 33,602 | 8,788 | 33,647 | 33,789 |
-| Default | 6 | 6,578 | 2,027 | 6,623 | 6,765 |
-| `--all-tools` | 24 | 45,059 | 11,970 | 45,104 | 45,246 |
+| Default | 6 | 6,678 | 2,052 | 6,723 | 6,865 |
+| `--all-tools` | 24 | 45,600 | 12,112 | 45,645 | 45,787 |
 
 The shared inputs have the same validation rules in both profiles. The default drops titles, per-field help and detailed output schemas. The array token counts use `tiktoken` 0.14.0, `o200k_base` and `encode_ordinary`. A client may reformat or cache definitions. Its model context usage and billing can differ. The [measurement script](../agents/tests/tool_cost.py) measures the current adapter or an existing executable. Only the optional `--tokens` flag needs the tokenizer.
 

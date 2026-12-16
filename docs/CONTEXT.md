@@ -23,25 +23,30 @@ report. For a complete column, use `--full --fields points.dbfs`.
 ## Observed cost
 
 The [measurement file](../reports/context.json) includes exact arguments,
-exit codes and the executable hash. On this build all 47 bounded examples
-fit within 932 bytes. The median was 150 tokens with `o200k_base`.
-The 1,024-byte default applies to ordinary results. Help, services,
+exit codes and the executable hash. On this build, 61 of the 66 examples used a byte
+budget. The largest of those replies was 941 bytes and their median
+was 170 tokens with `o200k_base`. The remaining five commands requested
+unbounded output. Ordinary results default to 1,024 bytes. Help, services,
 generated files and attached media have their own contracts.
 
 | Operation | Bytes | Tokens |
 | --- | ---: | ---: |
 | Valid source check | 0 | 0 |
 | Invalid units diagnostic | 57 | 18 |
-| Installed project landing page | 423 | 104 |
-| Authoring skill | 1,715 | 403 |
+| Installed project landing page | 424 | 104 |
+| Authoring skill | 2,045 | 482 |
 | `guide delay` | 396 | 95 |
-| `guide gestures` including a working dial | 821 | 205 |
+| `guide gestures` with a working dial | 821 | 205 |
 | `guide assertions` for transition tests | 710 | 187 |
 | `guide meter` | 750 | 164 |
+| `guide timeline` for playback checks | 819 | 207 |
+| `guide layouts` for resizing and chart labels | 682 | 170 |
+| `guide tail` for echo export | 416 | 107 |
+| `describe snapshot` | 715 | 195 |
 | `inspect Parallax.wave feedback` | 100 | 36 |
 | Parallax overview | 274 | 132 |
 | Parameter IDs and defaults as JSON | 152 | 59 |
-| All Parallax metadata | 6,863 | 2,434 |
+| All Parallax metadata | 6,863 | 2,453 |
 | One named author test | 95 | 30 |
 | Maximum stereo leak over a test interval | 53 | 19 |
 | Peak of one stress replay | 44 | 16 |
@@ -50,24 +55,31 @@ generated files and attached media have their own contracts.
 | Complete levels and time history as JSON | 60,048 | 23,725 |
 | Full text levels | 56,690 | 21,979 |
 | Same text with `--budget 2200` | 528 | 264 |
-| Complete levels requested with `--json --full --budget 2200` | 900 | 353 |
-| Stereo spectrum summary | 522 | 282 |
+| Full levels with `--json --full --budget 2200` | 900 | 353 |
+| Stereo spectrum summary | 521 | 282 |
 | Four frequencies and levels as JSON | 158 | 67 |
-| Complete stereo spectrum | 385,026 | 164,828 |
+| Complete stereo spectrum | 385,026 | 164,829 |
+| Spectrogram with automatic time sampling | 679 | 269 |
 | Two matrix cells as JSON | 76 | 37 |
 | Time of loudest window plus a saved matrix | 77 | 26 |
 
 `--budget` counts UTF-8 bytes, including the final newline. Wave selects
-a compact answer if the full output exceeds the specified size. It does
-not pad the answer. The table counts text returned to the caller, plus
-two explicitly opened files in the first few rows. The five offline reference
-pages total 8,795 tokens. Consult one guide section at a time.
+a compact answer if the full output exceeds the specified size. The table
+counts text returned to the caller, plus two explicitly opened files.
+The five offline reference pages total 11,112 tokens. One section usually
+answers a question about an operator or a measurement.
 
-The last row saved 961,875 measurements in a 16,154,695-byte JSON file.
+For editor work, `wave ui Parallax.wave --out Wave.d.ts` printed
+4 tokens and wrote 937 tokens of typed declarations.
+Opening the entire static HTML would cost 23,250 tokens.
+A fresh editable view from `wave new View.html` is 519 tokens.
+The last row in the table saved 961,875 measurements in a
+16,154,695-byte JSON file. The CLI printed just the time and path.
+
 The default profile for [MCP](MCP.md) exposes six tools, measured at
-2,027 tokens. Opting into all 24 tools costs 11,970 tokens for the tool
-definitions. Use local CLI commands for an occasional analysis if those
-extra schemas would take up the rest of a conversation.
+2,052 tokens for the definitions. Opting into all 24 tools costs
+12,112 tokens. Use the CLI for occasional analysis if the complete
+catalog would crowd out the task.
 
 For the timing and memory cost of selected cells see
 [the large file test](SPECTRAL.md#cost-of-a-lookup). For actual authoring
@@ -80,7 +92,7 @@ On the tiny project, one definition lookup took 108 bytes, its JSON form
 623 bytes, ordinary inspection 156 bytes and JSON inspection 5,176 bytes.
 This is why the first Wave response is small even when the caller requests
 JSON. The tasks and languages differ, so these are observations of output
-size, not a speed ranking.
+size. They do not establish relative speed.
 
 [Blood](https://github.com/anomalyco/blood) describes a compiler that
 tracks individual definitions. Wave exposes source definitions,
