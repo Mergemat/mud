@@ -154,7 +154,7 @@ fn hop_values(p: &Program) -> Vec<(&'static str, String)> {
     values
 }
 
-fn spread_stage(out: &mut String, p: &Program, controls: &str) {
+fn spread_stage(out: &mut String, p: &Program) {
     let mut names = hop_values(p)
         .into_iter()
         .map(|(_, name)| name)
@@ -169,9 +169,6 @@ fn spread_stage(out: &mut String, p: &Program, controls: &str) {
             if (stage == 0) {
                 sp.forward();
 "#);
-    for line in controls.lines() {
-        writeln!(out, "    {line}").unwrap();
-    }
     writeln!(out, "                pending = {{{}}};", names.join(", ")).unwrap();
     out.push_str(
         r#"                active = true;
@@ -306,12 +303,8 @@ pub(super) fn kernel(p: &Program) -> String {
             instruction(&mut out, "        ", inst, p);
         }
     }
-    let hop_controls = controls::begin_loop(&mut out, p);
-    for inst in &p.body {
-        if matches!(inst,Inst::Def(v,_) if v.rate == Rate::Frame) {
-            instruction(&mut out, "            ", inst, p);
-        }
-    }
+    let controls = controls::schedule(&mut out, p);
+    out.push_str("        for (int frame = 0; frame < frames; ++frame) {\n");
     if p.fft_size > 0 {
         out.push_str(
             r#"            const float dryL = clean(left[frame]);
@@ -322,17 +315,14 @@ pub(super) fn kernel(p: &Program) -> String {
             [[maybe_unused]] const float hopMs = float(Spectral::hop) * 1000.0f / sampleRate;
 "#,
         );
+        out.push_str(&controls);
         if p.spread {
-            spread_stage(&mut out, p, &hop_controls);
+            spread_stage(&mut out, p);
         } else {
             out.push_str(
                 r#"            if (!sp.due()) continue;
             sp.forward();
-"#,
-            );
-            out.push_str(&hop_controls);
-            out.push_str(
-                r#"            constexpr bool stereo = Stereo;
+            constexpr bool stereo = Stereo;
             for (int k = 0; k < Spectral::bins; ++k) {
 "#,
             );
@@ -367,6 +357,12 @@ pub(super) fn kernel(p: &Program) -> String {
             out.push_str("            sp.inverse();\n");
         }
     } else {
+        out.push_str(&controls);
+        for inst in &p.body {
+            if matches!(inst,Inst::Def(v,_) if v.rate == Rate::Frame) {
+                instruction(&mut out, "            ", inst, p);
+            }
+        }
         out.push_str(
             r#"            const float x[2] = {left[frame], Stereo ? right[frame] : left[frame]};
             for (int c = 0; c < (Stereo ? 2 : 1); ++c) {

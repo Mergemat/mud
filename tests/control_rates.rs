@@ -318,7 +318,12 @@ fn spectral_hops_capture_controls_once_and_reset_cleanly() {
     let dir = tmp.path();
     for split in ["", "spread"] {
         let src = source("", &SPECTRAL.replace("SPREAD", split));
-        assert!(compile_str(&src).unwrap().header.contains("controlDirty"));
+        assert!(
+            compile_str(&src)
+                .unwrap()
+                .header
+                .contains("ramp0.advance(count)")
+        );
         fs::write(dir.join("Rates.wave"), &src).unwrap();
         let reference = render(dir, "1", EVENTS, None);
         for block in ["31", "37", "1024"] {
@@ -333,5 +338,73 @@ fn spectral_hops_capture_controls_once_and_reset_cleanly() {
         );
         assert_eq!(result["faults"], 0);
         assert_eq!(result["max_block_delta"], 0.0);
+    }
+}
+
+#[test]
+fn spectral_ramps_match_explicit_targets_at_each_input_hop() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    // A 3 ms ramp takes 96 samples. Interrupt it on both sides of hop
+    // boundaries, including short callbacks that complete no hop at all.
+    let moves = [
+        (16, 1.0),
+        (64, -1.0),
+        (73, 0.75),
+        (100, -0.5),
+        (118, 1.0),
+        (172, -1.0),
+        (175, 0.5),
+        (281, -1.0),
+        (317, 1.0),
+        (576, -0.75),
+    ];
+    let event = |i: usize, x: f64| format!("{}:amount={}", i as f64 / 32000.0, x as f32);
+    let targets: Vec<_> = moves.iter().map(|&(i, x)| event(i, x)).collect();
+    let targets: Vec<_> = targets.iter().map(String::as_str).collect();
+    // Independent, sample-by-sample reference. The exact zero at frame
+    // 63 must take the nonnegative branch when the hop is 32 frames.
+    let mut expected = vec![];
+    let (mut start, mut goal, mut value, mut step) = (-1.0, -1.0, -1.0, 96);
+    for i in 0..1024 {
+        if let Some(&(_, next)) = moves.iter().find(|&&(frame, _)| frame == i) {
+            (start, goal, step) = (value, next, 0);
+        }
+        step = (step + 1).min(96);
+        value = start + (goal - start) * (f64::from(step) / 96.0);
+        expected.push(value);
+    }
+    assert_eq!(expected[63], 0.0);
+    for fft in [128, 512] {
+        let hop = fft / 4;
+        let snapshots: Vec<_> = (hop - 1..expected.len())
+            .step_by(hop)
+            .map(|i| event(i, expected[i]))
+            .collect();
+        let snapshots: Vec<_> = snapshots.iter().map(String::as_str).collect();
+        for split in ["", "spread"] {
+            let src = format!(
+                r#"
+                plugin Jump "Jmp1" {{
+                    param amount: Float = -1 in -1..1 smooth 3ms;
+                    state memory = 0;
+                    spectral {fft} {split} {{
+                        let held = select(amount >= 0, amount + 0.25, amount);
+                        memory = 0.4 * memory + 0.6 * held;
+                        mask = memory;
+                    }}
+                }}
+            "#
+            );
+            fs::write(dir.join("Rates.wave"), src.replace("smooth 3ms", "")).unwrap();
+            let reference = render(dir, "128", &snapshots, None);
+            fs::write(dir.join("Rates.wave"), src).unwrap();
+            for block in ["1", "31", "67", "1024"] {
+                assert!(
+                    reference == render(dir, block, &targets, None),
+                    "FFT {fft} {split}, block {block}"
+                );
+            }
+        }
     }
 }

@@ -60,13 +60,14 @@ private:
                 goal = x;
             }
         }
-        inline float advance() noexcept {
-            if (remaining != 0) {
+        inline float advance(int count = 1) noexcept {
+            if (remaining > 0) {
                 // Opposite endpoints cancel exactly at the zero crossing.
                 // Even the longest ramp takes < 2^28 steps, so a Float times
                 // either integer weight fits in a double. Keep the unrounded
                 // position for a possible retarget on the next sample.
-                if (--remaining == 0) current = goal;
+                remaining = std::max(0, remaining - count);
+                if (remaining == 0) current = goal;
                 else current = (start * remaining + double(goal) * (length - remaining)) * inverseLength;
             }
             return static_cast<float>(current);

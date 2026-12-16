@@ -113,7 +113,9 @@ fn partition<'a>(p: &Program, all: Group<'a>) -> Vec<Group<'a>> {
     result.into_iter().filter(|g| !g.ramps.is_empty()).collect()
 }
 
-pub(super) fn begin_loop(out: &mut String, p: &Program) -> String {
+/// Declare block-local controls and return their update code. Spectral
+/// processors run it after advancing the input history and before the FFT.
+pub(super) fn schedule(out: &mut String, p: &Program) -> String {
     let mut all = Group::default();
     for (i, param) in p.params.iter().enumerate() {
         if param.smooth_ms > 0.0 {
@@ -134,10 +136,10 @@ pub(super) fn begin_loop(out: &mut String, p: &Program) -> String {
         .take(MIN_COSTLY_OPS)
         .count()
         == MIN_COSTLY_OPS;
-    let defer = heavy && p.fft_size != 0;
+    let at_hops = p.fft_size != 0;
     let groups = if all.ramps.is_empty() {
         vec![]
-    } else if heavy && !defer && all.ramps.len() > 1 {
+    } else if heavy && !at_hops && all.ramps.len() > 1 {
         partition(p, all)
     } else {
         vec![all]
@@ -170,40 +172,37 @@ pub(super) fn begin_loop(out: &mut String, p: &Program) -> String {
             .unwrap();
         }
     }
-    // FFTs sample controls only at the end of each input hop. Advance the
-    // actual ramps each frame and defer pure expressions until that boundary.
-    // A fresh callback always advances frame zero, even for stationary ramps,
-    // so unsmoothed parameters and tempo changes also invalidate the result.
-    let mut hop = String::new();
-    if defer {
-        out.push_str("        bool controlDirty = false;\n");
-    }
-    out.push_str("        for (int frame = 0; frame < frames; ++frame) {\n");
+    let mut update = String::new();
     for (index, group) in groups.iter().enumerate() {
-        writeln!(out, "            if (frame < {}) {{", counter(index)).unwrap();
+        let (count, indent) = if at_hops {
+            // The first hop in a callback always refreshes its snapshot,
+            // including changes to plain parameters and tempo. Consume a
+            // final partial hop as well, so the next callback can retarget
+            // from its true starting point. Only complete hops need math.
+            out.push_str("        int controlsAt = 0;\n");
+            update.push_str(r#"            if (controlsAt < controlFrames && (frame + 1 == frames || sp.due())) {
+                const int count = frame + 1 - controlsAt;
+                controlsAt = frame + 1;
+"#);
+            ("count", "                    ")
+        } else {
+            writeln!(update, "            if (frame < {}) {{", counter(index)).unwrap();
+            ("", "                ")
+        };
         for i in &group.ramps {
-            writeln!(out, "                p{i} = ramp{i}.advance();").unwrap();
+            writeln!(update, "                p{i} = ramp{i}.advance({count});").unwrap();
         }
-        if defer {
-            out.push_str("                controlDirty = true;\n");
-            hop.push_str(
-                "            if (controlDirty) {\n                controlDirty = false;\n",
-            );
+        let guard = at_hops && !group.defs.is_empty();
+        if guard {
+            update.push_str("                if (sp.due()) {\n");
         }
-        let destination = if defer { &mut hop } else { &mut *out };
         for &(v, op) in &group.defs {
-            writeln!(
-                destination,
-                "                {} = {};",
-                var(v),
-                expression(op, p)
-            )
-            .unwrap();
+            writeln!(update, "{indent}{} = {};", var(v), expression(op, p)).unwrap();
         }
-        if defer {
-            hop.push_str("            }\n");
+        if guard {
+            update.push_str("                }\n");
         }
-        out.push_str("            }\n");
+        update.push_str("            }\n");
     }
-    hop
+    update
 }
