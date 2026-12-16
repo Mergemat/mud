@@ -2,7 +2,7 @@
   "schema": "wave.context.v1",
   "platform": "Darwin",
   "machine": "arm64",
-  "compiler_sha256": "036474018dcc59544356deedf85a61a6e9b3a44e88e35ad30cd8963deb15357f",
+  "compiler_sha256": "22af7e2eff9deedd01fddcb66c9cd5e1a74481ad889ea8d73d5618a3c8036c8d",
   "tiktoken": "0.14.0",
   "encoding": "o200k_base",
   "method": "Actual stdout or diagnostic stderr, UTF-8 including final newline, encode_ordinary. MCP counts compact tools arrays separately. Excludes file contents and model overhead.",
@@ -10,8 +10,8 @@
     "help": {
       "args": "--help",
       "exit": 0,
-      "bytes": 757,
-      "tokens": 190
+      "bytes": 773,
+      "tokens": 194
     },
     "guide": {
       "args": "guide",
@@ -19,11 +19,23 @@
       "bytes": 601,
       "tokens": 144
     },
+    "view.new": {
+      "args": "new View.html",
+      "exit": 0,
+      "bytes": 10,
+      "tokens": 3
+    },
+    "guide.fields": {
+      "args": "guide fields",
+      "exit": 0,
+      "bytes": 722,
+      "tokens": 176
+    },
     "guide.topics": {
       "args": "guide topics",
       "exit": 0,
-      "bytes": 882,
-      "tokens": 184
+      "bytes": 896,
+      "tokens": 186
     },
     "guide.syntax": {
       "args": "guide syntax",
@@ -40,8 +52,20 @@
     "guide.ui": {
       "args": "guide ui",
       "exit": 0,
-      "bytes": 731,
-      "tokens": 202
+      "bytes": 841,
+      "tokens": 226
+    },
+    "guide.drag": {
+      "args": "guide gestures",
+      "exit": 0,
+      "bytes": 821,
+      "tokens": 205
+    },
+    "guide.assertions": {
+      "args": "guide assertions",
+      "exit": 0,
+      "bytes": 710,
+      "tokens": 187
     },
     "guide.meter": {
       "args": "guide meter",
@@ -76,8 +100,8 @@
     "describe.test": {
       "args": "describe test",
       "exit": 0,
-      "bytes": 754,
-      "tokens": 167
+      "bytes": 795,
+      "tokens": 174
     },
     "small.check": {
       "args": "check Trim.wave",
@@ -159,8 +183,8 @@
     "levels.json": {
       "args": "analyze demo.wav --json",
       "exit": 0,
-      "bytes": 818,
-      "tokens": 331,
+      "bytes": 839,
+      "tokens": 337,
       "truncated": false
     },
     "levels.fields": {
@@ -173,9 +197,34 @@
     "levels.full": {
       "args": "analyze demo.wav --json --full",
       "exit": 0,
-      "bytes": 59941,
-      "tokens": 23688,
+      "bytes": 60048,
+      "tokens": 23725,
       "truncated": false
+    },
+    "levels.detail": {
+      "args": "analyze demo.wav --full",
+      "exit": 0,
+      "bytes": 56690,
+      "tokens": 21979
+    },
+    "levels.cap": {
+      "args": "analyze demo.wav --full --budget 2200",
+      "exit": 0,
+      "bytes": 528,
+      "tokens": 264
+    },
+    "levels.json.cap": {
+      "args": "analyze demo.wav --json --full --budget 2200",
+      "exit": 0,
+      "bytes": 900,
+      "tokens": 353,
+      "truncated": true
+    },
+    "levels.three": {
+      "args": "analyze demo.wav --fields lufs,true_peak_dbtp,rms_dbfs",
+      "exit": 0,
+      "bytes": 92,
+      "tokens": 42
     },
     "spectrum": {
       "args": "spectrum demo.wav --channel stereo",
@@ -186,8 +235,8 @@
     "spectrum.json": {
       "args": "spectrum demo.wav --channel stereo --json",
       "exit": 0,
-      "bytes": 859,
-      "tokens": 366,
+      "bytes": 902,
+      "tokens": 382,
       "truncated": false
     },
     "spectrum.tone": {
@@ -219,8 +268,8 @@
     "spectrogram.json": {
       "args": "spectrogram demo.wav --json",
       "exit": 0,
-      "bytes": 784,
-      "tokens": 300,
+      "bytes": 877,
+      "tokens": 330,
       "truncated": false
     },
     "spectrogram.grid": {
@@ -263,6 +312,13 @@
       "bytes": 95,
       "tokens": 30
     },
+    "test.window": {
+      "args": "test Sideways.wave --case \"Collapse to mono after the width ramp\" --json --fields cases.0.windows.1.values.side_peak",
+      "exit": 0,
+      "bytes": 53,
+      "tokens": 19,
+      "truncated": false
+    },
     "test.stress": {
       "args": "test Trim.wave --json --fields stress.case,stress.frame,stress.peak_dbfs",
       "exit": 0,
@@ -284,12 +340,16 @@
       "tokens": 150
     }
   },
-  "bounded_cases": 39,
+  "bounded_cases": 47,
   "maximum_bytes": 932,
-  "median_tokens": 144,
+  "median_tokens": 150,
   "spectrogram": {
     "on_disk_bytes": 16154695,
     "cells": 961875
+  },
+  "editable_view": {
+    "bytes": 2042,
+    "tokens": 519
   },
   "mcp": {
     "tokenizer": {
@@ -347,32 +407,36 @@
   },
   "guide": {
     "README.md": {
-      "bytes": 450,
-      "tokens": 115
+      "bytes": 423,
+      "tokens": 104
     },
     "SKILL.md": {
-      "bytes": 1558,
-      "tokens": 367
+      "bytes": 1715,
+      "tokens": 403
     },
     "audio.md": {
-      "bytes": 13446,
-      "tokens": 3477
+      "bytes": 14170,
+      "tokens": 3671
+    },
+    "index.md": {
+      "bytes": 501,
+      "tokens": 115
     },
     "language.md": {
       "bytes": 6925,
       "tokens": 1778
     },
     "products.md": {
-      "bytes": 3215,
-      "tokens": 731
+      "bytes": 3386,
+      "tokens": 768
     },
     "spectral.md": {
       "bytes": 3230,
       "tokens": 808
     },
     "views.md": {
-      "bytes": 6643,
-      "tokens": 1628
+      "bytes": 7273,
+      "tokens": 1770
     }
   }
 }

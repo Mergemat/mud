@@ -22,10 +22,14 @@ ENC = tiktoken.get_encoding("o200k_base")
 CASES = {
     "help": "--help",
     "guide": "guide",
+    "view.new": "new View.html",
+    "guide.fields": "guide fields",
     "guide.topics": "guide topics",
     "guide.syntax": "guide syntax",
     "guide.dsp": "guide dsp",
     "guide.ui": "guide ui",
+    "guide.drag": "guide gestures",
+    "guide.assertions": "guide assertions",
     "guide.meter": "guide meter",
     "guide.onSpectrum": "guide Wave.onSpectrum",
     "guide.delay": "guide delay",
@@ -47,6 +51,10 @@ CASES = {
     "levels.json": "analyze demo.wav --json",
     "levels.fields": "analyze demo.wav --json --fields peak_dbfs,rms_dbfs,lufs,true_peak_dbtp",
     "levels.full": "analyze demo.wav --json --full",
+    "levels.detail": "analyze demo.wav --full",
+    "levels.cap": "analyze demo.wav --full --budget 2200",
+    "levels.json.cap": "analyze demo.wav --json --full --budget 2200",
+    "levels.three": "analyze demo.wav --fields lufs,true_peak_dbtp,rms_dbfs",
     "spectrum": "spectrum demo.wav --channel stereo",
     "spectrum.json": "spectrum demo.wav --channel stereo --json",
     "spectrum.tone": "spectrum demo.wav --channel stereo --hz 3000",
@@ -60,6 +68,7 @@ CASES = {
     "spectrogram.saved": "spectrogram demo.wav --save time.json --json --fields summary.loudest.time_s",
     "test": "test Trim.wave",
     "test.named": 'test Parallax.wave --case "dry path retains the input impulse"',
+    "test.window": 'test Sideways.wave --case "Collapse to mono after the width ramp" --json --fields cases.0.windows.1.values.side_peak',
     "test.stress": "test Trim.wave --json --fields stress.case,stress.frame,stress.peak_dbfs",
     "test.replay": "test Trim.wave --replay 48000/31 --json --fields stress_peak",
     "probe": "probe Trim.wave --hz 220,880,4000 --db -18",
@@ -81,7 +90,10 @@ def contents(command, args, cwd):
         raise RuntimeError(f"{args} {result.returncode}, {result.stderr[:300]!r}")
     actual = result.stderr if failure else result.stdout
     info = dict(args=args, exit=result.returncode, **count(actual))
-    if "--full" not in args:
+    if "--budget" in args:
+        limit = int(shlex.split(args)[shlex.split(args).index("--budget") + 1])
+        assert info["bytes"] <= limit, info
+    elif "--full" not in args:
         assert info["bytes"] <= 1024, info
     if "--json" in args:
         value = json.loads(actual)
@@ -89,6 +101,8 @@ def contents(command, args, cwd):
         info["truncated"] = value.get("truncated", False)
         if "--fields" in args:
             assert not info["truncated"], info
+        if "--budget" in args:
+            assert info["truncated"] and "lufs" in value, info
     return info
 
 
@@ -98,7 +112,7 @@ def main(wave):
     os.environ.pop("WAVE_ROOT", None)
     with tempfile.TemporaryDirectory() as name:
         tmp = Path(name)
-        for example in ("Trim.wave", "Parallax.wave"):
+        for example in ("Trim.wave", "Parallax.wave", "Sideways.wave", "Sideways.test.json"):
             shutil.copyfile(ROOT / "examples" / example, tmp / example)
         shutil.copyfile(ROOT / "examples/Parallax.test.json", tmp / "Parallax.test.json")
         shutil.copytree(ROOT / "examples/parallax", tmp / "parallax")
@@ -106,6 +120,7 @@ def main(wave):
         subprocess.run([wave, "-q", "generate", "demo", "--seconds", "10", "--rate", "48000", "--out", "demo.wav"],
                        check=True, cwd=tmp)
         rows = {key: contents(wave, args, tmp) for key, args in CASES.items()}
+        view_source = count((tmp / "View.html").read_bytes())
         artifact = tmp / "time.json"
         saved_bytes = artifact.stat().st_size
         with artifact.open() as f:
@@ -117,7 +132,7 @@ def main(wave):
         response = subprocess.check_output([sys.executable, "-B", ROOT / "agents/tests/tool_cost.py",
                                             "--live", wave, "--tokens"], cwd=tmp)
         catalog = json.loads(response)
-    defaults = [r for r in rows.values() if "--full" not in r["args"]]
+    defaults = [r for r in rows.values() if "--full" not in r["args"] or "--budget" in r["args"]]
     ship = json.loads((ROOT / "reports/ship.json").read_text())
     other = {row["id"]: dict(bytes=row["stdout_bytes"], command=row["command"])
              for row in ship["commands"] if row["id"] in SHIP_KEYS}
@@ -130,7 +145,7 @@ def main(wave):
                 cases=rows, bounded_cases=len(defaults), maximum_bytes=max(r["bytes"] for r in defaults),
                 median_tokens=statistics.median(r["tokens"] for r in defaults),
                 spectrogram={"on_disk_bytes": saved_bytes, "cells": 1875*513},
-                mcp=catalog, ship_stdout=other,
+                editable_view=view_source, mcp=catalog, ship_stdout=other,
                 guide={p.name: count(p.read_bytes()) for p in sorted((ROOT / "guide").glob("*.md"))})
 
 

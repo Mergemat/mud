@@ -23,8 +23,8 @@ report. For a complete column, use `--full --fields points.dbfs`.
 ## Observed cost
 
 The [measurement file](../reports/context.json) includes exact arguments,
-exit codes and the executable hash. On this build all 39 bounded examples
-fit within 932 bytes. The median was 144 tokens with `o200k_base`.
+exit codes and the executable hash. On this build all 47 bounded examples
+fit within 932 bytes. The median was 150 tokens with `o200k_base`.
 The 1,024-byte default applies to ordinary results. Help, services,
 generated files and attached media have their own contracts.
 
@@ -32,22 +32,36 @@ generated files and attached media have their own contracts.
 | --- | ---: | ---: |
 | Valid source check | 0 | 0 |
 | Invalid units diagnostic | 57 | 18 |
+| Installed project landing page | 423 | 104 |
+| Authoring skill | 1,715 | 403 |
 | `guide delay` | 396 | 95 |
+| `guide gestures` including a working dial | 821 | 205 |
+| `guide assertions` for transition tests | 710 | 187 |
 | `guide meter` | 750 | 164 |
 | `inspect Parallax.wave feedback` | 100 | 36 |
 | Parallax overview | 274 | 132 |
 | Parameter IDs and defaults as JSON | 152 | 59 |
 | All Parallax metadata | 6,863 | 2,434 |
 | One named author test | 95 | 30 |
+| Maximum stereo leak over a test interval | 53 | 19 |
 | Peak of one stress replay | 44 | 16 |
 | Level summary | 488 | 256 |
 | Peak, RMS, LUFS and true peak as JSON | 138 | 60 |
-| Complete levels and time history | 59,941 | 23,688 |
+| Complete levels and time history as JSON | 60,048 | 23,725 |
+| Full text levels | 56,690 | 21,979 |
+| Same text with `--budget 2200` | 528 | 264 |
+| Complete levels requested with `--json --full --budget 2200` | 900 | 353 |
 | Stereo spectrum summary | 522 | 282 |
 | Four frequencies and levels as JSON | 158 | 67 |
 | Complete stereo spectrum | 385,026 | 164,828 |
 | Two matrix cells as JSON | 76 | 37 |
 | Time of loudest window plus a saved matrix | 77 | 26 |
+
+`--budget` counts UTF-8 bytes, including the final newline. Wave selects
+a compact answer if the full output exceeds the specified size. It does
+not pad the answer. The table counts text returned to the caller, plus
+two explicitly opened files in the first few rows. The five offline reference
+pages total 8,795 tokens. Consult one guide section at a time.
 
 The last row saved 961,875 measurements in a 16,154,695-byte JSON file.
 The default profile for [MCP](MCP.md) exposes six tools, measured at
