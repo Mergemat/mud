@@ -974,6 +974,62 @@ fn detail(out: &mut String, v: &Value) {
 
 fn compare(v: &Value) -> String {
     let mut focused = String::new();
+    if let Some(bands) = v["bands"].as_array() {
+        let timed = v["windows"].is_array();
+        let _ = write!(
+            focused,
+            "Focus  FFT {}  {} Hz/bin  RMS dBFS, gain dB\n     Low Hz    High Hz",
+            val(&bands[0], "fft_size"),
+            decimal(&bands[0]["bin_hz"], 3)
+        );
+        if timed {
+            focused.push_str("    Start s      End s");
+        }
+        focused.push_str("          A          B         Δ        B−A     L Δ     R Δ");
+        for row in bands {
+            let _ = write!(
+                focused,
+                "\n{:>11} {:>10}",
+                val(row, "low_hz"),
+                val(row, "high_hz")
+            );
+            if timed {
+                let _ = write!(
+                    focused,
+                    " {:>10} {:>10}",
+                    decimal(&row["start_s"], 6),
+                    decimal(&row["end_s"], 6)
+                );
+            }
+            let delta = row["gain_db"]
+                .as_f64()
+                .map(|g| {
+                    if g.abs() < 0.00005 && g != 0. {
+                        format!("{g:+.2e}")
+                    } else {
+                        format!("{g:+.4}")
+                    }
+                })
+                .unwrap_or_else(|| "–".into());
+            let _ = write!(
+                focused,
+                " {:>10} {:>10} {:>9} {:>10} {:>7} {:>7}",
+                decimal(&row["a"]["rms_dbfs"], 3),
+                decimal(&row["b"]["rms_dbfs"], 3),
+                delta,
+                decimal(&row["difference_dbfs"], 2),
+                signed(&row["left_gain_db"]),
+                signed(&row["right_gain_db"])
+            );
+            if !array(&row["warnings"]).is_empty() {
+                let _ = write!(focused, "  {}", val(row, "warnings"));
+            }
+        }
+        if v.get("a").is_none() {
+            return focused;
+        }
+        focused.push('\n');
+    }
     if let Some(windows) = v["windows"].as_array() {
         focused
             .push_str("start s    end s         Δ dB      L dB      R dB     B−A dBFS      corr");

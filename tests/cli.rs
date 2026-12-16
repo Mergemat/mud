@@ -1616,3 +1616,70 @@ fn installed_guide_answers_without_opening_pages_or_generated_code() {
     fail(d, &["guide", "not-a-wave-question"]);
     assert_eq!(fs::read_dir(d).unwrap().count(), 0);
 }
+
+#[test]
+fn compare_bands_reports_focus_levels_with_out_of_order_times_and_a_plot() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    for (name, amp) in [("dry.wav", "0.5"), ("wet.wav", "0.25")] {
+        ok(
+            dir,
+            &[
+                "generate",
+                "sine",
+                "--seconds",
+                "0.24",
+                "--freq",
+                "3000",
+                "--amp",
+                amp,
+                "--out",
+                name,
+            ],
+        );
+    }
+    let input = ["compare", "dry.wav", "wet.wav"];
+    let args = [
+        &input[..],
+        &[
+            "--bands",
+            "2500..3500,0..24000",
+            "--fft",
+            "1024",
+            "--window",
+            "0.1..0.18,0.01..0.04",
+        ],
+    ]
+    .concat();
+    let compact = ok(dir, &args);
+    assert_eq!(compact["count"], 4);
+    assert_eq!(compact["fft_size"], 1024);
+    assert_eq!(compact["columns"][6], "gain_db");
+    let fields = ok(
+        dir,
+        &[
+            &args[..],
+            &[
+                "--fields",
+                "bands.low_hz,bands.gain_db,bands.start_s,bands.a.rms_dbfs",
+                "--plot",
+                "bands.svg",
+            ],
+        ]
+        .concat(),
+    );
+    assert_eq!(fields["bands.start_s"], json!([0.1, 0.01, 0.1, 0.01]));
+    assert_eq!(fields["bands.low_hz"], json!([2500., 2500., 0., 0.]));
+    for level in fields["bands.gain_db"].as_array().unwrap() {
+        assert!((level.as_f64().unwrap() + 6.020599913).abs() < 1e-7);
+    }
+    let svg = fs::read_to_string(dir.join("bands.svg")).unwrap();
+    assert!(svg.contains("Passbands") && svg.contains("-6.0206"));
+    let preview = plain(dir, &args);
+    assert!(preview.contains("2500") && preview.contains("-6.0206"));
+    for bad in ["2.5..2", "0..25000", "0..inf", "0..NaN", "something"] {
+        fail(dir, &[&input[..], &["--bands", bad]].concat());
+    }
+    fail(dir, &[&input[..], &["--fft", "256"]].concat());
+    assert!(!dir.join("band.wav").exists());
+}

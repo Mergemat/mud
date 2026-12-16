@@ -1,0 +1,63 @@
+{
+  "schema": "wave.cirrus.v1",
+  "rate": 48000,
+  "fft": 4096,
+  "pairs": 7,
+  "hashes": {
+    "before": "1aee1fd564308f3656e13f8f42b11ba13b0dfc8737893d7f9c36acb94f98bfe3",
+    "after": "31135cecdb6337b24cd48828bd8c6bba84303fdfef8d570a5072db10a9a3e3ea",
+    "source": "1ff5bd25973f8a913d6c05a26dc217f93aabd1d2150d5d8cb2d1cc1eff248bd0",
+    "dry": "9bc542614ee7e3958ef70c9f6cc60f7ae8f594520f36263cfe36e09218b1de0d",
+    "wet": "f8ce39bf43757ece17b11a3f8735eaac6821c76aabb65d716aeaef28dc2a4f94"
+  },
+  "columns": [
+    "low_hz",
+    "high_hz",
+    "a_dbfs",
+    "b_dbfs",
+    "gain_db"
+  ],
+  "data": [
+    [
+      100,
+      1500,
+      -23.726137110670873,
+      -23.726137375968776,
+      -2.6529790484460074e-07
+    ],
+    [
+      3000,
+      5000,
+      -45.54414721744354,
+      -48.41852782543313,
+      -2.874380607989596
+    ],
+    [
+      5000,
+      7500,
+      -46.406105509660726,
+      -48.46146125154833,
+      -2.0553557418876127
+    ],
+    [
+      7500,
+      9500,
+      -49.510097936386835,
+      -50.14132927828968,
+      -0.6312313419028464
+    ],
+    [
+      11000,
+      18500,
+      -50.33541097952022,
+      -50.335411365188364,
+      -3.856681480338226e-07
+    ]
+  ],
+  "max_error_db": 4.867217739956686e-13,
+  "method": "Alternating order after warmup. Ten focus runs vs one compare. Includes process startup, reading, filtering and writing intermediate clips.",
+  "median_ms": {
+    "reference": 202.102,
+    "bands": 77.782
+  }
+}

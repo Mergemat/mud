@@ -128,3 +128,22 @@ independent NumPy check using separate real FFTs and measured overlap
 weights compared 140 random stereo cases across seven library sample
 rates. The largest absolute sample difference was 2.89 × 10⁻⁸ or less.
 These measurements apply to the tested inputs and hardware.
+
+## Compare several bands in one pass
+
+Choose up to 16 ranges in Hz. This command measures stereo RMS changes at the harshness band and in the upper treble.
+
+```sh
+wave compare dry.wav wet.wav --bands 3000..5000,11000..18500 --plot bands.png
+wave compare dry.wav wet.wav --bands 3000..5000,11000..18500 \
+  --window 0..0.04,0.1..0.2 --json --fields bands.start_s,bands.low_hz,bands.gain_db
+```
+
+Use aligned, equal-length inputs at the same sample rate. An unaligned residual includes timing differences. `wave render FILE --align` compensates the plugin's declared latency. The filtered measurements use the same stereo synthesis as `focus`. Each channel pair is transformed once per hop and used for all requested masks in the batch. For large FFTs, the masks run in groups to cap the overlap buffers at 32 MiB. The renderer measures each finalized hop directly. It writes no intermediate WAV files.
+
+- `--fft` sets the analysis and synthesis size. The default 4,096 samples gives a bin spacing of 11.71875 Hz at 48 kHz. Four-bin shoulders extend **outside** each passband. Overlapping bands cannot be summed to reconstruct overall power. A DC-to-Nyquist band uses the raw samples.
+- `--window` applies after filtering. Every band appears once per window in input order. This preserves the original FFT grid, the sound before the start of a selection and the tail at its end.
+- In the saved report, `bands.0.a.rms_dbfs` and `bands.0.b.rms_dbfs` are the input and output RMS values. `gain_db` is the level change. `difference_dbfs` measures the RMS of filtered B−A. An inverted waveform can have zero level change and a strong residual. `left_gain_db`, `right_gain_db`, `mid_gain_db` and `side_gain_db` resolve channel differences. Undefined ratios yield null.
+- Compact JSON has `columns` and `table`. Use `--fields bands.gain_db` for an ordered column, or `--save comparison.json` for all rows, the full comparison and every Welch bin. With `--plot` the shaded areas mark the passbands. The spectral curves average Hann-windowed power. Each band value below them is the RMS of a time-domain filtered signal, so it can differ from a single line on a curve. The plotted table shows up to 16 band and time combinations.
+
+The [Cirrus replay](../verification/trials/bands.py) measured five bands against ten separate `focus` calls. Median time over seven pairs fell from 202.1 to 77.8 ms. The [report](../reports/cirrus.json) records the inputs, measurement conventions and maximum disagreement of 4.87 × 10⁻¹³ dB. A [separate regression](../src/lab/focus.rs) covers padded edges, single samples, reversed selection order, silent channels and overlapping intervals.

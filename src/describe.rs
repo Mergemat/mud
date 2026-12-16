@@ -71,8 +71,8 @@ fn help(name: &str) -> (&'static str, &'static str) {
             "Integrated lufs, true_peak_dbtp, RMS, crest, width, correlation, band_power_fractions. dynamics.timeline, first_clip, loudest, worst_mono, warnings identify events in seconds. LUFS may be undefined for short or silent audio. --at selects a 50 ms interval (longer on very long files). points.0.momentary_lufs uses the 400 ms ending there. --save includes history.rows.",
         ),
         "compare" => (
-            "dry.wav wet.wav [--hz 3200,16000] [--plot change.png]",
-            "Aligned equal-length WAVs. --window 0.103..0.115,0.6..0.68 measures local RMS gain, e.g. windows.0.left_gain_db or windows.1.side_gain_db. Stereo Welch levels, change and B−A energy. Query up to 64 bins. points.0.hz reports actual frequency, points.0.delta_db is null below the input gate. detail.loss, detail.gain and detail.peak locate events. --save includes all detail.hz, a_dbfs, b_dbfs, delta_db and residual_dbfs bins. --difference diff.wav writes B−A. --match matched.wav level-matches B.",
+            "dry.wav wet.wav [--bands 3000..5000,11000..18500] [--plot change.png]",
+            "Aligned WAVs of equal length and rate. --bands measures RMS gain through the same filters as focus. --fft 4096. --fields bands.gain_db or bands.0.a.rms_dbfs. --window 0.103..0.115,0.6..0.68 limits measurements in seconds. With both, rows are band then window. --hz 3200,16000 queries stereo Welch bins. points.delta_db is null below the input gate. detail.loss, detail.gain and detail.peak locate changes. --save includes detail.hz, a_dbfs, b_dbfs, delta_db and residual_dbfs. --difference diff.wav writes B−A. --match matched.wav level-matches B.",
         ),
         "bench" => (
             "FILE --rate 48000 --block 128 --iterations 20000 --automate",

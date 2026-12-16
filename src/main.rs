@@ -267,6 +267,12 @@ enum Action {
         /// Inspect specific frequencies in the stereo Welch comparison
         #[arg(long, value_delimiter = ',')]
         hz: Vec<f64>,
+        /// Measure passbands in Hz using the same filters as focus, e.g. 3000..5000,11000..18500
+        #[arg(long, value_delimiter = ',')]
+        bands: Vec<lab::Band>,
+        /// FFT length for --bands (default 4096)
+        #[arg(long, requires = "bands")]
+        fft: Option<usize>,
         /// RMS change in exact regions of the aligned WAVs in seconds, e.g. 0.103..0.115,0.6..0.68
         #[arg(long, value_delimiter = ',')]
         window: Vec<experiments::Window>,
@@ -881,6 +887,8 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             a,
             b,
             hz,
+            bands,
+            fft,
             window,
             matched,
             difference,
@@ -906,19 +914,23 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
                     "use distinct plot and audio paths"
                 );
             }
-            let local = !window.is_empty()
+            let local = (!window.is_empty() || !bands.is_empty())
                 && matched.is_none()
                 && hz.is_empty()
                 && plot.is_none()
-                && display.can_limit_to(&["windows", "sample_rate", "frames"]);
+                && display.can_limit_to(&["windows", "bands", "sample_rate", "frames"]);
             let mut v = listening::comparison(
                 &x,
                 &y,
-                hz,
-                plot.as_deref(),
-                display.needs("detail"),
-                window,
-                local,
+                listening::Comparison {
+                    hz,
+                    bands,
+                    fft: *fft,
+                    plot: plot.as_deref(),
+                    dense: display.needs("detail"),
+                    windows: window,
+                    local,
+                },
             )?;
             if matched.is_some() {
                 ensure!(v["match_gain"].as_f64().is_some(), "cannot match silence");

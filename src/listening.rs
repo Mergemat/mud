@@ -159,18 +159,28 @@ fn destination(root: &Render, name: &str) -> Result<PathBuf> {
         .context("choose a new directory with --out")
 }
 
-/// One definition of before/after analysis for explicit WAV comparisons
-/// and full auditions. A report references the plot and a few supported
-/// changes. The separate compare command can also save every Welch bin.
-pub fn comparison(
-    a: &Audio,
-    b: &Audio,
-    hz: &[f64],
-    plot: Option<&Path>,
-    dense: bool,
-    windows: &[Window],
-    local: bool,
-) -> Result<Value> {
+#[derive(Default)]
+pub struct Comparison<'a> {
+    pub hz: &'a [f64],
+    pub bands: &'a [lab::Band],
+    pub fft: Option<usize>,
+    pub plot: Option<&'a Path>,
+    pub dense: bool,
+    pub windows: &'a [Window],
+    pub local: bool,
+}
+
+/// Shared by explicit WAV comparisons and full auditions.
+pub fn comparison(a: &Audio, b: &Audio, query: Comparison<'_>) -> Result<Value> {
+    let Comparison {
+        hz,
+        bands,
+        fft,
+        plot,
+        dense,
+        windows,
+        local,
+    } = query;
     ensure!(a.rate == b.rate, "sample rates differ");
     let nyquist = f64::from(a.rate) * 0.5;
     ensure!(
@@ -183,16 +193,28 @@ pub fn comparison(
         windows.len() <= MAX_WINDOWS,
         "at most {MAX_WINDOWS} windows"
     );
-    let rows = windows
+    let intervals = windows
         .iter()
-        .map(|w| lab::compare_window(l, r, a.rate, w.frames(a.rate)?))
+        .map(|w| w.frames(a.rate))
         .collect::<Result<Vec<_>>>()?;
-    if local {
-        return Ok(json!({"sample_rate":a.rate,"frames":a.frames(),"windows":rows}));
-    }
-    let mut value = lab::compare(l, r, a.rate)?;
-    if !rows.is_empty() {
+    let mut value = json!({"sample_rate":a.rate, "frames":a.frames()});
+    if !intervals.is_empty() {
+        let rows = intervals
+            .iter()
+            .map(|w| lab::compare_window(l, r, a.rate, w.clone()))
+            .collect::<Result<Vec<_>>>()?;
         value["windows"] = Value::Array(rows);
+    }
+    if !bands.is_empty() {
+        let fft = fft.unwrap_or(4096);
+        audio::check_fft(fft)?;
+        value["bands"] = Value::Array(lab::compare_bands(l, r, a.rate, fft, bands, &intervals)?);
+    }
+    if local {
+        return Ok(value);
+    }
+    if let Value::Object(full) = lab::compare(l, r, a.rate)? {
+        value.as_object_mut().unwrap().extend(full);
     }
     let map = lab::difference_map(l, r, a.rate)?;
     if let Some(dest) = plot {
@@ -229,7 +251,14 @@ pub fn audition(r: &Render, dry: &Audio, wet: &Audio, mut report: Value) -> Resu
         .prefix(".wave-pass-")
         .tempdir_in(parent)?;
     let path = |file: &str| tmp.path().join(file);
-    let mut cmp = comparison(dry, wet, &[], Some(&path("change.png")), false, &[], false)?;
+    let mut cmp = comparison(
+        dry,
+        wet,
+        Comparison {
+            plot: Some(&path("change.png")),
+            ..Default::default()
+        },
+    )?;
     dry.write(&path("dry.wav"))?;
     wet.write(&path("wet.wav"))?;
     let mut files = vec![

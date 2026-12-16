@@ -69,7 +69,12 @@ async def exercise(client, root, live, all_tools):
             if live:
                 assert meta["width"] == 1200
                 if short in ("audition", "compare"):
-                    assert meta["height"] == 1176, meta
+                    height = 1176
+                    if args.get("window"):
+                        height += 64 + 32*len(args["window"])
+                    if args.get("bands"):
+                        height += 94 + 32*min(16,len(args["bands"])*len(args.get("window",[None])))
+                    assert meta["height"] == height, meta
                 elif short == "decay" and args.get("period_ms") is not None:
                     assert meta["height"] == 1490, meta
                 elif short == "analyze":
@@ -254,6 +259,15 @@ async def exercise(client, root, live, all_tools):
         assert math.isclose(local["table"][1][2],20*math.log10(0.5),abs_tol=0.0001)
         precise = await call("compare", a=dry, b=wet, window=[[0.01,0.05]], fields=["windows.0.gain_db"])
         assert math.isclose(precise["windows.0.gain_db"],20*math.log10(0.5),abs_tol=1e-7)
+        bands = await call("compare", a=dry, b=wet, bands=[[700,1300],[0,24000]], fft=2048,
+                           window=[[0, 0.03], [0.03,0.06]], fields=["bands.gain_db","bands.high_hz"])
+        table = await call("compare", a=dry, b=wet, bands=[[700,1300],[0,24000]], plot=True)
+        assert table["count"] == 2 and table["columns"][4] == "gain_db"
+        await call("compare", a=dry, b=wet, bands=[[1000, 500]], failure=True)
+        await call("compare", a=dry, b=wet, bands=[[0, 24001]], failure=True)
+        await call("compare", a=dry, b=wet, fft=1024, failure=True)
+        assert bands["bands.high_hz"] == [1300,1300,24000,24000]
+        assert all(math.isclose(g,20*math.log10(0.5),abs_tol=1e-7) for g in bands["bands.gain_db"])
     comparison = await call("compare", a=dry, b=wet, plot=True)
     assert "hz" not in comparison["detail"] and "points" not in comparison
     frequencies = [0, 1000, 24000]

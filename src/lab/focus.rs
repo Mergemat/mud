@@ -87,12 +87,17 @@ fn mask(hz: f64, low: f64, high: f64, lower: f64, upper: f64) -> f64 {
     }
 }
 
-/// Pack stereo into one complex FFT. A real, even frequency mask has a
-/// real inverse, so it acts on L and R independently with identical phase.
-fn filter(left: &[f32], right: &[f32], gains: &[f64]) -> (Vec<f32>, Vec<f32>) {
-    let size = gains.len();
+/// Compute the forward transform of each stereo input once per hop. Each
+/// passband owns one overlap-add ring per input. The consumer receives only
+/// finalized samples and can accumulate measurements without storing audio.
+fn render_bank<const N: usize>(
+    inputs: [Stereo<'_>; N],
+    size: usize,
+    gains: &[&[f64]],
+    mut consume: impl FnMut(usize, usize, &[[[f32; 2]; N]]),
+) {
     let hop = size / 4;
-    let n = left.len();
+    let n = inputs[0].0.len();
     let mut planner = FftPlanner::<f64>::new();
     let forward = planner.plan_fft_forward(size);
     let inverse = planner.plan_fft_inverse(size);
@@ -100,49 +105,108 @@ fn filter(left: &[f32], right: &[f32], gains: &[f64]) -> (Vec<f32>, Vec<f32>) {
         .get_inplace_scratch_len()
         .max(inverse.get_inplace_scratch_len());
     let mut scratch = vec![Complex64::default(); scratch_len];
-    let mut bins = vec![Complex64::default(); size];
-    let mut accum = vec![Complex64::default(); size];
+    let mut bins = vec![vec![Complex64::default(); size]; N];
+    let mut masked = vec![Complex64::default(); size];
+    let mut overlap = vec![vec![Complex64::default(); size]; gains.len() * N];
+    let mut block = vec![[[0f32; 2]; N]; hop];
+    let silent = inputs.map(|(l, r)| [l, r].map(|samples| samples.iter().all(|&x| x == 0.)));
     let window: Vec<_> = (0..size)
         .map(|i| (PI * (i as f64 + 0.5) / size as f64).sin().powi(2))
         .collect();
-    // Four quarter-shifted Hann windows sum to 3/2 after squaring.
-    // The inverse FFT also needs its ordinary 1/N normalization.
     let norm = 2. / (3. * size as f64);
-    let mut out_l = Vec::with_capacity(n);
-    let mut out_r = Vec::with_capacity(n);
-
-    // Begin three hops before sample zero, zero-padding both edges. Each
-    // real sample is analyzed and synthesized in precisely four frames.
+    // Every sample has four contributions, including at both padded edges.
     for end in (hop..n + size).step_by(hop) {
         let start = end.saturating_sub(size);
         let stop = n.min(end);
         let first = size.saturating_sub(end);
-        bins[..first].fill(Complex64::default());
-        for i in start..stop {
-            let k = first + i - start;
-            bins[k] = Complex64::new(f64::from(left[i]), f64::from(right[i])) * window[k];
+        let len = if end >= size { hop.min(n - start) } else { 0 };
+        for (frame, (left, right)) in bins.iter_mut().zip(inputs) {
+            frame[..first].fill(Complex64::default());
+            for i in start..stop {
+                let k = first + i - start;
+                frame[k] = Complex64::new(f64::from(left[i]), f64::from(right[i])) * window[k];
+            }
+            frame[first + stop - start..].fill(Complex64::default());
+            forward.process_with_scratch(frame, &mut scratch);
         }
-        bins[first + stop - start..].fill(Complex64::default());
-        forward.process_with_scratch(&mut bins, &mut scratch);
-        for (z, &gain) in bins.iter_mut().zip(gains) {
-            *z *= gain;
-        }
-        inverse.process_with_scratch(&mut bins, &mut scratch);
-        for i in start..stop {
-            let k = first + i - start;
-            accum[i & (size - 1)] += bins[k] * (window[k] * norm);
-        }
-        if end >= size {
-            // Future frames can no longer affect this hop. Retain one ring
-            // of double precision accumulators regardless of input duration.
-            for i in start..n.min(start + hop) {
-                let z = std::mem::take(&mut accum[i & (size - 1)]);
-                out_l.push(z.re as f32);
-                out_r.push(z.im as f32);
+        for (band, taps) in gains.iter().enumerate() {
+            for (src, spectrum) in bins.iter().enumerate() {
+                let accum = &mut overlap[band * N + src];
+                for ((z, &x), &gain) in masked.iter_mut().zip(spectrum).zip(*taps) {
+                    *z = x * gain;
+                }
+                inverse.process_with_scratch(&mut masked, &mut scratch);
+                for i in start..stop {
+                    let k = first + i - start;
+                    accum[i & (size - 1)] += masked[k] * (window[k] * norm);
+                }
+                for (j, sample) in block[..len].iter_mut().enumerate() {
+                    let z = std::mem::take(&mut accum[(start + j) & (size - 1)]);
+                    // Remove complex FFT roundoff on silent channels.
+                    sample[src] = [
+                        if silent[src][0] { 0. } else { z.re as f32 },
+                        if silent[src][1] { 0. } else { z.im as f32 },
+                    ];
+                }
+            }
+            if len != 0 {
+                consume(band, start, &block[..len]);
             }
         }
     }
-    (out_l, out_r)
+}
+
+fn filter(left: &[f32], right: &[f32], gains: &[f64]) -> (Vec<f32>, Vec<f32>) {
+    let mut l = Vec::with_capacity(left.len());
+    let mut r = Vec::with_capacity(left.len());
+    render_bank([(left, right)], gains.len(), &[gains], |_, _, samples| {
+        for &[[x, y]] in samples {
+            l.push(x);
+            r.push(y);
+        }
+    });
+    (l, r)
+}
+
+/// Both focus and compare use the same exact passband and four-bin shoulders.
+fn design(rate: u32, fft: usize, low: f64, high: f64, len: usize) -> Result<(Vec<f64>, Value)> {
+    ensure!(
+        (16..=262144).contains(&fft) && fft.is_power_of_two(),
+        "fft_size must be a power of two in 16..=262144"
+    );
+    let nyquist = f64::from(rate) / 2.;
+    ensure!(
+        0. <= low && low < high && high <= nyquist,
+        "expected 0 <= low < high <= Nyquist ({nyquist} Hz)"
+    );
+    let bin = f64::from(rate) / fft as f64;
+    let transition = 4. * bin;
+    let lower = (low - transition).max(0.);
+    let upper = (high + transition).min(nyquist);
+    let passband_bins = (high / bin).floor() as usize + 1 - (low / bin).ceil() as usize;
+    let mut warnings = Vec::new();
+    if high - low < bin {
+        warnings.push("sub_bin_band");
+    }
+    if len < fft {
+        warnings.push("short_input");
+    }
+    let gains = if low == 0. && high == nyquist {
+        vec![]
+    } else {
+        (0..fft)
+            .map(|k| mask(k.min(fft - k) as f64 * bin, low, high, lower, upper))
+            .collect()
+    };
+    Ok((
+        gains,
+        json!({
+            "fft_size": fft, "hop":fft/4, "bin_hz": bin,
+            "low_hz": low, "high_hz": high, "transition_hz": transition,
+            "passband_hz":[low,high], "stopband_edges_hz":[lower,upper],
+            "passband_bins":passband_bins, "warnings":warnings,
+        }),
+    ))
 }
 
 /// Select `[low, high]` Hz in a stereo signal without shifting its timeline.
@@ -156,57 +220,111 @@ pub fn isolate(
     high: f64,
 ) -> Result<(Vec<f32>, Vec<f32>, Value)> {
     check_stereo(left, right, rate)?;
-    ensure!(
-        (16..=262144).contains(&fft) && fft.is_power_of_two(),
-        "fft_size must be a power of two in 16..=262144"
-    );
-    let nyquist = f64::from(rate) / 2.;
-    ensure!(
-        0. <= low && low < high && high <= nyquist,
-        "focus requires 0 <= low < high <= Nyquist ({nyquist} Hz)"
-    );
     check_finite(left)?;
     check_finite(right)?;
-
-    let bin = f64::from(rate) / fft as f64;
-    let transition = 4. * bin;
-    let lower = (low - transition).max(0.);
-    let upper = (high + transition).min(nyquist);
-    let passband_bins = (high / bin).floor() as usize + 1 - (low / bin).ceil() as usize;
-    let mut warnings = Vec::new();
-    if high - low < bin {
-        warnings.push("sub_bin_band");
-    }
-    if left.len() < fft {
-        warnings.push("short_input");
-    }
-    let (l, r) = if low == 0. && high == nyquist {
+    let (gains, mut result) = design(rate, fft, low, high, left.len())?;
+    let (l, r) = if gains.is_empty() {
         (left.to_vec(), right.to_vec())
     } else {
-        let gains: Vec<_> = (0..fft)
-            .map(|k| mask(k.min(fft - k) as f64 * bin, low, high, lower, upper))
-            .collect();
-        let (mut l, mut r) = filter(left, right, &gains);
-        // Discard complex FFT roundoff on fully silent channels.
-        if left.iter().all(|&x| x == 0.) {
-            l.fill(0.);
-        }
-        if right.iter().all(|&x| x == 0.) {
-            r.fill(0.);
-        }
-        (l, r)
+        filter(left, right, &gains)
     };
     let metrics = focus_stats((left, right), (&l, &r), rate)?;
-    let mut result = json!({
-        "fft_size": fft, "hop":fft/4, "bin_hz": bin,
-        "low_hz": low, "high_hz": high, "transition_hz": transition,
-        "passband_hz":[low,high], "stopband_edges_hz":[lower,upper],
-        "passband_bins": passband_bins, "warnings":warnings,
-    });
     if let Value::Object(metrics) = metrics {
         result.as_object_mut().unwrap().extend(metrics);
     }
     Ok((l, r, result))
+}
+
+/// Passband edges in Hz, inclusive. Adjacent masks overlap in their skirts.
+#[derive(Clone, Copy, Debug)]
+pub struct Band(pub f64, pub f64);
+
+impl std::str::FromStr for Band {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
+        let error = "expected LOW..HIGH in Hz with 0 <= LOW < HIGH";
+        let (lo, hi) = value.split_once("..").ok_or(error)?;
+        let band = Band(
+            lo.trim().parse().map_err(|_| error)?,
+            hi.trim().parse().map_err(|_| error)?,
+        );
+        (0. <= band.0 && band.0 < band.1 && band.1.is_finite())
+            .then_some(band)
+            .ok_or(error)
+    }
+}
+
+/// Measure both sides of a comparison through the same filters as focus.
+/// Filter before slicing so a transient just outside a time selection is
+/// treated identically to the corresponding part of the audition clip.
+pub fn compare_bands(
+    a: Stereo<'_>,
+    b: Stereo<'_>,
+    rate: u32,
+    fft: usize,
+    bands: &[Band],
+    windows: &[std::ops::Range<usize>],
+) -> Result<Vec<Value>> {
+    use super::dynamics::{Pair, pair_report};
+    check_stereo(a.0, a.1, rate)?;
+    check_stereo(b.0, b.1, rate)?;
+    let n = a.0.len();
+    ensure!(n == b.0.len(), "comparison requires equal lengths");
+    ensure!((1..=16).contains(&bands.len()), "choose 1 to 16 passbands");
+    let entire = 0..n;
+    let windows = if windows.is_empty() {
+        std::slice::from_ref(&entire)
+    } else {
+        windows
+    };
+    ensure!(
+        windows.len() <= 16 && windows.iter().all(|w| w.start < w.end && w.end <= n),
+        "choose up to 16 nonempty windows within both inputs"
+    );
+    for samples in [a.0, a.1, b.0, b.1] {
+        check_finite(samples)?;
+    }
+    let designs = bands
+        .iter()
+        .map(|&Band(low, high)| design(rate, fft, low, high, n))
+        .collect::<Result<Vec<_>>>()?;
+    let mut pairs = vec![vec![Pair::default(); windows.len()]; bands.len()];
+    let active: Vec<_> = designs
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (g, _))| (!g.is_empty()).then_some(i))
+        .collect();
+    // Bound the overlap rings at 32 MiB even at the largest FFT.
+    for group in active.chunks(1_048_576 / fft) {
+        let gains: Vec<_> = group.iter().map(|&i| designs[i].0.as_slice()).collect();
+        render_bank([a, b], fft, &gains, |slot, start, samples| {
+            for (w, pair) in windows.iter().zip(&mut pairs[group[slot]]) {
+                let first = w.start.saturating_sub(start);
+                let end = w.end.saturating_sub(start).min(samples.len());
+                if first < end {
+                    for &[x, y] in &samples[first..end] {
+                        pair.push(x, y);
+                    }
+                }
+            }
+        });
+    }
+    let mut rows = Vec::with_capacity(bands.len() * windows.len());
+    for ((gains, spec), results) in designs.into_iter().zip(pairs) {
+        for (pair, window) in results.into_iter().zip(windows) {
+            let mut row = if gains.is_empty() {
+                super::compare_window(a, b, rate, window.clone())?
+            } else {
+                pair_report(pair, rate, window.clone())?
+            };
+            row.as_object_mut()
+                .unwrap()
+                .extend(spec.as_object().unwrap().clone());
+            rows.push(row);
+        }
+    }
+    Ok(rows)
 }
 
 #[cfg(test)]
@@ -235,6 +353,58 @@ mod tests {
         for (i, (x, y)) in a.iter().zip(b).enumerate() {
             assert!((x - y).abs() < tolerance, "frame {i}: {x} vs {y}");
         }
+    }
+
+    #[test]
+    fn band_comparisons_match_filtered_samples_at_any_offset() {
+        for n in [1, 13, 128, 9295] {
+            let mut dry = signal(n, |w| 0.2 * (3700. * w).sin() + 0.02);
+            dry[n - 1] += 0.5;
+            let zero = vec![0.; n];
+            let wet = signal(n, |w| -0.3 * (476. * w).cos());
+            let bands = [
+                Band(3000., 5000.),
+                Band(0., 24000.),
+                Band(0., 40.),
+                Band(22000., 24000.),
+            ];
+            let windows = [0..n, n - 1..n, n / 4..(n / 2 + 1).min(n), 0..1];
+            let rows =
+                compare_bands((&dry, &zero), (&wet, &dry), RATE, 128, &bands, &windows).unwrap();
+            assert_eq!(rows.len(), bands.len() * windows.len());
+            for (group, Band(low, high)) in bands.into_iter().enumerate() {
+                let (al, ar, _) = isolate(&dry, &zero, RATE, 128, low, high).unwrap();
+                let (bl, br, _) = isolate(&wet, &dry, RATE, 128, low, high).unwrap();
+                for (slot, w) in windows.iter().enumerate() {
+                    let expected =
+                        crate::lab::compare_window((&al, &ar), (&bl, &br), RATE, w.clone())
+                            .unwrap();
+                    let actual = &rows[group * windows.len() + slot];
+                    for (key, value) in expected.as_object().unwrap() {
+                        assert_eq!(
+                            &actual[key], value,
+                            "{n} frames, {low}..{high}, {w:?}, {key}"
+                        );
+                    }
+                    assert!(actual["right_gain_db"].is_null());
+                    assert_eq!(actual["low_hz"], low);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn silent_and_invalid_bands_are_not_misreported_as_zero_db_gain() {
+        let z = [0.; 9];
+        let a = (&z[..], &z[..]);
+        let rows = compare_bands(a, a, RATE, 16, &[Band(400., 600.)], &[]).unwrap();
+        assert!(rows[0]["gain_db"].is_null());
+        assert!(rows[0]["a"]["rms_dbfs"].is_null());
+        assert_eq!(rows[0]["warnings"], json!(["sub_bin_band", "short_input"]));
+        assert!(compare_bands(a, a, RATE, 16, &[Band(0., 24001.)], &[]).is_err());
+        assert!(compare_bands(a, a, RATE, 0, &[Band(0., 1200.)], &[]).is_err());
+        assert!(compare_bands(a, a, RATE, 16, &[Band(0., 1200.); 17], &[]).is_err());
+        assert!(compare_bands(a, a, RATE, 16, &[Band(0., 1200.)], &[0..8, 8..10]).is_err());
     }
 
     #[test]

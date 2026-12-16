@@ -150,6 +150,59 @@ fn shrink(v: &mut Value) {
                     map.entry("bins").or_insert(json!(n));
                 }
             }
+            if map.contains_key("sample_rate")
+                && map
+                    .get("bands")
+                    .and_then(|b| b.get(0))
+                    .is_some_and(|b| b.get("passband_hz").is_some())
+                && let Some(Value::Array(bands)) = map.remove("bands")
+            {
+                let timed = map.remove("windows").is_some();
+                let mut columns = vec!["low_hz", "high_hz"];
+                if timed {
+                    columns.extend(["start_s", "end_s"]);
+                }
+                columns.extend([
+                    "a_dbfs",
+                    "b_dbfs",
+                    "gain_db",
+                    "difference_dbfs",
+                    "left_gain_db",
+                    "right_gain_db",
+                ]);
+                let mut table = vec![];
+                let mut warnings = vec![];
+                for row in &bands {
+                    let mut cells = vec![row["low_hz"].clone(), row["high_hz"].clone()];
+                    if timed {
+                        cells.extend([row["start_s"].clone(), row["end_s"].clone()]);
+                    }
+                    cells.extend([row["a"]["rms_dbfs"].clone(), row["b"]["rms_dbfs"].clone()]);
+                    cells.extend(
+                        [
+                            "gain_db",
+                            "difference_dbfs",
+                            "left_gain_db",
+                            "right_gain_db",
+                        ]
+                        .map(|key| row[key].clone()),
+                    );
+                    if row["warnings"].as_array().is_some_and(|w| !w.is_empty()) {
+                        warnings.push(json!([table.len(), row["warnings"]]));
+                    }
+                    table.push(Value::Array(cells));
+                }
+                map.insert("count".into(), json!(table.len()));
+                if let Some(first) = bands.first() {
+                    map.insert("fft_size".into(), first["fft_size"].clone());
+                    map.insert("bin_hz".into(), first["bin_hz"].clone());
+                }
+                if !warnings.is_empty() {
+                    map.insert("band_warnings".into(), Value::Array(warnings));
+                }
+                map.insert("columns".into(), json!(columns));
+                map.insert("table".into(), Value::Array(table));
+            }
             if map.get("windows").is_some_and(Value::is_array)
                 && map.contains_key("sample_rate")
                 && let Some(Value::Array(rows)) = map.remove("windows")
@@ -742,6 +795,7 @@ impl Display {
             "saved",
             "plot",
             "columns",
+            "band_warnings",
             "groups_dbfs_settings",
             "groups_dbfs_settings_rate_start_s_end_s",
             "rates",

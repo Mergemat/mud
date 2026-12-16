@@ -44,12 +44,15 @@ An optional `bpm` simulates the host tempo from 1 to 1000 quarter notes per minu
 
 ## Extended workflow with `--all-tools`
 
+Use `wave_compare` with `bands` for up to 16 [passbands in Hz](FOCUS.md). An optional `fft` sets the same filter resolution as `wave_focus`. Add `window` pairs in seconds for individual time ranges. Results are ordered by band, then by window. Request `fields` to select values or whole columns.
+
 To compare raw renders or extract a band, create the following files first.
 
 ```json
 {"name":"wave_generate","arguments":{"signal":"sine","freq":1000,"amp":0.5,"seconds":1,"out":"out/dry.wav"}}
 {"name":"wave_render","arguments":{"path":"examples/Trim.wave","input":"out/dry.wav","set":{"trim":-6},"out":"out/wet.wav"}}
 {"name":"wave_compare","arguments":{"a":"out/dry.wav","b":"out/wet.wav"}}
+{"name":"wave_compare","arguments":{"a":"out/dry.wav","b":"out/wet.wav","bands":[[700,1300],[0,24000]],"fields":["bands.gain_db"]}}
 {"name":"wave_sweep","arguments":{"path":"examples/Trim.wave","input":"out/dry.wav","vary":{"trim":[-12,-6,0]},"plot":true}}
 {"name":"wave_generate","arguments":{"signal":"impulse","seconds":2,"out":"out/impulse.wav"}}
 {"name":"wave_render","arguments":{"path":"examples/Parallax.wave","input":"out/impulse.wav","tap":"echo","out":"out/echo.wav"}}

@@ -40,6 +40,8 @@ TIMES = dict(type="array", minItems=1, maxItems=64,
              items=number("Seconds from 0 up to but excluding the WAV duration.", 0, 720))
 WINDOWS = dict(type="array", minItems=1, maxItems=16, description="Half-open [start,end] pairs in seconds.",
                items=dict(type="array", minItems=2, maxItems=2, items=number("Seconds.", 0, 720)))
+BANDS = dict(type="array", minItems=1, maxItems=16, description="[low,high] Hz passbands. Same filter as focus.",
+             items=dict(type="array", minItems=2, maxItems=2, items=number("Frequency in Hz.", 0, 96000)))
 FREQUENCIES = dict(type="array", minItems=1, maxItems=64,
                    items=number("Frequency from DC through Nyquist in Hz.", 0, 96000))
 BIN_DATA = ["array", "number", "null"]
@@ -174,10 +176,10 @@ tool("analyze", "Measure a WAV", "Measure levels and stereo balance. Supply at f
           true_peak_dbtp=MEASUREMENT, correlation=MEASUREMENT, dynamics="object", history="object", points="array"))
 tool("compare", "Compare two WAVs", "Compare equal-length WAVs at one rate. Get B−A levels, timing and tonal shifts. Request spectral_change.bands or changes.timeline for detail.",
      dict(a=dict(WAV, description="Reference WAV."), b=dict(WAV, description="Candidate WAV."),
-          hz=FREQUENCIES, window=WINDOWS),
+          hz=FREQUENCIES, window=WINDOWS, bands=BANDS, fft=FFT),
      ["a", "b"],
      dict(difference_rms="number", difference_dbfs=MEASUREMENT, correlation=MEASUREMENT, match_gain_db=MEASUREMENT,
-          changes="object", spectral_change="object", detail="object", points="array", windows="array"))
+          changes="object", spectral_change="object", detail="object", points="array", windows="array", bands="array"))
 tool("spectrum", "Measure a spectrum", "Average and maximum hold per bin. Set hz for a frequency, against for a reference, channel=stereo for R−L phase, coherence and mono loss.",
      dict(path=WAV, against=dict(WAV, description="Reference WAV at the same rate."),
           fft=dict(FFT, default=4096), channel=dict(CHANNEL, enum=["left", "right", "stereo"]), hz=HZ, **BINS),
@@ -617,6 +619,12 @@ def execute(name, arguments, cancelled, *, brief=False):
                 raise ValueError("Comparison frequencies must be between DC and Nyquist")
             argv.append(path)
         argv.extend(regions(args, arguments, fmt))
+        if "bands" in args:
+            if any(low >= high or high > fmt.rate / 2 for low, high in args["bands"]):
+                raise ValueError("Expected 0 <= low < high <= Nyquist in Hz")
+            argv.extend(["--bands", ",".join(f"{low}..{high}" for low, high in args["bands"])])
+        elif "fft" in args:
+            raise ValueError("Comparison FFT requires bands")
     elif command in ("analyze", "harmonics", "spectrum", "spectrogram", "focus", "decay"):
         path, fmt = cli.audio_input(args["path"])
         argv.append(path)
@@ -687,7 +695,7 @@ def execute(name, arguments, cancelled, *, brief=False):
             return data, media
     # Let the native CLI shape the common case. Exact field requests use
     # full rows before selecting, including measurements beyond a short table.
-    local_compare = command == "compare" and "window" in args
+    local_compare = command == "compare" and ("window" in args or "bands" in args)
     summary = ((command in SUMMARIES or local_compare) and not {"fields", "precision"}.intersection(arguments)
                or brief_inspect)
     brief_levels = command == "analyze" and not {"fields", "precision"}.intersection(args)

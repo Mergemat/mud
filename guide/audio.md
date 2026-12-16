@@ -85,6 +85,10 @@ wave decay out/ir.wav --period-ms 410 --start-ms 400 --plot out/repeats.png
 
 - Use `--window START..END,START..END` in seconds to compare an attack and a held note. Each interval includes its first sample and excludes its last. `probe` drives continuously from t=0 through all intervals. Use windows in place of `--warmup` and `--seconds`. Explicit frequencies need at least three cycles per interval. For several rates `--rate 44100,48000,192000` runs the same tone set below their shared Nyquist. Rows follow rate, level, setting, interval, then frequency.
 
+## Bands
+
+`wave compare dry.wav wet.wav --bands 3000..5000,11000..18500` measures stereo RMS change in two passbands, in Hz. Align the renders first. Each range uses the `focus` filter, with four-bin cosine shoulders outside the edges and `--fft 4096` by default. Overlapping filters share energy. Use `--fields bands.gain_db` for all changes, `bands.0.a.rms_dbfs` for the first dry level. B−A measures the raw residual. A silent side gives a null gain. Add `--window 0.1..0.13,0.3..0.5` to measure the filtered audio in sample-aligned regions. Rows follow band order, then window order. `--plot change.png` includes measured levels and the residual map.
+
 ## Compare
 
 - `compare` with `--window` measures actual RMS gain (B/A) on aligned recordings, plus L, R, mid, side, peak, difference and correlation. Select `--fields windows.0.gain_db,windows.1.gain_db` or `windows.0.a.peak_dbfs`. A silent numerator or denominator makes gain null. Local queries skip file-wide analysis unless you ask for it with `--hz`, `--plot`, `--match`, `--save`, `--full` or other fields.

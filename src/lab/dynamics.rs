@@ -353,7 +353,7 @@ pub(super) fn profile(left: &[f32], right: &[f32], rate: u32) -> Value {
 }
 
 #[derive(Clone, Copy, Default)]
-struct Pair {
+pub(super) struct Pair {
     a: Level,
     b: Level,
     residual: f64,
@@ -373,14 +373,18 @@ impl Pair {
     fn measure(a: Stereo<'_>, b: Stereo<'_>, span: Range<usize>) -> Self {
         let mut p = Self::default();
         for i in span {
-            let (l, r) = (f64::from(a.0[i]), f64::from(a.1[i]));
-            let (x, y) = (f64::from(b.0[i]), f64::from(b.1[i]));
-            p.a.push(l, r);
-            p.b.push(x, y);
-            p.residual += (x - l).powi(2) + (y - r).powi(2);
-            p.dot += l * x + r * y;
+            p.push([a.0[i], a.1[i]], [b.0[i], b.1[i]]);
         }
         p
+    }
+
+    pub(super) fn push(&mut self, a: [f32; 2], b: [f32; 2]) {
+        let [l, r] = a.map(f64::from);
+        let [x, y] = b.map(f64::from);
+        self.a.push(l, r);
+        self.b.push(x, y);
+        self.residual += (x - l).powi(2) + (y - r).powi(2);
+        self.dot += l * x + r * y;
     }
 
     fn residual_rms(self, frames: usize) -> f64 {
@@ -414,7 +418,10 @@ pub fn compare_window(
         span.end,
         a.0.len()
     );
-    let pair = Pair::measure(a, b, span.clone());
+    pair_report(Pair::measure(a, b, span.clone()), rate, span)
+}
+
+pub(super) fn pair_report(pair: Pair, rate: u32, span: Range<usize>) -> anyhow::Result<Value> {
     anyhow::ensure!(
         pair.residual.is_finite(),
         "comparison requires finite samples"

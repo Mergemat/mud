@@ -8,11 +8,19 @@ pub fn comparison(a: &Audio, v: &Value, m: &DifferenceMap, dest: &Path) -> Resul
     let nyq = f64::from(a.rate) / 2.;
     let seconds = (a.frames() - 1).max(1) as f64 / a.rate as f64;
     let windows = array(&v["windows"]);
-    let extra = if windows.is_empty() {
+    let bands = array(&v["bands"]);
+    let window_height = if windows.is_empty() {
         0
     } else {
         64 + 32 * windows.len() as u32
     };
+    let visible_bands = bands.len().min(16);
+    let extra = window_height
+        + if bands.is_empty() {
+            0
+        } else {
+            94 + 32 * visible_bands as u32
+        };
     let mut fig = Figure::new(
         "Spectral change",
         &format!(
@@ -92,6 +100,18 @@ pub fn comparison(a: &Audio, v: &Value, m: &DifferenceMap, dest: &Path) -> Resul
         MUTED,
         "end",
     );
+    for (i, row) in bands.iter().step_by(windows.len().max(1)).enumerate() {
+        let x = L + W * log_pos(num(&row["low_hz"]), nyq);
+        let end = L + W * log_pos(num(&row["high_hz"]), nyq);
+        let color = [CYAN, AMBER, "#b99afb", "#9ee7be"][i % 4];
+        let _ = write!(
+            fig.0,
+            r#"<rect x="{x}" y="{}" width="{}" height="{}" fill="{color}" fill-opacity=".1"/>"#,
+            delta.top,
+            (end - x).max(0.5),
+            delta.height
+        );
+    }
     delta.grid(&mut fig, 4);
     fig.freq(delta, nyq, true);
     draw_curve(
@@ -256,6 +276,98 @@ pub fn comparison(a: &Audio, v: &Value, m: &DifferenceMap, dest: &Path) -> Resul
                 fig.0,
                 r#"<circle cx="{x}" cy="{y}" r="7" fill="none" stroke="{INK}" stroke-width="1.6"/>"#
             );
+        }
+    }
+    if !bands.is_empty() {
+        let y = 1188. + window_height as f64;
+        let note = if visible_bands < bands.len() {
+            format!("   ·   first {visible_bands} of {}", bands.len())
+        } else {
+            String::new()
+        };
+        fig.text(L, y, "Passbands   /   stereo RMS", 19, INK, "start");
+        fig.text(
+            L + W,
+            y,
+            &format!(
+                "FFT {}   ·   {:.3} Hz/bin   ·   {:.2} Hz shoulders{note}",
+                bands[0]["fft_size"],
+                num(&bands[0]["bin_hz"]),
+                num(&bands[0]["transition_hz"])
+            ),
+            16,
+            MUTED,
+            "end",
+        );
+        let x = [L, L + 350., L + 482., L + 622., L + 750., L + 888., L + W];
+        for (k, label) in [
+            "Range   /   Hz",
+            "Start   /   s",
+            "End   /   s",
+            "A   /   dBFS",
+            "B   /   dBFS",
+            "Gain   /   dB",
+            "B−A   /   dBFS",
+        ]
+        .iter()
+        .enumerate()
+        {
+            fig.text(
+                x[k],
+                y + 32.,
+                label,
+                16,
+                MUTED,
+                if k == 0 { "start" } else { "end" },
+            );
+        }
+        for (i, row) in bands.iter().take(visible_bands).enumerate() {
+            let line = y + 64. + 32. * i as f64;
+            let color = [CYAN, AMBER, "#b99afb", "#9ee7be"][(i / windows.len().max(1)) % 4];
+            fig.line(L, line - 23., L + W, line - 23., GRID);
+            let hz = |v: &Value| {
+                format!("{:.2}", num(v))
+                    .trim_end_matches('0')
+                    .trim_end_matches('.')
+                    .to_owned()
+            };
+            fig.text(
+                L,
+                line,
+                &format!("{} – {}", hz(&row["low_hz"]), hz(&row["high_hz"])),
+                17,
+                color,
+                "start",
+            );
+            for (k, cell) in [
+                &row["start_s"],
+                &row["end_s"],
+                &row["a"]["rms_dbfs"],
+                &row["b"]["rms_dbfs"],
+                &row["gain_db"],
+                &row["difference_dbfs"],
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let text = cell
+                    .as_f64()
+                    .map(|v| match k {
+                        0 | 1 => format!("{v:.6}"),
+                        4 if v.abs() < 0.00005 && v != 0. => format!("{v:+.2e}"),
+                        4 => format!("{v:+.4}"),
+                        _ => format!("{v:.3}"),
+                    })
+                    .unwrap_or_else(|| "–".to_string());
+                fig.text(
+                    x[k + 1],
+                    line,
+                    &text,
+                    17,
+                    if k == 4 { color } else { INK },
+                    "end",
+                );
+            }
         }
     }
     style.scale(&mut fig, 1103.);
