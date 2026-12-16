@@ -52,31 +52,50 @@ async def exercise(client, root, live):
         tested.add(name)
         if short == "render" and not failure:
             assert len(result["content"][0]["text"]) <= 2048
-        if args.get("plot") and not failure:
+        if failure:
+            assert len(result["content"]) == 1
+        elif args.get("plot") or args.get("preview") == "plot":
             text, image = result["content"]
             meta = decode_png(image)
             assert meta == data["plot"]
-            assert ".png" not in text["text"]
+            assert ".wave-" not in text["text"]
             if live:
                 assert meta["width"] == 1200 and 500 <= meta["height"] <= 1000
             plots[short] = len(text["text"])
             assert plots[short] < 2048, (short, plots[short])
-        elif short == "listen":
-            block = result["content"][1]
+        elif short == "listen" or args.get("preview") == "audio":
+            text, block = result["content"]
+            assert len(text["text"]) < 2048
             assert (block["type"], block["mimeType"]) == ("audio", "audio/wav")
             raw = base64.b64decode(block["data"], validate=True)
+            info = data if short == "listen" else data["audio"]
             with wave.open(io.BytesIO(raw), "rb") as f:
-                assert (f.getnchannels(), f.getsampwidth(), f.getframerate()) == (2, 2, 48000)
-                assert f.getnframes() == 2400
-                if live:
-                    pcm = f.readframes(13)
-                    assert struct.unpack_from("<hh", pcm, 12 * 4) == (8192, 8192)
+                assert (f.getnchannels(), f.getsampwidth(), f.getframerate()) == (2, 2, info["rate"])
+                assert f.getnframes() == info["frames"] <= 96000
+                pcm = f.readframes(info["frames"])
+                if short == "audition":
+                    each, gap = info["each_frames"], info["gap_frames"]
+                    assert info["frames"] == 2 * each + gap
+                    assert pcm[each * 4:(each + gap) * 4] == bytes(gap * 4)
+                    a = struct.unpack(f"<{2 * each}h", pcm[:each * 4])
+                    b = struct.unpack(f"<{2 * each}h", pcm[-each * 4:])
+                    assert max(a) >= 8192 and min(b) <= -8192
+                    assert max(abs(x + y) for x, y in zip(a, b)) <= 2
+                else:
+                    assert info["frames"] == 2400 and info["rate"] == 48000
+                    if live:
+                        assert struct.unpack_from("<hh", pcm, 12 * 4) == (8192, 8192)
         else:
             assert len(result["content"]) == 1, short
         return data
 
     assert set((await call("capabilities"))["tools"]) == tools.keys()
     await call("skill", topic="dsp")
+    assert "spectral" in (await call("skill", topic="spectral"))["example"]
+    description = await call("describe", command="spectrum")
+    assert "hold_dbfs" in description["text"] and "arguments" not in description
+    details = await call("describe", command="spectrum", details=True)
+    assert "--against" in [item["name"] for item in details["arguments"]]
     plugin = "Probe.wave"
     await call("check", path=plugin)
     await call("check", source=PROBE)
@@ -96,16 +115,63 @@ async def exercise(client, root, live):
                at=[{"seconds": 0.05, "id": "level", "value": 0.25}])
     assert (root / wet).is_file() and render["output"] == wet
     await call("listen", path=wet, seconds=0.05)
+    aligned = await call("render", path="Spectral.wave", input=dry, align=True, out="audio/aligned.wav")
+    assert aligned["aligned"] is True and aligned["latency_samples"] == 128
+    if live:
+        raw = await call("compare", a=dry, b="audio/aligned.wav", fields=["correlation"])
+        assert math.isclose(raw["correlation"], -1., abs_tol=1e-7)
+    before = set(root.rglob("*"))
+    excerpt = await call("focus", path=wet, offset=0.02, seconds=0.05, preview="audio")
+    assert excerpt["frames"] == 2400 and not excerpt["audio"]["truncated"]
+    assert "output" not in excerpt and excerpt["energy_share"] == 1.
+    band = await call("focus", path=wet, offset=0.02, seconds=0.05,
+                      low=400, high=2000, preview="plot")
+    assert abs(band["energy_share"] - 1.) < 1e-4
+    review = await call("audition", path="Spectral.wave", input=dry, preview="audio")
+    assert "dir" not in review and "files" not in review and review["aligned"]
+    assert review["audio"]["each_frames"] == 4800 and not review["audio"]["truncated"]
+    if live:
+        assert review["latency_samples"] == 128 and review["faults"] == 0
+        assert math.isclose(review["compare"]["spectral_change"]["rms_delta_db"], -6.0206, abs_tol=1e-5)
+    # Native clip duration exceeds the cap at high rates. Retain equal excerpts.
+    fast = await call("audition", path="Spectral.wave", signal="sine", rate=192000,
+                      seconds=1.4, preview="audio")
+    assert fast["audio"]["frames"] == 96000 and fast["audio"]["each_frames"] == 38400
+    assert fast["audio"]["truncated"] and fast["audio"]["gap_frames"] == 19200
+    await call("audition", path=plugin, input=dry, preview="plot")
+    assert set(root.rglob("*")) == before, "Preview leaked a workspace artifact"
     stats = await call("analyze", path=wet, plot=True)
     comparison = await call("compare", a=dry, b=wet, plot=True)
-    spectrum = await call("spectrum", path=wet, max_bins=7, plot=True)
-    assert len(spectrum["hz"]) == 7
+    spectrum = await call("spectrum", path=wet, against=dry, max_bins=7, plot=True)
+    for track in (spectrum, spectrum["reference"]):
+        assert len(track["hz"]) == len(track["dbfs"]) == len(track["hold_dbfs"]) == 7
+    assert spectrum["reference"]["source"] == dry
+    page = await call("spectrum", path=wet, against=dry, fft=262144, start_bin=80, max_bins=2,
+                      fields=["hz", "hold_dbfs", "reference.hz", "reference.hold_dbfs", "selection.bins.next"])
+    assert page["selection.bins.next"] == 82
+    assert len(page["hold_dbfs"]) == len(page["reference.hold_dbfs"]) == 2
+    assert page["hz"] == page["reference.hz"]
+    lookup = await call("spectrum", path=wet, against=dry, hz=1000)
+    assert lookup["hz"] == lookup["reference"]["hz"] and isinstance(lookup["hold_dbfs"], (int, float))
+    if live:
+        for key in ("dbfs", "hold_dbfs"):
+            assert math.isclose(lookup[key] - lookup["reference"][key], 20 * math.log10(0.5), abs_tol=1e-6)
     await call("spectrogram", path=wet, max_windows=2, max_bins=4, channel="right", plot=True)
     await call("harmonics", path=wet, freq=1000, plot=True)
     await call("response", path=plugin, max_bins=4)
     response = await call("response", path=plugin, hz=1000, set={"level": 0.5}, plot=True)
-    assert len(plots) == 6
-    assert not list(root.rglob("*.png")) and not list(root.parent.glob("wave-plot-*"))
+    assert len(plots) == 8
+    assert not list(root.rglob("*.png")) and not list(root.glob(".wave-*"))
+    saved = await call("focus", path=wet, out="audio/band.wav", low=500, high=1500)
+    assert saved["output"] == "audio/band.wav" and (root / saved["output"]).is_file()
+    await call("focus", path=wet, out="audio/band.wav", failure=True)
+    bundle = await call("audition", path=plugin, input=dry, out="passes/one")
+    folder = root / bundle["dir"]
+    assert bundle["dir"] == "passes/one" and set(bundle["files"]) == {p.name for p in folder.iterdir()}
+    assert json.loads((folder / "report.json").read_text())["dir"] == "passes/one"
+    await call("audition", path=plugin, input=dry, out="passes/one", failure=True)
+    exact_peak = await call("audition", path=plugin, input=dry, fields=["compare.b.peak"])
+    assert exact_peak == {"ok": True, "compare.b.peak": 0.25}
     exact = await call("compare", a=dry, b=wet, fields=["spectral_change.rms_delta_db",
                                                          "spectral_change.bands.0.band"])
     assert exact["spectral_change.bands.0.band"] == "sub"

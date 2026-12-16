@@ -24,10 +24,13 @@ def workspace(live=None):
         root = Path(folder) / "session"
         root.mkdir()
         (root / "Probe.wave").write_text(PROBE)
+        (root / "Spectral.wave").write_text('plugin Spectral "Wspc" { spectral 128 { mask = -0.5; } }')
         (root / "bad.wave").write_text('plugin Bad "Wbad" { process { output = 1Hz; } }')
         env = dict(PYTHONDONTWRITEBYTECODE="1", TMPDIR=folder,
                    WAVE_CACHE=str(Path(folder) / "cache"), PATH=os.environ["PATH"])
         if live:
+            if "WAVE_ROOT" in os.environ:
+                env["WAVE_ROOT"] = str(Path(os.environ["WAVE_ROOT"]).resolve())
             command = [str(Path(live).resolve()), "mcp"]
         else:
             env["WAVE_BIN"] = str(HERE / "fixture_cli.py")

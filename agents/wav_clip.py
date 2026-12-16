@@ -88,18 +88,42 @@ def frames(seconds, rate):
     return math.floor(seconds * rate + 0.5)
 
 
-def listen(path, start, seconds):
+def listen(path, start, seconds, *, pair=None):
+    """Keep both sides of a native audition clip when the preview limit binds."""
     with path.open("rb") as source:
         fmt = header(source)
-        first = frames(start, fmt.rate)
-        if first >= fmt.frames:
-            raise ValueError(f"offset is past the end of the {fmt.frames / fmt.rate:g} s file")
-        requested = frames(seconds, fmt.rate)
-        count = min(requested, MAX_CLIP_FRAMES, fmt.frames - first)
-        source.seek(fmt.offset + first * fmt.frame_bytes)
-        raw = source.read(count * fmt.frame_bytes)
-        if len(raw) != count * fmt.frame_bytes:
-            raise ValueError("Truncated WAV samples")
+
+        def read(first, count):
+            source.seek(fmt.offset + first * fmt.frame_bytes)
+            raw = source.read(count * fmt.frame_bytes)
+            if len(raw) != count * fmt.frame_bytes:
+                raise ValueError("Truncated WAV samples")
+            return raw
+
+        extra = {}
+        fade = 0
+        if pair is None:
+            first = frames(start, fmt.rate)
+            if first >= fmt.frames:
+                raise ValueError(f"offset is past the end of the {fmt.frames / fmt.rate:g} s file")
+            requested = frames(seconds, fmt.rate)
+            count = min(requested, MAX_CLIP_FRAMES, fmt.frames - first)
+            raw = read(first, count)
+        else:
+            each = frames(pair["each_s"], fmt.rate)
+            gap = frames(pair["gap_s"], fmt.rate)
+            requested = fmt.frames
+            if (each < 1 or gap < 0 or 2 * each + gap != requested
+                    or requested > MAX_CLIP_SECONDS * fmt.rate or gap >= MAX_CLIP_FRAMES):
+                raise ValueError("Invalid A/B clip layout")
+            keep = min(each, (MAX_CLIP_FRAMES - gap) // 2)
+            first = (each - keep) // 2
+            count = 2 * keep + gap
+            raw = read(first, keep) + read(each, gap) + read(each + gap + first, keep)
+            if keep < each:
+                fade = min(fmt.rate // 200, keep // 4)
+            extra = dict(each_frames=keep, gap_frames=gap, order=pair["order"],
+                         source_start_s=pair["start_s"] + first / fmt.rate)
 
     # No peak normalization or downmix. Preserve levels and stereo for A/B tests.
     pcm = bytearray(count * fmt.channels * 2)
@@ -108,6 +132,14 @@ def listen(path, start, seconds):
         if not math.isfinite(value):
             value = 0
             non_finite += 1
+        if fade:
+            # A symmetric 5 ms fade on new cut points avoids clicks without
+            # changing the relative monitor level. Preserve the original gap.
+            j = i // fmt.channels
+            if j >= keep + gap:
+                j -= keep + gap
+            if j < keep:
+                value *= math.sqrt(min(j, keep - 1 - j, fade) / fade)
         if abs(value) > 1:
             clipped += 1
         struct.pack_into("<h", pcm, i * 2, max(-32768, min(32767, round(value * 32768))))
@@ -119,7 +151,7 @@ def listen(path, start, seconds):
     info = dict(ok=True, format="pcm16", rate=fmt.rate, channels=fmt.channels,
                 source_frames=fmt.frames, start_frame=first, frames=count,
                 seconds=count / fmt.rate, truncated=count < requested,
-                clipped_samples=clipped, non_finite=non_finite)
+                clipped_samples=clipped, non_finite=non_finite, **extra)
     audio = dict(type="audio", mimeType="audio/wav",
                  data=base64.b64encode(buf.getvalue()).decode("ascii"))
     return info, audio

@@ -86,7 +86,7 @@ class Stdio(unittest.TestCase):
         self.assertNotIn("wave_run", names)
         for tool in listing["tools"]:
             self.assertFalse(tool["inputSchema"]["additionalProperties"])
-            self.assertEqual(tool["annotations"]["readOnlyHint"], tool["name"] not in ("wave_generate", "wave_render"))
+            self.assertEqual(tool["annotations"]["readOnlyHint"], tool["name"] not in ("wave_generate", "wave_render", "wave_focus", "wave_audition"))
         self.rpc("tools/list", {"cursor": "bogus"}, error=-32602)
         self.rpc("tools/call", {"name": "wave_run"}, error=-32602)
         self.rpc("tools/call", {"name": "wave_check", "arguments": []}, error=-32602)
@@ -211,6 +211,138 @@ class Stdio(unittest.TestCase):
         self.call("spectrogram", path="dry.wav", hop=1, failure=True)
         self.call("spectrum", path="dry.wav", fft=33, failure=True)
         self.call("spectrum", path="dry.wav", max_bins=1024, failure=True)
+
+    def test_describe_alignment_and_spectrum_overlay(self):
+        self.assertIn("spectral", self.call("skill", topic="spectral")["example"])
+        self.assertNotIn("arguments", self.call("describe", command="audition"))
+        self.assertIn("arguments", self.call("describe", command="audition", details=True))
+        for invalid in ("--help", "new bad.wave", "../check", "audio;echo"):
+            self.call("describe", command=invalid, failure=True)
+        self.call("generate", signal="sine", out="dry.wav")
+        result = self.call("render", path="Spectral.wave", input="dry.wav", align=True, out="wet.wav")
+        self.assertIn("--align", result["argv"])
+        self.assertEqual(result["latency_samples"], 128)
+        common = dict(path="wet.wav", against="dry.wav")
+        overlay = self.call("spectrum", **common, start_bin=4998, max_bins=4)
+        self.assertEqual(overlay["hold_dbfs"], [6998, 6999])
+        self.assertEqual(overlay["reference"]["hold_dbfs"], [8998, 8999])
+        self.assertEqual(overlay["reference"]["dbfs"], [7998, 7999])
+        self.assertEqual(overlay["reference"]["hz"], [4998, 4999])
+        self.assertIsNone(overlay["selection"]["bins"]["next"])
+        scalar = self.call("spectrum", **common, hz=21)
+        self.assertEqual(scalar["reference"]["hold_dbfs"], 4021)
+        self.assertEqual(scalar["hold_dbfs"], 2021)
+        exact = self.call("spectrum", **common, start_bin=17, max_bins=1,
+                          fields=["hold_dbfs.0", "reference.hold_dbfs.0"])
+        self.assertEqual(exact, {"ok": True, "hold_dbfs.0": 2017, "reference.hold_dbfs.0": 4017})
+        with wave.open(str(self.root / "different.wav"), "wb") as f:
+            f.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
+            f.writeframes(bytes(200))
+        self.call("spectrum", path="dry.wav", against="different.wav", failure=True)
+        self.call("spectrum", path="dry.wav", against="../outside.wav", failure=True)
+
+    def test_preview_defaults_fields_and_limits(self):
+        self.call("generate", signal="sine", out="dry.wav")
+        existing = set(self.root.iterdir())
+        opts = dict(path="dry.wav", low=400, high=1800, offset=0.01, seconds=0.05)
+        region = self.call("focus", **opts)
+        self.assertEqual((region["low_hz"], region["high_hz"], region["offset_s"]), (400, 1800, 0.01))
+        self.assertNotIn("output", region)
+        report = self.call("audition", path="Probe.wave")
+        self.assertEqual(report["frames"], 480000)
+        self.assertNotIn("files", report)
+        self.assertNotIn("dir", report)
+        precise = self.call("audition", path="Probe.wave", input="dry.wav",
+                            fields=["compare.spectral_change.rms_delta_db"], precision=4)
+        self.assertEqual(precise, {"ok": True, "compare.spectral_change.rms_delta_db": -6.021})
+        for tool, args in (("wave_focus", opts), ("wave_audition", dict(path="Probe.wave", input="dry.wav"))):
+            for mode in ("none", "plot", "audio"):
+                response = self.rpc("tools/call", dict(name=tool, arguments=dict(args, preview=mode), **MODERN))
+                self.assertFalse(response["isError"])
+                self.assertNotIn(".wave-", response["content"][0]["text"])
+                self.assertLess(len(response["content"][0]["text"]), 2048)
+                self.assertEqual(len(response["content"]), 1 if mode == "none" else 2)
+                if mode == "plot":
+                    self.assertEqual(decode_png(response["content"][1]), response["structuredContent"]["plot"])
+                if mode == "audio":
+                    clip = base64.b64decode(response["content"][1]["data"], validate=True)
+                    with wave.open(io.BytesIO(clip), "rb") as wav:
+                        info = response["structuredContent"]["audio"]
+                        self.assertEqual(wav.getnframes(), info["frames"])
+                        self.assertFalse(info["truncated"])
+        self.assertEqual(set(self.root.iterdir()), existing)
+        for invalid in (dict(preview="listen"), dict(preview=True), dict(low=2000, high=1000),
+                        dict(offset=0.1), dict(high=25000), dict(fft=20), dict(seconds=31)):
+            self.call("focus", path="dry.wav", failure=True, **invalid)
+        for invalid in (dict(offset=0), dict(amp=1, input="dry.wav"), dict(input="dry.wav", signal="sine"),
+                        dict(preview="image"), dict(seconds=30, rate=192000, tail=1)):
+            self.call("audition", path="Probe.wave", failure=True, **invalid)
+
+    def test_audition_high_rate_preview_preserves_both_sides(self):
+        args = dict(path="Probe.wave", rate=192000, seconds=1.4, preview="audio")
+        response = self.rpc("tools/call", dict(name="wave_audition", arguments=args, **MODERN))
+        self.assertFalse(response["isError"])
+        info = response["structuredContent"]["audio"]
+        self.assertTrue(info["truncated"])
+        self.assertEqual((info["frames"], info["each_frames"], info["gap_frames"]), (96000, 38400, 19200))
+        self.assertAlmostEqual(info["source_start_s"], 0.525)
+        raw = base64.b64decode(response["content"][1]["data"], validate=True)
+        with wave.open(io.BytesIO(raw), "rb") as f:
+            self.assertEqual((f.getframerate(), f.getnframes()), (192000, 96000))
+            a, gap, b = f.readframes(38400), f.readframes(19200), f.readframes(38400)
+        self.assertEqual(gap, bytes(19200 * 4))
+        self.assertEqual(struct.unpack_from("<h", a, 2000 * 4)[0], 8192)
+        self.assertEqual(struct.unpack_from("<h", b, 2000 * 4)[0], -8192)
+        for side in (a, b):
+            self.assertEqual(side[:4] + side[-4:], bytes(8))
+
+    def test_audition_and_focus_never_clobber(self):
+        self.call("generate", signal="sine", out="dry.wav")
+        dry = (self.root / "dry.wav").read_bytes()
+        (self.root / "empty").mkdir()
+        (self.root / "symlink").symlink_to(self.root / "new")
+        (self.root / "link.wav").symlink_to(self.root / "absent.wav")
+        (self.root / "escape").symlink_to(self.root.parent)
+        for out in ("dry.wav", "empty", "../outside", "escape/pass", "symlink"):
+            self.call("audition", path="Probe.wave", out=out, failure=True)
+        for out in ("dry.wav", "link.wav", "escape/new.wav", "../outside.wav"):
+            self.call("focus", path="dry.wav", out=out, failure=True)
+        self.assertEqual((self.root / "dry.wav").read_bytes(), dry)
+        self.assertFalse(list((self.root / "empty").iterdir()))
+        self.assertFalse((self.root / "new").exists())
+        self.assertFalse((self.root / "absent.wav").exists())
+        self.assertFalse((self.root.parent / "pass").exists())
+        self.assertFalse((self.root.parent / "new.wav").exists())
+        self.call("focus", path="dry.wav", fields=["missing"], out="fail/f.wav", failure=True)
+        self.call("audition", path="Probe.wave", fields=["missing"], out="fail/invalid", failure=True)
+        for name, extra in (("unsafe", {}), ("huge", {"fields": ["source"]}), ("badclip", {"preview": "audio"})):
+            (self.root / f"{name}.wave").write_text(PROBE)
+            self.call("audition", path=f"{name}.wave", out=f"fail/{name}", failure=True, **extra)
+        self.assertFalse((self.root / "fail").exists())
+        saved = self.call("focus", path="dry.wav", out="result/focus.wav", preview="audio")
+        self.assertEqual(saved["output"], "result/focus.wav")
+        bundle = self.call("audition", path="Probe.wave", input="dry.wav", out="result/pass")
+        folder = self.root / bundle["dir"]
+        self.assertEqual(set(bundle["files"]), {p.name for p in folder.iterdir()})
+        report = (folder / "report.json").read_text()
+        self.assertEqual(json.loads(report)["dir"], "result/pass")
+        self.assertNotIn(".wave-", report)
+        self.call("audition", path="Probe.wave", out="result/pass", failure=True)
+        self.assertEqual((folder / "report.json").read_text(), report)
+        self.assertFalse(list(self.root.rglob(".wave-*")))
+
+    def test_cancelling_audition_cleans_staged_files(self):
+        (self.root / "wait.wave").touch()
+        args = dict(path="wait.wave", out="abandoned", seconds=0.1)
+        rid = self.send("tools/call", dict(name="wave_audition", arguments=args, **MODERN))
+        deadline = time.monotonic() + 3
+        while not (self.root / "started").exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue((self.root / "started").exists())
+        self.send("notifications/cancelled", {"requestId": rid}, notify=True)
+        self.assertTrue(self.call("check", path="Probe.wave")["ok"])
+        self.assertFalse((self.root / "abandoned").exists())
+        self.assertFalse(list(self.root.glob(".wave-*")))
 
     def test_measurement_plots_are_opt_in_and_temporary(self):
         self.call("generate", signal="sine", out="test.wav")

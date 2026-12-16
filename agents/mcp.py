@@ -6,20 +6,20 @@ import json
 import sys
 import threading
 
-from wave_cli import ToolError
+from wave_cli import MAX_TEXT, ToolError
 from wave_tools import TOOLS, execute
 
 
 INFO = {"name": "wave", "version": "0.1.0"}
 CAPABILITIES = {"tools": {"listChanged": False}}
 INSTRUCTIONS = ("Paths resolve inside the server's working directory. Check and inspect the plugin "
-                "before rendering. Use a fresh .wav output path, then analyze or listen to a short clip.")
+                "before rendering. Audition or focus with preview=audio or plot for a temporary result. "
+                "Only supply an out path when you want to save new files.")
 MODERN = "2026-07-28"
 LEGACY = ("2025-11-25", "2025-06-18", "2025-03-26")
 META = "io.modelcontextprotocol/"
 CACHE = {"ttlMs": 60_000, "cacheScope": "private"}
 MAX_LINE = 256 * 1024
-MAX_TEXT = 48 * 1024
 MAX_PENDING = 8
 OUTPUT = threading.Lock()
 

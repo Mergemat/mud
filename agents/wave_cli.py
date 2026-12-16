@@ -1,6 +1,7 @@
 """Resolve workspace paths and invoke the trusted Wave binary with bounded I/O."""
 
 import base64
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -19,6 +20,7 @@ BINARY = Path(os.environ.get("WAVE_BIN", Path(__file__).resolve().parents[1] / "
 MAX_FRAMES = 5_760_000
 MAX_CELLS = 262_144
 MAX_PNG_BYTES = 4 * 1024 * 1024
+MAX_TEXT = 48 * 1024
 TIMEOUT = 60
 
 
@@ -67,7 +69,9 @@ def _run(argv, request, cancelled):
     out, err = bytearray(), bytearray()
     with proc, selectors.DefaultSelector() as poll:
         try:
-            poll.register(proc.stdout, selectors.EVENT_READ, (out, 12 * 1024 * 1024))
+            # A full 262144-point overlay holds six arrays before paging.
+            limit_mb = 24 if argv[0] == "spectrum" and "--against" in argv else 12
+            poll.register(proc.stdout, selectors.EVENT_READ, (out, limit_mb * 1024 * 1024))
             poll.register(proc.stderr, selectors.EVENT_READ, (err, 256 * 1024))
             if data:
                 poll.register(proc.stdin, selectors.EVENT_WRITE)
@@ -138,45 +142,144 @@ def run(argv, cancelled, rpc=None):
         raise ToolError("CLI", f"Invalid Wave JSON response (exit {status})") from e
 
 
+def image(path, data):
+    if path.is_symlink() or not path.is_file():
+        raise ToolError("PLOT", "Wave did not produce the requested PNG")
+    with path.open("rb") as stream:
+        raw = stream.read(MAX_PNG_BYTES + 1)
+    if len(raw) > MAX_PNG_BYTES:
+        raise ToolError("LIMIT", "Plot exceeds the 4 MiB image limit")
+    if (len(raw) < 57 or not raw.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR")
+            or not raw.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82")):
+        raise ToolError("PLOT", "Wave returned an invalid PNG")
+    width, height = struct.unpack_from(">II", raw, 16)
+    if not (1 <= width <= 4096 and 1 <= height <= 4096 and width * height <= 4_194_304):
+        raise ToolError("LIMIT", "Unexpected plot dimensions")
+    data["plot"] = dict(width=width, height=height, bytes=len(raw))
+    return dict(type="image", mimeType="image/png", data=base64.b64encode(raw).decode("ascii"))
+
+
 def plotted(argv, cancelled):
     """Keep transient paths and image bytes out of the measurement JSON."""
-    with tempfile.TemporaryDirectory(prefix="wave-plot-") as folder:
-        path = Path(folder).resolve() / "report.png"
+    with tempfile.TemporaryDirectory(prefix=".wave-plot-", dir=ROOT) as folder:
+        path = Path(folder) / "report.png"
         data = run([*argv, "--plot", path], cancelled)
         if cancelled.is_set():
             raise ToolError("CANCELLED", "Request cancelled")
-        if data.pop("plot", None) != str(path) or path.is_symlink() or not path.is_file():
-            raise ToolError("PLOT", "Wave did not produce the requested PNG")
-        with path.open("rb") as stream:
-            raw = stream.read(MAX_PNG_BYTES + 1)
-        if len(raw) > MAX_PNG_BYTES:
-            raise ToolError("LIMIT", "Plot exceeds the 4 MiB image limit")
-        if (len(raw) < 57 or not raw.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR")
-                or not raw.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82")):
-            raise ToolError("PLOT", "Wave returned an invalid PNG")
-        width, height = struct.unpack_from(">II", raw, 16)
-        if not (1 <= width <= 4096 and 1 <= height <= 4096 and width * height <= 4_194_304):
-            raise ToolError("LIMIT", "Unexpected plot dimensions")
-    data["plot"] = dict(width=width, height=height, bytes=len(raw))
-    image = dict(type="image", mimeType="image/png", data=base64.b64encode(raw).decode("ascii"))
-    return data, image
+        if data.pop("plot", None) != str(path):
+            raise ToolError("PLOT", "Wave did not report the requested PNG")
+        return data, image(path, data)
 
 
-def write_wav(argv, name, cancelled):
-    """Publish only complete, validated outputs, never replacing an existing path."""
+def destination(name, directory):
+    if name is None:
+        return None
     target = local(name)
-    if (ROOT / name).is_symlink() or target.suffix.lower() != ".wav":
-        raise ToolError("PATH", "out must be a new .wav file, not a symlink")
+    if (ROOT / name).is_symlink() or (not directory and target.suffix.lower() != ".wav"):
+        raise ToolError("PATH", "Expected a new output path without a final symlink")
     if target.exists():
-        raise ToolError("EXISTS", "out already exists. Choose a new WAV filename.")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=target.parent, prefix=".wave-") as folder:
-        staged = Path(folder) / "audio.wav"
-        result = run([*argv, "--out", staged], cancelled)
-        with staged.open("rb") as stream:
-            wav_clip.header(stream)
+        raise ToolError("EXISTS", "out already exists. Choose a new path.")
+    return target
+
+
+def check_wav(path):
+    if path.is_symlink() or not path.is_file():
+        raise ToolError("CLI", "Wave did not produce a regular WAV file")
+    with path.open("rb") as stream:
+        fmt = wav_clip.header(stream)
+    if (fmt.frames > MAX_FRAMES or not fmt.floating or fmt.channels != 2
+            or path.stat().st_size > 64 * 1024 * 1024):
+        raise ToolError("CLI", "Expected a bounded stereo float WAV")
+    return fmt
+
+
+def check_audition(folder, data):
+    required = {"dry.wav", "wet.wav", "clip.wav", "spectrum.png", "time.png",
+                "change.png", "levels.png", "report.json"}
+    if folder.is_symlink() or not folder.is_dir() or data.get("dir") != str(folder):
+        raise ToolError("CLI", "Missing audition directory")
+    files = {path.name for path in folder.iterdir()}
+    if files not in (required, required | {"matched.wav"}) or sorted(files) != sorted(data["files"]):
+        raise ToolError("CLI", "Incomplete or unexpected audition files")
+    for item in files:
+        path = folder / item
+        if path.is_symlink() or not path.is_file():
+            raise ToolError("CLI", "Expected regular audition files")
+        if item.endswith(".wav"):
+            fmt = check_wav(path)
+            if fmt.rate != data["rate"] or (item != "clip.wav" and fmt.frames != data["frames"]):
+                raise ToolError("CLI", "Mismatched audition audio")
+        elif path.stat().st_size > MAX_PNG_BYTES:
+            raise ToolError("LIMIT", "Audition file exceeds 4 MiB")
+
+
+def publish(folder, target, cancelled):
+    # An exclusive mkdir also protects an existing *empty* directory, which
+    # POSIX rename could replace. Only unlink files that we created ourselves.
+    target.mkdir()
+    created = []
+    try:
+        for path in sorted(folder.iterdir()):
+            if cancelled.is_set():
+                raise ToolError("CANCELLED", "Request cancelled")
+            output = target / path.name
+            os.link(path, output)
+            created.append(output)
+    except BaseException:
+        for path in created:
+            path.unlink(missing_ok=True)
+        target.rmdir()
+        raise
+
+
+@contextmanager
+def staged(argv, name, preview, cancelled):
+    """Validate files and the requested report before publishing an optional output."""
+    audition = argv[0] == "audition"
+    target = destination(name, audition)
+    parent = next(p for p in target.parents if p.is_dir()) if target else ROOT
+    with tempfile.TemporaryDirectory(dir=parent, prefix=".wave-") as folder:
+        path = Path(folder) / ("pass" if audition else "audio.wav")
+        command = [*argv, "--out", path]
+        if preview == "plot" and not audition:
+            data, media = plotted(command, cancelled)
+        else:
+            data, media = run(command, cancelled), None
+        if audition:
+            check_audition(path, data)
+            if target:
+                data["dir"] = str(target.relative_to(ROOT))
+                # The persisted CLI report must reference the final bundle.
+                (path / "report.json").write_text(json.dumps(data, indent=2, allow_nan=False),
+                                                  encoding="utf-8")
+            else:
+                del data["files"], data["dir"]
+            if preview == "plot":
+                media = image(path / "change.png", data)
+        else:
+            fmt = check_wav(path)
+            if fmt.frames != data["frames"] or fmt.rate != data.get("rate", data.get("sample_rate")):
+                raise ToolError("CLI", "WAV length or sample rate does not match the report")
+            if data.pop("output", None) != str(path):
+                raise ToolError("CLI", "Wave did not report the requested WAV")
+            if target:
+                data["output"] = str(target.relative_to(ROOT))
+        if preview == "audio":
+            clip = path / "clip.wav" if audition else path
+            duration = wav_clip.MAX_CLIP_SECONDS if audition else min(
+                wav_clip.MAX_CLIP_SECONDS, fmt.frames / fmt.rate
+            )
+            info, media = wav_clip.listen(clip, 0., duration, pair=data["clip"] if audition else None)
+            if not audition:
+                info["truncated"] = info["frames"] < fmt.frames
+            info.pop("ok")
+            data["audio"] = info
+        yield data, media
         if cancelled.is_set():
             raise ToolError("CANCELLED", "Request cancelled")
-        os.link(staged, target)
-    result["output"] = str(target.relative_to(ROOT))
-    return result
+        if target:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if audition:
+                publish(path, target, cancelled)
+            else:
+                os.link(path, target)
