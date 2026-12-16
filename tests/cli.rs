@@ -1585,6 +1585,11 @@ fn installed_guide_answers_without_opening_pages_or_generated_code() {
     let d = tmp.path();
     for (term, answer) in [
         ("Wave.onSpectrum", "2,049 bins"),
+        ("meter", "Wave.onSpectrum"),
+        ("scope", "mono trace"),
+        ("analysis", "lufs"),
+        ("air", "--bands"),
+        ("tests", "--case"),
         ("Wave.set", "clamps"),
         ("preset", "bank.json"),
         ("attack", "--window"),
@@ -1922,4 +1927,134 @@ fn peak_case_replays_through_the_public_render_interface() {
     assert!(!d.join("failure.wav").exists());
     let isolated = ok(d, &["test", "Edge.wave", "--replay", "48000/31"]);
     assert_eq!(isolated["stress"]["case"], "48000/31");
+}
+
+#[test]
+fn named_case_is_the_same_check_and_audio_as_a_complete_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    fs::write(d.join("Trim.wave"), include_str!("../examples/Trim.wave")).unwrap();
+    let cases = json!([
+        {"name":"steady level","signal":"sine","freq":997,"seconds":1.2,
+            "set":["trim=-6"], "expect":{"faults":[0,0],"peak_dbfs":[-12.03,-12.01],"latency_samples":[0,0],
+            "rms_channels.0":[0.176,0.179],"true_peak_channels.1":[0.24,0.26],"lufs":[-14.,-10.],
+            "band_power_fractions.0":[0.,1.],"dynamics.balance_db":[-0.0001,0.0001]}},
+        {"name":"zero","signal":"silence","expect":{"faults":[0,0]}}
+    ]);
+    fs::write(d.join("Trim.test.json"), cases.to_string()).unwrap();
+    let suite = ok(d, &["test", "Trim.wave", "--full"]);
+    assert_eq!(suite["checks"], 38);
+    let named = ok(
+        d,
+        &[
+            "test",
+            "Trim.wave",
+            "--case",
+            "steady level",
+            "--out",
+            "measured.wav",
+            "--full",
+        ],
+    );
+    assert_eq!(named["checks"], 1);
+    assert_eq!(named["frames"], 57600);
+    assert_eq!(named["rate"], 48000);
+    assert!(named.get("stress").is_none());
+    assert_eq!(named["cases"][0], suite["cases"][0]);
+    assert_eq!(named["cases"].as_array().unwrap().len(), 1);
+    let text = plain(d, &["test", "Trim.wave", "--case", "zero"]);
+    assert!(text.contains("zero") && text.contains("1 named") && !text.contains("stress"));
+    ok(
+        d,
+        &[
+            "render",
+            "Trim.wave",
+            "--freq",
+            "997",
+            "--signal",
+            "sine",
+            "--seconds",
+            "1.2",
+            "--set",
+            "trim=-6",
+            "--out",
+            "control.wav",
+        ],
+    );
+    assert_eq!(
+        fs::read(d.join("measured.wav")).unwrap(),
+        fs::read(d.join("control.wav")).unwrap()
+    );
+    let analyzed = ok(d, &["analyze", "control.wav", "--full"]);
+    for (key, path) in [
+        ("peak_dbfs", "/peak_dbfs"),
+        ("rms_channels.0", "/rms_channels/0"),
+        ("true_peak_channels.1", "/true_peak_channels/1"),
+        ("lufs", "/lufs"),
+        ("band_power_fractions.0", "/band_power_fractions/0"),
+        ("dynamics.balance_db", "/dynamics/balance_db"),
+    ] {
+        assert_eq!(
+            named["cases"][0]["values"][key],
+            *analyzed.pointer(path).unwrap(),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn a_named_check_must_exist_pass_and_be_unique_before_publication() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    fs::write(d.join("Trim.wave"), include_str!("../examples/Trim.wave")).unwrap();
+    fs::write(d.join("keep.wav"), "original").unwrap();
+    let item = json!({"name":"quiet","signal":"silence","expect":{"faults":[0,0]}});
+    let loud = json!({"name":"too loud","signal":"sine","expect":{"peak":[0,0]}});
+    let args = ["test", "Trim.wave", "--case", "quiet", "--out", "keep.wav"];
+    fail(d, &args);
+    for suite in [json!([]), json!([loud]), json!([item, item])] {
+        fs::write(d.join("Trim.test.json"), suite.to_string()).unwrap();
+        fail(d, &args);
+        assert_eq!(fs::read(d.join("keep.wav")).unwrap(), b"original");
+    }
+    fs::write(d.join("other.json"), json!([loud, item]).to_string()).unwrap();
+    let quiet = ok(
+        d,
+        &[
+            "test",
+            "Trim.wave",
+            "--suite",
+            "other.json",
+            "--case",
+            "quiet",
+        ],
+    );
+    assert_eq!(quiet["checks"], 1);
+    fail(
+        d,
+        &[
+            "test",
+            "Trim.wave",
+            "--suite",
+            "other.json",
+            "--case",
+            "too loud",
+            "--out",
+            "keep.wav",
+        ],
+    );
+    fail(
+        d,
+        &[
+            "test",
+            "Trim.wave",
+            "--case",
+            "quiet",
+            "--replay",
+            "48000/31",
+            "--out",
+            "keep.wav",
+        ],
+    );
+    assert_eq!(fs::read(d.join("keep.wav")).unwrap(), b"original");
 }

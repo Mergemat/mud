@@ -279,7 +279,7 @@ def staged(argv, name, preview, cancelled):
                 media = image(path / "change.png", data)
         else:
             fmt = check_wav(path)
-            if fmt.frames != data["frames"] or fmt.rate != data.get("rate", data.get("sample_rate")):
+            if fmt.frames != data.get("frames") or fmt.rate != data.get("rate", data.get("sample_rate")):
                 raise ToolError("CLI", "WAV length or sample rate does not match the report")
             if data.pop("output", None) != str(path):
                 raise ToolError("CLI", "Wave did not report the requested WAV")

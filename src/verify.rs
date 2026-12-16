@@ -119,7 +119,8 @@ struct Case {
     expect: BTreeMap<String, [f64; 2]>,
 }
 
-fn run_case(case: &Case, c: &Compiled, engine: &Engine) -> Result<Value> {
+fn run_case(case: &Case, c: &Compiled, engine: &Engine) -> Result<(Value, Audio)> {
+    ensure!(!case.expect.is_empty(), "no assertions in {}", case.name);
     let mut audio = Audio::generate(
         &case.signal,
         case.seconds.unwrap_or(1.),
@@ -151,10 +152,23 @@ fn run_case(case: &Case, c: &Compiled, engine: &Engine) -> Result<Value> {
             timing: audio::Timing::align(case.align),
         },
     )?;
-    let mut metrics = lab::analyze(&audio.left, &audio.right, audio.rate)?;
+    // Reuse the analysis planner. Author checks name exactly which
+    // measurements they need, often just one peak or a recovery count.
+    let mut requested = case
+        .expect
+        .keys()
+        .map(|path| path.split('.').next().unwrap())
+        .filter(|key| !matches!(*key, "latency_samples" | "faults"))
+        .peekable();
+    let mut metrics = if requested.peek().is_some() {
+        lab::Analysis::selected(requested)
+            .without_history()
+            .measure(&audio.left, &audio.right, audio.rate)?
+    } else {
+        json!({})
+    };
     metrics["latency_samples"] = json!(c.latency_samples);
     metrics["faults"] = json!(k.faults());
-    ensure!(!case.expect.is_empty(), "no assertions in {}", case.name);
     let mut values = BTreeMap::new();
     for (id, [lo, hi]) in &case.expect {
         let v = id
@@ -178,17 +192,66 @@ fn run_case(case: &Case, c: &Compiled, engine: &Engine) -> Result<Value> {
         case.name,
         k.faults()
     );
-    Ok(json!({"name":case.name,"values":values}))
+    Ok((json!({"name":case.name,"values":values}), audio))
+}
+
+fn load_suite(path: &Path, suite: Option<&Path>, name: Option<&str>) -> Result<Vec<Case>> {
+    let sibling = path.with_extension("test.json");
+    let p = suite.unwrap_or(&sibling);
+    if suite.is_none() && !p.try_exists()? {
+        ensure!(name.is_none(), "no test suite at {}", p.display());
+        return Ok(Vec::new());
+    }
+    let mut tests: Vec<Case> = serde_json::from_slice(
+        &std::fs::read(p).with_context(|| format!("reading test suite {}", p.display()))?,
+    )
+    .with_context(|| format!("reading test suite {}", p.display()))?;
+    ensure!(!tests.is_empty(), "empty suite");
+    if let Some(name) = name {
+        tests.retain(|c| c.name == name);
+        ensure!(
+            !tests.is_empty(),
+            "no case named {name:?} in {}",
+            p.display()
+        );
+        ensure!(
+            tests.len() == 1,
+            "multiple cases named {name:?} in {}",
+            p.display()
+        );
+    }
+    Ok(tests)
 }
 
 pub fn test(
     path: &Path,
     suite: Option<&Path>,
+    name: Option<&str>,
     replay: Option<StressId>,
     out: Option<&Path>,
 ) -> Result<Value> {
     let c = compiler::compile(path)?;
+    ensure!(
+        name.is_none() || replay.is_none(),
+        "choose either an authored case or a stress replay"
+    );
+    let tests = if replay.is_none() {
+        load_suite(path, suite, name)?
+    } else {
+        Vec::new()
+    };
     let engine = Engine::load(&c)?;
+    if name.is_some() {
+        let (case, audio) = run_case(&tests[0], &c, &engine)?;
+        let mut result = json!({"name":c.name,"checks":1,"faults":0,"cases":[case]});
+        if let Some(out) = out {
+            audio.write(out)?;
+            result["rate"] = json!(audio.rate);
+            result["frames"] = json!(audio.frames());
+            result["output"] = json!(out);
+        }
+        return Ok(result);
+    }
     let mut cases = vec![];
     let mut sample_count = 0;
     let mut stress = stress::Stress::default();
@@ -259,14 +322,8 @@ pub fn test(
             }
         }
     }
-    let sibling = path.with_extension("test.json");
-    if let Some(p) = suite.or_else(|| sibling.exists().then_some(sibling.as_path())) {
-        let tests: Vec<Case> = serde_json::from_slice(&std::fs::read(p)?)
-            .with_context(|| format!("reading test suite {}", p.display()))?;
-        ensure!(!tests.is_empty(), "empty suite");
-        for case in tests {
-            cases.push(run_case(&case, &c, &engine)?);
-        }
+    for case in tests {
+        cases.push(run_case(&case, &c, &engine)?.0);
     }
     let mut result = json!({"name":c.name,"checks":checks+cases.len(),"stress_frames":sample_count,"max_block_delta":max_delta,"faults":0,"cases":cases});
     stress.report(&c, out, &mut result)?;

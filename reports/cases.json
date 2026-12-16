@@ -1,0 +1,144 @@
+{
+  "schema": "wave.case-cost.v1",
+  "repeat": 5,
+  "arch": "arm64",
+  "method": "Fresh CLI process, warmed native cache. Alternate executable order for full checks. Median wall and CPU time in ms, peak RSS in bytes. Every full suite must return identical bytes. All named results must reproduce the full checks exactly.",
+  "cli_sha256": {
+    "before": "a81c6fe52f5828775878bd7f359c559734e6695ecf9e6eed512044b7cc6696a7",
+    "wave": "036474018dcc59544356deedf85a61a6e9b3a44e88e35ad30cd8963deb15357f"
+  },
+  "cases": {
+    "Trim": {
+      "command": "test Trim.wave --json --full",
+      "suite_sha256": "64a3f0e3340e53468a1fddd8a4abe4fcf3314829e6676ea84dec884cea75514a",
+      "checks": 40,
+      "stdout_sha256": "f09ec2365a686cc7ff2591f3e8a94cb000d7a5a96489e35f6b9c8a61cc23ea76",
+      "bytes": 813,
+      "verified": true,
+      "named": {
+        "tone-100": {
+          "wall_ms": 6.1523,
+          "cpu_ms": 5.065,
+          "max_rss_bytes": 8028160,
+          "bytes": 143
+        },
+        "tone-1000": {
+          "wall_ms": 6.1268,
+          "cpu_ms": 5.046,
+          "max_rss_bytes": 8044544,
+          "bytes": 144
+        },
+        "tone-3200": {
+          "wall_ms": 6.1549,
+          "cpu_ms": 4.997,
+          "max_rss_bytes": 8028160,
+          "bytes": 159
+        },
+        "tone-16000": {
+          "wall_ms": 5.9783,
+          "cpu_ms": 5.017,
+          "max_rss_bytes": 8028160,
+          "bytes": 160
+        }
+      },
+      "before": {
+        "wall_ms": 74.0743,
+        "cpu_ms": 72.537,
+        "max_rss_bytes": 11157504
+      },
+      "wave": {
+        "wall_ms": 17.4525,
+        "cpu_ms": 16.103,
+        "max_rss_bytes": 8323072
+      }
+    },
+    "Parallax": {
+      "command": "test Parallax.wave --json --full",
+      "suite_sha256": "4a9e01825f21d9df4536138ff28d069f0bcc2ffd4bb531817873a54a7b4e83b1",
+      "checks": 39,
+      "stdout_sha256": "29090b7f919a5a4bec289afe566ffb0f2fd024973098f2bcf59d545a674c4488",
+      "bytes": 979,
+      "verified": true,
+      "named": {
+        "dry path retains the input impulse": {
+          "wall_ms": 4.6649,
+          "cpu_ms": 3.69,
+          "max_rss_bytes": 5980160,
+          "bytes": 143
+        },
+        "stationary tap returns the driven impulse": {
+          "wall_ms": 4.8243,
+          "cpu_ms": 3.739,
+          "max_rss_bytes": 5996544,
+          "bytes": 180
+        },
+        "default performance stays stereo and leaves headroom": {
+          "wall_ms": 54.4134,
+          "cpu_ms": 53.108,
+          "max_rss_bytes": 11960320,
+          "bytes": 255
+        }
+      },
+      "before": {
+        "wall_ms": 88.0433,
+        "cpu_ms": 86.562,
+        "max_rss_bytes": 12648448
+      },
+      "wave": {
+        "wall_ms": 78.7535,
+        "cpu_ms": 77.416,
+        "max_rss_bytes": 12238848
+      }
+    },
+    "Lumen": {
+      "command": "test Lumen.wave --json --full",
+      "suite_sha256": "3305f145fadc4371ff224c231115d729bca266edb37a6b82cd3f7198e8262dc3",
+      "checks": 57,
+      "stdout_sha256": "8834ac8fe7eaecf472d6e76915033752dd5704db31fac59ff477c0a8da4c0444",
+      "bytes": 1124,
+      "verified": true,
+      "named": {
+        "Reduce the focused resonance by about 9 dB": {
+          "wall_ms": 6.8454,
+          "cpu_ms": 5.798,
+          "max_rss_bytes": 6209536,
+          "bytes": 180
+        },
+        "Keep air above the target": {
+          "wall_ms": 7.0818,
+          "cpu_ms": 5.931,
+          "max_rss_bytes": 6209536,
+          "bytes": 159
+        },
+        "Leave bass alone": {
+          "wall_ms": 7.1071,
+          "cpu_ms": 5.754,
+          "max_rss_bytes": 6144000,
+          "bytes": 128
+        },
+        "Dry mix reconstructs a centered tone": {
+          "wall_ms": 7.2557,
+          "cpu_ms": 6.078,
+          "max_rss_bytes": 6225920,
+          "bytes": 190
+        },
+        "High rate automation remains finite": {
+          "wall_ms": 59.7207,
+          "cpu_ms": 58.237,
+          "max_rss_bytes": 10108928,
+          "bytes": 179
+        }
+      },
+      "before": {
+        "wall_ms": 178.0055,
+        "cpu_ms": 176.489,
+        "max_rss_bytes": 15351808
+      },
+      "wave": {
+        "wall_ms": 153.9408,
+        "cpu_ms": 152.361,
+        "max_rss_bytes": 10534912
+      }
+    }
+  }
+}

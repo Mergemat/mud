@@ -42,7 +42,8 @@ fn score(title: &str, body: &str, key: &str) -> u8 {
     if words(body).any(matches) {
         return 2;
     }
-    u8::from(body.to_ascii_lowercase().contains(key))
+    // A short substring ("air" in "pair") is rarely an answer.
+    u8::from(key.len() >= 5 && body.to_ascii_lowercase().contains(key))
 }
 
 pub(crate) fn lookup(term: &str) -> Result<Value> {
@@ -74,6 +75,9 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
         "hz" | "ms" | "db" | "float" | "bool" => "Units",
         "param" | "params" | "parameter" => "Parameter labels",
         "truepeak" | "true peak" | "true_peak_dbtp" | "dbtp" | "rms" => "Loudness",
+        "meters" | "meter" | "analyzer" | "visualizer" | "scope" => "Meters",
+        "analysis" | "levels" | "level" | "lufs" | "loudness" => "Loudness",
+        "air" | "passband" => "Bands",
         "lowpass" | "highpass" | "low-pass" | "high-pass" => "Filters",
         "impulse" | "noise" | "stereo-noise" | "sine" | "demo" => "Signals",
         "reset" => "State and smoothing",

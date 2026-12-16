@@ -54,7 +54,7 @@ With `spectrum --against`, a requested bin's `delta_db` is wet minus dry, null b
 
 ## Spectrogram
 
-Read a precise spot with `--fields points.0.time_s,points.0.hz,points.0.dbfs`. Spectrogram points are the nearest measured cells, in time then frequency order. Auto includes edge windows marked `partial`. Center time is `first_center_s + row × hop_seconds`. Explicit `--hop` requests full windows from sample zero. Keep the same grid across calls. Check `covered` and `unmeasured` for time gaps. `--page 80,10,3,8` gets 3 windows × 8 bins starting at row 80 and bin 10. Rows and bins are zero-based. Use `--fields dbfs,selection` for the exact rectangle and offsets. `analyze --at` returns local peak, RMS, correlation, width and trailing 400 ms LUFS over time. Use `--fields history.loudest_momentary` for the loudest window.
+Read a precise spot with `--fields points.0.time_s,points.0.hz,points.0.dbfs`. Spectrogram points are the nearest measured cells, in time then frequency order. Auto includes edge windows marked `partial`. Center time is `first_center_s + row × hop_seconds`. Explicit `--hop` requests full windows from sample zero. Keep the same grid across calls. Check `covered` and `unmeasured` for time gaps. `--page 80,10,3,8` gets 3 windows × 8 bins starting at row 80 and bin 10. Rows and bins are zero-based. Use `--fields dbfs,selection` for the exact rectangle and offsets. Selected fields seek to just those windows. Request `summary` or a plot to analyze the entire file. `analyze --at` returns local peak, RMS, correlation, width and trailing 400 ms LUFS over time. Use `--fields history.loudest_momentary` for the loudest window.
 
 ## Signals
 
@@ -68,7 +68,7 @@ Optional `Name.test.json` sits beside `Name.wave`. Each case specifies an input 
 [{"name":"finite demo","signal":"demo","seconds":3,"expect":{"faults":[0,0],"clipped_samples":[0,0]}}]
 ```
 
-Use dotted keys for nested numeric results, such as dynamics.balance_db or band_power_fractions.3. The latency_samples metric reports declared delay. Add "align": true to the case to compensate FFT or oversampling delay. Set `bpm` to simulate host tempo. Additional case keys are `rate`, `block`, `amp`, `freq`, `tap`, `set` (array, e.g. `["level=-3"]`) and `at` (array, e.g. `["1:level=-6"]`). Use `wave test FILE` to run all cases plus the built-in checks.
+Use dotted keys for nested numeric results, such as dynamics.balance_db or band_power_fractions.3. The latency_samples metric reports declared delay. Add "align": true to the case to compensate FFT or oversampling delay. Set `bpm` to simulate host tempo. Additional case keys are `rate`, `block`, `amp`, `freq`, `tap`, `set` (array, e.g. `["level=-3"]`) and `at` (array, e.g. `["1:level=-6"]`). Use `wave test FILE` for all checks. `wave test FILE --case "finite demo" --out demo.wav` runs one uniquely named case and saves its passing output.
 
 ## Stress replay
 

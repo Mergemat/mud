@@ -30,6 +30,12 @@ Use `p.label ?? p.id` when showing a name and `p.id` to bind a control. Wrap eac
 
 - `Wave.name` identifies the plugin. `Wave.params` lists the controls in declaration order with `id`, `unit`, `min`, `max`, `default` and `smooth_ms`. Read `Wave.values[id]` in declared units. `Wave.native` is true when connected to the native plugin host.
 
+## Meters
+
+Use `Wave.subscribe` for left and right sample peaks. Convert a positive linear amplitude with `20 * Math.log10(amplitude)`. Show silence below the display floor. Hold brief peaks, label dBFS and keep values over 0 visible. `scope` is a short mono trace. It can hide opposite-polarity content and aliases high frequencies when used for an FFT.
+
+Use `Wave.onSpectrum` for a live input/output frequency plot, or `Wave.onAudio` for custom analysis. Both use the full sample rate. Label Hz using the actual bin spacing, retain the strongest bin per pixel and clear stale history after a discontinuity. A display can miss audio between updates. For integrated LUFS, true peak or exact measurements across a file, run `wave analyze WAV --plot levels.png`.
+
 ## Wave.subscribe
 
 - `Wave.subscribe(fn)` immediately delivers `{values, peak, scope, tempo}` and returns an unsubscribe function. Peak is a linear left/right sample-peak pair before listening protection. Values above 1 indicate levels above 0 dBFS. Scope is a rolling mono trace, empty or zero-padded until audio arrives. Copy it for history. Render through `requestAnimationFrame`. A slow view can miss display frames.

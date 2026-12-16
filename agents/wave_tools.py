@@ -224,7 +224,8 @@ tool("bench", "Benchmark callbacks", "Measure native callback timing and deadlin
           iterations=integer("Measured callback count.", 10, 100000, 20000)), ["path"],
      dict(callback_ns="object", compile_ns="object", deadline_misses="integer"))
 tool("test", "Test a plugin", "Run built-in checks and the plugin's sibling .test.json suite, if present.",
-     dict(path=PLUGIN, replay=string("Run only one stress.case, e.g. 48000/31 or 48000/31/stereo.", pattern=r"^[0-9]{5,6}/[0-9]{2,4}(/stereo)?$"),
+     dict(path=PLUGIN, case=string("Run only this exact .test.json case name.",maxLength=512),
+          replay=string("Run only one stress.case, e.g. 48000/31 or 48000/31/stereo.", pattern=r"^[0-9]{5,6}/[0-9]{2,4}(/stereo)?$"),
           out=OUT, fields=LAB_OPTIONS["fields"]), ["path"],
      dict(checks="integer", faults="integer", cases="array", stress="object", output="string"))
 
@@ -232,12 +233,12 @@ tool("test", "Test a plugin", "Run built-in checks and the plugin's sibling .tes
 # Keep the same input constraints in both profiles. Leave field-by-field prose,
 # titles and detailed output schemas to the opt-in catalog.
 DEFAULT = {
-    "inspect": "Inspect a .wave path or inline source. Get IDs, units and taps, or name one symbol.",
-    "audition": "Compare a .wave plugin with a demo, signal or WAV input. Preview matched A/B audio or plot. Omit out unless saving a new directory.",
-    "probe": "Gain, phase and distortion. hz and db list tones and dBFS/tone. together fits chords. vary sweeps controls. rates replaces rate. window is [[start,end],…] seconds instead of warmup/seconds. fields selects rows.",
-    "listen": "Read WAV audio at offset in seconds. Up to 3 s or 96000 frames.",
-    "test": "Run checks and sibling .test.json. Save peak case to out, or repeat one stress.case with replay.",
-    "skill": "Read the built-in Wave reference.",
+    "inspect": "Controls or one symbol from a .wave path or inline source.",
+    "audition": "Matched A/B audio or plot for demo, signal or WAV. Set out to save.",
+    "probe": "Gain, phase, distortion. db per tone. together fits chords. vary sweeps controls. rates replaces rate. window is [[start,end],...] in seconds instead of warmup/seconds.",
+    "listen": "WAV excerpt in seconds, up to 3 s or 96000 frames.",
+    "test": "Stress and .test.json. Choose case by name or replay by stress ID. out saves that WAV or worst stress run.",
+    "skill": "One Wave guide topic.",
 }
 
 
@@ -246,9 +247,16 @@ def tools_for(all_tools):
         return TOOLS
 
     def concise(spec):
-        if isinstance(spec, dict):
-            return {k: concise(v) for k, v in spec.items() if k != "description"}
-        return spec
+        if not isinstance(spec, dict):
+            return spec
+        result = {k: concise(v) for k, v in spec.items() if k != "description"}
+        if result.get("required") == []:
+            del result["required"]
+        # Keep every constraint. A mandatory pattern can already disallow
+        # the empty string, e.g. a path ending in .wave or a control ID.
+        if result.get("minLength") == 1 and "pattern" in result and not re.search(result["pattern"], ""):
+            del result["minLength"]
+        return result
 
     result = {}
     for command, description in DEFAULT.items():
@@ -643,6 +651,10 @@ def execute(name, arguments, cancelled, *, brief=False):
     else:
         path = cli.input_file(args["path"], ".wave")
         argv.append(path)
+        if command == "test" and "case" in args:
+            if "replay" in args:
+                raise ValueError("Use case or replay")
+            argv.append("--case="+args["case"])
         if command == "test" and "replay" not in args:
             # Wave automatically reads a sibling suite, even without --suite.
             suite = cli.local(path.with_suffix(".test.json"))

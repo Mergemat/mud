@@ -294,10 +294,13 @@ enum Action {
         file: PathBuf,
         #[arg(long)]
         suite: Option<PathBuf>,
+        /// Run one authored test by exact name, skipping the built-in grid
+        #[arg(long, value_name = "NAME", conflicts_with = "replay")]
+        case: Option<String>,
         /// Run just this automation case from the stress grid, e.g. 48000/31
         #[arg(long, value_name = "RATE/BLOCK[/stereo]", conflicts_with = "suite")]
         replay: Option<verify::StressId>,
-        /// Save the output of the highest-peak automation case as a float WAV
+        /// Save a passing named case or the highest-peak stress output as float WAV
         #[arg(long, value_name = "WAV")]
         out: Option<PathBuf>,
     },
@@ -981,6 +984,7 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
         Test {
             file,
             suite,
+            case,
             replay,
             out,
         } => {
@@ -990,7 +994,13 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
                     protect(p, target)?
                 }
             }
-            verify::test(file, suite.as_deref(), *replay, out.as_deref())?
+            verify::test(
+                file,
+                suite.as_deref(),
+                case.as_deref(),
+                *replay,
+                out.as_deref(),
+            )?
         }
         Bench {
             file,

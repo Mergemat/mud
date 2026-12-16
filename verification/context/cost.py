@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import shlex
 import statistics
 import subprocess
 import tempfile
@@ -46,7 +47,7 @@ def run(exe, cmd, root):
         render.unlink()
     with tempfile.TemporaryFile() as out:
         start = time.perf_counter_ns()
-        with subprocess.Popen([exe, *cmd.split()], cwd=root, stdout=out) as proc:
+        with subprocess.Popen([exe, *shlex.split(cmd)], cwd=root, stdout=out) as proc:
             _, status, usage = os.wait4(proc.pid, 0)
             elapsed = time.perf_counter_ns()-start
             proc.returncode = os.waitstatus_to_exitcode(status)

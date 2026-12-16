@@ -257,6 +257,34 @@ peak is over the automated runs. It is neither a bound on arbitrary input
 nor a failure by itself. A non-finite recovery fails the test with its
 replay key.
 
+## Run one authored check
+
+```sh
+wave test examples/Lumen.wave --case "Keep air above the target" --out air.wav
+wave spectrum air.wav --hz 16000 --fields points.hz,points.dbfs
+```
+
+The name must identify one case in the sibling `.test.json` or an explicit
+`--suite FILE`. This skips the built-in grid. The output includes the
+test's tap selection, automation and alignment. Wave writes it only on
+success. Run the complete suite again before packaging.
+
+The [case benchmark](../reports/cases.json) alternates release builds
+with a warm native cache. Five trials for each command include process
+startup. The old build comes from `3f94b08`. The same 12 author checks
+passed with identical measurements, both alone and in the suite.
+The new version requests the union of measurements used by each case.
+For example, a peak assertion can skip the loudness filters and FFT.
+
+| Suite | Checks | Previous ms | Current ms | Median single authored case ms |
+| --- | ---: | ---: | ---: | ---: |
+| Trim with four 8 s tones | 40 | 74.07 | 17.45 | 6.14 |
+| Parallax | 39 | 88.04 | 78.75 | 4.82 |
+| Lumen | 57 | 178.01 | 153.94 | 7.11 |
+
+Reproduce with `python3 verification/context/cases.py --wave target/release/wave`.
+Add `--before PATH` for the paired timing and byte comparisons.
+
 ## Verification and performance
 
 ```sh

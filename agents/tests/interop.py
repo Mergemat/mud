@@ -156,6 +156,17 @@ async def exercise(client, root, live, all_tools):
         layout = await call("test", path=plugin, replay="48000/31/stereo",
                             fields=["stress.signal", "stress.layout"])
         assert layout["stress.signal"] == "stereo-noise" and layout["stress.layout"] == "stereo"
+        suite = root / "Probe.test.json"
+        suite.write_text(json.dumps([dict(name="--trim test",signal="sine",seconds=.2,expect={"faults":[0,0]})]))
+        try:
+            named = await call("test", path=plugin, case="--trim test", out="case.wav")
+            assert named["output"] == "case.wav" and named["checks"] == 1 and "stress" not in named
+            assert named["cases"][0]["name"] == "--trim test" and (root / "case.wav").exists()
+            await call("test", path=plugin, case="missing", out="absent.wav", failure=True)
+            assert not (root / "absent.wav").exists()
+            await call("test", path=plugin, case="--trim test", replay=key, failure=True)
+        finally:
+            suite.unlink()
     probe = await call("probe", path=plugin, hz=[997, 3200], db=[-12, -6], together=True,
                        vary={"level": [0.25, 0.5]}, set={"scale": 0.5}, bpm=90, plot=True)
     assert probe["count"] == 8 and len(probe["table"]) == 8 and probe["runs"] == 4

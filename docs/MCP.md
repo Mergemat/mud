@@ -34,7 +34,7 @@ These are `tools/call` parameters. Send one at a time from the checkout. The [Tr
 - `wave_probe` measures stereo gain, phase and, for isolated tones, distortion. `hz` and `db` take arrays, even for one value. Omitting them selects reference tones below Nyquist at −12 dBFS. Levels are peak dBFS per tone. With `together`, Wave estimates the tones jointly. Check `input_peak` for summed levels above full scale. The example returns eight measurements from four runs.
 - `wave_audition` aligns latency and compares dry and processed audio. Its matched A/B preview intentionally offsets a pure gain change. To hear raw attenuation, save a bundle and use `wave_listen` on `wet.wav`. Trim's wet peak should be about 0.2506. Omit `out` for a temporary audition.
 - `wave_listen` returns clip metadata followed by an [MCP audio block](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) with `type: "audio"`, `mimeType: "audio/wav"` and base64 WAV bytes in `data`. It never opens local speakers.
-- `wave_test` runs Wave's native plugin checks and any sibling `.test.json` suite.
+- `wave_test` runs processor checks and any sibling `.test.json` suite. Set `case` to one unique authored name or `replay` to a stress ID. The `out` file preserves the selected audio.
 
 Use `set` for fixed values in declared units and `vary` for lists of alternative values on other IDs. Wave tests every combination, resetting processor state between settings. For exact measurements use `fields` such as `["rows.0.left.gain_db","rows.0.right.phase_deg"]`. The native summary for multiple measurements includes `columns`, `groups_dbfs_settings` and up to eight rows in `table`. `rows_omitted` indicates additional results. Field paths index the full `rows` array.
 
@@ -186,7 +186,7 @@ All 24 tools are available with `--all-tools`. Inputs use declared parameter uni
 | `wave_sweep` | Compare `vary` combinations on a plugin `path` with a fixed `input` WAV or generated `signal`. Optional `set`, `tail`, `seconds`, `rate`, `block` and `bpm`. |
 | `wave_decay` | Measure activity, events and energy decay in a WAV `path`. Request `events` or `crossings` for detail. |
 | `wave_bench` | Time native callbacks and compilation for `path`. Set `rate`, `block`, `iterations`, `set` and `automate`. Compare runs under matching conditions. |
-| `wave_test` | Use `replay` such as `48000/31/stereo` for one independent-channel case. Omit it to run built-in checks for `path` and the sibling `.test.json` suite. Use `fields` to inspect `stress.initial`, `stress.target` and `stress.change_frame`. Pass a previous `stress.case` as `replay` to run only that case. Optional `out` saves the peak case to a new WAV. |
+| `wave_test` | With `path` alone, run the complete grid and sibling `.test.json`. Inspect `stress.initial`, `stress.target` and `stress.change_frame` through `fields`. To isolate a failure, set `replay` to a stress ID such as `48000/31/stereo`, or set `case` to an exact unique name from the suite. Optional `out` writes a new WAV of the selected passing case, or the highest peak stress run in a full test. |
 
 Generated sources default to two seconds at 48 kHz, 1 kHz oscillator frequency and 0.5 amplitude. A render without a source uses a sine. For a WAV input the default is the entire file at its own rate. Use `offset` and `seconds` to select an input region and omit `amp`, `freq` and `seed`. A timed change such as `"at":[{"seconds":0.25,"id":"trim","value":-12}]` applies relative to the start of the render. A positive `tail` appends silence before processing. Render returns compact metrics. To inspect the full dynamics timeline or choose specific measurements, run `wave_analyze` on the output file with `fields`.
 
@@ -211,7 +211,7 @@ Generate and render require a new WAV output path. Test, focus and audition publ
 
 - Native audio input is limited to 64 MiB and 5,760,000 frames. Generated durations and explicit render regions are limited to 30 seconds. Output including the tail is limited to 5,760,000 frames. Native rates span 8–192 kHz.
 - Probe accepts up to 64 tones and 64 levels. Frequencies must be above DC and below Nyquist. Levels range from −140 to +12 dBFS. Probe and sweep accept up to eight varied parameters with up to 128 values each. Wave caps a run at 1,024 measurement rows and applies a total frame limit. A probe plot supports up to eight level and setting combinations.
-- Listening seeks directly to the requested region of a mono or stereo RIFF WAV. It accepts 8/16/24/32-bit PCM and float32, including extensible headers. The preview preserves channels and rate, uses PCM16 and defaults to one second. Requests can specify up to three seconds. The returned clip ends at 96,000 frames or EOF, whichever comes first. Check `truncated`, `clipped_samples` and `non_finite`. Over-range values saturate and non-finite values become silence.
+- Listening seeks directly to the requested region of a mono or stereo RIFF WAV. It accepts 8/16/24/32-bit PCM and 32/64-bit float, including extensible headers and left-aligned significant bits. The preview preserves channels and rate, uses PCM16 and defaults to one second. Requests can specify up to three seconds. The returned clip ends at 96,000 frames or EOF, whichever comes first. Check `truncated`, `clipped_samples` and `non_finite`. Over-range values saturate and non-finite values become silence.
 - Benchmarks allow 10–100,000 iterations and up to 50 million measured frames. Wave runs one backend command at a time with at most eight outstanding calls. `notifications/cancelled` stops a pending or running command. Each process has a 60-second deadline and bounded stdout and stderr.
 - A request line may contain up to 256 KiB. A result's JSON payload may contain up to 48 KiB. Audio or an optional PNG up to 4 MiB travels in a separate content block within the same response.
 
@@ -222,8 +222,8 @@ These measurements compare the previous 21-tool adapter with the current profile
 | Profile | Tools | Array bytes | Array tokens | Response bytes 2025-11-25 | Response bytes 2026-07-28 |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Previous | 21 | 33,602 | 8,788 | 33,647 | 33,789 |
-| Default | 6 | 6,178 | 1,854 | 6,223 | 6,365 |
-| `--all-tools` | 24 | 42,506 | 11,207 | 42,551 | 42,693 |
+| Default | 6 | 6,578 | 2,027 | 6,623 | 6,765 |
+| `--all-tools` | 24 | 45,059 | 11,970 | 45,104 | 45,246 |
 
 The shared inputs have the same validation rules in both profiles. The default drops titles, per-field help and detailed output schemas. The array token counts use `tiktoken` 0.14.0, `o200k_base` and `encode_ordinary`. A client may reformat or cache definitions. Its model context usage and billing can differ. The [measurement script](../agents/tests/tool_cost.py) measures the current adapter or an existing executable. Only the optional `--tokens` flag needs the tokenizer.
 

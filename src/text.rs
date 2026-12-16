@@ -505,8 +505,10 @@ pub fn format(action: &Action, v: &Value, full: bool) -> String {
         Response { .. } => response(v),
         Harmonics { .. } => harmonics(v),
         Compare { .. } => compare(v),
-        Test { .. } => {
-            let mut out = if v["replay"] == true {
+        Test { case, .. } => {
+            let mut out = if case.is_some() {
+                format!("{}  1 named case passed  {} faults", s("name"), s("faults"))
+            } else if v["replay"] == true {
                 format!(
                     "{}  stress replay  {} faults  {} frames",
                     s("name"),
@@ -533,9 +535,9 @@ pub fn format(action: &Action, v: &Value, full: bool) -> String {
                     val(stress, "frame"),
                     val(stress, "case")
                 );
-                if let Some(path) = v["output"].as_str() {
-                    let _ = write!(out, "\n{path}");
-                }
+            }
+            if let Some(path) = v["output"].as_str() {
+                let _ = write!(out, "\n{path}");
             }
             for case in array(&v["cases"]) {
                 let _ = write!(out, "\n{}  {}", val(case, "name"), val(case, "values"));
