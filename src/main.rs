@@ -278,7 +278,7 @@ enum Action {
         fft: Option<usize>,
         /// RMS change in exact regions of the aligned WAVs in seconds, e.g. 0.103..0.115,0.6..0.68
         #[arg(long, value_delimiter = ',')]
-        window: Vec<experiments::Window>,
+        window: Vec<audio::Window>,
         #[arg(long = "match")]
         matched: Option<PathBuf>,
         #[arg(long)]

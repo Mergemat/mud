@@ -80,6 +80,7 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
         "air" | "passband" => "Bands",
         "lowpass" | "highpass" | "low-pass" | "high-pass" => "Filters",
         "impulse" | "noise" | "stereo-noise" | "sine" | "demo" => "Signals",
+        "assert" | "assertion" | "test windows" | "side_peak" | "mid_peak" => "Assertions",
         "reset" => "State and smoothing",
         "validator" => "Native validation",
         "audioworklet" => "Playback tests",

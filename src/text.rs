@@ -543,7 +543,19 @@ pub fn format(action: &Action, v: &Value) -> String {
                 let _ = write!(out, "\n{path}");
             }
             for case in array(&v["cases"]) {
-                let _ = write!(out, "\n{}  {}", val(case, "name"), val(case, "values"));
+                let _ = write!(out, "\n{}", val(case, "name"));
+                if case["values"].as_object().is_some_and(|v| !v.is_empty()) {
+                    let _ = write!(out, "  {}", val(case, "values"));
+                }
+                for w in array(&case["windows"]) {
+                    let _ = write!(
+                        out,
+                        "\n  frames [{}..{})  {}",
+                        val(w, "start_frame"),
+                        val(w, "end_frame"),
+                        val(w, "values")
+                    );
+                }
             }
             out
         }

@@ -93,9 +93,31 @@ fn clean<'a>(samples: &'a [f32], non_finite: &mut usize) -> Cow<'a, [f32]> {
 }
 
 #[derive(Default)]
+struct Peak {
+    value: f64,
+    frame: usize,
+}
+
+impl Peak {
+    fn stereo(&self, other: &Self) -> (f64, usize) {
+        if other.value > self.value || (other.value == self.value && other.frame < self.frame) {
+            (other.value, other.frame)
+        } else {
+            (self.value, self.frame)
+        }
+    }
+
+    fn track(&mut self, frame: usize, magnitude: f64) {
+        if magnitude > self.value {
+            self.value = magnitude;
+            self.frame = frame;
+        }
+    }
+}
+
+#[derive(Default)]
 struct Channel {
-    peak: f64,
-    peak_frame: usize,
+    peak: Peak,
     sum: f64,
     energy: f64,
     max_step: f64,
@@ -107,10 +129,7 @@ struct Channel {
 impl Channel {
     fn push(&mut self, frame: usize, x: f64) {
         let mag = x.abs();
-        if mag > self.peak {
-            self.peak = mag;
-            self.peak_frame = frame;
-        }
+        self.peak.track(frame, mag);
         self.sum += x;
         self.energy += x * x;
         self.clipped += usize::from(mag >= 1.);
@@ -132,6 +151,9 @@ pub fn analyze(left: &[f32], right: &[f32], rate: u32) -> Result<Value> {
 /// dependencies. Callers can ask for keys without scheduling DSP passes.
 #[derive(Clone, Copy)]
 pub struct Analysis {
+    samples: bool,
+    stereo_peaks: bool,
+    correlation: bool,
     dynamics: bool,
     spectrum: bool,
     true_peak: bool,
@@ -140,6 +162,9 @@ pub struct Analysis {
 }
 impl Analysis {
     pub const SUMMARY: Self = Self {
+        samples: true,
+        stereo_peaks: true,
+        correlation: true,
         dynamics: true,
         spectrum: true,
         true_peak: true,
@@ -163,6 +188,9 @@ impl Analysis {
     /// report so diagnostics still have a useful list of alternatives.
     pub fn selected<'a>(keys: impl Iterator<Item = &'a str>) -> Self {
         let mut query = Self {
+            samples: false,
+            stereo_peaks: false,
+            correlation: false,
             dynamics: false,
             spectrum: false,
             true_peak: false,
@@ -180,10 +208,18 @@ impl Analysis {
                 | "band_edges_hz" => query.spectrum = true,
                 "dynamics" => query.dynamics = true,
                 "history" | "points" => query.history = true,
-                "sample_rate" | "seconds" | "frames" | "peak" | "peak_dbfs" | "peak_channels"
-                | "peak_frame" | "rms" | "rms_dbfs" | "rms_channels" | "mid_rms" | "side_rms"
-                | "max_step" | "dc" | "dc_channels" | "crest_db" | "width" | "correlation"
-                | "clipped_samples" | "over_samples" | "non_finite" | "ok" => {}
+                "mid_peak" | "side_peak" | "mid_peak_frame" | "side_peak_frame" => {
+                    query.samples = true;
+                    query.stereo_peaks = true;
+                }
+                "correlation" => {
+                    query.samples = true;
+                    query.correlation = true;
+                }
+                "peak" | "peak_dbfs" | "peak_channels" | "peak_frame" | "rms" | "rms_dbfs"
+                | "rms_channels" | "mid_rms" | "side_rms" | "max_step" | "dc" | "dc_channels"
+                | "crest_db" | "width" | "clipped_samples" | "over_samples" => query.samples = true,
+                "sample_rate" | "seconds" | "frames" | "non_finite" | "ok" => {}
                 _ => return Self::REPORT,
             }
         }
@@ -196,59 +232,19 @@ impl Analysis {
         let left = clean(left, &mut non_finite);
         let right = clean(right, &mut non_finite);
         let frames = left.len();
-        let n = frames as f64;
-        let mut l = Channel::default();
-        let mut r = Channel::default();
-        let mut mid_energy = 0.;
-        let mut side_energy = 0.;
-
-        for (i, (&x, &y)) in left.iter().zip(right.iter()).enumerate() {
-            let (x, y) = (f64::from(x), f64::from(y));
-            l.push(i, x);
-            r.push(i, y);
-            mid_energy += (x + y) * (x + y) * 0.25;
-            side_energy += (x - y) * (x - y) * 0.25;
-        }
-
-        let rms = ((l.energy + r.energy) / (2. * n)).sqrt();
-        let peak = l.peak.max(r.peak);
-        let dc_l = l.sum / n;
-        let dc_r = r.sum / n;
-        // Computing centered sums directly avoids catastrophic cancellation with DC.
-        let (mut l_var, mut r_var, mut cov) = (0., 0., 0.);
-        for (&x, &y) in left.iter().zip(right.iter()) {
-            let (x, y) = (f64::from(x) - dc_l, f64::from(y) - dc_r);
-            l_var += x * x;
-            r_var += y * y;
-            cov += x * y;
-        }
-        let correlation = coefficient(cov, l_var, r_var);
-        let peak_frame = if l.peak > r.peak {
-            l.peak_frame
-        } else if r.peak > l.peak {
-            r.peak_frame
+        // Specialize the sample loop once. Ordinary level queries should
+        // never have to branch on mid/side peak tracking per frame.
+        let mut data = if self.stereo_peaks {
+            self.levels::<true>(&left, &right)
+        } else if self.samples {
+            self.levels::<false>(&left, &right)
         } else {
-            l.peak_frame.min(r.peak_frame)
+            json!({})
         };
-        let mut data = json!({
-            "sample_rate": rate,
-            "frames": frames,
-            "seconds": n / f64::from(rate),
-            "peak": peak, "rms": rms,
-            "peak_dbfs": db(peak), "rms_dbfs": db(rms),
-            "peak_frame": (peak > 0.).then_some(peak_frame),
-            "peak_channels": [l.peak, r.peak],
-            "rms_channels": [(l.energy / n).sqrt(), (r.energy / n).sqrt()],
-            "max_step": l.max_step.max(r.max_step),
-            "dc": (dc_l + dc_r) * 0.5, "dc_channels": [dc_l, dc_r],
-            "crest_db": db(peak / rms),
-            "mid_rms": (mid_energy / n).sqrt(),
-            "side_rms": (side_energy / n).sqrt(),
-            "width": finite((side_energy / (mid_energy + side_energy)).sqrt()),
-            "correlation": correlation,
-            "clipped_samples": l.clipped + r.clipped, "over_samples": l.over + r.over,
-            "non_finite": non_finite
-        });
+        data["sample_rate"] = json!(rate);
+        data["frames"] = json!(frames);
+        data["seconds"] = json!(frames as f64 / f64::from(rate));
+        data["non_finite"] = json!(non_finite);
         if self.spectrum {
             let shape = spectral::summary(&left, &right, rate);
             data["centroid_hz"] = json!(shape.map(|s| s.centroid_hz));
@@ -262,6 +258,66 @@ impl Analysis {
         }
         self.meter(&left, &right, rate, &mut data)?;
         Ok(data)
+    }
+
+    fn levels<const STEREO_PEAKS: bool>(self, left: &[f32], right: &[f32]) -> Value {
+        let n = left.len() as f64;
+        let mut l = Channel::default();
+        let mut r = Channel::default();
+        let mut mid_energy = 0.;
+        let mut side_energy = 0.;
+        let (mut mid_peak, mut side_peak) = (Peak::default(), Peak::default());
+
+        for (i, (&x, &y)) in left.iter().zip(right.iter()).enumerate() {
+            let (x, y) = (f64::from(x), f64::from(y));
+            l.push(i, x);
+            r.push(i, y);
+            let mid = (x + y) * 0.5;
+            let side = (x - y) * 0.5;
+            mid_energy += mid * mid;
+            side_energy += side * side;
+            if STEREO_PEAKS {
+                mid_peak.track(i, mid.abs());
+                side_peak.track(i, side.abs());
+            }
+        }
+
+        let rms = ((l.energy + r.energy) / (2. * n)).sqrt();
+        let (peak, peak_frame) = l.peak.stereo(&r.peak);
+        let dc_l = l.sum / n;
+        let dc_r = r.sum / n;
+        let mut data = json!({
+            "peak": peak, "rms": rms,
+            "peak_dbfs": db(peak), "rms_dbfs": db(rms),
+            "peak_frame": (peak > 0.).then_some(peak_frame),
+            "peak_channels": [l.peak.value, r.peak.value],
+            "rms_channels": [(l.energy / n).sqrt(), (r.energy / n).sqrt()],
+            "max_step": l.max_step.max(r.max_step),
+            "dc": (dc_l + dc_r) * 0.5, "dc_channels": [dc_l, dc_r],
+            "crest_db": db(peak / rms),
+            "mid_rms": (mid_energy / n).sqrt(),
+            "side_rms": (side_energy / n).sqrt(),
+            "width": finite((side_energy / (mid_energy + side_energy)).sqrt()),
+            "clipped_samples": l.clipped + r.clipped, "over_samples": l.over + r.over
+        });
+        if STEREO_PEAKS {
+            data["mid_peak"] = json!(mid_peak.value);
+            data["side_peak"] = json!(side_peak.value);
+            data["mid_peak_frame"] = json!((mid_peak.value > 0.).then_some(mid_peak.frame));
+            data["side_peak_frame"] = json!((side_peak.value > 0.).then_some(side_peak.frame));
+        }
+        if self.correlation {
+            // Computing centered sums directly avoids catastrophic cancellation with DC.
+            let (mut l_var, mut r_var, mut cov) = (0., 0., 0.);
+            for (&x, &y) in left.iter().zip(right.iter()) {
+                let (x, y) = (f64::from(x) - dc_l, f64::from(y) - dc_r);
+                l_var += x * x;
+                r_var += y * y;
+                cov += x * y;
+            }
+            data["correlation"] = json!(coefficient(cov, l_var, r_var));
+        }
+        data
     }
 
     fn meter(self, left: &[f32], right: &[f32], rate: u32, data: &mut Value) -> Result<()> {

@@ -68,7 +68,17 @@ Optional `Name.test.json` sits beside `Name.wave`. Each case specifies an input 
 [{"name":"finite demo","signal":"demo","seconds":3,"expect":{"faults":[0,0],"clipped_samples":[0,0]}}]
 ```
 
-Use dotted keys for nested numeric results, such as dynamics.balance_db or band_power_fractions.3. The latency_samples metric reports declared delay. Add "align": true to the case to compensate FFT or oversampling delay. Set `bpm` to simulate host tempo. Additional case keys are `rate`, `block`, `amp`, `freq`, `tap`, `set` (array, e.g. `["level=-3"]`) and `at` (array, e.g. `["1:level=-6"]`). Use `wave test FILE` for all checks. `wave test FILE --case "finite demo" --out demo.wav` runs one uniquely named case and saves its passing output.
+Use dotted keys like dynamics.balance_db or band_power_fractions.3. Check latency_samples for declared delay. Use "align": true to compensate FFT or oversampling delay. Set `bpm` to simulate host tempo. Other keys are `rate`, `block`, `amp`, `freq`, `tap`, `set` (e.g. `["level=-3"]`), `at` (e.g. `["1:level=-6"]`) and `windows`. See `wave guide assertions`. `wave test FILE` runs all checks. `wave test FILE --case "finite demo" --out demo.wav` runs one named case and saves its passing output.
+
+## Assertions
+
+Check sections of the same render with up to 16 windows. Use half-open seconds [start,end) with each endpoint rounded to the nearest frame. Analysis starts fresh per slice. DSP retains all earlier state. Expect at least one metric per window. Keep faults and latency_samples in whole-case expect.
+
+```json
+[{"name":"narrow","signal":"stereo-noise","seconds":3,"at":["1.77:width=0"],"windows":[{"start":1.9,"end":2.6,"expect":{"side_peak":[0,1e-7],"mid_rms":[0.001,1]}}]}]
+```
+
+side_peak checks the largest absolute (L−R)/2 across every frame. mid_rms checks that the center stays audible. Read `--fields cases.0.windows` for exact frame boundaries and measured values. `peak_frame` is relative to its slice.
 
 ## Stress replay
 

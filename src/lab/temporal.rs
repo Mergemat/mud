@@ -18,14 +18,7 @@ pub fn period_metrics(left: &[f32], right: &[f32], rate: u32) -> Result<Value> {
     }
     let energy = (l.energy + r.energy) * 0.5;
     let rms = (energy / left.len() as f64).sqrt();
-    let peak = l.peak.max(r.peak);
-    let frame = if l.peak > r.peak {
-        l.peak_frame
-    } else if r.peak > l.peak {
-        r.peak_frame
-    } else {
-        l.peak_frame.min(r.peak_frame)
-    };
+    let (peak, frame) = l.peak.stereo(&r.peak);
     let side = if energy == 0. {
         None
     } else if l.energy > r.energy {

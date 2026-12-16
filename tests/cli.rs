@@ -2346,3 +2346,127 @@ fn a_named_check_must_exist_pass_and_be_unique_before_publication() {
     );
     assert_eq!(fs::read(d.join("keep.wav")).unwrap(), b"original");
 }
+
+#[test]
+fn interval_assertions_find_a_one_sample_stereo_leak_and_keep_the_same_bounce() {
+    let folder = tempfile::tempdir().unwrap();
+    let d = folder.path();
+    fs::write(
+        d.join("Leak.wave"),
+        r#"
+        plugin Leak "Wlek" {
+            param width: Float = 0 in 0..1;
+            process { output = (input + other) * 0.5 + width * (input - other) * 0.5; }
+        }
+    "#,
+    )
+    .unwrap();
+    let suite = d.join("Leak.test.json");
+    let after = 12_001.0 / 48_000.0;
+    let mut tests = json!([{
+        "name":"pulse", "signal":"stereo-noise","seconds":0.5,"block":31,
+        "at":["0.25:width=1","0.25002083333333336:width=0"],
+        "windows":[
+            {"start":0., "end":0.25, "expect":{"side_peak":[0,0],"mid_rms":[0.01,1]}},
+            {"start":0.25,"end":after,"expect":{"side_peak":[1e-9,1],"frames":[1,1],"peak_frame":[0,0]}},
+            {"start":after,"end":0.5,"expect":{"side_peak":[0,0],"frames":[11999,11999]}}
+        ]
+    }]);
+    fs::write(&suite, tests.to_string()).unwrap();
+    let named = ok(
+        d,
+        &[
+            "test",
+            "Leak.wave",
+            "--case",
+            "pulse",
+            "--out",
+            "pulse.wav",
+            "--full",
+        ],
+    );
+    let windows = &named["cases"][0]["windows"];
+    assert_eq!(windows[0]["end_frame"], 12000);
+    assert_eq!(windows[1]["start_frame"], 12000);
+    assert_eq!(windows[1]["end_frame"], 12001);
+    assert_eq!(windows[2]["start_frame"], 12001);
+    let check = ok(
+        d,
+        &["analyze", "pulse.wav", "--fields", "side_peak,side_rms"],
+    );
+    assert_eq!(windows[1]["values"]["side_peak"], check["side_peak"]);
+    tests[0]["windows"][1]["expect"]["side_peak"] = json!([0, 0]);
+    fs::write(&suite, tests.to_string()).unwrap();
+    let failure = fail(d, &["test", "Leak.wave", "--case", "pulse"]);
+    assert!(
+        failure["message"]
+            .as_str()
+            .unwrap()
+            .contains("at frame 12000")
+    );
+    tests[0]["windows"][1]["expect"]["side_peak"] = json!([1e-9, 1]);
+    fs::write(&suite, tests.to_string()).unwrap();
+    assert!(check["side_rms"].as_f64().unwrap() < check["side_peak"].as_f64().unwrap() / 100.);
+    let full = ok(d, &["test", "Leak.wave", "--full"]);
+    assert_eq!(full["cases"], named["cases"]);
+    tests[0]["windows"][0]["end"] = json!(after);
+    fs::write(&suite, tests.to_string()).unwrap();
+    let err = fail(
+        d,
+        &["test", "Leak.wave", "--case", "pulse", "--out", "bad.wav"],
+    );
+    let msg = err["message"].as_str().unwrap();
+    assert!(
+        msg.contains("pulse [0..0.25002")
+            && msg.contains("side_peak was")
+            && msg.contains("at frame 12000"),
+        "{msg}"
+    );
+    assert!(!d.join("bad.wav").exists());
+}
+
+#[test]
+fn interval_assertions_reject_empty_or_misleading_bounds() {
+    let folder = tempfile::tempdir().unwrap();
+    let d = folder.path();
+    fs::write(d.join("Trim.wave"), include_str!("../examples/Trim.wave")).unwrap();
+    let window = json!({"start":0.2,"end":0.4,"expect":{"peak":[0,1]}});
+    let args = ["test", "Trim.wave", "--case", "bad"];
+    for (windows, reason) in [
+        (json!([]), "no assertions"),
+        (json!([{"start":0,"end":0.4,"expect":{}}]), "no assertions"),
+        (
+            json!([{"start":-0.1,"end":0.4,"expect":{"peak":[0,1]}}]),
+            "start",
+        ),
+        (
+            json!([{"start":0.1,"end":0.1000001,"expect":{"peak":[0,1]}}]),
+            "no samples",
+        ),
+        (
+            json!([{"start":0,"end":1.1,"expect":{"peak":[0,1]}}]),
+            "exceeds",
+        ),
+        (
+            json!([{"start":0,"end":1,"expect":{"faults":[0,0]}}]),
+            "whole-case",
+        ),
+        (
+            json!([{"start":0,"end":1,"expect":{"peak":[1,0]}}]),
+            "lower bound",
+        ),
+        (
+            json!([{"start":0,"end":1,"expect":{"side_peak":[0,0]},"bad":true}]),
+            "unknown field",
+        ),
+        (json!(vec![window; 17]), "at most 16"),
+    ] {
+        let cases = json!([{"name":"bad","signal":"silence","windows":windows}]);
+        fs::write(d.join("Trim.test.json"), cases.to_string()).unwrap();
+        let problem = fail(d, &args);
+        assert!(
+            problem["message"].as_str().unwrap().contains(reason),
+            "{problem}"
+        );
+    }
+}

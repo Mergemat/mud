@@ -463,6 +463,10 @@ fn shrink(v: &mut Value) {
                         "rms_channels",
                         "true_peak_channels",
                         "dc_channels",
+                        "mid_peak_frame",
+                        "side_peak_frame",
+                        "mid_peak",
+                        "side_peak",
                         "mid_rms",
                         "side_rms",
                         "band_power_fractions",
@@ -769,7 +773,8 @@ impl Display {
             return lab::Analysis::REPORT;
         }
         if points {
-            return lab::Analysis::selected(std::iter::once("history"));
+            // Compact JSON also reports whole-file clip and over counts.
+            return lab::Analysis::selected(["history", "clipped_samples"].into_iter());
         }
         if self.json {
             lab::Analysis::REPORT

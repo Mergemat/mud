@@ -25,6 +25,10 @@ fn constant_dc_and_fault_handling() {
     near(&data["peak"], 1.1, 1e-6);
     near(&data["dc"], 0.3, 1e-6);
     let constants = analyze(&[0.5; 8], &[-0.5; 8], SR).unwrap();
+    near(&constants["side_peak"], 0.5, 0.);
+    near(&constants["mid_peak"], 0., 0.);
+    assert!(constants["mid_peak_frame"].is_null());
+    assert_eq!(constants["side_peak_frame"], 0);
     near(&constants["side_rms"], 0.5, 1e-12);
     near(&constants["dc_channels"][1], -0.5, 1e-12);
     near(&constants["mid_rms"], 0., 1e-12);
@@ -554,6 +558,16 @@ fn subset_analysis_matches_shared_history_and_complete_report() {
             "momentary_lufs",
             "lufs",
             "peak_dbfs",
+            "peak_frame",
+            "side_peak",
+            "side_peak_frame",
+            "mid_peak",
+            "mid_peak_frame",
+            "mid_rms",
+            "side_rms",
+            "correlation",
+            "sample_rate",
+            "non_finite",
             "centroid_hz",
             "dynamics",
             "band_power_fractions",

@@ -1,7 +1,8 @@
 //! Compare independent conditions on one warm library without per-case process
 //! launch, recompilation or intermediate WAVs. Every condition gets a reset.
 use crate::{
-    Audio, Engine, Source, audio,
+    Audio, Engine, Source,
+    audio::{self, MAX_WINDOWS, Window},
     compiler::{self, Compiled},
     lab,
     native::Instance,
@@ -23,39 +24,6 @@ use std::{
 
 const MAX_ROWS: usize = 1024;
 const FRAME_LIMIT: usize = 240_000_000;
-pub(crate) const MAX_WINDOWS: usize = 16;
-
-/// A half-open interval in seconds. Round the endpoints independently so
-/// adjacent windows always meet at exactly the same sample, at every rate.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Window {
-    start: f64,
-    end: f64,
-}
-
-impl std::str::FromStr for Window {
-    type Err = String;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        let error = "expected START..END in seconds with 0 <= START < END";
-        let (start, end) = value.split_once("..").ok_or(error)?;
-        let start = start.trim().parse::<f64>().map_err(|_| error)?;
-        let end = end.trim().parse::<f64>().map_err(|_| error)?;
-        if !(start >= 0. && start < end && end.is_finite()) {
-            return Err(error.into());
-        }
-        Ok(Self { start, end })
-    }
-}
-
-impl Window {
-    pub(crate) fn frames(&self, rate: u32) -> Result<Range<usize>> {
-        let end = audio::num_frames(self.end, rate)?;
-        let start = (self.start * f64::from(rate)).round() as usize;
-        ensure!(start < end, "window contains no samples at {rate} Hz");
-        Ok(start..end)
-    }
-}
 
 #[derive(Args)]
 struct Settings {

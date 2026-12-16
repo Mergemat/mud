@@ -45,6 +45,44 @@ pub fn num_frames(seconds: f64, rate: u32) -> Result<usize> {
     Ok(n)
 }
 
+pub(crate) const MAX_WINDOWS: usize = 16;
+
+/// A half-open interval in seconds. Round the endpoints independently so
+/// adjacent windows always meet at exactly the same sample, at every rate.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Window {
+    pub(crate) start: f64,
+    pub(crate) end: f64,
+}
+
+impl std::str::FromStr for Window {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let error = "expected START..END in seconds with 0 <= START < END";
+        let (start, end) = value.split_once("..").ok_or(error)?;
+        let start = start.trim().parse::<f64>().map_err(|_| error)?;
+        let end = end.trim().parse::<f64>().map_err(|_| error)?;
+        if !(start >= 0. && start < end && end.is_finite()) {
+            return Err(error.into());
+        }
+        Ok(Self { start, end })
+    }
+}
+
+impl Window {
+    pub(crate) fn frames(&self, rate: u32) -> Result<std::ops::Range<usize>> {
+        ensure!(
+            self.start >= 0. && self.start < self.end && self.end.is_finite(),
+            "expected 0 <= start < end in seconds"
+        );
+        let end = num_frames(self.end, rate)?;
+        let start = (self.start * f64::from(rate)).round() as usize;
+        ensure!(start < end, "window contains no samples at {rate} Hz");
+        Ok(start..end)
+    }
+}
+
 // Retain the original noise sequence. A separate seed for the right channel
 // keeps both channels reproducible even when a render's duration changes.
 fn white_noise(mut state: u64) -> impl FnMut() -> f32 {

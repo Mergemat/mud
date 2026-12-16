@@ -378,3 +378,15 @@ wave inspect Echo.wave --json --fields params.id,params.default
 A dotted name after an array of objects maps over records in input order. An integer selects exactly one item. Values can be null. A missing field anywhere in a populated column reports the row. Empty arrays return empty columns. For an oversized set of equal-length columns, bounded JSON emits a shared prefix with `truncated` and `rows_omitted` when those keys fit. Check `truncated` before using a bounded reply as a whole dataset. Add `--full` alongside `--fields` if the complete projection is required.
 
 When only cells or metadata are requested, the STFT skips unneeded FFT windows. For example, `--fields dbfs.13.320` computes window 13 using the same hop and calibration as a full report. A plot, `--save`, or a global summary still scans the whole signal. The [timing harness](../verification/context/indexed.py) measures process-level costs against commit `7a39bcc`. The [report](../reports/indexed.json) compares identical stdout, including full precision for indexed cells, before the change to edge coverage (after build `60948de`).
+
+## Test a transition
+
+[Sideways](../examples/Sideways.test.json) starts with a wide stereo signal, automates Width to zero at 250 ms and opens it again at 750 ms. The 15 ms smoothing ramp ends at 265 ms. A single render checks all three intervals. This also works with a delay or a filter whose stored state depends on earlier audio.
+
+```sh
+wave test examples/Sideways.wave --case "Collapse to mono after the width ramp" --fields cases.0.windows
+```
+
+In a test case, put up to 16 `{"start":0.265,"end":0.75,"expect":{"side_peak":[0,0],"mid_rms":[0.1,0.5]}}` entries in `windows`. The intervals can overlap. Each endpoint is independently rounded to the nearest frame. At 48 kHz this check includes frames 12,720 through 35,999. The end frame is excluded. Empty and out-of-bounds windows are errors. Timing follows the rendered audio, including latency unless `align` is true.
+
+The linear peak of the side channel is the largest absolute value of (left − right) / 2. It catches one bad frame even when the side RMS is small. The mid channel uses (left + right) / 2. Require a meaningful lower bound on its RMS so muting both channels fails the test. Use the same `side_peak`, `mid_peak`, `side_rms` and `mid_rms` fields with `wave analyze`. Measurements such as loudness or true peak start with fresh analysis state on each slice. Peak indices count from the slice start. Sample-peak failures give the absolute frame of the first maximum. In a full report, `side_peak_frame` and `mid_peak_frame` are null for a silent component. A recovered DSP fault anywhere fails the case.

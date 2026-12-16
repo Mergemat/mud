@@ -97,6 +97,16 @@ pub fn bench(
     )
 }
 
+type Expectations = BTreeMap<String, [f64; 2]>;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WindowCheck {
+    start: f64,
+    end: f64,
+    expect: Expectations,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Case {
@@ -116,11 +126,24 @@ struct Case {
     align: bool,
     amp: Option<f32>,
     freq: Option<f64>,
-    expect: BTreeMap<String, [f64; 2]>,
+    #[serde(default)]
+    expect: Expectations,
+    #[serde(default)]
+    windows: Vec<WindowCheck>,
 }
 
 fn run_case(case: &Case, c: &Compiled, engine: &Engine) -> Result<(Value, Audio)> {
-    ensure!(!case.expect.is_empty(), "no assertions in {}", case.name);
+    ensure!(
+        !case.expect.is_empty() || !case.windows.is_empty(),
+        "no assertions in {}",
+        case.name
+    );
+    ensure!(
+        case.windows.len() <= audio::MAX_WINDOWS,
+        "{}: at most {} windows",
+        case.name,
+        audio::MAX_WINDOWS
+    );
     let mut audio = Audio::generate(
         &case.signal,
         case.seconds.unwrap_or(1.),
@@ -152,39 +175,42 @@ fn run_case(case: &Case, c: &Compiled, engine: &Engine) -> Result<(Value, Audio)
             timing: audio::Timing::align(case.align),
         },
     )?;
-    // Reuse the analysis planner. Author checks name exactly which
-    // measurements they need, often just one peak or a recovery count.
-    let mut requested = case
-        .expect
-        .keys()
-        .map(|path| path.split('.').next().unwrap())
-        .filter(|key| !matches!(*key, "latency_samples" | "faults"))
-        .peekable();
-    let mut metrics = if requested.peek().is_some() {
-        lab::Analysis::selected(requested)
-            .without_history()
-            .measure(&audio.left, &audio.right, audio.rate)?
-    } else {
-        json!({})
-    };
-    metrics["latency_samples"] = json!(c.latency_samples);
-    metrics["faults"] = json!(k.faults());
-    let mut values = BTreeMap::new();
-    for (id, [lo, hi]) in &case.expect {
-        let v = id
-            .split('.')
-            .try_fold(&metrics, |x, key| match key.parse::<usize>() {
-                Ok(i) => x.get(i),
-                Err(_) => x.get(key),
-            })
-            .and_then(Value::as_f64)
-            .with_context(|| format!("{}: unknown or undefined metric {id}", case.name))?;
-        ensure!(
-            v >= *lo && v <= *hi,
-            "{}: {id} was {v}, expected {lo}..{hi}",
-            case.name
-        );
-        values.insert(id, v);
+    let values = check_metrics(
+        &case.name,
+        &case.expect,
+        &audio,
+        0..audio.frames(),
+        Some((c.latency_samples, k.faults())),
+    )?;
+    let mut result = json!({"name":case.name,"values":values});
+    if !case.windows.is_empty() {
+        // Render once. Only analysis is scoped to a slice. This preserves
+        // the effect's prior history, feedback and sample-offset automation.
+        let mut windows = Vec::with_capacity(case.windows.len());
+        for item in &case.windows {
+            let span = audio::Window {
+                start: item.start,
+                end: item.end,
+            };
+            let label = format!("{} [{}..{}s)", case.name, span.start, span.end);
+            let range = span.frames(audio.rate).with_context(|| label.clone())?;
+            ensure!(
+                range.end <= audio.frames(),
+                "{label}: end frame {} exceeds {} rendered frames",
+                range.end,
+                audio.frames()
+            );
+            ensure!(!item.expect.is_empty(), "{label}: window has no assertions");
+            for key in ["faults", "latency_samples"] {
+                ensure!(
+                    !item.expect.contains_key(key),
+                    "{label}: {key} belongs in the whole-case expect"
+                );
+            }
+            let values = check_metrics(&label, &item.expect, &audio, range.clone(), None)?;
+            windows.push(json!({"start_frame":range.start,"end_frame":range.end,"values":values}));
+        }
+        result["windows"] = Value::Array(windows);
     }
     ensure!(
         k.faults() == 0,
@@ -192,7 +218,60 @@ fn run_case(case: &Case, c: &Compiled, engine: &Engine) -> Result<(Value, Audio)
         case.name,
         k.faults()
     );
-    Ok((json!({"name":case.name,"values":values}), audio))
+    Ok((result, audio))
+}
+
+fn check_metrics<'a>(
+    label: &str,
+    expect: &'a Expectations,
+    audio: &Audio,
+    range: std::ops::Range<usize>,
+    status: Option<(usize, u64)>,
+) -> Result<BTreeMap<&'a str, f64>> {
+    // Reuse the analysis planner. Author checks name exactly which
+    // measurements they need, often just one peak or a recovery count.
+    let mut requested = expect
+        .keys()
+        .map(|path| path.split('.').next().unwrap())
+        .filter(|key| !matches!(*key, "latency_samples" | "faults"))
+        .peekable();
+    let start = range.start;
+    let mut metrics = if requested.peek().is_some() {
+        lab::Analysis::selected(requested)
+            .without_history()
+            .measure(&audio.left[range.clone()], &audio.right[range], audio.rate)?
+    } else {
+        json!({})
+    };
+    if let Some((latency, faults)) = status {
+        metrics["latency_samples"] = json!(latency);
+        metrics["faults"] = json!(faults);
+    }
+    let mut values = BTreeMap::new();
+    for (id, [lo, hi]) in expect {
+        ensure!(lo <= hi, "{label}: {id} lower bound {lo} exceeds {hi}");
+        let v = id
+            .split('.')
+            .try_fold(&metrics, |x, key| match key.parse::<usize>() {
+                Ok(i) => x.get(i),
+                Err(_) => x.get(key),
+            })
+            .and_then(Value::as_f64)
+            .with_context(|| format!("{label}: unknown or undefined metric {id}"))?;
+        if !(v >= *lo && v <= *hi) {
+            let location = match id.as_str() {
+                "peak" | "peak_dbfs" => metrics["peak_frame"].as_u64(),
+                "mid_peak" => metrics["mid_peak_frame"].as_u64(),
+                "side_peak" => metrics["side_peak_frame"].as_u64(),
+                _ => None,
+            }
+            .map(|frame| format!(" at frame {}", start + frame as usize))
+            .unwrap_or_default();
+            anyhow::bail!("{label}: {id} was {v}{location}, expected {lo}..{hi}");
+        }
+        values.insert(id.as_str(), v);
+    }
+    Ok(values)
 }
 
 fn load_suite(path: &Path, suite: Option<&Path>, name: Option<&str>) -> Result<Vec<Case>> {
