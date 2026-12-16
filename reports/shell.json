@@ -1,0 +1,133 @@
+{
+  "ok": true,
+  "tokenizer": "o200k_base",
+  "version": "0.14.0",
+  "assisted": {
+    "projects": 6,
+    "all": {
+      "events": 718,
+      "tokens": 743553,
+      "median": 358.5,
+      "max": 18116
+    },
+    "categories": {
+      "one_wave": {
+        "events": 4,
+        "tokens": 703,
+        "median": 190.5,
+        "max": 195,
+        "over_1k_bytes": 0,
+        "snapshot_or_listen": 0
+      },
+      "only_wave_batch": {
+        "events": 7,
+        "tokens": 3314,
+        "median": 500,
+        "max": 714,
+        "over_1k_bytes": 5
+      },
+      "other_with_wave": {
+        "events": 319,
+        "tokens": 364710,
+        "median": 521,
+        "max": 18116,
+        "over_1k_bytes": 193
+      },
+      "other": {
+        "events": 388,
+        "tokens": 374826,
+        "median": 154.5,
+        "max": 13884,
+        "over_1k_bytes": 145
+      }
+    },
+    "overlapping_flags": {
+      "reads_manual_page": {
+        "events": 27,
+        "tokens": 78310,
+        "median": 2232,
+        "max": 7956,
+        "projects": 6
+      },
+      "reads_bridge_output": {
+        "events": 18,
+        "tokens": 71104,
+        "median": 2876.0,
+        "max": 13884,
+        "projects": 6
+      },
+      "full_with_budget": {
+        "events": 1,
+        "tokens": 197,
+        "median": 197,
+        "max": 197,
+        "projects": 1
+      }
+    },
+    "median_tokens_per_project": 101616.0
+  },
+  "unassisted": {
+    "projects": 24,
+    "all": {
+      "events": 1857,
+      "tokens": 1285941,
+      "median": 348,
+      "max": 22253
+    },
+    "categories": {
+      "one_wave": {
+        "events": 85,
+        "tokens": 7897,
+        "median": 28,
+        "max": 436,
+        "over_1k_bytes": 0,
+        "snapshot_or_listen": 67
+      },
+      "only_wave_batch": {
+        "events": 108,
+        "tokens": 59337,
+        "median": 434.5,
+        "max": 2034,
+        "over_1k_bytes": 62
+      },
+      "other_with_wave": {
+        "events": 1169,
+        "tokens": 892004,
+        "median": 467,
+        "max": 22253,
+        "over_1k_bytes": 646
+      },
+      "other": {
+        "events": 495,
+        "tokens": 326703,
+        "median": 29,
+        "max": 9128,
+        "over_1k_bytes": 165
+      }
+    },
+    "overlapping_flags": {
+      "reads_manual_page": {
+        "events": 18,
+        "tokens": 95128,
+        "median": 4853.5,
+        "max": 9128,
+        "projects": 12
+      },
+      "reads_bridge_output": {
+        "events": 14,
+        "tokens": 36922,
+        "median": 2091.5,
+        "max": 6519,
+        "projects": 7
+      },
+      "full_with_budget": {
+        "events": 14,
+        "tokens": 34623,
+        "median": 941.5,
+        "max": 22253,
+        "projects": 8
+      }
+    },
+    "median_tokens_per_project": 48737.0
+  }
+}

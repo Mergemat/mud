@@ -65,6 +65,40 @@ can include more work. These numbers omit the model's messages, internal
 processing, images, caching and compaction. Only provider telemetry could
 establish the actual billed token count.
 
+## Where the replies came from
+
+The [reply breakdown](../reports/shell.json) partitions the 1,857 shell
+events in the 24 unassisted projects. Token counts include recorded
+stdout and stderr. They exclude command text and attached media.
+
+| Shell input | Events | Total tokens | Median per reply | Maximum |
+| --- | ---: | ---: | ---: | ---: |
+| One direct Wave invocation | 85 | 7,897 | 28 | 436 |
+| Several direct Wave invocations | 108 | 59,337 | 434.5 | 2,034 |
+| Other shell text mentioning a Wave command | 1,169 | 892,004 | 467 | 22,253 |
+| Other shell text | 495 | 326,703 | 29 | 9,128 |
+
+[Classification](../verification/trials/replies.py) accepts a literal
+`wave` command or a list joined with `;` or `&&`. It puts scripts, pipes,
+redirections, command substitutions and uncertain cases in the last two
+categories. A script can mention Wave without invoking it. Output from
+a mixed call cannot reliably be apportioned to the commands inside it.
+Of the 85 direct calls, 67 were `snapshot` or `listen`. For a broader
+set of standalone measurements see [the CLI audit](CONTEXT.md).
+
+The biggest reply included an older `analyze --full --budget 2200`
+that printed a 53,305-character history line. The current release
+returns 528 bytes for a corresponding ten-second demo query. Another
+large reply included a 28,162-character JSON line from `inspect --full`.
+A budget constrains one command. It cannot constrain a second process
+or a file that the author reads afterward.
+
+Calls mentioning a manual page accounted for 95,128 tokens across 12
+projects. Calls that printed identifiable bridge code accounted for 36,922
+tokens across seven. These two flags can overlap and include the rest of
+the output in each call. The totals describe where to investigate. They
+do not estimate savings from changing the guide.
+
 ## What broke the abstraction
 
 In the first group, two authors read files from the installed runtime.

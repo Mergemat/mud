@@ -112,6 +112,9 @@ The audition's time plot uses 2,048 points. Specify the same FFT and
 hop for comparisons between measurements. A file left on disk adds no
 text to the reply. Opening an image later has its own cost.
 
+For the authors’ actual terminal use, see [the shell output breakdown](AGENTS.md#where-the-replies-came-from).
+It keeps isolated commands separate from combined calls and source listings.
+
 ## Why these interfaces
 
 The measured [Ship nightly](SHIP.md) returned plain text by default.
