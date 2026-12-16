@@ -254,6 +254,7 @@ h1 { font-size: 2.07rem; font-weight: 700; line-height: 1; letter-spacing: -.067
 }
 .read small { font-size: max(10.5px,.78rem); color: #575a63; margin-left: .23rem; font-weight: 500 }
 .read button:hover { background: #ffffff7a; box-shadow: inset 0 0 0 1px #0002 }
+.read:has(input:not([hidden])) button { visibility: hidden }
 .read input {
   position: absolute; inset: 0; width: 100%; height: 100%; text-align: center;
   border: 1px solid #777585; border-radius: inherit; background: #fff; padding: 0 .1rem;
@@ -279,7 +280,7 @@ dialog input { accent-color: var(--focus); margin: 0; width: 1.04rem; height: 1.
   .key, .presets { height: 2.42rem }
   .step, #help { width: 2.42rem }
 }
-@media (max-aspect-ratio: 13/10) and (min-height: 480px), (max-width: 560px) {
+@media (max-aspect-ratio: 13/10) and (min-height: 480px), (max-width: 479px) {
   #panel { grid-template-rows: 4.8rem 1fr 22rem; min-height: 42rem }
   #controls { grid-template-columns: repeat(3,1fr) }
   .control:nth-child(3)::before, .control:nth-child(6)::before { display: none }
@@ -296,8 +297,10 @@ dialog input { accent-color: var(--focus); margin: 0; width: 1.04rem; height: 1.
 }
 @media (max-width: 560px) {
   .subtitle { display: none }
+}
+@media (max-width: 560px) and (min-height: 480px), (max-width: 479px) {
   :root { font-size: clamp(11.4px,min(3.65vw,2.07vh),16px) }
-  #panel { grid-template-rows: 8.5rem minmax(13rem,1fr) minmax(22rem,1fr); padding: 0 .85rem; min-height: 44rem }
+  #panel { grid-template-rows: 8.5rem minmax(0,1fr) minmax(22rem,1fr); padding: 0 .85rem; min-height: 0 }
   header { align-items: flex-start; padding-top: 1.15rem }
   .presets { position: absolute; bottom: 1.05rem; width: 100%; height: 2.85rem }
   #choose { flex: 1 }
@@ -310,17 +313,71 @@ dialog input { accent-color: var(--focus); margin: 0; width: 1.04rem; height: 1.
   #field { max-height: 74vw; align-self: center; height: 100% }
   #controls { align-self: stretch }
 }
-/* A web audition transport can share the host's 400 px minimum height. */
-@media (min-width: 561px) and (max-height: 340px) {
-  #panel { grid-template-rows: 3.85rem minmax(11.3rem,1fr) 10.35rem; min-height: 25.5rem }
+@media (max-width: 479px) and (max-height: 479px) {
+  #panel {
+    --size: clamp(44px,30vh - 65px,78px);
+    grid-template-rows: 7.6rem minmax(0,1fr) calc(2 * var(--size) + 8rem);
+  }
+  header { padding-top: .72rem }
+  .presets { bottom: .8rem }
+  .control { gap: .1rem }
+  .dial { width: var(--size); height: var(--size) }
+  .read { margin: 0 }
+  .detail .meter { grid-template-columns: auto 1fr; gap: .2rem; align-items: center }
+  .detail .meter strong { font-size: 1.15rem }
+  .detail .meter small { grid-column: 1/-1 }
+  .detail .meter small span { display: inline }
+  dialog { width: 96vw; max-height: calc(100vh - 1rem); padding: 1rem 1.2rem; line-height: 1.28 }
+  dialog h2 { margin-bottom: .75rem }
+  dialog p { margin-bottom: .62rem }
+  dialog label { margin-top: .8rem }
+  .close { top: .8rem; right: .75rem }
+}
+/* The web player has already reserved space for transport. The height here
+   is the remaining editor viewport, which can be just 222 CSS pixels. */
+@media (min-width: 480px) and (max-height: 340px),
+       (min-width: 480px) and (max-width: 560px) and (max-height: 479px) {
+  #panel { grid-template-rows: 3.85rem minmax(0,1fr) 10.35rem; min-height: 0 }
+  .key, .presets { height: 2.5rem }
+  .step, #help { width: 2.5rem }
+  #choose { width: 10.6rem }
   .control { gap: .22rem }
   .dial { width: 5.9rem; height: 5.9rem }
   .read { margin-top: -.42rem }
+  .read input { font-size: 16px }
   .meters:not(.detail) { top: .55rem; height: 4.56rem }
   .detail .meter { grid-template-columns: auto 1fr; align-items: center }
   .detail .meter small { grid-column: 1/-1 }
   .detail .meter strong { font-size: 1.23rem }
   .legend { bottom: 1.1rem }
+  dialog[open] {
+    display: grid; grid-template-columns: 1fr 1fr; gap: .4rem 1.4rem;
+    width: min(96vw,59rem); max-height: calc(100vh - 1rem); padding: .7rem 1.25rem;
+    line-height: 1.27;
+  }
+  dialog h2 { grid-column: 1/-1; font-size: 1.35em }
+  dialog h2, dialog p, dialog label { margin: 0 }
+  .close { top: .45rem; right: .7rem; width: 2.5rem; height: 2.5rem }
+}
+/* Below the height of the single dial row plus the meter, the ribbon and
+   its expanded history occupy the left pane. Keep all six controls in view. */
+@media (min-width: 480px) and (max-height: 290px) {
+  #panel {
+    padding: 0 .82rem .56rem; column-gap: .64rem;
+    grid-template-columns: minmax(0,1fr) min(44vw,336px);
+    grid-template-rows: 3.6rem minmax(0,1fr);
+  }
+  header { grid-column: 1/-1 }
+  #controls { grid-template-columns: repeat(3,minmax(0,1fr)); grid-template-rows: 1fr 1fr }
+  .control { gap: .06rem }
+  .control:nth-child(3)::before, .control:nth-child(6)::before { display: none }
+  .dial { width: min(82%,7rem,50vh - 66px); height: auto; aspect-ratio: 1 }
+  .read { min-width: 0; width: 99%; height: 24px; margin: 0 }
+  .read button { white-space: nowrap; padding: 0 }
+  .meters:not(.detail) { width: 186px; left: 1.25rem }
+  .meters.detail { padding-inline: .94rem .55rem; column-gap: .32rem }
+  .detail #reading { white-space: nowrap }
+  .legend { right: 1rem; gap: .6rem }
 }
 </style>
 </head>

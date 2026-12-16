@@ -19,6 +19,8 @@
 - **Reset** — Double-click, Option-click or press Delete on a dial to restore its default. The same actions on the ribbon restore both axes. The header Reset button restores all six defaults.
 - **Presets** — Step through six sounds with the chevrons or open the name to choose one. Use the arrows and Enter to select, or Escape to close. A dot marks an edited preset. The host stores the six parameter values. An exact match restores the corresponding preset name.
 
+On a phone, drag a dial with one finger or tap its number to type. The web player reserves space for playback controls. In short landscape windows the six dials move beside the ribbon, leaving room to inspect both peak traces on the left. The preset menu and **?** button stay in the header.
+
 ## Display and metering
 
 The folded ribbon visualizes the controls and the incoming audio data. Time changes the viewing angle and Feedback spreads the folds. The stereo peaks move the surface and highlights, and the mono scope bends its contours. The ribbon settles when audio stops.
@@ -45,6 +47,17 @@ From the project root, generate a self-contained editor or capture the small lay
 ```
 
 The snapshot should show **415 ms** and **65%** with all six dials visible. See [editor tests](UI-TESTS.md) for scripted checks. The HTML preview works offline. Opening [View.html](../examples/parallax/View.html) directly also enables local edits. Both stay silent on their own. Use the plug-in or a playable Wave web build to hear the echo and see the meters respond.
+
+To check the complete player, capture two seconds into the demo at phone and desktop sizes. Choose a new output directory for each run.
+
+```sh
+./wave web examples/Parallax.wave --out out/parallax-player.html
+./wave snapshot out/parallax-player.html --canvas --time 2 --scale 1 \
+  --sizes 320x568,390x690,568x320,640x360,740x360,812x375,844x390,900x620 \
+  --out out/parallax-sizes
+```
+
+Expect no flagged sizes. At **568 × 320**, check that both rows of dial values fit above the transport. Open the peak history and use **Clear max**, then return to the ribbon and choose **Slow Current** to check the preset name.
 
 Run the [Parallax checks](../verification/parallax/check.py) on macOS from the project root.
 
