@@ -29,6 +29,7 @@ fn reserved(name: &Name, local_fn: bool) -> Result<()> {
             | "output"
             | "process"
             | "spectral"
+            | "oversample"
             | "view"
             | "include"
             | "tail"
@@ -185,6 +186,7 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
     let spectral = ast.fft_size != 0;
     let mut program = Program {
         fft_size: ast.fft_size,
+        oversample: ast.oversample.unwrap_or(1),
         ..Program::default()
     };
     let mut globals = Names::new();
@@ -198,117 +200,119 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
         if spectral {
             bin_name(name)?;
         }
-        let (binding, kind, ty) =
-            match decl {
-                Decl::Param {
-                    ty,
-                    default,
-                    min,
-                    max,
-                    smooth,
-                    ..
-                } => {
-                    let index = program.params.len();
-                    if index >= 256 {
-                        return Err(name
-                            .span
-                            .error("PARAM_LIMIT", "a plugin supports up to 256 parameters"));
-                    }
-                    if matches!(
-                        name.text.as_str(),
-                        "__proto__" | "constructor" | "prototype"
-                    ) {
-                        return Err(name.span.error(
-                            "PARAM_ID",
-                            "parameter id collides with a JavaScript object property",
-                        ));
-                    }
-                    let id = host_parameter_id(name)?;
-                    if let Some(prior) = host_ids.insert(id, name.text.as_str()) {
-                        return Err(name.span.error("PARAM_COLLISION", format!(
-                        "parameter '{}' shares host ID {id} with '{prior}', rename one control",
-                        name.text
-                    )));
-                    }
-                    program.params.push(Param {
-                        id: name.text.clone(),
-                        unit: ty.label().into(),
-                        min: min.value,
-                        max: max.value,
-                        default: default.value,
-                        smooth_ms: *smooth,
-                    });
-                    let slot = Slot::Param(index);
-                    let rate = if *smooth == 0.0 {
-                        Rate::Block
-                    } else {
-                        Rate::Control
-                    };
-                    (
-                        Binding::Value(Value {
-                            ty: *ty,
-                            slot,
-                            rate,
-                        }),
-                        "param",
-                        ty.label(),
-                    )
+        let (binding, kind, ty) = match decl {
+            Decl::Param {
+                ty,
+                default,
+                min,
+                max,
+                smooth,
+                ..
+            } => {
+                let index = program.params.len();
+                if index >= 256 {
+                    return Err(name
+                        .span
+                        .error("PARAM_LIMIT", "a plugin supports up to 256 parameters"));
                 }
-                Decl::State { initial, .. } => {
-                    if spectral && program.states.len() >= 64 {
-                        return Err(name
-                            .span
-                            .error("STATE_LIMIT", "spectral supports 64 states per bin"));
-                    }
-                    let slot = Slot::State(program.states.len());
-                    program.states.push(*initial);
-                    (
-                        Binding::Value(Value {
-                            ty: initial.ty,
-                            slot,
-                            rate: Rate::Channel,
-                        }),
-                        "state",
-                        initial.ty.label(),
-                    )
+                if matches!(
+                    name.text.as_str(),
+                    "__proto__" | "constructor" | "prototype"
+                ) {
+                    return Err(name.span.error(
+                        "PARAM_ID",
+                        "parameter id collides with a JavaScript object property",
+                    ));
                 }
-                Decl::Buffer { ms, .. } => {
-                    if spectral {
-                        return Err(name.span.error(
-                            "SPECTRAL",
-                            "time-domain buffers require process; use state for per-bin history",
-                        ));
-                    }
-                    budget += f64::from(*ms);
-                    if budget > 120_000.0 {
-                        return Err(name.span.error(
-                            "BUFFER_LIMIT",
-                            "total declared buffer duration exceeds 120s per channel",
-                        ));
-                    }
-                    let idx = program.buffers.len();
-                    program.buffers.push(*ms);
-                    (Binding::Buffer(idx), "buffer", "Buffer")
+                let id = host_parameter_id(name)?;
+                if let Some(prior) = host_ids.insert(id, name.text.as_str()) {
+                    return Err(name.span.error(
+                        "PARAM_COLLISION",
+                        format!(
+                            "parameter '{}' shares host ID {id} with '{prior}', rename one control",
+                            name.text
+                        ),
+                    ));
                 }
-                Decl::Function {
-                    args, result, body, ..
-                } => {
-                    if builtin(&name.text).is_some() {
-                        return Err(name
-                            .span
-                            .error("RESERVED", "cannot redefine a builtin function"));
-                    }
-                    let idx = functions.len();
-                    functions.push((name, args, body));
-                    program.functions.push(Function {
-                        uses_bins: false,
-                        args: args.iter().map(|a| a.1).collect(),
-                        result: *result,
-                        body: vec![],
-                    });
-                    (Binding::Function(idx), "fn", result.label())
+                program.params.push(Param {
+                    id: name.text.clone(),
+                    unit: ty.label().into(),
+                    min: min.value,
+                    max: max.value,
+                    default: default.value,
+                    smooth_ms: *smooth,
+                });
+                let slot = Slot::Param(index);
+                let rate = if *smooth == 0.0 {
+                    Rate::Block
+                } else {
+                    Rate::Control
+                };
+                (
+                    Binding::Value(Value {
+                        ty: *ty,
+                        slot,
+                        rate,
+                    }),
+                    "param",
+                    ty.label(),
+                )
+            }
+            Decl::State { initial, .. } => {
+                if spectral && program.states.len() >= 64 {
+                    return Err(name
+                        .span
+                        .error("STATE_LIMIT", "spectral supports 64 states per bin"));
                 }
-            };
+                let slot = Slot::State(program.states.len());
+                program.states.push(*initial);
+                (
+                    Binding::Value(Value {
+                        ty: initial.ty,
+                        slot,
+                        rate: Rate::Channel,
+                    }),
+                    "state",
+                    initial.ty.label(),
+                )
+            }
+            Decl::Buffer { ms, .. } => {
+                if spectral {
+                    return Err(name.span.error(
+                        "SPECTRAL",
+                        "time-domain buffers require process; use state for per-bin history",
+                    ));
+                }
+                budget += f64::from(*ms) * program.oversample as f64;
+                if budget > 120_000.0 {
+                    return Err(name.span.error(
+                        "BUFFER_LIMIT",
+                        "buffer duration times oversampling factor exceeds 120s per channel",
+                    ));
+                }
+                let idx = program.buffers.len();
+                program.buffers.push(*ms);
+                (Binding::Buffer(idx), "buffer", "Buffer")
+            }
+            Decl::Function {
+                args, result, body, ..
+            } => {
+                if builtin(&name.text).is_some() {
+                    return Err(name
+                        .span
+                        .error("RESERVED", "cannot redefine a builtin function"));
+                }
+                let idx = functions.len();
+                functions.push((name, args, body));
+                program.functions.push(Function {
+                    uses_bins: false,
+                    args: args.iter().map(|a| a.1).collect(),
+                    result: *result,
+                    body: vec![],
+                });
+                (Binding::Function(idx), "fn", result.label())
+            }
+        };
         globals.insert(name.text.clone(), binding);
         program.symbols.push(symbol(name, kind, ty, &empty));
     }
@@ -427,17 +431,16 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
                         "sample taps require process; use the spectrum analyzer on spectral output",
                     ));
                 }
-                context.free(name)?;
                 if program.observations.len() >= 128 {
                     return Err(
                         at.error("OBSERVE_LIMIT", "a plugin supports up to 128 observations")
                     );
                 }
                 numeric(at, value.ty)?;
+                let snapshot = context.bind(name, value, None)?;
                 context
                     .ops
-                    .push(Inst::Observe(program.observations.len(), value));
-                context.tap_names.insert(name.text.clone());
+                    .push(Inst::Observe(program.observations.len(), snapshot));
                 program.observations.push(name.text.clone());
                 kind = Some("observe");
             }
@@ -593,7 +596,7 @@ fn verify_work(program: &Program, ast: &Plugin, names: &[&Name]) -> Result<()> {
         if cost > 65_536 || depth > 64 {
             Err(name.span.error(
                 "WORK_LIMIT",
-                "DSP exceeds 65536 expanded instructions or 64 nested calls",
+                "DSP exceeds 65536 expanded instructions per host sample or 64 nested calls",
             ))
         } else {
             Ok(())
@@ -617,14 +620,15 @@ fn verify_work(program: &Program, ast: &Plugin, names: &[&Name]) -> Result<()> {
             ));
         }
     }
-    bounded(&ast.name, count(&program.body, &costs).unwrap())
+    let (instructions, depth) = count(&program.body, &costs).unwrap();
+    let work = instructions.saturating_mul(program.oversample);
+    bounded(&ast.name, (work, depth))
 }
 
 struct Body<'a> {
     globals: &'a Names,
     functions: &'a [Function],
     locals: Names,
-    tap_names: BTreeSet<String>,
     pure: bool,
     spectral: bool,
     ops: Vec<Inst>,
@@ -637,7 +641,6 @@ impl<'a> Body<'a> {
             globals,
             functions,
             locals: Names::new(),
-            tap_names: BTreeSet::new(),
             pure,
             spectral: false,
             ops: vec![],
@@ -649,24 +652,19 @@ impl<'a> Body<'a> {
         ensure_free(&self.locals, name, self.pure)?;
         if !self.pure {
             ensure_free(self.globals, name, false)?;
-            if self.tap_names.contains(&name.text) {
-                return Err(name
-                    .span
-                    .error("DUPLICATE", "observation name already declared"));
-            }
         }
         Ok(())
     }
-    fn bind(&mut self, name: &Name, value: Value, ann: Option<Type>) -> Result<()> {
+    fn bind(&mut self, name: &Name, value: Value, ann: Option<Type>) -> Result<Value> {
         self.free(name)?;
         if let Some(ty) = ann {
             expect_type(&name.span, ty, value.ty)?;
         }
-        // Always materialise a new binding. Reading a state cell into a let
-        // must capture its current value even when later statements mutate it.
+        // Both let and observe snapshot the value at their source position.
+        // Later writes to a state cell cannot affect that binding.
         let temp = self.def(value.ty, value.rate, Op::Copy(value));
         self.locals.insert(name.text.clone(), Binding::Value(temp));
-        Ok(())
+        Ok(temp)
     }
     fn def(&mut self, ty: Type, rate: Rate, op: Op) -> Value {
         let value = Value {

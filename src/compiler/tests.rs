@@ -280,6 +280,98 @@ proptest! {
     }
 }
 
+#[test]
+fn observations_are_typed_immutable_locals() {
+    let c = compile_str(&process(
+        "observe wet=input-other; observe hz=120Hz; observe mix=wet*hz/240Hz; output=mix;",
+    ))
+    .unwrap();
+    assert_eq!(c.observations, ["wet", "hz", "mix"]);
+    let mix = c
+        .symbols
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "mix")
+        .unwrap();
+    assert_eq!(mix["deps"], serde_json::json!(["hz", "wet"]));
+    assert_eq!(mix["kind"], "observe");
+    rejects(
+        &process("observe foo=input; let foo=1; output=foo;"),
+        "DUPLICATE",
+    );
+    rejects(
+        &process("observe foo=input; foo=1; output=foo;"),
+        "ASSIGN_TARGET",
+    );
+    rejects(&process("observe foo=120Hz; output=foo;"), "UNIT_MISMATCH");
+}
+
+#[test]
+fn oversampling_contract() {
+    let basic = compile_str(&process("output=input;")).unwrap();
+    assert_eq!(
+        (basic.oversample, basic.fft_size, basic.latency_samples),
+        (1, 0, 0)
+    );
+    assert!(!basic.header.contains("osFactor"));
+    for (factor, latency) in [(1, 0), (2, 64), (4, 72)] {
+        let c = compile_str(&patch(&format!(
+            "process {{ output=input; }} oversample {factor};"
+        )))
+        .unwrap();
+        assert_eq!(
+            (c.oversample, c.fft_size, c.latency_samples),
+            (factor, 0, latency)
+        );
+        assert!(c.header.contains(&format!("latencySamples = {latency};")));
+        assert_eq!(c.header == basic.header, factor == 1);
+    }
+    let bins = compile_str(&patch("spectral 1024 { mask = 1; }")).unwrap();
+    assert_eq!(
+        (bins.oversample, bins.fft_size, bins.latency_samples),
+        (1, 1024, 1024)
+    );
+    for value in ["0", "1.5", "-2", "3", "8"] {
+        rejects(
+            &patch(&format!("oversample {value}; process {{ output=input; }}")),
+            "OVERSAMPLE",
+        );
+    }
+    for body in [
+        "oversample 2; spectral 128 { mask=1; }",
+        "spectral 256 { mask=1; } oversample 1;",
+    ] {
+        rejects(&patch(body), "OVERSAMPLE");
+    }
+    rejects(
+        &patch("oversample 2Hz; process { output=input; }"),
+        "UNIT_MISMATCH",
+    );
+    rejects(
+        &patch("oversample 1; oversample 2; process { output=input; }"),
+        "DUPLICATE_OVERSAMPLE",
+    );
+    let sized = |size| {
+        patch(&format!(
+            "oversample 4; buffer a=20s; buffer b={size}; process {{ write(a,input); write(b,input); output=read(b,1ms); }}"
+        ))
+    };
+    compile_str(&sized("10s")).unwrap();
+    rejects(&sized("10001ms"), "BUFFER_LIMIT");
+    // This call DAG is legal at 1x, but would exceed the expanded host budget at 4x.
+    let mut body = String::from("fn f0(x: Float) -> Float {return x;}");
+    for n in 0..12 {
+        body.push_str(&format!(
+            "fn f{}(x: Float) -> Float {{return f{n}(x)+f{n}(x);}}",
+            n + 1
+        ));
+    }
+    body.push_str("process {output=f12(input);}");
+    compile_str(&patch(&body)).unwrap();
+    rejects(&patch(&format!("oversample 4; {body}")), "WORK_LIMIT");
+}
+
 /// Cross the actual code generation boundary with an independent host. Keep
 /// float expectations and allocator hooks in C++ so the test also covers the ABI.
 #[test]
@@ -367,7 +459,57 @@ fn native_kernel_contract() {
                 "buffer d=5ms; process { let age = 1ms / input; output=read(d,age); write(d,input/input); }",
             ),
         ),
+        (
+            "captured",
+            patch(
+                "state seen=0; process { observe old=seen; seen=input; observe now=seen; output=old; }",
+            ),
+        ),
         ("bypass", process("output=input;")),
+        (
+            "ostwo",
+            patch(
+                "oversample 2; process { output=other; observe twin=output; observe silence=0; }",
+            ),
+        ),
+        (
+            "osfour",
+            patch(
+                "oversample 4; process { output=other; observe twin=output; observe silence=0; }",
+            ),
+        ),
+        (
+            "ossquare2",
+            patch(
+                "oversample 2; process { output=input*input; observe outOfBand=sin(tau*phasor(26400Hz)); }",
+            ),
+        ),
+        (
+            "ossquare4",
+            patch(
+                "oversample 4; process { output=input*input; observe outOfBand=sin(tau*phasor(26400Hz)); }",
+            ),
+        ),
+        (
+            "ostime",
+            patch(
+                r#"
+            oversample 4;
+            param amount: Float = 0 in 0..1 smooth 4ms;
+            state count=0;
+            buffer memory=1ms;
+            process {
+                count=count+1;
+                observe counter=count;
+                observe rate=samplerate/48000Hz;
+                observe clock=select(hasTempo,bpm/60,beat/1s);
+                observe level=amount;
+                output=read(memory,1ms);
+                write(memory,input);
+            }
+        "#,
+            ),
+        ),
         ("sidentity", patch("spectral 128 { mask = 1; }")),
         (
             "shelper",

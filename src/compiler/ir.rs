@@ -77,6 +77,7 @@ pub(super) struct Function {
 #[derive(Default)]
 pub(super) struct Program {
     pub fft_size: usize,
+    pub oversample: usize,
     pub params: Vec<Param>,
     pub observations: Vec<String>,
     pub symbols: Vec<serde_json::Value>,
@@ -85,4 +86,16 @@ pub(super) struct Program {
     pub phases: usize,
     pub functions: Vec<Function>,
     pub body: Vec<Inst>,
+}
+
+impl Program {
+    // A 2x half-band pair delays by 64 host samples. The additional
+    // short pair for 4x runs twice as fast and adds another 8 samples.
+    pub fn latency_samples(&self) -> usize {
+        match self.oversample {
+            2 => 64,
+            4 => 72,
+            _ => self.fft_size,
+        }
+    }
 }

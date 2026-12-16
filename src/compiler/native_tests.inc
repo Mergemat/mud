@@ -43,7 +43,126 @@ static void stft(bool swap, bool mono) {
     }
 }
 
+// Test the generated filters by their end-to-end behaviour, independent of
+// their coefficients and implementation. Every stream includes ring wraps.
+template<class K>
+static void oversampling() {
+    constexpr int delay = K::latencySamples, n = 1003;
+    K k;
+    k.prepare(48000);
+    float impulse[n] = {1.f};
+    const auto before = allocations;
+    k.process(impulse, nullptr, n, nullptr);
+    CHECK(impulse[delay] > .95f && impulse[delay] <= 1.f);
+    for (int i=0; i<=delay; ++i) CHECK(near(impulse[delay-i],impulse[delay+i]));
+    for (int i=2*delay+1; i<n; ++i) CHECK(impulse[i]==0.f);
+    for (int bin=0; bin<=450; ++bin) {
+        double gain = 0;
+        for (int j=0; j<=2*delay; ++j)
+            gain += impulse[j]*std::cos(6.283185307179586*(j-delay)*bin/1000.0);
+        CHECK(std::abs(gain - 1) < .00005);
+    }
+    for (bool mono : {true,false}) {
+        for (int block : {1,7,31,128,239,1024}) {
+            k.reset();
+            float l[n] = {1.f}, r[n] = {-.25f}, t[n] = {}, u[n] = {};
+            for (int i=0; i<n; i+=block)
+                k.process(l+i,mono?nullptr:r+i,std::min(n-i,block),nullptr,t+i,u+i,0);
+            for (int i=0; i<n; ++i) {
+                CHECK(near(l[i],impulse[i]*(mono ? 1.f : -.25f)));
+                CHECK(l[i]==t[i]);
+                if (!mono) CHECK(near(r[i],impulse[i]) && r[i]==u[i]);
+            }
+            // Switching observations discards the previous filter tail.
+            std::fill_n(l,n,1.f);
+            k.process(l,nullptr,n,nullptr,t,nullptr,0);
+            k.process(l,nullptr,n,nullptr,t,nullptr,1);
+            for (float x : t) CHECK(x==0.f);
+            CHECK(k.faults==0);
+        }
+    }
+    float bad[n] = {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()};
+    k.reset();
+    k.process(bad,nullptr,n,nullptr);
+    CHECK(k.faults==2);
+    for (float x : bad) CHECK(x==0.f);
+    CHECK(allocations==before);
+}
+
+template<class K>
+static void aliasRejection() {
+    // A squared cosine at 18 kHz should yield DC and 36 kHz. At 1x the
+    // latter aliases to 12 kHz with amplitude .5. The independent oscillator
+    // at 26.4 kHz probes the very beginning of the decimator stop band.
+    K k;
+    k.prepare(48000);
+    constexpr int n=2048;
+    float x[n], oscillator[n];
+    for (int i=0; i<n; ++i) x[i]=float(std::cos(6.283185307179586*.375*i));
+    const auto before=allocations;
+    k.process(x,nullptr,n,nullptr,oscillator,nullptr,0);
+    for (int i=256; i<n; ++i) {
+        CHECK(std::fabs(x[i]-.5f)<.00005f);
+        CHECK(std::fabs(oscillator[i])<.00002f);
+    }
+    CHECK(allocations==before && k.faults==0);
+}
+
+static void oversampledTiming() {
+    ostime::Kernel k;
+    k.prepare(48000);
+    static_assert(ostime::Kernel::latencySamples==72);
+    constexpr int n=512;
+    const auto before=allocations;
+    for (int tap=0; tap<4; ++tap) {
+        k.reset();
+        k.setTempo(90,true);
+        float x[n] = {1.f}, t[n] = {};
+        float target=0;
+        k.process(x,nullptr,129,&target,t,nullptr,tap);
+        target=1;
+        k.process(x+129,nullptr,n-129,&target,t+129,nullptr,tap);
+        CHECK(std::max_element(x,x+n)==x+72+48);
+        if (tap==0) CHECK(std::fabs(t[150]-((150-36)*4+1))<.0001f);
+        if (tap==1) CHECK(near(t[150],4.f));
+        if (tap==2) {
+            CHECK(near(t[150],1.5f));
+            k.setTempo(0,false);
+            k.process(x,nullptr,n,&target,t,nullptr,tap);
+            CHECK(near(t[150],.5f));
+        }
+        if (tap==3) {
+            // 4 ms at 192 kHz. Observe halfway through the ramp, plus the
+            // first internal tick. A generated signal only sees the decimator.
+            CHECK(near(t[128],0.f));
+            CHECK(near(t[129+36+96],385.f/768.f));
+            CHECK(near(t[n-1],1.f));
+        }
+        CHECK(allocations==before && k.faults==0);
+    }
+}
+
 int main() {
+    static_assert(ostwo::Kernel::latencySamples==64);
+    static_assert(osfour::Kernel::latencySamples==72);
+    oversampling<ostwo::Kernel>();
+    oversampling<osfour::Kernel>();
+    aliasRejection<ossquare2::Kernel>();
+    aliasRejection<ossquare4::Kernel>();
+    oversampledTiming();
+    {
+        captured::Kernel k;
+        k.prepare(48000);
+        for (int tap : {-1, 0, 1}) {
+            k.reset();
+            float x[] = {1,2,3,4}, t[4] = {};
+            k.process(x,nullptr,4,nullptr,t,nullptr,tap);
+            for (int i=0; i<4; ++i) {
+                CHECK(x[i]==float(i));
+                CHECK(t[i]==(tap<0 ? 0.f : float(i+tap)));
+            }
+        }
+    }
     for(bool mono:{true,false}) {
         stft<sidentity::Kernel>(false,mono);
         stft<scross::Kernel>(true,mono);

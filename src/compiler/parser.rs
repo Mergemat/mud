@@ -244,6 +244,7 @@ impl Parser {
             view: None,
             process: None,
             fft_size: 0,
+            oversample: None,
         };
         self.parts(&mut plugin, reader, false)?;
         self.expect("}")?;
@@ -299,6 +300,28 @@ impl Parser {
                     let (text, at) = self.text()?;
                     self.expect(";")?;
                     plugin.view = Some(reader.resolve(&text, &at)?);
+                }
+                "oversample" => {
+                    if plugin.oversample.is_some() {
+                        return Err(keyword.span.error(
+                            "DUPLICATE_OVERSAMPLE",
+                            "use one oversample declaration per plugin",
+                        ));
+                    }
+                    if plugin.fft_size != 0 {
+                        return Err(keyword
+                            .span
+                            .error("OVERSAMPLE", "oversample requires a process block"));
+                    }
+                    let at = self.peek().span.clone();
+                    let factor = self.literal(Some(Type::Float))?.value;
+                    if !matches!(factor, 1.0 | 2.0 | 4.0) {
+                        return Err(
+                            at.error("OVERSAMPLE", "oversample requires a factor of 1, 2 or 4")
+                        );
+                    }
+                    self.expect(";")?;
+                    plugin.oversample = Some(factor as usize);
                 }
                 "tail" => {
                     if plugin.tail_seconds.is_some() {
@@ -424,6 +447,11 @@ impl Parser {
                         ));
                     }
                     if keyword.text == "spectral" {
+                        if plugin.oversample.is_some() {
+                            return Err(keyword
+                                .span
+                                .error("OVERSAMPLE", "oversample requires a process block"));
+                        }
                         let size = self.literal(Some(Type::Float))?.value;
                         if !(128.0..=8192.0).contains(&size)
                             || size.fract() != 0.

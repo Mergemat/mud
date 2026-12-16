@@ -34,6 +34,8 @@ pub struct Compiled {
     pub view: Option<PathBuf>,
     pub tail_seconds: f64,
     pub latency_samples: usize,
+    pub oversample: usize,
+    pub fft_size: usize,
     pub symbols: serde_json::Value,
 }
 
@@ -123,11 +125,13 @@ fn finish(ast: ast::Plugin) -> Result<Compiled> {
         header: emit::kernel(&ir),
         name: ast.name.text,
         code: ast.code,
+        latency_samples: ir.latency_samples(),
+        oversample: ir.oversample,
+        fft_size: ir.fft_size,
         params: ir.params,
         observations: ir.observations,
         view: ast.view,
         tail_seconds: ast.tail_seconds.unwrap_or_default(),
-        latency_samples: ir.fft_size,
         symbols: serde_json::Value::Array(ir.symbols),
     })
 }

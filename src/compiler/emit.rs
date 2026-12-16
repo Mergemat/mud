@@ -125,7 +125,7 @@ pub(super) fn kernel(p: &Program) -> String {
     writeln!(
         out,
         "public:\n    static constexpr int latencySamples = {};\nprivate:",
-        p.fft_size
+        p.latency_samples()
     )
     .unwrap();
     for (i, param) in p.params.iter().enumerate() {
@@ -324,14 +324,19 @@ pub(super) fn kernel(p: &Program) -> String {
         }
         out.push_str("                audio[c][frame] = out;\n            }\n");
     }
-    out.push_str(r#"        }
+    out.push_str("        }\n    }\n\n");
+    if p.oversample > 1 {
+        writeln!(out, "    static constexpr int osFactor = {};", p.oversample).unwrap();
+        out.push_str(include_str!("oversample.inc"));
     }
-
-public:
+    out.push_str(r#"public:
     void prepare(double rate) {
         ready = false;
         sampleRate = static_cast<float>(std::isfinite(rate) && rate >= 1.0 && rate <= 768000.0 ? rate : 48000.0);
 "#);
+    if p.oversample > 1 {
+        out.push_str("        sampleRate *= osFactor;\n");
+    }
     if p.fft_size > 0 {
         out.push_str("        sp.prepare();\n");
     }
@@ -352,6 +357,9 @@ public:
             )
             .unwrap();
         }
+    }
+    if p.oversample > 1 {
+        out.push_str("        resetResampling();\n");
     }
     if p.fft_size > 0 {
         out.push_str("        sp.reset();\n");
@@ -378,6 +386,11 @@ public:
         if (!ready || !left || frames <= 0) return;
 "#,
     );
+    let render = if p.oversample > 1 {
+        "oversampled"
+    } else {
+        "render"
+    };
     if !p.observations.is_empty() {
         writeln!(
             out,
@@ -385,19 +398,19 @@ public:
             p.observations.len()
         )
         .unwrap();
-        out.push_str(r#"            if (right) render<true, true>(left, right, frames, params, tapL, tapR, tap);
-            else render<false, true>(left, nullptr, frames, params, tapL, nullptr, tap);
+        writeln!(out, r#"            if (right) {render}<true, true>(left, right, frames, params, tapL, tapR, tap);
+            else {render}<false, true>(left, nullptr, frames, params, tapL, nullptr, tap);
             return;
-        }
-"#);
+        }}"#).unwrap();
     }
-    out.push_str(
-        r#"        if (right) render<true, false>(left, right, frames, params, tapL, tapR, tap);
-        else render<false, false>(left, nullptr, frames, params, tapL, nullptr, tap);
-    }
-};
-} // namespace wave
-"#,
-    );
+    writeln!(
+        out,
+        r#"        if (right) {render}<true, false>(left, right, frames, params, tapL, tapR, tap);
+        else {render}<false, false>(left, nullptr, frames, params, tapL, nullptr, tap);
+    }}
+}};
+}} // namespace wave"#,
+    )
+    .unwrap();
     out
 }
