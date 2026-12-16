@@ -219,6 +219,65 @@ fn shrink(v: &mut Value) {
                         .collect::<serde_json::Map<_, _>>();
                     map.insert("decay_ms".into(), Value::Object(compact));
                 }
+                if let Some(Value::Array(periods)) = map.remove("periods") {
+                    // A diffuse tail can contain hundreds of local attacks.
+                    // Keep period measurements ahead of these heuristic peaks.
+                    map.retain(|key, _| {
+                        matches!(
+                            key.as_str(),
+                            "ok" | "sample_rate"
+                                | "period_ms"
+                                | "period_count"
+                                | "start_ms"
+                                | "event_count"
+                                | "decay_ms"
+                                | "silent"
+                                | "warnings"
+                                | "plot"
+                                | "saved"
+                        )
+                    });
+                    map.insert(
+                        "columns".into(),
+                        json!([
+                            "start_s",
+                            "rms_dBFS",
+                            "step_dB",
+                            "peak_dBFS",
+                            "crest_dB",
+                            "R-L_dB",
+                            "Hz",
+                            "peak_ms"
+                        ]),
+                    );
+                    let table: Vec<_> = periods
+                        .iter()
+                        .take(8)
+                        .map(|r| {
+                            json!([
+                                r["start_s"],
+                                r["rms_dbfs"],
+                                r["step_db"],
+                                r["peak_dbfs"],
+                                r["crest_db"],
+                                if r["balance_db"].is_number() {
+                                    &r["balance_db"]
+                                } else {
+                                    &r["side"]
+                                },
+                                r["centroid_hz"],
+                                r["peak_ms"]
+                            ])
+                        })
+                        .collect();
+                    if periods.last().is_some_and(|r| r["partial"] == true) {
+                        map.insert("last_partial".into(), json!(true));
+                    }
+                    if periods.len() > table.len() {
+                        map.insert("rows_omitted".into(), json!(periods.len() - table.len()));
+                    }
+                    map.insert("table".into(), Value::Array(table));
+                }
                 if let Some(Value::Array(events)) = map.remove("events") {
                     map.insert(
                         "first_ms_channel_db".into(),
@@ -558,6 +617,10 @@ impl Display {
             "groups_dbfs_settings",
             "groups_dbfs_settings_rate_start_s_end_s",
             "rates",
+            "period_count",
+            "period_ms",
+            "start_ms",
+            "last_partial",
             "table",
             "windows",
             "periods",

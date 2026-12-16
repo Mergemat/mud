@@ -170,6 +170,12 @@ enum Action {
     /// Report echo timing, stereo peaks and energy decay in a WAV capture
     Decay {
         file: PathBuf,
+        /// Analyze each successive interval, e.g. 410 for a 410 ms delay
+        #[arg(long)]
+        period_ms: Option<f64>,
+        /// Begin the first interval here, in milliseconds from the file start
+        #[arg(long, requires = "period_ms", default_value_t = 0.)]
+        start_ms: f64,
         #[arg(long, visible_alias = "image")]
         plot: Option<PathBuf>,
     },
@@ -699,9 +705,17 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
         Render(r) => render(r, false)?,
         Audition(r) => render(r, true)?,
         Focus(r) => listening::focus(r)?,
-        Decay { file, plot } => {
+        Decay {
+            file,
+            plot,
+            period_ms,
+            start_ms,
+        } => {
             let a = Audio::read(file)?;
             let mut v = decay::measure(&a)?;
+            if let Some(duration) = period_ms {
+                decay::periods(&a, *duration, *start_ms, &mut v)?;
+            }
             if let Some(p) = plot {
                 protect(file, p)?;
                 plots::decay(file, &v, &a, p)?;

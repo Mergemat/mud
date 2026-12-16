@@ -123,8 +123,8 @@ fn help(name: &str) -> (&'static str, &'static str) {
             "Check compiler, language services and plugin build prerequisites. Run wave setup if plugin_deps is false.",
         ),
         "decay" => (
-            "WAV [--plot echoes.png]",
-            "Use render FILE --signal impulse --tail 5 --out echoes.wav first. Crossings measure remaining captured energy after onset, not extrapolated RT60. Fields regular_spacing_ms, crossings.db60.elapsed_ms, events.0.channel, tail.rms_dbfs, warnings. Retriggered peaks are heuristic. For room or delay timing use a clean impulse.",
+            "WAV [--period-ms 410 --start-ms 400] [--plot echoes.png]",
+            "Use render FILE --signal impulse --tail 5 --out echoes.wav first. Crossings measure remaining captured energy after onset. A known repeat interval gives RMS, stereo balance R−L, crest and centroid per repeat. --start-ms counts from file start. Fields periods.0.balance_db, periods.1.centroid_hz. Fields regular_spacing_ms, crossings.db60.elapsed_ms, events.0.channel, tail.rms_dbfs, warnings. Retriggered peaks are heuristic. For room or delay timing use a clean impulse.",
         ),
         "validate" => (
             "FILE [--out dist --editor | --web Name.html --play]",

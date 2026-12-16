@@ -296,6 +296,12 @@ async def exercise(client, root, live, all_tools):
     decay = await call("decay", path="audio/pulse.wav", plot=True)
     assert decay["event_count"] == 1 and decay["onset_frame"] == 0
     assert "decay_ms" in decay
+    if live:
+        intervals = await call("decay", path="audio/pulse.wav", period_ms=25, plot=True)
+        assert intervals["period_count"] == 4 and len(intervals["table"]) == 4
+        current = await call("decay",path="audio/pulse.wav",period_ms=25, start_ms=10,
+                             fields=["periods.0.start_frame","periods.3.partial"])
+        assert current["periods.0.start_frame"] == 480 and current["periods.3.partial"]
     sweep = await call("sweep", path=plugin, input=dry, vary={"level": [0.25, 0.5]}, bpm=90, plot=True)
     assert sweep["count"] == 2 and not sweep["clipped_settings"]
     values = await call("sweep", path=plugin, signal="sine", seconds=0.1, vary={"level": [0.25, 0.5]},

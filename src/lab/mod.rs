@@ -21,6 +21,7 @@ pub use focus::{focus_stats, isolate};
 pub use spectral::{
     STEREO_FIELDS, TimeQuery, response, spectrogram, spectrum, stereo_spectrum, time_map,
 };
+pub use temporal::period_metrics;
 pub use tones::{carriers, harmonics};
 
 #[cfg(test)]

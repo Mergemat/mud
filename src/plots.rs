@@ -4,6 +4,7 @@ use crate::audio::{Audio, write_file};
 mod change;
 pub use change::comparison;
 mod heatmap;
+mod repeats;
 mod spatial;
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -878,7 +879,7 @@ pub fn decay(file: &Path, v: &Value, a: &Audio, dest: &Path) -> Result<()> {
             || "Captured stereo energy".to_owned(),
             |x| format!("{x:.2} ms spacing"),
         ),
-        770,
+        if v["periods"].is_array() { 1490 } else { 770 },
     );
     let levels = Y {
         top: 146.,
@@ -969,7 +970,13 @@ pub fn decay(file: &Path, v: &Value, a: &Audio, dest: &Path) -> Result<()> {
             .collect::<Vec<_>>()
             .join("    ·    ")
     };
-    f.text(L, 732., &foot, 17, MUTED, "start");
+    let y = if v["periods"].is_array() {
+        repeats::draw(&mut f, v, seconds);
+        1455.
+    } else {
+        732.
+    };
+    f.text(L, y, &foot, 17, MUTED, "start");
     f.finish(dest)
 }
 

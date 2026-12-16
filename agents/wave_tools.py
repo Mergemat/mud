@@ -211,7 +211,10 @@ tool("sweep", "Sweep parameter combinations", "Compare peak, loudness and stereo
      dict(SOURCE_OPTIONS, vary=VARY, **GENERATED), ["path", "vary"],
      dict(count="integer", clipped_settings="integer", ranges="object", rows="array", faults="integer"))
 tool("decay", "Measure a captured tail", "Locate echoes and stereo energy decay in a WAV. Request events or crossings via fields.",
-     dict(path=WAV), ["path"], dict(event_count="integer", decay_ms="object", warnings="array"))
+     dict(path=WAV, period_ms=number("Analyze intervals of this length in ms.",0.005,720000),
+          start_ms=number("Start of the first period in ms.",0,720000)), ["path"],
+     dict(event_count="integer", decay_ms="object", warnings="array", periods="array",
+          period_count="integer",table="array"))
 tool("bench", "Benchmark callbacks", "Measure native callback timing and deadline misses. Use a quiet machine and compare identical settings.",
      dict(path=PLUGIN, rate=RATE, block=BLOCK, set=ASSIGNMENTS,
           automate=dict(type="boolean", description="Alternate parameter targets each block.", default=False),
@@ -621,6 +624,12 @@ def execute(name, arguments, cancelled, *, brief=False):
             if fmt.rate != ref_fmt.rate:
                 raise ValueError("Reference must have the same sample rate")
             argv.extend(["--against", reference])
+        if command == "decay":
+            if "start_ms" in args and "period_ms" not in args:
+                raise ValueError("start_ms requires period_ms")
+            for key in ("period_ms","start_ms"):
+                if key in args:
+                    argv.extend(["--"+key.replace("_","-"),str(args[key])])
         if command == "focus":
             if not args["low"] < args.get("high", fmt.rate / 2) <= fmt.rate / 2:
                 raise ValueError("Use 0 <= low < high <= Nyquist")

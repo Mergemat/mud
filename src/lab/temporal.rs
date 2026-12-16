@@ -1,6 +1,51 @@
-//! Timing measurements over the complete impulse, independent of FFT length.
+//! Time-local levels and timing measurements over the complete impulse.
 
+use super::{Channel, check_finite, check_stereo, db, spectral};
+use anyhow::Result;
 use serde_json::{Value, json};
+
+/// The level and brightness subset of analyze, without loudness, true peak,
+/// the meter history or a file round trip. Peak position is local to this slice.
+pub fn period_metrics(left: &[f32], right: &[f32], rate: u32) -> Result<Value> {
+    check_stereo(left, right, rate)?;
+    check_finite(left)?;
+    check_finite(right)?;
+    let mut l = Channel::default();
+    let mut r = Channel::default();
+    for (i, (&x, &y)) in left.iter().zip(right).enumerate() {
+        l.push(i, f64::from(x));
+        r.push(i, f64::from(y));
+    }
+    let energy = (l.energy + r.energy) * 0.5;
+    let rms = (energy / left.len() as f64).sqrt();
+    let peak = l.peak.max(r.peak);
+    let frame = if l.peak > r.peak {
+        l.peak_frame
+    } else if r.peak > l.peak {
+        r.peak_frame
+    } else {
+        l.peak_frame.min(r.peak_frame)
+    };
+    let side = if energy == 0. {
+        None
+    } else if l.energy > r.energy {
+        Some("L")
+    } else if l.energy < r.energy {
+        Some("R")
+    } else {
+        Some("both")
+    };
+    let centroid = if peak > 0. {
+        spectral::summary(left, right, rate).map(|s| s.centroid_hz)
+    } else {
+        None
+    };
+    Ok(json!({
+        "energy":energy,"rms_dbfs":db(rms),"peak_dbfs":db(peak),
+        "peak_frame":(peak>0.).then_some(frame),"crest_db":db(peak/rms),
+        "balance_db":db((r.energy/l.energy).sqrt()), "side":side, "centroid_hz":centroid
+    }))
+}
 
 #[derive(Default)]
 struct Fit {

@@ -265,6 +265,11 @@ class Stdio(Session):
         self.assertIn("decay_ms", self.call("decay", path="dry.wav"))
         self.assertEqual(self.call("decay", path="dry.wav", fields=["events.0.frame"])["events.0.frame"], 0)
         self.call("decay", path="../audio.wav", failure=True)
+        opts = self.call("decay", path="dry.wav",period_ms=41.5,start_ms=20)["argv"]
+        self.assertEqual(opts[opts.index("--period-ms")+1],"41.5")
+        self.assertEqual(opts[opts.index("--start-ms")+1],"20")
+        self.call("decay",path="dry.wav",start_ms=20,failure=True)
+        self.call("decay",path="dry.wav",period_ms=0,failure=True)
         event = {"seconds": 0.05, "id": "@bpm", "value": 90}
         raw = self.call("render", path="Probe.wave", bpm=85, at=[event], out="host.wav")["argv"]
         self.assertIn("0.05:@bpm=90", raw)

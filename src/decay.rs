@@ -7,6 +7,7 @@ use std::fmt::Write;
 
 const DROPS: [u32; 7] = [6, 12, 20, 30, 40, 60, 80];
 const MAX_EVENTS: usize = 16;
+const MAX_PERIODS: usize = 1024;
 
 fn db(power: f64) -> Option<f64> {
     (power > 0.).then(|| 10. * power.log10())
@@ -305,6 +306,67 @@ pub fn measure(a: &Audio) -> Result<Value> {
     }))
 }
 
+/// Analyze successive half-open intervals, independent of detected attacks.
+/// The final incomplete interval includes only recorded frames.
+pub fn periods(a: &Audio, period_ms: f64, start_ms: f64, result: &mut Value) -> Result<()> {
+    let rate = f64::from(a.rate);
+    ensure!(
+        period_ms.is_finite() && period_ms >= 1000. / rate,
+        "--period-ms must span at least one sample at {} Hz",
+        a.rate
+    );
+    ensure!(
+        start_ms.is_finite() && start_ms >= 0.,
+        "--start-ms must be finite and nonnegative"
+    );
+    // Recompute each boundary from the original clock. Multiplying a rounded
+    // single-period frame count would drift even at ordinary musical tempos.
+    let boundary = |i: usize| {
+        let position = (i as f64).mul_add(period_ms, start_ms) * rate / 1000.;
+        // Ties go to the later frame. Allow for the rounding of the input
+        // decimals and conversion so a one-frame step starting halfway
+        // between samples cannot alternate between two and zero frames.
+        (position + 4. * f64::EPSILON * position).round() as usize
+    };
+    let frames = a.frames();
+    let mut start = boundary(0);
+    ensure!(start < frames, "--start-ms must be within the recording");
+    ensure!(
+        boundary(MAX_PERIODS) >= frames,
+        "more than {MAX_PERIODS} periods. Increase --period-ms or --start-ms"
+    );
+    let mut rows = Vec::new();
+    let mut previous: Option<f64> = None;
+    while start < frames {
+        let next = boundary(rows.len() + 1);
+        let end = next.min(frames);
+        let partial = next > frames;
+        let mut row =
+            crate::lab::period_metrics(&a.left[start..end], &a.right[start..end], a.rate)?;
+        let peak = row["peak_frame"].as_u64().map(|i| i as usize + start);
+        let rms = row["rms_dbfs"].as_f64();
+        // A clipped final interval may exclude the repeat itself. Omit its
+        // level change to avoid implying a change in the feedback setting.
+        let step = rms.zip(previous).filter(|_| !partial).map(|(x, p)| x - p);
+        row["peak_frame"] = json!(peak);
+        row["peak_ms"] = json!(peak.map(|i| i as f64 * 1000. / rate));
+        row["start_frame"] = json!(start);
+        row["end_frame"] = json!(end);
+        row["start_s"] = json!(start as f64 / rate);
+        row["end_s"] = json!(end as f64 / rate);
+        row["partial"] = json!(partial);
+        row["step_db"] = json!(step);
+        rows.push(row);
+        previous = rms;
+        start = end;
+    }
+    result["period_ms"] = json!(period_ms);
+    result["start_ms"] = json!(start_ms);
+    result["period_count"] = json!(rows.len());
+    result["periods"] = Value::Array(rows);
+    Ok(())
+}
+
 pub fn summary(v: &Value) -> String {
     let number = |x: &Value, digits: usize| {
         x.as_f64()
@@ -316,6 +378,62 @@ pub fn summary(v: &Value) -> String {
         v["sample_rate"],
         number(&v["seconds"], 4)
     );
+    if let Some(rows) = v["periods"].as_array() {
+        if v["silent"] == true {
+            text.push_str("  silent");
+        } else {
+            let _ = write!(
+                text,
+                "  -60 dB {} ms from onset",
+                number(&v["crossings"]["db60"]["elapsed_ms"], 3)
+            );
+        }
+        let _ = write!(
+            text,
+            "\n{} periods of {} ms   dBFS levels   step, crest and R-L in dB",
+            rows.len(),
+            number(&v["period_ms"], 4)
+        );
+        text.push_str(
+            "\n  #   start ms     RMS    step    peak   crest     R-L  centroid Hz    peak ms",
+        );
+        for (i, row) in rows.iter().enumerate().take(8) {
+            let balance = if row["balance_db"].is_number() {
+                number(&row["balance_db"], 2)
+            } else {
+                row["side"].as_str().unwrap_or("–").to_string()
+            };
+            let _ = write!(
+                text,
+                "\n{i:>3} {:>10.3} {:>7} {:>7} {:>7} {:>7} {:>7} {:>12} {:>10}",
+                row["start_s"].as_f64().unwrap_or_default() * 1000.,
+                number(&row["rms_dbfs"], 2),
+                number(&row["step_db"], 2),
+                number(&row["peak_dbfs"], 2),
+                number(&row["crest_db"], 2),
+                balance,
+                number(&row["centroid_hz"], 1),
+                number(&row["peak_ms"], 3)
+            );
+        }
+        if rows.len() > 8 {
+            let _ = write!(
+                text,
+                "\n{} more, use --fields periods.8 or --full --json",
+                rows.len() - 8
+            );
+        }
+        if rows.last().is_some_and(|r| r["partial"] == true) {
+            let _ = write!(text, "\nPeriod {} is partial", rows.len() - 1);
+        }
+        if v["warnings"]
+            .as_array()
+            .is_some_and(|w| w.iter().any(|x| x == "active_at_end"))
+        {
+            text.push_str("\nSignal active at recording end");
+        }
+        return text;
+    }
     if v["silent"] == true {
         text.push_str("  silent, no crossings or events");
         return text;

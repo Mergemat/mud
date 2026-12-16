@@ -264,3 +264,5 @@ Skip environment creation and installation when those clients already exist. A b
 ```
 
 The expanded catalog's `wave_compare` uses the same `window` pairs on equal-length WAVs. Use `fields` such as `windows.0.left_gain_db` or `windows.1.b.peak_dbfs` for exact values. Fields are selected in the CLI before the full measurement array reaches the adapter. See [audio measurements](../guide/audio.md).
+
+`wave_decay` supports `period_ms` with optional `start_ms` for diffuse tails. The first eight intervals fit in the usual response. Request `fields` like `periods.0.balance_db` and `periods.13.centroid_hz` for exact values. See [decay measurements](DECAY.md).

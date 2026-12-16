@@ -116,3 +116,20 @@ echoes, so silence alone cannot prove the response is complete.
 Run `cargo test --locked --bin wave decay` to verify the finite exponential
 reference, stereo echo train, thresholds, silence, quiet floor, event
 selection and invalid inputs.
+
+## Diffuse repeats and known time intervals
+
+An effect that spreads an impulse can create hundreds of local maxima. For a 410 ms effect, start the first interval at 400 ms to include 10 ms before the nominal echo.
+
+```sh
+wave decay wet.wav --period-ms 410 --start-ms 400 --plot repeats.png --save repeats.json
+wave decay wet.wav --period-ms 410 --start-ms 400 --fields periods.0.crest_db,periods.4.centroid_hz
+```
+
+Each interval uses all recorded samples from its start up to the next boundary, excluding that boundary. Absolute boundaries round to the nearest sample, ties later, so timing does not drift. The last interval can be partial. Use up to 1024 intervals. Silence and one-sided audio keep their exact positions.
+
+- `peak_ms` and `peak_frame` are absolute. `side` is L, R, both for a nonzero tie, or null. `energy` is the sum over time of the mean of squared L/R samples.
+- `rms_dbfs`, `peak_dbfs`, `crest_db`, `balance_db` (right RMS minus left in dB) and `centroid_hz` use the same conventions as `analyze`. Undefined ratios are null. The compact balance column gives L or R for a single active channel.
+- `step_db` is RMS change since the previous complete interval. It is null on the first, on a partial interval or across silence. It describes the captured sound and can include echoes from several taps.
+- `--plot` adds time-aligned stereo balance, crest and centroid curves. Markers sit at interval midpoints. Triangles identify unilateral audio. A hollow point marks a partial interval. The graph hides intervals more than 90 dB below the strongest interval. Raw measurements remain in `periods`.
+- Compact output shows up to eight intervals. `--save` writes all rows and peak events. With `wave mcp --all-tools`, `wave_decay` accepts `period_ms` and `start_ms`.
