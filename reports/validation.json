@@ -1,0 +1,973 @@
+{
+  "schema": "wave.validation.v1",
+  "ok": true,
+  "wave_sha256": "22af7e2eff9deedd01fddcb66c9cd5e1a74481ad889ea8d73d5618a3c8036c8d",
+  "macos": "27.2.1",
+  "arch": "arm64",
+  "pluginval": {
+    "strictness": 10,
+    "seed": 424242,
+    "rates": [
+      44100,
+      48000,
+      96000,
+      192000
+    ],
+    "blocks": [
+      1,
+      16,
+      32,
+      64,
+      128,
+      239,
+      512,
+      1024
+    ],
+    "repeats": {
+      "vst3": 2,
+      "au": 1
+    }
+  },
+  "products": {
+    "Parallax": {
+      "code": "Wprx",
+      "latency_samples": 0,
+      "parameters": 6,
+      "sha256": {
+        "web": "ceea8dffe07ca0ff104284379db8253947a9a95dd9156985a26f5569f95f99e0",
+        "kernel": "0defc9c6df346f9cf3c33978e9913c5207a6a085d06b2694e58bfe0926e1ac59",
+        "vst3": "d1d944266df7db1912dfc0eac50f0e4589aaf5ff2191e6ce7d78f272afdb357a",
+        "au": "a1c76666d7d8885e1bf06576bfef2c406312571e558c3af3988acb3440ffbbf9",
+        "standalone": "d5d58a3fe463dfffe1ecfa341d5d7cabc9e233da9941f1a6148577e47ffa504d"
+      },
+      "signatures_verified": [
+        "vst3",
+        "au",
+        "standalone"
+      ],
+      "auval": true,
+      "build_seconds": 14.124592375,
+      "test": {
+        "cases": [
+          {
+            "name": "dry path retains the input impulse",
+            "values": {
+              "faults": 0.0,
+              "peak": 0.5
+            }
+          },
+          {
+            "name": "stationary tap returns the driven impulse",
+            "values": {
+              "peak": 0.5240920186042786,
+              "rms": 0.0025070531399470617
+            }
+          },
+          {
+            "name": "default performance stays stereo and leaves headroom",
+            "values": {
+              "clipped_samples": 0.0,
+              "correlation": 0.47627659852305776,
+              "lufs": -23.3273934142914,
+              "true_peak_dbtp": -10.041990906327163
+            }
+          }
+        ],
+        "checks": 39,
+        "faults": 0,
+        "max_block_delta": 0.0,
+        "name": "Parallax",
+        "ok": true,
+        "stress": {
+          "amp": 0.6000000238418579,
+          "block": 31,
+          "case": "192000/31",
+          "change_frame": 64000,
+          "channel": "left",
+          "frame": 104452,
+          "frames": 192000,
+          "initial": {
+            "drift": 12.0,
+            "drive": 0.0,
+            "feedback": 0.9100000262260437,
+            "mix": 1.0,
+            "time": 30.0,
+            "tone": 300.0
+          },
+          "layout": "dual-mono",
+          "peak_dbfs": -4.437063522789957,
+          "rate": 192000,
+          "seed": 29,
+          "signal": "noise",
+          "target": {
+            "drift": 0.0,
+            "drive": 18.0,
+            "feedback": 0.0,
+            "mix": 0.0,
+            "time": 850.0,
+            "tone": 18000.0
+          },
+          "time_s": 0.5440208333333333
+        },
+        "stress_frames": 708889,
+        "stress_peak": 0.599993884563446
+      },
+      "native": {
+        "vst3": {
+          "max_abs": 0.0,
+          "rms": 0.0,
+          "state_bytes": 556,
+          "pluginval": true,
+          "editor": {
+            "audio_callbacks": 3,
+            "audio_channels": 4,
+            "audio_frames": 4096,
+            "automation_max_abs": 0.0,
+            "automation_rms": 0.0,
+            "began": 1,
+            "bypass": true,
+            "changes": 1,
+            "editor_to_host": true,
+            "elapsed_ms": 549.345334,
+            "ended": 1,
+            "host_to_editor": true,
+            "ok": true,
+            "open_ms": 235.952625,
+            "parameter": "time",
+            "reopened": true,
+            "spectrum_bins": 3,
+            "spectrum_callbacks": 3,
+            "spectrum_max_db": 2.931667850702979e-06,
+            "tempo": true
+          }
+        },
+        "au": {
+          "max_abs": 0.0,
+          "rms": 0.0,
+          "state_bytes": 576,
+          "pluginval": true,
+          "editor": {
+            "audio_callbacks": 3,
+            "audio_channels": 4,
+            "audio_frames": 4096,
+            "automation_max_abs": 0.0,
+            "automation_rms": 0.0,
+            "began": 1,
+            "bypass": true,
+            "changes": 1,
+            "editor_to_host": true,
+            "elapsed_ms": 478.013542,
+            "ended": 1,
+            "host_to_editor": true,
+            "ok": true,
+            "open_ms": 214.325042,
+            "parameter": "time",
+            "reopened": true,
+            "spectrum_bins": 3,
+            "spectrum_callbacks": 3,
+            "spectrum_max_db": 2.931667850702979e-06,
+            "tempo": true
+          }
+        },
+        "bridge": {
+          "ok": true,
+          "editor_opens": 2,
+          "scope_samples": 256,
+          "parameter_roundtrip": true,
+          "state_roundtrip": true,
+          "signal_verified": true,
+          "spectrum_verified": true,
+          "history_frames": 4096,
+          "queue_verified": true,
+          "history_rate": 48000,
+          "bypass_verified": true,
+          "latency_samples": 0,
+          "probed_blocks": 512,
+          "cpp_allocations": 0
+        }
+      },
+      "parity": [
+        {
+          "au_mode": "process-local",
+          "rates": [
+            44100,
+            48000
+          ],
+          "bpm": [
+            0
+          ],
+          "host_runs": 4,
+          "comparisons": 36,
+          "max_abs": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "zero_mix_vs_dry": 0.0,
+            "maximum": 3.212642418995065e-36,
+            "automated": 0.0,
+            "edited": 0.0,
+            "recall": 0.0,
+            "recall_vs_live": 0.0,
+            "bypass": 0.0
+          }
+        },
+        {
+          "au_mode": "registered",
+          "rates": [
+            44100,
+            48000
+          ],
+          "bpm": [
+            0
+          ],
+          "host_runs": 4,
+          "comparisons": 36,
+          "max_abs": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "zero_mix_vs_dry": 0.0,
+            "maximum": 3.212642418995065e-36,
+            "automated": 0.0,
+            "edited": 0.0,
+            "recall": 0.0,
+            "recall_vs_live": 0.0,
+            "bypass": 0.0
+          }
+        }
+      ],
+      "web": {
+        "max_abs": 4.4703483581542975e-08,
+        "rms": 3.445481123217695e-09,
+        "bpm": 0,
+        "bytes": 5271139,
+        "playback": {
+          "audio_callbacks": 24,
+          "bypass": true,
+          "bypass_callbacks": 4,
+          "checkpoint": {
+            "context_frame": 45056,
+            "end_frame": 10496,
+            "rms_dbfs": {
+              "difference": -48.51565209999029,
+              "input": -23.71634913159227,
+              "output": -23.763203848435385
+            },
+            "valid_frames": 4096
+          },
+          "continuous": true,
+          "engine": "worklet",
+          "errors": [],
+          "frames": 49152,
+          "meter_callbacks": 28,
+          "mode": "offline",
+          "monitor_peak": 0,
+          "ok": true,
+          "overlaps": 22,
+          "parameter": "time",
+          "parameter_updated": true,
+          "pause_resume": true,
+          "rate": 48000,
+          "restore": true,
+          "spectrum_callbacks": 24,
+          "wav_import": true
+        }
+      },
+      "audition": {
+        "rate": 48000,
+        "frames": 480000,
+        "faults": 0,
+        "preview_seconds": 2.6,
+        "preview_format": "pcm16"
+      }
+    },
+    "Lumen": {
+      "code": "Wlum",
+      "latency_samples": 2048,
+      "parameters": 6,
+      "sha256": {
+        "web": "27e5499fea1b13136c9a2e7b5760aa698c4ca7182bcd687417f8ad5c9205f7cb",
+        "kernel": "2fc150a2f581cb3da7187ced9538d5801663503d314ca24c21ce5fc7e4e92911",
+        "vst3": "c9ef5d07e65b20b0bb5cdf4c19a7cd36c26afb171dead2082ff3a8ed9b126a9d",
+        "au": "57878bf4e6115bfe9cf7f092b139d2a88ac04b40b139fabb0a8be34cd14a782b",
+        "standalone": "4a3c21ef85ba393b069843a3cd5625a0d640ceb04bc2a8d532da98446e137f64"
+      },
+      "signatures_verified": [
+        "vst3",
+        "au",
+        "standalone"
+      ],
+      "auval": true,
+      "build_seconds": 13.602025958,
+      "test": {
+        "cases": [
+          {
+            "name": "Reduce the focused resonance by about 9 dB",
+            "values": {
+              "latency_samples": 2048.0,
+              "rms_dbfs": -17.938579970143806
+            }
+          },
+          {
+            "name": "Keep air above the target",
+            "values": {
+              "clipped_samples": 0.0,
+              "rms_dbfs": -9.030900462066908
+            }
+          },
+          {
+            "name": "Leave bass alone",
+            "values": {
+              "rms_dbfs": -9.030900142630573
+            }
+          },
+          {
+            "name": "Dry mix reconstructs a centered tone",
+            "values": {
+              "dynamics.balance_db": 7.857120327260095e-09,
+              "rms_dbfs": -9.03090011878738
+            }
+          },
+          {
+            "name": "High rate automation remains finite",
+            "values": {
+              "clipped_samples": 0.0,
+              "faults": 0.0,
+              "peak": 0.49522873759269714
+            }
+          }
+        ],
+        "checks": 57,
+        "faults": 0,
+        "max_block_delta": 0.0,
+        "name": "Lumen",
+        "ok": true,
+        "stress": {
+          "amp": 0.6000000238418579,
+          "block": 1024,
+          "case": "44100/1024",
+          "change_frame": 1858,
+          "channel": "right",
+          "frame": 4004,
+          "frames": 5576,
+          "initial": {
+            "depth": 0.0,
+            "focus": 250.0,
+            "mix": 0.0,
+            "release": 15.0,
+            "sensitivity": 0.0,
+            "span": 0.25
+          },
+          "layout": "dual-mono",
+          "peak_dbfs": -3.0571309794236443,
+          "rate": 44100,
+          "seed": 29,
+          "signal": "noise",
+          "target": {
+            "depth": 24.0,
+            "focus": 16000.0,
+            "mix": 1.0,
+            "release": 700.0,
+            "sensitivity": 1.0,
+            "span": 5.0
+          },
+          "time_s": 0.09079365079365079
+        },
+        "stress_frames": 1286709,
+        "stress_peak": 0.7033045887947083
+      },
+      "native": {
+        "vst3": {
+          "max_abs": 0.0,
+          "rms": 0.0,
+          "state_bytes": 563,
+          "pluginval": true,
+          "editor": {
+            "audio_callbacks": 3,
+            "audio_channels": 4,
+            "audio_frames": 4096,
+            "automation_max_abs": 0.0,
+            "automation_rms": 0.0,
+            "began": 1,
+            "bypass": true,
+            "changes": 1,
+            "editor_to_host": true,
+            "elapsed_ms": 632.846834,
+            "ended": 1,
+            "host_to_editor": true,
+            "ok": true,
+            "open_ms": 341.227167,
+            "parameter": "depth",
+            "reopened": true,
+            "spectrum_bins": 3,
+            "spectrum_callbacks": 3,
+            "spectrum_max_db": 6.3853132701297e-06,
+            "tempo": true
+          }
+        },
+        "au": {
+          "max_abs": 0.0,
+          "rms": 0.0,
+          "state_bytes": 594,
+          "pluginval": true,
+          "editor": {
+            "audio_callbacks": 3,
+            "audio_channels": 4,
+            "audio_frames": 4096,
+            "automation_max_abs": 0.0,
+            "automation_rms": 0.0,
+            "began": 1,
+            "bypass": true,
+            "changes": 1,
+            "editor_to_host": true,
+            "elapsed_ms": 582.487625,
+            "ended": 1,
+            "host_to_editor": true,
+            "ok": true,
+            "open_ms": 305.112208,
+            "parameter": "depth",
+            "reopened": true,
+            "spectrum_bins": 3,
+            "spectrum_callbacks": 3,
+            "spectrum_max_db": 6.3853132701297e-06,
+            "tempo": true
+          }
+        },
+        "bridge": {
+          "ok": true,
+          "editor_opens": 2,
+          "scope_samples": 256,
+          "parameter_roundtrip": true,
+          "state_roundtrip": true,
+          "signal_verified": true,
+          "spectrum_verified": true,
+          "history_frames": 4096,
+          "queue_verified": true,
+          "history_rate": 48000,
+          "bypass_verified": true,
+          "latency_samples": 2048,
+          "probed_blocks": 512,
+          "cpp_allocations": 0
+        }
+      },
+      "parity": [
+        {
+          "au_mode": "process-local",
+          "rates": [
+            44100,
+            48000
+          ],
+          "bpm": [
+            0
+          ],
+          "host_runs": 4,
+          "comparisons": 46,
+          "max_abs": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "zero_mix_vs_dry": 1.192092895507812e-07,
+            "maximum": 0.0,
+            "automated": 0.0,
+            "edited": 0.0,
+            "recall": 0.0,
+            "recall_vs_live": 0.0,
+            "bypass": 0.0,
+            "bypass_transitions": 0.0,
+            "au_reset_bypassed": 0.0,
+            "au_reset_active": 0.0,
+            "au_bypass_recall": 0.0
+          }
+        },
+        {
+          "au_mode": "registered",
+          "rates": [
+            44100,
+            48000
+          ],
+          "bpm": [
+            0
+          ],
+          "host_runs": 4,
+          "comparisons": 46,
+          "max_abs": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "zero_mix_vs_dry": 1.192092895507812e-07,
+            "maximum": 0.0,
+            "automated": 0.0,
+            "edited": 0.0,
+            "recall": 0.0,
+            "recall_vs_live": 0.0,
+            "bypass": 0.0,
+            "bypass_transitions": 0.0,
+            "au_reset_bypassed": 0.0,
+            "au_reset_active": 0.0,
+            "au_bypass_recall": 0.0
+          }
+        }
+      ],
+      "web": {
+        "max_abs": 8.940696716308595e-08,
+        "rms": 1.0084822751341078e-08,
+        "bpm": 0,
+        "bytes": 5273671,
+        "playback": {
+          "audio_callbacks": 23,
+          "bypass": true,
+          "bypass_callbacks": 4,
+          "checkpoint": {
+            "context_frame": 45056,
+            "end_frame": 10496,
+            "rms_dbfs": {
+              "difference": -66.05774263151108,
+              "input": -26.666185514638773,
+              "output": -26.670962632834335
+            },
+            "valid_frames": 4096
+          },
+          "continuous": true,
+          "engine": "worklet",
+          "errors": [],
+          "frames": 49152,
+          "meter_callbacks": 28,
+          "mode": "offline",
+          "monitor_peak": 0,
+          "ok": true,
+          "overlaps": 21,
+          "parameter": "depth",
+          "parameter_updated": true,
+          "pause_resume": true,
+          "rate": 48000,
+          "restore": true,
+          "spectrum_callbacks": 23,
+          "wav_import": true
+        }
+      },
+      "audition": {
+        "rate": 48000,
+        "frames": 480000,
+        "faults": 0,
+        "preview_seconds": 2.6,
+        "preview_format": "pcm16"
+      }
+    },
+    "Ember": {
+      "code": "Wemb",
+      "latency_samples": 72,
+      "parameters": 4,
+      "sha256": {
+        "web": "c14072d1f4f5af2bb6054690601cfd432c398735748c63a061f88a89adef2cc7",
+        "kernel": "31b5f1dd2c70777db7f1d0431449a9a3dc39f8b26e9129a65b8dc21bc64613d2",
+        "vst3": "ca0dd567b49568e8f05e4abed6900b1d4fc7c548dc9be4b7f74f572e0f1728ae",
+        "au": "e07c660bd17156ff11f38c46b55d1d51562f4dbade4fcf8285f54272baa6a4aa",
+        "standalone": "ecb92aba7dffb0d9f4bebc4cac3ec36ef94e177cc8f4a118b4dfdf75e55ebeb4"
+      },
+      "signatures_verified": [
+        "vst3",
+        "au",
+        "standalone"
+      ],
+      "auval": true,
+      "build_seconds": 13.941582958,
+      "test": {
+        "cases": [],
+        "checks": 36,
+        "faults": 0,
+        "max_block_delta": 0.0,
+        "name": "Ember",
+        "ok": true,
+        "stress": {
+          "amp": 0.6000000238418579,
+          "block": 31,
+          "case": "96000/31",
+          "change_frame": 32024,
+          "channel": "left",
+          "frame": 31812,
+          "frames": 96072,
+          "initial": {
+            "bias": 0.6000000238418579,
+            "drive": 0.0,
+            "mix": 0.0,
+            "trim": 6.0
+          },
+          "layout": "dual-mono",
+          "peak_dbfs": 2.5654309535521835,
+          "rate": 96000,
+          "seed": 29,
+          "signal": "noise",
+          "target": {
+            "bias": -0.6000000238418579,
+            "drive": 30.0,
+            "mix": 1.0,
+            "trim": -24.0
+          },
+          "time_s": 0.331375
+        },
+        "stress_frames": 711481,
+        "stress_peak": 1.3436048030853271
+      },
+      "native": {
+        "vst3": {
+          "max_abs": 0.0,
+          "rms": 0.0,
+          "state_bytes": 495,
+          "pluginval": true,
+          "editor": {
+            "audio_callbacks": 3,
+            "audio_channels": 4,
+            "audio_frames": 4096,
+            "automation_max_abs": 0.0,
+            "automation_rms": 0.0,
+            "began": 1,
+            "bypass": true,
+            "changes": 1,
+            "editor_to_host": true,
+            "elapsed_ms": 563.757,
+            "ended": 1,
+            "host_to_editor": true,
+            "ok": true,
+            "open_ms": 296.194,
+            "parameter": "drive",
+            "reopened": true,
+            "spectrum_bins": 3,
+            "spectrum_callbacks": 3,
+            "spectrum_max_db": 3.17632127178058e-06,
+            "tempo": true
+          }
+        },
+        "au": {
+          "max_abs": 0.0,
+          "rms": 0.0,
+          "state_bytes": 526,
+          "pluginval": true,
+          "editor": {
+            "audio_callbacks": 3,
+            "audio_channels": 4,
+            "audio_frames": 4096,
+            "automation_max_abs": 0.0,
+            "automation_rms": 0.0,
+            "began": 1,
+            "bypass": true,
+            "changes": 1,
+            "editor_to_host": true,
+            "elapsed_ms": 437.475583,
+            "ended": 1,
+            "host_to_editor": true,
+            "ok": true,
+            "open_ms": 186.858291,
+            "parameter": "drive",
+            "reopened": true,
+            "spectrum_bins": 3,
+            "spectrum_callbacks": 3,
+            "spectrum_max_db": 3.17632127178058e-06,
+            "tempo": true
+          }
+        }
+      },
+      "parity": [
+        {
+          "au_mode": "process-local",
+          "rates": [
+            44100,
+            48000
+          ],
+          "bpm": [
+            0
+          ],
+          "host_runs": 4,
+          "comparisons": 42,
+          "max_abs": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "maximum": 0.0,
+            "automated": 0.0,
+            "edited": 0.0,
+            "recall": 0.0,
+            "recall_vs_live": 0.0,
+            "bypass": 0.0,
+            "bypass_transitions": 0.0,
+            "au_reset_bypassed": 0.0,
+            "au_reset_active": 0.0,
+            "au_bypass_recall": 0.0
+          }
+        },
+        {
+          "au_mode": "registered",
+          "rates": [
+            44100,
+            48000
+          ],
+          "bpm": [
+            0
+          ],
+          "host_runs": 4,
+          "comparisons": 42,
+          "max_abs": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "maximum": 0.0,
+            "automated": 0.0,
+            "edited": 0.0,
+            "recall": 0.0,
+            "recall_vs_live": 0.0,
+            "bypass": 0.0,
+            "bypass_transitions": 0.0,
+            "au_reset_bypassed": 0.0,
+            "au_reset_active": 0.0,
+            "au_bypass_recall": 0.0
+          }
+        }
+      ],
+      "web": {
+        "max_abs": 8.940696716308595e-08,
+        "rms": 9.499028733315646e-09,
+        "bpm": 0,
+        "bytes": 5200979,
+        "playback": {
+          "audio_callbacks": 24,
+          "bypass": true,
+          "bypass_callbacks": 4,
+          "checkpoint": {
+            "context_frame": 45056,
+            "end_frame": 10496,
+            "rms_dbfs": {
+              "difference": -58.79716946877533,
+              "input": -23.79186045561173,
+              "output": -23.75846666172307
+            },
+            "valid_frames": 4096
+          },
+          "continuous": true,
+          "engine": "worklet",
+          "errors": [],
+          "frames": 49152,
+          "meter_callbacks": 28,
+          "mode": "offline",
+          "monitor_peak": 0,
+          "ok": true,
+          "overlaps": 22,
+          "parameter": "drive",
+          "parameter_updated": true,
+          "pause_resume": true,
+          "rate": 48000,
+          "restore": true,
+          "spectrum_callbacks": 24,
+          "wav_import": true
+        }
+      },
+      "audition": {
+        "rate": 48000,
+        "frames": 480000,
+        "faults": 0,
+        "preview_seconds": 2.6,
+        "preview_format": "pcm16"
+      }
+    },
+    "Pulse": {
+      "code": "Wpls",
+      "latency_samples": 0,
+      "parameters": 4,
+      "sha256": {
+        "web": "d0c6bc7a683e54842cf81404098424c8fccaab32df84ed5b13226dbbc4704dec",
+        "kernel": "f60d4ffb700ed1670eebeafd5b911c111e8241f0cba65c55b2a94903972e923b",
+        "vst3": "849d36a9961a43fb20259f91c253a98d794c8b84fd203ef45ee180416f6d3f6b",
+        "au": "58098baf377a552bc06e4540c32c221d80d29263328318031327d33f9a1c0067",
+        "standalone": "37e3cdba9e9222fc673d0ca47e54b7894377a47ae01f661caa7046c51207d21f"
+      },
+      "signatures_verified": [
+        "vst3",
+        "au",
+        "standalone"
+      ],
+      "auval": true,
+      "build_seconds": 14.029980583,
+      "test": {
+        "cases": [],
+        "checks": 36,
+        "faults": 0,
+        "max_block_delta": 0.0,
+        "name": "Pulse",
+        "ok": true,
+        "stress": {
+          "amp": 0.6000000238418579,
+          "block": 31,
+          "case": "192000/31",
+          "change_frame": 64000,
+          "channel": "left",
+          "frame": 104452,
+          "frames": 192000,
+          "initial": {
+            "feedback": 0.0,
+            "manual": 2000.0,
+            "mix": 1.0,
+            "ratio": 0.125
+          },
+          "layout": "dual-mono",
+          "peak_dbfs": -4.437063522789957,
+          "rate": 192000,
+          "seed": 29,
+          "signal": "noise",
+          "target": {
+            "feedback": 0.7200000286102295,
+            "manual": 10.0,
+            "mix": 0.0,
+            "ratio": 2.0
+          },
+          "time_s": 0.5440208333333333
+        },
+        "stress_frames": 708889,
+        "stress_peak": 0.599993884563446
+      },
+      "native": {
+        "vst3": {
+          "max_abs": 0.0,
+          "rms": 0.0,
+          "state_bytes": 482,
+          "pluginval": true,
+          "editor": {
+            "audio_callbacks": 3,
+            "audio_channels": 4,
+            "audio_frames": 4096,
+            "automation_max_abs": 0.0,
+            "automation_rms": 0.0,
+            "began": 1,
+            "bypass": true,
+            "changes": 1,
+            "editor_to_host": true,
+            "elapsed_ms": 482.172291,
+            "ended": 1,
+            "host_to_editor": true,
+            "ok": true,
+            "open_ms": 196.168208,
+            "parameter": "ratio",
+            "reopened": true,
+            "spectrum_bins": 3,
+            "spectrum_callbacks": 3,
+            "spectrum_max_db": 4.475212222132541e-06,
+            "tempo": true
+          }
+        },
+        "au": {
+          "max_abs": 0.0,
+          "rms": 0.0,
+          "state_bytes": 503,
+          "pluginval": true,
+          "editor": {
+            "audio_callbacks": 3,
+            "audio_channels": 4,
+            "audio_frames": 4096,
+            "automation_max_abs": 0.0,
+            "automation_rms": 0.0,
+            "began": 1,
+            "bypass": true,
+            "changes": 1,
+            "editor_to_host": true,
+            "elapsed_ms": 428.766666,
+            "ended": 1,
+            "host_to_editor": true,
+            "ok": true,
+            "open_ms": 183.7045,
+            "parameter": "ratio",
+            "reopened": true,
+            "spectrum_bins": 3,
+            "spectrum_callbacks": 3,
+            "spectrum_max_db": 4.475212222132541e-06,
+            "tempo": true
+          }
+        }
+      },
+      "parity": [
+        {
+          "au_mode": "process-local",
+          "rates": [
+            44100,
+            48000
+          ],
+          "bpm": [
+            0,
+            96
+          ],
+          "host_runs": 8,
+          "comparisons": 72,
+          "max_abs": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "zero_mix_vs_dry": 0.0,
+            "maximum": 0.0,
+            "automated": 0.0,
+            "edited": 0.0,
+            "recall": 0.0,
+            "recall_vs_live": 0.0,
+            "bypass": 0.0
+          }
+        },
+        {
+          "au_mode": "registered",
+          "rates": [
+            44100,
+            48000
+          ],
+          "bpm": [
+            0,
+            96
+          ],
+          "host_runs": 8,
+          "comparisons": 72,
+          "max_abs": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "zero_mix_vs_dry": 0.0,
+            "maximum": 0.0,
+            "automated": 0.0,
+            "edited": 0.0,
+            "recall": 0.0,
+            "recall_vs_live": 0.0,
+            "bypass": 0.0
+          }
+        }
+      ],
+      "web": {
+        "max_abs": 2.9802322387695312e-08,
+        "rms": 2.534493095376484e-09,
+        "bpm": 96,
+        "bytes": 5188871,
+        "playback": {
+          "audio_callbacks": 24,
+          "bypass": true,
+          "bypass_callbacks": 4,
+          "checkpoint": {
+            "context_frame": 45056,
+            "end_frame": 10496,
+            "rms_dbfs": {
+              "difference": -48.313898425881625,
+              "input": -23.71634913159227,
+              "output": -23.735008599978997
+            },
+            "valid_frames": 4096
+          },
+          "continuous": true,
+          "engine": "worklet",
+          "errors": [],
+          "frames": 49152,
+          "meter_callbacks": 28,
+          "mode": "offline",
+          "monitor_peak": 0,
+          "ok": true,
+          "overlaps": 22,
+          "parameter": "ratio",
+          "parameter_updated": true,
+          "pause_resume": true,
+          "rate": 48000,
+          "restore": true,
+          "spectrum_callbacks": 24,
+          "wav_import": true
+        }
+      },
+      "audition": {
+        "rate": 48000,
+        "frames": 480000,
+        "faults": 0,
+        "preview_seconds": 2.6,
+        "preview_format": "pcm16"
+      }
+    }
+  }
+}

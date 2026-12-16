@@ -145,31 +145,37 @@ queue overflow or an audio dropout. Separate `forced_stalls` runs deliberately
 pause the host message loop for 240 ms while processing continues. Each run
 must deliver more than 32,768 frames during the pause, signal a discontinuity,
 recover correctly paired samples and preserve the rendered audio.
+
 ## Release observations
 
-Two full runs on the Apple M5 Pro used identical Parallax and Lumen
-kernel and view hashes. Wave itself was rebuilt between them for offline
-analysis changes. Both runs used both plugin formats. The first overlapped
-development work. We avoided other Wave builds during the repeat. These
-are separate observations on a shared machine, not a controlled load test.
+Two full runs on an Apple M5 Pro used the same Wave executable and identical
+Parallax and Lumen kernel and view hashes. Both runs used both plugin formats.
+The first overlapped native builds of independent effects. We avoided starting
+new builds during the repeat. Background work was uncontrolled in both runs.
 
-| Metric | [Concurrent work](../../reports/editors-busy.json) | [Repeat](../../reports/editors.json) |
+| Metric | [Concurrent builds](../../reports/editors-busy.json) | [Repeat](../../reports/editors.json) |
 | --- | ---: | ---: |
 | Timed blocks | 108,000 | 108,000 |
-| Calls longer than a block | 1 | 0 |
-| Late finishes including worker wake-up | 410 | 270 |
+| Calls longer than a block | 0 | 0 |
+| Late finishes including worker wake-up | 183 | 18 |
 | C++ allocations observed in calls | 0 | 0 |
-| Exact display sample comparisons | 26,359,808 | 24,393,728 |
+| Exact display sample comparisons | 24,759,296 | 24,642,560 |
 | Uncovered frames in normal runs | 0 | 0 |
-| Worst call, microseconds | 948.917 | 306.000 |
+| Worst call, microseconds | 238.000 | 243.583 |
 
-The single overrun was the Lumen VST3 at 192 kHz with observers attached.
-A 128-frame block then lasts 666.667 μs. The median per-trial p99 in this
-case was 69.583 μs. The audio output matched across modes, including the
-forced stalls. On the repeat, median host CPU over the eight combinations
-of format, plugin and rate was 4.60% of a core with the editor closed,
-13.15% with the shipped editor and 19.96% with both listeners. These CPU
-numbers exclude WebKit child processes and GPU rendering.
+The shortest deadline was 666.667 μs at 192 kHz. The output matched across
+modes, including the forced stalls. On the repeat, median host CPU across
+eight combinations of format, plugin and rate was 3.51% of one core with
+the editor closed, 13.18% with the shipped editor and 21.10% with both
+listeners. These CPU numbers exclude WebKit child processes and the GPU.
+
+In the separate [slow-listener test](../../reports/backpressure.json),
+65 ms of deliberate work per update delayed the last peak to 127 ms after
+the render on VST3 and 80 ms on AU. At 192 kHz the 4096-frame window lasts
+just 21.33 ms. A listener doing 36 ms of work missed 113,664 VST3 frames
+and 111,104 AU frames. The gap is in the retained display history. Audio
+and the available display samples still matched. For an exhaustive record,
+render and analyze a WAV.
 
 The [meter probe](../../reports/meter-probe.json) captured a last-sample peak
 of 1.75 and a peak of 1.90 in an 8192-frame block, checked automation,

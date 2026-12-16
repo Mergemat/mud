@@ -1,1 +1,16 @@
-{"vst3": {"last_sample": 1.75, "automation": true, "rate_change": true, "large_block": 1.899999976158142, "reopen_silent": true}, "au": {"last_sample": 1.75, "automation": true, "rate_change": true, "large_block": 1.899999976158142, "reopen_silent": true}}
+{
+  "vst3": {
+    "last_sample": 1.75,
+    "automation": true,
+    "rate_change": true,
+    "large_block": 1.899999976158142,
+    "reopen_silent": true
+  },
+  "au": {
+    "last_sample": 1.75,
+    "automation": true,
+    "rate_change": true,
+    "large_block": 1.899999976158142,
+    "reopen_silent": true
+  }
+}

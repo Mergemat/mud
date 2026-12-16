@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Verify the four packaged effects and make one path-free release report.
+
+Use --record in a fresh provisioned checkout. It builds into dist, records
+validation logs and temporarily registers each example AU, guarded by the
+invariants in scripts/check-au.py. Without --record this just audits the
+existing evidence against the local binaries and signatures.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+DIST = ROOT / "dist"
+EVIDENCE = ROOT / "out/validation"
+PRODUCTS = {"Parallax": "Wprx", "Lumen": "Wlum", "Ember": "Wemb", "Pulse": "Wpls"}
+RATES = [44100, 48000, 96000, 192000]
+BLOCKS = [1, 16, 32, 64, 128, 239, 512, 1024]
+FORMATS = {"vst3": "vst3", "au": "component", "standalone": "app"}
+
+
+def require(value, reason):
+    if not value:
+        raise ValueError(reason)
+
+
+def digest(file):
+    return hashlib.sha256(file.read_bytes()).hexdigest()
+
+
+def passed(file):
+    result = json.loads(file.read_text())
+    require(result["ok"] is True, file)
+    return result
+
+
+def record(wave, name, code, refresh):
+    out = EVIDENCE / name
+    out.mkdir(parents=True, exist_ok=True)
+    source = ROOT / "examples" / (name + ".wave")
+    player = DIST / (name + ".html")
+    audition = DIST / (name + "-Audition")
+    clock = ["--bpm", "96"] if name == "Pulse" else []
+    require(not audition.exists(), f"Keep the previous audition by moving {audition} to a new location")
+
+    def run(log, *args, timeout=900):
+        with (out / log).open("wb") as f:
+            subprocess.run(args, check=True, timeout=timeout, stdout=f, cwd=ROOT)
+
+    def cli(log, cmd, *args):
+        run(log + ".json", wave, cmd, *args, "--json", "--full")
+        passed(out / (log + ".json"))
+
+    cli("test", "test", source)
+    cli("build", "build", source)
+    cli("validation", "validate", source, "--editor", *clock)
+    cli("web", "web", source, "--out", player, *clock)
+    cli("validation-web", "validate", source, "--web", player, "--play", *clock)
+    cli("player", "snapshot", player, "--out", out / "player.png", "--scale", "1")
+    cli("reactive", "snapshot", source, "--time", "2.9", *clock, "--out", out / "reactive.png", "--scale", "1")
+    run("emit.txt", wave, "emit", source, "--out", DIST / (name + "-source"))
+    run("audition.txt", wave, "audition", source, *clock, "--out", audition)
+    cli("preview", "listen", audition / "clip.wav", "--preview", "--out", audition / "preview.wav")
+    if name in ("Parallax", "Lumen"):
+        run("bridge.json", ROOT / "host/check-bridge.sh", name, code, out / "native.png")
+    run("host-current.json", ROOT / "verification/host/run.py", "--local-au", "--plugin", name, "--wave", wave)
+    run("pluginval-vst3.log", ROOT / ".tools/validator/pluginval.app/Contents/MacOS/pluginval",
+        "--timeout-ms", "120000", "--strictness-level", "10", "--random-seed", "424242",
+        "--sample-rates", ",".join(map(str, RATES)), "--block-sizes", ",".join(map(str, BLOCKS)),
+        "--repeat", "2", "--validate", DIST / (name + ".vst3"))
+    run("registrar.log", "python3", ROOT / "scripts/check-au.py", "--plugin", name, "--out", out,
+        "--pluginval", *(["--refresh"] if refresh else []))
+
+
+def parity(file, mode, hashes, kernel_hash):
+    report = passed(file)
+    require(report["targets"]["au"]["au_mode"] == mode, file)
+    require(report["source_kernel_hash"] == kernel_hash, f"Stale kernel reference in {file}")
+    for kind in ("au", "vst3"):
+        require(report["targets"][kind]["sha256"] == hashes[kind], f"Stale {kind} reference in {file}")
+    rows = report["tests"]
+    expected = {(fmt, signal) for fmt in ("VST3", "AudioUnit") for signal in ("impulse", "tone")}
+    require({(r["format"], r["signal"]) for r in rows} == expected, file)
+    checks = {}
+    for row in rows:
+        require(row["ok"] and row["latency_samples"] == row["expected_latency"], file)
+        for k, v in row.items():
+            if isinstance(v, dict) and "max_abs" in v:
+                checks.setdefault(k, []).append(v["max_abs"])
+    for key in ("default", "minimum", "maximum", "automated", "edited", "recall", "recall_vs_live", "bypass"):
+        require(len(checks[key]) == len(rows), file)
+    return dict(au_mode=mode, rates=sorted({r["rate"] for r in rows}), bpm=sorted({r["bpm"] for r in rows}),
+                host_runs=len(rows), comparisons=sum(map(len, checks.values())),
+                max_abs={k: max(diffs) for k, diffs in checks.items()})
+
+
+def audit(name, code):
+    root = EVIDENCE / name
+    meta = json.loads((DIST / (name + "-source") / "metadata.json").read_text())
+    suite, native, web, build, preview, reactive, player = (passed(root / (kind + ".json")) for kind in (
+        "test", "validation", "validation-web", "build", "preview", "reactive", "player"))
+    audition = passed(DIST / (name + "-Audition") / "report.json")
+    require(meta["kernel_hash"] == audition["kernel_hash"], "Audition kernel mismatch")
+    require(all(report["name"] == name for report in (meta, native, web, suite, audition)), name)
+    require(all(report["code"] == code for report in (meta, native, web, build)), name)
+    require(not suite["faults"] and not audition["faults"], name)
+    require(not reactive["errors"] and not player["errors"] and not reactive["accessibility"]["unlabeled"], name)
+    require(web["latency_samples"] == native["latency_samples"] == meta["latency_samples"], name)
+    hashes = {"web": digest(DIST / (name + ".html")), "kernel": meta["kernel_hash"]}
+    for kind, extension in FORMATS.items():
+        product = DIST / f"{name}.{extension}"
+        subprocess.run(["codesign", "--verify", "--strict", "--deep", product], check=True)
+        hashes[kind] = digest(product / "Contents" / "MacOS" / name)
+    browsers = web["playback"]
+    require(all(browsers[k] for k in ("ok", "bypass", "wav_import", "parameter_updated", "pause_resume", "restore")), name)
+    require(web["identity_checked"] and web["reference"] and native["reference"], name)
+    require("AU VALIDATION SUCCEEDED" in (root / "auval.log").read_text(), name)
+    hosts = {}
+    for fmt in ("vst3", "au"):
+        log = root / ("pluginval-" + fmt + ".log")
+        text = log.read_text(errors="replace")
+        require("Strictness level: 10" in text and "SUCCESS" in text.splitlines() and
+                "FAILURE" not in text and name in text, log)
+        binary = DIST / f"{name}.{FORMATS[fmt]}" / "Contents" / "MacOS" / name
+        require(log.stat().st_mtime_ns >= binary.stat().st_mtime_ns, f"Stale validation in {log}")
+        host = native[fmt]
+        require(all(host[k] for k in ("ok", "receipt", "finite", "state", "bypass")), name)
+        editor = host["editor"]
+        require(all(editor[k] for k in ("ok", "reopened", "editor_to_host", "host_to_editor", "bypass")), name)
+        require(editor["began"] == editor["ended"] > 0 and editor["audio_channels"] == 4, name)
+        hosts[fmt] = dict(max_abs=host["max_abs"], rms=host["rms"], state_bytes=host["state_bytes"],
+                          pluginval=True, editor=editor)
+    checks = [parity(root / file, mode, hashes, meta["kernel_hash"])
+              for file, mode in (("host-current.json", "process-local"), ("host.json", "registered"))]
+    if name in ("Parallax", "Lumen"):
+        bridge = passed(root / "bridge.json")
+        require(not bridge["cpp_allocations"], name)
+        hosts["bridge"] = bridge
+    return dict(code=code, latency_samples=meta["latency_samples"], parameters=len(meta["params"]),
+                sha256=hashes, signatures_verified=list(FORMATS), auval=True, build_seconds=build["seconds"],
+                test=suite, native=hosts, parity=checks, web=dict(max_abs=web["max_abs"], rms=web["rms"],
+                bpm=web["bpm"], bytes=(DIST / (name + ".html")).stat().st_size, playback=browsers),
+                audition=dict(rate=audition["rate"], frames=audition["frames"], faults=audition["faults"],
+                              preview_seconds=preview["seconds"], preview_format=preview["format"]))
+
+
+def release(args):
+    exe = Path(shutil.which(args.wave)).resolve()
+    require(digest(exe) == digest(ROOT / "target/release/wave"), "Install this release with scripts/install.py --built")
+    rows = {}
+    for name, code in PRODUCTS.items():
+        if args.record:
+            record(exe, name, code, args.refresh)
+        rows[name] = audit(name, code)
+    return dict(schema="wave.validation.v1", ok=True, wave_sha256=digest(exe),
+                macos=platform.mac_ver()[0], arch=platform.machine(),
+                pluginval=dict(strictness=10, seed=424242, rates=RATES, blocks=BLOCKS, repeats=dict(vst3=2, au=1)),
+                products=rows)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--wave", default="wave")
+    parser.add_argument("--record", action="store_true", help="Rebuild and test, temporarily registering the four AUs")
+    parser.add_argument("--refresh", action="store_true", help="Allow a per-user registrar refresh on discovery failure")
+    print(json.dumps(release(parser.parse_args()), allow_nan=False, indent=2))
