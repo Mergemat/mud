@@ -1,17 +1,22 @@
 # Audio
 
+Start with `wave audition FILE` (substitute the entry path). This runs a ten-second demo or `--input source.wav` and compensates declared processing latency. Each pass gets a new directory. Listen to `clip.wav` for dry then level-matched wet around the largest residual. Open `spectrum.png` for reference versus effect, `time.png` for a spectrogram with event markers, `levels.png` for both channels or `change.png` for band deltas and the raw residual. `report.json` records measurements and settings. Use `--out` with a new or empty directory.
+
+Every standalone measurement accepts `--plot figure.png` or `--plot figure.svg`. Ask `wave describe NAME` about its units and output fields. Default text is bounded to 1 KiB. `wave focus wet.wav --low 3000 --high 7000 --offset 0.4 --seconds 0.5 --out s.wav` isolates a frequency range for listening and reports the retained energy. Its FFT mask has a four-bin transition on each side.
+
 Replace FILE with the plugin entry path. The CLI accepts physical parameter values without unit suffixes. All time flags use seconds. Repeated `--set` and `--at` flags set initial values and exact automation times. WAV output is stereo float32.
 
 ```sh
 wave generate demo --seconds 10 --out out/dry.wav
-wave render FILE --input out/dry.wav --out out/wet.wav
+wave render FILE --align --input out/dry.wav --out out/wet.wav
 wave compare out/dry.wav out/wet.wav --match out/matched.wav
 wave analyze out/matched.wav
 wave listen out/matched.wav --offset 1 --seconds 3 --out out/clip.wav
 wave render FILE --signal sine --freq 1000 --amp 0.25 --out out/tone.wav
 wave harmonics out/tone.wav --freq 1000
 wave spectrum out/tone.wav --hz 3000
-wave spectrogram out/wet.wav --save out/bins.json
+wave spectrum out/wet.wav --against out/dry.wav --plot out/fft.png
+wave spectrogram out/wet.wav --plot out/time.png
 wave response FILE --hz 1000
 wave bench FILE --rate 48000 --block 128 --automate
 ```
@@ -24,6 +29,6 @@ Optional `Name.test.json` sits beside `Name.wave`. Each case specifies an input 
 [{"name":"finite demo","signal":"demo","seconds":3,"expect":{"faults":[0,0],"clipped_samples":[0,0]}}]
 ```
 
-Additional case keys are `rate`, `block`, `amp`, `freq`, `tap`, `set` (array, e.g. `["level=-3"]`) and `at` (array, e.g. `["1:level=-6"]`). Use `wave test FILE` to run all cases plus the built-in checks.
+Use dotted keys for nested numeric results, such as dynamics.balance_db or band_power_fractions.3. The latency_samples metric reports declared delay. Add "align": true to the case to compensate this delay. Additional case keys are `rate`, `block`, `amp`, `freq`, `tap`, `set` (array, e.g. `["level=-3"]`) and `at` (array, e.g. `["1:level=-6"]`). Use `wave test FILE` to run all cases plus the built-in checks.
 
 `--json` selects JSON, `--json --full` expands raw arrays. `--fields metrics.lufs,metrics.true_peak_dbtp` selects render metrics. For `analyze` the same fields are top level. Use `--save out/file.json` to keep full precision without dumping bins into chat.

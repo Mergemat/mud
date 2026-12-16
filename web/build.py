@@ -20,7 +20,7 @@ FLOAT_GUID = bytes.fromhex("03000000 0000 1000 8000 00aa00389b71")
 
 
 def audio_payload(path):
-    """Read IEEE float or WAVE_FORMAT_EXTENSIBLE float, including hound WAVs."""
+    """Return the source rate and unchanged interleaved float32 stereo payload."""
     wav = memoryview(path.read_bytes())
     if len(wav) < 12 or wav[:4] != b"RIFF" or wav[8:12] != b"WAVE":
         raise ValueError("expected a RIFF/WAVE file")
@@ -44,9 +44,11 @@ def audio_payload(path):
     code, channels, rate, _, stride, bits = struct.unpack_from("<HHIIHH", fmt)
     if code == 65534 and len(fmt) >= 40 and fmt[24:40] == FLOAT_GUID:
         code = 3
-    if (code, channels, rate, stride, bits) != (3, 2, 48000, 8, 32):
-        raise ValueError("expected a stereo 48 kHz IEEE float32 WAV")
-    return audio
+    if (code, channels, stride, bits) != (3, 2, 8, 32):
+        raise ValueError("expected a stereo IEEE float32 WAV, or use wave web --input to convert PCM")
+    if not 8000 <= rate <= 192000:
+        raise ValueError(f"unsupported WAV sample rate {rate} Hz, expected 8000..192000 Hz")
+    return rate, audio
 
 
 def compile_kernel(generated, count):
@@ -75,7 +77,7 @@ def build(generated, source, output):
     ids = [p["id"] for p in metadata["params"]]
     if any(not isinstance(i, str) for i in ids) or len(ids) != len(set(ids)):
         raise ValueError("invalid parameter IDs in metadata.json")
-    audio = audio_payload(source)
+    rate, audio = audio_payload(source)
     module = compile_kernel(generated, len(ids))
     # Treat supplied text as data. Only insert our own static scripts as markup.
     # Expand in one pass so template-like text in a custom view is left alone.
@@ -84,6 +86,7 @@ def build(generated, source, output):
         "EDITOR": html.escape(editor.read_text(encoding="utf-8"), quote=True),
         "IDS": json.dumps(ids).replace("<", r"\u003c"),
         "MODULE": base64.b64encode(module).decode("ascii"),
+        "RATE": str(rate),
         "AUDIO": base64.b64encode(audio).decode("ascii"),
         "ENGINE": (HERE / "engine.js").read_text(encoding="utf-8"),
         "WORKLET": (HERE / "worklet.js").read_text(encoding="utf-8"),

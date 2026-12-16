@@ -199,3 +199,346 @@ fn shared_kernel_meets_declared_audio_contracts() {
     assert!((response["magnitude_db"].as_f64().unwrap() + 6.).abs() < 1e-5);
     assert_eq!(response["phase_deg"], 0.);
 }
+
+fn plain(d: &Path, args: &[&str]) -> String {
+    let r = Command::new(env!("CARGO_BIN_EXE_wave"))
+        .current_dir(d)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        r.status.success(),
+        "{args:?} {}",
+        String::from_utf8_lossy(&r.stderr)
+    );
+    assert!(r.stderr.is_empty());
+    assert!(
+        r.stdout.len() <= 1024,
+        "{args:?} returned {} bytes",
+        r.stdout.len()
+    );
+    String::from_utf8(r.stdout).unwrap()
+}
+
+const PLUGIN: &str = r#"plugin Probe "Wprb" {
+    param amount: Float = 0.5 in 0..1;
+    spectral 256 {
+        let amt = select(frequency >= 0Hz, amount, 0);
+        mask = amt;
+    }
+}"#;
+
+#[test]
+fn small_queries_expose_help_and_keep_json_opt_in() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    fs::write(d.join("P.wave"), PLUGIN).unwrap();
+    assert!(plain(d, &["check", "P.wave"]).is_empty());
+    assert!(plain(d, &["inspect", "P.wave"]).contains("latency 256"));
+    for topic in ["syntax", "dsp", "spectral", "ui", "audio", "agent"] {
+        let text = plain(d, &["guide", topic]);
+        assert!(!text.starts_with('{') && !text.contains('…'));
+        assert_eq!(text, plain(d, &["skill", topic]));
+    }
+    let example = ok(d, &["guide", "spectral"])["example"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    fs::write(d.join("Example.wave"), example).unwrap();
+    ok(d, &["check", "Example.wave"]);
+    for name in [
+        "spectrum",
+        "spectrogram",
+        "focus",
+        "analyze",
+        "compare",
+        "response",
+        "harmonics",
+        "audition",
+        "guide",
+        "build",
+        "snapshot",
+        "render",
+        "bench",
+        "inspect",
+        "test",
+        "web",
+        "setup",
+        "new",
+        "edit",
+    ] {
+        let text = plain(d, &["describe", name]);
+        assert!(
+            text.contains(&format!("wave {name}")) && !text.contains('…'),
+            "{text}"
+        );
+        let v = ok(d, &["describe", name]);
+        assert_eq!(v["text"], text.trim());
+    }
+    assert_eq!(
+        ok(d, &["references", "P.wave", "frequency"])["dependents"],
+        json!(["amt"])
+    );
+    assert_eq!(
+        ok(d, &["affected", "P.wave", "frequency"])["dependents"],
+        json!(["amt", "mask"])
+    );
+    let r = ok(d, &["edit", "P.wave", "mask", "--expr", "1"]);
+    assert_eq!(r["before"], "amt");
+    assert_eq!(fs::read_to_string(d.join("P.wave")).unwrap(), PLUGIN);
+    assert!(plain(d, &["inspect", "P.wave", "mask", "-q"]).is_empty());
+    fail(d, &["describe", "made-up"]);
+    let err = fail(d, &["inspect", "P.wave", "--fields", "params.0.smooth"]);
+    assert!(err["message"].as_str().unwrap().contains("smooth_ms"));
+}
+
+#[test]
+fn measurement_text_and_figures_can_be_used_without_exposing_raw_arrays() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    fs::write(d.join("P.wave"), PLUGIN).unwrap();
+    plain(
+        d,
+        &[
+            "generate",
+            "sine",
+            "--freq",
+            "750",
+            "--seconds",
+            "1",
+            "--out",
+            "dry.wav",
+        ],
+    );
+    plain(
+        d,
+        &[
+            "render", "P.wave", "--input", "dry.wav", "--align", "--out", "wet.wav",
+        ],
+    );
+    for (args, words) in [
+        (
+            vec!["analyze", "wet.wav"],
+            &["LUFS", "dBTP", "correlation", "loudest"][..],
+        ),
+        (
+            vec!["spectrum", "wet.wav", "--against", "dry.wav"],
+            &["peaks", "centroid", "rolloff", "power"][..],
+        ),
+        (
+            vec!["spectrogram", "wet.wav"],
+            &["loudest", "brightest", "centroid"][..],
+        ),
+        (
+            vec!["response", "P.wave"],
+            &["phase", "delay samples", "spectral_processor"][..],
+        ),
+        (
+            vec!["harmonics", "wet.wav", "--freq", "750"],
+            &["THD", "THD+N", "residual"][..],
+        ),
+        (
+            vec!["compare", "dry.wav", "wet.wav"],
+            &["lag", "relative", "residual"][..],
+        ),
+        (
+            vec![
+                "focus",
+                "wet.wav",
+                "--low",
+                "600",
+                "--high",
+                "950",
+                "--out",
+                "focus.wav",
+            ],
+            &["Hz", "dBFS"][..],
+        ),
+    ] {
+        let mut args = args;
+        args.extend(["--plot", "plot.svg"]);
+        let text = plain(d, &args);
+        assert!(words.iter().all(|word| text.contains(word)), "{text}");
+        assert!(text.contains("plot.svg"), "{text}");
+        let svg = fs::read_to_string(d.join("plot.svg")).unwrap();
+        assert!(svg.contains("<svg") && svg.contains("</svg>") && !svg.contains("NaN"));
+        fs::remove_file(d.join("plot.svg")).unwrap();
+    }
+    let v = ok(
+        d,
+        &[
+            "spectrum",
+            "wet.wav",
+            "--against",
+            "dry.wav",
+            "--fields",
+            "hold_dbfs.64,reference.dbfs.64,dbfs.64",
+            "--save",
+            "all.json",
+        ],
+    );
+    assert!((v["dbfs.64"].as_f64().unwrap() + 12.0412).abs() < 0.001);
+    assert!((v["reference.dbfs.64"].as_f64().unwrap() + 6.0206).abs() < 0.001);
+    assert!((v["hold_dbfs.64"].as_f64().unwrap() + 12.0412).abs() < 0.001);
+    let all: Value = serde_json::from_slice(&fs::read(d.join("all.json")).unwrap()).unwrap();
+    assert_eq!(all["hold_dbfs"].as_array().unwrap().len(), 2049);
+    let r = invoke(
+        d,
+        &[
+            "spectrum",
+            "wet.wav",
+            "--against",
+            "dry.wav",
+            "--budget",
+            "512",
+        ],
+    );
+    assert!(
+        r.status.success()
+            && r.stdout.len() <= 512
+            && !String::from_utf8_lossy(&r.stdout).contains("hold_dbfs")
+    );
+    let before = fs::read(d.join("wet.wav")).unwrap();
+    fail(d, &["analyze", "wet.wav", "--plot", "wet.wav"]);
+    fail(d, &["focus", "wet.wav", "--out", "wet.wav"]);
+    fail(
+        d,
+        &["compare", "wet.wav", "dry.wav", "--difference", "wet.wav"],
+    );
+    assert_eq!(fs::read(d.join("wet.wav")).unwrap(), before);
+}
+
+#[test]
+fn audition_is_aligned_reproducible_and_preserves_previous_passes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    fs::write(d.join("P.wave"), PLUGIN).unwrap();
+    let args = [
+        "audition",
+        "P.wave",
+        "--signal",
+        "sine",
+        "--seconds",
+        "0.4",
+        "--freq",
+        "750",
+    ];
+    let first = plain(d, &args);
+    assert!(
+        first.contains("latency 256") && first.contains("matched wet"),
+        "{first}"
+    );
+    let dir = d.join("out/Probe-01");
+    for png in ["change", "levels", "spectrum", "time"] {
+        let file = fs::read(dir.join(format!("{png}.png"))).unwrap();
+        assert_eq!(file.get(..8), Some(b"\x89PNG\r\n\x1a\n".as_slice()));
+    }
+    let bytes = fs::read(dir.join("report.json")).unwrap();
+    let data: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(data["aligned"], true);
+    assert_eq!(data["latency_samples"], 256);
+    assert_eq!(data["frames"], 19200);
+    assert!((data["compare"]["match_gain_db"].as_f64().unwrap() - 6.0206).abs() < 0.01);
+    for file in ["dry.wav", "wet.wav", "matched.wav"] {
+        assert_eq!(
+            hound::WavReader::open(dir.join(file)).unwrap().duration(),
+            19200
+        );
+    }
+    assert_eq!(
+        hound::WavReader::open(dir.join("clip.wav"))
+            .unwrap()
+            .duration(),
+        43200
+    );
+    fail(
+        d,
+        &[
+            "audition",
+            "P.wave",
+            "--out",
+            "out/Probe-01",
+            "--seconds",
+            "0.1",
+        ],
+    );
+    assert_eq!(fs::read(dir.join("report.json")).unwrap(), bytes);
+    assert!(plain(d, &args).contains("out/Probe-02"));
+    assert_eq!(
+        fs::read(dir.join("wet.wav")).unwrap(),
+        fs::read(d.join("out/Probe-02/wet.wav")).unwrap()
+    );
+}
+
+#[test]
+fn test_case_alignment_flushes_the_tail_and_checks_dotted_results() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    fs::write(d.join("P.wave"), PLUGIN).unwrap();
+    fs::write(d.join("P.test.json"),r#"[{"name":"aligned","signal":"sine","freq":750,"align":true,
+        "expect":{"latency_samples":[256,256],"rms_dbfs":[-15.053,-15.05],"dynamics.balance_db":[-0.001,0.001]}}]"#).unwrap();
+    assert_eq!(ok(d, &["test", "P.wave"])["checks"], 37);
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn real_audio_replay_reaches_the_embedded_editor_without_a_daw() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    fs::write(
+        d.join("P.wave"),
+        PLUGIN.replace("spectral 256", r#"view "meter.html"; spectral 256"#),
+    )
+    .unwrap();
+    fs::write(
+        d.join("meter.html"),
+        r#"<!doctype html><html><head></head><body><output></output>
+        <script>
+        window.meter={count:0};
+        Wave.onSpectrum(({rate,input,output,binHz,stopped})=>{
+            if(stopped)return;
+            const k=Math.round(16500/binHz);
+            meter.count++; meter.before=input[k]; meter.after=output[k];
+            meter.rate=rate; meter.bins=output.length;
+        });
+        Wave.onAudio(({input})=>{meter.frames=input[0].length;});
+        </script></body></html>"#,
+    )
+    .unwrap();
+    fs::write(d.join("read.js"), "return window.meter").unwrap();
+    ok(
+        d,
+        &[
+            "generate",
+            "sine",
+            "--freq",
+            "16500",
+            "--seconds",
+            "0.4",
+            "--out",
+            "dry.wav",
+        ],
+    );
+    let v = ok(
+        d,
+        &[
+            "snapshot", "P.wave", "--input", "dry.wav", "--time", "0.35", "--script", "read.js",
+            "--out", "live.png", "--full",
+        ],
+    );
+    assert_eq!(v["audio_time_s"], 0.35);
+    let m = &v["script"];
+    assert_eq!(m["bins"], 2049);
+    assert_eq!(m["frames"], 4096);
+    assert_eq!(m["rate"], 48000);
+    assert_eq!(m["count"], 6);
+    assert!((m["before"].as_f64().unwrap() + 6.0206).abs() < 0.01);
+    assert!((m["after"].as_f64().unwrap() + 12.0412).abs() < 0.01);
+    fail(
+        d,
+        &[
+            "snapshot", "P.wave", "--input", "dry.wav", "--time", "1.0", "--out", "bad.png",
+        ],
+    );
+    assert!(!d.join("bad.png").exists());
+}

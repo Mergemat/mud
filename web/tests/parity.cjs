@@ -9,6 +9,8 @@ const html = fs.readFileSync(page, 'utf8');
 const embedded = id => html.split(`<script id="${id}"`, 2)[1].split('</script>', 1)[0].replace(/^[^>]*>/, '');
 const floats = buffer => new Float32Array(buffer.buffer, buffer.byteOffset, buffer.length / 4);
 const input = floats(Buffer.from(embedded('loop'), 'base64'));
+const rate = Number(html.match(/<script id="loop"[^>]*data-rate="(\d+)"/)[1]);
+assert.ok(Number.isInteger(rate) && rate >= 8000 && rate <= 192000);
 const native = floats(fs.readFileSync(reference));
 const binary = Buffer.from(embedded('wasm'), 'base64');
 const { params, name, latency_samples = 0 } = JSON.parse(fs.readFileSync(schema));
@@ -21,7 +23,9 @@ const dsp = new WebAssembly.Module(binary);
 assert.deepEqual(WebAssembly.Module.imports(dsp), []);
 const k = new WebAssembly.Instance(dsp, {}).exports;
 k._initialize();
-k.prepare(48000);
+// This parity run uses a context matching the source rate. Browser checks
+// exercise resampling when the actual playback context has a different rate.
+k.prepare(rate);
 assert.equal(k.latencySamples(), latency_samples);
 const Engine = vm.runInNewContext(embedded('engine') + '\nWaveEngine', { WebAssembly });
 const memory = k.memory.buffer;
@@ -67,10 +71,10 @@ for (let i = 0; i < native.length; ++i) {
   sum += delta * delta;
 }
 const rms = Math.sqrt(sum / native.length);
-console.log(JSON.stringify({ name, wasmBytes: binary.length, frames: native.length / 2, peak, rms }));
+console.log(JSON.stringify({ name, rate, wasmBytes: binary.length, frames: native.length / 2, peak, rms }));
 assert.ok(peak < 0.0001 && rms < 0.000005, 'native and WebAssembly kernels diverged');
 
-if (name === 'Trim') {
+if (name === 'Trim' && rate === 48000) {
   // Exercise oversize quanta, dry/wet crossfade, the monitor ceiling and
   // slow-reader back pressure independently of any browser's output device.
   let messages = 0, sent;

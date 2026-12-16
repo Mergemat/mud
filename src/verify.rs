@@ -106,6 +106,8 @@ struct Case {
     rate: Option<u32>,
     seconds: Option<f64>,
     block: Option<usize>,
+    #[serde(default)]
+    align: bool,
     amp: Option<f32>,
     freq: Option<f64>,
     expect: BTreeMap<String, [f64; 2]>,
@@ -121,6 +123,10 @@ fn run_case(case: &Case, c: &Compiled, engine: &Engine) -> Result<Value> {
         1,
     )?;
     let events = audio::events(c, &case.at, &audio)?;
+    let latency = if case.align { c.latency_samples } else { 0 };
+    if latency > 0 {
+        audio.tail(latency as f64 / audio.rate as f64)?;
+    }
     let mut k = engine.prepare(audio.rate)?;
     let tap = case
         .tap
@@ -140,13 +146,19 @@ fn run_case(case: &Case, c: &Compiled, engine: &Engine) -> Result<Value> {
         &events,
         tap,
     )?;
-    let mut metrics = lab::analyze(&audio.left, &audio.right, audio.rate)?;
+    let mut metrics = lab::analyze(&audio.left[latency..], &audio.right[latency..], audio.rate)?;
+    metrics["latency_samples"] = json!(c.latency_samples);
     metrics["faults"] = json!(k.faults());
     ensure!(!case.expect.is_empty(), "no assertions in {}", case.name);
     let mut values = BTreeMap::new();
     for (id, [lo, hi]) in &case.expect {
-        let v = metrics[id]
-            .as_f64()
+        let v = id
+            .split('.')
+            .try_fold(&metrics, |x, key| match key.parse::<usize>() {
+                Ok(i) => x.get(i),
+                Err(_) => x.get(key),
+            })
+            .and_then(Value::as_f64)
             .with_context(|| format!("{}: unknown or undefined metric {id}", case.name))?;
         ensure!(
             v >= *lo && v <= *hi,
@@ -174,7 +186,14 @@ pub fn test(path: &Path, suite: Option<&Path>) -> Result<Value> {
     let mut checks = 0;
     for rate in [44100, 48000, 96000, 192000] {
         let mut kernel = engine.prepare(rate)?;
-        let mut input = Audio::generate("noise", 0.125, rate, 1000., 0.5, 17)?;
+        let mut input = Audio::generate(
+            "noise",
+            0.125 + c.latency_samples as f64 / rate as f64,
+            rate,
+            1000.,
+            0.5,
+            17,
+        )?;
         input.right.reverse();
         let params = audio::settings(&c, &[])?;
         let mut reference = input.clone();
@@ -210,7 +229,7 @@ pub fn test(path: &Path, suite: Option<&Path>) -> Result<Value> {
             kernel.reset();
             let mut probe = Audio::generate(
                 "noise",
-                if index == 1 { 1.0 } else { 0.08 },
+                if index == 1 { 1.0 } else { 0.08 } + c.latency_samples as f64 / rate as f64,
                 rate,
                 1000.,
                 0.6,

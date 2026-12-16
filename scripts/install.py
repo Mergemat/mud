@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""Install the standalone Wave command and the public guide in a private prefix."""
+"""Install a single Wave executable and the public guide in a private prefix."""
 import argparse
+import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -8,42 +10,10 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-# Keep the SDK small. No compiler sources, demo plugins, tests or repo instructions.
-FILES = (
-    "ui/bridge.js", "ui/default.html", "ui/runner/main.swift", "ui/runner/page.js",
-    "ui/runner/run.sh", "scripts/build-plugin.sh", "scripts/bootstrap.py",
-    "host/BridgeQA.mm", "host/CMakeLists.txt", "host/CallbackProbe.cpp", "host/Scope.hpp",
-    "host/WaveHost.cpp", "host/build.py", "host/check-bridge.sh",
-    "agents/mcp.py", "agents/wav_clip.py", "agents/wave_cli.py", "agents/wave_tools.py",
-    "editors/lsp.py", "editors/wave_index.py", "editors/wave_language.py",
-    "web/build.py", "web/build.sh", "web/engine.js", "web/kernel.cpp", "web/player.js",
-    "web/preview.html", "web/sdk.py", "web/worklet.js",
-)
 MARK = ".wave-install-v1"
 
 
-def copy(src, dst):
-    dst.parent.mkdir(exist_ok=True, parents=True)
-    shutil.copy2(src, dst)
-
-
-def runtime(stage):
-    for filename in FILES:
-        copy(ROOT / filename, stage / filename)
-    copy(ROOT / "target/release/wave", stage / "wave")
-    (stage / MARK).touch()
-
-
-def guide(stage):
-    stage.mkdir(parents=True)
-    for path in sorted((ROOT / "guide").glob("*.md")):
-        copy(path, stage / path.name)
-    (stage / MARK).touch()
-
-
-def dependencies(stage, source):
-    # Share only the pinned dependencies with the development tools. Native
-    # object files and the Swift runner stay in a separate install cache.
+def dependencies(source):
     source = source.resolve()
     if not (source / "JUCE/CMakeLists.txt").is_file():
         raise SystemExit("Run python3 scripts/bootstrap.py for native package support.")
@@ -55,29 +25,62 @@ def dependencies(stage, source):
             dst.symlink_to(source / name, target_is_directory=True)
         elif dst.resolve() != (source / name).resolve() and name in ["JUCE", "py"]:
             raise SystemExit(f"Unrelated dependency at {dst}")
-    (stage / ".tools").symlink_to(cache, target_is_directory=True)
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def install(prefix, *, portable=False):
+    if prefix.is_symlink():
+        raise SystemExit(f"Choose a real prefix instead of the symlink {prefix}")
     prefix.mkdir(parents=True, exist_ok=True)
-    app = prefix / "lib/wave"
     docs = prefix / "share/doc/wave"
     exe = prefix / "bin/wave"
-    for folder in (app, docs):
-        if os.path.lexists(folder) and (folder.is_symlink() or not (folder / MARK).is_file()):
-            raise SystemExit(f"Refusing to overwrite {folder}")
-    if os.path.lexists(exe) and (not exe.is_symlink() or os.readlink(exe) != "../lib/wave/wave"):
-        raise SystemExit(f"Another executable already exists at {exe}")
+    # A link in the prefix could publish outside the requested destination
+    # or turn several paths into aliases during transactional replacement.
+    for parent in (exe.parent, prefix / "share", docs.parent, docs):
+        if os.path.lexists(parent) and (parent.is_symlink() or not parent.is_dir()):
+            raise SystemExit(f"Expected an ordinary directory at {parent}")
+    previous = {}
+    if docs.exists():
+        marker = docs / MARK
+        if marker.is_symlink() or not marker.is_file():
+            raise SystemExit(f"Unrecognized guide at {docs}")
+        try:
+            previous = json.loads(marker.read_text())
+        except (OSError, ValueError) as error:
+            raise SystemExit(f"Missing or invalid file checksums at {marker}. "
+                             "Choose a fresh --prefix to keep the previous installation.") from error
+        if not isinstance(previous, dict) or not isinstance(previous.get("wave"), str):
+            raise SystemExit(f"Invalid Wave receipt at {marker}")
+        for f in docs.iterdir():
+            if f.name == MARK:
+                continue
+            if f.name == "wave" or f.name not in previous:
+                raise SystemExit(f"Extra file in guide at {f}")
+            if f.is_symlink() or not f.is_file() or digest(f) != previous[f.name]:
+                raise SystemExit(f"Locally changed guide at {f}")
+    # Never follow a legacy link, or remove its target tree. Early releases
+    # did not record hashes and cannot prove what they own.
+    if os.path.lexists(exe) and (
+        exe.is_symlink() or not exe.is_file() or digest(exe) != previous.get("wave")
+    ):
+        raise SystemExit(f"Another executable already exists at {exe}. Choose a fresh --prefix.")
+    if not portable:
+        dependencies(ROOT / ".tools")
     with tempfile.TemporaryDirectory(dir=prefix, prefix=".install-wave-") as work:
         temp = Path(work)
-        runtime(temp / "runtime")
-        guide(temp / "guide")
-        if not portable:
-            dependencies(temp / "runtime", ROOT / ".tools")
-        (temp / "exe").symlink_to("../lib/wave/wave")
+        (temp / "guide").mkdir()
+        shutil.copy2(ROOT / "target/release/wave", temp / "exe")
+        files = {"wave": digest(temp / "exe")}
+        for f in sorted((ROOT / "guide").glob("*.md")):
+            shutil.copy2(f, temp / "guide" / f.name)
+            files[f.name] = digest(f)
+        (temp / "guide" / MARK).write_text(json.dumps(files, sort_keys=True) + "\n")
         prior, placed = [], []
         try:
-            for name, dest in [("runtime", app), ("guide", docs), ("exe", exe)]:
+            for name, dest in [("guide", docs), ("exe", exe)]:
                 dest.parent.mkdir(exist_ok=True, parents=True)
                 if os.path.lexists(dest):
                     backup = temp / (name + ".old")
@@ -85,12 +88,10 @@ def install(prefix, *, portable=False):
                     prior.append((backup, dest))
                 (temp / name).rename(dest)
                 placed.append((name, dest))
-            check = subprocess.check_output([exe, "doctor", "--json"], cwd=prefix,
-                                            env={k: v for k, v in os.environ.items() if k != "WAVE_ROOT"})
-            import json
-            info = json.loads(check)
-            if Path(info["root"]) != app or not (info["mcp"] and info["lsp"]):
-                raise RuntimeError("Installed CLI cannot find its companion files")
+            info = json.loads(subprocess.check_output([exe, "doctor", "--json"], cwd=prefix,
+                              env={k: v for k, v in os.environ.items() if k != "WAVE_ROOT"}))
+            if not (info["mcp"] and info["lsp"] and info["ok"]):
+                raise RuntimeError("Installed CLI failed its self-check")
         except BaseException:
             for name, dest in reversed(placed):
                 dest.rename(temp / name)
@@ -110,4 +111,4 @@ if __name__ == "__main__":
     if not opts.built:
         subprocess.run(["cargo", "build", "--release", "--locked", "--bin", "wave",
                         "--target-dir", ROOT / "target"], cwd=ROOT, check=True)
-    install(opts.prefix.expanduser().resolve(), portable=opts.portable)
+    install(opts.prefix.expanduser().absolute(), portable=opts.portable)

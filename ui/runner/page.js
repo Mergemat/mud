@@ -158,6 +158,14 @@
           finally { wave.end(id); }
         }
         await paint();
+        const capture = document.getElementById("wave-snapshot-audio");
+        if (capture?.type === "application/json") {
+          for (const packet of JSON.parse(capture.textContent)) {
+            wave.receive(packet);
+            await new Promise(resolve => requestAnimationFrame(resolve));
+          }
+          await paint();
+        }
       } catch (error) { record("UI_BRIDGE", error); }
     }
     if (test && !errors.length) {

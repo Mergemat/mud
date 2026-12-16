@@ -1,10 +1,14 @@
 //! Small-by-default CLI. Pass --full for array data or --save to retain it locally.
 mod audio;
 mod demo;
+mod describe;
+mod listening;
 mod native;
+mod plots;
 mod product;
 mod protocol;
 mod query;
+mod sdk;
 mod text;
 mod verify;
 
@@ -24,17 +28,18 @@ use wave::{compiler, lab};
 #[command(
     name = "wave",
     version,
-    about = "Compile, audition and measure Wave effects. Start with: wave skill",
+    about = "Compile, audition and measure Wave effects. Run wave guide to start",
     override_help = "Wave 0.1   wave <command> [options]
 
-Start     skill [syntax|dsp|audio|ui|agent]   new Name.wave   doctor
+Start     guide [syntax|dsp|spectral|audio|ui|agent]   describe COMMAND
+          new Name.wave   doctor   setup
 Source    check   inspect   symbols   graph   affected   references   edit
-Audio     generate   render   listen   analyze   spectrum   spectrogram
+Audio     generate   render   audition   listen   focus   analyze   spectrum   spectrogram
           response   harmonics   compare   test   bench
 Product   ui   snapshot   emit   web   build
 Tools     serve   mcp   lsp
 
-wave new Name.wave   →   wave render Name.wave --signal demo   →   wave build Name.wave
+wave new Name.wave   →   wave audition Name.wave   →   wave build Name.wave
 wave COMMAND --help   for options
 --fields a,b   --save out/result.json   --budget 1024   --json   --full   -q"
 )]
@@ -54,7 +59,12 @@ enum Action {
         code: Option<String>,
     },
     /// Short language and tool reference
+    #[command(visible_alias = "guide")]
     Skill { topic: Option<String> },
+    /// Usage, outputs and interpretation for one operation
+    Describe { command: String },
+    /// Install native plugin build dependencies in the Wave cache
+    Setup,
     /// Type and real-time checks
     Check { file: PathBuf },
     /// Model and signal metadata or one definition
@@ -124,6 +134,8 @@ enum Action {
         set: Vec<String>,
         #[arg(long)]
         script: Option<PathBuf>,
+        #[command(flatten)]
+        replay: product::Replay,
     },
     /// Generate a stereo float WAV from a named source
     Generate {
@@ -135,17 +147,32 @@ enum Action {
     },
     /// Run the native kernel with a source, tap or automation
     Render(Render),
+    /// Render and compare a plugin. Returns figures and a matched A/B clip
+    Audition(Render),
+    /// Extract and measure a time and frequency region of stereo audio
+    Focus(listening::Focus),
     /// Loudness, true peak, spectrum summary and stereo statistics
-    Analyze { file: PathBuf },
+    Analyze {
+        file: PathBuf,
+        /// Write a labeled PNG or SVG summary
+        #[arg(long, visible_alias = "image")]
+        plot: Option<PathBuf>,
+    },
     /// Hann-window spectrum, with optional frequency lookup
     Spectrum {
         file: PathBuf,
+        /// Overlay a reference signal at the same sample rate
+        #[arg(long)]
+        against: Option<PathBuf>,
         #[arg(long, default_value_t = 4096)]
         fft: usize,
         #[arg(long)]
         hz: Option<f64>,
         #[arg(long, default_value = "left")]
         channel: String,
+        /// Write a labeled PNG or SVG summary
+        #[arg(long, visible_alias = "image")]
+        plot: Option<PathBuf>,
     },
     /// Time versus frequency bins
     Spectrogram {
@@ -156,6 +183,9 @@ enum Action {
         hop: usize,
         #[arg(long, default_value = "left")]
         channel: String,
+        /// Write a labeled PNG or SVG summary
+        #[arg(long, visible_alias = "image")]
+        plot: Option<PathBuf>,
     },
     /// Impulse-response magnitude, phase and group delay
     Response {
@@ -172,6 +202,9 @@ enum Action {
         amp: f32,
         #[arg(long, default_value = "left")]
         channel: String,
+        /// Write a labeled PNG or SVG summary
+        #[arg(long, visible_alias = "image")]
+        plot: Option<PathBuf>,
     },
     /// THD, THD+N and partials of a steady sinusoid
     Harmonics {
@@ -180,6 +213,9 @@ enum Action {
         freq: f64,
         #[arg(long, default_value = "left")]
         channel: String,
+        /// Write a labeled PNG or SVG summary
+        #[arg(long, visible_alias = "image")]
+        plot: Option<PathBuf>,
     },
     /// Compare aligned audio and optionally write matched B or raw B minus A
     Compare {
@@ -189,6 +225,9 @@ enum Action {
         matched: Option<PathBuf>,
         #[arg(long)]
         difference: Option<PathBuf>,
+        /// Write a labeled PNG or SVG summary
+        #[arg(long, visible_alias = "image")]
+        plot: Option<PathBuf>,
     },
     /// Extract a short WAV for listening
     Listen {
@@ -286,8 +325,12 @@ struct Render {
     /// Start of input in seconds
     #[arg(long, default_value_t = 0., requires = "input")]
     offset: f64,
-    #[arg(long, default_value = "out/render.wav")]
-    out: PathBuf,
+    /// Compensate processor latency (always on for audition)
+    #[arg(long)]
+    align: bool,
+    /// Render WAV file, or a new output directory for audition
+    #[arg(long)]
+    out: Option<PathBuf>,
 }
 
 fn protect(source: &Path, out: &Path) -> Result<()> {
@@ -312,7 +355,8 @@ fn protect_editor(c: &compiler::Compiled, out: &Path) -> Result<()> {
     Ok(())
 }
 
-fn render(r: &Render) -> Result<Value> {
+fn render(r: &Render, review: bool) -> Result<Value> {
+    let out = r.out.as_deref().unwrap_or(Path::new("out/render.wav"));
     audio::check_block(r.block)?;
     let c = compiler::compile(&r.file)?;
     let params = audio::settings(&c, &r.set)?;
@@ -327,7 +371,7 @@ fn render(r: &Render) -> Result<Value> {
         })
         .transpose()?;
     let mut audio = if let Some(path) = &r.input {
-        protect(path, &r.out)?;
+        protect(path, out)?;
         let mut a = Audio::read(path)?;
         ensure!(
             r.source.rate.is_none_or(|sr| a.rate == sr),
@@ -340,22 +384,53 @@ fn render(r: &Render) -> Result<Value> {
         a.slice(r.offset, r.source.seconds)?;
         a
     } else {
-        r.source.generate(r.signal.as_deref().unwrap_or("sine"))?
+        let signal = r
+            .signal
+            .as_deref()
+            .unwrap_or(if review { "demo" } else { "sine" });
+        if review && r.source.seconds.is_none() && signal == "demo" {
+            Audio::generate(
+                signal,
+                10.,
+                r.source.rate.unwrap_or(48000),
+                r.source.freq,
+                r.source.amp,
+                r.source.seed,
+            )?
+        } else {
+            r.source.generate(signal)?
+        }
     };
     audio.tail(r.tail)?;
     let events = audio::events(&c, &r.at, &audio)?;
-    protect(&r.file, &r.out)?;
+    protect(&r.file, out)?;
+    let dry = review.then(|| audio.clone());
+    let skip = if review || r.align {
+        c.latency_samples
+    } else {
+        0
+    };
+    if skip != 0 {
+        audio.tail(skip as f64 / audio.rate as f64)?;
+    }
     let engine = Engine::load(&c)?;
     let mut k = engine.prepare(audio.rate)?;
     let t = Instant::now();
     audio::run(&mut k, &mut audio, params, r.block, &events, tap)?;
     let ms = t.elapsed().as_secs_f64() * 1000.;
-    let metrics = lab::analyze(&audio.left, &audio.right, audio.rate)?;
-    audio.write(&r.out)?;
-    Ok(
-        json!({"name":c.name,"frames":audio.frames(),"rate":audio.rate,"output":r.out,"block":r.block,"tap":r.tap,
-        "faults":k.faults(),"metrics":metrics,"process_ms":ms,"cache_hit":engine.cached,"native_load_ms":engine.load_ms,"kernel_hash":engine.hash}),
-    )
+    if skip != 0 {
+        audio.slice(skip as f64 / audio.rate as f64, None)?;
+    }
+    let mut report = json!({"name":c.name,"frames":audio.frames(),"rate":audio.rate,"block":r.block,"tap":r.tap,
+        "faults":k.faults(),"process_ms":ms,"latency_samples":c.latency_samples,"aligned":review||r.align,
+        "cache_hit":engine.cached,"native_load_ms":engine.load_ms,"kernel_hash":engine.hash});
+    if let Some(dry) = dry {
+        return listening::audition(r, &dry, &audio, report);
+    }
+    report["output"] = json!(out);
+    report["metrics"] = lab::analyze(&audio.left, &audio.right, audio.rate)?;
+    audio.write(out)?;
+    Ok(report)
 }
 
 fn channel<'a>(a: &'a Audio, ch: &str) -> Result<&'a [f32]> {
@@ -366,7 +441,26 @@ fn channel<'a>(a: &'a Audio, ch: &str) -> Result<&'a [f32]> {
     }
 }
 
-fn lookup(mut bins: Value, hz: Option<f64>) -> Result<Value> {
+fn with_plot(
+    mut bins: Value,
+    hz: Option<f64>,
+    file: &Path,
+    ch: &str,
+    plot: Option<&Path>,
+    draw: impl FnOnce(&Path, &Value, &str, &Path) -> Result<()>,
+) -> Result<Value> {
+    bins["channel"] = json!(ch);
+    if let Some(freq) = hz {
+        ensure!(
+            freq.is_finite() && freq >= 0. && freq <= bins["sample_rate"].as_f64().unwrap() / 2.,
+            "frequency must be within the measured band"
+        );
+    }
+    if let Some(p) = plot {
+        protect(file, p)?;
+        draw(file, &bins, ch, p)?;
+        bins["plot"] = json!(p);
+    }
     if let Some(freq) = hz {
         let step = bins["bin_hz"].as_f64().context("missing bin width")?;
         let count = bins["hz"].as_array().context("no spectral data")?.len();
@@ -377,6 +471,13 @@ fn lookup(mut bins: Value, hz: Option<f64>) -> Result<Value> {
         let i = (freq / step).round() as usize;
         bins["requested_hz"] = json!(freq);
         bins["bin"] = json!(i);
+        if let Some(reference) = bins.get_mut("reference").and_then(Value::as_object_mut) {
+            for val in reference.values_mut() {
+                if val.as_array().is_some_and(|v| v.len() == count) {
+                    *val = val[i].take();
+                }
+            }
+        }
         for val in bins.as_object_mut().unwrap().values_mut() {
             if val.as_array().is_some_and(|v| v.len() == count) {
                 *val = val[i].take();
@@ -387,7 +488,7 @@ fn lookup(mut bins: Value, hz: Option<f64>) -> Result<Value> {
 }
 
 fn checked(c: &compiler::Compiled) -> Value {
-    json!({"name":c.name,"params":c.params.len(),"observations":c.observations,"symbols":c.symbols.as_array().unwrap().len()})
+    json!({"name":c.name,"latency_samples":c.latency_samples,"params":c.params.len(),"observations":c.observations,"symbols":c.symbols.as_array().unwrap().len()})
 }
 
 fn execute(action: &Action) -> Result<Value> {
@@ -395,6 +496,21 @@ fn execute(action: &Action) -> Result<Value> {
     let mut v = match action {
         New { file, code } => query::init(file, code.as_deref())?,
         Skill { topic } => query::skill(topic.as_deref())?,
+        Describe { command } => describe::describe(command)?,
+        Setup => {
+            ensure!(
+                cfg!(target_os = "macos"),
+                "plugin builds currently require macOS"
+            );
+            let resources = sdk::Resources::stage(sdk::SETUP)?;
+            product::command_output(
+                std::process::Command::new("python3")
+                    .arg("-B")
+                    .arg(resources.file("scripts/bootstrap.py"))
+                    .env("WAVE_TOOLS_DIR", sdk::toolchain()?),
+            )?;
+            json!({"message":"Native build dependencies ready. Run wave build FILE."})
+        }
         Check { file } => checked(&compiler::compile(file)?),
         Inspect { file, symbol } => {
             let c = compiler::compile(file)?;
@@ -453,6 +569,7 @@ fn execute(action: &Action) -> Result<Value> {
             height,
             set,
             script,
+            replay,
         } => product::snapshot(
             &compiler::compile(file)?,
             out,
@@ -460,6 +577,7 @@ fn execute(action: &Action) -> Result<Value> {
             *height,
             set,
             script.as_deref(),
+            replay,
         )?,
         Generate {
             signal,
@@ -473,36 +591,64 @@ fn execute(action: &Action) -> Result<Value> {
             v["signal"] = json!(signal);
             v
         }
-        Render(r) => render(r)?,
-        Analyze { file } => {
+        Render(r) => render(r, false)?,
+        Audition(r) => render(r, true)?,
+        Focus(r) => listening::focus(r)?,
+        Analyze { file, plot } => {
             let a = Audio::read(file)?;
-            lab::analyze(&a.left, &a.right, a.rate)?
+            let mut v = lab::analyze(&a.left, &a.right, a.rate)?;
+            if let Some(p) = plot {
+                protect(file, p)?;
+                plots::waveform(file, &v, &a, p)?;
+                v["plot"] = json!(p);
+            }
+            v
         }
         Spectrum {
             file,
+            against,
             fft,
             hz,
             channel: ch,
+            plot,
         } => {
             let a = Audio::read(file)?;
-            lookup(lab::spectrum(channel(&a, ch)?, a.rate, *fft)?, *hz)?
+            let mut v = lab::spectrum(channel(&a, ch)?, a.rate, *fft)?;
+            if let Some(path) = against {
+                let b = Audio::read(path)?;
+                ensure!(b.rate == a.rate, "reference must have the same sample rate");
+                let mut reference = lab::spectrum(channel(&b, ch)?, b.rate, *fft)?;
+                reference["source"] = json!(path);
+                if let Some(dest) = plot {
+                    protect(path, dest)?;
+                }
+                v["reference"] = reference;
+            }
+            with_plot(v, *hz, file, ch, plot.as_deref(), plots::spectrum)?
         }
         Spectrogram {
             file,
             fft,
             hop,
             channel: ch,
+            plot,
         } => {
             let a = Audio::read(file)?;
-            lab::spectrogram(channel(&a, ch)?, a.rate, *fft, *hop)?
+            let signal = channel(&a, ch)?;
+            let v = lab::spectrogram(signal, a.rate, *fft, *hop)?;
+            with_plot(v, None, file, ch, plot.as_deref(), |file, v, ch, path| {
+                plots::spectrogram(file, v, ch, path, signal)
+            })?
         }
         Harmonics {
             file,
             freq,
             channel: ch,
+            plot,
         } => {
             let a = Audio::read(file)?;
-            lab::harmonics(channel(&a, ch)?, a.rate, *freq)?
+            let v = lab::harmonics(channel(&a, ch)?, a.rate, *freq)?;
+            with_plot(v, None, file, ch, plot.as_deref(), plots::harmonics)?
         }
         Response {
             file,
@@ -512,6 +658,7 @@ fn execute(action: &Action) -> Result<Value> {
             set,
             amp,
             channel: ch,
+            plot,
         } => {
             audio::check_fft(*fft)?;
             audio::check_rate(*rate)?;
@@ -530,18 +677,30 @@ fn execute(action: &Action) -> Result<Value> {
             )?;
             ensure!(kernel.faults() == 0, "non-finite response");
             a.scale(1. / *amp)?;
-            let mut bins = lookup(lab::response(channel(&a, ch)?, *rate, *fft)?, *hz)?;
+            let mut bins = lab::response(channel(&a, ch)?, *rate, *fft)?;
             bins["amplitude"] = json!(amp);
+            bins["latency_samples"] = json!(c.latency_samples);
+            if c.latency_samples > 0 {
+                bins["summary"]["warnings"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!(if *fft <= c.latency_samples {
+                        "latency_outside_capture"
+                    } else {
+                        "spectral_processor"
+                    }));
+            }
             bins["note"] = json!(
                 "Dual-mono impulse, finite window. Only LTI effects have a fixed transfer function."
             );
-            bins
+            with_plot(bins, *hz, file, ch, plot.as_deref(), plots::response)?
         }
         Compare {
             a,
             b,
             matched,
             difference,
+            plot,
         } => {
             let x = Audio::read(a)?;
             let mut y = Audio::read(b)?;
@@ -557,6 +716,16 @@ fn execute(action: &Action) -> Result<Value> {
                     "use distinct --match and --difference outputs"
                 );
                 ensure!(v["match_gain"].as_f64().is_some(), "cannot match silence");
+            }
+            if let Some(p) = plot {
+                protect(a, p)?;
+                protect(b, p)?;
+                ensure!(
+                    Some(p) != matched.as_ref() && Some(p) != difference.as_ref(),
+                    "use distinct plot and audio paths"
+                );
+                plots::comparison(&x, &y, &v, p)?;
+                v["plot"] = json!(p);
             }
             if let Some(p) = difference {
                 let mut d = y.clone();
@@ -602,12 +771,11 @@ fn execute(action: &Action) -> Result<Value> {
             automate,
         } => verify::bench(file, *rate, *block, *iterations, set, *automate)?,
         Doctor => {
-            let root = product::root();
-            let tools = root.join(".tools");
-            json!({"version":env!("CARGO_PKG_VERSION"),"arch":std::env::consts::ARCH,"root":root,"cache":native::cache_dir()?,
+            let tools = sdk::toolchain()?;
+            json!({"version":env!("CARGO_PKG_VERSION"),"arch":std::env::consts::ARCH,
                 "native":std::process::Command::new("clang++").arg("--version").output().is_ok_and(|o|o.status.success()),
                 "plugin_deps":tools.join("JUCE/CMakeLists.txt").is_file()&&tools.join("py/bin/cmake").exists()&&tools.join("py/bin/ninja").exists(),
-                "mcp":root.join("agents/mcp.py").exists(),"lsp":root.join("editors/lsp.py").exists()})
+                "mcp":true,"lsp":true,"editor":"plain HTML or custom WebKit","audio":"mono or stereo WAV, 8–192 kHz","formats":["AUv2","VST3","standalone","WebAudio"]})
         }
         Serve | Mcp | Lsp => bail!("a protocol cannot start another server"),
     };
@@ -628,13 +796,15 @@ fn entry() -> Result<()> {
     match cli.action {
         Action::Serve => protocol::serve(),
         Action::Mcp | Action::Lsp => {
-            let script = if matches!(cli.action, Action::Mcp) {
-                "agents/mcp.py"
+            let (script, files) = if matches!(cli.action, Action::Mcp) {
+                ("agents/mcp.py", sdk::MCP)
             } else {
-                "editors/lsp.py"
+                ("editors/lsp.py", sdk::LSP)
             };
+            let resources = sdk::Resources::stage(files)?;
             let result = std::process::Command::new("python3")
-                .arg(product::root().join(script))
+                .arg("-B")
+                .arg(resources.file(script))
                 .env("WAVE_BIN", std::env::current_exe()?)
                 .status()?;
             ensure!(result.success(), "{script} exited with {result}");

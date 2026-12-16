@@ -1,10 +1,12 @@
 """Verify an end-to-end Wave preview using an already built release CLI."""
 
 import argparse
+import base64
 import json
 import math
 import os
 from pathlib import Path
+import re
 import struct
 import subprocess
 import tempfile
@@ -36,12 +38,46 @@ def cli(*args):
 def wav_formats(temp):
     # A legacy type-3 float file with an odd-sized ancillary chunk and padding.
     expected = struct.pack("<ff", 0.25, -0.75)
-    fmt = struct.pack("<HHIIHH", 3, 2, 48000, 384000, 8, 32)
-    data = b"WAVEJUNK" + struct.pack("<I", 1) + b"x\x00fmt " + struct.pack("<I", len(fmt))
-    data += fmt + b"data" + struct.pack("<I", len(expected)) + expected
     path = temp / "legacy.wav"
-    path.write_bytes(b"RIFF" + struct.pack("<I", len(data)) + data)
-    assert audio_payload(path) == expected
+    for rate in (8000, 12345, 44100, 48000, 96000, 192000, 7999, 192001):
+        fmt = struct.pack("<HHIIHH", 3, 2, rate, rate * 8, 8, 32)
+        data = b"WAVEJUNK" + struct.pack("<I", 1) + b"x\x00fmt " + struct.pack("<I", len(fmt))
+        data += fmt + b"data" + struct.pack("<I", len(expected)) + expected
+        path.write_bytes(b"RIFF" + struct.pack("<I", len(data)) + data)
+        if 8000 <= rate <= 192000:
+            assert audio_payload(path) == (rate, expected)
+        else:
+            try:
+                audio_payload(path)
+            except ValueError as error:
+                assert str(rate) in str(error) and "8000..192000" in str(error)
+            else:
+                raise AssertionError("builder accepted out-of-range WAV rate")
+
+
+def embedded_rates(temp):
+    # Use an exact 200 ms loop with a whole number of cycles at every rate.
+    for rate in (8000, 12345, 44100, 48000, 96000, 192000):
+        loop = temp / f"rate-{rate}.wav"
+        page = loop.with_suffix(".html")
+        frequency = 16000 if rate >= 44100 else 1000
+        cli("generate", "sine", "--rate", str(rate), "--freq", str(frequency),
+            "--amp", "0.25", "--seconds", "0.2", "--out", loop)
+        cli("web", "examples/Trim.wave", "--input", loop, "--out", page)
+        encoded = re.search(r'<script id="loop"[^>]*data-rate="(\d+)">([^<]*)</script>',
+                            page.read_text(encoding="utf-8"))
+        assert encoded and int(encoded[1]) == rate
+        original_rate, samples = audio_payload(loop)
+        assert original_rate == rate and len(samples) == rate // 5 * 8
+        assert base64.b64decode(encoded[2], validate=True) == samples
+        native = temp / "render.wav"
+        cli("render", "examples/Trim.wave", "--input", loop, "--block", "128", "--out", native)
+        native_rate, reference = audio_payload(native)
+        assert native_rate == rate
+        raw = temp / "rate-reference.f32"
+        raw.write_bytes(reference)
+        subprocess.run(["node", TESTS / "parity.cjs", page, raw,
+                        temp / "Trim generated/metadata.json", "[]"], check=True)
 
 
 def native_parity(temp, bench=False):
@@ -62,7 +98,9 @@ def native_parity(temp, bench=False):
         render = cli("render", path, "--input", loop, "--block", "128", *changes, "--out", native)
         assert render["faults"] == 0, render
         raw = temp / "reference.f32"
-        raw.write_bytes(audio_payload(native))
+        native_rate, reference = audio_payload(native)
+        assert native_rate == 48000
+        raw.write_bytes(reference)
         command = ["node", TESTS / "parity.cjs", page, raw, emitted / "metadata.json",
                    json.dumps(events)]
         if bench:
@@ -117,5 +155,6 @@ if __name__ == "__main__":
                           CLANG_MODULE_CACHE_PATH=str(Path(tmp) / "modules"))
         wav_formats(Path(tmp))
         native_parity(Path(tmp), args.bench)
+        embedded_rates(Path(tmp))
         if args.browser:
             browsers(Path(tmp))

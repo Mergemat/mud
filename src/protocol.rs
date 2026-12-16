@@ -39,7 +39,19 @@ fn select(value: &Value, fields: &str) -> Result<Value> {
             } else {
                 v.get(part)
             }
-            .with_context(|| format!("unknown field {key}"))?;
+            .with_context(|| {
+                let hint = match v {
+                    Value::Object(map) => format!(
+                        "Available here: {}",
+                        map.keys().take(20).cloned().collect::<Vec<_>>().join(", ")
+                    ),
+                    Value::Array(arr) => {
+                        format!("Array with {} entries. Use a zero-based index", arr.len())
+                    }
+                    _ => "This field is a scalar".to_owned(),
+                };
+                format!("unknown field {key}. {hint}")
+            })?;
         }
         result[key] = v.clone();
     }
@@ -48,11 +60,17 @@ fn select(value: &Value, fields: &str) -> Result<Value> {
 fn shrink(v: &mut Value) {
     match v {
         Value::Object(map) => {
+            if map.contains_key("text") && map.contains_key("command") {
+                // Prefer the readable contract. The whole parser schema is
+                // still available via --fields arguments, --save or --full.
+                map.remove("arguments");
+            }
             // Elide bulky raw inputs before serializing. A summary never claims
             // to contain an array when it only includes a fraction of its data.
             for key in [
                 "hz",
                 "dbfs",
+                "hold_dbfs",
                 "magnitude_db",
                 "phase_deg",
                 "group_delay_samples",
@@ -64,6 +82,89 @@ fn shrink(v: &mut Value) {
                     map.insert("arrays_omitted".into(), json!(true));
                     map.entry("bins").or_insert(json!(n));
                 }
+            }
+            // Keep the measurements that let a caller pick the next query.
+            if let Some(Value::Object(summary)) = map.get_mut("summary") {
+                if let Some(Value::Array(slices)) = summary.get_mut("slices") {
+                    for row in slices {
+                        if let Some(obj) = row.as_object_mut() {
+                            obj.retain(|k, _| {
+                                k == "start_s" || k == "dominant_hz" || k == "rms_dbfs"
+                            });
+                        }
+                    }
+                    summary.remove("band_edges_hz");
+                }
+                if let Some(Value::Array(points)) = summary.get_mut("bookmarks") {
+                    points.retain(|point| {
+                        [100., 1000., 10000.].iter().any(|hz| {
+                            point["hz"]
+                                .as_f64()
+                                .is_some_and(|v| (v - hz).abs() < 0.25 * hz)
+                        })
+                    });
+                }
+                for key in ["peaks", "strongest"] {
+                    if let Some(Value::Array(items)) = summary.get_mut(key) {
+                        items.truncate(4);
+                    }
+                }
+            }
+            if let Some(Value::Object(dyns)) = map.get_mut("dynamics") {
+                dyns.retain(|k, _| {
+                    matches!(
+                        k.as_str(),
+                        "onset_s"
+                            | "active_end_s"
+                            | "balance_db"
+                            | "mono_loss_db"
+                            | "warnings"
+                            | "first_clip"
+                            | "worst_mono"
+                    )
+                });
+            }
+            if let Some(Value::Object(dyns)) = map.get_mut("changes") {
+                dyns.retain(|k, _| {
+                    matches!(
+                        k.as_str(),
+                        "worst_level" | "worst_residual" | "gained_audio_s" | "lost_audio_s"
+                    )
+                });
+            }
+            if let Some(Value::Object(s)) = map.get_mut("spectral_change") {
+                s.retain(|k, _| {
+                    matches!(
+                        k.as_str(),
+                        "rms_delta_db"
+                            | "balance_delta_db"
+                            | "largest_shift"
+                            | "bin_redistributed_fraction"
+                            | "redistributed_fraction"
+                            | "lag"
+                    )
+                });
+            }
+            if let Some(Value::Object(sr)) = map.get_mut("reference") {
+                sr.retain(|k, _| {
+                    matches!(
+                        k.as_str(),
+                        "source" | "peak_hz" | "peak_dbfs" | "dbfs" | "hz"
+                    )
+                });
+            }
+            if let Some(Value::Object(summary)) = map.get_mut("compare") {
+                summary.retain(|k, _| {
+                    matches!(
+                        k.as_str(),
+                        "match_gain_db"
+                            | "difference_dbfs"
+                            | "correlation"
+                            | "matched_difference_dbfs"
+                            | "a"
+                            | "b"
+                    )
+                });
             }
             if map.contains_key("params") && map.contains_key("kernel_hash") {
                 if let Some(Value::Array(symbols)) = map.remove("symbols") {
@@ -219,6 +320,12 @@ impl Display {
         }
         if !self.quiet {
             let mut s = crate::text::format(action, v, self.fields.as_deref(), self.full);
+            if !self.full
+                && self.fields.is_none()
+                && let Some(p) = v["plot"].as_str()
+            {
+                s.push_str(&format!("\nplot  {p}"));
+            }
             if let Some(p) = &self.save {
                 if !s.is_empty() {
                     s.push('\n');
@@ -255,8 +362,28 @@ impl Display {
             json!({"ok":true,"truncated":true,"hint":"--fields KEY or --save result.json"});
         let obj = v.as_object_mut().context("expected object")?;
         for key in [
+            "command",
+            "text",
+            "dir",
+            "files",
+            "clip",
+            "latency_samples",
             "saved",
+            "plot",
             "output",
+            "arrays_omitted",
+            "requested_hz",
+            "hz",
+            "dbfs",
+            "magnitude_db",
+            "phase_deg",
+            "group_delay_samples",
+            "summary",
+            "spectral_change",
+            "changes",
+            "dynamics",
+            "metrics",
+            "reference",
             "name",
             "frames",
             "rate",

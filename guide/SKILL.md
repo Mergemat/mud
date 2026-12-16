@@ -1,14 +1,14 @@
 ---
 name: wave
-description: Write, audition, measure and build audio effects with the Wave CLI.
+description: Write, audition, measure and build audio effects with the installed Wave CLI.
 ---
 
-Run these commands in the current project. Substitute your own plugin name.
+Work in the current project. Keep the source, its optional view and tests together. Work in Wave and the public view API. Generated C++ headers and bundled players are build artifacts. Use inspect, snapshot and audio probes to answer implementation questions.
 
-1. `wave new Name.wave` creates a minimal effect. Edit it using `wave skill syntax` and `wave skill dsp`. See [language.md](language.md) for unit rules.
-2. `wave check Name.wave` succeeds silently. Fix the first reported location. Read one definition with `wave inspect Name.wave SYMBOL`.
-3. `wave test Name.wave` checks state, automation and block sizes. Audition with `wave render Name.wave --signal demo --seconds 10 --out out/wet.wav`. Check level, clipping and faults. See [audio.md](audio.md) for targeted measurements.
-4. For a custom editor, see [views.md](views.md). With no view, parameters use plain HTML inputs.
-5. `wave build Name.wave` writes local Mac bundles in `dist/`. `wave web Name.wave --out Name.html` creates a playable file. Leave installation to the owner.
+1. Run `wave new Name.wave` for a bare effect. Edit using `wave guide syntax` and `wave guide dsp` or `wave guide spectral`. See [language.md](language.md) for units.
+2. Run `wave check Name.wave`. Success is silent. Fix the first diagnostic. Inspect one definition with `wave inspect Name.wave SYMBOL`.
+3. Use `wave test Name.wave`, then `wave audition Name.wave`. It renders a level-matched A/B clip, plots and a report. Look at the relevant image, listen when possible and check faults and gain changes. For a specific question use [audio.md](audio.md).
+4. For a custom editor use [views.md](views.md). Wave.onSpectrum and Wave.onAudio supply live pre/post audio. The default view is unstyled. Check reactive graphics with `wave snapshot Name.wave --time 2.75 --out out/view.png`.
+5. `wave build Name.wave` packages local Mac products. `wave web Name.wave --out Name.html` makes an offline player. Leave installation to the owner.
 
-Use `--fields metrics.lufs,metrics.peak` to narrow a result, `--save out/result.json` for large arrays, or `--json` for scripting.
+Use `wave describe COMMAND` for flags and output. `--fields` narrows output. Use `--save result.json` for raw data and `--json` for scripts.

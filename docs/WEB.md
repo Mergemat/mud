@@ -6,7 +6,9 @@ From the repository root, build the example and open the resulting HTML file dir
 ./wave web examples/Parallax.wave --out out/Parallax.html
 ```
 
-Copy just that file to another computer. It contains the editor, a ten-second stereo demo, the compiled DSP and the player. Playback needs no server, browser extension, network connection or installed Wave tools. To embed a different loop, pass `--input path/to/loop.wav` at build time. The CLI expects 48 kHz and converts its supported WAV formats to stereo float32. Keep loops short. Each second of uncompressed stereo audio adds about 500 KiB to the HTML after base64 encoding.
+Copy just that file to another computer. It contains the editor, a ten-second stereo demo, the compiled DSP and the player. Playback needs no server, browser extension, network connection or installed Wave tools.
+
+To embed a different loop, pass `--input path/to/loop.wav` at build time. The CLI accepts supported mono and stereo WAV formats at integer sample rates from 8,000 to 192,000 Hz. It converts the samples to stereo float32 and keeps the original rate and frame count. Short loops keep the HTML small. After base64 encoding, one second adds about 500 KiB at 48 kHz or 1,000 KiB at 96 kHz.
 
 ## Listening
 
@@ -44,11 +46,13 @@ The first subscriber to either API enables one shared 64 KiB stereo history. The
 web/build.sh "$PWD/out/generated" "$PWD/out/loop.wav" "$PWD/out/Parallax.html"
 ```
 
-The entry point is `web/build.sh GEN_DIR SOURCE_WAV OUTPUT_HTML`. Use absolute paths. The input directory must contain matching `kernel.hpp`, `metadata.json` and self-contained `editor.html` from the same emit. The low-level builder accepts stereo 48 kHz IEEE float32 WAVs, including extensible float WAV. It writes the HTML atomically and returns nonzero on failure.
+The entry point is `web/build.sh GEN_DIR SOURCE_WAV OUTPUT_HTML`. Use absolute paths. The input directory must contain matching `kernel.hpp`, `metadata.json` and self-contained `editor.html` from the same emit. The low-level builder accepts stereo IEEE float32 WAVs at 8–192 kHz, including extensible float WAV. It writes the HTML atomically and returns nonzero on failure.
 
 The builder uses Python 3, curl and tar. On first use it downloads [WASI SDK 27.0](https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-27), verifies the host archive against a pinned SHA-256 digest and extracts it under `.tools/web/`. Nothing is installed globally. To prepare the SDK while online, run `python3 -B web/sdk.py`. Subsequent builds reuse the local compiler. Node and Playwright are only used for verification.
 
 ## Runtime
+
+The embedded loop uses its recorded rate for the Web Audio `AudioBuffer`. The browser converts playback to the live audio context rate, which the player requests at 48 kHz and otherwise leaves at the browser default. The kernel and live FFT always use the actual context rate. If the browser rejects a source rate, the player keeps the samples in a 48 or 44.1 kHz buffer and scales `playbackRate` by the source-to-buffer rate ratio. The pitch and loop duration stay the same. For offline measurements at the exact source rate, use `./wave render`.
 
 The C++ wrapper compiles the emitted header as a WebAssembly reactor. There are no JavaScript DSP replacements or required WASI imports. The player compiles the module once on the main thread. An AudioWorklet instantiates it and calls `prepare` at the actual audio context rate before taking views of the module's memory. It stages planar stereo in fixed-size buffers and splits larger render quanta as necessary. An inline `data:` module works with local file origins. If the browser blocks worklets, a compatibility path runs the same module through a 1,024-frame ScriptProcessor where available. That path has more latency and can glitch under UI load.
 
@@ -66,6 +70,8 @@ python3 -B web/test.py --browser
 The first command uses Node to run the WebAssembly bytes extracted from each HTML file. It compares 480,000 stereo frames per plugin against the native C++ renderer at 48 kHz with 128-frame blocks. Parallax and Trim include sample-offset parameter changes. NumericState exercises stereo state without parameters. MathProbe uses the math library and two 60-second delay buffers. Glass uses a unity spectral mask to test the 2,048-sample delay, including both bypass transitions. The tests also cover reset, memory stability, output protection, meter back pressure, history wraparound and subscriber changes, a 16 kHz context rate, reproducible builds and preservation of the previous page on invalid input.
 
 The second command adds headless Chromium and WebKit using Playwright Core 1.64.0 and its pinned browser builds under `.tools/web/`. Initial tool downloads need a connection. With the toolchain cached, set `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` to skip the browser installer. The tests open `file:` URLs with networking disabled, measure audio through a silent test sink, edit the real bridge, load a short 44.1 kHz mono WAV, and check transport state, gain, bypass, fallback audio and small-screen layout. A 16 kHz stereo tone with unequal, opposite-polarity channels verifies full-rate FFT bins, unclipped raw samples, gain and bypass, live subscriptions and pause/resume. The tests do not change system volume.
+
+The rate tests embed 200 ms loops at 8,000, 12,345, 44,100, 48,000, 96,000 and 192,000 Hz. They check the embedded samples against the WAV, run the WebAssembly kernel against the native renderer, then measure pitch at both ends of the browser effect after a loop wrap. At 44.1 kHz and above the test tone is 16 kHz. The lower rates use a 1 kHz tone. A separate case forces 96 kHz buffer rejection and runs the fallback through a 44.1 kHz context.
 
 On Apple Silicon macOS the measured maximum absolute sample differences were 2.35 × 10⁻⁵ for Parallax, 3.73 × 10⁻⁹ for Trim, zero for NumericState, 2.98 × 10⁻⁸ for MathProbe and 8.94 × 10⁻⁸ for Glass. Parallax RMS error was 6.57 × 10⁻⁸. Glass differed from a 2,048-sample delayed copy by at most 2.39 × 10⁻⁷ across the bypass test. Native floating-point instructions and math libraries can differ from WebAssembly. The comparisons use the raw kernel before the listening clamp and gain. Headless Chromium 156 and WebKit 27.2 both used the AudioWorklet from disk with no external requests. These tests cover browser engines and graph output. They do not exercise physical speakers or the Safari application.
 

@@ -10,6 +10,10 @@ function instrument() {
   const state = window.testAudio = { outputs: 0, frames: 0, peak: 0 };
   const connect = AudioNode.prototype.connect;
   AudioNode.prototype.connect = function (destination, ...args) {
+    if (this instanceof AudioBufferSourceNode) {
+      state.source = this;
+      state.joined = this.context.currentTime;
+    }
     if (!(destination instanceof AudioDestinationNode)) return connect.call(this, destination, ...args);
     ++state.outputs;
     state.context = this.context;
@@ -218,6 +222,62 @@ async function test(browserName) {
     assert.ok(await page.evaluate(() => Math.max(...testAudio.errors) < 2e-6));
     await pause();
 
+    // Verify the actual embedded loop at the live DSP input after it wraps.
+    // An incorrectly tagged buffer changes both the duration and the pitch.
+    const rates = [];
+    const embeddedRate = async (rate, fallback = false) => {
+      await open('rate-' + rate);
+      assert.equal(await page.locator('#duration').textContent(), '200 ms');
+      await page.evaluate(() => {
+        Wave.onSpectrum(frame => { testAudio.fft = frame; });
+      });
+      await start();
+      await page.waitForFunction(() => testAudio.context.currentTime - testAudio.joined > 0.35 &&
+        testAudio.fft?.input.some(v => v > -45));
+      const result = await page.evaluate(() => {
+        const { input, output, binHz, rate } = testAudio.fft;
+        const { buffer, playbackRate } = testAudio.source;
+        const peak = bins => {
+          const i = bins.indexOf(Math.max(...bins));
+          const a = bins[i - 1], b = bins[i], c = bins[i + 1];
+          // Parabolic interpolation of three log-magnitude bins.
+          return (i + 0.5 * (a - c) / (a - 2 * b + c)) * binHz;
+        };
+        return { rate, context: testAudio.context.sampleRate, buffer: buffer.sampleRate,
+          speed: playbackRate.value, seconds: buffer.duration / playbackRate.value,
+          inputHz: peak(input), outputHz: peak(output) };
+      });
+      assert.equal(result.rate, result.context);
+      assert.ok(Math.abs(result.buffer * result.speed - rate) < 0.01, JSON.stringify(result));
+      assert.ok(Math.abs(result.seconds - 0.2) < 1e-6);
+      const expected = rate >= 44100 ? 16000 : 1000;
+      assert.ok(Math.abs(result.inputHz - expected) < 1 && Math.abs(result.outputHz - expected) < 1,
+        JSON.stringify(result));
+      if (fallback) {
+        assert.equal(result.buffer, 48000);
+        assert.equal(result.context, 44100);
+        assert.equal(result.speed, 2);
+      }
+      rates.push({ source: rate, context: result.rate, playbackHz: +result.outputHz.toFixed(2) });
+      await pause();
+    };
+    for (const rate of [8000, 12345, 44100, 48000, 96000, 192000]) await embeddedRate(rate);
+
+    // Model a browser that rejects 96 kHz buffers and uses a 44.1 kHz context.
+    await page.addInitScript(() => {
+      if (window !== top || !location.pathname.endsWith('rate-96000.html')) return;
+      window.AudioBuffer = new Proxy(AudioBuffer, {
+        construct(target, args) {
+          if (args[0].sampleRate === 96000) throw new DOMException('Unsupported rate', 'NotSupportedError');
+          return Reflect.construct(target, args);
+        },
+      });
+      window.AudioContext = new Proxy(AudioContext, {
+        construct: (target, args) => Reflect.construct(target, [{ ...args[0], sampleRate: 44100 }]),
+      });
+    });
+    await embeddedRate(96000, true);
+
     // Simulate a restricted worklet policy without changing browser settings.
     await page.addInitScript(() => {
       Object.defineProperty(AudioContext.prototype, 'audioWorklet', { get: () => undefined });
@@ -233,7 +293,7 @@ async function test(browserName) {
     assert.deepEqual(errors, []);
     assert.deepEqual(requests, []);
     console.log(JSON.stringify({ browser: browserName, version: browser.version(), worklet: true,
-      compatibility: true, spectrum, networkRequests: requests.length, errors: errors.length }));
+      compatibility: true, spectrum, rates, networkRequests: requests.length, errors: errors.length }));
   } finally { await browser.close(); }
 }
 

@@ -35,7 +35,31 @@ fn symbol<'a>(c: &'a Compiled, name: &str) -> Result<&'a Value> {
 }
 pub fn affected(c: &Compiled, name: &str, only_direct: bool) -> Result<Value> {
     let defs = c.symbols.as_array().unwrap();
-    if !matches!(name, "input" | "other" | "channel" | "samplerate") {
+    if !matches!(name, "channel" | "samplerate")
+        && !(if c.latency_samples != 0 {
+            matches!(
+                name,
+                "bin"
+                    | "frequency"
+                    | "resolution"
+                    | "hop"
+                    | "magnitude"
+                    | "real"
+                    | "imag"
+                    | "otherMagnitude"
+                    | "otherReal"
+                    | "otherImag"
+                    | "binMag"
+                    | "binReal"
+                    | "binImag"
+                    | "otherBinMag"
+                    | "otherBinReal"
+                    | "otherBinImag"
+            )
+        } else {
+            matches!(name, "input" | "other")
+        })
+    {
         symbol(c, name)?;
     }
     let mut reverse = BTreeMap::<&str, Vec<&str>>::new();
@@ -193,24 +217,27 @@ pub fn init(path: &Path, plugin_code: Option<&str>) -> Result<Value> {
 pub fn skill(topic: Option<&str>) -> Result<Value> {
     let data = match topic.unwrap_or("start") {
         "start" => {
-            json!({"language":"Wave 0.1 • typed stereo effects","flow":["new Name.wave","check Name.wave","inspect Name.wave","render Name.wave --signal demo --seconds 8 --out out/wet.wav","test Name.wave","build Name.wave"],"topics":["syntax","dsp","ui","audio","agent"],"hint":"Use wave skill TOPIC. Run --help per command. Use --json for machines. --fields a,b selects keys, --save FILE writes full results to disk, --full expands them. Build creates local AU, VST3 and standalone."})
+            json!({"language":"Wave 0.1 • typed stereo effects","flow":["new Name.wave","check Name.wave","inspect Name.wave","audition Name.wave","test Name.wave","build Name.wave"],"topics":["syntax","dsp","spectral","ui","audio","agent"],"hint":"Use wave guide TOPIC and wave describe COMMAND. Use --json for machines. --fields a,b selects keys, --save FILE writes full results to disk, --full expands them. Build creates local AU, VST3 and standalone."})
         }
         "syntax" => {
             json!({"sample":include_str!("../examples/Filter.wave"),"types":"Float Hz ms dB Bool. 1s == 1000ms. // comments. No implicit unit coercion.","body":"param id: T = default in min..max smooth 10ms; state id = 0; buffer id = 2s; fn f(x: Float) -> Float { return x; } process { let s = f(input); observe tap = s; output = s; }","files":"include \"relative.wave\"; view \"View.html\"; tail 3s; inside the plugin. Uppercase-first 4-character code."})
         }
         "dsp" => {
-            json!({"scope":"input other channel samplerate pi tau. State and buffers per channel. channel is 0 or 1. phasor(Hz) cycles 0..1.","math":"abs min max clamp lerp select sqrt exp exp2 log log2 log10 pow cos sin tan atan tanh floor ceil round fract gain(dB). Hz / Hz -> Float. Hz * ms -> cycles. Use 1Hz and 1ms as units.","memory":"state last = 0; buffer line = 1s; In process: let tap = read(line, 100ms); write(line, input + tap * 0.3); One write per frame. Functions are pure."})
+            json!({"scope":"input other channel samplerate pi tau. State and buffers per channel. channel is 0 or 1. phasor(Hz) cycles 0..1.","math":"abs min max clamp lerp select sqrt exp exp2 log log2 log10 pow cos sin tan atan atan2 tanh floor ceil round fract gain(dB). Hz / Hz -> Float. Hz * ms -> cycles. Use 1Hz and 1ms as units.","memory":"state last = 0; buffer line = 1s; In process: let tap = read(line, 100ms); write(line, input + tap * 0.3); One write per frame. Functions are pure."})
+        }
+        "spectral" => {
+            json!({"example":"plugin LowPass \"Wlow\" { param cutoff: Hz = 5000Hz in 100Hz..20000Hz; spectral 2048 { mask = select(frequency < cutoff, 1, 0); } }","transform":"Choose spectral N or process. N is a power of two 128..8192. Hann, hop N/4. Latency N samples, use render --align or audition. state is per bin per channel.","inputs":"bin (Float), frequency and resolution (Hz), hop (ms), magnitude, real, imag, otherMagnitude, otherReal, otherImag. binMag(bin + 3), binReal, binImag, otherBinMag and counterparts use absolute fractional indices. Clamp at edges. Helpers may read immutable bins, e.g. fn linked(k: Float) -> Float {return max(binMag(k),otherBinMag(k));}","output":"Set mask to a linear multiplier or write realOut and imagOut. atan2(imag, real) gives phase. Real-only at DC and Nyquist. No delay buffers, phasor or sample taps in spectral."})
         }
         "ui" => {
-            json!({"default":"plain HTML range inputs, no CSS","custom":"view \"View.html\"; inline HTML/CSS/JS, Canvas, WebGL. window.Wave has params, values, begin(id), set(id, actualValue), end(id), subscribe(({values,peak,scope})=>{}).","test":["ui FILE --out out/preview.html","snapshot FILE --out out/ui.png","web FILE --out out/audition.html"]})
+            json!({"default":"plain HTML range inputs, no CSS","custom":"view \"View.html\"; inline HTML/CSS/JS, Canvas, WebGL. window.Wave has params, values, begin(id), set(id, actualValue), end(id), subscribe(({values,peak,scope})=>{}). Use Wave.onSpectrum(({rate,binHz,input,output,delta})=>{}) for aligned stereo dBFS arrays, 2049 bins DC to Nyquist. Wave.onAudio(({rate,input,output})=>{}) gives the latest 4096 samples per channel as [left,right]. Both return an unsubscribe function. scope is decimated for drawing only.","test":["ui FILE --out out/preview.html","snapshot FILE --time 2.75 --out out/ui.png","web FILE --out out/audition.html"]})
         }
         "audio" => {
-            json!({"commands":["generate demo --seconds 8 --out out/dry.wav","render FILE --input out/dry.wav --out out/wet.wav --set id=0.5 --at 1:id=0.8","render FILE --tap wet --out out/tap.wav","analyze WAV","spectrum WAV","spectrogram WAV --save out/bins.json","harmonics WAV --freq 1000","response FILE --hz 1000","compare A.wav B.wav --match out/b.wav","bench FILE --automate"],"units":"CLI uses actual numeric values without suffixes. Seconds for --at. Stereo float32 WAV."})
+            json!({"commands":["audition FILE","generate demo --seconds 8 --out out/dry.wav","render FILE --align --input out/dry.wav --out out/wet.wav --set id=0.5 --at 1:id=0.8","render FILE --tap wet --out out/tap.wav","analyze WAV","spectrum WAV --plot fft.png","spectrogram WAV --plot time.png","focus WAV --low 3000 --high 6000 --offset 1 --seconds 2","harmonics WAV --freq 1000","response FILE --hz 1000","compare A.wav B.wav --match out/b.wav","bench FILE --automate"],"units":"CLI uses actual numeric values without suffixes. Seconds for --at. Stereo float32 WAV."})
         }
         "agent" => {
             json!({"small_queries":["symbols FILE","inspect FILE SYMBOL","affected FILE SYMBOL","references FILE SYMBOL","edit FILE SYMBOL --expr EXPR [--apply]","graph FILE"],"protocol":"serve • JSON-RPC lines over stdio. mcp • MCP tools. lsp • editor protocol.","details":"--fields metrics.peak,frames selects paths. Use --save FILE for full data without flooding context."})
         }
-        _ => anyhow::bail!("use skill syntax|dsp|ui|audio|agent"),
+        _ => anyhow::bail!("use guide syntax|dsp|spectral|ui|audio|agent"),
     };
     Ok(data)
 }

@@ -1,11 +1,12 @@
 # Wave
 
-A typed audio effects language. The installed `wave` CLI compiles one source file into a macOS VST3, Audio Unit and standalone app. It also renders WAV files and self-contained WebAudio players.
+Wave is a typed language for real-time audio effects. Run the installed `wave` command in your own project directory.
 
-Start with the [authoring skill](SKILL.md) or run `wave skill`. Work in your own directory.
+Start with the [authoring skill](SKILL.md). Use `wave guide` for a quick tour or `wave describe COMMAND` for one operation.
 
-- [Language](language.md) covers types, state, functions and stereo.
-- [Views](views.md) covers the HTML, Canvas and WebGL bridge.
-- [Measurements](audio.md) covers listening, tests and benchmarks.
+- [Language](language.md) explains sample processing, types, functions and state.
+- [Spectral DSP](spectral.md) explains complex FFT bins, state and latency.
+- [Views](views.md) covers the full-rate audio bridge, WebGL and testing.
+- [Measurements](audio.md) covers listening, analysis, tests and benchmarks.
 
-Run `wave COMMAND --help` for options. The compiler and renderer work offline. Native builds require the Mac tools. A first web build may download the WASI SDK.
+`wave doctor` reports build support. Checking and rendering work offline with the Mac compiler tools. On a new machine `wave setup` prepares native packaging. A first web build may download the WASI SDK.

@@ -2,32 +2,18 @@
 use crate::{
     audio::{Audio, parent_dir, write_file},
     compiler::Compiled,
+    sdk::{self, Resources},
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
-    env,
     ffi::OsStr,
     fmt::Write as _,
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, Output},
     time::Instant,
 };
-
-pub fn root() -> PathBuf {
-    if let Some(d) = env::var_os("WAVE_ROOT") {
-        return d.into();
-    }
-    if let Ok(bin) = env::current_exe().and_then(|b| b.canonicalize()) {
-        for base in bin.ancestors().skip(1).take(4) {
-            if base.join("ui/bridge.js").is_file() && base.join("host").is_dir() {
-                return base.to_owned();
-            }
-        }
-    }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 pub fn command_output(cmd: &mut Command) -> Result<Output> {
     let out = cmd
@@ -51,9 +37,12 @@ pub fn command_output(cmd: &mut Command) -> Result<Output> {
 }
 
 pub fn editor(c: &Compiled) -> Result<String> {
-    let dir = root().join("ui");
-    let path = c.view.clone().unwrap_or_else(|| dir.join("default.html"));
-    let mut page = fs::read_to_string(&path).with_context(|| format!("view {}", path.display()))?;
+    let mut page = match &c.view {
+        Some(path) => {
+            fs::read_to_string(path).with_context(|| format!("view {}", path.display()))?
+        }
+        None => include_str!("../ui/default.html").to_string(),
+    };
     ensure!(
         page.len() <= 8 * 1024 * 1024 && !page.contains('\0'),
         "view must be UTF-8, under 8 MiB, with no NUL"
@@ -122,12 +111,21 @@ pub fn emit(c: &Compiled, dir: &Path) -> Result<()> {
 
 pub fn build(c: &Compiled, out: &Path) -> Result<Value> {
     let now = Instant::now();
+    let tools = sdk::toolchain()?;
+    ensure!(
+        tools.join("JUCE/CMakeLists.txt").is_file()
+            && tools.join("py/bin/cmake").exists()
+            && tools.join("py/bin/ninja").exists(),
+        "Native build dependencies are missing. Run wave setup, then repeat the build."
+    );
     fs::create_dir_all(out)?;
     let out = out.canonicalize()?;
     let gen_dir = tempfile::tempdir()?;
     emit(c, gen_dir.path())?;
+    let resources = Resources::native(&c.name, &c.code)?;
     command_output(
-        Command::new(root().join("scripts/build-plugin.sh"))
+        Command::new(resources.file("scripts/build-plugin.sh"))
+            .env("WAVE_TOOLS_DIR", tools)
             .arg(gen_dir.path())
             .arg(&c.name)
             .arg(&c.code)
@@ -154,12 +152,12 @@ pub fn web(c: &Compiled, out: &Path, input: Option<&Path>) -> Result<Value> {
         Some(p) => Audio::read(p)?,
         None => Audio::generate("demo", 10., 48000, 1000., 0.45, 1)?,
     };
-    ensure!(audio.rate == 48000, "web audition loop must be 48 kHz");
     audio.write(&wav)?;
     fs::create_dir_all(parent_dir(out))?;
     let path = std::path::absolute(out)?;
+    let resources = Resources::stage(sdk::WEB)?;
     command_output(
-        Command::new(root().join("web/build.sh"))
+        Command::new(resources.file("web/build.sh"))
             .arg(tmp.path())
             .arg(&wav)
             .arg(&path),
@@ -174,6 +172,7 @@ pub fn snapshot(
     height: u32,
     sets: &[String],
     script: Option<&Path>,
+    replay: &Replay,
 ) -> Result<Value> {
     ensure!(
         out.extension() == Some(OsStr::new("png")),
@@ -182,8 +181,23 @@ pub fn snapshot(
     fs::create_dir_all(parent_dir(out))?;
     let dir = tempfile::tempdir()?;
     let page = dir.path().join("editor.html");
-    write_file(&page, editor(c)?)?;
-    let mut cmd = Command::new(root().join("ui/runner/run.sh"));
+    let mut view = editor(c)?;
+    let mut at = None;
+    if replay.input.is_some() || replay.time.is_some() {
+        if let Some(path) = &replay.input {
+            crate::protect(path, out)?;
+        }
+        let (packets, time) = frames(c, sets, replay)?;
+        at = Some(time);
+        // Data comes only from finite float samples and base64.
+        write!(
+            view,
+            r#"<script id="wave-snapshot-audio" type="application/json">{packets}</script>"#
+        )?;
+    }
+    write_file(&page, view)?;
+    let resources = Resources::stage(sdk::VIEW)?;
+    let mut cmd = Command::new(resources.file("ui/runner/run.sh"));
     cmd.arg(page)
         .arg("--out")
         .arg(std::path::absolute(out)?)
@@ -199,5 +213,97 @@ pub fn snapshot(
         cmd.arg("--script").arg(p.canonicalize()?);
     }
     let answer = command_output(&mut cmd)?;
-    serde_json::from_slice(&answer.stdout).context("invalid UI runner response")
+    let mut v: Value =
+        serde_json::from_slice(&answer.stdout).context("invalid UI runner response")?;
+    if let Some(time) = at {
+        v["audio_time_s"] = json!(time);
+    }
+    Ok(v)
+}
+
+#[derive(clap::Args)]
+pub struct Replay {
+    /// Run the processor and send real analyzer frames from a WAV
+    #[arg(long)]
+    pub input: Option<std::path::PathBuf>,
+    /// End time of the display in seconds. Without --input uses the demo
+    #[arg(long)]
+    time: Option<f64>,
+}
+fn frames(c: &Compiled, sets: &[String], replay: &Replay) -> Result<(Value, f64)> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let mut dry = if let Some(file) = &replay.input {
+        Audio::read(file)?
+    } else {
+        Audio::generate("demo", 10., 48000, 1000., 0.5, 1)?
+    };
+    let end = if let Some(t) = replay.time {
+        crate::audio::num_frames(t, dry.rate)?
+    } else {
+        dry.frames().min(dry.rate as usize)
+    };
+    ensure!(end <= dry.frames(), "snapshot time lies past the audio");
+    let mut wet = dry.clone();
+    for ch in [&mut dry.left, &mut dry.right, &mut wet.left, &mut wet.right] {
+        ch.truncate(end);
+    }
+    let skip = c.latency_samples;
+    if skip > 0 {
+        wet.tail(skip as f64 / wet.rate as f64)?;
+    }
+    let engine = crate::Engine::load(c)?;
+    let mut k = engine.prepare(wet.rate)?;
+    crate::audio::run(
+        &mut k,
+        &mut wet,
+        crate::audio::settings(c, sets)?,
+        128,
+        &[],
+        None,
+    )?;
+    ensure!(
+        k.faults() == 0,
+        "processor recovered {} non-finite samples during snapshot",
+        k.faults()
+    );
+    let mut packets = Vec::new();
+    const N: usize = 4096;
+    let hop = wet.rate as usize / 30;
+    for i in (0..6).rev() {
+        let Some(stop) = end.checked_sub(i * hop).filter(|n| *n > 0) else {
+            continue;
+        };
+        let start = stop.saturating_sub(N);
+        let mut data = Vec::with_capacity(16 * N);
+        let mut peak = [0f32; 2];
+        for (channel, signal) in [
+            &dry.left[..],
+            &dry.right[..],
+            &wet.left[skip..],
+            &wet.right[skip..],
+        ]
+        .iter()
+        .enumerate()
+        {
+            data.resize(data.len() + (N - (stop - start)) * 4, 0);
+            for x in &signal[start..stop] {
+                data.extend_from_slice(&x.to_le_bytes());
+            }
+            if channel > 1 {
+                peak[channel - 2] = signal[stop.saturating_sub(hop)..stop]
+                    .iter()
+                    .fold(0f32, |p, x| p.max(x.abs()));
+            }
+        }
+        let stride = (wet.rate as f64 / 24000.).round().max(1.) as usize;
+        let scope = (0..256)
+            .rev()
+            .map(|j| {
+                stop.checked_sub(j * stride + 1)
+                    .map_or(0., |n| (wet.left[n + skip] + wet.right[n + skip]) * 0.5)
+            })
+            .collect::<Vec<_>>();
+        packets.push(json!({"peak":peak,"scope":scope,"analysis":{"rate":wet.rate,"head":0,"data":STANDARD.encode(&data)}}));
+    }
+    Ok((json!(packets), end as f64 / wet.rate as f64))
 }

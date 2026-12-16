@@ -18,12 +18,34 @@
     return bytes;
   }
 
+  class LoopError extends Error {}
+
+  function audioClip(buffer, rate = buffer.sampleRate) {
+    return { buffer, duration: buffer.length / rate, playbackRate: rate / buffer.sampleRate };
+  }
+
   // The embedded source is raw interleaved float32. No file URL fetch and no
   // dependence on the browser's support for extensible float WAV containers.
   function embeddedLoop() {
+    const rate = Number(get('loop').dataset.rate);
+    if (!Number.isInteger(rate) || rate < 8000 || rate > 192000) {
+      throw new LoopError('Rebuild the preview with a loop between 8 and 192 kHz.');
+    }
     const bytes = decode('loop');
     const samples = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
-    const buffer = new AudioBuffer({ numberOfChannels: 2, length: samples.length / 2, sampleRate: 48000 });
+    // Let the browser convert the original rate to the live context rate.
+    // Engines with a narrower AudioBuffer range can carry the same samples
+    // at a common rate and recover the source clock via playbackRate.
+    let buffer;
+    for (const sampleRate of new Set([rate, 48000, 44100])) {
+      try {
+        buffer = new AudioBuffer({ numberOfChannels: 2, length: samples.length / 2, sampleRate });
+        break;
+      } catch { /* Try the next supported buffer rate. */ }
+    }
+    if (!buffer) {
+      throw new LoopError('This browser could not allocate the loop. Rebuild with a shorter 44.1 or 48 kHz WAV.');
+    }
     for (let ch = 0; ch < 2; ++ch) {
       const out = buffer.getChannelData(ch);
       for (let i = 0; i < out.length; ++i) {
@@ -31,7 +53,7 @@
         out[i] = Number.isFinite(sample) ? sample : 0;
       }
     }
-    return buffer;
+    return audioClip(buffer, rate);
   }
 
   function clock(seconds) {
@@ -45,8 +67,8 @@
     get('head').style.left = (100 * t / clip.duration) + '%';
   }
 
-  function selectClip(buffer, name) {
-    clip = buffer;
+  function selectClip(next, name) {
+    clip = next;
     restore.hidden = clip === demo;
     get('name').textContent = get('name').title = name;
     get('head').hidden = get('elapsed').hidden = clip.duration < 1;
@@ -54,13 +76,14 @@
       ? Math.max(1, Math.round(clip.duration * 1000)) + ' ms' : clock(clip.duration);
     position(0);
     const canvas = get('waveform'), ctx = canvas.getContext('2d');
-    const left = clip.getChannelData(0), right = clip.numberOfChannels > 1 ? clip.getChannelData(1) : left;
+    const { buffer } = clip;
+    const left = buffer.getChannelData(0), right = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : left;
     const bins = new Float32Array(canvas.width / 4);
-    const step = clip.length / bins.length;
+    const step = buffer.length / bins.length;
     let max = 0;
     for (let i = 0; i < bins.length; ++i) {
       let peak = 0;
-      for (let j = Math.floor(i * step); j < (i + 1) * step && j < clip.length; ++j) {
+      for (let j = Math.floor(i * step); j < (i + 1) * step && j < buffer.length; ++j) {
         peak = Math.max(peak, Math.abs(left[j]), Math.abs(right[j]));
       }
       if (Number.isFinite(peak)) bins[i] = peak;
@@ -208,7 +231,8 @@
     }
     audio.send({ values, bypass: dry }); // showPlaying also reconciles subscriptions made during setup.
     const source = audio.source = context.createBufferSource();
-    source.buffer = clip;
+    source.buffer = clip.buffer;
+    source.playbackRate.value = clip.playbackRate;
     source.loop = true;
     audio.monitor = context.createGain();
     audio.monitor.gain.value = 0;
@@ -295,7 +319,7 @@
       const decoded = await decoder.decodeAudioData(await selected.arrayBuffer());
       if (!decoded.length) throw new Error('Empty audio');
       dispose();
-      selectClip(decoded, selected.name);
+      selectClip(audioClip(decoded), selected.name);
       status('');
     } catch {
       status('Could not read that file. Choose a supported audio file such as WAV or MP3.');
@@ -326,7 +350,8 @@
       volume();
       play.disabled = false;
     } catch (error) {
-      status('The editor or loop could not load. Rebuild the preview with matching files.');
+      status(error instanceof LoopError ? error.message :
+        'The editor or loop could not load. Rebuild the preview with matching files.');
       console.error(error);
     }
   }, { once: true });
