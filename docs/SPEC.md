@@ -39,8 +39,15 @@ the author explicitly names.
 - A `.wave` entry contains one `plugin` with an ASCII identifier, a quoted
   four-character alphanumeric ID starting with an uppercase letter and a
   block of declarations. Keep the plugin ID and parameter identifiers stable
-  for existing projects. `wave new` chooses a deterministic ID from the
-  name. Check uniqueness before shipping.
+  for existing projects. `wave new` writes a fresh code into the source once.
+  Pass `--code Ab23` for a specific ID. Each default draw has 26 × 36³
+  possibilities after folding case. This reduces collisions between authors
+  who use the same name but cannot guarantee uniqueness. Check all entry
+  points together with `wave check A.wave B.wave`. A conflict points to the
+  second code. The check folds case because
+  [Apple bundle IDs are case-insensitive](https://developer.apple.com/documentation/BundleResources/Information-Property-List/CFBundleIdentifier).
+  The same four characters also feed the AU subtype and VST3 class ID.
+  Choose distinct names for bundles sharing an output folder.
 - `include "relative.wave";` inside the plugin brings in declarations.
   `view "relative.html";` selects a self-contained editor. See the
   [split effect](../examples/Parallax.wave) and its [source files](../examples/parallax/).

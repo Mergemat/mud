@@ -238,7 +238,10 @@ impl Parser {
         self.expect("{")?;
         let mut plugin = Plugin {
             name,
-            code,
+            code: Name {
+                text: code,
+                span: at,
+            },
             decls: vec![],
             tail_seconds: None,
             view: None,

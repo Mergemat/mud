@@ -76,7 +76,15 @@ p.resize(48)
 </script>
 ```
 
-`p.loops` has the labels. `p.select(i)` picks a zero-based index. `p.open()` opens a picker. `p.openFile(file)` loads a File. Drop works by default. `p.setBypass(true)` and `p.setGain(-12)` change monitoring. Read `p.state` for time, rate, duration and status. See `wave guide export` for audio export.
+`p.loops` has the labels. `p.select(i)` loads a loop. `p.open()` opens a picker. `p.openFile(file)` loads a File. Drop works by default. For exact playback behavior see `wave guide player-state`. For Save WAV see `wave guide export`.
+
+## Player state
+
+In a transport `p = parent.WavePlayer`. `p.subscribe(fn)` calls back immediately and on changes. Keep its return value for cleanup. Animate a playhead from `p.state.time` in `requestAnimationFrame` while playing. Subscriptions alone do not tick. Time and duration use seconds, rate is source Hz and bpm may be null. There is no seek method.
+
+- Await `p.toggle()`, `p.select(i)` or `p.openFile(file)` when ready and idle. Check `p.state.status` for errors. A new clip stops and rewinds. `index` starts at 0 or is −1 for a local file.
+- `p.setGain(db)` takes −60 (mute) through 0 dB in whole steps, initially −12. `p.setBypass(true)` selects dry. Export ignores monitor gain.
+- `p.resize(px)` sets the transport height (initially 96 CSS pixels). Put visuals in your view. Use `wave guide timeline` to test.
 
 ## Save WAV
 

@@ -33,7 +33,7 @@ pub(super) struct Literal {
 
 pub(super) struct Plugin {
     pub name: Name,
-    pub code: String,
+    pub code: Name,
     pub decls: Vec<Decl>,
     pub tail_seconds: Option<f64>,
     pub view: Option<PathBuf>,

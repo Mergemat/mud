@@ -32,7 +32,13 @@ const stop = Wave.subscribe(({values}) => {
 </script>
 ```
 
-`pixels` is the full travel in CSS pixels. Omit for 180. The binding brackets edits for the host and ends on release, cancellation, lost capture or window blur. For custom hit testing on Canvas see `wave guide Wave.set`.
+The default travel is 180 CSS pixels. `wave guide controls` lists exact keys, pointer behavior and ARIA. For custom Canvas hit testing see `wave guide Wave.set`.
+
+## Controls
+
+`Wave.drag(el,id)` binds one slider. Up adds one full range over 180 CSS pixels or the supplied `pixels`. Right or Up adds 1%, Left or Down subtracts 1%. PageUp or PageDown moves 10%. Shift divides each step or drag by ten. Home and End select the limits. Double-click resets to the default.
+
+The binding sets slider role and ARIA min, max and current value. It fills a missing label and tabindex. You provide `touch-action:none`, unit formatting (`aria-valuetext`) and optional typed input (`wave guide entry`). A host gesture ends on release, pointer cancellation, lost capture, window blur or detach. The returned cleanup restores the original attributes. See `wave guide interactions` for a test.
 
 ## Wave.set and bindings
 

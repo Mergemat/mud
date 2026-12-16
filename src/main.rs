@@ -67,8 +67,8 @@ enum Action {
     Describe { command: String },
     /// Install native plugin build dependencies in the Wave cache
     Setup,
-    /// Type and real-time checks
-    Check { file: PathBuf },
+    /// Type and real-time checks. Multiple entries also check for conflicting plugin codes
+    Check { file: PathBuf, others: Vec<PathBuf> },
     /// Model and signal metadata or one definition
     Inspect {
         file: PathBuf,
@@ -653,7 +653,15 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             )?;
             json!({"message":"Native build dependencies ready. Run wave build FILE."})
         }
-        Check { file } => checked(&compiler::compile(file)?),
+        Check { file, others } if others.is_empty() => checked(&compiler::compile(file)?),
+        Check { file, others } => {
+            let paths = std::iter::once(file).chain(others);
+            for path in paths.clone() {
+                display.protect_input(path)?;
+            }
+            compiler::check_collection(paths.map(PathBuf::as_path))?;
+            json!({"plugins":1 + others.len()})
+        }
         Inspect { file, symbol } => {
             let c = compiler::compile(file)?;
             match symbol {

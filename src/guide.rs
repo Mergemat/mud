@@ -78,6 +78,8 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
         "param" | "params" | "parameter" => "Parameter labels",
         "truepeak" | "true peak" | "true_peak_dbtp" | "dbtp" | "rms" => "Loudness",
         "wave.drag" | "drag" | "rotary" | "knob" | "dial" | "gesture" => "Gestures",
+        "aria" | "accessibility" | "keys" | "dblclick" | "slider" | "aria-label" => "Controls",
+        "code" | "codes" | "plugin code" | "plugin id" | "identity" | "bundle" => "Plugin codes",
         "wave.values" | "values" | "subscribe" => "Wave.subscribe",
         "meters" | "meter" | "analyzer" | "visualizer" | "scope" => "Meters",
         "analysis" | "levels" | "level" | "lufs" | "loudness" => "Loudness",
@@ -90,9 +92,11 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
             "Band assertions"
         }
         "outside_db" | "out-of-band" | "leakage" => "Out-of-band power",
+        "waveplayer.state" | "playerstate" | "gaindb" | "playhead" | "setgain" | "loops"
+        | "seek" => "Player state",
         "waveplayer" | "player api" | "custom transport" => "Transport",
         "bridge" | "declarations" | "typescript" | "wave" => "API",
-        "volume" | "loops" => "Player",
+        "volume" => "Player state",
         "pointer" | "keyboard" | "drag test" => "Interactions",
         "numeric" | "focusin" | "focusout" => "Entry",
         "download" | "export" | "save wav" => "Save WAV",

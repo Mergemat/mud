@@ -8,15 +8,15 @@ fn help(name: &str) -> (&'static str, &'static str) {
     match name {
         "new" => (
             "Name.wave [--code Wabc] | wave new View.html",
-            "Creates a bare gain effect or an unstyled HTML source using Wave.params. Add view \"View.html\"; inside the plugin. Paths are relative to the .wave file. Existing files are never replaced. For plugins use a stable unique four-character code starting in uppercase.",
+            "Creates a bare gain effect or an unstyled HTML source using Wave.params. Add view \"View.html\"; inside the plugin. Paths are relative to the .wave file. Existing files are never replaced. A fresh code is written once. Keep it stable. --code assigns a specific four-character ID starting in uppercase. Check a set with wave check A.wave B.wave.",
         ),
         "inspect" => (
             "FILE [NAME]",
             "One name shows a definition and its dependencies. Otherwise params is an array of id, optional label, unit, min, max, default, smooth_ms. --fields params.0.default,latency_samples. Use --json --full --fields params for all controls without source locations.",
         ),
         "check" => (
-            "FILE",
-            "First compiler diagnostic on stderr with code, file, line and column. Success is silent. Run on the plugin entry even when editing included fragments.",
+            "FILE [MORE_FILES...]",
+            "Check entry points, including their fragments. Success is silent. First error has a code, file, line and column. Multiple entries also reject duplicate plugin codes ignoring case. Use different output paths for effects with the same name.",
         ),
         "test" => (
             "FILE [--suite Name.test.json --case NAME | --replay RATE/BLOCK[/stereo]] [--out WAV]",

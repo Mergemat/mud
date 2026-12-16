@@ -102,6 +102,25 @@ pub fn compile(path: &Path) -> Result<Compiled> {
     finish(parser::file(path)?)
 }
 
+/// Check entry points together before packaging. AU subtypes and VST3
+/// classes distinguish case, but their shared macOS bundle ID does not.
+/// Only keep the identity table alive as each processor passes through.
+pub fn check_collection<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Result<()> {
+    let mut seen = std::collections::BTreeMap::new();
+    for path in paths {
+        let ast = parser::file(path)?;
+        lower::lower(&ast)?;
+        let code = &ast.code.text;
+        if let Some(first) = seen.insert(code.to_ascii_lowercase(), path) {
+            return Err(ast.code.span.error(
+                "PLUGIN_CONFLICT",
+                format!("plugin code {code} conflicts with {} (bundle IDs ignore case). Give a new effect its own code. Keep published IDs stable.", first.display()),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Hermetic equivalent to compile. Includes and external views require a path.
 pub fn compile_str(source: &str) -> Result<Compiled> {
     finish(parser::memory(source)?)
@@ -133,7 +152,7 @@ fn finish(ast: ast::Plugin) -> Result<Compiled> {
         header: emit::kernel(&ir),
         reads_other: ir.reads_other,
         name: ast.name.text,
-        code: ast.code,
+        code: ast.code.text,
         latency_samples: ir.latency_samples(),
         oversample: ir.oversample,
         fft_size: ir.fft_size,

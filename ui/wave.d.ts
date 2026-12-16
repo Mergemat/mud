@@ -52,6 +52,8 @@ declare const Wave: Readonly<{
   begin(id: WaveId): void;
   set(id: WaveId, value: number): void;
   end(id: WaveId): void;
+  /** Slider ARIA, drag up 180 px, arrows 1%, Page 10%, Shift ×0.1, double-click reset.
+   * Set touch-action:none. Returns cleanup. See wave guide controls. */
   drag(element: Element, id: WaveId, options?: { pixels?: number }): () => void;
   subscribe(callback: (state: WaveState) => void): () => boolean;
   onAudio(callback: (audio: WaveAudio) => void): () => void;
@@ -83,13 +85,17 @@ type WaveExportOptions = Readonly<{ tail: number; trimTail?: number }>;
 type WavePlayer = Readonly<{
   loops: readonly string[];
   state: WavePlayerState;
+  /** Immediate snapshot and state changes. For a clock read state.time on animation frames. */
   subscribe(callback: (state: WavePlayerState) => void): () => boolean;
   toggle(): Promise<void>;
+  /** Loading a clip stops playback and rewinds. Await while ready and idle. */
   select(index: number): Promise<void>;
   open(): void;
   openFile(file: File): Promise<void>;
   setBypass(value: boolean): void;
+  /** Whole monitor dB from -60 (mute) to 0. Starts at -12. Does not affect export. */
   setGain(db: number): void;
+  /** Transport height in CSS pixels. Default 96. See wave guide player-state. */
   resize(heightPx: number): void;
   /** Latency-compensated stereo float WAV at the source rate. */
   render(options?: WaveExportOptions): Promise<Blob>;

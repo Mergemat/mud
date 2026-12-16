@@ -97,6 +97,50 @@ fn new_is_exclusive_and_outputs_do_not_destroy_sources() {
 }
 
 #[test]
+fn codes_are_fresh_for_new_projects_and_stable_after_creation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    // Require at least two distinct codes across several independent requests,
+    // never require the random draw to guarantee global uniqueness.
+    let mut ids = std::collections::BTreeSet::new();
+    for group in ["one", "two", "three", "four"] {
+        let path = format!("{group}/Wisp.wave");
+        let new = ok(d, &["new", &path]);
+        let id = new["code"].as_str().unwrap();
+        assert_eq!(id.len(), 4);
+        assert_eq!(ok(d, &["inspect", &path])["code"], id);
+        assert_eq!(ok(d, &["inspect", &path])["code"], id);
+        ids.insert(id.to_ascii_lowercase());
+    }
+    assert!(ids.len() > 1);
+    ok(d, &["new", "A.wave", "--code", "Ab23"]);
+    ok(d, &["new", "B.wave", "--code", "Cd34"]);
+    assert_eq!(ok(d, &["check", "A.wave", "B.wave"])["plugins"], 2);
+    for code in ["Ab23", "AB23"] {
+        fs::write(
+            d.join("C.wave"),
+            format!("// comment\nplugin C \"{code}\" {{ process {{ output = input; }} }}"),
+        )
+        .unwrap();
+        let error = fail(d, &["check", "A.wave", "B.wave", "C.wave"]);
+        assert_eq!(error["code"], "PLUGIN_CONFLICT");
+        assert_eq!(error["line"], 2);
+        assert_eq!(error["column"], 10);
+        assert!(error["file"].as_str().unwrap().ends_with("C.wave"));
+        assert!(error["message"].as_str().unwrap().contains("A.wave"));
+    }
+    fs::write(
+        d.join("B.wave"),
+        "plugin B \"Good\" { process { output = missing; } }",
+    )
+    .unwrap();
+    assert_eq!(
+        fail(d, &["check", "A.wave", "B.wave"]),
+        fail(d, &["check", "B.wave"])
+    );
+}
+
+#[test]
 fn new_html_is_editable_exclusive_and_preview_injects_the_bridge_once() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();

@@ -177,6 +177,22 @@ pub fn edit(
     )
 }
 
+// macOS compares bundle IDs case-insensitively. Use all 26 × 36³ distinct
+// codes without relying on filename, path, working directory or a registry.
+// The random choice happens only when writing the initial source.
+fn fresh_code() -> Result<String> {
+    let mut bits = getrandom::u64()
+        .map_err(|e| anyhow::anyhow!("cannot choose a plugin code: {e}. Use --code"))?;
+    let mut code = String::with_capacity(4);
+    code.push((b'A' + (bits % 26) as u8) as char);
+    bits /= 26;
+    for _ in 0..3 {
+        code.push(b"abcdefghijklmnopqrstuvwxyz0123456789"[(bits % 36) as usize] as char);
+        bits /= 36;
+    }
+    Ok(code)
+}
+
 pub fn init(path: &Path, plugin_code: Option<&str>) -> Result<Value> {
     use std::io::Write;
     let create = |body: &str| -> Result<()> {
@@ -204,12 +220,10 @@ pub fn init(path: &Path, plugin_code: Option<&str>) -> Result<Value> {
             && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
         "use an ASCII plugin name starting with a letter or underscore"
     );
-    let h = blake3::hash(name.as_bytes());
-    let mut derived = String::new();
-    for (i, &b) in h.as_bytes()[..4].iter().enumerate() {
-        derived.push(((if i == 0 { b'A' } else { b'a' }) + b % 26) as char);
-    }
-    let id = plugin_code.unwrap_or(&derived);
+    let id = match plugin_code {
+        Some(code) => code.to_owned(),
+        None => fresh_code()?,
+    };
     ensure!(
         id.len() == 4
             && id.starts_with(|c: char| c.is_ascii_uppercase())
@@ -239,7 +253,7 @@ pub fn skill(topic: Option<&str>) -> Result<Value> {
             json!({"example":"plugin LowPass \"Wlow\" { param cutoff: Hz = 5000Hz in 100Hz..20000Hz; spectral 2048 { mask = select(frequency < cutoff, 1, 0); } }","transform":"Choose spectral N or process. N is a power of two 128..8192. Hann, hop N/4. Latency N samples. Optional spectral 8192 spread splits peak work, latency 8448. See inspect. Use render --align or audition. state is per bin per channel.","inputs":"bin (Float), frequency and resolution (Hz), hop (ms), magnitude, real, imag, otherMagnitude, otherReal, otherImag. binMag(bin + 3), binReal, binImag, otherBinMag and counterparts use absolute fractional indices. Clamp at edges. Helpers may read immutable bins, e.g. fn linked(k: Float) -> Float {return max(binMag(k),otherBinMag(k));}","output":"Set mask to a linear multiplier or write realOut and imagOut. atan2(imag, real) gives phase. Real-only at DC and Nyquist. No delay buffers, phasor or sample taps in spectral."})
         }
         "ui" => {
-            json!({"default":"plain HTML range inputs, no CSS","custom":"wave new View.html creates an editable source. Add view \"View.html\"; inline HTML/CSS/JS, Canvas, WebGL. window.Wave has params, values, tempo {bpm,beatMs,hasTempo}, drag(element,id) for unstyled dials (wave guide gestures), begin(id), set(id, actualValue), end(id), subscribe(({values,peak,scope})=>{}). Use Wave.onSpectrum(({rate,binHz,input,output,delta})=>{}) for aligned stereo dBFS arrays, 2049 bins DC to Nyquist. Wave.onAudio(({rate,input,output})=>{}) gives the latest 4096 samples per channel as [left,right]. Use endFrame and gapFrames for scrolling. Both return an unsubscribe function. scope is decimated for drawing only. See wave guide api or write types with wave ui FILE --out Wave.d.ts.","test":["ui FILE --out out/preview.html","snapshot FILE --time 2.75 --history 2 --scale 1 --out out/ui.png","web FILE --out out/audition.html","validate FILE --web out/audition.html --play"]})
+            json!({"default":"plain HTML range inputs, no CSS","custom":"wave new View.html creates an editable source. Add view \"View.html\"; inline HTML/CSS/JS, Canvas, WebGL. window.Wave has params, values, tempo {bpm,beatMs,hasTempo}, drag(element,id) for unstyled dials (wave guide gestures, wave guide controls), begin(id), set(id, actualValue), end(id), subscribe(({values,peak,scope})=>{}). Use Wave.onSpectrum(({rate,binHz,input,output,delta})=>{}) for aligned stereo dBFS arrays, 2049 bins DC to Nyquist. Wave.onAudio(({rate,input,output})=>{}) gives the latest 4096 samples per channel as [left,right]. Use endFrame and gapFrames for scrolling. Both return an unsubscribe function. scope is decimated for drawing only. See wave guide api or write types with wave ui FILE --out Wave.d.ts.","test":["ui FILE --out out/preview.html","snapshot FILE --time 2.75 --history 2 --scale 1 --out out/ui.png","web FILE --out out/audition.html","validate FILE --web out/audition.html --play"]})
         }
         "audio" => {
             json!({"commands":["audition FILE","probe FILE --hz 440,3200,12000 --db -18","sweep FILE --vary id=0,0.5,1","generate demo --seconds 8 --out out/dry.wav","render FILE --align --input out/dry.wav --out out/wet.wav --set id=0.5 --at 1:id=0.8","render FILE --tap wet --out out/tap.wav","analyze WAV --at 0.3,1.2","spectrum WAV --hz 1000,16000 --plot fft.png","spectrogram WAV --at 0.5 --hz 8000,12000 --plot time.png","focus WAV --low 3000 --high 6000 --offset 1 --seconds 2","harmonics WAV --freq 1000","decay WAV --plot echoes.png","response FILE --hz 1000","compare A.wav B.wav --bands 3000..5000,11000..18000","test FILE --out worst.wav","listen WAV --preview --seconds 2 --out clip.wav","bench FILE --automate"],"units":"CLI uses actual numeric values without suffixes. Seconds for --at. Stereo float32 WAV."})

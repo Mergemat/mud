@@ -13,6 +13,12 @@ plugin Level "Wlvl" {
 }
 ```
 
+## Plugin codes
+
+`wave new Name.wave` writes a fresh four-character code once. Keep it with your effect, even after moving the source. For a specific ID use `wave new Name.wave --code Ab23`. For a different effect copied from a template, assign its own code before shipping. Never reuse an example ID.
+
+`wave check A.wave B.wave` checks the entry points together. Repeated codes conflict even when the casing differs. Check your own catalogue before publishing. Wave has no global registry. Codes determine the AU subtype, VST3 class and bundle ID. The name determines the output paths, so use distinct names in one folder.
+
 ## Parameter labels
 
 The plugin name is an ASCII identifier. Give each effect its own four-character alphanumeric code starting with an uppercase letter. Keep this code and all parameter IDs stable across releases. An optional host-facing label follows the ID, e.g. `param timeL "Time L": ms = 200ms in 1ms..500ms;`. Renaming the label preserves automation. Use `timeL` for code, state, the CLI and `Wave.set`. Names are unique, 1–31 ASCII letters, digits, spaces or `_+/-%.()#&` with no outer spaces. Without a label, the ID is displayed. Use semicolons and `//` comments.
