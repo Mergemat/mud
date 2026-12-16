@@ -97,35 +97,50 @@ impl Bin {
     }
 }
 
+fn worst_fold(v: &Value, gate: f64) -> Option<usize> {
+    const TIE_DB: f64 = 0.01;
+    let levels = v["dbfs"].as_array()?;
+    let losses = &v["mono_loss_db"];
+    let nulls = &v["mono_null"];
+    let candidates = levels.iter().enumerate().filter_map(|(k, level)| {
+        let level = level.as_f64().filter(|&db| db >= gate)?;
+        let loss = if nulls[k] == true {
+            f64::INFINITY
+        } else {
+            losses[k].as_f64()?
+        };
+        Some((k, level, loss))
+    });
+    // Rounding in proportional channels can give a weak sidelobe a
+    // slightly larger loss. Anchor the tolerance to the global maximum
+    // to prevent chained ties. Infinity admits only other complete nulls.
+    let maximum = candidates
+        .clone()
+        .map(|(_, _, loss)| loss)
+        .reduce(f64::max)?;
+    let peak_bin = v["peak_bin"].as_u64();
+    let mut worst = None;
+    let mut best = (false, f64::NEG_INFINITY);
+    for (k, level, loss) in candidates {
+        // Prefer the strongest corrected lobe, then measured bin level.
+        // Padded DC and Nyquist tones can have louder adjacent bins.
+        let score = (peak_bin == Some(k as u64), level);
+        if loss >= maximum - TIE_DB && score > best {
+            best = score;
+            worst = Some(k);
+        }
+    }
+    worst
+}
+
 pub(super) fn report(v: &mut Value, bins: &[Bin], size: usize, coherent: f64, windows: usize) {
     let mut columns: [Vec<Value>; 8] = std::array::from_fn(|_| Vec::with_capacity(bins.len()));
     let gate = (v["peak_dbfs"].as_f64().unwrap_or(-120.) - 60.).max(-120.);
     let mut coherence_available = false;
-    let peak_bin = v["peak_bin"].as_u64();
-    let mut worst = None;
-    let mut best = (-1., false, f64::NEG_INFINITY);
     for (k, bin) in bins.iter().enumerate() {
         let scale = amplitude(1. / (windows as f64).sqrt(), k, size, coherent);
         let row = bin.levels(scale);
         coherence_available |= row[5].is_number();
-        let loss = if row[7] == true {
-            f64::INFINITY
-        } else {
-            row[6].as_f64().unwrap_or(-1.)
-        };
-        // Every supported bin in a polarity-inverted signal can be a
-        // complete null. Break ties at the strongest corrected lobe, then
-        // by measured bin level. A padded DC or Nyquist signal has doubled
-        // leakage in the adjacent interior bin, which can look louder.
-        let level = v["dbfs"][k].as_f64().unwrap_or(f64::NEG_INFINITY);
-        let score = (loss, peak_bin == Some(k as u64), level);
-        if level >= gate && score > best {
-            best = score;
-            worst = Some(json!({
-                "bin":k, "hz":v["hz"][k], "dbfs":v["dbfs"][k], "mono_loss_db":row[6],
-                "mono_null":row[7], "coherence":row[5], "rl_phase_deg":row[4]
-            }));
-        }
         for (column, value) in columns.iter_mut().zip(row) {
             column.push(value);
         }
@@ -133,6 +148,10 @@ pub(super) fn report(v: &mut Value, bins: &[Bin], size: usize, coherent: f64, wi
     for (key, column) in STEREO_FIELDS.iter().zip(columns) {
         v[*key] = Value::Array(column);
     }
+    let worst = worst_fold(v, gate).map(|k| json!({
+        "bin":k, "hz":v["hz"][k], "dbfs":v["dbfs"][k], "mono_loss_db":v["mono_loss_db"][k],
+        "mono_null":v["mono_null"][k], "coherence":v["coherence"][k], "rl_phase_deg":v["rl_phase_deg"][k]
+    }));
     v["stereo"] = json!({
         "gate_dbfs":gate, "worst_fold":worst, "coherence_available":coherence_available
     });
@@ -308,6 +327,61 @@ mod tests {
             assert_eq!(worst["bin"], k);
             assert_eq!(worst["dbfs"], report["dbfs"][k as usize]);
         }
+    }
+
+    #[test]
+    fn proportional_channels_keep_the_fold_marker_on_the_off_grid_tone() {
+        // Multiplication in f32 perturbs weak sidelobes more than the main
+        // lobe. The ideal loss is identical at every frequency.
+        for (hz, k) in [(73., 6usize), (997., 85)] {
+            let left = (0..48_000)
+                .map(|i| (0.5 * (TAU * hz * i as f64 / 48_000.).sin()) as f32)
+                .collect::<Vec<_>>();
+            for ratio in [-0.9_f32, -1.] {
+                let right = left.iter().map(|x| x * ratio).collect::<Vec<_>>();
+                let report = stereo_spectrum(&left, &right, 48_000, 4096).unwrap();
+                let worst = &report["stereo"]["worst_fold"];
+                assert_eq!(worst["bin"], k, "{hz} Hz, R/L={ratio}");
+                for name in [
+                    "hz",
+                    "dbfs",
+                    "mono_loss_db",
+                    "mono_null",
+                    "coherence",
+                    "rl_phase_deg",
+                ] {
+                    assert_eq!(worst[name], report[name][k], "{name}");
+                }
+                if ratio == -1. {
+                    assert_eq!(worst["mono_null"], true);
+                    assert!(worst["mono_loss_db"].is_null());
+                } else {
+                    let expected = 10. * (0.905_f64 / 0.0025).log10();
+                    assert_eq!(worst["mono_null"], false);
+                    assert!((worst["mono_loss_db"].as_f64().unwrap() - expected).abs() < 1e-5);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fold_ties_are_relative_to_the_gated_maximum_and_nulls_take_priority() {
+        // Neighbors differ by 0.008 dB, but the loud main peak is 0.016 dB
+        // below the global maximum. The last bin is a null below the gate.
+        let mut report = serde_json::json!({
+            "peak_bin": 2,
+            "dbfs": [-50., -30., -10., -80.],
+            "mono_loss_db": [10., 9.992, 9.984, null],
+            "mono_null": [false, false, false, true],
+        });
+        assert_eq!(super::worst_fold(&report, -70.), Some(1));
+        report["mono_loss_db"][2] = 9.99.into();
+        assert_eq!(super::worst_fold(&report, -70.), Some(2));
+        assert_eq!(super::worst_fold(&report, -80.), Some(3));
+        report["mono_null"][0] = true.into();
+        report["mono_loss_db"][0] = serde_json::Value::Null;
+        assert_eq!(super::worst_fold(&report, -80.), Some(0));
+        assert_eq!(super::worst_fold(&report, -9.), None);
     }
 
     #[test]
