@@ -1,0 +1,163 @@
+"""Locked native build cache and transactional package export on macOS.
+
+The compiler invokes scripts/build-plugin.sh. Successful builds keep their output
+in build.log so no native progress text leaks into the CLI's JSON stream.
+"""
+
+import argparse
+import fcntl
+import filecmp
+import hashlib
+import os
+from pathlib import Path
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from contextlib import contextmanager
+
+HERE = Path(__file__).resolve().parent
+TOOLS = Path(os.environ.get("WAVE_TOOLS_DIR", HERE.parent / ".tools")).absolute()
+JUCE = Path(os.environ.get("WAVE_JUCE_DIR", TOOLS / "JUCE")).absolute()
+FORMATS = {"component": "AU", "vst3": "VST3", "app": "Standalone"}
+NATIVE = TOOLS / "native"
+
+
+def cache_path(name, code):
+    # CMake records absolute source and build directories. Independent worktrees
+    # can share the same toolchain symlink but must have separate Ninja state.
+    checkout = hashlib.sha256(os.fsencode(HERE.parent)).hexdigest()[:16]
+    return NATIVE / checkout / f"{name}-{code}"
+
+
+@contextmanager
+def locked(path):
+    """An advisory lock with automatic recovery if a process is killed."""
+    with path.open("a") as fd:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+
+
+def install_headers(source, build):
+    # Keep Ninja include paths stable across content-addressed compiler outputs.
+    generated = build / "generated"
+    generated.mkdir(exist_ok=True)
+    for name in ["kernel.hpp", "plugin.hpp"]:
+        src, dest = source / name, generated / name
+        if not dest.exists() or not filecmp.cmp(src, dest, shallow=False):
+            temp = generated / (name + ".tmp")
+            shutil.copyfile(src, temp)
+            os.replace(temp, dest)
+
+
+def package(build, args, run):
+    out = args.out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    names = [f"{args.name}.{ext}" for ext in FORMATS]
+    artifacts = build / "WaveProduct_artefacts" / "Release"
+    # The output lock also covers different plugin codes using the same basename.
+    key = hashlib.sha256(str(out / args.name).casefold().encode()).hexdigest()
+    with locked(NATIVE / f"export-{key}.lock"), tempfile.TemporaryDirectory(
+        prefix=".wave-build-", dir=out
+    ) as tmp:
+        stage = Path(tmp)
+        for name in names:
+            dest = out / name
+            if dest.is_symlink():
+                raise ValueError(f"Refusing to replace symlink {dest}")
+            if dest.exists():
+                info = dest / "Contents" / "Info.plist"
+                data = plistlib.loads(info.read_bytes()) if info.is_file() else None
+                if not isinstance(data, dict) or data.get("CFBundleIdentifier") != f"dev.wavelang.fx.{args.code}":
+                    raise ValueError(f"Refusing to replace unrelated path {dest}")
+        for name, kind in zip(names, FORMATS.values()):
+            run("ditto", artifacts / kind / name, stage / name)
+            run("codesign", "--force", "--sign", "-", "--timestamp=none", stage / name)
+            run("codesign", "--verify", "--strict", stage / name)
+
+        # Finish and validate all three bundles before changing the prior set.
+        moved, placed = [], []
+        try:
+            for name in names:
+                if (out / name).exists():
+                    (out / name).rename(stage / ("previous-" + name))
+                    moved.append(name)
+                (stage / name).rename(out / name)
+                placed.append(name)
+        except BaseException:
+            for name in placed:
+                (out / name).rename(stage / name)
+            for name in moved:
+                (stage / ("previous-" + name)).rename(out / name)
+            raise
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    modes = parser.add_subparsers(dest="mode", required=True)
+    make = modes.add_parser("package")
+    qa = modes.add_parser("bridge")
+    cache = modes.add_parser("cache", help="Print the checkout-specific native build directory")
+    make.add_argument("generated", type=Path)
+    for mode in [make, qa, cache]:
+        mode.add_argument("name")
+        mode.add_argument("code")
+    make.add_argument("out", type=Path)
+    qa.add_argument("screenshot", type=Path, nargs="?")
+    args = parser.parse_args()
+    if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", args.name) or not re.fullmatch(
+        r"[A-Z][a-zA-Z0-9]{3}", args.code
+    ):
+        parser.error("Expected a plugin identifier and four-character code")
+    build = cache_path(args.name, args.code)
+    if args.mode == "cache":
+        print(build)
+        return 0
+    os.environ["PATH"] = str(TOOLS / "py" / "bin") + os.pathsep + os.environ["PATH"]
+    if not (JUCE / "CMakeLists.txt").is_file() or not all(
+        shutil.which(tool) for tool in ["cmake", "ninja"]
+    ):
+        raise ValueError("Missing JUCE, CMake or Ninja. Install the Wave build dependencies.")
+    build.mkdir(parents=True, exist_ok=True)
+    log_path = build / ("build.log" if args.mode == "package" else "bridge.log")
+    with locked(build / "build.lock"), log_path.open("w") as log:
+        def run(*command):
+            try:
+                subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, check=True)
+            except subprocess.CalledProcessError:
+                log.flush()
+                tail = log_path.read_text(errors="replace").splitlines()[-20:]
+                raise ValueError("\n".join(tail) + f"\nNative build failed. See {log_path}") from None
+
+        if args.mode == "package":
+            install_headers(args.generated, build)
+            manifest = build / "configuration.txt"
+            stamp = f"{HERE}\n{JUCE}\n{args.name}\n{args.code}\n"
+            if not (build / "build.ninja").exists() or not manifest.exists() or manifest.read_text() != stamp:
+                run("cmake", "-S", HERE, "-B", build, "-G", "Ninja",
+                    "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_OSX_DEPLOYMENT_TARGET=12.0",
+                    f"-DWAVE_JUCE={JUCE}", f"-DWAVE_NAME={args.name}", f"-DWAVE_CODE={args.code}")
+                manifest.write_text(stamp)
+        elif not (build / "build.ninja").exists():
+            raise ValueError(f"Build {args.name} before testing its editor")
+        target = "WaveProduct_All" if args.mode == "package" else "WaveBridgeQA"
+        run("cmake", "--build", build, "--target", target, "--parallel", os.environ.get("WAVE_JOBS", "6"))
+        if args.mode == "package":
+            package(build, args, run)
+        else:
+            if args.screenshot:
+                if args.screenshot.suffix.lower() != ".png":
+                    raise ValueError("Expected a .png screenshot path")
+                args.screenshot.parent.mkdir(parents=True, exist_ok=True)
+            extra = [args.screenshot.absolute()] if args.screenshot else []
+            return subprocess.run([build / target, *extra]).returncode
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, plistlib.InvalidFileException) as error:
+        sys.exit(str(error))

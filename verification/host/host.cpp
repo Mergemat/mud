@@ -1,0 +1,312 @@
+// One process per format and stimulus. Only the public hosting APIs see the product.
+#include <juce_audio_processors_headless/juce_audio_processors_headless.h>
+#include <juce_audio_formats/juce_audio_formats.h>
+#include <AudioToolbox/AudioToolbox.h>
+#include <dlfcn.h>
+#include <mach-o/dyld.h>
+#include <cmath>
+#include <filesystem>
+#include <functional>
+#include <iostream>
+#include <map>
+#include <set>
+
+using namespace juce;
+using Audio = juce::AudioBuffer<float>;
+using Controls = std::map<String, AudioPluginInstance::HostedParameter*>;
+
+static void check(bool ok, const String& message)
+{
+    if (!ok) throw std::runtime_error(message.toStdString());
+}
+
+static Audio readWav(const File& file, int rate, int frames)
+{
+    auto stream = file.createInputStream();
+    check(stream != nullptr, "Missing input " + file.getFullPathName());
+    std::unique_ptr<AudioFormatReader> r(WavAudioFormat().createReaderFor(stream.release(), true));
+    check(r && r->numChannels == 2 && r->sampleRate == rate && r->lengthInSamples == frames
+            && r->bitsPerSample == 32 && r->usesFloatingPointData,
+          "Expected stereo f32 WAV with matching rate and frame count in " + file.getFullPathName());
+    Audio samples(2, frames);
+    check(r->read(&samples, 0, frames, 0, true, true), "Could not read " + file.getFullPathName());
+    return samples;
+}
+
+static void writeWav(const File& file, int rate, const Audio& samples)
+{
+    std::unique_ptr<OutputStream> stream = file.createOutputStream();
+    check(stream != nullptr && stream->setPosition(0), "Cannot write " + file.getFullPathName());
+    const auto options = AudioFormatWriterOptions().withSampleRate(rate).withNumChannels(2)
+        .withBitsPerSample(32).withSampleFormat(AudioFormatWriterOptions::SampleFormat::floatingPoint);
+    auto w = WavAudioFormat().createWriterFor(stream, options);
+    check(w && w->writeFromAudioSampleBuffer(samples, 0, samples.getNumSamples()),
+          "Could not write " + file.getFullPathName());
+}
+
+struct Error
+{
+    double peak = 0, rms = 0;
+    int frame = 0, channel = 0;
+
+    Error(const Audio& a, const Audio& b)
+    {
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < a.getNumSamples(); ++i)
+            {
+                const auto e = std::abs(double(a.getSample(c, i)) - b.getSample(c, i));
+                if (!std::isfinite(e))
+                    throw std::runtime_error("Non-finite PCM at frame " + std::to_string(i)
+                                             + ", channel " + std::to_string(c));
+                if (e > peak) { peak = e; channel = c; frame = i; }
+                rms += e * e;
+            }
+        rms = std::sqrt(rms / (2.0 * a.getNumSamples()));
+    }
+
+    var json() const
+    {
+        auto* o = new DynamicObject;
+        o->setProperty("max_abs", peak);
+        o->setProperty("rms", rms);
+        o->setProperty("channel", channel);
+        o->setProperty("frame", frame);
+        return var(o);
+    }
+};
+
+static Audio process(AudioPluginInstance& effect, const Audio& input, int block,
+                     const std::function<void(int)>& beforeBlock = {})
+{
+    Audio output(input);
+    MidiBuffer midi;
+    ScopedNoDenormals flush;
+    for (int i = 0; i < output.getNumSamples(); i += block)
+    {
+        if (beforeBlock) beforeBlock(i);
+        Audio slice(output.getArrayOfWritePointers(), 2, i, std::min(block, output.getNumSamples() - i));
+        // Never substitute a host dry copy, including when bypass is enabled.
+        effect.processBlock(slice, midi);
+    }
+    return output;
+}
+
+static bool isLoaded(const String& binary)
+{
+    const auto expected = binary.toStdString();
+    for (uint32_t i = 0; i < _dyld_image_count(); ++i)
+    {
+        std::error_code ec;
+        if (auto* path = _dyld_get_image_name(i); path && std::filesystem::equivalent(path, expected, ec))
+            return true;
+    }
+    return false;
+}
+
+// Optional uninstalled AUv2 smoke test. This association is private to this
+// short-lived process. The normal registered AU path never loads a factory.
+static void loadLocalAU(const var& job)
+{
+    // Keep the factory's code mapped until the process-local registration expires at exit.
+    auto* library = dlopen(job["binary"].toString().toRawUTF8(), RTLD_NOW | RTLD_LOCAL);
+    if (!library) throw std::runtime_error(dlerror());
+    auto factory = reinterpret_cast<AudioComponentFactoryFunction>(
+        dlsym(library, job["factory"].toString().toRawUTF8()));
+    check(factory != nullptr, "Cannot resolve the AU factory from Info.plist");
+    const auto code = job["code"].toString();
+    check(code.length() == 4, "Expected a four-character AU subtype");
+    const auto subtype = ByteOrder::bigEndianInt(code.toRawUTF8());
+    const AudioComponentDescription d{ kAudioUnitType_Effect, subtype, 'Wave', 0, 0 };
+    auto name = ("Wave: " + job["name"].toString()).toCFString();
+    const auto component = AudioComponentRegister(&d, name, int(job["version"]), factory);
+    CFRelease(name);
+    check(component && AudioComponentFindNext(nullptr, &d) == component,
+          "Could not select the process-local AU factory");
+}
+
+static void verify(const File& jobFile, DynamicObject& results)
+{
+    const auto job = JSON::parse(jobFile);
+    const int rate = job["rate"], frames = job["frames"], block = job["block"];
+    const int editFrame = job["edit_frame"];
+    const auto* params = job["parameters"].getArray();
+    check(params && !params->isEmpty() && rate > 0 && block > 0 && frames > block, "Invalid QA job");
+    check(editFrame > 0 && editFrame < frames && editFrame % block == 0, "Invalid automation offset");
+    const auto dir = jobFile.getParentDirectory();
+    auto read = [&](String name) { return readWav(dir.getSiblingFile(name + ".wav"), rate, frames); };
+    const auto input = read("input"), defaults = read("default"), edited = read("edited");
+    check(Error(defaults, input).peak > 1e-4 && Error(edited, input).peak > 1e-4
+          && Error(edited, defaults).peak > 1e-4, "Reference failed to exercise wet or edited audio");
+
+    VST3PluginFormatHeadless vst;
+    AudioUnitPluginFormatHeadless au;
+    const String target = job["target"].toString();
+    AudioPluginFormat& format = target.startsWith("AudioUnit:") ? static_cast<AudioPluginFormat&>(au) : vst;
+    if (job.hasProperty("factory")) loadLocalAU(job);
+    OwnedArray<PluginDescription> found;
+    format.findAllTypesForFile(found, target);
+    check(found.size() == 1, "Expected exactly one loadable effect at " + target
+          + (target.startsWith("AudioUnit:") ? " (check AU registration)" : ""));
+    const auto& desc = *found[0];
+    check(desc.name == job["name"].toString() && desc.manufacturerName == "Wave" && !desc.isInstrument,
+          "Wrong effect: " + desc.manufacturerName + " " + desc.name);
+    results.setProperty("juce", SystemStats::getJUCEVersion());
+    results.setProperty("version", desc.version);
+    results.setProperty("format", format.getName());
+
+    std::map<String, String> ids;
+    Controls controls;
+    std::unique_ptr<AudioPluginInstance> plugin;
+    auto expect = [&](const char* key, const String& stage)
+    {
+        for (const auto& p : *params)
+        {
+            const auto name = p["id"].toString();
+            const auto value = controls.at(name)->getValue();
+            check(std::abs(value - float(p[key])) <= 1e-6f, stage + " mismatch for " + name
+                  + " (normalized " + String(value, 9) + ", expected " + p[key].toString() + ")");
+        }
+    };
+    auto open = [&]
+    {
+        if (plugin) { plugin->releaseResources(); plugin.reset(); }
+        String error;
+        plugin = format.createInstanceFromDescription(desc, rate, block, error);
+        check(plugin != nullptr, "Instantiation failed: " + error);
+        check(isLoaded(job["binary"].toString()), "Loaded binary does not match " + job["binary"].toString());
+        const auto stereo = AudioChannelSet::stereo();
+        check(plugin->setBusesLayout({ { stereo }, { stereo } }), "Stereo layout rejected");
+        plugin->setProcessingPrecision(AudioProcessor::singlePrecision);
+        plugin->prepareToPlay(rate, block);
+        check(plugin->getTotalNumInputChannels() == 2 && plugin->getTotalNumOutputChannels() == 2,
+              "Expected stereo input and output");
+        auto* bypass = plugin->getBypassParameter();
+        check(bypass && bypass->getValue() == 0, "Native bypass missing or unexpectedly enabled");
+        controls.clear();
+        std::set<String> unique;
+        for (auto* param : plugin->getParameters())
+        {
+            if (param == bypass) continue;
+            auto* hosted = plugin->getHostedParameter(param->getParameterIndex());
+            const auto name = param->getName(128);
+            check(hosted && hosted->isAutomatable() && controls.emplace(name, hosted).second,
+                  "Unexpected, duplicate or non-automatable parameter " + name);
+            const auto id = hosted->getParameterID();
+            check(id.isNotEmpty() && unique.insert(id).second && ids.emplace(name, id).first->second == id,
+                  "Missing, duplicate or unstable host ID for " + name);
+        }
+        check(controls.size() == size_t(params->size()), "Unexpected parameter count: " + String(controls.size()));
+        for (const auto& p : *params)
+        {
+            const auto name = p["id"].toString();
+            check(controls.count(name) != 0, "Missing parameter " + name);
+            const auto value = controls.at(name)->getDefaultValue();
+            check(std::abs(value - float(p["default"])) <= 1e-6f, "Incorrect default for " + name);
+        }
+        expect("default", "Fresh instance");
+    };
+    auto set = [&](const char* key)
+    {
+        for (const auto& p : *params)
+        {
+            auto& control = *controls.at(p["id"].toString());
+            control.beginChangeGesture();
+            control.setValueNotifyingHost(p[key]);
+            control.endChangeGesture();
+        }
+    };
+    auto compare = [&](const String& name, const Audio& out, const Audio& reference, bool exact)
+    {
+        const Error error(out, reference);
+        results.setProperty(name, error.json());
+        const bool matched = exact ? error.peak == 0 : error.peak <= 2e-6 && error.rms <= 2e-7;
+        check(matched, name + " PCM mismatch at frame " + String(error.frame)
+              + ", channel " + String(error.channel) + ", peak " + String(error.peak, 10)
+              + ", RMS " + String(error.rms, 10));
+    };
+    auto render = [&](const String& name, const Audio& reference)
+    {
+        auto out = process(*plugin, input, block, [&](int frame)
+        {
+            if (frame == editFrame && name == "automated") set("edited");
+        });
+        writeWav(dir.getChildFile(name + ".wav"), rate, out);
+        compare(name, out, reference, name == "bypass");
+        return out;
+    };
+
+    open();
+    auto* hostIDs = new DynamicObject;
+    for (const auto& [name, id] : ids) hostIDs->setProperty(name, id);
+    results.setProperty("host_ids", var(hostIDs));
+    render("default", defaults);
+
+    for (const auto* endpoint : { "minimum", "maximum" })
+    {
+        open();
+        set(endpoint);
+        const auto out = render(endpoint, read(endpoint));
+        expect(endpoint, endpoint);
+        // At minimum mix the dry signal must survive without any rounding.
+        if (String(endpoint) == "minimum") compare("zero_mix_vs_dry", out, input, true);
+    }
+
+    open();
+    const auto automated = read("automated");
+    check(Error(automated, defaults).peak > 1e-4 && Error(automated, edited).peak > 1e-4,
+          "Automation reference did not exercise a transition");
+    render("automated", automated);
+    expect("edited", "Automation");
+
+    open();
+    set("edited");
+    const auto live = render("edited", edited);
+    expect("edited", "Edit");
+    MemoryBlock state;
+    plugin->getStateInformation(state);
+    check(state.getSize() > 0, "Empty state");
+    results.setProperty("state_bytes", int(state.getSize()));
+    set("default");
+    // VST3 changes reach the processor on the next process call.
+    Audio first(2, block);
+    first.clear();
+    MidiBuffer midi;
+    plugin->processBlock(first, midi);
+    expect("default", "Mutation");
+    plugin->setStateInformation(state.getData(), int(state.getSize()));
+    expect("edited", "In-place recall");
+
+    open();
+    plugin->setStateInformation(state.getData(), int(state.getSize()));
+    expect("edited", "Fresh recall");
+    const auto recalled = render("recall", edited);
+    compare("recall_vs_live", recalled, live, true);
+    auto& bypass = *plugin->getBypassParameter();
+    bypass.setValue(1.0f);
+    render("bypass", input);
+    check(bypass.getValue() == 1.0f, "Bypass failed to engage");
+    bypass.setValue(0.0f);
+    const auto resumed = process(*plugin, input, block);
+    const auto delta = Error(resumed, input).peak;
+    check(bypass.getValue() == 0.0f && delta > 1e-4, "Effect did not resume after bypass");
+    results.setProperty("resumed_max_diff_from_dry", delta);
+    plugin->releaseResources();
+}
+
+int main(int argc, char** argv)
+{
+    ScopedJuceInitialiser_GUI init; // JUCE message manager only. No editor, window or audio device.
+    var report(new DynamicObject);
+    auto& object = *report.getDynamicObject();
+    try
+    {
+        check(argc == 2, "Usage: wave-host-qa /absolute/path/to/job.json");
+        verify(File(argv[1]), object);
+    }
+    catch (const std::exception& e)
+    {
+        object.setProperty("error", String(e.what()));
+    }
+    std::cout << JSON::toString(report, true) << std::endl;
+    return report.hasProperty("error") ? 1 : 0;
+}

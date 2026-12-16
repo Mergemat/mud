@@ -1,0 +1,180 @@
+// Injected before the editor bootstraps. Keep a record of failures even when a
+// view or an event listener throws before the native navigation delegate fires.
+(() => {
+  const errors = [];
+  function record(code, reason, details = {}) {
+    if (errors.length === 20) return;
+    const message = String(reason?.message || reason);
+    errors.push({ code, message, ...details, ...(reason?.stack && { stack: String(reason.stack) }) });
+  }
+  window.addEventListener("error", event => {
+    if (event instanceof ErrorEvent) {
+      record("UI_PAGE", event.error || event.message, {
+        line: event.lineno, column: event.colno, file: event.filename
+      });
+    } else {
+      record("UI_RESOURCE", "Could not load " + (event.target.currentSrc || event.target.src ||
+        event.target.href || event.target.localName));
+    }
+  }, true);
+  window.addEventListener("unhandledrejection", event => record("UI_PROMISE", event.reason));
+  for (const method of ["error", "assert"]) {
+    const original = console[method].bind(console);
+    console[method] = (...args) => {
+      if (method === "error" || !args[0]) {
+        const parts = method === "error" ? args : args.slice(1);
+        record("UI_CONSOLE", parts.map(String).join(" ") || "console." + method);
+      }
+      original(...args);
+    };
+  }
+
+  const rect = element => {
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return { x, y, width, height };
+  };
+  const text = s => (s || "").replace(/\s+/g, " ").trim();
+
+  function label(element, role) {
+    const ids = text(element.getAttribute("aria-labelledby")).split(" ").filter(Boolean);
+    const root = element.getRootNode();
+    const referenced = ids.map(id => root.getElementById(id)?.textContent).join(" ");
+    const labels = Array.from(element.labels || [], node => node.textContent).join(" ");
+    const content = ["button", "link", "switch", "checkbox", "radio", "tab"].includes(role);
+    const button = element.matches("input[type=button],input[type=submit],input[type=reset]");
+    return text(referenced) || text(element.getAttribute("aria-label")) || text(labels) ||
+      (button && text(element.value)) || (content && text(element.textContent)) ||
+      text(element.getAttribute("alt")) || text(element.title);
+  }
+
+  function implicitRole(el) {
+    if (el.matches("input")) {
+      return ({ range: "slider", number: "spinbutton", checkbox: "checkbox", radio: "radio",
+        button: "button", reset: "button", submit: "button", image: "button", search: "searchbox"
+      })[el.type] || "textbox";
+    }
+    if (el.matches("select")) return el.multiple || el.size > 1 ? "listbox" : "combobox";
+    if (el.isContentEditable || el.matches("textarea")) return "textbox";
+    return ({ a: "link", summary: "button" })[el.localName] || el.localName;
+  }
+
+  // Custom views can put controls inside open shadow roots. closest() stops
+  // at a shadow boundary, so include the host as well.
+  function ancestor(el, selector) {
+    while (el) {
+      const match = el.closest(selector);
+      if (match) return match;
+      el = el.getRootNode().host;
+    }
+  }
+
+  function describe(el) {
+    const role = el.getAttribute("role") || implicitRole(el);
+    const box = rect(el);
+    const style = getComputedStyle(el);
+    const hidden = !box.width || !box.height || style.visibility !== "visible";
+    const disabled = el.matches(":disabled") || !!ancestor(el, '[inert],[aria-disabled="true"]');
+    const owner = ancestor(el, "[data-param],[data-wave-param]")?.dataset;
+    const byId = el.id && Object.hasOwn(window.Wave?.values || {}, el.id);
+    return {
+      tag: el.localName, id: el.id, role, label: label(el, role),
+      param: owner?.param || owner?.waveParam || (byId && el.id) || el.getAttribute("name") || null,
+      value: el.getAttribute("aria-valuenow") ?? el.value ?? null,
+      valueText: el.getAttribute("aria-valuetext"),
+      min: el.getAttribute("aria-valuemin") ?? el.getAttribute("min"),
+      max: el.getAttribute("aria-valuemax") ?? el.getAttribute("max"),
+      checked: el.getAttribute("aria-checked") ?? (el.matches('input[type=checkbox],input[type=radio]') ? el.checked : null),
+      pressed: el.getAttribute("aria-pressed") ?? undefined,
+      expanded: el.getAttribute("aria-expanded") ?? undefined,
+      focused: el.getRootNode().activeElement === el,
+      tabIndex: el.tabIndex, disabled, hidden, ariaHidden: !!ancestor(el, '[aria-hidden="true"]'),
+      rect: box, inViewport: !hidden && box.x >= 0 && box.y >= 0 &&
+        box.x + box.width <= innerWidth && box.y + box.height <= innerHeight
+    };
+  }
+
+  function inspect() {
+    const roles = ["button", "checkbox", "combobox", "link", "listbox", "menuitem", "radio",
+      "searchbox", "slider", "spinbutton", "switch", "tab", "textbox"];
+    const selector = ["button", "input:not([type=hidden])", "select", "textarea", "a[href]",
+      "summary", "[tabindex]", '[contenteditable="true"]', ...roles.map(role => `[role="${role}"]`)].join(",");
+    const controls = [], canvases = [];
+    function walk(root) {
+      for (const el of root.querySelectorAll("*")) {
+        if (el.matches(selector)) controls.push(describe(el));
+        if (el.matches("canvas")) canvases.push({
+          id: el.id, label: label(el, "img"), rect: rect(el), pixelWidth: el.width, pixelHeight: el.height
+        });
+        if (el.shadowRoot) walk(el.shadowRoot);
+      }
+    }
+    walk(document);
+    const indexes = predicate => controls.flatMap((c, i) => predicate(c) ? [i] : []);
+    const root = document.documentElement;
+    const { scrollWidth, scrollHeight } = document.scrollingElement || root;
+    return {
+      name: window.Wave?.name, values: window.Wave?.values,
+      geometry: {
+        width: innerWidth, height: innerHeight, devicePixelRatio,
+        scrollWidth, scrollHeight, overflowX: scrollWidth > innerWidth, overflowY: scrollHeight > innerHeight,
+        body: document.body && rect(document.body), canvases
+      },
+      controls,
+      accessibility: {
+        title: document.title, lang: root.lang, controlCount: controls.length,
+        visibleCount: controls.filter(c => !c.hidden).length,
+        unlabeled: indexes(c => !c.hidden && !c.ariaHidden && !c.label),
+        negativeTabIndex: indexes(c => !c.hidden && !c.disabled && !c.ariaHidden && c.tabIndex < 0),
+        focusableAriaHidden: indexes(c => !c.hidden && !c.disabled && c.ariaHidden && c.tabIndex >= 0)
+      }
+    };
+  }
+
+  async function paint() {
+    await document.fonts.ready;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }
+
+  async function run(changes, test) {
+    const wave = window.Wave;
+    let script;
+    if (!Array.isArray(wave?.params) || !wave.values ||
+        ["begin", "set", "end", "subscribe"].some(key => typeof wave[key] !== "function")) {
+      record("UI_BRIDGE", "Expected window.Wave from ./wave ui");
+    } else {
+      for (const { id, value } of changes) {
+        const param = wave.params.find(p => p.id === id);
+        if (!param) record("UI_SET", `Unknown parameter '${id}'`);
+        // Wave's CLI validates actual values against the declared f32 range.
+        else if (Math.fround(value) < Math.fround(param.min) || Math.fround(value) > Math.fround(param.max))
+          record("UI_SET", `${id}=${value} is outside [${param.min}, ${param.max}]`);
+      }
+    }
+    if (!errors.length) {
+      try {
+        for (const { id, value } of changes) {
+          wave.begin(id);
+          try { wave.set(id, value); }
+          finally { wave.end(id); }
+        }
+        await paint();
+      } catch (error) { record("UI_BRIDGE", error); }
+    }
+    if (test && !errors.length) {
+      try {
+        const result = JSON.stringify(await test(), (_, value) => {
+          if (typeof value === "number" && !Number.isFinite(value))
+            throw new Error("The test returned a non-finite number");
+          return value;
+        });
+        if (result === undefined) throw new Error("The test must return a JSON value");
+        script = JSON.parse(result);
+        await paint();
+      } catch (error) { record("UI_SCRIPT", error); }
+    }
+    // A broken page can also leave its DOM or bridge state uninspectable.
+    if (errors.length) return JSON.stringify({ errors });
+    return JSON.stringify({ ...inspect(), script, errors });
+  }
+  Object.defineProperty(window, "__waveUITest", { value: { run, errors } });
+})();
