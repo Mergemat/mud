@@ -3,6 +3,7 @@
 import base64
 import io
 import json
+import math
 import os
 import select
 import struct
@@ -632,6 +633,15 @@ class Stdio(Session):
         self.call("listen", path="corrupt.wav", failure=True)
         self.call("listen", path="dry.wav", offset=0.1, failure=True)
         self.call("listen", path="dry.wav", seconds=10, failure=True)
+
+    def test_listen_decimal_half_frame_and_neighbors(self):
+        with wave.open(str(self.root / "exact.wav"), "wb") as f:
+            f.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
+            f.writeframes(b"\0\0" * 7718 + b"\x20\x01" * 9000)
+        for start, frame in [(math.nextafter(.175, 0.), 7717), (.175, 7718), (math.nextafter(.175, 1.), 7718)]:
+            info, pcm = self.listen(path="exact.wav", offset=start, seconds=.175)
+            self.assertEqual((info["start_frame"], info["frames"]), (frame, 7718))
+            self.assertEqual(pcm[:2], b"\x20\x01" if frame == 7718 else b"\0\0")
 
     def test_clip_formats_and_nonfinite_values(self):
         for width, raw in ((1, b"\0\x80\xc0"), (2, b"\0\x80\0\0\0\x40"),

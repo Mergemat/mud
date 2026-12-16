@@ -6,6 +6,12 @@ Read `null` as unavailable, including an exact zero amplitude converted to dB.
 Use `--json --full` for exact numbers and all bins. Choose `--save out/data.json` for
 large arrays or `--fields` to select values before the CLI shortens its output.
 
+Automation times, duration, audio excerpts and test windows use one rule.
+The nearest frame wins, and exactly halfway rounds toward the later frame.
+At 44.1 kHz a 175 ms boundary selects frame 7718, so an interval ending there
+includes frame 7717. The CLI and JSON test suites preserve the same binary64
+time, even on either side of a tie.
+
 ## WAV inputs
 
 Use little-endian RIFF/WAVE, mono or stereo, 8–192 kHz. Wave accepts

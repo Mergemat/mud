@@ -93,8 +93,9 @@ def samples(raw, fmt):
 
 
 def frames(seconds, rate):
-    # Match Rust f64::round at half-frame boundaries for nonnegative times.
-    return math.floor(seconds * rate + 0.5)
+    # Match audio::nearest_frame for decimal ties and their adjacent times.
+    left = math.floor(seconds * rate)
+    return left + int(seconds >= (left + 0.5) / rate)
 
 
 def listen(path, start, seconds, *, pair=None):

@@ -35,9 +35,19 @@ pub fn check_fft(fft: usize) -> Result<()> {
     );
     Ok(())
 }
+/// Map a nonnegative time to the closest frame, with ties going to the
+/// later frame. Compare in the original units. Multiplication alone can
+/// move a tie (e.g. .175 s at 44100 Hz) or an adjacent time across it.
+pub(crate) fn nearest_frame(seconds: f64, rate: u32) -> usize {
+    let hz = f64::from(rate);
+    let left = (seconds * hz) as usize;
+    let midpoint = (left as f64 + 0.5) / hz;
+    left.saturating_add(usize::from(seconds >= midpoint))
+}
+
 pub fn num_frames(seconds: f64, rate: u32) -> Result<usize> {
     check_rate(rate)?;
-    let n = (seconds * rate as f64).round() as usize;
+    let n = nearest_frame(seconds, rate);
     ensure!(
         (1..=MAX_FRAMES).contains(&n),
         "duration must correspond to 1..{MAX_FRAMES} frames"
@@ -77,7 +87,7 @@ impl Window {
             "expected 0 <= start < end in seconds"
         );
         let end = num_frames(self.end, rate)?;
-        let start = (self.start * f64::from(rate)).round() as usize;
+        let start = nearest_frame(self.start, rate);
         ensure!(start < end, "window contains no samples at {rate} Hz");
         Ok(start..end)
     }
@@ -114,7 +124,7 @@ impl Audio {
         let total = input.frames();
         let rate = input.rate();
         ensure!(offset.is_finite() && offset >= 0., "invalid offset");
-        let start = (offset * rate as f64).round() as usize;
+        let start = nearest_frame(offset, rate);
         ensure!(start < total, "offset exceeds input duration");
         let count = match seconds {
             Some(t) => num_frames(t, rate)?.min(total - start),
@@ -349,7 +359,7 @@ pub fn events(c: &Compiled, raw: &[String], audio: &Audio) -> Result<Vec<Event>>
             .split_once(':')
             .context("expected --at seconds:param=value")?;
         let time = at.parse::<f64>()?;
-        let offset = (time * audio.rate as f64).round() as usize;
+        let offset = nearest_frame(time, audio.rate);
         ensure!(
             time >= 0. && offset < audio.frames(),
             "automation time outside render"
@@ -486,5 +496,45 @@ impl Instance<'_> {
             }
         }
         Ok(elapsed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_and_cli_times_select_the_same_sample() {
+        for rate in [44100, 48000, 96000, 192000] {
+            for i in (0..100_000).step_by(137) {
+                let middle = (i as f64 + 0.5) / f64::from(rate);
+                for time in [middle.next_down(), middle, middle.next_up()] {
+                    let text = time.to_string();
+                    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+                    assert_eq!(
+                        nearest_frame(json.as_f64().unwrap(), rate),
+                        nearest_frame(text.parse().unwrap(), rate),
+                        "{text} at {rate} Hz"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn half_frames_distinguish_adjacent_times_at_all_common_rates() {
+        for rate in [
+            8000, 11025, 22050, 44100, 48000, 88200, 96000, 176400, 192000,
+        ] {
+            for i in (0..10_000).chain([MAX_FRAMES - 1, MAX_FRAMES, 1_000_000_000]) {
+                let middle = (i as f64 + 0.5) / f64::from(rate);
+                assert_eq!(nearest_frame(middle.next_down(), rate), i);
+                assert_eq!(nearest_frame(middle, rate), i + 1);
+                assert_eq!(nearest_frame(middle.next_up(), rate), i + 1);
+            }
+        }
+        for invalid in [0., -1., f64::NAN, f64::INFINITY, f64::MAX] {
+            assert!(num_frames(invalid, 48000).is_err());
+        }
     }
 }

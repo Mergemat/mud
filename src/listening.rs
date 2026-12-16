@@ -41,7 +41,7 @@ pub fn focus(r: &Focus) -> Result<Value> {
         r.offset.is_finite() && r.offset >= 0.,
         "offset must be a finite, non-negative time"
     );
-    let start = (r.offset * a.rate as f64).round() as usize;
+    let start = audio::nearest_frame(r.offset, a.rate);
     ensure!(start < a.frames(), "offset exceeds input duration");
     let n = r
         .seconds
@@ -107,7 +107,7 @@ pub(crate) fn listening_clip(a: &Audio, b: &Audio, event: f64) -> (Audio, Value)
     let rate = a.rate as usize;
     let length = (rate * 5 / 4).min(a.frames());
     let gap = rate / 10;
-    let center = (event * rate as f64).round() as usize;
+    let center = audio::nearest_frame(event, a.rate);
     let start = center.saturating_sub(length / 2).min(a.frames() - length);
     let fade = (rate / 200).min(length / 4);
     let pair = |a: &[f32], b: &[f32]| {

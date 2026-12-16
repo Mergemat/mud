@@ -2474,3 +2474,113 @@ fn interval_assertions_reject_empty_or_misleading_bounds() {
         );
     }
 }
+
+#[test]
+fn decimal_half_frames_align_measurement_automation_and_audio() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let tone = ok(
+        d,
+        &[
+            "generate",
+            "sine",
+            "--rate",
+            "44100",
+            "--freq",
+            "11025",
+            "--amp",
+            ".5",
+            "--seconds",
+            "0.175",
+            "--out",
+            "quarter.wav",
+        ],
+    );
+    assert_eq!(tone["frames"], 7718);
+    // 0.175 * 44100 is exactly 7717.5. The quarter-rate sine peaks on odd samples.
+    let measured = ok(
+        d,
+        &[
+            "compare",
+            "quarter.wav",
+            "quarter.wav",
+            "--window",
+            ".17497..0.175",
+            "--fields",
+            "windows.0.start_frame,windows.0.end_frame,windows.0.a.peak_dbfs",
+        ],
+    );
+    assert_eq!(measured["windows.0.start_frame"], 7716);
+    assert_eq!(measured["windows.0.end_frame"], 7718);
+    assert!((measured["windows.0.a.peak_dbfs"].as_f64().unwrap() + 6.020599913).abs() < 1e-8);
+
+    fs::write(
+        d.join("Edge.wave"),
+        r#"plugin Edge "Wedg" {
+        param gate: Float = 0 in 0..1;
+        process { output = gate; }
+    }"#,
+    )
+    .unwrap();
+    // The suite JSON and the CLI render must agree even on the adjacent f64 values.
+    let half = 0.175_f64;
+    for (t, frame) in [
+        (half.next_down(), 7717),
+        (half, 7718),
+        (half.next_up(), 7718),
+    ] {
+        let at = format!("{t}:gate=1");
+        let rendered = ok(
+            d,
+            &[
+                "render",
+                "Edge.wave",
+                "--seconds",
+                "0.2",
+                "--rate",
+                "44100",
+                "--at",
+                &at,
+                "--signal",
+                "silence",
+                "--out",
+                "edge.wav",
+            ],
+        );
+        assert_eq!(rendered["faults"], 0);
+        let peak = ok(d, &["analyze", "edge.wav", "--fields", "peak_frame"]);
+        assert_eq!(peak["peak_frame"], frame);
+        let end = (frame + 1) as f64 / 44100.;
+        fs::write(
+            d.join("Edge.test.json"),
+            json!([{
+                "name":"edge", "signal":"silence", "seconds":0.2, "rate":44100, "at":[at],
+                "windows":[{"start":0., "end":t, "expect":{"peak":[0,0]}},
+                           {"start":t, "end":end, "expect":{"frames":[1,1], "peak":[1,1]}}]
+            }])
+            .to_string(),
+        )
+        .unwrap();
+        let result = ok(d, &["test", "Edge.wave", "--case", "edge", "--full"]);
+        assert_eq!(result["cases"][0]["windows"][1]["start_frame"], frame);
+        for cmd in ["listen", "focus"] {
+            let file = format!("{cmd}.wav");
+            let r = ok(
+                d,
+                &[
+                    cmd,
+                    "edge.wav",
+                    "--offset",
+                    &t.to_string(),
+                    "--seconds",
+                    "0.000023",
+                    "--out",
+                    &file,
+                ],
+            );
+            assert_eq!(r["frames"], 1);
+            let v = ok(d, &["analyze", &file, "--fields", "peak"]);
+            assert!((1. - v["peak"].as_f64().unwrap()).abs() < 1.0e-6);
+        }
+    }
+}
