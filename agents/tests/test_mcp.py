@@ -351,6 +351,14 @@ class Stdio(Session):
         self.assertNotIn("--full", args)
         self.assertFalse(grid(hop=938)["auto_hop"])
 
+    def test_peak_case_replay_and_publication(self):
+        options = dict(path="Probe.wave", replay="48000/31", out="stress.wav")
+        self.call("test", path="Probe.wave", replay="bad", failure=True)
+        self.call("test", **options, fields=["missing"], failure=True)
+        measured = self.call("test", **options, fields=["checks", "stress.case", "output"])
+        self.assertEqual(measured, {"ok": True, "checks": 1, "stress.case": "48000/31", "output": "stress.wav"})
+        self.call("test", **options, failure=True)
+
     def test_large_pages_and_work_limits(self):
         for tool in ("inspect", "symbols"):
             data = self.call(tool, path="Probe.wave", offset=598, limit=3)

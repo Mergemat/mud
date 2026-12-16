@@ -224,7 +224,9 @@ tool("bench", "Benchmark callbacks", "Measure native callback timing and deadlin
           iterations=integer("Measured callback count.", 10, 100000, 20000)), ["path"],
      dict(callback_ns="object", compile_ns="object", deadline_misses="integer"))
 tool("test", "Test a plugin", "Run built-in checks and the plugin's sibling .test.json suite, if present.",
-     dict(path=PLUGIN), ["path"], dict(checks="integer", faults="integer", cases="array"))
+     dict(path=PLUGIN, replay=string("Run only one stress.case, e.g. 48000/31.", pattern=r"^[0-9]{5,6}/[0-9]{2,4}$"),
+          out=OUT, fields=LAB_OPTIONS["fields"]), ["path"],
+     dict(checks="integer", faults="integer", cases="array", stress="object", output="string"))
 
 
 # Keep the same input constraints in both profiles. Leave field-by-field prose,
@@ -234,7 +236,7 @@ DEFAULT = {
     "audition": "Compare a .wave plugin with a demo, signal or WAV input. Preview matched A/B audio or plot. Omit out unless saving a new directory.",
     "probe": "Gain, phase and distortion. hz and db list tones and dBFS/tone. together fits chords. vary sweeps controls. rates replaces rate. window is [[start,end],…] seconds instead of warmup/seconds. fields selects rows.",
     "listen": "Read WAV audio at offset in seconds. Up to 3 s or 96000 frames.",
-    "test": "Run native checks and any sibling .test.json suite.",
+    "test": "Run checks and sibling .test.json. Save peak case to out, or repeat one stress.case with replay.",
     "skill": "Read the built-in Wave reference.",
 }
 
@@ -641,7 +643,7 @@ def execute(name, arguments, cancelled, *, brief=False):
     else:
         path = cli.input_file(args["path"], ".wave")
         argv.append(path)
-        if command == "test":
+        if command == "test" and "replay" not in args:
             # Wave automatically reads a sibling suite, even without --suite.
             suite = cli.local(path.with_suffix(".test.json"))
             if suite.exists() and (not suite.is_file() or suite.stat().st_size > 256 * 1024):
@@ -665,17 +667,21 @@ def execute(name, arguments, cancelled, *, brief=False):
 
     if command in ("compare", "probe", "sweep", "decay"):
         argv.extend(projection(args))
+    if command == "test" and "fields" in args and "out" not in args:
+        argv.extend(["--fields", ",".join(args["fields"])])
     # Never forward arbitrary flags or allow callers to name an executable.
     for key in ("rate", "seconds", "freq", "amp", "seed", "block", "fft", "hop", "iterations",
-                "tap", "tail", "channel", "hz", "query", "low", "high", "bpm", "db", "warmup"):
+                "tap", "tail", "channel", "hz", "query", "low", "high", "bpm", "db", "warmup", "replay"):
         if key in args:
             value = args[key]
             argv.extend(["--" + key, ",".join(map(str, value)) if isinstance(value, list) else str(value)])
     for key, value in args.get("set", {}).items():
         argv.extend(["--set", f"{key}={value}"])
-    if command in ("render", "generate", "focus", "audition"):
+    if command in ("render", "generate", "focus", "audition") or command == "test" and "out" in args:
         with cli.staged(argv, args.get("out"), args.get("preview"), cancelled) as (data, media):
-            if command in ("focus", "audition"):
+            if command == "test" and "fields" in args:
+                data = requested_fields(data, args["fields"])
+            elif command in ("focus", "audition"):
                 data = measurement(command, data, args, arguments)
             elif isinstance(data.get("metrics"), dict):
                 data["metrics"] = round_values(compact("analyze", data["metrics"]), 6)
@@ -687,7 +693,7 @@ def execute(name, arguments, cancelled, *, brief=False):
     # full rows before selecting, including measurements beyond a short table.
     local_compare = command == "compare" and ("window" in args or "bands" in args)
     summary = ((command in SUMMARIES or local_compare) and not {"fields", "precision"}.intersection(arguments)
-               or brief_inspect)
+               or brief_inspect or command == "test" and "fields" not in args)
     brief_levels = command == "analyze" and not {"fields", "precision"}.intersection(args)
     if args.get("plot"):
         data, media = cli.plotted(argv, cancelled, summary=summary or brief_levels)

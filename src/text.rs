@@ -506,15 +506,37 @@ pub fn format(action: &Action, v: &Value, full: bool) -> String {
         Harmonics { .. } => harmonics(v),
         Compare { .. } => compare(v),
         Test { .. } => {
-            let mut out = format!(
-                "{}  {} checks passed  {} faults  max block Δ {}  stress peak {}  {} frames",
-                s("name"),
-                s("checks"),
-                s("faults"),
-                s("max_block_delta"),
-                f("stress_peak"),
-                s("stress_frames")
-            );
+            let mut out = if v["replay"] == true {
+                format!(
+                    "{}  stress replay  {} faults  {} frames",
+                    s("name"),
+                    s("faults"),
+                    s("stress_frames")
+                )
+            } else {
+                format!(
+                    "{}  {} checks passed  {} faults  max block Δ {}  {} frames",
+                    s("name"),
+                    s("checks"),
+                    s("faults"),
+                    s("max_block_delta"),
+                    s("stress_frames")
+                )
+            };
+            if let Some(stress) = v.get("stress") {
+                let _ = write!(
+                    out,
+                    "\nstress peak {}  {} dBFS  {} frame {}  --replay {}",
+                    decimal(&v["stress_peak"], 6),
+                    decimal(&stress["peak_dbfs"], 3),
+                    val(stress, "channel"),
+                    val(stress, "frame"),
+                    val(stress, "case")
+                );
+                if let Some(path) = v["output"].as_str() {
+                    let _ = write!(out, "\n{path}");
+                }
+            }
             for case in array(&v["cases"]) {
                 let _ = write!(out, "\n{}  {}", val(case, "name"), val(case, "values"));
             }

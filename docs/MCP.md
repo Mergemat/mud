@@ -186,7 +186,7 @@ All 24 tools are available with `--all-tools`. Inputs use declared parameter uni
 | `wave_sweep` | Compare `vary` combinations on a plugin `path` with a fixed `input` WAV or generated `signal`. Optional `set`, `tail`, `seconds`, `rate`, `block` and `bpm`. |
 | `wave_decay` | Measure activity, events and energy decay in a WAV `path`. Request `events` or `crossings` for detail. |
 | `wave_bench` | Time native callbacks and compilation for `path`. Set `rate`, `block`, `iterations`, `set` and `automate`. Compare runs under matching conditions. |
-| `wave_test` | Run built-in plugin checks for `path`, including the sibling `.test.json` suite when present. |
+| `wave_test` | Run built-in plugin checks for `path` and the sibling `.test.json` suite. Use `fields` to inspect `stress.initial`, `stress.target` and `stress.change_frame`. Pass a previous `stress.case` as `replay` to run only that case. Optional `out` saves the peak case to a new WAV. |
 
 Generated sources default to two seconds at 48 kHz, 1 kHz oscillator frequency and 0.5 amplitude. A render without a source uses a sine. For a WAV input the default is the entire file at its own rate. Use `offset` and `seconds` to select an input region and omit `amp`, `freq` and `seed`. A timed change such as `"at":[{"seconds":0.25,"id":"trim","value":-12}]` applies relative to the start of the render. A positive `tail` appends silence before processing. Render returns compact metrics. To inspect the full dynamics timeline or choose specific measurements, run `wave_analyze` on the output file with `fields`.
 

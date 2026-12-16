@@ -294,6 +294,12 @@ enum Action {
         file: PathBuf,
         #[arg(long)]
         suite: Option<PathBuf>,
+        /// Run just this automation case from the stress grid, e.g. 48000/31
+        #[arg(long, value_name = "RATE/BLOCK", conflicts_with = "suite")]
+        replay: Option<verify::StressId>,
+        /// Save the output of the highest-peak automation case as a float WAV
+        #[arg(long, value_name = "WAV")]
+        out: Option<PathBuf>,
     },
     /// Measure callback distribution and compile time
     Bench {
@@ -959,7 +965,20 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             v
         }
         Listen(request) => request.write()?,
-        Test { file, suite } => verify::test(file, suite.as_deref())?,
+        Test {
+            file,
+            suite,
+            replay,
+            out,
+        } => {
+            if let Some(target) = out {
+                protect(file, target)?;
+                if let Some(p) = suite {
+                    protect(p, target)?
+                }
+            }
+            verify::test(file, suite.as_deref(), *replay, out.as_deref())?
+        }
         Bench {
             file,
             bpm,

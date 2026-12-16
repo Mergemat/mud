@@ -29,7 +29,7 @@ pub use tones::{carriers, harmonics};
 mod tests;
 
 /// dB relative to amplitude 1. Undefined magnitudes are represented as JSON null.
-fn db(amplitude: f64) -> Option<f64> {
+pub fn db(amplitude: f64) -> Option<f64> {
     (amplitude > 0.0 && amplitude.is_finite()).then(|| 20.0 * amplitude.log10())
 }
 

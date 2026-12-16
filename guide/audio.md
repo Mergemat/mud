@@ -68,6 +68,12 @@ Optional `Name.test.json` sits beside `Name.wave`. Each case specifies an input 
 
 Use dotted keys for nested numeric results, such as dynamics.balance_db or band_power_fractions.3. The latency_samples metric reports declared delay. Add "align": true to the case to compensate FFT or oversampling delay. Set `bpm` to simulate host tempo. Additional case keys are `rate`, `block`, `amp`, `freq`, `tap`, `set` (array, e.g. `["level=-3"]`) and `at` (array, e.g. `["1:level=-6"]`). Use `wave test FILE` to run all cases plus the built-in checks.
 
+## Stress replay
+
+`wave test FILE --out worst.wav` writes the float stereo output of the highest-peak automation run. Inspect `--fields stress` for the peak frame and channel, noise seed and amplitude, initial settings, targets and exact change frame. The raw WAV includes latency. `wave analyze worst.wav --at SECONDS` measures a neighborhood.
+
+Use the reported case, e.g. `wave test FILE --replay 48000/31 --out again.wav`. A replay runs only that rate and block pair, skipping the sibling suite and reset comparisons. Keep the parameter order, ranges and latency unchanged to repeat the same stimulus across DSP edits. The stress peak is a sample peak across a finite set of cases. It gives no upper bound on true peak. Check real signals too.
+
 ## Fields
 
 `--json` selects JSON, `--json --full` expands raw arrays. `--fields metrics.lufs,metrics.true_peak_dbtp` selects render metrics. For `analyze` the same fields are top level. Use `--save out/file.json` to keep full precision without dumping bins into chat.

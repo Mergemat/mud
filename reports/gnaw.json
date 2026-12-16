@@ -1,0 +1,135 @@
+{
+  "plugin": "Gnaw",
+  "checks": 48,
+  "highest": {
+    "case": "192000/64",
+    "frames": 15432,
+    "peak": 0.8114219903945923,
+    "peak_frame": 75
+  },
+  "matching_cases": [
+    {
+      "case": "44100/31",
+      "frames": 44172,
+      "peak": 0.660226583480835,
+      "peak_frame": 11919
+    },
+    {
+      "case": "44100/64",
+      "frames": 3600,
+      "peak": 0.8094476461410522,
+      "peak_frame": 256
+    },
+    {
+      "case": "44100/257",
+      "frames": 3600,
+      "peak": 0.6401165723800659,
+      "peak_frame": 2449
+    },
+    {
+      "case": "44100/1024",
+      "frames": 3600,
+      "peak": 0.7358529567718506,
+      "peak_frame": 3111
+    },
+    {
+      "case": "48000/31",
+      "frames": 48072,
+      "peak": 0.660226583480835,
+      "peak_frame": 11919
+    },
+    {
+      "case": "48000/64",
+      "frames": 3912,
+      "peak": 0.7701345682144165,
+      "peak_frame": 774
+    },
+    {
+      "case": "48000/257",
+      "frames": 3912,
+      "peak": 0.6401165723800659,
+      "peak_frame": 2449
+    },
+    {
+      "case": "48000/1024",
+      "frames": 3912,
+      "peak": 0.7625049352645874,
+      "peak_frame": 2222
+    },
+    {
+      "case": "96000/31",
+      "frames": 96072,
+      "peak": 0.6733975410461426,
+      "peak_frame": 31812
+    },
+    {
+      "case": "96000/64",
+      "frames": 7752,
+      "peak": 0.7707564234733582,
+      "peak_frame": 1375
+    },
+    {
+      "case": "96000/257",
+      "frames": 7752,
+      "peak": 0.6476631164550781,
+      "peak_frame": 6685
+    },
+    {
+      "case": "96000/1024",
+      "frames": 7752,
+      "peak": 0.7806202173233032,
+      "peak_frame": 5468
+    },
+    {
+      "case": "192000/31",
+      "frames": 192072,
+      "peak": 0.6733975410461426,
+      "peak_frame": 31812
+    },
+    {
+      "case": "192000/64",
+      "frames": 15432,
+      "peak": 0.8114219903945923,
+      "peak_frame": 75
+    },
+    {
+      "case": "192000/257",
+      "frames": 15432,
+      "peak": 0.660226583480835,
+      "peak_frame": 11919
+    },
+    {
+      "case": "192000/1024",
+      "frames": 15432,
+      "peak": 0.7130005359649658,
+      "peak_frame": 8564
+    }
+  ],
+  "matching_stereo_frames": 472476,
+  "comparison": "Whole stereo float WAVs byte for byte with independent wave render plus raw peak scans",
+  "method": "Seven warm process pairs in alternating order. Grid includes sibling suite.",
+  "wall_ms": {
+    "grid": [
+      631.846,
+      631.524,
+      634.2,
+      633.312,
+      636.255,
+      635.867,
+      638.111
+    ],
+    "replay": [
+      9.047,
+      8.514,
+      9.368,
+      8.86,
+      9.1,
+      8.792,
+      8.922
+    ]
+  },
+  "median_ms": {
+    "grid": 634.2,
+    "replay": 8.922
+  }
+}

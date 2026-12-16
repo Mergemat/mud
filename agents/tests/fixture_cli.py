@@ -139,6 +139,15 @@ def main():
         if filename == "noisy.wave":
             sys.stderr.write("x" * 300000)
         result.update(name="Probe")
+    if command == "test":
+        replay = "--replay" in args
+        key = args[args.index("--replay")+1] if replay else "48000/31"
+        result.update(stress={"case": key, "frame": 400, "initial": {"level": 0}},
+                      checks=1 if replay else 36, faults=0, stress_peak=.5)
+        if "--out" in args:
+            target = Path(args[args.index("--out")+1])
+            write_float_wav(target)
+            result.update(output=str(target), frames=4800, rate=48000)
     if command in ("render", "generate"):
         target = Path(args[args.index("--out") + 1])
         write_float_wav(target)

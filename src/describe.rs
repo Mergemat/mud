@@ -19,8 +19,8 @@ fn help(name: &str) -> (&'static str, &'static str) {
             "First compiler diagnostic on stderr with code, file, line and column. Success is silent. Run on the plugin entry even when editing included fragments.",
         ),
         "test" => (
-            "FILE [--suite Name.test.json]",
-            "Checks reset, block boundaries and parameter extremes. Adds Name.test.json when present. Each case takes name, signal, optional set/at arrays and expect, a map of numeric analyze metrics to inclusive [lo,hi]. Supports dotted keys and latency_samples. Set align to true to remove spectral latency.",
+            "FILE [--suite Name.test.json | --replay RATE/BLOCK] [--out stress.wav]",
+            "Checks reset, block boundaries and parameter extremes. --out saves the highest-peak automation run. --fields stress includes the exact initial and target settings. --replay 48000/31 runs one case, skipping suite and block comparisons. Adds Name.test.json when present. Each case takes name, signal, optional set/at arrays and expect, a map of numeric analyze metrics to inclusive [lo,hi]. Supports dotted keys and latency_samples. Set align to true to remove spectral latency.",
         ),
         "render" => (
             "FILE --signal demo --seconds 10 --align --out wet.wav",

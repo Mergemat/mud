@@ -11,6 +11,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, hint::black_box, path::Path, time::Instant};
 
+mod stress;
+pub use stress::StressId;
+
 fn distribution(mut ns: Vec<u64>) -> Value {
     ns.sort_unstable();
     let percentile = |frac: f64| ns[((ns.len() - 1) as f64 * frac).round() as usize];
@@ -178,15 +181,26 @@ fn run_case(case: &Case, c: &Compiled, engine: &Engine) -> Result<Value> {
     Ok(json!({"name":case.name,"values":values}))
 }
 
-pub fn test(path: &Path, suite: Option<&Path>) -> Result<Value> {
+pub fn test(
+    path: &Path,
+    suite: Option<&Path>,
+    replay: Option<StressId>,
+    out: Option<&Path>,
+) -> Result<Value> {
     let c = compiler::compile(path)?;
     let engine = Engine::load(&c)?;
     let mut cases = vec![];
     let mut sample_count = 0;
-    let mut biggest = 0f32;
+    let mut stress = stress::Stress::default();
     let mut max_delta = 0f32;
     let mut checks = 0;
-    for rate in [44100, 48000, 96000, 192000] {
+    if let Some(id) = replay {
+        let frames = stress.run(id, &c, &mut engine.prepare(id.rate)?, out.is_some())?;
+        let mut result = json!({"name":c.name,"checks":1,"replay":true,"stress_frames":frames,"max_block_delta":null,"cases":[],"faults":0});
+        stress.report(&c, out, &mut result)?;
+        return Ok(result);
+    }
+    for rate in stress::RATES {
         let mut kernel = engine.prepare(rate)?;
         let mut input = Audio::generate(
             "noise",
@@ -210,7 +224,7 @@ pub fn test(path: &Path, suite: Option<&Path>) -> Result<Value> {
             kernel.faults() == 0,
             "invalid output or state at {rate} Hz, default settings"
         );
-        for (index, block) in [1, 31, 64, 257, 1024].into_iter().enumerate() {
+        for (index, block) in stress::BLOCKS.into_iter().enumerate() {
             let mut probe = input.clone();
             kernel.render(
                 &mut probe,
@@ -239,45 +253,8 @@ pub fn test(path: &Path, suite: Option<&Path>) -> Result<Value> {
             if index == 0 {
                 continue;
             }
-            // Cover both boundaries at every rate, including live changes.
-            let mut probe = Audio::generate(
-                "noise",
-                if index == 1 { 1.0 } else { 0.08 } + c.latency_samples as f64 / rate as f64,
-                rate,
-                1000.,
-                0.6,
-                29,
-            )?;
-            let mut values = params.clone();
-            let mut events = vec![];
-            for (i, p) in c.params.iter().enumerate() {
-                let (v1, v2) = if (i * index + index / 2) % 2 == 0 {
-                    (p.min, p.max)
-                } else {
-                    (p.max, p.min)
-                };
-                values[i] = v1;
-                events.push((probe.frames() / 3, audio::Change::Control(i, v2)));
-            }
-            kernel.render(
-                &mut probe,
-                audio::Pass {
-                    params: values,
-                    block,
-                    events: &events,
-                    ..Default::default()
-                },
-            )?;
-            ensure!(
-                kernel.faults() == 0,
-                "{} non-finite recoveries in automation at {rate} Hz, block {block}",
-                kernel.faults()
-            );
-            for &v in probe.left.iter().chain(&probe.right) {
-                ensure!(v.is_finite(), "non-finite output");
-                biggest = biggest.max(v.abs());
-            }
-            sample_count += probe.frames();
+            sample_count +=
+                stress.run(StressId::at(rate, index), &c, &mut kernel, out.is_some())?;
             checks += 1;
         }
     }
@@ -290,7 +267,7 @@ pub fn test(path: &Path, suite: Option<&Path>) -> Result<Value> {
             cases.push(run_case(&case, &c, &engine)?);
         }
     }
-    Ok(
-        json!({"name":c.name,"checks":checks+cases.len(),"stress_frames":sample_count,"max_block_delta":max_delta,"stress_peak":biggest,"faults":0,"cases":cases}),
-    )
+    let mut result = json!({"name":c.name,"checks":checks+cases.len(),"stress_frames":sample_count,"max_block_delta":max_delta,"faults":0,"cases":cases});
+    stress.report(&c, out, &mut result)?;
+    Ok(result)
 }

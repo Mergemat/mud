@@ -1819,3 +1819,107 @@ fn spectrogram_pages_match_points_and_never_guess_the_grid() {
         ],
     );
 }
+
+#[test]
+fn peak_case_replays_through_the_public_render_interface() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    fs::write(
+        d.join("Edge.wave"),
+        r#"plugin Edge "Edg1" {
+        oversample 4;
+        param amount: Float = 1 in 0..3 smooth 2ms;
+        param trim: dB = 0dB in -20dB..6dB smooth 20ms;
+        process { output = input * amount * gain(trim); }
+    }"#,
+    )
+    .unwrap();
+    let suite = ok(d, &["test", "Edge.wave", "--out", "worst.wav", "--full"]);
+    let stress = &suite["stress"];
+    assert_eq!(suite["checks"], 36);
+    let key = stress["case"].as_str().unwrap();
+    let replay = ok(
+        d,
+        &[
+            "test",
+            "Edge.wave",
+            "--replay",
+            key,
+            "--out",
+            "replay.wav",
+            "--full",
+        ],
+    );
+    assert_eq!(replay["stress"], *stress);
+    assert_eq!(replay["checks"], 1);
+    let rate = stress["rate"].as_f64().unwrap();
+    let seconds = stress["frames"].as_f64().unwrap() / rate;
+    let at = stress["change_frame"].as_f64().unwrap() / rate;
+    let command = vec![
+        "render".into(),
+        "Edge.wave".into(),
+        "--signal".into(),
+        stress["signal"].as_str().unwrap().to_string(),
+        "--amp".into(),
+        stress["amp"].to_string(),
+        "--seed".into(),
+        stress["seed"].to_string(),
+        "--rate".into(),
+        stress["rate"].to_string(),
+        "--block".into(),
+        stress["block"].to_string(),
+        "--seconds".into(),
+        seconds.to_string(),
+        "--out".into(),
+        "explicit.wav".into(),
+    ];
+    let mut command = command;
+    for name in ["amount", "trim"] {
+        command.extend([
+            "--set".into(),
+            format!("{name}={}", stress["initial"][name]),
+            "--at".into(),
+            format!("{at}:{name}={}", stress["target"][name]),
+        ]);
+    }
+    let render = ok(d, &command.iter().map(String::as_str).collect::<Vec<_>>());
+    assert_eq!(render["latency_samples"], 72);
+    let expected = fs::read(d.join("explicit.wav")).unwrap();
+    for output in ["replay.wav", "worst.wav"] {
+        assert!(
+            fs::read(d.join(output)).unwrap() == expected,
+            "different WAV {output}"
+        );
+    }
+    let measured = ok(
+        d,
+        &[
+            "analyze",
+            "explicit.wav",
+            "--fields",
+            "peak,peak_frame,peak_dbfs",
+        ],
+    );
+    assert_eq!(measured["peak_frame"], stress["frame"]);
+    assert_eq!(measured["peak"], suite["stress_peak"]);
+    assert_eq!(measured["peak_dbfs"], stress["peak_dbfs"]);
+    for key in ["48000/1", "1000/31", "48000/abc", "0", "48000/99999"] {
+        fail(
+            d,
+            &[
+                "test",
+                "Edge.wave",
+                "--replay",
+                key,
+                "--out",
+                "explicit.wav",
+            ],
+        );
+    }
+    assert!(fs::read(d.join("explicit.wav")).unwrap() == expected);
+    fs::write(d.join("Edge.test.json"), "not a suite").unwrap();
+    fail(d, &["test", "Edge.wave", "--out", "failure.wav"]);
+    assert!(!d.join("failure.wav").exists());
+    let isolated = ok(d, &["test", "Edge.wave", "--replay", "48000/31"]);
+    assert_eq!(isolated["stress"]["case"], "48000/31");
+}

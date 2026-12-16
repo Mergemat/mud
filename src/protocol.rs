@@ -155,6 +155,14 @@ fn shrink(v: &mut Value) {
                     }
                 }
             }
+            if let Some(stress) = map.get_mut("stress").and_then(Value::as_object_mut) {
+                stress.retain(|key, _| {
+                    matches!(
+                        key.as_str(),
+                        "case" | "frame" | "time_s" | "channel" | "peak_dbfs" | "change_frame"
+                    )
+                });
+            }
             if map.contains_key("selection")
                 && map.contains_key("hop_seconds")
                 && map.contains_key("dbfs")
@@ -838,6 +846,10 @@ impl Display {
             "command",
             "name",
             "code",
+            "checks",
+            "stress_peak",
+            "stress",
+            "max_block_delta",
             "param_count",
             "symbol_count",
             "latency_samples",

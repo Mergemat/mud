@@ -142,7 +142,14 @@ async def exercise(client, root, live, all_tools):
     if live:
         guide = await call("skill", topic="Wave.onSpectrum")
         assert guide["source"] == "views.md" and "2,049 bins" in guide["text"]
-    await call("test", path=plugin)
+    checked = await call("test", path=plugin)
+    key = checked["stress"]["case"]
+    stress = await call("test", path=plugin, fields=["stress.initial", "stress_peak"], replay=key)
+    assert "level" in stress["stress.initial"]
+    bounce = await call("test", path=plugin, replay=key, out="stress.wav")
+    assert bounce["output"] == "stress.wav" and bounce["checks"] == 1
+    assert bounce["stress_peak"] == stress["stress_peak"]
+    assert bounce["stress"]["frame"] == checked["stress"]["frame"]
     probe = await call("probe", path=plugin, hz=[997, 3200], db=[-12, -6], together=True,
                        vary={"level": [0.25, 0.5]}, set={"scale": 0.5}, bpm=90, plot=True)
     assert probe["count"] == 8 and len(probe["table"]) == 8 and probe["runs"] == 4
