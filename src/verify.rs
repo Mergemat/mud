@@ -208,7 +208,7 @@ fn run_case(case: &Case, c: &Compiled, engine: &Engine) -> Result<(Value, Audio)
         intervals.push(range);
     }
     let plan = bands::Plan::new(case, &audio, &intervals)?;
-    let dry = plan.active().then(|| audio.clone());
+    let dry = plan.needs_dry().then(|| audio.clone());
     let events = audio::events(c, &case.at, &audio)?;
     let mut k = engine.prepare(audio.rate)?;
     let tap = case
@@ -257,9 +257,7 @@ fn run_case(case: &Case, c: &Compiled, engine: &Engine) -> Result<(Value, Audio)
         case.name,
         k.faults()
     );
-    if let Some(reference) = dry {
-        plan.check(&reference, &audio, &mut result)?;
-    }
+    plan.check(dry.as_ref(), &audio, &mut result)?;
     Ok((result, audio))
 }
 

@@ -438,3 +438,75 @@ wave test examples/Lumen.wave --case "Keep air above the target" --fields cases.
 
 For windows, query `cases.0.windows.0.bands`. A failed gain assertion names the
 frame range, frequency range, channel, measurement and expected bounds.
+
+## Test power outside a band
+
+A delay time change can bend a steady note. To catch that change, render
+a sine through the automation and limit the fraction of output power outside
+a range around the note. Here a 440 Hz tone must keep the power outside
+380–500 Hz below −28 dB relative to total output power, about 0.16%.
+
+```json
+[{
+  "name": "keep the note steady",
+  "signal": "sine", "rate": 48000, "freq": 440, "seconds": 0.8,
+  "windows": [
+    {"start": 0.10, "end": 0.34, "bands": [{"hz": [380, 500], "outside_db": [-120, -28]}]},
+    {"start": 0.34, "end": 0.58, "bands": [{"hz": [380, 500], "outside_db": [-120, -28]}]}
+  ]
+}]
+```
+
+Add the plug-in's `at` events to the case. Center a window on each event
+because the Hann taper gives both endpoints zero weight. A steady 440 Hz
+reference in the first window measures about −74.13 dB. Harmonics, noise
+and modulation can all raise the reading. Listen to the same interval to
+identify the cause.
+
+Use exactly one of `gain_db` or `outside_db` per entry. Both can appear in
+separate entries of the same case or window. The case `fft` option applies
+only to gain checks and requires at least one. An `outside_db` check uses
+the rendered samples alone. The default `stereo` sums L and R powers, so
+opposite polarity retains its energy. Select `left`, `right`, `mid` or
+`side` with `channel`. Mid and side use (L+R)/2 and (L−R)/2.
+
+Wave applies a symmetric Hann to exactly N frames, then sums squared
+magnitudes of the nonnegative FFT bins without doubling interior bins.
+The passband includes both endpoints. For a stereo array `x` containing
+the selected rendered frames, this NumPy calculation reproduces the ratio.
+Multiplying the integer bin index by the rate before dividing by N keeps
+bin 120 exactly at 500 Hz for the 11,520-frame windows above.
+
+```python
+p = np.sum(abs(np.fft.rfft(np.hanning(len(x))[:, None] * x, axis=0))**2, axis=1)
+hz = np.arange(len(p)) * rate / len(x)
+outside_fraction = p[(hz < 380) | (hz > 500)].sum() / p.sum()
+outside_db = 10 * np.log10(max(outside_fraction, 1e-30))
+```
+
+Use 16–262,144 frames and a band at least two bin widths wide. Bin spacing
+is the sample rate divided by N. The selected output must reach −120 dBFS
+unweighted RMS and have nonzero power under the taper. Silence fails.
+Read `cases.0.windows.0.bands.0` to see `fft_size`, `bin_hz`, `rms_dbfs`,
+`outside_fraction` and `outside_db`. Both assertion bounds are inclusive.
+At the −300 dB numerical floor, `outside_db_upper_bound` is true. Use
+`[-300, -28]` to allow an arbitrarily small fraction.
+
+## Check a preset bank in mono
+
+A delay can have little average loss while a short echo disappears in mono.
+A single sweep finds the preset, recording and exact interval to hear.
+
+```sh
+./wave sweep examples/Parallax.wave --vary mix=0,0.5,1 --signal demo --signal pink \
+  --seconds 8 --tail 2 --fields worst_mono --save out/matrix.json --plot out/matrix.png
+```
+
+Use `--presets bank.json` for named settings. `worst_mono.row` indexes `rows`
+from zero and `source` identifies the input. The [dynamics measurement](DYNAMICS.md)
+tests consecutive 100 ms intervals, including a shorter last interval, above
+an RMS gate of −60 dBFS. A complete cancellation (`mono_null`) ranks ahead of
+any finite loss. Null in place of a whole finding means no qualifying loss.
+The plot distinguishes clip measurements (circles) from short losses (diamonds).
+Read `--fields rows.settings,rows.worst_mono` for a compact comparison. Both
+columns use the same row order even when the output budget trims their ends.

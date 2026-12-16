@@ -73,9 +73,18 @@ fn band_checks(out: &mut String, scope: &Value) {
             show(&b["hz"][0]),
             show(&b["hz"][1]),
             val(b, "channel"),
-            match b["gain_db"].as_f64() {
-                Some(gain) if gain != 0. && gain.abs() < 0.0005 => format!("{gain:.2e}"),
-                _ => decimal(&b["gain_db"], 3),
+            if let Some(db) = b["outside_db"].as_f64() {
+                let bound = if b["outside_db_upper_bound"] == true {
+                    "≤"
+                } else {
+                    ""
+                };
+                format!("outside {bound}{db:.3}")
+            } else {
+                match b["gain_db"].as_f64() {
+                    Some(gain) if gain != 0. && gain.abs() < 0.0005 => format!("{gain:.2e}"),
+                    _ => decimal(&b["gain_db"], 3),
+                }
             }
         );
     }

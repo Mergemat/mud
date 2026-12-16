@@ -171,3 +171,99 @@ fn later_source_errors_do_not_publish_a_partial_bank() {
     assert_eq!(failure["error"]["message"], "--clips needs a new directory");
     assert_eq!(fs::read_dir(dir.join("out/pairs")).unwrap().count(), 0);
 }
+
+#[test]
+fn worst_fold_retains_the_window_and_preset_even_if_it_falls_outside_the_table() {
+    let temp = tempfile::tempdir().unwrap();
+    let d = temp.path();
+    fs::write(
+        d.join("Fold.wave"),
+        r#"plugin Fold "Fno1" {
+        param flip: Float = 0 in 0..1;
+        process { output = input * (1 - 2 * flip * channel); }
+    }"#,
+    )
+    .unwrap();
+    let mut rows: Vec<_> = (0..14)
+        .map(|i| json!({"name":format!("Trial {i}"),"set":{"flip":0.8}}))
+        .collect();
+    rows.push(json!({"name":"Vanishing","set":{"flip":1}}));
+    rows.push(json!({"name":"Second null","set":{"flip":1}}));
+    fs::write(d.join("fold.json"), serde_json::to_vec(&rows).unwrap()).unwrap();
+    let args = [
+        "sweep",
+        "Fold.wave",
+        "--signal",
+        "sine",
+        "--seconds",
+        "0.23",
+        "--presets",
+        "fold.json",
+    ];
+    let full = call(d, &[&args[..], &["--plot", "fold.svg"]].concat(), true);
+    let event = &full["worst_mono"];
+    assert_eq!(event["row"], 14);
+    assert_eq!(event["settings"], "Vanishing");
+    assert_eq!(event["source"], 1);
+    assert_eq!(event["start_s"], 0.);
+    assert_eq!(event["end_s"], 0.1);
+    assert_eq!(event["mono_null"], true);
+    assert!(event["loss_db"].is_null());
+    let expected = 10. * (0.68f64 / 0.04).log10();
+    assert!((full["rows"][0]["worst_mono"]["loss_db"].as_f64().unwrap() - expected).abs() < 1e-4);
+    let run = |extra: &[&str]| {
+        let o = Command::new(env!("CARGO_BIN_EXE_wave"))
+            .current_dir(d)
+            .args(args)
+            .args(extra)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8(o.stdout).unwrap()
+    };
+    assert!(run(&[]).contains("Worst mono   Vanishing   null   0.000–0.100 s"));
+    assert!(
+        fs::read_to_string(d.join("fold.svg"))
+            .unwrap()
+            .contains("Worst mono   Vanishing")
+    );
+    let small = run(&["--json", "--budget", "750"]);
+    assert!(small.len() <= 751);
+    let compact: Value = serde_json::from_str(&small).unwrap();
+    assert_eq!(compact["worst_mono"]["row"], 14, "{small}");
+    let column: Value =
+        serde_json::from_str(&run(&["--json", "--fields", "rows.worst_mono"])).unwrap();
+    let kept = column["rows.worst_mono"].as_array().unwrap().len();
+    assert!(kept > 0 && kept < 16);
+    assert_eq!(column["rows_omitted"], 16 - kept);
+    assert_eq!(
+        column["rows.worst_mono"][0]["loss_db"],
+        full["rows"][0]["worst_mono"]["loss_db"]
+    );
+    let selected: Value =
+        serde_json::from_str(&run(&["--json", "--fields", "rate,rows.worst_mono"])).unwrap();
+    assert_eq!(selected["rate"], 48000);
+    assert!(
+        selected["rows.worst_mono"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty())
+    );
+    let complete: Value =
+        serde_json::from_str(&run(&["--json", "--fields", "rows.worst_mono", "--full"])).unwrap();
+    assert_eq!(complete["rows.worst_mono"][14]["mono_null"], true);
+    let no_loss = call(
+        d,
+        &[
+            "sweep",
+            "Fold.wave",
+            "--vary",
+            "flip=0,0.45",
+            "--signal",
+            "silence",
+            "--seconds",
+            "0.2",
+        ],
+        true,
+    );
+    assert!(no_loss["worst_mono"].is_null());
+}

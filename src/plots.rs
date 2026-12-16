@@ -1144,11 +1144,12 @@ pub fn sweep(file: &Path, v: &Value, dest: &Path) -> Result<()> {
             v["input_count"]
         )
     };
+    let worst = crate::experiments::worst_mono_text(&v["worst_mono"]);
     let mut f = Figure::new(
         "Parameter sweep",
         &subtitle,
         &format!("{size} trials    ·    {} clipped", v["clipped_settings"]),
-        950,
+        if worst.is_some() { 985 } else { 950 },
     );
     let step = W / size as f64;
     let dx = |i: usize| L + step * (i as f64 + 0.5);
@@ -1162,6 +1163,10 @@ pub fn sweep(file: &Path, v: &Value, dest: &Path) -> Result<()> {
     .enumerate()
     {
         let mut vals = a.iter().map(|r| r[key].clone()).collect::<Vec<_>>();
+        if key == "mono_loss_db" {
+            vals.extend(a.iter().map(|r| r["worst_mono"]["loss_db"].clone()));
+            vals.push(0.into());
+        }
         if key == "true_peak_dbtp" {
             vals.push(0.into());
         }
@@ -1222,6 +1227,23 @@ pub fn sweep(file: &Path, v: &Value, dest: &Path) -> Result<()> {
             } else if size <= 50 {
                 f.text(x, y.bottom() - 3., "×", 17, MUTED, "middle");
             }
+            if key == "mono_loss_db" {
+                let window = &row["worst_mono"];
+                let r = (step * 0.36).clamp(2., 7.);
+                if window["mono_null"] == true {
+                    f.text(x, y.top + 9., "∞", 16, ORANGE, "middle");
+                } else if let Some(loss) = window["loss_db"].as_f64() {
+                    let y = y.y(loss);
+                    let _ = write!(
+                        f.0,
+                        r#"<path d="M{x} {}l{r} {r} -{r} {r} -{r} -{r}Z" fill="none" stroke="{CYAN}" stroke-width="1.5"><title>{}: {loss:.3} dB at {:.3}–{:.3} s</title></path>"#,
+                        y - r,
+                        escape(row["settings"].as_str().unwrap_or("")),
+                        num(&window["start_s"]),
+                        num(&window["end_s"])
+                    );
+                }
+            }
             if j == 3 && labels.is_none_or(|a| x - a >= 56.) {
                 f.text(
                     x,
@@ -1274,5 +1296,16 @@ pub fn sweep(file: &Path, v: &Value, dest: &Path) -> Result<()> {
         MUTED,
         "end",
     );
+    if let Some(worst) = worst {
+        f.text(
+            L,
+            951.,
+            &worst.chars().take(80).collect::<String>(),
+            16,
+            CYAN,
+            "start",
+        );
+        f.text(L + W, 951., "◇  100 ms     ∞  mono null", 16, CYAN, "end");
+    }
     f.finish(dest)
 }

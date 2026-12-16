@@ -658,6 +658,7 @@ pub fn sweep(args: &Sweep) -> Result<Value> {
             }
             row["mono_loss_db"] = m["dynamics"]["mono_loss_db"].clone();
             row["warnings"] = m["dynamics"]["warnings"].clone();
+            row["worst_mono"] = m["dynamics"]["worst_mono"].clone();
             if let (Some(tmp), Some(dest)) = (&staging, &args.clips) {
                 if let Some(gain) = gain_db {
                     wet.scale(10f64.powf(gain / 20.) as f32)?;
@@ -702,6 +703,26 @@ pub fn sweep(args: &Sweep) -> Result<Value> {
     if count == 1 {
         report["rate"] = sources[0]["rate"].clone();
         report["frames"] = sources[0]["frames"].clone();
+    }
+    // Reuse the gated 100 ms analysis already measured for each condition.
+    // Nulls outrank finite losses. Keep the first row for deterministic ties.
+    let mut max_loss = 0.0;
+    report["worst_mono"] = Value::Null;
+    for (index, row) in rows.iter().enumerate() {
+        let interval = &row["worst_mono"];
+        let loss = if interval["mono_null"] == true {
+            f64::INFINITY
+        } else {
+            interval["loss_db"].as_f64().unwrap_or(0.)
+        };
+        if loss > max_loss {
+            let mut event = interval.clone();
+            event["row"] = json!(index);
+            event["settings"] = row["settings"].clone();
+            event["source"] = row["source"].clone();
+            report["worst_mono"] = event;
+            max_loss = loss;
+        }
     }
     report["inputs"] = Value::Array(sources);
     report["rows"] = Value::Array(rows);
@@ -908,6 +929,23 @@ pub fn probe_text(v: &Value) -> String {
     }
     out
 }
+pub(crate) fn worst_mono_text(v: &Value) -> Option<String> {
+    let loss = if v["mono_null"] == true {
+        "null".to_owned()
+    } else if v["loss_db"].as_f64()? >= 0.01 {
+        format!("{} dB loss", number(&v["loss_db"]))
+    } else {
+        return None;
+    };
+    Some(format!(
+        "Worst mono   {}   {}   {:.3}–{:.3} s",
+        v["settings"].as_str()?,
+        loss,
+        v["start_s"].as_f64()?,
+        v["end_s"].as_f64()?
+    ))
+}
+
 pub fn sweep_text(v: &Value) -> String {
     let mut out = if v["input_count"] == 1 {
         format!(
@@ -920,6 +958,9 @@ pub fn sweep_text(v: &Value) -> String {
             v["conditions"], v["input_count"], v["clipped_settings"], v["count"], v["faults"]
         )
     };
+    if let Some(finding) = worst_mono_text(&v["worst_mono"]) {
+        let _ = write!(out, "\n{finding}");
+    }
     if let Some(dir) = v["clips"].as_str() {
         let _ = write!(out, "\nA/B  {dir}/001-001.wav  (input-setting)");
     }

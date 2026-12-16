@@ -194,6 +194,16 @@ fn shrink(v: &mut Value) {
                 map.remove("summary");
                 return;
             }
+            // Assertion endpoints are a frequency interval, not FFT columns.
+            if (map.contains_key("outside_db") || map.contains_key("gain_db"))
+                && map.contains_key("channel")
+                && map
+                    .get("hz")
+                    .and_then(Value::as_array)
+                    .is_some_and(|a| a.len() == 2)
+            {
+                return;
+            }
             // Elide bulky raw inputs before serializing. A summary never claims
             // to contain an array when it only includes a fraction of its data.
             for key in [
@@ -298,6 +308,17 @@ fn shrink(v: &mut Value) {
                             .collect(),
                     ),
                 );
+            }
+            if map.contains_key("clipped_settings")
+                && let Some(Value::Array(rows)) = map.get_mut("rows")
+            {
+                // Keep the global event even in a large sweep. Explicit selectors
+                // and saved reports retain every per-setting interval.
+                for row in rows {
+                    if let Some(fields) = row.as_object_mut() {
+                        fields.remove("worst_mono");
+                    }
+                }
             }
             if map.contains_key("together")
                 && map["count"] != 1
@@ -693,12 +714,21 @@ fn column_prefix(
     size: &mut impl FnMut(&Value) -> usize,
 ) -> Option<Value> {
     let mut names = Vec::new();
+    let mut metadata = Vec::new();
     let mut count = None;
     for (key, column) in v.as_object()? {
-        if key == "ok" || key == "saved" {
+        if key == "ok" {
             continue;
         }
-        let n = column.as_array()?.len();
+        let Some(n) = column.as_array().map(Vec::len) else {
+            // Keep scalar context such as the sample rate beside a selected
+            // column. Let the general budget handler reduce large records.
+            if column.is_object() || size(column) >= budget {
+                return None;
+            }
+            metadata.push(key.clone());
+            continue;
+        };
         if count.is_some_and(|old| old != n) {
             return None;
         }
@@ -706,7 +736,7 @@ fn column_prefix(
         names.push(key.clone());
     }
     let count = count?;
-    if count == 0 || names.len() < 2 {
+    if count == 0 {
         return None;
     }
     let mut out =
@@ -714,8 +744,8 @@ fn column_prefix(
     for name in &names {
         out[name] = json!([]);
     }
-    if let Some(saved) = v.get("saved") {
-        out["saved"] = saved.clone();
+    for name in metadata {
+        out[&name] = v[&name].clone();
     }
     let mut bytes = size(&out);
     if bytes >= budget {
@@ -983,8 +1013,12 @@ impl Display {
         {
             return Ok(prefix);
         }
-        let mut result =
-            json!({"ok":true,"truncated":true,"hint":"--fields KEY or --save result.json"});
+        let hint = if self.fields.is_some() {
+            "--full with --fields or --save result.json"
+        } else {
+            "--fields KEY or --save result.json"
+        };
+        let mut result = json!({"ok":true,"truncated":true,"hint":hint});
         let obj = v.as_object_mut().context("expected object")?;
         // Give machines typed prefixes instead of changing arrays into
         // dictionaries or compact strings when the byte budget is tight.
@@ -1025,6 +1059,7 @@ impl Display {
             "table",
             "windows",
             "periods",
+            "worst_mono",
             "rows",
             "rows_omitted",
             "count",
