@@ -1,0 +1,41 @@
+{
+  "ok": true,
+  "runs": [
+    {
+      "engine": "webkit",
+      "version": "27.2",
+      "audio": {
+        "verifiedPaths": 15,
+        "samples": 61440,
+        "nonzero": 53504,
+        "error": 7.450580596923828e-9,
+        "tracePeak": 0
+      },
+      "ui": {
+        "selectorCount": 50,
+        "plots": 20,
+        "localOnly": true,
+        "benchmarkCells": 129,
+        "trials": 30
+      }
+    },
+    {
+      "engine": "chromium",
+      "version": "156.0.8078.4",
+      "audio": {
+        "verifiedPaths": 15,
+        "samples": 61440,
+        "nonzero": 53504,
+        "error": 7.450580596923828e-9,
+        "tracePeak": 0
+      },
+      "ui": {
+        "selectorCount": 50,
+        "plots": 20,
+        "localOnly": true,
+        "benchmarkCells": 129,
+        "trials": 30
+      }
+    }
+  ]
+}
