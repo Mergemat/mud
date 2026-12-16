@@ -1185,10 +1185,14 @@ pub fn sweep(file: &Path, v: &Value, dest: &Path) -> Result<()> {
                 .fold(f64::NEG_INFINITY, f64::max);
             let step = ((b - a) / 4.).ceil().max(1.);
             let mid = ((b + a) * 0.5).round();
-            (
-                (mid - 2. * step).min(a.floor()),
-                (mid + 2. * step).max(b.ceil()),
-            )
+            if key == "mono_loss_db" {
+                (0., (b / 4.).ceil().max(0.25) * 4.)
+            } else {
+                (
+                    (mid - 2. * step).min(a.floor()),
+                    (mid + 2. * step).max(b.ceil()),
+                )
+            }
         };
         let y = Y {
             top: 139. + 190. * j as f64,
@@ -1280,14 +1284,7 @@ pub fn sweep(file: &Path, v: &Value, dest: &Path) -> Result<()> {
             );
         }
     }
-    f.text(
-        L,
-        917.,
-        "Setting number   /   table row + 1",
-        17,
-        INK,
-        "start",
-    );
+    f.text(L, 917., "Setting number   /   row + 1", 17, INK, "start");
     f.text(
         L + W,
         917.,
@@ -1305,7 +1302,19 @@ pub fn sweep(file: &Path, v: &Value, dest: &Path) -> Result<()> {
             CYAN,
             "start",
         );
-        f.text(L + W, 951., "◇  100 ms     ∞  mono null", 16, CYAN, "end");
+        // Keep the key independent of font coverage in the rasterizer.
+        let _ = write!(
+            f.0,
+            r#"<path d="M893 940l6 6 -6 6 -6 -6Z" fill="none" stroke="{CYAN}" stroke-width="1.5"/>"#
+        );
+        f.text(
+            910.,
+            951.,
+            "Worst 100 ms     ∞  mono null",
+            16,
+            CYAN,
+            "start",
+        );
     }
     f.finish(dest)
 }
