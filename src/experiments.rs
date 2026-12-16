@@ -200,6 +200,7 @@ struct Capture {
     windows: Vec<Range<usize>>,
     // Sustain the input through the latency flush. A zero pad would introduce
     // a turn-off transient in look-ahead and spectral measurements.
+    end: usize,
     excitation: usize,
 }
 
@@ -220,7 +221,8 @@ impl Capture {
                 .map(|w| w.frames(rate))
                 .collect::<Result<Vec<_>>>()?
         };
-        let excitation = windows.iter().map(|w| w.end).max().unwrap() + latency;
+        let end = windows.iter().map(|w| w.end).max().unwrap();
+        let excitation = end + latency;
         ensure!(
             excitation <= 24_000_000,
             "use fewer tones, settings or shorter captures"
@@ -228,6 +230,7 @@ impl Capture {
         Ok(Self {
             rate,
             windows,
+            end,
             excitation,
         })
     }
@@ -387,7 +390,7 @@ pub fn probe(args: &Probe) -> Result<Value> {
                             params: point.params.clone(),
                             block: args.settings.block,
                             bpm: args.settings.bpm,
-                            timing: audio::Timing::Sustained,
+                            timing: audio::Timing::AlignedUntil(cap.end),
                             ..Default::default()
                         },
                     )?;

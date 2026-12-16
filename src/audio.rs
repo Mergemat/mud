@@ -339,8 +339,9 @@ pub enum Timing {
     Raw,
     /// Finite source. Continue with silence for the declared latency.
     Aligned,
-    /// The probe already includes extra excitation through the latency.
-    Sustained,
+    /// Stop the aligned output here. Use any real input through the latency
+    /// before padding beyond EOF. A measurement boundary is not a release.
+    AlignedUntil(usize),
 }
 impl Timing {
     pub fn align(yes: bool) -> Self {
@@ -392,23 +393,20 @@ impl Instance<'_> {
         let latency = self.latency_samples();
         let skip = match timing {
             Timing::Raw => 0,
-            Timing::Aligned => {
-                if latency > 0 {
-                    let n = audio.frames() + latency;
-                    ensure!(
-                        n <= MAX_FRAMES,
-                        "input plus latency exceeds {MAX_FRAMES} frames"
-                    );
-                    audio.left.resize(n, 0.);
-                    audio.right.resize(n, 0.);
-                }
-                latency
-            }
-            Timing::Sustained => {
+            Timing::Aligned | Timing::AlignedUntil(_) => {
+                let end = if let Timing::AlignedUntil(end) = timing {
+                    end
+                } else {
+                    audio.frames()
+                };
+                ensure!(end <= audio.frames(), "measurement ends past the input");
+                let n = end + latency;
                 ensure!(
-                    audio.frames() > latency,
-                    "stimulus shorter than processor latency"
+                    n <= MAX_FRAMES,
+                    "input plus latency exceeds {MAX_FRAMES} frames"
                 );
+                audio.left.resize(n, 0.);
+                audio.right.resize(n, 0.);
                 latency
             }
         };

@@ -26,3 +26,27 @@ The script also checks exact agreement with eight separate single-window probes 
 Window endpoints are seconds from tone onset, rounded independently to sample boundaries. `start_frame` is included and `end_frame` is excluded. Explicit windows replace `--warmup` and `--seconds`. Without windows these retain their usual defaults of 0.25 seconds each. The render covers the entire gap between measurements and continues through the processor's declared latency. A repeating or overlapping interval reuses the same render. Each reported gain describes the fitted carrier over that interval. A changing gain can also contribute to the measured residual.
 
 Up to 16 distinct rates, 16 windows, 64 frequencies and 1,024 total result rows are supported. Each window needs at least eight samples, three tone cycles, enough separation from Nyquist and resolvable simultaneous tones. When frequencies are omitted, window mode keeps only reference tones measurable at every chosen rate and interval. `runs` and the total `faults` count each render once. Individual rows share their run's `faults` and `input_peak`. Window-specific measurements include `peak`, channel gains and phases, and isolated-tone distortion. A fitted window does not describe a separate burst with a different onset, phase or channel balance.
+
+## Compare the live numbers with an independent FFT
+
+On macOS with Python, NumPy and SciPy installed, run
+
+```sh
+python3 verification/probe/display.py --wave wave > reports/display.json
+```
+
+The [recorded run](../../reports/display.json) checks Lumen at 44.1, 48,
+96 and 192 kHz. It probes 600 Hz, 3.2 kHz and 16 kHz together. It then
+renders a second signal with a phase difference in the middle and
+opposite polarities at both extremes. A mono sum would erase both references.
+For the WAV, project the interval from 0.4 through 0.5 seconds onto
+the three complex sinusoids. Compare that gain with the steady probe.
+For the screen, replay the first half second in WebKit and hover the
+actual plot at each tone, ending at 3.2 kHz.
+
+The readout must select the closest analysis bin and round its frequency
+to 0.1 Hz. Check input, output, change and peak reduction against a
+4096-sample NumPy FFT of the same instant in the complete recording.
+The tolerance is 0.051 dB, allowing for rounding to one decimal place
+and floating-point arithmetic. The largest difference was 0.047 dB.
+PNG captures and aligned audio are left in `out/validation/display`.

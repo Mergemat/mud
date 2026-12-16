@@ -421,22 +421,23 @@ fn frames(c: &Compiled, sets: &[String], replay: &Replay) -> Result<(Value, f64)
         history > 0. && history <= 6.,
         "history must be greater than zero and at most 6 seconds"
     );
+    // State depends on all preceding samples. Read only that prefix plus
+    // the lookahead needed for the last latency-compensated display frame.
+    let duration = replay.time.unwrap_or(history.max(1.));
     let mut dry = if let Some(file) = &replay.input {
-        Audio::read(file)?
+        Audio::read_region(file, 0., Some(duration), |_| c.latency_samples)?.0
     } else {
         Audio::generate("demo", 10., 48000, 1000., 0.5, 1)?
     };
-    let end = if let Some(t) = replay.time {
-        crate::audio::num_frames(t, dry.rate)?
-    } else {
-        dry.frames()
-            .min((f64::from(dry.rate) * history.max(1.)).round() as usize)
-    };
-    ensure!(end <= dry.frames(), "snapshot time lies past the audio");
+    let requested = crate::audio::num_frames(duration, dry.rate)?;
+    ensure!(
+        replay.time.is_none() || requested <= dry.frames(),
+        "snapshot time lies past the audio"
+    );
+    let end = requested.min(dry.frames());
+    dry.left.truncate(end + c.latency_samples);
+    dry.right.truncate(end + c.latency_samples);
     let mut wet = dry.clone();
-    for ch in [&mut dry.left, &mut dry.right, &mut wet.left, &mut wet.right] {
-        ch.truncate(end);
-    }
     let engine = crate::Engine::load(c)?;
     let mut k = engine.prepare(wet.rate)?;
     k.render(
@@ -444,7 +445,7 @@ fn frames(c: &Compiled, sets: &[String], replay: &Replay) -> Result<(Value, f64)
         Pass {
             params: crate::audio::settings(c, sets)?,
             bpm: replay.bpm,
-            timing: Timing::Aligned,
+            timing: Timing::AlignedUntil(end),
             ..Default::default()
         },
     )?;

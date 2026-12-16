@@ -619,6 +619,80 @@ fn real_audio_replay_reaches_the_embedded_editor_without_a_daw() {
 }
 
 #[test]
+#[cfg(target_os = "macos")]
+fn snapshot_matches_continuous_render_and_only_pads_at_eof() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    fs::write(
+        d.join("P.wave"),
+        r#"plugin Probe "Wprb" {
+            view "view.html";
+            spectral 1024 {
+                mask = select(abs(frequency - 16500Hz) < 60Hz, 1, 0);
+            }
+        }"#,
+    )
+    .unwrap();
+    fs::write(
+        d.join("view.html"),
+        r#"<!doctype html><html><head></head><body>
+        <script>Wave.onAudio(({output}) => window.tail = [...output[0].slice(-32)])</script>
+        </body></html>"#,
+    )
+    .unwrap();
+    fs::write(d.join("read.js"), "return window.tail").unwrap();
+    ok(
+        d,
+        &[
+            "generate",
+            "sine",
+            "--freq",
+            "16500",
+            "--seconds",
+            "0.4",
+            "--out",
+            "dry.wav",
+        ],
+    );
+    ok(
+        d,
+        &[
+            "render", "P.wave", "--input", "dry.wav", "--align", "--out", "wet.wav",
+        ],
+    );
+    let wav = fs::read(d.join("wet.wav")).unwrap();
+    let data = wav.windows(4).position(|w| w == b"data").unwrap() + 8;
+    for (time, end) in [("0.25", 12000), ("0.397", 19056), ("0.4", 19200)] {
+        let v = ok(
+            d,
+            &[
+                "snapshot",
+                "P.wave",
+                "--input",
+                "dry.wav",
+                "--time",
+                time,
+                "--script",
+                "read.js",
+                "--no-image",
+                "--full",
+            ],
+        );
+        let captured = v["script"].as_array().unwrap();
+        assert_eq!(captured.len(), 32);
+        for (i, sample) in captured.iter().enumerate() {
+            let at = data + 8 * (end - 32 + i);
+            let expected = f32::from_le_bytes(wav[at..at + 4].try_into().unwrap());
+            assert_eq!(
+                sample.as_f64().unwrap() as f32,
+                expected,
+                "at {time}s sample {i}"
+            );
+        }
+    }
+}
+
+#[test]
 fn simultaneous_probes_compensate_latency_and_resolve_fractional_frequencies() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
