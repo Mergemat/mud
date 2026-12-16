@@ -65,7 +65,7 @@ public:
         mailbox.store(slot | pending, std::memory_order_release);
     }
 
-    bool drain(Frame& output) noexcept {
+    bool drain(Frame& output, bool retainPeaks = false) noexcept {
         // Never read a slot while it is being written. On contention the
         // next tick picks up the accumulated batch. Neither side spins.
         int state = mailbox.load(std::memory_order_acquire);
@@ -89,8 +89,10 @@ public:
             std::move(trace.begin() + batch.count, trace.end(), trace.begin());
             std::copy_n(batch.samples.begin(), batch.count, trace.end() - batch.count);
         }
-        output.left = batch.left;
-        output.right = batch.right;
+        // The GUI can consume several batches while WebKit handles one
+        // event. Keep both peaks until the next actual delivery.
+        output.left = retainPeaks ? std::max(output.left, batch.left) : batch.left;
+        output.right = retainPeaks ? std::max(output.right, batch.right) : batch.right;
         output.holdMs = batch.holdMs;
         return true;
     }
@@ -254,7 +256,7 @@ public:
 
     // No value leaves the analysis key out. A void var explicitly clears an
     // earlier live display once, including when the host stops calling DSP.
-    std::optional<juce::var> poll(double nowMs) {
+    std::optional<juce::var> poll(double nowMs, bool canDeliver = true) {
         if (!listening) return std::nullopt;
         // Consume only on a delivery tick. A gesture update between ticks
         // must not drain history a second time before it can be displayed.
@@ -272,12 +274,16 @@ public:
             for (int i = 0; i < SpectrumQueue::chunk; ++i)
                 append(packet.channels[0][i], packet.channels[1][i],
                        packet.channels[2][i], packet.channels[3][i]);
-        }, size / SpectrumQueue::chunk, Delay - filled);
+        }, canDeliver ? size / SpectrumQueue::chunk : 0, Delay - filled);
         if (receiving && (stream != ticket || nowMs - lastPacket > holdMs)) {
             receiving = false;
             if (stream == ticket) source.reset();
             clear();
         }
+        // Keep the latency line and sample counter current under browser
+        // backpressure. Only a delivered event consumes the pending history,
+        // its discontinuity marker or the one-shot idle notification.
+        if (!canDeliver) return std::nullopt;
         if (audible == 0) {
             if (!sentLive) return std::nullopt;
             sentLive = false;

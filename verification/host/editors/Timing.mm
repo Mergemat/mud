@@ -106,7 +106,8 @@ static void history(View& view, const Buffer& dry, const Buffer& wet, int hz, in
     r.setProperty("tail", n-last);
 }
 
-static void pace(AudioPluginInstance* effect, Buffer& audio, int hz, bool stall, DynamicObject& r) {
+static void pace(AudioPluginInstance* effect, Buffer& audio, int hz, bool stall, DynamicObject& r,
+                 AudioProcessorParameter* change = nullptr) {
     mach_timebase_info_data_t tb;
     mach_timebase_info(&tb);
     const double tickNs = double(tb.numer) / tb.denom;
@@ -142,6 +143,10 @@ static void pace(AudioPluginInstance* effect, Buffer& audio, int hz, bool stall,
         done = true;
     });
     while (!done) {
+        if (change && progress >= total / 5) {
+            change->setValueNotifyingHost(.75f);
+            change = nullptr;
+        }
         if (stall && !held && progress >= total / 3) {
             const int at = progress;
             std::this_thread::sleep_for(std::chrono::milliseconds(240));
@@ -166,6 +171,8 @@ static void pace(AudioPluginInstance* effect, Buffer& audio, int hz, bool stall,
     if (stall) r.setProperty("held", held);
 }
 
+#include "Backpressure.h"
+
 void inspectEditor(AudioPluginInstance& plugin, AudioProcessorParameter* param, const var& job,
                    const Buffer&, DynamicObject& result) {
     require(param != nullptr, "Expected the first effect parameter");
@@ -174,6 +181,10 @@ void inspectEditor(AudioPluginInstance& plugin, AudioProcessorParameter* param, 
         return;
     }
     checkCounter(job);
+    if (job.hasProperty("pressure")) {
+        result.setProperty("pressure", pressure(plugin, *param, job["pressure"].toString()));
+        return;
+    }
     const int hz = job["sample_rate"];
     const int blocks = int(std::round(double(job["duration"]) * hz / (2*block))) * 2;
     const int delay = job["latency_samples"];

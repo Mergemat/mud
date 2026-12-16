@@ -82,6 +82,14 @@ public:
         return result;
     }
 
+    void show(bool visible) { editor->setVisible(visible); }
+    void reload() {
+        [browser reload];
+        waitFor([&] {
+            return !browser.loading && eval("!!window.Wave?.native && !window.waveTiming") == "1";
+        });
+    }
+
     bool stock = false;
 
 private:

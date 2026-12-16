@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT))
 from host import check
 
 
-def collect(reps, seconds, meters=False):
+def collect(reps, seconds, meters=False, pressure=False):
     tools = ROOT / ".tools"
     wave = shutil.which("wave")
     if platform.system() != "Darwin" or not wave or not (tools / "JUCE/CMakeLists.txt").is_file():
@@ -38,7 +38,7 @@ def collect(reps, seconds, meters=False):
         if not sdk.exists() and not sdk.is_symlink():
             sdk.symlink_to((tools / name).resolve(strict=True), target_is_directory=True)
     env = {key: value for key, value in os.environ.items() if not key.startswith("WAVE_")}
-    if meters and "WAVE_ROOT" in os.environ:
+    if (meters or pressure) and "WAVE_ROOT" in os.environ:
         env["WAVE_ROOT"] = str(Path(os.environ["WAVE_ROOT"]).resolve())
     env.update(WAVE_TOOLS_DIR=str(CACHE / "toolchain"), WAVE_CACHE=str(CACHE / "cache"),
                WAVE_JUCE_DIR=str(tools / "JUCE"), WAVE_JOBS="4", TMPDIR=str(CACHE / "tmp")+"/",
@@ -66,8 +66,11 @@ def collect(reps, seconds, meters=False):
                             clang=run("clang", "--version").splitlines()[0],
                             wave_sha256=hashlib.sha256(Path(wave).read_bytes()).hexdigest()))
     jobs, checks = [], {}
-    sources = [HERE / "editors/MeterProbe.wave"] if meters else [ROOT / f"examples/{name}.wave"
-                                                               for name in ("Parallax", "Lumen")]
+    sources = [ROOT / "examples/Parallax.wave", ROOT / "examples/Lumen.wave"]
+    if meters:
+        sources = [HERE / "editors/MeterProbe.wave"]
+    elif pressure:
+        sources = [ROOT / "examples/Lumen.wave"]
     for source in sources:
         name = source.stem
         stage = CACHE / "stage" / name
@@ -90,10 +93,20 @@ def collect(reps, seconds, meters=False):
                     raise SystemExit(f"{fmt} did not exercise the editor meters")
                 checks[fmt] = result["meters"]
                 continue
+            if pressure:
+                checks[fmt] = {}
+                for mode in ("normal", "slow", "high_rate", "stalled"):
+                    request = dict(**spec, **native, bpm=120, pressure=mode,
+                                   control=str(obj / "liballocation-control.so"))
+                    result = json.loads(run(obj / "wave-editor-cpu", request=request))
+                    if not result["ok"] or not result["pressure"]:
+                        raise SystemExit(f"{fmt} did not exercise the {mode} listener")
+                    checks[fmt][mode] = result["pressure"]
+                continue
             for hz in RATES:
                 jobs.append((fmt, dict(**spec, **native, bpm=120, sample_rate=hz, duration=seconds,
                                       control=str(obj / "liballocation-control.so"))))
-    if meters:
+    if meters or pressure:
         return checks
     for trial in range(reps):
         for fmt, job in jobs[::(-1 if trial % 2 else 1)]:
@@ -227,15 +240,17 @@ def save(report, target):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--meters", action="store_true", help="Verify metering in fresh packages, without timing")
+    checks = parser.add_mutually_exclusive_group()
+    checks.add_argument("--meters", action="store_true", help="Verify metering in fresh packages, without timing")
+    checks.add_argument("--backpressure", action="store_true", help="Check how native editors handle slow listeners")
     parser.add_argument("--quick", action="store_true", help="Run one short trial and keep results in scratch")
     parser.add_argument("--summarize", action="store_true", help="Rebuild the report from the last complete run")
     parser.add_argument("--baseline", type=Path, help="Include matching results from a previous report")
     args = parser.parse_args()
     CACHE.mkdir(parents=True, exist_ok=True)
     with check.locked(CACHE / "test.lock"):
-        if args.meters:
-            print(json.dumps(collect(0, 0, meters=True)))
+        if args.meters or args.backpressure:
+            print(json.dumps(collect(0, 0, meters=args.meters, pressure=args.backpressure)))
             return
         if args.summarize:
             raw = json.loads((CACHE / "smoke-raw.json" if args.quick else RAW).read_text())

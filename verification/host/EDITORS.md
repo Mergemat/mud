@@ -18,6 +18,47 @@ host automation during a browser gesture, partial histories across a 48 to
 without changing any timing reports. The same process-local AU factory and
 silent host described below apply.
 
+## Slow native listeners
+
+Run the following check on macOS to test how the packaged editor behaves
+when the page takes longer than a display interval to process an update.
+
+```sh
+WAVE_ROOT="$PWD" PATH="$PWD/target/release:$PATH" python3 -B verification/host/editors.py --backpressure
+```
+
+The check builds Lumen and renders one second of bypassed stereo audio
+per run. Only the offscreen WebKit listener is deliberately slowed. The
+worker keeps feeding the actual plugin in 128-sample blocks.
+
+| Mode | Rate | Extra listener work |
+| --- | --- | --- |
+| normal | 48 kHz | none |
+| slow | 48 kHz | 65 ms each update |
+| high_rate | 192 kHz | 36 ms each update |
+| stalled | 48 kHz | 330 ms once |
+
+The test compares bypass output and every available history sample against
+the source, accounting for latency. It checks the sample clock, reported
+gaps, host automation, a 1.75 single-sample peak and idle clearing. The
+stall run also hides the containing view, resumes on a fresh history,
+and reloads the page. A final listener signals the host with a 15 dB
+control edit and waits for 300 ms. The host closes the editor during
+that callback and checks the value again after reopening.
+
+The command prints JSON without changing any timing report. `last_peak_ms`
+and `idle_ms` are the times of the final nonzero peak and the first stopped
+event, relative to the end of the paced render. A negative value means the
+callback ran before the render ended. The page uses `performance.now()`
+and the host measures the worker interval, so scheduling and the initial
+JavaScript round trip contribute some uncertainty. The 300 and 380 ms
+limits detect an accumulating browser queue on this workload. They apply
+only to this test. The host limits delivery to one WebKit evaluation
+per page at a time. It keeps the latest history and accumulates peaks
+while the page is busy. A synchronous listener already running cannot
+be interrupted. The test covers explicit view hiding. Window occlusion
+and asynchronous work launched by a listener are outside its scope.
+
 ## Timing runs
 
 On macOS, use a graphical login, an installed `wave` on PATH and a checkout with

@@ -1,6 +1,10 @@
 // Only this host adapter depends on JUCE. The kernel and compiler are host-neutral.
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_extra/juce_gui_extra.h>
+#if JUCE_MAC
+ #include <objc/message.h>
+ #include <objc/runtime.h>
+#endif
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -264,6 +268,7 @@ public:
 
     ~Editor() override {
         stopTimer();
+        ++page;
         source.scope.setActive(false);
         analysis.show(false);
         finishEdits();
@@ -284,6 +289,20 @@ public:
     }
 
 private:
+    bool presented() const {
+        if (!isShowing()) return false;
+       #if JUCE_MAC
+        // AU and VST3 hosts can hide their containing NSView while JUCE's
+        // component remains visible. Check explicit hiding, not occlusion.
+        const auto view = static_cast<id>(getWindowHandle());
+        static const auto hidden = sel_registerName("isHiddenOrHasHiddenAncestor");
+        const auto query = reinterpret_cast<BOOL (*)(id, SEL)>(objc_msgSend);
+        return view != nullptr && !query(view, hidden);
+       #else
+        return true;
+       #endif
+    }
+
     static std::optional<WebBrowserComponent::Resource> resource(const String& path) {
         if (path != "/") return std::nullopt;
         const auto* bytes = reinterpret_cast<const std::byte*>(editorHTML);
@@ -300,7 +319,10 @@ private:
         const auto type = event["type"].toString();
         if (type == "ready") {
             finishEdits();
-            analysis.demand(false, isShowing());
+            ++page;
+            pending = freshFrame = false;
+            source.scope.reset();
+            analysis.demand(false, presented());
             ready = true;
             send(true);
             return;
@@ -310,7 +332,7 @@ private:
             if (ready && (value.isInt() || value.isDouble() || value.isInt64())) {
                 const double v = value;
                 if (v == 0 || v == 1) {
-                    analysis.demand(v == 1, isShowing());
+                    analysis.demand(v == 1, presented());
                     sent = false; // Acknowledge the subscription even before the next audio block.
                 }
             }
@@ -347,31 +369,39 @@ private:
         if (getTimerInterval() != interval) startTimer(interval);
     }
     void send(bool force) {
-        const bool visible = ready && isShowing();
+        const bool visible = ready && presented();
         source.scope.setActive(visible);
         analysis.show(visible);
-        if (!visible) { sent = false; return; }
+        if (!visible) {
+            if (ready) finishEdits();
+            sent = freshFrame = false;
+            return;
+        }
 
-        Values now;
-        for (size_t i = 0; i < parameterCount; ++i) now[i] = source.read(i);
-        const bool fresh = source.scope.drain(frame);
-        if (fresh) {
+        if (source.scope.drain(frame, freshFrame)) {
+            freshFrame = true;
             lastFrame = Time::getMillisecondCounter();
         } else if (Time::getMillisecondCounter() - lastFrame > frame.holdMs) {
             // A stopped transport delivers no callbacks. Hold the trace through
             // normal large-block gaps and clear it once the transport is idle.
             frame = {};
+            freshFrame = false;
         }
+        const auto spectrum = analysis.poll(Time::getMillisecondCounterHiRes(), !pending);
+        if (pending) return;
+
+        Values now;
+        for (size_t i = 0; i < parameterCount; ++i) now[i] = source.read(i);
         // A short silent block can leave older samples in the trace. Keep
         // updating it until the entire rolling window has gone quiet.
         const auto silent = frame.left == 0 && frame.right == 0 &&
             std::all_of(frame.samples.begin(), frame.samples.end(), [](float sample) { return sample == 0; });
-        const auto spectrum = analysis.poll(Time::getMillisecondCounterHiRes());
         auto bpm = source.hostBpm.load(std::memory_order_relaxed);
-        if (!spectrum && !force && sent && now == previous && bpm == previousBpm && silent == wasSilent && (!fresh || silent)) return;
+        if (!spectrum && !force && sent && now == previous && bpm == previousBpm && silent == wasSilent && (!freshFrame || silent)) return;
         previousBpm = bpm;
         previous = now;
         sent = true;
+        freshFrame = false;
         wasSilent = silent;
         auto values = std::make_unique<DynamicObject>();
         for (size_t i = 0; i < parameterCount; ++i)
@@ -385,7 +415,20 @@ private:
         payload->setProperty("peak", Array<var>{frame.left, frame.right});
         payload->setProperty("scope", std::move(samples));
         if (spectrum) payload->setProperty("analysis", *spectrum);
-        browser.emitEventIfBrowserIsVisible("waveState", var(payload.release()));
+        // JUCE's emitEventIfBrowserIsVisible enqueues an evaluation without
+        // exposing its completion. Invoke the same backend event with a JSON
+        // string argument so only one state can be in flight per document.
+        const auto json = JSON::toString(var(payload.release()), true);
+        const auto script = "window.__JUCE__.backend.emitByBackend('waveState',"
+            + JSON::toString(var(json), true) + ");true;";
+        pending = true;
+        browser.evaluateJavascript(script, [self = Component::SafePointer<Editor>(this), id = page]
+                                   (WebBrowserComponent::EvaluationResult result) {
+            if (auto* editor = self.getComponent(); editor && editor->page == id) {
+                editor->pending = false;
+                if (result.getError()) editor->sent = false;
+            }
+        });
     }
 
     Processor& source;
@@ -395,6 +438,8 @@ private:
     Scope::Frame frame;
     SpectrumView<Kernel::latencySamples> analysis { source.spectrum };
     uint32 lastFrame = 0;
+    std::uint64_t page = 0;
+    bool pending = false, freshFrame = false;
     bool ready = false, sent = false, wasSilent = true;
     LocalBrowser browser;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Editor)
