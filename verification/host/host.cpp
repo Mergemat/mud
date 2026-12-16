@@ -137,18 +137,26 @@ static void verify(const File& jobFile, DynamicObject& results)
     const int rate = job["rate"], frames = job["frames"], block = job["block"];
     const int editFrame = job["edit_frame"], latency = job["expected_latency"];
     const auto* params = job["parameters"].getArray();
-    check(params && !params->isEmpty() && rate > 0 && block > 0 && frames > block, "Invalid QA job");
+    const bool transparent = job["transparent"];
+    check(params && params->isEmpty() == transparent && rate > 0 && block > 0 && frames > block,
+          "Invalid QA job");
+    check(!transparent || (latency == 0 && job["name"].toString() == "Trace"), "Unexpected monitor");
     check(editFrame > 0 && editFrame < frames && editFrame % block == 0, "Invalid automation offset");
     const auto dir = jobFile.getParentDirectory();
     auto read = [&](String name) { return readWav(dir.getSiblingFile(name + ".wav"), rate, frames); };
-    const auto input = read("input"), defaults = read("default"), edited = read("edited");
+    const auto input = read("input"), defaults = read("default");
+    const auto edited = transparent ? Audio() : read("edited");
     check(latency >= 0 && latency < frames, "Invalid expected latency");
     Audio dry(2, frames);
     dry.clear();
     for (int c = 0; c < 2; ++c)
         dry.copyFrom(c, latency, input, c, 0, frames - latency);
-    check(Error(defaults, dry).peak > 1e-4 && Error(edited, dry).peak > 1e-4
-          && Error(edited, defaults).peak > 1e-4, "Reference failed to exercise wet or edited audio");
+    if (transparent)
+        check(Error(defaults, dry).peak == 0 && input.getMagnitude(0, frames) > 0.1f,
+              "Expected a non-silent unaltered reference");
+    else
+        check(Error(defaults, dry).peak > 1e-4 && Error(edited, dry).peak > 1e-4
+              && Error(edited, defaults).peak > 1e-4, "Reference failed to exercise wet or edited audio");
 
     VST3PluginFormatHeadless vst;
     AudioUnitPluginFormatHeadless au;
@@ -170,6 +178,27 @@ static void verify(const File& jobFile, DynamicObject& results)
     std::map<String, String> ids;
     Controls controls;
     std::unique_ptr<AudioPluginInstance> plugin;
+    // A parameterless AU can expose the standard property while a host
+    // omits its proxy AudioProcessorParameter. Query the actual unit.
+    auto monitorBypass = [&](bool set, UInt32 value=0) -> UInt32
+    {
+        if (auto* client = plugin->getAudioUnitClient())
+        {
+            auto unit = client->getAudioUnitHandle();
+            constexpr auto property = kAudioUnitProperty_BypassEffect;
+            if (set)
+                check(AudioUnitSetProperty(unit, property, kAudioUnitScope_Global, 0, &value, sizeof(value)) == noErr,
+                      "Cannot change AU bypass");
+            UInt32 bytes = sizeof(value);
+            check(AudioUnitGetProperty(unit, property, kAudioUnitScope_Global, 0, &value, &bytes) == noErr
+                  && bytes == sizeof(value), "Cannot read AU bypass");
+            return value;
+        }
+        auto* control = plugin->getBypassParameter();
+        check(control && !target.startsWith("AudioUnit:"), "Missing monitor bypass");
+        if (set) control->setValue(float(value));
+        return control->getValue() > 0.5f ? 1 : 0;
+    };
     auto expect = [&](const char* key, const String& stage)
     {
         for (const auto& p : *params)
@@ -208,7 +237,8 @@ static void verify(const File& jobFile, DynamicObject& results)
         results.setProperty("latency_samples", plugin->getLatencySamples());
         check(plugin->getLatencySamples() == latency, "Incorrect reported latency");
         auto* bypass = plugin->getBypassParameter();
-        check(bypass && bypass->getValue() == 0, "Native bypass missing or unexpectedly enabled");
+        check(transparent ? monitorBypass(false) == 0 : bypass && bypass->getValue() == 0,
+              "Native bypass missing or unexpectedly enabled");
         controls.clear();
         std::set<String> unique;
         for (auto* param : plugin->getParameters())
@@ -258,7 +288,7 @@ static void verify(const File& jobFile, DynamicObject& results)
             if (frame == editFrame && name == "automated") set("edited");
         });
         writeWav(dir.getChildFile(name + ".wav"), rate, out);
-        compare(name, out, reference, name == "bypass");
+        compare(name, out, reference, transparent || name == "bypass");
         return out;
     };
 
@@ -267,6 +297,26 @@ static void verify(const File& jobFile, DynamicObject& results)
     for (const auto& [name, id] : ids) hostIDs->setProperty(name, id);
     results.setProperty("host_ids", var(hostIDs));
     const auto wet = render("default", defaults);
+    if (transparent)
+    {
+        // A meter has no preset parameters. Demand bit-exact audio before
+        // and after state restoration and both sides of the bypass switch.
+        MemoryBlock state;
+        plugin->getStateInformation(state);
+        check(state.getSize() > 0, "Empty monitor state");
+        results.setProperty("state_bytes", int(state.getSize()));
+        open();
+        plugin->setStateInformation(state.getData(), int(state.getSize()));
+        render("recall", dry);
+        check(monitorBypass(true, 1) == 1, "Could not engage bypass");
+        render("bypass", dry);
+        check(monitorBypass(false) == 1, "Bypass failed to engage");
+        check(monitorBypass(true, 0) == 0, "Could not disengage bypass");
+        render("resumed", dry);
+        check(monitorBypass(false) == 0, "Bypass failed to disengage");
+        plugin->releaseResources();
+        return;
+    }
 
     for (const auto* endpoint : { "minimum", "maximum" })
     {

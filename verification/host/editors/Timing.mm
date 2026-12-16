@@ -9,6 +9,7 @@
 #include <thread>
 #include "View.h"
 #include "Meters.h"
+#include "Trace.h"
 
 namespace wave::probe {
 void start();
@@ -175,6 +176,10 @@ static void pace(AudioPluginInstance* effect, Buffer& audio, int hz, bool stall,
 
 void inspectEditor(AudioPluginInstance& plugin, AudioProcessorParameter* param, const var& job,
                    const Buffer&, DynamicObject& result) {
+    if (job["trace"]) {
+        result.setProperty("trace", inspectTrace(plugin));
+        return;
+    }
     require(param != nullptr, "Expected the first effect parameter");
     if (job["meters"]) {
         result.setProperty("meters", inspectMeters(plugin, *param));

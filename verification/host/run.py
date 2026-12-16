@@ -53,7 +53,7 @@ PULSE = [
 ]
 # code, reported latency in frames, control contract
 PRODUCTS = {"Parallax": ("Wprx", 0, PARALLAX), "Lumen": ("Wlum", 2048, LUMEN),
-            "Ember": ("Wemb", 72, EMBER), "Pulse": ("Wpls", 0, PULSE)}
+            "Ember": ("Wemb", 72, EMBER), "Pulse": ("Wpls", 0, PULSE), "Trace": ("Wtrc", 0, [])}
 CASES = [("impulse", 48000, 257), ("tone", 44100, 128)]
 
 
@@ -121,7 +121,8 @@ def parameters(args):
 
 
 def references(args, folder, rate, block, frames, edit_frame, bpm):
-    for name in ("default", "minimum", "maximum", "edited", "automated"):
+    renders = ("default",) if args.plugin == "Trace" else ("default", "minimum", "maximum", "edited", "automated")
+    for name in renders:
         command = ["render", args.source, "--input", folder / "input.wav", "--rate", str(rate),
                    "--block", str(block), "--out", folder / f"{name}.wav"]
         if bpm:
@@ -213,7 +214,7 @@ def run(args, report):
         edit_frame = (rate // 2 // block) * block
         references(args, folder, rate, block, frames, edit_frame, bpm)
         case = dict(signal=signal, bpm=bpm, rate=rate, frames=frames, block=block, edit_frame=edit_frame,
-                    expected_latency=args.latency, minimum_is_dry=args.plugin != "Ember")
+                    expected_latency=args.latency, transparent=args.plugin == "Trace", minimum_is_dry=args.plugin != "Ember")
         for fmt, spec in report["targets"].items():
             try:
                 result = probe(folder / fmt, dict(case, **spec, name=args.plugin, parameters=controls))

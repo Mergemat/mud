@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the four packaged effects and make one path-free release report.
+"""Verify the packaged effects and the transparent monitor and make one path-free release report.
 
 Use --record in a fresh provisioned checkout. It builds into dist, records
 validation logs and temporarily registers each example AU, guarded by the
@@ -17,7 +17,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
 EVIDENCE = ROOT / "out/validation"
-PRODUCTS = {"Parallax": "Wprx", "Lumen": "Wlum", "Ember": "Wemb", "Pulse": "Wpls"}
+PRODUCTS = {"Parallax": "Wprx", "Lumen": "Wlum", "Ember": "Wemb", "Pulse": "Wpls", "Trace": "Wtrc"}
 RATES = [44100, 48000, 96000, 192000]
 BLOCKS = [1, 16, 32, 64, 128, 239, 512, 1024]
 FORMATS = {"vst3": "vst3", "au": "component", "standalone": "app"}
@@ -61,7 +61,8 @@ def record(wave, name, code, refresh):
     cli("web", "web", source, "--out", player, *clock)
     cli("validation-web", "validate", source, "--web", player, "--play", *clock)
     cli("player", "snapshot", player, "--out", out / "player.png", "--scale", "1")
-    cli("reactive", "snapshot", source, "--time", "2.9", *clock, "--out", out / "reactive.png", "--scale", "1")
+    at = ["--time", "6", "--history", "6"] if name == "Trace" else ["--time", "2.9"]
+    cli("reactive", "snapshot", source, *at, *clock, "--out", out / "reactive.png", "--scale", "1")
     run("emit.txt", wave, "emit", source, "--out", DIST / (name + "-source"))
     run("audition.txt", wave, "audition", source, *clock, "--out", audition)
     cli("preview", "listen", audition / "clip.wav", "--preview", "--out", audition / "preview.wav")
@@ -92,7 +93,12 @@ def parity(file, mode, hashes, kernel_hash, cli_hash):
         for k, v in row.items():
             if isinstance(v, dict) and "max_abs" in v:
                 checks.setdefault(k, []).append(v["max_abs"])
-    for key in ("default", "minimum", "maximum", "automated", "edited", "recall", "recall_vs_live", "bypass"):
+    if report["plugin"] == "Trace":
+        expected = ("default", "recall", "bypass", "resumed")
+        require(all(max(checks[key]) == 0 for key in expected), "Monitor changed audio")
+    else:
+        expected = ("default", "minimum", "maximum", "automated", "edited", "recall", "recall_vs_live", "bypass")
+    for key in expected:
         require(len(checks[key]) == len(rows), file)
     return dict(au_mode=mode, rates=sorted({r["rate"] for r in rows}), bpm=sorted({r["bpm"] for r in rows}),
                 host_runs=len(rows), comparisons=sum(map(len, checks.values())),
@@ -117,7 +123,12 @@ def audit(name, code, cli_hash):
         subprocess.run(["codesign", "--verify", "--strict", "--deep", product], check=True)
         hashes[kind] = digest(product / "Contents" / "MacOS" / name)
     browsers = web["playback"]
-    require(all(browsers[k] for k in ("ok", "bypass", "wav_import", "parameter_updated", "pause_resume", "restore")), name)
+    require(all(browsers[k] for k in ("ok", "bypass", "wav_import", "pause_resume", "restore")), name)
+    monitor = name == "Trace"
+    require(monitor == (len(meta["params"]) == 0), name)
+    require(browsers["parameter_updated"] is (None if monitor else True), name)
+    if monitor:
+        require(web["max_abs"] == 0 and web["latency_samples"] == 0, name)
     require(web["identity_checked"] and web["reference"] and native["reference"], name)
     require("AU VALIDATION SUCCEEDED" in (root / "auval.log").read_text(), name)
     hosts = {}
@@ -131,8 +142,12 @@ def audit(name, code, cli_hash):
         host = native[fmt]
         require(all(host[k] for k in ("ok", "receipt", "finite", "state", "bypass")), name)
         editor = host["editor"]
-        require(all(editor[k] for k in ("ok", "reopened", "editor_to_host", "host_to_editor", "bypass")), name)
-        require(editor["began"] == editor["ended"] > 0 and editor["audio_channels"] == 4, name)
+        require(all(editor[k] for k in ("ok", "reopened", "bypass")) and editor["audio_channels"] == 4, name)
+        if monitor:
+            require(host["max_abs"] == 0 and editor["automation_max_abs"] == 0, name)
+        else:
+            require(editor["editor_to_host"] and editor["host_to_editor"], name)
+            require(editor["began"] == editor["ended"] > 0, name)
         hosts[fmt] = dict(max_abs=host["max_abs"], rms=host["rms"], state_bytes=host["state_bytes"],
                           pluginval=True, editor=editor)
     checks = [parity(root / file, mode, hashes, meta["kernel_hash"], cli_hash)
@@ -156,7 +171,7 @@ def release(args):
     require(cli_hash == digest(target), "Install this release with scripts/install.py --built")
     rows = {}
     for name, code in PRODUCTS.items():
-        if args.record:
+        if args.record and (not args.only or name in args.only):
             record(exe, name, code, args.refresh)
         rows[name] = audit(name, code, cli_hash)
         require(digest(exe) == cli_hash == digest(target), f"Wave executable changed while verifying {name}")
@@ -169,6 +184,8 @@ def release(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wave", default="wave")
-    parser.add_argument("--record", action="store_true", help="Rebuild and test, temporarily registering the four AUs")
+    parser.add_argument("--record", action="store_true", help="Rebuild and test, temporarily registering the AUs")
+    parser.add_argument("--only", choices=tuple(PRODUCTS), action="append",
+                        help="With --record, rebuild selected products only. Always audit the full set.")
     parser.add_argument("--refresh", action="store_true", help="Allow a per-user registrar refresh on discovery failure")
     print(json.dumps(release(parser.parse_args()), allow_nan=False, indent=2))

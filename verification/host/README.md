@@ -73,3 +73,12 @@ The host compares both channels against CLI renders directly without alignment, 
 Exit status 0 means all requested checks passed. The JSON on stdout includes `ok`, `errors`, bundle paths, hashes and the `artifacts` directory. Build progress goes to stderr. Each run has its own `.tools/hostqa/run-*/` containing `report.json`, inspection metadata, input and reference WAVs, Wave render responses, and per-format jobs and output WAVs. The host build and offline kernel cache are under `.tools/hostqa/`. The normal `./wave` launcher may first refresh its own CLI build.
 
 These checks cover synchronous stereo float processing and parameter recall across fresh instances. They do not test editor behavior, real-time deadlines, sample-offset automation within a host block, restoring a live delay line, or a DAW session. Wave and the products share a DSP kernel, so matching PCM establishes host parity. Independent DSP accuracy tests and native format validators remain separate checks.
+
+## Parameterless monitor
+
+`verification/host/run.py --local-au --plugin Trace` checks identity,
+state recall, bypass and resume on both formats with dry sample references.
+A parameterless AU can omit the host's proxy bypass parameter. The probe
+sets and reads the native AU bypass property directly. Transparency alone
+could hide a broken toggle. See [Trace](../trace/README.md) for the
+separate live editor checks.

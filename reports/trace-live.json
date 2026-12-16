@@ -1,0 +1,37 @@
+{
+  "ok": true,
+  "results": [
+    {
+      "engine": "webkit",
+      "version": "27.2",
+      "heldAudioContinues": true,
+      "keyboard": true,
+      "localOnly": true,
+      "layouts": 4,
+      "rate": 48000,
+      "updates": 204,
+      "hz": 30.12,
+      "historyFrames": 180,
+      "peakFrames": 180,
+      "backwards": 0,
+      "largestAdvance": 1664,
+      "audioSeconds": 6.768
+    },
+    {
+      "engine": "chromium",
+      "version": "156.0.8078.4",
+      "heldAudioContinues": true,
+      "keyboard": true,
+      "localOnly": true,
+      "layouts": 4,
+      "rate": 48000,
+      "updates": 204,
+      "hz": 30.13,
+      "historyFrames": 180,
+      "peakFrames": 180,
+      "backwards": 0,
+      "largestAdvance": 1664,
+      "audioSeconds": 6.768
+    }
+  ]
+}

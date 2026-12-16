@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT))
 from host import check
 
 
-def collect(reps, seconds, meters=False, pressure=False):
+def collect(reps, seconds, meters=False, pressure=False, trace=False):
     tools = ROOT / ".tools"
     wave = shutil.which("wave")
     if platform.system() != "Darwin" or not wave or not (tools / "JUCE/CMakeLists.txt").is_file():
@@ -38,7 +38,7 @@ def collect(reps, seconds, meters=False, pressure=False):
         if not sdk.exists() and not sdk.is_symlink():
             sdk.symlink_to((tools / name).resolve(strict=True), target_is_directory=True)
     env = {key: value for key, value in os.environ.items() if not key.startswith("WAVE_")}
-    if (meters or pressure) and "WAVE_ROOT" in os.environ:
+    if (meters or pressure or trace) and "WAVE_ROOT" in os.environ:
         env["WAVE_ROOT"] = str(Path(os.environ["WAVE_ROOT"]).resolve())
     env.update(WAVE_TOOLS_DIR=str(CACHE / "toolchain"), WAVE_CACHE=str(CACHE / "cache"),
                WAVE_JUCE_DIR=str(tools / "JUCE"), WAVE_JOBS="4", TMPDIR=str(CACHE / "tmp")+"/",
@@ -67,7 +67,9 @@ def collect(reps, seconds, meters=False, pressure=False):
                             wave_sha256=hashlib.sha256(Path(wave).read_bytes()).hexdigest()))
     jobs, checks = [], {}
     sources = [ROOT / "examples/Parallax.wave", ROOT / "examples/Lumen.wave"]
-    if meters:
+    if trace:
+        sources = [ROOT / "examples/Trace.wave"]
+    elif meters:
         sources = [HERE / "editors/MeterProbe.wave"]
     elif pressure:
         sources = [ROOT / "examples/Lumen.wave"]
@@ -77,7 +79,7 @@ def collect(reps, seconds, meters=False, pressure=False):
         cli("emit", source, "--out", stage)
         cli("build", source, "--out", PRODUCTS)
         metadata = json.loads((stage / "metadata.json").read_text())
-        controls = metadata["params"][0]
+        controls = metadata["params"][0] if not trace else {"id": None}
         raw["products"][name] = dict(kernel=metadata["kernel_hash"], view=metadata["editor_hash"],
                                      parameter=controls["id"], latency=metadata["latency_samples"])
         for fmt in FORMATS:
@@ -86,12 +88,13 @@ def collect(reps, seconds, meters=False, pressure=False):
             if not receipt:
                 raise SystemExit("Signed build receipt did not match")
             native = {key: metadata[key] for key in ("name", "params", "latency_samples", "code")}
-            if meters:
-                request = dict(**spec, **native, bpm=120, meters=True)
+            if meters or trace:
+                kind = "trace" if trace else "meters"
+                request = dict(**spec, **native, bpm=120, **{kind: True})
                 result = json.loads(run(obj / "wave-editor-cpu", request=request))
-                if not result["ok"] or not result["meters"]:
-                    raise SystemExit(f"{fmt} did not exercise the editor meters")
-                checks[fmt] = result["meters"]
+                if not result["ok"] or not result[kind]:
+                    raise SystemExit(f"{fmt} did not exercise the {kind} editor")
+                checks[fmt] = result[kind]
                 continue
             if pressure:
                 checks[fmt] = {}
@@ -106,7 +109,7 @@ def collect(reps, seconds, meters=False, pressure=False):
             for hz in RATES:
                 jobs.append((fmt, dict(**spec, **native, bpm=120, sample_rate=hz, duration=seconds,
                                       control=str(obj / "liballocation-control.so"))))
-    if meters or pressure:
+    if meters or pressure or trace:
         return checks
     for trial in range(reps):
         for fmt, job in jobs[::(-1 if trial % 2 else 1)]:
@@ -241,6 +244,7 @@ def save(report, target):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     checks = parser.add_mutually_exclusive_group()
+    checks.add_argument("--trace", action="store_true", help="Check Trace measurements, Hold and Clear in both hosts")
     checks.add_argument("--meters", action="store_true", help="Verify metering in fresh packages, without timing")
     checks.add_argument("--backpressure", action="store_true", help="Check how native editors handle slow listeners")
     parser.add_argument("--quick", action="store_true", help="Run one short trial and keep results in scratch")
@@ -249,8 +253,8 @@ def main():
     args = parser.parse_args()
     CACHE.mkdir(parents=True, exist_ok=True)
     with check.locked(CACHE / "test.lock"):
-        if args.meters or args.backpressure:
-            print(json.dumps(collect(0, 0, meters=args.meters, pressure=args.backpressure)))
+        if args.meters or args.backpressure or args.trace:
+            print(json.dumps(collect(0, 0, meters=args.meters, pressure=args.backpressure, trace=args.trace), indent=2))
             return
         if args.summarize:
             raw = json.loads((CACHE / "smoke-raw.json" if args.quick else RAW).read_text())
