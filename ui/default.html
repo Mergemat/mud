@@ -5,6 +5,15 @@
 <script>
 'use strict';
 document.title = Wave.name;
+// Use the shortest decimal that yields the same 32-bit control value.
+function decimal(value) {
+  const f = Math.fround(value);
+  for (let digits = 1; digits <= 9; ++digits) {
+    const n = Number(f.toPrecision(digits));
+    if (Math.fround(n) === f) return n;
+  }
+  return f;
+}
 const controls = new Map();
 for (const p of Wave.params) {
   const row = document.createElement('div');
@@ -18,10 +27,11 @@ for (const p of Wave.params) {
   range.dataset.param = p.id;
   number.setAttribute('aria-label', title + ' value' + suffix);
   for (const input of [range, number]) {
-    input.min = p.min;
-    input.max = p.max;
+    const format = input === number ? decimal : Number;
+    input.min = format(p.min);
+    input.max = format(p.max);
     input.step = 'any';
-    input.value = p.default;
+    input.value = format(p.default);
     input.onpointerdown = () => Wave.begin(p.id);
     input.oninput = () => {
       if (!Number.isFinite(input.valueAsNumber)) return;
@@ -29,7 +39,7 @@ for (const p of Wave.params) {
       Wave.set(p.id, input.valueAsNumber);
     };
     input.onchange = input.onblur = input.onpointerup = input.onpointercancel = () => {
-      input.value = Wave.values[p.id];
+      input.value = format(Wave.values[p.id]);
       Wave.end(p.id);
     };
   }
@@ -42,8 +52,9 @@ if (!controls.size) document.body.append(Wave.name);
 Wave.subscribe(({ values }) => {
   for (const [id, [range, number]] of controls) {
     if (range.valueAsNumber !== values[id]) range.value = values[id];
-    if (number !== document.activeElement && number.valueAsNumber !== values[id]) {
-      number.value = values[id];
+    if (number !== document.activeElement &&
+        Math.fround(number.valueAsNumber) !== Math.fround(values[id])) {
+      number.value = decimal(values[id]);
     }
   }
 });

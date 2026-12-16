@@ -128,6 +128,50 @@ fn new_html_is_editable_exclusive_and_preview_injects_the_bridge_once() {
     fail(d, &["ui", "T.wave", "--out", view]);
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn bare_view_shows_round_trip_decimals_even_at_control_limits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    fs::write(
+        d.join("Probe.wave"),
+        r#"plugin Probe "Wprb" {
+        param amount: Float = 0.23 in 0.1..0.9;
+        process {output = input*amount;}
+    }"#,
+    )
+    .unwrap();
+    fs::write(d.join("read.js"), r#"
+        const box = document.querySelector('input[type=number]');
+        const range = document.querySelector('input[type=range]');
+        const initial = [box.value, box.min, box.max];
+        for (const v of [0.1, 0.9, 0.43750003, 0.123456789, 0.32]) {
+          Wave.set('amount', v);
+          if (!box.validity.valid || Math.fround(Wave.values.amount) !== Math.fround(box.valueAsNumber))
+            throw Error('Lost precision at ' + v);
+        }
+        box.focus();
+        box.value = '0.230000000';
+        box.dispatchEvent(new Event('input'));
+        box.dispatchEvent(new Event('change'));
+        box.blur();
+        return [...initial, box.value, range.valueAsNumber];
+    "#).unwrap();
+    let v = ok(
+        d,
+        &[
+            "snapshot",
+            "Probe.wave",
+            "--no-image",
+            "--script",
+            "read.js",
+            "--fields",
+            "script",
+        ],
+    );
+    assert_eq!(v["script"], json!(["0.23", "0.1", "0.9", "0.23", 0.23]));
+}
+
 #[test]
 fn an_explicit_byte_limit_wins_even_when_details_are_requested() {
     let tmp = tempfile::tempdir().unwrap();
