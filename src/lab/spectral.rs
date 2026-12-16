@@ -231,6 +231,43 @@ fn interpolate_hann(l: f64, m: f64, r: f64, level: f64) -> (f64, f64) {
     )
 }
 
+/// Three samples on a padded grid span less than two natural bins. Fit a
+/// parabola in log amplitude, then remove its bias for a Hann main lobe.
+/// This matters most for slight padding, where an uncorrected fit can
+/// overshoot by 0.32 dB just before switching to the full-window estimator.
+fn interpolate_padded(l: f64, m: f64, r: f64, level: f64, spacing: f64) -> (f64, f64) {
+    let offset = |l: f64, m: f64, r: f64| {
+        let (a, b) = ((l / m).ln(), (r / m).ln());
+        (0.5 * (a - b) / (a + b)).clamp(-0.5, 0.5)
+    };
+    // H(x) = sinc(x)/(1-x²) for the same Hann model as interpolate_hann.
+    // Evaluate around the nearer removable singularity at x = 0 or x = 1.
+    let hann = |x: f64| {
+        let x = x.abs() * spacing;
+        let (z, divisor) = if x < 0.5 {
+            (x, 1. - x * x)
+        } else {
+            (1. - x, x * (1. + x))
+        };
+        let angle = PI * z;
+        let sinc = if z == 0. { 1. } else { angle.sin() / angle };
+        sinc / divisor
+    };
+    let measured = offset(l, m, r);
+    let mut delta = measured;
+    // Invert the fitted offset of an isolated tone with a bounded number
+    // of corrections. Dense padding needs essentially no correction.
+    for _ in 0..3 {
+        let predicted = offset(hann(1. + delta), hann(delta), hann(1. - delta));
+        let correction = measured - predicted;
+        delta = (delta + correction).clamp(-0.5, 0.5);
+        if correction.abs() < 1e-10 {
+            break;
+        }
+    }
+    (delta, level / hann(delta))
+}
+
 /// One-sided, coherent-gain-corrected RMS of per-window peak amplitudes.
 /// The peak estimate interpolates an isolated sinusoid's Hann main lobe.
 pub fn spectrum(samples: &[f32], rate: u32, fft_size: usize) -> Result<Value> {
@@ -258,11 +295,24 @@ fn spectrum_impl(
     let mut maxima = vec![0.0_f64; powers.len()];
     let mut windows = 0usize;
     let mut spatial = right.map(|r| (r, vec![stereo::Bin::default(); powers.len()]));
+    // Compare raw powers in the loop. Interior amplitudes count both
+    // sides of the spectrum, so their raw power threshold is four times lower.
+    let threshold = 10f64.powf(stereo::SUPPORT_DBFS / 10.) * coherent_sum * coherent_sum;
     for start in starts(samples.len(), width) {
         if let Some((r, bins)) = &mut spatial {
             fft.stereo(samples, r, &window, start);
             for (k, bin) in bins.iter_mut().enumerate() {
-                let magnitude = bin.push(fft.bins[k], fft.bins[(fft_size - k) % fft_size]);
+                let min_power = if k == 0 || k == fft_size / 2 {
+                    threshold
+                } else {
+                    0.25 * threshold
+                };
+                let magnitude = bin.push(
+                    fft.bins[k],
+                    fft.bins[(fft_size - k) % fft_size],
+                    start..start + width,
+                    min_power,
+                );
                 powers[k] += magnitude;
                 maxima[k] = maxima[k].max(magnitude);
             }
@@ -277,32 +327,10 @@ fn spectrum_impl(
         windows += 1;
     }
     let bin_hz = f64::from(rate) / fft_size as f64;
-    let mut levels = Vec::with_capacity(powers.len());
-    let mut peak = 0;
-    for (i, p) in powers.iter().enumerate() {
-        let level = amplitude((p / windows as f64).sqrt(), i, fft_size, coherent_sum);
-        levels.push(level);
-        // Find lobes before doubling the one-sided amplitudes. Otherwise
-        // a DC or Nyquist tone can move into the adjacent bin, especially
-        // when the input is shorter than the requested FFT.
-        let max_nearby = powers[i.saturating_sub(1)..=(i + 1).min(fft_size / 2)]
-            .iter()
-            .copied()
-            .fold(0., f64::max);
-        if *p >= max_nearby * (1. - 1e-12) && level > levels[peak] {
-            peak = i;
-        }
-    }
-    let mut delta = 0.;
-    let mut peak_level = levels[peak];
-    if width == fft_size && peak > 1 && peak + 1 < fft_size / 2 && peak_level > 0. {
-        let (l, m, r) = (levels[peak - 1], levels[peak], levels[peak + 1]);
-        (delta, peak_level) = interpolate_hann(l, m, r, peak_level);
-    }
-    let mut report = reports::Grid::new(rate, fft_size, &window).spectrum(&powers, windows);
-    // A flat magnitude (e.g. a single impulse) has no unique tonal peak.
-    let distinct = peak_level > 0. && powers.iter().any(|&p| p < powers[peak] * (1. - 1e-10));
-    let peak_hz = distinct.then_some((peak as f64 + delta) * bin_hz);
+    // The heading and annotated lobes share one ranking after scalloping
+    // correction. A louder off-grid tone can have a lower raw bin than a
+    // quieter centered tone. The raw arrays keep their measured bin levels.
+    let (mut report, peak) = reports::Grid::new(rate, fft_size, &window).spectrum(&powers, windows);
     let energy = |a: &[f32]| a.iter().map(|&x| f64::from(x).powi(2)).sum::<f64>();
     let left = energy(samples);
     let total = right.map_or(left, |r| 0.5 * (left + energy(r)));
@@ -313,8 +341,19 @@ fn spectrum_impl(
     {
         report["window_bias_db"] = json!(weighted - actual);
     }
-    let hz: Vec<_> = (0..levels.len()).map(|k| k as f64 * bin_hz).collect();
-    let dbfs: Vec<_> = levels.into_iter().map(db).collect();
+    let hz: Vec<_> = (0..powers.len()).map(|k| k as f64 * bin_hz).collect();
+    let dbfs: Vec<_> = powers
+        .into_iter()
+        .enumerate()
+        .map(|(k, p)| {
+            db(amplitude(
+                (p / windows as f64).sqrt(),
+                k,
+                fft_size,
+                coherent_sum,
+            ))
+        })
+        .collect();
     let hold: Vec<_> = maxima
         .into_iter()
         .enumerate()
@@ -324,8 +363,9 @@ fn spectrum_impl(
         "sample_rate": rate, "fft_size": fft_size, "bin_hz": bin_hz,
         "window": "hann", "window_frames": width, "windows": windows,
         "frames_used": samples.len(), "hz": hz, "dbfs": dbfs,
-        "hold_dbfs":hold,"peak_bin": distinct.then_some(peak),
-        "peak_hz": peak_hz, "peak_dbfs": distinct.then(||db(peak_level)), "summary": report
+        "hold_dbfs":hold,"peak_bin": peak.map(|p| p.center),
+        "peak_hz": peak.map(|p| p.bin * bin_hz), "peak_dbfs": peak.and_then(|p| db(p.level)),
+        "summary": report
     });
     if let Some((_, bins)) = spatial {
         stereo::report(&mut v, &bins, fft_size, coherent_sum, windows);

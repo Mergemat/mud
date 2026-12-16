@@ -2,6 +2,8 @@
 //! on a mono fold. One complex FFT of L + iR per Hann window.
 use super::{Complex64, Value, amplitude, db, json};
 
+pub(super) const SUPPORT_DBFS: f64 = -144.;
+
 /// Use the same fields in raw arrays and in nearest-bin queries.
 pub const STEREO_FIELDS: &[&str] = &[
     "left_dbfs",
@@ -21,17 +23,36 @@ pub(super) struct Bin {
     mid: f64,
     side: f64,
     cross: Complex64,
+    // Zero until the first supported window, then its exclusive end.
+    // Once a disjoint pair qualifies, no later frame needs testing.
+    next_start: usize,
 }
 
 impl Bin {
     /// For Z = FFT(L+iR), 2L[k] = Z[k] + conj(Z[-k]), including at
     /// the endpoints. Measure the mono signal directly. Subtracting two
     /// similar accumulated powers loses precision near perfect cancellation.
-    pub(super) fn push(&mut self, z: Complex64, opposite: Complex64) -> f64 {
+    pub(super) fn push(
+        &mut self,
+        z: Complex64,
+        opposite: Complex64,
+        samples: std::ops::Range<usize>,
+        min_power: f64,
+    ) -> f64 {
         let l = (z + opposite.conj()) * 0.5;
         let r = (z - opposite.conj()) * Complex64::new(0., -0.5);
         let left = l.norm_sqr();
         let right = r.norm_sqr();
+        // With only one joint observation, |Σ L*R|²/(Σ |L|² Σ |R|²)
+        // is always one. Padding a transient with silence supplies no
+        // evidence. Use the actual start, including the irregular last hop.
+        if samples.start >= self.next_start && left >= min_power && right >= min_power {
+            self.next_start = if self.next_start == 0 {
+                samples.end
+            } else {
+                usize::MAX
+            };
+        }
         self.left += left;
         self.right += right;
         self.mid += (l + r).norm_sqr() * 0.25;
@@ -40,11 +61,12 @@ impl Bin {
         (left + right) * 0.5
     }
 
-    fn levels(&self, scale: f64, independent: bool) -> [Value; 8] {
+    fn levels(&self, scale: f64) -> [Value; 8] {
         let level = |p: f64| db(p.sqrt() * scale);
         let left = level(self.left);
         let right = level(self.right);
-        let supported = left.is_some_and(|v| v >= -144.) && right.is_some_and(|v| v >= -144.);
+        let supported =
+            left.is_some_and(|v| v >= SUPPORT_DBFS) && right.is_some_and(|v| v >= SUPPORT_DBFS);
         let strength = self.cross.norm_sqr();
         let product = self.left * self.right;
         let phase = (supported && strength > product * 1e-24).then(|| {
@@ -55,10 +77,11 @@ impl Bin {
                 degrees
             }
         });
-        let coherence = (supported && independent).then(|| (strength / product).clamp(0., 1.));
+        let coherence = (supported && self.next_start == usize::MAX)
+            .then(|| (strength / product).clamp(0., 1.));
         let total = self.mid + self.side;
         // The null flag distinguishes cancellation from a silent stereo bin.
-        let audible = level(total).is_some_and(|v| v >= -144.);
+        let audible = level(total).is_some_and(|v| v >= SUPPORT_DBFS);
         let mono_null = audible && self.mid <= total * 1e-24;
         let loss = (audible && !mono_null).then(|| 10. * (total / self.mid).log10());
         [
@@ -77,19 +100,27 @@ impl Bin {
 pub(super) fn report(v: &mut Value, bins: &[Bin], size: usize, coherent: f64, windows: usize) {
     let mut columns: [Vec<Value>; 8] = std::array::from_fn(|_| Vec::with_capacity(bins.len()));
     let gate = (v["peak_dbfs"].as_f64().unwrap_or(-120.) - 60.).max(-120.);
-    let independent = v["frames_used"].as_u64().unwrap_or(0) >= 2 * size as u64;
+    let mut coherence_available = false;
+    let peak_bin = v["peak_bin"].as_u64();
     let mut worst = None;
-    let mut largest = -1.;
+    let mut best = (-1., false, f64::NEG_INFINITY);
     for (k, bin) in bins.iter().enumerate() {
         let scale = amplitude(1. / (windows as f64).sqrt(), k, size, coherent);
-        let row = bin.levels(scale, independent);
+        let row = bin.levels(scale);
+        coherence_available |= row[5].is_number();
         let loss = if row[7] == true {
             f64::INFINITY
         } else {
             row[6].as_f64().unwrap_or(-1.)
         };
-        if v["dbfs"][k].as_f64().is_some_and(|value| value >= gate) && loss > largest {
-            largest = loss;
+        // Every supported bin in a polarity-inverted signal can be a
+        // complete null. Break ties at the strongest corrected lobe, then
+        // by measured bin level. A padded DC or Nyquist signal has doubled
+        // leakage in the adjacent interior bin, which can look louder.
+        let level = v["dbfs"][k].as_f64().unwrap_or(f64::NEG_INFINITY);
+        let score = (loss, peak_bin == Some(k as u64), level);
+        if level >= gate && score > best {
+            best = score;
             worst = Some(json!({
                 "bin":k, "hz":v["hz"][k], "dbfs":v["dbfs"][k], "mono_loss_db":row[6],
                 "mono_null":row[7], "coherence":row[5], "rl_phase_deg":row[4]
@@ -103,7 +134,7 @@ pub(super) fn report(v: &mut Value, bins: &[Bin], size: usize, coherent: f64, wi
         v[*key] = Value::Array(column);
     }
     v["stereo"] = json!({
-        "gate_dbfs":gate, "worst_fold":worst, "coherence_available":independent
+        "gate_dbfs":gate, "worst_fold":worst, "coherence_available":coherence_available
     });
 }
 
@@ -148,6 +179,101 @@ mod tests {
     }
 
     #[test]
+    fn silence_cannot_make_a_single_burst_coherent() {
+        // At the first offset one window sees the burst. At the second
+        // offset two overlapping windows see exactly the same event.
+        for start in [0, N * 3 / 4] {
+            let mut left = vec![0.; 4 * N];
+            let mut right = left.clone();
+            for i in start..start + N / 8 {
+                left[i] = ((i * 37 + 3) % 127) as f32 / 64. - 1.;
+                right[i] = ((i * 67 + 9) % 131) as f32 / 64. - 1.;
+            }
+            let report = stereo_spectrum(&left, &right, 48_000, N).unwrap();
+            assert!(report["rl_phase_deg"][40].is_number());
+            assert_eq!(report["stereo"]["coherence_available"], false);
+            assert!(
+                report["coherence"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(serde_json::Value::is_null)
+            );
+        }
+    }
+
+    #[test]
+    fn coherence_support_is_per_bin_and_requires_both_channels() {
+        let mut left = tone(0., 0.5);
+        let mut right = left.clone();
+        // A stereo click excites every bin once. Later, only the left
+        // channel sees another click. The continuous shared tone qualifies.
+        left[N / 4] += 0.5;
+        right[N / 4] -= 0.25;
+        left[3 * N] += 0.25;
+        let report = stereo_spectrum(&left, &right, 48_000, N).unwrap();
+        assert_eq!(report["stereo"]["coherence_available"], true);
+        assert!(report["coherence"][40].is_number());
+        assert!(report["coherence"][120].is_null());
+        assert!(report["rl_phase_deg"][120].is_number());
+    }
+
+    #[test]
+    fn coherence_window_threshold_respects_one_sided_amplitude() {
+        for k in [0, 40, N / 2] {
+            for (db, available) in [(-143., true), (-146., false)] {
+                let quiet = 10f64.powf(db / 20.);
+                let signal = (0..2 * N)
+                    .map(|i| {
+                        let gain = if i < N { 0.5 } else { quiet };
+                        (gain * (TAU * i as f64 * k as f64 / N as f64).cos()) as f32
+                    })
+                    .collect::<Vec<_>>();
+                let report = stereo_spectrum(&signal, &signal, 48_000, N).unwrap();
+                assert_eq!(report["coherence"][k].is_number(), available, "{k} / {db}");
+            }
+        }
+    }
+
+    #[test]
+    fn supported_coherence_matches_separate_direct_fourier_sums() {
+        // Include a final irregular hop. The support check must not
+        // change the averaging weights or omit any observed windows.
+        let left = (0..3 * N + 17)
+            .map(|i| (i as f64 * 1.017).sin() as f32)
+            .collect::<Vec<_>>();
+        let right = left
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| v * 0.4 + (i as f64 * 1.013).cos() as f32)
+            .collect::<Vec<_>>();
+        let report = stereo_spectrum(&left, &right, 48_000, N).unwrap();
+        for k in [164, 165, 166] {
+            let (mut l2, mut r2, mut real, mut imag) = (0., 0., 0., 0.);
+            for base in [0, N / 2, N, 3 * N / 2, 2 * N, 2 * N + 17] {
+                let dft = |a: &[f32]| {
+                    let (mut re, mut im) = (0., 0.);
+                    for j in 0..N {
+                        let w = 0.5 - 0.5 * (TAU * (j as f64 + 0.5) / N as f64).cos();
+                        let phase = TAU * (k * j) as f64 / N as f64;
+                        re += a[base + j] as f64 * w * phase.cos();
+                        im -= a[base + j] as f64 * w * phase.sin();
+                    }
+                    (re, im)
+                };
+                let (lx, ly) = dft(&left);
+                let (rx, ry) = dft(&right);
+                l2 += lx * lx + ly * ly;
+                r2 += rx * rx + ry * ry;
+                real += lx * rx + ly * ry;
+                imag += lx * ry - ly * rx;
+            }
+            let expected = (real * real + imag * imag) / (l2 * r2);
+            assert!((report["coherence"][k].as_f64().unwrap() - expected).abs() < 1e-11);
+        }
+    }
+
+    #[test]
     fn cancellation_mono_and_silence_are_distinct() {
         let tone = tone(0., 0.75);
         let negated: Vec<_> = tone.iter().map(|v| -*v).collect();
@@ -156,6 +282,7 @@ mod tests {
         assert_eq!(a["mono_null"][40], true);
         assert!(a["mono_loss_db"][40].is_null());
         assert_eq!(a["stereo"]["worst_fold"]["mono_null"], true);
+        assert_eq!(a["stereo"]["worst_fold"]["bin"], 40);
         let b = stereo_spectrum(&tone, &tone, 48000, N).unwrap();
         assert_eq!(b["mono_null"][40], false);
         assert!(b["mono_loss_db"][40].as_f64().unwrap() < 1e-8);
@@ -166,6 +293,47 @@ mod tests {
         let d = stereo_spectrum(&zero, &tone, 48000, N).unwrap();
         assert!(d["rl_phase_deg"][40].is_null());
         assert!((d["mono_loss_db"][40].as_f64().unwrap() - 3.01029996).abs() < 1e-6);
+    }
+
+    #[test]
+    fn null_ties_favor_the_loudest_bin_and_not_a_leakage_bin() {
+        for (hz, k) in [(50., 4), (998., 85), (12_000., 1024)] {
+            let left = (0..12_288)
+                .map(|i| (0.5 * (TAU * hz * i as f64 / 48_000.).cos()) as f32)
+                .collect::<Vec<_>>();
+            let right = left.iter().map(|v| -*v).collect::<Vec<_>>();
+            let report = stereo_spectrum(&left, &right, 48_000, 4096).unwrap();
+            let worst = &report["stereo"]["worst_fold"];
+            assert_eq!(worst["mono_null"], true);
+            assert_eq!(worst["bin"], k);
+            assert_eq!(worst["dbfs"], report["dbfs"][k as usize]);
+        }
+    }
+
+    #[test]
+    fn padded_nulls_at_endpoints_remain_at_dc_and_nyquist() {
+        for (hz, k) in [(0., 0), (24_000., 2048)] {
+            let left = (0..960)
+                .map(|i| (0.5 * (TAU * hz * i as f64 / 48_000.).cos()) as f32)
+                .collect::<Vec<_>>();
+            let right = left.iter().map(|x| -*x).collect::<Vec<_>>();
+            let report = stereo_spectrum(&left, &right, 48_000, 4096).unwrap();
+            assert_eq!(report["stereo"]["worst_fold"]["bin"], k);
+            assert_eq!(report["peak_bin"], k);
+        }
+    }
+
+    #[test]
+    fn deeper_loss_still_beats_a_louder_tone() {
+        let loud = tone(0., 0.75);
+        let quiet = (0..loud.len())
+            .map(|i| (0.05 * (TAU * 115. * i as f64 / N as f64).cos()) as f32)
+            .collect::<Vec<_>>();
+        let left: Vec<_> = loud.iter().zip(&quiet).map(|(l, q)| l + q).collect();
+        let right: Vec<_> = loud.iter().zip(&quiet).map(|(l, q)| l - q).collect();
+        let report = stereo_spectrum(&left, &right, 48_000, N).unwrap();
+        let worst = &report["stereo"]["worst_fold"];
+        assert!((114..=116).contains(&worst["bin"].as_u64().unwrap()));
     }
 
     #[test]

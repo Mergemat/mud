@@ -32,7 +32,7 @@ pub(super) fn draw(fig: &mut Figure, v: &Value, nyq: f64) -> Result<()> {
             format!("{:.2} dB", num(&worst["mono_loss_db"]))
         };
         format!(
-            "Largest    {loss}    at {:.2} Hz    ·    {:.1} dBFS",
+            "Largest    {loss}    ·    bin {:.2} Hz    ·    {:.1} dBFS",
             num(&worst["hz"]),
             num(&worst["dbfs"])
         )
@@ -96,7 +96,7 @@ pub(super) fn draw(fig: &mut Figure, v: &Value, nyq: f64) -> Result<()> {
         fig.text(
             L + W / 2.,
             c.top + 48.,
-            "Short input   ·   need two complete FFT lengths",
+            "Need two non-overlapping windows with signal in both channels",
             17,
             MUTED,
             "middle",

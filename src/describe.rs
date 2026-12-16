@@ -48,7 +48,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "spectrum" => (
             "WAV --against dry.wav --fft 8192 --plot peaks.png",
-            "Hann-window power average and maximum hold. Compare summary.clip_rms_dbfs to the Hann-weighted summary.rms_dbfs. --hz 3000,16000 selects nearest bins. --fields points.hz,points.dbfs,points.hold_dbfs or points.delta_db against a reference (null below -120 dBFS on either side). One --hz gives scalars. summary.peaks contains interpolated frequencies and levels. summary.band_power_pct, centroid_hz, rolloff_95_hz, flatness. Raw hz, dbfs, hold_dbfs, reference. Left by default. --channel stereo adds left_dbfs, right_dbfs, mid_dbfs, side_dbfs, rl_phase_deg (R−L), coherence (magnitude squared), mono_loss_db, mono_null and stereo.worst_fold. Coherence needs two full FFT lengths.",
+            "Hann-window power average and maximum hold. Compare summary.clip_rms_dbfs to the Hann-weighted summary.rms_dbfs. --hz 3000,16000 selects nearest bins. --fields points.hz,points.dbfs,points.hold_dbfs or points.delta_db against a reference (null below -120 dBFS on either side). One --hz gives scalars. summary.peaks contains interpolated frequencies and levels. summary.band_power_pct, centroid_hz, rolloff_95_hz, flatness. Raw hz, dbfs, hold_dbfs, reference. Left by default. --channel stereo adds left_dbfs, right_dbfs, mid_dbfs, side_dbfs, rl_phase_deg (R−L), coherence (magnitude squared), mono_loss_db, mono_null and stereo.worst_fold. Coherence needs two non-overlapping active windows in both channels.",
         ),
         "spectrogram" => (
             "WAV --fft 2048 --at 0.5,1 --hz 3000,16000 --plot time.png",

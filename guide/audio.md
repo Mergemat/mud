@@ -50,7 +50,7 @@ With `spectrum --against`, a requested bin's `delta_db` is wet minus dry, null b
 
 ## Stereo spectrum
 
-`spectrum` and `spectrogram` accept `--channel stereo` to average power across both channels. The default is left. For phase issues, use `wave spectrum file.wav --channel stereo --hz 80,440,5000`. `rl_phase_deg` is R−L, `coherence` is magnitude squared. Low coherence makes phase hard to interpret. `mono_loss_db` measures loss when listening to (L+R)/2. `mono_null` flags cancellation. Query `--fields stereo.worst_fold` for the worst bin above the signal gate.
+`spectrum` and `spectrogram` accept `--channel stereo` to average power across both channels. The default is left. For phase issues, use `wave spectrum file.wav --channel stereo --hz 80,440,5000`. `rl_phase_deg` is R−L, `coherence` is magnitude squared. Low coherence makes phase hard to interpret. Coherence requires two non-overlapping windows with energy in both channels at that bin. `mono_loss_db` measures loss when listening to (L+R)/2. `mono_null` flags cancellation. Query `--fields stereo.worst_fold` for the worst bin above the signal gate.
 
 ## Spectrogram
 

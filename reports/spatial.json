@@ -1,0 +1,19 @@
+{
+  "seed": 45120,
+  "tones": 72,
+  "max_hz": 0.002415548646240495,
+  "max_db": 6.663588236577311e-05,
+  "max_bins": 1.2882926113282641e-05,
+  "worst_frequency": {
+    "hz": 70021.82826644815,
+    "measured": 70021.8306819968,
+    "rate": 192000,
+    "length": 1023,
+    "fft": 1024
+  },
+  "all_fold_bins_match": true,
+  "stereo_cases": 27,
+  "coherence_cells": 59931,
+  "valid_cells": 28266,
+  "max_coherence_error": 4.218847493575595e-15
+}

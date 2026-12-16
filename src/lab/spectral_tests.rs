@@ -52,6 +52,62 @@ fn padded_tones_do_not_sprout_hann_sidelobes() {
         assert_eq!(peaks.len(), 1, "{hz} Hz, {peaks:#?}");
         near(&peaks[0]["hz"], hz, 0.005);
         near(&peaks[0]["dbfs"], 20. * 0.7f64.log10(), 0.0005);
+        assert_eq!(report["peak_hz"], peaks[0]["hz"]);
+        assert_eq!(report["peak_dbfs"], peaks[0]["dbfs"]);
+    }
+}
+
+#[test]
+fn headings_and_labels_agree_from_short_excerpts_to_a_nearly_full_fft() {
+    // A 20 ms excerpt fits between FFT bins. Light padding is a harder
+    // amplitude test: the log-parabola alone overshoots by up to 0.32 dB.
+    let step = f64::from(RATE) / 4096.;
+    for (frames, hz) in [
+        (960, 1002.),
+        (2400, 1002.),
+        (4095, 85.3 * step),
+        (4095, 85.499 * step),
+        (4096, 85.499 * step),
+    ] {
+        let x = tones(frames, &[(hz, 0.05)]);
+        for report in [
+            spectrum(&x, RATE, 4096).unwrap(),
+            super::stereo_spectrum(&x, &x, RATE, 4096).unwrap(),
+        ] {
+            let top = &report["summary"]["peaks"][0];
+            near(&report["peak_hz"], hz, 0.002);
+            near(&report["peak_dbfs"], 20. * 0.05f64.log10(), 0.0005);
+            assert_eq!(report["peak_hz"], top["hz"]);
+            assert_eq!(report["peak_dbfs"], top["dbfs"]);
+            let k = (hz / step).round() as usize;
+            assert_eq!(report["peak_bin"], k);
+            // Requested cells remain observations at the actual grid bins.
+            assert_eq!(report["hz"][k], k as f64 * step);
+            assert!(report["dbfs"][k].as_f64().unwrap() < top["dbfs"].as_f64().unwrap());
+        }
+    }
+}
+
+#[test]
+fn rank_corrected_lobes_before_choosing_the_main_peak() {
+    // A centered, quieter tone has the largest raw amplitude. Scalloping
+    // recovery puts the louder off-grid one first, even with slight padding.
+    let step = f64::from(RATE) / 4096.;
+    for frames in [3200, 4096, 16384] {
+        let x = tones(frames, &[(32. * step, 0.46), (256.49 * step, 0.5)]);
+        let report = spectrum(&x, RATE, 4096).unwrap();
+        let raw = &report["dbfs"];
+        assert!(raw[32].as_f64().unwrap() > raw[256].as_f64().unwrap());
+        let peaks = report["summary"]["peaks"].as_array().unwrap();
+        assert_eq!(peaks.len(), 2);
+        near(&peaks[0]["hz"], 256.49 * step, 0.002);
+        near(&peaks[1]["hz"], 32. * step, 0.002);
+        assert_eq!(report["peak_bin"], 256);
+        assert_eq!(report["peak_hz"], peaks[0]["hz"]);
+        assert_eq!(report["peak_dbfs"], peaks[0]["dbfs"]);
+        let opposite: Vec<_> = x.iter().map(|v| -*v).collect();
+        let stereo = super::stereo_spectrum(&x, &opposite, RATE, 4096).unwrap();
+        assert_eq!(stereo["stereo"]["worst_fold"]["bin"], 256);
     }
 }
 

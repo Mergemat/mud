@@ -74,9 +74,12 @@ the first and final block. Discontinuous edges get separate transforms.
 Wave looks for maxima before applying one-sided amplitude calibration. It
 estimates a fractional bin from three samples of the Hann main lobe and
 corrects for the level loss between bins. A short zero-padded window uses
-a three-point parabolic fit to log amplitude. Close to DC and Nyquist,
-read the peak as a grid estimate. The highest raw bin and the strongest
-corrected peak can differ.
+a three-point log-amplitude fit with up to three bias corrections from
+the Hann main-lobe model. Close to DC and Nyquist, where mirror lobes
+overlap, read the peak as a grid estimate. `peak_hz` and `peak_dbfs`
+use the same corrected maximum as the peak list. `peak_bin` identifies
+its center bin. The highest raw bin and the strongest corrected peak
+can differ. Use `--hz` to inspect the actual measured bins.
 
 Peaks below −140 dBFS or more than 80 dB below the strongest peak are
 excluded. Each accepted peak masks weaker candidates closer than two

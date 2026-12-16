@@ -3,6 +3,7 @@
 use super::{DIAGNOSTIC_EDGES_HZ, FrameGrid, PI, Value, amplitude, db, json};
 
 const MAX_ITEMS: usize = 8;
+const LIST_FLOOR: f64 = 1e-7; // −140 dBFS
 
 /// Power statistics fold the negative frequencies once. Squaring the doubled
 /// amplitude display would count interior bins twice as heavily as the edges.
@@ -75,7 +76,7 @@ impl Grid {
         }
     }
 
-    pub(super) fn spectrum(&self, raw: &[f64], windows: usize) -> Value {
+    pub(super) fn spectrum(&self, raw: &[f64], windows: usize) -> (Value, Option<Peak>) {
         let balance = self.balance(raw);
         let total = balance.energy;
         let mut rolloff = None;
@@ -94,18 +95,23 @@ impl Grid {
             let count = raw.len() as f64;
             flatness = Some(((logs / count).exp() / (total / count)).clamp(0., 1.));
         }
-        let peaks: Vec<_> = self
-            .peaks(raw, windows, MAX_ITEMS)
+        // Retain a measurable sub-floor peak in the detailed fields even
+        // when the bounded list deliberately excludes very quiet tones.
+        let lobes = self.peaks(raw, windows, MAX_ITEMS);
+        let strongest = lobes.first().copied();
+        let peaks: Vec<_> = lobes
             .into_iter()
+            .take_while(|p| p.level >= LIST_FLOOR)
             .map(|p| json!({"hz":p.bin * self.bin_hz, "dbfs":db(p.level)}))
             .collect();
-        json!({
+        let report = json!({
             "silent": total == 0.,
             "peaks": peaks, "rms_dbfs": self.rms_dbfs(total, windows),
             "centroid_hz": balance.centroid, "rolloff_95_hz": rolloff,
             "flatness": flatness, "band_edges_hz": self.edges,
             "band_power_pct": balance.bands,
-        })
+        });
+        (report, strongest)
     }
 
     /// Detect maxima before doubling interior amplitudes. The edge bins of a
@@ -132,24 +138,21 @@ impl Grid {
             let mag = power.sqrt();
             let mut level = amplitude(mag, k, self.size, gain);
             let mut delta = 0.;
+            // Within 1.5 natural bins of an endpoint the mirror lobe may
+            // overlap the fit. Keep the measured bin in that case.
             if k > 1 && k + 1 < last && k.min(last - k) as f64 * natural >= 1.5 {
                 let (l, r) = (left.sqrt(), right.sqrt());
                 if self.width == self.size {
                     (delta, level) = super::interpolate_hann(l, mag, r, level);
                 } else if l > 0. && r > 0. {
-                    // With padding, adjacent samples are closer together than
-                    // one natural bin. Fit a parabola in log amplitude.
-                    let (a, b) = ((l / mag).ln(), (r / mag).ln());
-                    delta = (0.5 * (a - b) / (a + b)).clamp(-0.5, 0.5);
-                    level *= (0.25 * delta * (b - a)).exp();
+                    (delta, level) = super::interpolate_padded(l, mag, r, level, natural);
                 }
             }
-            if level >= 1e-7 {
-                candidates.push(Peak {
-                    bin: k as f64 + delta,
-                    level,
-                });
-            }
+            candidates.push(Peak {
+                center: k,
+                bin: k as f64 + delta,
+                level,
+            });
         }
         let by_level = |a: &Peak, b: &Peak| {
             b.level
@@ -196,9 +199,11 @@ struct Balance {
     bands: Option<Vec<f64>>,
 }
 
-struct Peak {
-    bin: f64,
-    level: f64,
+#[derive(Clone, Copy)]
+pub(super) struct Peak {
+    pub(super) center: usize,
+    pub(super) bin: f64,
+    pub(super) level: f64,
 }
 
 #[derive(Default)]
@@ -271,6 +276,7 @@ impl Timeline {
         let peak = grid
             .peaks(&self.pooled, windows, 1)
             .first()
+            .filter(|p| p.level >= LIST_FLOOR)
             .map(|p| p.bin * grid.bin_hz);
         self.slices.push(json!({
             "start_s": self.times.start(self.first) as f64 / grid.rate,

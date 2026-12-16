@@ -78,3 +78,14 @@ fail the run. No CLI cases are skipped.
 This separate black-box check compares PCM16 output with analytic tones at exact sample times for nine rate pairs, including unusual clocks. The stopband column records the largest decoded sample from one out-of-band tone per applicable pair. Zero means below one PCM16 quantization step for these inputs. It does not measure the full filter response.
 
 Use `--before path/to/older/wave` to also benchmark a two-second slice 110 seconds into a two-minute stereo float32 WAV. One warm-up precedes nine interleaved pairs. Startup, file I/O, JSON and subprocess overhead are included. The comparison requires identical SHA-256 hashes for float outputs. The archived before executable used the installed build from the fifth author trial. The after build added region reads and PCM16 previews. 24-bit WAV can have three or four storage bytes per sample, so Wave retains a sequential decode path there. The timing claim is specific to float32.
+
+## Spectrum estimation and stereo support
+
+Run `.tools/py/bin/python -B verification/numeric/spatial.py --wave target/release/wave`
+with NumPy and SoundFile installed. The deterministic set covers 72 isolated
+tones with random level, phase and carrier, including short, padded and
+slightly overlapping windows from 44.1 to 192 kHz. It also compares 27
+stereo signals against two independent real FFTs, with a per-bin test
+for non-overlapping support. See [the measured errors](../../reports/spatial.json).
+This checks a single sinusoid clear of the endpoints. Its accuracy does
+not describe dense music, transients or separation of nearby tones.

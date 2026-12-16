@@ -802,7 +802,7 @@ fn spectrum(v: &Value) -> String {
             };
             let _ = write!(
                 out,
-                "\nworst fold {loss} at {} Hz  {} dBFS  R−L {}°  coh² {}  gate {} dBFS",
+                "\nworst fold {loss} at bin {} Hz  {} dBFS  R−L {}°  coh² {}  gate {} dBFS",
                 decimal(&p["hz"], 2),
                 decimal(&p["dbfs"], 1),
                 decimal(&p["rl_phase_deg"], 2),
