@@ -196,6 +196,7 @@ pub fn format(action: &Action, v: &Value, full: bool) -> String {
             _ if v["text"].is_string() => s("text"),
             _ => all(v),
         },
+        New { .. } if v["kind"] == "view" => path(&v["source"]),
         New { .. } => format!("{}  {}", path(&v["source"]), s("code")),
         Inspect {
             symbol: Some(_), ..

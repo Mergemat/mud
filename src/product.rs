@@ -36,12 +36,14 @@ pub fn command_output(cmd: &mut Command) -> Result<Output> {
     Ok(out)
 }
 
+pub(crate) const DEFAULT_VIEW: &str = include_str!("../ui/default.html");
+
 fn editor_parts(c: &Compiled) -> Result<(String, String)> {
     let page = match &c.view {
         Some(path) => {
             fs::read_to_string(path).with_context(|| format!("view {}", path.display()))?
         }
-        None => include_str!("../ui/default.html").to_string(),
+        None => DEFAULT_VIEW.to_string(),
     };
     ensure!(
         page.len() <= 8 * 1024 * 1024 && !page.contains('\0'),

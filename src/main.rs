@@ -34,7 +34,7 @@ use wave::{compiler, lab};
     override_help = "Wave 0.1   wave <command> [options]
 
 Start     guide [syntax|dsp|spectral|ui|audio|topics|TERM]   describe COMMAND
-          new Name.wave   doctor   setup
+          new Name.wave   new View.html   doctor   setup
 Source    check   inspect   symbols   graph   affected   references   edit
 Audio     generate   render   audition   listen   focus   analyze   spectrum   spectrogram
           response   harmonics   compare   probe   sweep   decay   test   bench
@@ -54,7 +54,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
-    /// Create a typed effect from a filename
+    /// Create a bare processor (.wave) or editable, unstyled view (.html)
     New {
         file: PathBuf,
         #[arg(long)]

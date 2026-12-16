@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 fn help(name: &str) -> (&'static str, &'static str) {
     match name {
         "new" => (
-            "Name.wave [--code Wabc]",
-            "Creates one bare gain processor. Plugin name is an identifier. Use a stable unique four-character code starting in uppercase. Use wave guide syntax or wave guide spectral.",
+            "Name.wave [--code Wabc] | wave new View.html",
+            "Creates a bare gain effect or an unstyled HTML source using Wave.params. Add view \"View.html\"; inside the plugin. Paths are relative to the .wave file. Existing files are never replaced. For plugins use a stable unique four-character code starting in uppercase.",
         ),
         "inspect" => (
             "FILE [NAME]",
@@ -36,7 +36,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "ui" => (
             "FILE --out editor.html",
-            "Static WebKit editor with Wave bridge. Custom HTML owns the entire page. No audio. Use web for playback, snapshot for a headless PNG.",
+            "Generated preview with the embedded bridge. For editable source use wave new View.html. Custom HTML owns the entire page. No audio. Use web for playback, snapshot for a headless PNG.",
         ),
         "web" => (
             "FILE [--input dry.wav] --out play.html",

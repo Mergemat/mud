@@ -179,9 +179,19 @@ pub fn edit(
 
 pub fn init(path: &Path, plugin_code: Option<&str>) -> Result<Value> {
     use std::io::Write;
+    let create = |body: &str| -> Result<()> {
+        fs::create_dir_all(crate::audio::parent_dir(path))?;
+        fs::File::create_new(path)?.write_all(body.as_bytes())?;
+        Ok(())
+    };
+    if path.extension().is_some_and(|ext| ext == "html") {
+        ensure!(plugin_code.is_none(), "--code only applies to .wave files");
+        create(crate::product::DEFAULT_VIEW)?;
+        return Ok(json!({"source":path, "kind":"view"}));
+    }
     ensure!(
         path.extension().is_some_and(|ext| ext == "wave"),
-        "new source needs a .wave extension"
+        "use a .wave processor or a .html view"
     );
     let name = path
         .file_stem()
@@ -210,9 +220,7 @@ pub fn init(path: &Path, plugin_code: Option<&str>) -> Result<Value> {
         "plugin {name} \"{id}\" {{\n    param amount: Float = 1 in 0..1 smooth 15ms;\n    process {{\n        output = input * amount;\n    }}\n}}\n"
     );
     compiler::compile_str(&source)?;
-    fs::create_dir_all(crate::audio::parent_dir(path))?;
-    let mut f = fs::File::create_new(path)?;
-    f.write_all(source.as_bytes())?;
+    create(&source)?;
     Ok(json!({"source":path,"name":name,"code":id}))
 }
 
@@ -231,7 +239,7 @@ pub fn skill(topic: Option<&str>) -> Result<Value> {
             json!({"example":"plugin LowPass \"Wlow\" { param cutoff: Hz = 5000Hz in 100Hz..20000Hz; spectral 2048 { mask = select(frequency < cutoff, 1, 0); } }","transform":"Choose spectral N or process. N is a power of two 128..8192. Hann, hop N/4. Latency N samples. Optional spectral 8192 spread splits peak work, latency 8448. See inspect. Use render --align or audition. state is per bin per channel.","inputs":"bin (Float), frequency and resolution (Hz), hop (ms), magnitude, real, imag, otherMagnitude, otherReal, otherImag. binMag(bin + 3), binReal, binImag, otherBinMag and counterparts use absolute fractional indices. Clamp at edges. Helpers may read immutable bins, e.g. fn linked(k: Float) -> Float {return max(binMag(k),otherBinMag(k));}","output":"Set mask to a linear multiplier or write realOut and imagOut. atan2(imag, real) gives phase. Real-only at DC and Nyquist. No delay buffers, phasor or sample taps in spectral."})
         }
         "ui" => {
-            json!({"default":"plain HTML range inputs, no CSS","custom":"view \"View.html\"; inline HTML/CSS/JS, Canvas, WebGL. window.Wave has params, values, tempo {bpm,beatMs,hasTempo}, begin(id), set(id, actualValue), end(id), subscribe(({values,peak,scope})=>{}). Use Wave.onSpectrum(({rate,binHz,input,output,delta})=>{}) for aligned stereo dBFS arrays, 2049 bins DC to Nyquist. Wave.onAudio(({rate,input,output})=>{}) gives the latest 4096 samples per channel as [left,right]. Use endFrame and gapFrames for scrolling. Both return an unsubscribe function. scope is decimated for drawing only.","test":["ui FILE --out out/preview.html","snapshot FILE --time 2.75 --history 2 --scale 1 --out out/ui.png","web FILE --out out/audition.html","validate FILE --web out/audition.html --play"]})
+            json!({"default":"plain HTML range inputs, no CSS","custom":"wave new View.html creates an editable source. Add view \"View.html\"; inline HTML/CSS/JS, Canvas, WebGL. window.Wave has params, values, tempo {bpm,beatMs,hasTempo}, begin(id), set(id, actualValue), end(id), subscribe(({values,peak,scope})=>{}). Use Wave.onSpectrum(({rate,binHz,input,output,delta})=>{}) for aligned stereo dBFS arrays, 2049 bins DC to Nyquist. Wave.onAudio(({rate,input,output})=>{}) gives the latest 4096 samples per channel as [left,right]. Use endFrame and gapFrames for scrolling. Both return an unsubscribe function. scope is decimated for drawing only.","test":["ui FILE --out out/preview.html","snapshot FILE --time 2.75 --history 2 --scale 1 --out out/ui.png","web FILE --out out/audition.html","validate FILE --web out/audition.html --play"]})
         }
         "audio" => {
             json!({"commands":["audition FILE","probe FILE --hz 440,3200,12000 --db -18","sweep FILE --vary id=0,0.5,1","generate demo --seconds 8 --out out/dry.wav","render FILE --align --input out/dry.wav --out out/wet.wav --set id=0.5 --at 1:id=0.8","render FILE --tap wet --out out/tap.wav","analyze WAV --at 0.3,1.2","spectrum WAV --hz 1000,16000 --plot fft.png","spectrogram WAV --at 0.5 --hz 8000,12000 --plot time.png","focus WAV --low 3000 --high 6000 --offset 1 --seconds 2","harmonics WAV --freq 1000","decay WAV --plot echoes.png","response FILE --hz 1000","compare A.wav B.wav --bands 3000..5000,11000..18000","test FILE --out worst.wav","listen WAV --preview --seconds 2 --out clip.wav","bench FILE --automate"],"units":"CLI uses actual numeric values without suffixes. Seconds for --at. Stereo float32 WAV."})

@@ -97,6 +97,38 @@ fn new_is_exclusive_and_outputs_do_not_destroy_sources() {
 }
 
 #[test]
+fn new_html_is_editable_exclusive_and_preview_injects_the_bridge_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let view = "ui/View.html";
+    fail(d, &["new", view, "--code", "Fabc"]);
+    fail(d, &["new", view, "--save", view]);
+    assert!(!d.join(view).exists());
+    let result = ok(d, &["new", view]);
+    assert_eq!(result["kind"], "view");
+    assert_eq!(result["source"], view);
+    let bare = fs::read_to_string(d.join(view)).unwrap();
+    assert!(bare.contains("Wave.params") && bare.contains("Wave.subscribe"));
+    assert!(!bare.contains("<style") && !bare.contains("window.Wave ="));
+    fs::write(d.join(view), bare + "<!-- my edit -->").unwrap();
+    fail(d, &["new", view]);
+    fs::write(
+        d.join("T.wave"),
+        r#"plugin T "Tabc" {
+        view "ui/View.html";
+        param inputGain: Float = 1 in 0..2;
+        process { output = input * inputGain; }
+    }"#,
+    )
+    .unwrap();
+    ok(d, &["ui", "T.wave", "--out", "preview.html"]);
+    let page = fs::read_to_string(d.join("preview.html")).unwrap();
+    assert!(page.contains("<!-- my edit -->") && page.contains("inputGain"));
+    assert_eq!(page.matches("window.Wave =").count(), 1);
+    fail(d, &["ui", "T.wave", "--out", view]);
+}
+
+#[test]
 fn bins_are_selectable_and_summaries_are_bounded() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
