@@ -15,7 +15,8 @@ mod spectral;
 mod temporal;
 mod tones;
 
-pub use difference::{DifferenceMap,difference_map};
+pub use difference::{DifferenceMap, difference_map};
+pub use dynamics::meter_history;
 pub use focus::{focus_stats, isolate};
 pub use spectral::{response, spectrogram, spectrum};
 pub use tones::{carriers, harmonics};

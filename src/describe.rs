@@ -67,8 +67,8 @@ fn help(name: &str) -> (&'static str, &'static str) {
             "Use a steady sinusoid of known frequency. Fit up to 64 in-band orders. thd_db, thdn_db, summary.odd_dbc, summary.even_dbc, strongest, residual_dbfs, warnings. Folded tones are alias candidates. --fields harmonics.2.dbc measures H3.",
         ),
         "analyze" => (
-            "WAV --plot levels.png",
-            "Integrated lufs, true_peak_dbtp, RMS, crest, width, correlation, band_power_fractions. dynamics.timeline, first_clip, loudest, worst_mono, warnings identify events in seconds. LUFS may be undefined for short or silent audio.",
+            "WAV [--at 0.1,1.25] --plot levels.png",
+            "Integrated lufs, true_peak_dbtp, RMS, crest, width, correlation, band_power_fractions. dynamics.timeline, first_clip, loudest, worst_mono, warnings identify events in seconds. LUFS may be undefined for short or silent audio. --at selects a 50 ms interval (longer on very long files). points.0.momentary_lufs uses the 400 ms ending there. --save includes history.rows.",
         ),
         "compare" => (
             "dry.wav wet.wav [--hz 3200,16000] [--plot change.png]",

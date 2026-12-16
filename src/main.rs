@@ -186,6 +186,9 @@ enum Action {
     /// Loudness, true peak, spectrum summary and stereo statistics
     Analyze {
         file: PathBuf,
+        /// Inspect local levels and phase at one or more times in seconds
+        #[arg(long, value_delimiter = ',')]
+        at: Vec<f64>,
         /// Write a labeled PNG or SVG summary
         #[arg(long, visible_alias = "image")]
         plot: Option<PathBuf>,
@@ -669,9 +672,29 @@ fn execute(action: &Action) -> Result<Value> {
             }
             v
         }
-        Analyze { file, plot } => {
+        Analyze { file, at, plot } => {
             let a = Audio::read(file)?;
             let mut v = lab::analyze(&a.left, &a.right, a.rate)?;
+            let history = lab::meter_history(&a.left, &a.right, a.rate)?;
+            if !at.is_empty() {
+                let seconds = a.frames() as f64 / a.rate as f64;
+                ensure!(
+                    at.len() <= 64 && at.iter().all(|x| *x >= 0. && *x < seconds),
+                    "choose up to 64 times from 0 to before {seconds:.6}s"
+                );
+                let rows = history["rows"].as_array().unwrap();
+                v["points"] = Value::Array(
+                    at.iter()
+                        .map(|t| {
+                            let k = rows.partition_point(|x| x["end_s"].as_f64().unwrap() <= *t);
+                            let mut row = rows[k].clone();
+                            row["requested_s"] = json!(t);
+                            row
+                        })
+                        .collect(),
+                );
+            }
+            v["history"] = history;
             if let Some(p) = plot {
                 protect(file, p)?;
                 plots::waveform(file, &v, &a, p)?;
@@ -722,8 +745,11 @@ fn execute(action: &Action) -> Result<Value> {
             plot,
         } => {
             let a = Audio::read(file)?;
-            let v = lab::harmonics(channel(&a, ch)?, a.rate, *freq)?;
-            with_plot(v, None, file, ch, plot.as_deref(), plots::harmonics)?
+            let signal = channel(&a, ch)?;
+            let v = lab::harmonics(signal, a.rate, *freq)?;
+            with_plot(v, None, file, ch, plot.as_deref(), |file, v, ch, path| {
+                plots::harmonics(file, v, ch, path, signal)
+            })?
         }
         Response {
             file,

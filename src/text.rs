@@ -379,6 +379,26 @@ pub fn format(action: &Action, v: &Value, fields: Option<&str>, full: bool) -> S
             }
             out
         }
+        Analyze { .. } if v["points"].is_array() => {
+            let mut out = String::from(
+                "interval s       L peak    R peak   RMS dBFS   LUFS-M    corr   width",
+            );
+            for row in array(&v["points"]) {
+                let _ = write!(
+                    out,
+                    "\n{}–{}  {:>8}  {:>8}  {:>9}  {:>7}  {:>6}  {:>6}",
+                    decimal(&row["start_s"], 3),
+                    decimal(&row["end_s"], 3),
+                    decimal(&row["left_dbfs"], 2),
+                    decimal(&row["right_dbfs"], 2),
+                    decimal(&row["rms_dbfs"], 2),
+                    decimal(&row["momentary_lufs"], 2),
+                    decimal(&row["correlation"], 3),
+                    decimal(&row["width"], 3)
+                );
+            }
+            out
+        }
         Analyze { .. } => format!(
             "{} Hz  {} s\n{}",
             s("sample_rate"),
@@ -692,19 +712,33 @@ fn response(v: &Value) -> String {
 }
 fn harmonics(v: &Value) -> String {
     let a = &v["summary"];
+    let order = v["max_order"].as_u64().unwrap_or_default();
+    let (thd, series) = if order > 1 {
+        (
+            format!(
+                "{} dB ({}%)",
+                decimal(&v["thd_db"], 2),
+                decimal(&v["thd_percent"], 4)
+            ),
+            if order == 2 {
+                "H2".into()
+            } else {
+                format!("H2–{order}")
+            },
+        )
+    } else {
+        ("unavailable".into(), "no in-band overtones".into())
+    };
     let mut out = format!(
-        "{}  {} Hz  {} dBFS  THD {} dB ({}%)  THD+N {} dB",
+        "{}  {} Hz  {} dBFS  THD {thd}  THD+N {} dB",
         val(v, "channel"),
         decimal(&v["fundamental_hz"], 2),
         decimal(&v["fundamental_dbfs"], 2),
-        decimal(&v["thd_db"], 2),
-        decimal(&v["thd_percent"], 4),
         decimal(&v["thdn_db"], 2)
     );
     let _ = write!(
         out,
-        "\nH2–{}  odd {} dBc  even {} dBc  residual {} dBFS RMS  DC {}",
-        v["max_order"],
+        "\n{series}  odd {} dBc  even {} dBc  residual {} dBFS RMS  DC {}",
         decimal(&a["odd_dbc"], 2),
         decimal(&a["even_dbc"], 2),
         decimal(&a["residual_dbfs"], 2),

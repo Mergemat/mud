@@ -150,6 +150,9 @@ fn shrink(v: &mut Value) {
                     );
                 }
             }
+            if let Some(Value::Object(history)) = map.get_mut("history") {
+                history.remove("rows");
+            }
             if let Some(Value::Object(detail)) = map.get_mut("detail") {
                 detail.retain(|k, _| {
                     matches!(k.as_str(), "bin_hz" | "bins" | "loss" | "gain" | "peak")
@@ -482,6 +485,7 @@ impl Display {
             "spectral_change",
             "changes",
             "dynamics",
+            "history",
             "metrics",
             "reference",
             "name",

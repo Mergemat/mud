@@ -196,6 +196,56 @@ fn local_correlation(l: &[f32], r: &[f32]) -> Option<f64> {
     coefficient(lr, ll, rr)
 }
 
+/// Sample peaks and centered stereo relationships on contiguous time
+/// intervals. K weighting is continuous, even across the selected intervals.
+/// The display and --at use these exact same rows and report their bounds.
+pub fn meter_history(left: &[f32], right: &[f32], rate: u32) -> anyhow::Result<Value> {
+    use ebur128::{EbuR128, Mode};
+    super::check_stereo(left, right, rate)?;
+    super::check_finite(left)?;
+    super::check_finite(right)?;
+    let frames = left.len();
+    let step = ((rate as usize + 10) / 20).max(frames.div_ceil(4096));
+    let sr = f64::from(rate);
+    let m_frames = ((rate as usize + 5) / 10) * 4;
+    let mut filter = EbuR128::new(2, rate, Mode::M)?;
+    let mut history = Vec::with_capacity(frames.div_ceil(step));
+    let mut loudest: Option<(usize, f64)> = None;
+    for start in (0..frames).step_by(step) {
+        let end = (start + step).min(frames);
+        let (l, r) = (&left[start..end], &right[start..end]);
+        filter.add_frames_planar_f32(&[l, r])?;
+        let momentary = if end >= m_frames {
+            super::finite(filter.loudness_momentary()?)
+        } else {
+            None
+        };
+        if let Some(value) = momentary
+            && loudest.is_none_or(|(_, prev)| value > prev)
+        {
+            loudest = Some((end, value));
+        }
+        let mut level = Level::default();
+        let mut peaks = [0f64; 2];
+        for (&x, &y) in l.iter().zip(r) {
+            let (x, y) = (x as f64, y as f64);
+            level.push(x, y);
+            peaks[0] = peaks[0].max(x.abs());
+            peaks[1] = peaks[1].max(y.abs());
+        }
+        history.push(json!({
+            "start_s":start as f64/sr,"end_s":end as f64/sr,"peak_dbfs":db(level.peak),
+            "left_dbfs":db(peaks[0]),"right_dbfs":db(peaks[1]),"rms_dbfs":db(level.rms(end-start)),
+            "momentary_lufs":momentary,"correlation":local_correlation(l,r),
+            "width":level.width(),"mono_loss_db":level.mono_loss(),"mono_null":level.mono_null()
+        }));
+    }
+    let mut result = json!({"step_frames":step,"step_s":step as f64/sr,"count":history.len(),
+        "loudest_momentary":loudest.map(|(i,lufs)|json!({"end_s":i as f64/sr,"lufs":lufs}))});
+    result["rows"] = Value::Array(history);
+    Ok(result)
+}
+
 /// Events use sample positions. Summaries of stereo energy use 100 ms windows.
 pub(super) fn profile(left: &[f32], right: &[f32], rate: u32) -> Value {
     let grid = Grid::new(left.len(), rate);
@@ -474,6 +524,36 @@ mod tests {
     fn near(x: &Value, y: f64) {
         let x = x.as_f64().expect("numeric measurement");
         assert!((x - y).abs() < 1e-9, "{x} != {y}");
+    }
+
+    #[test]
+    fn history_exposes_exact_loudness_stereo_phase_and_endpoints() {
+        let rate = 44100;
+        let l = (0..88201)
+            .map(|i| (i as f64 * std::f64::consts::TAU * 1000. / rate as f64).sin() as f32 * 0.5)
+            .collect::<Vec<_>>();
+        let mut r = l.clone();
+        r[44100..].iter_mut().for_each(|s| *s = -*s);
+        r[88200] = 1.5;
+        let h = meter_history(&l, &r, rate).unwrap();
+        let rows = h["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 41);
+        assert!(rows[6]["momentary_lufs"].is_null());
+        assert!(rows[7]["momentary_lufs"].is_number());
+        near(&rows[7]["correlation"], 1.);
+        near(&rows[7]["width"], 0.);
+        near(&rows[25]["correlation"], -1.);
+        near(&rows[25]["width"], 1.);
+        assert_eq!(rows[25]["mono_null"], true);
+        assert!(rows[40]["correlation"].is_null());
+        near(&rows[40]["peak_dbfs"], 20. * 1.5_f64.log10());
+        let integrated = super::super::analyze(&l, &r, rate).unwrap();
+        near(
+            &rows[40]["momentary_lufs"],
+            integrated["momentary_lufs"].as_f64().unwrap(),
+        );
+        let quiet = meter_history(&vec![0.; 44100], &vec![0.; 44100], rate).unwrap();
+        assert!(quiet["loudest_momentary"].is_null());
     }
 
     #[test]

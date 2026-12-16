@@ -212,7 +212,7 @@ pub fn audition(r: &Render, dry: &Audio, wet: &Audio, mut report: Value) -> Resu
         .prefix(".wave-pass-")
         .tempdir_in(parent)?;
     let path = |file: &str| tmp.path().join(file);
-    let cmp = comparison(dry, wet, &[], Some(&path("change.png")), false)?;
+    let mut cmp = comparison(dry, wet, &[], Some(&path("change.png")), false)?;
     dry.write(&path("dry.wav"))?;
     wet.write(&path("wet.wav"))?;
     let mut files = vec![
@@ -244,6 +244,7 @@ pub fn audition(r: &Render, dry: &Audio, wet: &Audio, mut report: Value) -> Resu
     } else {
         "dry, wet"
     });
+    cmp["b"]["history"] = lab::meter_history(&wet.left, &wet.right, wet.rate)?;
     plots::waveform(Path::new("wet.wav"), &cmp["b"], wet, &path("levels.png"))?;
     let (a, b, ch) = if cmp["b"]["rms_channels"][1].as_f64() > cmp["b"]["rms_channels"][0].as_f64()
     {

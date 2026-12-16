@@ -13,7 +13,7 @@ Run these commands from the repository root.
 ```sh
 ./wave generate demo --rate 48000 --seconds 8 --out out/dry.wav
 ./wave render examples/Parallax.wave --input out/dry.wav --out out/wet.wav
-./wave analyze out/wet.wav
+./wave analyze out/wet.wav --at 0.25,1.2 --plot levels.png
 ./wave compare out/dry.wav out/wet.wav --match out/matched.wav --difference out/delta.wav
 ./wave listen out/matched.wav --offset 2 --seconds 3 --out out/clip.wav
 ./wave render examples/Parallax.wave --input out/dry.wav --tap echo --out out/echo.wav
@@ -69,6 +69,25 @@ The meter uses 4× interpolation below 96 kHz and 2× below 192 kHz. At 192 kHz
 and higher it uses sample peaks. Wave drains 24 frames of filter history after
 reading the loudness results. Different interpolation filters can disagree,
 especially near Nyquist.
+
+### Inspect a moment
+
+Run `wave analyze wet.wav --at 0.24,1.6 --plot levels.png` to read the same
+intervals as the figure. Each value in `points` gives the start (inclusive),
+end (exclusive), sample peaks for L and R, stereo RMS and the local stereo
+relationship. Width is the square root of side energy divided by total
+mid plus side energy. Correlation removes each channel’s DC mean. A flat
+channel makes it undefined. `mono_null` distinguishes complete cancellation
+from silence. Sample peaks at or above 0 dBFS are marked in orange.
+The two waveform lanes keep the minimum and maximum sample per column.
+
+Each interval normally spans 50 ms. Long inputs use a larger step to stay
+within 4096 contiguous intervals. The last one may be shorter. `momentary_lufs`
+is a continuous K-weighted 400 ms window ending at the interval boundary.
+There is no estimate before the first full window. `history.loudest_momentary`
+gives the maximum on that grid. `--save report.json` includes all `history.rows`.
+For example `--fields points.1.correlation,history.loudest_momentary` returns
+only the requested numbers. Select up to 64 instants, in seconds, inside the file.
 
 ## Spectrum and distortion
 

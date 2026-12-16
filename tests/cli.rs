@@ -903,3 +903,65 @@ fn a_stereo_comparison_has_precise_points_even_when_console_output_is_small() {
     fail(d, &["compare", "a.wav", "b.wav", "--hz", "24000.5"]);
     fail(d, &["compare", "a.wav", "b.wav", "--hz", "NaN"]);
 }
+
+#[test]
+fn reports_use_frame_bounds_for_local_loudness_and_handle_missing_overtones() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    ok(
+        d,
+        &[
+            "generate",
+            "sine",
+            "--freq",
+            "16000",
+            "--seconds",
+            "0.89",
+            "--out",
+            "x.wav",
+        ],
+    );
+    let p = ok(
+        d,
+        &[
+            "analyze",
+            "x.wav",
+            "--at",
+            "0.02,0.699,0.889",
+            "--fields",
+            "points.0.momentary_lufs,points.1.start_s,points.1.momentary_lufs,points.2.end_s,history.count",
+            "--plot",
+            "levels.svg",
+        ],
+    );
+    assert!(p["points.0.momentary_lufs"].is_null());
+    assert!(p["points.1.momentary_lufs"].is_number());
+    assert_eq!(p["points.1.start_s"], 0.65);
+    assert_eq!(p["points.2.end_s"], 0.89);
+    assert_eq!(p["history.count"], 18);
+    assert!(
+        fs::read_to_string(d.join("levels.svg"))
+            .unwrap()
+            .contains("Correlation")
+    );
+    for t in ["0.89", "NaN", "1"] {
+        fail(d, &["analyze", "x.wav", "--at", t]);
+    }
+    let summary = plain(
+        d,
+        &[
+            "harmonics",
+            "x.wav",
+            "--freq",
+            "16000",
+            "--plot",
+            "harmonics.svg",
+        ],
+    );
+    assert!(summary.contains("no in-band overtones") && !summary.contains("H2–1"));
+    assert!(
+        fs::read_to_string(d.join("harmonics.svg"))
+            .unwrap()
+            .contains("Hann FFT")
+    );
+}
