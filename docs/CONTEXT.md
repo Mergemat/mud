@@ -85,6 +85,33 @@ For the timing and memory cost of selected cells see
 [the large file test](SPECTRAL.md#cost-of-a-lookup). For actual authoring
 sessions see [the external project trials](AGENTS.md).
 
+## Latency of a real recording
+
+A separate [end-to-end timing run](../reports/analysis-speed.json) used
+the ten-second Lumen audition at 48 kHz. Each measurement starts a new
+process and includes opening the WAV, measuring the signal, writing any
+artifact and receiving stdout. The table shows the median of 11 calls
+after one warmup on an Apple M5 Pro. The script checks exact output
+hashes and file contents across runs. These sizes are for Lumen's wet
+output. The context audit above used the dry demo.
+
+| Request | Median ms | Reply tokens | File bytes |
+| --- | ---: | ---: | ---: |
+| Two times and two frequencies | 3.67 | 104 | — |
+| Spectrogram rectangle of 24 cells | 3.76 | 244 | — |
+| Four stereo spectrum readings | 10.53 | 67 | — |
+| LUFS, true peak, RMS and correlation | 18.63 | 58 | — |
+| Full 1,875 × 513 matrix on disk | 31.58 | 26 | 16,541,599 |
+| Spectrogram PNG | 68.74 | 21 | 668,757 |
+| Compare two files and locate the largest shift | 82.35 | 40 | — |
+| Stereo spectrum PNG | 88.24 | 11 | 671,413 |
+| Dry, wet and residual PNG | 155.40 | 31 | 468,100 |
+
+The default standalone spectrogram here uses a 1,024-point transform.
+The audition's time plot uses 2,048 points. Specify the same FFT and
+hop for comparisons between measurements. A file left on disk adds no
+text to the reply. Opening an image later has its own cost.
+
 ## Why these interfaces
 
 The measured [Ship nightly](SHIP.md) returned plain text by default.
@@ -110,6 +137,7 @@ requiring agents to load the manuals or read generated artifacts.
 python3 -m venv /tmp/wave-context
 /tmp/wave-context/bin/python -m pip install tiktoken==0.14.0
 /tmp/wave-context/bin/python -B verification/context/run.py --wave target/release/wave
+/tmp/wave-context/bin/python -B verification/context/analysis.py --wave target/release/wave
 ```
 
 The first use may fetch tokenizer data. The script runs the CLI in a

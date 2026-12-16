@@ -1,0 +1,213 @@
+{
+  "wave_sha256": "e82a512744f16d5d72baed815797d5ee411e0f8e43e73eca7e6d0d82a2696a38",
+  "audio": {
+    "dry.wav": "b37df9a541be859fec5c6efc2209e13c32262901dd9157e12b3e680808cc92c6",
+    "wet.wav": "ffec743a1ce315936977771c83d206700fb1ca6f7da7af6171fdbf07e8b115a6"
+  },
+  "kernel_hash": "a51556b27c3e62e102412f153cfb8777985887db22dd300518dd0a012f11bb7a",
+  "rate": 48000,
+  "frames": 480000,
+  "repeats": 11,
+  "tiktoken": "0.14.0",
+  "encoding": "o200k_base",
+  "timing": "Fresh CLI process including input, work, output, file write and exit. One warmup. Alternating order.",
+  "cases": {
+    "change_plot": {
+      "command": "wave --json compare dry.wav wet.wav --plot delta.png --fields difference_dbfs,match_gain_db",
+      "bytes": 85,
+      "tokens": 31,
+      "reply_sha256": "4bb9896f93d06a7c1e070f8279d6196d9a7f33af18479f182012d8f1153b1b05",
+      "artifact_bytes": 468100,
+      "artifact_sha256": "7006809f5bc443274fbab4382b486dd2e484d091a0d1d57d380ad9ef17f8287f",
+      "p50_ms": 155.397,
+      "max_ms": 157.041,
+      "wall_ms": [
+        155.913,
+        156.08,
+        154.45,
+        152.416,
+        155.397,
+        150.699,
+        155.594,
+        157.041,
+        151.859,
+        150.21,
+        156.383
+      ]
+    },
+    "time_json": {
+      "command": "wave --json spectrogram wet.wav --save time.json --fields summary.loudest.time_s",
+      "bytes": 77,
+      "tokens": 26,
+      "reply_sha256": "fa1c13ac022bb31542c428a09e046a35330f742855cb5ea34a6ee695c4539a25",
+      "artifact_bytes": 16541599,
+      "artifact_sha256": "c2f59d092ffd7832a4cab55ffed7040c472aebba185c6e82fb0a74eb0bd1ab1d",
+      "p50_ms": 31.578,
+      "max_ms": 34.943,
+      "wall_ms": [
+        30.915,
+        32.952,
+        31.837,
+        31.357,
+        31.052,
+        31.041,
+        34.943,
+        31.578,
+        32.663,
+        31.525,
+        32.963
+      ]
+    },
+    "time_plot": {
+      "command": "wave --json spectrogram wet.wav --plot time.png --fields summary.loudest.time_s",
+      "bytes": 57,
+      "tokens": 21,
+      "reply_sha256": "b53a3940afdbfd217813582cce81bb3fade4252d0d8c8a7f12c90f226b305df0",
+      "artifact_bytes": 668757,
+      "artifact_sha256": "89dde8c26183d7797d6c9af7598083884026d3dc00055fc45c33fb11f023a4f1",
+      "p50_ms": 68.736,
+      "max_ms": 71.5,
+      "wall_ms": [
+        66.264,
+        69.579,
+        67.671,
+        67.439,
+        67.399,
+        71.5,
+        71.28,
+        68.841,
+        68.736,
+        69.313,
+        65.922
+      ]
+    },
+    "power_plot": {
+      "command": "wave --json spectrum wet.wav --channel stereo --plot stereo.png --fields plot",
+      "bytes": 32,
+      "tokens": 11,
+      "reply_sha256": "79d9afa3a6a70ffe63d9beadd090f9b37d234ac6632cde7093894d0f706a4fb2",
+      "artifact_bytes": 671413,
+      "artifact_sha256": "c4b6470ed8e52d6b4a008cfe328f7592bdbbe7816b5056c5b879fd9f6e763cdf",
+      "p50_ms": 88.239,
+      "max_ms": 90.157,
+      "wall_ms": [
+        88.089,
+        88.065,
+        86.115,
+        88.239,
+        89.388,
+        88.697,
+        90.157,
+        85.927,
+        89.915,
+        88.55,
+        84.648
+      ]
+    },
+    "compare": {
+      "command": "wave --json compare dry.wav wet.wav --fields difference_dbfs,match_gain_db,spectral_change.largest_shift",
+      "bytes": 122,
+      "tokens": 40,
+      "reply_sha256": "4152ca64168e62a8694cee7bc5ac597c583ad9877011797b3b474a2476f23fa0",
+      "p50_ms": 82.348,
+      "max_ms": 85.445,
+      "wall_ms": [
+        81.638,
+        81.413,
+        82.504,
+        85.031,
+        81.418,
+        82.624,
+        82.348,
+        85.445,
+        83.435,
+        81.388,
+        81.599
+      ]
+    },
+    "times": {
+      "command": "wave --json spectrogram wet.wav --at 0.3,0.5 --hz 440,8200 --fields points.time_s,points.hz,points.dbfs",
+      "bytes": 251,
+      "tokens": 104,
+      "reply_sha256": "03b1bb0a2d42569b5df3a6664532f968822d096720d8c953ca4c363c2c3eaacf",
+      "p50_ms": 3.667,
+      "max_ms": 4.295,
+      "wall_ms": [
+        3.406,
+        3.848,
+        3.426,
+        4.26,
+        3.667,
+        4.292,
+        3.536,
+        4.295,
+        3.534,
+        4.156,
+        3.664
+      ]
+    },
+    "grid": {
+      "command": "wave --json spectrogram wet.wav --page 80,10,3,8 --fields dbfs,selection",
+      "bytes": 614,
+      "tokens": 244,
+      "reply_sha256": "7ab8f7b5be57b75673432eeb97dbdeef372c4bc82abbb8acc98e2a029877b028",
+      "p50_ms": 3.764,
+      "max_ms": 4.133,
+      "wall_ms": [
+        4.133,
+        3.418,
+        3.897,
+        3.855,
+        4.03,
+        3.613,
+        3.627,
+        3.764,
+        3.856,
+        3.371,
+        3.518
+      ]
+    },
+    "spectrum": {
+      "command": "wave --json spectrum wet.wav --channel stereo --hz 200,1000,6000,16000 --fields points.hz,points.dbfs",
+      "bytes": 157,
+      "tokens": 67,
+      "reply_sha256": "8c80eaf85a770c5732fe547991e1f61bb56aef8a363083f092b24e201e33a01b",
+      "p50_ms": 10.526,
+      "max_ms": 11.072,
+      "wall_ms": [
+        11.072,
+        10.845,
+        10.225,
+        10.254,
+        10.646,
+        10.22,
+        10.873,
+        10.906,
+        10.526,
+        9.916,
+        10.256
+      ]
+    },
+    "levels": {
+      "command": "wave --json analyze wet.wav --fields lufs,true_peak_dbtp,rms_dbfs,correlation",
+      "bytes": 137,
+      "tokens": 58,
+      "reply_sha256": "a3bf08c819fee3a8e04e1ed5259910d605b90333c3315deb6cad7acda3b0fbb3",
+      "p50_ms": 18.628,
+      "max_ms": 19.466,
+      "wall_ms": [
+        19.466,
+        19.041,
+        18.466,
+        18.275,
+        18.628,
+        18.68,
+        18.54,
+        19.167,
+        19.402,
+        17.965,
+        17.789
+      ]
+    }
+  }
+}
