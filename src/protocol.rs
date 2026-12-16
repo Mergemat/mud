@@ -373,6 +373,12 @@ fn shrink(v: &mut Value) {
 }
 
 impl Display {
+    pub fn protect_input(&self, input: &Path) -> Result<()> {
+        if let Some(path) = &self.save {
+            crate::protect(input, path)?;
+        }
+        Ok(())
+    }
     /// Avoid building the large numeric matrices that would only be dropped
     /// by the bounded text / JSON projections.
     pub fn needs(&self, key: &str) -> bool {
@@ -491,6 +497,8 @@ impl Display {
             "table",
             "rows_omitted",
             "count",
+            "clips",
+            "input_count",
             "ranges",
             "clipped_settings",
             "warnings",

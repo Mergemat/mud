@@ -265,12 +265,18 @@ pub fn probe(args: &Probe) -> Result<Value> {
 #[derive(Args)]
 pub struct Sweep {
     file: PathBuf,
-    /// Evaluate the same source WAV at all settings
+    /// Repeat to compare several WAVs in order, each at its own rate
     #[arg(long, conflicts_with = "signal")]
-    input: Option<PathBuf>,
-    /// Built-in signal, defaults to demo
+    input: Vec<PathBuf>,
+    /// Repeat for multiple built-in signals. Defaults to demo
     #[arg(long)]
-    signal: Option<String>,
+    signal: Vec<String>,
+    /// A JSON array of named {name, set} presets, instead of --vary
+    #[arg(long, conflicts_with = "vary")]
+    pub presets: Option<PathBuf>,
+    /// Write short, matched dry/wet comparisons to a new directory
+    #[arg(long)]
+    clips: Option<PathBuf>,
     #[command(flatten)]
     source: Source,
     #[arg(long, default_value_t = 0.)]
@@ -282,66 +288,176 @@ pub struct Sweep {
     plot: Option<PathBuf>,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Preset {
+    name: String,
+    set: std::collections::BTreeMap<String, f32>,
+}
+
+impl Sweep {
+    fn conditions(&self, c: &Compiled) -> Result<Vec<(String, Vec<f32>)>> {
+        let points = self.settings.points(c)?;
+        let Some(bank) = &self.presets else {
+            ensure!(
+                !self.settings.vary.is_empty(),
+                "pass --vary id=value,value or --presets FILE.json to compare settings"
+            );
+            return Ok(points.into_iter().map(|p| (p.label(), p.params)).collect());
+        };
+        ensure!(
+            std::fs::metadata(bank)?.len() <= 1024 * 1024,
+            "preset file exceeds one MiB"
+        );
+        let presets: Vec<Preset> = serde_json::from_slice(&std::fs::read(bank)?)
+            .context("expected a JSON array of presets with name and set")?;
+        ensure!(
+            !presets.is_empty() && presets.len() <= MAX_ROWS,
+            "choose 1..{MAX_ROWS} presets"
+        );
+        let mut names = BTreeSet::new();
+        let mut bank = Vec::with_capacity(presets.len());
+        for preset in presets {
+            let name = preset.name;
+            ensure!(
+                name.trim() == name
+                    && !name.is_empty()
+                    && name.chars().count() <= 64
+                    && !name.contains(char::is_control),
+                "preset names need 1..64 printable characters, no surrounding spaces"
+            );
+            ensure!(names.insert(name.clone()), "duplicate preset name {name}");
+            let mut params = points[0].params.clone();
+            for (id, value) in preset.set {
+                ensure!(
+                    !self
+                        .settings
+                        .set
+                        .iter()
+                        .any(|x| x.split_once('=').is_some_and(|(k, _)| k == id)),
+                    "preset {name} conflicts with --set {id}"
+                );
+                let (k, x) = audio::assignment(c, &format!("{id}={value}"))
+                    .with_context(|| format!("preset {name}"))?;
+                params[k] = x;
+            }
+            bank.push((name, params));
+        }
+        Ok(bank)
+    }
+}
+
 pub fn sweep(args: &Sweep) -> Result<Value> {
+    use std::fs;
     let c = compiler::compile(&args.file)?;
-    let settings = args.settings.points(&c)?;
+    let settings = args.conditions(&c)?;
+    let count = args.input.len().max(args.signal.len()).max(1);
     ensure!(
-        !args.settings.vary.is_empty(),
-        "pass --vary id=value,value to compare settings"
+        settings.len() * count <= MAX_ROWS,
+        "grid exceeds {MAX_ROWS} total settings × inputs"
     );
-    let signal = args.signal.as_deref().unwrap_or("demo");
-    let mut input = args.source.audio(
-        args.input.as_deref(),
-        signal,
-        0.,
-        if signal == "demo" { 10. } else { 2. },
-    )?;
-    input.tail(args.tail)?;
-    let n = input.frames();
-    let latency = c.latency_samples;
-    ensure!(
-        (input.frames() + latency) * settings.len() <= FRAME_LIMIT,
-        "over {FRAME_LIMIT} total frames. Use a shorter source or smaller grid"
-    );
+    let staging = if let Some(dir) = &args.clips {
+        ensure!(!dir.try_exists()?, "--clips needs a new directory");
+        let parent = audio::parent_dir(dir);
+        fs::create_dir_all(parent)?;
+        Some(tempfile::tempdir_in(parent)?)
+    } else {
+        None
+    };
     let engine = Engine::load(&c)?;
-    let mut k = engine.prepare(input.rate)?;
-    let mut rows = Vec::with_capacity(settings.len());
+    let latency = c.latency_samples;
+    let mut rows = Vec::with_capacity(settings.len() * count);
+    let mut sources = Vec::with_capacity(count);
+    let mut total_frames = 0;
     let mut total_faults = 0;
     let mut clips = 0usize;
-    for point in settings {
-        let mut wet = input.clone();
-        let name = point.label();
-        k.render(
-            &mut wet,
-            audio::Pass {
-                params: point.params,
-                block: args.settings.block,
-                bpm: args.settings.bpm,
-                timing: audio::Timing::Aligned,
-                ..Default::default()
-            },
+    let mut clipped_presets = BTreeSet::new();
+    for index in 0..count {
+        let file = args.input.get(index);
+        let signal = args.signal.get(index).map(String::as_str).unwrap_or("demo");
+        let mut input = args.source.audio(
+            file.map(PathBuf::as_path),
+            signal,
+            0.,
+            if signal == "demo" { 10. } else { 2. },
         )?;
-        let m = lab::analyze(&wet.left, &wet.right, wet.rate)?;
-        let mut row = json!({"settings":name,"faults":k.faults()});
-        for key in [
-            "peak",
-            "peak_dbfs",
-            "rms_dbfs",
-            "lufs",
-            "true_peak_dbtp",
-            "clipped_samples",
-            "correlation",
-            "width",
-            "crest_db",
-            "centroid_hz",
-        ] {
-            row[key] = m[key].clone();
+        input.tail(args.tail)?;
+        total_frames += (input.frames() + latency) * settings.len();
+        ensure!(
+            total_frames <= FRAME_LIMIT,
+            "over {FRAME_LIMIT} total frames. Use a shorter source or smaller grid"
+        );
+        let dry = lab::analyze(&input.left, &input.right, input.rate)?;
+        let id = index + 1;
+        let label = file
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| signal.to_owned());
+        sources.push(json!({"index":id,"input":label,"rate":input.rate,"frames":input.frames(),"lufs":dry["lufs"],"true_peak_dbtp":dry["true_peak_dbtp"],"rms_dbfs":dry["rms_dbfs"]}));
+        let mut k = engine.prepare(input.rate)?;
+        for (n, (preset, params)) in settings.iter().enumerate() {
+            let mut wet = input.clone();
+            k.render(
+                &mut wet,
+                audio::Pass {
+                    params: params.clone(),
+                    block: args.settings.block,
+                    bpm: args.settings.bpm,
+                    timing: audio::Timing::Aligned,
+                    ..Default::default()
+                },
+            )?;
+            let m = lab::analyze(&wet.left, &wet.right, wet.rate)?;
+            let (gain_db, method) = lab::match_level(&dry, &m);
+            let name = if count == 1 {
+                preset.clone()
+            } else {
+                format!("#{id} {preset}")
+            };
+            let mut row = json!({"settings":name,"faults":k.faults(),"source":id,"match_gain_db":gain_db,"match_method":method,
+                 "lufs_delta":m["lufs"].as_f64().zip(dry["lufs"].as_f64()).map(|(a,b)|a-b)});
+            if args.presets.is_some() {
+                row["preset"] = json!(preset);
+            }
+            for key in [
+                "peak",
+                "peak_dbfs",
+                "rms_dbfs",
+                "lufs",
+                "true_peak_dbtp",
+                "clipped_samples",
+                "correlation",
+                "width",
+                "crest_db",
+                "centroid_hz",
+                "dc",
+            ] {
+                row[key] = m[key].clone();
+            }
+            row["mono_loss_db"] = m["dynamics"]["mono_loss_db"].clone();
+            row["warnings"] = m["dynamics"]["warnings"].clone();
+            if m["clipped_samples"].as_u64().unwrap_or(0) > 0 {
+                clips += 1;
+                clipped_presets.insert(n);
+            }
+            total_faults += k.faults();
+            if let (Some(tmp), Some(dest)) = (&staging, &args.clips) {
+                if let Some(gain) = gain_db {
+                    wet.scale(10f64.powf(gain / 20.) as f32)?;
+                }
+                let center = dry["peak_frame"].as_f64().unwrap_or_default() / input.rate as f64;
+                let (pair, mut segment) = crate::listening::listening_clip(&input, &wet, center);
+                let file = format!("{id:03}-{:03}.wav", n + 1);
+                pair.write(&tmp.path().join(&file))?;
+                segment["path"] = json!(dest.join(file));
+                segment["order"] = json!(if gain_db.is_some() {
+                    "dry, matched wet"
+                } else {
+                    "dry, wet"
+                });
+                row["clip"] = segment;
+            }
+            rows.push(row);
         }
-        row["mono_loss_db"] = m["dynamics"]["mono_loss_db"].clone();
-        row["warnings"] = m["dynamics"]["warnings"].clone();
-        clips += usize::from(m["clipped_samples"].as_u64().unwrap_or(0) > 0);
-        total_faults += k.faults();
-        rows.push(row);
     }
     let bounds = |key: &str| -> Value {
         let values = || {
@@ -352,17 +468,35 @@ pub fn sweep(args: &Sweep) -> Result<Value> {
         let max = values().max_by(|a, b| a.0.total_cmp(&b.0));
         json!({"min":min,"max":max})
     };
-    let ranges = json!({"lufs":bounds("lufs"),"true_peak_dbtp":bounds("true_peak_dbtp"),"rms_dbfs":bounds("rms_dbfs"),"mono_loss_db":bounds("mono_loss_db"),"correlation":bounds("correlation")});
-    let mut report = json!({"name":c.name,"kernel_hash":engine.hash,"rate":input.rate,"frames":n,"block":args.settings.block,
+    let ranges = json!({"lufs":bounds("lufs"),"true_peak_dbtp":bounds("true_peak_dbtp"),"rms_dbfs":bounds("rms_dbfs"),"mono_loss_db":bounds("mono_loss_db"),"correlation":bounds("correlation"),"dc":bounds("dc"),"lufs_delta":bounds("lufs_delta")});
+    let mut report = json!({"name":c.name,"kernel_hash":engine.hash,"block":args.settings.block,
         "aligned":true,"latency_samples":latency,"faults":total_faults,"clipped_settings":clips,
-        "bpm":args.settings.bpm,"fixed":args.settings.set,"count":rows.len(),"ranges":ranges,"rows":rows});
+        "conditions":settings.len(),"input_count":count,"conditions_clipped":clipped_presets.len(),
+        "bpm":args.settings.bpm,"fixed":args.settings.set,"count":rows.len(),"ranges":ranges});
+    if count == 1 {
+        report["rate"] = sources[0]["rate"].clone();
+        report["frames"] = sources[0]["frames"].clone();
+    }
+    report["inputs"] = Value::Array(sources);
+    report["rows"] = Value::Array(rows);
     if let Some(p) = &args.plot {
         crate::protect(&args.file, p)?;
-        if let Some(input) = &args.input {
-            crate::protect(input, p)?;
+        for source in args.input.iter().chain(&args.presets) {
+            crate::protect(source, p)?;
+        }
+        if let Some(dest) = &args.clips {
+            ensure!(
+                !p.starts_with(dest),
+                "write the plot outside the new clips directory"
+            );
         }
         crate::plots::sweep(&args.file, &report, p)?;
         report["plot"] = json!(p);
+    }
+    if let (Some(tmp), Some(dest)) = (staging, &args.clips) {
+        ensure!(!dest.try_exists()?, "--clips path already exists");
+        fs::rename(tmp.path(), dest)?;
+        report["clips"] = json!(dest);
     }
     Ok(report)
 }
@@ -482,12 +616,34 @@ pub fn probe_text(v: &Value) -> String {
     out
 }
 pub fn sweep_text(v: &Value) -> String {
-    let mut out = format!(
-        "{} settings   {} Hz   clipped {}   faults {}",
-        v["count"], v["rate"], v["clipped_settings"], v["faults"]
-    );
+    let mut out = if v["input_count"] == 1 {
+        format!(
+            "{} settings   {} Hz   clipped {}   faults {}",
+            v["count"], v["rate"], v["clipped_settings"], v["faults"]
+        )
+    } else {
+        format!(
+            "{} settings × {} inputs   clipped {}/{}   faults {}",
+            v["conditions"], v["input_count"], v["clipped_settings"], v["count"], v["faults"]
+        )
+    };
+    if let Some(dir) = v["clips"].as_str() {
+        let _ = write!(out, "\nA/B  {dir}/001-001.wav  (input-setting)");
+    }
+    if v["input_count"] != 1 {
+        for source in v["inputs"].as_array().unwrap().iter().take(4) {
+            let _ = write!(
+                out,
+                "\n#{}  {}  {} Hz",
+                source["index"],
+                source["input"].as_str().unwrap_or_default(),
+                source["rate"]
+            );
+        }
+    }
     for (name, unit) in [
         ("lufs", "LUFS"),
+        ("lufs_delta", "Δ LU"),
         ("true_peak_dbtp", "dBTP"),
         ("mono_loss_db", "mono loss dB"),
     ] {
@@ -503,12 +659,13 @@ pub fn sweep_text(v: &Value) -> String {
             );
         }
     }
-    out.push_str("\n    LUFS      dBTP   RMS dBFS      corr    settings");
+    out.push_str("\n    LUFS     Δ LU      dBTP   RMS dBFS      corr    settings");
     for row in rows(v) {
         let _ = write!(
             out,
-            "\n{:>8} {:>9} {:>10} {:>9}    {}",
+            "\n{:>8} {:>8} {:>9} {:>10} {:>9}    {}",
             number(&row["lufs"]),
+            number(&row["lufs_delta"]),
             number(&row["true_peak_dbtp"]),
             number(&row["rms_dbfs"]),
             number(&row["correlation"]),

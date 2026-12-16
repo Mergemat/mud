@@ -136,7 +136,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "sweep" => (
             "FILE --vary mix=0,0.5,1 --input dry.wav",
-            "Compare a grid of controls on one loaded native kernel, reset per row. Repeat --vary id=a,b for additional dimensions. --plot grid.png draws levels and stereo by row. Default stimulus is ten seconds of demo. Latency compensated, --tail appends zeros. Use --fields ranges.lufs,ranges.true_peak_dbtp or --save grid.json for every row including width, clipped_samples and warnings.",
+            "Compare settings on a reset, latency-aligned kernel. Repeat --vary id=a,b for a grid, or use --presets bank.json with [{\"name\":\"Soft\",\"set\":{\"mix\":0.3}}]. Repeat --input WAV or --signal NAME for multiple sources. Ten seconds of demo by default. --tail adds silence, --clips NEW_DIR saves matched A/B pairs. --plot grid.png visualizes levels and stereo by row. --fields ranges.lufs_delta,ranges.true_peak_dbtp or --save grid.json for every result.",
         ),
         "setup" => (
             "",

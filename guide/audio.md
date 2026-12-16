@@ -10,16 +10,18 @@ Replace FILE with the plugin entry path. The CLI accepts physical parameter valu
 wave generate demo --seconds 10 --out out/dry.wav
 wave render FILE --align --input out/dry.wav --out out/wet.wav
 wave compare out/dry.wav out/wet.wav --hz 3000,16000 --plot out/change.png --match out/matched.wav
-wave analyze out/matched.wav
+wave analyze out/matched.wav --at 0.25,1.2 --plot out/levels.png
 wave listen out/matched.wav --offset 1 --seconds 3 --out out/clip.wav
 wave render FILE --signal sine --freq 1000 --amp 0.25 --out out/tone.wav
 wave harmonics out/tone.wav --freq 1000
 wave spectrum out/tone.wav --hz 3000
-wave spectrum out/wet.wav --against out/dry.wav --plot out/fft.png
-wave spectrogram out/wet.wav --plot out/time.png
+wave spectrum out/wet.wav --against out/dry.wav --hz 3000,16000 --plot out/fft.png
+wave spectrogram out/wet.wav --at 0.5,1.25 --hz 3000,16000 --plot out/time.png
 wave response FILE --hz 1000
 wave bench FILE --rate 48000 --block 128 --automate
 ```
+
+Read a precise spot with `--fields points.0.time_s,points.0.hz,points.0.dbfs`. Spectrogram points are the nearest measured cells, in time then frequency order. Check `covered` when windows are sparse. `analyze --at` returns local peak, RMS, correlation, width and trailing 400 ms LUFS over time. Use `--fields history.loudest_momentary` for the loudest window.
 
 Sources include impulse, sine, two-tone, sweep, noise, pink, square, silence and an original stereo demo. Set `--tail` to append silence, or `--tap NAME` to monitor a declared observation. Analysis reports integrated loudness, true peak, correlation and clipping. Match scales B to the loudness of A and can exceed full scale. Listen at a comfortable level. Compare assumes aligned signals. Find cuts in `detail.loss`, added energy in `detail.gain` and the strongest B−A event in `detail.peak`. `points.0.hz` reports the measured bin. `--save` keeps every bin. Response is a finite dual-mono impulse measurement. A nonlinear or modulated effect has no single fixed transfer function. Harmonics requires a steady tone. Benchmark times cover the native stereo kernel.
 
@@ -48,3 +50,11 @@ wave decay out/ir.wav --plot out/decay.png
 - `decay` measures the peaks and energy remaining in a recording. Use an impulse to see individual echoes. Read `regular_spacing_ms`, `events.0.time_s` (absolute), `crossings.db60.elapsed_ms` (from onset), and `warnings`. If the recording ends while still active, render more tail. No extrapolation.
 
 For all three, `--plot` is optional. In JSON summaries `probe` uses a compact `table` for several measurements. Its first column indexes `groups_dbfs_settings`. `decay_ms` abbreviates the full `crossings` object. `--fields`, `--save` and `--json --full` use the full result.
+
+## Named settings over several inputs
+
+```sh
+wave sweep FILE --presets bank.json --input keys.wav --input drums.wav --clips out/pairs --save out/matrix.json
+```
+
+Use `[{"name":"Dry","set":{"mix":0}},{"name":"Wet","set":{"mix":1}}]` in `bank.json`. Each `set` is a map of IDs to physical values. Missing controls stay at defaults. A fixed `--set` can supply an ID absent from the whole bank. Choose named presets or a `--vary` grid. Repeat `--input` for WAVs or `--signal` for built-in sources. Each row starts with a reset. Rows follow input order, then bank order. `--clips` needs a new directory. `001-002.wav` plays input 1 dry then matched through preset 2, centered near the dry peak. Query `--fields ranges.lufs_delta,clipped_settings,faults` to find gain changes and faults. `lufs_delta` is wet minus dry, `match_gain_db` is the adjustment applied to wet during audition. A short clip uses RMS if integrated loudness is unavailable. `--save` includes every row in `rows`.

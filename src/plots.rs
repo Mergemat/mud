@@ -941,14 +941,24 @@ pub fn decay(file: &Path, v: &Value, a: &Audio, dest: &Path) -> Result<()> {
 pub fn sweep(file: &Path, v: &Value, dest: &Path) -> Result<()> {
     let a = array(&v["rows"]);
     let size = a.len();
-    let mut f = Figure::new(
-        "Parameter sweep",
-        &format!(
+    let subtitle = if v["input_count"] == 1 {
+        format!(
             "{}    ·    {} Hz    ·    {:.2} s per setting    ·    source order",
             label(file),
             v["rate"],
             num(&v["frames"]) / num(&v["rate"])
-        ),
+        )
+    } else {
+        format!(
+            "{}   ·   {} settings per input    ·    {} inputs in order",
+            label(file),
+            v["conditions"],
+            v["input_count"]
+        )
+    };
+    let mut f = Figure::new(
+        "Parameter sweep",
+        &subtitle,
         &format!("{size} trials    ·    {} clipped", v["clipped_settings"]),
         950,
     );
@@ -1001,6 +1011,10 @@ pub fn sweep(file: &Path, v: &Value, dest: &Path) -> Result<()> {
         let mut labels = None;
         for (i, row) in a.iter().enumerate() {
             let x = dx(i);
+            let group = v["conditions"].as_u64().unwrap_or(1) as usize;
+            if i > 0 && i % group == 0 {
+                f.line(x - 0.5 * step, y.top, x - 0.5 * step, y.bottom(), MUTED);
+            }
             let c = if row["clipped_samples"].as_u64().unwrap_or_default() > 0
                 || row["faults"].as_u64().unwrap_or_default() > 0
             {

@@ -210,6 +210,18 @@ fn coefficient(dot: f64, a_energy: f64, b_energy: f64) -> Option<f64> {
     finite(dot / (a_energy * b_energy).sqrt()).map(|x| x.clamp(-1., 1.))
 }
 
+/// Gain in decibels that brings B to the same average level as A, using
+/// integrated loudness when available, RMS for short signals.
+pub fn match_level(left: &Value, right: &Value) -> (Option<f64>, &'static str) {
+    let rms_a = left["rms"].as_f64().unwrap_or(0.);
+    let rms_b = right["rms"].as_f64().unwrap_or(0.);
+    match (left["lufs"].as_f64(), right["lufs"].as_f64()) {
+        (Some(x), Some(y)) => (Some(x - y), "lufs"),
+        _ if rms_a > 0. && rms_b > 0. => (db(rms_a / rms_b), "rms"),
+        _ => (None, "unavailable"),
+    }
+}
+
 /// Compare time-aligned stereo signals. Gain adjusts B to match A. Difference
 /// statistics always refer to the untouched inputs unless prefixed with matched_.
 pub fn compare(a: (&[f32], &[f32]), b: (&[f32], &[f32]), rate: u32) -> Result<Value> {
@@ -224,11 +236,7 @@ pub fn compare(a: (&[f32], &[f32]), b: (&[f32], &[f32]), rate: u32) -> Result<Va
     );
     let rms_a = left["rms"].as_f64().unwrap_or(0.);
     let rms_b = right["rms"].as_f64().unwrap_or(0.);
-    let (gain_db, method) = match (left["lufs"].as_f64(), right["lufs"].as_f64()) {
-        (Some(x), Some(y)) => (Some(x - y), "lufs"),
-        _ if rms_a > 0. && rms_b > 0. => (db(rms_a / rms_b), "rms"),
-        _ => (None, "unavailable"),
-    };
+    let (gain_db, method) = match_level(&left, &right);
     let gain = gain_db.map(|x| 10f64.powf(x / 20.));
     let (mut peak, mut energy, mut matched, mut dot) = (0f64, 0., 0., 0.);
     let n = 2. * a.0.len() as f64;

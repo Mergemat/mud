@@ -100,7 +100,7 @@ pub fn focus(r: &Focus) -> Result<Value> {
     Ok(data)
 }
 
-fn listening_clip(a: &Audio, b: &Audio, event: f64) -> (Audio, Value) {
+pub(crate) fn listening_clip(a: &Audio, b: &Audio, event: f64) -> (Audio, Value) {
     let rate = a.rate as usize;
     let length = (rate * 5 / 4).min(a.frames());
     let gap = rate / 10;

@@ -560,7 +560,12 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
     use Action::*;
     let mut v = match action {
         Probe(args) => experiments::probe(args)?,
-        Sweep(args) => experiments::sweep(args)?,
+        Sweep(args) => {
+            if let Some(bank) = &args.presets {
+                display.protect_input(bank)?;
+            }
+            experiments::sweep(args)?
+        }
         New { file, code } => query::init(file, code.as_deref())?,
         Skill { topic } => query::skill(topic.as_deref())?,
         Describe { command } => describe::describe(command)?,

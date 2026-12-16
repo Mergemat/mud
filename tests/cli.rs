@@ -1186,3 +1186,113 @@ fn json_parameter_and_symbol_types_survive_budget_limits_and_rpc() {
     assert_eq!(replies[0]["result"]["params"], brief["params"]);
     assert!(replies[1]["error"].is_object());
 }
+
+#[test]
+fn named_presets_and_mixed_rate_sweeps_match_independent_renders() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    fs::write(d.join("F.wave"), PLUGIN).unwrap();
+    let bank = r#"[{"name":"Double","set":{"amount":1}},{"name":"Default","set":{}}]"#;
+    fs::write(d.join("bank.json"), bank).unwrap();
+    for (file, sr) in [("a.wav", "44100"), ("b.wav", "96000")] {
+        ok(
+            d,
+            &[
+                "generate",
+                "sine",
+                "--freq",
+                "750",
+                "--seconds",
+                "0.6",
+                "--rate",
+                sr,
+                "--out",
+                file,
+            ],
+        );
+    }
+    let args = [
+        "sweep",
+        "F.wave",
+        "--input",
+        "a.wav",
+        "--input",
+        "b.wav",
+        "--presets",
+        "bank.json",
+    ];
+    let r = ok(
+        d,
+        &[
+            &args[..],
+            &["--clips", "pairs", "--plot", "trials.png", "--full"],
+        ]
+        .concat(),
+    );
+    assert_eq!(r["count"], 4);
+    assert_eq!(r["conditions"], 2);
+    assert_eq!(r["inputs"][0]["rate"], 44100);
+    assert_eq!(r["inputs"][1]["rate"], 96000);
+    assert_eq!(r["faults"], 0);
+    assert_eq!(r["clipped_settings"], 0);
+    for (i, file) in ["a.wav", "b.wav"].iter().enumerate() {
+        for (j, value) in ["amount=1", "amount=0.5"].iter().enumerate() {
+            let m = ok(
+                d,
+                &[
+                    "render", "F.wave", "--align", "--input", file, "--set", value, "--out",
+                    "wet.wav", "--full",
+                ],
+            );
+            let row = &r["rows"][2 * i + j];
+            for k in [
+                "lufs",
+                "dc",
+                "peak",
+                "rms_dbfs",
+                "correlation",
+                "true_peak_dbtp",
+            ] {
+                assert_eq!(row[k], m["metrics"][k]);
+            }
+            assert_eq!(row["match_method"], "lufs");
+            let delta = row["lufs_delta"].as_f64().unwrap();
+            assert!((delta + 6.0206 * j as f64).abs() < 0.003);
+            assert_eq!(row["match_gain_db"].as_f64(), Some(-delta));
+            let clip = row["clip"]["path"].as_str().unwrap();
+            let a = ok(
+                d,
+                &["analyze", clip, "--fields", "sample_rate,peak,seconds"],
+            );
+            assert_eq!(a["sample_rate"], r["inputs"][i]["rate"]);
+            assert_eq!(a["seconds"], 1.3);
+            assert!(a["peak"].as_f64().unwrap() <= 0.700001);
+        }
+    }
+    let file = d.join("pairs/001-001.wav");
+    let wave = fs::read(&file).unwrap();
+    for extra in [
+        ["--clips", "pairs"],
+        ["--set", "amount=1"],
+        ["--vary", "amount=0,1"],
+        ["--save", "bank.json"],
+    ] {
+        fail(d, &[&args[..], &extra[..]].concat());
+    }
+    assert_eq!(wave, fs::read(file).unwrap());
+    assert_eq!(fs::read_to_string(d.join("bank.json")).unwrap(), bank);
+    fail(
+        d,
+        &[&args[..], &["--input", "missing.wav", "--clips", "bad"]].concat(),
+    );
+    assert!(!d.join("bad").exists());
+    for data in [
+        "[]",
+        r#"[{"name":"Too far","set":{"amount":2}}]"#,
+        r#"[{"name":"A","set":{"typo":0}}]"#,
+        r#"[{"name":"A","set":{}},{"name":"A","set":{}}]"#,
+    ] {
+        fs::write(d.join("bank.json"), data).unwrap();
+        fail(d, &args);
+    }
+}
