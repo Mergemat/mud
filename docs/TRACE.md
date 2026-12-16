@@ -56,6 +56,17 @@ controls affects the audio path.
   undefined. Startup statistics exclude missing samples. These are
   window readings. For true peak and integrated LUFS use `wave analyze`.
 
+## Narrow screens
+
+The five readings form two rows on narrow screens. Very short views keep
+a single row and use fewer tick labels. Numeric precision, frequency
+coverage and the six-second time scale stay the same.
+
+```sh
+wave snapshot dist/Trace.html --time 6 --history 6 --canvas \
+  --sizes 320x568,390x690,568x320,900x560 --scale 1 --out out/trace-layouts
+```
+
 ## Timing and cost
 
 The editor pairs samples and spectra at the same end frame. The waveform

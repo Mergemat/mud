@@ -69,6 +69,54 @@
     #status { margin-right:auto }
     #clock { font-size:.88rem }
   }
+  @media(max-width:639px) {
+    :root { font-size:clamp(12px,3.35vw,14px) }
+    header { flex-wrap:wrap; padding:.56rem .9rem; gap:.4rem .55rem }
+    h1 { margin-right:auto; font-size:1.54rem }
+    .short { order:4; width:100%; justify-content:space-between; font-size:.93rem }
+    #clock { font-size:inherit }
+    #status { margin:0 }
+    button { min-height:2.75rem; padding:.46rem .75rem; font-weight:500 }
+    #hold { margin-left:0; min-width:7.2rem }
+    section { display:grid; grid-template-columns:repeat(3,1fr); margin:.65rem .9rem .18rem; row-gap:.7rem }
+    dl { padding:0 0 0 .72rem }
+    dl:first-child { grid-column:span 2 }
+    dl:nth-child(3) { border:0; padding:0 }
+    dt { font-size:.94rem; margin-bottom:.17rem }
+    dd { display:flex; align-items:baseline; gap:.43em; font-size:1.28rem }
+    .unit { font-size:.84rem; margin-left:-.19em }
+    main { margin:0 .32rem }
+    footer { padding:.7rem .9rem; gap:0 }
+    #hint { display:none }
+    #reading { width:100%; gap:.5rem; justify-content:space-between }
+    #reading strong { font-size:1rem }
+  }
+  @media(max-width:359px) {
+    /* Keep the Gap indicator visible even when a full time needs this space. */
+    #reading:not([data-end=""]) #kind { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+  }
+  /* In a landscape player the transport can leave only 222 px of height. */
+  @media(max-height:380px) {
+    header { padding:.32rem .82rem; flex-wrap:nowrap; gap:.55rem }
+    .short { order:0; width:auto; margin-left:auto }
+    button { min-height:2.32rem; padding:.34rem .62rem }
+    section { margin:.42rem .82rem .1rem; row-gap:.36rem }
+    dt { margin-bottom:.1rem }
+    footer { padding:.32rem .82rem }
+  }
+  @media(max-height:380px) and (max-width:639px) {
+    :root { font-size:11px }
+    h1 { margin:0 }
+  }
+  @media(max-height:380px) and (max-width:511px) {
+    #clock { display:none }
+  }
+  @media(max-height:380px) and (min-width:512px) and (max-width:639px) {
+    section { display:flex }
+    dl, dl:first-child, dl:last-child { flex:auto }
+    dl:nth-child(3) { border-left:1px solid var(--line); padding-left:.72rem }
+    dd { font-size:1.24rem }
+  }
 </style>
 </head>
 <body>
@@ -290,9 +338,12 @@
     if (canvas.width!==pw||canvas.height!==ph) {canvas.width=pw;canvas.height=ph;}
     ctx.setTransform(pw/w,0,0,ph/h,0,0);
     ctx.fillStyle='#0c131d'; ctx.fillRect(0,0,w,h);
-    const v=clamp(Math.min(w/78,h/32),10,18);
-    const left=4.55*v, topY=.8*v, bottom=h-5.1*v;
-    const chartY=topY+Math.max(4.1*v,h*.16), subX=w*.788;
+    const narrow=w<628, short=h<190;
+    const v=narrow&&!short?clamp(w/32,11,12):clamp(Math.min(w/78,h/32),10,18);
+    const left=(narrow?3.9:4.55)*v, topY=(short?.4:.8)*v, bottom=h-(short?4.1:5.1)*v;
+    // Keep room for three calibrated dB ticks even on a 320 px screen.
+    const subX=Math.min(w*.788,w-7.6*v);
+    const chartY=topY+Math.max((short?3.3:narrow?4.9:4.1)*v,h*.16);
     const right=subX-1.1*v, width=right-left, height=bottom-chartY;
     const dbWidth=w-subX-1.17*v;
     layout={left,right,chartY,bottom,width,height};
@@ -340,12 +391,18 @@
       }
       ctx.strokeStyle=color; ctx.lineWidth=width/columns+.2; ctx.stroke();
     }
-    label('SPECTRUM',subX,topY+half*.94,'left',ink,v*.98);
-    label('dBFS',subX+dbWidth,topY+half*.94,'right',muted,v*.96);
+    if (dbWidth<8.3*v) {
+      const center=subX+dbWidth/2;
+      if (!short) label('Spectrum',center,topY+half*.68,'center',ink);
+      label('dBFS',center,topY+half*(short?1:1.93),'center',ink);
+    } else {
+      label('SPECTRUM',subX,topY+half*.94,'left',ink,v*.98);
+      label('dBFS',subX+dbWidth,topY+half*.94,'right',muted,v*.96);
+    }
     label('Hz',left-2.3*v,chartY-1.32*v,'right',muted);
     for (const d of [-96,-72,-48,-24,0]) {
       const x=colorscale(d);
-      label(String(d),x,chartY-v*1.14,'center',muted,.94*v);
+      if (d%48===0 || dbWidth>=10*v) label(String(d),x,chartY-v*1.14,'center',muted,.94*v);
       line(x,chartY,x,bottom,'#213042');
     }
     if (rate) {
@@ -365,7 +422,8 @@
       const x=left+i*width/seconds;
       line(x,chartY,x,bottom,'#bccfff28',.85);
       line(x,topY,x,chartY-.7*v,'#bccfff28',.85);
-      label(i===seconds?'0 s':'−'+(seconds-i)+' s',x,bottom+1.45*v,i===0?'left':i===seconds?'right':'center',muted);
+      if (i%2===0 || width>=25*v)
+        label(i===seconds?'0 s':'−'+(seconds-i)+' s',x,bottom+(short?1.13:1.45)*v,i===0?'left':i===seconds?'right':'center',muted);
     }
     if (point) {
       const s=point.spectrum;
@@ -400,7 +458,7 @@
     if (!latest) {
       label(held?'Display held':'Waiting for audio',left+.5*width,chartY+.5*height,'center','#abbdd0',v*1.18);
     }
-    const gy=bottom+3.62*v, x1=left+3.4*v, x2=right-2.7*v;
+    const gy=bottom+(short?3:3.62)*v, x1=left+3.4*v, x2=right-2.7*v;
     const palette=ctx.createLinearGradient(x1,0,x2,0);
     shades.forEach((c,i)=>palette.addColorStop(i/(shades.length-1),c));
     label('dBFS',left-.8*v,gy,'right',muted);
@@ -410,10 +468,16 @@
     for (let n=1;n<6;n++) {
       const x=x1+(x2-x1)*n/6;
       line(x,gy-.34*v,x,gy-.6*v,muted);
-      if (width>34*v) label(String((n-6)*18),x,gy-1.13*v,'center',muted,v*.86);
+      if (!short && width>34*v) label(String((n-6)*18),x,gy-1.13*v,'center',muted,v*.86);
     }
-    label('Wave ±'+(wavePeak>0?span:'1'),subX,gy,'left',muted,v*.94);
-    label('6 s',subX+dbWidth,gy,'right',ink,v*.94);
+    const range='±'+(wavePeak>0?span:'1');
+    if (dbWidth<10*v) {
+      label('Wave',subX+dbWidth/2,bottom+(short?1.13:1.45)*v,'center',muted);
+      label(range,subX+dbWidth/2,gy,'center',ink);
+    } else {
+      label('Wave '+range,subX,gy,'left',muted,v*.94);
+      label('6 s',subX+dbWidth,gy,'right',ink,v*.94);
+    }
   }
 
 

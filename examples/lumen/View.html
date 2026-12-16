@@ -31,7 +31,7 @@ svg { fill: none; stroke: currentColor; stroke-linejoin: round; stroke-linecap: 
 :focus { outline: 0 }
 :focus-visible { outline: max(2px,.125rem) solid var(--mint); outline-offset: .13rem }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
-main { height: 100vh; display: grid; grid-template-rows: 4.12rem 1fr 11.1rem; isolation: isolate }
+main { height: 100vh; display: grid; grid-template-columns: minmax(0,1fr); grid-template-rows: 4.12rem 1fr 11.1rem; isolation: isolate }
 header, .brand, .legend, .legend span, .measure, .switch { display: flex; align-items: center }
 header {
   position: relative; padding: 0 1.62rem 0 1.45rem; gap: 1.35rem;
@@ -176,6 +176,47 @@ h1 { font: 600 1.96rem/1.2 "Helvetica Neue", sans-serif; letter-spacing: -.064em
 }
 @media (min-aspect-ratio: 3/1) {
   #deck { padding-inline: max(1.2rem,(100vw - 108rem)/2) }
+}
+/* The player reserves part of the screen for transport. Size the deck from
+   the editor's own viewport to leave room for the calibrated plot. */
+@media (max-width: 559px), (max-height: 330px) {
+  #deck { grid-template-columns: repeat(3,minmax(0,1fr)); padding: .48rem .6rem; row-gap: .56rem }
+  .control:nth-child(4)::before, .control:nth-child(6)::before { display: none }
+  .dial {
+    flex: none; height: auto; aspect-ratio: 1; margin: .09rem 0 0;
+    width: min(80%,6rem,clamp(44px,32vh - 88px,96px));
+  }
+  .reading { width: 95%; height: max(28px,2rem); font-size: max(13px,1.04rem) }
+  .reading:focus { font-size: max(16px,1.04rem) }
+}
+@media (max-width: 559px) and (min-height: 331px), (max-width: 479px) {
+  :root { font-size: clamp(12px,min(3.55vw,2.4vh),16px) }
+  main { grid-template-rows: 5.6rem minmax(0,1fr) auto }
+  header {
+    display: grid; grid-template-columns: auto minmax(0,1fr) auto; grid-template-rows: 1fr 2rem;
+    padding: .2rem .84rem .25rem; gap: 0;
+  }
+  .brand { grid-area: 1 / 1 / 2 / 3 }
+  .descriptor { display: inline; font-size: max(11.5px,.86rem) }
+  .switch { grid-area: 1 / 3; width: 3rem; height: 3rem }
+  .switch svg { width: 1.62rem; height: 1.62rem }
+  .legend { grid-area: 2 / 1; gap: .8rem }
+  .legend, .measure { font-size: max(12px,.88rem) }
+  .measure { grid-area: 2 / 2 / 3 / 4; justify-self: end; padding: 0; border: 0 }
+  .measure output { min-width: 4.15em }
+  .name { font-size: max(12.5px,.98rem) }
+}
+/* A side deck in short landscape windows leaves room for the level scale. */
+@media (max-height: 330px) and (min-width: 480px) {
+  :root { font-size: 11px }
+  main { grid-template-columns: minmax(0,1fr) min(46vw,352px); grid-template-rows: 3.4rem minmax(0,1fr) }
+  header { grid-column: 1 / -1; padding: 0 .85rem; gap: .8rem }
+  .descriptor { display: none }
+  .switch { width: 3rem; height: 3rem }
+  .switch svg { width: 1.6rem; height: 1.6rem }
+  #deck { padding: .35rem .3rem; row-gap: .35rem }
+  .dial { width: min(80%,7.5rem,50vh - 65px) }
+  .reading { height: 24px; font-size: 12.5px }
 }
 </style>
 </head>
@@ -627,6 +668,7 @@ function paintLens() {
 // Both traces use the same time slice and the same frequency transform.
 const minHz = 20, maxHz = 20000, floor = -96, maxCut = 24;
 const axis = [20,50,100,200,500,1000,2000,5000,10000,20000];
+const compactAxis = [20,100,500,1000,5000,20000];
 let width, height, ratio, unit, pencil, left, top, right, bottom;
 let pointer = null, frame = null, drag = null, wanted = 0, relight = false, redraw = false;
 const xHz = f => left + (right-left)*Math.log(f/minHz)/Math.log(maxHz/minHz);
@@ -644,14 +686,18 @@ function line(x1,y1,x2,y2,color,weight=1/ratio) {
 }
 function grid() {
   ctx.textBaseline = 'middle';
-  ctx.font = '500 '+Math.max(10.5,.727*unit)+'px -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif';
+  const font = Math.max(width < 560 ? 11.5 : 10.5,.727*unit);
+  ctx.font = '500 '+font+'px -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif';
   ctx.textAlign = 'center';
+  // Thin labels only. Grid lines, cursor, traces and frequency mapping stay fixed.
+  const span = right-left;
   for (let i=0; i<axis.length; ++i) {
     const v = axis[i], x = snap(xHz(v));
     line(x,top,x,bottom,'#b7cde82c',pencil);
     line(x,bottom,x,bottom+.29*unit,'#8b9bae9c',pencil);
     ctx.fillStyle = '#b5c1d1';
-    ctx.fillText(v >= 1000 ? v/1000+'k' : String(v),x,bottom+1.08*unit);
+    if (span >= 272 || (compactAxis.includes(v) && (span >= 208 || v !== 500)))
+      ctx.fillText(v >= 1000 ? v/1000+'k' : String(v),x,bottom+1.08*unit);
   }
   for (const base of [10,100,1000,10000]) for (let k=2; k<10; ++k) {
     const v = k*base;
@@ -660,12 +706,14 @@ function grid() {
     line(x,bottom,x,bottom+.21*unit,'#8fa2b065',pencil);
   }
   ctx.fillStyle = '#b5c1d1';
-  ctx.fillText('Hz',right+(width-right)*.57,bottom+1.08*unit);
+  ctx.fillText('Hz',right+(width-right)*(width < 560 ? .66 : .57),bottom+1.08*unit);
+  const step = (bottom-top)/8 >= font+3 ? 1 : (bottom-top)/4 >= font+3 ? 2 : 4;
   for (let i=0; i<=8; ++i) {
     const y = snap(yDB(-12*i));
     line(left,y,right,y,i%2 ? '#b3c8f01a' : '#bfd4ed30',pencil);
     ctx.textAlign = 'right';
     ctx.fillStyle = '#a9b6c6';
+    if (i%step) continue;
     ctx.fillText(i ? '−'+12*i : '0',left-.68*unit,y);
     if (!(i%2)) {
       ctx.textAlign = 'left';
