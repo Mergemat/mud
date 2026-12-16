@@ -67,16 +67,19 @@ fn mode(out: &mut [f32], rate: f64, hz: f64, gain: f64, decay: f64) {
     if band == 0.0 {
         return;
     }
-    let radius = (-1.0 / (decay * rate)).exp();
-    let (sin, cos) = (TAU * hz / rate).sin_cos();
-    let a = 2.0 * radius * cos;
-    let b = radius * radius;
+    let (a, b, mut y) = resonance(rate, hz, gain * band, decay);
     let mut prev = 0.0;
-    let mut y = gain * band * sin;
     for sample in out.iter_mut().take((12.0 * decay * rate).ceil() as usize) {
         *sample += y as f32;
         (prev, y) = (y, a * y - b * prev);
     }
+}
+
+fn resonance(rate: f64, hz: f64, gain: f64, decay: f64) -> (f64, f64, f64) {
+    debug_assert!(hz < rate * 0.5);
+    let radius = (-1.0 / (decay * rate)).exp();
+    let (sin, cos) = (TAU * hz / rate).sin_cos();
+    (2.0 * radius * cos, radius * radius, gain * sin)
 }
 
 fn key(out: &mut [f32], rate: f64, hz: f64, touch: f64, decay: f64) {
@@ -114,14 +117,43 @@ fn thump(out: &mut [f32], rate: f64) {
 }
 
 fn brush(out: &mut [f32], rate: f64, onset: u16, decay: f64) {
-    // A cloud of short, randomly spaced modes gives a band-limited swish.
-    // Seed each stroke from its onset, independent of the sample rate.
+    // Continue the same seeded spacing into the air band. Leave room
+    // below Nyquist for the fast rim attack, including at low sample rates.
+    let guard = (0.08 * rate).min(1500.0);
+    let top = (0.5 * rate - guard).min(24_000.0);
+    let knee = (0.31 * rate).min(9000.0);
     let mut seed = u32::from(onset);
-    for i in 0..96 {
-        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        let hz = 1650.0 + 98.0 * (i as f64 + seed as f64 / u32::MAX as f64);
-        let gain = if seed & 0x1_0000 == 0 { 0.1 } else { -0.1 };
-        mode(out, rate, hz, gain, decay);
+    // Update eight independent resonators together so the compiler can
+    // vectorize the recurrences. Sum each batch in f64 before mixing.
+    const WIDTH: usize = 8;
+    const START_HZ: f64 = 1650.0;
+    const STEP_HZ: f64 = 98.0;
+    let cells = ((top - START_HZ) / STEP_HZ).ceil() as usize;
+    for first in (0..cells).step_by(WIDTH) {
+        let mut a = [0.0; WIDTH];
+        let mut b = [0.0; WIDTH];
+        let mut y = [0.0; WIDTH];
+        let mut prev = [0.0; WIDTH];
+        for j in 0..WIDTH {
+            let i = first + j;
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let hz = START_HZ + STEP_HZ * (i as f64 + seed as f64 / u32::MAX as f64);
+            if hz >= top {
+                break;
+            }
+            // A smooth fall to zero avoids a shelf ending at the last mode.
+            // The upper resonances die out faster than the lower brush body.
+            let t = ((top - hz) / (top - knee)).min(1.0);
+            let level = t * t * (3.0 - 2.0 * t);
+            let gain = if seed & 0x1_0000 == 0 { 0.1 } else { -0.1 };
+            (a[j], b[j], y[j]) = resonance(rate, hz, gain * level, decay * (0.5 + 0.5 * level));
+        }
+        for sample in out.iter_mut() {
+            *sample += y.iter().sum::<f64>() as f32;
+            for j in 0..WIDTH {
+                (prev[j], y[j]) = (y[j], a[j] * y[j] - b[j] * prev[j]);
+            }
+        }
     }
 }
 
@@ -334,6 +366,60 @@ mod tests {
         assert!(buf.iter().all(|&x| x == 0.0));
         mode(&mut buf, 48_000.0, 5_143.0, 1.0, 0.004);
         assert!(buf.iter().any(|x| x.abs() > 0.5));
+    }
+
+    // Independent Goertzel sums over a Hann-windowed stroke. Use the
+    // rendered audio, including the actual attack, panning and release.
+    fn band_energy(samples: &[f64], rate: u32, low: f64, high: f64) -> f64 {
+        let n = samples.len() as f64;
+        let bin = |hz: f64| (hz * n / f64::from(rate)).ceil() as usize;
+        (bin(low)..bin(high))
+            .map(|k| {
+                let c = 2. * (TAU * k as f64 / n).cos();
+                let (mut a, mut b) = (0., 0.);
+                for &x in samples {
+                    (a, b) = (x + c * a - b, a);
+                }
+                a * a + b * b - c * a * b
+            })
+            .sum()
+    }
+
+    #[test]
+    fn brush_extends_through_the_air_band_then_rolls_off_before_nyquist() {
+        for rate in [44_100, 48_000] {
+            let n = 10 * rate as usize;
+            let (l, r) = check_render(n, rate);
+            let energy = l
+                .iter()
+                .chain(&r)
+                .map(|&x| f64::from(x).powi(2))
+                .sum::<f64>();
+            let crest_db = -10. * (energy / (2 * n) as f64).log10();
+            assert!((crest_db - 18.2).abs() < 0.1);
+            for ch in [&l, &r] {
+                assert!(ch[n - rate as usize..].iter().all(|&x| x == 0.));
+            }
+            // The first left-panned brush arrives at 268 ms. A 4096-sample
+            // window starting at 238 ms captures its strike and short decay.
+            let first = (0.238 * f64::from(rate)).round() as usize;
+            let x: Vec<_> = l[first..first + 4096]
+                .iter()
+                .enumerate()
+                .map(|(i, &x)| f64::from(x) * (0.5 - 0.5 * (TAU * (i as f64 + 0.5) / 4096.).cos()))
+                .collect();
+            let band = |low, high| band_energy(&x, rate, low, high);
+            let body = band(8000., 10000.);
+            let middle = band(12000., 14000.);
+            let upper = band(16000., 18000.);
+            let air = band(18000., 20000.);
+            let nyquist = f64::from(rate) * 0.5;
+            assert!(band(10000., 12000.) > body * 0.4);
+            assert!(middle > body * 0.2);
+            assert!(upper > body * 0.007 && upper < middle);
+            assert!(air > body * 0.0003 && air < upper * 0.7);
+            assert!(band(nyquist - 300., nyquist) < air * 1e-3);
+        }
     }
 
     #[test]

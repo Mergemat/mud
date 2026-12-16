@@ -7,10 +7,14 @@ use anyhow::{Result, ensure};
 use ebur128::{EbuR128, Mode};
 use serde_json::{Value, json};
 
+mod bands;
+mod dynamics;
+mod focus;
 mod spectral;
 mod temporal;
 mod tones;
 
+pub use focus::{focus_stats, isolate};
 pub use spectral::{response, spectrogram, spectrum};
 pub use tones::harmonics;
 
@@ -195,6 +199,7 @@ pub fn analyze(left: &[f32], right: &[f32], rate: u32) -> Result<Value> {
     data["true_peak"] = json!(true_peak);
     data["true_peak_dbtp"] = json!(db(true_peak));
     data["true_peak_channels"] = json!([tp_l, tp_r]);
+    data["dynamics"] = dynamics::profile(&left, &right, rate);
     Ok(data)
 }
 
@@ -244,6 +249,7 @@ pub fn compare(a: (&[f32], &[f32]), b: (&[f32], &[f32]), rate: u32) -> Result<Va
         "match_method": method, "match_gain_db": gain_db, "match_gain": gain,
         "matched_difference_rms": matched_rms,
         "matched_difference_dbfs": matched_rms.and_then(db),
+        "changes":dynamics::changes(a,b,rate), "spectral_change":bands::compare(a,b,rate),
         "a": left, "b": right
     }))
 }

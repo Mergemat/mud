@@ -10,6 +10,11 @@ use serde_json::{Value, json};
 
 use super::{check_finite, check_rate, db};
 
+#[path = "spectral_reports.rs"]
+mod reports;
+#[path = "spectral_response.rs"]
+mod transfer;
+
 const MAX_FFT: usize = 262_144;
 const MAX_CELLS: usize = 2_000_000;
 
@@ -83,6 +88,8 @@ pub(super) struct Summary {
 }
 
 pub(super) const EDGES: [f64; 4] = [80., 250., 2000., 6000.];
+/// Additional detail for spectrum, spectrogram and comparison reports.
+pub(super) const DIAGNOSTIC_EDGES_HZ: [f64; 6] = [80., 250., 500., 2000., 6000., 12000.];
 
 /// Stereo power over the entire clip. For z = L+iR, the power sum across
 /// opposite frequencies cancels the cross term between the two real inputs.
@@ -141,6 +148,18 @@ fn amplitude(mag: f64, bin: usize, size: usize, coherent_sum: f64) -> f64 {
     sided * mag / coherent_sum
 }
 
+/// Fit a Hann main lobe and compensate the scalloping loss at a fractional bin.
+fn interpolate_hann(l: f64, m: f64, r: f64, level: f64) -> (f64, f64) {
+    let delta = (2. * (r - l) / (l + 2. * m + r)).clamp(-0.5, 0.5);
+    if delta.abs() <= 1e-12 {
+        return (delta, level);
+    }
+    (
+        delta,
+        level * ((PI * delta) * (1. - delta * delta) / (PI * delta).sin()),
+    )
+}
+
 /// One-sided, coherent-gain-corrected RMS of per-window peak amplitudes.
 /// The peak estimate interpolates an isolated sinusoid's Hann main lobe.
 pub fn spectrum(samples: &[f32], rate: u32, fft_size: usize) -> Result<Value> {
@@ -150,11 +169,14 @@ pub fn spectrum(samples: &[f32], rate: u32, fft_size: usize) -> Result<Value> {
     let coherent_sum = window.iter().sum();
     let mut fft = Transform::new(fft_size);
     let mut powers = vec![0.; fft_size / 2 + 1];
+    let mut maxima = vec![0.0_f64; powers.len()];
     let mut windows = 0usize;
     for start in starts(samples.len(), width) {
         fft.mono(&samples[start..start + width], &window);
-        for (power, z) in powers.iter_mut().zip(&fft.bins) {
-            *power += z.norm_sqr();
+        for ((power, maximum), z) in powers.iter_mut().zip(&mut maxima).zip(&fft.bins) {
+            let magnitude = z.norm_sqr();
+            *power += magnitude;
+            *maximum = maximum.max(magnitude);
         }
         windows += 1;
     }
@@ -179,21 +201,23 @@ pub fn spectrum(samples: &[f32], rate: u32, fft_size: usize) -> Result<Value> {
     let mut peak_level = levels[peak];
     if width == fft_size && peak > 1 && peak + 1 < fft_size / 2 && peak_level > 0. {
         let (l, m, r) = (levels[peak - 1], levels[peak], levels[peak + 1]);
-        delta = (2. * (r - l) / (l + 2. * m + r)).clamp(-0.5, 0.5);
-        // Main-lobe scalloping loss of a periodic Hann.
-        if delta.abs() > 1e-12 {
-            peak_level *= (PI * delta) * (1. - delta * delta) / (PI * delta).sin();
-        }
+        (delta, peak_level) = interpolate_hann(l, m, r, peak_level);
     }
+    let report = reports::Grid::new(rate, fft_size, &window).spectrum(&powers, windows);
     let peak_hz = (peak_level > 0.).then_some((peak as f64 + delta) * bin_hz);
     let hz: Vec<_> = (0..levels.len()).map(|k| k as f64 * bin_hz).collect();
     let dbfs: Vec<_> = levels.into_iter().map(db).collect();
+    let hold: Vec<_> = maxima
+        .into_iter()
+        .enumerate()
+        .map(|(i, max)| db(amplitude(max.sqrt(), i, fft_size, coherent_sum)))
+        .collect();
     Ok(json!({
         "sample_rate": rate, "fft_size": fft_size, "bin_hz": bin_hz,
         "window": "hann", "window_frames": width, "windows": windows,
         "frames_used": samples.len(), "hz": hz, "dbfs": dbfs,
-        "peak_bin": (peak_level > 0.).then_some(peak),
-        "peak_hz": peak_hz, "peak_dbfs": db(peak_level)
+        "hold_dbfs":hold,"peak_bin": (peak_level > 0.).then_some(peak),
+        "peak_hz": peak_hz, "peak_dbfs": db(peak_level), "summary": report
     }))
 }
 
@@ -211,18 +235,14 @@ pub fn spectrogram(samples: &[f32], rate: u32, fft_size: usize, hop: usize) -> R
         (samples.len() - width) / limit + 1
     );
     let window = hann(width);
-    let sum = window.iter().sum();
+    let grid = reports::Grid::new(rate, fft_size, &window);
+    let mut timeline = reports::Timeline::new(grid, frames, hop);
     let mut fft = Transform::new(fft_size);
     let mut dbfs = Vec::with_capacity(frames);
     for index in 0..frames {
         let start = index * hop;
         fft.mono(&samples[start..start + width], &window);
-        let row = fft.bins[..columns]
-            .iter()
-            .enumerate()
-            .map(|(k, z)| Value::from(db(amplitude(z.norm(), k, fft_size, sum))))
-            .collect();
-        dbfs.push(Value::Array(row));
+        dbfs.push(timeline.row(&fft.bins[..columns]));
     }
     let mut result = json!({
         "sample_rate": rate, "fft_size": fft_size,
@@ -232,6 +252,7 @@ pub fn spectrogram(samples: &[f32], rate: u32, fft_size: usize, hop: usize) -> R
         "hop": hop, "hop_seconds": hop as f64 / f64::from(rate),
         "unused_tail_frames": samples.len() - ((frames-1)*hop + width)
     });
+    result["summary"] = timeline.finish();
     result["dbfs"] = Value::Array(dbfs);
     Ok(result)
 }
@@ -273,12 +294,18 @@ pub fn response(impulse: &[f32], rate: u32, fft_size: usize) -> Result<Value> {
         phase.push(valid.then(|| z.arg().to_degrees()));
         delay.push(valid.then(|| (weighted * z.conj()).re / power));
     }
+    let time = super::temporal::measure(impulse, rate);
+    let report = transfer::report(rate, frames_used, &time, &dbs, &phase, &delay);
     Ok(json!({
         "sample_rate": rate, "fft_size": fft_size, "bin_hz": bin_hz,
         "stimulus": "unit impulse", "window": "rectangular",
-        "time": super::temporal::measure(impulse, rate),
+        "time": time, "summary": report,
         "frames_used": frames_used, "truncated": frames_used < impulse.len(),
         "discarded_energy_fraction": super::finite(discarded / (energy + discarded)),
         "hz": hz, "magnitude_db": dbs, "phase_deg": phase, "group_delay_samples": delay
     }))
 }
+
+#[cfg(test)]
+#[path = "spectral_tests.rs"]
+mod report_tests;

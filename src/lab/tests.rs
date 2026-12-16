@@ -412,6 +412,7 @@ fn release_benchmarks() {
     let report = json!({
         "sample_rate":SR, "frames":x.len(),"warmups":3,"iterations":31,
         "optimized":!cfg!(debug_assertions),
+        "stereo_spectral_change":measure(||super::bands::compare((&x,&y),(&y,&x),SR)),
         "stereo_analyze":measure(||analyze(&x,&y,SR).unwrap()),
         "mono_spectrum_4096":measure(||spectrum(&x,SR,4096).unwrap()),
         "mono_response_16384":measure(||response(&impulse,SR,16384).unwrap()),

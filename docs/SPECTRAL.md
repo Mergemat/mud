@@ -1,0 +1,206 @@
+# Reading a spectrum, a timeline and an impulse response
+
+Start with `--json --full --fields summary`. This returns full precision for
+only the report. Add `--channel right` to inspect the other channel. The
+default channel is left. The [measurement guide](ANALYSIS.md) covers the
+detailed arrays, loudness, stereo, distortion and gain matching.
+
+```sh
+./wave generate demo --rate 48000 --seconds 8 --out out/demo.wav
+./wave spectrum out/demo.wav --fft 8192 --json --full --fields summary
+./wave spectrogram out/demo.wav --fft 1024 --hop 256 --json --full --fields summary
+./wave response examples/Filter.wave --rate 48000 --fft 8192 --json --full --fields summary
+```
+
+For the supplied demo these settings put about 34% of the left channel's
+windowed power between 250 and 500 Hz. The strongest peak is around 350 Hz.
+The largest change between adjacent short windows occurs near 3.85 s. To
+inspect the event, listen to the surrounding audio and examine the shorter
+clip with a different FFT size.
+
+```sh
+./wave listen out/demo.wav --offset 3.5 --seconds 0.8 --out out/event.wav
+./wave spectrum out/event.wav --fft 4096 --json --full --fields summary.peaks,summary.band_power_pct
+```
+
+## Spectrum
+
+| Key inside `summary` | Interpretation |
+| --- | --- |
+| `peaks` | Up to eight distinct local maxima, strongest first, with interpolated `hz` and peak-amplitude `dbfs` |
+| `rms_dbfs` | RMS level of the windowed signal, corrected for window energy |
+| `centroid_hz` | Power-weighted mean frequency |
+| `rolloff_95_hz` | Lowest FFT bin at which cumulative power reaches 95% |
+| `flatness` | Geometric mean divided by arithmetic mean of bin powers. A flatter spectrum approaches 1 |
+| `band_edges_hz`, `band_power_pct` | Consecutive frequency boundaries and each interval's percentage of total power |
+| `silent` | Exactly zero energy in the measured windows |
+
+The band boundaries are 0, 80, 250, 500, 2000, 6000 and 12000 Hz, ending at
+Nyquist. Remove any boundary at or above Nyquist before appending Nyquist.
+For example, at 8 kHz the final interval spans 2–4 kHz. Bins exactly on an
+internal boundary belong to the higher interval. The last band includes
+Nyquist. A window spreads tones across neighboring bins, so a tone near an
+edge can contribute to both bands. A band narrower than the bin spacing
+can contain no bins. Increase the actual window duration to resolve it.
+
+Wave pools squared FFT magnitudes over the windows. It doubles the power
+in interior bins to include negative frequencies and counts DC and Nyquist
+once. For RMS it divides summed power by the FFT size, window count and
+sum of squared window coefficients. For a steady sine at amplitude 0.5,
+expect a peak near −6.02 dBFS and RMS near −9.03 dBFS. Changing levels,
+overlap and window positions can make this RMS differ from `analyze` over
+the unweighted samples.
+
+### Interpreting the peak list
+
+Wave looks for maxima before applying one-sided amplitude calibration. It
+estimates a fractional bin from three samples of the Hann main lobe and
+corrects for the level loss between bins. A short zero-padded window uses
+a three-point parabolic fit to log amplitude. Close to DC and Nyquist,
+read the peak as a grid estimate. The highest raw bin and the strongest
+corrected peak can differ.
+
+Peaks below −140 dBFS or more than 80 dB below the strongest peak are
+excluded. Each accepted peak masks weaker candidates closer than two
+unpadded bins. Farther away, a conservative Hann sidelobe envelope
+suppresses likely leakage. For a separation `d` in unpadded bins, the
+amplitude threshold relative to the stronger peak is
+`2.5 / (π d (d² − 1))`. An unpadded bin spans `sample_rate / window_frames`
+Hz. This heuristic can hide weak neighboring tones. It cannot identify
+harmonics, aliases or distinct instruments by itself.
+
+The list can be empty for a broadband click, a sub-floor signal, or a
+window with fewer than four samples. On digital silence, `peaks` is
+empty and levels, power percentages and spectral shape are `null`.
+
+## Spectrogram
+
+Each of up to eight `slices` pools consecutive rows of the original
+spectrogram, dividing the row count as evenly as possible. The slice
+contains `start_s`, `end_s`, `dominant_hz`, `rms_dbfs`, `centroid_hz`
+and `band_power_pct`. Read its percentages against the shared
+`summary.band_edges_hz`. Times span the first window's beginning through
+the last window's exclusive end. Overlapping windows can make neighboring
+slices overlap. Hops larger than a window leave samples unmeasured.
+Check the top-level `unused_tail_frames` for samples after the last row.
+
+| Event | What to inspect |
+| --- | --- |
+| `loudest` | Window center `time_s` and highest `rms_dbfs` |
+| `brightest` | Window center `time_s` and highest `centroid_hz` among active windows |
+| `largest_change` | Midpoint `time_s` between adjacent active windows with the largest change in spectral shape, plus its `distance` |
+| `silent_windows`, `silent` | Count of zero-energy windows and whether all measured windows were silent |
+
+Brightness and change use windows louder than 60 dB below the loudest
+window. For each pair, divide each one-sided power spectrum by its own
+total. The distance is half the sum of the absolute differences between
+corresponding fractions. It ranges from 0 for identical power shares
+to 1 for completely disjoint spectra. Multiplying a whole window by a
+constant leaves its shares unchanged. A sudden level step *inside* a
+window can still redistribute spectral energy.
+
+Missing events are `null`. Changes of at most 0.000001 are ignored.
+A silent gap interrupts the comparison. A change timestamp is an
+estimate at the chosen hop and window duration. It does not locate the
+exact sample where an event began.
+
+## Response
+
+`bookmarks` gives the nearest measured bins to DC, 20, 80, 250, 500,
+1000, 2000, 4000, 8000, 12000, 16000, 20000 Hz and Nyquist. Only
+distinct available bins appear. Each entry gives actual `hz`,
+`magnitude_db`, wrapped `phase_deg` and `group_delay_samples`.
+Divide delay by the sample rate to convert samples to seconds.
+
+`maximum` and `minimum` cover the entire measured grid including DC and
+Nyquist. Ties within 1e−10 dB favor the lower frequency. An exact zero
+has `magnitude_db: null`. The `null_count` counts bins at or below −240 dB
+relative to the maximum, where phase and group delay are undefined.
+`nulls_hz` lists the first eight such bins. An off-grid notch may fall
+between samples and leave no measured null. For a silent capture, both
+extrema are `null` and the null count is zero.
+
+`capture_ms` measures the duration of the supplied samples used for the FFT,
+excluding padding. `onset_ms` uses the first sample exceeding −80 dB relative
+to the peak of the **entire supplied impulse**. It can fall outside the
+FFT when calling the library with a longer impulse. The CLI renders exactly
+one FFT length.
+
+| Warning code | Meaning |
+| --- | --- |
+| `silent_capture` | No energy in the FFT capture. Check routing and try a longer window |
+| `input_truncated` | The input extends past the FFT. Check `discarded_energy_fraction` |
+| `onset_outside_capture` | The measured onset occurs after the last included sample |
+| `late_onset` | The measured onset occurs in the final quarter of the capture |
+| `active_near_end` | The last above-threshold sample falls in the final 5% of a full FFT window |
+
+For example, the first wet echo of Parallax arrives at 275 ms. At
+48 kHz the shorter capture below ends at 170.67 ms and reports
+`silent_capture`. The longer capture measures the onset.
+
+```sh
+./wave response examples/Parallax.wave --set mix=1 --set drift=0 --rate 48000 --fft 8192 --json --full --fields summary.onset_ms,summary.capture_ms,summary.warnings
+./wave response examples/Parallax.wave --set mix=1 --set drift=0 --rate 48000 --fft 262144 --json --full --fields summary.onset_ms,summary.capture_ms,summary.warnings
+```
+
+An empty warning list cannot establish that a tail has finished. A
+nonlinear or time-varying effect can respond differently to another
+input amplitude or start phase. Repeat measurements across levels and
+capture durations before interpreting an impulse as a fixed transfer
+function.
+
+## Harmonics of a known tone
+
+Use a stationary tone at its exact frequency and omit the startup
+transient. For an effect, render that tone first and measure the result.
+
+```sh
+./wave generate sine --rate 48000 --freq 997 --seconds 2 --amp 0.5 --out out/tone.wav
+./wave harmonics out/tone.wav --freq 997 --json --full --fields fundamental_dbfs,thd_percent,thdn_percent,max_order,summary
+```
+
+- `odd_dbc` integrates the power of orders 3, 5, 7 and up relative to
+  the fitted fundamental. `even_dbc` does the same for orders 2, 4,
+  6 and up. Both use all measured in-band orders in their group.
+  A missing group or an exact zero level yields `null`.
+- `strongest` ranks up to six in-band partials above order 1. Each row
+  gives `order`, `hz`, `dbc` relative to the fundamental, and
+  `dbfs` for the fitted peak amplitude.
+- `residual_dbfs` is the RMS level remaining after removing DC and
+  the fitted fundamental. This includes harmonics as well as noise.
+- `strongest_alias` gives the `order`, folded `hz` and `dbc` of the
+  strongest resolved **candidate**, or `null`. Other signal components
+  can produce the same frequency. Vary the stimulus frequency and
+  sample rate to test whether the component follows the predicted fold.
+  Both rankings omit components below −140 dBc. The full tables and
+  integrated measures retain every fitted value.
+
+| Warning code | Meaning |
+| --- | --- |
+| `weak_primary` | The fundamental peak falls below −100 dBFS or the residual RMS exceeds its RMS. Check the supplied test frequency and input level |
+| `large_nonharmonic` | After removing DC and **all** fitted in-band harmonics, the remaining RMS exceeds 1% of the fundamental RMS. Folded candidates, modulation and unrelated material can all contribute |
+| `unresolved_alias_orders` | A predicted fold lies too close to DC, Nyquist or another fitted component. Inspect the full `unresolved_alias_orders` list |
+| `order_limited` | The 64-order ceiling or the half-bin Nyquist guard excluded an in-band harmonic |
+| `no_inband_harmonics` | Only the fundamental could be measured in band. Inspect THD+N and try a lower frequency |
+
+The nonharmonic warning uses the fitted sine and cosine coefficients
+and their inner products. This accounts for partial cycles where the
+fitted waves overlap in energy. The warning thresholds guide further
+investigation. They do not establish audibility.
+
+## Verification
+
+```sh
+cargo test --locked --lib lab::spectral::report_tests
+cargo test --locked --lib lab::tones::report_tests
+cargo test --locked --release --lib lab::tests::release_benchmarks -- --exact --ignored --nocapture
+```
+
+The first command includes a small direct DFT and a time-domain RMS
+reference, isolated tones, silence, window gaps, a comb filter, delayed
+arrivals and bounded output tests. The second checks partial rankings,
+folds and residual energy. The third measures analysis time
+including construction of the detailed results and summaries. The reports
+reuse the existing FFTs. The spectrogram keeps a pooled spectrum, the
+previous row's power fractions and three numbers per row in addition to
+the original detailed array.
