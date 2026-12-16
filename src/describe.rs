@@ -32,7 +32,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "snapshot" => (
             "FILE --time 2.75 --history 2 --out take.png",
-            "Use a .wave source or a built player .html. Default 900×560 CSS px. HTML captures the actual transport and reports player.geometry and editor geometry. --scale 1 saves one pixel per CSS pixel with the same layout (default 2). --no-image to skip PNG. --sizes 390x700,640x400 checks multiple layouts. Add --out DIR for PNGs or --canvas for text collisions. See wave guide layouts. --time uses the embedded HTML loop (up to 30s) or a demo/--input WAV on .wave files. Use --history 3 for a scrolling analyzer (30 updates/s or 60 above 96 kHz, up to 6 s, default 0.2 s). Omit replay flags for static. --set id=0.5 applies controls. --script test.js runs an expression or async body after paint. Return a JSON value or throw. Fields include geometry, accessibility, controls, script, errors.",
+            "Default 900×560 CSS px. --scale 1 saves at layout size (default 2). --no-image for checks. --sizes 390x700,900x560 tests resizing, optionally --out DIR for PNGs. Add --canvas for text collisions. See wave guide layouts. --time uses the HTML loop (≤30s) or .wave demo/--input WAV. --history 0.2 replays up to 6s before capture. --set id=0.5 applies controls. --script test.js runs in the editor after replay. Return JSON or throw. Fields include geometry, player.geometry, controls, layout, layouts, script, errors.",
         ),
         "ui" => (
             "FILE --out editor.html | Wave.d.ts",
@@ -223,4 +223,18 @@ pub(crate) fn command_help(name: &str) -> Result<Value> {
     .collect::<Vec<_>>()
     .join("\n");
     Ok(json!({"command":name,"text":text,"arguments":args}))
+}
+
+#[test]
+fn every_command_has_room_for_default_json_help() {
+    for command in Cli::command().get_subcommands() {
+        let name = command.get_name();
+        let result = command_help(name).unwrap();
+        let json = json!({"ok":true, "command":name, "text":result["text"]});
+        let bytes = serde_json::to_vec(&json).unwrap().len() + 1;
+        assert!(
+            bytes <= 1024,
+            "wave describe {name} --json needs {bytes} bytes"
+        );
+    }
 }
