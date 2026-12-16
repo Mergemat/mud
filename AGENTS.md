@@ -1,9 +1,5 @@
 # Wave
 
-For a new sound, write an original `.wave` effect in `examples/`. Compose DSP primitives. The default editor binds every parameter.
+For an effect, start with the [authoring skill](guide/SKILL.md). Use `./wave` in this checkout, or the installed `wave` in a separate plugin project. The built-in editor is unstyled. Keep DSP in `.wave` and any custom view in a separate local file. Include a test for the sound you intended. Leave plugin installation to the owner.
 
-1. Run `./wave skill` for the command index, then `./wave skill syntax` or `./wave skill dsp` as needed. For a custom editor, see `./wave skill ui` and `docs/UI-TESTS.md`.
-2. Run `./wave check FILE`, `./wave test FILE` and `./wave render FILE --signal demo --seconds 10 --out out/wet.wav`. Listen if possible. Check the audio for faults, clipping and the requested sound. Use `--fields metrics.peak,metrics.lufs` for precise values or `--save out/result.json` for large arrays.
-3. Run `./wave build FILE` to produce local AU, VST3 and standalone bundles in `dist/`. Leave system plugin folders alone. For a playable web preview use `./wave web FILE`.
-
-For toolchain changes, read `docs/SPEC.md` and run `cargo test --locked`.
+For toolchain changes, read the [language spec](docs/SPEC.md) and [interface contract](docs/CONTRACT.md). Run `cargo test --locked`. For host or player changes, validate an actual bundle with `./wave validate examples/Lumen.wave --editor` or an exported player with `--web dist/Lumen.html --play`. Build the artifact first.

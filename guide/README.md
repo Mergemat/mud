@@ -1,7 +1,7 @@
 # Wave
 
-[Start with the authoring skill](SKILL.md). Run `wave` in this project.
+[Start with the authoring skill](SKILL.md). The `wave` command is installed. Work in this project.
 
-`wave guide TERM` returns a single section of the manuals below. Ask for the part you need, e.g. `wave guide delay`, `wave guide meters` or `wave guide presets`. Use `wave describe COMMAND` for flags and result fields.
+Look up one topic at a time with `wave guide delay`, `wave guide meters` or `wave guide ui`. Use `wave describe COMMAND` for flags and result fields. Keep large measurements on disk with `--save` and select values with `--fields`.
 
-For offline reading see [language](language.md), [spectral DSP](spectral.md), [views](views.md), [measurements](audio.md) and [builds](products.md).
+The [offline manual](index.md) has the same reference in full, about 8,500 tokens.
