@@ -1,8 +1,12 @@
-# Wave 0.1 • implementation specification
+# Wave 0.1
 
-Build a typed, sample-oriented language for composing native audio effects from primitives. Give a producer the same engine for a listening test, a measured experiment, and a DAW session. Give an agent a structured route from source to evidence. The first release targets Apple Silicon macOS. All examples are original.
+Wave is a language for building mono and stereo audio effects. The author
+defines the controls and writes the signal equations. A separate HTML file
+can replace the generated parameter controls. The same source produces an
+offline processor, macOS AU and VST3 plugins, a standalone app and an
+offline Web Audio player.
 
-## Source contract
+## A complete effect
 
 ```wave
 plugin Glide "Wgld" {
@@ -11,6 +15,7 @@ plugin Glide "Wgld" {
     param mix: Float = 0.3 in 0..1;
     state tone = 0;
     buffer tape = 1s;
+    tail 10s;
     fn blend(a: Float, b: Float, w: Float) -> Float {
         return a + (b - a) * w;
     }
@@ -24,18 +29,122 @@ plugin Glide "Wgld" {
 }
 ```
 
-One plugin, ASCII identifier, explicit four-character alphanumeric code starting with uppercase. Parameter identifiers persist across DAW sessions. Literals include Float, Hz, ms, s, dB and Bool. Time normalizes to milliseconds. Use semicolons and // comments. Arithmetic preserves physical dimensions where defined. Explicit gain(dB) returns a linear scalar. sin, cos, exp, sqrt, tanh, abs, min, max, clamp, lerp, pow, floor, fract, log, log10, select and phasor(Hz) form the working vocabulary. Builtins include pi, tau, samplerate (Hz), channel (0 or 1), input (current), other (opposite). Typed pure functions support local lets, return and composition. Model declarations, processor body, and custom view can live in separate files using top-level include "relative.wave"; inside the plugin block (textual declaration fragments). Optional view "relative.html"; declares an inlineable HTML document using the Wave bridge. Optional tail 5s; reports a decay time. A usable parameter editor is generated when omitted.
+With the default controls, an impulse produces a direct signal followed
+by a filtered repeat 240 ms later. `wave render Glide.wave --signal impulse
+--tap wet --out wet.wav` isolates the repeat. A tap only measures a value
+the author explicitly names.
 
-Execute process once per frame per channel, preserving both original inputs until both outputs are computed. State and buffers are private per channel. State changes take effect immediately. Each buffer advances on its single write per frame. Read taps are causal, linearly interpolated and clamped. No implicit graph of high-level effects. Explicit parameter smoothing. Each phasor call site owns a phase accumulator. No file, networking, allocation, recursion, blocking or dynamic loops inside process. Reject invalid units and cyclic dependencies. Guard unsafe numeric results at state, buffer and output boundaries. Report recoveries. Compiler diagnostics carry stable codes, files, 1-based line and column.
+## Source and types
 
-## Product contracts
+- A `.wave` entry contains one `plugin` with an ASCII identifier, a quoted
+  four-character alphanumeric ID starting with an uppercase letter and a
+  block of declarations. Keep the plugin ID and parameter identifiers stable
+  for existing projects. `wave new` chooses a deterministic ID from the
+  name. Check uniqueness before shipping.
+- `include "relative.wave";` inside the plugin brings in declarations.
+  `view "relative.html";` selects a self-contained editor. See the
+  [split effect](../examples/Parallax.wave) and its [source files](../examples/parallax/).
+- A declaration or assignment ends in `;`. `//` starts a line comment.
+  `Float`, `Hz`, `ms`, `dB` and `Bool` are distinct. `1s` means `1000ms`.
+  Scaling by `Float` preserves a unit, dividing like units yields a ratio,
+  and multiplying frequency by duration yields cycles. `gain` converts dB
+  to linear amplitude. [Language reference](../guide/language.md)
+- A numeric `param` has a default and range. A `let` binding is immutable.
+  A `state` assignment takes effect immediately. User functions have typed
+  arguments and one return type. They can compose pure functions. Both
+  branches of `select` run, so bound a denominator or log input before use.
+- The Rust frontend checks names, units, dependency cycles, bounds and
+  processing mode. An error identifies a source file, a one-based position
+  and a diagnostic code. Compilation emits a C++ kernel from checked
+  operations. Build metadata includes source locations and control ranges.
 
-- Rust frontend and CLI. Generate a bounded C++17 kernel for Clang/LLVM with no source interpolation outside validated tokens. Share the kernel between a cached offline library and JUCE VST3, AU and standalone products. Preparation owns allocations. Host recalls parameter state, automation publishes block targets, GUI cannot stall audio. Target mono and stereo at common sample rates.
-- Full custom WebKit UI through HTML, Canvas, WebGL/GLSL, pointer events and JS. The same document runs in a self-contained preview. Bridge gestures forward parameter changes and paint host updates and metering. A custom Parallax stereo echo demonstrates this. No required network.
-- Agent-facing CLI emits JSON to stdout, diagnostics to stderr on failure. A persistent newline JSON service exposes source queries and measured renders. Machine-readable symbol, dependency and parameter metadata, definition edits and docs. Editor protocol and MCP adapters share these contracts.
-- Lab supports floating-point WAV rendering and observation taps, reproducible test sources, automation, spectra, phase and magnitude response, group delay, LUFS, true peak, stereo correlation, distortion and aural comparisons. Report the stimulus, sample rate, block size and caveats. Plugin tests include independent numerical references, host load and state checks, malformed input and parameter extremes.
-- Performance evidence includes release compiler timings, native kernel callback distributions, throughput, deadline misses and setup conditions. Report cold and cached work separately. Keep artifacts and reproduction commands with the report.
+## Processing contract
 
-## Acceptance
+Choose one processing mode per effect.
 
-From a clean checkout build the CLI, check and inspect a plugin, render and listen, verify quantitative expectations, preview the UI, package all three macOS products, load native formats with real validators, and have independent T3 threads use the public tools. Record observed limitations. A developer release is locally signed. Distribution signing, other operating systems, MIDI instrument hosting and a self-hosted compiler remain separate milestones.
+| Property | Sample mode | Spectral mode |
+| --- | --- | --- |
+| Declaration | `process { … }` | `spectral N { … }` or `spectral N spread { … }` |
+| Execution | Each sample of each channel | Every N/4 samples, each nonnegative bin of each channel |
+| Input | `input` and opposite `other` | Complex coefficients, magnitudes and neighboring bins on both channels |
+| State | Per channel | Per channel and bin |
+| Output | One `Float` assigned to `output` | A real `mask` or a `realOut` and `imagOut` pair |
+| Reported latency | Zero at 1×, 64 samples at 2×, 72 at 4× | N samples, plus `8 × max(1, N/256)` with `spread` |
+
+Both channels read the original input. In mono, the opposite input is the
+same signal. Parameters start at the requested value. A smoothed change
+ramps linearly for the declared duration. Reset restores initial state,
+delay memory, oscillator phase and transform history. `tail` declares an
+expected decay time to the host. It does not truncate feedback.
+
+**Sample programs.** Read a declared buffer at any fractional age from
+one sample through its duration. The reader clamps the age and interpolates
+linearly. Advance each buffer with one `write` per processing step.
+`phasor` has independent phase at each call site. Optional `oversample 2;`
+or `oversample 4;` filters before and after processing. Within the block
+`samplerate` is the internal rate. Time and frequency units retain their
+physical meaning. [Filter response, cost and latency](OVERSAMPLING.md)
+
+**Spectral programs.** N is a power of two from 128 to 8192. Analysis and
+synthesis use Hann windows with 75% overlap. A bin-centered unit sine has
+magnitude 1. Fractional bin reads interpolate and clamp. Imaginary output
+at DC and Nyquist is discarded. Mask and complex modes both reconstruct
+conjugate bins. Parameters are sampled at the original frame boundary.
+`spread` distributes the work across nine positions in the audio stream.
+It trades fixed latency for lower burst cost. See the [language examples](../guide/spectral.md)
+and [measured scheduling limits](SPECTRAL.md).
+
+**Timing.** `beat` is a quarter note in milliseconds. `bpm` is a scalar.
+`hasTempo` distinguishes supplied tempo from the 120 BPM fallback.
+The native host publishes controls and tempo at block boundaries.
+Offline automation splits a block at the requested frame. `render` keeps
+processing latency by default. `--align` appends silence and removes the
+leading latency. Auditions and comparison probes align automatically.
+An intentional musical delay remains audible after alignment.
+
+**Limits.** The compiler rejects more than 256 parameters, 128 taps,
+64 states per spectral bin, 120 seconds of combined delay storage per
+channel after multiplying by the oversampling factor, 64 nested calls or
+65,536 expanded instructions per host sample. These bounds limit generated
+work. They cannot guarantee a deadline on a particular machine. No
+processor syntax performs unbounded iteration, recursion, I/O, allocation
+or locking. Reported numerical recoveries are faults worth investigating.
+A finite signal can still clip, oscillate or be uncomfortably loud.
+
+## Editor and measurement contract
+
+The stock editor uses plain HTML labels and range inputs. Authors control
+the entire document, including CSS, SVG, Canvas, WebGL and GLSL.
+`Wave.params` provides control metadata. Bind gestures and host changes
+through the [view API](../guide/views.md). Audio runs independently of the
+document. Closing it must leave the processor and automation intact.
+
+`Wave.subscribe` includes output peaks and a short display trace. For a
+frequency plot, use `Wave.onSpectrum` for 2,049 bins up to the actual
+Nyquist frequency or `Wave.onAudio` for 4,096 full-rate samples of
+latency-aligned input and output on each channel. Delivery can overlap
+or skip. Check `validFrames`, `advanceFrames` and `discontinuity` before
+accumulating history. Output minus input is an observed level change.
+It cannot identify an internal detector's gain. For exact measurements
+across a whole file use the [offline lab](ANALYSIS.md).
+
+## Tools and acceptance
+
+One-shot commands default to concise text. `check` is silent on success.
+`--json` selects structured output. `--fields` requests specific values,
+`--save` writes a detailed artifact and `--full` deliberately removes the
+byte budget. `serve` supports newline JSON-RPC, `mcp` exposes tools and
+`lsp` supports editors. Read the [interface decisions](CONTRACT.md) before
+adding a command or a second implementation of a measurement.
+
+A release should pass source, diagnostic and kernel tests, agree with
+independent numerical references, verify real plugin state and bypass,
+exercise automation with the editor open, verify the offline player's
+audio against native output, and measure callback tails and output cost.
+Use separate author projects with an installed CLI and the public guide
+for usability trials. Reproduction starts in [the project guide](../README.md).
+
+This release targets local Apple Silicon macOS use. The native wrapper
+uses [JUCE](THIRD-PARTY.md). Distribution signing, notarization, MIDI
+instrument support, multichannel buses and native packages for other
+platforms are outside this release.
