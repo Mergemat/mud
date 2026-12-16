@@ -129,7 +129,12 @@
             const int i = int(x);
             const float a = source[i].channel[c].*Field;
             const float b = source[i + 1].channel[c].*Field;
-            return a + (x - float(i)) * (b - a);
+            const float value = a + (x - float(i)) * (b - a);
+            // Magnitudes are nonnegative. Downward rounding can produce
+            // -0 during interpolation. Canonicalize it before paired min/max
+            // so a tie cannot leak channel order through atan2 or division.
+            if constexpr (Field == &Bin::m) return std::fabs(value);
+            return value;
         }
 
         inline void pack(int k, Pair a, Pair b) noexcept {

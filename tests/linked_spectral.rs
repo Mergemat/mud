@@ -62,7 +62,19 @@ const PATCH: &str = r#"plugin Link "Lnks" {
     }
 }"#;
 
+// atan2 can distinguish −0 from +0 even when compared magnitudes tie.
+// Latch that sign so a later ordinary-level impulse makes a mismatch audible.
+const ZERO: &str = r#"plugin Test "Zmag" {
+    state cut: Bool = false;
+    spectral 128 MODE {
+        let value = min(otherBinMag(bin), binMag(bin));
+        cut = cut || atan2(value, -1) < 0;
+        mask = select(cut, 0, 1);
+    }
+}"#;
+
 const DRIVER: &str = r#"
+#include <cfenv>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
@@ -125,7 +137,39 @@ static void test() {
         }
     }
 }
+#if defined(FE_DOWNWARD) && defined(FE_TONEAREST)
+template<class A, class B>
+static void zeroSign(int before, int after) {
+    A ordinary;
+    B linked;
+    const int rounding = std::fegetround();
+    ordinary.prepare(48000);
+    linked.prepare(48000);
+    float l[768]{}, r[768]{}, x[768]{}, y[768]{};
+    l[10] = x[10] = 1e-20f;
+    l[117] = x[117] = -1e-20f;
+    r[193] = y[193] = .5f;
+    CHECK(std::fesetround(before) == 0);
+    ordinary.process(l, r, 128, nullptr);
+    linked.process(x, y, 128, nullptr);
+    CHECK(std::fesetround(after) == 0);
+    ordinary.process(l+128, r+128, 640, nullptr);
+    linked.process(x+128, y+128, 640, nullptr);
+    CHECK(std::fesetround(rounding) == 0);
+    CHECK(ordinary.faults == 0 && linked.faults == 0);
+    CHECK(std::memcmp(l, x, sizeof l) == 0 && std::memcmp(r, y, sizeof r) == 0);
+    CHECK(std::abs(y[193 + B::latencySamples] - .5f) < 1e-5f);
+}
+#endif
+
 int main() {
+#if defined(FE_DOWNWARD) && defined(FE_TONEAREST)
+    for (int a : {FE_DOWNWARD, FE_TONEAREST})
+        for (int b : {FE_TONEAREST, FE_DOWNWARD}) {
+            zeroSign<Plain::Kernel, Shared::Kernel>(a,b);
+            zeroSign<PlainSpread::Kernel, SharedSpread::Kernel>(a,b);
+        }
+#endif
     test<Ordinary::Kernel, Linked::Kernel>();
     test<OrdinarySpread::Kernel, LinkedSpread::Kernel>();
 }
@@ -137,15 +181,24 @@ fn generated_kernels_match_separate_channels_bit_for_bit() {
     let mut driver = String::new();
     for (mode, suffix) in [("", ""), ("spread", "Spread")] {
         let patch = PATCH.replace("MODE", mode);
+        let zero = ZERO.replace("MODE", mode);
         for (name, source) in [
             (
                 "Ordinary",
                 patch.replace("mask =", "let unused = channel; mask ="),
             ),
-            ("Linked", patch.clone()),
+            ("Linked", patch),
+            (
+                "Plain",
+                zero.replace("mask =", "let unused = channel; mask ="),
+            ),
+            ("Shared", zero),
         ] {
             let header = compile_str(&source).unwrap().header;
-            assert_eq!(header.contains("forwardMask(Stereo)"), name == "Linked");
+            assert_eq!(
+                header.contains("forwardMask(Stereo)"),
+                matches!(name, "Linked" | "Shared")
+            );
             let file = format!("{name}{suffix}.hpp");
             fs::write(tmp.path().join(&file), header).unwrap();
             driver.push_str(&format!(
