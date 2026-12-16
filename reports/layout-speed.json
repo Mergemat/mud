@@ -1,0 +1,72 @@
+{
+  "schema": "wave.layouts.v1",
+  "wave_sha256": "4d9b7e7690f533a80ebd913471d494afa6bfd9ea0856793e559eff223a95946d",
+  "sizes": [
+    "640x400",
+    "900x560",
+    "1440x900",
+    "960x680",
+    "1600x960",
+    "800x520"
+  ],
+  "median_ms": {
+    "separate": 1849.6,
+    "one_session": 500.0
+  },
+  "runs": {
+    "separate": [
+      {
+        "ms": 1824.2,
+        "bytes": 264,
+        "checked": 114
+      },
+      {
+        "ms": 1841.5,
+        "bytes": 264,
+        "checked": 114
+      },
+      {
+        "ms": 1883.5,
+        "bytes": 264,
+        "checked": 114
+      },
+      {
+        "ms": 1891.3,
+        "bytes": 264,
+        "checked": 114
+      },
+      {
+        "ms": 1849.6,
+        "bytes": 264,
+        "checked": 114
+      }
+    ],
+    "one_session": [
+      {
+        "ms": 483.0,
+        "bytes": 45,
+        "checked": 114
+      },
+      {
+        "ms": 500.0,
+        "bytes": 45,
+        "checked": 114
+      },
+      {
+        "ms": 482.4,
+        "bytes": 45,
+        "checked": 114
+      },
+      {
+        "ms": 509.7,
+        "bytes": 45,
+        "checked": 114
+      },
+      {
+        "ms": 508.6,
+        "bytes": 45,
+        "checked": 114
+      }
+    ]
+  }
+}

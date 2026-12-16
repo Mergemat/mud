@@ -215,5 +215,44 @@
     return JSON.stringify(report);
   }
 
-  Object.defineProperty(window, "__waveUITest", { value: { run, player, errors, inspect } });
+  async function layout(width, height, isPlayer) {
+    const end = performance.now() + 1800;
+    while (innerWidth !== width || innerHeight !== height) {
+      if (performance.now() > end) throw Error('WebKit did not resize to ' + width + '×' + height);
+      await new Promise(requestAnimationFrame);
+    }
+    await paint();
+    const surfaces = isPlayer
+      ? [['editor', document.getElementById('editor')?.contentWindow], ['player', window],
+         ['transport', document.getElementById('transport')?.contentWindow]]
+      : [['editor', window]];
+    const row = {width, height, checked: 0, unlabeled: 0, issues: [], omitted: 0};
+    for (const [surface, view] of surfaces) {
+      if (!view) {
+        if (surface === 'editor') throw Error('Missing player editor');
+        continue;
+      }
+      if (view !== window) {
+        await view.document.fonts.ready;
+        if (view.innerWidth && view.innerHeight && view.frameElement.getClientRects().length)
+          await new Promise(resolve => view.requestAnimationFrame(resolve));
+      }
+      const report = view.__waveUITest.inspect();
+      const found = window.__waveLayout(view);
+      if (isPlayer && surface === 'editor') row.editor = {width: view.innerWidth, height: view.innerHeight};
+      row.checked += found.checked;
+      row.unlabeled += report.accessibility.unlabeled.length;
+      row.omitted += found.omitted;
+      for (const issue of found.issues) {
+        if (row.issues.length < 8) row.issues.push({surface, ...issue});
+        else row.omitted++;
+      }
+      if (report.geometry.overflowX || report.geometry.overflowY) {
+        (row.scroll ??= []).push({surface, width:report.geometry.scrollWidth, height:report.geometry.scrollHeight});
+      }
+    }
+    const failures = surfaces.flatMap(([,view]) => view?.__waveUITest?.errors || []);
+    return failures.length ? {errors:failures} : row;
+  }
+  Object.defineProperty(window, "__waveUITest", { value: { run, player, errors, inspect, layout } });
 })();

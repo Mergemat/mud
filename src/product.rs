@@ -256,6 +256,9 @@ pub struct Capture {
     /// Run scripts, layout and accessibility checks without producing a PNG
     #[arg(long, conflicts_with_all = ["out","scale"])]
     no_image: bool,
+    /// Inspect controls at up to 12 sizes in one session, e.g. 640x400,900x560. No PNG.
+    #[arg(long, conflicts_with_all = ["out","scale","width","height"])]
+    sizes: Option<String>,
     /// Output pixels per CSS pixel. Use 1 for a smaller image at the same layout
     #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u32).range(1..=2))]
     scale: u32,
@@ -364,7 +367,20 @@ pub fn snapshot(
     script: Option<&Path>,
     replay: &Replay,
 ) -> Result<Value> {
-    let out = (!capture.no_image).then_some(capture.out.as_path());
+    let out = (!capture.no_image && capture.sizes.is_none()).then_some(capture.out.as_path());
+    if let Some(sizes) = &capture.sizes {
+        let mut count = 0;
+        for size in sizes.split(',') {
+            count += 1;
+            ensure!(
+                count <= 12
+                    && size.split_once(['x', '×']).is_some_and(|(w, h)| [w, h]
+                        .iter()
+                        .all(|x| x.parse::<u32>().is_ok_and(|v| (1..=4096).contains(&v)))),
+                "use --sizes 640x400,900x560 (up to 12 viewports, 1..4096 CSS px each)"
+            );
+        }
+    }
     if let Some(dest) = out {
         crate::protect(file, dest)?;
         ensure!(
@@ -429,11 +445,15 @@ pub fn snapshot(
     let resources = Resources::stage(sdk::VIEW)?;
     let mut cmd = Command::new(resources.file("ui/runner/run.sh"));
     cmd.env("WAVE_TOOLS_DIR", sdk::toolchain()?.canonicalize()?)
-        .arg(&page)
-        .arg("--width")
-        .arg(capture.width.to_string())
-        .arg("--height")
-        .arg(capture.height.to_string());
+        .arg(&page);
+    if let Some(sizes) = &capture.sizes {
+        cmd.arg("--sizes").arg(sizes.replace('×', "x"));
+    } else {
+        cmd.arg("--width")
+            .arg(capture.width.to_string())
+            .arg("--height")
+            .arg(capture.height.to_string());
+    }
     if let Some(dest) = out {
         cmd.arg("--out")
             .arg(std::path::absolute(dest)?)

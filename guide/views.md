@@ -64,6 +64,12 @@ For the whole player use `wave snapshot out/play.html --out out/player.png`. Thi
 
 Open only trusted views. Static previews have no upstream audio or host automation.
 
+## Layouts
+
+`wave snapshot Name.wave --sizes 640x400,900x560,1440x900` checks the same editor at several sizes in WebKit. For a player use `wave snapshot Name.html --sizes 390x740,960x640`. No PNG. Add `--time 2` on a .wave file to measure after replay. An optional `--script test.js` runs once at the initial size.
+
+Use `--fields layouts.issues` for suspected clipping, overlap and text overflow. Scroll and unlabeled counts are separate. These are hints. Canvas pixels, closed shadow roots and hidden pages need visual inspection. To see a flagged size use `--width 640 --height 400 --scale 1 --out check.png`.
+
 ## Wave.onSpectrum
 
 ```js

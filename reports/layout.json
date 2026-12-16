@@ -1,0 +1,1 @@
+{"ok":true,"fixtures":["broken","intentional","limited"],"sizes":[[640,400],[900,560],[1440,900]],"chromium":{"version":"156.0.8078.4","frames":18,"overlays":2},"webkit":{"version":"27.2","frames":18,"overlays":2},"native":{"Trim":[2,2,2],"Trace":[3,3,3],"Lumen":[14,14,14],"Parallax":[19,19,19]}}

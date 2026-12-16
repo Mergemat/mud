@@ -2,6 +2,27 @@
 
 Run the commands from the checkout root in a logged-in macOS session with Xcode Command Line Tools. The first run builds the Swift helper in `.tools/runner`. It uses an in-memory WKWebView with a nonpersistent data store. Its window is never shown or activated. WebKit captures the viewport directly, including canvas content, without screen recording or browser automation.
 
+## Check several sizes
+
+```sh
+wave snapshot examples/Trace.wave --time 2 --sizes 640x400,900x560,1440x900
+wave snapshot dist/Parallax.html --sizes 390x690,960x620 --fields layouts.issues
+```
+
+One session checks up to 12 viewports between 1 and 4,096 CSS pixels
+per side. This mode does not write images. An optional `--script` runs
+once at the initial size. The runner reuses the visible state and
+resizes the same view. JavaScript failures remain errors. Potential
+layout issues are advisory because a control can intentionally overflow.
+Use a normal snapshot at the reported size for visual confirmation.
+
+Each `layouts` row counts controls and missing labels. `issues` contains
+up to eight suspected control defects with the affected surface and
+a control identifier. `omitted` counts additional findings. `scroll`
+records scrollable page bounds separately. For a player, `editor` gives
+the space remaining after its transport. These checks cannot interpret
+pixels inside WebGL or Canvas. See [test cases and limits](../verification/layout/README.md).
+
 ## Capture a preview
 
 ```sh

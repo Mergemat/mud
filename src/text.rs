@@ -65,6 +65,46 @@ fn val(v: &Value, key: &str) -> String {
 fn array(v: &Value) -> &[Value] {
     v.as_array().map(Vec::as_slice).unwrap_or_default()
 }
+fn layout_summary(v: &Value) -> String {
+    let sizes = array(&v["layouts"]);
+    let mut lines = Vec::new();
+    let mut checked = 0;
+    for row in sizes {
+        checked += row["checked"].as_u64().unwrap_or(0);
+        let issues = array(&row["issues"]);
+        let labels = row["unlabeled"].as_u64().unwrap_or_default();
+        let scroll = array(&row["scroll"]);
+        if issues.is_empty() && labels == 0 && scroll.is_empty() {
+            continue;
+        }
+        let mut line = format!("{}×{}", row["width"], row["height"]);
+        if labels > 0 {
+            let _ = write!(line, "  {labels} unlabeled");
+        }
+        if !scroll.is_empty() {
+            let _ = write!(line, "  scroll {}", show(&row["scroll"]));
+        }
+        for issue in issues {
+            let _ = write!(line, "\n  {}", show(issue));
+        }
+        if let Some(extra) = row["omitted"].as_u64().filter(|&x| x > 0) {
+            let _ = write!(line, "\n  +{extra} more");
+        }
+        lines.push(line);
+    }
+    let mut out = format!(
+        "{} sizes  {checked} control checks  {} sizes flagged",
+        sizes.len(),
+        lines.len()
+    );
+    for line in lines {
+        let _ = write!(out, "\n{line}");
+    }
+    if !v["script"].is_null() {
+        let _ = write!(out, "\n{}", show(&v["script"]));
+    }
+    out
+}
 fn band_checks(out: &mut String, scope: &Value) {
     for b in array(&scope["bands"]) {
         let _ = write!(
@@ -407,6 +447,7 @@ pub fn format(action: &Action, v: &Value) -> String {
             .collect::<Vec<_>>()
             .join("\n"),
         Ui { .. } | Web { .. } => dst(),
+        Snapshot { .. } if v.get("layouts").is_some() => layout_summary(v),
         Snapshot { .. } => format!(
             "{}  {}{}×{}  {} controls  {} unlabeled  {} errors{}{}",
             if v["output"].is_null() {

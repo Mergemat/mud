@@ -7,6 +7,7 @@ typealias JSON = [String: Any]
 let usage = """
 Usage: ui/runner/run.sh EDITOR.html [--out PNG] [--width N] [--height N] [--scale 1|2]
        [--set id=value ...] [--script FILE.js] [--timeout SECONDS]
+       ui/runner/run.sh EDITOR.html [--player] --sizes 640x400,900x560
        ui/runner/run.sh PLAYER.html --player [--width N] [--height N] [--out FILE.png]
        ui/runner/run.sh PLAYER.html --play [--script FILE.js [--timeline]]
 Render a Wave preview in a private WKWebView. Default viewport 900 x 560, timeout 15 s.
@@ -48,6 +49,7 @@ func read(_ path: String) -> String {
 struct Options {
     var width = 900
     var height = 560
+    var sizes: [(Int, Int)] = []
     var scale = 2
     var timeout = 15.0
     var play = false
@@ -89,6 +91,16 @@ struct Options {
                 }
                 exportWAV[arg == "--export-input" ? "input" : "reference"] = data.base64EncodedString()
             case "--player": player = true
+            case "--sizes":
+                for item in value().components(separatedBy: ",") {
+                    let size = item.components(separatedBy: "x")
+                    guard sizes.count < 12, size.count == 2,
+                          let w = Int(size[0]), let h = Int(size[1]),
+                          (1...4096).contains(w), (1...4096).contains(h) else {
+                        fail("UI_USAGE", "Use up to 12 sizes like 640x400,900x560")
+                    }
+                    sizes.append((w,h))
+                }
             case "--width", "--height":
                 guard let n = Int(value()), (1...4096).contains(n) else {
                     fail("UI_USAGE", "\(arg) must be an integer between 1 and 4096")
@@ -128,6 +140,10 @@ struct Options {
         if timeline && (!play || script == nil) {
             fail("UI_USAGE", "--timeline requires --play and --script")
         }
+        if let first = sizes.first {
+            if play || output != nil { fail("UI_USAGE", "--sizes cannot be used with --play or --out") }
+            (width, height) = first
+        }
         if play && (!changes.isEmpty || output != nil) {
             fail("UI_USAGE", "--play cannot be combined with --set or --out")
         }
@@ -148,7 +164,8 @@ struct Options {
         let playJS = URL(fileURLWithPath: pageJS).deletingLastPathComponent().appendingPathComponent("play.js")
         let parameter = timeline ? "WaveTest" : ""
         test = script.map { testFunction(read($0), path: $0, parameter: parameter) }
-        probe = [read(play ? playJS.path : pageJS), bridge.map(read)]
+        let layout = sizes.isEmpty ? nil : read(playJS.deletingLastPathComponent().appendingPathComponent("layout.js").path)
+        probe = [read(play ? playJS.path : pageJS), layout, bridge.map(read)]
             .compactMap { $0 }.joined(separator: "\n")
     }
 }
@@ -288,6 +305,24 @@ final class RenderWindow: NSWindow {
                 fail("UI_JSON", "The editor did not return a JSON report")
             }
             if !errors.isEmpty { reportFailure(errors) }
+            if !options.sizes.isEmpty {
+                // Reuse the same document and replay. Only layout and hit tests
+                // repeat. A scripted interaction runs once at the first size.
+                var rows = [JSON]()
+                for (w,h) in options.sizes {
+                    stage = "checking layout at \(w)×\(h)"
+                    window.setContentSize(NSSize(width: w, height: h))
+                    let value = try await view.callAsyncJavaScript(
+                        "return await window.__waveUITest.layout(width, height, player)",
+                        arguments: ["width": w, "height": h, "player": options.player], contentWorld: .page)
+                    guard let row = value as? JSON else { fail("UI_JSON", "Missing layout report") }
+                    if let errors = row["errors"] as? [JSON], !errors.isEmpty { reportFailure(errors) }
+                    rows.append(row)
+                }
+                var summary: JSON = ["layouts": rows, "errors": []]
+                summary["script"] = report["script"]
+                report = summary
+            }
             if let output = options.output {
                 stage = "capturing the editor"
                 report["screenshot"] = try await capture(output)
