@@ -31,6 +31,10 @@ pub struct Param {
 pub struct Compiled {
     #[serde(skip)]
     pub header: String,
+    /// The processing body can read the opposite input channel, directly
+    /// or through a reachable spectral helper. Used to select test stimuli.
+    #[serde(skip)]
+    pub reads_other: bool,
     pub name: String,
     pub code: String,
     pub params: Vec<Param>,
@@ -127,6 +131,7 @@ fn finish(ast: ast::Plugin) -> Result<Compiled> {
     let ir = lower::lower(&ast)?;
     Ok(Compiled {
         header: emit::kernel(&ir),
+        reads_other: ir.reads_other,
         name: ast.name.text,
         code: ast.code,
         latency_samples: ir.latency_samples(),

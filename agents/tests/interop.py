@@ -150,6 +150,12 @@ async def exercise(client, root, live, all_tools):
     assert bounce["output"] == "stress.wav" and bounce["checks"] == 1
     assert bounce["stress_peak"] == stress["stress_peak"]
     assert bounce["stress"]["frame"] == checked["stress"]["frame"]
+    stereo = await call("test", path=plugin, replay="48000/31/stereo")
+    assert stereo["stress"]["case"] == "48000/31/stereo"
+    if live:
+        layout = await call("test", path=plugin, replay="48000/31/stereo",
+                            fields=["stress.signal", "stress.layout"])
+        assert layout["stress.signal"] == "stereo-noise" and layout["stress.layout"] == "stereo"
     probe = await call("probe", path=plugin, hz=[997, 3200], db=[-12, -6], together=True,
                        vary={"level": [0.25, 0.5]}, set={"scale": 0.5}, bpm=90, plot=True)
     assert probe["count"] == 8 and len(probe["table"]) == 8 and probe["runs"] == 4

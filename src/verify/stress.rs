@@ -1,4 +1,4 @@
-//! A deterministic stress case is identified by rate and block length.
+//! A deterministic stress case is identified by rate, block length and layout.
 //! Full tests and single-case replays use exactly the same generator,
 //! automation ordering, latency policy and peak detector.
 
@@ -16,22 +16,35 @@ pub(super) const RATES: [u32; 4] = [44100, 48000, 96000, 192000];
 pub(super) const BLOCKS: [usize; 5] = [1, 31, 64, 257, 1024];
 const AMPLITUDE: f32 = 0.6;
 const SEED: u64 = 29;
-const FORMAT: &str = "expected RATE/BLOCK, e.g. 48000/31. Rates 44100, 48000, 96000, 192000. Blocks 31, 64, 257, 1024";
+const FORMAT: &str = "expected RATE/BLOCK or RATE/BLOCK/stereo, e.g. 48000/31/stereo. Rates 44100, 48000, 96000, 192000. Blocks 31, 64, 257, 1024";
 
 #[derive(Debug, Clone, Copy)]
 pub struct StressId {
     pub(super) rate: u32,
     index: usize,
+    stereo: bool,
 }
 impl StressId {
-    pub(super) fn at(rate: u32, index: usize) -> Self {
-        Self { rate, index }
+    pub(super) fn cases(rate: u32, index: usize, reads_other: bool) -> impl Iterator<Item = Self> {
+        let mono = Self {
+            rate,
+            index,
+            stereo: false,
+        };
+        std::iter::once(mono).chain(reads_other.then_some(Self {
+            stereo: true,
+            ..mono
+        }))
     }
     fn block(self) -> usize {
         BLOCKS[self.index]
     }
+    fn signal(self) -> &'static str {
+        if self.stereo { "stereo-noise" } else { "noise" }
+    }
     fn key(self) -> String {
-        format!("{}/{}", self.rate, self.block())
+        let suffix = if self.stereo { "/stereo" } else { "" };
+        format!("{}/{}{suffix}", self.rate, self.block())
     }
     // Preserve the four combinations exercised by the original grid.
     fn limits(self, c: &Compiled) -> impl Iterator<Item = (f32, f32)> + '_ {
@@ -48,6 +61,7 @@ impl StressId {
 impl FromStr for StressId {
     type Err = anyhow::Error;
     fn from_str(s: &str) -> Result<Self> {
+        let (s, stereo) = s.strip_suffix("/stereo").map_or((s, false), |s| (s, true));
         let (rate, block) = s.split_once('/').context(FORMAT)?;
         let rate = rate.parse::<u32>().context(FORMAT)?;
         let block = block.parse::<usize>().context(FORMAT)?;
@@ -57,7 +71,11 @@ impl FromStr for StressId {
             .position(|&n| n == block)
             .filter(|i| *i > 0)
             .context(FORMAT)?;
-        Ok(Self { rate, index })
+        Ok(Self {
+            rate,
+            index,
+            stereo,
+        })
     }
 }
 
@@ -84,7 +102,7 @@ impl Stress {
     ) -> Result<usize> {
         let seconds =
             if id.index == 1 { 1.0 } else { 0.08 } + c.latency_samples as f64 / id.rate as f64;
-        let mut probe = Audio::generate("noise", seconds, id.rate, 1000., AMPLITUDE, SEED)?;
+        let mut probe = Audio::generate(id.signal(), seconds, id.rate, 1000., AMPLITUDE, SEED)?;
         let frames = probe.frames();
         let (params, events): (Vec<_>, Vec<_>) = id
             .limits(c)
@@ -122,7 +140,11 @@ impl Stress {
                 (value, frame, channel) = (level, i, side);
             }
         }
-        if self.highest.as_ref().is_none_or(|best| value > best.value) {
+        // On an exact tie (e.g. a hard limiter), preserve the original
+        // dual-mono winner even if the stereo pass reached that peak first.
+        if self.highest.as_ref().is_none_or(|best| {
+            value > best.value || (value == best.value && best.case.stereo && !id.stereo)
+        }) {
             self.highest = Some(Peak {
                 case: id,
                 frames,
@@ -145,7 +167,8 @@ impl Stress {
         }
         result["stress_peak"] = json!(p.value);
         result["stress"] = json!({"case":id.key(),"rate":id.rate,"block":id.block(),"frames":p.frames,
-            "signal":"noise","amp":AMPLITUDE,"seed":SEED,"frame":(p.value>0.).then_some(p.frame),
+            "signal":id.signal(),"layout":if id.stereo { "stereo" } else { "dual-mono" },
+            "amp":AMPLITUDE,"seed":SEED,"frame":(p.value>0.).then_some(p.frame),
             "time_s":(p.value>0.).then_some(p.frame as f64 / id.rate as f64),
             "channel":(p.value>0.).then_some(p.channel),"peak_dbfs":lab::db(p.value as f64),
             "change_frame":(!c.params.is_empty()).then_some(p.frames/3),"initial":initial,"target":target});

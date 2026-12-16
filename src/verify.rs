@@ -253,9 +253,10 @@ pub fn test(
             if index == 0 {
                 continue;
             }
-            sample_count +=
-                stress.run(StressId::at(rate, index), &c, &mut kernel, out.is_some())?;
-            checks += 1;
+            for id in StressId::cases(rate, index, c.reads_other) {
+                sample_count += stress.run(id, &c, &mut kernel, out.is_some())?;
+                checks += 1;
+            }
         }
     }
     let sibling = path.with_extension("test.json");

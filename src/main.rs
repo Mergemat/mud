@@ -295,7 +295,7 @@ enum Action {
         #[arg(long)]
         suite: Option<PathBuf>,
         /// Run just this automation case from the stress grid, e.g. 48000/31
-        #[arg(long, value_name = "RATE/BLOCK", conflicts_with = "suite")]
+        #[arg(long, value_name = "RATE/BLOCK[/stereo]", conflicts_with = "suite")]
         replay: Option<verify::StressId>,
         /// Save the output of the highest-peak automation case as a float WAV
         #[arg(long, value_name = "WAV")]
@@ -397,7 +397,7 @@ struct Render {
 
     #[arg(long, conflicts_with = "signal")]
     input: Option<PathBuf>,
-    /// sine, impulse, demo, sweep, noise, pink, two-tone, square or silence
+    /// sine, impulse, demo, sweep, noise, stereo-noise, pink, two-tone, square or silence
     #[arg(long)]
     signal: Option<String>,
     #[command(flatten)]

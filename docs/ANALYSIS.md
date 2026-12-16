@@ -220,6 +220,31 @@ echoes can bias a fitted line. Wave applies no room correction, noise-floor
 compensation or octave filtering. Missing values indicate insufficient
 evidence for a decay estimate.
 
+## Replaying the built-in stress tests
+
+At 44.1, 48, 96 and 192 kHz, `wave test FILE` compares reset renders
+against a reference at five block lengths. Four deterministic automation
+runs per rate drive parameters to combinations of their limits using the
+same noise in L and R. If an effect reads the other channel, the suite
+also runs those 16 conditions with independent noise, including opposite
+bins reached through spectral helpers. This gives 36 or 52 built-in checks
+before counting author tests. Stereo layout matters. A processor driven
+by `input - other` gets an all-zero stimulus with identical channels.
+
+```sh
+wave test examples/Sideways.wave --fields checks,stress.case,stress.layout
+wave test examples/Sideways.wave --replay 48000/31/stereo --out side.wav
+wave analyze side.wav --fields peak_dbfs,correlation
+```
+
+`RATE/BLOCK` preserves the original dual-mono stimulus. Appending `/stereo`
+selects independent channels even for a channel-local effect. The full
+`stress` object gives both the generator (`noise` or `stereo-noise`) and
+its settings, frame count, automation and highest peak location. The
+peak is over the automated runs. It is neither a bound on arbitrary input
+nor a failure by itself. A non-finite recovery fails the test with its
+replay key.
+
 ## Verification and performance
 
 ```sh

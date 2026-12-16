@@ -70,12 +70,14 @@ pub(super) struct Function {
     // Per-bin inputs are immutable. Propagate their evaluation scope through
     // the call graph so even helpers taking only constants run inside the FFT.
     pub uses_bins: bool,
+    pub reads_other: bool,
     pub args: Vec<Type>,
     pub result: Type,
     pub body: Vec<Inst>,
 }
 #[derive(Default)]
 pub(super) struct Program {
+    pub reads_other: bool,
     pub fft_size: usize,
     pub spread: bool,
     pub oversample: usize,

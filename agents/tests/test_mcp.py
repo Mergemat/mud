@@ -353,7 +353,8 @@ class Stdio(Session):
 
     def test_peak_case_replay_and_publication(self):
         options = dict(path="Probe.wave", replay="48000/31", out="stress.wav")
-        self.call("test", path="Probe.wave", replay="bad", failure=True)
+        for key in ("bad", "48000/31/bad", "48000/31/stereo/stereo"):
+            self.call("test", path="Probe.wave", replay=key, failure=True)
         self.call("test", **options, fields=["missing"], failure=True)
         measured = self.call("test", **options, fields=["checks", "stress.case", "output"])
         self.assertEqual(measured, {"ok": True, "checks": 1, "stress.case": "48000/31", "output": "stress.wav"})

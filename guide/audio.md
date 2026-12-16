@@ -58,7 +58,7 @@ Read a precise spot with `--fields points.0.time_s,points.0.hz,points.0.dbfs`. S
 
 ## Signals
 
-Sources include impulse, sine, two-tone, sweep, noise, pink, square, silence and an original stereo demo. Set `--tail` to append silence, or `--tap NAME` to monitor a declared observation. Analysis reports integrated loudness, true peak, correlation and clipping. Match scales B to the loudness of A and can exceed full scale. Listen at a comfortable level. Compare assumes aligned signals. Find cuts in `detail.loss`, added energy in `detail.gain` and the strongest B−A event in `detail.peak`. `points.0.hz` reports the measured bin. `--save` keeps every bin. Response is a finite dual-mono impulse measurement. A nonlinear or modulated effect has no single fixed transfer function. Harmonics requires a steady tone. Benchmark times cover the native stereo kernel.
+Sources include impulse, sine, two-tone, sweep, pink, square, silence and an original stereo demo. Use `noise` for identical L/R samples or `stereo-noise` for independent channels. Set `--tail` to append silence, or `--tap NAME` to monitor a declared observation. Analysis reports integrated loudness, true peak, correlation and clipping. Match scales B to the loudness of A and can exceed full scale. Listen at a comfortable level. Compare assumes aligned signals. Find cuts in `detail.loss`, added energy in `detail.gain` and the strongest B−A event in `detail.peak`. `points.0.hz` reports the measured bin. `--save` keeps every bin. Response is a finite dual-mono impulse measurement. A nonlinear or modulated effect has no single fixed transfer function. Harmonics requires a steady tone. Benchmark times cover the native stereo kernel.
 
 ## Tests
 
@@ -74,7 +74,7 @@ Use dotted keys for nested numeric results, such as dynamics.balance_db or band_
 
 `wave test FILE --out worst.wav` writes the float stereo output of the highest-peak automation run. Inspect `--fields stress` for the peak frame and channel, noise seed and amplitude, initial settings, targets and exact change frame. The raw WAV includes latency. `wave analyze worst.wav --at SECONDS` measures a neighborhood.
 
-Use the reported case, e.g. `wave test FILE --replay 48000/31 --out again.wav`. A replay runs only that rate and block pair, skipping the sibling suite and reset comparisons. Keep the parameter order, ranges and latency unchanged to repeat the same stimulus across DSP edits. The stress peak is a sample peak across a finite set of cases. It gives no upper bound on true peak. Check real signals too.
+Use the reported case, e.g. `wave test FILE --replay 48000/31 --out again.wav`. Use `48000/31/stereo` for independent channels. A replay runs only that case. Effects reading the other channel test both layouts automatically. Keep the parameter order, ranges and latency unchanged to repeat the same stimulus across DSP edits. The stress peak is a sample peak across a finite set of cases. It gives no upper bound on true peak. Check real signals too.
 
 ## Fields
 

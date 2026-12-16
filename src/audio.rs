@@ -44,6 +44,17 @@ pub fn num_frames(seconds: f64, rate: u32) -> Result<usize> {
     Ok(n)
 }
 
+// Retain the original noise sequence. A separate seed for the right channel
+// keeps both channels reproducible even when a render's duration changes.
+fn white_noise(mut state: u64) -> impl FnMut() -> f32 {
+    move || {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        ((state >> 40) as f32) * (2.0 / 16_777_216.) - 1.0
+    }
+}
+
 impl Audio {
     pub fn frames(&self) -> usize {
         self.left.len()
@@ -206,21 +217,16 @@ impl Audio {
                 let (left, right) = demo::demo(n, rate);
                 Self { left, right, rate }
             }
-            "silence" | "noise" | "sine" | "impulse" | "sweep" | "square" | "two-tone" | "pink" => {
+            "silence" | "noise" | "stereo-noise" | "sine" | "impulse" | "sweep" | "square"
+            | "two-tone" | "pink" => {
                 if matches!(signal, "sine" | "square" | "two-tone") {
                     ensure!(
                         freq > 0. && freq * (if signal == "two-tone" { 1.2 } else { 1. }) < sr / 2.,
                         "oscillator must be above DC and below Nyquist"
                     );
                 }
-                let mut random = seed;
+                let mut noise = white_noise(seed);
                 let mut pink = [0.; 5];
-                let mut noise = || {
-                    random = random
-                        .wrapping_mul(6364136223846793005)
-                        .wrapping_add(1442695040888963407);
-                    ((random >> 40) as f32) * (2.0 / 16_777_216.) - 1.0
-                };
                 let k = (f64::min(20_000., sr * 0.475) / 20.).ln() / (n as f64 / sr);
                 let mut left = Vec::with_capacity(n);
                 for i in 0..n {
@@ -228,7 +234,7 @@ impl Audio {
                     let ph = TAU * freq * t;
                     left.push(match signal {
                         "impulse" => f32::from(i == 0),
-                        "noise" => noise(),
+                        "noise" | "stereo-noise" => noise(),
                         "pink" => {
                             let w = noise();
                             for (y, r) in pink.iter_mut().zip([0.998, 0.989, 0.95, 0.8, 0.3]) {
@@ -249,14 +255,17 @@ impl Audio {
                         _ => 0.,
                     });
                 }
-                Self {
-                    right: left.clone(),
-                    left,
-                    rate,
-                }
+                let right = if signal == "stereo-noise" {
+                    std::iter::repeat_with(white_noise(seed ^ 0x9e37_79b9_7f4a_7c15))
+                        .take(n)
+                        .collect()
+                } else {
+                    left.clone()
+                };
+                Self { left, right, rate }
             }
             _ => bail!(
-                "unknown signal {signal}. Try sine, impulse, sweep, noise, pink, square, two-tone, silence or demo"
+                "unknown signal {signal}. Try sine, impulse, sweep, noise, stereo-noise, pink, square, two-tone, silence or demo"
             ),
         };
         audio.scale(amp)?;

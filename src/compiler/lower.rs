@@ -345,6 +345,7 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
                 functions.push((name, args, body));
                 program.functions.push(Function {
                     uses_bins: false,
+                    reads_other: false,
                     args: args.iter().map(|a| a.1).collect(),
                     result: *result,
                     body: vec![],
@@ -417,13 +418,15 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
                 .map(|(name, ty)| json!({"name":name.text,"type":ty.label()}))
                 .collect::<Vec<_>>()
         );
+        let reads_other = context.reads_other;
         let ops = context.ops;
         program.functions[index].uses_bins = uses_bins;
+        program.functions[index].reads_other = reads_other;
         program.functions[index].body = ops;
     }
     if spectral {
-        // Function declarations may be out of dependency order. Walk reverse
-        // call edges once, then lower the processing block at the correct rate.
+        // Function declarations may be out of dependency order. Propagate
+        // bin scope and channel access to callers before lowering the block.
         let mut users = vec![Vec::new(); program.functions.len()];
         let mut active = Vec::new();
         for (i, f) in program.functions.iter().enumerate() {
@@ -437,9 +440,14 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
             }
         }
         while let Some(id) = active.pop() {
+            let reads_other = program.functions[id].reads_other;
             for &user in &users[id] {
-                if !program.functions[user].uses_bins {
-                    program.functions[user].uses_bins = true;
+                let caller = &mut program.functions[user];
+                // A caller may already read its own bins but only gain
+                // access to the opposite channel through a nested helper.
+                if !caller.uses_bins || (reads_other && !caller.reads_other) {
+                    caller.uses_bins = true;
+                    caller.reads_other |= reads_other;
                     active.push(user);
                 }
             }
@@ -604,6 +612,7 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
         }
     }
     program.phases = context.phases;
+    program.reads_other = context.reads_other;
     program.body = context.ops;
     verify_work(
         &program,
@@ -670,6 +679,7 @@ struct Body<'a> {
     locals: Names,
     pure: bool,
     spectral: bool,
+    reads_other: bool,
     ops: Vec<Inst>,
     deps: BTreeSet<String>,
     phases: usize,
@@ -682,6 +692,7 @@ impl<'a> Body<'a> {
             locals: Names::new(),
             pure,
             spectral: false,
+            reads_other: false,
             ops: vec![],
             deps: BTreeSet::new(),
             phases: 0,
@@ -730,6 +741,7 @@ impl<'a> Body<'a> {
         }
         if self.spectral {
             if let Some((raw, ty)) = bin_variable(name) {
+                self.reads_other |= name.starts_with("other");
                 self.deps.insert(name.to_owned());
                 return Ok(Value {
                     ty,
@@ -772,7 +784,10 @@ impl<'a> Body<'a> {
                 });
             }
             "input" => Slot::Input,
-            "other" => Slot::Other,
+            "other" => {
+                self.reads_other = true;
+                Slot::Other
+            }
             "channel" => Slot::Channel,
             _ => match self.globals.get(name) {
                 Some(Binding::Value(value)) if !self.pure => {
@@ -838,6 +853,7 @@ impl<'a> Body<'a> {
         };
         if self.spectral {
             if let Some(field) = bin_function(name) {
+                self.reads_other |= name.starts_with("other");
                 arity(1)?;
                 let index = self.expr(&args[0])?;
                 expect_type(&args[0].span, Float, index.ty)?;
@@ -856,6 +872,7 @@ impl<'a> Body<'a> {
                 return Err(at.error("UNKNOWN_FUNCTION", format!("unknown function '{name}'")));
             };
             arity(self.functions[idx].args.len())?;
+            self.reads_other |= self.functions[idx].reads_other;
             self.deps.insert(name.to_owned());
             let mut values = Vec::with_capacity(args.len());
             let mut rate = if self.functions[idx].uses_bins {

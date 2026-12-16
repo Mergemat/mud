@@ -75,7 +75,7 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
         "param" | "params" | "parameter" => "Parameter labels",
         "truepeak" | "true peak" | "true_peak_dbtp" | "dbtp" | "rms" => "Loudness",
         "lowpass" | "highpass" | "low-pass" | "high-pass" => "Filters",
-        "impulse" | "noise" | "sine" | "demo" => "Signals",
+        "impulse" | "noise" | "stereo-noise" | "sine" | "demo" => "Signals",
         "reset" => "State and smoothing",
         "validator" => "Native validation",
         "audioworklet" => "Playback tests",

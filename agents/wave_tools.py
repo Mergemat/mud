@@ -64,7 +64,7 @@ BPM = number("Simulated host tempo in quarter notes per minute.", 1, 1000)
 FFT = dict(type="integer", description="FFT length in samples, a power of two.",
            enum=[2 ** i for i in range(4, 19)])
 STIMULUS = dict(
-    signal=string("Test stimulus.", enum=["sine", "impulse", "noise", "sweep", "silence",
+    signal=string("Test stimulus.", enum=["sine", "impulse", "noise", "stereo-noise", "sweep", "silence",
                                          "demo", "pink", "square", "two-tone"]),
     seconds=number("Duration in seconds.", 0.001, 30, 2),
     freq=number("Oscillator frequency in Hz, below Nyquist.", 0.001, 96000, 1000),
@@ -224,7 +224,7 @@ tool("bench", "Benchmark callbacks", "Measure native callback timing and deadlin
           iterations=integer("Measured callback count.", 10, 100000, 20000)), ["path"],
      dict(callback_ns="object", compile_ns="object", deadline_misses="integer"))
 tool("test", "Test a plugin", "Run built-in checks and the plugin's sibling .test.json suite, if present.",
-     dict(path=PLUGIN, replay=string("Run only one stress.case, e.g. 48000/31.", pattern=r"^[0-9]{5,6}/[0-9]{2,4}$"),
+     dict(path=PLUGIN, replay=string("Run only one stress.case, e.g. 48000/31 or 48000/31/stereo.", pattern=r"^[0-9]{5,6}/[0-9]{2,4}(/stereo)?$"),
           out=OUT, fields=LAB_OPTIONS["fields"]), ["path"],
      dict(checks="integer", faults="integer", cases="array", stress="object", output="string"))
 

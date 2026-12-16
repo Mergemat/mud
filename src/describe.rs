@@ -19,12 +19,12 @@ fn help(name: &str) -> (&'static str, &'static str) {
             "First compiler diagnostic on stderr with code, file, line and column. Success is silent. Run on the plugin entry even when editing included fragments.",
         ),
         "test" => (
-            "FILE [--suite Name.test.json | --replay RATE/BLOCK] [--out stress.wav]",
-            "Checks reset, block boundaries and parameter extremes. --out saves the highest-peak automation run. --fields stress includes the exact initial and target settings. --replay 48000/31 runs one case, skipping suite and block comparisons. Adds Name.test.json when present. Each case takes name, signal, optional set/at arrays and expect, a map of numeric analyze metrics to inclusive [lo,hi]. Supports dotted keys and latency_samples. Set align to true to remove spectral latency.",
+            "FILE [--suite Name.test.json | --replay RATE/BLOCK[/stereo]] [--out stress.wav]",
+            "Checks reset, block boundaries and parameter extremes. --out saves the highest-peak automation run. --fields stress includes the exact initial and target settings. --replay 48000/31 or 48000/31/stereo runs one case, skipping suite and block comparisons. Adds Name.test.json when present. Each case takes name, signal, optional set/at arrays and expect, a map of numeric analyze metrics to inclusive [lo,hi]. Supports dotted keys and latency_samples. Set align to true to remove spectral latency.",
         ),
         "render" => (
             "FILE --signal demo --seconds 10 --align --out wet.wav",
-            "--input dry.wav or generated sine (default), sweep, two-tone, demo, noise, square, pink, impulse, silence. --set id=0.5 --at 1.2:id=0.8 --tap name --tail 2. --bpm 120 --at 0.5:@bpm=90 changes tempo halfway through a second. WAV is float stereo. --align removes declared latency. Fields include faults, frames, process_ms, metrics.dynamics and metrics.lufs.",
+            "--input dry.wav or generated sine (default), sweep, two-tone, demo, noise, stereo-noise, square, pink, impulse, silence. --set id=0.5 --at 1.2:id=0.8 --tap name --tail 2. --bpm 120 --at 0.5:@bpm=90 changes tempo halfway through a second. WAV is float stereo. --align removes declared latency. Fields include faults, frames, process_ms, metrics.dynamics and metrics.lufs.",
         ),
         "audition" => (
             "FILE [--input dry.wav] [--out new-directory]",
@@ -52,7 +52,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "spectrogram" => (
             "WAV --fft 2048 --at 0.5,1 --hz 3000,16000 --plot time.png",
-            "Hann STFT, dbfs[time][bin]. --channel stereo averages L/R power. summary.slices, loudest, brightest, largest_change. Center = first_center_s + row × hop_seconds. Bin frequency = index × bin_hz. --at times and --hz frequencies select up to 64 cells. points.0.time_s and hz report actual centers. Auto includes clipped edge windows with partial=true and increases hop to fit 2M cells. Explicit --hop in samples uses full windows starting at 0. Check unmeasured for gaps and tail peaks. --page ROW,BIN,ROWS,BINS reads one rectangle up to 4096 cells. Use --fields dbfs,selection for exact values and offsets.",
+            "Hann STFT, dbfs[time][bin]. --channel stereo averages L/R power. summary.slice_s_hz_dbfs in short JSON. --fields summary.slices for full records, summary.loudest for the peak interval. Center = first_center_s + row × hop_seconds. Bin frequency = index × bin_hz. --at times and --hz frequencies select up to 64 cells. points.0.time_s and hz report actual centers. Auto includes clipped edge windows with partial=true and increases hop to fit 2M cells. Explicit --hop in samples uses full windows starting at 0. Check unmeasured for gaps and tail peaks. --page ROW,BIN,ROWS,BINS reads one rectangle up to 4096 cells. Use --fields dbfs,selection for exact values and offsets.",
         ),
         "focus" => (
             "WAV --offset 1.5 --seconds 0.8 --low 2000 --high 6000 --out band.wav",
@@ -80,7 +80,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "generate" => (
             "demo --seconds 10 --out dry.wav",
-            "Sine, impulse, noise, two-tone, sweep, pink, square, silence and demo. Use lowercase. --rate Hz, --freq Hz, --amp linear peak, --seed integer.",
+            "Sine, impulse, noise, stereo-noise, two-tone, sweep, pink, square, silence and demo. Use lowercase. --rate Hz, --freq Hz, --amp linear peak, --seed integer.",
         ),
         "listen" => (
             "WAV --offset 1 --seconds 2 --out clip.wav",
