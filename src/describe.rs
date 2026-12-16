@@ -76,7 +76,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "bench" => (
             "FILE --rate 48000 --block 128 --iterations 20000 --automate",
-            "Measures the stereo kernel, with optional parameter changes. Inspect callback_ns.p99, deadline_misses, mean_budget_pct, faults. Preflight, GUI, host and I/O are outside the timed callback.",
+            "Measures the stereo kernel, with optional parameter changes. Inspect mean_budget_pct, p999_budget_pct, max_budget_pct and deadline_misses. For large FFTs see wave guide spread. Preflight, GUI, host and I/O are outside the timed callback.",
         ),
         "generate" => (
             "demo --seconds 10 --out dry.wav",

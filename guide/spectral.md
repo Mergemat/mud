@@ -22,7 +22,7 @@ Wave advances by N/4 samples, using Hann windows for analysis and synthesis. Eve
 
 ## Spread
 
-If a large FFT overruns short host buffers, try `spectral 8192 spread { mask = 1; }`. The optional `spread` keyword divides the work across nine points on the same audio thread. The spectrum and controls are still taken at the original hop. This adds `8 × max(1, N/256)` samples. For 8192 points that means 8448 total, an extra 1.33 ms at 192 kHz. Check both `wave inspect FILE --fields fft_size,latency_samples` and `wave bench FILE --rate 192000 --block 16 --iterations 65536`. Compare p99.9 and missed deadlines. Mean CPU alone can hide bursts.
+If a large FFT overruns short host buffers, try `spectral 8192 spread { mask = 1; }`. The optional `spread` keyword divides the work across nine points on the same audio thread. The spectrum and controls are still taken at the original hop. This adds `8 × max(1, N/256)` samples. For 8192 points that means 8448 total, an extra 1.33 ms at 192 kHz. Check both `wave inspect FILE --fields fft_size,latency_samples` and `wave bench FILE --rate 192000 --block 16 --iterations 65536`. Compare `p999_budget_pct`, `max_budget_pct` and `deadline_misses`. At 192 kHz with 32 frames you have 166.67 µs for the entire graph. The measured kernel occupies only part of that. Mean CPU alone can hide bursts.
 
 ## Complex bins
 

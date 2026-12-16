@@ -225,7 +225,8 @@ tool("bench", "Benchmark callbacks", "Measure native callback timing and deadlin
      dict(path=PLUGIN, rate=RATE, block=BLOCK, set=ASSIGNMENTS,
           automate=dict(type="boolean", description="Alternate parameter targets each block.", default=False),
           iterations=integer("Measured callback count.", 10, 100000, 20000)), ["path"],
-     dict(callback_ns="object", compile_ns="object", deadline_misses="integer"))
+     dict(callback_ns="object", compile_ns="object", deadline_misses="integer",
+          mean_budget_pct="number", p999_budget_pct="number", max_budget_pct="number"))
 tool("test", "Test a plugin", "Run built-in checks and the plugin's sibling .test.json suite, if present.",
      dict(path=PLUGIN, case=string("Run only this exact .test.json case name.",maxLength=512),
           replay=string("Run only one stress.case, e.g. 48000/31 or 48000/31/stereo.", pattern=r"^[0-9]{5,6}/[0-9]{2,4}(/stereo)?$"),

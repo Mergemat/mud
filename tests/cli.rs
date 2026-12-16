@@ -557,6 +557,37 @@ fn bounded_tail_search_keeps_late_echoes_but_never_trims_the_source() {
     }
 }
 
+#[test]
+fn callback_load_matches_the_measured_block_deadline() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    fs::write(d.join("P.wave"), PLUGIN).unwrap();
+    let args = [
+        "bench",
+        "P.wave",
+        "--rate",
+        "192000",
+        "--block",
+        "32",
+        "--iterations",
+        "4096",
+        "--automate",
+    ];
+    let data = ok(d, &[args.as_slice(), &["--full"]].concat());
+    let deadline = 32e9 / 192000.;
+    for key in ["mean", "p999", "max"] {
+        let expected = 100. * data["callback_ns"][key].as_f64().unwrap() / deadline;
+        let actual = data[format!("{key}_budget_pct")].as_f64().unwrap();
+        assert!((expected - actual).abs() < 1e-8);
+    }
+    assert_eq!(
+        data["deadline_misses"].as_u64().unwrap() > 0,
+        data["max_budget_pct"].as_f64().unwrap() >= 100.
+    );
+    let text = plain(d, &args);
+    assert!(text.contains("166.67 µs budget") && text.contains("p99.9") && text.contains("misses"));
+}
+
 const PLUGIN: &str = r#"plugin Probe "Wprb" {
     param amount: Float = 0.5 in 0..1;
     spectral 256 {

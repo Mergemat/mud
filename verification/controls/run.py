@@ -2,6 +2,7 @@
 
 import argparse
 from collections import defaultdict
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -78,8 +79,9 @@ def settings(params):
         values = ", ".join(f"{float(p[key])}f" for p in params)
         lines.append(f"constexpr Params {name} = {{{values}}};")
     release = "releaseTime" in names
-    band = "freq0" if release else "db0"
-    lines.extend([f"constexpr size_t mixIndex = {names.index('wet')};",
+    mix = "wet" if "wet" in names else "mix"
+    band = "freq0" if release else ("db0" if "db0" in names else "focus")
+    lines.extend([f"constexpr size_t mixIndex = {names.index(mix)};",
                   f"constexpr size_t bandIndex = {names.index(band)};",
                   f"constexpr bool hasRelease = {str(release).lower()};",
                   f"constexpr size_t releaseIndex = {names.index('releaseTime') if release else 0};"])
@@ -110,7 +112,10 @@ def compare(name, source, args):
     with tempfile.TemporaryDirectory(prefix="wave-controls-") as temp:
         d = Path(temp)
         file = d / f"{name}.wave"
-        file.write_text(source)
+        if isinstance(source, Path):
+            file = source
+        else:
+            file.write_text(source)
         kernels = {}
         for version, wave in [("baseline", args.baseline), ("candidate", args.wave)]:
             out = d / version
@@ -135,14 +140,19 @@ def main():
     parser.add_argument("--wave", type=Path, required=True)
     parser.add_argument("--repeat", type=int, default=5)
     parser.add_argument("--iterations", type=int, default=4096)
+    parser.add_argument("--with-lumen", action="store_true", help="also compare the musical Lumen patch")
     args = parser.parse_args()
     if args.repeat < 1 or args.iterations < 400:
         parser.error("use at least one repeat and at least 400 iterations")
     report = dict(platform=platform.system(), arch=platform.machine(),
+                  baseline_sha256=hashlib.sha256(args.baseline.read_bytes()).hexdigest(),
+                  candidate_sha256=hashlib.sha256(args.wave.read_bytes()).hexdigest(),
                   compiler=subprocess.check_output([CXX, "--version"], text=True).splitlines()[0],
                   flags=FLAGS, repeats=args.repeat, units="nanoseconds per stereo callback")
     for name, patch in [("Bank", bank()), ("EQ", spectral(False)), ("Spread", spectral(True))]:
         report[name] = compare(name, patch, args)
+    if args.with_lumen:
+        report["Lumen"] = compare("Lumen", HERE.parents[1] / "examples" / "Lumen.wave", args)
     print(json.dumps(report, indent=2))
 
 

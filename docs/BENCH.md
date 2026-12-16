@@ -34,16 +34,18 @@ subprocesses sequentially. It does not install or package plugins.
 | [Parallax](../examples/Parallax.wave) | Modulated feedback delay with interpolation, filters and saturation | 44100, 48000, 96000, 192000 | 32, 64, 128, 256, 512 |
 | [Lumen](../examples/Lumen.wave) | 2048-sample stereo spectral resonance reduction | 44100, 48000, 96000, 192000 | 32, 64, 128, 256, 512 |
 | [Ember](../examples/Ember.wave) | 4× oversampled waveshaper | 44100, 48000, 96000, 192000 | 32, 64, 128, 256, 512 |
+| [Trace](../examples/Trace.wave) | Parameterless unity gain, display closed | 48000 | 128 |
 | [Pulse](../examples/Pulse.wave) | Tempo-synced feedback echo | 48000 | 128 |
 | [Trim](../examples/Trim.wave) | Smoothed dB gain | 48000 | 128 |
 | [Filter](../examples/Filter.wave) | One-pole low-pass | 48000 | 128 |
 | [Sideways](../examples/Sideways.wave) | Mid/side width | 48000 | 128 |
 
-Each combination runs at fixed defaults and with `--automate`. Automation
+Trace runs once at unity with no parameters. Other combinations run at
+fixed defaults and with `--automate`. Automation
 alternates every block between defaults and values one quarter of the way
 from default to maximum. The example's normal parameter smoothing still runs.
-A complete pass has 128 cases. Three passes give **384 runs, 7,680,000 timed
-callbacks and 1,489,920,000 stereo frames** at 20,000 iterations. Even passes
+A complete pass has 129 cases. Three passes give **387 runs, 7,740,000 timed
+callbacks and 1,497,600,000 stereo frames** at 20,000 iterations. Even passes
 reverse the case order to distribute early and late measurements.
 
 For an individual case use the same underlying command as the harness.

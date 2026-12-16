@@ -94,6 +94,8 @@ pub fn bench(
         "warmup_blocks":warmup,"callback_ns":stats,"compile_ns":distribution(times),"cache_hit":engine.cached,
         "native_load_ms":engine.load_ms,"prepare_us":setup_us,"ns_per_stereo_frame":mean/block as f64,
         "realtime_x":deadline/mean,"mean_budget_pct":100.*mean/deadline,"deadline_ns":deadline,
+        "p999_budget_pct":100.*stats["p999"].as_f64().unwrap()/deadline,
+        "max_budget_pct":100.*stats["max"].as_f64().unwrap()/deadline,
         "deadline_misses":misses,"faults":faults,"checksum":checksum,"scope":"in-process stereo kernel only"}),
     )
 }

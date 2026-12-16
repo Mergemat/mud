@@ -23,7 +23,7 @@ REFERENCE = (48000, 128)
 RATES = (44100, 48000, 96000, 192000)
 BLOCKS = (32, 64, 128, 256, 512)
 MATRIX = ("Parallax", "Lumen", "Ember")
-PLUGINS = ("Parallax", "Trim", "Lumen", "Ember", "Filter", "Sideways", "Pulse")
+PLUGINS = ("Parallax", "Trim", "Lumen", "Ember", "Filter", "Sideways", "Pulse", "Trace")
 PERCENTILES = ("min", "p50", "p95", "p99", "p999", "max")
 
 
@@ -190,7 +190,8 @@ def benchmark(call, case, index, args, plugin):
     close(data["deadline_ns"], deadline, "deadline")
     close(data["ns_per_stereo_frame"], times["mean"] / block, "time per frame")
     close(data["realtime_x"], deadline / times["mean"], "real-time factor")
-    close(data["mean_budget_pct"], times["mean"] * 100 / deadline, "callback budget")
+    for statistic in ("mean", "p999", "max"):
+        close(data[f"{statistic}_budget_pct"], times[statistic] * 100 / deadline, statistic + " callback budget")
     misses = data["deadline_misses"]
     require(type(misses) is int and 0 <= misses <= args.iterations
             and (times["max"] >= deadline) == (misses > 0)
@@ -262,7 +263,7 @@ def measure(args):
     samples = {name: {"check_wall_ms": [], "render_ms": {}} for name in names}
     results = {(name, rate, block, auto): [] for name in names
                for rate, block in (grid if name in MATRIX else [REFERENCE])
-               for auto in (False, True)}
+               for auto in ((False,) if name == 'Trace' else (False, True))}
     for index in range(1, args.repeat + 1):
         with tempfile.TemporaryDirectory(prefix="wave-bench-") as tmp:
             work = Path(tmp)

@@ -641,7 +641,7 @@ pub fn format(action: &Action, v: &Value) -> String {
         Bench { .. } => {
             let us = |k: &str| v["callback_ns"][k].as_f64().unwrap_or(0.) / 1000.;
             format!(
-                "{}  {} Hz × {} frames  {} stereo callbacks\nmean {:.3} µs  p50 {:.3}  p95 {:.3}  p99 {:.3}  p99.9 {:.3}  max {:.3}  budget {}%  {} misses",
+                "{}  {} Hz × {} frames  {} stereo callbacks\nµs  mean {:.3}  p50 {:.3}  p95 {:.3}  p99 {:.3}  p99.9 {:.3}  max {:.3}\n{:.2} µs budget  mean {}%  p99.9 {}%  max {}%  {}{} misses",
                 s("name"),
                 s("rate"),
                 s("block"),
@@ -652,7 +652,15 @@ pub fn format(action: &Action, v: &Value) -> String {
                 us("p99"),
                 us("p999"),
                 us("max"),
+                v["deadline_ns"].as_f64().unwrap_or_default() / 1000.,
                 decimal(&v["mean_budget_pct"], 4),
+                decimal(&v["p999_budget_pct"], 2),
+                decimal(&v["max_budget_pct"], 2),
+                if v["deadline_misses"].as_u64().unwrap_or_default() > 0 {
+                    "! "
+                } else {
+                    ""
+                },
                 s("deadline_misses")
             )
         }
