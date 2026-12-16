@@ -1,0 +1,196 @@
+{
+  "channels": [
+    1,
+    2
+  ],
+  "input_encodings": [
+    "PCM_U8",
+    "PCM_16",
+    "PCM_24",
+    "PCM_32",
+    "FLOAT"
+  ],
+  "resampling": [
+    {
+      "frames": 36000,
+      "max_error_lsb": 0.52402,
+      "source": 8000,
+      "stop_hz": null,
+      "stop_peak_lsb": null,
+      "target": 48000,
+      "test_hz": [
+        333,
+        2000,
+        3320
+      ]
+    },
+    {
+      "frames": 36000,
+      "max_error_lsb": 0.52473,
+      "source": 44100,
+      "stop_hz": null,
+      "stop_peak_lsb": null,
+      "target": 48000,
+      "test_hz": [
+        333,
+        11025,
+        18302
+      ]
+    },
+    {
+      "frames": 18000,
+      "max_error_lsb": 0.52115,
+      "source": 48000,
+      "stop_hz": 13440,
+      "stop_peak_lsb": 0.0,
+      "target": 24000,
+      "test_hz": [
+        333,
+        6000,
+        9960
+      ]
+    },
+    {
+      "frames": 36000,
+      "max_error_lsb": 0.51913,
+      "source": 88200,
+      "stop_hz": 26880,
+      "stop_peak_lsb": 0.0,
+      "target": 48000,
+      "test_hz": [
+        333,
+        12000,
+        19920
+      ]
+    },
+    {
+      "frames": 36000,
+      "max_error_lsb": 0.52127,
+      "source": 96000,
+      "stop_hz": 26880,
+      "stop_peak_lsb": 0.0,
+      "target": 48000,
+      "test_hz": [
+        333,
+        12000,
+        19920
+      ]
+    },
+    {
+      "frames": 18000,
+      "max_error_lsb": 0.52157,
+      "source": 192000,
+      "stop_hz": 13440,
+      "stop_peak_lsb": 0.0,
+      "target": 24000,
+      "test_hz": [
+        333,
+        6000,
+        9960
+      ]
+    },
+    {
+      "frames": 36000,
+      "max_error_lsb": 0.52127,
+      "source": 192000,
+      "stop_hz": 26880,
+      "stop_peak_lsb": 0.0,
+      "target": 48000,
+      "test_hz": [
+        333,
+        12000,
+        19920
+      ]
+    },
+    {
+      "frames": 33075,
+      "max_error_lsb": 0.52144,
+      "source": 96001,
+      "stop_hz": 24696,
+      "stop_peak_lsb": 0.0,
+      "target": 44100,
+      "test_hz": [
+        333,
+        11025,
+        18302
+      ]
+    },
+    {
+      "frames": 33076,
+      "max_error_lsb": 0.52578,
+      "source": 48001,
+      "stop_hz": null,
+      "stop_peak_lsb": null,
+      "target": 44101,
+      "test_hz": [
+        333,
+        11025,
+        18302
+      ]
+    }
+  ],
+  "system": {
+    "arch": "arm64",
+    "os": "Darwin"
+  },
+  "timing": {
+    "exact_float": true,
+    "median_ms": {
+      "after": 5.6269,
+      "before": 50.8789,
+      "pcm24k": 10.116,
+      "pcm48k": 5.4029
+    },
+    "offset": 110,
+    "pairs": 9,
+    "rate": 48000,
+    "seconds": 2,
+    "source_seconds": 120,
+    "wall_ms": {
+      "after": [
+        6.7146,
+        5.2597,
+        5.6269,
+        5.7027,
+        5.9899,
+        5.4886,
+        5.6678,
+        5.4083,
+        5.4446
+      ],
+      "before": [
+        53.8483,
+        50.8789,
+        55.2551,
+        50.6831,
+        51.7592,
+        50.0376,
+        51.4762,
+        49.7525,
+        49.4812
+      ],
+      "pcm24k": [
+        10.3688,
+        10.116,
+        9.7152,
+        9.6832,
+        10.549,
+        9.6454,
+        9.5917,
+        11.0183,
+        11.1616
+      ],
+      "pcm48k": [
+        5.1639,
+        5.736,
+        5.3943,
+        5.7314,
+        5.6239,
+        5.3684,
+        5.5571,
+        4.9506,
+        5.4029
+      ]
+    }
+  }
+}

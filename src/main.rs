@@ -284,16 +284,8 @@ enum Action {
         #[arg(long, visible_alias = "image")]
         plot: Option<PathBuf>,
     },
-    /// Extract a short WAV for listening
-    Listen {
-        file: PathBuf,
-        #[arg(long, default_value_t = 0.)]
-        offset: f64,
-        #[arg(long, default_value_t = 4.)]
-        seconds: f64,
-        #[arg(long, default_value = "out/clip.wav")]
-        out: PathBuf,
-    },
+    /// Extract part of a WAV, optionally as a portable PCM16 preview
+    Listen(listening::Clip),
     /// Verify reset, block boundaries, parameters and optional test suite
     Test {
         file: PathBuf,
@@ -350,7 +342,7 @@ struct Source {
 }
 impl Source {
     fn read_input(&self, path: &Path, offset: f64, mixed: bool) -> Result<Audio> {
-        let mut a = Audio::read(path)?;
+        let (a, _) = Audio::read_region(path, offset, self.seconds, |_| 0)?;
         if !mixed {
             ensure!(
                 self.rate.is_none_or(|sr| a.rate == sr),
@@ -361,7 +353,6 @@ impl Source {
                 "--amp, --seed and --freq apply to generated sources"
             );
         }
-        a.slice(offset, self.seconds)?;
         Ok(a)
     }
     fn generate(&self, signal: &str) -> Result<Audio> {
@@ -952,20 +943,7 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             }
             v
         }
-        Listen {
-            file,
-            offset,
-            seconds,
-            out,
-        } => {
-            protect(file, out)?;
-            let mut a = Audio::read(file)?;
-            a.slice(*offset, Some(*seconds))?;
-            a.write(out)?;
-            let mut v = a.summary();
-            v["output"] = json!(out);
-            v
-        }
+        Listen(request) => request.write()?,
         Test { file, suite } => verify::test(file, suite.as_deref())?,
         Bench {
             file,

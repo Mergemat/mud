@@ -84,7 +84,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "listen" => (
             "WAV --offset 1 --seconds 2 --out clip.wav",
-            "Extract a stereo float file. No system playback. wave focus adds frequency limits. wave audition writes a short A/B clip.",
+            "Default stereo float WAV at source rate. --preview writes 48 kHz PCM16. --rate 24000 selects a smaller preview (12 kHz bandwidth limit). --peak 0.84 explicitly normalizes. Otherwise gain stays at unity unless PCM16 would clip. Check gain_db. Attach the WAV via an audio tool or use wave_listen on MCP. No speaker playback or encoded text.",
         ),
         "edit" => (
             "FILE SYMBOL --expr 'input * 0.5'",

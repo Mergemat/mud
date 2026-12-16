@@ -26,6 +26,16 @@ wave render FILE --signal sine --freq 1000 --amp 0.25 --out out/tone.wav
 wave harmonics out/tone.wav --freq 1000
 ```
 
+## Listen
+
+```sh
+wave listen out/matched.wav --offset 1 --seconds 2 --preview --out out/clip.wav
+```
+
+Attach the file with your client's audio tool. On MCP use `wave_listen` for a short native-rate audio block. Keep audio bytes out of text.
+
+`--preview` writes stereo 48 kHz PCM16. `--rate 24000` halves the size and removes frequencies above 12 kHz. Use 48 kHz for air, and analyze the original render. Preview gain stays at unity unless PCM16 would clip. Check `gain_db` before comparing levels. To hear a quiet tail, explicitly normalize with `--peak 0.84`. Either flag selects PCM16. With no preview flags `listen` preserves source rate and writes stereo float32. No speaker playback.
+
 ## Frequency plots
 
 ```sh

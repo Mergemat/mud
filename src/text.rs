@@ -402,8 +402,12 @@ pub fn format(action: &Action, v: &Value, full: bool) -> String {
                 format!("\n{}", s("script"))
             }
         ),
-        Generate { .. } | Listen { .. } => {
-            format!("{}  {} frames  {} Hz", dst(), s("frames"), s("rate"))
+        Generate { .. } | Listen(_) => {
+            let mut line = format!("{}  {} frames  {} Hz", dst(), s("frames"), s("rate"));
+            if v.get("format").is_some_and(|format| format == "pcm16") {
+                line.push_str(&format!("  PCM16  {} dB gain", f("gain_db")));
+            }
+            line
         }
         Audition(_) => audition(v),
         Focus(_) => format!(

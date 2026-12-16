@@ -1,7 +1,9 @@
 //! Native agent-facing listening passes. Audio is never played automatically.
+mod clip;
 use crate::experiments::{MAX_WINDOWS, Window};
 use crate::{Audio, Render, audio, lab, plots, protect};
 use anyhow::{Context, Result, ensure};
+pub use clip::Clip;
 use serde_json::{Value, json};
 use std::{
     fs,

@@ -49,6 +49,17 @@ impl Audio {
         self.left.len()
     }
     pub fn read(path: &Path) -> Result<Self> {
+        Self::read_region(path, 0., None, |_| 0).map(|(audio, _)| audio)
+    }
+
+    /// Read only the selected frames and optional filter context. The returned
+    /// range indexes the selected frames in the decoded audio, excluding guards.
+    pub fn read_region(
+        path: &Path,
+        offset: f64,
+        seconds: Option<f64>,
+        padding: impl FnOnce(u32) -> usize,
+    ) -> Result<(Self, std::ops::Range<usize>)> {
         let mut f =
             WavReader::open(path).with_context(|| format!("opening WAV {}", path.display()))?;
         let s = f.spec();
@@ -57,15 +68,41 @@ impl Audio {
             s.channels == 1 || s.channels == 2,
             "expected a mono or stereo WAV"
         );
-        let n = f.duration() as usize;
+        let total = f.duration() as usize;
+        ensure!(total > 0, "input WAV is empty");
+        let ch = s.channels as usize;
+        ensure!(f.len() as usize == total * ch, "incomplete WAV frames");
+        ensure!(offset.is_finite() && offset >= 0., "invalid offset");
+        let start = (offset * s.sample_rate as f64).round() as usize;
+        ensure!(start < total, "offset exceeds input duration");
+        let count = match seconds {
+            Some(t) => num_frames(t, s.sample_rate)?.min(total - start),
+            None => total - start,
+        };
         ensure!(
-            (1..=MAX_FRAMES).contains(&n),
+            count <= MAX_FRAMES,
             "input must contain 1..{MAX_FRAMES} frames"
         );
+        let pad = padding(s.sample_rate);
+        let first = start.saturating_sub(pad);
+        let n = (start + count + pad).min(total) - first;
+        let wanted = start - first..start - first + count;
+        // Hound's seek assumes valid bits == storage width. In particular
+        // 24 valid bits can occupy either three or four bytes in WAVE_EXTENSIBLE.
+        let skip = if first == 0 || !matches!(s.bits_per_sample, 16 | 32) {
+            first * ch
+        } else {
+            f.seek(u32::try_from(first)?)?;
+            0
+        };
         let mut left = Vec::with_capacity(n);
         let mut right = Vec::with_capacity(n);
         let mut put = |i: usize, v: f32| -> Result<()> {
-            ensure!(v.is_finite(), "non-finite audio at sample {i}");
+            ensure!(
+                v.is_finite(),
+                "non-finite audio at sample {}",
+                first * ch + i
+            );
             if s.channels == 1 || i.is_multiple_of(2) {
                 left.push(v)
             } else {
@@ -75,7 +112,7 @@ impl Audio {
         };
         match s.sample_format {
             SampleFormat::Float => {
-                for (i, x) in f.samples::<f32>().enumerate() {
+                for (i, x) in f.samples::<f32>().skip(skip).take(n * ch).enumerate() {
                     put(i, x?)?;
                 }
             }
@@ -85,7 +122,7 @@ impl Audio {
                     "unsupported PCM bit depth"
                 );
                 let scale = 2f32.powi(1 - s.bits_per_sample as i32);
-                for (i, x) in f.samples::<i32>().enumerate() {
+                for (i, x) in f.samples::<i32>().skip(skip).take(n * ch).enumerate() {
                     put(i, x? as f32 * scale)?;
                 }
             }
@@ -94,11 +131,14 @@ impl Audio {
             right.clone_from(&left);
         }
         ensure!(right.len() == n && left.len() == n, "incomplete WAV frames");
-        Ok(Self {
-            left,
-            right,
-            rate: s.sample_rate,
-        })
+        Ok((
+            Self {
+                left,
+                right,
+                rate: s.sample_rate,
+            },
+            wanted,
+        ))
     }
     pub fn write(&self, path: &Path) -> Result<()> {
         ensure!(
@@ -226,21 +266,6 @@ impl Audio {
         ensure!(value.is_finite(), "invalid gain");
         for x in self.left.iter_mut().chain(&mut self.right) {
             *x *= value;
-        }
-        Ok(())
-    }
-    pub fn slice(&mut self, offset: f64, seconds: Option<f64>) -> Result<()> {
-        ensure!(offset.is_finite() && offset >= 0.0, "invalid offset");
-        let start = (offset * self.rate as f64).round() as usize;
-        ensure!(start < self.frames(), "offset exceeds input duration");
-        let n = match seconds {
-            Some(t) => num_frames(t, self.rate)?,
-            None => self.frames(),
-        };
-        let end = (start + n).min(self.frames());
-        for ch in [&mut self.left, &mut self.right] {
-            ch.copy_within(start..end, 0);
-            ch.truncate(end - start);
         }
         Ok(())
     }
