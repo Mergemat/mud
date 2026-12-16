@@ -449,7 +449,7 @@ fn protect_editor(c: &compiler::Compiled, out: &Path) -> Result<()> {
     Ok(())
 }
 
-fn render(r: &Render, review: bool) -> Result<Value> {
+fn render(r: &Render, review: bool, display: &protocol::Display) -> Result<Value> {
     let out = r.out.as_deref().unwrap_or(Path::new("out/render.wav"));
     audio::check_block(r.block)?;
     let c = compiler::compile(&r.file)?;
@@ -499,7 +499,9 @@ fn render(r: &Render, review: bool) -> Result<Value> {
         return listening::audition(r, &dry, &audio, report);
     }
     report["output"] = json!(out);
-    report["metrics"] = lab::analyze(&audio.left, &audio.right, audio.rate)?;
+    if let Some(metrics) = display.render_metrics() {
+        report["metrics"] = metrics.measure(&audio.left, &audio.right, audio.rate)?;
+    }
     audio.write(out)?;
     Ok(report)
 }
@@ -700,8 +702,8 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             v["signal"] = json!(signal);
             v
         }
-        Render(r) => render(r, false)?,
-        Audition(r) => render(r, true)?,
+        Render(r) => render(r, false, display)?,
+        Audition(r) => render(r, true, display)?,
         Focus(r) => listening::focus(r)?,
         Decay {
             file,
@@ -723,15 +725,16 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
         }
         Analyze { file, at, plot } => {
             let a = Audio::read(file)?;
-            let mut v = lab::analyze(&a.left, &a.right, a.rate)?;
-            let history = lab::meter_history(&a.left, &a.right, a.rate)?;
+            let mut v = display
+                .analysis(!at.is_empty(), plot.is_some())
+                .measure(&a.left, &a.right, a.rate)?;
             if !at.is_empty() {
                 let seconds = a.frames() as f64 / a.rate as f64;
                 ensure!(
                     at.len() <= 64 && at.iter().all(|x| *x >= 0. && *x < seconds),
                     "choose up to 64 times from 0 to before {seconds:.6}s"
                 );
-                let rows = history["rows"].as_array().unwrap();
+                let rows = v["history"]["rows"].as_array().unwrap();
                 v["points"] = Value::Array(
                     at.iter()
                         .map(|t| {
@@ -743,7 +746,6 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
                         .collect(),
                 );
             }
-            v["history"] = history;
             if let Some(p) = plot {
                 protect(file, p)?;
                 plots::waveform(file, &v, &a, p)?;

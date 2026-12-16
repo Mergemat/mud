@@ -196,19 +196,44 @@ fn local_correlation(l: &[f32], r: &[f32]) -> Option<f64> {
     coefficient(lr, ll, rr)
 }
 
+// Use the same ring length for a local query and a full report. The
+// summation order of the 400 ms window depends on where the ring wraps.
+pub(super) fn history_mode(frames: usize, rate: u32) -> ebur128::Mode {
+    if frames >= 30 * ((rate as usize + 5) / 10) {
+        ebur128::Mode::S
+    } else {
+        ebur128::Mode::M
+    }
+}
+
 /// Sample peaks and centered stereo relationships on contiguous time
 /// intervals. K weighting is continuous, even across the selected intervals.
 /// The display and --at use these exact same rows and report their bounds.
 pub fn meter_history(left: &[f32], right: &[f32], rate: u32) -> anyhow::Result<Value> {
-    use ebur128::{EbuR128, Mode};
+    use ebur128::EbuR128;
     super::check_stereo(left, right, rate)?;
     super::check_finite(left)?;
     super::check_finite(right)?;
+    history(
+        left,
+        right,
+        rate,
+        &mut EbuR128::new(2, rate, history_mode(left.len(), rate))?,
+    )
+}
+
+// Feed the same continuous filter that computes whole-program loudness
+// and intersample peaks. Reading the meter must never advance its clock.
+pub(super) fn history(
+    left: &[f32],
+    right: &[f32],
+    rate: u32,
+    filter: &mut ebur128::EbuR128,
+) -> anyhow::Result<Value> {
     let frames = left.len();
     let step = ((rate as usize + 10) / 20).max(frames.div_ceil(4096));
     let sr = f64::from(rate);
     let m_frames = ((rate as usize + 5) / 10) * 4;
-    let mut filter = EbuR128::new(2, rate, Mode::M)?;
     let mut history = Vec::with_capacity(frames.div_ceil(step));
     let mut loudest: Option<(usize, f64)> = None;
     for start in (0..frames).step_by(step) {

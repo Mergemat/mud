@@ -1,0 +1,68 @@
+{
+  "schema": "wave.query-cost.v1",
+  "repeats": 9,
+  "platform": "Darwin",
+  "arch": "arm64",
+  "stimulus": "24 s stereo demo at 48 kHz",
+  "cli_sha256": {
+    "wave": "bf9930e1d29672309e867935ec58c8557be746ce9ee43aec7c9508a285e87c1f"
+  },
+  "method": "One warmup per case and binary, fresh subprocesses in alternating order. Median wall and CPU milliseconds and median process peak RSS. Includes startup and file I/O. Each binary must repeat stdout and render bytes exactly. Between binaries, identical render bytes and field values except 400 ms history readings with tolerance 1e-10 LU.",
+  "cases": {
+    "matrix": {
+      "command": "spectrogram clip.wav --json --full --fields dbfs",
+      "bytes": 33929209,
+      "verified": true,
+      "wave": {
+        "wall_ms": 84.0293,
+        "cpu_ms": 80.908,
+        "max_rss_bytes": 99729408
+      }
+    },
+    "page": {
+      "command": "spectrogram clip.wav --json --page 80,10,3,8 --fields dbfs,selection",
+      "bytes": 615,
+      "verified": true,
+      "wave": {
+        "wall_ms": 16.7106,
+        "cpu_ms": 14.782,
+        "max_rss_bytes": 14123008
+      }
+    },
+    "cells": {
+      "command": "spectrogram clip.wav --json --fields dbfs.80.10,dbfs.82.17",
+      "bytes": 75,
+      "verified": true,
+      "wave": {
+        "wall_ms": 16.3699,
+        "cpu_ms": 14.44,
+        "max_rss_bytes": 14139392
+      }
+    },
+    "at": {
+      "command": "spectrogram clip.wav --json --at 0.5,2.2 --hz 1000,3200 --fields points",
+      "bytes": 843,
+      "verified": true,
+      "wave": {
+        "wall_ms": 16.4155,
+        "cpu_ms": 14.577,
+        "max_rss_bytes": 14090240
+      }
+    },
+    "summary": {
+      "command": "spectrogram clip.wav --json --fields frames,bins,summary.loudest",
+      "bytes": 132,
+      "verified": true,
+      "wave": {
+        "wall_ms": 28.1623,
+        "cpu_ms": 26.321,
+        "max_rss_bytes": 14270464
+      }
+    }
+  },
+  "input_sha256": "ab84aa4ed5119dc7c89dc2208c4a9b420f151c4e214b73c52c4bf82ec324a3e2",
+  "grid": [
+    3892,
+    513
+  ]
+}

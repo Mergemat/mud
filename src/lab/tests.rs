@@ -522,3 +522,47 @@ fn spectral_statistics_fold_stereo_power_without_channel_cancellation() {
     assert!(silence["rolloff_95_hz"].is_null());
     assert!(silence["band_power_fractions"].is_null());
 }
+
+#[test]
+fn subset_analysis_matches_shared_history_and_complete_report() {
+    for (rate, frames) in [
+        (8000, 1),
+        (44100, 17639),
+        (48000, 19200),
+        (44100, 132299),
+        (44100, 132300),
+        (12345, 43107),
+        (192000, 38111),
+    ] {
+        let mut left: Vec<_> = (0..frames)
+            .map(|i| (i as f32 * 0.437).sin() * 0.67)
+            .collect();
+        let mut right: Vec<_> = left.iter().rev().map(|v| -0.2 * v).collect();
+        left[frames - 1] = 1.15;
+        right[frames - 1] = -0.85;
+        let mut report = Analysis::REPORT.measure(&left, &right, rate).unwrap();
+        let timeline = meter_history(&left, &right, rate).unwrap();
+        assert_eq!(report["history"], timeline, "history @ {rate}/{frames}");
+        report.as_object_mut().unwrap().remove("history");
+        assert_eq!(
+            report,
+            analyze(&left, &right, rate).unwrap(),
+            "aggregate @ {rate}/{frames}"
+        );
+        for key in [
+            "true_peak_dbtp",
+            "momentary_lufs",
+            "lufs",
+            "peak_dbfs",
+            "centroid_hz",
+            "dynamics",
+            "band_power_fractions",
+        ] {
+            let subset = Analysis::selected(std::iter::once(key))
+                .measure(&left, &right, rate)
+                .unwrap();
+            assert!(subset.get("history").is_none());
+            assert_eq!(subset[key], report[key], "{key} @ {rate}/{frames}");
+        }
+    }
+}

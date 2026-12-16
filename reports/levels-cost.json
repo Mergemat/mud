@@ -1,0 +1,170 @@
+{
+  "schema": "wave.query-cost.v1",
+  "repeats": 9,
+  "platform": "Darwin",
+  "arch": "arm64",
+  "stimulus": "24 s stereo demo at 48 kHz",
+  "cli_sha256": {
+    "before": "2f5428b4418107dd2e5fa2763a40d604a52930de8b0a1bc05a13974fe35d74e6",
+    "after": "bf9930e1d29672309e867935ec58c8557be746ce9ee43aec7c9508a285e87c1f"
+  },
+  "method": "One warmup per case and binary, fresh subprocesses in alternating order. Median wall and CPU milliseconds and median process peak RSS. Includes startup and file I/O. Each binary must repeat stdout and render bytes exactly. Between binaries, identical render bytes and field values except 400 ms history readings with tolerance 1e-10 LU.",
+  "cases": {
+    "whole": {
+      "command": "analyze clip.wav --json --full",
+      "bytes": 141027,
+      "verified": true,
+      "stdout_exact": false,
+      "max_history_error_lu": 4.973799150320701e-14,
+      "before": {
+        "wall_ms": 79.5981,
+        "cpu_ms": 78.091,
+        "max_rss_bytes": 17170432
+      },
+      "after": {
+        "wall_ms": 72.6003,
+        "cpu_ms": 71.254,
+        "max_rss_bytes": 17006592
+      }
+    },
+    "brief": {
+      "command": "analyze clip.wav",
+      "bytes": 489,
+      "verified": true,
+      "stdout_exact": true,
+      "max_history_error_lu": 0.0,
+      "before": {
+        "wall_ms": 84.609,
+        "cpu_ms": 82.054,
+        "max_rss_bytes": 17317888
+      },
+      "after": {
+        "wall_ms": 63.2511,
+        "cpu_ms": 61.716,
+        "max_rss_bytes": 16728064
+      }
+    },
+    "sample": {
+      "command": "analyze clip.wav --json --fields peak_dbfs,rms_dbfs,correlation",
+      "bytes": 107,
+      "verified": true,
+      "stdout_exact": true,
+      "max_history_error_lu": 0.0,
+      "before": {
+        "wall_ms": 81.3916,
+        "cpu_ms": 80.391,
+        "max_rss_bytes": 17203200
+      },
+      "after": {
+        "wall_ms": 18.155,
+        "cpu_ms": 16.659,
+        "max_rss_bytes": 13664256
+      }
+    },
+    "loudness": {
+      "command": "analyze clip.wav --json --fields lufs,lra_lu,short_term_lufs",
+      "bytes": 104,
+      "verified": true,
+      "stdout_exact": true,
+      "max_history_error_lu": 0.0,
+      "before": {
+        "wall_ms": 81.1893,
+        "cpu_ms": 79.733,
+        "max_rss_bytes": 17219584
+      },
+      "after": {
+        "wall_ms": 33.3219,
+        "cpu_ms": 31.676,
+        "max_rss_bytes": 16072704
+      }
+    },
+    "inter_sample": {
+      "command": "analyze clip.wav --json --fields true_peak_channels",
+      "bytes": 74,
+      "verified": true,
+      "stdout_exact": true,
+      "max_history_error_lu": 0.0,
+      "before": {
+        "wall_ms": 85.0422,
+        "cpu_ms": 83.522,
+        "max_rss_bytes": 17170432
+      },
+      "after": {
+        "wall_ms": 34.853,
+        "cpu_ms": 33.473,
+        "max_rss_bytes": 13713408
+      }
+    },
+    "spectrum": {
+      "command": "analyze clip.wav --json --fields centroid_hz,rolloff_95_hz,flatness",
+      "bytes": 104,
+      "verified": true,
+      "stdout_exact": true,
+      "max_history_error_lu": 0.0,
+      "before": {
+        "wall_ms": 85.263,
+        "cpu_ms": 83.794,
+        "max_rss_bytes": 17219584
+      },
+      "after": {
+        "wall_ms": 30.9483,
+        "cpu_ms": 29.321,
+        "max_rss_bytes": 14188544
+      }
+    },
+    "points": {
+      "command": "analyze clip.wav --json --at 0.128,5.217,19.321 --fields points.peak_dbfs,points.momentary_lufs",
+      "bytes": 132,
+      "verified": true,
+      "stdout_exact": false,
+      "max_history_error_lu": 7.105427357601002e-15,
+      "before": {
+        "wall_ms": 85.2327,
+        "cpu_ms": 83.677,
+        "max_rss_bytes": 17268736
+      },
+      "after": {
+        "wall_ms": 40.0922,
+        "cpu_ms": 38.683,
+        "max_rss_bytes": 16580608
+      }
+    },
+    "render": {
+      "command": "render Trim.wave --input clip.wav --out result.wav --json --fields faults,frames,aligned",
+      "bytes": 56,
+      "verified": true,
+      "stdout_exact": true,
+      "max_history_error_lu": 0.0,
+      "render_sha256": "ab84aa4ed5119dc7c89dc2208c4a9b420f151c4e214b73c52c4bf82ec324a3e2",
+      "before": {
+        "wall_ms": 68.9372,
+        "cpu_ms": 67.284,
+        "max_rss_bytes": 17170432
+      },
+      "after": {
+        "wall_ms": 19.2202,
+        "cpu_ms": 17.828,
+        "max_rss_bytes": 14336000
+      }
+    },
+    "render_levels": {
+      "command": "render Trim.wave --input clip.wav --out result.wav --json --fields faults,metrics.lufs,metrics.peak_dbfs",
+      "bytes": 96,
+      "verified": true,
+      "stdout_exact": true,
+      "max_history_error_lu": 0.0,
+      "render_sha256": "ab84aa4ed5119dc7c89dc2208c4a9b420f151c4e214b73c52c4bf82ec324a3e2",
+      "before": {
+        "wall_ms": 68.9565,
+        "cpu_ms": 67.317,
+        "max_rss_bytes": 17186816
+      },
+      "after": {
+        "wall_ms": 39.5998,
+        "cpu_ms": 38.21,
+        "max_rss_bytes": 16728064
+      }
+    }
+  },
+  "input_sha256": "ab84aa4ed5119dc7c89dc2208c4a9b420f151c4e214b73c52c4bf82ec324a3e2"
+}

@@ -1,5 +1,5 @@
 //! Bounded CLI summaries and JSON-RPC over newline-delimited stdin/stdout.
-use crate::{Action, Cli, audio::write_file, checked, compiler, execute, query};
+use crate::{Action, Cli, audio::write_file, checked, compiler, execute, lab, query};
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, Parser};
 use serde_json::{Value, json};
@@ -716,6 +716,45 @@ impl Display {
                 keys.split(',')
                     .any(|s| s.trim().split('.').next() == Some(key))
             })
+    }
+    // Keep DSP selection independent of the wire format. Plots and saved
+    // reports need full evidence, even if stdout names just one number.
+    pub fn analysis(&self, points: bool, plot: bool) -> lab::Analysis {
+        if self.save.is_some() || plot {
+            return lab::Analysis::REPORT;
+        }
+        if let Some(keys) = &self.fields {
+            let top = keys.split(',').map(|k| k.trim().split('.').next().unwrap());
+            return lab::Analysis::selected(top.chain(points.then_some("history")));
+        }
+        if self.full {
+            return lab::Analysis::REPORT;
+        }
+        if points {
+            return lab::Analysis::selected(std::iter::once("history"));
+        }
+        if self.json {
+            lab::Analysis::REPORT
+        } else {
+            lab::Analysis::SUMMARY
+        }
+    }
+    pub fn render_metrics(&self) -> Option<lab::Analysis> {
+        if self.save.is_some() {
+            return Some(lab::Analysis::SUMMARY);
+        }
+        let Some(keys) = &self.fields else {
+            return (!self.quiet).then_some(lab::Analysis::SUMMARY);
+        };
+        if keys.split(',').any(|k| k.trim() == "metrics") {
+            return Some(lab::Analysis::SUMMARY);
+        }
+        let mut metrics = keys
+            .split(',')
+            .filter_map(|k| k.trim().strip_prefix("metrics.")?.split('.').next())
+            .peekable();
+        metrics.peek()?;
+        Some(lab::Analysis::selected(metrics).without_history())
     }
     /// Numeric matrix selectors can use just the named STFT windows.
     /// Saving a report, requesting the full matrix or a whole-file statistic

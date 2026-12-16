@@ -389,3 +389,73 @@ fn partials_above_the_requested_carrier_retain_their_real_levels() {
         )));
     }
 }
+
+#[test]
+fn dot_projections_never_suppress_a_saved_report_or_plot() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    wav(&d.join("signal.wav"), |i| tone(i, 937.5, -6.));
+    fs::write(
+        d.join("Pair.wave"),
+        r#"plugin Pair "Pair" { process { output = 0.5 * input; } }"#,
+    )
+    .unwrap();
+    let info = run(
+        d,
+        &[
+            "render",
+            "Pair.wave",
+            "--input",
+            "signal.wav",
+            "--out",
+            "copy.wav",
+            "--save",
+            "copy.json",
+            "--fields",
+            "faults",
+        ],
+    );
+    assert_eq!(info["faults"], 0);
+    let report: Value = serde_json::from_slice(&fs::read(d.join("copy.json")).unwrap()).unwrap();
+    assert!(report["metrics"]["dynamics"]["timeline"].is_array());
+    assert!(report["metrics"]["true_peak_dbtp"].is_number());
+    let output = run(d, &["analyze", "copy.wav", "--at", "0.6"]);
+    assert_eq!(output["points"].as_array().unwrap().len(), 1);
+    let selective = run(
+        d,
+        &[
+            "analyze",
+            "copy.wav",
+            "--fields",
+            "peak",
+            "--save",
+            "levels.json",
+            "--plot",
+            "levels.svg",
+        ],
+    );
+    let full: Value = serde_json::from_slice(&fs::read(d.join("levels.json")).unwrap()).unwrap();
+    assert_eq!(selective["peak"], full["peak"]);
+    assert!(full["history"]["rows"][20]["momentary_lufs"].is_number());
+    assert_eq!(full["lufs"], report["metrics"]["lufs"]);
+    assert!(fs::metadata(d.join("levels.svg")).unwrap().len() > 1000);
+    let fast = run(
+        d,
+        &[
+            "render",
+            "Pair.wave",
+            "--input",
+            "signal.wav",
+            "--out",
+            "focused.wav",
+            "--fields",
+            "metrics.peak,metrics.lufs",
+        ],
+    );
+    assert_eq!(fast["metrics.lufs"], full["lufs"]);
+    assert_eq!(fast["metrics.peak"], full["peak"]);
+    assert_eq!(
+        fs::read(d.join("copy.wav")).unwrap(),
+        fs::read(d.join("focused.wav")).unwrap()
+    );
+}

@@ -125,107 +125,206 @@ impl Channel {
 /// Combined stereo RMS and sample/true peak, gated loudness, correlation, width,
 /// channel levels and energy centroid. Non-finite samples are counted then muted.
 pub fn analyze(left: &[f32], right: &[f32], rate: u32) -> Result<Value> {
-    check_stereo(left, right, rate)?;
-    let mut non_finite = 0;
-    let left = clean(left, &mut non_finite);
-    let right = clean(right, &mut non_finite);
-    let frames = left.len();
-    let n = frames as f64;
-    let mut l = Channel::default();
-    let mut r = Channel::default();
-    let mut mid_energy = 0.;
-    let mut side_energy = 0.;
+    Analysis::SUMMARY.measure(left, right, rate)
+}
 
-    for (i, (&x, &y)) in left.iter().zip(right.iter()).enumerate() {
-        let (x, y) = (f64::from(x), f64::from(y));
-        l.push(i, x);
-        r.push(i, y);
-        mid_energy += (x + y) * (x + y) * 0.25;
-        side_energy += (x - y) * (x - y) * 0.25;
+/// A measurement request. The signal engine owns the filter modes and
+/// dependencies. Callers can ask for keys without scheduling DSP passes.
+#[derive(Clone, Copy)]
+pub struct Analysis {
+    dynamics: bool,
+    spectrum: bool,
+    true_peak: bool,
+    loudness: bool,
+    history: bool,
+}
+impl Analysis {
+    pub const SUMMARY: Self = Self {
+        dynamics: true,
+        spectrum: true,
+        true_peak: true,
+        loudness: true,
+        history: false,
+    };
+    pub const REPORT: Self = Self {
+        history: true,
+        ..Self::SUMMARY
+    };
+
+    /// Native render metadata contains no display timeline.
+    pub fn without_history(self) -> Self {
+        Self {
+            history: false,
+            ..self
+        }
     }
 
-    let rms = ((l.energy + r.energy) / (2. * n)).sqrt();
-    let peak = l.peak.max(r.peak);
-    let dc_l = l.sum / n;
-    let dc_r = r.sum / n;
-    // Computing centered sums directly avoids catastrophic cancellation with DC.
-    let (mut l_var, mut r_var, mut cov) = (0., 0., 0.);
-    for (&x, &y) in left.iter().zip(right.iter()) {
-        let (x, y) = (f64::from(x) - dc_l, f64::from(y) - dc_r);
-        l_var += x * x;
-        r_var += y * y;
-        cov += x * y;
+    /// Top-level, unprojected keys. Unknown fields retain the complete
+    /// report so diagnostics still have a useful list of alternatives.
+    pub fn selected<'a>(keys: impl Iterator<Item = &'a str>) -> Self {
+        let mut query = Self {
+            dynamics: false,
+            spectrum: false,
+            true_peak: false,
+            loudness: false,
+            history: false,
+        };
+        for key in keys {
+            match key {
+                "lufs" | "lra_lu" | "momentary_lufs" | "short_term_lufs" => query.loudness = true,
+                "true_peak" | "true_peak_channels" | "true_peak_dbtp" => query.true_peak = true,
+                "centroid_hz"
+                | "rolloff_95_hz"
+                | "flatness"
+                | "band_power_fractions"
+                | "band_edges_hz" => query.spectrum = true,
+                "dynamics" => query.dynamics = true,
+                "history" | "points" => query.history = true,
+                "sample_rate" | "seconds" | "frames" | "peak" | "peak_dbfs" | "peak_channels"
+                | "peak_frame" | "rms" | "rms_dbfs" | "rms_channels" | "mid_rms" | "side_rms"
+                | "max_step" | "dc" | "dc_channels" | "crest_db" | "width" | "correlation"
+                | "clipped_samples" | "over_samples" | "non_finite" | "ok" => {}
+                _ => return Self::REPORT,
+            }
+        }
+        query
     }
-    let correlation = coefficient(cov, l_var, r_var);
-    let block = (rate as usize + 5) / 10;
-    let long = frames >= 30 * block;
-    let mode = Mode::I | Mode::TRUE_PEAK | if long { Mode::LRA } else { Mode::empty() };
-    let mut meter = EbuR128::new(2, rate, mode)?;
-    meter.add_frames_planar_f32(&[&left, &right])?;
-    let lufs = finite(meter.loudness_global()?);
-    let momentary = if frames >= 4 * block {
-        window_loudness(meter.loudness_momentary()?, &left, &right, 4 * block)
-    } else {
-        None
-    };
-    let short_term = if long {
-        window_loudness(meter.loudness_shortterm()?, &left, &right, 30 * block)
-    } else {
-        None
-    };
-    let lra = if long && lufs.is_some() {
-        finite(meter.loudness_range()?)
-    } else {
-        None
-    };
-    // Drain the interpolation filter only after reading the loudness windows.
-    // This catches inter-sample peaks on the very last few input frames.
-    let zeros = [0.; 24];
-    meter.add_frames_planar_f32(&[&zeros, &zeros])?;
-    let tp_l = meter.true_peak(0)?;
-    let tp_r = meter.true_peak(1)?;
-    let true_peak = tp_l.max(tp_r);
-    let shape = spectral::summary(&left, &right, rate);
-    let peak_frame = if l.peak > r.peak {
-        l.peak_frame
-    } else if r.peak > l.peak {
-        r.peak_frame
-    } else {
-        l.peak_frame.min(r.peak_frame)
-    };
-    let mut data = json!({
-        "sample_rate": rate,
-        "frames": frames,
-        "seconds": n / f64::from(rate),
-        "peak": peak, "rms": rms,
-        "peak_dbfs": db(peak), "rms_dbfs": db(rms),
-        "peak_frame": (peak > 0.).then_some(peak_frame),
-        "peak_channels": [l.peak, r.peak],
-        "rms_channels": [(l.energy / n).sqrt(), (r.energy / n).sqrt()],
-        "max_step": l.max_step.max(r.max_step),
-        "dc": (dc_l + dc_r) * 0.5, "dc_channels": [dc_l, dc_r],
-        "crest_db": db(peak / rms),
-        "mid_rms": (mid_energy / n).sqrt(),
-        "side_rms": (side_energy / n).sqrt(),
-        "width": finite((side_energy / (mid_energy + side_energy)).sqrt()),
-        "correlation": correlation,
-        "centroid_hz": shape.map(|s| s.centroid_hz),
-        "clipped_samples": l.clipped + r.clipped, "over_samples": l.over + r.over,
-        "non_finite": non_finite
-    });
-    data["flatness"] = json!(shape.map(|s| s.flatness));
-    data["rolloff_95_hz"] = json!(shape.map(|s| s.rolloff_95_hz));
-    data["band_edges_hz"] = json!(spectral::EDGES);
-    data["band_power_fractions"] = json!(shape.map(|s| s.bands));
-    data["lufs"] = json!(lufs);
-    data["momentary_lufs"] = json!(momentary);
-    data["short_term_lufs"] = json!(short_term);
-    data["lra_lu"] = json!(lra);
-    data["true_peak"] = json!(true_peak);
-    data["true_peak_dbtp"] = json!(db(true_peak));
-    data["true_peak_channels"] = json!([tp_l, tp_r]);
-    data["dynamics"] = dynamics::profile(&left, &right, rate);
-    Ok(data)
+
+    pub fn measure(self, left: &[f32], right: &[f32], rate: u32) -> Result<Value> {
+        check_stereo(left, right, rate)?;
+        let mut non_finite = 0;
+        let left = clean(left, &mut non_finite);
+        let right = clean(right, &mut non_finite);
+        let frames = left.len();
+        let n = frames as f64;
+        let mut l = Channel::default();
+        let mut r = Channel::default();
+        let mut mid_energy = 0.;
+        let mut side_energy = 0.;
+
+        for (i, (&x, &y)) in left.iter().zip(right.iter()).enumerate() {
+            let (x, y) = (f64::from(x), f64::from(y));
+            l.push(i, x);
+            r.push(i, y);
+            mid_energy += (x + y) * (x + y) * 0.25;
+            side_energy += (x - y) * (x - y) * 0.25;
+        }
+
+        let rms = ((l.energy + r.energy) / (2. * n)).sqrt();
+        let peak = l.peak.max(r.peak);
+        let dc_l = l.sum / n;
+        let dc_r = r.sum / n;
+        // Computing centered sums directly avoids catastrophic cancellation with DC.
+        let (mut l_var, mut r_var, mut cov) = (0., 0., 0.);
+        for (&x, &y) in left.iter().zip(right.iter()) {
+            let (x, y) = (f64::from(x) - dc_l, f64::from(y) - dc_r);
+            l_var += x * x;
+            r_var += y * y;
+            cov += x * y;
+        }
+        let correlation = coefficient(cov, l_var, r_var);
+        let peak_frame = if l.peak > r.peak {
+            l.peak_frame
+        } else if r.peak > l.peak {
+            r.peak_frame
+        } else {
+            l.peak_frame.min(r.peak_frame)
+        };
+        let mut data = json!({
+            "sample_rate": rate,
+            "frames": frames,
+            "seconds": n / f64::from(rate),
+            "peak": peak, "rms": rms,
+            "peak_dbfs": db(peak), "rms_dbfs": db(rms),
+            "peak_frame": (peak > 0.).then_some(peak_frame),
+            "peak_channels": [l.peak, r.peak],
+            "rms_channels": [(l.energy / n).sqrt(), (r.energy / n).sqrt()],
+            "max_step": l.max_step.max(r.max_step),
+            "dc": (dc_l + dc_r) * 0.5, "dc_channels": [dc_l, dc_r],
+            "crest_db": db(peak / rms),
+            "mid_rms": (mid_energy / n).sqrt(),
+            "side_rms": (side_energy / n).sqrt(),
+            "width": finite((side_energy / (mid_energy + side_energy)).sqrt()),
+            "correlation": correlation,
+            "clipped_samples": l.clipped + r.clipped, "over_samples": l.over + r.over,
+            "non_finite": non_finite
+        });
+        if self.spectrum {
+            let shape = spectral::summary(&left, &right, rate);
+            data["centroid_hz"] = json!(shape.map(|s| s.centroid_hz));
+            data["flatness"] = json!(shape.map(|s| s.flatness));
+            data["rolloff_95_hz"] = json!(shape.map(|s| s.rolloff_95_hz));
+            data["band_edges_hz"] = json!(spectral::EDGES);
+            data["band_power_fractions"] = json!(shape.map(|s| s.bands));
+        }
+        if self.dynamics {
+            data["dynamics"] = dynamics::profile(&left, &right, rate);
+        }
+        self.meter(&left, &right, rate, &mut data)?;
+        Ok(data)
+    }
+
+    fn meter(self, left: &[f32], right: &[f32], rate: u32, data: &mut Value) -> Result<()> {
+        let frames = left.len();
+        let block = (rate as usize + 5) / 10;
+        let long = frames >= 30 * block;
+        let mut mode = Mode::empty();
+        if self.history {
+            mode |= dynamics::history_mode(frames, rate);
+        }
+        if self.loudness {
+            mode |= Mode::I;
+            if long {
+                mode |= Mode::LRA;
+            }
+        }
+        if self.true_peak {
+            mode |= Mode::TRUE_PEAK;
+        }
+        if mode.is_empty() {
+            return Ok(());
+        }
+        let mut meter = EbuR128::new(2, rate, mode)?;
+        if self.history {
+            data["history"] = dynamics::history(left, right, rate, &mut meter)?;
+        } else {
+            meter.add_frames_planar_f32(&[left, right])?;
+        }
+        if self.loudness {
+            let lufs = finite(meter.loudness_global()?);
+            let momentary = if frames >= 4 * block {
+                window_loudness(meter.loudness_momentary()?, left, right, 4 * block)
+            } else {
+                None
+            };
+            let short_term = if long {
+                window_loudness(meter.loudness_shortterm()?, left, right, 30 * block)
+            } else {
+                None
+            };
+            let lra = if long && lufs.is_some() {
+                finite(meter.loudness_range()?)
+            } else {
+                None
+            };
+            data["lufs"] = json!(lufs);
+            data["momentary_lufs"] = json!(momentary);
+            data["short_term_lufs"] = json!(short_term);
+            data["lra_lu"] = json!(lra);
+        }
+        if self.true_peak {
+            // Drain interpolation only after reading every loudness window.
+            let zeros = [0.; 24];
+            meter.add_frames_planar_f32(&[&zeros, &zeros])?;
+            let tp_l = meter.true_peak(0)?;
+            let tp_r = meter.true_peak(1)?;
+            let true_peak = tp_l.max(tp_r);
+            data["true_peak"] = json!(true_peak);
+            data["true_peak_dbtp"] = json!(db(true_peak));
+            data["true_peak_channels"] = json!([tp_l, tp_r]);
+        }
+        Ok(())
+    }
 }
 
 fn coefficient(dot: f64, a_energy: f64, b_energy: f64) -> Option<f64> {
