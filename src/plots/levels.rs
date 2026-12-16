@@ -73,6 +73,47 @@ fn precise(value: &Value, places: usize) -> String {
         .unwrap_or_else(|| "–".into())
 }
 
+// Keep an absolute, shared linear scale for L/R even when both are tiny.
+// One decimal place at normal listening levels. A signed power-of-ten
+// grid below 0.1 keeps signal shape and the labels resolvable.
+fn amplitude_scale(peak: f64) -> f64 {
+    if peak <= 0. {
+        return 1.;
+    }
+    let step = 10f64.powf(peak.log10().floor()).min(0.1);
+    (peak / step).ceil() * step
+}
+
+// Fit the actual traces, including loudness which can exceed sample peak.
+// Retain the traditional 12 dB grid for normal material. Increase tick
+// spacing for unusually wide dynamic range instead of flattening a tail.
+fn history_axis(rows: &[Value]) -> Y {
+    let mut low = f64::INFINITY;
+    let mut high = f64::NEG_INFINITY;
+    for row in rows {
+        for key in ["peak_dbfs", "rms_dbfs", "momentary_lufs"] {
+            if let Some(db) = row[key].as_f64() {
+                low = low.min(db);
+                high = high.max(db);
+            }
+        }
+    }
+    let hi = if !high.is_finite() {
+        0.
+    } else if high < -36. {
+        (high / 6.).ceil() * 6. + 6.
+    } else {
+        (high / 6.).ceil().max(0.) * 6.
+    };
+    let tick = (((hi - low) / 7. / 6.).ceil() * 6.).max(12.);
+    Y {
+        top: 517.,
+        height: 220.,
+        lo: hi - tick * 7.,
+        hi,
+    }
+}
+
 pub fn waveform(file: &Path, m: &Value, a: &Audio, dest: &Path) -> Result<()> {
     let secs = a.frames() as f64 / a.rate as f64;
     let mut fig = Figure::new(
@@ -85,7 +126,7 @@ pub fn waveform(file: &Path, m: &Value, a: &Audio, dest: &Path) -> Result<()> {
         ),
         1136,
     );
-    let scale = (num(&m["peak"]) * 10.).ceil().max(1.) / 10.;
+    let scale = amplitude_scale(num(&m["peak"]));
     let h = &m["history"];
     let rows = array(&h["rows"]);
     ensure!(!rows.is_empty(), "missing time history");
@@ -141,13 +182,7 @@ pub fn waveform(file: &Path, m: &Value, a: &Audio, dest: &Path) -> Result<()> {
         }
     }
     let step = num(&h["step_s"]) * 1000.;
-    let hi = (num(&m["peak_dbfs"]) / 6.).ceil().max(0.) * 6.;
-    let y = Y {
-        top: 517.,
-        height: 220.,
-        lo: hi - 84.,
-        hi,
-    };
+    let y = history_axis(rows);
     fig.chart_title(y, &format!("Levels   /   {step:.1} ms intervals"));
     for (index, (label, key, color)) in [
         ("Sample peak · dBFS", "peak_dbfs", MUTED),

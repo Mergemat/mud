@@ -1,0 +1,208 @@
+//! Inspect actual files from the public CLI so a calibrated FFT cannot
+//! silently turn into misleading colors or a clipped plot.
+use resvg::tiny_skia::Pixmap;
+use serde_json::Value;
+use std::{fs, path::Path, process::Command};
+
+fn run(dir: &Path, args: &[&str]) -> Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_wave"))
+        .current_dir(dir)
+        .args(args)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{args:?} {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn wav(path: &Path, sample: impl Fn(usize) -> f64) {
+    let mut out = hound::WavWriter::create(
+        path,
+        hound::WavSpec {
+            channels: 1,
+            sample_rate: 48000,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        },
+    )
+    .unwrap();
+    for i in 0..96000 {
+        out.write_sample(sample(i) as f32).unwrap();
+    }
+    out.finalize().unwrap();
+}
+
+fn tone(i: usize, hz: f64, db: f64) -> f64 {
+    let phase = (hz * i as f64 / 48000.).fract() * std::f64::consts::TAU;
+    10f64.powf(db / 20.) * phase.sin()
+}
+
+#[test]
+fn no_false_energy_in_silent_windows_even_below_minus_160_dbfs() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    for level in [-120., -166.] {
+        wav(&d.join("gated.wav"), |i| {
+            if (28800..69600).contains(&i) {
+                tone(i, 375., level)
+            } else {
+                0.
+            }
+        });
+        let result = run(
+            d,
+            &[
+                "spectrogram",
+                "gated.wav",
+                "--plot",
+                "time.png",
+                "--at",
+                "0.25,1.0,1.8",
+                "--hz",
+                "375",
+                "--fields",
+                "points.dbfs",
+            ],
+        );
+        let points = &result["points.dbfs"];
+        assert!(points[0].is_null() && points[2].is_null());
+        assert!((points[1].as_f64().unwrap() - level).abs() < 0.001);
+        let png = Pixmap::load_png(d.join("time.png")).unwrap();
+        // Look inside both silent time ranges, allowing for a 15% dashed
+        // grid. The pre-fix −166 dB test turned these regions full white.
+        for x in [202, 234, 321, 981, 1098] {
+            let mut floor = 0;
+            for y in 221..621 {
+                let p = png.pixel(x, y).unwrap();
+                if (p.red(), p.green(), p.blue()) == (3, 8, 18) {
+                    floor += 1;
+                }
+                assert!(
+                    p.red() < 45 && p.green() < 52 && p.blue() < 60,
+                    "{level} dB at {x},{y}"
+                );
+            }
+            assert!(floor > 360);
+        }
+        let bright = (220..627)
+            .filter(|&y| png.pixel(650, y).unwrap().red() >= 170)
+            .collect::<Vec<_>>();
+        assert!(!bright.is_empty() && bright.len() < 48);
+        assert!(bright.iter().all(|&y| (539..594).contains(&y)));
+    }
+}
+
+#[test]
+fn low_level_history_tracks_a_real_step_and_retains_hot_float_headroom() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    wav(&d.join("step.wav"), |i| {
+        tone(i, 1875., if i < 48000 { -140. } else { -100. })
+    });
+    let values = run(
+        d,
+        &[
+            "analyze",
+            "step.wav",
+            "--plot",
+            "step.png",
+            "--at",
+            "0.5,1.5",
+            "--fields",
+            "points.rms_dbfs",
+        ],
+    );
+    let levels = values["points.rms_dbfs"].as_array().unwrap();
+    let delta = levels[1].as_f64().unwrap() - levels[0].as_f64().unwrap();
+    assert!((delta - 40.).abs() < 0.01);
+    let pixels = Pixmap::load_png(d.join("step.png")).unwrap();
+    let rms_y = |x| {
+        (517..737)
+            .find(|&y| {
+                let p = pixels.pixel(x, y).unwrap();
+                p.blue() > 175 && p.green() > 158 && p.red() < 135
+            })
+            .expect("missing RMS trace")
+    };
+    let jump = rms_y(330) - rms_y(882);
+    assert!(
+        (102..=108).contains(&jump),
+        "{jump} px, expected 40 dB on 84 dB axis"
+    );
+    wav(&d.join("over.wav"), |i| tone(i, 1875., 4.));
+    run(d, &["analyze", "over.wav", "--plot", "hot.svg"]);
+    let svg = fs::read_to_string(d.join("hot.svg")).unwrap();
+    assert!(svg.contains(">12</text>") && svg.contains("Sample peak  4.00"));
+    run(
+        d,
+        &["compare", "step.wav", "over.wav", "--plot", "change.svg"],
+    );
+    let svg = fs::read_to_string(d.join("change.svg")).unwrap();
+    assert!(svg.contains(">20</text>"));
+}
+
+#[test]
+fn unsupported_ratios_are_absent_and_clamped_cuts_have_a_bound() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    wav(&d.join("dry.wav"), |i| tone(i, 375., -6.));
+    wav(&d.join("wet.wav"), |i| {
+        tone(i, 375., -6.) + tone(i, 15000., -20.)
+    });
+    let multi = run(
+        d,
+        &[
+            "spectrum",
+            "wet.wav",
+            "--against",
+            "dry.wav",
+            "--channel",
+            "stereo",
+            "--hz",
+            "375,15000",
+            "--fields",
+            "points.delta_db,points.dbfs,points.reference.dbfs",
+        ],
+    );
+    assert!(multi["points.delta_db"][0].as_f64().unwrap().abs() < 1e-5);
+    assert!(multi["points.delta_db"][1].is_null());
+    assert!(
+        multi["points.reference.dbfs"][1]
+            .as_f64()
+            .is_none_or(|v| v < -120.)
+    );
+    assert!((multi["points.dbfs"][1].as_f64().unwrap() + 20.).abs() < 0.01);
+    let single = run(
+        d,
+        &[
+            "spectrum",
+            "dry.wav",
+            "--against",
+            "wet.wav",
+            "--hz",
+            "15000",
+            "--fields",
+            "delta_db",
+        ],
+    );
+    assert_eq!(single.get("delta_db"), Some(&Value::Null));
+    let cut = run(
+        d,
+        &[
+            "compare",
+            "wet.wav",
+            "dry.wav",
+            "--hz",
+            "15000",
+            "--fields",
+            "points,detail.loss",
+        ],
+    );
+    assert_eq!(cut["points"][0]["delta_upper_bound"], true);
+    assert_eq!(cut["detail.loss"]["delta_upper_bound"], true);
+    assert!(cut["points"][0]["delta_db"].as_f64().unwrap() < -139.);
+}

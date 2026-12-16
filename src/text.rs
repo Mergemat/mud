@@ -1018,6 +1018,14 @@ fn harmonics(v: &Value) -> String {
     out.push_str(&notices(a));
     out
 }
+fn measured_change(v: &Value) -> String {
+    let gain = signed(&v["delta_db"]);
+    if v["delta_upper_bound"] == true {
+        format!("≤{gain}")
+    } else {
+        gain
+    }
+}
 fn detail(out: &mut String, v: &Value) {
     let info = &v["detail"];
     if !info.is_object() {
@@ -1030,7 +1038,7 @@ fn detail(out: &mut String, v: &Value) {
                 out,
                 "  {title} {} Hz {} dB",
                 decimal(&x["hz"], 1),
-                signed(&x["delta_db"])
+                measured_change(x)
             );
         }
     }
@@ -1153,7 +1161,7 @@ fn compare(v: &Value) -> String {
                 decimal(&p["hz"], 2),
                 decimal(&p["a_dbfs"], 2),
                 decimal(&p["b_dbfs"], 2),
-                signed(&p["delta_db"]),
+                measured_change(p),
                 decimal(&p["residual_dbfs"], 2)
             );
         }

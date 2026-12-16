@@ -25,6 +25,12 @@ clip with a different FFT size.
 
 ## Spectrum
 
+For an unfloored narrow-bin comparison, use `wave spectrum wet.wav
+--against dry.wav --hz 375,15000`. `points.delta_db` is wet minus dry.
+It is null for bins below −120 dBFS in either signal. Both absolute
+levels remain available. See [comparison bounds](DIFFERENCE.md#support-and-limits)
+for gated estimates of complete cuts on aligned recordings.
+
 | Key inside `summary` | Interpretation |
 | --- | --- |
 | `peaks` | Up to eight distinct local maxima, strongest first, with interpolated `hz` and peak-amplitude `dbfs` |

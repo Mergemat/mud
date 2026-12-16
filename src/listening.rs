@@ -222,15 +222,21 @@ pub fn comparison(a: &Audio, b: &Audio, query: Comparison<'_>) -> Result<Value> 
     if let Some(dest) = plot {
         plots::comparison(a, &value, &map, dest)?;
     }
-    let mut detail = map.summary;
-    detail["bins"] = json!(map.hz.len());
     if !hz.is_empty() {
         let step = map.hz[1];
-        value["points"]=Value::Array(hz.iter().map(|freq|{
-            let i=(freq/step).round() as usize;
-            json!({"requested_hz":freq,"hz":map.hz[i],"bin":i,"a_dbfs":map.a_dbfs[i],"b_dbfs":map.b_dbfs[i],"residual_dbfs":map.residual_dbfs[i],"delta_db":map.delta_db[i]})
-        }).collect());
+        value["points"] = Value::Array(
+            hz.iter()
+                .map(|freq| {
+                    let i = (freq / step).round() as usize;
+                    let mut point = map.bin(i);
+                    point["requested_hz"] = json!(freq);
+                    point
+                })
+                .collect(),
+        );
     }
+    let mut detail = map.summary;
+    detail["bins"] = json!(map.hz.len());
     if dense {
         // All vectors include DC and Nyquist. Preserve undefined gain at
         // silent inputs and use a finite floor for the spectral densities.

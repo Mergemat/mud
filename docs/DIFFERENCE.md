@@ -46,7 +46,11 @@ window leakage, roundoff and the display floor.
   −160 dBFS. A result at that floor can represent silence or a smaller signal.
 - The dense ratio is null when A falls below `input_gate_dbfs` (−120 dBFS).
   New frequencies in B can still be found in B itself and the residual.
-  Ratios for complete cuts use the floor for B.
+  Ratios for complete cuts use the floor for B. If B reaches the floor,
+  `points` and the cut selector mark `delta_upper_bound: true` and the
+  chart prints ≤. For example, ≤−140 dB can mean complete cancellation.
+  For a dense row the equivalent test is `b_dbfs[i] == floor_dbfs` and a
+  finite `delta_db[i]`.
 - The plotted ratio and the gain and loss selectors use a higher input
   threshold. `support_gate_dbfs` is the larger of −96 dBFS and 60 dB below
   A's strongest bin. `support_windows` counts the individual long windows

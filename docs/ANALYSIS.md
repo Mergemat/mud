@@ -34,6 +34,15 @@ offset, and its residual level alone says little about subjective quality.
 
 ## Time, level and stereo
 
+PNG and SVG level histories use one absolute linear scale across both
+channels. The level grid covers all finite RMS, peak and momentary values,
+including above-zero float audio and quiet tails. Silent intervals leave a
+gap where dB is undefined. A spectrogram uses the darkest palette entry
+for exact zero even if the entire labeled range lies below −160 dBFS.
+Its overview scales to the actual sample peak, printed next to the waveform.
+The [rendered meter tests](../tests/meters.rs) check colors and level
+distances against reference signals.
+
 `analyze` measures both channels, using a float64 accumulator for signal statistics.
 A mono file is duplicated by Wave's WAV reader, so it is metered as dual mono.
 A unit-peak sine has approximately −3.0103 dBFS RMS.

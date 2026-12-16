@@ -75,11 +75,13 @@ impl Y {
                 y,
                 if val.abs() < 1e-12 { "#566779" } else { GRID },
             );
-            let tick = if val.abs() < 1e-7 {
+            let tick = if val == 0. {
                 "0".into()
+            } else if val.abs() >= 1e6 {
+                format!("{val:.1e}")
             } else if val.abs() >= 10000. {
                 format!("{:.1}k", val / 1000.)
-            } else if val.abs() < 0.01 {
+            } else if val.abs() < 0.001 {
                 format!("{val:.1e}")
             } else if val.abs() < 0.1 {
                 format!("{val:.3}")
@@ -344,6 +346,17 @@ fn trace_key(fig: &mut Figure, x: f64, y: f64, color: &str, label: &str) {
     fig.text(x + 34., y, label, 17, color, "start");
 }
 
+fn spectrum_top(max: f64) -> f64 {
+    if !max.is_finite() {
+        return 0.;
+    }
+    if max < -60. {
+        (max / 12.).ceil() * 12. + 12.
+    } else {
+        (max / 12.).ceil().max(0.) * 12.
+    }
+}
+
 pub fn spectrum(file: &Path, v: &Value, ch: &str, dest: &Path) -> Result<()> {
     let reference = &v["reference"];
     let mut fig = Figure::new(
@@ -368,12 +381,7 @@ pub fn spectrum(file: &Path, v: &Value, ch: &str, dest: &Path) -> Result<()> {
         .flat_map(|a| array(a))
         .filter_map(Value::as_f64)
         .fold(f64::NEG_INFINITY, f64::max);
-    let hi = if max.is_finite() && max < -60. && v["summary"]["silent"] != true {
-        // Keep quiet material legible, retaining absolute dBFS ticks.
-        (max / 12.).ceil() * 12. + 12.
-    } else {
-        ((max / 12.).ceil() * 12.).max(0.)
-    };
+    let hi = spectrum_top(max);
     let y = Y {
         top: 148.,
         height: 423.,
@@ -629,9 +637,8 @@ pub fn spectrogram(
             .iter()
             .chain(right.map(|r| &r[a..b]).unwrap_or_default().iter())
     };
-    let max = samples(0, frames)
-        .fold(0f64, |m, x| m.max(x.abs() as f64))
-        .max(1e-8);
+    let peak = samples(0, frames).fold(0f64, |m, x| m.max(x.abs() as f64));
+    let max = if peak > 0. { peak } else { 1. };
     let mut wave = String::new();
     for i in 0..w {
         let a = frames * i / w;
@@ -651,7 +658,16 @@ pub fn spectrogram(
         fig.0,
         r#"<path d="{wave}" stroke="{CYAN}" stroke-width="1.1"/>"#
     );
-    fig.text(L - 10., 150., "Audio", 15, MUTED, "end");
+    fig.text(L - 10., 126., "Peak", 14, MUTED, "end");
+    fig.text(
+        L - 10.,
+        148.,
+        &wave::lab::db(peak).map_or_else(|| "−∞".into(), |d| format!("{d:.2}")),
+        15,
+        CYAN,
+        "end",
+    );
+    fig.text(L - 10., 168., "dBFS", 14, MUTED, "end");
     if num(&v["leading_frames"]) > 0. {
         fig.text(
             L + W,
@@ -705,7 +721,13 @@ pub fn spectrogram(
         };
         measured[x0..x1].fill(true);
         for (&(y1, y2), level) in bands.iter().zip(array(row)) {
-            let p = image.color(level.as_f64().unwrap_or(-160.));
+            // Digital zero has no finite decibel value. On an adaptive
+            // palette even −160 dBFS may be the brightest color.
+            let Some(db) = level.as_f64() else { continue };
+            let p = image.color(db);
+            if p == 0 {
+                continue;
+            }
             for y in y1..y2 {
                 for cell in &mut grid[y * w + x0..y * w + x1] {
                     *cell = (*cell).max(p);

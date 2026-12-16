@@ -28,6 +28,26 @@ pub struct DifferenceMap {
     pub cells: Vec<f32>,
 }
 
+impl DifferenceMap {
+    /// A stored level can be a display floor. Report complete cuts as an
+    /// upper bound instead of presenting a clamped delta as a measurement.
+    pub fn bin(&self, k: usize) -> Value {
+        let mut point = json!({"hz":self.hz[k],"bin":k,"a_dbfs":self.a_dbfs[k],"b_dbfs":self.b_dbfs[k],
+            "residual_dbfs":self.residual_dbfs[k],"delta_db":self.delta_db[k]});
+        if self.b_dbfs[k] <= FLOOR && self.delta_db[k].is_some() {
+            point["delta_upper_bound"] = Value::Bool(true);
+        }
+        point
+    }
+}
+
+/// Unfloored spectrum ratios require measured energy on both sides.
+/// Absolute levels are available even when the ratio has no support.
+pub fn supported_delta(reference: Option<f64>, level: Option<f64>) -> Option<f64> {
+    let (a, b) = reference.zip(level)?;
+    (a >= INPUT_GATE && b >= INPUT_GATE).then_some(b - a)
+}
+
 pub fn difference_map(a: Stereo<'_>, b: Stereo<'_>, rate: u32) -> Result<DifferenceMap> {
     check_stereo(a.0, a.1, rate)?;
     check_stereo(b.0, b.1, rate)?;
@@ -242,8 +262,9 @@ fn selectors(
         let Some((k, _)) = peak else {
             return Value::Null;
         };
-        json!({"hz":map.hz[k],"bin":k,"a_dbfs":map.a_dbfs[k],"b_dbfs":map.b_dbfs[k],
-            "residual_dbfs":map.residual_dbfs[k],"delta_db":map.delta_db[k],"support_windows":counts[k]})
+        let mut row = map.bin(k);
+        row["support_windows"] = json!(counts[k]);
+        row
     };
     (row(peaks[0]), row(peaks[1]))
 }

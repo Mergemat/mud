@@ -37,11 +37,29 @@ pub fn comparison(a: &Audio, v: &Value, m: &DifferenceMap, dest: &Path) -> Resul
         ),
         1176 + extra,
     );
+    let loudest = m
+        .a_dbfs
+        .iter()
+        .chain(&m.b_dbfs)
+        .chain(&m.residual_dbfs)
+        .copied()
+        .fold(f64::NEG_INFINITY, f64::max);
+    let floor = num(&info["floor_dbfs"]);
+    // All three traces share an absolute scale. The finite comparison
+    // floor is the bottom of the axis even on near-silent captures.
+    let top = if loudest <= floor {
+        0.
+    } else {
+        (spectrum_top(loudest) / 20.)
+            .ceil()
+            .max((floor + 120.) / 20.)
+            * 20.
+    };
     let level = Y {
         top: 143.,
         height: 218.,
-        lo: -120.,
-        hi: 0.,
+        lo: top - 120.,
+        hi: top,
     };
     fig.chart_title(level, "Mean bin power   /   dBFS");
     for (x, name, color) in [
@@ -84,7 +102,7 @@ pub fn comparison(a: &Audio, v: &Value, m: &DifferenceMap, dest: &Path) -> Resul
     let span = [1., 2., 4., 6., 12., 24., 48., 96., 144., 192.]
         .into_iter()
         .find(|x| *x >= max)
-        .unwrap_or(192.);
+        .unwrap_or_else(|| (max / 12.).ceil() * 12.);
     let delta = Y {
         top: 419.,
         height: 150.,
@@ -141,7 +159,14 @@ pub fn comparison(a: &Audio, v: &Value, m: &DifferenceMap, dest: &Path) -> Resul
             L + 356. * i as f64,
             636.,
             color,
-            &format!("{title}   {d:+.2} dB   /   {hz:.1} Hz"),
+            &format!(
+                "{title}   {}{d:+.2} dB   /   {hz:.1} Hz",
+                if x["delta_upper_bound"] == true {
+                    "≤"
+                } else {
+                    ""
+                }
+            ),
         );
     }
     fig.text(L + W, 636., "Frequency   /   Hz", 16, MUTED, "end");

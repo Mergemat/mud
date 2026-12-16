@@ -46,6 +46,8 @@ wave response FILE --hz 1000
 wave bench FILE --rate 48000 --block 128 --automate
 ```
 
+With `spectrum --against`, a requested bin's `delta_db` is wet minus dry, null below −120 dBFS on either side. `compare` can report a bounded cut when its output hits the −160 dBFS floor.
+
 ## Stereo spectrum
 
 `spectrum` and `spectrogram` accept `--channel stereo` to average power across both channels. The default is left. For phase issues, use `wave spectrum file.wav --channel stereo --hz 80,440,5000`. `rl_phase_deg` is R−L, `coherence` is magnitude squared. Low coherence makes phase hard to interpret. `mono_loss_db` measures loss when listening to (L+R)/2. `mono_null` flags cancellation. Query `--fields stereo.worst_fold` for the worst bin above the signal gate.

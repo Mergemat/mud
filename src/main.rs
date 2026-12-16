@@ -567,7 +567,7 @@ fn with_plot(
                     p["reference"] = point(reference, i);
                     let a = p["dbfs"].as_f64();
                     let b = p["reference"]["dbfs"].as_f64();
-                    p["delta_db"] = json!(a.zip(b).map(|(a, b)| a - b));
+                    p["delta_db"] = json!(lab::supported_delta(b, a));
                 }
                 p
             })

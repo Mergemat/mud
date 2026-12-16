@@ -417,7 +417,12 @@ fn shrink(v: &mut Value) {
                 });
                 for selector in ["gain", "loss", "peak"] {
                     if let Some(Value::Object(x)) = detail.get_mut(selector) {
-                        x.retain(|k, _| matches!(k.as_str(), "hz" | "delta_db" | "at_s" | "dbfs"));
+                        x.retain(|k, _| {
+                            matches!(
+                                k.as_str(),
+                                "hz" | "delta_db" | "delta_upper_bound" | "at_s" | "dbfs"
+                            )
+                        });
                     }
                 }
             }
