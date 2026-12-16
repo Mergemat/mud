@@ -36,6 +36,21 @@ For `bypass` the validator requires the embedded audio engine to match the local
 
 Rebuild with `wave web` after source, editor or engine changes, or if the player predates product receipts. Receipts detect stale builds and damaged payloads. They do not authenticate the publisher. Validate only trusted files.
 
+### Exercise the player in WebKit
+
+On macOS, add `--play` to run an offline browser check after the kernel comparison succeeds. This option executes the exported player's JavaScript and custom editor. Use it only for files you trust.
+
+```sh
+./wave validate examples/Pulse.wave --web out/Pulse.html --bpm 96 --play
+./wave validate examples/Pulse.wave --web out/Pulse.html --bpm 96 --play --json --fields playback
+```
+
+A hidden WKWebView suspends media playback before loading the page. The harness routes the actual player graph through an `OfflineAudioContext` and mutes the player's own monitor. It renders 49,152 frames at 48 kHz into RAM and requires both monitor channels to remain exactly zero. It never opens a live audio context or touches the system volume.
+
+The harness activates the Play button, changes the first editable control, engages bypass, pauses, resumes, disengages bypass and restores the original value. `playback.parameter_updated` checks the edit in the subscription, subsequent audio frames and the message sent to the processor. It is `null` on a plugin without controls. `playback.engine` reports `worklet` or `compatibility`. The test requires continuing full-rate `Wave.onAudio` and `Wave.onSpectrum` callbacks, overlapping four-channel sample histories and exact agreement between the aligned input and output during settled bypass. `playback.overlaps` counts successive matching windows across each uninterrupted run.
+
+On the test Mac, Pulse delivered 24 stereo windows, 24 spectra and 22 matching overlaps, with four complete windows in bypass. Callback counts can vary. Use the numeric comparison above for independent latency verification. The offline check measures transport behavior and data flow. It cannot predict real-time glitches, output-device latency or browser policies for physical user gestures.
+
 ## Live editor analysis
 
 A custom editor can compare input and output at the full audio context rate. For example, draw a display of the gain change at 1 kHz.
@@ -90,7 +105,7 @@ The first command uses Node to run the WebAssembly bytes extracted from each HTM
 
 The second command adds headless Chromium and WebKit using Playwright Core 1.64.0 and its pinned browser builds under `.tools/web/`. Initial tool downloads need a connection. With the toolchain cached, set `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` to skip the browser installer. The tests open `file:` URLs with networking disabled, measure audio through a silent test sink, exercise current and legacy editor interfaces, cancel a pointer gesture, load a short 44.1 kHz mono WAV, and check tempo, transport state, gain, bypass, fallback audio and small-screen layout. A 16 kHz stereo tone with unequal, opposite-polarity channels verifies full-rate FFT bins, unclipped raw samples, gain and bypass, live subscriptions and pause/resume. The tests do not change system volume.
 
-The validator tests accept matching exports and reject stale products, incorrect tempos, altered payloads, oversized pages and sample errors, including the last right-channel sample. The final command exercises the macOS WebKit snapshot runner, including interrupted gestures and replay of audio, spectra and tempo in current and older editors.
+The validator tests accept matching exports and reject stale products, incorrect tempos, altered payloads, oversized pages, a missing dry delay and sample errors, including the last right-channel sample. On macOS they also exercise the offline WebKit player, the compatibility path, missing control and bypass messages and reversed bypass polarity. The final command exercises the macOS WebKit snapshot runner, including interrupted gestures and replay of audio, spectra and tempo in current and older editors.
 
 The rate tests embed 200 ms loops at 8,000, 12,345, 44,100, 48,000, 96,000 and 192,000 Hz. They check the embedded samples against the WAV, run the WebAssembly kernel against the native renderer, then measure pitch at both ends of the browser effect after a loop wrap. At 44.1 kHz and above the test tone is 16 kHz. The lower rates use a 1 kHz tone. A separate case forces 96 kHz buffer rejection and runs the fallback through a 44.1 kHz context.
 

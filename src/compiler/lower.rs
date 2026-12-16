@@ -140,6 +140,28 @@ fn host_parameter_id(name: &Name) -> Result<u32> {
     Ok(id)
 }
 
+// This is a display string, never a binding or a host parameter ID. Keep
+// existing identifier length rules when a parameter has no explicit label.
+fn check_label(label: &Name) -> Result<()> {
+    let text = label.text.as_str();
+    if !(1..=31).contains(&text.len()) || text.trim() != text {
+        return Err(label.span.error(
+            "PARAM_LABEL",
+            "use 1–31 ASCII characters without leading or trailing spaces",
+        ));
+    }
+    if !text
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || b" _+/-%.()#&".contains(&c))
+    {
+        return Err(label.span.error(
+            "PARAM_LABEL",
+            "use ASCII letters, numbers, spaces or _ + / - % . ( ) # & in parameter labels",
+        ));
+    }
+    Ok(())
+}
+
 // These names are reserved only in spectral processors. Their C++ spelling
 // is always selected here, never interpolated from user text.
 fn bin_variable(s: &str) -> Option<(&'static str, Type)> {
@@ -191,6 +213,7 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
     };
     let mut globals = Names::new();
     let mut host_ids = HashMap::new();
+    let mut labels = HashMap::new();
     let empty = BTreeSet::new();
     let mut budget = 0.0f64;
     let mut functions = vec![];
@@ -202,6 +225,7 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
         }
         let (binding, kind, ty) = match decl {
             Decl::Param {
+                label,
                 ty,
                 default,
                 min,
@@ -234,8 +258,22 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
                         ),
                     ));
                 }
+                if let Some(explicit) = label {
+                    check_label(explicit)?;
+                }
+                let display = label.as_ref().unwrap_or(name);
+                if let Some(prior) = labels.insert(display.text.as_str(), name.text.as_str()) {
+                    return Err(display.span.error(
+                        "DUPLICATE_LABEL",
+                        format!(
+                            "parameter label '{}' already used by '{prior}'",
+                            display.text
+                        ),
+                    ));
+                }
                 program.params.push(Param {
                     id: name.text.clone(),
+                    label: label.as_ref().map(|s| s.text.clone()),
                     unit: ty.label().into(),
                     min: min.value,
                     max: max.value,

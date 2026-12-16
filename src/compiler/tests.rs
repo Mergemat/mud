@@ -728,3 +728,164 @@ fn spectral_programs_reject_inconsistent_io_and_out_of_domain_operations() {
         .collect::<String>();
     rejects(&patch(&(states + "spectral 8192 {mask=1;}")), "STATE_LIMIT");
 }
+
+#[test]
+fn parameter_labels_preserve_automation_and_dsp() {
+    let original =
+        patch("param timeL: ms = 200ms in 1ms..500ms smooth 20ms; process { output=timeL/500ms; }");
+    let source = original.replace("timeL:", r#"timeL "Time L":"#);
+    let plain = compile_str(&original).unwrap();
+    let displayed = compile_str(&source).unwrap();
+    let renamed = compile_str(&source.replace("Time L", "Time (Left)")).unwrap();
+    assert_eq!(plain.header, displayed.header);
+    assert_eq!(displayed.header, renamed.header);
+    assert_eq!(displayed.params[0].id, "timeL");
+    assert_eq!(displayed.params[0].label.as_deref(), Some("Time L"));
+    assert_eq!(renamed.params[0].label.as_deref(), Some("Time (Left)"));
+    assert!(plain.params[0].label.is_none());
+    let mut expected = serde_json::json!({
+        "id":"timeL", "unit":"ms", "min":1.0, "max":500.0,
+        "default":200.0, "smooth_ms":20.0
+    });
+    assert_eq!(serde_json::to_value(&plain.params[0]).unwrap(), expected);
+    expected["label"] = serde_json::json!("Time L");
+    assert_eq!(
+        serde_json::to_value(&displayed.params[0]).unwrap(),
+        expected
+    );
+    let params = &displayed.symbols[0];
+    assert_eq!(params["name"], "timeL");
+    assert_eq!(displayed.symbols[1]["deps"], serde_json::json!(["timeL"]));
+    let span = params["byte_start"].as_u64().unwrap() as usize
+        ..params["byte_end"].as_u64().unwrap() as usize;
+    assert_eq!(&source[span], "timeL");
+    rejects(
+        &patch(r#"param t "timeL": Float=1 in 0..1; process {output=timeL;}"#),
+        "UNKNOWN_NAME",
+    );
+}
+
+#[test]
+fn printable_label_bounds_and_diagnostics() {
+    let with_label = |label: &str| {
+        patch(&format!(
+            r#"param t "{label}": Float = 0 in 0..1; process {{ output=t; }}"#
+        ))
+    };
+    for label in [
+        "L/R",
+        "Low-Mid",
+        "Input (dB)",
+        "Wet_2 +4.5% #1 & L",
+        "A  B",
+        "1",
+        "process",
+        "output",
+        "true",
+        "bpm",
+        "__proto__",
+        "byps",
+        &"x".repeat(31),
+    ] {
+        let c = compile_str(&with_label(label)).unwrap();
+        assert_eq!(c.params[0].label.as_deref(), Some(label));
+    }
+    for label in [
+        "",
+        " ",
+        " lead",
+        "trail ",
+        "très",
+        "x'",
+        "mix>0",
+        "<b>",
+        "&amp;",
+        "x`",
+        "a{b}",
+        &"x".repeat(32),
+    ] {
+        let text = with_label(label);
+        let err = compile_str(&text).unwrap_err();
+        assert_eq!(err.code, "PARAM_LABEL", "{label}");
+        assert_eq!(err.column, text.find("t \"").unwrap() + 3);
+    }
+    for label in ["a\t", "a\n", "a\x7f", "a\0", r#"a\b"#, r#"a\"b"#] {
+        rejects(&with_label(label), "STRING");
+    }
+    rejects(
+        &patch(r#"param t "One" "Two": Float = 1 in 0..1; process {output=t;}"#),
+        "SYNTAX",
+    );
+    // Identifier checks stay independent of the spelling displayed in the host.
+    rejects(
+        &patch(r#"param input "": Float=1 in 0..1; process {output=input;}"#),
+        "RESERVED",
+    );
+    rejects(
+        &patch(r#"param __proto__ "Gain": Float=1 in 0..1; process {output=input;}"#),
+        "PARAM_ID",
+    );
+    rejects(
+        &patch(
+            r#"param Aa "Trim": Float=1 in 0..1; param BB "Trim": Float=1 in 0..1; process {output=input;}"#,
+        ),
+        "PARAM_COLLISION",
+    );
+    let long_id = "p".repeat(128);
+    let legacy = compile_str(&patch(&format!(
+        "param {long_id}: Float=1 in 0..1; process {{output={long_id};}}"
+    )))
+    .unwrap();
+    assert_eq!(legacy.params[0].id, long_id);
+    assert_eq!(legacy.params[0].label, None);
+}
+
+#[test]
+fn effective_labels_are_unique_across_fragments() {
+    for (a, b) in [
+        (r#"a "Wet""#, r#"b "Wet""#),
+        (r#"a "Wet""#, "Wet"),
+        ("Wet", r#"a "Wet""#),
+    ] {
+        rejects(
+            &patch(&format!(
+                "param {a}:Float=0 in 0..1; param {b}:Float=1 in 0..1; process {{output=input;}}"
+            )),
+            "DUPLICATE_LABEL",
+        );
+    }
+    // Case-sensitive like Wave identifiers. An explicit label replaces the
+    // fallback label, even if the two displayed names are swapped.
+    for (a, b) in [("wet", "Wet"), (r#"a "b""#, r#"b "a""#)] {
+        compile_str(&patch(&format!(
+            "param {a}:Float=0 in 0..1; param {b}:Float=1 in 0..1; spectral 128 {{mask=1;}}"
+        )))
+        .unwrap();
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("Test.wave");
+    let part = dir.path().join("Part.wave");
+    fs::write(
+        &source,
+        patch(r#"param a "Wet":Float=0 in 0..1; include "Part.wave"; process {output=b;}"#),
+    )
+    .unwrap();
+    fs::write(
+        &part,
+        "// source fragment\nparam b \"Wet\": Float=1 in 0..1;",
+    )
+    .unwrap();
+    let error = compile(&source).unwrap_err();
+    assert_eq!(
+        (error.code.as_str(), error.line, error.column),
+        ("DUPLICATE_LABEL", 2, 9)
+    );
+    assert!(error.file.ends_with("Part.wave"));
+    let overlays = std::collections::HashMap::from([(
+        part.canonicalize().unwrap(),
+        r#"param b "Dry": Float=1 in 0..1;"#.to_owned(),
+    )]);
+    let c = compile_overlays(&source, &overlays).unwrap();
+    assert_eq!(c.params[0].label.as_deref(), Some("Wet"));
+    assert_eq!(c.params[1].label.as_deref(), Some("Dry"));
+}

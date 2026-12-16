@@ -11,11 +11,12 @@ for (const p of Wave.params) {
   const label = document.createElement('label');
   const range = document.createElement('input');
   const number = document.createElement('input');
+  const title = p.label ?? p.id;
   const suffix = p.unit === 'Float' ? '' : ' ' + p.unit;
   range.type = 'range';
   number.type = 'number';
   range.dataset.param = p.id;
-  number.setAttribute('aria-label', p.id + ' value' + suffix);
+  number.setAttribute('aria-label', title + ' value' + suffix);
   for (const input of [range, number]) {
     input.min = p.min;
     input.max = p.max;
@@ -32,7 +33,7 @@ for (const p of Wave.params) {
       Wave.end(p.id);
     };
   }
-  label.append(p.id + ' ', range);
+  label.append(title + ' ', range);
   row.append(label, number, suffix);
   document.body.append(row);
   controls.set(p.id, [range, number]);

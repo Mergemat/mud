@@ -214,6 +214,9 @@ pub fn format(action: &Action, v: &Value, fields: Option<&str>, full: bool) -> S
                     param(p, "min"),
                     param(p, "max")
                 );
+                if let Some(label) = p["label"].as_str() {
+                    let _ = write!(out, "  \"{label}\"");
+                }
                 if p["smooth_ms"].as_f64().unwrap_or(0.) > 0. {
                     let _ = write!(out, "  smooth {}ms", param(p, "smooth_ms"));
                 }

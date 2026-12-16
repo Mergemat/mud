@@ -503,6 +503,8 @@ class Project:
         notes = []
         if item.role == "param" and item.name in self.params:
             p = self.params[item.name]
+            if p.get("label"):
+                notes.append(f'Host name: "{p["label"]}". Use {p["id"]} for automation and state.')
             unit = "" if p["unit"] == "Float" else p["unit"]
             detail += f" = {p['default']:g}{unit} in {p['min']:g}{unit}..{p['max']:g}{unit}"
             if p.get("smooth_ms"):
@@ -601,7 +603,7 @@ class Project:
             return []
         prefix = doc.text[max(0, offset - 256):offset]
         types_only = re.search(r"(?::|->)\s*[A-Za-z_]*$", prefix)
-        param_type = re.search(r"\bparam\s+\w+\s*:\s*\w*$", prefix)
+        param_type = re.search(r'\bparam\s+\w+(?:\s+"[^"]*")?\s*:\s*\w*$', prefix)
         buffer_only = re.search(r"\b(?:read|write)\s*\(\s*\w*$", prefix)
         scope = doc.scope_at(offset)
         # Insertion immediately before a block belongs to plugin scope. This

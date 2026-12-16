@@ -69,14 +69,20 @@ pub fn editor(c: &Compiled) -> Result<String> {
 
 fn adapter(c: &Compiled, page: &str) -> Result<String> {
     let mut code = format!(
-        "#pragma once\n#include <array>\n#include \"kernel.hpp\"\nnamespace wave {{\nstruct Parameter {{ const char *id, *unit; float minimum, maximum, initial, smoothMs; }};\ninline constexpr std::array<Parameter,{}> parameters = {{{{\n",
+        "#pragma once\n#include <array>\n#include \"kernel.hpp\"\nnamespace wave {{\nstruct Parameter {{ const char *id, *label, *unit; float minimum, maximum, initial, smoothMs; }};\ninline constexpr std::array<Parameter,{}> parameters = {{{{\n",
         c.params.len()
     );
     for p in &c.params {
         writeln!(
             code,
-            "  {{\"{}\",\"{}\",{:?}f,{:?}f,{:?}f,{:?}f}},",
-            p.id, p.unit, p.min, p.max, p.default, p.smooth_ms
+            "  {{\"{}\",\"{}\",\"{}\",{:?}f,{:?}f,{:?}f,{:?}f}},",
+            p.id,
+            p.label.as_deref().unwrap_or(&p.id),
+            p.unit,
+            p.min,
+            p.max,
+            p.default,
+            p.smooth_ms
         )?;
     }
     writeln!(

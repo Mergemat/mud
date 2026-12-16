@@ -92,11 +92,14 @@ Controls expectedControls(const var& job) {
     auto* parameters = job["params"].getArray();
     require(parameters && parameters->size() <= 256, "Invalid parameter list");
     for (const auto& p : *parameters) {
-        const auto name = p["id"].toString();
+        // Renaming a control changes its presentation but preserves the
+        // numeric host automation ID and the parameter stored in presets.
+        const auto key = p["id"].toString();
+        const auto name = p.hasProperty("label") ? p["label"].toString() : key;
         const float lo = p["min"], hi = p["max"], initial = p["default"];
-        require(name.isNotEmpty() && lo < hi && initial >= lo && initial <= hi, "Invalid parameter " + name);
+        require(key.isNotEmpty() && name.isNotEmpty() && lo < hi && initial >= lo && initial <= hi, "Invalid parameter " + name);
         const float norm = (initial - lo) / (hi - lo);
-        const String id(name.hashCode() & 0x7fffffff);
+        const String id(key.hashCode() & 0x7fffffff);
         require(controls.emplace(id, Control{name, norm, norm < 0.5f ? 1.0f : 0.0f}).second,
                 "Duplicate parameter ID for " + name);
     }

@@ -45,6 +45,7 @@ pub(super) struct Plugin {
 pub(super) enum Decl {
     Param {
         name: Name,
+        label: Option<Name>,
         ty: Type,
         default: Literal,
         min: Literal,

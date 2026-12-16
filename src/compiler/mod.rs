@@ -15,7 +15,11 @@ mod parser;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Param {
+    /// Stable automation and preset identifier.
     pub id: String,
+    /// Optional host-facing name. Without it hosts display the identifier.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     pub unit: String,
     pub min: f32,
     pub max: f32,

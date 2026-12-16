@@ -21,6 +21,10 @@ Validation leaves the bundles in place. It opens no editor, DAW or audio device.
 
 PCM error is measured over both channels in linear full-scale units. For the default render, maximum absolute error must be at most `2e-5 × max(1, reference peak)`, and RMS error at most `2e-6 × max(1, reference RMS)`. Bypass requires zero numerical error. Control defaults use an absolute tolerance of `2e-6` and recalled values use `2e-5` in normalized units.
 
+The validator matches the host automation ID to the stable Wave identifier. It checks the host display name separately against the optional quoted label. A label change requires a rebuild. It leaves state lookup and MIDI-free automation binding unchanged.
+
+For the browser target use `wave validate Name.wave --web Name.html`. Pass `--play` to exercise the transport and analyzer in a muted WebKit graph. See [WebAudio verification](WEB.md).
+
 ## Machine-readable results
 
 Use `--json --full` for the complete report. The top level includes `name`, `code`, `rate`, `block`, `frames`, `latency_samples`, `parameters`, `reference`, `compiled_probe`, `seconds` and `ok`. The `vst3` and `au` objects include these fields.

@@ -10,7 +10,7 @@ TYPES = {
 
 KEYWORDS = {
     "plugin": "Declare one plugin with a name and a four-character code starting with an uppercase letter.",
-    "param": "Expose a numeric control to the host. Its identifier is part of saved sessions.",
+    "param": "Expose a host control. An optional quoted display name follows its stable automation ID.",
     "in": "Set the inclusive parameter range, for example in 0..1.",
     "smooth": "Set the time used to smooth parameter changes.",
     "state": "Declare persistent per-channel state. Assignments take effect immediately.",

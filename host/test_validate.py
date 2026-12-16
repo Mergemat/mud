@@ -101,6 +101,20 @@ class ValidateTests(unittest.TestCase):
             self.assertNotIn(str(ROOT), payload)
             self.assertIn("kernel_sha256", json.loads(payload))
 
+    def test_automation_label_and_stable_id(self):
+        labelled = 'param timeL "Time L": Float = 0.5 in 0..1; param trim "Input (dB)": dB = 0dB in -30dB..6dB; process { output = input * timeL * gain(trim); }'
+        self.build(labelled)
+        self.verified(0, 2)
+        old = json.loads(self.meta.read_text())
+        self.source(labelled.replace("Time L", "Left & Mono"))
+        self.cli("validate", self.file, "--out", self.out, failure="stale")
+        self.build(labelled.replace("Time L", "Left & Mono"))
+        self.verified(0, 2)
+        new = json.loads(self.meta.read_text())
+        self.assertEqual(old["kernel_hash"], new["kernel_hash"])
+        self.assertEqual(new["params"][0]["id"], "timeL")
+        self.assertEqual(new["params"][0]["label"], "Left & Mono")
+
     def test_delay_and_stale_inputs(self):
         self.build(DELAY)
         self.verified(0, 3)

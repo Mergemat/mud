@@ -11,7 +11,7 @@ plugin Level "Wlvl" {
 }
 ```
 
-The plugin name is an ASCII identifier. Give each effect its own four-character alphanumeric code starting with an uppercase letter. Keep this code and all parameter IDs stable across releases. Use semicolons and `//` comments.
+The plugin name is an ASCII identifier. Give each effect its own four-character alphanumeric code starting with an uppercase letter. Keep this code and all parameter IDs stable across releases. An optional host-facing label follows the ID, e.g. `param timeL "Time L": ms = 200ms in 1ms..500ms;`. Renaming the label preserves automation. Use `timeL` for code, state, the CLI and `Wave.set`. Names are unique, 1–31 ASCII letters, digits, spaces or `_+/-%.()#&` with no outer spaces. Without a label, the ID is displayed. Use semicolons and `//` comments.
 
 ## Sample model
 

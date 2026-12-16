@@ -249,6 +249,19 @@ class ProtocolTests(unittest.TestCase):
         c.send("exit")
         self.assertEqual(c.proc.wait(timeout=4), 0)
 
+    @unittest.skipUnless(LIVE, "display labels need a live compiler")
+    def test_control_label_keeps_stable_automation_name(self):
+        c, uri = self.client, self.uri
+        c.initialize()
+        source = SOURCE.replace("param trim:", 'param trim "Output L/R":')
+        c.open(uri, source)
+        self.assertEqual(c.diagnostics(uri, 1), [])
+        use = pos(source, "trim", 3)
+        self.assertIn("Output L/R", c.at("hover", uri, use)["contents"]["value"])
+        self.assertEqual(c.at("definition", uri, use)["range"], selection(source, "trim"))
+        types = c.at("completion", uri, pos(source, "dB"))
+        self.assertNotIn("Bool", [item["label"] for item in types])
+
     def test_navigation_scope_and_compiler_metadata(self):
         c, uri = self.client, self.uri
         c.initialize()

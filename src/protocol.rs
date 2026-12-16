@@ -250,12 +250,19 @@ fn shrink(v: &mut Value) {
                 }
                 if let Some(Value::Array(ps)) = map.remove("params") {
                     let mut short = serde_json::Map::new();
+                    let mut names = serde_json::Map::new();
                     for p in ps {
                         let id = p["id"].as_str().unwrap_or("");
+                        if let Some(label) = p.get("label") {
+                            names.insert(id.to_string(), label.clone());
+                        }
                         short.insert(
                             id.to_string(),
                             json!([p["default"], p["min"], p["max"], p["unit"]]),
                         );
+                    }
+                    if !names.is_empty() {
+                        map.insert("labels".into(), Value::Object(names));
                     }
                     map.insert("params".into(), Value::Object(short));
                     map.insert("layout".into(), json!("default,min,max,unit"));

@@ -44,10 +44,10 @@ public:
             if (wrapperType == wrapperType_AudioUnit) auBypass = std::make_unique<AUBypass>();
         for (size_t i = 0; i < parameterCount; ++i) {
             const auto& p = parameters[i];
-            const auto label = String(p.unit) == "Float" ? String() : String(p.unit);
-            controls[i] = new AudioParameterFloat(ParameterID(p.id, 1), p.id,
+            const auto unit = String(p.unit) == "Float" ? String() : String(p.unit);
+            controls[i] = new AudioParameterFloat(ParameterID(p.id, 1), p.label,
                 NormalisableRange<float>(p.minimum, p.maximum), p.initial,
-                AudioParameterFloatAttributes().withLabel(label));
+                AudioParameterFloatAttributes().withLabel(unit));
             addParameter(controls[i]); // Transfers ownership to AudioProcessor.
         }
     }

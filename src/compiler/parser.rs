@@ -340,6 +340,12 @@ impl Parser {
                 }
                 "param" => {
                     let name = self.name()?;
+                    let label = if matches!(self.peek().kind, TokenKind::Text(_)) {
+                        let (text, span) = self.text()?;
+                        Some(Name { text, span })
+                    } else {
+                        None
+                    };
                     self.expect(":")?;
                     let ty = self.ty()?;
                     if ty == Type::Bool {
@@ -377,6 +383,7 @@ impl Parser {
                     }
                     plugin.decls.push(Decl::Param {
                         name,
+                        label,
                         ty,
                         default,
                         min,

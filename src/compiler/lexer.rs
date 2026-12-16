@@ -62,7 +62,10 @@ pub(super) fn scan(source: &str, mut pos: Span) -> Result<Vec<Token>> {
                 let start = p;
                 while p < bytes.len() && bytes[p] != b'"' {
                     if bytes[p].is_ascii_control() || bytes[p] == b'\\' {
-                        return Err(pos.error("STRING", "use plain quoted paths or codes, without escapes or control characters"));
+                        return Err(pos.error(
+                            "STRING",
+                            "quoted strings do not support escapes or control characters",
+                        ));
                     }
                     p += 1;
                 }
