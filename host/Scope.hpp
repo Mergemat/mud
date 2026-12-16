@@ -10,6 +10,24 @@
 
 namespace wave::host {
 
+// Automation can split a single host buffer into many render calls. A
+// short final call says little about when the next buffer will arrive.
+// Count the samples received in this display tick, limiting the inferred
+// buffer to 8192 frames so a long GUI pause cannot freeze the meters.
+// A larger single render call still gets its actual duration.
+struct MeterInterval {
+    void add(int frames, int block) noexcept {
+        received += static_cast<size_t>(frames);
+        longest = std::max(longest, block);
+    }
+    double hold(double msPerFrame) const noexcept {
+        const int burst = static_cast<int>(std::min<size_t>(received, 8192));
+        return std::max(120.0, 2.0 * std::max(longest, burst) * msPerFrame);
+    }
+    size_t received = 0;
+    int longest = 0;
+};
+
 // One producer (audio), one consumer (editor). Publish a whole render call,
 // even if it ends between trace samples. The writer folds an unread batch
 // into the next one, keeping every peak and only the latest 256 trace points.
@@ -53,6 +71,7 @@ public:
             batch.ticket = ticket;
             batch.left = batch.right = 0;
             batch.count = 0;
+            batch.interval = {};
         }
         for (int i = 0; i < count; ++i) {
             batch.left = std::max(batch.left, std::abs(left[i]));
@@ -61,7 +80,8 @@ public:
             countdown = stride - 1;
             batch.samples[batch.count++ % batch.samples.size()] = left[i] * 0.5f + right[i] * 0.5f;
         }
-        batch.holdMs = std::max(120.0, 2.0 * count * msPerFrame);
+        batch.interval.add(count, count);
+        batch.holdMs = batch.interval.hold(msPerFrame);
         mailbox.store(slot | pending, std::memory_order_release);
     }
 
@@ -102,7 +122,10 @@ private:
     // to the consumer. Only the audio thread can enter the writing state.
     static constexpr int pending = 2, writing = 4;
     static_assert(std::atomic<int>::is_always_lock_free && std::atomic<std::uint64_t>::is_always_lock_free);
-    struct Batch : Frame { size_t count = 0; };
+    struct Batch : Frame {
+        size_t count = 0;
+        MeterInterval interval;
+    };
     std::array<Batch, 2> slots {};
     std::atomic<int> mailbox { 0 };
     std::atomic<std::uint64_t> request { 0 };
@@ -261,16 +284,19 @@ public:
         // Consume only on a delivery tick. A gesture update between ticks
         // must not drain history a second time before it can be displayed.
         if (nowMs - lastSent < (intervalMs() == 16 ? 13.0 : 1000.0 / 30.0)) return std::nullopt;
+        MeterInterval interval;
         const auto ticket = source.drain([&](const SpectrumQueue::Packet& packet) noexcept {
             if (packet.segment != segment || packet.rate != rate) {
                 clear();
+                interval = {};
                 segment = packet.segment;
                 rate = packet.rate;
             }
             receiving = true;
             stream = packet.ticket;
             lastPacket = nowMs;
-            holdMs = std::max(120.0, 2000.0 * std::max(packet.block, SpectrumQueue::chunk) / rate);
+            interval.add(SpectrumQueue::chunk, packet.block);
+            holdMs = interval.hold(1000.0 / rate);
             for (int i = 0; i < SpectrumQueue::chunk; ++i)
                 append(packet.channels[0][i], packet.channels[1][i],
                        packet.channels[2][i], packet.channels[3][i]);

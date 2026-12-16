@@ -14,7 +14,11 @@ Omit `WAVE_ROOT` to test the adapter bundled in the CLI. This builds the small
 loads both native formats in isolated processes and inspects their hidden
 WebKit editors. The probe checks the final transient between trace samples,
 host automation during a browser gesture, partial histories across a 48 to
-192 kHz switch, an 8192-frame block and immediate reopen. It prints JSON
+192 kHz switch, an 8192-frame block and immediate reopen. It also splits
+one 8192-frame host quantum into 7681 and 511 frames, repeats it as 64
+blocks of 128 and checks that short-block idle behavior recovers. Without
+this check, a small final automation slice could prematurely clear the
+input alignment history while a sustained signal was still playing. It prints JSON
 without changing any timing reports. The same process-local AU factory and
 silent host described below apply.
 

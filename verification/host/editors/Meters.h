@@ -29,9 +29,11 @@ static var inspectMeters(AudioPluginInstance& plugin, AudioProcessorParameter& f
         view.eval(R"JS((() => {
             const q = waveTiming;
             q.readings = [];
+            q.stops = 0;
             q.listen = Wave.subscribe(s => q.readings.push({p:s.peak.slice(), t:s.scope.slice(), v:s.values.fader}));
             q.audioOff = Wave.onAudio(a => {
-                if (!a.stopped) q.last = [a.rate, a.output[1].at(-1), a.validFrames, a.discontinuity];
+                if (a.stopped) ++q.stops;
+                else q.last = [a.rate, a.output[1].at(-1), a.validFrames, a.discontinuity, a.endFrame];
             });
             return true;
         })())JS");
@@ -40,14 +42,23 @@ static var inspectMeters(AudioPluginInstance& plugin, AudioProcessorParameter& f
             waitFor([&] { return elapsed(begin) >= ms; });
         };
         wait(70); // Let the native subscription reach the processor.
-        const auto clear = [&] { view.eval("waveTiming.last = null; waveTiming.readings.length = 0"); };
+        const auto clear = [&] {
+            view.eval("waveTiming.last = null; waveTiming.stops = waveTiming.readings.length = 0");
+        };
         const auto check = [&](int hz, float left, float right, float tail, float level, int points = 256) {
-            waitFor([&] { return view.eval("!!waveTiming.last") == "1"; });
-            const auto payload = JSON::parse(view.eval("JSON.stringify([waveTiming.last,waveTiming.readings])"));
+            // A control echo can publish the previous peak between clear()
+            // and render(). Read the state accompanying the audio update.
+            String snapshot;
+            waitFor([&] {
+                snapshot = view.eval("waveTiming.last ? JSON.stringify([waveTiming.last,"
+                                     "waveTiming.readings.at(-1)]) : ''");
+                return snapshot.isNotEmpty();
+            });
+            const auto payload = JSON::parse(snapshot);
             const auto& history = payload[0];
             require(int(history[0]) == hz && std::abs(float(history[1]) - right) < 1e-6f,
                     "Incorrect full-rate stereo history");
-            const auto& row = payload[1][0];
+            const auto& row = payload[1];
             const auto& peak = row["p"];
             require(std::abs(float(peak[0]) - left) < 1e-6f && std::abs(float(peak[1]) - right) < 1e-6f,
                     "Editor missed a peak or displayed a stale one");
@@ -99,7 +110,36 @@ static var inspectMeters(AudioPluginInstance& plugin, AudioProcessorParameter& f
         require(large == 1.9f, "Unexpected large-block output");
         check(48000, .05f, large, .125f, .5f);
         report->setProperty("large_block", large);
-        waitFor([&] { return view.eval("waveTiming.readings.at(-1).p.every(v => v === 0)") == "1"; });
+        waitFor([&] {
+            return view.eval("waveTiming.stops > 0 && waveTiming.readings.at(-1).p.every(v => v === 0)") == "1";
+        });
+
+        // One 8192-frame render period spans 171 ms. A host can split it
+        // around automation or into regular slices. Neither may look idle
+        // after 120 ms or reset the sample clock before the next period.
+        for (int period = 1; period <= 2; ++period) {
+            clear();
+            if (period == 1) {
+                render(7681, .1f, .2f, .2f, true);
+                render(511, .1f, .2f, 1.9f, true);
+            } else {
+                render(8192, .1f, .2f, 1.9f);
+            }
+            check(48000, .05f, large, .125f, .5f);
+            wait(210);
+            require(view.eval("!waveTiming.stops && waveTiming.readings.every(r => r.p[1] > 0)"
+                              " && waveTiming.last[4] === " + String(period * 8192)) == "1",
+                    "Split render caused a false idle or reset the sample clock");
+        }
+        // A subsequent ordinary block restores the short idle timeout.
+        clear();
+        render(256, .1f, .2f, .2f, true);
+        waitFor([&] { return view.eval("!!waveTiming.last") == "1"; });
+        wait(230);
+        require(view.eval("waveTiming.last[4] === 16640 && !waveTiming.last[3] && waveTiming.stops === 1"
+                          " && waveTiming.readings.at(-1).p.every(v => v === 0)") == "1",
+                "Meters retained a long timeout after a short block");
+        report->setProperty("split_blocks", true);
 
         // Reopen immediately, with a nonzero batch still queued. AU can
         // reparent the underlying editor instead of destroying it here.
