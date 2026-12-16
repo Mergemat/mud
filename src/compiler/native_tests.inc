@@ -47,6 +47,7 @@ int main() {
     for(bool mono:{true,false}) {
         stft<sidentity::Kernel>(false,mono);
         stft<scross::Kernel>(true,mono);
+        stft<shelper::Kernel>(true,mono);
         stft<smax::Kernel>(false,mono);
     }
     {

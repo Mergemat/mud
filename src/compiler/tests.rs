@@ -370,6 +370,26 @@ fn native_kernel_contract() {
         ("bypass", process("output=input;")),
         ("sidentity", patch("spectral 128 { mask = 1; }")),
         (
+            "shelper",
+            patch(
+                r#"
+             // Constant arguments, no arguments and forward declarations must
+             // all keep the bin context. A misplaced call silently uses stale data.
+             fn adaptive() -> Float {return linked(0) + immediate();}
+             fn linked(k: Float) -> Float {return max(binMag(k),otherBinMag(k));}
+             fn immediate() -> Float {return magnitude + otherMagnitude + channel + bin + hop / 1ms + (frequency / resolution);}
+             fn sampleReal() -> Float { return otherBinReal(bin); }
+             fn sampleImag(index: Float) -> Float { return otherBinImag(index); }
+             fn local(bin: Float) -> Float { return bin; }
+             spectral 256 {
+                 let x = adaptive();
+                 realOut = select(x >= 0,sampleReal(),local(0));
+                 imagOut = sampleImag(bin);
+             }
+        "#,
+            ),
+        ),
+        (
             "scross",
             patch("spectral 512 { realOut = otherBinReal(bin); imagOut = otherBinImag(bin); }"),
         ),

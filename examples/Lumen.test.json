@@ -1,0 +1,28 @@
+[
+  {
+    "name": "Reduce the focused resonance by about 9 dB",
+    "signal": "sine", "freq": 3200, "align": true,
+    "expect": {"rms_dbfs": [-18.1, -17.8], "latency_samples": [2048, 2048]}
+  },
+  {
+    "name": "Keep air above the target",
+    "signal": "sine", "freq": 16000, "align": true, "block": 239,
+    "expect": {"rms_dbfs": [-9.04, -9.02], "clipped_samples": [0, 0]}
+  },
+  {
+    "name": "Leave bass alone",
+    "signal": "sine", "freq": 90, "align": true, "rate": 44100,
+    "expect": {"rms_dbfs": [-9.04, -9.02]}
+  },
+  {
+    "name": "Dry mix reconstructs a centered tone",
+    "signal": "sine", "freq": 3200, "align": true, "set": ["mix=0"],
+    "expect": {"rms_dbfs": [-9.032, -9.030], "dynamics.balance_db": [-0.0001, 0.0001]}
+  },
+  {
+    "name": "High rate automation remains finite",
+    "signal": "demo", "seconds": 5, "rate": 96000, "block": 31,
+    "at": ["1.5:depth=24", "2.125:focus=12000", "3.01:mix=0", "4.0:mix=1"],
+    "expect": {"faults": [0, 0], "clipped_samples": [0, 0], "peak": [0.1, 0.85]}
+  }
+]

@@ -1,0 +1,6 @@
+// A frequency-selective resonance reducer. The editor is optional.
+plugin Lumen "Wlum" {
+    include "lumen/Model.wave";
+    include "lumen/Processor.wave";
+    view "lumen/View.html";
+}

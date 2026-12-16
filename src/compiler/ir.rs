@@ -64,6 +64,9 @@ pub(super) enum Inst {
     BinOutput(&'static str, Value),
 }
 pub(super) struct Function {
+    // Per-bin inputs are immutable. Propagate their evaluation scope through
+    // the call graph so even helpers taking only constants run inside the FFT.
+    pub uses_bins: bool,
     pub args: Vec<Type>,
     pub result: Type,
     pub body: Vec<Inst>,

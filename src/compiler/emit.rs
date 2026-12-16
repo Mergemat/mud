@@ -36,7 +36,7 @@ fn guarded(v: Value) -> String {
         format!("clean({})", var(v))
     }
 }
-fn expression(op: &Op) -> String {
+fn expression(op: &Op, functions: &[Function]) -> String {
     match op {
         Op::Copy(v) => var(*v),
         Op::Unary(op, v) => format!("{}({})", op, var(*v)),
@@ -50,10 +50,13 @@ fn expression(op: &Op) -> String {
                 format!("({l} {op} {r}) * {scale:e}f")
             }
         }
-        Op::Call(i, args) => format!(
-            "fn{i}({})",
-            args.iter().copied().map(var).collect::<Vec<_>>().join(", ")
-        ),
+        Op::Call(i, args) => {
+            let mut values = args.iter().copied().map(var).collect::<Vec<_>>();
+            if functions[*i].uses_bins {
+                values.extend(["k".into(), "c".into(), "oppositeIndex".into()]);
+            }
+            format!("fn{i}({})", values.join(", "))
+        }
         Op::BinRead(field, index) => {
             let (component, which) = if let Some(f) = field.strip_prefix("other_") {
                 (f, "oppositeIndex")
@@ -88,13 +91,13 @@ fn expression(op: &Op) -> String {
     }
 }
 
-fn instruction(out: &mut String, indent: &str, inst: &Inst) {
+fn instruction(out: &mut String, indent: &str, inst: &Inst, functions: &[Function]) {
     let code = match inst {
         Inst::Def(v, op) => format!(
             "[[maybe_unused]] const {} {} = {};",
             ctype(v.ty),
             var(*v),
-            expression(op)
+            expression(op, functions)
         ),
         Inst::State(i, v) => format!("s{i}[c] = {};", guarded(*v)),
         Inst::Write(i, v) => format!("b{i}[c].write({});", guarded(*v)),
@@ -152,21 +155,32 @@ pub(super) fn kernel(p: &Program) -> String {
         writeln!(out, "    double ph{i}[2]{{}};").unwrap();
     }
     for (i, f) in p.functions.iter().enumerate() {
-        let args = f
+        let mut args = f
             .args
             .iter()
             .enumerate()
             .map(|(j, ty)| format!("[[maybe_unused]] {} a{j}", ctype(*ty)))
-            .collect::<Vec<_>>()
-            .join(", ");
+            .collect::<Vec<_>>();
+        if f.uses_bins {
+            args.extend(["int k".into(), "int c".into(), "int oppositeIndex".into()]);
+        }
+        let qualifier = if f.uses_bins { "" } else { "const " };
         writeln!(
             out,
-            "    inline {} fn{i}({args}) const noexcept {{",
-            ctype(f.result)
+            "    inline {} fn{i}({}) {qualifier}noexcept {{",
+            ctype(f.result),
+            args.join(", ")
         )
         .unwrap();
+        if f.uses_bins {
+            out.push_str(r#"        [[maybe_unused]] const float resolution = sampleRate / float(Spectral::n);
+        [[maybe_unused]] const float hopMs = float(Spectral::hop) * 1000.0f / sampleRate;
+        [[maybe_unused]] const auto& current = sp.source[k].channel[c];
+        [[maybe_unused]] const auto& opposite = sp.source[k].channel[oppositeIndex];
+"#);
+        }
         for inst in &f.body {
-            instruction(&mut out, "        ", inst);
+            instruction(&mut out, "        ", inst, &p.functions);
         }
         out.push_str("    }\n");
     }
@@ -192,7 +206,7 @@ pub(super) fn kernel(p: &Program) -> String {
     }
     for inst in &p.body {
         if matches!(inst,Inst::Def(v,_) if v.rate == Rate::Block) {
-            instruction(&mut out, "        ", inst);
+            instruction(&mut out, "        ", inst, &p.functions);
         }
     }
     // A smoothed value changes only for the duration of a ramp. Calculate
@@ -239,14 +253,20 @@ pub(super) fn kernel(p: &Program) -> String {
             if let Inst::Def(v, op) = inst
                 && v.rate == Rate::Control
             {
-                writeln!(out, "                {} = {};", var(*v), expression(op)).unwrap();
+                writeln!(
+                    out,
+                    "                {} = {};",
+                    var(*v),
+                    expression(op, &p.functions)
+                )
+                .unwrap();
             }
         }
         out.push_str("            }\n");
     }
     for inst in &p.body {
         if matches!(inst,Inst::Def(v,_) if v.rate == Rate::Frame) {
-            instruction(&mut out, "            ", inst);
+            instruction(&mut out, "            ", inst, &p.functions);
         }
     }
     if p.fft_size > 0 {
@@ -276,7 +296,7 @@ pub(super) fn kernel(p: &Program) -> String {
         }
         for inst in &p.body {
             if !matches!(inst,Inst::Def(v,_) if v.rate!=Rate::Channel) {
-                instruction(&mut out, "                    ", inst);
+                instruction(&mut out, "                    ", inst, &p.functions);
             }
         }
         out.push_str(
@@ -296,7 +316,7 @@ pub(super) fn kernel(p: &Program) -> String {
         for inst in &p.body {
             match inst {
                 Inst::Def(v, _) if v.rate != Rate::Channel => continue,
-                _ => instruction(&mut out, "                ", inst),
+                _ => instruction(&mut out, "                ", inst, &p.functions),
             }
         }
         out.push_str("                audio[c][frame] = out;\n            }\n");

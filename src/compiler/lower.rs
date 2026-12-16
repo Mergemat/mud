@@ -28,6 +28,7 @@ fn reserved(name: &Name, local_fn: bool) -> Result<()> {
             | "return"
             | "output"
             | "process"
+            | "spectral"
             | "view"
             | "include"
             | "tail"
@@ -300,6 +301,7 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
                     let idx = functions.len();
                     functions.push((name, args, body));
                     program.functions.push(Function {
+                        uses_bins: false,
                         args: args.iter().map(|a| a.1).collect(),
                         result: *result,
                         body: vec![],
@@ -312,6 +314,7 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
     }
     for (index, (name, args, body)) in functions.iter().enumerate() {
         let mut context = Body::new(&globals, &program.functions, true);
+        context.spectral = spectral;
         for (i, (arg, ty)) in args.iter().enumerate() {
             ensure_free(&context.locals, arg, true)?;
             context.locals.insert(
@@ -361,13 +364,43 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
             .iter_mut()
             .find(|row| row["name"] == name.text)
             .unwrap();
+        let uses_bins = spectral
+            && deps
+                .iter()
+                .any(|n| bin_variable(n).is_some() || bin_function(n).is_some() || n == "channel");
         row["deps"] = json!(deps);
         row["args"] = json!(
             args.iter()
                 .map(|(name, ty)| json!({"name":name.text,"type":ty.label()}))
                 .collect::<Vec<_>>()
         );
-        program.functions[index].body = context.ops;
+        let ops = context.ops;
+        program.functions[index].uses_bins = uses_bins;
+        program.functions[index].body = ops;
+    }
+    if spectral {
+        // Function declarations may be out of dependency order. Walk reverse
+        // call edges once, then lower the processing block at the correct rate.
+        let mut users = vec![Vec::new(); program.functions.len()];
+        let mut active = Vec::new();
+        for (i, f) in program.functions.iter().enumerate() {
+            if f.uses_bins {
+                active.push(i);
+            }
+            for op in &f.body {
+                if let Inst::Def(_, Op::Call(callee, _)) = op {
+                    users[*callee].push(i);
+                }
+            }
+        }
+        while let Some(id) = active.pop() {
+            for &user in &users[id] {
+                if !program.functions[user].uses_bins {
+                    program.functions[user].uses_bins = true;
+                    active.push(user);
+                }
+            }
+        }
     }
     let mut context = Body::new(&globals, &program.functions, false);
     context.spectral = spectral;
@@ -704,7 +737,7 @@ impl<'a> Body<'a> {
                 None => return Err(at.error("UNKNOWN_NAME", format!("unknown value '{name}'"))),
             },
         };
-        if self.pure {
+        if self.pure && !(self.spectral && name == "channel") {
             return Err(at.error(
                 "EFFECT",
                 format!("pass '{name}' explicitly to pure functions"),
@@ -773,7 +806,11 @@ impl<'a> Body<'a> {
             arity(self.functions[idx].args.len())?;
             self.deps.insert(name.to_owned());
             let mut values = Vec::with_capacity(args.len());
-            let mut rate = Rate::Block;
+            let mut rate = if self.functions[idx].uses_bins {
+                Rate::Channel
+            } else {
+                Rate::Block
+            };
             for (i, arg) in args.iter().enumerate() {
                 let v = self.expr(arg)?;
                 expect_type(&arg.span, self.functions[idx].args[i], v.ty)?;
