@@ -91,7 +91,7 @@ PY
   For example, its p99 is the median of per-run p99 values. Raw callback
   samples are unavailable for computing a combined percentile.
 - The deadline in nanoseconds is `1e9 × block / rate`. Each duration at or
-  above it counts as one miss. `mean_budget_pct`, `p99_budget_pct` and
+  above it counts as one miss. `mean_budget_pct`, `p99_budget_pct`, `p999_budget_pct` and
   `max_budget_pct` divide the indicated time by that deadline and multiply
   by 100. `realtime_x` divides the deadline by mean callback time.
   `ns_per_stereo_frame` divides mean callback time by block size.
@@ -99,7 +99,10 @@ PY
   of each metric across every run, including the worst single callback.
   `summary.deadline_misses` totals the measured misses even if they occur in
   only one run. `runs_p99_at_or_above_deadline` counts runs whose p99 reached
-  the deadline. No outliers are deleted.
+  the deadline. `p999` denotes the 99.9th percentile. At an 8192-point FFT
+  and a 16-frame block only 1 in 128 callbacks computes the transform, so
+  p99 alone can miss every hop. Read `callback_ns.p999` alongside the maximum
+  and miss count. No outliers are deleted.
 - `environment` records the OS, CPU, tool versions, executable and script
   hashes, wall-clock timer resolution and one-minute system load at the start
   and finish where available. The report excludes hostnames, local paths,

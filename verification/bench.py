@@ -24,7 +24,7 @@ RATES = (44100, 48000, 96000, 192000)
 BLOCKS = (32, 64, 128, 256, 512)
 MATRIX = ("Parallax", "Lumen", "Ember")
 PLUGINS = ("Parallax", "Trim", "Lumen", "Ember", "Filter", "Sideways", "Pulse")
-PERCENTILES = ("min", "p50", "p95", "p99", "max")
+PERCENTILES = ("min", "p50", "p95", "p99", "p999", "max")
 
 
 class MeasurementError(Exception):
@@ -201,6 +201,7 @@ def benchmark(call, case, index, args, plugin):
         "ns_per_stereo_frame": data["ns_per_stereo_frame"], "realtime_x": data["realtime_x"],
         "mean_budget_pct": data["mean_budget_pct"],
         "p99_budget_pct": times["p99"] * 100 / deadline,
+        "p999_budget_pct": times["p999"] * 100 / deadline,
         "max_budget_pct": times["max"] * 100 / deadline,
         "deadline_misses": misses, "warmup_blocks": warmup,
         "prepare_us": number(data["prepare_us"], "prepare time"),
@@ -223,7 +224,7 @@ def summarize(results, iterations):
                 f"non-reproducible checksum for {name}")
         key = {"plugin": name, "rate": rate, "block": block, "automated": automated}
         med = medians(runs, ("ns_per_stereo_frame", "realtime_x", "mean_budget_pct",
-                             "p99_budget_pct", "prepare_us"))
+                             "p99_budget_pct", "p999_budget_pct", "prepare_us"))
         med["callback_ns"] = medians([r["callback_ns"] for r in runs], (*PERCENTILES, "mean"))
         total = sum(r["deadline_misses"] for r in runs)
         high = max(r["max_budget_pct"] for r in runs)
@@ -234,7 +235,7 @@ def summarize(results, iterations):
         cells.append({**cell, "runs": runs})
         measured.extend({**key, **r} for r in runs)
     worst = {}
-    for field in ("ns_per_stereo_frame", "mean_budget_pct", "p99_budget_pct", "max_budget_pct"):
+    for field in ("ns_per_stereo_frame", "mean_budget_pct", "p99_budget_pct", "p999_budget_pct", "max_budget_pct"):
         row = max(measured, key=lambda r: r[field])
         worst[field] = {k: row[k] for k in ("plugin", "rate", "block", "automated", "repeat")}
         worst[field]["value"] = row[field]
@@ -244,6 +245,7 @@ def summarize(results, iterations):
         "timed_callbacks": len(measured) * iterations,
         "timed_stereo_frames": sum(r["block"] * iterations for r in measured),
         "faults": 0, "deadline_misses": misses, "all_deadlines_met": misses == 0,
+        "runs_p999_at_or_above_deadline": sum(r["p999_budget_pct"] >= 100 for r in measured),
         "runs_p99_at_or_above_deadline": sum(r["p99_budget_pct"] >= 100 for r in measured),
         "worst_run": worst, "reference": reference,
     }

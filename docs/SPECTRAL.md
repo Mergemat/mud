@@ -225,6 +225,13 @@ above the deadline. This is a wall-clock test on an ordinary shell process.
 Scheduling delays count. Repeat on a quiet machine before interpreting
 misses as a processor limit.
 
+The [paired run](../reports/fft.json) uses 65,536 callbacks in each of six repetitions per case. It compares
+the original single-stage implementation with commit `bdee000`. For Lumen at
+192 kHz, 32 frames, p99.9 fell from 64.23 to 42.31 µs. Two callbacks still
+exceeded 166.67 µs. At 8192 points the stress run dropped from 6144 misses
+to 95. These are measurements of that compiler pair on Apple Silicon.
+A desktop scheduler can pause a thread independently of the DSP cost.
+
 The generated FFT uses separate contiguous real and imaginary arrays,
 paired radix-2 stages and precomputed roots for each stage. The cost is
 larger generated code and about one extra byte of prepared scratch per

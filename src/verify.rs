@@ -15,7 +15,7 @@ fn distribution(mut ns: Vec<u64>) -> Value {
     ns.sort_unstable();
     let percentile = |frac: f64| ns[((ns.len() - 1) as f64 * frac).round() as usize];
     let mean = ns.iter().map(|v| *v as f64).sum::<f64>() / ns.len() as f64;
-    json!({"mean":mean,"min":ns[0],"p50":percentile(0.5),"p95":percentile(0.95),"p99":percentile(0.99),"max":ns.last()})
+    json!({"mean":mean,"min":ns[0],"p50":percentile(0.5),"p95":percentile(0.95),"p99":percentile(0.99),"p999":percentile(0.999),"max":ns.last()})
 }
 
 pub fn bench(
