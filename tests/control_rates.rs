@@ -67,6 +67,10 @@ fn call(dir: &Path, args: &[&str]) -> Value {
 }
 
 fn render(dir: &Path, block: &str, events: &[&str], tap: Option<&str>) -> Vec<u8> {
+    render_at(dir, "32000", block, events, tap)
+}
+
+fn render_at(dir: &Path, rate: &str, block: &str, events: &[&str], tap: Option<&str>) -> Vec<u8> {
     let mut args = vec![
         "render",
         "Rates.wave",
@@ -75,7 +79,7 @@ fn render(dir: &Path, block: &str, events: &[&str], tap: Option<&str>) -> Vec<u8
         "--seconds",
         "0.08",
         "--rate",
-        "32000",
+        rate,
         "--block",
         block,
         "--out",
@@ -91,6 +95,122 @@ fn render(dir: &Path, block: &str, events: &[&str], tap: Option<&str>) -> Vec<u8
     }
     assert_eq!(call(dir, &args)["faults"], 0);
     fs::read(dir.join("out.wav")).unwrap()
+}
+
+fn stereo(wav: &[u8]) -> impl Iterator<Item = [f32; 2]> + '_ {
+    let reader = hound::WavReader::new(wav).unwrap();
+    assert_eq!(reader.spec().channels, 2);
+    let mut samples = reader.into_samples::<f32>().map(Result::unwrap);
+    std::iter::from_fn(move || Some([samples.next()?, samples.next().unwrap()]))
+}
+
+#[test]
+fn bipolar_ramps_land_on_zero_even_after_retargeting() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::write(
+        dir.join("Rates.wave"),
+        r#"
+        plugin Cross "Zerc" {
+            param amount: Float = -1 in -1..1 smooth 1ms;
+            process {
+                output = select(channel == 0, amount, select(amount >= 0, 1, -1));
+            }
+        }
+    "#,
+    )
+    .unwrap();
+    let events = [
+        "0.001:amount=1",
+        "0.00125:amount=1", // Repeating the target must not restart the ramp.
+        "0.003:amount=-1",
+        "0.0045:amount=1",
+        "0.00475:amount=-1",
+        "0.005:amount=0.625",
+        "0.006:amount=-0.375",
+        "0.0065:amount=-0.125",
+    ];
+    let frames = render_at(dir, "48000", "32", &events, None);
+    for block in ["1", "257"] {
+        assert!(frames == render_at(dir, "48000", block, &events, None));
+    }
+    // Piecewise reference in integer eighths of full scale. At 71 the old
+    // additive ramp left -3.747e-16, delaying the sign change one sample.
+    let segments = [
+        (0, -8, -8),
+        (48, -8, 8),
+        (144, 8, -8),
+        (216, -8, 8),
+        (228, -4, -8),
+        (240, -5, 5),
+        (288, 5, -3),
+        (312, 1, -1),
+    ];
+    let mut zeros = vec![];
+    for (i, sample) in stereo(&frames).enumerate() {
+        let &(first, a, b) = segments.iter().rev().find(|seg| i >= seg.0).unwrap();
+        let step = (i - first + 1).min(48) as i32;
+        let expected = ((48 - step) * a + step * b) as f32 / (8.0 * 48.0);
+        if expected == 0.0 {
+            zeros.push(i);
+        }
+        let sign = if expected >= 0.0 { 1.0 } else { -1.0 };
+        assert_eq!(sample, [expected, sign], "frame {i}");
+    }
+    assert_eq!(zeros, [71, 167, 263, 335]);
+}
+
+#[test]
+fn extreme_endpoints_stay_finite_and_short_ramps_take_one_step() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::write(
+        dir.join("Rates.wave"),
+        r#"
+        plugin Range "Erng" {
+            param big: Float = -1.6e38 in -1.6e38..1.6e38 smooth 1ms;
+            param step: Float = 0 in -1..1 smooth 0.0001ms;
+            param slow: Float = 0 in 0..1 smooth 60s;
+            process {
+                observe longFade = slow;
+                output = select(channel == 0, big / 1.6e38, step);
+            }
+        }
+    "#,
+    )
+    .unwrap();
+    let events = [
+        "0.001:big=1.6e38",
+        "0.001:step=1",
+        "0.001:slow=1",
+        "0.003:big=-1.6e38",
+        "0.003:step=-1",
+    ];
+    let wav = render_at(dir, "48000", "31", &events, None);
+    let fade = render_at(dir, "48000", "31", &events, Some("longFade"));
+    for (i, ([value, step], slow)) in stereo(&wav).zip(stereo(&fade)).enumerate() {
+        let expected = match i {
+            0..48 => -1.0,
+            48..144 => ((i - 47).min(48) as f32 - 24.0) / 24.0,
+            _ => (24.0 - (i - 143).min(48) as f32) / 24.0,
+        };
+        assert!((value - expected).abs() <= f32::EPSILON, "frame {i}");
+        if expected == 0.0 {
+            assert_eq!(value, 0.0, "frame {i}");
+        }
+        assert_eq!(
+            step,
+            if i < 48 {
+                0.0
+            } else if i < 144 {
+                1.0
+            } else {
+                -1.0
+            }
+        );
+        let expected_slow = i.saturating_sub(47) as f32 / (60.0 * 48000.0);
+        assert_eq!(slow, [expected_slow; 2], "frame {i}");
+    }
 }
 
 // 31, 32, 33 straddle the hop boundary. Repeat some targets while a ramp

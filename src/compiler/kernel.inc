@@ -41,7 +41,7 @@ private:
     }
 
     struct Ramp {
-        double current = 0.0, step = 0.0;
+        double current = 0.0, start = 0.0, inverseLength = 1.0;
         float goal = 0.0f;
         int length = 1, remaining = 0;
         bool initialized = false;
@@ -50,19 +50,24 @@ private:
             initialized = false;
             remaining = 0;
             length = std::max(1, static_cast<int>(milliseconds * rate * 0.001 + 0.5));
+            inverseLength = 1.0 / length;
         }
         void target(float x) noexcept {
             if (!initialized) { current = goal = x; initialized = true; }
             else if (x != goal) {
+                start = current;
                 remaining = length;
                 goal = x;
-                step = (double(goal) - current) / double(length);
             }
         }
         inline float advance() noexcept {
             if (remaining != 0) {
+                // Opposite endpoints cancel exactly at the zero crossing.
+                // Even the longest ramp takes < 2^28 steps, so a Float times
+                // either integer weight fits in a double. Keep the unrounded
+                // position for a possible retarget on the next sample.
                 if (--remaining == 0) current = goal;
-                else current += step;
+                else current = (start * remaining + double(goal) * (length - remaining)) * inverseLength;
             }
             return static_cast<float>(current);
         }
