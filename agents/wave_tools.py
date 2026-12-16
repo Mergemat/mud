@@ -103,7 +103,7 @@ TOOLS = {}
 
 def tool(command, title, description, fields, required=(), outputs=None):
     name = "wave_" + command
-    read_only = command not in ("render", "generate", "audition", "focus")
+    read_only = command not in ("render", "generate", "audition", "focus", "test")
     if command in LAB_TOOLS:
         fields = dict(fields, **LAB_OPTIONS)
         outputs = dict(outputs or {}, plot="object")

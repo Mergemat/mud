@@ -151,7 +151,7 @@ class Stdio(Session):
         self.assertNotIn("wave_run", names)
         for tool in listing["tools"]:
             self.assertFalse(tool["inputSchema"]["additionalProperties"])
-            self.assertEqual(tool["annotations"]["readOnlyHint"], tool["name"] not in ("wave_generate", "wave_render", "wave_focus", "wave_audition"))
+            self.assertEqual(tool["annotations"]["readOnlyHint"], tool["name"] not in ("wave_generate", "wave_render", "wave_focus", "wave_audition", "wave_test"))
         self.rpc("tools/list", {"cursor": "bogus"}, error=-32602)
         self.rpc("tools/call", {"name": "wave_run"}, error=-32602)
         self.rpc("tools/call", {"name": "wave_check", "arguments": []}, error=-32602)
