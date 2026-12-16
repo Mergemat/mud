@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Example playback controls</title>
+<style>
+  body { color-scheme: light dark; color: CanvasText; background: Canvas; }
+</style>
+<button id="play" disabled>Play</button>
+<button id="dry" aria-pressed="false">Bypass</button>
+<select id="loop" aria-label="Embedded loop"></select>
+<button id="open">Open audio</button>
+<button id="save" disabled>Save WAV</button>
+<label>Volume <input id="volume" type="range" min="-60" max="0" step="1"></label>
+<output id="value"></output>
+<output id="status" aria-live="polite"></output>
+<script>
+  const p = parent.WavePlayer;
+  const control = id => document.getElementById(id);
+  for (const name of p.loops) control('loop').add(new Option(name));
+  control('play').onclick = p.toggle;
+  control('dry').onclick = () => p.setBypass(!p.state.bypass);
+  control('loop').onchange = e => p.select(e.target.selectedIndex);
+  control('volume').oninput = e => p.setGain(e.target.valueAsNumber);
+  control('open').onclick = p.open;
+  control('save').onclick = p.download;
+  p.subscribe(s => {
+    control('play').disabled = control('open').disabled = control('loop').disabled = !s.ready || s.busy;
+    control('play').textContent = s.playing ? 'Pause' : 'Play';
+    control('dry').setAttribute('aria-pressed', s.bypass);
+    control('loop').selectedIndex = s.index;
+    control('volume').value = s.gainDb;
+    control('value').textContent = s.gainDb === -60 ? 'Muted' : s.gainDb + ' dB';
+    control('save').disabled = !s.ready || s.rendering || s.busy;
+    control('status').textContent = s.status || s.name;
+  });
+  new ResizeObserver(() => p.resize(document.body.offsetHeight + 16)).observe(document.body);
+</script>

@@ -62,7 +62,7 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
                     sections(doc)
                         .map(|(title, _)| title)
                         .collect::<Vec<_>>()
-                        .join(" · ")
+                        .join(", ")
                 )
             })
             .collect::<Vec<_>>()
@@ -87,6 +87,14 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
         "band-test" | "band tests" | "band test" | "test bands" | "band assertions" | "gain_db" => {
             "Band assertions"
         }
+        "outside_db" | "out-of-band" | "leakage" => "Out-of-band power",
+        "waveplayer" | "player api" | "custom transport" => "Transport",
+        "bridge" | "declarations" | "typescript" | "wave" => "API",
+        "volume" | "loops" => "Player",
+        "pointer" | "keyboard" | "drag test" => "Interactions",
+        "numeric" | "focusin" | "focusout" => "Entry",
+        "download" | "export" | "save wav" => "Save WAV",
+        "mono" | "worst_mono" => "Mono compatibility",
         "validator" => "Native validation",
         "audioworklet" => "Playback tests",
         "webgl" | "glsl" => "Shaders",

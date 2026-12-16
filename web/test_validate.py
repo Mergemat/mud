@@ -198,7 +198,7 @@ class Validation(unittest.TestCase):
         self.assertIs(report["parameter_updated"], True)
         fixture = self.work / "alternate transport.html"
         original = lumen.read_text()
-        fixture.write_text(original.replace("selectClip(audioClip(decoded), selected.name);", ""))
+        fixture.write_text(original.replace("selectClip(audioClip(source.buffer, source.rate), selected.name);", ""))
         self.play(fixture, fail="WAV import")
         fixture.write_text(original.replace("load.focus();", "restore.hidden = false;"))
         self.play(fixture, fail="Demo restore")
@@ -231,6 +231,49 @@ class Validation(unittest.TestCase):
         page.write_text((self.lumen / "page.html").read_text().replace(engine, broken))
         self.verify(self.lumen, adapter=validator, web=page, fail="Bypass mismatch")
 
+    def test_loop_bank_and_custom_transport(self):
+        second = self.work / 'Keys & <tag> @@AUDIO@@.wav'
+        second.write_bytes(self.dry.read_bytes())
+        page = self.work / "custom.html"
+        self.cli("web", "examples/Lumen.wave", "--input", self.loop, "--input", second,
+                 "--transport", "examples/Transport.html", "--out", page)
+        self.verify(self.lumen, web=page)
+        original = page.read_text()
+        self.assertNotIn(str(self.work), original)
+        self.assertNotIn('<tag>', original)
+        broken = self.work / "changed-transport.html"
+        for before, after, error in [
+                ('data-rate="48000"', 'data-rate="48001"', 'embedded audio'),
+                ('Example playback controls', 'Other title', 'playback controls')]:
+            self.assertIn(before, original)
+            broken.write_text(original.replace(before, after, 1))
+            self.verify(self.lumen, web=broken, fail=error)
+        if sys.platform == "darwin":
+            report = self.play(page, script="""
+              const transport = document.getElementById("transport").contentDocument;
+              if (transport.getElementById("play").textContent !== 'Pause') throw Error('UI not subscribed');
+              const blob = await WavePlayer.render();
+              const samples = new DataView(await blob.arrayBuffer());
+              return [WavePlayer.loops, samples.getUint32(24,true), samples.byteLength];
+            """)
+            self.assertEqual(report['script'], [['loop', second.stem], 44100, 58 + 4410 * 8])
+            snap = subprocess.check_output([WAVE, "snapshot", page, "--no-image", "--json", "--fields",
+                  "player.transport.controls.0.role,player.transport.accessibility.unlabeled"], env=self.env)
+            self.assertIn(b'button', snap)
+            self.assertIn(b'[]', snap)
+
+    def test_reject_overwriting_inputs(self):
+        page = self.work / "own-transport.html"
+        page.write_text("<button>Play</button>")
+        for args in [["--out", page], ["--out", self.work / "result.html", "--save", page],
+                     ["--out", self.loop], ["--out", self.dry]]:
+            proc = subprocess.run([WAVE,"web","examples/Trim.wave","--transport",page,"--input",
+                                   self.loop,"--input",self.dry,*args], cwd=ROOT, env=self.env, capture_output=True)
+            self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(page.read_text(), "<button>Play</button>")
+        self.assertEqual(self.dry.read_bytes()[:4], b"RIFF")
+        self.assertEqual(self.loop.read_bytes()[:4], b"RIFF")
+
     def test_reject_unproven_or_changed_product(self):
         page = (self.lumen / "page.html").read_text()
         broken = self.work / "stale.html"
@@ -241,6 +284,7 @@ class Validation(unittest.TestCase):
             ('"id":"depth"', '"id":"stale"', 'params'),
             ('["depth",', '["other",', 'control IDs'),
             ('srcdoc="', 'srcdoc=" ', 'embedded editor'),
+            ('data-rate="44100"', 'data-rate="44101"', 'embedded audio'),
             ('class WaveEngine', 'throw Error("never execute"); class WaveEngine', 'Preview engine'),
             ('application/octet-stream">AGFz', 'application/octet-stream">AAAA', 'WebAssembly'),
         ]:
@@ -253,7 +297,7 @@ class Validation(unittest.TestCase):
         broken.write_text(page + receipt)
         self.verify(self.lumen, web=broken, fail="ambiguous")
         with broken.open("wb") as f:
-            f.truncate(337 * 1024 * 1024)
+            f.truncate(385 * 1024 * 1024)
         self.verify(self.lumen, web=broken, fail="at most")
 
     def test_probe_format_and_reference_comparison(self):

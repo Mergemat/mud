@@ -5,10 +5,28 @@
   const file = get('file'), load = get('load'), restore = get('restore');
   const ids = JSON.parse(get('ids').textContent);
   const bpm = Number(get('loop').dataset.bpm);
+  const info = JSON.parse(get('wave-product').textContent);
+  const save = get('save'), demos = get('demos');
+  const loops = Object.freeze(info.loops || ['Demo loop']);
+  const listeners = new Set();
   const values = new Float32Array(ids.length);
-  const status = message => { get('status').textContent = message; };
+  const status = message => { get('status').textContent = message; notify(); };
   let wave, host, demo, clip, module, graph;
-  let playing = false, busy = false, dry = false;
+  let playing = false, busy = false, dry = false, rendering = false, selectedLoop = 0;
+
+  function current() {
+    return {
+      ready: !play.disabled, busy, playing, rendering, bypass: dry, gainDb: gain.valueAsNumber,
+      index: selectedLoop, name: get('name').textContent, status: get('status').textContent,
+      duration: clip?.duration || 0, rate: clip?.rate || 0, bpm: bpm || null,
+      time: graph?.start != null ? Math.max(0, graph.context.currentTime - graph.start) % clip.duration : 0
+    };
+  }
+  function notify() {
+    for (const subscriber of listeners) {
+      try { subscriber(current()); } catch (error) { console.error(error); }
+    }
+  }
 
   function decode(id) {
     const text = get(id).textContent;
@@ -22,31 +40,37 @@
   class LoopError extends Error {}
 
   function audioClip(buffer, rate = buffer.sampleRate) {
-    return { buffer, duration: buffer.length / rate, playbackRate: rate / buffer.sampleRate };
+    return { buffer, rate, duration: buffer.length / rate, playbackRate: rate / buffer.sampleRate };
   }
 
-  // The embedded source is raw interleaved float32. No file URL fetch and no
-  // dependence on the browser's support for extensible float WAV containers.
-  function embeddedLoop() {
-    const rate = Number(get('loop').dataset.rate);
-    if (!Number.isInteger(rate) || rate < 8000 || rate > 192000) {
-      throw new LoopError('Rebuild the preview with a loop between 8 and 192 kHz.');
-    }
-    const bytes = decode('loop');
-    const samples = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
+  function allocate(numberOfChannels, length, rate) {
     // Let the browser convert the original rate to the live context rate.
     // Engines with a narrower AudioBuffer range can carry the same samples
     // at a common rate and recover the source clock via playbackRate.
     let buffer;
     for (const sampleRate of new Set([rate, 48000, 44100])) {
       try {
-        buffer = new AudioBuffer({ numberOfChannels: 2, length: samples.length / 2, sampleRate });
+        buffer = new AudioBuffer({ numberOfChannels, length, sampleRate });
         break;
       } catch { /* Try the next supported buffer rate. */ }
     }
     if (!buffer) {
       throw new LoopError('This browser could not allocate the loop. Rebuild with a shorter 44.1 or 48 kHz WAV.');
     }
+    return buffer;
+  }
+
+  // The embedded source is raw interleaved float32. No file URL fetch and no
+  // dependence on the browser's support for extensible float WAV containers.
+  function embeddedLoop(i = 0) {
+    const id = i === 0 ? 'loop' : 'loop' + i;
+    const rate = Number(get(id).dataset.rate);
+    if (!Number.isInteger(rate) || rate < 8000 || rate > 192000) {
+      throw new LoopError('Rebuild the preview with a loop between 8 and 192 kHz.');
+    }
+    const bytes = decode(id);
+    const samples = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
+    const buffer = allocate(2, samples.length / 2, rate);
     for (let ch = 0; ch < 2; ++ch) {
       const out = buffer.getChannelData(ch);
       for (let i = 0; i < out.length; ++i) {
@@ -68,15 +92,20 @@
     get('head').style.left = (100 * t / clip.duration) + '%';
   }
 
-  function selectClip(next, name) {
+  function selectClip(next, name, index = -1) {
     clip = next;
-    restore.hidden = clip === demo;
+    selectedLoop = index;
+    demos.hidden = index < 0 || loops.length < 2;
+    demos.selectedIndex = index;
+    get('name').hidden = !demos.hidden;
+    restore.hidden = index >= 0;
     get('name').textContent = get('name').title = name;
     get('head').hidden = get('elapsed').hidden = clip.duration < 1;
     get('duration').textContent = clip.duration < 1
       ? Math.max(1, Math.round(clip.duration * 1000)) + ' ms' : clock(clip.duration);
     position(0);
-    sourceDisplay(clip);
+    if (!info.transport_sha256) sourceDisplay(clip);
+    notify();
   }
 
   // This is a measurement of the source file, independent of the monitor,
@@ -234,6 +263,7 @@
 
   function showPlaying(value) {
     playing = value;
+    notify();
     play.classList.toggle('playing', value);
     play.querySelector('span').textContent = value ? 'Pause' : 'Play';
     setSpectrum(value && !!host.spectrumActive);
@@ -361,6 +391,7 @@
     const label = muted ? 'Muted' : String(db).replace('-', '−') + ' dB';
     get('db').textContent = label;
     gain.setAttribute('aria-valuetext', label);
+    notify();
     if (playing) ramp(muted ? 0 : 10 ** (db / 20));
   }
 
@@ -378,6 +409,7 @@
   async function action(run) {
     if (busy || !wave) return;
     busy = true;
+    demos.disabled = save.disabled = true;
     document.querySelector('.deck').setAttribute('aria-busy', 'true');
     status('');
     try { await run(); }
@@ -388,55 +420,157 @@
     } finally {
       document.querySelector('.deck').removeAttribute('aria-busy');
       busy = false;
+      demos.disabled = false;
+      save.disabled = !clip || rendering;
+      notify();
     }
   }
 
-  play.addEventListener('click', () => action(async () => {
-    if (playing) return pause();
-    if (graph) {
-      // A queued pre-pause peak must not light a freshly cleared display.
-      graph.send({ transportId: ++graph.transportId });
-      await graph.context.resume();
-    } else await start();
-    if (graph?.context.state !== 'running') throw new Error('Audio context unavailable');
-    showPlaying(true);
-    volume();
-  }));
-  gain.addEventListener('input', volume);
-  bypass.addEventListener('click', () => {
-    dry = !dry;
+  function toggle() {
+    return action(async () => {
+      if (playing) return pause();
+      if (graph) {
+        // A queued pre-pause peak must not light a freshly cleared display.
+        graph.send({ transportId: ++graph.transportId });
+        await graph.context.resume();
+      } else await start();
+      if (graph?.context.state !== 'running') throw new Error('Audio context unavailable');
+      showPlaying(true);
+      volume();
+    });
+  }
+  function setBypass(value) {
+    dry = !!value;
     bypass.setAttribute('aria-pressed', String(dry));
     graph?.send({ bypass: dry });
-  });
-  load.addEventListener('click', () => { if (!busy && wave) file.click(); });
-  file.addEventListener('change', () => action(async () => {
-    const selected = file.files[0];
-    file.value = '';
+    notify();
+  }
+  function choose(index) {
+    if (!Number.isInteger(index) || index < 0 || index >= loops.length)
+      throw new RangeError('Unknown loop');
+    return action(async () => {
+      const next = index === 0 ? demo : embeddedLoop(index);
+      await pause();
+      dispose();
+      selectClip(next, loops[index], index);
+    });
+  }
+
+  function pick() { if (!busy && wave) file.click(); }
+  function openFile(selected) {
+    return action(() => importAudio(selected));
+  }
+  async function importAudio(selected) {
     if (!selected) return;
     await pause();
     status('Loading audio…');
     try {
-      const decoder = new OfflineAudioContext(2, 1, 48000);
-      const decoded = await decoder.decodeAudioData(await selected.arrayBuffer());
-      if (!decoded.length) throw new Error('Empty audio');
+      const data = await selected.arrayBuffer();
+      let source = await waveSource(data, allocate);
+      if (!source) {
+        const decoder = new OfflineAudioContext(2, 1, 48000);
+        const buffer = await decoder.decodeAudioData(data);
+        if (!buffer.length) throw new Error('Empty audio');
+        source = { buffer, rate: buffer.sampleRate };
+      }
       dispose();
-      selectClip(audioClip(decoded), selected.name);
+      selectClip(audioClip(source.buffer, source.rate), selected.name);
       status('');
     } catch {
       status('Could not read that file. Choose a supported audio file such as WAV or MP3.');
     }
-  }));
-  restore.addEventListener('click', () => action(async () => {
-    await pause();
-    dispose();
-    selectClip(demo, 'Demo loop');
+  }
+  file.addEventListener('change', () => {
+    const selected = file.files[0];
+    file.value = '';
+    openFile(selected);
+  });
+  function acceptDrop(element) {
+    const canLoad = e => !e.defaultPrevented && e.dataTransfer?.types?.includes('Files');
+    element.addEventListener('dragover', e => {
+      if (canLoad(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; }
+    });
+    element.addEventListener('drop', e => {
+      if (canLoad(e)) { e.preventDefault(); openFile(e.dataTransfer.files[0]); }
+    });
+  }
+
+  async function render() {
+    if (!clip || rendering || busy) throw new Error('Player is not ready to export.');
+    const { buffer, rate } = clip, params = values.slice(), bypass = dry;
+    save.disabled = rendering = true;
+    notify();
+    try {
+      module ||= await WebAssembly.compile(decode('wasm'));
+      return await waveRender({ module, values: params, bpm, buffer, rate, bypass });
+    } finally {
+      rendering = false;
+      save.disabled = busy;
+      notify();
+    }
+  }
+  async function download() {
+    if (!clip || rendering || busy) return;
+    const name = get('name').textContent;
+    const label = (selectedLoop >= 0 ? name : name.replace(/\.[^.]+$/, '')).replace(/[\\/:*?"<>|]/g, '-');
+    status('Rendering WAV…');
+    try {
+      const blob = await render();
+      const link = document.createElement('a');
+      link.download = label + ' - ' + info.name + '.wav';
+      link.href = URL.createObjectURL(blob);
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+      status('');
+    } catch (error) {
+      status(error.message || 'Could not save WAV.');
+    }
+  }
+
+  play.addEventListener('click', toggle);
+  gain.addEventListener('input', volume);
+  bypass.addEventListener('click', () => setBypass(!dry));
+  load.addEventListener('click', pick);
+  save.addEventListener('click', download);
+  restore.addEventListener('click', async () => {
+    await choose(0);
     load.focus();
-  }));
+  });
+  demos.addEventListener('change', () => choose(demos.selectedIndex));
+  for (const label of loops) demos.add(new Option(label));
+
+  // A separate transport document can control playback without depending
+  // on the generated controls, the worklet protocol or WebAssembly memory.
+  window.WavePlayer = Object.freeze({
+    loops, get state() { return current(); },
+    subscribe(callback) {
+      callback(current());
+      listeners.add(callback);
+      return () => listeners.delete(callback);
+    },
+    toggle, select: choose, open: pick, openFile, setBypass, render, download,
+    setGain(db) {
+      if (!Number.isFinite(db)) throw new TypeError('Expected gain in dB');
+      gain.valueAsNumber = db;
+      volume();
+    },
+    resize(height) {
+      if (!Number.isFinite(height) || height < 0) throw new RangeError('Expected height in pixels');
+      const frame = get('transport');
+      if (frame) frame.style.height = height + 'px';
+    }
+  });
   window.addEventListener('pagehide', dispose);
   window.addEventListener('load', () => {
     try {
       const editor = get('editor').contentWindow;
       const api = editor.Wave;
+      acceptDrop(window);
+      acceptDrop(editor);
+      const strip = get('transport');
+      if (strip) acceptDrop(strip.contentWindow);
       // Previously emitted editor.html files carried the transport on Wave.
       const adapter = editor[Symbol.for('wave.host')] ?? api;
       if (typeof adapter?.receive !== 'function' || typeof api?.subscribe !== 'function' ||
@@ -452,9 +586,10 @@
         if (playing) setSpectrum(event.detail === true);
       });
       demo = embeddedLoop();
-      selectClip(demo, 'Demo loop');
+      selectClip(demo, loops[0], 0);
       volume();
-      play.disabled = false;
+      play.disabled = save.disabled = false;
+      notify();
     } catch (error) {
       status(error instanceof LoopError ? error.message :
         'The editor or loop could not load. Rebuild the preview with matching files.');

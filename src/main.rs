@@ -116,7 +116,7 @@ enum Action {
         #[command(flatten)]
         options: product::Validation,
     },
-    /// Emit a standalone editor preview
+    /// Emit an editor preview (.html) or its TypeScript declarations (.d.ts)
     Ui {
         file: PathBuf,
         #[arg(long, default_value = "out/editor.html")]
@@ -131,8 +131,12 @@ enum Action {
 
         #[arg(long, default_value = "out/play.html")]
         out: PathBuf,
+        /// One WAV per demo loop. Repeat to embed selectable sources
         #[arg(long)]
-        input: Option<PathBuf>,
+        input: Vec<PathBuf>,
+        /// Optional standalone HTML for custom playback controls
+        #[arg(long)]
+        transport: Option<PathBuf>,
     },
     /// Inspect a .wave editor or a built player .html in WebKit
     Snapshot {
@@ -669,8 +673,17 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
 
         Ui { file, out } => {
             let c = compiler::compile(file)?;
-            protect_editor(&c, out)?;
-            audio::write_file(out, product::editor(&c)?)?;
+            let text = if out.to_string_lossy().ends_with(".d.ts") {
+                protect(file, out)?;
+                if let Some(view) = &c.view {
+                    protect(view, out)?;
+                }
+                product::editor_types(&c)
+            } else {
+                protect_editor(&c, out)?;
+                product::editor(&c)?
+            };
+            audio::write_file(out, text)?;
             json!({"name":c.name,"output":out})
         }
         Web {
@@ -678,13 +691,15 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             out,
             input,
             bpm,
+            transport,
         } => {
             let c = compiler::compile(file)?;
             protect_editor(&c, out)?;
-            if let Some(p) = input {
+            for p in input.iter().chain(transport) {
                 protect(p, out)?;
+                display.protect_input(p)?;
             }
-            product::web(&c, out, input.as_deref(), *bpm)?
+            product::web(&c, out, input, *bpm, transport.as_deref())?
         }
         Snapshot {
             file,

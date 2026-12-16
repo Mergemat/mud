@@ -8,13 +8,14 @@ From the repository root, build the example and open the resulting HTML file dir
 
 Copy just that file to another computer. It contains the editor, a ten-second stereo demo, the compiled DSP and the player. Playback needs no server, browser extension, network connection or installed Wave tools.
 
-To embed a different loop, pass `--input path/to/loop.wav` at build time. The CLI accepts supported mono and stereo WAV formats at integer sample rates from 8,000 to 192,000 Hz. It converts the samples to stereo float32 and keeps the original rate and frame count. Short loops keep the HTML small. After base64 encoding, one second adds about 500 KiB at 48 kHz or 1,000 KiB at 96 kHz.
+Pass `--input loop.wav` once to replace the demo. Repeat it for a menu of recordings. Each label is the filename without its extension. Wave accepts up to 24 million frames total across the embedded WAVs. Each keeps its frame count and rate, 8–192 kHz. One second of stereo float32 adds about 500 KiB at 48 kHz or 1,000 KiB at 96 kHz after base64 encoding. A large HTML file needs additional memory when opened.
 
 ## Listening
 
 - **Play** starts audio on a user gesture. **Pause** freezes the loop and effect state. Press Play to resume. The moving line shows the loop position.
 - **Bypass** crossfades to the original signal over 8 ms. The effect keeps running so its delay lines and modulation stay current. The player continuously delays the dry signal by the kernel's reported latency, even with bypass off. This keeps both sides aligned through the transition. Lumen adds 2,048 samples and Ember adds 72.
-- **Load audio** selects a local file using the browser's audio decoder. The picker accepts audio, including WAV, AIFF, MP3, M4A, FLAC and Ogg. Support depends on the browser. The player decodes locally to 48 kHz. The new source starts paused and loops when played. The return button restores the embedded loop. Neither action changes the saved HTML. Unsupported files leave the previous clip available.
+- **Load audio** opens a local file. Dropping one on the page works too, unless your own view handles the drop first. The player reads mono and stereo PCM (8, 16, 24 or 32 bit) and float (32 or 64 bit) WAVs directly. Browser codecs for formats such as AIFF, MP3, M4A, FLAC and Ogg vary by engine and decode at 48 kHz. Loading pauses playback. Unsupported files leave the previous clip available. The return button restores the first embedded recording. Neither action writes to the page on disk.
+- **Save WAV** renders one pass of the selected recording through the processor with the current settings. See [Exporting audio](#exporting-audio) below.
 - **Output gain** starts at −12 dB and goes up to 0 dB. The left endpoint mutes. This monitor level comes after the plugin, its meters and bypass. It does not alter the effect's controls or audio files. Gain changes fade over 12 ms. Use Tab to reach the controls, Space or Return on buttons and arrow keys on the gain slider.
 
 The upper amber trace shows the left source channel. The lower cyan trace shows the right. Both use one linear scale fitted to the louder channel, with separate zero lines and red ticks above ±1. Hover or focus the waveform to read the source interval in milliseconds, sample peak and RMS in dBFS. Arrows step through intervals. Shift moves ten at a time, Page Up and Page Down move 100, Home and End jump to the edges and Escape dismisses the readout.
@@ -22,6 +23,42 @@ The upper amber trace shows the left source channel. The lower cyan trace shows 
 The player measures each decoded source sample once, before processing or resampling. It divides each channel into up to 1,600 non-overlapping windows and shows the signed extrema. Mono loads use the same data on both lanes. Values are independent of bypass and listening gain. Use `wave analyze` on a saved render for output true peak and integrated loudness.
 
 The player silences non-finite samples and clamps each channel to ±1 before the listening gain, including in bypass. The stereo peak report and scope use the same signal as the full-rate analyzer, before this listening clamp. A 1.5 peak remains measurable at +3.52 dBFS. Keep the device volume low for the first listen. For a complete unclipped float recording, use `./wave render`.
+
+## Exporting audio
+
+Save WAV starts from reset and removes the processor's declared latency. The file is stereo float32 at the selected recording's rate, up to 24 million frames. The render preserves the frame count. Include silence at the end to keep echoes. Bypass exports the decoded source. The player's output gain, ±1 listening clamp, current play position and accumulated delay memory do not affect the file. Monitor exported audio at a low level first because float audio can exceed 0 dBFS.
+
+A fresh WebAssembly instance uses the same DSP as playback. Offline processing runs in a worker where the browser allows it. The fallback periodically yields the main thread. For a reproducible equivalent using the CLI, match the controls and tempo and align the output.
+
+```sh
+./wave generate demo --seconds 5 --out out/Keys.wav
+./wave render examples/Parallax.wave --input out/Keys.wav --align --out out/Keys-wet.wav
+```
+
+## Custom playback controls
+
+To give a single-file demo its own transport, supply a second, self-contained HTML document up to 8 MiB. [Transport.html](../examples/Transport.html) is a working example. The same editor continues to work in a DAW and has no transport dependency.
+
+```sh
+./wave generate pink --seconds 2 --out out/Noise.wav
+./wave web examples/Parallax.wave --input out/Keys.wav --input out/Noise.wav \
+  --transport examples/Transport.html --out out/Player.html
+./wave validate examples/Parallax.wave --web out/Player.html --play
+./wave ui examples/Parallax.wave --out out/Wave.d.ts
+```
+
+Use the public `parent.WavePlayer` from the transport document. Its frame replaces the stock controls. It starts at 96 CSS pixels high. The initial callback to `subscribe` runs immediately. Disable play until `state.ready` and during `state.busy`. Check `state.rendering` before exporting. Read `state.status` to show load errors. No build step or library is needed to subscribe. For a small starting point run `wave guide transport`.
+
+| Task | Interface |
+| --- | --- |
+| Observe | `state` and `subscribe(fn)` with an unsubscribe result. Time and duration are seconds. The rate is Hz. |
+| Choose | `loops` and `select(i)` for embedded recordings from zero. Local files have index −1. `open()` shows the picker and `openFile(file)` loads a supplied File. |
+| Listen | `toggle()`, `setBypass(boolean)`, `setGain(db)` in −60 to 0, with −60 muted. Start playback or the picker from a user gesture. |
+| Export | `download()` for a file or `await render()` for a Blob. |
+| Fit | `resize(height)` in CSS pixels. |
+| Verify | `wave snapshot out/Player.html --out out/player.png --fields player.transport.controls.label,player.transport.accessibility.unlabeled` lists the custom controls and any missing labels. `wave validate … --web … --play` tests the player and samples. |
+
+The [public TypeScript declarations](../ui/wave.d.ts) cover the web player and editor. Generating them from `wave ui` specializes control names. Changing your `.wave` parameter list requires regenerating the declarations. Keep changes to your own source files. Rebuilding replaces the generated player.
 
 ## Validate an exported player
 
@@ -34,7 +71,7 @@ Use a trusted local HTML product and its Wave source. The validator needs Node w
 
 Pass the same tempo to both commands or omit it from both. At 96 BPM, `Wave.tempo.beatMs` is 625. An unset tempo gives `hasTempo: false`, a fallback of 120 BPM and 500 ms per quarter note. The validator reports this as `bpm: 0`, `effective_bpm: 120` and `has_tempo: false`. An explicitly supplied 120 BPM sets `has_tempo: true`.
 
-Validation checks product identity, kernel and editor fingerprints, the ordered control schema, the embedded WebAssembly digest, tempo and reported latency. It compares 24,000 stereo frames of a fresh 48 kHz probe against the native kernel at default controls in 128-frame blocks. This test is independent of the chosen listening loop. The raw render includes startup latency. It must have no non-finite outputs or recovered faults, `max_abs` under 0.0001 and `rms` under 0.000005, measured before listening protection.
+Validation checks product identity, kernel and editor fingerprints, the ordered control schema, the embedded WebAssembly digest, tempo and reported latency. New exports also include digests of the serialized loop rates and samples and any custom transport. These detect accidental changes to bundled data. It compares 24,000 stereo frames of a fresh 48 kHz probe against the native kernel at default controls in 128-frame blocks. This test is independent of the chosen listening loop. The raw render includes startup latency. It must have no non-finite outputs or recovered faults, `max_abs` under 0.0001 and `rms` under 0.000005, measured before listening protection.
 
 For `bypass` the validator requires the embedded audio engine to match the local SDK exactly. It runs that SDK engine in settled bypass and checks every stereo sample against the input delayed by `latency_samples` with initial silence and the same ±1 clamp. The expected `bypass_max_abs` is zero. This check runs the embedded WebAssembly. It never evaluates JavaScript taken from the HTML. It does not exercise the editor, the browser's audio graph or the 8 ms crossfade. The browser and transition tests below cover those paths.
 
@@ -145,11 +182,16 @@ python3 -B web/test.py
 python3 -B web/test.py --browser
 python3 -B web/test_validate.py
 python3 -B ui/runner/test.py
+node web/tests/source.cjs
+WAVE="$PWD/target/release/wave" node web/tests/export.cjs --browser
+node verification/types/check.mjs
 ```
 
 The first command uses Node to run the WebAssembly bytes extracted from each HTML file. It compares 480,000 stereo frames per plugin against the native C++ renderer at 48 kHz with 128-frame blocks. Parallax and Trim exercise sample-offset edits, Pulse syncs to 96 BPM, Ember runs at 4× internally and Lumen processes stereo spectra. NumericState exercises stereo state without parameters. MathProbe uses the math library and two 60-second delay buffers. Glass uses a unity spectral mask to test the 2,048-sample delay, including both bypass transitions. Spread checks the 8,192-point transform with an extra 256 samples of scheduling latency through 192 kHz. The tests also cover reset, memory stability, output protection, meter back pressure, history wraparound and subscriber changes, a 16 kHz context rate, reproducible builds and preservation of the previous page on invalid input.
 
 The second command adds headless Chromium and WebKit using Playwright Core 1.64.0 and its pinned browser builds under `.tools/web/`. Initial tool downloads need a connection. With the toolchain cached, set `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` to skip the browser installer. The tests open `file:` URLs with networking disabled, measure audio through a silent test sink, exercise current and legacy editor interfaces, cancel a pointer gesture, load a short 44.1 kHz mono WAV, and check tempo, transport state, gain, bypass, fallback audio and small-screen layout. A 16 kHz stereo tone with unequal, opposite-polarity channels verifies full-rate FFT bins, unclipped raw samples, gain and bypass, live subscriptions and pause/resume. The tests do not change system volume.
+
+The source tests compare exact samples and rates for 90 combinations, including extensible WAVs with unused low bits. The export tests compare processor output against native rendering at the source rate. They cover worker and fallback rendering, variable latency, bypass, float headroom and recording boundaries. The type tests check control IDs and value types in strict TypeScript.
 
 The validator tests accept matching exports and reject stale products, incorrect tempos, altered payloads, oversized pages, a missing dry delay and sample errors, including the last right-channel sample. On macOS they also exercise the offline WebKit player, the compatibility path, missing control and bypass messages and reversed bypass polarity. The final command exercises the macOS WebKit snapshot runner, including interrupted gestures and replay of audio, spectra and tempo in current and older editors.
 

@@ -38,6 +38,25 @@ pub fn command_output(cmd: &mut Command) -> Result<Output> {
 
 pub(crate) const DEFAULT_VIEW: &str = include_str!("../ui/default.html");
 
+/// A script can use this declaration from tsc, a language server or a JS
+/// project with checkJs. Only expose knobs that exist in this processor.
+pub fn editor_types(c: &Compiled) -> String {
+    let ids = if c.params.is_empty() {
+        "never".into()
+    } else {
+        c.params
+            .iter()
+            .map(|p| json!(p.id).to_string())
+            .collect::<Vec<_>>()
+            .join(" | ")
+    };
+    include_str!("../ui/wave.d.ts").replacen(
+        "type WaveId = string;",
+        &format!("type WaveId = {ids};"),
+        1,
+    )
+}
+
 fn editor_parts(c: &Compiled) -> Result<(String, String)> {
     let page = match &c.view {
         Some(path) => {
@@ -164,21 +183,57 @@ pub fn build(c: &Compiled, out: &Path) -> Result<Value> {
     )
 }
 
-pub fn web(c: &Compiled, out: &Path, input: Option<&Path>, bpm: Option<f64>) -> Result<Value> {
+pub fn web(
+    c: &Compiled,
+    out: &Path,
+    inputs: &[PathBuf],
+    bpm: Option<f64>,
+    transport: Option<&Path>,
+) -> Result<Value> {
     let tmp = tempfile::tempdir()?;
     emit(c, tmp.path())?;
+    let model = tmp.path().join("metadata.json");
+    let mut schema: Value = serde_json::from_slice(&fs::read(&model)?)?;
     if let Some(tempo) = bpm {
-        let model = tmp.path().join("metadata.json");
-        let mut schema: Value = serde_json::from_slice(&fs::read(&model)?)?;
         schema["bpm"] = json!(tempo);
-        write_file(&model, serde_json::to_vec(&schema)?)?;
     }
     let wav = tmp.path().join("loop.wav");
-    let audio = match input {
-        Some(p) => Audio::read(p)?,
-        None => Audio::generate("demo", 10., 48000, 1000., 0.45, 1)?,
-    };
-    audio.write(&wav)?;
+    if inputs.is_empty() {
+        Audio::generate("demo", 10., 48000, 1000., 0.45, 1)?.write(&wav)?;
+    } else {
+        let mut names = Vec::with_capacity(inputs.len());
+        let mut frames = 0;
+        for (i, p) in inputs.iter().enumerate() {
+            let audio = Audio::read(p).with_context(|| format!("reading {}", p.display()))?;
+            frames += audio.frames();
+            ensure!(
+                frames <= crate::audio::MAX_FRAMES,
+                "combined demo audio exceeds {} frames, shorten the loops with wave listen",
+                crate::audio::MAX_FRAMES
+            );
+            let path = if i == 0 {
+                wav.clone()
+            } else {
+                tmp.path().join(format!("loop{i}.wav"))
+            };
+            audio.write(&path)?;
+            names.push(p.file_stem().unwrap_or_default().to_string_lossy());
+        }
+        if inputs.len() > 1 {
+            schema["loops"] = json!(names);
+        }
+    }
+    if let Some(html) = transport {
+        ensure!(
+            html.metadata()?.len() <= 8 * 1024 * 1024,
+            "transport HTML exceeds 8 MiB"
+        );
+        let page = fs::read_to_string(html).context("reading transport HTML")?;
+        ensure!(!page.trim().is_empty(), "empty transport HTML");
+        write_file(&tmp.path().join("transport.html"), page)?;
+        schema["transport"] = json!(true);
+    }
+    write_file(&model, serde_json::to_vec(&schema)?)?;
     fs::create_dir_all(parent_dir(out))?;
     let path = std::path::absolute(out)?;
     let resources = Resources::stage(sdk::WEB)?;
@@ -188,7 +243,10 @@ pub fn web(c: &Compiled, out: &Path, input: Option<&Path>, bpm: Option<f64>) -> 
             .arg(&wav)
             .arg(&path),
     )?;
-    Ok(json!({"output":path,"bytes":path.metadata()?.len(),"bpm":bpm}))
+    Ok(
+        json!({"output":path,"bytes":path.metadata()?.len(),"bpm":bpm,
+        "loops":inputs.len().max(1), "custom_transport":transport.is_some()}),
+    )
 }
 
 #[derive(clap::Args)]

@@ -144,6 +144,28 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual((report["geometry"]["width"], report["geometry"]["height"]), (900, 560))
         self.assertNotIn("screenshot", report)
 
+    def test_published_interactions_and_entry(self):
+        guide = (HERE.parents[1] / "guide" / "views.md").read_text()
+
+        def sample(topic, language):
+            section = guide.split("## " + topic + "\n", 1)[1].split("\n## ", 1)[0]
+            return section.split("```" + language + "\n", 1)[1].split("```", 1)[0]
+
+        body = PAGE.split("<body>", 1)[0].replace("BRIDGE", (HERE.parent / "bridge.js")
+              .read_text().replace("__WAVE_SCHEMA__", json.dumps(SCHEMA))) + "<body>"
+        page = self.root / "guide.html"
+        for topic, test in [("Gestures", "Interactions"), ("Entry", "Entry")]:
+            page.write_text(body + sample(topic, "html"))
+            script = "const value=await (async()=>{\n" + sample(test, "js") + "\n})();return [value,edits]"
+            value, edits = self.editor(page=page, script=script)["script"]
+            turns = [change for change, _id in edits if change != "set"]
+            if test == "Interactions":
+                self.assertGreater(value["dragged"], value["end"])
+                self.assertEqual(turns, ["begin", "end", "begin", "end"])
+            else:
+                self.assertEqual(value, 0.25)
+                self.assertEqual(turns, ["begin", "end"])
+
     def test_unstyled_drag_capture_keyboard_and_host_automation(self):
         data = self.editor(script="""
             const a = document.body.appendChild(document.createElement('div'));

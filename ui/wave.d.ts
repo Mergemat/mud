@@ -1,0 +1,97 @@
+type WaveId = string;
+
+type WaveParam = Readonly<{
+  id: WaveId;
+  label?: string;
+  unit: "Float" | "dB" | "Hz" | "ms";
+  min: number;
+  max: number;
+  default: number;
+  smooth_ms: number;
+}>;
+
+/** Live values in declared units. Copy for history, edit with Wave.set. */
+type WaveValues = Readonly<Record<WaveId, number>>;
+/** One quarter note per beat. Defaults to 120 BPM when hasTempo is false. */
+type WaveTempo = Readonly<{ bpm: number; beatMs: number; hasTempo: boolean }>;
+type WaveState = Readonly<{
+  values: WaveValues;
+  tempo: WaveTempo;
+  /** Linear stereo sample peaks, possibly above 1. */
+  peak: readonly [left: number, right: number];
+  /** Decimated mono trace, initially empty, then 256 points. */
+  scope: readonly number[];
+}>;
+
+/** Rate in Hz. endFrame is exclusive. Stopped frames contain silence. */
+type WaveFrame = Readonly<{ rate: number } & (
+  | { stopped: true; discontinuity: false; validFrames: 0;
+      endFrame: null; advanceFrames: null; gapFrames: null }
+  | { stopped: false; discontinuity: boolean; validFrames: number;
+      endFrame: number | null; advanceFrames: number | null; gapFrames: number | null }
+)>;
+
+/** 4096 latency-aligned samples per channel, oldest first. */
+type WaveStereo = readonly [left: Float32Array, right: Float32Array];
+type WaveAudio = WaveFrame & Readonly<{ input: WaveStereo; output: WaveStereo }>;
+/** 2049 bins in dBFS, floored at −144. Delta is output minus input in dB. */
+type WaveSpectrum = WaveFrame & Readonly<{
+  fftSize: 4096;
+  binHz: number;
+  input: Float32Array;
+  output: Float32Array;
+  delta: Float32Array;
+}>;
+
+declare const Wave: Readonly<{
+  name: string;
+  native: boolean;
+  params: readonly WaveParam[];
+  values: WaveValues;
+  tempo: WaveTempo;
+  begin(id: WaveId): void;
+  set(id: WaveId, value: number): void;
+  end(id: WaveId): void;
+  drag(element: Element, id: WaveId, options?: { pixels?: number }): () => void;
+  subscribe(callback: (state: WaveState) => void): () => boolean;
+  onAudio(callback: (audio: WaveAudio) => void): () => void;
+  onSpectrum(callback: (spectrum: WaveSpectrum) => void): () => void;
+}>;
+
+/** Time and duration in seconds, rate in Hz. Local files have index -1. */
+type WavePlayerState = Readonly<{
+  ready: boolean;
+  busy: boolean;
+  playing: boolean;
+  rendering: boolean;
+  bypass: boolean;
+  gainDb: number;
+  index: number;
+  name: string;
+  status: string;
+  duration: number;
+  time: number;
+  rate: number;
+  bpm: number | null;
+}>;
+
+type WavePlayer = Readonly<{
+  loops: readonly string[];
+  state: WavePlayerState;
+  subscribe(callback: (state: WavePlayerState) => void): () => boolean;
+  toggle(): Promise<void>;
+  select(index: number): Promise<void>;
+  open(): void;
+  openFile(file: File): Promise<void>;
+  setBypass(value: boolean): void;
+  setGain(db: number): void;
+  resize(heightPx: number): void;
+  /** Latency-compensated stereo float WAV at the source rate. */
+  render(): Promise<Blob>;
+  download(): Promise<void>;
+}>;
+
+interface Window {
+  readonly Wave: typeof Wave;
+  readonly WavePlayer?: WavePlayer;
+}

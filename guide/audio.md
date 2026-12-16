@@ -90,6 +90,18 @@ Use `bands` on a test or inside a window. Each check measures the stereo RMS gai
 
 Use a relative WAV path beside or below the suite. The recording supplies its rate and duration. Optional `seconds` selects a prefix. To generate a stimulus instead use `"signal":"stereo-noise"`. Read `--fields cases.0.bands.gain_db` or `--fields cases.0.windows.0.bands`.
 
+For power outside a band in the output alone, use `wave guide outside_db`.
+
+## Out-of-band power
+
+`outside_db` measures the fraction of output energy outside the given inclusive Hz range. Use this to catch pitch swoops and modulation sidebands. In a test or window pick one of `gain_db` or `outside_db` per band entry.
+
+```json
+[{"name":"pitch","signal":"sine","freq":440,"seconds":1,"windows":[{"start":0.5,"end":0.74,"bands":[{"hz":[380,500],"outside_db":[-300,-28]}]}]}]
+```
+
+Add your `at` events and check intervals around them. Each interval uses one Hann FFT at its exact length (16–262144 frames). Allow at least two bin widths for the band. Silence fails. The floor is −300 dB. The stereo default adds left and right power. For one component use `"channel":"side"`, `"mid"`, `"left"` or `"right"`.
+
 ## Stress replay
 
 `wave test FILE --out worst.wav` writes the float stereo output of the highest-peak automation run. Inspect `--fields stress` for the peak frame and channel, noise seed and amplitude, initial settings, targets and exact change frame. The raw WAV includes latency. `wave analyze worst.wav --at SECONDS` measures a neighborhood.
@@ -150,6 +162,12 @@ wave sweep FILE --presets bank.json --input keys.wav --input drums.wav --clips o
 ```
 
 Use `[{"name":"Dry","set":{"mix":0}},{"name":"Wet","set":{"mix":1}}]` in `bank.json`. Each `set` is a map of IDs to physical values. Missing controls stay at defaults. A fixed `--set` can supply an ID absent from the whole bank. Choose named presets or a `--vary` grid. You can mix WAVs with generated audio in the same batch, e.g. `--input keys.wav --signal demo --signal pink --signal two-tone`. WAVs run first in their input order at the file rates, then generated signals run in their signal order. In a mixed batch `--amp`, `--freq`, `--seed` and `--rate` apply to generated audio. `--seconds` and `--tail` apply to every source.
+
+## Mono compatibility
+
+`wave sweep FILE --presets bank.json --input dry.wav --fields worst_mono` finds the preset and interval with the largest mono loss. `worst_mono.row` indexes the zero-based rows. `start_s` and `end_s` bound the interval. `mono_null` means complete cancellation. `mono_loss_db` is the loss for the entire clip.
+
+Use `--fields rows.settings,rows.worst_mono` for individual presets, adding `--full` for long columns. Sweep plots show whole-clip values as circles and worst intervals as diamonds. The same measurement is available in `wave analyze wet.wav --fields dynamics.worst_mono`. The grid uses consecutive 100 ms intervals including a shorter final one and ignores RMS below −60 dBFS. No qualifying loss gives null.
 
 ## Clips
 

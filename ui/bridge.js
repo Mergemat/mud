@@ -1,3 +1,5 @@
+// Editor API: wave guide api. Use wave ui Name.wave --out Wave.d.ts for project types.
+// For playback controls and WAV export see wave guide transport.
 // The document and the native interface speak actual units, never normalized values.
 ((schema) => {
   'use strict';

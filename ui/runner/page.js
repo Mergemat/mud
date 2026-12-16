@@ -205,10 +205,15 @@
     }
     const report = JSON.parse(await child.run(changes, child.script));
     report.errors.push(...errors);
+    const transport = document.getElementById('transport')?.contentWindow?.__waveUITest;
     const {geometry, accessibility, controls} = inspect();
     report.player = {geometry, accessibility, controls};
+    if (transport) {
+      report.errors.push(...transport.errors);
+      report.player.transport = transport.inspect();
+    }
     return JSON.stringify(report);
   }
 
-  Object.defineProperty(window, "__waveUITest", { value: { run, player, errors } });
+  Object.defineProperty(window, "__waveUITest", { value: { run, player, errors, inspect } });
 })();

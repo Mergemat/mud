@@ -385,6 +385,96 @@ async function test(browserName) {
     };
     for (const rate of [8000, 12345, 44100, 48000, 96000, 192000]) await embeddedRate(rate);
 
+    // Both transports use the same real engine. Exports snapshot controls,
+    // preserve source clocks and ignore both the monitor and the live state.
+    await open('Choices');
+    await checkLayout(page);
+    const state = () => page.evaluate(() => WavePlayer.state);
+    assert.deepEqual(await page.evaluate(() => WavePlayer.loops), ['Local & mono', 'High stereo']);
+    assert.equal((await state()).rate, 44100);
+    assert.equal((await state()).duration, 0.25);
+    assert.equal((await state()).bpm, 117);
+    await page.locator('#demos').selectOption({ index: 1 });
+    assert.equal((await state()).rate, 48000);
+    await start();
+    await page.evaluate(() => { Wave.set('trim', -6); WavePlayer.setGain(-60); });
+    const fileExport = await page.evaluate(async () => {
+      let updates = 0;
+      const stop = WavePlayer.subscribe(() => ++updates);
+      const pending = WavePlayer.render();
+      const concurrent = await WavePlayer.render().then(() => false, () => true);
+      Wave.set('trim', -18);
+      const bytes = new DataView(await (await pending).arrayBuffer());
+      stop();
+      const before = updates;
+      WavePlayer.setBypass(true);
+      return { bytes: bytes.byteLength, rate: bytes.getUint32(24, true), l: bytes.getFloat32(66, true),
+        r: bytes.getFloat32(70, true), concurrent, updates, stopped: updates === before };
+    });
+    const factor = 10 ** (-6 / 20);
+    assert.ok(fileExport.concurrent && fileExport.stopped && fileExport.updates >= 3);
+    assert.equal(fileExport.bytes, 58 + 8 * 24000);
+    assert.equal(fileExport.rate, 48000);
+    assert.ok(Math.abs(fileExport.l - factor * 14189 / 32768) < 0.00002);
+    assert.ok(Math.abs(fileExport.r + factor * 7094 / 32768) < 0.00002);
+    assert.ok((await state()).playing);
+    await page.locator('#demos').selectOption({ index: 0 });
+    await page.waitForFunction(() => !WavePlayer.state.busy);
+    assert.equal((await state()).playing, false);
+    const download = async (control, expected) => {
+      const [file] = await Promise.all([page.waitForEvent('download'), control.click()]);
+      assert.equal(file.suggestedFilename(), expected + ' - Trim.wav');
+      const bytes = fs.readFileSync(await file.path());
+      assert.equal(bytes.readUInt32LE(24), 44100);
+      assert.equal(bytes.length, 58 + 8 * 11025);
+      const original = fs.readFileSync(path.join(temp, 'Local & mono.wav'));
+      for (let i = 0; i < 11025; ++i) {
+        const m = original.readInt16LE(44 + 2 * i) / 32768;
+        for (let c = 0; c < 2; ++c)
+          assert.ok(Math.abs(bytes.readFloatLE(58 + 8 * i + 4 * c) - m) < 1e-6,
+            [browserName,i,c,bytes.readFloatLE(58 + 8 * i + 4 * c),m].join(' '));
+      }
+    };
+    await download(button('Save WAV'), 'Local & mono');
+    await choose.setInputFiles(path.join(temp, 'Local & mono.wav'));
+    await button('Restore demo loop').waitFor();
+    assert.equal((await state()).index, -1);
+    assert.equal((await state()).rate, 44100);
+    await download(button('Save WAV'), 'Local & mono');
+
+    await open('Controls');
+    assert.ok(await page.locator('.deck').isHidden());
+    const transport = page.frameLocator('#transport');
+    await transport.locator('#loop').selectOption({ index: 1 });
+    assert.equal((await state()).index, 1);
+    await transport.locator('#play').click();
+    await page.waitForFunction(() => WavePlayer.state.playing);
+    await transport.locator('#dry').click();
+    assert.ok((await state()).bypass);
+    await transport.locator('#loop').selectOption({ index: 0 });
+    await page.waitForFunction(() => WavePlayer.state.index === 0 && !WavePlayer.state.busy);
+    await download(transport.locator('#save'), 'Local & mono');
+
+    // The editor retains first refusal on drag/drop. Otherwise the same
+    // WAV should be selected by either the picker, drop target or API.
+    await page.evaluate(async () => {
+      const audio = await WavePlayer.render();
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File([audio], 'Snare.wav', { type:'audio/wav' }));
+      const el = document.getElementById('editor').contentDocument.body;
+      const drop = () => el.dispatchEvent(new DragEvent('drop', { bubbles:true, cancelable:true, dataTransfer }));
+      el.addEventListener('drop', e => e.preventDefault(), {once:true});
+      drop();
+      if (WavePlayer.state.busy) throw Error('Intercepted a handled event');
+      drop();
+    });
+    await page.waitForFunction(() => !WavePlayer.state.busy && WavePlayer.state.name === 'Snare.wav');
+    await page.evaluate(async () => {
+      const audio = await WavePlayer.render();
+      await WavePlayer.openFile(new File([audio], 'Organ.wav'));
+    });
+    assert.equal((await state()).name, 'Organ.wav');
+
     // Model a browser that rejects 96 kHz buffers and uses a 44.1 kHz context.
     await page.addInitScript(() => {
       if (window !== top || !location.pathname.endsWith('rate-96000.html')) return;

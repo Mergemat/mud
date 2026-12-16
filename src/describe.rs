@@ -20,7 +20,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "test" => (
             "FILE [--suite Name.test.json --case NAME | --replay RATE/BLOCK[/stereo]] [--out WAV]",
-            "Checks reset, block boundaries and parameter extremes. --out saves the highest-peak automation run. --case NAME runs one exact named test without stress checks. Its --out saves the passing audio. --fields stress includes the exact initial and target settings. --replay 48000/31 or 48000/31/stereo runs one case, skipping suite and block comparisons. Adds Name.test.json when present. Each case takes name, signal or input WAV, optional set/at, and expect bounds [lo,hi]. Use align for latency, windows for timed checks and bands for gain by frequency. See wave guide tests and wave guide band-test.",
+            "Checks reset, block boundaries and parameter extremes. --out saves the highest-peak automation run. --case NAME runs one exact named test without stress checks. Its --out saves the passing audio. --fields stress includes the exact initial and target settings. --replay 48000/31 or 48000/31/stereo runs one case, skipping suite and block comparisons. Adds Name.test.json when present. Each case takes name, signal or input WAV, optional set/at, and expect bounds [lo,hi]. Use align for latency, windows for timed checks and bands for gain_db or outside_db. See wave guide tests, wave guide band-test and wave guide outside_db.",
         ),
         "render" => (
             "FILE --signal demo --seconds 10 --align --out wet.wav",
@@ -35,12 +35,12 @@ fn help(name: &str) -> (&'static str, &'static str) {
             "Use a .wave source or a built player .html. Default 900×560 CSS px. HTML captures the actual transport and reports player.geometry and editor geometry. --scale 1 saves one pixel per CSS pixel with the same layout (default 2). --no-image to skip PNG. On .wave files --time uses a demo or --input WAV, sending real aligned analyzer frames. Use --history 3 for a scrolling analyzer (30 updates/s or 60 above 96 kHz, up to 6 s, default 0.2 s). Omit replay flags for static. --set id=0.5 applies controls. --script test.js runs an expression or async body after paint. Return a JSON value or throw. Fields include geometry, accessibility, controls, script, errors.",
         ),
         "ui" => (
-            "FILE --out editor.html",
-            "Generated preview with the embedded bridge. For editable source use wave new View.html. Custom HTML owns the entire page. No audio. Use web for playback, snapshot for a headless PNG.",
+            "FILE --out editor.html | Wave.d.ts",
+            "Static preview. For editable source use wave new View.html. Read wave guide api for the editor interface, or --out Wave.d.ts for type declarations matching this plugin. Use web for playback, snapshot for a headless PNG.",
         ),
         "web" => (
-            "FILE [--input dry.wav] --out play.html",
-            "Portable offline player with the editor and compiled WebAssembly DSP. Build input is a mono or stereo WAV. The player picker accepts browser-decodable audio, including WAV, AIFF, MP3, M4A, FLAC or Ogg where supported. The monitor starts at −12 dB after DSP and bypass, independent of effect controls and renders. First build fetches a checksum-verified WASI SDK. The audio graph follows user playback.",
+            "FILE [--input loop.wav]... [--bpm 110] [--transport Player.html] --out play.html",
+            "Standalone offline HTML with the editor, DSP and Save WAV. Repeat --input for a selector, or omit it for the built-in demo. Save WAV renders a fresh latency-aligned pass independent of playback level. The file picker decodes browser-supported audio. Use wave guide player or wave guide transport for custom controls.",
         ),
         "build" => (
             "FILE [--out dist]",
@@ -136,7 +136,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "sweep" => (
             "FILE --vary mix=0,0.5,1 --input dry.wav",
-            "Compare settings on a reset, latency-aligned kernel. Repeat --vary id=a,b for a grid, or use --presets bank.json with [{\"name\":\"Soft\",\"set\":{\"mix\":0.3}}]. Mix --input WAV and --signal NAME. WAVs come first at native rates. --rate, --amp, --seed, --freq apply to generated signals in a mixed batch. --seconds applies to all. Ten seconds of demo by default. --tail adds silence, --clips NEW_DIR saves matched A/B pairs. --plot grid.png visualizes levels and stereo by row. --fields ranges.lufs_delta,ranges.true_peak_dbtp or --save grid.json for every result.",
+            "Compare settings on a reset, latency-aligned kernel. Repeat --vary id=a,b for a grid, or use --presets bank.json with [{\"name\":\"Soft\",\"set\":{\"mix\":0.3}}]. Mix --input WAV and --signal NAME. WAVs come first at native rates. --rate, --amp, --seed, --freq apply to generated signals in a mixed batch. --seconds applies to all. Ten seconds of demo by default. --tail adds silence, --clips NEW_DIR saves matched A/B pairs. --plot grid.png visualizes levels and stereo by row. worst_mono locates the worst active 100 ms fold. --fields rows.settings,rows.worst_mono selects each row. Add --full for a long list. --save grid.json keeps every row.",
         ),
         "setup" => (
             "",

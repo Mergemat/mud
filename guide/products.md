@@ -37,4 +37,37 @@ The UI runs with the audio clock held at frame 45,056. Don’t wait for future a
 
 ## Player
 
-The HTML player is a self-contained audition file. Open it in a current desktop browser and press Play or load local audio. Its transport wraps your editor. Playback volume starts at −12 dB, downstream of the effect and bypass. Drag fully left to mute. It has no effect on plugin parameters, meters or rendered files. The local picker accepts audio, including WAV, AIFF, MP3, M4A, FLAC and Ogg. Actual decoding depends on the browser. At build time `--input loop.wav` embeds a mono or stereo WAV. Pass `--bpm 96` for a synced preview. Without it the processor can choose its own tempo fallback. Use `wave snapshot Name.wave --time 2.2 --out out/ui.png` to check the real audio view without launching a plugin.
+`wave web Name.wave --out Name.html` bundles a standalone player with DSP, your editor and a demo. Use `--input Bass.wav --input Keys.wav` to add a selector. Each source is a mono or stereo WAV, up to 24 million frames combined. `--bpm 96` sets the simulated tempo. The picker opens a local WAV or browser-supported recording.
+
+Press Play to listen. Switching recordings stops playback. Bypass keeps the effect running. Volume controls monitoring from mute to 0 dB, initially −12 dB. `Save WAV` exports the current settings. Use `--transport Controls.html` for an entirely custom player strip. See `wave guide transport`. Test the built file with `wave validate Name.wave --web Name.html --play`, adding the same `--bpm` if used.
+
+## Transport
+
+`wave web Name.wave --transport Controls.html --out Name.html` replaces the playback strip with your own trusted, self-contained HTML. It leaves your plug-in view alone. Minimal `Controls.html` follows.
+
+```html
+<button disabled>Play</button>
+<button>Save WAV</button>
+<script>
+const p = parent.WavePlayer
+const [play, save] = document.querySelectorAll("button")
+play.onclick = p.toggle
+save.onclick = p.download
+p.subscribe(s => {
+  play.textContent = s.playing ? "Pause" : "Play"
+  play.disabled = !s.ready || s.busy
+  save.disabled = play.disabled || s.rendering
+})
+p.resize(48)
+</script>
+```
+
+`p.loops` has the labels. `p.select(i)` picks a zero-based index. `p.open()` opens a picker. `p.openFile(file)` loads a File. Drop works by default. `p.setBypass(true)` and `p.setGain(-12)` change monitoring. Read `p.state` for time, rate, duration and status. See `wave guide export` for audio export.
+
+## Save WAV
+
+The stock web player includes Save WAV. It snapshots controls and renders one pass from reset with the declared latency removed. It keeps the decoded frame count and rate without adding a tail. Embed silence at the end of your recording for echoes. Bypass exports the original samples. The volume slider, listening clamp and current play position have no effect.
+
+The result is stereo float32, including peaks over 0 dBFS. PCM and float WAVs at 8–192 kHz keep their source rate. Browser-decoded formats use 48 kHz. Use mono or stereo recordings up to 24 million frames.
+
+From a custom transport call `parent.WavePlayer.download()` on click or `await parent.WavePlayer.render()` to receive the WAV Blob. Offline CLI equivalent for WAV input is `wave render Name.wave --input loop.wav --align --out wet.wav` with the same `--set` and `--bpm`.

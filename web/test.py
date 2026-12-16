@@ -146,6 +146,9 @@ def browsers(temp):
         cycle = [math.sin(math.tau * i / 3) for i in range(3)]
         wav.writeframes(b"".join(struct.pack("<hh", round(16384 * x), round(-8192 * x))
                                  for x in cycle) * 8000)
+    for name, flags in [("Choices", []), ("Controls", ["--transport", "examples/Transport.html"])]:
+        cli("web", "examples/Trim.wave", "--input", temp / "Local & mono.wav", "--input",
+            temp / "High stereo.wav", "--bpm", "117", *flags, "--out", temp / f"{name}.html")
     subprocess.run([node, TESTS / "browser.cjs", driver.parent, temp], env=env, check=True)
 
 

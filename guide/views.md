@@ -4,6 +4,16 @@
 
 For an editable starter use `wave new View.html`. Declare `view "View.html";` in the plugin. Supply a self-contained HTML document with inline CSS, scripts and assets. The host embeds WebKit. Use DOM, Canvas, SVG or WebGL. The bridge runs before your scripts and injects no styles, widgets or layout. A plugin without a view uses unstyled HTML inputs. See `wave guide gestures` for an unstyled dial binding.
 
+## API
+
+In the view `window.Wave` is ready before your scripts. Read `Wave.name`, `Wave.params`, `Wave.values[id]` and `Wave.tempo`. Values use physical units. Bind a dial with `Wave.drag(el,id)`, or bracket `Wave.set(id,x)` with `begin(id)` and `end(id)`.
+
+- `Wave.subscribe(({values,peak,scope,tempo}) => {})` runs immediately and on changes.
+- `Wave.onAudio(fn)` supplies aligned full-rate stereo input and output.
+- `Wave.onSpectrum(fn)` supplies FFT bins, dBFS and Hz.
+
+Each registration returns cleanup. See `wave guide Wave.onAudio` or another method for details. `wave ui Name.wave --out Wave.d.ts` writes TypeScript declarations with the actual control IDs. Rebuild after editing your model. `wave guide interactions` tests the result and `wave guide player` covers the separate playback strip.
+
 ## Gestures
 
 Give any custom dial vertical drag, pointer capture, Shift fine adjustment, double-click reset, keyboard control and accessibility metadata. The element and its artwork are yours.
@@ -91,3 +101,56 @@ WebGL fragment and vertex shaders, 3D geometry and audio-driven uniforms are sup
 ## Replay
 
 `wave snapshot FILE --input dry.wav --time 1.5 --bpm 90 --out reactive.png` renders the actual kernel and replays recent frames ending at 1.5s before capture. For a first look use `--scale 1` (900×560) to keep the layout with a quarter of the pixels. The default `--scale 2` captures 1800×1120. Use `--no-image --script check.js --fields script,errors` to run a test without writing an image. Use `--time` alone to drive the editor from the built-in demo. Use `--history 3` to feed a scrolling analyzer 90 updates at 48 kHz (default 0.2 s, limit 6 s). `--script check.js` runs afterward and can return JSON or throw.
+
+For a tested `check.js` use `wave guide interactions`. For a numeric field see `wave guide entry`.
+
+## Interactions
+
+Test a `Wave.drag` dial from `wave guide gestures` with `wave snapshot FILE --no-image --script check.js --fields script,errors`. Use a starting value below the maximum. This `check.js` simulates a drag and keyboard edit.
+
+```js
+const el = document.getElementById("dial")
+const id = Wave.params[0].id
+const start = Wave.values[id]
+function point(type, clientY) {
+  el.dispatchEvent(new PointerEvent(type, {
+    pointerId:7, clientY, bubbles:true, cancelable:true
+  }))
+}
+point("pointerdown", 100)
+point("pointermove", 80)
+point("pointerup", 80)
+const dragged = Wave.values[id]
+for (const type of ["keydown","keyup"])
+  el.dispatchEvent(new KeyboardEvent(type, {key:"ArrowDown", bubbles:true}))
+if (dragged <= start || Wave.values[id] >= dragged) throw Error("Dial did not move")
+return {start, dragged, end:Wave.values[id]}
+```
+
+## Entry
+
+Use bubbling `focusin` and `focusout` for numeric fields. An offscreen WebKit page can change `document.activeElement` without dispatching window focus. Add this to your view.
+
+```html
+<input type="number" aria-label="Amount" id="entry">
+<script>
+const n = document.getElementById("entry")
+const id = Wave.params[0].id
+n.addEventListener("focusin", () => Wave.begin(id))
+n.addEventListener("focusout", () => Wave.end(id))
+n.oninput = () => {
+  if (Number.isFinite(n.valueAsNumber)) Wave.set(id, n.valueAsNumber)
+}
+</script>
+```
+
+Example `check.js` for a control whose range includes 0.25.
+
+```js
+const field = document.getElementById("entry")
+field.focus()
+field.value = "0.25"
+field.dispatchEvent(new Event("input", {bubbles:true}))
+field.blur()
+return Wave.values[Wave.params[0].id]
+```

@@ -126,6 +126,21 @@ fn new_html_is_editable_exclusive_and_preview_injects_the_bridge_once() {
     assert!(page.contains("<!-- my edit -->") && page.contains("inputGain"));
     assert_eq!(page.matches("window.Wave =").count(), 1);
     fail(d, &["ui", "T.wave", "--out", view]);
+    ok(d, &["ui", "T.wave", "--out", "Wave.d.ts"]);
+    let types = fs::read_to_string(d.join("Wave.d.ts")).unwrap();
+    assert!(types.starts_with("type WaveId = \"inputGain\";"));
+    assert!(types.contains("WavePlayer") && !types.contains("wave.host"));
+    fs::write(
+        d.join("T.wave"),
+        r#"plugin T "Tabc" { process { output = input; } }"#,
+    )
+    .unwrap();
+    ok(d, &["ui", "T.wave", "--out", "Wave.d.ts"]);
+    assert!(
+        fs::read_to_string(d.join("Wave.d.ts"))
+            .unwrap()
+            .starts_with("type WaveId = never;")
+    );
 }
 
 #[cfg(target_os = "macos")]
@@ -1881,6 +1896,12 @@ fn installed_guide_answers_without_opening_pages_or_generated_code() {
         ("Wave.set", "clamps"),
         ("knob", "Wave.drag"),
         ("Wave.drag", "double-click"),
+        ("WavePlayer", "p.select"),
+        ("bridge", "Wave.d.ts"),
+        ("outside_db", "Hann"),
+        ("mono", "worst_mono"),
+        ("export", "Blob"),
+        ("pointer", "PointerEvent"),
         ("Wave.values", "same live object"),
         ("side_peak", "1.77:width=0"),
         ("preset", "bank.json"),

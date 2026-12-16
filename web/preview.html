@@ -1,5 +1,7 @@
 <!doctype html>
 <html lang="en">
+<!-- Rebuild with wave web. Use --transport Controls.html to customize playback.
+     Run wave guide transport for the public API and wave guide export for Save WAV. -->
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob: data:; style-src 'unsafe-inline' blob: data:; img-src blob: data:; font-src blob: data:; media-src blob: data:; frame-src 'self' about: blob: data:; connect-src blob: data:; worker-src blob: data:; base-uri 'none'; form-action 'none'">
@@ -24,9 +26,9 @@
     margin: 0; height: 100vh; height: 100dvh;
     display: flex; flex-direction: column;
   }
-  iframe { flex: 1 1 0; width: 100%; min-height: 0; border: 0 }
+  #editor { flex: 1 1 0; width: 100%; min-height: 0; border: 0 }
   footer {
-    padding: 11px max(14px, 1.8vw) max(11px, env(safe-area-inset-bottom));
+    position: relative; padding: 11px max(14px, 1.8vw) max(11px, env(safe-area-inset-bottom));
     background: linear-gradient(#2a2d3a, var(--deck));
     box-shadow: inset 0 1px #474958;
   }
@@ -86,7 +88,11 @@
   label { cursor: pointer; color: var(--quiet) }
   input[type=range] { margin: 0; height: 36px; width: clamp(80px, 10vw, 152px); accent-color: var(--head); cursor: pointer }
   #db { color: var(--text); font-size: 13px; width: 3.9em; text-align: right; white-space: nowrap }
-  #status:not(:empty) { margin: 0 auto 9px; max-width: 1560px; color: #ffd4b8; font-size: 13px }
+  /* Status updates must not resize the author document during a draw. */
+  #status:not(:empty) {
+    position: absolute; bottom: 100%; left: 0; right: 0; padding: 7px 14px;
+    background: var(--deck); color: #ffd4b8; font-size: 13px; overflow-wrap: anywhere;
+  }
   @media (max-width: 830px) {
     .deck { gap: 12px }
     .group, label { gap: 6px }
@@ -127,6 +133,19 @@
     input[type=range] { min-width: 0; height: 20px }
     button { min-height: 35px }
   }
+  #demos { font: inherit; flex: 1; width: 0; min-width: 42px; max-width: 100%; padding: 1px; color: var(--text); background: var(--deck); border: 1px solid #676f85; border-radius: 3px; }
+  .name:has(#demos:not([hidden])) { flex: 1 }
+  #save { min-width: 38px }
+  #transport { display: block; flex: 0 0 auto; width: 100%; height: 96px; border: 0 }
+  body:has(#transport) footer { display: none }
+  @media (max-width: 1080px) { #save span { display: none } #save { padding: 0 8px } }
+  @media (max-width: 610px) { #load span { display: none } }
+  @media (max-width: 410px), (min-width: 511px) and (max-width: 600px) {
+    .group { gap: 4px }
+    #bypass, #play { padding: 0 6px }
+    #play { min-width: 75px }
+    #load, #save, #restore { width: 34px; min-width: 34px; padding: 0 }
+  }
   @media (prefers-reduced-motion: reduce) { #head { display: none } }
   @media (forced-colors: active) { #bypass[aria-pressed=true] { outline: 2px solid Highlight } }
 </style>
@@ -148,6 +167,7 @@
         <div class="name" aria-live="polite">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m16 2 4 4-4 4M20 6H8a5 5 0 0 0-5 5m5 11-4-4 4-4m-4 4h12a5 5 0 0 0 5-5"/></svg>
           <span id="name">Demo loop</span>
+          <select id="demos" aria-label="Demo loop" hidden></select>
         </div>
         <span class="clock"><span id="elapsed">0:00</span><span id="duration">0:00</span></span>
       </div>
@@ -165,6 +185,10 @@
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 18V5a1 1 0 0 1 1-1h5l3 3h7a1 1 0 0 1 1 1v2M3 19l3-9h16l-3 9z"/></svg>
         <span>Load audio</span>
       </button>
+      <button id="save" disabled aria-label="Save WAV" title="Save this loop with the current effect as a stereo WAV. Playback volume is ignored.">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+        <span>Save WAV</span>
+      </button>
       <button id="restore" hidden aria-label="Restore demo loop" title="Restore demo loop">
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1.6 7M4 4v6h6"/></svg>
       </button>
@@ -176,12 +200,16 @@
     </label>
   </div>
 </footer>
-<script id="wave-product" type="application/json">@@PRODUCT@@</script>
 <script id="ids" type="application/json">@@IDS@@</script>
 <script id="wasm" type="application/octet-stream">@@MODULE@@</script>
 <script id="loop" type="application/octet-stream" data-bpm="@@BPM@@" data-rate="@@RATE@@">@@AUDIO@@</script>
+@@EXTRA@@
+<script id="wave-product" type="application/json">@@PRODUCT@@</script>
+<script id="source">@@SOURCE@@</script>
+<script id="export">@@EXPORT@@</script>
 <script id="engine">@@ENGINE@@</script>
 <script id="worklet" type="text/plain">@@WORKLET@@</script>
 <script>@@PLAYER@@</script>
+@@TRANSPORT@@
 </body>
 </html>

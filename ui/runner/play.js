@@ -121,6 +121,7 @@
   // permissions or user recording are involved. Decoding and restore both
   // run through the same handlers used by the offline player.
   async function importClip() {
+    const original = get('name').textContent;
     const rate = 44100, count = rate / 4, name = 'wave-import.wav';
     const pcm = new DataView(new ArrayBuffer(44 + count * 2));
     const tag = (offset, text) => [...text].forEach((ch, i) => pcm.setUint8(offset + i, ch.charCodeAt(0)));
@@ -144,7 +145,7 @@
       Math.abs(parseInt(get('duration').textContent, 10) - 250) <= 1, 'WAV import or resampling failed');
     restore.click();
     await ready();
-    check(get('name').textContent === 'Demo loop' && restore.hidden, 'Demo restore failed');
+    check(get('name').textContent === original && restore.hidden, 'Demo restore failed');
   }
 
   async function validate(test) {

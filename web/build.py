@@ -82,6 +82,8 @@ def build(generated, source, output):
     if type(bpm) not in (float, int) or not (bpm == 0 or 1 <= bpm <= 1000):
         raise ValueError("Invalid tempo in metadata")
     rate, audio = audio_payload(source)
+    if len(audio) > 24_000_000 * 8:
+        raise ValueError("combined demo audio exceeds 24000000 frames")
     module = compile_kernel(generated, len(ids))
     view = html.escape(editor.read_text(encoding="utf-8"), quote=True)
     # Keep source paths and compiler symbols out of the shared preview. Older
@@ -90,17 +92,33 @@ def build(generated, source, output):
         "name", "code", "kernel_hash", "editor_hash", "params", "latency_samples")}
     receipt.update(version=1, wasm_sha256=hashlib.sha256(module).hexdigest(),
                    editor_sha256=hashlib.sha256(view.encode("utf-8")).hexdigest())
+    # Additional loops are decoded on selection, so a long collection
+    # doesn't force every AudioBuffer into the live player at startup.
+    names = metadata.get("loops") or ["Demo loop"]
+    if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+        raise ValueError("invalid loop names")
+    receipt["loops"] = names
+    custom = ""
+    if metadata.get("transport") is True:
+        transport = generated / "transport.html"
+        if transport.resolve() == output.resolve():
+            raise ValueError(f"refusing to replace input {transport}")
+        page = transport.read_text(encoding="utf-8")
+        escaped = html.escape(page, quote=True)
+        custom = f'<iframe id="transport" title="Playback controls" srcdoc="{escaped}"></iframe>'
+        receipt["transport_sha256"] = hashlib.sha256(escaped.encode("utf-8")).hexdigest()
     # Treat supplied text as data. Only insert our own static scripts as markup.
     # Expand in one pass so template-like text in a custom view is left alone.
     contents = {
         "TITLE": html.escape(metadata["name"]),
         "EDITOR": view,
-        "PRODUCT": json.dumps(receipt, separators=(",", ":"), allow_nan=False).replace("<", r"\u003c"),
         "IDS": json.dumps(ids).replace("<", r"\u003c"),
         "MODULE": base64.b64encode(module).decode("ascii"),
         "RATE": str(rate),
         "BPM": str(bpm),
-        "AUDIO": base64.b64encode(audio).decode("ascii"),
+        "TRANSPORT": custom,
+        "SOURCE": (HERE / "source.js").read_text(encoding="utf-8"),
+        "EXPORT": (HERE / "export.js").read_text(encoding="utf-8"),
         "ENGINE": (HERE / "engine.js").read_text(encoding="utf-8"),
         "WORKLET": (HERE / "worklet.js").read_text(encoding="utf-8"),
         "PLAYER": (HERE / "player.js").read_text(encoding="utf-8"),
@@ -111,10 +129,45 @@ def build(generated, source, output):
     with tempfile.TemporaryDirectory(dir=output.parent, prefix=".wave-web-") as temp:
         stage = Path(temp) / "preview.html"
         with stage.open("w", encoding="utf-8") as page:
+            # Encode on the way to disk. Staging a 24M-frame source as one
+            # base64 string would add two more 256 MB buffers to a web build.
+            def write_pcm(samples):
+                block = 768 * 1024  # a multiple of three, no interior '='
+                for j in range(0, len(samples), block):
+                    encoded = base64.b64encode(samples[j:j + block])
+                    digest.update(encoded)
+                    page.write(encoded.decode("ascii"))
+
+            def write_source(hz, samples):
+                digest.update(struct.pack("<I", hz))
+                write_pcm(samples)
+
+            digest = hashlib.sha256()
+            frames = len(audio) // 8
             pos = 0
             for slot in re.finditer(r"@@([A-Z]+)@@", template):
                 page.write(template[pos:slot.start()])
-                page.write(contents[slot[1]])
+                if slot[1] == "AUDIO":
+                    write_source(rate, audio)
+                    del audio
+                elif slot[1] == "EXTRA":
+                    for i in range(1, len(names)):
+                        file = generated / f"loop{i}.wav"
+                        if file.resolve() == output.resolve():
+                            raise ValueError(f"refusing to replace input {file}")
+                        hz, samples = audio_payload(file)
+                        frames += len(samples) // 8
+                        if frames > 24_000_000:
+                            raise ValueError("combined demo audio exceeds 24000000 frames")
+                        page.write(f'<script id="loop{i}" type="application/octet-stream" data-rate="{hz}">')
+                        write_source(hz, samples)
+                        del samples
+                        page.write('</script>\n')
+                elif slot[1] == "PRODUCT":
+                    receipt["audio_sha256"] = digest.hexdigest()
+                    page.write(json.dumps(receipt, separators=(",", ":"), allow_nan=False).replace("<", r"\u003c"))
+                else:
+                    page.write(contents[slot[1]])
                 pos = slot.end()
             page.write(template[pos:])
         stage.replace(output)

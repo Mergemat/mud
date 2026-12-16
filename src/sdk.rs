@@ -34,6 +34,8 @@ pub const WEB: Files = files!(
     "web/sdk.py",
     "web/kernel.cpp",
     "web/player.js",
+    "web/export.js",
+    "web/source.js",
     "web/preview.html",
     "web/engine.js",
     "web/worklet.js"

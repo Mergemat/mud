@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::{fs, path::Path};
 pub(crate) use wav::Windows;
 
-const MAX_FRAMES: usize = 24_000_000;
+pub(crate) const MAX_FRAMES: usize = 24_000_000;
 
 #[derive(Debug, Clone)]
 pub struct Audio {

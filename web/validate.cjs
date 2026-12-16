@@ -81,8 +81,8 @@ function field(page, prefix, suffix, max, label) {
 }
 
 function product(args, meta, bpm) {
-  // Covers the CLI's 24M-frame maximum stereo loop and an escaped 8 MiB view.
-  const page = read(args.web, 336 * MiB);
+  // 24M total stereo frames, the module and two escaped 8 MiB documents.
+  const page = read(args.web, 384 * MiB);
   const script = (tag, size, label) => field(page, '<script id="' + tag + '>', '</script>', size, label);
   const receipt = JSON.parse(script('wave-product" type="application/json"', MiB, 'web product receipt'));
   check(receipt?.version === 1, 'Unsupported web product. ' + rebuild);
@@ -108,6 +108,35 @@ function product(args, meta, bpm) {
   check(attrs && Number(attrs[2]) >= 8000 && Number(attrs[2]) <= 192000, 'Invalid web loop metadata. ' + rebuild);
   check(Number(attrs[1]) === bpm, 'Preview tempo is ' + (Number(attrs[1]) || 'unset') +
     ', expected ' + (bpm || 'unset') + '. Use the same --bpm for wave web and wave validate.');
+  if (receipt.transport_sha256) {
+    const custom = field(page, '<iframe id="transport" title="Playback controls" srcdoc="',
+      '"></iframe>', 52 * MiB, 'transport');
+    check(sha256(custom) === receipt.transport_sha256, 'Damaged playback controls. ' + rebuild);
+  }
+  if (receipt.audio_sha256) {
+    const names = receipt.loops;
+    check(Array.isArray(names) && names.length && names.every(n => typeof n === 'string'),
+      'Invalid loop names. ' + rebuild);
+    // Each lookup starts just after the previous payload. No text materialization
+    // or scanning all earlier recordings once per embedded choice.
+    let pos = 0;
+    const digest = createHash('sha256');
+    for (let i = 0; i < names.length; ++i) {
+      const head = '<script id="loop' + (i || '') + '" type="application/octet-stream" ';
+      const begin = page.indexOf(head, pos);
+      const audio = page.indexOf('>', begin);
+      check(begin >= pos && audio > begin && audio - begin < 148, 'Missing loop. ' + rebuild);
+      const rate = /data-rate="(\d+)"$/.exec(page.toString('latin1', begin, audio));
+      const end = page.indexOf('</script>', audio);
+      check(rate && Number(rate[1]) >= 8000 && Number(rate[1]) <= 192000 && end > audio + 1,
+        'Invalid loop. ' + rebuild);
+      const clock = Buffer.alloc(4);
+      clock.writeUInt32LE(Number(rate[1]));
+      digest.update(clock).update(page.subarray(audio + 1, end));
+      pos = end + 9;
+    }
+    check(digest.digest('hex') === receipt.audio_sha256, 'Damaged embedded audio. ' + rebuild);
+  }
   const engine = script('engine"', MiB, 'preview engine');
   check(engine.equals(read(path.join(__dirname, 'engine.js'), MiB)), 'Preview engine differs from this SDK. ' + rebuild);
   const encoded = script('wasm" type="application/octet-stream"', 24 * MiB, 'WebAssembly');
