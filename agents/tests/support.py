@@ -10,16 +10,17 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 PROBE = """plugin Probe "Wprb" {
     param level: Float = 0.5 in 0..1;
+    param scale: Float = 1 in 0..2;
     process {
         observe wet = input * level;
-        output = input * level;
+        output = input * level * scale;
     }
 }
 """
 
 
 @contextmanager
-def workspace(live=None):
+def workspace(live=None, *, all_tools=False):
     with tempfile.TemporaryDirectory(prefix="wave mcp ", dir=HERE) as folder:
         root = Path(folder) / "session"
         root.mkdir()
@@ -35,6 +36,8 @@ def workspace(live=None):
         else:
             env["WAVE_BIN"] = str(HERE / "fixture_cli.py")
             command = [sys.executable, "-B", str(HERE.parent / "mcp.py")]
+        if all_tools:
+            command.append("--all-tools")
         yield root, command, env
 
 

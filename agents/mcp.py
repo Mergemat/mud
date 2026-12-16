@@ -2,19 +2,19 @@
 """Wave MCP stdio transport. Run from the workspace with ./wave mcp."""
 
 from concurrent.futures import ThreadPoolExecutor, wait
+import argparse
 import json
 import sys
 import threading
 
 from wave_cli import MAX_TEXT, ToolError
-from wave_tools import TOOLS, execute
+from wave_tools import execute, tools_for
 
 
 INFO = {"name": "wave", "version": "0.1.0"}
 CAPABILITIES = {"tools": {"listChanged": False}}
-INSTRUCTIONS = ("Paths resolve inside the server's working directory. Check and inspect the plugin "
-                "before rendering. Audition or focus with preview=audio or plot for a temporary result. "
-                "Only supply an out path when you want to save new files.")
+INSTRUCTIONS = ("Paths stay within the project. Inspect a plugin for IDs and units, probe for "
+                "numbers and audition for A/B audio or plots. Omit out for temporary results.")
 MODERN = "2026-07-28"
 LEGACY = ("2025-11-25", "2025-06-18", "2025-03-26")
 META = "io.modelcontextprotocol/"
@@ -28,10 +28,10 @@ def encode(value):
     return json.dumps(value, allow_nan=False, separators=(",", ":"))
 
 
-def tool_result(name, args, cancel, version):
+def tool_result(name, args, cancel, version, brief):
     media = None
     try:
-        data, media = execute(name, args, cancel)
+        data, media = execute(name, args, cancel, brief=brief)
     except ToolError as e:
         data = {"ok": False, "error": e.detail}
     except (ValueError, OverflowError) as e:
@@ -79,8 +79,10 @@ def fail(request_id, code, message, **extra):
 class Server:
     """Keep discovery, pings and cancellation responsive while one kernel runs."""
 
-    def __init__(self, worker):
+    def __init__(self, worker, all_tools):
         self.worker = worker
+        self.tools = tools_for(all_tools)
+        self.brief = not all_tools
         self.legacy = None
         self.pending = {}
         self.lock = threading.Lock()
@@ -89,7 +91,7 @@ class Server:
         result = None
         try:
             if not cancel.is_set():
-                result = tool_result(name, args, cancel, version)
+                result = tool_result(name, args, cancel, version, self.brief)
         finally:
             with self.lock:
                 del self.pending[request_id]
@@ -148,13 +150,13 @@ class Server:
         if method == "tools/list":
             if params.get("cursor") not in (None, ""):
                 return fail(rid, -32602, "Invalid cursor. All tools are on the first page.")
-            tools = list(TOOLS.values())
+            tools = list(self.tools.values())
             if version == "2025-03-26":
                 tools = [{k: v for k, v in tool.items() if k != "outputSchema"} for tool in tools]
             return send(rid, dict(tools=tools, **(CACHE if version == MODERN else {})), version=version)
 
         name, args = params.get("name"), params.get("arguments", {})
-        if not isinstance(name, str) or name not in TOOLS:
+        if not isinstance(name, str) or name not in self.tools:
             return fail(rid, -32602, "Unknown tool. Use tools/list.")
         if not isinstance(args, dict):
             return fail(rid, -32602, "Expected an arguments object")
@@ -178,8 +180,11 @@ def parse_int(token):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--all-tools", action="store_true", help="Expose the full Wave tool catalog")
+    args = parser.parse_args()
     with ThreadPoolExecutor(max_workers=1) as worker:
-        server = Server(worker)
+        server = Server(worker, args.all_tools)
         stream = sys.stdin.buffer
         while True:
             raw = stream.readline(MAX_LINE + 1)

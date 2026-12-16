@@ -1,8 +1,12 @@
 //! Self-contained measurement figures. SVG holds paths plus one embedded PNG
 //! for a spectrogram. PNG is rasterized from that exact same document.
 use crate::audio::{Audio, write_file};
+mod change;
+pub use change::comparison;
+mod heatmap;
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use heatmap::Heatmap;
 use resvg::{tiny_skia, usvg};
 use serde_json::Value;
 use std::{fmt::Write, path::Path};
@@ -214,19 +218,38 @@ fn size_label(n: &Value) -> String {
 // Keep extrema within each half-pixel column in time/frequency order. This
 // keeps a 262144-point transform legible without losing narrow resonances.
 fn curve(fig: &mut Figure, y: Y, values: &[Value], color: &str, nyq: f64, fill: bool, phase: bool) {
-    if values.len() < 2 {
+    draw_curve(
+        fig,
+        y,
+        (values.len(), |i: usize| values[i].as_f64()),
+        color,
+        nyq,
+        fill,
+        phase,
+    );
+}
+fn draw_curve(
+    fig: &mut Figure,
+    y: Y,
+    (len, value): (usize, impl Fn(usize) -> Option<f64>),
+    color: &str,
+    nyq: f64,
+    fill: bool,
+    phase: bool,
+) {
+    if len < 2 {
         return;
     }
-    let step = nyq / (values.len() - 1) as f64;
+    let step = nyq / (len - 1) as f64;
     let mut d = String::new();
     let mut i = 0;
     let mut prev = None;
-    while i < values.len() {
+    while i < len {
         let pixel = |k: usize| (log_pos(k as f64 * step, nyq) * W * 2.) as usize;
         let mut end = i + 1;
         let (mut lo, mut hi) = (i, i);
-        let level = |k: usize| values[k].as_f64().unwrap_or(y.lo);
-        while end < values.len() && pixel(end) == pixel(i) {
+        let level = |k: usize| value(k).unwrap_or(y.lo);
+        while end < len && pixel(end) == pixel(i) {
             if level(end) < level(lo) {
                 lo = end
             }
@@ -241,7 +264,7 @@ fn curve(fig: &mut Figure, y: Y, values: &[Value], color: &str, nyq: f64, fill: 
             if j > 0 && indices[j - 1] == k {
                 continue;
             }
-            if values[k].is_null() && !fill {
+            if value(k).is_none() && !fill {
                 prev = None;
                 continue;
             }
@@ -271,7 +294,7 @@ fn curve(fig: &mut Figure, y: Y, values: &[Value], color: &str, nyq: f64, fill: 
     }
     let _ = write!(
         fig.0,
-        r#"<path d="{d}" fill="none" stroke="{color}" stroke-width="2.35" stroke-linejoin="round" stroke-linecap="round"/>"#
+        r#"<path d="{d}" fill="none" stroke="{color}" stroke-width="1.85" stroke-linejoin="round" stroke-linecap="round"/>"#
     );
 }
 
@@ -546,10 +569,13 @@ pub fn spectrogram(file: &Path, v: &Value, ch: &str, dest: &Path, signal: &[f32]
         820,
     );
     let (w, h) = (W as usize, 423usize);
-    let mut pixels = tiny_skia::Pixmap::new(w as u32, h as u32).context("raster")?;
-    let y0 = 207.;
-    let bottom = y0 + h as f64;
-    let freq_pos = |f: f64| (f / 440.).ln_1p() / (nyq / 440.).ln_1p();
+    let image = Heatmap {
+        top: 207.,
+        rows: h,
+        knee: 440.,
+        nyq,
+        ceiling: 0,
+    };
     let covered = (rows.len() - 1) * num(&v["hop"]) as usize + num(&v["window_frames"]) as usize;
     let max = signal[..covered]
         .iter()
@@ -580,7 +606,8 @@ pub fn spectrogram(file: &Path, v: &Value, ch: &str, dest: &Path, signal: &[f32]
     // Assign every source bin and analysis window to at least one pixel.
     // Display peak bin level, never the sum of different frequency bins.
     let mut grid = vec![0u8; w * h];
-    let freq = |b: f64| (h as f64 * freq_pos(nyq * b.max(0.) / (bins - 1) as f64)).round() as usize;
+    let freq =
+        |b: f64| (h as f64 * image.freq(nyq * b.max(0.) / (bins - 1) as f64)).round() as usize;
     let bands = (0..bins)
         .map(|k| {
             let a = freq(k as f64 - 0.5).min(h - 1);
@@ -602,8 +629,7 @@ pub fn spectrogram(file: &Path, v: &Value, ch: &str, dest: &Path, signal: &[f32]
         let x0 = boundary(i).min(w - 1);
         let x1 = boundary(i + 1).max(x0 + 1).min(w);
         for (&(y1, y2), level) in bands.iter().zip(array(row)) {
-            let p =
-                (255. * (1. + level.as_f64().unwrap_or(-100.) / 100.).clamp(0., 1.)).round() as u8;
+            let p = image.color(level.as_f64().unwrap_or(-160.));
             for y in y1..y2 {
                 for cell in &mut grid[y * w + x0..y * w + x1] {
                     *cell = (*cell).max(p);
@@ -611,60 +637,7 @@ pub fn spectrogram(file: &Path, v: &Value, ch: &str, dest: &Path, signal: &[f32]
             }
         }
     }
-    let colors: [_; 256] = std::array::from_fn(|i| heat(i as f64 / 255.));
-    for (pixel, &idx) in pixels
-        .data_mut()
-        .as_chunks_mut::<4>()
-        .0
-        .iter_mut()
-        .zip(&grid)
-    {
-        pixel[..3].copy_from_slice(&colors[idx as usize]);
-        pixel[3] = 255;
-    }
-    let src = STANDARD.encode(pixels.encode_png()?);
-    let _ = write!(
-        fig.0,
-        r#"<image x="{L}" y="{y0}" width="{w}" height="{h}" xlink:href="data:image/png;base64,{src}"/>"#
-    );
-    fig.text(L - 12., y0 - 12., "Hz", 16, INK, "end");
-    let mut previous = 1e10;
-    for hz in [
-        0., 125., 300., 500., 800., 1200., 2000., 3000., 4500., 6500., 10000., 15000., 20000.,
-        30000., 45000., 60000., 80000.,
-    ]
-    .into_iter()
-    .filter(|&x| x <= nyq)
-    {
-        let y = bottom - h as f64 * freq_pos(hz);
-        if previous - y < 23. {
-            continue;
-        }
-        fig.text(L - 12., y + 5., &hz_label(hz), 16, MUTED, "end");
-        fig.line(L - 6., y, L, y, INK);
-        let _ = write!(
-            fig.0,
-            r#"<path d="M{L} {y}h{W}" stroke="{MUTED}" stroke-opacity=".15" stroke-dasharray="3 6"/>"#
-        );
-        previous = y;
-    }
-    for i in 0..=8 {
-        let t = i as f64 / 8.;
-        let x = L + W * t;
-        fig.text(
-            x,
-            bottom + 29.,
-            &time_label(t * duration, duration),
-            16,
-            MUTED,
-            "middle",
-        );
-        fig.line(x, bottom, x, bottom + 6., INK);
-        let _ = write!(
-            fig.0,
-            r#"<path d="M{x} {y0}v{h}" stroke="{MUTED}" stroke-opacity=".2" stroke-dasharray="3 6"/>"#
-        );
-    }
+    image.draw(&mut fig, duration, grid.into_iter())?;
     for (i, (key, title, color)) in [
         ("loudest", "Loudest", CYAN),
         ("brightest", "Brightest", AMBER),
@@ -688,25 +661,7 @@ pub fn spectrogram(file: &Path, v: &Value, ch: &str, dest: &Path, signal: &[f32]
             );
         }
     }
-    fig.text(L, 761., "Bin peak   /   dBFS", 17, INK, "start");
-    let (left, width) = (304., W + L - 304.);
-    for (i, &[r, g, b]) in colors.iter().enumerate() {
-        let x = left + i as f64 * width / 256.;
-        let _ = write!(
-            fig.0,
-            r#"<rect x="{x:.1}" y="744" width="4.4" height="17" fill="rgb({r},{g},{b})"/>"#
-        );
-    }
-    for i in 0..=5 {
-        fig.text(
-            left + width * i as f64 / 5.,
-            786.,
-            &format!("{}", i * 20 - 100),
-            15,
-            MUTED,
-            "middle",
-        );
-    }
+    image.scale(&mut fig, 744.);
     fig.finish(dest)
 }
 
@@ -859,121 +814,6 @@ pub fn waveform(file: &Path, m: &Value, a: &Audio, dest: &Path) -> Result<()> {
         ),
         16,
         MUTED,
-        "end",
-    );
-    fig.finish(dest)
-}
-
-pub fn comparison(a: &Audio, b: &Audio, v: &Value, dest: &Path) -> Result<()> {
-    let mut fig = Figure::new(
-        "Spectral change",
-        &format!("{} Hz   ·   both channels   ·   B relative to A", a.rate),
-        &format!(
-            "A  {} LUFS     B  {} LUFS",
-            metric(&v["a"]["lufs"]),
-            metric(&v["b"]["lufs"])
-        ),
-        766,
-    );
-    let bands = array(&v["spectral_change"]["bands"]);
-    let max = bands
-        .iter()
-        .filter_map(|v| v["delta_db"].as_f64())
-        .fold(3.0_f64, |acc, v| acc.max(v.abs()))
-        .ceil();
-    let axis = Y {
-        top: 148.,
-        height: 196.,
-        lo: -max,
-        hi: max,
-    };
-    fig.chart_title(axis, "Band level change   /   dB");
-    axis.grid(&mut fig, 4);
-    let dx = W / bands.len().max(1) as f64;
-    let zero = axis.y(0.);
-    for (i, band) in bands.iter().enumerate() {
-        let x = L + dx * (i as f64 + 0.5);
-        let delta = band["delta_db"].as_f64();
-        let label = if let Some(d) = delta {
-            if d.abs() < 0.005 {
-                "0.00".to_owned()
-            } else {
-                format!("{d:+.2}")
-            }
-        } else {
-            "–".to_string()
-        };
-        let pos = axis.y(delta.unwrap_or(0.));
-        let fill = if pos < zero { AMBER } else { ORANGE };
-        let _ = write!(
-            fig.0,
-            r#"<rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" fill="{fill}"/>"#,
-            x - dx * 0.32,
-            pos.min(zero),
-            dx * 0.64,
-            (pos - zero).abs()
-        );
-        fig.text(x, axis.bottom() + 26., &label, 18, INK, "middle");
-        fig.text(
-            x,
-            axis.bottom() + 50.,
-            &format!(
-                "{}–{} Hz",
-                hz_label(num(&band["low_hz"])),
-                hz_label(num(&band["high_hz"]))
-            ),
-            15,
-            MUTED,
-            "middle",
-        );
-    }
-    // Choose the channel with the larger residual energy. A right-only
-    // change must not disappear just because the left input is unchanged.
-    let residual_energy = |x: &[f32], y: &[f32]| {
-        x.iter()
-            .zip(y)
-            .map(|(&a, &b)| (a as f64 - b as f64).powi(2))
-            .sum::<f64>()
-    };
-    let use_right = residual_energy(&a.right, &b.right) > residual_energy(&a.left, &b.left);
-    let (first, second, ch) = if use_right {
-        (&a.right, &b.right, "right")
-    } else {
-        (&a.left, &b.left, "left")
-    };
-    let diff = first
-        .iter()
-        .zip(second)
-        .map(|(x, y)| y - x)
-        .collect::<Vec<_>>();
-    let peak = diff.iter().fold(0f64, |m, x| m.max(x.abs() as f64));
-    let scale = if peak < 0.000001 { 0.01 } else { peak };
-    envelope(
-        &mut fig,
-        475.,
-        &diff,
-        scale,
-        &format!("Residual B minus A   /   {ch}, linear amplitude"),
-        a.frames() as f64 / a.rate as f64,
-        (CYAN, true),
-    );
-    let lag = &v["spectral_change"]["lag"];
-    let label = if let Some(n) = lag["samples"].as_i64() {
-        format!("Raw, no shift applied    ·    estimated lag {n:+} samples")
-    } else {
-        "Raw, no shift applied".to_owned()
-    };
-    fig.text(L, 708., &label, 16, MUTED, "start");
-    fig.text(
-        L + W,
-        708.,
-        &format!(
-            "Difference  {} dBFS     ·     level match  {} dB",
-            metric(&v["difference_dbfs"]),
-            metric(&v["match_gain_db"])
-        ),
-        16,
-        INK,
         "end",
     );
     fig.finish(dest)

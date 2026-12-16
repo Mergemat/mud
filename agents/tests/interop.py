@@ -31,12 +31,18 @@ async def connect(server):
                 yield client, info.protocolVersion
 
 
-async def exercise(client, root, live):
+async def exercise(client, root, live, all_tools):
     listing = (await client.list_tools()).model_dump(by_alias=True, exclude_none=True)
     tools = {item["name"]: item for item in listing["tools"]}
+    if all_tools:
+        assert len(tools) == 24
+    else:
+        assert set(tools) == {"wave_inspect", "wave_audition", "wave_probe", "wave_listen",
+                              "wave_test", "wave_skill"}
     for tool in tools.values():
-        for key in ("inputSchema", "outputSchema"):
-            jsonschema.Draft202012Validator.check_schema(tool[key])
+        jsonschema.Draft202012Validator.check_schema(tool["inputSchema"])
+        if all_tools:
+            jsonschema.Draft202012Validator.check_schema(tool["outputSchema"])
     tested = set()
     plots = {}
 
@@ -47,7 +53,8 @@ async def exercise(client, root, live):
         result = (await client.call_tool(name, args)).model_dump(by_alias=True, exclude_none=True)
         assert result["isError"] == failure, (name, str(result)[:1200])
         data = result["structuredContent"]
-        jsonschema.validate(data, tool["outputSchema"])
+        if "outputSchema" in tool:
+            jsonschema.validate(data, tool["outputSchema"])
         assert json.loads(result["content"][0]["text"]) == data
         tested.add(name)
         if short == "render" and not failure:
@@ -60,7 +67,11 @@ async def exercise(client, root, live):
             assert meta == data["plot"]
             assert ".wave-" not in text["text"]
             if live:
-                assert meta["width"] == 1200 and 500 <= meta["height"] <= 1000
+                assert meta["width"] == 1200
+                if short in ("audition", "compare"):
+                    assert meta["height"] == 1176, meta
+                else:
+                    assert 500 <= meta["height"] <= 1000, meta
             plots[short] = len(text["text"])
             assert plots[short] < 2048, (short, plots[short])
         elif short == "listen" or args.get("preview") == "audio":
@@ -89,6 +100,41 @@ async def exercise(client, root, live):
             assert len(result["content"]) == 1, short
         return data
 
+    plugin = "Probe.wave"
+    await call("inspect", source=PROBE)
+    meta = await call("inspect", path=plugin)
+    symbol = await call("inspect", path=plugin, symbol="level")
+    assert "audio" in await call("skill", topic="host")
+    await call("test", path=plugin)
+    probe = await call("probe", path=plugin, hz=[997, 3200], db=[-12, -6], together=True,
+                       vary={"level": [0.25, 0.5]}, set={"scale": 0.5}, bpm=90, plot=True)
+    assert probe["count"] == 8 and len(probe["table"]) == 8 and probe["runs"] == 4
+    assert probe["faults"] == 0 and probe["together"] and probe["bpm"] == 90
+    point = await call("probe", path=plugin, hz=[1000], set={"level": 0.5},
+                       fields=["rows.0.left.gain_db", "rows.0.right.phase_deg"])
+    assert math.isclose(point["rows.0.left.gain_db"], 20 * math.log10(0.5), abs_tol=1e-6)
+    assert abs(point["rows.0.right.phase_deg"]) < 1e-6
+    await call("probe", path=plugin, hz=[24000], failure=True)
+    if live:
+        assert symbol["name"] == "level" and symbol["kind"] == "param"
+        assert probe["columns"][:4] == ["group", "Hz", "L_dB", "R_dB"]
+        for i, row in enumerate(probe["table"]):
+            assert row[:2] == [i // 2, [997, 3200][i % 2]]
+            gain = 20 * math.log10([0.125, 0.25][(i // 2) % 2])
+            assert all(abs(db - gain) < 1e-4 for db in row[2:4]), row
+    if not all_tools:
+        saved = await call("audition", path=plugin, signal="sine", seconds=0.1, out="pass",
+                           bpm=85, at=[{"seconds": 0.02, "id": "@bpm", "value": 90}])
+        assert saved["dir"] == "pass" and (root / "pass/wet.wav").is_file()
+        await call("listen", path="pass/wet.wav", seconds=0.05)
+        await call("audition", path="Spectral.wave", signal="sine", seconds=0.1, preview="audio")
+        await call("audition", path=plugin, input="pass/dry.wav", preview="plot")
+        if live:
+            assert meta["params"]["level"][0] == 0.5 and "symbol_count" in meta
+            assert saved["bpm"] == 85
+        assert tested == tools.keys()
+        return len(tested)
+
     assert set((await call("capabilities"))["tools"]) == tools.keys()
     await call("skill", topic="dsp")
     assert "spectral" in (await call("skill", topic="spectral"))["example"]
@@ -96,14 +142,10 @@ async def exercise(client, root, live):
     assert "hold_dbfs" in description["text"] and "arguments" not in description
     details = await call("describe", command="spectrum", details=True)
     assert "--against" in [item["name"] for item in details["arguments"]]
-    plugin = "Probe.wave"
     await call("check", path=plugin)
     await call("check", source=PROBE)
     error = (await call("check", path="bad.wave", failure=True))["error"]
     assert error["line"] > 0 and error["column"] > 0
-    await call("inspect", source=PROBE)
-    meta = await call("inspect", path=plugin)
-    await call("inspect", path=plugin, symbol="level")
     await call("symbols", path=plugin, query="lev")
     await call("graph", path=plugin)
     await call("affected", path=plugin, symbol="level")
@@ -142,6 +184,14 @@ async def exercise(client, root, live):
     assert set(root.rglob("*")) == before, "Preview leaked a workspace artifact"
     stats = await call("analyze", path=wet, plot=True)
     comparison = await call("compare", a=dry, b=wet, plot=True)
+    assert "hz" not in comparison["detail"] and "points" not in comparison
+    frequencies = [0, 1000, 24000]
+    points = (await call("compare", a=dry, b=wet, hz=frequencies, fields=["points"]))["points"]
+    assert [p["requested_hz"] for p in points] == frequencies
+    assert points[0]["hz"] == 0 and points[-1]["hz"] == 24000
+    assert math.isclose(points[1]["delta_db"], 20 * math.log10(0.5), abs_tol=1e-6)
+    index = "detail.hz." + str(points[1]["bin"])
+    assert (await call("compare", a=dry, b=wet, fields=[index]))[index] == points[1]["hz"]
     spectrum = await call("spectrum", path=wet, against=dry, max_bins=7, plot=True)
     for track in (spectrum, spectrum["reference"]):
         assert len(track["hz"]) == len(track["dbfs"]) == len(track["hold_dbfs"]) == 7
@@ -160,7 +210,16 @@ async def exercise(client, root, live):
     await call("harmonics", path=wet, freq=1000, plot=True)
     await call("response", path=plugin, max_bins=4)
     response = await call("response", path=plugin, hz=1000, set={"level": 0.5}, plot=True)
-    assert len(plots) == 8
+    await call("generate", signal="impulse", seconds=0.1, out="audio/pulse.wav")
+    decay = await call("decay", path="audio/pulse.wav", plot=True)
+    assert decay["event_count"] == 1 and decay["onset_frame"] == 0
+    assert "decay_ms" in decay
+    sweep = await call("sweep", path=plugin, input=dry, vary={"level": [0.25, 0.5]}, bpm=90, plot=True)
+    assert sweep["count"] == 2 and not sweep["clipped_settings"]
+    values = await call("sweep", path=plugin, signal="sine", seconds=0.1, vary={"level": [0.25, 0.5]},
+                        fields=["rows.0.peak", "rows.1.peak"])
+    assert values == {"ok": True, "rows.0.peak": 0.125, "rows.1.peak": 0.25}
+    assert len(plots) == 11
     assert not list(root.rglob("*.png")) and not list(root.glob(".wave-*"))
     saved = await call("focus", path=wet, out="audio/band.wav", low=500, high=1500)
     assert saved["output"] == "audio/band.wav" and (root / saved["output"]).is_file()
@@ -182,7 +241,6 @@ async def exercise(client, root, live):
     await call("analyze", path="missing.wav", plot=True, failure=True)
     print(f"Decoded {len(plots)} PNG reports, text payloads {min(plots.values())}–{max(plots.values())} bytes.")
     bench = await call("bench", path=plugin, block=64, iterations=100, automate=True)
-    await call("test", path=plugin)
     assert tested == tools.keys(), tools.keys() - tested
     if live:
         assert meta["params"][0]["id"] == "level" and meta["observations"] == ["wet"]
@@ -204,11 +262,12 @@ async def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", metavar="WAVE", help="Use a Wave launcher or binary instead of the fixture.")
     args = parser.parse_args()
-    with workspace(args.live) as (root, command, env):
-        params = mcp.StdioServerParameters(command=command[0], args=command[1:], cwd=root, env=env)
-        async with connect(params) as (client, protocol):
-            count = await exercise(client, root, args.live)
-            print(f"mcp {version('mcp')} negotiated {protocol}. {count} tools passed ({args.live or 'fixture'}).")
+    for all_tools in (False, True):
+        with workspace(args.live, all_tools=all_tools) as (root, command, env):
+            params = mcp.StdioServerParameters(command=command[0], args=command[1:], cwd=root, env=env)
+            async with connect(params) as (client, protocol):
+                count = await exercise(client, root, args.live, all_tools)
+                print(f"mcp {version('mcp')} negotiated {protocol}. {count} tools passed ({args.live or 'fixture'}).")
 
 
 if __name__ == "__main__":

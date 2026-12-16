@@ -413,7 +413,7 @@ pub fn format(action: &Action, v: &Value, fields: Option<&str>, full: bool) -> S
                 s("deadline_misses")
             )
         }
-        Doctor | Serve | Lsp | Mcp => all(v),
+        Doctor | Serve | Lsp | Mcp { .. } => all(v),
     }
 }
 
@@ -706,6 +706,36 @@ fn harmonics(v: &Value) -> String {
     out.push_str(&notices(a));
     out
 }
+fn detail(out: &mut String, v: &Value) {
+    let info = &v["detail"];
+    if !info.is_object() {
+        return;
+    }
+    for (key, title) in [("loss", "cut"), ("gain", "boost")] {
+        let x = &info[key];
+        if x.is_object() {
+            let _ = write!(
+                out,
+                "  {title} {} Hz {} dB",
+                decimal(&x["hz"], 1),
+                signed(&x["delta_db"])
+            );
+        }
+    }
+    let peak = &info["peak"];
+    if peak.is_object() {
+        let _ = write!(
+            out,
+            "  B−A {} dBFS at {}s",
+            decimal(&peak["dbfs"], 1),
+            decimal(&peak["at_s"], 4)
+        );
+        if peak["hz"].is_number() {
+            let _ = write!(out, " / {} Hz", decimal(&peak["hz"], 1));
+        }
+    }
+}
+
 fn compare(v: &Value) -> String {
     let s = &v["spectral_change"];
     let d = &v["changes"];
@@ -721,6 +751,23 @@ fn compare(v: &Value) -> String {
         signed(&s["rms_delta_db"]),
         signed(&s["balance_delta_db"])
     );
+    let _ = write!(out, "\nWelch {} Hz/bin", decimal(&v["detail"]["bin_hz"], 3));
+    detail(&mut out, v);
+    if let Some(rows) = v["points"].as_array() {
+        out.push_str("\n  bin Hz     A dBFS     B dBFS      Δ dB    B−A dBFS");
+        for p in rows {
+            let _ = write!(
+                out,
+                "\n{:>9}  {:>9}  {:>9}  {:>8}   {:>9}",
+                decimal(&p["hz"], 2),
+                decimal(&p["a_dbfs"], 2),
+                decimal(&p["b_dbfs"], 2),
+                signed(&p["delta_db"]),
+                decimal(&p["residual_dbfs"], 2)
+            );
+        }
+        return out;
+    }
     let _ = write!(
         out,
         "\npower moved {} across bands  {} across bins  lag {} samples ({})",
@@ -798,6 +845,12 @@ fn audition(v: &Value) -> String {
         signed(&s["balance_delta_db"]),
         percent(&s["redistributed_fraction"])
     );
+    let _ = write!(
+        out,
+        "\nWelch {} Hz/bin",
+        decimal(&cmp["detail"]["bin_hz"], 2)
+    );
+    detail(&mut out, cmp);
     let change = &s["largest_shift"];
     if change.is_object() {
         let _ = write!(

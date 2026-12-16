@@ -18,9 +18,11 @@ MODERN = {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
                     "io.modelcontextprotocol/clientCapabilities": {}}}
 
 
-class Stdio(unittest.TestCase):
+class Session(unittest.TestCase):
+    all_tools = False
+
     def setUp(self):
-        tmp = workspace()
+        tmp = workspace(all_tools=self.all_tools)
         self.root, command, env = tmp.__enter__()
         self.addCleanup(tmp.__exit__, None, None, None)
         self.proc = subprocess.Popen(command, env=dict(os.environ, **env), cwd=self.root,
@@ -75,12 +77,58 @@ class Stdio(unittest.TestCase):
         self.assertEqual(json.loads(result["content"][0]["text"]), result["structuredContent"])
         return result["structuredContent"]
 
+
+class Default(Session):
+    def test_small_list_and_dispatch(self):
+        tools = self.rpc("tools/list", MODERN)["tools"]
+        self.assertEqual([tool["name"] for tool in tools],
+                         ["wave_inspect", "wave_audition", "wave_probe", "wave_listen", "wave_test", "wave_skill"])
+        self.assertLess(len(json.dumps(tools, separators=(",", ":"))), 7000)
+        for name in ("wave_sweep", "wave_generate", "wave_symbols", "wave_check", "wave_capabilities"):
+            self.rpc("tools/call", dict(name=name, arguments={}, **MODERN), error=-32602)
+        meta = self.call("inspect", path="Probe.wave")
+        self.assertIn("--budget", meta["argv"])
+        self.assertEqual(meta["symbol_count"], 600)
+        self.assertIn("level", self.call("inspect", path="Probe.wave", symbol="level")["argv"])
+        self.assertEqual(self.call("inspect", path="Probe.wave", offset=8, limit=1)["symbols"], [{"name": "p8"}])
+        self.assertIn("audio", self.call("skill", topic="host"))
+        self.call("audition", path="Probe.wave", out="demo", bpm=85)
+        self.call("listen", path="demo/wet.wav")
+        self.call("test", path="Probe.wave")
+
+    def test_probe_arguments_and_bounds(self):
+        plugin = "Probe.wave"
+        args = dict(path=plugin, hz=[997, 3200], db=[-12, -6], together=True, set={"drive": 3},
+                    vary={"level": [0.25, 0.5], "trim": [-6, 0]}, bpm=90)
+        probe = self.call("probe", **args)
+        flags = probe["argv"]
+        for flag in ("--together", "--budget", "997,3200", "-12,-6", "level=0.25,0.5", "trim=-6,0", "drive=3"):
+            self.assertIn(flag, flags)
+        self.assertEqual(flags[flags.index("--bpm") + 1], "90")
+        self.assertEqual(flags.count("--vary"), 2)
+        exact = self.call("probe", **args, fields=["rows.0.left.gain_db"])
+        self.assertEqual(exact, {"ok": True, "rows.0.left.gain_db": -6.020599913279624})
+        for invalid in ({"path": "outside.wav"}, {"hz": []}, {"hz": "100,200"}, {"hz": [True]},
+                        {"hz": [24000]}, {"hz": [1000] * 65}, {"db": [-141]}, {"db": [13]},
+                        {"vary": {}}, {"vary": {"a": []}}, {"vary": {"--out": [0]}},
+                        {"vary": {"x": [1] * 100, "y": [1] * 11}}, {"vary": {"level": [False]}},
+                        {"set": {"level": 1}, "vary": {"level": [0.5]}}, {"bpm": 0}, {"bpm": 1001},
+                        {"seconds": 30, "warmup": 1, "rate": 192000}, {"plot": "out.png"},
+                        {"command": "check"}, {"args": ["--run"]}):
+            self.call("probe", failure=True, **dict({"path": plugin}, **invalid))
+        self.assertFalse(list(self.root.glob(".wave-*")))
+
+
+class Stdio(Session):
+    all_tools = True
+
     def test_handshake_discovery_and_protocol_errors(self):
         self.rpc("tools/list", error=-32002)
         self.assertEqual(self.rpc("ping"), {})
         self.assertEqual(self.init("future")["protocolVersion"], "2025-11-25")
         listing = self.rpc("tools/list")
         names = {tool["name"] for tool in listing["tools"]}
+        self.assertEqual(len(names), 24)
         self.assertEqual(len(names), len(listing["tools"]))
         self.assertEqual(set(self.call("capabilities")["tools"]), names)
         self.assertNotIn("wave_run", names)
@@ -182,6 +230,41 @@ class Stdio(unittest.TestCase):
             self.call("render", path="Probe.wave", out="failed.wav", failure=True, **overrides)
         self.call("bench", path="Probe.wave", block=65536, iterations=100000, failure=True)
         self.assertFalse((self.root / "failed.wav").exists())
+
+    def test_sweep_decay_tempo(self):
+        self.call("generate", signal="impulse", out="dry.wav")
+        options = dict(path="Probe.wave", vary={"level": [0.25, 0.5]})
+        flags = self.call("sweep", input="dry.wav", bpm=85, **options)["argv"]
+        self.assertIn("--input", flags)
+        self.assertNotIn("--signal", flags)
+        self.assertNotIn("--seconds", flags)
+        self.assertIn("level=0.25,0.5", flags)
+        demo = self.call("sweep", **options)["argv"]
+        self.assertIn("demo", demo)
+        self.assertIn("10", demo)
+        self.call("sweep", path="Probe.wave", failure=True)
+        self.call("sweep", signal="sine", input="dry.wav", failure=True, **options)
+        self.call("sweep", input="../audio.wav", failure=True, **options)
+        self.assertIn("decay_ms", self.call("decay", path="dry.wav"))
+        self.assertEqual(self.call("decay", path="dry.wav", fields=["events.0.frame"])["events.0.frame"], 0)
+        self.call("decay", path="../audio.wav", failure=True)
+        event = {"seconds": 0.05, "id": "@bpm", "value": 90}
+        raw = self.call("render", path="Probe.wave", bpm=85, at=[event], out="host.wav")["argv"]
+        self.assertIn("0.05:@bpm=90", raw)
+        self.assertIn("85", raw)
+        self.call("audition", path="Probe.wave", at=[dict(event, value=1001)], failure=True)
+
+    def test_compare_frequency_points(self):
+        self.call("generate", signal="impulse", out="dry.wav")
+        pair = {"a": "dry.wav", "b": "dry.wav"}
+        result = self.call("compare", **pair, hz=[0, 1000.25, 24000])
+        self.assertIn("0,1000.25,24000", result["argv"])
+        self.assertEqual([p["requested_hz"] for p in result["points"]], [0, 1000.25, 24000])
+        self.assertEqual(result["detail"], {"bins": 24001, "bin_hz": 1})
+        selected = self.call("compare", **pair, hz=[1000.25], fields=["detail.hz.1000", "points.0.hz"])
+        self.assertEqual(selected["detail.hz.1000"], selected["points.0.hz"])
+        for value in ([], 1000, [-1], [24001], [False], ["--out"], [10] * 65):
+            self.call("compare", **pair, hz=value, failure=True)
 
     def test_large_pages_and_work_limits(self):
         for tool in ("inspect", "symbols"):

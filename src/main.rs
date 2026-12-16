@@ -251,6 +251,9 @@ enum Action {
     Compare {
         a: PathBuf,
         b: PathBuf,
+        /// Inspect specific frequencies in the stereo Welch comparison
+        #[arg(long, value_delimiter = ',')]
+        hz: Vec<f64>,
         #[arg(long = "match")]
         matched: Option<PathBuf>,
         #[arg(long)]
@@ -296,7 +299,11 @@ enum Action {
     /// JSON-RPC 2.0 on stdin and stdout
     Serve,
     /// Model Context Protocol server over stdio
-    Mcp,
+    Mcp {
+        /// Advertise the extended set of audio analysis and compiler tools
+        #[arg(long)]
+        all_tools: bool,
+    },
     /// Language Server Protocol over stdio
     Lsp,
     /// Discover toolchain and local build support
@@ -758,14 +765,13 @@ fn execute(action: &Action) -> Result<Value> {
         Compare {
             a,
             b,
+            hz,
             matched,
             difference,
             plot,
         } => {
             let x = Audio::read(a)?;
             let mut y = Audio::read(b)?;
-            ensure!(x.rate == y.rate, "sample rates differ");
-            let mut v = lab::compare((&x.left, &x.right), (&y.left, &y.right), x.rate)?;
             for p in [matched, difference].into_iter().flatten() {
                 protect(a, p)?;
                 protect(b, p)?;
@@ -775,7 +781,6 @@ fn execute(action: &Action) -> Result<Value> {
                     Some(p) != difference.as_ref(),
                     "use distinct --match and --difference outputs"
                 );
-                ensure!(v["match_gain"].as_f64().is_some(), "cannot match silence");
             }
             if let Some(p) = plot {
                 protect(a, p)?;
@@ -784,7 +789,12 @@ fn execute(action: &Action) -> Result<Value> {
                     Some(p) != matched.as_ref() && Some(p) != difference.as_ref(),
                     "use distinct plot and audio paths"
                 );
-                plots::comparison(&x, &y, &v, p)?;
+            }
+            let mut v = listening::comparison(&x, &y, hz, plot.as_deref(), true)?;
+            if matched.is_some() {
+                ensure!(v["match_gain"].as_f64().is_some(), "cannot match silence");
+            }
+            if let Some(p) = plot {
                 v["plot"] = json!(p);
             }
             if let Some(p) = difference {
@@ -838,7 +848,7 @@ fn execute(action: &Action) -> Result<Value> {
                 "plugin_deps":tools.join("JUCE/CMakeLists.txt").is_file()&&tools.join("py/bin/cmake").exists()&&tools.join("py/bin/ninja").exists(),
                 "mcp":true,"lsp":true,"editor":"plain HTML or custom WebKit","audio":"mono or stereo WAV, 8–192 kHz","formats":["AUv2","VST3","standalone","WebAudio"]})
         }
-        Serve | Mcp | Lsp => bail!("a protocol cannot start another server"),
+        Serve | Mcp { .. } | Lsp => bail!("a protocol cannot start another server"),
     };
     v["ok"] = json!(true);
     Ok(v)
@@ -856,8 +866,8 @@ fn entry() -> Result<()> {
     cli.display.validate()?;
     match cli.action {
         Action::Serve => protocol::serve(),
-        Action::Mcp | Action::Lsp => {
-            let (script, files) = if matches!(cli.action, Action::Mcp) {
+        Action::Mcp { .. } | Action::Lsp => {
+            let (script, files) = if matches!(cli.action, Action::Mcp { .. }) {
                 ("agents/mcp.py", sdk::MCP)
             } else {
                 ("editors/lsp.py", sdk::LSP)
@@ -866,6 +876,9 @@ fn entry() -> Result<()> {
             let result = std::process::Command::new("python3")
                 .arg("-B")
                 .arg(resources.file(script))
+                .args(
+                    matches!(cli.action, Action::Mcp { all_tools: true }).then_some("--all-tools"),
+                )
                 .env("WAVE_BIN", std::env::current_exe()?)
                 .status()?;
             ensure!(result.success(), "{script} exited with {result}");

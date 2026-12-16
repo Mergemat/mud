@@ -158,6 +158,51 @@ fn destination(root: &Render, name: &str) -> Result<PathBuf> {
         .context("choose a new directory with --out")
 }
 
+/// One definition of before/after analysis for explicit WAV comparisons
+/// and full auditions. A report references the plot and a few supported
+/// changes. The separate compare command can also save every Welch bin.
+pub fn comparison(
+    a: &Audio,
+    b: &Audio,
+    hz: &[f64],
+    plot: Option<&Path>,
+    dense: bool,
+) -> Result<Value> {
+    ensure!(a.rate == b.rate, "sample rates differ");
+    let nyquist = f64::from(a.rate) * 0.5;
+    ensure!(
+        hz.len() <= 64 && hz.iter().all(|x| (0.0..=nyquist).contains(x)),
+        "choose up to 64 frequencies from 0 to {nyquist} Hz"
+    );
+    let l = (&a.left[..], &a.right[..]);
+    let r = (&b.left[..], &b.right[..]);
+    let mut value = lab::compare(l, r, a.rate)?;
+    let map = lab::difference_map(l, r, a.rate)?;
+    if let Some(dest) = plot {
+        plots::comparison(a, &value, &map, dest)?;
+    }
+    let mut detail = map.summary;
+    detail["bins"] = json!(map.hz.len());
+    if !hz.is_empty() {
+        let step = map.hz[1];
+        value["points"]=Value::Array(hz.iter().map(|freq|{
+            let i=(freq/step).round() as usize;
+            json!({"requested_hz":freq,"hz":map.hz[i],"bin":i,"a_dbfs":map.a_dbfs[i],"b_dbfs":map.b_dbfs[i],"residual_dbfs":map.residual_dbfs[i],"delta_db":map.delta_db[i]})
+        }).collect());
+    }
+    if dense {
+        // All vectors include DC and Nyquist. Preserve undefined gain at
+        // silent inputs and use a finite floor for the spectral densities.
+        detail["hz"] = json!(map.hz);
+        detail["a_dbfs"] = json!(map.a_dbfs);
+        detail["b_dbfs"] = json!(map.b_dbfs);
+        detail["delta_db"] = json!(map.delta_db);
+        detail["residual_dbfs"] = json!(map.residual_dbfs);
+    }
+    value["detail"] = detail;
+    Ok(value)
+}
+
 pub fn audition(r: &Render, dry: &Audio, wet: &Audio, mut report: Value) -> Result<Value> {
     let name = report["name"].as_str().context("missing plugin name")?;
     let dir = destination(r, name)?;
@@ -167,7 +212,7 @@ pub fn audition(r: &Render, dry: &Audio, wet: &Audio, mut report: Value) -> Resu
         .prefix(".wave-pass-")
         .tempdir_in(parent)?;
     let path = |file: &str| tmp.path().join(file);
-    let cmp = lab::compare((&dry.left, &dry.right), (&wet.left, &wet.right), dry.rate)?;
+    let cmp = comparison(dry, wet, &[], Some(&path("change.png")), false)?;
     dry.write(&path("dry.wav"))?;
     wet.write(&path("wet.wav"))?;
     let mut files = vec![
@@ -199,7 +244,6 @@ pub fn audition(r: &Render, dry: &Audio, wet: &Audio, mut report: Value) -> Resu
     } else {
         "dry, wet"
     });
-    plots::comparison(dry, wet, &cmp, &path("change.png"))?;
     plots::waveform(Path::new("wet.wav"), &cmp["b"], wet, &path("levels.png"))?;
     let (a, b, ch) = if cmp["b"]["rms_channels"][1].as_f64() > cmp["b"]["rms_channels"][0].as_f64()
     {

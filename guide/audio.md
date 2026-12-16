@@ -1,6 +1,6 @@
 # Audio
 
-Start with `wave audition FILE` (substitute the entry path). This runs a ten-second demo or `--input source.wav` and compensates declared processing latency. Each pass gets a new directory. Listen to `clip.wav` for dry then level-matched wet around the largest residual. Open `spectrum.png` for reference versus effect, `time.png` for a spectrogram with event markers, `levels.png` for both channels or `change.png` for band deltas and the raw residual. `report.json` records measurements and settings. Use `--out` with a new or empty directory.
+Start with `wave audition FILE` (substitute the entry path). This runs a ten-second demo or `--input source.wav` and compensates declared processing latency. Each pass gets a new directory. Listen to `clip.wav` for dry then level-matched wet around the largest residual. Open `spectrum.png` for reference versus effect, `time.png` for a spectrogram with event markers, `levels.png` for both channels or `change.png` for continuous stereo Δ dB and a time–frequency map of B−A. `report.json` records measurements and settings. Use `--out` with a new or empty directory.
 
 Every standalone measurement accepts `--plot figure.png` or `--plot figure.svg`. Ask `wave describe NAME` about its units and output fields. Default text is bounded to 1 KiB. `wave focus wet.wav --low 3000 --high 7000 --offset 0.4 --seconds 0.5 --out s.wav` isolates a frequency range for listening and reports the retained energy. Its FFT mask has a four-bin transition on each side.
 
@@ -9,7 +9,7 @@ Replace FILE with the plugin entry path. The CLI accepts physical parameter valu
 ```sh
 wave generate demo --seconds 10 --out out/dry.wav
 wave render FILE --align --input out/dry.wav --out out/wet.wav
-wave compare out/dry.wav out/wet.wav --match out/matched.wav
+wave compare out/dry.wav out/wet.wav --hz 3000,16000 --plot out/change.png --match out/matched.wav
 wave analyze out/matched.wav
 wave listen out/matched.wav --offset 1 --seconds 3 --out out/clip.wav
 wave render FILE --signal sine --freq 1000 --amp 0.25 --out out/tone.wav
@@ -21,7 +21,7 @@ wave response FILE --hz 1000
 wave bench FILE --rate 48000 --block 128 --automate
 ```
 
-Sources include impulse, sine, two-tone, sweep, noise, pink, square, silence and an original stereo demo. Set `--tail` to append silence, or `--tap NAME` to monitor a declared observation. Analysis reports integrated loudness, true peak, correlation and clipping. Match scales B to the loudness of A and can exceed full scale. Listen at a comfortable level. Compare assumes aligned signals. Response is a finite dual-mono impulse measurement. A nonlinear or modulated effect has no single fixed transfer function. Harmonics requires a steady tone. Benchmark times cover the native stereo kernel.
+Sources include impulse, sine, two-tone, sweep, noise, pink, square, silence and an original stereo demo. Set `--tail` to append silence, or `--tap NAME` to monitor a declared observation. Analysis reports integrated loudness, true peak, correlation and clipping. Match scales B to the loudness of A and can exceed full scale. Listen at a comfortable level. Compare assumes aligned signals. Find cuts in `detail.loss`, added energy in `detail.gain` and the strongest B−A event in `detail.peak`. `points.0.hz` reports the measured bin. `--save` keeps every bin. Response is a finite dual-mono impulse measurement. A nonlinear or modulated effect has no single fixed transfer function. Harmonics requires a steady tone. Benchmark times cover the native stereo kernel.
 
 Optional `Name.test.json` sits beside `Name.wave`. Each case specifies an input and inclusive metric bounds. Adapt the bounds to your effect.
 

@@ -150,6 +150,16 @@ fn shrink(v: &mut Value) {
                     );
                 }
             }
+            if let Some(Value::Object(detail)) = map.get_mut("detail") {
+                detail.retain(|k, _| {
+                    matches!(k.as_str(), "bin_hz" | "bins" | "loss" | "gain" | "peak")
+                });
+                for selector in ["gain", "loss", "peak"] {
+                    if let Some(Value::Object(x)) = detail.get_mut(selector) {
+                        x.retain(|k, _| matches!(k.as_str(), "hz" | "delta_db" | "at_s" | "dbfs"));
+                    }
+                }
+            }
             // Keep the measurements that let a caller pick the next query.
             if let Some(Value::Object(summary)) = map.get_mut("summary") {
                 if let Some(Value::Array(slices)) = summary.get_mut("slices") {
@@ -228,6 +238,7 @@ fn shrink(v: &mut Value) {
                             | "difference_dbfs"
                             | "correlation"
                             | "matched_difference_dbfs"
+                            | "detail"
                             | "a"
                             | "b"
                     )
@@ -437,6 +448,8 @@ impl Display {
             "latency_samples",
             "saved",
             "plot",
+            "points",
+            "detail",
             "columns",
             "groups_dbfs_settings",
             "table",
@@ -549,7 +562,7 @@ fn dispatch(method: &str, p: &Value) -> Result<Value> {
             args.extend(serde_json::from_value::<Vec<String>>(p["args"].clone())?);
             let cli = Cli::try_parse_from(args)?;
             ensure!(
-                !matches!(cli.action, Action::Serve | Action::Lsp | Action::Mcp),
+                !matches!(cli.action, Action::Serve | Action::Lsp | Action::Mcp { .. }),
                 "cannot nest protocol processes"
             );
             cli.display.validate()?;

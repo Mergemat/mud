@@ -107,15 +107,15 @@ def _run(argv, request, cancelled):
     return proc.returncode, out, err
 
 
-def run(argv, cancelled, rpc=None):
+def run(argv, cancelled, rpc=None, *, summary=False):
     request = None
     if rpc:
         method, params = rpc
         request = (json.dumps(dict(jsonrpc="2.0", id=1, method=method, params=params),
                               ensure_ascii=False) + "\n").encode()
     else:
-        # Default CLI summaries omit arrays and round values before selection.
-        argv = [*argv, "--json", "--full"]
+        # Use Wave's native summaries when no exact fields or arrays are needed.
+        argv = [*argv, "--json", *(["--budget", "1600"] if summary else ["--full"])]
     status, out, err = _run(argv, request, cancelled)
     try:
         value = json.loads(err if status and err else out)
@@ -159,11 +159,11 @@ def image(path, data):
     return dict(type="image", mimeType="image/png", data=base64.b64encode(raw).decode("ascii"))
 
 
-def plotted(argv, cancelled):
+def plotted(argv, cancelled, *, summary=False):
     """Keep transient paths and image bytes out of the measurement JSON."""
     with tempfile.TemporaryDirectory(prefix=".wave-plot-", dir=ROOT) as folder:
         path = Path(folder) / "report.png"
-        data = run([*argv, "--plot", path], cancelled)
+        data = run([*argv, "--plot", path], cancelled, summary=summary)
         if cancelled.is_set():
             raise ToolError("CANCELLED", "Request cancelled")
         if data.pop("plot", None) != str(path):

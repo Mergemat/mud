@@ -94,6 +94,8 @@ def main():
         result.update(command=args[0], text="Spectrum hold_dbfs", arguments=[dict(name="--against")])
     if command == "skill" and args[0] == "spectral":
         result.update(example="spectral 2048", transform="Hann")
+    if command == "skill" and args[0] == "host":
+        result.update(audio="Host tempo in bpm", editor="WebKit")
     if command == "audition":
         result = audition(args)
     if command == "focus":
@@ -132,7 +134,26 @@ def main():
         if command == "render":
             result.update(aligned="--align" in args, latency_samples=128 if "Spectral" in args[0] else 0)
     if command in ("inspect", "symbols"):
-        result.update(name="Probe", symbols=[{"name": f"p{i}"} for i in range(600)])
+        if "--budget" in args:
+            result.update(name="Probe", symbol_count=600, params={"level": [0.5, 0, 1, "Float"]})
+        else:
+            result.update(name="Probe", symbols=[{"name": f"p{i}"} for i in range(600)])
+    if command == "probe":
+        result.update(bpm=float(args[args.index("--bpm") + 1]) if "--bpm" in args else None,
+                      together="--together" in args, faults=0, latency_samples=0)
+        if "--budget" in args:
+            result.update(count=8, runs=4, columns=["group", "Hz", "L_dB", "R_dB", "L_deg", "THD_L_dB"],
+                          table=[[0, 997, -12.0412, -12.0412, 0, None]] * 8)
+        else:
+            result.update(rows=[{"left": {"gain_db": -6.020599913279624}, "right": {"phase_deg": 0.0}}])
+    if command == "sweep":
+        result.update(count=2, faults=0, clipped_settings=0, rows=[{"peak": 0.125}, {"peak": 0.25}])
+    if command == "decay":
+        result.update(event_count=1, onset_frame=0, sample_rate=48000, warnings=[])
+        if "--budget" in args:
+            result.update(decay_ms={"db6": 0.0})
+        else:
+            result.update(events=[{"frame": 0, "channel": "L"}])
     if command == "graph":
         result.update(dependencies={f"p{i:03d}": ["input"] for i in range(600)})
     if command in ("affected", "references"):
@@ -163,6 +184,11 @@ def main():
     if command == "compare":
         result["spectral_change"] = dict(rms_delta_db=-6.020599913279624,
                                          bands=[dict(band="sub", relative_db=0.)])
+        result["detail"] = dict(bins=24001, bin_hz=1, hz=list(range(24001)))
+        if "--hz" in args:
+            frequencies = map(float, args[args.index("--hz") + 1].split(","))
+            result["points"] = [dict(requested_hz=f, hz=round(f), bin=round(f),
+                                     delta_db=-6.020599913279624) for f in frequencies]
     if command == "harmonics":
         result["harmonics"] = [dict(order=i, dbc=-100+i) for i in range(1, 17)]
     if "--plot" in args:

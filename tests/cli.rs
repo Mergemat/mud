@@ -852,3 +852,54 @@ fn simulated_tempo_is_sample_accurate_across_blocks_and_passes() {
         assert!((m - 20. * level.log10()).abs() < 1e-4);
     }
 }
+
+#[test]
+fn a_stereo_comparison_has_precise_points_even_when_console_output_is_small() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    fs::write(
+        d.join("Trim.wave"),
+        "plugin Trim \"Tmrw\" { process { output = input * 0.5; } }",
+    )
+    .unwrap();
+    ok(
+        d,
+        &[
+            "generate",
+            "sine",
+            "--freq",
+            "16000",
+            "--seconds",
+            "1",
+            "--out",
+            "a.wav",
+        ],
+    );
+    ok(
+        d,
+        &["render", "Trim.wave", "--input", "a.wav", "--out", "b.wav"],
+    );
+    let common = ["compare", "a.wav", "b.wav", "--hz", "16000,9000"];
+    let v = ok(
+        d,
+        &[&common[..], &["--plot", "map.svg", "--save", "map.json"]].concat(),
+    );
+    let data: Value = serde_json::from_slice(&fs::read(d.join("map.json")).unwrap()).unwrap();
+    let at = &v["points"][0];
+    assert!((at["delta_db"].as_f64().unwrap() + 6.0206).abs() < 0.0001);
+    assert!(v["points"][1]["delta_db"].is_null());
+    let b = at["bin"].as_u64().unwrap() as usize;
+    assert!((data["detail"]["hz"][b].as_f64().unwrap() - 16000.).abs() < 1.);
+    assert_eq!(data["detail"]["delta_db"][b], data["points"][0]["delta_db"]);
+    assert_eq!(data["detail"]["hz"].as_array().unwrap().len(), 16385);
+    assert!(data["detail"]["peak"]["at_s"].is_number());
+    let plot = fs::read_to_string(d.join("map.svg")).unwrap();
+    assert!(plot.contains("data:image/png;base64,") && plot.contains("B relative to A"));
+    assert!(!plot.contains("NaN"));
+    let output = invoke(d, &[&common[..], &["--budget", "512"]].concat());
+    assert!(output.status.success() && output.stdout.len() <= 512);
+    let short: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(short["points"][0]["residual_dbfs"].is_number());
+    fail(d, &["compare", "a.wav", "b.wav", "--hz", "24000.5"]);
+    fail(d, &["compare", "a.wav", "b.wav", "--hz", "NaN"]);
+}

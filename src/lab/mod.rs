@@ -8,12 +8,14 @@ use ebur128::{EbuR128, Mode};
 use serde_json::{Value, json};
 
 mod bands;
+mod difference;
 mod dynamics;
 mod focus;
 mod spectral;
 mod temporal;
 mod tones;
 
+pub use difference::{DifferenceMap,difference_map};
 pub use focus::{focus_stats, isolate};
 pub use spectral::{response, spectrogram, spectrum};
 pub use tones::{carriers, harmonics};

@@ -71,8 +71,8 @@ fn help(name: &str) -> (&'static str, &'static str) {
             "Integrated lufs, true_peak_dbtp, RMS, crest, width, correlation, band_power_fractions. dynamics.timeline, first_clip, loudest, worst_mono, warnings identify events in seconds. LUFS may be undefined for short or silent audio.",
         ),
         "compare" => (
-            "A.wav B.wav --plot change.png --match matched.wav",
-            "Use aligned sources of identical length and rate. Raw B−A, level-matched residual, spectral_change.bands and lag, changes.worst_level and worst_residual. --difference writes B−A. Match uses LUFS, then RMS. It can exceed full scale. Positive lag means B is later and never shifts it.",
+            "dry.wav wet.wav [--hz 3200,16000] [--plot change.png]",
+            "Aligned equal-length WAVs. Stereo Welch levels, change and B−A energy. Query up to 64 bins. points.0.hz reports actual frequency, points.0.delta_db is null below the input gate. detail.loss, detail.gain and detail.peak locate events. --save includes all detail.hz, a_dbfs, b_dbfs, delta_db and residual_dbfs bins. --difference diff.wav writes B−A. --match matched.wav level-matches B.",
         ),
         "bench" => (
             "FILE --rate 48000 --block 128 --iterations 20000 --automate",

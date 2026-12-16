@@ -42,13 +42,17 @@ VALUE = {"type": "number", "minimum": -3.4e38, "maximum": 3.4e38}
 ASSIGNMENTS = dict(type="object", description="Parameter ID → value in declared units, e.g. {\"mix\":0.25}.",
                    propertyNames={"pattern": IDENT}, maxProperties=128,
                    additionalProperties=VALUE)
+VARY = dict(ASSIGNMENTS, description="Parameter IDs and value lists. Tests every combination.",
+            minProperties=1, maxProperties=8,
+            additionalProperties=dict(type="array", items=VALUE, minItems=1, maxItems=128))
 EVENTS = dict(type="array", maxItems=128, description="Timed parameter changes in rendered time.",
               items=obj(dict(seconds=number("Time from render start.", 0, 750),
-                             id=string("Parameter ID.", pattern=IDENT),
+                             id=string("Parameter ID or @bpm.", pattern=r"^(?:@bpm|[A-Za-z_][A-Za-z0-9_]{0,127})$"),
                              value=dict(VALUE, description="Value in declared units.")),
                         ["seconds", "id", "value"]))
 RATE = integer("Sample rate in Hz.", 8000, 192000, 48000)
 BLOCK = integer("Audio callback size in frames.", 1, 65536, 128)
+BPM = number("Simulated host tempo in quarter notes per minute.", 1, 1000)
 FFT = dict(type="integer", description="FFT length in samples, a power of two.",
            enum=[2 ** i for i in range(4, 19)])
 STIMULUS = dict(
@@ -64,7 +68,8 @@ PAGE = dict(offset=integer("First record, zero-based.", 0, 1_000_000, 0),
             limit=integer("Maximum records per list.", 1, 128, 48))
 BINS = dict(start_bin=integer("First frequency bin, zero-based. DC is bin 0.", 0, 131072, 0),
             max_bins=integer("Maximum consecutive frequency bins to return.", 1, 128, 8))
-LAB_TOOLS = {"analyze", "compare", "spectrum", "spectrogram", "response", "harmonics"}
+SUMMARIES = {"probe", "sweep", "decay"}
+LAB_TOOLS = {"analyze", "compare", "spectrum", "spectrogram", "response", "harmonics"} | SUMMARIES
 LAB_OPTIONS = dict(
     plot=dict(type="boolean", default=False,
               description="Attach the complete report as a PNG image. No workspace file is created."),
@@ -78,9 +83,11 @@ LAB_OPTIONS = dict(
 PREVIEW = string("Optional attachment. Audio is bounded PCM16. Plot is a single PNG.",
                  enum=["none", "audio", "plot"], default="none")
 REGION = dict(offset=number("Start time within the input WAV in seconds.", 0, 720))
-PROCESS = dict(path=PLUGIN, input=WAV, block=BLOCK, set=ASSIGNMENTS, at=EVENTS,
+SETTINGS = dict(path=PLUGIN, block=BLOCK, set=ASSIGNMENTS, bpm=BPM)
+GENERATED = dict(STIMULUS, seconds=number("Seconds. Defaults to 10 for demo, 2 for other generators or the full input.", 0.001, 30))
+SOURCE_OPTIONS = dict(SETTINGS, input=WAV, tail=number("Append seconds of silence to capture decay.", 0, 30, 0))
+PROCESS = dict(SOURCE_OPTIONS, at=EVENTS,
                tap=string("Use this observation instead of the main output.", pattern=IDENT),
-               tail=number("Append silence before processing to capture decay in seconds.", 0, 30, 0),
                **REGION, **STIMULUS)
 DETAIL = dict(fields=LAB_OPTIONS["fields"], precision=LAB_OPTIONS["precision"], preview=PREVIEW)
 TOOLS = {}
@@ -95,7 +102,7 @@ def tool(command, title, description, fields, required=(), outputs=None):
     schema = obj(fields, required)
     if command in ("check", "inspect"):
         schema["oneOf"] = [{"required": ["path"]}, {"required": ["source"]}]
-    if command in ("render", "audition"):
+    if command in ("render", "audition", "sweep"):
         schema["not"] = {"required": ["input", "signal"]}
     result = {"ok": {"type": "boolean"}, "error": {"type": "object"}}
     for key, kind in (outputs or {}).items():
@@ -109,7 +116,7 @@ def tool(command, title, description, fields, required=(), outputs=None):
 tool("capabilities", "Discover Wave", "Query the installed Wave CLI, available tools and local resource limits.",
      {}, outputs=dict(cli="object", limits="object", tools="array"))
 tool("skill", "Read the Wave reference", "Get built-in examples, language syntax and DSP or tooling conventions.",
-     dict(topic=string("Reference topic.", enum=["start", "syntax", "dsp", "spectral", "ui", "audio", "agent"], default="start")))
+     dict(topic=string("Reference topic.", enum=["start", "syntax", "dsp", "spectral", "host", "ui", "audio", "agent"], default="start")))
 tool("describe", "Explain a Wave command", "Get examples and measurement conventions for one CLI command. This only returns help. Use tools/list for MCP-specific inputs.",
      dict(command=string("CLI command, e.g. spectrum or audition.", pattern=r"^[a-z][a-z0-9-]{0,63}$"),
           details=dict(type="boolean", default=False, description="Include CLI arguments and defaults.")),
@@ -136,7 +143,7 @@ tool("render", "Render a plugin", "Run a plugin on a signal (default sine) or in
      dict(output="string", frames="integer", rate="integer", block="integer", faults="integer",
           aligned="boolean", latency_samples="integer", metrics="object"))
 tool("audition", "Compare a plugin with dry audio", "Render with latency compensation and compare. Defaults to a ten-second demo. Preview audio for a dry/matched A/B or plot for the change chart. Temporary unless out names a new directory.",
-     dict(PROCESS, seconds=number("Duration. Defaults to 10 s for demo, 2 s for other generators or the full input.", 0.001, 30),
+     dict(PROCESS, seconds=GENERATED["seconds"],
           out=string("Optional new workspace directory for the complete audition bundle.", maxLength=4096),
           **DETAIL), ["path"],
      dict(name="string", frames="integer", rate="integer", aligned="boolean", latency_samples="integer",
@@ -157,9 +164,12 @@ tool("analyze", "Measure a WAV", "Measure levels, balance, mono loss and warning
      dict(path=WAV), ["path"], dict(peak="number", rms="number", lufs=MEASUREMENT,
                                    true_peak_dbtp=MEASUREMENT, correlation=MEASUREMENT, dynamics="object"))
 tool("compare", "Compare two WAVs", "Compare equal-length WAVs at one rate. Get B−A levels, timing and tonal shifts. Request spectral_change.bands or changes.timeline for detail.",
-     dict(a=dict(WAV, description="Reference WAV."), b=dict(WAV, description="Candidate WAV.")), ["a", "b"],
+     dict(a=dict(WAV, description="Reference WAV."), b=dict(WAV, description="Candidate WAV."),
+          hz=dict(type="array", minItems=1, maxItems=64,
+                  items=number("Return nearest stereo FFT point in Hz, from DC through Nyquist.", 0, 96000))),
+     ["a", "b"],
      dict(difference_rms="number", difference_dbfs=MEASUREMENT, correlation=MEASUREMENT, match_gain_db=MEASUREMENT,
-          changes="object", spectral_change="object"))
+          changes="object", spectral_change="object", detail="object", points="array"))
 tool("spectrum", "Measure a spectrum", "Average and maximum hold per bin. Set hz for one frequency, or against for an aligned reference page and optional overlay.",
      dict(path=WAV, against=dict(WAV, description="Reference WAV at the same rate."),
           fft=dict(FFT, default=4096), channel=CHANNEL, hz=HZ, **BINS),
@@ -178,6 +188,20 @@ tool("response", "Measure impulse response", "Measure magnitude, phase and group
 tool("harmonics", "Measure distortion", "Fit THD and THD+N for a steady sine. Request harmonics or alias_candidates in fields for all fitted rows.",
      dict(path=WAV, channel=CHANNEL, freq=number("Fundamental in Hz, below Nyquist.", 0.001, 96000, 1000)),
      ["path"], dict(thd="number", harmonics="array"))
+tool("probe", "Probe a plugin", "Measure stereo gain and phase by tone and level. Isolated tones include distortion. Use fields like rows.0.left.gain_db for exact values.",
+     dict(SETTINGS, vary=VARY, rate=RATE, seconds=number("Measurement duration in seconds.", 0.001, 30, 0.25),
+          warmup=number("Settling time before measurement in seconds.", 0, 30, 0.25),
+          hz=dict(type="array", minItems=1, maxItems=64,
+                  items=number("Frequency above DC and below Nyquist.", 0.001, 96000)),
+          db=dict(type="array", minItems=1, maxItems=64, default=[-12],
+                  items=number("Peak dBFS per tone.", -140, 12)),
+          together=dict(type="boolean", default=False, description="Play and fit all tones together.")),
+     ["path"], dict(count="integer", rows="array", table="array", runs="integer", faults="integer"))
+tool("sweep", "Sweep parameter combinations", "Compare peak, loudness and stereo ranges on a shared input or demo. Request rows via fields.",
+     dict(SOURCE_OPTIONS, vary=VARY, **GENERATED), ["path", "vary"],
+     dict(count="integer", clipped_settings="integer", ranges="object", rows="array", faults="integer"))
+tool("decay", "Measure a captured tail", "Locate echoes and stereo energy decay in a WAV. Request events or crossings via fields.",
+     dict(path=WAV), ["path"], dict(event_count="integer", decay_ms="object", warnings="array"))
 tool("bench", "Benchmark callbacks", "Measure native callback timing and deadline misses. Use a quiet machine and compare identical settings.",
      dict(path=PLUGIN, rate=RATE, block=BLOCK, set=ASSIGNMENTS,
           automate=dict(type="boolean", description="Alternate parameter targets each block.", default=False),
@@ -185,6 +209,36 @@ tool("bench", "Benchmark callbacks", "Measure native callback timing and deadlin
      dict(callback_ns="object", compile_ns="object", deadline_misses="integer"))
 tool("test", "Test a plugin", "Run built-in checks and the plugin's sibling .test.json suite, if present.",
      dict(path=PLUGIN), ["path"], dict(checks="integer", faults="integer", cases="array"))
+
+
+# Keep the same input constraints in both profiles. Leave field-by-field prose,
+# titles and detailed output schemas to the opt-in catalog.
+DEFAULT = {
+    "inspect": "Inspect a .wave path or inline source. Get IDs, units and taps, or name one symbol.",
+    "audition": "Compare a .wave plugin with a demo, signal or WAV input. Preview matched A/B audio or plot. Omit out unless saving a new directory.",
+    "probe": "Measure gain, phase and distortion. hz lists tones, db lists peak dBFS per tone. Use together for a chord, vary for parameter grids, fields for exact rows.",
+    "listen": "Read WAV audio at offset in seconds. Up to 3 s or 96000 frames.",
+    "test": "Run native checks and any sibling .test.json suite.",
+    "skill": "Read the built-in Wave reference.",
+}
+
+
+def tools_for(all_tools):
+    if all_tools:
+        return TOOLS
+
+    def concise(spec):
+        if isinstance(spec, dict):
+            return {k: concise(v) for k, v in spec.items() if k != "description"}
+        return spec
+
+    result = {}
+    for command, description in DEFAULT.items():
+        name = "wave_" + command
+        spec = TOOLS[name]
+        result[name] = dict(name=name, description=description, annotations=spec["annotations"],
+                            inputSchema=concise(spec["inputSchema"]))
+    return result
 
 
 def validate(value, spec, label="arguments"):
@@ -200,7 +254,7 @@ def validate(value, spec, label="arguments"):
             raise ValueError(f"Expected a list of {low}..{spec['maxItems']} entries for {label}")
         return [validate(item, spec["items"], f"{label}[{i}]") for i, item in enumerate(value)]
     if kind == "object":
-        if not isinstance(value, dict) or len(value) > spec.get("maxProperties", 256):
+        if not isinstance(value, dict) or not spec.get("minProperties", 0) <= len(value) <= spec.get("maxProperties", 256):
             raise ValueError(f"Expected a bounded object for {label}")
         missing = set(spec.get("required", [])) - value.keys()
         if missing:
@@ -341,6 +395,9 @@ def compact(command, data, fields=None):
         keep("dynamics", "warnings onset_s active_end_s trailing_quiet_s balance_db mono_loss_db "
                          "mono_null loudest first_clip")
     elif command == "compare":
+        # Dense stereo vectors remain available via fields. Requested
+        # frequencies are already aligned and labeled by Wave in points.
+        keep("detail", "bins bin_hz peak gain loss")
         for side in ("a", "b"):
             keep(side, "peak_dbfs rms_dbfs lufs true_peak_dbtp clipped_samples correlation")
         keep("changes", "typical_level_db gained_audio_s lost_audio_s level_spread_db worst_level worst_residual")
@@ -372,7 +429,7 @@ def measurement(command, data, args, supplied):
     return round_values(data, digits) if digits else data
 
 
-def render_source(args, supplied, audition=False):
+def render_source(args, supplied, demo=False):
     if "input" in args:
         if any(k in supplied for k in ("freq", "amp", "seed")):
             raise ValueError("Omit freq, amp and seed when rendering a WAV input")
@@ -391,8 +448,8 @@ def render_source(args, supplied, audition=False):
         if "offset" in args:
             raise ValueError("offset requires a WAV input")
         rate = args["rate"]
-        signal = args.get("signal", "demo" if audition else "sine")
-        args.setdefault("seconds", 10 if audition and signal == "demo" else 2)
+        signal = args.get("signal", "demo" if demo else "sine")
+        args.setdefault("seconds", 10 if demo and signal == "demo" else 2)
         frames = wav_clip.frames(args["seconds"], rate)
         flags = ["--signal", signal]
     if args.get("align"):
@@ -400,11 +457,37 @@ def render_source(args, supplied, audition=False):
     if frames + wav_clip.frames(args["tail"], rate) > cli.MAX_FRAMES:
         raise ValueError(f"Render including tail exceeds {cli.MAX_FRAMES} frames")
     for event in args.get("at", []):
+        if event["id"] == "@bpm":
+            validate(event["value"], BPM, "tempo")
         flags.extend(["--at", "{seconds}:{id}={value}".format(**event)])
     return flags
 
 
-def execute(name, arguments, cancelled):
+def experiment(args):
+    """Map typed grids to bounded argv. Wave does parameter validation and DSP."""
+    varied = args.get("vary", {})
+    if set(varied).intersection(args.get("set", {})):
+        raise ValueError("Use one of set or vary for a given parameter")
+    count = math.prod(len(values) for values in varied.values())
+    flags = []
+    if "db" in args:
+        if any(hz >= args["rate"] / 2 for hz in args.get("hz", ())):
+            raise ValueError("All tones must be below Nyquist")
+        # Without an explicit tone list, Wave selects reference tones below
+        # Nyquist and checks the total grid size after that selection.
+        count *= len(args["db"]) * (len(args["hz"]) if "hz" in args else 1)
+        if wav_clip.frames(args["seconds"] + args["warmup"], args["rate"]) > cli.MAX_FRAMES:
+            raise ValueError("Reduce measurement or warmup duration")
+        if args["together"]:
+            flags.append("--together")
+    if count > 1024:
+        raise ValueError("Use up to 1024 measurements")
+    for name, values in varied.items():
+        flags.extend(["--vary", name + "=" + ",".join(map(str, values))])
+    return flags
+
+
+def execute(name, arguments, cancelled, *, brief=False):
     args = validate(arguments, TOOLS[name]["inputSchema"])
     command = name[5:]
     if command == "capabilities":
@@ -420,6 +503,8 @@ def execute(name, arguments, cancelled):
     if "source" in args:
         params = {k: args[k] for k in ("source", "symbol") if k in args}
         data = cli.run(["serve"], cancelled, (command, params))
+        if brief and "symbols" in data and not {"offset", "limit"}.intersection(arguments):
+            data["symbol_count"] = len(data.pop("symbols"))
         return select(command, data, args), None
 
     if "hz" in args and ("start_bin" in arguments or "max_bins" in arguments):
@@ -435,8 +520,12 @@ def execute(name, arguments, cancelled):
     elif command == "generate":
         argv.append(args["signal"])
     elif command == "compare":
-        argv.extend(cli.audio_input(args[key])[0] for key in ("a", "b"))
-    elif command in ("analyze", "harmonics", "spectrum", "spectrogram", "focus"):
+        for key in ("a", "b"):
+            path, fmt = cli.audio_input(args[key])
+            if any(hz > fmt.rate / 2 for hz in args.get("hz", ())):
+                raise ValueError("Comparison frequencies must be between DC and Nyquist")
+            argv.append(path)
+    elif command in ("analyze", "harmonics", "spectrum", "spectrogram", "focus", "decay"):
         path, fmt = cli.audio_input(args["path"])
         argv.append(path)
         if "against" in args:
@@ -473,14 +562,17 @@ def execute(name, arguments, cancelled):
             argv.append("--automate")
         if command == "bench" and args["iterations"] * args["block"] > 50_000_000:
             raise ValueError("Benchmark exceeds 50 million frames. Reduce block or iterations.")
-        if command in ("render", "audition"):
-            argv.extend(render_source(args, arguments, command == "audition"))
+        if command in ("render", "audition", "sweep"):
+            argv.extend(render_source(args, arguments, command != "render"))
+        if command in ("probe", "sweep"):
+            argv.extend(experiment(args))
 
     # Never forward arbitrary flags or allow callers to name an executable.
     for key in ("rate", "seconds", "freq", "amp", "seed", "block", "fft", "hop", "iterations",
-                "tap", "tail", "channel", "hz", "query", "low", "high"):
+                "tap", "tail", "channel", "hz", "query", "low", "high", "bpm", "db", "warmup"):
         if key in args:
-            argv.extend(["--" + key, str(args[key])])
+            value = args[key]
+            argv.extend(["--" + key, ",".join(map(str, value)) if isinstance(value, list) else str(value)])
     for key, value in args.get("set", {}).items():
         argv.extend(["--set", f"{key}={value}"])
     if command in ("render", "generate", "focus", "audition"):
@@ -493,10 +585,18 @@ def execute(name, arguments, cancelled):
             if len(json.dumps(data, allow_nan=False, separators=(",", ":"))) > cli.MAX_TEXT:
                 raise cli.ToolError("LIMIT", "Result exceeds 48 KiB. Request fewer fields.")
             return data, media
+    # Let the native CLI shape the common case. Exact field requests use
+    # full rows before selecting, including measurements beyond a short table.
+    summary = (command in SUMMARIES and not {"fields", "precision"}.intersection(arguments)
+               or brief and command == "inspect" and not {"offset", "limit"}.intersection(arguments))
     if args.get("plot"):
-        data, media = cli.plotted(argv, cancelled)
+        data, media = cli.plotted(argv, cancelled, summary=summary)
     else:
-        data, media = cli.run(argv, cancelled), None
+        data, media = cli.run(argv, cancelled, summary=summary), None
+    if summary:
+        if data.get("truncated") and command in SUMMARIES:
+            data["hint"] = "Use fields for exact values or full rows."
+        return data, media
     if "against" in args:
         data["reference"]["source"] = str(reference.relative_to(cli.ROOT))
     data = select(command, data, args)

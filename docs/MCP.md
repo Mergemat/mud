@@ -1,8 +1,10 @@
 # Wave over MCP
 
-Run `./wave mcp` from the directory that contains the project you want the agent to use. Wave starts [the Python adapter](../agents/mcp.py) with `WAVE_BIN` pointing at the running CLI. The adapter needs Python 3.9 or newer and only uses the standard library. Native operations use Wave's usual C++ toolchain and kernel cache.
+Run `./wave mcp` from your project directory. Wave launches the [Python adapter](../agents/mcp.py) with `WAVE_BIN` pointing at the running CLI. Python 3.9 or newer and its standard library are sufficient for the adapter. Native operations use Wave's usual C++ toolchain and kernel cache.
 
-For a client that launches a subprocess, use an absolute path to the Wave launcher and set its working directory explicitly. This example assumes the checkout itself is the workspace.
+The default profile exposes **six tools**. Use `./wave mcp --all-tools` for **24 tools**, including individual analysis commands, file generation, rendering, parameter sweeps and source queries. The server checks the selected list on every call. Tools outside the current profile return a JSON-RPC unknown-tool error.
+
+For a subprocess client, set an absolute launcher path and working directory. To enable the full catalog, change the example's `args` to `["mcp", "--all-tools"]` and restart the server.
 
 ```json
 {
@@ -12,23 +14,49 @@ For a client that launches a subprocess, use an absolute path to the Wave launch
 }
 ```
 
-The [stdio transport](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio) uses one UTF-8 JSON-RPC message per line. Standard output carries protocol messages only. Clients can use [per-request metadata and discovery](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning) for `2026-07-28` or the [initialize handshake](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) for `2025-11-25`, `2025-06-18` and `2025-03-26`. Use `tools/list` to fetch the schemas. Close stdin to disconnect. Wave's separate `serve` command uses the internal API described in [CONTRACT.md](CONTRACT.md).
+The [stdio transport](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio) uses one UTF-8 JSON-RPC message per line. Standard output carries protocol messages only. Clients can use [per-request metadata and discovery](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning) for `2026-07-28` or the [initialize handshake](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) for `2025-11-25`, `2025-06-18` and `2025-03-26`. Use `tools/list` to fetch the active schemas. Close stdin to disconnect. Wave's separate `serve` command uses the API in [CONTRACT.md](CONTRACT.md).
 
-## Try a listening test
+## Try the six default tools
 
-Send these `tools/call` parameters in order and await each response. Start with fresh output names. The [Trim example](../examples/Trim.wave) has a gain control in dB.
+These are `tools/call` parameters. Send one at a time from the checkout. The [Trim processor](../examples/Trim.wave) has one gain parameter in dB. Use a fresh audition directory if you want to listen to the unadjusted output.
 
 ```json
+{"name":"wave_skill","arguments":{"topic":"host"}}
 {"name":"wave_inspect","arguments":{"path":"examples/Trim.wave"}}
+{"name":"wave_inspect","arguments":{"path":"examples/Trim.wave","symbol":"trim"}}
+{"name":"wave_probe","arguments":{"path":"examples/Trim.wave","hz":[997,3200],"db":[-24,-12],"vary":{"trim":[-6,0]},"together":true,"bpm":90,"plot":true}}
+{"name":"wave_audition","arguments":{"path":"examples/Trim.wave","signal":"sine","seconds":1,"freq":1000,"set":{"trim":-6},"preview":"audio","out":"out/check"}}
+{"name":"wave_listen","arguments":{"path":"out/check/wet.wav","offset":0.1,"seconds":0.5}}
+{"name":"wave_test","arguments":{"path":"examples/Trim.wave"}}
+```
+
+- `wave_skill` provides the language and host reference. `wave_inspect` accepts a file or self-contained `source`. In the default profile, a file query returns the CLI's short parameter layout. Request `symbol` for one definition. Supplying `offset` or `limit` explicitly requests a page of full records.
+- `wave_probe` measures stereo gain, phase and, for isolated tones, distortion. `hz` and `db` take arrays, even for one value. Omitting them selects reference tones below Nyquist at −12 dBFS. Levels are peak dBFS per tone. With `together`, Wave estimates the tones jointly. Check `input_peak` for summed levels above full scale. The example returns eight measurements from four runs.
+- `wave_audition` aligns latency and compares dry and processed audio. Its matched A/B preview intentionally offsets a pure gain change. To hear raw attenuation, save a bundle and use `wave_listen` on `wet.wav`. Trim's wet peak should be about 0.2506. Omit `out` for a temporary audition.
+- `wave_listen` returns clip metadata followed by an [MCP audio block](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) with `type: "audio"`, `mimeType: "audio/wav"` and base64 WAV bytes in `data`. It never opens local speakers.
+- `wave_test` runs Wave's native plugin checks and any sibling `.test.json` suite.
+
+Use `set` for fixed values in declared units and `vary` for lists of alternative values on other IDs. Wave tests every combination, resetting processor state between settings. For exact measurements use `fields` such as `["rows.0.left.gain_db","rows.0.right.phase_deg"]`. The native summary for multiple measurements includes `columns`, `groups_dbfs_settings` and up to eight rows in `table`. `rows_omitted` indicates additional results. Field paths index the full `rows` array.
+
+An optional `bpm` simulates the host tempo from 1 to 1000 quarter notes per minute on probe, audition, render and sweep. Audition and render also accept timed changes, for example `"at":[{"seconds":0.5,"id":"@bpm","value":90}]`.
+
+## Extended workflow with `--all-tools`
+
+To compare raw renders or extract a band, create the following files first.
+
+```json
 {"name":"wave_generate","arguments":{"signal":"sine","freq":1000,"amp":0.5,"seconds":1,"out":"out/dry.wav"}}
 {"name":"wave_render","arguments":{"path":"examples/Trim.wave","input":"out/dry.wav","set":{"trim":-6},"out":"out/wet.wav"}}
 {"name":"wave_compare","arguments":{"a":"out/dry.wav","b":"out/wet.wav"}}
-{"name":"wave_listen","arguments":{"path":"out/wet.wav","offset":0.1,"seconds":0.5}}
+{"name":"wave_sweep","arguments":{"path":"examples/Trim.wave","input":"out/dry.wav","vary":{"trim":[-12,-6,0]},"plot":true}}
+{"name":"wave_generate","arguments":{"signal":"impulse","seconds":2,"out":"out/impulse.wav"}}
+{"name":"wave_render","arguments":{"path":"examples/Parallax.wave","input":"out/impulse.wav","tap":"echo","out":"out/echo.wav"}}
+{"name":"wave_decay","arguments":{"path":"out/echo.wav","plot":true}}
 ```
 
-The wet peak should be about 0.2506. `wave_listen` returns clip metadata followed by an [MCP audio content block](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) with `type: "audio"`, `mimeType: "audio/wav"` and base64 WAV bytes in `data`. It never opens the local speakers. Use `wave_analyze` on the original float WAV for measurements.
+`wave_sweep` compares peak, loudness and stereo measurements for parameter combinations on the same audio. `wave_decay` reports stereo energy crossings and candidate echoes from a finite recording. See [DECAY.md](DECAY.md) for the interpretation of incomplete tails. These tools and probe use the CLI's compact reports with a 1,600-byte budget. `fields` and `precision` access the full report before selection. Large grids can exceed the response limit. Request individual rows when needed.
 
-## Audition a processor or isolate a band
+### Audition a processor or isolate a band
 
 The following calls work with the [Lumen example](../examples/Lumen.wave) and
 the dry WAV from the listening test. By default, `wave_audition` and
@@ -69,15 +97,17 @@ workspace directories after a call.
   and the full `report.json`. Even an existing empty directory is refused.
   Field selection and preview limits apply to the MCP response only.
 
-## Ask for a plot or exact measurements
+### Ask for a plot or exact measurements
 
-Six tools support `plot`, `fields` and `precision`. They are `wave_analyze`,
+Nine tools support `plot`, `fields` and `precision`. They are `wave_analyze`,
 `wave_compare`, `wave_spectrum`, `wave_spectrogram`, `wave_response` and
-`wave_harmonics`. For example, use the files from the listening test.
+`wave_harmonics`, plus `wave_probe`, `wave_sweep` and `wave_decay`.
+These examples use the WAVs generated in the extended workflow.
 
 ```json
 {"name":"wave_spectrum","arguments":{"path":"out/wet.wav","against":"out/dry.wav","hz":1000,"fields":["hz","dbfs","hold_dbfs","reference.dbfs","reference.hold_dbfs"],"plot":true}}
 {"name":"wave_compare","arguments":{"a":"out/dry.wav","b":"out/wet.wav","plot":true}}
+{"name":"wave_compare","arguments":{"a":"out/dry.wav","b":"out/wet.wav","hz":[1000,3200,10000],"fields":["points"]}}
 {"name":"wave_compare","arguments":{"a":"out/dry.wav","b":"out/wet.wav","fields":["spectral_change.rms_delta_db","spectral_change.bands","changes.timeline"]}}
 {"name":"wave_response","arguments":{"path":"examples/Trim.wave","set":{"trim":-6},"hz":1000,"plot":true,"precision":5}}
 {"name":"wave_spectrogram","arguments":{"path":"out/wet.wav","start_window":2,"start_bin":16,"max_windows":2,"max_bins":8,"fields":["dbfs","selection","summary.largest_change"]}}
@@ -95,7 +125,7 @@ Six tools support `plot`, `fields` and `precision`. They are `wave_analyze`,
   within the returned page. For example, `"dbfs.0.1"` picks the second bin
   in the first selected spectrogram window. Include `"selection"` for page
   metadata or `"plot"` for image dimensions when selecting fields.
-- Compact reports use six significant digits. Explicit pages, `hz` and
+- Compact reports use six significant digits. Explicit pages, scalar `hz` and
   `fields` retain the CLI's full precision by default. Set `precision` from
   3 to 15 to round floating-point results to that many significant digits.
   Frame counts and integer indexes are unchanged.
@@ -106,14 +136,14 @@ Six tools support `plot`, `fields` and `precision`. They are `wave_analyze`,
   for the complete tables. See [spectral changes](BANDS.md) for the B−A
   level, energy redistribution and timing conventions used by compare.
 
-## Tool guide
+## Full catalog
 
-The adapter exposes 21 tools. All names start with `wave_`. Inputs use actual parameter units, Hz, seconds and zero-based offsets. Look up IDs, units, ranges and taps with `wave_inspect` first.
+All 24 tools are available with `--all-tools`. Inputs use declared parameter units, Hz, seconds and zero-based offsets. Look up IDs, units, ranges and taps with `wave_inspect` first.
 
 | Tool | Common arguments and results |
 | --- | --- |
 | `wave_capabilities` | No arguments. Returns the backend version, available tools, path rules and limits. |
-| `wave_skill` | Read built-in help with `topic` set to `start`, `syntax`, `dsp`, `spectral`, `audio`, `ui` or `agent`. |
+| `wave_skill` | Read built-in help with `topic` set to `start`, `syntax`, `dsp`, `spectral`, `host`, `audio`, `ui` or `agent`. |
 | `wave_describe` | Read help for a CLI `command` such as `spectrum`. Set `details` to true for the CLI arguments and defaults. Use `tools/list` for the MCP schemas. |
 | `wave_check`, `wave_inspect` | Supply one of `path` or self-contained `source`. Check returns a summary. Inspect returns metadata or one optional `symbol` definition. |
 | `wave_symbols`, `wave_graph` | Pass a plugin `path` for declarations or direct dependencies. Symbols accepts a name substring in `query`. |
@@ -123,10 +153,13 @@ The adapter exposes 21 tools. All names start with `wave_`. Inputs use actual pa
 | `wave_audition` | Supply plugin `path` and optional render settings. Latency compensation is automatic. Choose `preview` and an optional new output directory in `out`. |
 | `wave_focus` | Give WAV `path`, optional `offset`, `seconds`, `low`, `high`, `fft`, `preview` and a new WAV `out` if saving. The default passband spans DC through Nyquist. |
 | `wave_listen` | Give WAV `path` and optional `offset` and `seconds`. Returns audio and clip metadata. |
-| `wave_analyze`, `wave_compare` | Measure one WAV `path` or compare reference `a` with candidate `b` of equal rate and length. |
+| `wave_analyze`, `wave_compare` | Measure one WAV `path` or compare reference `a` with candidate `b` of equal rate and length. Supply an `hz` array for frequency-specific changes. |
 | `wave_spectrum`, `wave_spectrogram` | Measure one WAV `path`. Set `fft` and `channel`. Spectrum reports average and peak-hold levels. Use `against` for a same-rate reference WAV. Spectrogram accepts `hop` in samples. |
 | `wave_response` | Measure a plugin `path` with an impulse. Optional `rate`, `fft`, `channel`, `amp` and `set`. Nonlinear effects depend on stimulus level. |
 | `wave_harmonics` | Use a steady tone WAV `path` with known fundamental `freq` to estimate THD and THD+N. |
+| `wave_probe` | Measure a plugin `path` with arrays of `hz` and `db`. Optional `together`, `warmup`, `seconds`, `set`, `vary`, `rate`, `block` and `bpm`. |
+| `wave_sweep` | Compare `vary` combinations on a plugin `path` with a fixed `input` WAV or generated `signal`. Optional `set`, `tail`, `seconds`, `rate`, `block` and `bpm`. |
+| `wave_decay` | Measure activity, events and energy decay in a WAV `path`. Request `events` or `crossings` for detail. |
 | `wave_bench` | Time native callbacks and compilation for `path`. Set `rate`, `block`, `iterations`, `set` and `automate`. Compare runs under matching conditions. |
 | `wave_test` | Run built-in plugin checks for `path`, including the sibling `.test.json` suite when present. |
 
@@ -137,6 +170,7 @@ Generated sources default to two seconds at 48 kHz, 1 kHz oscillator frequency a
 - Each call returns compact JSON in `content[0].text`. Starting with `2025-06-18` the same object is available in `structuredContent`. Tool failures set `isError` and carry `error.code`, `error.message` and source positions when available. Unknown methods, unknown tools and malformed envelopes use JSON-RPC errors.
 - Inspect, symbols, graph and affected accept `offset` and `limit` (48 by default, 128 maximum). Each paged list or mapping has `selection.<field>` with `offset`, `count`, `total` and `next`. A null `next` means the last page. Graph keys are sorted.
 - For one frequency, pass `"hz":1000` to spectrum or response. The result contains scalar values for the nearest FFT bin and its actual frequency. For exact consecutive bins, omit `hz` and use `start_bin` and `max_bins` (8 by default, 128 maximum). Check `selection.bins.next` for the next starting bin.
+- Compare accepts a list of 1–64 frequencies from DC through Nyquist. Each `points` row includes `requested_hz`, actual `hz`, `bin`, stereo levels, residual and `delta_db`. A weak reference can make the change undefined. Use indexed fields such as `detail.hz.10` and `detail.delta_db.10` to check exact bins.
 - Spectrum pages align `hz`, `dbfs` and `hold_dbfs` for both the measured
   WAV and its optional `reference`. The same page and scalar lookup apply to
   both. Request `reference.summary.peaks` in `fields` for the reference peaks.
@@ -151,19 +185,39 @@ The working directory is the workspace. Absolute and relative paths must resolve
 Generate and render require a new WAV output path. Focus and audition publish only with an explicit `out`. The adapter stages results inside the workspace, validates WAV files and links them into place without overwriting existing files. It creates a fresh directory for a saved audition and removes files it created if linking fails. The destination filesystem must support hard links. The adapter offers no raw argv, shell, editor script, package build or source mutation tool. Use a trusted launcher, compiler and private native cache. This is a local developer tool. The path checks assume another process is not swapping directories during a call.
 
 - Native audio input is limited to 64 MiB and 5,760,000 frames. Generated durations and explicit render regions are limited to 30 seconds. Output including the tail is limited to 5,760,000 frames. Native rates span 8–192 kHz.
+- Probe accepts up to 64 tones and 64 levels. Frequencies must be above DC and below Nyquist. Levels range from −140 to +12 dBFS. Probe and sweep accept up to eight varied parameters with up to 128 values each. Wave caps a run at 1,024 measurement rows and applies a total frame limit. A probe plot supports up to eight level and setting combinations.
 - Listening seeks directly to the requested region of a mono or stereo RIFF WAV. It accepts 8/16/24/32-bit PCM and float32, including extensible headers. The preview preserves channels and rate, uses PCM16 and defaults to one second. Requests can specify up to three seconds. The returned clip ends at 96,000 frames or EOF, whichever comes first. Check `truncated`, `clipped_samples` and `non_finite`. Over-range values saturate and non-finite values become silence.
 - Benchmarks allow 10–100,000 iterations and up to 50 million measured frames. Wave runs one backend command at a time with at most eight outstanding calls. `notifications/cancelled` stops a pending or running command. Each process has a 60-second deadline and bounded stdout and stderr.
 - A request line may contain up to 256 KiB. A result's JSON payload may contain up to 48 KiB. Audio or an optional PNG up to 4 MiB travels in a separate content block within the same response.
 
+## Tool discovery cost
+
+These measurements compare the previous 21-tool adapter with the current profiles. The array columns cover only the compact `result.tools` JSON array. Byte counts use UTF-8 with ASCII escapes. The two response columns count all bytes on the wire for one `tools/list` result, including the JSON-RPC envelope, numeric ID 2, protocol metadata and final newline.
+
+| Profile | Tools | Array bytes | Array tokens | Response bytes 2025-11-25 | Response bytes 2026-07-28 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Previous | 21 | 33,602 | 8,788 | 33,647 | 33,789 |
+| Default | 6 | 6,178 | 1,854 | 6,223 | 6,365 |
+| `--all-tools` | 24 | 41,852 | 11,024 | 41,897 | 42,039 |
+
+The shared inputs have the same validation rules in both profiles. The default drops titles, per-field help and detailed output schemas. The array token counts use `tiktoken` 0.14.0, `o200k_base` and `encode_ordinary`. A client may reformat or cache definitions. Its model context usage and billing can differ. The [measurement script](../agents/tests/tool_cost.py) measures the current adapter or an existing executable. Only the optional `--tokens` flag needs the tokenizer.
+
+```sh
+python3 -B agents/tests/tool_cost.py
+python3 -B agents/tests/tool_cost.py --live target/release/wave
+# With tiktoken 0.14.0 installed in the chosen Python environment
+python3 -B agents/tests/tool_cost.py --live target/release/wave --tokens
+```
+
 ## Reproduce the tests
 
-From the checkout root, run the isolated protocol tests with the system Python. The 19 tests use a fixture CLI and temporary workspaces. They exercise cancellation, bounded audio, reference paging, malformed files and no-overwrite behavior.
+From the checkout root, run the isolated protocol tests with the system Python. The 23 tests use a fixture CLI and temporary workspaces. They exercise profile dispatch, parameter grids, tempo changes, cancellation, bounded audio, reference paging, malformed files and no-overwrite behavior.
 
 ```sh
 python3 -B -m unittest discover -s agents/tests -v
 ```
 
-The optional [interoperability test](../agents/tests/interop.py) uses the official Python SDK. It validates tool schemas and returned content. With `--live` it runs native half-gain and phase-inverting spectral plugins through the real launcher. It checks all 21 tools, measured gain and latency, a 262,144-point spectrum overlay, decoded audio including a 192 kHz A/B clip, and a callback report. It verifies PNG checksums and pixels for eight charts, checks compact text sizes and tests exact field selection.
+The optional [interoperability test](../agents/tests/interop.py) uses the official Python SDK. It validates the six default tools and all 24 expanded tools in separate sessions. With `--live` it runs native gain and phase-inverting spectral plugins through the real launcher. It checks a multitone probe, setting sweeps, gain and latency, a 262,144-point spectrum overlay, decoded audio including a 192 kHz A/B clip, and a callback report. It verifies PNG checksums and pixels for eleven charts, checks compact text sizes and tests exact field selection.
 
 ```sh
 uv venv --python 3.12 .tools/agents/modern
@@ -173,6 +227,7 @@ uv pip install --python .tools/agents/modern/bin/python 'mcp==2.3.0'
 
 uv venv --python 3.12 .tools/agents/client
 uv pip install --python .tools/agents/client/bin/python 'mcp==1.30.0'
+.tools/agents/client/bin/python -B agents/tests/interop.py
 .tools/agents/client/bin/python -B agents/tests/interop.py --live ./wave
 ```
 
