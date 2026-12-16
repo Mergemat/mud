@@ -15,7 +15,7 @@ The plugin name is an ASCII identifier. Give each effect its own four-character 
 
 ## Sample model
 
-For per-frequency control, use a [spectral block](spectral.md). In a sample processor, `process` runs for each frame, once per channel. `input` and `other` are the original samples on this channel and the opposite channel. In mono they are equal. `channel` is 0 or 1. `samplerate` is in Hz. `pi` and `tau` are constants. Assign one Float to `output`. A named `observe` makes a signal available to the renderer's `--tap` option.
+For per-frequency control, use a [spectral block](spectral.md). In a sample processor, `process` runs for each frame, once per channel. `input` and `other` are the original samples on this channel and the opposite channel. In mono they are equal. `channel` is 0 or 1. `samplerate` is in Hz. `pi` and `tau` are constants. Assign one Float to `output`. A named `observe` binds a value like a let and makes it available to the renderer's `--tap` option.
 
 Declare `state previous = 0;` at plugin scope. In the processor, copy it with `let old = previous;` before updating `previous = input;`. Each channel owns its own state. A state assignment takes effect immediately. A let binding is immutable. Parameter values move linearly over the specified smoothing interval after the first block. The first block starts at the requested values.
 
@@ -32,3 +32,37 @@ Declare `buffer memory = 2s;` at plugin scope. Read with `let sample = read(memo
 For separate files, put `include "Model.wave";`, `include "Processor.wave";` and optionally `view "View.html";` inside the plugin. Included files contain declarations without the plugin wrapper. Paths stay inside the plugin directory. Check the entry file.
 
 Query dependencies with `wave references FILE NAME` or `wave affected FILE NAME`. Preview a new let, observe or output expression with `wave edit FILE NAME --expr 'input * 0.5'`. Add `--apply` to write the checked edit. `--expect 'input'` requires an unchanged prior expression.
+
+## Host tempo
+
+`beat` is the current quarter-note duration in ms. `bpm` is a Float. `hasTempo` is true when the host supplies a valid tempo. These names also work in spectral processors and functions. Without host tempo, `beat` is 500 ms and `bpm` is 120. A DAW or wrapper can provide a default tempo. Avoid using these names for your own variables.
+
+```wave
+plugin Repeat "Wrpt" {
+    buffer line = 2s;
+    tail 2s;
+    process {
+        let interval = select(hasTempo, beat * 0.75, 375ms);
+        observe echo = read(line, interval);
+        write(line, input);
+        output = lerp(input, echo, 0.45);
+    }
+}
+```
+
+A quarter note is `beat`, a dotted eighth `beat * 0.75`, and an eighth-note triplet `beat / 3`. Buffer limits still apply. The host updates once per block. Smooth abrupt changes in the processor when needed. `--bpm 96` simulates a host during render, audition, probe, sweep, response, snapshot, bench and web playback. Use `--at 1:@bpm=120` or `--at 2:@bpm=off` with render or audition. CLI tempo accepts 1 to 1,000 BPM.
+
+## Oversampling
+
+Use `oversample 2;` or `oversample 4;` at plugin scope for nonlinear sample processors. Filtered interpolation and decimation cost extra CPU and introduce 64 or 72 host samples of delay. The host compensates when supported. `wave audition`, `wave probe` and `wave sweep` align automatically. Use `wave render --align` to align a WAV file. Inside `process`, `samplerate` is the faster rate. Durations, smoothing and oscillator frequencies retain their physical meaning. Declared buffer seconds multiplied by the factor must total at most 120 per channel. Oversampling and `spectral` are mutually exclusive.
+
+```wave
+plugin Bend "Wbnd" {
+    oversample 4;
+    param drive: dB = 9dB in 0dB..30dB smooth 20ms;
+    process {
+        observe wet = tanh(input * gain(drive));
+        output = wet * 0.5;
+    }
+}
+```
