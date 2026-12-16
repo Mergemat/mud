@@ -150,6 +150,10 @@ a spectrum to see the difference between mean spectra at each point.
 `spectrogram` returns the cross product of times and frequencies in request
 order, time first. Up to 64 pairs fit in one request. `points.0.time_s`,
 `hz` and `dbfs` belong to the nearest **measured** window center and bin.
+Exactly halfway between centers, the later row wins. Compact JSON keeps
+requested coordinates and interval starts and ends at their original
+precision, including the time columns of comparison tables. To retrieve
+full precision for measured levels use `--fields`, `--save` or `--full`.
 `start_s` and `end_s` bound that window. When `covered` is false, the requested
 time falls in a gap or after the last complete window. Use `--full --fields points` or
 `--save result.json` for the whole list if the output budget is too small.

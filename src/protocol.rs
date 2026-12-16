@@ -93,6 +93,30 @@ fn select(value: &Value, fields: &str) -> Result<Value> {
     }
     Ok(result)
 }
+// Rounding an amplitude saves bytes. Rounding a query or an interval can
+// move it across a sample boundary, even in a ten-second recording.
+fn coordinate(key: &str) -> bool {
+    key.ends_with("_s")
+        || key.starts_with("requested_")
+        || matches!(
+            key,
+            "Hz" | "hz" | "low_hz" | "high_hz" | "hop_seconds" | "seconds"
+        )
+}
+fn shrink_rows(rows: &mut Value, exact: &[usize]) {
+    if let Value::Array(rows) = rows {
+        for row in rows {
+            if let Value::Array(cells) = row {
+                for (i, cell) in cells.iter_mut().enumerate() {
+                    if !exact.contains(&i) {
+                        shrink(cell);
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn shrink(v: &mut Value) {
     match v {
         Value::Object(map) => {
@@ -621,8 +645,22 @@ fn shrink(v: &mut Value) {
                     });
                 }
             }
-            for val in map.values_mut() {
-                shrink(val);
+            let coordinates: Vec<_> = map
+                .get("columns")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .enumerate()
+                .filter_map(|(i, key)| key.as_str().is_some_and(coordinate).then_some(i))
+                .collect();
+            for (key, val) in map.iter_mut() {
+                match key.as_str() {
+                    "table" => shrink_rows(val, &coordinates),
+                    "slice_s_hz_dbfs" => shrink_rows(val, &[0]),
+                    "groups_dbfs_settings_rate_start_s_end_s" => shrink_rows(val, &[3, 4]),
+                    name if coordinate(name) && val.is_number() => (),
+                    _ => shrink(val),
+                }
             }
         }
         Value::Array(a) => {

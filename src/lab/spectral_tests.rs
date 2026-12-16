@@ -553,3 +553,23 @@ fn endpoint_truncation_does_not_create_false_timbre_events() {
         1e-10,
     );
 }
+
+#[test]
+fn spectrogram_boundary_ties_go_forward_only_at_the_midpoint() {
+    for rate in [8000., 11025., 44100., 48000., 88200., 96000., 192000.] {
+        for hop in [None, Some(123), Some(1024), Some(2049)] {
+            let grid = super::FrameGrid::new(497_751, 1024, hop, 8192).unwrap();
+            for i in 1..grid.frames {
+                let boundary = (grid.center(i - 1) + grid.center(i)) / (2. * rate);
+                assert_eq!(grid.nearest(boundary.next_down(), rate), i - 1);
+                assert_eq!(grid.nearest(boundary, rate), i);
+                assert_eq!(grid.nearest(boundary.next_up(), rate), i);
+            }
+            assert_eq!(grid.nearest(0., rate), 0);
+            assert_eq!(
+                grid.nearest((grid.len as f64 / rate).next_down(), rate),
+                grid.frames - 1
+            );
+        }
+    }
+}

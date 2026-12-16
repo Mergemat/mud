@@ -564,6 +564,19 @@ impl FrameGrid {
         (i * self.hop) as f64 + 0.5 * self.width as f64 - self.leading as f64
     }
 
+    fn nearest(self, time: f64, rate: f64) -> usize {
+        // Multiplying a decimal time by the rate can put an exact midpoint
+        // just below the tie (e.g. .576 * 48000). Compare in seconds, just
+        // as we do for [start, end) coverage. Midpoints go to the later row.
+        let pos = (time * rate - self.center(0)) / self.hop as f64;
+        let left = (pos.floor() as usize).min(self.frames - 1);
+        if left + 1 < self.frames && time >= (self.center(left) + 0.5 * self.hop as f64) / rate {
+            left + 1
+        } else {
+            left
+        }
+    }
+
     fn partial(self, i: usize) -> bool {
         self.end(i) - self.start(i) < self.width
     }
@@ -647,8 +660,7 @@ pub fn time_map_from(
     );
     let mut requests = Vec::with_capacity(query.at.len() * query.hz.len());
     for &target in query.at {
-        let center = (target * sr - grid.center(0)) / hop as f64;
-        let index = (center.round() as usize).min(frames - 1);
+        let index = grid.nearest(target, sr);
         for &frequency in query.hz {
             let bin = (frequency / bin_hz).round() as usize;
             requests.push((index, bin, target, frequency, requests.len()));

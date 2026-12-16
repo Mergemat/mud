@@ -199,6 +199,74 @@ fn an_explicit_byte_limit_wins_even_when_details_are_requested() {
 }
 
 #[test]
+fn compact_coordinates_distinguish_samples_and_both_sides_of_a_boundary() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    ok(
+        d,
+        &[
+            "generate",
+            "sine",
+            "--freq",
+            "375",
+            "--seconds",
+            "10.1",
+            "--out",
+            "dry.wav",
+        ],
+    );
+    let rows = ok(
+        d,
+        &[
+            "compare",
+            "dry.wav",
+            "dry.wav",
+            "--window",
+            "10.00006..10.00008,10.00008..10.00010,10.00010..10.00012",
+        ],
+    );
+    for i in 0..3 {
+        for j in 0..=1 {
+            let t = rows["table"][i][j].as_f64().unwrap();
+            assert_eq!((t * 48000.).round() as usize, 480003 + i + j);
+        }
+    }
+    let times = "0.575999999,0.576,0.576000001";
+    for extra in [&[][..], &["--full", "--fields", "points"][..]] {
+        let samples = ok(
+            d,
+            &[
+                &[
+                    "spectrogram",
+                    "dry.wav",
+                    "--fft",
+                    "1024",
+                    "--hop",
+                    "1024",
+                    "--at",
+                    times,
+                    "--hz",
+                    "375",
+                ][..],
+                extra,
+            ]
+            .concat(),
+        );
+        for (i, t) in [0.575999999, 0.576, 0.576000001].into_iter().enumerate() {
+            let point = &samples["points"][i];
+            assert_eq!(point["frame"], if i == 0 { 26 } else { 27 });
+            assert_eq!(point["requested_s"], t);
+            assert_eq!(point["covered"], true);
+            assert!((point["dbfs"].as_f64().unwrap() + 6.0206).abs() < 0.001);
+        }
+    }
+    let levels = ok(d, &["analyze", "dry.wav", "--at", "0.04999999,0.05000001"]);
+    assert_eq!(levels["points"][0]["requested_s"], 0.04999999);
+    assert_eq!(levels["points"][1]["requested_s"], 0.05000001);
+    assert_eq!(levels["points"][0]["end_s"], levels["points"][1]["start_s"]);
+}
+
+#[test]
 fn bins_are_selectable_and_summaries_are_bounded() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
