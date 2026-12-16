@@ -108,7 +108,7 @@ h1 { font-size: 2.07rem; font-weight: 700; line-height: 1; letter-spacing: -.067
 }
 #field:focus-visible { outline-color: #6862e3; outline-offset: .23rem }
 #field:active, #field.held { cursor: grabbing }
-#field::before, #field::after, #field canvas, #wire { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
+#field::before, #field::after, #ribbon, #wire { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
 #field::before {
   content: "";
   background: radial-gradient(circle, #d9dcff38 .65px, transparent 1px) center / 1.2rem 1.2rem;
@@ -122,21 +122,50 @@ h1 { font-size: 2.07rem; font-weight: 700; line-height: 1; letter-spacing: -.067
 }
 #field canvas { display: block }
 #wire { stroke: url(#spectral); stroke-width: 1.12; mix-blend-mode: screen }
+/* A small overlay shares the glass with the ribbon. Expand it for aligned L/R traces. */
 .meters {
-  display: grid; align-items: center; grid-template-columns: auto 1fr; gap: .31rem .54rem;
-  position: absolute; top: 1.18rem; left: 1.52rem; width: 10.65rem;
-  font-size: max(9.5px,.66rem); line-height: 1; font-weight: 600; color: #c0c3cf;
+  --left: #83dfff; --right: #ffae7e; --over: #ff786b;
+  position: absolute; z-index: 1; left: 1.48rem; top: .82rem;
+  width: max(196px,14.55rem); height: max(62px,4.8rem);
+  display: grid; grid-template-columns: 1fr 1fr auto 1.05rem;
+  grid-template-rows: 1.34rem minmax(0,1fr); column-gap: .44rem;
+  color: #bcc3d2; font-size: max(10px,.7rem); line-height: 1; cursor: default;
+  align-items: center; font-variant-numeric: tabular-nums;
 }
-.meter {
-  position: relative; height: .32rem; min-height: 4px; border-radius: 1px; background: #404451;
-  --mask: repeating-linear-gradient(90deg, black 0 calc(3.125% - 1px), transparent calc(3.125% - 1px) 3.125%);
-  -webkit-mask-image: var(--mask); mask-image: var(--mask);
+.meter { color: var(--left); display: flex; align-items: center; gap: .29rem; white-space: nowrap; font-weight: 600 }
+.meter + .meter { color: var(--right) }
+.meter b { padding: .19em .28em; border-radius: .22em; font-weight: 700; background: #c4d2ed16 }
+.meter.over b { color: #190e10; background: var(--over) }
+.meter.over b::after { content: "!" }
+.meter strong { font-size: max(11px,.83rem); font-weight: 550 }
+.meter small, .meters:not(.detail) .wide { display: none }
+.meters button { color: #c6cfe1; border-radius: .3rem }
+.meters button:focus-visible, #trace:focus-visible { outline-color: var(--left) }
+#expand { display: grid; place-items: center; width: 2.15rem; height: 2.15rem }
+#expand svg { width: 1.05rem; height: 1.05rem; stroke-width: 2.1 }
+.meters:not(.detail) #expand { position: absolute; inset: 0; width: 100%; height: 100%; place-items: start end; padding-top: .14rem }
+#expand:hover { color: white }
+#trace { grid-column: 1/-1; width: 100%; height: 100%; min-width: 0; min-height: 0 }
+.meters.detail {
+  inset: .083rem; width: auto; height: auto; padding: .38rem .92rem .58rem 1.35rem;
+  grid-template-columns: max(77px,7.1rem) minmax(0,1fr) auto auto;
+  grid-template-rows: 2.35rem repeat(2,minmax(0,1fr)); gap: .14rem .58rem;
+  background: radial-gradient(ellipse at 42% 55%, #1b2236, #101520 90%);
+  border-radius: inherit; box-shadow: inset 0 .21rem .49rem #0007;
+  font-size: max(11px,.78rem);
 }
-.meter i, .meter b { position: absolute; inset: 0; display: block }
-.meter i { background: linear-gradient(90deg,#7467f9 0,#96caff 60%,#ffd18a 88%,#ff6746); clip-path: inset(0 100% 0 0) }
-.meter b { background: #fff; width: 3.125%; left: -5%; border-radius: 1px }
-.meter.clip b { background: #ff6048 }
-.db { grid-column: 2; display: flex; justify-content: space-between; color: #a8acba; font-size: max(9px,.58rem); font-weight: 500; margin: 0 -.15rem; letter-spacing: .01em }
+.detail .meter { grid-column: 1; grid-row: 2; justify-self: start; display: grid; justify-items: start; gap: .34rem }
+.detail .meter + .meter { grid-row: 3 }
+.detail .meter strong { font-size: 1.58rem; letter-spacing: -.03em }
+.detail .meter small { display: block; color: #bbc3d5; font-size: max(10px,.7rem); font-weight: 500 }
+.detail .meter.over small { color: var(--over) }
+.detail .db { font-weight: 600; color: #ebeffa }
+.detail #reading { font-variant-numeric: tabular-nums; justify-self: end }
+.detail #clear { padding: .43rem .64rem; border: 1px solid #636b7d }
+.detail button:hover { background: #ffffff14 }
+.detail #expand svg { display: none }
+.detail #expand::before { content: "×"; font-size: 1.55rem }
+.detail #trace { grid-row: 2/4; grid-column: 2/-1; align-self: stretch; height: auto; cursor: crosshair }
 .legend { position: absolute; right: 1.53rem; bottom: 1.35rem; gap: 1rem; font-size: max(11px,.8rem); color: #d8dae4 }
 .cue { gap: .4rem }
 .cue svg { width: 1.1rem; height: 1.1rem; stroke-width: 2; color: #ae9bff }
@@ -273,8 +302,10 @@ dialog input { accent-color: var(--focus); margin: 0; width: 1.04rem; height: 1.
   .presets { position: absolute; bottom: 1.05rem; width: 100%; height: 2.85rem }
   #choose { flex: 1 }
   .step { width: 3.5rem }
-  .meters { width: 8.5rem }
-  .db { display: none }
+  .meters:not(.detail) { width: max(182px,12.25rem); height: max(57px,4.08rem) }
+  .meters.detail { grid-template-columns: 5.3rem minmax(0,1fr) auto auto; padding: .2rem .55rem .5rem .88rem; column-gap: .33rem }
+  .detail .meter strong { font-size: 1.28rem }
+  .detail .meter small span { display: block; margin-top: .2rem }
   .legend { right: 1.2rem; gap: .65rem }
   #field { max-height: 74vw; align-self: center; height: 100% }
   #controls { align-self: stretch }
@@ -285,8 +316,10 @@ dialog input { accent-color: var(--focus); margin: 0; width: 1.04rem; height: 1.
   .control { gap: .22rem }
   .dial { width: 5.9rem; height: 5.9rem }
   .read { margin-top: -.42rem }
-  .meters { top: .9rem }
-  .db { display: none }
+  .meters:not(.detail) { top: .55rem; height: 4.56rem }
+  .detail .meter { grid-template-columns: auto 1fr; align-items: center }
+  .detail .meter small { grid-column: 1/-1 }
+  .detail .meter strong { font-size: 1.23rem }
   .legend { bottom: 1.1rem }
 }
 </style>
@@ -340,10 +373,20 @@ dialog input { accent-color: var(--focus); margin: 0; width: 1.04rem; height: 1.
         </linearGradient>
       </defs>
     </svg>
-    <div class="meters" role="group" aria-label="Stereo peaks">
-      <span aria-hidden="true">L</span><div class="meter" role="meter" aria-label="Left peak" aria-valuemin="-60" aria-valuemax="0" aria-valuenow="-60"><i></i><b></b></div>
-      <span aria-hidden="true">R</span><div class="meter" role="meter" aria-label="Right peak" aria-valuemin="-60" aria-valuemax="0" aria-valuenow="-60"><i></i><b></b></div>
-      <div class="db" aria-hidden="true"><span>−60</span><span>−45</span><span>−30</span><span>−15</span><span>0</span></div>
+    <div class="meters" role="group" aria-label="Output sample peaks in dBFS">
+      <div class="meter" role="meter" aria-label="Left peak" aria-valuemin="-120" aria-valuemax="24" aria-valuenow="-120">
+        <b>L</b><strong>−∞</strong><small>MAX <span>−∞</span></small>
+      </div>
+      <div class="meter" role="meter" aria-label="Right peak" aria-valuemin="-120" aria-valuemax="24" aria-valuenow="-120">
+        <b>R</b><strong>−∞</strong><small>MAX <span>−∞</span></small>
+      </div>
+      <span class="db"><span class="wide">Peak </span>dBFS</span>
+      <span id="reading" class="wide"></span>
+      <button class="wide" id="clear" title="Clear held peaks and full-scale flags">Clear max</button>
+      <button id="expand" aria-expanded="false" aria-controls="trace" aria-label="Expand peak history" title="Expand peak history">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6m0-6-6.5 6.5M10 20H4v-6m0 6 6.5-6.5"/></svg>
+      </button>
+      <canvas id="trace" aria-hidden="true"></canvas>
     </div>
     <div class="legend" aria-hidden="true">
       <span class="cue"><svg viewBox="0 0 24 24"><path d="M3 12h18M8 7l-5 5 5 5m8-10 5 5-5 5"/></svg><span>Time</span></span>
@@ -360,6 +403,7 @@ dialog input { accent-color: var(--focus); margin: 0; width: 1.04rem; height: 1.
   <button class="close" aria-label="Close help"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
   <h2 id="help-title">Playing Parallax</h2>
   <p><strong>Drag the ribbon</strong> right for a longer echo and up for more repeats. The two illuminated marks follow your settings.</p>
+  <p><strong>Click the peaks</strong> to inspect the L/R history. An exclamation marks full scale. Clear max resets both held peaks. Press Escape to return.</p>
   <p><strong>Drag a dial</strong> up or down, or use the arrow keys. Hold Shift for fine changes. Home and End go to the limits.</p>
   <p><strong>Click a value</strong> or press Enter on a dial to type. Enter saves and Escape cancels. Tone accepts Hz and kHz.</p>
   <p><strong>Double-click</strong> a dial or press Delete to reset it. Double-click the ribbon to reset both axes. Reset restores all six defaults.</p>
@@ -687,7 +731,7 @@ dialog input { accent-color: var(--focus); margin: 0; width: 1.04rem; height: 1.
 
   // One periodic mesh supplies the lit WebGL surface and the SVG contour view.
   // Each vertex stores projected XY, depth, distance along/across and a normal.
-  const canvas = $('canvas'), wire = $('#wire');
+  const canvas = $('#ribbon'), wire = $('#wire');
   const segments = 216, rows = 44, border = 6, stride = 8;
   const rowSize = (segments + 1) * stride;
   const mesh = new Float32Array((rows + 1) * rowSize);
@@ -920,12 +964,213 @@ dialog input { accent-color: var(--focus); margin: 0; width: 1.04rem; height: 1.
   new ResizeObserver(resize).observe(field);
   window.addEventListener('resize', resize);
 
-  // Peak hold and decay run on the display clock. No free-running animation
-  // or artificial signal is needed when the processor is quiet.
-  const meters = [...document.querySelectorAll('.meter')].map(el => ({
-    el, bar: el.firstElementChild, mark: el.lastElementChild,
-    db: -60, hold: -60, holdUntil: 0, clipUntil: 0, shown: NaN, tick: NaN
+  // The bridge has no sample timestamps. Each horizontal step is one received
+  // pair of output peaks. Keep the measured dB values even outside the plot.
+  const monitor = $('.meters'), expand = $('#expand'), trace = $('#trace'), reading = $('#reading');
+  const pen = trace.getContext('2d'), capacity = 90;
+  const ink = name => getComputedStyle(monitor).getPropertyValue('--' + name).trim();
+  const overload = ink('over');
+  const meters = [...monitor.querySelectorAll('.meter')].map((el, i) => ({
+    el, value: el.querySelector('strong'), max: el.querySelector('small span'),
+    color: ink(i ? 'right' : 'left'), data: new Float64Array(capacity), high: -Infinity
   }));
+  let count = 0, head = 0, age = 0, lastPair, silent = true, detail = false;
+  let plotDirty = true, plotWidth = 0, plotHeight = 0, font = 10;
+  function refreshPlot() { plotDirty = true; schedule(); }
+  function capture(pair, strength) {
+    // Local knob edits republish the same peak array. Only advance on a fresh pair.
+    if (!pair || pair === lastPair) return;
+    lastPair = pair;
+    if (silent && !strength) return;
+    silent = !strength;
+    for (let c = 0; c < 2; ++c) {
+      const m = meters[c], a = pair[c];
+      const db = Number.isFinite(a) && a > 0 ? 20 * Math.log10(a) : -Infinity;
+      m.high = Math.max(m.high, db);
+      m.data[head] = db;
+    }
+    head = (head + 1) % capacity;
+    count = Math.min(count + 1, capacity);
+    refreshPlot();
+  }
+  const at = (m, ago) => ago >= count ? -Infinity : m.data[(head + capacity - 1 - ago) % capacity];
+  const number = db => db === -Infinity ? '−∞' :
+    (db > 0 ? '+' : db < 0 ? '−' : '') + Math.abs(db).toFixed(2);
+  const spoken = db => db === -Infinity ? 'silence' : number(db) + ' dBFS';
+  function attr(el, key, value) {
+    if (el.getAttribute(key) !== String(value)) el.setAttribute(key, value);
+  }
+  function text(el, value) {
+    if (el.textContent !== value) el.textContent = value;
+  }
+  function displayPeaks() {
+    const when = age ? '−' + age + (age === 1 ? ' update' : ' updates') : '';
+    for (const m of meters) {
+      const db = at(m, age);
+      text(m.value, number(db));
+      text(m.max, number(m.high));
+      m.el.classList.toggle('over', m.high >= 0);
+      const current = Number.isFinite(db) ? db : -120;
+      attr(m.el, 'aria-valuemin', Math.min(-120, Math.floor(current)));
+      attr(m.el, 'aria-valuemax', Math.max(24, Math.ceil(current)));
+      attr(m.el, 'aria-valuenow', current.toFixed(2));
+      attr(m.el, 'aria-valuetext', (age ? when + ', ' : '') + spoken(db) +
+        ', maximum ' + spoken(m.high) + (m.high >= 0 ? ', full scale' : ''));
+    }
+    if (!detail) return;
+    text(reading, when || (silent ? 'Silent' : count + (count === 1 ? ' update' : ' updates')));
+    const last = Math.max(0, count - 1);
+    attr(trace, 'aria-valuemax', last);
+    attr(trace, 'aria-valuenow', last - age);
+    attr(trace, 'aria-valuetext', (when || 'Latest') +
+      ', left ' + spoken(at(meters[0], age)) + ', right ' + spoken(at(meters[1], age)));
+  }
+  function sizePlot() {
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    plotWidth = trace.clientWidth;
+    plotHeight = trace.clientHeight;
+    font = parseFloat(getComputedStyle(monitor).fontSize);
+    trace.width = Math.round(plotWidth * ratio);
+    trace.height = Math.round(plotHeight * ratio);
+    pen.setTransform(ratio, 0, 0, ratio, 0, 0);
+    refreshPlot();
+  }
+  const span = () => Math.max(count - 1, 5);
+  const x = ago => plotWidth - font * .62 - ago / span() * (plotWidth - font * 3.14);
+  function line(x0, y0, x1, y1, color, width) {
+    pen.beginPath();
+    pen.moveTo(x0, y0); pen.lineTo(x1, y1);
+    pen.lineWidth = width; pen.strokeStyle = color; pen.stroke();
+  }
+  function dot(px, py, r, color) {
+    pen.beginPath(); pen.arc(px, py, r, 0, tau);
+    pen.fillStyle = color; pen.fill();
+  }
+  function drawPlot() {
+    plotDirty = false;
+    displayPeaks();
+    const w = plotWidth, h = plotHeight;
+    if (!w || !h) return;
+    const f = font, hair = Math.max(.55, f * .058);
+    const floor = detail ? -72 : -48, top = detail ? 12 : 6;
+    const lanes = detail ? 2 : 1, lane = (h - (detail ? 1.55*f : 0)) / lanes;
+    const start = x(span()), end = x(0);
+    const step = span() <= 8 ? 1 : span() <= 18 ? 3 : span() <= 40 ? 5 : 10;
+    const labels = Math.max(1, Math.ceil((span() * f * 3.4) / ((end - start) * step)));
+    pen.clearRect(0, 0, w, h);
+    pen.font = '500 ' + f + 'px "Helvetica Neue", system-ui, sans-serif';
+    pen.textBaseline = 'middle';
+    for (let i = 0; i < lanes; ++i) {
+      const a = lane * i + .6*f, b = lane * (i+1) - .58*f;
+      const y = db => a + (b-a) * clamp((top-db)/(top-floor));
+      const spacing = (detail ? [6,12,18,24,36,72] : [12,24,48]).find(d => y(-d)-y(0) >= f*1.12) || 72;
+      if (detail) {
+        pen.fillStyle = '#f0675911'; pen.fillRect(start, a, end-start, y(0)-a);
+      }
+      pen.textAlign = 'right';
+      for (let db = floor; db <= top; db += 6) {
+        const row = y(db), major = db % spacing === 0;
+        line(start - f*(major ? .33 : .18), row, start, row, '#98a5ba', hair);
+        if (major || detail) line(start, row, end, row,
+          !db ? '#f990826b' : major ? '#92abce52' : '#92abce23', hair);
+        if (major) {
+          pen.fillStyle = db ? '#aab6cb' : '#e5ddd9';
+          pen.fillText((db > 0 ? '+' : db < 0 ? '−' : '') + Math.abs(db), start - f*.53, row);
+        }
+      }
+      pen.textAlign = 'center';
+      for (let ago = 0; ago <= span(); ago += step) {
+        const col = x(ago);
+        line(col, a, col, b, '#98b2d42e', hair);
+        if (i === 1 && !(ago % (labels * step))) {
+          pen.fillStyle = '#afbed5';
+          pen.textAlign = ago ? 'center' : 'right';
+          pen.fillText(ago ? '−' + ago : 'Now', col, h - .61*f);
+        }
+      }
+      if (!count || (!detail && silent)) continue;
+      for (let c = 0; c < 2; ++c) {
+        if (detail && i !== c) continue;
+        const m = meters[c], color = m.color;
+        pen.beginPath();
+        // Zero and out-of-range samples stay at the rail. A wholly silent
+        // channel leaves the grid empty.
+        let active = false;
+        for (let ago = count - 1; ago >= 0; --ago) {
+          const db = at(m, ago);
+          if (db !== -Infinity) active = true;
+          pen.lineTo(x(ago), y(db));
+        }
+        if (!active) continue;
+        pen.strokeStyle = color; pen.lineWidth = Math.max(1.2, f * .125); pen.lineJoin = 'round';
+        if (!detail && c) pen.setLineDash([.4*f, .24*f]);
+        pen.stroke(); pen.setLineDash([]);
+        pen.lineTo(end, b); pen.lineTo(x(count-1), b);
+        const fade = pen.createLinearGradient(0, a, 0, b);
+        fade.addColorStop(0, color + (detail ? '52' : '36')); fade.addColorStop(1, color + '00');
+        pen.fillStyle = fade; pen.fill();
+        for (let ago = count - 1; ago >= 0; --ago) {
+          const db = at(m, ago);
+          if (db === -Infinity) continue;
+          if (db >= 0 || ago === age || (detail && end-start > count*1.05*f)) {
+            dot(x(ago), y(db), (ago === age ? .215 : .14)*f, db >= 0 ? overload : color);
+          }
+        }
+      }
+      if (detail) line(x(age), a, x(age), b, age ? '#f1fbffb8' : '#d1e6ff54', hair);
+    }
+  }
+  function inspect(ago) {
+    const next = clamp(Math.round(ago), 0, Math.max(0, count - 1));
+    if (next !== age) { age = next; refreshPlot(); }
+  }
+  function showDetail(enabled) {
+    detail = enabled;
+    age = 0;
+    if (detail) field.removeAttribute('tabindex');
+    else field.tabIndex = 0;
+    monitor.classList.toggle('detail', detail);
+    expand.title = detail ? 'Close peak history' : 'Expand peak history';
+    attr(expand, 'aria-label', expand.title);
+    attr(expand, 'aria-expanded', detail);
+    attr(trace, 'aria-hidden', !detail);
+    if (detail) {
+      trace.tabIndex = 0;
+      attr(trace, 'role', 'slider');
+      attr(trace, 'aria-label', 'Peak history, left and right arrows to inspect updates');
+      attr(trace, 'aria-valuemin', 0);
+    } else {
+      trace.removeAttribute('role');
+      trace.removeAttribute('tabindex');
+    }
+    sizePlot();
+    expand.focus({ preventScroll: true });
+    if (!detail) invalidate();
+  }
+  expand.onclick = () => showDetail(!detail);
+  $('#clear').onclick = () => {
+    for (const m of meters) m.high = -Infinity;
+    $('#announce').textContent = 'Held peaks cleared';
+    refreshPlot();
+  };
+  for (const type of ['pointerdown', 'dblclick']) monitor.addEventListener(type, e => e.stopPropagation());
+  monitor.onkeydown = e => {
+    e.stopPropagation();
+    if (!detail) return;
+    if (e.key === 'Escape') showDetail(false);
+    else if (e.target !== trace) return;
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') inspect(age + 1);
+    else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') inspect(age - 1);
+    else if (e.key === 'Home') inspect(count - 1);
+    else if (e.key === 'End') inspect(0);
+    else return;
+    e.preventDefault();
+  };
+  trace.onpointerdown = trace.onpointermove = e => {
+    if (detail) inspect((x(0) - e.offsetX) * span() / (x(0) - x(span())));
+  };
+  trace.onpointerleave = trace.onblur = () => { if (age) inspect(0); };
+  new ResizeObserver(sizePlot).observe(trace);
   let dirty = true, requested = 0, lastFrame = 0, lastDraw = 0;
   const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
   animate.checked = !motion.matches;
@@ -944,24 +1189,8 @@ dialog input { accent-color: var(--focus); margin: 0; width: 1.04rem; height: 1.
     const elapsed = lastFrame ? Math.max(0, (now - lastFrame) / 1000) : 0;
     lastFrame = now;
     let awake = false;
-    for (const m of meters) {
-      const percent = 100 * (1 + m.db / 60);
-      if (m.shown !== percent) {
-        m.bar.style.clipPath = 'inset(0 ' + (100-percent) + '% 0 0)';
-        m.el.setAttribute('aria-valuenow', m.db.toFixed(1));
-        m.el.setAttribute('aria-valuetext', m.db <= -60 ? 'Below −60 dBFS' : m.db.toFixed(1) + ' dBFS');
-        m.shown = percent;
-      }
-      const tick = m.hold <= -60 ? -2 : Math.min(31, Math.floor((1 + m.hold/60)*32));
-      if (tick !== m.tick) {
-        m.mark.style.left = tick*100/32 + '%';
-        m.tick = tick;
-      }
-      m.el.classList.toggle('clip', now < m.clipUntil);
-      if (m.hold > -60 || m.db > -60) awake = true;
-      m.db = Math.max(-60, m.db - elapsed * 38);
-      if (now > m.holdUntil) m.hold = Math.max(m.db, m.hold - elapsed * 56);
-    }
+    if (plotDirty) drawPlot();
+    if (detail) { lastFrame = 0; return; }
     if (level > 0 && animate.checked) {
       if (now - lastSignal > 42) level = Math.max(0, level - elapsed * 3.4);
       phase = (phase + Math.min(.05, elapsed) * tau / (.8 + time.value/260)) % tau;
@@ -990,18 +1219,9 @@ dialog input { accent-color: var(--focus); margin: 0; width: 1.04rem; height: 1.
     if (changed) { syncPreset(); invalidate(); }
     const now = performance.now();
     let strength = 0;
-    meters.forEach((m, i) => {
-      const magnitude = Number.isFinite(peak?.[i]) ? Math.max(0, peak[i]) : 0;
-      strength = Math.max(strength, magnitude);
-      const db = clamp(20 * Math.log10(magnitude), -60, 0);
-      if (magnitude >= 1) m.clipUntil = now + 650;
-      if (db > -60) {
-        m.db = Math.max(m.db, db);
-        if (db >= m.hold) { m.hold = db; m.holdUntil = Math.max(now + 510, m.clipUntil); }
-        schedule();
-      }
-    });
-    if (!animate.checked) { level = 0; return; }
+    for (const a of peak || []) if (Number.isFinite(a)) strength = Math.max(strength, a);
+    capture(peak, strength);
+    if (!animate.checked || detail) { level = 0; return; }
     // Bin the mono scope before interpolation to keep the mesh smooth at high frequencies.
     if (scope?.length) {
       const bins = Math.min(scope.length, 24);

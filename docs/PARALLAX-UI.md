@@ -21,7 +21,15 @@
 
 ## Display and metering
 
-The folded ribbon visualizes the controls and the incoming audio data. Time changes the viewing angle and Feedback spreads the folds. The stereo peaks move the surface and highlights, and the mono scope bends its contours. When audio stops, the ribbon settles and the meters decay. The L and R scales show sample peaks from −60 to 0 dBFS. A short hold marks the recent maximum and turns red at full scale.
+The folded ribbon visualizes the controls and the incoming audio data. Time changes the viewing angle and Feedback spreads the folds. The stereo peaks move the surface and highlights, and the mono scope bends its contours. The ribbon settles when audio stops.
+
+The top left shows the most recent **output sample peak** for each channel. The solid blue line follows L and the dashed orange line follows R. Each reading is `20 × log10(peak amplitude)` in dBFS, rounded to two decimal places. The compact plot covers −48 to +6 dBFS. Numbers keep their actual range beyond the edges. A red **!** latches independently on a channel that reaches or exceeds 0 dBFS. A full-scale sample alone cannot establish clipping or an intersample true peak.
+
+Click the plot, or focus **Expand peak history** and press Enter or Space. Two aligned lanes show −72 to +12 dBFS with ticks every 6 dB. **MAX** keeps the highest sample peak since opening the editor or pressing **Clear max**. Clearing leaves the history and all six dials untouched. Zero reads **−∞**. When both channels fall silent, the compact trace clears and the expanded view retains recent readings for inspection.
+
+Point to a reading in either lane or tab to the plot and use Left/Right. Both channel numbers follow the cursor. Home selects the oldest reading and End returns to **Now**. Move off the plot to return to live readings, or press Escape inside the monitor to return to the ribbon.
+
+The horizontal axis counts up to 90 successive peak reports from `Wave.subscribe`. For example, **−3** selects the third update before the latest one. That offset moves with incoming audio. The bridge supplies no sample timestamps. Delivery is typically around 30 updates per second and can slow down under load. Consecutive all-zero reports share one silent endpoint. The display measures peaks received while the editor is open.
 
 Open the **?** menu to turn off audio-driven motion. The editor also honors the system’s reduced-motion preference. Metering and direct edits stay active. If WebGL is unavailable or its context is lost, SVG draws contours from the same 3D mesh. The ribbon remains interactive.
 
@@ -31,11 +39,19 @@ From the project root, generate a self-contained editor or capture the small lay
 
 ```sh
 ./wave ui examples/Parallax.wave --out out/parallax.html
-./wave snapshot examples/Parallax.wave --width 640 --height 400 \
+./wave snapshot examples/Parallax.wave --time 2 --width 640 --height 400 \
   --set time=415 --set feedback=0.65 --out out/parallax.png \
   --fields output,geometry,values,accessibility
 ```
 
 The snapshot should show **415 ms** and **65%** with all six dials visible. See [editor tests](UI-TESTS.md) for scripted checks. The HTML preview works offline. Opening [View.html](../examples/parallax/View.html) directly also enables local edits. Both stay silent on their own. Use the plug-in or a playable Wave web build to hear the echo and see the meters respond.
+
+Run the [Parallax checks](../verification/parallax/check.py) on macOS from the project root.
+
+```sh
+python3 -B verification/parallax/check.py --wave target/release/wave
+```
+
+The tests capture the production editor in WebKit at five sizes from 390×770 through 2400×1600, compare signed float WAV impulses against calculated peaks, and exercise silence, full scale, keyboard inspection, clearing and idle updates. A separate fixture computes 180 stereo reports from a six-second demo render and feeds them through a stand-in for the public subscription. It checks all 90 retained pairs and a held peak that has already scrolled out of view. PNGs go to `.tools/parallax/` by default. Use `--out DIR` to choose another folder.
 
 The editor consumes the [Wave bridge](CONTRACT.md#editor-bridge) in actual [model units](../examples/parallax/Model.wave). Each edited axis has its own begin/set/end gesture. Incoming automation repaints idle controls without writing back. The [processor](../examples/parallax/Processor.wave) defines the signal path. Wave applies the smoothing times declared in the model.
