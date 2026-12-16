@@ -1,0 +1,495 @@
+"""A tolerant source index for incomplete Wave programs and precise LSP ranges.
+
+Only the compiler diagnoses or infers types. This index connects its declarations
+to editable name tokens (including function arguments), even during a parse error.
+"""
+
+import re
+from bisect import bisect_left, bisect_right
+from dataclasses import dataclass
+from itertools import islice
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+from wave_language import FUNCTIONS, KEYWORDS, TYPES, VOCABULARY
+
+MAX_BYTES = 1 << 20
+LEX = re.compile(
+    r'(?P<comment>//[^\n]*)|(?P<string>"[^"\n]*"?)|'
+    r'(?P<word>[A-Za-z_][A-Za-z_0-9]*)|'
+    r'(?P<number>(?:[0-9]+(?:\.(?!\.)[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?[a-zA-Z]*)|'
+    r'(?P<punct>->|\.\.|\S)'
+)
+# SymbolKind and CompletionItemKind are different LSP enumerations.
+KINDS = {
+    "plugin": (2, 9), "fn": (12, 3), "process": (12, 3), "param": (7, 10),
+    "state": (13, 6), "buffer": (18, 6), "let": (13, 6), "arg": (13, 6),
+    "observe": (8, 5), "output": (8, 5),
+}
+
+
+def file_path(uri):
+    """Preserve the editor URI for replies, use canonical paths only for file identity."""
+    parts = urlsplit(uri)
+    if parts.scheme == "file" and parts.netloc in ("", "localhost"):
+        path = Path(unquote(parts.path))
+        if path.is_absolute():
+            try:
+                return path.resolve()
+            except (OSError, RuntimeError, ValueError):
+                pass
+    return None
+
+
+@dataclass(eq=False)
+class Token:
+    kind: str
+    text: str
+    start: int
+    end: int
+
+
+@dataclass(eq=False)
+class Symbol:
+    doc: "Document"
+    token: Token
+    role: str
+    start: int
+    end: int
+    parent: "Symbol" = None
+    annotation: str = ""
+    header: str = ""
+
+    @property
+    def name(self):
+        return self.token.text
+
+    def location(self):
+        return self.doc.location(self.token)
+
+    def info(self):
+        data = {"name": self.name, "kind": KINDS[self.role][0], "location": self.location()}
+        if self.parent:
+            data["containerName"] = self.parent.name
+        return data
+
+
+class Text:
+    """Positions in the same string as Python offsets, Wave coordinates and UTF-16."""
+
+    def __init__(self, text):
+        self.text = text
+        self.lines = [0] + [m.end() for m in re.finditer("\n", text)]
+        # Each non-BMP scalar contributes one extra code unit. A sparse table
+        # keeps repeated range lookups cheap even on long, minified lines.
+        self.wide = [m.start() for m in re.finditer(r"[^\x00-\uffff]", text)]
+        self.low_surrogates = [offset + i + 1 for i, offset in enumerate(self.wide)]
+
+    def units(self, offset):
+        return offset + bisect_left(self.wide, offset)
+
+    def bounds(self, line):
+        if line >= len(self.lines):
+            return len(self.text), len(self.text)
+        start = self.lines[max(0, line)]
+        if line + 1 >= len(self.lines):
+            return start, len(self.text)
+        end = self.lines[line + 1] - 1
+        return start, end - int(end > start and self.text[end - 1] == "\r")
+
+    def position(self, offset):
+        offset = min(max(0, offset), len(self.text))
+        line = bisect_right(self.lines, offset) - 1
+        return {"line": line, "character": self.units(offset) - self.units(self.lines[line])}
+
+    def offset(self, pos):
+        line, char = pos["line"], pos["character"]
+        if not isinstance(line, int) or not isinstance(char, int) or min(line, char) < 0:
+            raise ValueError("Invalid document position")
+        start, end = self.bounds(line)
+        absolute = min(self.units(start) + char, self.units(end))
+        return absolute - bisect_right(self.low_surrogates, absolute)
+
+    def compiler_offset(self, span):
+        # Wave columns count Unicode scalars, LSP counts UTF-16 code units.
+        start, end = self.bounds(max(0, int(span.get("line", 1)) - 1))
+        return min(end, start + max(0, int(span.get("column", 1)) - 1))
+
+    def span(self, start, end):
+        return {"start": self.position(start), "end": self.position(end)}
+
+
+class Document(Text):
+    def __init__(self, uri, text, version=None):
+        super().__init__(text)
+        self.uri, self.version = uri, version
+        self.path = file_path(uri)
+        self.size = len(text.encode("utf-8"))
+        # Match the compiler's limits on bytes and tokens during recovery.
+        self.tokens = []
+        if self.size <= MAX_BYTES:
+            self.tokens = [Token(m.lastgroup, m.group(), m.start(), m.end())
+                           for m in islice(LEX.finditer(text), 65536)]
+        self.starts = [t.start for t in self.tokens]
+        self.names = [t for t in self.tokens if t.kind == "word"]
+        self.links = {}
+        self.calls = set()
+        self.symbols = {}
+        self.scopes = []
+        self._scan([t for t in self.tokens if t.kind != "comment"])
+
+    def location(self, token):
+        return {"uri": self.uri, "range": self.span(token.start, token.end)}
+
+    def token_at(self, offset, touch_word=False):
+        i = bisect_right(self.starts, offset) - 1
+        if i < 0:
+            return None
+        token = self.tokens[i]
+        if touch_word and token.kind != "word" and token.start == offset and i:
+            token = self.tokens[i - 1]
+        if offset < token.end or (touch_word and token.kind == "word" and offset == token.end):
+            return token
+        return None
+
+    def scope_at(self, offset):
+        for scope in self.scopes:
+            if scope.start <= offset < scope.end or offset == scope.end == len(self.text):
+                return scope
+        return None
+
+    def _scan(self, tokens):
+        """Index declaration names and block extents without requiring valid expressions."""
+        blocks, stack, boundaries = {}, [], {}
+        boundary = len(self.text)
+        for t in reversed(tokens):
+            if t.text == "}":
+                stack.append(t.end)
+            if t.text == "{":
+                blocks[t] = stack.pop() if stack else len(self.text)
+            if t.text in (";", "{", "}"):
+                boundary = t.end
+            boundaries[t] = boundary
+
+        plugin = scope = None
+        body_start = 0
+        for i, word in enumerate(tokens):
+            if scope and word.start >= scope.end:
+                scope = None
+            if word.kind != "word":
+                continue
+            following = tokens[i + 1] if i + 1 < len(tokens) else None
+            if following and following.text == "(":
+                self.calls.add(word)
+            if word.text in ("include", "view") and following and following.kind == "string":
+                semi = tokens[i + 2] if i + 2 < len(tokens) else None
+                end = semi.end if semi and semi.text == ";" else None
+                self.links[following] = (word.text, word.start, end)
+                continue
+
+            role = word.text
+            named = role in ("plugin", "fn", "state", "param", "buffer", "let", "observe")
+            if named and (not following or following.kind != "word"):
+                continue
+            if scope and scope.role == "fn" and word.start < body_start and following and following.text == ":":
+                role, named = "arg", False
+            elif role == "output" and (not following or following.text != "="):
+                continue
+            elif not named and role not in ("output", "process"):
+                continue
+
+            name = following if named else word
+            owner = scope if role in ("arg", "let", "observe", "output") else plugin
+            item = Symbol(self, name, role, word.start, boundaries[word], owner)
+            self.symbols[name] = item
+            if role in ("fn", "plugin", "process"):
+                brace = next((t for t in tokens[i + 1:i + 256]
+                              if t.text in ("{", ";", "}")), None)
+                if brace in blocks:
+                    item.end = blocks[brace]
+                if role == "plugin":
+                    plugin = item
+                else:
+                    scope = item
+                    self.scopes.append(item)
+                    body_start = brace.start if brace else len(self.text)
+                    if role == "fn":
+                        item.header = " ".join(self.text[word.start:body_start].split())[:512]
+            else:
+                j = i + (2 if named else 1)
+                if j + 1 < len(tokens) and tokens[j].text == ":":
+                    item.annotation = tokens[j + 1].text
+                    if role == "arg":
+                        item.end = tokens[j + 1].end
+
+
+class Project:
+    """One plugin and its transitive includes. Never search unrelated workspaces."""
+
+    def __init__(self, root, opened):
+        self.root = root
+        self.docs = {root.uri: root}
+        self.by_path = {root.path: root} if root.path else {}
+        self.links = {}
+        self.paths = set(self.by_path)
+        self.overlay = None
+        self.metadata = {}
+        self.params = {}
+        if root.path:
+            self._follow(root, opened, 1)
+        self.globals = {}
+        self.locals = {}
+        for doc in self.docs.values():
+            for item in doc.symbols.values():
+                if item.role in ("param", "state", "fn", "buffer"):
+                    self.globals[item.name] = item
+                elif item.role in ("arg", "let", "output") and item.parent:
+                    self.locals.setdefault(item.parent, {})[item.name] = item
+
+    def _follow(self, doc, opened, depth):
+        for token, (kind, _, _) in doc.links.items():
+            if not token.text.endswith('"') or len(token.text) < 3:
+                continue
+            name = Path(token.text[1:-1])
+            if name.is_absolute() or depth > 16 or len(self.paths) >= 64:
+                continue
+            try:
+                path = (doc.path.parent / name).resolve()
+                path.relative_to(self.root.path.parent)
+                self.paths.add(path)
+                self.links[token] = path
+                if kind == "view" or path in self.by_path:
+                    continue
+                remaining = MAX_BYTES - sum(d.size for d in self.docs.values())
+                child = opened.get(path)
+                if not child:
+                    if not path.is_file() or path.stat().st_size > remaining:
+                        continue
+                    with path.open("rb") as source:
+                        text = source.read(remaining + 1).decode("utf-8")
+                    child = Document(path.as_uri(), text)
+                if child.size > remaining:
+                    continue
+                self.docs[child.uri] = self.by_path[path] = child
+                self._follow(child, opened, depth + 1)
+            except (OSError, RuntimeError, ValueError):
+                # The compiler reports missing, cyclic or out-of-bounds includes.
+                continue
+
+    def inspect_params(self):
+        if not self.root.path or not self.root.links:
+            return {"source": self.root.text}
+        source = self.root.text
+        for doc in self.docs.values():
+            if doc is self.root or doc.version is None:
+                continue
+            try:
+                if (doc.path.is_file() and doc.path.stat().st_size == doc.size and
+                        doc.path.read_bytes() == doc.text.encode("utf-8")):
+                    continue
+            except OSError:
+                pass
+            self.overlay = Overlay(self)
+            source = self.overlay.text
+            break
+        return {"path": str(self.root.path), "source": source}
+
+    def locate(self, span):
+        doc = self.root
+        path = span.get("file")
+        if self.root.path and path and not path.startswith("<"):
+            try:
+                doc = self.by_path.get((self.root.path.parent / path).resolve(), doc)
+            except (OSError, RuntimeError, ValueError):
+                pass
+        if doc is self.root and self.overlay:
+            return self.overlay.locate(span)
+        return doc, doc.compiler_offset(span)
+
+    def inspect(self, result):
+        self.params = {p["id"]: p for p in result.get("params", [])}
+        for row in result.get("symbols", []):
+            doc, offset = self.locate(row)
+            token = doc.token_at(offset)
+            item = doc.symbols.get(token)
+            if item and item.name == row.get("name"):
+                self.metadata[item] = row
+
+    def diagnostic(self, error):
+        doc, start = self.locate(error)
+        token = doc.token_at(start)
+        end = token.end if token else min(start + 1, doc.bounds(doc.position(start)["line"])[1])
+        return doc.uri, {
+            "range": doc.span(start, end), "severity": 1, "source": "wave",
+            "code": error.get("code", "WAVE"), "message": error["message"]
+        }
+
+    def resolve(self, doc, token):
+        if token in doc.symbols:
+            return doc.symbols[token]
+        name = token.text
+        global_item = self.globals.get(name)
+        if token in doc.calls:
+            # A control named 'gain' and the builtin call gain(...) can coexist.
+            return global_item if global_item and global_item.role == "fn" else None
+        scope = doc.scope_at(token.start)
+        local = self.locals.get(scope, {}).get(name)
+        if local and local.token.start <= token.start:
+            return local
+        if scope and scope.role == "fn":
+            return None
+        return global_item
+
+    def definition(self, doc, token):
+        if token in self.links:
+            path = self.links[token]
+            if path in self.by_path:
+                return {"uri": self.by_path[path].uri, "range": self.by_path[path].span(0, 0)}
+            if path.is_file():
+                return {"uri": path.as_uri(), "range": doc.span(0, 0)}
+        if token and token.kind == "word":
+            item = self.resolve(doc, token)
+            if item:
+                return item.location()
+        return None
+
+    def references(self, doc, token, include_declaration):
+        if not token or token.kind != "word":
+            return []
+        target = self.resolve(doc, token)
+        if not target and token.text not in VOCABULARY:
+            return []
+        return [
+            source.location(t)
+            for source in self.docs.values() for t in source.names
+            if t.text == token.text and self.resolve(source, t) is target
+            and (include_declaration or not target or t is not target.token)
+        ]
+
+    def describe(self, item):
+        row = self.metadata.get(item, {})
+        ty = row.get("type") or item.annotation
+        label = item.name if item.role in ("arg", "process", "output") else f"{item.role} {item.name}"
+        detail = item.header or (f"{label}: {ty}" if ty else label)
+        notes = []
+        if item.role == "param" and item.name in self.params:
+            p = self.params[item.name]
+            unit = "" if p["unit"] == "Float" else p["unit"]
+            detail += f" = {p['default']:g}{unit} in {p['min']:g}{unit}..{p['max']:g}{unit}"
+            if p.get("smooth_ms"):
+                detail += f" smooth {p['smooth_ms']:g}ms"
+        if row.get("deps"):
+            notes.append("Depends on " + ", ".join(row["deps"]) + ".")
+        if item.role in KEYWORDS:
+            notes.append(KEYWORDS[item.role])
+        return detail, " ".join(notes)
+
+    def hover(self, doc, token, markdown):
+        if not token or token.kind != "word":
+            return None
+        item = self.resolve(doc, token)
+        if item:
+            detail, notes = self.describe(item)
+        elif token.text in VOCABULARY:
+            _, detail, notes = VOCABULARY[token.text]
+        else:
+            return None
+        if markdown:
+            detail = "~~~wave\n" + detail + "\n~~~"
+        contents = {"kind": "markdown" if markdown else "plaintext",
+                    "value": (detail + "\n\n" + notes).rstrip()}
+        return {"contents": contents, "range": doc.span(token.start, token.end)}
+
+    def complete(self, doc, offset):
+        previous = doc.token_at(offset - 1)
+        if previous and (previous.kind == "comment" or
+                         (previous.kind == "string" and not
+                          (offset == previous.end and previous.text.endswith('"') and len(previous.text) > 1))):
+            return []
+        types_only = re.search(r"(?::|->)\s*[A-Za-z_]*$", doc.text[max(0, offset - 80):offset])
+        scope = doc.scope_at(offset)
+        pure = scope and scope.role == "fn"
+        items = {}
+        for name, (kind, detail, notes) in VOCABULARY.items():
+            if types_only and name not in TYPES:
+                continue
+            if pure and name not in TYPES and name not in FUNCTIONS and name not in (
+                    "pi", "tau", "samplerate", "true", "false", "return", "let"):
+                continue
+            if pure and name in ("read", "write", "phasor"):
+                continue
+            items[name] = {"label": name, "kind": kind, "detail": detail, "documentation": notes}
+        if not types_only:
+            visible = [s for s in self.globals.values() if not pure or s.role == "fn"]
+            visible.extend(s for s in self.locals.get(scope, {}).values() if s.token.end <= offset)
+            for item in visible:
+                detail, notes = self.describe(item)
+                items[item.name] = {"label": item.name, "kind": KINDS[item.role][1],
+                                    "detail": detail, "documentation": notes, "sortText": "0" + item.name}
+        return list(items.values())
+
+    def document_symbols(self, doc, hierarchy):
+        if not hierarchy:
+            return [s.info() for s in doc.symbols.values()]
+        result, nodes = [], {}
+        for s in doc.symbols.values():
+            node = {"name": s.name, "detail": self.describe(s)[0], "kind": KINDS[s.role][0],
+                    "range": doc.span(s.start, s.end), "selectionRange": s.location()["range"]}
+            nodes[s] = node
+            if s.parent in nodes:
+                nodes[s.parent].setdefault("children", []).append(node)
+            else:
+                result.append(node)
+        return result
+
+
+class Overlay(Text):
+    """Map open fragments into the single unsaved root accepted by wave serve.
+
+    Source pieces keep their original offsets. Injected newlines delimit comments
+    and tokens even if a declaration fragment has no terminating newline.
+    """
+
+    def __init__(self, project):
+        parts, visited = [], set()
+        self.starts, self.origins = [], []
+        length = 0
+
+        def append(doc, start, text):
+            nonlocal length
+            if text:
+                self.starts.append(length)
+                self.origins.append((doc, start))
+                parts.append(text)
+                length += len(text)
+
+        def expand(doc):
+            visited.add(doc)
+            cursor = 0
+            for token, (kind, start, end) in doc.links.items():
+                path = project.links.get(token)
+                if not path or end is None:
+                    continue
+                child = project.by_path.get(path)
+                if kind == "include" and child and child not in visited:
+                    append(doc, cursor, doc.text[cursor:start])
+                    append(doc, start, "\n")
+                    expand(child)
+                    append(child, len(child.text), "\n")
+                    cursor = end
+                elif doc is not project.root:
+                    # Nested view paths and unresolved includes are relative to their owner.
+                    relative = path.relative_to(project.root.path.parent)
+                    append(doc, cursor, doc.text[cursor:token.start])
+                    append(doc, token.start, f'"{relative}"')
+                    cursor = token.end
+            append(doc, cursor, doc.text[cursor:])
+
+        expand(project.root)
+        super().__init__("".join(parts))
+
+    def locate(self, span):
+        offset = self.compiler_offset(span)
+        i = bisect_right(self.starts, offset) - 1
+        doc, original = self.origins[i]
+        return doc, min(len(doc.text), original + offset - self.starts[i])

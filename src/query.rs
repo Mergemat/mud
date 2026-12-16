@@ -60,12 +60,30 @@ pub fn affected(c: &Compiled, name: &str, only_direct: bool) -> Result<Value> {
 }
 
 pub fn definition(c: &Compiled, name: &str) -> Result<Value> {
+    definition_from(c, name, None, None)
+}
+
+pub fn definition_from(
+    c: &Compiled,
+    name: &str,
+    root: Option<&Path>,
+    overlay: Option<&str>,
+) -> Result<Value> {
     let mut info = symbol(c, name)?.clone();
     let file = info["file"].as_str().context("missing file")?;
-    if file == "<memory>" {
-        return Ok(info);
-    }
-    let src = fs::read_to_string(file)?;
+    let on_disk;
+    let src = if let Some(text) = overlay.filter(|_| {
+        file == "<memory>"
+            || root
+                .and_then(|r| r.canonicalize().or_else(|_| std::path::absolute(r)).ok())
+                .as_deref()
+                == Some(Path::new(file))
+    }) {
+        text
+    } else {
+        on_disk = fs::read_to_string(file)?;
+        &on_disk
+    };
     let line = info["line"].as_u64().unwrap() as usize;
     if let (Some(a), Some(b)) = (info["expr_start"].as_u64(), info["expr_end"].as_u64()) {
         info["expression"] = json!(src.get(a as usize..b as usize));
@@ -144,9 +162,11 @@ pub fn init(path: &Path, plugin_code: Option<&str>) -> Result<Value> {
         .and_then(|s| s.to_str())
         .context("name must be an ASCII identifier")?;
     ensure!(
-        name.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+        name.as_bytes()
+            .first()
+            .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
             && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
-        "use an ASCII plugin name starting with a letter"
+        "use an ASCII plugin name starting with a letter or underscore"
     );
     let h = blake3::hash(name.as_bytes());
     let mut derived = String::new();
@@ -154,6 +174,12 @@ pub fn init(path: &Path, plugin_code: Option<&str>) -> Result<Value> {
         derived.push(((if i == 0 { b'A' } else { b'a' }) + b % 26) as char);
     }
     let id = plugin_code.unwrap_or(&derived);
+    ensure!(
+        id.len() == 4
+            && id.starts_with(|c: char| c.is_ascii_uppercase())
+            && id.bytes().all(|b| b.is_ascii_alphanumeric()),
+        "use a four-character alphanumeric code starting with uppercase"
+    );
     let source = format!(
         "plugin {name} \"{id}\" {{\n    param amount: Float = 0.5 in 0..1 smooth 15ms;\n    process {{\n        let wet = tanh(input * 2);\n        observe shaped = wet;\n        output = lerp(input, wet, amount);\n    }}\n}}\n"
     );
@@ -167,7 +193,7 @@ pub fn init(path: &Path, plugin_code: Option<&str>) -> Result<Value> {
 pub fn skill(topic: Option<&str>) -> Result<Value> {
     let data = match topic.unwrap_or("start") {
         "start" => {
-            json!({"language":"Wave 0.1 • typed stereo effects","flow":["new Name.wave","check Name.wave","inspect Name.wave","render Name.wave --signal demo --seconds 8 --out out/wet.wav","test Name.wave","build Name.wave"],"topics":["syntax","dsp","ui","audio","agent"],"hint":"Use wave skill TOPIC. Run --help per command. Default JSON is compact. --fields a,b selects keys, --save FILE streams full results to disk, --full expands them. Build creates local AU, VST3 and standalone."})
+            json!({"language":"Wave 0.1 • typed stereo effects","flow":["new Name.wave","check Name.wave","inspect Name.wave","render Name.wave --signal demo --seconds 8 --out out/wet.wav","test Name.wave","build Name.wave"],"topics":["syntax","dsp","ui","audio","agent"],"hint":"Use wave skill TOPIC. Run --help per command. Default JSON is compact. --fields a,b selects keys, --save FILE writes full results to disk, --full expands them. Build creates local AU, VST3 and standalone."})
         }
         "syntax" => {
             json!({"sample":include_str!("../examples/Filter.wave"),"types":"Float Hz ms dB Bool. 1s == 1000ms. // comments. No implicit unit coercion.","body":"param id: T = default in min..max smooth 10ms; state id = 0; buffer id = 2s; fn f(x: Float) -> Float { return x; } process { let s = f(input); observe tap = s; output = s; }","files":"include \"relative.wave\"; view \"View.html\"; tail 3s; inside the plugin. Uppercase-first 4-character code."})

@@ -24,7 +24,18 @@ use wave::{compiler, lab};
     name = "wave",
     version,
     about = "Compile, audition and measure Wave effects. Start with: wave skill",
-    disable_help_subcommand = false
+    override_help = "Wave 0.1   ./wave <command> [options]
+
+Start     skill [syntax|dsp|audio|ui|agent]   new Name.wave   doctor
+Source    check   inspect   symbols   graph   affected   references   edit
+Audio     generate   render   listen   analyze   spectrum   spectrogram
+          response   harmonics   compare   test   bench
+Product   ui   snapshot   emit   web   build
+Tools     serve   mcp   lsp
+
+./wave render examples/Parallax.wave --signal demo --seconds 10 --out out/echo.wav
+./wave COMMAND --help   for options
+--fields a,b   --save out/result.json   --budget 1024   --full"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -288,6 +299,18 @@ fn protect(source: &Path, out: &Path) -> Result<()> {
     Ok(())
 }
 
+fn protect_editor(c: &compiler::Compiled, out: &Path) -> Result<()> {
+    ensure!(
+        out.extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm")),
+        "editor output needs a .html extension"
+    );
+    if let Some(view) = &c.view {
+        protect(view, out)?;
+    }
+    Ok(())
+}
+
 fn render(r: &Render) -> Result<Value> {
     audio::check_block(r.block)?;
     let c = compiler::compile(&r.file)?;
@@ -409,14 +432,18 @@ fn execute(action: &Action) -> Result<Value> {
         }
         Build { file, out } => product::build(&compiler::compile(file)?, out)?,
         Ui { file, out } => {
-            protect(file, out)?;
             let c = compiler::compile(file)?;
+            protect_editor(&c, out)?;
             audio::write_file(out, product::editor(&c)?)?;
             json!({"name":c.name,"output":out})
         }
         Web { file, out, input } => {
-            protect(file, out)?;
-            product::web(&compiler::compile(file)?, out, input.as_deref())?
+            let c = compiler::compile(file)?;
+            protect_editor(&c, out)?;
+            if let Some(p) = input {
+                protect(p, out)?;
+            }
+            product::web(&c, out, input.as_deref())?
         }
         Snapshot {
             file,
@@ -596,6 +623,7 @@ fn entry() -> Result<()> {
             return Ok(());
         }
     };
+    cli.display.validate()?;
     match cli.action {
         Action::Serve => protocol::serve(),
         Action::Mcp | Action::Lsp => {

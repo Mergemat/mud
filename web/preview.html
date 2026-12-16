@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob: data:; style-src 'unsafe-inline' blob: data:; img-src blob: data:; font-src blob: data:; media-src blob: data:; frame-src 'self' about: blob: data:; connect-src blob: data:; worker-src blob: data:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>@@TITLE@@ · Wave preview</title>
+<style>
+  :root {
+    color-scheme: dark;
+    font: 500 14px/1.25 "Helvetica Neue", system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+    --deck: #212431;
+    --text: #eef0f5;
+    --quiet: #b8bdcf;
+    --head: #c1b5ff;
+    --copper: #ffb083;
+    color: var(--text);
+    background: var(--deck);
+  }
+  * { box-sizing: border-box }
+  [hidden] { display: none !important }
+  body {
+    margin: 0; height: 100vh; height: 100dvh;
+    display: flex; flex-direction: column;
+  }
+  iframe { flex: 1 1 0; width: 100%; min-height: 0; border: 0 }
+  footer {
+    padding: 11px max(14px, 1.8vw) max(11px, env(safe-area-inset-bottom));
+    background: linear-gradient(#2a2d3a, var(--deck));
+    box-shadow: inset 0 1px #474958;
+  }
+  .deck {
+    display: grid; margin: auto; max-width: 1560px;
+    grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center;
+    gap: clamp(12px, 2vw, 36px);
+  }
+  .group, button, label, .name, .caption { display: flex; align-items: center }
+  .group, label { gap: 9px }
+  button {
+    cursor: pointer; touch-action: manipulation;
+    min-height: 38px; justify-content: center; gap: 7px; padding: 0 12px;
+    font: inherit; color: inherit; border-radius: 7px;
+    background: #383b4a; border: 1px solid #55596a;
+    box-shadow: inset 0 1px #ffffff0b, 0 1px 2px #0003;
+  }
+  button:hover { background: #474b5d }
+  button:active { box-shadow: inset 0 1px 3px #0006 }
+  button:disabled, .deck[aria-busy=true] #play { opacity: .65; cursor: wait }
+  :focus-visible { outline: 3px solid #b8dfff; outline-offset: 3px }
+  svg { flex-shrink: 0; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
+  #play { min-width: 93px; color: #201d33; font-weight: 650; background: var(--head); border-color: #d0c7ff }
+  #play:hover { background: #d4cbff }
+  #play svg { fill: currentColor; stroke: none }
+  #play.playing .start, #play:not(.playing) .pause { display: none }
+  #bypass::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #1d1f2a; box-shadow: 0 1px 0 #fff3, inset 0 1px 2px #0007 }
+  #bypass[aria-pressed=true] { color: var(--copper); border-color: #c88e72; background: #392c2c }
+  #bypass[aria-pressed=true]::before {
+    border: solid currentColor; border-width: 0 2px 2px 0; width: 5px; height: 10px;
+    background: none; box-shadow: none; border-radius: 0; transform: translateY(-1px) rotate(42deg);
+  }
+  .clip { min-width: 0; display: grid; gap: 4px }
+  .caption { justify-content: space-between; gap: 6px; font-size: 12px }
+  .name { gap: 6px; min-width: 0 }
+  .name svg { width: 15px; height: 15px; color: var(--quiet) }
+  #name { white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
+  .clock { flex: none; color: var(--quiet); white-space: nowrap }
+  #elapsed { color: var(--text) }
+  #elapsed::after { content: " / "; color: var(--quiet) }
+  .track { position: relative; height: 24px; background: linear-gradient(transparent 48%, #5d6275 48% 52%, transparent 52%) }
+  canvas { display: block; width: 100%; height: 100% }
+  #head { position: absolute; top: 0; bottom: 0; background: #fff; width: 2px; box-shadow: 0 0 4px #000a }
+  #restore { padding: 0; width: 38px }
+  label { cursor: pointer; color: var(--quiet) }
+  input[type=range] { margin: 0; height: 36px; width: clamp(80px, 10vw, 152px); accent-color: var(--head); cursor: pointer }
+  #db { color: var(--text); font-size: 13px; width: 3.9em; text-align: right; white-space: nowrap }
+  #status:not(:empty) { margin: 0 auto 9px; max-width: 1560px; color: #ffd4b8; font-size: 13px }
+  @media (max-width: 830px) {
+    .deck { gap: 12px }
+    .group, label { gap: 6px }
+    button { padding: 0 9px }
+    #play { min-width: 84px }
+    #load { min-width: 38px }
+    #load span { display: none }
+  }
+  @media (max-width: 675px) {
+    footer { padding: 10px 12px max(10px, env(safe-area-inset-bottom)) }
+    .deck { grid-template-columns: auto minmax(0, 1fr) auto; gap: 9px 12px }
+    .clip { grid-row: 1; grid-column: 1 / -1; grid-template-columns: minmax(112px, 1fr) minmax(0, 2fr); align-items: center; gap: 10px }
+    .caption { display: grid; gap: 1px; min-width: 0 }
+    .name svg { display: none }
+    .track { height: 30px }
+    label { justify-self: end }
+    input[type=range] { width: clamp(60px, 16vw, 105px) }
+    #load span { display: inline }
+  }
+  @media (max-width: 510px) {
+    .deck { grid-template-columns: auto 1fr; gap: 8px }
+    .clip { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-column: 1 / -1 }
+    .source { justify-self: end }
+    label { grid-column: 1 / -1; width: 100% }
+    input[type=range] { width: 0; flex: 1; height: 28px }
+    #play { min-width: 80px }
+  }
+  @media (max-width: 370px), (min-width: 511px) and (max-width: 565px) {
+    #load span { display: none }
+  }
+  @media (max-width: 510px) and (max-height: 640px) {
+    footer { padding: 4px 9px max(4px, env(safe-area-inset-bottom)) }
+    .deck { gap: 2px 8px }
+    .clip { grid-row: 2; grid-column: 1; display: block }
+    .caption { display: flex }
+    .track, label svg { display: none }
+    label { grid-column: 2; min-width: 0 }
+    input[type=range] { min-width: 0; height: 20px }
+    button { min-height: 35px }
+  }
+  @media (forced-colors: active) { #bypass[aria-pressed=true] { outline: 2px solid Highlight } }
+</style>
+</head>
+<body>
+<iframe id="editor" title="@@TITLE@@ editor" srcdoc="@@EDITOR@@"></iframe>
+<footer aria-label="Audio preview">
+  <div id="status" role="status" aria-live="polite"></div>
+  <div class="deck">
+    <div class="group">
+      <button id="play" disabled>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path class="start" d="M5 3.8a1 1 0 0 1 1.5-.86l14 8.2a1 1 0 0 1 0 1.72l-14 8.2a1 1 0 0 1-1.5-.86Z"/><path class="pause" d="M5 3h5v18H5zm9 0h5v18h-5z"/></svg>
+        <span>Play</span>
+      </button>
+      <button id="bypass" aria-pressed="false" title="Listen to the original signal">Bypass</button>
+    </div>
+    <div class="clip">
+      <div class="caption">
+        <div class="name" aria-live="polite">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m16 2 4 4-4 4M20 6H8a5 5 0 0 0-5 5m5 11-4-4 4-4m-4 4h12a5 5 0 0 0 5-5"/></svg>
+          <span id="name">Demo loop</span>
+        </div>
+        <span class="clock"><span id="elapsed">0:00</span><span id="duration">0:00</span></span>
+      </div>
+      <div class="track" aria-hidden="true"><canvas id="waveform" width="1400" height="64"></canvas><i id="head"></i></div>
+    </div>
+    <div class="group source">
+      <input type="file" id="file" hidden accept="audio/*,.wav,.aif,.aiff,.mp3,.m4a,.flac,.ogg" aria-label="Choose a local audio file">
+      <button id="load" aria-label="Load audio" title="Load a local audio file">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 18V5a1 1 0 0 1 1-1h5l3 3h7a1 1 0 0 1 1 1v2M3 19l3-9h16l-3 9z"/></svg>
+        <span>Load audio</span>
+      </button>
+      <button id="restore" hidden aria-label="Restore demo loop" title="Restore demo loop">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1.6 7M4 4v6h6"/></svg>
+      </button>
+    </div>
+    <label>
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8m3-11q7 7 0 14"/></svg>
+      <input type="range" id="gain" min="-60" max="0" value="-12" step="1" aria-label="Output gain" title="Output gain in dB. Drag fully left to mute.">
+      <span id="db" aria-hidden="true">−12 dB</span>
+    </label>
+  </div>
+</footer>
+<script id="ids" type="application/json">@@IDS@@</script>
+<script id="wasm" type="application/octet-stream">@@MODULE@@</script>
+<script id="loop" type="application/octet-stream">@@AUDIO@@</script>
+<script id="engine">@@ENGINE@@</script>
+<script id="worklet" type="text/plain">@@WORKLET@@</script>
+<script>@@PLAYER@@</script>
+</body>
+</html>

@@ -1,0 +1,69 @@
+# Wave
+
+Write a stereo audio effect as a small, typed sample program. Wave compiles it to a native kernel, renders audio, measures it and wraps the same code in a VST3, an AUv2, a standalone Mac app or a self-contained WebAssembly player.
+
+```wave
+plugin Trim "Wtrm" {
+    param trim: dB = 0dB in -48dB..12dB smooth 10ms;
+    process {
+        output = input * gain(trim);
+    }
+}
+```
+
+## First sound
+
+The reference platform is Apple Silicon macOS. For the source checkout use a current stable Rust toolchain, Xcode Command Line Tools and Python 3.9+. The launcher builds a release binary on first use. The compiler, offline renderer and lab require no JUCE installation.
+
+```sh
+./wave doctor
+./wave new examples/Glow.wave
+./wave check examples/Glow.wave
+./wave render examples/Glow.wave --signal demo --seconds 10 --out out/glow.wav
+./wave test examples/Glow.wave
+./wave bench examples/Glow.wave --block 128 --automate
+```
+
+`./wave skill` lists the short guides. Use `./wave COMMAND --help` for flags. The output is JSON. `--fields` reads individual fields at full precision. `--save out/result.json` keeps every value in a file and prints a summary. `--full` sends everything to stdout, including potentially large FFT arrays.
+
+## Ship a local build
+
+```sh
+python3 scripts/bootstrap.py
+./wave build examples/Parallax.wave
+./wave web examples/Parallax.wave --out dist/Parallax.html
+```
+
+Bootstrap fetches the pinned JUCE source and puts CMake and Ninja in a private virtual environment. Install `uv` or make Python 3.12 available for `--qa`. The web command fetches the pinned WASI SDK on first use. The private tools live in `.tools`, normally linked to `~/Library/Caches/wave-dev/toolchain`. `WAVE_CACHE` overrides the native DSP cache. Generated files go in `out/` or `dist/`.
+
+Open `dist/Parallax.html` in a modern browser and press play to audition the loop, or use a local audio file. The packaged Mac products are ad hoc signed for local use. Building leaves system plugin folders alone. The standalone app uses local audio devices. Turn monitoring down before enabling a live input.
+
+## Where the code goes
+
+- The [model](examples/parallax/Model.wave) sets stable parameter IDs, units, ranges, defaults and smoothing. Hosts store these IDs with your session.
+- The [processor](examples/parallax/Processor.wave) runs per sample. You write the state equations, delay reads and feedback. `observe` declares a named signal you can render without editing the output.
+- The [view](examples/parallax/View.html) is HTML, CSS and JavaScript. Use WebGL, Canvas or DOM controls. Bind changes through `window.Wave`. The [entry file](examples/Parallax.wave) connects the three. Omit the view to get a working editor automatically. Build and open trusted views only.
+- Keep measurable expectations beside the entry point as [Name.test.json](examples/Parallax.test.json). Each case selects a generated source, parameters and inclusive metric bounds. `wave test` also checks reset, automation and block consistency at four rates.
+
+## Listen, then measure
+
+```sh
+./wave generate demo --seconds 10 --out out/dry.wav
+./wave render examples/Parallax.wave --input out/dry.wav --out out/wet.wav
+./wave compare out/dry.wav out/wet.wav --match out/matched.wav --difference out/delta.wav
+./wave render examples/Parallax.wave --signal impulse --seconds 3 --tap echo --out out/echo.wav
+./wave response examples/Filter.wave --hz 1000 --fields hz,magnitude_db,phase_deg
+./wave snapshot examples/Parallax.wave --set time=370 --out out/face.png
+```
+
+The level match writes a gain-adjusted copy of B. The difference file is raw B minus A. Read the [measurement conventions](docs/ANALYSIS.md) before interpreting a nonlinear effect's impulse response. The default audition phrase is synthesized from scratch by [demo.rs](src/demo.rs).
+
+## Build tools and interfaces
+
+- [Specification](docs/SPEC.md) and [implementation contracts](docs/CONTRACT.md)
+- [Native host and bridge tests](host/README.md) and [editor capture](docs/UI-TESTS.md)
+- [MCP tools and audio clips](docs/MCP.md), `./wave lsp` for editors and `./wave serve` for newline-delimited JSON-RPC
+- [Independent DSP references](verification/numeric/README.md) and [native host parity](verification/host/README.md)
+- [Ship CLI measurements](docs/SHIP.md)
+
+The language builds mono/stereo audio effects. MIDI instruments, distribution signing and non-Mac native plugin packages are outside this release. JUCE is isolated in the [host adapter](host/). Review [third-party licensing](docs/THIRD-PARTY.md) before distributing any product.

@@ -1,0 +1,78 @@
+'use strict';
+
+// Loaded by the VS Code Extension Development Host via --extensionTestsPath.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vscode = require('vscode');
+
+async function eventually(check, message) {
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    if (await check()) return;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.fail(message);
+}
+
+exports.run = async () => {
+  const base = path.resolve(__dirname, '../../.tools/editor');
+  fs.mkdirSync(base, { recursive: true });
+  const workspace = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  const testRoot = workspace && workspace.startsWith(fs.realpathSync(base) + path.sep) ? workspace : base;
+  const folder = fs.mkdtempSync(path.join(testRoot, 'extension test '));
+  const file = path.join(folder, 'Control.wave');
+  const source = [
+    'plugin Control "Wctl" {',
+    '  param trim: dB = -6dB in -48dB..12dB smooth 8ms;',
+    '  process { output = input * gain(trim); }',
+    '}'
+  ].join('\n');
+  fs.writeFileSync(file, source);
+  try {
+    console.log('Wave test started, trusted workspace = ' + vscode.workspace.isTrusted);
+    const doc = await vscode.workspace.openTextDocument(
+      vscode.workspace.isTrusted ? file : { language: 'wave', content: source }
+    );
+    assert.equal(doc.languageId, 'wave');
+    const ext = vscode.extensions.getExtension('wave-lang.wave-language');
+    assert.ok(ext, 'Wave extension missing from the test host');
+    await eventually(() => ext.isActive, 'Opening a Wave file did not activate the extension');
+    const position = doc.positionAt(source.lastIndexOf('trim'));
+    const at = name => vscode.commands.executeCommand('vscode.execute' + name + 'Provider', doc.uri, position);
+    if (!vscode.workspace.isTrusted) {
+      assert.equal((await at('Hover')).length, 0);
+      console.log('Wave passed Restricted Mode checks');
+      return;
+    }
+    const hover = async () => (await at('Hover')).some(h =>
+      h.contents.some(m => (m.value || '').includes('smooth 8ms')));
+    await eventually(hover, 'Expected a compiler-backed parameter hover');
+    const completion = await at('CompletionItem');
+    assert.ok(completion.items.some(item => item.label === 'phasor'));
+    const definitions = await at('Definition');
+    assert.equal(definitions.length, 1);
+    assert.equal((definitions[0].range || definitions[0].targetRange).start.line, 1);
+    assert.equal((await at('Reference')).length, 2);
+    const symbols = await vscode.commands.executeCommand('vscode.executeDocumentSymbolProvider', doc.uri);
+    assert.ok(symbols.some(s => s.name === 'Control'));
+    const replace = async (before, after) => {
+      const start = doc.getText().lastIndexOf(before);
+      const edit = new vscode.WorkspaceEdit();
+      edit.replace(doc.uri, new vscode.Range(doc.positionAt(start), doc.positionAt(start + before.length)), after);
+      assert.ok(await vscode.workspace.applyEdit(edit));
+    };
+    const diagnostics = () => vscode.languages.getDiagnostics(doc.uri).filter(d => d.source === 'wave');
+    await replace('trim', 'missingValue');
+    await eventually(() => diagnostics().some(d => d.code === 'UNKNOWN_NAME'), 'Missing live diagnostic');
+    await replace('missingValue', 'trim');
+    await eventually(() => diagnostics().length === 0, 'Diagnostic did not clear');
+    assert.equal(doc.getText(), source);
+    assert.equal(fs.readFileSync(file, 'utf8'), source);
+    await vscode.commands.executeCommand('wave.restartLanguageServer');
+    await eventually(hover, 'Restart did not replay the open document');
+    console.log('Wave passed VS Code activation, hover, completion, navigation, symbols, diagnostics and restart');
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+};

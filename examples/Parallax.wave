@@ -1,0 +1,7 @@
+// Dual-mono modulated echo. The dry taps stay sample-aligned.
+plugin Parallax "Wprx" {
+    include "parallax/Model.wave";
+    include "parallax/Processor.wave";
+    view "parallax/View.html";
+    tail 15s;
+}

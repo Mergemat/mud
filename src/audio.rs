@@ -102,6 +102,11 @@ impl Audio {
     }
     pub fn write(&self, path: &Path) -> Result<()> {
         ensure!(
+            path.extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case("wav")),
+            "audio output needs a .wav extension"
+        );
+        ensure!(
             self.left.len() == self.right.len(),
             "unbalanced channel sizes"
         );

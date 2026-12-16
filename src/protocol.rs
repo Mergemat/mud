@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, Parser};
 use serde_json::{Value, json};
 use std::{
-    io::{self, BufRead, Write},
+    io::{self, BufRead, Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -20,7 +20,7 @@ pub struct Display {
     #[arg(long, global = true)]
     fields: Option<String>,
     /// Maximum JSON bytes on stdout. Ignored with --full
-    #[arg(long, global = true, default_value_t = 1800)]
+    #[arg(long, global = true, default_value_t = 1024)]
     budget: usize,
     /// JSON is the default output
     #[arg(long, global = true, hide = true)]
@@ -61,6 +61,54 @@ fn shrink(v: &mut Value) {
                     map.insert("arrays_omitted".into(), json!(true));
                     map.entry("bins").or_insert(json!(n));
                 }
+            }
+            if map.contains_key("params") && map.contains_key("kernel_hash") {
+                if let Some(Value::Array(symbols)) = map.remove("symbols") {
+                    map.insert("symbol_count".into(), json!(symbols.len()));
+                }
+                if let Some(Value::Array(ps)) = map.remove("params") {
+                    let mut short = serde_json::Map::new();
+                    for p in ps {
+                        let id = p["id"].as_str().unwrap_or("");
+                        short.insert(
+                            id.to_string(),
+                            json!([p["default"], p["min"], p["max"], p["unit"]]),
+                        );
+                    }
+                    map.insert("params".into(), Value::Object(short));
+                    map.insert("layout".into(), json!("default,min,max,unit"));
+                }
+            }
+            if map.contains_key("byte_start") && map.contains_key("kind") {
+                for key in [
+                    "byte_start",
+                    "byte_end",
+                    "expr_start",
+                    "expr_end",
+                    "end_line",
+                    "end_column",
+                ] {
+                    map.remove(key);
+                }
+                if map.contains_key("expression") {
+                    map.remove("source");
+                }
+            }
+            if map.contains_key("thd")
+                && let Some(Value::Array(records)) = map.remove("harmonics")
+            {
+                map.insert("harmonic_count".into(), json!(records.len()));
+                let mut partials = records
+                    .into_iter()
+                    .filter(|x| x["order"].as_u64().is_some_and(|n| n > 1) && x["dbc"].is_number())
+                    .collect::<Vec<_>>();
+                partials.sort_by(|a, b| b["dbc"].as_f64().partial_cmp(&a["dbc"].as_f64()).unwrap());
+                let top = partials
+                    .iter()
+                    .take(3)
+                    .map(|p| json!({"order":p["order"],"dbc":p["dbc"]}))
+                    .collect::<Vec<_>>();
+                map.insert("strongest".into(), json!(top));
             }
             if let Some(Value::Array(records)) = map.get_mut("symbols") {
                 for row in records.iter_mut() {
@@ -127,12 +175,30 @@ fn shrink(v: &mut Value) {
 }
 
 impl Display {
-    pub fn present(&self, mut v: Value) -> Result<Value> {
+    pub fn validate(&self) -> Result<()> {
+        if !self.full {
+            ensure!(
+                (128..=1000000).contains(&self.budget),
+                "--budget must be 128..1000000"
+            );
+        }
+        if let Some(keys) = &self.fields {
+            ensure!(
+                keys.split(',')
+                    .all(|k| k.split('.').all(|p| !p.trim().is_empty())),
+                "use non-empty field names"
+            );
+        }
         if let Some(p) = &self.save {
             ensure!(
                 p.extension().is_some_and(|e| e == "json"),
                 "--save requires a .json path"
             );
+        }
+        Ok(())
+    }
+    pub fn present(&self, mut v: Value) -> Result<Value> {
+        if let Some(p) = &self.save {
             write_file(p, serde_json::to_vec(&v)?)?;
         }
         if let Some(fields) = &self.fields {
@@ -144,14 +210,11 @@ impl Display {
         if self.full {
             return Ok(v);
         }
-        ensure!(
-            (128..=1000000).contains(&self.budget),
-            "--budget must be 128..1000000"
-        );
+
         if self.fields.is_none() {
             shrink(&mut v);
         }
-        if serde_json::to_vec(&v)?.len() <= self.budget {
+        if serde_json::to_vec(&v)?.len() < self.budget {
             return Ok(v);
         }
         let mut result =
@@ -182,16 +245,18 @@ impl Display {
         ] {
             if let Some(val) = obj.remove(key) {
                 result[key] = val;
-                if serde_json::to_vec(&result)?.len() > self.budget {
+                if serde_json::to_vec(&result)?.len() >= self.budget {
                     result.as_object_mut().unwrap().remove(key);
                 }
             }
         }
+        obj.remove("truncated");
+        obj.remove("hint");
         let mut keys: Vec<_> = obj.keys().cloned().collect();
         keys.sort_by_key(|k| obj[k].to_string().len());
         for key in keys {
             result[&key] = obj.remove(&key).unwrap();
-            if serde_json::to_vec(&result)?.len() > self.budget {
+            if serde_json::to_vec(&result)?.len() >= self.budget {
                 result.as_object_mut().unwrap().remove(&key);
                 break;
             }
@@ -226,7 +291,7 @@ fn dispatch(method: &str, p: &Value) -> Result<Value> {
                 "graph" => query::graph(&c),
                 _ => {
                     if let Some(id) = p["symbol"].as_str() {
-                        query::definition(&c, id)?
+                        query::definition_from(&c, id, file, p["source"].as_str())?
                     } else {
                         query::metadata(&c)?
                     }
@@ -246,6 +311,7 @@ fn dispatch(method: &str, p: &Value) -> Result<Value> {
                 !matches!(cli.action, Action::Serve | Action::Lsp | Action::Mcp),
                 "cannot nest protocol processes"
             );
+            cli.display.validate()?;
             cli.display.present(execute(&cli.action)?)
         }
         _ => bail!("method not found"),
@@ -297,8 +363,26 @@ pub fn serve() -> Result<()> {
     let mut line = Vec::new();
     loop {
         line.clear();
-        if input.read_until(b'\n', &mut line)? == 0 {
+        const LIMIT: u64 = 8 * 1024 * 1024;
+        if input
+            .by_ref()
+            .take(LIMIT + 1)
+            .read_until(b'\n', &mut line)?
+            == 0
+        {
             break;
+        }
+        if line.len() as u64 > LIMIT {
+            if !line.ends_with(b"\n") {
+                input.skip_until(b'\n')?;
+            }
+            writeln!(
+                out,
+                "{}",
+                json!({"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Request exceeds 8 MiB"}})
+            )?;
+            out.flush()?;
+            continue;
         }
         if let Some(v) = request(&line) {
             serde_json::to_writer(&mut out, &v)?;

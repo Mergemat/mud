@@ -1,0 +1,116 @@
+"""Turn an emitted Wave plugin and stereo float WAV into one offline HTML file."""
+
+import argparse
+import base64
+import html
+import json
+import os
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+
+from sdk import CACHE, compiler
+
+
+HERE = Path(__file__).resolve().parent
+FLOAT_GUID = bytes.fromhex("03000000 0000 1000 8000 00aa00389b71")
+
+
+def audio_payload(path):
+    """Read IEEE float or WAVE_FORMAT_EXTENSIBLE float, including hound WAVs."""
+    wav = memoryview(path.read_bytes())
+    if len(wav) < 12 or wav[:4] != b"RIFF" or wav[8:12] != b"WAVE":
+        raise ValueError("expected a RIFF/WAVE file")
+    end = 8 + struct.unpack_from("<I", wav, 4)[0]
+    if end > len(wav):
+        raise ValueError("truncated WAV file")
+    pos = 12
+    fmt = audio = None
+    while pos + 8 <= end:
+        tag, size = struct.unpack_from("<4sI", wav, pos)
+        pos += 8
+        if pos + size > end:
+            raise ValueError("truncated WAV chunk")
+        if tag == b"fmt ":
+            fmt = wav[pos:pos + size]
+        elif tag == b"data":
+            audio = wav[pos:pos + size]
+        pos += size + (size & 1)
+    if fmt is None or len(fmt) < 16 or not audio or len(audio) % 8:
+        raise ValueError("expected a WAV format and complete nonempty stereo frames")
+    code, channels, rate, _, stride, bits = struct.unpack_from("<HHIIHH", fmt)
+    if code == 65534 and len(fmt) >= 40 and fmt[24:40] == FLOAT_GUID:
+        code = 3
+    if (code, channels, rate, stride, bits) != (3, 2, 48000, 8, 32):
+        raise ValueError("expected a stereo 48 kHz IEEE float32 WAV")
+    return audio
+
+
+def compile_kernel(generated, count):
+    clang = compiler()
+    with tempfile.TemporaryDirectory(dir=CACHE, prefix="build-") as temp:
+        wasm = Path(temp) / "kernel.wasm"
+        subprocess.run([
+            clang, "-std=c++17", "-O3", "-DNDEBUG", "-fno-exceptions", "-fno-rtti",
+            "-fno-math-errno", "-fno-trapping-math", "-ffp-contract=on",
+            "-mexec-model=reactor", "-Wl,--strip-all", "-Wl,--stack-first",
+            "-Wl,-z,stack-size=262144", "-Wl,--max-memory=268435456",
+            "-I", generated, f"-DWAVE_PARAMS={count}", HERE / "kernel.cpp", "-o", wasm,
+        ], env={**os.environ, "TMPDIR": temp}, check=True)
+        return wasm.read_bytes()
+
+
+def build(generated, source, output):
+    header, editor, schema = (generated / name for name in
+                              ("kernel.hpp", "editor.html", "metadata.json"))
+    for path in (header, editor, schema, source):
+        if not path.is_file():
+            raise ValueError(f"missing file {path}")
+        if path.resolve() == output.resolve():
+            raise ValueError(f"refusing to replace input {path}")
+    metadata = json.loads(schema.read_text(encoding="utf-8"))
+    ids = [p["id"] for p in metadata["params"]]
+    if any(not isinstance(i, str) for i in ids) or len(ids) != len(set(ids)):
+        raise ValueError("invalid parameter IDs in metadata.json")
+    audio = audio_payload(source)
+    module = compile_kernel(generated, len(ids))
+    # Treat supplied text as data. Only insert our own static scripts as markup.
+    # Expand in one pass so template-like text in a custom view is left alone.
+    contents = {
+        "TITLE": html.escape(metadata["name"]),
+        "EDITOR": html.escape(editor.read_text(encoding="utf-8"), quote=True),
+        "IDS": json.dumps(ids).replace("<", r"\u003c"),
+        "MODULE": base64.b64encode(module).decode("ascii"),
+        "AUDIO": base64.b64encode(audio).decode("ascii"),
+        "ENGINE": (HERE / "engine.js").read_text(encoding="utf-8"),
+        "WORKLET": (HERE / "worklet.js").read_text(encoding="utf-8"),
+        "PLAYER": (HERE / "player.js").read_text(encoding="utf-8"),
+    }
+    template = (HERE / "preview.html").read_text(encoding="utf-8")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    # The output volume can differ from the compiler cache. Publish atomically.
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix=".wave-web-") as temp:
+        stage = Path(temp) / "preview.html"
+        with stage.open("w", encoding="utf-8") as page:
+            pos = 0
+            for slot in re.finditer(r"@@([A-Z]+)@@", template):
+                page.write(template[pos:slot.start()])
+                page.write(contents[slot[1]])
+                pos = slot.end()
+            page.write(template[pos:])
+        stage.replace(output)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(prog="web/build.sh", description=__doc__)
+    parser.add_argument("GEN_DIR", type=Path)
+    parser.add_argument("SOURCE_WAV", type=Path)
+    parser.add_argument("OUTPUT_HTML", type=Path)
+    opts = parser.parse_args()
+    try:
+        build(opts.GEN_DIR.absolute(), opts.SOURCE_WAV.absolute(), opts.OUTPUT_HTML.absolute())
+    except (ValueError, TypeError, KeyError, OSError, RuntimeError, subprocess.CalledProcessError) as error:
+        sys.exit(f"Wave preview: {error}")

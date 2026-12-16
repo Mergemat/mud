@@ -1,0 +1,52 @@
+{
+  "name": "Wave",
+  "scopeName": "source.wave",
+  "fileTypes": ["wave"],
+  "patterns": [
+    { "name": "comment.line.double-slash.wave", "match": "//.*$" },
+    {
+      "name": "string.quoted.double.wave",
+      "begin": "\"",
+      "end": "\"|$",
+      "patterns": [{ "name": "invalid.illegal.escape.wave", "match": "\\\\" }]
+    },
+    {
+      "match": "\\b(plugin)\\s+([A-Za-z_][A-Za-z_0-9]*)",
+      "captures": {
+        "1": { "name": "storage.type.plugin.wave" },
+        "2": { "name": "entity.name.type.wave" }
+      }
+    },
+    {
+      "match": "\\b(fn)\\s+([A-Za-z_][A-Za-z_0-9]*)",
+      "captures": {
+        "1": { "name": "storage.type.function.wave" },
+        "2": { "name": "entity.name.function.wave" }
+      }
+    },
+    {
+      "match": "\\b(param|state|buffer|let|observe)\\s+([A-Za-z_][A-Za-z_0-9]*)",
+      "captures": {
+        "1": { "name": "storage.type.wave" },
+        "2": { "name": "variable.other.definition.wave" }
+      }
+    },
+    { "name": "keyword.control.wave", "match": "\\b(plugin|param|state|buffer|fn|let|observe|process|return|in|smooth|tail|view|include)\\b" },
+    { "name": "storage.type.primitive.wave", "match": "\\b(Float|Hz|ms|dB|Bool)\\b" },
+    { "name": "constant.language.wave", "match": "\\b(true|false|pi|tau)\\b" },
+    { "name": "variable.language.wave", "match": "\\b(input|other|channel|samplerate|output)\\b" },
+    {
+      "match": "(?<!\\w)((?:[0-9]+(?:\\.(?!\\.)[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?)(Hz|ms|s|dB)?(?!\\w)",
+      "captures": {
+        "1": { "name": "constant.numeric.wave" },
+        "2": { "name": "keyword.other.unit.wave" }
+      }
+    },
+    { "name": "support.function.builtin.wave", "match": "\\b(read|write|gain|sin|cos|tan|atan|exp|exp2|sqrt|tanh|abs|min|max|clamp|lerp|pow|floor|ceil|round|fract|log|log2|log10|select|phasor)\\b" },
+    { "name": "entity.name.function.call.wave", "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=\\s*\\()" },
+    { "name": "variable.parameter.wave", "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=\\s*:)" },
+    { "name": "keyword.operator.wave", "match": "\\.\\.|->|==|!=|<=|>=|&&|\\|\\||[-+*/%=<>!]" },
+    { "name": "punctuation.section.block.wave", "match": "[{}()]" },
+    { "name": "punctuation.separator.wave", "match": "[,:;]" }
+  ]
+}
