@@ -1,0 +1,39 @@
+{
+  "wave_sha256": "e82a512744f16d5d72baed815797d5ee411e0f8e43e73eca7e6d0d82a2696a38",
+  "canvas": [
+    {
+      "engine": "webkit",
+      "version": "27.2",
+      "fixtures": 21,
+      "clean": 10,
+      "prior": {
+        "trace": 5,
+        "lumen": 12
+      }
+    },
+    {
+      "engine": "chromium",
+      "version": "156.0.8078.4",
+      "fixtures": 21,
+      "clean": 10,
+      "prior": {
+        "trace": 5,
+        "lumen": 12
+      }
+    }
+  ],
+  "audio": [
+    {
+      "engine": "webkit",
+      "trace_updates": 180,
+      "max_abs": 1.1920928955078125e-07,
+      "rejected": 7
+    },
+    {
+      "engine": "chromium",
+      "trace_updates": 180,
+      "max_abs": 1.1920928955078125e-07,
+      "rejected": 7
+    }
+  ]
+}

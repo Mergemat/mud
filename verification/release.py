@@ -60,9 +60,11 @@ def record(wave, name, code, refresh):
     cli("validation", "validate", source, "--editor", *clock)
     cli("web", "web", source, "--out", player, *clock)
     cli("validation-web", "validate", source, "--web", player, "--play", *clock)
-    cli("player", "snapshot", player, "--out", out / "player.png", "--scale", "1")
     at = ["--time", "6", "--history", "6"] if name == "Trace" else ["--time", "2.9"]
-    cli("reactive", "snapshot", source, *at, *clock, "--out", out / "reactive.png", "--scale", "1")
+    cli("player", "snapshot", player, *at, "--canvas", "--out", out / "player.png", "--scale", "1")
+    cli("layouts", "snapshot", player, "--canvas", "--time", "2",
+        "--sizes", "320x568,390x690,568x320,640x400,900x560,1440x900")
+    cli("reactive", "snapshot", source, *at, *clock, "--canvas", "--out", out / "reactive.png", "--scale", "1")
     run("emit.txt", wave, "emit", source, "--out", DIST / (name + "-source"))
     run("audition.txt", wave, "audition", source, *clock, "--out", audition)
     cli("preview", "listen", audition / "clip.wav", "--preview", "--out", audition / "preview.wav")
@@ -116,6 +118,13 @@ def audit(name, code, cli_hash):
     require(all(report["code"] == code for report in (meta, native, web, build)), name)
     require(not suite["faults"] and not audition["faults"], name)
     require(not reactive["errors"] and not player["errors"] and not reactive["accessibility"]["unlabeled"], name)
+    sizes = passed(root / "layouts.json")["layouts"]
+    require(len(sizes) == 6 and len({(r["width"], r["height"]) for r in sizes}) == 6, f"{name} sizes")
+    require(player["audio_updates"] == reactive["audio_updates"] > 0
+            and player["audio_time_s"] == reactive["audio_time_s"], f"{name} checkpoint")
+    for r in [*sizes, player["layout"], reactive["layout"]]:
+        require(not (r["issues"] or r["omitted"] or r["unlabeled"] or r.get("scroll")),
+                f'{name} viewport {r["width"]}×{r["height"]} {r["issues"]}')
     require(web["latency_samples"] == native["latency_samples"] == meta["latency_samples"], name)
     hashes = {"web": digest(DIST / (name + ".html")), "kernel": meta["kernel_hash"]}
     for kind, extension in FORMATS.items():
@@ -161,6 +170,9 @@ def audit(name, code, cli_hash):
         require(not bridge["cpp_allocations"], name)
         hosts["bridge"] = bridge
     return dict(code=code, latency_samples=meta["latency_samples"], parameters=len(meta["params"]),
+                layout=dict(player_sizes=len(sizes), controls=sum(r["checked"] for r in sizes),
+                            canvas_labels=sum(r["canvas_labels"] for r in sizes),
+                            checkpoint_s=player["audio_time_s"], audio_updates=player["audio_updates"]),
                 sha256=hashes, signatures_verified=list(FORMATS), auval=True, build_seconds=build["seconds"],
                 test=suite, native=hosts, parity=checks, web=dict(max_abs=web["max_abs"], rms=web["rms"],
                 bpm=web["bpm"], bytes=(DIST / (name + ".html")).stat().st_size, playback=browsers),

@@ -1,0 +1,234 @@
+{
+  "ok": true,
+  "checks": 19,
+  "results": {
+    "compact-640x400": {
+      "dbfs": [
+        "−34.01",
+        "−30.44"
+      ],
+      "max": [
+        "−25.70",
+        "−24.52"
+      ],
+      "state": "6 updates",
+      "idle_writes": 0
+    },
+    "expanded-640x400": {
+      "dbfs": [
+        "−34.01",
+        "−30.44"
+      ],
+      "max": [
+        "−25.70",
+        "−24.52"
+      ],
+      "state": "6 updates",
+      "idle_writes": 0
+    },
+    "compact-900x560": {
+      "dbfs": [
+        "−34.01",
+        "−30.44"
+      ],
+      "max": [
+        "−25.70",
+        "−24.52"
+      ],
+      "state": "6 updates",
+      "idle_writes": 0
+    },
+    "expanded-900x560": {
+      "dbfs": [
+        "−34.01",
+        "−30.44"
+      ],
+      "max": [
+        "−25.70",
+        "−24.52"
+      ],
+      "state": "6 updates",
+      "idle_writes": 0
+    },
+    "compact-2400x1600": {
+      "dbfs": [
+        "−34.01",
+        "−30.44"
+      ],
+      "max": [
+        "−25.70",
+        "−24.52"
+      ],
+      "state": "6 updates",
+      "idle_writes": 0
+    },
+    "expanded-2400x1600": {
+      "dbfs": [
+        "−34.01",
+        "−30.44"
+      ],
+      "max": [
+        "−25.70",
+        "−24.52"
+      ],
+      "state": "6 updates",
+      "idle_writes": 0
+    },
+    "compact-640x300": {
+      "dbfs": [
+        "−34.01",
+        "−30.44"
+      ],
+      "max": [
+        "−25.70",
+        "−24.52"
+      ],
+      "state": "6 updates",
+      "idle_writes": 0
+    },
+    "expanded-640x300": {
+      "dbfs": [
+        "−34.01",
+        "−30.44"
+      ],
+      "max": [
+        "−25.70",
+        "−24.52"
+      ],
+      "state": "6 updates",
+      "idle_writes": 0
+    },
+    "compact-390x770": {
+      "dbfs": [
+        "−34.01",
+        "−30.44"
+      ],
+      "max": [
+        "−25.70",
+        "−24.52"
+      ],
+      "state": "6 updates",
+      "idle_writes": 0
+    },
+    "expanded-390x770": {
+      "dbfs": [
+        "−34.01",
+        "−30.44"
+      ],
+      "max": [
+        "−25.70",
+        "−24.52"
+      ],
+      "state": "6 updates",
+      "idle_writes": 0
+    },
+    "overload": {
+      "dbfs": [
+        "−18.06",
+        "−12.04"
+      ],
+      "max": [
+        "+1.94",
+        "−6.02"
+      ],
+      "state": "6 updates",
+      "idle_writes": 0
+    },
+    "cursor": {
+      "dbfs": [
+        "−18.06",
+        "−12.04"
+      ],
+      "max": [
+        "+1.94",
+        "−6.02"
+      ],
+      "state": "6 updates",
+      "idle_writes": 0
+    },
+    "clear": {
+      "dbfs": [
+        "−18.06",
+        "−12.04"
+      ],
+      "max": [
+        "+1.94",
+        "−6.02"
+      ],
+      "state": "6 updates",
+      "idle_writes": 0
+    },
+    "stopped": {
+      "dbfs": [
+        "−∞",
+        "−∞"
+      ],
+      "max": [
+        "+1.94",
+        "−6.02"
+      ],
+      "state": "Silent",
+      "idle_writes": 0
+    },
+    "quiet": {
+      "dbfs": [
+        "−∞",
+        "−∞"
+      ],
+      "max": [
+        "−∞",
+        "−∞"
+      ],
+      "state": "Silent",
+      "idle_writes": 0
+    },
+    "threshold": {
+      "dbfs": [
+        "0.00",
+        "−160.00"
+      ],
+      "max": [
+        "0.00",
+        "+1.94"
+      ],
+      "state": "6 updates",
+      "idle_writes": 0
+    },
+    "history": {
+      "dbfs": [
+        "−20.68",
+        "−18.37"
+      ],
+      "max": [
+        "−10.25",
+        "−10.05"
+      ],
+      "state": "90 updates",
+      "idle_writes": 0
+    },
+    "history-ribbon": {
+      "dbfs": [
+        "−20.68",
+        "−18.37"
+      ],
+      "max": [
+        "−10.25",
+        "−10.05"
+      ],
+      "state": "90 updates",
+      "idle_writes": 0
+    },
+    "expired-hit": {
+      "dbfs": [
+        "−20.68",
+        "−18.37"
+      ],
+      "max": [
+        "+3.52",
+        "−10.05"
+      ],
+      "state": "90 updates",
+      "idle_writes": 0
+    }
+  }
+}

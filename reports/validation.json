@@ -1,7 +1,7 @@
 {
   "schema": "wave.validation.v1",
   "ok": true,
-  "wave_sha256": "271f1ce576d79b94875f30e6539deb13f25aaeee903615fc70595bcdbfc4d390",
+  "wave_sha256": "e82a512744f16d5d72baed815797d5ee411e0f8e43e73eca7e6d0d82a2696a38",
   "macos": "27.2.1",
   "arch": "arm64",
   "pluginval": {
@@ -33,12 +33,19 @@
       "code": "Wprx",
       "latency_samples": 0,
       "parameters": 6,
+      "layout": {
+        "player_sizes": 6,
+        "controls": 149,
+        "canvas_labels": 16,
+        "checkpoint_s": 2.9,
+        "audio_updates": 6
+      },
       "sha256": {
-        "web": "b012ecd8637bed01d727941217baecec1124d43b9ace2d6bd4bc90ea0c9ea1e5",
+        "web": "fecb8e91f4b034d23f32f410b8e4d1f43857c7f6772b8dbc34453c95c0cb0d6e",
         "kernel": "d790f3320359776f8d075dee203ca0caec7dfe8b78e1bd44cbfd289f3a006e42",
-        "vst3": "9d7c16480dad59015497ba72e9ffb77548062f8668daaca669ba1e8e6af44e2e",
-        "au": "d231e254b1f3370341cb9b10dab0d38f6ae561691232e9ac49bd2c1479ab3302",
-        "standalone": "1a2fc3e4afd7bd4a7611318d6e51fcc42996304a140f4793144b5548f0137090"
+        "vst3": "cb201257eb90df46a8f76c8a83fc0ccc8072d545992c9d8caaceca19836b12b7",
+        "au": "ad6bbce1548f3a0e558d809c98b6cac10e67c95490ea808742fb9839bf86a13f",
+        "standalone": "e482cde9d12fdb960f5d25b5acb86cd87eea7ed6938f8c8c41852c3bbcbd6924"
       },
       "signatures_verified": [
         "vst3",
@@ -46,7 +53,7 @@
         "standalone"
       ],
       "auval": true,
-      "build_seconds": 0.541915708,
+      "build_seconds": 1.723542125,
       "test": {
         "cases": [
           {
@@ -128,11 +135,11 @@
             "bypass": true,
             "changes": 1,
             "editor_to_host": true,
-            "elapsed_ms": 535.304041,
+            "elapsed_ms": 587.178667,
             "ended": 1,
             "host_to_editor": true,
             "ok": true,
-            "open_ms": 216.835041,
+            "open_ms": 314.188958,
             "parameter": "time",
             "reopened": true,
             "spectrum_bins": 3,
@@ -156,11 +163,11 @@
             "bypass": true,
             "changes": 1,
             "editor_to_host": true,
-            "elapsed_ms": 475.307709,
+            "elapsed_ms": 475.316125,
             "ended": 1,
             "host_to_editor": true,
             "ok": true,
-            "open_ms": 195.813,
+            "open_ms": 187.962875,
             "parameter": "time",
             "reopened": true,
             "spectrum_bins": 3,
@@ -238,7 +245,7 @@
         "max_abs": 4.470348358154297e-08,
         "rms": 3.4454811232176954e-09,
         "bpm": 0,
-        "bytes": 5288578,
+        "bytes": 5293351,
         "playback": {
           "audio_callbacks": 24,
           "bypass": true,
@@ -247,15 +254,24 @@
             "context_frame": 45056,
             "end_frame": 10496,
             "rms_dbfs": {
-              "difference": -48.51565209999029,
-              "input": -23.716349131592274,
-              "output": -23.763203848435385
+              "difference": -47.609002773004015,
+              "input": -22.801199091324555,
+              "output": -22.848238951001996
             },
             "valid_frames": 4096
           },
           "continuous": true,
           "engine": "worklet",
           "errors": [],
+          "export": {
+            "bypass_exact": true,
+            "channels": 2,
+            "frames": 11025,
+            "max_abs": 1.4901161193847656e-08,
+            "ok": true,
+            "rate": 44100,
+            "rms": 3.869966990523536e-09
+          },
           "frames": 49152,
           "meter_callbacks": 28,
           "mode": "offline",
@@ -283,12 +299,19 @@
       "code": "Wlum",
       "latency_samples": 2048,
       "parameters": 6,
+      "layout": {
+        "player_sizes": 6,
+        "controls": 119,
+        "canvas_labels": 150,
+        "checkpoint_s": 2.9,
+        "audio_updates": 6
+      },
       "sha256": {
-        "web": "da06803fc4393bd9a2ca67291b7d6af3a399b9d08785280e1e848e98e5f1f315",
-        "kernel": "8659948f8e297334e96f29e734d42a7392889840197c95a6daca79a97c516a89",
-        "vst3": "be1d61a38d6240c3100a2d51e3a0b369d6a54bf52e4d2dd14c89edc512e55e1a",
-        "au": "4286cbf7bf11effb7f0e67e94e073c5ba962d2231bd4dace2b5e735f0c6e4957",
-        "standalone": "9e4f5da995dac8cdddd64d93072cd785a2ae589de6f3cb4165c3750f7b8ef47e"
+        "web": "571c1842206571f86d75896040f6bd151b394d0eff49c0c30aac76b51b4182f9",
+        "kernel": "a51556b27c3e62e102412f153cfb8777985887db22dd300518dd0a012f11bb7a",
+        "vst3": "3a49d897ad634c68d22fe338371ddfb5f7995275a3a1148af2da4d0eed38bbad",
+        "au": "ff01cd7002ec66ded17bf15afe0f8a68ea6b29bff24e7ac318572c6003853e8d",
+        "standalone": "64e6068e9d7869f9df2cf1fc98b12180c0ed397158f7850deeadbc63c9075f51"
       },
       "signatures_verified": [
         "vst3",
@@ -296,7 +319,7 @@
         "standalone"
       ],
       "auval": true,
-      "build_seconds": 0.523914,
+      "build_seconds": 2.540220208,
       "test": {
         "cases": [
           {
@@ -412,11 +435,11 @@
             "bypass": true,
             "changes": 1,
             "editor_to_host": true,
-            "elapsed_ms": 586.583709,
+            "elapsed_ms": 589.760125,
             "ended": 1,
             "host_to_editor": true,
             "ok": true,
-            "open_ms": 306.850167,
+            "open_ms": 300.747125,
             "parameter": "depth",
             "reopened": true,
             "spectrum_bins": 3,
@@ -440,11 +463,11 @@
             "bypass": true,
             "changes": 1,
             "editor_to_host": true,
-            "elapsed_ms": 459.38225,
+            "elapsed_ms": 460.887458,
             "ended": 1,
             "host_to_editor": true,
             "ok": true,
-            "open_ms": 191.583375,
+            "open_ms": 191.638708,
             "parameter": "depth",
             "reopened": true,
             "spectrum_bins": 3,
@@ -530,7 +553,7 @@
         "max_abs": 8.940696716308594e-08,
         "rms": 1.0084822751341078e-08,
         "bpm": 0,
-        "bytes": 5289934,
+        "bytes": 5294660,
         "playback": {
           "audio_callbacks": 23,
           "bypass": true,
@@ -539,15 +562,24 @@
             "context_frame": 45056,
             "end_frame": 10496,
             "rms_dbfs": {
-              "difference": -66.05774263151108,
-              "input": -26.666185514638773,
-              "output": -26.670962632834335
+              "difference": -65.14046826816883,
+              "input": -25.751035469824856,
+              "output": -25.75581256387459
             },
             "valid_frames": 4096
           },
           "continuous": true,
           "engine": "worklet",
           "errors": [],
+          "export": {
+            "bypass_exact": true,
+            "channels": 2,
+            "frames": 11025,
+            "max_abs": 5.960464477539063e-08,
+            "ok": true,
+            "rate": 44100,
+            "rms": 1.5967364581966394e-08
+          },
           "frames": 49152,
           "meter_callbacks": 28,
           "mode": "offline",
@@ -575,8 +607,15 @@
       "code": "Wemb",
       "latency_samples": 72,
       "parameters": 4,
+      "layout": {
+        "player_sizes": 6,
+        "controls": 83,
+        "canvas_labels": 0,
+        "checkpoint_s": 2.9,
+        "audio_updates": 6
+      },
       "sha256": {
-        "web": "f41068c976d56586377b9077fe52092b720d62bb4c0d96f234636306264549af",
+        "web": "a821a3feac0efd13772575dc5e70a770f87965a5695a2caff6a11715e703ee0f",
         "kernel": "62926a415a18df9aa5aa0932720dd8d05cdfc459aaa4738861264c879945c42d",
         "vst3": "2715bb9ee88cffabdcd7a66e37674245ef5962a6e5ce9a151dc4553b0c1c0cde",
         "au": "840658dfa9c25ec4571f5b0833fb2d7d916f105421160955d500a2e7c7e42bb9",
@@ -588,7 +627,7 @@
         "standalone"
       ],
       "auval": true,
-      "build_seconds": 0.576494083,
+      "build_seconds": 0.511599959,
       "test": {
         "cases": [],
         "checks": 36,
@@ -642,11 +681,11 @@
             "bypass": true,
             "changes": 1,
             "editor_to_host": true,
-            "elapsed_ms": 559.6155,
+            "elapsed_ms": 550.41625,
             "ended": 1,
             "host_to_editor": true,
             "ok": true,
-            "open_ms": 289.214041,
+            "open_ms": 264.184708,
             "parameter": "drive",
             "reopened": true,
             "spectrum_bins": 3,
@@ -670,11 +709,11 @@
             "bypass": true,
             "changes": 1,
             "editor_to_host": true,
-            "elapsed_ms": 442.7105,
+            "elapsed_ms": 420.389458,
             "ended": 1,
             "host_to_editor": true,
             "ok": true,
-            "open_ms": 169.285916,
+            "open_ms": 157.860917,
             "parameter": "drive",
             "reopened": true,
             "spectrum_bins": 3,
@@ -742,7 +781,7 @@
         "max_abs": 8.940696716308594e-08,
         "rms": 9.499028733315646e-09,
         "bpm": 0,
-        "bytes": 5218182,
+        "bytes": 5220366,
         "playback": {
           "audio_callbacks": 24,
           "bypass": true,
@@ -751,15 +790,24 @@
             "context_frame": 45056,
             "end_frame": 10496,
             "rms_dbfs": {
-              "difference": -58.79716953190317,
-              "input": -23.791860455611726,
-              "output": -23.758466662087393
+              "difference": -58.3898951355591,
+              "input": -22.87671041550753,
+              "output": -22.845577295412788
             },
             "valid_frames": 4096
           },
           "continuous": true,
           "engine": "worklet",
           "errors": [],
+          "export": {
+            "bypass_exact": true,
+            "channels": 2,
+            "frames": 11025,
+            "max_abs": 5.960464477539063e-08,
+            "ok": true,
+            "rate": 44100,
+            "rms": 1.2021494315667917e-08
+          },
           "frames": 49152,
           "meter_callbacks": 28,
           "mode": "offline",
@@ -787,8 +835,15 @@
       "code": "Wpls",
       "latency_samples": 0,
       "parameters": 4,
+      "layout": {
+        "player_sizes": 6,
+        "controls": 83,
+        "canvas_labels": 0,
+        "checkpoint_s": 2.9,
+        "audio_updates": 6
+      },
       "sha256": {
-        "web": "885e048f1763623c245d789db07402ce5418c5aaca6f899ad8fa978234ad14f0",
+        "web": "3a03d50f1bb1d749a7bfeec1c750d05704dea2bb9ef58ba7b5cbe9d61db6541d",
         "kernel": "41bde8e81863204a2c6277925ce4eefaa1b7df685aaf353e293d89d098fb04e4",
         "vst3": "4e3de780e6350a5bf7c53b850c7e31120a97da539637a02498efef6ccf34da1b",
         "au": "40856e5b1040e6cdd3c696b2840613283f8f73956263da7800433383f5489cf4",
@@ -800,7 +855,7 @@
         "standalone"
       ],
       "auval": true,
-      "build_seconds": 0.618521208,
+      "build_seconds": 0.536851375,
       "test": {
         "cases": [],
         "checks": 36,
@@ -854,11 +909,11 @@
             "bypass": true,
             "changes": 1,
             "editor_to_host": true,
-            "elapsed_ms": 552.303666,
+            "elapsed_ms": 557.22875,
             "ended": 1,
             "host_to_editor": true,
             "ok": true,
-            "open_ms": 294.804708,
+            "open_ms": 274.070375,
             "parameter": "ratio",
             "reopened": true,
             "spectrum_bins": 3,
@@ -882,11 +937,11 @@
             "bypass": true,
             "changes": 1,
             "editor_to_host": true,
-            "elapsed_ms": 403.231375,
+            "elapsed_ms": 420.877,
             "ended": 1,
             "host_to_editor": true,
             "ok": true,
-            "open_ms": 172.382083,
+            "open_ms": 165.389625,
             "parameter": "ratio",
             "reopened": true,
             "spectrum_bins": 3,
@@ -950,7 +1005,7 @@
         "max_abs": 2.9802322387695312e-08,
         "rms": 2.5344930953764845e-09,
         "bpm": 96,
-        "bytes": 5205974,
+        "bytes": 5208158,
         "playback": {
           "audio_callbacks": 24,
           "bypass": true,
@@ -959,15 +1014,24 @@
             "context_frame": 45056,
             "end_frame": 10496,
             "rms_dbfs": {
-              "difference": -48.313898425881625,
-              "input": -23.716349131592274,
-              "output": -23.735008599978997
+              "difference": -47.39874833598718,
+              "input": -22.801199091324555,
+              "output": -22.8198585592311
             },
             "valid_frames": 4096
           },
           "continuous": true,
           "engine": "worklet",
           "errors": [],
+          "export": {
+            "bypass_exact": true,
+            "channels": 2,
+            "frames": 11025,
+            "max_abs": 1.4901161193847656e-08,
+            "ok": true,
+            "rate": 44100,
+            "rms": 4.333502913176154e-09
+          },
           "frames": 49152,
           "meter_callbacks": 28,
           "mode": "offline",
@@ -995,12 +1059,19 @@
       "code": "Wtrc",
       "latency_samples": 0,
       "parameters": 0,
+      "layout": {
+        "player_sizes": 6,
+        "controls": 53,
+        "canvas_labels": 193,
+        "checkpoint_s": 6,
+        "audio_updates": 180
+      },
       "sha256": {
-        "web": "d3091cec35ed40ca395a7f1da1cf479bd0c27614f0a49bf145c21d0685da4b25",
+        "web": "35f82a535b3596d0e6e840af03176132112a033e0f7e97ba1d53e561084e20af",
         "kernel": "705b5c682978a05cbdd72c4aa056981d288984d0c84aad82035882a4c1713a72",
-        "vst3": "9a7d76a0c938e67babaf3081c5feb67d969c03b711307af9f4b4fd2fbc6f3a35",
-        "au": "b9ad760e9827fb07ebeb428a25f4ce20f7fa098584347438a813755c4c511f28",
-        "standalone": "69e490cd9f230517533a8160ba317b7cd0380237dcb98fff5f24815aadaff2bd"
+        "vst3": "087c6fc92f4924549abb29f7510716e6b823d5ee0424e6a5e6c4b41b1f15606d",
+        "au": "c90cc797382f1cfcc9a392eda118a2208d11373ad7344079a8f1ef8971413900",
+        "standalone": "93954a32b575e837c62bd64950791e500a747fe4d8c16ff4140948daf2274c6d"
       },
       "signatures_verified": [
         "vst3",
@@ -1008,7 +1079,7 @@
         "standalone"
       ],
       "auval": true,
-      "build_seconds": 0.694299625,
+      "build_seconds": 1.744399917,
       "test": {
         "cases": [],
         "checks": 36,
@@ -1050,10 +1121,10 @@
             "automation_rms": 0.0,
             "bypass": true,
             "editor_to_host": null,
-            "elapsed_ms": 628.767042,
+            "elapsed_ms": 590.508459,
             "host_to_editor": null,
             "ok": true,
-            "open_ms": 338.6815,
+            "open_ms": 295.474,
             "parameter": null,
             "reopened": true,
             "spectrum_bins": 3,
@@ -1075,10 +1146,10 @@
             "automation_rms": 0.0,
             "bypass": true,
             "editor_to_host": null,
-            "elapsed_ms": 473.941667,
+            "elapsed_ms": 465.185042,
             "host_to_editor": null,
             "ok": true,
-            "open_ms": 199.332,
+            "open_ms": 188.503417,
             "parameter": null,
             "reopened": true,
             "spectrum_bins": 3,
@@ -1130,9 +1201,9 @@
         "max_abs": 0,
         "rms": 0,
         "bpm": 0,
-        "bytes": 5212001,
+        "bytes": 5217233,
         "playback": {
-          "audio_callbacks": 23,
+          "audio_callbacks": 24,
           "bypass": true,
           "bypass_callbacks": 4,
           "checkpoint": {
@@ -1140,26 +1211,35 @@
             "end_frame": 10496,
             "rms_dbfs": {
               "difference": null,
-              "input": -23.716349131592274,
-              "output": -23.716349131592274
+              "input": -22.801199091324555,
+              "output": -22.801199091324555
             },
             "valid_frames": 4096
           },
           "continuous": true,
           "engine": "worklet",
           "errors": [],
+          "export": {
+            "bypass_exact": true,
+            "channels": 2,
+            "frames": 11025,
+            "max_abs": 0,
+            "ok": true,
+            "rate": 44100,
+            "rms": 0
+          },
           "frames": 49152,
-          "meter_callbacks": 25,
+          "meter_callbacks": 26,
           "mode": "offline",
           "monitor_peak": 0,
           "ok": true,
-          "overlaps": 21,
+          "overlaps": 22,
           "parameter": null,
           "parameter_updated": null,
           "pause_resume": true,
           "rate": 48000,
           "restore": true,
-          "spectrum_callbacks": 23,
+          "spectrum_callbacks": 24,
           "wav_import": true
         }
       },
