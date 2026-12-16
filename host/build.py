@@ -8,6 +8,7 @@ import argparse
 import fcntl
 import filecmp
 import hashlib
+import json
 import os
 from pathlib import Path
 import plistlib
@@ -23,6 +24,8 @@ TOOLS = Path(os.environ.get("WAVE_TOOLS_DIR", HERE.parent / ".tools")).absolute(
 JUCE = Path(os.environ.get("WAVE_JUCE_DIR", TOOLS / "JUCE")).absolute()
 FORMATS = {"component": "AU", "vst3": "VST3", "app": "Standalone"}
 NATIVE = TOOLS / "native"
+RECEIPT = "Contents/Resources/Wave.json"
+HEADERS = (("kernel.hpp", "kernel_sha256"), ("plugin.hpp", "plugin_sha256"))
 
 
 def cache_path(name, code):
@@ -44,7 +47,7 @@ def install_headers(source, build):
     # Keep Ninja include paths stable across content-addressed compiler outputs.
     generated = build / "generated"
     generated.mkdir(exist_ok=True)
-    for name in ["kernel.hpp", "plugin.hpp"]:
+    for name, _ in HEADERS:
         src, dest = source / name, generated / name
         if not dest.exists() or not filecmp.cmp(src, dest, shallow=False):
             temp = generated / (name + ".tmp")
@@ -52,10 +55,35 @@ def install_headers(source, build):
             os.replace(temp, dest)
 
 
+def fingerprint(generated, metadata=None):
+    # Only identities go into the signed bundles. metadata.json itself can
+    # contain absolute source paths and is never packaged.
+    identity = {"version": 1}
+    for header, key in HEADERS:
+        path = generated / header
+        if path.is_file():
+            identity[key] = hashlib.sha256(path.read_bytes()).hexdigest()
+    metadata = metadata or generated / "metadata.json"
+    if metadata.is_file():
+        info = json.loads(metadata.read_text())
+        for key in ("kernel_hash", "editor_hash"):
+            if key in info:
+                if not re.fullmatch(r"[0-9a-f]{64}", str(info[key])):
+                    raise ValueError(f"Invalid {key} in {metadata}")
+                identity[key] = info[key]
+    return identity
+
+
 def package(build, args, run):
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     names = [f"{args.name}.{ext}" for ext in FORMATS]
+    # Fingerprint the copies actually used by Ninja. If a caller replaced
+    # its exported files during compilation, never sign them as this build.
+    receipt = fingerprint(build / "generated", args.generated / "metadata.json")
+    for header, key in HEADERS:
+        if receipt.get(key) != hashlib.sha256((args.generated / header).read_bytes()).hexdigest():
+            raise ValueError(f"{header} changed during packaging. Rebuild the effect.")
     artifacts = build / "WaveProduct_artefacts" / "Release"
     # The output lock also covers different plugin codes using the same basename.
     key = hashlib.sha256(str(out / args.name).casefold().encode()).hexdigest()
@@ -74,6 +102,9 @@ def package(build, args, run):
                     raise ValueError(f"Refusing to replace unrelated path {dest}")
         for name, kind in zip(names, FORMATS.values()):
             run("ditto", artifacts / kind / name, stage / name)
+            record = stage / name / RECEIPT
+            record.parent.mkdir(parents=True, exist_ok=True)
+            record.write_text(json.dumps(receipt, sort_keys=True) + "\n")
             run("codesign", "--force", "--sign", "-", "--timestamp=none", stage / name)
             run("codesign", "--verify", "--strict", stage / name)
 

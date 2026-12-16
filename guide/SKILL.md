@@ -7,8 +7,8 @@ Work in the current project. Keep the source, its optional view and tests togeth
 
 1. Run `wave new Name.wave` for a bare effect. Edit using `wave guide syntax` and `wave guide dsp` or `wave guide spectral`. See [language.md](language.md) for units.
 2. Run `wave check Name.wave`. Success is silent. Fix the first diagnostic. Inspect one definition with `wave inspect Name.wave SYMBOL`.
-3. Use `wave test Name.wave`, then `wave audition Name.wave`. It renders a level-matched A/B clip, plots and a report. Look at the relevant image, listen when possible and check faults and gain changes. For a specific question use [audio.md](audio.md).
+3. Use `wave test Name.wave`, then `wave audition Name.wave`. It renders a level-matched A/B clip, plots and a report. Look at the relevant image, listen when possible and check faults and gain changes. For tone gain, phase and THD run `wave probe Name.wave --hz 440,3200,16000 --db -18`. Compare settings with `wave sweep Name.wave --vary mix=0,0.5,1`. For echo spacing or decay use `wave decay impulse.wav`. See [audio.md](audio.md).
 4. For a custom editor use [views.md](views.md). Wave.onSpectrum and Wave.onAudio supply live pre/post audio. The default view is unstyled. Check reactive graphics with `wave snapshot Name.wave --time 2.75 --out out/view.png`.
-5. `wave build Name.wave` packages local Mac products. `wave web Name.wave --out Name.html` makes an offline player. Leave installation to the owner.
+5. `wave build Name.wave` packages local Mac products. `wave validate Name.wave` loads both plugins, checks bypass and recall, and compares native audio to the processor. No system registration needed. `wave web Name.wave --out Name.html` makes an offline player. Leave installation to the owner.
 
 Use `wave describe COMMAND` for flags and output. `--fields` narrows output. Use `--save result.json` for raw data and `--json` for scripts.

@@ -24,9 +24,12 @@ class BuildTests(unittest.TestCase):
         patcher = patch.object(build, "NATIVE", self.native)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.args = SimpleNamespace(name="Delay", code="Wabc", out=self.root / "output")
+        self.args = SimpleNamespace(name="Delay", code="Wabc", out=self.root / "output", generated=self.root)
         self.cache = build.cache_path(self.args.name, self.args.code)
         self.cache.mkdir(parents=True)
+        for name in ("plugin.hpp", "kernel.hpp"):
+            (self.root / name).write_text("original")
+        build.install_headers(self.root, self.cache)
 
     def test_checkout_isolation(self):
         with patch.object(build, "HERE", self.root / "other worktree" / "host"):
@@ -35,10 +38,12 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(self.native, other.parent.parent)
         self.assertEqual(self.cache, build.cache_path(self.args.name, self.args.code))
 
+    def test_changed_header_is_not_signed(self):
+        (self.args.generated / "kernel.hpp").write_text("changed after compilation")
+        with self.assertRaisesRegex(ValueError, "changed during packaging"):
+            build.package(self.cache, self.args, self.fail)
+
     def test_header_reuse(self):
-        for name in ("plugin.hpp", "kernel.hpp"):
-            (self.root / name).write_text("original")
-        build.install_headers(self.root, self.cache)
         generated = self.cache / "generated"
         unchanged = (generated / "kernel.hpp").stat().st_ino
         (self.root / "plugin.hpp").write_text("modified")

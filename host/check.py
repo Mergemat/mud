@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Validate packaged Wave effects in separate, process-local macOS hosts."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+from build import HEADERS, HERE, JUCE, NATIVE, RECEIPT, TOOLS, fingerprint, locked
+
+
+def ensure(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def probe():
+    """Publish just the helper executable. Embedded sources may live in a new
+    temporary directory on every invocation of the installed Wave command."""
+    src = HERE / "validate"
+    sources = (src / "CMakeLists.txt", src / "Probe.cpp")
+    ensure((JUCE / "CMakeLists.txt").is_file(), "Missing JUCE. Run wave setup first.")
+    key = hashlib.sha256(platform.machine().encode())
+    for path in (*sources, JUCE / "CMakeLists.txt", JUCE / "modules/juce_core/system/juce_StandardHeader.h"):
+        key.update(path.read_bytes())
+    key.update(os.fsencode(JUCE.resolve()))
+    cache = TOOLS / "wave-validator"
+    cache.mkdir(exist_ok=True, parents=True)
+    dest = cache / ("probe-" + key.hexdigest()[:24])
+    with locked(dest.with_suffix(".lock")):
+        if dest.is_file() and os.access(dest, os.X_OK):
+            return dest, False
+        env = dict(os.environ, PATH=str(TOOLS / "py/bin") + os.pathsep + os.environ["PATH"])
+        cmake = shutil.which("cmake", path=env["PATH"])
+        ninja = shutil.which("ninja", path=env["PATH"])
+        ensure(cmake and ninja, "Missing CMake or Ninja. Run wave setup first.")
+        with tempfile.TemporaryDirectory(prefix="compile-", dir=cache) as tmp:
+            output = Path(tmp) / "probe"
+            log = dest.with_suffix(".log")
+            with log.open("wb") as stream:
+                for argv in ([cmake, "-S", src, "-B", output, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+                              "-DCMAKE_OSX_DEPLOYMENT_TARGET=12.0", f"-DCMAKE_MAKE_PROGRAM={ninja}",
+                              f"-DJUCE_DIR={JUCE}"],
+                             [cmake, "--build", output, "--parallel", os.environ.get("WAVE_JOBS", "4")]):
+                    child = subprocess.run(argv, env=env, stdout=stream, stderr=subprocess.STDOUT, timeout=600)
+                    ensure(child.returncode == 0, f"Could not compile the validation host. See {log}")
+            os.replace(output / "wave-probe", dest)
+    return dest, True
+
+
+def product(out, fmt, name, code, identity):
+    bundle = out / f"{name}.{'vst3' if fmt == 'vst3' else 'component'}"
+    ensure(bundle.is_dir() and not bundle.is_symlink(), f"Missing packaged {bundle.name}. Run wave build first.")
+    contents = bundle / "Contents"
+    exe = contents / "MacOS" / name
+    info = plistlib.loads((contents / "Info.plist").read_bytes())
+    ensure(info.get("CFBundleIdentifier") == f"dev.wavelang.fx.{code}" and
+           info.get("CFBundleExecutable") == name and exe.is_file() and not exe.is_symlink(),
+           f"{bundle.name} does not match the current name and code. Rebuild the effect.")
+    signed = subprocess.run(["/usr/bin/codesign", "--verify", "--strict", bundle],
+                            capture_output=True, timeout=20)
+    ensure(signed.returncode == 0, f"{bundle.name} failed signature verification. Rebuild the effect.")
+    receipt = bundle / RECEIPT
+    checked = False
+    if receipt.exists():
+        saved = json.loads(receipt.read_text())
+        ensure(isinstance(saved, dict) and saved.get("version") == 1 and
+               all(re.fullmatch(r"[0-9a-f]{64}", str(saved.get(k))) for _, k in HEADERS),
+               f"Invalid receipt in {bundle.name}")
+        for key, kind in (("kernel_hash", "DSP"), ("kernel_sha256", "DSP"), ("editor_hash", "editor"),
+                          ("plugin_sha256", "parameters or editor")):
+            if key in saved and key in identity:
+                ensure(saved[key] == identity[key], f"Stale {kind} in {bundle.name}. Rebuild the effect.")
+        checked = all(k in saved and k in identity for k in ("kernel_sha256", "plugin_sha256")) or (
+            all(k in saved and k in identity for k in ("kernel_hash", "editor_hash")))
+    job = {"binary": str(exe), "target": str(bundle)}
+    if fmt == "au":
+        components = info.get("AudioComponents", [])
+        ensure(len(components) == 1, "Expected one AU component")
+        au = components[0]
+        ensure((au["type"], au["subtype"], au["manufacturer"], au["factoryFunction"]) ==
+               ("aufx", code, "Wave", f"Wave{code}AUFactory"), "Wrong AU identity or factory")
+        job.update(target=f"AudioUnit:Effects/aufx,{code},Wave", factory=au["factoryFunction"], version=au["version"])
+    else:
+        # JUCE's moduleinfo allows trailing commas, which strict JSON rejects.
+        text = (contents / "Resources/moduleinfo.json").read_text()
+        ids = re.findall(r'"CID"\s*:\s*"([0-9a-fA-F]{32})"', text)
+        suffix = ("Wave" + code).encode().hex()
+        ensure(ids and all(cid.lower().endswith(suffix) for cid in ids), "Wrong VST3 class identity")
+    return job, checked
+
+
+def run_host(exe, fmt, job):
+    started = time.monotonic()
+    result = subprocess.run([exe], input=json.dumps(job, allow_nan=False) + "\n", text=True,
+                            capture_output=True, timeout=45)
+    if result.returncode:
+        detail = result.stderr.strip().splitlines()[-1:] or [f"probe exited {result.returncode}"]
+        raise ValueError(f"{fmt.upper()}: {detail[0][:500]}")
+    data = json.loads(result.stdout)
+    ensure(data.get("ok") is True, f"{fmt.upper()} host failed to return success")
+    data["elapsed_ms"] = round(1000 * (time.monotonic() - started), 3)
+    return data
+
+
+def check(args):
+    started = time.monotonic()
+    ensure(bool(args.input) == bool(args.reference), "Pass --input and --reference together")
+    meta = json.loads(args.metadata.read_text())
+    name, code = meta["name"], meta["code"]
+    ensure(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", name) and re.fullmatch(r"[A-Z][a-zA-Z0-9]{3}", code),
+           "Invalid Wave product name or code")
+    latency = meta["latency_samples"]
+    params = meta["params"]
+    ensure(isinstance(params, list) and len(params) <= 256 and isinstance(latency, int) and 0 <= latency <= 8192,
+           "Invalid Wave parameters or latency")
+    job = dict(name=name, code=code, params=params, latency_samples=latency)
+    if args.input:
+        job.update(input=str(args.input.resolve(strict=True)), reference=str(args.reference.resolve(strict=True)))
+    identity = fingerprint(args.metadata.parent, args.metadata)
+    out = args.out.resolve()
+    for ext in ("vst3", "component"):
+        bundle = out / f"{name}.{ext}"
+        ensure(bundle.is_dir() and not bundle.is_symlink(), f"Missing packaged {bundle.name}. Run wave build first.")
+    probe_path, built = probe()
+    report = dict(name=name, code=code, latency_samples=latency, rate=48000, block=128, frames=24000,
+                  parameters=len(params), reference=bool(args.input), compiled_probe=built)
+    # Cooperate with the native exporter so both wrappers refer to a single
+    # release even when an editor triggers a simultaneous rebuild.
+    key = hashlib.sha256(str(out / name).casefold().encode()).hexdigest()
+    NATIVE.mkdir(exist_ok=True, parents=True)
+    with locked(NATIVE / f"export-{key}.lock"):
+        for fmt in ("vst3", "au"):
+            spec, checked = product(out, fmt, name, code, identity)
+            result = run_host(probe_path, fmt, dict(job, **spec))
+            report[fmt] = dict(result, receipt=checked)
+    report.update(ok=True, seconds=round(time.monotonic() - started, 6))
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("metadata", "out", "input", "reference"):
+        parser.add_argument("--" + name, type=Path, required=name in ("metadata", "out"))
+    try:
+        print(json.dumps(check(parser.parse_args()), allow_nan=False, separators=(",", ":")))
+    except (OSError, ValueError, TypeError, KeyError, plistlib.InvalidFileException, subprocess.SubprocessError) as e:
+        sys.exit(f"Wave validation failed: {e}")
+
+
+if __name__ == "__main__":
+    main()

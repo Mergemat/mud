@@ -32,3 +32,19 @@ Optional `Name.test.json` sits beside `Name.wave`. Each case specifies an input 
 Use dotted keys for nested numeric results, such as dynamics.balance_db or band_power_fractions.3. The latency_samples metric reports declared delay. Add "align": true to the case to compensate this delay. Additional case keys are `rate`, `block`, `amp`, `freq`, `tap`, `set` (array, e.g. `["level=-3"]`) and `at` (array, e.g. `["1:level=-6"]`). Use `wave test FILE` to run all cases plus the built-in checks.
 
 `--json` selects JSON, `--json --full` expands raw arrays. `--fields metrics.lufs,metrics.true_peak_dbtp` selects render metrics. For `analyze` the same fields are top level. Use `--save out/file.json` to keep full precision without dumping bins into chat.
+
+## Compare settings in a single invocation
+
+```sh
+wave probe FILE --hz 440,3200,12000,16000 --db -24,-12 --plot out/gain.png
+wave probe FILE --hz 440,3200,12000 --together --db -18
+wave sweep FILE --vary mix=0,0.5,1 --input out/dry.wav --plot out/grid.png --save out/grid.json
+wave render FILE --signal impulse --seconds 6 --out out/ir.wav
+wave decay out/ir.wav --plot out/decay.png
+```
+
+- `probe` settles for 0.25 s and measures 0.25 s after compensating declared latency. Use `--warmup` and `--seconds` to change this. A regression at each exact frequency gives left and right gain and phase. `--db` is peak dBFS per sine. Separate passes also return left-channel THD and THD+N in dB relative to the fundamental. `--together` fits simultaneous sines jointly. Their sum can exceed full scale. Use the same tone set at several levels for dynamic processors. `--fields rows.1.left.gain_db,rows.1.right.gain_db` selects the second measurement.
+- `sweep` runs the same input across control settings. Use your own parameter names in `--vary`. Each repeated flag adds a dimension. Both commands support `--set id=value` and `--vary id=a,b,c`. They reset the processor between conditions. `sweep` reports loudness, peak, stereo and clipping extremes. `--save` keeps every row. The default input is the ten-second stereo demo.
+- `decay` measures the peaks and energy remaining in a recording. Use an impulse to see individual echoes. Read `regular_spacing_ms`, `events.0.time_s` (absolute), `crossings.db60.elapsed_ms` (from onset), and `warnings`. If the recording ends while still active, render more tail. No extrapolation.
+
+For all three, `--plot` is optional. In JSON summaries `probe` uses a compact `table` for several measurements. Its first column indexes `groups_dbfs_settings`. `decay_ms` abbreviates the full `crossings` object. `--fields`, `--save` and `--json --full` use the full result.

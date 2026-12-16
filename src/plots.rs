@@ -978,3 +978,381 @@ pub fn comparison(a: &Audio, b: &Audio, v: &Value, dest: &Path) -> Result<()> {
     );
     fig.finish(dest)
 }
+
+/// Sampled transfer at individual test tones. Lines are visual guides only.
+pub fn probe(file: &Path, v: &Value, dest: &Path) -> Result<()> {
+    let rows = array(&v["rows"]);
+    let rate = num(&v["rate"]);
+    let n = 1 + rows
+        .iter()
+        .map(|r| num(&r["series"]) as usize)
+        .max()
+        .unwrap_or(0);
+    let colors = [
+        AMBER, CYAN, ORANGE, "#b99afb", "#9ee7be", "#f5afd4", "#94b8ff", "#faf9ec",
+    ];
+    ensure!(
+        n <= colors.len(),
+        "overlay at most eight settings per figure, or omit --plot for the entire grid"
+    );
+    let title = if v["together"] == true {
+        "Simultaneous tones"
+    } else {
+        "Single-tone passes"
+    };
+    let mut fig = Figure::new(
+        "Measured gain",
+        &format!("{}   ·   {:.0} Hz   ·   {}", label(file), rate, title),
+        &format!(
+            "{} tones    ·    {} samples aligned",
+            v["count"], v["latency_samples"]
+        ),
+        720 + 32 * n.div_ceil(2) as u32,
+    );
+    let mut lo = -1f64;
+    let mut hi = 1f64;
+    for r in rows {
+        for ch in ["left", "right"] {
+            if let Some(g) = r[ch]["gain_db"].as_f64() {
+                lo = lo.min(g.floor());
+                hi = hi.max(g.ceil());
+            }
+        }
+    }
+    let step = ((hi - lo) / 6.).ceil().max(1.);
+    lo = step * (lo / step).floor();
+    hi = step * (hi / step).ceil();
+    for (i, ch) in ["left", "right"].into_iter().enumerate() {
+        let y = Y {
+            top: 145. + 250. * i as f64,
+            height: 190.,
+            lo,
+            hi,
+        };
+        fig.chart_title(
+            y,
+            if i == 0 {
+                "Left   /   dB"
+            } else {
+                "Right   /   dB"
+            },
+        );
+        fig.freq(y, rate / 2., i == 1);
+        y.grid(&mut fig, ((hi - lo) / step).round() as u32);
+        for (series, color) in colors.iter().take(n).enumerate() {
+            let mut points = rows
+                .iter()
+                .filter(|r| r["series"] == series)
+                .collect::<Vec<_>>();
+            points.sort_by(|a, b| num(&a["hz"]).total_cmp(&num(&b["hz"])));
+            let mut previous = None;
+            for row in points {
+                let x = L + W * log_pos(num(&row["hz"]), rate / 2.);
+                if let Some(db) = row[ch]["gain_db"].as_f64() {
+                    let y = y.y(db);
+                    if let Some((a, b)) = previous {
+                        fig.line(a, b, x, y, color);
+                    }
+                    let _ = write!(
+                        fig.0,
+                        r#"<circle cx="{x:.2}" cy="{y:.2}" r="4.6" fill="{color}"/>"#
+                    );
+                    previous = Some((x, y));
+                } else {
+                    fig.text(x, y.bottom() - 6., "×", 22, color, "middle");
+                    previous = None;
+                }
+            }
+        }
+    }
+    fig.text(L, 655., "Frequency   /   Hz", 17, INK, "start");
+    fig.text(
+        L + W,
+        655.,
+        "Measured dots   ·   × unresolved   ·   lines guide the eye",
+        16,
+        MUTED,
+        "end",
+    );
+    for (series, color) in colors.iter().take(n).enumerate() {
+        if let Some(row) = rows.iter().find(|r| r["series"] == series) {
+            let label = format!(
+                "{:.1} dBFS/tone   {}",
+                num(&row["input_dbfs"]),
+                row["settings"].as_str().unwrap_or("")
+            );
+            let short = if label.chars().count() > 48 {
+                format!("{}…", label.chars().take(47).collect::<String>())
+            } else {
+                label
+            };
+            trace_key(
+                &mut fig,
+                L + (series % 2) as f64 * 530.,
+                699. + (series / 2) as f64 * 32.,
+                color,
+                &short,
+            );
+        }
+    }
+    fig.finish(dest)
+}
+
+/// Reverse cumulative stereo energy and the two independent peak envelopes.
+pub fn decay(file: &Path, v: &Value, a: &Audio, dest: &Path) -> Result<()> {
+    let seconds = num(&v["seconds"]);
+    let n = a.frames();
+    let max = a
+        .left
+        .iter()
+        .chain(&a.right)
+        .map(|x| x.abs() as f64)
+        .fold(0f64, f64::max)
+        .max(1e-12);
+    let total = num(&v["total_energy"]);
+    let mut f = Figure::new(
+        "Echoes and decay",
+        &format!(
+            "{}    ·    {} Hz    ·    {:.3} s    ·    {} attacks",
+            label(file),
+            a.rate,
+            seconds,
+            v["event_count"]
+        ),
+        &v["regular_spacing_ms"].as_f64().map_or_else(
+            || "Captured stereo energy".to_owned(),
+            |x| format!("{x:.2} ms spacing"),
+        ),
+        770,
+    );
+    let levels = Y {
+        top: 146.,
+        height: 230.,
+        lo: -96.,
+        hi: 0.,
+    };
+    let tail = Y {
+        top: 456.,
+        height: 196.,
+        lo: -96.,
+        hi: 0.,
+    };
+    f.chart_title(levels, "Peak level from strongest sample   /   dB");
+    trace_key(&mut f, 937., levels.top - 17., CYAN, "Left");
+    trace_key(&mut f, 1032., levels.top - 17., AMBER, "Right");
+    f.chart_title(tail, "Remaining energy in capture   /   dB");
+    for y in [levels, tail] {
+        y.grid(&mut f, 6);
+        f.time(y, seconds, true);
+    }
+    if total > 0. {
+        let cols = (W as usize * 2).min(n);
+        let mut paths = [String::new(), String::new(), String::new()];
+        let mut energy = 0.;
+        for i in (0..cols).rev() {
+            let mut peaks = [0f64; 2];
+            for j in i * n / cols..(i + 1) * n / cols {
+                let (l, r) = (a.left[j].abs() as f64, a.right[j].abs() as f64);
+                peaks[0] = peaks[0].max(l);
+                peaks[1] = peaks[1].max(r);
+                energy += (l * l + r * r) * 0.5;
+            }
+            let x = L + W * i as f64 / cols as f64;
+            for (ch, p) in peaks.into_iter().enumerate() {
+                let db = 20. * (p / max).max(1e-6).log10();
+                if db > levels.lo {
+                    let _ = write!(
+                        paths[ch],
+                        "M{x:.2} {:.2}V{:.2}",
+                        levels.bottom(),
+                        levels.y(db)
+                    );
+                }
+            }
+            let db = 10. * (energy / total).max(1e-12).log10();
+            let _ = write!(
+                paths[2],
+                "{} {x:.2} {:.2}",
+                if i + 1 == cols { "M" } else { "L" },
+                tail.y(db)
+            );
+        }
+        for (i, p) in paths.iter().enumerate() {
+            let color = [CYAN, AMBER, AMBER][i];
+            let (opacity, width) = if i == 2 { (1., 2.) } else { (0.67, 0.88) };
+            let _ = write!(
+                f.0,
+                r#"<path d="{p}" stroke="{color}" stroke-width="{width}" opacity="{opacity}" fill="none"/>"#
+            );
+        }
+        for event in array(&v["events"]) {
+            let x = L + W * num(&event["time_s"]) / seconds;
+            let y = levels.y(num(&event["relative_db"]));
+            let _ = write!(
+                f.0,
+                r#"<circle cx="{x:.2}" cy="{y:.2}" r="4" fill="{INK}"/>"#
+            );
+        }
+    } else {
+        f.text(
+            L + W / 2.,
+            levels.top + 98.,
+            "Silent capture",
+            22,
+            MUTED,
+            "middle",
+        );
+    }
+    let foot = if array(&v["warnings"]).is_empty() {
+        "Observed energy only    ·    No extrapolation beyond capture".to_owned()
+    } else {
+        array(&v["warnings"])
+            .iter()
+            .filter_map(|w| w.as_str())
+            .map(|s| s.replace('_', " "))
+            .take(3)
+            .collect::<Vec<_>>()
+            .join("    ·    ")
+    };
+    f.text(L, 732., &foot, 17, MUTED, "start");
+    f.finish(dest)
+}
+
+/// A single column always denotes the same independent setting across panels.
+/// Never connect adjacent rows, as two axes can change between consecutive rows.
+pub fn sweep(file: &Path, v: &Value, dest: &Path) -> Result<()> {
+    let a = array(&v["rows"]);
+    let size = a.len();
+    let mut f = Figure::new(
+        "Parameter sweep",
+        &format!(
+            "{}    ·    {} Hz    ·    {:.2} s per setting    ·    source order",
+            label(file),
+            v["rate"],
+            num(&v["frames"]) / num(&v["rate"])
+        ),
+        &format!("{size} trials    ·    {} clipped", v["clipped_settings"]),
+        950,
+    );
+    let step = W / size as f64;
+    let dx = |i: usize| L + step * (i as f64 + 0.5);
+    for (j, (key, title, color)) in [
+        ("lufs", "Integrated loudness   /   LUFS", CYAN),
+        ("true_peak_dbtp", "True peak   /   dBTP", AMBER),
+        ("correlation", "Left–right correlation", CYAN),
+        ("mono_loss_db", "Level loss on mono fold   /   dB", AMBER),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut vals = a.iter().map(|r| r[key].clone()).collect::<Vec<_>>();
+        if key == "true_peak_dbtp" {
+            vals.push(0.into());
+        }
+        let (lo, hi) = if key == "correlation" {
+            (-1., 1.)
+        } else if !vals.iter().any(Value::is_number) {
+            (0., 1.)
+        } else {
+            let a = vals
+                .iter()
+                .filter_map(Value::as_f64)
+                .fold(f64::INFINITY, f64::min);
+            let b = vals
+                .iter()
+                .filter_map(Value::as_f64)
+                .fold(f64::NEG_INFINITY, f64::max);
+            let step = ((b - a) / 4.).ceil().max(1.);
+            let mid = ((b + a) * 0.5).round();
+            (
+                (mid - 2. * step).min(a.floor()),
+                (mid + 2. * step).max(b.ceil()),
+            )
+        };
+        let y = Y {
+            top: 139. + 190. * j as f64,
+            height: 133.,
+            lo,
+            hi,
+        };
+        f.chart_title(y, title);
+        y.grid(&mut f, 4);
+        if y.lo < 0. && y.hi > 0. {
+            f.line(L, y.y(0.), L + W, y.y(0.), MUTED);
+        }
+        let mut labels = None;
+        for (i, row) in a.iter().enumerate() {
+            let x = dx(i);
+            let c = if row["clipped_samples"].as_u64().unwrap_or_default() > 0
+                || row["faults"].as_u64().unwrap_or_default() > 0
+            {
+                ORANGE
+            } else {
+                color
+            };
+            if let Some(value) = row[key].as_f64() {
+                let rad = (step * 0.22).clamp(1., 5.);
+                let _ = write!(
+                    f.0,
+                    r#"<circle cx="{x:.2}" cy="{:.2}" r="{rad:.2}" fill="{c}"><title>{}: {:.4}</title></circle>"#,
+                    y.y(value),
+                    escape(row["settings"].as_str().unwrap_or("")),
+                    value
+                );
+            } else if size <= 50 {
+                f.text(x, y.bottom() - 3., "×", 17, MUTED, "middle");
+            }
+            if j == 3 && labels.is_none_or(|a| x - a >= 56.) {
+                f.text(
+                    x,
+                    y.bottom() + 26.,
+                    &format!("{}", i + 1),
+                    16,
+                    MUTED,
+                    "middle",
+                );
+                labels = Some(x);
+            }
+        }
+        let b = &v["ranges"][key];
+        if b["min"].is_array() {
+            let describe = |which: &str| {
+                format!(
+                    "{:.2}  {}",
+                    num(&b[which][0]),
+                    b[which][1]
+                        .as_str()
+                        .unwrap_or("")
+                        .chars()
+                        .take(25)
+                        .collect::<String>()
+                )
+            };
+            f.text(
+                L + W,
+                y.top - 17.,
+                &format!("min {}     ·     max {}", describe("min"), describe("max")),
+                16,
+                MUTED,
+                "end",
+            );
+        }
+    }
+    f.text(
+        L,
+        917.,
+        "Setting number   /   table row + 1",
+        17,
+        INK,
+        "start",
+    );
+    f.text(
+        L + W,
+        917.,
+        "Orange marks clipping or recovery    ·    × unavailable",
+        16,
+        MUTED,
+        "end",
+    );
+    f.finish(dest)
+}

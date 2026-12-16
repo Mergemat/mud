@@ -1,7 +1,9 @@
 //! Small-by-default CLI. Pass --full for array data or --save to retain it locally.
 mod audio;
+mod decay;
 mod demo;
 mod describe;
+mod experiments;
 mod listening;
 mod native;
 mod plots;
@@ -31,15 +33,15 @@ use wave::{compiler, lab};
     about = "Compile, audition and measure Wave effects. Run wave guide to start",
     override_help = "Wave 0.1   wave <command> [options]
 
-Start     guide [syntax|dsp|spectral|audio|ui|agent]   describe COMMAND
+Start     guide [syntax|dsp|spectral|audio|ui|host|agent]   describe COMMAND
           new Name.wave   doctor   setup
 Source    check   inspect   symbols   graph   affected   references   edit
 Audio     generate   render   audition   listen   focus   analyze   spectrum   spectrogram
-          response   harmonics   compare   test   bench
-Product   ui   snapshot   emit   web   build
+          response   harmonics   compare   probe   sweep   decay   test   bench
+Product   snapshot   web   build   validate   ui
 Tools     serve   mcp   lsp
 
-wave new Name.wave   →   wave audition Name.wave   →   wave build Name.wave
+wave new Name.wave   →   wave audition Name.wave   →   wave build Name.wave\nUse probe to tune frequencies, sweep for control ranges, validate for built products.
 wave COMMAND --help   for options
 --fields a,b   --save out/result.json   --budget 1024   --json   --full   -q"
 )]
@@ -95,7 +97,8 @@ enum Action {
         #[arg(long)]
         expect: Option<String>,
     },
-    /// Emit native source, model and editor document
+    /// Export C++ integration files for an external build system
+    #[command(hide = true)]
     Emit {
         file: PathBuf,
         #[arg(long, default_value = "out/generated")]
@@ -103,6 +106,12 @@ enum Action {
     },
     /// Package VST3, Audio Unit and standalone app on macOS
     Build {
+        file: PathBuf,
+        #[arg(long, default_value = "dist")]
+        out: PathBuf,
+    },
+    /// Load, render and compare a local VST3 and AU with the source kernel
+    Validate {
         file: PathBuf,
         #[arg(long, default_value = "dist")]
         out: PathBuf,
@@ -137,6 +146,10 @@ enum Action {
         #[command(flatten)]
         replay: product::Replay,
     },
+    /// Measure gain, phase and distortion across tones, levels and parameter values
+    Probe(experiments::Probe),
+    /// Compare parameter combinations in one native run
+    Sweep(experiments::Sweep),
     /// Generate a stereo float WAV from a named source
     Generate {
         signal: String,
@@ -151,6 +164,12 @@ enum Action {
     Audition(Render),
     /// Extract and measure a time and frequency region of stereo audio
     Focus(listening::Focus),
+    /// Report echo timing, stereo peaks and energy decay in a WAV capture
+    Decay {
+        file: PathBuf,
+        #[arg(long, visible_alias = "image")]
+        plot: Option<PathBuf>,
+    },
     /// Loudness, true peak, spectrum summary and stereo statistics
     Analyze {
         file: PathBuf,
@@ -494,6 +513,8 @@ fn checked(c: &compiler::Compiled) -> Value {
 fn execute(action: &Action) -> Result<Value> {
     use Action::*;
     let mut v = match action {
+        Probe(args) => experiments::probe(args)?,
+        Sweep(args) => experiments::sweep(args)?,
         New { file, code } => query::init(file, code.as_deref())?,
         Skill { topic } => query::skill(topic.as_deref())?,
         Describe { command } => describe::describe(command)?,
@@ -548,6 +569,8 @@ fn execute(action: &Action) -> Result<Value> {
             json!({"name":c.name,"dir":out,"files":["kernel.hpp","metadata.json","plugin.hpp","editor.html"]})
         }
         Build { file, out } => product::build(&compiler::compile(file)?, out)?,
+        Validate { file, out } => product::validate(&compiler::compile(file)?, out)?,
+
         Ui { file, out } => {
             let c = compiler::compile(file)?;
             protect_editor(&c, out)?;
@@ -594,6 +617,16 @@ fn execute(action: &Action) -> Result<Value> {
         Render(r) => render(r, false)?,
         Audition(r) => render(r, true)?,
         Focus(r) => listening::focus(r)?,
+        Decay { file, plot } => {
+            let a = Audio::read(file)?;
+            let mut v = decay::measure(&a)?;
+            if let Some(p) = plot {
+                protect(file, p)?;
+                plots::decay(file, &v, &a, p)?;
+                v["plot"] = json!(p);
+            }
+            v
+        }
         Analyze { file, plot } => {
             let a = Audio::read(file)?;
             let mut v = lab::analyze(&a.left, &a.right, a.rate)?;

@@ -217,7 +217,7 @@ pub fn init(path: &Path, plugin_code: Option<&str>) -> Result<Value> {
 pub fn skill(topic: Option<&str>) -> Result<Value> {
     let data = match topic.unwrap_or("start") {
         "start" => {
-            json!({"language":"Wave 0.1 • typed stereo effects","flow":["new Name.wave","check Name.wave","inspect Name.wave","audition Name.wave","test Name.wave","build Name.wave"],"topics":["syntax","dsp","spectral","ui","audio","agent"],"hint":"Use wave guide TOPIC and wave describe COMMAND. Use --json for machines. --fields a,b selects keys, --save FILE writes full results to disk, --full expands them. Build creates local AU, VST3 and standalone."})
+            json!({"language":"Wave 0.1 • typed stereo effects","flow":["new Name.wave","check Name.wave","inspect Name.wave","audition Name.wave","test Name.wave","build Name.wave","validate Name.wave"],"topics":["syntax","dsp","spectral","ui","audio","host","agent"],"hint":"Use wave guide TOPIC and wave describe COMMAND. Use --json for machines. --fields a,b selects keys, --save FILE writes full results to disk, --full expands them. Tune tone gain with probe, parameter ranges with sweep and tails with decay. Build creates local AU, VST3 and standalone."})
         }
         "syntax" => {
             json!({"sample":include_str!("../examples/Filter.wave"),"types":"Float Hz ms dB Bool. 1s == 1000ms. // comments. No implicit unit coercion.","body":"param id: T = default in min..max smooth 10ms; state id = 0; buffer id = 2s; fn f(x: Float) -> Float { return x; } process { let s = f(input); observe tap = s; output = s; }","files":"include \"relative.wave\"; view \"View.html\"; tail 3s; inside the plugin. Uppercase-first 4-character code."})
@@ -232,12 +232,15 @@ pub fn skill(topic: Option<&str>) -> Result<Value> {
             json!({"default":"plain HTML range inputs, no CSS","custom":"view \"View.html\"; inline HTML/CSS/JS, Canvas, WebGL. window.Wave has params, values, begin(id), set(id, actualValue), end(id), subscribe(({values,peak,scope})=>{}). Use Wave.onSpectrum(({rate,binHz,input,output,delta})=>{}) for aligned stereo dBFS arrays, 2049 bins DC to Nyquist. Wave.onAudio(({rate,input,output})=>{}) gives the latest 4096 samples per channel as [left,right]. Both return an unsubscribe function. scope is decimated for drawing only.","test":["ui FILE --out out/preview.html","snapshot FILE --time 2.75 --out out/ui.png","web FILE --out out/audition.html"]})
         }
         "audio" => {
-            json!({"commands":["audition FILE","generate demo --seconds 8 --out out/dry.wav","render FILE --align --input out/dry.wav --out out/wet.wav --set id=0.5 --at 1:id=0.8","render FILE --tap wet --out out/tap.wav","analyze WAV","spectrum WAV --plot fft.png","spectrogram WAV --plot time.png","focus WAV --low 3000 --high 6000 --offset 1 --seconds 2","harmonics WAV --freq 1000","response FILE --hz 1000","compare A.wav B.wav --match out/b.wav","bench FILE --automate"],"units":"CLI uses actual numeric values without suffixes. Seconds for --at. Stereo float32 WAV."})
+            json!({"commands":["audition FILE","probe FILE --hz 440,3200,12000 --db -18","sweep FILE --vary id=0,0.5,1","generate demo --seconds 8 --out out/dry.wav","render FILE --align --input out/dry.wav --out out/wet.wav --set id=0.5 --at 1:id=0.8","render FILE --tap wet --out out/tap.wav","analyze WAV","spectrum WAV --plot fft.png","spectrogram WAV --plot time.png","focus WAV --low 3000 --high 6000 --offset 1 --seconds 2","harmonics WAV --freq 1000","decay WAV --plot echoes.png","response FILE --hz 1000","compare A.wav B.wav --match out/b.wav","bench FILE --automate"],"units":"CLI uses actual numeric values without suffixes. Seconds for --at. Stereo float32 WAV."})
+        }
+        "host" => {
+            json!({"build":"wave build FILE [--out dist] creates Name.vst3, Name.component and Name.app. wave validate FILE [--out dist] loads both plugin formats in private hosts. No registration, GUI or speakers.","audio":"Mono or stereo float32. State per channel, reads causal. The host supplies actual parameter values at block boundaries. The kernel smooths at sample rate. Stable IDs support preset recall. Latency = 0 for process or FFT size for spectral.","editor":"WebKit 900×560 by default, resizable 640×400 to 2400×1600. Self-contained assets. Use wave snapshot FILE --time 2.2 for a real frame. The web player uses the same view and DSP, has its own transport and starts monitoring at -12 dB."})
         }
         "agent" => {
             json!({"small_queries":["symbols FILE","inspect FILE SYMBOL","affected FILE SYMBOL","references FILE SYMBOL","edit FILE SYMBOL --expr EXPR [--apply]","graph FILE"],"protocol":"serve • JSON-RPC lines over stdio. mcp • MCP tools. lsp • editor protocol.","details":"--fields metrics.peak,frames selects paths. Use --save FILE for full data without flooding context."})
         }
-        _ => anyhow::bail!("use guide syntax|dsp|spectral|ui|audio|agent"),
+        _ => anyhow::bail!("use guide syntax|dsp|spectral|ui|audio|host|agent"),
     };
     Ok(data)
 }

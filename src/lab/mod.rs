@@ -16,7 +16,7 @@ mod tones;
 
 pub use focus::{focus_stats, isolate};
 pub use spectral::{response, spectrogram, spectrum};
-pub use tones::harmonics;
+pub use tones::{carriers, harmonics};
 
 #[cfg(test)]
 mod tests;

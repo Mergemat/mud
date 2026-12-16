@@ -108,7 +108,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "emit" => (
             "FILE --out generated",
-            "Write the native kernel header, editor and parameter metadata to a directory. Build does this automatically.",
+            "Low-level SDK export for embedding Wave in another application. For plugin authoring, use inspect, probe, snapshot and build. The host already compiles the processor and embeds its editor.",
         ),
         "skill" => (
             "[syntax|dsp|spectral|ui|audio|agent]",
@@ -122,6 +122,22 @@ fn help(name: &str) -> (&'static str, &'static str) {
             "",
             "Check compiler, language services and plugin build prerequisites. Run wave setup if plugin_deps is false.",
         ),
+        "decay" => (
+            "WAV [--plot echoes.png]",
+            "Use render FILE --signal impulse --tail 5 --out echoes.wav first. Crossings measure remaining captured energy after onset, not extrapolated RT60. Fields regular_spacing_ms, crossings.db60.elapsed_ms, events.0.channel, tail.rms_dbfs, warnings. Retriggered peaks are heuristic. For room or delay timing use a clean impulse.",
+        ),
+        "validate" => (
+            "FILE [--out dist]",
+            "After build, load the local VST3 and AUv2 in separate process-local hosts. Checks code signature, name, code, controls, latency, bypass and state, compares 24,000 samples per channel with the raw 48 kHz kernel. Fields vst3.max_abs, au.max_abs, au.receipt. No DAW or Audio Unit registration. Only validate trusted bundles.",
+        ),
+        "probe" => (
+            "FILE --hz 440,3200,12000 --db -18,-6 --plot gain.png",
+            "Tests each sine independently or fits all at once with --together. --db is peak dBFS per tone. --vary id=0,0.5,1 tries three settings. Aligns latency, discards --warmup, then measures --seconds. rows.0.left.gain_db and phase_deg are relative to dry. THD and THD+N use the left channel for isolated tones only. No WAV files.",
+        ),
+        "sweep" => (
+            "FILE --vary mix=0,0.5,1 --input dry.wav",
+            "Compare a grid of controls on one loaded native kernel, reset per row. Repeat --vary id=a,b for additional dimensions. --plot grid.png draws levels and stereo by row. Default stimulus is ten seconds of demo. Latency compensated, --tail appends zeros. Use --fields ranges.lufs,ranges.true_peak_dbtp or --save grid.json for every row including width, clipped_samples and warnings.",
+        ),
         "setup" => (
             "",
             "Fetch the pinned JUCE archive and CMake and Ninja into the Wave tools cache. Requires local macOS compiler tools and Python 3. No DAW or shell configuration changes.",
@@ -131,6 +147,21 @@ fn help(name: &str) -> (&'static str, &'static str) {
 }
 
 pub fn describe(name: &str) -> Result<Value> {
+    if matches!(
+        name,
+        "start" | "syntax" | "dsp" | "spectral" | "ui" | "audio" | "host" | "agent"
+    ) {
+        let data = crate::query::skill(Some(name))?;
+        let msg = crate::text::format(
+            &crate::Action::Skill {
+                topic: Some(name.to_owned()),
+            },
+            &data,
+            None,
+            false,
+        );
+        return Ok(json!({"command":name,"text":msg,"topic":data}));
+    }
     let cli = Cli::command();
     let command = cli
         .find_subcommand(name)

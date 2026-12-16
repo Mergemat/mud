@@ -284,6 +284,45 @@ pub fn harmonics(samples: &[f32], rate: u32, fundamental: f64) -> Result<Value> 
     }))
 }
 
+/// Least-squares sine coefficients at the requested physical frequencies.
+/// Solve all carriers and DC together so one fractional cycle does not leak
+/// into an adjacent tone. Phase is in radians relative to the record center.
+pub fn carriers(samples: &[f32], rate: u32, hz: &[f64]) -> Result<Vec<(f64, f64)>> {
+    check_rate(rate)?;
+    check_finite(samples)?;
+    ensure!(!hz.is_empty() && hz.len() <= 64, "measure 1..64 tones");
+    let n = samples.len();
+    ensure!(
+        n >= 8 && n > 2 * hz.len(),
+        "more samples are needed to separate the tones"
+    );
+    let mut freq = vec![0.];
+    let mut re = vec![samples.iter().map(|&x| x as f64).sum::<f64>()];
+    let mut im = vec![];
+    for &h in hz {
+        let f = h / rate as f64;
+        ensure!(
+            f * n as f64 >= 3. && (0.5 - f) * n as f64 > 0.5,
+            "{h} Hz needs three cycles below Nyquist. Increase --seconds or --rate"
+        );
+        ensure!(
+            freq.iter().all(|&prev| (f - prev).abs() * n as f64 >= 0.5),
+            "tones near {h} Hz need a longer measurement or fewer overlapping frequencies"
+        );
+        freq.push(f);
+        let (a, b) = project(samples, f);
+        re.push(a);
+        im.push(b);
+    }
+    solve(n, &freq, &mut re, 1.)?;
+    solve(n, &freq[1..], &mut im, -1.)?;
+    Ok(re[1..]
+        .iter()
+        .zip(im)
+        .map(|(&a, b)| (a.hypot(b), a.atan2(b)))
+        .collect())
+}
+
 #[cfg(test)]
 mod report_tests {
     use super::*;
@@ -302,6 +341,31 @@ mod report_tests {
             .collect()
     }
 
+    #[test]
+    fn arbitrary_carriers_are_relative_to_the_capture_center() {
+        for n in [4093, 4096, 24001] {
+            let hz = [61.05, 1179.25, 1188.5, 13987.713];
+            let ph = [-0.9, 0.4, -2.1, 2.9];
+            let levels = [0.1, 0.4, 0.025, 0.25];
+            let a = (0..n)
+                .map(|i| {
+                    let t = (i as f64 - (n - 1) as f64 / 2.) / RATE as f64;
+                    let mut y = 0.125;
+                    for k in 0..hz.len() {
+                        y += levels[k] * (TAU * hz[k] * t + ph[k]).sin();
+                    }
+                    y as f32
+                })
+                .collect::<Vec<_>>();
+            let estimates = carriers(&a, RATE, &hz).unwrap();
+            for (i, (amp, p)) in estimates.into_iter().enumerate() {
+                assert!((levels[i] - amp).abs() < 1e-7);
+                assert!((ph[i] - p).abs() < 1e-6);
+            }
+            assert!(carriers(&a, RATE, &[801., 801.01]).is_err());
+            assert!(carriers(&a, RATE, &[0.]).is_err());
+        }
+    }
     fn near(value: &Value, expected: f64, tolerance: f64) {
         let actual = value.as_f64().unwrap();
         assert!(

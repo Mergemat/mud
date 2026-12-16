@@ -103,9 +103,14 @@ fn adapter(c: &Compiled, page: &str) -> Result<String> {
 pub fn emit(c: &Compiled, dir: &Path) -> Result<()> {
     let html = editor(c)?;
     write_file(&dir.join("plugin.hpp"), adapter(c, &html)?)?;
+    let mut model = crate::query::metadata(c)?;
+    model["editor_hash"] = json!(blake3::hash(html.as_bytes()).to_hex().as_str());
     write_file(&dir.join("editor.html"), html)?;
     write_file(&dir.join("kernel.hpp"), &c.header)?;
-    write_file(&dir.join("metadata.json"), serde_json::to_vec_pretty(c)?)?;
+    write_file(
+        &dir.join("metadata.json"),
+        serde_json::to_vec_pretty(&model)?,
+    )?;
     Ok(())
 }
 
@@ -306,4 +311,77 @@ fn frames(c: &Compiled, sets: &[String], replay: &Replay) -> Result<(Value, f64)
         packets.push(json!({"peak":peak,"scope":scope,"analysis":{"rate":wet.rate,"head":0,"data":STANDARD.encode(&data)}}));
     }
     Ok((json!(packets), end as f64 / wet.rate as f64))
+}
+
+/// Exercise the actual bundles in separate, process-local hosts. Inputs and
+/// references are generated in Rust, including the same untrimmed latency a
+/// DAW receives. No component installation or audio device is needed.
+pub fn validate(c: &Compiled, out: &Path) -> Result<Value> {
+    ensure!(
+        cfg!(target_os = "macos"),
+        "packaged validation currently requires macOS"
+    );
+    for ext in ["vst3", "component"] {
+        let product = out.join(format!("{}.{ext}", c.name));
+        ensure!(
+            product.is_dir(),
+            "missing {}. Run wave build first",
+            product.display()
+        );
+    }
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path();
+    emit(c, dir)?;
+    let mut signal = Audio::generate("demo", 0.5, 48000, 1000., 0.4, 1)?;
+    let noise = Audio::generate("noise", 0.5, 48000, 1000., 0.02, 723)?;
+    for (ch, data) in [&mut signal.left, &mut signal.right]
+        .into_iter()
+        .enumerate()
+    {
+        for (i, sample) in data.iter_mut().enumerate() {
+            *sample += noise.left[if ch == 0 { i } else { noise.frames() - 1 - i }];
+        }
+        data[0] += 0.22;
+    }
+    let dry = dir.join("in.wav");
+    let reference = dir.join("reference.wav");
+    signal.write(&dry)?;
+    let engine = crate::Engine::load(c)?;
+    let mut k = engine.prepare(signal.rate)?;
+    crate::audio::run(
+        &mut k,
+        &mut signal,
+        crate::audio::settings(c, &[])?,
+        128,
+        &[],
+        None,
+    )?;
+    ensure!(
+        k.faults() == 0,
+        "reference processor recovered {} non-finite values",
+        k.faults()
+    );
+    signal.write(&reference)?;
+    let resources = Resources::stage(sdk::VALIDATE)?;
+    let output = command_output(
+        Command::new("python3")
+            .arg("-B")
+            .arg(resources.file("host/check.py"))
+            .env("WAVE_TOOLS_DIR", sdk::toolchain()?)
+            .arg("--metadata")
+            .arg(dir.join("metadata.json"))
+            .arg("--input")
+            .arg(&dry)
+            .arg("--reference")
+            .arg(&reference)
+            .arg("--out")
+            .arg(out.canonicalize()?),
+    )?;
+    let report: Value =
+        serde_json::from_slice(&output.stdout).context("invalid product validation report")?;
+    ensure!(
+        report["ok"] == true && report["reference"] == true,
+        "product comparison failed"
+    );
+    Ok(report)
 }

@@ -37,6 +37,12 @@ pub const WEB: Files = files!(
     "web/engine.js",
     "web/worklet.js"
 );
+pub const VALIDATE: Files = files!(
+    "host/check.py",
+    "host/build.py",
+    "host/validate/CMakeLists.txt",
+    "host/validate/Probe.cpp"
+);
 const HOST: Files = files!(
     "host/CMakeLists.txt",
     "host/WaveHost.cpp",

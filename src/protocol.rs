@@ -83,6 +83,59 @@ fn shrink(v: &mut Value) {
                     map.entry("bins").or_insert(json!(n));
                 }
             }
+            if map.contains_key("together")
+                && map["count"] != 1
+                && let Some(Value::Array(rows)) = map.remove("rows")
+            {
+                // Compact form keeps measurements for several frequencies even
+                // under a small output budget. --fields reads the original rows.
+                let mut groups = Vec::new();
+                let mut table = Vec::new();
+                for row in rows.iter().take(8) {
+                    let group = row["series"].as_u64().unwrap_or_default() as usize;
+                    if group >= groups.len() {
+                        groups.push(json!([row["input_dbfs"], row["settings"]]));
+                    }
+                    table.push(json!([
+                        group,
+                        row["hz"],
+                        row["left"]["gain_db"],
+                        row["right"]["gain_db"],
+                        row["left"]["phase_deg"],
+                        row["thd_db"]
+                    ]));
+                }
+                map.insert("groups_dbfs_settings".into(), json!(groups));
+                map.insert(
+                    "columns".into(),
+                    json!(["group", "Hz", "L_dB", "R_dB", "L_deg", "THD_L_dB"]),
+                );
+                if table.len() < rows.len() {
+                    map.insert("rows_omitted".into(), json!(rows.len() - table.len()));
+                }
+                map.insert("table".into(), json!(table));
+            }
+            if map.contains_key("crossings") && map.contains_key("event_count") {
+                if let Some(Value::Object(drops)) = map.remove("crossings") {
+                    let compact = drops
+                        .into_iter()
+                        .map(|(k, r)| (k, r["elapsed_ms"].clone()))
+                        .collect::<serde_json::Map<_, _>>();
+                    map.insert("decay_ms".into(), Value::Object(compact));
+                }
+                if let Some(Value::Array(events)) = map.remove("events") {
+                    map.insert(
+                        "first_ms_channel_db".into(),
+                        json!(
+                            events
+                                .iter()
+                                .take(4)
+                                .map(|r| json!([r["elapsed_ms"], r["channel"], r["relative_db"]]))
+                                .collect::<Vec<_>>()
+                        ),
+                    );
+                }
+            }
             // Keep the measurements that let a caller pick the next query.
             if let Some(Value::Object(summary)) = map.get_mut("summary") {
                 if let Some(Value::Array(slices)) = summary.get_mut("slices") {
@@ -370,6 +423,19 @@ impl Display {
             "latency_samples",
             "saved",
             "plot",
+            "columns",
+            "groups_dbfs_settings",
+            "table",
+            "rows_omitted",
+            "count",
+            "ranges",
+            "clipped_settings",
+            "warnings",
+            "onset_s",
+            "event_count",
+            "regular_spacing_ms",
+            "decay_ms",
+            "first_ms_channel_db",
             "output",
             "arrays_omitted",
             "requested_hz",

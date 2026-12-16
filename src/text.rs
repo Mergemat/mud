@@ -117,6 +117,9 @@ pub fn format(action: &Action, v: &Value, fields: Option<&str>, full: bool) -> S
         Check { .. } => String::new(),
         Describe { .. } => s("text"),
         Setup => s("message"),
+        Decay { .. } => crate::decay::summary(v),
+        Probe(_) => crate::experiments::probe_text(v),
+        Sweep(_) => crate::experiments::sweep_text(v),
         Skill { topic } => match topic.as_deref().unwrap_or("start") {
             "start" => format!(
                 "{}\n{}\nwave guide {}\n{}",
@@ -250,6 +253,32 @@ pub fn format(action: &Action, v: &Value, fields: Option<&str>, full: bool) -> S
             s("after"),
             s("affected")
         ),
+        Validate { .. } => {
+            let mut out = format!(
+                "{}  {} Hz  {} frames  latency {} samples  {} controls",
+                s("name"),
+                s("rate"),
+                s("frames"),
+                s("latency_samples"),
+                s("parameters")
+            );
+            for (key, name) in [("vst3", "VST3"), ("au", "AUv2")] {
+                let p = &v[key];
+                let _ = write!(
+                    out,
+                    "\n{name}  peak error {:.3e}  state {}  bypass {}  {}",
+                    p["max_abs"].as_f64().unwrap_or_default(),
+                    val(p, "state"),
+                    val(p, "bypass"),
+                    if p["receipt"] == true {
+                        "build matched"
+                    } else {
+                        "legacy bundle, no receipt"
+                    }
+                );
+            }
+            out
+        }
         Emit { .. } => format!("{}  {}", path(&v["dir"]), s("files")),
         Build { .. } => array(&v["products"])
             .iter()

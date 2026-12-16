@@ -235,7 +235,7 @@ fn small_queries_expose_help_and_keep_json_opt_in() {
     fs::write(d.join("P.wave"), PLUGIN).unwrap();
     assert!(plain(d, &["check", "P.wave"]).is_empty());
     assert!(plain(d, &["inspect", "P.wave"]).contains("latency 256"));
-    for topic in ["syntax", "dsp", "spectral", "ui", "audio", "agent"] {
+    for topic in ["syntax", "dsp", "spectral", "ui", "audio", "host", "agent"] {
         let text = plain(d, &["guide", topic]);
         assert!(!text.starts_with('{') && !text.contains('…'));
         assert_eq!(text, plain(d, &["skill", topic]));
@@ -247,6 +247,10 @@ fn small_queries_expose_help_and_keep_json_opt_in() {
     fs::write(d.join("Example.wave"), example).unwrap();
     ok(d, &["check", "Example.wave"]);
     for name in [
+        "probe",
+        "sweep",
+        "decay",
+        "validate",
         "spectrum",
         "spectrogram",
         "focus",
@@ -541,4 +545,215 @@ fn real_audio_replay_reaches_the_embedded_editor_without_a_daw() {
         ],
     );
     assert!(!d.join("bad.png").exists());
+}
+
+#[test]
+fn simultaneous_probes_compensate_latency_and_resolve_fractional_frequencies() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    fs::write(d.join("P.wave"), PLUGIN).unwrap();
+    let flags = [
+        "probe",
+        "P.wave",
+        "--hz",
+        "417.31,1200.01,15876.25",
+        "--db",
+        "-26,-14",
+        "--together",
+    ];
+    let v = ok(
+        d,
+        &[&flags[..], &["--plot", "tones.svg", "--save", "tones.json"]].concat(),
+    );
+    assert_eq!(v["count"], 6);
+    assert_eq!(v["table"].as_array().unwrap().len(), 6);
+    assert!(
+        fs::read_to_string(d.join("tones.svg"))
+            .unwrap()
+            .contains("Measured gain")
+    );
+    let full: Value = serde_json::from_slice(&fs::read(d.join("tones.json")).unwrap()).unwrap();
+    assert_eq!(full["latency_samples"], 256);
+    assert_eq!(full["runs"], 2);
+    for row in full["rows"].as_array().unwrap() {
+        for ch in ["left", "right"] {
+            assert!((row[ch]["gain_db"].as_f64().unwrap() + 6.0206).abs() < 0.001);
+            assert!(row[ch]["phase_deg"].as_f64().unwrap().abs() < 0.001);
+        }
+    }
+    let one = ok(
+        d,
+        &[&flags[..], &["--fields", "rows.4.left.gain_db"]].concat(),
+    );
+    assert_eq!(
+        one["rows.4.left.gain_db"],
+        full["rows"][4]["left"]["gain_db"]
+    );
+    assert!(plain(d, &flags).len() <= 1024);
+    let section = ok(
+        d,
+        &[
+            "probe",
+            "P.wave",
+            "--vary",
+            "amount=0.5,0,1",
+            "--hz",
+            "997.3",
+            "--full",
+        ],
+    );
+    assert!(section["rows"][1]["right"]["gain_db"].is_null());
+    assert!(
+        section["rows"][2]["left"]["gain_db"]
+            .as_f64()
+            .unwrap()
+            .abs()
+            < 0.001
+    );
+    assert!(section["rows"][2]["thdn_db"].as_f64().unwrap() < -105.);
+    for options in [
+        vec!["--hz", "0"],
+        vec!["--hz", "24000"],
+        vec!["--hz", "900,900.2", "--together"],
+        vec!["--vary", "amount=0,2"],
+        vec!["--set", "amount=0.4", "--vary", "amount=0.2,0.5"],
+        vec!["--set", "amount=0.5", "--set", "amount=0.1"],
+        vec!["--db", "-500"],
+        vec![
+            "--seconds",
+            "60",
+            "--rate",
+            "192000",
+            "--vary",
+            "amount=0,0.1,0.2,0.3,0.4",
+        ],
+    ] {
+        fail(d, &[&["probe", "P.wave"][..], options.as_slice()].concat());
+    }
+}
+#[test]
+fn independent_grid_matches_wavs_and_resets_state() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    fs::write(
+        d.join("G.wave"),
+        r#"plugin G "Grid" {
+        param level: Float = 0.5 in 0..3 smooth 10ms;
+        param mix: Float = 0.5 in 0..1;
+        state z = 0;
+        process { z = input + 0.8*z; output = level*lerp(input,z,mix); }
+    }"#,
+    )
+    .unwrap();
+    ok(
+        d,
+        &["generate", "demo", "--seconds", "0.6", "--out", "dry.wav"],
+    );
+    let args = [
+        "sweep",
+        "G.wave",
+        "--input",
+        "dry.wav",
+        "--vary",
+        "level=0.2,0.4,3,0.2",
+        "--vary",
+        "mix=0,0.6",
+    ];
+    let v = ok(d, &[&args[..], &["--plot", "grid.svg", "--full"]].concat());
+    assert_eq!(v["count"], 8);
+    assert_eq!(v["rows"][1], v["rows"][7]);
+    assert!(v["clipped_settings"].as_u64().unwrap() > 0);
+    assert!(v["ranges"]["lufs"]["min"][0].is_number());
+    let w = ok(
+        d,
+        &[
+            "render",
+            "G.wave",
+            "--input",
+            "dry.wav",
+            "--set",
+            "level=0.4",
+            "--set",
+            "mix=0.6",
+            "--out",
+            "wet.wav",
+            "--full",
+        ],
+    );
+    for key in ["rms_dbfs", "peak", "true_peak_dbtp", "lufs", "correlation"] {
+        assert_eq!(w["metrics"][key], v["rows"][3][key]);
+    }
+    assert!(
+        fs::read_to_string(d.join("grid.svg"))
+            .unwrap()
+            .contains("Parameter sweep")
+    );
+    assert!(plain(d, &args).len() <= 1024);
+    fail(d, &["sweep", "G.wave"]);
+    fail(
+        d,
+        &[
+            "sweep",
+            "G.wave",
+            "--vary",
+            "level=1,0",
+            "--input",
+            "dry.wav",
+            "--amp",
+            "0.8",
+        ],
+    );
+}
+#[test]
+fn echo_spacing_and_decay_from_rendered_impulse() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    fs::write(
+        d.join("E.wave"),
+        r#"plugin E "Etst" {
+        buffer buf = 200ms;
+        process {
+            let echo = read(buf,100ms);
+            write(buf,input+0.5*echo);
+            output = input+0.5*echo;
+        }
+    }"#,
+    )
+    .unwrap();
+    ok(
+        d,
+        &[
+            "render",
+            "E.wave",
+            "--signal",
+            "impulse",
+            "--seconds",
+            "2",
+            "--out",
+            "ir.wav",
+        ],
+    );
+    let v = ok(d, &["decay", "ir.wav", "--plot", "decay.svg", "--full"]);
+    assert_eq!(v["regular_spacing_frames"], 4800.);
+    assert_eq!(v["events"][1]["frame"], 4800);
+    assert!((v["crossings"]["db60"]["elapsed_ms"].as_f64().unwrap() - 900.).abs() < 0.1);
+    assert!(
+        fs::read_to_string(d.join("decay.svg"))
+            .unwrap()
+            .contains("Remaining energy")
+    );
+    let short = ok(d, &["decay", "ir.wav"]);
+    assert_eq!(short["regular_spacing_ms"], 100.);
+    assert!(short["decay_ms"]["db60"].is_number());
+    assert!(plain(d, &["decay", "ir.wav"]).len() <= 1024);
+    assert_eq!(
+        plain(d, &["describe", "spectral"]),
+        plain(d, &["guide", "spectral"])
+    );
+    assert!(
+        fail(d, &["validate", "E.wave"])["message"]
+            .as_str()
+            .unwrap()
+            .contains("build")
+    );
 }
