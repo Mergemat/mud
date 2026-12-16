@@ -111,8 +111,8 @@ fn help(name: &str) -> (&'static str, &'static str) {
             "Low-level SDK export for embedding Wave in another application. For plugin authoring, use inspect, probe, snapshot and build. The host already compiles the processor and embeds its editor.",
         ),
         "skill" => (
-            "[syntax|dsp|spectral|ui|audio|agent]",
-            "Get one authoring topic. Use wave describe COMMAND for an individual operation or --json --full to include its argument schema.",
+            "[topics|TERM]",
+            "Read one authoring section. Try wave guide delay, wave guide Wave.onAudio or wave guide presets. Use wave describe COMMAND for flags and output.",
         ),
         "describe" => (
             "COMMAND",
@@ -149,7 +149,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
 pub fn describe(name: &str) -> Result<Value> {
     if matches!(
         name,
-        "start" | "syntax" | "dsp" | "spectral" | "ui" | "audio" | "host" | "agent"
+        "start" | "syntax" | "dsp" | "spectral" | "audio" | "host" | "agent"
     ) {
         let data = crate::query::skill(Some(name))?;
         let msg = crate::text::format(

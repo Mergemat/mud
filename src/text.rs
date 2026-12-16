@@ -163,6 +163,7 @@ pub fn format(action: &Action, v: &Value, fields: Option<&str>, full: bool) -> S
                     .collect::<Vec<_>>()
                     .join("\n")
             ),
+            _ if v["text"].is_string() => s("text"),
             _ => all(v),
         },
         New { .. } => format!("{}  {}", path(&v["source"]), s("code")),

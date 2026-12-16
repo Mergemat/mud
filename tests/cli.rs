@@ -1502,3 +1502,32 @@ fn compact_snapshot_preserves_css_size_and_can_skip_image_io() {
     );
     assert!(!d.join("unused.png").exists());
 }
+
+#[test]
+fn installed_guide_answers_without_opening_pages_or_generated_code() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    for (term, answer) in [
+        ("Wave.onSpectrum", "2,049 bins"),
+        ("Wave.set", "clamps"),
+        ("preset", "bank.json"),
+        ("attack", "--window"),
+        ("volume", "mute"),
+        ("bpm", "quarter-note"),
+        ("loudness", "lufs"),
+        ("onAudio", "4,096-sample"),
+        ("history", "advanceFrames"),
+        ("delay", "buffer memory"),
+        ("spread", "8448"),
+        ("oversampling", "oversample 4"),
+    ] {
+        let text = plain(d, &["guide", term]);
+        assert!(text.contains(answer), "{term}: {text}");
+        let obj = ok(d, &["guide", term]);
+        assert_eq!(text.trim(), obj["text"].as_str().unwrap().trim());
+        assert!(obj.get("truncated").is_none());
+    }
+    assert!(plain(d, &["describe", "ui"]).contains("--out"));
+    fail(d, &["guide", "not-a-wave-question"]);
+    assert_eq!(fs::read_dir(d).unwrap().count(), 0);
+}

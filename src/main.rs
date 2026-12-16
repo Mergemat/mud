@@ -4,6 +4,7 @@ mod decay;
 mod demo;
 mod describe;
 mod experiments;
+mod guide;
 mod listening;
 mod native;
 mod plots;
@@ -32,7 +33,7 @@ use wave::{compiler, lab};
     about = "Compile, audition and measure Wave effects. Run wave guide to start",
     override_help = "Wave 0.1   wave <command> [options]
 
-Start     guide [syntax|dsp|spectral|audio|ui|host|agent]   describe COMMAND
+Start     guide [syntax|dsp|spectral|ui|audio|topics|TERM]   describe COMMAND
           new Name.wave   doctor   setup
 Source    check   inspect   symbols   graph   affected   references   edit
 Audio     generate   render   audition   listen   focus   analyze   spectrum   spectrogram
@@ -59,7 +60,7 @@ enum Action {
         #[arg(long)]
         code: Option<String>,
     },
-    /// Short language and tool reference
+    /// Read one topic, API or language term. Use guide topics for the index
     #[command(visible_alias = "guide")]
     Skill { topic: Option<String> },
     /// Usage, outputs and interpretation for one operation

@@ -1,13 +1,7 @@
 # Wave
 
-Wave is a typed language for real-time audio effects. Run the installed `wave` command in your own project directory.
+Create a typed audio effect in this project with the installed `wave` command.
 
-Start with the [authoring skill](SKILL.md). Use `wave guide` for a quick tour or `wave describe COMMAND` for one operation.
+Start with the [authoring skill](SKILL.md). For one question use `wave guide TERM`. Try `wave guide delay`, `wave guide Wave.onSpectrum` or `wave guide presets`. Each returns one section. `wave guide topics` lists the index. Use `wave describe COMMAND` for flags and result fields.
 
-- [Language](language.md) explains sample processing, types, functions and state.
-- [Spectral DSP](spectral.md) explains complex FFT bins, state and latency.
-- [Views](views.md) covers the full-rate audio bridge, WebGL and testing.
-- [Measurements](audio.md) covers listening, overlays, tone probes, sweeps and echo timing.
-- [Products](products.md) covers local builds, offline playback and host validation.
-
-`wave doctor` reports build support. Checking and rendering work offline with the Mac compiler tools. On a new machine `wave setup` prepares native packaging. A first web build may download the WASI SDK.
+Longer references cover the [language](language.md), [spectral DSP](spectral.md), [custom views](views.md), [measurements](audio.md) and [builds](products.md).

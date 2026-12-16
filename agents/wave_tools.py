@@ -124,7 +124,8 @@ def tool(command, title, description, fields, required=(), outputs=None):
 tool("capabilities", "Discover Wave", "Query the installed Wave CLI, available tools and local resource limits.",
      {}, outputs=dict(cli="object", limits="object", tools="array"))
 tool("skill", "Read the Wave reference", "Get built-in examples, language syntax and DSP or tooling conventions.",
-     dict(topic=string("Reference topic.", enum=["start", "syntax", "dsp", "spectral", "host", "ui", "audio", "agent"], default="start")))
+     dict(topic=string("Topic or API name, e.g. dsp, Wave.onSpectrum, presets. List with topics.",
+                       pattern=r"^[A-Za-z0-9][A-Za-z0-9_ .-]{0,95}$", default="start")))
 tool("describe", "Explain a Wave command", "Get examples and measurement conventions for one CLI command. This only returns help. Use tools/list for MCP-specific inputs.",
      dict(command=string("CLI command, e.g. spectrum or audition.", pattern=r"^[a-z][a-z0-9-]{0,63}$"),
           details=dict(type="boolean", default=False, description="Include CLI arguments and defaults.")),

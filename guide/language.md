@@ -1,4 +1,6 @@
-# Language
+# Wave language
+
+## Sample example
 
 ```wave
 plugin Level "Wlvl" {
@@ -11,29 +13,43 @@ plugin Level "Wlvl" {
 }
 ```
 
+## Parameter labels
+
 The plugin name is an ASCII identifier. Give each effect its own four-character alphanumeric code starting with an uppercase letter. Keep this code and all parameter IDs stable across releases. An optional host-facing label follows the ID, e.g. `param timeL "Time L": ms = 200ms in 1ms..500ms;`. Renaming the label preserves automation. Use `timeL` for code, state, the CLI and `Wave.set`. Names are unique, 1–31 ASCII letters, digits, spaces or `_+/-%.()#&` with no outer spaces. Without a label, the ID is displayed. Use semicolons and `//` comments.
 
-## Sample model
+## Input channels and taps
 
 For per-frequency control, use a [spectral block](spectral.md). In a sample processor, `process` runs for each frame, once per channel. `input` and `other` are the original samples on this channel and the opposite channel. In mono they are equal. `channel` is 0 or 1. `samplerate` is in Hz. `pi` and `tau` are constants. Assign one Float to `output`. A named `observe` binds a value like a let and makes it available to the renderer's `--tap` option.
 
+## State and smoothing
+
 Declare `state previous = 0;` at plugin scope. In the processor, copy it with `let old = previous;` before updating `previous = input;`. Each channel owns its own state. A state assignment takes effect immediately. A let binding is immutable. Parameter values move linearly over the specified smoothing interval after the first block. The first block starts at the requested values.
+
+## Delay buffer
 
 Declare `buffer memory = 2s;` at plugin scope. Read with `let sample = read(memory, 40ms);` and advance once per frame with `write(memory, input);`. Tap ages interpolate linearly between samples and clamp to 1 sample through the declared length. Age 1 means the most recent write. Read before writing for a conventional delay. Declare `tail 3s;` to report the time a host should allow for decay.
 
-## Arithmetic
+## Units
 
 - Types are `Float`, `Bool`, `Hz`, `ms` and `dB`. Write `1.5`, `true`, `440Hz`, `20ms`, `1s`, `-3dB`. Seconds become milliseconds. Parameters are numeric. Use unit suffixes in ranges, too.
 - Add, subtract, compare or take the remainder of like units. Scale by a Float. Divide like units for a Float, e.g. `cutoff / samplerate`. Multiplying Hz by ms gives cycles. `1 / rate` for a frequency gives a period in ms. Divide by `1Hz`, `1dB` or `1ms` to get a plain number.
+
+## Math, gain and phasor
+
 - `gain(db)` converts dB to amplitude. `phasor(rate)` uses a frequency in Hz and returns a phase in [0, 1). Each call site owns a phase. Use `sin(tau * phasor(rate))` for a sine.
 - Math includes `abs min max clamp lerp sqrt exp exp2 log log2 log10 pow cos sin tan atan atan2 tanh floor ceil round fract`. Use `select(condition, yes, no)` for a choice. Both branches evaluate, so guard divisors and logarithms at their inputs.
+
+## Functions
+
 - Pure functions can take typed arguments and use lets, e.g. `fn square(x: Float) -> Float { return x * x; }`. Pass parameters and state as arguments. In sample mode pass signals explicitly, too. Spectral functions can read immutable FFT inputs. There are no loops, recursion, allocation or file access in the processor.
+
+## Includes and edits
 
 For separate files, put `include "Model.wave";`, `include "Processor.wave";` and optionally `view "View.html";` inside the plugin. Included files contain declarations without the plugin wrapper. Paths stay inside the plugin directory. Check the entry file.
 
 Query dependencies with `wave references FILE NAME` or `wave affected FILE NAME`. Preview a new let, observe or output expression with `wave edit FILE NAME --expr 'input * 0.5'`. Add `--apply` to write the checked edit. `--expect 'input'` requires an unchanged prior expression.
 
-## Host tempo
+## Tempo
 
 `beat` is the current quarter-note duration in ms. `bpm` is a Float. `hasTempo` is true when the host supplies a valid tempo. These names also work in spectral processors and functions. Without host tempo, `beat` is 500 ms and `bpm` is 120. A DAW or wrapper can provide a default tempo. Avoid using these names for your own variables.
 
@@ -49,6 +65,8 @@ plugin Repeat "Wrpt" {
     }
 }
 ```
+
+## Beat automation
 
 A quarter note is `beat`, a dotted eighth `beat * 0.75`, and an eighth-note triplet `beat / 3`. Buffer limits still apply. The host updates once per block. Smooth abrupt changes in the processor when needed. `--bpm 96` simulates a host during render, audition, probe, sweep, response, snapshot, bench and web playback. Use `--at 1:@bpm=120` or `--at 2:@bpm=off` with render or audition. CLI tempo accepts 1 to 1,000 BPM.
 

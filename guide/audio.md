@@ -1,10 +1,20 @@
-# Audio
+# Wave audio
+
+## Audition
 
 Start with `wave audition FILE` (substitute the entry path). This runs a ten-second demo or `--input source.wav` and compensates declared processing latency. Each pass gets a new directory. Listen to `clip.wav` for dry then level-matched wet around the largest residual. Open `spectrum.png` for reference versus effect, stereo phase, coherence and mono loss, `time.png` for a stereo spectrogram with event markers, `levels.png` for both channels or `change.png` for continuous stereo Δ dB and a time–frequency map of B−A. `report.json` records measurements and settings. Use `--out` with a new or empty directory.
 
+## Loudness
+
+`wave analyze wet.wav --plot levels.png` reads integrated `lufs`, the final complete 400 ms and 3 s windows (`momentary_lufs` and `short_term_lufs`), `lra_lu` and `true_peak_dbtp`. A short or silent clip can return null. `peak_dbfs` measures sample peaks. True peaks use 4× interpolation below 96 kHz, 2× below 192 kHz and sample peaks at 192 kHz. Check `clipped_samples` and the dry/wet level change before judging timbre. Use `--at 0.75,1.25` for points on the timeline.
+
+## Plots
+
 Every standalone measurement accepts `--plot figure.png` or `--plot figure.svg`. Ask `wave describe NAME` about its units and output fields. Default text is bounded to 1 KiB. `wave focus wet.wav --low 3000 --high 7000 --offset 0.4 --seconds 0.5 --out s.wav` isolates a frequency range for listening and reports the retained energy. Its FFT mask has a four-bin transition on each side.
 
-Replace FILE with the plugin entry path. The CLI accepts physical parameter values without unit suffixes. All time flags use seconds. Repeated `--set` and `--at` flags set initial values and exact automation times. WAV output is stereo float32.
+## Render
+
+Replace FILE with the plugin entry path. The CLI accepts physical parameter values without unit suffixes. Time flags use seconds unless named `-ms`. Repeated `--set` and `--at` flags set initial values and exact automation times. WAV output is stereo float32.
 
 ```sh
 wave generate demo --seconds 10 --out out/dry.wav
@@ -14,6 +24,11 @@ wave analyze out/matched.wav --at 0.25,1.2 --plot out/levels.png
 wave listen out/matched.wav --offset 1 --seconds 3 --out out/clip.wav
 wave render FILE --signal sine --freq 1000 --amp 0.25 --out out/tone.wav
 wave harmonics out/tone.wav --freq 1000
+```
+
+## Frequency plots
+
+```sh
 wave spectrum out/tone.wav --hz 3000
 wave spectrum out/wet.wav --channel stereo --against out/dry.wav --hz 3000,16000 --plot out/fft.png
 wave spectrogram out/wet.wav --at 0.5,1.25 --hz 3000,16000 --plot out/time.png
@@ -21,11 +36,19 @@ wave response FILE --hz 1000
 wave bench FILE --rate 48000 --block 128 --automate
 ```
 
+## Stereo spectrum
+
 `spectrum` and `spectrogram` accept `--channel stereo` to average power across both channels. The default is left. For phase issues, use `wave spectrum file.wav --channel stereo --hz 80,440,5000`. `rl_phase_deg` is R−L, `coherence` is magnitude squared. Low coherence makes phase hard to interpret. `mono_loss_db` measures loss when listening to (L+R)/2. `mono_null` flags cancellation. Query `--fields stereo.worst_fold` for the worst bin above the signal gate.
+
+## Spectrogram
 
 Read a precise spot with `--fields points.0.time_s,points.0.hz,points.0.dbfs`. Spectrogram points are the nearest measured cells, in time then frequency order. Check `covered` when windows are sparse. `analyze --at` returns local peak, RMS, correlation, width and trailing 400 ms LUFS over time. Use `--fields history.loudest_momentary` for the loudest window.
 
+## Signals
+
 Sources include impulse, sine, two-tone, sweep, noise, pink, square, silence and an original stereo demo. Set `--tail` to append silence, or `--tap NAME` to monitor a declared observation. Analysis reports integrated loudness, true peak, correlation and clipping. Match scales B to the loudness of A and can exceed full scale. Listen at a comfortable level. Compare assumes aligned signals. Find cuts in `detail.loss`, added energy in `detail.gain` and the strongest B−A event in `detail.peak`. `points.0.hz` reports the measured bin. `--save` keeps every bin. Response is a finite dual-mono impulse measurement. A nonlinear or modulated effect has no single fixed transfer function. Harmonics requires a steady tone. Benchmark times cover the native stereo kernel.
+
+## Tests
 
 Optional `Name.test.json` sits beside `Name.wave`. Each case specifies an input and inclusive metric bounds. Adapt the bounds to your effect.
 
@@ -35,9 +58,11 @@ Optional `Name.test.json` sits beside `Name.wave`. Each case specifies an input 
 
 Use dotted keys for nested numeric results, such as dynamics.balance_db or band_power_fractions.3. The latency_samples metric reports declared delay. Add "align": true to the case to compensate FFT or oversampling delay. Set `bpm` to simulate host tempo. Additional case keys are `rate`, `block`, `amp`, `freq`, `tap`, `set` (array, e.g. `["level=-3"]`) and `at` (array, e.g. `["1:level=-6"]`). Use `wave test FILE` to run all cases plus the built-in checks.
 
+## Fields
+
 `--json` selects JSON, `--json --full` expands raw arrays. `--fields metrics.lufs,metrics.true_peak_dbtp` selects render metrics. For `analyze` the same fields are top level. Use `--save out/file.json` to keep full precision without dumping bins into chat.
 
-## Compare settings in a single invocation
+## Experiments
 
 ```sh
 wave probe FILE --hz 440,3200,12000,16000 --db -24,-12 --plot out/gain.png
@@ -50,18 +75,38 @@ wave decay out/ir.wav --plot out/decay.png
 wave decay out/ir.wav --period-ms 410 --start-ms 400 --plot out/repeats.png
 ```
 
+## Probe
+
 - `probe` settles for 0.25 s and measures 0.25 s after compensating declared latency. Use `--warmup` and `--seconds` to change this. A regression at each exact frequency gives left and right gain and phase. `--db` is peak dBFS per sine. Separate passes also return left-channel THD and THD+N in dB relative to the fundamental. `--together` fits simultaneous sines jointly. Their sum can exceed full scale. Use the same tone set at several levels for dynamic processors. `--fields rows.1.left.gain_db,rows.1.right.gain_db` selects the second measurement.
+
+## Attack windows
+
 - Use `--window START..END,START..END` in seconds to compare an attack and a held note. Each interval includes its first sample and excludes its last. `probe` drives continuously from t=0 through all intervals. Use windows in place of `--warmup` and `--seconds`. Explicit frequencies need at least three cycles per interval. For several rates `--rate 44100,48000,192000` runs the same tone set below their shared Nyquist. Rows follow rate, level, setting, interval, then frequency.
+
+## Compare
+
 - `compare` with `--window` measures actual RMS gain (B/A) on aligned recordings, plus L, R, mid, side, peak, difference and correlation. Select `--fields windows.0.gain_db,windows.1.gain_db` or `windows.0.a.peak_dbfs`. A silent numerator or denominator makes gain null. Local queries skip file-wide analysis unless you ask for it with `--hz`, `--plot`, `--match`, `--save`, `--full` or other fields.
+
+## Sweep
+
 - `sweep` runs the same input across control settings. Use your own parameter names in `--vary`. Each repeated flag adds a dimension. Both commands support `--set id=value` and `--vary id=a,b,c`. They reset the processor between conditions. `sweep` reports loudness, peak, stereo and clipping extremes. `--save` keeps every row. The default input is the ten-second stereo demo.
+
+## Decay
+
 - `decay` measures the peaks and energy remaining in a recording. Use an impulse to see individual echoes. Read `regular_spacing_ms`, `events.0.time_s` (absolute), `crossings.db60.elapsed_ms` (from onset), and `warnings`. If the recording ends while still active, render more tail. For diffuse echoes, measure fixed intervals with `--period-ms`. Use `periods.0.balance_db` (right minus left), `periods.0.crest_db`, `periods.0.centroid_hz` and `periods.1.step_db` (RMS change). `--start-ms` counts from the file start.
 
-For all three, `--plot` is optional. In JSON summaries `probe` uses a compact `table` for several measurements. Its first column indexes `groups_dbfs_settings`. For rate and time grids it indexes `groups_dbfs_settings_rate_start_s_end_s`. `decay_ms` abbreviates the full `crossings` object. `--fields`, `--save` and `--json --full` use the full result.
+## Tables
 
-## Named settings over several inputs
+For these commands, `--plot` is optional. In JSON summaries `probe` uses a compact `table` for several measurements. Its first column indexes `groups_dbfs_settings`. For rate and time grids it indexes `groups_dbfs_settings_rate_start_s_end_s`. `decay_ms` abbreviates the full `crossings` object. `--fields`, `--save` and `--json --full` use the full result.
+
+## Presets
 
 ```sh
 wave sweep FILE --presets bank.json --input keys.wav --input drums.wav --clips out/pairs --save out/matrix.json
 ```
 
-Use `[{"name":"Dry","set":{"mix":0}},{"name":"Wet","set":{"mix":1}}]` in `bank.json`. Each `set` is a map of IDs to physical values. Missing controls stay at defaults. A fixed `--set` can supply an ID absent from the whole bank. Choose named presets or a `--vary` grid. You can mix WAVs with generated audio in the same batch, e.g. `--input keys.wav --signal demo --signal pink --signal two-tone`. WAVs run first in their input order at the file rates, then generated signals run in their signal order. In a mixed batch `--amp`, `--freq`, `--seed` and `--rate` apply to generated audio. `--seconds` and `--tail` apply to every source. Each row starts with a reset. Rows follow input order, then bank order. `--clips` needs a new directory. `001-002.wav` plays input 1 dry then matched through preset 2, centered near the dry peak. Query `--fields ranges.lufs_delta,clipped_settings,faults` to find gain changes and faults. `lufs_delta` is wet minus dry, `match_gain_db` is the adjustment applied to wet during audition. A short clip uses RMS if integrated loudness is unavailable. `--save` includes every row in `rows`.
+Use `[{"name":"Dry","set":{"mix":0}},{"name":"Wet","set":{"mix":1}}]` in `bank.json`. Each `set` is a map of IDs to physical values. Missing controls stay at defaults. A fixed `--set` can supply an ID absent from the whole bank. Choose named presets or a `--vary` grid. You can mix WAVs with generated audio in the same batch, e.g. `--input keys.wav --signal demo --signal pink --signal two-tone`. WAVs run first in their input order at the file rates, then generated signals run in their signal order. In a mixed batch `--amp`, `--freq`, `--seed` and `--rate` apply to generated audio. `--seconds` and `--tail` apply to every source.
+
+## Clips
+
+Each row starts with a reset. Rows follow input order, then bank order. `--clips` needs a new directory. `001-002.wav` plays input 1 dry then matched through preset 2, centered near the dry peak. Query `--fields ranges.lufs_delta,clipped_settings,faults` to find gain changes and faults. `lufs_delta` is wet minus dry, `match_gain_db` is the adjustment applied to wet during audition. A short clip uses RMS if integrated loudness is unavailable. `--save` includes every row in `rows`.

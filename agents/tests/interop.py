@@ -132,6 +132,9 @@ async def exercise(client, root, live, all_tools):
             assert [(p["id"], p["smooth_ms"]) for p in records] == [(f"p{i}", i+1) for i in range(24)]
     symbol = await call("inspect", path=plugin, symbol="level")
     assert "audio" in await call("skill", topic="host")
+    if live:
+        guide = await call("skill", topic="Wave.onSpectrum")
+        assert guide["source"] == "views.md" and "2,049 bins" in guide["text"]
     await call("test", path=plugin)
     probe = await call("probe", path=plugin, hz=[997, 3200], db=[-12, -6], together=True,
                        vary={"level": [0.25, 0.5]}, set={"scale": 0.5}, bpm=90, plot=True)
