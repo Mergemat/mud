@@ -323,13 +323,18 @@ pub fn format(action: &Action, v: &Value, fields: Option<&str>, full: bool) -> S
             .join("\n"),
         Ui { .. } | Web { .. } => dst(),
         Snapshot { .. } => format!(
-            "{}  {}×{}  {} controls  {} unlabeled  {} errors{}",
+            "{}  {}×{}  {} controls  {} unlabeled  {} errors{}{}",
             dst(),
             v["geometry"]["width"],
             v["geometry"]["height"],
             v["accessibility"]["controlCount"],
             array(&v["accessibility"]["unlabeled"]).len(),
             array(&v["errors"]).len(),
+            if let Some(count) = v["audio_updates"].as_u64() {
+                format!("  {count} audio updates to {}s", f("audio_time_s"))
+            } else {
+                String::new()
+            },
             if v["script"].is_null() {
                 String::new()
             } else {

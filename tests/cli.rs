@@ -536,6 +536,38 @@ fn real_audio_replay_reaches_the_embedded_editor_without_a_daw() {
     assert_eq!(m["frames"], 4096);
     assert_eq!(m["rate"], 48000);
     assert_eq!(m["count"], 6);
+    assert_eq!(v["audio_updates"], 6);
+    let live = ok(
+        d,
+        &[
+            "snapshot",
+            "P.wave",
+            "--input",
+            "dry.wav",
+            "--history",
+            "3",
+            "--script",
+            "read.js",
+            "--out",
+            "long.png",
+            "--full",
+        ],
+    );
+    assert_eq!(live["script"]["count"], 12);
+    assert_eq!(live["audio_updates"], 12);
+    for duration in ["0", "NaN", "6.1"] {
+        fail(
+            d,
+            &[
+                "snapshot",
+                "P.wave",
+                "--history",
+                duration,
+                "--out",
+                "bad.png",
+            ],
+        );
+    }
     assert!((m["before"].as_f64().unwrap() + 6.0206).abs() < 0.01);
     assert!((m["after"].as_f64().unwrap() + 12.0412).abs() < 0.01);
     fail(

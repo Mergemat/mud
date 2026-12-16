@@ -200,11 +200,17 @@ pub fn snapshot(
     let page = dir.path().join("editor.html");
     let mut view = editor(c)?;
     let mut at = None;
-    if replay.bpm.is_some() || replay.input.is_some() || replay.time.is_some() {
+    let mut count = 0;
+    if replay.bpm.is_some()
+        || replay.input.is_some()
+        || replay.time.is_some()
+        || replay.history.is_some()
+    {
         if let Some(path) = &replay.input {
             crate::protect(path, out)?;
         }
         let (packets, time) = frames(c, sets, replay)?;
+        count = packets.as_array().unwrap().len();
         at = Some(time);
         // Data comes only from finite float samples and base64.
         write!(
@@ -223,6 +229,9 @@ pub fn snapshot(
         .arg(width.to_string())
         .arg("--height")
         .arg(height.to_string());
+    if count > 60 {
+        cmd.arg("--timeout").arg("45");
+    }
     for s in sets {
         crate::audio::assignment(c, s)?;
         cmd.arg("--set").arg(s);
@@ -235,6 +244,7 @@ pub fn snapshot(
         serde_json::from_slice(&answer.stdout).context("invalid UI runner response")?;
     if let Some(time) = at {
         v["audio_time_s"] = json!(time);
+        v["audio_updates"] = json!(count);
     }
     Ok(v)
 }
@@ -250,9 +260,17 @@ pub struct Replay {
     /// End time of the display in seconds. Without --input uses the demo
     #[arg(long)]
     time: Option<f64>,
+    /// Replay up to 6 seconds of analyzer history (30 updates/s, default 0.2)
+    #[arg(long)]
+    history: Option<f64>,
 }
 fn frames(c: &Compiled, sets: &[String], replay: &Replay) -> Result<(Value, f64)> {
     use base64::{Engine, engine::general_purpose::STANDARD};
+    let history = replay.history.unwrap_or(0.2);
+    ensure!(
+        history > 0. && history <= 6.,
+        "history must be greater than zero and at most 6 seconds"
+    );
     let mut dry = if let Some(file) = &replay.input {
         Audio::read(file)?
     } else {
@@ -261,7 +279,8 @@ fn frames(c: &Compiled, sets: &[String], replay: &Replay) -> Result<(Value, f64)
     let end = if let Some(t) = replay.time {
         crate::audio::num_frames(t, dry.rate)?
     } else {
-        dry.frames().min(dry.rate as usize)
+        dry.frames()
+            .min((f64::from(dry.rate) * history.max(1.)).round() as usize)
     };
     ensure!(end <= dry.frames(), "snapshot time lies past the audio");
     let mut wet = dry.clone();
@@ -286,11 +305,16 @@ fn frames(c: &Compiled, sets: &[String], replay: &Replay) -> Result<(Value, f64)
     );
     let mut packets = Vec::new();
     const N: usize = 4096;
-    let hop = wet.rate as usize / 30;
-    for i in (0..6).rev() {
-        let Some(stop) = end.checked_sub(i * hop).filter(|n| *n > 0) else {
+    let updates = (history * 30.).ceil() as usize;
+    // Round total elapsed samples, rather than accumulating drift at
+    // rates that are not multiples of 30 Hz.
+    let ago = |i: usize| end.saturating_sub((i * wet.rate as usize + 15) / 30);
+    for i in (0..updates).rev() {
+        let stop = ago(i);
+        if stop == 0 {
             continue;
-        };
+        }
+        let prev = ago(i + 1);
         let start = stop.saturating_sub(N);
         let mut data = Vec::with_capacity(16 * N);
         let mut peak = [0f32; 2];
@@ -303,9 +327,7 @@ fn frames(c: &Compiled, sets: &[String], replay: &Replay) -> Result<(Value, f64)
                 data.extend_from_slice(&x.to_le_bytes());
             }
             if channel > 1 {
-                peak[channel - 2] = signal[stop.saturating_sub(hop)..stop]
-                    .iter()
-                    .fold(0f32, |p, x| p.max(x.abs()));
+                peak[channel - 2] = signal[prev..stop].iter().fold(0f32, |p, x| p.max(x.abs()));
             }
         }
         let stride = (wet.rate as f64 / 24000.).round().max(1.) as usize;
@@ -318,7 +340,7 @@ fn frames(c: &Compiled, sets: &[String], replay: &Replay) -> Result<(Value, f64)
             .collect::<Vec<_>>();
         packets.push(json!({"peak":peak,"scope":scope,"bpm":replay.bpm,"analysis":{"rate":wet.rate,"head":0,"data":STANDARD.encode(&data)}}));
     }
-    Ok((json!(packets), end as f64 / wet.rate as f64))
+    Ok((Value::Array(packets), end as f64 / wet.rate as f64))
 }
 
 /// Exercise the actual bundles in separate, process-local hosts. Inputs and

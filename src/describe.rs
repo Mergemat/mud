@@ -31,8 +31,8 @@ fn help(name: &str) -> (&'static str, &'static str) {
             "One native pass. Generates a ten-second demo by default, aligns processor latency and writes dry.wav, wet.wav, matched.wav when possible, clip.wav (dry then matched wet), spectrum.png, time.png, change.png, levels.png and report.json. Defaults to out/Name-01, -02, ... . Same --set and --at syntax as render. Query --fields compare.changes.worst_residual,compare.b.dynamics.warnings.",
         ),
         "snapshot" => (
-            "FILE --time 2.75 --out take.png",
-            "Private WKWebView at 900×560 CSS px. --time uses a demo or --input WAV, sending real aligned analyzer frames. Omit both for static. --set id=0.5 applies controls. --script test.js runs an expression or async body after paint. Return a JSON value or throw. Fields include geometry, accessibility, controls, script, errors.",
+            "FILE --time 2.75 --history 2 --out take.png",
+            "Private WKWebView at 900×560 CSS px. --time uses a demo or --input WAV, sending real aligned analyzer frames. Use --history 3 for a scrolling analyzer (30 updates/s, up to 6 s, default 0.2 s). Omit replay flags for static. --set id=0.5 applies controls. --script test.js runs an expression or async body after paint. Return a JSON value or throw. Fields include geometry, accessibility, controls, script, errors.",
         ),
         "ui" => (
             "FILE --out editor.html",

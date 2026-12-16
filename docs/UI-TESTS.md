@@ -26,6 +26,22 @@ The direct runner accepts one self-contained HTML file and the following options
 
 Use trusted local previews and tests. The runner reads the HTML as UTF-8, grants no directory access to the page, and blocks navigation away from the document. Page scripts can still request network resources. This preview exercises the editor and its [Wave bridge](CONTRACT.md#editor-bridge). It does not load an audio plug-in or supply a live audio stream.
 
+### Check moving graphics
+
+```sh
+./wave snapshot examples/Lumen.wave --time 4 --history 3 --out out/live.png
+```
+
+The last three seconds before the four-second mark yield 90 updates.
+`--input take.wav` replaces the built-in demo. The processor runs from
+the start of the file so its state and compensated latency stay correct.
+A replay delivers one full-rate stereo history per animation frame,
+sampling the audio timeline at 30 updates per second. It can run faster
+or slower than a wall clock. The default sends the last 0.2 seconds.
+`--history` accepts more than zero and at most six seconds. The start
+of the file limits the number of available updates. `--fields audio_updates`
+gives the actual count. Without any replay options, a capture is static.
+
 ## Test a range input
 
 ```sh
