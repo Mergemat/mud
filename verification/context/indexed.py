@@ -70,7 +70,7 @@ def compare(before, after, repeats):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("before", type=Path, help="Release build at 7a39bcc")
-    p.add_argument("after", type=Path)
+    p.add_argument("after", type=Path, help="Release build at 60948de, before the automatic grid changed")
     p.add_argument("--repeat", type=int, default=9)
     args = p.parse_args()
     os.environ.pop("WAVE_ROOT", None)

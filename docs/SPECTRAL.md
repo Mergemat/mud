@@ -28,7 +28,9 @@ clip with a different FFT size.
 | Key inside `summary` | Interpretation |
 | --- | --- |
 | `peaks` | Up to eight distinct local maxima, strongest first, with interpolated `hz` and peak-amplitude `dbfs` |
-| `rms_dbfs` | RMS level of the windowed signal, corrected for window energy |
+| `rms_dbfs` | Hann-weighted RMS corrected for window energy |
+| `clip_rms_dbfs` | Unweighted RMS of the full channel, or RMS over both channels in stereo mode |
+| `window_bias_db` | Hann RMS minus clip RMS, reported for an absolute difference of 3 dB or more |
 | `centroid_hz` | Power-weighted mean frequency |
 | `rolloff_95_hz` | Lowest FFT bin at which cumulative power reaches 95% |
 | `flatness` | Geometric mean divided by arithmetic mean of bin powers. A flatter spectrum approaches 1 |
@@ -49,7 +51,17 @@ once. For RMS it divides summed power by the FFT size, window count and
 sum of squared window coefficients. For a steady sine at amplitude 0.5,
 expect a peak near −6.02 dBFS and RMS near −9.03 dBFS. Changing levels,
 overlap and window positions can make this RMS differ from `analyze` over
-the unweighted samples.
+the unweighted samples. A single click near the leading or trailing edge
+can be strongly attenuated by the Hann window. Check the automatic
+spectrogram to locate it. For the transfer function of an impulse test,
+use `response`. A flat magnitude has no distinct tonal peak and its
+`peak_hz`, `peak_bin` and `peak_dbfs` are null.
+
+`analyze` and `decay` use a separate energy-preserving transform for
+whole-clip and repeat statistics. Complementary window weights make every
+sample contribute its power once. Only a smooth boundary can join across
+the first and final block. Discontinuous edges get separate transforms.
+`spectrum` keeps the Hann calibration needed for tonal amplitude estimates.
 
 ### Interpreting the peak list
 
@@ -74,6 +86,25 @@ window with fewer than four samples. On digital silence, `peaks` is
 empty and levels, power percentages and spectral shape are `null`.
 
 ## Spectrogram
+
+An automatic grid distributes centers evenly across the source, including
+both edges. Row `i` has center `first_center_s + i × hop_seconds`. For
+each row use the original Hann coefficients that fall inside the source.
+Divide amplitudes by their coherent sum and power by the sum of their
+squares. Outer rows are marked `partial`. Their shorter effective window
+can spread a tone over more bins. The brightest event prefers full
+active windows. Change detection compares adjacent full windows only.
+
+Supplying `--hop N` requests the complete-window convention with the first
+window starting at sample zero. A shorter clip gets one padded window.
+For reproducible queries, keep `--hop` absent on both calls or give
+the same step on both. At most 2,000,000 time-frequency cells are measured.
+If the budget forces a hop wider than a window, the grid is sparse.
+`unmeasured.frames` counts skipped samples, including any unused tail.
+`unmeasured.peak_dbfs` and `peak_s` identify the loudest skipped sample.
+An exactly silent set of measured windows can coexist with a loud gap.
+The plot uses the entire source waveform and hatches unmeasured regions
+when at least one display pixel falls wholly inside them.
 
 Each of up to eight `slices` pools consecutive rows of the original
 spectrogram, dividing the row count as evenly as possible. The slice

@@ -1,6 +1,6 @@
 //! Bounded reports derived from the same FFTs as the detailed measurements.
 
-use super::{DIAGNOSTIC_EDGES_HZ, PI, Value, amplitude, db, json};
+use super::{DIAGNOSTIC_EDGES_HZ, FrameGrid, PI, Value, amplitude, db, json};
 
 const MAX_ITEMS: usize = 8;
 
@@ -212,8 +212,7 @@ struct Frame {
 /// and the preceding row need to survive across FFTs.
 pub(super) struct Timeline {
     grid: Grid,
-    frames: usize,
-    hop: usize,
+    times: FrameGrid,
     rows: Vec<Frame>,
     slices: Vec<Value>,
     first: usize,
@@ -222,12 +221,12 @@ pub(super) struct Timeline {
 }
 
 impl Timeline {
-    pub(super) fn new(grid: Grid, frames: usize, hop: usize) -> Self {
+    pub(super) fn new(grid: Grid, times: FrameGrid) -> Self {
         let columns = grid.size / 2 + 1;
+        let frames = times.frames;
         Self {
             grid,
-            frames,
-            hop,
+            times,
             rows: Vec::with_capacity(frames),
             slices: Vec::with_capacity(MAX_ITEMS.min(frames)),
             first: 0,
@@ -236,12 +235,12 @@ impl Timeline {
         }
     }
 
-    pub(super) fn record(&mut self, bins: &[f64]) {
+    pub(super) fn record(&mut self, bins: &[f64], energy_scale: f64) {
         let grid = &self.grid;
         let last = bins.len() - 1;
         let mut frame = Frame::default();
         for (k, &raw) in bins.iter().enumerate() {
-            self.pooled[k] += raw;
+            self.pooled[k] += raw * energy_scale;
             let power = sided(k, last) * raw;
             frame.power += power;
             frame.centroid += k as f64 * power;
@@ -256,9 +255,10 @@ impl Timeline {
             }
             frame.distance = (frame.distance / 2.).min(1.);
         }
+        frame.power *= energy_scale;
         self.rows.push(frame);
-        let count = self.frames.min(MAX_ITEMS);
-        if self.rows.len() == ((self.slices.len() + 1) * self.frames).div_ceil(count) {
+        let count = self.times.frames.min(MAX_ITEMS);
+        if self.rows.len() == ((self.slices.len() + 1) * self.times.frames).div_ceil(count) {
             self.close_slice();
         }
     }
@@ -273,8 +273,8 @@ impl Timeline {
             .first()
             .map(|p| p.bin * grid.bin_hz);
         self.slices.push(json!({
-            "start_s": (self.first * self.hop) as f64 / grid.rate,
-            "end_s": ((n - 1) * self.hop + grid.width) as f64 / grid.rate,
+            "start_s": self.times.start(self.first) as f64 / grid.rate,
+            "end_s": self.times.end(n-1) as f64 / grid.rate,
             "dominant_hz": peak, "rms_dbfs": grid.rms_dbfs(balance.energy, windows),
             "centroid_hz": balance.centroid, "band_power_pct": balance.bands,
         }));
@@ -286,8 +286,7 @@ impl Timeline {
         let mut silent_windows = 0;
         let mut loudest = None;
         let mut peak = 0.;
-        let center =
-            |i: usize| ((i * self.hop) as f64 + 0.5 * self.grid.width as f64) / self.grid.rate;
+        let center = |i: usize| self.times.center(i) / self.grid.rate;
         for (i, frame) in self.rows.iter().enumerate() {
             silent_windows += usize::from(frame.power == 0.);
             if frame.power > peak * (1. + 1e-12) {
@@ -298,8 +297,15 @@ impl Timeline {
         let mut brightest = None;
         let mut change = None;
         let gate = peak * 1e-6;
+        // Truncating the outer Hann windows widens the main lobe. Never
+        // call this a change of timbre, even on a sustained pure tone.
+        let full_signal = self
+            .rows
+            .iter()
+            .enumerate()
+            .any(|(i, f)| f.power > gate && !self.times.partial(i));
         for (i, frame) in self.rows.iter().enumerate() {
-            if frame.power <= gate {
+            if frame.power <= gate || (full_signal && self.times.partial(i)) {
                 continue;
             }
             if brightest
@@ -308,6 +314,8 @@ impl Timeline {
                 brightest = Some(i);
             }
             if i > 0
+                && !self.times.partial(i)
+                && !self.times.partial(i - 1)
                 && self.rows[i - 1].power > gate
                 && frame.distance > 1e-6
                 && change
@@ -319,8 +327,8 @@ impl Timeline {
         json!({
             "silent": peak == 0., "silent_windows": silent_windows,
             "band_edges_hz": self.grid.edges, "slices": self.slices,
-            "loudest": loudest.map(|i| json!({"time_s":center(i), "rms_dbfs":self.grid.rms_dbfs(peak,1)})),
-            "brightest": brightest.map(|i| json!({"time_s":center(i), "centroid_hz":self.rows[i].centroid})),
+            "loudest": loudest.map(|i| json!({"time_s":center(i), "rms_dbfs":self.grid.rms_dbfs(peak,1),"partial":self.times.partial(i)})),
+            "brightest": brightest.map(|i| json!({"time_s":center(i), "centroid_hz":self.rows[i].centroid,"partial":self.times.partial(i)})),
             "largest_change": change.map(|i| json!({"time_s":0.5*(center(i-1)+center(i)), "distance":self.rows[i].distance})),
         })
     }

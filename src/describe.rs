@@ -48,11 +48,11 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "spectrum" => (
             "WAV --against dry.wav --fft 8192 --plot peaks.png",
-            "Hann-window power average and maximum hold. Spectrum covers DC to Nyquist. --hz 3000,16000 selects nearest bins. --fields points.hz,points.dbfs,points.hold_dbfs or points.delta_db against a reference. One --hz gives scalars. summary.peaks contains interpolated frequencies and levels. summary.band_power_pct, centroid_hz, rolloff_95_hz, flatness. Raw hz, dbfs, hold_dbfs, reference. Left by default. --channel stereo adds left_dbfs, right_dbfs, mid_dbfs, side_dbfs, rl_phase_deg (R−L), coherence (magnitude squared), mono_loss_db, mono_null and stereo.worst_fold. Coherence needs two full FFT lengths.",
+            "Hann-window power average and maximum hold. Compare summary.clip_rms_dbfs to the Hann-weighted summary.rms_dbfs. --hz 3000,16000 selects nearest bins. --fields points.hz,points.dbfs,points.hold_dbfs or points.delta_db against a reference. One --hz gives scalars. summary.peaks contains interpolated frequencies and levels. summary.band_power_pct, centroid_hz, rolloff_95_hz, flatness. Raw hz, dbfs, hold_dbfs, reference. Left by default. --channel stereo adds left_dbfs, right_dbfs, mid_dbfs, side_dbfs, rl_phase_deg (R−L), coherence (magnitude squared), mono_loss_db, mono_null and stereo.worst_fold. Coherence needs two full FFT lengths.",
         ),
         "spectrogram" => (
             "WAV --fft 2048 --at 0.5,1 --hz 3000,16000 --plot time.png",
-            "Hann STFT, dbfs[time][bin]. --channel stereo averages L/R power. summary.slices, loudest, brightest, largest_change. Center time = (row × hop + window_frames / 2) / sample_rate. Bin frequency = index × bin_hz. --at times and --hz frequencies select up to 64 cells. points.0.time_s and hz report actual centers. --hop defaults to FFT/4, growing for long files to stay within 2M cells. gap_frames > 0 means the windows skip some input.",
+            "Hann STFT, dbfs[time][bin]. --channel stereo averages L/R power. summary.slices, loudest, brightest, largest_change. Center = first_center_s + row × hop_seconds. Bin frequency = index × bin_hz. --at times and --hz frequencies select up to 64 cells. points.0.time_s and hz report actual centers. Auto includes clipped edge windows with partial=true and increases hop to fit 2M cells. Explicit --hop in samples uses full windows starting at 0. Check unmeasured for gaps and tail peaks.",
         ),
         "focus" => (
             "WAV --offset 1.5 --seconds 0.8 --low 2000 --high 6000 --out band.wav",

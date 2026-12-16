@@ -213,7 +213,7 @@ pub fn waveform(file: &Path, m: &Value, a: &Audio, dest: &Path) -> Result<()> {
         L,
         1061.,
         &format!(
-            "Correlation   {}          Width   {}          Crest   {} dB",
+            "Correlation   {}   ·   Width   {}   ·   Crest   {} dB",
             precise(&m["correlation"], 4),
             precise(&m["width"], 4),
             precise(&m["crest_db"], 2)

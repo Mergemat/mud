@@ -305,14 +305,12 @@ pub fn audition(r: &Render, dry: &Audio, wet: &Audio, mut report: Value) -> Resu
     let width = (wet.rate as usize / 32)
         .next_power_of_two()
         .clamp(512, 4096);
-    let step = (width / 4).max(wet.frames().div_ceil(1_800_000 / (width / 2 + 1)));
     let stft = lab::time_map(
         &wet.left,
         wet.rate,
         width,
         lab::TimeQuery {
             right: Some(&wet.right),
-            hop: Some(step),
             detail: lab::TimeDetail::Full,
             ..Default::default()
         },

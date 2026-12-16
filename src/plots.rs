@@ -25,7 +25,6 @@ const CYAN: &str = "#66d9f7";
 fn escape(s: &str) -> String {
     s.chars()
         .filter(|c| !c.is_control())
-        .take(64)
         .collect::<String>()
         .replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -350,11 +349,17 @@ pub fn spectrum(file: &Path, v: &Value, ch: &str, dest: &Path) -> Result<()> {
     let mut fig = Figure::new(
         "Spectrum",
         &format!("{}   ·   {}   ·   {}", label(file), ch, size_label(v)),
-        &format!(
-            "Peak   {} Hz     {} dBFS",
-            metric(&v["peak_hz"]),
-            metric(&v["peak_dbfs"])
-        ),
+        &if v["peak_hz"].is_number() {
+            format!(
+                "Peak   {} Hz     {} dBFS",
+                metric(&v["peak_hz"]),
+                metric(&v["peak_dbfs"])
+            )
+        } else if v["summary"]["silent"] == true {
+            "Silence".to_owned()
+        } else {
+            "No distinct tonal peak".to_owned()
+        },
         if ch == "stereo" { 1434 } else { 722 },
     );
     let nyq = num(&v["sample_rate"]) / 2.;
@@ -362,8 +367,13 @@ pub fn spectrum(file: &Path, v: &Value, ch: &str, dest: &Path) -> Result<()> {
         .iter()
         .flat_map(|a| array(a))
         .filter_map(Value::as_f64)
-        .fold(-120f64, f64::max);
-    let hi = ((max / 12.).ceil() * 12.).max(0.);
+        .fold(f64::NEG_INFINITY, f64::max);
+    let hi = if max.is_finite() && max < -60. && v["summary"]["silent"] != true {
+        // Keep quiet material legible, retaining absolute dBFS ticks.
+        (max / 12.).ceil() * 12. + 12.
+    } else {
+        ((max / 12.).ceil() * 12.).max(0.)
+    };
     let y = Y {
         top: 148.,
         height: 423.,
@@ -424,7 +434,15 @@ pub fn spectrum(file: &Path, v: &Value, ch: &str, dest: &Path) -> Result<()> {
     }
     curve(&mut fig, y, array(&v["dbfs"]), AMBER, nyq, true, false);
     peak_marks(&mut fig, y, v, nyq);
-    fig.text(L, 641., "Frequency   /   Hz", 17, INK, "start");
+    let biased = v["summary"]["window_bias_db"].is_number();
+    fig.text(
+        L,
+        641.,
+        &format!("Clip RMS   {} dBFS", metric(&v["summary"]["clip_rms_dbfs"])),
+        17,
+        if biased { ORANGE } else { INK },
+        "start",
+    );
     fig.text(
         L + W,
         641.,
@@ -440,7 +458,7 @@ pub fn spectrum(file: &Path, v: &Value, ch: &str, dest: &Path) -> Result<()> {
     let a = &v["summary"];
     fig.line(L, 657., L + W, 657., GRID);
     for (x, title, key, units) in [
-        (0., "RMS", "rms_dbfs", "dBFS"),
+        (0., "Hann RMS", "rms_dbfs", "dBFS"),
         (280., "Centroid", "centroid_hz", "Hz"),
         (575., "95% below", "rolloff_95_hz", "Hz"),
     ] {
@@ -459,11 +477,13 @@ pub fn spectrum(file: &Path, v: &Value, ch: &str, dest: &Path) -> Result<()> {
         691.,
         if a["silent"] == true {
             "Silence"
+        } else if biased {
+            "Check transients"
         } else {
             "No tilt"
         },
         16,
-        MUTED,
+        if biased { ORANGE } else { MUTED },
         "end",
     );
     if ch == "stereo" {
@@ -568,8 +588,8 @@ pub fn spectrogram(
     let rows = array(&v["dbfs"]);
     let bins = num(&v["bins"]) as usize;
     let nyq = num(&v["sample_rate"]) * 0.5;
-    let duration = ((rows.len() - 1) as f64 * num(&v["hop"]) + num(&v["window_frames"]))
-        / num(&v["sample_rate"]);
+    let frames = signal.len();
+    let duration = frames as f64 / num(&v["sample_rate"]);
     let mut fig = Figure::new(
         "Spectrogram",
         &format!("{}   ·   {}   ·   {}", label(file), ch, size_label(v)),
@@ -578,29 +598,44 @@ pub fn spectrogram(
             rows.len(),
             1000. * num(&v["hop_seconds"])
         ),
-        820,
+        if v["unmeasured"].is_object() {
+            846
+        } else {
+            820
+        },
     );
     let (w, h) = (W as usize, 423usize);
+    let max_bin = rows
+        .iter()
+        .flat_map(array)
+        .filter_map(Value::as_f64)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let ceiling = if !max_bin.is_finite() || (-45.0..=0.0).contains(&max_bin) {
+        0
+    } else {
+        (max_bin / 10.).ceil() as i32 * 10
+    };
     let image = Heatmap {
         top: 207.,
         rows: h,
         knee: 440.,
         nyq,
-        ceiling: 0,
+        ceiling,
     };
-    let covered = (rows.len() - 1) * num(&v["hop"]) as usize + num(&v["window_frames"]) as usize;
+    let covered = frames - num(&v["unused_tail_frames"]) as usize;
+    let extent = (covered * w).div_ceil(frames).clamp(1, w);
     let samples = |a: usize, b: usize| {
         signal[a..b]
             .iter()
             .chain(right.map(|r| &r[a..b]).unwrap_or_default().iter())
     };
-    let max = samples(0, covered)
+    let max = samples(0, frames)
         .fold(0f64, |m, x| m.max(x.abs() as f64))
         .max(1e-8);
     let mut wave = String::new();
     for i in 0..w {
-        let a = covered * i / w;
-        let b = (covered * (i + 1) / w).max(a + 1);
+        let a = frames * i / w;
+        let b = (frames * (i + 1) / w).max(a + 1);
         let (min, maxi) = samples(a, b).fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &v| {
             (lo.min(v), hi.max(v))
         });
@@ -617,9 +652,20 @@ pub fn spectrogram(
         r#"<path d="{wave}" stroke="{CYAN}" stroke-width="1.1"/>"#
     );
     fig.text(L - 10., 150., "Audio", 15, MUTED, "end");
+    if num(&v["leading_frames"]) > 0. {
+        fig.text(
+            L + W,
+            84.,
+            "Edge windows use the available samples",
+            15,
+            MUTED,
+            "end",
+        );
+    }
     // Assign every source bin and analysis window to at least one pixel.
     // Display peak bin level, never the sum of different frequency bins.
     let mut grid = vec![0u8; w * h];
+    let mut measured = vec![false; w];
     let freq =
         |b: f64| (h as f64 * image.freq(nyq * b.max(0.) / (bins - 1) as f64)).round() as usize;
     let bands = (0..bins)
@@ -635,27 +681,29 @@ pub fn spectrogram(
                 return 0;
             }
             if index == rows.len() {
-                return w;
+                return extent;
             }
-            let center = 0.5 * num(&v["window_frames"]) + (index as f64 - 0.5) * num(&v["hop"]);
-            (center * w as f64 / covered as f64).round() as usize
+            let center = 0.5 * num(&v["window_frames"]) - num(&v["leading_frames"])
+                + (index as f64 - 0.5) * num(&v["hop"]);
+            (center * w as f64 / frames as f64).round() as usize
         };
         // Sparse STFTs have real holes. Do not assign a missed impulse to
         // the nearest measured window.
         let gap = num(&v["gap_frames"]) > 0.;
         let hop = num(&v["hop"]) as usize;
         let x0 = if gap {
-            (i * hop * w / covered).min(w - 1)
+            (i * hop * w / frames).min(w - 1)
         } else {
             boundary(i).min(w - 1)
         };
         let x1 = if gap {
             ((i * hop + num(&v["window_frames"]) as usize) * w)
-                .div_ceil(covered)
+                .div_ceil(frames)
                 .min(w)
         } else {
             boundary(i + 1).max(x0 + 1).min(w)
         };
+        measured[x0..x1].fill(true);
         for (&(y1, y2), level) in bands.iter().zip(array(row)) {
             let p = image.color(level.as_f64().unwrap_or(-160.));
             for y in y1..y2 {
@@ -666,6 +714,27 @@ pub fn spectrogram(
         }
     }
     image.draw(&mut fig, duration, grid.into_iter())?;
+    if v["unmeasured"].is_object() {
+        // Preserve the whole time axis. Never color a gap like measured silence.
+        fig.0.push_str(r##"<defs><pattern id="gap" patternUnits="userSpaceOnUse" width="6" height="6"><rect width="6" height="6" fill="#312c36"/><path d="M0 6L6 0" stroke="#856657" stroke-width="1"/></pattern></defs>"##);
+        let mut i = 0;
+        while i < w {
+            if measured[i] {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < w && !measured[i] {
+                i += 1;
+            }
+            let _ = write!(
+                fig.0,
+                r#"<rect x="{}" y="207" width="{}" height="{h}" fill="url(#gap)"/>"#,
+                L + start as f64,
+                i - start
+            );
+        }
+    }
     for (i, (key, title, color)) in [
         ("loudest", "Loudest", CYAN),
         ("brightest", "Brightest", AMBER),
@@ -690,17 +759,25 @@ pub fn spectrogram(
         }
     }
     image.scale(&mut fig, 744.);
-    if num(&v["gap_frames"]) > 0. {
+    if let Some(unseen) = v.get("unmeasured") {
+        let peak = if let Some(db) = unseen["peak_dbfs"].as_f64() {
+            format!(
+                "   ·   peak {db:.2} dBFS at {:.6} s",
+                num(&unseen["peak_s"])
+            )
+        } else {
+            "   ·   silent".into()
+        };
         fig.text(
-            L + W,
-            790.,
+            L,
+            820.,
             &format!(
-                "Sparse sampling   ·   {} unmeasured samples between windows",
-                v["gap_frames"]
+                "{} unmeasured frames   ·   {} per gap   ·   {} at end{peak}",
+                unseen["frames"], v["gap_frames"], v["unused_tail_frames"]
             ),
-            15,
+            16,
             ORANGE,
-            "end",
+            "start",
         );
     }
     fig.finish(dest)

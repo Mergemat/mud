@@ -750,10 +750,21 @@ fn spectrum(v: &Value) -> String {
         .iter()
         .map(|p| format!("{} / {}", decimal(&p["hz"], 1), decimal(&p["dbfs"], 1)))
         .collect::<Vec<_>>();
-    let _ = write!(out, "\npeaks Hz / dBFS  {}", peaks.join("   "));
+    if peaks.is_empty() {
+        out.push_str("\nNo distinct tonal peaks");
+    } else {
+        let _ = write!(out, "\npeaks Hz / dBFS  {}", peaks.join("   "));
+    }
+    if let Some(bias) = summary["window_bias_db"].as_f64() {
+        let _ = write!(
+            out,
+            "\n! Hann RMS differs from clip by {bias:+.2} dB. Check edge transients with spectrogram"
+        );
+    }
     let _ = write!(
         out,
-        "\nRMS {} dBFS  centroid {} Hz  rolloff95 {} Hz  flatness {}",
+        "\nclip RMS {}  Hann RMS {} dBFS  centroid {} Hz  rolloff95 {} Hz  flatness {}",
+        decimal(&summary["clip_rms_dbfs"], 2),
         decimal(&summary["rms_dbfs"], 2),
         decimal(&summary["centroid_hz"], 1),
         decimal(&summary["rolloff_95_hz"], 1),
@@ -796,12 +807,19 @@ fn spectrogram(v: &Value) -> String {
         decimal(&v["bin_hz"], 2),
         a["silent_windows"]
     );
-    if v["gap_frames"].as_u64().is_some_and(|n| n > 0) {
+    if let Some(unseen) = v.get("unmeasured") {
         let _ = write!(
             out,
-            "  ! {} samples between windows not measured",
-            v["gap_frames"]
+            "\n! {} unmeasured frames  {} per gap  {} tail",
+            unseen["frames"], v["gap_frames"], v["unused_tail_frames"]
         );
+        if let Some(db) = unseen["peak_dbfs"].as_f64() {
+            let _ = write!(
+                out,
+                "  peak {db:.2} dBFS at {}s",
+                decimal(&unseen["peak_s"], 6)
+            );
+        }
     }
     if let Some(points) = v["points"].as_array() {
         out.push_str("\nrequested s      Hz    center s        Hz      dBFS");
@@ -816,6 +834,8 @@ fn spectrogram(v: &Value) -> String {
                 decimal(&p["dbfs"], 2),
                 if p["covered"] == false {
                     "  ! outside window"
+                } else if p["partial"] == true {
+                    "  edge"
                 } else {
                     ""
                 }
@@ -824,7 +844,7 @@ fn spectrogram(v: &Value) -> String {
         return out;
     }
     if a["silent"] == true {
-        return format!("{out}\nsilence");
+        return format!("{out}\nmeasured windows silent");
     }
     let _ = write!(
         out,
@@ -993,7 +1013,7 @@ fn compare(v: &Value) -> String {
             "Focus  FFT {}  {} Hz/bin  RMS dBFS, gain dB  gate {} dBFS\n     Low Hz    High Hz",
             val(&bands[0], "fft_size"),
             decimal(&bands[0]["bin_hz"], 3),
-            decimal(&bands[0]["gain_gate_dbfs"],0)
+            decimal(&bands[0]["gain_gate_dbfs"], 0)
         );
         if timed {
             focused.push_str("    Start s      End s");

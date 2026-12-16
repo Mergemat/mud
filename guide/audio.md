@@ -52,7 +52,7 @@ wave bench FILE --rate 48000 --block 128 --automate
 
 ## Spectrogram
 
-Read a precise spot with `--fields points.0.time_s,points.0.hz,points.0.dbfs`. Spectrogram points are the nearest measured cells, in time then frequency order. Check `covered` when windows are sparse. `analyze --at` returns local peak, RMS, correlation, width and trailing 400 ms LUFS over time. Use `--fields history.loudest_momentary` for the loudest window.
+Read a precise spot with `--fields points.0.time_s,points.0.hz,points.0.dbfs`. Spectrogram points are the nearest measured cells, in time then frequency order. Auto includes edge windows marked `partial`. Center time is `first_center_s + row × hop_seconds`. Explicit `--hop` requests full windows from sample zero. Keep the same grid across calls. Check `covered` and `unmeasured` for time gaps. `analyze --at` returns local peak, RMS, correlation, width and trailing 400 ms LUFS over time. Use `--fields history.loudest_momentary` for the loudest window.
 
 ## Signals
 

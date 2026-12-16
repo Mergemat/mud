@@ -299,8 +299,20 @@ fn spectrum_impl(
         let (l, m, r) = (levels[peak - 1], levels[peak], levels[peak + 1]);
         (delta, peak_level) = interpolate_hann(l, m, r, peak_level);
     }
-    let report = reports::Grid::new(rate, fft_size, &window).spectrum(&powers, windows);
-    let peak_hz = (peak_level > 0.).then_some((peak as f64 + delta) * bin_hz);
+    let mut report = reports::Grid::new(rate, fft_size, &window).spectrum(&powers, windows);
+    // A flat magnitude (e.g. a single impulse) has no unique tonal peak.
+    let distinct = peak_level > 0. && powers.iter().any(|&p| p < powers[peak] * (1. - 1e-10));
+    let peak_hz = distinct.then_some((peak as f64 + delta) * bin_hz);
+    let energy = |a: &[f32]| a.iter().map(|&x| f64::from(x).powi(2)).sum::<f64>();
+    let left = energy(samples);
+    let total = right.map_or(left, |r| 0.5 * (left + energy(r)));
+    let clip_rms = db((total / samples.len() as f64).sqrt());
+    report["clip_rms_dbfs"] = json!(clip_rms);
+    if let Some((actual, weighted)) = clip_rms.zip(report["rms_dbfs"].as_f64())
+        && (actual - weighted).abs() >= 3.
+    {
+        report["window_bias_db"] = json!(weighted - actual);
+    }
     let hz: Vec<_> = (0..levels.len()).map(|k| k as f64 * bin_hz).collect();
     let dbfs: Vec<_> = levels.into_iter().map(db).collect();
     let hold: Vec<_> = maxima
@@ -312,8 +324,8 @@ fn spectrum_impl(
         "sample_rate": rate, "fft_size": fft_size, "bin_hz": bin_hz,
         "window": "hann", "window_frames": width, "windows": windows,
         "frames_used": samples.len(), "hz": hz, "dbfs": dbfs,
-        "hold_dbfs":hold,"peak_bin": (peak_level > 0.).then_some(peak),
-        "peak_hz": peak_hz, "peak_dbfs": db(peak_level), "summary": report
+        "hold_dbfs":hold,"peak_bin": distinct.then_some(peak),
+        "peak_hz": peak_hz, "peak_dbfs": distinct.then(||db(peak_level)), "summary": report
     });
     if let Some((_, bins)) = spatial {
         stereo::report(&mut v, &bins, fft_size, coherent_sum, windows);
@@ -335,9 +347,9 @@ pub fn spectrogram(samples: &[f32], rate: u32, fft_size: usize, hop: usize) -> R
     )
 }
 
-/// Explicit hops never change. With an automatic hop, expose the actual
-/// sample spacing plus any uncovered portion of the input. A point is the
-/// same Hann-windowed cell as in a full matrix, even at the last frame.
+/// An explicit hop requests complete windows. Automatic hops include
+/// clipped, renormalized edge windows unless the matrix would be too sparse.
+/// Point queries and full rows always use the same grid and calibration.
 #[derive(Default)]
 pub struct TimeQuery<'a> {
     /// Optional second channel for a phase-safe average of channel powers.
@@ -360,6 +372,64 @@ pub enum TimeDetail<'a> {
     Rows(&'a [usize]),
 }
 
+/// A regular grid in source sample coordinates. Explicit hops retain the
+/// complete-window contract. For a dense automatic grid, center the first
+/// and last measurements equally close to the two ends of the file.
+#[derive(Clone, Copy)]
+struct FrameGrid {
+    len: usize,
+    width: usize,
+    hop: usize,
+    frames: usize,
+    leading: usize,
+}
+
+impl FrameGrid {
+    fn new(len: usize, size: usize, requested: Option<usize>, limit: usize) -> Result<Self> {
+        let width = len.min(size);
+        let hop = requested.unwrap_or_else(|| (width / 4).max(len.div_ceil(limit)));
+        ensure!(hop > 0, "hop must be positive");
+        let (frames, leading) = if requested.is_none() && hop <= width {
+            let frames = len.div_ceil(hop);
+            let remainder = len - (frames - 1) * hop;
+            (frames, (width - remainder) / 2)
+        } else {
+            (1 + (len - width) / hop, 0)
+        };
+        ensure!(
+            frames <= limit,
+            "spectrogram exceeds {MAX_CELLS} cells, use hop >= {} or shorter audio",
+            (len - width) / limit + 1
+        );
+        Ok(Self {
+            len,
+            width,
+            hop,
+            frames,
+            leading,
+        })
+    }
+
+    fn start(self, i: usize) -> usize {
+        (i * self.hop).saturating_sub(self.leading)
+    }
+    fn end(self, i: usize) -> usize {
+        (i * self.hop + self.width - self.leading).min(self.len)
+    }
+    fn center(self, i: usize) -> f64 {
+        (i * self.hop) as f64 + 0.5 * self.width as f64 - self.leading as f64
+    }
+
+    fn partial(self, i: usize) -> bool {
+        self.end(i) - self.start(i) < self.width
+    }
+
+    fn weights(self, i: usize, hann: &[f64]) -> &[f64] {
+        let from = self.leading.saturating_sub(i * self.hop);
+        &hann[from..from + self.end(i) - self.start(i)]
+    }
+}
+
 pub fn time_map(
     samples: &[f32],
     rate: u32,
@@ -374,10 +444,8 @@ pub fn time_map(
     }
     let columns = fft_size / 2 + 1;
     let limit = MAX_CELLS / columns;
-    let minimum = (samples.len() - width) / limit + 1;
-    let hop = query.hop.unwrap_or_else(|| (fft_size / 4).max(minimum));
-    ensure!(hop > 0, "hop must be positive");
-    let frames = 1 + (samples.len() - width) / hop;
+    let grid = FrameGrid::new(samples.len(), fft_size, query.hop, limit)?;
+    let FrameGrid { frames, hop, .. } = grid;
     let sr = f64::from(rate);
     let bin_hz = sr / fft_size as f64;
     ensure!(
@@ -401,7 +469,7 @@ pub fn time_map(
     );
     let mut requests = Vec::with_capacity(query.at.len() * query.hz.len());
     for &target in query.at {
-        let center = (target * sr - 0.5 * width as f64) / hop as f64;
+        let center = (target * sr - grid.center(0)) / hop as f64;
         let index = (center.round() as usize).min(frames - 1);
         for &frequency in query.hz {
             let bin = (frequency / bin_hz).round() as usize;
@@ -411,13 +479,9 @@ pub fn time_map(
     let mut points = vec![Value::Null; requests.len()];
     requests.sort_by_key(|v| v.0);
     let mut requests = requests.into_iter().peekable();
-    ensure!(
-        frames <= limit,
-        "spectrogram exceeds {MAX_CELLS} cells, use hop >= {} or shorter audio",
-        (samples.len() - width) / limit + 1
-    );
     let window = hann(width);
-    let coherent = window.iter().sum::<f64>();
+    let full_sum = window.iter().sum::<f64>();
+    let full_power = window.iter().map(|w| w * w).sum::<f64>();
     let mut selected = match query.detail {
         TimeDetail::Rows(rows) => rows.to_vec(),
         _ => vec![],
@@ -432,7 +496,7 @@ pub fn time_map(
     let mut selected = selected.into_iter().peekable();
     let dense = matches!(query.detail, TimeDetail::Full);
     let mut timeline = (!matches!(query.detail, TimeDetail::Rows(_)))
-        .then(|| reports::Timeline::new(reports::Grid::new(rate, fft_size, &window), frames, hop));
+        .then(|| reports::Timeline::new(reports::Grid::new(rate, fft_size, &window), grid));
     let mut fft = Transform::new(fft_size);
     let mut dbfs = Vec::with_capacity(if dense { frames } else { 0 });
     let mut power = vec![0.; columns];
@@ -442,29 +506,41 @@ pub fn time_map(
         if timeline.is_none() && !wanted && !write_row {
             continue;
         }
-        let start = index * hop;
+        let start = grid.start(index);
+        let end = grid.end(index);
+        let weights = grid.weights(index, &window);
+        // The same clipped window drives the transform, coherent tone gain,
+        // RMS energy and time support. Do not average imaginary silence.
+        let (coherent, energy_scale) = if weights.len() == width {
+            (full_sum, 1.)
+        } else {
+            (
+                weights.iter().sum::<f64>(),
+                full_power / weights.iter().map(|w| w * w).sum::<f64>(),
+            )
+        };
         if let Some(r) = query.right {
-            fft.stereo(samples, r, &window, start);
+            fft.stereo(samples, r, weights, start);
             for (k, x) in power.iter_mut().enumerate() {
                 *x = (fft.bins[k].norm_sqr() + fft.bins[(fft_size - k) % fft_size].norm_sqr())
                     * 0.25;
             }
         } else {
-            fft.mono(&samples[start..start + width], &window);
+            fft.mono(&samples[start..end], weights);
             for (x, z) in power.iter_mut().zip(&fft.bins) {
                 *x = z.norm_sqr();
             }
         }
         if let Some(history) = &mut timeline {
-            history.record(&power);
+            history.record(&power, energy_scale);
         }
         let cell = |k: usize| Value::from(db(amplitude(power[k].sqrt(), k, fft_size, coherent)));
         if wanted {
             while let Some((_, bin, t, f, slot)) = requests.next_if(|q| q.0 == index) {
                 points[slot] = json!({"requested_s":t,"requested_hz":f,"frame":index,"bin":bin,
-                    "time_s":(start as f64+0.5*width as f64)/sr,"hz":bin as f64*bin_hz,
-                    "dbfs":cell(bin),"start_s":start as f64/sr,"end_s":(start+width) as f64/sr,
-                    "covered":t>=start as f64/sr&&t<((start+width) as f64/sr)});
+                    "time_s":grid.center(index)/sr,"hz":bin as f64*bin_hz,
+                    "dbfs":cell(bin),"start_s":start as f64/sr,"end_s":end as f64/sr,
+                    "partial":grid.partial(index),"covered":t>=start as f64/sr&&t<(end as f64/sr)});
             }
         }
         if write_row {
@@ -480,7 +556,8 @@ pub fn time_map(
         "bin_hz": f64::from(rate) / fft_size as f64,
         "frames": frames, "bins": columns,
         "hop": hop, "hop_seconds": hop as f64 / f64::from(rate),
-        "unused_tail_frames": samples.len() - ((frames-1)*hop + width)
+        "first_center_s":grid.center(0)/sr, "leading_frames":grid.leading, "source_frames":samples.len(),
+        "unused_tail_frames":samples.len()-grid.end(frames-1)
     });
     if let Some(history) = timeline {
         result["summary"] = history.finish();
@@ -491,6 +568,35 @@ pub fn time_map(
         0
     });
     result["auto_hop"] = json!(query.hop.is_none());
+    if grid.end(frames - 1) < samples.len() || (frames > 1 && hop > width) {
+        // A sparse measurement can appear silent while the file is loud.
+        // Report the loudest excluded sample and retain the exact time grid.
+        let mut count = 0usize;
+        let mut peak = 0f32;
+        let mut at = None;
+        for i in 0..frames {
+            let end = if i + 1 == frames {
+                samples.len()
+            } else {
+                grid.start(i + 1)
+            };
+            let start = grid.end(i);
+            if end <= start {
+                continue;
+            }
+            count += end - start;
+            for (j, &x) in samples[start..end].iter().enumerate() {
+                let v = query
+                    .right
+                    .map_or(x.abs(), |r| x.abs().max(r[start + j].abs()));
+                if v > peak {
+                    peak = v;
+                    at = Some(start + j);
+                }
+            }
+        }
+        result["unmeasured"] = json!({"frames":count,"peak_dbfs":db(f64::from(peak)), "peak_s":at.map(|j|j as f64/sr)});
+    }
     if !points.is_empty() {
         result["points"] = Value::Array(points);
     }

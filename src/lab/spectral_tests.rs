@@ -383,3 +383,115 @@ fn exact_projection_matches_full_map_and_long_default_hop_is_bounded() {
         assert_eq!(p["dbfs"], dense["dbfs"][i][k]);
     }
 }
+
+#[test]
+fn automatic_grid_covers_edges_and_calibrates_partial_windows() {
+    use super::{TimeDetail, TimeQuery, time_map};
+    let fft = 1024;
+    let n = 48_000;
+    for pos in [0, n - 1] {
+        let mut x = vec![0f32; n];
+        x[pos] = 1.;
+        let t = pos as f64 / RATE as f64;
+        let points = [t];
+        let data = time_map(
+            &x,
+            RATE,
+            fft,
+            TimeQuery {
+                at: &points,
+                hz: &[6000.],
+                detail: TimeDetail::Full,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(data["summary"]["silent"], false);
+        assert!(data["summary"]["largest_change"].is_null());
+        assert_eq!(data["unused_tail_frames"], 0);
+        assert_eq!(data["summary"]["loudest"]["partial"], true);
+        let p = &data["points"][0];
+        assert_eq!(p["covered"], true);
+        assert_eq!(p["partial"], true);
+        let i = p["frame"].as_u64().unwrap() as usize;
+        assert_eq!(p["dbfs"], data["dbfs"][i][128]);
+        let center = (p["time_s"].as_f64().unwrap() * RATE as f64).round() as isize;
+        let coeff = |k: usize| {
+            let distance = k as f64 + 0.5 - center as f64;
+            0.5 + 0.5 * (TAU * distance / fft as f64).cos()
+        };
+        let weights: Vec<_> = ((center - 512).max(0) as usize
+            ..(center + 512).min(n as isize) as usize)
+            .map(coeff)
+            .collect();
+        let coherent = weights.iter().sum::<f64>();
+        let energy = weights.iter().map(|w| w * w).sum::<f64>();
+        near(
+            &p["dbfs"],
+            20. * (2. * coeff(pos) / coherent).log10(),
+            1e-10,
+        );
+        near(
+            &data["summary"]["loudest"]["rms_dbfs"],
+            20. * (coeff(pos) / energy.sqrt()).log10(),
+            1e-10,
+        );
+        let spectrum = spectrum(&x, RATE, 4096).unwrap();
+        assert!(spectrum["peak_hz"].is_null());
+        assert!(spectrum["peak_dbfs"].is_null());
+        near(
+            &spectrum["summary"]["clip_rms_dbfs"],
+            -10. * (n as f64).log10(),
+            1e-10,
+        );
+        assert!(spectrum["summary"]["window_bias_db"].as_f64().unwrap() < -120.);
+    }
+}
+
+#[test]
+fn exact_hops_report_unseen_stereo_samples_without_reassigning_them() {
+    use super::{TimeQuery, time_map};
+    let zeros = vec![0.; 48_000];
+    let mut r = zeros.clone();
+    r[47_999] = 1.;
+    r[1130] = -0.5;
+    let times = [1130. / 48000., 47_999. / 48000.];
+    let data = time_map(
+        &zeros,
+        RATE,
+        1024,
+        TimeQuery {
+            right: Some(&r),
+            at: &times,
+            hz: &[12000.],
+            hop: Some(4096),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(data["leading_frames"], 0);
+    assert_eq!(data["frames"], 12);
+    assert_eq!(data["unmeasured"]["frames"], 48_000 - 12 * 1024);
+    assert_eq!(data["unmeasured"]["peak_dbfs"], 0.);
+    near(&data["unmeasured"]["peak_s"], times[1], 1e-14);
+    assert_eq!(data["summary"]["silent"], true);
+    for p in data["points"].as_array().unwrap() {
+        assert_eq!(p["covered"], false);
+        assert!(p["dbfs"].is_null());
+    }
+}
+
+#[test]
+fn endpoint_truncation_does_not_create_false_timbre_events() {
+    use super::{TimeQuery, time_map};
+    let x = tones(48_000, &[(375., 0.5)]);
+    let v = time_map(&x, RATE, 1024, TimeQuery::default()).unwrap();
+    assert!(v["summary"]["largest_change"].is_null());
+    near(&v["summary"]["brightest"]["centroid_hz"], 375., 0.001);
+    let tiny = time_map(&[0.5], RATE, 1024, TimeQuery::default()).unwrap();
+    near(
+        &tiny["summary"]["loudest"]["rms_dbfs"],
+        20. * (0.5f64).log10(),
+        1e-10,
+    );
+}

@@ -1683,3 +1683,43 @@ fn compare_bands_reports_focus_levels_with_out_of_order_times_and_a_plot() {
     fail(dir, &[&input[..], &["--fft", "256"]].concat());
     assert!(!dir.join("band.wav").exists());
 }
+
+#[test]
+fn plots_keep_numeric_footers_and_the_original_timeline() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let mut f = hound::WavWriter::create(
+        d.join("tone & tail.wav"),
+        hound::WavSpec {
+            channels: 1,
+            sample_rate: 48000,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        },
+    )
+    .unwrap();
+    for _ in 0..47999 {
+        f.write_sample(0f32).unwrap();
+    }
+    f.write_sample(1f32).unwrap();
+    f.finalize().unwrap();
+    let plot = d.join("image.svg");
+    let audio = "tone & tail.wav";
+    ok(d, &["analyze", audio, "--plot", "image.svg"]);
+    let levels = fs::read_to_string(&plot).unwrap();
+    assert!(levels.contains("tone &amp; tail.wav"));
+    assert!(levels.contains("46.81 dB"));
+    ok(
+        d,
+        &["spectrogram", audio, "--plot", "image.svg", "--hop", "256"],
+    );
+    let sparse = fs::read_to_string(&plot).unwrap();
+    assert!(sparse.contains("128 at end") && sparse.contains("0.999979 s"));
+    assert!(sparse.contains("1.00s") && sparse.contains("url(#gap)"));
+    ok(d, &["spectrogram", audio, "--plot", "image.svg"]);
+    let full = fs::read_to_string(&plot).unwrap();
+    assert!(full.contains("Loudest") && !full.contains("url(#gap)"));
+    let text = plain(d, &["spectrum", audio]);
+    assert!(text.contains("clip RMS -46.81") && text.contains("Hann RMS"));
+    assert!(!text.contains("11.72 Hz / "));
+}

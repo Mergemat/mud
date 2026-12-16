@@ -128,13 +128,12 @@ For calibrated test tones use `probe` to evaluate an exact frequency.
   Hann lobe for full windows. Estimate isolated tones away from the DC and
   Nyquist boundaries. Noise levels depend on bin width.
 - **Spectrogram.** `dbfs[frame][bin]` uses the same amplitude calibration.
-  Row i starts at sample i × `hop`. A file shorter than one window yields one
-  padded row. For longer recordings, `unused_tail_frames` reports how many
-  samples follow the last regular window. Up to two million cells per request.
-  `--hop` defaults to one quarter of the FFT length and grows if the
-  recording would exceed that limit. Check `hop_seconds` and `gap_frames`
-  for the actual spacing and uncovered frames per hop. An explicit `--hop`
-  is always honored or rejected with a minimum usable step.
+  Read row centers as `first_center_s + i × hop_seconds`. The automatic
+  grid centers windows near both ends, using only available coefficients.
+  `partial` identifies a shorter outer measurement. An explicit `--hop`
+  requests complete windows starting at zero. The automatic hop starts at
+  one quarter of the window width and grows to stay below two million cells.
+  See [grid and edge conventions](SPECTRAL.md#spectrogram) for gaps and tails.
 - **Harmonics.** Use a stable sine at the exact supplied frequency. Include at
   least three cycles and eight samples, and trim the startup transient. Wave
   fits DC and the sine/cosine coefficients of up to 64 in-band partials together
@@ -285,4 +284,4 @@ wave inspect Echo.wave --json --fields params.id,params.default
 
 A dotted name after an array of objects maps over records in input order. An integer selects exactly one item. Values can be null. A missing field anywhere in a populated column reports the row. Empty arrays return empty columns. For an oversized set of equal-length columns, bounded JSON emits a shared prefix with `truncated` and `rows_omitted` when those keys fit. Check `truncated` before using a bounded reply as a whole dataset. Add `--full` alongside `--fields` if the complete projection is required.
 
-When only cells or metadata are requested, the STFT skips unneeded FFT windows. For example, `--fields dbfs.13.320` computes window 13 using the same hop and calibration as a full report. A plot, `--save`, or a global summary still scans the whole signal. The [timing harness](../verification/context/indexed.py) measures process-level costs against commit `7a39bcc`. The [report](../reports/indexed.json) compares identical stdout, including full precision for indexed cells.
+When only cells or metadata are requested, the STFT skips unneeded FFT windows. For example, `--fields dbfs.13.320` computes window 13 using the same hop and calibration as a full report. A plot, `--save`, or a global summary still scans the whole signal. The [timing harness](../verification/context/indexed.py) measures process-level costs against commit `7a39bcc`. The [report](../reports/indexed.json) compares identical stdout, including full precision for indexed cells, before the change to edge coverage (after build `60948de`).
