@@ -1,0 +1,34 @@
+# Language
+
+```wave
+plugin Level "Wlvl" {
+    param level: dB = 0dB in -48dB..12dB smooth 10ms;
+    process {
+        let scaled = input * gain(level);
+        observe tap = scaled;
+        output = scaled;
+    }
+}
+```
+
+The plugin name is an ASCII identifier. Give each effect its own four-character alphanumeric code starting with an uppercase letter. Keep this code and all parameter IDs stable across releases. Use semicolons and `//` comments.
+
+## Sample model
+
+`process` runs for each frame, once per channel. `input` and `other` are the original samples on this channel and the opposite channel. In mono they are equal. `channel` is 0 or 1. `samplerate` is in Hz. `pi` and `tau` are constants. Assign one Float to `output`. A named `observe` makes a signal available to the renderer's `--tap` option.
+
+Declare `state previous = 0;` at plugin scope. In the processor, copy it with `let old = previous;` before updating `previous = input;`. Each channel owns its own state. A state assignment takes effect immediately. A let binding is immutable. Parameter values move linearly over the specified smoothing interval after the first block. The first block starts at the requested values.
+
+Declare `buffer memory = 2s;` at plugin scope. Read with `let sample = read(memory, 40ms);` and advance once per frame with `write(memory, input);`. Tap ages interpolate linearly between samples and clamp to 1 sample through the declared length. Age 1 means the most recent write. Read before writing for a conventional delay. Declare `tail 3s;` to report the time a host should allow for decay.
+
+## Arithmetic
+
+- Types are `Float`, `Bool`, `Hz`, `ms` and `dB`. Write `1.5`, `true`, `440Hz`, `20ms`, `1s`, `-3dB`. Seconds become milliseconds. Parameters are numeric. Use unit suffixes in ranges, too.
+- Add, subtract, compare or take the remainder of like units. Scale by a Float. Divide like units for a Float, e.g. `cutoff / samplerate`. Multiplying Hz by ms gives cycles. `1 / rate` for a frequency gives a period in ms. Divide by `1Hz`, `1dB` or `1ms` to get a plain number.
+- `gain(db)` converts dB to amplitude. `phasor(rate)` uses a frequency in Hz and returns a phase in [0, 1). Each call site owns a phase. Use `sin(tau * phasor(rate))` for a sine.
+- Math includes `abs min max clamp lerp sqrt exp exp2 log log2 log10 pow cos sin tan atan tanh floor ceil round fract`. Use `select(condition, yes, no)` for a choice. Both branches evaluate, so guard divisors and logarithms at their inputs.
+- Pure functions can take typed arguments and use lets, e.g. `fn square(x: Float) -> Float { return x * x; }`. Pass signals explicitly. There are no loops, recursion, allocation or file access in the processor.
+
+For separate files, put `include "Model.wave";`, `include "Processor.wave";` and optionally `view "View.html";` inside the plugin. Included files contain declarations without the plugin wrapper. Paths stay inside the plugin directory. Check the entry file.
+
+Query dependencies with `wave references FILE NAME` or `wave affected FILE NAME`. Preview a new let, observe or output expression with `wave edit FILE NAME --expr 'input * 0.5'`. Add `--apply` to write the checked edit. `--expect 'input'` requires an unchanged prior expression.

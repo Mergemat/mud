@@ -37,7 +37,7 @@ class WaveCase(unittest.TestCase):
         self.calls = 0
 
     def cli(self, *args):
-        command = [str(self.wave), "--full", *map(str, args)]
+        command = [str(self.wave), "--json", "--full", *map(str, args)]
         self.calls += 1
         proc = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
         if proc.returncode:

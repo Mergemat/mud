@@ -279,6 +279,16 @@ dialog input { accent-color: var(--focus); margin: 0; width: 1.04rem; height: 1.
   #field { max-height: 74vw; align-self: center; height: 100% }
   #controls { align-self: stretch }
 }
+/* A web audition transport can share the host's 400 px minimum height. */
+@media (min-width: 561px) and (max-height: 340px) {
+  #panel { grid-template-rows: 3.85rem minmax(11.3rem,1fr) 10.35rem; min-height: 25.5rem }
+  .control { gap: .22rem }
+  .dial { width: 5.9rem; height: 5.9rem }
+  .read { margin-top: -.42rem }
+  .meters { top: .9rem }
+  .db { display: none }
+  .legend { bottom: 1.1rem }
+}
 </style>
 </head>
 <body>
@@ -638,7 +648,6 @@ dialog input { accent-color: var(--focus); margin: 0; width: 1.04rem; height: 1.
   for (const p of params) {
     const root = document.createElement('div');
     root.className = 'control';
-    root.dataset.param = p.id;
     root.innerHTML = `
       <div class="name" id="label-${p.id}">${p.name}</div>
       <div class="dial" id="${p.id}" data-param="${p.id}" role="slider" tabindex="0" aria-labelledby="label-${p.id}"
@@ -650,7 +659,7 @@ dialog input { accent-color: var(--focus); margin: 0; width: 1.04rem; height: 1.
         </svg>
         <div class="rim"><div class="ring"></div><div class="cap"><div class="index"></div></div></div>
       </div>
-      <div class="read">
+      <div class="read" data-param="${p.id}">
         <button title="Type a value"><span></span><small></small></button>
         <input type="text" inputmode="decimal" spellcheck="false" autocomplete="off" aria-label="${p.name} in ${p.unit}" hidden>
       </div>`;

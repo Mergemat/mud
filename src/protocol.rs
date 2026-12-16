@@ -19,12 +19,15 @@ pub struct Display {
     /// Comma-separated fields, e.g. rate,metrics.peak
     #[arg(long, global = true)]
     fields: Option<String>,
-    /// Maximum JSON bytes on stdout. Ignored with --full
+    /// Maximum bytes on stdout. Ignored with --full
     #[arg(long, global = true, default_value_t = 1024)]
     budget: usize,
-    /// JSON is the default output
-    #[arg(long, global = true, hide = true)]
+    /// Machine-readable results and diagnostics
+    #[arg(long, global = true)]
     json: bool,
+    /// Suppress successful output
+    #[arg(long, short = 'q', global = true, conflicts_with = "json")]
+    quiet: bool,
 }
 fn select(value: &Value, fields: &str) -> Result<Value> {
     let mut result = json!({"ok":true});
@@ -197,6 +200,37 @@ impl Display {
         }
         Ok(())
     }
+    pub fn print(&self, action: &Action, value: Value, out: &mut impl Write) -> Result<()> {
+        if self.json {
+            let data = self.present(value)?;
+            serde_json::to_writer(&mut *out, &data)?;
+            out.write_all(b"\n")?;
+            return Ok(());
+        }
+        let selected;
+        let v = if let Some(keys) = &self.fields {
+            selected = select(&value, keys)?;
+            &selected
+        } else {
+            &value
+        };
+        if let Some(path) = &self.save {
+            write_file(path, serde_json::to_vec(&value)?)?;
+        }
+        if !self.quiet {
+            let mut s = crate::text::format(action, v, self.fields.as_deref(), self.full);
+            if let Some(p) = &self.save {
+                if !s.is_empty() {
+                    s.push('\n');
+                }
+                s.push_str(&format!("saved {}", p.display()));
+            }
+            let budget = if self.full { usize::MAX } else { self.budget };
+            out.write_all(crate::text::fit(s, budget).as_bytes())?;
+        }
+        Ok(())
+    }
+
     pub fn present(&self, mut v: Value) -> Result<Value> {
         if let Some(p) = &self.save {
             write_file(p, serde_json::to_vec(&v)?)?;

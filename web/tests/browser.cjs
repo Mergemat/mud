@@ -30,7 +30,7 @@ function instrument() {
 
 async function checkLayout(page) {
   for (const width of [320, 375, 390, 511, 550, 675, 676, 831, 900, 1400]) {
-    await page.setViewportSize({ width, height: 660 });
+    await page.setViewportSize({ width, height: width === 320 ? 568 : 660 });
     const valid = await page.evaluate(() => {
       const controls = Array.from(document.querySelectorAll('button:not([hidden]),label,.clip'),
         node => node.getBoundingClientRect());
@@ -98,6 +98,7 @@ async function test(browserName) {
     const choose = page.locator('#file');
     await choose.setInputFiles(path.join(temp, 'Local & mono.wav'));
     await button('Restore demo loop').waitFor();
+    assert.equal(await page.locator('#duration').textContent(), '250 ms');
     await checkLayout(page);
     assert.equal(await page.evaluate(() => testAudio.outputs), 0, 'file selection started playback');
     await start();

@@ -19,7 +19,7 @@ pub fn root() -> PathBuf {
     if let Some(d) = env::var_os("WAVE_ROOT") {
         return d.into();
     }
-    if let Ok(bin) = env::current_exe() {
+    if let Ok(bin) = env::current_exe().and_then(|b| b.canonicalize()) {
         for base in bin.ancestors().skip(1).take(4) {
             if base.join("ui/bridge.js").is_file() && base.join("host").is_dir() {
                 return base.to_owned();
@@ -60,10 +60,7 @@ pub fn editor(c: &Compiled) -> Result<String> {
     );
     let model = json!({"name":c.name,"params":c.params}).to_string();
     let bridge = include_str!("../ui/bridge.js").replace("__WAVE_SCHEMA__", &model);
-    let kit = fs::read_to_string(dir.join("kit.js"))
-        .context("WaveKit is missing. Set WAVE_ROOT to your Wave installation")?;
-    let scripts =
-        format!("<meta charset=\"utf-8\"><script>{bridge}\n</script><script>{kit}\n</script>");
+    let scripts = format!("<meta charset=\"utf-8\"><script>{bridge}\n</script>");
     let lc = page.to_ascii_lowercase();
     if let Some(i) = lc.find("<head>").map(|i| i + 6).or_else(|| {
         lc.find("<head ")

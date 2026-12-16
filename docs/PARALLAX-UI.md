@@ -1,6 +1,6 @@
 # Playing Parallax
 
-[Parallax](../examples/Parallax.wave) is a stereo modulated echo. Start with **Glass Orbit** and play a short chord. Drag the ribbon to the right to separate the repeats, then up to hear a longer tail. Try **Tape Slap** for a single close reflection or **Slow Current** for a wider, wavering return.
+[Parallax](../examples/Parallax.wave) is a stereo modulated echo. Start with **Glass Orbit** and play a short chord. Drag the ribbon to the right to separate the repeats, then up to hear a longer tail. Try **Tape Slap** for a short, close repeat or **Slow Current** for a wider, wavering return.
 
 ## Controls
 
@@ -23,7 +23,7 @@
 
 The folded ribbon visualizes the controls and the incoming audio data. Time changes the viewing angle and Feedback spreads the folds. The stereo peaks move the surface and highlights, and the mono scope bends its contours. When audio stops, the ribbon settles and the meters decay. The L and R scales show sample peaks from −60 to 0 dBFS. A short hold marks the recent maximum and turns red at full scale.
 
-Open **?** to turn off audio-driven motion. The editor also honors the system’s reduced-motion preference. Metering and direct edits stay active. If WebGL is unavailable or its context is lost, SVG draws contours from the same 3D mesh. The ribbon remains interactive.
+Open the **?** menu to turn off audio-driven motion. The editor also honors the system’s reduced-motion preference. Metering and direct edits stay active. If WebGL is unavailable or its context is lost, SVG draws contours from the same 3D mesh. The ribbon remains interactive.
 
 ## Preview and check
 
@@ -36,7 +36,6 @@ From the project root, generate a self-contained editor or capture the small lay
   --fields output,geometry,values,accessibility
 ```
 
-The snapshot should show **415 ms** and **65%** with all six dials visible. See [editor tests](UI-TESTS.md) for scripted checks. The HTML preview works offline. Use the plug-in or a playable Wave web build for live audio. Opening [View.html](../examples/parallax/View.html) directly also enables local edits, with silent meters until a host supplies audio data.
+The snapshot should show **415 ms** and **65%** with all six dials visible. See [editor tests](UI-TESTS.md) for scripted checks. The HTML preview works offline. Opening [View.html](../examples/parallax/View.html) directly also enables local edits. Both stay silent on their own. Use the plug-in or a playable Wave web build to hear the echo and see the meters respond.
 
-The editor consumes the [Wave bridge](CONTRACT.md#editor-bridge) in actual [model units](../examples/parallax/Model.wave). Each edited axis has its own begin/set/end gesture. Incoming automation repaints idle controls without writing back. The editor runs no audio processing. The [processor](../examples/parallax/Processor.wave) owns the signal path and parameter smoothing.
-
+The editor consumes the [Wave bridge](CONTRACT.md#editor-bridge) in actual [model units](../examples/parallax/Model.wave). Each edited axis has its own begin/set/end gesture. Incoming automation repaints idle controls without writing back. The [processor](../examples/parallax/Processor.wave) defines the signal path. Wave applies the smoothing times declared in the model.

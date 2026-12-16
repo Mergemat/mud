@@ -64,7 +64,7 @@ def stimulus(path, signal, rate, block):
 
 
 def wave(args, *command):
-    proc = subprocess.run([args.wave, *command, "--full"], cwd=ROOT, capture_output=True, text=True,
+    proc = subprocess.run([args.wave, *command, "--json", "--full"], cwd=ROOT, capture_output=True, text=True,
                           timeout=120, env=dict(os.environ, WAVE_CACHE=str(CACHE / "wave")))
     if proc.returncode:
         raise RuntimeError(f"wave {command[0]} failed ({proc.returncode}) {proc.stderr.strip()}")

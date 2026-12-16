@@ -3,7 +3,7 @@
 All lab measurements run offline. Start with a known stimulus, preserve the dry
 audio and save the settings. Use the same sample rate and duration for comparisons.
 Read `null` as unavailable, including an exact zero amplitude converted to dB.
-Use `--full` for exact numbers and all bins. Choose `--save out/data.json` for
+Use `--json --full` for exact numbers and all bins. Choose `--save out/data.json` for
 large arrays or `--fields` to select values before the CLI shortens its output.
 
 ## A listening and measurement pass

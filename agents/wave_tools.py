@@ -328,4 +328,3 @@ def execute(name, arguments, cancelled):
     if command in ("render", "generate"):
         return cli.write_wav(argv, args["out"], cancelled), None
     return select(command, cli.run(argv, cancelled), args), None
-

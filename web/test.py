@@ -22,14 +22,26 @@ CASES = {
                                (276440, "tone", 1500), (276440, "drift", 7.25)],
     "examples/Trim.wave": [(33, "trim", -15), (36001, "trim", 8.25)],
     "verification/numeric/plugins/state.wave": [],
+    "web/tests/MathProbe.wave": [],
 }
 
 
 def cli(*args):
-    result = subprocess.check_output([ROOT / "target/release/wave", *args], cwd=ROOT)
+    result = subprocess.check_output([ROOT / "target/release/wave", "--json", *args], cwd=ROOT)
     data = json.loads(result)
     assert data["ok"], data
     return data
+
+
+def wav_formats(temp):
+    # A legacy type-3 float file with an odd-sized ancillary chunk and padding.
+    expected = struct.pack("<ff", 0.25, -0.75)
+    fmt = struct.pack("<HHIIHH", 3, 2, 48000, 384000, 8, 32)
+    data = b"WAVEJUNK" + struct.pack("<I", 1) + b"x\x00fmt " + struct.pack("<I", len(fmt))
+    data += fmt + b"data" + struct.pack("<I", len(expected)) + expected
+    path = temp / "legacy.wav"
+    path.write_bytes(b"RIFF" + struct.pack("<I", len(data)) + data)
+    assert audio_payload(path) == expected
 
 
 def native_parity(temp):
@@ -89,6 +101,7 @@ if __name__ == "__main__":
         os.environ.update(TMPDIR=tmp, WAVE_ROOT=str(ROOT), WAVE_CACHE=str(CACHE / "test-native"),
                           NODE_COMPILE_CACHE=str(Path(tmp) / "node-cache"),
                           CLANG_MODULE_CACHE_PATH=str(Path(tmp) / "modules"))
+        wav_formats(Path(tmp))
         native_parity(Path(tmp))
         if args.browser:
             browsers(Path(tmp))

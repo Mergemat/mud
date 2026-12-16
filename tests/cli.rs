@@ -8,6 +8,7 @@ use std::{fs, str};
 fn invoke(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_wave"))
         .current_dir(dir)
+        .arg("--json")
         .args(args)
         .output()
         .unwrap()

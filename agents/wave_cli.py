@@ -108,7 +108,7 @@ def run(argv, cancelled, rpc=None):
                               ensure_ascii=False) + "\n").encode()
     else:
         # Default CLI summaries omit arrays and round values before selection.
-        argv = [*argv, "--full"]
+        argv = [*argv, "--json", "--full"]
     status, out, err = _run(argv, request, cancelled)
     try:
         value = json.loads(err if status and err else out)

@@ -24,7 +24,7 @@ Use `--format vst3` or `--format au` to isolate a format, or `--build-only` to c
 
 ## What is measured
 
-The runner checks the six declared IDs, units, limits and defaults against `./wave inspect --full`. It creates two independent stereo IEEE float32 inputs, each about 1.5 seconds long.
+The runner checks the six declared IDs, units, limits and defaults against `./wave inspect --json --full`. It creates two independent stereo IEEE float32 inputs, each about 1.5 seconds long.
 
 | Input | Rate | Block | Left | Right | Automation frame |
 | --- | ---: | ---: | --- | --- | ---: |

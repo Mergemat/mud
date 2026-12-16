@@ -49,7 +49,7 @@
     clip = buffer;
     restore.hidden = clip === demo;
     get('name').textContent = get('name').title = name;
-    get('elapsed').hidden = clip.duration < 1;
+    get('head').hidden = get('elapsed').hidden = clip.duration < 1;
     get('duration').textContent = clip.duration < 1
       ? Math.max(1, Math.round(clip.duration * 1000)) + ' ms' : clock(clip.duration);
     position(0);

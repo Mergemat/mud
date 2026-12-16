@@ -12,7 +12,7 @@ ui/runner/run.sh .tools/runner/parallax.html \
   --out .tools/runner/parallax.png
 ```
 
-This writes an 1800 × 1120 PNG. For a fresh build and capture in one step, use `./wave snapshot examples/Parallax.wave --out .tools/runner/parallax.png --set time=415 --set mix=0.6 --full`. The Wave CLI can shorten long reports. Use `--full` for the entire control list or `--fields output,geometry,values,accessibility` to select fields. The direct runner always emits the full report.
+This writes an 1800 × 1120 PNG. For a fresh build and capture in one step, use `./wave snapshot examples/Parallax.wave --out .tools/runner/parallax.png --set time=415 --set mix=0.6 --json --full`. The Wave CLI can shorten long reports. Use `--full` for the entire control list or `--fields output,geometry,values,accessibility` to select fields. The direct runner always emits the full report.
 
 The direct runner accepts one self-contained HTML file and the following options.
 
@@ -26,32 +26,25 @@ The direct runner accepts one self-contained HTML file and the following options
 
 Use trusted local previews and tests. The runner reads the HTML as UTF-8, grants no directory access to the page, and blocks navigation away from the document. Page scripts can still request network resources. This preview exercises the editor and its [Wave bridge](CONTRACT.md#editor-bridge). It does not load an audio plug-in or supply a live audio stream.
 
-## Test a keyboard gesture
+## Test a range input
 
 ```sh
 mkdir -p .tools/runner
 cat > .tools/runner/cutoff.js <<'JS'
-const dial = document.querySelector('[role="slider"][data-param="cutoff"]');
-if (!dial || Number(dial.getAttribute('aria-valuenow')) !== 635) {
-  throw new Error('The cutoff dial did not reflect --set');
-}
-dial.focus();
-for (const type of ['keydown', 'keyup']) {
-  dial.dispatchEvent(new KeyboardEvent(type, {key: 'End', bubbles: true}));
-}
-await new Promise(requestAnimationFrame);
-const value = Number(dial.getAttribute('aria-valuenow'));
-if (value !== 20000 || Wave.values.cutoff !== value) {
-  throw new Error('End should set both the dial and the bridge to 20 kHz');
-}
-return {value, text: dial.getAttribute('aria-valuetext')};
+const input = document.querySelector('input[data-param="cutoff"]');
+if (!input || input.valueAsNumber !== 635) throw new Error('Missing initial value');
+input.value = '20000';
+input.dispatchEvent(new Event('input', {bubbles:true}));
+input.dispatchEvent(new Event('change', {bubbles:true}));
+if (Wave.values.cutoff !== 20000) throw new Error('Bridge update failed');
+return {value: Wave.values.cutoff};
 JS
 ./wave snapshot examples/Filter.wave --set cutoff=635 \
   --script .tools/runner/cutoff.js --out .tools/runner/filter.png \
-  --fields output,script,values,accessibility
+  --json --fields output,script,values,accessibility
 ```
 
-The result includes `"script":{"text":"20 kHz","value":20000}`. Each assignment calls `Wave.begin`, `Wave.set` and `Wave.end` in argument order. The runner waits for fonts and two animation frames before the test and again after it resolves. Await any additional editor-specific work in the script.
+The result includes `"script":{"value":20000}`. Each assignment calls `Wave.begin`, `Wave.set` and `Wave.end` in argument order. The runner waits for fonts and two animation frames before the test and again after it resolves. Await any additional editor-specific work in the script.
 
 A test can be a single JavaScript expression or an async function body with an explicit `return`. Return a JSON value. A returned `false` is data. Throw an error or use `console.assert` to fail a test. Undefined results, cycles, BigInt and non-finite numbers fail.
 

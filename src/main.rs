@@ -5,6 +5,7 @@ mod native;
 mod product;
 mod protocol;
 mod query;
+mod text;
 mod verify;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -24,7 +25,7 @@ use wave::{compiler, lab};
     name = "wave",
     version,
     about = "Compile, audition and measure Wave effects. Start with: wave skill",
-    override_help = "Wave 0.1   ./wave <command> [options]
+    override_help = "Wave 0.1   wave <command> [options]
 
 Start     skill [syntax|dsp|audio|ui|agent]   new Name.wave   doctor
 Source    check   inspect   symbols   graph   affected   references   edit
@@ -33,9 +34,9 @@ Audio     generate   render   listen   analyze   spectrum   spectrogram
 Product   ui   snapshot   emit   web   build
 Tools     serve   mcp   lsp
 
-./wave render examples/Parallax.wave --signal demo --seconds 10 --out out/echo.wav
-./wave COMMAND --help   for options
---fields a,b   --save out/result.json   --budget 1024   --full"
+wave new Name.wave   →   wave render Name.wave --signal demo   →   wave build Name.wave
+wave COMMAND --help   for options
+--fields a,b   --save out/result.json   --budget 1024   --json   --full   -q"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -641,11 +642,9 @@ fn entry() -> Result<()> {
         }
         _ => {
             let value = execute(&cli.action)?;
-            let selected = cli.display.present(value)?;
             use std::io::Write;
             let mut out = std::io::BufWriter::new(std::io::stdout().lock());
-            serde_json::to_writer(&mut out, &selected)?;
-            out.write_all(b"\n")?;
+            cli.display.print(&cli.action, value, &mut out)?;
             out.flush()?;
             Ok(())
         }
@@ -662,7 +661,28 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("{}", json!({"ok":false,"error":protocol::diagnostic(&e)}));
+            if std::env::args_os()
+                .take_while(|s| s != "--")
+                .any(|a| a == "--json")
+            {
+                eprintln!("{}", json!({"ok":false,"error":protocol::diagnostic(&e)}));
+            } else if let Some(d) = e.downcast_ref::<compiler::Diagnostic>() {
+                let file = Path::new(&d.file);
+                let cwd = std::env::current_dir().unwrap_or_default();
+                eprintln!(
+                    "{}:{}:{} [{}] {}",
+                    file.strip_prefix(cwd).unwrap_or(file).display(),
+                    d.line,
+                    d.column,
+                    d.code,
+                    d.message
+                );
+            } else {
+                eprintln!(
+                    "{}",
+                    text::fit(format!("{e:#}").trim_end().to_string(), 1024).trim_end()
+                );
+            }
             ExitCode::FAILURE
         }
     }

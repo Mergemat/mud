@@ -24,7 +24,7 @@ The reference platform is Apple Silicon macOS. For the source checkout use a cur
 ./wave bench examples/Glow.wave --block 128 --automate
 ```
 
-`./wave skill` lists the short guides. Use `./wave COMMAND --help` for flags. The output is JSON. `--fields` reads individual fields at full precision. `--save out/result.json` keeps every value in a file and prints a summary. `--full` sends everything to stdout, including potentially large FFT arrays.
+`./wave skill` lists the short guides. Use `./wave COMMAND --help` for flags. The default output is short text. A successful check is silent. Use `--json` for machine-readable results or diagnostics. `--fields` reads individual fields at full precision. `--save out/result.json` keeps every value in a file and prints a summary. `--full` sends everything to stdout, including potentially large FFT arrays.
 
 ## Ship a local build
 
