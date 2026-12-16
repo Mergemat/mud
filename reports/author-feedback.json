@@ -1,0 +1,112 @@
+{
+  "cli_sha256": "e82a512744f16d5d72baed815797d5ee411e0f8e43e73eca7e6d0d82a2696a38",
+  "air": {
+    "plugin": "Serein",
+    "files": {
+      "Serein.wave": "7c5df08e4a3ae2f2838fefdd0a53cc4afeec14105a2a68d51c6de95ebca340c2",
+      "Editor.html": "f15aaefb8fac1161745817c8d41a593992e61cb5bec5df9fef44d9843f490c5e",
+      "audio/Glasshouse.wav": "5c35ad989236278086600fef5f03b954015031161546c3f7d14febcefceb7477"
+    },
+    "hz": [
+      [
+        40,
+        1500
+      ],
+      [
+        3000,
+        7000
+      ],
+      [
+        11000,
+        19000
+      ]
+    ],
+    "gain_db": [
+      -3.408685933412458e-07,
+      -2.9065756116622223,
+      -1.4038871570543688e-06
+    ],
+    "same_render": true,
+    "reference": "CLI compare with separate latency-compensated render"
+  },
+  "pitch": {
+    "plugin": "Wisp",
+    "files": {
+      "Wisp.wave": "b39dad7ee0f0dbae0bedc0b5ccab304f8f0b991f2fe4c81300ab9084d09e708b",
+      "View.html": "726a103b1c2573a1f0067a76527d6eca070fac9abf5e32e98dab6f41a33e4f08",
+      "Wisp.test.json": "9a53951cef2d5fb9a9479ddcf00f369107a49274d032e25233de192e9bb5371e"
+    },
+    "hz": [
+      380,
+      500
+    ],
+    "windows": [
+      {
+        "start_s": 1,
+        "end_s": 1.24,
+        "outside_db": -38.65110705035141,
+        "numpy_db": -38.651107050351534,
+        "error_db": 1.2079226507921703e-13,
+        "original_float_mask_db": -37.93185834063769
+      },
+      {
+        "start_s": 2,
+        "end_s": 2.24,
+        "outside_db": -48.73741317799177,
+        "numpy_db": -48.737413177991954,
+        "error_db": 1.8474111129762605e-13,
+        "original_float_mask_db": -46.21300510372569
+      },
+      {
+        "start_s": 3,
+        "end_s": 3.24,
+        "outside_db": -42.09047813509851,
+        "numpy_db": -42.09047813509865,
+        "error_db": 1.4210854715202004e-13,
+        "original_float_mask_db": -40.83151083932189
+      },
+      {
+        "start_s": 3.6,
+        "end_s": 3.84,
+        "outside_db": -53.08826218678714,
+        "numpy_db": -53.08826218678731,
+        "error_db": 1.7053025658242404e-13,
+        "original_float_mask_db": -52.88243165107042
+      },
+      {
+        "start_s": 4,
+        "end_s": 4.24,
+        "outside_db": -56.4655131770014,
+        "numpy_db": -56.465513177001625,
+        "error_db": 2.2737367544323206e-13,
+        "original_float_mask_db": -56.04911156714102
+      }
+    ],
+    "max_error_db": 2.2737367544323206e-13,
+    "reference": "NumPy rfft, symmetric Hann, inclusive integer bin test"
+  },
+  "mono": {
+    "plugin": "Wisp",
+    "files": {
+      "Wisp.wave": "b41c96c671503c0e03508ff427f0786c6dd870790b24e81af1a9eff0809bf73d",
+      "View.html": "6018911d95934079eeb545743eb6e3b1ee81f930aeccd5e03e7518a1f448171e",
+      "demo/Lake.wav": "cedf7e6ec4ae0cbc970b078c17e73fda06dafc74cdc6237a327ec24b303d05b3",
+      "tests/Presets.json": "519d2715df0f4ee8a69f74bb36bedd64f670353812f5286e91b2f2e741940ef0"
+    },
+    "sweep_rows": 32,
+    "intervals": 6400,
+    "max_error_db": 1.5987211554602254e-14,
+    "worst_mono": {
+      "correlation": -0.5426640382656202,
+      "end_s": 7.5,
+      "loss_db": 5.9619124098420215,
+      "mono_null": false,
+      "row": 1,
+      "settings": "#1 Glass steps",
+      "source": 1,
+      "start_s": 7.4
+    },
+    "whole_loss_db": 0.4129194364289835,
+    "reference": "Independent renders, NumPy stereo vs mono mean-square ratio by active 100 ms window"
+  }
+}

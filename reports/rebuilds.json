@@ -1,0 +1,2201 @@
+{
+  "schema": "wave.rebuilds.v2",
+  "layout_summary": {
+    "390x690": {
+      "checked_projects": 30,
+      "flags": 2,
+      "unlabeled": 0,
+      "scrolling": 0,
+      "incomplete": 1
+    },
+    "568x320": {
+      "checked_projects": 30,
+      "flags": 11,
+      "unlabeled": 0,
+      "scrolling": 10,
+      "incomplete": 4
+    },
+    "640x400": {
+      "checked_projects": 30,
+      "flags": 2,
+      "unlabeled": 0,
+      "scrolling": 0,
+      "incomplete": 0
+    },
+    "900x560": {
+      "checked_projects": 30,
+      "flags": 3,
+      "unlabeled": 0,
+      "scrolling": 0,
+      "incomplete": 0
+    },
+    "1440x900": {
+      "checked_projects": 30,
+      "flags": 3,
+      "unlabeled": 0,
+      "scrolling": 0,
+      "incomplete": 0
+    }
+  },
+  "ok": true,
+  "wave_sha256": "e82a512744f16d5d72baed815797d5ee411e0f8e43e73eca7e6d0d82a2696a38",
+  "projects": 30,
+  "scope": "Source rebuilds, fresh default web export, native and WebKit editor checks. Original package receipt checks separate. Shared tool and compiler caches.",
+  "total": {
+    "checks": 1905,
+    "authored_cases": 345,
+    "save_wav_bypass_exact": 30,
+    "accepts_original_native": 7,
+    "accepts_original_player": 5
+  },
+  "maximum": {
+    "native_max_abs": 0.0,
+    "web_max_abs": 3.3676624298095703e-06,
+    "spectrum_max_db": 6.360540496075373e-06,
+    "automation_max_abs": 0.0,
+    "save_wav_max_abs": 2.905726432800293e-07
+  },
+  "median": {
+    "native_s": 1.2265,
+    "web_s": 0.5175000000000001
+  },
+  "results": [
+    {
+      "plugin": "Chomp",
+      "code": "Chmp",
+      "source_sha256": "cc7182ce2a2616bdca5d327e2aecb7703de27f5d233c129346d089bc6c7bbb58",
+      "checks": 60,
+      "authored_cases": 8,
+      "native_max_abs": 0.0,
+      "web_max_abs": 2.9802322387695312e-08,
+      "spectrum_max_db": 2.67327519054561e-06,
+      "automation_max_abs": 0.0,
+      "web_spectra": 24,
+      "save_wav_max_abs": 5.960464477539063e-08,
+      "save_wav_bypass_exact": true,
+      "layout": [
+        {
+          "checked": 22,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "390x690",
+          "unlabeled": 0
+        },
+        {
+          "checked": 22,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "568x320",
+          "unlabeled": 0
+        },
+        {
+          "checked": 22,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "640x400",
+          "unlabeled": 0
+        },
+        {
+          "checked": 22,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "900x560",
+          "unlabeled": 0
+        },
+        {
+          "checked": 22,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "1440x900",
+          "unlabeled": 0
+        }
+      ],
+      "group": "directory",
+      "prompt": 0,
+      "native_s": 2.085,
+      "web_s": 0.458,
+      "accepts_original_native": false,
+      "accepts_original_player": false
+    },
+    {
+      "plugin": "Vesper",
+      "code": "Vspr",
+      "source_sha256": "78ed41492dc83a320c059694cfe293fbe664845646b4cc347aa0876b42bf3359",
+      "checks": 64,
+      "authored_cases": 12,
+      "native_max_abs": 0.0,
+      "web_max_abs": 5.960464477539063e-08,
+      "spectrum_max_db": 4.200792197650571e-06,
+      "automation_max_abs": 0.0,
+      "web_spectra": 24,
+      "save_wav_max_abs": 0,
+      "save_wav_bypass_exact": true,
+      "layout": [
+        {
+          "checked": 35,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "390x690",
+          "unlabeled": 0
+        },
+        {
+          "checked": 35,
+          "kinds": [
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport"
+          ],
+          "labels": 0,
+          "omitted": 7,
+          "scroll": true,
+          "size": "568x320",
+          "unlabeled": 0
+        },
+        {
+          "checked": 35,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "640x400",
+          "unlabeled": 0
+        },
+        {
+          "checked": 35,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "900x560",
+          "unlabeled": 0
+        },
+        {
+          "checked": 35,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "1440x900",
+          "unlabeled": 0
+        }
+      ],
+      "group": "directory",
+      "prompt": 1,
+      "native_s": 0.547,
+      "web_s": 0.755,
+      "accepts_original_native": false,
+      "accepts_original_player": false
+    },
+    {
+      "plugin": "SoftAir",
+      "code": "Uvvz",
+      "source_sha256": "9ff6bcc32912105f96149b6f4dbda2d751f7518745def8e995268570258d6adc",
+      "checks": 63,
+      "authored_cases": 11,
+      "native_max_abs": 0.0,
+      "web_max_abs": 0,
+      "spectrum_max_db": 1.78843569642595e-06,
+      "automation_max_abs": 0.0,
+      "web_spectra": 24,
+      "save_wav_max_abs": 0,
+      "save_wav_bypass_exact": true,
+      "layout": [
+        {
+          "checked": 7,
+          "kinds": [],
+          "labels": 17,
+          "omitted": 0,
+          "scroll": false,
+          "size": "390x690",
+          "unlabeled": 0
+        },
+        {
+          "checked": 7,
+          "kinds": [],
+          "labels": 17,
+          "omitted": 0,
+          "scroll": false,
+          "size": "568x320",
+          "unlabeled": 0
+        },
+        {
+          "checked": 7,
+          "kinds": [],
+          "labels": 13,
+          "omitted": 0,
+          "scroll": false,
+          "size": "640x400",
+          "unlabeled": 0
+        },
+        {
+          "checked": 7,
+          "kinds": [],
+          "labels": 21,
+          "omitted": 0,
+          "scroll": false,
+          "size": "900x560",
+          "unlabeled": 0
+        },
+        {
+          "checked": 7,
+          "kinds": [],
+          "labels": 22,
+          "omitted": 0,
+          "scroll": false,
+          "size": "1440x900",
+          "unlabeled": 0
+        }
+      ],
+      "group": "directory",
+      "prompt": 2,
+      "native_s": 0.571,
+      "web_s": 0.437,
+      "accepts_original_native": true,
+      "accepts_original_player": false
+    },
+    {
+      "plugin": "Munch",
+      "code": "MnCh",
+      "source_sha256": "8523c9da23571582f80b815ae42fb304f96ede9be28b2d4a565b76a9d357da44",
+      "checks": 64,
+      "authored_cases": 12,
+      "native_max_abs": 0.0,
+      "web_max_abs": 4.470348358154297e-08,
+      "spectrum_max_db": 4.186856997989707e-06,
+      "automation_max_abs": 0.0,
+      "web_spectra": 24,
+      "save_wav_max_abs": 5.960464477539063e-08,
+      "save_wav_bypass_exact": true,
+      "layout": [
+        {
+          "checked": 25,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "390x690",
+          "unlabeled": 0
+        },
+        {
+          "checked": 25,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "568x320",
+          "unlabeled": 0
+        },
+        {
+          "checked": 25,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "640x400",
+          "unlabeled": 0
+        },
+        {
+          "checked": 25,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "900x560",
+          "unlabeled": 0
+        },
+        {
+          "checked": 25,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "1440x900",
+          "unlabeled": 0
+        }
+      ],
+      "group": "standalone",
+      "prompt": 0,
+      "native_s": 0.597,
+      "web_s": 0.528,
+      "accepts_original_native": false,
+      "accepts_original_player": false
+    },
+    {
+      "plugin": "Wisp",
+      "code": "Wsp7",
+      "source_sha256": "8702537c98a108d87d449b0b097f05b9c248b4f55404947e71ce720f66ae4bc8",
+      "checks": 60,
+      "authored_cases": 8,
+      "native_max_abs": 0.0,
+      "web_max_abs": 2.9802322387695312e-08,
+      "spectrum_max_db": 5.556592952871142e-06,
+      "automation_max_abs": 0.0,
+      "web_spectra": 24,
+      "save_wav_max_abs": 0,
+      "save_wav_bypass_exact": true,
+      "layout": [
+        {
+          "checked": 11,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "390x690",
+          "unlabeled": 0
+        },
+        {
+          "checked": 11,
+          "kinds": [
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport"
+          ],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": true,
+          "size": "568x320",
+          "unlabeled": 0
+        },
+        {
+          "checked": 11,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "640x400",
+          "unlabeled": 0
+        },
+        {
+          "checked": 11,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "900x560",
+          "unlabeled": 0
+        },
+        {
+          "checked": 11,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "1440x900",
+          "unlabeled": 0
+        }
+      ],
+      "group": "standalone",
+      "prompt": 1,
+      "native_s": 0.574,
+      "web_s": 0.633,
+      "accepts_original_native": false,
+      "accepts_original_player": false
+    },
+    {
+      "plugin": "Plume",
+      "code": "Tqdn",
+      "source_sha256": "482e9fa87597bb21b8dd7fce903898b5ae555a37d77dfcbc7328acc27a7e6e58",
+      "checks": 68,
+      "authored_cases": 16,
+      "native_max_abs": 0.0,
+      "web_max_abs": 5.960464477539063e-08,
+      "spectrum_max_db": 2.956792542363473e-06,
+      "automation_max_abs": 0.0,
+      "web_spectra": 24,
+      "save_wav_max_abs": 1.1920928955078125e-07,
+      "save_wav_bypass_exact": true,
+      "layout": [
+        {
+          "checked": 12,
+          "kinds": [
+            "overlap",
+            "overlap",
+            "overlap",
+            "overlap"
+          ],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "390x690",
+          "unlabeled": 0
+        },
+        {
+          "checked": 12,
+          "kinds": [
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport"
+          ],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": true,
+          "size": "568x320",
+          "unlabeled": 0
+        },
+        {
+          "checked": 12,
+          "kinds": [
+            "overlap",
+            "overlap",
+            "overlap",
+            "overlap"
+          ],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "640x400",
+          "unlabeled": 0
+        },
+        {
+          "checked": 12,
+          "kinds": [
+            "overlap",
+            "overlap",
+            "overlap",
+            "overlap"
+          ],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "900x560",
+          "unlabeled": 0
+        },
+        {
+          "checked": 12,
+          "kinds": [
+            "overlap",
+            "overlap",
+            "overlap",
+            "overlap"
+          ],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "1440x900",
+          "unlabeled": 0
+        }
+      ],
+      "group": "standalone",
+      "prompt": 2,
+      "native_s": 2.09,
+      "web_s": 0.495,
+      "accepts_original_native": true,
+      "accepts_original_player": false
+    },
+    {
+      "plugin": "Gnaw",
+      "code": "Gnaw",
+      "source_sha256": "e4d880f6d9cc1a70e63f040c1a0544ec2b311651a4a16b0d4338ee298f2a4b1e",
+      "checks": 64,
+      "authored_cases": 12,
+      "native_max_abs": 0.0,
+      "web_max_abs": 5.960464477539063e-08,
+      "spectrum_max_db": 3.17632127178058e-06,
+      "automation_max_abs": 0.0,
+      "web_spectra": 24,
+      "save_wav_max_abs": 2.905726432800293e-07,
+      "save_wav_bypass_exact": true,
+      "layout": [
+        {
+          "checked": 28,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "390x690",
+          "unlabeled": 0
+        },
+        {
+          "checked": 28,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "568x320",
+          "unlabeled": 0
+        },
+        {
+          "checked": 28,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "640x400",
+          "unlabeled": 0
+        },
+        {
+          "checked": 28,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "900x560",
+          "unlabeled": 0
+        },
+        {
+          "checked": 28,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "1440x900",
+          "unlabeled": 0
+        }
+      ],
+      "group": "guided",
+      "prompt": 0,
+      "native_s": 0.581,
+      "web_s": 0.478,
+      "accepts_original_native": false,
+      "accepts_original_player": false
+    },
+    {
+      "plugin": "Wisp",
+      "code": "Jqea",
+      "source_sha256": "e7b54526ae93c3a4cff1671c9152e425d42ece47efb966c4662aaa4724c1ca88",
+      "checks": 63,
+      "authored_cases": 11,
+      "native_max_abs": 0.0,
+      "web_max_abs": 2.9802322387695312e-08,
+      "spectrum_max_db": 3.23526805345864e-06,
+      "automation_max_abs": 0.0,
+      "web_spectra": 24,
+      "save_wav_max_abs": 0,
+      "save_wav_bypass_exact": true,
+      "layout": [
+        {
+          "checked": 20,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "390x690",
+          "unlabeled": 0
+        },
+        {
+          "checked": 20,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "568x320",
+          "unlabeled": 0
+        },
+        {
+          "checked": 20,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "640x400",
+          "unlabeled": 0
+        },
+        {
+          "checked": 20,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "900x560",
+          "unlabeled": 0
+        },
+        {
+          "checked": 20,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "1440x900",
+          "unlabeled": 0
+        }
+      ],
+      "group": "guided",
+      "prompt": 1,
+      "native_s": 2.071,
+      "web_s": 0.597,
+      "accepts_original_native": false,
+      "accepts_original_player": false
+    },
+    {
+      "plugin": "Silk",
+      "code": "Msrr",
+      "source_sha256": "6658301444386329d361b12313c70a4cf99400f6139b3c2b140131a6b1d39447",
+      "checks": 65,
+      "authored_cases": 13,
+      "native_max_abs": 0.0,
+      "web_max_abs": 5.960464477539063e-08,
+      "spectrum_max_db": 2.956792542363473e-06,
+      "automation_max_abs": 0.0,
+      "web_spectra": 24,
+      "save_wav_max_abs": 5.960464477539063e-08,
+      "save_wav_bypass_exact": true,
+      "layout": [
+        {
+          "checked": 10,
+          "kinds": [],
+          "labels": 17,
+          "omitted": 0,
+          "scroll": false,
+          "size": "390x690",
+          "unlabeled": 0
+        },
+        {
+          "checked": 10,
+          "kinds": [
+            "viewport",
+            "viewport",
+            "viewport"
+          ],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": true,
+          "size": "568x320",
+          "unlabeled": 0
+        },
+        {
+          "checked": 10,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "640x400",
+          "unlabeled": 0
+        },
+        {
+          "checked": 10,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "900x560",
+          "unlabeled": 0
+        },
+        {
+          "checked": 10,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "1440x900",
+          "unlabeled": 0
+        }
+      ],
+      "group": "guided",
+      "prompt": 2,
+      "native_s": 2.182,
+      "web_s": 0.503,
+      "accepts_original_native": false,
+      "accepts_original_player": false
+    },
+    {
+      "plugin": "Chomp",
+      "code": "CmpQ",
+      "source_sha256": "7bd1e76597e1e368b724cc2f59041a63c0f611763cd653d1b287eb77a6f68f2c",
+      "checks": 64,
+      "authored_cases": 12,
+      "native_max_abs": 0.0,
+      "web_max_abs": 8.940696716308594e-08,
+      "spectrum_max_db": 3.20133187869942e-06,
+      "automation_max_abs": 0.0,
+      "web_spectra": 24,
+      "save_wav_max_abs": 5.960464477539063e-08,
+      "save_wav_bypass_exact": true,
+      "layout": [
+        {
+          "checked": 18,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "390x690",
+          "unlabeled": 0
+        },
+        {
+          "checked": 18,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "568x320",
+          "unlabeled": 0
+        },
+        {
+          "checked": 18,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "640x400",
+          "unlabeled": 0
+        },
+        {
+          "checked": 18,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "900x560",
+          "unlabeled": 0
+        },
+        {
+          "checked": 18,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "1440x900",
+          "unlabeled": 0
+        }
+      ],
+      "group": "release",
+      "prompt": 0,
+      "native_s": 0.55,
+      "web_s": 0.54,
+      "accepts_original_native": false,
+      "accepts_original_player": false
+    },
+    {
+      "plugin": "Wisp",
+      "code": "WsPd",
+      "source_sha256": "d926ee0117f43286fba384b719438dc07eafb3fdd427f976d576b03d9209550f",
+      "checks": 61,
+      "authored_cases": 9,
+      "native_max_abs": 0.0,
+      "web_max_abs": 2.9802322387695312e-08,
+      "spectrum_max_db": 5.063246206304939e-06,
+      "automation_max_abs": 0.0,
+      "web_spectra": 24,
+      "save_wav_max_abs": 0,
+      "save_wav_bypass_exact": true,
+      "layout": [
+        {
+          "checked": 12,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "390x690",
+          "unlabeled": 0
+        },
+        {
+          "checked": 12,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "568x320",
+          "unlabeled": 0
+        },
+        {
+          "checked": 12,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "640x400",
+          "unlabeled": 0
+        },
+        {
+          "checked": 12,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "900x560",
+          "unlabeled": 0
+        },
+        {
+          "checked": 12,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "1440x900",
+          "unlabeled": 0
+        }
+      ],
+      "group": "release",
+      "prompt": 1,
+      "native_s": 0.511,
+      "web_s": 0.522,
+      "accepts_original_native": false,
+      "accepts_original_player": false
+    },
+    {
+      "plugin": "Halo",
+      "code": "Tnch",
+      "source_sha256": "35df3b0f8fcfd874a4f6dc277ff2e39bcbde9b0d4aed0eb96ba83718153b125d",
+      "checks": 62,
+      "authored_cases": 10,
+      "native_max_abs": 0.0,
+      "web_max_abs": 7.450580596923828e-08,
+      "spectrum_max_db": 3.856707820659722e-06,
+      "automation_max_abs": 0.0,
+      "web_spectra": 24,
+      "save_wav_max_abs": 5.960464477539063e-08,
+      "save_wav_bypass_exact": true,
+      "layout": [
+        {
+          "checked": 4,
+          "kinds": [],
+          "labels": 9,
+          "omitted": 0,
+          "scroll": false,
+          "size": "390x690",
+          "unlabeled": 0
+        },
+        {
+          "checked": 4,
+          "kinds": [
+            "viewport",
+            "viewport"
+          ],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": true,
+          "size": "568x320",
+          "unlabeled": 0
+        },
+        {
+          "checked": 4,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "640x400",
+          "unlabeled": 0
+        },
+        {
+          "checked": 4,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "900x560",
+          "unlabeled": 0
+        },
+        {
+          "checked": 4,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "1440x900",
+          "unlabeled": 0
+        }
+      ],
+      "group": "release",
+      "prompt": 2,
+      "native_s": 1.851,
+      "web_s": 0.441,
+      "accepts_original_native": false,
+      "accepts_original_player": false
+    },
+    {
+      "plugin": "Gnaw",
+      "code": "GnWz",
+      "source_sha256": "b0ae251b37248de61b9ec3c7d289a96c0e7967cfcfbb3e2578bf05cc48a83d34",
+      "checks": 64,
+      "authored_cases": 12,
+      "native_max_abs": 0.0,
+      "web_max_abs": 1.1175870895385742e-07,
+      "spectrum_max_db": 3.30883517563052e-06,
+      "automation_max_abs": 0.0,
+      "web_spectra": 24,
+      "save_wav_max_abs": 7.450580596923828e-08,
+      "save_wav_bypass_exact": true,
+      "layout": [
+        {
+          "checked": 25,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "390x690",
+          "unlabeled": 0
+        },
+        {
+          "checked": 25,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "568x320",
+          "unlabeled": 0
+        },
+        {
+          "checked": 25,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "640x400",
+          "unlabeled": 0
+        },
+        {
+          "checked": 25,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "900x560",
+          "unlabeled": 0
+        },
+        {
+          "checked": 25,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "1440x900",
+          "unlabeled": 0
+        }
+      ],
+      "group": "indexed",
+      "prompt": 0,
+      "native_s": 0.506,
+      "web_s": 0.459,
+      "accepts_original_native": false,
+      "accepts_original_player": false
+    },
+    {
+      "plugin": "Apparition",
+      "code": "Gmwa",
+      "source_sha256": "0f077a7c7c56cf9654ae30414c013c8f560b7661bca39d8923fb95d1ff1f1d0b",
+      "checks": 65,
+      "authored_cases": 13,
+      "native_max_abs": 0.0,
+      "web_max_abs": 2.9802322387695312e-08,
+      "spectrum_max_db": 2.57145855186991e-06,
+      "automation_max_abs": 0.0,
+      "web_spectra": 24,
+      "save_wav_max_abs": 0,
+      "save_wav_bypass_exact": true,
+      "layout": [
+        {
+          "checked": 20,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "390x690",
+          "unlabeled": 0
+        },
+        {
+          "checked": 20,
+          "kinds": [
+            "overlap",
+            "overlap"
+          ],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "568x320",
+          "unlabeled": 0
+        },
+        {
+          "checked": 20,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "640x400",
+          "unlabeled": 0
+        },
+        {
+          "checked": 20,
+          "kinds": [
+            "overlap",
+            "overlap"
+          ],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "900x560",
+          "unlabeled": 0
+        },
+        {
+          "checked": 20,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "1440x900",
+          "unlabeled": 0
+        }
+      ],
+      "group": "indexed",
+      "prompt": 1,
+      "native_s": 0.519,
+      "web_s": 0.59,
+      "accepts_original_native": false,
+      "accepts_original_player": false
+    },
+    {
+      "plugin": "Cirrus",
+      "code": "Crrs",
+      "source_sha256": "1ff5bd25973f8a913d6c05a26dc217f93aabd1d2150d5d8cb2d1cc1eff248bd0",
+      "checks": 62,
+      "authored_cases": 10,
+      "native_max_abs": 0.0,
+      "web_max_abs": 1.1920928955078125e-07,
+      "spectrum_max_db": 3.616499668623874e-06,
+      "automation_max_abs": 0.0,
+      "web_spectra": 24,
+      "save_wav_max_abs": 7.450580596923828e-08,
+      "save_wav_bypass_exact": true,
+      "layout": [
+        {
+          "checked": 2,
+          "kinds": [],
+          "labels": 11,
+          "omitted": 0,
+          "scroll": false,
+          "size": "390x690",
+          "unlabeled": 0
+        },
+        {
+          "checked": 2,
+          "kinds": [],
+          "labels": 11,
+          "omitted": 0,
+          "scroll": false,
+          "size": "568x320",
+          "unlabeled": 0
+        },
+        {
+          "checked": 2,
+          "kinds": [],
+          "labels": 11,
+          "omitted": 0,
+          "scroll": false,
+          "size": "640x400",
+          "unlabeled": 0
+        },
+        {
+          "checked": 2,
+          "kinds": [],
+          "labels": 14,
+          "omitted": 0,
+          "scroll": false,
+          "size": "900x560",
+          "unlabeled": 0
+        },
+        {
+          "checked": 2,
+          "kinds": [],
+          "labels": 15,
+          "omitted": 0,
+          "scroll": false,
+          "size": "1440x900",
+          "unlabeled": 0
+        }
+      ],
+      "group": "indexed",
+      "prompt": 2,
+      "native_s": 1.966,
+      "web_s": 0.486,
+      "accepts_original_native": false,
+      "accepts_original_player": false
+    },
+    {
+      "plugin": "Chomp",
+      "code": "Chmp",
+      "source_sha256": "c8d38b6debd1ee271790fc98f3c8aeddf2066421916bf5b54d56604198649c60",
+      "checks": 64,
+      "authored_cases": 12,
+      "native_max_abs": 0.0,
+      "web_max_abs": 8.940696716308594e-08,
+      "spectrum_max_db": 3.642636627887441e-06,
+      "automation_max_abs": 0.0,
+      "web_spectra": 24,
+      "save_wav_max_abs": 8.940696716308594e-08,
+      "save_wav_bypass_exact": true,
+      "layout": [
+        {
+          "checked": 25,
+          "kinds": [],
+          "labels": 10,
+          "omitted": 0,
+          "scroll": false,
+          "size": "390x690",
+          "unlabeled": 0
+        },
+        {
+          "checked": 25,
+          "kinds": [],
+          "labels": 10,
+          "omitted": 0,
+          "scroll": false,
+          "size": "568x320",
+          "unlabeled": 0
+        },
+        {
+          "checked": 25,
+          "kinds": [],
+          "labels": 10,
+          "omitted": 0,
+          "scroll": false,
+          "size": "640x400",
+          "unlabeled": 0
+        },
+        {
+          "checked": 25,
+          "kinds": [],
+          "labels": 10,
+          "omitted": 0,
+          "scroll": false,
+          "size": "900x560",
+          "unlabeled": 0
+        },
+        {
+          "checked": 25,
+          "kinds": [],
+          "labels": 10,
+          "omitted": 0,
+          "scroll": false,
+          "size": "1440x900",
+          "unlabeled": 0
+        }
+      ],
+      "group": "measured",
+      "prompt": 0,
+      "native_s": 2.011,
+      "web_s": 0.486,
+      "accepts_original_native": false,
+      "accepts_original_player": false
+    },
+    {
+      "plugin": "Wisp",
+      "code": "Jqea",
+      "source_sha256": "d0a156d991375f16a502ec965ac7c46d1ca40c2c23cf36511da7c412233d300a",
+      "checks": 62,
+      "authored_cases": 10,
+      "native_max_abs": 0.0,
+      "web_max_abs": 3.3527612686157227e-08,
+      "spectrum_max_db": 2.061607375480889e-06,
+      "automation_max_abs": 0.0,
+      "web_spectra": 24,
+      "save_wav_max_abs": 0,
+      "save_wav_bypass_exact": true,
+      "layout": [
+        {
+          "checked": 19,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "390x690",
+          "unlabeled": 0
+        },
+        {
+          "checked": 21,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "568x320",
+          "unlabeled": 0
+        },
+        {
+          "checked": 21,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "640x400",
+          "unlabeled": 0
+        },
+        {
+          "checked": 21,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "900x560",
+          "unlabeled": 0
+        },
+        {
+          "checked": 21,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "1440x900",
+          "unlabeled": 0
+        }
+      ],
+      "group": "measured",
+      "prompt": 1,
+      "native_s": 2.082,
+      "web_s": 0.69,
+      "accepts_original_native": false,
+      "accepts_original_player": false
+    },
+    {
+      "plugin": "Plume",
+      "code": "Tqdn",
+      "source_sha256": "b6b45dccb84d098e10de07e9756e79b329d44415cdef98dbf9c7942bab14e1b5",
+      "checks": 62,
+      "authored_cases": 10,
+      "native_max_abs": 0.0,
+      "web_max_abs": 8.940696716308594e-08,
+      "spectrum_max_db": 3.20053079860827e-06,
+      "automation_max_abs": 0.0,
+      "web_spectra": 24,
+      "save_wav_max_abs": 5.960464477539063e-08,
+      "save_wav_bypass_exact": true,
+      "layout": [
+        {
+          "checked": 8,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "390x690",
+          "unlabeled": 0
+        },
+        {
+          "checked": 8,
+          "kinds": [
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport"
+          ],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": true,
+          "size": "568x320",
+          "unlabeled": 0
+        },
+        {
+          "checked": 8,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "640x400",
+          "unlabeled": 0
+        },
+        {
+          "checked": 8,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "900x560",
+          "unlabeled": 0
+        },
+        {
+          "checked": 8,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "1440x900",
+          "unlabeled": 0
+        }
+      ],
+      "group": "measured",
+      "prompt": 2,
+      "native_s": 2.05,
+      "web_s": 0.535,
+      "accepts_original_native": false,
+      "accepts_original_player": false
+    },
+    {
+      "plugin": "Gnaw",
+      "code": "GnwB",
+      "source_sha256": "1093dfba1b4cca7cbe28e4ce19cf9f2898f4d858048a74357205c0b0c3c9223c",
+      "checks": 61,
+      "authored_cases": 9,
+      "native_max_abs": 0.0,
+      "web_max_abs": 5.960464477539063e-08,
+      "spectrum_max_db": 3.47009931545017e-06,
+      "automation_max_abs": 0.0,
+      "web_spectra": 24,
+      "save_wav_max_abs": 5.960464477539063e-08,
+      "save_wav_bypass_exact": true,
+      "layout": [
+        {
+          "checked": 26,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "390x690",
+          "unlabeled": 0
+        },
+        {
+          "checked": 26,
+          "kinds": [
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport"
+          ],
+          "labels": 0,
+          "omitted": 6,
+          "scroll": true,
+          "size": "568x320",
+          "unlabeled": 0
+        },
+        {
+          "checked": 26,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "640x400",
+          "unlabeled": 0
+        },
+        {
+          "checked": 26,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "900x560",
+          "unlabeled": 0
+        },
+        {
+          "checked": 26,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "1440x900",
+          "unlabeled": 0
+        }
+      ],
+      "group": "final",
+      "prompt": 0,
+      "native_s": 0.523,
+      "web_s": 0.513,
+      "accepts_original_native": false,
+      "accepts_original_player": false
+    },
+    {
+      "plugin": "Wisp",
+      "code": "Jqea",
+      "source_sha256": "b39dad7ee0f0dbae0bedc0b5ccab304f8f0b991f2fe4c81300ab9084d09e708b",
+      "checks": 65,
+      "authored_cases": 13,
+      "native_max_abs": 0.0,
+      "web_max_abs": 3.3676624298095703e-06,
+      "spectrum_max_db": 3.704158046957673e-06,
+      "automation_max_abs": 0.0,
+      "web_spectra": 24,
+      "save_wav_max_abs": 0,
+      "save_wav_bypass_exact": true,
+      "layout": [
+        {
+          "checked": 20,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "390x690",
+          "unlabeled": 0
+        },
+        {
+          "checked": 20,
+          "kinds": [
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport"
+          ],
+          "labels": 0,
+          "omitted": 6,
+          "scroll": true,
+          "size": "568x320",
+          "unlabeled": 0
+        },
+        {
+          "checked": 20,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "640x400",
+          "unlabeled": 0
+        },
+        {
+          "checked": 20,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "900x560",
+          "unlabeled": 0
+        },
+        {
+          "checked": 20,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "1440x900",
+          "unlabeled": 0
+        }
+      ],
+      "group": "final",
+      "prompt": 1,
+      "native_s": 2.652,
+      "web_s": 0.861,
+      "accepts_original_native": false,
+      "accepts_original_player": false
+    },
+    {
+      "plugin": "Serein",
+      "code": "Jtje",
+      "source_sha256": "7c5df08e4a3ae2f2838fefdd0a53cc4afeec14105a2a68d51c6de95ebca340c2",
+      "checks": 62,
+      "authored_cases": 10,
+      "native_max_abs": 0.0,
+      "web_max_abs": 5.960464477539063e-08,
+      "spectrum_max_db": 2.940357944680727e-06,
+      "automation_max_abs": 0.0,
+      "web_spectra": 24,
+      "save_wav_max_abs": 7.450580596923828e-08,
+      "save_wav_bypass_exact": true,
+      "layout": [
+        {
+          "checked": 12,
+          "kinds": [],
+          "labels": 13,
+          "omitted": 0,
+          "scroll": false,
+          "size": "390x690",
+          "unlabeled": 0
+        },
+        {
+          "checked": 13,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "568x320",
+          "unlabeled": 0
+        },
+        {
+          "checked": 13,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "640x400",
+          "unlabeled": 0
+        },
+        {
+          "checked": 13,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "900x560",
+          "unlabeled": 0
+        },
+        {
+          "checked": 13,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "1440x900",
+          "unlabeled": 0
+        }
+      ],
+      "group": "final",
+      "prompt": 2,
+      "native_s": 2.524,
+      "web_s": 0.621,
+      "accepts_original_native": false,
+      "accepts_original_player": false
+    },
+    {
+      "plugin": "Gnaw",
+      "code": "Gnw4",
+      "source_sha256": "ed5e6aa55ea0a2feba136749866202626cbd2d76900b28f1a15e52f0cc80d4ea",
+      "checks": 61,
+      "authored_cases": 9,
+      "native_max_abs": 0.0,
+      "web_max_abs": 8.940696716308594e-08,
+      "spectrum_max_db": 6.360540496075373e-06,
+      "automation_max_abs": 0.0,
+      "web_spectra": 24,
+      "save_wav_max_abs": 4.470348358154297e-08,
+      "save_wav_bypass_exact": true,
+      "layout": [
+        {
+          "checked": 27,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "390x690",
+          "unlabeled": 0
+        },
+        {
+          "checked": 27,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "568x320",
+          "unlabeled": 0
+        },
+        {
+          "checked": 27,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "640x400",
+          "unlabeled": 0
+        },
+        {
+          "checked": 27,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "900x560",
+          "unlabeled": 0
+        },
+        {
+          "checked": 27,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "1440x900",
+          "unlabeled": 0
+        }
+      ],
+      "group": "skill",
+      "prompt": 0,
+      "native_s": 0.606,
+      "web_s": 0.625,
+      "accepts_original_native": false,
+      "accepts_original_player": false
+    },
+    {
+      "plugin": "Wisp",
+      "code": "Wisp",
+      "source_sha256": "b41c96c671503c0e03508ff427f0786c6dd870790b24e81af1a9eff0809bf73d",
+      "checks": 63,
+      "authored_cases": 11,
+      "native_max_abs": 0.0,
+      "web_max_abs": 2.775341272354126e-07,
+      "spectrum_max_db": 4.081382812159973e-06,
+      "automation_max_abs": 0.0,
+      "web_spectra": 24,
+      "save_wav_max_abs": 0,
+      "save_wav_bypass_exact": true,
+      "layout": [
+        {
+          "checked": 20,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "390x690",
+          "unlabeled": 0
+        },
+        {
+          "checked": 20,
+          "kinds": [
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport"
+          ],
+          "labels": 0,
+          "omitted": 2,
+          "scroll": true,
+          "size": "568x320",
+          "unlabeled": 0
+        },
+        {
+          "checked": 20,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "640x400",
+          "unlabeled": 0
+        },
+        {
+          "checked": 20,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "900x560",
+          "unlabeled": 0
+        },
+        {
+          "checked": 20,
+          "kinds": [
+            "overlap",
+            "overlap",
+            "overlap",
+            "overlap",
+            "overlap"
+          ],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "1440x900",
+          "unlabeled": 0
+        }
+      ],
+      "group": "skill",
+      "prompt": 1,
+      "native_s": 2.138,
+      "web_s": 0.585,
+      "accepts_original_native": false,
+      "accepts_original_player": false
+    },
+    {
+      "plugin": "Silk",
+      "code": "Msrr",
+      "source_sha256": "84cd8779f7e1d92d2882d314836710c3de81196528ad91ad6114300a85fd9571",
+      "checks": 64,
+      "authored_cases": 12,
+      "native_max_abs": 0.0,
+      "web_max_abs": 8.940696716308594e-08,
+      "spectrum_max_db": 6.013000827920223e-06,
+      "automation_max_abs": 0.0,
+      "web_spectra": 24,
+      "save_wav_max_abs": 7.450580596923828e-08,
+      "save_wav_bypass_exact": true,
+      "layout": [
+        {
+          "checked": 9,
+          "kinds": [
+            "overlap",
+            "overlap",
+            "overlap",
+            "label-outside",
+            "label-outside",
+            "label-outside",
+            "label-outside",
+            "label-outside"
+          ],
+          "labels": 28,
+          "omitted": 16,
+          "scroll": false,
+          "size": "390x690",
+          "unlabeled": 0
+        },
+        {
+          "checked": 9,
+          "kinds": [
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport",
+            "viewport"
+          ],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": true,
+          "size": "568x320",
+          "unlabeled": 0
+        },
+        {
+          "checked": 9,
+          "kinds": [
+            "overlap",
+            "overlap",
+            "overlap"
+          ],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "640x400",
+          "unlabeled": 0
+        },
+        {
+          "checked": 9,
+          "kinds": [
+            "overlap",
+            "overlap",
+            "overlap"
+          ],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "900x560",
+          "unlabeled": 0
+        },
+        {
+          "checked": 9,
+          "kinds": [
+            "overlap",
+            "overlap",
+            "overlap"
+          ],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "1440x900",
+          "unlabeled": 0
+        }
+      ],
+      "group": "skill",
+      "prompt": 2,
+      "native_s": 1.882,
+      "web_s": 0.474,
+      "accepts_original_native": false,
+      "accepts_original_player": false
+    },
+    {
+      "plugin": "Gnaw",
+      "code": "Gnwq",
+      "source_sha256": "e3ad61d15c33dd0dca8f744185fa64e517973ff5944ad5df22e466bcd80b4dda",
+      "checks": 65,
+      "authored_cases": 13,
+      "native_max_abs": 0.0,
+      "web_max_abs": 5.960464477539063e-08,
+      "spectrum_max_db": 3.327212304782279e-06,
+      "automation_max_abs": 0.0,
+      "web_spectra": 24,
+      "save_wav_max_abs": 5.960464477539063e-08,
+      "save_wav_bypass_exact": true,
+      "layout": [
+        {
+          "checked": 25,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "390x690",
+          "unlabeled": 0
+        },
+        {
+          "checked": 25,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "568x320",
+          "unlabeled": 0
+        },
+        {
+          "checked": 25,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "640x400",
+          "unlabeled": 0
+        },
+        {
+          "checked": 25,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "900x560",
+          "unlabeled": 0
+        },
+        {
+          "checked": 25,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "1440x900",
+          "unlabeled": 0
+        }
+      ],
+      "group": "types",
+      "prompt": 0,
+      "native_s": 0.507,
+      "web_s": 0.448,
+      "accepts_original_native": true,
+      "accepts_original_player": true
+    },
+    {
+      "plugin": "Wisp",
+      "code": "Wisp",
+      "source_sha256": "468f663407441c3c33faa823bb93746cef16bc2450faa224329df8e2e2fced48",
+      "checks": 67,
+      "authored_cases": 15,
+      "native_max_abs": 0.0,
+      "web_max_abs": 1.3783574104309082e-07,
+      "spectrum_max_db": 3.349892423898382e-06,
+      "automation_max_abs": 0.0,
+      "web_spectra": 24,
+      "save_wav_max_abs": 0,
+      "save_wav_bypass_exact": true,
+      "layout": [
+        {
+          "checked": 20,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "390x690",
+          "unlabeled": 0
+        },
+        {
+          "checked": 20,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "568x320",
+          "unlabeled": 0
+        },
+        {
+          "checked": 20,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "640x400",
+          "unlabeled": 0
+        },
+        {
+          "checked": 20,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "900x560",
+          "unlabeled": 0
+        },
+        {
+          "checked": 20,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "1440x900",
+          "unlabeled": 0
+        }
+      ],
+      "group": "types",
+      "prompt": 1,
+      "native_s": 2.021,
+      "web_s": 0.593,
+      "accepts_original_native": true,
+      "accepts_original_player": true
+    },
+    {
+      "plugin": "Silk",
+      "code": "Slka",
+      "source_sha256": "8ed1bd33df6656b39c4d13509e48edae0ffd35bb432d1cf368da3e8091b612a2",
+      "checks": 61,
+      "authored_cases": 9,
+      "native_max_abs": 0.0,
+      "web_max_abs": 8.940696716308594e-08,
+      "spectrum_max_db": 3.578830941819433e-06,
+      "automation_max_abs": 0.0,
+      "web_spectra": 24,
+      "save_wav_max_abs": 7.450580596923828e-08,
+      "save_wav_bypass_exact": true,
+      "layout": [
+        {
+          "checked": 6,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "390x690",
+          "unlabeled": 0
+        },
+        {
+          "checked": 8,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "568x320",
+          "unlabeled": 0
+        },
+        {
+          "checked": 8,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "640x400",
+          "unlabeled": 0
+        },
+        {
+          "checked": 8,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "900x560",
+          "unlabeled": 0
+        },
+        {
+          "checked": 8,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "1440x900",
+          "unlabeled": 0
+        }
+      ],
+      "group": "types",
+      "prompt": 2,
+      "native_s": 1.847,
+      "web_s": 0.492,
+      "accepts_original_native": false,
+      "accepts_original_player": false
+    },
+    {
+      "plugin": "Gunk",
+      "code": "GnkX",
+      "source_sha256": "7814a1a613cd0b57b421ad9c2ae0b0e254a153a4eb48bc4ceed67250e0365b2d",
+      "checks": 66,
+      "authored_cases": 14,
+      "native_max_abs": 0.0,
+      "web_max_abs": 8.940696716308594e-08,
+      "spectrum_max_db": 5.58976999798233e-06,
+      "automation_max_abs": 0.0,
+      "web_spectra": 24,
+      "save_wav_max_abs": 5.960464477539063e-08,
+      "save_wav_bypass_exact": true,
+      "layout": [
+        {
+          "checked": 26,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "390x690",
+          "unlabeled": 0
+        },
+        {
+          "checked": 26,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "568x320",
+          "unlabeled": 0
+        },
+        {
+          "checked": 26,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "640x400",
+          "unlabeled": 0
+        },
+        {
+          "checked": 26,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "900x560",
+          "unlabeled": 0
+        },
+        {
+          "checked": 26,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "1440x900",
+          "unlabeled": 0
+        }
+      ],
+      "group": "recipe",
+      "prompt": 0,
+      "native_s": 0.5,
+      "web_s": 0.425,
+      "accepts_original_native": true,
+      "accepts_original_player": true
+    },
+    {
+      "plugin": "Wisp",
+      "code": "WspD",
+      "source_sha256": "5b1abe7e59637e2b4573414e4f219329d4923b0e6ffd3502c7c9a14ef86ff1f8",
+      "checks": 68,
+      "authored_cases": 16,
+      "native_max_abs": 0.0,
+      "web_max_abs": 2.9802322387695312e-08,
+      "spectrum_max_db": 2.125965409049968e-06,
+      "automation_max_abs": 0.0,
+      "web_spectra": 24,
+      "save_wav_max_abs": 0,
+      "save_wav_bypass_exact": true,
+      "layout": [
+        {
+          "checked": 20,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "390x690",
+          "unlabeled": 0
+        },
+        {
+          "checked": 20,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "568x320",
+          "unlabeled": 0
+        },
+        {
+          "checked": 20,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "640x400",
+          "unlabeled": 0
+        },
+        {
+          "checked": 20,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "900x560",
+          "unlabeled": 0
+        },
+        {
+          "checked": 20,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "1440x900",
+          "unlabeled": 0
+        }
+      ],
+      "group": "recipe",
+      "prompt": 1,
+      "native_s": 0.506,
+      "web_s": 0.597,
+      "accepts_original_native": true,
+      "accepts_original_player": true
+    },
+    {
+      "plugin": "Plume",
+      "code": "Plum",
+      "source_sha256": "362441d373364cf462f61b697270c171a8c97167bb592b3d49f9d2da77ccfd06",
+      "checks": 65,
+      "authored_cases": 13,
+      "native_max_abs": 0.0,
+      "web_max_abs": 1.4901161193847656e-08,
+      "spectrum_max_db": 1.78843569642595e-06,
+      "automation_max_abs": 0.0,
+      "web_spectra": 24,
+      "save_wav_max_abs": 4.470348358154297e-08,
+      "save_wav_bypass_exact": true,
+      "layout": [
+        {
+          "checked": 8,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "390x690",
+          "unlabeled": 0
+        },
+        {
+          "checked": 8,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "568x320",
+          "unlabeled": 0
+        },
+        {
+          "checked": 8,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "640x400",
+          "unlabeled": 0
+        },
+        {
+          "checked": 8,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "900x560",
+          "unlabeled": 0
+        },
+        {
+          "checked": 8,
+          "kinds": [],
+          "labels": 0,
+          "omitted": 0,
+          "scroll": false,
+          "size": "1440x900",
+          "unlabeled": 0
+        }
+      ],
+      "group": "recipe",
+      "prompt": 2,
+      "native_s": 0.496,
+      "web_s": 0.403,
+      "accepts_original_native": true,
+      "accepts_original_player": true
+    }
+  ]
+}

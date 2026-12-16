@@ -1,0 +1,139 @@
+{
+  "cli_sha256": "3b3d2616d3cefef8920cd35e920d1bacc249ed38bf5edda5761fd5bb72c0af7d",
+  "repetitions": 5,
+  "timing": "paired median wall ms, warm executable and DSP cache",
+  "Chomp": {
+    "comparisons": 40,
+    "faults": 0,
+    "clipped_settings": 0,
+    "ranges": {
+      "correlation": {
+        "max": [
+          1.0,
+          "#4 Jawbreaker"
+        ],
+        "min": [
+          0.27288232303121807,
+          "#2 Jawbreaker"
+        ]
+      },
+      "dc": {
+        "max": [
+          0.0016048148501316367,
+          "#3 Jawbreaker"
+        ],
+        "min": [
+          -0.00025733397675988575,
+          "#4 Rubber Rat"
+        ]
+      },
+      "lufs": {
+        "max": [
+          -5.449252335364993,
+          "#4 Vowel Prowl"
+        ],
+        "min": [
+          -20.840785256147473,
+          "#2 Milk Teeth"
+        ]
+      },
+      "lufs_delta": {
+        "max": [
+          4.148666307477875,
+          "#2 Vowel Prowl"
+        ],
+        "min": [
+          -3.386581417973174,
+          "#4 Pixel Crush"
+        ]
+      },
+      "mono_loss_db": {
+        "max": [
+          1.9629010463484846,
+          "#2 Jawbreaker"
+        ],
+        "min": [
+          0.0,
+          "#3 First Bite"
+        ]
+      },
+      "rms_dbfs": {
+        "max": [
+          -8.858166291494463,
+          "#4 Vowel Prowl"
+        ],
+        "min": [
+          -24.222295772441317,
+          "#2 Jawbreaker"
+        ]
+      },
+      "true_peak_dbtp": {
+        "max": [
+          -4.820407514174587,
+          "#4 Vowel Prowl"
+        ],
+        "min": [
+          -10.998399111006265,
+          "#2 First Bite"
+        ]
+      }
+    }
+  },
+  "Wisp": {
+    "events": 689,
+    "periods": 43,
+    "first_five_max_abs": 7.105427357601002e-14,
+    "interval_ms": 410,
+    "balance_db": [
+      -9.594,
+      8.488,
+      -5.928,
+      4.499,
+      -2.017
+    ],
+    "centroid_hz": [
+      3074.46,
+      2153.34,
+      1747.08,
+      1567.18,
+      1469.73
+    ],
+    "crest_db": [
+      41.109,
+      24.232,
+      16.617,
+      14.771,
+      13.569
+    ],
+    "timing_ms": {
+      "batch": 28.243,
+      "separate": 93.052,
+      "ratio": 3.295
+    }
+  },
+  "Halo": {
+    "onset_db": -5.398336391076169,
+    "held_db": -3.6841158152318636,
+    "rates": [
+      44100,
+      48000,
+      88200,
+      96000,
+      192000
+    ],
+    "comparisons": 40,
+    "timing_ms": {
+      "batch": 36.448,
+      "separate": 51.93,
+      "ratio": 1.425
+    },
+    "gain_5100_db": [
+      -3.6873244772197373,
+      -3.685004145305623,
+      -3.682855964643977,
+      -3.6844875820580536,
+      -3.564766304895942
+    ],
+    "max_air_abs_db": 0.00015278140426155967
+  }
+}
