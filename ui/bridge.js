@@ -152,11 +152,15 @@
     publish();
   }
   function end(id) { if (editing.delete(id)) send('end', id); }
+  // The player and snapshot runner feed this editor from the same JS agent.
+  // Keep their transport off the author API and out of Window enumeration.
+  Object.defineProperty(window, Symbol.for('wave.host'), {
+    value: Object.freeze({ receive, get spectrumActive() { return active(); } }),
+  });
   window.Wave = Object.freeze({
-    name: schema.name, params: Object.freeze(params), values, receive,
+    name: schema.name, params: Object.freeze(params), values,
     native: !!backend,
     get tempo() { return tempo; },
-    get spectrumActive() { return active(); },
     onSpectrum(fn) { return watch(spectral, fn); },
     onAudio(fn) { return watch(histories, fn); },
     begin(id) {

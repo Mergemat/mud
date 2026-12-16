@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { performance } = require('node:perf_hooks');
 
-module.exports = function bench({ name, params, dsp, input, engine }) {
+module.exports = function bench({ name, params, dsp, input, engine, bpm }) {
   const rate = 48000, block = 128, runs = 7, seconds = input.length / (rate * 2);
   assert.equal(seconds, 10);
   // Avoid crossing VM contexts or deinterleaving in the timed hot path.
@@ -15,6 +15,9 @@ module.exports = function bench({ name, params, dsp, input, engine }) {
   new Function('window', 'CustomEvent', bridge.replace('__WAVE_SCHEMA__', JSON.stringify({ name, params })))(
     ui, class {});
   const { Wave } = ui;
+  const host = ui[Symbol.for('wave.host')];
+  host.receive({ bpm });
+  assert.equal(Wave.tempo.hasTempo, bpm > 0);
   const values = params.map(p => p.default);
   const blocks = Array.from({ length: input.length / (2 * block) }, (_, k) =>
     [0, 1].map(ch => Float32Array.from({ length: block }, (_, i) => input[2 * (k * block + i) + ch])));
@@ -25,10 +28,10 @@ module.exports = function bench({ name, params, dsp, input, engine }) {
     const stop = mode === 'meters' ? null : mode === 'audio'
       ? Wave.onAudio(frame => { sum += frame.output[0][0]; received++; })
       : Wave.onSpectrum(frame => { sum += frame.output[256]; received++; });
-    const audio = new Engine({ module: dsp, values, spectrum: Wave.spectrumActive }, rate, frame => {
+    const audio = new Engine({ module: dsp, values, bpm, spectrum: host.spectrumActive }, rate, frame => {
       const snapshot = structuredClone(frame);
       snapshot.values = Wave.values;
-      Wave.receive(snapshot);
+      host.receive(snapshot);
       snapshots++;
       audio.update({ ack: true });
     });

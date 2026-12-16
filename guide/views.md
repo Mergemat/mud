@@ -4,19 +4,24 @@ Declare `view "View.html";` in the plugin. Supply a self-contained HTML document
 
 ```js
 const p = Wave.params[0]
-const control = document.querySelector('input')
+const control = document.querySelector('input[type=range]')
 Object.assign(control, {min: p.min, max: p.max, step: 'any'})
 control.onpointerdown = () => Wave.begin(p.id)
-control.oninput = () => Wave.set(p.id, control.valueAsNumber)
-control.onchange = control.onpointercancel = control.onblur = () => Wave.end(p.id)
+control.oninput = () => {
+  Wave.begin(p.id) // Also covers keyboard input.
+  Wave.set(p.id, control.valueAsNumber)
+}
+control.onpointerup = control.onpointercancel =
+  control.onchange = control.onblur = () => Wave.end(p.id)
 const unsubscribe = Wave.subscribe(({values}) => {
   control.value = values[p.id]
 })
 ```
 
-- `Wave.name`, `Wave.params` (id, unit, min, max, default, smooth_ms) and `Wave.values` use declared units.
-- Call `begin` and `end` around gestures, including keyboard edits. `set` takes a finite number and clamps it. Never write directly to values.
-- `subscribe` immediately sends {values, peak, scope}. Peak is a linear left/right pair. Scope is a mono display trace, empty until audio arrives. Copy it for history. Render through requestAnimationFrame. A slow view can miss display frames.
+- `Wave.name` identifies the plugin. `Wave.params` lists the controls in declaration order with `id`, `unit`, `min`, `max`, `default` and `smooth_ms`. Read `Wave.values[id]` in declared units. `Wave.native` is true when connected to the native plugin host.
+- Wrap each gesture in `Wave.begin(id)` and `Wave.end(id)`. Repeated calls are safe. Until the gesture ends, host updates leave that control alone. Window blur ends active gestures. `Wave.set(id, value)` takes a finite number and clamps it to the range. Never write directly to `Wave.values`.
+- `Wave.subscribe(fn)` immediately delivers `{values, peak, scope, tempo}` and returns an unsubscribe function. Peak is a linear left/right sample-peak pair before listening protection. Values above 1 indicate levels above 0 dBFS. Scope is a mono display trace, empty until audio arrives. Copy it for history. Render through `requestAnimationFrame`. A slow view can miss display frames.
+- `Wave.tempo` and the subscription's `tempo` expose `{bpm, beatMs, hasTempo}`. At 96 BPM a quarter note lasts 625 ms. With no supplied tempo, the fallback is 120 BPM, 500 ms and `hasTempo: false`. An explicit `--bpm 120` gives `hasTempo: true`.
 - Use `wave ui FILE --out out/view.html` for a static editor or `wave web FILE --out out/play.html` for audio. `wave snapshot FILE --set id=0.5 --out out/view.png` checks the editor in WebKit. Use `--script test.js` to run an async JavaScript body and return a JSON value. Throw to fail. `--width` and `--height` set the viewport.
 
 Open only trusted views. Static previews have no upstream audio or host automation.
@@ -37,4 +42,4 @@ For your own processing use `Wave.onAudio(({rate,input,output})=>{})`. Each side
 
 WebGL fragment and vertex shaders, 3D geometry and audio-driven uniforms are supported when the embedded browser provides GPU access. Feature-detect context creation, handle context loss, and offer another drawing path. No stylesheet or widget set is injected.
 
-`wave snapshot FILE --input dry.wav --time 1.5 --out reactive.png` renders the actual kernel and replays recent frames ending at 1.5s before capture. Use `--time` alone to drive the editor from the built-in demo. `--script` runs afterward, so a test can inspect your controls or graphics. A snapshot is an offline replay. Use a web player or host to test continuous motion.
+`wave snapshot FILE --input dry.wav --time 1.5 --bpm 90 --out reactive.png` renders the actual kernel and replays recent frames ending at 1.5s before capture. Use `--time` alone to drive the editor from the built-in demo. `--script` runs afterward, so a test can inspect your controls or graphics. A snapshot is an offline replay. Use a web player or host to test continuous motion.

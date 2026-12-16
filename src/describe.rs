@@ -127,8 +127,8 @@ fn help(name: &str) -> (&'static str, &'static str) {
             "Use render FILE --signal impulse --tail 5 --out echoes.wav first. Crossings measure remaining captured energy after onset, not extrapolated RT60. Fields regular_spacing_ms, crossings.db60.elapsed_ms, events.0.channel, tail.rms_dbfs, warnings. Retriggered peaks are heuristic. For room or delay timing use a clean impulse.",
         ),
         "validate" => (
-            "FILE [--out dist]",
-            "After build, load the local VST3 and AUv2 in separate process-local hosts. Checks code signature, name, code, controls, latency, bypass and state, compares 24,000 samples per channel with the raw 48 kHz kernel. Host tempo defaults to 120. Pass --bpm 90 for synced delays. Fields vst3.max_abs, au.max_abs, au.receipt. No DAW or Audio Unit registration. Only validate trusted bundles.",
+            "FILE [--out dist | --web Name.html]",
+            "After build, load the local VST3 and AUv2 in separate process-local hosts. Checks code signature, name, code, controls, latency, bypass and state, compares 24,000 samples per channel with the raw 48 kHz kernel. Host tempo defaults to 120. Pass --bpm 90 for synced delays. Fields vst3.max_abs, au.max_abs, au.receipt. Or --web verifies the actual embedded WASM and latency-aligned bypass using Node. Match wave web --bpm, including omission. Fields max_abs, rms, bypass_max_abs. Add --play for trusted HTML to test playback, controls and live spectra in muted WebKit. No installation.",
         ),
         "probe" => (
             "FILE --hz 440,3200,12000 --db -18,-6 --plot gain.png",

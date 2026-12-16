@@ -7,7 +7,7 @@
   const bpm = Number(get('loop').dataset.bpm);
   const values = new Float32Array(ids.length);
   const status = message => { get('status').textContent = message; };
-  let wave, demo, clip, module, graph;
+  let wave, host, demo, clip, module, graph;
   let playing = false, busy = false, dry = false;
 
   function decode(id) {
@@ -127,7 +127,7 @@
       packet.analysis = { ...frame.analysis, discontinuity: audio.newHistory };
       audio.newHistory = false;
     }
-    wave.receive(packet);
+    host.receive(packet);
     position(audio.context.currentTime - audio.start);
     if (frame.faults && !audio.reported) {
       audio.reported = true;
@@ -139,8 +139,8 @@
     playing = value;
     play.classList.toggle('playing', value);
     play.querySelector('span').textContent = value ? 'Pause' : 'Play';
-    setSpectrum(value && !!wave.spectrumActive);
-    if (!value && wave) wave.receive({ values: wave.values, peak: [0, 0],
+    setSpectrum(value && !!host.spectrumActive);
+    if (!value && host) host.receive({ values: wave.values, peak: [0, 0],
       scope: Array(256).fill(0), analysis: null });
   }
 
@@ -219,7 +219,7 @@
     // Resume in the original click handler, before awaiting compilation.
     await context.resume();
     module ||= await WebAssembly.compile(decode('wasm'));
-    audio.spectrum = !!wave.spectrumActive;
+    audio.spectrum = !!host.spectrumActive;
     audio.spectrumId = 0;
     audio.newHistory = true;
     const options = { module, values, bypass: dry, spectrum: audio.spectrum, bpm };
@@ -337,12 +337,16 @@
     try {
       const editor = get('editor').contentWindow;
       const api = editor.Wave;
-      if (!api?.receive || !api.subscribe || api.params.length !== ids.length ||
+      // Previously emitted editor.html files carried the transport on Wave.
+      const adapter = editor[Symbol.for('wave.host')] ?? api;
+      if (typeof adapter?.receive !== 'function' || typeof api?.subscribe !== 'function' ||
+          api.params.length !== ids.length ||
           ids.some((id, i) => api.params[i].id !== id)) {
         throw new Error('Editor and metadata disagree. Re-emit the plugin.');
       }
       window.Wave = wave = api;
-      wave.receive({bpm});
+      host = adapter;
+      host.receive({bpm});
       wave.subscribe(parameters);
       editor.addEventListener('wave-spectrum', event => {
         if (playing) setSpectrum(event.detail === true);

@@ -1,9 +1,30 @@
 // A real audio graph ending in a silent test sink. Do not change machine volume.
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const [driver, temp] = process.argv.slice(2);
 const playwright = require(driver);
+
+// A standalone editor using the former transport shape, paired with today's
+// player and the actual Trim WebAssembly kernel. No modern adapter is present.
+function legacyEditor() {
+  const page = fs.readFileSync(path.join(temp, 'Trim.html'), 'utf8');
+  const fixture = `<!doctype html><script>
+    const handlers = new Set();
+    let state = {values: {trim: 0}, peak: [0,0], scope: []};
+    window.Wave = {
+      params: [{id: 'trim'}], values: state.values, spectrumActive: true,
+      subscribe(fn) { handlers.add(fn); fn(state); return () => handlers.delete(fn); },
+      receive(packet) {
+        state = {...state, ...packet};
+        for (const fn of handlers) fn(state);
+      }
+    };
+  </script>`;
+  const html = fixture.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  fs.writeFileSync(path.join(temp, 'Legacy.html'), page.replace(/srcdoc="[^"]*"/, 'srcdoc="' + html + '"'));
+}
 
 function instrument() {
   if (window !== top) return;
@@ -64,13 +85,27 @@ async function test(browserName) {
       await page.goto(pathToFileURL(path.join(temp, name + '.html')).href);
       assert.equal(await play.isEnabled(), true, await page.locator('#status').textContent());
       assert.equal(await page.evaluate(() => testAudio.outputs), 0, 'autoplay');
-      await page.evaluate(() => {
-        if (window.Wave !== document.getElementById('editor').contentWindow.Wave) throw Error('separate bridge');
-        Wave.subscribe(({ peak, scope }) => {
+      await page.evaluate(legacy => {
+        const editor = document.getElementById('editor').contentWindow;
+        if (window.Wave !== editor.Wave) throw Error('separate bridge');
+        const host = Object.getOwnPropertyDescriptor(editor, Symbol.for('wave.host'));
+        if (legacy) {
+          if (host || typeof Wave.receive !== 'function') throw Error('wrong legacy fixture');
+        } else {
+          const keys = ['name','params','values','native','tempo','begin','set','end','subscribe','onAudio','onSpectrum'];
+          if (Reflect.ownKeys(Wave).sort().join() !== keys.sort().join() || Wave.native || !Object.isFrozen(Wave))
+            throw Error('unexpected Wave API');
+          if (!host || host.enumerable || host.writable || host.configurable || !Object.isFrozen(host.value))
+            throw Error('unexpected host adapter');
+          testAudio.host = host.value;
+        }
+        Wave.subscribe(({ peak, scope, tempo, analysis }) => {
+          testAudio.tempo = tempo;
+          if (legacy) testAudio.legacy = analysis?.data?.length ?? null;
           testAudio.peak = Math.max(...peak);
           if (peak.length === 2 && scope.length === 256 && scope.some(v => v !== 0)) ++testAudio.frames;
         });
-      });
+      }, name === 'Legacy');
     };
     const start = async (mode = 'worklet') => {
       await button('Play').press('Space');
@@ -84,6 +119,7 @@ async function test(browserName) {
       assert.equal(await page.evaluate(() => testAudio.peak), 0);
     };
     await open('Parallax');
+    assert.deepEqual(await page.evaluate(() => Wave.tempo), { bpm: 120, hasTempo: false, beatMs: 500 });
     await start();
     const mix = page.frameLocator('#editor').locator('#mix');
     await mix.press('End');
@@ -97,7 +133,34 @@ async function test(browserName) {
     assert.equal(await page.evaluate(() => Wave.values.mix), 1, 'meter overwrote the edit');
     await pause();
 
+    await open('Pulse');
+    assert.deepEqual(await page.evaluate(() => testAudio.tempo), { bpm: 96, hasTempo: true, beatMs: 625 });
+    await start();
+    assert.equal(await page.evaluate(() => testAudio.tempo === Wave.tempo), true);
+    await pause();
+
+    await open('Legacy');
+    await start();
+    await page.waitForFunction(() => testAudio.legacy === 4 * 4096);
+    await pause();
+    assert.equal(await page.evaluate(() => testAudio.legacy), null);
+
     await open('Trim');
+    // The default editor closes a cancelled drag so host automation resumes.
+    assert.deepEqual(await page.evaluate(() => {
+      const editor = document.getElementById('editor').contentWindow;
+      const slider = editor.document.querySelector('[data-param="trim"]');
+      slider.dispatchEvent(new editor.PointerEvent('pointerdown'));
+      slider.value = -9;
+      slider.dispatchEvent(new editor.Event('input'));
+      testAudio.host.receive({ values: { trim: -3 } });
+      const before = Wave.values.trim;
+      slider.dispatchEvent(new editor.PointerEvent('pointercancel'));
+      testAudio.host.receive({ values: { trim: -3 } });
+      const after = Wave.values.trim;
+      Wave.set('trim', 0);
+      return [before, after];
+    }), [-9, -3]);
     await checkLayout(page);
     const choose = page.locator('#file');
     await choose.setInputFiles(path.join(temp, 'Local & mono.wav'));
@@ -134,7 +197,7 @@ async function test(browserName) {
     await open('Trim');
     await choose.setInputFiles(path.join(temp, 'High stereo.wav'));
     await button('Restore demo loop').waitFor();
-    assert.equal(await page.evaluate(() => Wave.spectrumActive), false);
+    assert.equal(await page.evaluate(() => testAudio.host.spectrumActive), false);
     await page.evaluate(() => {
       const t = testAudio;
       t.changes = [];
@@ -154,7 +217,7 @@ async function test(browserName) {
       });
       Wave.set('trim', 12);
     });
-    assert.equal(await page.evaluate(() => Wave.spectrumActive), true);
+    assert.equal(await page.evaluate(() => testAudio.host.spectrumActive), true);
     await start();
     await page.waitForFunction(() => testAudio.fft?.input[1365] > -9 && testAudio.rawFrames >= 3);
     const spectrum = await page.evaluate(() => {
@@ -182,9 +245,9 @@ async function test(browserName) {
       testAudio.raw.output[0].every((x, i) => x === testAudio.raw.input[0][i]));
     const count = await page.evaluate(() => { testAudio.stopFFT(); return testAudio.rawFrames; });
     await page.waitForFunction(n => testAudio.rawFrames > n, count);
-    assert.equal(await page.evaluate(() => Wave.spectrumActive), true);
+    assert.equal(await page.evaluate(() => testAudio.host.spectrumActive), true);
     await page.evaluate(() => testAudio.stopRaw());
-    assert.equal(await page.evaluate(() => Wave.spectrumActive), false);
+    assert.equal(await page.evaluate(() => testAudio.host.spectrumActive), false);
     const stopped = await page.evaluate(() => testAudio.rawFrames);
     await page.evaluate(() => testAudio.subscribe());
     await page.waitForFunction(() => testAudio.starts === 2 && testAudio.fft.input[1365] > -9);
@@ -293,10 +356,12 @@ async function test(browserName) {
     assert.deepEqual(errors, []);
     assert.deepEqual(requests, []);
     console.log(JSON.stringify({ browser: browserName, version: browser.version(), worklet: true,
-      compatibility: true, spectrum, rates, networkRequests: requests.length, errors: errors.length }));
+      compatibility: true, legacyEditor: true, pointerCancel: true, tempo: true,
+      spectrum, rates, networkRequests: requests.length, errors: errors.length }));
   } finally { await browser.close(); }
 }
 
 (async () => {
+  legacyEditor();
   for (const name of ['chromium', 'webkit']) await test(name);
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -92,13 +92,13 @@ class WaveEngine {
           analysis.data[3 * HISTORY + h] = wetR;
           analysis.head = (h + 1) & (HISTORY - 1);
         }
-        const a = outL[j] = Math.max(-1, Math.min(1, wetL));
-        const b = outR[j] = Math.max(-1, Math.min(1, wetR));
-        frame.peak[0] = Math.max(frame.peak[0], Math.abs(a));
-        frame.peak[1] = Math.max(frame.peak[1], Math.abs(b));
+        outL[j] = Math.max(-1, Math.min(1, wetL));
+        outR[j] = Math.max(-1, Math.min(1, wetR));
+        frame.peak[0] = Math.max(frame.peak[0], Math.abs(wetL));
+        frame.peak[1] = Math.max(frame.peak[1], Math.abs(wetR));
         if (this.countdown-- === 0) {
           this.countdown = this.stride - 1;
-          this.trace[this.cursor++] = (a + b) * 0.5;
+          this.trace[this.cursor++] = (wetL + wetR) * 0.5;
           if (this.cursor === this.trace.length) {
             const old = frame.scope;
             frame.scope = this.trace;
@@ -121,3 +121,6 @@ class WaveEngine {
     }
   }
 }
+
+// The local validator imports this exact implementation from the SDK.
+if (typeof module === 'object' && module?.exports) module.exports = WaveEngine;

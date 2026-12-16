@@ -270,6 +270,31 @@ pub fn format(action: &Action, v: &Value, fields: Option<&str>, full: bool) -> S
                 s("latency_samples"),
                 s("parameters")
             );
+            if v["format"] == "web" {
+                let _ = write!(
+                    out,
+                    "\nWebAudio  peak error {:.3e}  RMS error {:.3e}  bypass {}  build matched",
+                    v["max_abs"].as_f64().unwrap_or_default(),
+                    v["rms"].as_f64().unwrap_or_default(),
+                    val(v, "bypass")
+                );
+                if let Some(p) = v.get("playback") {
+                    let _ = write!(
+                        out,
+                        "\nWebKit  {}  {} frames  {} spectra  {}  bypass {}  monitor silent",
+                        val(p, "engine"),
+                        p["frames"],
+                        p["spectrum_callbacks"],
+                        if p["parameter_updated"] == true {
+                            "control updated"
+                        } else {
+                            "no controls"
+                        },
+                        val(p, "bypass")
+                    );
+                }
+                return out;
+            }
             for (key, name) in [("vst3", "VST3"), ("au", "AUv2")] {
                 let p = &v[key];
                 let _ = write!(

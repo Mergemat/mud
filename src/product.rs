@@ -209,7 +209,8 @@ pub fn snapshot(
     write_file(&page, view)?;
     let resources = Resources::stage(sdk::VIEW)?;
     let mut cmd = Command::new(resources.file("ui/runner/run.sh"));
-    cmd.arg(page)
+    cmd.env("WAVE_TOOLS_DIR", sdk::toolchain()?.canonicalize()?)
+        .arg(page)
         .arg("--out")
         .arg(std::path::absolute(out)?)
         .arg("--width")
@@ -317,18 +318,32 @@ fn frames(c: &Compiled, sets: &[String], replay: &Replay) -> Result<(Value, f64)
 /// Exercise the actual bundles in separate, process-local hosts. Inputs and
 /// references are generated in Rust, including the same untrimmed latency a
 /// DAW receives. No component installation or audio device is needed.
-pub fn validate(c: &Compiled, out: &Path, bpm: Option<f64>) -> Result<Value> {
-    ensure!(
-        cfg!(target_os = "macos"),
-        "packaged validation currently requires macOS"
-    );
-    for ext in ["vst3", "component"] {
-        let product = out.join(format!("{}.{ext}", c.name));
+pub fn validate(
+    c: &Compiled,
+    out: &Path,
+    web: Option<&Path>,
+    bpm: Option<f64>,
+    play: bool,
+) -> Result<Value> {
+    if let Some(player) = web {
         ensure!(
-            product.is_dir(),
-            "missing {}. Run wave build first",
-            product.display()
+            player.is_file(),
+            "missing {}. Run wave web first",
+            player.display()
         );
+    } else {
+        ensure!(
+            cfg!(target_os = "macos"),
+            "packaged validation currently requires macOS"
+        );
+        for ext in ["vst3", "component"] {
+            let product = out.join(format!("{}.{ext}", c.name));
+            ensure!(
+                product.is_dir(),
+                "missing {}. Run wave build first",
+                product.display()
+            );
+        }
     }
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path();
@@ -353,7 +368,11 @@ pub fn validate(c: &Compiled, out: &Path, bpm: Option<f64>) -> Result<Value> {
         &mut signal,
         Pass {
             params: crate::audio::settings(c, &[])?,
-            bpm: Some(bpm.unwrap_or(120.)),
+            bpm: if web.is_some() {
+                bpm
+            } else {
+                Some(bpm.unwrap_or(120.))
+            },
             ..Default::default()
         },
     )?;
@@ -363,27 +382,60 @@ pub fn validate(c: &Compiled, out: &Path, bpm: Option<f64>) -> Result<Value> {
         k.faults()
     );
     signal.write(&reference)?;
-    let resources = Resources::stage(sdk::VALIDATE)?;
-    let output = command_output(
-        Command::new("python3")
-            .arg("-B")
+    let resources = Resources::stage(if web.is_some() {
+        sdk::WEB_VALIDATE
+    } else {
+        sdk::VALIDATE
+    })?;
+    let mut adapter = if let Some(player) = web {
+        let mut cmd = Command::new("node");
+        cmd.arg(resources.file("web/validate.cjs"))
+            .arg("--web")
+            .arg(player.canonicalize()?);
+        cmd
+    } else {
+        let mut cmd = Command::new("python3");
+        cmd.arg("-B")
             .arg(resources.file("host/check.py"))
-            .args(bpm.into_iter().map(|v| format!("--bpm={v}")))
             .env("WAVE_TOOLS_DIR", sdk::toolchain()?)
+            .arg("--out")
+            .arg(out.canonicalize()?);
+        cmd
+    };
+    if let Some(v) = bpm {
+        adapter.arg("--bpm").arg(v.to_string());
+    }
+    let output = command_output(
+        adapter
             .arg("--metadata")
             .arg(dir.join("metadata.json"))
             .arg("--input")
-            .arg(&dry)
+            .arg(dry)
             .arg("--reference")
-            .arg(&reference)
-            .arg("--out")
-            .arg(out.canonicalize()?),
+            .arg(reference),
     )?;
-    let report: Value =
+    let mut report: Value =
         serde_json::from_slice(&output.stdout).context("invalid product validation report")?;
     ensure!(
         report["ok"] == true && report["reference"] == true,
         "product comparison failed"
     );
+    if let Some(player) = web.filter(|_| play) {
+        ensure!(cfg!(target_os = "macos"), "--play needs WebKit on macOS");
+        let runner = Resources::stage(sdk::VIEW)?;
+        let output = command_output(
+            Command::new(runner.file("ui/runner/run.sh"))
+                .env("WAVE_TOOLS_DIR", sdk::toolchain()?.canonicalize()?)
+                .arg(player.canonicalize()?)
+                .arg("--play"),
+        )?;
+        let result: Value =
+            serde_json::from_slice(&output.stdout).context("invalid playback report")?;
+        ensure!(
+            result["ok"] == true && result["continuous"] == true && result["bypass"] == true,
+            "browser playback check failed"
+        );
+        report["playback"] = result;
+    }
     Ok(report)
 }

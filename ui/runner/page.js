@@ -160,8 +160,11 @@
         await paint();
         const capture = document.getElementById("wave-snapshot-audio");
         if (capture?.type === "application/json") {
+          // Older self-contained editors expose their host transport on Wave.
+          const host = window[Symbol.for("wave.host")] ?? wave;
+          if (typeof host.receive !== "function") throw new Error("This editor cannot replay host frames");
           for (const packet of JSON.parse(capture.textContent)) {
-            wave.receive(packet);
+            host.receive(packet);
             await new Promise(resolve => requestAnimationFrame(resolve));
           }
           await paint();

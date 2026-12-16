@@ -373,7 +373,7 @@ double pilotDb(const History& history, int first) {
 void checkSpectrum(AudioProcessor& processor, WKWebView* view) {
     js(view, R"JS((() => {
         const q = _waveQA;
-        q.alreadyActive = Wave.spectrumActive;
+        q.alreadyActive = window[Symbol.for('wave.host')].spectrumActive;
         q.before = q.frames;
         q.stopAudio = Wave.onAudio(frame => {
             if (frame.stopped) q.silentAudio = [...frame.input, ...frame.output]
@@ -450,9 +450,9 @@ void checkSpectrum(AudioProcessor& processor, WKWebView* view) {
           "Idle transport did not send a cleared analysis");
     // Exercise all active capture paths with the consumer stalled.
     checkCallbacks(processor);
-    check(js(view, "_waveQA.stopSpectrum(); Wave.spectrumActive") == "1",
+    check(js(view, "_waveQA.stopSpectrum(); window[Symbol.for('wave.host')].spectrumActive") == "1",
           "Removing one subscriber disabled the other");
-    check(js(view, "_waveQA.stopAudio(); Wave.spectrumActive === _waveQA.alreadyActive") == "1",
+    check(js(view, "_waveQA.stopAudio(); window[Symbol.for('wave.host')].spectrumActive === _waveQA.alreadyActive") == "1",
           "Analysis subscriptions did not return to their original state");
 }
 
@@ -492,6 +492,12 @@ bool run(AudioProcessor& processor, const char* screenshot) {
         }, 12.0), "The embedded document did not finish loading");
 
         check(js(view, "window.Wave?.native === true") == "1", "Public Wave API did not bind to native host");
+        check(js(view, R"JS((() => {
+            const host = Object.getOwnPropertyDescriptor(window, Symbol.for('wave.host'));
+            return !('receive' in Wave) && !('spectrumActive' in Wave)
+                && host?.enumerable === false && typeof host.value.receive === 'function'
+                && typeof host.value.spectrumActive === 'boolean';
+        })())JS") == "1", "Host transport leaked onto the Wave author API or was missing");
         // Subscribe at the transport layer too. This catches missing native
         // bindings independently of any custom metering or view design.
         js(view, R"JS((() => {
@@ -513,7 +519,7 @@ bool run(AudioProcessor& processor, const char* screenshot) {
         js(view, R"JS((() => {
             const b = window.__JUCE__.backend;
             b.emitEvent('waveEdit', {type:'ready'});
-            if (Wave.spectrumActive) b.emitEvent('waveEdit', {type:'spectrum', value:1});
+            if (window[Symbol.for('wave.host')].spectrumActive) b.emitEvent('waveEdit', {type:'spectrum', value:1});
         })())JS");
         check(spinUntil([&] { return js(view, "_waveQA.frames > 0") == "1"; }),
               "The browser did not receive waveState");

@@ -25,6 +25,7 @@ pub const LSP: Files = files!(
 pub const VIEW: Files = files!(
     "ui/runner/run.sh",
     "ui/runner/page.js",
+    "ui/runner/play.js",
     "ui/runner/main.swift"
 );
 pub const WEB: Files = files!(
@@ -37,6 +38,7 @@ pub const WEB: Files = files!(
     "web/engine.js",
     "web/worklet.js"
 );
+pub const WEB_VALIDATE: Files = files!("web/validate.cjs", "web/engine.js");
 pub const VALIDATE: Files = files!(
     "host/check.py",
     "host/build.py",

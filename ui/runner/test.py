@@ -1,5 +1,6 @@
 """macOS smoke tests for the runner. Uses the real bridge without building the Wave CLI."""
 
+import base64
 import json
 import os
 import struct
@@ -22,8 +23,9 @@ PAGE = """<!doctype html><html lang="en"><head><title>Fixture</title>
 <style>body { padding-top: 80px } canvas { position:absolute; top:0; left:0 }</style>
 <script>
 const edits = [];
+let hostState;
 window.__JUCE__ = {backend: {
-  addEventListener() {},
+  addEventListener(name, fn) { if (name === 'waveState') hostState = fn; },
   emitEvent(name, edit) {
     if (name === 'waveEdit' && edit.type !== 'ready') edits.push([edit.type, edit.id]);
   }
@@ -129,6 +131,76 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(report["script"], {"n": 2, "ok": True})
         self.assertEqual((report["geometry"]["width"], report["geometry"]["height"]), (900, 560))
         self.assertNotIn("screenshot", report)
+
+    def test_public_bridge_and_interrupted_gestures(self):
+        result = self.editor(script="""
+            const host = Object.getOwnPropertyDescriptor(window, Symbol.for('wave.host'));
+            if (!host || host.enumerable || host.writable || host.configurable ||
+                !Object.isFrozen(host.value) || host.value.receive !== hostState ||
+                !Object.isFrozen(Wave) || !Wave.native) throw Error('Bridge shape');
+            const notifications = [];
+            const stop = Wave.subscribe(({tempo}) => notifications.push(tempo.bpm));
+            Wave.begin('mix');
+            Wave.begin('mix');
+            Wave.set('mix', 2);
+            Wave.begin('gain');
+            Wave.set('gain', -9);
+            hostState({values: {mix: 0, gain: 0}, bpm: 90});
+            const during = {...Wave.values};
+            const tempo = Wave.tempo;
+            window.dispatchEvent(new Event('blur'));
+            Wave.end('mix');
+            Wave.end('gain');
+            stop();
+            hostState({values: {mix: .25, gain: -3}, bpm: null});
+            return { keys: Object.getOwnPropertyNames(Wave), during, tempo, edits, notifications,
+                     final: Wave.tempo, paused: !host.value.spectrumActive };
+        """)
+        info = result["script"]
+        self.assertCountEqual(info["keys"], ["name", "params", "values", "tempo", "native",
+                                             "begin", "set", "end", "subscribe", "onSpectrum", "onAudio"])
+        self.assertEqual(info["during"], {"mix": 1, "gain": -9})
+        self.assertEqual(info["edits"], [["begin", "mix"], ["set", "mix"], ["begin", "gain"],
+                                         ["set", "gain"], ["end", "mix"], ["end", "gain"]])
+        self.assertEqual(result["values"], {"mix": 0.25, "gain": -3})
+        self.assertEqual(info["notifications"], [120, 120, 120, 90])
+        self.assertTrue(info["paused"])
+        self.assertAlmostEqual(info["tempo"]["beatMs"], 60000 / 90)
+        self.assertTrue(info["tempo"]["hasTempo"])
+        self.assertEqual(info["final"], {"bpm": 120, "beatMs": 500, "hasTempo": False})
+
+    def test_audio_replay(self):
+        data = b"".join(struct.pack("<f", value) * 4096 for value in (0.25, -0.25, 0.5, -0.5))
+        packet = {"values": {"gain": -6}, "peak": [0.5, 0.5], "scope": [0.125] * 256, "bpm": 96,
+                  "analysis": {"rate": 48000, "head": 83, "data": base64.b64encode(data).decode()}}
+        capture = '<script type="application/json" id="wave-snapshot-audio">' + json.dumps([packet]) + '</script>'
+        probe = """<script>
+            const replay = {};
+            Wave.subscribe(({peak, scope, tempo}) => Object.assign(replay, {peak, samples: scope.length, tempo}));
+            const stopAudio = Wave.onAudio(({input, output}) => {
+              replay.lanes = [...input, ...output].map(data => data[4095]);
+            });
+            const stopFFT = Wave.onSpectrum(({delta}) => { replay.dc = delta[0]; });
+        </script>"""
+        page = self.root / "replay.html"
+        page.write_text(self.page.read_text().replace("</body>", capture + probe + "</body>"))
+        result = self.editor(page=page, script="stopAudio(); stopFFT(); return replay;")
+        info = result["script"]
+        self.assertEqual(info["peak"], [0.5, 0.5])
+        self.assertEqual(info["samples"], 256)
+        self.assertEqual(info["lanes"], [0.25, -0.25, 0.5, -0.5])
+        self.assertAlmostEqual(info["dc"], 6.0206, places=4)
+        self.assertEqual(info["tempo"], {"bpm": 96, "beatMs": 625, "hasTempo": True})
+        self.assertEqual(result["values"]["gain"], -6)
+
+        # Previously emitted self-contained pages use a public receive method.
+        legacy = self.root / "legacy.html"
+        legacy.write_text("""<!doctype html><script>
+          window.Wave = {params: [], values: {}, begin(){}, set(){}, end(){}, subscribe(){},
+            receive(frame) { this.last = [frame.bpm, frame.scope.length, frame.analysis.rate]; }};
+        </script>""" + capture)
+        old = self.editor(page=legacy, script="return Wave.last;")
+        self.assertEqual(old["script"], [96, 256, 48000])
 
     def test_diagnostics(self):
         for args, code in [

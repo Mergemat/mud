@@ -1,0 +1,199 @@
+"""Validate real web exports without a browser, audio device or JS dependencies."""
+
+import json
+import os
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from sdk import CACHE
+
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+WAVE = ROOT / "target/release/wave"
+
+
+class Validation(unittest.TestCase):
+    @classmethod
+    def cli(cls, *args):
+        subprocess.run([WAVE, *args], cwd=ROOT, env=cls.env, stdout=subprocess.DEVNULL, check=True)
+
+    @classmethod
+    def build(cls, name, *options, source=None):
+        directory = cls.work / name
+        source = source or f"examples/{name}.wave"
+        cls.cli("emit", source, "--out", directory)
+        cls.cli("web", source, "--input", cls.loop, "--out", directory / "page.html", *options)
+        cls.cli("render", source, "--input", cls.dry, "--block", "128",
+                "--out", directory / "wet.wav", *options)
+        return directory
+
+    @classmethod
+    def setUpClass(cls):
+        CACHE.mkdir(exist_ok=True, parents=True)
+        tmp = tempfile.TemporaryDirectory(dir=CACHE, prefix="verification with spaces ")
+        cls.addClassCleanup(tmp.cleanup)
+        cls.work = Path(tmp.name)
+        cls.env = dict(os.environ, WAVE_ROOT=str(ROOT), WAVE_CACHE=str(CACHE / "test-native"),
+                       TMPDIR=tmp.name, NODE_COMPILE_CACHE=str(cls.work / "node-cache"))
+        # The embedded listening loop is deliberately unrelated to the validator probe.
+        cls.dry, cls.loop = cls.work / "dry.wav", cls.work / "loop.wav"
+        cls.cli("generate", "demo", "--seconds", "0.5", "--amp", "0.4", "--out", cls.dry)
+        cls.cli("generate", "sine", "--rate", "44100", "--seconds", "0.1", "--out", cls.loop)
+        cls.lumen = cls.build("Lumen")
+        cls.pulse = cls.build("Pulse", "--bpm", "96")
+        cls.ember = cls.build("Ember")
+
+    def verify(self, folder, *options, fail=None, adapter=HERE / "validate.cjs", **overrides):
+        args = dict(metadata=folder / "metadata.json", web=folder / "page.html",
+                    input=self.dry, reference=folder / "wet.wav")
+        args.update(overrides)
+        command = ["node", adapter, *options]
+        for key, path in args.items():
+            command.extend(["--" + key, path])
+        result = subprocess.run(command, cwd=self.work, env=self.env,
+                                text=True, capture_output=True, timeout=40)
+        if fail:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, "")
+            self.assertIn(fail, result.stderr)
+            return
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(str(self.work), result.stdout)
+        report = json.loads(result.stdout)
+        for key in ("ok", "identity_checked", "reference", "bypass"):
+            self.assertIs(report[key], True)
+        self.assertEqual(report["bypass_max_abs"], 0)
+        self.assertEqual((report["rate"], report["frames"]), (48000, 24000))
+        self.assertLess(report["max_abs"], 1e-4)
+        self.assertLess(report["rms"], 5e-6)
+        return report
+
+    def test_actual_stereo_products(self):
+        for folder, latency, count in [(self.lumen, 2048, 6), (self.ember, 72, 4)]:
+            report = self.verify(folder)
+            self.assertEqual((report["latency_samples"], report["parameters"]), (latency, count))
+            self.assertEqual((report["bpm"], report["has_tempo"], report["effective_bpm"]), (0, False, 120))
+        report = self.verify(self.pulse, "--bpm=96")
+        self.assertEqual((report["latency_samples"], report["has_tempo"], report["bpm"]), (0, True, 96))
+        self.verify(self.pulse, fail="--bpm")
+        self.verify(self.pulse, "--bpm", "97", fail="--bpm")
+        self.verify(self.lumen, "--bpm", "120", fail="--bpm")
+        metadata = self.work / "with-tempo.json"
+        metadata.write_text(json.dumps(dict(json.loads((self.pulse / "metadata.json").read_text()), bpm=96)))
+        self.assertEqual(self.verify(self.pulse, metadata=metadata)["bpm"], 96)
+
+    def test_no_controls_no_view_execution_unclipped_samples(self):
+        (self.work / "View.html").write_bytes(
+            b'<!doctype html><head></head>\r\n<script>throw Error("view must never execute")</script>')
+        source = self.work / "NoControls.wave"
+        source.write_text('plugin NoControls "Wnoc" { view "View.html"; process { output = input * 20; } }')
+        target = self.build("NoControls", source=source)
+        self.assertEqual(self.verify(target)["parameters"], 0)
+
+    def play(self, page, fail=None):
+        command = [ROOT / "ui/runner/run.sh", page, "--play"]
+        run = subprocess.run(command, cwd=self.work, env=self.env,
+                             text=True, capture_output=True, timeout=60)
+        if fail:
+            self.assertNotEqual(run.returncode, 0)
+            self.assertIn(fail, run.stderr)
+            return
+        self.assertEqual(run.returncode, 0, run.stderr)
+        report = json.loads(run.stdout)
+        for key in ("ok", "continuous", "pause_resume", "bypass"):
+            self.assertIs(report[key], True)
+        self.assertEqual(report["monitor_peak"], 0)
+        self.assertEqual((report["mode"], report["rate"], report["frames"]), ("offline", 48000, 49152))
+        self.assertGreater(report["bypass_callbacks"], 0)
+        self.assertGreaterEqual(report["overlaps"], 6)
+        self.assertGreaterEqual(report["spectrum_callbacks"], 8)
+        self.assertEqual(report["audio_callbacks"], report["spectrum_callbacks"])
+        return report
+
+    @unittest.skipUnless(sys.platform == "darwin", "WKWebView needs macOS")
+    def test_offline_player(self):
+        lumen = self.lumen / "page.html"
+        report = self.play(lumen)
+        self.assertIn(report["engine"], ("worklet", "compatibility"))
+        self.assertEqual(report["parameter"], "depth")
+        self.assertIs(report["parameter_updated"], True)
+        fixture = self.work / "alternate transport.html"
+        original = lumen.read_text()
+        # Exercise both public input paths without ever creating an AudioContext.
+        fixture.write_text(original.replace("await worklet(audio, options);", "throw Error('fallback');"))
+        self.assertEqual(self.play(fixture)["engine"], "compatibility")
+        # Optimistic UI echoes and button appearance must not mask broken DSP forwarding.
+        fixture.write_text(original.replace("if (changed && graph) graph.send({ values });", ""))
+        self.play(fixture, fail="Live parameter change")
+        fixture.write_text(original.replace("graph?.send({ bypass: dry });", ""))
+        self.play(fixture, fail="Bypass did not engage")
+        fixture.write_text(original.replace("dry * dryL +", "-dry * dryL +"))
+        self.play(fixture, fail="Misaligned bypass")
+        source = self.work / "NoControls.wave"
+        source.write_text('plugin NoControls "Wnoc" { process { output = input; } }')
+        target = self.build("Plain", source=source)
+        self.assertIsNone(self.play(target / "page.html")["parameter_updated"])
+
+    def test_node_detects_missing_latency_in_bypass(self):
+        # A matching but defective test SDK simulates a regression in the
+        # delay shared by the dry meter and the bypass path. Compare with the
+        # independent probe, which can catch an error shared by both displays.
+        validator = self.work / "validate.cjs"
+        validator.write_bytes((HERE / "validate.cjs").read_bytes())
+        engine = (HERE / "engine.js").read_text()
+        broken = engine.replace("if (delay) {", "if (false) {")
+        self.assertNotEqual(engine, broken)
+        (self.work / "engine.js").write_text(broken)
+        page = self.work / "bypass.html"
+        page.write_text((self.lumen / "page.html").read_text().replace(engine, broken))
+        self.verify(self.lumen, adapter=validator, web=page, fail="Bypass mismatch")
+
+    def test_reject_unproven_or_changed_product(self):
+        page = (self.lumen / "page.html").read_text()
+        broken = self.work / "stale.html"
+        for before, after, failure in [
+            ('id="wave-product"', 'id="old"', 'wave web'),
+            ('"code":"Wlum"', '"code":"Walt"', 'code'),
+            ('"latency_samples":2048', '"latency_samples":0', 'latency_samples'),
+            ('"id":"depth"', '"id":"stale"', 'params'),
+            ('["depth",', '["other",', 'control IDs'),
+            ('srcdoc="', 'srcdoc=" ', 'embedded editor'),
+            ('class WaveEngine', 'throw Error("never execute"); class WaveEngine', 'Preview engine'),
+            ('application/octet-stream">AGFz', 'application/octet-stream">AAAA', 'WebAssembly'),
+        ]:
+            with self.subTest(before=before):
+                self.assertIn(before, page)
+                broken.write_text(page.replace(before, after, 1))
+                self.verify(self.lumen, web=broken, fail=failure)
+        self.verify(self.lumen, web=self.ember / "page.html", fail="Stale")
+        receipt = re.search(r'<script id="wave-product".*?</script>', page).group()
+        broken.write_text(page + receipt)
+        self.verify(self.lumen, web=broken, fail="ambiguous")
+        with broken.open("wb") as f:
+            f.truncate(337 * 1024 * 1024)
+        self.verify(self.lumen, web=broken, fail="at most")
+
+    def test_probe_format_and_reference_comparison(self):
+        broken = self.work / "altered.wav"
+        b = bytearray((self.lumen / "wet.wav").read_bytes())
+        i = b.index(b"data") + 8 + 8 * 23999 + 4
+        struct.pack_into("<f", b, i, 1.25)
+        broken.write_bytes(b)
+        self.verify(self.lumen, reference=broken, fail="23999, channel 1")
+        struct.pack_into("<f", b, i, float("nan"))
+        broken.write_bytes(b)
+        self.verify(self.lumen, reference=broken, fail="Non-finite")
+        broken.write_bytes(b[:-1])
+        self.verify(self.lumen, input=broken, fail="RIFF")
+        self.verify(self.lumen, input=self.loop, fail="24000")
+        self.verify(self.lumen, reference=self.dry, fail="mismatch")
+
+
+if __name__ == "__main__":
+    unittest.main()

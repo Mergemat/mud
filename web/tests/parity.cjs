@@ -80,9 +80,10 @@ assert.ok(peak < 0.0001 && rms < 0.000005, 'native and WebAssembly kernels diver
 if (name === 'Trim' && rate === 48000) {
   // Exercise oversize quanta, dry/wet crossfade, the monitor ceiling and
   // slow-reader back pressure independently of any browser's output device.
-  let messages = 0, sent;
+  let messages = 0, sent, peakReport;
   const engine = new Engine({ module: dsp, values: [12], bypass: false }, 48000, frame => {
     messages++;
+    peakReport = Array.from(frame.peak);
     sent = frame.analysis && { ...frame.analysis, data: frame.analysis.data.slice() };
   });
   const l = new Float32Array(4999).fill(0.5), r = new Float32Array(4999).fill(-0.5);
@@ -90,6 +91,8 @@ if (name === 'Trim' && rate === 48000) {
   engine.render(l, r, a, b);
   assert.ok(a.every(v => v === 1) && b.every(v => v === -1));
   assert.equal(messages, 1);
+  assert.ok(peakReport.every(p => Math.abs(p - 0.5 * 10 ** (12 / 20)) < 1e-6),
+    'meter must preserve native headroom above the listening ceiling');
   assert.equal(sent, undefined, 'unexpected history without subscribers');
   assert.equal(engine.history.head, 0);
   assert.equal(engine.delay, null);
@@ -182,5 +185,5 @@ if (name === 'Glass') {
 }
 
 if (process.argv.includes('--bench')) {
-  require('./bench.cjs')({ name, params, dsp, input, engine: embedded('engine') });
+  require('./bench.cjs')({ name, params, dsp, input, bpm, engine: embedded('engine') });
 }

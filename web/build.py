@@ -2,6 +2,7 @@
 
 import argparse
 import base64
+import hashlib
 import html
 import json
 import os
@@ -82,11 +83,19 @@ def build(generated, source, output):
         raise ValueError("Invalid tempo in metadata")
     rate, audio = audio_payload(source)
     module = compile_kernel(generated, len(ids))
+    view = html.escape(editor.read_text(encoding="utf-8"), quote=True)
+    # Keep source paths and compiler symbols out of the shared preview. Older
+    # emitted editors still play, but a missing hash precludes validation.
+    receipt = {key: metadata.get(key) for key in (
+        "name", "code", "kernel_hash", "editor_hash", "params", "latency_samples")}
+    receipt.update(version=1, wasm_sha256=hashlib.sha256(module).hexdigest(),
+                   editor_sha256=hashlib.sha256(view.encode("utf-8")).hexdigest())
     # Treat supplied text as data. Only insert our own static scripts as markup.
     # Expand in one pass so template-like text in a custom view is left alone.
     contents = {
         "TITLE": html.escape(metadata["name"]),
-        "EDITOR": html.escape(editor.read_text(encoding="utf-8"), quote=True),
+        "EDITOR": view,
+        "PRODUCT": json.dumps(receipt, separators=(",", ":"), allow_nan=False).replace("<", r"\u003c"),
         "IDS": json.dumps(ids).replace("<", r"\u003c"),
         "MODULE": base64.b64encode(module).decode("ascii"),
         "RATE": str(rate),

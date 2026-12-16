@@ -7,6 +7,7 @@ typealias JSON = [String: Any]
 let usage = """
 Usage: ui/runner/run.sh EDITOR.html [--out PNG] [--width N] [--height N]
        [--set id=value ...] [--script FILE.js] [--timeout SECONDS]
+       ui/runner/run.sh PLAYER.html --play
 Render a Wave preview in a private WKWebView. Default viewport 900 x 560, timeout 15 s.
 The script may be one expression or an async function body returning a JSON value.
 """
@@ -47,6 +48,7 @@ struct Options {
     var width = 900
     var height = 560
     var timeout = 15.0
+    var play = false
     var changes: [JSON] = []
     var output: URL?
     let inputPath: String
@@ -70,6 +72,7 @@ struct Options {
             switch arg {
             case "--help", "-h": print(usage); exit(0)
             case "--json": continue
+            case "--play": play = true
             case "--width", "--height":
                 guard let n = Int(value()), (1...4096).contains(n) else {
                     fail("UI_USAGE", "\(arg) must be an integer between 1 and 4096")
@@ -97,6 +100,9 @@ struct Options {
             }
         }
         guard let file else { fail("UI_USAGE", usage) }
+        if play && (script != nil || !changes.isEmpty || output != nil) {
+            fail("UI_USAGE", "--play cannot be combined with --script, --set or --out")
+        }
         for input in [file, script].compactMap({ $0 }) {
             if output?.standardizedFileURL == URL(fileURLWithPath: input).standardizedFileURL {
                 fail("UI_USAGE", "--out must differ from the input files")
@@ -105,7 +111,8 @@ struct Options {
         inputPath = file
         scriptPath = script
         html = read(file)
-        probe = read(pageJS)
+        let playJS = URL(fileURLWithPath: pageJS).deletingLastPathComponent().appendingPathComponent("play.js")
+        probe = read(play ? playJS.path : pageJS)
         test = script.map { testFunction(read($0)) } ?? "null"
     }
 }
@@ -150,7 +157,7 @@ final class RenderWindow: NSWindow {
         config.websiteDataStore = .nonPersistent()
         config.mediaTypesRequiringUserActionForPlayback = .all
         config.userContentController.addUserScript(WKUserScript(
-            source: options.probe, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            source: options.probe, injectionTime: .atDocumentStart, forMainFrameOnly: !options.play))
         view = WKWebView(frame: bounds, configuration: config)
         super.init()
         window.isReleasedWhenClosed = false
@@ -163,11 +170,26 @@ final class RenderWindow: NSWindow {
             fail("UI_TIMEOUT", "Timed out after \(options.timeout) seconds while \(stage)")
         }
         // The page is self-contained. No directory is granted file read access.
-        view.loadHTMLString(options.html, baseURL: origin)
+        if options.play {
+            // Keep the page's media suspended for the entire process lifetime.
+            // Only an OfflineAudioContext in play.js renders, into a RAM buffer.
+            stage = "disabling media playback"
+            view.setAllMediaPlaybackSuspended(true) { [self] in
+                stage = "loading the web player"
+                view.loadHTMLString(options.html, baseURL: origin)
+            }
+        } else {
+            view.loadHTMLString(options.html, baseURL: origin)
+        }
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        if options.play && action.targetFrame?.isMainFrame == false &&
+            action.request.url?.absoluteString == "about:srcdoc" {
+            decisionHandler(.allow)
+            return
+        }
         guard !started, action.targetFrame?.isMainFrame == true, action.request.url == origin else {
             decisionHandler(.cancel)
             fail("UI_NAVIGATION", "Only the input editor may navigate this view")
@@ -193,7 +215,7 @@ final class RenderWindow: NSWindow {
     }
 
     func run() async {
-        stage = "running the editor and test"
+        stage = options.play ? "rendering the offline audio graph" : "running the editor and test"
         do {
             let raw = try await view.callAsyncJavaScript(
                 // Root the promise for WebKit even if a buggy test never resolves it.

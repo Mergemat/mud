@@ -13,11 +13,28 @@ To embed a different loop, pass `--input path/to/loop.wav` at build time. The CL
 ## Listening
 
 - **Play** starts audio on a user gesture. **Pause** freezes the loop and effect state. Press Play to resume. The waveform shows the source and the moving line shows the loop position.
-- **Bypass** crossfades to the original signal over 8 ms. The effect keeps running so its delay lines and modulation stay current. The player delays the dry audio by the kernel's reported latency so a spectral processor remains aligned during this transition.
+- **Bypass** crossfades to the original signal over 8 ms. The effect keeps running so its delay lines and modulation stay current. The player continuously delays the dry signal by the kernel's reported latency, even with bypass off. This keeps both sides aligned through the transition. Lumen adds 2,048 samples and Ember adds 72.
 - **Load audio** selects a local file using the browser's audio decoder. The new source starts paused and loops when played. The return button restores the embedded loop. Neither action changes the saved HTML. Unsupported files leave the previous clip available.
 - **Output gain** starts at −12 dB and goes up to 0 dB. The left endpoint mutes. Gain changes fade over 12 ms. Use Tab to reach the controls, Space or Return on buttons and arrow keys on the gain slider.
 
-The player silences non-finite samples and clamps each channel to ±1 before the listening gain, including in bypass. The peak meters and scope show this protected signal before attenuation. Keep the device volume low for the first listen. For a complete unclipped float recording, use `./wave render`.
+The player silences non-finite samples and clamps each channel to ±1 before the listening gain, including in bypass. The stereo peak report and scope use the same signal as the full-rate analyzer, before this listening clamp. A 1.5 peak remains measurable at +3.52 dBFS. Keep the device volume low for the first listen. For a complete unclipped float recording, use `./wave render`.
+
+## Validate an exported player
+
+Use a trusted local HTML product and its Wave source. The validator needs Node with WebAssembly support and no npm packages.
+
+```sh
+./wave web examples/Pulse.wave --bpm 96 --out out/Pulse.html
+./wave validate examples/Pulse.wave --web out/Pulse.html --bpm 96 --json
+```
+
+Pass the same tempo to both commands or omit it from both. At 96 BPM, `Wave.tempo.beatMs` is 625. An unset tempo gives `hasTempo: false`, a fallback of 120 BPM and 500 ms per quarter note. The validator reports this as `bpm: 0`, `effective_bpm: 120` and `has_tempo: false`. An explicitly supplied 120 BPM sets `has_tempo: true`.
+
+Validation checks product identity, kernel and editor fingerprints, the ordered control schema, the embedded WebAssembly digest, tempo and reported latency. It compares 24,000 stereo frames of a fresh 48 kHz probe against the native kernel at default controls in 128-frame blocks. This test is independent of the chosen listening loop. The raw render includes startup latency. It must have no non-finite outputs or recovered faults, `max_abs` under 0.0001 and `rms` under 0.000005, measured before listening protection.
+
+For `bypass` the validator requires the embedded audio engine to match the local SDK exactly. It runs that SDK engine in settled bypass and checks every stereo sample against the input delayed by `latency_samples` with initial silence and the same ±1 clamp. The expected `bypass_max_abs` is zero. This check runs the embedded WebAssembly. It never evaluates JavaScript taken from the HTML. It does not exercise the editor, the browser's audio graph or the 8 ms crossfade. The browser and transition tests below cover those paths.
+
+Rebuild with `wave web` after source, editor or engine changes, or if the player predates product receipts. Receipts detect stale builds and damaged payloads. They do not authenticate the publisher. Validate only trusted files.
 
 ## Live editor analysis
 
@@ -52,11 +69,11 @@ The builder uses Python 3, curl and tar. On first use it downloads [WASI SDK 27.
 
 ## Runtime
 
-The embedded loop uses its recorded rate for the Web Audio `AudioBuffer`. The browser converts playback to the live audio context rate, which the player requests at 48 kHz and otherwise leaves at the browser default. The kernel and live FFT always use the actual context rate. If the browser rejects a source rate, the player keeps the samples in a 48 or 44.1 kHz buffer and scales `playbackRate` by the source-to-buffer rate ratio. The pitch and loop duration stay the same. For offline measurements at the exact source rate, use `./wave render`.
+The embedded loop uses its recorded rate for the Web Audio `AudioBuffer`. The browser converts playback to the live audio context rate, which the player requests at 48 kHz and otherwise leaves at the browser default. The kernel's input and output and the live FFT use the actual context rate. Oversampling runs inside the processor. If the browser rejects a source rate, the player keeps the samples in a 48 or 44.1 kHz buffer and scales `playbackRate` by the source-to-buffer rate ratio. The pitch and loop duration stay the same. For offline measurements at the exact source rate, use `./wave render`.
 
 The C++ wrapper compiles the emitted header as a WebAssembly reactor. There are no JavaScript DSP replacements or required WASI imports. The player compiles the module once on the main thread. An AudioWorklet instantiates it and calls `prepare` at the actual audio context rate before taking views of the module's memory. It stages planar stereo in fixed-size buffers and splits larger render quanta as necessary. An inline `data:` module works with local file origins. If the browser blocks worklets, a compatibility path runs the same module through a 1,024-frame ScriptProcessor where available. That path has more latency and can glitch under UI load.
 
-An iframe with `srcdoc` preserves the editor's own document, CSS and viewport. The page exposes the same `window.Wave` object. It sends changed values in declaration order and returns current values, stereo peaks and a 256-sample mono trace via `Wave.receive`. Metering runs at about 30 Hz with at most one frame awaiting acknowledgement. A delayed meter uses the current editor values, so it cannot rewind edits. The preview's content policy allows embedded scripts and data assets and blocks external resource loads. Use trusted, self-contained editors.
+An iframe with `srcdoc` preserves the editor's own document, CSS and viewport. The player and editor share the same [public `window.Wave` interface](../guide/views.md). Use `Wave.subscribe(fn)` for control values, tempo, stereo peaks and a 256-sample mono trace. The player sends changes in declaration order. Metering runs at about 30 Hz with at most one frame awaiting acknowledgement. A delayed meter uses the current editor values, so it cannot rewind edits. The current player and snapshot runner can also drive earlier static editors. The preview's content policy allows embedded scripts and data assets and blocks external resource loads. Use trusted, self-contained editors.
 
 ## Verification
 
@@ -65,15 +82,19 @@ With the release CLI built, run the verification commands from the repository ro
 ```sh
 python3 -B web/test.py
 python3 -B web/test.py --browser
+python3 -B web/test_validate.py
+python3 -B ui/runner/test.py
 ```
 
-The first command uses Node to run the WebAssembly bytes extracted from each HTML file. It compares 480,000 stereo frames per plugin against the native C++ renderer at 48 kHz with 128-frame blocks. Parallax and Trim include sample-offset parameter changes. NumericState exercises stereo state without parameters. MathProbe uses the math library and two 60-second delay buffers. Glass uses a unity spectral mask to test the 2,048-sample delay, including both bypass transitions. The tests also cover reset, memory stability, output protection, meter back pressure, history wraparound and subscriber changes, a 16 kHz context rate, reproducible builds and preservation of the previous page on invalid input.
+The first command uses Node to run the WebAssembly bytes extracted from each HTML file. It compares 480,000 stereo frames per plugin against the native C++ renderer at 48 kHz with 128-frame blocks. Parallax and Trim exercise sample-offset edits, Pulse syncs to 96 BPM, Ember runs at 4× internally and Lumen processes stereo spectra. NumericState exercises stereo state without parameters. MathProbe uses the math library and two 60-second delay buffers. Glass uses a unity spectral mask to test the 2,048-sample delay, including both bypass transitions. The tests also cover reset, memory stability, output protection, meter back pressure, history wraparound and subscriber changes, a 16 kHz context rate, reproducible builds and preservation of the previous page on invalid input.
 
-The second command adds headless Chromium and WebKit using Playwright Core 1.64.0 and its pinned browser builds under `.tools/web/`. Initial tool downloads need a connection. With the toolchain cached, set `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` to skip the browser installer. The tests open `file:` URLs with networking disabled, measure audio through a silent test sink, edit the real bridge, load a short 44.1 kHz mono WAV, and check transport state, gain, bypass, fallback audio and small-screen layout. A 16 kHz stereo tone with unequal, opposite-polarity channels verifies full-rate FFT bins, unclipped raw samples, gain and bypass, live subscriptions and pause/resume. The tests do not change system volume.
+The second command adds headless Chromium and WebKit using Playwright Core 1.64.0 and its pinned browser builds under `.tools/web/`. Initial tool downloads need a connection. With the toolchain cached, set `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` to skip the browser installer. The tests open `file:` URLs with networking disabled, measure audio through a silent test sink, exercise current and legacy editor interfaces, cancel a pointer gesture, load a short 44.1 kHz mono WAV, and check tempo, transport state, gain, bypass, fallback audio and small-screen layout. A 16 kHz stereo tone with unequal, opposite-polarity channels verifies full-rate FFT bins, unclipped raw samples, gain and bypass, live subscriptions and pause/resume. The tests do not change system volume.
+
+The validator tests accept matching exports and reject stale products, incorrect tempos, altered payloads, oversized pages and sample errors, including the last right-channel sample. The final command exercises the macOS WebKit snapshot runner, including interrupted gestures and replay of audio, spectra and tempo in current and older editors.
 
 The rate tests embed 200 ms loops at 8,000, 12,345, 44,100, 48,000, 96,000 and 192,000 Hz. They check the embedded samples against the WAV, run the WebAssembly kernel against the native renderer, then measure pitch at both ends of the browser effect after a loop wrap. At 44.1 kHz and above the test tone is 16 kHz. The lower rates use a 1 kHz tone. A separate case forces 96 kHz buffer rejection and runs the fallback through a 44.1 kHz context.
 
-On Apple Silicon macOS the measured maximum absolute sample differences were 2.35 × 10⁻⁵ for Parallax, 3.73 × 10⁻⁹ for Trim, zero for NumericState, 2.98 × 10⁻⁸ for MathProbe and 8.94 × 10⁻⁸ for Glass. Parallax RMS error was 6.57 × 10⁻⁸. Glass differed from a 2,048-sample delayed copy by at most 2.39 × 10⁻⁷ across the bypass test. Native floating-point instructions and math libraries can differ from WebAssembly. The comparisons use the raw kernel before the listening clamp and gain. Headless Chromium 156 and WebKit 27.2 both used the AudioWorklet from disk with no external requests. These tests cover browser engines and graph output. They do not exercise physical speakers or the Safari application.
+On Apple Silicon macOS, Parallax had the largest absolute sample difference at 2.35 × 10⁻⁵ and an RMS error of 6.56 × 10⁻⁸. The other seven plugins each differed by at most 8.95 × 10⁻⁸. Glass differed from a 2,048-sample delayed copy by at most 2.39 × 10⁻⁷ across the bypass test. Native floating-point instructions and math libraries can differ from WebAssembly. The comparisons use the raw kernel before the listening clamp and gain. Headless Chromium 156 and WebKit 27.2 both used the AudioWorklet from disk with no external requests. These tests cover browser engines and graph output. They do not exercise physical speakers or the Safari application.
 
 ## Offline throughput
 
@@ -83,10 +104,13 @@ The table shows multiples of real time on an Apple M5 Pro running Node 26.15.0. 
 
 | Plugin | Meters only | Meters + raw stereo | Meters + spectrum |
 | --- | ---: | ---: | ---: |
-| Parallax | 356.8× | 319.9× | 128.8× |
-| Trim | 1,817.1× | 1,074.3× | 179.0× |
-| NumericState | 1,707.3× | 1,167.2× | 195.6× |
-| MathProbe | 343.5× | 319.4× | 129.8× |
-| Glass | 354.2× | 323.0× | 137.3× |
+| Parallax | 366.9× | 312.4× | 126.8× |
+| Pulse at 96 BPM | 1,508.0× | 1,050.4× | 181.2× |
+| Ember | 152.8× | 144.8× | 88.4× |
+| Lumen | 155.3× | 146.9× | 92.1× |
+| Trim | 2,280.6× | 1,409.5× | 212.0× |
+| NumericState | 1,731.5× | 1,191.4× | 201.3× |
+| MathProbe | 365.2× | 332.9× | 138.5× |
+| Glass | 368.3× | 330.5× | 141.9× |
 
 The timed path includes the WebAssembly kernel, preview engine, 30 meter snapshots per second, structured cloning and the local editor bridge. The raw stereo mode includes chronological channel copies for `Wave.onAudio`. The spectrum mode includes the input and output FFTs for `Wave.onSpectrum`. Node runs the producer and consumer synchronously. Browser scheduling, audio hardware, painting and custom editor drawing are outside the measurement. Device latency and glitch rates require separate testing.
