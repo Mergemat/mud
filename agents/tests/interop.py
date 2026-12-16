@@ -70,6 +70,8 @@ async def exercise(client, root, live, all_tools):
                 assert meta["width"] == 1200
                 if short in ("audition", "compare"):
                     assert meta["height"] == 1176, meta
+                elif short == "analyze":
+                    assert meta["height"] == 1136, meta
                 else:
                     assert 500 <= meta["height"] <= 1000, meta
             plots[short] = len(text["text"])
@@ -101,8 +103,33 @@ async def exercise(client, root, live, all_tools):
         return data
 
     plugin = "Probe.wave"
-    await call("inspect", source=PROBE)
+    inline = await call("inspect", source=PROBE)
     meta = await call("inspect", path=plugin)
+    for result in (meta, inline):
+        assert result["params"][0] == dict(id="level", default=.5, min=0, max=1, smooth_ms=0, unit="Float")
+        assert result["param_count"] == 2 and result["symbol_count"] > 0
+        if not all_tools:
+            assert "symbols" not in result and "selection" not in result
+            assert len(json.dumps(result, separators=(",", ":")).encode()) <= 1024
+    page = await call("inspect", path=plugin, offset=1, limit=1)
+    assert page["symbol_count"] == meta["symbol_count"] and page["param_count"] == meta["param_count"]
+    assert page["params"] == meta["params"][1:] and len(page["symbols"]) == 1
+    if live and not all_tools:
+        declarations = "".join(f"param p{i}: Float = 0.5 in 0..1 smooth {i+1}ms;\n" for i in range(24))
+        many = 'plugin Many "Wmny" {\n' + declarations + 'process { output = input * p0; } }'
+        (root / "Many.wave").write_text(many)
+        for target in (dict(source=many), dict(path="Many.wave")):
+            limited = await call("inspect", **target)
+            assert limited["truncated"] and "offset" in limited["hint"]
+            assert limited["param_count"] == 24 and limited["symbol_count"] == 25
+            assert "symbols" not in limited and len(json.dumps(limited, separators=(",", ":")).encode()) <= 1024
+            records = list(limited["params"])
+            assert 0 < len(records) < 24
+            while len(records) < 24:
+                more = await call("inspect", **target, offset=len(records), limit=5)
+                assert 1 <= len(more["params"]) <= 5
+                records.extend(more["params"])
+            assert [(p["id"], p["smooth_ms"]) for p in records] == [(f"p{i}", i+1) for i in range(24)]
     symbol = await call("inspect", path=plugin, symbol="level")
     assert "audio" in await call("skill", topic="host")
     await call("test", path=plugin)
@@ -130,7 +157,6 @@ async def exercise(client, root, live, all_tools):
         await call("audition", path="Spectral.wave", signal="sine", seconds=0.1, preview="audio")
         await call("audition", path=plugin, input="pass/dry.wav", preview="plot")
         if live:
-            assert meta["params"]["level"][0] == 0.5 and "symbol_count" in meta
             assert saved["bpm"] == 85
         assert tested == tools.keys()
         return len(tested)
@@ -183,6 +209,30 @@ async def exercise(client, root, live, all_tools):
     await call("audition", path=plugin, input=dry, preview="plot")
     assert set(root.rglob("*")) == before, "Preview leaked a workspace artifact"
     stats = await call("analyze", path=wet, plot=True)
+    assert stats["history"]["count"] == 2 and "rows" not in stats["history"]
+    assert stats["history"]["loudest_momentary"] is None
+    times = [.05, 0, .099999]
+    levels = await call("analyze", path=wet, at=times, plot=True)
+    assert set(levels) == {"ok", "points", "plot"}
+    assert [p["requested_s"] for p in levels["points"]] == times
+    assert [p["start_s"] for p in levels["points"]] == [.05, 0, .05]
+    assert all(p["start_s"] <= p["requested_s"] < p["end_s"] for p in levels["points"])
+    rows = (await call("analyze", path=wet, fields=["history.rows"]))["history.rows"]
+    assert rows == [{k: v for k, v in p.items() if k != "requested_s"} for p in levels["points"][1:]]
+    exact = await call("analyze", path=wet, at=[.05], fields=["history.rows.1.peak_dbfs", "points.0.peak_dbfs"])
+    assert exact["history.rows.1.peak_dbfs"] == exact["points.0.peak_dbfs"] == rows[1]["peak_dbfs"]
+    await call("analyze", path=wet, at=[.1], failure=True)
+    if live:
+        for p in rows:
+            assert math.isclose(p["left_dbfs"], 20 * math.log10(.25), abs_tol=1e-6)
+            assert p["left_dbfs"] == p["right_dbfs"] and p["momentary_lufs"] is None
+            assert math.isclose(p["correlation"], 1, abs_tol=1e-9) and p["width"] == 0
+        await call("generate", signal="sine", seconds=.6, out="audio/steady.wav")
+        stable = await call("analyze", path="audio/steady.wav", at=[.34,.35],
+                            fields=["points.0.momentary_lufs", "points.1.momentary_lufs", "history.loudest_momentary"])
+        assert stable["points.0.momentary_lufs"] is None
+        assert math.isfinite(stable["points.1.momentary_lufs"])
+        assert stable["history.loudest_momentary"]["lufs"] >= stable["points.1.momentary_lufs"]
     comparison = await call("compare", a=dry, b=wet, plot=True)
     assert "hz" not in comparison["detail"] and "points" not in comparison
     frequencies = [0, 1000, 24000]
@@ -207,6 +257,22 @@ async def exercise(client, root, live, all_tools):
         for key in ("dbfs", "hold_dbfs"):
             assert math.isclose(lookup[key] - lookup["reference"][key], 20 * math.log10(0.5), abs_tol=1e-6)
     await call("spectrogram", path=wet, max_windows=2, max_bins=4, channel="right", plot=True)
+    pins = await call("spectrogram", path=wet, channel="right", at=[.02, .099999], hz=[-.0, 1000, 24000], plot=True)
+    assert "dbfs" not in pins and "selection" not in pins
+    assert [(p["requested_s"], p["requested_hz"]) for p in pins["points"]] == [
+        (t, f) for t in [.02, .099999] for f in frequencies]
+    assert pins["hop"] == 256 and pins["unused_tail_frames"] == 192
+    assert all(p["covered"] == (p["start_s"] <= p["requested_s"] < p["end_s"]) for p in pins["points"])
+    assert not pins["points"][-1]["covered"]
+    cell = pins["points"][1]
+    page = await call("spectrogram", path=wet, channel="right", hop=pins["hop"],
+                      start_window=cell["frame"], start_bin=cell["bin"], max_windows=1, max_bins=1)
+    assert page["dbfs"] == [[cell["dbfs"]]]
+    exact = await call("spectrogram", path=wet, channel="right", at=[.02], hz=[1000],
+                       fields=["points.0.hz", "points.0.dbfs"])
+    assert exact["points.0.hz"] == cell["hz"] == 984.375 and exact["points.0.dbfs"] == cell["dbfs"]
+    await call("spectrogram", path=wet, at=[.02] * 9, hz=[1000] * 8, failure=True)
+    await call("spectrogram", path=wet, at=[.02], hz=[24001], failure=True)
     await call("harmonics", path=wet, freq=1000, plot=True)
     await call("response", path=plugin, max_bins=4)
     response = await call("response", path=plugin, hz=1000, set={"level": 0.5}, plot=True)

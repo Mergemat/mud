@@ -87,8 +87,15 @@ class Default(Session):
         for name in ("wave_sweep", "wave_generate", "wave_symbols", "wave_check", "wave_capabilities"):
             self.rpc("tools/call", dict(name=name, arguments={}, **MODERN), error=-32602)
         meta = self.call("inspect", path="Probe.wave")
-        self.assertIn("--budget", meta["argv"])
-        self.assertEqual(meta["symbol_count"], 600)
+        self.assertEqual(meta["argv"][meta["argv"].index("--budget") + 1], "1024")
+        for inspect in (meta, self.call("inspect", source=PROBE)):
+            self.assertEqual(inspect["symbol_count"], 600)
+            self.assertEqual(inspect["param_count"], 2)
+            self.assertEqual(inspect["params"][0],
+                             dict(id="level", default=0.5, min=0, max=1, smooth_ms=0, unit="Float"))
+            self.assertNotIn("symbols", inspect)
+            self.assertNotIn("selection", inspect)
+        self.assertEqual(self.call("inspect", source=PROBE, offset=1, limit=1)["params"], meta["params"][1:])
         self.assertIn("level", self.call("inspect", path="Probe.wave", symbol="level")["argv"])
         self.assertEqual(self.call("inspect", path="Probe.wave", offset=8, limit=1)["symbols"], [{"name": "p8"}])
         self.assertIn("audio", self.call("skill", topic="host"))
@@ -265,6 +272,66 @@ class Stdio(Session):
         self.assertEqual(selected["detail.hz.1000"], selected["points.0.hz"])
         for value in ([], 1000, [-1], [24001], [False], ["--out"], [10] * 65):
             self.call("compare", **pair, hz=value, failure=True)
+
+    def test_analyze_time_points(self):
+        self.call("generate", signal="impulse", out="dry.wav")
+        def levels(**opts):
+            return self.call("analyze", path="dry.wav", **opts)
+
+        default = levels()
+        self.assertNotIn("rows", default["history"])
+        self.assertIn("--budget", default["argv"])
+        self.assertIsNone(default["history"]["loudest_momentary"])
+        times = [0.05, 0, 0.099999, 0.05]
+        data = levels(at=times)
+        self.assertEqual(set(data), {"ok", "points"})
+        self.assertEqual([p["requested_s"] for p in data["points"]], times)
+        self.assertEqual([p["start_s"] for p in data["points"]], [.05, 0, .05, .05])
+        self.assertEqual(len(levels(at=[0]*64)["points"]), 64)
+        detail = levels(at=[.05], fields=["argv", "points.0.left_dbfs", "history.rows.1.left_dbfs"])
+        self.assertEqual(detail["points.0.left_dbfs"], -12.041199826559248)
+        self.assertEqual(detail["points.0.left_dbfs"], detail["history.rows.1.left_dbfs"])
+        self.assertIn("--fields", detail["argv"])
+        self.assertNotIn("--full", detail["argv"])
+        self.assertEqual(len(levels(fields=["history.rows"])["history.rows"]), 2)
+        self.assertEqual(levels(at=[0], precision=4, fields=["points.0.peak_dbfs", "plot.width"], plot=True),
+                         {"ok": True, "points.0.peak_dbfs": -6.021, "plot.width": 2})
+        for t in ([], 0, [-1], [0.1], [False], ["0"], [{}], [0]*65):
+            levels(at=t, failure=True)
+
+    def test_spectrogram_time_frequency_points(self):
+        self.call("generate", signal="sine", out="tone.wav")
+        def grid(**opts):
+            return self.call("spectrogram", path="tone.wav", **opts)
+
+        times, frequencies = [.05, 0], [24000, 1000.25, 0]
+        data = grid(at=times, hz=frequencies, fft=2048)
+        self.assertEqual(data["hop"], 512)
+        self.assertNotIn("selection", data)
+        self.assertNotIn("dbfs", data)
+        self.assertEqual([(p["requested_s"], p["requested_hz"]) for p in data["points"]],
+                         [(t, f) for t in times for f in frequencies])
+        self.assertEqual(len(grid(at=[0]*8, hz=[0]*8)["points"]), 64)
+        detail = grid(at=[0, .04], hz=[10, 20], hop=2048, fields=["argv", "points.2.covered"])
+        self.assertFalse(detail["points.2.covered"])
+        self.assertIn("0,0.04", detail["argv"])
+        self.assertIn("10,20", detail["argv"])
+        self.assertNotIn("--full", detail["argv"])
+        flags = grid(at=[-.0], hz=[-.0], fields=["argv"])["argv"]
+        self.assertEqual([flags[flags.index(k)+1] for k in ("--at","--hz")], ["0","0"])
+        for opts in ({"at": [0]}, {"hz": [1000]}, {"at": [.1], "hz": [440]}, {"at": [0], "hz": [24001]},
+                     {"at": [0] * 13, "hz": [1] * 5}, {"at": [], "hz": [1]}, {"at": [0], "hz": []},
+                     {"at": [0], "hz": 1000}, {"at": [0], "hz": [False]}, {"at": [0], "hz": ["--plot"]}):
+            grid(**opts, failure=True)
+        for arg in ("start_window", "max_windows", "start_bin", "max_bins"):
+            grid(at=[0], hz=[0], **{arg: 1}, failure=True)
+        grid(at=[0], hz=[1000], fields=["dbfs.0.1"], failure=True)
+        with wave.open(str(self.root / "tone.wav"), "wb") as f:
+            f.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
+            f.writeframes(bytes(480000 * 2))
+        self.assertEqual(grid(fields=["hop", "auto_hop"]), {"ok": True, "hop": 938, "auto_hop": True})
+        self.assertFalse(grid(hop=938)["auto_hop"])
+        grid(hop=937, failure=True)
 
     def test_large_pages_and_work_limits(self):
         for tool in ("inspect", "symbols"):

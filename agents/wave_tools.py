@@ -36,6 +36,10 @@ IDENT = r"^[A-Za-z_][A-Za-z0-9_]{0,127}$"
 SYMBOL = string("Symbol name from wave_symbols.", pattern=IDENT)
 CHANNEL = string("Measured channel.", enum=["left", "right"], default="left")
 HZ = number("Return scalars at the nearest bin in Hz instead of a page.", 0, 96000)
+TIMES = dict(type="array", minItems=1, maxItems=64,
+             items=number("Seconds from 0 up to but excluding the WAV duration.", 0, 720))
+FREQUENCIES = dict(type="array", minItems=1, maxItems=64,
+                   items=number("Frequency from DC through Nyquist in Hz.", 0, 96000))
 BIN_DATA = ["array", "number", "null"]
 MEASUREMENT = ["number", "null"]
 VALUE = {"type": "number", "minimum": -3.4e38, "maximum": 3.4e38}
@@ -104,6 +108,8 @@ def tool(command, title, description, fields, required=(), outputs=None):
         schema["oneOf"] = [{"required": ["path"]}, {"required": ["source"]}]
     if command in ("render", "audition", "sweep"):
         schema["not"] = {"required": ["input", "signal"]}
+    if command == "spectrogram":
+        schema["dependentRequired"] = {"at": ["hz"], "hz": ["at"]}
     result = {"ok": {"type": "boolean"}, "error": {"type": "object"}}
     for key, kind in (outputs or {}).items():
         result[key] = {"type": kind}
@@ -160,13 +166,12 @@ tool("listen", "Listen to a short clip", "Return a PCM16 audio/wav block at orig
      dict(path=WAV, offset=number("Start time in seconds.", 0, 1_000_000, 0),
           seconds=number("Requested preview duration in seconds.", 0.001, wav_clip.MAX_CLIP_SECONDS, 1)),
      ["path"], dict(rate="integer", channels="integer", frames="integer", truncated="boolean"))
-tool("analyze", "Measure a WAV", "Measure levels, balance, mono loss and warnings. Request fields such as dynamics.timeline for detail.",
-     dict(path=WAV), ["path"], dict(peak="number", rms="number", lufs=MEASUREMENT,
-                                   true_peak_dbtp=MEASUREMENT, correlation=MEASUREMENT, dynamics="object"))
+tool("analyze", "Measure a WAV", "Measure levels and stereo balance. Supply at for local points or request fields such as history.rows.0.",
+     dict(path=WAV, at=TIMES), ["path"], dict(peak="number", rms="number", lufs=MEASUREMENT,
+          true_peak_dbtp=MEASUREMENT, correlation=MEASUREMENT, dynamics="object", history="object", points="array"))
 tool("compare", "Compare two WAVs", "Compare equal-length WAVs at one rate. Get B−A levels, timing and tonal shifts. Request spectral_change.bands or changes.timeline for detail.",
      dict(a=dict(WAV, description="Reference WAV."), b=dict(WAV, description="Candidate WAV."),
-          hz=dict(type="array", minItems=1, maxItems=64,
-                  items=number("Return nearest stereo FFT point in Hz, from DC through Nyquist.", 0, 96000))),
+          hz=FREQUENCIES),
      ["a", "b"],
      dict(difference_rms="number", difference_dbfs=MEASUREMENT, correlation=MEASUREMENT, match_gain_db=MEASUREMENT,
           changes="object", spectral_change="object", detail="object", points="array"))
@@ -174,11 +179,12 @@ tool("spectrum", "Measure a spectrum", "Average and maximum hold per bin. Set hz
      dict(path=WAV, against=dict(WAV, description="Reference WAV at the same rate."),
           fft=dict(FFT, default=4096), channel=CHANNEL, hz=HZ, **BINS),
      ["path"], dict(hz=BIN_DATA, dbfs=BIN_DATA, hold_dbfs=BIN_DATA, reference="object", summary="object"))
-tool("spectrogram", "Measure a spectrogram", "Get a dBFS page [window][bin] and change landmarks. Request summary.slices for the full timeline.",
-     dict(path=WAV, channel=CHANNEL, fft=dict(FFT, default=1024), hop=integer("Step in samples.", 1, cli.MAX_FRAMES, 256),
+tool("spectrogram", "Measure a spectrogram", "Get a dBFS page [window][bin], or supply at and hz for up to 64 time × frequency points. Check covered for gaps.",
+     dict(path=WAV, channel=CHANNEL, fft=dict(FFT, default=1024), at=TIMES, hz=FREQUENCIES,
+          hop=integer("Step in samples. Defaults to FFT/4, raised for large grids.", 1, cli.MAX_FRAMES),
           start_window=integer("First time window, zero-based.", 0, cli.MAX_CELLS, 0),
           max_windows=integer("Maximum time windows to return.", 1, 12, 2), **BINS),
-     ["path"], dict(dbfs="array", summary="object"))
+     ["path"], dict(dbfs="array", summary="object", points="array"))
 tool("response", "Measure impulse response", "Measure magnitude, phase and group delay. Request summary.bookmarks for a frequency overview.",
      dict(path=PLUGIN, rate=RATE, fft=dict(FFT, default=8192), channel=CHANNEL, hz=HZ,
           amp=number("Impulse amplitude, compensated in reported response.", 0.000001, 16, 1),
@@ -286,6 +292,10 @@ def validate(value, spec, label="arguments"):
             value = int(value)
         if "minimum" in spec and not spec["minimum"] <= value <= spec["maximum"]:
             raise ValueError(f"{label} must be in {spec['minimum']}..{spec['maximum']}")
+        # A JSON -0.0 denotes the origin for time and frequency axes. Avoid
+        # passing a leading hyphen to the CLI for unsigned numeric options.
+        if value == 0 and spec.get("minimum") == 0:
+            value = 0
     if "enum" in spec and value not in spec["enum"]:
         raise ValueError(f"Invalid {label}. Choose one of {spec['enum']}")
     return value
@@ -311,7 +321,7 @@ def select(command, data, args):
                 if isinstance(value, list) and len(value) == total:
                     track[key] = value[bins]
         data["selection"] = {"bins": info}
-    elif command == "spectrogram":
+    elif command == "spectrogram" and "at" not in args:
         rows = data["dbfs"]
         bins, bi = page(len(rows[0]), args["start_bin"], args["max_bins"])
         windows, wi = page(len(rows), args["start_window"], args["max_windows"])
@@ -339,6 +349,9 @@ def requested_fields(data, fields):
     # individual list item can be requested without constructing a sparse list.
     selected = {"ok": True}
     for key in fields:
+        if key in data:  # Native --fields returns dotted keys directly.
+            selected[key] = data[key]
+            continue
         item = data
         for part in key.split("."):
             if isinstance(item, list) and part.isdigit() and int(part) < len(item):
@@ -392,6 +405,7 @@ def compact(command, data, fields=None):
         for key in ("spectrogram", "kernel_hash", "source", "cache_hit", "native_load_ms"):
             data.pop(key, None)
     elif command == "analyze":
+        keep("history", "step_frames step_s count loudest_momentary")
         keep("dynamics", "warnings onset_s active_end_s trailing_quiet_s balance_db mono_loss_db "
                          "mono_null loudest first_clip")
     elif command == "compare":
@@ -425,7 +439,7 @@ def measurement(command, data, args, supplied):
     # A single queried frequency or a deliberately requested page can be used
     # for numerical comparisons without losing precision to the default summary.
     explicit = {"fields", "hz", "start_bin", "max_bins", "start_window", "max_windows"}
-    digits = args.get("precision", None if explicit.intersection(supplied) else 6)
+    digits = args.get("precision", None if explicit.intersection(supplied) or "points" in data else 6)
     return round_values(data, digits) if digits else data
 
 
@@ -487,6 +501,51 @@ def experiment(args):
     return flags
 
 
+def time_query(command, args, supplied, fmt):
+    """Project time lookups in Wave so dense matrices and history rows stay local."""
+    flags = []
+    if command == "spectrogram":
+        if ("at" in args) != ("hz" in args):
+            raise ValueError("Use at and hz together for spectrogram points")
+        if "at" in args:
+            if {"start_window", "max_windows", "start_bin", "max_bins"}.intersection(supplied):
+                raise ValueError("Use either point queries or page controls")
+            if len(args["at"]) * len(args["hz"]) > 64:
+                raise ValueError("Use at most 64 time × frequency pairs")
+            if any(hz > fmt.rate / 2 for hz in args["hz"]):
+                raise ValueError("Frequencies must be between DC and Nyquist")
+            if any(k.split(".")[0] in ("dbfs", "selection") for k in args.get("fields", ())):
+                raise ValueError("For the dbfs matrix or selection, omit at and hz")
+        else:
+            # Only matrix pages cross the adapter's dense grid boundary.
+            bins = args["fft"] // 2 + 1
+            minimum = 1 + max(0, fmt.frames - args["fft"]) // (cli.MAX_CELLS // bins)
+            if args.get("hop", minimum) < minimum:
+                raise ValueError(f"Spectrogram too large. Use hop >= {minimum} or a shorter WAV.")
+            if "hop" not in args and minimum > args["fft"] // 4:
+                args["hop"] = minimum
+            return flags
+    if "at" in args:
+        if any(t >= fmt.frames / fmt.rate for t in args["at"]):
+            raise ValueError("Times must fall before the end of the WAV")
+        flags.extend(["--at", ",".join(map(str, args["at"]))])
+        if "fields" not in args:
+            args["fields"] = ["points"]
+            if command == "spectrogram":
+                args["fields"].extend(["hop", "gap_frames", "unused_tail_frames"])
+            if args["plot"]:
+                args["fields"].append("plot")
+    if "fields" in args:
+        # Wave writes a filename. The adapter replaces it with image metadata.
+        fields = [k for k in args["fields"] if k.split(".")[0] != "plot"]
+        if args["plot"]:
+            fields.append("plot")
+        if not fields:
+            raise ValueError("Request plot=true for image metadata")
+        flags.extend(["--fields", ",".join(fields)])
+    return flags
+
+
 def execute(name, arguments, cancelled, *, brief=False):
     args = validate(arguments, TOOLS[name]["inputSchema"])
     command = name[5:]
@@ -500,14 +559,13 @@ def execute(name, arguments, cancelled, *, brief=False):
     if command == "listen":
         path = cli.input_file(args["path"], ".wav")
         return wav_clip.listen(path, args["offset"], args["seconds"])
+    brief_inspect = brief and command == "inspect" and not {"offset", "limit"}.intersection(arguments)
     if "source" in args:
         params = {k: args[k] for k in ("source", "symbol") if k in args}
-        data = cli.run(["serve"], cancelled, (command, params))
-        if brief and "symbols" in data and not {"offset", "limit"}.intersection(arguments):
-            data["symbol_count"] = len(data.pop("symbols"))
-        return select(command, data, args), None
+        data = cli.run(["serve"], cancelled, (command, params), summary=brief_inspect)
+        return (data if brief_inspect else select(command, data, args)), None
 
-    if "hz" in args and ("start_bin" in arguments or "max_bins" in arguments):
+    if command in ("spectrum", "response") and "hz" in args and ("start_bin" in arguments or "max_bins" in arguments):
         raise ValueError("Use hz for one frequency, or start_bin and max_bins for a page")
     argv = [command]
     if command == "describe":
@@ -540,12 +598,8 @@ def execute(name, arguments, cancelled, *, brief=False):
                 raise ValueError("offset exceeds input duration")
             if "offset" in args:
                 argv.extend(["--offset", str(args["offset"])])
-        if command == "spectrogram":
-            bins = args["fft"] // 2 + 1
-            extra = max(0, fmt.frames - args["fft"])
-            if (1 + extra // args["hop"]) * bins > cli.MAX_CELLS:
-                minimum = 1 + extra // (cli.MAX_CELLS // bins)
-                raise ValueError(f"Spectrogram too large. Use hop >= {minimum} or a shorter WAV.")
+        if command in ("analyze", "spectrogram"):
+            argv.extend(time_query(command, args, arguments, fmt))
     else:
         path = cli.input_file(args["path"], ".wave")
         argv.append(path)
@@ -588,17 +642,20 @@ def execute(name, arguments, cancelled, *, brief=False):
     # Let the native CLI shape the common case. Exact field requests use
     # full rows before selecting, including measurements beyond a short table.
     summary = (command in SUMMARIES and not {"fields", "precision"}.intersection(arguments)
-               or brief and command == "inspect" and not {"offset", "limit"}.intersection(arguments))
+               or brief_inspect)
+    brief_levels = command == "analyze" and not {"fields", "precision"}.intersection(args)
     if args.get("plot"):
-        data, media = cli.plotted(argv, cancelled, summary=summary)
+        data, media = cli.plotted(argv, cancelled, summary=summary or brief_levels)
     else:
-        data, media = cli.run(argv, cancelled, summary=summary), None
+        data, media = cli.run(argv, cancelled, summary=summary or brief_levels), None
     if summary:
         if data.get("truncated") and command in SUMMARIES:
             data["hint"] = "Use fields for exact values or full rows."
         return data, media
     if "against" in args:
         data["reference"]["source"] = str(reference.relative_to(cli.ROOT))
+    if command == "spectrogram" and "hop" in args and "hop" not in arguments:
+        data["auto_hop"] = True  # The page limit selected the hop for this call.
     data = select(command, data, args)
     if command in LAB_TOOLS:
         data = measurement(command, data, args, arguments)

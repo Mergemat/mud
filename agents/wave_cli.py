@@ -21,6 +21,7 @@ MAX_FRAMES = 5_760_000
 MAX_CELLS = 262_144
 MAX_PNG_BYTES = 4 * 1024 * 1024
 MAX_TEXT = 48 * 1024
+INSPECT_BUDGET = 1024
 TIMEOUT = 60
 
 
@@ -109,13 +110,24 @@ def _run(argv, request, cancelled):
 
 def run(argv, cancelled, rpc=None, *, summary=False):
     request = None
+    projected = "--fields" in argv
+    brief_inspect = summary and (rpc[0] if rpc else argv[0]) == "inspect"
     if rpc:
         method, params = rpc
+        if brief_inspect:
+            params = dict(params, budget=INSPECT_BUDGET)
         request = (json.dumps(dict(jsonrpc="2.0", id=1, method=method, params=params),
                               ensure_ascii=False) + "\n").encode()
     else:
-        # Use Wave's native summaries when no exact fields or arrays are needed.
-        argv = [*argv, "--json", *(["--budget", "1600"] if summary else ["--full"])]
+        # Exact projections skip Wave's summary rounding. Omitting --full also
+        # lets a point-only spectrogram avoid constructing the complete matrix.
+        if projected:
+            flags = ["--budget", str(MAX_TEXT + 1)]
+        elif summary:
+            flags = ["--budget", str(INSPECT_BUDGET) if brief_inspect else "1600"]
+        else:
+            flags = ["--full"]
+        argv = [*argv, "--json", *flags]
     status, out, err = _run(argv, request, cancelled)
     try:
         value = json.loads(err if status and err else out)
@@ -136,6 +148,10 @@ def run(argv, cancelled, rpc=None, *, summary=False):
             raise ToolError(**diagnostic)
         if not rpc and value.get("ok") is not True:
             raise ValueError
+        if projected and value.get("truncated"):
+            raise ToolError("LIMIT", "Result exceeds 48 KiB. Request fewer fields or indexed rows.")
+        if brief_inspect and value.get("truncated"):
+            value["hint"] = "Page with offset and limit."
         value["ok"] = True
         return value
     except (ValueError, TypeError, KeyError, AttributeError, RecursionError) as e:

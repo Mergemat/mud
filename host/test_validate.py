@@ -175,6 +175,23 @@ class ValidateTests(unittest.TestCase):
         self.direct("--input", dry, "--reference", default, "--editor-reference", default,
                     failure="PCM mismatch")
 
+        # Repackage a view whose public spectrum is wrong at 18 kHz. Its DSP
+        # still passes, so the failed bin must come from the loaded web view.
+        self.face.write_text("""<!doctype html><head></head><body><script>
+          const original = Wave;
+          window.Wave = { ...original, onSpectrum(fn) {
+            return original.onSpectrum(frame => {
+              const input = frame.input.slice();
+              input[1536] += 1;
+              fn({ ...frame, input });
+            });
+          }};
+        </script></body>""")
+        self.cli("build", self.file, "--out", self.out)
+        self.verified(72, 1)
+        self.cli("validate", self.file, "--out", self.out, "--editor",
+                 failure="Spectrum mismatch at bin 1536")
+
     def test_fault_injection(self):
         self.build(SILENT)
         dry = self.work / "dry.wav"

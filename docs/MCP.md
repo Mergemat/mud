@@ -30,13 +30,15 @@ These are `tools/call` parameters. Send one at a time from the checkout. The [Tr
 {"name":"wave_test","arguments":{"path":"examples/Trim.wave"}}
 ```
 
-- `wave_skill` provides the language and host reference. `wave_inspect` accepts a file or self-contained `source`. In the default profile, a file query returns the CLI's short parameter layout. Request `symbol` for one definition. Supplying `offset` or `limit` explicitly requests a page of full records.
+- `wave_skill` provides the language and host reference. `wave_inspect` accepts a file or self-contained `source`. For one definition, request `symbol`. For a plugin, read the `params` array in declaration order. Each entry includes `id`, `default`, `min`, `max`, `unit` and `smooth_ms`.
 - `wave_probe` measures stereo gain, phase and, for isolated tones, distortion. `hz` and `db` take arrays, even for one value. Omitting them selects reference tones below Nyquist at −12 dBFS. Levels are peak dBFS per tone. With `together`, Wave estimates the tones jointly. Check `input_peak` for summed levels above full scale. The example returns eight measurements from four runs.
 - `wave_audition` aligns latency and compares dry and processed audio. Its matched A/B preview intentionally offsets a pure gain change. To hear raw attenuation, save a bundle and use `wave_listen` on `wet.wav`. Trim's wet peak should be about 0.2506. Omit `out` for a temporary audition.
 - `wave_listen` returns clip metadata followed by an [MCP audio block](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) with `type: "audio"`, `mimeType: "audio/wav"` and base64 WAV bytes in `data`. It never opens local speakers.
 - `wave_test` runs Wave's native plugin checks and any sibling `.test.json` suite.
 
 Use `set` for fixed values in declared units and `vary` for lists of alternative values on other IDs. Wave tests every combination, resetting processor state between settings. For exact measurements use `fields` such as `["rows.0.left.gain_db","rows.0.right.phase_deg"]`. The native summary for multiple measurements includes `columns`, `groups_dbfs_settings` and up to eight rows in `table`. `rows_omitted` indicates additional results. Field paths index the full `rows` array.
+
+In the default profile, `wave_inspect` uses a 1,024-byte budget for file and source summaries. Read `param_count` and `symbol_count` for the totals. The summary omits `symbols` and can return only the first parameters. If `params` contains fewer records than `param_count`, make another call with `offset` equal to the number already read and `limit` set to the desired page size. Explicit `offset` or `limit` requests full records including symbols. Pages keep the same parameter keys and report `selection.params.next` and `selection.symbols.next` independently. Start at offset zero to list symbols from the beginning.
 
 An optional `bpm` simulates the host tempo from 1 to 1000 quarter notes per minute on probe, audition, render and sweep. Audition and render also accept timed changes, for example `"at":[{"seconds":0.5,"id":"@bpm","value":90}]`.
 
@@ -105,6 +107,9 @@ Nine tools support `plot`, `fields` and `precision`. They are `wave_analyze`,
 These examples use the WAVs generated in the extended workflow.
 
 ```json
+{"name":"wave_analyze","arguments":{"path":"out/wet.wav","at":[0,0.45,0.95]}}
+{"name":"wave_analyze","arguments":{"path":"out/wet.wav","fields":["history.loudest_momentary","history.rows.8.correlation"]}}
+{"name":"wave_spectrogram","arguments":{"path":"out/wet.wav","at":[0.1,0.5],"hz":[1000,3200],"channel":"right","plot":true}}
 {"name":"wave_spectrum","arguments":{"path":"out/wet.wav","against":"out/dry.wav","hz":1000,"fields":["hz","dbfs","hold_dbfs","reference.dbfs","reference.hold_dbfs"],"plot":true}}
 {"name":"wave_compare","arguments":{"a":"out/dry.wav","b":"out/wet.wav","plot":true}}
 {"name":"wave_compare","arguments":{"a":"out/dry.wav","b":"out/wet.wav","hz":[1000,3200,10000],"fields":["points"]}}
@@ -125,7 +130,7 @@ These examples use the WAVs generated in the extended workflow.
   within the returned page. For example, `"dbfs.0.1"` picks the second bin
   in the first selected spectrogram window. Include `"selection"` for page
   metadata or `"plot"` for image dimensions when selecting fields.
-- Compact reports use six significant digits. Explicit pages, scalar `hz` and
+- Compact reports use six significant digits. Explicit pages, points, scalar `hz` and
   `fields` retain the CLI's full precision by default. Set `precision` from
   3 to 15 to round floating-point results to that many significant digits.
   Frame counts and integer indexes are unchanged.
@@ -135,6 +140,23 @@ These examples use the WAVs generated in the extended workflow.
   and the strongest overtone. Request `harmonics` and `alias_candidates`
   for the complete tables. See [spectral changes](BANDS.md) for the B−A
   level, energy redistribution and timing conventions used by compare.
+
+### Read a moment in a WAV
+
+Use `at` for seconds from the start of the file. Zero is valid. The end of the file is excluded. Point queries preserve your order and return a `points` array. For a single value, select a field such as `points.0.peak_dbfs` or `points.0.dbfs`.
+
+- For **local levels**, give `wave_analyze` 1–64 times. Each result identifies the interval containing `requested_s`, including `start_s` and excluding `end_s`. It reports `left_dbfs`, `right_dbfs`, `peak_dbfs`, `rms_dbfs`, `correlation`, `width` and `momentary_lufs`. Momentary loudness uses the preceding 400 ms at the end of that interval. It can be null before enough audio arrives or during silence.
+- For **whole-file levels and history**, omit `at`. Check `history.step_s`, `history.count` and `history.loudest_momentary`. The step is usually 50 ms and can grow to keep the history within 4,096 intervals. Request `history.rows.8` or another zero-based row through `fields`. Requesting `history.rows` returns all intervals if they fit the 48 KiB response limit.
+- For **time and frequency**, give `wave_spectrogram` both `at` and `hz` arrays. Every time is paired with every frequency in list order, up to 64 pairs. Frequencies include DC and Nyquist. Each point includes `requested_s`, `requested_hz`, the nearest window's `frame`, `time_s` (center), `start_s` and `end_s`, and the closest `bin`, actual `hz` and level `dbfs`. If `covered` is false, the requested time falls outside that window. Check `gap_frames` and `unused_tail_frames`.
+
+Omit both arrays to request a spectrogram page. Page controls and point queries are separate. Wave starts with a hop of one quarter of the FFT length and increases it for large transforms. The MCP page limit is 262,144 cells. Direct points use the CLI's 2,000,000-cell limit because the matrix stays in Wave. To compare the same cell across modes, repeat the page's `fft` and `channel` settings and pass the returned `hop` to the point query. An explicit hop is always honored or rejected.
+
+Keep a narrow query small by selecting only the values needed to make the next decision.
+
+```json
+{"name":"wave_analyze","arguments":{"path":"out/wet.wav","at":[0.85],"fields":["points.0.peak_dbfs","points.0.momentary_lufs"]}}
+{"name":"wave_spectrogram","arguments":{"path":"out/wet.wav","at":[0.85],"hz":[1000],"fields":["points.0.hz","points.0.dbfs","points.0.covered"]}}
+```
 
 ## Full catalog
 
@@ -153,8 +175,8 @@ All 24 tools are available with `--all-tools`. Inputs use declared parameter uni
 | `wave_audition` | Supply plugin `path` and optional render settings. Latency compensation is automatic. Choose `preview` and an optional new output directory in `out`. |
 | `wave_focus` | Give WAV `path`, optional `offset`, `seconds`, `low`, `high`, `fft`, `preview` and a new WAV `out` if saving. The default passband spans DC through Nyquist. |
 | `wave_listen` | Give WAV `path` and optional `offset` and `seconds`. Returns audio and clip metadata. |
-| `wave_analyze`, `wave_compare` | Measure one WAV `path` or compare reference `a` with candidate `b` of equal rate and length. Supply an `hz` array for frequency-specific changes. |
-| `wave_spectrum`, `wave_spectrogram` | Measure one WAV `path`. Set `fft` and `channel`. Spectrum reports average and peak-hold levels. Use `against` for a same-rate reference WAV. Spectrogram accepts `hop` in samples. |
+| `wave_analyze`, `wave_compare` | Analyze WAV `path` with optional `at` times. Compare reference `a` with candidate `b` of equal rate and length, with optional `hz` frequencies. |
+| `wave_spectrum`, `wave_spectrogram` | Measure one WAV `path`. Set `fft` and `channel`. Spectrum reports average and peak-hold levels. Use `against` for a same-rate reference WAV. Spectrogram accepts `hop` in samples and paired `at` and `hz` lists. |
 | `wave_response` | Measure a plugin `path` with an impulse. Optional `rate`, `fft`, `channel`, `amp` and `set`. Nonlinear effects depend on stimulus level. |
 | `wave_harmonics` | Use a steady tone WAV `path` with known fundamental `freq` to estimate THD and THD+N. |
 | `wave_probe` | Measure a plugin `path` with arrays of `hz` and `db`. Optional `together`, `warmup`, `seconds`, `set`, `vary`, `rate`, `block` and `bpm`. |
@@ -175,7 +197,7 @@ Generated sources default to two seconds at 48 kHz, 1 kHz oscillator frequency a
   WAV and its optional `reference`. The same page and scalar lookup apply to
   both. Request `reference.summary.peaks` in `fields` for the reference peaks.
   A plot includes both full spectra.
-- Spectrogram returns `dbfs[window][bin]`. Use `start_window` and `max_windows` (2 by default, 12 maximum) alongside the bin controls. The complete transform is limited to 262,144 cells before slicing. Errors suggest a larger hop.
+- Spectrogram pages return `dbfs[window][bin]`. Use `start_window` and `max_windows` (2 by default, 12 maximum) alongside the bin controls. Check `selection.windows.next` for the next page.
 - Undefined quantities can be null. See [ANALYSIS.md](ANALYSIS.md) for measurement conventions.
 
 ## Boundaries
@@ -198,7 +220,7 @@ These measurements compare the previous 21-tool adapter with the current profile
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Previous | 21 | 33,602 | 8,788 | 33,647 | 33,789 |
 | Default | 6 | 6,178 | 1,854 | 6,223 | 6,365 |
-| `--all-tools` | 24 | 41,852 | 11,024 | 41,897 | 42,039 |
+| `--all-tools` | 24 | 42,506 | 11,207 | 42,551 | 42,693 |
 
 The shared inputs have the same validation rules in both profiles. The default drops titles, per-field help and detailed output schemas. The array token counts use `tiktoken` 0.14.0, `o200k_base` and `encode_ordinary`. A client may reformat or cache definitions. Its model context usage and billing can differ. The [measurement script](../agents/tests/tool_cost.py) measures the current adapter or an existing executable. Only the optional `--tokens` flag needs the tokenizer.
 
@@ -211,13 +233,13 @@ python3 -B agents/tests/tool_cost.py --live target/release/wave --tokens
 
 ## Reproduce the tests
 
-From the checkout root, run the isolated protocol tests with the system Python. The 23 tests use a fixture CLI and temporary workspaces. They exercise profile dispatch, parameter grids, tempo changes, cancellation, bounded audio, reference paging, malformed files and no-overwrite behavior.
+From the checkout root, run the isolated protocol tests with the system Python. The 25 tests use a fixture CLI and temporary workspaces. They exercise profile dispatch, parameter grids, tempo changes, cancellation, bounded audio, time and frequency queries, reference paging, malformed files and no-overwrite behavior.
 
 ```sh
 python3 -B -m unittest discover -s agents/tests -v
 ```
 
-The optional [interoperability test](../agents/tests/interop.py) uses the official Python SDK. It validates the six default tools and all 24 expanded tools in separate sessions. With `--live` it runs native gain and phase-inverting spectral plugins through the real launcher. It checks a multitone probe, setting sweeps, gain and latency, a 262,144-point spectrum overlay, decoded audio including a 192 kHz A/B clip, and a callback report. It verifies PNG checksums and pixels for eleven charts, checks compact text sizes and tests exact field selection.
+The optional [interoperability test](../agents/tests/interop.py) uses the official Python SDK. It validates the six default tools and all 24 expanded tools in separate sessions. With `--live` it runs native gain and phase-inverting spectral plugins through the real launcher. It checks a multitone probe, setting sweeps, gain and latency, a 262,144-point spectrum overlay, decoded audio including a 192 kHz A/B clip, and a callback report. It verifies PNG checksums and pixels for eleven chart types, checks compact text sizes and tests exact field selection. Time lookups are compared with full meter rows, and a time-frequency query is checked against the corresponding matrix cell.
 
 ```sh
 uv venv --python 3.12 .tools/agents/modern

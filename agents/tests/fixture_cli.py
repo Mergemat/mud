@@ -76,6 +76,19 @@ def audition(args):
     return result
 
 
+def inspection(budget):
+    result = dict(name="Probe", observations=["wet"], params=[
+        dict(id="level", default=0.5, min=0, max=1, smooth_ms=0, unit="Float"),
+        dict(id="scale", default=1, min=0, max=2, smooth_ms=0, unit="Float"),
+    ])
+    result.update(symbol_count=600, param_count=len(result["params"]))
+    if budget is None:
+        result["symbols"] = [{"name": f"p{i}"} for i in range(600)]
+    else:
+        assert budget == 1024
+    return result
+
+
 def main():
     command, *args = sys.argv[1:]
     diagnostic = dict(code="UNIT", file="bad.wave", line=4, column=7, message="Expected Hz")
@@ -88,6 +101,8 @@ def main():
                                   error=dict(code=-32000, message="diagnostic", data=diagnostic))))
             return
         result.update(method=msg["method"], source=source, name="Probe")
+        if msg["method"] == "inspect" and "symbol" not in msg["params"]:
+            result.update(inspection(msg["params"].get("budget")))
         print(json.dumps(dict(jsonrpc="2.0", id=msg["id"], result=result)))
         return
     if command == "describe":
@@ -133,11 +148,10 @@ def main():
         result.update(output=str(target), frames=4800, rate=48000, metrics={"peak": 0.5}, faults=0)
         if command == "render":
             result.update(aligned="--align" in args, latency_samples=128 if "Spectral" in args[0] else 0)
-    if command in ("inspect", "symbols"):
-        if "--budget" in args:
-            result.update(name="Probe", symbol_count=600, params={"level": [0.5, 0, 1, "Float"]})
-        else:
-            result.update(name="Probe", symbols=[{"name": f"p{i}"} for i in range(600)])
+    if command == "inspect":
+        result.update(inspection(int(args[args.index("--budget") + 1]) if "--budget" in args else None))
+    if command == "symbols":
+        result.update(name="Probe", symbols=[{"name": f"p{i}"} for i in range(600)])
     if command == "probe":
         result.update(bpm=float(args[args.index("--bpm") + 1]) if "--bpm" in args else None,
                       together="--together" in args, faults=0, latency_samples=0)
@@ -175,12 +189,37 @@ def main():
                     if isinstance(value, list) and len(value) == 5000:
                         track[key] = value[index]
     if command == "spectrogram":
-        result.update(dbfs=[[100 * r + k for k in range(100)] for r in range(20)])
+        fft = int(args[args.index("--fft") + 1])
+        hop = int(args[args.index("--hop") + 1]) if "--hop" in args else fft // 4
+        result.update(dbfs=[[100 * r + k for k in range(100)] for r in range(20)],
+                      hop=hop, auto_hop="--hop" not in args, gap_frames=max(0, hop-fft),
+                      unused_tail_frames=(4800-fft) % hop)
+        if "--at" in args:
+            times = [float(t) for t in args[args.index("--at") + 1].split(",")]
+            frequencies = [float(h) for h in args[args.index("--hz") + 1].split(",")]
+            points = []
+            for t in times:
+                frame = min(max(0, int((t*48000-fft/2)/hop+.5)), (4800-fft)//hop)
+                start, end = frame*hop/48000, (frame*hop+fft)/48000
+                for f in frequencies:
+                    k = round(fft*f/48000)
+                    points.append(dict(requested_s=t, requested_hz=f, frame=frame, bin=k,
+                                       start_s=start, end_s=end, time_s=(start+end)/2,
+                                       covered=start <= t < end, hz=k*48000/fft, dbfs=100*frame + k))
+            result["points"] = points
     if command in ("analyze", "compare"):
         result.update(peak=0.5, rms=0.12345678912345, lufs=None)
     if command == "analyze":
         result["dynamics"] = dict(mono_loss_db=0.12345678912345, warnings=[],
                                   timeline=[dict(start_s=i, peak=0.125) for i in range(8)])
+        rows = [dict(start_s=i/20, end_s=(i+1)/20, peak_dbfs=-6.020599913279624,
+                     left_dbfs=-12.041199826559248, right_dbfs=-6.020599913279624,
+                     rms_dbfs=-8.0618, correlation=None, width=0.95, momentary_lufs=None)
+                for i in range(2)]
+        result["history"] = dict(rows=rows, count=2, step_frames=2400, step_s=.05, loudest_momentary=None)
+        if "--at" in args:
+            times = map(float, args[args.index("--at") + 1].split(","))
+            result["points"] = [dict(rows[int(t >= .05)], requested_s=t) for t in times]
     if command == "compare":
         result["spectral_change"] = dict(rms_delta_db=-6.020599913279624,
                                          bands=[dict(band="sub", relative_db=0.)])
@@ -197,6 +236,18 @@ def main():
         write_plot(target, Path(args[0]).name)
         result.pop("argv", None)
         result.update(plot=str(target))
+    if "--fields" in args:
+        assert "--budget" in args and "--full" not in args
+        projection = {"ok": True}
+        try:
+            for field in args[args.index("--fields") + 1].split(","):
+                item = result
+                for key in field.split("."):
+                    item = item[int(key)] if isinstance(item, list) else item[key]
+                projection[field] = item
+        except (KeyError, TypeError, IndexError, ValueError):
+            projection = {"ok": False, "error": {"code": "FIELD", "message": "Missing field"}}
+        result = projection
     print(json.dumps(result))
 
 
