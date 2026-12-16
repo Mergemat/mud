@@ -15,6 +15,117 @@
   function send(type, id = '', value = 0) {
     backend?.emitEvent('waveEdit', { type, id, value });
   }
+  // Optional full-rate sample history. Neither the worklet nor the native
+  // audio callback runs this code. One packed FFT transforms both channels.
+  const size = 4096, half = size / 2, floor = -144;
+  const spectral = new Set(), histories = new Set();
+  let analyzer = null, lastRate = 0;
+  function active() { return spectral.size + histories.size !== 0; }
+  function watch(collection, fn) {
+    if (typeof fn !== 'function') throw new TypeError('Expected a callback');
+    const before = active();
+    collection.add(fn);
+    const changed = () => {
+      send('spectrum', '', active() ? 1 : 0);
+      window.dispatchEvent(new CustomEvent('wave-spectrum', { detail: active() }));
+    };
+    if (active() !== before) changed();
+    return () => {
+      if (collection.delete(fn) && !active()) {
+        changed();
+        lastRate = 0;
+        analyzer = null;
+      }
+    };
+  }
+
+  function makeAnalyzer() {
+    const re = new Float64Array(size), im = re.slice(), win = re.slice();
+    const cos = new Float64Array(half), sin = cos.slice(), order = new Uint16Array(size);
+    for (let i = 0; i < size; ++i) {
+      order[i] = (order[i >> 1] >> 1) | ((i & 1) * half);
+      win[i] = Math.sin(Math.PI * (i + 0.5) / size) ** 2;
+      if (i < half) {
+        const angle = -Math.PI * i / half;
+        cos[i] = Math.cos(angle);
+        sin[i] = Math.sin(angle);
+      }
+    }
+    return (data, head, start) => {
+      for (let i = 0; i < size; ++i) {
+        const j = start + ((head + i) & (size - 1));
+        re[order[i]] = win[i] * data[j];
+        im[order[i]] = win[i] * data[j + size];
+      }
+      for (let gap = 1; gap < size; gap *= 2) {
+        const stride = half / gap;
+        for (let pos = 0; pos < size; pos += 2 * gap) {
+          for (let j = pos, k = 0; j < pos + gap; ++j, k += stride) {
+            const x = re[j + gap] * cos[k] - im[j + gap] * sin[k];
+            const y = re[j + gap] * sin[k] + im[j + gap] * cos[k];
+            re[j + gap] = re[j] - x;
+            im[j + gap] = im[j] - y;
+            re[j] += x;
+            im[j] += y;
+          }
+        }
+      }
+      const db = new Float32Array(half + 1);
+      for (let i = 0; i <= half; ++i) {
+        const j = (size - i) & (size - 1);
+        // P(+k) + P(−k) cancels cross terms. DC and Nyquist are one sided.
+        const power = re[i] ** 2 + im[i] ** 2 + re[j] ** 2 + im[j] ** 2;
+        const norm = i === 0 || i === half ? size : half;
+        const level = 10 * Math.log10(power / (norm * norm));
+        db[i] = Number.isFinite(level) ? Math.max(floor, level) : floor;
+      }
+      return db;
+    };
+  }
+
+  function deliver(subscribers, value) {
+    for (const fn of subscribers) {
+      try { fn(value); } catch (error) { console.error('Wave subscriber', error); }
+    }
+  }
+  function history(packet) {
+    if (!active() || (!packet && !lastRate)) return;
+    const rate = packet?.rate ?? lastRate;
+    const head = packet?.head ?? 0;
+    if (!Number.isFinite(rate) || rate <= 0 ||
+        !Number.isInteger(head) || head < 0 || head >= size) return;
+    let data = packet ? packet.data : new Float32Array(4 * size);
+    if (typeof data === 'string') {
+      if (data.length !== 4 * Math.ceil(16 * size / 3)) return;
+      const raw = atob(data);
+      if (raw.length !== 16 * size) return;
+      const bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; ++i) bytes[i] = raw.charCodeAt(i);
+      data = new Float32Array(bytes.buffer);
+    }
+    if (!ArrayBuffer.isView(data) || data.length !== 4 * size) return;
+    lastRate = packet ? rate : 0;
+    const status = { rate, discontinuity: !!packet?.discontinuity, stopped: !packet };
+    if (spectral.size) {
+      analyzer ??= makeAnalyzer();
+      const input = analyzer(data, head, 0);
+      const output = analyzer(data, head, 2 * size);
+      const delta = new Float32Array(input.length);
+      for (let i = 0; i < input.length; ++i) delta[i] = output[i] - input[i];
+      deliver(spectral, { ...status, fftSize: size, binHz: rate / size, input, output, delta });
+    }
+    if (histories.size) {
+      const channel = n => {
+        const samples = new Float32Array(size);
+        const base = n * size;
+        samples.set(data.subarray(base + head, base + size));
+        samples.set(data.subarray(base, base + head), size - head);
+        return samples;
+      };
+      deliver(histories, { ...status, input: [channel(0), channel(1)], output: [channel(2), channel(3)] });
+    }
+  }
+
   function state() { return {values, peak, scope}; }
   function publish() {
     for (const fn of handlers) {
@@ -30,12 +141,16 @@
     }
     if (frame.peak?.length === 2) peak = frame.peak;
     if (frame.scope) scope = frame.scope;
+    if ('analysis' in frame) history(frame.analysis);
     publish();
   }
   function end(id) { if (editing.delete(id)) send('end', id); }
   window.Wave = Object.freeze({
     name: schema.name, params: Object.freeze(params), values, receive,
     native: !!backend,
+    get spectrumActive() { return active(); },
+    onSpectrum(fn) { return watch(spectral, fn); },
+    onAudio(fn) { return watch(histories, fn); },
     begin(id) {
       requireParam(id);
       if (!editing.has(id)) { editing.add(id); send('begin', id); }

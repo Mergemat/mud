@@ -18,12 +18,19 @@ namespace {
 constexpr int capacity = 2048;
 float left[capacity], right[capacity];
 float parameters[WAVE_PARAMS ? WAVE_PARAMS : 1];
+
+// Preserve support for previously emitted sample processors.
+template <typename T>
+constexpr auto latency(int) -> decltype(T::latencySamples) { return T::latencySamples; }
+template <typename T>
+constexpr int latency(...) { return 0; }
 }
 
 #define EXPORT(name) extern "C" __attribute__((export_name(#name)))
 EXPORT(prepare) void prepare(double rate) { kernel.prepare(rate); }
 EXPORT(reset) void reset() { kernel.reset(); }
 EXPORT(blockSize) int blockSize() { return capacity; }
+EXPORT(latencySamples) int latencySamples() { return latency<wave::Kernel>(0); }
 EXPORT(left) float* leftBuffer() { return left; }
 EXPORT(right) float* rightBuffer() { return right; }
 EXPORT(parameters) float* parameterBuffer() { return parameters; }

@@ -86,11 +86,24 @@
     if (changed && graph) graph.send({ values });
   }
 
+  function setSpectrum(enabled) {
+    if (!graph?.node || graph.spectrum === enabled) return;
+    graph.spectrum = enabled;
+    graph.newHistory = true;
+    // Reject a queued pre-pause or pre-unsubscribe snapshot on a quick restart.
+    graph.send({ spectrum: enabled, spectrumId: ++graph.spectrumId });
+  }
+
   function meter(audio, frame) {
     if (graph !== audio || !playing) return;
     // Values always come from the live bridge. A queued meter must never
     // rewind an edit that happened while it was in flight.
-    wave.receive({ values: wave.values, peak: frame.peak, scope: frame.scope });
+    const packet = { values: wave.values, peak: frame.peak, scope: frame.scope };
+    if (frame.analysis && audio.spectrum && frame.spectrumId === audio.spectrumId) {
+      packet.analysis = { ...frame.analysis, discontinuity: audio.newHistory };
+      audio.newHistory = false;
+    }
+    wave.receive(packet);
     position(audio.context.currentTime - audio.start);
     if (frame.faults && !audio.reported) {
       audio.reported = true;
@@ -102,7 +115,9 @@
     playing = value;
     play.classList.toggle('playing', value);
     play.querySelector('span').textContent = value ? 'Pause' : 'Play';
-    if (!value && wave) wave.receive({ values: wave.values, peak: [0, 0], scope: Array(256).fill(0) });
+    setSpectrum(value && !!wave.spectrumActive);
+    if (!value && wave) wave.receive({ values: wave.values, peak: [0, 0],
+      scope: Array(256).fill(0), analysis: null });
   }
 
   function dispose() {
@@ -180,7 +195,10 @@
     // Resume in the original click handler, before awaiting compilation.
     await context.resume();
     module ||= await WebAssembly.compile(decode('wasm'));
-    const options = { module, values, bypass: dry };
+    audio.spectrum = !!wave.spectrumActive;
+    audio.spectrumId = 0;
+    audio.newHistory = true;
+    const options = { module, values, bypass: dry, spectrum: audio.spectrum };
     try {
       await worklet(audio, options);
     } catch (error) {
@@ -188,7 +206,7 @@
       console.warn('Wave preview using compatibility audio', error);
       compatibility(audio, options);
     }
-    audio.send({ values, bypass: dry }); // Catch edits made during setup.
+    audio.send({ values, bypass: dry }); // showPlaying also reconciles subscriptions made during setup.
     const source = audio.source = context.createBufferSource();
     source.buffer = clip;
     source.loop = true;
@@ -292,13 +310,17 @@
   window.addEventListener('pagehide', dispose);
   window.addEventListener('load', () => {
     try {
-      const api = get('editor').contentWindow.Wave;
+      const editor = get('editor').contentWindow;
+      const api = editor.Wave;
       if (!api?.receive || !api.subscribe || api.params.length !== ids.length ||
           ids.some((id, i) => api.params[i].id !== id)) {
         throw new Error('Editor and metadata disagree. Re-emit the plugin.');
       }
       window.Wave = wave = api;
       wave.subscribe(parameters);
+      editor.addEventListener('wave-spectrum', event => {
+        if (playing) setSpectrum(event.detail === true);
+      });
       demo = embeddedLoop();
       selectClip(demo, 'Demo loop');
       volume();

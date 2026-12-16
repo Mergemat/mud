@@ -44,10 +44,12 @@ def wav_formats(temp):
     assert audio_payload(path) == expected
 
 
-def native_parity(temp):
+def native_parity(temp, bench=False):
     loop = temp / "loop.wav"
     cli("generate", "demo", "--amp", "0.45", "--seconds", "10", "--out", loop)
-    for path, events in CASES.items():
+    glass = temp / "Glass.wave"
+    glass.write_text('plugin Glass "Wgss" { spectral 2048 { mask = 1; } }', encoding="utf-8")
+    for path, events in {**CASES, glass: []}.items():
         name = Path(path).stem
         emitted = temp / (name + " generated")
         page = temp / (name + ".html")
@@ -61,8 +63,11 @@ def native_parity(temp):
         assert render["faults"] == 0, render
         raw = temp / "reference.f32"
         raw.write_bytes(audio_payload(native))
-        subprocess.run(["node", TESTS / "parity.cjs", page, raw, emitted / "metadata.json",
-                        json.dumps(events)], check=True)
+        command = ["node", TESTS / "parity.cjs", page, raw, emitted / "metadata.json",
+                   json.dumps(events)]
+        if bench:
+            command.append("--bench")
+        subprocess.run(command, check=True)
         if name == "Parallax":
             direct = temp / "repeat.html"
             subprocess.run([HERE / "build.sh", emitted, loop, direct], check=True)
@@ -82,19 +87,28 @@ def browsers(temp):
     node = subprocess.check_output(["node", "-p", "process.execPath"], text=True).strip()
     env = {**os.environ, "PLAYWRIGHT_BROWSERS_PATH": str(CACHE / "browsers"),
            "PLAYWRIGHT_SKIP_BROWSER_GC": "1", "HOME": str(temp), "XDG_CACHE_HOME": str(temp)}
-    subprocess.run([node, driver, "install", "--only-shell", "chromium", "webkit"],
-                   env=env, check=True)
+    if os.environ.get("PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD") != "1":
+        subprocess.run([node, driver, "install", "--only-shell", "chromium", "webkit"],
+                       env=env, check=True)
     # A quarter-second mono PCM source exercises resampling and multiple wraps.
     with wave.open(str(temp / "Local & mono.wav"), "wb") as wav:
         wav.setparams((1, 2, 44100, 0, "NONE", ""))
         wav.writeframes(b"".join(struct.pack("<h", round(8192 * math.sin(math.tau * i * 440 / 44100)))
                                  for i in range(11025)))
+    # 16 kHz lies above the mono scope's Nyquist frequency. Opposite channel
+    # polarity and different gains expose accidental mono or single-side FFTs.
+    with wave.open(str(temp / "High stereo.wav"), "wb") as wav:
+        wav.setparams((2, 2, 48000, 0, "NONE", ""))
+        cycle = [math.sin(math.tau * i / 3) for i in range(3)]
+        wav.writeframes(b"".join(struct.pack("<hh", round(16384 * x), round(-8192 * x))
+                                 for x in cycle) * 8000)
     subprocess.run([node, TESTS / "browser.cjs", driver.parent, temp], env=env, check=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", action="store_true", help="also test headless Chromium and WebKit")
+    parser.add_argument("--bench", action="store_true", help="measure worklet and editor throughput in Node")
     args = parser.parse_args()
     CACHE.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=CACHE, prefix="verify-") as tmp:
@@ -102,6 +116,6 @@ if __name__ == "__main__":
                           NODE_COMPILE_CACHE=str(Path(tmp) / "node-cache"),
                           CLANG_MODULE_CACHE_PATH=str(Path(tmp) / "modules"))
         wav_formats(Path(tmp))
-        native_parity(Path(tmp))
+        native_parity(Path(tmp), args.bench)
         if args.browser:
             browsers(Path(tmp))

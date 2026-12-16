@@ -1,10 +1,12 @@
 """Resolve workspace paths and invoke the trusted Wave binary with bounded I/O."""
 
+import base64
 import json
 import os
 from pathlib import Path
 import selectors
 import signal
+import struct
 import subprocess
 import tempfile
 import time
@@ -16,6 +18,7 @@ ROOT = Path.cwd().resolve()
 BINARY = Path(os.environ.get("WAVE_BIN", Path(__file__).resolve().parents[1] / "target/release/wave")).resolve()
 MAX_FRAMES = 5_760_000
 MAX_CELLS = 262_144
+MAX_PNG_BYTES = 4 * 1024 * 1024
 TIMEOUT = 60
 
 
@@ -133,6 +136,30 @@ def run(argv, cancelled, rpc=None):
         return value
     except (ValueError, TypeError, KeyError, AttributeError, RecursionError) as e:
         raise ToolError("CLI", f"Invalid Wave JSON response (exit {status})") from e
+
+
+def plotted(argv, cancelled):
+    """Keep transient paths and image bytes out of the measurement JSON."""
+    with tempfile.TemporaryDirectory(prefix="wave-plot-") as folder:
+        path = Path(folder).resolve() / "report.png"
+        data = run([*argv, "--plot", path], cancelled)
+        if cancelled.is_set():
+            raise ToolError("CANCELLED", "Request cancelled")
+        if data.pop("plot", None) != str(path) or path.is_symlink() or not path.is_file():
+            raise ToolError("PLOT", "Wave did not produce the requested PNG")
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_PNG_BYTES + 1)
+        if len(raw) > MAX_PNG_BYTES:
+            raise ToolError("LIMIT", "Plot exceeds the 4 MiB image limit")
+        if (len(raw) < 57 or not raw.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR")
+                or not raw.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82")):
+            raise ToolError("PLOT", "Wave returned an invalid PNG")
+        width, height = struct.unpack_from(">II", raw, 16)
+        if not (1 <= width <= 4096 and 1 <= height <= 4096 and width * height <= 4_194_304):
+            raise ToolError("LIMIT", "Unexpected plot dimensions")
+    data["plot"] = dict(width=width, height=height, bytes=len(raw))
+    image = dict(type="image", mimeType="image/png", data=base64.b64encode(raw).decode("ascii"))
+    return data, image
 
 
 def write_wav(argv, name, cancelled):

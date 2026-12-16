@@ -11,7 +11,7 @@ import time
 import unittest
 import wave
 
-from support import PROBE, workspace
+from support import PROBE, decode_png, workspace
 
 
 MODERN = {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
@@ -211,6 +211,84 @@ class Stdio(unittest.TestCase):
         self.call("spectrogram", path="dry.wav", hop=1, failure=True)
         self.call("spectrum", path="dry.wav", fft=33, failure=True)
         self.call("spectrum", path="dry.wav", max_bins=1024, failure=True)
+
+    def test_measurement_plots_are_opt_in_and_temporary(self):
+        self.call("generate", signal="sine", out="test.wav")
+        cases = {
+            "analyze": dict(path="test.wav"),
+            "compare": dict(a="test.wav", b="test.wav"),
+            "spectrum": dict(path="test.wav", start_bin=3, max_bins=2),
+            "spectrogram": dict(path="test.wav"),
+            "harmonics": dict(path="test.wav", freq=1000),
+            "response": dict(path="Probe.wave", hz=20),
+        }
+        for key, args in cases.items():
+            query = dict(name="wave_" + key, arguments=args, **MODERN)
+            plain = self.rpc("tools/call", query)
+            self.assertEqual(len(plain["content"]), 1)
+            self.assertNotIn("plot", plain["structuredContent"])
+            args["plot"] = True
+            report = self.rpc("tools/call", query)
+            self.assertFalse(report["isError"], report["content"][0])
+            text, image = report["content"]
+            data = report["structuredContent"]
+            self.assertEqual(decode_png(image), data["plot"])
+            self.assertEqual(json.loads(text["text"]), data)
+            self.assertNotIn(".png", text["text"])
+            self.assertLess(len(text["text"]), 2000)
+            if key == "spectrum":
+                self.assertEqual(data["hz"], [3, 4])
+            if key == "response":
+                self.assertEqual(data["magnitude_db"], 1020)
+        filtered = self.rpc("tools/call", dict(name="wave_analyze", **MODERN,
+                             arguments=dict(path="test.wav", fields=["rms"], plot=True)))
+        self.assertEqual(filtered["structuredContent"], {"ok": True, "rms": 0.12345678912345})
+        decode_png(filtered["content"][1])
+        self.assertFalse(list(self.root.rglob("*.png")))
+        self.assertFalse(list(self.root.parent.glob("wave-plot-*")))
+        self.call("analyze", path="test.wav", plot="report.png", failure=True)
+        self.call("generate", signal="sine", out="new.wav", plot=True, failure=True)
+        self.assertFalse((self.root / "new.wav").exists())
+
+    def test_plot_failure_returns_no_attachment(self):
+        for path in ("missing.wav", "badplot.wav", "symlink.wav", "oversize.wav"):
+            self.call("generate", signal="sine", out=path)
+            result = self.rpc("tools/call", dict(name="wave_analyze",
+                              arguments=dict(path=path, plot=True), **MODERN))
+            self.assertTrue(result["isError"])
+            self.assertEqual(len(result["content"]), 1)
+            expected = "LIMIT" if path == "oversize.wav" else "PLOT"
+            self.assertEqual(result["structuredContent"]["error"]["code"], expected)
+            self.assertFalse(list(self.root.parent.glob("wave-plot-*")))
+            self.assertTrue((self.root / path).is_file())
+
+    def test_measurement_fields_precision_and_paging(self):
+        self.call("generate", signal="sine", out="tone.wav")
+        default = self.call("analyze", path="tone.wav")
+        self.assertEqual(default["rms"], 0.123457)
+        self.assertNotIn("timeline", default["dynamics"])
+        fields = ["rms", "dynamics.timeline.3.start_s", "lufs"]
+        exact = self.call("analyze", path="tone.wav", fields=fields)
+        self.assertEqual(exact, {"ok": True, "rms": 0.12345678912345,
+                                 "dynamics.timeline.3.start_s": 3, "lufs": None})
+        self.assertEqual(self.call("analyze", path="tone.wav", precision=3,
+                                   fields=["dynamics.mono_loss_db"])["dynamics.mono_loss_db"], 0.123)
+        bins = self.call("spectrum", path="tone.wav", start_bin=10, max_bins=2,
+                         fields=["dbfs.1", "selection.bins.next"])
+        self.assertEqual(bins, {"ok": True, "dbfs.1": 1011, "selection.bins.next": 12})
+        self.assertEqual(len(self.call("spectrum", path="tone.wav")["hz"]), 8)
+        grid = self.call("spectrogram", path="tone.wav")
+        self.assertEqual((len(grid["dbfs"]), len(grid["dbfs"][0])), (2, 8))
+        brief = self.call("harmonics", path="tone.wav")
+        self.assertEqual(len(brief["harmonics"]), 4)
+        self.assertEqual(brief["strongest_harmonic"]["order"], 16)
+        details = self.call("harmonics", path="tone.wav", fields=["strongest_harmonic.order", "harmonics_count"])
+        self.assertEqual(details, {"ok": True, "strongest_harmonic.order": 16, "harmonics_count": 16})
+        self.assertEqual(len(self.call("harmonics", path="tone.wav", fields=["harmonics"])["harmonics"]), 16)
+        for opts in ({"fields": []}, {"fields": ["rms"]*25}, {"fields": "rms"},
+                     {"fields": ["dynamics.timeline.30"]}, {"fields": ["dynamics..warnings"]},
+                     {"precision": 2}, {"precision": 16}, {"precision": True}):
+            self.call("analyze", path="tone.wav", failure=True, **opts)
 
     def listen(self, **kwargs):
         result = self.rpc("tools/call", dict(name="wave_listen", arguments=kwargs, **MODERN))

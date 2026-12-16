@@ -62,7 +62,17 @@ STIMULUS = dict(
 PAGE = dict(offset=integer("First record, zero-based.", 0, 1_000_000, 0),
             limit=integer("Maximum records per list.", 1, 128, 48))
 BINS = dict(start_bin=integer("First frequency bin, zero-based. DC is bin 0.", 0, 131072, 0),
-            max_bins=integer("Maximum consecutive frequency bins to return.", 1, 128, 64))
+            max_bins=integer("Maximum consecutive frequency bins to return.", 1, 128, 8))
+LAB_TOOLS = {"analyze", "compare", "spectrum", "spectrogram", "response", "harmonics"}
+LAB_OPTIONS = dict(
+    plot=dict(type="boolean", default=False,
+              description="Attach the complete report as a PNG image. No workspace file is created."),
+    fields=dict(type="array", minItems=1, maxItems=24,
+                description='Exact result paths after paging, e.g. ["summary","dbfs.0"]. Use dots for nested fields.',
+                items=string("One dotted result path.", maxLength=160,
+                             pattern=r"^[A-Za-z_][A-Za-z0-9_]*(?:\.(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]{1,6})){0,7}$")),
+    precision=integer("Significant digits. Defaults to 6 for summaries, full precision for fields, hz and explicit pages.", 3, 15),
+)
 
 TOOLS = {}
 
@@ -70,6 +80,9 @@ TOOLS = {}
 def tool(command, title, description, fields, required=(), outputs=None):
     name = "wave_" + command
     read_only = command not in ("render", "generate")
+    if command in LAB_TOOLS:
+        fields = dict(fields, **LAB_OPTIONS)
+        outputs = dict(outputs or {}, plot="object")
     schema = obj(fields, required)
     if command in ("check", "inspect"):
         schema["oneOf"] = [{"required": ["path"]}, {"required": ["source"]}]
@@ -115,26 +128,28 @@ tool("listen", "Listen to a short clip", "Return a PCM16 audio/wav block at orig
      dict(path=WAV, offset=number("Start time in seconds.", 0, 1_000_000, 0),
           seconds=number("Requested preview duration in seconds.", 0.001, wav_clip.MAX_CLIP_SECONDS, 1)),
      ["path"], dict(rate="integer", channels="integer", frames="integer", truncated="boolean"))
-tool("analyze", "Measure a WAV", "Measure loudness, peaks, RMS, stereo correlation, DC and clipping. Undefined values are null.",
+tool("analyze", "Measure a WAV", "Measure levels, balance, mono loss and warnings. Request fields such as dynamics.timeline for detail.",
      dict(path=WAV), ["path"], dict(peak="number", rms="number", lufs=MEASUREMENT,
-                                   true_peak_dbtp=MEASUREMENT, correlation=MEASUREMENT))
-tool("compare", "Compare two WAVs", "Compare reference A and candidate B at the same sample rate and length.",
+                                   true_peak_dbtp=MEASUREMENT, correlation=MEASUREMENT, dynamics="object"))
+tool("compare", "Compare two WAVs", "Compare equal-length WAVs at one rate. Get B−A levels, timing and tonal shifts. Request spectral_change.bands or changes.timeline for detail.",
      dict(a=dict(WAV, description="Reference WAV."), b=dict(WAV, description="Candidate WAV.")), ["a", "b"],
-     dict(difference_rms="number", difference_dbfs=MEASUREMENT, correlation=MEASUREMENT, match_gain_db=MEASUREMENT))
+     dict(difference_rms="number", difference_dbfs=MEASUREMENT, correlation=MEASUREMENT, match_gain_db=MEASUREMENT,
+          changes="object", spectral_change="object"))
 tool("spectrum", "Measure a spectrum", "Get the global peak and aligned frequency and dBFS bins. Set hz for a single frequency.",
      dict(path=WAV, fft=dict(FFT, default=4096), channel=CHANNEL, hz=HZ, **BINS),
-     ["path"], dict(hz=BIN_DATA, dbfs=BIN_DATA))
-tool("spectrogram", "Measure a spectrogram", "Return a dBFS matrix page [window][bin]. Increase hop for long files.",
+     ["path"], dict(hz=BIN_DATA, dbfs=BIN_DATA, summary="object"))
+tool("spectrogram", "Measure a spectrogram", "Get a dBFS page [window][bin] and change landmarks. Request summary.slices for the full timeline.",
      dict(path=WAV, channel=CHANNEL, fft=dict(FFT, default=1024), hop=integer("Step in samples.", 1, cli.MAX_FRAMES, 256),
           start_window=integer("First time window, zero-based.", 0, cli.MAX_CELLS, 0),
-          max_windows=integer("Maximum time windows to return.", 1, 12, 4), **BINS),
-     ["path"], dict(dbfs="array"))
-tool("response", "Measure impulse response", "Measure magnitude, phase and group delay. Nonlinear effects are stimulus-dependent.",
+          max_windows=integer("Maximum time windows to return.", 1, 12, 2), **BINS),
+     ["path"], dict(dbfs="array", summary="object"))
+tool("response", "Measure impulse response", "Measure magnitude, phase and group delay. Request summary.bookmarks for a frequency overview.",
      dict(path=PLUGIN, rate=RATE, fft=dict(FFT, default=8192), channel=CHANNEL, hz=HZ,
           amp=number("Impulse amplitude, compensated in reported response.", 0.000001, 16, 1),
           set=ASSIGNMENTS, **BINS), ["path"],
-     dict(hz=BIN_DATA, magnitude_db=BIN_DATA, phase_deg=BIN_DATA, group_delay_samples=BIN_DATA))
-tool("harmonics", "Measure distortion", "Fit harmonics and estimate THD and THD+N for a stationary sinusoid with a known fundamental.",
+     dict(hz=BIN_DATA, magnitude_db=BIN_DATA, phase_deg=BIN_DATA, group_delay_samples=BIN_DATA,
+          summary="object", time="object"))
+tool("harmonics", "Measure distortion", "Fit THD and THD+N for a steady sine. Request harmonics or alias_candidates in fields for all fitted rows.",
      dict(path=WAV, channel=CHANNEL, freq=number("Fundamental in Hz, below Nyquist.", 0.001, 96000, 1000)),
      ["path"], dict(thd="number", harmonics="array"))
 tool("bench", "Benchmark callbacks", "Measure native callback timing and deadline misses. Use a quiet machine and compare identical settings.",
@@ -154,8 +169,9 @@ def validate(value, spec, label="arguments"):
             raise ValueError(f"Expected a boolean for {label}")
         return value
     if kind == "array":
-        if not isinstance(value, list) or len(value) > spec["maxItems"]:
-            raise ValueError(f"Expected a list of up to {spec['maxItems']} entries for {label}")
+        low = spec.get("minItems", 0)
+        if not isinstance(value, list) or not low <= len(value) <= spec["maxItems"]:
+            raise ValueError(f"Expected a list of {low}..{spec['maxItems']} entries for {label}")
         return [validate(item, spec["items"], f"{label}[{i}]") for i, item in enumerate(value)]
     if kind == "object":
         if not isinstance(value, dict) or len(value) > spec.get("maxProperties", 256):
@@ -235,6 +251,82 @@ def select(command, data, args):
     return data
 
 
+def requested_fields(data, fields):
+    # Resolve paths on the already aligned page. Retain CLI dotted keys so an
+    # individual list item can be requested without constructing a sparse list.
+    selected = {"ok": True}
+    for key in fields:
+        item = data
+        for part in key.split("."):
+            if isinstance(item, list) and part.isdigit() and int(part) < len(item):
+                item = item[int(part)]
+            elif isinstance(item, dict) and part in item:
+                item = item[part]
+            else:
+                raise ValueError(f"Unknown field on this page: {key}")
+        selected[key] = item
+    return selected
+
+
+def compact(command, data, fields=None):
+    """Keep useful landmarks while making complete branches available via fields."""
+    if command == "spectrum" and "peaks" in data.get("summary", {}):
+        summary = data["summary"]
+        summary["peak_count"] = len(summary["peaks"])
+        if not fields:
+            summary["peaks"] = summary["peaks"][:3]
+    if command == "harmonics":
+        for key in ("harmonics", "alias_candidates"):
+            if key in data:
+                rows = data[key]
+                data[key + "_count"] = len(rows)
+                if key == "harmonics":
+                    measured = (r for r in rows if r["order"] > 1 and r["dbc"] is not None)
+                    data["strongest_harmonic"] = max(measured, key=lambda r: r["dbc"], default=None)
+                if not fields:
+                    data[key] = rows[:4]
+    if fields:
+        return requested_fields(data, fields)
+
+    def keep(key, names):
+        if isinstance(data.get(key), dict):
+            data[key] = {k: data[key][k] for k in names.split() if k in data[key]}
+
+    if command == "analyze":
+        keep("dynamics", "warnings onset_s active_end_s trailing_quiet_s balance_db mono_loss_db "
+                         "mono_null loudest first_clip")
+    elif command == "compare":
+        for side in ("a", "b"):
+            keep(side, "peak_dbfs rms_dbfs lufs true_peak_dbtp clipped_samples correlation")
+        keep("changes", "typical_level_db gained_audio_s lost_audio_s level_spread_db worst_level worst_residual")
+        keep("spectral_change", "rms_delta_db balance_delta_db largest_shift redistributed_fraction "
+                                "bin_redistributed_fraction lag short_clip")
+    elif command == "response":
+        keep("summary", "silent capture_ms minimum maximum null_count warnings")
+    elif command == "spectrogram":
+        keep("summary", "silent silent_windows loudest brightest largest_change")
+    return data
+
+
+def round_values(item, precision):
+    if isinstance(item, float):
+        return float(format(item, f".{precision}g"))
+    if isinstance(item, dict):
+        return {key: round_values(x, precision) for key, x in item.items()}
+    if isinstance(item, list):
+        return [round_values(x, precision) for x in item]
+    return item
+
+
+def measurement(command, data, args, supplied):
+    data = compact(command, data, args.get("fields"))
+    # A single queried frequency or a deliberately requested page can be used
+    # for numerical comparisons without losing precision to the default summary.
+    explicit = {"fields", "hz", "start_bin", "max_bins", "start_window", "max_windows"}
+    digits = args.get("precision", None if explicit.intersection(supplied) else 6)
+    return round_values(data, digits) if digits else data
+
+
 def render_source(args, supplied):
     if "input" in args:
         if any(k in supplied for k in ("freq", "amp", "seed")):
@@ -270,7 +362,7 @@ def execute(name, arguments, cancelled):
         backend = cli.run(["serve"], cancelled, ("capabilities", {}))
         limits = dict(listen_seconds=wav_clip.MAX_CLIP_SECONDS, listen_frames=wav_clip.MAX_CLIP_FRAMES,
                       input_frames=cli.MAX_FRAMES, spectrogram_cells=cli.MAX_CELLS,
-                      timeout_seconds=cli.TIMEOUT)
+                      timeout_seconds=cli.TIMEOUT, plot_bytes=cli.MAX_PNG_BYTES)
         return dict(ok=True, cli=backend, tools=list(TOOLS), limits=limits,
                     paths="Within the caller's working directory. New .wav outputs only."), None
     if command == "listen":
@@ -326,5 +418,15 @@ def execute(name, arguments, cancelled):
     for key, value in args.get("set", {}).items():
         argv.extend(["--set", f"{key}={value}"])
     if command in ("render", "generate"):
-        return cli.write_wav(argv, args["out"], cancelled), None
-    return select(command, cli.run(argv, cancelled), args), None
+        data = cli.write_wav(argv, args["out"], cancelled)
+        if isinstance(data.get("metrics"), dict):
+            data["metrics"] = round_values(compact("analyze", data["metrics"]), 6)
+        return data, None
+    if args.get("plot"):
+        data, media = cli.plotted(argv, cancelled)
+    else:
+        data, media = cli.run(argv, cancelled), None
+    data = select(command, data, args)
+    if command in LAB_TOOLS:
+        data = measurement(command, data, args, arguments)
+    return data, media

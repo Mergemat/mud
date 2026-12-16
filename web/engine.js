@@ -1,7 +1,8 @@
 // Shared by the AudioWorklet and the compatibility path for restricted file URLs.
 // All staging arrays, DSP storage and metering buffers are prepared up front.
+const HISTORY = 4096;
 class WaveEngine {
-  constructor({ module, values, bypass }, rate, publish) {
+  constructor({ module, values, bypass, spectrum = false }, rate, publish) {
     const wasm = new WebAssembly.Instance(module, {}).exports;
     wasm._initialize();
     wasm.prepare(rate);
@@ -14,6 +15,10 @@ class WaveEngine {
     this.values.set(values);
     this.mix = this.target = bypass ? 0 : 1;
     this.step = 1 / Math.round(rate * 0.008);
+    // Keep the dry path clocked while wet, even with no visible analyzer.
+    // Otherwise an FFT processor jumps ahead by a window on bypass.
+    const latency = wasm.latencySamples?.() || 0;
+    this.delay = latency ? { head: 0, left: new Float32Array(latency), right: new Float32Array(latency) } : null;
 
     // Match the native editor's 256-sample trace at approximately 24 kHz.
     this.publish = publish;
@@ -23,17 +28,27 @@ class WaveEngine {
     this.stride = Math.max(1, Math.round(rate / 24000));
     this.countdown = this.cursor = 0;
     this.trace = Array(256).fill(0);
-    this.frame = { peak: [0, 0], scope: Array(256).fill(0), faults: 0 };
+    this.history = { rate, head: 0, data: new Float32Array(HISTORY * 4) };
+    this.frame = { peak: [0, 0], scope: Array(256).fill(0), faults: 0,
+      spectrumId: 0, analysis: spectrum ? this.history : undefined };
   }
 
   update(message) {
     if (message.values) this.values.set(message.values);
     if (typeof message.bypass === 'boolean') this.target = message.bypass ? 0 : 1;
+    if (typeof message.spectrum === 'boolean' && message.spectrum !== !!this.frame.analysis) {
+      if (message.spectrum) {
+        this.history.head = 0;
+        this.history.data.fill(0);
+      }
+      this.frame.analysis = message.spectrum ? this.history : undefined;
+      this.frame.spectrumId = message.spectrumId ?? 0;
+    }
     if (message.ack) this.pending = false;
   }
 
   render(inputL, inputR, outL, outR) {
-    const { left, right, frame } = this;
+    const { left, right, frame, delay } = this;
     // Use the actual render quantum, including larger future sizes. Keeping the
     // kernel running during bypass preserves both its clock and feedback tails.
     for (let start = 0; start < outL.length; start += this.size) {
@@ -44,17 +59,40 @@ class WaveEngine {
         right[i] = Number.isFinite(r) ? r : 0;
       }
       this.wasm.process(count);
+      const analysis = frame.analysis;
       for (let i = 0; i < count; ++i) {
         const j = start + i;
         if (this.mix !== this.target) {
           this.mix = this.target ? Math.min(1, this.mix + this.step) : Math.max(0, this.mix - this.step);
         }
+        let dryL = Number.isFinite(inputL[j]) ? inputL[j] : 0;
+        let dryR = Number.isFinite(inputR[j]) ? inputR[j] : 0;
+        if (delay) {
+          const h = delay.head;
+          const oldL = delay.left[h], oldR = delay.right[h];
+          delay.left[h] = dryL;
+          delay.right[h] = dryR;
+          delay.head = h + 1 === delay.left.length ? 0 : h + 1;
+          dryL = oldL;
+          dryR = oldR;
+        }
         const dry = 1 - this.mix;
-        const l = dry * inputL[j] + this.mix * left[i];
-        const r = dry * inputR[j] + this.mix * right[i];
-        // Bound the listening signal *before* user attenuation, including dry.
-        const a = outL[j] = Number.isFinite(l) ? Math.max(-1, Math.min(1, l)) : 0;
-        const b = outR[j] = Number.isFinite(r) ? Math.max(-1, Math.min(1, r)) : 0;
+        const l = dry * dryL + this.mix * left[i];
+        const r = dry * dryR + this.mix * right[i];
+        const wetL = Number.isFinite(l) ? l : 0;
+        const wetR = Number.isFinite(r) ? r : 0;
+        // This is a full-rate stereo history before listening protection.
+        // postMessage clones it only when a subscriber can accept a new frame.
+        if (analysis) {
+          const h = analysis.head;
+          analysis.data[h] = dryL;
+          analysis.data[HISTORY + h] = dryR;
+          analysis.data[2 * HISTORY + h] = wetL;
+          analysis.data[3 * HISTORY + h] = wetR;
+          analysis.head = (h + 1) & (HISTORY - 1);
+        }
+        const a = outL[j] = Math.max(-1, Math.min(1, wetL));
+        const b = outR[j] = Math.max(-1, Math.min(1, wetR));
         frame.peak[0] = Math.max(frame.peak[0], Math.abs(a));
         frame.peak[1] = Math.max(frame.peak[1], Math.abs(b));
         if (this.countdown-- === 0) {

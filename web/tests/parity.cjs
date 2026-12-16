@@ -11,7 +11,7 @@ const floats = buffer => new Float32Array(buffer.buffer, buffer.byteOffset, buff
 const input = floats(Buffer.from(embedded('loop'), 'base64'));
 const native = floats(fs.readFileSync(reference));
 const binary = Buffer.from(embedded('wasm'), 'base64');
-const { params, name } = JSON.parse(fs.readFileSync(schema));
+const { params, name, latency_samples = 0 } = JSON.parse(fs.readFileSync(schema));
 const changes = JSON.parse(eventsJSON);
 const ids = JSON.parse(embedded('ids'));
 const defaults = new Float32Array(params.map(p => p.default));
@@ -22,6 +22,8 @@ assert.deepEqual(WebAssembly.Module.imports(dsp), []);
 const k = new WebAssembly.Instance(dsp, {}).exports;
 k._initialize();
 k.prepare(48000);
+assert.equal(k.latencySamples(), latency_samples);
+const Engine = vm.runInNewContext(embedded('engine') + '\nWaveEngine', { WebAssembly });
 const memory = k.memory.buffer;
 const left = new Float32Array(memory, k.left(), k.blockSize());
 const right = new Float32Array(memory, k.right(), k.blockSize());
@@ -71,14 +73,19 @@ assert.ok(peak < 0.0001 && rms < 0.000005, 'native and WebAssembly kernels diver
 if (name === 'Trim') {
   // Exercise oversize quanta, dry/wet crossfade, the monitor ceiling and
   // slow-reader back pressure independently of any browser's output device.
-  const Engine = vm.runInNewContext(embedded('engine') + '\nWaveEngine', { WebAssembly });
-  let messages = 0;
-  const engine = new Engine({ module: dsp, values: [12], bypass: false }, 48000, () => messages++);
+  let messages = 0, sent;
+  const engine = new Engine({ module: dsp, values: [12], bypass: false }, 48000, frame => {
+    messages++;
+    sent = frame.analysis && { ...frame.analysis, data: frame.analysis.data.slice() };
+  });
   const l = new Float32Array(4999).fill(0.5), r = new Float32Array(4999).fill(-0.5);
   const a = new Float32Array(l.length), b = new Float32Array(r.length);
   engine.render(l, r, a, b);
   assert.ok(a.every(v => v === 1) && b.every(v => v === -1));
   assert.equal(messages, 1);
+  assert.equal(sent, undefined, 'unexpected history without subscribers');
+  assert.equal(engine.history.head, 0);
+  assert.equal(engine.delay, null);
   engine.update({ bypass: true, ack: true });
   engine.render(l, r, a, b);
   assert.ok(a[0] > 0.9 && a[380] < 0.6 && a[384] === 0.5 && b[384] === -0.5);
@@ -88,4 +95,85 @@ if (name === 'Trim') {
   engine.render(l, r, a, b);
   assert.equal(a[0], 0);
   assert.equal(b[0], 0);
+  // The live history must wrap at the exact sample, independent of quantum
+  // size, and keep unclipped stereo peaks even when the scope cancels to zero.
+  engine.update({ spectrum: true, bypass: false, ack: true });
+  for (let i = 0; i < l.length; ++i) {
+    l[i] = 0.4 + 0.5 * i / l.length;
+    r[i] = -l[i];
+  }
+  engine.render(l, r, a, b);
+  assert.equal(messages, 3);
+  assert.equal(sent.rate, 48000);
+  assert.equal(sent.data.length, 4 * 4096);
+  assert.equal(sent.head, 2048);
+  const history = engine.frame.analysis;
+  assert.equal(history.head, l.length - 4096);
+  assert.ok(sent.data[8192 + 2047] > 1 && a[2047] === 1);
+  const gain = 10 ** (12 / 20);
+  for (let i = 0; i < 4096; ++i) {
+    const h = (history.head + i) % 4096, j = l.length - 4096 + i;
+    assert.equal(history.data[h], l[j]);
+    assert.equal(history.data[h + 4096], r[j]);
+    assert.ok(Math.abs(history.data[h + 8192] - gain * l[j]) < 1e-6);
+    assert.ok(Math.abs(history.data[h + 12288] - gain * r[j]) < 1e-6);
+  }
+  engine.update({ spectrum: true, bypass: true });
+  engine.render(l, r, a, b);
+  assert.equal(messages, 3, 'queued a second snapshot before acknowledgment');
+  assert.equal(history.head, 2 * l.length % 4096);
+  assert.ok(history.data.slice(0, 8192).every((v, i) => v === history.data[i + 8192]));
+  engine.update({ spectrum: false, ack: true });
+  engine.render(l, r, a, b);
+  assert.equal(messages, 4);
+  assert.equal(sent, undefined);
+  assert.equal(history.head, 2 * l.length % 4096, 'capture continued after unsubscribe');
+  engine.update({ spectrum: true });
+  assert.equal(history, engine.frame.analysis, 'history reallocated');
+  assert.equal(history.head, 0);
+  assert.ok(history.data.every(v => v === 0));
+  const active = new Engine({ module: dsp, values: [0], spectrum: true }, 16000, frame => {
+    assert.equal(frame.analysis.rate, 16000);
+    assert.ok(frame.analysis.data.every(Number.isFinite));
+    ++messages;
+  });
+  l[1] = NaN;
+  r[2] = Infinity;
+  active.render(l, r, a, b);
+  assert.equal(messages, 5);
+}
+
+if (name === 'Glass') {
+  assert.equal(latency_samples, 2048);
+  // A unity spectral mask exposes any sample jump during an 8 ms crossfade.
+  // Enable capture partway through, with an already warm dry delay line.
+  const engine = new Engine({ module: dsp, values: [], bypass: false }, 48000, () => {});
+  const tone = (n, ch) => n < 0 ? 0 : Math.fround((ch ? -0.5 : 0.8) * Math.cos(n * (ch ? 0.05 : 0.731)));
+  let position = 0, maxError = 0;
+  for (const [count, bypass, spectrum] of [[5003, false, false], [163, true, true],
+      [4288, true, true], [111, false, false], [6171, false, true]]) {
+    engine.update({ bypass, spectrum, ack: true });
+    const input = [0, 1].map(ch => Float32Array.from({ length: count }, (_, i) => tone(position + i, ch)));
+    const output = [new Float32Array(count), new Float32Array(count)];
+    engine.render(...input, ...output);
+    for (let ch = 0; ch < 2; ++ch) {
+      for (let i = 0; i < count; ++i) {
+        const expected = tone(position + i - latency_samples, ch);
+        maxError = Math.max(maxError, Math.abs(output[ch][i] - expected));
+        if (spectrum && i >= count - 4096) {
+          const { head, data } = engine.frame.analysis;
+          const index = ch * 4096 + ((head + i - count) & 4095);
+          assert.equal(data[index], expected, 'misaligned dry history');
+          assert.equal(data[index + 8192], output[ch][i]);
+        }
+      }
+    }
+    position += count;
+  }
+  assert.ok(maxError < 2e-6, 'audible jump or phase error on bypass: ' + maxError);
+  console.log(JSON.stringify({ name, latencySamples: latency_samples, bypassMaxError: maxError }));
+}
+
+if (process.argv.includes('--bench')) {
+  require('./bench.cjs')({ name, params, dsp, input, engine: embedded('engine') });
 }

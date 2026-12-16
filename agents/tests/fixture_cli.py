@@ -6,6 +6,7 @@ from pathlib import Path
 import struct
 import sys
 import time
+import zlib
 
 
 def write_float_wav(path):
@@ -13,6 +14,28 @@ def write_float_wav(path):
     pcm = struct.pack("<ff", 0.25, -0.5) * 4800
     body = b"WAVEfmt " + struct.pack("<I", len(fmt)) + fmt + b"data" + struct.pack("<I", len(pcm)) + pcm
     path.write_bytes(b"RIFF" + struct.pack("<I", len(body)) + body)
+
+
+def write_plot(path, name):
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+    if name == "missing.wav":
+        return
+    if name == "symlink.wav":
+        path.symlink_to(Path.cwd() / name)
+        return
+    if name == "oversize.wav":
+        with path.open("wb") as f:
+            f.truncate(4 * 1024 * 1024 + 1)
+        return
+    if name == "badplot.wav":
+        path.write_bytes(b"bad image")
+        return
+    header = struct.pack(">IIBBBBB", 2, 1, 8, 6, 0, 0, 0)
+    pixels = bytes.fromhex("00ff0055ff55ff00ff")
+    path.write_bytes(bytes.fromhex("89504e470d0a1a0a") + chunk(b"IHDR", header)
+                     + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
 
 
 def main():
@@ -70,7 +93,21 @@ def main():
     if command == "spectrogram":
         result.update(dbfs=[[100 * r + k for k in range(100)] for r in range(20)])
     if command in ("analyze", "compare"):
-        result.update(peak=0.5, rms=0.4, lufs=None)
+        result.update(peak=0.5, rms=0.12345678912345, lufs=None)
+    if command == "analyze":
+        result["dynamics"] = dict(mono_loss_db=0.12345678912345, warnings=[],
+                                  timeline=[dict(start_s=i, peak=0.125) for i in range(8)])
+    if command == "compare":
+        result["spectral_change"] = dict(rms_delta_db=-6.020599913279624,
+                                         bands=[dict(band="sub", relative_db=0.)])
+    if command == "harmonics":
+        result["harmonics"] = [dict(order=i, dbc=-100+i) for i in range(1, 17)]
+    if "--plot" in args:
+        target = Path(args[args.index("--plot") + 1])
+        assert target.suffix == ".png" and not target.exists()
+        write_plot(target, Path(args[0]).name)
+        result.pop("argv")
+        result.update(plot=str(target))
     print(json.dumps(result))
 
 

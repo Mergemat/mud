@@ -14,7 +14,7 @@ import wave
 import jsonschema
 import mcp
 
-from support import PROBE, workspace
+from support import PROBE, decode_png, workspace
 
 
 @asynccontextmanager
@@ -38,6 +38,7 @@ async def exercise(client, root, live):
         for key in ("inputSchema", "outputSchema"):
             jsonschema.Draft202012Validator.check_schema(tool[key])
     tested = set()
+    plots = {}
 
     async def call(short, failure=False, **args):
         name = "wave_" + short
@@ -49,7 +50,18 @@ async def exercise(client, root, live):
         jsonschema.validate(data, tool["outputSchema"])
         assert json.loads(result["content"][0]["text"]) == data
         tested.add(name)
-        if short == "listen":
+        if short == "render" and not failure:
+            assert len(result["content"][0]["text"]) <= 2048
+        if args.get("plot") and not failure:
+            text, image = result["content"]
+            meta = decode_png(image)
+            assert meta == data["plot"]
+            assert ".png" not in text["text"]
+            if live:
+                assert meta["width"] == 1200 and 500 <= meta["height"] <= 1000
+            plots[short] = len(text["text"])
+            assert plots[short] < 2048, (short, plots[short])
+        elif short == "listen":
             block = result["content"][1]
             assert (block["type"], block["mimeType"]) == ("audio", "audio/wav")
             raw = base64.b64decode(block["data"], validate=True)
@@ -59,6 +71,8 @@ async def exercise(client, root, live):
                 if live:
                     pcm = f.readframes(13)
                     assert struct.unpack_from("<hh", pcm, 12 * 4) == (8192, 8192)
+        else:
+            assert len(result["content"]) == 1, short
         return data
 
     assert set((await call("capabilities"))["tools"]) == tools.keys()
@@ -82,14 +96,25 @@ async def exercise(client, root, live):
                at=[{"seconds": 0.05, "id": "level", "value": 0.25}])
     assert (root / wet).is_file() and render["output"] == wet
     await call("listen", path=wet, seconds=0.05)
-    stats = await call("analyze", path=wet)
-    await call("compare", a=dry, b=wet)
-    spectrum = await call("spectrum", path=wet, max_bins=7)
+    stats = await call("analyze", path=wet, plot=True)
+    comparison = await call("compare", a=dry, b=wet, plot=True)
+    spectrum = await call("spectrum", path=wet, max_bins=7, plot=True)
     assert len(spectrum["hz"]) == 7
-    await call("spectrogram", path=wet, max_windows=2, max_bins=4, channel="right")
-    await call("harmonics", path=wet, freq=1000)
+    await call("spectrogram", path=wet, max_windows=2, max_bins=4, channel="right", plot=True)
+    await call("harmonics", path=wet, freq=1000, plot=True)
     await call("response", path=plugin, max_bins=4)
-    response = await call("response", path=plugin, hz=1000, set={"level": 0.5})
+    response = await call("response", path=plugin, hz=1000, set={"level": 0.5}, plot=True)
+    assert len(plots) == 6
+    assert not list(root.rglob("*.png")) and not list(root.parent.glob("wave-plot-*"))
+    exact = await call("compare", a=dry, b=wet, fields=["spectral_change.rms_delta_db",
+                                                         "spectral_change.bands.0.band"])
+    assert exact["spectral_change.bands.0.band"] == "sub"
+    assert math.isclose(exact["spectral_change.rms_delta_db"], 20 * math.log10(0.5), abs_tol=1e-9)
+    assert math.isclose(comparison["spectral_change"]["rms_delta_db"], -6.0206, abs_tol=1e-5)
+    rounded = await call("compare", a=dry, b=wet, precision=3, fields=["spectral_change.rms_delta_db"])
+    assert rounded == {"ok": True, "spectral_change.rms_delta_db": -6.02}
+    await call("analyze", path="missing.wav", plot=True, failure=True)
+    print(f"Decoded {len(plots)} PNG reports, text payloads {min(plots.values())}–{max(plots.values())} bytes.")
     bench = await call("bench", path=plugin, block=64, iterations=100, automate=True)
     await call("test", path=plugin)
     assert tested == tools.keys(), tools.keys() - tested

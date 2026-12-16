@@ -127,17 +127,113 @@ async function test(browserName) {
     await start();
     await pause();
 
+    await open('Trim');
+    await choose.setInputFiles(path.join(temp, 'High stereo.wav'));
+    await button('Restore demo loop').waitFor();
+    assert.equal(await page.evaluate(() => Wave.spectrumActive), false);
+    await page.evaluate(() => {
+      const t = testAudio;
+      t.changes = [];
+      t.starts = t.rawFrames = 0;
+      document.getElementById('editor').contentWindow.addEventListener('wave-spectrum',
+        e => t.changes.push(e.detail));
+      t.subscribe = () => {
+        t.stopFFT = Wave.onSpectrum(frame => {
+          if (frame.discontinuity) t.starts++;
+          t.fft = frame;
+        });
+      };
+      t.subscribe();
+      t.stopRaw = Wave.onAudio(frame => {
+        t.raw = frame;
+        t.rawFrames++;
+      });
+      Wave.set('trim', 12);
+    });
+    assert.equal(await page.evaluate(() => Wave.spectrumActive), true);
+    await start();
+    await page.waitForFunction(() => testAudio.fft?.input[1365] > -9 && testAudio.rawFrames >= 3);
+    const spectrum = await page.evaluate(() => {
+      const { rate, fftSize, binHz, input, output, delta } = testAudio.fft;
+      const peak = input.indexOf(Math.max(...input));
+      const raw = testAudio.raw;
+      return {
+        rate, fftSize, binHz, peak, level: input[peak], change: delta[peak],
+        bins: [input, output, delta].every(v => ArrayBuffer.isView(v) && v.length === 2049),
+        shape: [raw.input, raw.output].every(channels => channels.length === 2 &&
+          channels.every(v => ArrayBuffer.isView(v) && v.length === 4096)),
+        stereo: raw.input[0].every((l, i) => Math.abs(l + raw.input[1][i] * 2) < 0.0001),
+        unclipped: Math.max(...raw.output[0]) > 1.7 && testAudio.peak === 1,
+      };
+    });
+    assert.equal(spectrum.rate, 48000);
+    assert.equal(spectrum.fftSize, 4096);
+    assert.equal(spectrum.binHz, 48000 / 4096);
+    assert.equal(spectrum.peak, 1365);
+    assert.ok(Math.abs(spectrum.level + 8.69) < 0.1, JSON.stringify(spectrum));
+    assert.ok(Math.abs(spectrum.change - 12) < 0.01);
+    assert.ok(spectrum.bins && spectrum.shape && spectrum.stereo && spectrum.unclipped);
+    await button('Bypass').click();
+    await page.waitForFunction(() => Math.abs(testAudio.fft.delta[1365]) < 0.01 &&
+      testAudio.raw.output[0].every((x, i) => x === testAudio.raw.input[0][i]));
+    const count = await page.evaluate(() => { testAudio.stopFFT(); return testAudio.rawFrames; });
+    await page.waitForFunction(n => testAudio.rawFrames > n, count);
+    assert.equal(await page.evaluate(() => Wave.spectrumActive), true);
+    await page.evaluate(() => testAudio.stopRaw());
+    assert.equal(await page.evaluate(() => Wave.spectrumActive), false);
+    const stopped = await page.evaluate(() => testAudio.rawFrames);
+    await page.evaluate(() => testAudio.subscribe());
+    await page.waitForFunction(() => testAudio.starts === 2 && testAudio.fft.input[1365] > -9);
+    assert.equal(await page.evaluate(() => testAudio.rawFrames), stopped);
+    assert.deepEqual(await page.evaluate(() => testAudio.changes), [true, false, true]);
+    await pause();
+    assert.ok(await page.evaluate(() => testAudio.fft.stopped &&
+      testAudio.fft.input.every(x => x === -144) && testAudio.fft.output.every(x => x === -144)));
+    await start();
+    await page.waitForFunction(() => testAudio.starts === 3 && testAudio.fft.input[1365] > -9);
+    await page.evaluate(() => testAudio.stopFFT());
+    await pause();
+
+    // The dry feed for a spectral effect must include its declared delay.
+    await open('Glass');
+    await page.evaluate(() => {
+      testAudio.errors = [];
+      Wave.onAudio(({ input, output }) => {
+        if (input[0].some(x => Math.abs(x) > 0.01)) {
+          let error = 0;
+          for (let ch = 0; ch < 2; ++ch) {
+            for (let i = 0; i < input[ch].length; ++i) {
+              error = Math.max(error, Math.abs(input[ch][i] - output[ch][i]));
+            }
+          }
+          testAudio.errors.push(error);
+        }
+      });
+    });
+    await start();
+    await page.waitForFunction(() => testAudio.errors.length > 1);
+    await button('Bypass').click();
+    const n = await page.evaluate(() => testAudio.errors.length);
+    await page.waitForFunction(n => testAudio.errors.length > n + 3, n);
+    assert.ok(await page.evaluate(() => Math.max(...testAudio.errors) < 2e-6));
+    await pause();
+
     // Simulate a restricted worklet policy without changing browser settings.
     await page.addInitScript(() => {
       Object.defineProperty(AudioContext.prototype, 'audioWorklet', { get: () => undefined });
     });
     await open('state');
     await start('compatibility');
+    await page.evaluate(() => {
+      testAudio.stopFFT = Wave.onSpectrum(frame => { testAudio.fft = frame; });
+    });
+    await page.waitForFunction(() => testAudio.fft?.input.some(x => x > -80));
     await pause();
+    assert.equal(await page.evaluate(() => testAudio.fft.stopped), true);
     assert.deepEqual(errors, []);
     assert.deepEqual(requests, []);
     console.log(JSON.stringify({ browser: browserName, version: browser.version(), worklet: true,
-      compatibility: true, networkRequests: requests.length, errors: errors.length }));
+      compatibility: true, spectrum, networkRequests: requests.length, errors: errors.length }));
   } finally { await browser.close(); }
 }
 

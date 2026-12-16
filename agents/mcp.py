@@ -29,9 +29,9 @@ def encode(value):
 
 
 def tool_result(name, args, cancel, version):
-    audio = None
+    media = None
     try:
-        data, audio = execute(name, args, cancel)
+        data, media = execute(name, args, cancel)
     except ToolError as e:
         data = {"ok": False, "error": e.detail}
     except (ValueError, OverflowError) as e:
@@ -49,11 +49,11 @@ def tool_result(name, args, cancel, version):
         data = {"ok": False, "error": {"code": "CLI", "message": "Invalid Wave JSON data"}}
         text = encode(data)
     if len(text) > MAX_TEXT:
-        data = {"ok": False, "error": {"code": "LIMIT", "message": "Result exceeds 48 KiB. Request fewer records, bins or windows."}}
+        data = {"ok": False, "error": {"code": "LIMIT", "message": "Result exceeds 48 KiB. Request fewer fields, records, bins or windows."}}
         text = encode(data)
     result = {"isError": not data["ok"], "content": [{"type": "text", "text": text}]}
-    if audio and data["ok"]:
-        result["content"].append(audio)
+    if media and data["ok"]:
+        result["content"].append(media)
     if version != "2025-03-26":
         result["structuredContent"] = data
     return result
