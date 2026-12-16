@@ -77,6 +77,10 @@ async function listen(file: File) {
   const player = parent.WavePlayer;
   if (!player) return;
   const blob: Blob = await player.render();
+  const tail: Blob = await player.render({tail: 12, trimTail: -94});
+  await player.download({tail: 1});
+  // @ts-expect-error trimming only applies to an explicitly bounded tail
+  await player.render({trimTail: -100});
   player.open();
   await player.openFile(file);
   player.setGain(-12);

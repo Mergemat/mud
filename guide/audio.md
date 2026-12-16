@@ -60,6 +60,8 @@ Read a precise spot with `--fields points.0.time_s,points.0.hz,points.0.dbfs`. S
 
 Sources include impulse, sine, two-tone, sweep, pink, square, silence and an original stereo demo. Use `noise` for identical L/R samples or `stereo-noise` for independent channels. Set `--tail` to append silence, or `--tap NAME` to monitor a declared observation. Analysis reports integrated loudness, true peak, correlation and clipping. Match scales B to the loudness of A and can exceed full scale. Listen at a comfortable level. Compare assumes aligned signals. Find cuts in `detail.loss`, added energy in `detail.gain` and the strongest B−A event in `detail.peak`. `points.0.hz` reports the measured bin. `--save` keeps every bin. Response is a finite dual-mono impulse measurement. A nonlinear or modulated effect has no single fixed transfer function. Harmonics requires a steady tone. Benchmark times cover the native stereo kernel.
 
+For a delay try `wave render FILE --input dry.wav --align --tail 12 --trim-tail -90 --out echoes.wav`. Trimming applies only to added silence. Both `render` and `audition` search all 12 seconds for the last sample above −90 dBFS on either side and retain up to 250 ms after it. Inspect `--fields tail`. If `guard_clipped` is true, increase `--tail`. Choose a cap longer than the gap to the latest echo you expect.
+
 ## Tests
 
 Optional `Name.test.json` sits beside `Name.wave`. Choose `signal` or `input` (a WAV inside the suite directory). Bounds are inclusive. Adapt them to your effect.

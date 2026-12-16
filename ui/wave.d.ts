@@ -75,6 +75,11 @@ type WavePlayerState = Readonly<{
   bpm: number | null;
 }>;
 
+/** Extra silent input in seconds, capped at 24M total frames including the source.
+ * With trimTail in dBFS, keep through the last above-threshold sample plus
+ * 250 ms within the tail. The original frames are always retained. */
+type WaveExportOptions = Readonly<{ tail: number; trimTail?: number }>;
+
 type WavePlayer = Readonly<{
   loops: readonly string[];
   state: WavePlayerState;
@@ -87,8 +92,8 @@ type WavePlayer = Readonly<{
   setGain(db: number): void;
   resize(heightPx: number): void;
   /** Latency-compensated stereo float WAV at the source rate. */
-  render(): Promise<Blob>;
-  download(): Promise<void>;
+  render(options?: WaveExportOptions): Promise<Blob>;
+  download(options?: WaveExportOptions): Promise<void>;
 }>;
 
 interface Window {

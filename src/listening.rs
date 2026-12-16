@@ -329,7 +329,7 @@ pub fn audition(r: &Render, dry: &Audio, wet: &Audio, mut report: Value) -> Resu
     report["spectrogram"] = stft["summary"].clone();
     report["compare"] = cmp;
     report["source"] = json!({"plugin":r.file,"input":r.input,"signal":if r.input.is_some(){None}else{Some(r.signal.as_deref().unwrap_or("demo"))},
-    "freq":r.source.freq,"amp":r.source.amp,"seed":r.source.seed,"offset":r.offset,"seconds":r.source.seconds,"tail":r.tail,"set":r.set,"at":r.at,"tap":r.tap,"bpm":r.bpm});
+    "freq":r.source.freq,"amp":r.source.amp,"seed":r.source.seed,"offset":r.offset,"seconds":r.source.seconds,"tail":r.tail,"trim_tail":r.trim_tail,"set":r.set,"at":r.at,"tap":r.tap,"bpm":r.bpm});
     report["ok"] = json!(true);
     audio::write_file(&path("report.json"), serde_json::to_vec_pretty(&report)?)?;
     fs::rename(tmp.path(), &dir).context("publishing audition")?;

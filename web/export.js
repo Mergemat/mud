@@ -1,11 +1,22 @@
 // Offline only. Keep the original clock and full headroom, independent of
 // playback, monitor gain, the worklet's delay line and its parameter changes.
-async function waveRender({ module, values, bpm = 0, buffer, rate, bypass = false }) {
-  const frames = buffer?.length;
+async function waveRender({ module, values, bpm = 0, buffer, rate, bypass = false, tail = 0, trimTail }) {
+  const original = buffer?.length;
   if (!Number.isInteger(rate) || rate < 8000 || rate > 192000)
     throw new Error('WAV export needs a source rate from 8 to 192 kHz.');
-  if (!Number.isInteger(frames) || frames < 1 || frames > 24000000)
+  if (!Number.isInteger(original) || original < 1 || original > 24000000)
     throw new Error('WAV export needs 1 to 24,000,000 frames.');
+  if (!Number.isFinite(tail) || tail < 0)
+    throw new Error('Use a nonnegative tail in seconds.');
+  // Compare half-frame ties in seconds, matching the native clock.
+  const leftFrame = Math.floor(rate * tail);
+  const extra = leftFrame + Number(tail >= (leftFrame + 0.5) / rate);
+  let frames = original + extra;
+  if ((tail && !extra) || frames > 24000000)
+    throw new Error('Use a tail of at least one frame and at most 24,000,000 frames including the source.');
+  if (trimTail !== undefined &&
+      (!extra || !Number.isFinite(trimTail) || trimTail < -160 || trimTail > 0))
+    throw new Error('Use a positive tail and a trimTail threshold from -160 to 0 dBFS.');
   if (![1, 2].includes(buffer.numberOfChannels))
     throw new Error('Use a mono or stereo source for WAV export.');
   const abi = ['memory', '_initialize', 'blockSize', 'latencySamples', 'prepare',
@@ -24,13 +35,13 @@ async function waveRender({ module, values, bpm = 0, buffer, rate, bypass = fals
   async function pack() {
     const left = buffer.getChannelData(0);
     const right = buffer.numberOfChannels === 2 ? buffer.getChannelData(1) : left;
-    if (left.length !== frames || right.length !== frames)
+    if (left.length !== original || right.length !== original)
       throw new Error('The source audio is unavailable. Reload the file.');
     let samples;
     try { samples = new Float32Array(frames * 2); }
     catch { throw new Error('Not enough memory to export this clip. Try a shorter source.'); }
     let start = performance.now();
-    for (let i = 0; i < frames; ++i) {
+    for (let i = 0; i < original; ++i) {
       const l = left[i], r = right[i];
       if (!Number.isFinite(l) || !Number.isFinite(r))
         throw new Error('The source contains non-finite samples.');
@@ -118,6 +129,24 @@ async function waveRender({ module, values, bpm = 0, buffer, rate, bypass = fals
       if (!samples.length) samples = await pack();
       await render({ ...settings, samples }, true);
     }
+  }
+
+  if (trimTail !== undefined) {
+    // Look backwards through the entire extension. An echo can follow a
+    // long silent gap. Share the interleaved allocation with the exporter.
+    const level = 10 ** (trimTail / 20);
+    let last = frames;
+    let start = performance.now();
+    while (last > original) {
+      if (Math.abs(samples[2 * last - 2]) > level || Math.abs(samples[2 * last - 1]) > level) break;
+      --last;
+      if ((last & 32767) === 0 && performance.now() - start > 5) {
+        await new Promise(done => setTimeout(done, 0));
+        start = performance.now();
+      }
+    }
+    frames = last === original ? original : Math.min(frames, last + Math.round(rate * 0.25));
+    samples = samples.subarray(0, frames * 2);
   }
 
   // Same 18-byte IEEE_FLOAT format and fact chunk as native wave render.

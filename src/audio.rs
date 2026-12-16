@@ -287,6 +287,24 @@ impl Audio {
         self.right.resize(n, 0.);
         Ok(())
     }
+    /// Inspect the entire extension backwards. Silence can separate two echoes.
+    /// Preserve all original frames, even a completely silent source.
+    pub fn trim_tail(&mut self, original: usize, db: f64) -> Value {
+        let padded = self.frames() - original;
+        let threshold = 10f64.powf(db / 20.);
+        let last = self.left[original..]
+            .iter()
+            .zip(&self.right[original..])
+            .rposition(|(&l, &r)| f64::from(l.abs().max(r.abs())) > threshold);
+        let guard = nearest_frame(0.25, self.rate);
+        let target = last.map_or(0, |idx| idx + 1 + guard);
+        let kept = padded.min(target);
+        self.left.truncate(original + kept);
+        self.right.truncate(original + kept);
+        json!({"input_frames":original,"padded_frames":padded,"kept_frames":kept,
+            "threshold_dbfs":db,"last_above_frame":last.map(|i|original+i),
+            "guard_frames":guard,"guard_clipped":target>padded})
+    }
     pub fn summary(&self) -> Value {
         json!({"frames":self.frames(),"rate":self.rate,"seconds":self.frames() as f64/self.rate as f64})
     }

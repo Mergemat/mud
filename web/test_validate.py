@@ -349,6 +349,13 @@ class Validation(unittest.TestCase):
               if (transport.getElementById("play").textContent !== 'Pause') throw Error('UI not subscribed');
               const blob = await WavePlayer.render();
               const samples = new DataView(await blob.arrayBuffer());
+              const state = WavePlayer.state;
+              const tail = await WavePlayer.render({tail: 1});
+              if (tail.size !== blob.size + 44100 * 8) throw Error("Missing extension");
+              const trimmed = await WavePlayer.render({tail: 1, trimTail: 0});
+              if (trimmed.size !== blob.size) throw Error("Incorrect trim");
+              if (state.index !== WavePlayer.state.index || state.duration !== WavePlayer.state.duration)
+                throw Error("Export changed the input");
               return [WavePlayer.loops, samples.getUint32(24,true), samples.byteLength];
             """)
             self.assertEqual(report['script'], [['loop', second.stem], 44100, 58 + 4410 * 8])

@@ -108,7 +108,29 @@ async function main() {
     console.log(JSON.stringify(compare(t, wet)));
   }
 
+  // Independent sample-level check for a late right-channel echo after a
+  // completely silent interval. The original's last left sample is quiet.
+  fs.writeFileSync(file('Late.wave'), 'plugin Late "Wlte" { buffer line = 1s; process { let echo=read(line,750ms); write(line,input); output=echo; } }');
+  const late = fixture('Late',8000,800,{});
+  const delayed = request(late);
+  const left = delayed.buffer.getChannelData(0), right = delayed.buffer.getChannelData(1);
+  left.fill(0); right.fill(0); right[0] = -1; left[799] = 0.00001;
+  const withTail = await bytes(run({...delayed,tail:2,trimTail:-80}));
+  const count = b => (b.length-58)/8;
+  assert.equal(count(withTail), 8001);
+  assert.equal(withTail.readUInt32LE(46),8001);
+  assert.equal(withTail.readUInt32LE(54),8001*8);
+  assert.equal(withTail.readFloatLE(58+6000*8+4),-1);
+  assert.equal(withTail.readFloatLE(58+6799*8),left[799]);
+  assert.equal(count(await bytes(run({...delayed, tail:2}))),16800);
+  assert.equal(count(await bytes(run({...delayed, tail:0.7,trimTail:-80}))),6400);
+  assert.equal(count(await bytes(run({...delayed, tail:2,trimTail:-80,bypass:true}))),800);
+  assert.equal(count(await bytes(run({...delayed, tail:2,trimTail:0}))),800);
+  assert.equal(count(await bytes(run({...request(tests[0]),tail:.175}))),tests[0].frames+7718);
   const req = request(tests[0]);
+  for (const args of [{trimTail:-90},{tail:1e-10},{tail:NaN},{tail:Infinity},{tail:-1},
+                      {tail:600},{tail:1,trimTail:1},{tail:1,trimTail:-161},{tail:1,trimTail:NaN}])
+    await assert.rejects(run({...req,...args}), /tail/);
   await assert.rejects(run({...req, rate: 7999}), /rate/);
   await assert.rejects(run({...req, rate: 192001}), /rate/);
   await assert.rejects(run({...req, bpm: NaN}), /tempo/);

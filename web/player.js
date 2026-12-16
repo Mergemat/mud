@@ -495,27 +495,27 @@
     });
   }
 
-  async function render() {
+  async function render({ tail, trimTail } = {}) {
     if (!clip || rendering || busy) throw new Error('Player is not ready to export.');
     const { buffer, rate } = clip, params = values.slice(), bypass = dry;
     save.disabled = rendering = true;
     notify();
     try {
       module ||= await WebAssembly.compile(decode('wasm'));
-      return await waveRender({ module, values: params, bpm, buffer, rate, bypass });
+      return await waveRender({ module, values: params, bpm, buffer, rate, bypass, tail, trimTail });
     } finally {
       rendering = false;
       save.disabled = busy;
       notify();
     }
   }
-  async function download() {
+  async function download(options) {
     if (!clip || rendering || busy) return;
     const name = get('name').textContent;
     const label = (selectedLoop >= 0 ? name : name.replace(/\.[^.]+$/, '')).replace(/[\\/:*?"<>|]/g, '-');
     status('Rendering WAV…');
     try {
-      const blob = await render();
+      const blob = await render(options);
       const link = document.createElement('a');
       link.download = label + ' - ' + info.name + '.wav';
       link.href = URL.createObjectURL(blob);
@@ -533,7 +533,7 @@
   gain.addEventListener('input', volume);
   bypass.addEventListener('click', () => setBypass(!dry));
   load.addEventListener('click', pick);
-  save.addEventListener('click', download);
+  save.addEventListener('click', () => download());
   restore.addEventListener('click', async () => {
     await choose(0);
     load.focus();

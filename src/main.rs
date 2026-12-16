@@ -423,6 +423,14 @@ struct Render {
     /// Append seconds of silence
     #[arg(long, default_value_t = 0.)]
     tail: f64,
+    /// Trim only the extension to the last sample above this dBFS level plus 250 ms
+    #[arg(
+        long,
+        requires = "tail",
+        allow_negative_numbers = true,
+        value_name = "DBFS"
+    )]
+    trim_tail: Option<f64>,
     /// Start of input in seconds
     #[arg(long, default_value_t = 0., requires = "input")]
     offset: f64,
@@ -482,6 +490,13 @@ fn render(r: &Render, review: bool, display: &protocol::Display) -> Result<Value
     let mut audio = r
         .source
         .audio(r.input.as_deref(), signal, r.offset, duration)?;
+    let original = audio.frames();
+    if let Some(db) = r.trim_tail {
+        ensure!(
+            r.tail > 0. && (-160.0..=0.0).contains(&db),
+            "use a positive --tail in seconds and --trim-tail from -160 to 0 dBFS"
+        );
+    }
     audio.tail(r.tail)?;
     let events = audio::events(&c, &r.at, &audio)?;
     protect(&r.file, out)?;
@@ -499,10 +514,16 @@ fn render(r: &Render, review: bool, display: &protocol::Display) -> Result<Value
             timing: audio::Timing::align(review || r.align),
         },
     )?;
+    let decay = r.trim_tail.map(|db| audio.trim_tail(original, db));
     let mut report = json!({"name":c.name,"frames":audio.frames(),"rate":audio.rate,"block":r.block,"tap":r.tap,"bpm":r.bpm,
         "faults":k.faults(),"process_ms":ms,"latency_samples":c.latency_samples,"aligned":review||r.align,
         "cache_hit":engine.cached,"native_load_ms":engine.load_ms,"kernel_hash":engine.hash});
-    if let Some(dry) = dry {
+    if let Some(result) = decay {
+        report["tail"] = result;
+    }
+    if let Some(mut dry) = dry {
+        dry.left.truncate(audio.frames());
+        dry.right.truncate(audio.frames());
         return listening::audition(r, &dry, &audio, report);
     }
     report["output"] = json!(out);

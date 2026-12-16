@@ -80,7 +80,9 @@ p.resize(48)
 
 ## Save WAV
 
-The stock web player includes Save WAV. It snapshots controls and renders one pass from reset with the declared latency removed. It keeps the decoded frame count and rate without adding a tail. Embed silence at the end of your recording for echoes. Bypass exports the original samples. The volume slider, listening clamp and current play position have no effect.
+The stock web player includes Save WAV. It snapshots controls and renders one pass from reset with the declared latency removed. It keeps the decoded frame count and rate without adding a tail. Bypass exports the original samples. The volume slider, listening clamp and current play position have no effect.
+
+For echoes, use `await parent.WavePlayer.render({tail: 12, trimTail: -90})` or pass the same options to `download`. The player adds 12 seconds of silence without changing the source. It searches that entire extension for the last sample above −90 dBFS in either channel, preserving 250 ms after it within the limit. No echo keeps the original length. Omit `trimTail` for a fixed duration. The frame cap includes the tail.
 
 The result is stereo float32, including peaks over 0 dBFS. PCM and float WAVs at 8–192 kHz keep their source rate. Browser-decoded formats use 48 kHz. Use mono or stereo recordings up to 24 million frames.
 

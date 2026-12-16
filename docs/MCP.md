@@ -188,6 +188,8 @@ All 24 tools are available with `--all-tools`. Inputs use declared parameter uni
 | `wave_bench` | Time native callbacks and compilation for `path`. Set `rate`, `block`, `iterations`, `set` and `automate`. Compare runs under matching conditions. |
 | `wave_test` | With `path` alone, run the complete grid and sibling `.test.json`. Inspect `stress.initial`, `stress.target` and `stress.change_frame` through `fields`. To isolate a failure, set `replay` to a stress ID such as `48000/31/stereo`, or set `case` to an exact unique name from the suite. Optional `out` writes a new WAV of the selected passing case, or the highest peak stress run in a full test. |
 
+For `wave_render` and `wave_audition`, use `tail: 12` and `trim_tail: -90` to scan twelve seconds of zero input for delayed sound. The extension ends after the last sample above −90 dBFS plus up to a quarter second. Both channels count. Choose a bound longer than the longest gap. Omit `trim_tail` for an exact duration.
+
 Generated sources default to two seconds at 48 kHz, 1 kHz oscillator frequency and 0.5 amplitude. A render without a source uses a sine. For a WAV input the default is the entire file at its own rate. Use `offset` and `seconds` to select an input region and omit `amp`, `freq` and `seed`. A timed change such as `"at":[{"seconds":0.25,"id":"trim","value":-12}]` applies relative to the start of the render. A positive `tail` appends silence before processing. Render returns compact metrics. To inspect the full dynamics timeline or choose specific measurements, run `wave_analyze` on the output file with `fields`.
 
 ## Reading results efficiently

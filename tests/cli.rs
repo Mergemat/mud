@@ -449,6 +449,114 @@ fn plain(d: &Path, args: &[&str]) -> String {
     String::from_utf8(r.stdout).unwrap()
 }
 
+#[test]
+fn bounded_tail_search_keeps_late_echoes_but_never_trims_the_source() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    fs::write(
+        d.join("Echo.wave"),
+        r#"plugin Echo "Etst" {
+        buffer line = 1s;
+        process {
+            let echo = read(line, 750ms);
+            write(line, input);
+            output = input + 0.25 * echo;
+        }
+    }"#,
+    )
+    .unwrap();
+    let args = [
+        "render",
+        "Echo.wave",
+        "--rate",
+        "8000",
+        "--seconds",
+        "0.1",
+        "--signal",
+        "impulse",
+        "--amp",
+        "1",
+        "--out",
+        "e.wav",
+    ];
+    let render = |tail: &str, threshold: &str| {
+        ok(
+            d,
+            &[args.as_slice(), &["--tail", tail, "--trim-tail", threshold]].concat(),
+        )
+    };
+    let late = render("2", "-80");
+    assert_eq!(late["frames"], 8001);
+    assert_eq!(late["tail"]["last_above_frame"], 6000);
+    assert_eq!(late["tail"]["kept_frames"], 7201);
+    assert_eq!(late["tail"]["guard_clipped"], false);
+    let bytes = fs::read(d.join("e.wav")).unwrap();
+    assert_eq!(bytes.len(), 58 + 8 * 8001);
+    let i = 58 + 8 * 6000;
+    assert_eq!(&bytes[i..i + 4], &0.25f32.to_le_bytes());
+    let quiet = render("2", "-10");
+    assert_eq!(quiet["frames"], 800);
+    assert_eq!(quiet["tail"]["last_above_frame"], Value::Null);
+    let cap = render("0.7", "-80");
+    assert_eq!(cap["frames"], 6400);
+    assert_eq!(cap["tail"]["guard_clipped"], true);
+    let full = ok(d, &[args.as_slice(), &["--tail", "2"]].concat());
+    assert_eq!(full["frames"], 16800);
+    assert!(full.get("tail").is_none());
+    let before = fs::read(d.join("e.wav")).unwrap();
+    for bad in [
+        ["0", "-80"],
+        ["1", "NaN"],
+        ["1", "-161"],
+        ["1", "1"],
+        ["-1", "-100"],
+    ] {
+        assert!(
+            !invoke(
+                d,
+                &[args.as_slice(), &["--tail", bad[0], "--trim-tail", bad[1]]].concat()
+            )
+            .status
+            .success()
+        );
+    }
+    assert!(
+        !invoke(d, &[args.as_slice(), &["--trim-tail", "-80"]].concat())
+            .status
+            .success()
+    );
+    assert_eq!(fs::read(d.join("e.wav")).unwrap(), before);
+    let full = ok(
+        d,
+        &[
+            "audition",
+            "Echo.wave",
+            "--signal",
+            "impulse",
+            "--seconds",
+            "0.5",
+            "--tail",
+            "2",
+            "--trim-tail",
+            "-90",
+            "--out",
+            "review",
+            "--full",
+        ],
+    );
+    assert_eq!(full["tail"]["guard_clipped"], false);
+    let frames = full["frames"].as_u64().unwrap() as usize;
+    assert_eq!(frames, 48001);
+    for name in ["dry", "wet"] {
+        assert_eq!(
+            fs::read(d.join(format!("review/{name}.wav")))
+                .unwrap()
+                .len(),
+            58 + 8 * frames
+        );
+    }
+}
+
 const PLUGIN: &str = r#"plugin Probe "Wprb" {
     param amount: Float = 0.5 in 0..1;
     spectral 256 {

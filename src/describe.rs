@@ -24,7 +24,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "render" => (
             "FILE --signal demo --seconds 10 --align --out wet.wav",
-            "--input dry.wav or generated sine (default), sweep, two-tone, demo, noise, stereo-noise, square, pink, impulse, silence. --set id=0.5 --at 1.2:id=0.8 --tap name --tail 2. --bpm 120 --at 0.5:@bpm=90 changes tempo halfway through a second. WAV is float stereo. --align removes declared latency. Fields include faults, frames, process_ms, metrics.dynamics and metrics.lufs.",
+            "--input dry.wav or generated sine (default), sweep, two-tone, demo, noise, stereo-noise, square, pink, impulse, silence. --set id=0.5 --at 1.2:id=0.8 --tap name --tail 2. Add --trim-tail -90 to keep the decay plus 250 ms within that limit. --bpm 120 --at 0.5:@bpm=90 changes tempo halfway through a second. WAV is float stereo. --align removes declared latency. Fields include faults, frames, process_ms, metrics.dynamics and metrics.lufs.",
         ),
         "audition" => (
             "FILE [--input dry.wav] [--out new-directory]",

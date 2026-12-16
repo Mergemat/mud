@@ -95,6 +95,7 @@ SETTINGS = dict(path=PLUGIN, block=BLOCK, set=ASSIGNMENTS, bpm=BPM)
 GENERATED = dict(STIMULUS, seconds=number("Seconds. Defaults to 10 for demo, 2 for other generators or the full input.", 0.001, 30))
 SOURCE_OPTIONS = dict(SETTINGS, input=WAV, tail=number("Append seconds of silence to capture decay.", 0, 30, 0))
 PROCESS = dict(SOURCE_OPTIONS, at=EVENTS,
+               trim_tail=number("Trim the tail to the last loud sample plus 250 ms. Requires tail > 0. dBFS.", -160, 0),
                tap=string("Use this observation instead of the main output.", pattern=IDENT),
                **REGION, **STIMULUS)
 DETAIL = dict(fields=LAB_OPTIONS["fields"], precision=LAB_OPTIONS["precision"], preview=PREVIEW)
@@ -112,6 +113,8 @@ def tool(command, title, description, fields, required=(), outputs=None):
         schema["oneOf"] = [{"required": ["path"]}, {"required": ["source"]}]
     if command in ("render", "audition", "sweep"):
         schema["not"] = {"required": ["input", "signal"]}
+    if command in ("render", "audition"):
+        schema["dependentRequired"] = {"trim_tail": ["tail"]}
     if command == "spectrogram":
         schema["dependentRequired"] = {"at": ["hz"], "hz": ["at"]}
     result = {"ok": {"type": "boolean"}, "error": {"type": "object"}}
@@ -152,13 +155,13 @@ tool("render", "Render a plugin", "Run a plugin on a signal (default sine) or in
      dict(out=OUT, align=dict(type="boolean", default=False, description="Compensate processor latency."),
           **PROCESS), ["path", "out"],
      dict(output="string", frames="integer", rate="integer", block="integer", faults="integer",
-          aligned="boolean", latency_samples="integer", metrics="object"))
+          aligned="boolean", latency_samples="integer", metrics="object", tail="object"))
 tool("audition", "Compare a plugin with dry audio", "Render with latency compensation and compare. Defaults to a ten-second demo. Preview audio for a dry/matched A/B or plot for the change chart. Temporary unless out names a new directory.",
      dict(PROCESS, seconds=GENERATED["seconds"],
           out=string("Optional new workspace directory for the complete audition bundle.", maxLength=4096),
           **DETAIL), ["path"],
      dict(name="string", frames="integer", rate="integer", aligned="boolean", latency_samples="integer",
-          faults="integer", compare="object", clip="object", dir="string", files="array",
+          faults="integer", tail="object", compare="object", clip="object", dir="string", files="array",
           audio="object", plot="object"))
 tool("focus", "Isolate a band or time region", "Measure an excerpt with a tapered stereo bandpass. Preview audio or the spectrum overlay. Temporary unless out names a new WAV.",
      dict(path=WAV, out=OUT, low=number("Lower passband edge in Hz.", 0, 96000, 0),
@@ -681,6 +684,10 @@ def execute(name, arguments, cancelled, *, brief=False):
         argv.extend(projection(args))
     if command == "test" and "fields" in args and "out" not in args:
         argv.extend(["--fields", ",".join(args["fields"])])
+    if "trim_tail" in args:
+        if args.get("tail", 0) <= 0:
+            raise ValueError("trim_tail needs a positive tail in seconds")
+        argv.extend(["--trim-tail", str(args["trim_tail"])])
     # Never forward arbitrary flags or allow callers to name an executable.
     for key in ("rate", "seconds", "freq", "amp", "seed", "block", "fft", "hop", "iterations",
                 "tap", "tail", "channel", "hz", "query", "low", "high", "bpm", "db", "warmup", "replay"):

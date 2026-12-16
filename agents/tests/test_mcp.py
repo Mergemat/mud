@@ -230,9 +230,10 @@ class Stdio(Session):
         self.assertNotIn("--signal", argv)
         self.assertEqual([argv[i+1] for i, item in enumerate(argv) if item == "--set"], ["level=0.25", "trim=-3"])
         shaped = self.call("render", path="Probe.wave", input=target, out="shaped.wav", offset=0.02,
-                           seconds=0.05, tail=0.1, at=[{"seconds": 0.01, "id": "level", "value": 0.5}])
+                           seconds=0.05, tail=0.1, trim_tail=-90, at=[{"seconds": 0.01, "id": "level", "value": 0.5}])
         self.assertIn("0.01:level=0.5", shaped["argv"])
         self.assertIn("--offset", shaped["argv"])
+        self.assertEqual(shaped["argv"][shaped["argv"].index("--trim-tail")+1], "-90")
         self.assertNotIn("--rate", shaped["argv"])
         self.assertEqual(self.call("analyze", path="wet.wav")["peak"], 0.5)
         self.call("compare", a=target, b="wet.wav")
@@ -242,6 +243,7 @@ class Stdio(Session):
         self.assertIn("127", bench["argv"])
         self.assertIn("50", bench["argv"])
         for overrides in ({"rate": True}, {"block": 1.5}, {"amp": -1}, {"tap": "--help"},
+                          {"trim_tail": -90}, {"tail": 1, "trim_tail": 5},
                           {"signal": "sine; echo"}, {"seconds": 31}, {"set": {"bad=id": 1}},
                           {"input": target, "signal": "sine"}, {"set": {"p": "1"}},
                           {"offset": 1}, {"at": [{"seconds": 0, "id": "a;b", "value": 1}]}):

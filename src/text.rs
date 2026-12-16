@@ -524,6 +524,7 @@ pub fn format(action: &Action, v: &Value) -> String {
                     }
                 );
             }
+            tail(&mut out, v);
             out
         }
         Analyze { .. } if v["points"].is_array() => {
@@ -1306,6 +1307,24 @@ fn compare(v: &Value) -> String {
     out
 }
 
+fn tail(out: &mut String, v: &Value) {
+    let t = &v["tail"];
+    if t.is_object() {
+        let _ = write!(
+            out,
+            "\ntail {}/{} frames at {} dBFS{}",
+            t["kept_frames"],
+            t["padded_frames"],
+            decimal(&t["threshold_dbfs"], 2),
+            if t["guard_clipped"] == true {
+                "  guard clipped, increase --tail"
+            } else {
+                ""
+            }
+        );
+    }
+}
+
 fn audition(v: &Value) -> String {
     let cmp = &v["compare"];
     let s = &cmp["spectral_change"];
@@ -1322,6 +1341,7 @@ fn audition(v: &Value) -> String {
         path(&v["dir"]),
         val(v, "files")
     );
+    tail(&mut out, v);
     let _ = write!(
         out,
         "\nclip {}  {}s each from {}s  match {} dB",

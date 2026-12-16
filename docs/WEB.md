@@ -58,6 +58,24 @@ Use the public `parent.WavePlayer` from the transport document. Its frame replac
 | Fit | `resize(height)` in CSS pixels. |
 | Verify | `wave snapshot out/Player.html --out out/player.png --fields player.transport.controls.label,player.transport.accessibility.unlabeled` lists the custom controls and any missing labels. `wave validate … --web … --play` tests the player and samples. |
 
+For echo and reverb exports from a custom transport, set an explicit
+upper bound. This leaves the selected loop, playhead and monitor level alone.
+
+```js
+const file = await parent.WavePlayer.render({tail: 12, trimTail: -90})
+// Or on a button click, use the same settings with WavePlayer.download.
+```
+
+`tail` adds silence **before processing** in seconds. The source plus
+extension must fit in 24 million frames. `trimTail` searches the entire
+extension for the last sample above the dBFS level on either side,
+retaining another 250 ms when space allows. It preserves the source
+duration even for silent input. It cannot find echoes beyond the cap.
+Omitting `trimTail` keeps the fixed extension, and omitting both options
+keeps the original length. This also applies in bypass. For a CLI check
+use `wave render Delay.wave --input loop.wav --align --tail 12 --trim-tail -90 --fields tail`.
+The CLI reports whether the cap cut into the extra 250 ms.
+
 The [public TypeScript declarations](../ui/wave.d.ts) cover the web player and editor. Generating them from `wave ui` specializes control names. Changing your `.wave` parameter list requires regenerating the declarations. Keep changes to your own source files. Rebuilding replaces the generated player.
 
 ## Validate an exported player
