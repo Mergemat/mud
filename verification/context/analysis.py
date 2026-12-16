@@ -97,10 +97,10 @@ def run(wave, count):
 
 
 if __name__ == "__main__":
-    parser=argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wave", type=Path, default=ROOT / "target/release/wave")
     parser.add_argument("--repeat", type=int, default=11)
-    opts=parser.parse_args()
+    opts = parser.parse_args()
     if opts.repeat < 1:
         parser.error("--repeat must be positive")
     print(json.dumps(run(opts.wave.resolve(), opts.repeat), indent=2, allow_nan=False))

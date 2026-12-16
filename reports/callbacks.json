@@ -1,0 +1,567 @@
+{
+  "wave_sha256": "e82a512744f16d5d72baed815797d5ee411e0f8e43e73eca7e6d0d82a2696a38",
+  "kernel_hash": "62926a415a18df9aa5aa0932720dd8d05cdfc459aaa4738861264c879945c42d",
+  "flags": [
+    "-std=c++17",
+    "-O3",
+    "-DNDEBUG",
+    "-fno-math-errno",
+    "-fno-trapping-math",
+    "-ffp-contract=on"
+  ],
+  "example": "Ember",
+  "rate": 96000,
+  "block": 256,
+  "automated": true,
+  "iterations": 20000,
+  "warmup": 750,
+  "deadline_ns": 2666666.6666666665,
+  "units": "ns",
+  "note": "CLI wall duration. Separate paired wall/thread CPU includes two extra clock reads in CPU interval.",
+  "runs": [
+    {
+      "cli": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 24254.31085,
+          "p99": 41209,
+          "p999": 56000,
+          "maximum": 285208,
+          "misses": 0
+        }
+      },
+      "paired": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 23963.26,
+          "p99": 31625,
+          "p999": 47875,
+          "maximum": 111250,
+          "misses": 0
+        },
+        "thread": {
+          "mean": 24062.47,
+          "p99": 31583,
+          "p999": 46750,
+          "maximum": 111458,
+          "misses": 0
+        },
+        "slowest": {
+          "index": 19431,
+          "wall": 111250,
+          "thread": 111458
+        }
+      }
+    },
+    {
+      "paired": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 24082.76,
+          "p99": 31292,
+          "p999": 46750,
+          "maximum": 84167,
+          "misses": 0
+        },
+        "thread": {
+          "mean": 24182.31,
+          "p99": 31334,
+          "p999": 46542,
+          "maximum": 84334,
+          "misses": 0
+        },
+        "slowest": {
+          "index": 1718,
+          "wall": 84167,
+          "thread": 84334
+        }
+      },
+      "cli": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 23871.72935,
+          "p99": 30083,
+          "p999": 47208,
+          "maximum": 65875,
+          "misses": 0
+        }
+      }
+    },
+    {
+      "cli": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 24023.41045,
+          "p99": 36084,
+          "p999": 55125,
+          "maximum": 115625,
+          "misses": 0
+        }
+      },
+      "paired": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 23666.36,
+          "p99": 29833,
+          "p999": 47375,
+          "maximum": 83875,
+          "misses": 0
+        },
+        "thread": {
+          "mean": 23771.57,
+          "p99": 29666,
+          "p999": 47541,
+          "maximum": 84000,
+          "misses": 0
+        },
+        "slowest": {
+          "index": 2933,
+          "wall": 83875,
+          "thread": 84000
+        }
+      }
+    },
+    {
+      "paired": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 23905.01,
+          "p99": 33250,
+          "p999": 52125,
+          "maximum": 114667,
+          "misses": 0
+        },
+        "thread": {
+          "mean": 24003.73,
+          "p99": 32625,
+          "p999": 52250,
+          "maximum": 114875,
+          "misses": 0
+        },
+        "slowest": {
+          "index": 1925,
+          "wall": 114667,
+          "thread": 114875
+        }
+      },
+      "cli": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 24051.91415,
+          "p99": 31333,
+          "p999": 42667,
+          "maximum": 68042,
+          "misses": 0
+        }
+      }
+    },
+    {
+      "cli": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 24430.4489,
+          "p99": 32292,
+          "p999": 54958,
+          "maximum": 114959,
+          "misses": 0
+        }
+      },
+      "paired": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 23998.44,
+          "p99": 31167,
+          "p999": 43083,
+          "maximum": 55458,
+          "misses": 0
+        },
+        "thread": {
+          "mean": 24104.79,
+          "p99": 31250,
+          "p999": 43250,
+          "maximum": 55583,
+          "misses": 0
+        },
+        "slowest": {
+          "index": 2085,
+          "wall": 55458,
+          "thread": 55583
+        }
+      }
+    },
+    {
+      "paired": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 24086.76,
+          "p99": 32625,
+          "p999": 47958,
+          "maximum": 118250,
+          "misses": 0
+        },
+        "thread": {
+          "mean": 24185.83,
+          "p99": 32209,
+          "p999": 48042,
+          "maximum": 118500,
+          "misses": 0
+        },
+        "slowest": {
+          "index": 5737,
+          "wall": 118250,
+          "thread": 118500
+        }
+      },
+      "cli": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 24900.89385,
+          "p99": 34250,
+          "p999": 70542,
+          "maximum": 567125,
+          "misses": 0
+        }
+      }
+    },
+    {
+      "cli": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 24741.75685,
+          "p99": 32000,
+          "p999": 54125,
+          "maximum": 85458,
+          "misses": 0
+        }
+      },
+      "paired": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 24633.93,
+          "p99": 33458,
+          "p999": 53792,
+          "maximum": 119500,
+          "misses": 0
+        },
+        "thread": {
+          "mean": 24731.86,
+          "p99": 32916,
+          "p999": 53916,
+          "maximum": 104584,
+          "misses": 0
+        },
+        "slowest": {
+          "index": 10930,
+          "wall": 119500,
+          "thread": 104584
+        }
+      }
+    },
+    {
+      "paired": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 24858.76,
+          "p99": 29292,
+          "p999": 45417,
+          "maximum": 63625,
+          "misses": 0
+        },
+        "thread": {
+          "mean": 24942.67,
+          "p99": 29375,
+          "p999": 38042,
+          "maximum": 52666,
+          "misses": 0
+        },
+        "slowest": {
+          "index": 8258,
+          "wall": 63625,
+          "thread": 42208
+        }
+      },
+      "cli": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 24482.2451,
+          "p99": 39416,
+          "p999": 55416,
+          "maximum": 139583,
+          "misses": 0
+        }
+      }
+    },
+    {
+      "cli": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 24110.3382,
+          "p99": 31458,
+          "p999": 42917,
+          "maximum": 48584,
+          "misses": 0
+        }
+      },
+      "paired": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 23954.46,
+          "p99": 31125,
+          "p999": 42125,
+          "maximum": 67125,
+          "misses": 0
+        },
+        "thread": {
+          "mean": 24053.92,
+          "p99": 31166,
+          "p999": 41541,
+          "maximum": 67291,
+          "misses": 0
+        },
+        "slowest": {
+          "index": 11956,
+          "wall": 67125,
+          "thread": 67291
+        }
+      }
+    },
+    {
+      "paired": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 24057.48,
+          "p99": 31750,
+          "p999": 41500,
+          "maximum": 113292,
+          "misses": 0
+        },
+        "thread": {
+          "mean": 24150.17,
+          "p99": 31709,
+          "p999": 40959,
+          "maximum": 113500,
+          "misses": 0
+        },
+        "slowest": {
+          "index": 5237,
+          "wall": 113292,
+          "thread": 113500
+        }
+      },
+      "cli": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 24357.03105,
+          "p99": 31584,
+          "p999": 42458,
+          "maximum": 67167,
+          "misses": 0
+        }
+      }
+    },
+    {
+      "cli": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 24718.52455,
+          "p99": 39042,
+          "p999": 67166,
+          "maximum": 137042,
+          "misses": 0
+        }
+      },
+      "paired": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 23917.53,
+          "p99": 34708,
+          "p999": 50667,
+          "maximum": 104875,
+          "misses": 0
+        },
+        "thread": {
+          "mean": 23959.97,
+          "p99": 32084,
+          "p999": 43584,
+          "maximum": 101833,
+          "misses": 0
+        },
+        "slowest": {
+          "index": 7415,
+          "wall": 104875,
+          "thread": 101833
+        }
+      }
+    },
+    {
+      "paired": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 23555.78,
+          "p99": 36000,
+          "p999": 46750,
+          "maximum": 76750,
+          "misses": 0
+        },
+        "thread": {
+          "mean": 23653.46,
+          "p99": 34458,
+          "p999": 46750,
+          "maximum": 59333,
+          "misses": 0
+        },
+        "slowest": {
+          "index": 2640,
+          "wall": 76750,
+          "thread": 59333
+        }
+      },
+      "cli": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 23375.8322,
+          "p99": 30792,
+          "p999": 49291,
+          "maximum": 65125,
+          "misses": 0
+        }
+      }
+    },
+    {
+      "cli": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 23260.81585,
+          "p99": 30375,
+          "p999": 38625,
+          "maximum": 88208,
+          "misses": 0
+        }
+      },
+      "paired": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 23186.82,
+          "p99": 30708,
+          "p999": 41708,
+          "maximum": 92250,
+          "misses": 0
+        },
+        "thread": {
+          "mean": 23280.78,
+          "p99": 30625,
+          "p999": 41709,
+          "maximum": 87083,
+          "misses": 0
+        },
+        "slowest": {
+          "index": 4801,
+          "wall": 92250,
+          "thread": 87083
+        }
+      }
+    },
+    {
+      "paired": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 23578.61,
+          "p99": 36500,
+          "p999": 47292,
+          "maximum": 75750,
+          "misses": 0
+        },
+        "thread": {
+          "mean": 23675.48,
+          "p99": 36541,
+          "p999": 46959,
+          "maximum": 57208,
+          "misses": 0
+        },
+        "slowest": {
+          "index": 18328,
+          "wall": 75750,
+          "thread": 56791
+        }
+      },
+      "cli": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 23336.73875,
+          "p99": 30541,
+          "p999": 41708,
+          "maximum": 61333,
+          "misses": 0
+        }
+      }
+    },
+    {
+      "cli": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 22994.4131,
+          "p99": 27500,
+          "p999": 40458,
+          "maximum": 54667,
+          "misses": 0
+        }
+      },
+      "paired": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 23008.38,
+          "p99": 27875,
+          "p999": 41292,
+          "maximum": 65333,
+          "misses": 0
+        },
+        "thread": {
+          "mean": 23108.46,
+          "p99": 27917,
+          "p999": 41416,
+          "maximum": 65583,
+          "misses": 0
+        },
+        "slowest": {
+          "index": 19025,
+          "wall": 65333,
+          "thread": 65583
+        }
+      }
+    },
+    {
+      "paired": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 22936.32,
+          "p99": 27458,
+          "p999": 36208,
+          "maximum": 49000,
+          "misses": 0
+        },
+        "thread": {
+          "mean": 23033.66,
+          "p99": 27625,
+          "p999": 34125,
+          "maximum": 40417,
+          "misses": 0
+        },
+        "slowest": {
+          "index": 18420,
+          "wall": 49000,
+          "thread": 36459
+        }
+      },
+      "cli": {
+        "checksum": 3.722864820389077,
+        "wall": {
+          "mean": 23228.94865,
+          "p99": 31708,
+          "p999": 51875,
+          "maximum": 59958,
+          "misses": 0
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "workload": "examples/lumen/Processor.wave",
+  "source_sha256": "9ded6236fe0529878c84ccc2e8e4c03f3d701a91b74f03e101da6cd7f256f52c",
+  "launcher_sha256": "e82a512744f16d5d72baed815797d5ee411e0f8e43e73eca7e6d0d82a2696a38",
+  "platform": "macOS-27.2.1-arm64-arm-64bit",
+  "python": "3.9.6",
+  "warmups_per_method": 4,
+  "requests_per_method": 100,
+  "warm_stdio_round_trip": {
+    "textDocument/semanticTokens/full": {
+      "p50_ms": 0.1283,
+      "p95_ms": 0.1804
+    },
+    "textDocument/hover": {
+      "p50_ms": 0.1121,
+      "p95_ms": 0.1424
+    },
+    "textDocument/completion": {
+      "p50_ms": 0.2606,
+      "p95_ms": 0.2935
+    },
+    "textDocument/definition": {
+      "p50_ms": 0.1101,
+      "p95_ms": 0.1448
+    }
+  }
+}

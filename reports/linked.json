@@ -1,0 +1,518 @@
+{
+  "platform": "Darwin",
+  "arch": "arm64",
+  "baseline_sha256": "e77acdd886bfa88e965a67c78221dd599db958817cc6a2514cf39dd1bb19c0bf",
+  "candidate_sha256": "e82a512744f16d5d72baed815797d5ee411e0f8e43e73eca7e6d0d82a2696a38",
+  "compiler": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+  "flags": [
+    "-std=c++17",
+    "-O3",
+    "-DNDEBUG",
+    "-fno-math-errno",
+    "-fno-trapping-math",
+    "-ffp-contract=on"
+  ],
+  "repeats": 5,
+  "units": "nanoseconds per stereo callback",
+  "Bank": {
+    "kernels": {
+      "baseline": {
+        "hash": "e90a9c68b6e6659c10f458702d1ca37e10a130ead27a59ee4dd662c75d031e22",
+        "bytes": 51581
+      },
+      "candidate": {
+        "hash": "e90a9c68b6e6659c10f458702d1ca37e10a130ead27a59ee4dd662c75d031e22",
+        "bytes": 51581
+      }
+    },
+    "bit_exact": true,
+    "cases": [
+      {
+        "rate": 48000,
+        "block": 128,
+        "mode": "mix",
+        "calls": 5120,
+        "baseline": {
+          "p50": 28667.0,
+          "p99": 32125.0,
+          "mean": 28606.0,
+          "max": 71000.0,
+          "over": 0
+        },
+        "candidate": {
+          "p50": 28625.0,
+          "p99": 33583.0,
+          "mean": 28698.0,
+          "max": 112167.0,
+          "over": 0
+        },
+        "mean_speedup": 0.997
+      },
+      {
+        "rate": 192000,
+        "block": 32,
+        "mode": "all",
+        "calls": 20480,
+        "baseline": {
+          "p50": 16041.0,
+          "p99": 19458.0,
+          "mean": 16152.9,
+          "max": 65583.0,
+          "over": 0
+        },
+        "candidate": {
+          "p50": 16000.0,
+          "p99": 19708.0,
+          "mean": 16140.0,
+          "max": 62875.0,
+          "over": 0
+        },
+        "mean_speedup": 1.001
+      },
+      {
+        "rate": 192000,
+        "block": 32,
+        "mode": "mix",
+        "calls": 20480,
+        "baseline": {
+          "p50": 7333.0,
+          "p99": 7500.0,
+          "mean": 7296.5,
+          "max": 40500.0,
+          "over": 0
+        },
+        "candidate": {
+          "p50": 7333.0,
+          "p99": 7625.0,
+          "mean": 7294.5,
+          "max": 45542.0,
+          "over": 0
+        },
+        "mean_speedup": 1.0
+      },
+      {
+        "rate": 192000,
+        "block": 32,
+        "mode": "one_band",
+        "calls": 20480,
+        "baseline": {
+          "p50": 11625.0,
+          "p99": 13500.0,
+          "mean": 11721.9,
+          "max": 65042.0,
+          "over": 0
+        },
+        "candidate": {
+          "p50": 11625.0,
+          "p99": 14166.0,
+          "mean": 11735.5,
+          "max": 171000.0,
+          "over": 1
+        },
+        "mean_speedup": 0.999
+      },
+      {
+        "rate": 192000,
+        "block": 32,
+        "mode": "steady",
+        "calls": 20480,
+        "baseline": {
+          "p50": 7250.0,
+          "p99": 7875.0,
+          "mean": 7200.7,
+          "max": 35417.0,
+          "over": 0
+        },
+        "candidate": {
+          "p50": 7208.0,
+          "p99": 7875.0,
+          "mean": 7199.5,
+          "max": 37583.0,
+          "over": 0
+        },
+        "mean_speedup": 1.0
+      },
+      {
+        "rate": 192000,
+        "block": 32,
+        "mode": "tail",
+        "calls": 20480,
+        "baseline": {
+          "p50": 7209.0,
+          "p99": 8000.0,
+          "mean": 7227.9,
+          "max": 32833.0,
+          "over": 0
+        },
+        "candidate": {
+          "p50": 7209.0,
+          "p99": 7958.0,
+          "mean": 7222.9,
+          "max": 28000.0,
+          "over": 0
+        },
+        "mean_speedup": 1.001
+      }
+    ]
+  },
+  "EQ": {
+    "kernels": {
+      "baseline": {
+        "hash": "fb4783f0bf8a81b44e16ff5dad6ef385508abd5964dbdba9da09077ac4698e16",
+        "bytes": 21663
+      },
+      "candidate": {
+        "hash": "79e6803a6507785a271d7c714a81f197a624c763f5ea23f696fbf24d52127a98",
+        "bytes": 21999
+      }
+    },
+    "bit_exact": true,
+    "cases": [
+      {
+        "rate": 48000,
+        "block": 128,
+        "mode": "mix",
+        "calls": 5120,
+        "baseline": {
+          "p50": 2875.0,
+          "p99": 3000.0,
+          "mean": 2892.4,
+          "max": 11375.0,
+          "over": 0
+        },
+        "candidate": {
+          "p50": 2875.0,
+          "p99": 3042.0,
+          "mean": 2894.3,
+          "max": 14125.0,
+          "over": 0
+        },
+        "mean_speedup": 0.999
+      },
+      {
+        "rate": 192000,
+        "block": 32,
+        "mode": "all",
+        "calls": 20480,
+        "baseline": {
+          "p50": 708.0,
+          "p99": 833.0,
+          "mean": 724.5,
+          "max": 9209.0,
+          "over": 0
+        },
+        "candidate": {
+          "p50": 709.0,
+          "p99": 833.0,
+          "mean": 723.8,
+          "max": 17958.0,
+          "over": 0
+        },
+        "mean_speedup": 1.001
+      },
+      {
+        "rate": 192000,
+        "block": 32,
+        "mode": "mix",
+        "calls": 20480,
+        "baseline": {
+          "p50": 709.0,
+          "p99": 792.0,
+          "mean": 723.6,
+          "max": 10291.0,
+          "over": 0
+        },
+        "candidate": {
+          "p50": 709.0,
+          "p99": 833.0,
+          "mean": 722.7,
+          "max": 29417.0,
+          "over": 0
+        },
+        "mean_speedup": 1.001
+      },
+      {
+        "rate": 192000,
+        "block": 32,
+        "mode": "one_band",
+        "calls": 20480,
+        "baseline": {
+          "p50": 709.0,
+          "p99": 833.0,
+          "mean": 721.4,
+          "max": 23583.0,
+          "over": 0
+        },
+        "candidate": {
+          "p50": 709.0,
+          "p99": 834.0,
+          "mean": 727.6,
+          "max": 9291.0,
+          "over": 0
+        },
+        "mean_speedup": 0.991
+      },
+      {
+        "rate": 192000,
+        "block": 32,
+        "mode": "steady",
+        "calls": 20480,
+        "baseline": {
+          "p50": 709.0,
+          "p99": 791.0,
+          "mean": 721.8,
+          "max": 9583.0,
+          "over": 0
+        },
+        "candidate": {
+          "p50": 709.0,
+          "p99": 791.0,
+          "mean": 722.4,
+          "max": 4500.0,
+          "over": 0
+        },
+        "mean_speedup": 0.999
+      }
+    ]
+  },
+  "Spread": {
+    "kernels": {
+      "baseline": {
+        "hash": "625582e23f3d049790d95f9c8d9cd51125c1c44eb373097bf5f1570011ce5ce5",
+        "bytes": 23482
+      },
+      "candidate": {
+        "hash": "c6b73c081ece916254be72a4d32491bcece5810291fa6f8a7fcfc6217cc5ac06",
+        "bytes": 23818
+      }
+    },
+    "bit_exact": true,
+    "cases": [
+      {
+        "rate": 48000,
+        "block": 128,
+        "mode": "mix",
+        "calls": 5120,
+        "baseline": {
+          "p50": 3334.0,
+          "p99": 3625.0,
+          "mean": 3347.4,
+          "max": 6167.0,
+          "over": 0
+        },
+        "candidate": {
+          "p50": 3083.0,
+          "p99": 3292.0,
+          "mean": 3069.6,
+          "max": 5166.0,
+          "over": 0
+        },
+        "mean_speedup": 1.091
+      },
+      {
+        "rate": 192000,
+        "block": 32,
+        "mode": "all",
+        "calls": 20480,
+        "baseline": {
+          "p50": 833.0,
+          "p99": 917.0,
+          "mean": 846.2,
+          "max": 3209.0,
+          "over": 0
+        },
+        "candidate": {
+          "p50": 750.0,
+          "p99": 875.0,
+          "mean": 773.4,
+          "max": 5167.0,
+          "over": 0
+        },
+        "mean_speedup": 1.094
+      },
+      {
+        "rate": 192000,
+        "block": 32,
+        "mode": "mix",
+        "calls": 20480,
+        "baseline": {
+          "p50": 834.0,
+          "p99": 1000.0,
+          "mean": 848.9,
+          "max": 6166.0,
+          "over": 0
+        },
+        "candidate": {
+          "p50": 791.0,
+          "p99": 916.0,
+          "mean": 781.9,
+          "max": 4583.0,
+          "over": 0
+        },
+        "mean_speedup": 1.086
+      },
+      {
+        "rate": 192000,
+        "block": 32,
+        "mode": "one_band",
+        "calls": 20480,
+        "baseline": {
+          "p50": 833.0,
+          "p99": 958.0,
+          "mean": 843.7,
+          "max": 3042.0,
+          "over": 0
+        },
+        "candidate": {
+          "p50": 791.0,
+          "p99": 875.0,
+          "mean": 773.0,
+          "max": 28625.0,
+          "over": 0
+        },
+        "mean_speedup": 1.091
+      },
+      {
+        "rate": 192000,
+        "block": 32,
+        "mode": "steady",
+        "calls": 20480,
+        "baseline": {
+          "p50": 834.0,
+          "p99": 917.0,
+          "mean": 854.3,
+          "max": 6666.0,
+          "over": 0
+        },
+        "candidate": {
+          "p50": 791.0,
+          "p99": 875.0,
+          "mean": 783.5,
+          "max": 7541.0,
+          "over": 0
+        },
+        "mean_speedup": 1.09
+      }
+    ]
+  },
+  "Lumen": {
+    "kernels": {
+      "baseline": {
+        "hash": "822229fb681a40a91212730b42e0fff60362a79fb8945df64486960ffe62d864",
+        "bytes": 23561
+      },
+      "candidate": {
+        "hash": "a51556b27c3e62e102412f153cfb8777985887db22dd300518dd0a012f11bb7a",
+        "bytes": 25089
+      }
+    },
+    "bit_exact": true,
+    "cases": [
+      {
+        "rate": 48000,
+        "block": 128,
+        "mode": "mix",
+        "calls": 5120,
+        "baseline": {
+          "p50": 333.0,
+          "p99": 33417.0,
+          "mean": 8211.7,
+          "max": 38875.0,
+          "over": 0
+        },
+        "candidate": {
+          "p50": 333.0,
+          "p99": 27625.0,
+          "mean": 6872.8,
+          "max": 34417.0,
+          "over": 0
+        },
+        "mean_speedup": 1.195
+      },
+      {
+        "rate": 192000,
+        "block": 32,
+        "mode": "all",
+        "calls": 20480,
+        "baseline": {
+          "p50": 83.0,
+          "p99": 32541.0,
+          "mean": 2072.2,
+          "max": 36084.0,
+          "over": 0
+        },
+        "candidate": {
+          "p50": 84.0,
+          "p99": 26917.0,
+          "mean": 1734.2,
+          "max": 36667.0,
+          "over": 0
+        },
+        "mean_speedup": 1.195
+      },
+      {
+        "rate": 192000,
+        "block": 32,
+        "mode": "mix",
+        "calls": 20480,
+        "baseline": {
+          "p50": 83.0,
+          "p99": 32500.0,
+          "mean": 2083.5,
+          "max": 68000.0,
+          "over": 0
+        },
+        "candidate": {
+          "p50": 83.0,
+          "p99": 27250.0,
+          "mean": 1728.4,
+          "max": 57250.0,
+          "over": 0
+        },
+        "mean_speedup": 1.205
+      },
+      {
+        "rate": 192000,
+        "block": 32,
+        "mode": "one_band",
+        "calls": 20480,
+        "baseline": {
+          "p50": 83.0,
+          "p99": 32625.0,
+          "mean": 2060.3,
+          "max": 44208.0,
+          "over": 0
+        },
+        "candidate": {
+          "p50": 84.0,
+          "p99": 27084.0,
+          "mean": 1720.2,
+          "max": 32625.0,
+          "over": 0
+        },
+        "mean_speedup": 1.198
+      },
+      {
+        "rate": 192000,
+        "block": 32,
+        "mode": "steady",
+        "calls": 20480,
+        "baseline": {
+          "p50": 83.0,
+          "p99": 32500.0,
+          "mean": 2062.2,
+          "max": 62458.0,
+          "over": 0
+        },
+        "candidate": {
+          "p50": 83.0,
+          "p99": 27084.0,
+          "mean": 1746.7,
+          "max": 50833.0,
+          "over": 0
+        },
+        "mean_speedup": 1.181
+      }
+    ]
+  }
+}

@@ -151,3 +151,93 @@ repeat count.
   The complete report remains on stdout.
 - **2** indicates invalid input or a failed measurement. Diagnostics go to
   stderr. Fix the cause and rerun before using the data.
+
+## Observed on the release build
+
+The [full report](../reports/benchmarks.json) covers 129 settings on
+an Apple M5 Pro running macOS 27.2.1. The table below selects fixed
+parameters at 48 kHz, 128 stereo frames. The deadline is 2,666.67 µs.
+Times are medians of three per-run statistics. Each run timed 20,000
+calls. CPU budget here means elapsed processing time divided by the
+available audio duration. Editors, host work and device scheduling are
+outside this benchmark.
+
+| Example | Mean µs | p99 µs | p99.9 µs | Mean budget | Warm render, 2 s | Uncached render, 2 s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Trace | 0.077 | 0.084 | 0.208 | 0.003% | 8.38 ms | 198.48 ms |
+| Trim | 0.097 | 0.125 | 0.208 | 0.004% | 8.36 ms | 200.29 ms |
+| Sideways | 0.122 | 0.125 | 0.209 | 0.005% | 8.25 ms | 205.45 ms |
+| Pulse | 0.457 | 0.542 | 0.667 | 0.017% | 8.82 ms | 239.23 ms |
+| Filter | 0.588 | 0.666 | 0.750 | 0.022% | 8.51 ms | 212.61 ms |
+| Parallax | 4.718 | 5.917 | 8.750 | 0.177% | 11.97 ms | 279.92 ms |
+| Lumen | 6.261 | 25.916 | 46.959 | 0.235% | 13.23 ms | 355.16 ms |
+| Ember | 7.732 | 8.542 | 13.291 | 0.290% | 13.29 ms | 286.73 ms |
+
+The two render columns include starting a new CLI process and writing the
+file. The cache stores compiled DSP. The warm runs still render the full
+input. Checking these eight programs used 2.99–3.27 ms at the median,
+including process startup.
+
+### Misses and repeatability
+
+Across all 7,740,000 calls, the slowest mean was 1.965% of its budget and
+the largest per-run p99.9 was 27.925%. There were zero DSP faults.
+**One elapsed call exceeded its deadline.** Ember, automated at 96 kHz and
+256 frames, reached 4.448 ms against 2.667 ms available. The same cell
+peaked at 154 and 96 µs in the two other passes. A [follow-up with both
+clocks](../verification/callbacks/README.md) repeated that workload for
+640,000 calls without another overrun. The original cause is unknown.
+
+The [instrumented host](../verification/host/EDITORS.md) separately measures
+time spent in the plugin, worker start delay, editor overhead, exact monitor
+coverage and C++ allocation events. A zero result in one test does not
+establish that an arbitrary session will be glitch-free.
+
+### Reducing long spectral calls
+
+For the [paired schedule measurement](../reports/deadlines.json) we used
+the Lumen detector with an 8,192-point transform and moved controls every
+block. At 192 kHz with 32 frames, one block lasts 166.67 µs.
+
+| Schedule | Mean µs | p99.9 µs | Maximum µs | Extra samples | Misses |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Ordinary | 1.794 | 113.709 | 130.958 | 0 | 0 |
+| `spread` | 1.884 | 22.270 | 75.375 | 256 | 0 |
+
+The mean alone hides a periodic burst. `spread` reduces the observed
+p99.9 by 80.4% at the cost of 1.33 ms additional latency at this rate.
+It uses roughly 5% more processing time on average. The audio preflight
+matched after compensation. Lumen itself uses 2,048 points. See the
+[transform schedule](SPECTRAL.md#budgeting-a-spectral-processor).
+
+```sh
+python3 -B verification/spectral/bench.py --wave target/release/wave \
+  --spread --automate --cases Lumen Identity Stress --rates 48000 192000 \
+  --blocks 32 --iterations 32768 --repeat 4 --json
+```
+
+### Paired optimization checks
+
+[Stereo linking](../verification/controls/README.md) reuses work for
+identical operations on the two channels. At 192 kHz and 32 frames with
+every Lumen parameter moving, mean time fell from 1.993 to 1.673 µs and
+p99 fell from 31.458 to 26.041 µs. These are medians across nine repeats.
+All four fixtures passed bitwise preflight checks.
+
+The [first paired run](../reports/linked.json) included 368,640 calls per
+build and one late result on the new build in the Bank single-band case.
+The [longer run](../reports/linked-long.json) included 1,327,104 calls per
+build and three misses on the previous build versus four on the new build.
+The single-band outlier did not repeat. The matrices exercise workloads
+beyond the packaged examples. Do not add these misses to the release
+matrix or infer a change in deadline reliability from a handful of events.
+
+### Authoring speed
+
+[The editor benchmark](../reports/lsp.json) reported 0.110 ms for
+definition, 0.112 ms for hover, 0.128 ms for semantic tokens and 0.261 ms
+for completion at the median of 100 warm stdio requests each.
+[Six layout checks](../reports/layout-speed.json) took 545 ms in one
+WebKit session versus 2,140 ms with six launches. See [analysis
+turnaround and token costs](CONTEXT.md#latency-of-a-real-recording) for
+end-to-end measurements including WAV and PNG I/O.

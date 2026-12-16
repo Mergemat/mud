@@ -46,6 +46,31 @@ an oscillator, a nonlinear function and a filter chosen by the author.
 A spectral editor can draw a custom curve or a ray-marched scene. Neither
 requires Wave to define a preset sound or a visual theme.
 
+## Editor bridge
+
+The view is an author-controlled document. It can draw a blank canvas,
+build controls from plain DOM elements, render a shader or supply its own
+graphics framework. Wave does not style the document. Omitting the view
+provides plain controls. See [the API](../guide/views.md) and generate a
+project-specific type declaration with `wave ui Name.wave --out Wave.d.ts`.
+
+- Send gestures in parameter units. The bridge owns host normalization,
+  automation notifications and delivery of restored values. The view
+  chooses precision, gestures and drawing.
+- For a calibrated overlay, subscribe to `Wave.onSpectrum`. It measures
+  stereo power on latency-aligned audio. The 2,049 bins extend from DC
+  through the host's Nyquist frequency. `delta` measures the change seen
+  at the output. Only the DSP knows its internal control signal.
+- For another transform or a phase display, use `Wave.onAudio`. Each
+  channel has 4,096 samples at the host rate. Use the sample clock and
+  discontinuity flags when maintaining history. The display can skip
+  intervals, especially if JavaScript stalls. The small scope trace is
+  suitable for drawing a waveform. Computing an FFT from it mislabels
+  frequencies. For an exhaustive measurement, analyze a saved render.
+- The view never owns audio scheduling or DSP state. Unsubscribe when a
+  display is hidden. Test through `wave snapshot` with a real input,
+  `wave validate Name.wave --editor` and a playable web export.
+
 ## What stays internal
 
 - Code generation, native ABI, include layout, FFT scheduling, buffer

@@ -1,6 +1,6 @@
 {
   "schema": "wave.layouts.v1",
-  "wave_sha256": "4d9b7e7690f533a80ebd913471d494afa6bfd9ea0856793e559eff223a95946d",
+  "wave_sha256": "e82a512744f16d5d72baed815797d5ee411e0f8e43e73eca7e6d0d82a2696a38",
   "sizes": [
     "640x400",
     "900x560",
@@ -10,60 +10,60 @@
     "800x520"
   ],
   "median_ms": {
-    "separate": 1849.6,
-    "one_session": 500.0
+    "separate": 2140.3,
+    "one_session": 545.0
   },
   "runs": {
     "separate": [
       {
-        "ms": 1824.2,
+        "ms": 2079.4,
         "bytes": 264,
         "checked": 114
       },
       {
-        "ms": 1841.5,
+        "ms": 2140.3,
         "bytes": 264,
         "checked": 114
       },
       {
-        "ms": 1883.5,
+        "ms": 2141.6,
         "bytes": 264,
         "checked": 114
       },
       {
-        "ms": 1891.3,
+        "ms": 2173.9,
         "bytes": 264,
         "checked": 114
       },
       {
-        "ms": 1849.6,
+        "ms": 2040.4,
         "bytes": 264,
         "checked": 114
       }
     ],
     "one_session": [
       {
-        "ms": 483.0,
+        "ms": 545.0,
         "bytes": 45,
         "checked": 114
       },
       {
-        "ms": 500.0,
+        "ms": 541.4,
         "bytes": 45,
         "checked": 114
       },
       {
-        "ms": 482.4,
+        "ms": 561.8,
         "bytes": 45,
         "checked": 114
       },
       {
-        "ms": 509.7,
+        "ms": 564.0,
         "bytes": 45,
         "checked": 114
       },
       {
-        "ms": 508.6,
+        "ms": 544.1,
         "bytes": 45,
         "checked": 114
       }
