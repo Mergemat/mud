@@ -2,6 +2,7 @@
 
 import argparse
 from array import array
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -68,13 +69,13 @@ int main(int argc, char** argv) {
 """
 
 
-def fixture(name, work):
+def fixture(name, work, examples=ROOT/"examples"):
     if name == "Lumen":
-        return ROOT / "examples/Lumen.wave"
+        return examples / "Lumen.wave"
     if name != "Stress":
         return HERE / f"{name}.wave"
     # Run Lumen's exact detector and state updates at the maximum transform size.
-    source = ROOT / "examples/lumen"
+    source = examples / "lumen"
     model = (source / "Model.wave").read_text()
     body = (source / "Processor.wave").read_text()
     if body.count("spectral 2048") != 1:
@@ -146,6 +147,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wave", type=Path, default=ROOT / "target/release/wave")
     parser.add_argument("--baseline", type=Path, help="Earlier Wave binary for paired measurements")
+    parser.add_argument("--baseline-examples", type=Path, help="Earlier examples directory for Lumen and Stress")
     parser.add_argument("--cases", nargs="+", choices=("Lumen", "Identity", "Stress", "Complex", "Gain"),
                         default=["Lumen", "Identity", "Stress"])
     parser.add_argument("--rates", nargs="+", type=int, default=[48000, 192000])
@@ -162,6 +164,13 @@ def main():
     cxx = os.environ.get("WAVE_CXX", "clang++")
     binaries = {"baseline": args.baseline.resolve()} if args.baseline else {}
     binaries["current"] = args.wave.resolve()
+    if args.baseline_examples and not args.baseline:
+        parser.error("--baseline-examples requires --baseline")
+    examples = {key: args.baseline_examples.resolve() if key=="baseline" and args.baseline_examples
+                else ROOT / "examples" for key in binaries}
+    versions = {key: dict(wave_sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),
+                          lumen_sha256=hashlib.sha256((examples[key]/"lumen/Processor.wave").read_bytes()).hexdigest())
+                for key,exe in binaries.items()}
     rows = []
     with tempfile.TemporaryDirectory(prefix="wave-hop-") as tmp:
         for name in dict.fromkeys(args.cases):
@@ -169,9 +178,11 @@ def main():
             fft = None
             work = Path(tmp) / name
             work.mkdir()
-            source = fixture(name, work)
             for key, wave in binaries.items():
-                n, programs[key] = compile_case(wave, source, work / key, cxx)
+                path = work / key
+                path.mkdir()
+                source = fixture(name, path, examples[key])
+                n, programs[key] = compile_case(wave, source, path / "product", cxx)
                 if not n or (fft is not None and fft != n):
                     parser.error(f"Unexpected transform size for {name}")
                 fft = n
@@ -180,7 +191,7 @@ def main():
                     rows.append(paired(name, programs, fft, rate, block, args))
     if args.json:
         print(json.dumps(dict(iterations=args.iterations, repeats=args.repeat, automated=args.automate,
-                              platform=platform.machine(), flags=FLAGS,
+                              platform=platform.machine(), flags=FLAGS, versions=versions,
                               compiler=subprocess.check_output([cxx, "--version"], text=True).splitlines()[0],
                               results=rows), allow_nan=False))
     else:

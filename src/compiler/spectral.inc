@@ -125,7 +125,7 @@
             const bool invalid = exponent == 0x7f800000u;
             faults += std::uint64_t(invalid);
             const float finite = exponent == 0 || invalid ? 0.f : index;
-            const float x = std::clamp(finite, 0.f, float(n / 2));
+            const float x = std::fmin(std::fmax(finite, 0.f), float(n / 2));
             const int i = int(x);
             const float a = source[i].channel[c].*Field;
             const float b = source[i + 1].channel[c].*Field;
@@ -145,11 +145,17 @@
         void inverse() noexcept {
             fft<true, 1>();
             // The four overlapping squared Hann windows sum to exactly 3/2.
-            for (int i = 0; i < n; ++i) {
-                auto& v = overlap[(cursor + i) & (n - 1)];
-                const float w = hann[i] * (2.f / 3.f);
-                v.r += w * lanes[i];
-                v.i += w * lanes[n + i];
-            }
+            // Split at the ring wrap so both spans use contiguous loads and
+            // stores. This keeps the accumulation order and permits SIMD.
+            const auto add = [&](int from, int count, int dest) {
+                for (int i = 0; i < count; ++i) {
+                    auto& v = overlap[dest + i];
+                    const float w = hann[from + i] * (2.f / 3.f);
+                    v.r += w * lanes[from + i];
+                    v.i += w * lanes[n + from + i];
+                }
+            };
+            add(0, n - cursor, cursor);
+            add(n - cursor, cursor, 0);
         }
     } sp;

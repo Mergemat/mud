@@ -30,7 +30,10 @@ spectral 2048 {
     let distance = abs(log2(max(frequency, 20Hz) / focus)) / span;
     let zone = 1 - smoothstep(distance);
     let target = gate * prominence * zone;
-    let rate = select(target > reduction, 9ms, release);
-    reduction = lerp(reduction, target, 1 - exp(-(hop / rate)));
+    // Only the choice varies by bin. Reuse both coefficients across the hop.
+    let attackFactor = 1 - exp(-(hop / 9ms));
+    let releaseFactor = 1 - exp(-(hop / release));
+    let factor = select(target > reduction, attackFactor, releaseFactor);
+    reduction = lerp(reduction, target, factor);
     mask = lerp(1, gain(-depth * reduction), mix);
 }
