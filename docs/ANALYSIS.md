@@ -271,3 +271,18 @@ Both use half-open intervals in seconds. Start and end round independently to th
 `probe` restarts each condition (rate, input level, parameter settings and isolated frequency or chord). It runs through gaps, and fits each region against the original time origin. Tone fits describe an excitation. Use `--together` to test interactions. Pick frequencies common to all rates and resolvable in the shortest interval. The report covers up to 1024 rows, the plot up to eight overlaid series. See [probe verification](../verification/probe/README.md).
 
 `compare` examines two aligned files. `windows` reports RMS gain in dB from raw B/A. Stereo averages power across channels. Mid and side use (L+R)/2 and (L−R)/2. Use `correlation` (normalized dot product) and `difference_dbfs` to see phase or polarity changes. If either signal has zero energy the gain and correlation are null. A vanishing residual has `difference_rms` of 0 and null `difference_dbfs`. The compact `table` keeps local changes together. `--fields windows.0.start_frame,windows.0.end_frame,windows.0.left_gain_db` retrieves unrounded values.
+
+
+## Read a column
+
+Select arrays by name to keep the original values and omit everything else.
+
+```sh
+wave spectrogram wet.wav --at 0.2,0.4 --hz 80,440,3000,16000 --json --fields points.time_s,points.hz,points.dbfs
+wave spectrum wet.wav --channel stereo --hz 80,440,16000 --json --fields points.hz,points.rl_phase_deg,points.coherence
+wave inspect Echo.wave --json --fields params.id,params.default
+```
+
+A dotted name after an array of objects maps over records in input order. An integer selects exactly one item. Values can be null. A missing field anywhere in a populated column reports the row. Empty arrays return empty columns. For an oversized set of equal-length columns, bounded JSON emits a shared prefix with `truncated` and `rows_omitted` when those keys fit. Check `truncated` before using a bounded reply as a whole dataset. Add `--full` alongside `--fields` if the complete projection is required.
+
+When only cells or metadata are requested, the STFT skips unneeded FFT windows. For example, `--fields dbfs.13.320` computes window 13 using the same hop and calibration as a full report. A plot, `--save`, or a global summary still scans the whole signal. The [timing harness](../verification/context/indexed.py) measures process-level costs against commit `7a39bcc`. The [report](../reports/indexed.json) compares identical stdout, including full precision for indexed cells.

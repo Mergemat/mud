@@ -3,23 +3,61 @@ use super::Action;
 use serde_json::Value;
 use std::{fmt::Write, path::Path};
 
-fn show(n: &Value) -> String {
-    match n {
-        Value::String(s) => s.clone(),
-        Value::Null => String::from("–"),
-        Value::Bool(b) => b.to_string(),
-        Value::Number(n) => n
-            .to_string()
-            .strip_suffix(".0")
-            .map(str::to_owned)
-            .unwrap_or_else(|| n.to_string()),
-        Value::Array(a) => a.iter().map(show).collect::<Vec<_>>().join(" "),
-        Value::Object(o) => o
-            .iter()
-            .map(|(k, v)| format!("{k}={}", show(v)))
-            .collect::<Vec<_>>()
-            .join("  "),
+fn append(v: &Value, out: &mut String, limit: usize) {
+    match v {
+        Value::String(s) => out.push_str(s),
+        Value::Null => out.push('–'),
+        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Value::Number(n) => {
+            let s = n.to_string();
+            out.push_str(s.strip_suffix(".0").unwrap_or(&s));
+        }
+        Value::Array(a) => {
+            for (i, x) in a.iter().enumerate() {
+                if out.len() > limit {
+                    break;
+                }
+                if i > 0 {
+                    out.push(' ');
+                }
+                append(x, out, limit);
+            }
+        }
+        Value::Object(o) => {
+            for (i, (key, x)) in o.iter().enumerate() {
+                if out.len() > limit {
+                    break;
+                }
+                if i > 0 {
+                    out.push_str("  ");
+                }
+                let _ = write!(out, "{key}=");
+                append(x, out, limit);
+            }
+        }
     }
+}
+
+fn show(v: &Value) -> String {
+    let mut out = String::new();
+    append(v, &mut out, usize::MAX);
+    out
+}
+
+/// Stop at the first overflow. fit() handles the final line and UTF-8 boundary.
+pub fn selected(v: &Value, keys: &str, limit: usize) -> String {
+    let mut out = String::new();
+    for key in keys.split(',').map(str::trim) {
+        if out.len() > limit {
+            break;
+        }
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        let _ = write!(out, "{key}  ");
+        append(&v[key], &mut out, limit);
+    }
+    out
 }
 fn val(v: &Value, key: &str) -> String {
     show(&v[key])
@@ -97,16 +135,8 @@ pub fn fit(mut s: String, budget: usize) -> String {
     s.push_str(suffix);
     s
 }
-pub fn format(action: &Action, v: &Value, fields: Option<&str>, full: bool) -> String {
+pub fn format(action: &Action, v: &Value, full: bool) -> String {
     use Action::*;
-    if let Some(keys) = fields {
-        return keys
-            .split(',')
-            .map(|k| k.trim())
-            .map(|k| format!("{k}  {}", show(&v[k])))
-            .collect::<Vec<_>>()
-            .join("\n");
-    }
     if full {
         return all(v);
     }

@@ -19,7 +19,8 @@ pub use difference::{DifferenceMap, difference_map};
 pub use dynamics::{compare_window, meter_history};
 pub use focus::{focus_stats, isolate};
 pub use spectral::{
-    STEREO_FIELDS, TimeQuery, response, spectrogram, spectrum, stereo_spectrum, time_map,
+    STEREO_FIELDS, TimeDetail, TimeQuery, response, spectrogram, spectrum, stereo_spectrum,
+    time_map,
 };
 pub use temporal::period_metrics;
 pub use tones::{carriers, harmonics};

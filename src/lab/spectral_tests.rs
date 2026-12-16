@@ -337,20 +337,42 @@ fn detail_is_bounded_at_all_rates_and_grids() {
 
 #[test]
 fn exact_projection_matches_full_map_and_long_default_hop_is_bounded() {
-    use super::{TimeQuery, time_map};
+    use super::{TimeDetail, TimeQuery, time_map};
     let x = (0..1_100_001)
         .map(|i| ((i as f64) * 0.415).sin() as f32)
         .collect::<Vec<_>>();
     let q = |dense| TimeQuery {
         at: &[3.121, 0., 3., 22.91],
         hz: &[0., 1500., 22318., 24000.],
-        dense,
+        detail: if dense {
+            TimeDetail::Full
+        } else {
+            TimeDetail::Summary
+        },
         ..Default::default()
     };
     let compact = time_map(&x, RATE, 1024, q(false)).unwrap();
     let dense = time_map(&x, RATE, 1024, q(true)).unwrap();
     assert_eq!(compact["summary"], dense["summary"]);
     assert_eq!(compact["points"], dense["points"]);
+    let last = dense["frames"].as_u64().unwrap() as usize - 1;
+    let rows = [last, 0, 4, last];
+    let sparse = time_map(
+        &x,
+        RATE,
+        1024,
+        TimeQuery {
+            detail: TimeDetail::Rows(&rows),
+            ..q(false)
+        },
+    )
+    .unwrap();
+    assert_eq!(sparse["points"], dense["points"]);
+    assert!(sparse.get("summary").is_none());
+    assert!(sparse["dbfs"][2].is_null());
+    for index in rows {
+        assert_eq!(sparse["dbfs"][index], dense["dbfs"][index]);
+    }
     assert!(compact.get("dbfs").is_none());
     assert!(compact["hop"].as_u64().unwrap() > 256);
     assert!(compact["frames"].as_u64().unwrap() * 513 <= 2_000_000);

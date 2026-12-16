@@ -16,7 +16,7 @@ pub struct Display {
     /// Write the full JSON result to a file, keep stdout short
     #[arg(long, global = true)]
     save: Option<PathBuf>,
-    /// Comma-separated fields, e.g. rate,metrics.peak
+    /// Select values or columns, e.g. points.hz,points.dbfs or points.0.hz
     #[arg(long, global = true)]
     fields: Option<String>,
     /// Maximum bytes on stdout. Ignored with --full
@@ -33,11 +33,30 @@ pub struct Display {
 /// compact output (e.g. decay_ms.db60) is also a valid selector. Materialize
 /// that projection once and only on a lookup miss.
 fn select(value: &Value, fields: &str) -> Result<Value> {
-    fn lookup<'a>(value: &'a Value, key: &str) -> Result<&'a Value> {
-        let mut v = value;
-        for part in key.split('.') {
+    fn lookup(mut v: &Value, key: &str, mut path: &str) -> Result<Value> {
+        loop {
+            let (part, rest) = path.split_once('.').unwrap_or((path, ""));
             v = match v {
-                Value::Array(a) => part.parse::<usize>().ok().and_then(|i| a.get(i)),
+                Value::Array(rows) => match part.parse::<usize>() {
+                    Ok(i) => rows.get(i),
+                    // A name on an array of records selects the same field
+                    // on every record. Preserve order, nulls and row count.
+                    Err(_) if rows.first().is_none_or(Value::is_object) => {
+                        let column = rows
+                            .iter()
+                            .enumerate()
+                            .map(|(i, row)| {
+                                ensure!(
+                                    row.is_object(),
+                                    "unknown field {key}. Row {i} is not a record"
+                                );
+                                lookup(row, key, path).with_context(|| format!("row {i}"))
+                            })
+                            .collect::<Result<Vec<_>>>()?;
+                        return Ok(Value::Array(column));
+                    }
+                    Err(_) => None,
+                },
                 _ => v.get(part),
             }
             .with_context(|| {
@@ -53,21 +72,24 @@ fn select(value: &Value, fields: &str) -> Result<Value> {
                 };
                 format!("unknown field {key}. {hint}")
             })?;
+            if rest.is_empty() {
+                return Ok(v.clone());
+            }
+            path = rest;
         }
-        Ok(v)
     }
     let mut result = json!({"ok":true});
     let mut compact = None;
     for key in fields.split(',').map(str::trim) {
-        let found = lookup(value, key).or_else(|e| {
+        let found = lookup(value, key, key).or_else(|e| {
             let brief = compact.get_or_insert_with(|| {
                 let mut brief = value.clone();
                 shrink(&mut brief);
                 brief
             });
-            lookup(brief, key).map_err(|_| e)
+            lookup(brief, key, key).map_err(|_| e)
         })?;
-        result[key] = found.clone();
+        result[key] = found;
     }
     Ok(result)
 }
@@ -485,6 +507,63 @@ fn shrink(v: &mut Value) {
     }
 }
 
+/// Keep explicitly requested columns aligned when they exceed the budget.
+/// Otherwise a prefix of one column and a whole second column can look paired.
+fn column_prefix(
+    v: &mut Value,
+    budget: usize,
+    size: &mut impl FnMut(&Value) -> usize,
+) -> Option<Value> {
+    let mut names = Vec::new();
+    let mut count = None;
+    for (key, column) in v.as_object()? {
+        if key == "ok" || key == "saved" {
+            continue;
+        }
+        let n = column.as_array()?.len();
+        if count.is_some_and(|old| old != n) {
+            return None;
+        }
+        count = Some(n);
+        names.push(key.clone());
+    }
+    let count = count?;
+    if count == 0 || names.len() < 2 {
+        return None;
+    }
+    let mut out =
+        json!({"ok":true,"truncated":true,"hint":"--full with --fields","rows_omitted":count});
+    for name in &names {
+        out[name] = json!([]);
+    }
+    if let Some(saved) = v.get("saved") {
+        out["saved"] = saved.clone();
+    }
+    let mut bytes = size(&out);
+    if bytes >= budget {
+        return None;
+    }
+    let mut kept = 0;
+    for i in 0..count {
+        for name in &names {
+            bytes += usize::from(i > 0) + size(&v[name][i]);
+            if bytes >= budget {
+                break;
+            }
+        }
+        if bytes >= budget {
+            break;
+        }
+        kept += 1;
+    }
+    for name in names {
+        v[&name].as_array_mut()?.truncate(kept);
+        out[&name] = v[&name].take();
+    }
+    out["rows_omitted"] = json!(count - kept);
+    Some(out)
+}
+
 impl Display {
     pub fn protect_input(&self, input: &Path) -> Result<()> {
         if let Some(path) = &self.save {
@@ -502,6 +581,25 @@ impl Display {
                     .any(|s| s.trim().split('.').next() == Some(key))
             })
     }
+    /// Numeric matrix selectors can use just the named STFT windows.
+    /// Saving a report, requesting the full matrix or a whole-file statistic
+    /// always takes precedence. Other fields are metadata and --at points.
+    pub fn time_rows(&self) -> Option<Vec<usize>> {
+        if self.save.is_some() {
+            return None;
+        }
+        let mut rows = vec![];
+        for key in self.fields.as_ref()?.split(',').map(str::trim) {
+            let mut path = key.split('.');
+            match path.next()? {
+                "dbfs" => rows.push(path.next()?.parse().ok()?),
+                "summary" | "arrays_omitted" => return None,
+                _ => (),
+            }
+        }
+        Some(rows)
+    }
+
     /// An explicit field outside the selection, file or full report always
     /// wins over a focused query, even in combination with a byte budget.
     pub fn can_limit_to(&self, fields: &[&str]) -> bool {
@@ -534,6 +632,27 @@ impl Display {
         }
         Ok(())
     }
+    fn project(&self, mut v: Value) -> Result<Value> {
+        let Some(keys) = &self.fields else {
+            if let Some(path) = &self.save {
+                write_file(path, serde_json::to_vec(&v)?)?;
+            }
+            return Ok(v);
+        };
+        let key = keys.trim();
+        if self.save.is_none() && !key.contains([',', '.']) && v.get(key).is_some() {
+            // A raw matrix can be millions of values. Move it when possible.
+            let mut selection = json!({"ok": true});
+            selection[key] = v[key].take();
+            return Ok(selection);
+        }
+        let selection = select(&v, keys)?;
+        if let Some(path) = &self.save {
+            write_file(path, serde_json::to_vec(&v)?)?;
+        }
+        Ok(selection)
+    }
+
     pub fn print(&self, action: &Action, value: Value, out: &mut impl Write) -> Result<()> {
         if self.json {
             let data = self.present(value)?;
@@ -541,18 +660,13 @@ impl Display {
             out.write_all(b"\n")?;
             return Ok(());
         }
-        let selected;
-        let v = if let Some(keys) = &self.fields {
-            selected = select(&value, keys)?;
-            &selected
-        } else {
-            &value
-        };
-        if let Some(path) = &self.save {
-            write_file(path, serde_json::to_vec(&value)?)?;
-        }
+        let v = self.project(value)?;
         if !self.quiet {
-            let mut s = crate::text::format(action, v, self.fields.as_deref(), self.full);
+            let budget = if self.full { usize::MAX } else { self.budget };
+            let mut s = match &self.fields {
+                Some(keys) => crate::text::selected(&v, keys, budget),
+                None => crate::text::format(action, &v, self.full),
+            };
             if !self.full
                 && self.fields.is_none()
                 && let Some(p) = v["plot"].as_str()
@@ -565,19 +679,13 @@ impl Display {
                 }
                 s.push_str(&format!("saved {}", p.display()));
             }
-            let budget = if self.full { usize::MAX } else { self.budget };
             out.write_all(crate::text::fit(s, budget).as_bytes())?;
         }
         Ok(())
     }
 
-    pub fn present(&self, mut v: Value) -> Result<Value> {
-        if let Some(p) = &self.save {
-            write_file(p, serde_json::to_vec(&v)?)?;
-        }
-        if let Some(fields) = &self.fields {
-            v = select(&v, fields)?;
-        }
+    pub fn present(&self, v: Value) -> Result<Value> {
+        let mut v = self.project(v)?;
         if let Some(p) = &self.save {
             v["saved"] = json!(p);
         }
@@ -588,8 +696,24 @@ impl Display {
         if self.fields.is_none() {
             shrink(&mut v);
         }
-        if serde_json::to_vec(&v)?.len() < self.budget {
+        // Stop measuring at the user's byte budget. Never allocate a serialized
+        // copy of a multi-million-cell array just to find out that it won't fit.
+        let mut scratch = vec![0u8; self.budget - 1];
+        let mut size = |value: &Value| {
+            let mut remaining = &mut scratch[..];
+            if serde_json::to_writer(&mut remaining, value).is_err() {
+                self.budget
+            } else {
+                self.budget - 1 - remaining.len()
+            }
+        };
+        if size(&v) < self.budget {
             return Ok(v);
+        }
+        if self.fields.is_some()
+            && let Some(prefix) = column_prefix(&mut v, self.budget, &mut size)
+        {
+            return Ok(prefix);
         }
         let mut result =
             json!({"ok":true,"truncated":true,"hint":"--fields KEY or --save result.json"});
@@ -693,11 +817,11 @@ impl Display {
                 // large arrays while looking for a suitable length.
                 if let Value::Array(mut items) = val {
                     result[key] = json!([]);
-                    let base = serde_json::to_vec(&result)?.len();
+                    let base = size(&result);
                     let mut bytes = base;
                     let mut n = 0;
                     for item in &items {
-                        bytes += usize::from(n > 0) + serde_json::to_vec(item)?.len();
+                        bytes += usize::from(n > 0) + size(item);
                         if bytes >= self.budget {
                             break;
                         }
@@ -711,7 +835,7 @@ impl Display {
                     }
                 } else {
                     result[key] = val;
-                    if serde_json::to_vec(&result)?.len() >= self.budget {
+                    if size(&result) >= self.budget {
                         result.as_object_mut().unwrap().remove(key);
                     }
                 }
@@ -720,10 +844,10 @@ impl Display {
         obj.remove("truncated");
         obj.remove("hint");
         let mut keys: Vec<_> = obj.keys().cloned().collect();
-        keys.sort_by_key(|k| obj[k].to_string().len());
+        keys.sort_by_cached_key(|k| size(&obj[k]));
         for key in keys {
             result[&key] = obj.remove(&key).unwrap();
-            if serde_json::to_vec(&result)?.len() >= self.budget {
+            if size(&result) >= self.budget {
                 result.as_object_mut().unwrap().remove(&key);
                 break;
             }

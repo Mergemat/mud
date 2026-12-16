@@ -265,7 +265,7 @@ pub fn spectrogram(samples: &[f32], rate: u32, fft_size: usize, hop: usize) -> R
         fft_size,
         TimeQuery {
             hop: Some(hop),
-            dense: true,
+            detail: TimeDetail::Full,
             ..Default::default()
         },
     )
@@ -281,7 +281,19 @@ pub struct TimeQuery<'a> {
     pub hop: Option<usize>,
     pub at: &'a [f64],
     pub hz: &'a [f64],
-    pub dense: bool,
+    pub detail: TimeDetail<'a>,
+}
+
+/// Choose the measurements to compute, independently of how they are printed.
+#[derive(Default, Clone, Copy)]
+pub enum TimeDetail<'a> {
+    /// Global statistics and requested points.
+    #[default]
+    Summary,
+    /// Statistics, points and every matrix cell.
+    Full,
+    /// Requested points and only these matrix rows, without global statistics.
+    Rows(&'a [usize]),
 }
 
 pub fn time_map(
@@ -341,12 +353,31 @@ pub fn time_map(
         (samples.len() - width) / limit + 1
     );
     let window = hann(width);
-    let grid = reports::Grid::new(rate, fft_size, &window);
-    let mut timeline = reports::Timeline::new(grid, frames, hop);
+    let coherent = window.iter().sum::<f64>();
+    let mut selected = match query.detail {
+        TimeDetail::Rows(rows) => rows.to_vec(),
+        _ => vec![],
+    };
+    selected.sort_unstable();
+    selected.dedup();
+    if let Some(&missing) = selected.last().filter(|&&i| i >= frames) {
+        return Err(anyhow::anyhow!(
+            "unknown field dbfs.{missing}. Array has {frames} rows"
+        ));
+    }
+    let mut selected = selected.into_iter().peekable();
+    let dense = matches!(query.detail, TimeDetail::Full);
+    let mut timeline = (!matches!(query.detail, TimeDetail::Rows(_)))
+        .then(|| reports::Timeline::new(reports::Grid::new(rate, fft_size, &window), frames, hop));
     let mut fft = Transform::new(fft_size);
-    let mut dbfs = Vec::with_capacity(if query.dense { frames } else { 0 });
+    let mut dbfs = Vec::with_capacity(if dense { frames } else { 0 });
     let mut power = vec![0.; columns];
     for index in 0..frames {
+        let wanted = requests.peek().is_some_and(|q| q.0 == index);
+        let write_row = dense || selected.next_if_eq(&index).is_some();
+        if timeline.is_none() && !wanted && !write_row {
+            continue;
+        }
         let start = index * hop;
         if let Some(r) = query.right {
             fft.stereo(samples, r, &window, start);
@@ -360,18 +391,23 @@ pub fn time_map(
                 *x = z.norm_sqr();
             }
         }
-        let wanted = requests.peek().is_some_and(|q| q.0 == index);
-        let row = timeline.row(&power, query.dense || wanted);
+        if let Some(history) = &mut timeline {
+            history.record(&power);
+        }
+        let cell = |k: usize| Value::from(db(amplitude(power[k].sqrt(), k, fft_size, coherent)));
         if wanted {
             while let Some((_, bin, t, f, slot)) = requests.next_if(|q| q.0 == index) {
                 points[slot] = json!({"requested_s":t,"requested_hz":f,"frame":index,"bin":bin,
                     "time_s":(start as f64+0.5*width as f64)/sr,"hz":bin as f64*bin_hz,
-                    "dbfs":row[bin],"start_s":start as f64/sr,"end_s":(start+width) as f64/sr,
+                    "dbfs":cell(bin),"start_s":start as f64/sr,"end_s":(start+width) as f64/sr,
                     "covered":t>=start as f64/sr&&t<((start+width) as f64/sr)});
             }
         }
-        if query.dense {
-            dbfs.push(row);
+        if write_row {
+            // Keep source indices for ordinary dotted selectors. Unselected
+            // rows never hold amplitudes, even if the last window is queried.
+            dbfs.resize(index, Value::Null);
+            dbfs.push(Value::Array((0..columns).map(cell).collect()));
         }
     }
     let mut result = json!({
@@ -382,7 +418,9 @@ pub fn time_map(
         "hop": hop, "hop_seconds": hop as f64 / f64::from(rate),
         "unused_tail_frames": samples.len() - ((frames-1)*hop + width)
     });
-    result["summary"] = timeline.finish();
+    if let Some(history) = timeline {
+        result["summary"] = history.finish();
+    }
     result["gap_frames"] = json!(if frames > 1 {
         hop.saturating_sub(width)
     } else {
@@ -392,7 +430,7 @@ pub fn time_map(
     if !points.is_empty() {
         result["points"] = Value::Array(points);
     }
-    if query.dense {
+    if !dbfs.is_empty() {
         result["dbfs"] = Value::Array(dbfs);
     } else {
         result["arrays_omitted"] = json!(true);

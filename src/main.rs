@@ -793,6 +793,7 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             } else {
                 (channel(&a, ch)?, None)
             };
+            let rows = display.time_rows();
             let v = lab::time_map(
                 signal,
                 a.rate,
@@ -802,7 +803,12 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
                     hop: *hop,
                     at,
                     hz,
-                    dense: plot.is_some() || display.needs("dbfs"),
+                    detail: match (plot, rows.as_deref()) {
+                        (Some(_), _) => lab::TimeDetail::Full,
+                        (_, Some(indices)) => lab::TimeDetail::Rows(indices),
+                        _ if display.needs("dbfs") => lab::TimeDetail::Full,
+                        _ => lab::TimeDetail::Summary,
+                    },
                 },
             )?;
             with_plot(v, &[], file, ch, plot.as_deref(), |file, v, ch, path| {

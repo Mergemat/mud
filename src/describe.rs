@@ -48,7 +48,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "spectrum" => (
             "WAV --against dry.wav --fft 8192 --plot peaks.png",
-            "Hann-window power average and maximum hold. Spectrum covers DC to Nyquist. --hz 3000,16000 selects nearest bins under points with dbfs, hold_dbfs and delta_db against a reference. One --hz gives scalars. summary.peaks contains interpolated frequencies and levels. summary.band_power_pct, centroid_hz, rolloff_95_hz, flatness. Raw hz, dbfs, hold_dbfs, reference. Left by default. --channel stereo adds left_dbfs, right_dbfs, mid_dbfs, side_dbfs, rl_phase_deg (R−L), coherence (magnitude squared), mono_loss_db, mono_null and stereo.worst_fold. Coherence needs two full FFT lengths.",
+            "Hann-window power average and maximum hold. Spectrum covers DC to Nyquist. --hz 3000,16000 selects nearest bins. --fields points.hz,points.dbfs,points.hold_dbfs or points.delta_db against a reference. One --hz gives scalars. summary.peaks contains interpolated frequencies and levels. summary.band_power_pct, centroid_hz, rolloff_95_hz, flatness. Raw hz, dbfs, hold_dbfs, reference. Left by default. --channel stereo adds left_dbfs, right_dbfs, mid_dbfs, side_dbfs, rl_phase_deg (R−L), coherence (magnitude squared), mono_loss_db, mono_null and stereo.worst_fold. Coherence needs two full FFT lengths.",
         ),
         "spectrogram" => (
             "WAV --fft 2048 --at 0.5,1 --hz 3000,16000 --plot time.png",
@@ -157,7 +157,6 @@ pub fn describe(name: &str) -> Result<Value> {
                 topic: Some(name.to_owned()),
             },
             &data,
-            None,
             false,
         );
         return Ok(json!({"command":name,"text":msg,"topic":data}));
@@ -209,7 +208,7 @@ pub(crate) fn command_help(name: &str) -> Result<Value> {
             .join(" ")
     };
     let hint = if fields.iter().any(|f| f == "--plot") {
-        "PNG or SVG. --fields selects data, --save full.json keeps full precision and arrays on disk."
+        "PNG or SVG. --fields selects data or columns. --save full.json keeps all arrays on disk."
     } else {
         ""
     };

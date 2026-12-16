@@ -1,0 +1,96 @@
+{
+  "schema": "wave.indexed.v1",
+  "repeats": 9,
+  "platform": "Darwin",
+  "arch": "arm64",
+  "keys": [
+    "text_matrix",
+    "json_matrix",
+    "indexed",
+    "selected",
+    "summary"
+  ],
+  "frames": 1152000,
+  "sha256": {
+    "before": "1aee1fd564308f3656e13f8f42b11ba13b0dfc8737893d7f9c36acb94f98bfe3",
+    "after": "9d220efc82279a28b9347ca2bad81ba1481b6a116e468d1c460220664cc8a93f"
+  },
+  "method": "Alternating order after one warmup. Independent CLI processes. Median wall and CPU ms. Median peak RSS in bytes.",
+  "cases": {
+    "text_matrix": {
+      "args": "--fields dbfs",
+      "stdout_bytes": 1024,
+      "equal": true,
+      "before": {
+        "rss": 289210368,
+        "wall": 155.0978,
+        "cpu": 152.732
+      },
+      "after": {
+        "rss": 99631104,
+        "wall": 34.9944,
+        "cpu": 32.978
+      }
+    },
+    "json_matrix": {
+      "args": "--json --fields dbfs",
+      "stdout_bytes": 73,
+      "equal": true,
+      "before": {
+        "rss": 216449024,
+        "wall": 68.0367,
+        "cpu": 65.556
+      },
+      "after": {
+        "rss": 99680256,
+        "wall": 34.8496,
+        "cpu": 32.869
+      }
+    },
+    "indexed": {
+      "args": "--json --fields dbfs.171.10,dbfs.1.30,dbfs.22.60,hop",
+      "stdout_bytes": 118,
+      "equal": true,
+      "before": {
+        "rss": 99614720,
+        "wall": 34.9212,
+        "cpu": 32.961
+      },
+      "after": {
+        "rss": 14139392,
+        "wall": 12.051,
+        "cpu": 10.815
+      }
+    },
+    "selected": {
+      "args": "--json --at 20.01,2.3,8.15 --hz 133,3590,11700 --fields points.0.dbfs,points.7.dbfs,hop",
+      "stdout_bytes": 93,
+      "equal": true,
+      "before": {
+        "rss": 14336000,
+        "wall": 24.2533,
+        "cpu": 22.967
+      },
+      "after": {
+        "rss": 14155776,
+        "wall": 12.9855,
+        "cpu": 11.561
+      }
+    },
+    "summary": {
+      "args": "--json --fields summary.loudest",
+      "stdout_bytes": 91,
+      "equal": true,
+      "before": {
+        "rss": 14270464,
+        "wall": 24.4071,
+        "cpu": 22.678
+      },
+      "after": {
+        "rss": 14303232,
+        "wall": 23.9002,
+        "cpu": 22.575
+      }
+    }
+  }
+}

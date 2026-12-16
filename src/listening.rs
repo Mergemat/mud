@@ -282,7 +282,7 @@ pub fn audition(r: &Render, dry: &Audio, wet: &Audio, mut report: Value) -> Resu
         lab::TimeQuery {
             right: Some(&wet.right),
             hop: Some(step),
-            dense: true,
+            detail: lab::TimeDetail::Full,
             ..Default::default()
         },
     )?;

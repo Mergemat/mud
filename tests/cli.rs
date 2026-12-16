@@ -1084,6 +1084,46 @@ fn inspect_locations_and_transfer_curves_without_loading_dense_matrices() {
     assert_eq!(fields["points.3.dbfs"], fields["dbfs.13.320"]);
     assert_eq!(fields["hop"], 256);
     assert_eq!(fields["auto_hop"], true);
+    let columns = ok(
+        d,
+        &[
+            &args[..],
+            &[
+                "--fields",
+                "points.dbfs,points.hz,points.time_s,points.covered",
+            ],
+        ]
+        .concat(),
+    );
+    let full = ok(d, &[&args[..], &["--fields", "points", "--full"]].concat());
+    for key in ["dbfs", "hz", "time_s", "covered"] {
+        let values: Vec<_> = full["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| &row[key])
+            .collect();
+        assert_eq!(columns[format!("points.{key}")], json!(values));
+    }
+    assert_eq!(columns["points.dbfs"][3], fields["dbfs.13.320"]);
+    fail(d, &[&args[..], &["--fields", "points.nope"]].concat());
+    fail(d, &[&args[..], &["--fields", "dbfs.999999.5"]].concat());
+    let saved = ok(
+        d,
+        &[
+            &args[..],
+            &["--fields", "points.dbfs,dbfs.13.320", "--save", "map.json"],
+        ]
+        .concat(),
+    );
+    let disk: Value = serde_json::from_slice(&fs::read(d.join("map.json")).unwrap()).unwrap();
+    assert!(disk["summary"].is_object());
+    assert_eq!(
+        disk["dbfs"].as_array().unwrap().len() as u64,
+        disk["frames"].as_u64().unwrap()
+    );
+    assert_eq!(disk["dbfs"][13][320], saved["dbfs.13.320"]);
+    assert_eq!(saved["points.dbfs"], columns["points.dbfs"]);
     let gap = ok(
         d,
         &[
@@ -1190,6 +1230,32 @@ fn json_parameter_and_symbol_types_survive_budget_limits_and_rpc() {
     );
     assert_eq!(named["params.0.default"], records[0]["default"]);
     assert_eq!(named["params.63.label"], "Control 63");
+    for limit in [128, 186, 500, 1024, 1500, 4096] {
+        let fields = invoke(
+            d,
+            &[
+                "inspect",
+                "C.wave",
+                "--fields",
+                "params.id,params.default",
+                "--budget",
+                &limit.to_string(),
+            ],
+        );
+        assert!(fields.status.success() && fields.stdout.len() <= limit);
+        let answer: Value = serde_json::from_slice(&fields.stdout).unwrap();
+        let a = answer["params.id"].as_array().unwrap();
+        let b = answer["params.default"].as_array().unwrap();
+        assert_eq!(a.len(), b.len());
+        assert_eq!(
+            a.len() + answer["rows_omitted"].as_u64().unwrap_or(0) as usize,
+            64
+        );
+        for (i, row) in records[..a.len()].iter().enumerate() {
+            assert_eq!(a[i], row["id"]);
+            assert_eq!(b[i], row["default"]);
+        }
+    }
     let symbols = ok(d, &["symbols", "C.wave"]);
     assert_eq!(symbols["symbols"][0]["name"], raw["symbols"][0]["name"]);
     for cap in [128, 159, 200, 401, 1000, 1024, 1523, 5000, 32768] {
@@ -1446,6 +1512,16 @@ fn stereo_spectra_preserve_cancellation_and_keep_reference_bins_aligned() {
     );
     assert_eq!(result["points"][0]["mono_null"], true);
     assert_eq!(result["points"][0]["reference"]["mono_null"], false);
+    let compact = ok(
+        d,
+        &[
+            &sweep[..],
+            &["--fields", "points.reference.mono_null,points.mono_loss_db"],
+        ]
+        .concat(),
+    );
+    assert_eq!(compact["points.reference.mono_null"][0], false);
+    assert!(compact["points.mono_loss_db"][0].is_null());
     assert_eq!(result["rl_phase_deg"].as_array().unwrap().len(), 2049);
     let map = ok(
         d,

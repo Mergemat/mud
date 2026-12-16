@@ -236,25 +236,15 @@ impl Timeline {
         }
     }
 
-    /// Produce the original amplitude row while reusing its squared magnitudes.
-    pub(super) fn row(&mut self, bins: &[f64], amplitudes: bool) -> Value {
+    pub(super) fn record(&mut self, bins: &[f64]) {
         let grid = &self.grid;
         let last = bins.len() - 1;
-        let mut row = Vec::with_capacity(if amplitudes { bins.len() } else { 0 });
         let mut frame = Frame::default();
         for (k, &raw) in bins.iter().enumerate() {
             self.pooled[k] += raw;
             let power = sided(k, last) * raw;
             frame.power += power;
             frame.centroid += k as f64 * power;
-            if amplitudes {
-                row.push(Value::from(db(amplitude(
-                    raw.sqrt(),
-                    k,
-                    grid.size,
-                    grid.coherent,
-                ))));
-            }
         }
         if frame.power > 0. {
             frame.centroid *= grid.bin_hz / frame.power;
@@ -271,7 +261,6 @@ impl Timeline {
         if self.rows.len() == ((self.slices.len() + 1) * self.frames).div_ceil(count) {
             self.close_slice();
         }
-        Value::Array(row)
     }
 
     fn close_slice(&mut self) {
