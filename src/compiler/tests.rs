@@ -1,0 +1,470 @@
+use super::*;
+use proptest::prelude::*;
+use std::fs;
+use std::process::Command;
+
+fn patch(body: &str) -> String {
+    format!("plugin Spec \"W001\" {{ {body} }}")
+}
+fn process(body: &str) -> String {
+    patch(&format!("process {{ {body} }}"))
+}
+fn rejects(source: &str, code: &str) {
+    let e = compile_str(source).unwrap_err();
+    assert_eq!(e.code, code, "{source}\n{e}");
+    assert!(e.line > 0 && e.column > 0);
+    assert!(serde_json::to_value(&e).unwrap()["message"].is_string());
+}
+
+const GLIDE: &str = r#"
+plugin Glide "Wgld" {
+    param time: ms = 240ms in 1ms..900ms smooth 20ms;
+    param feedback: Float = 0.4 in 0..0.95;
+    param mix: Float = 0.3 in 0..1;
+    state tone = 0;
+    buffer tape = 1s;
+    fn blend(a: Float, b: Float, w: Float) -> Float {
+        return a + (b - a) * w;
+    }
+    process {
+        let echo = read(tape, time);
+        tone = tone + 0.4 * (echo - tone);
+        write(tape, input + tanh(tone * feedback));
+        observe wet = tone;
+        output = blend(input, tone, mix);
+    }
+}
+"#;
+#[test]
+fn source_contract_and_queries() {
+    let program = compile_str(GLIDE).unwrap();
+    assert_eq!(program.name, "Glide");
+    assert_eq!(program.code, "Wgld");
+    assert_eq!(
+        program
+            .params
+            .iter()
+            .map(|p| p.id.as_str())
+            .collect::<Vec<_>>(),
+        ["time", "feedback", "mix"]
+    );
+    assert_eq!(program.params[0].smooth_ms, 20.0);
+    assert_eq!(program.params[2].smooth_ms, 0.0);
+    assert_eq!(program.observations, ["wet"]);
+    let symbols = program.symbols.as_array().unwrap();
+    let symbol = |n: &str| symbols.iter().find(|s| s["name"] == n).unwrap();
+    assert_eq!(symbol("tone")["deps"], serde_json::json!(["echo", "tone"]));
+    assert_eq!(
+        symbol("tape")["deps"],
+        serde_json::json!(["feedback", "input", "tone"])
+    );
+    assert_eq!(
+        symbol("output")["deps"],
+        serde_json::json!(["blend", "input", "mix", "tone"])
+    );
+    assert_eq!(symbol("blend")["kind"], "fn");
+    for symbol in symbols {
+        let lo = symbol["byte_start"].as_u64().unwrap() as usize;
+        let hi = symbol["byte_end"].as_u64().unwrap() as usize;
+        assert_eq!(symbol["name"], &GLIDE[lo..hi]);
+    }
+    assert_eq!(
+        program.header,
+        compile_str(&format!("// comment\n{GLIDE}")).unwrap().header
+    );
+    assert_eq!(
+        program.header,
+        compile_str(&GLIDE.replace("tape", "Wave_private_name"))
+            .unwrap()
+            .header
+    );
+    assert!(!program.header.contains("tape"));
+}
+#[test]
+fn diagnostics_point_to_source_and_include_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = dir.path().join("test.wave");
+    let sub = dir.path().join("fragment");
+    fs::create_dir(&sub).unwrap();
+    fs::write(&plugin, patch(r#"include "fragment/glob.wave";"#)).unwrap();
+    fs::write(
+        sub.join("glob.wave"),
+        "view \"Skin.html\"; include \"model.wave\";\nprocess { output = trim; }",
+    )
+    .unwrap();
+    fs::write(sub.join("Skin.html"), "<!doctype html>").unwrap();
+    let model = sub.join("model.wave");
+    fs::write(&model, "// Width λ\nparam trim: dB = 1s in 0dB..5dB;").unwrap();
+    let d = compile(&plugin).unwrap_err();
+    assert!(d.file.ends_with("fragment/model.wave"));
+    assert_eq!(
+        (d.code.as_str(), d.line, d.column),
+        ("UNIT_MISMATCH", 2, 18)
+    );
+    fs::write(&model, "param trim: Float = 1 in 0..5;").unwrap();
+    let c = compile(&plugin).unwrap();
+    assert_eq!(
+        c.view.unwrap(),
+        sub.join("Skin.html").canonicalize().unwrap()
+    );
+    assert_eq!(c.params[0].default, 1.0);
+    fs::write(&model, "include \"../test.wave\";").unwrap();
+    assert_eq!(compile(&plugin).unwrap_err().code, "INCLUDE_CYCLE");
+    let overlays = std::collections::HashMap::from([(
+        model.canonicalize().unwrap(),
+        "param trim: Float = 2 in 0..3;".to_string(),
+    )]);
+    assert_eq!(
+        compile_overlays(&plugin, &overlays).unwrap().params[0].default,
+        2.0
+    );
+    assert_eq!(
+        compile_overlay(&plugin, &process("output = 1;"))
+            .unwrap()
+            .code,
+        "W001"
+    );
+    assert_eq!(
+        compile_overlay(&plugin, &patch("include \"/dev/null\";"))
+            .unwrap_err()
+            .code,
+        "PATH"
+    );
+    rejects(&patch("include \"fragment/model.wave\";"), "EXTERNAL_FILE");
+    rejects(&patch("view \"Skin.html\";"), "EXTERNAL_FILE");
+}
+#[test]
+fn declaration_errors_are_specific() {
+    rejects("plugin Bad \"abcd\" {}", "PLUGIN_CODE");
+    rejects("plugin Bad \"W!# \" {}", "PLUGIN_CODE");
+    rejects(&patch(""), "MISSING_PROCESS");
+    rejects(&patch("process {} process {}"), "DUPLICATE_PROCESS");
+    rejects(&process("let x = 1;"), "MISSING_OUTPUT");
+    rejects(&process("output = input; output = 1;"), "DUPLICATE_OUTPUT");
+    rejects(
+        &process("let x = 1; x = x + 1; output = x;"),
+        "ASSIGN_TARGET",
+    );
+    rejects(
+        &process("let jet = 0; let jet = 1; output = jet;"),
+        "DUPLICATE",
+    );
+    rejects(&process("let input = 1; output = input;"), "RESERVED");
+    rejects(
+        &process("let x = y; let y = 1; output = x;"),
+        "UNKNOWN_NAME",
+    );
+    rejects(&process("output = foo(input);"), "UNKNOWN_FUNCTION");
+    rejects(&process("output = sin(1,2);"), "ARITY");
+    rejects(&process("output = 1e500;"), "NUMBER");
+    rejects(&process("output = 5fortnights;"), "UNIT");
+    rejects(&process("output = 1+@;"), "CHARACTER");
+    rejects(&process("output = ;"), "EXPRESSION");
+    rejects(&process("output = NaN;"), "UNKNOWN_NAME");
+    rejects(&process("output = 2"), "SYNTAX");
+    rejects(
+        &process("output = 1; observe wet = input; observe wet = output;"),
+        "DUPLICATE",
+    );
+    for (decl, code) in [
+        ("param t: Float = 0 in 1..1;", "PARAM_RANGE"),
+        ("param t: Float = 4 in 1..2;", "PARAM_DEFAULT"),
+        ("param t: Float = 0 in 0..1 smooth -1ms;", "SMOOTH_RANGE"),
+        ("param t: dB = 0dB in 0..1;", "UNIT_MISMATCH"),
+        ("param t: Bool = true in false..true;", "PARAM_TYPE"),
+        ("param __proto__: Float = 0 in 0..1;", "PARAM_ID"),
+        ("tail -1ms;", "TAIL_RANGE"),
+        ("state x = 0; state x = 1;", "DUPLICATE"),
+        ("buffer d = 0ms;", "BUFFER_SIZE"),
+        ("buffer d = 1s;", "WRITE_COUNT"),
+        ("buffer a=60s; buffer b=60s; buffer c=1ms;", "BUFFER_LIMIT"),
+        ("fn f() -> Float { let y=1; }", "MISSING_RETURN"),
+        ("fn f() -> Float { return 0; return 1; }", "UNREACHABLE"),
+        ("fn f() -> Float { return phasor(1Hz); }", "EFFECT"),
+        ("fn f() -> Float { return input; }", "EFFECT"),
+        ("fn f() -> Float { return f(); }", "RECURSION"),
+        (
+            "fn f() -> Float { return g(); } fn g() -> Float { return f(); }",
+            "RECURSION",
+        ),
+    ] {
+        rejects(&patch(&format!("{decl} process {{ output=0; }}")), code);
+    }
+    rejects(
+        &patch("buffer a=1s; process { write(a,0); write(a,0); output=0; }"),
+        "WRITE_COUNT",
+    );
+}
+#[test]
+fn units_and_effects() {
+    for invalid in [
+        "1Hz + 1ms",
+        "1dB - 3",
+        "gain(5)",
+        "5ms * 8ms",
+        "1Hz/3dB",
+        "sin(1Hz)",
+        "sin(true)",
+        "phasor(2)",
+        "true && 4",
+        "select(1,2,3)",
+        "select(true,1dB,2Hz)",
+        "5dB",
+        "true",
+        "3ms < 1Hz",
+    ] {
+        rejects(&process(&format!("output = {invalid};")), "UNIT_MISMATCH");
+    }
+    rejects(&process("output = true + true;"), "NUMERIC");
+    rejects(
+        &patch("buffer a=2ms; process { write(a,0); output=read(a,1Hz); }"),
+        "UNIT_MISMATCH",
+    );
+    rejects(
+        &patch("state x=1; fn f() -> Float { return x; } process { output=f(); }"),
+        "EFFECT",
+    );
+    rejects(
+        &patch("state x=0dB; process { x=2; output=gain(x); }"),
+        "UNIT_MISMATCH",
+    );
+    compile_str(&patch(
+        r#"
+        state q:Bool = true;
+        fn second(a: Hz) -> ms { return 1 / a; }
+        fn compare(a: Hz) -> Bool { return second(a) > 2ms; }
+        process {
+            let t: ms = 0.004s;
+            let x: Hz = 1 / t;
+            q = compare(x) && t < 5ms;
+            output = select(q, x*t, 0);
+        }
+    "#,
+    ))
+    .unwrap();
+}
+#[test]
+fn complexity_guards() {
+    let chain = format!("output = {}1;", "1+".repeat(512));
+    rejects(&process(&chain), "EXPR_LIMIT");
+    rejects(
+        &process(&format!("output = {}1;", "-".repeat(5000))),
+        "EXPR_LIMIT",
+    );
+    let mut body =
+        String::from("fn a0() -> Float { return input2(); } fn input2()->Float {return 0;}");
+    for i in 1..20 {
+        body.push_str(&format!(
+            "fn a{i}() -> Float {{ return a{}()+a{}(); }}",
+            i - 1,
+            i - 1
+        ));
+    }
+    body.push_str("process { output=a19(); }");
+    rejects(&patch(&body), "WORK_LIMIT");
+    rejects(&" ".repeat(1_048_577), "SOURCE_LIMIT");
+}
+proptest! {
+    #[test]
+    fn malformed_source_cannot_panic(s in ".{0,160}") {
+        let _=compile_str(&process(&format!("output = {s};")));
+        let _=compile_str(&patch(&s));
+        let _=compile_str(&s);
+    }
+    #[test]
+    fn parameter_bounds_roundtrip(a in -1000.0f32..1000.0,b in 1001.0f32..2000.0) {
+        let c=compile_str(&patch(&format!("param x: Float = {a} in {a}..{b}; process {{ output=x; }}"))).unwrap();
+        prop_assert_eq!(c.params[0].min,a);
+        prop_assert_eq!(c.params[0].max,b);
+        prop_assert_eq!(c.params[0].default,a);
+    }
+}
+
+/// Cross the actual code generation boundary with an independent host. Keep
+/// float expectations and allocator hooks in C++ so the test also covers the ABI.
+#[test]
+fn native_kernel_contract() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixtures = [
+        ("glide", GLIDE.to_owned()),
+        (
+            "crossfeed",
+            process("output = other; observe done = output;"),
+        ),
+        (
+            "delay",
+            patch(
+                r#"
+            param delay: ms = 1ms in -100ms..20ms;
+            buffer d = 4ms;
+            process {
+                let echo=read(d,delay);
+                write(d, input);
+                observe wet=echo;
+                observe afterWrite=read(d,delay);
+                output=echo;
+            }
+        "#,
+            ),
+        ),
+        (
+            "ramp",
+            patch(
+                r#"
+            param gain: Float = 0.25 in 0..1 smooth 4ms;
+            state old=0;
+            process {
+                let prev = old;
+                old = gain;
+                observe before=prev;
+                observe after=old;
+                output=gain*input;
+            }
+        "#,
+            ),
+        ),
+        (
+            "phase",
+            process(
+                r#"
+            let a = phasor(250Hz);
+            let b = phasor(-125Hz);
+            observe reverse=b;
+            output=a;
+        "#,
+            ),
+        ),
+        (
+            "numbers",
+            patch(
+                r#"
+            fn testMath(a:Float,b:Float)->Float {
+                let x = pow(a,b)+abs(-a)+log(exp(b))+log10(10)+log2(exp2(a));
+                let y = cos(0)+sin(0)+tan(atan(0))+floor(.9)+ceil(.1)+round(.75);
+                let z = max(0,min(1,clamp(1,-1,1))) + fract(-0.25) + 10 % 3;
+                return x+y+z;
+            }
+            fn f(x:Float) -> Bool { return x >= 0 && x != 4 || false; }
+            state trigger=true;
+            process {
+                let gain = gain(-6dB);
+                let math = testMath(2,3);
+                let unit = 250Hz * 4ms + 1/1Hz/1s + 1/1ms/1000Hz;
+                trigger=!trigger;
+                observe inner = math+unit;
+                output=select(f(math),input*gain + channel,0);
+            }
+        "#,
+            ),
+        ),
+        (
+            "fault",
+            patch("state x=0; process { x = 1/input; output=x+sqrt(input); }"),
+        ),
+        (
+            "delayfault",
+            patch(
+                "buffer d=5ms; process { let age = 1ms / input; output=read(d,age); write(d,input/input); }",
+            ),
+        ),
+        ("bypass", process("output=input;")),
+    ];
+    let mut cpp = String::new();
+    for (ns, source) in fixtures {
+        let header = compile_str(&source).unwrap().header;
+        let file = format!("{ns}.hpp");
+        fs::write(
+            dir.path().join(&file),
+            header.replace("namespace wave {", &format!("namespace {ns} {{")),
+        )
+        .unwrap();
+        cpp.push_str(&format!("#include \"{file}\"\n"));
+    }
+    cpp.push_str(include_str!("native_tests.inc"));
+    fs::write(dir.path().join("test.cpp"), cpp).unwrap();
+    let mut cc = Command::new(std::env::var("WAVE_CXX").unwrap_or_else(|_| "clang++".into()));
+    cc.current_dir(dir.path()).args([
+        "-std=c++17",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-O3",
+        "-fno-math-errno",
+        "-fno-trapping-math",
+        "-ffp-contract=on",
+    ]);
+    if std::env::var_os("WAVE_SANITIZE").is_some() {
+        cc.args([
+            "-fsanitize=address,undefined,float-cast-overflow",
+            "-fno-sanitize-recover=all",
+            "-fno-omit-frame-pointer",
+        ]);
+    }
+    let r = cc.args(["test.cpp", "-o", "test"]).output().unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+    let r = Command::new(dir.path().join("test")).output().unwrap();
+    assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+}
+
+#[test]
+fn safe_parameter_ids_and_host_neutral_codegen() {
+    // JUCE masks hashes to 31 bits. Distinct strings can target one host ID.
+    rejects(
+        &patch(
+            "param Aa: Float = 0 in 0..1; param BB: Float = 0 in 0..1; process { output=Aa+BB; }",
+        ),
+        "PARAM_COLLISION",
+    );
+    for name in ["byps", "ryaGcDA", "dqdcdKG"] {
+        rejects(
+            &patch(&format!(
+                "param {name}: Float = 0 in 0..1; process {{ output={name}; }}"
+            )),
+            "PARAM_ID",
+        );
+    }
+    rejects(
+        "plugin Bad \"_bad\" { process { output=input; } }",
+        "PLUGIN_CODE",
+    );
+    let plugin=compile_str(r#"plugin _WaveSmoke "Wqut" { param _foo: Float = 0.5 in 0..1; process { output=input*_foo; } }"#).unwrap();
+    for text in [
+        "_WaveSmoke",
+        "Wqut",
+        "_foo",
+        "JUCE",
+        "juce",
+        "AudioUnit",
+        "VST3",
+        "WebKit",
+        "/Users/",
+        "/Volumes/",
+    ] {
+        assert!(
+            !plugin.header.contains(text),
+            "host-specific generated text: {text}"
+        );
+    }
+}
+
+#[test]
+fn precise_edit_ranges() {
+    let source = process(
+        "let s: Float = // 🎧 ;\n  (input +\n other) * .5  ; observe all = s; output = select(s == 0, 0, s)  ;",
+    );
+    let c = compile_str(&source).unwrap();
+    let expr = |n: &str| {
+        let sym = c
+            .symbols
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["name"] == n)
+            .unwrap();
+        &source[sym["expr_start"].as_u64().unwrap() as usize
+            ..sym["expr_end"].as_u64().unwrap() as usize]
+    };
+    assert_eq!(expr("s"), "(input +\n other) * .5");
+    assert_eq!(expr("all"), "s");
+    assert_eq!(expr("output"), "select(s == 0, 0, s)");
+}

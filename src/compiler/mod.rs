@@ -1,0 +1,134 @@
+//! Wave's compiler. The parser produces declarations with source spans. Lowering
+//! resolves names and dimensions before emitting a closed set of DSP operations.
+//! No part of the generated C++ is copied from the user's source text.
+
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+mod ast;
+mod emit;
+mod ir;
+mod lexer;
+mod lower;
+mod parser;
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Param {
+    pub id: String,
+    pub unit: String,
+    pub min: f32,
+    pub max: f32,
+    pub default: f32,
+    pub smooth_ms: f32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Compiled {
+    #[serde(skip)]
+    pub header: String,
+    pub name: String,
+    pub code: String,
+    pub params: Vec<Param>,
+    pub observations: Vec<String>,
+    pub view: Option<PathBuf>,
+    pub tail_seconds: f64,
+    pub symbols: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub code: String,
+    pub message: String,
+    pub file: String,
+    pub line: usize,
+    pub column: usize,
+}
+impl std::fmt::Display for Diagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}:{}:{} [{}] {}",
+            self.file, self.line, self.column, self.code, self.message
+        )
+    }
+}
+impl std::error::Error for Diagnostic {}
+
+type Result<T> = std::result::Result<T, Diagnostic>;
+
+#[derive(Debug, Clone)]
+struct Span {
+    file: Arc<str>,
+    line: usize,
+    column: usize,
+    start: usize,
+    end: usize,
+}
+impl Span {
+    fn initial(file: &Path) -> Self {
+        Self {
+            file: file.to_string_lossy().as_ref().into(),
+            line: 1,
+            column: 1,
+            start: 0,
+            end: 0,
+        }
+    }
+    fn error(&self, code: &str, message: impl Into<String>) -> Diagnostic {
+        Diagnostic {
+            code: code.into(),
+            message: message.into(),
+            file: self.file.to_string(),
+            line: self.line,
+            column: self.column,
+        }
+    }
+}
+
+/// Compile a plugin, resolving fragments and view paths relative to their owner.
+pub fn compile(path: &Path) -> Result<Compiled> {
+    finish(parser::file(path)?)
+}
+
+/// Hermetic equivalent to compile. Includes and external views require a path.
+pub fn compile_str(source: &str) -> Result<Compiled> {
+    finish(parser::memory(source)?)
+}
+
+/// Compile a file whose unsaved contents replace its on-disk text.
+pub fn compile_overlay(path: &Path, source: &str) -> Result<Compiled> {
+    let path = path
+        .canonicalize()
+        .or_else(|_| std::path::absolute(path))
+        .map_err(|e| Span::initial(path).error("IO", e.to_string()))?;
+    compile_overlays(
+        &path,
+        &std::collections::HashMap::from([(path.clone(), source.to_owned())]),
+    )
+}
+
+/// Resolve canonical file paths against the editor's unsaved buffers first.
+pub fn compile_overlays(
+    path: &Path,
+    overlays: &std::collections::HashMap<PathBuf, String>,
+) -> Result<Compiled> {
+    finish(parser::overlays(path, overlays)?)
+}
+
+fn finish(ast: ast::Plugin) -> Result<Compiled> {
+    let ir = lower::lower(&ast)?;
+    Ok(Compiled {
+        header: emit::kernel(&ir),
+        name: ast.name.text,
+        code: ast.code,
+        params: ir.params,
+        observations: ir.observations,
+        view: ast.view,
+        tail_seconds: ast.tail_seconds.unwrap_or_default(),
+        symbols: serde_json::Value::Array(ir.symbols),
+    })
+}
+
+#[cfg(test)]
+mod tests;

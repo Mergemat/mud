@@ -1,0 +1,759 @@
+use super::ast::*;
+use super::ir::*;
+use super::{Param, Result, Span};
+use serde_json::json;
+use std::collections::{BTreeSet, HashMap};
+
+use Type::*;
+
+#[derive(Clone, Copy)]
+enum Binding {
+    Value(Value),
+    Buffer(usize),
+    Function(usize),
+}
+type Names = HashMap<String, Binding>;
+
+fn reserved(name: &Name, local_fn: bool) -> Result<()> {
+    let text = name.text.as_str();
+    if matches!(
+        text,
+        "let"
+            | "plugin"
+            | "param"
+            | "state"
+            | "buffer"
+            | "fn"
+            | "observe"
+            | "return"
+            | "output"
+            | "process"
+            | "view"
+            | "include"
+            | "tail"
+            | "true"
+            | "false"
+            | "in"
+            | "smooth"
+            | "pi"
+            | "tau"
+            | "samplerate"
+            | "Float"
+            | "Bool"
+            | "ms"
+            | "dB"
+            | "Hz"
+    ) || (!local_fn && matches!(text, "input" | "other" | "channel"))
+    {
+        Err(name.span.error("RESERVED", format!("'{text}' is reserved")))
+    } else {
+        Ok(())
+    }
+}
+fn ensure_free(names: &Names, name: &Name, local_fn: bool) -> Result<()> {
+    reserved(name, local_fn)?;
+    if names.contains_key(&name.text) {
+        return Err(name
+            .span
+            .error("DUPLICATE", format!("duplicate name '{}'", name.text)));
+    }
+    Ok(())
+}
+fn expect_type(at: &Span, expected: Type, actual: Type) -> Result<()> {
+    if expected == actual {
+        Ok(())
+    } else {
+        Err(at.error(
+            "UNIT_MISMATCH",
+            format!("expected {}, got {}", expected.label(), actual.label()),
+        ))
+    }
+}
+fn numeric(at: &Span, t: Type) -> Result<Type> {
+    if t == Bool {
+        Err(at.error("NUMERIC", "expected a numeric value, got Bool"))
+    } else {
+        Ok(t)
+    }
+}
+fn symbol(name: &Name, kind: &str, ty: &str, deps: &BTreeSet<String>) -> serde_json::Value {
+    let span = &name.span;
+    json!({"name":name.text,"kind":kind,"type":ty,"file":&*span.file,
+        "line":span.line,"column":span.column,"end_line":span.line,
+        "end_column":span.column+name.text.len(),"byte_start":span.start,"byte_end":span.end,"deps":deps})
+}
+fn builtin(s: &str) -> Option<(&'static str, usize)> {
+    const OPS: &[(&str, usize)] = &[
+        ("sin", 1),
+        ("cos", 1),
+        ("tan", 1),
+        ("atan", 1),
+        ("exp", 1),
+        ("exp2", 1),
+        ("sqrt", 1),
+        ("tanh", 1),
+        ("abs", 1),
+        ("min", 2),
+        ("max", 2),
+        ("clamp", 3),
+        ("lerp", 3),
+        ("pow", 2),
+        ("floor", 1),
+        ("ceil", 1),
+        ("round", 1),
+        ("fract", 1),
+        ("log", 1),
+        ("log2", 1),
+        ("log10", 1),
+        ("select", 3),
+        ("gain", 1),
+        ("phasor", 1),
+        ("read", 2),
+        ("write", 2),
+    ];
+    OPS.iter().copied().find(|(op, _)| *op == s)
+}
+
+/// JUCE's current AU and VST3 adapters use String::hashCode with the sign
+/// bit cleared. Reject collisions before the host can silently alias controls.
+/// All Wave identifiers are ASCII, so code points equal their UTF-8 bytes.
+fn host_parameter_id(name: &Name) -> Result<u32> {
+    let id = name
+        .text
+        .bytes()
+        .fold(0_u32, |h, c| h.wrapping_mul(31).wrapping_add(u32::from(c)))
+        & 0x7fff_ffff;
+    // JuceAudioProcessor::paramBypass and ::paramPreset are literal FourCCs.
+    // The wrapper also owns "byps" as a string in its parameter lookup map.
+    if matches!(id, 0x6279_7073 | 0x7072_7374) || name.text == "byps" {
+        return Err(name.span.error(
+            "PARAM_ID",
+            format!(
+                "'{}' aliases a reserved host parameter, choose a different identifier",
+                name.text
+            ),
+        ));
+    }
+    Ok(id)
+}
+
+pub(super) fn lower(ast: &Plugin) -> Result<Program> {
+    let mut program = Program::default();
+    let mut globals = Names::new();
+    let mut host_ids = HashMap::new();
+    let empty = BTreeSet::new();
+    let mut budget = 0.0f64;
+    let mut functions = vec![];
+    for decl in &ast.decls {
+        let name = decl.name();
+        ensure_free(&globals, name, false)?;
+        let (binding, kind, ty) =
+            match decl {
+                Decl::Param {
+                    ty,
+                    default,
+                    min,
+                    max,
+                    smooth,
+                    ..
+                } => {
+                    let index = program.params.len();
+                    if index >= 256 {
+                        return Err(name
+                            .span
+                            .error("PARAM_LIMIT", "a plugin supports up to 256 parameters"));
+                    }
+                    if matches!(
+                        name.text.as_str(),
+                        "__proto__" | "constructor" | "prototype"
+                    ) {
+                        return Err(name.span.error(
+                            "PARAM_ID",
+                            "parameter id collides with a JavaScript object property",
+                        ));
+                    }
+                    let id = host_parameter_id(name)?;
+                    if let Some(prior) = host_ids.insert(id, name.text.as_str()) {
+                        return Err(name.span.error("PARAM_COLLISION", format!(
+                        "parameter '{}' shares host ID {id} with '{prior}', rename one control",
+                        name.text
+                    )));
+                    }
+                    program.params.push(Param {
+                        id: name.text.clone(),
+                        unit: ty.label().into(),
+                        min: min.value,
+                        max: max.value,
+                        default: default.value,
+                        smooth_ms: *smooth,
+                    });
+                    let slot = Slot::Param(index);
+                    let rate = if *smooth == 0.0 {
+                        Rate::Block
+                    } else {
+                        Rate::Control
+                    };
+                    (
+                        Binding::Value(Value {
+                            ty: *ty,
+                            slot,
+                            rate,
+                        }),
+                        "param",
+                        ty.label(),
+                    )
+                }
+                Decl::State { initial, .. } => {
+                    let slot = Slot::State(program.states.len());
+                    program.states.push(*initial);
+                    (
+                        Binding::Value(Value {
+                            ty: initial.ty,
+                            slot,
+                            rate: Rate::Channel,
+                        }),
+                        "state",
+                        initial.ty.label(),
+                    )
+                }
+                Decl::Buffer { ms, .. } => {
+                    budget += f64::from(*ms);
+                    if budget > 120_000.0 {
+                        return Err(name.span.error(
+                            "BUFFER_LIMIT",
+                            "total declared buffer duration exceeds 120s per channel",
+                        ));
+                    }
+                    let idx = program.buffers.len();
+                    program.buffers.push(*ms);
+                    (Binding::Buffer(idx), "buffer", "Buffer")
+                }
+                Decl::Function {
+                    args, result, body, ..
+                } => {
+                    if builtin(&name.text).is_some() {
+                        return Err(name
+                            .span
+                            .error("RESERVED", "cannot redefine a builtin function"));
+                    }
+                    let idx = functions.len();
+                    functions.push((name, args, body));
+                    program.functions.push(Function {
+                        args: args.iter().map(|a| a.1).collect(),
+                        result: *result,
+                        body: vec![],
+                    });
+                    (Binding::Function(idx), "fn", result.label())
+                }
+            };
+        globals.insert(name.text.clone(), binding);
+        program.symbols.push(symbol(name, kind, ty, &empty));
+    }
+    for (index, (name, args, body)) in functions.iter().enumerate() {
+        let mut context = Body::new(&globals, &program.functions, true);
+        for (i, (arg, ty)) in args.iter().enumerate() {
+            ensure_free(&context.locals, arg, true)?;
+            context.locals.insert(
+                arg.text.clone(),
+                Binding::Value(Value {
+                    ty: *ty,
+                    slot: Slot::Argument(i),
+                    rate: Rate::Channel,
+                }),
+            );
+        }
+        let mut deps = BTreeSet::new();
+        let mut returned = false;
+        for stmt in body.iter() {
+            if returned {
+                return Err(stmt
+                    .name
+                    .span
+                    .error("UNREACHABLE", "return must be the final statement"));
+            }
+            let value = context.expr(&stmt.expr)?;
+            match stmt.kind {
+                Statement::Let(ann) => {
+                    context.bind(&stmt.name, value, ann)?;
+                }
+                Statement::Return => {
+                    expect_type(&stmt.expr.span, program.functions[index].result, value.ty)?;
+                    context.ops.push(Inst::Return(value));
+                    returned = true;
+                }
+                _ => {
+                    return Err(stmt
+                        .name
+                        .span
+                        .error("EFFECT", "pure functions allow only let and return"));
+                }
+            }
+            deps.append(&mut context.deps);
+        }
+        if !returned {
+            return Err(name
+                .span
+                .error("MISSING_RETURN", "function must return a value"));
+        }
+        let row = program
+            .symbols
+            .iter_mut()
+            .find(|row| row["name"] == name.text)
+            .unwrap();
+        row["deps"] = json!(deps);
+        row["args"] = json!(
+            args.iter()
+                .map(|(name, ty)| json!({"name":name.text,"type":ty.label()}))
+                .collect::<Vec<_>>()
+        );
+        program.functions[index].body = context.ops;
+    }
+    let mut context = Body::new(&globals, &program.functions, false);
+    let mut written = vec![false; program.buffers.len()];
+    let mut has_output = false;
+    for stmt in ast.process.as_deref().unwrap_or_default() {
+        let name = &stmt.name;
+        let at = &name.span;
+        let value = context.expr(&stmt.expr)?;
+        let mut kind = None;
+        match stmt.kind {
+            Statement::Let(ann) => {
+                context.bind(name, value, ann)?;
+                kind = Some("let");
+            }
+            Statement::Observe => {
+                context.free(name)?;
+                if program.observations.len() >= 128 {
+                    return Err(
+                        at.error("OBSERVE_LIMIT", "a plugin supports up to 128 observations")
+                    );
+                }
+                numeric(at, value.ty)?;
+                context
+                    .ops
+                    .push(Inst::Observe(program.observations.len(), value));
+                context.tap_names.insert(name.text.clone());
+                program.observations.push(name.text.clone());
+                kind = Some("observe");
+            }
+            Statement::Assign if name.text == "output" => {
+                if has_output {
+                    return Err(
+                        at.error("DUPLICATE_OUTPUT", "output must be assigned exactly once")
+                    );
+                }
+                expect_type(&stmt.expr.span, Float, value.ty)?;
+                context.ops.push(Inst::Output(value));
+                context.locals.insert(
+                    "output".into(),
+                    Binding::Value(Value {
+                        ty: Float,
+                        slot: Slot::Output,
+                        rate: Rate::Channel,
+                    }),
+                );
+                has_output = true;
+                kind = Some("output");
+            }
+            Statement::Assign => {
+                let Some(Binding::Value(Value {
+                    slot: Slot::State(idx),
+                    ty,
+                    ..
+                })) = globals.get(&name.text)
+                else {
+                    return Err(at.error(
+                        "ASSIGN_TARGET",
+                        format!("'{}' is not mutable state", name.text),
+                    ));
+                };
+                expect_type(&stmt.expr.span, *ty, value.ty)?;
+                context.ops.push(Inst::State(*idx, value));
+            }
+            Statement::Write => {
+                let id = context.buffer(&name.text, at)?;
+                if written[id] {
+                    return Err(at.error(
+                        "WRITE_COUNT",
+                        "a delay buffer must be written exactly once per sample",
+                    ));
+                }
+                written[id] = true;
+                expect_type(&stmt.expr.span, Float, value.ty)?;
+                // The statement advances the ring immediately. Earlier lets
+                // retain their snapshots, while later reads see the new cursor.
+                context.ops.push(Inst::Write(id, value));
+            }
+            Statement::Return => {
+                return Err(at.error(
+                    "EFFECT",
+                    "assign output in process instead of returning a value",
+                ));
+            }
+        }
+        if let Some(k) = kind {
+            let mut row = symbol(name, k, value.ty.label(), &context.deps);
+            row["expr_start"] = json!(stmt.expr_start);
+            row["expr_end"] = json!(stmt.expr_end);
+            program.symbols.push(row);
+        } else {
+            let row = program
+                .symbols
+                .iter_mut()
+                .find(|row| row["name"] == name.text)
+                .unwrap();
+            for dep in row["deps"].as_array().unwrap() {
+                context.deps.insert(dep.as_str().unwrap().to_string());
+            }
+            row["deps"] = json!(context.deps);
+        }
+        context.deps.clear();
+    }
+    if !has_output {
+        return Err(ast
+            .name
+            .span
+            .error("MISSING_OUTPUT", "process must assign output exactly once"));
+    }
+    for decl in &ast.decls {
+        if let Decl::Buffer { name, .. } = decl
+            && !written[context.buffer(&name.text, &name.span)?]
+        {
+            return Err(name.span.error(
+                "WRITE_COUNT",
+                format!("buffer '{}' is never written", name.text),
+            ));
+        }
+    }
+    program.phases = context.phases;
+    program.body = context.ops;
+    verify_work(
+        &program,
+        ast,
+        &functions.iter().map(|f| f.0).collect::<Vec<_>>(),
+    )?;
+    Ok(program)
+}
+
+/// Acyclic graphs can still expand exponentially. Bound the effective number
+/// of instructions per sample as well as call depth, without traversing by recursion.
+fn verify_work(program: &Program, ast: &Plugin, names: &[&Name]) -> Result<()> {
+    let n = program.functions.len();
+    let mut costs = vec![None; n];
+    let count =
+        |instructions: &[Inst], costs: &[Option<(usize, usize)>]| -> Option<(usize, usize)> {
+            let mut cost = instructions.len();
+            let mut depth = 1;
+            for op in instructions {
+                if let Inst::Def(_, Op::Call(index, _)) = op {
+                    let (extra, d) = costs[*index]?;
+                    cost = cost.saturating_add(extra);
+                    depth = depth.max(1 + d);
+                }
+            }
+            Some((cost, depth))
+        };
+    let bounded = |name: &Name, (cost, depth): (usize, usize)| -> Result<()> {
+        if cost > 65_536 || depth > 64 {
+            Err(name.span.error(
+                "WORK_LIMIT",
+                "DSP exceeds 65536 expanded instructions or 64 nested calls",
+            ))
+        } else {
+            Ok(())
+        }
+    };
+    while let Some(pending) = costs.iter().position(Option::is_none) {
+        let mut advanced = false;
+        for (i, f) in program.functions.iter().enumerate() {
+            if costs[i].is_none()
+                && let Some(pair) = count(&f.body, &costs)
+            {
+                bounded(names[i], pair)?;
+                costs[i] = Some(pair);
+                advanced = true;
+            }
+        }
+        if !advanced {
+            return Err(names[pending].span.error(
+                "RECURSION",
+                "recursive function dependencies are forbidden in DSP",
+            ));
+        }
+    }
+    bounded(&ast.name, count(&program.body, &costs).unwrap())
+}
+
+struct Body<'a> {
+    globals: &'a Names,
+    functions: &'a [Function],
+    locals: Names,
+    tap_names: BTreeSet<String>,
+    pure: bool,
+    ops: Vec<Inst>,
+    deps: BTreeSet<String>,
+    phases: usize,
+}
+impl<'a> Body<'a> {
+    fn new(globals: &'a Names, functions: &'a [Function], pure: bool) -> Self {
+        Self {
+            globals,
+            functions,
+            locals: Names::new(),
+            tap_names: BTreeSet::new(),
+            pure,
+            ops: vec![],
+            deps: BTreeSet::new(),
+            phases: 0,
+        }
+    }
+    fn free(&self, name: &Name) -> Result<()> {
+        ensure_free(&self.locals, name, self.pure)?;
+        if !self.pure {
+            ensure_free(self.globals, name, false)?;
+            if self.tap_names.contains(&name.text) {
+                return Err(name
+                    .span
+                    .error("DUPLICATE", "observation name already declared"));
+            }
+        }
+        Ok(())
+    }
+    fn bind(&mut self, name: &Name, value: Value, ann: Option<Type>) -> Result<()> {
+        self.free(name)?;
+        if let Some(ty) = ann {
+            expect_type(&name.span, ty, value.ty)?;
+        }
+        // Always materialise a new binding. Reading a state cell into a let
+        // must capture its current value even when later statements mutate it.
+        let temp = self.def(value.ty, value.rate, Op::Copy(value));
+        self.locals.insert(name.text.clone(), Binding::Value(temp));
+        Ok(())
+    }
+    fn def(&mut self, ty: Type, rate: Rate, op: Op) -> Value {
+        let value = Value {
+            ty,
+            rate,
+            slot: Slot::Temp(self.ops.len()),
+        };
+        self.ops.push(Inst::Def(value, op));
+        value
+    }
+    fn buffer(&self, name: &str, at: &Span) -> Result<usize> {
+        if let Some(Binding::Buffer(idx)) = self.globals.get(name) {
+            Ok(*idx)
+        } else {
+            Err(at.error("BUFFER", format!("'{name}' is not a delay buffer")))
+        }
+    }
+    fn variable(&mut self, name: &str, at: &Span) -> Result<Value> {
+        if let Some(Binding::Value(value)) = self.locals.get(name) {
+            if !self.pure {
+                self.deps.insert(name.to_owned());
+            }
+            return Ok(*value);
+        }
+        let constant = |value| Value::constant(Literal { value, ty: Float });
+        let slot = match name {
+            "pi" => return Ok(constant(std::f32::consts::PI)),
+            "tau" => return Ok(constant(std::f32::consts::TAU)),
+            "samplerate" => {
+                self.deps.insert(name.to_owned());
+                return Ok(Value {
+                    ty: Hz,
+                    slot: Slot::SampleRate,
+                    rate: Rate::Block,
+                });
+            }
+            "input" => Slot::Input,
+            "other" => Slot::Other,
+            "channel" => Slot::Channel,
+            _ => match self.globals.get(name) {
+                Some(Binding::Value(value)) if !self.pure => {
+                    self.deps.insert(name.to_owned());
+                    return Ok(*value);
+                }
+                Some(Binding::Value(_)) => {
+                    return Err(at.error(
+                        "EFFECT",
+                        format!("pure function cannot capture '{name}', pass it as an argument"),
+                    ));
+                }
+                Some(_) => return Err(at.error("VALUE", format!("'{name}' is not a scalar value"))),
+                None => return Err(at.error("UNKNOWN_NAME", format!("unknown value '{name}'"))),
+            },
+        };
+        if self.pure {
+            return Err(at.error(
+                "EFFECT",
+                format!("pass '{name}' explicitly to pure functions"),
+            ));
+        }
+        self.deps.insert(name.to_owned());
+        Ok(Value {
+            ty: Float,
+            slot,
+            rate: Rate::Channel,
+        })
+    }
+    fn expr(&mut self, expr: &Expr) -> Result<Value> {
+        let at = &expr.span;
+        match &expr.kind {
+            ExprKind::Literal(l) => Ok(Value::constant(*l)),
+            ExprKind::Var(name) => self.variable(name, at),
+            ExprKind::Unary(op, e) => {
+                let v = self.expr(e)?;
+                if *op == "!" {
+                    expect_type(at, Bool, v.ty)?;
+                } else {
+                    numeric(at, v.ty)?;
+                }
+                Ok(self.def(v.ty, v.rate, Op::Unary(op, v)))
+            }
+            ExprKind::Binary(op, a, b) => {
+                let a = self.expr(a)?;
+                let b = self.expr(b)?;
+                let (ty, scale) = binary(at, op, a.ty, b.ty)?;
+                Ok(self.def(ty, a.rate.max(b.rate), Op::Binary(op, a, b, scale)))
+            }
+            ExprKind::Call(name, args) => self.call(name, args, at),
+        }
+    }
+    fn call(&mut self, name: &str, args: &[Expr], at: &Span) -> Result<Value> {
+        let arity = |expected: usize| -> Result<()> {
+            if args.len() == expected {
+                Ok(())
+            } else {
+                Err(at.error(
+                    "ARITY",
+                    format!("{name} expects {expected} arguments, got {}", args.len()),
+                ))
+            }
+        };
+        let Some((op, n)) = builtin(name) else {
+            let Some(Binding::Function(idx)) = self.globals.get(name).copied() else {
+                return Err(at.error("UNKNOWN_FUNCTION", format!("unknown function '{name}'")));
+            };
+            arity(self.functions[idx].args.len())?;
+            self.deps.insert(name.to_owned());
+            let mut values = Vec::with_capacity(args.len());
+            let mut rate = Rate::Block;
+            for (i, arg) in args.iter().enumerate() {
+                let v = self.expr(arg)?;
+                expect_type(&arg.span, self.functions[idx].args[i], v.ty)?;
+                rate = rate.max(v.rate);
+                values.push(v);
+            }
+            return Ok(self.def(self.functions[idx].result, rate, Op::Call(idx, values)));
+        };
+        arity(n)?;
+        if self.pure && matches!(op, "phasor" | "read" | "write") {
+            return Err(at.error(
+                "EFFECT",
+                format!("'{op}' uses per-channel state and is unavailable in pure functions"),
+            ));
+        }
+        if op == "read" {
+            let ExprKind::Var(buffer) = &args[0].kind else {
+                return Err(args[0]
+                    .span
+                    .error("BUFFER", "expected a buffer name as the first argument"));
+            };
+            let id = self.buffer(buffer, &args[0].span)?;
+            self.deps.insert(buffer.clone());
+            let delay = self.expr(&args[1])?;
+            expect_type(&args[1].span, Ms, delay.ty)?;
+            return Ok(self.def(Float, Rate::Channel, Op::Read(id, delay)));
+        }
+        if op == "write" {
+            return Err(at.error("EFFECT", "write is a statement, not a value"));
+        }
+        let values = args
+            .iter()
+            .map(|expr| self.expr(expr))
+            .collect::<Result<Vec<_>>>()?;
+        let rate = values.iter().map(|v| v.rate).max().unwrap_or(Rate::Block);
+        let x = values[0].ty;
+        let ty = match op {
+            "phasor" => {
+                expect_type(&args[0].span, Hz, x)?;
+                let index = self.phases;
+                self.phases += 1;
+                // An oscillator whose frequency cannot depend on a channel
+                // advances once per frame. Audio-rate FM still owns a distinct
+                // accumulator per channel.
+                let oscillator_rate = Rate::Frame.max(values[0].rate);
+                return Ok(self.def(Float, oscillator_rate, Op::Phase(index, values[0])));
+            }
+            "gain" => {
+                expect_type(&args[0].span, Db, x)?;
+                Float
+            }
+            "abs" => numeric(at, x)?,
+            "min" | "max" | "clamp" | "lerp" => {
+                numeric(at, x)?;
+                expect_type(&args[1].span, x, values[1].ty)?;
+                if op == "clamp" {
+                    expect_type(&args[2].span, x, values[2].ty)?;
+                }
+                if op == "lerp" {
+                    expect_type(&args[2].span, Float, values[2].ty)?;
+                }
+                x
+            }
+            "select" => {
+                expect_type(&args[0].span, Bool, x)?;
+                expect_type(&args[2].span, values[1].ty, values[2].ty)?;
+                values[1].ty
+            }
+            _ => {
+                for (arg, v) in args.iter().zip(&values) {
+                    expect_type(&arg.span, Float, v.ty)?;
+                }
+                Float
+            }
+        };
+        Ok(self.def(ty, rate, Op::Math(op, values)))
+    }
+}
+fn binary(at: &Span, op: &str, a: Type, b: Type) -> Result<(Type, f32)> {
+    let raw = |ty| Ok((ty, 1.0));
+    match op {
+        "&&" | "||" => {
+            expect_type(at, Bool, a)?;
+            expect_type(at, Bool, b)?;
+            raw(Bool)
+        }
+        "==" | "!=" => {
+            expect_type(at, a, b)?;
+            raw(Bool)
+        }
+        "<" | ">" | "<=" | ">=" => {
+            numeric(at, a)?;
+            expect_type(at, a, b)?;
+            raw(Bool)
+        }
+        "+" | "-" | "%" => {
+            numeric(at, a)?;
+            expect_type(at, a, b)?;
+            raw(a)
+        }
+        "*" | "/" => {
+            numeric(at, a)?;
+            numeric(at, b)?;
+            match (op, a, b) {
+                (_, _, Float) => raw(a),
+                ("*", Float, _) => raw(b),
+                ("*", Hz, Ms) | ("*", Ms, Hz) => Ok((Float, 0.001)),
+                ("/", _, _) if a == b => raw(Float),
+                ("/", Float, Hz) => Ok((Ms, 1000.0)),
+                ("/", Float, Ms) => Ok((Hz, 1000.0)),
+                _ => Err(at.error(
+                    "UNIT_MISMATCH",
+                    format!("unsupported operation {} {op} {}", a.label(), b.label()),
+                )),
+            }
+        }
+        _ => unreachable!("closed parser operator set"),
+    }
+}

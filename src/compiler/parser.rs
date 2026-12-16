@@ -1,0 +1,588 @@
+use super::ast::*;
+use super::lexer::{self, Token, TokenKind};
+use super::{Path, PathBuf, Result, Span};
+use std::collections::HashMap;
+use std::fs;
+use std::io::Read;
+
+const MAX_BYTES: usize = 1_048_576;
+const MAX_EXPR_DEPTH: usize = 64;
+
+pub(super) fn file(path: &Path) -> Result<Plugin> {
+    overlays(path, &HashMap::new())
+}
+
+pub(super) fn overlays(path: &Path, overlays: &HashMap<PathBuf, String>) -> Result<Plugin> {
+    let requested = Span::initial(path);
+    let root_file = if overlays.contains_key(path) {
+        path.to_owned()
+    } else {
+        path.canonicalize()
+            .map_err(|e| requested.error("IO", e.to_string()))?
+    };
+    let root = root_file
+        .parent()
+        .ok_or_else(|| requested.error("IO", "expected a file path"))?;
+    let mut reader = Reader {
+        root: Some(root),
+        overlays,
+        bytes: 0,
+        files: 0,
+        stack: vec![root_file.clone()],
+    };
+    let mut parser = reader.open(&root_file, &requested)?;
+    parser.top(&mut reader)
+}
+
+pub(super) fn memory(source: &str) -> Result<Plugin> {
+    let initial = Span::initial(Path::new("<memory>"));
+    if source.len() > MAX_BYTES {
+        return Err(initial.error("SOURCE_LIMIT", "source exceeds 1 MiB"));
+    }
+    Parser::new(source, initial)?.top(&mut Reader {
+        root: None,
+        overlays: &HashMap::new(),
+        bytes: source.len(),
+        files: 1,
+        stack: vec![],
+    })
+}
+
+struct Reader<'a> {
+    root: Option<&'a Path>,
+    overlays: &'a HashMap<PathBuf, String>,
+    bytes: usize,
+    files: usize,
+    stack: Vec<PathBuf>,
+}
+impl Reader<'_> {
+    fn resolve(&self, value: &str, at: &Span) -> Result<PathBuf> {
+        let Some(root) = self.root else {
+            return Err(at.error(
+                "EXTERNAL_FILE",
+                "a view or include needs a file-backed plugin",
+            ));
+        };
+        if value.is_empty() || Path::new(value).is_absolute() {
+            return Err(at.error("PATH", "expected a relative file path"));
+        }
+        let dir = self.stack.last().and_then(|p| p.parent()).unwrap_or(root);
+        let path = dir.join(value);
+        let path = if self.overlays.contains_key(&path) {
+            path
+        } else {
+            path.canonicalize()
+                .map_err(|e| at.error("IO", format!("{value}: {e}")))?
+        };
+        if !path.starts_with(root)
+            || path
+                .components()
+                .any(|c| c == std::path::Component::ParentDir)
+        {
+            return Err(at.error(
+                "PATH",
+                "a referenced file must stay inside the plugin folder",
+            ));
+        }
+        if !self.overlays.contains_key(&path) && !path.is_file() {
+            return Err(at.error("PATH", "expected a regular file"));
+        }
+        Ok(path)
+    }
+    fn open(&mut self, path: &Path, at: &Span) -> Result<Parser> {
+        self.files += 1;
+        if self.files > 64 || self.stack.len() > 16 {
+            return Err(at.error(
+                "INCLUDE_LIMIT",
+                "maximum 64 source files and 16 nested levels",
+            ));
+        }
+        let mut contents = String::new();
+        let source = if let Some(value) = self.overlays.get(path) {
+            value.as_str()
+        } else {
+            if !path.is_file() {
+                return Err(at.error("IO", format!("{} is not a regular file", path.display())));
+            }
+            fs::File::open(path)
+                .and_then(|file| {
+                    file.take((MAX_BYTES - self.bytes + 1) as u64)
+                        .read_to_string(&mut contents)
+                })
+                .map_err(|e| at.error("IO", format!("{}: {e}", path.display())))?;
+            &contents
+        };
+        self.bytes += source.len();
+        if self.bytes > MAX_BYTES {
+            return Err(at.error("SOURCE_LIMIT", "combined sources exceed 1 MiB"));
+        }
+        Parser::new(source, Span::initial(path))
+    }
+}
+
+struct Parser {
+    tokens: Vec<Token>,
+    pos: usize,
+}
+impl Parser {
+    fn new(source: &str, initial: Span) -> Result<Self> {
+        Ok(Self {
+            tokens: lexer::scan(source, initial)?,
+            pos: 0,
+        })
+    }
+    fn peek(&self) -> &Token {
+        &self.tokens[self.pos]
+    }
+    fn next(&mut self) -> Token {
+        let t = self.peek().clone();
+        if !matches!(t.kind, TokenKind::End) {
+            self.pos += 1;
+        }
+        t
+    }
+    fn take(&mut self, value: &str) -> bool {
+        let hit = match &self.peek().kind {
+            TokenKind::Word(s) => s == value,
+            TokenKind::Symbol(s) => *s == value,
+            _ => false,
+        };
+        if hit {
+            self.pos += 1;
+        }
+        hit
+    }
+    fn expect(&mut self, value: &str) -> Result<()> {
+        if self.take(value) {
+            Ok(())
+        } else {
+            Err(self
+                .peek()
+                .span
+                .error("SYNTAX", format!("expected '{value}'")))
+        }
+    }
+    fn name(&mut self) -> Result<Name> {
+        let token = self.next();
+        if let TokenKind::Word(text) = token.kind {
+            Ok(Name {
+                text,
+                span: token.span,
+            })
+        } else {
+            Err(token
+                .span
+                .error("IDENTIFIER", "expected an ASCII identifier"))
+        }
+    }
+    fn text(&mut self) -> Result<(String, Span)> {
+        let token = self.next();
+        if let TokenKind::Text(text) = token.kind {
+            Ok((text, token.span))
+        } else {
+            Err(token.span.error("STRING", "expected a quoted string"))
+        }
+    }
+    fn ty(&mut self) -> Result<Type> {
+        let name = self.name()?;
+        match name.text.as_str() {
+            "Float" => Ok(Type::Float),
+            "Hz" => Ok(Type::Hz),
+            "ms" => Ok(Type::Ms),
+            "dB" => Ok(Type::Db),
+            "Bool" => Ok(Type::Bool),
+            _ => Err(name
+                .span
+                .error("TYPE", "expected Float, Hz, ms, dB or Bool")),
+        }
+    }
+    fn literal(&mut self, expected: Option<Type>) -> Result<Literal> {
+        let minus = self.take("-");
+        let token = self.next();
+        let value = match token.kind {
+            TokenKind::Number(mut n) => {
+                if minus {
+                    n.value = -n.value;
+                }
+                n
+            }
+            TokenKind::Word(w) if !minus && matches!(w.as_str(), "true" | "false") => Literal {
+                ty: Type::Bool,
+                value: if w == "true" { 1.0 } else { 0.0 },
+            },
+            _ => return Err(token.span.error("LITERAL", "expected a literal value")),
+        };
+        if let Some(ty) = expected
+            && ty != value.ty
+        {
+            return Err(token.span.error(
+                "UNIT_MISMATCH",
+                format!("expected {}, got {}", ty.label(), value.ty.label()),
+            ));
+        }
+        Ok(value)
+    }
+    fn top(&mut self, reader: &mut Reader<'_>) -> Result<Plugin> {
+        self.expect("plugin")?;
+        let name = self.name()?;
+        let (code, at) = self.text()?;
+        if code.len() != 4
+            || !code.as_bytes()[0].is_ascii_uppercase()
+            || !code.bytes().all(|c| c.is_ascii_alphanumeric())
+        {
+            return Err(at.error(
+                "PLUGIN_CODE",
+                "plugin code needs four ASCII letters or digits, starting with an uppercase letter",
+            ));
+        }
+        self.expect("{")?;
+        let mut plugin = Plugin {
+            name,
+            code,
+            decls: vec![],
+            tail_seconds: None,
+            view: None,
+            process: None,
+        };
+        self.parts(&mut plugin, reader, false)?;
+        self.expect("}")?;
+        if !matches!(self.peek().kind, TokenKind::End) {
+            return Err(self
+                .peek()
+                .span
+                .error("SYNTAX", "only one plugin may be declared"));
+        }
+        if plugin.process.is_none() {
+            return Err(plugin
+                .name
+                .span
+                .error("MISSING_PROCESS", "plugin needs a process block"));
+        }
+        Ok(plugin)
+    }
+    fn parts(
+        &mut self,
+        plugin: &mut Plugin,
+        reader: &mut Reader<'_>,
+        fragment: bool,
+    ) -> Result<()> {
+        while !matches!(self.peek().kind, TokenKind::End) {
+            if !fragment && matches!(self.peek().kind, TokenKind::Symbol("}")) {
+                break;
+            }
+            if plugin.decls.len() >= 2048 {
+                return Err(self
+                    .peek()
+                    .span
+                    .error("DECL_LIMIT", "too many declarations"));
+            }
+            let keyword = self.name()?;
+            match keyword.text.as_str() {
+                "include" => {
+                    let (text, at) = self.text()?;
+                    self.expect(";")?;
+                    let path = reader.resolve(&text, &at)?;
+                    if reader.stack.contains(&path) {
+                        return Err(at.error("INCLUDE_CYCLE", format!("cyclic include of {text}")));
+                    }
+                    reader.stack.push(path.clone());
+                    reader.open(&path, &at)?.parts(plugin, reader, true)?;
+                    reader.stack.pop();
+                }
+                "view" => {
+                    if plugin.view.is_some() {
+                        return Err(keyword
+                            .span
+                            .error("DUPLICATE_VIEW", "multiple view declarations"));
+                    }
+                    let (text, at) = self.text()?;
+                    self.expect(";")?;
+                    plugin.view = Some(reader.resolve(&text, &at)?);
+                }
+                "tail" => {
+                    if plugin.tail_seconds.is_some() {
+                        return Err(keyword
+                            .span
+                            .error("DUPLICATE_TAIL", "multiple tail declarations"));
+                    }
+                    let ms = self.literal(Some(Type::Ms))?.value;
+                    self.expect(";")?;
+                    if !(0.0..=3_600_000.0).contains(&ms) {
+                        return Err(keyword
+                            .span
+                            .error("TAIL_RANGE", "tail must be between 0ms and 3600s"));
+                    }
+                    plugin.tail_seconds = Some(f64::from(ms) * 0.001);
+                }
+                "param" => {
+                    let name = self.name()?;
+                    self.expect(":")?;
+                    let ty = self.ty()?;
+                    if ty == Type::Bool {
+                        return Err(name
+                            .span
+                            .error("PARAM_TYPE", "parameters need a numeric type"));
+                    }
+                    self.expect("=")?;
+                    let default = self.literal(Some(ty))?;
+                    self.expect("in")?;
+                    let min = self.literal(Some(ty))?;
+                    self.expect("..")?;
+                    let max = self.literal(Some(ty))?;
+                    let smooth = if self.take("smooth") {
+                        self.literal(Some(Type::Ms))?.value
+                    } else {
+                        0.0
+                    };
+                    self.expect(";")?;
+                    if min.value >= max.value || !(max.value - min.value).is_finite() {
+                        return Err(name.span.error(
+                            "PARAM_RANGE",
+                            "parameter range must be increasing with finite width",
+                        ));
+                    }
+                    if !(min.value..=max.value).contains(&default.value) {
+                        return Err(name
+                            .span
+                            .error("PARAM_DEFAULT", "parameter default is outside its range"));
+                    }
+                    if !(0.0..=60_000.0).contains(&smooth) {
+                        return Err(name
+                            .span
+                            .error("SMOOTH_RANGE", "smoothing must be between 0ms and 60s"));
+                    }
+                    plugin.decls.push(Decl::Param {
+                        name,
+                        ty,
+                        default,
+                        min,
+                        max,
+                        smooth,
+                    });
+                }
+                "buffer" => {
+                    let name = self.name()?;
+                    self.expect("=")?;
+                    let ms = self.literal(Some(Type::Ms))?.value;
+                    self.expect(";")?;
+                    if ms <= 0.0 || ms > 60_000.0 {
+                        return Err(name.span.error(
+                            "BUFFER_SIZE",
+                            "buffer length must be positive and no longer than 60s",
+                        ));
+                    }
+                    plugin.decls.push(Decl::Buffer { name, ms });
+                }
+                "state" => {
+                    let name = self.name()?;
+                    let ty = if self.take(":") {
+                        Some(self.ty()?)
+                    } else {
+                        None
+                    };
+                    self.expect("=")?;
+                    let initial = self.literal(ty)?;
+                    self.expect(";")?;
+                    plugin.decls.push(Decl::State { name, initial });
+                }
+                "fn" => {
+                    let name = self.name()?;
+                    self.expect("(")?;
+                    let mut args = vec![];
+                    if !self.take(")") {
+                        loop {
+                            if args.len() >= 32 {
+                                return Err(name
+                                    .span
+                                    .error("ARITY", "at most 32 function arguments"));
+                            }
+                            let arg = self.name()?;
+                            self.expect(":")?;
+                            args.push((arg, self.ty()?));
+                            if self.take(")") {
+                                break;
+                            }
+                            self.expect(",")?;
+                        }
+                    }
+                    self.expect("->")?;
+                    let result = self.ty()?;
+                    let body = self.body()?;
+                    plugin.decls.push(Decl::Function {
+                        name,
+                        args,
+                        result,
+                        body,
+                    });
+                }
+                "process" => {
+                    if plugin.process.is_some() {
+                        return Err(keyword.span.error(
+                            "DUPLICATE_PROCESS",
+                            "plugin needs exactly one process block",
+                        ));
+                    }
+                    plugin.process = Some(self.body()?);
+                }
+                other => {
+                    return Err(keyword
+                        .span
+                        .error("DECLARATION", format!("unknown declaration '{other}'")));
+                }
+            }
+        }
+        Ok(())
+    }
+    fn body(&mut self) -> Result<Vec<Stmt>> {
+        self.expect("{")?;
+        let mut body = vec![];
+        while !self.take("}") {
+            if matches!(self.peek().kind, TokenKind::End) {
+                return Err(self
+                    .peek()
+                    .span
+                    .error("SYNTAX", "missing '}' at end of block"));
+            }
+            if body.len() >= 4096 {
+                return Err(self
+                    .peek()
+                    .span
+                    .error("STMT_LIMIT", "too many statements in one block"));
+            }
+            let word = self.name()?;
+            let (name, kind) = match word.text.as_str() {
+                "let" => {
+                    let name = self.name()?;
+                    let ty = if self.take(":") {
+                        Some(self.ty()?)
+                    } else {
+                        None
+                    };
+                    self.expect("=")?;
+                    (name, Statement::Let(ty))
+                }
+                "write" => {
+                    self.expect("(")?;
+                    let name = self.name()?;
+                    self.expect(",")?;
+                    (name, Statement::Write)
+                }
+                "observe" => {
+                    let name = self.name()?;
+                    self.expect("=")?;
+                    (name, Statement::Observe)
+                }
+                "return" => (word, Statement::Return),
+                _ => {
+                    self.expect("=")?;
+                    (word, Statement::Assign)
+                }
+            };
+            let expr_start = self.peek().span.start;
+            let expr = self.expr(0, 0)?.0;
+            let expr_end = self.tokens[self.pos - 1].span.end;
+            if matches!(kind, Statement::Write) {
+                self.expect(")")?;
+            }
+            self.expect(";")?;
+            body.push(Stmt {
+                name,
+                kind,
+                expr,
+                expr_start,
+                expr_end,
+            });
+        }
+        Ok(body)
+    }
+    /// The second result bounds the actual tree height, including flat left folds.
+    fn expr(&mut self, min_bp: u8, depth: usize) -> Result<(Expr, usize)> {
+        if depth >= MAX_EXPR_DEPTH {
+            return Err(self
+                .peek()
+                .span
+                .error("EXPR_LIMIT", "expression is too deep, factor it into lets"));
+        }
+        let t = self.next();
+        let mut height = 1;
+        let kind = match t.kind {
+            TokenKind::Number(v) => ExprKind::Literal(v),
+            TokenKind::Word(w) if self.take("(") => {
+                let mut args = vec![];
+                if !self.take(")") {
+                    loop {
+                        if args.len() >= 32 {
+                            return Err(t.span.error("ARITY", "at most 32 arguments"));
+                        }
+                        let (expr, h) = self.expr(0, depth + 1)?;
+                        height = height.max(h + 1);
+                        args.push(expr);
+                        if self.take(")") {
+                            break;
+                        }
+                        self.expect(",")?;
+                    }
+                }
+                ExprKind::Call(w, args)
+            }
+            TokenKind::Word(w) if matches!(w.as_str(), "true" | "false") => {
+                ExprKind::Literal(Literal {
+                    ty: Type::Bool,
+                    value: if w == "true" { 1.0 } else { 0.0 },
+                })
+            }
+            TokenKind::Word(w) => ExprKind::Var(w),
+            TokenKind::Symbol(op @ ("!" | "-" | "+")) => {
+                let (e, h) = self.expr(7, depth + 1)?;
+                height = h + 1;
+                ExprKind::Unary(op, Box::new(e))
+            }
+            TokenKind::Symbol("(") => {
+                let (e, h) = self.expr(0, depth + 1)?;
+                self.expect(")")?;
+                height = h;
+                return self.infix(e, height, min_bp, depth);
+            }
+            _ => return Err(t.span.error("EXPRESSION", "expected an expression")),
+        };
+        self.infix(Expr { span: t.span, kind }, height, min_bp, depth)
+    }
+    fn infix(
+        &mut self,
+        mut left: Expr,
+        mut height: usize,
+        min_bp: u8,
+        depth: usize,
+    ) -> Result<(Expr, usize)> {
+        while let TokenKind::Symbol(op) = self.peek().kind {
+            let bp = match op {
+                "||" => 1,
+                "&&" => 2,
+                "==" | "!=" => 3,
+                "<" | ">" | "<=" | ">=" => 4,
+                "+" | "-" => 5,
+                "*" | "/" | "%" => 6,
+                _ => break,
+            };
+            if bp < min_bp {
+                break;
+            }
+            let span = self.next().span;
+            let (right, h) = self.expr(bp + 1, depth + 1)?;
+            height = 1 + height.max(h);
+            if height > MAX_EXPR_DEPTH {
+                return Err(span.error("EXPR_LIMIT", "expression is too deep, factor it into lets"));
+            }
+            left = Expr {
+                span,
+                kind: ExprKind::Binary(op, Box::new(left), Box::new(right)),
+            };
+        }
+        if height > MAX_EXPR_DEPTH {
+            return Err(left
+                .span
+                .error("EXPR_LIMIT", "expression is too deep, factor it into lets"));
+        }
+        Ok((left, height))
+    }
+}

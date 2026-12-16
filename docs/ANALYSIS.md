@@ -1,0 +1,193 @@
+# Measuring a Wave effect
+
+All lab measurements run offline. Start with a known stimulus, preserve the dry
+audio and save the settings. Use the same sample rate and duration for comparisons.
+Read `null` as unavailable, including an exact zero amplitude converted to dB.
+Use `--full` for exact numbers and all bins. Choose `--save out/data.json` for
+large arrays or `--fields` to select values before the CLI shortens its output.
+
+## A listening and measurement pass
+
+Run these commands from the repository root.
+
+```sh
+./wave generate demo --rate 48000 --seconds 8 --out out/dry.wav
+./wave render examples/Parallax.wave --input out/dry.wav --out out/wet.wav
+./wave analyze out/wet.wav
+./wave compare out/dry.wav out/wet.wav --match out/matched.wav --difference out/delta.wav
+./wave listen out/matched.wav --offset 2 --seconds 3 --out out/clip.wav
+./wave render examples/Parallax.wave --input out/dry.wav --tap echo --out out/echo.wav
+./wave spectrogram out/echo.wav --fft 1024 --hop 256 --save out/echo.json
+```
+
+`compare` requires equal lengths, channels and rates after mono expansion.
+`match_gain` multiplies B to approximate A's loudness. Wave uses the difference
+in integrated LUFS, falls back to RMS for short or gated clips and leaves the
+gain undefined for complete silence. The match can exceed full scale. Inspect
+it before listening. `difference` writes B minus A before matching. No time shift,
+alignment search, polarity correction or limiter is applied.
+
+`difference_rms`, `difference_peak` and `difference_dbfs` describe that raw null
+test. `matched_difference_rms` and `matched_difference_dbfs` use the gain-adjusted B.
+A null test cancels exactly identical signals. It is sensitive to a one-sample
+offset, and its residual level alone says little about subjective quality.
+
+## Time, level and stereo
+
+`analyze` measures both channels, using a float64 accumulator for signal statistics.
+A mono file is duplicated by Wave's WAV reader, so it is metered as dual mono.
+A unit-peak sine has approximately −3.0103 dBFS RMS.
+
+| Result | Meaning |
+| --- | --- |
+| `frames`, `sample_rate`, `seconds` | Frames per channel, Hz and duration |
+| `peak`, `peak_dbfs`, `peak_frame` | Largest absolute sample on either channel and its earliest zero-based frame |
+| `rms`, `rms_dbfs`, `crest_db` | Square root of stereo mean square and the peak-to-RMS ratio in dB |
+| `dc`, `dc_channels` | Signed mean across samples and per-channel means in L/R order |
+| `peak_channels`, `rms_channels`, `true_peak_channels` | Linear amplitudes in L/R order |
+| `clipped_samples`, `over_samples` | Counts at or above full scale and strictly above it, counting each channel separately. Float WAV can store both |
+| `non_finite` | NaN/Inf samples muted for the Rust measurement API. The CLI rejects such input when reading WAV |
+| `max_step` | Largest absolute difference between consecutive samples of one channel. A high value can be intentional |
+| `mid_rms`, `side_rms` | RMS of (L+R)/2 and (L−R)/2 |
+| `width` | Side RMS divided by combined mid/side RMS, ranging from 0 for identical to 1 for opposite channels |
+| `correlation` | Pearson correlation between L and R, undefined for constant channels. On `compare` the same key is the normalized dot product between the two complete clips |
+| `centroid_hz` | Power-weighted frequency across both channels and the full clip, using up to 4096 samples per window. Opposite polarity retains its energy |
+| `rolloff_95_hz` | First bin where cumulative power reaches 95% of total stereo power |
+| `flatness` | Geometric mean divided by arithmetic mean of time-averaged one-sided powers. A steady tone approaches 0 and a flat spectrum approaches 1 |
+| `band_power_fractions` | Power shares below 80 Hz, 80–250 Hz, 250–2000 Hz, 2–6 kHz and 6 kHz through Nyquist. Bins at edges go into the higher band. Read the four boundaries in `band_edges_hz` |
+
+`lufs` is gated integrated programme loudness. `momentary_lufs` and
+`short_term_lufs` are the final complete 400 ms and 3 s windows. `lra_lu`
+becomes available at 3 s and needs a longer programme to be informative.
+The [ebur128 meter](https://docs.rs/ebur128/0.1.11/ebur128/struct.EbuR128.html)
+implements [EBU R 128](https://tech.ebu.ch/docs/r/r128.pdf). The 100 ms step
+is rounded to the nearest frame. Silence or material below the integrated gate
+can return `null` for LUFS even when the samples have a measurable RMS.
+
+`true_peak_dbtp` measures the largest estimated intersample or sample peak.
+The meter uses 4× interpolation below 96 kHz and 2× below 192 kHz. At 192 kHz
+and higher it uses sample peaks. Wave drains 24 frames of filter history after
+reading the loudness results. Different interpolation filters can disagree,
+especially near Nyquist.
+
+## Spectrum and distortion
+
+```sh
+./wave generate sine --freq 997 --seconds 2 --amp 0.5 --out out/tone.wav
+./wave spectrum out/tone.wav --channel left --fft 8192 --hz 997
+./wave harmonics out/tone.wav --freq 997
+```
+
+Spectrum, spectrogram, response and harmonics default to the left channel.
+Use `--channel right` to inspect the other. FFT sizes must be powers of two
+from 16 through 262144. The frequency grid includes both 0 Hz and Nyquist.
+Bin spacing is sample rate divided by FFT size. `--hz` returns the nearest
+bin with both requested and measured frequencies.
+
+- **Spectrum.** `dbfs` contains one-sided RMS averages of per-window peak
+  amplitudes over the entire file. The Hann window is centered at half samples.
+  Normalize by its sum and double interior bins. Windows overlap by half, with
+  a final window aligned to the end. Short recordings are windowed over their
+  actual length then zero-padded. Zero-padding adds grid points without adding
+  resolving power. `peak_hz` and `peak_dbfs` interpolate the largest interior
+  Hann lobe for full windows. Estimate isolated tones away from the DC and
+  Nyquist boundaries. Noise levels depend on bin width.
+- **Spectrogram.** `dbfs[frame][bin]` uses the same amplitude calibration.
+  Row i starts at sample i × `hop`. A file shorter than one window yields one
+  padded row. For longer recordings, `unused_tail_frames` reports how many
+  samples follow the last regular window. Up to two million cells per request.
+  Increase `--hop` or select a shorter clip for larger inputs.
+- **Harmonics.** Use a stable sine at the exact supplied frequency. Include at
+  least three cycles and eight samples, and trim the startup transient. Wave
+  fits DC and the sine/cosine coefficients of up to 64 in-band partials together
+  at their exact frequencies. It omits components within half a bin of Nyquist.
+  An absent or unresolved fitted fundamental is an error. The first row of
+  `harmonics` is the fundamental. `dbc` is the level relative to that carrier.
+  The `order_limited` flag identifies omitted in-band orders.
+- **Distortion.** `thd` is the root sum square of fitted higher harmonics
+  divided by the fitted fundamental amplitude. `thdn` uses the full unweighted
+  residual RMS after subtracting the fitted DC and fundamental, divided by the
+  fundamental RMS. Both have `_percent` and `_db` variants. THD can read zero
+  if no higher harmonic fits below Nyquist. Check `max_order` and THD+N.
+- **Possible aliases.** `alias_candidates` identifies foldback frequencies for
+  orders through 16 above Nyquist. The fit excludes frequencies near existing
+  tones or DC (two bins) and Nyquist (one bin). These orders appear in
+  `unresolved_alias_orders`. `alias_candidate_dbc` combines the resolved
+  candidates' levels. Other tones can occupy these frequencies. Vary the
+  fundamental and sample rate to see whether the suspicious components track
+  the predicted folds.
+
+## Magnitude, phase, delay and decay
+
+```sh
+./wave response examples/Filter.wave --rate 48000 --fft 8192 --hz 1000
+./wave response examples/Trim.wave --set trim=-6 --hz 1000
+./wave response examples/Parallax.wave --set mix=1 --set drift=0 --fft 262144 --hz 1000
+```
+
+`response` drives both channels together and divides by the input impulse
+amplitude. A processor with channel crossfeed can cancel or reinforce this
+stimulus. A nonlinear effect's result can change with `--amp`. A modulated
+effect's result depends on start phase. Only a linear, time-invariant system
+has a single fixed transfer function.
+
+The FFT of the impulse response uses a rectangular window. `magnitude_db`
+gives 20 log10 of magnitude. `phase_deg` wraps around ±180°. Wave computes
+[group delay](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.group_delay.html)
+directly in samples as Re(FFT[n h[n]] / FFT[h[n]]). This handles long delays
+without phase unwrapping. Bins at or below −240 dB relative to the largest
+response have undefined phase and group delay.
+
+The CLI captures exactly `fft_size / sample_rate` seconds. For example, 8192
+samples at 48 kHz capture about 171 ms. That would miss the first wet echo of
+a 275 ms delay. The Rust library can accept longer impulses. Its `truncated`
+and `discarded_energy_fraction` refer only to input samples beyond the FFT,
+so a false flag cannot establish that a physical tail has finished decaying.
+
+`time` covers the complete supplied impulse. `onset_samples`, `onset_ms` and
+`last_active_frame` use a −80 dB threshold relative to the largest sample.
+`peak_frame` is the earliest maximum. `energy_centroid_samples` is the
+energy-weighted average arrival time. These timing measurements include any
+dry path. To measure a delay line, isolate the wet signal.
+
+`t20_seconds` and `t30_seconds` are broadband estimates of a 60 dB decay
+from reverse-integrated squared samples. Wave fits −5 to −25 dB and −5 to
+−35 dB respectively, requiring 16 samples, at least 95% of the fit span and
+R² of at least 0.98. See the [decay calculation](https://phonometry.dev/reference/api/rooms/acoustics/)
+for the underlying regression convention. Noise, truncation and sparse
+echoes can bias a fitted line. Wave applies no room correction, noise-floor
+compensation or octave filtering. Missing values indicate insufficient
+evidence for a decay estimate.
+
+## Verification and performance
+
+```sh
+cargo test --locked --lib lab::
+cargo test --release --locked --lib lab::tests::release_benchmarks -- --exact --ignored --nocapture
+```
+
+The second command runs the opt-in lab benchmark on the local machine. It
+prints one JSON object with nanosecond statistics. Timers include planning,
+allocation and result construction. They exclude WAV decoding, startup, JSON
+text serialization and cleanup. These are offline timings, separate from the
+audio callback budget reported by `wave bench`.
+
+An Apple M5 Pro running macOS 27.2.1, Rust 1.100.0 and the release profile
+produced these results with three warmups and 31 measured iterations. The
+source contains 997 Hz and 67 Hz tones at 48 kHz. The response test uses a
+separate two-tap impulse.
+
+| Measurement | Input | Median | 95th percentile |
+| --- | --- | ---: | ---: |
+| Stereo analysis | 480000 frames | 16.750 ms | 18.180 ms |
+| Spectrum, 4096-point FFT | 480000 samples | 2.880 ms | 3.656 ms |
+| Harmonics, 997 Hz | 480000 samples | 10.059 ms | 10.217 ms |
+| Harmonics, 67 Hz | 480000 samples | 25.190 ms | 28.091 ms |
+| Impulse response | 16384 samples | 0.436 ms | 0.560 ms |
+
+The [numerical verification suite](../verification/numeric/README.md) uses
+separate Python, NumPy and SciPy references. On stepped 70 Hz / 5 kHz signals
+at 44.1, 48 and 96 kHz, integrated loudness differed by at most 0.023 LU.
+On the tapered quarter-rate intersample test the maximum true-peak difference
+was 0.034 dB. These figures apply to the specified fixtures. They do not
+certify a broadcast meter or constrain arbitrary signals.

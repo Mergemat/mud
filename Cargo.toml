@@ -1,0 +1,31 @@
+[package]
+name = "wave-lang"
+version = "0.1.0"
+edition = "2024"
+default-run = "wave"
+[lib]
+name = "wave"
+path = "src/lib.rs"
+[[bin]]
+name = "wave"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4.6", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+blake3 = "1"
+libloading = "0.8"
+hound = "3.5"
+rustfft = "6.4"
+ebur128 = "0.1"
+tempfile = "3"
+[dev-dependencies]
+proptest = "1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+[profile.dev]
+debug = 1

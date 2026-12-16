@@ -1,0 +1,78 @@
+//! Typed, source-independent, straight-line DSP instructions. Values are
+//! immutable, except for explicit state reads. Effectful statements preserve
+//! source order. The evaluation rates keep block math outside sample loops.
+use super::Param;
+use super::ast::{Literal, Type};
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Rate {
+    Block,
+    Control,
+    Frame,
+    Channel,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Slot {
+    Constant(f32),
+    SampleRate,
+    Input,
+    Other,
+    Channel,
+    Param(usize),
+    State(usize),
+    Argument(usize),
+    Temp(usize),
+    Output,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Value {
+    pub ty: Type,
+    pub slot: Slot,
+    pub rate: Rate,
+}
+
+impl Value {
+    pub fn constant(v: Literal) -> Self {
+        Self {
+            ty: v.ty,
+            slot: Slot::Constant(v.value),
+            rate: Rate::Block,
+        }
+    }
+}
+
+pub(super) enum Op {
+    Copy(Value),
+    Unary(&'static str, Value),
+    Binary(&'static str, Value, Value, f32),
+    Math(&'static str, Vec<Value>),
+    Call(usize, Vec<Value>),
+    Read(usize, Value),
+    Phase(usize, Value),
+}
+pub(super) enum Inst {
+    Def(Value, Op),
+    State(usize, Value),
+    Write(usize, Value),
+    Observe(usize, Value),
+    Return(Value),
+    Output(Value),
+}
+pub(super) struct Function {
+    pub args: Vec<Type>,
+    pub result: Type,
+    pub body: Vec<Inst>,
+}
+#[derive(Default)]
+pub(super) struct Program {
+    pub params: Vec<Param>,
+    pub observations: Vec<String>,
+    pub symbols: Vec<serde_json::Value>,
+    pub states: Vec<Literal>,
+    pub buffers: Vec<f32>,
+    pub phases: usize,
+    pub functions: Vec<Function>,
+    pub body: Vec<Inst>,
+}

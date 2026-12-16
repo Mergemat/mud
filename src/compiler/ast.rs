@@ -1,0 +1,105 @@
+use super::{PathBuf, Span};
+
+#[derive(Debug, Copy, Clone, Eq, PartialEq)]
+pub(super) enum Type {
+    Float,
+    Hz,
+    Ms,
+    Db,
+    Bool,
+}
+impl Type {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Float => "Float",
+            Self::Hz => "Hz",
+            Self::Ms => "ms",
+            Self::Db => "dB",
+            Self::Bool => "Bool",
+        }
+    }
+}
+#[derive(Debug, Clone)]
+pub(super) struct Name {
+    pub text: String,
+    pub span: Span,
+}
+
+#[derive(Debug, Copy, Clone)]
+pub(super) struct Literal {
+    pub value: f32,
+    pub ty: Type,
+}
+
+pub(super) struct Plugin {
+    pub name: Name,
+    pub code: String,
+    pub decls: Vec<Decl>,
+    pub tail_seconds: Option<f64>,
+    pub view: Option<PathBuf>,
+    pub process: Option<Vec<Stmt>>,
+}
+
+pub(super) enum Decl {
+    Param {
+        name: Name,
+        ty: Type,
+        default: Literal,
+        min: Literal,
+        max: Literal,
+        smooth: f32,
+    },
+    State {
+        name: Name,
+        initial: Literal,
+    },
+    Buffer {
+        name: Name,
+        ms: f32,
+    },
+    Function {
+        name: Name,
+        args: Vec<(Name, Type)>,
+        result: Type,
+        body: Vec<Stmt>,
+    },
+}
+impl Decl {
+    pub fn name(&self) -> &Name {
+        match self {
+            Decl::Param { name, .. }
+            | Decl::State { name, .. }
+            | Decl::Buffer { name, .. }
+            | Decl::Function { name, .. } => name,
+        }
+    }
+}
+
+pub(super) struct Stmt {
+    pub name: Name,
+    pub kind: Statement,
+    pub expr: Expr,
+    pub expr_start: usize,
+    pub expr_end: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Statement {
+    Let(Option<Type>),
+    Assign,
+    Write,
+    Observe,
+    Return,
+}
+
+pub(super) struct Expr {
+    pub span: Span,
+    pub kind: ExprKind,
+}
+pub(super) enum ExprKind {
+    Literal(Literal),
+    Var(String),
+    Unary(&'static str, Box<Expr>),
+    Binary(&'static str, Box<Expr>, Box<Expr>),
+    Call(String, Vec<Expr>),
+}

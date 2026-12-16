@@ -1,0 +1,284 @@
+//! FFT-derived measurements. The analysis windows are for measuring tone levels.
+//! An impulse response must be transformed directly, without a window or gain correction.
+
+use std::f64::consts::PI;
+use std::sync::Arc;
+
+use anyhow::{Result, ensure};
+use rustfft::{Fft, FftPlanner, num_complex::Complex64};
+use serde_json::{Value, json};
+
+use super::{check_finite, check_rate, db};
+
+const MAX_FFT: usize = 262_144;
+const MAX_CELLS: usize = 2_000_000;
+
+fn validate(samples: &[f32], rate: u32, size: usize) -> Result<()> {
+    check_rate(rate)?;
+    ensure!(!samples.is_empty(), "empty audio");
+    ensure!(
+        (16..=MAX_FFT).contains(&size) && size.is_power_of_two(),
+        "fft_size must be a power of two in 16..={MAX_FFT}"
+    );
+    check_finite(samples)
+}
+
+/// Reuse scratch and bins across windows. Pack stereo into a complex FFT for
+/// centroid analysis so opposite-polarity signals contribute rather than cancel.
+struct Transform {
+    fft: Arc<dyn Fft<f64>>,
+    bins: Vec<Complex64>,
+    scratch: Vec<Complex64>,
+}
+
+impl Transform {
+    fn new(size: usize) -> Self {
+        let fft = FftPlanner::<f64>::new().plan_fft_forward(size);
+        let scratch = vec![Complex64::default(); fft.get_inplace_scratch_len()];
+        Self {
+            fft,
+            bins: vec![Complex64::default(); size],
+            scratch,
+        }
+    }
+
+    fn run(&mut self) {
+        self.fft
+            .process_with_scratch(&mut self.bins, &mut self.scratch);
+    }
+
+    fn mono(&mut self, frame: &[f32], window: &[f64]) {
+        for ((z, &x), &w) in self.bins.iter_mut().zip(frame).zip(window) {
+            *z = Complex64::new(f64::from(x) * w, 0.);
+        }
+        self.bins[frame.len()..].fill(Complex64::default());
+        self.run();
+    }
+}
+
+/// Half-sample centered Hann, so even an isolated edge impulse has nonzero energy.
+fn hann(n: usize) -> Vec<f64> {
+    if n <= 2 {
+        return vec![1.; n];
+    }
+    (0..n)
+        .map(|i| (PI * (i as f64 + 0.5) / n as f64).sin().powi(2))
+        .collect()
+}
+
+// Include a final, possibly overlapping full frame. No artificial decay from
+// padding the final window with zeros. Every observation has the same duration.
+fn starts(n: usize, width: usize) -> impl Iterator<Item = usize> {
+    let hop = (width / 2).max(1);
+    let last = n - width;
+    (0..last).step_by(hop).chain(std::iter::once(last))
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Summary {
+    pub centroid_hz: f64,
+    pub rolloff_95_hz: f64,
+    pub flatness: f64,
+    pub bands: [f64; 5],
+}
+
+pub(super) const EDGES: [f64; 4] = [80., 250., 2000., 6000.];
+
+/// Stereo power over the entire clip. For z = L+iR, the power sum across
+/// opposite frequencies cancels the cross term between the two real inputs.
+pub(super) fn summary(left: &[f32], right: &[f32], rate: u32) -> Option<Summary> {
+    let width = left.len().min(4096);
+    let size = width.next_power_of_two().max(16);
+    let window = hann(width);
+    let mut fft = Transform::new(size);
+    let mut power = vec![0.; size / 2 + 1];
+    for start in starts(left.len(), width) {
+        for (i, &w) in window.iter().enumerate() {
+            fft.bins[i] = Complex64::new(
+                f64::from(left[start + i]) * w,
+                f64::from(right[start + i]) * w,
+            );
+        }
+        fft.bins[width..].fill(Complex64::default());
+        fft.run();
+        power[0] += fft.bins[0].norm_sqr();
+        power[size / 2] += fft.bins[size / 2].norm_sqr();
+        for (i, p) in power.iter_mut().enumerate().take(size / 2).skip(1) {
+            *p += fft.bins[i].norm_sqr() + fft.bins[size - i].norm_sqr();
+        }
+    }
+    let total = power.iter().sum::<f64>();
+    if total == 0. {
+        return None;
+    }
+    let bin_hz = f64::from(rate) / size as f64;
+    let mut centroid_hz = 0.;
+    let mut rolloff_95_hz = 0.;
+    let mut cumulative = 0.;
+    let mut log_sum = 0.;
+    let mut bands = [0.; 5];
+    for (i, p) in power.iter().copied().enumerate() {
+        let hz = i as f64 * bin_hz;
+        if cumulative < 0.95 * total {
+            rolloff_95_hz = hz;
+        }
+        cumulative += p;
+        centroid_hz += hz * p;
+        log_sum += p.ln();
+        bands[EDGES.partition_point(|&edge| hz >= edge)] += p;
+    }
+    let count = power.len() as f64;
+    Some(Summary {
+        centroid_hz: centroid_hz / total,
+        rolloff_95_hz,
+        flatness: ((log_sum / count).exp() / (total / count)).clamp(0., 1.),
+        bands: bands.map(|p| p / total),
+    })
+}
+
+fn amplitude(mag: f64, bin: usize, size: usize, coherent_sum: f64) -> f64 {
+    let sided = if bin == 0 || bin == size / 2 { 1. } else { 2. };
+    sided * mag / coherent_sum
+}
+
+/// One-sided, coherent-gain-corrected RMS of per-window peak amplitudes.
+/// The peak estimate interpolates an isolated sinusoid's Hann main lobe.
+pub fn spectrum(samples: &[f32], rate: u32, fft_size: usize) -> Result<Value> {
+    validate(samples, rate, fft_size)?;
+    let width = fft_size.min(samples.len());
+    let window = hann(width);
+    let coherent_sum = window.iter().sum();
+    let mut fft = Transform::new(fft_size);
+    let mut powers = vec![0.; fft_size / 2 + 1];
+    let mut windows = 0usize;
+    for start in starts(samples.len(), width) {
+        fft.mono(&samples[start..start + width], &window);
+        for (power, z) in powers.iter_mut().zip(&fft.bins) {
+            *power += z.norm_sqr();
+        }
+        windows += 1;
+    }
+    let bin_hz = f64::from(rate) / fft_size as f64;
+    let mut levels = Vec::with_capacity(powers.len());
+    let mut peak = 0;
+    for (i, p) in powers.iter().enumerate() {
+        let level = amplitude((p / windows as f64).sqrt(), i, fft_size, coherent_sum);
+        levels.push(level);
+        // Find lobes before doubling the one-sided amplitudes. Otherwise
+        // a DC or Nyquist tone can move into the adjacent bin, especially
+        // when the input is shorter than the requested FFT.
+        let max_nearby = powers[i.saturating_sub(1)..=(i + 1).min(fft_size / 2)]
+            .iter()
+            .copied()
+            .fold(0., f64::max);
+        if *p >= max_nearby * (1. - 1e-12) && level > levels[peak] {
+            peak = i;
+        }
+    }
+    let mut delta = 0.;
+    let mut peak_level = levels[peak];
+    if width == fft_size && peak > 1 && peak + 1 < fft_size / 2 && peak_level > 0. {
+        let (l, m, r) = (levels[peak - 1], levels[peak], levels[peak + 1]);
+        delta = (2. * (r - l) / (l + 2. * m + r)).clamp(-0.5, 0.5);
+        // Main-lobe scalloping loss of a periodic Hann.
+        if delta.abs() > 1e-12 {
+            peak_level *= (PI * delta) * (1. - delta * delta) / (PI * delta).sin();
+        }
+    }
+    let peak_hz = (peak_level > 0.).then_some((peak as f64 + delta) * bin_hz);
+    let hz: Vec<_> = (0..levels.len()).map(|k| k as f64 * bin_hz).collect();
+    let dbfs: Vec<_> = levels.into_iter().map(db).collect();
+    Ok(json!({
+        "sample_rate": rate, "fft_size": fft_size, "bin_hz": bin_hz,
+        "window": "hann", "window_frames": width, "windows": windows,
+        "frames_used": samples.len(), "hz": hz, "dbfs": dbfs,
+        "peak_bin": (peak_level > 0.).then_some(peak),
+        "peak_hz": peak_hz, "peak_dbfs": db(peak_level)
+    }))
+}
+
+/// A regular, full-window STFT for visualizations. No implicit time-axis thinning.
+pub fn spectrogram(samples: &[f32], rate: u32, fft_size: usize, hop: usize) -> Result<Value> {
+    validate(samples, rate, fft_size)?;
+    ensure!(hop > 0, "hop must be positive");
+    let width = samples.len().min(fft_size);
+    let frames = 1 + (samples.len() - width) / hop;
+    let columns = fft_size / 2 + 1;
+    let limit = MAX_CELLS / columns;
+    ensure!(
+        frames <= limit,
+        "spectrogram exceeds {MAX_CELLS} cells, use hop >= {} or shorter audio",
+        (samples.len() - width) / limit + 1
+    );
+    let window = hann(width);
+    let sum = window.iter().sum();
+    let mut fft = Transform::new(fft_size);
+    let mut dbfs = Vec::with_capacity(frames);
+    for index in 0..frames {
+        let start = index * hop;
+        fft.mono(&samples[start..start + width], &window);
+        let row = fft.bins[..columns]
+            .iter()
+            .enumerate()
+            .map(|(k, z)| Value::from(db(amplitude(z.norm(), k, fft_size, sum))))
+            .collect();
+        dbfs.push(Value::Array(row));
+    }
+    let mut result = json!({
+        "sample_rate": rate, "fft_size": fft_size,
+        "window": "hann", "window_frames": width,
+        "bin_hz": f64::from(rate) / fft_size as f64,
+        "frames": frames, "bins": columns,
+        "hop": hop, "hop_seconds": hop as f64 / f64::from(rate),
+        "unused_tail_frames": samples.len() - ((frames-1)*hop + width)
+    });
+    result["dbfs"] = Value::Array(dbfs);
+    Ok(result)
+}
+
+/// Measure the complex transfer function of a *unit impulse* response. A
+/// nonlinear, time-varying or truncated response is stimulus-dependent.
+pub fn response(impulse: &[f32], rate: u32, fft_size: usize) -> Result<Value> {
+    validate(impulse, rate, fft_size)?;
+    let frames_used = impulse.len().min(fft_size);
+    let mut fft = Transform::new(fft_size);
+    let mut energy = 0.;
+    for (bin, &x) in fft.bins.iter_mut().zip(impulse) {
+        bin.re = f64::from(x);
+        energy += bin.re * bin.re;
+    }
+    let discarded = impulse[frames_used..]
+        .iter()
+        .fold(0., |sum, &x| sum + f64::from(x).powi(2));
+    fft.run();
+    let h = fft.bins[..=fft_size / 2].to_vec();
+    let max_power = h.iter().map(Complex64::norm_sqr).fold(0., f64::max);
+    // H'(w) = -j FFT[n h[n]], so -d arg(H)/dw = Re(FFT[n h[n]] / H).
+    // This remains exact for delays beyond half the FFT, without unwrapping.
+    fft.bins.fill(Complex64::default());
+    for (i, (z, &x)) in fft.bins.iter_mut().zip(impulse).enumerate() {
+        z.re = i as f64 * f64::from(x);
+    }
+    fft.run();
+    let bin_hz = f64::from(rate) / fft_size as f64;
+    let mut hz = Vec::with_capacity(h.len());
+    let mut dbs = Vec::with_capacity(h.len());
+    let mut phase = Vec::with_capacity(h.len());
+    let mut delay = Vec::with_capacity(h.len());
+    for (k, (&z, &weighted)) in h.iter().zip(&fft.bins).enumerate() {
+        let power = z.norm_sqr();
+        let valid = power > max_power * 1e-24;
+        hz.push(bin_hz * k as f64);
+        dbs.push(db(power.sqrt()));
+        phase.push(valid.then(|| z.arg().to_degrees()));
+        delay.push(valid.then(|| (weighted * z.conj()).re / power));
+    }
+    Ok(json!({
+        "sample_rate": rate, "fft_size": fft_size, "bin_hz": bin_hz,
+        "stimulus": "unit impulse", "window": "rectangular",
+        "time": super::temporal::measure(impulse, rate),
+        "frames_used": frames_used, "truncated": frames_used < impulse.len(),
+        "discarded_energy_fraction": super::finite(discarded / (energy + discarded)),
+        "hz": hz, "magnitude_db": dbs, "phase_deg": phase, "group_delay_samples": delay
+    }))
+}
