@@ -87,6 +87,22 @@
       </table>
     </div>
     <footer id="method"></footer>
+    <h2 id="sessionTitle">Eight tracks on one thread</h2>
+    <p>Each stereo track runs Lumen, Ember, Parallax, Pulse and Trace. All eight spectral processors reach an FFT boundary together every 512 samples. At 192 kHz with 32-frame buffers, one block in sixteen has to do most of the work.</p>
+    <div class="filters">
+      <label>Plugin format <select id="format"><option value="vst3">VST3</option><option value="au">AUv2</option></select></label>
+      <p>192 kHz · 32 frames · 166.67 µs available</p>
+    </div>
+    <div class="chart" id="session"></div>
+    <div class="legend"><span>Original</span><span>Spread</span></div>
+    <p id="sessionReadout" aria-live="polite"></p>
+    <div class="scroll">
+      <table aria-label="Elapsed time for 40 plugin instances">
+        <thead><tr><th>Rate</th><th>Frames</th><th>Schedule</th><th>Mean (µs)</th><th>p99.9 (µs)</th><th>Budget (µs)</th><th>Missed / total</th></tr></thead>
+        <tbody id="serial"></tbody>
+      </table>
+    </div>
+    <footer>The chart averages CPU time by position within a transform cycle. The table counts elapsed time, including interruptions. Each setting pools three ten-second passes, excluding the first 250 ms. Larger buffers at 192 kHz were tested separately. These tests use the packaged plugins with editors closed. Spread changes Lumen alone and adds 64 samples of latency, about 0.33 ms at 192 kHz.</footer>
   </section>
   <section id="agents" hidden aria-labelledby="agentsTitle">
     <h1 id="agentsTitle">How much did the agents read?</h1>
@@ -107,6 +123,7 @@
 const release = @@release@@;
 @@engine.js@@
 @@page.js@@
+@@session.js@@
 </script>
 </body>
 </html>

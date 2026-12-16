@@ -67,6 +67,8 @@ tr>:last-child{padding-right:0}
 .launch{display:flex;align-items:center;justify-content:space-between;background:var(--face);color:var(--cyan);border:1px solid #365979;border-radius:7px;padding:12px 16px;text-decoration:none;font-size:15px;font-weight:560;margin-top:16px}
 .launch:after{content:"↗"}
 footer{max-width:91ch;padding:22px 0 38px}
+#sessionTitle{border-top:1px solid var(--grid);padding-top:28px;margin:0;font:620 clamp(24px,2.8vw,32px)/1.15 var(--heading);letter-spacing:-.8px}
+#serial td{white-space:nowrap}
 #bench,#agents{max-width:1000px;margin:0 auto;padding-top:40px}
 section>p{color:#b9cadd;max-width:80ch;margin:14px 0 24px}
 .filters{gap:18px;margin:25px 0 15px;flex-wrap:wrap;font-size:14px}
@@ -115,6 +117,8 @@ blockquote{margin:24px 0 0;color:#c7d9ef;font-size:15px;line-height:1.7}
   .links{padding:6px 4px;gap:0;font-size:12px}
   .links button,#large{padding:6px}
   .chart svg{min-width:520px}
+  #session svg{min-width:0}
+  #serial tr>:first-child{position:sticky;left:0;background:var(--deep);white-space:nowrap}
   #bench,#agents{padding-top:24px}
   h1{font-size:30px;letter-spacing:-1.2px}
   .filters{gap:10px}

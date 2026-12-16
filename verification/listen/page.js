@@ -194,7 +194,7 @@ function navigate() {
     if(a.hash==='#'+section) a.setAttribute('aria-current','page');
     else a.removeAttribute('aria-current');
   });
-  if(section==='bench') performanceChart();
+  if(section==='bench') { performanceChart(); sessionChart(); }
   if(section==='agents') agentChart();
   window.scrollTo(0,0);
 }

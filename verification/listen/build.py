@@ -71,6 +71,35 @@ def recordings(validation):
     return page, tracks
 
 
+def session_timings(digest):
+    primary = load("chain")
+    paired = load("chain-spread")
+    followup = load("chain-headroom")
+    reports = [primary, paired, followup]
+    check(all(r["ok"] and r["wave_sha256"] == digest and r["passes"] == 3 for r in reports),
+          "Recheck native plugin timing")
+    check(paired["spread_kernel_hash"] == followup["spread_kernel_hash"], "Spread kernel changed")
+    check(all(c["max_abs"] == 0 for r in reports for c in r["results"]), "Graph audio differs")
+    cases = []
+    for dataset, report in enumerate(reports):
+        for r in report["results"]:
+            if r.get("tracks", report.get("tracks")) != 8:
+                continue
+            # One row per configuration. Use the two 32-frame inputs from
+            # the paired test and both larger buffers from the follow-up.
+            rate, block = r.get("rate", report.get("rate")), r["block"]
+            if dataset != (0 if rate < 192000 else 1 if block == 32 else 2):
+                continue
+            out = dict(kind=r["format"], rate=rate, block=block, mode=r.get("mode", "stock"),
+                       calls=r["calls"], times=r["wall_us"])
+            if rate == 192000 and block == 32:
+                out["phase"] = r["cpu_mean_by_block_end_modulo_512_us"]
+                check(len(out["phase"]) == 16, "Expected 16 phases")
+            cases.append(out)
+    check(len(cases) == 16, "Expected eight session configurations per format")
+    return sorted(cases, key=lambda c: (c["kind"], c["rate"], c["block"], c["mode"] != "stock"))
+
+
 def measurements(validation):
     bench, trials, context = load("benchmarks"), load("trials"), load("context")
     digest = validation["wave_sha256"]
@@ -93,7 +122,7 @@ def measurements(validation):
                     p999=r["median_of_runs"]["callback_ns"]["p999"] / 1000,
                     worst=max(t["callback_ns"]["max"] for t in r["runs"]) / 1000,
                     misses=r["deadline_misses"]) for r in bench["cells"]],
-        trials=groups, prompts=trials["prompts"], config=bench["config"],
+        session=session_timings(digest), trials=groups, prompts=trials["prompts"], config=bench["config"],
         median=context["median_tokens"], bounded=context["bounded_cases"], digest=digest[:12])
 
 
@@ -102,7 +131,7 @@ def main():
     model = measurements(validation)
     model["effects"], tracks = recordings(validation)
     html = (HERE / "page.html").read_text()
-    for file in ("style.css", "engine.js", "page.js"):
+    for file in ("style.css", "engine.js", "page.js", "session.js"):
         marker = "@@" + file + "@@"
         check(html.count(marker) == 1, marker)
         html = html.replace(marker, (HERE / file).read_text())

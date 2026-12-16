@@ -137,7 +137,7 @@ async function controls(browser) {
   assert.ok(await page.evaluate(()=>!player.state.playing));
   await page.click('#play');
   await page.locator('nav [href="#bench"]').click();
-  await page.locator('#bench svg').waitFor();
+  await page.locator('#graph svg').waitFor();
   assert.ok(await page.evaluate(()=>!player.state.playing));
   assert.equal(await page.locator('#durations tr').count(),8);
   await page.selectOption('#rate','96000');
@@ -160,6 +160,25 @@ async function controls(browser) {
     return [entries,misses,release.cells.length,release.summary.deadline_misses];
   });
   assert.deepEqual(table.slice(0,2),table.slice(2));
+  let serialCases = 0;
+  for(const kind of ['vst3','au']) {
+    await page.selectOption('#format',kind);
+    const chart=await page.evaluate(() => {
+      const rows=release.session.filter(v=>v.kind===document.getElementById('format').value);
+      const all=[...document.querySelectorAll('#serial tr')];
+      const pair=rows.filter(r=>r.phase);
+      const sampleCounts=all.every((tr,i)=>tr.lastChild.textContent===
+        fmt(rows[i].times.over)+' / '+fmt(rows[i].calls));
+      const tooltip=[...document.querySelectorAll('#session title')].map(node=>node.textContent);
+      const summary=document.getElementById('sessionReadout').textContent;
+      return [all.length,sampleCounts,tooltip.length,
+              pair.every(r=>summary.includes(fmt(r.times.over)) &&
+                summary.includes(fixed(Math.max(...r.phase))) &&
+                r.phase.every(v=>tooltip.some(text=>text.includes(fixed(v,3)))))];
+    });
+    assert.deepEqual(chart,[8,true,32,true]);
+    serialCases+=chart[0];
+  }
   await page.locator('nav [href="#agents"]').click();
   await page.locator('#agents svg').waitFor();
   assert.equal(await page.locator('#trials tr').count(),10);
@@ -168,7 +187,7 @@ async function controls(browser) {
   assert.deepEqual(external,[]);
   assert.equal(requests.filter(url=>url.endsWith('.audio.js')).length,1);
   await page.close();
-  return {selectorCount,plots:20,localOnly:true,benchmarkCells:table[0],trials:30};
+  return {selectorCount,plots:20,localOnly:true,benchmarkCells:table[0],serialCases,trials:30};
 }
 
 (async()=>{
