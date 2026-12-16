@@ -23,11 +23,43 @@ For per-frequency control, use a [spectral block](spectral.md). In a sample proc
 
 ## State and smoothing
 
-Declare `state previous = 0;` at plugin scope. In the processor, copy it with `let old = previous;` before updating `previous = input;`. Each channel owns its own state. A state assignment takes effect immediately. A let binding is immutable. Parameter values move linearly over the specified smoothing interval after the first block. The first block starts at the requested values.
+Declare `state previous = 0;` at plugin scope. In the processor, copy it with `let old = previous;` before updating `previous = input;`. Each channel owns its own state. A state assignment takes effect immediately. A let binding is immutable. Parameter values move linearly over the specified smoothing interval after the first block. The first block starts at the requested values. A processor reset restores initial state values, clears delay memory and restarts oscillators.
 
 ## Delay buffer
 
 Declare `buffer memory = 2s;` at plugin scope. Read with `let sample = read(memory, 40ms);` and advance once per frame with `write(memory, input);`. Tap ages interpolate linearly between samples and clamp to 1 sample through the declared length. Age 1 means the most recent write. Read before writing for a conventional delay. Declare `tail 3s;` to report the time a host should allow for decay.
+
+## Feedback
+
+```wave
+plugin Echo "Wech" {
+    buffer memory = 1s;
+    tail 3s;
+    process {
+        observe repeat = read(memory, 200ms);
+        write(memory, input + repeat * 0.5);
+        output = lerp(input, repeat, 0.4);
+    }
+}
+```
+
+Read before writing. This loop halves the amplitude on each return (−6.02 dB). Each channel has its own history. Check the spacing and level with `wave render Echo.wave --signal impulse --seconds 3 --out tail.wav` and `wave decay tail.wav --period-ms 200`.
+
+## Filters
+
+```wave
+plugin Split "Wspl" {
+    state low = 0;
+    process {
+        let pole = exp(-tau * (250Hz / samplerate));
+        low = low + (1 - pole) * (input - low);
+        observe high = input - low;
+        output = high;
+    }
+}
+```
+
+This one-pole lowpass follows the input. Subtraction gives a complementary highpass. Set `output = low;` for the low band. The pole formula approximates a 250 Hz corner. Measure the actual level and phase with `wave response Split.wave --hz 250`.
 
 ## Units
 

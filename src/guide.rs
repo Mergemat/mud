@@ -68,11 +68,25 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
             .join("\n");
         return Ok(json!({"text":index}));
     }
+    // Common notation and terminology. Resolve to a heading, keeping the
+    // actual reference in the same Markdown the installed skill links to.
+    let preferred = match key.as_str() {
+        "hz" | "ms" | "db" | "float" | "bool" => "Units",
+        "param" | "params" | "parameter" => "Parameter labels",
+        "truepeak" | "true peak" | "true_peak_dbtp" | "dbtp" | "rms" => "Loudness",
+        "lowpass" | "highpass" | "low-pass" | "high-pass" => "Filters",
+        "impulse" | "noise" | "sine" | "demo" => "Signals",
+        "reset" => "State and smoothing",
+        "validator" => "Native validation",
+        "audioworklet" => "Playback tests",
+        "webgl" | "glsl" => "Shaders",
+        _ => &key,
+    };
     let mut best = None;
     let mut priority = 0;
     for (source, doc) in BOOK {
         for (topic, text) in sections(doc) {
-            let rank = score(topic, text, &key);
+            let rank = score(topic, text, preferred);
             if rank > priority {
                 priority = rank;
                 best = Some((source, topic, text));
@@ -85,6 +99,13 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
             break;
         }
     }
+    // A dedicated guide section wins. Otherwise the command's own help is
+    // more useful than a passing mention elsewhere in the guide.
+    if priority < 4
+        && let Ok(cmd) = crate::describe::command_help(&key)
+    {
+        return Ok(json!({"source":"wave describe","topic":key,"text":cmd["text"]}));
+    }
     let Some((source, topic, text)) = best else {
         bail!("unknown guide term. Try wave guide topics or wave describe COMMAND")
     };
@@ -94,6 +115,38 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn checked_examples_and_command_answers() {
+        for (source, doc) in BOOK {
+            for (topic, text) in sections(doc) {
+                for chunk in text.split("```wave\n").skip(1) {
+                    let (code, _) = chunk.split_once("```").unwrap();
+                    let code = if code.starts_with("fn linked(") {
+                        format!(
+                            "plugin Example \"Wtst\" {{ {code} spectral 512 {{ mask = linked(bin - 2); }} }}"
+                        )
+                    } else {
+                        code.to_owned()
+                    };
+                    wave::compiler::compile_str(&code)
+                        .unwrap_or_else(|e| panic!("{source} {topic}: {e:?}"));
+                }
+            }
+        }
+        use clap::CommandFactory;
+        for command in crate::Cli::command().get_subcommands() {
+            let name = command.get_name();
+            let mut answer = lookup(name).unwrap();
+            let origin = answer["source"].as_str().unwrap();
+            assert!(
+                origin == "wave describe"
+                    || answer["topic"].as_str().unwrap().eq_ignore_ascii_case(name)
+            );
+            answer["ok"] = json!(true);
+            assert!(answer.to_string().len() < 1024, "{name}");
+        }
+    }
+
     #[test]
     fn each_reference_is_unique_balanced_and_fits_the_wire_budget() {
         let mut titles = std::collections::HashSet::new();
