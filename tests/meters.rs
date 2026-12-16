@@ -206,3 +206,45 @@ fn unsupported_ratios_are_absent_and_clamped_cuts_have_a_bound() {
     assert_eq!(cut["detail.loss"]["delta_upper_bound"], true);
     assert!(cut["points"][0]["delta_db"].as_f64().unwrap() < -139.);
 }
+
+#[test]
+fn silence_and_subnormals_cannot_flatten_the_level_axis() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    for tail in [0., 1e-36] {
+        wav(&d.join("rest.wav"), |i| match i {
+            0..24000 => tone(i, 1875., -6.),
+            24000..48000 => tone(i, 1875., -46.),
+            _ => tail,
+        });
+        let result = run(
+            d,
+            &[
+                "analyze",
+                "rest.wav",
+                "--plot",
+                "rest.png",
+                "--at",
+                "1.95",
+                "--fields",
+                "momentary_lufs,points.0.momentary_lufs",
+            ],
+        );
+        assert_eq!(result["momentary_lufs"].is_null(), tail == 0.);
+        assert_eq!(result["points.0.momentary_lufs"], result["momentary_lufs"]);
+        let pixels = Pixmap::load_png(d.join("rest.png")).unwrap();
+        let peak_y = |x| {
+            (517..737)
+                .find(|&y| {
+                    let p = pixels.pixel(x, y).unwrap();
+                    p.red() > 125 && p.green() > 135 && p.blue() > 150
+                })
+                .expect("missing sample peak")
+        };
+        let jump = peak_y(468) - peak_y(201);
+        assert!(
+            (66..=108).contains(&jump),
+            "tail {tail} shifted a 40 dB step to {jump} pixels"
+        );
+    }
+}

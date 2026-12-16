@@ -97,6 +97,25 @@ fn gated_lufs_supports_silence_constant_tones_and_active_channels() {
 }
 
 #[test]
+fn empty_windows_lose_filter_residue_but_real_quiet_audio_is_measured() {
+    let mut tone = signal(24_000, |t| (TAU * 1000. * t).sin() * 0.25);
+    tone.resize(5 * 48000, 0.);
+    let a = analyze(&tone, &tone, SR).unwrap();
+    assert!(a["lufs"].is_number());
+    for key in ["momentary_lufs", "short_term_lufs"] {
+        assert!(a[key].is_null(), "{key}: {}", a[key]);
+    }
+    let h = meter_history(&tone, &tone, SR).unwrap();
+    assert!(h["rows"][28]["momentary_lufs"].is_null());
+    assert!(h["rows"][17]["momentary_lufs"].is_number());
+    let tiny = signal(144000, |t| (TAU * 1000. * t).sin() * 1e-10);
+    let a = analyze(&tiny, &tiny, SR).unwrap();
+    for key in ["momentary_lufs", "short_term_lufs"] {
+        near(&a[key], -200., 0.06);
+    }
+}
+
+#[test]
 fn true_peak_estimates_between_samples_and_includes_the_tail() {
     let x = signal(1000, |t| ((TAU * 12000. * t) + FRAC_PI_4).sin());
     let tp = analyze(&x, &x, SR).unwrap();

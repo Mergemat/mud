@@ -37,6 +37,24 @@ fn finite(x: f64) -> Option<f64> {
     x.is_finite().then_some(x)
 }
 
+// The continuous K weighting filter can report a finite level thousands
+// of dB below full scale long after the last sample. Keep a real tail at
+// an empty window boundary, and even extremely quiet nonzero signals.
+fn window_loudness(lufs: f64, left: &[f32], right: &[f32], width: usize) -> Option<f64> {
+    let value = finite(lufs)?;
+    if value < -144. {
+        let start = left.len() - width;
+        if left[start..]
+            .iter()
+            .chain(&right[start..])
+            .all(|&s| s == 0.)
+        {
+            return None;
+        }
+    }
+    Some(value)
+}
+
 fn check_rate(rate: u32) -> Result<()> {
     ensure!(
         (8_000..=384_000).contains(&rate),
@@ -146,12 +164,12 @@ pub fn analyze(left: &[f32], right: &[f32], rate: u32) -> Result<Value> {
     meter.add_frames_planar_f32(&[&left, &right])?;
     let lufs = finite(meter.loudness_global()?);
     let momentary = if frames >= 4 * block {
-        finite(meter.loudness_momentary()?)
+        window_loudness(meter.loudness_momentary()?, &left, &right, 4 * block)
     } else {
         None
     };
     let short_term = if long {
-        finite(meter.loudness_shortterm()?)
+        window_loudness(meter.loudness_shortterm()?, &left, &right, 30 * block)
     } else {
         None
     };

@@ -216,7 +216,12 @@ pub fn meter_history(left: &[f32], right: &[f32], rate: u32) -> anyhow::Result<V
         let (l, r) = (&left[start..end], &right[start..end]);
         filter.add_frames_planar_f32(&[l, r])?;
         let momentary = if end >= m_frames {
-            super::finite(filter.loudness_momentary()?)
+            super::window_loudness(
+                filter.loudness_momentary()?,
+                &left[..end],
+                &right[..end],
+                m_frames,
+            )
         } else {
             None
         };

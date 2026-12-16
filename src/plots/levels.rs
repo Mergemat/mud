@@ -47,7 +47,7 @@ fn trace(fig: &mut Figure, axis: Y, rows: &[Value], duration: f64, key: &str, co
     let mut d = String::new();
     let mut previous = false;
     for row in rows {
-        let Some(v) = row[key].as_f64() else {
+        let Some(v) = row[key].as_f64().filter(|x| *x >= axis.lo) else {
             previous = false;
             continue;
         };
@@ -86,7 +86,8 @@ fn amplitude_scale(peak: f64) -> f64 {
 
 // Fit the actual traces, including loudness which can exceed sample peak.
 // Retain the traditional 12 dB grid for normal material. Increase tick
-// spacing for unusually wide dynamic range instead of flattening a tail.
+// spacing for wide dynamic range, with a maximum 126 dB span so an
+// exponential decay or a stray subnormal cannot flatten the entire song.
 fn history_axis(rows: &[Value]) -> Y {
     let mut low = f64::INFINITY;
     let mut high = f64::NEG_INFINITY;
@@ -105,7 +106,7 @@ fn history_axis(rows: &[Value]) -> Y {
     } else {
         (high / 6.).ceil().max(0.) * 6.
     };
-    let tick = (((hi - low) / 7. / 6.).ceil() * 6.).max(12.);
+    let tick = (((hi - low) / 7. / 6.).ceil() * 6.).clamp(12., 18.);
     Y {
         top: 517.,
         height: 220.,
@@ -183,6 +184,11 @@ pub fn waveform(file: &Path, m: &Value, a: &Audio, dest: &Path) -> Result<()> {
     }
     let step = num(&h["step_s"]) * 1000.;
     let y = history_axis(rows);
+    let below = rows.iter().any(|r| {
+        ["peak_dbfs", "rms_dbfs", "momentary_lufs"]
+            .iter()
+            .any(|&key| r[key].as_f64().is_some_and(|v| v < y.lo))
+    });
     fig.chart_title(y, &format!("Levels   /   {step:.1} ms intervals"));
     for (index, (label, key, color)) in [
         ("Sample peak · dBFS", "peak_dbfs", MUTED),
@@ -211,11 +217,13 @@ pub fn waveform(file: &Path, m: &Value, a: &Audio, dest: &Path) -> Result<()> {
     ) {
         let xp = x(t);
         let yp = y.y(lufs);
-        let _ = write!(
-            fig.0,
-            r##"<path d="M{xp} {}V{yp}" stroke="{AMBER}" stroke-dasharray="4 5"/><circle cx="{xp}" cy="{yp}" r="4.5" stroke="{AMBER}" stroke-width="2" fill="#0d1521"/>"##,
-            y.top
-        );
+        if lufs >= y.lo {
+            let _ = write!(
+                fig.0,
+                r##"<path d="M{xp} {}V{yp}" stroke="{AMBER}" stroke-dasharray="4 5"/><circle cx="{xp}" cy="{yp}" r="4.5" stroke="{AMBER}" stroke-width="2" fill="#0d1521"/>"##,
+                y.top
+            );
+        }
         fig.text(
             L + W,
             y.bottom() + 28.,
@@ -290,7 +298,11 @@ pub fn waveform(file: &Path, m: &Value, a: &Audio, dest: &Path) -> Result<()> {
     fig.text(
         L + W,
         1100.,
-        "Gaps indicate unavailable values",
+        if below {
+            "Gaps indicate unavailable or below-scale values"
+        } else {
+            "Gaps indicate unavailable values"
+        },
         15,
         MUTED,
         "end",

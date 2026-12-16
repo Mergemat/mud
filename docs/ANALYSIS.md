@@ -72,6 +72,14 @@ The [ebur128 meter](https://docs.rs/ebur128/0.1.11/ebur128/struct.EbuR128.html)
 implements [EBU R 128](https://tech.ebu.ch/docs/r/r128.pdf). The 100 ms step
 is rounded to the nearest frame. Silence or material below the integrated gate
 can return `null` for LUFS even when the samples have a measurable RMS.
+K weighting is continuous. An entirely zero momentary or short-term window
+can still contain filter decay at its leading edge. Wave treats residuals
+below −144 LUFS as `null` only when every input sample in that window is
+zero. A real signal below that threshold retains its measured level.
+
+The level history uses 84 or 126 dB of vertical range, relative to the
+highest measured trace. Below-scale values leave gaps and the plot names
+this condition. Use `--at` or `--fields history.rows` to read exact values.
 
 `true_peak_dbtp` measures the largest estimated intersample or sample peak.
 The meter uses 4× interpolation below 96 kHz and 2× below 192 kHz. At 192 kHz
