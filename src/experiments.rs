@@ -1,14 +1,24 @@
-//! Compare independent conditions on one warm kernel without per-case process
+//! Compare independent conditions on one warm library without per-case process
 //! launch, recompilation or intermediate WAVs. Every condition gets a reset.
 use crate::{
     Audio, Engine, Source, audio,
     compiler::{self, Compiled},
     lab,
+    native::Instance,
 };
 use anyhow::{Context, Result, ensure};
 use clap::Args;
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, fmt::Write, path::PathBuf};
+use std::{
+    collections::BTreeSet,
+    fmt::Write,
+    path::PathBuf,
+    sync::{
+        OnceLock,
+        atomic::{AtomicUsize, Ordering},
+    },
+    thread,
+};
 
 const MAX_ROWS: usize = 1024;
 const FRAME_LIMIT: usize = 240_000_000;
@@ -347,6 +357,82 @@ impl Sweep {
     }
 }
 
+// Keep only one source in memory. The worker budget covers an aligned stereo
+// copy, metering (including the three-second loudness ring), A/B clips and
+// scratch space. Durations aren't part of the public buffer metadata, so
+// reserve the compiler's full 120 s/channel limit, including oversampling.
+fn sweep_workers(c: &Compiled, input: &Audio, jobs: usize) -> usize {
+    if jobs == 1 || jobs * input.frames() < 32_768 {
+        return 1;
+    }
+    let rate = input.rate as usize;
+    let buffers = c
+        .symbols
+        .as_array()
+        .is_none_or(|s| s.iter().any(|v| v["kind"] == "buffer"));
+    let delay = if buffers { 120 * rate * 8 } else { 0 };
+    let per_worker = 8 * (input.frames() + c.latency_samples) + delay + 64 * rate + (8 << 20);
+    let limit = (256 << 20) / per_worker;
+    let cores = thread::available_parallelism().map_or(1, usize::from);
+    jobs.min(cores).min(limit).clamp(1, 4)
+}
+
+// Claim settings in order and publish only completed rows into their original
+// slots. Native instances never leave the thread on which they were prepared.
+fn sweep_source(
+    engine: &Engine,
+    input: &Audio,
+    jobs: usize,
+    workers: usize,
+    measure: impl Fn(usize, &mut Instance<'_>, &mut Audio) -> Result<Value> + Sync,
+) -> Result<Vec<Value>> {
+    let primary = engine.prepare(input.rate)?;
+    let next = AtomicUsize::new(0);
+    let slots: Vec<_> = (0..jobs).map(|_| OnceLock::new()).collect();
+    let work = |mut k: Instance<'_>| {
+        let capacity = input.frames() + k.latency_samples();
+        let mut wet = Audio {
+            left: Vec::with_capacity(capacity),
+            right: Vec::with_capacity(capacity),
+            rate: input.rate,
+        };
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            if i >= jobs {
+                break;
+            }
+            wet.left.clone_from(&input.left);
+            wet.right.clone_from(&input.right);
+            let result = measure(i, &mut k, &mut wet);
+            if result.is_err() {
+                // Earlier settings are already claimed. Finish them so the
+                // caller gets the first error in the same order as serial.
+                next.store(jobs, Ordering::Relaxed);
+            }
+            slots[i].set(result).expect("unique sweep setting");
+        }
+    };
+    thread::scope(|scope| {
+        // The calling thread always participates. Missing helper threads or
+        // kernels simply leave more work for the remaining participants.
+        for _ in 1..workers {
+            let spawn = thread::Builder::new().spawn_scoped(scope, || {
+                if let Ok(k) = engine.prepare(input.rate) {
+                    work(k);
+                }
+            });
+            if spawn.is_err() {
+                break;
+            }
+        }
+        work(primary);
+    });
+    slots
+        .into_iter()
+        .map(|s| s.into_inner().expect("claimed sweep setting"))
+        .collect()
+}
+
 pub fn sweep(args: &Sweep) -> Result<Value> {
     use std::fs;
     let c = compiler::compile(&args.file)?;
@@ -393,11 +479,11 @@ pub fn sweep(args: &Sweep) -> Result<Value> {
             .map(|p| p.display().to_string())
             .unwrap_or_else(|| signal.to_owned());
         sources.push(json!({"index":id,"input":label,"rate":input.rate,"frames":input.frames(),"lufs":dry["lufs"],"true_peak_dbtp":dry["true_peak_dbtp"],"rms_dbfs":dry["rms_dbfs"]}));
-        let mut k = engine.prepare(input.rate)?;
-        for (n, (preset, params)) in settings.iter().enumerate() {
-            let mut wet = input.clone();
+        let workers = sweep_workers(&c, &input, settings.len());
+        let measured = sweep_source(&engine, &input, settings.len(), workers, |n, k, wet| {
+            let (preset, params) = &settings[n];
             k.render(
-                &mut wet,
+                wet,
                 audio::Pass {
                     params: params.clone(),
                     block: args.settings.block,
@@ -435,17 +521,12 @@ pub fn sweep(args: &Sweep) -> Result<Value> {
             }
             row["mono_loss_db"] = m["dynamics"]["mono_loss_db"].clone();
             row["warnings"] = m["dynamics"]["warnings"].clone();
-            if m["clipped_samples"].as_u64().unwrap_or(0) > 0 {
-                clips += 1;
-                clipped_presets.insert(n);
-            }
-            total_faults += k.faults();
             if let (Some(tmp), Some(dest)) = (&staging, &args.clips) {
                 if let Some(gain) = gain_db {
                     wet.scale(10f64.powf(gain / 20.) as f32)?;
                 }
                 let center = dry["peak_frame"].as_f64().unwrap_or_default() / input.rate as f64;
-                let (pair, mut segment) = crate::listening::listening_clip(&input, &wet, center);
+                let (pair, mut segment) = crate::listening::listening_clip(&input, wet, center);
                 let file = format!("{id:03}-{:03}.wav", n + 1);
                 pair.write(&tmp.path().join(&file))?;
                 segment["path"] = json!(dest.join(file));
@@ -456,6 +537,14 @@ pub fn sweep(args: &Sweep) -> Result<Value> {
                 });
                 row["clip"] = segment;
             }
+            Ok(row)
+        })?;
+        for (n, row) in measured.into_iter().enumerate() {
+            if row["clipped_samples"].as_u64().unwrap_or(0) > 0 {
+                clips += 1;
+                clipped_presets.insert(n);
+            }
+            total_faults += row["faults"].as_u64().expect("native fault count");
             rows.push(row);
         }
     }
