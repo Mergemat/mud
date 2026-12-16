@@ -188,6 +188,49 @@ and their inner products. This accounts for partial cycles where the
 fitted waves overlap in energy. The warning thresholds guide further
 investigation. They do not establish audibility.
 
+## Budgeting a spectral processor
+
+A Wave `spectral N` effect does one forward FFT, bin processing and one
+inverse FFT every `N/4` samples. The audio callback that reaches the end of
+each hop does that work immediately. At `N = 8192` with a 16-frame host
+buffer, only one callback in 128 starts an FFT. The 99th percentile can
+miss *every* transform. Compare p99.9 and the time of callbacks containing
+a hop with the available deadline (`block / rate` seconds). At 192 kHz and
+16 frames, for example, the entire host has 83.3 µs. For a complex mask at
+that buffer size, try a smaller FFT or a larger host buffer.
+
+From the checkout, benchmark the generated stereo C++ directly. Add
+`--baseline /path/to/old/wave` to compare two compiler versions or
+`--json` to include every repetition.
+
+```sh
+python3 verification/spectral/bench.py --wave target/release/wave
+python3 verification/spectral/bench.py --rates 192000 --blocks 16 32 64 --automate
+```
+
+The fixtures are Lumen at its normal size of 2048, an 8192-point
+passthrough (`Identity`) and the same Lumen processor with its FFT raised
+to 8192 (`Stress`). Each run warms up with at least two seconds of seeded
+stereo noise. Paired runs first require identical output bytes for the
+warmup and alternate measurement order on each repetition. Every timed
+run checks finite output and zero DSP faults. The driver times the kernel
+call only. It excludes host overhead, input generation and checking.
+`--automate` alternates defaults with a quarter-step toward each control's
+maximum every block.
+
+Mean, p99 and p99.9 cover all callbacks. `hop_p99_us` considers only
+callbacks containing at least one hop. The table gives medians across
+repetitions, except for the worst single `max_us` and total `misses` at or
+above the deadline. This is a wall-clock test on an ordinary shell process.
+Scheduling delays count. Repeat on a quiet machine before interpreting
+misses as a processor limit.
+
+The generated FFT uses separate contiguous real and imaginary arrays,
+paired radix-2 stages and precomputed roots for each stage. The cost is
+larger generated code and about one extra byte of prepared scratch per
+FFT point. All storage is prepared before processing. The latency remains
+`N` samples.
+
 ## Verification
 
 ```sh

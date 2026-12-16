@@ -1,0 +1,196 @@
+"""Measure generated stereo kernels, separating callbacks containing FFT hops."""
+
+import argparse
+from array import array
+import json
+import os
+from pathlib import Path
+import platform
+from statistics import median
+import subprocess
+import tempfile
+
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+FLAGS = ["-std=c++17", "-O3", "-DNDEBUG", "-fno-math-errno", "-fno-trapping-math", "-ffp-contract=on"]
+
+# The generated C++ header is the same one compiled into AU, VST3 and Wave's
+# offline processor. An indirect call keeps the driver out of the hot path.
+DRIVER = r"""
+#include "kernel.hpp"
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+
+using Clock = std::chrono::steady_clock;
+static void render(wave::Kernel& kernel, float* l, float* r, int n, const float* p) {
+    kernel.process(l, r, n, p);
+}
+int main(int argc, char** argv) {
+    const int rate = std::atoi(argv[1]), block = std::atoi(argv[2]);
+    const int count = std::atoi(argv[3]), automate = std::atoi(argv[4]);
+    std::vector<float> p, q, l(block), r(block);
+    for (int i = 5; i < argc; i += 2) {
+        p.push_back(std::strtof(argv[i], nullptr));
+        q.push_back(0.75f * p.back() + 0.25f * std::strtof(argv[i + 1], nullptr));
+    }
+    std::vector<std::uint64_t> ns(count);
+    wave::Kernel k;
+    k.prepare(rate);
+    std::uint32_t seed = 43;
+    auto random = [&] {
+        seed = seed * 1664525u + 1013904223u;
+        return (float(seed >> 8) - 8388608.f) * (0.45f / 8388608.f);
+    };
+    auto* volatile process = &render;
+    // With count=0, return the full untimed preflight audio for exact comparison.
+    const int warmup = std::max(64, (rate * 2 + block - 1) / block);
+    for (int i = 0; i < warmup + count; ++i) {
+        for (int j = 0; j < block; ++j) { l[j] = random(); r[j] = random(); }
+        auto* params = (automate && (i & 1)) ? q.data() : p.data();
+        const auto begin = Clock::now();
+        process(k, l.data(), r.data(), block, params);
+        const auto end = Clock::now();
+        if (i >= warmup)
+            ns[i - warmup] = std::chrono::duration_cast<std::chrono::nanoseconds>(end - begin).count();
+        for (int j = 0; j < block; ++j)
+            if (!std::isfinite(l[j]) || !std::isfinite(r[j])) return 2;
+        if (count == 0) {
+            std::fwrite(l.data(), sizeof(float), block, stdout);
+            std::fwrite(r.data(), sizeof(float), block, stdout);
+        }
+    }
+    if (k.faults) return 3;
+    if (count) std::fwrite(ns.data(), sizeof(std::uint64_t), count, stdout);
+    return std::ferror(stdout);
+}
+"""
+
+
+def fixture(name, work):
+    if name == "Lumen":
+        return ROOT / "examples/Lumen.wave"
+    if name != "Stress":
+        return HERE / f"{name}.wave"
+    # Run Lumen's exact detector and state updates at the maximum transform size.
+    source = ROOT / "examples/lumen"
+    model = (source / "Model.wave").read_text()
+    body = (source / "Processor.wave").read_text()
+    if body.count("spectral 2048") != 1:
+        raise ValueError("Update the Stress fixture to match Lumen's declaration")
+    path = work / "Stress.wave"
+    path.write_text('plugin Stress "QstR" {\n' + model + "\n" +
+                    body.replace("spectral 2048", "spectral 8192") + "\n}\n")
+    return path
+
+
+def compile_case(wave, source, folder, cxx):
+    subprocess.run([wave, "-q", "emit", source, "--out", folder], check=True)
+    meta = json.loads((folder / "metadata.json").read_text())
+    exe = folder / "probe"
+    subprocess.run([cxx, *FLAGS, "-I", folder, "-x", "c++", "-", "-o", exe],
+                   input=DRIVER, text=True, check=True)
+    params = [str(p[key]) for p in meta["params"] for key in ("default", "max")]
+
+    def measure(rate, block, iterations, automate):
+        return subprocess.check_output([exe, str(rate), str(block), str(iterations),
+                                        str(int(automate)), *params])
+
+    return meta["fft_size"], measure
+
+
+def stats(raw, iterations, rate, block, hop):
+    times = array("Q", raw)
+    if len(times) != iterations:
+        raise RuntimeError("Incomplete timing data")
+    warmup = max(64, (rate * 2 + block - 1) // block)
+    active = sorted(t for i, t in enumerate(times, warmup)
+                    if i * block // hop != (i + 1) * block // hop)
+    if not active:
+        raise ValueError("Too few iterations to cover one FFT hop")
+    ordered = sorted(times)
+
+    def percentile(values, thousandths):
+        return values[((len(values) - 1) * thousandths + 500) // 1000]
+
+    return dict(mean_ns=sum(times) / iterations, p99_ns=percentile(ordered, 990),
+                p999_ns=percentile(ordered, 999), max_ns=ordered[-1],
+                active_p50_ns=percentile(active, 500), active_p99_ns=percentile(active, 990),
+                active_callbacks=len(active), deadline_misses=sum(t * rate >= block * 10**9 for t in times))
+
+
+def paired(name, runs, fft, rate, block, args):
+    results = {key: [] for key in runs}
+    warmup = max(64, (rate * 2 + block - 1) // block)
+    if "baseline" in runs:
+        check = [run(rate, block, 0, args.automate) for run in runs.values()]
+        if len(check[0]) != warmup * block * 8 or check[0] != check[1]:
+            raise ValueError(f"Preflight audio differs for {name} at {rate} Hz, block {block}")
+    for repeat in range(args.repeat):
+        for key in (reversed(runs) if repeat & 1 else runs):
+            raw = runs[key](rate, block, args.iterations, args.automate)
+            results[key].append(stats(raw, args.iterations, rate, block, fft // 4))
+    summary = {}
+    for key, rows in results.items():
+        summary[key] = {metric: median(r[metric] for r in rows) for metric in rows[0]
+                        if metric not in ("max_ns", "deadline_misses")}
+        summary[key].update(max_ns=max(r["max_ns"] for r in rows),
+                            deadline_misses=sum(r["deadline_misses"] for r in rows))
+    return dict(name=name, rate=rate, block=block, fft=fft, deadline_ns=block * 1e9 / rate,
+                warmup_blocks=warmup, exact_preflight=True if "baseline" in runs else None,
+                summary=summary, runs=results)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--wave", type=Path, default=ROOT / "target/release/wave")
+    parser.add_argument("--baseline", type=Path, help="Earlier Wave binary for paired measurements")
+    parser.add_argument("--cases", nargs="+", choices=("Lumen", "Identity", "Stress", "Complex", "Gain"),
+                        default=["Lumen", "Identity", "Stress"])
+    parser.add_argument("--rates", nargs="+", type=int, default=[48000, 192000])
+    parser.add_argument("--blocks", nargs="+", type=int, default=[32])
+    parser.add_argument("--iterations", type=int, default=32768)
+    parser.add_argument("--repeat", type=int, default=4)
+    parser.add_argument("--automate", action="store_true", help="Change every parameter on alternate blocks")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+    if not all(8000 <= r <= 192000 for r in args.rates) or not all(1 <= b <= 8192 for b in args.blocks):
+        parser.error("Use sample rates 8000..192000 and block sizes 1..8192")
+    if not 1 <= args.repeat <= 100 or not 1 <= args.iterations <= 2_000_000:
+        parser.error("Use 1..100 repetitions and 1..2000000 iterations")
+    cxx = os.environ.get("WAVE_CXX", "clang++")
+    binaries = {"baseline": args.baseline.resolve()} if args.baseline else {}
+    binaries["current"] = args.wave.resolve()
+    rows = []
+    with tempfile.TemporaryDirectory(prefix="wave-hop-") as tmp:
+        for name in dict.fromkeys(args.cases):
+            programs = {}
+            fft = None
+            work = Path(tmp) / name
+            work.mkdir()
+            source = fixture(name, work)
+            for key, wave in binaries.items():
+                n, programs[key] = compile_case(wave, source, work / key, cxx)
+                if not n or (fft is not None and fft != n):
+                    parser.error(f"Unexpected transform size for {name}")
+                fft = n
+            for rate in args.rates:
+                for block in args.blocks:
+                    rows.append(paired(name, programs, fft, rate, block, args))
+    if args.json:
+        print(json.dumps(dict(iterations=args.iterations, repeats=args.repeat, automated=args.automate,
+                              platform=platform.machine(), flags=FLAGS,
+                              compiler=subprocess.check_output([cxx, "--version"], text=True).splitlines()[0],
+                              results=rows), allow_nan=False))
+    else:
+        print("case         Hz block version   mean_us   p99_us  p99.9_us   max_us  hop_p99_us   misses")
+        for row in rows:
+            for key, x in row["summary"].items():
+                print(f"{row['name']:9} {row['rate']:6} {row['block']:5} {key:8}"
+                      f" {x['mean_ns']/1000:8.3f} {x['p99_ns']/1000:8.2f} {x['p999_ns']/1000:9.2f}"
+                      f" {x['max_ns']/1000:8.2f} {x['active_p99_ns']/1000:11.2f} {x['deadline_misses']:8}")
+
+
+if __name__ == "__main__":
+    main()

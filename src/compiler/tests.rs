@@ -376,7 +376,6 @@ fn oversampling_contract() {
 /// float expectations and allocator hooks in C++ so the test also covers the ABI.
 #[test]
 fn native_kernel_contract() {
-    let dir = tempfile::tempdir().unwrap();
     let fixtures = [
         ("glide", GLIDE.to_owned()),
         (
@@ -547,6 +546,62 @@ fn native_kernel_contract() {
         ),
         ("smax", patch("spectral 8192 { mask=select(bin>=0,1,0); }")),
     ];
+    check_native(fixtures, include_str!("native_tests.inc"));
+}
+
+// Exercise both parities of log2(N) and both endpoints of the inverse bit
+// permutation. Invalid reads must still count once per channel and call.
+#[test]
+fn spectral_bin_boundaries_and_fault_counts() {
+    let cases = [("a", 1024), ("b", 2048), ("d", 4096)].map(|(name, n)| {
+        let last = n / 2;
+        let source = patch(&format!(
+            r#"
+            fn part(i: Float) -> Float {{ return otherBinReal(i); }}
+            spectral {n} {{
+                let k = select(bin == {last}, 65536, bin);
+                realOut = part(select(bin == 0, 0 / bin, k));
+                imagOut = otherBinImag(select(bin == 0, -1 / bin, k));
+            }}
+            "#
+        ));
+        (name, source)
+    });
+    check_native(
+        cases,
+        r#"
+        #include <cassert>
+        template<class K> void swapChannels() {
+            constexpr int n = K::latencySamples, frames = 3*n + 37;
+            K k;
+            std::vector<float> left(frames), right(frames);
+            auto l = [](int i) { return i % 2 ? 0.55f : -0.23f; };
+            auto r = [](int i) { return 0.01f * float(i*71 % 113 - 56); };
+            for (bool stereo : {true, false}) {
+                k.prepare(stereo ? 48000 : 96000);
+                for (int block : {1, n/4 - 1, n/4 + 1, 1023}) {
+                    k.reset();
+                    for (int i = 0; i < frames; ++i) { left[i] = l(i); right[i] = r(i); }
+                    for (int i = 0; i < frames; i += block)
+                        k.process(&left[i], stereo ? &right[i] : nullptr,
+                                  std::min(block, frames - i), nullptr);
+                    assert(k.faults == (frames / (n / 4)) * (stereo ? 4u : 2u));
+                    for (int i = 0; i < frames; ++i) {
+                        const float first = i < n ? 0.f : l(i-n);
+                        const float second = i < n ? 0.f : r(i-n);
+                        assert(std::abs(left[i] - (stereo ? second : first)) < 1.e-6f);
+                        if (stereo) assert(std::abs(right[i] - first) < 1.e-6f);
+                    }
+                }
+            }
+        }
+        int main() { swapChannels<a::Kernel>(); swapChannels<b::Kernel>(); swapChannels<d::Kernel>(); }
+    "#,
+    );
+}
+
+fn check_native<const N: usize>(fixtures: [(&str, String); N], suite: &str) {
+    let dir = tempfile::tempdir().unwrap();
     let mut cpp = String::new();
     for (ns, source) in fixtures {
         let header = compile_str(&source).unwrap().header;
@@ -558,7 +613,7 @@ fn native_kernel_contract() {
         .unwrap();
         cpp.push_str(&format!("#include \"{file}\"\n"));
     }
-    cpp.push_str(include_str!("native_tests.inc"));
+    cpp.push_str(suite);
     fs::write(dir.path().join("test.cpp"), cpp).unwrap();
     let mut cc = Command::new(std::env::var("WAVE_CXX").unwrap_or_else(|_| "clang++".into()));
     cc.current_dir(dir.path()).args([

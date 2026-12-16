@@ -67,8 +67,8 @@ fn expression(op: &Op, functions: &[Function]) -> String {
                 (*field, "c")
             };
             format!(
-                "sp.read<&Spectral::Bin::{component}>({}, {which})",
-                guarded(*index)
+                "sp.read<&Spectral::Bin::{component}>({}, {which}, faults)",
+                var(*index)
             )
         }
         Op::Read(i, delay) => format!(
