@@ -101,12 +101,17 @@ fn loudness(m: &Value) -> String {
         val(m, "clipped_samples")
     )
 }
-fn all(v: &Value) -> String {
+pub fn details(v: &Value, budget: usize) -> String {
     let mut out = String::new();
     if let Some(obj) = v.as_object() {
         for (k, x) in obj {
             if k != "ok" {
-                let _ = writeln!(out, "{k}  {}", show(x));
+                let _ = write!(out, "{k}  ");
+                append(x, &mut out, budget);
+                out.push('\n');
+                if out.len() > budget {
+                    break;
+                }
             }
         }
     }
@@ -122,7 +127,7 @@ pub fn fit(mut s: String, budget: usize) -> String {
     if s.len() <= budget {
         return s;
     }
-    let suffix = "… use --fields, --save or --full\n";
+    let suffix = "… use --fields or --save result.json\n";
     let n = budget.saturating_sub(suffix.len());
     let mut end = n;
     while !s.is_char_boundary(end) {
@@ -135,11 +140,8 @@ pub fn fit(mut s: String, budget: usize) -> String {
     s.push_str(suffix);
     s
 }
-pub fn format(action: &Action, v: &Value, full: bool) -> String {
+pub fn format(action: &Action, v: &Value) -> String {
     use Action::*;
-    if full {
-        return all(v);
-    }
     let s = |k: &str| val(v, k);
     let f = |k: &str| decimal(&v[k], 2);
     let dst = || path(&v["output"]);
@@ -194,7 +196,7 @@ pub fn format(action: &Action, v: &Value, full: bool) -> String {
                     .join("\n")
             ),
             _ if v["text"].is_string() => s("text"),
-            _ => all(v),
+            _ => details(v, usize::MAX),
         },
         New { .. } if v["kind"] == "view" => path(&v["source"]),
         New { .. } => format!("{}  {}", path(&v["source"]), s("code")),
@@ -563,7 +565,7 @@ pub fn format(action: &Action, v: &Value, full: bool) -> String {
                 s("deadline_misses")
             )
         }
-        Doctor | Serve | Lsp | Mcp { .. } => all(v),
+        Doctor | Serve | Lsp | Mcp { .. } => details(v, usize::MAX),
     }
 }
 

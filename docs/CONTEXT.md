@@ -15,8 +15,10 @@ wave spectrogram wet.wav --plot time.png --save time.json --fields summary.loude
 The image answers where to investigate. Read a value from measured cells
 or a comparison, since a pixel can represent several bins. `--json`
 changes the format. `--fields` selects exact values. `--save` keeps the
-detailed result on disk. `--full` removes the stdout budget, and can be
-combined with a field selection when a complete column is required.
+detailed result on disk. `--full` alone lifts the default limit. An explicit
+`--budget N` caps the result even with `--full`. If the details cannot fit,
+Wave marks the summary or JSON as truncated. `--save` still writes the full
+report. For a complete column, use `--full --fields points.dbfs`.
 
 ## Observed cost
 

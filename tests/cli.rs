@@ -129,6 +129,76 @@ fn new_html_is_editable_exclusive_and_preview_injects_the_bridge_once() {
 }
 
 #[test]
+fn an_explicit_byte_limit_wins_even_when_details_are_requested() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    ok(
+        d,
+        &["generate", "demo", "--seconds", "2", "--out", "demo.wav"],
+    );
+    let expanded = invoke(d, &["analyze", "demo.wav", "--full"]);
+    assert!(expanded.stdout.len() > 4096);
+    for n in [128, 199, 512, 1024, 2200] {
+        let cap = n.to_string();
+        let args = [
+            "--budget", &cap, "analyze", "demo.wav", "--full", "--save", "raw.json",
+        ];
+        for json in [false, true] {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_wave"));
+            cmd.current_dir(d).args(args);
+            if json {
+                cmd.arg("--json");
+            }
+            let r = cmd.output().unwrap();
+            assert!(r.status.success() && r.stdout.ends_with(b"\n") && r.stdout.len() <= n);
+            if json {
+                let v: Value = serde_json::from_slice(&r.stdout).unwrap();
+                assert_eq!(v["ok"], true);
+                assert_eq!(v["truncated"], true);
+                if n >= 1024 {
+                    assert!(v["lufs"].is_number());
+                }
+            } else {
+                let summary = std::str::from_utf8(&r.stdout).unwrap();
+                assert!(summary.contains("details exceed --budget"));
+                if n >= 512 {
+                    assert!(summary.contains("LUFS"));
+                }
+            }
+            let saved: Value =
+                serde_json::from_slice(&fs::read(d.join("raw.json")).unwrap()).unwrap();
+            assert_eq!(
+                saved,
+                serde_json::from_slice::<Value>(&expanded.stdout).unwrap()
+            );
+        }
+    }
+    let complete = invoke(
+        d,
+        &[
+            "analyze",
+            "demo.wav",
+            "--full",
+            "--budget",
+            &expanded.stdout.len().to_string(),
+        ],
+    );
+    assert_eq!(complete.stdout, expanded.stdout);
+    let selected = ok(
+        d,
+        &[
+            "analyze", "demo.wav", "--full", "--budget", "128", "--fields", "lufs",
+        ],
+    );
+    assert_eq!(
+        selected["lufs"],
+        serde_json::from_slice::<Value>(&expanded.stdout).unwrap()["lufs"]
+    );
+    fail(d, &["new", "Never.wave", "--full", "--budget", "127"]);
+    assert!(!d.join("Never.wave").exists());
+}
+
+#[test]
 fn bins_are_selectable_and_summaries_are_bounded() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();

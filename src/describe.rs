@@ -157,7 +157,6 @@ pub fn describe(name: &str) -> Result<Value> {
                 topic: Some(name.to_owned()),
             },
             &data,
-            false,
         );
         return Ok(json!({"command":name,"text":msg,"topic":data}));
     }

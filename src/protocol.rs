@@ -19,9 +19,9 @@ pub struct Display {
     /// Select values or columns, e.g. points.hz,points.dbfs or points.0.hz
     #[arg(long, global = true)]
     fields: Option<String>,
-    /// Maximum bytes on stdout. Ignored with --full
-    #[arg(long, global = true, default_value_t = 1024)]
-    budget: usize,
+    /// Limit result bytes even with --full (128..1000000, default 1024 or unlimited for --full)
+    #[arg(long, global = true)]
+    budget: Option<usize>,
     /// Machine-readable results and diagnostics
     #[arg(long, global = true)]
     json: bool,
@@ -787,9 +787,9 @@ impl Display {
             })
     }
     pub fn validate(&self) -> Result<()> {
-        if !self.full {
+        if let Some(budget) = self.budget {
             ensure!(
-                (128..=1000000).contains(&self.budget),
+                (128..=1000000).contains(&budget),
                 "--budget must be 128..1000000"
             );
         }
@@ -829,6 +829,11 @@ impl Display {
         Ok(selection)
     }
 
+    // --full requests detail. Only the implicit cap can be lifted.
+    fn limit(&self) -> Option<usize> {
+        self.budget.or((!self.full).then_some(1024))
+    }
+
     pub fn print(&self, action: &Action, value: Value, out: &mut impl Write) -> Result<()> {
         if self.json {
             let data = self.present(value)?;
@@ -838,17 +843,29 @@ impl Display {
         }
         let v = self.project(value)?;
         if !self.quiet {
-            let budget = if self.full { usize::MAX } else { self.budget };
-            let mut s = match &self.fields {
-                Some(keys) => crate::text::selected(&v, keys, budget),
-                None => crate::text::format(action, &v, self.full),
+            let budget = self.limit().unwrap_or(usize::MAX);
+            let mut s = if let Some(keys) = &self.fields {
+                crate::text::selected(&v, keys, budget)
+            } else {
+                if self.full {
+                    let mut details = crate::text::details(&v, budget);
+                    if let Some(p) = &self.save {
+                        details.push_str(&format!("saved {}\n", p.display()));
+                    }
+                    if details.len() <= budget {
+                        out.write_all(details.as_bytes())?;
+                        return Ok(());
+                    }
+                }
+                let mut summary = crate::text::format(action, &v);
+                if let Some(p) = v["plot"].as_str() {
+                    summary.push_str(&format!("\nplot  {p}"));
+                }
+                if self.full {
+                    summary.insert_str(0, "Summary only · details exceed --budget\n");
+                }
+                summary
             };
-            if !self.full
-                && self.fields.is_none()
-                && let Some(p) = v["plot"].as_str()
-            {
-                s.push_str(&format!("\nplot  {p}"));
-            }
             if let Some(p) = &self.save {
                 if !s.is_empty() {
                     s.push('\n');
@@ -865,25 +882,31 @@ impl Display {
         if let Some(p) = &self.save {
             v["saved"] = json!(p);
         }
-        if self.full {
+        let Some(budget) = self.limit() else {
             return Ok(v);
-        }
-
-        if self.fields.is_none() {
-            shrink(&mut v);
-        }
+        };
         // Stop measuring at the user's byte budget. Never allocate a serialized
         // copy of a multi-million-cell array just to find out that it won't fit.
-        let mut scratch = vec![0u8; self.budget - 1];
+        let mut scratch = vec![0u8; budget - 1];
         let mut size = |value: &Value| {
             let mut remaining = &mut scratch[..];
             if serde_json::to_writer(&mut remaining, value).is_err() {
-                self.budget
+                budget
             } else {
-                self.budget - 1 - remaining.len()
+                budget - 1 - remaining.len()
             }
         };
-        if size(&v) < self.budget {
+        if self.fields.is_none() {
+            if self.full && size(&v) < budget {
+                return Ok(v);
+            }
+            shrink(&mut v);
+            if self.full {
+                v["truncated"] = Value::Bool(true);
+                v["hint"] = json!("--fields KEY or --save result.json");
+            }
+        }
+        if size(&v) < budget {
             return Ok(v);
         }
         if let Some(offset) = v["selection"]["windows"]["offset"].as_u64()
@@ -897,7 +920,7 @@ impl Display {
             let mut bytes = size(&page) + 20; // reserve room for a new next offset
             for row in rows {
                 bytes += usize::from(n > 0) + size(row);
-                if bytes >= self.budget {
+                if bytes >= budget {
                     break;
                 }
                 n += 1;
@@ -908,12 +931,12 @@ impl Display {
                 page["selection"]["windows"]["next"] = json!(offset + n as u64);
             }
             page["dbfs"] = Value::Array(rows[..n].to_vec());
-            if size(&page) < self.budget {
+            if size(&page) < budget {
                 return Ok(page);
             }
         }
         if self.fields.is_some()
-            && let Some(prefix) = column_prefix(&mut v, self.budget, &mut size)
+            && let Some(prefix) = column_prefix(&mut v, budget, &mut size)
         {
             return Ok(prefix);
         }
@@ -1030,12 +1053,12 @@ impl Display {
                     let mut n = 0;
                     for item in &items {
                         bytes += usize::from(n > 0) + size(item);
-                        if bytes >= self.budget {
+                        if bytes >= budget {
                             break;
                         }
                         n += 1;
                     }
-                    if base >= self.budget || n == 0 && !items.is_empty() {
+                    if base >= budget || n == 0 && !items.is_empty() {
                         result.as_object_mut().unwrap().remove(key);
                     } else {
                         items.truncate(n);
@@ -1043,7 +1066,7 @@ impl Display {
                     }
                 } else {
                     result[key] = val;
-                    if size(&result) >= self.budget {
+                    if size(&result) >= budget {
                         result.as_object_mut().unwrap().remove(key);
                     }
                 }
@@ -1055,7 +1078,7 @@ impl Display {
         keys.sort_by_cached_key(|k| size(&obj[k]));
         for key in keys {
             result[&key] = obj.remove(&key).unwrap();
-            if size(&result) >= self.budget {
+            if size(&result) >= budget {
                 result.as_object_mut().unwrap().remove(&key);
                 break;
             }
@@ -1102,8 +1125,10 @@ fn dispatch(method: &str, p: &Value) -> Result<Value> {
             v["ok"] = json!(true);
             if let Some(limit) = p.get("budget") {
                 let display = Display {
-                    budget: serde_json::from_value(limit.clone())
-                        .context("expected integer budget in bytes")?,
+                    budget: Some(
+                        serde_json::from_value(limit.clone())
+                            .context("expected integer budget in bytes")?,
+                    ),
                     fields: p["fields"].as_str().map(str::to_owned),
                     json: true,
                     ..Display::default()
