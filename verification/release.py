@@ -73,11 +73,12 @@ def record(wave, name, code, refresh):
         "--sample-rates", ",".join(map(str, RATES)), "--block-sizes", ",".join(map(str, BLOCKS)),
         "--repeat", "2", "--validate", DIST / (name + ".vst3"))
     run("registrar.log", "python3", ROOT / "scripts/check-au.py", "--plugin", name, "--out", out,
-        "--pluginval", *(["--refresh"] if refresh else []))
+        "--wave", wave, "--pluginval", *(["--refresh"] if refresh else []))
 
 
-def parity(file, mode, hashes, kernel_hash):
+def parity(file, mode, hashes, kernel_hash, cli_hash):
     report = passed(file)
+    require(report["reference_sha256"] == cli_hash, f"CLI reference changed in {file}")
     require(report["targets"]["au"]["au_mode"] == mode, file)
     require(report["source_kernel_hash"] == kernel_hash, f"Stale kernel reference in {file}")
     for kind in ("au", "vst3"):
@@ -98,7 +99,7 @@ def parity(file, mode, hashes, kernel_hash):
                 max_abs={k: max(diffs) for k, diffs in checks.items()})
 
 
-def audit(name, code):
+def audit(name, code, cli_hash):
     root = EVIDENCE / name
     meta = json.loads((DIST / (name + "-source") / "metadata.json").read_text())
     suite, native, web, build, preview, reactive, player = (passed(root / (kind + ".json")) for kind in (
@@ -134,7 +135,7 @@ def audit(name, code):
         require(editor["began"] == editor["ended"] > 0 and editor["audio_channels"] == 4, name)
         hosts[fmt] = dict(max_abs=host["max_abs"], rms=host["rms"], state_bytes=host["state_bytes"],
                           pluginval=True, editor=editor)
-    checks = [parity(root / file, mode, hashes, meta["kernel_hash"])
+    checks = [parity(root / file, mode, hashes, meta["kernel_hash"], cli_hash)
               for file, mode in (("host-current.json", "process-local"), ("host.json", "registered"))]
     if name in ("Parallax", "Lumen"):
         bridge = passed(root / "bridge.json")
@@ -150,13 +151,16 @@ def audit(name, code):
 
 def release(args):
     exe = Path(shutil.which(args.wave)).resolve()
-    require(digest(exe) == digest(ROOT / "target/release/wave"), "Install this release with scripts/install.py --built")
+    cli_hash = digest(exe)
+    target = ROOT / "target/release/wave"
+    require(cli_hash == digest(target), "Install this release with scripts/install.py --built")
     rows = {}
     for name, code in PRODUCTS.items():
         if args.record:
             record(exe, name, code, args.refresh)
-        rows[name] = audit(name, code)
-    return dict(schema="wave.validation.v1", ok=True, wave_sha256=digest(exe),
+        rows[name] = audit(name, code, cli_hash)
+        require(digest(exe) == cli_hash == digest(target), f"Wave executable changed while verifying {name}")
+    return dict(schema="wave.validation.v1", ok=True, wave_sha256=cli_hash,
                 macos=platform.mac_ver()[0], arch=platform.machine(),
                 pluginval=dict(strictness=10, seed=424242, rates=RATES, blocks=BLOCKS, repeats=dict(vst3=2, au=1)),
                 products=rows)

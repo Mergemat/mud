@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PRODUCTS = {"Parallax": "Wprx", "Lumen": "Wlum", "Ember": "Wemb", "Pulse": "Wpls"}
 
 
-def check(out, pluginval, refresh, plugin):
+def check(out, pluginval, refresh, plugin, wave=None):
     source = ROOT / f"dist/{plugin}.component"
     destination = Path.home() / f"Library/Audio/Plug-Ins/Components/{plugin}.component"
     code = ["aufx", PRODUCTS[plugin], "Wave"]
@@ -59,7 +59,8 @@ def check(out, pluginval, refresh, plugin):
             raise RuntimeError(result[-900:])
         print("auval passed")
         with (out / "host.json").open("wb") as evidence:
-            subprocess.run([ROOT / "verification/host/run.py", "--plugin", plugin],
+            executable = ["--wave", wave] if wave is not None else []
+            subprocess.run([ROOT / "verification/host/run.py", "--plugin", plugin, *executable],
                            stdout=evidence, check=True, timeout=240)
         if not json.loads((out / "host.json").read_text())["ok"]:
             raise RuntimeError("Registered AU parity failed")
@@ -88,6 +89,7 @@ if __name__ == "__main__":
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("--plugin", choices=tuple(PRODUCTS), default="Parallax")
     args.add_argument("--out", type=Path, help="evidence directory (default out/validation, or out/validation/NAME)")
+    args.add_argument("--wave", type=Path, help="path to the CLI to use for the native reference")
     args.add_argument("--pluginval", action="store_true")
     args.add_argument("--refresh", action="store_true", help="if discovery fails, refresh the per-user component registrar once")
     opts = args.parse_args()
@@ -96,4 +98,4 @@ if __name__ == "__main__":
         if opts.plugin != "Parallax":
             opts.out /= opts.plugin
     opts.out.mkdir(parents=True, exist_ok=True)
-    check(opts.out.resolve(), opts.pluginval, opts.refresh, opts.plugin)
+    check(opts.out.resolve(), opts.pluginval, opts.refresh, opts.plugin, opts.wave)

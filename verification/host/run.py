@@ -195,6 +195,7 @@ def run(args, report):
     controls, info = parameters(args)
     (out / "inspect.json").write_text(json.dumps(info, indent=2) + "\n")
     report["source_kernel_hash"] = info.get("kernel_hash")
+    report["reference_sha256"] = hashlib.sha256(args.wave.read_bytes()).hexdigest()
     formats = ("vst3", "au") if args.format == "both" else (args.format,)
     ids = {}
     for fmt in formats:
