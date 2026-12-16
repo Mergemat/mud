@@ -13,7 +13,7 @@ from urllib.parse import unquote, urlsplit
 
 from wave_language import (
     BIN_FUNCTIONS, BIN_HELPER, BIN_OUTPUTS, BIN_READS, BIN_STATE, BIN_VOCABULARY, FFT_SIZES,
-    FUNCTIONS, KEYWORDS, TYPES, VOCABULARY,
+    FUNCTIONS, KEYWORDS, TEMPO_VALUES, TYPES, VOCABULARY,
 )
 
 MAX_BYTES = 1 << 20
@@ -27,7 +27,8 @@ LEX = re.compile(
 KINDS = {
     "plugin": (2, 9), "fn": (12, 3), "process": (12, 3), "spectral": (12, 3), "param": (7, 10),
     "state": (13, 6), "buffer": (18, 6), "let": (13, 6), "arg": (13, 6),
-    "observe": (8, 5), "output": (8, 5),
+    "observe": (13, 6), "output": (8, 5),
+    "oversample": (14, 14),
 }
 
 
@@ -156,7 +157,7 @@ class Document(Text):
         self.starts = [t.start for t in self.tokens]
         self.names = [t for t in self.tokens if t.kind == "word"]
         self.fragment = bool(self.names and self.names[0].text in (
-            "state", "param", "fn", "process", "spectral", "buffer", "view", "tail", "include"))
+            "state", "param", "fn", "process", "spectral", "oversample", "buffer", "view", "tail", "include"))
         self.links = {}
         self.calls = set()
         self.symbols = {}
@@ -223,20 +224,24 @@ class Document(Text):
                 continue
             if scope and scope.role == "fn" and word.start < body_start and following and following.text == ":":
                 role, named = "arg", False
-            elif role == "spectral" and (scope or word in self.symbols):
+            elif role in ("spectral", "oversample") and (scope or word in self.symbols):
                 continue
             elif scope and scope.role == "spectral" and role in BIN_OUTPUTS and following and following.text == "=":
                 role = "output"
             elif role == "output" and (not following or following.text != "="):
                 continue
-            elif not named and role not in ("output", "process", "spectral"):
+            elif not named and role not in ("output", "process", "spectral", "oversample"):
                 continue
 
             name = following if named else word
             owner = scope if role in ("arg", "let", "observe", "output") else plugin
             item = Symbol(self, name, role, word.start, boundaries[word], owner)
             self.symbols[name] = item
-            if role in ("fn", "plugin", "process", "spectral"):
+            if role == "oversample":
+                item.header = "oversample"
+                if following and following.kind == "number":
+                    item.header += " " + following.text
+            elif role in ("fn", "plugin", "process", "spectral"):
                 brace = next((t for t in tokens[i + 1:i + 256]
                               if t.text in ("{", ";", "}")), None)
                 if brace in blocks:
@@ -278,12 +283,18 @@ class Project:
         self.locals = {}
         self.latency_samples = 0
         self.spectral = any(scope.role == "spectral" for doc in self.docs.values() for scope in doc.scopes)
+        self.process = any(scope.role == "process" for doc in self.docs.values() for scope in doc.scopes)
+        self.oversample = None
+        self.has_tail = any(t.text == "tail" for doc in self.docs.values() for t in doc.names)
         for doc in self.docs.values():
             for item in doc.symbols.values():
                 if item.role in ("param", "state", "fn", "buffer"):
                     self.globals[item.name] = item
-                elif item.role in ("arg", "let", "output") and item.parent:
-                    self.locals.setdefault(item.parent, {})[item.name] = item
+                elif item.role == "oversample":
+                    self.oversample = item
+                elif item.role in ("arg", "let", "observe", "output") and item.parent:
+                    if item.role != "observe" or item.parent.role == "process":
+                        self.locals.setdefault(item.parent, {})[item.name] = item
 
     def _follow(self, doc, opened, depth):
         for token, (kind, _, _) in doc.links.items():
@@ -441,6 +452,10 @@ class Project:
         ]
 
     def builtin(self, doc, token):
+        # A global named beat in an older plugin still wins. A pure helper
+        # cannot capture that control or see the hidden host value.
+        if token.text in TEMPO_VALUES and (token.text in self.globals or token in doc.calls):
+            return None
         if token.text == "state" and self.spectral:
             return 14, "state", BIN_STATE
         if token.text == "fn" and self.spectral:
@@ -456,15 +471,18 @@ class Project:
     def semantic_tokens(self, doc):
         """Highlight immutable reads even when a helper lives in a separate include."""
         data = []
-        if not self.spectral:
-            return {"data": data}
         line = column = 0
         for token in doc.names:
-            if token.text not in BIN_READS or self.resolve(doc, token):
+            if token.text in TEMPO_VALUES:
+                if token.text in self.globals:
+                    continue
+            elif not self.spectral or token.text not in BIN_READS:
+                continue
+            if self.resolve(doc, token):
                 continue
             scope = doc.scope_at(token.start)
             function = token.text in BIN_FUNCTIONS
-            if not scope or scope.role not in ("fn", "spectral") or function != (token in doc.calls):
+            if not scope or function != (token in doc.calls):
                 continue
             pos = doc.position(token.start)
             row, start = pos["line"], pos["character"]
@@ -497,11 +515,17 @@ class Project:
             notes.append(BIN_HELPER)
         elif item.role == "output" and item.name in BIN_OUTPUTS:
             notes.append(BIN_OUTPUTS[item.name])
+        elif item.role == "observe":
+            notes.append(f"Read this local later in process. Render it separately with --tap {item.name}.")
         elif item.role in KEYWORDS:
             notes.append(KEYWORDS[item.role])
-        if item.role in ("plugin", "spectral") and self.latency_samples:
+        if item.role in ("plugin", "process") and self.oversample:
+            notes.append(self.oversample.header + " applies to the entire process block.")
+        if self.spectral and item.role in ("plugin", "spectral") and self.latency_samples:
             n = self.latency_samples
             notes.append(f"{n // 2 + 1} bins per channel, {n // 4} samples per hop, {n} samples of latency.")
+        elif item.role in ("plugin", "process", "oversample") and self.latency_samples:
+            notes.append(f"{self.latency_samples} samples of latency.")
         return detail, " ".join(notes)
 
     def hover(self, doc, token, markdown):
@@ -521,14 +545,19 @@ class Project:
                     "value": (detail + "\n\n" + notes).rstrip()}
         return {"contents": contents, "range": doc.span(token.start, token.end)}
 
-    def available_outputs(self, doc, scope, offset):
-        """Spectral outputs are assignment targets, never readable expressions."""
+    @staticmethod
+    def statement_start(doc, offset):
+        """A partial identifier may already be under the cursor."""
         index = bisect_left(doc.starts, offset) - 1
         if index >= 0 and doc.tokens[index].kind == "word" and doc.tokens[index].end >= offset:
             index -= 1
         while index >= 0 and doc.tokens[index].kind == "comment":
             index -= 1
-        if index < 0 or doc.tokens[index].text not in ("{", ";"):
+        return index < 0 or doc.tokens[index].text in ("{", ";", "}")
+
+    def available_outputs(self, doc, scope, offset):
+        """Spectral outputs are assignment targets, never readable expressions."""
+        if not self.statement_start(doc, offset):
             return set()
         assigned = {item.name for item in self.locals.get(scope, {}).values()
                     if item.role == "output" and not item.token.start <= offset <= item.token.end}
@@ -537,6 +566,32 @@ class Project:
         if assigned:
             return {"realOut", "imagOut"} - assigned
         return set(BIN_OUTPUTS)
+
+    def process_snippets(self, doc, offset):
+        if self.spectral or self.process or not self.statement_start(doc, offset):
+            return
+        if not self.oversample:
+            yield {"label": "oversampledDrive", "kind": 15, "insertTextFormat": 2,
+                   "detail": "Oversampled soft clipping",
+                   "documentation": "Pick a factor and drive amount for a nonlinear process block.",
+                   "insertText": "oversample ${1|2,4|};\nprocess {\n\toutput = tanh(input * ${2:2});\n}$0"}
+        if "beat" not in self.globals:
+            # Keep the declaration and both uses linked while editing the name.
+            def fresh(name):
+                candidate = name
+                n = 1
+                while candidate in self.globals:
+                    n += 1
+                    candidate = f"{name}{n}"
+                return candidate
+
+            tail = "" if self.has_tail else "tail 2s;\n"
+            yield {"label": "beatDelay", "kind": 15, "insertTextFormat": 2,
+                   "detail": "One quarter-note delay",
+                   "documentation": "Blend in a single echo, capped at two seconds. At 120 BPM the echo is 500ms late.",
+                   "insertText": f"buffer ${{1:{fresh('delayLine')}}} = 2s;\n" + tail + "process {\n"
+                                 f"\tlet ${{2:{fresh('echo')}}} = read($1, min(beat, 2s));\n"
+                                 "\twrite($1, input);\n\toutput = lerp(input, $2, ${3:0.35});\n}$0"}
 
     def complete(self, doc, offset, snippets=False):
         previous = doc.token_at(offset - 1)
@@ -549,10 +604,20 @@ class Project:
         param_type = re.search(r"\bparam\s+\w+\s*:\s*\w*$", prefix)
         buffer_only = re.search(r"\b(?:read|write)\s*\(\s*\w*$", prefix)
         scope = doc.scope_at(offset)
-        if scope and scope.role == "spectral" and offset <= scope.token.end:
+        # Insertion immediately before a block belongs to plugin scope. This
+        # lets a user add oversample at the start of an existing process line.
+        if scope and (offset == scope.start or
+                      (scope.role in ("spectral", "process") and offset <= scope.token.end)):
             scope = None
         pure = scope and scope.role == "fn"
         spectral = scope and scope.role == "spectral"
+        suffix = doc.text[offset:offset + 256]
+        if not scope and re.search(r"\boversample\s+[0-9]*$", prefix):
+            if self.spectral:
+                return []
+            ending = "" if re.match(r"\d*\s*;", suffix) else ";"
+            return [{"label": str(n), "kind": 12, "insertText": str(n) + ending,
+                     "detail": f"Run process at {n}× the host rate"} for n in (2, 4)]
         if spectral and re.search(r"\bspectral\s+[0-9]*$", prefix):
             return [{"label": str(n), "kind": 12, "sortText": f"{n:04}",
                      "detail": f"{n // 2 + 1} bins, {n // 4} samples per hop, {n} samples of latency"}
@@ -572,7 +637,15 @@ class Project:
             if scope and not pure and name == "return":
                 continue
             if (spectral or (not scope and self.spectral)) and name in (
-                    "input", "other", "observe", "output", "process", "buffer", "read", "write", "phasor"):
+                    "input", "other", "observe", "output", "process", "oversample", "buffer", "read", "write", "phasor"):
+                continue
+            if name == "oversample" and self.oversample:
+                item = self.oversample
+                if item.doc is not doc or not item.token.start <= offset <= item.token.end:
+                    continue
+            if name == "spectral" and (self.process or self.oversample):
+                continue
+            if name in TEMPO_VALUES and (not scope or name in self.globals):
                 continue
             if name in BIN_OUTPUTS and name not in outputs:
                 continue
@@ -584,7 +657,7 @@ class Project:
                 if name in ("read", "write", "phasor"):
                     continue
                 if name not in TYPES and name not in functions and not (helper and name in BIN_READS):
-                    if name not in ("pi", "tau", "samplerate", "true", "false", "return", "let"):
+                    if name not in TEMPO_VALUES and name not in ("pi", "tau", "samplerate", "true", "false", "return", "let"):
                         continue
             items[name] = {"label": name, "kind": kind, "detail": detail, "documentation": notes}
         if not types_only:
@@ -603,9 +676,12 @@ class Project:
                 else:
                     items[item.name] = suggestion
         # Only suggest parentheses when they will not duplicate the user's call.
-        suffix = doc.text[offset:offset + 256]
         if snippets and not re.match(r"\w*\s*\(", suffix):
+            if not scope and not types_only and not buffer_only:
+                aliases.extend(self.process_snippets(doc, offset))
             for name, suggestion in items.items():
+                if name == "oversample" and suggestion["kind"] == 14 and not re.match(r"\w*\s*[\d;]", suffix):
+                    suggestion.update(insertText="oversample ${1|2,4|};$0", insertTextFormat=2)
                 if name == "spectral" and suggestion["kind"] == 14 and not re.match(r"\w*\s*[\d{]", suffix):
                     choices = ",".join(str(n) for n in FFT_SIZES if n != 2048)
                     snippet = "spectral ${1|2048," + choices + "|} {\n\tmask = ${2:1};\n}$0"

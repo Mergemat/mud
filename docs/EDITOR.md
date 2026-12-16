@@ -18,6 +18,63 @@ In [Trim.wave](../examples/Trim.wave), hover over `trim` in `gain(trim)` to see 
 
 Open [Parallax.wave](../examples/Parallax.wave) and use **Go to Definition** on a quoted `include` or `view` path. Identifiers in the processor can jump to declarations in the model. **Go to Symbol in Workspace** searches the active plugins and their included files.
 
+## Sync an echo to the host
+
+In a new plugin, request completion inside its braces and choose `beatDelay`. Tab through the buffer name, the echo name and the mix. Both uses of the buffer follow the name you type. Save this example as `Clock.wave`.
+
+```wave
+plugin Clock "Wclk" {
+    buffer delayLine = 2s;
+    tail 2s;
+    process {
+        let echo = read(delayLine, min(beat, 2s));
+        write(delayLine, input);
+        output = lerp(input, echo, 0.35);
+    }
+}
+```
+
+These read-only inputs are available in `process`, `spectral` and pure functions. Hover over any input for its type and units.
+
+| Input | Type | When the host supplies tempo | Fallback |
+| --- | --- | --- | --- |
+| `bpm` | `Float` | Quarter notes per minute | 120 |
+| `beat` | `ms` | Duration of a quarter note | 500ms |
+| `hasTempo` | `Bool` | `true` | `false` |
+
+An explicit `--bpm 120` and the fallback both give a 500ms beat. Only the explicit setting makes `hasTempo` true in an offline render. Existing declarations named `beat`, `bpm` or `hasTempo` keep their meaning. Use different names for new declarations so the host values stay accessible.
+
+```sh
+./wave render Clock.wave --signal impulse --seconds 1 --rate 48000 --bpm 90 --out Clock.wav
+```
+
+At 90 BPM the echo lands about 667ms after the input. For an eighth note, change `beat` to `beat * 0.5`. The two-second buffer caps the delay at very slow tempos.
+
+### Hear the echo in isolation
+
+In `Clock.wave`, change `let echo` to `observe echo`. Keep the same assignment and the final `lerp`. An observation introduces a read-only local after its initializer, so the mix can still use `echo`. Hover over the name for the matching tap option, or use **Go to Definition** to return to the observation. This command renders the delay tap before the wet and dry signals are mixed.
+
+```sh
+./wave render Clock.wave --signal impulse --seconds 1 --rate 48000 --bpm 90 --tap echo --out Echo.wav
+```
+
+## Oversample a process block
+
+Choose `oversampledDrive` inside an empty plugin for a soft clipper. To add oversampling to an existing sample processor, choose `oversample` at plugin scope and pick 2 or 4. Omitting the declaration keeps the host rate.
+
+```wave
+plugin Drive "Wdrv" {
+    oversample 2;
+    process {
+        output = tanh(input * 2);
+    }
+}
+```
+
+Oversampling can reduce aliasing from nonlinear operations and increases CPU use. It applies to the entire `process` block. At a 48 kHz host rate, `samplerate` reads 96 kHz at 2× and 192 kHz at 4×, including inside helpers. `beat` keeps its duration in milliseconds. Hover over `oversample` or the plugin name for the compiler-reported latency in host samples.
+
+Use one `oversample` declaration per plugin. The editor hides it for `spectral` processors. The total buffer duration per channel multiplied by the factor must fit within 120 seconds. At 4× this leaves a combined 30 seconds for buffers.
+
 ## Edit a spectral processor
 
 In an empty plugin, choose the `spectral` completion. A snippet-capable editor inserts a unity mask and opens a size picker. You can also request completion after typing `spectral ` to see the seven powers of two from 128 through 8192. The following processor attenuates the bins nearest 1 kHz.
@@ -95,7 +152,7 @@ Register file extension `.wave` with language ID `wave`. Start the server over s
 WAVE_BIN="$PWD/target/release/wave" python3 editors/lsp.py
 ```
 
-The client exchanges UTF-8 JSON-RPC messages framed by `Content-Length`. Positions and incremental edit ranges use UTF-16 code units. The server also accepts full text changes. It supports push diagnostics, completion with optional argument snippets, Markdown or plain-text hover, document and workspace symbols, definitions and references. Request `textDocument/semanticTokens/full` for spectral inputs and indexed reads. Clients may send `workspace/didChangeWatchedFiles` events for `.wave` and `.html` files. The VS Code client supplies these events.
+The client exchanges UTF-8 JSON-RPC messages framed by `Content-Length`. Positions and incremental edit ranges use UTF-16 code units. The server also accepts full text changes. It supports push diagnostics, completion with optional argument snippets, Markdown or plain-text hover, document and workspace symbols, definitions and references. Request `textDocument/semanticTokens/full` for tempo inputs, spectral inputs and indexed reads. Clients may send `workspace/didChangeWatchedFiles` events for `.wave` and `.html` files. The VS Code client supplies these events.
 
 ## Project scope and diagnostics
 

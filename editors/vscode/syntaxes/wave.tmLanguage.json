@@ -43,10 +43,11 @@
         { "include": "$self" }
       ]
     },
-    { "name": "keyword.control.wave", "match": "\\b(plugin|param|state|buffer|fn|let|observe|process|return|in|smooth|tail|view|include)\\b" },
+    { "name": "keyword.control.wave", "match": "\\b(plugin|param|state|buffer|fn|let|observe|process|oversample|return|in|smooth|tail|view|include)\\b" },
     { "name": "storage.type.primitive.wave", "match": "\\b(Float|Hz|ms|dB|Bool)\\b" },
     { "name": "constant.language.wave", "match": "\\b(true|false|pi|tau)\\b" },
     { "name": "variable.language.wave", "match": "\\b(input|other|channel|samplerate|output)\\b" },
+    { "name": "variable.language.wave", "match": "\\b(bpm|beat|hasTempo)\\b(?!\\s*[:(])" },
     {
       "match": "(?<!\\w)((?:[0-9]+(?:\\.(?!\\.)[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?)(Hz|ms|s|dB)?(?!\\w)",
       "captures": {

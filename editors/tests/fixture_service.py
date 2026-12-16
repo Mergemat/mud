@@ -43,7 +43,7 @@ def inspect(params):
                 error = dict(span, column=text.index("missingValue") + 1, code="UNKNOWN_NAME",
                              message="unknown value 'missingValue'")
                 return {"error": {"code": -32000, "message": error["message"], "data": error}}
-            for m in re.finditer(r"\b(let|param) +(\w+)", text):
+            for m in re.finditer(r"\b(let|observe|param) +(\w+)", text):
                 kind, name = m.groups()
                 ty, deps = "Float", []
                 if kind == "param":

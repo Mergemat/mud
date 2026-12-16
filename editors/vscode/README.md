@@ -6,6 +6,10 @@ Install the Wave toolchain separately and make sure `python3` is available. Set 
 
 Try hovering over a parameter to see its range and smoothing time. Use **Go to Definition** on an identifier, an include path or a custom view path. Open the plugin entry file to select the context for a shared fragment.
 
+Inside an empty plugin, choose `beatDelay` for a quarter-note echo or `oversampledDrive` for soft clipping. The `oversample` completion offers 2× and 4× processing. Hover over the declaration to see the latency. To test the delay at 90 BPM, add `--bpm 90` to `wave render`. Both processing modes and pure functions can read `bpm`, `beat` and `hasTempo`.
+
+Use `observe wet = tanh(input);` to name a signal, then read it in `output = wet;`. Hover over `wet` for the `--tap wet` option that renders the signal separately.
+
 Choose the `spectral` completion inside a plugin for a working FFT block. The size picker offers powers of two from 128 to 8192. Hover over the block to see its latency. Inside the block, try `binMag(bin + 0.5)`, `atan2(imag, real)` or the paired `realOut` and `imagOut` completion. The Lumen example uses per-bin state across successive frames.
 
 Try **Go to Definition** on a call to `linked` in Lumen. The helper reads the two input spectra with `binMag` and `otherBinMag`. In a spectral plugin, completion and semantic highlighting recognize these reads across includes. Pass parameters and state to helpers as arguments.

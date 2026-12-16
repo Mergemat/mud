@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import select
 import shutil
 import subprocess
@@ -60,6 +61,20 @@ def pos(source, needle, n=0, after=0):
 
 def selection(source, needle, n=0):
     return {"start": pos(source, needle, n), "end": pos(source, needle, n, len(needle))}
+
+
+def expand_snippet(snippet):
+    """Use the first choice and the default value from each linked tab stop."""
+    values = {"0": ""}
+
+    def replace(match):
+        index, choice, default, mirror = match.groups()
+        if mirror:
+            return values[mirror]
+        values[index] = choice.split(",")[0] if choice else default
+        return values[index]
+
+    return re.sub(r"\$\{(\d+)(?:\|([^|]+)\||:([^}]+))\}|\$(\d+)", replace, snippet)
 
 
 def flatten(nodes):
@@ -330,6 +345,136 @@ class ProtocolTests(unittest.TestCase):
         names = {item["label"] for item in outside}
         self.assertNotIn("db", names)
         self.assertIn("process", names)
+
+    def test_observation_is_a_local_after_its_initializer(self):
+        c, uri = self.client, self.uri
+        c.initialize(snippets=True)
+        code = '''plugin Monitor "Wmon" {
+    fn drive(x: Float) -> Float { return tanh(x * 2); }
+    process {
+        observe wet = drive(input);
+        output = wet;
+    }
+}
+'''
+        c.open(uri, code)
+        self.assertEqual(c.diagnostics(uri, 1), [])
+        for needle in ("return", "drive(input)"):
+            early = c.at("completion", uri, pos(code, needle))
+            self.assertNotIn("wet", {s["label"] for s in early})
+        items = {s["label"]: s for s in c.at("completion", uri, pos(code, "wet", 1))}
+        self.assertEqual(items["wet"]["detail"], "observe wet: Float")
+        self.assertIn("--tap wet", items["wet"]["documentation"])
+        self.assertIn("read-only local", c.at("hover", uri, pos(code, "observe"))["contents"]["value"])
+        self.assertIn("--tap wet", c.at("hover", uri, pos(code, "wet", 1))["contents"]["value"])
+        self.assertEqual(c.at("definition", uri, pos(code, "wet", 1))["range"], selection(code, "wet"))
+        refs = c.at("references", uri, pos(code, "wet"), context={"includeDeclaration": False})
+        self.assertEqual(refs, [{"uri": uri, "range": selection(code, "wet", 1)}])
+
+    def test_tempo_inputs_and_existing_bindings(self):
+        c, uri = self.client, self.uri
+        c.initialize(snippets=True)
+        for version, (block, assignment) in enumerate((("process", "output = input * ratio"),
+                                                       ("spectral 1024", "mask = ratio")), 1):
+            text = f'''plugin Clock "Wclk" {{
+    fn quarter() -> ms {{ return select(hasTempo, beat, 500ms); }}
+    {block} {{
+        let ratio = (quarter() / beat) * select(hasTempo, bpm / 120, 1);
+        {assignment};
+    }}
+}}
+'''
+            if version == 1:
+                c.open(uri, text)
+            else:
+                c.change(uri, version, {"text": text})
+            self.assertEqual(c.diagnostics(uri, version), [])
+            for needle in ("return", assignment):
+                items = {i["label"]: i for i in c.at("completion", uri, pos(text, needle))}
+                self.assertFalse({"oversample", "beatDelay", "oversampledDrive"} & items.keys())
+                for name, ty in (("beat", "ms"), ("bpm", "Float"), ("hasTempo", "Bool")):
+                    self.assertEqual(items[name]["detail"], f"{name}: {ty}")
+                    self.assertIsNone(c.at("definition", uri, pos(text, name)))
+            for name, note in (("beat", "500ms"), ("bpm", "120"), ("hasTempo", "--bpm")):
+                self.assertIn(note, c.at("hover", uri, pos(text, name))["contents"]["value"])
+            uses = c.at("references", uri, pos(text, "beat"), context={"includeDeclaration": False})
+            self.assertEqual([r["range"] for r in uses], [selection(text, "beat", i) for i in (0, 1)])
+            data = c.request("textDocument/semanticTokens/full", {"textDocument": {"uri": uri}})["data"]
+            self.assertEqual(len(data), 5 * 5)
+            self.assertEqual(data[4::5], [3] * 5)
+            for keyword in ("fn", block):
+                top = {t["label"] for t in c.at("completion", uri, pos(text, keyword))}
+                self.assertEqual("oversample" in top, block == "process")
+                self.assertFalse({"beatDelay", "oversampledDrive", "bpm", "beat", "hasTempo"} & top)
+        old = '''plugin Legacy "Wold" {
+    param beat: Float = 0.5 in 0..1;
+    fn rate(bpm: Float) -> Float { let hasTempo = bpm > 0; return select(hasTempo, bpm, 1); }
+    process { output = input * rate(beat); }
+}
+'''
+        c.change(uri, 3, {"text": old})
+        self.assertEqual(c.diagnostics(uri, 3), [])
+        for name in ("beat", "bpm", "hasTempo"):
+            self.assertEqual(c.at("definition", uri, pos(old, name, 1))["range"], selection(old, name))
+        helper = {i["label"]: i for i in c.at("completion", uri, pos(old, "return"))}
+        self.assertNotIn("beat", helper)
+        self.assertEqual(helper["bpm"]["kind"], 6)
+        self.assertEqual(helper["hasTempo"]["kind"], 6)
+        self.assertEqual(c.request("textDocument/semanticTokens/full", {"textDocument": {"uri": uri}})["data"], [])
+
+    def test_oversampling_and_delay_snippets(self):
+        c, uri = self.client, self.uri
+        c.initialize(snippets=True)
+
+        def complete(version, text, needle=None):
+            if version == 1:
+                c.open(uri, text)
+            else:
+                c.change(uri, version, {"text": text})
+            self.assertEqual(c.diagnostics(uri, version), [])
+            position = pos(text, needle) if needle else {"line": text.count("\n"), "character": len(text.split("\n")[-1])}
+            return {s["label"]: s for s in c.at("completion", uri, position)}
+
+        items = complete(1, "state memory = 0;\n")
+        self.assertEqual(items["oversample"]["insertText"], "oversample ${1|2,4|};$0")
+        self.assertEqual(items["beatDelay"]["kind"], 15)
+        taken = complete(2, "state delayLine = 0;\nstate echo = 0;\ntail 3s;\n")
+        renamed = expand_snippet(taken["beatDelay"]["insertText"])
+        self.assertNotIn("tail ", renamed)
+        self.assertIn("let echo2 = read(delayLine2", renamed)
+        self.assertIn("write(delayLine2, input)", renamed)
+        self.assertNotIn("beatDelay", complete(3, "state beat = 0;\n"))
+        picks = complete(4, "oversample ")
+        self.assertEqual({k: i["insertText"] for k, i in picks.items()}, {"2": "2;", "4": "4;"})
+        picks = complete(5, "oversample 2;", "2")
+        self.assertEqual(picks["4"]["insertText"], "4")
+        after = complete(6, "oversample 4;\n")
+        self.assertFalse({"spectral", "oversample", "oversampledDrive"} & after.keys())
+        self.assertIn("beatDelay", after)
+
+        # The compiler checks the actual expansions, including linked tab stops.
+        delay = expand_snippet(items["beatDelay"]["insertText"])
+        self.assertIn("read(delayLine, min(beat, 2s))", delay)
+        self.assertIn("write(delayLine, input)", delay)
+        self.assertIn("lerp(input, echo, 0.35)", delay)
+        top = complete(7, 'plugin Clock "Wclk" { ' + delay + '\n}', "buffer")
+        self.assertIn("oversample", top)
+        self.assertFalse({"spectral", "oversampledDrive", "beatDelay"} & top.keys())
+        drive = expand_snippet(items["oversampledDrive"]["insertText"])
+        for version, factor in enumerate((2, 4), 8):
+            body = drive.replace("oversample 2", f"oversample {factor}")
+            text = 'plugin Drive "Wdrv" { ' + body + '\n}'
+            inside = complete(version, text, "output")
+            self.assertFalse({"spectral", "oversample", "oversampledDrive", "beatDelay"} & inside.keys())
+            for word in ("Drive", "oversample", "process"):
+                shown = c.at("hover", uri, pos(text, word))["contents"]["value"]
+                self.assertIn(f"oversample {factor}", shown)
+                self.assertNotIn("bins per channel", shown)
+                if LIVE:
+                    self.assertIn("samples of latency", shown)
+            symbols = c.request("textDocument/documentSymbol", {"textDocument": {"uri": uri}})
+            setting = next(s for s in flatten(symbols) if s["name"] == "oversample")
+            self.assertEqual(setting["detail"], f"oversample {factor}")
 
     def test_spectral_scope_symbols_and_snippets(self):
         c, uri = self.client, self.uri
@@ -676,6 +821,26 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
         self.assertEqual(error["range"], selection(invalid, "1Hz"))
         c.change(uri, 2, {"text": SOURCE})
         self.assertEqual(c.diagnostics(uri, 2), [])
+
+    @unittest.skipUnless(LIVE, "Compiler-specific oversample diagnostics")
+    def test_live_oversampling_diagnostics(self):
+        c, uri = self.client, self.uri
+        c.initialize()
+        c.open(uri, SOURCE)
+        self.assertEqual(c.diagnostics(uri, 1), [])
+        sample = "process { output = input; }"
+        for version, (body, code) in enumerate((
+            ("oversample 3; " + sample, "OVERSAMPLE"),
+            ("oversample 2; oversample 4; " + sample, "DUPLICATE_OVERSAMPLE"),
+            ("oversample 4; spectral 256 { mask = 1; }", "OVERSAMPLE"),
+            ("spectral 256 { mask = 1; } oversample 2;", "OVERSAMPLE"),
+            ("oversample 4; buffer line = 31s; process { write(line, input); output = input; }", "BUFFER_LIMIT"),
+            ("process { output = beat; }", "UNIT_MISMATCH"),
+            ("oversample 4; " + sample, None),
+        ), 2):
+            c.change(uri, version, {"text": 'plugin Mode "Wmod" { ' + body + ' }'})
+            errors = c.diagnostics(uri, version)
+            self.assertEqual([e["code"] for e in errors], [code] if code else [], body)
 
     @unittest.skipUnless(LIVE, "Compiler-specific spectral semantics")
     def test_live_spectral_diagnostics(self):

@@ -18,21 +18,31 @@ KEYWORDS = {
     "fn": "Define a pure function with typed arguments and a result type.",
     "return": "Return the result of a pure function.",
     "process": "Run once per sample for each channel, with both original inputs available.",
+    "oversample": ("Run process at 2× or 4× the host sample rate. Declare the factor once at plugin scope. "
+                   "Oversampling can reduce aliasing from nonlinear operations and costs additional CPU. "
+                   "Use it only with process."),
     "spectral": ("Run once per FFT bin and channel. Choose a power of two from 128 to 8192. "
                  "A Hann window of N samples advances by N/4 and adds N samples of latency."),
     "let": "Bind a local value, optionally with a type annotation.",
-    "observe": "Expose a named signal for offline rendering with --tap.",
+    "observe": "Bind a read-only local in process and expose its value to render --tap.",
     "output": "Assign the current channel's output sample.",
     "tail": "Report an effect's decay time to the host, for example tail 5s;",
     "view": "Use a relative HTML file for the plugin's custom parameter editor.",
     "include": "Insert declarations from a relative Wave file inside the plugin.",
 }
 
+TEMPO_VALUES = {
+    "bpm": ("Float", "Host tempo in quarter notes per minute. Defaults to 120 when tempo is unavailable."),
+    "beat": ("ms", "Duration of one quarter note. At 120 BPM this is 500ms. Use beat * 0.5 for an eighth note."),
+    "hasTempo": ("Bool", "True when the host supplies valid tempo or render receives --bpm. False at fallback tempo."),
+}
+
 VALUES = {
     "input": ("Float", "The original sample of the current channel."),
     "other": ("Float", "The original sample of the opposite channel."),
     "channel": ("Float", "The current channel index, 0 or 1."),
-    "samplerate": ("Hz", "The host sample rate."),
+    "samplerate": ("Hz", "Processing sample rate. With oversampling, this is the host rate times the factor."),
+    **TEMPO_VALUES,
     "pi": ("Float", "The constant π."),
     "tau": ("Float", "One turn in radians, 2π."),
     "true": ("Bool", "The Boolean value true."),

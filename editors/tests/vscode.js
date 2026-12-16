@@ -47,6 +47,9 @@ exports.run = async () => {
       h.contents.some(m => (m.value || '').includes('smooth 8ms')));
     await eventually(hover, 'Expected a compiler-backed parameter hover');
     const completion = await at('CompletionItem');
+    for (const value of ['bpm', 'beat', 'hasTempo']) {
+      assert.ok(completion.items.some(item => item.label === value), 'Missing ' + value);
+    }
     const phasor = completion.items.find(item => item.label === 'phasor');
     assert.ok(phasor && phasor.insertText instanceof vscode.SnippetString);
     assert.match(phasor.insertText.value, /^phasor\(.*frequency.*\)/);
@@ -68,12 +71,23 @@ exports.run = async () => {
     await replace('missingValue', 'trim');
     await eventually(() => diagnostics().length === 0, 'Diagnostic did not clear');
     const process = 'process { output = input * gain(trim); }';
+    const locate = word => doc.positionAt(doc.getText().indexOf(word));
+    const drive = 'oversample 2; process { observe wet = tanh(input * gain(trim) * (beat / 500ms)); output = wet; }';
+    await replace(process, drive);
+    await eventually(async () => (await at('Hover', locate('oversample'))).some(h =>
+      h.contents.some(m => (m.value || '').includes('samples of latency'))), 'Missing oversampling latency');
+    assert.ok((await at('Hover', locate('beat'))).some(h =>
+      h.contents.some(m => (m.value || '').includes('quarter note'))));
+    assert.ok((await at('CompletionItem', locate('output'))).items.some(item => item.label === 'wet'));
+    assert.ok((await at('Hover', locate('wet'))).some(h =>
+      h.contents.some(m => (m.value || '').includes('--tap wet'))));
+    await replace('oversample 2', 'oversample 3');
+    await eventually(() => diagnostics().some(d => d.code === 'OVERSAMPLE'), 'Missing factor diagnostic');
     const spectral = [
       'fn linked(k: Float) -> Float { return max(binMag(k), otherBinMag(k)); }',
       '  spectral 1024 { let phase = atan2(imag, real); mask = gain(trim) * linked(bin); }'
     ].join('\n');
-    await replace(process, spectral);
-    const locate = word => doc.positionAt(doc.getText().indexOf(word));
+    await replace(drive.replace('oversample 2', 'oversample 3'), spectral);
     await eventually(async () => (await at('Hover', locate('spectral'))).some(h =>
       h.contents.some(m => (m.value || '').includes('1024 samples of latency'))), 'Missing spectral latency');
     const inBin = await at('CompletionItem', locate('mask'));
