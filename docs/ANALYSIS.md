@@ -87,6 +87,13 @@ and higher it uses sample peaks. Wave drains 24 frames of filter history after
 reading the loudness results. Different interpolation filters can disagree,
 especially near Nyquist.
 
+Default `analyze --json` includes aggregate levels, timing and
+warnings. Use `--fields peak_channels,rms_channels,true_peak_channels`
+for the individual channels. With `--at` the summary prioritizes the
+exact measured intervals. Select whole-file metrics and local columns
+together with `--fields lufs,points.momentary_lufs`. Full precision
+and every raw measurement remain available via `--save report.json`.
+
 ### Inspect a moment
 
 Run `wave analyze wet.wav --at 0.24,1.6 --plot levels.png` to read the same

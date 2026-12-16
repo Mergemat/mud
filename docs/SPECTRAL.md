@@ -125,6 +125,12 @@ advances by rows returned under the byte budget. For a row too wide
 to fit, reduce the width or add `--full`. A page holds up to 4096
 cells. Use either a page or `--at` with `--hz` per call.
 
+The default `--json` summary provides `summary.slice_s_hz_dbfs` as rows
+of `[start_s, dominant_hz, rms_dbfs]`. This leaves room for the precise hop,
+first window center, gaps and unmeasured tail. Query `--fields summary.slices`
+for named fields and the full measurements, or select one column such as
+`--fields summary.slices.dominant_hz`.
+
 Each of up to eight `slices` pools consecutive rows of the original
 spectrogram, dividing the row count as evenly as possible. The slice
 contains `start_s`, `end_s`, `dominant_hz`, `rms_dbfs`, `centroid_hz`

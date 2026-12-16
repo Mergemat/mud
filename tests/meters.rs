@@ -248,3 +248,51 @@ fn silence_and_subnormals_cannot_flatten_the_level_axis() {
         );
     }
 }
+
+#[test]
+fn default_meter_summaries_fit_without_losing_timing_or_energy() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    run(
+        d,
+        &["generate", "demo", "--seconds", "10", "--out", "take.wav"],
+    );
+    for args in [
+        &["analyze", "take.wav"][..],
+        &["analyze", "take.wav", "--at", "0.3,1,3.45"],
+        &["spectrum", "take.wav", "--channel", "stereo"],
+        &["spectrogram", "take.wav"],
+        &["spectrogram", "take.wav", "--hop", "1700"],
+    ] {
+        let data = run(d, args);
+        assert!(data.get("truncated").is_none(), "{args:?} {data}");
+        assert_eq!(data["sample_rate"], 48000);
+        match args[0] {
+            "analyze" if args.len() > 2 => assert_eq!(data["points"].as_array().unwrap().len(), 3),
+            "analyze" => {
+                assert!(data["history"]["loudest_momentary"]["lufs"].is_number());
+                assert!(data["true_peak_dbtp"].is_number());
+                assert!(data["dynamics"]["warnings"].is_array());
+            }
+            "spectrum" => assert!(data["summary"]["peaks"][1]["hz"].is_number()),
+            _ => {
+                for key in [
+                    "gap_frames",
+                    "unused_tail_frames",
+                    "hop_seconds",
+                    "first_center_s",
+                    "source_frames",
+                ] {
+                    assert!(data[key].is_number(), "{key}");
+                }
+                let rows = data["summary"]["slice_s_hz_dbfs"].as_array().unwrap();
+                assert_eq!(rows.len(), 8);
+                let full = run(d, &[args, &["--fields", "summary.slices.2"]].concat());
+                for (i, key) in ["start_s", "dominant_hz", "rms_dbfs"].iter().enumerate() {
+                    let value = full["summary.slices.2"][key].as_f64().unwrap();
+                    assert!((rows[2][i].as_f64().unwrap() - value).abs() < 1e-5 * value.abs());
+                }
+            }
+        }
+    }
+}

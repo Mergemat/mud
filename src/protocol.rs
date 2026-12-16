@@ -408,8 +408,46 @@ fn shrink(v: &mut Value) {
                     );
                 }
             }
+            // An explicit time query is a request for the actual intervals.
+            // Keep up to three typical points inside a 1 KiB response.
+            if map.contains_key("history")
+                && map.contains_key("points")
+                && map.contains_key("peak_channels")
+            {
+                map.retain(|key, _| {
+                    matches!(
+                        key.as_str(),
+                        "ok" | "points"
+                            | "sample_rate"
+                            | "frames"
+                            | "seconds"
+                            | "plot"
+                            | "saved"
+                            | "clipped_samples"
+                            | "over_samples"
+                            | "non_finite"
+                    )
+                });
+            }
             if let Some(Value::Object(history)) = map.get_mut("history") {
                 history.remove("rows");
+                // Detailed channel levels and power shares remain selectable.
+                // Keep room for timing, warnings and loudness at normal budgets.
+                if map.contains_key("peak_channels") {
+                    for key in [
+                        "peak_channels",
+                        "rms_channels",
+                        "true_peak_channels",
+                        "dc_channels",
+                        "mid_rms",
+                        "side_rms",
+                        "band_power_fractions",
+                        "band_edges_hz",
+                        "true_peak",
+                    ] {
+                        map.remove(key);
+                    }
+                }
             }
             if let Some(Value::Object(detail)) = map.get_mut("detail") {
                 detail.retain(|k, _| {
@@ -428,14 +466,12 @@ fn shrink(v: &mut Value) {
             }
             // Keep the measurements that let a caller pick the next query.
             if let Some(Value::Object(summary)) = map.get_mut("summary") {
-                if let Some(Value::Array(slices)) = summary.get_mut("slices") {
-                    for row in slices {
-                        if let Some(obj) = row.as_object_mut() {
-                            obj.retain(|k, _| {
-                                k == "start_s" || k == "dominant_hz" || k == "rms_dbfs"
-                            });
-                        }
-                    }
+                if let Some(Value::Array(slices)) = summary.remove("slices") {
+                    let rows = slices
+                        .iter()
+                        .map(|r| json!([r["start_s"], r["dominant_hz"], r["rms_dbfs"]]))
+                        .collect();
+                    summary.insert("slice_s_hz_dbfs".into(), Value::Array(rows));
                     summary.remove("band_edges_hz");
                 }
                 if let Some(Value::Array(points)) = summary.get_mut("bookmarks") {
