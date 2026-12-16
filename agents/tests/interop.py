@@ -70,6 +70,8 @@ async def exercise(client, root, live, all_tools):
                 assert meta["width"] == 1200
                 if short in ("audition", "compare"):
                     assert meta["height"] == 1176, meta
+                elif short == "decay" and args.get("period_ms") is not None:
+                    assert meta["height"] == 1490, meta
                 elif short == "analyze":
                     assert meta["height"] == 1136, meta
                 else:

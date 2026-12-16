@@ -154,7 +154,15 @@ class PortableInstall(unittest.TestCase):
         stream = "".join(json.dumps(r) + "\n" for r in (init, listing))
         hello, tools = map(json.loads, self.call("wave", "mcp", stdin=stream).splitlines())
         self.assertEqual(hello["result"]["serverInfo"]["name"], "wave")
-        self.assertIn("wave_render", [t["name"] for t in tools["result"]["tools"]])
+        minimal = {t["name"] for t in tools["result"]["tools"]}
+        self.assertEqual(minimal, {"wave_inspect", "wave_audition", "wave_probe", "wave_listen",
+                                   "wave_test", "wave_skill"})
+        _, full = map(json.loads, self.call("wave", "mcp", "--all-tools", stdin=stream).splitlines())
+        catalog = {t["name"] for t in full["result"]["tools"]}
+        self.assertTrue(minimal < catalog)
+        self.assertIn("wave_render", catalog)
+        self.assertIn("wave_spectrogram", catalog)
+        self.assertIn("2,049 bins", self.call("wave", "guide", "Wave.onSpectrum"))
         payload = json.dumps(dict(request, params={"capabilities": {}}))
         stream = f"Content-Length: {len(payload)}\r\n\r\n{payload}"
         reply = self.call("wave", "lsp", stdin=stream)
