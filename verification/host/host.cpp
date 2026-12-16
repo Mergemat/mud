@@ -124,6 +124,13 @@ static void loadLocalAU(const var& job)
           "Could not select the process-local AU factory");
 }
 
+struct TempoSource final : AudioPlayHead
+{
+    explicit TempoSource(double bpm) { state.setBpm(bpm); state.setIsPlaying(true); }
+    Optional<PositionInfo> getPosition() const override { return state; }
+    PositionInfo state;
+};
+
 static void verify(const File& jobFile, DynamicObject& results)
 {
     const auto job = JSON::parse(jobFile);
@@ -159,6 +166,7 @@ static void verify(const File& jobFile, DynamicObject& results)
     results.setProperty("version", desc.version);
     results.setProperty("format", format.getName());
 
+    TempoSource transport{double(job["bpm"])};
     std::map<String, String> ids;
     Controls controls;
     std::unique_ptr<AudioPluginInstance> plugin;
@@ -182,7 +190,19 @@ static void verify(const File& jobFile, DynamicObject& results)
         const auto stereo = AudioChannelSet::stereo();
         check(plugin->setBusesLayout({ { stereo }, { stereo } }), "Stereo layout rejected");
         plugin->setProcessingPrecision(AudioProcessor::singlePrecision);
+        if (double(job["bpm"]) > 0) plugin->setPlayHead(&transport);
         plugin->prepareToPlay(rate, block);
+        if (target.startsWith("AudioUnit:") && double(job["bpm"]) == 0)
+        {
+            // JUCE's test host supplies a 120 BPM fallback even without a
+            // playhead. An absent AU tempo callback tests unsynced behavior.
+            auto* client = plugin->getAudioUnitClient();
+            check(client && client->getAudioUnitHandle(), "Missing AU handle");
+            HostCallbackInfo none {};
+            check(AudioUnitSetProperty(client->getAudioUnitHandle(), kAudioUnitProperty_HostCallbacks,
+                                       kAudioUnitScope_Global, 0, &none, sizeof none) == noErr,
+                  "Cannot disable fallback tempo");
+        }
         check(plugin->getTotalNumInputChannels() == 2 && plugin->getTotalNumOutputChannels() == 2,
               "Expected stereo input and output");
         results.setProperty("latency_samples", plugin->getLatencySamples());
@@ -255,7 +275,8 @@ static void verify(const File& jobFile, DynamicObject& results)
         const auto out = render(endpoint, read(endpoint));
         expect(endpoint, endpoint);
         // A unity spectral mask still includes FFT and overlap-add roundoff.
-        if (String(endpoint) == "minimum") compare("zero_mix_vs_dry", out, dry, latency == 0);
+        // Ember minimum also applies -24 dB trim and filters the input.
+        if (bool(job["minimum_is_dry"]) && String(endpoint) == "minimum") compare("zero_mix_vs_dry", out, dry, latency == 0);
     }
 
     open();
@@ -300,8 +321,8 @@ static void verify(const File& jobFile, DynamicObject& results)
     results.setProperty("resumed_max_diff_from_dry", delta);
     if (latency > 0)
     {
-        // Compare through two transitions, one shorter than the pipeline delay
-        // and one longer. The independent wet render never switched bypass.
+        // Compare through two transitions, one block long
+        // and one longer than the pipeline delay. The independent wet render never switched bypass.
         const auto start = ((latency + rate / 8) / block) * block;
         const auto second = start + 3 * block;
         const auto end = second + (latency / block + 3) * block;

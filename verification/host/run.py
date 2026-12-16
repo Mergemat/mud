@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a headless host and compare the Parallax or Lumen bundles with Wave's CLI."""
+"""Build a headless host and compare packaged Wave examples with Wave's CLI."""
 import argparse
 import hashlib
 import json
@@ -39,8 +39,21 @@ LUMEN = [
     ("release",     "ms",     15,   700,  115, 271.875),
     ("mix",         "Float",   0,     1,    1, 0.5),
 ]
+EMBER = [
+    ("drive",    "dB",      0,     30,   12,  18.75),
+    ("bias",     "Float",  -0.6,    0.6, 0.23, -0.3),
+    ("mix",      "Float",   0,      1,   0.78, 0.375),
+    ("trim",     "dB",    -24,      6,  -3,   -5.25),
+]
+PULSE = [
+    ("ratio",    "Float",   0.125,  2,   0.75, 0.59375),
+    ("manual",   "ms",     10,   2000, 375, 258.75),
+    ("feedback", "Float",   0,   0.72, 0.36, 0.54),
+    ("mix",      "Float",   0,      1, 0.35, 0.625),
+]
 # code, reported latency in frames, control contract
-PRODUCTS = {"Parallax": ("Wprx", 0, PARALLAX), "Lumen": ("Wlum", 2048, LUMEN)}
+PRODUCTS = {"Parallax": ("Wprx", 0, PARALLAX), "Lumen": ("Wlum", 2048, LUMEN),
+            "Ember": ("Wemb", 72, EMBER), "Pulse": ("Wpls", 0, PULSE)}
 CASES = [("impulse", 48000, 257), ("tone", 44100, 128)]
 
 
@@ -107,10 +120,12 @@ def parameters(args):
     return normalized, info
 
 
-def references(args, folder, rate, block, frames, edit_frame):
+def references(args, folder, rate, block, frames, edit_frame, bpm):
     for name in ("default", "minimum", "maximum", "edited", "automated"):
         command = ["render", args.source, "--input", folder / "input.wav", "--rate", str(rate),
                    "--block", str(block), "--out", folder / f"{name}.wav"]
+        if bpm:
+            command += ["--bpm", str(bpm)]
         for key, _, lo, hi, _, edit in args.params:
             if name == "automated":
                 command += ["--at", f"{edit_frame / rate:.12f}:{key}={edit}"]
@@ -189,14 +204,15 @@ def run(args, report):
             report["errors"].append(f"{fmt}: {e}")
     if not report["targets"]:
         return
-    for signal, rate, block in CASES:
-        folder = out / signal
+    tempos = (0, 96) if args.plugin == "Pulse" else (0,)
+    for signal, rate, block, bpm in [(*case, tempo) for tempo in tempos for case in CASES]:
+        folder = out / (f"{signal}-{bpm}" if bpm else signal)
         folder.mkdir()
         frames = stimulus(folder / "input.wav", signal, rate, block, args.latency != 0)
         edit_frame = (rate // 2 // block) * block
-        references(args, folder, rate, block, frames, edit_frame)
-        case = dict(signal=signal, rate=rate, frames=frames, block=block, edit_frame=edit_frame,
-                    expected_latency=args.latency)
+        references(args, folder, rate, block, frames, edit_frame, bpm)
+        case = dict(signal=signal, bpm=bpm, rate=rate, frames=frames, block=block, edit_frame=edit_frame,
+                    expected_latency=args.latency, minimum_is_dry=args.plugin != "Ember")
         for fmt, spec in report["targets"].items():
             try:
                 result = probe(folder / fmt, dict(case, **spec, name=args.plugin, parameters=controls))
@@ -206,7 +222,7 @@ def run(args, report):
                 result = {"error": str(e)}
             report["tests"].append(dict(case, target=fmt, ok="error" not in result, **result))
             if "error" in result:
-                report["errors"].append(f"{fmt}/{signal}: {result['error']}")
+                report["errors"].append(f"{fmt}/{folder.name}: {result['error']}")
 
 
 def main():

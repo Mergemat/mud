@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Temporarily register the built Parallax or Lumen AU in the user's Components folder.
+"""Temporarily register the built example AU in the user's Components folder.
 
 auval uses Apple's component registry, so it cannot validate an arbitrary path.
 Do not replace or unregister any existing component. Run the in-process parity
@@ -16,7 +16,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-PRODUCTS = {"Parallax": "Wprx", "Lumen": "Wlum"}
+PRODUCTS = {"Parallax": "Wprx", "Lumen": "Wlum", "Ember": "Wemb", "Pulse": "Wpls"}
 
 
 def check(out, pluginval, refresh, plugin):
@@ -87,7 +87,7 @@ def check(out, pluginval, refresh, plugin):
 if __name__ == "__main__":
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("--plugin", choices=tuple(PRODUCTS), default="Parallax")
-    args.add_argument("--out", type=Path, help="evidence directory (default out/validation, or out/validation/Lumen)")
+    args.add_argument("--out", type=Path, help="evidence directory (default out/validation, or out/validation/NAME)")
     args.add_argument("--pluginval", action="store_true")
     args.add_argument("--refresh", action="store_true", help="if discovery fails, refresh the per-user component registrar once")
     opts = args.parse_args()
