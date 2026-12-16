@@ -16,6 +16,9 @@ pub(super) enum Rate {
 pub(super) enum Slot {
     Constant(f32),
     SampleRate,
+    Tempo,
+    Beat,
+    HasTempo,
     Input,
     Other,
     Channel,

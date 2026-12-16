@@ -719,6 +719,21 @@ impl<'a> Body<'a> {
                     rate: Rate::Block,
                 });
             }
+            // Older plugins may call a local variable or control bpm or beat.
+            // Keep that binding if it exists, otherwise read the host clock.
+            "bpm" | "beat" | "hasTempo" if !self.globals.contains_key(name) => {
+                self.deps.insert(name.to_owned());
+                let (ty, slot) = match name {
+                    "bpm" => (Float, Slot::Tempo),
+                    "beat" => (Ms, Slot::Beat),
+                    _ => (Bool, Slot::HasTempo),
+                };
+                return Ok(Value {
+                    ty,
+                    slot,
+                    rate: Rate::Block,
+                });
+            }
             "input" => Slot::Input,
             "other" => Slot::Other,
             "channel" => Slot::Channel,

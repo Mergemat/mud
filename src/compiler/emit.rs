@@ -18,6 +18,9 @@ fn var(v: Value) -> String {
     match v.slot {
         Slot::Constant(x) => literal(v.ty, x),
         Slot::SampleRate => "sampleRate".into(),
+        Slot::Tempo => "tempoBpm".into(),
+        Slot::Beat => "(60000.0f / tempoBpm)".into(),
+        Slot::HasTempo => "hasHostTempo".into(),
         Slot::Input => "in".into(),
         Slot::Other => "other".into(),
         Slot::Channel => "float(c)".into(),
