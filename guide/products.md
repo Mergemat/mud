@@ -20,7 +20,7 @@ The first build on a new computer may need `wave setup`, Xcode command line tool
 
 ## Web validation
 
-Use `validate --web Name.html` to check the actual embedded WebAssembly against Wave and test latency-compensated bypass. It needs Node.js. Pass the same `--bpm` as `wave web` or omit it in both commands. `--fields max_abs,rms,bypass_max_abs` selects sample errors. The DSP checks run without the editor or a browser. On macOS add `--play` to exercise actual Play, pause, control edits, analyzer delivery, bypass, importing a fresh WAV and restoring the loop in a silent offline WebKit player. Use it only for trusted HTML.
+Use `validate --web Name.html` to check the actual embedded WebAssembly against Wave and test latency-compensated bypass. It needs Node.js. Pass the same `--bpm` as `wave web` or omit it in both commands. `--fields max_abs,rms,bypass_max_abs` selects sample errors. The DSP checks run without the editor or a browser. On macOS add `--play` to exercise actual Play, pause, control edits, analyzer delivery, bypass, importing a fresh WAV and restoring the loop in a silent offline WebKit player. Save WAV is checked against a native render on a short fixture. Read `--fields playback.export` for the sample error and bypass check. Use it only for trusted HTML.
 
 ## Playback tests
 

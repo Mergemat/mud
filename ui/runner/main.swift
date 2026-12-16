@@ -60,6 +60,7 @@ struct Options {
     let test: String?
     let probe: String
     var timeline = false
+    var exportWAV: [String:String] = [:]
 
     init() {
         var args = CommandLine.arguments.dropFirst().makeIterator()
@@ -79,6 +80,14 @@ struct Options {
             case "--json": continue
             case "--play": play = true
             case "--timeline": timeline = true
+            case "--export-input", "--export-reference":
+                let file = URL(fileURLWithPath: value())
+                let info = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                guard info?.isRegularFile == true, info?.fileSize == 88258,
+                      let data = try? Data(contentsOf: file), data.count == 88258 else {
+                    fail("UI_IO", "Expected the 11,025-frame stereo WAV validation fixture")
+                }
+                exportWAV[arg == "--export-input" ? "input" : "reference"] = data.base64EncodedString()
             case "--player": player = true
             case "--width", "--height":
                 guard let n = Int(value()), (1...4096).contains(n) else {
@@ -113,6 +122,9 @@ struct Options {
             }
         }
         guard let file else { fail("UI_USAGE", usage) }
+        if !exportWAV.isEmpty && (!play || exportWAV.count != 2) {
+            fail("UI_USAGE", "Export validation needs --play and both reference files")
+        }
         if timeline && (!play || script == nil) {
             fail("UI_USAGE", "--timeline requires --play and --script")
         }
@@ -266,10 +278,10 @@ final class RenderWindow: NSWindow {
                 // Root the promise for WebKit even if a buggy test never resolves it.
                 """
                 const harness = window.__waveUITest;
-                harness.pending = \(options.player ? "harness.player(changes)" : "harness.run(changes, harness.script)");
+                harness.pending = \(options.player ? "harness.player(changes)" : "harness.run(changes, harness.script, exportWAV)");
                 return await harness.pending;
                 """,
-                arguments: ["changes": options.changes], contentWorld: .page)
+                arguments: ["changes": options.changes, "exportWAV": options.exportWAV], contentWorld: .page)
             guard let string = raw as? String,
                   var report = try JSONSerialization.jsonObject(with: Data(string.utf8)) as? JSON,
                   let errors = report["errors"] as? [JSON] else {

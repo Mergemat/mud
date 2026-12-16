@@ -92,6 +92,20 @@ The playback test imports a generated 250 ms mono WAV at 44.1 kHz via the
 real file input. It checks the decoded duration and restores the built-in loop.
 No personal files are used. The import happens after playback verification.
 
+The CLI then captures the real **Save WAV** action in memory. It loads
+11,025 stereo frames at 44.1 kHz, returns all controls to their defaults
+and compares every header byte and every sample with a separate
+latency-aligned native render at the same tempo. The native pass uses
+127-frame blocks. Asymmetric end markers exercise channel order and the last
+partial block. Maximum error must stay below 0.0001 and RMS error below
+0.000005. Bypass must reproduce every byte, including signed zero.
+This probe exercises a small known input regardless of the size of the
+player's recording. It does not touch the Downloads folder.
+
+```sh
+wave validate examples/Pulse.wave --web out/Pulse.html --bpm 96 --play --fields playback.export
+```
+
 To test a custom control or canvas, add `--script check.js`. The test runs in the
 player at frame 45,056 with the transport playing and the offline audio clock
 held still. The editor and UI message loop remain active. A script can be an

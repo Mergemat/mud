@@ -196,7 +196,66 @@
     };
   }
 
-  async function validate(test) {
+  // Run the real Save action on a small fixture at a different clock rate.
+  // Capture its in-memory link without opening a download or reading user files.
+  async function checkExport(pair) {
+    const decode = s => Uint8Array.from(atob(s), ch => ch.charCodeAt(0));
+    const input = decode(pair.input), reference = decode(pair.reference);
+    const player = window.WavePlayer;
+    check(player?.openFile && player.render, 'Rebuild with wave web to test WAV export');
+    await player.openFile(new File([input], 'wave-check.wav', {type:'audio/wav'}));
+    check(player.state.name === 'wave-check.wav' && player.state.rate === 44100,
+          'Save WAV did not load the stereo fixture at its source rate');
+    // Playback scripts can leave an altered control or bypass state.
+    for (const p of Wave.params) {
+      if (Wave.values[p.id] === p.default) continue;
+      Wave.begin(p.id);
+      try { Wave.set(p.id, p.default); }
+      finally { Wave.end(p.id); }
+    }
+    player.setBypass(false);
+    const anchor = HTMLAnchorElement.prototype;
+    const click = anchor.click;
+    let url;
+    try {
+      anchor.click = function () {
+        check(!url && this.download.endsWith('.wav') && this.href.startsWith('blob:'),
+              'Expected one local WAV download');
+        url = this.href;
+      };
+      get('save').click();
+      const until = performance.now() + 3000;
+      while (!url && player.state.rendering && performance.now() < until) await tick();
+      check(url, 'Save WAV produced no file: ' + player.state.status);
+      const blob = await (await fetch(url)).blob();
+      check(blob.type === 'audio/wav' && blob.size === reference.length, 'Wrong Save WAV type or length');
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      check(reference.subarray(0, 58).every((v, i) => v === bytes[i]), 'Save WAV header mismatch');
+      const actual = new DataView(bytes.buffer), expected = new DataView(reference.buffer);
+      let sum = 0, peak = 0, index = 0;
+      for (let j = 58; j < bytes.length; j += 4) {
+        const delta = actual.getFloat32(j, true) - expected.getFloat32(j, true);
+        check(Number.isFinite(delta), 'Non-finite saved WAV sample');
+        sum += delta * delta;
+        if (Math.abs(delta) > peak) { peak = Math.abs(delta); index = (j - 58) / 4; }
+      }
+      const frames = (bytes.length - 58) / 8, rms = Math.sqrt(sum / (frames * 2));
+      check(peak < 1e-4 && rms < 5e-6, 'Save WAV mismatch at frame ' + Math.floor(index / 2) +
+            ', channel ' + (index % 2) + ', peak ' + peak + ', RMS ' + rms);
+      player.setBypass(true);
+      const dry = await player.render();
+      check(dry.size === input.length &&
+            new Uint8Array(await dry.arrayBuffer()).every((v, i) => v === input[i]),
+            'Bypassed Save WAV differs from the original source');
+      return { ok: true, rate: 44100, frames, channels: 2, max_abs: peak, rms, bypass_exact: true };
+    } finally {
+      anchor.click = click;
+      if (url) URL.revokeObjectURL(url);
+      player.setBypass(false);
+    }
+  }
+
+  async function validate(test, exportWAV) {
     const timeline = window.__waveUITest.timeline;
     if (timeline) frames += maxWindows * 2 * stride;
     const api = window.Wave, play = get('play'), gain = get('gain'), bypass = get('bypass');
@@ -352,14 +411,15 @@
       rendered.getChannelData(0).every(x => x === 0) && rendered.getChannelData(1).every(x => x === 0),
       'Expected a silent stereo monitor buffer');
     await importClip();
-    return { mode: 'offline', engine, rate, frames: rendered.length, monitor_peak: 0,
+    const saved = exportWAV?.input ? await checkExport(exportWAV) : undefined;
+    return { export: saved, mode: 'offline', engine, rate, frames: rendered.length, monitor_peak: 0,
       wav_import: true, restore: true, script, checkpoint, timeline: progress,
       continuous: true, overlaps: matches, meter_callbacks: meters, audio_callbacks: audio, spectrum_callbacks: spectra,
       parameter: param?.id ?? null, parameter_updated: param ? retained : null,
       bypass: true, bypass_callbacks: verified, pause_resume: true };
   }
-  async function run(_changes, test) {
-    try { return JSON.stringify({ ...await validate(test), errors }); }
+  async function run(_changes, test, exportWAV) {
+    try { return JSON.stringify({ ...await validate(test, exportWAV), errors }); }
     catch (error) { report(error); return JSON.stringify({ errors }); }
   }
   Object.defineProperty(window, '__waveUITest', { value: { run, errors } });

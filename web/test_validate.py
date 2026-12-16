@@ -170,6 +170,44 @@ class Validation(unittest.TestCase):
         self.assertIn(b"test body in player", failure.stderr)
 
     @unittest.skipUnless(sys.platform == "darwin", "WKWebView needs macOS")
+    def test_save_wav_validation(self):
+        def validate(source, page, *args):
+            return subprocess.run([WAVE, "validate", source, "--web", page, "--play", *args,
+                                   "--json", "--fields", "playback.export"], cwd=ROOT, env=self.env,
+                                  text=True, capture_output=True, timeout=60)
+
+        # Include nonzero processor latency, an explicit tempo, and a test
+        # that leaves the public interface in a nondefault state.
+        custom = self.work / "edit.js"
+        custom.write_text("Wave.set(Wave.params[0].id, Wave.params[0].min); "
+                          "WavePlayer.setBypass(true); return true;")
+        for name, directory, tempo in (("Lumen", self.lumen, []), ("Pulse", self.pulse, ["--bpm", "96"]),
+                                       ("Ember", self.ember, [])):
+            run = validate(ROOT / "examples" / (name + ".wave"), directory / "page.html",
+                           *tempo, "--script", custom)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertLess(len(run.stdout), 512)
+            payload = json.loads(run.stdout)
+            result = payload.get("playback.export") or payload["playback"]["export"]
+            self.assertTrue(result["ok"] and result["bypass_exact"])
+            self.assertEqual((result["rate"], result["channels"], result["frames"]), (44100, 2, 11025))
+            self.assertLess(result["max_abs"], 1e-4)
+            self.assertLess(result["rms"], 5e-6)
+        page = (self.ember / "page.html").read_text()
+        output = self.work / "damaged.html"
+        for expected, old, new in [
+            ("Save WAV mismatch", "samples[index] = left[i];", "samples[index] = left[i+1] ?? 0;"),
+            ("Save WAV header mismatch", "tag(38, 'fact')", "tag(38, 'bork')"),
+            ("Bypassed Save WAV differs", "if (!bypass) {", "if (true) {"),
+        ]:
+            self.assertEqual(page.count(old), 1)
+            output.write_text(page.replace(old, new))
+            run = validate(ROOT / "examples/Ember.wave", output)
+            self.assertNotEqual(run.returncode, 0)
+            self.assertIn(expected, run.stderr + run.stdout)
+            self.assertLess(len(run.stderr + run.stdout), 1024)
+
+    @unittest.skipUnless(sys.platform == "darwin", "WKWebView needs macOS")
     def test_aligned_player_checkpoint(self):
         identity = self.work / "Pass.wave"
         identity.write_text('plugin Pass "Wpas" { process { output = input; } }')

@@ -124,6 +124,10 @@ def audit(name, code, cli_hash):
         hashes[kind] = digest(product / "Contents" / "MacOS" / name)
     browsers = web["playback"]
     require(all(browsers[k] for k in ("ok", "bypass", "wav_import", "pause_resume", "restore")), name)
+    saved = browsers["export"]
+    require(saved["ok"] and saved["bypass_exact"] and saved["rate"] == 44100
+            and saved["frames"] == 11025 and saved["channels"] == 2
+            and saved["max_abs"] < 1e-4 and saved["rms"] < 5e-6, f"{name} WAV export")
     monitor = name == "Trace"
     require(monitor == (len(meta["params"]) == 0), name)
     require(browsers["parameter_updated"] is (None if monitor else True), name)

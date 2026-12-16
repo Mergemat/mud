@@ -666,6 +666,37 @@ pub fn validate(c: &Compiled, settings: &Validation) -> Result<Value> {
         measure(signal.clone(), &editor_reference, &events)?;
     }
     measure(signal, &reference, &[])?;
+    drop(k);
+    // An independent aligned pass checks Save WAV, including stereo order,
+    // the source rate, the tail of the latency drain and a partial last block.
+    // Its size and cost never depend on the author's recording.
+    let export_input = dir.join("save-in.wav");
+    let export_output = dir.join("save-out.wav");
+    if play {
+        let mut clip = Audio::generate("stereo-noise", 0.25, 44100, 1000., 0.25, 705)?;
+        clip.left[0] = 0.625;
+        clip.right[0] = -0.5;
+        clip.right[12] = -0.;
+        *clip.left.last_mut().unwrap() = -0.75;
+        *clip.right.last_mut().unwrap() = 0.375;
+        clip.write(&export_input)?;
+        let mut aligned = engine.prepare(clip.rate)?;
+        aligned.render(
+            &mut clip,
+            Pass {
+                params: crate::audio::settings(c, &[])?,
+                block: 127,
+                bpm,
+                timing: Timing::Aligned,
+                ..Default::default()
+            },
+        )?;
+        ensure!(
+            aligned.faults() == 0,
+            "Save WAV reference recovered non-finite samples"
+        );
+        clip.write(&export_output)?;
+    }
     let resources = Resources::stage(if web.is_some() {
         sdk::WEB_VALIDATE
     } else {
@@ -722,7 +753,11 @@ pub fn validate(c: &Compiled, settings: &Validation) -> Result<Value> {
         let player = player.canonicalize()?;
         cmd.env("WAVE_TOOLS_DIR", sdk::toolchain()?.canonicalize()?)
             .arg(&player)
-            .arg("--play");
+            .arg("--play")
+            .arg("--export-input")
+            .arg(&export_input)
+            .arg("--export-reference")
+            .arg(&export_output);
         if settings.timeline.is_some() {
             cmd.arg("--timeline");
         }
@@ -732,7 +767,8 @@ pub fn validate(c: &Compiled, settings: &Validation) -> Result<Value> {
             ["ok", "continuous", "bypass", "wav_import", "restore"]
                 .iter()
                 .all(|&k| result[k] == true)
-                && result["monitor_peak"] == 0,
+                && result["monitor_peak"] == 0
+                && result["export"]["ok"] == true,
             "browser playback check failed"
         );
         report["playback"] = result;

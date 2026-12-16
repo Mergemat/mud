@@ -353,6 +353,15 @@ pub fn format(action: &Action, v: &Value) -> String {
                         },
                         val(p, "bypass")
                     );
+                    if let Some(wav) = p.get("export") {
+                        let _ = write!(
+                            out,
+                            "\nSave WAV  {} Hz × {}  peak error {:.3e}  bypass exact",
+                            wav["rate"],
+                            wav["frames"],
+                            wav["max_abs"].as_f64().unwrap_or_default()
+                        );
+                    }
                     if let Some(result) = p.get("script") {
                         let _ = write!(out, "\n{result}");
                     }
