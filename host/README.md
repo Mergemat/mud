@@ -75,6 +75,15 @@ The probe also checks the following behavior.
 
 ## Live analysis
 
+The basic meters publish both peaks after each render call. While the editor
+is busy, the audio thread accumulates the largest value on each channel and
+the latest 256 mono trace points. Two preallocated slots let the message
+thread take ownership of a coherent batch in one atomic operation. Closing,
+resetting or changing rate invalidates queued readings. A short final block
+can update its peaks even if it produces no decimated trace point. The
+[meter regression](../verification/host/EDITORS.md#meter-regression) exercises
+both packaged formats.
+
 The first `Wave.onAudio(fn)` or `Wave.onSpectrum(fn)` subscriber enables one
 shared stream. Call the returned function to unsubscribe. Closing or hiding the
 editor stops capture. The normal scope and meters work independently.

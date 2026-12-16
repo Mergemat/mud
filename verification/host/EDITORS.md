@@ -1,5 +1,25 @@
 # Packaged editor and callback measurements
 
+## Meter regression
+
+On macOS with a graphical login and a provisioned checkout, run this against
+the current adapter sources and a built CLI.
+
+```sh
+WAVE_ROOT="$PWD" PATH="$PWD/target/release:$PATH" python3 -B verification/host/editors.py --meters
+```
+
+Omit `WAVE_ROOT` to test the adapter bundled in the CLI. This builds the small
+[MeterProbe](editors/MeterProbe.wave) fixture into `.tools/hostperf/products`,
+loads both native formats in isolated processes and inspects their hidden
+WebKit editors. The probe checks the final transient between trace samples,
+host automation during a browser gesture, partial histories across a 48 to
+192 kHz switch, an 8192-frame block and immediate reopen. It prints JSON
+without changing any timing reports. The same process-local AU factory and
+silent host described below apply.
+
+## Timing runs
+
 On macOS, use a graphical login, an installed `wave` on PATH and a checkout with
 JUCE, Ninja and CMake provisioned under `.tools`. Run from the repository root.
 

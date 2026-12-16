@@ -97,6 +97,15 @@ For raw samples, `Wave.onAudio(fn)` delivers the same time span as `{ rate, inpu
 
 The first subscriber to either API enables one shared 64 KiB stereo history. The last unsubscribe stops capture and transmission. The first snapshot after starting or resuming is flagged `discontinuity` and pads unavailable history with silence. Pausing sends a final silent snapshot marked `stopped` if the display had received data. The editor computes FFTs only when a spectrum listener is present.
 
+The bridge counts only real input/output pairs after latency compensation.
+For a kernel with 8,448 frames of latency, 9,600 processed frames yield
+1,152 valid frames on an uninterrupted initial capture. `endFrame` counts
+aligned pairs in the current stream. `advanceFrames` and `gapFrames` help
+distinguish overlapping snapshots from lost intervals. On pause the player
+clears the display, rejects stale queued peaks after resume and continues
+the existing effect and bypass state. Rebuild older HTML exports to update
+their embedded player.
+
 ## Build from an emitted plugin
 
 ```sh

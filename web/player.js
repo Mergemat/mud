@@ -216,7 +216,7 @@
   }
 
   function meter(audio, frame) {
-    if (graph !== audio || !playing) return;
+    if (graph !== audio || !playing || frame.transportId !== audio.transportId) return;
     // Values always come from the live bridge. A queued meter must never
     // rewind an edit that happened while it was in flight.
     const packet = { values: wave.values, peak: frame.peak, scope: frame.scope };
@@ -312,7 +312,7 @@
     let context;
     try { context = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' }); }
     catch { context = new AudioContext(); }
-    const audio = graph = { context, send() {} };
+    const audio = graph = { context, transportId: 0, send() {} };
     // Resume in the original click handler, before awaiting compilation.
     await context.resume();
     module ||= await WebAssembly.compile(decode('wasm'));
@@ -393,8 +393,11 @@
 
   play.addEventListener('click', () => action(async () => {
     if (playing) return pause();
-    if (graph) await graph.context.resume();
-    else await start();
+    if (graph) {
+      // A queued pre-pause peak must not light a freshly cleared display.
+      graph.send({ transportId: ++graph.transportId });
+      await graph.context.resume();
+    } else await start();
     if (graph?.context.state !== 'running') throw new Error('Audio context unavailable');
     showPlaying(true);
     volume();

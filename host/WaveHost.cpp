@@ -102,9 +102,14 @@ public:
             std::fill(bypassRing.begin(), bypassRing.end(), 0.0f);
             bypassHead = 0;
         }
+        scope.reset();
         spectrum.reset();
     }
-    void releaseResources() override { prepared = false; }
+    void releaseResources() override {
+        prepared = false;
+        scope.reset();
+        spectrum.reset();
+    }
 
     void processBlock(AudioBuffer<float>& buffer, MidiBuffer&) override {
         process(buffer, auBypass && auBypass->get());
@@ -272,6 +277,11 @@ public:
             finishEdits();
         }
     }
+    void parentHierarchyChanged() override {
+        // AU can move the same editor into a fresh native view on an
+        // immediate reopen, without changing the component's visible bit.
+        visibilityChanged();
+    }
 
 private:
     static std::optional<WebBrowserComponent::Resource> resource(const String& path) {
@@ -347,12 +357,15 @@ private:
         const bool fresh = source.scope.drain(frame);
         if (fresh) {
             lastFrame = Time::getMillisecondCounter();
-        } else if (Time::getMillisecondCounter() - lastFrame > 120) {
+        } else if (Time::getMillisecondCounter() - lastFrame > frame.holdMs) {
             // A stopped transport delivers no callbacks. Hold the trace through
             // normal large-block gaps and clear it once the transport is idle.
             frame = {};
         }
-        const auto silent = frame.left == 0 && frame.right == 0;
+        // A short silent block can leave older samples in the trace. Keep
+        // updating it until the entire rolling window has gone quiet.
+        const auto silent = frame.left == 0 && frame.right == 0 &&
+            std::all_of(frame.samples.begin(), frame.samples.end(), [](float sample) { return sample == 0; });
         const auto spectrum = analysis.poll(Time::getMillisecondCounterHiRes());
         auto bpm = source.hostBpm.load(std::memory_order_relaxed);
         if (!spectrum && !force && sent && now == previous && bpm == previousBpm && silent == wasSilent && (!fresh || silent)) return;

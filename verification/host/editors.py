@@ -24,14 +24,22 @@ sys.path.insert(0, str(ROOT))
 from host import check
 
 
-def collect(reps, seconds):
+def collect(reps, seconds, meters=False):
     tools = ROOT / ".tools"
     wave = shutil.which("wave")
     if platform.system() != "Darwin" or not wave or not (tools / "JUCE/CMakeLists.txt").is_file():
         raise SystemExit("Use macOS, the installed wave CLI and a provisioned checkout.")
     for d in ("tmp", "modules", "toolchain", "products", "cache", "stage"):
         (CACHE / d).mkdir(parents=True, exist_ok=True)
+    # Use the provisioned dependencies with a separate native object cache.
+    # Current CLIs check both paths in WAVE_TOOLS_DIR before invoking CMake.
+    for name in ("JUCE", "py"):
+        sdk = CACHE / "toolchain" / name
+        if not sdk.exists() and not sdk.is_symlink():
+            sdk.symlink_to((tools / name).resolve(strict=True), target_is_directory=True)
     env = {key: value for key, value in os.environ.items() if not key.startswith("WAVE_")}
+    if meters and "WAVE_ROOT" in os.environ:
+        env["WAVE_ROOT"] = str(Path(os.environ["WAVE_ROOT"]).resolve())
     env.update(WAVE_TOOLS_DIR=str(CACHE / "toolchain"), WAVE_CACHE=str(CACHE / "cache"),
                WAVE_JUCE_DIR=str(tools / "JUCE"), WAVE_JOBS="4", TMPDIR=str(CACHE / "tmp")+"/",
                CLANG_MODULE_CACHE_PATH=str(CACHE / "modules"), PYTHONDONTWRITEBYTECODE="1",
@@ -57,9 +65,11 @@ def collect(reps, seconds):
                             macos=platform.mac_ver()[0], arch=platform.machine(), wave=run(wave, "--version"),
                             clang=run("clang", "--version").splitlines()[0],
                             wave_sha256=hashlib.sha256(Path(wave).read_bytes()).hexdigest()))
-    jobs = []
-    for name in ("Parallax", "Lumen"):
-        source = ROOT / f"examples/{name}.wave"
+    jobs, checks = [], {}
+    sources = [HERE / "editors/MeterProbe.wave"] if meters else [ROOT / f"examples/{name}.wave"
+                                                               for name in ("Parallax", "Lumen")]
+    for source in sources:
+        name = source.stem
         stage = CACHE / "stage" / name
         cli("emit", source, "--out", stage)
         cli("build", source, "--out", PRODUCTS)
@@ -73,9 +83,18 @@ def collect(reps, seconds):
             if not receipt:
                 raise SystemExit("Signed build receipt did not match")
             native = {key: metadata[key] for key in ("name", "params", "latency_samples", "code")}
+            if meters:
+                request = dict(**spec, **native, bpm=120, meters=True)
+                result = json.loads(run(obj / "wave-editor-cpu", request=request))
+                if not result["ok"] or not result["meters"]:
+                    raise SystemExit(f"{fmt} did not exercise the editor meters")
+                checks[fmt] = result["meters"]
+                continue
             for hz in RATES:
                 jobs.append((fmt, dict(**spec, **native, bpm=120, sample_rate=hz, duration=seconds,
                                       control=str(obj / "liballocation-control.so"))))
+    if meters:
+        return checks
     for trial in range(reps):
         for fmt, job in jobs[::(-1 if trial % 2 else 1)]:
             name, hz = job["name"], job["sample_rate"]
@@ -208,12 +227,16 @@ def save(report, target):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--meters", action="store_true", help="Verify metering in fresh packages, without timing")
     parser.add_argument("--quick", action="store_true", help="Run one short trial and keep results in scratch")
     parser.add_argument("--summarize", action="store_true", help="Rebuild the report from the last complete run")
     parser.add_argument("--baseline", type=Path, help="Include matching results from a previous report")
     args = parser.parse_args()
     CACHE.mkdir(parents=True, exist_ok=True)
     with check.locked(CACHE / "test.lock"):
+        if args.meters:
+            print(json.dumps(collect(0, 0, meters=True)))
+            return
         if args.summarize:
             raw = json.loads((CACHE / "smoke-raw.json" if args.quick else RAW).read_text())
         else:

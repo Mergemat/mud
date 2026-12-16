@@ -166,6 +166,31 @@ if (name === 'Trim' && rate === 48000) {
   assert.deepEqual(frames, [3200,6400,9600,12800]);
   fast.update({ spectrum: false });
   assert.equal(fast.interval, 6400);
+
+  // Pause one quantum before publication. Neither the last peak nor either
+  // trace buffer may leak into the next transport segment, even without FFT.
+  for (const spectrum of [false, true]) {
+    const packets = [];
+    const resumed = new Engine({ module: dsp, values: [0], spectrum }, 48000,
+      frame => packets.push(structuredClone(frame)));
+    const pulse = new Float32Array(1440).fill(.75);
+    resumed.render(pulse, pulse, pulse.slice(), pulse.slice());
+    assert.ok(resumed.frame.scope.some(v => v > 0) && resumed.trace.some(v => v > 0));
+    resumed.update({ spectrum: false, spectrumId: 1 });
+    resumed.update({ transportId: 1 });
+    resumed.update({ spectrum, spectrumId: 2 });
+    const silence = new Float32Array(256);
+    resumed.render(silence, silence, silence.slice(), silence.slice());
+    assert.equal(packets.length, 1);
+    const first = packets[0];
+    assert.equal(first.transportId, 1);
+    assert.deepEqual(first.peak, [0, 0]);
+    assert.ok(first.scope.every(v => v === 0) && resumed.trace.every(v => v === 0));
+    if (spectrum) {
+      assert.equal(first.analysis.endFrame, silence.length);
+      assert.ok(first.analysis.data.every(v => v === 0));
+    }
+  }
 }
 
 if (name === 'Glass' || name === 'Spread') {
@@ -175,9 +200,49 @@ if (name === 'Glass' || name === 'Spread') {
   const sampleRate = name === 'Glass' ? 48000 : 192000;
   const engine = new Engine({ module: dsp, values: [], bypass: false }, sampleRate, () => {});
   const tone = (n, ch) => n < 0 ? 0 : Math.fround((ch ? -0.5 : 0.8) * Math.cos(n * (ch ? 0.05 : 0.731)));
+  // Start capture before the dry partner exists. Cover both a cold start
+  // and a subscription change during warm-up. Meters must run immediately.
+  for (const toggle of [false, true]) {
+    let cursor = 0, meters = 0, published = 0;
+    const cold = new Engine({ module: dsp, values: [], spectrum: true }, sampleRate, frame => {
+      ++meters;
+      if (!frame.analysis) return;
+      assert.ok(cursor > latency_samples);
+      assert.equal(frame.spectrumId, toggle ? 2 : 0);
+      assert.equal(frame.analysis.endFrame, cursor - latency_samples);
+      ++published;
+    });
+    const feed = count => {
+      const dry = [0, 1].map(c => Float32Array.from({length: count}, (_, i) => tone(cursor + i, c)));
+      const wet = [new Float32Array(count), new Float32Array(count)];
+      cursor += count;
+      cold.update({ ack: true });
+      cold.render(...dry, ...wet);
+    };
+    for (let i = 0; i < latency_samples / 128 - 1; ++i) {
+      if (toggle && i === 2) cold.update({ spectrum: false, spectrumId: 1 });
+      if (toggle && i === 4) cold.update({ spectrum: true, spectrumId: 2 });
+      feed(128);
+    }
+    assert.ok(meters > 0 && published === 0, 'unpaired startup history reached the editor');
+    assert.equal(cold.history.endFrame, 0);
+    feed(141); // The first valid pair begins 128 samples into this quantum.
+    assert.equal(cold.history.head, 13);
+    assert.equal(cold.history.endFrame, 13);
+    for (let ch = 0; ch < 4; ++ch) {
+      for (let i = 0; i < 4096; ++i) {
+        const value = cold.history.data[ch * 4096 + i];
+        if (i >= 13) assert.equal(value, 0, 'invalid startup padding');
+        else assert.ok(Math.abs(value - tone(i, ch & 1)) < 2e-6, 'misaligned first pair');
+      }
+    }
+    for (let i = 0; i < 26; ++i) feed(128);
+    assert.ok(published > 0, 'listener did not start after the latency line filled');
+  }
   let position = 0, captured = 0, maxError = 0;
-  for (const [count, bypass, spectrum] of [[latency_samples + 2955, false, false], [163, true, true],
-      [4288, true, true], [111, false, false], [6171, false, true]]) {
+  for (const [count, bypass, spectrum, resume] of [[latency_samples + 2955, false, false], [163, true, true],
+      [4288, true, true], [111, false, false], [6171, false, true, true]]) {
+    if (resume) engine.update({ transportId: 1 });
     engine.update({ bypass, spectrum, ack: true });
     const input = [0, 1].map(ch => Float32Array.from({ length: count }, (_, i) => tone(position + i, ch)));
     const output = [new Float32Array(count), new Float32Array(count)];

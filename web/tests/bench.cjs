@@ -39,6 +39,8 @@ module.exports = function bench({ name, params, dsp, input, engine, bpm }) {
       for (const [l, r] of blocks) audio.render(l, r, a, b);
     };
     render(); // Warm up the JIT, bridge and kernel before timing.
+    // Only the measured passes have a fully primed latency line.
+    snapshots = received = 0;
     const times = [];
     for (let i = 0; i < runs; ++i) {
       const start = performance.now();
@@ -46,7 +48,7 @@ module.exports = function bench({ name, params, dsp, input, engine, bpm }) {
       times.push(performance.now() - start);
     }
     stop?.();
-    assert.equal(snapshots, (runs + 1) * seconds * 30);
+    assert.equal(snapshots, runs * seconds * 30);
     assert.equal(received, stop ? snapshots : 0);
     assert.ok(Number.isFinite(sum));
     assert.equal(audio.wasm.faults(), 0);

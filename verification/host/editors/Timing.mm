@@ -8,6 +8,7 @@
 #include <numeric>
 #include <thread>
 #include "View.h"
+#include "Meters.h"
 
 namespace wave::probe {
 void start();
@@ -167,8 +168,12 @@ static void pace(AudioPluginInstance* effect, Buffer& audio, int hz, bool stall,
 
 void inspectEditor(AudioPluginInstance& plugin, AudioProcessorParameter* param, const var& job,
                    const Buffer&, DynamicObject& result) {
-    checkCounter(job);
     require(param != nullptr, "Expected the first effect parameter");
+    if (job["meters"]) {
+        result.setProperty("meters", inspectMeters(plugin, *param));
+        return;
+    }
+    checkCounter(job);
     const int hz = job["sample_rate"];
     const int blocks = int(std::round(double(job["duration"]) * hz / (2*block))) * 2;
     const int delay = job["latency_samples"];

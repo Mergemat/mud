@@ -32,7 +32,7 @@ Use `p.label ?? p.id` when showing a name and `p.id` to bind a control. Wrap eac
 
 ## Wave.subscribe
 
-- `Wave.subscribe(fn)` immediately delivers `{values, peak, scope, tempo}` and returns an unsubscribe function. Peak is a linear left/right sample-peak pair before listening protection. Values above 1 indicate levels above 0 dBFS. Scope is a mono display trace, empty until audio arrives. Copy it for history. Render through `requestAnimationFrame`. A slow view can miss display frames.
+- `Wave.subscribe(fn)` immediately delivers `{values, peak, scope, tempo}` and returns an unsubscribe function. Peak is a linear left/right sample-peak pair before listening protection. Values above 1 indicate levels above 0 dBFS. Scope is a rolling mono trace, empty or zero-padded until audio arrives. Copy it for history. Render through `requestAnimationFrame`. A slow view can miss display frames.
 
 ## Wave.tempo
 
@@ -60,7 +60,7 @@ Each event has 2,049 bins from DC through Nyquist, a 4,096-sample Hann window at
 
 ## Wave.onAudio
 
-For your own processing use `Wave.onAudio(({rate,input,output})=>{})`. Each side is a pair of 4,096-sample Float32Arrays, left and right, oldest first. Both APIs are opt-in. Frames may overlap or skip. Use `stopped` and `discontinuity` to clear history. The display runs near 30 Hz and targets 60 Hz for active analysis above 96 kHz. The older 256-point `scope` trace is decimated.
+For your own processing use `Wave.onAudio(({rate,input,output})=>{})`. Each side is a pair of 4,096-sample Float32Arrays, left and right, oldest first. Both APIs are opt-in. Frames may overlap or skip. Use `stopped` and `discontinuity` to clear history. The display runs near 30 Hz and targets 60 Hz for active analysis above 96 kHz. `validFrames` counts aligned input/output pairs after latency. The 256-point `scope` is a decimated waveform. Use the full-rate feeds for FFTs.
 
 ## History
 

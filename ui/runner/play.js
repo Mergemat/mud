@@ -129,6 +129,7 @@
 
   async function validate(test) {
     const api = window.Wave, play = get('play'), gain = get('gain'), bypass = get('bypass');
+    const latency = JSON.parse(get('wave-product').textContent).latency_samples;
     check(api && play && !play.disabled && gain && bypass, 'Expected a loaded Wave player');
     check(!graph && window.AudioContext === OfflinePlayer, 'Player must wait for Play');
     gain.value = gain.min;
@@ -145,11 +146,16 @@
       if (message.bypass === false && bypassOn) bypassOff = true;
     });
     let meters = 0, audio = 0, spectra = 0, stops = 0, starts = 0, verified = 0;
-    let checkingBypass = false;
+    let checkingBypass = false, firstSegmentEnd = 0, resumePeak;
     const stat = api.subscribe(({ values, peak, scope }) => {
       if (param && changed !== undefined && values[param.id] === changed) editSeen = true;
       if (state === 'running' && scope.length === 256) {
         check([...peak, ...scope].every(Number.isFinite), 'Non-finite meter data');
+        if (resumePeak) {
+          check(resumePeak.every((v, i) => v === Math.fround(peak[i])),
+            'Meter disagrees with the first stereo samples after resume');
+          resumePeak = undefined;
+        }
         meters++;
       }
     });
@@ -163,9 +169,16 @@
     const samples = api.onAudio(frame => {
       if (frame.stopped) { stops++; previous = undefined; return; }
       if (frame.discontinuity) starts++;
+      check(frame.endFrame > 0 && frame.validFrames === Math.min(frame.endFrame, 4096),
+        'Invalid analysis sample count');
+      if (starts === 1) firstSegmentEnd = frame.endFrame;
       const next = [...frame.input, ...frame.output];
       check(frame.rate === rate && frame.input.length === 2 && frame.output.length === 2 &&
         next.every(side => finite(side, 4096)), 'Invalid stereo history');
+      // The first resumed history covers the full peak interval when it
+      // fits in a single window. The next state callback carries both peaks.
+      if (starts === 2 && frame.discontinuity && frame.endFrame <= 4096)
+        resumePeak = frame.output.map(side => side.reduce((p, v) => Math.max(p, Math.abs(v)), 0));
       if (previous && overlaps(previous, next)) matches++;
       previous = next;
       if (editSeen && api.values[param.id] === changed) retained = true;
@@ -189,8 +202,13 @@
       await checkpoints[i - 1];
       await tick(); // Allow worklet messages and their acknowledgements to drain.
       check(Math.round(graph.currentTime * rate) === i * stride, 'Offline audio clock discontinuity');
+      // ScriptProcessor can report its block synchronously, before the
+      // context clock advances. Compare at completed checkpoints only.
+      check(!firstSegmentEnd || firstSegmentEnd + latency <= i * stride,
+        'Analysis includes unpaired startup samples');
       check(state === 'running' && !errors.length, 'Unexpected interruption during playback');
-      if (i % 4 === 0) {
+      // At the maximum latency the first 8192 samples have no dry partner.
+      if (i % 4 === 0 && i * stride >= latency + stride) {
         check(audio > prior && spectra === audio, 'Analysis stopped during playback');
         prior = audio;
       }

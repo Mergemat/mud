@@ -245,6 +245,63 @@ void checkBypass(AudioProcessor& processor) {
     reference->releaseResources();
 }
 
+// A rising left channel identifies the last frame in each batch. A falling
+// right channel identifies the first. Both values and the rolling trace
+// must belong to exactly the same interval, even if a read races a write.
+void checkMeter() {
+    wave::host::Scope meter;
+    wave::host::Scope::Frame frame;
+    meter.prepare(24000);
+    meter.setActive(true);
+    constexpr int total = 131072;
+    std::atomic<bool> done {false};
+    std::thread producer([&] {
+        for (int i = 1; i <= total; ++i) {
+            const float left = float(i), right = float(i - total - 1);
+            meter.push(&left, &right, 1);
+        }
+        done.store(true);
+    });
+    int last = 0;
+    bool valid = true;
+    const auto read = [&] {
+        if (!meter.drain(frame)) return;
+        const auto end = int(frame.left);
+        valid &= end > last && end <= total && frame.right == float(total - last);
+        for (int i = 0; i < 256; ++i) {
+            const auto sample = end - 255 + i;
+            valid &= frame.samples[i] == (sample <= 0 ? 0.f : float(sample) - 0.5f * (total + 1));
+        }
+        last = end;
+    };
+    while (!done.load()) read();
+    producer.join();
+    read();
+    check(valid && last == total, "Meter missed a sample or mixed two intervals");
+
+    const float one = 1, zero = 0;
+    meter.push(&one, &one, 1);
+    meter.reset();
+    check(!meter.drain(frame) && !frame.left && !frame.samples.back(), "Meter retained a reset batch");
+    meter.push(&one, &one, 1);
+    meter.setActive(false);
+    meter.setActive(true);
+    meter.push(&zero, &zero, 1);
+    check(meter.drain(frame) && !frame.left && !frame.right && !frame.samples.back(),
+          "Meter crossed activation boundaries");
+
+    std::array<float, 8192> silent {};
+    meter.prepare(48000);
+    meter.push(silent.data(), silent.data(), int(silent.size()));
+    check(meter.drain(frame) && std::abs(frame.holdMs - 2000.0 * silent.size() / 48000.0) < 1e-6,
+          "Meter would clear between large render calls");
+    meter.push(&zero, &zero, 1);
+    check(meter.drain(frame) && frame.holdMs == 120, "Meter kept the large-block timeout");
+    meter.push(&one, &one, 1);
+    check(meter.drain(frame) && frame.left == 1 && frame.right == 1 && !frame.samples.back(),
+          "Meter missed a final sample between trace points");
+}
+
 // Deterministic transport checks independent of the plugin. Test silent wet
 // output, a mid-packet rate change, wraps, overflow, cancellation and resumption.
 void checkQueue() {
@@ -664,6 +721,7 @@ int main(int argc, char** argv) {
         try {
             std::unique_ptr<juce::AudioProcessor> processor(createPluginFilter());
             checkState(*processor);
+            checkMeter();
             checkQueue();
             checkConcurrentQueue();
             processor->prepareToPlay(48000, 128);

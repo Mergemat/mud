@@ -10,63 +10,103 @@
 
 namespace wave::host {
 
-// One producer (audio), one consumer (the editor timer). All slots exist before
-// playback. A slow or absent view can only lose visual frames, never block DSP.
+// One producer (audio), one consumer (editor). Publish a whole render call,
+// even if it ends between trace samples. The writer folds an unread batch
+// into the next one, keeping every peak and only the latest 256 trace points.
 class Scope final {
 public:
     struct Frame {
         std::array<float, 256> samples {};
         float left = 0, right = 0;
+        double holdMs = 120;
+        std::uint64_t ticket = 0;
     };
 
+    // Only the editor changes the low bit. Resets preserve it and invalidate
+    // old batches, including a write in flight when the editor was closed.
     void setActive(bool active) noexcept {
-        enabled.store(active, std::memory_order_relaxed);
+        const bool wasActive = (request.load(std::memory_order_relaxed) & 1) != 0;
+        if (wasActive != active) request.fetch_add(1, std::memory_order_release);
     }
+    void reset() noexcept { request.fetch_add(2, std::memory_order_release); }
 
     void prepare(double rate) noexcept {
         stride = std::max(1, static_cast<int>(std::round(rate / 24000.0)));
-        countdown = cursor = 0;
-        partial = {};
+        msPerFrame = 1000.0 / rate;
+        reset();
     }
 
     void push(const float* left, const float* right, int count) noexcept {
-        if (!enabled.load(std::memory_order_relaxed)) return;
+        const auto ticket = request.load(std::memory_order_acquire);
+        if ((ticket & 1) == 0 || count <= 0) return;
+        if (capturing != ticket) {
+            capturing = ticket;
+            countdown = 0;
+        }
+
+        // Claim the available slot. If the editor took the pending batch,
+        // it returned its spare slot in the very same atomic exchange.
+        const auto state = mailbox.exchange(writing, std::memory_order_acq_rel);
+        const int slot = state & 1;
+        auto& batch = slots[slot];
+        if (!(state & pending) || batch.ticket != ticket) {
+            batch.ticket = ticket;
+            batch.left = batch.right = 0;
+            batch.count = 0;
+        }
         for (int i = 0; i < count; ++i) {
-            partial.left = std::max(partial.left, std::abs(left[i]));
-            partial.right = std::max(partial.right, std::abs(right[i]));
+            batch.left = std::max(batch.left, std::abs(left[i]));
+            batch.right = std::max(batch.right, std::abs(right[i]));
             if (countdown-- > 0) continue;
             countdown = stride - 1;
-            partial.samples[cursor++] = left[i] * 0.5f + right[i] * 0.5f;
-            if (cursor == partial.samples.size()) {
-                // The write becomes visible to the consumer at scope exit.
-                const auto slot = fifo.write(1);
-                slot.forEach([this](int index) noexcept { frames[index] = partial; });
-                cursor = 0;
-                partial.left = partial.right = 0;
-            }
+            batch.samples[batch.count++ % batch.samples.size()] = left[i] * 0.5f + right[i] * 0.5f;
         }
+        batch.holdMs = std::max(120.0, 2.0 * count * msPerFrame);
+        mailbox.store(slot | pending, std::memory_order_release);
     }
 
-    // Draw the most recent trace and both peaks over the entire refresh interval.
     bool drain(Frame& output) noexcept {
-        if (fifo.getNumReady() == 0) return false;
-        Frame result;
-        auto batch = fifo.read(fifo.getNumReady());
-        batch.forEach([&](int index) noexcept {
-            const auto& frame = frames[index];
-            result.samples = frame.samples;
-            result.left = std::max(result.left, frame.left);
-            result.right = std::max(result.right, frame.right);
-        });
-        output = result;
+        // Never read a slot while it is being written. On contention the
+        // next tick picks up the accumulated batch. Neither side spins.
+        int state = mailbox.load(std::memory_order_acquire);
+        const bool fresh = (state & pending) &&
+            mailbox.compare_exchange_strong(state, spare, std::memory_order_acq_rel);
+        const auto ticket = request.load(std::memory_order_acquire);
+        if (output.ticket != ticket) {
+            output = {};
+            output.ticket = ticket;
+        }
+        if (!fresh) return false;
+        spare = state & 1;
+        const auto& batch = slots[spare];
+        if (batch.ticket != ticket) return false;
+
+        auto& trace = output.samples;
+        if (batch.count >= trace.size()) {
+            const auto head = batch.count % trace.size();
+            std::rotate_copy(batch.samples.begin(), batch.samples.begin() + head, batch.samples.end(), trace.begin());
+        } else if (batch.count > 0) {
+            std::move(trace.begin() + batch.count, trace.end(), trace.begin());
+            std::copy_n(batch.samples.begin(), batch.count, trace.end() - batch.count);
+        }
+        output.left = batch.left;
+        output.right = batch.right;
+        output.holdMs = batch.holdMs;
         return true;
     }
+
 private:
-    std::array<Frame, 16> frames {};
-    juce::AbstractFifo fifo { static_cast<int>(frames.size()) };
-    std::atomic<bool> enabled { false };
-    Frame partial;
-    size_t cursor = 0;
+    // Low bit selects one of two slots. The other slot belongs exclusively
+    // to the consumer. Only the audio thread can enter the writing state.
+    static constexpr int pending = 2, writing = 4;
+    static_assert(std::atomic<int>::is_always_lock_free && std::atomic<std::uint64_t>::is_always_lock_free);
+    struct Batch : Frame { size_t count = 0; };
+    std::array<Batch, 2> slots {};
+    std::atomic<int> mailbox { 0 };
+    std::atomic<std::uint64_t> request { 0 };
+    int spare = 1;
+    std::uint64_t capturing = 0;
+    double msPerFrame = 0;
     int stride = 1, countdown = 0;
 };
 
@@ -83,23 +123,24 @@ public:
         int block;
     };
 
-    // Producer only. Preparation and state resets are serialized with DSP.
+    // Preparation is serialized with DSP. Either side can invalidate the
+    // queued stream before the first new 256-frame packet is complete.
     void prepare(double rate) noexcept {
         sampleRate = rate;
         reset();
     }
-    void reset() noexcept { ++segment; partial = 0; }
+    void reset() noexcept { request.fetch_add(2, std::memory_order_release); }
 
     template <class Render>
     void process(float* left, float* right, int count, Render render) noexcept {
-        const auto ticket = request.load(std::memory_order_relaxed);
+        const auto ticket = request.load(std::memory_order_acquire);
         if ((ticket & 1) == 0) return render();
-        if (ticket != capturing) {
-            capturing = ticket;
-            reset();
-        }
         const int capacity = fifo.getFreeSpace() * chunk;
-        if (count > capacity - partial) reset(); // Drop a prefix, never splice across a gap.
+        if (ticket != capturing || count > capacity - partial) {
+            capturing = ticket;
+            ++segment; // Drop a prefix on overflow, never splice across a gap.
+            partial = 0;
+        }
         if (capacity == 0) return render();
         const int skip = std::max(0, count - capacity);
         const int total = partial + (count - skip);
@@ -138,15 +179,13 @@ public:
     void listen(bool on) noexcept {
         const auto current = request.load(std::memory_order_relaxed);
         if (((current & 1) != 0) == on) return;
-        request.store(current + 1, std::memory_order_relaxed);
+        request.fetch_add(1, std::memory_order_release);
         if (!on) fifo.finishedRead(fifo.getNumReady());
     }
-    void restart() noexcept { request.fetch_add(2, std::memory_order_relaxed); }
-
     template <class Receive>
-    void drain(Receive receive, int displayPackets = 0, int warmupFrames = 0) noexcept {
-        const auto ticket = request.load(std::memory_order_relaxed);
+    std::uint64_t drain(Receive receive, int displayPackets = 0, int warmupFrames = 0) noexcept {
         const int ready = fifo.getNumReady();
+        const auto ticket = request.load(std::memory_order_acquire);
         // Recover a short burst, including an 8192-frame callback arriving
         // during catch-up. Bound the extra display lag to two windows or
         // 50 ms, whichever is smaller. Longer stalls jump back to live audio.
@@ -160,7 +199,7 @@ public:
             const double hz = packets[start].rate;
             // At ordinary rates a window already spans a full UI tick.
             // Keep the most recent window after a long message-loop pause.
-            if (hz > 96000.0 && (ready - maxPackets) * chunk <= 0.05 * hz)
+            if (packets[start].ticket == ticket && hz > 96000.0 && (ready - maxPackets) * chunk <= 0.05 * hz)
                 count = maxPackets;
         }
         auto batch = fifo.read(count);
@@ -168,6 +207,7 @@ public:
             const auto& packet = packets[index];
             if (packet.ticket == ticket) receive(packet);
         });
+        return ticket;
     }
 private:
     // 32768 usable frames cover one 34 ms refresh even at 768 kHz.
@@ -219,22 +259,23 @@ public:
         // Consume only on a delivery tick. A gesture update between ticks
         // must not drain history a second time before it can be displayed.
         if (nowMs - lastSent < (intervalMs() == 16 ? 13.0 : 1000.0 / 30.0)) return std::nullopt;
-        source.drain([&](const SpectrumQueue::Packet& packet) noexcept {
+        const auto ticket = source.drain([&](const SpectrumQueue::Packet& packet) noexcept {
             if (packet.segment != segment || packet.rate != rate) {
                 clear();
                 segment = packet.segment;
                 rate = packet.rate;
             }
             receiving = true;
+            stream = packet.ticket;
             lastPacket = nowMs;
             holdMs = std::max(120.0, 2000.0 * std::max(packet.block, SpectrumQueue::chunk) / rate);
             for (int i = 0; i < SpectrumQueue::chunk; ++i)
                 append(packet.channels[0][i], packet.channels[1][i],
                        packet.channels[2][i], packet.channels[3][i]);
         }, size / SpectrumQueue::chunk, Delay - filled);
-        if (receiving && nowMs - lastPacket > holdMs) {
+        if (receiving && (stream != ticket || nowMs - lastPacket > holdMs)) {
             receiving = false;
-            source.restart();
+            if (stream == ticket) source.reset();
             clear();
         }
         if (audible == 0) {
@@ -296,7 +337,7 @@ private:
     SpectrumQueue& source;
     std::array<std::array<float, size>, 4> history {};
     std::array<std::array<float, Delay>, 2> delay {};
-    std::uint64_t segment = 0, endFrame = 0;
+    std::uint64_t stream = 0, segment = 0, endFrame = 0;
     double rate = 0, lastPacket = 0, lastSent = -1000, holdMs = 120;
     int head = 0, audible = 0, delayHead = 0, filled = 0;
     bool requested = false, listening = false, receiving = false;

@@ -20,6 +20,8 @@ class WaveEngine {
     // Otherwise an FFT processor jumps ahead by a window on bypass.
     const latency = wasm.latencySamples?.() || 0;
     this.delay = latency ? { head: 0, left: new Float32Array(latency), right: new Float32Array(latency) } : null;
+    this.unpaired = latency;
+    this.capture = spectrum;
 
     // Match the native editor's 256-sample trace at approximately 24 kHz.
     this.publish = publish;
@@ -30,14 +32,24 @@ class WaveEngine {
     this.countdown = this.cursor = 0;
     this.trace = Array(256).fill(0);
     this.history = { rate, head: 0, endFrame: 0, data: new Float32Array(HISTORY * 4) };
-    this.frame = { peak: [0, 0], scope: Array(256).fill(0), faults: 0,
-      spectrumId: 0, analysis: spectrum ? this.history : undefined };
+    this.frame = { peak: [0, 0], scope: Array(256).fill(0), faults: 0, transportId: 0,
+      spectrumId: 0, analysis: spectrum && !latency ? this.history : undefined };
   }
 
   update(message) {
     if (message.values) this.values.set(message.values);
     if (typeof message.bypass === 'boolean') this.target = message.bypass ? 0 : 1;
-    if (typeof message.spectrum === 'boolean' && message.spectrum !== !!this.frame.analysis) {
+    if (message.transportId !== undefined) {
+      // Resume with fresh display data. The kernel, latency line, bypass
+      // fade and meter clock all continue from their previous positions.
+      this.frame.transportId = message.transportId;
+      this.frame.peak.fill(0);
+      this.frame.scope.fill(0);
+      this.trace.fill(0);
+      this.cursor = this.countdown = 0;
+    }
+    if (typeof message.spectrum === 'boolean' && message.spectrum !== this.capture) {
+      this.capture = message.spectrum;
       if (message.spectrum) {
         this.history.head = 0;
         this.history.endFrame = 0;
@@ -45,7 +57,7 @@ class WaveEngine {
       }
       this.interval = Math.round(this.history.rate / (message.spectrum && this.history.rate > 96000 ? 60 : 30));
       this.remaining = Math.min(this.remaining, this.interval);
-      this.frame.analysis = message.spectrum ? this.history : undefined;
+      this.frame.analysis = this.capture && !this.unpaired ? this.history : undefined;
       this.frame.spectrumId = message.spectrumId ?? 0;
     }
     if (message.ack) this.pending = false;
@@ -63,7 +75,12 @@ class WaveEngine {
         right[i] = Number.isFinite(r) ? r : 0;
       }
       this.wasm.process(count);
-      const analysis = frame.analysis;
+      // Count only real pairs. Before the latency line fills, a wet sample
+      // has no matching dry input. Keep warming even without a subscriber.
+      const skip = Math.min(count, this.unpaired);
+      this.unpaired -= skip;
+      const analysis = this.capture && skip < count ? this.history : undefined;
+      frame.analysis = analysis;
       for (let i = 0; i < count; ++i) {
         const j = start + i;
         if (this.mix !== this.target) {
@@ -87,7 +104,7 @@ class WaveEngine {
         const wetR = Number.isFinite(r) ? r : 0;
         // This is a full-rate stereo history before listening protection.
         // postMessage clones it only when a subscriber can accept a new frame.
-        if (analysis) {
+        if (analysis && i >= skip) {
           const h = analysis.head;
           analysis.data[h] = dryL;
           analysis.data[HISTORY + h] = dryR;
@@ -110,7 +127,7 @@ class WaveEngine {
           }
         }
       }
-      if (analysis) analysis.endFrame += count;
+      if (analysis) analysis.endFrame += count - skip;
       this.remaining -= count;
       if (this.remaining <= 0) {
         this.remaining += this.interval;
