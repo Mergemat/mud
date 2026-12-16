@@ -512,8 +512,8 @@ impl Parser {
                     self.expect("=")?;
                     (name, Statement::Let(ty))
                 }
-                "write" => {
-                    self.expect("(")?;
+                // Like other builtin names, write can also name a state cell.
+                "write" if self.take("(") => {
                     let name = self.name()?;
                     self.expect(",")?;
                     (name, Statement::Write)

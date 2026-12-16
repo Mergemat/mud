@@ -105,8 +105,16 @@ private:
     };
 
     inline float phase(double& p, float hz) noexcept {
-        const auto x = std::min(0x1.fffffep-1f, static_cast<float>(p));
-        const double next = p + double(clean(hz)) / double(sampleRate);
-        p = next - std::floor(next);
-        return x;
+        // Store phase in units of 1/rate cycles. Adding Hz directly preserves
+        // exact integer periods, even for a one-sample gate at the wrap.
+        // Center at zero so tiny reverse steps accumulate there too.
+        const double rate = sampleRate;
+        const double x = (p < 0.0 ? p + rate : p) / rate;
+        double step = clean(hz);
+        // Reduce large increments before adding to avoid losing prior phase.
+        if (std::abs(step) >= rate) step = std::fmod(step, rate);
+        p += step;
+        if (p < -0.5 * rate) p += rate;
+        if (p >= 0.5 * rate) p -= rate;
+        return std::min(0x1.fffffep-1f, static_cast<float>(x));
     }

@@ -49,8 +49,15 @@ fn expression(op: &Op, program: &Program) -> String {
                 format!("std::fmod({l}, {r})")
             } else if *scale == 1.0 {
                 format!("{l} {op} {r}")
+            } else if *op == "*" {
+                // Hz × ms (either order). Round once after unit conversion.
+                // A float 0.001 multiplier turns 48 kHz × 1 ms into >48 samples.
+                debug_assert_eq!(*scale, 0.001);
+                format!("float((double({l}) * double({r})) / 1000.0)")
             } else {
-                format!("({l} {op} {r}) * {scale:e}f")
+                // Float / Hz -> ms or Float / ms -> Hz.
+                debug_assert_eq!((*op, *scale), ("/", 1000.0));
+                format!("float((double({l}) * 1000.0) / double({r}))")
             }
         }
         Op::Call(i, args) => {

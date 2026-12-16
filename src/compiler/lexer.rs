@@ -101,21 +101,16 @@ pub(super) fn scan(source: &str, mut pos: Span) -> Result<Vec<Token>> {
                         return Err(pos.error("NUMBER", "missing digits in exponent"));
                     }
                 }
-                let mut value: f32 = source[pos.start..p]
-                    .parse()
-                    .map_err(|_| pos.error("NUMBER", "invalid numeric literal"))?;
+                let number = &source[pos.start..p];
                 let unit = p;
                 while bytes.get(p).is_some_and(u8::is_ascii_alphabetic) {
                     p += 1;
                 }
-                let ty = match &source[unit..p] {
+                let suffix = &source[unit..p];
+                let ty = match suffix {
                     "" => Type::Float,
                     "Hz" => Type::Hz,
-                    "ms" => Type::Ms,
-                    "s" => {
-                        value *= 1000.0;
-                        Type::Ms
-                    }
+                    "ms" | "s" => Type::Ms,
                     "dB" => Type::Db,
                     suffix => {
                         return Err(pos.error(
@@ -123,6 +118,14 @@ pub(super) fn scan(source: &str, mut pos: Span) -> Result<Vec<Token>> {
                             format!("unknown unit '{suffix}', expected Hz, ms, s or dB"),
                         ));
                     }
+                };
+                // Round to Wave's Float only after scaling seconds. Otherwise
+                // 0.127s can exceed a parameter's upper bound of 127ms.
+                let invalid = |_| pos.error("NUMBER", "invalid numeric literal");
+                let value = if suffix == "s" {
+                    (number.parse::<f64>().map_err(invalid)? * 1000.0) as f32
+                } else {
+                    number.parse::<f32>().map_err(invalid)?
                 };
                 if !value.is_finite() {
                     return Err(
