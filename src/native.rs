@@ -1,0 +1,216 @@
+//! A narrowly scoped ABI around the very same header used by the plugin.
+//! The immutable library lives for the entire lifetime of every kernel.
+use crate::compiler::Compiled;
+use anyhow::{Context, Result, bail, ensure};
+use libloading::Library;
+use std::{
+    env,
+    ffi::c_void,
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    ptr::{self, NonNull},
+    sync::OnceLock,
+    time::Instant,
+};
+
+const SHIM: &str = r#"
+#include "kernel.hpp"
+#include <cstdint>
+#include <memory>
+extern "C" {
+wave::Kernel* w_create(double rate) noexcept {
+    try {
+        auto k = std::make_unique<wave::Kernel>();
+        k->prepare(rate);
+        return k.release();
+    } catch (...) { return nullptr; }
+}
+void w_destroy(wave::Kernel* k) noexcept { delete k; }
+void w_reset(wave::Kernel* k) noexcept { k->reset(); }
+uint64_t w_faults(wave::Kernel* k) noexcept { return k->faults; }
+void w_process(wave::Kernel* k, float* l, float* r, int n, const float* p, float* a, float* b, int i) noexcept {
+    k->process(l,r,n,p,a,b,i);
+}
+}
+"#;
+const FLAGS: &[&str] = &[
+    "-std=c++17",
+    "-O3",
+    "-DNDEBUG",
+    "-fno-math-errno",
+    "-fno-trapping-math",
+    "-ffp-contract=on",
+];
+type Raw = *mut c_void;
+type Render =
+    unsafe extern "C" fn(Raw, *mut f32, *mut f32, i32, *const f32, *mut f32, *mut f32, i32);
+
+pub struct Engine {
+    _library: Library,
+    create: unsafe extern "C" fn(f64) -> Raw,
+    destroy: unsafe extern "C" fn(Raw),
+    reset: unsafe extern "C" fn(Raw),
+    faults: unsafe extern "C" fn(Raw) -> u64,
+    process: Render,
+    parameters: usize,
+    taps: usize,
+    pub cached: bool,
+    pub load_ms: f64,
+    pub hash: String,
+}
+
+pub struct Instance<'a> {
+    raw: NonNull<c_void>,
+    engine: &'a Engine,
+}
+
+pub fn cache_dir() -> Result<PathBuf> {
+    if let Some(d) = env::var_os("WAVE_CACHE") {
+        return Ok(d.into());
+    }
+    let home = env::var_os("HOME").context("Set HOME or WAVE_CACHE for compiled kernels")?;
+    Ok(Path::new(&home).join(if cfg!(target_os = "macos") {
+        "Library/Caches/wave-lang"
+    } else {
+        ".cache/wave-lang"
+    }))
+}
+
+fn cc() -> String {
+    env::var("WAVE_CXX").unwrap_or_else(|_| "clang++".into())
+}
+
+fn toolchain() -> &'static str {
+    static ID: OnceLock<String> = OnceLock::new();
+    ID.get_or_init(|| {
+        // Avoid a subprocess on cache hits. Fingerprint the selected compiler and SDK.
+        let tool = cc();
+        let path = env::split_paths(&env::var_os("PATH").unwrap_or_default())
+            .map(|dir| dir.join(&tool))
+            .find(|p| p.is_file())
+            .unwrap_or_else(|| PathBuf::from(&tool));
+        let stamp = |p: &Path| fs::metadata(p).ok().and_then(|m| m.modified().ok());
+        format!(
+            "{} {} {tool} {:?} {:?} {:?} {:?} {:?}",
+            env::consts::OS,
+            env::consts::ARCH,
+            path,
+            stamp(&path),
+            env::var_os("SDKROOT"),
+            env::var_os("DEVELOPER_DIR"),
+            stamp(Path::new(
+                "/Library/Developer/CommandLineTools/usr/bin/clang"
+            ))
+        )
+    })
+}
+
+impl Engine {
+    pub fn load(program: &Compiled) -> Result<Self> {
+        let start = Instant::now();
+        let mut key = blake3::Hasher::new();
+        for v in [toolchain(), &FLAGS.join(" "), SHIM, &program.header] {
+            key.update(v.as_bytes()).update(&[0]);
+        }
+        let hash = key.finalize().to_hex().to_string();
+        let root = cache_dir()?.join("kernels");
+        fs::create_dir_all(&root)?;
+        let target = root.join(format!("{hash}.{}", env::consts::DLL_EXTENSION));
+        let cached = target.is_file();
+        if !cached {
+            // Build in a private directory, then atomically publish the complete file.
+            // Concurrent processes can compile the same source without loading half a dylib.
+            let tmp = tempfile::Builder::new()
+                .prefix("native-")
+                .tempdir_in(&root)?;
+            fs::write(tmp.path().join("kernel.hpp"), &program.header)?;
+            fs::write(tmp.path().join("native.cpp"), SHIM)?;
+            let lib = tmp.path().join("native.so");
+            let out=Command::new(cc()).current_dir(tmp.path()).args(FLAGS)
+                .args(if cfg!(target_os="macos"){&["-dynamiclib"][..]}else{&["-shared","-fPIC"][..]})
+                .arg("native.cpp").arg("-o").arg(&lib)
+                .output().context("Wave needs clang++ for native rendering. Install Command Line Tools or set WAVE_CXX")?;
+            if !out.status.success() {
+                bail!(
+                    "kernel compilation failed\n{}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+            }
+            fs::rename(lib, &target)?;
+        }
+        // SAFETY: The only loaded code comes from the generated header plus SHIM.
+        // The private user cache and host compiler are trusted to the same degree as this executable.
+        unsafe {
+            let lib =
+                Library::new(&target).with_context(|| format!("loading {}", target.display()))?;
+            Ok(Self {
+                create: *lib.get(b"w_create\0")?,
+                destroy: *lib.get(b"w_destroy\0")?,
+                process: *lib.get(b"w_process\0")?,
+                reset: *lib.get(b"w_reset\0")?,
+                faults: *lib.get(b"w_faults\0")?,
+                _library: lib,
+                parameters: program.params.len(),
+                taps: program.observations.len(),
+                cached,
+                hash: blake3::hash(program.header.as_bytes()).to_hex().to_string(),
+                load_ms: start.elapsed().as_secs_f64() * 1000.,
+            })
+        }
+    }
+    pub fn prepare(&self, rate: u32) -> Result<Instance<'_>> {
+        ensure!(
+            (8000..=192000).contains(&rate),
+            "sample rate must be 8000..192000"
+        );
+        // SAFETY: every creation has exactly one destroy, bound to the library by 'a.
+        let raw = NonNull::new(unsafe { (self.create)(rate as f64) })
+            .context("kernel preparation failed")?;
+        Ok(Instance { engine: self, raw })
+    }
+}
+impl Drop for Instance<'_> {
+    fn drop(&mut self) {
+        unsafe { (self.engine.destroy)(self.raw.as_ptr()) }
+    }
+}
+impl Instance<'_> {
+    pub fn reset(&mut self) {
+        unsafe { (self.engine.reset)(self.raw.as_ptr()) }
+    }
+    pub fn faults(&self) -> u64 {
+        unsafe { (self.engine.faults)(self.raw.as_ptr()) }
+    }
+    #[inline]
+    pub fn process(
+        &mut self,
+        l: &mut [f32],
+        r: &mut [f32],
+        p: &[f32],
+        tap: Option<(usize, &mut [f32], &mut [f32])>,
+    ) {
+        assert!(
+            l.len() == r.len() && l.len() <= i32::MAX as usize && p.len() == self.engine.parameters
+        );
+        let (a, b, i) = if let Some((index, a, b)) = tap {
+            assert!(index < self.engine.taps && a.len() == l.len() && b.len() == l.len());
+            (a.as_mut_ptr(), b.as_mut_ptr(), index as i32)
+        } else {
+            (ptr::null_mut(), ptr::null_mut(), -1)
+        };
+        // SAFETY: all buffers have the checked frame count. Exclusive slices prevent aliasing.
+        unsafe {
+            (self.engine.process)(
+                self.raw.as_ptr(),
+                l.as_mut_ptr(),
+                r.as_mut_ptr(),
+                l.len() as i32,
+                p.as_ptr(),
+                a,
+                b,
+                i,
+            )
+        }
+    }
+}

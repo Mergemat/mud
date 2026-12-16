@@ -1,0 +1,14 @@
+#!/bin/sh
+# Always run from the caller's working directory, even when the toolchain is elsewhere.
+set -eu
+WAVE_ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
+export WAVE_ROOT
+tools="$HOME/Library/Caches/wave-dev/toolchain"
+if [ ! -e "$WAVE_ROOT/.tools" ] && [ ! -L "$WAVE_ROOT/.tools" ] && [ -d "$tools" ]; then
+    ln -s "$tools" "$WAVE_ROOT/.tools" 2>/dev/null || test -d "$WAVE_ROOT/.tools"
+fi
+bin="$WAVE_ROOT/target/release/wave"
+if [ ! -x "$bin" ] || [ -n "$(find "$WAVE_ROOT/src" "$WAVE_ROOT/ui/bridge.js" "$WAVE_ROOT/examples/Filter.wave" "$WAVE_ROOT/Cargo.toml" "$WAVE_ROOT/Cargo.lock" -newer "$bin" -print -quit)" ]; then
+    cargo build --quiet --locked --release --bin wave --manifest-path "$WAVE_ROOT/Cargo.toml" --target-dir "$WAVE_ROOT/target"
+fi
+exec "$bin" "$@"

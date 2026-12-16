@@ -1,0 +1,364 @@
+//! Wave files, test sources, parameter validation and sample-offset automation.
+use crate::{compiler::Compiled, demo, native::Instance};
+use anyhow::{Context, Result, bail, ensure};
+use hound::{SampleFormat, WavReader};
+use serde_json::{Value, json};
+use std::{fs, path::Path};
+
+const MAX_FRAMES: usize = 24_000_000;
+
+#[derive(Debug, Clone)]
+pub struct Audio {
+    pub left: Vec<f32>,
+    pub right: Vec<f32>,
+    pub rate: u32,
+}
+pub fn check_rate(rate: u32) -> Result<()> {
+    ensure!(
+        (8000..=192000).contains(&rate),
+        "sample rate must be 8000..192000 Hz"
+    );
+    Ok(())
+}
+pub fn check_block(block: usize) -> Result<()> {
+    ensure!(
+        (1..=65536).contains(&block),
+        "block must be 1..65536 frames"
+    );
+    Ok(())
+}
+pub fn check_fft(fft: usize) -> Result<()> {
+    ensure!(
+        (16..=262144).contains(&fft) && fft.is_power_of_two(),
+        "FFT size must be a power of 2 from 16 to 262144"
+    );
+    Ok(())
+}
+pub fn num_frames(seconds: f64, rate: u32) -> Result<usize> {
+    check_rate(rate)?;
+    let n = (seconds * rate as f64).round() as usize;
+    ensure!(
+        (1..=MAX_FRAMES).contains(&n),
+        "duration must correspond to 1..{MAX_FRAMES} frames"
+    );
+    Ok(n)
+}
+
+impl Audio {
+    pub fn frames(&self) -> usize {
+        self.left.len()
+    }
+    pub fn read(path: &Path) -> Result<Self> {
+        let mut f =
+            WavReader::open(path).with_context(|| format!("opening WAV {}", path.display()))?;
+        let s = f.spec();
+        check_rate(s.sample_rate)?;
+        ensure!(
+            s.channels == 1 || s.channels == 2,
+            "expected a mono or stereo WAV"
+        );
+        let n = f.duration() as usize;
+        ensure!(
+            (1..=MAX_FRAMES).contains(&n),
+            "input must contain 1..{MAX_FRAMES} frames"
+        );
+        let mut left = Vec::with_capacity(n);
+        let mut right = Vec::with_capacity(n);
+        let mut put = |i: usize, v: f32| -> Result<()> {
+            ensure!(v.is_finite(), "non-finite audio at sample {i}");
+            if s.channels == 1 || i.is_multiple_of(2) {
+                left.push(v)
+            } else {
+                right.push(v)
+            }
+            Ok(())
+        };
+        match s.sample_format {
+            SampleFormat::Float => {
+                for (i, x) in f.samples::<f32>().enumerate() {
+                    put(i, x?)?;
+                }
+            }
+            SampleFormat::Int => {
+                ensure!(
+                    (1..=32).contains(&s.bits_per_sample),
+                    "unsupported PCM bit depth"
+                );
+                let scale = 2f32.powi(1 - s.bits_per_sample as i32);
+                for (i, x) in f.samples::<i32>().enumerate() {
+                    put(i, x? as f32 * scale)?;
+                }
+            }
+        }
+        if s.channels == 1 {
+            right.clone_from(&left);
+        }
+        ensure!(right.len() == n && left.len() == n, "incomplete WAV frames");
+        Ok(Self {
+            left,
+            right,
+            rate: s.sample_rate,
+        })
+    }
+    pub fn write(&self, path: &Path) -> Result<()> {
+        ensure!(
+            self.left.len() == self.right.len(),
+            "unbalanced channel sizes"
+        );
+        let parent = parent_dir(path);
+        fs::create_dir_all(parent)?;
+        let tmp = tempfile::NamedTempFile::new_in(parent)?;
+        // Plain IEEE_FLOAT (format 3) keeps legacy WAV readers interoperable.
+        // Lengths are bounded by MAX_FRAMES. Float samples retain headroom over 0 dBFS.
+        use std::io::Write;
+        let frames = u32::try_from(self.frames())?;
+        let bytes = frames.checked_mul(8).context("WAV too large")?;
+        let mut f = std::io::BufWriter::with_capacity(65536, tmp.as_file());
+        f.write_all(b"RIFF")?;
+        f.write_all(&(50 + bytes).to_le_bytes())?;
+        f.write_all(b"WAVEfmt ")?;
+        f.write_all(&18u32.to_le_bytes())?;
+        f.write_all(&3u16.to_le_bytes())?;
+        f.write_all(&2u16.to_le_bytes())?;
+        f.write_all(&self.rate.to_le_bytes())?;
+        f.write_all(&(self.rate * 8).to_le_bytes())?;
+        f.write_all(&8u16.to_le_bytes())?;
+        f.write_all(&32u16.to_le_bytes())?;
+        f.write_all(&0u16.to_le_bytes())?;
+        f.write_all(b"fact")?;
+        f.write_all(&4u32.to_le_bytes())?;
+        f.write_all(&frames.to_le_bytes())?;
+        f.write_all(b"data")?;
+        f.write_all(&bytes.to_le_bytes())?;
+        for (&l, &r) in self.left.iter().zip(&self.right) {
+            ensure!(l.is_finite() && r.is_finite(), "non-finite output");
+            f.write_all(&l.to_le_bytes())?;
+            f.write_all(&r.to_le_bytes())?;
+        }
+        f.flush()?;
+        drop(f);
+        tmp.persist(path)?;
+        Ok(())
+    }
+
+    pub fn generate(
+        signal: &str,
+        seconds: f64,
+        rate: u32,
+        freq: f64,
+        amp: f32,
+        seed: u64,
+    ) -> Result<Self> {
+        use std::f64::consts::TAU;
+        let n = num_frames(seconds, rate)?;
+        ensure!(
+            amp.is_finite() && (0.0..=16.0).contains(&amp),
+            "amplitude must be 0..16"
+        );
+        let sr = rate as f64;
+        let mut audio = match signal {
+            "demo" => {
+                let (left, right) = demo::demo(n, rate);
+                Self { left, right, rate }
+            }
+            "silence" | "noise" | "sine" | "impulse" | "sweep" | "square" | "two-tone" | "pink" => {
+                if matches!(signal, "sine" | "square" | "two-tone") {
+                    ensure!(
+                        freq > 0. && freq * (if signal == "two-tone" { 1.2 } else { 1. }) < sr / 2.,
+                        "oscillator must be above DC and below Nyquist"
+                    );
+                }
+                let mut random = seed;
+                let mut pink = [0.; 5];
+                let mut noise = || {
+                    random = random
+                        .wrapping_mul(6364136223846793005)
+                        .wrapping_add(1442695040888963407);
+                    ((random >> 40) as f32) * (2.0 / 16_777_216.) - 1.0
+                };
+                let k = (f64::min(20_000., sr * 0.475) / 20.).ln() / (n as f64 / sr);
+                let mut left = Vec::with_capacity(n);
+                for i in 0..n {
+                    let t = i as f64 / sr;
+                    let ph = TAU * freq * t;
+                    left.push(match signal {
+                        "impulse" => f32::from(i == 0),
+                        "noise" => noise(),
+                        "pink" => {
+                            let w = noise();
+                            for (y, r) in pink.iter_mut().zip([0.998, 0.989, 0.95, 0.8, 0.3]) {
+                                *y = r * *y + (1f32 - r * r).sqrt() * w;
+                            }
+                            pink.iter().sum::<f32>() * 0.15
+                        }
+                        "sweep" => (TAU * 20. * (k * t).exp_m1() / k).sin() as f32,
+                        "sine" => ph.sin() as f32,
+                        "square" => {
+                            if (freq * t).fract() < 0.5 {
+                                1.
+                            } else {
+                                -1.
+                            }
+                        }
+                        "two-tone" => ((ph.sin() + (ph * 1.2).sin()) * 0.5) as f32,
+                        _ => 0.,
+                    });
+                }
+                Self {
+                    right: left.clone(),
+                    left,
+                    rate,
+                }
+            }
+            _ => bail!(
+                "unknown signal {signal}. Try sine, impulse, sweep, noise, pink, square, two-tone, silence or demo"
+            ),
+        };
+        audio.scale(amp)?;
+        Ok(audio)
+    }
+    pub fn scale(&mut self, value: f32) -> Result<()> {
+        ensure!(value.is_finite(), "invalid gain");
+        for x in self.left.iter_mut().chain(&mut self.right) {
+            *x *= value;
+        }
+        Ok(())
+    }
+    pub fn slice(&mut self, offset: f64, seconds: Option<f64>) -> Result<()> {
+        ensure!(offset.is_finite() && offset >= 0.0, "invalid offset");
+        let start = (offset * self.rate as f64).round() as usize;
+        ensure!(start < self.frames(), "offset exceeds input duration");
+        let n = match seconds {
+            Some(t) => num_frames(t, self.rate)?,
+            None => self.frames(),
+        };
+        let end = (start + n).min(self.frames());
+        for ch in [&mut self.left, &mut self.right] {
+            ch.copy_within(start..end, 0);
+            ch.truncate(end - start);
+        }
+        Ok(())
+    }
+    pub fn tail(&mut self, seconds: f64) -> Result<()> {
+        if seconds == 0. {
+            return Ok(());
+        }
+        let n = self.frames() + num_frames(seconds, self.rate)?;
+        ensure!(
+            n <= MAX_FRAMES,
+            "input plus tail exceeds {MAX_FRAMES} frames"
+        );
+        self.left.resize(n, 0.);
+        self.right.resize(n, 0.);
+        Ok(())
+    }
+    pub fn summary(&self) -> Value {
+        json!({"frames":self.frames(),"rate":self.rate,"seconds":self.frames() as f64/self.rate as f64})
+    }
+}
+pub fn parent_dir(p: &Path) -> &Path {
+    p.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+pub fn write_file(path: &Path, data: impl AsRef<[u8]>) -> Result<()> {
+    use std::io::Write;
+    let parent = parent_dir(path);
+    fs::create_dir_all(parent)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    tmp.write_all(data.as_ref())?;
+    tmp.persist(path)?;
+    Ok(())
+}
+
+pub fn assignment(c: &Compiled, s: &str) -> Result<(usize, f32)> {
+    let (id, raw) = s.split_once('=').context("expected parameter=value")?;
+    let i = c.params.iter().position(|p| p.id == id).with_context(|| {
+        format!(
+            "unknown parameter {id}. Choices: {}",
+            c.params
+                .iter()
+                .map(|p| p.id.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    })?;
+    let p = &c.params[i];
+    let value = raw
+        .parse::<f32>()
+        .with_context(|| format!("invalid value for {id}"))?;
+    ensure!(
+        value.is_finite() && (p.min..=p.max).contains(&value),
+        "{id} must be {}..{} {}",
+        p.min,
+        p.max,
+        p.unit
+    );
+    Ok((i, value))
+}
+
+pub fn settings(c: &Compiled, sets: &[String]) -> Result<Vec<f32>> {
+    let mut params: Vec<_> = c.params.iter().map(|p| p.default).collect();
+    for set in sets {
+        let (i, v) = assignment(c, set)?;
+        params[i] = v;
+    }
+    Ok(params)
+}
+
+pub type Event = (usize, usize, f32);
+pub fn events(c: &Compiled, raw: &[String], audio: &Audio) -> Result<Vec<Event>> {
+    let mut events = Vec::new();
+    for item in raw {
+        let (at, set) = item
+            .split_once(':')
+            .context("expected --at seconds:param=value")?;
+        let time = at.parse::<f64>()?;
+        let offset = (time * audio.rate as f64).round() as usize;
+        ensure!(
+            time >= 0. && offset < audio.frames(),
+            "automation time outside render"
+        );
+        let (i, v) = assignment(c, set)?;
+        events.push((offset, i, v));
+    }
+    events.sort_by_key(|event| event.0);
+    Ok(events)
+}
+pub fn run(
+    kernel: &mut Instance<'_>,
+    audio: &mut Audio,
+    mut params: Vec<f32>,
+    block: usize,
+    events: &[Event],
+    tap: Option<usize>,
+) -> Result<()> {
+    check_block(block)?;
+    let mut taps = tap.map(|_| (vec![0.; block], vec![0.; block]));
+    let mut start = 0;
+    let mut next = 0;
+    while start < audio.frames() {
+        while let Some(&(offset, i, v)) = events.get(next) {
+            if offset > start {
+                break;
+            }
+            params[i] = v;
+            next += 1;
+        }
+        let end = (start + block)
+            .min(audio.frames())
+            .min(events.get(next).map_or(usize::MAX, |e| e.0));
+        let n = end - start;
+        let l = &mut audio.left[start..end];
+        let r = &mut audio.right[start..end];
+        if let (Some(index), Some((a, b))) = (tap, &mut taps) {
+            kernel.process(l, r, &params, Some((index, &mut a[..n], &mut b[..n])));
+            l.copy_from_slice(&a[..n]);
+            r.copy_from_slice(&b[..n]);
+        } else {
+            kernel.process(l, r, &params, None);
+        }
+        start = end;
+    }
+    Ok(())
+}

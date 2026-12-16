@@ -1,0 +1,190 @@
+use crate::{
+    audio::write_file,
+    compiler::{self, Compiled},
+};
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    fs,
+    path::Path,
+};
+
+pub fn metadata(c: &Compiled) -> Result<Value> {
+    let mut data = serde_json::to_value(c)?;
+    data["kernel_hash"] = json!(blake3::hash(c.header.as_bytes()).to_hex().as_str());
+    Ok(data)
+}
+pub fn graph(c: &Compiled) -> Value {
+    let entries = c
+        .symbols
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| (s["name"].as_str().unwrap(), s["deps"].clone()))
+        .collect::<BTreeMap<_, _>>();
+    json!({"name":c.name,"dependencies":entries})
+}
+fn symbol<'a>(c: &'a Compiled, name: &str) -> Result<&'a Value> {
+    c.symbols
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == name)
+        .with_context(|| format!("unknown symbol {name}. Use symbols for available definitions"))
+}
+pub fn affected(c: &Compiled, name: &str, only_direct: bool) -> Result<Value> {
+    let defs = c.symbols.as_array().unwrap();
+    if !matches!(name, "input" | "other" | "channel" | "samplerate") {
+        symbol(c, name)?;
+    }
+    let mut reverse = BTreeMap::<&str, Vec<&str>>::new();
+    for item in defs {
+        for dep in item["deps"].as_array().unwrap() {
+            reverse
+                .entry(dep.as_str().unwrap())
+                .or_default()
+                .push(item["name"].as_str().unwrap());
+        }
+    }
+    let mut queue = VecDeque::from([name]);
+    let mut seen = BTreeSet::new();
+    while let Some(next) = queue.pop_front() {
+        for &v in reverse.get(next).into_iter().flatten() {
+            if v != name && seen.insert(v) && !only_direct {
+                queue.push_back(v);
+            }
+        }
+    }
+    Ok(json!({"symbol":name,"direct":only_direct,"dependents":seen}))
+}
+
+pub fn definition(c: &Compiled, name: &str) -> Result<Value> {
+    let mut info = symbol(c, name)?.clone();
+    let file = info["file"].as_str().context("missing file")?;
+    if file == "<memory>" {
+        return Ok(info);
+    }
+    let src = fs::read_to_string(file)?;
+    let line = info["line"].as_u64().unwrap() as usize;
+    if let (Some(a), Some(b)) = (info["expr_start"].as_u64(), info["expr_end"].as_u64()) {
+        info["expression"] = json!(src.get(a as usize..b as usize));
+    }
+    info["source"] = json!(src.lines().nth(line - 1).unwrap_or("").trim());
+    Ok(info)
+}
+
+/// Replace a single expression by source span. Re-check the root with a virtual
+/// overlay first. A rejected edit never reaches the file system.
+pub fn edit(
+    path: &Path,
+    name: &str,
+    expr: &str,
+    apply: bool,
+    expect: Option<&str>,
+) -> Result<Value> {
+    ensure!(
+        !expr.contains([';', '{', '}', '\n', '\r']) && !expr.contains("//") && expr.len() <= 4096,
+        "provide one expression with no semicolon or comment"
+    );
+    let c = compiler::compile(path)?;
+    let sym = symbol(&c, name)?;
+    let kind = sym["kind"].as_str().unwrap_or("");
+    ensure!(
+        matches!(kind, "let" | "observe" | "output"),
+        "edit supports let, observe and output definitions"
+    );
+    let file = Path::new(sym["file"].as_str().context("missing file")?).canonicalize()?;
+    let old = fs::read_to_string(&file)?;
+    let begin = sym["expr_start"]
+        .as_u64()
+        .context("missing start of expression")? as usize;
+    let end = sym["expr_end"]
+        .as_u64()
+        .context("missing end of expression")? as usize;
+    let rhs = old.get(begin..end).context("outdated source location")?;
+    ensure!(
+        !rhs.contains("//"),
+        "an edit would remove an embedded comment"
+    );
+    if let Some(expected) = expect {
+        ensure!(
+            expected == rhs.trim(),
+            "edit precondition failed: expression has changed"
+        );
+    }
+    let prior = rhs.trim();
+    let mut new = old.clone();
+    new.replace_range(begin..end, expr);
+    let checked = compiler::compile_overlays(
+        path,
+        &std::collections::HashMap::from([(file.clone(), new.clone())]),
+    )?;
+    let affected = affected(&checked, name, false)?;
+    if apply {
+        ensure!(
+            old == fs::read_to_string(&file)?,
+            "source changed. Retry with a fresh inspection"
+        );
+        write_file(&file, new)?;
+    }
+    Ok(
+        json!({"applied":apply,"file":file,"symbol":name,"before":prior,"after":expr,"affected":affected["dependents"]}),
+    )
+}
+
+pub fn init(path: &Path, plugin_code: Option<&str>) -> Result<Value> {
+    use std::io::Write;
+    ensure!(
+        path.extension().is_some_and(|ext| ext == "wave"),
+        "new source needs a .wave extension"
+    );
+    let name = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .context("name must be an ASCII identifier")?;
+    ensure!(
+        name.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+        "use an ASCII plugin name starting with a letter"
+    );
+    let h = blake3::hash(name.as_bytes());
+    let mut derived = String::new();
+    for (i, &b) in h.as_bytes()[..4].iter().enumerate() {
+        derived.push(((if i == 0 { b'A' } else { b'a' }) + b % 26) as char);
+    }
+    let id = plugin_code.unwrap_or(&derived);
+    let source = format!(
+        "plugin {name} \"{id}\" {{\n    param amount: Float = 0.5 in 0..1 smooth 15ms;\n    process {{\n        let wet = tanh(input * 2);\n        observe shaped = wet;\n        output = lerp(input, wet, amount);\n    }}\n}}\n"
+    );
+    compiler::compile_str(&source)?;
+    fs::create_dir_all(crate::audio::parent_dir(path))?;
+    let mut f = fs::File::create_new(path)?;
+    f.write_all(source.as_bytes())?;
+    Ok(json!({"source":path,"name":name,"code":id}))
+}
+
+pub fn skill(topic: Option<&str>) -> Result<Value> {
+    let data = match topic.unwrap_or("start") {
+        "start" => {
+            json!({"language":"Wave 0.1 • typed stereo effects","flow":["new Name.wave","check Name.wave","inspect Name.wave","render Name.wave --signal demo --seconds 8 --out out/wet.wav","test Name.wave","build Name.wave"],"topics":["syntax","dsp","ui","audio","agent"],"hint":"Use wave skill TOPIC. Run --help per command. Default JSON is compact. --fields a,b selects keys, --save FILE streams full results to disk, --full expands them. Build creates local AU, VST3 and standalone."})
+        }
+        "syntax" => {
+            json!({"sample":include_str!("../examples/Filter.wave"),"types":"Float Hz ms dB Bool. 1s == 1000ms. // comments. No implicit unit coercion.","body":"param id: T = default in min..max smooth 10ms; state id = 0; buffer id = 2s; fn f(x: Float) -> Float { return x; } process { let s = f(input); observe tap = s; output = s; }","files":"include \"relative.wave\"; view \"View.html\"; tail 3s; inside the plugin. Uppercase-first 4-character code."})
+        }
+        "dsp" => {
+            json!({"scope":"input other channel samplerate pi tau. State and buffers per channel. channel is 0 or 1. phasor(Hz) cycles 0..1.","math":"abs min max clamp lerp select sqrt exp log log10 pow cos sin tanh floor fract gain(dB). Hz / Hz -> Float. Hz * ms -> cycles. Use 1Hz and 1ms as units.","memory":"state last = 0; buffer line = 1s; In process: let tap = read(line, 100ms); write(line, input + tap * 0.3); One write per frame. Functions are pure."})
+        }
+        "ui" => {
+            json!({"default":"automatic controls and meters","custom":"view \"View.html\"; inline HTML/CSS/JS, Canvas, WebGL. window.Wave has params, values, begin(id), set(id, actualValue), end(id), subscribe(({values,peak,scope})=>{}).","test":["ui FILE --out out/preview.html","snapshot FILE --out out/ui.png","web FILE --out out/audition.html"]})
+        }
+        "audio" => {
+            json!({"commands":["generate demo --seconds 8 --out out/dry.wav","render FILE --input out/dry.wav --out out/wet.wav --set id=0.5 --at 1:id=0.8","render FILE --tap wet --out out/tap.wav","analyze WAV","spectrum WAV","spectrogram WAV --save out/bins.json","harmonics WAV --freq 1000","response FILE --hz 1000","compare A.wav B.wav --match out/b.wav","bench FILE --automate"],"units":"CLI uses actual numeric values without suffixes. Seconds for --at. Stereo float32 WAV."})
+        }
+        "agent" => {
+            json!({"small_queries":["symbols FILE","inspect FILE SYMBOL","affected FILE SYMBOL","references FILE SYMBOL","edit FILE SYMBOL --expr EXPR [--apply]","graph FILE"],"protocol":"serve • JSON-RPC lines over stdio. mcp • MCP tools. lsp • editor protocol.","details":"--fields metrics.peak,frames selects paths. Use --save FILE for full data without flooding context."})
+        }
+        _ => anyhow::bail!("use skill syntax|dsp|ui|audio|agent"),
+    };
+    Ok(data)
+}

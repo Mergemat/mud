@@ -1,0 +1,310 @@
+//! Bounded CLI summaries and JSON-RPC over newline-delimited stdin/stdout.
+use crate::{Action, Cli, audio::write_file, checked, compiler, execute, query};
+use anyhow::{Context, Result, bail, ensure};
+use clap::{Args, Parser};
+use serde_json::{Value, json};
+use std::{
+    io::{self, BufRead, Write},
+    path::{Path, PathBuf},
+};
+
+#[derive(Args, Default)]
+pub struct Display {
+    /// Return full precision and all bins. May be large
+    #[arg(long, global = true)]
+    full: bool,
+    /// Write the full JSON result to a file, keep stdout short
+    #[arg(long, global = true)]
+    save: Option<PathBuf>,
+    /// Comma-separated fields, e.g. rate,metrics.peak
+    #[arg(long, global = true)]
+    fields: Option<String>,
+    /// Maximum JSON bytes on stdout. Ignored with --full
+    #[arg(long, global = true, default_value_t = 1800)]
+    budget: usize,
+    /// JSON is the default output
+    #[arg(long, global = true, hide = true)]
+    json: bool,
+}
+fn select(value: &Value, fields: &str) -> Result<Value> {
+    let mut result = json!({"ok":true});
+    for key in fields.split(',').map(str::trim) {
+        let mut v = value;
+        for part in key.split('.') {
+            v = if let Ok(index) = part.parse::<usize>() {
+                v.get(index)
+            } else {
+                v.get(part)
+            }
+            .with_context(|| format!("unknown field {key}"))?;
+        }
+        result[key] = v.clone();
+    }
+    Ok(result)
+}
+fn shrink(v: &mut Value) {
+    match v {
+        Value::Object(map) => {
+            // Elide bulky raw inputs before serializing. A summary never claims
+            // to contain an array when it only includes a fraction of its data.
+            for key in [
+                "hz",
+                "dbfs",
+                "magnitude_db",
+                "phase_deg",
+                "group_delay_samples",
+                "phase_rad",
+                "unwrapped_phase_rad",
+            ] {
+                if let Some(n) = map.get(key).and_then(Value::as_array).map(Vec::len) {
+                    map.remove(key);
+                    map.insert("arrays_omitted".into(), json!(true));
+                    map.entry("bins").or_insert(json!(n));
+                }
+            }
+            if let Some(Value::Array(records)) = map.get_mut("symbols") {
+                for row in records.iter_mut() {
+                    if row.is_object() {
+                        *row = json!(format!(
+                            "{}:{}@{}",
+                            row["name"].as_str().unwrap_or(""),
+                            row["type"].as_str().unwrap_or(""),
+                            row["line"]
+                        ));
+                    }
+                }
+            }
+            if let Some(Value::Object(metrics)) = map.get_mut("metrics") {
+                metrics.retain(|key, _| {
+                    matches!(
+                        key.as_str(),
+                        "peak"
+                            | "rms"
+                            | "peak_dbfs"
+                            | "rms_dbfs"
+                            | "lufs"
+                            | "true_peak_dbtp"
+                            | "clipped_samples"
+                            | "non_finite"
+                            | "correlation"
+                            | "centroid_hz"
+                    )
+                });
+            }
+            for key in ["a", "b"] {
+                if let Some(Value::Object(metrics)) = map.get_mut(key) {
+                    metrics.retain(|key, _| {
+                        matches!(
+                            key.as_str(),
+                            "rms_dbfs" | "peak_dbfs" | "lufs" | "true_peak_dbtp"
+                        )
+                    });
+                }
+            }
+            for val in map.values_mut() {
+                shrink(val);
+            }
+        }
+        Value::Array(a) if a.len() > 40 => {
+            *v = json!({"omitted":a.len()});
+        }
+        Value::Array(a) => {
+            for val in a {
+                shrink(val);
+            }
+        }
+        Value::Number(n) if n.is_f64() => {
+            let x = n.as_f64().unwrap();
+            if x != 0.0 && x.abs() < 1e15 {
+                let scale = 10.0f64.powf(5. - x.abs().log10().floor());
+                if scale.is_finite() {
+                    *v = json!((x * scale).round() / scale);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+impl Display {
+    pub fn present(&self, mut v: Value) -> Result<Value> {
+        if let Some(p) = &self.save {
+            ensure!(
+                p.extension().is_some_and(|e| e == "json"),
+                "--save requires a .json path"
+            );
+            write_file(p, serde_json::to_vec(&v)?)?;
+        }
+        if let Some(fields) = &self.fields {
+            v = select(&v, fields)?;
+        }
+        if let Some(p) = &self.save {
+            v["saved"] = json!(p);
+        }
+        if self.full {
+            return Ok(v);
+        }
+        ensure!(
+            (128..=1000000).contains(&self.budget),
+            "--budget must be 128..1000000"
+        );
+        if self.fields.is_none() {
+            shrink(&mut v);
+        }
+        if serde_json::to_vec(&v)?.len() <= self.budget {
+            return Ok(v);
+        }
+        let mut result =
+            json!({"ok":true,"truncated":true,"hint":"--fields KEY or --save result.json"});
+        let obj = v.as_object_mut().context("expected object")?;
+        for key in [
+            "saved",
+            "output",
+            "name",
+            "frames",
+            "rate",
+            "faults",
+            "peak_dbfs",
+            "rms_dbfs",
+            "lufs",
+            "true_peak_dbtp",
+            "peak_hz",
+            "thd",
+            "thdn",
+            "kernel_hash",
+            "peak",
+            "rms",
+            "clipped_samples",
+            "non_finite",
+            "correlation",
+            "bins",
+            "fft_size",
+        ] {
+            if let Some(val) = obj.remove(key) {
+                result[key] = val;
+                if serde_json::to_vec(&result)?.len() > self.budget {
+                    result.as_object_mut().unwrap().remove(key);
+                }
+            }
+        }
+        let mut keys: Vec<_> = obj.keys().cloned().collect();
+        keys.sort_by_key(|k| obj[k].to_string().len());
+        for key in keys {
+            result[&key] = obj.remove(&key).unwrap();
+            if serde_json::to_vec(&result)?.len() > self.budget {
+                result.as_object_mut().unwrap().remove(&key);
+                break;
+            }
+        }
+        Ok(result)
+    }
+}
+pub fn diagnostic(e: &anyhow::Error) -> Value {
+    if let Some(d) = e.downcast_ref::<compiler::Diagnostic>() {
+        return json!(d);
+    }
+    let text = format!("{e:#}");
+    json!({"code":"WAVE","message":text.chars().take(1000).collect::<String>()})
+}
+
+fn dispatch(method: &str, p: &Value) -> Result<Value> {
+    match method {
+        "capabilities" => Ok(
+            json!({"name":"wave","version":env!("CARGO_PKG_VERSION"),"methods":["capabilities","check","inspect","symbols","graph","run"],"transport":"jsonrpc-lines","precision":"--full"}),
+        ),
+        "check" | "inspect" | "symbols" | "graph" => {
+            let file = p["path"].as_str().map(Path::new);
+            let c = match (file, p["source"].as_str()) {
+                (Some(path), Some(source)) => compiler::compile_overlay(path, source)?,
+                (Some(path), None) => compiler::compile(path)?,
+                (None, Some(source)) => compiler::compile_str(source)?,
+                _ => bail!("provide path or source"),
+            };
+            let mut v = match method {
+                "check" => checked(&c),
+                "symbols" => json!({"symbols":c.symbols}),
+                "graph" => query::graph(&c),
+                _ => {
+                    if let Some(id) = p["symbol"].as_str() {
+                        query::definition(&c, id)?
+                    } else {
+                        query::metadata(&c)?
+                    }
+                }
+            };
+            v["ok"] = json!(true);
+            if let Some(keys) = p["fields"].as_str() {
+                v = select(&v, keys)?;
+            }
+            Ok(v)
+        }
+        "run" => {
+            let mut args = vec![String::from("wave")];
+            args.extend(serde_json::from_value::<Vec<String>>(p["args"].clone())?);
+            let cli = Cli::try_parse_from(args)?;
+            ensure!(
+                !matches!(cli.action, Action::Serve | Action::Lsp | Action::Mcp),
+                "cannot nest protocol processes"
+            );
+            cli.display.present(execute(&cli.action)?)
+        }
+        _ => bail!("method not found"),
+    }
+}
+
+pub fn request(bytes: &[u8]) -> Option<Value> {
+    let r: Value = match serde_json::from_slice(bytes) {
+        Ok(v) => v,
+        Err(_) => {
+            return Some(
+                json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}),
+            );
+        }
+    };
+    let id = &r["id"];
+    let method = r["method"].as_str().unwrap_or("");
+    if r["jsonrpc"] != "2.0"
+        || method.is_empty()
+        || !(id.is_number() || id.is_string() || id.is_null())
+    {
+        return Some(
+            json!({"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid Request"}}),
+        );
+    }
+    let mut reply = json!({"jsonrpc":"2.0","id":id});
+    if !r["params"].is_null() && !r["params"].is_object() {
+        reply["error"] = json!({"code":-32602,"message":"Provide an object for params"});
+    } else {
+        match dispatch(method, &r["params"]) {
+            Ok(v) => reply["result"] = v,
+            Err(e) => {
+                let data = diagnostic(&e);
+                let code = if e.to_string() == "method not found" {
+                    -32601
+                } else {
+                    -32000
+                };
+                reply["error"] = json!({"code":code,"message":data["message"],"data":data});
+            }
+        }
+    }
+    r.get("id").map(|_| reply)
+}
+
+pub fn serve() -> Result<()> {
+    let mut input = io::stdin().lock();
+    let mut out = io::stdout().lock();
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if input.read_until(b'\n', &mut line)? == 0 {
+            break;
+        }
+        if let Some(v) = request(&line) {
+            serde_json::to_writer(&mut out, &v)?;
+            out.write_all(b"\n")?;
+            out.flush()?;
+        }
+    }
+    Ok(())
+}

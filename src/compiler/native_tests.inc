@@ -58,6 +58,39 @@ int main() {
         CHECK(k.faults==0);
     }
     {
+        // Compare the wrapped ring to an unbounded history, without clearing
+        // the ring between runs. Exercise a sub-sample capacity, a fractional
+        // capacity, the exact oldest tap, startup, and many complete wraps.
+        delay::Kernel k;
+        constexpr int n = 1024;
+        float dry[n], l[n], r[n], t[n];
+        for (int rate : {125, 250, 375, 1000, 44100}) {
+            k.prepare(rate);
+            for (float lag : {4.0f, .5f, 1.0f, 1.25f, 2.0f, 2.75f, 4.0f, 0.0f}) {
+                k.reset();
+                k.reset();
+                const double age = std::clamp(lag * (double(rate) * .001), 1., std::max(1., rate * .004));
+                const int steps = int(age);
+                const float mix = float(age - steps);
+                auto reference = [&](int i) {
+                    const auto a = i >= steps ? dry[i-steps] : 0.f;
+                    const auto b = i > steps ? dry[i-steps-1] : 0.f;
+                    return a + (b-a)*mix;
+                };
+                for (int i=0; i<n; ++i) {
+                    dry[i] = l[i] = 0.5f + 0.25f*std::sin(float(i));
+                    r[i] = -l[i];
+                }
+                for (int j=0; j<n; j+=17)
+                    k.process(l+j,r+j,std::min(17,n-j),&lag,t+j,nullptr,1);
+                for (int i=0; i<n; ++i) {
+                    CHECK(near(l[i], reference(i)) && near(r[i], -reference(i)));
+                    CHECK(near(t[i], reference(i+1)));
+                }
+            }
+        }
+    }
+    {
         ramp::Kernel k;
         k.prepare(1000);
         float p=.5f, a[]={1,1,1,1,1}, b[]={-1,-1,-1,-1,-1}, t[5]={};

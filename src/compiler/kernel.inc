@@ -62,6 +62,7 @@ private:
     struct Delay {
         std::vector<float> data;
         std::size_t pos = 0;
+        bool wrapped = false;
         double capacity = 1.0;
 
         void prepare(double milliseconds, double rate) {
@@ -69,14 +70,20 @@ private:
             data.resize(static_cast<std::size_t>(std::ceil(capacity)) + 1);
         }
         void reset() noexcept {
-            std::fill(data.begin(), data.end(), 0.0f);
+            // Invalidate old history in O(1), even for multi-minute delays.
             pos = 0;
+            wrapped = false;
         }
-        // The current slot has not been written yet. The newest legal tap is
-        // always the preceding sample, even during a zero-delay modulation.
+        // Age 1 is the last write, whether it occurred on this frame or the
+        // previous frame. A fractional tap can straddle the reset boundary.
         inline float read(double frames) const noexcept {
             const auto age = std::clamp(frames, 1.0, capacity);
             const auto n = static_cast<std::size_t>(age);
+            if (!wrapped && n >= pos) {
+                // At the first valid sample interpolate from it to implicit silence.
+                const float first = (n == pos ? data[0] : 0.0f);
+                return first + (0.0f - first) * static_cast<float>(age - double(n));
+            }
             const auto i = (pos >= n ? pos : pos + data.size()) - n;
             const auto j = (i == 0 ? data.size() : i) - 1;
             const float a = data[i], b = data[j];
@@ -84,7 +91,7 @@ private:
         }
         inline void write(float sample) noexcept {
             data[pos] = sample;
-            if (++pos == data.size()) pos = 0;
+            if (++pos == data.size()) { pos = 0; wrapped = true; }
         }
     };
 
