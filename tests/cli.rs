@@ -1469,3 +1469,36 @@ fn stereo_spectra_preserve_cancellation_and_keep_reference_bins_aligned() {
     let response = invoke(d, &[&compact_args[..], &["--budget", "128"]].concat());
     assert!(response.status.success() && response.stdout.len() <= 128);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn compact_snapshot_preserves_css_size_and_can_skip_image_io() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    fs::write(d.join("Fx.wave"), PLUGIN).unwrap();
+    fs::write(
+        d.join("check.js"),
+        "return [innerWidth, innerHeight, devicePixelRatio]",
+    )
+    .unwrap();
+    let base = [
+        "snapshot", "Fx.wave", "--width", "641", "--height", "409", "--script", "check.js",
+        "--full",
+    ];
+    let facts = ok(d, &[&base[..], &["--no-image"]].concat());
+    assert!(facts.get("screenshot").is_none() && facts.get("output").is_none());
+    assert_eq!(facts["script"], json!([641, 409, 2]));
+    assert!(!d.join("out").exists());
+    let result = ok(d, &[&base[..], &["--scale", "1"]].concat());
+    assert_eq!(facts["script"], result["script"]);
+    assert_eq!(result["screenshot"]["width"], 641);
+    assert_eq!(result["screenshot"]["height"], 409);
+    let png = fs::read(d.join("out/editor.png")).unwrap();
+    assert_eq!(&png[16..20], 641u32.to_be_bytes());
+    fail(d, &["snapshot", "Fx.wave", "--scale", "3"]);
+    fail(
+        d,
+        &["snapshot", "Fx.wave", "--no-image", "--out", "unused.png"],
+    );
+    assert!(!d.join("unused.png").exists());
+}

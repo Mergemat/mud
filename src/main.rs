@@ -136,12 +136,8 @@ enum Action {
     /// Run the editor in WebKit and capture a PNG
     Snapshot {
         file: PathBuf,
-        #[arg(long, default_value = "out/editor.png")]
-        out: PathBuf,
-        #[arg(long, default_value_t = 900)]
-        width: u32,
-        #[arg(long, default_value_t = 560)]
-        height: u32,
+        #[command(flatten)]
+        capture: product::Capture,
         #[arg(long)]
         set: Vec<String>,
         #[arg(long)]
@@ -680,17 +676,13 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
         }
         Snapshot {
             file,
-            out,
-            width,
-            height,
+            capture,
             set,
             script,
             replay,
         } => product::snapshot(
             &compiler::compile(file)?,
-            out,
-            *width,
-            *height,
+            capture,
             set,
             script.as_deref(),
             replay,

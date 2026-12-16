@@ -342,7 +342,11 @@ pub fn format(action: &Action, v: &Value, fields: Option<&str>, full: bool) -> S
         Ui { .. } | Web { .. } => dst(),
         Snapshot { .. } => format!(
             "{}  {}×{}  {} controls  {} unlabeled  {} errors{}{}",
-            dst(),
+            if v["output"].is_null() {
+                "checked".to_owned()
+            } else {
+                dst()
+            },
             v["geometry"]["width"],
             v["geometry"]["height"],
             v["accessibility"]["controlCount"],

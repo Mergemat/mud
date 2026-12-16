@@ -182,20 +182,42 @@ pub fn web(c: &Compiled, out: &Path, input: Option<&Path>, bpm: Option<f64>) -> 
     Ok(json!({"output":path,"bytes":path.metadata()?.len(),"bpm":bpm}))
 }
 
+#[derive(clap::Args)]
+pub struct Capture {
+    #[arg(long, default_value = "out/editor.png")]
+    out: PathBuf,
+    /// Run scripts, layout and accessibility checks without producing a PNG
+    #[arg(long, conflicts_with_all = ["out","scale"])]
+    no_image: bool,
+    /// Output pixels per CSS pixel. Use 1 for a smaller image at the same layout
+    #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u32).range(1..=2))]
+    scale: u32,
+    #[arg(long, default_value_t = 900)]
+    width: u32,
+    #[arg(long, default_value_t = 560)]
+    height: u32,
+}
 pub fn snapshot(
     c: &Compiled,
-    out: &Path,
-    width: u32,
-    height: u32,
+    capture: &Capture,
     sets: &[String],
     script: Option<&Path>,
     replay: &Replay,
 ) -> Result<Value> {
-    ensure!(
-        out.extension() == Some(OsStr::new("png")),
-        "snapshot requires --out FILE.png"
-    );
-    fs::create_dir_all(parent_dir(out))?;
+    let out = (!capture.no_image).then_some(capture.out.as_path());
+    if let Some(dest) = out {
+        ensure!(
+            dest.extension() == Some(OsStr::new("png")),
+            "snapshot requires --out FILE.png"
+        );
+        if let Some(path) = &replay.input {
+            crate::protect(path, dest)?;
+        }
+        if let Some(path) = script {
+            crate::protect(path, dest)?;
+        }
+        fs::create_dir_all(parent_dir(dest))?;
+    }
     let dir = tempfile::tempdir()?;
     let page = dir.path().join("editor.html");
     let mut view = editor(c)?;
@@ -206,9 +228,6 @@ pub fn snapshot(
         || replay.time.is_some()
         || replay.history.is_some()
     {
-        if let Some(path) = &replay.input {
-            crate::protect(path, out)?;
-        }
         let (packets, time) = frames(c, sets, replay)?;
         count = packets.as_array().unwrap().len();
         at = Some(time);
@@ -223,12 +242,16 @@ pub fn snapshot(
     let mut cmd = Command::new(resources.file("ui/runner/run.sh"));
     cmd.env("WAVE_TOOLS_DIR", sdk::toolchain()?.canonicalize()?)
         .arg(page)
-        .arg("--out")
-        .arg(std::path::absolute(out)?)
         .arg("--width")
-        .arg(width.to_string())
+        .arg(capture.width.to_string())
         .arg("--height")
-        .arg(height.to_string());
+        .arg(capture.height.to_string());
+    if let Some(dest) = out {
+        cmd.arg("--out")
+            .arg(std::path::absolute(dest)?)
+            .arg("--scale")
+            .arg(capture.scale.to_string());
+    }
     if count > 60 {
         cmd.arg("--timeout").arg("45");
     }

@@ -5,7 +5,7 @@ import WebKit
 typealias JSON = [String: Any]
 
 let usage = """
-Usage: ui/runner/run.sh EDITOR.html [--out PNG] [--width N] [--height N]
+Usage: ui/runner/run.sh EDITOR.html [--out PNG] [--width N] [--height N] [--scale 1|2]
        [--set id=value ...] [--script FILE.js] [--timeout SECONDS]
        ui/runner/run.sh PLAYER.html --play [--script FILE.js]
 Render a Wave preview in a private WKWebView. Default viewport 900 x 560, timeout 15 s.
@@ -47,6 +47,7 @@ func read(_ path: String) -> String {
 struct Options {
     var width = 900
     var height = 560
+    var scale = 2
     var timeout = 15.0
     var play = false
     var changes: [JSON] = []
@@ -78,6 +79,11 @@ struct Options {
                     fail("UI_USAGE", "\(arg) must be an integer between 1 and 4096")
                 }
                 if arg == "--width" { width = n } else { height = n }
+            case "--scale":
+                guard let n = Int(value()), (1...2).contains(n) else {
+                    fail("UI_USAGE", "--scale must be 1 or 2")
+                }
+                scale = n
             case "--timeout":
                 guard let seconds = Double(value()), (0.1...300).contains(seconds) else {
                     fail("UI_USAGE", "--timeout must be between 0.1 and 300 seconds")
@@ -260,13 +266,34 @@ final class RenderWindow: NSWindow {
     func capture(_ output: URL) async throws -> JSON {
         let config = WKSnapshotConfiguration()
         config.rect = view.bounds
+        // Snapshot size is measured in points against a 2x backing store.
+        // Keep layout, viewport, WebGL rendering and script coordinates intact.
+        let half = options.scale == 1 && options.width % 2 == 0 && options.height % 2 == 0
+        if half { config.snapshotWidth = NSNumber(value: options.width / 2) }
         config.afterScreenUpdates = true
         let image: NSImage
         do { image = try await view.takeSnapshot(configuration: config) }
         catch { fail("UI_SNAPSHOT", error.localizedDescription) }
-        guard let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
-              pixels.width == options.width * 2, pixels.height == options.height * 2 else {
-            fail("UI_SNAPSHOT", "WebKit did not return a 2x image for the requested viewport")
+        guard let source = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            fail("UI_SNAPSHOT", "WebKit returned no bitmap")
+        }
+        let w = options.width * options.scale, h = options.height * options.scale
+        let pixels: CGImage
+        if source.width == w && source.height == h {
+            pixels = source
+        } else if options.scale == 1 && source.width == 2 * w && source.height == 2 * h {
+            // An odd viewport cannot be expressed as integer half-points.
+            guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+                   bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+                fail("UI_SNAPSHOT", "Cannot allocate the 1x bitmap")
+            }
+            context.interpolationQuality = .high
+            context.draw(source, in: CGRect(x: 0, y: 0, width: w, height: h))
+            guard let scaled = context.makeImage() else { fail("UI_SNAPSHOT", "Cannot produce a 1x PNG") }
+            pixels = scaled
+        } else {
+            fail("UI_SNAPSHOT", "WebKit returned \(source.width) × \(source.height), expected \(w) × \(h)")
         }
         let bitmap = NSBitmapImageRep(cgImage: pixels)
         bitmap.size = view.bounds.size
@@ -280,7 +307,7 @@ final class RenderWindow: NSWindow {
             try FileManager.default.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: output, options: .atomic)
         } catch { fail("UI_IO", "\(output.path) — \(error.localizedDescription)") }
-        return ["path": output.path, "width": pixels.width, "height": pixels.height, "scale": 2]
+        return ["path": output.path, "width": pixels.width, "height": pixels.height, "scale": options.scale]
     }
 }
 

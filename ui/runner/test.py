@@ -126,6 +126,18 @@ class RunnerTests(unittest.TestCase):
         red, green, blue = zlib.decompress(chunks)[1:4]
         self.assertGreater(green, max(red, blue) + 100)
 
+    def test_picture_scale_preserves_viewport(self):
+        png = self.root / "small.png"
+        for w, h in ((643,407),(900,560)):
+            report = self.editor("--width",str(w),"--height",str(h),"--scale","1","--out",png)
+            self.assertEqual(report["screenshot"]["scale"],1)
+            self.assertEqual(report["geometry"]["width"],w)
+            self.assertEqual(report["geometry"]["height"],h)
+            self.assertEqual(report["geometry"]["devicePixelRatio"],2)
+            self.assertEqual(report["geometry"]["canvases"][0]["pixelWidth"],200)
+            self.assertEqual(struct.unpack(">II",png.read_bytes()[16:24]),(w,h))
+        self.editor("--scale","3",error="UI_USAGE")
+
     def test_expression_and_defaults(self):
         report = self.editor(script="(() => ({n: Wave.params.length, ok: true}))();")
         self.assertEqual(report["script"], {"n": 2, "ok": True})

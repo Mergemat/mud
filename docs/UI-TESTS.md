@@ -12,14 +12,15 @@ ui/runner/run.sh .tools/runner/parallax.html \
   --out .tools/runner/parallax.png
 ```
 
-This writes an 1800 × 1120 PNG. For a fresh build and capture in one step, use `./wave snapshot examples/Parallax.wave --out .tools/runner/parallax.png --set time=415 --set mix=0.6 --json --full`. The Wave CLI can shorten long reports. Use `--full` for the entire control list or `--fields output,geometry,values,accessibility` to select fields. The direct runner always emits the full report.
+This writes an 1800 × 1120 PNG. For a fresh build and capture in one step, use `./wave snapshot examples/Parallax.wave --out .tools/runner/parallax.png --set time=415 --set mix=0.6 --json --full`. The Wave CLI can shorten long reports. For a compact 900 × 560 PNG add `--scale 1`. For interaction tests, `./wave snapshot examples/Parallax.wave --no-image --script check.js --fields script,errors` omits PNG capture. Use `--full` for the entire control list or `--fields output,geometry,values,accessibility` to select fields. The direct runner always emits the full report.
 
 The direct runner accepts one self-contained HTML file and the following options.
 
 | Option | Behavior |
 | --- | --- |
 | `--width N`, `--height N` | Viewport in CSS pixels, default 900 × 560. Each dimension accepts integers from 1 to 4096. |
-| `--out FILE.png` | Write a 2× PNG atomically after a successful run. Omit for JSON only. |
+| `--out FILE.png` | Write a PNG atomically after a successful run. Omit in the direct runner for JSON only. Use `wave snapshot --no-image` for the same check in the CLI. |
+| `--scale 1` or `--scale 2` | Output pixels per CSS pixel. Defaults to 2. A 1× capture keeps the viewport and canvas backing unchanged. |
 | `--set id=number` | Repeat for each change. Values use the declared units without suffixes. Unknown IDs and out-of-range values fail. |
 | `--script FILE.js` | Run an explicit test in the editor after applying the changes. |
 | `--timeout SECONDS` | Bound page loading, script execution and snapshot work. The default is 15 seconds, with a range of 0.1 to 300. The timer starts after compilation. This flag is specific to the direct runner. |
