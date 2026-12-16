@@ -6,6 +6,18 @@ Read `null` as unavailable, including an exact zero amplitude converted to dB.
 Use `--json --full` for exact numbers and all bins. Choose `--save out/data.json` for
 large arrays or `--fields` to select values before the CLI shortens its output.
 
+## WAV inputs
+
+Use little-endian RIFF/WAVE, mono or stereo, 8–192 kHz. Wave accepts
+8/16/24/32-bit integer PCM and 32/64-bit IEEE float. It converts to
+32-bit float internally and duplicates mono. Integer PCM with fewer valid
+bits than storage bits follows the Microsoft
+[WAVEFORMATEXTENSIBLE convention](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ksmedia/ns-ksmedia-waveformatextensible).
+Valid bits occupy the high end of the sample. An excerpt from 24-bit
+audio in a 32-bit container therefore advances four bytes per channel.
+Float input retains headroom, with non-finite or out-of-range samples
+rejected during decoding.
+
 ## A listening and measurement pass
 
 Run these commands from the repository root.

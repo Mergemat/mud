@@ -1,7 +1,7 @@
 //! Wave files, test sources, parameter validation and sample-offset automation.
 use crate::{compiler::Compiled, demo, native::Instance};
 use anyhow::{Context, Result, bail, ensure};
-use hound::{SampleFormat, WavReader};
+mod wav;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
@@ -71,85 +71,31 @@ impl Audio {
         seconds: Option<f64>,
         padding: impl FnOnce(u32) -> usize,
     ) -> Result<(Self, std::ops::Range<usize>)> {
-        let mut f =
-            WavReader::open(path).with_context(|| format!("opening WAV {}", path.display()))?;
-        let s = f.spec();
-        check_rate(s.sample_rate)?;
-        ensure!(
-            s.channels == 1 || s.channels == 2,
-            "expected a mono or stereo WAV"
-        );
-        let total = f.duration() as usize;
-        ensure!(total > 0, "input WAV is empty");
-        let ch = s.channels as usize;
-        ensure!(f.len() as usize == total * ch, "incomplete WAV frames");
+        let mut input = wav::Input::open(path)?;
+        let total = input.frames();
+        let rate = input.rate();
         ensure!(offset.is_finite() && offset >= 0., "invalid offset");
-        let start = (offset * s.sample_rate as f64).round() as usize;
+        let start = (offset * rate as f64).round() as usize;
         ensure!(start < total, "offset exceeds input duration");
         let count = match seconds {
-            Some(t) => num_frames(t, s.sample_rate)?.min(total - start),
+            Some(t) => num_frames(t, rate)?.min(total - start),
             None => total - start,
         };
         ensure!(
             count <= MAX_FRAMES,
             "input must contain 1..{MAX_FRAMES} frames"
         );
-        let pad = padding(s.sample_rate);
+        let pad = padding(rate);
         let first = start.saturating_sub(pad);
         let n = (start + count + pad).min(total) - first;
         let wanted = start - first..start - first + count;
-        // Hound's seek assumes valid bits == storage width. In particular
-        // 24 valid bits can occupy either three or four bytes in WAVE_EXTENSIBLE.
-        let skip = if first == 0 || !matches!(s.bits_per_sample, 16 | 32) {
-            first * ch
-        } else {
-            f.seek(u32::try_from(first)?)?;
-            0
+        let mut audio = Self {
+            left: Vec::new(),
+            right: Vec::new(),
+            rate,
         };
-        let mut left = Vec::with_capacity(n);
-        let mut right = Vec::with_capacity(n);
-        let mut put = |i: usize, v: f32| -> Result<()> {
-            ensure!(
-                v.is_finite(),
-                "non-finite audio at sample {}",
-                first * ch + i
-            );
-            if s.channels == 1 || i.is_multiple_of(2) {
-                left.push(v)
-            } else {
-                right.push(v)
-            }
-            Ok(())
-        };
-        match s.sample_format {
-            SampleFormat::Float => {
-                for (i, x) in f.samples::<f32>().skip(skip).take(n * ch).enumerate() {
-                    put(i, x?)?;
-                }
-            }
-            SampleFormat::Int => {
-                ensure!(
-                    (1..=32).contains(&s.bits_per_sample),
-                    "unsupported PCM bit depth"
-                );
-                let scale = 2f32.powi(1 - s.bits_per_sample as i32);
-                for (i, x) in f.samples::<i32>().skip(skip).take(n * ch).enumerate() {
-                    put(i, x? as f32 * scale)?;
-                }
-            }
-        }
-        if s.channels == 1 {
-            right.clone_from(&left);
-        }
-        ensure!(right.len() == n && left.len() == n, "incomplete WAV frames");
-        Ok((
-            Self {
-                left,
-                right,
-                rate: s.sample_rate,
-            },
-            wanted,
-        ))
+        input.read(first..first + n, &mut audio)?;
+        Ok((audio, wanted))
     }
     pub fn write(&self, path: &Path) -> Result<()> {
         ensure!(
