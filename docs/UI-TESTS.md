@@ -36,7 +36,8 @@ The last three seconds before the four-second mark yield 90 updates.
 `--input take.wav` replaces the built-in demo. The processor runs from
 the start of the file so its state and compensated latency stay correct.
 A replay delivers one full-rate stereo history per animation frame,
-sampling the audio timeline at 30 updates per second. It can run faster
+sampling the audio timeline at 30 updates per second, or 60 for rates
+above 96 kHz. Use `endFrame` to check the audio clock. It can run faster
 or slower than a wall clock. The default sends the last 0.2 seconds.
 `--history` accepts more than zero and at most six seconds. The start
 of the file limits the number of available updates. `--fields audio_updates`

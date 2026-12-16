@@ -260,7 +260,7 @@ pub struct Replay {
     /// End time of the display in seconds. Without --input uses the demo
     #[arg(long)]
     time: Option<f64>,
-    /// Replay up to 6 seconds of analyzer history (30 updates/s, default 0.2)
+    /// Replay up to 6 seconds of analyzer history (default 0.2 s)
     #[arg(long)]
     history: Option<f64>,
 }
@@ -305,10 +305,11 @@ fn frames(c: &Compiled, sets: &[String], replay: &Replay) -> Result<(Value, f64)
     );
     let mut packets = Vec::new();
     const N: usize = 4096;
-    let updates = (history * 30.).ceil() as usize;
+    let fps = if wet.rate > 96000 { 60 } else { 30 };
+    let updates = (history * fps as f64).ceil() as usize;
     // Round total elapsed samples, rather than accumulating drift at
     // rates that are not multiples of 30 Hz.
-    let ago = |i: usize| end.saturating_sub((i * wet.rate as usize + 15) / 30);
+    let ago = |i: usize| end.saturating_sub((i * wet.rate as usize + fps / 2) / fps);
     for i in (0..updates).rev() {
         let stop = ago(i);
         if stop == 0 {
@@ -338,7 +339,7 @@ fn frames(c: &Compiled, sets: &[String], replay: &Replay) -> Result<(Value, f64)
                     .map_or(0., |n| (wet.left[n] + wet.right[n]) * 0.5)
             })
             .collect::<Vec<_>>();
-        packets.push(json!({"peak":peak,"scope":scope,"bpm":replay.bpm,"analysis":{"rate":wet.rate,"head":0,"data":STANDARD.encode(&data)}}));
+        packets.push(json!({"peak":peak,"scope":scope,"bpm":replay.bpm,"analysis":{"rate":wet.rate,"head":0,"endFrame":stop,"data":STANDARD.encode(&data)}}));
     }
     Ok((Value::Array(packets), end as f64 / wet.rate as f64))
 }

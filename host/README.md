@@ -86,7 +86,14 @@ The message thread assembles 4096 frames per lane. For a delayed processor it
 holds back the dry input by `latency_samples` and skips the unmatched wet
 samples after starting a new segment. The first update after a gap has
 `discontinuity: true` and zero padding for missing history. As long as either
-input or output has signal, the host can send up to 30 updates per second.
+input or output has signal, the editor timer runs every 34 ms. Above
+96 kHz, active full-rate subscriptions use a 16 ms timer so successive
+4,096-frame windows usually overlap even at 192 kHz. `endFrame` counts
+aligned pairs in the current segment. A late UI tick may still skip pairs.
+The public bridge reports such gaps as `gapFrames` and marks a segment
+boundary with `discontinuity`. A late update can carry up to
+two windows or 50 ms into later ticks, whichever is smaller. Larger backlogs
+drain in a single tick to keep the view close to the live signal.
 A full silent history or an idle transport clears the display once.
 
 The native `waveState` event carries optional `analysis` data. Its `rate` is
@@ -131,7 +138,7 @@ AUv2 bypass transitions, state recall and explicit resets.
   fixed array. Sample smoothing runs inside the generated kernel. Mono and
   stereo layouts require matching input and output channel counts.
 - Stereo output peaks and a decimated mono trace move through a bounded
-  single-producer/single-consumer FIFO. The UI refreshes at up to 30 Hz and may
+  single-producer/single-consumer FIFO. The UI refreshes at roughly 30 or 60 Hz and may
   drop visual frames while busy. Use the lab for audio analysis.
 - The native browser loads its embedded page from the JUCE resource provider
   and restricts navigation to that document. Custom views run JavaScript.

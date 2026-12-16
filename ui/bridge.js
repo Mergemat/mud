@@ -19,7 +19,7 @@
   // audio callback runs this code. One packed FFT transforms both channels.
   const size = 4096, half = size / 2, floor = -144;
   const spectral = new Set(), histories = new Set();
-  let analyzer = null, lastRate = 0;
+  let analyzer = null, lastRate = 0, lastEnd = null;
   function active() { return spectral.size + histories.size !== 0; }
   function watch(collection, fn) {
     if (typeof fn !== 'function') throw new TypeError('Expected a callback');
@@ -34,6 +34,7 @@
       if (collection.delete(fn) && !active()) {
         changed();
         lastRate = 0;
+        lastEnd = null;
         analyzer = null;
       }
     };
@@ -104,8 +105,17 @@
       data = new Float32Array(bytes.buffer);
     }
     if (!ArrayBuffer.isView(data) || data.length !== 4 * size) return;
+    // The sample counter is independent of wall-clock delivery. A gap is
+    // measurable within a segment. Never infer an offset across reset/seek.
+    const endFrame = Number.isSafeInteger(packet?.endFrame) && packet.endFrame >= 0 ? packet.endFrame : null;
+    const discontinuity = !!packet && (!!packet.discontinuity || rate !== lastRate ||
+      (lastEnd !== null && endFrame !== null && endFrame < lastEnd));
+    const validFrames = packet ? Math.min(size, endFrame ?? size) : 0;
+    const advanceFrames = !discontinuity && lastEnd !== null && endFrame !== null ? endFrame - lastEnd : null;
+    const gapFrames = advanceFrames === null ? null : Math.max(0, advanceFrames - validFrames);
     lastRate = packet ? rate : 0;
-    const status = { rate, discontinuity: !!packet?.discontinuity, stopped: !packet };
+    lastEnd = endFrame;
+    const status = { rate, discontinuity, stopped: !packet, endFrame, validFrames, advanceFrames, gapFrames };
     if (spectral.size) {
       analyzer ??= makeAnalyzer();
       const input = analyzer(data, head, 0);

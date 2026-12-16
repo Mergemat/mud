@@ -144,9 +144,20 @@ public:
     void restart() noexcept { request.fetch_add(2, std::memory_order_relaxed); }
 
     template <class Receive>
-    void drain(Receive receive) noexcept {
+    void drain(Receive receive, int maxPackets = 0) noexcept {
         const auto ticket = request.load(std::memory_order_relaxed);
-        auto batch = fifo.read(fifo.getNumReady());
+        const int ready = fifo.getNumReady();
+        // Recover a short burst, including an 8192-frame callback arriving
+        // during catch-up. Bound the extra display lag to two windows or
+        // 50 ms, whichever is smaller. Longer stalls jump back to live audio.
+        int count = ready;
+        if (maxPackets > 0 && ready > maxPackets && ready <= 3 * maxPackets) {
+            int start, first, second, last;
+            fifo.prepareToRead(1, start, first, second, last);
+            const double hz = packets[start].rate;
+            if ((ready - maxPackets) * chunk <= 0.05 * hz) count = maxPackets;
+        }
+        auto batch = fifo.read(count);
         batch.forEach([&](int index) noexcept {
             const auto& packet = packets[index];
             if (packet.ticket == ticket) receive(packet);
@@ -188,10 +199,17 @@ public:
         receiving = false;
     }
 
+    // A 4096-sample snapshot spans only 21.33 ms at 192 kHz. Poll more
+    // often only while a visible high-rate analyzer is receiving audio.
+    int intervalMs() const noexcept { return listening && receiving && rate > 96000.0 ? 16 : 34; }
+
     // No value leaves the analysis key out. A void var explicitly clears an
     // earlier live display once, including when the host stops calling DSP.
     std::optional<juce::var> poll(double nowMs) {
         if (!listening) return std::nullopt;
+        // Consume only on a delivery tick. A gesture update between ticks
+        // must not drain history a second time before it can be displayed.
+        if (nowMs - lastSent < (intervalMs() == 16 ? 13.0 : 1000.0 / 30.0)) return std::nullopt;
         source.drain([&](const SpectrumQueue::Packet& packet) noexcept {
             if (packet.segment != segment || packet.rate != rate) {
                 clear();
@@ -204,13 +222,12 @@ public:
             for (int i = 0; i < SpectrumQueue::chunk; ++i)
                 append(packet.channels[0][i], packet.channels[1][i],
                        packet.channels[2][i], packet.channels[3][i]);
-        });
+        }, size / SpectrumQueue::chunk);
         if (receiving && nowMs - lastPacket > holdMs) {
             receiving = false;
             source.restart();
             clear();
         }
-        if (nowMs - lastSent < 1000.0 / 30.0) return std::nullopt;
         if (audible == 0) {
             if (!sentLive) return std::nullopt;
             sentLive = false;
@@ -223,6 +240,7 @@ public:
         auto analysis = std::make_unique<juce::DynamicObject>();
         analysis->setProperty("rate", rate);
         analysis->setProperty("head", head);
+        analysis->setProperty("endFrame", static_cast<double>(endFrame));
         analysis->setProperty("data", juce::Base64::toBase64(history.data(), sizeof(history)));
         if (gap) analysis->setProperty("discontinuity", true);
         dirty = gap = false;
@@ -235,6 +253,7 @@ private:
     void clear() noexcept {
         for (auto& lane : history) lane.fill(0);
         head = audible = delayHead = filled = 0;
+        endFrame = 0;
         dirty = false;
         gap = true;
     }
@@ -260,6 +279,7 @@ private:
         else if (audible > 0)
             --audible;
         if (++head == size) head = 0;
+        ++endFrame;
         dirty = true;
     }
 
@@ -267,7 +287,7 @@ private:
     SpectrumQueue& source;
     std::array<std::array<float, size>, 4> history {};
     std::array<std::array<float, Delay>, 2> delay {};
-    std::uint64_t segment = 0;
+    std::uint64_t segment = 0, endFrame = 0;
     double rate = 0, lastPacket = 0, lastSent = -1000, holdMs = 120;
     int head = 0, audible = 0, delayHead = 0, filled = 0;
     bool requested = false, listening = false, receiving = false;

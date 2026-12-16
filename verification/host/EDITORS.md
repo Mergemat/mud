@@ -1,0 +1,86 @@
+# Packaged editor and callback measurements
+
+On macOS, use a graphical login, an installed `wave` on PATH and a checkout with
+JUCE, Ninja and CMake provisioned under `.tools`. Run from the repository root.
+
+```sh
+python3 -B verification/host/editors.py --quick
+python3 -B verification/host/editors.py
+```
+
+The full command rebuilds Parallax and Lumen in `.tools/hostperf/products`,
+checks their signatures, exported entry points and receipts, then loads each
+VST3 and AUv2 in a fresh helper for each sample rate and repetition. The AU
+factory exists only in that process. The host uses a hidden WKWebView with
+media suspended. No DAW, audio device or installed plugin is needed. Only run
+the test against trusted examples.
+
+The full run writes [the report](../../reports/editors.json) and keeps individual
+runs in `.tools/hostperf/timings.json`. Use `--summarize` to regenerate the report
+without running the measurements again. The quick run uses 0.8 seconds per mode
+and writes `.tools/hostperf/smoke.json`. To compare two versions, copy the first
+report to `.tools/hostperf/baseline.json`, switch to the other installed CLI and
+run the full command with `--baseline .tools/hostperf/baseline.json`. The optional
+`baseline` section saves earlier CPU, coverage, environment and identity data.
+`coverage_delta_pp` is the change from that version in percentage points.
+
+## Workload
+
+The normal run uses three 1.6-second trials per format and rate. Trial order
+rotates the three modes and reverses product order on alternate trials.
+
+- `closed` processes audio without creating an editor.
+- `stock` opens the shipped editor and counts its ordinary state updates.
+  Parallax uses the basic meters. Lumen already requests a full spectrum.
+- `listeners` adds public `Wave.onAudio` and `Wave.onSpectrum` observers. They
+  retain snapshots by reference for verification after timing ends.
+
+The worker supplies stereo float32 audio at 48 and 192 kHz in 128-frame
+blocks. Each channel mixes two tones with seeded noise. The host supplies
+120 BPM and sets the first control to 0.625 normalized, giving Parallax a
+542.5 ms delay and Lumen 15 dB depth. Each mode resets the processor and
+warms it for 128 blocks. The complete measured output must match byte for
+byte across modes. No rendering time is spent on a physical audio stream.
+
+## Reading the numbers
+
+`callback` is accumulated elapsed time in the hosted processing call as a
+percentage of audio duration. It includes the format wrapper and any
+preemption in the call. `worker` and `host` measure CPU time as percentages
+of one logical core. The worker includes pacing. The host includes that
+worker, the driver, run loop and in-process editor work. WebKit child
+processes, GPU cost and physical display rendering are outside these clocks.
+The `clock_floor` control runs the same paced loop with the processing call
+omitted. The report leaves all costs unadjusted.
+
+Percentages and `p99` are medians across trials. `max` is the worst elapsed
+callback. Both durations use microseconds. Event counts are totals. `over`
+counts calls longer than one block. `late` counts finishes beyond the
+scheduled deadline, including late wake-ups. The worker runs at ordinary
+priority on a shared development machine. One-minute load averages bracket
+the observed trial starts. Scheduling, clock scaling and background work can
+move the results. These measurements cannot certify real-time deadlines.
+
+`alloc` counts C++ allocations during the processing call on the worker.
+The host verifies its counter against ordinary, array and over-aligned
+`operator new` calls in a separate dynamically loaded module. The command
+fails if it observes a callback allocation. C allocation APIs, other threads,
+setup and teardown are outside the measurement.
+
+## Snapshot integrity and coverage
+
+Each retained 4096-frame snapshot carries four channels. A seeded stereo sample
+identifies the end of the dry input. The test compensates the declared latency
+and compares every available dry and wet sample byte for byte. It also checks
+leading zero padding. `compared` counts frames including overlapping windows.
+`coverage_pct` measures the union of the windows after excluding initial latency.
+`uncovered`, `longest` and `max_tail` are frame counts. The last two describe the
+longest gap before a window and the largest unseen suffix. `resets` counts
+discontinuity flags after the first snapshot.
+
+At 192 kHz a 4096-frame window covers 21.3 ms. Two correctly paired displays
+farther apart than that leave an unseen interval. This alone does not show
+queue overflow or an audio dropout. Separate `forced_stalls` runs deliberately
+pause the host message loop for 240 ms while processing continues. Each run
+must deliver more than 32,768 frames during the pause, signal a discontinuity,
+recover correctly paired samples and preserve the rendered audio.

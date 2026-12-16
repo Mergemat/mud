@@ -505,7 +505,12 @@ fn real_audio_replay_reaches_the_embedded_editor_without_a_daw() {
             meter.count++; meter.before=input[k]; meter.after=output[k];
             meter.rate=rate; meter.bins=output.length;
         });
-        Wave.onAudio(({input})=>{meter.frames=input[0].length;});
+        Wave.onAudio(({input,endFrame,validFrames,advanceFrames,gapFrames,discontinuity})=>{
+            meter.frames=input[0].length; meter.endFrame=endFrame; meter.valid=validFrames;
+            if (gapFrames!==null) meter.maxGap=Math.max(meter.maxGap||0,gapFrames);
+            if (discontinuity) meter.first=[validFrames,advanceFrames,gapFrames];
+            meter.advance=advanceFrames;
+        });
         </script></body></html>"#,
     )
     .unwrap();
@@ -536,6 +541,10 @@ fn real_audio_replay_reaches_the_embedded_editor_without_a_daw() {
     assert_eq!(m["frames"], 4096);
     assert_eq!(m["rate"], 48000);
     assert_eq!(m["count"], 6);
+    assert_eq!(m["endFrame"], 16800);
+    assert_eq!(m["first"], json!([4096, null, null]));
+    assert_eq!(m["advance"], 1600);
+    assert_eq!(m["maxGap"], 0);
     assert_eq!(v["audio_updates"], 6);
     let live = ok(
         d,
@@ -555,6 +564,36 @@ fn real_audio_replay_reaches_the_embedded_editor_without_a_daw() {
     );
     assert_eq!(live["script"]["count"], 12);
     assert_eq!(live["audio_updates"], 12);
+    assert_eq!(live["script"]["first"], json!([1600, null, null]));
+    ok(
+        d,
+        &[
+            "generate",
+            "sine",
+            "--rate",
+            "192000",
+            "--freq",
+            "16000",
+            "--seconds",
+            "0.4",
+            "--out",
+            "fast.wav",
+        ],
+    );
+    let fast = ok(
+        d,
+        &[
+            "snapshot", "P.wave", "--input", "fast.wav", "--time", "0.2", "--script", "read.js",
+            "--out", "fast.png", "--full",
+        ],
+    );
+    let s = &fast["script"];
+    assert_eq!(s["first"], json!([3200, null, null]));
+    assert_eq!(s["endFrame"], 38400);
+    assert_eq!(s["count"], 12);
+    assert_eq!(s["valid"], 4096);
+    assert_eq!(s["advance"], 3200);
+    assert_eq!(s["maxGap"], 0);
     for duration in ["0", "NaN", "6.1"] {
         fail(
             d,

@@ -257,7 +257,8 @@ void checkQueue() {
     };
     auto exact = [](const std::optional<var>& item, int head) {
         if (!item || !item->isObject() || int((*item)["head"]) != head
-            || double((*item)["rate"]) != 96000 || !bool((*item)["discontinuity"])) return false;
+            || double((*item)["rate"]) != 96000 || !bool((*item)["discontinuity"])
+            || double((*item)["endFrame"]) != head) return false;
         std::array<std::array<float, 4096>, 4> expected {};
         for (int ch = 0; ch < 2; ++ch) std::fill_n(expected[ch].data(), head, 0.25f);
         return (*item)["data"].toString() == Base64::toBase64(expected.data(), sizeof(expected));
@@ -272,7 +273,9 @@ void checkQueue() {
     check(exact(view.poll(1), 256), "Invalid mono or rate change history");
     push(256);
     check(!view.poll(20), "Analysis exceeded 30 Hz");
-    check(view.poll(35).has_value(), "Throttled history was discarded");
+    auto after = view.poll(35);
+    check(after && double((*after)["endFrame"]) == 512 && !bool((*after)["discontinuity"]),
+          "Throttled history did not preserve the sample counter");
     for (int i = 0; i < 160; ++i) push(256);
     check(view.poll(69).has_value(), "Full FIFO did not drain");
     push(256);
@@ -289,16 +292,38 @@ void checkQueue() {
     const auto stopped = view.poll(300);
     check(stopped && stopped->isVoid() && !view.poll(600), "Idle history did not clear exactly once");
 
+    queue->prepare(192000);
+    for (int i = 0; i < 24; ++i) push(256);
+    auto firstHigh = view.poll(601);
+    check(firstHigh && double((*firstHigh)["endFrame"]) == 4096 && view.intervalMs() == 16,
+          "Missing high-rate counter or fast timer");
+    push(256);
+    auto secondHigh = view.poll(617);
+    check(secondHigh && double((*secondHigh)["endFrame"]) == 6400,
+          "Overlapping high-rate history did not keep up");
+    // One late tick at 192 kHz. Deliver all 5120 frames over two ticks.
+    for (int i = 0; i < 20; ++i) push(256);
+    auto late = view.poll(643);
+    check(late && double((*late)["endFrame"]) == 10496, "High-rate display skipped a recoverable burst");
+    auto caughtUp = view.poll(659);
+    check(caughtUp && double((*caughtUp)["endFrame"]) == 11520, "High-rate display lost the carried tail");
+    for (int i = 0; i < 40; ++i) push(256);
+    auto batch = view.poll(712);
+    check(batch && double((*batch)["endFrame"]) == 15616, "Lost samples in a large burst");
+    for (int i = 0; i < 44; ++i) push(256);
+    auto resumed = view.poll(770);
+    check(resumed && double((*resumed)["endFrame"]) == 33024, "Long stall did not jump to live");
+    queue->prepare(96000);
     // Validate the largest supported latency without requiring a particular
     // processor. The right channel mirrors the left for this mono capture.
     view.demand(false, true);
     wave::host::SpectrumView<8192> delayed(*queue);
     delayed.demand(true, true);
     for (int i = 0; i < 32; ++i) push(256);
-    check(!delayed.poll(640), "Unmatched latency warmup appeared in the analysis");
+    check(!delayed.poll(810), "Unmatched latency warmup appeared in the analysis");
     mono.fill(0.75f);
     queue->process(mono.data(), nullptr, 256, [&] { mono.fill(0); });
-    check(exact(delayed.poll(674), 256), "The first latency-compensated pair did not match");
+    check(exact(delayed.poll(844), 256), "The first latency-compensated pair did not match");
 }
 
 // Independently mark every sample and rate. Both threads access the real
@@ -430,6 +455,8 @@ void checkSpectrum(AudioProcessor& processor, WKWebView* view) {
         const lanes = [...a.input, ...a.output];
         const shape = a.rate === 48000 && s.rate === a.rate && s.fftSize === 4096
             && s.binHz === a.rate / 4096 && a.discontinuity && s.discontinuity
+            && a.endFrame === s.endFrame && a.validFrames === 4096
+            && a.gapFrames === null && s.advanceFrames === null
             && lanes.length === 4 && lanes.every(x => x instanceof Float32Array && x.length === 4096)
             && [s.input,s.output,s.delta].every(x => x instanceof Float32Array
                 && x.length === 2049 && x.every(Number.isFinite));

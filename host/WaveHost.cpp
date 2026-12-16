@@ -331,7 +331,11 @@ private:
         }
     }
 
-    void timerCallback() override { send(false); }
+    void timerCallback() override {
+        send(false);
+        const int interval = analysis.intervalMs();
+        if (getTimerInterval() != interval) startTimer(interval);
+    }
     void send(bool force) {
         const bool visible = ready && isShowing();
         source.scope.setActive(visible);

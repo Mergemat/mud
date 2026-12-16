@@ -117,6 +117,8 @@ if (name === 'Trim' && rate === 48000) {
   assert.equal(sent.rate, 48000);
   assert.equal(sent.data.length, 4 * 4096);
   assert.equal(sent.head, 2048);
+  assert.equal(sent.endFrame, 2048);
+  assert.equal(engine.history.endFrame, l.length);
   const history = engine.frame.analysis;
   assert.equal(history.head, l.length - 4096);
   assert.ok(sent.data[8192 + 2047] > 1 && a[2047] === 1);
@@ -141,6 +143,7 @@ if (name === 'Trim' && rate === 48000) {
   engine.update({ spectrum: true });
   assert.equal(history, engine.frame.analysis, 'history reallocated');
   assert.equal(history.head, 0);
+  assert.equal(history.endFrame, 0);
   assert.ok(history.data.every(v => v === 0));
   const active = new Engine({ module: dsp, values: [0], spectrum: true }, 16000, frame => {
     assert.equal(frame.analysis.rate, 16000);
@@ -151,6 +154,18 @@ if (name === 'Trim' && rate === 48000) {
   r[2] = Infinity;
   active.render(l, r, a, b);
   assert.equal(messages, 5);
+  const frames = [];
+  const fast = new Engine({ module: dsp, values: [0], spectrum: true }, 192000, frame => {
+    frames.push(frame.analysis.endFrame);
+  });
+  const buf = new Float32Array(128);
+  for (let i = 0; i < 100; ++i) {
+    fast.update({ ack: true });
+    fast.render(buf, buf, buf, buf);
+  }
+  assert.deepEqual(frames, [3200,6400,9600,12800]);
+  fast.update({ spectrum: false });
+  assert.equal(fast.interval, 6400);
 }
 
 if (name === 'Glass') {

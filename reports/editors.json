@@ -1,0 +1,77 @@
+{
+  "command": "python3 -B verification/host/editors.py",
+  "environment": {
+    "cpu": "Apple M5 Pro",
+    "logical_cpus": 15,
+    "macos": "27.2.1",
+    "arch": "arm64",
+    "wave": "wave 0.1.0",
+    "clang": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+    "wave_sha256": "308757226e7272286b339080554c9fcb5fd4d71ff613cc9c5a82466263eff0ba",
+    "load1_min": 2.88,
+    "load1_max": 6.17
+  },
+  "method": {
+    "repeats": 3,
+    "seconds_per_mode": 1.6,
+    "block": 128,
+    "channels": 2,
+    "input": "Two stereo tones and seeded noise. First parameter at 0.625 normalized. 128 warm-up blocks.",
+    "order": "Rotate closed, stock, listeners. Local AUv2 and VST3 in separate processes.",
+    "callback": "Elapsed processBlock time as percent of nominal audio duration. Includes preemption.",
+    "cpu": "worker and host are CPU percent of one core. Host includes driver and worker, excludes WebKit child processes and GPU.",
+    "statistics": "Median percentages and per-run p99 in us. max is worst us. Counts are summed.",
+    "events": "over counts callback times beyond one block. late counts scheduled finishes beyond their deadline.",
+    "allocations": "alloc counts calling-thread C++ new, new[] and aligned new. Three positive controls in a loaded module per process. Excludes C heaps.",
+    "history": "All four lanes compared bitwise. compared counts frames including overlaps. Coverage excludes initial latency. resets excludes the first snapshot.",
+    "limits": "Hidden window. Normal scheduling. Shared machine with concurrent work. No audio device, desktop interaction or global AU registration."
+  },
+  "products": {
+    "Parallax": {"kernel": "30b37595109bdac142cbe1d452361647012b7318294725af57ace34ac0605ed8", "view": "65577726481349e94e9ec50a6ca1230921aa9383842788203c1d498809832c31", "parameter": "time", "latency": 0},
+    "Lumen": {"kernel": "14ceab810b70508a7aea7645c6e129cc60531ab4ffe2eac3aa5dd36a0ff253bb", "view": "d300e1166ff108451546b65c49dbbc8ce7dbcf21acea92e4c19078529eebb115", "parameter": "depth", "latency": 2048}
+  },
+  "normal": {
+    "blocks": 108000,
+    "alloc": 0,
+    "over": 0,
+    "late": 70,
+    "exact_history_samples": 23973888,
+    "matched_pcm": true,
+    "coverage": {"48000": {"snapshots": 485, "compared": 1939968, "uncovered": 0, "gaps": 0, "resets": 0, "coverage_pct": 100.0, "longest": 0, "max_tail": 0}, "192000": {"snapshots": 993, "compared": 4053504, "uncovered": 0, "gaps": 0, "resets": 0, "coverage_pct": 100.0, "longest": 0, "max_tail": 0}}
+  },
+  "clock_floor": {
+    "48000": {"callback": 0.0, "worker": 0.149, "host": 1.745, "p99": 0.042, "max": 0.125, "blocks": 1800, "alloc": 0, "over": 0, "late": 0},
+    "192000": {"callback": 0.001, "worker": 0.582, "host": 2.174, "p99": 0.042, "max": 0.167, "blocks": 7200, "alloc": 0, "over": 0, "late": 2}
+  },
+  "cases": [
+    {"plugin": "Parallax", "format": "vst3", "hz": 48000, "stock_spectrum": false, "closed": {"callback": 0.529, "worker": 0.755, "host": 3.275, "p99": 31.167, "max": 93.125, "blocks": 1800, "alloc": 0, "over": 0, "late": 0}, "stock": {"callback": 0.359, "worker": 0.527, "host": 7.279, "p99": 38.167, "max": 82.542, "blocks": 1800, "alloc": 0, "over": 0, "late": 1, "states": 123}, "listeners": {"callback": 0.372, "worker": 0.572, "host": 12.746, "p99": 31.167, "max": 80.417, "blocks": 1800, "alloc": 0, "over": 0, "late": 0, "states": 124}, "history": {"snapshots": 124, "compared": 494080, "uncovered": 0, "gaps": 0, "resets": 0, "coverage_pct": 100.0, "longest": 0, "max_tail": 0}},
+    {"plugin": "Parallax", "format": "vst3", "hz": 192000, "stock_spectrum": false, "closed": {"callback": 0.779, "worker": 1.413, "host": 3.121, "p99": 18.5, "max": 73.75, "blocks": 7200, "alloc": 0, "over": 0, "late": 0}, "stock": {"callback": 1.538, "worker": 2.499, "host": 10.546, "p99": 23.833, "max": 81.417, "blocks": 7200, "alloc": 0, "over": 0, "late": 1, "states": 125}, "listeners": {"callback": 1.008, "worker": 1.795, "host": 18.246, "p99": 17.625, "max": 67.25, "blocks": 7200, "alloc": 0, "over": 0, "late": 0, "states": 248}, "history": {"snapshots": 248, "compared": 1015296, "uncovered": 0, "gaps": 0, "resets": 0, "coverage_pct": 100.0, "longest": 0, "max_tail": 0}},
+    {"plugin": "Parallax", "format": "au", "hz": 48000, "stock_spectrum": false, "closed": {"callback": 0.433, "worker": 0.664, "host": 2.554, "p99": 29.25, "max": 49.75, "blocks": 1800, "alloc": 0, "over": 0, "late": 0}, "stock": {"callback": 0.514, "worker": 0.727, "host": 7.435, "p99": 37.333, "max": 76.25, "blocks": 1800, "alloc": 0, "over": 0, "late": 0, "states": 122}, "listeners": {"callback": 0.5, "worker": 0.774, "host": 14.996, "p99": 37.792, "max": 75.625, "blocks": 1800, "alloc": 0, "over": 0, "late": 0, "states": 123}, "history": {"snapshots": 123, "compared": 492288, "uncovered": 0, "gaps": 0, "resets": 0, "coverage_pct": 100.0, "longest": 0, "max_tail": 0}},
+    {"plugin": "Parallax", "format": "au", "hz": 192000, "stock_spectrum": false, "closed": {"callback": 1.798, "worker": 2.601, "host": 4.792, "p99": 22.75, "max": 75.125, "blocks": 7200, "alloc": 0, "over": 0, "late": 4}, "stock": {"callback": 1.298, "worker": 2.101, "host": 8.024, "p99": 24.917, "max": 90.5, "blocks": 7200, "alloc": 0, "over": 0, "late": 26, "states": 122}, "listeners": {"callback": 1.022, "worker": 1.697, "host": 17.104, "p99": 18.708, "max": 91.333, "blocks": 7200, "alloc": 0, "over": 0, "late": 21, "states": 246}, "history": {"snapshots": 246, "compared": 1006336, "uncovered": 0, "gaps": 0, "resets": 0, "coverage_pct": 100.0, "longest": 0, "max_tail": 0}},
+    {"plugin": "Lumen", "format": "vst3", "hz": 48000, "stock_spectrum": true, "closed": {"callback": 1.257, "worker": 1.494, "host": 4.31, "p99": 171.458, "max": 220.792, "blocks": 1800, "alloc": 0, "over": 0, "late": 0}, "stock": {"callback": 0.787, "worker": 1.06, "host": 15.323, "p99": 100.792, "max": 227.958, "blocks": 1800, "alloc": 0, "over": 0, "late": 0, "states": 123}, "listeners": {"callback": 0.822, "worker": 1.066, "host": 15.707, "p99": 100.792, "max": 203.208, "blocks": 1800, "alloc": 0, "over": 0, "late": 0, "states": 121}, "history": {"snapshots": 118, "compared": 473600, "uncovered": 0, "gaps": 0, "resets": 0, "coverage_pct": 100.0, "longest": 0, "max_tail": 0}},
+    {"plugin": "Lumen", "format": "vst3", "hz": 192000, "stock_spectrum": true, "closed": {"callback": 3.778, "worker": 4.618, "host": 7.195, "p99": 167.833, "max": 238.208, "blocks": 7200, "alloc": 0, "over": 0, "late": 0}, "stock": {"callback": 2.169, "worker": 2.843, "host": 20.795, "p99": 95.208, "max": 216.167, "blocks": 7200, "alloc": 0, "over": 0, "late": 0, "states": 254}, "listeners": {"callback": 1.755, "worker": 2.24, "host": 17.462, "p99": 88.292, "max": 165.542, "blocks": 7200, "alloc": 0, "over": 0, "late": 0, "states": 246}, "history": {"snapshots": 246, "compared": 1002752, "uncovered": 0, "gaps": 0, "resets": 0, "coverage_pct": 100.0, "longest": 0, "max_tail": 0}},
+    {"plugin": "Lumen", "format": "au", "hz": 48000, "stock_spectrum": true, "closed": {"callback": 1.197, "worker": 1.419, "host": 3.584, "p99": 172.208, "max": 218.833, "blocks": 1800, "alloc": 0, "over": 0, "late": 1}, "stock": {"callback": 0.779, "worker": 1.019, "host": 15.248, "p99": 102.5, "max": 138.375, "blocks": 1800, "alloc": 0, "over": 0, "late": 3, "states": 124}, "listeners": {"callback": 0.89, "worker": 1.199, "host": 16.262, "p99": 105.208, "max": 133.583, "blocks": 1800, "alloc": 0, "over": 0, "late": 0, "states": 124}, "history": {"snapshots": 120, "compared": 480000, "uncovered": 0, "gaps": 0, "resets": 0, "coverage_pct": 100.0, "longest": 0, "max_tail": 0}},
+    {"plugin": "Lumen", "format": "au", "hz": 192000, "stock_spectrum": true, "closed": {"callback": 5.288, "worker": 6.044, "host": 8.392, "p99": 168.833, "max": 196.417, "blocks": 7200, "alloc": 0, "over": 0, "late": 11}, "stock": {"callback": 2.776, "worker": 3.821, "host": 22.876, "p99": 99.042, "max": 169.667, "blocks": 7200, "alloc": 0, "over": 0, "late": 1, "states": 252}, "listeners": {"callback": 1.777, "worker": 2.193, "host": 17.429, "p99": 72.792, "max": 184.25, "blocks": 7200, "alloc": 0, "over": 0, "late": 1, "states": 253}, "history": {"snapshots": 253, "compared": 1029120, "uncovered": 0, "gaps": 0, "resets": 0, "coverage_pct": 100.0, "longest": 0, "max_tail": 0}}
+  ],
+  "forced_stall_ms": 240,
+  "forced_stalls": [
+    {"plugin": "Parallax", "format": "vst3", "held": 46848, "cost": {"callback": 1.145, "worker": 1.964, "host": 16.984, "p99": 18.417, "max": 92.542, "blocks": 2400, "alloc": 0, "over": 0, "late": 0, "states": 70}, "history": {"snapshots": 70, "compared": 286208, "uncovered": 44800, "gaps": 2, "resets": 1, "coverage_pct": 85.417, "longest": 28672, "max_tail": 128}},
+    {"plugin": "Parallax", "format": "au", "held": 47232, "cost": {"callback": 1.545, "worker": 2.615, "host": 20.886, "p99": 21.458, "max": 46.167, "blocks": 2400, "alloc": 0, "over": 0, "late": 0, "states": 73}, "history": {"snapshots": 73, "compared": 294912, "uncovered": 46592, "gaps": 2, "resets": 1, "coverage_pct": 84.833, "longest": 28672, "max_tail": 0}},
+    {"plugin": "Lumen", "format": "vst3", "held": 47360, "cost": {"callback": 2.312, "worker": 3.022, "host": 18.653, "p99": 93.292, "max": 117.167, "blocks": 2400, "alloc": 0, "over": 0, "late": 0, "states": 68}, "history": {"snapshots": 68, "compared": 274176, "uncovered": 46336, "gaps": 2, "resets": 1, "coverage_pct": 84.815, "longest": 28672, "max_tail": 128}},
+    {"plugin": "Lumen", "format": "au", "held": 46848, "cost": {"callback": 1.74, "worker": 2.103, "host": 14.655, "p99": 67.833, "max": 184.625, "blocks": 2400, "alloc": 0, "over": 0, "late": 0, "states": 72}, "history": {"snapshots": 71, "compared": 288000, "uncovered": 47872, "gaps": 2, "resets": 1, "coverage_pct": 84.312, "longest": 28672, "max_tail": 0}}
+  ],
+  "baseline": {
+    "environment": {"cpu": "Apple M5 Pro", "logical_cpus": 15, "macos": "27.2.1", "arch": "arm64", "wave": "wave 0.1.0", "clang": "Apple clang version 21.0.0 (clang-2100.4.1.1)", "wave_sha256": "b57f5bf700b1c8e17f06e674354608a89751525d6c486987489836979e0db1c0", "load1_min": 3.24, "load1_max": 7.75},
+    "products": {"Parallax": {"kernel": "30b37595109bdac142cbe1d452361647012b7318294725af57ace34ac0605ed8", "view": "8a7ccc71f5799d1b4628659348aa8feca267b293d55fa0521c3ba9d97f94121d", "parameter": "time", "latency": 0}, "Lumen": {"kernel": "62b2064137d5d354f7426c722cbb356fd98f2f7d55fefb114d586888358637e9", "view": "a4ab5016bbdf9b3c48fc07e7b8f9cb5193a2cd96691c1acadb5e9488f62f9840", "parameter": "depth", "latency": 2048}},
+    "normal": {"blocks": 108000, "alloc": 0, "over": 0, "late": 693, "exact_history_samples": 16005120, "matched_pcm": true, "coverage": {"48000": {"snapshots": 496, "compared": 1973248, "uncovered": 0, "gaps": 0, "resets": 0, "coverage_pct": 100.0, "longest": 0, "max_tail": 0}, "192000": {"snapshots": 498, "compared": 2028032, "uncovered": 1653248, "gaps": 488, "resets": 0, "coverage_pct": 55.003, "longest": 10752, "max_tail": 0}}},
+    "same_kernels": false,
+    "Parallax/vst3/48000": {"closed": {"callback": 0.271, "worker": 0.397, "host": 2.604}, "stock": {"callback": 0.326, "worker": 0.479, "host": 6.348}, "listeners": {"callback": 0.49, "worker": 0.65, "host": 14.178}, "coverage_pct": 100.0, "coverage_delta_pp": 0.0},
+    "Parallax/vst3/192000": {"closed": {"callback": 0.674, "worker": 1.107, "host": 3.535}, "stock": {"callback": 1.293, "worker": 1.761, "host": 8.904}, "listeners": {"callback": 1.106, "worker": 1.568, "host": 14.355}, "coverage_pct": 55.389, "coverage_delta_pp": 44.611},
+    "Parallax/au/48000": {"closed": {"callback": 0.371, "worker": 0.581, "host": 2.727}, "stock": {"callback": 0.436, "worker": 0.563, "host": 7.435}, "listeners": {"callback": 0.46, "worker": 0.591, "host": 12.533}, "coverage_pct": 100.0, "coverage_delta_pp": 0.0},
+    "Parallax/au/192000": {"closed": {"callback": 0.761, "worker": 1.141, "host": 3.213}, "stock": {"callback": 1.382, "worker": 2.042, "host": 9.378}, "listeners": {"callback": 1.008, "worker": 1.65, "host": 12.638}, "coverage_pct": 54.778, "coverage_delta_pp": 45.222},
+    "Lumen/vst3/48000": {"closed": {"callback": 1.802, "worker": 1.984, "host": 4.649}, "stock": {"callback": 1.145, "worker": 1.422, "host": 16.256}, "listeners": {"callback": 0.811, "worker": 0.994, "host": 12.645}, "coverage_pct": 100.0, "coverage_delta_pp": 0.0},
+    "Lumen/vst3/192000": {"closed": {"callback": 3.494, "worker": 4.38, "host": 6.416}, "stock": {"callback": 3.612, "worker": 4.017, "host": 16.985}, "listeners": {"callback": 2.425, "worker": 2.808, "host": 12.96}, "coverage_pct": 54.139, "coverage_delta_pp": 45.861},
+    "Lumen/au/48000": {"closed": {"callback": 1.186, "worker": 1.298, "host": 3.628}, "stock": {"callback": 0.912, "worker": 1.126, "host": 12.944}, "listeners": {"callback": 0.777, "worker": 0.894, "host": 11.177}, "coverage_pct": 100.0, "coverage_delta_pp": 0.0},
+    "Lumen/au/192000": {"closed": {"callback": 2.389, "worker": 2.749, "host": 4.316}, "stock": {"callback": 3.686, "worker": 4.441, "host": 17.391}, "listeners": {"callback": 2.778, "worker": 3.192, "host": 14.912}, "coverage_pct": 55.705, "coverage_delta_pp": 44.295}
+  }
+}

@@ -24,12 +24,12 @@ class WaveEngine {
     // Match the native editor's 256-sample trace at approximately 24 kHz.
     this.publish = publish;
     this.pending = false;
-    this.interval = Math.round(rate / 30);
+    this.interval = Math.round(rate / (spectrum && rate > 96000 ? 60 : 30));
     this.remaining = this.interval;
     this.stride = Math.max(1, Math.round(rate / 24000));
     this.countdown = this.cursor = 0;
     this.trace = Array(256).fill(0);
-    this.history = { rate, head: 0, data: new Float32Array(HISTORY * 4) };
+    this.history = { rate, head: 0, endFrame: 0, data: new Float32Array(HISTORY * 4) };
     this.frame = { peak: [0, 0], scope: Array(256).fill(0), faults: 0,
       spectrumId: 0, analysis: spectrum ? this.history : undefined };
   }
@@ -40,8 +40,11 @@ class WaveEngine {
     if (typeof message.spectrum === 'boolean' && message.spectrum !== !!this.frame.analysis) {
       if (message.spectrum) {
         this.history.head = 0;
+        this.history.endFrame = 0;
         this.history.data.fill(0);
       }
+      this.interval = Math.round(this.history.rate / (message.spectrum && this.history.rate > 96000 ? 60 : 30));
+      this.remaining = Math.min(this.remaining, this.interval);
       this.frame.analysis = message.spectrum ? this.history : undefined;
       this.frame.spectrumId = message.spectrumId ?? 0;
     }
@@ -107,6 +110,7 @@ class WaveEngine {
           }
         }
       }
+      if (analysis) analysis.endFrame += count;
       this.remaining -= count;
       if (this.remaining <= 0) {
         this.remaining += this.interval;

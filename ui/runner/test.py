@@ -202,6 +202,32 @@ class RunnerTests(unittest.TestCase):
         old = self.editor(page=legacy, script="return Wave.last;")
         self.assertEqual(old["script"], [96, 256, 48000])
 
+    def test_display_sample_clock_and_gaps(self):
+        result = self.editor(script="""
+            const host = window[Symbol.for("wave.host")];
+            const signals = [], bins = [];
+            const collect = list => f => list.push([f.endFrame,f.validFrames,f.advanceFrames,
+                                                      f.gapFrames,f.discontinuity,f.stopped]);
+            const stopAudio = Wave.onAudio(collect(signals));
+            const stopFFT = Wave.onSpectrum(collect(bins));
+            const data = new Float32Array(4 * 4096);
+            const push = (endFrame, rate=192000, discontinuity=false) => {
+              host.receive({analysis:{data, rate, endFrame, discontinuity}});
+            };
+            push(3200); push(6400); push(16000); push(18000,192000,true);
+            push(500); push(1000,48000);
+            host.receive({analysis:null});
+            stopAudio(); stopFFT();
+            return {signals,bins};
+        """)["script"]
+        self.assertEqual(result["signals"], result["bins"])
+        self.assertEqual(result["signals"], [
+            [3200,3200,None,None,True,False], [6400,4096,3200,0,False,False],
+            [16000,4096,9600,5504,False,False], [18000,4096,None,None,True,False],
+            [500,500,None,None,True,False], [1000,1000,None,None,True,False],
+            [None,0,None,None,False,True]
+        ])
+
     def test_diagnostics(self):
         for args, code in [
             (["--width", "0"], "UI_USAGE"), (["--set", "mix=nan"], "UI_USAGE"),
