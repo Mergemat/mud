@@ -17,7 +17,7 @@ window.__waveLayout = function (rootWindow) {
   }
   const id = el => (el.id || el.getAttribute('data-param') || el.getAttribute('data-wave-param') ||
     el.getAttribute('aria-label') || el.getAttribute('name') || controls.get(el)?.fallback ||
-    el.localName).trim().slice(0, 48);
+    el.localName).trim().slice(0, 48).replace(/[\x00-\x1f\x7f]/g," ");
   function hidden(el) {
     const s = style(el);
     return el.matches('[inert],[aria-hidden=true]') || Number(s.opacity) <= 0.01 ||

@@ -11,7 +11,7 @@
   const listeners = new Set();
   const values = new Float32Array(ids.length);
   const status = message => { get('status').textContent = message; notify(); };
-  let wave, host, demo, clip, module, graph;
+  let wave, host, demo, clip, module, graph, replayTime = 0;
   let playing = false, busy = false, dry = false, rendering = false, selectedLoop = 0;
 
   function current() {
@@ -19,7 +19,7 @@
       ready: !play.disabled, busy, playing, rendering, bypass: dry, gainDb: gain.valueAsNumber,
       index: selectedLoop, name: get('name').textContent, status: get('status').textContent,
       duration: clip?.duration || 0, rate: clip?.rate || 0, bpm: bpm || null,
-      time: graph?.start != null ? Math.max(0, graph.context.currentTime - graph.start) % clip.duration : 0
+      time: graph?.start != null ? Math.max(0, graph.context.currentTime - graph.start) % clip.duration : replayTime
     };
   }
   function notify() {
@@ -86,7 +86,7 @@
   }
 
   function position(seconds) {
-    const t = Math.max(0, seconds) % clip.duration;
+    const t = replayTime === clip.duration && seconds === replayTime ? seconds : Math.max(0, seconds) % clip.duration;
     const label = clock(t);
     if (get('elapsed').textContent !== label) get('elapsed').textContent = label;
     get('head').style.left = (100 * t / clip.duration) + '%';
@@ -94,6 +94,7 @@
 
   function selectClip(next, name, index = -1) {
     clip = next;
+    replayTime = 0;
     selectedLoop = index;
     demos.hidden = index < 0 || loops.length < 2;
     demos.selectedIndex = index;
@@ -540,6 +541,19 @@
   });
   demos.addEventListener('change', () => choose(demos.selectedIndex));
   for (const label of loops) demos.add(new Option(label));
+
+  // Only the headless snapshot runner requests a deterministic replay.
+  // Share the selected file without another decode or live audio device.
+  if (window.__waveUITest?.replay) {
+    window.__waveUITest.playerSource = async () => {
+      module ||= await WebAssembly.compile(decode('wasm'));
+      return {
+        buffer: clip.buffer, rate: clip.rate,
+        engine: new WaveEngine({module, values, bypass: dry, spectrum: true, bpm}, clip.rate, () => {}),
+        seek(seconds) { replayTime = seconds; position(seconds); notify(); }
+      };
+    };
+  }
 
   // A separate transport document can control playback without depending
   // on the generated controls, the worklet protocol or WebAssembly memory.

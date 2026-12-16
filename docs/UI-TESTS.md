@@ -6,22 +6,35 @@ Run the commands from the checkout root in a logged-in macOS session with Xcode 
 
 ```sh
 wave snapshot examples/Trace.wave --time 2 --sizes 640x400,900x560,1440x900
-wave snapshot dist/Parallax.html --sizes 390x690,960x620 --fields layouts.issues
+wave snapshot dist/Parallax.html --sizes 390x690,960x620 --time 2 --canvas --fields layouts.issues
+wave snapshot dist/Trace.html --time 6 --history 6 --canvas --scale 1 \
+  --sizes 320x568,390x690,568x320,900x560 --out out/trace-check
 ```
 
 One session checks up to 12 viewports between 1 and 4,096 CSS pixels
-per side. This mode does not write images. An optional `--script` runs
+per side. Without `--out` it writes no images. Supply a **new** directory
+to save numbered PNGs in request order. The runner publishes that
+directory only on success, so a script error cannot leave half a batch.
+An optional `--script` runs
 once at the initial size. The runner reuses the visible state and
 resizes the same view. JavaScript failures remain errors. Potential
 layout issues are advisory because a control can intentionally overflow.
 Use a normal snapshot at the reported size for visual confirmation.
 
-Each `layouts` row counts controls and missing labels. `issues` contains
+Each `layouts` row counts controls and missing labels. Use `--fields
+layout` for the same report on a single snapshot. `issues` contains
 up to eight suspected control defects with the affected surface and
 a control identifier. `omitted` counts additional findings. `scroll`
 records scrollable page bounds separately. For a player, `editor` gives
-the space remaining after its transport. These checks cannot interpret
-pixels inside WebGL or Canvas. See [test cases and limits](../verification/layout/README.md).
+the space remaining after its transport.
+
+Add `--canvas` to observe 2D text draws only during the test.
+`canvas_labels` counts examined labels across visible canvases. The
+runner reports likely collisions and clipped glyphs with a 1.5 CSS pixel
+tolerance. Check the PNG when a draw uses a mask, overlay, CSS transform
+or a shader. The helper does not read pixels or interpret WebGL scenes.
+`omitted` includes both extra findings and runs skipped by work limits.
+See [test cases and limits](../verification/layout/README.md).
 
 ## Capture a preview
 
@@ -73,13 +86,31 @@ gives the actual count. Without any replay options, a capture is static.
 
 ```sh
 ./wave web examples/Lumen.wave --out out/player.html
-./wave snapshot out/player.html --set depth=11 --out out/player.png --scale 1
+./wave snapshot out/player.html --set depth=11 --time 2 --canvas --out out/player.png --scale 1
 ./wave snapshot out/player.html --no-image --fields geometry.height,player.geometry.height,player.controls.label
 ```
 
 The PNG includes the actual transport. Width and height set the outer viewport. The editor often has less space, which varies with the responsive layout. `geometry`, `controls`, `--set` and `--script` still refer to the editor inside its iframe. `player` contains the surrounding document's geometry, controls and accessibility data. `--save report.json` includes bounds for every control and both viewports.
 
-Use trusted HTML from `wave web`. Playback stays suspended for this capture. To send measured display frames to an editor, pass the source `.wave` plus `--time`. To exercise the player's embedded DSP and audio transport, use `wave validate FILE --web out/player.html --play`.
+Use trusted HTML from `wave web`. Playback stays suspended for this capture. Use `--time` for offline replay of the first embedded loop or use a `.wave` source plus `--input` to supply a recording. To exercise the player's embedded DSP and audio transport, use `wave validate FILE --web out/player.html --play`.
+
+### Embedded audio
+
+With `--time` or `--history` a current player captures the decoded loop,
+tempo and selected control values, then runs its WebAssembly engine from
+reset. Replay uses the file rate, reads ahead by the kernel latency and
+feeds zeros only after EOF. The scope and peak values come from
+unclipped output before monitor gain. The test script runs in the editor
+after replay. Read `parent.WavePlayer.state.time` for the transport
+position, `audio_time_s` and `audio_updates` for the CLI checkpoint.
+The player stays paused and no sound is routed to a device.
+
+Choose an instant within the loop, up to 30 seconds, with up to 6 seconds
+of history. `--history` alone ends at its duration or one second,
+whichever is greater, clamped to the end of the file. Timed snapshots
+of older exports require rebuilding the HTML. For real transport
+transitions or file selection use `wave validate --web` with a
+[playback test](WEB.md).
 
 ## Test a range input
 

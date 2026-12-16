@@ -69,12 +69,20 @@ fn layout_summary(v: &Value) -> String {
     let sizes = array(&v["layouts"]);
     let mut lines = Vec::new();
     let mut checked = 0;
+    let mut drawn = None;
     for row in sizes {
         checked += row["checked"].as_u64().unwrap_or(0);
+        if let Some(count) = row["canvas_labels"].as_u64() {
+            *drawn.get_or_insert(0) += count;
+        }
         let issues = array(&row["issues"]);
         let labels = row["unlabeled"].as_u64().unwrap_or_default();
         let scroll = array(&row["scroll"]);
-        if issues.is_empty() && labels == 0 && scroll.is_empty() {
+        if issues.is_empty()
+            && labels == 0
+            && scroll.is_empty()
+            && row["omitted"].as_u64().unwrap_or(0) == 0
+        {
             continue;
         }
         let mut line = format!("{}×{}", row["width"], row["height"]);
@@ -97,6 +105,15 @@ fn layout_summary(v: &Value) -> String {
         sizes.len(),
         lines.len()
     );
+    if let Some(count) = drawn {
+        let _ = write!(out, "  {count} canvas labels");
+    }
+    if let Some(dir) = v["output"].as_str() {
+        let _ = write!(out, "  {dir}");
+    }
+    if let Some(t) = v["audio_time_s"].as_f64() {
+        let _ = write!(out, "  {t:.3}s");
+    }
     for line in lines {
         let _ = write!(out, "\n{line}");
     }
@@ -449,7 +466,7 @@ pub fn format(action: &Action, v: &Value) -> String {
         Ui { .. } | Web { .. } => dst(),
         Snapshot { .. } if v.get("layouts").is_some() => layout_summary(v),
         Snapshot { .. } => format!(
-            "{}  {}{}×{}  {} controls  {} unlabeled  {} errors{}{}",
+            "{}  {}{}×{}  {} controls  {} unlabeled  {} errors{}{}{}",
             if v["output"].is_null() {
                 "checked".to_owned()
             } else {
@@ -472,6 +489,22 @@ pub fn format(action: &Action, v: &Value) -> String {
                 format!("  {count} audio updates to {}s", f("audio_time_s"))
             } else {
                 String::new()
+            },
+            {
+                let row = &v["layout"];
+                let mut summary = String::new();
+                if let Some(count) = row["canvas_labels"].as_u64() {
+                    let _ = write!(summary, "  {count} canvas labels");
+                }
+                let issues =
+                    array(&row["issues"]).len() as u64 + row["omitted"].as_u64().unwrap_or(0);
+                if issues > 0 {
+                    let _ = write!(
+                        summary,
+                        "  {issues} layout findings (--fields layout.issues)"
+                    );
+                }
+                summary
             },
             if v["script"].is_null() {
                 String::new()

@@ -26,6 +26,8 @@ pub const VIEW: Files = files!(
     "ui/runner/run.sh",
     "ui/runner/page.js",
     "ui/runner/layout.js",
+    "ui/runner/canvas.js",
+    "ui/runner/replay.js",
     "ui/runner/play.js",
     "ui/runner/main.swift"
 );

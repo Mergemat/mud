@@ -129,6 +129,16 @@ fn shrink(v: &mut Value) {
                 map.remove("controls");
                 map.remove("values");
                 map.remove("screenshot");
+                if let Some(layout) = map.get_mut("layout").and_then(Value::as_object_mut) {
+                    let count = layout
+                        .get("issues")
+                        .and_then(Value::as_array)
+                        .map_or(0, Vec::len);
+                    let total =
+                        count as u64 + layout.get("omitted").and_then(Value::as_u64).unwrap_or(0);
+                    layout.retain(|k, _| k == "canvas_labels");
+                    layout.insert("findings".into(), json!(total));
+                }
                 if let Some(Value::Object(g)) = map.get_mut("geometry") {
                     g.retain(|k, _| {
                         matches!(

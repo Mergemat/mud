@@ -72,6 +72,8 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
     // Common notation and terminology. Resolve to a heading, keeping the
     // actual reference in the same Markdown the installed skill links to.
     let preferred = match key.as_str() {
+        "tail" | "tails" | "trim-tail" | "trim_tail" => "Echo tails",
+        "canvas" | "layout" | "sizes" => "Layouts",
         "hz" | "ms" | "db" | "float" | "bool" => "Units",
         "param" | "params" | "parameter" => "Parameter labels",
         "truepeak" | "true peak" | "true_peak_dbtp" | "dbtp" | "rms" => "Loudness",

@@ -80,10 +80,8 @@ p.resize(48)
 
 ## Save WAV
 
-The stock web player includes Save WAV. It snapshots controls and renders one pass from reset with the declared latency removed. It keeps the decoded frame count and rate without adding a tail. Bypass exports the original samples. The volume slider, listening clamp and current play position have no effect.
+The stock player renders from reset with latency removed and source length preserved. Bypass exports the original samples. Monitor gain, listening clamp and play position have no effect. Stereo float32 can exceed 0 dBFS. PCM and float WAVs keep their rate (8–192 kHz). Other decoded formats use 48 kHz. Use mono or stereo sources up to 24 million frames.
 
-For echoes, use `await parent.WavePlayer.render({tail: 12, trimTail: -90})` or pass the same options to `download`. The player adds 12 seconds of silence without changing the source. It searches that entire extension for the last sample above −90 dBFS in either channel, preserving 250 ms after it within the limit. No echo keeps the original length. Omit `trimTail` for a fixed duration. The frame cap includes the tail.
+In a transport, call `parent.WavePlayer.download()` on click or `await parent.WavePlayer.render()` for a Blob. For echoes pass `{tail: 12, trimTail: -90}` to either. This adds 12 seconds within the frame cap and searches the extension for the last sample above −90 dBFS on either side. It keeps up to another 250 ms. Omit `trimTail` for fixed length.
 
-The result is stereo float32, including peaks over 0 dBFS. PCM and float WAVs at 8–192 kHz keep their source rate. Browser-decoded formats use 48 kHz. Use mono or stereo recordings up to 24 million frames.
-
-From a custom transport call `parent.WavePlayer.download()` on click or `await parent.WavePlayer.render()` to receive the WAV Blob. Offline CLI equivalent for WAV input is `wave render Name.wave --input loop.wav --align --out wet.wav` with the same `--set` and `--bpm`.
+CLI equivalent `wave render Name.wave --input loop.wav --align --tail 12 --trim-tail -90 --out wet.wav`. Match `--set` and `--bpm`.

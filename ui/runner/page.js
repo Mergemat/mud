@@ -144,7 +144,7 @@
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   }
 
-  async function run(changes, test) {
+  async function run(changes, test, replay) {
     const wave = window.Wave;
     let script;
     if (!Array.isArray(wave?.params) || !wave.values ||
@@ -178,6 +178,10 @@
           }
           await paint();
         }
+        if (typeof replay === 'function') {
+          await replay();
+          await paint();
+        }
       } catch (error) { record("UI_BRIDGE", error); }
     }
     if (test && !errors.length) {
@@ -196,14 +200,22 @@
     if (errors.length) return JSON.stringify({ errors });
     return JSON.stringify({ ...inspect(), script, errors });
   }
-  async function player(changes) {
+  async function player(changes, seconds, history) {
     const editor = document.getElementById("editor")?.contentWindow;
     const child = editor?.__waveUITest;
     if (!child || !window.Wave || window.Wave !== editor.Wave || document.getElementById("play")?.disabled) {
       record("UI_PLAYER", "Wave player did not initialize its embedded editor and loop");
       return JSON.stringify({ errors });
     }
-    const report = JSON.parse(await child.run(changes, child.script));
+    let checkpoint;
+    const replay = history > 0 ? async () => {
+      checkpoint = await window.__waveUITest.replay(seconds, history);
+    } : null;
+    const report = JSON.parse(await child.run(changes, child.script, replay));
+    if (checkpoint) {
+      report.audio_time_s = checkpoint.time;
+      report.audio_updates = checkpoint.audio_updates;
+    }
     report.errors.push(...errors);
     const transport = document.getElementById('transport')?.contentWindow?.__waveUITest;
     const {geometry, accessibility, controls} = inspect();
@@ -215,13 +227,13 @@
     return JSON.stringify(report);
   }
 
-  async function layout(width, height, isPlayer) {
+  async function layout(width, height, isPlayer, resized) {
     const end = performance.now() + 1800;
     while (innerWidth !== width || innerHeight !== height) {
       if (performance.now() > end) throw Error('WebKit did not resize to ' + width + '×' + height);
       await new Promise(requestAnimationFrame);
     }
-    await paint();
+    if (resized) await paint();
     const surfaces = isPlayer
       ? [['editor', document.getElementById('editor')?.contentWindow], ['player', window],
          ['transport', document.getElementById('transport')?.contentWindow]]
@@ -232,7 +244,7 @@
         if (surface === 'editor') throw Error('Missing player editor');
         continue;
       }
-      if (view !== window) {
+      if (resized && view !== window) {
         await view.document.fonts.ready;
         if (view.innerWidth && view.innerHeight && view.frameElement.getClientRects().length)
           await new Promise(resolve => view.requestAnimationFrame(resolve));
@@ -242,16 +254,25 @@
       if (isPlayer && surface === 'editor') row.editor = {width: view.innerWidth, height: view.innerHeight};
       row.checked += found.checked;
       row.unlabeled += report.accessibility.unlabeled.length;
-      row.omitted += found.omitted;
-      for (const issue of found.issues) {
-        if (row.issues.length < 8) row.issues.push({surface, ...issue});
-        else row.omitted++;
+      function add(result) {
+        row.omitted += result.omitted;
+        for (const issue of result.issues) {
+          if (row.issues.length < 8) row.issues.push({surface, ...issue});
+          else row.omitted++;
+        }
+      }
+      add(found);
+      if (view.__waveUITest.canvas) {
+        const labels = view.__waveUITest.canvas();
+        row.canvas_labels = (row.canvas_labels || 0) + labels.checked;
+        add(labels);
       }
       if (report.geometry.overflowX || report.geometry.overflowY) {
         (row.scroll ??= []).push({surface, width:report.geometry.scrollWidth, height:report.geometry.scrollHeight});
       }
     }
-    const failures = surfaces.flatMap(([,view]) => view?.__waveUITest?.errors || []);
+    const failures = surfaces.flatMap(([surface,view]) =>
+      (view?.__waveUITest?.errors || []).map(error => ({ ...error, surface, width, height })));
     return failures.length ? {errors:failures} : row;
   }
   Object.defineProperty(window, "__waveUITest", { value: { run, player, errors, inspect, layout } });

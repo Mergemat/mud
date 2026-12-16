@@ -7,7 +7,7 @@ typealias JSON = [String: Any]
 let usage = """
 Usage: ui/runner/run.sh EDITOR.html [--out PNG] [--width N] [--height N] [--scale 1|2]
        [--set id=value ...] [--script FILE.js] [--timeout SECONDS]
-       ui/runner/run.sh EDITOR.html [--player] --sizes 640x400,900x560
+       ui/runner/run.sh EDITOR.html [--player] --sizes 640x400,900x560 [--canvas] [--shots DIR]
        ui/runner/run.sh PLAYER.html --player [--width N] [--height N] [--out FILE.png]
        ui/runner/run.sh PLAYER.html --play [--script FILE.js [--timeline]]
 Render a Wave preview in a private WKWebView. Default viewport 900 x 560, timeout 15 s.
@@ -50,6 +50,10 @@ struct Options {
     var width = 900
     var height = 560
     var sizes: [(Int, Int)] = []
+    var shots: URL?
+    var canvas = false
+    var replayTime: Double?
+    var history: Double?
     var scale = 2
     var timeout = 15.0
     var play = false
@@ -91,6 +95,14 @@ struct Options {
                 }
                 exportWAV[arg == "--export-input" ? "input" : "reference"] = data.base64EncodedString()
             case "--player": player = true
+            case "--shots": shots = URL(fileURLWithPath: value(), isDirectory: true)
+            case "--canvas": canvas = true
+            case "--time", "--history":
+                let maxTime = arg == "--time" ? 30.0 : 6.0
+                guard let t = Double(value()), t > 0, t <= maxTime else {
+                    fail("UI_USAGE", "Expected positive \(arg) up to \(maxTime) seconds")
+                }
+                if arg == "--time" { replayTime = t } else { history = t }
             case "--sizes":
                 for item in value().components(separatedBy: ",") {
                     let size = item.components(separatedBy: "x")
@@ -140,6 +152,12 @@ struct Options {
         if timeline && (!play || script == nil) {
             fail("UI_USAGE", "--timeline requires --play and --script")
         }
+        if shots != nil && sizes.isEmpty { fail("UI_USAGE", "--shots requires --sizes") }
+        if canvas && play { fail("UI_USAGE", "--canvas is for snapshot checks") }
+        if history != nil || replayTime != nil {
+            if !player { fail("UI_USAGE", "HTML replay requires --player") }
+            if history == nil { history = 0.2 }
+        }
         if let first = sizes.first {
             if play || output != nil { fail("UI_USAGE", "--sizes cannot be used with --play or --out") }
             (width, height) = first
@@ -164,8 +182,13 @@ struct Options {
         let playJS = URL(fileURLWithPath: pageJS).deletingLastPathComponent().appendingPathComponent("play.js")
         let parameter = timeline ? "WaveTest" : ""
         test = script.map { testFunction(read($0), path: $0, parameter: parameter) }
-        let layout = sizes.isEmpty ? nil : read(playJS.deletingLastPathComponent().appendingPathComponent("layout.js").path)
-        probe = [read(play ? playJS.path : pageJS), layout, bridge.map(read)]
+        func helper(_ name: String) -> String {
+            read(playJS.deletingLastPathComponent().appendingPathComponent(name).path)
+        }
+        let layout = play ? nil : helper("layout.js")
+        let labels = canvas ? helper("canvas.js") : nil
+        let replay = history == nil ? nil : "if (window === top) {\n" + helper("replay.js") + "\n}"
+        probe = [read(play ? playJS.path : pageJS), layout, labels, replay, bridge.map(read)]
             .compactMap { $0 }.joined(separator: "\n")
     }
 }
@@ -295,37 +318,49 @@ final class RenderWindow: NSWindow {
                 // Root the promise for WebKit even if a buggy test never resolves it.
                 """
                 const harness = window.__waveUITest;
-                harness.pending = \(options.player ? "harness.player(changes)" : "harness.run(changes, harness.script, exportWAV)");
+                harness.pending = \(options.player ? "harness.player(changes, seconds || null, history)" : options.play ? "harness.run(changes, harness.script, exportWAV)" : "harness.run(changes, harness.script)");
                 return await harness.pending;
                 """,
-                arguments: ["changes": options.changes, "exportWAV": options.exportWAV], contentWorld: .page)
+                arguments: ["changes": options.changes, "exportWAV": options.exportWAV,
+                            "seconds": options.replayTime ?? 0, "history": options.history ?? 0], contentWorld: .page)
             guard let string = raw as? String,
                   var report = try JSONSerialization.jsonObject(with: Data(string.utf8)) as? JSON,
                   let errors = report["errors"] as? [JSON] else {
                 fail("UI_JSON", "The editor did not return a JSON report")
             }
             if !errors.isEmpty { reportFailure(errors) }
-            if !options.sizes.isEmpty {
-                // Reuse the same document and replay. Only layout and hit tests
-                // repeat. A scripted interaction runs once at the first size.
+            if !options.play {
+                // Resize the same document after its single replay and script.
+                // Keep the named images outside the JSON result.
+                let batch = !options.sizes.isEmpty
+                let targets = batch ? options.sizes : [(options.width, options.height)]
                 var rows = [JSON]()
-                for (w,h) in options.sizes {
+                for (index, (w,h)) in targets.enumerated() {
                     stage = "checking layout at \(w)×\(h)"
-                    window.setContentSize(NSSize(width: w, height: h))
+                    if batch { window.setContentSize(NSSize(width: w, height: h)) }
                     let value = try await view.callAsyncJavaScript(
-                        "return await window.__waveUITest.layout(width, height, player)",
-                        arguments: ["width": w, "height": h, "player": options.player], contentWorld: .page)
-                    guard let row = value as? JSON else { fail("UI_JSON", "Missing layout report") }
+                        "return await window.__waveUITest.layout(width, height, player, resized)",
+                        arguments: ["width": w, "height": h, "player": options.player,
+                                    "resized": batch], contentWorld: .page)
+                    guard var row = value as? JSON else { fail("UI_JSON", "Missing layout report") }
                     if let errors = row["errors"] as? [JSON], !errors.isEmpty { reportFailure(errors) }
+                    if let dir = options.shots {
+                        let name = String(format:"%02d-%dx%d.png", index+1, w, h)
+                        _ = try await capture(dir.appendingPathComponent(name), width: w, height: h)
+                        row["image"] = name
+                    }
                     rows.append(row)
                 }
-                var summary: JSON = ["layouts": rows, "errors": []]
-                summary["script"] = report["script"]
-                report = summary
+                if batch {
+                    report = report.filter { ["script", "audio_time_s", "audio_updates", "errors"].contains($0.key) }
+                    report["layouts"] = rows
+                } else {
+                    report["layout"] = rows.first
+                }
             }
             if let output = options.output {
                 stage = "capturing the editor"
-                report["screenshot"] = try await capture(output)
+                report["screenshot"] = try await capture(output, width: options.width, height: options.height)
                 report["output"] = output.path
             }
             finish(report)
@@ -364,13 +399,13 @@ final class RenderWindow: NSWindow {
         finish(["errors": diagnostics])
     }
 
-    func capture(_ output: URL) async throws -> JSON {
+    func capture(_ output: URL, width: Int, height: Int) async throws -> JSON {
         let config = WKSnapshotConfiguration()
         config.rect = view.bounds
         // Snapshot size is measured in points against a 2x backing store.
         // Keep layout, viewport, WebGL rendering and script coordinates intact.
-        let half = options.scale == 1 && options.width % 2 == 0 && options.height % 2 == 0
-        if half { config.snapshotWidth = NSNumber(value: options.width / 2) }
+        let half = options.scale == 1 && width % 2 == 0 && height % 2 == 0
+        if half { config.snapshotWidth = NSNumber(value: width / 2) }
         config.afterScreenUpdates = true
         let image: NSImage
         do { image = try await view.takeSnapshot(configuration: config) }
@@ -378,7 +413,7 @@ final class RenderWindow: NSWindow {
         guard let source = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             fail("UI_SNAPSHOT", "WebKit returned no bitmap")
         }
-        let w = options.width * options.scale, h = options.height * options.scale
+        let w = width * options.scale, h = height * options.scale
         let pixels: CGImage
         if source.width == w && source.height == h {
             pixels = source
@@ -403,7 +438,7 @@ final class RenderWindow: NSWindow {
         }
         // A frame callback can throw while the snapshot is being taken.
         let errors = try await view.evaluateJavaScript(options.player
-            ? "window.__waveUITest.errors.concat(document.getElementById('editor').contentWindow.__waveUITest.errors)"
+            ? "window.__waveUITest.errors.concat(...['editor','transport'].map(id => document.getElementById(id)?.contentWindow?.__waveUITest?.errors || []))"
             : "window.__waveUITest.errors")
         if let failures = errors as? [JSON], !failures.isEmpty { reportFailure(failures) }
         do {

@@ -162,7 +162,12 @@ class Validation(unittest.TestCase):
         raw = subprocess.check_output([*command, "--no-image", "--fields",
                                        "values.depth,player.controls.0.role"], env=self.env)
         self.assertIn(b"button", raw)
-        for extra in [["--time", "1"], ["--set", "missing=1"], ["--set", "depth=500"]]:
+        check = json.loads(subprocess.check_output([*command, "--no-image", "--time", "0.1",
+                                      "--fields", "audio_time_s,audio_updates,script"], env=self.env))
+        self.assertEqual(check['audio_time_s'], 0.1)
+        self.assertEqual(check['audio_updates'], 3)
+        self.assertEqual(check['script'][-1], 12)
+        for extra in [["--time", "1"], ["--time", "31"], ["--bpm", "80"], ["--history", "7"], ["--set", "missing=1"], ["--set", "depth=500"]]:
             failure = subprocess.run([*command, "--no-image", *extra], env=self.env, capture_output=True)
             self.assertNotEqual(failure.returncode, 0)
         js.write_text("throw Error('test body in player')")

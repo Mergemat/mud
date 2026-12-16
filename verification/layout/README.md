@@ -4,6 +4,8 @@ Run the regression on macOS from the project root.
 
 ```sh
 node verification/layout/check.cjs target/release/wave
+node verification/layout/replay.cjs target/release/wave
+node verification/layout/canvas.cjs
 python3 -B verification/layout/measure.py --wave target/release/wave
 ```
 
@@ -49,3 +51,20 @@ snapshot to review each flagged state and the editor's rendered graphics.
 checks the same number of controls and records wall time and CLI output
 bytes for each. The repeated layout retains script state and history,
 so tests cover resizing as well as initial size. See [measurements](../../reports/layout-speed.json).
+
+The CLI check also exercises duplicate sizes, image dimensions and naming,
+a resize error on the second frame, and refused overwrites. `replay.cjs`
+injects the same scripts into WebKit and Chromium to compare time, clocks,
+four analysis channels, scope and peak with an aligned native reference at
+191,999 Hz with 8,448 samples of delay. It also checks the full six-second
+Trace history. `canvas.cjs` exercises text alignment and rotation, DPR,
+clipping, redraws and work limits. To replay the original regressions give
+it three HTML paths in order, current Trace, old Trace and old Lumen.
+
+The optional Canvas helper records the latest ordinary 2D text runs per
+visible canvas. It estimates transformed ink rectangles using TextMetrics.
+It skips explicit clip paths, invisible or masked draws and nearly identical
+overprints. Image replacement, complex compositing, CSS transformations,
+different overlapping canvas elements and text drawn by shaders need human
+review. Limits are 512 text runs per canvas, 2,048 per document and 16,384
+candidate comparisons. `omitted` includes work skipped at these limits.

@@ -183,6 +183,11 @@ pub fn build(c: &Compiled, out: &Path) -> Result<Value> {
     )
 }
 
+// Use the same demo level in the player and standalone snapshot.
+fn demo_loop() -> Result<Audio> {
+    Audio::generate("demo", 10., 48000, 1000., 0.5, 1)
+}
+
 pub fn web(
     c: &Compiled,
     out: &Path,
@@ -199,7 +204,7 @@ pub fn web(
     }
     let wav = tmp.path().join("loop.wav");
     if inputs.is_empty() {
-        Audio::generate("demo", 10., 48000, 1000., 0.45, 1)?.write(&wav)?;
+        demo_loop()?.write(&wav)?;
     } else {
         let mut names = Vec::with_capacity(inputs.len());
         let mut frames = 0;
@@ -251,14 +256,18 @@ pub fn web(
 
 #[derive(clap::Args)]
 pub struct Capture {
-    #[arg(long, default_value = "out/editor.png")]
-    out: PathBuf,
+    /// Single PNG (default out/editor.png), or a new directory with --sizes
+    #[arg(long)]
+    out: Option<PathBuf>,
     /// Run scripts, layout and accessibility checks without producing a PNG
     #[arg(long, conflicts_with_all = ["out","scale"])]
     no_image: bool,
-    /// Inspect controls at up to 12 sizes in one session, e.g. 640x400,900x560. No PNG.
-    #[arg(long, conflicts_with_all = ["out","scale","width","height"])]
+    /// Check controls at up to 12 sizes in one session, e.g. 640x400,900x560. Use --out DIR for PNGs.
+    #[arg(long, conflicts_with_all = ["width","height"])]
     sizes: Option<String>,
+    /// Check visible Canvas 2D labels for possible overflow and overlap
+    #[arg(long)]
+    canvas: bool,
     /// Output pixels per CSS pixel. Use 1 for a smaller image at the same layout
     #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u32).range(1..=2))]
     scale: u32,
@@ -344,7 +353,18 @@ fn run_ui(cmd: &mut Command, input: &Path, script: Option<&Path>) -> Result<Valu
         message = message.replace(page, &file.to_string_lossy());
     }
     if message == "Script error." && test.is_none() {
-        message.push_str(" WebKit hid the frame location. Run wave snapshot on the .wave source to check its view.");
+        message.push_str(if cmd.get_args().any(|arg|arg=="--player") {
+            " WebKit hid the frame location. Run wave snapshot on the .wave source to check its view."
+        } else {
+            " WebKit hid the source location. Use console.error or console.assert in event handlers."
+        });
+    }
+    if let (Some(width), Some(height), Some(surface)) = (
+        error["width"].as_u64(),
+        error["height"].as_u64(),
+        error["surface"].as_str(),
+    ) {
+        message = format!("{surface} at {width}×{height}: {message}");
     }
     if message.len() > 512 {
         message.truncate(message.floor_char_boundary(509));
@@ -367,7 +387,13 @@ pub fn snapshot(
     script: Option<&Path>,
     replay: &Replay,
 ) -> Result<Value> {
-    let out = (!capture.no_image && capture.sizes.is_none()).then_some(capture.out.as_path());
+    let out = (!capture.no_image && capture.sizes.is_none()).then_some(
+        capture
+            .out
+            .as_deref()
+            .unwrap_or(Path::new("out/editor.png")),
+    );
+    let mut images = None;
     if let Some(sizes) = &capture.sizes {
         let mut count = 0;
         for size in sizes.split(',') {
@@ -379,6 +405,20 @@ pub fn snapshot(
                         .all(|x| x.parse::<u32>().is_ok_and(|v| (1..=4096).contains(&v)))),
                 "use --sizes 640x400,900x560 (up to 12 viewports, 1..4096 CSS px each)"
             );
+        }
+        if let Some(path) = capture.out.as_deref() {
+            ensure!(
+                fs::symlink_metadata(path).is_err(),
+                "--sizes --out needs a new directory"
+            );
+            let parent = parent_dir(path);
+            fs::create_dir_all(parent)?;
+            images = Some((
+                path,
+                tempfile::Builder::new()
+                    .prefix(".wave-shots-")
+                    .tempdir_in(parent)?,
+            ));
         }
     }
     if let Some(dest) = out {
@@ -409,9 +449,16 @@ pub fn snapshot(
     let dir;
     let page = if player {
         ensure!(
-            !simulate,
-            "Use the .wave source for --time, --input, --history or --bpm. HTML previews use the embedded loop."
+            replay.input.is_none() && replay.bpm.is_none(),
+            "HTML players use the embedded loop and tempo. For --input or --bpm use the .wave source."
         );
+        if simulate {
+            ensure!(
+                replay.time.is_none_or(|t| t > 0. && t <= 30.),
+                "HTML replay needs --time above 0 and at most 30 seconds"
+            );
+            replay.display_history()?;
+        }
         source = file.canonicalize()?;
         source.clone()
     } else {
@@ -460,18 +507,43 @@ pub fn snapshot(
             .arg("--scale")
             .arg(capture.scale.to_string());
     }
+    if let Some((_, dir)) = &images {
+        cmd.arg("--shots")
+            .arg(dir.path())
+            .arg("--scale")
+            .arg(capture.scale.to_string());
+    }
+    if capture.canvas {
+        cmd.arg("--canvas");
+    }
     if let Some(bridge) = bridge {
         cmd.arg("--bridge").arg(bridge);
     } else {
         cmd.arg("--player");
+        if simulate {
+            cmd.arg("--history")
+                .arg(replay.display_history()?.to_string());
+            if let Some(t) = replay.time {
+                cmd.arg("--time").arg(t.to_string());
+            }
+        }
     }
-    if count > 60 {
+    if count > 60 || (player && simulate) || images.is_some() {
         cmd.arg("--timeout").arg("45");
     }
     for s in sets {
         cmd.arg("--set").arg(s);
     }
     let mut v = run_ui(&mut cmd, &source, script)?;
+    if let Some((path, dir)) = images {
+        ensure!(
+            fs::symlink_metadata(path).is_err(),
+            "snapshot directory already exists"
+        );
+        fs::rename(dir.path(), path).context("publishing snapshots")?;
+        v["output"] = json!(path);
+        v["scale"] = json!(capture.scale);
+    }
     if let Some(time) = at {
         v["audio_time_s"] = json!(time);
         v["audio_updates"] = json!(count);
@@ -487,27 +559,33 @@ pub struct Replay {
     /// Run the processor and send real analyzer frames from a WAV
     #[arg(long)]
     pub input: Option<std::path::PathBuf>,
-    /// End time of the display in seconds. Without --input uses the demo
+    /// End time in seconds. Uses the embedded loop for HTML or the demo for .wave without --input
     #[arg(long)]
     time: Option<f64>,
     /// Replay up to 6 seconds of analyzer history (default 0.2 s)
     #[arg(long)]
     history: Option<f64>,
 }
+impl Replay {
+    fn display_history(&self) -> Result<f64> {
+        let history = self.history.unwrap_or(0.2);
+        ensure!(
+            history > 0. && history <= 6.,
+            "history must be greater than zero and at most 6 seconds"
+        );
+        Ok(history)
+    }
+}
 fn frames(c: &Compiled, sets: &[String], replay: &Replay) -> Result<(Value, f64)> {
     use base64::{Engine, engine::general_purpose::STANDARD};
-    let history = replay.history.unwrap_or(0.2);
-    ensure!(
-        history > 0. && history <= 6.,
-        "history must be greater than zero and at most 6 seconds"
-    );
+    let history = replay.display_history()?;
     // State depends on all preceding samples. Read only that prefix plus
     // the lookahead needed for the last latency-compensated display frame.
     let duration = replay.time.unwrap_or(history.max(1.));
     let mut dry = if let Some(file) = &replay.input {
         Audio::read_region(file, 0., Some(duration), |_, _| (0, c.latency_samples))?.0
     } else {
-        Audio::generate("demo", 10., 48000, 1000., 0.5, 1)?
+        demo_loop()?
     };
     let requested = crate::audio::num_frames(duration, dry.rate)?;
     ensure!(

@@ -124,7 +124,7 @@ function native() {
     const result = JSON.parse(output);
     assert.equal(result.ok,true);
     assert.deepEqual(result.errors,[]);
-    assert.equal(result.output,undefined);
+    if (!extra.includes('--out')) assert.equal(result.output,undefined);
     return result;
   }
   const fixture = path.join(temp,'Layout.wave');
@@ -147,6 +147,28 @@ function native() {
                                  {cwd:root, env, encoding:'utf8', stdio:'pipe', timeout:30000}),
                   e=>/sizes/i.test(e.stderr));
   }
+  const dir = path.join(temp, 'frames');
+  const result = matrix(fixture,'640x400,601x301,640x400',['--canvas','--scale','1','--out',dir]);
+  assert.equal(result.scale,1);
+  assert.equal(result.output,dir);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['01-640x400.png','02-601x301.png','03-640x400.png']);
+  for (const row of result.layouts) {
+    const data=fs.readFileSync(path.join(dir,row.image));
+    assert.equal(data.readUInt32BE(16),row.width);
+    assert.equal(data.readUInt32BE(20),row.height);
+    assert.ok(row.canvas_labels>=0);
+  }
+  for (const extra of [['--out',dir],['--height','510'],['--width','840'],
+                      ['--no-image','--out',path.join(temp,'none')]]) {
+    assert.throws(()=>execFileSync(wave,['snapshot',fixture,'--sizes','801x501',...extra],
+                      {cwd:root,env,encoding:'utf8',stdio:'pipe',timeout:30000}));
+  }
+  const crash = path.join(temp,'crash.js');
+  const partial = path.join(temp,'partial');
+  fs.writeFileSync(crash, 'addEventListener("resize", () => { if(innerWidth<500) console.error("On resize"); }); return true;');
+  assert.throws(()=>execFileSync(wave,['snapshot',fixture,'--sizes','640x400,340x400','--script',crash,'--out',partial],
+                    {cwd:root,env,encoding:'utf8',stdio:'pipe',timeout:30000}),e=>e.stderr.includes('On resize') && e.stderr.includes('340×400'));
+  assert.ok(!fs.existsSync(partial));
   const counts = {};
   for (const name of ['Trim','Trace','Lumen','Parallax']) {
     counts[name] = sizes.map(size => {

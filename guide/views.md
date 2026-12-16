@@ -60,15 +60,15 @@ Use `Wave.onSpectrum` for a live input/output frequency plot, or `Wave.onAudio` 
 
 - Use `wave ui FILE --out out/view.html` for a generated preview with the bridge embedded or `wave web FILE --out out/play.html` for audio. `wave snapshot FILE --set id=0.5 --out out/view.png` checks the editor in WebKit. Use `--script test.js` to run an async JavaScript body and return a JSON value. Throw to fail. `--width` and `--height` set the viewport.
 
-For the whole player use `wave snapshot out/play.html --out out/player.png`. This includes the transport. `geometry` and `--script` target the embedded editor. `player.geometry` describes the full viewport. Use a `.wave` source with `--time` to replay audio.
+For the whole player use `wave snapshot out/play.html --out out/player.png`. This includes the transport. `geometry` and `--script` target the embedded editor. `player.geometry` describes the full viewport. On either input, `--time 2` replays the audio before the test runs. HTML uses the first embedded loop and tempo, up to 30 seconds. Use a `.wave` source for `--input` and `--bpm`.
 
 Open only trusted views. Static previews have no upstream audio or host automation.
 
 ## Layouts
 
-`wave snapshot Name.wave --sizes 640x400,900x560,1440x900` checks the same editor at several sizes in WebKit. For a player use `wave snapshot Name.html --sizes 390x740,960x640`. No PNG. Add `--time 2` on a .wave file to measure after replay. An optional `--script test.js` runs once at the initial size.
+`wave snapshot Name.html --time 2 --canvas --sizes 390x690,640x500,900x600` checks up to 12 sizes in one WebKit session. Works on `Name.wave` too. The replay and optional `--script test.js` run once at the first size. No images unless you add `--out new-directory --scale 1`.
 
-Use `--fields layouts.issues` for suspected clipping, overlap and text overflow. Scroll and unlabeled counts are separate. These are hints. Canvas pixels, closed shadow roots and hidden pages need visual inspection. To see a flagged size use `--width 640 --height 400 --scale 1 --out check.png`.
+Use `--fields layouts.issues` for suspected clipping, overlap or text overflow. Single size uses `--fields layout.issues`. Scroll and unlabeled counts are separate. `--canvas` includes visible Canvas 2D labels. These are hints. Custom clip paths, WebGL, images, closed shadow roots and intentional overlaps need visual judgment. Inspect one size with `--width 640 --height 400 --scale 1 --out check.png`.
 
 ## Wave.onSpectrum
 
@@ -106,7 +106,7 @@ WebGL fragment and vertex shaders, 3D geometry and audio-driven uniforms are sup
 
 ## Replay
 
-`wave snapshot FILE --input dry.wav --time 1.5 --bpm 90 --out reactive.png` renders the actual kernel and replays recent frames ending at 1.5s before capture. For a first look use `--scale 1` (900×560) to keep the layout with a quarter of the pixels. The default `--scale 2` captures 1800×1120. Use `--no-image --script check.js --fields script,errors` to run a test without writing an image. Use `--time` alone to drive the editor from the built-in demo. Use `--history 3` to feed a scrolling analyzer 90 updates at 48 kHz (default 0.2 s, limit 6 s). `--script check.js` runs afterward and can return JSON or throw.
+`wave snapshot FILE --input dry.wav --time 1.5 --bpm 90 --out reactive.png` renders the actual kernel and replays recent frames ending at 1.5s before capture. For a first look use `--scale 1` (900×560) to keep the layout with a quarter of the pixels. The default `--scale 2` captures 1800×1120. Use `--no-image --script check.js --fields script,errors` to run a test without writing an image. Use `--time` alone for the demo or an HTML player’s own loop. Use `--history 3` to feed a scrolling analyzer 90 updates at 48 kHz (default 0.2 s, limit 6 s). `--script check.js` runs afterward and can return JSON or throw.
 
 For a tested `check.js` use `wave guide interactions`. For a numeric field see `wave guide entry`.
 
