@@ -107,8 +107,9 @@ The aligned ten-second Lumen recording was byte-identical across all
 
 These are bounded fixtures. The broader [web suite](WEB.md) exercises
 different inputs and tolerances. Read [performance](BENCH.md) for the
-single missed deadline in the full callback matrix and
-[host timing](../verification/host/EDITORS.md) for wake-up delays with
+single missed deadline in the individual DSP matrix,
+[the multitrack test](../verification/host/CHAIN.md) for overload at
+192 kHz with small buffers and [host timing](../verification/host/EDITORS.md) for wake-up delays with
 editors open. The [author trials](AGENTS.md) and [context audit](CONTEXT.md)
 separate individual CLI replies from the cost of producing a complete effect.
 

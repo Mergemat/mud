@@ -131,9 +131,27 @@ struct TempoSource final : AudioPlayHead
     PositionInfo state;
 };
 
+static PluginDescription discover(AudioPluginFormat& format, const var& job)
+{
+    const String target = job["target"].toString();
+    if (job.hasProperty("factory")) loadLocalAU(job);
+    OwnedArray<PluginDescription> found;
+    format.findAllTypesForFile(found, target);
+    check(found.size() == 1, "Expected exactly one loadable effect at " + target
+          + (target.startsWith("AudioUnit:") ? " (check AU registration)" : ""));
+    const auto& desc = *found[0];
+    check(desc.name == job["name"].toString() && desc.manufacturerName == "Wave" && !desc.isInstrument,
+          "Wrong effect: " + desc.manufacturerName + " " + desc.name);
+    return desc;
+}
+
+#include "Chain.h"
+
 static void verify(const File& jobFile, DynamicObject& results)
 {
     const auto job = JSON::parse(jobFile);
+    if (job.hasProperty("chain"))
+        return measureChain(jobFile.getParentDirectory(), job, results);
     const int rate = job["rate"], frames = job["frames"], block = job["block"];
     const int editFrame = job["edit_frame"], latency = job["expected_latency"];
     const auto* params = job["parameters"].getArray();
@@ -162,14 +180,7 @@ static void verify(const File& jobFile, DynamicObject& results)
     AudioUnitPluginFormatHeadless au;
     const String target = job["target"].toString();
     AudioPluginFormat& format = target.startsWith("AudioUnit:") ? static_cast<AudioPluginFormat&>(au) : vst;
-    if (job.hasProperty("factory")) loadLocalAU(job);
-    OwnedArray<PluginDescription> found;
-    format.findAllTypesForFile(found, target);
-    check(found.size() == 1, "Expected exactly one loadable effect at " + target
-          + (target.startsWith("AudioUnit:") ? " (check AU registration)" : ""));
-    const auto& desc = *found[0];
-    check(desc.name == job["name"].toString() && desc.manufacturerName == "Wave" && !desc.isInstrument,
-          "Wrong effect: " + desc.manufacturerName + " " + desc.name);
+    const auto desc = discover(format, job);
     results.setProperty("juce", SystemStats::getJUCEVersion());
     results.setProperty("version", desc.version);
     results.setProperty("format", format.getName());

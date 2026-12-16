@@ -193,6 +193,16 @@ time spent in the plugin, worker start delay, editor overhead, exact monitor
 coverage and C++ allocation events. A zero result in one test does not
 establish that an arbitrary session will be glitch-free.
 
+### Full plugin chains
+
+The [serial host benchmark](../verification/host/CHAIN.md) runs five
+actual plugins on each of up to eight tracks. At 48 kHz and 128 frames,
+40 instances averaged 129.48 µs for VST3 and 131.90 µs for AU. Every
+measured block fit the 2,666.67 µs budget. At 192 kHz and 32 frames,
+concurrent FFT work exceeded the budget roughly every sixteenth block
+despite a low mean. The paired test measures how much `spread` helps
+and what remains at 64 and 128 frames.
+
 ### Reducing long spectral calls
 
 For the [paired schedule measurement](../reports/deadlines.json) we used

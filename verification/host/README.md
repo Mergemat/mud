@@ -1,5 +1,7 @@
 # Black-box host checks for packaged examples
 
+For CPU time and deadline measurements with up to 40 simultaneous plugins, see the [serial host benchmark](CHAIN.md).
+
 Run on Apple Silicon macOS from the Wave project root. This uses Python 3, Command Line Tools, the project's `.tools/JUCE` checkout with `juce_audio_processors_headless`, and `.tools/py/bin/{cmake,ninja}`. The probe only links JUCE hosting and audio file modules. It never opens an editor, DAW or audio device.
 
 ## Run

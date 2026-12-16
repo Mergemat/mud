@@ -1,0 +1,262 @@
+{
+  "ok": true,
+  "wave_sha256": "e82a512744f16d5d72baed815797d5ee411e0f8e43e73eca7e6d0d82a2696a38",
+  "spread_kernel_hash": "cedd2b823caa37e94b2974be3a12622badadfd92255ec3da20bf2256f91832f2",
+  "extra_latency": 64,
+  "rate": 192000,
+  "tracks": 8,
+  "bpm": 96,
+  "seconds": 10,
+  "passes": 3,
+  "aligned_first_stage_frames": 15359488,
+  "results": [
+    {
+      "format": "vst3",
+      "block": 32,
+      "mode": "stock",
+      "deadline_us": 166.6667,
+      "samples": 92160000,
+      "max_abs": 0.0,
+      "calls": 175500,
+      "wall_us": {
+        "mean": 36.1464,
+        "p99": 210.625,
+        "p999": 230.75,
+        "maximum": 748.25,
+        "over": 10977
+      },
+      "cpu_us": {
+        "mean": 36.2525,
+        "p99": 210.791,
+        "p999": 223.167,
+        "maximum": 379.625,
+        "over": 10972
+      },
+      "cpu_mean_by_block_end_modulo_512_us": [
+        209.694,
+        25.102,
+        24.659,
+        24.664,
+        24.657,
+        24.642,
+        24.609,
+        24.627,
+        24.643,
+        24.649,
+        24.637,
+        24.629,
+        24.619,
+        24.81,
+        24.724,
+        24.638
+      ],
+      "wall_over_at_phase_zero": 10971,
+      "over_both": 10972,
+      "cpu_at_max_wall_us": 92.541
+    },
+    {
+      "format": "vst3",
+      "block": 32,
+      "mode": "spread",
+      "deadline_us": 166.6667,
+      "samples": 92160000,
+      "max_abs": 0.0,
+      "calls": 175500,
+      "wall_us": {
+        "mean": 37.6775,
+        "p99": 114.5,
+        "p999": 131.292,
+        "maximum": 413.625,
+        "over": 31
+      },
+      "cpu_us": {
+        "mean": 37.8046,
+        "p99": 114.666,
+        "p999": 127.208,
+        "maximum": 413.916,
+        "over": 26
+      },
+      "cpu_mean_by_block_end_modulo_512_us": [
+        61.754,
+        106.973,
+        113.282,
+        24.968,
+        24.826,
+        24.829,
+        24.794,
+        24.777,
+        24.803,
+        24.82,
+        24.803,
+        24.808,
+        24.811,
+        24.962,
+        24.856,
+        24.812
+      ],
+      "wall_over_at_phase_zero": 3,
+      "over_both": 26,
+      "cpu_at_max_wall_us": 413.916
+    },
+    {
+      "format": "vst3",
+      "block": 64,
+      "mode": "stock",
+      "deadline_us": 333.3333,
+      "samples": 92160000,
+      "max_abs": 0.0,
+      "calls": 87750,
+      "wall_us": {
+        "mean": 69.4709,
+        "p99": 248.833,
+        "p999": 287.417,
+        "maximum": 747.583,
+        "over": 37
+      },
+      "cpu_us": {
+        "mean": 69.5892,
+        "p99": 248.334,
+        "p999": 285.208,
+        "maximum": 747.792,
+        "over": 35
+      },
+      "cpu_mean_by_block_end_modulo_512_us": [
+        235.524,
+        45.933,
+        45.723,
+        45.817,
+        45.869,
+        45.963,
+        45.86,
+        45.986
+      ],
+      "wall_over_at_phase_zero": 37,
+      "over_both": 35,
+      "cpu_at_max_wall_us": 747.792
+    },
+    {
+      "format": "au",
+      "block": 32,
+      "mode": "stock",
+      "deadline_us": 166.6667,
+      "samples": 92160000,
+      "max_abs": 0.0,
+      "calls": 175500,
+      "wall_us": {
+        "mean": 38.1576,
+        "p99": 224.083,
+        "p999": 252.292,
+        "maximum": 650.583,
+        "over": 10971
+      },
+      "cpu_us": {
+        "mean": 38.286,
+        "p99": 224.208,
+        "p999": 251.125,
+        "maximum": 650.833,
+        "over": 10971
+      },
+      "cpu_mean_by_block_end_modulo_512_us": [
+        216.67,
+        26.802,
+        26.278,
+        26.315,
+        26.382,
+        26.427,
+        26.436,
+        26.388,
+        26.407,
+        26.377,
+        26.405,
+        26.369,
+        26.342,
+        26.446,
+        26.28,
+        26.214
+      ],
+      "wall_over_at_phase_zero": 10971,
+      "over_both": 10971,
+      "cpu_at_max_wall_us": 650.833
+    },
+    {
+      "format": "au",
+      "block": 32,
+      "mode": "spread",
+      "deadline_us": 166.6667,
+      "samples": 92160000,
+      "max_abs": 0.0,
+      "calls": 175500,
+      "wall_us": {
+        "mean": 40.2361,
+        "p99": 124.583,
+        "p999": 170.958,
+        "maximum": 546.875,
+        "over": 238
+      },
+      "cpu_us": {
+        "mean": 40.3501,
+        "p99": 124.667,
+        "p999": 169.0,
+        "maximum": 434.458,
+        "over": 213
+      },
+      "cpu_mean_by_block_end_modulo_512_us": [
+        65.331,
+        111.589,
+        118.78,
+        27.12,
+        26.896,
+        26.873,
+        26.88,
+        26.891,
+        26.874,
+        26.888,
+        26.914,
+        26.901,
+        26.875,
+        27.037,
+        26.898,
+        26.859
+      ],
+      "wall_over_at_phase_zero": 3,
+      "over_both": 211,
+      "cpu_at_max_wall_us": 96.708
+    },
+    {
+      "format": "au",
+      "block": 64,
+      "mode": "stock",
+      "deadline_us": 333.3333,
+      "samples": 92160000,
+      "max_abs": 0.0,
+      "calls": 87750,
+      "wall_us": {
+        "mean": 70.9128,
+        "p99": 253.5,
+        "p999": 352.333,
+        "maximum": 577.333,
+        "over": 150
+      },
+      "cpu_us": {
+        "mean": 70.9727,
+        "p99": 253.042,
+        "p999": 348.917,
+        "maximum": 566.834,
+        "over": 135
+      },
+      "cpu_mean_by_block_end_modulo_512_us": [
+        239.405,
+        47.298,
+        46.769,
+        46.84,
+        46.853,
+        46.845,
+        46.87,
+        46.862
+      ],
+      "wall_over_at_phase_zero": 150,
+      "over_both": 135,
+      "cpu_at_max_wall_us": 563.709
+    }
+  ]
+}
