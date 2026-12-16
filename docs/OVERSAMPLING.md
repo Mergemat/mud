@@ -95,7 +95,42 @@ Across 162 WAV renders at 44.1, 48 and 96 kHz, the measured worst absolute gain 
 
 A separate WebAssembly check used `web/build.py` and Node, processing the same impulse in blocks of 31 and 2048 frames. Output was identical for both partitions. The 2× and 4× impulse peaks were at 64 and 72 frames. Squaring a unity-peak 18 kHz cosine at 48 kHz produced a 12 kHz alias at −6.02 dBFS at 1× and −108.24 dBFS at both higher factors. The measurement used a coherent projection over 4320 frames after discarding the first 480.
 
-### Local performance sample
+### ARM64 half-band comparison
+
+The Clang ARM64 kernel reads four unaligned samples at a time from each
+end of a symmetric FIR. Reversing the second group preserves the four
+original accumulation chains and the final addition order. Other
+architectures still use the scalar expression. No filter coefficients,
+state sizes or latency changed.
+
+On the M5 Pro, [five paired runs](../reports/fir.json) at 48 kHz used
+256 warm-up calls followed by 8,192 timed stereo blocks per implementation.
+Execution order alternated on every block. These are medians of the five
+means for 128-frame buffers. The [driver](../verification/oversampling/paired.cpp)
+checks every sample outside the timed region.
+
+| Effect | Original µs | ARM64 µs | Reduction |
+| --- | ---: | ---: | ---: |
+| Cubic 2× | 2.765 | 1.570 | 43.2% |
+| Cubic 4× | 4.928 | 3.251 | 34.0% |
+| Ember 4× | 9.180 | 7.447 | 18.9% |
+| Ember 4× automated | 11.250 | 9.536 | 15.2% |
+
+All 16 combinations of effect, automation and buffer size improved
+on this machine. The separate edge pass matched 2,037,308 samples and
+96,749 recoveries on deliberately invalid data over 8,000 callbacks.
+Sanitized and contraction-disabled runs passed the same preflight.
+For this experiment the original kernels were byte-identical to the
+scalar fallback. To make that check on a previous binary, add
+`--baseline PATH`. The default isolates the FIR using just the current CLI.
+
+```sh
+python3 verification/oversampling/paired.py
+python3 verification/oversampling/paired.py --sanitize
+python3 verification/oversampling/paired.py --verify --contract off
+```
+
+### Earlier Drive baseline
 
 On an Apple M5 Pro, the release CLI ran the fixed [Drive fixture](../verification/oversampling/Drive.wave) with each factor inserted just inside the plugin. This fixture uses `tanh(input * 8)` with no controls or active tracing. Each cell is the median of three runs of 20,000 stereo callbacks with 128 frames per block. The measurements cover the native kernel on a shared development machine and exclude the host and UI.
 

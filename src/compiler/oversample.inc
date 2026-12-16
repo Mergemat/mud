@@ -30,6 +30,24 @@
         }
         float odd(const float (&coeff)[N]) const noexcept {
             const auto* x = data + pos;
+#if defined(__clang__) && defined(__aarch64__) && defined(__ARM_NEON)
+            // Clang otherwise splits this reduction into two interleaved
+            // pairs. Keep the same four sums in order, reversing only the
+            // far end of each symmetric pair. The ring can be unaligned.
+            using Float4 = float __attribute__((vector_size(16)));
+            const auto load = [](const float* p) noexcept {
+                Float4 v;
+                std::memcpy(&v, p, sizeof(v));
+                return v;
+            };
+            Float4 sums {};
+            for (int j = 0; j < N; j += 4) {
+                const auto tail = load(x + 2*N - 4 - j);
+                const auto pairs = load(x + j) + __builtin_shufflevector(tail, tail, 3, 2, 1, 0);
+                sums += load(coeff + j) * pairs;
+            }
+            return (sums[0] + sums[1]) + (sums[2] + sums[3]);
+#else
             float a = 0, b = 0, c = 0, d = 0;
             for (int j = 0; j < N; j += 4) {
                 a += coeff[j]   * (x[j]   + x[2*N-1-j]);
@@ -38,6 +56,7 @@
                 d += coeff[j+3] * (x[j+3] + x[2*N-4-j]);
             }
             return (a + b) + (c + d);
+#endif
         }
         float even() const noexcept { return data[pos + N]; }
     };

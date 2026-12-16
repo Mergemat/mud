@@ -1,0 +1,1710 @@
+{
+  "compiler": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+  "arch": "arm64",
+  "flags": [
+    "-std=c++17",
+    "-O3",
+    "-DNDEBUG",
+    "-fno-math-errno",
+    "-fno-trapping-math",
+    "-ffp-contract=on",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-pedantic-errors"
+  ],
+  "sample_rate": 48000,
+  "iterations": 8192,
+  "repeat": 5,
+  "warmup": 256,
+  "prior_kernel_match": true,
+  "timing": "Alternate order on each pair. Median of run means and percentiles in ns.",
+  "rows": [
+    {
+      "name": "Cubic2",
+      "oversample": 2,
+      "latency_samples": 64,
+      "kernel_sha256": "b34a35dc2a43bcb6225f050d235008c8c3a77fdf798752b13ccb63e8edd416ea",
+      "preflight": {
+        "callbacks": 1600,
+        "exact_samples": 289620,
+        "recoveries": 10389,
+        "kernel_bytes": 8656
+      },
+      "timings": [
+        {
+          "block": 32,
+          "automate": false,
+          "scalar": {
+            "mean_ns": 700.17,
+            "p50_ns": 708.0,
+            "p99_ns": 875,
+            "p999_ns": 1000,
+            "max_ns": 12334
+          },
+          "vector": {
+            "mean_ns": 403.18,
+            "p50_ns": 416.0,
+            "p99_ns": 500,
+            "p999_ns": 625,
+            "max_ns": 6292
+          },
+          "mean_reduction_percent": 42.42,
+          "runs": [
+            {
+              "scalar": {
+                "mean_ns": 691.76,
+                "p50_ns": 667.0,
+                "p99_ns": 833,
+                "p999_ns": 1000,
+                "max_ns": 12334
+              },
+              "vector": {
+                "mean_ns": 394.23,
+                "p50_ns": 375.0,
+                "p99_ns": 459,
+                "p999_ns": 625,
+                "max_ns": 1791
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 687.67,
+                "p50_ns": 667.0,
+                "p99_ns": 833,
+                "p999_ns": 1000,
+                "max_ns": 1041
+              },
+              "vector": {
+                "mean_ns": 395.48,
+                "p50_ns": 375.0,
+                "p99_ns": 458,
+                "p999_ns": 542,
+                "max_ns": 10542
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 704.36,
+                "p50_ns": 708.0,
+                "p99_ns": 875,
+                "p999_ns": 1042,
+                "max_ns": 16250
+              },
+              "vector": {
+                "mean_ns": 403.46,
+                "p50_ns": 416.0,
+                "p99_ns": 500,
+                "p999_ns": 667,
+                "max_ns": 5917
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 708.55,
+                "p50_ns": 708.0,
+                "p99_ns": 875,
+                "p999_ns": 1750,
+                "max_ns": 13417
+              },
+              "vector": {
+                "mean_ns": 403.81,
+                "p50_ns": 416.0,
+                "p99_ns": 500,
+                "p999_ns": 709,
+                "max_ns": 6292
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 700.17,
+                "p50_ns": 708.0,
+                "p99_ns": 875,
+                "p999_ns": 959,
+                "max_ns": 7958
+              },
+              "vector": {
+                "mean_ns": 403.18,
+                "p50_ns": 416.0,
+                "p99_ns": 500,
+                "p999_ns": 625,
+                "max_ns": 15208
+              }
+            }
+          ]
+        },
+        {
+          "block": 128,
+          "automate": false,
+          "scalar": {
+            "mean_ns": 2764.76,
+            "p50_ns": 2750.0,
+            "p99_ns": 3209,
+            "p999_ns": 8375,
+            "max_ns": 21125
+          },
+          "vector": {
+            "mean_ns": 1570.2,
+            "p50_ns": 1542.0,
+            "p99_ns": 1792,
+            "p999_ns": 2333,
+            "max_ns": 16458
+          },
+          "mean_reduction_percent": 43.21,
+          "runs": [
+            {
+              "scalar": {
+                "mean_ns": 2800.74,
+                "p50_ns": 2750.0,
+                "p99_ns": 3167,
+                "p999_ns": 10208,
+                "max_ns": 33584
+              },
+              "vector": {
+                "mean_ns": 1575.96,
+                "p50_ns": 1583.0,
+                "p99_ns": 1750,
+                "p999_ns": 4041,
+                "max_ns": 10875
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 2764.76,
+                "p50_ns": 2750.0,
+                "p99_ns": 3209,
+                "p999_ns": 8375,
+                "max_ns": 21125
+              },
+              "vector": {
+                "mean_ns": 1570.2,
+                "p50_ns": 1542.0,
+                "p99_ns": 1917,
+                "p999_ns": 2333,
+                "max_ns": 16458
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 2762.22,
+                "p50_ns": 2750.0,
+                "p99_ns": 3333,
+                "p999_ns": 6792,
+                "max_ns": 16125
+              },
+              "vector": {
+                "mean_ns": 1562.48,
+                "p50_ns": 1542.0,
+                "p99_ns": 1792,
+                "p999_ns": 2125,
+                "max_ns": 10375
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 2766.68,
+                "p50_ns": 2750.0,
+                "p99_ns": 3292,
+                "p999_ns": 8500,
+                "max_ns": 20000
+              },
+              "vector": {
+                "mean_ns": 1578.31,
+                "p50_ns": 1542.0,
+                "p99_ns": 1834,
+                "p999_ns": 3584,
+                "max_ns": 56542
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 2756.36,
+                "p50_ns": 2750.0,
+                "p99_ns": 3042,
+                "p999_ns": 6250,
+                "max_ns": 21709
+              },
+              "vector": {
+                "mean_ns": 1563.08,
+                "p50_ns": 1542.0,
+                "p99_ns": 1750,
+                "p999_ns": 2125,
+                "max_ns": 17167
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Cubic4",
+      "oversample": 4,
+      "latency_samples": 72,
+      "kernel_sha256": "128690e00d1856b06ecc7aa04971e5350a846b0ee23ff31b26641397cff59317",
+      "preflight": {
+        "callbacks": 1600,
+        "exact_samples": 289620,
+        "recoveries": 20114,
+        "kernel_bytes": 12752
+      },
+      "timings": [
+        {
+          "block": 32,
+          "automate": false,
+          "scalar": {
+            "mean_ns": 1307.18,
+            "p50_ns": 1250.0,
+            "p99_ns": 2125,
+            "p999_ns": 10667,
+            "max_ns": 32208
+          },
+          "vector": {
+            "mean_ns": 867.88,
+            "p50_ns": 833.0,
+            "p99_ns": 1333,
+            "p999_ns": 8250,
+            "max_ns": 27166
+          },
+          "mean_reduction_percent": 33.61,
+          "runs": [
+            {
+              "scalar": {
+                "mean_ns": 1297.35,
+                "p50_ns": 1250.0,
+                "p99_ns": 2125,
+                "p999_ns": 10667,
+                "max_ns": 38375
+              },
+              "vector": {
+                "mean_ns": 854.76,
+                "p50_ns": 833.0,
+                "p99_ns": 1333,
+                "p999_ns": 7542,
+                "max_ns": 40417
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 1462.67,
+                "p50_ns": 1250.0,
+                "p99_ns": 5833,
+                "p999_ns": 16916,
+                "max_ns": 32208
+              },
+              "vector": {
+                "mean_ns": 933.58,
+                "p50_ns": 833.0,
+                "p99_ns": 1708,
+                "p999_ns": 10791,
+                "max_ns": 18125
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 1307.18,
+                "p50_ns": 1250.0,
+                "p99_ns": 1708,
+                "p999_ns": 15500,
+                "max_ns": 34500
+              },
+              "vector": {
+                "mean_ns": 867.88,
+                "p50_ns": 833.0,
+                "p99_ns": 1125,
+                "p999_ns": 12083,
+                "max_ns": 27166
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 1366.96,
+                "p50_ns": 1250.0,
+                "p99_ns": 5625,
+                "p999_ns": 10666,
+                "max_ns": 25417
+              },
+              "vector": {
+                "mean_ns": 888.43,
+                "p50_ns": 833.0,
+                "p99_ns": 1834,
+                "p999_ns": 8250,
+                "max_ns": 27542
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 1257.17,
+                "p50_ns": 1250.0,
+                "p99_ns": 1541,
+                "p999_ns": 5500,
+                "max_ns": 24291
+              },
+              "vector": {
+                "mean_ns": 829.73,
+                "p50_ns": 833.0,
+                "p99_ns": 1000,
+                "p999_ns": 1583,
+                "max_ns": 17750
+              }
+            }
+          ]
+        },
+        {
+          "block": 128,
+          "automate": false,
+          "scalar": {
+            "mean_ns": 4927.59,
+            "p50_ns": 4875.0,
+            "p99_ns": 5708,
+            "p999_ns": 12291,
+            "max_ns": 26959
+          },
+          "vector": {
+            "mean_ns": 3250.81,
+            "p50_ns": 3209.0,
+            "p99_ns": 3875,
+            "p999_ns": 5459,
+            "max_ns": 36584
+          },
+          "mean_reduction_percent": 34.03,
+          "runs": [
+            {
+              "scalar": {
+                "mean_ns": 4924.06,
+                "p50_ns": 4875.0,
+                "p99_ns": 5708,
+                "p999_ns": 7500,
+                "max_ns": 26959
+              },
+              "vector": {
+                "mean_ns": 3243.64,
+                "p50_ns": 3209.0,
+                "p99_ns": 3709,
+                "p999_ns": 4834,
+                "max_ns": 15291
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 4927.59,
+                "p50_ns": 4875.0,
+                "p99_ns": 5708,
+                "p999_ns": 12291,
+                "max_ns": 20792
+              },
+              "vector": {
+                "mean_ns": 3250.81,
+                "p50_ns": 3209.0,
+                "p99_ns": 3916,
+                "p999_ns": 5459,
+                "max_ns": 40125
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 4945.13,
+                "p50_ns": 4916.0,
+                "p99_ns": 5584,
+                "p999_ns": 16834,
+                "max_ns": 52958
+              },
+              "vector": {
+                "mean_ns": 3257.06,
+                "p50_ns": 3250.0,
+                "p99_ns": 3791,
+                "p999_ns": 7334,
+                "max_ns": 36584
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 5131.66,
+                "p50_ns": 4917.0,
+                "p99_ns": 8541,
+                "p999_ns": 35625,
+                "max_ns": 96458
+              },
+              "vector": {
+                "mean_ns": 3371.9,
+                "p50_ns": 3250.0,
+                "p99_ns": 4959,
+                "p999_ns": 26458,
+                "max_ns": 67834
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 4923.5,
+                "p50_ns": 4875.0,
+                "p99_ns": 5709,
+                "p999_ns": 11000,
+                "max_ns": 20959
+              },
+              "vector": {
+                "mean_ns": 3243.68,
+                "p50_ns": 3209.0,
+                "p99_ns": 3875,
+                "p999_ns": 4333,
+                "max_ns": 19834
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Ember",
+      "oversample": 4,
+      "latency_samples": 72,
+      "kernel_sha256": "018f76aa2113861e061fd6039e1b21b80995cad2e22473eba691fd217bf130bd",
+      "preflight": {
+        "callbacks": 1600,
+        "exact_samples": 418620,
+        "recoveries": 20114,
+        "kernel_bytes": 12888
+      },
+      "timings": [
+        {
+          "block": 32,
+          "automate": false,
+          "scalar": {
+            "mean_ns": 2399.31,
+            "p50_ns": 2334.0,
+            "p99_ns": 3167,
+            "p999_ns": 13625,
+            "max_ns": 20125
+          },
+          "vector": {
+            "mean_ns": 1955.9,
+            "p50_ns": 1917.0,
+            "p99_ns": 2542,
+            "p999_ns": 15500,
+            "max_ns": 49750
+          },
+          "mean_reduction_percent": 18.48,
+          "runs": [
+            {
+              "scalar": {
+                "mean_ns": 2298.77,
+                "p50_ns": 2292.0,
+                "p99_ns": 2500,
+                "p999_ns": 2625,
+                "max_ns": 3084
+              },
+              "vector": {
+                "mean_ns": 1877.06,
+                "p50_ns": 1875.0,
+                "p99_ns": 2084,
+                "p999_ns": 2291,
+                "max_ns": 15458
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 2303.48,
+                "p50_ns": 2292.0,
+                "p99_ns": 2542,
+                "p999_ns": 3083,
+                "max_ns": 17625
+              },
+              "vector": {
+                "mean_ns": 1877.67,
+                "p50_ns": 1875.0,
+                "p99_ns": 2084,
+                "p999_ns": 2583,
+                "max_ns": 8250
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 2399.31,
+                "p50_ns": 2334.0,
+                "p99_ns": 3167,
+                "p999_ns": 14333,
+                "max_ns": 90875
+              },
+              "vector": {
+                "mean_ns": 1955.9,
+                "p50_ns": 1917.0,
+                "p99_ns": 2542,
+                "p999_ns": 15500,
+                "max_ns": 49750
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 2400.04,
+                "p50_ns": 2334.0,
+                "p99_ns": 3792,
+                "p999_ns": 13625,
+                "max_ns": 20125
+              },
+              "vector": {
+                "mean_ns": 1973.16,
+                "p50_ns": 1917.0,
+                "p99_ns": 2959,
+                "p999_ns": 17750,
+                "max_ns": 62667
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 2563.28,
+                "p50_ns": 2375.0,
+                "p99_ns": 9500,
+                "p999_ns": 23375,
+                "max_ns": 70417
+              },
+              "vector": {
+                "mean_ns": 2129.27,
+                "p50_ns": 1917.0,
+                "p99_ns": 8417,
+                "p999_ns": 24167,
+                "max_ns": 76292
+              }
+            }
+          ]
+        },
+        {
+          "block": 32,
+          "automate": true,
+          "scalar": {
+            "mean_ns": 2866.63,
+            "p50_ns": 2833.0,
+            "p99_ns": 3459,
+            "p999_ns": 7875,
+            "max_ns": 21500
+          },
+          "vector": {
+            "mean_ns": 2444.65,
+            "p50_ns": 2417.0,
+            "p99_ns": 2958,
+            "p999_ns": 8250,
+            "max_ns": 30791
+          },
+          "mean_reduction_percent": 14.72,
+          "runs": [
+            {
+              "scalar": {
+                "mean_ns": 2944.39,
+                "p50_ns": 2875.0,
+                "p99_ns": 3917,
+                "p999_ns": 9583,
+                "max_ns": 33167
+              },
+              "vector": {
+                "mean_ns": 2510.14,
+                "p50_ns": 2458.0,
+                "p99_ns": 3250,
+                "p999_ns": 11709,
+                "max_ns": 30791
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 2873.21,
+                "p50_ns": 2833.0,
+                "p99_ns": 3625,
+                "p999_ns": 5750,
+                "max_ns": 19250
+              },
+              "vector": {
+                "mean_ns": 2450.1,
+                "p50_ns": 2417.0,
+                "p99_ns": 3125,
+                "p999_ns": 5958,
+                "max_ns": 40250
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 2844.77,
+                "p50_ns": 2833.0,
+                "p99_ns": 3125,
+                "p999_ns": 3834,
+                "max_ns": 19000
+              },
+              "vector": {
+                "mean_ns": 2427.06,
+                "p50_ns": 2417.0,
+                "p99_ns": 2750,
+                "p999_ns": 3417,
+                "max_ns": 21459
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 2862.79,
+                "p50_ns": 2834.0,
+                "p99_ns": 3459,
+                "p999_ns": 7875,
+                "max_ns": 21500
+              },
+              "vector": {
+                "mean_ns": 2444.65,
+                "p50_ns": 2417.0,
+                "p99_ns": 2917,
+                "p999_ns": 8250,
+                "max_ns": 54500
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 2866.63,
+                "p50_ns": 2833.0,
+                "p99_ns": 3417,
+                "p999_ns": 11125,
+                "max_ns": 33375
+              },
+              "vector": {
+                "mean_ns": 2443.64,
+                "p50_ns": 2417.0,
+                "p99_ns": 2958,
+                "p999_ns": 14709,
+                "max_ns": 24500
+              }
+            }
+          ]
+        },
+        {
+          "block": 128,
+          "automate": false,
+          "scalar": {
+            "mean_ns": 9180.29,
+            "p50_ns": 9166.0,
+            "p99_ns": 10583,
+            "p999_ns": 26167,
+            "max_ns": 74667
+          },
+          "vector": {
+            "mean_ns": 7446.99,
+            "p50_ns": 7458.0,
+            "p99_ns": 8583,
+            "p999_ns": 20958,
+            "max_ns": 43083
+          },
+          "mean_reduction_percent": 18.88,
+          "runs": [
+            {
+              "scalar": {
+                "mean_ns": 9266.49,
+                "p50_ns": 9209.0,
+                "p99_ns": 13333,
+                "p999_ns": 39584,
+                "max_ns": 62958
+              },
+              "vector": {
+                "mean_ns": 7519.96,
+                "p50_ns": 7500.0,
+                "p99_ns": 10333,
+                "p999_ns": 35000,
+                "max_ns": 64542
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 9104.13,
+                "p50_ns": 9125.0,
+                "p99_ns": 10583,
+                "p999_ns": 21125,
+                "max_ns": 85709
+              },
+              "vector": {
+                "mean_ns": 7373.21,
+                "p50_ns": 7375.0,
+                "p99_ns": 8583,
+                "p999_ns": 15541,
+                "max_ns": 25083
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 9190.94,
+                "p50_ns": 9166.0,
+                "p99_ns": 11125,
+                "p999_ns": 23708,
+                "max_ns": 74667
+              },
+              "vector": {
+                "mean_ns": 7446.99,
+                "p50_ns": 7458.0,
+                "p99_ns": 8750,
+                "p999_ns": 20958,
+                "max_ns": 43083
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 9180.29,
+                "p50_ns": 9208.0,
+                "p99_ns": 10417,
+                "p999_ns": 28791,
+                "max_ns": 78750
+              },
+              "vector": {
+                "mean_ns": 7449.53,
+                "p50_ns": 7458.0,
+                "p99_ns": 8500,
+                "p999_ns": 24708,
+                "max_ns": 86042
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 9145.75,
+                "p50_ns": 9125.0,
+                "p99_ns": 10416,
+                "p999_ns": 26167,
+                "max_ns": 29167
+              },
+              "vector": {
+                "mean_ns": 7409.56,
+                "p50_ns": 7416.0,
+                "p99_ns": 8083,
+                "p999_ns": 12667,
+                "max_ns": 24542
+              }
+            }
+          ]
+        },
+        {
+          "block": 128,
+          "automate": true,
+          "scalar": {
+            "mean_ns": 11250.25,
+            "p50_ns": 11209.0,
+            "p99_ns": 11792,
+            "p999_ns": 26792,
+            "max_ns": 33458
+          },
+          "vector": {
+            "mean_ns": 9535.89,
+            "p50_ns": 9500.0,
+            "p99_ns": 10042,
+            "p999_ns": 17792,
+            "max_ns": 29250
+          },
+          "mean_reduction_percent": 15.24,
+          "runs": [
+            {
+              "scalar": {
+                "mean_ns": 11246.11,
+                "p50_ns": 11209.0,
+                "p99_ns": 11750,
+                "p999_ns": 28459,
+                "max_ns": 33458
+              },
+              "vector": {
+                "mean_ns": 9525.12,
+                "p50_ns": 9500.0,
+                "p99_ns": 10042,
+                "p999_ns": 16750,
+                "max_ns": 26917
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 11279.42,
+                "p50_ns": 11250.0,
+                "p99_ns": 11792,
+                "p999_ns": 27750,
+                "max_ns": 30750
+              },
+              "vector": {
+                "mean_ns": 9551.59,
+                "p50_ns": 9541.0,
+                "p99_ns": 10042,
+                "p999_ns": 16875,
+                "max_ns": 31875
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 11230.86,
+                "p50_ns": 11208.0,
+                "p99_ns": 11709,
+                "p999_ns": 22041,
+                "max_ns": 36458
+              },
+              "vector": {
+                "mean_ns": 9525.21,
+                "p50_ns": 9500.0,
+                "p99_ns": 10000,
+                "p999_ns": 25417,
+                "max_ns": 30958
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 11251.61,
+                "p50_ns": 11209.0,
+                "p99_ns": 11792,
+                "p999_ns": 25667,
+                "max_ns": 35667
+              },
+              "vector": {
+                "mean_ns": 9541.41,
+                "p50_ns": 9500.0,
+                "p99_ns": 10084,
+                "p999_ns": 23875,
+                "max_ns": 29250
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 11250.25,
+                "p50_ns": 11208.0,
+                "p99_ns": 11792,
+                "p999_ns": 26792,
+                "max_ns": 32875
+              },
+              "vector": {
+                "mean_ns": 9535.89,
+                "p50_ns": 9500.0,
+                "p99_ns": 10083,
+                "p999_ns": 17792,
+                "max_ns": 27791
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Probe2",
+      "oversample": 2,
+      "latency_samples": 64,
+      "kernel_sha256": "25c0e567e3340384b72fafebf33624e634fcc69ab167e504f07eb49f5f474c9c",
+      "preflight": {
+        "callbacks": 1600,
+        "exact_samples": 519724,
+        "recoveries": 23690,
+        "kernel_bytes": 8808
+      },
+      "timings": [
+        {
+          "block": 32,
+          "automate": false,
+          "scalar": {
+            "mean_ns": 924.36,
+            "p50_ns": 917.0,
+            "p99_ns": 959,
+            "p999_ns": 1166,
+            "max_ns": 1458
+          },
+          "vector": {
+            "mean_ns": 636.15,
+            "p50_ns": 625.0,
+            "p99_ns": 667,
+            "p999_ns": 792,
+            "max_ns": 18833
+          },
+          "mean_reduction_percent": 31.18,
+          "runs": [
+            {
+              "scalar": {
+                "mean_ns": 925.98,
+                "p50_ns": 917.0,
+                "p99_ns": 959,
+                "p999_ns": 1166,
+                "max_ns": 6708
+              },
+              "vector": {
+                "mean_ns": 637.17,
+                "p50_ns": 625.0,
+                "p99_ns": 667,
+                "p999_ns": 792,
+                "max_ns": 19542
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 924.36,
+                "p50_ns": 917.0,
+                "p99_ns": 959,
+                "p999_ns": 1167,
+                "max_ns": 16500
+              },
+              "vector": {
+                "mean_ns": 631.98,
+                "p50_ns": 625.0,
+                "p99_ns": 667,
+                "p999_ns": 792,
+                "max_ns": 1000
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 924.23,
+                "p50_ns": 917.0,
+                "p99_ns": 959,
+                "p999_ns": 1166,
+                "max_ns": 1334
+              },
+              "vector": {
+                "mean_ns": 636.15,
+                "p50_ns": 625.0,
+                "p99_ns": 667,
+                "p999_ns": 792,
+                "max_ns": 18833
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 925.23,
+                "p50_ns": 917.0,
+                "p99_ns": 959,
+                "p999_ns": 1167,
+                "max_ns": 1417
+              },
+              "vector": {
+                "mean_ns": 638.95,
+                "p50_ns": 625.0,
+                "p99_ns": 667,
+                "p999_ns": 792,
+                "max_ns": 19333
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 923.09,
+                "p50_ns": 917.0,
+                "p99_ns": 959,
+                "p999_ns": 1166,
+                "max_ns": 1458
+              },
+              "vector": {
+                "mean_ns": 633.18,
+                "p50_ns": 625.0,
+                "p99_ns": 667,
+                "p999_ns": 792,
+                "max_ns": 18750
+              }
+            }
+          ]
+        },
+        {
+          "block": 32,
+          "automate": true,
+          "scalar": {
+            "mean_ns": 1006.35,
+            "p50_ns": 1041.0,
+            "p99_ns": 1084,
+            "p999_ns": 1167,
+            "max_ns": 17291
+          },
+          "vector": {
+            "mean_ns": 718.53,
+            "p50_ns": 750.0,
+            "p99_ns": 792,
+            "p999_ns": 875,
+            "max_ns": 13958
+          },
+          "mean_reduction_percent": 28.6,
+          "runs": [
+            {
+              "scalar": {
+                "mean_ns": 1006.35,
+                "p50_ns": 1041.0,
+                "p99_ns": 1084,
+                "p999_ns": 1167,
+                "max_ns": 19792
+              },
+              "vector": {
+                "mean_ns": 715.21,
+                "p50_ns": 750.0,
+                "p99_ns": 792,
+                "p999_ns": 875,
+                "max_ns": 1167
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 1005.35,
+                "p50_ns": 1041.0,
+                "p99_ns": 1084,
+                "p999_ns": 1167,
+                "max_ns": 19584
+              },
+              "vector": {
+                "mean_ns": 718.53,
+                "p50_ns": 750.0,
+                "p99_ns": 792,
+                "p999_ns": 875,
+                "max_ns": 18917
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 1016.83,
+                "p50_ns": 1041.0,
+                "p99_ns": 1167,
+                "p999_ns": 8458,
+                "max_ns": 17291
+              },
+              "vector": {
+                "mean_ns": 721.88,
+                "p50_ns": 750.0,
+                "p99_ns": 875,
+                "p999_ns": 1083,
+                "max_ns": 23500
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 1005.99,
+                "p50_ns": 1041.0,
+                "p99_ns": 1084,
+                "p999_ns": 1167,
+                "max_ns": 14792
+              },
+              "vector": {
+                "mean_ns": 715.78,
+                "p50_ns": 750.0,
+                "p99_ns": 792,
+                "p999_ns": 834,
+                "max_ns": 1000
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 1011.86,
+                "p50_ns": 1041.0,
+                "p99_ns": 1209,
+                "p999_ns": 1500,
+                "max_ns": 11583
+              },
+              "vector": {
+                "mean_ns": 724.73,
+                "p50_ns": 750.0,
+                "p99_ns": 917,
+                "p999_ns": 1125,
+                "max_ns": 13958
+              }
+            }
+          ]
+        },
+        {
+          "block": 128,
+          "automate": false,
+          "scalar": {
+            "mean_ns": 3691.44,
+            "p50_ns": 3667.0,
+            "p99_ns": 3792,
+            "p999_ns": 4958,
+            "max_ns": 22458
+          },
+          "vector": {
+            "mean_ns": 2523.58,
+            "p50_ns": 2500.0,
+            "p99_ns": 2625,
+            "p999_ns": 3333,
+            "max_ns": 18333
+          },
+          "mean_reduction_percent": 31.64,
+          "runs": [
+            {
+              "scalar": {
+                "mean_ns": 3691.44,
+                "p50_ns": 3667.0,
+                "p99_ns": 3792,
+                "p999_ns": 4958,
+                "max_ns": 22458
+              },
+              "vector": {
+                "mean_ns": 2519.72,
+                "p50_ns": 2500.0,
+                "p99_ns": 2625,
+                "p999_ns": 3333,
+                "max_ns": 16208
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 3696.04,
+                "p50_ns": 3667.0,
+                "p99_ns": 3833,
+                "p999_ns": 5375,
+                "max_ns": 22792
+              },
+              "vector": {
+                "mean_ns": 2528.22,
+                "p50_ns": 2500.0,
+                "p99_ns": 2666,
+                "p999_ns": 3416,
+                "max_ns": 18333
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 3690.13,
+                "p50_ns": 3667.0,
+                "p99_ns": 3750,
+                "p999_ns": 4625,
+                "max_ns": 21125
+              },
+              "vector": {
+                "mean_ns": 2523.58,
+                "p50_ns": 2541.0,
+                "p99_ns": 2584,
+                "p999_ns": 3167,
+                "max_ns": 17291
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 3788.84,
+                "p50_ns": 3667.0,
+                "p99_ns": 4375,
+                "p999_ns": 8791,
+                "max_ns": 22792
+              },
+              "vector": {
+                "mean_ns": 2624.29,
+                "p50_ns": 2500.0,
+                "p99_ns": 3167,
+                "p999_ns": 7958,
+                "max_ns": 19208
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 3685.29,
+                "p50_ns": 3667.0,
+                "p99_ns": 3792,
+                "p999_ns": 4666,
+                "max_ns": 22166
+              },
+              "vector": {
+                "mean_ns": 2519.1,
+                "p50_ns": 2500.0,
+                "p99_ns": 2625,
+                "p999_ns": 3250,
+                "max_ns": 19875
+              }
+            }
+          ]
+        },
+        {
+          "block": 128,
+          "automate": true,
+          "scalar": {
+            "mean_ns": 3770.36,
+            "p50_ns": 3708.0,
+            "p99_ns": 4334,
+            "p999_ns": 4750,
+            "max_ns": 22125
+          },
+          "vector": {
+            "mean_ns": 2608.43,
+            "p50_ns": 2542.0,
+            "p99_ns": 3167,
+            "p999_ns": 3542,
+            "max_ns": 19125
+          },
+          "mean_reduction_percent": 30.82,
+          "runs": [
+            {
+              "scalar": {
+                "mean_ns": 3866.16,
+                "p50_ns": 3708.0,
+                "p99_ns": 4417,
+                "p999_ns": 8458,
+                "max_ns": 13250
+              },
+              "vector": {
+                "mean_ns": 2707.92,
+                "p50_ns": 2542.0,
+                "p99_ns": 3250,
+                "p999_ns": 8875,
+                "max_ns": 19958
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 3767.17,
+                "p50_ns": 3708.0,
+                "p99_ns": 4334,
+                "p999_ns": 4750,
+                "max_ns": 22125
+              },
+              "vector": {
+                "mean_ns": 2600.38,
+                "p50_ns": 2541.0,
+                "p99_ns": 3167,
+                "p999_ns": 3458,
+                "max_ns": 19125
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 3766.01,
+                "p50_ns": 3708.0,
+                "p99_ns": 4333,
+                "p999_ns": 4667,
+                "max_ns": 22125
+              },
+              "vector": {
+                "mean_ns": 2608.43,
+                "p50_ns": 2542.0,
+                "p99_ns": 3167,
+                "p999_ns": 3542,
+                "max_ns": 18500
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 3770.36,
+                "p50_ns": 3708.0,
+                "p99_ns": 4333,
+                "p999_ns": 4667,
+                "max_ns": 20250
+              },
+              "vector": {
+                "mean_ns": 2606.68,
+                "p50_ns": 2542.0,
+                "p99_ns": 3167,
+                "p999_ns": 3292,
+                "max_ns": 20000
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 3775.18,
+                "p50_ns": 3708.0,
+                "p99_ns": 4334,
+                "p999_ns": 4834,
+                "max_ns": 22167
+              },
+              "vector": {
+                "mean_ns": 2612.22,
+                "p50_ns": 2542.0,
+                "p99_ns": 3167,
+                "p999_ns": 3583,
+                "max_ns": 19042
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Probe4",
+      "oversample": 4,
+      "latency_samples": 72,
+      "kernel_sha256": "5c4129483a95c2c9a6da3508331e025c7fc3d9e2c780be11f7e2d64bee04fd84",
+      "preflight": {
+        "callbacks": 1600,
+        "exact_samples": 519724,
+        "recoveries": 22442,
+        "kernel_bytes": 12904
+      },
+      "timings": [
+        {
+          "block": 32,
+          "automate": false,
+          "scalar": {
+            "mean_ns": 1724.63,
+            "p50_ns": 1709.0,
+            "p99_ns": 1834,
+            "p999_ns": 2292,
+            "max_ns": 10042
+          },
+          "vector": {
+            "mean_ns": 1299.07,
+            "p50_ns": 1292.0,
+            "p99_ns": 1417,
+            "p999_ns": 1750,
+            "max_ns": 13416
+          },
+          "mean_reduction_percent": 24.68,
+          "runs": [
+            {
+              "scalar": {
+                "mean_ns": 1724.63,
+                "p50_ns": 1708.0,
+                "p99_ns": 1833,
+                "p999_ns": 2292,
+                "max_ns": 18917
+              },
+              "vector": {
+                "mean_ns": 1294.64,
+                "p50_ns": 1292.0,
+                "p99_ns": 1375,
+                "p999_ns": 1708,
+                "max_ns": 1833
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 1723.82,
+                "p50_ns": 1708.0,
+                "p99_ns": 1958,
+                "p999_ns": 2292,
+                "max_ns": 5333
+              },
+              "vector": {
+                "mean_ns": 1299.07,
+                "p50_ns": 1292.0,
+                "p99_ns": 1542,
+                "p999_ns": 1750,
+                "max_ns": 13416
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 1729.78,
+                "p50_ns": 1709.0,
+                "p99_ns": 1834,
+                "p999_ns": 2292,
+                "max_ns": 10042
+              },
+              "vector": {
+                "mean_ns": 1302.25,
+                "p50_ns": 1292.0,
+                "p99_ns": 1417,
+                "p999_ns": 1750,
+                "max_ns": 8583
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 1724.04,
+                "p50_ns": 1709.0,
+                "p99_ns": 1792,
+                "p999_ns": 1916,
+                "max_ns": 14417
+              },
+              "vector": {
+                "mean_ns": 1298.08,
+                "p50_ns": 1292.0,
+                "p99_ns": 1334,
+                "p999_ns": 1541,
+                "max_ns": 15959
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 1727.15,
+                "p50_ns": 1709.0,
+                "p99_ns": 1875,
+                "p999_ns": 2292,
+                "max_ns": 7459
+              },
+              "vector": {
+                "mean_ns": 1302.46,
+                "p50_ns": 1292.0,
+                "p99_ns": 1417,
+                "p999_ns": 1750,
+                "max_ns": 20167
+              }
+            }
+          ]
+        },
+        {
+          "block": 32,
+          "automate": true,
+          "scalar": {
+            "mean_ns": 2008.7,
+            "p50_ns": 2041.0,
+            "p99_ns": 2125,
+            "p999_ns": 2250,
+            "max_ns": 11708
+          },
+          "vector": {
+            "mean_ns": 1583.73,
+            "p50_ns": 1583.0,
+            "p99_ns": 1667,
+            "p999_ns": 1875,
+            "max_ns": 16708
+          },
+          "mean_reduction_percent": 21.16,
+          "runs": [
+            {
+              "scalar": {
+                "mean_ns": 2027.12,
+                "p50_ns": 2041.0,
+                "p99_ns": 2125,
+                "p999_ns": 2625,
+                "max_ns": 11708
+              },
+              "vector": {
+                "mean_ns": 1603.1,
+                "p50_ns": 1584.0,
+                "p99_ns": 1708,
+                "p999_ns": 2000,
+                "max_ns": 8333
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 1808.65,
+                "p50_ns": 1750.0,
+                "p99_ns": 2042,
+                "p999_ns": 2167,
+                "max_ns": 16583
+              },
+              "vector": {
+                "mean_ns": 1381.04,
+                "p50_ns": 1292.0,
+                "p99_ns": 1625,
+                "p999_ns": 1709,
+                "max_ns": 13958
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 2011.34,
+                "p50_ns": 2041.0,
+                "p99_ns": 2125,
+                "p999_ns": 2250,
+                "max_ns": 10500
+              },
+              "vector": {
+                "mean_ns": 1583.73,
+                "p50_ns": 1584.0,
+                "p99_ns": 1667,
+                "p999_ns": 1792,
+                "max_ns": 21708
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 1904.84,
+                "p50_ns": 2000.0,
+                "p99_ns": 2084,
+                "p999_ns": 2250,
+                "max_ns": 15708
+              },
+              "vector": {
+                "mean_ns": 1477.76,
+                "p50_ns": 1583.0,
+                "p99_ns": 1666,
+                "p999_ns": 1875,
+                "max_ns": 16708
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 2008.7,
+                "p50_ns": 2041.0,
+                "p99_ns": 2125,
+                "p999_ns": 2209,
+                "max_ns": 10708
+              },
+              "vector": {
+                "mean_ns": 1586.69,
+                "p50_ns": 1583.0,
+                "p99_ns": 1708,
+                "p999_ns": 2125,
+                "max_ns": 17000
+              }
+            }
+          ]
+        },
+        {
+          "block": 128,
+          "automate": false,
+          "scalar": {
+            "mean_ns": 6953.07,
+            "p50_ns": 6875.0,
+            "p99_ns": 8250,
+            "p999_ns": 12542,
+            "max_ns": 20958
+          },
+          "vector": {
+            "mean_ns": 5206.12,
+            "p50_ns": 5166.0,
+            "p99_ns": 6541,
+            "p999_ns": 8958,
+            "max_ns": 17750
+          },
+          "mean_reduction_percent": 25.12,
+          "runs": [
+            {
+              "scalar": {
+                "mean_ns": 6888.24,
+                "p50_ns": 6875.0,
+                "p99_ns": 7042,
+                "p999_ns": 14334,
+                "max_ns": 22250
+              },
+              "vector": {
+                "mean_ns": 5160.41,
+                "p50_ns": 5125.0,
+                "p99_ns": 5292,
+                "p999_ns": 6250,
+                "max_ns": 19750
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 7953.57,
+                "p50_ns": 8083.0,
+                "p99_ns": 8250,
+                "p999_ns": 9958,
+                "max_ns": 15291
+              },
+              "vector": {
+                "mean_ns": 6230.88,
+                "p50_ns": 6334.0,
+                "p99_ns": 6541,
+                "p999_ns": 9834,
+                "max_ns": 17750
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 6875.22,
+                "p50_ns": 6875.0,
+                "p99_ns": 7041,
+                "p999_ns": 12416,
+                "max_ns": 25666
+              },
+              "vector": {
+                "mean_ns": 5139.99,
+                "p50_ns": 5125.0,
+                "p99_ns": 5291,
+                "p999_ns": 5917,
+                "max_ns": 18959
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 6953.07,
+                "p50_ns": 6875.0,
+                "p99_ns": 10416,
+                "p999_ns": 12542,
+                "max_ns": 19083
+              },
+              "vector": {
+                "mean_ns": 5206.12,
+                "p50_ns": 5166.0,
+                "p99_ns": 7542,
+                "p999_ns": 8958,
+                "max_ns": 11167
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 6971.16,
+                "p50_ns": 6875.0,
+                "p99_ns": 10458,
+                "p999_ns": 16584,
+                "max_ns": 20958
+              },
+              "vector": {
+                "mean_ns": 5216.05,
+                "p50_ns": 5166.0,
+                "p99_ns": 7583,
+                "p999_ns": 13208,
+                "max_ns": 17583
+              }
+            }
+          ]
+        },
+        {
+          "block": 128,
+          "automate": true,
+          "scalar": {
+            "mean_ns": 7202.58,
+            "p50_ns": 6875.0,
+            "p99_ns": 8167,
+            "p999_ns": 14000,
+            "max_ns": 21875
+          },
+          "vector": {
+            "mean_ns": 5480.05,
+            "p50_ns": 5167.0,
+            "p99_ns": 6417,
+            "p999_ns": 9250,
+            "max_ns": 19250
+          },
+          "mean_reduction_percent": 23.92,
+          "runs": [
+            {
+              "scalar": {
+                "mean_ns": 7133.17,
+                "p50_ns": 6875.0,
+                "p99_ns": 8167,
+                "p999_ns": 8291,
+                "max_ns": 23667
+              },
+              "vector": {
+                "mean_ns": 5408.51,
+                "p50_ns": 5125.0,
+                "p99_ns": 6458,
+                "p999_ns": 7208,
+                "max_ns": 21542
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 6925.27,
+                "p50_ns": 6834.0,
+                "p99_ns": 8166,
+                "p999_ns": 14917,
+                "max_ns": 23666
+              },
+              "vector": {
+                "mean_ns": 5192.58,
+                "p50_ns": 5125.0,
+                "p99_ns": 6417,
+                "p999_ns": 6459,
+                "max_ns": 19250
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 7226.39,
+                "p50_ns": 7167.0,
+                "p99_ns": 8167,
+                "p999_ns": 15916,
+                "max_ns": 21875
+              },
+              "vector": {
+                "mean_ns": 5488.66,
+                "p50_ns": 5417.0,
+                "p99_ns": 6417,
+                "p999_ns": 9250,
+                "max_ns": 16417
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 7202.58,
+                "p50_ns": 7167.0,
+                "p99_ns": 8166,
+                "p999_ns": 12750,
+                "max_ns": 21791
+              },
+              "vector": {
+                "mean_ns": 5480.05,
+                "p50_ns": 5417.0,
+                "p99_ns": 6417,
+                "p999_ns": 12541,
+                "max_ns": 21416
+              }
+            },
+            {
+              "scalar": {
+                "mean_ns": 7259.66,
+                "p50_ns": 6875.0,
+                "p99_ns": 8292,
+                "p999_ns": 14000,
+                "max_ns": 20667
+              },
+              "vector": {
+                "mean_ns": 5533.77,
+                "p50_ns": 5167.0,
+                "p99_ns": 6542,
+                "p999_ns": 10792,
+                "max_ns": 15000
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
