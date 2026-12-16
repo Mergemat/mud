@@ -1,0 +1,378 @@
+{
+  "schema": "wave.context.v1",
+  "platform": "Darwin",
+  "machine": "arm64",
+  "compiler_sha256": "036474018dcc59544356deedf85a61a6e9b3a44e88e35ad30cd8963deb15357f",
+  "tiktoken": "0.14.0",
+  "encoding": "o200k_base",
+  "method": "Actual stdout or diagnostic stderr, UTF-8 including final newline, encode_ordinary. MCP counts compact tools arrays separately. Excludes file contents and model overhead.",
+  "cases": {
+    "help": {
+      "args": "--help",
+      "exit": 0,
+      "bytes": 757,
+      "tokens": 190
+    },
+    "guide": {
+      "args": "guide",
+      "exit": 0,
+      "bytes": 601,
+      "tokens": 144
+    },
+    "guide.topics": {
+      "args": "guide topics",
+      "exit": 0,
+      "bytes": 882,
+      "tokens": 184
+    },
+    "guide.syntax": {
+      "args": "guide syntax",
+      "exit": 0,
+      "bytes": 663,
+      "tokens": 206
+    },
+    "guide.dsp": {
+      "args": "guide dsp",
+      "exit": 0,
+      "bytes": 698,
+      "tokens": 208
+    },
+    "guide.ui": {
+      "args": "guide ui",
+      "exit": 0,
+      "bytes": 731,
+      "tokens": 202
+    },
+    "guide.meter": {
+      "args": "guide meter",
+      "exit": 0,
+      "bytes": 750,
+      "tokens": 164
+    },
+    "guide.onSpectrum": {
+      "args": "guide Wave.onSpectrum",
+      "exit": 0,
+      "bytes": 729,
+      "tokens": 180
+    },
+    "guide.delay": {
+      "args": "guide delay",
+      "exit": 0,
+      "bytes": 396,
+      "tokens": 95
+    },
+    "describe.spectrum": {
+      "args": "describe spectrum",
+      "exit": 0,
+      "bytes": 932,
+      "tokens": 237
+    },
+    "describe.spectrogram": {
+      "args": "describe spectrogram",
+      "exit": 0,
+      "bytes": 889,
+      "tokens": 230
+    },
+    "describe.test": {
+      "args": "describe test",
+      "exit": 0,
+      "bytes": 754,
+      "tokens": 167
+    },
+    "small.check": {
+      "args": "check Trim.wave",
+      "exit": 0,
+      "bytes": 0,
+      "tokens": 0
+    },
+    "bad.check": {
+      "args": "check Invalid.wave",
+      "exit": 1,
+      "bytes": 57,
+      "tokens": 18
+    },
+    "small.symbol": {
+      "args": "inspect Trim.wave trim",
+      "exit": 0,
+      "bytes": 80,
+      "tokens": 37
+    },
+    "small.inspect": {
+      "args": "inspect Trim.wave",
+      "exit": 0,
+      "bytes": 43,
+      "tokens": 23
+    },
+    "small.json": {
+      "args": "inspect Trim.wave --json",
+      "exit": 0,
+      "bytes": 342,
+      "tokens": 135,
+      "truncated": false
+    },
+    "small.full": {
+      "args": "inspect Trim.wave --json --full",
+      "exit": 0,
+      "bytes": 848,
+      "tokens": 318,
+      "truncated": false
+    },
+    "symbol": {
+      "args": "inspect Parallax.wave feedback",
+      "exit": 0,
+      "bytes": 100,
+      "tokens": 36
+    },
+    "inspect": {
+      "args": "inspect Parallax.wave",
+      "exit": 0,
+      "bytes": 274,
+      "tokens": 132
+    },
+    "inspect.json": {
+      "args": "inspect Parallax.wave --json",
+      "exit": 0,
+      "bytes": 907,
+      "tokens": 363,
+      "truncated": false
+    },
+    "inspect.params": {
+      "args": "inspect Parallax.wave --json --fields params.id,params.default",
+      "exit": 0,
+      "bytes": 152,
+      "tokens": 59,
+      "truncated": false
+    },
+    "inspect.full": {
+      "args": "inspect Parallax.wave --json --full",
+      "exit": 0,
+      "bytes": 6863,
+      "tokens": 2434,
+      "truncated": false
+    },
+    "levels": {
+      "args": "analyze demo.wav",
+      "exit": 0,
+      "bytes": 488,
+      "tokens": 256
+    },
+    "levels.json": {
+      "args": "analyze demo.wav --json",
+      "exit": 0,
+      "bytes": 818,
+      "tokens": 331,
+      "truncated": false
+    },
+    "levels.fields": {
+      "args": "analyze demo.wav --json --fields peak_dbfs,rms_dbfs,lufs,true_peak_dbtp",
+      "exit": 0,
+      "bytes": 138,
+      "tokens": 60,
+      "truncated": false
+    },
+    "levels.full": {
+      "args": "analyze demo.wav --json --full",
+      "exit": 0,
+      "bytes": 59941,
+      "tokens": 23688,
+      "truncated": false
+    },
+    "spectrum": {
+      "args": "spectrum demo.wav --channel stereo",
+      "exit": 0,
+      "bytes": 522,
+      "tokens": 282
+    },
+    "spectrum.json": {
+      "args": "spectrum demo.wav --channel stereo --json",
+      "exit": 0,
+      "bytes": 859,
+      "tokens": 366,
+      "truncated": false
+    },
+    "spectrum.tone": {
+      "args": "spectrum demo.wav --channel stereo --hz 3000",
+      "exit": 0,
+      "bytes": 176,
+      "tokens": 78
+    },
+    "spectrum.points": {
+      "args": "spectrum demo.wav --channel stereo --hz 200,1000,6000,16000 --json --fields points.hz,points.dbfs",
+      "exit": 0,
+      "bytes": 158,
+      "tokens": 67,
+      "truncated": false
+    },
+    "spectrum.full": {
+      "args": "spectrum demo.wav --channel stereo --json --full",
+      "exit": 0,
+      "bytes": 385026,
+      "tokens": 164828,
+      "truncated": false
+    },
+    "spectrogram": {
+      "args": "spectrogram demo.wav",
+      "exit": 0,
+      "bytes": 679,
+      "tokens": 269
+    },
+    "spectrogram.json": {
+      "args": "spectrogram demo.wav --json",
+      "exit": 0,
+      "bytes": 784,
+      "tokens": 300,
+      "truncated": false
+    },
+    "spectrogram.grid": {
+      "args": "spectrogram demo.wav --page 80,10,3,8 --json --fields dbfs,selection",
+      "exit": 0,
+      "bytes": 618,
+      "tokens": 244,
+      "truncated": false
+    },
+    "spectrogram.time": {
+      "args": "spectrogram demo.wav --at 0.3,0.5 --hz 440,8200 --json --fields points.time_s,points.hz,points.dbfs",
+      "exit": 0,
+      "bytes": 251,
+      "tokens": 104,
+      "truncated": false
+    },
+    "spectrogram.sparse": {
+      "args": "spectrogram demo.wav --json --fields dbfs.80.10,dbfs.82.17",
+      "exit": 0,
+      "bytes": 76,
+      "tokens": 37,
+      "truncated": false
+    },
+    "spectrogram.saved": {
+      "args": "spectrogram demo.wav --save time.json --json --fields summary.loudest.time_s",
+      "exit": 0,
+      "bytes": 77,
+      "tokens": 26,
+      "truncated": false
+    },
+    "test": {
+      "args": "test Trim.wave",
+      "exit": 0,
+      "bytes": 136,
+      "tokens": 53
+    },
+    "test.named": {
+      "args": "test Parallax.wave --case \"dry path retains the input impulse\"",
+      "exit": 0,
+      "bytes": 95,
+      "tokens": 30
+    },
+    "test.stress": {
+      "args": "test Trim.wave --json --fields stress.case,stress.frame,stress.peak_dbfs",
+      "exit": 0,
+      "bytes": 96,
+      "tokens": 33,
+      "truncated": false
+    },
+    "test.replay": {
+      "args": "test Trim.wave --replay 48000/31 --json --fields stress_peak",
+      "exit": 0,
+      "bytes": 44,
+      "tokens": 16,
+      "truncated": false
+    },
+    "probe": {
+      "args": "probe Trim.wave --hz 220,880,4000 --db -18",
+      "exit": 0,
+      "bytes": 344,
+      "tokens": 150
+    }
+  },
+  "bounded_cases": 39,
+  "maximum_bytes": 932,
+  "median_tokens": 144,
+  "spectrogram": {
+    "on_disk_bytes": 16154695,
+    "cells": 961875
+  },
+  "mcp": {
+    "tokenizer": {
+      "tiktoken": "0.14.0",
+      "encoding": "o200k_base"
+    },
+    "default": {
+      "tools": 6,
+      "array_bytes": 6578,
+      "response_bytes": {
+        "2025-11-25": 6623,
+        "2026-07-28": 6765
+      },
+      "array_tokens": 2027
+    },
+    "all_tools": {
+      "tools": 24,
+      "array_bytes": 45059,
+      "response_bytes": {
+        "2025-11-25": 45104,
+        "2026-07-28": 45246
+      },
+      "array_tokens": 11970
+    }
+  },
+  "ship_stdout": {
+    "help": {
+      "bytes": 3242,
+      "command": "ship --help"
+    },
+    "skill": {
+      "bytes": 2549,
+      "command": "ship skill"
+    },
+    "skill.syntax": {
+      "bytes": 5219,
+      "command": "ship skill syntax"
+    },
+    "tiny.symbols.twice": {
+      "bytes": 108,
+      "command": "ship symbols libs/pulse@probe -q twice --limit 1"
+    },
+    "tiny.symbols.twice.json": {
+      "bytes": 623,
+      "command": "ship symbols libs/pulse@probe -q twice --limit 1 --json"
+    },
+    "tiny.inspect": {
+      "bytes": 156,
+      "command": "ship inspect 'libs/pulse@probe#Pulse/twice'"
+    },
+    "tiny.inspect.json": {
+      "bytes": 5176,
+      "command": "ship inspect 'libs/pulse@probe#Pulse/twice' --json"
+    }
+  },
+  "guide": {
+    "README.md": {
+      "bytes": 450,
+      "tokens": 115
+    },
+    "SKILL.md": {
+      "bytes": 1558,
+      "tokens": 367
+    },
+    "audio.md": {
+      "bytes": 13446,
+      "tokens": 3477
+    },
+    "language.md": {
+      "bytes": 6925,
+      "tokens": 1778
+    },
+    "products.md": {
+      "bytes": 3215,
+      "tokens": 731
+    },
+    "spectral.md": {
+      "bytes": 3230,
+      "tokens": 808
+    },
+    "views.md": {
+      "bytes": 6643,
+      "tokens": 1628
+    }
+  }
+}

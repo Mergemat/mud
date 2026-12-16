@@ -1,7 +1,7 @@
 # Wave
 
-Create a typed audio effect in this project with the installed `wave` command.
+[Start with the authoring skill](SKILL.md). Run `wave` in this project.
 
-Start with the [authoring skill](SKILL.md). For one question use `wave guide TERM`. Try `wave guide delay`, `wave guide Wave.onSpectrum` or `wave guide presets`. Each returns one section. `wave guide topics` lists the index. Use `wave describe COMMAND` for flags and result fields.
+`wave guide TERM` returns a single section of the manuals below. Ask for the part you need, e.g. `wave guide delay`, `wave guide meters` or `wave guide presets`. Use `wave describe COMMAND` for flags and result fields.
 
-Longer references cover the [language](language.md), [spectral DSP](spectral.md), [custom views](views.md), [measurements](audio.md) and [builds](products.md).
+For offline reading see [language](language.md), [spectral DSP](spectral.md), [views](views.md), [measurements](audio.md) and [builds](products.md).
