@@ -144,18 +144,24 @@ public:
     void restart() noexcept { request.fetch_add(2, std::memory_order_relaxed); }
 
     template <class Receive>
-    void drain(Receive receive, int maxPackets = 0) noexcept {
+    void drain(Receive receive, int displayPackets = 0, int warmupFrames = 0) noexcept {
         const auto ticket = request.load(std::memory_order_relaxed);
         const int ready = fifo.getNumReady();
         // Recover a short burst, including an 8192-frame callback arriving
         // during catch-up. Bound the extra display lag to two windows or
         // 50 ms, whichever is smaller. Longer stalls jump back to live audio.
+        // Unpaired packets fill the alignment delay and cost no history.
+        // Excluding them from the display budget avoids a second startup lag.
+        const int maxPackets = displayPackets + warmupFrames / chunk;
         int count = ready;
-        if (maxPackets > 0 && ready > maxPackets && ready <= 3 * maxPackets) {
+        if (displayPackets > 0 && ready > maxPackets && ready <= maxPackets + 2 * displayPackets) {
             int start, first, second, last;
             fifo.prepareToRead(1, start, first, second, last);
             const double hz = packets[start].rate;
-            if ((ready - maxPackets) * chunk <= 0.05 * hz) count = maxPackets;
+            // At ordinary rates a window already spans a full UI tick.
+            // Keep the most recent window after a long message-loop pause.
+            if (hz > 96000.0 && (ready - maxPackets) * chunk <= 0.05 * hz)
+                count = maxPackets;
         }
         auto batch = fifo.read(count);
         batch.forEach([&](int index) noexcept {
@@ -222,7 +228,7 @@ public:
             for (int i = 0; i < SpectrumQueue::chunk; ++i)
                 append(packet.channels[0][i], packet.channels[1][i],
                        packet.channels[2][i], packet.channels[3][i]);
-        }, size / SpectrumQueue::chunk);
+        }, size / SpectrumQueue::chunk, Delay - filled);
         if (receiving && nowMs - lastPacket > holdMs) {
             receiving = false;
             source.restart();

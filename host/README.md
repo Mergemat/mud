@@ -91,7 +91,7 @@ input or output has signal, the editor timer runs every 34 ms. Above
 4,096-frame windows usually overlap even at 192 kHz. `endFrame` counts
 aligned pairs in the current segment. A late UI tick may still skip pairs.
 The public bridge reports such gaps as `gapFrames` and marks a segment
-boundary with `discontinuity`. A late update can carry up to
+boundary with `discontinuity`. Above 96 kHz a late update can carry up to
 two windows or 50 ms into later ticks, whichever is smaller. Larger backlogs
 drain in a single tick to keep the view close to the live signal.
 A full silent history or an idle transport clears the display once.
