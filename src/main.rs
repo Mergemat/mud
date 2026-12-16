@@ -790,44 +790,55 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             channel: ch,
             plot,
         } => {
-            let a = Audio::read(file)?;
-            let (signal, right) = if ch == "stereo" {
-                (&a.left[..], Some(&a.right[..]))
-            } else {
-                (channel(&a, ch)?, None)
-            };
-            let rows = display.time_rows();
-            let v = lab::time_map(
-                signal,
-                a.rate,
-                *fft,
-                lab::TimeQuery {
-                    right,
-                    hop: *hop,
-                    at,
-                    hz,
-                    detail: match (plot, page, rows.as_deref()) {
-                        (Some(_), _, _) => lab::TimeDetail::Full,
-                        (_, Some(p), _) => lab::TimeDetail::Page(*p, display.needs("summary")),
-                        (_, _, Some(indices)) => lab::TimeDetail::Rows(indices),
-                        _ if display.needs("dbfs") => lab::TimeDetail::Full,
-                        _ => lab::TimeDetail::Summary,
+            let rows = display.time_rows(page.is_some());
+            let detail = match (plot, page, rows.as_deref()) {
+                (Some(_), _, _) => lab::TimeDetail::Full,
+                (_, Some(p), _) => lab::TimeDetail::Page(
+                    *p,
+                    if rows.is_some() {
+                        lab::PageScope::Local
+                    } else if display.needs("summary") {
+                        lab::PageScope::Summary
+                    } else {
+                        lab::PageScope::GapPeaks
                     },
-                },
-            )?;
-            let crop = if plot.is_some() {
-                page.map(|p| p.from_dense(&v)).transpose()?
-            } else {
-                None
+                ),
+                (_, _, Some(indices)) => lab::TimeDetail::Rows(indices),
+                _ if display.needs("dbfs") => lab::TimeDetail::Full,
+                _ if !at.is_empty() && !display.needs("summary") => lab::TimeDetail::Points,
+                _ => lab::TimeDetail::Summary,
             };
-            let mut result = with_plot(v, &[], file, ch, plot.as_deref(), |file, v, ch, path| {
-                plots::spectrogram(file, v, ch, path, signal, right)
-            })?;
-            if let Some((selection, dbfs)) = crop {
-                result["selection"] = selection;
-                result["dbfs"] = dbfs;
+            let query = lab::TimeQuery {
+                hop: *hop,
+                at,
+                hz,
+                detail,
+            };
+            if plot.is_none() {
+                let mut reader = audio::Windows::open(file, ch)?;
+                let rate = reader.rate();
+                let mut v = lab::time_map_from(&mut reader, rate, *fft, query)?;
+                v["channel"] = json!(ch);
+                v
+            } else {
+                let decoded = Audio::read(file)?;
+                let (signal, right) = if ch == "stereo" {
+                    (&decoded.left[..], Some(&decoded.right[..]))
+                } else {
+                    (channel(&decoded, ch)?, None)
+                };
+                let v = lab::time_map(signal, right, decoded.rate, *fft, query)?;
+                let crop = page.map(|p| p.from_dense(&v)).transpose()?;
+                let mut result =
+                    with_plot(v, &[], file, ch, plot.as_deref(), |file, v, ch, path| {
+                        plots::spectrogram(file, v, ch, path, signal, right)
+                    })?;
+                if let Some((selection, dbfs)) = crop {
+                    result["selection"] = selection;
+                    result["dbfs"] = dbfs;
+                }
+                result
             }
-            result
         }
         Harmonics {
             file,

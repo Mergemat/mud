@@ -162,6 +162,10 @@ impl Input {
     }
 
     pub(super) fn read(&mut self, frames: Range<usize>, output: &mut Audio) -> Result<()> {
+        self.decode(frames.clone(), output)?;
+        self.validate(&output.left, &output.right, frames.start)
+    }
+    fn decode(&mut self, frames: Range<usize>, output: &mut Audio) -> Result<()> {
         ensure!(
             !frames.is_empty() && frames.end <= self.frames,
             "WAV region outside input"
@@ -187,25 +191,92 @@ impl Input {
             format.decode(block, output);
             remaining -= step;
         }
+        if format.channels == 1 {
+            output.right.clone_from(&output.left);
+        }
+        Ok(())
+    }
+    // Validate only requested frames. An unrelated value read solely for
+    // caching may not change a local query's result.
+    fn validate(&self, left: &[f32], right: &[f32], start: usize) -> Result<()> {
+        let format = self.format;
         if format.float {
             // Preserve the absolute interleaved sample address in errors.
-            let first = [&output.left, &output.right]
+            let first = [left, right]
                 .into_iter()
+                .take(format.channels)
                 .enumerate()
                 .filter_map(|(ch, samples)| {
                     samples
                         .iter()
                         .position(|v| !v.is_finite())
-                        .map(|i| (frames.start + i) * format.channels + ch)
+                        .map(|i| (start + i) * format.channels + ch)
                 })
                 .min();
             if let Some(index) = first {
                 bail!("non-finite audio at sample {index}");
             }
         }
-        if format.channels == 1 {
-            output.right.clone_from(&output.left);
-        }
         Ok(())
+    }
+}
+
+// Keep consecutive requests in a reusable read-ahead window. A query for
+// isolated rows reads at most a small block per seek, including overlap.
+pub(crate) struct Windows<'a> {
+    file: Input,
+    channels: &'a str,
+    start: usize,
+    clip: Audio,
+}
+
+impl<'a> Windows<'a> {
+    pub(crate) fn open(path: &Path, channels: &'a str) -> Result<Self> {
+        let file = Input::open(path)?;
+        ensure!(
+            file.frames() <= super::MAX_FRAMES,
+            "input must contain 1..{} frames",
+            super::MAX_FRAMES
+        );
+        ensure!(
+            matches!(channels, "left" | "right" | "stereo"),
+            "channel must be left, right or stereo"
+        );
+        let clip = Audio {
+            left: Vec::new(),
+            right: Vec::new(),
+            rate: file.rate(),
+        };
+        Ok(Self {
+            file,
+            channels,
+            start: 0,
+            clip,
+        })
+    }
+    pub(crate) fn rate(&self) -> u32 {
+        self.file.rate()
+    }
+}
+
+impl wave::lab::WindowSource for Windows<'_> {
+    fn frames(&self) -> usize {
+        self.file.frames()
+    }
+    fn read_window(&mut self, span: Range<usize>) -> Result<(&[f32], Option<&[f32]>)> {
+        if span.start < self.start || span.end > self.start + self.clip.frames() {
+            self.start = span.start;
+            let end = span.end.max(self.start + 8192).min(self.frames());
+            self.file.decode(self.start..end, &mut self.clip)?;
+        }
+        let local = span.start - self.start..span.end - self.start;
+        let l = &self.clip.left[local.clone()];
+        let r = &self.clip.right[local];
+        self.file.validate(l, r, span.start)?;
+        Ok(match self.channels {
+            "left" => (l, None),
+            "right" => (r, None),
+            _ => (l, Some(r)),
+        })
     }
 }

@@ -1,0 +1,88 @@
+{
+  "schema": "wave.query-cost.v1",
+  "repeats": 9,
+  "platform": "Darwin",
+  "arch": "arm64",
+  "stimulus": "24 s stereo demo at 48 kHz",
+  "cli_sha256": {
+    "wave": "a81c6fe52f5828775878bd7f359c559734e6695ecf9e6eed512044b7cc6696a7"
+  },
+  "method": "One warmup per case and binary, fresh subprocesses in alternating order. Median wall and CPU milliseconds and median process peak RSS. Includes startup and file I/O. Each binary must repeat stdout and render bytes exactly. Between binaries, identical render bytes and field values except 400 ms history readings with tolerance 1e-10 LU.",
+  "cases": {
+    "matrix": {
+      "command": "spectrogram clip.wav --json --full --fields dbfs",
+      "bytes": 33929209,
+      "verified": true,
+      "wave": {
+        "wall_ms": 69.9755,
+        "cpu_ms": 67.282,
+        "max_rss_bytes": 90636288
+      }
+    },
+    "page": {
+      "command": "spectrogram clip.wav --json --page 80,10,3,8 --fields dbfs,selection",
+      "bytes": 615,
+      "verified": true,
+      "wave": {
+        "wall_ms": 2.9024,
+        "cpu_ms": 1.777,
+        "max_rss_bytes": 5062656
+      }
+    },
+    "cells": {
+      "command": "spectrogram clip.wav --json --fields dbfs.80.10,dbfs.82.17",
+      "bytes": 75,
+      "verified": true,
+      "wave": {
+        "wall_ms": 2.8527,
+        "cpu_ms": 1.721,
+        "max_rss_bytes": 5029888
+      }
+    },
+    "at": {
+      "command": "spectrogram clip.wav --json --at 0.5,2.2 --hz 1000,3200 --fields points",
+      "bytes": 843,
+      "verified": true,
+      "wave": {
+        "wall_ms": 2.9122,
+        "cpu_ms": 1.772,
+        "max_rss_bytes": 5029888
+      }
+    },
+    "summary": {
+      "command": "spectrogram clip.wav --json --fields frames,bins,summary.loudest",
+      "bytes": 132,
+      "verified": true,
+      "wave": {
+        "wall_ms": 17.413,
+        "cpu_ms": 16.156,
+        "max_rss_bytes": 5193728
+      }
+    },
+    "page_default": {
+      "command": "spectrogram clip.wav --json --page 80,10,3,8",
+      "bytes": 915,
+      "verified": true,
+      "wave": {
+        "wall_ms": 2.9679,
+        "cpu_ms": 1.784,
+        "max_rss_bytes": 5062656
+      }
+    },
+    "point_default": {
+      "command": "spectrogram clip.wav --json --at 0.5 --hz 1500",
+      "bytes": 509,
+      "verified": true,
+      "wave": {
+        "wall_ms": 2.7527,
+        "cpu_ms": 1.733,
+        "max_rss_bytes": 5046272
+      }
+    }
+  },
+  "input_sha256": "ab84aa4ed5119dc7c89dc2208c4a9b420f151c4e214b73c52c4bf82ec324a3e2",
+  "grid": [
+    3892,
+    513
+  ]
+}

@@ -22,13 +22,17 @@ const MAX_FFT: usize = 262_144;
 const MAX_CELLS: usize = 2_000_000;
 
 fn validate(samples: &[f32], rate: u32, size: usize) -> Result<()> {
+    validate_grid(samples.len(), rate, size)?;
+    check_finite(samples)
+}
+fn validate_grid(len: usize, rate: u32, size: usize) -> Result<()> {
     check_rate(rate)?;
-    ensure!(!samples.is_empty(), "empty audio");
+    ensure!(len > 0, "empty audio");
     ensure!(
         (16..=MAX_FFT).contains(&size) && size.is_power_of_two(),
         "fft_size must be a power of two in 16..={MAX_FFT}"
     );
-    check_finite(samples)
+    Ok(())
 }
 
 /// Reuse scratch and bins across windows. Pack stereo into a complex FFT for
@@ -377,6 +381,7 @@ fn spectrum_impl(
 pub fn spectrogram(samples: &[f32], rate: u32, fft_size: usize, hop: usize) -> Result<Value> {
     time_map(
         samples,
+        None,
         rate,
         fft_size,
         TimeQuery {
@@ -392,8 +397,6 @@ pub fn spectrogram(samples: &[f32], rate: u32, fft_size: usize, hop: usize) -> R
 /// Point queries and full rows always use the same grid and calibration.
 #[derive(Default)]
 pub struct TimeQuery<'a> {
-    /// Optional second channel for a phase-safe average of channel powers.
-    pub right: Option<&'a [f32]>,
     pub hop: Option<usize>,
     pub at: &'a [f64],
     pub hz: &'a [f64],
@@ -495,10 +498,22 @@ pub enum TimeDetail<'a> {
     Summary,
     /// Statistics, points and every matrix cell.
     Full,
+    /// Requested points, plus warnings for gaps in the grid.
+    Points,
     /// Requested points and only these matrix rows, without global statistics.
     Rows(&'a [usize]),
-    /// A bounded rectangle, optionally with a whole-recording summary.
-    Page(TimePage, bool),
+    /// A bounded rectangle with optional whole-recording context.
+    Page(TimePage, PageScope),
+}
+
+#[derive(Clone, Copy)]
+pub enum PageScope {
+    /// Only requested windows. Never infer properties of unseen samples.
+    Local,
+    /// Include peak and time for gaps between windows.
+    GapPeaks,
+    /// Measure the complete recording, including any gaps.
+    Summary,
 }
 
 /// A regular grid in source sample coordinates. Explicit hops retain the
@@ -559,21 +574,58 @@ impl FrameGrid {
     }
 }
 
+/// A source may lend existing channels or reuse storage for a requested
+/// interval. Coordinates and reported times are always global. Providers
+/// return exactly the requested finite samples, in original order.
+pub trait WindowSource {
+    fn frames(&self) -> usize;
+    fn read_window(&mut self, span: std::ops::Range<usize>) -> Result<(&[f32], Option<&[f32]>)>;
+}
+
+struct Channels<'a>(&'a [f32], Option<&'a [f32]>);
+impl WindowSource for Channels<'_> {
+    fn frames(&self) -> usize {
+        self.0.len()
+    }
+    fn read_window(&mut self, span: std::ops::Range<usize>) -> Result<(&[f32], Option<&[f32]>)> {
+        Ok((&self.0[span.clone()], self.1.map(|r| &r[span])))
+    }
+}
+
+/// In-memory analysis. A second channel selects a phase-safe average
+/// of channel powers. Each channel is validated once before scanning.
 pub fn time_map(
     samples: &[f32],
+    right: Option<&[f32]>,
     rate: u32,
     fft_size: usize,
     query: TimeQuery<'_>,
 ) -> Result<Value> {
-    validate(samples, rate, fft_size)?;
-    let width = samples.len().min(fft_size);
-    if let Some(right) = query.right {
-        ensure!(right.len() == samples.len(), "mismatched channel lengths");
-        check_finite(right)?;
+    if let Some(r) = right {
+        ensure!(r.len() == samples.len(), "mismatched channel lengths");
+        check_finite(r)?;
     }
+    check_finite(samples)?;
+    time_map_from(&mut Channels(samples, right), rate, fft_size, query)
+}
+
+/// The same transform and global coordinates for file-backed readers.
+pub fn time_map_from(
+    source: &mut impl WindowSource,
+    rate: u32,
+    fft_size: usize,
+    query: TimeQuery<'_>,
+) -> Result<Value> {
+    let scan_gaps = !matches!(
+        query.detail,
+        TimeDetail::Rows(_) | TimeDetail::Page(_, PageScope::Local)
+    );
+    let len = source.frames();
+    validate_grid(len, rate, fft_size)?;
+    let width = len.min(fft_size);
     let columns = fft_size / 2 + 1;
     let limit = MAX_CELLS / columns;
-    let grid = FrameGrid::new(samples.len(), fft_size, query.hop, limit)?;
+    let grid = FrameGrid::new(len, fft_size, query.hop, limit)?;
     let FrameGrid { frames, hop, .. } = grid;
     let sr = f64::from(rate);
     let bin_hz = sr / fft_size as f64;
@@ -586,10 +638,7 @@ pub fn time_map(
         "choose up to 64 time × frequency pairs"
     );
     ensure!(
-        query
-            .at
-            .iter()
-            .all(|x| *x >= 0. && *x < samples.len() as f64 / sr),
+        query.at.iter().all(|x| *x >= 0. && *x < len as f64 / sr),
         "times must be inside the file (seconds)"
     );
     ensure!(
@@ -628,10 +677,10 @@ pub fn time_map(
     }
     let mut selected = selected.into_iter().peekable();
     let dense = matches!(query.detail, TimeDetail::Full);
-    let mut timeline = (!matches!(
+    let mut timeline = matches!(
         query.detail,
-        TimeDetail::Rows(_) | TimeDetail::Page(_, false)
-    ))
+        TimeDetail::Full | TimeDetail::Summary | TimeDetail::Page(_, PageScope::Summary)
+    )
     .then(|| reports::Timeline::new(reports::Grid::new(rate, fft_size, &window), grid));
     let mut fft = Transform::new(fft_size);
     let mut dbfs = Vec::with_capacity(if dense { frames } else { 0 });
@@ -657,14 +706,19 @@ pub fn time_map(
                 full_power / weights.iter().map(|w| w * w).sum::<f64>(),
             )
         };
-        if let Some(r) = query.right {
-            fft.stereo(samples, r, weights, start);
+        let (samples, right) = source.read_window(start..end)?;
+        ensure!(
+            samples.len() == weights.len() && right.is_none_or(|r| r.len() == weights.len()),
+            "incomplete audio window"
+        );
+        if let Some(r) = right {
+            fft.stereo(samples, r, weights, 0);
             for (k, x) in power.iter_mut().enumerate() {
                 *x = (fft.bins[k].norm_sqr() + fft.bins[(fft_size - k) % fft_size].norm_sqr())
                     * 0.25;
             }
         } else {
-            fft.mono(&samples[start..end], weights);
+            fft.mono(samples, weights);
             for (x, z) in power.iter_mut().zip(&fft.bins) {
                 *x = z.norm_sqr();
             }
@@ -696,8 +750,8 @@ pub fn time_map(
         "bin_hz": f64::from(rate) / fft_size as f64,
         "frames": frames, "bins": columns,
         "hop": hop, "hop_seconds": hop as f64 / f64::from(rate),
-        "first_center_s":grid.center(0)/sr, "leading_frames":grid.leading, "source_frames":samples.len(),
-        "unused_tail_frames":samples.len()-grid.end(frames-1)
+        "first_center_s":grid.center(0)/sr, "leading_frames":grid.leading, "source_frames":len,
+        "unused_tail_frames":len-grid.end(frames-1)
     });
     if let Some(history) = timeline {
         result["summary"] = history.finish();
@@ -708,7 +762,7 @@ pub fn time_map(
         0
     });
     result["auto_hop"] = json!(query.hop.is_none());
-    if grid.end(frames - 1) < samples.len() || (frames > 1 && hop > width) {
+    if scan_gaps && (grid.end(frames - 1) < len || (frames > 1 && hop > width)) {
         // A sparse measurement can appear silent while the file is loud.
         // Report the loudest excluded sample and retain the exact time grid.
         let mut count = 0usize;
@@ -716,7 +770,7 @@ pub fn time_map(
         let mut at = None;
         for i in 0..frames {
             let end = if i + 1 == frames {
-                samples.len()
+                len
             } else {
                 grid.start(i + 1)
             };
@@ -725,13 +779,21 @@ pub fn time_map(
                 continue;
             }
             count += end - start;
-            for (j, &x) in samples[start..end].iter().enumerate() {
-                let v = query
-                    .right
-                    .map_or(x.abs(), |r| x.abs().max(r[start + j].abs()));
-                if v > peak {
-                    peak = v;
-                    at = Some(start + j);
+            // Even a user-specified hop spanning the entire recording
+            // must keep a streaming reader's working set bounded.
+            for from in (start..end).step_by(65536) {
+                let until = (from + 65536).min(end);
+                let (samples, right) = source.read_window(from..until)?;
+                ensure!(
+                    samples.len() == until - from && right.is_none_or(|r| r.len() == samples.len()),
+                    "incomplete audio window"
+                );
+                for (j, &x) in samples.iter().enumerate() {
+                    let v = right.map_or(x.abs(), |r| x.abs().max(r[j].abs()));
+                    if v > peak {
+                        peak = v;
+                        at = Some(from + j);
+                    }
                 }
             }
         }

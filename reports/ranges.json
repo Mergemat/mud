@@ -1,0 +1,100 @@
+{
+  "schema": "wave.long-queries.v1",
+  "source": "PCM16 stereo, 48 kHz, 500 s",
+  "frames": 24000000,
+  "fft_size": 1024,
+  "auto_hop": 6158,
+  "gap_peak_frame": 21555100,
+  "repeat": 5,
+  "method": "One warmup per case per executable. Alternating order, median fresh process wall/CPU time and peak RSS, warm file cache. Page and point cells checked by direct DFT. Gap count and peak checked against original PCM. Exact stdout across executables.",
+  "cli_sha256": {
+    "before": "bf9930e1d29672309e867935ec58c8557be746ce9ee43aec7c9508a285e87c1f",
+    "wave": "a81c6fe52f5828775878bd7f359c559734e6695ecf9e6eed512044b7cc6696a7"
+  },
+  "cases": {
+    "rectangle": {
+      "command": "spectrogram clip.wav --channel stereo --fft 1024 --json --page 3100,95,3,4 --fields selection,dbfs",
+      "bytes": 386,
+      "stdout_sha256": "c67b339dbdae870d9b8dff919f207faafe1092fbb78584ae4dee7f4697cbcddf",
+      "verified": true,
+      "max_dft_error_db": 1.2789769243681803e-13,
+      "before": {
+        "wall_ms": 248.2012,
+        "cpu_ms": 244.728,
+        "max_rss_bytes": 196935680
+      },
+      "wave": {
+        "wall_ms": 3.508,
+        "cpu_ms": 2.382,
+        "max_rss_bytes": 5079040
+      }
+    },
+    "point": {
+      "command": "spectrogram clip.wav --channel stereo --fft 1024 --json --at 0.019,250.71,499.9 --hz 4500 --fields points",
+      "bytes": 651,
+      "stdout_sha256": "ec452db742e51c52047079a500d660c1de1482936d323640bd794e7424f3b38c",
+      "verified": true,
+      "max_dft_error_db": 1.0658141036401503e-13,
+      "before": {
+        "wall_ms": 248.0872,
+        "cpu_ms": 244.5,
+        "max_rss_bytes": 196870144
+      },
+      "wave": {
+        "wall_ms": 3.4151,
+        "cpu_ms": 2.387,
+        "max_rss_bytes": 4997120
+      }
+    },
+    "plain_page": {
+      "command": "spectrogram clip.wav --channel stereo --fft 1024 --json --page 3100,95,3,4",
+      "bytes": 783,
+      "stdout_sha256": "1dc0b0a8ee5025f0162763308fcda6e95dfb620954e6e0625db3bfe6666dc9ec",
+      "verified": true,
+      "max_dft_error_db": 1.2789769243681803e-13,
+      "before": {
+        "wall_ms": 245.1395,
+        "cpu_ms": 243.167,
+        "max_rss_bytes": 196935680
+      },
+      "wave": {
+        "wall_ms": 68.0118,
+        "cpu_ms": 66.43,
+        "max_rss_bytes": 5062656
+      }
+    },
+    "global": {
+      "command": "spectrogram clip.wav --channel stereo --fft 1024 --json --fields summary.loudest,unmeasured,hop,frames",
+      "bytes": 208,
+      "stdout_sha256": "95af204ad26a0314b95dd89f633903cad03370670c6c5ee3ef844cf91c2970af",
+      "verified": true,
+      "before": {
+        "wall_ms": 264.4369,
+        "cpu_ms": 260.844,
+        "max_rss_bytes": 197083136
+      },
+      "wave": {
+        "wall_ms": 101.8899,
+        "cpu_ms": 100.499,
+        "max_rss_bytes": 5193728
+      }
+    },
+    "tail": {
+      "command": "spectrogram clip.wav --channel stereo --fft 1024 --json --hop 24000000 --fields unmeasured",
+      "bytes": 89,
+      "stdout_sha256": "b28ea0cb874e881aa470e7fc531d4ec7821658f08a9ceaa2af730e5734a4a6a5",
+      "verified": true,
+      "before": {
+        "wall_ms": 247.9951,
+        "cpu_ms": 244.876,
+        "max_rss_bytes": 196804608
+      },
+      "wave": {
+        "wall_ms": 54.8494,
+        "cpu_ms": 53.494,
+        "max_rss_bytes": 5603328
+      }
+    }
+  },
+  "input_sha256": "c783c47568b7994ceeb145f3534f50800b5732b14ffede626d926cdee43c122e"
+}

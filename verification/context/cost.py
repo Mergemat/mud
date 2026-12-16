@@ -31,6 +31,8 @@ SPECTROGRAM = {
     "cells": "spectrogram clip.wav --json --fields dbfs.80.10,dbfs.82.17",
     "at": "spectrogram clip.wav --json --at 0.5,2.2 --hz 1000,3200 --fields points",
     "summary": "spectrogram clip.wav --json --fields frames,bins,summary.loudest",
+    "page_default": "spectrogram clip.wav --json --page 80,10,3,8",
+    "point_default": "spectrogram clip.wav --json --at 0.5 --hz 1500",
 }
 
 
@@ -112,16 +114,21 @@ def benchmark(after, before, repeats):
                 if key == "matrix":
                     matrix = data["dbfs"]
                     report["grid"] = [len(matrix), len(matrix[0])]
-                elif key == "page":
+                elif key in ("page","page_default"):
                     assert data["dbfs"] == [row[10:18] for row in matrix[80:83]]
                     assert data["selection"]["windows"]["next"] == 83
                     assert data["selection"]["bins"]["next"] == 18
                 elif key == "cells":
                     for i,j in [(80,10), (82,17)]:
                         assert data[f"dbfs.{i}.{j}"] == matrix[i][j]
-                elif key == "at":
+                elif key in ("at","point_default"):
                     for point in data["points"]:
-                        assert point["dbfs"] == matrix[point["frame"]][point["bin"]]
+                        value = matrix[point["frame"]][point["bin"]]
+                        if key == "point_default":
+                            # Compact JSON rounds to six significant digits.
+                            assert abs(point["dbfs"] - value) < .001
+                        else:
+                            assert point["dbfs"] == value
                 elif key == "summary":
                     assert report["grid"] == [data["frames"],data["bins"]]
                 if key != "matrix":

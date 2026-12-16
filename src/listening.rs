@@ -313,10 +313,10 @@ pub fn audition(r: &Render, dry: &Audio, wet: &Audio, mut report: Value) -> Resu
         .clamp(512, 4096);
     let stft = lab::time_map(
         &wet.left,
+        Some(&wet.right),
         wet.rate,
         width,
         lab::TimeQuery {
-            right: Some(&wet.right),
             detail: lab::TimeDetail::Full,
             ..Default::default()
         },

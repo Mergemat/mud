@@ -4,6 +4,7 @@ use anyhow::{Context, Result, bail, ensure};
 mod wav;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
+pub(crate) use wav::Windows;
 
 const MAX_FRAMES: usize = 24_000_000;
 

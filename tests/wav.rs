@@ -149,3 +149,124 @@ fn partial_frames_bad_subtypes_and_numerical_faults_preserve_the_destination() {
         assert_eq!(fs::read(&out).unwrap(), b"existing");
     }
 }
+
+fn measure(root: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_wave"))
+        .current_dir(root)
+        .args(["spectrogram", "input.wav", "--json", "--full"])
+        .args(args)
+        .output()
+        .unwrap()
+}
+fn values(root: &Path, args: &[&str]) -> serde_json::Value {
+    let output = measure(root, args);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+#[test]
+fn seeks_match_whole_grid_on_real_pcm_at_file_and_buffer_edges() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let samples = (0..32_001)
+        .flat_map(|t| {
+            let l = ((t as f64 * 0.07623).cos() * 4194304.) as i32;
+            let r = ((t as f64 * 0.40972).sin() * 8123456.) as i32;
+            [l << 8, r << 8].into_iter().flat_map(i32::to_le_bytes)
+        })
+        .collect::<Vec<_>>();
+    fs::write(d.join("input.wav"), wave(32, 24, 2, false, &samples)).unwrap();
+    for ch in ["left", "right", "stereo"] {
+        for hop in [&[][..], &["--hop", "4793"][..]] {
+            let args = [&["--channel", ch, "--fft", "1024"][..], hop].concat();
+            let query = |opts: &[&str]| values(d, &[&args[..], opts].concat());
+            let at = [
+                "--at",
+                "0.665,0.1601,0.171,0.0",
+                "--hz",
+                "10,997,10001,24000",
+            ];
+            let full = query(&at);
+            let points = query(&[&at[..], &["--fields", "points"]].concat());
+            assert_eq!(full["points"], points["points"]);
+            let grid = full["dbfs"].as_array().unwrap();
+            let last = grid.len() - 1;
+            let requested = [(last, 512), (0, 0), (last / 2, 26)];
+            let fields = requested.map(|(r, b)| format!("dbfs.{r}.{b}"));
+            let sparse = query(&["--fields", &fields.join(",")]);
+            for ((row, bin), key) in requested.into_iter().zip(fields) {
+                assert_eq!(sparse[&key], grid[row][bin]);
+                assert!(sparse[&key].is_number());
+            }
+            let row = last.saturating_sub(35);
+            let page = query(&[
+                "--page",
+                &format!("{row},10,36,4"),
+                "--fields",
+                "selection,dbfs",
+            ]);
+            let rows = page["dbfs"].as_array().unwrap();
+            assert_eq!(rows.len(), last - row + 1);
+            for (i, actual) in rows.iter().enumerate() {
+                assert_eq!(
+                    actual.as_array().unwrap(),
+                    &grid[row + i].as_array().unwrap()[10..14]
+                );
+            }
+            if !hop.is_empty() {
+                let gaps = query(&["--fields", "unmeasured"]);
+                assert_eq!(full["unmeasured"], gaps["unmeasured"]);
+            }
+        }
+    }
+}
+
+#[test]
+fn local_queries_validate_requested_windows_while_global_measures_check_every_sample() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let mut data = vec![0.01f32; 64_010];
+    data[6401] = f32::NAN;
+    let pcm: Vec<_> = data.iter().flat_map(|x| x.to_le_bytes()).collect();
+    fs::write(d.join("input.wav"), wave(32, 32, 2, true, &pcm)).unwrap();
+    // The fault is in the cache's prefetch range, but outside row zero.
+    let page = values(d, &["--page", "0,0,1,2", "--fields", "dbfs"]);
+    assert!(page["dbfs"][0][0].is_number());
+    for args in [&["--page", "0,0,1,2"][..], &["--at", "0", "--hz", "500"]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_wave"))
+            .current_dir(d)
+            .args(["spectrogram", "input.wav", "--json"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(result.get("summary").is_none());
+        assert!(result.get("dbfs").is_some() || result.get("points").is_some());
+    }
+    for args in [
+        &["--fields", "dbfs.0.0,summary"][..],
+        &["--at", "0.067", "--hz", "180", "--fields", "points"],
+        &["--fields", "dbfs.0.0", "--save", "file.json"],
+        &[
+            "--page", "0,0,1,2", "--plot", "plot.png", "--fields", "dbfs",
+        ],
+        &["--hop", "6000", "--fields", "unmeasured"],
+    ] {
+        let output = measure(d, args);
+        let errors = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            !output.status.success() && errors.contains("non-finite audio at sample 6401"),
+            "{errors}"
+        );
+    }
+    assert!(!d.join("plot.png").exists() && !d.join("file.json").exists());
+}

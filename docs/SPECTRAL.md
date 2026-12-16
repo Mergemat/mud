@@ -125,7 +125,17 @@ advances by rows returned under the byte budget. For a row too wide
 to fit, reduce the width or add `--full`. A page holds up to 4096
 cells. Use either a page or `--at` with `--hz` per call.
 
-The default `--json` summary provides `summary.slice_s_hz_dbfs` as rows
+Plain point and page lookups seek directly to the required windows.
+They also check any gaps and unused tail so a loud, missed event is
+visible. A field selection such as `--fields points.dbfs` or
+`--fields dbfs,selection` limits validation and decoding to the requested
+windows. The reader may prefetch more audio, but an invalid value outside
+the requested spans cannot change a local answer. Ask for `unmeasured`
+to inspect gaps or `summary` to include the complete recording. Saving a
+report or drawing a plot also checks the entire file. A page retains its
+requested rectangle in a saved report. Omit `--page` to save the matrix.
+
+With no point or page selection the default `--json` summary provides `summary.slice_s_hz_dbfs` as rows
 of `[start_s, dominant_hz, rms_dbfs]`. This leaves room for the precise hop,
 first window center, gaps and unmeasured tail. Query `--fields summary.slices`
 for named fields and the full measurements, or select one column such as
@@ -343,3 +353,49 @@ including construction of the detailed results and summaries. The reports
 reuse the existing FFTs. The spectrogram keeps a pooled spectrum, the
 previous row's power fractions and three numbers per row in addition to
 the original detailed array.
+## Cost of a lookup
+
+These measurements include starting the release CLI and reading a file
+from the macOS file cache on an M5 Pro. The [short recording](../reports/pages-seek.json)
+is a 24 s stereo demo at 48 kHz. Nine trials per command gave these medians.
+
+| Returned data | Stdout | Wall ms | Peak MiB |
+| --- | ---: | ---: | ---: |
+| Full `dbfs` matrix | 33,929,209 B | 69.98 | 86.44 |
+| `--page 80,10,3,8` | 915 B | 2.97 | 4.83 |
+| Same page with `--fields dbfs,selection` | 615 B | 2.90 | 4.83 |
+| `--fields dbfs.80.10,dbfs.82.17` | 75 B | 2.85 | 4.80 |
+| `--at 0.5 --hz 1500` | 509 B | 2.75 | 4.81 |
+| `--fields frames,bins,summary.loudest` | 132 B | 17.41 | 4.95 |
+
+All commands above use `--json`. The matrix uses `--full --fields dbfs`.
+[Previous reader](../reports/pages-cost.json) and [paired WAV measurements](../reports/io.json)
+include CPU time and input hashes. The 24 s page with selected fields
+previously took 16.71 ms. The independent WAV change also reduced median
+peak/RMS/correlation time from 17.03 to 8.65 ms. All nine paired CLI
+cases matched byte for byte, including the two rendered WAVs.
+
+The [500 s test](../reports/ranges.json) uses a 24,000,000-frame PCM16
+stereo file at 48 kHz with a full-scale sample between measured windows.
+It alternates builds across five paired trials. The reference is `1cb2eaa`.
+
+| Query | Previous ms | Current ms | Previous MiB | Current MiB |
+| --- | ---: | ---: | ---: | ---: |
+| 3 × 4 selected cells | 248.20 | 3.51 | 187.81 | 4.84 |
+| Three points | 248.09 | 3.42 | 187.75 | 4.77 |
+| 3 × 4 page with gap peaks | 245.14 | 68.01 | 187.81 | 4.83 |
+| Loudest window and gap peaks | 264.44 | 101.89 | 187.95 | 4.95 |
+| Entire tail after a single window | 248.00 | 54.85 | 187.69 | 5.34 |
+
+The two executables produced identical results. A direct DFT on the
+integer samples agreed with the measured cells within 1.3 × 10⁻¹³ dB.
+The default page caught the skipped peak. Most of this recording falls
+between windows, so checking the gaps still reads most of the file.
+
+```sh
+python3 verification/context/cost.py --wave target/release/wave
+python3 verification/context/ranges.py --wave target/release/wave
+# Optional paired comparisons with a release executable from 1cb2eaa
+python3 verification/context/cost.py --levels-against /path/to/old-wave
+python3 verification/context/ranges.py --before /path/to/old-wave
+```

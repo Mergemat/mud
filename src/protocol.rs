@@ -759,7 +759,7 @@ impl Display {
     /// Numeric matrix selectors can use just the named STFT windows.
     /// Saving a report, requesting the full matrix or a whole-file statistic
     /// always takes precedence. Other fields are metadata and --at points.
-    pub fn time_rows(&self) -> Option<Vec<usize>> {
+    pub fn time_rows(&self, page: bool) -> Option<Vec<usize>> {
         if self.save.is_some() {
             return None;
         }
@@ -767,8 +767,9 @@ impl Display {
         for key in self.fields.as_ref()?.split(',').map(str::trim) {
             let mut path = key.split('.');
             match path.next()? {
+                "dbfs" if page => (), // Returned indices are local to the rectangle.
                 "dbfs" => rows.push(path.next()?.parse().ok()?),
-                "summary" | "arrays_omitted" => return None,
+                "summary" | "unmeasured" | "arrays_omitted" => return None,
                 _ => (),
             }
         }

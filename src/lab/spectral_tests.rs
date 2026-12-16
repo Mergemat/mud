@@ -407,14 +407,15 @@ fn exact_projection_matches_full_map_and_long_default_hop_is_bounded() {
         },
         ..Default::default()
     };
-    let compact = time_map(&x, RATE, 1024, q(false)).unwrap();
-    let dense = time_map(&x, RATE, 1024, q(true)).unwrap();
+    let compact = time_map(&x, None, RATE, 1024, q(false)).unwrap();
+    let dense = time_map(&x, None, RATE, 1024, q(true)).unwrap();
     assert_eq!(compact["summary"], dense["summary"]);
     assert_eq!(compact["points"], dense["points"]);
     let last = dense["frames"].as_u64().unwrap() as usize - 1;
     let rows = [last, 0, 4, last];
     let sparse = time_map(
         &x,
+        None,
         RATE,
         1024,
         TimeQuery {
@@ -452,6 +453,7 @@ fn automatic_grid_covers_edges_and_calibrates_partial_windows() {
         let points = [t];
         let data = time_map(
             &x,
+            None,
             RATE,
             fft,
             TimeQuery {
@@ -514,10 +516,10 @@ fn exact_hops_report_unseen_stereo_samples_without_reassigning_them() {
     let times = [1130. / 48000., 47_999. / 48000.];
     let data = time_map(
         &zeros,
+        Some(&r),
         RATE,
         1024,
         TimeQuery {
-            right: Some(&r),
             at: &times,
             hz: &[12000.],
             hop: Some(4096),
@@ -541,10 +543,10 @@ fn exact_hops_report_unseen_stereo_samples_without_reassigning_them() {
 fn endpoint_truncation_does_not_create_false_timbre_events() {
     use super::{TimeQuery, time_map};
     let x = tones(48_000, &[(375., 0.5)]);
-    let v = time_map(&x, RATE, 1024, TimeQuery::default()).unwrap();
+    let v = time_map(&x, None, RATE, 1024, TimeQuery::default()).unwrap();
     assert!(v["summary"]["largest_change"].is_null());
     near(&v["summary"]["brightest"]["centroid_hz"], 375., 0.001);
-    let tiny = time_map(&[0.5], RATE, 1024, TimeQuery::default()).unwrap();
+    let tiny = time_map(&[0.5], None, RATE, 1024, TimeQuery::default()).unwrap();
     near(
         &tiny["summary"]["loudest"]["rms_dbfs"],
         20. * (0.5f64).log10(),
