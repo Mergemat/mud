@@ -1,0 +1,29 @@
+{
+  "ok": true,
+  "wave_sha256": "d6f081dea2f70a87290d4801c398f3ece4f020fe6b8c6f6df312bf0f97a902d7",
+  "original": {
+    "projects": 30,
+    "distinct_bundles": 23,
+    "distinct_au": 24,
+    "distinct_vst3": 24,
+    "pairs_checked": 435,
+    "conflicting_pairs": 8,
+    "case_only_pairs": 1,
+    "repeated_bundle_sizes": [
+      2,
+      2,
+      2,
+      2,
+      2,
+      3
+    ]
+  },
+  "same_name": {
+    "same_name": true,
+    "distinct_au": true,
+    "distinct_vst3": true,
+    "distinct_bundle": true,
+    "refused_overwrite": true,
+    "existing_product_valid": true
+  }
+}

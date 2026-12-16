@@ -50,9 +50,23 @@
         "projects": 6
       },
       "reads_bridge_output": {
-        "events": 18,
-        "tokens": 71104,
-        "median": 2876.0,
+        "events": 21,
+        "tokens": 74374,
+        "median": 2837,
+        "max": 13884,
+        "projects": 6
+      },
+      "reads_player_output": {
+        "events": 25,
+        "tokens": 96985,
+        "median": 2169,
+        "max": 13884,
+        "projects": 6
+      },
+      "reads_runtime_output": {
+        "events": 42,
+        "tokens": 153122,
+        "median": 2849.5,
         "max": 13884,
         "projects": 6
       },
@@ -114,11 +128,25 @@
         "projects": 12
       },
       "reads_bridge_output": {
-        "events": 14,
-        "tokens": 36922,
-        "median": 2091.5,
+        "events": 19,
+        "tokens": 46287,
+        "median": 1999,
         "max": 6519,
-        "projects": 7
+        "projects": 9
+      },
+      "reads_player_output": {
+        "events": 15,
+        "tokens": 32670,
+        "median": 1649,
+        "max": 4656,
+        "projects": 5
+      },
+      "reads_runtime_output": {
+        "events": 32,
+        "tokens": 72222,
+        "median": 1821.0,
+        "max": 6519,
+        "projects": 9
       },
       "full_with_budget": {
         "events": 14,

@@ -85,7 +85,7 @@ def aggregate(groups):
         observed[key] = sizes(e["shell_tokens"] for e in rows)
         observed[key]["over_1k_bytes"] = sum(e["shell_bytes"] > 1024 for e in rows)
     marked = {}
-    for key in ("reads_manual_page", "reads_bridge_output", "full_with_budget"):
+    for key in ("reads_manual_page", "reads_bridge_output", "reads_player_output", "reads_runtime_output", "full_with_budget"):
         subset = [e for e in events if e[key]]
         marked[key] = dict(**sizes(e["shell_tokens"] for e in subset),
                            projects=sum(any(e[key] for e in group) for group in groups))

@@ -94,9 +94,10 @@ A budget constrains one command. It cannot constrain a second process
 or a file that the author reads afterward.
 
 Calls mentioning a manual page accounted for 95,128 tokens across 12
-projects. Calls that printed identifiable bridge code accounted for 36,922
-tokens across seven. These two flags can overlap and include the rest of
-the output in each call. The totals describe where to investigate. They
+projects. Calls printing editor bridge code accounted for 46,287 tokens
+across nine projects. Five of those also printed player code. The union
+covers 32 shell replies with 72,222 tokens. These flags can overlap and
+include all other output in each call. The totals describe where to investigate. They
 do not estimate savings from changing the guide.
 
 ## What broke the abstraction
@@ -105,10 +106,14 @@ In the first group, two authors read files from the installed runtime.
 Across all six assisted runs, five mentioned generated C++ headers and
 all six printed part of the generated editor bridge. The later 24 runs
 had no observed path matches for Wave's repository, installed
-implementation or generated headers. **Seven still printed bridge code.**
+implementation or generated headers. **Nine still printed bridge code.**
 That includes delay authors whose later recollection omitted the read.
-The counter looks for distinctive snippets and literal paths. It can
-miss indirect file reads and can count snippets printed without intent.
+An earlier count of seven used two fixed markers. It missed partial
+extracts of `Wave.drag`, so the [scorer](../verification/trials/measure.py)
+now recognizes either marker or two distinct lines of 32–500 characters
+unique to the editor or player source. It decodes HTML entities and strips
+search line numbers. A match shows that code appeared in shell output.
+It cannot establish intent or detect every indirect read.
 
 All 24 used `--fields`, 23 used `--save` and only eight explicitly combined
 a full result with a byte budget. Twenty-one mentioned both the native
@@ -117,7 +122,7 @@ verification below ran on all thirty regardless of the authors' claims.
 
 | Friction in the command record | Current public operation |
 | --- | --- |
-| Reading bundled JS to discover callbacks | `wave guide views` and the [typed interface](CONTEXT.md) |
+| Reading bundled JS to discover callbacks | `wave guide controls`, `wave guide player-state` and the [typed interface](CONTEXT.md) |
 | Decoding a player by hand to save a render | Save WAV and `wave validate … --web … --play` |
 | Adding silence to hear late echoes | `wave render … --tail 32 --trim-tail -100` or the [offline player API](WEB.md) |
 | Rebuilding a playback clock | `wave guide timeline` and replay at a chosen time |
@@ -178,6 +183,23 @@ a parameter sweep, echo spacing and the onset of high-frequency
 attenuation with separate measurements. Its timings use an earlier
 executable, identified by hash.
 
+## Host identity collisions
+
+Names repeated even when the DSP was different. The [pairwise audit](../reports/identities.json)
+matched all 30 sources to their packaged AU subtypes, VST3 class IDs and
+macOS bundle IDs. There were 24 distinct IDs per plugin format and 23
+bundle IDs after folding case. The new `wave check A.wave B.wave`
+caught all eight conflicting pairs out of 435, including one pair whose
+explicit codes differed only in case.
+
+Earlier versions derived a code from the name. `wave new` now writes a
+fresh code once. Two new projects named Wisp built to distinct host IDs
+and passed native validation. Building the second over the first was
+refused. The first then passed validation again. This is a check of one
+pair. Authors still need to check their own releases for uniqueness.
+The [test](../verification/trials/identities.py) runs without registering
+either test AU.
+
 ## Repeat on a new project
 
 Start in an empty directory outside Wave with the CLI on `PATH`. Give a
@@ -193,6 +215,11 @@ and the companion tests, run the tester from the toolchain checkout.
 python3 -B verification/trials/verify.py /path/to/author/project \
   --wave "$(command -v wave)" --result out/trial.json --rebuild out/fresh-trial
 ```
+
+For custom playback, add `--transport Controls.html` and one `--input
+audio/Loop.wav` per recording in order. Use `--web-bpm 96` if the original
+player specifies that tempo. With player assets, the tester also replays
+the suite on the copied files before building.
 
 Choose a new rebuild folder. The script also checks old product receipts
 and returns a nonzero status if those fail. Read each result in `calls`.

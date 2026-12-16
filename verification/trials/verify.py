@@ -17,7 +17,7 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def validate(project, output, result, exe, web_bpm=None):
+def validate(project, output, result, exe, web_bpm=None, transport=None, inputs=()):
     tempo = [] if web_bpm is None else ["--bpm", str(web_bpm)]
     source, = project.glob("*.wave")
     stem = source.stem
@@ -78,6 +78,19 @@ def validate(project, output, result, exe, web_bpm=None):
     if original:
         facts["original_max_abs"] = max(original[f]["max_abs"] for f in ("vst3", "au"))
     if output:
+        # Optional public player assets. Do not copy whole project directories
+        # (or generated products) into the clean rebuild.
+        options = []
+        for flag, rel in [*(("--input", item) for item in inputs), ("--transport", transport)]:
+            if rel is None:
+                continue
+            if rel.is_absolute() or ".." in rel.parts:
+                raise ValueError("Player assets must use project-relative paths")
+            asset = project / rel
+            if not asset.resolve(strict=True).is_relative_to(project) or not asset.is_file():
+                raise ValueError("Expected project-local player asset")
+            files.append(asset)
+            options.extend([flag, rel])
         output.mkdir(parents=True, exist_ok=False)
         for path in files:
             rel = path.relative_to(project)
@@ -89,9 +102,15 @@ def validate(project, output, result, exe, web_bpm=None):
             raise ValueError("Review included files before rebuilding")
         project = output
         dist = output / "dist"
+        if options:
+            copied = run("copied_suite", "test", source.name)
+            if copied.get("checks") != tests.get("checks") or copied.get("faults") != 0:
+                raise ValueError("Suite mismatch after copying player assets")
+            facts["player_inputs"] = len(inputs)
+            facts["custom_transport"] = transport is not None
         run("rebuild", "build", source.name)
         player = dist / (name + ".html")
-        run("export", "web", source.name, "--out", player, *tempo)
+        run("export", "web", source.name, "--out", player, *tempo, *options)
     else:
         player, = pages
     native = run("native_editor", "validate", source.name, "--editor")
@@ -133,6 +152,9 @@ if __name__ == "__main__":
     parser.add_argument("--rebuild", type=Path, help="New output directory outside the original author project")
     parser.add_argument("--wave", default="wave")
     parser.add_argument("--web-bpm",type=float,help="Use the tempo from the original author's preview command")
+    parser.add_argument("--input", type=Path, action="append", default=[], help="Relative path of an authored loop, in order")
+    parser.add_argument("--transport", type=Path, help="Relative path of an authored player control file")
     args = parser.parse_args()
     raise SystemExit(validate(args.project.resolve(strict=True), args.rebuild and args.rebuild.resolve(),
-                              args.result.resolve(), Path(shutil.which(args.wave)).resolve(strict=True), args.web_bpm))
+                              args.result.resolve(), Path(shutil.which(args.wave)).resolve(strict=True),
+                              args.web_bpm, args.transport, args.input))

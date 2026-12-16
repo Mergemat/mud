@@ -9,6 +9,7 @@ import argparse
 import collections
 import datetime as dt
 import io
+import html
 import hashlib
 import json
 import re
@@ -52,12 +53,34 @@ def seconds(end, start):
     return round((date(end) - date(start)).total_seconds(), 1)
 
 
+# A grep or sed extract may omit the two lines used as sentinels in v4.
+# Fingerprint the stable source, not the author's command or the filename.
+ROOT = Path(__file__).resolve().parents[2]
+LINE_NO = re.compile(r"^(?:.*?\.html[:\-])?\d+[:\-]\s*")
+def lines(text):
+    return {clean for line in text.splitlines() if 32 <= len(line) <= 500
+            if len(clean := LINE_NO.sub("", line.strip()).strip()) >= 32 and not clean.startswith("//")}
+
+
+BRIDGE = lines((ROOT / "ui/bridge.js").read_text())
+PLAYER = lines((ROOT / "web/player.js").read_text())
+
+
+def excerpts(output):
+    actual = lines(html.unescape(output))
+    bridge = ("window.Wave = Object.freeze(" in output or "const byId = new Map(params.map(" in output
+              or len(actual & (BRIDGE - PLAYER)) >= 2)
+    player = "window.WavePlayer = Object.freeze(" in output or len(actual & (PLAYER - BRIDGE)) >= 2
+    return bridge, player
+
+
 def measure(event, start):
     assert not event["truncated"]
     command, output = split(event["log"])
     output, omitted = BINARY.subn("", output)
     if event["media"]:
         output = ""
+    bridge, player = excerpts(output)
     commands = COMMAND.findall(command)
     manual = re.search(r"(?:/|\s)(?:language|spectral|views|audio|products)\.md\b"
                        r"|/(?:doc|share)/wave/(?:\{[^}]*?(?:language|spectral|views|audio|products).*?\}|\*)\.md",
@@ -74,8 +97,7 @@ def measure(event, start):
                 commands=commands, json="--json" in command, full="--full" in command,
                 fields="--fields" in command, save="--save" in command,
                 reads_manual_page=bool(manual), full_with_budget=full_cap,
-                reads_bridge_output="window.Wave = Object.freeze(" in output or
-                                    "const byId = new Map(params.map(" in output,
+                reads_bridge_output=bridge, reads_player_output=player, reads_runtime_output=bridge or player,
                 reads_distribution=bool(re.search(r"\.local/lib/wave/(?:ui|host|web|src|scripts)/", command)),
                 reads_repository="/self/projects/wave/" in command,
                 opens_header=bool(re.search(r"\b(?:kernel|plugin)\.hpp", command)),
@@ -106,7 +128,8 @@ def summarize(data, product, n, group):
     assert len(rows) == len({e["position"] for e in rows})
     unique = collections.Counter(name for e in rows for name in set(e["commands"]))
     flags = ("json", "full", "fields", "save", "reads_distribution", "reads_repository", "opens_header", "reads_manual_page",
-             "mentions_editor", "mentions_playback", "mentions_inspect_full", "full_with_budget", "reads_bridge_output")
+             "mentions_editor", "mentions_playback", "mentions_inspect_full", "full_with_budget", "reads_bridge_output",
+             "reads_player_output", "reads_runtime_output")
     by_flag = {key: sum(e[key] for e in rows if e["commands"] or key.startswith(("reads_", "opens_")))
                for key in flags}
     result = dict(group=group, prompt=n, model=data["model"],
@@ -147,7 +170,7 @@ def report(directory):
         results.extend(rows)
         medians[group] = med(rows)
     skills = Path(__file__).with_name("skills")
-    return dict(schema="wave.trial.v4", prompts=PROMPTS,
+    return dict(schema="wave.trial.v5", prompts=PROMPTS,
                 guide="Public authoring README for groups 1–7, standalone SKILL.md for groups 8–10",
                 skills={name: hashlib.sha256((skills/(name+".md")).read_bytes()).hexdigest()
                         for name in ("types", "recipe")},
