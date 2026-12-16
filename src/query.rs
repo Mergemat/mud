@@ -12,6 +12,8 @@ use std::{
 
 pub fn metadata(c: &Compiled) -> Result<Value> {
     let mut data = serde_json::to_value(c)?;
+    data["param_count"] = json!(c.params.len());
+    data["symbol_count"] = json!(c.symbols.as_array().unwrap().len());
     data["kernel_hash"] = json!(blake3::hash(c.header.as_bytes()).to_hex().as_str());
     Ok(data)
 }

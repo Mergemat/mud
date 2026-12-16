@@ -1119,3 +1119,70 @@ fn inspect_locations_and_transfer_curves_without_loading_dense_matrices() {
     assert_eq!(rows["points.1.phase_deg"], 0.);
     assert_eq!(rows["points.1.group_delay_samples"], 0.);
 }
+
+#[test]
+fn json_parameter_and_symbol_types_survive_budget_limits_and_rpc() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let controls = (0..64)
+        .map(|i| format!(r#"param k{i} "Control {i}": Float = 0.9876543 in 0..1;"#))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let source = format!(r#"plugin Contract "Wctt" {{ {controls} process {{output=input*k1;}} }}"#);
+    fs::write(d.join("C.wave"), &source).unwrap();
+    let raw = ok(d, &["inspect", "C.wave", "--full"]);
+    let records = raw["params"].as_array().unwrap();
+    assert_eq!(records.len(), 64);
+    assert_eq!(records[63]["label"], "Control 63");
+    let brief = ok(d, &["inspect", "C.wave"]);
+    let visible = brief["params"].as_array().unwrap();
+    assert_eq!(brief["truncated"], true);
+    assert_eq!(brief["param_count"], 64);
+    assert!(!visible.is_empty() && visible.len() < records.len());
+    assert_eq!(visible, &records[..visible.len()]);
+    let named = ok(
+        d,
+        &[
+            "inspect",
+            "C.wave",
+            "--fields",
+            "params.63.label,params.0.default",
+        ],
+    );
+    assert_eq!(named["params.0.default"], records[0]["default"]);
+    assert_eq!(named["params.63.label"], "Control 63");
+    let symbols = ok(d, &["symbols", "C.wave"]);
+    assert_eq!(symbols["symbols"][0]["name"], raw["symbols"][0]["name"]);
+    for cap in [128, 159, 200, 401, 1000, 1024, 1523, 5000, 32768] {
+        let r = invoke(d, &["inspect", "C.wave", "--budget", &cap.to_string()]);
+        assert!(r.status.success() && r.stdout.len() <= cap);
+        let result: Value = serde_json::from_slice(&r.stdout).unwrap();
+        if let Some(xs) = result.get("params") {
+            let xs = xs.as_array().unwrap();
+            assert_eq!(xs, &records[..xs.len()]);
+        } else {
+            assert_eq!(result["truncated"], true);
+        }
+    }
+    let mut service = Command::new(env!("CARGO_BIN_EXE_wave"))
+        .arg("serve")
+        .current_dir(d)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = service.stdin.take().unwrap();
+    for budget in [1024, 123] {
+        let req = json!({"jsonrpc":"2.0","id":1,"method":"inspect","params":{"source":source,"budget":budget}});
+        writeln!(input, "{req}").unwrap();
+    }
+    drop(input);
+    let output = service.wait_with_output().unwrap();
+    let replies = std::str::from_utf8(&output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(replies[0]["result"]["params"], brief["params"]);
+    assert!(replies[1]["error"].is_object());
+}

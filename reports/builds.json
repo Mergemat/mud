@@ -1,0 +1,90 @@
+{
+  "measured_utc": "2026-12-16T17:06:01+00:00",
+  "environment": {
+    "cpu": "Apple M5 Pro",
+    "logical_cpus": 15,
+    "ram_gib": 48,
+    "os": "macOS 27.2.1",
+    "arch": "arm64",
+    "sdk_build": "26B118",
+    "compiler": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+    "cmake": "cmake version 3.31.10",
+    "ninja": "1.13.2.git.kitware.jobserver-pipe-1",
+    "python": "3.9.6",
+    "wave": "wave 0.1.0",
+    "juce": "8.0.18",
+    "jobs": 6
+  },
+  "method": {
+    "scope": "Local Release native packaging, AU + VST3 + standalone app, macOS deployment target 12.0. Six Ninja jobs. No registration or system installation.",
+    "timed": "Elapsed wall and combined user+system CPU from launch of python3 -B host/build.py package through signed transactional export. Excludes Wave emission, validation and disk accounting.",
+    "normal": "Previous driver with per-effect JUCE add_subdirectory builds. CMakeLists, format exports, C++ sources, generated DSP/UI and toolchain match the shared driver.",
+    "shared": "Private JUCE package plus target compiler launcher. The first package includes setup. Subsequent packages can reuse matching preprocessed JUCE units.",
+    "order": "Sequential. One pair per product per case. Alternate first driver with each product. Both drivers begin with empty native caches and a provisioned local JUCE tree. Filesystem caches are warm.",
+    "control_cmake": "Configure with Ninja using WAVE_JUCE, WAVE_NAME, WAVE_CODE, CMAKE_BUILD_TYPE=Release and CMAKE_OSX_DEPLOYMENT_TARGET=12.0. Build WaveProduct_All, stage, sign and verify.",
+    "new": "First build of each identity. Parallax is cold for both. Ember, Filter and Lumen measure additional plugins.",
+    "same": "Repackage unchanged headers in the same build directory.",
+    "edit": "Multiply output (Lumen spectral mask) by 0.97 in a copy. Kernel hash must change, editor hash must match. Repackage without cleaning.",
+    "metrics": "cache_mib is the change in du -sk for the isolated native cache. products_mib counts the three exported bundles. load1 is one-minute load average at start. hits counts reused JUCE objects.",
+    "limits": "Shared development machine with background load. One observation per case and product. Medians describe this session only."
+  },
+  "checks": {
+    "native_packages": 24,
+    "signed_bundles": 72,
+    "au_vst3_renders": 48,
+    "test": "wave validate at default parameter values plus codesign --verify --strict, bundle IDs, AU/VST3 exports, system-only dynamic library references and scan for local paths in all three bundles.",
+    "reference": "Float32 stereo, 48000 Hz, 24000 frames, 128-frame blocks. Receipts, finite samples, stable parameters, state, bypass and latency checked.",
+    "all_passed": true,
+    "max_abs_sample_error": 0.0,
+    "error_columns": ["au", "vst3"]
+  },
+  "medians": {
+    "first_product": {"normal": {"wall_s": 23.584, "cpu_s": 98.852, "cache_mib": 97.703}, "shared": {"wall_s": 27.171, "cpu_s": 109.166, "cache_mib": 129.219}, "pairs": 1, "wall_speedup": 0.868},
+    "additional_product": {"normal": {"wall_s": 26.479, "cpu_s": 111.754, "cache_mib": 97.496}, "shared": {"wall_s": 12.129, "cpu_s": 27.774, "cache_mib": 42.672}, "pairs": 3, "wall_speedup": 2.183},
+    "unchanged": {"normal": {"wall_s": 0.271, "cpu_s": 0.237, "cache_mib": -0.027}, "shared": {"wall_s": 0.4675, "cpu_s": 0.4315, "cache_mib": -0.035}, "pairs": 4, "wall_speedup": 0.58},
+    "dsp_edit": {"normal": {"wall_s": 1.484, "cpu_s": 2.1215, "cache_mib": 0.0505}, "shared": {"wall_s": 1.742, "cpu_s": 2.3685, "cache_mib": 0.0}, "pairs": 4, "wall_speedup": 0.852}
+  },
+  "totals": {
+    "first_builds_including_setup": {"normal": {"wall_s": 103.494, "cpu_s": 433.192, "cache_mib": 390.426}, "shared": {"wall_s": 62.082, "cpu_s": 190.25, "cache_mib": 257.543}},
+    "all_cases": {"normal": {"wall_s": 110.685, "cpu_s": 442.803, "cache_mib": 390.481}, "shared": {"wall_s": 70.961, "cpu_s": 201.496, "cache_mib": 256.672}}
+  },
+  "sha256": {
+    "control_build_py": "dd00ee62b0999f9e1efee25b6d6acc5df19fdea6a0529b0bd7216d5262ca6141",
+    "shared_build_py": "c24db96a64d804a2f024ee2f2d7f43cb79adcfea60edcf09ca2012b49f8484ce",
+    "share_py": "1cb18f821b615c1d6b2e77e1cfa54142b633dd2338f9709ac6d643fae474c88e",
+    "cmake_lists": "fb4e5d2202fae231824b4286b0a198789d978aff749089915356c5d0efe6cf44",
+    "wave_host_cpp": "67b5e6847e819bac191ef34e26903b2a50434c380c040c6f7d9497d3ce24b0af"
+  },
+  "products": [
+    {"name": "Parallax", "code": "Wprx", "latency_samples": 0, "parameters": 6, "kernel": "30b37595109bdac142cbe1d452361647012b7318294725af57ace34ac0605ed8", "edited_kernel": "2b1b5765dbd0192aeda199405783e1369733a1f4f119036d00e358cc2ab30c42", "editor": "8a7ccc71f5799d1b4628659348aa8feca267b293d55fa0521c3ba9d97f94121d"},
+    {"name": "Ember", "code": "Wemb", "latency_samples": 72, "parameters": 4, "kernel": "ed1e048247efb11a35048235a9f76423a7b5132addc3ff9b4f0088cfb11402dd", "edited_kernel": "b889f14716efa25fb83053097bd10629da760a1e7f11624d53e14847b22990f4", "editor": "55d6e2521b3eb58a5112afd7e266664ca7e68139b7e5cbf4cced89404b782d0d"},
+    {"name": "Filter", "code": "Wflt", "latency_samples": 0, "parameters": 1, "kernel": "410a467d9462b39715460578878d64dc67738c99a2bac448fa2de6047c35cc69", "edited_kernel": "d73f6141b9e3548c3978073d033e51109d4ab55c702f67d782bb2c2311173823", "editor": "c25310789941823ca9c823337ba640caf8dc5f64863b5770233acc83c146ebf3"},
+    {"name": "Lumen", "code": "Wlum", "latency_samples": 2048, "parameters": 6, "kernel": "62b2064137d5d354f7426c722cbb356fd98f2f7d55fefb114d586888358637e9", "edited_kernel": "fc5edbef4340af6000489d41cc8c427f56a4d152d34247639696b3025a16db57", "editor": "a4ab5016bbdf9b3c48fc07e7b8f9cb5193a2cd96691c1acadb5e9488f62f9840"}
+  ],
+  "runs": [
+    {"product": "Parallax", "driver": "normal", "case": "new", "started_utc": "2026-12-16T17:06:01+00:00", "load1": 10.7, "wall_s": 23.584, "cpu_s": 98.852, "cache_mib": 97.703, "products_mib": 10.215, "hits": 0, "max_error": [0.0, 0.0]},
+    {"product": "Parallax", "driver": "shared", "case": "new", "started_utc": "2026-12-16T17:06:32+00:00", "load1": 8.4, "wall_s": 27.171, "cpu_s": 109.166, "cache_mib": 129.219, "products_mib": 10.215, "hits": 0, "max_error": [0.0, 0.0]},
+    {"product": "Parallax", "driver": "normal", "case": "same", "started_utc": "2026-12-16T17:06:59+00:00", "load1": 7.3, "wall_s": 0.267, "cpu_s": 0.233, "cache_mib": -0.027, "products_mib": 10.215, "hits": 0, "max_error": [0.0, 0.0]},
+    {"product": "Parallax", "driver": "shared", "case": "same", "started_utc": "2026-12-16T17:07:00+00:00", "load1": 7.3, "wall_s": 0.467, "cpu_s": 0.43, "cache_mib": -0.766, "products_mib": 10.215, "hits": 0, "max_error": [0.0, 0.0]},
+    {"product": "Parallax", "driver": "normal", "case": "edit", "started_utc": "2026-12-16T17:07:01+00:00", "load1": 7.3, "wall_s": 1.441, "cpu_s": 2.074, "cache_mib": 0.0, "products_mib": 10.215, "hits": 0, "max_error": [0.0, 0.0]},
+    {"product": "Parallax", "driver": "shared", "case": "edit", "started_utc": "2026-12-16T17:07:02+00:00", "load1": 6.9, "wall_s": 1.639, "cpu_s": 2.251, "cache_mib": 0.0, "products_mib": 10.215, "hits": 0, "max_error": [0.0, 0.0]},
+    {"product": "Ember", "driver": "shared", "case": "new", "started_utc": "2026-12-16T17:07:04+00:00", "load1": 6.9, "wall_s": 10.651, "cpu_s": 25.082, "cache_mib": 42.672, "products_mib": 10.074, "hits": 18, "max_error": [0.0, 0.0]},
+    {"product": "Ember", "driver": "normal", "case": "new", "started_utc": "2026-12-16T17:07:16+00:00", "load1": 6.7, "wall_s": 26.479, "cpu_s": 111.754, "cache_mib": 97.496, "products_mib": 10.074, "hits": 0, "max_error": [0.0, 0.0]},
+    {"product": "Ember", "driver": "shared", "case": "same", "started_utc": "2026-12-16T17:07:42+00:00", "load1": 8.8, "wall_s": 0.466, "cpu_s": 0.428, "cache_mib": -0.035, "products_mib": 10.074, "hits": 0, "max_error": [0.0, 0.0]},
+    {"product": "Ember", "driver": "normal", "case": "same", "started_utc": "2026-12-16T17:07:43+00:00", "load1": 8.8, "wall_s": 0.275, "cpu_s": 0.241, "cache_mib": -0.027, "products_mib": 10.074, "hits": 0, "max_error": [0.0, 0.0]},
+    {"product": "Ember", "driver": "shared", "case": "edit", "started_utc": "2026-12-16T17:08:01+00:00", "load1": 7.6, "wall_s": 1.79, "cpu_s": 2.397, "cache_mib": 0.0, "products_mib": 10.074, "hits": 0, "max_error": [0.0, 0.0]},
+    {"product": "Ember", "driver": "normal", "case": "edit", "started_utc": "2026-12-16T17:08:03+00:00", "load1": 7.6, "wall_s": 1.519, "cpu_s": 2.136, "cache_mib": 0.062, "products_mib": 10.074, "hits": 0, "max_error": [0.0, 0.0]},
+    {"product": "Filter", "driver": "normal", "case": "new", "started_utc": "2026-12-16T17:08:05+00:00", "load1": 7.6, "wall_s": 26.204, "cpu_s": 107.664, "cache_mib": 97.395, "products_mib": 10.027, "hits": 0, "max_error": [0.0, 0.0]},
+    {"product": "Filter", "driver": "shared", "case": "new", "started_utc": "2026-12-16T17:08:32+00:00", "load1": 8.0, "wall_s": 12.129, "cpu_s": 27.774, "cache_mib": 42.609, "products_mib": 10.027, "hits": 18, "max_error": [0.0, 0.0]},
+    {"product": "Filter", "driver": "normal", "case": "same", "started_utc": "2026-12-16T17:08:44+00:00", "load1": 7.7, "wall_s": 0.38, "cpu_s": 0.33, "cache_mib": -0.027, "products_mib": 10.027, "hits": 0, "max_error": [0.0, 0.0]},
+    {"product": "Filter", "driver": "shared", "case": "same", "started_utc": "2026-12-16T17:08:45+00:00", "load1": 7.7, "wall_s": 0.551, "cpu_s": 0.51, "cache_mib": -0.035, "products_mib": 10.027, "hits": 0, "max_error": [0.0, 0.0]},
+    {"product": "Filter", "driver": "normal", "case": "edit", "started_utc": "2026-12-16T17:08:46+00:00", "load1": 7.7, "wall_s": 1.449, "cpu_s": 2.107, "cache_mib": 0.039, "products_mib": 10.027, "hits": 0, "max_error": [0.0, 0.0]},
+    {"product": "Filter", "driver": "shared", "case": "edit", "started_utc": "2026-12-16T17:08:48+00:00", "load1": 7.3, "wall_s": 1.804, "cpu_s": 2.457, "cache_mib": 0.0, "products_mib": 10.027, "hits": 0, "max_error": [0.0, 0.0]},
+    {"product": "Lumen", "driver": "shared", "case": "new", "started_utc": "2026-12-16T17:08:50+00:00", "load1": 7.3, "wall_s": 12.131, "cpu_s": 28.228, "cache_mib": 43.043, "products_mib": 10.215, "hits": 18, "max_error": [0.0, 0.0]},
+    {"product": "Lumen", "driver": "normal", "case": "new", "started_utc": "2026-12-16T17:09:03+00:00", "load1": 7.7, "wall_s": 27.227, "cpu_s": 114.922, "cache_mib": 97.832, "products_mib": 10.215, "hits": 0, "max_error": [0.0, 0.0]},
+    {"product": "Lumen", "driver": "shared", "case": "same", "started_utc": "2026-12-16T17:09:30+00:00", "load1": 8.1, "wall_s": 0.468, "cpu_s": 0.433, "cache_mib": -0.035, "products_mib": 10.215, "hits": 0, "max_error": [0.0, 0.0]},
+    {"product": "Lumen", "driver": "normal", "case": "same", "started_utc": "2026-12-16T17:09:31+00:00", "load1": 8.1, "wall_s": 0.263, "cpu_s": 0.231, "cache_mib": -0.027, "products_mib": 10.215, "hits": 0, "max_error": [0.0, 0.0]},
+    {"product": "Lumen", "driver": "shared", "case": "edit", "started_utc": "2026-12-16T17:09:31+00:00", "load1": 8.1, "wall_s": 1.694, "cpu_s": 2.34, "cache_mib": 0.0, "products_mib": 10.215, "hits": 0, "max_error": [0.0, 0.0]},
+    {"product": "Lumen", "driver": "normal", "case": "edit", "started_utc": "2026-12-16T17:09:34+00:00", "load1": 7.6, "wall_s": 1.597, "cpu_s": 2.259, "cache_mib": 0.062, "products_mib": 10.215, "hits": 0, "max_error": [0.0, 0.0]}
+  ]
+}

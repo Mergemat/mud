@@ -79,6 +79,34 @@ fn shrink(v: &mut Value) {
                 // still available via --fields arguments, --save or --full.
                 map.remove("arguments");
             }
+            // A validation result is only useful if both packaged formats
+            // fit together. Timings and per-probe counts stay selectable.
+            if map.contains_key("vst3") && map.contains_key("au") {
+                for format in ["vst3", "au"] {
+                    if let Some(Value::Object(info)) = map.get_mut(format) {
+                        info.retain(|k, _| {
+                            matches!(
+                                k.as_str(),
+                                "ok" | "max_abs" | "receipt" | "bypass" | "state" | "editor"
+                            )
+                        });
+                        if let Some(Value::Object(editor)) = info.get_mut("editor") {
+                            editor.retain(|k, _| {
+                                matches!(
+                                    k.as_str(),
+                                    "ok" | "parameter"
+                                        | "automation_max_abs"
+                                        | "spectrum_max_db"
+                                        | "reopened"
+                                        | "host_to_editor"
+                                        | "editor_to_host"
+                                        | "bypass"
+                                )
+                            });
+                        }
+                    }
+                }
+            }
             // Elide bulky raw inputs before serializing. A summary never claims
             // to contain an array when it only includes a fraction of its data.
             for key in [
@@ -248,28 +276,12 @@ fn shrink(v: &mut Value) {
                 });
             }
             if map.contains_key("params") && map.contains_key("kernel_hash") {
-                if let Some(Value::Array(symbols)) = map.remove("symbols") {
-                    map.insert("symbol_count".into(), json!(symbols.len()));
-                }
-                if let Some(Value::Array(ps)) = map.remove("params") {
-                    let mut short = serde_json::Map::new();
-                    let mut names = serde_json::Map::new();
-                    for p in ps {
-                        let id = p["id"].as_str().unwrap_or("");
-                        if let Some(label) = p.get("label") {
-                            names.insert(id.to_string(), label.clone());
-                        }
-                        short.insert(
-                            id.to_string(),
-                            json!([p["default"], p["min"], p["max"], p["unit"]]),
-                        );
-                    }
-                    if !names.is_empty() {
-                        map.insert("labels".into(), Value::Object(names));
-                    }
-                    map.insert("params".into(), Value::Object(short));
-                    map.insert("layout".into(), json!("default,min,max,unit"));
-                }
+                map.remove("symbols");
+            }
+            if map.contains_key("id") && map.contains_key("smooth_ms") {
+                // These values may be fed back into a host. Rounding a
+                // bound or default can move it outside its declared range.
+                return;
             }
             if map.contains_key("byte_start") && map.contains_key("kind") {
                 for key in [
@@ -303,14 +315,11 @@ fn shrink(v: &mut Value) {
                 map.insert("strongest".into(), json!(top));
             }
             if let Some(Value::Array(records)) = map.get_mut("symbols") {
-                for row in records.iter_mut() {
-                    if row.is_object() {
-                        *row = json!(format!(
-                            "{}:{}@{}",
-                            row["name"].as_str().unwrap_or(""),
-                            row["type"].as_str().unwrap_or(""),
-                            row["line"]
-                        ));
+                for row in records {
+                    if let Some(fields) = row.as_object_mut() {
+                        fields.retain(|key, _| {
+                            matches!(key.as_str(), "kind" | "name" | "type" | "line")
+                        });
                     }
                 }
             }
@@ -344,9 +353,6 @@ fn shrink(v: &mut Value) {
             for val in map.values_mut() {
                 shrink(val);
             }
-        }
-        Value::Array(a) if a.len() > 40 => {
-            *v = json!({"omitted":a.len()});
         }
         Value::Array(a) => {
             for val in a {
@@ -459,8 +465,18 @@ impl Display {
         let mut result =
             json!({"ok":true,"truncated":true,"hint":"--fields KEY or --save result.json"});
         let obj = v.as_object_mut().context("expected object")?;
+        // Give machines typed prefixes instead of changing arrays into
+        // dictionaries or compact strings when the byte budget is tight.
+        // Only whole records fit. The full object remains selectable.
         for key in [
             "command",
+            "name",
+            "code",
+            "param_count",
+            "symbol_count",
+            "latency_samples",
+            "params",
+            "symbols",
             "text",
             "dir",
             "files",
@@ -498,7 +514,6 @@ impl Display {
             "history",
             "metrics",
             "reference",
-            "name",
             "frames",
             "rate",
             "faults",
@@ -519,9 +534,31 @@ impl Display {
             "fft_size",
         ] {
             if let Some(val) = obj.remove(key) {
-                result[key] = val;
-                if serde_json::to_vec(&result)?.len() >= self.budget {
-                    result.as_object_mut().unwrap().remove(key);
+                // Bound a prefix in one pass. Avoid repeatedly serializing
+                // large arrays while looking for a suitable length.
+                if let Value::Array(mut items) = val {
+                    result[key] = json!([]);
+                    let base = serde_json::to_vec(&result)?.len();
+                    let mut bytes = base;
+                    let mut n = 0;
+                    for item in &items {
+                        bytes += usize::from(n > 0) + serde_json::to_vec(item)?.len();
+                        if bytes >= self.budget {
+                            break;
+                        }
+                        n += 1;
+                    }
+                    if base >= self.budget || n == 0 && !items.is_empty() {
+                        result.as_object_mut().unwrap().remove(key);
+                    } else {
+                        items.truncate(n);
+                        result[key] = Value::Array(items);
+                    }
+                } else {
+                    result[key] = val;
+                    if serde_json::to_vec(&result)?.len() >= self.budget {
+                        result.as_object_mut().unwrap().remove(key);
+                    }
                 }
             }
         }
@@ -573,6 +610,17 @@ fn dispatch(method: &str, p: &Value) -> Result<Value> {
                 }
             };
             v["ok"] = json!(true);
+            if let Some(limit) = p.get("budget") {
+                let display = Display {
+                    budget: serde_json::from_value(limit.clone())
+                        .context("expected integer budget in bytes")?,
+                    fields: p["fields"].as_str().map(str::to_owned),
+                    json: true,
+                    ..Display::default()
+                };
+                display.validate()?;
+                return display.present(v);
+            }
             if let Some(keys) = p["fields"].as_str() {
                 v = select(&v, keys)?;
             }
