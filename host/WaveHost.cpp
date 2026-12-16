@@ -89,6 +89,7 @@ public:
             return;
         }
         setLatencySamples(Kernel::latencySamples);
+        hostBpm.store(0.f, std::memory_order_relaxed);
         scope.prepare(rate);
         spectrum.prepare(rate);
         prepared = true;
@@ -159,6 +160,10 @@ public:
         if (c.get() != bounded) c.setValueNotifyingHost(normalized);
     }
 
+    // A single atomic carries both tempo and validity to the UI. Zero denotes
+    // missing tempo, so the editor can use exactly the DSP fallback.
+    static_assert(std::atomic<float>::is_always_lock_free);
+    std::atomic<float> hostBpm { 0.0f };
     Scope scope;
     SpectrumQueue spectrum;
     std::array<AudioParameterFloat*, parameterCount> controls {};
@@ -167,6 +172,13 @@ private:
         const auto count = buffer.getNumSamples();
         if (!prepared || count <= 0 || buffer.getNumChannels() == 0) return;
         ScopedNoDenormals noDenormals;
+        double bpm = 0.0;
+        if (auto* playHead = getPlayHead())
+            if (auto position = playHead->getPosition())
+                bpm = position->getBpm().orFallback(0.0);
+        const bool hasTempo = bpm >= 1.0 && bpm <= 1000.0;
+        kernel.setTempo(bpm, hasTempo);
+        hostBpm.store(hasTempo ? static_cast<float>(bpm) : 0.f, std::memory_order_relaxed);
         Values values;
         if (!bypassed || Kernel::latencySamples != 0)
             for (size_t i = 0; i < parameterCount; ++i) values[i] = read(i);
@@ -338,7 +350,9 @@ private:
         }
         const auto silent = frame.left == 0 && frame.right == 0;
         const auto spectrum = analysis.poll(Time::getMillisecondCounterHiRes());
-        if (!spectrum && !force && sent && now == previous && silent == wasSilent && (!fresh || silent)) return;
+        auto bpm = source.hostBpm.load(std::memory_order_relaxed);
+        if (!spectrum && !force && sent && now == previous && bpm == previousBpm && silent == wasSilent && (!fresh || silent)) return;
+        previousBpm = bpm;
         previous = now;
         sent = true;
         wasSilent = silent;
@@ -350,6 +364,7 @@ private:
         for (float value : frame.samples) samples.add(value);
         auto payload = std::make_unique<DynamicObject>();
         payload->setProperty("values", var(values.release()));
+        payload->setProperty("bpm", bpm);
         payload->setProperty("peak", Array<var>{frame.left, frame.right});
         payload->setProperty("scope", std::move(samples));
         if (spectrum) payload->setProperty("analysis", *spectrum);
@@ -358,6 +373,7 @@ private:
 
     Processor& source;
     std::array<bool, parameterCount> dragging {};
+    float previousBpm = 0.f;
     Values previous {};
     Scope::Frame frame;
     SpectrumView<Kernel::latencySamples> analysis { source.spectrum };

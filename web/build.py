@@ -77,6 +77,9 @@ def build(generated, source, output):
     ids = [p["id"] for p in metadata["params"]]
     if any(not isinstance(i, str) for i in ids) or len(ids) != len(set(ids)):
         raise ValueError("invalid parameter IDs in metadata.json")
+    bpm = metadata.get("bpm", 0)
+    if type(bpm) not in (float, int) or not (bpm == 0 or 1 <= bpm <= 1000):
+        raise ValueError("Invalid tempo in metadata")
     rate, audio = audio_payload(source)
     module = compile_kernel(generated, len(ids))
     # Treat supplied text as data. Only insert our own static scripts as markup.
@@ -87,6 +90,7 @@ def build(generated, source, output):
         "IDS": json.dumps(ids).replace("<", r"\u003c"),
         "MODULE": base64.b64encode(module).decode("ascii"),
         "RATE": str(rate),
+        "BPM": str(bpm),
         "AUDIO": base64.b64encode(audio).decode("ascii"),
         "ENGINE": (HERE / "engine.js").read_text(encoding="utf-8"),
         "WORKLET": (HERE / "worklet.js").read_text(encoding="utf-8"),

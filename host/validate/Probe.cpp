@@ -183,6 +183,12 @@ struct Error {
     }
 };
 
+struct TestClock final : AudioPlayHead {
+    explicit TestClock(double bpm) { current.setBpm(bpm); current.setIsPlaying(true); }
+    Optional<PositionInfo> getPosition() const override { return current; }
+    PositionInfo current;
+};
+
 void validate(const var& job, DynamicObject& result) {
     const int latency = job["latency_samples"];
     require(latency >= 0 && latency <= 8192, "Invalid latency");
@@ -203,6 +209,7 @@ void validate(const var& job, DynamicObject& result) {
     require(desc.name == job["name"].toString() && desc.manufacturerName == "Wave" && !desc.isInstrument,
             "Unexpected effect " + desc.manufacturerName + " " + desc.name);
 
+    TestClock clock(job.hasProperty("bpm") ? static_cast<double>(job["bpm"]) : 120.0);
     std::unique_ptr<AudioPluginInstance> effect;
     auto open = [&] {
         if (effect) { effect->releaseResources(); effect.reset(); }
@@ -213,6 +220,7 @@ void validate(const var& job, DynamicObject& result) {
         auto stereo = AudioChannelSet::stereo();
         require(effect->setBusesLayout({{stereo}, {stereo}}), "Stereo bus rejected");
         effect->setProcessingPrecision(AudioProcessor::singlePrecision);
+        effect->setPlayHead(&clock);
         effect->prepareToPlay(rate, block);
         require(effect->getTotalNumInputChannels() == 2 && effect->getTotalNumOutputChannels() == 2,
                 "Expected two channels in each direction");

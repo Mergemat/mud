@@ -24,10 +24,17 @@ template <typename T>
 constexpr auto latency(int) -> decltype(T::latencySamples) { return T::latencySamples; }
 template <typename T>
 constexpr int latency(...) { return 0; }
+template <typename T>
+auto sendTempo(T& impl, double bpm, int) -> decltype(impl.setTempo(bpm, true)) {
+    impl.setTempo(bpm, bpm > 0);
+}
+template <typename T>
+void sendTempo(T&, double, ...) {}
 }
 
 #define EXPORT(name) extern "C" __attribute__((export_name(#name)))
 EXPORT(prepare) void prepare(double rate) { kernel.prepare(rate); }
+EXPORT(setTempo) void setTempo(double bpm) { sendTempo(kernel, bpm, 0); }
 EXPORT(reset) void reset() { kernel.reset(); }
 EXPORT(blockSize) int blockSize() { return capacity; }
 EXPORT(latencySamples) int latencySamples() { return latency<wave::Kernel>(0); }

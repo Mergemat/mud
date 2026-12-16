@@ -311,7 +311,18 @@ pub fn settings(c: &Compiled, sets: &[String]) -> Result<Vec<f32>> {
     Ok(params)
 }
 
-pub type Event = (usize, usize, f32);
+pub fn tempo_value(s: &str) -> std::result::Result<f64, String> {
+    s.parse::<f64>()
+        .ok()
+        .filter(|v| (1.0..=1000.0).contains(v))
+        .ok_or_else(|| "tempo must be 1..1000 BPM".to_owned())
+}
+#[derive(Clone, Copy)]
+pub enum Change {
+    Control(usize, f32),
+    Tempo(Option<f64>),
+}
+pub type Event = (usize, Change);
 pub fn events(c: &Compiled, raw: &[String], audio: &Audio) -> Result<Vec<Event>> {
     let mut events = Vec::new();
     for item in raw {
@@ -324,8 +335,17 @@ pub fn events(c: &Compiled, raw: &[String], audio: &Audio) -> Result<Vec<Event>>
             time >= 0. && offset < audio.frames(),
             "automation time outside render"
         );
-        let (i, v) = assignment(c, set)?;
-        events.push((offset, i, v));
+        let change = if let Some(value) = set.strip_prefix("@bpm=") {
+            Change::Tempo(if value == "off" {
+                None
+            } else {
+                Some(tempo_value(value).map_err(anyhow::Error::msg)?)
+            })
+        } else {
+            let (i, v) = assignment(c, set)?;
+            Change::Control(i, v)
+        };
+        events.push((offset, change));
     }
     events.sort_by_key(|event| event.0);
     Ok(events)
@@ -343,11 +363,14 @@ pub fn run(
     let mut start = 0;
     let mut next = 0;
     while start < audio.frames() {
-        while let Some(&(offset, i, v)) = events.get(next) {
+        while let Some(&(offset, change)) = events.get(next) {
             if offset > start {
                 break;
             }
-            params[i] = v;
+            match change {
+                Change::Control(i, v) => params[i] = v,
+                Change::Tempo(bpm) => kernel.set_tempo(bpm)?,
+            }
             next += 1;
         }
         let end = (start + block)

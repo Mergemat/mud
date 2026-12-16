@@ -122,7 +122,9 @@ def check(args):
     params = meta["params"]
     ensure(isinstance(params, list) and len(params) <= 256 and isinstance(latency, int) and 0 <= latency <= 8192,
            "Invalid Wave parameters or latency")
-    job = dict(name=name, code=code, params=params, latency_samples=latency)
+    bpm = getattr(args, "bpm", 120.0)
+    ensure(1 <= bpm <= 1000, "Expected 1..1000 BPM")
+    job = dict(name=name, code=code, params=params, latency_samples=latency, bpm=bpm)
     if args.input:
         job.update(input=str(args.input.resolve(strict=True)), reference=str(args.reference.resolve(strict=True)))
     identity = fingerprint(args.metadata.parent, args.metadata)
@@ -131,7 +133,7 @@ def check(args):
         bundle = out / f"{name}.{ext}"
         ensure(bundle.is_dir() and not bundle.is_symlink(), f"Missing packaged {bundle.name}. Run wave build first.")
     probe_path, built = probe()
-    report = dict(name=name, code=code, latency_samples=latency, rate=48000, block=128, frames=24000,
+    report = dict(name=name, code=code, bpm=bpm, latency_samples=latency, rate=48000, block=128, frames=24000,
                   parameters=len(params), reference=bool(args.input), compiled_probe=built)
     # Cooperate with the native exporter so both wrappers refer to a single
     # release even when an editor triggers a simultaneous rebuild.
@@ -148,6 +150,7 @@ def check(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bpm", type=float, default=120.0)
     for name in ("metadata", "out", "input", "reference"):
         parser.add_argument("--" + name, type=Path, required=name in ("metadata", "out"))
     try:

@@ -2,10 +2,11 @@
 // All staging arrays, DSP storage and metering buffers are prepared up front.
 const HISTORY = 4096;
 class WaveEngine {
-  constructor({ module, values, bypass, spectrum = false }, rate, publish) {
+  constructor({ module, values, bypass, spectrum = false, bpm = 0 }, rate, publish) {
     const wasm = new WebAssembly.Instance(module, {}).exports;
     wasm._initialize();
     wasm.prepare(rate);
+    wasm.setTempo?.(bpm);
     this.wasm = wasm;
     const memory = wasm.memory.buffer;
     this.size = wasm.blockSize();

@@ -25,6 +25,7 @@ pub fn bench(
     iterations: usize,
     sets: &[String],
     automate: bool,
+    bpm: Option<f64>,
 ) -> Result<Value> {
     audio::check_rate(rate)?;
     audio::check_block(block)?;
@@ -49,6 +50,7 @@ pub fn bench(
     let engine = Engine::load(&compiled)?;
     let t = Instant::now();
     let mut k = engine.prepare(rate)?;
+    k.set_tempo(bpm)?;
     let setup_us = t.elapsed().as_secs_f64() * 1e6;
     let frames = (rate as usize * 2).max(block * 2);
     let source = Audio::generate("noise", frames as f64 / rate as f64, rate, 1000., 0.45, 43)?;
@@ -84,7 +86,7 @@ pub fn bench(
     let stats = distribution(ns);
     let mean = stats["mean"].as_f64().unwrap();
     Ok(
-        json!({"name":compiled.name,"kernel_hash":engine.hash,"rate":rate,"block":block,"iterations":iterations,"automated":automate,
+        json!({"name":compiled.name,"kernel_hash":engine.hash,"rate":rate,"block":block,"iterations":iterations,"automated":automate,"bpm":bpm,
         "warmup_blocks":warmup,"callback_ns":stats,"compile_ns":distribution(times),"cache_hit":engine.cached,
         "native_load_ms":engine.load_ms,"prepare_us":setup_us,"ns_per_stereo_frame":mean/block as f64,
         "realtime_x":deadline/mean,"mean_budget_pct":100.*mean/deadline,"deadline_ns":deadline,
@@ -104,6 +106,7 @@ struct Case {
     #[serde(default)]
     tap: Option<String>,
     rate: Option<u32>,
+    bpm: Option<f64>,
     seconds: Option<f64>,
     block: Option<usize>,
     #[serde(default)]
@@ -128,6 +131,7 @@ fn run_case(case: &Case, c: &Compiled, engine: &Engine) -> Result<Value> {
         audio.tail(latency as f64 / audio.rate as f64)?;
     }
     let mut k = engine.prepare(audio.rate)?;
+    k.set_tempo(case.bpm)?;
     let tap = case
         .tap
         .as_ref()
@@ -244,7 +248,7 @@ pub fn test(path: &Path, suite: Option<&Path>) -> Result<Value> {
                     (p.max, p.min)
                 };
                 values[i] = v1;
-                events.push((probe.frames() / 3, i, v2));
+                events.push((probe.frames() / 3, audio::Change::Control(i, v2)));
             }
             audio::run(&mut kernel, &mut probe, values, block, &events, None)?;
             ensure!(

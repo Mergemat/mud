@@ -113,6 +113,10 @@ enum Action {
     /// Load, render and compare a local VST3 and AU with the source kernel
     Validate {
         file: PathBuf,
+        /// Tempo supplied by the simulated host in quarter notes per minute
+        #[arg(long, default_value="120", value_parser=crate::audio::tempo_value)]
+        bpm: Option<f64>,
+
         #[arg(long, default_value = "dist")]
         out: PathBuf,
     },
@@ -125,6 +129,10 @@ enum Action {
     /// Bundle a playable WebAssembly audio preview
     Web {
         file: PathBuf,
+        /// Simulate host tempo in quarter notes per minute. Unset uses the processor fallback
+        #[arg(long,value_parser=crate::audio::tempo_value)]
+        bpm: Option<f64>,
+
         #[arg(long, default_value = "out/play.html")]
         out: PathBuf,
         #[arg(long)]
@@ -209,6 +217,10 @@ enum Action {
     /// Impulse-response magnitude, phase and group delay
     Response {
         file: PathBuf,
+        /// Simulate host tempo in quarter notes per minute. Unset uses the processor fallback
+        #[arg(long,value_parser=crate::audio::tempo_value)]
+        bpm: Option<f64>,
+
         #[arg(long, default_value_t = 8192)]
         fft: usize,
         #[arg(long)]
@@ -267,6 +279,10 @@ enum Action {
     /// Measure callback distribution and compile time
     Bench {
         file: PathBuf,
+        /// Simulate host tempo in quarter notes per minute. Unset uses the processor fallback
+        #[arg(long,value_parser=crate::audio::tempo_value)]
+        bpm: Option<f64>,
+
         #[arg(long, default_value_t = 48000)]
         rate: u32,
         #[arg(long, default_value_t = 128)]
@@ -320,6 +336,10 @@ impl Source {
 #[derive(Args)]
 struct Render {
     file: PathBuf,
+    /// Simulate host tempo in quarter notes per minute. Unset uses the processor fallback
+    #[arg(long,value_parser=crate::audio::tempo_value)]
+    bpm: Option<f64>,
+
     #[arg(long, conflicts_with = "signal")]
     input: Option<PathBuf>,
     /// sine, impulse, demo, sweep, noise, pink, two-tone, square or silence
@@ -332,7 +352,7 @@ struct Render {
     /// Repeat for each id=value, in physical units
     #[arg(long)]
     set: Vec<String>,
-    /// Repeat for each seconds:id=value transition
+    /// seconds:id=value for controls, seconds:@bpm=90 or seconds:@bpm=off for tempo
     #[arg(long)]
     at: Vec<String>,
     /// Capture a declared observation in place of output
@@ -434,13 +454,14 @@ fn render(r: &Render, review: bool) -> Result<Value> {
     }
     let engine = Engine::load(&c)?;
     let mut k = engine.prepare(audio.rate)?;
+    k.set_tempo(r.bpm)?;
     let t = Instant::now();
     audio::run(&mut k, &mut audio, params, r.block, &events, tap)?;
     let ms = t.elapsed().as_secs_f64() * 1000.;
     if skip != 0 {
         audio.slice(skip as f64 / audio.rate as f64, None)?;
     }
-    let mut report = json!({"name":c.name,"frames":audio.frames(),"rate":audio.rate,"block":r.block,"tap":r.tap,
+    let mut report = json!({"name":c.name,"frames":audio.frames(),"rate":audio.rate,"block":r.block,"tap":r.tap,"bpm":r.bpm,
         "faults":k.faults(),"process_ms":ms,"latency_samples":c.latency_samples,"aligned":review||r.align,
         "cache_hit":engine.cached,"native_load_ms":engine.load_ms,"kernel_hash":engine.hash});
     if let Some(dry) = dry {
@@ -507,7 +528,7 @@ fn with_plot(
 }
 
 fn checked(c: &compiler::Compiled) -> Value {
-    json!({"name":c.name,"latency_samples":c.latency_samples,"params":c.params.len(),"observations":c.observations,"symbols":c.symbols.as_array().unwrap().len()})
+    json!({"name":c.name,"latency_samples":c.latency_samples,"oversample":c.oversample,"fft_size":c.fft_size,"params":c.params.len(),"observations":c.observations,"symbols":c.symbols.as_array().unwrap().len()})
 }
 
 fn execute(action: &Action) -> Result<Value> {
@@ -569,7 +590,7 @@ fn execute(action: &Action) -> Result<Value> {
             json!({"name":c.name,"dir":out,"files":["kernel.hpp","metadata.json","plugin.hpp","editor.html"]})
         }
         Build { file, out } => product::build(&compiler::compile(file)?, out)?,
-        Validate { file, out } => product::validate(&compiler::compile(file)?, out)?,
+        Validate { file, out, bpm } => product::validate(&compiler::compile(file)?, out, *bpm)?,
 
         Ui { file, out } => {
             let c = compiler::compile(file)?;
@@ -577,13 +598,18 @@ fn execute(action: &Action) -> Result<Value> {
             audio::write_file(out, product::editor(&c)?)?;
             json!({"name":c.name,"output":out})
         }
-        Web { file, out, input } => {
+        Web {
+            file,
+            out,
+            input,
+            bpm,
+        } => {
             let c = compiler::compile(file)?;
             protect_editor(&c, out)?;
             if let Some(p) = input {
                 protect(p, out)?;
             }
-            product::web(&c, out, input.as_deref())?
+            product::web(&c, out, input.as_deref(), *bpm)?
         }
         Snapshot {
             file,
@@ -685,6 +711,7 @@ fn execute(action: &Action) -> Result<Value> {
         }
         Response {
             file,
+            bpm,
             fft,
             hz,
             rate,
@@ -700,6 +727,7 @@ fn execute(action: &Action) -> Result<Value> {
             let c = compiler::compile(file)?;
             let engine = Engine::load(&c)?;
             let mut kernel = engine.prepare(*rate)?;
+            kernel.set_tempo(*bpm)?;
             audio::run(
                 &mut kernel,
                 &mut a,
@@ -712,6 +740,7 @@ fn execute(action: &Action) -> Result<Value> {
             a.scale(1. / *amp)?;
             let mut bins = lab::response(channel(&a, ch)?, *rate, *fft)?;
             bins["amplitude"] = json!(amp);
+            bins["bpm"] = json!(bpm);
             bins["latency_samples"] = json!(c.latency_samples);
             if c.latency_samples > 0 {
                 bins["summary"]["warnings"]
@@ -719,8 +748,10 @@ fn execute(action: &Action) -> Result<Value> {
                     .unwrap()
                     .push(json!(if *fft <= c.latency_samples {
                         "latency_outside_capture"
-                    } else {
+                    } else if c.fft_size > 0 {
                         "spectral_processor"
+                    } else {
+                        "oversampling_filter_latency"
                     }));
             }
             bins["note"] = json!(
@@ -797,12 +828,13 @@ fn execute(action: &Action) -> Result<Value> {
         Test { file, suite } => verify::test(file, suite.as_deref())?,
         Bench {
             file,
+            bpm,
             rate,
             block,
             iterations,
             set,
             automate,
-        } => verify::bench(file, *rate, *block, *iterations, set, *automate)?,
+        } => verify::bench(file, *rate, *block, *iterations, set, *automate, *bpm)?,
         Doctor => {
             let tools = sdk::toolchain()?;
             json!({"version":env!("CARGO_PKG_VERSION"),"arch":std::env::consts::ARCH,

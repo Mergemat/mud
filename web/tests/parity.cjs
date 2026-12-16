@@ -26,6 +26,9 @@ k._initialize();
 // This parity run uses a context matching the source rate. Browser checks
 // exercise resampling when the actual playback context has a different rate.
 k.prepare(rate);
+const bpm = Number(html.match(/<script id="loop"[^>]*data-bpm="([0-9.]+)"/)[1]);
+if (name === 'Pulse') assert.equal(bpm, 96);
+k.setTempo(bpm);
 assert.equal(k.latencySamples(), latency_samples);
 const Engine = vm.runInNewContext(embedded('engine') + '\nWaveEngine', { WebAssembly });
 const memory = k.memory.buffer;

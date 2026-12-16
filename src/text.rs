@@ -191,7 +191,15 @@ pub fn format(action: &Action, v: &Value, fields: Option<&str>, full: bool) -> S
         Inspect { symbol: None, .. } => {
             let mut out = format!("{}  {}", s("name"), s("code"));
             if v["latency_samples"].as_u64().unwrap_or(0) > 0 {
-                let _ = write!(out, "  spectral, latency {} samples", v["latency_samples"]);
+                if v["oversample"].as_u64().is_some_and(|n| n > 1) {
+                    let _ = write!(
+                        out,
+                        "  {}× oversampling, latency {} samples",
+                        v["oversample"], v["latency_samples"]
+                    );
+                } else {
+                    let _ = write!(out, "  spectral, latency {} samples", v["latency_samples"]);
+                }
             }
             if v["tail_seconds"].as_f64().unwrap_or(0.) > 0. {
                 let _ = write!(out, "  tail {}s", s("tail_seconds"));

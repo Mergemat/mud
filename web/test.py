@@ -22,6 +22,9 @@ CASES = {
     "examples/Parallax.wave": [(12903, "mix", 0.83), (50113, "time", 312.75),
                                (57312, "feedback", 0.85), (125121, "drive", 9),
                                (276440, "tone", 1500), (276440, "drift", 7.25)],
+    "examples/Pulse.wave": [(48500, "feedback", 0.5)],
+    "examples/Ember.wave": [(11736, "drive", 24), (208676, "bias", -0.4)],
+    "examples/Lumen.wave": [(111113, "depth", 12)],
     "examples/Trim.wave": [(33, "trim", -15), (36001, "trim", 8.25)],
     "verification/numeric/plugins/state.wave": [],
     "web/tests/MathProbe.wave": [],
@@ -90,12 +93,13 @@ def native_parity(temp, bench=False):
         emitted = temp / (name + " generated")
         page = temp / (name + ".html")
         cli("emit", path, "--out", emitted)
-        cli("web", path, "--input", loop, "--out", page)
+        options = ["--bpm", "96"] if name == "Pulse" else []
+        cli("web", path, "--input", loop, "--out", page, *options)
         native = temp / "native.wav"
         changes = []
         for frame, param, value in events:
             changes += ["--at", f"{frame/48000}:{param}={value}"]
-        render = cli("render", path, "--input", loop, "--block", "128", *changes, "--out", native)
+        render = cli("render", path, "--input", loop, "--block", "128", *changes, *options, "--out", native)
         assert render["faults"] == 0, render
         raw = temp / "reference.f32"
         native_rate, reference = audio_payload(native)

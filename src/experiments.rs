@@ -15,6 +15,9 @@ const FRAME_LIMIT: usize = 240_000_000;
 
 #[derive(Args)]
 struct Settings {
+    /// Simulate host tempo in quarter notes per minute. Unset uses the processor fallback
+    #[arg(long,value_parser=crate::audio::tempo_value)]
+    bpm: Option<f64>,
     /// Fixed physical parameter value. Repeat to set more than one
     #[arg(long)]
     set: Vec<String>,
@@ -181,6 +184,7 @@ pub fn probe(args: &Probe) -> Result<Value> {
     );
     let engine = Engine::load(&c)?;
     let mut k = engine.prepare(sr)?;
+    k.set_tempo(args.settings.bpm)?;
     let mut rows = Vec::with_capacity(count);
     let mut runs = 0;
     let mut recovered = 0;
@@ -249,7 +253,7 @@ pub fn probe(args: &Probe) -> Result<Value> {
     rows.sort_by_key(|row| row["series"].as_u64());
     let mut report = json!({"name":c.name,"kernel_hash":engine.hash,"rate":sr,"block":args.settings.block,
         "aligned":true,"latency_samples":latency,"warmup_frames":pre,"frames":frames,"together":args.together,
-        "runs":runs,"faults":recovered,"input_peak":high,"fixed":args.settings.set,"count":count,"rows":rows});
+        "runs":runs,"faults":recovered,"input_peak":high,"bpm":args.settings.bpm,"fixed":args.settings.set,"count":count,"rows":rows});
     if let Some(p) = &args.plot {
         crate::protect(&args.file, p)?;
         crate::plots::probe(&args.file, &report, p)?;
@@ -322,6 +326,7 @@ pub fn sweep(args: &Sweep) -> Result<Value> {
     );
     let engine = Engine::load(&c)?;
     let mut k = engine.prepare(input.rate)?;
+    k.set_tempo(args.settings.bpm)?;
     let mut rows = Vec::with_capacity(settings.len());
     let mut total_faults = 0;
     let mut clips = 0usize;
@@ -371,7 +376,7 @@ pub fn sweep(args: &Sweep) -> Result<Value> {
     let ranges = json!({"lufs":bounds("lufs"),"true_peak_dbtp":bounds("true_peak_dbtp"),"rms_dbfs":bounds("rms_dbfs"),"mono_loss_db":bounds("mono_loss_db"),"correlation":bounds("correlation")});
     let mut report = json!({"name":c.name,"kernel_hash":engine.hash,"rate":input.rate,"frames":n,"block":args.settings.block,
         "aligned":true,"latency_samples":latency,"faults":total_faults,"clipped_settings":clips,
-        "fixed":args.settings.set,"count":rows.len(),"ranges":ranges,"rows":rows});
+        "bpm":args.settings.bpm,"fixed":args.settings.set,"count":rows.len(),"ranges":ranges,"rows":rows});
     if let Some(p) = &args.plot {
         crate::protect(&args.file, p)?;
         if let Some(input) = &args.input {

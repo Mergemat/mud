@@ -24,7 +24,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "render" => (
             "FILE --signal demo --seconds 10 --align --out wet.wav",
-            "--input dry.wav or generated sine (default), sweep, two-tone, demo, noise, square, pink, impulse, silence. --set id=0.5 --at 1.2:id=0.8 --tap name --tail 2. WAV is float stereo. --align removes declared latency. Fields include faults, frames, process_ms, metrics.dynamics and metrics.lufs.",
+            "--input dry.wav or generated sine (default), sweep, two-tone, demo, noise, square, pink, impulse, silence. --set id=0.5 --at 1.2:id=0.8 --tap name --tail 2. --bpm 120 --at 0.5:@bpm=90 changes tempo halfway through a second. WAV is float stereo. --align removes declared latency. Fields include faults, frames, process_ms, metrics.dynamics and metrics.lufs.",
         ),
         "audition" => (
             "FILE [--input dry.wav] [--out new-directory]",
@@ -128,7 +128,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "validate" => (
             "FILE [--out dist]",
-            "After build, load the local VST3 and AUv2 in separate process-local hosts. Checks code signature, name, code, controls, latency, bypass and state, compares 24,000 samples per channel with the raw 48 kHz kernel. Fields vst3.max_abs, au.max_abs, au.receipt. No DAW or Audio Unit registration. Only validate trusted bundles.",
+            "After build, load the local VST3 and AUv2 in separate process-local hosts. Checks code signature, name, code, controls, latency, bypass and state, compares 24,000 samples per channel with the raw 48 kHz kernel. Host tempo defaults to 120. Pass --bpm 90 for synced delays. Fields vst3.max_abs, au.max_abs, au.receipt. No DAW or Audio Unit registration. Only validate trusted bundles.",
         ),
         "probe" => (
             "FILE --hz 440,3200,12000 --db -18,-6 --plot gain.png",

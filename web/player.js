@@ -4,6 +4,7 @@
   const play = get('play'), bypass = get('bypass'), gain = get('gain');
   const file = get('file'), load = get('load'), restore = get('restore');
   const ids = JSON.parse(get('ids').textContent);
+  const bpm = Number(get('loop').dataset.bpm);
   const values = new Float32Array(ids.length);
   const status = message => { get('status').textContent = message; };
   let wave, demo, clip, module, graph;
@@ -221,7 +222,7 @@
     audio.spectrum = !!wave.spectrumActive;
     audio.spectrumId = 0;
     audio.newHistory = true;
-    const options = { module, values, bypass: dry, spectrum: audio.spectrum };
+    const options = { module, values, bypass: dry, spectrum: audio.spectrum, bpm };
     try {
       await worklet(audio, options);
     } catch (error) {
@@ -341,6 +342,7 @@
         throw new Error('Editor and metadata disagree. Re-emit the plugin.');
       }
       window.Wave = wave = api;
+      wave.receive({bpm});
       wave.subscribe(parameters);
       editor.addEventListener('wave-spectrum', event => {
         if (playing) setSpectrum(event.detail === true);

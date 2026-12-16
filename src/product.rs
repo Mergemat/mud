@@ -149,9 +149,15 @@ pub fn build(c: &Compiled, out: &Path) -> Result<Value> {
     )
 }
 
-pub fn web(c: &Compiled, out: &Path, input: Option<&Path>) -> Result<Value> {
+pub fn web(c: &Compiled, out: &Path, input: Option<&Path>, bpm: Option<f64>) -> Result<Value> {
     let tmp = tempfile::tempdir()?;
     emit(c, tmp.path())?;
+    if let Some(tempo) = bpm {
+        let model = tmp.path().join("metadata.json");
+        let mut schema: Value = serde_json::from_slice(&fs::read(&model)?)?;
+        schema["bpm"] = json!(tempo);
+        write_file(&model, serde_json::to_vec(&schema)?)?;
+    }
     let wav = tmp.path().join("loop.wav");
     let audio = match input {
         Some(p) => Audio::read(p)?,
@@ -167,7 +173,7 @@ pub fn web(c: &Compiled, out: &Path, input: Option<&Path>) -> Result<Value> {
             .arg(&wav)
             .arg(&path),
     )?;
-    Ok(json!({"output":path,"bytes":path.metadata()?.len()}))
+    Ok(json!({"output":path,"bytes":path.metadata()?.len(),"bpm":bpm}))
 }
 
 pub fn snapshot(
@@ -188,7 +194,7 @@ pub fn snapshot(
     let page = dir.path().join("editor.html");
     let mut view = editor(c)?;
     let mut at = None;
-    if replay.input.is_some() || replay.time.is_some() {
+    if replay.bpm.is_some() || replay.input.is_some() || replay.time.is_some() {
         if let Some(path) = &replay.input {
             crate::protect(path, out)?;
         }
@@ -228,6 +234,9 @@ pub fn snapshot(
 
 #[derive(clap::Args)]
 pub struct Replay {
+    /// Simulate host tempo in quarter notes per minute. Unset uses the processor fallback
+    #[arg(long,value_parser=crate::audio::tempo_value)]
+    bpm: Option<f64>,
     /// Run the processor and send real analyzer frames from a WAV
     #[arg(long)]
     pub input: Option<std::path::PathBuf>,
@@ -258,6 +267,7 @@ fn frames(c: &Compiled, sets: &[String], replay: &Replay) -> Result<(Value, f64)
     }
     let engine = crate::Engine::load(c)?;
     let mut k = engine.prepare(wet.rate)?;
+    k.set_tempo(replay.bpm)?;
     crate::audio::run(
         &mut k,
         &mut wet,
@@ -308,7 +318,7 @@ fn frames(c: &Compiled, sets: &[String], replay: &Replay) -> Result<(Value, f64)
                     .map_or(0., |n| (wet.left[n + skip] + wet.right[n + skip]) * 0.5)
             })
             .collect::<Vec<_>>();
-        packets.push(json!({"peak":peak,"scope":scope,"analysis":{"rate":wet.rate,"head":0,"data":STANDARD.encode(&data)}}));
+        packets.push(json!({"peak":peak,"scope":scope,"bpm":replay.bpm,"analysis":{"rate":wet.rate,"head":0,"data":STANDARD.encode(&data)}}));
     }
     Ok((json!(packets), end as f64 / wet.rate as f64))
 }
@@ -316,7 +326,7 @@ fn frames(c: &Compiled, sets: &[String], replay: &Replay) -> Result<(Value, f64)
 /// Exercise the actual bundles in separate, process-local hosts. Inputs and
 /// references are generated in Rust, including the same untrimmed latency a
 /// DAW receives. No component installation or audio device is needed.
-pub fn validate(c: &Compiled, out: &Path) -> Result<Value> {
+pub fn validate(c: &Compiled, out: &Path, bpm: Option<f64>) -> Result<Value> {
     ensure!(
         cfg!(target_os = "macos"),
         "packaged validation currently requires macOS"
@@ -348,6 +358,7 @@ pub fn validate(c: &Compiled, out: &Path) -> Result<Value> {
     signal.write(&dry)?;
     let engine = crate::Engine::load(c)?;
     let mut k = engine.prepare(signal.rate)?;
+    k.set_tempo(Some(bpm.unwrap_or(120.)))?;
     crate::audio::run(
         &mut k,
         &mut signal,
@@ -367,6 +378,7 @@ pub fn validate(c: &Compiled, out: &Path) -> Result<Value> {
         Command::new("python3")
             .arg("-B")
             .arg(resources.file("host/check.py"))
+            .args(bpm.into_iter().map(|v| format!("--bpm={v}")))
             .env("WAVE_TOOLS_DIR", sdk::toolchain()?)
             .arg("--metadata")
             .arg(dir.join("metadata.json"))

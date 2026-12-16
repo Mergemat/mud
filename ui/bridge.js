@@ -126,7 +126,8 @@
     }
   }
 
-  function state() { return {values, peak, scope}; }
+  let tempo = Object.freeze({bpm: 120, beatMs: 500, hasTempo: false});
+  function state() { return {values, peak, scope, tempo}; }
   function publish() {
     for (const fn of handlers) {
       try { fn(state()); } catch (error) { console.error('Wave subscriber', error); }
@@ -139,6 +140,12 @@
       const v = frame.values?.[p.id];
       if (!editing.has(p.id) && Number.isFinite(v)) values[p.id] = clamp(p, v);
     }
+    if ('bpm' in frame) {
+      const hasTempo = Number.isFinite(frame.bpm) && frame.bpm >= 1 && frame.bpm <= 1000;
+      const bpm = hasTempo ? frame.bpm : 120;
+      if (bpm !== tempo.bpm || hasTempo !== tempo.hasTempo)
+        tempo = Object.freeze({bpm, beatMs: 60000 / bpm, hasTempo});
+    }
     if (frame.peak?.length === 2) peak = frame.peak;
     if (frame.scope) scope = frame.scope;
     if ('analysis' in frame) history(frame.analysis);
@@ -148,6 +155,7 @@
   window.Wave = Object.freeze({
     name: schema.name, params: Object.freeze(params), values, receive,
     native: !!backend,
+    get tempo() { return tempo; },
     get spectrumActive() { return active(); },
     onSpectrum(fn) { return watch(spectral, fn); },
     onAudio(fn) { return watch(histories, fn); },

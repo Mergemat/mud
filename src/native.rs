@@ -28,6 +28,7 @@ wave::Kernel* w_create(double rate) noexcept {
 }
 void w_destroy(wave::Kernel* k) noexcept { delete k; }
 void w_reset(wave::Kernel* k) noexcept { k->reset(); }
+void w_tempo(wave::Kernel* k, double bpm) noexcept { k->setTempo(bpm, bpm > 0.0); }
 uint64_t w_faults(wave::Kernel* k) noexcept { return k->faults; }
 void w_process(wave::Kernel* k, float* l, float* r, int n, const float* p, float* a, float* b, int i) noexcept {
     k->process(l,r,n,p,a,b,i);
@@ -51,6 +52,7 @@ pub struct Engine {
     create: unsafe extern "C" fn(f64) -> Raw,
     destroy: unsafe extern "C" fn(Raw),
     reset: unsafe extern "C" fn(Raw),
+    tempo: unsafe extern "C" fn(Raw, f64),
     faults: unsafe extern "C" fn(Raw) -> u64,
     process: Render,
     parameters: usize,
@@ -150,6 +152,7 @@ impl Engine {
                 process: *lib.get(b"w_process\0")?,
                 reset: *lib.get(b"w_reset\0")?,
                 faults: *lib.get(b"w_faults\0")?,
+                tempo: *lib.get(b"w_tempo\0")?,
                 _library: lib,
                 parameters: program.params.len(),
                 taps: program.observations.len(),
@@ -178,6 +181,15 @@ impl Drop for Instance<'_> {
 impl Instance<'_> {
     pub fn reset(&mut self) {
         unsafe { (self.engine.reset)(self.raw.as_ptr()) }
+    }
+    pub fn set_tempo(&mut self, bpm: Option<f64>) -> Result<()> {
+        ensure!(
+            bpm.is_none_or(|v| (1.0..=1000.0).contains(&v)),
+            "tempo must be 1..1000 BPM"
+        );
+        // Zero is the ABI sentinel for an unavailable host clock.
+        unsafe { (self.engine.tempo)(self.raw.as_ptr(), bpm.unwrap_or(0.)) };
+        Ok(())
     }
     pub fn faults(&self) -> u64 {
         unsafe { (self.engine.faults)(self.raw.as_ptr()) }
