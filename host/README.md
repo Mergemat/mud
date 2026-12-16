@@ -56,9 +56,13 @@ The probe also checks the following behavior.
   tone with opposing polarities and checks the input, output and difference
   at FFT bin 64 against a direct Hann-windowed DFT within 0.001 dB. It also
   checks subscription cancellation and clearing after the callbacks stop.
+  For the maximum delay, the probe switches the live editor to 192 kHz
+  before capturing its first aligned window. Other effects use 48 kHz.
+  The report records this rate as `history_rate`.
 - **Transport.** `queue_verified` covers a muted output with active mono
   input, a sample-rate switch partway through a packet, overflow, visibility,
-  the longest supported analysis delay and a concurrent producer and reader.
+  the longest supported analysis delay, a 192 kHz burst spanning two updates
+  and a concurrent producer and reader.
 - **Bypass.** `bypass_verified` checks empty buffers, mono and stereo, repeated
   ring wraps in one callback, exact dry delay and resets. A second instance
   verifies that resuming a delayed effect preserves the wet timeline.
@@ -105,8 +109,13 @@ is independent of any FFT used by the effect itself.
 
 ## Host latency and bypass
 
-The processor tells JUCE the generated kernel's latency in samples. During
-preparation a delayed effect reserves a stereo dry delay and scratch storage.
+The processor tells JUCE the generated kernel's latency in samples.
+The default spectral schedule reports the FFT size N. With the optional
+`spectral N spread` schedule the reported latency is
+`N + 8 * max(1, N / 256)`, up to 8,448 samples for an 8,192-point FFT.
+The editor aligns its input history using this same delay.
+
+During preparation a delayed effect reserves a stereo dry delay and scratch storage.
 The dry delay advances on every block. During bypass the processor outputs
 delayed input and keeps the wet processor running on scratch data.
 This costs DSP time during bypass and permits sample-aligned switching.

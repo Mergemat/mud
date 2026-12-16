@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 from statistics import median
 import subprocess
 import tempfile
@@ -69,7 +70,19 @@ int main(int argc, char** argv) {
 """
 
 
-def fixture(name, work, examples=ROOT/"examples"):
+def fixture(name, work, examples=ROOT / "examples", spread=False):
+    if spread:
+        if name == "Lumen":
+            text = ('plugin Lumen "Wlum" {\n' + (examples / 'lumen/Model.wave').read_text() + '\n' +
+                    (examples / 'lumen/Processor.wave').read_text() + '\n}\n')
+        else:
+            text = fixture(name, work, examples).read_text()
+        text, count = re.subn(r'\bspectral (\d+) \{', r'spectral \1 spread {', text)
+        if count != 1:
+            raise ValueError(f"Unexpected number of spectral blocks in {name}")
+        path = work / 'spread.wave'
+        path.write_text(text)
+        return path
     if name == "Lumen":
         return examples / "Lumen.wave"
     if name != "Stress":
@@ -98,16 +111,21 @@ def compile_case(wave, source, folder, cxx):
         return subprocess.check_output([exe, str(rate), str(block), str(iterations),
                                         str(int(automate)), *params])
 
+    measure.latency = meta["latency_samples"]
     return meta["fft_size"], measure
 
 
-def stats(raw, iterations, rate, block, hop):
+def stats(raw, iterations, rate, block, hop, delay=0):
     times = array("Q", raw)
     if len(times) != iterations:
         raise RuntimeError("Incomplete timing data")
     warmup = max(64, (rate * 2 + block - 1) // block)
+    # A slice at index P runs when sample P has just been consumed.
+    phases = [0] if not delay else [j * delay // 8 for j in range(9)]
+    active_by_start = [any((i - p) // hop != (i + block - p) // hop for p in phases)
+                       for i in range(hop)]
     active = sorted(t for i, t in enumerate(times, warmup)
-                    if i * block // hop != (i + 1) * block // hop)
+                    if active_by_start[i * block % hop])
     if not active:
         raise ValueError("Too few iterations to cover one FFT hop")
     ordered = sorted(times)
@@ -121,17 +139,28 @@ def stats(raw, iterations, rate, block, hop):
                 active_callbacks=len(active), deadline_misses=sum(t * rate >= block * 10**9 for t in times))
 
 
+def aligned_channels(raw, block, offset, count):
+    if count < 1:
+        raise ValueError("Preflight shorter than the alignment offset")
+    stride = block * 4
+    return [b"".join(raw[i:i + stride] for i in range(ch * stride, len(raw), 2 * stride))[
+            offset * 4:(offset + count) * 4] for ch in range(2)]
+
+
 def paired(name, runs, fft, rate, block, args):
     results = {key: [] for key in runs}
     warmup = max(64, (rate * 2 + block - 1) // block)
+    shifts = {key: getattr(run, "latency", fft) - fft for key, run in runs.items()}
     if "baseline" in runs:
-        check = [run(rate, block, 0, args.automate) for run in runs.values()]
-        if len(check[0]) != warmup * block * 8 or check[0] != check[1]:
+        count = warmup * block - max(shifts.values())
+        check = [aligned_channels(run(rate, block, 0, args.automate), block, shifts[key], count)
+                 for key, run in runs.items()]
+        if any(len(ch) != count * 4 for ch in check[0]) or check[0] != check[1]:
             raise ValueError(f"Preflight audio differs for {name} at {rate} Hz, block {block}")
     for repeat in range(args.repeat):
         for key in (reversed(runs) if repeat & 1 else runs):
             raw = runs[key](rate, block, args.iterations, args.automate)
-            results[key].append(stats(raw, args.iterations, rate, block, fft // 4))
+            results[key].append(stats(raw, args.iterations, rate, block, fft // 4, shifts[key]))
     summary = {}
     for key, rows in results.items():
         summary[key] = {metric: median(r[metric] for r in rows) for metric in rows[0]
@@ -139,7 +168,7 @@ def paired(name, runs, fft, rate, block, args):
         summary[key].update(max_ns=max(r["max_ns"] for r in rows),
                             deadline_misses=sum(r["deadline_misses"] for r in rows))
     return dict(name=name, rate=rate, block=block, fft=fft, deadline_ns=block * 1e9 / rate,
-                warmup_blocks=warmup, exact_preflight=True if "baseline" in runs else None,
+                warmup_blocks=warmup, extra_latency=shifts, exact_preflight=True if "baseline" in runs else None,
                 summary=summary, runs=results)
 
 
@@ -147,6 +176,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wave", type=Path, default=ROOT / "target/release/wave")
     parser.add_argument("--baseline", type=Path, help="Earlier Wave binary for paired measurements")
+    parser.add_argument("--spread", action="store_true",
+                        help="Use the current compiler for both runs and compare regular vs spread scheduling")
     parser.add_argument("--baseline-examples", type=Path, help="Earlier examples directory for Lumen and Stress")
     parser.add_argument("--cases", nargs="+", choices=("Lumen", "Identity", "Stress", "Complex", "Gain"),
                         default=["Lumen", "Identity", "Stress"])
@@ -162,6 +193,10 @@ def main():
     if not 1 <= args.repeat <= 100 or not 1 <= args.iterations <= 2_000_000:
         parser.error("Use 1..100 repetitions and 1..2000000 iterations")
     cxx = os.environ.get("WAVE_CXX", "clang++")
+    if args.spread:
+        if args.baseline or args.baseline_examples:
+            parser.error("--spread compares two modes of the same compiler")
+        args.baseline = args.wave
     binaries = {"baseline": args.baseline.resolve()} if args.baseline else {}
     binaries["current"] = args.wave.resolve()
     if args.baseline_examples and not args.baseline:
@@ -181,7 +216,7 @@ def main():
             for key, wave in binaries.items():
                 path = work / key
                 path.mkdir()
-                source = fixture(name, path, examples[key])
+                source = fixture(name, path, examples[key], args.spread and key == "current")
                 n, programs[key] = compile_case(wave, source, path / "product", cxx)
                 if not n or (fft is not None and fft != n):
                     parser.error(f"Unexpected transform size for {name}")
@@ -191,7 +226,7 @@ def main():
                     rows.append(paired(name, programs, fft, rate, block, args))
     if args.json:
         print(json.dumps(dict(iterations=args.iterations, repeats=args.repeat, automated=args.automate,
-                              platform=platform.machine(), flags=FLAGS, versions=versions,
+                              platform=platform.machine(), flags=FLAGS, versions=versions, spread=args.spread,
                               compiler=subprocess.check_output([cxx, "--version"], text=True).splitlines()[0],
                               results=rows), allow_nan=False))
     else:

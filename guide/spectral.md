@@ -14,7 +14,9 @@ plugin Window "Wwin" {
 }
 ```
 
-Wave advances by N/4 samples, using Hann windows for analysis and synthesis. Every state is independent per channel and bin. Parameters use the value at the end of each analysis frame. The first frame includes leading silence. Native hosts receive N samples of latency. For aligned WAVs use `wave render FILE --align` or `wave audition FILE`. At 48 kHz, 2048 samples add 42.67 ms.
+Wave advances by N/4 samples, using Hann windows for analysis and synthesis. Every state is independent per channel and bin. Parameters use the value at the end of each analysis frame. The first frame includes leading silence. Native hosts normally receive N samples of latency. For aligned WAVs use `wave render FILE --align` or `wave audition FILE`. At 48 kHz, 2048 samples add 42.67 ms.
+
+If a large FFT overruns short host buffers, try `spectral 8192 spread { mask = 1; }`. The optional `spread` keyword divides the work across nine points on the same audio thread. The spectrum and controls are still taken at the original hop. This adds `8 × max(1, N/256)` samples. For 8192 points that means 8448 total, an extra 1.33 ms at 192 kHz. Check both `wave inspect FILE --fields fft_size,latency_samples` and `wave bench FILE --rate 192000 --block 16 --iterations 65536`. Compare p99.9 and missed deadlines. Mean CPU alone can hide bursts.
 
 - `bin` is a Float index from 0 to N/2. `frequency` and `resolution` use Hz. `hop` is a duration in ms. `channel` is 0 or 1.
 - `real`, `imag` and `magnitude` are one-sided input coefficients normalized to peak amplitude. A centered unit sine has magnitude 1. For the opposite channel use `otherReal`, `otherImag` and `otherMagnitude`. Phase is `atan2(imag, real)`.

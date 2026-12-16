@@ -88,7 +88,9 @@ def native_parity(temp, bench=False):
     cli("generate", "demo", "--amp", "0.45", "--seconds", "10", "--out", loop)
     glass = temp / "Glass.wave"
     glass.write_text('plugin Glass "Wgss" { spectral 2048 { mask = 1; } }', encoding="utf-8")
-    for path, events in {**CASES, glass: []}.items():
+    spread = temp / "Spread.wave"
+    spread.write_text('plugin Spread "Wspr" { spectral 8192 spread { mask = 1; } }', encoding="utf-8")
+    for path, events in {**CASES, glass: [], spread: []}.items():
         name = Path(path).stem
         emitted = temp / (name + " generated")
         page = temp / (name + ".html")

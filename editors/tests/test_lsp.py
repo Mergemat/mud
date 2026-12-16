@@ -881,6 +881,25 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
                 info = c.at("hover", uri, pos(text, "spectral"))["contents"]["value"]
                 self.assertIn(f"{size} samples of latency", info)
 
+    @unittest.skipUnless(LIVE, "Compiler-specific spread latency")
+    def test_live_fft_size_and_schedule_are_distinct(self):
+        c, uri = self.client, self.uri
+        c.initialize()
+        src = 'plugin Clear "Wclr" { spectral 8192 spread { mask = 1; } }'
+        c.open(uri, src)
+        self.assertEqual(c.diagnostics(uri, 1), [])
+        for name in ("Clear", "spectral"):
+            info = c.at("hover", uri, pos(src, name))["contents"]["value"]
+            self.assertIn("4097 bins per channel", info)
+            self.assertIn("2048 samples per hop", info)
+            self.assertIn("8448 samples of latency", info)
+        choices = c.at("completion", uri, pos(src, "spread"))
+        self.assertEqual([s["label"] for s in choices], ["spread"])
+        self.assertIn("8448", choices[0]["detail"])
+        symbols = c.request("textDocument/documentSymbol", {"textDocument": {"uri": uri}})
+        scope = next(s for s in flatten(symbols) if s["name"] == "spectral")
+        self.assertEqual(scope["detail"], "spectral 8192 spread")
+
     @unittest.skipUnless(LIVE, "Compiler-specific spectral helper semantics")
     def test_live_spectral_helper_permissions(self):
         c, uri = self.client, self.uri

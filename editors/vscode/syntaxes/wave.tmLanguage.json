@@ -38,6 +38,7 @@
       "end": "\\}",
       "endCaptures": { "0": { "name": "punctuation.section.block.wave" } },
       "patterns": [
+        { "name": "keyword.control.wave", "match": "\\bspread\\b(?=\\s*\\{)" },
         { "name": "variable.language.wave", "match": "\\b(bin|frequency|resolution|hop|magnitude|real|imag|otherMagnitude|otherReal|otherImag|mask|realOut|imagOut)\\b" },
         { "name": "support.function.builtin.wave", "match": "\\b(binMag|binReal|binImag|otherBinMag|otherBinReal|otherBinImag)(?=\\s*\\()" },
         { "include": "$self" }

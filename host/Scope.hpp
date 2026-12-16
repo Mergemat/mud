@@ -181,13 +181,16 @@ private:
     int partial = 0;
 };
 
+// Largest supported FFT plus eight 32-sample intervals in spread mode.
+inline constexpr int maxLatencySamples = 8192 + 8 * 32;
+
 // Message thread only. Native and web editors consume the same planar ring.
 // The first wet samples after a discontinuity do not have a matching input
 // until the analysis delay has filled. Omit those pairs from the history.
 template <int Delay>
 class SpectrumView final {
 public:
-    static_assert(Delay >= 0 && Delay <= 8192);
+    static_assert(Delay >= 0 && Delay <= maxLatencySamples);
     explicit SpectrumView(SpectrumQueue& q) : source(q) {}
     ~SpectrumView() { source.listen(false); }
 

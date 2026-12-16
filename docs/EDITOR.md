@@ -77,6 +77,8 @@ Use one `oversample` declaration per plugin. The editor hides it for `spectral` 
 
 ## Edit a spectral processor
 
+After an FFT size the `spread` completion shows how much scheduling latency that size adds. Hover the declaration to see the actual bin count, hop size and total latency from the checked program.
+
 In an empty plugin, choose the `spectral` completion. A snippet-capable editor inserts a unity mask and opens a size picker. You can also request completion after typing `spectral ` to see the seven powers of two from 128 through 8192. The following processor attenuates the bins nearest 1 kHz.
 
 ```wave

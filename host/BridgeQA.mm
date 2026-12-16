@@ -188,7 +188,7 @@ void checkCallbacks(AudioProcessor& processor) {
 // delayed effect with an uninterrupted second instance, including its overlap.
 void checkBypass(AudioProcessor& processor) {
     const int latency = processor.getLatencySamples();
-    check(latency >= 0 && latency <= 8192, "Invalid host latency");
+    check(latency >= 0 && latency <= wave::host::maxLatencySamples, "Invalid host latency");
     std::unique_ptr<AudioProcessor> reference(createPluginFilter());
     MemoryBlock state;
     processor.getStateInformation(state);
@@ -314,7 +314,7 @@ void checkQueue() {
     auto resumed = view.poll(770);
     check(resumed && double((*resumed)["endFrame"]) == 33024, "Long stall did not jump to live");
     queue->prepare(96000);
-    // Validate the largest supported latency without requiring a particular
+    // Validate the largest ordinary FFT delay without requiring a particular
     // processor. The right channel mirrors the left for this mono capture.
     view.demand(false, true);
     wave::host::SpectrumView<8192> delayed(*queue);
@@ -324,6 +324,52 @@ void checkQueue() {
     mono.fill(0.75f);
     queue->process(mono.data(), nullptr, 256, [&] { mono.fill(0); });
     check(exact(delayed.poll(844), 256), "The first latency-compensated pair did not match");
+
+    // At 192 kHz the queue can hold back a partial display window. All
+    // 33 packets of spread warmup must fit before the first full window.
+    delayed.demand(false, true);
+    queue->prepare(192000);
+    constexpr int limit = wave::host::maxLatencySamples;
+    wave::host::SpectrumView<limit> spread(*queue);
+    spread.demand(true, true);
+    int pos = 0;
+    auto burst = [&](int packets) {
+        std::array<float, 256> l, r;
+        while (packets-- > 0) {
+            for (int i = 0; i < 256; ++i) {
+                l[i] = float(pos + i + 1) / 16384;
+                r[i] = -l[i];
+            }
+            queue->process(l.data(), r.data(), 256, [&] {
+                for (int i = 0; i < 256; ++i) {
+                    l[i] = float(pos + i + 1 - limit) / 32768;
+                    r[i] = -l[i];
+                }
+            });
+            pos += 256;
+        }
+    };
+    auto verify = [&](double now, int end) {
+        const auto frame = spread.poll(now);
+        check(frame && double((*frame)["endFrame"]) == end && int((*frame)["head"]) == end % 4096
+              && bool((*frame)["discontinuity"]) == (end == 4096)
+              && double((*frame)["rate"]) == 192000 && spread.intervalMs() == 16,
+              "Wrong high-rate history offset after spread warmup");
+        std::array<std::array<float, 4096>, 4> expected;
+        for (int i = end - 4096; i < end; ++i) {
+            const int j = i % 4096;
+            expected[0][j] = float(i + 1) / 16384;
+            expected[1][j] = -expected[0][j];
+            expected[2][j] = expected[0][j] * 0.5f;
+            expected[3][j] = -expected[2][j];
+        }
+        check((*frame)["data"].toString() == Base64::toBase64(expected.data(), sizeof(expected)),
+              "Misaligned spread history at 192 kHz");
+    };
+    burst(limit / 256 + 24);
+    verify(900, 4096);
+    burst(4);
+    verify(916, 7168);
 }
 
 // Independently mark every sample and rate. Both threads access the real
@@ -395,7 +441,21 @@ double pilotDb(const History& history, int first) {
     return std::max(-144.0, 10 * std::log10(power / (2.0 * 1024 * 1024)));
 }
 
+int historyRate(const AudioProcessor& processor) {
+    return processor.getLatencySamples() == wave::host::maxLatencySamples ? 192000 : 48000;
+}
+
 void checkSpectrum(AudioProcessor& processor, WKWebView* view) {
+    const int delay = processor.getLatencySamples();
+    check(delay >= 0 && delay <= wave::host::maxLatencySamples, "Invalid reported latency");
+    // The maximum spread delay also exercises a rate change with the
+    // editor open. The high-rate bridge publishes one full window per tick.
+    const auto rate = historyRate(processor);
+    const bool highRate = rate == 192000;
+    if (highRate) {
+        processor.releaseResources();
+        processor.prepareToPlay(rate, 257);
+    }
     js(view, R"JS((() => {
         const q = _waveQA;
         q.alreadyActive = window[Symbol.for('wave.host')].spectrumActive;
@@ -415,9 +475,7 @@ void checkSpectrum(AudioProcessor& processor, WKWebView* view) {
     })())JS");
     check(spinUntil([&] { return js(view, "_waveQA.frames > _waveQA.before") == "1"; }),
           "No acknowledgement for spectrum subscription");
-    const int delay = processor.getLatencySamples();
-    check(delay >= 0 && delay <= 8192, "Invalid reported latency");
-    const int n = ((delay + 4096 + 768 + 255) / 256) * 256;
+    const int n = highRate ? delay + 4096 : ((delay + 4096 + 768 + 255) / 256) * 256;
     const int wetStart = n - 4096, dryStart = wetStart - delay;
     History expected {};
     processor.reset();
@@ -453,7 +511,7 @@ void checkSpectrum(AudioProcessor& processor, WKWebView* view) {
     const auto observed = JSON::parse(js(view, R"JS((() => {
         const { audio:a, spectrum:s } = _waveQA;
         const lanes = [...a.input, ...a.output];
-        const shape = a.rate === 48000 && s.rate === a.rate && s.fftSize === 4096
+        const shape = s.rate === a.rate && s.fftSize === 4096
             && s.binHz === a.rate / 4096 && a.discontinuity && s.discontinuity
             && a.endFrame === s.endFrame && a.validFrames === 4096
             && a.gapFrames === null && s.advanceFrames === null
@@ -461,10 +519,11 @@ void checkSpectrum(AudioProcessor& processor, WKWebView* view) {
             && [s.input,s.output,s.delta].every(x => x instanceof Float32Array
                 && x.length === 2049 && x.every(Number.isFinite));
         const encode = x => btoa(String.fromCharCode(...new Uint8Array(x.buffer,x.byteOffset,x.byteLength)));
-        return JSON.stringify({shape, lanes:lanes.map(encode), input:s.input[64],
+        return JSON.stringify({shape, rate:a.rate, end:a.endFrame, lanes:lanes.map(encode), input:s.input[64],
                                output:s.output[64], delta:s.delta[64]});
     })())JS"));
-    check(bool(observed["shape"]), "Unexpected public analysis shape");
+    check(bool(observed["shape"]) && int(observed["rate"]) == rate
+          && int(observed["end"]) == n - delay, "Unexpected public analysis shape, rate or alignment");
     for (int i = 0; i < 4; ++i)
         check(observed["lanes"][i].toString() == Base64::toBase64(expected[i].data(), sizeof(expected[i])),
               "WebKit audio history differs from the latency-aligned native samples");
@@ -615,6 +674,7 @@ int main(int argc, char** argv) {
                       << (processor->getParameters().isEmpty() ? "false" : "true")
                       << ",\"state_roundtrip\":true,\"signal_verified\":" << (trace ? "true" : "false")
                       << ",\"spectrum_verified\":true,\"history_frames\":4096,\"queue_verified\":true"
+                      << ",\"history_rate\":" << historyRate(*processor)
                       << ",\"bypass_verified\":true,\"latency_samples\":" << processor->getLatencySamples()
                       << ",\"probed_blocks\":" << probedBlocks << ",\"cpp_allocations\":0}\n";
         } catch (const std::exception& e) {

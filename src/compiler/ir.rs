@@ -77,6 +77,7 @@ pub(super) struct Function {
 #[derive(Default)]
 pub(super) struct Program {
     pub fft_size: usize,
+    pub spread: bool,
     pub oversample: usize,
     pub params: Vec<Param>,
     pub observations: Vec<String>,
@@ -95,6 +96,10 @@ impl Program {
         match self.oversample {
             2 => 64,
             4 => 72,
+            // Forward, seven bin ranges and inverse. The inverse lands
+            // eight equal intervals after the input hop. At the largest
+            // size each interval is one 32-sample callback.
+            _ if self.spread => self.fft_size + 8 * (self.fft_size / 256).max(1),
             _ => self.fft_size,
         }
     }

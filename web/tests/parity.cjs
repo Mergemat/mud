@@ -168,19 +168,26 @@ if (name === 'Trim' && rate === 48000) {
   assert.equal(fast.interval, 6400);
 }
 
-if (name === 'Glass') {
-  assert.equal(latency_samples, 2048);
+if (name === 'Glass' || name === 'Spread') {
+  assert.equal(latency_samples, name === 'Glass' ? 2048 : 8448);
   // A unity spectral mask exposes any sample jump during an 8 ms crossfade.
   // Enable capture partway through, with an already warm dry delay line.
-  const engine = new Engine({ module: dsp, values: [], bypass: false }, 48000, () => {});
+  const sampleRate = name === 'Glass' ? 48000 : 192000;
+  const engine = new Engine({ module: dsp, values: [], bypass: false }, sampleRate, () => {});
   const tone = (n, ch) => n < 0 ? 0 : Math.fround((ch ? -0.5 : 0.8) * Math.cos(n * (ch ? 0.05 : 0.731)));
-  let position = 0, maxError = 0;
-  for (const [count, bypass, spectrum] of [[5003, false, false], [163, true, true],
+  let position = 0, captured = 0, maxError = 0;
+  for (const [count, bypass, spectrum] of [[latency_samples + 2955, false, false], [163, true, true],
       [4288, true, true], [111, false, false], [6171, false, true]]) {
     engine.update({ bypass, spectrum, ack: true });
     const input = [0, 1].map(ch => Float32Array.from({ length: count }, (_, i) => tone(position + i, ch)));
     const output = [new Float32Array(count), new Float32Array(count)];
     engine.render(...input, ...output);
+    captured = spectrum ? captured + count : 0;
+    if (spectrum) {
+      assert.equal(engine.frame.analysis.rate, sampleRate);
+      assert.equal(engine.frame.analysis.endFrame, captured);
+      assert.equal(engine.frame.analysis.head, captured % 4096);
+    }
     for (let ch = 0; ch < 2; ++ch) {
       for (let i = 0; i < count; ++i) {
         const expected = tone(position + i - latency_samples, ch);
@@ -196,7 +203,7 @@ if (name === 'Glass') {
     position += count;
   }
   assert.ok(maxError < 2e-6, 'audible jump or phase error on bypass: ' + maxError);
-  console.log(JSON.stringify({ name, latencySamples: latency_samples, bypassMaxError: maxError }));
+  console.log(JSON.stringify({ name, sampleRate, latencySamples: latency_samples, bypassMaxError: maxError }));
 }
 
 if (process.argv.includes('--bench')) {

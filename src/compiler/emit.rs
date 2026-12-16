@@ -39,7 +39,7 @@ fn guarded(v: Value) -> String {
         format!("clean({})", var(v))
     }
 }
-fn expression(op: &Op, functions: &[Function]) -> String {
+fn expression(op: &Op, program: &Program) -> String {
     match op {
         Op::Copy(v) => var(*v),
         Op::Unary(op, v) => format!("{}({})", op, var(*v)),
@@ -55,7 +55,13 @@ fn expression(op: &Op, functions: &[Function]) -> String {
         }
         Op::Call(i, args) => {
             let mut values = args.iter().copied().map(var).collect::<Vec<_>>();
-            if functions[*i].uses_bins {
+            // A helper may read the transport several calls below the bin
+            // loop, or run in both block and bin contexts. Pass the clock
+            // in scope instead of consulting a later callback's transport.
+            if program.spread {
+                values.extend(["tempoBpm".into(), "hasHostTempo".into()]);
+            }
+            if program.functions[*i].uses_bins {
                 values.extend(["k".into(), "c".into(), "oppositeIndex".into()]);
             }
             format!("fn{i}({})", values.join(", "))
@@ -94,13 +100,13 @@ fn expression(op: &Op, functions: &[Function]) -> String {
     }
 }
 
-fn instruction(out: &mut String, indent: &str, inst: &Inst, functions: &[Function]) {
+fn instruction(out: &mut String, indent: &str, inst: &Inst, program: &Program) {
     let code = match inst {
         Inst::Def(v, op) => format!(
             "[[maybe_unused]] const {} {} = {};",
             ctype(v.ty),
             var(*v),
-            expression(op, functions)
+            expression(op, program)
         ),
         Inst::State(i, v) => format!("s{i}[c] = {};", guarded(*v)),
         Inst::Write(i, v) => format!("b{i}[c].write({});", guarded(*v)),
@@ -117,6 +123,68 @@ fn instruction(out: &mut String, indent: &str, inst: &Inst, functions: &[Functio
         Inst::BinOutput(field, v) => format!("changed[c].{field} = {};", guarded(*v)),
     };
     writeln!(out, "{indent}{code}").unwrap();
+}
+
+// Capture the exact input-hop values. Parameter ramps and tempo can change
+// between slices. Capturing control-rate temporaries also avoids recomputing
+// the user's expressions in each slice. Per-bin state is private to a bin.
+fn hop_values(p: &Program) -> Vec<(&'static str, String)> {
+    let mut values = vec![
+        ("bool", "stereo".into()),
+        ("float", "tempoBpm".into()),
+        ("bool", "hasHostTempo".into()),
+    ];
+    values.extend((0..p.params.len()).map(|i| ("float", format!("p{i}"))));
+    for inst in &p.body {
+        if let Inst::Def(v, _) = inst
+            && v.rate != Rate::Channel
+        {
+            values.push((ctype(v.ty), var(*v)));
+        }
+    }
+    values
+}
+
+fn spread_stage(out: &mut String, p: &Program) {
+    let mut names = hop_values(p)
+        .into_iter()
+        .map(|(_, name)| name)
+        .collect::<Vec<_>>();
+    names[0] = "Stereo".into();
+    // The overlap ring keeps running as usual. Adding at the cursor of the
+    // final slice shifts every contribution by the same number of samples.
+    out.push_str(r#"            constexpr int spacing = (latencySamples - Spectral::n) / 8;
+            static_assert(spacing >= 1 && (spacing & (spacing - 1)) == 0 && 8*spacing < Spectral::hop);
+            if (sp.cursor & (spacing - 1)) continue;
+            const int stage = (sp.cursor & (Spectral::hop - 1)) / spacing;
+            if (stage == 0) {
+                sp.forward();
+"#);
+    writeln!(out, "                pending = {{{}}};", names.join(", ")).unwrap();
+    out.push_str(
+        r#"                active = true;
+                continue;
+            }
+            if (!active) continue;
+            if (stage == 8) {
+                sp.inverse();
+                active = false;
+                continue;
+            }
+            const int firstBin = (stage - 1) * Spectral::bins / 7;
+            const int endBin = stage * Spectral::bins / 7;
+"#,
+    );
+    // A value snapshot outside the bin loop avoids aliasing member writes.
+    // This is important for sharing coefficients across the entire slice.
+    names[0] = "stereo".into();
+    writeln!(
+        out,
+        "            [[maybe_unused]] const auto [{}] = pending;",
+        names.join(", ")
+    )
+    .unwrap();
+    out.push_str("            for (int k = firstBin; k < endBin; ++k) {\n");
 }
 
 pub(super) fn kernel(p: &Program) -> String {
@@ -145,7 +213,15 @@ pub(super) fn kernel(p: &Program) -> String {
             .unwrap();
         }
         out.push_str("    };\n");
+        writeln!(out, "    static constexpr int fftSize = {};", p.fft_size).unwrap();
         out.push_str(include_str!("spectral.inc"));
+        if p.spread {
+            out.push_str("    bool active = false;\n    struct Hop {\n");
+            for (ty, name) in hop_values(p) {
+                writeln!(out, "        {ty} {name};").unwrap();
+            }
+            out.push_str("    } pending{};\n");
+        }
     } else {
         for (i, state) in p.states.iter().enumerate() {
             writeln!(out, "    {} s{i}[2]{{}};", ctype(state.ty)).unwrap();
@@ -164,6 +240,12 @@ pub(super) fn kernel(p: &Program) -> String {
             .enumerate()
             .map(|(j, ty)| format!("[[maybe_unused]] {} a{j}", ctype(*ty)))
             .collect::<Vec<_>>();
+        if p.spread {
+            args.extend([
+                "[[maybe_unused]] float tempoBpm".into(),
+                "[[maybe_unused]] bool hasHostTempo".into(),
+            ]);
+        }
         if f.uses_bins {
             args.extend(["int k".into(), "int c".into(), "int oppositeIndex".into()]);
         }
@@ -183,7 +265,7 @@ pub(super) fn kernel(p: &Program) -> String {
 "#);
         }
         for inst in &f.body {
-            instruction(&mut out, "        ", inst, &p.functions);
+            instruction(&mut out, "        ", inst, p);
         }
         out.push_str("    }\n");
     }
@@ -209,7 +291,7 @@ pub(super) fn kernel(p: &Program) -> String {
     }
     for inst in &p.body {
         if matches!(inst,Inst::Def(v,_) if v.rate == Rate::Block) {
-            instruction(&mut out, "        ", inst, &p.functions);
+            instruction(&mut out, "        ", inst, p);
         }
     }
     // A smoothed value changes only for the duration of a ramp. Calculate
@@ -256,20 +338,14 @@ pub(super) fn kernel(p: &Program) -> String {
             if let Inst::Def(v, op) = inst
                 && v.rate == Rate::Control
             {
-                writeln!(
-                    out,
-                    "                {} = {};",
-                    var(*v),
-                    expression(op, &p.functions)
-                )
-                .unwrap();
+                writeln!(out, "                {} = {};", var(*v), expression(op, p)).unwrap();
             }
         }
         out.push_str("            }\n");
     }
     for inst in &p.body {
         if matches!(inst,Inst::Def(v,_) if v.rate == Rate::Frame) {
-            instruction(&mut out, "            ", inst, &p.functions);
+            instruction(&mut out, "            ", inst, p);
         }
     }
     if p.fft_size > 0 {
@@ -278,14 +354,25 @@ pub(super) fn kernel(p: &Program) -> String {
             const auto delayed = sp.advance(dryL, Stereo ? clean(right[frame]) : dryL);
             audio[0][frame] = clean(delayed.r);
             if constexpr (Stereo) audio[1][frame] = clean(delayed.i);
-            if (!sp.due()) continue;
-            sp.forward();
             [[maybe_unused]] const float resolution = sampleRate / float(Spectral::n);
             [[maybe_unused]] const float hopMs = float(Spectral::hop) * 1000.0f / sampleRate;
+"#,
+        );
+        if p.spread {
+            spread_stage(&mut out, p);
+        } else {
+            out.push_str(
+                r#"            if (!sp.due()) continue;
+            sp.forward();
+            constexpr bool stereo = Stereo;
             for (int k = 0; k < Spectral::bins; ++k) {
-                Spectral::Pair changed[2] {};
-                for (int c = 0; c < (Stereo ? 2 : 1); ++c) {
-                    const int oppositeIndex = Stereo ? 1 - c : 0;
+"#,
+            );
+        }
+        out.push_str(
+            r#"                Spectral::Pair changed[2] {};
+                for (int c = 0; c < (stereo ? 2 : 1); ++c) {
+                    const int oppositeIndex = stereo ? 1 - c : 0;
                     [[maybe_unused]] const auto& current = sp.source[k].channel[c];
                     [[maybe_unused]] const auto& opposite = sp.source[k].channel[oppositeIndex];
 "#,
@@ -299,16 +386,18 @@ pub(super) fn kernel(p: &Program) -> String {
         }
         for inst in &p.body {
             if !matches!(inst,Inst::Def(v,_) if v.rate!=Rate::Channel) {
-                instruction(&mut out, "                    ", inst, &p.functions);
+                instruction(&mut out, "                    ", inst, p);
             }
         }
         out.push_str(
             r#"                }
                 sp.pack(k, changed[0], changed[1]);
             }
-            sp.inverse();
 "#,
         );
+        if !p.spread {
+            out.push_str("            sp.inverse();\n");
+        }
     } else {
         out.push_str(
             r#"            const float x[2] = {left[frame], Stereo ? right[frame] : left[frame]};
@@ -319,7 +408,7 @@ pub(super) fn kernel(p: &Program) -> String {
         for inst in &p.body {
             match inst {
                 Inst::Def(v, _) if v.rate != Rate::Channel => continue,
-                _ => instruction(&mut out, "                ", inst, &p.functions),
+                _ => instruction(&mut out, "                ", inst, p),
             }
         }
         out.push_str("                audio[c][frame] = out;\n            }\n");
@@ -363,6 +452,9 @@ pub(super) fn kernel(p: &Program) -> String {
     }
     if p.fft_size > 0 {
         out.push_str("        sp.reset();\n");
+        if p.spread {
+            out.push_str("        active = false;\n");
+        }
     } else {
         for (i, state) in p.states.iter().enumerate() {
             writeln!(

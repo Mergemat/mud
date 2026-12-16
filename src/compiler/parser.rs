@@ -244,6 +244,7 @@ impl Parser {
             view: None,
             process: None,
             fft_size: 0,
+            spread: false,
             oversample: None,
         };
         self.parts(&mut plugin, reader, false)?;
@@ -470,6 +471,7 @@ impl Parser {
                             ));
                         }
                         plugin.fft_size = size as usize;
+                        plugin.spread = self.take("spread");
                     }
                     plugin.process = Some(self.body()?);
                 }

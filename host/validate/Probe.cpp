@@ -185,7 +185,7 @@ struct TestClock final : AudioPlayHead {
 
 void validate(const var& job, DynamicObject& result) {
     const int latency = job["latency_samples"];
-    require(latency >= 0 && latency <= 8192, "Invalid latency");
+    require(latency >= 0 && latency <= 8448, "Invalid latency");
     auto controls = expectedControls(job);
     const bool reference = job.hasProperty("reference");
     auto input = reference ? readWav(job["input"].toString()) : stimulus();

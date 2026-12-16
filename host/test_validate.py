@@ -158,6 +158,12 @@ class ValidateTests(unittest.TestCase):
         self.build("spectral 8192 { mask = 1; }")
         self.verified(8192, 0, editor=True)
 
+    def test_spread_latency_and_editor_history(self):
+        for size, latency in ((128, 136), (8192, 8448)):
+            with self.subTest(size=size):
+                self.build(f"param trim: Float = 0.75 in 0..1; spectral {size} spread {{ mask = trim; }}")
+                self.verified(latency, 1, editor=True)
+
     def test_packaged_editor_automation(self):
         # A pre-existing author subscriber must coexist with the validator.
         self.source(OVERSAMPLED)
@@ -202,6 +208,7 @@ class ValidateTests(unittest.TestCase):
         meta = json.loads(self.meta.read_text())
         for changes, message in ((dict(code="Wxxx"), "code"),
                                  (dict(latency_samples=256), "latency"),
+                                 (dict(latency_samples=8449), "Invalid Wave parameters or latency"),
                                  (dict(editor_hash="a" * 64), "stale"),
                                  (dict(params=[dict(id="gain", min=0, max=1, default=0.5)]), "parameter")):
             with self.subTest(expected=message):

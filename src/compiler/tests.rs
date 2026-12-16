@@ -944,3 +944,65 @@ fn effective_labels_are_unique_across_fragments() {
     assert_eq!(c.params[0].label.as_deref(), Some("Wet"));
     assert_eq!(c.params[1].label.as_deref(), Some("Dry"));
 }
+
+#[test]
+fn split_hops_are_opt_in_and_keep_bin_indices_and_control_time() {
+    for (n, extra) in [
+        (128, 8),
+        (256, 8),
+        (512, 16),
+        (1024, 32),
+        (2048, 64),
+        (4096, 128),
+        (8192, 256),
+    ] {
+        let bins = compile_str(&patch(&format!("spectral {n} spread {{ mask = 1; }}"))).unwrap();
+        assert_eq!((bins.fft_size, bins.latency_samples), (n, n + extra));
+    }
+    let regular = patch(
+        r#"
+        param spread: Float = 0.75 in 0..1 smooth 4ms;
+        state memory = 0;
+        fn localClock() -> Bool { return hasTempo && bpm > 120; }
+        fn timedTap(k: Float) -> Float {
+            return binMag(k) * select(localClock(), beat / 1s, 1);
+        }
+        spectral 1024 {
+            let fast = localClock();
+            let a = select(fast, spread, spread * 0.75);
+            memory = lerp(memory, magnitude, 0.12);
+            mask = a * (1 - memory * 0.15) + timedTap(bin + 0.5);
+        }
+    "#,
+    );
+    let split = regular.replace("1024 {", "1024 spread {");
+    check_native(
+        [("direct", regular), ("split", split)],
+        r#"
+#include <cassert>
+int main() {
+    direct::Kernel a; split::Kernel b;
+    a.prepare(48000); b.prepare(48000);
+    constexpr int n = 18000, delta = b.latencySamples - a.latencySamples;
+    float l[n], r[n], ml[n], mr[n];
+    for (int i=0;i<n;++i) {
+        ml[i] = l[i] = float(i % 137) / 140.f;
+        mr[i] = r[i] = float(i % 19) / 100.f;
+    }
+    for (int i=0; i<n; ) {
+        const int width=std::min(1 + i%23, n-i);
+        const float p = i%5 * 0.2f;
+        a.setTempo(133, i%2 != 0); b.setTempo(133, i%2 != 0);
+        a.process(l+i, r+i, width, &p);
+        b.process(ml+i, mr+i, width, &p);
+        i+=width;
+    }
+    static_assert(delta == 32);
+    for (int i=delta;i<n;++i) {
+        assert(ml[i] == l[i-delta]); assert(mr[i] == r[i-delta]);
+    }
+    assert(!a.faults && !b.faults);
+}
+"#,
+    );
+}

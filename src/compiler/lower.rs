@@ -208,6 +208,7 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
     let spectral = ast.fft_size != 0;
     let mut program = Program {
         fft_size: ast.fft_size,
+        spread: ast.spread,
         oversample: ast.oversample.unwrap_or(1),
         ..Program::default()
     };

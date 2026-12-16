@@ -197,7 +197,25 @@ buffer, only one callback in 128 starts an FFT. The 99th percentile can
 miss *every* transform. Compare p99.9 and the time of callbacks containing
 a hop with the available deadline (`block / rate` seconds). At 192 kHz and
 16 frames, for example, the entire host has 83.3 µs. For a complex mask at
-that buffer size, try a smaller FFT or a larger host buffer.
+that buffer size, test `spread`, a smaller FFT or a larger host buffer.
+
+### Scheduling one transform across short callbacks
+
+Add `spread` after the FFT size. For example, `spectral 8192 spread { mask = 1; }` uses the same transform and produces the same signal after time alignment. It delays the output by another 256 samples. The total latency reported by the kernel, inspector and packaged hosts is 8448 samples. Normal `spectral 8192` retains its 8192 samples.
+
+| FFT | Hop | Slice spacing | Added latency | Total latency |
+|---:|---:|---:|---:|---:|
+| 128 | 32 | 1 | 8 | 136 |
+| 256 | 64 | 1 | 8 | 264 |
+| 512 | 128 | 2 | 16 | 528 |
+| 1024 | 256 | 4 | 32 | 1056 |
+| 2048 | 512 | 8 | 64 | 2112 |
+| 4096 | 1024 | 16 | 128 | 4224 |
+| 8192 | 2048 | 32 | 256 | 8448 |
+
+All times in the table are sample frames. At the end of an input hop the kernel computes the forward transform and freezes the channel layout, parameter values, control expressions and tempo. Even nested functions see that clock. Then seven successive ranges compute disjoint bins against the immutable input. The inverse transform writes to the overlap ring at its new cursor. The output shifts by eight spacings. A reset discards any pending work. Every step executes on the caller's audio thread with preallocated storage. Scheduling follows the sample index even when a buffer boundary falls inside a slice interval.
+
+Larger blocks may contain several slices or the entire hop. The extra latency can be a bad trade for monitoring at lower rates. Measure the actual sample rate, buffer size and processor. Even the best scheduling cannot make an arbitrarily expensive expression meet every deadline.
 
 From the checkout, benchmark the generated stereo C++ directly. Add
 `--baseline /path/to/old/wave` to compare two compiler versions or
@@ -205,21 +223,22 @@ From the checkout, benchmark the generated stereo C++ directly. Add
 
 ```sh
 python3 verification/spectral/bench.py --wave target/release/wave
-python3 verification/spectral/bench.py --rates 192000 --blocks 16 32 64 --automate
+python3 verification/spectral/bench.py --spread --rates 192000 --blocks 16 32 64 --automate
+python3 verification/spectral/spread.py --wave target/release/wave --json
 ```
 
 The fixtures are Lumen at its normal size of 2048, an 8192-point
 passthrough (`Identity`) and the same Lumen processor with its FFT raised
 to 8192 (`Stress`). Each run warms up with at least two seconds of seeded
 stereo noise. Paired runs first require identical output bytes for the
-warmup and alternate measurement order on each repetition. Every timed
+common warmup interval (aligned when comparing schedules) and alternate measurement order on each repetition. Every timed
 run checks finite output and zero DSP faults. The driver times the kernel
 call only. It excludes host overhead, input generation and checking.
 `--automate` alternates defaults with a quarter-step toward each control's
 maximum every block.
 
 Mean, p99 and p99.9 cover all callbacks. `hop_p99_us` considers only
-callbacks containing at least one hop. The table gives medians across
+callbacks containing at least one hop or scheduled slice. The table gives medians across
 repetitions, except for the worst single `max_us` and total `misses` at or
 above the deadline. This is a wall-clock test on an ordinary shell process.
 Scheduling delays count. Repeat on a quiet machine before interpreting
@@ -235,8 +254,22 @@ A desktop scheduler can pause a thread independently of the DSP cost.
 The generated FFT uses separate contiguous real and imaginary arrays,
 paired radix-2 stages and precomputed roots for each stage. The cost is
 larger generated code and about one extra byte of prepared scratch per
-FFT point. All storage is prepared before processing. The latency remains
-`N` samples.
+FFT point. All storage is prepared before processing. Ordinary processing retains `N` samples of latency.
+
+### What changed in the measured kernels
+
+[Before and after the FFT and coefficient optimizations](../reports/fft-release.json) uses the same 65,536 × 6 test. To compare the original compiler and example with the current pair, pass both `--baseline PATH/TO/OLD/WAVE` and `--baseline-examples PATH/TO/OLD/examples` from `407144e`. At 192 kHz / 32, p99.9 for Lumen fell from 63.42 to 36.42 µs. The 8192-point stress case fell from 218.42 to 116.96 µs. At 16 frames it still exceeded the 83.33 µs budget on each of 3,072 FFT hops. Reducing average cost left this specific problem unsolved.
+
+[Fixed controls](../reports/fft-spread.json) and [moving controls](../reports/fft-moving.json) compare the two schedules within a single build on an M5 Pro. The stress mask at 192 kHz and 16 frames gave these paired numbers over 393,216 timed callbacks per mode.
+
+| Controls | p99.9 ordinary → spread | Mean ordinary → spread | Late callbacks ordinary → spread |
+|---|---:|---:|---:|
+| Fixed | 194.33 → 30.90 µs | 1.248 → 1.266 µs | 3,072 → 0 |
+| Moving every block | 141.56 → 23.21 µs | 1.145 → 1.168 µs | 3,072 → 0 |
+
+Each pair alternates run order, checks exact aligned audio first and includes scheduling time. Wall-clock results moved with system load between these runs and the earlier compiler comparison. Use only within-pair differences. Other rows did have outliers, including twelve late callbacks with the 64-frame spread stress case. The extra 256 frames of latency are 1.33 ms at 192 kHz. Small transforms and normal block sizes rarely need this option.
+
+[Signal and allocation checks](../reports/fft-parity.json) compare the two schedules at all seven sizes. The tests include a separate analytical window-sum oracle, automation and tempo changes passed through nested helpers, reset at slice boundaries and arbitrary buffer boundaries. The C++ allocation counter covers `new` and `delete` during processing.
 
 ## Verification
 

@@ -3,7 +3,7 @@
     // Hermitian symmetry to separate the spectra and pack them for inversion.
     // All tables and scratch storage are allocated in prepare(), never on RT.
     struct Spectral {
-        static constexpr int n = latencySamples, bins = n / 2 + 1, hop = n / 4;
+        static constexpr int n = fftSize, bins = n / 2 + 1, hop = n / 4;
         struct Pair { float r, i; };
         struct Bin { float r, i, m; };
         struct Bins { Bin channel[2]; };

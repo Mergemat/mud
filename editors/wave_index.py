@@ -257,6 +257,8 @@ class Document(Text):
                         item.header = " ".join(self.text[word.start:end].split())
                     elif role == "spectral" and following and following.kind == "number":
                         item.header = "spectral " + following.text
+                        if i + 2 < len(tokens) and tokens[i + 2].text == "spread":
+                            item.header += " spread"
             else:
                 j = i + (2 if named else 1)
                 if j + 1 < len(tokens) and tokens[j].text == ":":
@@ -282,6 +284,7 @@ class Project:
         self.globals = {}
         self.locals = {}
         self.latency_samples = 0
+        self.fft_size = 0
         self.spectral = any(scope.role == "spectral" for doc in self.docs.values() for scope in doc.scopes)
         self.process = any(scope.role == "process" for doc in self.docs.values() for scope in doc.scopes)
         self.oversample = None
@@ -391,6 +394,7 @@ class Project:
 
     def inspect(self, result):
         self.latency_samples = result.get("latency_samples", 0)
+        self.fft_size = result.get("fft_size", self.latency_samples if self.spectral else 0)
         self.params = {p["id"]: p for p in result.get("params", [])}
         for row in result.get("symbols", []):
             doc, offset = self.locate(row)
@@ -524,8 +528,11 @@ class Project:
         if item.role in ("plugin", "process") and self.oversample:
             notes.append(self.oversample.header + " applies to the entire process block.")
         if self.spectral and item.role in ("plugin", "spectral") and self.latency_samples:
-            n = self.latency_samples
-            notes.append(f"{n // 2 + 1} bins per channel, {n // 4} samples per hop, {n} samples of latency.")
+            n = self.fft_size
+            notes.append(f"{n // 2 + 1} bins per channel, {n // 4} samples per hop, "
+                         f"{self.latency_samples} samples of latency.")
+            if self.latency_samples > n:
+                notes.append(f"Spread processing adds {self.latency_samples - n} samples to distribute each hop.")
         elif item.role in ("plugin", "process", "oversample") and self.latency_samples:
             notes.append(f"{self.latency_samples} samples of latency.")
         return detail, " ".join(notes)
@@ -624,6 +631,13 @@ class Project:
             return [{"label": str(n), "kind": 12, "sortText": f"{n:04}",
                      "detail": f"{n // 2 + 1} bins, {n // 4} samples per hop, {n} samples of latency"}
                     for n in FFT_SIZES]
+        if spectral and (sized := re.search(r"\bspectral\s+(\d{3,4})\s+([A-Za-z_]*)$", prefix)):
+            n = int(sized.group(1))
+            if n in FFT_SIZES and "spread".startswith(sized.group(2)):
+                extra = 8 * max(1, n // 256)
+                return [{"label": "spread", "kind": 14,
+                         "detail": f"Distribute the hop over {extra} samples, total latency {n + extra} samples"}]
+            return []
         helper = pure and self.spectral
         vocabulary = VOCABULARY
         if spectral or helper:

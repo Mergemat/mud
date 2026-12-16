@@ -88,6 +88,19 @@ class Validation(unittest.TestCase):
         metadata.write_text(json.dumps(dict(json.loads((self.pulse / "metadata.json").read_text()), bpm=96)))
         self.assertEqual(self.verify(self.pulse, metadata=metadata)["bpm"], 96)
 
+    def test_max_spread_latency(self):
+        source = self.work / "Spread.wave"
+        source.write_text('plugin Spread "Wspr" { param trim: Float = 0.75 in 0..1; '
+                          'spectral 8192 spread { mask = trim; } }')
+        target = self.build("Spread", source=source)
+        self.assertEqual(self.verify(target)["latency_samples"], 8448)
+        invalid = self.work / "over-limit.json"
+        meta = json.loads((target / "metadata.json").read_text())
+        invalid.write_text(json.dumps(dict(meta, latency_samples=8449)))
+        self.verify(target, metadata=invalid, fail="Invalid Wave identity or latency")
+        if sys.platform == "darwin":
+            self.assertTrue(self.play(target / "page.html")["parameter_updated"])
+
     def test_no_controls_no_view_execution_unclipped_samples(self):
         (self.work / "View.html").write_bytes(
             b'<!doctype html><head></head>\r\n<script>throw Error("view must never execute")</script>')
