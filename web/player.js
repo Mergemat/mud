@@ -76,27 +76,124 @@
     get('duration').textContent = clip.duration < 1
       ? Math.max(1, Math.round(clip.duration * 1000)) + ' ms' : clock(clip.duration);
     position(0);
-    const canvas = get('waveform'), ctx = canvas.getContext('2d');
-    const { buffer } = clip;
-    const left = buffer.getChannelData(0), right = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : left;
-    const bins = new Float32Array(canvas.width / 4);
-    const step = buffer.length / bins.length;
-    let max = 0;
-    for (let i = 0; i < bins.length; ++i) {
-      let peak = 0;
-      for (let j = Math.floor(i * step); j < (i + 1) * step && j < buffer.length; ++j) {
-        peak = Math.max(peak, Math.abs(left[j]), Math.abs(right[j]));
-      }
-      if (Number.isFinite(peak)) bins[i] = peak;
-      max = Math.max(max, bins[i]);
-    }
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = '#b5abed';
-    bins.forEach((peak, i) => {
-      const h = Math.max(1, Math.round(0.5 * canvas.height * Math.sqrt(peak / (max || 1))));
-      ctx.fillRect(i * 4, canvas.height / 2 - h, 3, 2 * h);
-    });
+    sourceDisplay(clip);
   }
+
+  // This is a measurement of the source file, independent of the monitor,
+  // plug-in and realtime bridge. Each input sample belongs to one column.
+  const sourceDisplay = (() => {
+    const canvas = get('waveform'), ctx = canvas.getContext('2d');
+    const cursor = get('cursor'), reading = get('reading');
+    let count, rate, bounds, lanes, column;
+    const db = a => a > 0 ? (20 * Math.log10(a)).toFixed(2) : '−∞';
+    function inspect(index, show = true) {
+      if (!count) return;
+      column = Math.max(0, Math.min(count - 1, index));
+      const start = bounds[column], end = bounds[column + 1];
+      const time = i => (1000 * i / rate).toFixed((end - start) * 100000 < rate ? 3 : 2);
+      const lines = lanes.map(({ low, high, rms }, channel) => {
+        const peak = Math.max(-low[column], high[column]);
+        return (channel ? 'R' : 'L') + '   peak ' + db(peak) + '   RMS ' + db(rms[column]) + ' dBFS';
+      });
+      const label = 'Source  ' + time(start) + '–' + time(end) + ' ms\n' + lines.join('\n');
+      canvas.setAttribute('aria-valuenow', column);
+      canvas.setAttribute('aria-valuetext', label.replaceAll('\n', '. '));
+      if (!show) return;
+      const x = (column + 0.5) / count;
+      cursor.style.left = 100 * x + '%';
+      reading.textContent = label;
+      cursor.hidden = reading.hidden = false;
+      const rect = canvas.getBoundingClientRect();
+      const width = reading.offsetWidth;
+      const left = rect.left + x * rect.width - width * 0.5;
+      reading.style.left = Math.max(4, Math.min(left, innerWidth - width - 4)) + 'px';
+      reading.style.bottom = Math.round(innerHeight - rect.top + 5) + 'px';
+    }
+    function hide() { cursor.hidden = reading.hidden = true; }
+    function point(e) {
+      const rect = canvas.getBoundingClientRect();
+      inspect(Math.floor(count * (e.clientX - rect.left) / rect.width));
+    }
+    canvas.addEventListener('pointermove', point);
+    canvas.addEventListener('pointerdown', point);
+    canvas.addEventListener('pointerleave', hide);
+    canvas.addEventListener('focus', () => inspect(column));
+    canvas.addEventListener('blur', hide);
+    window.addEventListener('resize', hide);
+    canvas.addEventListener('keydown', e => {
+      const step = e.shiftKey ? 10 : 1;
+      const next = { ArrowLeft: column - step, ArrowRight: column + step,
+        ArrowDown: column - step, ArrowUp: column + step, PageUp: column + 100, PageDown: column - 100,
+        Home: 0, End: count - 1 };
+      if (e.key === 'Escape') hide();
+      if (!Object.hasOwn(next, e.key)) return;
+      e.preventDefault();
+      inspect(next[e.key]);
+    });
+
+    function analyze(samples) {
+      const low = new Float32Array(count), high = new Float32Array(count), rms = new Float32Array(count);
+      for (let i = 0; i < count; ++i) {
+        let lo = Infinity, hi = -Infinity, sum = 0;
+        for (let j = bounds[i]; j < bounds[i+1]; ++j) {
+          const value = samples[j];
+          lo = Math.min(lo, value);
+          hi = Math.max(hi, value);
+          sum += value * value;
+        }
+        low[i] = lo; high[i] = hi;
+        rms[i] = Math.sqrt(sum / (bounds[i+1] - bounds[i]));
+      }
+      return { low, high, rms };
+    }
+
+    function draw({ low, high }, center, color, scale) {
+      const x = i => (i + 0.5) * canvas.width / count;
+      ctx.beginPath();
+      ctx.moveTo(0, center - high[0] * scale);
+      for (let i = 0; i < count; ++i) ctx.lineTo(x(i), center - high[i] * scale);
+      ctx.lineTo(canvas.width, center - high[count - 1] * scale);
+      ctx.lineTo(canvas.width, center - low[count - 1] * scale);
+      for (let i = count - 1; i >= 0; --i) ctx.lineTo(x(i), center - low[i] * scale);
+      ctx.lineTo(0, center - low[0] * scale);
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = '#ff715e';
+      for (let i = 0; i < count; ++i) {
+        if (high[i] > 1 || low[i] < -1) ctx.fillRect(x(i) - 1, center - 28, 2, 6);
+      }
+    }
+
+    return ({ buffer, duration }) => {
+      hide();
+      rate = buffer.length / duration;
+      count = Math.min(canvas.width, buffer.length);
+      bounds = Uint32Array.from({ length: count + 1 }, (_, i) => Math.floor(i * buffer.length / count));
+      const left = analyze(buffer.getChannelData(0));
+      lanes = [left, buffer.numberOfChannels > 1 ? analyze(buffer.getChannelData(1)) : left];
+      canvas.setAttribute('aria-valuemax', count - 1);
+      inspect(0, false);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#57758c70';
+      for (const y of [30, 60, 90]) ctx.fillRect(0, y, canvas.width, 1.5);
+      ctx.fillStyle = '#57758c45';
+      // Major time marks are a small integer, 2 or 5 times a power of ten.
+      const unit = 10 ** Math.floor(Math.log10(duration / 8));
+      const step = unit * [1, 2, 5, 10].find(m => 8 * m * unit >= duration);
+      for (let t = step; t < duration; t += step) ctx.fillRect(t * canvas.width / duration, 0, 2, canvas.height);
+      // A single linear scale preserves stereo offsets and signal polarity.
+      let peak = 0;
+      for (const { low, high } of lanes) for (let i = 0; i < count; ++i)
+        peak = Math.max(peak, -low[i], high[i]);
+      const scale = 27 / Math.max(0.00001, peak);
+      draw(lanes[0], 30, '#ffc06c', scale);
+      draw(lanes[1], 90, '#67dafa', scale);
+    };
+  })();
 
   function parameters({ values: state }) {
     let changed = false;

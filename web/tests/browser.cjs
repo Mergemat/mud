@@ -38,15 +38,21 @@ function instrument() {
     if (!(destination instanceof AudioDestinationNode)) return connect.call(this, destination, ...args);
     ++state.outputs;
     state.context = this.context;
-    const meter = this.context.createAnalyser();
+    // Inspect the two monitoring channels before the final zero-gain sink.
+    // A single AnalyserNode would downmix and conceal asymmetric clipping.
+    const splitter = this.context.createChannelSplitter(2);
+    const meters = [this.context.createAnalyser(), this.context.createAnalyser()];
     const silent = this.context.createGain();
     silent.gain.value = 0;
-    connect.call(this, meter);
-    connect.call(meter, silent);
+    connect.call(this, splitter);
+    for (const [index, meter] of meters.entries()) {
+      connect.call(splitter, meter, index, 0);
+      connect.call(meter, silent);
+    }
     connect.call(silent, destination);
-    const samples = new Float32Array(meter.fftSize);
-    state.level = () => {
-      meter.getFloatTimeDomainData(samples);
+    const samples = new Float32Array(meters[0].fftSize);
+    state.level = (index = 0) => {
+      meters[index].getFloatTimeDomainData(samples);
       return Math.max(...samples.map(Math.abs));
     };
     return destination;
@@ -198,6 +204,21 @@ async function test(browserName) {
     await choose.setInputFiles(path.join(temp, 'High stereo.wav'));
     await button('Restore demo loop').waitFor();
     assert.equal(await page.evaluate(() => testAudio.host.spectrumActive), false);
+    // 24,000 frames in 1,600 divisions. Every window is five complete
+    // cycles of the opposite-polarity stereo test at 16 kHz, sampled at 48k.
+    const source = page.locator('#waveform');
+    await source.press('Home');
+    const levelText = () => source.getAttribute('aria-valuetext');
+    assert.match(await levelText(), /0\.00–0\.31 ms.+L +peak -7\.27 +RMS -9\.03 dBFS.+R +peak -13\.29 +RMS -15\.05 dBFS/);
+    await source.press('End');
+    assert.match(await levelText(), /499\.69–500\.00 ms/);
+    await source.press('Shift+ArrowLeft');
+    assert.equal(await source.getAttribute('aria-valuenow'), '1589');
+    assert.ok(await page.locator('#reading').isVisible());
+    await source.press('Escape');
+    assert.ok(await page.locator('#reading').isHidden());
+    await source.blur();
+    assert.equal(await page.evaluate(() => testAudio.outputs), 0);
     await page.evaluate(() => {
       const t = testAudio;
       t.changes = [];
@@ -230,7 +251,7 @@ async function test(browserName) {
         shape: [raw.input, raw.output].every(channels => channels.length === 2 &&
           channels.every(v => ArrayBuffer.isView(v) && v.length === 4096)),
         stereo: raw.input[0].every((l, i) => Math.abs(l + raw.input[1][i] * 2) < 0.0001),
-        unclipped: Math.max(...raw.output[0]) > 1.7 && testAudio.peak === 1,
+        rawPeak: Math.max(...raw.output[0]), meterPeak: testAudio.peak,
       };
     });
     assert.equal(spectrum.rate, 48000);
@@ -239,7 +260,13 @@ async function test(browserName) {
     assert.equal(spectrum.peak, 1365);
     assert.ok(Math.abs(spectrum.level + 8.69) < 0.1, JSON.stringify(spectrum));
     assert.ok(Math.abs(spectrum.change - 12) < 0.01);
-    assert.ok(spectrum.bins && spectrum.shape && spectrum.stereo && spectrum.unclipped);
+    assert.ok(spectrum.bins && spectrum.shape && spectrum.stereo, JSON.stringify(spectrum));
+    const expectedPeak = 14189 / 32768 * 10 ** (12 / 20);
+    assert.ok(Math.abs(spectrum.rawPeak - expectedPeak) < 1e-4, JSON.stringify(spectrum));
+    assert.ok(Math.abs(spectrum.meterPeak - expectedPeak) < 1e-4, JSON.stringify(spectrum));
+    // Editor peak and FFT preserve overloads. Only the listening path clips.
+    await page.waitForFunction(max => Math.abs(testAudio.level(0) - max) < 0.003 &&
+      Math.abs(testAudio.level(1) - 7094 / 32768) < 0.003, attenuation);
     await button('Bypass').click();
     await page.waitForFunction(() => Math.abs(testAudio.fft.delta[1365]) < 0.01 &&
       testAudio.raw.output[0].every((x, i) => x === testAudio.raw.input[0][i]));
