@@ -435,10 +435,10 @@ pub fn probe(args: &Probe) -> Result<Value> {
 #[derive(Args)]
 pub struct Sweep {
     file: PathBuf,
-    /// Repeat to compare several WAVs in order, each at its own rate
-    #[arg(long, conflicts_with = "signal")]
+    /// Compare one or more WAVs in order at their own rates, before generated signals
+    #[arg(long)]
     input: Vec<PathBuf>,
-    /// Repeat for multiple built-in signals. Defaults to demo
+    /// Repeat for multiple signals. Defaults to demo when there are no WAVs
     #[arg(long)]
     signal: Vec<String>,
     /// A JSON array of named {name, set} presets, instead of --vary
@@ -597,7 +597,7 @@ pub fn sweep(args: &Sweep) -> Result<Value> {
     use std::fs;
     let c = compiler::compile(&args.file)?;
     let settings = args.conditions(&c)?;
-    let count = args.input.len().max(args.signal.len()).max(1);
+    let count = (args.input.len() + args.signal.len()).max(1);
     ensure!(
         settings.len() * count <= MAX_ROWS,
         "grid exceeds {MAX_ROWS} total settings × inputs"
@@ -619,14 +619,23 @@ pub fn sweep(args: &Sweep) -> Result<Value> {
     let mut clips = 0usize;
     let mut clipped_presets = BTreeSet::new();
     for index in 0..count {
-        let file = args.input.get(index);
-        let signal = args.signal.get(index).map(String::as_str).unwrap_or("demo");
-        let mut input = args.source.audio(
-            file.map(PathBuf::as_path),
-            signal,
-            0.,
-            if signal == "demo" { 10. } else { 2. },
-        )?;
+        let (mut input, label) = if let Some(path) = args.input.get(index) {
+            (
+                args.source.read_input(path, 0., !args.signal.is_empty())?,
+                path.display().to_string(),
+            )
+        } else {
+            let signal = args
+                .signal
+                .get(index - args.input.len())
+                .map(String::as_str)
+                .unwrap_or("demo");
+            let duration = if signal == "demo" { 10. } else { 2. };
+            (
+                args.source.audio(None, signal, 0., duration)?,
+                signal.to_owned(),
+            )
+        };
         input.tail(args.tail)?;
         total_frames += (input.frames() + latency) * settings.len();
         ensure!(
@@ -635,9 +644,6 @@ pub fn sweep(args: &Sweep) -> Result<Value> {
         );
         let dry = lab::analyze(&input.left, &input.right, input.rate)?;
         let id = index + 1;
-        let label = file
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|| signal.to_owned());
         sources.push(json!({"index":id,"input":label,"rate":input.rate,"frames":input.frames(),"lufs":dry["lufs"],"true_peak_dbtp":dry["true_peak_dbtp"],"rms_dbfs":dry["rms_dbfs"]}));
         let workers = sweep_workers(&c, &input, settings.len());
         let measured = sweep_source(&engine, &input, settings.len(), workers, |n, k, wet| {

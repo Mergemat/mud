@@ -40,7 +40,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "web" => (
             "FILE [--input dry.wav] --out play.html",
-            "Portable offline player with the editor and compiled WebAssembly DSP. Input is a mono or stereo WAV. Monitoring starts at −12 dB. First build fetches a checksum-verified WASI SDK. The audio graph follows user playback.",
+            "Portable offline player with the editor and compiled WebAssembly DSP. Build input is a mono or stereo WAV. The player picker accepts browser-decodable audio, including WAV, AIFF, MP3, M4A, FLAC or Ogg where supported. The monitor starts at −12 dB after DSP and bypass, independent of effect controls and renders. First build fetches a checksum-verified WASI SDK. The audio graph follows user playback.",
         ),
         "build" => (
             "FILE [--out dist]",
@@ -136,7 +136,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "sweep" => (
             "FILE --vary mix=0,0.5,1 --input dry.wav",
-            "Compare settings on a reset, latency-aligned kernel. Repeat --vary id=a,b for a grid, or use --presets bank.json with [{\"name\":\"Soft\",\"set\":{\"mix\":0.3}}]. Repeat --input WAV or --signal NAME for multiple sources. Ten seconds of demo by default. --tail adds silence, --clips NEW_DIR saves matched A/B pairs. --plot grid.png visualizes levels and stereo by row. --fields ranges.lufs_delta,ranges.true_peak_dbtp or --save grid.json for every result.",
+            "Compare settings on a reset, latency-aligned kernel. Repeat --vary id=a,b for a grid, or use --presets bank.json with [{\"name\":\"Soft\",\"set\":{\"mix\":0.3}}]. Mix --input WAV and --signal NAME. WAVs come first at native rates. --rate, --amp, --seed, --freq apply to generated signals in a mixed batch. --seconds applies to all. Ten seconds of demo by default. --tail adds silence, --clips NEW_DIR saves matched A/B pairs. --plot grid.png visualizes levels and stereo by row. --fields ranges.lufs_delta,ranges.true_peak_dbtp or --save grid.json for every result.",
         ),
         "setup" => (
             "",

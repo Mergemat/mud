@@ -334,7 +334,7 @@ struct Source {
     /// Duration in seconds. Defaults to 2 for generated signals or the whole input
     #[arg(long)]
     seconds: Option<f64>,
-    /// Input WAV determines the rate when supplied
+    /// Rate for generated audio. WAVs keep their own rate
     #[arg(long)]
     rate: Option<u32>,
     #[arg(long, default_value_t = 1000.)]
@@ -346,6 +346,21 @@ struct Source {
     seed: u64,
 }
 impl Source {
+    fn read_input(&self, path: &Path, offset: f64, mixed: bool) -> Result<Audio> {
+        let mut a = Audio::read(path)?;
+        if !mixed {
+            ensure!(
+                self.rate.is_none_or(|sr| a.rate == sr),
+                "--rate must match input sample rate"
+            );
+            ensure!(
+                self.amp == 0.5 && self.freq == 1000. && self.seed == 1,
+                "--amp, --seed and --freq apply to generated sources"
+            );
+        }
+        a.slice(offset, self.seconds)?;
+        Ok(a)
+    }
     fn generate(&self, signal: &str) -> Result<Audio> {
         self.audio(None, signal, 0., 2.)
     }
@@ -357,17 +372,7 @@ impl Source {
         default_seconds: f64,
     ) -> Result<Audio> {
         if let Some(path) = path {
-            let mut a = Audio::read(path)?;
-            ensure!(
-                self.rate.is_none_or(|sr| a.rate == sr),
-                "--rate must match input sample rate"
-            );
-            ensure!(
-                self.amp == 0.5 && self.freq == 1000. && self.seed == 1,
-                "--amp, --seed and --freq apply to generated sources"
-            );
-            a.slice(offset, self.seconds)?;
-            return Ok(a);
+            return self.read_input(path, offset, false);
         }
         Audio::generate(
             signal,

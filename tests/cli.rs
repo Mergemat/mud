@@ -1308,6 +1308,52 @@ fn named_presets_and_mixed_rate_sweeps_match_independent_renders() {
             assert!(a["peak"].as_f64().unwrap() <= 0.700001);
         }
     }
+    let signals = [
+        "--signal",
+        "pink",
+        "--signal",
+        "sine",
+        "--rate",
+        "32000",
+        "--amp",
+        "0.75",
+        "--freq",
+        "1500",
+        "--seconds",
+        "0.6",
+        "--seed",
+        "3",
+        "--full",
+    ];
+    let mixed = ok(d, &[&args[..], &signals].concat());
+    let generated = ok(
+        d,
+        &[&["sweep", "F.wave", "--presets", "bank.json"][..], &signals].concat(),
+    );
+    assert_eq!(mixed["input_count"], 4);
+    assert_eq!(mixed["count"], 8);
+    for (i, rate) in [44100, 96000, 32000, 32000].into_iter().enumerate() {
+        assert_eq!(mixed["inputs"][i]["rate"], rate);
+        for j in 0..2 {
+            let row = &mixed["rows"][2 * i + j];
+            assert_eq!(row["source"], i + 1);
+            let reference = if i < 2 {
+                &r["rows"][2 * i + j]
+            } else {
+                &generated["rows"][2 * (i - 2) + j]
+            };
+            for key in ["peak", "rms_dbfs", "lufs", "dc", "true_peak_dbtp"] {
+                assert_eq!(row[key], reference[key], "{i} {j} {key}");
+            }
+        }
+    }
+    fail(d, &[&args[..], &["--amp", "0.1"]].concat());
+    fail(d, &[&args[..], &["--rate", "32000"]].concat());
+    fail(
+        d,
+        &[&args[..], &["--signal", "invalid", "--clips", "bad-signal"]].concat(),
+    );
+    assert!(!d.join("bad-signal").exists());
     let file = d.join("pairs/001-001.wav");
     let wave = fs::read(&file).unwrap();
     for extra in [
