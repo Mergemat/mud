@@ -1,0 +1,291 @@
+"""Black-box stdio tests using only the standard library and an isolated fake CLI."""
+
+import base64
+import io
+import json
+import os
+import select
+import struct
+import subprocess
+import time
+import unittest
+import wave
+
+from support import PROBE, workspace
+
+
+MODERN = {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                    "io.modelcontextprotocol/clientCapabilities": {}}}
+
+
+class Stdio(unittest.TestCase):
+    def setUp(self):
+        tmp = workspace()
+        self.root, command, env = tmp.__enter__()
+        self.addCleanup(tmp.__exit__, None, None, None)
+        self.proc = subprocess.Popen(command, env=dict(os.environ, **env), cwd=self.root,
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE, bufsize=0)
+        self.addCleanup(self.close)
+        self.seq = 0
+
+    def close(self):
+        try:
+            remaining, err = self.proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.communicate()
+            self.fail("Server did not terminate on EOF")
+        self.assertEqual((self.proc.returncode, remaining, err), (0, b"", b""))
+
+    def send(self, method, params=None, notify=False):
+        self.seq += 1
+        msg = dict(jsonrpc="2.0", method=method, params=params if params is not None else {})
+        if not notify:
+            msg["id"] = self.seq
+        self.proc.stdin.write((json.dumps(msg) + "\n").encode())
+        return self.seq
+
+    def read(self):
+        self.assertTrue(select.select([self.proc.stdout], [], [], 5)[0], "MCP response timed out")
+        reply = json.loads(self.proc.stdout.readline())
+        self.assertEqual(reply["jsonrpc"], "2.0")
+        return reply
+
+    def rpc(self, method, params=None, error=None):
+        rid = self.send(method, params)
+        response = self.read()
+        self.assertEqual(response["id"], rid)
+        if error is not None:
+            self.assertEqual(response["error"]["code"], error)
+            return response["error"]
+        self.assertIn("result", response)
+        return response["result"]
+
+    def init(self, version="2025-11-25"):
+        info = self.rpc("initialize", dict(protocolVersion=version, capabilities={},
+                                           clientInfo=dict(name="fixture", version="1")))
+        self.send("notifications/initialized", notify=True)
+        return info
+
+    def call(self, name, failure=False, **args):
+        result = self.rpc("tools/call", dict(name="wave_" + name, arguments=args, **MODERN))
+        self.assertEqual(result["resultType"], "complete")
+        self.assertEqual(result["isError"], failure, str(result)[:500])
+        self.assertEqual(json.loads(result["content"][0]["text"]), result["structuredContent"])
+        return result["structuredContent"]
+
+    def test_handshake_discovery_and_protocol_errors(self):
+        self.rpc("tools/list", error=-32002)
+        self.assertEqual(self.rpc("ping"), {})
+        self.assertEqual(self.init("future")["protocolVersion"], "2025-11-25")
+        listing = self.rpc("tools/list")
+        names = {tool["name"] for tool in listing["tools"]}
+        self.assertEqual(len(names), len(listing["tools"]))
+        self.assertEqual(set(self.call("capabilities")["tools"]), names)
+        self.assertNotIn("wave_run", names)
+        for tool in listing["tools"]:
+            self.assertFalse(tool["inputSchema"]["additionalProperties"])
+            self.assertEqual(tool["annotations"]["readOnlyHint"], tool["name"] not in ("wave_generate", "wave_render"))
+        self.rpc("tools/list", {"cursor": "bogus"}, error=-32602)
+        self.rpc("tools/call", {"name": "wave_run"}, error=-32602)
+        self.rpc("tools/call", {"name": "wave_check", "arguments": []}, error=-32602)
+        self.rpc("not/a/method", error=-32601)
+        self.rpc("ping", [], error=-32602)
+
+    def test_modern_stateless_and_legacy_audio_protocol(self):
+        info = self.rpc("server/discover", MODERN)
+        self.assertIn("2026-07-28", info["supportedVersions"])
+        self.assertIn("tools", info["capabilities"])
+        self.assertIn("ttlMs", self.rpc("tools/list", MODERN))
+        err = self.rpc("tools/list", {"_meta": {"io.modelcontextprotocol/protocolVersion": "future"}}, error=-32022)
+        self.assertIn("2026-07-28", err["data"]["supported"])
+        self.assertEqual(self.init("2025-03-26")["protocolVersion"], "2025-03-26")
+        self.assertNotIn("outputSchema", self.rpc("tools/list")["tools"][0])
+        result = self.rpc("tools/call", dict(name="wave_check", arguments={"path": "Probe.wave"}))
+        self.assertNotIn("structuredContent", result)
+        self.assertTrue(json.loads(result["content"][0]["text"])["ok"])
+
+    def test_bad_lines_are_consumed_once(self):
+        for line, code in ((b"{", -32700), (b"\xff", -32700), (b"[]", -32600),
+                           (b'{"jsonrpc":"2.0","id":NaN,"method":"ping"}', -32700),
+                           (b"1" * 5000, -32700),
+                           (b'{"jsonrpc":"2.0","id":true,"method":"ping"}', -32600),
+                           (b"x" * 270000, -32600)):
+            self.proc.stdin.write(line + b"\n")
+            self.assertEqual(self.read()["error"]["code"], code)
+        self.assertEqual(self.rpc("ping"), {})
+        self.rpc("tools/list", {"_meta": {"io.modelcontextprotocol/protocolVersion": {}}}, error=-32602)
+
+    def test_inputs_and_diagnostics(self):
+        self.assertEqual(self.call("check", source=PROBE)["source"], PROBE)
+        self.assertEqual(self.call("inspect", source=PROBE)["method"], "inspect")
+        self.assertEqual(self.call("check", source="bad", failure=True)["error"],
+                         self.call("check", path="bad.wave", failure=True)["error"])
+        self.assertEqual(self.call("check", path="bad.wave", failure=True)["error"]["column"], 7)
+        for args in ({}, {"source": "a", "path": "Probe.wave"}, {"path": "Probe.wave", "args": ["run"]}):
+            self.call("check", failure=True, **args)
+        self.assertTrue(self.call("check", path=str(self.root / "Probe.wave"))["ok"])
+        for name, error in [("invalid", "CLI"), ("huge", "LIMIT"), ("noisy", "LIMIT")]:
+            (self.root / f"{name}.wave").touch()
+            self.assertEqual(self.call("check", path=f"{name}.wave", failure=True)["error"]["code"], error)
+        self.assertEqual(self.rpc("ping"), {})
+
+    def test_workspace_and_no_clobber(self):
+        outside = self.root.parent / "other"
+        outside.mkdir()
+        (outside / "Secret.wave").write_text(PROBE)
+        (self.root / "escape").symlink_to(outside)
+        (self.root / "link.wave").symlink_to(outside / "Secret.wave")
+        (self.root / "Probe.test.json").symlink_to(outside / "suite.json")
+        for path in ("../other/Secret.wave", "escape/Secret.wave", "link.wave", str(outside / "Secret.wave")):
+            self.call("check", path=path, failure=True)
+        self.call("test", path="Probe.wave", failure=True)
+        (self.root / "link.wav").symlink_to(outside / "leak.wav")
+        for out in ("../other/leak.wav", "escape/leak.wav", "link.wav", "Probe.wave", "new.txt"):
+            self.call("generate", signal="sine", out=out, failure=True)
+        self.assertEqual([p.name for p in outside.iterdir()], ["Secret.wave"])
+        (self.root / "keep.wav").write_bytes(b"keep")
+        self.call("generate", signal="sine", out="keep.wav", failure=True)
+        self.assertEqual((self.root / "keep.wav").read_bytes(), b"keep")
+        self.call("render", path="Probe.wave", tap="missing", out="partial.wav", failure=True)
+        self.assertFalse((self.root / "partial.wav").exists())
+        self.assertFalse(list(self.root.glob(".wave-*")))
+
+    def test_render_generate_bench_and_metrics(self):
+        target = "my audio/dry take.wav"
+        dry = self.call("generate", signal="sine", freq=440, seconds=0.1, out=target)
+        self.assertEqual(dry["output"], target)
+        self.assertEqual(dry["argv"][:2], ["generate", "sine"])
+        wet = self.call("render", path="Probe.wave", input=target, out="wet.wav",
+                        set={"level": 0.25, "trim": -3}, tap="wet", block=64)
+        argv = wet["argv"]
+        self.assertEqual(argv[argv.index("--input") + 1], str(self.root / target))
+        self.assertNotIn("--signal", argv)
+        self.assertEqual([argv[i+1] for i, item in enumerate(argv) if item == "--set"], ["level=0.25", "trim=-3"])
+        shaped = self.call("render", path="Probe.wave", input=target, out="shaped.wav", offset=0.02,
+                           seconds=0.05, tail=0.1, at=[{"seconds": 0.01, "id": "level", "value": 0.5}])
+        self.assertIn("0.01:level=0.5", shaped["argv"])
+        self.assertIn("--offset", shaped["argv"])
+        self.assertNotIn("--rate", shaped["argv"])
+        self.assertEqual(self.call("analyze", path="wet.wav")["peak"], 0.5)
+        self.call("compare", a=target, b="wet.wav")
+        self.call("harmonics", path=target, freq=440)
+        self.call("test", path="Probe.wave")
+        bench = self.call("bench", path="Probe.wave", rate=44100, block=127, iterations=50)
+        self.assertIn("127", bench["argv"])
+        self.assertIn("50", bench["argv"])
+        for overrides in ({"rate": True}, {"block": 1.5}, {"amp": -1}, {"tap": "--help"},
+                          {"signal": "sine; echo"}, {"seconds": 31}, {"set": {"bad=id": 1}},
+                          {"input": target, "signal": "sine"}, {"set": {"p": "1"}},
+                          {"offset": 1}, {"at": [{"seconds": 0, "id": "a;b", "value": 1}]}):
+            self.call("render", path="Probe.wave", out="failed.wav", failure=True, **overrides)
+        self.call("bench", path="Probe.wave", block=65536, iterations=100000, failure=True)
+        self.assertFalse((self.root / "failed.wav").exists())
+
+    def test_large_pages_and_work_limits(self):
+        for tool in ("inspect", "symbols"):
+            data = self.call(tool, path="Probe.wave", offset=598, limit=3)
+            self.assertEqual(data["symbols"], [{"name": "p598"}, {"name": "p599"}])
+            self.assertIsNone(data["selection"]["symbols"]["next"])
+        graph = self.call("graph", path="Probe.wave", offset=597, limit=2)
+        self.assertEqual(list(graph["dependencies"]), ["p597", "p598"])
+        self.assertEqual(graph["selection"]["dependencies"]["next"], 599)
+        users = self.call("affected", path="Probe.wave", symbol="level", direct=True, offset=599)
+        self.assertEqual(users["dependents"], ["p599"])
+        self.call("generate", signal="impulse", out="dry.wav")
+        bins = {"start_bin": 10, "max_bins": 3}
+        response = self.call("response", path="Probe.wave", set={"level": 1}, **bins)
+        self.assertEqual(response["hz"], [10, 11, 12])
+        self.assertEqual(response["group_delay_samples"], [1010, 1011, 1012])
+        self.assertEqual(response["selection"]["bins"]["next"], 13)
+        single = self.call("response", path="Probe.wave", hz=20)
+        self.assertEqual(single["magnitude_db"], 1020)
+        self.call("response", path="Probe.wave", hz=20, max_bins=4, failure=True)
+        spectrum = self.call("spectrum", path="dry.wav", **bins)
+        self.assertEqual(spectrum["dbfs"], [1010, 1011, 1012])
+        self.assertEqual(spectrum["peak_hz"], 1000)
+        matrix = self.call("spectrogram", path="dry.wav", start_window=3, max_windows=2, **bins)
+        self.assertEqual(matrix["dbfs"], [[310, 311, 312], [410, 411, 412]])
+        self.assertEqual(matrix["selection"]["windows"]["total"], 20)
+        self.call("spectrogram", path="dry.wav", hop=1, failure=True)
+        self.call("spectrum", path="dry.wav", fft=33, failure=True)
+        self.call("spectrum", path="dry.wav", max_bins=1024, failure=True)
+
+    def listen(self, **kwargs):
+        result = self.rpc("tools/call", dict(name="wave_listen", arguments=kwargs, **MODERN))
+        self.assertFalse(result["isError"], str(result)[:200])
+        text, audio = result["content"]
+        self.assertEqual((audio["type"], audio["mimeType"]), ("audio", "audio/wav"))
+        payload = base64.b64decode(audio["data"], validate=True)
+        self.assertLessEqual(len(payload), 44 + 96000 * 4)
+        info = json.loads(text["text"])
+        with wave.open(io.BytesIO(payload), "rb") as f:
+            self.assertEqual((f.getsampwidth(), f.getframerate(), f.getnchannels(), f.getnframes()),
+                             (2, info["rate"], info["channels"], info["frames"]))
+            return info, f.readframes(f.getnframes())
+
+    def test_listen_real_audio_and_frame_bounds(self):
+        self.call("generate", signal="sine", out="dry.wav")
+        info, pcm = self.listen(path="dry.wav", offset=0.025, seconds=1)
+        self.assertEqual((info["start_frame"], info["frames"], info["truncated"]), (1200, 3600, True))
+        self.assertEqual(struct.unpack("<hh", pcm[:4]), (8192, -16384))
+        with wave.open(str(self.root / "long.wav"), "wb") as f:
+            f.setparams((1, 2, 96000, 0, "NONE", "not compressed"))
+            f.writeframes(b"\0\0" * 96000 + b"\x20\x01" * 192000)
+        info, pcm = self.listen(path="long.wav", offset=1, seconds=2)
+        self.assertEqual(info["frames"], 96000)
+        self.assertEqual(pcm, b"\x20\x01" * 96000)
+        with wave.open(str(self.root / "boundary.wav"), "wb") as f:
+            f.setparams((1, 2, 44100, 0, "NONE", "not compressed"))
+            f.writeframes(bytes(2000))
+        info, _ = self.listen(path="boundary.wav", offset=0.005, seconds=0.005)
+        self.assertEqual((info["start_frame"], info["frames"]), (221, 221))
+        (self.root / "corrupt.wav").write_bytes(b"RIFF\xff\xff\xff\xffWAVE")
+        self.call("listen", path="corrupt.wav", failure=True)
+        self.call("listen", path="dry.wav", offset=0.1, failure=True)
+        self.call("listen", path="dry.wav", seconds=10, failure=True)
+
+    def test_clip_formats_and_nonfinite_values(self):
+        for width, raw in ((1, b"\0\x80\xc0"), (2, b"\0\x80\0\0\0\x40"),
+                           (3, b"\0\0\x80\0\0\0\0\0\x40"), (4, struct.pack("<iii", -2**31, 0, 2**30))):
+            with wave.open(str(self.root / "pcm.wav"), "wb") as f:
+                f.setparams((1, width, 8000, 0, "NONE", "not compressed"))
+                f.writeframes(raw)
+            _, pcm = self.listen(path="pcm.wav")
+            self.assertEqual(struct.unpack("<hhh", pcm), (-32768, 0, 16384))
+
+        # Float WAVEFORMATEXTENSIBLE, with an odd-length padded unknown chunk.
+        fmt = struct.pack("<HHIIHHHHI", 65534, 1, 8000, 32000, 4, 32, 22, 32, 4)
+        fmt += bytes.fromhex("0300000000001000800000aa00389b71")
+        data = struct.pack("<ffff", float("nan"), float("inf"), 1.5, -2)
+        body = b"WAVEJUNK\x01\0\0\0x\0fmt " + struct.pack("<I", len(fmt)) + fmt
+        body += b"data" + struct.pack("<I", len(data)) + data
+        (self.root / "ext.wav").write_bytes(b"RIFF" + struct.pack("<I", len(body)) + body)
+        info, pcm = self.listen(path="ext.wav")
+        self.assertEqual((info["clipped_samples"], info["non_finite"]), (2, 2))
+        self.assertEqual(struct.unpack("<hhhh", pcm), (0, 0, 32767, -32768))
+
+    def test_ping_and_cancel_running_cli(self):
+        (self.root / "wait.wave").touch()
+        rid = self.send("tools/call", dict(name="wave_check", arguments={"path": "wait.wave"}, **MODERN))
+        deadline = time.monotonic() + 3
+        while not (self.root / "started").exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue((self.root / "started").exists())
+        self.assertEqual(self.rpc("ping"), {})
+        self.send("notifications/cancelled", {"requestId": rid}, notify=True)
+        self.assertTrue(self.call("check", path="Probe.wave")["ok"])
+
+    def test_eof_stops_abandoned_cli(self):
+        (self.root / "wait.wave").touch()
+        self.send("tools/call", dict(name="wave_check", arguments={"path": "wait.wave"}, **MODERN))
+        self.proc.stdin.close()
+        self.proc.stdin = None
+        self.assertEqual(self.proc.wait(timeout=4), 0)
+        self.assertTrue((self.root / "started").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
+

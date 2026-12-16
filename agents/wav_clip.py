@@ -1,0 +1,125 @@
+"""Bounded RIFF/WAVE input and PCM16 previews. Wave renders IEEE float WAVs,
+which the Python 3.9 wave reader cannot open.
+"""
+
+import base64
+import io
+import math
+import os
+import struct
+import wave
+from dataclasses import dataclass
+
+
+MAX_CLIP_FRAMES = 96_000
+MAX_CLIP_SECONDS = 3
+
+
+@dataclass(frozen=True)
+class Audio:
+    rate: int
+    channels: int
+    bits: int
+    floating: bool
+    offset: int
+    frames: int
+
+    @property
+    def frame_bytes(self):
+        return self.channels * (self.bits // 8)
+
+
+def header(stream):
+    """Read the format and locate the samples without loading ancillary chunks."""
+    size = os.fstat(stream.fileno()).st_size
+    prefix = stream.read(12)
+    if len(prefix) != 12 or prefix[:4] != b"RIFF" or prefix[8:] != b"WAVE":
+        raise ValueError("Expected a little-endian RIFF/WAVE file")
+    end = 8 + int.from_bytes(prefix[4:8], "little")
+    if end > size:
+        raise ValueError("Truncated WAV file")
+    fmt = None
+    for _ in range(256):
+        if stream.tell() + 8 > end:
+            break
+        kind, length = struct.unpack("<4sI", stream.read(8))
+        offset = stream.tell()
+        if offset + length > end:
+            raise ValueError("WAV chunk exceeds the RIFF size")
+        if kind == b"fmt ":
+            fmt = stream.read(min(length, 40))
+        if kind == b"data":
+            if not fmt or len(fmt) < 16:
+                raise ValueError("Missing WAV format before audio samples")
+            tag, channels, rate, _, stride, bits = struct.unpack_from("<HHIIHH", fmt)
+            if tag == 0xFFFE:  # WAVE_FORMAT_EXTENSIBLE
+                if (len(fmt) < 40 or int.from_bytes(fmt[16:18], "little") < 22 or
+                        fmt[26:40] != bytes.fromhex("000000001000800000aa00389b71")):
+                    raise ValueError("Unsupported extensible WAV format")
+                tag = int.from_bytes(fmt[24:26], "little")
+            if not (tag == 1 and bits in (8, 16, 24, 32) or tag == 3 and bits == 32):
+                raise ValueError("Expected 8/16/24/32-bit PCM or 32-bit IEEE float WAV")
+            if channels not in (1, 2) or not 8000 <= rate <= 384000:
+                raise ValueError("Expected mono or stereo WAV at 8000–384000 Hz")
+            if stride != channels * (bits // 8) or not length or length % stride:
+                raise ValueError("Invalid WAV frame layout or empty audio")
+            return Audio(rate, channels, bits, tag == 3, offset, length // stride)
+        stream.seek(offset + length + (length & 1))
+    raise ValueError("No WAV data in the first 256 chunks")
+
+
+def samples(raw, fmt):
+    """Yield normalized signed samples, including separate stereo channels."""
+    if fmt.bits == 8:
+        for value in raw:
+            yield (value - 128) / 128
+    elif fmt.bits == 24:
+        for i in range(0, len(raw), 3):
+            yield int.from_bytes(raw[i:i+3], "little", signed=True) / 8388608
+    else:
+        code = "<f" if fmt.floating else "<h" if fmt.bits == 16 else "<i"
+        scale = 1 if fmt.floating else 1 << (fmt.bits - 1)
+        for (value,) in struct.iter_unpack(code, raw):
+            yield value / scale
+
+
+def frames(seconds, rate):
+    # Match Rust f64::round at half-frame boundaries for nonnegative times.
+    return math.floor(seconds * rate + 0.5)
+
+
+def listen(path, start, seconds):
+    with path.open("rb") as source:
+        fmt = header(source)
+        first = frames(start, fmt.rate)
+        if first >= fmt.frames:
+            raise ValueError(f"offset is past the end of the {fmt.frames / fmt.rate:g} s file")
+        requested = frames(seconds, fmt.rate)
+        count = min(requested, MAX_CLIP_FRAMES, fmt.frames - first)
+        source.seek(fmt.offset + first * fmt.frame_bytes)
+        raw = source.read(count * fmt.frame_bytes)
+        if len(raw) != count * fmt.frame_bytes:
+            raise ValueError("Truncated WAV samples")
+
+    # No peak normalization or downmix. Preserve levels and stereo for A/B tests.
+    pcm = bytearray(count * fmt.channels * 2)
+    clipped = non_finite = 0
+    for i, value in enumerate(samples(raw, fmt)):
+        if not math.isfinite(value):
+            value = 0
+            non_finite += 1
+        if abs(value) > 1:
+            clipped += 1
+        struct.pack_into("<h", pcm, i * 2, max(-32768, min(32767, round(value * 32768))))
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as preview:
+        preview.setparams((fmt.channels, 2, fmt.rate, 0, "NONE", "not compressed"))
+        preview.writeframes(pcm)
+    info = dict(ok=True, format="pcm16", rate=fmt.rate, channels=fmt.channels,
+                source_frames=fmt.frames, start_frame=first, frames=count,
+                seconds=count / fmt.rate, truncated=count < requested,
+                clipped_samples=clipped, non_finite=non_finite)
+    audio = dict(type="audio", mimeType="audio/wav",
+                 data=base64.b64encode(buf.getvalue()).decode("ascii"))
+    return info, audio
