@@ -155,6 +155,13 @@ fn shrink(v: &mut Value) {
                     }
                 }
             }
+            if map.contains_key("selection")
+                && map.contains_key("hop_seconds")
+                && map.contains_key("dbfs")
+            {
+                map.remove("summary");
+                return;
+            }
             // Elide bulky raw inputs before serializing. A summary never claims
             // to contain an array when it only includes a fraction of its data.
             for key in [
@@ -790,6 +797,32 @@ impl Display {
         if size(&v) < self.budget {
             return Ok(v);
         }
+        if let Some(offset) = v["selection"]["windows"]["offset"].as_u64()
+            && let Some(rows) = v["dbfs"].as_array()
+        {
+            // The next page starts at the first row the caller did not
+            // receive. A truncated response must never skip part of a page.
+            let mut page = json!({"ok":true, "truncated":true,"hint":"--full or a smaller page",
+                "selection":v["selection"], "dbfs":[], "rows_omitted":rows.len()});
+            let mut n = 0;
+            let mut bytes = size(&page) + 20; // reserve room for a new next offset
+            for row in rows {
+                bytes += usize::from(n > 0) + size(row);
+                if bytes >= self.budget {
+                    break;
+                }
+                n += 1;
+            }
+            page["rows_omitted"] = json!(rows.len() - n);
+            page["selection"]["windows"]["count"] = json!(n);
+            if n < rows.len() {
+                page["selection"]["windows"]["next"] = json!(offset + n as u64);
+            }
+            page["dbfs"] = Value::Array(rows[..n].to_vec());
+            if size(&page) < self.budget {
+                return Ok(page);
+            }
+        }
         if self.fields.is_some()
             && let Some(prefix) = column_prefix(&mut v, self.budget, &mut size)
         {
@@ -849,6 +882,7 @@ impl Display {
             "decay_ms",
             "first_ms_channel_db",
             "output",
+            "selection",
             "arrays_omitted",
             "requested_hz",
             "hz",

@@ -191,20 +191,39 @@ def main():
     if command == "spectrogram":
         fft = int(args[args.index("--fft") + 1])
         hop = int(args[args.index("--hop") + 1]) if "--hop" in args else fft // 4
-        result.update(dbfs=[[100 * r + k for k in range(100)] for r in range(20)],
-                      hop=hop, auto_hop="--hop" not in args, gap_frames=max(0, hop-fft),
-                      unused_tail_frames=(4800-fft) % hop)
+        auto = "--hop" not in args
+        # Synthetic 4800-frame fixture. Native grid limits and FFT
+        # calibration are tested separately by live client runs.
+        n = 4800
+        width = min(n, fft)
+        count = (n+hop-1)//hop if auto else 1+(n-width)//hop
+        lead = (width-(n-(count-1)*hop))//2 if auto else 0
+        result.update(hop=hop, auto_hop=auto, gap_frames=max(0, hop-fft),
+                      first_center_s=(width/2-lead)/48000,
+                      unused_tail_frames=max(0,n-((count-1)*hop+width-lead)))
+        if count*(1+fft//2) > 2_000_000:
+            print(json.dumps(dict(ok=False, error=dict(code="GRID", message="Oversized grid"))), file=sys.stderr)
+            sys.exit(1)
+        if "--page" in args:
+            row, col, rows, cols = map(int, args[args.index("--page")+1].split(","))
+            def selection(offset, size, total):
+                end = min(offset+size, total)
+                return dict(offset=offset, count=end-offset, total=total, next=end if end<total else None)
+            result.update(selection=dict(windows=selection(row,rows,count),
+                                         bins=selection(col,cols,fft//2+1)),
+                          dbfs=[[100*r+k for k in range(col,min(1+fft//2,col+cols))]
+                                for r in range(row,min(count,row+rows))])
         if "--at" in args:
             times = [float(t) for t in args[args.index("--at") + 1].split(",")]
             frequencies = [float(h) for h in args[args.index("--hz") + 1].split(",")]
             points = []
             for t in times:
-                frame = min(max(0, int((t*48000-fft/2)/hop+.5)), (4800-fft)//hop)
-                start, end = frame*hop/48000, (frame*hop+fft)/48000
+                frame = min(max(0, int((t*48000+lead-width/2)/hop+.5)), count-1)
+                start, end = max(0,frame*hop-lead)/48000, min(n,frame*hop-lead+width)/48000
                 for f in frequencies:
                     k = round(fft*f/48000)
                     points.append(dict(requested_s=t, requested_hz=f, frame=frame, bin=k,
-                                       start_s=start, end_s=end, time_s=(start+end)/2,
+                                       start_s=start, end_s=end, time_s=(frame*hop-lead+width/2)/48000,
                                        covered=start <= t < end, hz=k*48000/fft, dbfs=100*frame + k))
             result["points"] = points
     if command in ("analyze", "compare"):

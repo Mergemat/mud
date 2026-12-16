@@ -106,6 +106,16 @@ An exactly silent set of measured windows can coexist with a loud gap.
 The plot uses the entire source waveform and hatches unmeasured regions
 when at least one display pixel falls wholly inside them.
 
+`wave spectrogram take.wav --page 80,10,3,8` reads 3 windows × 8 bins
+starting at zero-based row 80, bin 10. Use `--fields dbfs,selection`
+to return the rectangle and its offsets. Frequency is
+`(selection.bins.offset + column) × bin_hz`. Indexing `dbfs.0.0` gives
+the top-left cell, including when `--plot` writes a full-recording map.
+Page counts are clipped at the file edges. `selection.windows.next`
+advances by rows returned under the byte budget. For a row too wide
+to fit, reduce the width or add `--full`. A page holds up to 4096
+cells. Use either a page or `--at` with `--hz` per call.
+
 Each of up to eight `slices` pools consecutive rows of the original
 spectrogram, dividing the row count as evenly as possible. The slice
 contains `start_s`, `end_s`, `dominant_hz`, `rms_dbfs`, `centroid_hz`

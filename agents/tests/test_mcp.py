@@ -344,9 +344,12 @@ class Stdio(Session):
         with wave.open(str(self.root / "tone.wav"), "wb") as f:
             f.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
             f.writeframes(bytes(480000 * 2))
-        self.assertEqual(grid(fields=["hop", "auto_hop"]), {"ok": True, "hop": 938, "auto_hop": True})
+        # Even on longer files the adapter must not invent a second grid.
+        args = grid(fields=["argv"], start_window=8, start_bin=10, max_windows=1, max_bins=7)["argv"]
+        self.assertNotIn("--hop", args)
+        self.assertEqual(args[args.index("--page")+1], "8,10,1,7")
+        self.assertNotIn("--full", args)
         self.assertFalse(grid(hop=938)["auto_hop"])
-        grid(hop=937, failure=True)
 
     def test_large_pages_and_work_limits(self):
         for tool in ("inspect", "symbols"):
@@ -372,8 +375,8 @@ class Stdio(Session):
         self.assertEqual(spectrum["peak_hz"], 1000)
         matrix = self.call("spectrogram", path="dry.wav", start_window=3, max_windows=2, **bins)
         self.assertEqual(matrix["dbfs"], [[310, 311, 312], [410, 411, 412]])
-        self.assertEqual(matrix["selection"]["windows"]["total"], 20)
-        self.call("spectrogram", path="dry.wav", hop=1, failure=True)
+        self.assertEqual(matrix["selection"]["windows"]["total"], 19)
+        self.call("spectrogram", path="dry.wav", fft=2048, hop=1, failure=True)
         self.call("spectrum", path="dry.wav", fft=33, failure=True)
         self.call("spectrum", path="dry.wav", max_bins=1024, failure=True)
 

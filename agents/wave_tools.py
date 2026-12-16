@@ -187,7 +187,7 @@ tool("spectrum", "Measure a spectrum", "Average and maximum hold per bin. Set hz
                    mono_loss_db=BIN_DATA, coherence=BIN_DATA, rl_phase_deg=BIN_DATA))
 tool("spectrogram", "Measure a spectrogram", "Get a dBFS page [window][bin], or supply at and hz for up to 64 time × frequency points. Check covered for gaps.",
      dict(path=WAV, channel=dict(CHANNEL, enum=["left", "right", "stereo"]), fft=dict(FFT, default=1024), at=TIMES, hz=FREQUENCIES,
-          hop=integer("Step in samples. Defaults to FFT/4, raised for large grids.", 1, cli.MAX_FRAMES),
+          hop=integer("Complete windows starting at zero. Omit for automatic edge coverage.", 1, cli.MAX_FRAMES),
           start_window=integer("First time window, zero-based.", 0, cli.MAX_CELLS, 0),
           max_windows=integer("Maximum time windows to return.", 1, 12, 2), **BINS),
      ["path"], dict(dbfs="array", summary="object", points="array"))
@@ -331,12 +331,6 @@ def select(command, data, args):
                 if isinstance(value, list) and len(value) == total:
                     track[key] = value[bins]
         data["selection"] = {"bins": info}
-    elif command == "spectrogram" and "at" not in args:
-        rows = data["dbfs"]
-        bins, bi = page(len(rows[0]), args["start_bin"], args["max_bins"])
-        windows, wi = page(len(rows), args["start_window"], args["max_windows"])
-        data["dbfs"] = [row[bins] for row in rows[windows]]
-        data["selection"] = dict(bins=bi, windows=wi)
     elif "limit" in args:
         selection = {}
         for key, value in data.items():
@@ -547,14 +541,10 @@ def time_query(command, args, supplied, fmt):
             if any(k.split(".")[0] in ("dbfs", "selection") for k in args.get("fields", ())):
                 raise ValueError("For the dbfs matrix or selection, omit at and hz")
         else:
-            # Only matrix pages cross the adapter's dense grid boundary.
-            bins = args["fft"] // 2 + 1
-            minimum = 1 + max(0, fmt.frames - args["fft"]) // (cli.MAX_CELLS // bins)
-            if args.get("hop", minimum) < minimum:
-                raise ValueError(f"Spectrogram too large. Use hop >= {minimum} or a shorter WAV.")
-            if "hop" not in args and minimum > args["fft"] // 4:
-                args["hop"] = minimum
-            return flags
+            # Only the analyzer selects the STFT grid. Page offsets apply
+            # before transport so the CLI never returns a full matrix.
+            page_keys = ("start_window", "start_bin", "max_windows", "max_bins")
+            return ["--page", ",".join(str(args[k]) for k in page_keys)] + projection(args)
     if "at" in args:
         if any(t >= fmt.frames / fmt.rate for t in args["at"]):
             raise ValueError("Times must fall before the end of the WAV")
@@ -562,7 +552,7 @@ def time_query(command, args, supplied, fmt):
         if "fields" not in args:
             args["fields"] = ["points"]
             if command == "spectrogram":
-                args["fields"].extend(["hop", "gap_frames", "unused_tail_frames"])
+                args["fields"].extend(["hop", "gap_frames", "unused_tail_frames", "auto_hop", "first_center_s"])
             if args["plot"]:
                 args["fields"].append("plot")
     return flags + projection(args)
@@ -709,8 +699,6 @@ def execute(name, arguments, cancelled, *, brief=False):
         return data, media
     if "against" in args:
         data["reference"]["source"] = str(reference.relative_to(cli.ROOT))
-    if command == "spectrogram" and "hop" in args and "hop" not in arguments:
-        data["auto_hop"] = True  # The page limit selected the hop for this call.
     data = select(command, data, args)
     if command in LAB_TOOLS:
         data = measurement(command, data, args, arguments)

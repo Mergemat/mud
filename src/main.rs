@@ -212,6 +212,9 @@ enum Action {
         /// Window step in samples. Defaults to FFT/4, increased for long files
         #[arg(long)]
         hop: Option<usize>,
+        /// Matrix slice with zero-based offsets and counts. Example 40,10,3,8
+        #[arg(long, value_name="ROW,BIN,ROWS,BINS",conflicts_with_all=["at","hz"])]
+        page: Option<lab::TimePage>,
         /// Times in seconds. Pair with --hz for nearest measured cells
         #[arg(long, value_delimiter = ',')]
         at: Vec<f64>,
@@ -773,6 +776,7 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             file,
             fft,
             hop,
+            page,
             at,
             hz,
             channel: ch,
@@ -794,17 +798,28 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
                     hop: *hop,
                     at,
                     hz,
-                    detail: match (plot, rows.as_deref()) {
-                        (Some(_), _) => lab::TimeDetail::Full,
-                        (_, Some(indices)) => lab::TimeDetail::Rows(indices),
+                    detail: match (plot, page, rows.as_deref()) {
+                        (Some(_), _, _) => lab::TimeDetail::Full,
+                        (_, Some(p), _) => lab::TimeDetail::Page(*p, display.needs("summary")),
+                        (_, _, Some(indices)) => lab::TimeDetail::Rows(indices),
                         _ if display.needs("dbfs") => lab::TimeDetail::Full,
                         _ => lab::TimeDetail::Summary,
                     },
                 },
             )?;
-            with_plot(v, &[], file, ch, plot.as_deref(), |file, v, ch, path| {
+            let crop = if plot.is_some() {
+                page.map(|p| p.from_dense(&v)).transpose()?
+            } else {
+                None
+            };
+            let mut result = with_plot(v, &[], file, ch, plot.as_deref(), |file, v, ch, path| {
                 plots::spectrogram(file, v, ch, path, signal, right)
-            })?
+            })?;
+            if let Some((selection, dbfs)) = crop {
+                result["selection"] = selection;
+                result["dbfs"] = dbfs;
+            }
+            result
         }
         Harmonics {
             file,

@@ -18,7 +18,7 @@ import wav_clip
 ROOT = Path.cwd().resolve()
 BINARY = Path(os.environ.get("WAVE_BIN", Path(__file__).resolve().parents[1] / "target/release/wave")).resolve()
 MAX_FRAMES = 5_760_000
-MAX_CELLS = 262_144
+MAX_CELLS = 2_000_000
 MAX_PNG_BYTES = 4 * 1024 * 1024
 MAX_TEXT = 48 * 1024
 INSPECT_BUDGET = 1024

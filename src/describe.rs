@@ -52,7 +52,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "spectrogram" => (
             "WAV --fft 2048 --at 0.5,1 --hz 3000,16000 --plot time.png",
-            "Hann STFT, dbfs[time][bin]. --channel stereo averages L/R power. summary.slices, loudest, brightest, largest_change. Center = first_center_s + row × hop_seconds. Bin frequency = index × bin_hz. --at times and --hz frequencies select up to 64 cells. points.0.time_s and hz report actual centers. Auto includes clipped edge windows with partial=true and increases hop to fit 2M cells. Explicit --hop in samples uses full windows starting at 0. Check unmeasured for gaps and tail peaks.",
+            "Hann STFT, dbfs[time][bin]. --channel stereo averages L/R power. summary.slices, loudest, brightest, largest_change. Center = first_center_s + row × hop_seconds. Bin frequency = index × bin_hz. --at times and --hz frequencies select up to 64 cells. points.0.time_s and hz report actual centers. Auto includes clipped edge windows with partial=true and increases hop to fit 2M cells. Explicit --hop in samples uses full windows starting at 0. Check unmeasured for gaps and tail peaks. --page ROW,BIN,ROWS,BINS reads one rectangle up to 4096 cells. Use --fields dbfs,selection for exact values and offsets.",
         ),
         "focus" => (
             "WAV --offset 1.5 --seconds 0.8 --low 2000 --high 6000 --out band.wav",

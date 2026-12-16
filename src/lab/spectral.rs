@@ -360,6 +360,93 @@ pub struct TimeQuery<'a> {
     pub detail: TimeDetail<'a>,
 }
 
+/// One rectangle of a time-frequency matrix. Coordinates are global on
+/// input, and dbfs[row][bin] in the resulting page is zero based again.
+#[derive(Debug, Clone, Copy)]
+pub struct TimePage {
+    row: usize,
+    bin: usize,
+    rows: usize,
+    bins: usize,
+}
+
+impl std::str::FromStr for TimePage {
+    type Err = anyhow::Error;
+    fn from_str(raw: &str) -> Result<Self> {
+        let error =
+            || anyhow::anyhow!("expected ROW,BIN,ROWS,BINS (zero-based offsets, positive counts)");
+        let mut fields = raw.split(',');
+        let mut number = || {
+            fields
+                .next()
+                .and_then(|s| s.trim().parse::<usize>().ok())
+                .ok_or_else(error)
+        };
+        let page = Self {
+            row: number()?,
+            bin: number()?,
+            rows: number()?,
+            bins: number()?,
+        };
+        ensure!(
+            fields.next().is_none() && page.rows > 0 && page.bins > 0,
+            "{}",
+            error()
+        );
+        ensure!(
+            page.rows.saturating_mul(page.bins) <= 4096,
+            "choose up to 4096 cells per page"
+        );
+        Ok(page)
+    }
+}
+
+struct Selection {
+    rows: std::ops::Range<usize>,
+    bins: std::ops::Range<usize>,
+    info: Value,
+}
+impl TimePage {
+    fn resolve(self, rows: usize, bins: usize) -> Result<Selection> {
+        let range = |name: &str, offset: usize, count: usize, total: usize| -> Result<_> {
+            ensure!(offset <= total, "{name} {offset} exceeds {total} entries");
+            let end = (offset + count).min(total);
+            Ok((
+                offset..end,
+                json!({"offset":offset,"count":end-offset,"total":total,"next":(end<total).then_some(end)}),
+            ))
+        };
+        let (rows, wi) = range("window", self.row, self.rows, rows)?;
+        let (bins, bi) = range("bin", self.bin, self.bins, bins)?;
+        Ok(Selection {
+            rows,
+            bins,
+            info: json!({"windows":wi,"bins":bi}),
+        })
+    }
+
+    /// Plots need the full grid. Extract the same rectangle before writing
+    /// the image, so invalid page offsets leave existing output untouched.
+    pub fn from_dense(self, data: &Value) -> Result<(Value, Value)> {
+        let rows = data["dbfs"]
+            .as_array()
+            .ok_or_else(|| anyhow::anyhow!("expected full matrix"))?;
+        let columns = rows.first().and_then(Value::as_array).map_or(0, Vec::len);
+        let page = self.resolve(rows.len(), columns)?;
+        let selected = rows[page.rows]
+            .iter()
+            .map(|row| {
+                let cells = row
+                    .as_array()
+                    .filter(|c| c.len() == columns)
+                    .ok_or_else(|| anyhow::anyhow!("invalid matrix row"))?;
+                Ok(Value::Array(cells[page.bins.clone()].to_vec()))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok((page.info, Value::Array(selected)))
+    }
+}
+
 /// Choose the measurements to compute, independently of how they are printed.
 #[derive(Default, Clone, Copy)]
 pub enum TimeDetail<'a> {
@@ -370,6 +457,8 @@ pub enum TimeDetail<'a> {
     Full,
     /// Requested points and only these matrix rows, without global statistics.
     Rows(&'a [usize]),
+    /// A bounded rectangle, optionally with a whole-recording summary.
+    Page(TimePage, bool),
 }
 
 /// A regular grid in source sample coordinates. Explicit hops retain the
@@ -482,6 +571,10 @@ pub fn time_map(
     let window = hann(width);
     let full_sum = window.iter().sum::<f64>();
     let full_power = window.iter().map(|w| w * w).sum::<f64>();
+    let page = match query.detail {
+        TimeDetail::Page(page, _) => Some(page.resolve(frames, columns)?),
+        _ => None,
+    };
     let mut selected = match query.detail {
         TimeDetail::Rows(rows) => rows.to_vec(),
         _ => vec![],
@@ -495,14 +588,19 @@ pub fn time_map(
     }
     let mut selected = selected.into_iter().peekable();
     let dense = matches!(query.detail, TimeDetail::Full);
-    let mut timeline = (!matches!(query.detail, TimeDetail::Rows(_)))
-        .then(|| reports::Timeline::new(reports::Grid::new(rate, fft_size, &window), grid));
+    let mut timeline = (!matches!(
+        query.detail,
+        TimeDetail::Rows(_) | TimeDetail::Page(_, false)
+    ))
+    .then(|| reports::Timeline::new(reports::Grid::new(rate, fft_size, &window), grid));
     let mut fft = Transform::new(fft_size);
     let mut dbfs = Vec::with_capacity(if dense { frames } else { 0 });
     let mut power = vec![0.; columns];
     for index in 0..frames {
         let wanted = requests.peek().is_some_and(|q| q.0 == index);
-        let write_row = dense || selected.next_if_eq(&index).is_some();
+        let write_row = dense
+            || selected.next_if_eq(&index).is_some()
+            || page.as_ref().is_some_and(|p| p.rows.contains(&index));
         if timeline.is_none() && !wanted && !write_row {
             continue;
         }
@@ -543,7 +641,9 @@ pub fn time_map(
                     "partial":grid.partial(index),"covered":t>=start as f64/sr&&t<(end as f64/sr)});
             }
         }
-        if write_row {
+        if write_row && let Some(p) = &page {
+            dbfs.push(Value::Array(p.bins.clone().map(cell).collect()));
+        } else if write_row {
             // Keep source indices for ordinary dotted selectors. Unselected
             // rows never hold amplitudes, even if the last window is queried.
             dbfs.resize(index, Value::Null);
@@ -600,7 +700,10 @@ pub fn time_map(
     if !points.is_empty() {
         result["points"] = Value::Array(points);
     }
-    if !dbfs.is_empty() {
+    if let Some(page) = page {
+        result["selection"] = page.info;
+    }
+    if !dbfs.is_empty() || result.get("selection").is_some() {
         result["dbfs"] = Value::Array(dbfs);
     } else {
         result["arrays_omitted"] = json!(true);

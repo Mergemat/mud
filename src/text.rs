@@ -799,14 +799,16 @@ fn spectrum(v: &Value) -> String {
 fn spectrogram(v: &Value) -> String {
     let a = &v["summary"];
     let mut out = format!(
-        "{}  {} frames × {} bins  hop {:.2} ms  Δ {} Hz  {} silent",
+        "{}  {} frames × {} bins  hop {:.2} ms  Δ {} Hz",
         val(v, "channel"),
         v["frames"],
         v["bins"],
         v["hop_seconds"].as_f64().unwrap_or(0.) * 1000.,
-        decimal(&v["bin_hz"], 2),
-        a["silent_windows"]
+        decimal(&v["bin_hz"], 2)
     );
+    if let Some(n) = a["silent_windows"].as_u64() {
+        let _ = write!(out, "  {n} silent");
+    }
     if let Some(unseen) = v.get("unmeasured") {
         let _ = write!(
             out,
@@ -820,6 +822,26 @@ fn spectrogram(v: &Value) -> String {
                 decimal(&unseen["peak_s"], 6)
             );
         }
+    }
+    if let Some(page) = v.get("selection") {
+        let start = page["windows"]["offset"].as_u64().unwrap_or_default();
+        let first = page["bins"]["offset"].as_u64().unwrap_or_default();
+        let count = page["bins"]["count"].as_u64().unwrap_or_default();
+        let step = v["bin_hz"].as_f64().unwrap_or_default();
+        let t0 = v["first_center_s"].as_f64().unwrap_or_default();
+        let dt = v["hop_seconds"].as_f64().unwrap_or_default();
+        let _ = write!(out, "\nrow  center s     bin dBFS   Hz →");
+        for k in first..first + count {
+            let _ = write!(out, " {:>9.2}", k as f64 * step);
+        }
+        for (i, row) in array(&v["dbfs"]).iter().enumerate() {
+            let j = start + i as u64;
+            let _ = write!(out, "\n{j:>6}  {:>11.6}            ", t0 + j as f64 * dt);
+            for cell in array(row) {
+                let _ = write!(out, " {:>9}", decimal(cell, 2));
+            }
+        }
+        return out;
     }
     if let Some(points) = v["points"].as_array() {
         out.push_str("\nrequested s      Hz    center s        Hz      dBFS");

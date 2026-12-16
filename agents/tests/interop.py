@@ -296,13 +296,29 @@ async def exercise(client, root, live, all_tools):
     assert "dbfs" not in pins and "selection" not in pins
     assert [(p["requested_s"], p["requested_hz"]) for p in pins["points"]] == [
         (t, f) for t in [.02, .099999] for f in frequencies]
-    assert pins["hop"] == 256 and pins["unused_tail_frames"] == 192
+    assert pins["hop"] == 256 and pins["unused_tail_frames"] == 0 and pins["auto_hop"]
     assert all(p["covered"] == (p["start_s"] <= p["requested_s"] < p["end_s"]) for p in pins["points"])
-    assert not pins["points"][-1]["covered"]
+    assert pins["points"][-1]["covered"]
+    complete = await call("spectrogram", path=wet, channel="right", hop=256,
+                          at=[.099999], hz=[1000])
+    assert not complete["points"][0]["covered"] and complete["unused_tail_frames"] == 192
     cell = pins["points"][1]
-    page = await call("spectrogram", path=wet, channel="right", hop=pins["hop"],
+    page = await call("spectrogram", path=wet, channel="right",
                       start_window=cell["frame"], start_bin=cell["bin"], max_windows=1, max_bins=1)
     assert page["dbfs"] == [[cell["dbfs"]]]
+    if live:
+        # Previously the page adapter chose an unrelated 938-sample hop.
+        await call("generate", signal="sine", freq=937.5, rate=48000, seconds=10, out="long-grid.wav")
+        point = await call("spectrogram", path="long-grid.wav", at=[9.99999], hz=[937.5])
+        pivot = point["points"][0]
+        result = await call("spectrogram", path="long-grid.wav", start_bin=pivot["bin"],
+                            start_window=pivot["frame"], max_windows=1, max_bins=1)
+        assert point["hop"] == result["hop"] == 256
+        assert result["dbfs"] == [[pivot["dbfs"]]] and pivot["covered"]
+        small = await call("spectrogram", path="long-grid.wav", start_bin=pivot["bin"],
+                           start_window=pivot["frame"], fields=["dbfs.0.0", "selection.windows.total"])
+        assert small["dbfs.0.0"] == pivot["dbfs"]
+        assert small["selection.windows.total"] == 1875
     exact = await call("spectrogram", path=wet, channel="right", at=[.02], hz=[1000],
                        fields=["points.0.hz", "points.0.dbfs"])
     assert exact["points.0.hz"] == cell["hz"] == 984.375 and exact["points.0.dbfs"] == cell["dbfs"]

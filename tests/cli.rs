@@ -1723,3 +1723,99 @@ fn plots_keep_numeric_footers_and_the_original_timeline() {
     assert!(text.contains("clip RMS -46.81") && text.contains("Hann RMS"));
     assert!(!text.contains("11.72 Hz / "));
 }
+
+#[test]
+fn spectrogram_pages_match_points_and_never_guess_the_grid() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    ok(
+        d,
+        &["generate", "demo", "--seconds", "10", "--out", "long.wav"],
+    );
+    let mut args = vec!["spectrogram", "long.wav", "--channel", "stereo"];
+    for expected in [256, 511] {
+        if expected == 511 {
+            args.extend(["--hop", "511"]);
+        }
+        let query = ok(
+            d,
+            &[
+                args.as_slice(),
+                &[
+                    "--at",
+                    "9.999",
+                    "--hz",
+                    "1000",
+                    "--fields",
+                    "points,hop,frames",
+                ],
+            ]
+            .concat(),
+        );
+        let point = &query["points"][0];
+        let page = format!("{},{},8,4", point["frame"], point["bin"]);
+        let mut command = args.clone();
+        command.extend(["--page", &page, "--fields", "dbfs,selection,hop"]);
+        let v = ok(d, &command);
+        assert_eq!(v["hop"], expected);
+        assert_eq!(v["selection"]["windows"]["count"], 1);
+        assert_eq!(v["selection"]["windows"]["total"], query["frames"]);
+        assert_eq!(v["selection"]["bins"]["offset"], point["bin"]);
+        assert!(v["selection"]["windows"]["next"].is_null());
+        assert_eq!(v["dbfs"][0][0], point["dbfs"]);
+        let plotted = ok(d, &[command.as_slice(), &["--plot", "map.png"]].concat());
+        assert_eq!(plotted, v);
+        let saved = fs::read(d.join("map.png")).unwrap();
+        fail(
+            d,
+            &[
+                args.as_slice(),
+                &["--page", "50000,0,1,1", "--plot", "map.png"],
+            ]
+            .concat(),
+        );
+        assert_eq!(fs::read(d.join("map.png")).unwrap(), saved);
+    }
+    let capped = ok(
+        d,
+        &[
+            "spectrogram",
+            "long.wav",
+            "--page",
+            "7,10,32,16",
+            "--budget",
+            "850",
+        ],
+    );
+    let received = capped["dbfs"].as_array().unwrap().len();
+    assert!(received > 0 && received < 32);
+    assert_eq!(capped["selection"]["windows"]["count"], received);
+    assert_eq!(capped["selection"]["windows"]["next"], 7 + received);
+    assert_eq!(capped["rows_omitted"], 32 - received);
+    let short = ok(d, &["spectrogram", "long.wav", "--page", "0,510,1,10"]);
+    assert_eq!(short["selection"]["bins"]["count"], 3);
+    assert_eq!(short["dbfs"][0].as_array().unwrap().len(), 3);
+    for page in [
+        "0,0,10",
+        "0,0,0,2",
+        "4,8,1024,16",
+        "0,-5,5,1",
+        "1,2,3,4,5",
+        "0,514,1,2",
+    ] {
+        fail(d, &["spectrogram", "long.wav", "--page", page]);
+    }
+    fail(
+        d,
+        &[
+            "spectrogram",
+            "long.wav",
+            "--page",
+            "0,0,1,1",
+            "--at",
+            "0",
+            "--hz",
+            "1000",
+        ],
+    );
+}
