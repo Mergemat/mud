@@ -16,7 +16,68 @@ void operator delete[](void* p) noexcept { ::operator delete(p); }
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "line %d: %s\n", __LINE__, #x); std::abort(); } } while(false)
 static bool near(float a, float b) { return std::fabs(a-b)<0.00001f; }
 
+
+template<class K>
+static void stft(bool swap, bool mono) {
+    constexpr int n = K::latencySamples;
+    constexpr int frames = 3*n + 109;
+    K k;
+    k.prepare(48000);
+    std::vector<float> l(frames), r(frames), dryL(frames), dryR(frames);
+    for(int i=0;i<frames;++i) {
+        dryL[i]=float((i*113)%131-65)*.01f;
+        dryR[i]=float((i*73)%89-44)*.02f;
+    }
+    auto before=allocations;
+    for(int block: {1,31,64,239,1024}) {
+        k.reset();
+        std::copy(dryL.begin(),dryL.end(),l.begin());
+        std::copy(dryR.begin(),dryR.end(),r.begin());
+        for(int i=0;i<frames;i+=block)
+            k.process(&l[i],mono ? nullptr : &r[i],std::min(block,frames-i),nullptr);
+        CHECK(k.faults==0 && allocations==before);
+        for(int i=0;i<frames;++i){
+            CHECK(near(l[i], i<n ? 0.f : (swap&&!mono?dryR:dryL)[i-n]));
+            if(!mono) CHECK(near(r[i],i<n?0.f:(swap?dryL:dryR)[i-n]));
+        }
+    }
+}
+
 int main() {
+    for(bool mono:{true,false}) {
+        stft<sidentity::Kernel>(false,mono);
+        stft<scross::Kernel>(true,mono);
+        stft<smax::Kernel>(false,mono);
+    }
+    {
+        sstate::Kernel k;
+        k.prepare(96000);
+        float l[2400],r[2400],ref[2400];
+        const auto before=allocations;
+        for(int trial=0;trial<2;++trial){
+            k.reset();
+            for (int i=0;i<2400;++i){ l[i]=.4f; r[i]=-.4f; }
+            k.process(l,r,2400,nullptr);
+            for (int i=0;i<2400;++i){
+                if (trial) CHECK(ref[i]==l[i]);
+                else ref[i]=l[i];
+                CHECK(near(l[i],-r[i]));
+            }
+            CHECK(l[350]>.2f && l[2100]<.01f);
+        }
+        CHECK(k.faults==0 && allocations==before);
+    }
+    {
+        sfault::Kernel k;
+        k.prepare(48000);
+        float x[512]={1};
+        k.process(x,nullptr,512,nullptr);
+        CHECK(k.faults>0);
+        for(float v:x)CHECK(std::isfinite(v));
+        k.reset();
+        CHECK(k.faults==0);
+    }
+
     constexpr auto infinity = std::numeric_limits<float>::infinity();
     {
         crossfeed::Kernel k;

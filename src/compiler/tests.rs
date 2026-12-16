@@ -368,6 +368,22 @@ fn native_kernel_contract() {
             ),
         ),
         ("bypass", process("output=input;")),
+        ("sidentity", patch("spectral 128 { mask = 1; }")),
+        (
+            "scross",
+            patch("spectral 512 { realOut = otherBinReal(bin); imagOut = otherBinImag(bin); }"),
+        ),
+        (
+            "sstate",
+            patch(
+                "state weight=1; spectral 256 { let initial=weight; weight=weight*0.85; mask=initial; }",
+            ),
+        ),
+        (
+            "sfault",
+            patch("spectral 128 {mask=binMag(bin/0)+otherBinMag(sqrt(-1));}"),
+        ),
+        ("smax", patch("spectral 8192 { mask=select(bin>=0,1,0); }")),
     ];
     let mut cpp = String::new();
     for (ns, source) in fixtures {
@@ -467,4 +483,86 @@ fn precise_edit_ranges() {
     assert_eq!(expr("s"), "(input +\n other) * .5");
     assert_eq!(expr("all"), "s");
     assert_eq!(expr("output"), "select(s == 0, 0, s)");
+}
+
+#[test]
+fn spectral_declarations_keep_units_and_sources() {
+    let c = compile_str(&patch(
+        r#"
+        param cutoff: Hz = 4200Hz in 100Hz..18000Hz;
+        state envelope = 0;
+        spectral 512 {
+            let phase = atan2(imag, real);
+            let active = frequency < cutoff && resolution > 0Hz;
+            let energy = max(magnitude, otherBinMag(bin+0.5));
+            envelope = lerp(envelope,energy,1-exp(-(hop/120ms)));
+            mask = select(active,1,clamp(envelope,0,1));
+        }"#,
+    ))
+    .unwrap();
+    assert_eq!(c.latency_samples, 512);
+    assert!(c.header.contains("latencySamples = 512;"));
+    assert!(c.observations.is_empty());
+    let rows = c.symbols.as_array().unwrap();
+    let row = |n: &str| rows.iter().find(|r| r["name"] == n).unwrap();
+    assert_eq!(row("mask")["kind"], "output");
+    assert_eq!(
+        row("mask")["deps"],
+        serde_json::json!(["active", "envelope"])
+    );
+    assert_eq!(
+        row("energy")["deps"],
+        serde_json::json!(["bin", "magnitude", "otherBinMag"])
+    );
+    assert_eq!(row("phase")["type"], "Float");
+    let basic = compile_str(&process("let bin = input; let mask = bin; output = mask;")).unwrap();
+    assert_eq!(basic.latency_samples, 0);
+    assert!(!basic.header.contains("struct Spectral"));
+    for n in [128, 256, 512, 1024, 2048, 4096, 8192] {
+        let c = compile_str(&patch(&format!(
+            "spectral {n} {{ realOut = real; imagOut = imag; }}"
+        )))
+        .unwrap();
+        assert_eq!(c.latency_samples, n);
+    }
+}
+#[test]
+fn spectral_programs_reject_inconsistent_io_and_out_of_domain_operations() {
+    for n in ["0", "64", "128.5", "300", "16384"] {
+        rejects(&patch(&format!("spectral {n} {{mask=1;}}")), "FFT_SIZE");
+    }
+    for (source, code) in [
+        (
+            "spectral 256 {mask=1;} process {output=input;}",
+            "DUPLICATE_PROCESS",
+        ),
+        (
+            "spectral 128 {mask=1;} spectral 128 {mask=1;}",
+            "DUPLICATE_PROCESS",
+        ),
+        ("buffer b=1s; spectral 128 { mask=1; }", "SPECTRAL"),
+        ("state bin=1; spectral 128 {mask=1;}", "RESERVED"),
+        ("spectral 128 { realOut=real; }", "MISSING_OUTPUT"),
+        ("spectral 128 { mask=1; mask=0; }", "DUPLICATE_OUTPUT"),
+        ("spectral 128 { mask=1; imagOut=imag; }", "DUPLICATE_OUTPUT"),
+        ("spectral 128 { realOut=real; mask=1; }", "DUPLICATE_OUTPUT"),
+        ("spectral 128 { imagOut=0; imagOut=0; }", "DUPLICATE_OUTPUT"),
+        ("spectral 128 { output=real; }", "SPECTRAL"),
+        ("spectral 128 { mask=frequency; }", "UNIT_MISMATCH"),
+        ("spectral 128 { mask=binMag(hop); }", "UNIT_MISMATCH"),
+        ("spectral 128 { mask=binMag(0,1); }", "ARITY"),
+        ("spectral 128 { mask=phasor(440Hz); }", "SPECTRAL"),
+        ("spectral 128 { mask=other; }", "SPECTRAL"),
+        ("spectral 128 { mask=input; }", "SPECTRAL"),
+        ("spectral 128 { observe x=real; mask=1; }", "SPECTRAL"),
+        ("spectral 128 { let otherImag=0; mask=1; }", "RESERVED"),
+        ("spectral 128 { let mask=1; }", "RESERVED"),
+        ("process {output=binMag(1);}", "UNKNOWN_FUNCTION"),
+    ] {
+        rejects(&patch(source), code);
+    }
+    let states = (0..65)
+        .map(|n| format!("state v{n}=0;\n"))
+        .collect::<String>();
+    rejects(&patch(&(states + "spectral 8192 {mask=1;}")), "STATE_LIMIT");
 }

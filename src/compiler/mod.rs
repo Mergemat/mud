@@ -33,6 +33,7 @@ pub struct Compiled {
     pub observations: Vec<String>,
     pub view: Option<PathBuf>,
     pub tail_seconds: f64,
+    pub latency_samples: usize,
     pub symbols: serde_json::Value,
 }
 
@@ -126,6 +127,7 @@ fn finish(ast: ast::Plugin) -> Result<Compiled> {
         observations: ir.observations,
         view: ast.view,
         tail_seconds: ast.tail_seconds.unwrap_or_default(),
+        latency_samples: ir.fft_size,
         symbols: serde_json::Value::Array(ir.symbols),
     })
 }

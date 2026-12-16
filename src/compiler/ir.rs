@@ -24,6 +24,7 @@ pub(super) enum Slot {
     Argument(usize),
     Temp(usize),
     Output,
+    Spectral(&'static str),
 }
 
 #[derive(Clone, Copy)]
@@ -50,6 +51,7 @@ pub(super) enum Op {
     Math(&'static str, Vec<Value>),
     Call(usize, Vec<Value>),
     Read(usize, Value),
+    BinRead(&'static str, Value),
     Phase(usize, Value),
 }
 pub(super) enum Inst {
@@ -59,6 +61,7 @@ pub(super) enum Inst {
     Observe(usize, Value),
     Return(Value),
     Output(Value),
+    BinOutput(&'static str, Value),
 }
 pub(super) struct Function {
     pub args: Vec<Type>,
@@ -67,6 +70,7 @@ pub(super) struct Function {
 }
 #[derive(Default)]
 pub(super) struct Program {
+    pub fft_size: usize,
     pub params: Vec<Param>,
     pub observations: Vec<String>,
     pub symbols: Vec<serde_json::Value>,

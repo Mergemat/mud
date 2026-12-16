@@ -26,6 +26,7 @@ fn var(v: Value) -> String {
         Slot::Argument(i) => format!("a{i}"),
         Slot::Temp(i) => format!("t{i}"),
         Slot::Output => "out".into(),
+        Slot::Spectral(raw) => format!("({raw})"),
     }
 }
 fn guarded(v: Value) -> String {
@@ -53,6 +54,17 @@ fn expression(op: &Op) -> String {
             "fn{i}({})",
             args.iter().copied().map(var).collect::<Vec<_>>().join(", ")
         ),
+        Op::BinRead(field, index) => {
+            let (component, which) = if let Some(f) = field.strip_prefix("other_") {
+                (f, "oppositeIndex")
+            } else {
+                (*field, "c")
+            };
+            format!(
+                "sp.read<&Spectral::Bin::{component}>({}, {which})",
+                guarded(*index)
+            )
+        }
         Op::Read(i, delay) => format!(
             "b{i}[c].read(double({}) * (double(sampleRate) * 0.001))",
             guarded(*delay)
@@ -92,6 +104,11 @@ fn instruction(out: &mut String, indent: &str, inst: &Inst) {
         ),
         Inst::Return(v) => format!("return {};", var(*v)),
         Inst::Output(v) => format!("const float out = {};", guarded(*v)),
+        Inst::BinOutput("mask", v) => format!(
+            "const float factor = {}; changed[c] = {{clean(current.r * factor), clean(current.i * factor)}};",
+            guarded(*v)
+        ),
+        Inst::BinOutput(field, v) => format!("changed[c].{field} = {};", guarded(*v)),
     };
     writeln!(out, "{indent}{code}").unwrap();
 }
@@ -99,13 +116,34 @@ fn instruction(out: &mut String, indent: &str, inst: &Inst) {
 pub(super) fn kernel(p: &Program) -> String {
     let mut out = String::with_capacity(PRELUDE.len() + 4000 + p.body.len() * 100);
     out.push_str(PRELUDE);
+    writeln!(
+        out,
+        "public:\n    static constexpr int latencySamples = {};\nprivate:",
+        p.fft_size
+    )
+    .unwrap();
     for (i, param) in p.params.iter().enumerate() {
         if param.smooth_ms > 0.0 {
             writeln!(out, "    Ramp ramp{i};").unwrap();
         }
     }
-    for (i, state) in p.states.iter().enumerate() {
-        writeln!(out, "    {} s{i}[2]{{}};", ctype(state.ty)).unwrap();
+    if p.fft_size != 0 {
+        out.push_str("    struct BinState {\n");
+        for (i, state) in p.states.iter().enumerate() {
+            let initial = literal(state.ty, state.value);
+            writeln!(
+                out,
+                "        {} s{i}[2]{{{initial},{initial}}};",
+                ctype(state.ty)
+            )
+            .unwrap();
+        }
+        out.push_str("    };\n");
+        out.push_str(include_str!("spectral.inc"));
+    } else {
+        for (i, state) in p.states.iter().enumerate() {
+            writeln!(out, "    {} s{i}[2]{{}};", ctype(state.ty)).unwrap();
+        }
     }
     for i in 0..p.buffers.len() {
         writeln!(out, "    Delay b{i}[2];").unwrap();
@@ -211,21 +249,59 @@ pub(super) fn kernel(p: &Program) -> String {
             instruction(&mut out, "            ", inst);
         }
     }
-    out.push_str(
-        r#"            const float x[2] = {left[frame], Stereo ? right[frame] : left[frame]};
+    if p.fft_size > 0 {
+        out.push_str(
+            r#"            const float dryL = clean(left[frame]);
+            const auto delayed = sp.advance(dryL, Stereo ? clean(right[frame]) : dryL);
+            audio[0][frame] = clean(delayed.r);
+            if constexpr (Stereo) audio[1][frame] = clean(delayed.i);
+            if (!sp.due()) continue;
+            sp.forward();
+            [[maybe_unused]] const float resolution = sampleRate / float(Spectral::n);
+            [[maybe_unused]] const float hopMs = float(Spectral::hop) * 1000.0f / sampleRate;
+            for (int k = 0; k < Spectral::bins; ++k) {
+                Spectral::Pair changed[2] {};
+                for (int c = 0; c < (Stereo ? 2 : 1); ++c) {
+                    const int oppositeIndex = Stereo ? 1 - c : 0;
+                    [[maybe_unused]] const auto& current = sp.source[k].channel[c];
+                    [[maybe_unused]] const auto& opposite = sp.source[k].channel[oppositeIndex];
+"#,
+        );
+        for i in 0..p.states.len() {
+            writeln!(
+                out,
+                "                    [[maybe_unused]] auto& s{i} = sp.states[k].s{i};"
+            )
+            .unwrap();
+        }
+        for inst in &p.body {
+            if !matches!(inst,Inst::Def(v,_) if v.rate!=Rate::Channel) {
+                instruction(&mut out, "                    ", inst);
+            }
+        }
+        out.push_str(
+            r#"                }
+                sp.pack(k, changed[0], changed[1]);
+            }
+            sp.inverse();
+"#,
+        );
+    } else {
+        out.push_str(
+            r#"            const float x[2] = {left[frame], Stereo ? right[frame] : left[frame]};
             for (int c = 0; c < (Stereo ? 2 : 1); ++c) {
                 [[maybe_unused]] const float in = x[c], other = x[1-c];
 "#,
-    );
-    for inst in &p.body {
-        match inst {
-            Inst::Def(v, _) if v.rate != Rate::Channel => continue,
-            _ => instruction(&mut out, "                ", inst),
-        }
-    }
-    out.push_str(r#"                audio[c][frame] = out;
+        );
+        for inst in &p.body {
+            match inst {
+                Inst::Def(v, _) if v.rate != Rate::Channel => continue,
+                _ => instruction(&mut out, "                ", inst),
             }
         }
+        out.push_str("                audio[c][frame] = out;\n            }\n");
+    }
+    out.push_str(r#"        }
     }
 
 public:
@@ -233,6 +309,9 @@ public:
         ready = false;
         sampleRate = static_cast<float>(std::isfinite(rate) && rate >= 1.0 && rate <= 768000.0 ? rate : 48000.0);
 "#);
+    if p.fft_size > 0 {
+        out.push_str("        sp.prepare();\n");
+    }
     for (i, duration) in p.buffers.iter().enumerate() {
         writeln!(
             out,
@@ -251,13 +330,17 @@ public:
             .unwrap();
         }
     }
-    for (i, state) in p.states.iter().enumerate() {
-        writeln!(
-            out,
-            "        s{i}[0] = s{i}[1] = {};",
-            literal(state.ty, state.value)
-        )
-        .unwrap();
+    if p.fft_size > 0 {
+        out.push_str("        sp.reset();\n");
+    } else {
+        for (i, state) in p.states.iter().enumerate() {
+            writeln!(
+                out,
+                "        s{i}[0] = s{i}[1] = {};",
+                literal(state.ty, state.value)
+            )
+            .unwrap();
+        }
     }
     for i in 0..p.buffers.len() {
         writeln!(out, "        for (auto& line : b{i}) line.reset();").unwrap();

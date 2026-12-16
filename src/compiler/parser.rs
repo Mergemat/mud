@@ -243,6 +243,7 @@ impl Parser {
             tail_seconds: None,
             view: None,
             process: None,
+            fft_size: 0,
         };
         self.parts(&mut plugin, reader, false)?;
         self.expect("}")?;
@@ -253,10 +254,10 @@ impl Parser {
                 .error("SYNTAX", "only one plugin may be declared"));
         }
         if plugin.process.is_none() {
-            return Err(plugin
-                .name
-                .span
-                .error("MISSING_PROCESS", "plugin needs a process block"));
+            return Err(plugin.name.span.error(
+                "MISSING_PROCESS",
+                "plugin needs a process or spectral block",
+            ));
         }
         Ok(plugin)
     }
@@ -415,12 +416,25 @@ impl Parser {
                         body,
                     });
                 }
-                "process" => {
+                "process" | "spectral" => {
                     if plugin.process.is_some() {
                         return Err(keyword.span.error(
                             "DUPLICATE_PROCESS",
-                            "plugin needs exactly one process block",
+                            "use one process or spectral block per plugin",
                         ));
+                    }
+                    if keyword.text == "spectral" {
+                        let size = self.literal(Some(Type::Float))?.value;
+                        if !(128.0..=8192.0).contains(&size)
+                            || size.fract() != 0.
+                            || !(size as usize).is_power_of_two()
+                        {
+                            return Err(keyword.span.error(
+                                "FFT_SIZE",
+                                "spectral requires a power of two from 128 to 8192",
+                            ));
+                        }
+                        plugin.fft_size = size as usize;
                     }
                     plugin.process = Some(self.body()?);
                 }

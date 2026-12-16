@@ -37,6 +37,7 @@ pub(super) struct Plugin {
     pub decls: Vec<Decl>,
     pub tail_seconds: Option<f64>,
     pub view: Option<PathBuf>,
+    pub fft_size: usize,
     pub process: Option<Vec<Stmt>>,
 }
 

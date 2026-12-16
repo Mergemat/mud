@@ -88,6 +88,7 @@ fn builtin(s: &str) -> Option<(&'static str, usize)> {
         ("cos", 1),
         ("tan", 1),
         ("atan", 1),
+        ("atan2", 2),
         ("exp", 1),
         ("exp2", 1),
         ("sqrt", 1),
@@ -137,8 +138,54 @@ fn host_parameter_id(name: &Name) -> Result<u32> {
     Ok(id)
 }
 
+// These names are reserved only in spectral processors. Their C++ spelling
+// is always selected here, never interpolated from user text.
+fn bin_variable(s: &str) -> Option<(&'static str, Type)> {
+    Some(match s {
+        "bin" => ("float(k)", Float),
+        "frequency" => ("float(k) * resolution", Hz),
+        "resolution" => ("resolution", Hz),
+        "hop" => ("hopMs", Ms),
+        "magnitude" => ("current.m", Float),
+        "real" => ("current.r", Float),
+        "imag" => ("current.i", Float),
+        "otherMagnitude" => ("opposite.m", Float),
+        "otherReal" => ("opposite.r", Float),
+        "otherImag" => ("opposite.i", Float),
+        _ => return None,
+    })
+}
+fn bin_function(s: &str) -> Option<&'static str> {
+    match s {
+        "binMag" => Some("m"),
+        "binReal" => Some("r"),
+        "binImag" => Some("i"),
+        "otherBinMag" => Some("other_m"),
+        "otherBinReal" => Some("other_r"),
+        "otherBinImag" => Some("other_i"),
+        _ => None,
+    }
+}
+fn bin_name(n: &Name) -> Result<()> {
+    let s = n.text.as_str();
+    if bin_variable(s).is_some()
+        || bin_function(s).is_some()
+        || matches!(s, "mask" | "realOut" | "imagOut")
+    {
+        Err(n
+            .span
+            .error("RESERVED", format!("'{s}' is reserved in spectral blocks")))
+    } else {
+        Ok(())
+    }
+}
+
 pub(super) fn lower(ast: &Plugin) -> Result<Program> {
-    let mut program = Program::default();
+    let spectral = ast.fft_size != 0;
+    let mut program = Program {
+        fft_size: ast.fft_size,
+        ..Program::default()
+    };
     let mut globals = Names::new();
     let mut host_ids = HashMap::new();
     let empty = BTreeSet::new();
@@ -147,6 +194,9 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
     for decl in &ast.decls {
         let name = decl.name();
         ensure_free(&globals, name, false)?;
+        if spectral {
+            bin_name(name)?;
+        }
         let (binding, kind, ty) =
             match decl {
                 Decl::Param {
@@ -204,6 +254,11 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
                     )
                 }
                 Decl::State { initial, .. } => {
+                    if spectral && program.states.len() >= 64 {
+                        return Err(name
+                            .span
+                            .error("STATE_LIMIT", "spectral supports 64 states per bin"));
+                    }
                     let slot = Slot::State(program.states.len());
                     program.states.push(*initial);
                     (
@@ -217,6 +272,12 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
                     )
                 }
                 Decl::Buffer { ms, .. } => {
+                    if spectral {
+                        return Err(name.span.error(
+                            "SPECTRAL",
+                            "time-domain buffers require process; use state for per-bin history",
+                        ));
+                    }
                     budget += f64::from(*ms);
                     if budget > 120_000.0 {
                         return Err(name.span.error(
@@ -309,6 +370,8 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
         program.functions[index].body = context.ops;
     }
     let mut context = Body::new(&globals, &program.functions, false);
+    context.spectral = spectral;
+    let mut bin_targets = 0u8;
     let mut written = vec![false; program.buffers.len()];
     let mut has_output = false;
     for stmt in ast.process.as_deref().unwrap_or_default() {
@@ -318,10 +381,19 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
         let mut kind = None;
         match stmt.kind {
             Statement::Let(ann) => {
+                if spectral {
+                    bin_name(name)?;
+                }
                 context.bind(name, value, ann)?;
                 kind = Some("let");
             }
             Statement::Observe => {
+                if spectral {
+                    return Err(at.error(
+                        "SPECTRAL",
+                        "sample taps require process; use the spectrum analyzer on spectral output",
+                    ));
+                }
                 context.free(name)?;
                 if program.observations.len() >= 128 {
                     return Err(
@@ -336,7 +408,32 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
                 program.observations.push(name.text.clone());
                 kind = Some("observe");
             }
+            Statement::Assign
+                if spectral && matches!(name.text.as_str(), "mask" | "realOut" | "imagOut") =>
+            {
+                expect_type(&stmt.expr.span, Float, value.ty)?;
+                let (bit, target) = match name.text.as_str() {
+                    "mask" => (1, "mask"),
+                    "realOut" => (2, "r"),
+                    _ => (4, "i"),
+                };
+                if bin_targets & bit != 0 || bin_targets == 1 || bit == 1 && bin_targets != 0 {
+                    return Err(at.error(
+                        "DUPLICATE_OUTPUT",
+                        "assign mask once or assign both realOut and imagOut",
+                    ));
+                }
+                bin_targets |= bit;
+                context.ops.push(Inst::BinOutput(target, value));
+                kind = Some("output");
+            }
             Statement::Assign if name.text == "output" => {
+                if spectral {
+                    return Err(at.error(
+                        "SPECTRAL",
+                        "assign mask = gainFactor; or assign realOut and imagOut",
+                    ));
+                }
                 if has_output {
                     return Err(
                         at.error("DUPLICATE_OUTPUT", "output must be assigned exactly once")
@@ -409,7 +506,13 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
         }
         context.deps.clear();
     }
-    if !has_output {
+    if spectral && !matches!(bin_targets, 1 | 6) {
+        return Err(ast.name.span.error(
+            "MISSING_OUTPUT",
+            "spectral needs mask, or both realOut and imagOut",
+        ));
+    }
+    if !has_output && !spectral {
         return Err(ast
             .name
             .span
@@ -490,6 +593,7 @@ struct Body<'a> {
     locals: Names,
     tap_names: BTreeSet<String>,
     pure: bool,
+    spectral: bool,
     ops: Vec<Inst>,
     deps: BTreeSet<String>,
     phases: usize,
@@ -502,6 +606,7 @@ impl<'a> Body<'a> {
             locals: Names::new(),
             tap_names: BTreeSet::new(),
             pure,
+            spectral: false,
             ops: vec![],
             deps: BTreeSet::new(),
             phases: 0,
@@ -552,6 +657,22 @@ impl<'a> Body<'a> {
                 self.deps.insert(name.to_owned());
             }
             return Ok(*value);
+        }
+        if self.spectral {
+            if let Some((raw, ty)) = bin_variable(name) {
+                self.deps.insert(name.to_owned());
+                return Ok(Value {
+                    ty,
+                    slot: Slot::Spectral(raw),
+                    rate: Rate::Channel,
+                });
+            }
+            if matches!(name, "input" | "other") {
+                return Err(at.error(
+                    "SPECTRAL",
+                    "use magnitude, real, imag or otherMagnitude for spectral input",
+                ));
+            }
         }
         let constant = |value| Value::constant(Literal { value, ty: Float });
         let slot = match name {
@@ -630,6 +751,21 @@ impl<'a> Body<'a> {
                 ))
             }
         };
+        if self.spectral {
+            if let Some(field) = bin_function(name) {
+                arity(1)?;
+                let index = self.expr(&args[0])?;
+                expect_type(&args[0].span, Float, index.ty)?;
+                self.deps.insert(name.to_owned());
+                return Ok(self.def(Float, Rate::Channel, Op::BinRead(field, index)));
+            }
+            if matches!(name, "read" | "write" | "phasor") {
+                return Err(at.error(
+                    "SPECTRAL",
+                    "use per-bin state for history in a spectral processor",
+                ));
+            }
+        }
         let Some((op, n)) = builtin(name) else {
             let Some(Binding::Function(idx)) = self.globals.get(name).copied() else {
                 return Err(at.error("UNKNOWN_FUNCTION", format!("unknown function '{name}'")));
