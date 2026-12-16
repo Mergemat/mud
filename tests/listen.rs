@@ -60,10 +60,10 @@ fn sample_gain_and_float_headroom() {
     );
     let (v, s) = clip(d, &["--preview", "--seconds", "0.5"]);
     assert_eq!(v["gain"], 1.);
-    assert!(s.chunks_exact(2).all(|lr| lr == [16384, -8192]));
+    assert!(s.as_chunks::<2>().0.iter().all(|lr| lr == &[16384, -8192]));
     let (v, s) = clip(d, &["--peak", "0.75", "--seconds", "0.25"]);
     assert_eq!(v["gain"], 1.5);
-    assert!(s.chunks_exact(2).all(|lr| lr == [24576, -12288]));
+    assert!(s.as_chunks::<2>().0.iter().all(|lr| lr == &[24576, -12288]));
     let (v, s) = clip(d, &["--preview", "--offset", "0.75"]);
     assert_eq!(v["frames"], 12000);
     assert!(v["gain_db"].as_f64().unwrap() < -6.);
@@ -111,13 +111,15 @@ fn resampling_is_centered_and_reads_neighbors() {
         );
         assert_eq!(s.len(), 2 * target / 5);
         let index = s
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .enumerate()
             .min_by_key(|(_, pair)| pair[1])
             .unwrap()
             .0;
         assert_eq!(index, target / 10);
-        assert!(s.chunks_exact(2).all(|lr| lr[0] == 8192));
+        assert!(s.as_chunks::<2>().0.iter().all(|lr| lr[0] == 8192));
     }
 }
 
