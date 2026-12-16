@@ -1296,3 +1296,91 @@ fn named_presets_and_mixed_rate_sweeps_match_independent_renders() {
         fail(d, &args);
     }
 }
+
+#[test]
+fn stereo_spectra_preserve_cancellation_and_keep_reference_bins_aligned() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let wav = |name: &str, polarity: f32| {
+        let mut out = hound::WavWriter::create(
+            d.join(name),
+            hound::WavSpec {
+                channels: 2,
+                sample_rate: 48000,
+                bits_per_sample: 32,
+                sample_format: hound::SampleFormat::Float,
+            },
+        )
+        .unwrap();
+        for i in 0..16384 {
+            let v = (std::f64::consts::TAU * i as f64 / 64.).sin() as f32 * 0.5;
+            out.write_sample(v).unwrap();
+            out.write_sample(v * polarity).unwrap();
+        }
+        out.finalize().unwrap();
+    };
+    wav("wet.wav", -1.);
+    wav("dry.wav", 1.);
+    let args = [
+        "spectrum",
+        "wet.wav",
+        "--against",
+        "dry.wav",
+        "--channel",
+        "stereo",
+        "--hz",
+        "750",
+    ];
+    let v = ok(d, &[&args[..], &["--full"]].concat());
+    assert_eq!(v["mono_null"], true);
+    assert!(v["mono_loss_db"].is_null());
+    assert_eq!(v["reference"]["mono_null"], false);
+    assert!((v["reference"]["mono_loss_db"].as_f64().unwrap()).abs() < 1e-6);
+    assert!((v["rl_phase_deg"].as_f64().unwrap() - 180.).abs() < 1e-6);
+    assert!((v["coherence"].as_f64().unwrap() - 1.).abs() < 1e-6);
+    assert!(v["delta_db"].as_f64().unwrap().abs() < 1e-6);
+    let result = invoke(d, &args);
+    assert!(result.status.success() && result.stdout.len() <= 1024);
+    let compact: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(compact["mono_null"], true);
+    let table = plain(d, &args);
+    assert!(
+        table.contains("180.00") && table.contains("null"),
+        "{table}"
+    );
+    let mut sweep = args;
+    *sweep.last_mut().unwrap() = "750,16000";
+    let result = ok(
+        d,
+        &[&sweep[..], &["--full", "--plot", "phase.svg"]].concat(),
+    );
+    assert!(
+        fs::read_to_string(d.join("phase.svg"))
+            .unwrap()
+            .contains("Phase difference")
+    );
+    assert_eq!(result["points"][0]["mono_null"], true);
+    assert_eq!(result["points"][0]["reference"]["mono_null"], false);
+    assert_eq!(result["rl_phase_deg"].as_array().unwrap().len(), 2049);
+    let map = ok(
+        d,
+        &[
+            "spectrogram",
+            "wet.wav",
+            "--channel",
+            "stereo",
+            "--at",
+            "0.1",
+            "--hz",
+            "750",
+            "--full",
+            "--fields",
+            "points.0.dbfs",
+        ],
+    );
+    assert!((map["points.0.dbfs"].as_f64().unwrap() + 6.020599913).abs() < 1e-5);
+    let mut compact_args = args;
+    *compact_args.last_mut().unwrap() = "750,3000";
+    let response = invoke(d, &[&compact_args[..], &["--budget", "128"]].concat());
+    assert!(response.status.success() && response.stdout.len() <= 128);
+}

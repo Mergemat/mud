@@ -194,6 +194,7 @@ enum Action {
         /// Query the nearest bins to these frequencies
         #[arg(long, value_delimiter = ',')]
         hz: Vec<f64>,
+        /// left, right, or stereo for cross-channel phase, coherence and mono loss
         #[arg(long, default_value = "left")]
         channel: String,
         /// Write a labeled PNG or SVG summary
@@ -214,6 +215,7 @@ enum Action {
         /// Frequencies to look up at each time
         #[arg(long, value_delimiter = ',')]
         hz: Vec<f64>,
+        /// left, right, or stereo for the average of both channel powers
         #[arg(long, default_value = "left")]
         channel: String,
         /// Write a labeled PNG or SVG summary
@@ -518,20 +520,41 @@ fn with_plot(
     if !hz.is_empty() {
         let step = bins["bin_hz"].as_f64().context("missing bin width")?;
         let count = bins["hz"].as_array().context("no spectral data")?.len();
-        let mut points=hz.iter().map(|&freq|{
-            let i=((freq/step).round() as usize).min(count-1);
-            let mut p=json!({"requested_hz":freq,"bin":i});
-            for key in ["hz","dbfs","hold_dbfs","magnitude_db","phase_deg","group_delay_samples"]{
-                if let Some(Value::Array(values))=bins.get(key) {p[key]=values[i].clone();}
-            }
-            if let Some(reference)=bins.get("reference") {
-                let a=p["dbfs"].as_f64();
-                let b=reference["dbfs"][i].as_f64();
-                p["reference"]=json!({"hz":reference["hz"][i],"dbfs":b,"hold_dbfs":reference["hold_dbfs"][i]});
-                p["delta_db"]=json!(a.zip(b).map(|(a,b)|a-b));
+        let point = |row: &Value, i: usize| {
+            let mut p = json!({});
+            for &key in [
+                "hz",
+                "dbfs",
+                "hold_dbfs",
+                "magnitude_db",
+                "phase_deg",
+                "group_delay_samples",
+            ]
+            .iter()
+            .chain(lab::STEREO_FIELDS)
+            {
+                if let Some(Value::Array(values)) = row.get(key) {
+                    p[key] = values[i].clone();
+                }
             }
             p
-        }).collect::<Vec<_>>();
+        };
+        let mut points = hz
+            .iter()
+            .map(|&freq| {
+                let i = ((freq / step).round() as usize).min(count - 1);
+                let mut p = point(&bins, i);
+                p["requested_hz"] = json!(freq);
+                p["bin"] = json!(i);
+                if let Some(reference) = bins.get("reference") {
+                    p["reference"] = point(reference, i);
+                    let a = p["dbfs"].as_f64();
+                    let b = p["reference"]["dbfs"].as_f64();
+                    p["delta_db"] = json!(a.zip(b).map(|(a, b)| a - b));
+                }
+                p
+            })
+            .collect::<Vec<_>>();
         if points.len() == 1 {
             // Keep the one-bin scalar contract used in plug-in tests.
             let p = points.pop().unwrap();
@@ -721,12 +744,17 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             channel: ch,
             plot,
         } => {
+            let measure = |a: &Audio| match ch.as_str() {
+                "stereo" => lab::stereo_spectrum(&a.left, &a.right, a.rate, *fft),
+                "left" | "right" => lab::spectrum(channel(a, ch)?, a.rate, *fft),
+                _ => bail!("spectrum channel must be left, right or stereo"),
+            };
             let a = Audio::read(file)?;
-            let mut v = lab::spectrum(channel(&a, ch)?, a.rate, *fft)?;
+            let mut v = measure(&a)?;
             if let Some(path) = against {
                 let b = Audio::read(path)?;
                 ensure!(b.rate == a.rate, "reference must have the same sample rate");
-                let mut reference = lab::spectrum(channel(&b, ch)?, b.rate, *fft)?;
+                let mut reference = measure(&b)?;
                 reference["source"] = json!(path);
                 if let Some(dest) = plot {
                     protect(path, dest)?;
@@ -745,12 +773,17 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             plot,
         } => {
             let a = Audio::read(file)?;
-            let signal = channel(&a, ch)?;
+            let (signal, right) = if ch == "stereo" {
+                (&a.left[..], Some(&a.right[..]))
+            } else {
+                (channel(&a, ch)?, None)
+            };
             let v = lab::time_map(
                 signal,
                 a.rate,
                 *fft,
                 lab::TimeQuery {
+                    right,
                     hop: *hop,
                     at,
                     hz,
@@ -758,7 +791,7 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
                 },
             )?;
             with_plot(v, &[], file, ch, plot.as_deref(), |file, v, ch, path| {
-                plots::spectrogram(file, v, ch, path, signal)
+                plots::spectrogram(file, v, ch, path, signal, right)
             })?
         }
         Harmonics {

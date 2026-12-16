@@ -4,6 +4,7 @@ use crate::audio::{Audio, write_file};
 mod change;
 pub use change::comparison;
 mod heatmap;
+mod spatial;
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use heatmap::Heatmap;
@@ -353,7 +354,7 @@ pub fn spectrum(file: &Path, v: &Value, ch: &str, dest: &Path) -> Result<()> {
             metric(&v["peak_hz"]),
             metric(&v["peak_dbfs"])
         ),
-        722,
+        if ch == "stereo" { 1434 } else { 722 },
     );
     let nyq = num(&v["sample_rate"]) / 2.;
     let max = [&v["hold_dbfs"], &reference["dbfs"]]
@@ -464,6 +465,9 @@ pub fn spectrum(file: &Path, v: &Value, ch: &str, dest: &Path) -> Result<()> {
         MUTED,
         "end",
     );
+    if ch == "stereo" {
+        spatial::draw(&mut fig, v, nyq)?;
+    }
     fig.finish(dest)
 }
 fn range(values: &[Value], min_span: f64) -> (f64, f64) {
@@ -552,7 +556,14 @@ fn heat(x: f64) -> [u8; 3] {
     let i = (f as usize).min(C.len() - 2);
     std::array::from_fn(|j| (C[i][j] + (C[i + 1][j] - C[i][j]) * (f - i as f64)).round() as u8)
 }
-pub fn spectrogram(file: &Path, v: &Value, ch: &str, dest: &Path, signal: &[f32]) -> Result<()> {
+pub fn spectrogram(
+    file: &Path,
+    v: &Value,
+    ch: &str,
+    dest: &Path,
+    signal: &[f32],
+    right: Option<&[f32]>,
+) -> Result<()> {
     let rows = array(&v["dbfs"]);
     let bins = num(&v["bins"]) as usize;
     let nyq = num(&v["sample_rate"]) * 0.5;
@@ -577,19 +588,21 @@ pub fn spectrogram(file: &Path, v: &Value, ch: &str, dest: &Path, signal: &[f32]
         ceiling: 0,
     };
     let covered = (rows.len() - 1) * num(&v["hop"]) as usize + num(&v["window_frames"]) as usize;
-    let max = signal[..covered]
-        .iter()
+    let samples = |a: usize, b: usize| {
+        signal[a..b]
+            .iter()
+            .chain(right.map(|r| &r[a..b]).unwrap_or_default().iter())
+    };
+    let max = samples(0, covered)
         .fold(0f64, |m, x| m.max(x.abs() as f64))
         .max(1e-8);
     let mut wave = String::new();
     for i in 0..w {
         let a = covered * i / w;
         let b = (covered * (i + 1) / w).max(a + 1);
-        let (min, maxi) = signal[a..b]
-            .iter()
-            .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &v| {
-                (lo.min(v), hi.max(v))
-            });
+        let (min, maxi) = samples(a, b).fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &v| {
+            (lo.min(v), hi.max(v))
+        });
         let _ = write!(
             wave,
             "M{} {:.1}V{:.1}",

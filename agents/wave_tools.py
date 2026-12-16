@@ -175,12 +175,13 @@ tool("compare", "Compare two WAVs", "Compare equal-length WAVs at one rate. Get 
      ["a", "b"],
      dict(difference_rms="number", difference_dbfs=MEASUREMENT, correlation=MEASUREMENT, match_gain_db=MEASUREMENT,
           changes="object", spectral_change="object", detail="object", points="array"))
-tool("spectrum", "Measure a spectrum", "Average and maximum hold per bin. Set hz for one frequency, or against for an aligned reference page and optional overlay.",
+tool("spectrum", "Measure a spectrum", "Average and maximum hold per bin. Set hz for a frequency, against for a reference, channel=stereo for R−L phase, coherence and mono loss.",
      dict(path=WAV, against=dict(WAV, description="Reference WAV at the same rate."),
-          fft=dict(FFT, default=4096), channel=CHANNEL, hz=HZ, **BINS),
-     ["path"], dict(hz=BIN_DATA, dbfs=BIN_DATA, hold_dbfs=BIN_DATA, reference="object", summary="object"))
+          fft=dict(FFT, default=4096), channel=dict(CHANNEL, enum=["left", "right", "stereo"]), hz=HZ, **BINS),
+     ["path"], dict(hz=BIN_DATA, dbfs=BIN_DATA, hold_dbfs=BIN_DATA, reference="object", summary="object", stereo="object",
+                   mono_loss_db=BIN_DATA, coherence=BIN_DATA, rl_phase_deg=BIN_DATA))
 tool("spectrogram", "Measure a spectrogram", "Get a dBFS page [window][bin], or supply at and hz for up to 64 time × frequency points. Check covered for gaps.",
-     dict(path=WAV, channel=CHANNEL, fft=dict(FFT, default=1024), at=TIMES, hz=FREQUENCIES,
+     dict(path=WAV, channel=dict(CHANNEL, enum=["left", "right", "stereo"]), fft=dict(FFT, default=1024), at=TIMES, hz=FREQUENCIES,
           hop=integer("Step in samples. Defaults to FFT/4, raised for large grids.", 1, cli.MAX_FRAMES),
           start_window=integer("First time window, zero-based.", 0, cli.MAX_CELLS, 0),
           max_windows=integer("Maximum time windows to return.", 1, 12, 2), **BINS),

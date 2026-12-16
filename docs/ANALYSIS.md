@@ -98,7 +98,7 @@ only the requested numbers. Select up to 64 instants, in seconds, inside the fil
 ```
 
 Spectrum, spectrogram, response and harmonics default to the left channel.
-Use `--channel right` to inspect the other. FFT sizes must be powers of two
+Use `--channel right` to inspect the other. Use `--channel stereo` for channel power averaging in `spectrum` and `spectrogram`. FFT sizes must be powers of two
 from 16 through 262144. The frequency grid includes both 0 Hz and Nyquist.
 Bin spacing is sample rate divided by FFT size. `--hz` returns the nearest
 bin with both requested and measured frequencies. With several frequencies
@@ -229,3 +229,32 @@ at 44.1, 48 and 96 kHz, integrated loudness differed by at most 0.023 LU.
 On the tapered quarter-rate intersample test the maximum true-peak difference
 was 0.034 dB. These figures apply to the specified fixtures. They do not
 certify a broadcast meter or constrain arbitrary signals.
+
+## Which frequencies cancel in mono?
+
+```sh
+wave spectrum wet.wav --channel stereo --fft 8192 --hz 80,440,6000
+wave spectrum wet.wav --channel stereo --against dry.wav --plot spatial.png
+wave spectrum wet.wav --channel stereo --fields stereo.worst_fold
+wave spectrogram wet.wav --channel stereo --at 0.5 --hz 17000
+```
+
+`wave audition` uses stereo power for both frequency plots. A right-only event and a pair of opposite-polarity tones remain visible. The waveform above the heatmap spans the minimum and maximum of either channel. The same bins underlie the CLI, charts and MCP pages.
+
+For each window, let L and R be the complex coefficients at the same frequency. Average channel power is (abs(L)² + abs(R)²)/2. Each bin's hold uses the largest such power over windows. The interval, FFT, level calibration, DC and Nyquist conventions follow the single-channel measurement.
+
+`spectrum --channel stereo` also reports the following values.
+
+| Field | Definition |
+| --- | --- |
+| `left_dbfs`, `right_dbfs` | Levels of L and R separately |
+| `mid_dbfs`, `side_dbfs` | Levels of M = (L + R)/2 and S = (L − R)/2 |
+| `rl_phase_deg` | Argument of the summed cross-spectrum Σ conj(L) R in degrees. A lagging right channel has negative phase until the wrap. At cancellation, ±180° describe the same direction. |
+| `coherence` | Magnitude squared of the summed cross-spectrum divided by (Σ abs(L)²)(Σ abs(R)²). 0 through 1. At least two complete FFT lengths of input are required to report this estimate. Overlapping windows are dependent, so short estimates can be biased high. |
+| `mono_loss_db` | 10 log10(Σ (abs(M)² + abs(S)²) / Σ abs(M)²). Identical channels lose 0 dB. A single active channel loses 3.0103 dB. |
+| `mono_null` | True for an active stereo bin whose mono power fraction is at or below 10⁻²⁴. Loss is then undefined. |
+| `stereo.worst_fold` | Bin with greatest loss above the larger of −120 dBFS or 60 dB below the main peak. This gate also controls visibility on the lower three plots. |
+
+Phase and coherence require both channel levels to reach −144 dBFS. A zero or negligible cross-spectrum has no meaningful phase. Magnitude-squared coherence measures consistency over windows. A polarity inversion can be perfectly coherent. Stereo power below −144 dBFS has no reported fold loss. Undefined numbers are JSON null. Read `mono_null` to distinguish cancellation from silence. At several frequencies the values are under `points`. A single `--hz` selects scalars. Remove `--hz` and use `--save all.json` to keep all the bins.
+
+Plots scale the mono-loss axis to 3, 6, 12 or 24 dB and name the largest loss even beyond the drawn range. The phase panel uses unconnected dots to avoid lines across wraps. Dots fade when coherence is low. An overlaid reference appears in the top graph. The lower graphs measure the first file only.

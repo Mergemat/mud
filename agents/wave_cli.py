@@ -70,8 +70,13 @@ def _run(argv, request, cancelled):
     out, err = bytearray(), bytearray()
     with proc, selectors.DefaultSelector() as poll:
         try:
-            # A full 262144-point overlay holds six arrays before paging.
-            limit_mb = 24 if argv[0] == "spectrum" and "--against" in argv else 12
+            # A full stereo spectrum holds 11 arrays per track before paging.
+            limit_mb = 12
+            if argv[0] == "spectrum":
+                if "--channel" in argv and argv[argv.index("--channel") + 1] == "stereo":
+                    limit_mb = 34
+                if "--against" in argv:
+                    limit_mb *= 2
             poll.register(proc.stdout, selectors.EVENT_READ, (out, limit_mb * 1024 * 1024))
             poll.register(proc.stderr, selectors.EVENT_READ, (err, 256 * 1024))
             if data:

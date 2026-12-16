@@ -1,6 +1,6 @@
 //! Bounded reports derived from the same FFTs as the detailed measurements.
 
-use super::{Complex64, DIAGNOSTIC_EDGES_HZ, PI, Value, amplitude, db, json};
+use super::{DIAGNOSTIC_EDGES_HZ, PI, Value, amplitude, db, json};
 
 const MAX_ITEMS: usize = 8;
 
@@ -237,13 +237,12 @@ impl Timeline {
     }
 
     /// Produce the original amplitude row while reusing its squared magnitudes.
-    pub(super) fn row(&mut self, bins: &[Complex64], amplitudes: bool) -> Value {
+    pub(super) fn row(&mut self, bins: &[f64], amplitudes: bool) -> Value {
         let grid = &self.grid;
         let last = bins.len() - 1;
         let mut row = Vec::with_capacity(if amplitudes { bins.len() } else { 0 });
         let mut frame = Frame::default();
-        for (k, z) in bins.iter().enumerate() {
-            let raw = z.norm_sqr();
+        for (k, &raw) in bins.iter().enumerate() {
             self.pooled[k] += raw;
             let power = sided(k, last) * raw;
             frame.power += power;
@@ -260,8 +259,8 @@ impl Timeline {
         if frame.power > 0. {
             frame.centroid *= grid.bin_hz / frame.power;
             let inv = 1. / frame.power;
-            for (k, (z, prev)) in bins.iter().zip(&mut self.previous).enumerate() {
-                let fraction = sided(k, last) * z.norm_sqr() * inv;
+            for (k, (&raw, prev)) in bins.iter().zip(&mut self.previous).enumerate() {
+                let fraction = sided(k, last) * raw * inv;
                 frame.distance += (fraction - *prev).abs();
                 *prev = fraction;
             }

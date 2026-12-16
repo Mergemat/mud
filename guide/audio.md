@@ -1,6 +1,6 @@
 # Audio
 
-Start with `wave audition FILE` (substitute the entry path). This runs a ten-second demo or `--input source.wav` and compensates declared processing latency. Each pass gets a new directory. Listen to `clip.wav` for dry then level-matched wet around the largest residual. Open `spectrum.png` for reference versus effect, `time.png` for a spectrogram with event markers, `levels.png` for both channels or `change.png` for continuous stereo Δ dB and a time–frequency map of B−A. `report.json` records measurements and settings. Use `--out` with a new or empty directory.
+Start with `wave audition FILE` (substitute the entry path). This runs a ten-second demo or `--input source.wav` and compensates declared processing latency. Each pass gets a new directory. Listen to `clip.wav` for dry then level-matched wet around the largest residual. Open `spectrum.png` for reference versus effect, stereo phase, coherence and mono loss, `time.png` for a stereo spectrogram with event markers, `levels.png` for both channels or `change.png` for continuous stereo Δ dB and a time–frequency map of B−A. `report.json` records measurements and settings. Use `--out` with a new or empty directory.
 
 Every standalone measurement accepts `--plot figure.png` or `--plot figure.svg`. Ask `wave describe NAME` about its units and output fields. Default text is bounded to 1 KiB. `wave focus wet.wav --low 3000 --high 7000 --offset 0.4 --seconds 0.5 --out s.wav` isolates a frequency range for listening and reports the retained energy. Its FFT mask has a four-bin transition on each side.
 
@@ -15,11 +15,13 @@ wave listen out/matched.wav --offset 1 --seconds 3 --out out/clip.wav
 wave render FILE --signal sine --freq 1000 --amp 0.25 --out out/tone.wav
 wave harmonics out/tone.wav --freq 1000
 wave spectrum out/tone.wav --hz 3000
-wave spectrum out/wet.wav --against out/dry.wav --hz 3000,16000 --plot out/fft.png
+wave spectrum out/wet.wav --channel stereo --against out/dry.wav --hz 3000,16000 --plot out/fft.png
 wave spectrogram out/wet.wav --at 0.5,1.25 --hz 3000,16000 --plot out/time.png
 wave response FILE --hz 1000
 wave bench FILE --rate 48000 --block 128 --automate
 ```
+
+`spectrum` and `spectrogram` accept `--channel stereo` to average power across both channels. The default is left. For phase issues, use `wave spectrum file.wav --channel stereo --hz 80,440,5000`. `rl_phase_deg` is R−L, `coherence` is magnitude squared. Low coherence makes phase hard to interpret. `mono_loss_db` measures loss when listening to (L+R)/2. `mono_null` flags cancellation. Query `--fields stereo.worst_fold` for the worst bin above the signal gate.
 
 Read a precise spot with `--fields points.0.time_s,points.0.hz,points.0.dbfs`. Spectrogram points are the nearest measured cells, in time then frequency order. Check `covered` when windows are sparse. `analyze --at` returns local peak, RMS, correlation, width and trailing 400 ms LUFS over time. Use `--fields history.loudest_momentary` for the loudest window.
 

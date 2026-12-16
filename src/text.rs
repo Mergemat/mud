@@ -429,6 +429,11 @@ pub fn format(action: &Action, v: &Value, fields: Option<&str>, full: bool) -> S
             metrics(v, false)
         ),
         Spectrum { .. } | Response { .. } if v["points"].is_array() => frequency_rows(v),
+        Spectrum { hz, .. }
+            if hz.len() == 1 && (v["stereo"].is_object() || v["reference"].is_object()) =>
+        {
+            frequency_rows(v)
+        }
         Spectrum { hz, .. } if hz.len() == 1 => format!(
             "{}  {} Hz  {} dBFS  bin {}  requested {} Hz  Δ {} Hz",
             s("channel"),
@@ -610,6 +615,7 @@ fn metrics(v: &Value, brief: bool) -> String {
 }
 fn frequency_rows(v: &Value) -> String {
     let transfer = v.get("phase_deg").is_some();
+    let spatial = v["stereo"].is_object();
     let mut out = format!(
         "{}  Δ {} Hz\nrequested Hz    bin Hz  {}",
         val(v, "channel"),
@@ -622,7 +628,15 @@ fn frequency_rows(v: &Value) -> String {
             " avg dBFS  hold dBFS"
         }
     );
-    for p in array(&v["points"]) {
+    if spatial {
+        out.push_str("     R−L °     coh²  mono loss dB");
+    }
+    let rows = if v["points"].is_array() {
+        array(&v["points"])
+    } else {
+        std::slice::from_ref(v)
+    };
+    for p in rows {
         let _ = write!(
             out,
             "\n{:>12} {:>9}",
@@ -643,6 +657,19 @@ fn frequency_rows(v: &Value) -> String {
                 " {:>10} {:>7}",
                 decimal(&p["reference"]["dbfs"], 3),
                 decimal(&p["delta_db"], 2)
+            );
+        }
+        if spatial {
+            let _ = write!(
+                out,
+                " {:>9} {:>8} {:>10}",
+                decimal(&p["rl_phase_deg"], 2),
+                decimal(&p["coherence"], 4),
+                if p["mono_null"] == true {
+                    "null".to_owned()
+                } else {
+                    decimal(&p["mono_loss_db"], 3)
+                }
             );
         }
     }
@@ -684,6 +711,25 @@ fn spectrum(v: &Value) -> String {
         decimal(&summary["rolloff_95_hz"], 1),
         decimal(&summary["flatness"], 5)
     );
+    if v["stereo"].is_object() {
+        let p = &v["stereo"]["worst_fold"];
+        if p.is_object() {
+            let loss = if p["mono_null"] == true {
+                "null".to_owned()
+            } else {
+                format!("{} dB", decimal(&p["mono_loss_db"], 2))
+            };
+            let _ = write!(
+                out,
+                "\nworst fold {loss} at {} Hz  {} dBFS  R−L {}°  coh² {}  gate {} dBFS",
+                decimal(&p["hz"], 2),
+                decimal(&p["dbfs"], 1),
+                decimal(&p["rl_phase_deg"], 2),
+                decimal(&p["coherence"], 4),
+                decimal(&v["stereo"]["gate_dbfs"], 1)
+            );
+        }
+    }
     let edges = array(&summary["band_edges_hz"]);
     let _ = write!(out, "\nband Hz / power");
     for (e, p) in edges.windows(2).zip(array(&summary["band_power_pct"])) {
@@ -1014,6 +1060,19 @@ fn audition(v: &Value) -> String {
             signed(&change["relative_db"]),
             signed(&d["worst_width"]["delta"]),
             time(&d["worst_width"])
+        );
+    }
+    if let Some(worst) = v["stereo"]["worst_fold"].as_object() {
+        let loss = if worst["mono_null"] == true {
+            "null".to_owned()
+        } else {
+            format!("{} dB", decimal(&worst["mono_loss_db"], 2))
+        };
+        let _ = write!(
+            out,
+            "\nworst mono fold {loss} at {} Hz  gate {} dBFS",
+            decimal(&worst["hz"], 2),
+            decimal(&v["stereo"]["gate_dbfs"], 2)
         );
     }
     let _ = write!(out, "\nwet  {}", metrics(&cmp["b"], true));

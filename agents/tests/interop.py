@@ -313,6 +313,16 @@ async def exercise(client, root, live, all_tools):
         assert render["faults"] == 0 and render["frames"] == 4800
         assert math.isclose(stats["peak"], 0.25, abs_tol=1e-6)
         assert abs(spectrum["peak_hz"] - 1000) < 0.1
+        spatial = await call("spectrum", path=wet, against=dry, channel="stereo", fft=1024,
+                             hz=1000, fields=["coherence", "mono_loss_db", "reference.rl_phase_deg"])
+        assert abs(spatial["coherence"] - 1) < 1e-5 and abs(spatial["mono_loss_db"]) < 1e-6
+        assert abs(spatial["reference.rl_phase_deg"]) < 1e-5
+        page = await call("spectrum", path=wet, channel="stereo", fft=1024, start_bin=21, max_bins=3,
+                          fields=["coherence", "hz"])
+        assert len(page["coherence"]) == len(page["hz"]) == 3
+        assert abs(page["coherence"][0] - 1) < 1e-6
+        cells = await call("spectrogram", path=wet, channel="stereo", at=[.05], hz=[1000])
+        assert cells["points"][0]["covered"]
         assert math.isclose(response["magnitude_db"], 20 * math.log10(0.5), abs_tol=1e-5)
         assert bench["iterations"] == 100 and bench["faults"] == 0 and bench["callback_ns"]["p50"] > 0
         (root.parent / "private.wave").write_text("state hidden = 0;")

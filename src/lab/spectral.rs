@@ -12,6 +12,9 @@ use super::{check_finite, check_rate, db};
 
 #[path = "spectral_reports.rs"]
 mod reports;
+#[path = "stereo.rs"]
+mod stereo;
+pub use stereo::STEREO_FIELDS;
 #[path = "spectral_response.rs"]
 mod transfer;
 
@@ -50,6 +53,17 @@ impl Transform {
     fn run(&mut self) {
         self.fft
             .process_with_scratch(&mut self.bins, &mut self.scratch);
+    }
+
+    fn stereo(&mut self, left: &[f32], right: &[f32], window: &[f64], start: usize) {
+        for (i, &w) in window.iter().enumerate() {
+            self.bins[i] = Complex64::new(
+                f64::from(left[start + i]) * w,
+                f64::from(right[start + i]) * w,
+            );
+        }
+        self.bins[window.len()..].fill(Complex64::default());
+        self.run();
     }
 
     fn mono(&mut self, frame: &[f32], window: &[f64]) {
@@ -100,14 +114,7 @@ pub(super) fn summary(left: &[f32], right: &[f32], rate: u32) -> Option<Summary>
     let mut fft = Transform::new(size);
     let mut power = vec![0.; size / 2 + 1];
     for start in starts(left.len(), width) {
-        for (i, &w) in window.iter().enumerate() {
-            fft.bins[i] = Complex64::new(
-                f64::from(left[start + i]) * w,
-                f64::from(right[start + i]) * w,
-            );
-        }
-        fft.bins[width..].fill(Complex64::default());
-        fft.run();
+        fft.stereo(left, right, &window, start);
         power[0] += fft.bins[0].norm_sqr();
         power[size / 2] += fft.bins[size / 2].norm_sqr();
         for (i, p) in power.iter_mut().enumerate().take(size / 2).skip(1) {
@@ -163,6 +170,21 @@ fn interpolate_hann(l: f64, m: f64, r: f64, level: f64) -> (f64, f64) {
 /// One-sided, coherent-gain-corrected RMS of per-window peak amplitudes.
 /// The peak estimate interpolates an isolated sinusoid's Hann main lobe.
 pub fn spectrum(samples: &[f32], rate: u32, fft_size: usize) -> Result<Value> {
+    spectrum_impl(samples, None, rate, fft_size)
+}
+
+pub fn stereo_spectrum(left: &[f32], right: &[f32], rate: u32, fft_size: usize) -> Result<Value> {
+    ensure!(left.len() == right.len(), "mismatched channel lengths");
+    check_finite(right)?;
+    spectrum_impl(left, Some(right), rate, fft_size)
+}
+
+fn spectrum_impl(
+    samples: &[f32],
+    right: Option<&[f32]>,
+    rate: u32,
+    fft_size: usize,
+) -> Result<Value> {
     validate(samples, rate, fft_size)?;
     let width = fft_size.min(samples.len());
     let window = hann(width);
@@ -171,12 +193,22 @@ pub fn spectrum(samples: &[f32], rate: u32, fft_size: usize) -> Result<Value> {
     let mut powers = vec![0.; fft_size / 2 + 1];
     let mut maxima = vec![0.0_f64; powers.len()];
     let mut windows = 0usize;
+    let mut spatial = right.map(|r| (r, vec![stereo::Bin::default(); powers.len()]));
     for start in starts(samples.len(), width) {
-        fft.mono(&samples[start..start + width], &window);
-        for ((power, maximum), z) in powers.iter_mut().zip(&mut maxima).zip(&fft.bins) {
-            let magnitude = z.norm_sqr();
-            *power += magnitude;
-            *maximum = maximum.max(magnitude);
+        if let Some((r, bins)) = &mut spatial {
+            fft.stereo(samples, r, &window, start);
+            for (k, bin) in bins.iter_mut().enumerate() {
+                let magnitude = bin.push(fft.bins[k], fft.bins[(fft_size - k) % fft_size]);
+                powers[k] += magnitude;
+                maxima[k] = maxima[k].max(magnitude);
+            }
+        } else {
+            fft.mono(&samples[start..start + width], &window);
+            for ((power, maximum), z) in powers.iter_mut().zip(&mut maxima).zip(&fft.bins) {
+                let magnitude = z.norm_sqr();
+                *power += magnitude;
+                *maximum = maximum.max(magnitude);
+            }
         }
         windows += 1;
     }
@@ -212,13 +244,17 @@ pub fn spectrum(samples: &[f32], rate: u32, fft_size: usize) -> Result<Value> {
         .enumerate()
         .map(|(i, max)| db(amplitude(max.sqrt(), i, fft_size, coherent_sum)))
         .collect();
-    Ok(json!({
+    let mut v = json!({
         "sample_rate": rate, "fft_size": fft_size, "bin_hz": bin_hz,
         "window": "hann", "window_frames": width, "windows": windows,
         "frames_used": samples.len(), "hz": hz, "dbfs": dbfs,
         "hold_dbfs":hold,"peak_bin": (peak_level > 0.).then_some(peak),
         "peak_hz": peak_hz, "peak_dbfs": db(peak_level), "summary": report
-    }))
+    });
+    if let Some((_, bins)) = spatial {
+        stereo::report(&mut v, &bins, fft_size, coherent_sum, windows);
+    }
+    Ok(v)
 }
 
 /// A regular, full-window STFT for visualizations. No implicit time-axis thinning.
@@ -240,6 +276,8 @@ pub fn spectrogram(samples: &[f32], rate: u32, fft_size: usize, hop: usize) -> R
 /// same Hann-windowed cell as in a full matrix, even at the last frame.
 #[derive(Default)]
 pub struct TimeQuery<'a> {
+    /// Optional second channel for a phase-safe average of channel powers.
+    pub right: Option<&'a [f32]>,
     pub hop: Option<usize>,
     pub at: &'a [f64],
     pub hz: &'a [f64],
@@ -254,6 +292,10 @@ pub fn time_map(
 ) -> Result<Value> {
     validate(samples, rate, fft_size)?;
     let width = samples.len().min(fft_size);
+    if let Some(right) = query.right {
+        ensure!(right.len() == samples.len(), "mismatched channel lengths");
+        check_finite(right)?;
+    }
     let columns = fft_size / 2 + 1;
     let limit = MAX_CELLS / columns;
     let minimum = (samples.len() - width) / limit + 1;
@@ -303,11 +345,23 @@ pub fn time_map(
     let mut timeline = reports::Timeline::new(grid, frames, hop);
     let mut fft = Transform::new(fft_size);
     let mut dbfs = Vec::with_capacity(if query.dense { frames } else { 0 });
+    let mut power = vec![0.; columns];
     for index in 0..frames {
         let start = index * hop;
-        fft.mono(&samples[start..start + width], &window);
+        if let Some(r) = query.right {
+            fft.stereo(samples, r, &window, start);
+            for (k, x) in power.iter_mut().enumerate() {
+                *x = (fft.bins[k].norm_sqr() + fft.bins[(fft_size - k) % fft_size].norm_sqr())
+                    * 0.25;
+            }
+        } else {
+            fft.mono(&samples[start..start + width], &window);
+            for (x, z) in power.iter_mut().zip(&fft.bins) {
+                *x = z.norm_sqr();
+            }
+        }
         let wanted = requests.peek().is_some_and(|q| q.0 == index);
-        let row = timeline.row(&fft.bins[..columns], query.dense || wanted);
+        let row = timeline.row(&power, query.dense || wanted);
         if wanted {
             while let Some((_, bin, t, f, slot)) = requests.next_if(|q| q.0 == index) {
                 points[slot] = json!({"requested_s":t,"requested_hz":f,"frame":index,"bin":bin,

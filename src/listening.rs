@@ -246,25 +246,38 @@ pub fn audition(r: &Render, dry: &Audio, wet: &Audio, mut report: Value) -> Resu
     });
     cmp["b"]["history"] = lab::meter_history(&wet.left, &wet.right, wet.rate)?;
     plots::waveform(Path::new("wet.wav"), &cmp["b"], wet, &path("levels.png"))?;
-    let (a, b, ch) = if cmp["b"]["rms_channels"][1].as_f64() > cmp["b"]["rms_channels"][0].as_f64()
-    {
-        (&dry.right, &wet.right, "right")
-    } else {
-        (&dry.left, &wet.left, "left")
-    };
+    let ch = "stereo";
     let fft = (wet.rate as usize / 8)
         .next_power_of_two()
         .clamp(2048, 16384);
-    let mut spectrum = lab::spectrum(b, wet.rate, fft)?;
-    spectrum["reference"] = lab::spectrum(a, wet.rate, fft)?;
+    let mut spectrum = lab::stereo_spectrum(&wet.left, &wet.right, wet.rate, fft)?;
+    spectrum["reference"] = lab::stereo_spectrum(&dry.left, &dry.right, dry.rate, fft)?;
     spectrum["reference"]["source"] = json!("dry.wav");
     plots::spectrum(Path::new("wet.wav"), &spectrum, ch, &path("spectrum.png"))?;
     let width = (wet.rate as usize / 32)
         .next_power_of_two()
         .clamp(512, 4096);
     let step = (width / 4).max(wet.frames().div_ceil(1_800_000 / (width / 2 + 1)));
-    let stft = lab::spectrogram(b, wet.rate, width, step)?;
-    plots::spectrogram(Path::new("wet.wav"), &stft, ch, &path("time.png"), b)?;
+    let stft = lab::time_map(
+        &wet.left,
+        wet.rate,
+        width,
+        lab::TimeQuery {
+            right: Some(&wet.right),
+            hop: Some(step),
+            dense: true,
+            ..Default::default()
+        },
+    )?;
+    plots::spectrogram(
+        Path::new("wet.wav"),
+        &stft,
+        ch,
+        &path("time.png"),
+        &wet.left,
+        Some(&wet.right),
+    )?;
+    report["stereo"] = spectrum["stereo"].take();
     report["dir"] = json!(dir);
     report["files"] = json!(files);
     report["clip"] = region;

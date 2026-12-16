@@ -118,7 +118,10 @@ fn shrink(v: &mut Value) {
                 "group_delay_samples",
                 "phase_rad",
                 "unwrapped_phase_rad",
-            ] {
+            ]
+            .into_iter()
+            .chain(crate::lab::STEREO_FIELDS.iter().copied())
+            {
                 if let Some(n) = map.get(key).and_then(Value::as_array).map(Vec::len) {
                     map.remove(key);
                     map.insert("arrays_omitted".into(), json!(true));
@@ -515,6 +518,17 @@ impl Display {
             "magnitude_db",
             "phase_deg",
             "group_delay_samples",
+            "hold_dbfs",
+            "delta_db",
+            "left_dbfs",
+            "right_dbfs",
+            "mid_dbfs",
+            "side_dbfs",
+            "rl_phase_deg",
+            "coherence",
+            "mono_loss_db",
+            "mono_null",
+            "stereo",
             "summary",
             "spectral_change",
             "changes",
