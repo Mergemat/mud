@@ -75,6 +75,8 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
         "hz" | "ms" | "db" | "float" | "bool" => "Units",
         "param" | "params" | "parameter" => "Parameter labels",
         "truepeak" | "true peak" | "true_peak_dbtp" | "dbtp" | "rms" => "Loudness",
+        "wave.drag" | "drag" | "rotary" | "knob" | "dial" | "gesture" => "Gestures",
+        "wave.values" | "values" | "subscribe" => "Wave.subscribe",
         "meters" | "meter" | "analyzer" | "visualizer" | "scope" => "Meters",
         "analysis" | "levels" | "level" | "lufs" | "loudness" => "Loudness",
         "air" | "passband" => "Bands",

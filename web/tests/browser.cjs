@@ -98,7 +98,7 @@ async function test(browserName) {
         if (legacy) {
           if (host || typeof Wave.receive !== 'function') throw Error('wrong legacy fixture');
         } else {
-          const keys = ['name','params','values','native','tempo','begin','set','end','subscribe','onAudio','onSpectrum'];
+          const keys = ['name','params','values','native','tempo','drag','begin','set','end','subscribe','onAudio','onSpectrum'];
           if (Reflect.ownKeys(Wave).sort().join() !== keys.sort().join() || Wave.native || !Object.isFrozen(Wave))
             throw Error('unexpected Wave API');
           if (!host || host.enumerable || host.writable || host.configurable || !Object.isFrozen(host.value))
@@ -125,6 +125,38 @@ async function test(browserName) {
       assert.equal(await page.evaluate(() => testAudio.peak), 0);
     };
     await open('Parallax');
+    // Use a real pointing device outside an author's tiny unstyled hit area.
+    // Synthetic pointer events alone cannot verify browser pointer capture.
+    const dial = page.frameLocator('#editor').locator('#interaction-check');
+    await page.evaluate(() => {
+      const doc = document.getElementById('editor').contentDocument;
+      const knob = doc.body.appendChild(doc.createElement('div'));
+      knob.id = 'interaction-check';
+      knob.style.cssText = 'position:fixed;top:140px;left:150px;width:36px;height:36px;touch-action:none;z-index:999999';
+      Wave.begin('mix'); Wave.set('mix', 0.25); Wave.end('mix');
+      testAudio.detach = Wave.drag(knob,'mix',{pixels:200});
+      knob.addEventListener('gotpointercapture', () => { testAudio.captured = true; });
+    });
+    const box = await dial.boundingBox();
+    const x = Math.round(box.x + box.width / 2), y = Math.round(box.y + box.height / 2);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 100, y - 60, {steps:4});
+    assert.equal(await page.evaluate(() => testAudio.captured), true);
+    await page.keyboard.down('Shift');
+    await page.mouse.move(x + 100, y - 40);
+    await page.keyboard.up('Shift');
+    await page.mouse.up();
+    await page.mouse.move(x, y);
+    assert.ok(Math.abs(await page.evaluate(() => Wave.values.mix) - 0.54) < 0.005);
+    await dial.press('Home');
+    assert.equal(await page.evaluate(() => Wave.values.mix), 0);
+    await dial.dblclick();
+    assert.equal(await page.evaluate(() => Wave.values.mix === Wave.params.find(p => p.id === 'mix').default), true);
+    await page.evaluate(() => {
+      testAudio.detach();
+      document.getElementById('editor').contentDocument.getElementById('interaction-check').remove();
+    });
     assert.deepEqual(await page.evaluate(() => Wave.tempo), { bpm: 120, hasTempo: false, beatMs: 500 });
     await start();
     const mix = page.frameLocator('#editor').locator('#mix');

@@ -162,6 +162,100 @@
     publish();
   }
   function end(id) { if (editing.delete(id)) send('end', id); }
+  // Behavior only. The document owns rendering, layout and touch-action.
+  // Capture each pointer independently, so two hands can adjust two controls.
+  const bindings = new WeakMap();
+  function drag(element, id, { pixels = 180 } = {}) {
+    const p = requireParam(id);
+    if (!Number.isFinite(pixels) || pixels <= 0) throw new RangeError('pixels must be positive');
+    if (!element?.setPointerCapture) throw new TypeError('Wave.drag needs an element');
+    bindings.get(element)?.();
+    const api = window.Wave;
+    const controller = new AbortController();
+    const on = (target, type, fn) => target.addEventListener(type, fn, { signal: controller.signal });
+    const span = p.max - p.min;
+    let pointer = null, y = 0, key = null, last;
+    const original = new Map();
+    function attr(name, value) {
+      if (!original.has(name)) original.set(name, element.getAttribute(name));
+      element.setAttribute(name, value);
+    }
+    if (!element.hasAttribute('tabindex')) attr('tabindex', 0);
+    if (!element.hasAttribute('aria-label') && !element.hasAttribute('aria-labelledby'))
+      attr('aria-label', p.label ?? id);
+    attr('role', 'slider');
+    attr('aria-valuemin', p.min);
+    attr('aria-valuemax', p.max);
+    const unsubscribe = api.subscribe(() => {
+      if (last === values[id]) return;
+      last = values[id];
+      attr('aria-valuenow', last);
+    });
+    function finish() {
+      if (pointer === null && key === null) return;
+      const prior = pointer;
+      pointer = key = null;
+      end(id);
+      if (prior !== null && element.hasPointerCapture(prior)) element.releasePointerCapture(prior);
+    }
+    const disabled = () => element.disabled || element.getAttribute('aria-disabled') === 'true';
+    on(element, 'pointerdown', e => {
+      if (e.button !== 0 || disabled() || editing.has(id)) return;
+      element.focus({preventScroll: true});
+      try { element.setPointerCapture(e.pointerId); } catch { /* Synthetic event or detached view. */ }
+      y = e.clientY;
+      pointer = e.pointerId;
+      api.begin(id);
+      e.preventDefault();
+    });
+    on(element, 'pointermove', e => {
+      if (pointer !== e.pointerId) return;
+      const delta = (y - e.clientY) / pixels;
+      y = e.clientY;
+      api.set(id, values[id] + span * delta * (e.shiftKey ? 0.1 : 1));
+    });
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'])
+      on(element, type, e => { if (pointer === e.pointerId) finish(); });
+    on(element, 'dblclick', e => {
+      if (disabled() || editing.has(id)) return;
+      e.preventDefault();
+      api.begin(id);
+      try { api.set(id, p.default); } finally { end(id); }
+    });
+    on(element, 'keydown', e => {
+      if (e.altKey || e.ctrlKey || e.metaKey || disabled() || (editing.has(id) && key === null)) return;
+      const step = span * (e.shiftKey ? 0.001 : 0.01);
+      let next = values[id];
+      switch (e.key) {
+        case 'ArrowLeft': case 'ArrowDown': next -= step; break;
+        case 'ArrowRight': case 'ArrowUp': next += step; break;
+        case 'PageDown': next -= step * 10; break;
+        case 'PageUp': next += step * 10; break;
+        case 'Home': next = p.min; break;
+        case 'End': next = p.max; break;
+        default: return;
+      }
+      e.preventDefault();
+      key = e.key;
+      api.begin(id);
+      api.set(id, next);
+    });
+    on(element, 'keyup', e => { if (e.key === key) finish(); });
+    on(element, 'blur', () => { if (key !== null) finish(); });
+    on(window, 'blur', finish);
+    on(window, 'pagehide', finish);
+    const detach = () => {
+      if (controller.signal.aborted) return;
+      controller.abort();
+      unsubscribe();
+      bindings.delete(element);
+      finish();
+      for (const [name, value] of original)
+        if (value === null) element.removeAttribute(name); else element.setAttribute(name, value);
+    };
+    bindings.set(element, detach);
+    return detach;
+  }
   // The player and snapshot runner feed this editor from the same JS agent.
   // Keep their transport off the author API and out of Window enumeration.
   Object.defineProperty(window, Symbol.for('wave.host'), {
@@ -169,7 +263,7 @@
   });
   window.Wave = Object.freeze({
     name: schema.name, params: Object.freeze(params), values,
-    native: !!backend,
+    native: !!backend, drag,
     get tempo() { return tempo; },
     onSpectrum(fn) { return watch(spectral, fn); },
     onAudio(fn) { return watch(histories, fn); },

@@ -116,7 +116,10 @@ A finite signal can still clip, oscillate or be uncomfortably loud.
 The stock editor uses plain HTML labels and range inputs. Authors control
 the entire document, including CSS, SVG, Canvas, WebGL and GLSL.
 `Wave.params` provides control metadata. Bind gestures and host changes
-through the [view API](../guide/views.md). Audio runs independently of the
+through the [view API](../guide/views.md). `Wave.drag(element, id)` is
+optional behavior for a custom slider or dial. It has no visual theme.
+Use `begin`, `set` and `end` directly for other input models.
+Audio runs independently of the
 document. Closing it must leave the processor and automation intact.
 
 `Wave.subscribe` includes output peaks and a short display trace. For a
@@ -132,8 +135,8 @@ across a whole file use the [offline lab](ANALYSIS.md).
 
 One-shot commands default to concise text. `check` is silent on success.
 `--json` selects structured output. `--fields` requests specific values,
-`--save` writes a detailed artifact and `--full` deliberately removes the
-byte budget. `serve` supports newline JSON-RPC, `mcp` exposes tools and
+`--save` writes a detailed artifact. `--full` removes the default limit. An
+explicit `--budget` always caps the terminal response. `serve` supports newline JSON-RPC, `mcp` exposes tools and
 `lsp` supports editors. Read the [interface decisions](CONTRACT.md) before
 adding a command or a second implementation of a measurement.
 

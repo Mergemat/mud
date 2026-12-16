@@ -2,25 +2,27 @@
 
 ## View
 
-For an editable starter use `wave new View.html`. Declare `view "View.html";` in the plugin. Supply a self-contained HTML document with inline CSS, scripts and assets. The host embeds WebKit. Use DOM, Canvas, SVG or WebGL. The bridge runs before your scripts and injects no styles, widgets or layout. A plugin without a view uses unstyled HTML inputs.
+For an editable starter use `wave new View.html`. Declare `view "View.html";` in the plugin. Supply a self-contained HTML document with inline CSS, scripts and assets. The host embeds WebKit. Use DOM, Canvas, SVG or WebGL. The bridge runs before your scripts and injects no styles, widgets or layout. A plugin without a view uses unstyled HTML inputs. See `wave guide gestures` for an unstyled dial binding.
 
 ## Gestures
 
-```js
+Give any custom dial vertical drag, pointer capture, Shift fine adjustment, double-click reset, keyboard control and accessibility metadata. The element and its artwork are yours.
+
+```html
+<div id="dial" style="touch-action:none">↑</div>
+<script>
 const p = Wave.params[0]
-const control = document.querySelector('input[type=range]')
-Object.assign(control, {min: p.min, max: p.max, step: 'any'})
-control.onpointerdown = () => Wave.begin(p.id)
-control.oninput = () => {
-  Wave.begin(p.id) // Also covers keyboard input.
-  Wave.set(p.id, control.valueAsNumber)
-}
-control.onpointerup = control.onpointercancel =
-  control.onchange = control.onblur = () => Wave.end(p.id)
-const unsubscribe = Wave.subscribe(({values}) => {
-  control.value = values[p.id]
+const dial = document.getElementById("dial")
+const detach = Wave.drag(dial, p.id, {pixels:180})
+const stop = Wave.subscribe(({values}) => {
+  const t = (values[p.id] - p.min) / (p.max - p.min)
+  dial.style.transform = "rotate(" + (270*t - 135) + "deg)"
 })
+// Before removing this dial call stop() and detach().
+</script>
 ```
+
+`pixels` is the full travel in CSS pixels. Omit for 180. The binding brackets edits for the host and ends on release, cancellation, lost capture or window blur. For custom hit testing on Canvas see `wave guide Wave.set`.
 
 ## Wave.set and bindings
 
@@ -38,7 +40,7 @@ Use `Wave.onSpectrum` for a live input/output frequency plot, or `Wave.onAudio` 
 
 ## Wave.subscribe
 
-- `Wave.subscribe(fn)` immediately delivers `{values, peak, scope, tempo}` and returns an unsubscribe function. Peak is a linear left/right sample-peak pair before listening protection. Values above 1 indicate levels above 0 dBFS. Scope is a rolling mono trace, empty or zero-padded until audio arrives. Copy it for history. Render through `requestAnimationFrame`. A slow view can miss display frames.
+- `Wave.subscribe(fn)` immediately delivers `{values, peak, scope, tempo}` and returns an unsubscribe function. Peak is a linear left/right sample-peak pair before listening protection. Values above 1 indicate levels above 0 dBFS. Scope is a rolling mono trace, empty or zero-padded until audio arrives. Copy it for history. `values` is the same live object as `Wave.values`. Copy it with `{...values}` for history. Successful changes to `Wave.set` publish synchronously. The host leaves an active gesture alone. Render through `requestAnimationFrame`. A slow view can miss display frames.
 
 ## Wave.tempo
 

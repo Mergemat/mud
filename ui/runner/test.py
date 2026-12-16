@@ -144,6 +144,80 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual((report["geometry"]["width"], report["geometry"]["height"]), (900, 560))
         self.assertNotIn("screenshot", report)
 
+    def test_unstyled_drag_capture_keyboard_and_host_automation(self):
+        data = self.editor(script="""
+            const a = document.body.appendChild(document.createElement('div'));
+            const b = document.body.appendChild(document.createElement('div'));
+            b.setAttribute('aria-label', 'Trim');
+            let calls = 0;
+            const live = Wave.values;
+            const done = Wave.subscribe(s => {
+              if (s.values !== live) throw Error('replaced values');
+              calls++;
+            });
+            const first = Wave.drag(a, 'mix', {pixels:100});
+            const second = Wave.drag(b, 'gain', {pixels:180});
+            function point(el,type,pointerId,clientY,shiftKey=false) {
+              el.dispatchEvent(new PointerEvent(type,{pointerId,clientY,shiftKey,bubbles:true,cancelable:true}));
+            }
+            const key = (type, key) => a.dispatchEvent(new KeyboardEvent(type,{key,bubbles:true,cancelable:true}));
+            const check = (actual, expected) => { if (Math.abs(actual - expected) > 1e-9) throw Error(actual+' != '+expected); };
+            hostState({values:{mix:0.2, gain:0}});
+            point(a,'pointerdown',1,100);
+            point(a,'pointermove',2,0);
+            check(live.mix,0.2);
+            point(a,'pointermove',1,50);
+            point(a,'pointermove',1,30,true);
+            point(b,'pointerdown',2,100);
+            point(b,'pointermove',2,190);
+            hostState({values:{mix:0.99,gain:10}});
+            check(live.mix,0.72);
+            check(live.gain,-18);
+            point(a,'lostpointercapture',1,30);
+            point(a,'pointerup',1,30);
+            hostState({values:{mix:0.12,gain:8}});
+            check(live.mix,0.12);
+            check(live.gain,-18);
+            point(b,'pointercancel',2,190);
+            key('keydown','ArrowRight');
+            key('keydown','ArrowRight');
+            key('keyup','ArrowRight');
+            check(live.mix,0.14);
+            a.dispatchEvent(new MouseEvent('dblclick'));
+            check(live.mix,0.4);
+            key('keydown','End');
+            check(live.mix,1);
+            a.dispatchEvent(new Event('blur'));
+            hostState({values:{mix:0.75}});
+            check(live.mix,0.75);
+            const attrs = [a.role || a.getAttribute('role'),a.tabIndex,a.getAttribute('aria-valuenow'),
+                b.getAttribute('aria-label'),a.getAttribute('style')];
+            point(a,'pointerdown',1,75);
+            window.dispatchEvent(new Event('blur'));
+            point(a,'pointermove',1,25);
+            check(live.mix,0.75);
+            point(b,'pointerdown',3,50);
+            const third=Wave.drag(b,'mix');
+            second(); // A stale cleanup cannot tear down the new binding.
+            point(b,'pointerdown',4,90);
+            point(b,'pointermove',4,180);
+            check(live.mix,0.25);
+            first(); third(); third(); done();
+            point(b,'pointermove',4,0);
+            check(live.mix,0.25);
+            let errors = 0;
+            for (const pixels of [0, -1, Infinity, NaN])
+              try { Wave.drag(a,'mix',{pixels}); } catch { errors++; }
+            return {calls,errors,attrs,edits,after:[a.attributes.length,b.outerHTML]};
+        """)["script"]
+        self.assertEqual(data["errors"], 4)
+        self.assertEqual(data["attrs"], ["slider", 0, "0.75", "Trim", None])
+        self.assertEqual(data["after"], [0, '<div aria-label="Trim"></div>'])
+        self.assertGreater(data["calls"], 8)
+        for key, count in (("mix", 6), ("gain", 2)):
+            turns = [op for op, param in data["edits"] if param == key and op != "set"]
+            self.assertEqual(turns, ["begin", "end"] * count)
+
     def test_public_bridge_and_interrupted_gestures(self):
         result = self.editor(script="""
             const host = Object.getOwnPropertyDescriptor(window, Symbol.for('wave.host'));
@@ -170,7 +244,7 @@ class RunnerTests(unittest.TestCase):
         """)
         info = result["script"]
         self.assertCountEqual(info["keys"], ["name", "params", "values", "tempo", "native",
-                                             "begin", "set", "end", "subscribe", "onSpectrum", "onAudio"])
+                                             "drag", "begin", "set", "end", "subscribe", "onSpectrum", "onAudio"])
         self.assertEqual(info["during"], {"mix": 1, "gain": -9})
         self.assertEqual(info["edits"], [["begin", "mix"], ["set", "mix"], ["begin", "gain"],
                                          ["set", "gain"], ["end", "mix"], ["end", "gain"]])
