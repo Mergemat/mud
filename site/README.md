@@ -48,19 +48,34 @@ suite installs the project's cached Playwright browsers. The site test uses
 them to exercise playback through a muted output, bypass, source inspection,
 comparison audio, search and responsive layouts. Captures go in `out/mud/`.
 
-## Prepare an HTTPS build
+## Deploy to Vercel
 
-By default the generated curl command uses the absolute file URL of this
-machine's output. Rebuild with the final HTTPS base before moving it to
-a static host. For example, the following prepares a separate directory
-using a placeholder domain. It does not upload anything.
+The [production site](https://mud-audio.vercel.app/) serves the generated static
+files. A local build uses file URLs. Regenerate with the public origin before
+deploying so the install command and the archive URL both point to production.
+
+Run the local build steps above first. From the repository root with the
+Vercel CLI signed in, deploy the generated files in a fresh directory.
 
 ```sh
-uv run site/build.py --out dist/hosted --url https://example.org/mud
+export MUD_SITE_URL=https://mud-audio.vercel.app/
+publish_dir=$(mktemp -d)
+uv run site/build.py --out "$publish_dir" --url "$MUD_SITE_URL" &&
+  vercel deploy "$publish_dir" --project mud-audio --prod --yes &&
+  node site/test.cjs
 ```
 
-Serve the entire directory at the supplied base, using HTTPS and compressed
-JS responses. Keep the generated script and archive together. Serve HTML,
-JavaScript, PNG and SVG with their standard MIME types. Test the resulting
-curl command on a clean Mac. Review [distribution and signing](../docs/THIRD-PARTY.md)
-before public distribution. The local developer kit is ad hoc signed.
+The browser tests check the public installer command, playback, search and
+layout. They reject requests to other origins. Production screenshots go in
+`out/mud/production/`. Unset `MUD_SITE_URL` to test the offline site again.
+After a release, verify a fresh installation with the published script.
+
+```sh
+prefix=$(mktemp -d)
+curl -fsSL https://mud-audio.vercel.app/install.sh | MUD_PREFIX="$prefix" sh
+cmp "$prefix/bin/mud" target/release/mud
+"$prefix/bin/mud" --version
+```
+
+The CLI kit is ad hoc signed. See [distribution and signing](../docs/THIRD-PARTY.md)
+for the status of the native build tools and demo plugins.

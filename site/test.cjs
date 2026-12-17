@@ -6,16 +6,18 @@ const cached = path.join(root,'.tools/web/playwright-core-1.64.0');
 const local = require('node:fs').existsSync(cached);
 if (local) process.env.PLAYWRIGHT_BROWSERS_PATH ||= path.join(root,'.tools/web/browsers');
 const pw = require(local ? cached : 'playwright-core');
-const site = pathToFileURL(path.join(root,'dist/site/')).href;
-const out = path.join(root,'out/mud/');
+const production = process.env.MUD_SITE_URL;
+const site = production ? new URL(production).href : pathToFileURL(path.join(root,'dist/site/')).href;
+if (production) assert.ok(site.startsWith('https://') && site.endsWith('/'), 'Expected an HTTPS site root ending in /');
+const out = path.join(root,production ? 'out/mud/production/' : 'out/mud/');
 async function run(engine) {
   const browser = await pw[engine].launch({args:engine==='chromium'?['--mute-audio','--enable-unsafe-swiftshader']:[]});
   const page=await browser.newPage({viewport:{width:1400,height:880}});
   const errors=[];
-  page.setDefaultTimeout(9000);
+  page.setDefaultTimeout(production ? 40000 : 9000);
   page.on('console',msg=>{if(msg.type()==='error') errors.push(msg.text())});
   page.on('pageerror',e=>{errors.push(e.message);console.error(e.message)});
-  page.on('request',r=>{ if(/^https?:/.test(r.url())) errors.push(r.url()) });
+  page.on('request',r=>{ if(/^https?:/.test(r.url()) && !r.url().startsWith(site)) errors.push(r.url()) });
   await page.addInitScript(()=>{
     // Keep the graph running. Silence the test only at the final output.
     const C=window.AudioContext;
@@ -34,7 +36,8 @@ async function run(engine) {
   const ready=()=>page.waitForSelector('#start:enabled');
   const fits=async()=>assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   try {
-    await page.goto(site+'index.html');
+    await page.goto(production ? site : site+'index.html');
+    if (production) assert.equal(await page.textContent('#curl'),'curl -fsSL '+site+'install.sh | sh');
     await ready();
     await page.waitForFunction(()=>document.querySelector('iframe').contentWindow.MUD?.name==='Parallax');
     await page.waitForFunction(()=>document.querySelector("iframe").contentWindow.MUDPlayer.state.ready);

@@ -22,6 +22,14 @@ for private DSP state or `mud guide inputs` for [MIDI and sidechain ducking](exa
 
 ## Play it
 
+[Open the playground](https://mud-audio.vercel.app/) · [Read the docs](https://mud-audio.vercel.app/docs.html)
+
+Install on an Apple Silicon Mac with Apple's Command Line Tools and Python 3.9 or newer.
+
+```sh
+curl -fsSL https://mud-audio.vercel.app/install.sh | sh
+```
+
 The [website](site/README.md) includes live examples, their source files,
 searchable docs and an installer. A local build opens directly from
 `dist/site/index.html`. Start with Parallax, drag the ribbon and compare
