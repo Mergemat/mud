@@ -7,13 +7,14 @@ const local = require('node:fs').existsSync(cached);
 if (local) process.env.PLAYWRIGHT_BROWSERS_PATH ||= path.join(root,'.tools/web/browsers');
 const pw = require(local ? cached : 'playwright-core');
 const production = process.env.MUD_SITE_URL;
-const site = production ? new URL(production).href : pathToFileURL(path.join(root,'dist/site/')).href;
+const site = production ? new URL(production).href : pathToFileURL(path.resolve(process.env.SITE_DIR || path.join(root,'dist/site'))+'/').href;
 if (production) assert.ok(site.startsWith('https://') && site.endsWith('/'), 'Expected an HTTPS site root ending in /');
 const out = path.join(root,production ? 'out/mud/production/' : 'out/mud/');
 async function run(engine) {
   const browser = await pw[engine].launch({args:engine==='chromium'?['--mute-audio','--enable-unsafe-swiftshader']:[]});
   const page=await browser.newPage({viewport:{width:1400,height:880}});
-  const errors=[];
+  const errors=[], media=[];
+  page.on('request',r=>{if (/\.(jpg|png|wav)$/.test(r.url())) media.push(r.url())});
   page.setDefaultTimeout(production ? 40000 : 9000);
   page.on('console',msg=>{if(msg.type()==='error') errors.push(msg.text())});
   page.on('pageerror',e=>{errors.push(e.message);console.error(e.message)});
@@ -26,6 +27,7 @@ async function run(engine) {
     if (production) assert.equal(await page.textContent('#curl'),'curl -fsSL '+site+'install.sh | sh');
     const section=async selector => {
       await page.locator(selector).evaluate(el=>el.scrollIntoView({behavior:'instant'}));
+      if (selector!=='#install') await page.waitForSelector(selector+' img:visible');
       await page.locator(selector+' img:visible').evaluateAll(imgs=>Promise.all(imgs.map(img=>img.decode())));
     };
     const current=()=>page.getAttribute('.slide:visible','aria-label');
@@ -36,6 +38,7 @@ async function run(engine) {
     };
     await screen();
     await shot('main');
+    assert.deepEqual(media,[]);
     await page.click('[data-copy=curl]');
     await page.waitForFunction(()=>/Copied|Selected/.test(document.querySelector('[data-copy=curl]').textContent));
     await section('#why');
@@ -97,7 +100,8 @@ async function run(engine) {
     await page.goto(site+'docs.html');
     await page.waitForSelector('#start-install-on-apple-silicon');
     assert.equal(await page.getAttribute('nav .github','href'),'https://github.com/Mergemat/mud');
-    for(const anchor of anchors) assert.equal(await page.locator(anchor).count(),1,anchor);
+    const ids=await page.evaluate(()=>JSON.parse(document.querySelector('#data').textContent).topics.map(t=>'#'+t.id));
+    for(const anchor of anchors) assert.ok(ids.includes(anchor),anchor);
     await shot('docs');
     await page.fill('#find','meter');
     await page.press('#find','Enter');
@@ -120,7 +124,7 @@ async function run(engine) {
     for (const width of [1280,390,320]) {
       await page.setViewportSize({width,height:820});
       await fits();
-      assert.deepEqual(await page.evaluate(()=>Array.from(document.links).filter(a=>a.getAttribute('href').startsWith('#')&&!document.getElementById(a.hash.slice(1))).map(a=>a.hash)),[]);
+      assert.deepEqual(await page.evaluate(()=>Array.from(document.links).filter(a=>a.getAttribute('href').startsWith('#')&&!JSON.parse(document.querySelector('#data').textContent).topics.some(t=>'#'+t.id===a.hash||'#'+t.chapter===a.hash)).map(a=>a.hash)),[]);
     }
     assert.deepEqual(errors,[]);
     console.log(engine,'gallery, plots, playback, docs and layouts OK');

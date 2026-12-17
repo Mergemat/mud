@@ -58,20 +58,19 @@ def install(out, url):
         (folder/kit.name).replace(kit)
     sha = hashlib.sha256(kit.read_bytes()).hexdigest()
     (out/'install.sh').write_text(render(read('install.sh'), HASH=sha, URL=shlex.quote(base+'/'+kit.name)))
-    return html.escape('curl -fsSL '+shlex.quote(base+'/install.sh')+' | sh')
+    return 'curl -fsSL '+shlex.quote(base+'/install.sh')+' | sh'
 
 def manual(out, url):
     """Render the shipped CLI's actual answers. Refuse stale inputs at release time."""
     exported = mud('guide', 'book', '--json', '--full')
     book = json.loads(exported)
-    chapters, articles, anchors = [], [], set()
+    topics, anchors = [], set()
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run([CLI, 'init', 'Glow'], check=True, cwd=tmp, stdout=subprocess.DEVNULL)
         skill = (Path(tmp)/'Glow/.agents/skills/mud/SKILL.md').read_bytes()
         if skill != (GUIDE/'SKILL.md').read_bytes():
             raise ValueError('Stale embedded MUD skill. Rebuild the release CLI.')
         (out/'SKILL.md').write_bytes(skill)
-    labels = {'start': 'Getting started', 'language': 'Reference', 'html': 'Optional'}
     sources, paths = set(), set()
     manual_url = (url.rstrip('/') if url else out.as_uri())
     index = ['# MUD', '', 'Use one topic per request. Each link returns the matching CLI answer.', '']
@@ -88,11 +87,6 @@ def manual(out, url):
             expected = [r['title']+'\n\n'+r['text'] for r in chapter['sections']]
             if offline != expected:
                 raise ValueError(f'Stale CLI manual for {key}. Rebuild the release CLI.')
-        if key in labels:
-            chapters.append(f'<strong>{labels[key]}</strong>')
-        chapters.append(f'<a href="#{key}">{title}</a>')
-        hidden = '' if key=='start' else ' hidden'
-        articles.append(f'<article id="{key}"{hidden}><h1>{title}</h1>')
         index.append('## '+title)
         for row in chapter['sections']:
             heading, cli, text = row['title'], row['command'], row['text']
@@ -123,24 +117,16 @@ def manual(out, url):
             paths.add(page)
             (out/page).write_text(text.strip()+'\n')
             index.append(f'- [{heading}]({manual_url}/{page})')
-            metadata = html.escape(cli)
-            articles.append(f'<section data-command="{metadata}"><h2 id="{anchor}">{html.escape(heading)}</h2>'
-                            f'<div class="lookup"><code id="cmd-{anchor}">{metadata}</code>'
-                            f'<button data-copy="cmd-{anchor}" aria-label="Copy {metadata}">Copy</button><a href="{page}">Markdown</a></div>'
-                            f'{body}</section>')
-        articles.append('</article>')
+            topics.append(dict(chapter=key, title=chapter['title'], heading=heading,
+                               command=cli, id=anchor, path=page, body=body))
     expected = {p.name for p in GUIDE.glob("*.md")} - {"README.md","SKILL.md","index.md"}
     if sources != expected:
         raise ValueError(f'Unregistered manual pages: {expected ^ sources}')
     (out/'guide.json').write_text(exported)
     (out/'llms.txt').write_text('\n'.join(index)+'\n')
-    # Keep the HTML response small for text-only readers. The separate
-    # static script also works offline without fetch or a local server.
-    (out/'manual.js').write_text("document.getElementById('pages').innerHTML=" +
-                                 json.dumps(''.join(articles),ensure_ascii=False) + ';\n')
-    return ''.join(chapters)
+    return topics
 
-def gallery(out, arrow):
+def gallery(out):
     projects = [
         ('Parallax', 900, 560, 'Stereo echo', 'A twisted ribbon floats above six delay controls.',
          'What if you could grab an echo?',
@@ -168,15 +154,8 @@ def gallery(out, arrow):
                 '--scale', '2', '--out', capture)
             subprocess.run(['sips', '-s', 'format', 'jpeg', '-s', 'formatOptions', '91',
                             capture, '--out', out/image], check=True, stdout=subprocess.DEVNULL)
-        slides.append(f'''<article class="slide" aria-label="{name}"{'' if not slides else ' hidden'}>
-          <div class="editor"><img loading="lazy" width="{w*2}" height="{h*2}" src="{image}" alt="{alt}"></div>
-          <div class="story">
-            <p class="kind">{name} <span> / </span> {kind}</p>
-            <h3>{idea}</h3><p>{detail}</p>
-            <a class="link" href="https://github.com/Mergemat/mud/blob/main/examples/{name}.mud">Read {name}’s source {arrow}</a>
-          </div>
-        </article>''')
-    return ''.join(slides)
+        slides.append(dict(name=name, image=image, kind=kind, alt=alt, idea=idea, detail=detail))
+    return slides
 
 def measurements(out):
     # Publish the CLI's own figures and read the annotations from the same run.
@@ -220,23 +199,11 @@ def measurements(out):
          f"At {response['hz']:.1f} Hz, Filter measured {response['magnitude_db']:.2f} dB of gain, {response['phase_deg']:.1f}° of phase shift and {response['group_delay_samples']:.2f} samples of group delay.",
          'mud response examples/Filter.mud --hz 1000 --plot phase.png')
     ]
-    buttons, panels = [], []
-    for key, label, question, result, command in results:
-        current = not buttons
-        buttons.append(f'<button aria-controls="plot-{key}" aria-pressed="{str(current).lower()}">{label}</button>')
-        panels.append(f'''<figure id="plot-{key}"{'' if current else ' hidden'}>
-          <a href="{key}.png" target="_blank" rel="noopener" aria-label="Open full-size {label.lower()} plot">
-            <img src="{key}.png" alt="{label} plot. {result}" loading="lazy">
-          </a>
-          <figcaption><h3>{question}</h3><p>{result}</p>
-            <code>{command}</code>
-          </figcaption>
-        </figure>''')
-    return ''.join(buttons), ''.join(panels)
+    return [dict(key=k, label=l, question=q, result=r, command=c) for k,l,q,r,c in results]
 
 def main(out, url):
     out.mkdir(parents=True,exist_ok=True)
-    for filename in ['style.css','main.js','mark.svg','docs.js','docs.css']:
+    for filename in ['style.css','mark.svg','docs.css']:
         shutil.copyfile(HERE/filename,out/filename)
     shutil.copyfile(ROOT/'dist'/VSIX,out/VSIX)
     with zipfile.ZipFile(out/'MUD-examples.zip','w',compression=zipfile.ZIP_DEFLATED) as z:
@@ -245,23 +212,14 @@ def main(out, url):
             if path.is_file() and path.suffix in ('.mud','.mudx','.css','.metal','.wgsl','.js','.html','.json'):
                 z.write(path, path.relative_to(ROOT))
     cmd = install(out, url)
-    mark = read('mark.svg').replace('<svg ','<svg class="mascot" aria-hidden="true" ')
-    down = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v17m-7-7 7 7 7-7"/></svg>'
-    arrow = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg>'
-    def nav(docs=False):
-        home='index.html' if docs else ''
-        install_link = 'index.html#install' if docs else 'docs.html#start-install-on-apple-silicon'
-        return f'''<nav class="wrap"><a class="home" aria-label="MUD home" href="index.html">{mark}{"MUD" if docs else ""}</a>
-        <a class="section-link" href="{home}#why">Why MUD?</a><a class="section-link" href="{home}#meters">Meters</a>
-        <a href="docs.html">Docs</a><a class="github" href="https://github.com/Mergemat/mud" aria-label="GitHub repository">GitHub {arrow}</a><a class="btn" href="{install_link}">Install {down if docs else arrow}</a></nav>'''
-    links = manual(out, url)
-    (out/'docs.html').write_text(render(read('docs.html'),NAV=nav(True),CHAPTERS=links))
+    data = HERE/'out'
+    data.mkdir(exist_ok=True)
+    docs = dict(kind='docs', topics=manual(out, url))
     mud("web", EXAMPLES/"Level.mud", "--out", out/"Level.html")
-    buttons, panels = measurements(out)
-    viewer = render(read('index.html'), NAV=nav(), MARK=mark, WORDMARK=read('wordmark.svg'),
-                    DOWN=down, ARROW=arrow, CURL=cmd, SLIDES=gallery(out, arrow),
-                    METERS=buttons, PANELS=panels, VSIX=VSIX)
-    (out/'index.html').write_text(viewer)
+    home = dict(kind='home', curl=cmd, vsix=VSIX, projects=gallery(out), meters=measurements(out))
+    (data/'index.json').write_text(json.dumps(home))
+    (data/'docs.json').write_text(json.dumps(docs))
+    subprocess.run(['npm','run','build','--',out], check=True, cwd=HERE)
     print(out/'index.html')
 
 if __name__=='__main__':

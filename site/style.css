@@ -7,7 +7,7 @@ a{text-decoration:none}
 button:disabled{opacity:.56;cursor:wait}
 :focus-visible{outline:3px solid #6644ff;outline-offset:4px}
 svg{vertical-align:middle;flex:none}
-button svg,a svg:not(.mascot){width:1.08em;height:1.08em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+button svg,a:not(.home) svg{width:1.08em;height:1.08em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 ::selection{background:#bdb1fb;color:var(--ink)}
 .wrap{max-width:1650px;margin:auto;padding-inline:var(--pad)}
 .sun{background:var(--sun)}
@@ -139,7 +139,7 @@ figcaption code{color:var(--sun);overflow-wrap:anywhere;font-size:clamp(13px,1.1
 }
 @media(max-width:520px){
   :root{--pad:6vw}
-  nav svg:not(.mascot),footer a svg:not(.mascot){display:none}
+  nav a:not(.home) svg,footer a:not(.home) svg{display:none}
   nav{gap:14px}
   .mascot{width:44px}
   .hero{padding-block:20px 30px}
@@ -160,3 +160,5 @@ figcaption code{color:var(--sun);overflow-wrap:anywhere;font-size:clamp(13px,1.1
   .platform,.controls a,#position{font-size:13px}
 }
 @media(prefers-reduced-motion:reduce){:root{scroll-behavior:auto}*{transition:none!important}}
+.mascot svg{width:100%;height:auto}
+.step{display:contents}

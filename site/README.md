@@ -5,6 +5,11 @@ measurements. The searchable manual lives at `dist/site/docs.html`. Both pages
 work from disk without external scripts. The homepage loads still captures
 of the editors and fetches the matched A/B clip on demand.
 
+Vite pre-renders the [React homepage](pages/Home.tsx) and [manual](pages/Manual.tsx)
+at build time. The first screen works before React attaches its event handlers.
+Gallery images and plots load as their sections come into view. The only audio
+request starts when someone presses play.
+
 ## Build locally
 
 Use an Apple Silicon Mac with Apple's Command Line Tools, Rust, Node.js 22+
@@ -13,6 +18,7 @@ and uv. Run from the repository root. The first web build downloads the
 binary for local build paths, so keep the Rust path remapping flags.
 
 ```sh
+npm ci --prefix site
 mkdir -p dist
 RUSTFLAGS="--remap-path-prefix=$HOME=/build --remap-path-prefix=$PWD=/mud -C strip=symbols" cargo build --release --locked
 npm ci --prefix editors/vscode --omit=dev --ignore-scripts
@@ -24,6 +30,10 @@ npm ci --prefix editors/vscode --omit=dev --ignore-scripts
 uv run site/build.py
 open dist/site/index.html
 ```
+
+For a UI-only rebuild after running the site builder, run `npm --prefix site run build`.
+This reuses the measurements and manual in `site/out`. Run the full build for
+a release or whenever the CLI, CSS, artwork or project examples change.
 
 ## One manual
 
