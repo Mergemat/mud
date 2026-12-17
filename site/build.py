@@ -4,8 +4,6 @@
 # ///
 """Build a static toolkit site, including offline players and installation assets."""
 import argparse
-import array
-import base64
 import hashlib
 import html
 import json
@@ -29,7 +27,6 @@ EXAMPLES = ROOT / 'examples'
 VSIX = 'mud-language-0.1.0.vsix'
 sys.path.insert(0, str(ROOT / 'verification'))
 import bundle
-from listen.build import samples
 
 def read(name):
     return (HERE / name).read_text()
@@ -143,54 +140,99 @@ def manual(out, url):
                                  json.dumps(''.join(articles),ensure_ascii=False) + ';\n')
     return ''.join(chapters)
 
-def waveform(page):
-    data = array.array('f')
-    data.frombytes(base64.b64decode(re.search(r'<script id="loop"[^>]*>([^<]+)',page)[1]))
-    if sys.byteorder=='big':
-        data.byteswap()
-    left = data[::2]
-    bars = [max(map(abs,left[len(left)*i//104:len(left)*(i+1)//104])) for i in range(104)]
-    peak = max(bars) or 1
-    lines = ''.join(f'M{3*i+1} {18-h}v{h*2}' for i,v in enumerate(bars) for h in [max(1,round(17*(v/peak)**.65))])
-    return f"""url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 312 36' preserveAspectRatio='none'%3E%3Cpath stroke='white' stroke-width='1.9' d='{lines}'/%3E%3C/svg%3E")"""
+def gallery(out, arrow):
+    projects = [
+        ('Parallax', 900, 560, 'Stereo echo', 'A twisted ribbon floats above six delay controls.',
+         'What if you could grab an echo?',
+         'Parallax maps the ribbon’s two axes to delay time and feedback. MUD sends those gestures to your DAW and smooths the changes in the audio processor.'),
+        ('Silt', 900, 560, 'Asymmetric saturator', 'Cream hardware panel with two spectra and orange drive knob.',
+         'What if you pushed the drive harder?',
+         'Write the saturation curve. One line, <code>oversample 4;</code>, runs it at four times the sample rate. MUD builds the filters and reports the added latency to the host.'),
+        ('Lumen', 900, 560, 'Resonance suppressor', 'A glass ring marks the target band over a live spectrum.',
+         'What if you could cut the sting and keep the air?',
+         'Lumen compares each frequency with its neighbors. MUD handles the FFT and puts the audio back together, so your agent can focus on which peaks to turn down.'),
+        ('Prism', 840, 480, 'Stereo delay', 'A luminous triangular prism splits a beam above a spectrum.',
+         'What if each ear heard a different rhythm?',
+         'Read the same delay line at different times on the left and right. MUD allocates the buffers per channel. The editor draws its own GPU shader over the live spectrum.'),
+        ('Strata', 900, 540, 'Stereo analyzer', 'A violet spectrogram above a gold spectrum and stereo readouts.',
+         'What if your meter had a memory?',
+         'Ask for <code>spectrogram(output)</code> in the analysis block. MUD feeds the display while the editor is open. The audio passes through unchanged.'),
+    ]
+    slides = []
+    for name, w, h, kind, alt, idea, detail in projects:
+        image = name + '.jpg'
+        with tempfile.TemporaryDirectory() as tmp:
+            capture = Path(tmp)/'editor.png'
+            mud('snapshot', EXAMPLES/(name+'.mud'), '--time', '6.19' if name=='Strata' else '4.19',
+                '--history', '6' if name=='Strata' else '2.5', '--width', str(w), '--height', str(h),
+                '--scale', '2', '--out', capture)
+            subprocess.run(['sips', '-s', 'format', 'jpeg', '-s', 'formatOptions', '91',
+                            capture, '--out', out/image], check=True, stdout=subprocess.DEVNULL)
+        slides.append(f'''<article class="slide" aria-label="{name}"{'' if not slides else ' hidden'}>
+          <div class="editor"><img loading="lazy" width="{w*2}" height="{h*2}" src="{image}" alt="{alt}"></div>
+          <div class="story">
+            <p class="kind">{name} <span> / </span> {kind}</p>
+            <h3>{idea}</h3><p>{detail}</p>
+            <a class="link" href="https://github.com/Mergemat/mud/blob/main/examples/{name}.mud">Read {name}’s source {arrow}</a>
+          </div>
+        </article>''')
+    return ''.join(slides)
 
-def player(out, name, tip, explanation, prompt, test):
-    src = EXAMPLES / (name+'.mud')
-    files = {src.name: src.read_text()}
-    for rel in re.findall(r'(?:include|view) "([^"]+)"', files[src.name]):
-        files[rel] = (EXAMPLES/rel).read_text()
-    target = out/(name+'.html')
-    mud('web', src, '--out', target)
-    page = target.read_text()
-    # Keep the original download intact. Only the inline version uses the
-    # site's transport, which drives the public player API.
-    embed = page.replace('</head>', '<style>footer{display:none}</style></head>',1)
-    (out/(name+'.js')).write_text('window.embedded='+json.dumps(embed,ensure_ascii=False)+';\n')
-    entries = [
-      ('Agent brief', prompt+'\n\nProject setup\n$ mud init '+name+'\n$ cd '+name+'\n$ mud guide topics', 'Working with agents','agents'),
-      (name+'.mud', files[src.name].strip(),'Read the language guide','language'),
-      ('Audio lab', '$ mud test '+src.name+'\n$ mud audition '+src.name+' --out out/demo\n$ mud analyze out/demo/wet.wav --fields lufs,peak\n\n'+test,'Explore the audio lab','audio'),
-      ('Export', '$ mud web '+src.name+' --out '+name+'.html\n$ mud build '+src.name+'\n$ mud validate '+src.name+' --editor','Build your plugin','products')]
-    notes = ['Describe the sound to an agent. The project includes a skill and short, searchable guides. You can also start in your editor.',
-             'The entry point connects the DSP and the view. Use HTML, Canvas or WebGL. Open Source to see the custom graphics.',
-             'Run repeatable tests, compare loudness and inspect the audio. Ask for one measurement or save a complete report.',
-             'Share a browser player or build a Mac app, VST3 and Audio Unit. Validate the real bundles against the reference audio.']
-    return dict(tip=tip,answer=explanation,files=files,steps=entries,notes=notes), waveform(page)
-
-def comparison(folder, out):
-    # Share the listening page's sample-locked A/B engine. Keep the two
-    # Float32 captures out of the initial page load, even over file://.
-    report = json.loads((folder/'report.json').read_text())
-    if not (report['ok'] and report['aligned'] and not report['faults']
-            and report['compare']['match_method'] == 'lufs'):
-        raise ValueError('Expected an aligned, loudness-matched audition')
-    clips = {name: base64.b64encode(samples(folder/path)).decode()
-             for name, path in [('Dry','dry.wav'), ('Parallax','wet.wav')]}
-    (out/'Listen.audio.js').write_text('window.mudAudio='+json.dumps(clips)+';\n')
-    effects = {'Parallax': {'match': report['compare']['match_gain']}}
-    engine = (ROOT/'verification/listen/engine.js').read_text()
-    (out/'listen.js').write_text('const lab=(()=>{const release='+json.dumps({'effects':effects})+';\n'
-                                +engine+'\nreturn player;})();\n')
+def measurements(out):
+    # Publish the CLI's own figures and read the annotations from the same run.
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)/'pass'
+        mud('audition', EXAMPLES/'Parallax.mud', '--out', folder)
+        report = json.loads((folder/'report.json').read_text())
+        if not (report['ok'] and report['aligned'] and not report['faults']
+                and report['compare']['match_method'] == 'lufs'):
+            raise ValueError('Expected an aligned, loudness-matched audition')
+        for file in ('change.png','time.png','spectrum.png','levels.png','clip.wav'):
+            shutil.copyfile(folder/file, out/file)
+    comparison = report['compare']
+    a, b = comparison['a'], comparison['b']
+    gain, loss = comparison['detail']['gain'], comparison['detail']['loss']
+    window = comparison['changes']['worst_residual']
+    probe = json.loads(mud('probe', EXAMPLES/'Silt.mud', '--hz', '997', '--db=-30,-18,-6',
+                           '--plot', out/'probe.png', '--json', '--full'))
+    response = json.loads(mud('response', EXAMPLES/'Filter.mud', '--hz', '1000',
+                              '--plot', out/'phase.png', '--json', '--full'))
+    if not (probe['ok'] and not probe['faults'] and response['ok']):
+        raise ValueError('Invalid plugin measurements')
+    audition = 'mud audition examples/Parallax.mud'
+    results = [
+        ('change', 'Spectral change', 'Where did the echo add energy?',
+         f"The biggest boost was {gain['delta_db']:+.2f} dB at {gain['hz']:.1f} Hz. The deepest cut was {loss['delta_db']:.2f} dB at {loss['hz']:.1f} Hz.",
+         audition),
+        ('levels', 'Loudness & peaks', 'Did the echo make it louder?',
+         f"Integrated loudness went from {a['lufs']:.2f} to {b['lufs']:.2f} LUFS. The output reached {b['true_peak_dbtp']:.2f} dBTP before loudness matching.",
+         audition),
+        ('spectrum', 'Stereo spectrum', 'How much wider is it?',
+         f"Left/right correlation went from {a['correlation']:.2f} to {b['correlation']:.2f}. Check mono fold loss and phase by frequency before deciding how wide to go.",
+         audition),
+        ('time', 'Time & transients', 'When did it change the most?',
+         f"The biggest RMS difference was {window['rms_dbfs']:.2f} dBFS in the {window['start_s']:.2f}–{window['end_s']:.2f} s window.",
+         audition),
+        ('probe', 'Harmonic distortion', 'How hard does Silt saturate?',
+         f"At 997 Hz, total harmonic distortion went from {probe['rows'][0]['thd_db']:.2f} to {probe['rows'][-1]['thd_db']:.2f} dB as the input rose from −30 to −6 dBFS.",
+         'mud probe examples/Silt.mud --hz 997 --db=-30,-18,-6 --plot probe.png'),
+        ('phase', 'Phase & group delay', 'What happens at the filter cutoff?',
+         f"At {response['hz']:.1f} Hz, Filter measured {response['magnitude_db']:.2f} dB of gain, {response['phase_deg']:.1f}° of phase shift and {response['group_delay_samples']:.2f} samples of group delay.",
+         'mud response examples/Filter.mud --hz 1000 --plot phase.png')
+    ]
+    buttons, panels = [], []
+    for key, label, question, result, command in results:
+        current = not buttons
+        buttons.append(f'<button aria-controls="plot-{key}" aria-pressed="{str(current).lower()}">{label}</button>')
+        panels.append(f'''<figure id="plot-{key}"{'' if current else ' hidden'}>
+          <a href="{key}.png" target="_blank" rel="noopener" aria-label="Open full-size {label.lower()} plot">
+            <img src="{key}.png" alt="{label} plot. {result}" loading="lazy">
+          </a>
+          <figcaption><h3>{question}</h3><p>{result}</p>
+            <code>{command}</code>
+          </figcaption>
+        </figure>''')
+    return ''.join(buttons), ''.join(panels)
 
 def main(out, url):
     out.mkdir(parents=True,exist_ok=True)
@@ -208,42 +250,18 @@ def main(out, url):
     arrow = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg>'
     def nav(docs=False):
         home='index.html' if docs else ''
+        install_link = 'index.html#install' if docs else 'docs.html#start-install-on-apple-silicon'
         return f'''<nav class="wrap"><a class="home" aria-label="MUD home" href="index.html">{mark}{"MUD" if docs else ""}</a>
-        <a class="playlink" href="{home}#play">Playground</a><a href="{home}#toolkit">Toolkit</a>
-        <a href="docs.html">Docs</a><a class="github" href="https://github.com/Mergemat/mud" aria-label="GitHub repository">GitHub {arrow}</a><a class="btn" href="{home}#install">Install {down}</a></nav>'''
+        <a class="section-link" href="{home}#why">Why MUD?</a><a class="section-link" href="{home}#meters">Meters</a>
+        <a href="docs.html">Docs</a><a class="github" href="https://github.com/Mergemat/mud" aria-label="GitHub repository">GitHub {arrow}</a><a class="btn" href="{install_link}">Install {down if docs else arrow}</a></nav>'''
     links = manual(out, url)
     (out/'docs.html').write_text(render(read('docs.html'),NAV=nav(True),CHAPTERS=links))
     mud("web", EXAMPLES/"Level.mud", "--out", out/"Level.html")
-    demos = {}
-    examples = [
-        ('Parallax','Hit play. Drag the ribbon to bend time.',
-         'A delay line, two filters and a little pitch drift. Parallax runs the same processor in this browser and in your DAW.',
-         'Make a stereo delay that melts away. Let me drag the echoes through time.',
-         'Measure the tail with a single impulse.\n$ mud render Parallax.mud --signal impulse --tail 5 --out echoes.wav\n$ mud decay echoes.wav'),
-        ('Lumen','Hit play. Move the target to tame a harsh band.',
-         'Lumen follows resonances across 2,048-sample FFT windows and applies the same reduction to both channels. The glass shader belongs to the editor.',
-         'Tame piercing frequencies without dulling the air. Show me exactly what the filter takes out.',
-         'Plot the processed spectrum.\n$ mud spectrum out/demo/wet.wav --plot bands.png'),
-        ('Trace','Hit play. Freeze the spectrum to inspect a peak.',
-         'Trace is an analyzer. The audio passes straight through. The custom UI sees full-rate stereo audio and draws everything you see above.',
-         'Build a stereo monitor with a freeze button. Keep the audio untouched.',
-         'Check the result against the original.\n$ mud compare out/demo/dry.wav out/demo/wet.wav')]
-    for item in examples:
-        demos[item[0]], shape = player(out,*item)
-    with tempfile.TemporaryDirectory() as tmp:
-        folder = Path(tmp)/'pass'
-        mud('audition',EXAMPLES/'Parallax.mud','--out',folder)
-        comparison(folder, out)
-        for plot in ('change.png','spectrum.png','levels.png'):
-            shutil.copyfile(folder/plot,out/plot)
-    steps = ''.join(f'<button aria-controls="work" aria-expanded="{str(i==0).lower()}"><strong>{title}</strong><p></p></button>'
-                    for i,title in enumerate(('Describe the sound','Wire up the interface','Measure the result','Build for the DAW')))
-    viewer = render(read('index.html'),NAV=nav(),MARK=mark,WORDMARK=read('wordmark.svg'),DOWN=down,ARROW=arrow,
-                    STEPS=steps, EXAMPLE=html.escape(demos['Parallax']['steps'][0][1]), CURL=cmd,
-                    DATA=json.dumps(demos,ensure_ascii=False).replace('<',r'\u003c'))
+    buttons, panels = measurements(out)
+    viewer = render(read('index.html'), NAV=nav(), MARK=mark, WORDMARK=read('wordmark.svg'),
+                    DOWN=down, ARROW=arrow, CURL=cmd, SLIDES=gallery(out, arrow),
+                    METERS=buttons, PANELS=panels, VSIX=VSIX)
     (out/'index.html').write_text(viewer)
-    with (out/'style.css').open('a') as f:
-        f.write('\n#track{--shape:'+shape+'}\n')
     print(out/'index.html')
 
 if __name__=='__main__':

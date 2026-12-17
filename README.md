@@ -2,7 +2,7 @@
 
 Build an audio plugin from two files. `Sound.mud` processes the audio and publishes measurements. `View.mudx` draws a native editor and connects controls to host parameters. Hear it in a browser, measure it from the CLI and build VST3, AUv2 or standalone products.
 
-[Playground](https://mud-audio.vercel.app/) · [Manual](https://mud-audio.vercel.app/docs.html) · [Examples](examples) · [License](#license)
+[Website](https://mud-audio.vercel.app/) · [Manual](https://mud-audio.vercel.app/docs.html) · [Examples](examples) · [License](#license)
 
 ## Make a plugin
 

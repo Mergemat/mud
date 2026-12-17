@@ -18,83 +18,86 @@ async function run(engine) {
   page.on('console',msg=>{if(msg.type()==='error') errors.push(msg.text())});
   page.on('pageerror',e=>{errors.push(e.message);console.error(e.message)});
   page.on('request',r=>{ if(/^https?:/.test(r.url()) && !r.url().startsWith(site)) errors.push(r.url()) });
-  await page.addInitScript(()=>{
-    // Keep the graph running. Silence the test only at the final output.
-    const C=window.AudioContext;
-    if(!C)return;
-    window.AudioContext=class extends C {
-      constructor(...args) {
-        super(...args);
-        const sink=this.createGain();
-        sink.gain.value=0;
-        sink.connect(this.destination);
-        Object.defineProperty(this,'destination',{value:sink});
-      }
-    };
-  });
   const shot=label=>page.screenshot({path:out+engine+'-'+label+'.png'});
-  const ready=()=>page.waitForSelector('#start:enabled');
   const fits=async()=>assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   try {
     await page.goto(production ? site : site+'index.html');
     assert.equal(await page.getAttribute('nav .github','href'),'https://github.com/Mergemat/mud');
     if (production) assert.equal(await page.textContent('#curl'),'curl -fsSL '+site+'install.sh | sh');
-    await ready();
-    await page.waitForFunction(()=>document.querySelector('iframe').contentWindow.MUD?.name==='Parallax');
-    await page.waitForFunction(()=>document.querySelector("iframe").contentWindow.MUDPlayer.state.ready);
-    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    const section=async selector => {
+      await page.locator(selector).evaluate(el=>el.scrollIntoView({behavior:'instant'}));
+      await page.locator(selector+' img:visible').evaluateAll(imgs=>Promise.all(imgs.map(img=>img.decode())));
+    };
+    const current=()=>page.getAttribute('.slide:visible','aria-label');
+    const screen=async()=>{
+      await fits();
+      assert.ok(await page.locator('.terminal').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
+      assert.equal(await page.locator('iframe').count(),0);
+    };
+    await screen();
     await shot('main');
-    const b=page.locator('#start');
-    for (const name of ['Parallax','Lumen','Trace']) {
-      await page.locator('[data-id="'+name+'"]').click();
-      await ready();
-      await b.click();
-      await page.waitForFunction(()=>document.querySelector('iframe').contentWindow.MUDPlayer.state.time>0.08);
-      await page.waitForFunction(()=>parseFloat(document.querySelector('#track div').style.width)>1.5);
-      await page.click('#bypass');
-      await page.waitForFunction(()=>document.querySelector('iframe').contentWindow.MUDPlayer.state.bypass);
-      await page.click('#bypass');
-      if(name==='Parallax')await shot('playing');
-      await b.click();
-      await page.click('#source');
-      assert.ok((await page.textContent('#src')).includes('plugin '+name));
-      await page.keyboard.press('Escape');
-      console.log(engine,name,'playback, bypass and source OK');
+    await page.click('[data-copy=curl]');
+    await page.waitForFunction(()=>/Copied|Selected/.test(document.querySelector('[data-copy=curl]').textContent));
+    await section('#why');
+    await shot('gallery');
+    for(const name of ['Parallax','Silt','Lumen','Prism','Strata']){
+      assert.equal(await current(),name);
+      await page.locator('.slide:visible img').evaluate(el=>el.decode());
+      assert.ok((await page.getAttribute('.slide:visible a','href')).endsWith('/'+name+'.mud'));
+      await page.click('#next');
     }
-    await page.click('[data-id=Parallax]');await ready();
-    for (const width of [1024,820,390,320]) {
-      await page.setViewportSize({width,height:860});await fits();
-      if(width===390) {
-        await page.waitForFunction(()=>{
-          const frame = document.querySelector('iframe');
-          return Math.abs(frame.getBoundingClientRect().width-frame.parentElement.clientWidth)<1 &&
-              frame.contentWindow.innerWidth>=679;
-        });
-        await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-        await shot('phone');
+    assert.equal(await current(),'Parallax');
+    await page.keyboard.press('ArrowLeft');
+    assert.equal(await current(),'Strata');
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await current(),'Parallax');
+    await section('#meters');
+    await shot('meters');
+    assert.equal(await page.locator('.meters button').count(),6);
+    for (const option of await page.locator('.meters button').all()){
+      await option.click();
+      assert.equal(await page.locator('figure:visible').count(),1);
+      assert.equal(await page.getAttribute('figure:visible','id'),await option.getAttribute('aria-controls'));
+      await page.locator('figure:visible img').evaluate(el=>el.decode());
+      assert.match(await page.textContent('figure:visible code'),/^mud (audition|probe|response) examples\//);
+    }
+    await page.evaluate(()=>document.querySelector('audio').muted=true);
+    await page.click('#play');
+    await page.waitForFunction(()=>document.querySelector('audio').currentTime>0);
+    await page.waitForFunction(()=>document.querySelector('audio').ended);
+    await page.waitForFunction(()=>document.querySelector('#play').textContent.includes('Hear'));
+    for(const [width,height] of [[1280,720],[768,1024],[390,844],[320,568]]){
+      await page.setViewportSize({width,height});
+      await section('#install');
+      await screen();
+      if (width===390) await shot('phone');
+      await section('#why');
+      if (width===390) await shot('phone-gallery');
+      for(let i=0;i<5;i++){
+        await fits();
+        await page.click('#next');
+      }
+      await section('#meters');
+      if (width===390) await shot('phone-meters');
+      for (const option of await page.locator('.meters button').all()){
+        await option.click();
+        await fits();
       }
     }
-    await page.setViewportSize({width:1300,height:860});
-    await page.locator('.steps button').nth(1).click();
-    await page.locator('#work').scrollIntoViewIfNeeded();
-    await shot('work');
-    await page.click('#hear');
-    await page.waitForFunction(()=>lab.state.playing && lab.current() > 0.1);
-    for (const route of ['dry','diff','match']) {
-      await page.click('[data-route='+route+']');
-      assert.equal(await page.getAttribute('[data-route='+route+']','aria-pressed'),'true');
-    }
-    await page.click('[data-plot=spectrum]');
-    await page.locator('#lab').scrollIntoViewIfNeeded();
-    await shot('lab');
-    await page.click('#hear');
-    assert.equal(await page.evaluate(()=>lab.state.playing),false);
-    assert.ok((await page.getAttribute('#plot','src')).endsWith('spectrum.png'));
-    await page.locator('#install').scrollIntoViewIfNeeded();
-    await shot('install');
+    await page.locator('.slides').evaluate(el=>{
+      for (const [type,x] of [['touchstart',280],['touchend',65]]) {
+        const event = new Event(type,{bubbles:true});
+        event.touches=event.changedTouches=[{clientX:x,clientY:120}];
+        el.dispatchEvent(event);
+      }
+    });
+    assert.equal(await current(),'Silt');
+    const anchors=await page.evaluate(()=>Array.from(document.links).filter(a=>a.getAttribute('href').startsWith('docs.html#')).map(a=>a.hash));
+    await page.setViewportSize({width:1400,height:880});
     await page.goto(site+'docs.html');
     await page.waitForSelector('#start-install-on-apple-silicon');
     assert.equal(await page.getAttribute('nav .github','href'),'https://github.com/Mergemat/mud');
+    for(const anchor of anchors) assert.equal(await page.locator(anchor).count(),1,anchor);
     await shot('docs');
     await page.fill('#find','meter');
     await page.press('#find','Enter');
@@ -120,7 +123,7 @@ async function run(engine) {
       assert.deepEqual(await page.evaluate(()=>Array.from(document.links).filter(a=>a.getAttribute('href').startsWith('#')&&!document.getElementById(a.hash.slice(1))).map(a=>a.hash)),[]);
     }
     assert.deepEqual(errors,[]);
-    console.log(engine,'docs and layouts OK');
+    console.log(engine,'gallery, plots, playback, docs and layouts OK');
   } catch(e){await shot('error');throw e;}
   finally {await browser.close();}
 }

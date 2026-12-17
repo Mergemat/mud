@@ -1,10 +1,9 @@
-# MUD playground
+# MUD website
 
-Open `dist/site/index.html` for the playable toolkit tour and `dist/site/docs.html`
-for the searchable manual. The site runs from disk and uses no third-party
-scripts or services. The only player loaded initially is Parallax. The other
-players load on selection. The listening comparison loads two aligned Float32
-recordings when you press its play button. Your own audio stays in the browser.
+Open `dist/site/index.html` for installation, the project gallery and audio
+measurements. The searchable manual lives at `dist/site/docs.html`. Both pages
+work from disk without external scripts. The homepage loads still captures
+of the editors and fetches the matched A/B clip on demand.
 
 ## Build locally
 
@@ -40,7 +39,10 @@ missing. The same export produces `guide.json` and the individual Markdown
 answers linked from `llms.txt`. For instance, `guide/meter.md` contains
 the output of `mud guide meter`. Use a fresh output directory for releases.
 
-It runs `mud web` for the demos and `mud audition` for the measurements.
+The build runs `mud snapshot` with demo audio for each gallery image and
+`mud web` for the Level tutorial. The plots, measurements and A/B recording
+come from `mud audition`, `mud probe` and `mud response`. The build reads the
+numbers from the same reports that generated the figures.
 The download contains the same binary, offline guides, VSIX and installer.
 The VSIX is also a separate download. The shell installer writes the CLI
 and guides only. It checks the archive digest before extraction and uses
@@ -57,8 +59,8 @@ node site/test.cjs
 The shell test creates a private prefix, runs the tutorial through snapshot
 and checks reinstall, executable collision and archive corruption. The web
 suite installs the project's cached Playwright browsers. The site test uses
-them to exercise playback through a muted output, bypass, source inspection,
-comparison audio, search and responsive layouts. Captures go in `out/mud/`.
+them to exercise gallery navigation, measurement selection, muted playback,
+search and responsive layouts. Captures go in `out/mud/`.
 
 ## Deploy to Vercel
 
