@@ -33,7 +33,7 @@
     },
     {
       "name": "meta.spectral.mud",
-      "begin": "\\b(spectral)\\b(?=\\s*(?:[0-9.]|\\{|//|$))",
+      "begin": "\\b(spectral)\\b(?=\\s*(?:[0-9.]|[A-Za-z_]\\w*\\s+[0-9]|\\{|//|$))",
       "beginCaptures": { "1": { "name": "keyword.control.mud" } },
       "end": "\\}",
       "endCaptures": { "0": { "name": "punctuation.section.block.mud" } },
@@ -59,7 +59,7 @@
     { "name": "support.function.builtin.mud", "match": "\\b(read|write|gain|sin|cos|tan|atan|atan2|exp|exp2|sqrt|tanh|abs|min|max|clamp|lerp|pow|floor|ceil|round|fract|log|log2|log10|select|phasor|midiNote|midiCC)(?=\\s*\\()" },
     { "name": "entity.name.function.call.mud", "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=\\s*\\()" },
     { "name": "variable.parameter.mud", "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=\\s*:)" },
-    { "name": "keyword.operator.mud", "match": "\\.\\.|->|==|!=|<=|>=|&&|\\|\\||[-+*/%=<>!]" },
+    { "name": "keyword.operator.mud", "match": "\\.\\.|\\|>|->|==|!=|<=|>=|&&|\\|\\||[-+*/%=<>!]" },
     { "name": "punctuation.section.block.mud", "match": "[{}()]" },
     { "name": "punctuation.separator.mud", "match": "[,:;]" }
   ]

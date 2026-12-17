@@ -150,7 +150,7 @@ plugin Bend "Wbnd" {
 }
 ```
 
-Pick factors from 1, 2, 4, 8, 16, 32. `offline 8` is optional and applies to host-reported native bounces. Live changes crossfade with the latency of the highest option. Use fixed rates with `buffer`. Use neither form with `spectral`. `samplerate` follows the active factor.
+Pick factors from 1, 2, 4, 8, 16, 32. `offline 8` is optional and applies to host-reported native bounces. Live changes crossfade with the latency of the highest option. Use fixed rates with buffers or named FFT stages. Standalone spectral effects run at host rate. `samplerate` follows the active factor.
 
 `Choice` provides named numbers to DSP and `MUD.params`. Use 2–64 ascending values and a named default. Try `mud render Bend.mud --set quality=Eco --at 1:quality=High --align --out wet.wav` or `mud bench Bend.mud --set quality=4`.
 

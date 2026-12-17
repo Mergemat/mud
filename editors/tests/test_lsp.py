@@ -490,6 +490,30 @@ class ProtocolTests(unittest.TestCase):
             setting = next(s for s in flatten(symbols) if s["name"] == "oversample")
             self.assertEqual(setting["detail"], f"oversample {factor}")
 
+    def test_named_spectral_stage(self):
+        source = """plugin Test "Ptst" {
+            spectral tame 256 {
+                state memory = 0;
+                memory = magnitude;
+                mask = 1;
+            }
+            process { output = input |> tame; }
+        }"""
+        c, uri = self.client, self.uri
+        c.initialize(snippets=True)
+        c.open(uri, source)
+        self.assertEqual(c.diagnostics(uri, 1), [])
+        use = pos(source, "tame", 1)
+        self.assertEqual(c.at("definition", uri, use)["range"], selection(source, "tame"))
+        self.assertIn("spectral tame 256", c.at("hover", uri, use)["contents"]["value"])
+        items = {s["label"]: s for s in c.at("completion", uri, use)}
+        self.assertNotIn("insertText", items["tame"])
+        self.assertNotIn("memory", items)
+        self.assertNotIn("magnitude", items)
+        body = {s["label"] for s in c.at("completion", uri, pos(source, "mask"))}
+        self.assertTrue({"memory", "magnitude", "state"} <= body)
+        self.assertFalse({"tame", "input"} & body)
+
     def test_spectral_scope_symbols_and_snippets(self):
         c, uri = self.client, self.uri
         c.initialize(snippets=True)
@@ -831,7 +855,7 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
         view = self.folder / "View.mudx"
         view.write_text('import { Strip } from "./Strip.mudx"; export default function View(){return <Panel width={100} height={100}><Strip/></Panel>}')
         strip = self.folder / "Strip.mudx"
-        strip.write_text('export function Strip(){\nreturn <Dial width={50} height={50} bind={params.typo}/>}')
+        strip.write_text('import { Dial } from "mud/ui"; export function Strip(){\nreturn <Dial width={50} height={50} bind={params.typo}/>}')
         c.open(self.uri, SOURCE.replace("param trim", 'view "View.mudx"; param trim'))
         error = c.diagnostics(strip.as_uri(), None, bool)[0]
         self.assertIn("typo", error["message"])

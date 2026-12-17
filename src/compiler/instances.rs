@@ -44,20 +44,7 @@ impl Expander<'_> {
             let mut next = inst.clone();
             match &mut next {
                 Inst::Def(dest, op) => {
-                    match op {
-                        Op::Infer { args: vs, .. } | Op::Math(_, vs) | Op::Call(_, vs) => {
-                            vs.iter_mut().for_each(map)
-                        }
-                        Op::Binary(_, x, y, _) => {
-                            map(x);
-                            map(y);
-                        }
-                        Op::Read(_, v)
-                        | Op::Phase(_, v)
-                        | Op::BinRead(_, v)
-                        | Op::Unary(_, v)
-                        | Op::Copy(v) => map(v),
-                    }
+                    op.visit_mut(map);
                     if let Op::Call(id, values) = op {
                         let f = &self.functions[*id];
                         if f.stateful {

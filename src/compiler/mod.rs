@@ -16,6 +16,7 @@ mod lower;
 mod model;
 pub use model::ModelInfo;
 mod parser;
+mod stages;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Choice {
@@ -37,6 +38,14 @@ pub struct Param {
     pub smooth_ms: f32,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<Choice>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StageInfo {
+    pub name: String,
+    pub fft_size: usize,
+    pub latency_samples: usize,
+    pub spread: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -74,6 +83,9 @@ pub struct Compiled {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub oversample_offline: Option<usize>,
     pub fft_size: usize,
+    /// One record per active call in evaluation order, including repeated calls.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub spectral_stages: Vec<StageInfo>,
     pub symbols: serde_json::Value,
 }
 
@@ -180,6 +192,19 @@ pub fn compile_overlays(
 fn finish(ast: ast::Plugin) -> Result<Compiled> {
     let mut ir = lower::lower(&ast)?;
     let plan = analysis::link(&ast, &mut ir)?;
+    let spectral_stages: Vec<_> = ir
+        .stage_calls
+        .iter()
+        .map(|&i| {
+            let stage = &ir.stages[i];
+            StageInfo {
+                name: stage.name.clone(),
+                fft_size: stage.kernel.fft_size,
+                latency_samples: stage.kernel.latency_samples() / ir.oversample,
+                spread: stage.kernel.spread,
+            }
+        })
+        .collect();
     Ok(Compiled {
         header: emit::kernel(&ir),
         reads_other: ir.reads_other,
@@ -191,7 +216,12 @@ fn finish(ast: ast::Plugin) -> Result<Compiled> {
         oversample: ir.oversample,
         oversample_param: ir.selector.map(|i| ir.params[i].id.clone()),
         oversample_offline: ir.offline,
-        fft_size: ir.fft_size,
+        fft_size: spectral_stages
+            .iter()
+            .map(|stage| stage.fft_size)
+            .max()
+            .unwrap_or(ir.fft_size),
+        spectral_stages,
         params: ir.params,
         observations: ir.observations,
         models: ir.models.iter().map(|m| m.info.clone()).collect(),

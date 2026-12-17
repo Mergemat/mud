@@ -693,6 +693,9 @@ fn with_plot(
 
 fn checked(c: &compiler::Compiled) -> Value {
     let mut v = json!({"name":c.name,"latency_samples":c.latency_samples,"oversample":c.oversample,"fft_size":c.fft_size,"params":c.params.len(),"observations":c.observations,"symbols":c.symbols.as_array().unwrap().len()});
+    if !c.spectral_stages.is_empty() {
+        v["spectral_stages"] = json!(c.spectral_stages);
+    }
     if c.midi {
         v["midi"] = json!(true);
     }

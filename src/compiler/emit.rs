@@ -6,8 +6,14 @@ mod controls;
 mod inference;
 mod linked;
 mod quality;
+mod stages;
 
-const PRELUDE: &str = include_str!("kernel.inc");
+const PRELUDE: &str = concat!(
+    include_str!("kernel.inc"),
+    include_str!("context.inc"),
+    "\n",
+    include_str!("sample.inc")
+);
 
 fn ctype(t: Type) -> &'static str {
     if t == Type::Bool { "bool" } else { "float" }
@@ -48,6 +54,8 @@ fn guarded(v: Value) -> String {
 }
 fn expression(op: &Op, program: &Program) -> String {
     match op {
+        Op::Stage(..) => unreachable!("stages consume a complete frame"),
+        Op::Align(i, v) => format!("align{i}[c].step({})", guarded(*v)),
         Op::Copy(v) => var(*v),
         Op::Unary(op, v) => format!("{}({})", op, var(*v)),
         Op::Binary(op, a, b, scale) => {
@@ -184,7 +192,7 @@ fn hop_values(p: &Program) -> Vec<(&'static str, String)> {
     values
 }
 
-fn spread_stage(out: &mut String, p: &Program, forward: &str) {
+fn spread_stage(out: &mut String, p: &Program, forward: &str, hop: &str) {
     let mut names = hop_values(p)
         .into_iter()
         .map(|(_, name)| name)
@@ -198,6 +206,7 @@ fn spread_stage(out: &mut String, p: &Program, forward: &str) {
             const int stage = (sp.cursor & (Spectral::hop - 1)) / spacing;
             if (stage == 0) {
 "#);
+    out.push_str(hop);
     writeln!(out, "                {forward}").unwrap();
     writeln!(out, "                pending = {{{}}};", names.join(", ")).unwrap();
     out.push_str(
@@ -226,74 +235,33 @@ fn spread_stage(out: &mut String, p: &Program, forward: &str) {
     out.push_str("            for (int k = firstBin; k < endBin; ++k) {\n");
 }
 
-pub(super) fn kernel(p: &Program) -> String {
-    let linked = linked::eligible(p);
-    let mut out = String::with_capacity(PRELUDE.len() + 4000 + p.body.len() * 100);
-    let dynamic = p.selector.is_some();
-    if p.sidechain {
-        out.push_str("#define MUD_AUX_INPUT 1\n");
+fn spectral_storage(out: &mut String, p: &Program, linked: bool) {
+    out.push_str("    struct BinState {\n");
+    for (i, state) in p.states.iter().enumerate() {
+        let initial = literal(state.ty, state.value);
+        writeln!(
+            out,
+            "        {} s{i}[2]{{{initial},{initial}}};",
+            ctype(state.ty)
+        )
+        .unwrap();
     }
-    if p.midi {
-        out.push_str("#define MUD_MIDI_INPUT 1\n");
+    out.push_str("    };\n");
+    writeln!(out, "    static constexpr int fftSize = {};", p.fft_size).unwrap();
+    out.push_str(include_str!("spectral.inc"));
+    if linked {
+        out.push_str(linked::GUARD);
     }
-    if dynamic {
-        out.push_str(&PRELUDE.replace("struct Kernel final", "struct Voice final"));
-    } else {
-        out.push_str(PRELUDE);
-    }
-    writeln!(
-        out,
-        "public:\n    static constexpr int latencySamples = {};\nprivate:",
-        p.latency_samples()
-    )
-    .unwrap();
-    if !p.published.is_empty() {
-        writeln!(out,"    float published[{}] {{}};\npublic:\n    float observation(int i) const noexcept {{ return published[i]; }}\nprivate:",p.published.len()).unwrap();
-    }
-    inference::emit(&mut out, p);
-    if p.midi || p.sidechain {
-        out.push_str(include_str!("inputs.inc"));
-    }
-    for (i, param) in p.params.iter().enumerate() {
-        if param.smooth_ms > 0.0 {
-            writeln!(out, "    Ramp ramp{i};").unwrap();
+    if p.spread {
+        out.push_str("    bool active = false;\n    struct Hop {\n");
+        for (ty, name) in hop_values(p) {
+            writeln!(out, "        {ty} {name};").unwrap();
         }
+        out.push_str("    } pending{};\n");
     }
-    if p.fft_size != 0 {
-        out.push_str("    struct BinState {\n");
-        for (i, state) in p.states.iter().enumerate() {
-            let initial = literal(state.ty, state.value);
-            writeln!(
-                out,
-                "        {} s{i}[2]{{{initial},{initial}}};",
-                ctype(state.ty)
-            )
-            .unwrap();
-        }
-        out.push_str("    };\n");
-        writeln!(out, "    static constexpr int fftSize = {};", p.fft_size).unwrap();
-        out.push_str(include_str!("spectral.inc"));
-        if linked {
-            out.push_str(linked::GUARD);
-        }
-        if p.spread {
-            out.push_str("    bool active = false;\n    struct Hop {\n");
-            for (ty, name) in hop_values(p) {
-                writeln!(out, "        {ty} {name};").unwrap();
-            }
-            out.push_str("    } pending{};\n");
-        }
-    } else {
-        for (i, state) in p.states.iter().enumerate() {
-            writeln!(out, "    {} s{i}[2]{{}};", ctype(state.ty)).unwrap();
-        }
-    }
-    for i in 0..p.buffers.len() {
-        writeln!(out, "    Delay b{i}[2];").unwrap();
-    }
-    for i in 0..p.phases {
-        writeln!(out, "    double ph{i}[2]{{}};").unwrap();
-    }
+}
+
+fn functions(out: &mut String, p: &Program) {
     for (i, f) in p.functions.iter().enumerate() {
         if f.stateful {
             continue;
@@ -329,10 +297,131 @@ pub(super) fn kernel(p: &Program) -> String {
 "#);
         }
         for inst in &f.body {
-            instruction(&mut out, "        ", inst, p);
+            instruction(out, "        ", inst, p);
         }
         out.push_str("    }\n");
     }
+}
+
+fn spectral_frame(out: &mut String, p: &Program, linked: bool, controls: &str, hop: &str) {
+    out.push_str(
+        r#"            const float dryL = clean(left[frame]);
+            const auto delayed = sp.advance(dryL, Stereo ? clean(right[frame]) : dryL);
+            audio[0][frame] = clean(delayed.r);
+            if constexpr (Stereo) audio[1][frame] = clean(delayed.i);
+            [[maybe_unused]] const float resolution = sampleRate / float(Spectral::n);
+            [[maybe_unused]] const float hopMs = float(Spectral::hop) * 1000.0f / sampleRate;
+"#,
+    );
+    out.push_str(controls);
+    let forward = if linked {
+        "forwardMask(Stereo);"
+    } else {
+        "sp.forward();"
+    };
+    if p.spread {
+        spread_stage(out, p, forward, hop);
+    } else {
+        writeln!(
+            out,
+            "            if (!sp.due()) continue;\n{hop}            {forward}"
+        )
+        .unwrap();
+        out.push_str(
+            r#"            constexpr bool stereo = Stereo;
+            for (int k = 0; k < Spectral::bins; ++k) {
+"#,
+        );
+    }
+    out.push_str("                Spectral::Pair changed[2] {};\n");
+    if linked {
+        out.push_str(
+            r#"                const bool shared = linkedMask;
+                for (int c = 0; c < (stereo && !shared ? 2 : 1); ++c) {
+                    const auto before = faults;
+"#,
+        );
+    } else {
+        out.push_str("                for (int c = 0; c < (stereo ? 2 : 1); ++c) {\n");
+    }
+    out.push_str(
+        r#"                    const int oppositeIndex = stereo ? 1 - c : 0;
+                    [[maybe_unused]] const auto& current = sp.source[k].channel[c];
+                    [[maybe_unused]] const auto& opposite = sp.source[k].channel[oppositeIndex];
+"#,
+    );
+    for i in 0..p.states.len() {
+        writeln!(
+            out,
+            "                    [[maybe_unused]] auto& s{i} = sp.states[k].s{i};"
+        )
+        .unwrap();
+    }
+    for inst in &p.body {
+        match inst {
+            Inst::Def(v, _) if v.rate != Rate::Channel => continue,
+            Inst::BinOutput("mask", v) if linked => linked::mask(out, *v, p.states.len()),
+            _ => instruction(out, "                    ", inst, p),
+        }
+    }
+    out.push_str(
+        r#"                }
+                sp.pack(k, changed[0], changed[1]);
+            }
+"#,
+    );
+    if !p.spread {
+        out.push_str("            sp.inverse();\n");
+    }
+}
+pub(super) fn kernel(p: &Program) -> String {
+    let linked = linked::eligible(p);
+    let mut out = String::with_capacity(PRELUDE.len() + 4000 + p.body.len() * 100);
+    let dynamic = p.selector.is_some();
+    if p.sidechain {
+        out.push_str("#define MUD_AUX_INPUT 1\n");
+    }
+    if p.midi {
+        out.push_str("#define MUD_MIDI_INPUT 1\n");
+    }
+    if dynamic {
+        out.push_str(&PRELUDE.replace("struct Kernel final", "struct Voice final"));
+    } else {
+        out.push_str(PRELUDE);
+    }
+    writeln!(
+        out,
+        "public:\n    static constexpr int latencySamples = {};\nprivate:",
+        p.latency_samples()
+    )
+    .unwrap();
+    if !p.published.is_empty() {
+        writeln!(out,"    float published[{}] {{}};\npublic:\n    float observation(int i) const noexcept {{ return published[i]; }}\nprivate:",p.published.len()).unwrap();
+    }
+    inference::emit(&mut out, p);
+    if p.midi || p.sidechain {
+        out.push_str(include_str!("inputs.inc"));
+    }
+    for (i, param) in p.params.iter().enumerate() {
+        if param.smooth_ms > 0.0 {
+            writeln!(out, "    Ramp ramp{i};").unwrap();
+        }
+    }
+    if p.fft_size != 0 {
+        spectral_storage(&mut out, p, linked);
+    } else {
+        for (i, state) in p.states.iter().enumerate() {
+            writeln!(out, "    {} s{i}[2]{{}};", ctype(state.ty)).unwrap();
+        }
+    }
+    for i in 0..p.buffers.len() {
+        writeln!(out, "    Delay b{i}[2];").unwrap();
+    }
+    for i in 0..p.phases {
+        writeln!(out, "    double ph{i}[2]{{}};").unwrap();
+    }
+    functions(&mut out, p);
+    stages::members(&mut out, p);
     out.push_str(
         r#"
     template<bool Stereo, bool Trace>
@@ -363,78 +452,11 @@ pub(super) fn kernel(p: &Program) -> String {
             instruction(&mut out, "        ", inst, p);
         }
     }
+    stages::begin(&mut out, p);
     let controls = controls::schedule(&mut out, p);
     out.push_str("        for (int frame = 0; frame < frames; ++frame) {\n");
     if p.fft_size > 0 {
-        out.push_str(
-            r#"            const float dryL = clean(left[frame]);
-            const auto delayed = sp.advance(dryL, Stereo ? clean(right[frame]) : dryL);
-            audio[0][frame] = clean(delayed.r);
-            if constexpr (Stereo) audio[1][frame] = clean(delayed.i);
-            [[maybe_unused]] const float resolution = sampleRate / float(Spectral::n);
-            [[maybe_unused]] const float hopMs = float(Spectral::hop) * 1000.0f / sampleRate;
-"#,
-        );
-        out.push_str(&controls);
-        let forward = if linked {
-            "forwardMask(Stereo);"
-        } else {
-            "sp.forward();"
-        };
-        if p.spread {
-            spread_stage(&mut out, p, forward);
-        } else {
-            writeln!(
-                out,
-                "            if (!sp.due()) continue;\n            {forward}"
-            )
-            .unwrap();
-            out.push_str(
-                r#"            constexpr bool stereo = Stereo;
-            for (int k = 0; k < Spectral::bins; ++k) {
-"#,
-            );
-        }
-        out.push_str("                Spectral::Pair changed[2] {};\n");
-        if linked {
-            out.push_str(
-                r#"                const bool shared = linkedMask;
-                for (int c = 0; c < (stereo && !shared ? 2 : 1); ++c) {
-                    const auto before = faults;
-"#,
-            );
-        } else {
-            out.push_str("                for (int c = 0; c < (stereo ? 2 : 1); ++c) {\n");
-        }
-        out.push_str(
-            r#"                    const int oppositeIndex = stereo ? 1 - c : 0;
-                    [[maybe_unused]] const auto& current = sp.source[k].channel[c];
-                    [[maybe_unused]] const auto& opposite = sp.source[k].channel[oppositeIndex];
-"#,
-        );
-        for i in 0..p.states.len() {
-            writeln!(
-                out,
-                "                    [[maybe_unused]] auto& s{i} = sp.states[k].s{i};"
-            )
-            .unwrap();
-        }
-        for inst in &p.body {
-            match inst {
-                Inst::Def(v, _) if v.rate != Rate::Channel => continue,
-                Inst::BinOutput("mask", v) if linked => linked::mask(&mut out, *v, p.states.len()),
-                _ => instruction(&mut out, "                    ", inst, p),
-            }
-        }
-        out.push_str(
-            r#"                }
-                sp.pack(k, changed[0], changed[1]);
-            }
-"#,
-        );
-        if !p.spread {
-            out.push_str("            sp.inverse();\n");
-        }
+        spectral_frame(&mut out, p, linked, &controls, "");
     } else {
         out.push_str(&controls);
         for inst in &p.body {
@@ -442,21 +464,11 @@ pub(super) fn kernel(p: &Program) -> String {
                 instruction(&mut out, "            ", inst, p);
             }
         }
-        out.push_str(
-            r#"            const float x[2] = {left[frame], Stereo ? right[frame] : left[frame]};
-            for (int c = 0; c < (Stereo ? 2 : 1); ++c) {
-                [[maybe_unused]] const float in = x[c], other = x[1-c];
-"#,
-        );
-        for inst in &p.body {
-            match inst {
-                Inst::Def(v, _) if v.rate != Rate::Channel => continue,
-                _ => instruction(&mut out, "                ", inst, p),
-            }
-        }
-        out.push_str("                audio[c][frame] = out;\n            }\n");
+        stages::frame(&mut out, p);
     }
-    out.push_str("        }\n    }\n\n");
+    out.push_str("        }\n");
+    stages::finish(&mut out, p);
+    out.push_str("    }\n\n");
     let maximum = *p.factors().last().unwrap();
     if maximum > 1 {
         writeln!(out, "    static constexpr int osFactor = {maximum};").unwrap();
@@ -481,6 +493,7 @@ pub(super) fn kernel(p: &Program) -> String {
     if p.fft_size > 0 {
         out.push_str("        sp.prepare();\n");
     }
+    stages::prepare(&mut out, p);
     for (i, duration) in p.buffers.iter().enumerate() {
         writeln!(
             out,
@@ -529,6 +542,7 @@ pub(super) fn kernel(p: &Program) -> String {
             .unwrap();
         }
     }
+    stages::reset(&mut out, p);
     for i in 0..p.buffers.len() {
         writeln!(out, "        for (auto& line : b{i}) line.reset();").unwrap();
     }

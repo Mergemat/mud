@@ -15,17 +15,6 @@ struct Group<'a> {
     defs: Vec<(Value, &'a Op)>,
 }
 
-pub(super) fn operands(op: &Op) -> impl Iterator<Item = &Value> {
-    let (args, extra) = match op {
-        Op::Binary(_, x, y, _) => (std::slice::from_ref(x), Some(y)),
-        Op::Infer { args, .. } | Op::Math(_, args) | Op::Call(_, args) => (args.as_slice(), None),
-        Op::Copy(x) | Op::Unary(_, x) | Op::Read(_, x) | Op::BinRead(_, x) | Op::Phase(_, x) => {
-            (std::slice::from_ref(x), None)
-        }
-    };
-    args.iter().chain(extra)
-}
-
 // Branches cost more than skipping a few copies, adds, or clamps. Separate
 // components that can run transcendental functions or a user-defined helper.
 pub(super) fn costly(op: &Op) -> bool {

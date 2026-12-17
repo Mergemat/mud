@@ -21,7 +21,7 @@ KEYWORDS = {
     "oversample": ("Run process at 1× to 32×. Use a fixed power of two or a Choice parameter, e.g. oversample quality offline 8; "
                    "Oversampling can reduce aliasing from nonlinear operations and costs additional CPU. "
                    "Use it only with process."),
-    "spectral": ("Run once per FFT bin and channel. Choose a power of two from 128 to 8192. "
+    "spectral": ("Use spectral name N for a callable transform or spectral N as the entry point. Choose a power of two from 128 to 8192. "
                  "A Hann window of N samples advances by N/4. Default latency is N samples. "
                  "Add spread after N to reduce peak work at the cost of extra latency."),
     "let": "Bind a local value, optionally with a type annotation.",

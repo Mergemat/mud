@@ -72,7 +72,42 @@ the author explicitly names.
 
 ## Processing contract
 
-Choose one processing mode per effect.
+An effect has one entry point. Use `process` to compose sample and spectral
+work. An unnamed `spectral N` is a complete effect with one transform.
+
+### Composition
+
+`x |> f(a) |> g` parses as `g(f(x, a))`. The pipe is left associative with
+lower precedence than all arithmetic, comparisons and logical operators.
+Both spellings compile to identical calls. Use a local binding when a
+result has multiple consumers. See [Contour](../examples/Contour.mud).
+
+A named `spectral tame 2048 { … }` declaration defines a callable
+`Float -> Float` transform. Like a function, it can live in an include.
+A call in `process` or a sample helper supplies one signal. Both channels
+reach the transform together, so `otherMagnitude` describes the other
+channel at this point in the chain. Each call owns the FFT, overlap,
+inverse and any local per-bin state. A named transform may read plugin
+parameters and call ordinary math helpers. Pass bin values explicitly
+to those helpers. The optional `spread` has the same timing as below.
+
+Serial latencies add. At a feed-forward join the compiler delays earlier
+audio paths to the latest arrival. For example, mixing the input with a
+1024-point stage costs 1024 samples, even at zero wet. Controls keep their
+own timing. Musical delays and feedback are intentional effects and do
+not contribute declared latency. The compiler does not solve timing loops
+through storage. The engine allocates delay lines in prepare and clears
+them on reset. It permits at most 16 named definitions, 16 expanded calls
+and 1,048,576 frames of compensation per channel. Fixed oversampling is
+supported when the transform latency divides into whole host samples.
+A variable quality selector is rejected for these calls.
+
+`mud inspect` reports the largest active FFT in `fft_size` and a list of
+calls in evaluation order in `spectral_stages`. Per-call delays there and
+the final `latency_samples` are in host samples. The latter includes any
+resampling delay. A spectral symbol reports its own internal sample count.
+
+### Entry points
 
 | Property | Sample mode | Spectral mode |
 | --- | --- | --- |

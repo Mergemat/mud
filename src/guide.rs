@@ -110,6 +110,7 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
         "mud.session" | "mud.ready" | "session" => "Session",
         "mudcompare" | "mudhistory" | "mudpresets" => "Libraries",
         "sidechain" | "othersidechain" | "midinote" | "midicc" | "midi" => "Inputs",
+        "pipe" | "pipes" | "pipeline" | "chain" | "stage" | "|>" => "Stages",
         "quality" | "choice" | "choices" | "oversample" | "aliasing" | "offline" | "hq" => {
             "Oversampling"
         }

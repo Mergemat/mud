@@ -50,7 +50,14 @@ pub(super) struct Plugin {
     pub process: Option<Vec<Stmt>>,
 }
 
+#[derive(Clone)]
 pub(super) enum Decl {
+    Stage {
+        name: Name,
+        size: usize,
+        spread: bool,
+        body: Vec<Stmt>,
+    },
     Model {
         name: Name,
         model: std::sync::Arc<super::model::Model>,
@@ -83,7 +90,8 @@ pub(super) enum Decl {
 impl Decl {
     pub fn name(&self) -> &Name {
         match self {
-            Decl::Model { name, .. }
+            Decl::Stage { name, .. }
+            | Decl::Model { name, .. }
             | Decl::Param { name, .. }
             | Decl::State { name, .. }
             | Decl::Buffer { name, .. }
@@ -92,6 +100,7 @@ impl Decl {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Stmt {
     pub name: Name,
     pub kind: Statement,
@@ -110,10 +119,12 @@ pub(super) enum Statement {
     Return,
 }
 
+#[derive(Clone)]
 pub(super) struct Expr {
     pub span: Span,
     pub kind: ExprKind,
 }
+#[derive(Clone)]
 pub(super) enum ExprKind {
     Literal(Literal),
     Var(String),

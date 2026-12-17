@@ -40,8 +40,10 @@ fn symbol<'a>(c: &'a Compiled, name: &str) -> Result<&'a Value> {
 pub fn affected(c: &Compiled, name: &str, only_direct: bool) -> Result<Value> {
     let defs = c.symbols.as_array().unwrap();
     if !matches!(name, "channel" | "samplerate" | "bpm" | "beat" | "hasTempo")
-        && !(if c.fft_size != 0 {
-            matches!(
+        && !(matches!(name, "input" | "other")
+            && (c.fft_size == 0 || !c.spectral_stages.is_empty()))
+        && !(c.fft_size != 0
+            && matches!(
                 name,
                 "bin"
                     | "frequency"
@@ -59,10 +61,7 @@ pub fn affected(c: &Compiled, name: &str, only_direct: bool) -> Result<Value> {
                     | "otherBinMag"
                     | "otherBinReal"
                     | "otherBinImag"
-            )
-        } else {
-            matches!(name, "input" | "other")
-        })
+            ))
     {
         symbol(c, name)?;
     }

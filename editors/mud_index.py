@@ -220,6 +220,8 @@ class Document(Text):
 
             role = word.text
             named = role in ("plugin", "fn", "state", "param", "buffer", "let", "observe")
+            if role == "spectral" and following and following.kind == "word":
+                named = True
             if named and (not following or following.kind != "word"):
                 continue
             if scope and scope.role == "fn" and word.start < body_start and following and following.text == ":":
@@ -254,7 +256,7 @@ class Document(Text):
                     scope = item
                     self.scopes.append(item)
                     body_start = brace.start if brace else len(self.text)
-                    if role == "fn":
+                    if role == "fn" or (role == "spectral" and named):
                         end = min(body_start, word.start + 512)
                         item.header = " ".join(self.text[word.start:end].split())
                     elif role == "spectral" and following and following.kind == "number":
@@ -287,15 +289,15 @@ class Project:
         self.locals = {}
         self.latency_samples = 0
         self.fft_size = 0
-        self.spectral = any(scope.role == "spectral" for doc in self.docs.values() for scope in doc.scopes)
+        self.spectral = any(scope.role == "spectral" and scope.name == "spectral" for doc in self.docs.values() for scope in doc.scopes)
         self.process = any(scope.role == "process" for doc in self.docs.values() for scope in doc.scopes)
         self.oversample = None
         self.has_tail = any(t.text == "tail" for doc in self.docs.values() for t in doc.names)
         for doc in self.docs.values():
             for item in doc.symbols.values():
-                if item.role == "state" and item.parent and item.parent.role == "fn":
+                if item.role == "state" and item.parent and item.parent.role in ("fn","spectral"):
                     self.locals.setdefault(item.parent, {})[item.name] = item
-                elif item.role in ("param", "state", "fn", "buffer"):
+                elif item.role in ("param", "state", "fn", "buffer") or (item.role == "spectral" and item.name != "spectral"):
                     self.globals[item.name] = item
                 elif item.role == "oversample":
                     self.oversample = item
@@ -443,7 +445,7 @@ class Project:
         global_item = self.globals.get(name)
         if token in doc.calls:
             # A control named 'gain' and the builtin call gain(...) can coexist.
-            return global_item if global_item and global_item.role == "fn" else None
+            return global_item if global_item and global_item.role in ("fn", "spectral") else None
         scope = doc.scope_at(token.start)
         local = self.locals.get(scope, {}).get(name)
         if local and local.visible_at(token.start):
@@ -504,7 +506,7 @@ class Project:
             if token.text in TEMPO_VALUES:
                 if token.text in self.globals:
                     continue
-            elif not self.spectral or token.text not in BIN_READS:
+            elif token.text not in BIN_READS or not (self.spectral or getattr(doc.scope_at(token.start), "role", None) == "spectral"):
                 continue
             if self.resolve(doc, token):
                 continue
@@ -539,7 +541,7 @@ class Project:
                 detail += f" smooth {p['smooth_ms']:g}ms"
         if row.get("deps"):
             notes.append("Depends on " + ", ".join(row["deps"]) + ".")
-        if item.role == "state" and self.spectral:
+        if item.role == "state" and (self.spectral or getattr(item.parent, "role", None) == "spectral"):
             notes.append(BIN_STATE)
         elif item.role == "fn" and self.spectral:
             notes.append(BIN_HELPER)
@@ -551,7 +553,11 @@ class Project:
             notes.append(KEYWORDS[item.role])
         if item.role in ("plugin", "process") and self.oversample:
             notes.append(self.oversample.header + " applies to the entire process block.")
-        if self.spectral and item.role in ("plugin", "spectral") and self.latency_samples:
+        if item.role == "spectral" and item.name != "spectral":
+            notes.append("One signal in, one signal out. Use " + item.name + "(input) or input |> " + item.name + ".")
+            if "latency_samples" in row:
+                notes.append(f"{row['latency_samples']} internal samples of latency.")
+        elif self.spectral and item.role in ("plugin", "spectral") and self.latency_samples:
             n = self.fft_size
             notes.append(f"{n // 2 + 1} bins per channel, {n // 4} samples per hop, "
                          f"{self.latency_samples} samples of latency.")
@@ -656,11 +662,11 @@ class Project:
             ending = "" if re.match(r"\d*\s*;", suffix) else ";"
             return [{"label": str(n), "kind": 12, "insertText": str(n) + ending,
                      "detail": f"Run process at {n}× the host rate"} for n in (1, 2, 4, 8, 16, 32)]
-        if spectral and re.search(r"\bspectral\s+[0-9]*$", prefix):
+        if spectral and re.search(r"\bspectral\s+(?:[a-zA-Z_]\w*\s+)?[0-9]*$", prefix):
             return [{"label": str(n), "kind": 12, "sortText": f"{n:04}",
                      "detail": f"{n // 2 + 1} bins, {n // 4} samples per hop, {n} samples of latency"}
                     for n in FFT_SIZES]
-        if spectral and (sized := re.search(r"\bspectral\s+(\d{3,4})\s+([A-Za-z_]*)$", prefix)):
+        if spectral and (sized := re.search(r"\bspectral\s+(?:[a-zA-Z_]\w*\s+)?(\d{3,4})\s+([A-Za-z_]*)$", prefix)):
             n = int(sized.group(1))
             if n in FFT_SIZES and "spread".startswith(sized.group(2)):
                 extra = 8 * max(1, n // 256)
@@ -680,7 +686,8 @@ class Project:
         for name, (kind, detail, notes) in vocabulary.items():
             if buffer_only or (types_only and name not in TYPES) or (param_type and name == "Bool"):
                 continue
-            if scope and name in KEYWORDS and name not in ("let", "return", "observe", "output"):
+            if (scope and name in KEYWORDS and name not in ("let", "return", "observe", "output")
+                    and not (spectral and scope.name != "spectral" and name == "state")):
                 continue
             if scope and not pure and name == "return":
                 continue
@@ -697,7 +704,7 @@ class Project:
                 continue
             if name in BIN_OUTPUTS and name not in outputs:
                 continue
-            if name == "state" and self.spectral:
+            if name == "state" and (spectral or self.spectral):
                 notes = BIN_STATE
             if name == "fn" and self.spectral:
                 notes = BIN_HELPER
@@ -709,10 +716,11 @@ class Project:
                         continue
             items[name] = {"label": name, "kind": kind, "detail": detail, "documentation": notes}
         if not types_only:
-            visible = [s for s in self.globals.values() if not pure or (s.role == "fn" and s is not scope)]
+            visible = [s for s in self.globals.values() if not pure or (s.role in ("fn", "spectral") and s is not scope)]
             visible.extend(s for s in self.locals.get(scope, {}).values() if s.visible_at(offset))
             for item in visible:
-                if spectral and item.role in ("output", "buffer"):
+                if spectral and (item.role in ("output", "buffer", "spectral") or
+                                 (scope.name != "spectral" and item.role == "state" and item.parent is not scope)):
                     continue
                 if buffer_only and item.role != "buffer":
                     continue
@@ -749,6 +757,12 @@ class Project:
                 else:
                     arguments = self.locals.get(self.globals[name], {})
                     names = [s.name for s in arguments.values() if s.role == "arg"]
+                    if self.globals[name].role == "spectral":
+                        names = ["signal"]
+                if re.search(r"\|>\s*\w*$", prefix):
+                    names = names[1:]
+                    if not names:
+                        continue
                 placeholders = ", ".join(f"${{{i}:{arg}}}" for i, arg in enumerate(names, 1))
                 suggestion.update(insertText=f"{name}({placeholders})$0", insertTextFormat=2)
         return aliases + list(items.values())

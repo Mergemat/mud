@@ -1,5 +1,23 @@
 # MUD spectral
 
+## Stages
+
+`x |> f(a) |> g` means `g(f(x, a))`. A pipe takes the expression on its left as the first argument. Arithmetic binds first. Use `let` to share a result or branch.
+
+```mud
+plugin Shape "Shp7" {
+    spectral tame 1024 {
+        mask = select(frequency > 5000Hz, 0.5, 1);
+    }
+    process {
+        let wet = input |> tanh |> tame;
+        output = lerp(input, wet, 0.75);
+    }
+}
+```
+
+Each call owns its FFT, inverse and per-bin state. A named stage takes one Float and can read plugin parameters. Use it from process or a helper. MUD aligns dry and wet signal paths and reports total latency. Use fixed oversampling. See `mud inspect FILE --fields spectral_stages,latency_samples`.
+
 ## FFT example
 
 Use one `spectral N` block in place of `process` for analysis, per-bin computation and resynthesis. Choose a power of two from 128 through 8192. A complete example follows.

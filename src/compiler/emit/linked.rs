@@ -72,7 +72,7 @@ fn symmetric(body: &[Inst]) -> bool {
         Inst::Def(_, Op::Math("min" | "max", args)) if paired(args[0].slot, args[1].slot, body) => {
             true
         }
-        Inst::Def(_, op) => controls::operands(op).all(shared),
+        Inst::Def(_, op) => operands(op).all(shared),
         Inst::State(_, v) | Inst::Return(v) | Inst::BinOutput("mask", v) => shared(v),
         _ => false,
     })

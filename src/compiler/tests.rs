@@ -1178,3 +1178,203 @@ int main(){
 "#,
     );
 }
+
+#[test]
+fn pipe_is_syntax_for_the_same_calls() {
+    let source = |expr: &str| {
+        patch(&format!(
+            r#"
+      fn boost(x:Float, n:Float) -> Float {{ return x * n; }}
+      spectral tame 512 {{ mask=1; }}
+      process {{ output = {expr}; }}"#
+        ))
+    };
+    let baseline = compile_str(&source("tanh(tame(boost(input + other, 2)))")).unwrap();
+    for expr in [
+        "input + other |> boost(2) |> tame |> tanh",
+        "(input + other |> boost(2)) |> tame() |> tanh()",
+    ] {
+        let c = compile_str(&source(expr)).unwrap();
+        assert_eq!(c.header, baseline.header);
+        assert_eq!(c.latency_samples, 512);
+        assert_eq!(c.fft_size, 512);
+        assert_eq!(c.spectral_stages[0].name, "tame");
+    }
+    rejects(&source("input |> boost"), "ARITY");
+    rejects(&source("input |> tame(1)"), "ARITY");
+    rejects(&source("2Hz |> tame"), "UNIT_MISMATCH");
+    rejects(
+        &source(&format!("input{}", " |> tame".repeat(17))),
+        "WORK_LIMIT",
+    );
+    rejects(
+        &source(&format!("input{}", " |> tanh".repeat(512))),
+        "EXPR_LIMIT",
+    );
+    rejects(&source("input").replace("tame 512", "tame 321"), "FFT_SIZE");
+    rejects(
+        &source("input |> tame").replace(
+            "process {",
+            "param q:Choice = Off {Off=1, High=4}; oversample q; process {",
+        ),
+        "OVERSAMPLE",
+    );
+}
+
+#[test]
+fn included_transform_tracks_its_public_dependencies() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("Entry.mud");
+    fs::write(
+        dir.path().join("Effect.mud"),
+        r#"
+        fn damp(x:Float) -> Float {return 1 / (1 + x);}
+        spectral focus 1024 spread {
+            state memory = 0;
+            memory = max(magnitude, otherMagnitude);
+            mask = damp(memory * depth);
+        }
+    "#,
+    )
+    .unwrap();
+    fs::write(
+        &entry,
+        patch(
+            r#"include "Effect.mud";
+        param depth: Float = 1 in 0..2;
+        process { let wet = input |> focus; output = (wet + input)*0.5; }
+    "#,
+        ),
+    )
+    .unwrap();
+    let c = compile(&entry).unwrap();
+    assert!(c.reads_other);
+    assert_eq!(c.latency_samples, 1056);
+    let stage = c
+        .symbols
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] == "focus")
+        .unwrap();
+    assert!(stage["file"].as_str().unwrap().ends_with("Effect.mud"));
+    assert_eq!(
+        stage["deps"],
+        serde_json::json!(["damp", "depth", "magnitude", "otherMagnitude"])
+    );
+}
+
+#[test]
+fn mixed_chain_matches_separate_kernels() {
+    let param = "param depth: Float = 0.2 in 0..1 smooth 3ms;";
+    let filter = r#"let control = depth*depth;
+        memory = lerp(memory, max(magnitude,otherMagnitude),0.1);
+        mask = 1 / (1 + memory * control * bpm / 120);"#;
+    let separate = |mode: &str| {
+        patch(&format!(
+            "{param} state memory=0; spectral 256 {mode} {{ {filter} }}"
+        ))
+    };
+    let combined = |mode: &str| {
+        patch(&format!(
+            r#"{param}
+        fn finish(x:Float)->Float {{state z=0; z=lerp(z,x,0.6);return z;}}
+        spectral shape 256 {mode} {{state memory=0; {filter} }}
+        fn effect(x:Float)->Float {{return x |> tanh |> shape |> finish;}}
+        process {{output = input |> effect;}}"#
+        ))
+    };
+    check_native(
+        [
+            ("sat", process("output=tanh(input);")),
+            (
+                "post",
+                patch("state z=0; process {z=lerp(z,input,0.6);output=z;}"),
+            ),
+            ("solo", separate("")),
+            ("spread", separate("spread")),
+            ("direct", combined("")),
+            ("split", combined("spread")),
+        ],
+        r#"
+#include <cassert>
+template<class Single,class Hybrid> void compare(){
+    sat::Kernel pre; Single bins; post::Kernel after; Hybrid chain;
+    static_assert(Single::latencySamples == Hybrid::latencySamples);
+    for(int rate : {44100,96000}){
+        pre.prepare(rate); bins.prepare(rate); after.prepare(rate); chain.prepare(rate);
+        for(bool stereo : {true,false,true}){
+            pre.reset(); bins.reset(); after.reset(); chain.reset();
+            for(int block=0;block<96;++block) {
+                int n=1+block*31%213;
+                float x[214],y[214],l[214],r[214];
+                for(int i=0;i<n;++i) {
+                    x[i]=l[i]=std::sin(0.11f*i+block);
+                    y[i]=r[i]=std::cos(0.07f*i-block)*0.75f;
+                }
+                float param= (block%7)*0.15f;
+                bins.setTempo(80+block,block%3); chain.setTempo(80+block,block%3);
+                pre.process(x,stereo?y:nullptr,n,nullptr);
+                bins.process(x,stereo?y:nullptr,n,&param);
+                after.process(x,stereo?y:nullptr,n,nullptr);
+                chain.process(l,stereo?r:nullptr,n,&param);
+                assert(!chain.faults);
+                for(int i=0;i<n;++i){
+                    assert(std::abs(l[i]-x[i])<2e-6f);
+                    assert(std::abs(r[i]-y[i])<2e-6f);
+                }
+            }
+        }
+    }
+}
+int main(){compare<solo::Kernel,direct::Kernel>();compare<spread::Kernel,split::Kernel>();}
+"#,
+    );
+}
+
+#[test]
+fn mixed_paths_align_only_the_engine_delay() {
+    let definitions =
+        "spectral fast 128 { mask = 1; } spectral slow 512 spread { realOut=real; imagOut=imag; }";
+    let mix = patch(&format!(
+        "{definitions} process {{let a = input |> fast; let b = 2*input |> slow; let c = b |> fast; output = (a+b+c+input)/6;}}"
+    ));
+    let serial = patch(&format!(
+        "{definitions} process {{output = input |> fast |> slow;}}"
+    ));
+    let fixed = patch(&format!(
+        "{definitions} oversample 2; process {{output = input |> fast;}}"
+    ));
+    let c = compile_str(&mix).unwrap();
+    assert_eq!(c.spectral_stages.len(), 3);
+    assert_eq!((c.fft_size, c.latency_samples), (512, 656));
+    check_native(
+        [("parallel", mix), ("series", serial), ("fixed", fixed)],
+        r#"
+#include <cassert>
+template<class K, int Delay> void impulse() {
+    K k; k.prepare(48000);
+    static_assert(K::latencySamples == Delay);
+    for(int n:{1,17,128,511}) {
+        k.reset();
+        for(int start=0;start<1700;start+=n){
+            float l[512]{},r[512]{};
+            if(start==0) {l[0]=0.75f;r[0]=-0.25f;}
+            k.process(l,r,n,nullptr);
+            for(int i=0;i<n;++i) {
+                assert(std::abs(l[i]-(i+start==Delay?0.75f:0.f))<2e-6f);
+                assert(std::abs(r[i]-(i+start==Delay?-0.25f:0.f))<2e-6f);
+            }
+        }
+    }
+}
+int main(){
+    impulse<parallel::Kernel,656>();impulse<series::Kernel,656>();
+    static_assert(fixed::Kernel::latencySamples == 128);
+    fixed::Kernel k;k.prepare(48000);float mono[512]{1.f};
+    k.process(mono,nullptr,512,nullptr);
+    assert(std::max_element(mono,mono+512)-mono==128);
+}
+"#,
+    );
+}

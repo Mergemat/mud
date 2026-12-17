@@ -19,7 +19,8 @@ second name for a calculation, keep the calculation near its caller.
 | Public decision | What MUD owns behind it | How to catch a disagreement |
 | --- | --- | --- |
 | Write a typed expression or query a symbol | [Compiler](../src/compiler/mod.rs) owns name resolution, units, location, dependencies, work limits and code generation | Fail a unit check in an include. Compare CLI and editor locations. |
-| Read `input`, `other`, `beat` or a bin | [Kernel](../src/compiler/kernel.inc) owns evaluation order, state, interpolation, ramps, reset and numerical recovery | Compare rendered samples at different block sizes and against an independent formula. |
+| Combine sample and spectral calls | [Stage planner](../src/compiler/stages.rs) computes latency and inserts compensation. The [emitter](../src/compiler/emit/stages.rs) synchronizes channels. | Match separate kernels, verify impulse timing and compare generated code for pipes and calls. |
+| Read `input`, `other`, `beat` or a bin | [Kernel emitter](../src/compiler/emit.rs) owns evaluation order, state, interpolation, ramps, reset and numerical recovery | Compare rendered samples at different block sizes and against an independent formula. |
 | Render raw or aligned audio, a tap or a sustained probe | [One render pass](../src/audio.rs) starts clean, schedules events and compensates only the declared latency | A leading impulse moves by the reported latency. A musical echo retains its delay. |
 | Measure loudness, dynamics or an exact time and frequency | [Lab](../src/lab/mod.rs) owns units, filter dependencies, calibration and grid selection | Compare a local query with a full report and an independent DFT. Include silence, clipped edges and gaps. |
 | Bind a control and draw its face | [Controls](CONTROLS.md) own gestures, automation and accessibility. [Optional components](COMPONENTS.md) own artwork. | Compile the distributed and copied sources, compare scenes and exercise both hosts. |

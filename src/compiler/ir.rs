@@ -56,6 +56,8 @@ pub(super) enum Op {
     Binary(&'static str, Value, Value, f32),
     Math(&'static str, Vec<Value>),
     Call(usize, Vec<Value>),
+    Stage(usize, Value),
+    Align(usize, Value),
     Infer {
         model: usize,
         offset: usize,
@@ -64,6 +66,41 @@ pub(super) enum Op {
     Read(usize, Value),
     BinRead(&'static str, Value),
     Phase(usize, Value),
+}
+pub(super) fn operands(op: &Op) -> impl Iterator<Item = &Value> {
+    let (args, extra) = match op {
+        Op::Binary(_, x, y, _) => (std::slice::from_ref(x), Some(y)),
+        Op::Infer { args, .. } | Op::Math(_, args) | Op::Call(_, args) => (args.as_slice(), None),
+        Op::Stage(_, x)
+        | Op::Align(_, x)
+        | Op::Copy(x)
+        | Op::Unary(_, x)
+        | Op::Read(_, x)
+        | Op::BinRead(_, x)
+        | Op::Phase(_, x) => (std::slice::from_ref(x), None),
+    };
+    args.iter().chain(extra)
+}
+
+impl Op {
+    pub fn visit_mut(&mut self, mut visit: impl FnMut(&mut Value)) {
+        match self {
+            Self::Infer { args, .. } | Self::Math(_, args) | Self::Call(_, args) => {
+                args.iter_mut().for_each(visit)
+            }
+            Self::Binary(_, x, y, _) => {
+                visit(x);
+                visit(y);
+            }
+            Self::Stage(_, v)
+            | Self::Align(_, v)
+            | Self::Read(_, v)
+            | Self::Phase(_, v)
+            | Self::BinRead(_, v)
+            | Self::Unary(_, v)
+            | Self::Copy(v) => visit(v),
+        }
+    }
 }
 #[derive(Clone)]
 pub(super) enum Inst {
@@ -86,8 +123,20 @@ pub(super) struct Function {
     pub result: Type,
     pub body: Vec<Inst>,
 }
+/// An independently checked transform and its bindings in the parent.
+pub(super) struct Transform {
+    pub name: String,
+    pub captures: Vec<usize>,
+    pub kernel: Program,
+}
+
 #[derive(Default)]
 pub(super) struct Program {
+    pub stages: Vec<Transform>,
+    pub stage_calls: Vec<usize>,
+    pub align: Vec<usize>,
+    pub path_latency: usize,
+    pub work: usize,
     pub sidechain: bool,
     pub midi: bool,
     pub reads_other: bool,
@@ -129,13 +178,15 @@ impl Program {
     }
     // Primary pair adds 64 frames. Successive pairs add 8, 4, 2, 1.
     pub fn latency_samples(&self) -> usize {
-        match *self.factors().last().unwrap() {
-            factor if factor >= 2 => 80 - 32 / factor,
-            // Forward, seven bin ranges and inverse. The inverse lands
-            // eight equal intervals after the input hop. At the largest
-            // size each interval is one 32-sample callback.
-            _ if self.spread => self.fft_size + 8 * (self.fft_size / 256).max(1),
-            _ => self.fft_size,
-        }
+        let factor = *self.factors().last().unwrap();
+        self.path_latency / factor
+            + match factor {
+                factor if factor >= 2 => 80 - 32 / factor,
+                // Forward, seven bin ranges and inverse. The inverse lands
+                // eight equal intervals after the input hop. At the largest
+                // size each interval is one 32-sample callback.
+                _ if self.spread => self.fft_size + 8 * (self.fft_size / 256).max(1),
+                _ => self.fft_size,
+            }
     }
 }

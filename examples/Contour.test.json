@@ -1,0 +1,30 @@
+[
+  {
+    "name": "Dry mix preserves level at the reported latency",
+    "signal": "stereo-noise", "rate": 44100, "block": 97, "align": true,
+    "set": ["mix=0"],
+    "expect": {"latency_samples": [2048,2048], "faults": [0,0]},
+    "bands": [{"hz": [40,18000], "gain_db": [-0.001,0.001]}]
+  },
+  {
+    "name": "Drive raises the lower mids",
+    "signal": "sine", "freq": 750, "amp": 0.1, "rate": 48000, "align": true,
+    "bands": [{"hz": [720,780], "gain_db": [6.7,7.1]}]
+  },
+  {
+    "name": "Spectral stage softens strong highs",
+    "signal": "sine", "freq": 9000, "amp": 0.1, "rate": 48000, "align": true,
+    "bands": [{"hz": [8800,9200], "gain_db": [-1.7,-1.2]}]
+  },
+  {
+    "name": "Removing spectral attenuation restores the top",
+    "signal": "sine", "freq": 9000, "amp": 0.1, "rate": 48000, "align": true,
+    "set": ["amount=0"],
+    "bands": [{"hz": [8800,9200], "gain_db": [6.7,7.1]}]
+  },
+  {
+    "name": "Compressor settles on loud sustained input",
+    "signal": "sine", "freq": 750, "amp": 0.8, "rate": 48000, "align": true,
+    "expect": {"rms_dbfs": [-8.1,-7.7], "faults": [0,0]}
+  }
+]

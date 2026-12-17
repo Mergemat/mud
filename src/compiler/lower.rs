@@ -11,6 +11,7 @@ enum Binding {
     Value(Value),
     Buffer(usize),
     Function(usize),
+    Stage(usize),
     Model(usize, usize),
 }
 type Names = HashMap<String, Binding>;
@@ -257,6 +258,7 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
     let empty = BTreeSet::new();
     let mut budget = 0.0f64;
     let mut functions = vec![];
+    let mut stages = vec![];
     for decl in &ast.decls {
         let name = decl.name();
         ensure_free(&globals, name, false)?;
@@ -400,6 +402,28 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
                 program.models.push(model.clone());
                 (Binding::Model(idx, model.info.inputs), "model", "Float")
             }
+            Decl::Stage {
+                size, spread, body, ..
+            } => {
+                if spectral {
+                    return Err(name
+                        .span
+                        .error("SPECTRAL", "call named spectral stages from process"));
+                }
+                if builtin(&name.text).is_some() {
+                    return Err(name
+                        .span
+                        .error("RESERVED", "cannot redefine a builtin function"));
+                }
+                if stages.len() >= 16 {
+                    return Err(name
+                        .span
+                        .error("WORK_LIMIT", "at most 16 named spectral stages"));
+                }
+                let idx = stages.len();
+                stages.push((name, *size, *spread, body));
+                (Binding::Stage(idx), "spectral", "Float")
+            }
             Decl::Function {
                 args, result, body, ..
             } => {
@@ -517,12 +541,12 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
         );
         let reads_other = context.reads_other;
         let ops = context.ops;
-        // Calls into models must be expanded even if the helper has no
-        // scalar state of its own. Assign hidden offsets after expansion.
+        // Models and transforms also own per-call storage. Expand their
+        // callers before assigning offsets or scheduling channel pairs.
         program.functions[index].stateful = !cells.is_empty()
             || ops
                 .iter()
-                .any(|op| matches!(op, Inst::Def(_, Op::Infer { .. })));
+                .any(|op| matches!(op, Inst::Def(_, Op::Infer { .. } | Op::Stage(..))));
         program.functions[index].cells = cells;
         program.functions[index].uses_bins = uses_bins;
         program.functions[index].reads_other = reads_other;
@@ -729,7 +753,7 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
     program.phases = context.phases;
     program.reads_other = context.reads_other;
     program.body = context.ops;
-    verify_work(
+    program.work = verify_work(
         &program,
         ast,
         &functions.iter().map(|f| f.0).collect::<Vec<_>>(),
@@ -747,12 +771,38 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
             }
         }
     }
+    for (name, size, spread, body) in stages {
+        let stage = super::stages::lower_stage(ast, name, size, spread, body)?;
+        let symbol = program
+            .symbols
+            .iter_mut()
+            .find(|s| s["name"] == name.text)
+            .unwrap();
+        let deps: BTreeSet<_> = stage
+            .kernel
+            .symbols
+            .iter()
+            .filter(|s| matches!(s["kind"].as_str(), Some("state" | "let" | "output")))
+            .flat_map(|s| s["deps"].as_array().unwrap())
+            .filter_map(|v| v.as_str())
+            .filter(|s| {
+                globals.contains_key(*s) || bin_variable(s).is_some() || bin_function(s).is_some()
+            })
+            .collect();
+        symbol["deps"] = json!(deps);
+        symbol["fft_size"] = json!(size);
+        symbol["latency_samples"] = json!(stage.kernel.latency_samples());
+        program.stages.push(stage);
+    }
+    if !program.stages.is_empty() {
+        super::stages::plan(&mut program, &ast.name.span)?;
+    }
     Ok(program)
 }
 
 /// Acyclic graphs can still expand exponentially. Bound the effective number
 /// of instructions per sample as well as call depth, without traversing by recursion.
-fn verify_work(program: &Program, ast: &Plugin, names: &[&Name]) -> Result<()> {
+fn verify_work(program: &Program, ast: &Plugin, names: &[&Name]) -> Result<usize> {
     let n = program.functions.len();
     let mut costs = vec![None; n];
     let count =
@@ -801,7 +851,8 @@ fn verify_work(program: &Program, ast: &Plugin, names: &[&Name]) -> Result<()> {
     }
     let (instructions, depth) = count(&program.body, &costs).unwrap();
     let work = instructions.saturating_mul(program.peak_factor());
-    bounded(&ast.name, (work, depth))
+    bounded(&ast.name, (work, depth))?;
+    Ok(work)
 }
 
 struct Body<'a> {
@@ -1030,6 +1081,16 @@ impl<'a> Body<'a> {
                 "MIDI",
                 "use a literal MIDI note or controller number from 0 to 127",
             ));
+        }
+        if let Some(Binding::Stage(idx)) = self.globals.get(name).copied() {
+            if self.spectral {
+                return Err(at.error("SPECTRAL", "call spectral stages from process"));
+            }
+            arity(1)?;
+            let signal = self.expr(&args[0])?;
+            expect_type(&args[0].span, Float, signal.ty)?;
+            self.deps.insert(name.to_owned());
+            return Ok(self.def(Float, Rate::Channel, Op::Stage(idx, signal)));
         }
         if let Some(Binding::Model(model, inputs)) = self.globals.get(name).copied() {
             arity(inputs)?;

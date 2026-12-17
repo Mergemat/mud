@@ -70,6 +70,7 @@ the processed sound to bypass.
 
 The [full Apple Silicon release workflow](docs/RELEASE.md) packages five examples and a listening page. The local website and CLI kit can be built separately. Open `Listen.html` in the full kit to hear the same performance dry, loudness matched and as a difference signal. Open a named player to load a file, adjust controls and save the result. Everything plays locally.
 
+- [Contour](examples/Contour.mud) pipes a saturator through a spectral mask and compressor. Run `mud guide stages` for the call syntax and dry/wet timing.
 - [Lumen](examples/Lumen.mud) reduces moving resonances with a stereo spectral processor. Its [WebGL editor](docs/LUMEN-UI.md) shows measured before and after spectra.
 - [Parallax](examples/Parallax.mud) is a feedback delay with fractional reads and an [interactive shader](docs/PARALLAX-UI.md).
 - [Trace](docs/TRACE.md) passes audio through unchanged. Inspect six seconds of stereo history, freeze a frame and read exact FFT bin levels.

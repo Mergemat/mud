@@ -593,18 +593,9 @@ impl Parser {
                     });
                 }
                 "process" | "spectral" => {
-                    if plugin.process.is_some() {
-                        return Err(keyword.span.error(
-                            "DUPLICATE_PROCESS",
-                            "use one process or spectral block per plugin",
-                        ));
-                    }
                     if keyword.text == "spectral" {
-                        if plugin.oversample.is_some() {
-                            return Err(keyword
-                                .span
-                                .error("OVERSAMPLE", "oversample requires a process block"));
-                        }
+                        let named = matches!(self.peek().kind, TokenKind::Word(_));
+                        let name = if named { Some(self.name()?) } else { None };
                         let size = self.literal(Some(Type::Float))?.value;
                         if !(128.0..=8192.0).contains(&size)
                             || size.fract() != 0.
@@ -615,8 +606,29 @@ impl Parser {
                                 "spectral requires a power of two from 128 to 8192",
                             ));
                         }
+                        let spread = self.take("spread");
+                        if let Some(name) = name {
+                            plugin.decls.push(Decl::Stage {
+                                name,
+                                size: size as usize,
+                                spread,
+                                body: self.body()?,
+                            });
+                            continue;
+                        }
+                        if plugin.oversample.is_some() {
+                            return Err(keyword
+                                .span
+                                .error("OVERSAMPLE", "oversample requires a process block"));
+                        }
                         plugin.fft_size = size as usize;
-                        plugin.spread = self.take("spread");
+                        plugin.spread = spread;
+                    }
+                    if plugin.process.is_some() {
+                        return Err(keyword.span.error(
+                            "DUPLICATE_PROCESS",
+                            "use one process or spectral block per plugin",
+                        ));
                     }
                     plugin.process = Some(self.body()?);
                 }
@@ -728,21 +740,7 @@ impl Parser {
         let kind = match t.kind {
             TokenKind::Number(v) => ExprKind::Literal(v),
             TokenKind::Word(w) if self.take("(") => {
-                let mut args = vec![];
-                if !self.take(")") {
-                    loop {
-                        if args.len() >= 32 {
-                            return Err(t.span.error("ARITY", "at most 32 arguments"));
-                        }
-                        let (expr, h) = self.expr(0, depth + 1)?;
-                        height = height.max(h + 1);
-                        args.push(expr);
-                        if self.take(")") {
-                            break;
-                        }
-                        self.expect(",")?;
-                    }
-                }
+                let args = self.arguments(&t.span, vec![], &mut height, depth)?;
                 ExprKind::Call(w, args)
             }
             TokenKind::Word(w) if matches!(w.as_str(), "true" | "false") => {
@@ -767,6 +765,30 @@ impl Parser {
         };
         self.infix(Expr { span: t.span, kind }, height, min_bp, depth)
     }
+    fn arguments(
+        &mut self,
+        at: &Span,
+        mut args: Vec<Expr>,
+        height: &mut usize,
+        depth: usize,
+    ) -> Result<Vec<Expr>> {
+        if !self.take(")") {
+            loop {
+                if args.len() >= 32 {
+                    return Err(at.error("ARITY", "at most 32 arguments"));
+                }
+                let (expr, h) = self.expr(0, depth + 1)?;
+                *height = (*height).max(h + 1);
+                args.push(expr);
+                if self.take(")") {
+                    break;
+                }
+                self.expect(",")?;
+            }
+        }
+        Ok(args)
+    }
+
     fn infix(
         &mut self,
         mut left: Expr,
@@ -775,6 +797,26 @@ impl Parser {
         depth: usize,
     ) -> Result<(Expr, usize)> {
         while let TokenKind::Symbol(op) = self.peek().kind {
+            // The pipe disappears here. A |> f(B) and f(A, B) have identical evaluation and types.
+            if op == "|>" && min_bp == 0 {
+                self.next();
+                let name = self.name()?;
+                height += 1;
+                let mut args = vec![left];
+                if self.take("(") {
+                    args = self.arguments(&name.span, args, &mut height, depth)?;
+                }
+                if height > MAX_EXPR_DEPTH {
+                    return Err(name
+                        .span
+                        .error("EXPR_LIMIT", "expression is too deep, factor it into lets"));
+                }
+                left = Expr {
+                    span: name.span,
+                    kind: ExprKind::Call(name.text, args),
+                };
+                continue;
+            }
             let bp = match op {
                 "||" => 1,
                 "&&" => 2,
