@@ -130,10 +130,15 @@ struct Options {
                 timeout = seconds
             case "--set":
                 let pair = value().split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
-                guard pair.count == 2, !pair[0].isEmpty, let n = Double(pair[1]), n.isFinite else {
-                    fail("UI_USAGE", "Expected --set id=number with a finite value")
+                guard pair.count == 2, !pair[0].isEmpty, !pair[1].isEmpty else {
+                    fail("UI_USAGE", "Expected --set id=value")
                 }
-                changes.append(["id": String(pair[0]), "value": n])
+                if let n = Double(pair[1]) {
+                    guard n.isFinite else { fail("UI_USAGE", "Expected a finite value") }
+                    changes.append(["id": String(pair[0]), "value": n])
+                } else {
+                    changes.append(["id": String(pair[0]), "value": String(pair[1])])
+                }
             case "--script": script = value()
             case "--bridge": bridge = value()
             case "--out":

@@ -18,7 +18,7 @@ KEYWORDS = {
     "fn": "Define a pure function with typed arguments and a result type.",
     "return": "Return the result of a pure function.",
     "process": "Run once per sample for each channel, with both original inputs available.",
-    "oversample": ("Run process at 2× or 4× the host sample rate. Declare the factor once at plugin scope. "
+    "oversample": ("Run process at 1× to 32×. Use a fixed power of two or a Choice parameter, e.g. oversample quality offline 8; "
                    "Oversampling can reduce aliasing from nonlinear operations and costs additional CPU. "
                    "Use it only with process."),
     "spectral": ("Run once per FFT bin and channel. Choose a power of two from 128 to 8192. "

@@ -167,7 +167,7 @@ For these commands, `--plot` is optional. In JSON summaries `probe` uses a compa
 wave sweep FILE --presets bank.json --input keys.wav --input drums.wav --clips out/pairs --save out/matrix.json
 ```
 
-Use `[{"name":"Dry","set":{"mix":0}},{"name":"Wet","set":{"mix":1}}]` in `bank.json`. Each `set` is a map of IDs to physical values. Missing controls stay at defaults. A fixed `--set` can supply an ID absent from the whole bank. Choose named presets or a `--vary` grid. You can mix WAVs with generated audio in the same batch, e.g. `--input keys.wav --signal demo --signal pink --signal two-tone`. WAVs run first in their input order at the file rates, then generated signals run in their signal order. In a mixed batch `--amp`, `--freq`, `--seed` and `--rate` apply to generated audio. `--seconds` and `--tail` apply to every source.
+Use `[{"name":"Dry","set":{"mix":0}},{"name":"Wet","set":{"mix":1}}]` in `bank.json`. Each `set` maps IDs to numbers or choice names like `"quality":"Eco"`. Missing controls stay at defaults. A fixed `--set` can supply an ID absent from the whole bank. Choose named presets or a `--vary` grid. You can mix WAVs with generated audio in the same batch, e.g. `--input keys.wav --signal demo --signal pink --signal two-tone`. WAVs run first in their input order at the file rates, then generated signals run in their signal order. In a mixed batch `--amp`, `--freq`, `--seed` and `--rate` apply to generated audio. `--seconds` and `--tail` apply to every source.
 
 ## Mono compatibility
 

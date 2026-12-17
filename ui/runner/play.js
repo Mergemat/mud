@@ -348,7 +348,7 @@
         const { id, min, max } = param;
         const end = initial < (max + min) / 2 ? max : min;
         changed = Math.fround(initial + (end - initial) * 0.01);
-        if (Math.fround(initial) === changed) changed = end;
+        if (param.choices || Math.fround(initial) === changed) changed = end;
         api.begin(id);
         try { api.set(id, changed); }
         finally { api.end(id); }

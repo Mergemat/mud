@@ -4,6 +4,7 @@ use std::fmt::Write;
 
 mod controls;
 mod linked;
+mod quality;
 
 const PRELUDE: &str = include_str!("kernel.inc");
 
@@ -200,7 +201,12 @@ fn spread_stage(out: &mut String, p: &Program, forward: &str) {
 pub(super) fn kernel(p: &Program) -> String {
     let linked = linked::eligible(p);
     let mut out = String::with_capacity(PRELUDE.len() + 4000 + p.body.len() * 100);
-    out.push_str(PRELUDE);
+    let dynamic = p.selector.is_some();
+    if dynamic {
+        out.push_str(&PRELUDE.replace("struct Kernel final", "struct Voice final"));
+    } else {
+        out.push_str(PRELUDE);
+    }
     writeln!(
         out,
         "public:\n    static constexpr int latencySamples = {};\nprivate:",
@@ -297,6 +303,11 @@ pub(super) fn kernel(p: &Program) -> String {
             "parameter(params ? params[{i}] : {0:e}f, {1:e}f, {2:e}f, {0:e}f)",
             param.default, param.min, param.max
         );
+        let target = if p.selector == Some(i) {
+            "float(factor)".to_owned()
+        } else {
+            quality::snapped(param, target)
+        };
         if param.smooth_ms == 0.0 {
             writeln!(out, "        [[maybe_unused]] const float p{i} = {target};").unwrap();
         } else {
@@ -402,16 +413,25 @@ pub(super) fn kernel(p: &Program) -> String {
         out.push_str("                audio[c][frame] = out;\n            }\n");
     }
     out.push_str("        }\n    }\n\n");
-    if p.oversample > 1 {
-        writeln!(out, "    static constexpr int osFactor = {};", p.oversample).unwrap();
+    let maximum = *p.factors().last().unwrap();
+    if maximum > 1 {
+        writeln!(out, "    static constexpr int osFactor = {maximum};").unwrap();
         out.push_str(include_str!("oversample.inc"));
     }
-    out.push_str(r#"public:
-    void prepare(double rate) {
+    out.push_str("public:\n");
+    if dynamic {
+        quality::voice(&mut out, p);
+        out.push_str("    void prepare(double rate, int selected) {\n        factor = selected;");
+    } else {
+        out.push_str("    void prepare(double rate) {");
+    }
+    out.push_str(r#"
         ready = false;
         sampleRate = static_cast<float>(std::isfinite(rate) && rate >= 1.0 && rate <= 768000.0 ? rate : 48000.0);
 "#);
-    if p.oversample > 1 {
+    if dynamic {
+        out.push_str("        sampleRate *= factor;\n");
+    } else if p.oversample > 1 {
         out.push_str("        sampleRate *= osFactor;\n");
     }
     if p.fft_size > 0 {
@@ -435,7 +455,7 @@ pub(super) fn kernel(p: &Program) -> String {
             .unwrap();
         }
     }
-    if p.oversample > 1 {
+    if maximum > 1 {
         out.push_str("        resetResampling();\n");
     }
     if p.fft_size > 0 {
@@ -469,7 +489,9 @@ pub(super) fn kernel(p: &Program) -> String {
         if (!ready || !left || frames <= 0) return;
 "#,
     );
-    let render = if p.oversample > 1 {
+    let render = if dynamic {
+        "dispatch"
+    } else if p.oversample > 1 {
         "oversampled"
     } else {
         "render"
@@ -491,9 +513,12 @@ pub(super) fn kernel(p: &Program) -> String {
         r#"        if (right) {render}<true, false>(left, right, frames, params, tapL, tapR, tap);
         else {render}<false, false>(left, nullptr, frames, params, tapL, nullptr, tap);
     }}
-}};
-}} // namespace wave"#,
+}};"#,
     )
     .unwrap();
+    if let Some(i) = p.selector {
+        quality::wrapper(&mut out, p, i);
+    }
+    out.push_str("} // namespace wave\n");
     out
 }

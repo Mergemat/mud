@@ -84,11 +84,23 @@ ramps linearly for the declared duration. Reset restores initial state,
 delay memory, oscillator phase and transform history. `tail` declares an
 expected decay time to the host. It does not truncate feedback.
 
+**Named choices.** `param quality "Quality": Choice = High { Eco=1, High=4 };`
+declares a discrete host parameter. Use 2–64 unique identifiers in order
+of strictly increasing finite values. The default names an option. Choices
+have no smoothing and evaluate to the selected number (`Float`) in DSP.
+The host automates option positions. Wave stores values under stable
+parameter IDs. Keep option order and values stable after release.
+
 **Sample programs.** Read a declared buffer at any fractional age from
 one sample through its duration. The reader clamps the age and interpolates
 linearly. Advance each buffer with one `write` per processing step.
-`phasor` has independent phase at each call site. Optional `oversample 2;`
-or `oversample 4;` filters before and after processing. Within the block
+`phasor` has independent phase at each call site. At plugin scope, `oversample 4;`
+selects a fixed factor. `oversample quality offline 8;` selects a Choice
+whose values are drawn from 1, 2, 4, 8, 16 and 32. The optional native
+bounce override must be a declared factor. The maximum determines latency.
+Switching crossfades two aligned paths and weights the instruction budget
+by the sum of the two largest factors. Buffers require a fixed factor.
+Resampling filters run on both sides of `process`. Within the block
 `samplerate` is the internal rate. Time and frequency units retain their
 physical meaning. [Filter response, cost and latency](OVERSAMPLING.md)
 

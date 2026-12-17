@@ -239,8 +239,10 @@ class Document(Text):
             self.symbols[name] = item
             if role == "oversample":
                 item.header = "oversample"
-                if following and following.kind == "number":
+                if following and following.kind in ("number", "word"):
                     item.header += " " + following.text
+                    if i + 3 < len(tokens) and tokens[i + 2].text == "offline":
+                        item.header += " offline " + tokens[i + 3].text
             elif role in ("fn", "plugin", "process", "spectral"):
                 brace = next((t for t in tokens[i + 1:i + 256]
                               if t.text in ("{", ";", "}")), None)
@@ -580,10 +582,15 @@ class Project:
         if self.spectral or self.process or not self.statement_start(doc, offset):
             return
         if not self.oversample:
+            if "quality" not in self.globals and not any(s.role == "buffer" for s in self.globals.values()):
+                yield {"label": "qualityDrive", "kind": 15, "insertTextFormat": 2,
+                       "detail": "Saturator with a quality menu",
+                       "insertText": "param quality \"Quality\": Choice = High { Eco=1, Normal=2, High=4, Ultra=8 };\n"
+                                     "oversample quality;\nprocess {\n\toutput = 0.5 * tanh(input * ${1:6});\n}$0"}
             yield {"label": "oversampledDrive", "kind": 15, "insertTextFormat": 2,
                    "detail": "Oversampled soft clipping",
                    "documentation": "Pick a factor and drive amount for a nonlinear process block.",
-                   "insertText": "oversample ${1|2,4|};\nprocess {\n\toutput = tanh(input * ${2:2});\n}$0"}
+                   "insertText": "oversample ${1|2,4,8,16,32|};\nprocess {\n\toutput = tanh(input * ${2:2});\n}$0"}
         if "beat" not in self.globals:
             # Keep the declaration and both uses linked while editing the name.
             def fresh(name):
@@ -626,7 +633,7 @@ class Project:
                 return []
             ending = "" if re.match(r"\d*\s*;", suffix) else ";"
             return [{"label": str(n), "kind": 12, "insertText": str(n) + ending,
-                     "detail": f"Run process at {n}× the host rate"} for n in (2, 4)]
+                     "detail": f"Run process at {n}× the host rate"} for n in (1, 2, 4, 8, 16, 32)]
         if spectral and re.search(r"\bspectral\s+[0-9]*$", prefix):
             return [{"label": str(n), "kind": 12, "sortText": f"{n:04}",
                      "detail": f"{n // 2 + 1} bins, {n // 4} samples per hop, {n} samples of latency"}
@@ -645,6 +652,9 @@ class Project:
         functions = FUNCTIONS | BIN_FUNCTIONS if spectral or helper else FUNCTIONS
         outputs = self.available_outputs(doc, scope, offset) if spectral else set()
         items, aliases = {}, []
+        if param_type:
+            items["Choice"] = {"label": "Choice", "kind": 13, "detail": "Named numeric options",
+                               "documentation": "Choice = High { Eco=1, High=4 }"}
         for name, (kind, detail, notes) in vocabulary.items():
             if buffer_only or (types_only and name not in TYPES) or (param_type and name == "Bool"):
                 continue
@@ -697,7 +707,7 @@ class Project:
                 aliases.extend(self.process_snippets(doc, offset))
             for name, suggestion in items.items():
                 if name == "oversample" and suggestion["kind"] == 14 and not re.match(r"\w*\s*[\d;]", suffix):
-                    suggestion.update(insertText="oversample ${1|2,4|};$0", insertTextFormat=2)
+                    suggestion.update(insertText="oversample ${1|2,4,8,16,32|};$0", insertTextFormat=2)
                 if name == "spectral" and suggestion["kind"] == 14 and not re.match(r"\w*\s*[\d{]", suffix):
                     choices = ",".join(str(n) for n in FFT_SIZES if n != 2048)
                     snippet = "spectral ${1|2048," + choices + "|} {\n\tmask = ${2:1};\n}$0"

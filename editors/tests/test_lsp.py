@@ -449,7 +449,8 @@ class ProtocolTests(unittest.TestCase):
             return {s["label"]: s for s in c.at("completion", uri, position)}
 
         items = complete(1, "state memory = 0;\n")
-        self.assertEqual(items["oversample"]["insertText"], "oversample ${1|2,4|};$0")
+        self.assertEqual(items["oversample"]["insertText"], "oversample ${1|2,4,8,16,32|};$0")
+        self.assertIn("oversample quality;", items["qualityDrive"]["insertText"])
         self.assertEqual(items["beatDelay"]["kind"], 15)
         taken = complete(2, "state delayLine = 0;\nstate echo = 0;\ntail 3s;\n")
         renamed = expand_snippet(taken["beatDelay"]["insertText"])
@@ -458,7 +459,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertIn("write(delayLine2, input)", renamed)
         self.assertNotIn("beatDelay", complete(3, "state beat = 0;\n"))
         picks = complete(4, "oversample ")
-        self.assertEqual({k: i["insertText"] for k, i in picks.items()}, {"2": "2;", "4": "4;"})
+        self.assertEqual({k: i["insertText"] for k, i in picks.items()}, {str(n): f"{n};" for n in (1,2,4,8,16,32)})
         picks = complete(5, "oversample 2;", "2")
         self.assertEqual(picks["4"]["insertText"], "4")
         after = complete(6, "oversample 4;\n")

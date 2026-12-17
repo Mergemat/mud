@@ -337,6 +337,24 @@ pub fn assignment(c: &Compiled, s: &str) -> Result<(usize, f32)> {
         )
     })?;
     let p = &c.params[i];
+    if !p.choices.is_empty() {
+        let num = raw.parse::<f32>().ok();
+        let choice = p
+            .choices
+            .iter()
+            .find(|c| c.label == raw || Some(c.value) == num)
+            .with_context(|| {
+                format!(
+                    "{id} expects {}",
+                    p.choices
+                        .iter()
+                        .map(|c| format!("{} ({})", c.label, c.value))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            })?;
+        return Ok((i, choice.value));
+    }
     let value = raw
         .parse::<f32>()
         .with_context(|| format!("invalid value for {id}"))?;

@@ -8,6 +8,7 @@ type WaveParam = Readonly<{
   max: number;
   default: number;
   smooth_ms: number;
+  choices?: readonly Readonly<{label: string; value: number}>[];
 }>;
 
 /** Live values in declared units. Copy for history, edit with Wave.set. */
@@ -50,7 +51,8 @@ declare const Wave: Readonly<{
   values: WaveValues;
   tempo: WaveTempo;
   begin(id: WaveId): void;
-  set(id: WaveId, value: number): void;
+  /** Numeric value in parameter units or an exact Choice label. */
+  set(id: WaveId, value: number | string): void;
   end(id: WaveId): void;
   /** Slider ARIA, drag up 180 px, arrows 1%, Page 10%, Shift ×0.1, double-click reset.
    * Set touch-action:none. Returns cleanup. See wave guide controls. */

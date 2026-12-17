@@ -74,6 +74,7 @@ void registerLocalAU(const var& job) {
 struct Control {
     String name;
     float initial, changed;
+    int steps;
     AudioProcessorParameter* param = nullptr;
 };
 
@@ -90,9 +91,17 @@ Controls expectedControls(const var& job) {
         const auto name = p.hasProperty("label") ? p["label"].toString() : key;
         const float lo = p["min"], hi = p["max"], initial = p["default"];
         require(key.isNotEmpty() && name.isNotEmpty() && lo < hi && initial >= lo && initial <= hi, "Invalid parameter " + name);
-        const float norm = (initial - lo) / (hi - lo);
+        float norm = (initial - lo) / (hi - lo);
+        int steps = 0;
+        if (auto* choices = p["choices"].getArray()) {
+            steps = choices->size();
+            int index = 0;
+            while (index < steps && float((*choices)[index]["value"]) != initial) ++index;
+            require(steps >= 2 && index < steps, "Invalid choices for " + name);
+            norm = float(index) / float(steps-1);
+        }
         const String id(key.hashCode() & 0x7fffffff);
-        require(controls.emplace(id, Control{name, norm, norm < 0.5f ? 1.0f : 0.0f}).second,
+        require(controls.emplace(id, Control{name, norm, norm < 0.5f ? 1.0f : 0.0f, steps}).second,
                 "Duplicate parameter ID for " + name);
     }
     return controls;
@@ -135,6 +144,8 @@ void checkControls(AudioPluginInstance& instance, Controls& controls) {
                 "Parameter ID maps to " + label + " instead of " + control.name);
         require(std::abs(control.initial - param->getDefaultValue()) <= 2e-6f &&
                 std::abs(control.initial - param->getValue()) <= 2e-6f, "Incorrect default for " + control.name);
+        if (control.steps)
+            require(param->getNumSteps() == control.steps, "Wrong number of choices for " + control.name);
         control.param = param;
     }
     for (const auto& [id, control] : controls)
@@ -240,6 +251,23 @@ void validate(const var& job, DynamicObject& result) {
         result.setProperty("rms", comparison.rms);
         result.setProperty("frame", comparison.frame);
         result.setProperty("channel", comparison.channel);
+    }
+
+    if (job.hasProperty("offline_reference")) {
+        open();
+        if (auto* auClient = effect->getAudioUnitClient()) {
+            const UInt32 offline = 1;
+            require(AudioUnitSetProperty(auClient->getAudioUnitHandle(), kAudioUnitProperty_OfflineRender,
+                    kAudioUnitScope_Global, 0, &offline, sizeof(offline)) == noErr, "Could not enter AU offline mode");
+        } else {
+            effect->setNonRealtime(true);
+        }
+        const auto bounce = render(*effect, input);
+        Error comparisonOffline(bounce, readWav(job["offline_reference"].toString()), false);
+        for (const auto& [id, control] : controls)
+            require(std::abs(control.param->getValue() - control.initial) <= 2e-5f, "Bounce changed " + control.name);
+        result.setProperty("offline_max_abs", comparisonOffline.peak);
+        open();
     }
 
     // Change all controls, flush a block for VST3, then restore into a fresh

@@ -14,6 +14,12 @@ mod lower;
 mod parser;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct Choice {
+    pub label: String,
+    pub value: f32,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Param {
     /// Stable automation and preset identifier.
     pub id: String,
@@ -25,6 +31,8 @@ pub struct Param {
     pub max: f32,
     pub default: f32,
     pub smooth_ms: f32,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<Choice>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -43,6 +51,10 @@ pub struct Compiled {
     pub tail_seconds: f64,
     pub latency_samples: usize,
     pub oversample: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oversample_param: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oversample_offline: Option<usize>,
     pub fft_size: usize,
     pub symbols: serde_json::Value,
 }
@@ -155,6 +167,8 @@ fn finish(ast: ast::Plugin) -> Result<Compiled> {
         code: ast.code.text,
         latency_samples: ir.latency_samples(),
         oversample: ir.oversample,
+        oversample_param: ir.selector.map(|i| ir.params[i].id.clone()),
+        oversample_offline: ir.offline,
         fft_size: ir.fft_size,
         params: ir.params,
         observations: ir.observations,

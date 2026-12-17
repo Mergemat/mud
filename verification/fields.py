@@ -26,10 +26,12 @@ CASES = [
     ("new View.html", "View.html"),
     ("new Strip.html --transport", "--transport"),
     ("check Trim.wave", ""),
+    ("check Drive.wave", ""),
     ("check Trim.wave Filter.wave", "multiple"),
     ("inspect Filter.wave", ""),
     ("inspect Filter.wave pole", "symbol"),
     ("inspect Lumen.wave", ""),
+    ("inspect Drive.wave", ""),
     ("symbols Filter.wave", ""),
     ("graph Filter.wave", ""),
     ("affected Filter.wave cutoff", ""),
@@ -115,6 +117,15 @@ def shape(value):
 
 
 def columns(value, prefix="", dims=""):
+    # Choice metadata is optional on each control. Index it on the first
+    # matching fixture row so mixed control lists have valid selectors.
+    if prefix == "params" and isinstance(value, list):
+        for index, param in enumerate(value):
+            if isinstance(param, dict) and param.get("choices"):
+                key = f"params.{index}.choices"
+                yield key, shape(param["choices"])
+                yield from columns(param["choices"], key)
+                break
     if isinstance(value, list) and value and all(isinstance(row, dict) for row in value):
         # A --fields column is valid only if that key exists on every row.
         each = [dict((key, kind) for key, kind in columns(row, prefix, dims + "[]")) for row in value]
@@ -133,6 +144,8 @@ def columns(value, prefix="", dims=""):
 
 def read_path(body, field):
     if isinstance(body, list) and field:
+        if field[0].isdigit():
+            return read_path(body[int(field[0])], field[1:])
         return [read_path(row, field) for row in body]
     return read_path(body[field[0]], field[1:]) if field else body
 
@@ -167,6 +180,8 @@ def catalog(wave, fixtures, exercise=False):
             raise ValueError(f"No result from {command}")
         for key, kind in columns(result):
             hint = "--plot" if key == "plot" else option
+            if ".choices" in key:
+                hint = "Choice"
             current = output.get((command, key))
             if current is None or (current[0].startswith(("value", "array")) and not kind.startswith(("value", "array"))):
                 output[command, key] = (kind, hint)

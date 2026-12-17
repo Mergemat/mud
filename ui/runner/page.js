@@ -151,9 +151,16 @@
         ["begin", "set", "end", "subscribe"].some(key => typeof wave[key] !== "function")) {
       record("UI_BRIDGE", "Expected window.Wave from ./wave ui");
     } else {
-      for (const { id, value } of changes) {
+      for (const change of changes) {
+        const { id, value } = change;
         const param = wave.params.find(p => p.id === id);
         if (!param) record("UI_SET", `Unknown parameter '${id}'`);
+        else if (param.choices) {
+          const option = param.choices.find(c => c.label === value ||
+            (typeof value === 'number' && Math.fround(c.value) === Math.fround(value)));
+          if (option) change.value = option.value;
+          else record("UI_SET", "Unknown choice for " + id + ": " + value);
+        } else if (!Number.isFinite(value)) record("UI_SET", "Expected a number for " + id);
         // Wave's CLI validates actual values against the declared f32 range.
         else if (Math.fround(value) < Math.fround(param.min) || Math.fround(value) > Math.fround(param.max))
           record("UI_SET", `${id}=${value} is outside [${param.min}, ${param.max}]`);

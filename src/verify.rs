@@ -49,7 +49,16 @@ pub fn bench(
     let changes = compiled
         .params
         .iter()
-        .map(|p| 0.75 * p.default + 0.25 * p.max)
+        .zip(&params)
+        .map(|(p, value)| {
+            if p.choices.is_empty() {
+                0.75 * p.default + 0.25 * p.max
+            } else if *value == p.max {
+                p.min
+            } else {
+                p.max
+            }
+        })
         .collect::<Vec<_>>();
     let engine = Engine::load(&compiled)?;
     let t = Instant::now();

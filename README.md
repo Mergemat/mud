@@ -11,6 +11,8 @@ plugin Trim "Wtrm" {
 }
 ```
 
+For a plugin with a host quality menu, start with [Drive.wave](examples/Drive.wave). The entry file declares the live rates and bounce policy. The [saturator](examples/drive/Shape.wave) only describes the sound. Run `wave guide quality` or read [Oversampling](docs/OVERSAMPLING.md).
+
 ## Hear it
 
 The [Apple Silicon release](docs/RELEASE.md) includes five effects and a listening page. Open `Listen.html` in the full kit to hear the same performance dry, loudness matched and as a difference signal. Open a named player to load a file, adjust controls and save the result. Everything plays locally.

@@ -60,7 +60,7 @@ In `Clock.wave`, change `let echo` to `observe echo`. Keep the same assignment a
 
 ## Oversample a process block
 
-Choose `oversampledDrive` inside an empty plugin for a soft clipper. To add oversampling to an existing sample processor, choose `oversample` at plugin scope and pick 2 or 4. Omitting the declaration keeps the host rate.
+Choose `oversampledDrive` inside an empty plugin for a soft clipper. To add oversampling to an existing sample processor, choose `oversample` at plugin scope and pick a power of two up to 32. Use `qualityDrive` for a host-selectable quality menu. Omitting the declaration keeps the host rate.
 
 ```wave
 plugin Drive "Wdrv" {

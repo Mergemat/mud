@@ -4,7 +4,10 @@
 ((schema) => {
   'use strict';
   const backend = window.__JUCE__?.backend;
-  const params = schema.params.map(Object.freeze);
+  const params = schema.params.map(p => {
+    if (p.choices) p.choices = Object.freeze(p.choices.map(Object.freeze));
+    return Object.freeze(p);
+  });
   const byId = new Map(params.map(p => [p.id, p]));
   const values = Object.assign(Object.create(null), Object.fromEntries(params.map(p => [p.id, p.default])));
   const handlers = new Set(), editing = new Set();
@@ -145,7 +148,13 @@
       try { fn(state()); } catch (error) { console.error('Wave subscriber', error); }
     }
   }
-  function clamp(p, v) { return Math.min(p.max, Math.max(p.min, v)); }
+  function clamp(p, v) {
+    if (!p.choices) return Math.min(p.max, Math.max(p.min, v));
+    const options = p.choices;
+    for (let i = 1; i < options.length; ++i)
+      if (v < (options[i - 1].value + options[i].value) / 2) return options[i - 1].value;
+    return p.max;
+  }
   function receive(frame) {
     if (!frame || typeof frame !== 'object') return;
     for (const p of params) {
@@ -176,7 +185,7 @@
     const controller = new AbortController();
     const on = (target, type, fn) => target.addEventListener(type, fn, { signal: controller.signal });
     const span = p.max - p.min;
-    let pointer = null, y = 0, key = null, last;
+    let pointer = null, y = 0, key = null, last, choiceIndex;
     const original = new Map();
     function attr(name, value) {
       if (!original.has(name)) original.set(name, element.getAttribute(name));
@@ -192,6 +201,7 @@
       if (last === values[id]) return;
       last = values[id];
       attr('aria-valuenow', last);
+      if (p.choices) attr('aria-valuetext', p.choices.find(c => c.value === last).label);
     });
     function finish() {
       if (pointer === null && key === null) return;
@@ -206,6 +216,7 @@
       element.focus({preventScroll: true});
       try { element.setPointerCapture(e.pointerId); } catch { /* Synthetic event or detached view. */ }
       y = e.clientY;
+      if (p.choices) choiceIndex = p.choices.findIndex(c => c.value === values[id]);
       pointer = e.pointerId;
       api.begin(id);
       e.preventDefault();
@@ -214,7 +225,11 @@
       if (pointer !== e.pointerId) return;
       const delta = (y - e.clientY) / pixels;
       y = e.clientY;
-      api.set(id, values[id] + span * delta * (e.shiftKey ? 0.1 : 1));
+      if (p.choices) {
+        const max = p.choices.length - 1;
+        choiceIndex = Math.max(0, Math.min(max, choiceIndex + max * delta));
+        api.set(id, p.choices[Math.round(choiceIndex)].value);
+      } else api.set(id, values[id] + span * delta * (e.shiftKey ? 0.1 : 1));
     });
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'])
       on(element, type, e => { if (pointer === e.pointerId) finish(); });
@@ -236,6 +251,10 @@
         case 'Home': next = p.min; break;
         case 'End': next = p.max; break;
         default: return;
+      }
+      if (p.choices && next !== values[id] && !['Home', 'End'].includes(e.key)) {
+        const i = p.choices.findIndex(c => c.value === values[id]);
+        next = p.choices[i + Math.sign(next - values[id])]?.value ?? values[id];
       }
       e.preventDefault();
       key = e.key;
@@ -275,6 +294,11 @@
     },
     set(id, v) {
       const p = requireParam(id);
+      if (p.choices && typeof v === 'string') {
+        const choice = p.choices.find(c => c.label === v);
+        if (!choice) throw new RangeError('Unknown choice for ' + id + ': ' + v);
+        v = choice.value;
+      }
       if (!Number.isFinite(v)) throw new TypeError(id + ' needs a finite number');
       const value = clamp(p, v);
       if (values[id] === value) return;

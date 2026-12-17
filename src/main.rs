@@ -646,7 +646,14 @@ fn with_plot(
 }
 
 fn checked(c: &compiler::Compiled) -> Value {
-    json!({"name":c.name,"latency_samples":c.latency_samples,"oversample":c.oversample,"fft_size":c.fft_size,"params":c.params.len(),"observations":c.observations,"symbols":c.symbols.as_array().unwrap().len()})
+    let mut v = json!({"name":c.name,"latency_samples":c.latency_samples,"oversample":c.oversample,"fft_size":c.fft_size,"params":c.params.len(),"observations":c.observations,"symbols":c.symbols.as_array().unwrap().len()});
+    if let Some(id) = &c.oversample_param {
+        v["oversample_param"] = json!(id);
+    }
+    if let Some(factor) = c.oversample_offline {
+        v["oversample_offline"] = json!(factor);
+    }
+    v
 }
 
 fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {

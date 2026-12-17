@@ -16,7 +16,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "inspect" => (
             "FILE [NAME]",
-            "One name shows a definition and its dependencies. Otherwise params is an array of id, optional label, unit, min, max, default, smooth_ms. --fields params.0.default,latency_samples. Use --json --full --fields params for all controls without source locations.",
+            "One name shows a definition and its dependencies. Otherwise params is an array of id, optional label, unit, min, max, default, smooth_ms and optional choices. --fields params.0.choices lists option names and values on a Choice. oversample is the default, oversample_param selects the rate and oversample_offline overrides native bounces. Use --json --full --fields params for all controls without source locations.",
         ),
         "check" => (
             "FILE [MORE_FILES...]",

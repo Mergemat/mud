@@ -34,6 +34,77 @@ fn fail(dir: &Path, args: &[&str]) -> Value {
 }
 
 #[test]
+fn quality_is_one_plugin_parameter_for_host_render_and_analysis() {
+    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let src = "Drive.wave";
+    let meta = ok(&project, &["inspect", src]);
+    assert_eq!(
+        meta["params"][0]["choices"][2],
+        json!({"label":"High","value":4.0})
+    );
+    assert_eq!(meta["oversample_param"], "quality");
+    assert_eq!(meta["oversample_offline"], 8);
+    assert_eq!(meta["latency_samples"], 76);
+    for value in ["quality=3", "quality=Missing"] {
+        assert!(
+            fail(&project, &["bench", src, "--set", value])
+                .to_string()
+                .contains("Ultra")
+        );
+    }
+    let result = ok(
+        &project,
+        &[
+            "probe",
+            src,
+            "--hz",
+            "9375",
+            "--db",
+            "-6",
+            "--rate",
+            "48000",
+            "--set",
+            "drive=18",
+            "--vary",
+            "quality=Eco,2,High,Ultra",
+            "--fields",
+            "rows.thdn_db",
+        ],
+    );
+    for (loss, upper) in result["rows.thdn_db"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip([-9., -30., -60., -90.])
+    {
+        assert!(loss.as_f64().unwrap() < upper);
+    }
+    let suite = ok(&project, &["test", src]);
+    assert_eq!(suite["faults"], 0);
+    let temp = tempfile::tempdir().unwrap();
+    let bank = temp.path().join("bank.json");
+    fs::write(
+        &bank,
+        r#"[{"name":"Draft","set":{"quality":"Eco"}},{"name":"Final","set":{"quality":8}}]"#,
+    )
+    .unwrap();
+    let result = ok(
+        &project,
+        &[
+            "sweep",
+            src,
+            "--presets",
+            bank.to_str().unwrap(),
+            "--seconds",
+            "0.1",
+            "--fields",
+            "rows.settings",
+        ],
+    );
+    assert_eq!(result["rows.settings"].as_array().unwrap().len(), 2);
+}
+
+#[test]
 fn edit_validates_overlay_and_precondition_before_writing() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();

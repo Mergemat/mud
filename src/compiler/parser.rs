@@ -183,6 +183,77 @@ impl Parser {
             Err(token.span.error("STRING", "expected a quoted string"))
         }
     }
+    fn factor(&mut self) -> Result<usize> {
+        let at = self.peek().span.clone();
+        let value = self.literal(Some(Type::Float))?.value;
+        if !super::ir::valid_factor(value) {
+            return Err(at.error("OVERSAMPLE", "use 1, 2, 4, 8, 16, 32 or a Choice parameter"));
+        }
+        Ok(value as usize)
+    }
+
+    fn choice(&mut self, name: Name, label: Option<Name>) -> Result<Decl> {
+        self.expect("=")?;
+        let initial = self.name()?;
+        self.expect("{")?;
+        let mut choices = Vec::<super::Choice>::new();
+        while !self.take("}") {
+            let key = self.name()?;
+            self.expect("=")?;
+            let value = self.literal(Some(Type::Float))?.value;
+            if key.text.len() > 63 || choices.iter().any(|c| c.label == key.text) {
+                return Err(key
+                    .span
+                    .error("CHOICE", "use unique option names of up to 63 characters"));
+            }
+            if choices.len() >= 64
+                || choices.last().is_some_and(|c| c.value >= value)
+                || choices
+                    .first()
+                    .is_some_and(|c| !(value - c.value).is_finite())
+            {
+                return Err(key.span.error(
+                    "CHOICE",
+                    "use 2–64 strictly increasing values with finite range",
+                ));
+            }
+            choices.push(super::Choice {
+                label: key.text,
+                value,
+            });
+            if !self.take(",") {
+                self.expect("}")?;
+                break;
+            }
+        }
+        self.expect(";")?;
+        if choices.len() < 2 {
+            return Err(name.span.error("CHOICE", "provide at least two choices"));
+        }
+        let number = |value| Literal {
+            value,
+            ty: Type::Float,
+        };
+        let default = choices
+            .iter()
+            .find(|c| c.label == initial.text)
+            .ok_or_else(|| {
+                initial
+                    .span
+                    .error("CHOICE", "default must name one of the choices")
+            })?;
+        Ok(Decl::Param {
+            name,
+            label,
+            ty: Type::Float,
+            smooth: 0.0,
+            default: number(default.value),
+            min: number(choices[0].value),
+            max: number(choices.last().unwrap().value),
+            choices,
+        })
+    }
+
     fn ty(&mut self) -> Result<Type> {
         let name = self.name()?;
         match name.text.as_str() {
@@ -317,15 +388,18 @@ impl Parser {
                             .span
                             .error("OVERSAMPLE", "oversample requires a process block"));
                     }
-                    let at = self.peek().span.clone();
-                    let factor = self.literal(Some(Type::Float))?.value;
-                    if !matches!(factor, 1.0 | 2.0 | 4.0) {
-                        return Err(
-                            at.error("OVERSAMPLE", "oversample requires a factor of 1, 2 or 4")
-                        );
-                    }
+                    plugin.oversample = Some(if matches!(self.peek().kind, TokenKind::Word(_)) {
+                        let param = self.name()?;
+                        let offline = if self.take("offline") {
+                            Some(self.factor()?)
+                        } else {
+                            None
+                        };
+                        Oversample::Select(param, offline)
+                    } else {
+                        Oversample::Fixed(self.factor()?)
+                    });
                     self.expect(";")?;
-                    plugin.oversample = Some(factor as usize);
                 }
                 "tail" => {
                     if plugin.tail_seconds.is_some() {
@@ -351,6 +425,10 @@ impl Parser {
                         None
                     };
                     self.expect(":")?;
+                    if self.take("Choice") {
+                        plugin.decls.push(self.choice(name, label)?);
+                        continue;
+                    }
                     let ty = self.ty()?;
                     if ty == Type::Bool {
                         return Err(name
@@ -393,6 +471,7 @@ impl Parser {
                         min,
                         max,
                         smooth,
+                        choices: Vec::new(),
                     });
                 }
                 "buffer" => {

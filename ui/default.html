@@ -18,6 +18,22 @@ const controls = new Map();
 for (const p of Wave.params) {
   const row = document.createElement('div');
   const label = document.createElement('label');
+  if (p.choices) {
+    const select = document.createElement('select');
+    select.dataset.param = p.id;
+    for (const {label, value} of p.choices) select.add(new Option(label, value));
+    select.value = p.default;
+    select.onchange = () => {
+      Wave.begin(p.id);
+      Wave.set(p.id, Number(select.value));
+      Wave.end(p.id);
+    };
+    label.append((p.label ?? p.id) + ' ', select);
+    row.append(label);
+    document.body.append(row);
+    controls.set(p.id, [select]);
+    continue;
+  }
   const range = document.createElement('input');
   const number = document.createElement('input');
   const title = p.label ?? p.id;
@@ -51,6 +67,10 @@ for (const p of Wave.params) {
 if (!controls.size) document.body.append(Wave.name);
 Wave.subscribe(({ values }) => {
   for (const [id, [range, number]] of controls) {
+    if (!number) {
+      if (Number(range.value) !== values[id]) range.value = values[id];
+      continue;
+    }
     if (range.valueAsNumber !== values[id]) range.value = values[id];
     if (number !== document.activeElement &&
         Math.fround(number.valueAsNumber) !== Math.fround(values[id])) {

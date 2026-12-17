@@ -48,10 +48,16 @@ public:
             if (wrapperType == wrapperType_AudioUnit) auBypass = std::make_unique<AUBypass>();
         for (size_t i = 0; i < parameterCount; ++i) {
             const auto& p = parameters[i];
-            const auto unit = String(p.unit) == "Float" ? String() : String(p.unit);
-            controls[i] = new AudioParameterFloat(ParameterID(p.id, 1), p.label,
-                NormalisableRange<float>(p.minimum, p.maximum), p.initial,
-                AudioParameterFloatAttributes().withLabel(unit));
+            if (p.count) {
+                StringArray labels;
+                for (int j = 0; j < p.count; ++j) labels.add(p.choices[j].label);
+                controls[i] = new AudioParameterChoice(ParameterID(p.id, 1), p.label, labels, p.index(p.initial));
+            } else {
+                const auto unit = String(p.unit) == "Float" ? String() : String(p.unit);
+                controls[i] = new AudioParameterFloat(ParameterID(p.id, 1), p.label,
+                    NormalisableRange<float>(p.minimum, p.maximum), p.initial,
+                    AudioParameterFloatAttributes().withLabel(unit));
+            }
             addParameter(controls[i]); // Transfers ownership to AudioProcessor.
         }
     }
@@ -156,7 +162,8 @@ public:
 
     float read(size_t i) const noexcept {
         const auto& p = parameters[i];
-        const auto v = controls[i]->get();
+        if (p.count) return p.choices[static_cast<AudioParameterChoice*>(controls[i])->getIndex()].value;
+        const auto v = static_cast<AudioParameterFloat*>(controls[i])->get();
         return std::isfinite(v) ? std::clamp(v, p.minimum, p.maximum) : p.initial;
     }
 
@@ -165,8 +172,8 @@ public:
         const auto& p = parameters[i];
         const auto bounded = std::clamp(static_cast<float>(value), p.minimum, p.maximum);
         auto& c = *controls[i];
-        const auto normalized = c.convertTo0to1(bounded);
-        if (c.get() != bounded) c.setValueNotifyingHost(normalized);
+        const auto normalized = c.convertTo0to1(p.count ? float(p.index(bounded)) : bounded);
+        if (c.getValue() != normalized) c.setValueNotifyingHost(normalized);
     }
 
     // A single atomic carries both tempo and validity to the UI. Zero denotes
@@ -175,7 +182,7 @@ public:
     std::atomic<float> hostBpm { 0.0f };
     Scope scope;
     SpectrumQueue spectrum;
-    std::array<AudioParameterFloat*, parameterCount> controls {};
+    std::array<RangedAudioParameter*, parameterCount> controls {};
 private:
     void process(AudioBuffer<float>& buffer, bool bypassed) noexcept {
         const auto count = buffer.getNumSamples();
@@ -191,6 +198,10 @@ private:
         Values values;
         if (!bypassed || Kernel::latencySamples != 0)
             for (size_t i = 0; i < parameterCount; ++i) values[i] = read(i);
+        // A bounce may override the live selection without changing the
+        // host parameter, preset or automation lane.
+        if constexpr (offlineFactor != 0)
+            if (isNonRealtime()) values[offlineSelector] = float(offlineFactor);
         auto* left = buffer.getWritePointer(0);
         auto* right = buffer.getNumChannels() > 1 ? buffer.getWritePointer(1) : nullptr;
         spectrum.process(left, right, count, [&]() noexcept {

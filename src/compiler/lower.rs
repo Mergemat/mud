@@ -209,9 +209,47 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
     let mut program = Program {
         fft_size: ast.fft_size,
         spread: ast.spread,
-        oversample: ast.oversample.unwrap_or(1),
+        oversample: 1,
         ..Program::default()
     };
+    match &ast.oversample {
+        None => (),
+        Some(Oversample::Fixed(factor)) => program.oversample = *factor,
+        Some(Oversample::Select(param, offline)) => {
+            let (index, decl) = ast
+                .decls
+                .iter()
+                .filter(|d| matches!(d, Decl::Param { .. }))
+                .enumerate()
+                .find(|(_, d)| d.name().text == param.text)
+                .ok_or_else(|| {
+                    param
+                        .span
+                        .error("OVERSAMPLE", "expected a Choice parameter for oversampling")
+                })?;
+            let Decl::Param {
+                choices, default, ..
+            } = decl
+            else {
+                unreachable!()
+            };
+            if choices.is_empty() || !choices.iter().all(|c| valid_factor(c.value)) {
+                return Err(param.span.error(
+                    "OVERSAMPLE",
+                    "use a Choice of factors from 1, 2, 4, 8, 16, 32",
+                ));
+            }
+            if offline.is_some_and(|f| !choices.iter().any(|c| c.value == f as f32)) {
+                return Err(param.span.error(
+                    "OVERSAMPLE",
+                    "offline factor must be in the quality choices",
+                ));
+            }
+            program.selector = Some(index);
+            program.oversample = default.value as usize;
+            program.offline = *offline;
+        }
+    }
     let mut globals = Names::new();
     let mut host_ids = HashMap::new();
     let mut labels = HashMap::new();
@@ -232,6 +270,7 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
                 min,
                 max,
                 smooth,
+                choices,
                 ..
             } => {
                 let index = program.params.len();
@@ -280,6 +319,7 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
                     max: max.value,
                     default: default.value,
                     smooth_ms: *smooth,
+                    choices: choices.clone(),
                 });
                 let slot = Slot::Param(index);
                 let rate = if *smooth == 0.0 {
@@ -294,7 +334,11 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
                         rate,
                     }),
                     "param",
-                    ty.label(),
+                    if choices.is_empty() {
+                        ty.label()
+                    } else {
+                        "Choice"
+                    },
                 )
             }
             Decl::State { initial, .. } => {
@@ -320,6 +364,12 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
                     return Err(name.span.error(
                         "SPECTRAL",
                         "time-domain buffers require process; use state for per-bin history",
+                    ));
+                }
+                if program.selector.is_some() {
+                    return Err(name.span.error(
+                        "OVERSAMPLE_BUFFER",
+                        "delay buffers need a fixed sample rate. Use a fixed oversample factor",
                     ));
                 }
                 budget += f64::from(*ms) * program.oversample as f64;
@@ -669,7 +719,7 @@ fn verify_work(program: &Program, ast: &Plugin, names: &[&Name]) -> Result<()> {
         }
     }
     let (instructions, depth) = count(&program.body, &costs).unwrap();
-    let work = instructions.saturating_mul(program.oversample);
+    let work = instructions.saturating_mul(program.peak_factor());
     bounded(&ast.name, (work, depth))
 }
 

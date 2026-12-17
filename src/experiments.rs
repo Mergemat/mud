@@ -433,7 +433,14 @@ pub struct Sweep {
 #[serde(deny_unknown_fields)]
 struct Preset {
     name: String,
-    set: std::collections::BTreeMap<String, f32>,
+    set: std::collections::BTreeMap<String, PresetValue>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum PresetValue {
+    Number(f32),
+    Choice(String),
 }
 
 impl Sweep {
@@ -478,6 +485,18 @@ impl Sweep {
                         .any(|x| x.split_once('=').is_some_and(|(k, _)| k == id)),
                     "preset {name} conflicts with --set {id}"
                 );
+                let value =
+                    match value {
+                        PresetValue::Number(number) => number.to_string(),
+                        PresetValue::Choice(label) => {
+                            ensure!(
+                                c.params.iter().any(|p| p.id == id
+                                    && p.choices.iter().any(|opt| opt.label == label)),
+                                "preset {name} has unknown choice {id}={label}"
+                            );
+                            label
+                        }
+                    };
                 let (k, x) = audio::assignment(c, &format!("{id}={value}"))
                     .with_context(|| format!("preset {name}"))?;
                 params[k] = x;

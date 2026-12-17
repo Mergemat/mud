@@ -1,6 +1,52 @@
 # Oversampling a Wave processor
 
-A waveshaper can create harmonics above the host's Nyquist frequency. Those harmonics fold back into the audible band as aliases. Use `oversample 2;` or `oversample 4;` to run the entire sample processor at a higher rate and filter its output before returning to the host.
+A waveshaper can create harmonics above the host's Nyquist frequency. Those harmonics fold back into the audible band as aliases. Wave can run the entire sample processor at a higher rate and filter its output before returning to the host.
+
+## Give the musician a quality menu
+
+The [Drive entry file](../examples/Drive.wave) declares one host parameter and the rate policy. Its [DSP file](../examples/drive/Shape.wave) has no quality branches. An optional `view "View.html";` belongs alongside these declarations. Here is the same processor in one file for pasting into a new project.
+
+```wave
+plugin Drive "Qdrv" {
+    param quality "Quality": Choice = High { Eco = 1, Normal = 2, High = 4, Ultra = 8 };
+    oversample quality offline 8;
+    param drive "Drive": dB = 12dB in 0dB..36dB smooth 10ms;
+
+    process {
+        observe wet = tanh(input * gain(drive));
+        output = wet * 0.5;
+    }
+}
+```
+
+The default editor builds a plain menu. A custom editor can read `Wave.params` and call `Wave.set("quality", "High")`. The DAW can automate and restore the choice with the editor closed. The optional `offline 8` selects 8× during a host-reported non-realtime bounce, leaving the saved selection alone. Omit it to follow the live setting everywhere. The web player and CLI use the selection. Set `--set quality=Ultra` to reproduce this bounce.
+
+```sh
+wave inspect examples/Drive.wave --fields params.0.choices,latency_samples
+wave probe examples/Drive.wave --hz 9375 --db -6 --rate 48000 --set drive=18 --vary quality=Eco,Normal,High,Ultra --fields rows.thdn_db
+wave bench examples/Drive.wave --set quality=Ultra --rate 48000 --block 128 --iterations 20000
+wave test examples/Drive.wave
+```
+
+Drive reports 76 samples even in Eco. Wave splits the extra delay around the processor to align each path. A change primes the new interpolator from recent input, transfers channel state, phase and ramp timing, allows the output filter to fill, then crossfades for 5 ms (minimum 64 frames). One path runs in steady state. A second preallocated path runs during transitions. Repeated requests are coalesced until the fade completes.
+
+Use a fixed rate for `buffer` delay lines. Their histories cannot be copied and resampled at bounded cost on a mode change. For selectable rates, the compiler counts the two most expensive factors together. Recompute rate-dependent coefficients from `samplerate`.
+
+### Measured on Drive
+
+The symmetric saturator produces odd harmonics. At 9,375 Hz even the third harmonic exceeds the 24 kHz Nyquist limit. The probe measures residual energy relative to the fundamental. It includes aliasing and numerical noise. The result depends on the input and drive.
+
+| Selection | Residual (dB) | Mean callback budget | 99.9th percentile budget |
+|---|---:|---:|---:|
+| Eco | −10.46 | 0.050% | 0.072% |
+| Normal | −31.67 | 0.143% | 0.369% |
+| High | −65.05 | 0.240% | 0.506% |
+| Ultra | −104.82 | 0.433% | 0.958% |
+| High ↔ Ultra with drive automation | — | 0.925% | 1.667% |
+
+The CPU columns measure the stereo kernel on an Apple M5 Pro at 48 kHz, 128 frames. Each number is the median of three 20,000-block runs with the bench command above and the indicated selection. For the last row use `--set quality=High --automate`. The benchmark alternates requests every block, also changing drive from 12 to 18 dB. All 300,000 measured blocks met the deadline. Host and editor costs are separate.
+
+## Choose a fixed rate
 
 Save this example as `Drive.wave`.
 
@@ -33,20 +79,23 @@ wave bench Drive.wave --rate 48000 --block 128 --iterations 20000
 | Omitted or `oversample 1;` | 48 kHz | 0 frames | 0 ms | 0 frames |
 | `oversample 2;` | 96 kHz | 64 frames | 1.333 ms | 32 frames |
 | `oversample 4;` | 192 kHz | 72 frames | 1.500 ms | 36 frames |
+| `oversample 8;` | 384 kHz | 76 frames | 1.583 ms | 38 frames |
+| `oversample 16;` | 768 kHz | 78 frames | 1.625 ms | 39 frames |
+| `oversample 32;` | 1536 kHz | 79 frames | 1.646 ms | 39.5 frames |
 
 All frame counts in this table are at the host rate. They specify group delay. A linear-phase filter can ring on both sides of the aligned impulse peak. Plan for a short tail when capturing raw output. `wave render --align` compensates the full input-to-output delay. Native products report the same delay to the host. A signal generated entirely inside the processor, such as an oscillator, passes through only the output filter. Its delay is half the reported total.
 
-- Declare a factor once at plugin scope. The setting applies to `process` and cannot be combined with `spectral`. It is fixed at build time. An omitted declaration and explicit 1× produce identical kernels.
-- `samplerate` gives the internal rate. `input` and `other` receive synchronized interpolated samples. In mono they refer to the same signal. Each channel owns its state and buffers. One state update per tick runs two or four times per host frame.
+- Declare a factor once at plugin scope. The setting applies to `process` and cannot be combined with `spectral`. A numeric declaration fixes the rate at build time. An omitted declaration and explicit 1× produce identical kernels.
+- `samplerate` gives the internal rate. `input` and `other` receive synchronized interpolated samples. In mono they refer to the same signal. Each channel owns its state and buffers. One state update per tick runs once per internal sample.
 - A delay specified in milliseconds keeps its duration. The smallest causal delay is one internal sample. Oscillator frequency, host tempo, `beat` and parameter smoothing times retain their physical units. Recalculate filter coefficients from `samplerate` if their intended cutoff is in Hz.
 - A control event takes effect at the first internal tick for its host frame. Smoothing starts on that tick. The audio input has already passed through the interpolation filter. Control changes and input-independent signals travel through the output filter from that point.
 - Each active observation uses an independent copy of the output filter. This yields one tap sample per host frame with the same timing as output. A newly selected tap starts with empty filter history. Keep tracing the same tap across blocks for continuous output.
 - Total declared delay storage is limited to 120 seconds per channel divided by the factor. At 4× the total is 30 seconds. The existing 60-second per-buffer maximum also applies. The compiler weights the expanded process instruction count by the factor against the 65,536 instructions per host sample limit.
-- Metadata includes `oversample`, `fft_size` and `latency_samples`. Sample processors have `fft_size: 0`. Spectral processors have `oversample: 1` and report their FFT size as latency.
+- Metadata includes `oversample` (default), `fft_size` and `latency_samples`. Selectable rates add `oversample_param` and an optional `oversample_offline`. Sample processors have `fft_size: 0`. Spectral processors have `oversample: 1` and report their FFT size as latency.
 
 ## Filters
 
-The 2× path uses one pair of symmetric, linear-phase half-band FIR filters. The 4× path adds a shorter pair between 2× and 4×. The even interpolation branch is a delay. The odd branch shares coefficients across symmetric sample pairs. The decimator emits only even-indexed results, combining the center sample with the preceding odd samples. Both interpolation phases have unity DC gain.
+The 2× path uses one pair of symmetric, linear-phase half-band FIR filters. The 4× path adds a shorter pair between 2× and 4×. Each further doubling repeats the shorter pair. The even interpolation branch is a delay. The odd branch shares coefficients across symmetric sample pairs. The decimator emits only even-indexed results, combining the center sample with the preceding odd samples. Both interpolation phases have unity DC gain.
 
 The design below uses host sample rate **F**. For example, at 48 kHz the main passband ends at 21.6 kHz and the stopband begins at 26.4 kHz. Frequencies near host Nyquist are deliberately in the transition band.
 

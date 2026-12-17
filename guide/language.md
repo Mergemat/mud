@@ -118,15 +118,16 @@ A quarter note is `beat`, a dotted eighth `beat * 0.75`, and an eighth-note trip
 
 ## Oversampling
 
-Use `oversample 2;` or `oversample 4;` at plugin scope for nonlinear sample processors. Filtered interpolation and decimation cost extra CPU and introduce 64 or 72 host samples of delay. The host compensates when supported. `wave audition`, `wave probe` and `wave sweep` align automatically. Use `wave render --align` to align a WAV file. Inside `process`, `samplerate` is the faster rate. Durations, smoothing and oscillator frequencies retain their physical meaning. Declared buffer seconds multiplied by the factor must total at most 120 per channel. Oversampling and `spectral` are mutually exclusive.
+`oversample 4;` fixes the rate. For a host menu and automation use a `Choice` at plugin scope.
 
 ```wave
 plugin Bend "Wbnd" {
-    oversample 4;
-    param drive: dB = 9dB in 0dB..30dB smooth 20ms;
-    process {
-        observe wet = tanh(input * gain(drive));
-        output = wet * 0.5;
-    }
+    param quality "Quality": Choice = High { Eco=1, Normal=2, High=4, Ultra=8 };
+    oversample quality offline 8;
+    process { output = 0.5 * tanh(input * 6); }
 }
 ```
+
+Pick factors from 1, 2, 4, 8, 16, 32. `offline 8` is optional and applies to host-reported native bounces. Live changes crossfade with the latency of the highest option. Use fixed rates with `buffer`. Use neither form with `spectral`. `samplerate` follows the active factor.
+
+`Choice` provides named numbers to DSP and `Wave.params`. Use 2–64 ascending values and a named default. Try `wave render Bend.wave --set quality=Eco --at 1:quality=High --align --out wet.wav` or `wave bench Bend.wave --set quality=4`.

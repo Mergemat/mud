@@ -81,6 +81,8 @@ pub(super) struct Program {
     pub fft_size: usize,
     pub spread: bool,
     pub oversample: usize,
+    pub selector: Option<usize>,
+    pub offline: Option<usize>,
     pub params: Vec<Param>,
     pub observations: Vec<String>,
     pub symbols: Vec<serde_json::Value>,
@@ -91,13 +93,28 @@ pub(super) struct Program {
     pub body: Vec<Inst>,
 }
 
+pub(super) fn valid_factor(value: f32) -> bool {
+    matches!(value, 1.0 | 2.0 | 4.0 | 8.0 | 16.0 | 32.0)
+}
+
 impl Program {
-    // A 2x half-band pair delays by 64 host samples. The additional
-    // short pair for 4x runs twice as fast and adds another 8 samples.
+    pub fn factors(&self) -> Vec<usize> {
+        match self.selector {
+            None => vec![self.oversample],
+            Some(index) => self.params[index]
+                .choices
+                .iter()
+                .map(|c| c.value as usize)
+                .collect(),
+        }
+    }
+    pub fn peak_factor(&self) -> usize {
+        self.factors().into_iter().rev().take(2).sum()
+    }
+    // Primary pair adds 64 frames. Successive pairs add 8, 4, 2, 1.
     pub fn latency_samples(&self) -> usize {
-        match self.oversample {
-            2 => 64,
-            4 => 72,
+        match *self.factors().last().unwrap() {
+            factor if factor >= 2 => 80 - 32 / factor,
             // Forward, seven bin ranges and inverse. The inverse lands
             // eight equal intervals after the input hop. At the largest
             // size each interval is one 32-sample callback.

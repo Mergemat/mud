@@ -33,10 +33,10 @@ bench	value	-	bpm
 build	number	-	seconds
 build	text	-	code name
 build	text[]	-	products
-check	array	-	observations
-check	number	-	fft_size latency_samples oversample params symbols
+check	number	-	fft_size latency_samples oversample oversample_offline params symbols
 check	number	multiple	plugins
-check	text	-	name
+check	text	-	name oversample_param
+check	text[]	-	observations
 compare	array	-	a.dynamics.warnings b.dynamics.warnings
 compare	array[]	--bands	bands.warnings
 compare	bool	-	a.dynamics.mono_null a.dynamics.worst_mono.mono_null b.dynamics.mono_null b.dynamics.worst_mono.mono_null spectral_change.short_clip
@@ -101,13 +101,16 @@ harmonics	value	-	alias_candidate_dbc summary.strongest_alias
 init	text	-	code directory name next source vendor
 init	text[]	-	created kept
 inspect	array[]	-	symbols.deps
-inspect	number	-	fft_size latency_samples oversample param_count symbol_count tail_seconds
+inspect	number	-	fft_size latency_samples oversample oversample_offline param_count symbol_count tail_seconds
 inspect	number	symbol	byte_end byte_start column end_column end_line expr_end expr_start line
 inspect	number[]	-	params.default params.max params.min params.smooth_ms symbols.byte_end symbols.byte_start symbols.column symbols.end_column symbols.end_line symbols.line
+inspect	number[]	Choice	params.0.choices.value
 inspect	object[]	-	params symbols
-inspect	text	-	code kernel_hash name vendor view
+inspect	object[]	Choice	params.0.choices
+inspect	text	-	code kernel_hash name oversample_param vendor view
 inspect	text	symbol	expression file kind source type
-inspect	text[]	-	observations params.id params.unit symbols.file symbols.kind symbols.name symbols.type
+inspect	text[]	-	observations params.id params.label params.unit symbols.file symbols.kind symbols.name symbols.type
+inspect	text[]	Choice	params.0.choices.label
 inspect	text[]	symbol	deps
 listen	number	-	frames rate seconds
 listen	text	-	output

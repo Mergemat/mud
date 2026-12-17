@@ -139,6 +139,17 @@ class ValidateTests(unittest.TestCase):
                         re.findall(r'"CID"\s*:\s*"([^"]+)"', module)))
         self.assertEqual(ids[0], ids[1])
 
+    def test_live_and_offline_quality(self):
+        self.build("""
+param quality "Quality": Choice = High { Eco = 1, Normal = 2, High = 4, Ultra = 8 };
+oversample quality offline 8;
+process { output = tanh(input * 8); }
+""")
+        result = self.verified(76, 1, editor=True, embedded=True)
+        for fmt in ("vst3", "au"):
+            self.assertLessEqual(result[fmt]["offline_max_abs"], 2e-5)
+            self.assertEqual(result[fmt]["editor"]["parameter"], "quality")
+
     def test_zero_controls_and_staged_resources(self):
         self.build(SILENT)
         self.verified(0, 0)

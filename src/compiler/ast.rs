@@ -31,6 +31,11 @@ pub(super) struct Literal {
     pub ty: Type,
 }
 
+pub(super) enum Oversample {
+    Fixed(usize),
+    Select(Name, Option<usize>),
+}
+
 pub(super) struct Plugin {
     pub name: Name,
     pub code: Name,
@@ -39,7 +44,7 @@ pub(super) struct Plugin {
     pub view: Option<PathBuf>,
     pub fft_size: usize,
     pub spread: bool,
-    pub oversample: Option<usize>,
+    pub oversample: Option<Oversample>,
     pub process: Option<Vec<Stmt>>,
 }
 
@@ -52,6 +57,7 @@ pub(super) enum Decl {
         min: Literal,
         max: Literal,
         smooth: f32,
+        choices: Vec<super::Choice>,
     },
     State {
         name: Name,

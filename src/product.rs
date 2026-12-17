@@ -96,21 +96,70 @@ pub fn editor(c: &Compiled) -> Result<String> {
 }
 
 fn adapter(c: &Compiled, page: &str) -> Result<String> {
-    let mut code = format!(
-        "#pragma once\n#include <array>\n#include \"kernel.hpp\"\nnamespace wave {{\nstruct Parameter {{ const char *id, *label, *unit; float minimum, maximum, initial, smoothMs; }};\ninline constexpr std::array<Parameter,{}> parameters = {{{{\n",
-        c.params.len()
+    let mut code = String::from(
+        r#"#pragma once
+#include <array>
+#include "kernel.hpp"
+namespace wave {
+struct Option { const char* label; float value; };
+struct Parameter {
+    const char *id, *label, *unit;
+    float minimum, maximum, initial, smoothMs;
+    const Option* choices;
+    int count;
+    int index(float v) const noexcept {
+        for (int i = 1; i < count; ++i)
+            if (double(v) < (double(choices[i-1].value) + choices[i].value) * 0.5) return i-1;
+        return count-1;
+    }
+};
+"#,
     );
-    for p in &c.params {
+    for (i, p) in c
+        .params
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| !p.choices.is_empty())
+    {
+        writeln!(code, "inline constexpr Option options{i}[] = {{")?;
+        for choice in &p.choices {
+            writeln!(code, "  {{\"{}\", {:?}f}},", choice.label, choice.value)?;
+        }
+        writeln!(code, "}};")?;
+    }
+    let index = c
+        .params
+        .iter()
+        .position(|p| Some(&p.id) == c.oversample_param.as_ref())
+        .unwrap_or(0);
+    writeln!(code, "inline constexpr int offlineSelector = {index};")?;
+    writeln!(
+        code,
+        "inline constexpr int offlineFactor = {};",
+        c.oversample_offline.unwrap_or(0)
+    )?;
+    writeln!(
+        code,
+        "inline constexpr std::array<Parameter,{}> parameters = {{{{",
+        c.params.len()
+    )?;
+    for (i, p) in c.params.iter().enumerate() {
+        let options = if p.choices.is_empty() {
+            "nullptr".to_string()
+        } else {
+            format!("options{i}")
+        };
         writeln!(
             code,
-            "  {{\"{}\",\"{}\",\"{}\",{:?}f,{:?}f,{:?}f,{:?}f}},",
+            "  {{\"{}\",\"{}\",\"{}\",{:?}f,{:?}f,{:?}f,{:?}f,{options},{}}},",
             p.id,
             p.label.as_deref().unwrap_or(&p.id),
             p.unit,
             p.min,
             p.max,
             p.default,
-            p.smooth_ms
+            p.smooth_ms,
+            p.choices.len()
         )?;
     }
     writeln!(
@@ -764,6 +813,21 @@ pub fn validate(c: &Compiled, settings: &Validation, vendor: &str) -> Result<Val
         }
         measure(signal.clone(), &editor_reference, &events)?;
     }
+    let offline_reference = dir.join("offline.wav");
+    if web.is_none()
+        && let Some(factor) = c.oversample_offline
+    {
+        let index = c
+            .params
+            .iter()
+            .position(|p| Some(&p.id) == c.oversample_param.as_ref())
+            .unwrap();
+        measure(
+            signal.clone(),
+            &offline_reference,
+            &[(0, crate::audio::Change::Control(index, factor as f32))],
+        )?;
+    }
     measure(signal, &reference, &[])?;
     drop(k);
     // An independent aligned pass checks Save WAV, including stereo order,
@@ -821,6 +885,9 @@ pub fn validate(c: &Compiled, settings: &Validation, vendor: &str) -> Result<Val
     }
     if settings.editor {
         adapter.arg("--editor-reference").arg(editor_reference);
+    }
+    if web.is_none() && c.oversample_offline.is_some() {
+        adapter.arg("--offline-reference").arg(offline_reference);
     }
     let output = command_output(
         adapter

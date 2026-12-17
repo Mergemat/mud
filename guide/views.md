@@ -48,6 +48,8 @@ Use `p.label ?? p.id` when showing a name and `p.id` to bind a control. Wrap eac
 
 - `Wave.name` identifies the plugin. `Wave.params` lists the controls in declaration order with `id`, `unit`, `min`, `max`, `default` and `smooth_ms`. Read `Wave.values[id]` in declared units. `Wave.native` is true when connected to the native plugin host.
 
+- A `Choice` has `p.choices` in display order. Each option has a `label` and a numeric `value`. The default editor creates a plain select. In a custom view send `Wave.begin("quality"); Wave.set("quality", "High"); Wave.end("quality");` or pass the numeric value. Read the current number from `Wave.values.quality`. See `wave guide oversampling`.
+
 ## Meters
 
 Use `Wave.subscribe` for left and right sample peaks. Convert a positive linear amplitude with `20 * Math.log10(amplitude)`. Show silence below the display floor. Hold brief peaks, label dBFS and keep values over 0 visible. `scope` is a short mono trace. It can hide opposite-polarity content and aliases high frequencies when used for an FFT.

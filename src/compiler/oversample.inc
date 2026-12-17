@@ -15,7 +15,7 @@
         -6.9586807513e-05f,  6.3625822077e-04f, -3.1285376754e-03f,  1.0907661170e-02f,
         -3.0377596617e-02f,  7.3627963662e-02f, -1.7468906939e-01f,  6.2309288979e-01f,
     };
-    static_assert(latencySamples == (osFactor == 4 ? 72 : 64));
+
 
     // Mirroring keeps the dot product contiguous, even at each wrap. Fold
     // symmetric taps together and use four independent accumulation chains.
@@ -74,13 +74,14 @@
             return result;
         }
     };
+    static constexpr int extraStages = osFactor == 32 ? 4 : osFactor == 16 ? 3 : osFactor == 8 ? 2 : 1;
     struct Down {
         Decimate<32> first;
-        Decimate<8> second;
+        Decimate<8> extra[extraStages];
     };
     struct Resampler {
         Phase<32> first;
-        Phase<8> second;
+        Phase<8> extra[extraStages];
         Down audio, observation;
     } resampler[2];
     static constexpr int osChunk = 128;
@@ -92,32 +93,39 @@
         traced = -1;
     }
 
+    // Each subtree consumes one lower-rate sample. The two halves must run
+    // in order because they share a polyphase history at the next rate.
+    template<int Factor, int Depth = 0>
     void interpolate(Resampler& r, float sample, float* dst) noexcept {
-        r.first.push(clean(sample));
-        const float even = r.first.even(), odd = clean(r.first.odd(primary));
-        if constexpr (osFactor == 2) {
-            dst[0] = even;
-            dst[1] = odd;
+        if constexpr (Factor == 1) {
+            *dst = sample;
         } else {
-            r.second.push(even);
-            dst[0] = r.second.even();
-            dst[1] = clean(r.second.odd(secondary));
-            r.second.push(odd);
-            dst[2] = r.second.even();
-            dst[3] = clean(r.second.odd(secondary));
+            auto& h = [&]() -> auto& {
+                if constexpr (Depth == 0) return r.first;
+                else return r.extra[Depth - 1];
+            }();
+            h.push(sample);
+            const float odd = [&] {
+                if constexpr (Depth == 0) return h.odd(primary);
+                else return h.odd(secondary);
+            }();
+            interpolate<Factor/2, Depth+1>(r, h.even(), dst);
+            interpolate<Factor/2, Depth+1>(r, clean(odd), dst + Factor/2);
         }
     }
+    template<int Factor, int Depth = 0>
     float decimate(Down& d, const float* src) noexcept {
-        if constexpr (osFactor == 2) {
-            return clean(d.first.step(src[0], src[1], primary));
+        if constexpr (Factor == 1) {
+            return *src;
         } else {
-            const float even = clean(d.second.step(src[0], src[1], secondary));
-            const float odd  = clean(d.second.step(src[2], src[3], secondary));
-            return clean(d.first.step(even, odd, primary));
+            const float even = decimate<Factor/2, Depth+1>(d, src);
+            const float odd = decimate<Factor/2, Depth+1>(d, src + Factor/2);
+            if constexpr (Depth == 0) return clean(d.first.step(even, odd, primary));
+            else return clean(d.extra[Depth-1].step(even, odd, secondary));
         }
     }
 
-    template<bool Stereo, bool Trace>
+    template<bool Stereo, bool Trace, int Factor = osFactor>
     void oversampled(float* left, float* right, int frames, const float* params,
                      float* tapL, float* tapR, int tap) noexcept {
         float* const audio[2] = {left, right};
@@ -134,16 +142,16 @@
             const int count = std::min(frames - offset, osChunk);
             for (int c = 0; c < channels; ++c)
                 for (int i = 0; i < count; ++i)
-                    interpolate(resampler[c], audio[c][offset+i], osAudio[c] + osFactor*i);
+                    interpolate<Factor>(resampler[c], clean(audio[c][offset+i]), osAudio[c] + Factor*i);
             render<Stereo, Trace>(osAudio[0], Stereo ? osAudio[1] : nullptr,
-                                  count * osFactor, params, Trace ? osTrace[0] : nullptr,
+                                  count * Factor, params, Trace ? osTrace[0] : nullptr,
                                   Trace && Stereo ? osTrace[1] : nullptr, tap);
             for (int c = 0; c < channels; ++c) {
                 auto& r = resampler[c];
                 for (int i = 0; i < count; ++i) {
-                    audio[c][offset+i] = decimate(r.audio, osAudio[c] + osFactor*i);
+                    audio[c][offset+i] = decimate<Factor>(r.audio, osAudio[c] + Factor*i);
                     if constexpr (Trace) {
-                        const float v = decimate(r.observation, osTrace[c] + osFactor*i);
+                        const float v = decimate<Factor>(r.observation, osTrace[c] + Factor*i);
                         if (taps[c]) taps[c][offset+i] = v;
                     }
                 }

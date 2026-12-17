@@ -308,6 +308,81 @@ fn observations_are_typed_immutable_locals() {
 }
 
 #[test]
+fn quality_contract() {
+    let choices = "param quality: Choice = Good { Off=1, Good=4, Best=8 };";
+    let body = |decl: &str, mode: &str| {
+        patch(&format!(
+            "oversample {mode}; {decl} process {{output = input;}}"
+        ))
+    };
+    let c = compile_str(&body(choices, "quality offline 8")).unwrap();
+    assert_eq!(
+        (c.oversample, c.latency_samples, c.oversample_offline),
+        (4, 76, Some(8))
+    );
+    assert_eq!(c.oversample_param.as_deref(), Some("quality"));
+    assert_eq!(c.params[0].choices[1].label, "Good");
+    for decl in [
+        "param quality: Float = 2 in 1..4;",
+        "param quality: Choice = Eco { Eco=1, Other=3 };",
+        "",
+    ] {
+        rejects(&body(decl, "quality"), "OVERSAMPLE");
+    }
+    rejects(&body(choices, "quality offline 2"), "OVERSAMPLE");
+    rejects(
+        &body(&format!("{choices} buffer delay=10ms;"), "quality"),
+        "OVERSAMPLE_BUFFER",
+    );
+    for options in [
+        "Eco=1",
+        "Eco=1,Eco=4",
+        "Eco=1,Pro=1",
+        "One=1,Two=4",
+        "Eco=2,Pro=1",
+    ] {
+        rejects(
+            &body(
+                &format!("param quality: Choice = Eco {{ {options} }};"),
+                "quality",
+            ),
+            "CHOICE",
+        );
+    }
+}
+
+#[test]
+fn live_quality_switches() {
+    let choice =
+        "param q: Choice = Eco {Eco=1,Two=2,Four=4,Eight=8,Max=16,Ultra=32}; oversample q;";
+    check_native(
+        [
+            (
+                "live",
+                patch(&format!(
+                    "{choice} process {{observe wet=other; output=wet;}}"
+                )),
+            ),
+            (
+                "history",
+                patch(&format!(
+                    "{choice}
+            param amount: Float = 0 in 0..1 smooth 100ms;
+            state count = 0;
+            process {{ count = count + 1Hz / samplerate;
+                observe osc = sin(tau * phasor(100Hz)); output = count + amount; }}"
+                )),
+            ),
+            (
+                "clip",
+                patch(&format!("{choice} process {{ output = tanh(input*8); }}")),
+            ),
+        ],
+        include_str!("quality_tests.inc"),
+    );
+}
+
+#[test]
 fn oversampling_contract() {
     let basic = compile_str(&process("output=input;")).unwrap();
     assert_eq!(
@@ -315,7 +390,7 @@ fn oversampling_contract() {
         (1, 0, 0)
     );
     assert!(!basic.header.contains("osFactor"));
-    for (factor, latency) in [(1, 0), (2, 64), (4, 72)] {
+    for (factor, latency) in [(1, 0), (2, 64), (4, 72), (8, 76), (16, 78), (32, 79)] {
         let c = compile_str(&patch(&format!(
             "process {{ output=input; }} oversample {factor};"
         )))
@@ -332,7 +407,7 @@ fn oversampling_contract() {
         (bins.oversample, bins.fft_size, bins.latency_samples),
         (1, 1024, 1024)
     );
-    for value in ["0", "1.5", "-2", "3", "8"] {
+    for value in ["0", "1.5", "-2", "3", "64"] {
         rejects(
             &patch(&format!("oversample {value}; process {{ output=input; }}")),
             "OVERSAMPLE",

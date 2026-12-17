@@ -346,7 +346,16 @@ pub fn format(action: &Action, v: &Value) -> String {
                 let _ = write!(out, "  vendor {}", s("vendor"));
             }
             if v["latency_samples"].as_u64().unwrap_or(0) > 0 {
-                if v["oversample"].as_u64().is_some_and(|n| n > 1) {
+                if let Some(id) = v["oversample_param"].as_str() {
+                    let _ = write!(
+                        out,
+                        "  oversample {id}, latency {} samples",
+                        v["latency_samples"]
+                    );
+                    if let Some(f) = v["oversample_offline"].as_u64() {
+                        let _ = write!(out, ", offline {f}×");
+                    }
+                } else if v["oversample"].as_u64().is_some_and(|n| n > 1) {
                     let _ = write!(
                         out,
                         "  {}× oversampling, latency {} samples",
@@ -369,6 +378,9 @@ pub fn format(action: &Action, v: &Value) -> String {
                     param(p, "min"),
                     param(p, "max")
                 );
+                for opt in array(&p["choices"]) {
+                    let _ = write!(out, "  {}={}", val(opt, "label"), val(opt, "value"));
+                }
                 if let Some(label) = p["label"].as_str() {
                     let _ = write!(out, "  \"{label}\"");
                 }
