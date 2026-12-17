@@ -49,7 +49,7 @@ The audition folder includes dry, processed and loudness-matched audio plus anal
 
 ## Make it yours
 
-Open `View.mudx` to change the controls. The starter connects the dial to `params.amount`. For reusable panels see `mud guide imports`. For drawing and input see `mud guide canvas`.
+Open `View.mudx` to change the controls. Drag the Amount row up or down to change `params.amount`. The `Drag` region handles input. Its children display the label and value. Run `mud guide style` for appearance, `mud guide headless` for gestures and `mud guide canvas` for drawing.
 
 ```sh
 mud check Sound.mud

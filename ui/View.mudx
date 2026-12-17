@@ -1,8 +1,9 @@
-import { Dial } from "mud/ui";
+// Drag handles input. Edit its children for appearance. See mud guide style.
 export default function View() {
-    return <Panel width={320} height={220}>
-        <Text x={100} y={20} width={120} height={24} align="center">Amount</Text>
-        <Dial x={110} y={56} width={100} height={100} bind={params.amount} />
-        <Value x={100} y={168} width={120} height={28} align="center" bind={params.amount} />
+    return <Panel width={320} height={120}>
+        <Drag x={32} y={32} width={256} height={56} bind={params.amount}>
+            <Text width={160} height={56}>Amount</Text>
+            <Value x={160} width={96} height={56} decimals={2} bind={params.amount} />
+        </Drag>
     </Panel>
 }

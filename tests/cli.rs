@@ -204,6 +204,57 @@ fn init_creates_a_local_workflow_with_the_bare_new_processor() {
 }
 
 #[test]
+fn starter_and_inspector_bind_values_without_artwork() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    ok(d, &["init", "Form"]);
+    ok(d, &["new", "View.mudx"]);
+    ok(d, &["new", "Bare.mud"]);
+    let view = fs::read_to_string(d.join("Form/View.mudx")).unwrap();
+    assert_eq!(view, fs::read_to_string(d.join("View.mudx")).unwrap());
+    assert!(!view.contains("mud/ui") && !view.contains("background="));
+    for file in ["Form/Sound.mud", "Bare.mud"] {
+        let scene = mud::compiler::compile(&d.join(file))
+            .unwrap()
+            .scene
+            .unwrap();
+        let nodes = scene["nodes"].as_array().unwrap();
+        for node in nodes {
+            assert!(matches!(
+                node["type"].as_str(),
+                Some("Drag" | "Knob" | "Text" | "Value")
+            ));
+            for style in [
+                "fill",
+                "stroke",
+                "color",
+                "fontSize",
+                "fontFamily",
+                "weight",
+            ] {
+                assert!(node.get(style).is_none(), "{node}");
+            }
+        }
+        assert!(
+            nodes
+                .iter()
+                .any(|n| { (n["type"] == "Drag" || n["type"] == "Knob") && n["bind"] == "amount" })
+        );
+        assert!(
+            nodes
+                .iter()
+                .any(|n| n["type"] == "Value" && n["bind"] == "amount")
+        );
+    }
+    for topic in ["view", "MUDX", "components", "imports", "style", "headless"] {
+        let help = plain(d, &["guide", topic]);
+        assert!(!help.contains("Dial") && !help.contains('#'), "{topic}");
+    }
+    assert!(plain(d, &["guide", "css"]).contains("className"));
+    assert!(plain(d, &["guide", "dial"]).contains("import { Dial }"));
+}
+
+#[test]
 fn vendor_is_local_to_the_entry_and_separate_from_processor_identity() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

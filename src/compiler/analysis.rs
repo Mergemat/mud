@@ -161,18 +161,16 @@ fn inspector(name: &str, params: &[super::Param]) -> Value {
     let width = (cols * 140 + 32).max(312);
     let height = (rows * 92 + 64).max(168);
     let cell = (width - 32) / cols;
-    let mut nodes = vec![
-        json!({"type":"Text","x":20,"y":10,"width":width-40,"height":32,"text":name,"fontSize":20,"weight":700}),
-    ];
+    let mut nodes =
+        vec![json!({"type":"Text","x":20,"y":10,"width":width-40,"height":32,"text":name})];
     for (i, param) in params.iter().enumerate() {
         let x = 16 + i % cols * cell;
         let y = 48 + i / cols * 92;
         nodes.extend([
-          json!({"type":"Text","x":x,"y":y,"width":cell,"height":24,"text":param.label.as_ref().unwrap_or(&param.id),"align":"center","fontSize":14}),
-          json!({"type":"Box","x":x+8,"y":y+28,"width":cell-16,"height":40,"fill":"#303036","radius":4}),
-          json!({"type":if param.choices.is_empty() { "Knob" } else { "Select" },"x":x+8,"y":y+28,"width":cell-16,"height":40,"bind":param.id}),
-          json!({"type":"Value","x":x,"y":y+28,"width":cell,"height":40,"bind":param.id,"align":"center","fontSize":14,"decimals":2})
+          json!({"type":"Text","x":x,"y":y,"width":cell,"height":24,"text":param.label.as_ref().unwrap_or(&param.id)}),
+          json!({"type":if param.choices.is_empty() { "Knob" } else { "Select" },"x":x,"y":y+28,"width":cell,"height":40,"bind":param.id}),
+          json!({"type":"Value","x":x,"y":y+28,"width":cell,"height":40,"bind":param.id,"decimals":2})
         ]);
     }
-    json!({"version":1,"nodes":nodes,"width":width,"height":height,"background":"#202022"})
+    json!({"version":1,"nodes":nodes,"width":width,"height":height})
 }

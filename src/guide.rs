@@ -90,7 +90,7 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
     // actual reference in the same Markdown the installed skill links to.
     let preferred = match key.as_str() {
         "native" | "native ui" | "editor" | "ui view" => "View",
-        "jsx" | "tsx" | "mudx" | "panel" | "dial" => "MUDX",
+        "jsx" | "tsx" | "mudx" | "panel" => "MUDX",
         "drag" | "rotary" | "knob" | "slider" | "select" | "xypad" | "toggle" | "button"
         | "onclick" | "headless" => "Headless controls",
         "image" | "mesh" | "png" | "obj" | "3d" => "Assets",
@@ -99,7 +99,8 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
         "physics" | "animation" | "canvas2d" | "behavior" => "Canvas",
         "rehearsal" | "movie" | "record" => "Rehearse",
         "neural" | "models" | "ai" | "gru" | "lstm" => "Model",
-        "component" | "css" | "typescript" => "Components",
+        "component" | "typescript" => "Components",
+        "css" | "styling" | "appearance" => "Style",
         "readout" | "waveform" | "observation" | "analysis block" => "Signals UI",
         "a/b" | "ab" | "undo" | "redo" | "action" => "Actions",
         "script" | "scripts" | "library" | "libraries" => "Libraries",

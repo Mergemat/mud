@@ -2,26 +2,30 @@
 
 ## View
 
-The processor owns sound. Native views use compiled MUDX. Use `mud guide Canvas` for frame, drawing and event callbacks in the same file. MUD compiles components to a scene. No JS, React, npm or WebKit in the packaged native editor. Omit the view for numeric controls.
+`Sound.mud` owns DSP and parameters. `View.mudx` owns appearance and interaction. Native MUDX compiles to a scene without a browser runtime. Omitting the view gives a numeric inspector.
 
-`mud init` connects `Sound.mud` to `View.mudx`. For a bare processor, run `mud new View.mudx` and add `view "View.mudx";` inside the plugin. Match the starter's `params.amount` to your parameter ID. Run `mud check Name.mud`. Use `mud guide MUDX` for components, `mud guide Signals UI` for measurements and `mud guide Shader` for WGSL or Metal.
+`mud init` connects both files. Drag vertically to edit `params.amount`. For a bare processor, run `mud new View.mudx`, change both bindings to your parameter ID and add `view "View.mudx";` inside the plugin.
 
-`mud snapshot Name.mud --time 1.25` tests the browser preview. For actual AU and VST3 images run `mud build Name.mud` then `mud validate Name.mud --editor --capture out/native`. For a custom browser document use an explicit HTML view and `mud guide API`.
+Use `mud guide headless` for gestures, `mud guide style` for appearance, `mud guide canvas` for drawing, `mud guide "signals UI"` for measurements and `mud guide shader` for GPU layers.
+
+Run `mud check Name.mud`. Preview with `mud snapshot Name.mud --time 1.25`. For actual AU and VST3 images run `mud build Name.mud` then `mud validate Name.mud --editor --capture out/native`. For an explicit HTML view see `mud guide API`.
 
 ## MUDX
 
-```mudx
-import { Dial, Spectrum } from "mud/ui";
-export default function View() {
-    return <Panel width={440} height={180} background="#151619">
-        <Dial x={24} y={30} width={90} height={90} bind={params.drive} />
-        <Value x={24} y={124} width={90} height={24} bind={params.drive} />
-        <Spectrum x={146} y={30} width={270} height={90} source="output" />
-    </Panel>
-}
-```
+`View.mudx` exports one default function returning a Panel. Its width and height set the design coordinates. Assign bounds to each drawing or input layer. Children use local coordinates. Group, Row and Column arrange children.
 
-Use Group, Row or Column with gap. Draw with Box, Ellipse, Path, Text. Layer Drag over your art to bind a parameter. Bindings handle automation, keyboard, fine drag and reset. Right-click a native dial for typed input. `mud guide Components` covers reuse. `mud guide Actions` covers A/B and undo.
+`bind={params.amount}` connects a gesture to the processor. A Value with the same binding follows edits and host automation. A Canvas can read the parameter using `c.normalized(c.param)`. Set `source={analysis.name}` for a measured signal.
+
+Use `mud guide style` for appearance, `mud guide headless` for input and `mud guide components` for reuse. Run `mud ui Sound.mud --out MUD.d.ts` for the project's types.
+
+## Style
+
+Edit `View.mudx`. Gesture regions handle input. Edit their children to change what appears inside them. Keep `bind` intact to preserve automation.
+
+- Panel uses `background`. Text and Value accept `fontFamily`, `fontSize`, `weight`, `align` and `color`.
+- Shapes accept `fill`, `endColor`, `stroke` and `strokeWidth`.
+- For local CSS, add `import "./Style.css";` and set `className="name"` on the layer. Define `.name` in that file. Use `font-size`, `font-weight`, `text-align` and `stroke-width` in CSS. Explicit props override class rules. Inline `style` takes precedence.
+- For drawing code, edit the Canvas `onDraw` function or the file referenced by Shader `src`. See `mud guide canvas` and `mud guide shader`.
 
 ## Headless controls
 
@@ -29,41 +33,46 @@ MUDX regions handle gestures, keyboard and accessibility. Children draw the artw
 
 ```mudx
 <Knob bind={params.drive} width={90} height={90}>
-    <Canvas bind={params.drive} width={90} height={90} onDraw={paintDial} />
+    <Canvas bind={params.drive} width={90} height={90} onDraw={paint} />
 </Knob>
 ```
 
-Read `c.normalized(c.param)` in `function paintDial(c: Canvas2D)`. Drag Knob vertically. Slider follows the pointer horizontally or with `orientation="vertical"`. XYPad takes `bindX={params.drive} bindY={params.mix}`. Shift gives finer steps. Enter edits a number. Double-click resets.
+Read `c.normalized(c.param)` in `function paint(c: Canvas2D)`. Drag Knob vertically. Slider follows the pointer horizontally or with `orientation="vertical"`. XYPad takes `bindX={params.drive} bindY={params.mix}`. Shift gives finer steps. Enter edits a number. Double-click resets.
 
 Toggle switches endpoints. Select opens a Choice menu. Both take `bind`. Button takes one of `action="undo"`, `label="High" bind={params.quality} value={4}` or `label="Invert" onClick={invert}`. A click handler uses Canvas2D and can edit parameters with `c.set`. Supply `id="invert"` for native rehearsal. See `mud guide Canvas` and `mud guide Actions`.
 
 ## Components
 
+A local function can receive a parameter reference. Its caller supplies the bounds and binding.
+
 ```mudx
-import { Dial } from "mud/ui";
-import "./Style.css";
-function PanelKnob({ p, title }: { p: Param; title: string }) {
-    return <Column gap={4}>
-        <Text className="label">{title}</Text>
-        <Dial width={80} height={80} bind={p} stroke="#444444" />
-    </Column>
+function Reading({ p, w, h }: { p: Param; w: number; h: number }) {
+    return <Value width={w} height={h} bind={p} />
 }
 ```
 
-Use `<PanelKnob p={params.drive} title="Drive" />` inside Panel. CSS example `.label { width: 80px; height: 24px; color: #fafafa; }`. Props accept number, string, Param, Analysis or Signal. Use static literals or references. Pass named Canvas handlers. No hooks or inline expressions. `mud ui Name.mud --out MUD.d.ts` writes project types for MUDX. See `mud guide imports` for sharing components. MUD checks references, geometry and local assets.
+Use `<Reading p={params.amount} w={100} h={24} />` inside a Panel. Props accept number, string, Param, Analysis or Signal. Use static literals or references. Pass named Canvas handlers. No hooks or inline expressions. See `mud guide imports` for sharing components and `mud guide style` for appearance.
 
 ## Imports
 
-In `controls/DialFace.mudx` write
+In `Reading.mudx` add `export` to the function from `mud guide components`. In `View.mudx` use `import { Reading } from "./Reading.mudx";`. An alias uses `import { Reading as Display } from "./Reading.mudx";`. A default export uses `export default function Reading(...)` and `import Reading from "./Reading.mudx";`.
+
+Named Canvas callbacks can also be exported. Each file owns its state and CSS. Paths resolve beside the importing file and stay inside the entry view folder. Use explicit extensions. Use `mud new Library.mudx --library` to copy `mud/ui`. No external packages or cycles. Check the full graph with `mud check Sound.mud`.
+
+## Dial
+
+For a ready-made rotary face, import the optional `Dial` from `mud/ui`.
 
 ```mudx
 import { Dial } from "mud/ui";
-export function Face({ p }: { p: Param }) {
-    return <Dial width={80} height={80} bind={p} />
+export default function View() {
+    return <Panel width={120} height={120}>
+        <Dial x={20} y={20} width={80} height={80} bind={params.amount} />
+    </Panel>
 }
 ```
 
-In `View.mudx` use `import { Face as PanelKnob } from "./controls/DialFace.mudx";` then `<PanelKnob p={params.amount} />`. A default component uses `export default function Face()` and `import Face from "./Face.mudx";`. Named Canvas callbacks can also be exported. Each file owns its state and CSS. Paths resolve beside the importing file and stay inside the entry view folder. Use explicit extensions. Use `mud new Library.mudx --library` to copy `mud/ui`. No external packages or cycles. Check the full graph with `mud check Sound.mud`.
+Set `color` for the pointer and arc, `stroke` for the track and `strokeWidth` for both. To change the geometry, draw inside a Knob or copy the source with `mud new Library.mudx --library`.
 
 ## Signals UI
 
@@ -81,7 +90,7 @@ Import `{ Spectrum }` from `"mud/ui"`. Place `<Spectrum width={360} height={150}
 
 ## Signal drawing
 
-Use `<Canvas width={360} height={150} source={analysis.after} onDraw={paint} />`. In `function paint(c: Canvas2D)` read `c.live`, `c.rate`, `c.band(2000,4000)` (peak dB, signed for delta), `c.binHz(i)` or `c.sample(i)`. For scalar metrics or value(tap) use `c.signal`. `c.history(x,hz)` reads output dB, newest column 179. `c.frequency(t)` and `c.intensity(db)` map log Hz and level using Canvas limits. In onFrame use `c.envelope(slot,value,attackMs,releaseMs)` and `c.hold(slot,value,ms,decayPerSecond)`. Slots 0–2048 are private to each layer. Import Dial, Spectrum, Waveform or Spectrogram from `"mud/ui"`, or copy their source with `mud new Local.mudx --library`. Spectrum accepts smoothOctaves, attackMs and releaseMs.
+Use `<Canvas width={360} height={150} source={analysis.after} onDraw={paint} />`. In `function paint(c: Canvas2D)` read `c.live`, `c.rate`, `c.band(2000,4000)` (peak dB, signed for delta), `c.binHz(i)` or `c.sample(i)`. For scalar metrics or value(tap) use `c.signal`. `c.history(x,hz)` reads output dB, newest column 179. `c.frequency(t)` and `c.intensity(db)` map log Hz and level using Canvas limits. In onFrame use `c.envelope(slot,value,attackMs,releaseMs)` and `c.hold(slot,value,ms,decayPerSecond)`. Slots 0–2048 are private to each layer. Import Spectrum, Waveform or Spectrogram from `"mud/ui"`, or copy their source with `mud new Local.mudx --library`. Spectrum accepts smoothOctaves, attackMs and releaseMs.
 
 ## Assets
 
