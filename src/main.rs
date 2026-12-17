@@ -33,7 +33,7 @@ use wave::{compiler, lab};
     about = "Compile, audition and measure Wave effects. Run wave guide to start",
     override_help = "Wave 0.1   wave <command> [options]
 
-Start     guide [syntax|dsp|spectral|ui|audio|topics|TERM]   describe COMMAND
+Start     guide [syntax|dsp|spectral|ui|audio|topics|TERM]   describe COMMAND [FIELD]
           new Name.wave   new View.html   doctor   setup
 Source    check   inspect   symbols   graph   affected   references   edit
 Audio     generate   render   audition   listen   focus   analyze   spectrum   spectrogram
@@ -59,12 +59,19 @@ enum Action {
         file: PathBuf,
         #[arg(long)]
         code: Option<String>,
+        /// Edit a bare player strip for wave web --transport
+        #[arg(long, conflicts_with = "code")]
+        transport: bool,
     },
     /// Read one topic, API or language term. Use guide topics for the index
     #[command(visible_alias = "guide")]
     Skill { topic: Option<String> },
-    /// Usage, outputs and interpretation for one operation
-    Describe { command: String },
+    /// Read a command's help or search its output paths, e.g. describe compare gain
+    Describe {
+        command: String,
+        /// A path fragment, or 'fields' for top-level results
+        field: Option<String>,
+    },
     /// Install native plugin build dependencies in the Wave cache
     Setup,
     /// Type and real-time checks. Multiple entries also check for conflicting plugin codes
@@ -636,9 +643,20 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             }
             experiments::sweep(args)?
         }
-        New { file, code } => query::init(file, code.as_deref())?,
+        New {
+            file,
+            code,
+            transport,
+        } => query::init(file, code.as_deref(), *transport)?,
         Skill { topic } => query::skill(topic.as_deref())?,
-        Describe { command } => describe::describe(command)?,
+        Describe {
+            command,
+            field: Some(term),
+        } => describe::selectors(command, term)?,
+        Describe {
+            command,
+            field: None,
+        } => describe::describe(command)?,
         Setup => {
             ensure!(
                 cfg!(target_os = "macos"),

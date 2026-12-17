@@ -78,6 +78,7 @@ type WavePlayerState = Readonly<{
 }>;
 
 /** Extra silent input in seconds, capped at 24M total frames including the source.
+ * Round extra seconds to the nearest frame with ties up before checking the cap.
  * With trimTail in dBFS, keep through the last above-threshold sample plus
  * 250 ms within the tail. The original frames are always retained. */
 type WaveExportOptions = Readonly<{ tail: number; trimTail?: number }>;

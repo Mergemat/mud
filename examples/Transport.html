@@ -3,9 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Example playback controls</title>
-<style>
-  body { color-scheme: light dark; color: CanvasText; background: Canvas; }
-</style>
+<meta name="color-scheme" content="light dark">
 <button id="play" disabled>Play</button>
 <button id="dry" aria-pressed="false">Bypass</button>
 <select id="loop" aria-label="Embedded loop"></select>
@@ -13,6 +11,7 @@
 <button id="save" disabled>Save WAV</button>
 <label>Volume <input id="volume" type="range" min="-60" max="0" step="1"></label>
 <output id="value"></output>
+<span id="time"></span>
 <output id="status" aria-live="polite"></output>
 <script>
   const p = parent.WavePlayer;
@@ -24,7 +23,17 @@
   control('volume').oninput = e => p.setGain(e.target.valueAsNumber);
   control('open').onclick = p.open;
   control('save').onclick = p.download;
+  // State notifications cover changes. Read the clock while playing.
+  let frame;
+  function tick() {
+    const s = p.state;
+    const label = s.time.toFixed(1) + ' / ' + s.duration.toFixed(1) + ' s';
+    if (control('time').textContent !== label) control('time').textContent = label;
+    if (s.playing) frame = requestAnimationFrame(tick);
+  }
   p.subscribe(s => {
+    cancelAnimationFrame(frame);
+    tick();
     control('play').disabled = control('open').disabled = control('loop').disabled = !s.ready || s.busy;
     control('play').textContent = s.playing ? 'Pause' : 'Play';
     control('dry').setAttribute('aria-pressed', s.bypass);

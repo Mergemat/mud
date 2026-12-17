@@ -193,7 +193,7 @@ fn fresh_code() -> Result<String> {
     Ok(code)
 }
 
-pub fn init(path: &Path, plugin_code: Option<&str>) -> Result<Value> {
+pub fn init(path: &Path, plugin_code: Option<&str>, transport: bool) -> Result<Value> {
     use std::io::Write;
     let create = |body: &str| -> Result<()> {
         fs::create_dir_all(crate::audio::parent_dir(path))?;
@@ -202,9 +202,14 @@ pub fn init(path: &Path, plugin_code: Option<&str>) -> Result<Value> {
     };
     if path.extension().is_some_and(|ext| ext == "html") {
         ensure!(plugin_code.is_none(), "--code only applies to .wave files");
+        if transport {
+            create(include_str!("../examples/Transport.html"))?;
+            return Ok(json!({"source":path, "kind":"transport"}));
+        }
         create(crate::product::DEFAULT_VIEW)?;
         return Ok(json!({"source":path, "kind":"view"}));
     }
+    ensure!(!transport, "--transport requires a .html path");
     ensure!(
         path.extension().is_some_and(|ext| ext == "wave"),
         "use a .wave processor or a .html view"

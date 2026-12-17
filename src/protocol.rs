@@ -930,7 +930,7 @@ impl Display {
             let mut s = if let Some(keys) = &self.fields {
                 crate::text::selected(&v, keys, budget)
             } else {
-                if self.full {
+                if self.full && !matches!(action, Action::Describe { field: Some(_), .. }) {
                     let mut details = crate::text::details(&v, budget);
                     if let Some(p) = &self.save {
                         details.push_str(&format!("saved {}\n", p.display()));
@@ -1023,7 +1023,9 @@ impl Display {
         {
             return Ok(prefix);
         }
-        let hint = if self.fields.is_some() {
+        let hint = if v.get("matches").is_some() && v.get("command").is_some() {
+            "narrow the field name or add --full"
+        } else if self.fields.is_some() {
             "--full with --fields or --save result.json"
         } else {
             "--fields KEY or --save result.json"
@@ -1035,6 +1037,9 @@ impl Display {
         // Only whole records fit. The full object remains selectable.
         for key in [
             "command",
+            "query",
+            "count",
+            "matches",
             "name",
             "code",
             "checks",
@@ -1072,7 +1077,6 @@ impl Display {
             "worst_mono",
             "rows",
             "rows_omitted",
-            "count",
             "points",
             "detail",
             "clips",

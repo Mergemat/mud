@@ -40,9 +40,10 @@ A fresh WebAssembly instance uses the same DSP as playback. Offline processing r
 To give a single-file demo its own transport, supply a second, self-contained HTML document up to 8 MiB. [Transport.html](../examples/Transport.html) is a working example. The same editor continues to work in a DAW and has no transport dependency.
 
 ```sh
+./wave new out/Strip.html --transport
 ./wave generate pink --seconds 2 --out out/Noise.wav
 ./wave web examples/Parallax.wave --input out/Keys.wav --input out/Noise.wav \
-  --transport examples/Transport.html --out out/Player.html
+  --transport out/Strip.html --out out/Player.html
 ./wave validate examples/Parallax.wave --web out/Player.html --play
 ./wave ui examples/Parallax.wave --out out/Wave.d.ts
 ```

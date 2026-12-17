@@ -228,6 +228,24 @@ pub fn format(action: &Action, v: &Value) -> String {
     let dst = || path(&v["output"]);
     match action {
         Check { .. } => String::new(),
+        Describe { field: Some(_), .. } => {
+            let mut out = String::new();
+            for item in array(&v["matches"]) {
+                let _ = write!(out, "{}  {}", val(item, "path"), val(item, "type"));
+                if let Some(example) = item["example"].as_str() {
+                    let _ = write!(out, "  {example}");
+                }
+                out.push('\n');
+            }
+            if out.is_empty() {
+                format!(
+                    "No matching examples. Try wave describe {} fields",
+                    s("command")
+                )
+            } else {
+                out
+            }
+        }
         Describe { .. } => s("text"),
         Setup => s("message"),
         Decay { .. } => crate::decay::summary(v),
@@ -279,7 +297,7 @@ pub fn format(action: &Action, v: &Value) -> String {
             _ if v["text"].is_string() => s("text"),
             _ => details(v, usize::MAX),
         },
-        New { .. } if v["kind"] == "view" => path(&v["source"]),
+        New { .. } if v["kind"].is_string() => path(&v["source"]),
         New { .. } => format!("{}  {}", path(&v["source"]), s("code")),
         Inspect {
             symbol: Some(_), ..

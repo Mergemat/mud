@@ -46,6 +46,13 @@ an oscillator, a nonlinear function and a filter chosen by the author.
 A spectral editor can draw a custom curve or a ray-marched scene. Neither
 requires Wave to define a preset sound or a visual theme.
 
+A result lookup belongs with command help. `wave describe probe gain`
+reads field examples generated from real output. It does no work on
+audio and needs no project directory. Executing a probe still goes
+through the same DSP and measurement code as the rest of Wave.
+[The field audit](../verification/fields.py) compares actual projections
+with full results through the public command line.
+
 ## Editor bridge
 
 The view is an author-controlled document. It can draw a blank canvas,

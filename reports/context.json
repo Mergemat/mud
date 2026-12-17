@@ -2,7 +2,7 @@
   "schema": "wave.context.v1",
   "platform": "Darwin",
   "machine": "arm64",
-  "compiler_sha256": "e82a512744f16d5d72baed815797d5ee411e0f8e43e73eca7e6d0d82a2696a38",
+  "compiler_sha256": "9ce39a79a9362492e009949020970139189b32ea1b020a15e2c8803407f8f5e1",
   "tiktoken": "0.14.0",
   "encoding": "o200k_base",
   "method": "Actual stdout or diagnostic stderr, UTF-8 including final newline, encode_ordinary. MCP counts compact tools arrays separately. Excludes file contents and model overhead.",
@@ -10,8 +10,8 @@
     "help": {
       "args": "--help",
       "exit": 0,
-      "bytes": 773,
-      "tokens": 194
+      "bytes": 781,
+      "tokens": 196
     },
     "guide": {
       "args": "guide",
@@ -28,14 +28,14 @@
     "guide.fields": {
       "args": "guide fields",
       "exit": 0,
-      "bytes": 722,
-      "tokens": 176
+      "bytes": 926,
+      "tokens": 220
     },
     "guide.topics": {
       "args": "guide topics",
       "exit": 0,
-      "bytes": 918,
-      "tokens": 217
+      "bytes": 956,
+      "tokens": 225
     },
     "guide.syntax": {
       "args": "guide syntax",
@@ -52,8 +52,8 @@
     "guide.ui": {
       "args": "guide ui",
       "exit": 0,
-      "bytes": 910,
-      "tokens": 243
+      "bytes": 931,
+      "tokens": 247
     },
     "guide.api": {
       "args": "guide api",
@@ -82,14 +82,14 @@
     "guide.player": {
       "args": "guide transport",
       "exit": 0,
-      "bytes": 900,
-      "tokens": 235
+      "bytes": 885,
+      "tokens": 221
     },
     "guide.export": {
       "args": "guide export",
       "exit": 0,
-      "bytes": 844,
-      "tokens": 209
+      "bytes": 898,
+      "tokens": 222
     },
     "guide.timeline": {
       "args": "guide timeline",
@@ -142,8 +142,63 @@
     "guide.drag": {
       "args": "guide gestures",
       "exit": 0,
-      "bytes": 821,
-      "tokens": 205
+      "bytes": 762,
+      "tokens": 191
+    },
+    "guide.controls": {
+      "args": "guide controls",
+      "exit": 0,
+      "bytes": 772,
+      "tokens": 169
+    },
+    "guide.player_state": {
+      "args": "guide player-state",
+      "exit": 0,
+      "bytes": 852,
+      "tokens": 221
+    },
+    "guide.codes": {
+      "args": "guide codes",
+      "exit": 0,
+      "bytes": 607,
+      "tokens": 129
+    },
+    "transport.new": {
+      "args": "new Strip.html --transport",
+      "exit": 0,
+      "bytes": 11,
+      "tokens": 3
+    },
+    "fields.phase": {
+      "args": "describe spectrum phase",
+      "exit": 0,
+      "bytes": 362,
+      "tokens": 89
+    },
+    "fields.gain": {
+      "args": "describe probe gain",
+      "exit": 0,
+      "bytes": 57,
+      "tokens": 16
+    },
+    "fields.gain_json": {
+      "args": "describe probe gain --json --fields matches.path",
+      "exit": 0,
+      "bytes": 70,
+      "tokens": 21,
+      "truncated": false
+    },
+    "fields.loudness": {
+      "args": "describe analyze lufs",
+      "exit": 0,
+      "bytes": 175,
+      "tokens": 54
+    },
+    "fields.compare": {
+      "args": "describe compare bands.gain_db",
+      "exit": 0,
+      "bytes": 33,
+      "tokens": 11
     },
     "guide.assertions": {
       "args": "guide assertions",
@@ -424,9 +479,9 @@
       "tokens": 150
     }
   },
-  "bounded_cases": 61,
-  "maximum_bytes": 941,
-  "median_tokens": 170,
+  "bounded_cases": 70,
+  "maximum_bytes": 956,
+  "median_tokens": 157.0,
   "spectrogram": {
     "on_disk_bytes": 16154695,
     "cells": 961875
@@ -436,8 +491,8 @@
     "tokens": 519
   },
   "project_types": {
-    "bytes": 3466,
-    "tokens": 937
+    "bytes": 4055,
+    "tokens": 1082
   },
   "editor_html": {
     "bytes": 75265,
@@ -503,32 +558,32 @@
       "tokens": 104
     },
     "SKILL.md": {
-      "bytes": 2045,
-      "tokens": 482
+      "bytes": 2337,
+      "tokens": 552
     },
     "audio.md": {
-      "bytes": 17017,
-      "tokens": 4396
+      "bytes": 17221,
+      "tokens": 4440
     },
     "index.md": {
       "bytes": 501,
       "tokens": 115
     },
     "language.md": {
-      "bytes": 6925,
-      "tokens": 1778
+      "bytes": 7550,
+      "tokens": 1911
     },
     "products.md": {
-      "bytes": 6145,
-      "tokens": 1458
+      "bytes": 7241,
+      "tokens": 1725
     },
     "spectral.md": {
       "bytes": 3377,
       "tokens": 848
     },
     "views.md": {
-      "bytes": 10647,
-      "tokens": 2632
+      "bytes": 11374,
+      "tokens": 2790
     }
   }
 }

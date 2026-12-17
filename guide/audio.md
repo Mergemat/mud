@@ -114,6 +114,8 @@ Use the reported case, e.g. `wave test FILE --replay 48000/31 --out again.wav`. 
 
 ## Fields
 
+Search without audio first. `wave describe compare gain` finds paths and example flags. `wave describe analyze fields` lists top-level keys. `[]` means an array. Fields can depend on options or be null.
+
 `--json` selects JSON, `--json --full` expands raw arrays. An explicit `--budget N` still limits stdout. `--fields metrics.lufs,metrics.true_peak_dbtp` selects render metrics. For `analyze` the same fields are top level. Use `--save out/file.json` to keep full precision without dumping bins into chat.
 
 For a column use `--fields points.hz,points.dbfs`. Results follow row order, including null readings. An explicit number selects one row, e.g. `points.0.dbfs`. Nested columns work too, e.g. `points.reference.dbfs`. Get all parameter IDs and defaults with `wave inspect FILE --json --fields params.id,params.default`. Add `--full` with selected columns to lift the byte limit. An absent key on any row raises an error.

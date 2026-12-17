@@ -1,14 +1,14 @@
 //! Discover one operation at a time. The parser owns names, flags and defaults.
 use crate::Cli;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use clap::CommandFactory;
 use serde_json::{Value, json};
 
 fn help(name: &str) -> (&'static str, &'static str) {
     match name {
         "new" => (
-            "Name.wave [--code Wabc] | wave new View.html",
-            "Creates a bare gain effect or an unstyled HTML source using Wave.params. Add view \"View.html\"; inside the plugin. Paths are relative to the .wave file. Existing files are never replaced. A fresh code is written once. Keep it stable. --code assigns a specific four-character ID starting in uppercase. Check a set with wave check A.wave B.wave.",
+            "Name.wave [--code Wabc] | wave new View.html | wave new Strip.html --transport",
+            "Creates a bare gain effect or an unstyled HTML source using Wave.params. Add view \"View.html\"; inside the plugin. Use --transport for editable player controls. Existing files are never replaced. A fresh code is written once. Keep it stable. --code assigns a specific four-character ID starting in uppercase. Check a set with wave check A.wave B.wave.",
         ),
         "inspect" => (
             "FILE [NAME]",
@@ -40,7 +40,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "web" => (
             "FILE [--input loop.wav]... [--bpm 110] [--transport Player.html] --out play.html",
-            "Standalone offline HTML with the editor, DSP and Save WAV. Repeat --input for a selector, or omit it for the built-in demo. Save WAV renders a fresh latency-aligned pass independent of playback level. The file picker decodes browser-supported audio. Use wave guide player or wave guide transport for custom controls.",
+            "Standalone offline HTML with the editor, DSP and Save WAV. Repeat --input for a selector, or omit it for the built-in demo. Save WAV renders a fresh latency-aligned pass independent of playback level. The file picker decodes browser-supported audio. For custom controls run wave new Strip.html --transport and wave guide player-state.",
         ),
         "build" => (
             "FILE [--out dist]",
@@ -115,8 +115,8 @@ fn help(name: &str) -> (&'static str, &'static str) {
             "Read one authoring section. Try wave guide delay, wave guide Wave.onAudio or wave guide presets. Use wave describe COMMAND for flags and output.",
         ),
         "describe" => (
-            "COMMAND",
-            "Concise command help, example and interpretation. Use --fields arguments --full --json for the option schema.",
+            "COMMAND [FIELD]",
+            "Read usage or search --fields paths without running a command. Try wave describe spectrum phase, wave describe compare gain or wave describe analyze fields. Results show observed types, [] for columns and example options. Values may be null and available fields depend on inputs. Add --json for matches.path or --full for all matches. Use --fields arguments --full --json on command help for option details.",
         ),
         "doctor" => (
             "",
@@ -144,6 +144,65 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         _ => ("", ""),
     }
+}
+
+/// Search observed paths without opening a project, loading a DSP kernel or
+/// constructing its measurements. Only the describe command scans this data.
+pub fn selectors(command: &str, term: &str) -> Result<Value> {
+    let term = term.trim().to_ascii_lowercase().replace('-', "_");
+    ensure!(
+        !term.is_empty() && term.len() <= 96,
+        "use a field name or 'fields'"
+    );
+    let mut matches = Vec::new();
+    let mut known = false;
+    for row in include_str!("result_fields.tsv").lines() {
+        let mut cells = row.split('\t');
+        if cells.next() != Some(command) {
+            continue;
+        }
+        known = true;
+        let kind = cells.next().unwrap();
+        let example = cells.next().unwrap();
+        for path in cells.next().unwrap().split_ascii_whitespace() {
+            let key = path.to_ascii_lowercase();
+            let root = term == "fields";
+            if (root && !key.contains('.')) || (!root && key.contains(&term)) {
+                let last = key.rsplit('.').next().unwrap();
+                // Put a usable exact selection before a longer partial match.
+                let rank = if root {
+                    0
+                } else if key == term {
+                    1
+                } else if last == term {
+                    2
+                } else if last.starts_with(&term) {
+                    3
+                } else if last.contains(&term) {
+                    4
+                } else {
+                    5
+                };
+                matches.push((rank, path.matches('.').count(), path, kind, example));
+            }
+        }
+    }
+    ensure!(
+        known,
+        "no field examples for {command}. Try wave describe {command}"
+    );
+    matches.sort_unstable();
+    let rows = matches
+        .into_iter()
+        .map(|(_, _, path, kind, example)| {
+            let mut result = json!({"path":path,"type":kind});
+            if example != "-" {
+                result["example"] = json!(example);
+            }
+            result
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({"command":command, "query":term, "count":rows.len(), "matches":rows}))
 }
 
 pub fn describe(name: &str) -> Result<Value> {

@@ -23,9 +23,9 @@ report. For a complete column, use `--full --fields points.dbfs`.
 ## Observed cost
 
 The [measurement file](../reports/context.json) includes exact arguments,
-exit codes and the executable hash. On this build, 61 of the 66 examples used a byte
-budget. The largest of those replies was 941 bytes and their median
-was 170 tokens with `o200k_base`. The remaining five commands requested
+exit codes and the executable hash. On this build, 70 of the 75 examples used a byte
+budget. The largest of those replies was 956 bytes and their median
+was 157 tokens with `o200k_base`. The remaining five commands requested
 unbounded output. Ordinary results default to 1,024 bytes. Help, services,
 generated files and attached media have their own contracts.
 
@@ -34,10 +34,17 @@ generated files and attached media have their own contracts.
 | Valid source check | 0 | 0 |
 | Invalid units diagnostic | 57 | 18 |
 | Installed project landing page | 424 | 104 |
-| Authoring skill | 2,045 | 482 |
+| Authoring skill | 2,337 | 552 |
 | `guide delay` | 396 | 95 |
-| `guide gestures` with a working dial | 821 | 205 |
+| `guide gestures` with a working dial | 762 | 191 |
 | `guide assertions` for transition tests | 710 | 187 |
+| `guide controls` for precise keyboard, pointer and ARIA behavior | 772 | 169 |
+| `guide player-state` for timing and gain | 852 | 221 |
+| `describe probe gain` | 57 | 16 |
+| `describe probe gain --json --fields matches.path` | 70 | 21 |
+| `describe compare bands.gain_db` | 33 | 11 |
+| `describe spectrum phase` | 362 | 89 |
+| `describe analyze lufs` | 175 | 54 |
 | `guide meter` | 750 | 164 |
 | `guide timeline` for playback checks | 819 | 207 |
 | `guide layouts` for resizing and chart labels | 682 | 170 |
@@ -66,11 +73,15 @@ generated files and attached media have their own contracts.
 `--budget` counts UTF-8 bytes, including the final newline. Wave selects
 a compact answer if the full output exceeds the specified size. The table
 counts text returned to the caller, plus two explicitly opened files.
-The five offline reference pages total 11,112 tokens. One section usually
+The five offline reference pages total 11,714 tokens. One section usually
 answers a question about an operator or a measurement.
 
+The earlier set of 61 bounded calls still has a median of 170 tokens. The
+expanded set adds nine commands including several short field lookups.
+The change in the overall median reflects this difference in workloads.
+
 For editor work, `wave ui Parallax.wave --out Wave.d.ts` printed
-4 tokens and wrote 937 tokens of typed declarations.
+4 tokens and wrote 1,082 tokens of typed declarations.
 Opening the entire static HTML would cost 23,250 tokens.
 A fresh editable view from `wave new View.html` is 519 tokens.
 The last row in the table saved 961,875 measurements in a
@@ -114,6 +125,27 @@ text to the reply. Opening an image later has its own cost.
 
 For the authors’ actual terminal use, see [the shell output breakdown](AGENTS.md#where-the-replies-came-from).
 It keeps isolated commands separate from combined calls and source listings.
+
+## Find a result without running an effect
+
+`wave describe spectrum phase` looks up field paths, example types and
+options without opening a WAV. `wave describe analyze fields` lists
+top-level keys. The command accepts case-insensitive path fragments.
+Use the most specific match, for example `points.rl_phase_deg` with
+`--channel stereo --hz 440,8000`. `[]` indicates an array. Layout
+details, nulls and optional fields depend on the actual input. For a
+machine-readable list request `--json --fields matches.path`.
+
+[The index generator](../verification/fields.py) collects paths from
+full CLI results and the release recorder. It excludes effect-specific
+maps and user script bodies. The installed binary embeds only the
+[lookup table](../src/result_fields.tsv), about 40 kB for 1,839 paths.
+The table gives examples of observed results. It does not validate
+arbitrary input. In a release workspace, `python3 -B verification/fields.py
+--exercise` also checks projected values against a separate walk of the
+full JSON. We checked 3,246 columns including repeated paths across option
+sets. Commands that build products, return timings or exercise live views
+have separate tests.
 
 ## Why these interfaces
 

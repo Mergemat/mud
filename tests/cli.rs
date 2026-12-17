@@ -141,6 +141,81 @@ fn codes_are_fresh_for_new_projects_and_stable_after_creation() {
 }
 
 #[test]
+fn result_path_lookup_is_offline_bounded_and_returns_usable_selectors() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let r = ok(d, &["describe", "compare", "bands.gain-db"]);
+    assert_eq!(
+        r["matches"][0],
+        json!({"path":"bands.gain_db","type":"number[]","example":"--bands"})
+    );
+    let text = plain(d, &["describe", "spectrogram", "points.time_s"]);
+    assert!(text.contains("points.time_s  number[]  --at --hz"));
+    let r = ok(d, &["describe", "analyze", "fields", "--full"]);
+    assert!(
+        r["matches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|v| !v["path"].as_str().unwrap().contains('.'))
+    );
+    let r = ok(d, &["describe", "compare", "db", "--budget", "512"]);
+    assert_eq!(r["truncated"], true);
+    assert!(r["matches"].as_array().unwrap().len() >= 2);
+    assert!(plain(d, &["describe", "compare", "db", "--budget", "192"]).len() <= 192);
+    let stereo = ok(d, &["describe", "spectrum", "points.rl_phase_deg"]);
+    assert_eq!(stereo["matches"][0]["example"], "--channel stereo --hz");
+    let r = ok(d, &["describe", "analyze", "unknown_field"]);
+    assert_eq!(r["count"], 0);
+    fail(d, &["describe", "unknown_cmd", "field"]);
+    assert_eq!(fs::read_dir(d).unwrap().count(), 0);
+    let r = ok(
+        d,
+        &[
+            "describe",
+            "spectrum",
+            "points.dbfs",
+            "--fields",
+            "matches.path",
+        ],
+    );
+    let field = r["matches.path"][0].as_str().unwrap();
+    ok(d, &["generate", "sine", "--out", "tone.wav"]);
+    let y = ok(
+        d,
+        &[
+            "spectrum",
+            "tone.wav",
+            "--channel",
+            "stereo",
+            "--hz",
+            "500,1000",
+            "--fields",
+            field,
+        ],
+    );
+    assert_eq!(y[field].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn new_transport_is_the_tested_editable_player_example() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    fail(d, &["new", "Wrong.wave", "--transport"]);
+    fail(d, &["new", "Strip.html", "--transport", "--code", "Ab23"]);
+    assert!(!d.join("Wrong.wave").exists());
+    assert_eq!(
+        ok(d, &["new", "Strip.html", "--transport"])["kind"],
+        "transport"
+    );
+    fail(d, &["new", "Strip.html"]);
+    assert_eq!(
+        fs::read_to_string(d.join("Strip.html")).unwrap(),
+        include_str!("../examples/Transport.html")
+    );
+}
+
+#[test]
 fn new_html_is_editable_exclusive_and_preview_injects_the_bridge_once() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();

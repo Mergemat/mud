@@ -102,6 +102,8 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
         "download" | "export" | "save wav" => "Save WAV",
         "mono" | "worst_mono" => "Mono compatibility",
         "validator" => "Native validation",
+        "signing" | "signature" | "icon" | "installation" => "Build",
+        "import" | "import audio" | "openfile" | "local file" | "file picker" => "Player",
         "audioworklet" => "Playback tests",
         "webgl" | "glsl" => "Shaders",
         _ => &key,
