@@ -1,5 +1,5 @@
 plugin Prism "Ywlt" {
-    view "prism/View.tsx";
+    view "prism/View.mudx";
     param time "Time": ms = 360ms in 80ms..800ms smooth 45ms;
     param feedback "Feedback": Float = 0.4 in 0..0.78 smooth 24ms;
     param mix "Mix": Float = 0.38 in 0..1 smooth 15ms;

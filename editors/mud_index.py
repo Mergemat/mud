@@ -384,6 +384,15 @@ class Project:
             break
         return {"path": str(self.root.path), "source": source}
 
+    def affected(self, paths):
+        if self.paths.intersection(paths):
+            return True
+        # Imports are compiler-resolved. Refresh on saved dependencies inside
+        # the entry view directory, including newly created missing modules.
+        return any(p and p.suffix in (".mudx", ".css", ".metal", ".wgsl")
+                   and any(v.suffix == ".mudx" and v.parent in p.parents for v in self.paths)
+                   for p in paths)
+
     def locate(self, span):
         doc = self.root
         path = span.get("file")
@@ -409,6 +418,17 @@ class Project:
 
     def diagnostic(self, error):
         doc, start = self.locate(error)
+        file = error.get("file")
+        if file and self.root.path and Path(file).suffix in (".mudx", ".css", ".metal", ".wgsl"):
+            try:
+                path = (self.root.path.parent / file).resolve()
+                path.relative_to(self.root.path.parent)
+                text = read_source(path, MAX_BYTES)
+                if text is not None:
+                    doc = Document(path.as_uri(), text)
+                    start = doc.compiler_offset(error)
+            except (OSError, RuntimeError, ValueError):
+                pass
         token = doc.token_at(start)
         end = token.end if token else min(start + 1, doc.bounds(doc.position(start)["line"])[1])
         return doc.uri, {

@@ -1,11 +1,11 @@
 # Portable shader layers
 
-Place a `Shader` in a native TSX panel and save its WGSL file beside the
+Place a `Shader` in a native MUDX panel and save its WGSL file beside the
 view. The same file drives Metal in macOS plugins, WebGPU in exported web
 players and Vulkan in enabled Linux or Windows builds. Put labels and
 controls after the layer to draw them on top.
 
-```tsx
+```mudx
 <Shader src="./Beam.wgsl" width={400} height={220} fill="#101122" />
 ```
 

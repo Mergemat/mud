@@ -158,16 +158,23 @@ fn init_creates_a_local_workflow_with_the_bare_new_processor() {
     let r = ok(root, &["init", "soft-clip", "--code", "Sc23"]);
     assert_eq!(r["name"], "SoftClip");
     assert_eq!(r["code"], "Sc23");
-    assert_eq!(r["source"], "soft-clip/SoftClip.mud");
-    assert_eq!(r["next"], "cd soft-clip && mud audition SoftClip.mud");
+    assert_eq!(r["source"], "soft-clip/Sound.mud");
+    assert_eq!(r["next"], "cd soft-clip && mud audition Sound.mud");
     let skill = ".agents/skills/mud/SKILL.md";
     assert_eq!(
         r["created"],
-        json!(["SoftClip.mud", "mud.json", "AGENTS.md", skill, ".gitignore"])
+        json!([
+            "Sound.mud",
+            "View.mudx",
+            "mud.toml",
+            "AGENTS.md",
+            skill,
+            ".gitignore"
+        ])
     );
     assert_eq!(r["kept"], json!([]));
     let instructions = fs::read_to_string(d.join("AGENTS.md")).unwrap();
-    assert!(instructions.contains(skill) && instructions.contains("mud test SoftClip.mud"));
+    assert!(instructions.contains(skill) && instructions.contains("mud test Sound.mud"));
     assert!(instructions.len() < 512);
     assert_eq!(
         fs::read_to_string(d.join(skill)).unwrap(),
@@ -180,11 +187,14 @@ fn init_creates_a_local_workflow_with_the_bare_new_processor() {
     assert!(!d.join("View.html").exists() && !d.join(".git").exists());
     ok(root, &["new", "SoftClip.mud", "--code", "Sc23"]);
     assert_eq!(
-        fs::read(d.join("SoftClip.mud")).unwrap(),
+        fs::read_to_string(d.join("Sound.mud"))
+            .unwrap()
+            .replace("    view \"View.mudx\";\n", "")
+            .into_bytes(),
         fs::read(root.join("SoftClip.mud")).unwrap()
     );
-    ok(&d, &["check", "SoftClip.mud"]);
-    assert_eq!(ok(&d, &["inspect", "SoftClip.mud"])["code"], "Sc23");
+    ok(&d, &["check", "Sound.mud"]);
+    assert_eq!(ok(&d, &["inspect", "Sound.mud"])["code"], "Sc23");
     assert_eq!(
         plain(&d, &["skill", "list"]),
         plain(&d, &["guide", "topics"])
@@ -198,7 +208,7 @@ fn vendor_is_local_to_the_entry_and_separate_from_processor_identity() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let project = root.join("Glow");
-    let config = project.join("mud.json");
+    let config = project.join("mud.toml");
     let inspect = [
         "inspect",
         "Glow/Glow.mud",
@@ -206,7 +216,7 @@ fn vendor_is_local_to_the_entry_and_separate_from_processor_identity() {
         "vendor,code,kernel_hash",
     ];
     ok(root, &["new", "Glow/Glow.mud", "--code", "Glo1"]);
-    fs::write(root.join("mud.json"), r#"{"vendor":"Parent"}"#).unwrap();
+    fs::write(root.join("mud.toml"), r#"vendor = "Parent""#).unwrap();
     let initial = ok(root, &inspect);
     assert_eq!(initial["vendor"], "MUD");
     let vendor = "North & South Audio";
@@ -217,16 +227,16 @@ fn vendor_is_local_to_the_entry_and_separate_from_processor_identity() {
     assert_eq!(ok(root, &inspect)["vendor"], vendor);
     assert_eq!(ok(&project, &["init"])["vendor"], vendor);
     fail(&project, &["init", "--vendor", "Other"]);
-    fail(&project, &["check", "Glow.mud", "--save", "mud.json"]);
+    fail(&project, &["check", "Glow.mud", "--save", "mud.toml"]);
     assert_eq!(ok(root, &inspect)["vendor"], vendor);
-    fs::write(&config, r#"{"vendor":"Other"}"#).unwrap();
+    fs::write(&config, r#"vendor = "Other""#).unwrap();
     ok(root, &["emit", "Glow/Glow.mud", "--out", "gen"]);
     let meta: Value =
         serde_json::from_slice(&fs::read(root.join("gen/metadata.json")).unwrap()).unwrap();
     assert_eq!(meta["vendor"], "Other");
     assert_eq!(meta["code"], "Glo1");
     assert_eq!(meta["kernel_hash"], initial["kernel_hash"]);
-    assert!(plain(root, &["guide", "vendor"]).contains("mud.json"));
+    assert!(plain(root, &["guide", "vendor"]).contains("mud.toml"));
 }
 
 #[test]
@@ -247,13 +257,13 @@ fn invalid_vendor_never_silently_falls_back_or_partially_initializes() {
         assert!(!root.join("Glow").exists());
     }
     ok(root, &["new", "Glow.mud"]);
-    for bad in ["{", r#"{"vender":"X"}"#, r#"{"vendor":"A:B"}"#] {
-        fs::write(root.join("mud.json"), bad).unwrap();
+    for bad in ["{", r#"vender = "X""#, r#"vendor = "A:B""#] {
+        fs::write(root.join("mud.toml"), bad).unwrap();
         for cmd in ["check", "inspect", "build"] {
             assert!(
                 fail(root, &[cmd, "Glow.mud"])
                     .to_string()
-                    .contains("mud.json")
+                    .contains("mud.toml")
             );
         }
         fail(root, &["init"]);
@@ -266,7 +276,7 @@ fn init_reuses_the_entry_and_respects_edited_files() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     let first = ok(d, &["init", "--name", "Sky"]);
-    let f = d.join("Sky.mud");
+    let f = d.join("Sound.mud");
     let edited = fs::read_to_string(&f)
         .unwrap()
         .replace("input * amount", "tanh(input * amount)");
@@ -279,7 +289,7 @@ fn init_reuses_the_entry_and_respects_edited_files() {
     assert_eq!(second["code"], first["code"]);
     assert_eq!(second["created"], json!([]));
     assert_eq!(second["kept"], first["created"]);
-    assert_eq!(second["next"], "mud audition Sky.mud");
+    assert_eq!(second["next"], "mud audition Sound.mud");
     fs::remove_file(&skill).unwrap();
     assert_eq!(
         ok(d, &["init"])["created"],
@@ -324,7 +334,7 @@ fn init_rejects_linked_skill_directories_before_creating_any_source() {
     fs::create_dir(d.join(".agents")).unwrap();
     std::os::unix::fs::symlink(other.path(), d.join(".agents/skills")).unwrap();
     fail(d, &["init", "--name", "Wavelet"]);
-    assert!(!d.join("Wavelet.mud").exists() && !d.join("AGENTS.md").exists());
+    assert!(!d.join("Sound.mud").exists() && !d.join("AGENTS.md").exists());
     assert!(!other.path().join("mud").exists());
 }
 
@@ -334,12 +344,11 @@ fn init_from_current_directory_handles_names_with_spaces() {
     let d = tmp.path().join("3 echo taps");
     fs::create_dir(&d).unwrap();
     let r = ok(&d, &["init"]);
-    assert_eq!(r["source"], "Effect3EchoTaps.mud");
-    assert_eq!(r["next"], "mud audition Effect3EchoTaps.mud");
+    assert_eq!(r["source"], "Sound.mud");
+    assert_eq!(r["next"], "mud audition Sound.mud");
     let summary = plain(tmp.path(), &["init", "3 echo taps"]);
     assert!(
-        summary.contains("kept")
-            && summary.contains("cd '3 echo taps' && mud audition Effect3EchoTaps.mud")
+        summary.contains("kept") && summary.contains("cd '3 echo taps' && mud audition Sound.mud")
     );
     assert!(plain(&d, &["init", "--fields", "code"]).contains(r["code"].as_str().unwrap()));
     assert!(plain(&d, &["init", "--budget", "128"]).len() <= 128);
@@ -3210,21 +3219,21 @@ fn sidechain_is_separate_from_main_input_and_padded_with_silence() {
 fn native_authoring_is_the_default_and_resolves_view_assets() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
-    ok(d, &["init", "--name", "Form", "--code", "Form"]);
+    ok(d, &["new", "Form.mud", "--code", "Form"]);
     let kind = || ok(d, &["inspect", "Form.mud", "--fields", "editor_kind"]);
     assert_eq!(kind()["editor_kind"], "native");
-    ok(d, &["new", "View.tsx"]);
-    fail(d, &["new", "View.tsx"]);
+    ok(d, &["new", "View.mudx"]);
+    fail(d, &["new", "View.mudx"]);
     let entry = d.join("Form.mud");
     let text = fs::read_to_string(&entry)
         .unwrap()
-        .replace("process {", "view \"View.tsx\"; process {");
+        .replace("process {", "view \"View.mudx\"; process {");
     fs::write(&entry, text).unwrap();
     assert_eq!(kind()["editor_kind"], "native");
     ok(d, &["ui", "Form.mud", "--out", "Native.d.ts"]);
     let types = fs::read_to_string(d.join("Native.d.ts")).unwrap();
     assert!(types.contains("type MUDId = \"amount\";") && types.contains("declare const Panel"));
-    let view = d.join("View.tsx");
+    let view = d.join("View.mudx");
     let body = fs::read_to_string(&view).unwrap();
     fs::write(&view, body.replace("params.amount", "params.unknown")).unwrap();
     fail(d, &["check", "Form.mud"]);
@@ -3236,9 +3245,9 @@ fn typed_analysis_links_once_reports_locations_and_leaves_dsp_unchanged() {
     use mud::compiler::compile;
     let tmp = tempfile::tempdir().unwrap();
     let entry = tmp.path().join("Link.mud");
-    let view = tmp.path().join("View.tsx");
+    let view = tmp.path().join("View.mudx");
     let source = r#"plugin Link "Link" {
-        view "View.tsx";
+        view "View.mudx";
         analysis { monitor = value(wet); level = rms(output); }
         process { observe wet = input * 0.3; output = input; }
     }"#;
@@ -3272,7 +3281,7 @@ fn typed_analysis_links_once_reports_locations_and_leaves_dsp_unchanged() {
         ));
         let diag = compile(&entry).unwrap_err();
         assert_eq!(diag.code, code);
-        assert!(diag.file.ends_with("View.tsx"));
+        assert!(diag.file.ends_with("View.mudx"));
         assert_eq!(diag.line, 2);
     }
     panel("");
@@ -3299,7 +3308,7 @@ fn scalar_readouts_preserve_both_channels_and_support_dynamic_quality() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     fs::write(
-        d.join("View.tsx"),
+        d.join("View.mudx"),
         r#"export default function View(){
         return <Panel width={300} height={100}>
           <Readout source={analysis.state} width={90} height={24}/>
@@ -3321,7 +3330,7 @@ fn scalar_readouts_preserve_both_channels_and_support_dynamic_quality() {
     fs::write(d.join("A.mud"), code).unwrap();
     fs::write(
         d.join("B.mud"),
-        code.replace("analysis {", "view \"View.tsx\"; analysis {"),
+        code.replace("analysis {", "view \"View.mudx\"; analysis {"),
     )
     .unwrap();
     for source in ["A", "B"] {

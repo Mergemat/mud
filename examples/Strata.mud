@@ -1,6 +1,6 @@
 // A transparent stereo meter. Closing its editor suspends spectral analysis.
 plugin Strata "Stra" {
-    view "strata/View.tsx";
+    view "strata/View.mudx";
     analysis {
         history = spectrogram(output);
         curve = spectrum(output);

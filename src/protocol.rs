@@ -892,8 +892,9 @@ impl Display {
         if let Some(p) = &self.save {
             ensure!(
                 !p.file_name()
-                    .is_some_and(|f| f.eq_ignore_ascii_case(crate::project::CONFIG)),
-                "mud.json is reserved for project settings. Save results to a different file"
+                    .is_some_and(|f| f.eq_ignore_ascii_case(crate::project::CONFIG)
+                        || f.eq_ignore_ascii_case(crate::project::LEGACY_CONFIG)),
+                "mud.toml and mud.json are reserved for project settings. Save results to a different file"
             );
             // Models are project assets with the same extension as CLI reports.
             if p.is_file()

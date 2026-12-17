@@ -120,7 +120,7 @@ inspect	text[]	symbol	deps
 listen	number	-	frames rate seconds
 listen	text	-	output
 new	text	-	code name source
-new	text	View.tsx	kind target
+new	text	View.mudx	kind target
 portable	bool	-	vulkan
 portable	text	-	build configure dir name
 probe	array	-	fixed

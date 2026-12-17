@@ -22,10 +22,10 @@ If `plugin_deps` is false, run `mud setup` for the native plugin build tools. Th
 ```sh
 mud init Glow
 cd Glow
-mud check Glow.mud
+mud check Sound.mud
 ```
 
-The starter has one gain control. Open `Glow.mud` and keep the four-character plugin code MUD generated. Replace only its `process` block with this soft clipper.
+The starter has one gain control. Open `Sound.mud` and keep the four-character plugin code MUD generated. Replace only its `process` block with this soft clipper.
 
 ```mud
 process {
@@ -39,9 +39,9 @@ Turn `amount` up to round off loud peaks. The division keeps the gain close to u
 ## Hear the change
 
 ```sh
-mud test Glow.mud
-mud audition Glow.mud --out out/first
-mud web Glow.mud --out Glow.html
+mud test Sound.mud
+mud audition Sound.mud --out out/first
+mud web Sound.mud --out Glow.html
 open Glow.html
 ```
 
@@ -49,17 +49,18 @@ The audition folder includes dry, processed and loudness-matched audio plus anal
 
 ## Make it yours
 
-```sh
-mud new View.html
-```
+Open `View.mudx` to change the controls. The starter connects the dial to `params.amount`. For reusable panels see `mud guide imports`. For drawing and input see `mud guide canvas`.
 
-Add `view "View.html";` inside the plugin declaration. The file owns the layout and drawing. Start with ordinary HTML or write a WebGL shader. Connect controls to [MUD’s editor API](#views-api) and inspect the result with `mud snapshot Glow.mud --out Glow.png`.
+```sh
+mud check Sound.mud
+mud snapshot Sound.mud --out Glow.png
+```
 
 ## Build for a DAW
 
 ```sh
-mud build Glow.mud
-mud validate Glow.mud --editor
+mud build Sound.mud
+mud validate Sound.mud --editor
 ```
 
-Find the VST3, Audio Unit and standalone app in `dist/`. Set `vendor` in `mud.json` before building to choose the maker name shown in Ableton Live. [Packaging and validation](#products) covers testing the real bundles. Review the JUCE licensing requirements and Apple’s distribution requirements before sharing native plugins.
+Find the VST3, Audio Unit and standalone app in `dist/`. Set `vendor` in `mud.toml` before building to choose the maker name shown in Ableton Live. [Packaging and validation](#products) covers testing the real bundles. Review the JUCE licensing requirements and Apple’s distribution requirements before sharing native plugins.

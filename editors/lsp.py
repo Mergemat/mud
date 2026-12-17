@@ -171,7 +171,7 @@ class Server:
             if not prior:
                 prior = next((p for p in self.projects.values()
                               if p.root.version is None and doc.uri in p.docs), None)
-            if prior and not changed.intersection(prior.docs) and not paths.intersection(prior.paths):
+            if prior and not changed.intersection(prior.docs) and not prior.affected(paths):
                 project = prior
             else:
                 project = None

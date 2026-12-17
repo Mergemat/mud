@@ -39,14 +39,14 @@ fn export_contains_native_scene_and_no_web_runtime() {
 #[test]
 fn compiled_canvas_example_in_manual_typechecks() {
     let source = include_str!("../docs/CANVAS.md")
-        .split("```tsx\n")
+        .split("```mudx\n")
         .nth(1)
         .unwrap()
         .split("```")
         .next()
         .unwrap();
     let tmp = tempfile::tempdir().unwrap();
-    fs::write(tmp.path().join("View.tsx"), source).unwrap();
+    fs::write(tmp.path().join("View.mudx"), source).unwrap();
     fs::write(
         tmp.path().join("Orbit.mud"),
         include_str!("../examples/Orbit.mud").replace("orbit/", ""),

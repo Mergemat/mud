@@ -18,6 +18,15 @@ In [Trim.mud](../examples/Trim.mud), hover over `trim` in `gain(trim)` to see th
 
 Open [Parallax.mud](../examples/Parallax.mud) and use **Go to Definition** on a quoted `include` or `view` path. Identifiers in the processor can jump to declarations in the model. **Go to Symbol in Workspace** searches the active plugins and their included files.
 
+## Native views
+
+Open `Sound.mud` to activate the compiler for its project. The extension
+registers `.mudx` as a separate language and reuses JSX syntax coloring.
+Saving a view, imported module, stylesheet or shader refreshes diagnostics
+for the open processor. Fix diagnostics in the file named by the compiler.
+Use `mud guide imports` for shared components. Editor source errors use the
+last saved version. DSP completions and symbol navigation apply to `.mud`.
+
 ## Sync an echo to the host
 
 In a new plugin, request completion inside its braces and choose `beatDelay`. Tab through the buffer name, the echo name and the mix. Both uses of the buffer follow the name you type. Save this example as `Clock.mud`.

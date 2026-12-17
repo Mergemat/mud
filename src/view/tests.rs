@@ -4,7 +4,7 @@ use std::fs;
 
 fn view(source: &str, css: &str) -> Result<Value> {
     let dir = tempfile::tempdir()?;
-    let path = dir.path().join("Mix.tsx");
+    let path = dir.path().join("Mix.mudx");
     fs::write(&path, source)?;
     fs::write(dir.path().join("mix.css"), css)?;
     let param = Param {
@@ -162,7 +162,7 @@ fn rejects_escaping_stylesheets() {
     let views = dir.path().join("views");
     fs::create_dir(&views).unwrap();
     fs::write(dir.path().join("secret.css"), "").unwrap();
-    let path = views.join("view.tsx");
+    let path = views.join("view.mudx");
     let source = "import '../secret.css'; export default function View(){ return <Panel width={2} height={3}/> }";
     fs::write(&path, source).unwrap();
     assert!(
@@ -205,7 +205,7 @@ fn named_actions_are_hit_regions_around_their_artwork() {
 #[test]
 fn decoration_needs_no_parameters_or_runtime_code() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("view.tsx");
+    let path = dir.path().join("view.mudx");
     fs::write(
         &path,
         r#"export default function View() {
@@ -230,7 +230,7 @@ fn decoration_needs_no_parameters_or_runtime_code() {
 fn documented_editor_compiles_and_links() {
     let dir = tempfile::tempdir().unwrap();
     let source = include_str!("../../docs/NATIVE-SYNTAX.md");
-    for (kind, extension) in [("mud", "mud"), ("tsx", "tsx"), ("css", "css")] {
+    for (kind, extension) in [("mud", "mud"), ("mudx", "mudx"), ("css", "css")] {
         let content = source
             .split_once(&format!("```{kind}\n"))
             .unwrap()
@@ -283,7 +283,7 @@ fn source_and_style_share_a_budget() {
 #[test]
 fn embeds_local_metal_source_and_records_build_inputs() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("view.tsx");
+    let path = dir.path().join("view.mudx");
     let css = dir.path().join("style.css");
     fs::write(&css, ".field { fill: #123456; }").unwrap();
     let field = dir.path().join("field.metal");
@@ -335,7 +335,7 @@ fn metal_sources_are_bounded_utf8_and_stay_in_the_view_directory() {
     let dir = tempfile::tempdir().unwrap();
     let views = dir.path().join("views");
     fs::create_dir(&views).unwrap();
-    let path = views.join("view.tsx");
+    let path = views.join("view.mudx");
     let field = views.join("field.metal");
     let use_file = |file: &str| {
         let source = format!(
@@ -373,7 +373,7 @@ fn metal_sources_are_bounded_utf8_and_stay_in_the_view_directory() {
     fs::write(&field, [0xff]).unwrap();
     assert!(use_file("field.metal").is_err());
     assert!(
-        use_file("view.tsx")
+        use_file("view.mudx")
             .unwrap_err()
             .to_string()
             .contains(".metal")

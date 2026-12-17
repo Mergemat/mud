@@ -16,7 +16,7 @@ Choose a new output directory for each export.
 
 Move the whole directory to the target machine. Use the same workflow for
 [Neural](../examples/Neural.mud) to exercise a trained GRU or
-[Silt](../examples/Silt.mud) for a native TSX editor. The default inspector,
+[Silt](../examples/Silt.mud) for a native MUDX editor. The default inspector,
 native controls, canvas handlers and analyzers use JUCE. HTML views and
 Metal-only shaders need a different editor for portable builds. For
 WGSL shaders use the Vulkan flag printed in the export's README and install

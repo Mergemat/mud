@@ -109,6 +109,14 @@ pub(super) fn link(ast: &Plugin, program: &mut Program) -> Result<Plan> {
     if let Some(path) = &ast.view
         && path.extension().is_some_and(|ext| ext == "tsx")
     {
+        return Err(Span::initial(path).error(
+            "VIEW",
+            "rename the editor to .mudx and update the view declaration",
+        ));
+    }
+    if let Some(path) = &ast.view
+        && path.extension().is_some_and(|ext| ext == "mudx")
+    {
         let at = Span::initial(path);
         if !ast.scripts.is_empty() {
             return Err(at.error("VIEW_SCRIPT", "native views cannot run script declarations"));

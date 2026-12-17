@@ -13,14 +13,14 @@ Open that folder in your agent and try this brief.
 
 > Make a ghostly stereo delay that melts away. Keep the first repeat clear, then let each echo get darker. Give me a web player and a matched comparison on the demo loop.
 
-`mud init` writes an `AGENTS.md` and a local [skill](SKILL.md) at `.agents/skills/mud/SKILL.md`. The agent can work inside the project without a compiler checkout. The starter has no theme or prescribed layout.
+`mud init` writes an `AGENTS.md` and a local [skill](SKILL.md) at `.agents/skills/mud/SKILL.md`. The agent can work inside the project without a compiler checkout. Start in `Sound.mud` for DSP and `View.mudx` for the editor. Run `mud guide imports` to share controls and callbacks.
 
 ## Ask for evidence
 
 ```sh
-mud inspect Drift.mud
-mud test Drift.mud
-mud audition Drift.mud --out out/pass1
+mud inspect Sound.mud
+mud test Sound.mud
+mud audition Sound.mud --out out/pass1
 mud analyze out/pass1/wet.wav --fields lufs,true_peak_dbtp
 mud spectrum out/pass1/wet.wav --plot out/spectrum.png
 ```

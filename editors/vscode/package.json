@@ -1,6 +1,6 @@
 {
   "name": "mud-language",
-  "displayName": "MUD DSP",
+  "displayName": "MUD and MUDX",
   "description": "Edit sample and spectral MUD audio plugins with syntax highlighting and the MUD language server.",
   "version": "0.1.0",
   "publisher": "mud-lang",
@@ -24,11 +24,20 @@
       "aliases": ["MUD", "mud"],
       "extensions": [".mud"],
       "configuration": "./language-configuration.json"
+    }, {
+      "id": "mudx",
+      "aliases": ["MUDX", "mudx"],
+      "extensions": [".mudx"],
+      "configuration": "./language-configuration.json"
     }],
     "grammars": [{
       "language": "mud",
       "scopeName": "source.mud",
       "path": "./syntaxes/mud.tmLanguage.json"
+    }, {
+      "language": "mudx",
+      "scopeName": "source.mudx",
+      "path": "./syntaxes/mudx.tmLanguage.json"
     }],
     "semanticTokenScopes": [{
       "language": "mud",

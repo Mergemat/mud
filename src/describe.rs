@@ -8,11 +8,11 @@ fn help(name: &str) -> (&'static str, &'static str) {
     match name {
         "init" => (
             "[DIR] [--name Glow] [--code Wglw] [--vendor NAME]",
-            "Start here or create a directory. Writes a bare gain effect, mud.json (vendor defaults to MUD), AGENTS.md, .agents/skills/mud/SKILL.md and .gitignore. Reuses a single .mud file. With several, select its stem using --name. Existing files are kept. Paths in created and kept are relative to the project. For one new file use mud new.",
+            "Start here or create a directory. Writes Sound.mud, View.mudx, mud.toml (vendor defaults to MUD), AGENTS.md, .agents/skills/mud/SKILL.md and .gitignore. Reuses a single .mud file. With several, select its stem using --name. Existing files are kept. Paths in created and kept are relative to the project. For one new file use mud new.",
         ),
         "new" => (
-            "Name.mud [--code Wabc] | mud new View.tsx | mud new Strip.html --transport",
-            "Create a gain effect or native TSX source. Add view \"View.tsx\"; inside the plugin. See mud guide view. Use --transport for editable player controls. Existing files are never replaced. A fresh code is written once. Keep it stable. --code assigns a specific four-character ID starting in uppercase. Check a set with mud check A.mud B.mud.",
+            "Name.mud [--code Wabc] | mud new View.mudx | mud new Strip.html --transport",
+            "Create a gain effect or native MUDX source. Add view \"View.mudx\"; inside the plugin. See mud guide view. Use --transport for editable player controls. Existing files are never replaced. A fresh code is written once. Keep it stable. --code assigns a specific four-character ID starting in uppercase. Check a set with mud check A.mud B.mud.",
         ),
         "inspect" => (
             "FILE [NAME]",
@@ -40,7 +40,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "ui" => (
             "FILE --out editor.html | MUD.d.ts",
-            "Static preview. Edit View.tsx. Read mud guide view for native UI. For HTML projects use mud guide api and --out MUD.d.ts. Use web for playback, snapshot for a headless PNG.",
+            "Static preview. Edit View.mudx. Read mud guide view for native UI. For HTML projects use mud guide api and --out MUD.d.ts. Use web for playback, snapshot for a headless PNG.",
         ),
         "web" => (
             "FILE [--input loop.wav]... [--bpm 110] [--transport Player.html] --out play.html",
@@ -48,7 +48,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "build" => (
             "FILE [--out dist]",
-            "macOS arm64. Run mud doctor once. If plugin_deps is false run mud setup. Outputs locally signed .vst3, .component (AUv2), .app. Does not install or register. Files in products, elapsed seconds in seconds. Set the creator in mud.json beside FILE. See mud guide vendor. Keep code and parameter IDs stable.",
+            "macOS arm64. Run mud doctor once. If plugin_deps is false run mud setup. Outputs locally signed .vst3, .component (AUv2), .app. Does not install or register. Files in products, elapsed seconds in seconds. Set the creator in mud.toml beside FILE. See mud guide vendor. Keep code and parameter IDs stable.",
         ),
         "spectrum" => (
             "WAV --against dry.wav --fft 8192 --plot peaks.png",

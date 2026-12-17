@@ -73,7 +73,7 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
     // actual reference in the same Markdown the installed skill links to.
     let preferred = match key.as_str() {
         "native" | "native ui" | "editor" | "ui view" => "View",
-        "jsx" | "tsx" | "panel" | "drag" | "rotary" | "knob" | "dial" => "TSX",
+        "jsx" | "tsx" | "mudx" | "panel" | "drag" | "rotary" | "knob" | "dial" => "MUDX",
         "metal" | "gpu" | "wgsl" | "webgpu" | "vulkan" => "Shader",
         "physics" | "animation" | "canvas2d" | "behavior" => "Canvas",
         "rehearsal" | "movie" | "record" => "Rehearse",
@@ -81,7 +81,8 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
         "component" | "css" | "typescript" => "Components",
         "readout" | "waveform" | "observation" | "analysis block" => "Signals UI",
         "a/b" | "ab" | "undo" | "redo" | "action" => "Actions",
-        "script" | "scripts" | "library" | "modules" | "libraries" => "Libraries",
+        "script" | "scripts" | "library" | "libraries" => "Libraries",
+        "import" | "module" | "modules" => "Imports",
         "apply" | "mud.apply" | "mud.validate" | "mud.capture" | "mud.onedit" | "transaction"
         | "transactions" => "Patches",
         "mud.session" | "mud.ready" | "session" => "Session",
@@ -123,7 +124,7 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
         "mono" | "worst_mono" => "Mono compatibility",
         "validator" => "Native validation",
         "signing" | "signature" | "icon" | "installation" => "Build",
-        "import" | "import audio" | "openfile" | "local file" | "file picker" => "Player",
+        "import audio" | "openfile" | "local file" | "file picker" => "Player",
         "audioworklet" => "Playback tests",
         "webgl" | "glsl" => "Shaders",
         _ => &key,

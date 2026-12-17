@@ -38,14 +38,14 @@ use std::{
     override_help = "MUD 0.1   mud <command> [options]
 
 Start     guide [syntax|dsp|spectral|ui|audio|topics|TERM]   describe COMMAND [FIELD]
-          init [DIR]   new Name.mud   new View.tsx   doctor   setup
+          init [DIR]   new Name.mud   new View.mudx   doctor   setup
 Source    check   inspect   symbols   graph   affected   references   edit
 Audio     generate   render   audition   listen   focus   analyze   spectrum   spectrogram
           response   harmonics   compare   probe   sweep   decay   test   bench
 Product   snapshot   web   build   validate   rehearse   portable   ui
 Tools     serve   mcp   lsp
 
-mud init Glow   →   cd Glow   →   mud audition Glow.mud   →   mud build Glow.mud\nUse probe to tune frequencies, sweep for control ranges, validate for built products.
+mud init Glow   →   cd Glow   →   mud audition Sound.mud   →   mud build Sound.mud\nUse probe to tune frequencies, sweep for control ranges, validate for built products.
 mud COMMAND --help   for options
 --fields a,b   --save out/result.json   --budget 1024   --json   --full   -q"
 )]
@@ -63,17 +63,17 @@ enum Action {
         /// Project directory (created if missing)
         #[arg(default_value = ".")]
         dir: PathBuf,
-        /// Processor file stem. Defaults to the only .mud file or the directory name
+        /// New plugin name or existing entry stem. New projects use Sound.mud
         #[arg(long)]
         name: Option<String>,
         /// Four-character host ID for a new effect. Existing IDs stay fixed
         #[arg(long)]
         code: Option<String>,
-        /// Creator shown by plugin browsers. Stored in mud.json
+        /// Creator shown by plugin browsers. Stored in mud.toml
         #[arg(long)]
         vendor: Option<String>,
     },
-    /// Create a bare processor (.mud) or editable native view (.tsx)
+    /// Create a bare processor (.mud) or editable native view (.mudx)
     New {
         file: PathBuf,
         #[arg(long)]

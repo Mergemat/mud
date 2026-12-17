@@ -21,9 +21,16 @@ pub(super) struct Function {
     pub body: Node,
 }
 
+pub(super) struct Import {
+    pub pos: usize,
+    pub file: String,
+    pub names: Vec<(String, String)>,
+}
+
 #[derive(Default)]
 pub(super) struct Module {
-    pub imports: Vec<(usize, String)>,
+    pub imports: Vec<Import>,
+    pub exports: BTreeSet<String>,
     pub functions: BTreeMap<String, Function>,
     pub root: String,
     pub program: super::behavior::Program,
@@ -39,13 +46,14 @@ impl Cursor<'_> {
         self.skip()?;
         let id = self.name()?;
         if id.contains('-') {
-            return Err(self.error("use a TypeScript identifier"));
+            return Err(self.error("use a MUDX identifier"));
         }
         Ok(id.to_owned())
     }
 
     pub fn module(&mut self, params: &[super::Param]) -> Result<Module> {
         let mut module = Module::default();
+        let mut declared = BTreeSet::new();
         loop {
             self.skip()?;
             if self.rest().is_empty() {
@@ -53,6 +61,7 @@ impl Cursor<'_> {
             }
             let at = *self;
             let keyword = self.name()?;
+            let mut default = false;
             match keyword {
                 "let" | "const" => {
                     module.program.field(self, keyword == "let")?;
@@ -60,42 +69,78 @@ impl Cursor<'_> {
                 }
                 "import" => {
                     self.skip()?;
-                    if module.imports.len() >= 32 {
-                        return Err(at.error("limit of 32 local stylesheets"));
+                    if module.imports.len() >= 64 {
+                        return Err(at.error("limit of 64 imports per module"));
                     }
-                    if !self.rest().starts_with(['\'', '"']) {
-                        return Err(self.error(
-                            "native views only import local stylesheets, e.g. import './skin.css'",
-                        ));
+                    let mut names = vec![];
+                    if self.eat("{") {
+                        loop {
+                            let exported = self.ident()?;
+                            self.skip()?;
+                            let local = if self.eat("as") {
+                                self.ident()?
+                            } else {
+                                exported.clone()
+                            };
+                            names.push((exported, local));
+                            self.skip()?;
+                            if self.eat("}") {
+                                break;
+                            }
+                            self.token(",")?;
+                            self.skip()?;
+                            if self.eat("}") {
+                                break;
+                            }
+                        }
+                    } else if !self.rest().starts_with(['\'', '"']) {
+                        names.push(("default".into(), self.ident()?));
                     }
-                    let path = self.quoted()?;
-                    module.imports.push((at.pos, path.to_string()));
+                    if !names.is_empty() {
+                        self.token("from")?;
+                        self.skip()?;
+                    }
+                    let file = self.quoted()?.to_owned();
+                    module.imports.push(Import {
+                        pos: at.pos,
+                        file,
+                        names,
+                    });
                     self.skip()?;
                     self.eat(";");
                     continue;
                 }
                 "export" => {
-                    if self.ident()? != "default" || self.ident()? != "function" {
-                        return Err(at.error("expected export default function View()"));
+                    let next = self.ident()?;
+                    default = next == "default";
+                    if (default && self.ident()? != "function") || (!default && next != "function")
+                    {
+                        return Err(at.error("expected export function or export default function"));
                     }
-                    if !module.root.is_empty() {
+                    if default && !module.root.is_empty() {
                         return Err(at.error("only one default export is allowed"));
                     }
                 }
                 "function" => {}
                 _ => {
-                    return Err(
-                        at.error("expected a local CSS import or a static function returning JSX")
-                    );
+                    return Err(at.error("expected a local import, state declaration or function"));
                 }
             }
             let name = self.ident()?;
-            if super::schema::builtin(&name) || module.functions.contains_key(&name) {
+            if super::schema::builtin(&name) || !declared.insert(name.clone()) || name == "default"
+            {
                 return Err(at.error(format!("duplicate or reserved component {name}")));
+            }
+            if keyword == "export" {
+                if default {
+                    module.root = name.clone();
+                } else {
+                    module.exports.insert(name.clone());
+                }
             }
             self.token("(")?;
             self.skip()?;
-            if keyword == "function" && !self.rest().starts_with(['{', ')']) {
+            if !default && !self.rest().starts_with(['{', ')']) {
                 module.program.handler(self, name, params)?;
                 continue;
             }
@@ -143,12 +188,6 @@ impl Cursor<'_> {
                 }
                 self.skip()?;
             }
-            if keyword == "export" {
-                if !args.is_empty() {
-                    return Err(at.error("the default view must take no arguments"));
-                }
-                module.root = name.clone();
-            }
             self.expect(")")?;
             self.token("{")?;
             self.skip()?;
@@ -174,9 +213,6 @@ impl Cursor<'_> {
             self.eat(";");
             self.token("}")?;
             module.functions.insert(name, Function { args, body });
-        }
-        if module.root.is_empty() {
-            return Err(self.error("expected export default function View() returning a Panel"));
         }
         Ok(module)
     }

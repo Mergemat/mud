@@ -2,15 +2,15 @@
 
 ## View
 
-The processor owns sound. Native views use compiled TSX. Use `mud guide Canvas` for frame, drawing and event callbacks in the same file. MUD compiles components to a scene. No JS, React, npm or WebKit in the packaged native editor. Omit the view for automatic dials.
+The processor owns sound. Native views use compiled MUDX. Use `mud guide Canvas` for frame, drawing and event callbacks in the same file. MUD compiles components to a scene. No JS, React, npm or WebKit in the packaged native editor. Omit the view for automatic dials.
 
-Start with `mud new View.tsx` and add `view "View.tsx";` inside the plugin. Match the starter's `params.amount` to your parameter ID. Run `mud check Name.mud`. Use `mud guide TSX` for components, `mud guide Signals UI` for measurements and `mud guide Shader` for WGSL or Metal.
+`mud init` connects `Sound.mud` to `View.mudx`. For a bare processor, run `mud new View.mudx` and add `view "View.mudx";` inside the plugin. Match the starter's `params.amount` to your parameter ID. Run `mud check Name.mud`. Use `mud guide MUDX` for components, `mud guide Signals UI` for measurements and `mud guide Shader` for WGSL or Metal.
 
 `mud snapshot Name.mud --time 1.25` tests the browser preview. For actual AU and VST3 images run `mud build Name.mud` then `mud validate Name.mud --editor --capture out/native`. For a custom browser document use an explicit HTML view and `mud guide API`.
 
-## TSX
+## MUDX
 
-```tsx
+```mudx
 export default function View() {
     return <Panel width={440} height={180} background="#151619">
         <Dial x={24} y={30} width={90} height={90} bind={params.drive} />
@@ -24,7 +24,7 @@ Use Group, Row or Column with gap. Draw with Box, Ellipse, Path, Text. Layer Dra
 
 ## Components
 
-```tsx
+```mudx
 import "./Style.css";
 function Knob({ p, title }: { p: Param; title: string }) {
     return <Column gap={4}>
@@ -34,7 +34,19 @@ function Knob({ p, title }: { p: Param; title: string }) {
 }
 ```
 
-Use `<Knob p={params.drive} title="Drive" />` inside Panel. CSS example `.label { width: 80px; height: 24px; color: #fafafa; }`. Props accept number, string, Param or Analysis. Use static literals or references. Pass named Canvas handlers. No hooks or inline expressions. `mud ui Name.mud --out MUD.d.ts` writes project types for TSX. Use TypeScript options jsx preserve and lib ES2022 without DOM. MUD checks references, geometry and local assets.
+Use `<Knob p={params.drive} title="Drive" />` inside Panel. CSS example `.label { width: 80px; height: 24px; color: #fafafa; }`. Props accept number, string, Param or Analysis. Use static literals or references. Pass named Canvas handlers. No hooks or inline expressions. `mud ui Name.mud --out MUD.d.ts` writes project types for MUDX. See `mud guide imports` for sharing components. MUD checks references, geometry and local assets.
+
+## Imports
+
+In `controls/DialFace.mudx` write
+
+```mudx
+export function Face({ p }: { p: Param }) {
+    return <Dial width={80} height={80} bind={p} />
+}
+```
+
+In `View.mudx` use `import { Face as Knob } from "./controls/DialFace.mudx";` then `<Knob p={params.amount} />`. A default component uses `export default function Face()` and `import Face from "./Face.mudx";`. Named Canvas callbacks can also be exported. Each file owns its state and CSS. Paths resolve beside the importing file and stay inside the entry view folder. Use explicit extensions. No package imports, cycles or runtime loader. Check the full graph with `mud check Sound.mud`.
 
 ## Signals UI
 
@@ -48,13 +60,13 @@ analysis {
 }
 ```
 
-Place `<Spectrum width={360} height={150} source={analysis.after} />` in TSX. Other plots use Waveform or Spectrogram. Use `<Readout source={analysis.gain} width={90} height={24} />` to show the latest left-channel value of `observe reduction = ...;` in process. Compute anything that changes sound inside DSP. Readout also supports rms, peak, monoLoss, correlation and peakHz. Spectrogram uses output. Spectrum accepts input, output or delta. Level differences include all processing. For offline measurements including LUFS use `mud analyze`.
+Place `<Spectrum width={360} height={150} source={analysis.after} />` in MUDX. Other plots use Waveform or Spectrogram. Use `<Readout source={analysis.gain} width={90} height={24} />` to show the latest left-channel value of `observe reduction = ...;` in process. Compute anything that changes sound inside DSP. Readout also supports rms, peak, monoLoss, correlation and peakHz. Spectrogram uses output. Spectrum accepts input, output or delta. Level differences include all processing. For offline measurements including LUFS use `mud analyze`.
 
 ## Actions
 
 Use Action around your own button art. Names are saveA, saveB, recallA, recallB, undo and redo.
 
-```tsx
+```mudx
 <Action action="recallA" width={60} height={34}>
     <Text width={60} height={34} align="center">A</Text>
 </Action>
@@ -64,9 +76,9 @@ These are editor operations. They edit the same host parameters as dials. Host a
 
 ## Canvas
 
-In View.tsx put editor state and handlers beside your components.
+In View.mudx put editor state and handlers beside your components.
 
-```tsx
+```mudx
 let x = 20;
 function move(c: Canvas2D) {
     if (c.down) { x = c.x; c.set(params.mix,x/c.width); }

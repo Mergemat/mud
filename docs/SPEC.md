@@ -1,7 +1,7 @@
 # MUD 0.1
 
 MUD is a language for building mono and stereo audio effects. The author
-defines the controls and writes the signal equations. An optional TSX file controls layout, drawing and interaction.
+defines the controls and writes the signal equations. An optional MUDX file controls layout, drawing and interaction.
 The same source produces an offline processor, desktop plugins, a standalone
 app and an offline Web Audio player. A [model](MODELS.md) declaration such
 as `model tone "weights.json";` binds a local trained network to a callable
@@ -52,7 +52,9 @@ the author explicitly names.
   The same four characters also feed the AU subtype and VST3 class ID.
   Choose distinct names for bundles sharing an output folder.
 - `include "relative.mud";` inside the plugin brings in declarations.
-  `view "View.tsx";` selects a native editor. `view "relative.html";` explicitly selects a browser editor. See the
+  `view "View.mudx";` selects a native editor. [Local imports](NATIVE-SYNTAX.md#imports)
+  link named components, default components and named Canvas callbacks
+  ahead of time. Imported files own their state, styles and relative paths. `view "relative.html";` explicitly selects a browser editor. See the
   [split effect](../examples/Parallax.mud) and its [source files](../examples/parallax/).
 - A declaration or assignment ends in `;`. `//` starts a line comment.
   `Float`, `Hz`, `ms`, `dB` and `Bool` are distinct. `1s` means `1000ms`.
@@ -162,7 +164,7 @@ the audio thread.
 ## Editor and measurement contract
 
 The default editor uses the same native scene machinery as an authored
-`.tsx` file. Native projects reject `script` declarations. Components, layout,
+`.mudx` file. Native projects reject `script` declarations. Components, layout,
 local CSS and parameter references are resolved at build time. A compiled
 scene contains geometry, drawing primitives, control IDs, optional compiled canvas handlers and shader
 layers and measurement requests. The native host renders it with JUCE
@@ -170,7 +172,7 @@ and binds gestures to the processor's actual parameters. Each instance owns
 its state, including optional A/B slots and bounded edit history.
 
 `analysis { before = spectrum(input); after = spectrum(output); }` declares
-named, read-only measurements. Use `source={analysis.before}` in TSX.
+named, read-only measurements. Use `source={analysis.before}` in MUDX.
 Unused declarations do no work. The engine shares aligned stereo capture,
 FFT and history across visible layers. A separate signal class,
 `value(name)`, reads an existing `observe name = ...;` in process. It

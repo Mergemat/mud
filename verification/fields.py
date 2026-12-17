@@ -23,7 +23,7 @@ CASES = [
     ("init Glow", ""),
     ("init Glow", ""),  # Exercise kept[] on a second invocation.
     ("new Blank.mud", ""),
-    ("new View.tsx", "View.tsx"),
+    ("new View.mudx", "View.mudx"),
     ("new View.html", "View.html"),
     ("new Strip.html --transport", "--transport"),
     ("check Trim.mud", ""),

@@ -1,6 +1,6 @@
 # Native editor syntax
 
-Point a plugin's `view` at a local `.tsx` file. MUD checks TSX and CSS, expands layout components and compiles interactive
+Point a plugin's `view` at a local `.mudx` file. MUD checks MUDX and CSS, expands layout components and compiles interactive
 handlers for the target. The native editor needs no JavaScript runtime. A view may contain
 only artwork, only analysis, or any combination of artwork and controls.
 
@@ -15,16 +15,16 @@ Save these three files together and run `mud check Trim.mud`.
 
 ```mud
 plugin Trim "Tm01" {
-    view "Trim.tsx";
+    view "Trim.mudx";
     param trim: dB = 0dB in -24dB..6dB smooth 15ms;
     analysis { level = peak(output); }
     process { output = input * gain(trim); }
 }
 ```
 
-**Trim.tsx**
+**Trim.mudx**
 
-```tsx
+```mudx
 import "./Trim.css";
 
 function Control({ label, knob }: { label: string; knob: Param }) {
@@ -61,9 +61,37 @@ export default function View() {
 .dial { fill: #24262d; stroke: #666666; color: #ffc069; stroke-width: 4px; }
 ```
 
+## Imports
+
+The entry file exports one default view. Reuse another component by naming
+its local file, including the extension. [Prism](../examples/prism/View.mudx)
+imports [Control](../examples/prism/Control.mudx) once for three parameters.
+
+```mudx
+import { Control as Knob } from "./Control.mudx";
+import Meter from "./meters/Meter.mudx";
+```
+
+- `export function Control(...)` publishes a named component. A module
+  can export multiple components and named `Canvas2D` handlers. Use
+  `import { paint, advance } from "./motion.mudx";` to bind callbacks.
+- `export default function Meter(...)` publishes a default component.
+  Only the entry component must take zero props and return a `Panel`.
+  Unexported functions and state are private to their defining file.
+- Stylesheets are local to the importing module. CSS, shaders and nested
+  imports resolve relative to the file containing the reference. Canonical
+  paths must remain inside the folder containing the entry view.
+- Each module is linked once per editor. Repeated imports share its state,
+  even through different aliases. Identically named functions in unrelated
+  files remain separate. The compiler tracks every transitive dependency.
+- The compiler rejects cycles, duplicate bindings, unknown exports and
+  invalid props. Use `mud check Sound.mud` for the complete project.
+  Package names, network imports, dynamic imports and re-exports are
+  unsupported. Imports add no runtime filesystem or module loader.
+
 ## Components and coordinates
 
-Export one named default function with no arguments. Each component returns
+In the entry file, export one named default function with no arguments. Each component returns
 one JSX element, optionally in parentheses. Local functions in the same file
 can take required destructured props with inline types. Pass a `number` as
 `x={12}`, a `string` as `label="Trim"`, a `Param` as `knob={params.trim}`
@@ -145,7 +173,7 @@ Use a `Shader` for an optional rectangle of animated artwork. Give it a local
 source file and a fallback color. Browser previews show the fallback, which
 defaults to transparent.
 
-```tsx
+```mudx
 <Shader src="./field.metal" x={12} y={12} width={260} height={80} fill="#123456"/>
 ```
 
@@ -170,7 +198,7 @@ float4 mud(float2 uv, constant MUD& u) {
 
 A view may contain up to four Shader elements after component expansion.
 Each `.metal` source must be a regular UTF-8 file of at most 128 KiB inside
-the view directory or a subdirectory. The TSX compiler records the file as
+the view directory or a subdirectory. The MUDX compiler records the file as
 a build input and embeds its contents without executing the shader. Verify
 the effect in the native editor.
 
@@ -187,7 +215,8 @@ their corresponding JSX styles. CSS `left` and `top` map to `x` and `y`.
 Numeric CSS values can use px. Inline styles take JSX property names and
 numeric values in logical pixels. Bindings, sources and metrics stay in JSX.
 
-A view and its stylesheets share a 1 MiB UTF-8 budget. The compiler allows
+A view, its modules and stylesheets share a 1 MiB UTF-8 budget. The compiler allows
+128 modules, 24 levels of imports, 64 import statements per file,
 32 CSS imports, 32 classes per element, 48 nesting levels, 4096 expanded
 elements including component calls and 2 MiB of expanded JSX props. A path
 can contain up to 32 KiB of commands. The compiler reports invalid markup,

@@ -118,12 +118,12 @@ class ValidateTests(unittest.TestCase):
         return report
 
     def test_vendor_changes_browser_labels_and_preserves_session_ids(self):
-        config = self.work / "mud.json"
+        config = self.work / "mud.toml"
         self.addCleanup(config.unlink, missing_ok=True)
         ids = []
         for vendor in ("MUD", "North & South Audio"):
             if vendor != "MUD":
-                config.write_text(json.dumps({"vendor": vendor}))
+                config.write_text(f'vendor = "{vendor}"\n')
                 self.cli("validate", self.file, "--out", self.out, failure="Stale vendor")
             self.build(SILENT)
             self.verified(0, 0, embedded=True)

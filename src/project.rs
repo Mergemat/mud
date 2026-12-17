@@ -26,12 +26,12 @@ pub fn new_file(path: &Path, plugin_code: Option<&str>, transport: bool) -> Resu
         fs::File::create_new(path)?.write_all(body.as_bytes())?;
         Ok(())
     };
-    if path.extension().is_some_and(|ext| ext == "tsx") {
+    if path.extension().is_some_and(|ext| ext == "mudx") {
         ensure!(
             plugin_code.is_none() && !transport,
             "--code and --transport do not apply to native views"
         );
-        create(include_str!("../ui/View.tsx"))?;
+        create(include_str!("../ui/View.mudx"))?;
         return Ok(json!({"source":path,"kind":"view","target":"native"}));
     }
     if path.extension().is_some_and(|ext| ext == "html") {
@@ -46,18 +46,18 @@ pub fn new_file(path: &Path, plugin_code: Option<&str>, transport: bool) -> Resu
     ensure!(!transport, "--transport requires a .html path");
     ensure!(
         path.extension().is_some_and(|ext| ext == "mud"),
-        "use a .mud processor or a .tsx or .html view"
+        "use a .mud processor or a .mudx or .html view"
     );
     let name = path
         .file_stem()
         .and_then(|s| s.to_str())
         .context("name must be an ASCII identifier")?;
-    let (id, source) = processor(name, plugin_code)?;
+    let (id, source) = processor(name, plugin_code, false)?;
     create(&source)?;
     Ok(json!({"source":path,"name":name,"code":id}))
 }
 
-fn processor(name: &str, plugin_code: Option<&str>) -> Result<(String, String)> {
+fn processor(name: &str, plugin_code: Option<&str>, view: bool) -> Result<(String, String)> {
     validate_name(name)?;
     let id = match plugin_code {
         Some(code) => code.to_owned(),
@@ -69,10 +69,17 @@ fn processor(name: &str, plugin_code: Option<&str>) -> Result<(String, String)> 
             && id.bytes().all(|b| b.is_ascii_alphanumeric()),
         "use a four-character alphanumeric code starting with uppercase"
     );
+    let editor = if view {
+        "    view \"View.mudx\";\n"
+    } else {
+        ""
+    };
     let source = format!(
-        "plugin {name} \"{id}\" {{\n    param amount: Float = 1 in 0..1 smooth 15ms;\n    process {{\n        output = input * amount;\n    }}\n}}\n"
+        "plugin {name} \"{id}\" {{\n{editor}    param amount: Float = 1 in 0..1 smooth 15ms;\n    process {{\n        output = input * amount;\n    }}\n}}\n"
     );
-    compiler::compile_str(&source)?;
+    if !view {
+        compiler::compile_str(&source)?;
+    }
     Ok((id, source))
 }
 
@@ -88,7 +95,16 @@ fn validate_name(name: &str) -> Result<()> {
 }
 
 pub const DEFAULT_VENDOR: &str = "MUD";
-pub const CONFIG: &str = "mud.json";
+pub const CONFIG: &str = "mud.toml";
+pub const LEGACY_CONFIG: &str = "mud.json";
+
+fn config_name(dir: &Path) -> Result<&'static str> {
+    if !exists(&dir.join(CONFIG), false)? && exists(&dir.join(LEGACY_CONFIG), false)? {
+        Ok(LEGACY_CONFIG)
+    } else {
+        Ok(CONFIG)
+    }
+}
 
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -107,21 +123,24 @@ fn validate_vendor(name: &str) -> Result<()> {
             && name
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || " ._+-&'()".contains(c)),
-        "invalid vendor in mud.json. Use 1–63 ASCII characters with letters or digits. Also allowed are internal spaces and ._+-&'()"
+        "invalid vendor in mud.toml. Use 1–63 ASCII characters with letters or digits. Also allowed are internal spaces and ._+-&'()"
     );
     Ok(())
 }
 
 fn read_config(path: &Path) -> Result<Config> {
     let bytes = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    let config: Config =
-        serde_json::from_slice(&bytes).with_context(|| format!("invalid {}", path.display()))?;
+    let config: Config = if path.ends_with(LEGACY_CONFIG) {
+        serde_json::from_slice(&bytes).with_context(|| format!("invalid {}", path.display()))?
+    } else {
+        toml::from_slice(&bytes).with_context(|| format!("invalid {}", path.display()))?
+    };
     validate_vendor(&config.vendor)?;
     Ok(config)
 }
 
 pub fn vendor(entry: &Path) -> Result<String> {
-    let path = entry.with_file_name(CONFIG);
+    let path = entry.with_file_name(config_name(crate::audio::parent_dir(entry))?);
     if exists(&path, false)? {
         Ok(read_config(&path)?.vendor)
     } else {
@@ -217,7 +236,12 @@ pub fn init(
         }
     };
     validate_name(&stem)?;
-    let file = format!("{stem}.mud");
+    let fresh = entries.is_empty();
+    let file = if fresh || (entries.len() == 1 && entries[0].ends_with("Sound.mud")) {
+        "Sound.mud".to_owned()
+    } else {
+        format!("{stem}.mud")
+    };
     let source = if dir == Path::new(".") {
         std::path::PathBuf::from(&file)
     } else {
@@ -231,17 +255,31 @@ pub fn init(
             file,
             c.code
         );
+        if file == "Sound.mud"
+            && let Some(requested) = name
+        {
+            ensure!(
+                requested == "Sound" || requested == c.name,
+                "existing plugin is named {}",
+                c.name
+            );
+        }
         (c.name, c.code, None)
     } else {
         ensure!(
             entries.is_empty(),
             "select an existing .mud file with --name or add a processor with mud new"
         );
-        let (id, source) = processor(&stem, code)?;
+        ensure!(
+            !exists(&dir.join("View.mudx"), false)?,
+            "View.mudx already exists. Use mud new Sound.mud to attach your existing view explicitly."
+        );
+        let (id, source) = processor(&stem, code, true)?;
         (stem, id, Some(source))
     };
 
-    let config_path = dir.join(CONFIG);
+    let manifest = config_name(dir)?;
+    let config_path = dir.join(manifest);
     let config = if exists(&config_path, false)? {
         let existing = read_config(&config_path)?;
         ensure!(
@@ -257,7 +295,7 @@ pub fn init(
             vendor: vendor.to_owned(),
         }
     };
-    let config_json = serde_json::to_string_pretty(&config)? + "\n";
+    let manifest_text = toml::to_string(&config)?;
     let agents = format!(
         "# {plugin}\n\nEdit `{file}`. Keep the plugin code and parameter IDs stable for session recall.\n\n\
          For DSP, editor, measurement or packaging work, follow the [MUD skill]({SKILL_PATH}). \
@@ -268,14 +306,18 @@ pub fn init(
     let mut create = vec![];
     if let Some(body) = body.as_deref() {
         create.push((file.as_str(), body));
+        create.push(("View.mudx", include_str!("../ui/View.mudx")));
     } else {
         kept.push(file.as_str());
+        if exists(&dir.join("View.mudx"), false)? {
+            kept.push("View.mudx");
+        }
     }
     for parent in [".agents", ".agents/skills", ".agents/skills/mud"] {
         exists(&dir.join(parent), true)?;
     }
     for (rel, body) in [
-        (CONFIG, config_json.as_str()),
+        (manifest, manifest_text.as_str()),
         ("AGENTS.md", agents.as_str()),
         (SKILL_PATH, SKILL),
         (".gitignore", "/out/\n/dist/\n"),

@@ -29,7 +29,7 @@ KEYWORDS = {
     "output": "Assign the current channel's output sample.",
     "tail": "Report an effect's decay time to the host, for example tail 5s;",
     "script": "Load a local .js file or mud:compare, mud:history or mud:presets before the editor.",
-    "view": "Use a local .tsx file for a native scene, or .html for a browser editor.",
+    "view": "Use a local .mudx file for a native scene, or .html for a browser editor.",
     "analysis": "Name read-only display sources such as before = spectrum(input); inside this block.",
     "include": "Insert declarations from a relative MUD file inside the plugin.",
 }

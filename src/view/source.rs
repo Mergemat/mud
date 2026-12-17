@@ -44,8 +44,10 @@ impl Assets<'_> {
         if path.is_absolute() || !path.extension().is_some_and(|ext| ext == extension) {
             return Err(at.error(format!("expected a relative .{extension} file")));
         }
-        let path = self
-            .dir
+        let path = at
+            .path
+            .parent()
+            .unwrap_or(self.dir)
             .join(path)
             .canonicalize()
             .map_err(|e| at.error(format!("{name}: {e}")))?;
@@ -63,7 +65,7 @@ impl Assets<'_> {
         Ok(path)
     }
 
-    pub fn shader(&mut self, at: Cursor<'_>, name: &str) -> Result<String> {
+    pub fn shader(&mut self, at: Cursor<'_>, name: &str) -> Result<(std::path::PathBuf, String)> {
         self.shaders += 1;
         if self.shaders > 4 {
             return Err(at.error("limit of 4 Shader elements per view"));
@@ -77,7 +79,7 @@ impl Assets<'_> {
         if ext == "metal" && text.starts_with(super::shader::MSL_HEADER) {
             return Err(at.error("reserved generated shader header"));
         }
-        Ok(text)
+        Ok((path, text))
     }
 }
 

@@ -15,9 +15,9 @@ plugin Level "Wlvl" {
 
 ## Init
 
-`mud init Glow` creates a folder. `mud init` uses the current one. An empty project gets bare gain, `AGENTS.md`, `.agents/skills/mud/SKILL.md` and a `.gitignore` for `out/` and `dist/`. Run `mud audition Glow.mud` inside Glow. For an editable UI, see `mud guide ui`.
+`mud init Glow` creates a folder. `mud init` uses the current one. An empty project gets `Sound.mud` with bare gain, `View.mudx`, `mud.toml`, `AGENTS.md`, `.agents/skills/mud/SKILL.md` and a `.gitignore` for `out/` and `dist/`. Run `mud audition Sound.mud` inside Glow. For an editable UI, see `mud guide ui`.
 
-`mud init Glow --vendor "My Studio"` sets the VST3 and AU creator. To change it, edit `mud.json` beside the entry file, e.g. `{"vendor":"My Studio"}`. Missing file defaults to MUD. Use 1–63 ASCII characters, including a letter or digit. Internal spaces and `._+-&'()` are allowed. Rebuild, replace installed copies and rescan. Plugin IDs stay stable.
+`mud init Glow --vendor "My Studio"` sets the VST3 and AU creator. To change it, edit `mud.toml` beside the entry file, e.g. `vendor = "My Studio"`. Missing file defaults to MUD. Use 1–63 ASCII characters, including a letter or digit. Internal spaces and `._+-&'()` are allowed. Rebuild, replace installed copies and rescan. Plugin IDs stay stable.
 
 Existing files stay untouched. In a folder with one `.mud` file MUD checks and reuses it. With multiple files use `mud init --name Glow` to select `Glow.mud`. Use `mud new` for individual files.
 
@@ -113,7 +113,7 @@ Match WAV rates. Short keys are zero-padded. CLI event values use 0–127. The o
 
 ## Includes and edits
 
-For separate files, put `include "Model.mud";`, `include "Processor.mud";` and optionally `view "View.tsx";` inside the plugin. Included files contain declarations without the plugin wrapper. Paths stay inside the plugin directory. Check the entry file.
+For separate files, put `include "Model.mud";`, `include "Processor.mud";` and optionally `view "View.mudx";` inside the plugin. Included files contain declarations without the plugin wrapper. Paths stay inside the plugin directory. Check the entry file.
 
 Query dependencies with `mud references FILE NAME` or `mud affected FILE NAME`. Preview a new let, observe or output expression with `mud edit FILE NAME --expr 'input * 0.5'`. Add `--apply` to write the checked edit. `--expect 'input'` requires an unchanged prior expression.
 

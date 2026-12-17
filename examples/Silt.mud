@@ -1,7 +1,7 @@
 // A deliberately asymmetric saturator, built from scalar operations.
 // The antialiasing filters and host latency come from one declaration.
 plugin Silt "Sltt" {
-    view "silt/View.tsx";
+    view "silt/View.mudx";
     oversample 4;
     param drive: dB = 12dB in 0dB..30dB smooth 15ms;
     param bias: Float = 0.23 in -0.6..0.6 smooth 20ms;

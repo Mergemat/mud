@@ -1,17 +1,22 @@
 # Moving a Wave project to MUD
 
+For earlier MUD projects, rename native `.tsx` files to `.mudx` and change
+the `view` path. Leave existing processor filenames and plugin IDs in place.
+New projects use `mud.toml` with `vendor = "My Studio"`. An existing `mud.json`
+is still read when there is no TOML manifest.
+
 Make a copy or commit your project before converting it. Keep the plugin
 name, four-character code, parameter IDs, order and choice values. MUD
 retains the original manufacturer code `Wave`, bundle ID prefix,
 Audio Unit factory, bypass parameter ID and saved state format. The default
-vendor label in a DAW is now MUD. A custom `vendor` in `mud.json` takes
+vendor label in a DAW is now MUD. A custom `vendor` in `mud.toml` takes
 precedence.
 
 1. Rename the processor and included files from `.wave` to `.mud`. Update
    `include` paths and the built-in `script` prefix from `wave:` to `mud:`.
    Keep `.test.json` files under their existing names.
-2. Rename `wave.json` to `mud.json`. If you want the old browser grouping
-   and do not have a config, use `{"vendor":"Wave"}`.
+2. Set the creator in `mud.toml`. To keep the old browser grouping
+   use `vendor = "Wave"`.
 3. In your editor and player scripts, replace the `Wave` API with `MUD`.
    For example `Wave.onSpectrum` becomes `MUD.onSpectrum` and `WavePlayer`
    becomes `MUDPlayer`. Apply the same change to presets, comparison,

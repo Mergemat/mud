@@ -15,13 +15,13 @@ The [rehearsal host](docs/NATIVE-VERIFY.md) loads the actual VST3, moves the XY 
 
 ## Native editors
 
-Describe the panel in [compiled TSX and CSS](docs/NATIVE-SYNTAX.md). MUD checks bindings, expands components and packages a native scene. The processor owns sound and parameter state. An [analysis worker](docs/NATIVE-ANALYSIS.md) produces the plots. Native projects have no browser, JavaScript or React runtime in the plugin.
+Describe the panel in [compiled MUDX and CSS](docs/NATIVE-SYNTAX.md). MUD checks bindings, expands components and packages a native scene. The processor owns sound and parameter state. An [analysis worker](docs/NATIVE-ANALYSIS.md) produces the plots. Native projects have no browser, JavaScript or React runtime in the plugin.
 
-- [Orbit](examples/orbit/View.tsx) combines spring physics, projected 3D particles and XY gestures in [one TSX file](docs/CANVAS.md).
-- [Prism](examples/prism/View.tsx) uses a single [WGSL shader](docs/WGSL.md) across Metal, WebGPU and Vulkan.
+- [Orbit](examples/orbit/View.mudx) combines spring physics, projected 3D particles and XY gestures in [one MUDX file](docs/CANVAS.md).
+- [Prism](examples/prism/View.mudx) uses a single [WGSL shader](docs/WGSL.md) across Metal, WebGPU and Vulkan.
 - [Neural](examples/Neural.mud) embeds a [trained recurrent network](docs/MODELS.md) in the audio kernel.
-- [Silt](examples/Silt.mud) pairs a 4× saturator with a [custom control surface](examples/silt/View.tsx).
-- [Strata](examples/Strata.mud) declares a spectrum, spectrogram, level and correlation. Its [view](examples/strata/View.tsx) contains no FFT code.
+- [Silt](examples/Silt.mud) pairs a 4× saturator with a [custom control surface](examples/silt/View.mudx).
+- [Strata](examples/Strata.mud) declares a spectrum, spectrogram, level and correlation. Its [view](examples/strata/View.mudx) contains no FFT code.
 - [Halo](examples/Halo.mud) shows selectable oversampling, undo and redo, a DSP observation and [audio-reactive Metal](examples/halo/Glow.metal).
 
 ```sh
@@ -82,23 +82,23 @@ With `mud` installed, start a project and give your agent a sound to aim for. Th
 mud doctor
 mud init Glow
 cd Glow
-mud check Glow.mud
-mud test Glow.mud
-mud audition Glow.mud
-mud bench Glow.mud --block 128 --automate
+mud check Sound.mud
+mud test Sound.mud
+mud audition Sound.mud
+mud bench Sound.mud --block 128 --automate
 ```
 
-`mud init` uses the current directory when you omit the path. It writes a bare gain processor, `mud.json`, a short `AGENTS.md`, the [authoring skill](guide/SKILL.md) at `.agents/skills/mud/SKILL.md` and a `.gitignore` for `out/` and `dist/`. Existing files are preserved. The processor name comes from the folder (`soft-clip` becomes `SoftClip`). Override it with `--name`. If one `.mud` file exists, MUD reuses it. With multiple files, select the entry with `--name Glow`.
+`mud init` uses the current directory when you omit the path. It writes `Sound.mud`, `View.mudx`, `mud.toml`, a short `AGENTS.md`, the [authoring skill](guide/SKILL.md) at `.agents/skills/mud/SKILL.md` and a `.gitignore` for `out/` and `dist/`. Existing files are preserved. The processor name comes from the folder (`soft-clip` becomes `SoftClip`). Override it with `--name`. If one `.mud` file exists, MUD reuses it. With multiple files, select the entry with `--name Glow`.
 
-To group plugins under your own name in Ableton Live, start with `mud init Glow --vendor "My Studio"`. For an existing project, create or edit `mud.json` next to the entry `.mud` file.
+To group plugins under your own name in Ableton Live, start with `mud init Glow --vendor "My Studio"`. For an existing project, create or edit `mud.toml` next to the entry `.mud` file.
 
-```json
-{"vendor":"My Studio"}
+```toml
+vendor = "My Studio"
 ```
 
-This sets the VST3 and AU creator for every entry in that directory. With no config, MUD uses `MUD`. Run `mud inspect Glow.mud --fields vendor` to check. After changing the name, rebuild, replace the installed plugins and rescan in your DAW. Keep the plugin code unchanged for session recall. See `mud guide vendor` for name limits.
+This sets the VST3 and AU creator for every entry in that directory. With no config, MUD uses `MUD`. Run `mud inspect Sound.mud --fields vendor` to check. After changing the name, rebuild, replace the installed plugins and rescan in your DAW. Keep the plugin code unchanged for session recall. See `mud guide vendor` for name limits.
 
-`mud new` creates individual files. Edit `Glow.mud` to change the sound. `mud new View.tsx` creates a standalone native view. Add `view "View.tsx";` inside the plugin. See `mud guide view` and `mud guide "signals UI"`.
+Edit `Sound.mud` for processing and `View.mudx` for controls. Use `mud guide imports` for [local MUDX modules](docs/NATIVE-SYNTAX.md#imports). See [Prism](examples/prism/View.mudx) for a reusable [control](examples/prism/Control.mudx). `mud new Name.mud` still creates a single file with an automatic inspector. See `mud guide view` and `mud guide "signals UI"`.
 
 A successful check is silent. Use `mud guide syntax` for a short reference, `mud COMMAND --help` for flags and `--json` for machine-readable results. `--fields` reads individual fields at full precision. `--save out/result.json` keeps every value in a file. `--budget 512` caps a terminal reply at 512 bytes. Reserve `--full` for redirecting large results.
 

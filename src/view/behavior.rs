@@ -124,20 +124,11 @@ impl Program {
         }
         Ok(())
     }
-    pub fn code(&self) -> (String, String) {
-        let mut cases = String::new();
-        for i in 1..=self.handlers.len() {
-            cases.push_str(&format!("case {i}: f{i}(c);break;\n"));
-        }
-        let native = format!(
-            "#define MUD_CANVAS 1\nstruct CanvasProgram {{\n{}template<class C> void run(int id,C& c){{ switch(id){{{cases}}} }}\n}};\n",
-            self.native
-        );
-        let web = format!(
-            "window.MUDProgram=()=>{{\n{}return (id,c)=>{{switch(id){{{cases}}}}};\n}};\n",
-            self.web
-        );
-        (native, web)
+    pub fn state_size(&self) -> (usize, usize) {
+        (self.fields.len(), self.slots)
+    }
+    pub fn defines(&self, name: &str) -> bool {
+        self.fields.contains_key(name) || self.handlers.contains_key(name)
     }
 }
 fn take(at: &mut Cursor<'_>, s: &str) -> Result<bool> {

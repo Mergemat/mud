@@ -21,23 +21,21 @@ export PATH="$MUD_PREFIX/bin:$PATH"
 mud init Glow
 cd Glow
 test -s .agents/skills/mud/SKILL.md
-mud check Glow.mud
+mud check Sound.mud
 python3 - "$root/site/start.md" <<'PY'
 from pathlib import Path
 import sys
 block = Path(sys.argv[1]).read_text().split('```mud\n')[1].split('```')[0]
-p = Path('Glow.mud')
+p = Path('Sound.mud')
 p.write_text(p.read_text().split('    process')[0]+'    oversample 4;\n'+block+'}\n')
 PY
-mud test Glow.mud
-mud audition Glow.mud --out out/first
-mud web Glow.mud --out Glow.html
+mud test Sound.mud
+mud audition Sound.mud --out out/first
+mud web Sound.mud --out Glow.html
 test -s Glow.html
-mud new View.html
-sed -i '' '1a\
-    view "View.html";
-' Glow.mud
-mud snapshot Glow.mud --out Glow.png
+test -s View.mudx
+test -s mud.toml
+mud snapshot Sound.mud --out Glow.png
 test -s Glow.png
 cd "$tmp"
 printf 'local executable\n' > "$MUD_PREFIX/bin/mud"

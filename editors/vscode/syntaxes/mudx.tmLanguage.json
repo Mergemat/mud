@@ -1,0 +1,7 @@
+{
+  "scopeName": "source.mudx",
+  "name": "MUDX",
+  "patterns": [
+    { "include": "source.tsx" }
+  ]
+}

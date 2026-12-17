@@ -17,7 +17,7 @@ foreach(key name code vendor editor_kind)
     string(JSON ${key} GET "${metadata}" ${key})
 endforeach()
 if(NOT editor_kind STREQUAL "native")
-    message(FATAL_ERROR "Portable builds require a native TSX editor or the default inspector")
+    message(FATAL_ERROR "Portable builds require a native MUDX editor or the default inspector")
 endif()
 if(NOT name MATCHES "^[a-zA-Z_][a-zA-Z_0-9]*$" OR
    NOT code MATCHES "^[A-Z][a-zA-Z0-9][a-zA-Z0-9][a-zA-Z0-9]$")

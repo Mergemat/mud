@@ -824,6 +824,22 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
         self.assertFalse([m for m in c.events if m.get("method") == "textDocument/publishDiagnostics"])
         self.assertEqual(len(c.log.read_text().splitlines()), 2)
 
+    @unittest.skipUnless(LIVE, "MUDX import diagnostics")
+    def test_live_mudx_module_saved(self):
+        c = self.client
+        c.initialize(folder=self.folder)
+        view = self.folder / "View.mudx"
+        view.write_text('import { Strip } from "./Strip.mudx"; export default function View(){return <Panel width={100} height={100}><Strip/></Panel>}')
+        strip = self.folder / "Strip.mudx"
+        strip.write_text('export function Strip(){\nreturn <Dial width={50} height={50} bind={params.typo}/>}')
+        c.open(self.uri, SOURCE.replace("param trim", 'view "View.mudx"; param trim'))
+        error = c.diagnostics(strip.as_uri(), None, bool)[0]
+        self.assertIn("typo", error["message"])
+        self.assertEqual(error["range"]["start"]["line"], 1)
+        strip.write_text(strip.read_text().replace("typo", "trim"))
+        c.send("workspace/didChangeWatchedFiles", {"changes": [{"uri": strip.as_uri(), "type": 2}]})
+        self.assertEqual(c.diagnostics(strip.as_uri(), None), [])
+
     @unittest.skipUnless(LIVE, "Compiler-specific unit semantics")
     def test_live_unit_error(self):
         c, uri = self.client, self.uri

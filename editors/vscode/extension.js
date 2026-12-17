@@ -39,7 +39,7 @@ function activate(context) {
       await stop();
       if (!workspace.isTrusted) return;
       if (!watcher) {
-        watcher = workspace.createFileSystemWatcher('**/*.{mud,html}');
+        watcher = workspace.createFileSystemWatcher('**/*.{mud,mudx,css,metal,wgsl,html}');
         context.subscriptions.push(watcher);
       }
       const { LanguageClient } = require('vscode-languageclient/node');

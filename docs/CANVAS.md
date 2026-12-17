@@ -1,17 +1,17 @@
-# Drawing, physics and input in View.tsx
+# Drawing, physics and input in View.mudx
 
 Use [ordinary components](NATIVE-SYNTAX.md) for controls and text. Add a
 `Canvas` anywhere in the paint order when a layer needs custom drawing,
 state or hit testing. A [Shader](WGSL.md) can share the same surface by
-painting underneath or over it. See [Orbit](../examples/orbit/View.tsx)
+painting underneath or over it. See [Orbit](../examples/orbit/View.mudx)
 for a rotating point cloud, a spring, a history buffer and an XY pad.
 
 ## A complete XY pad
 
 For a plugin with `drive` in 0–24 dB and `mix` in 0–1, save this as
-`View.tsx` and add `view "View.tsx";` inside the processor declaration.
+`View.mudx` and add `view "View.mudx";` inside the processor declaration.
 
-```tsx
+```mudx
 let x = 100;
 let velocity = 0;
 
@@ -44,8 +44,7 @@ export default function View() {
 ```
 
 `mud check Name.mud` checks handlers and bindings. Generate editor types
-with `mud ui Name.mud --out MUD.d.ts`. For additional TypeScript checks
-use `tsc --noEmit --strict --lib es2022 --jsx preserve MUD.d.ts View.tsx`.
+with `mud ui Name.mud --out MUD.d.ts`. MUD checks the complete [module graph](NATIVE-SYNTAX.md#imports) through the processor entry point.
 The compiler lowers named callbacks directly to C++ for plugins and emits
 equivalent functions for the web player. Native programs have no JS engine.
 Neither target evaluates author code at compile time.
@@ -56,7 +55,7 @@ Neither target evaluates author code at compile time.
   physical parameter value. `c.set(params.drive, v)` in an input handler
   routes an edit through the host. Dragged parameters keep a gesture open
   until release. Use a Dial for built-in numeric and accessible editing.
-- Each open editor owns one set of top-level fields shared by its Canvas
+- Each open editor owns one set of top-level fields per module shared by its Canvas
   nodes. They reset on reopen. A suspended or closed editor cannot be the
   source of an audio-rate control signal. Put envelopes and LFOs in DSP.
 - `onFrame` updates simulation state on the UI thread. A visible native

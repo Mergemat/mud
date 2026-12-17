@@ -1,6 +1,7 @@
 //! Static native editor frontend. Nothing from a view runs at build time.
 //! Layout and component expansion finish before the host sees the scene.
 mod behavior;
+mod modules;
 mod parser;
 mod schema;
 mod shader;
@@ -9,7 +10,8 @@ mod style;
 
 use crate::compiler::Param;
 use anyhow::Result;
-use parser::{Expr, Module, Node};
+use modules::Modules;
+use parser::{Expr, Node};
 use serde::Serialize;
 use serde_json::{Value, json};
 use source::Cursor;
@@ -34,7 +36,7 @@ fn num(props: &Props, key: &str, fallback: f64) -> f64 {
     }
 }
 
-/// Compile a TSX view and embed its local assets. The caller resolves any named
+/// Compile a MUDX view and embed its local assets. The caller resolves any named
 /// analysis references, and removes the build-only dependencies field.
 pub fn compile(path: &Path, params: &[Param]) -> Result<Value> {
     compile_linked(path, params, &mut |name, node| {
@@ -52,30 +54,29 @@ pub(crate) fn compile_linked(
     resolve: &mut Resolve<'_>,
 ) -> Result<Value> {
     let mut remaining = 1 << 20;
-    let source = source::read(path, &mut remaining)?;
-    let at = Cursor::new(path, &source);
-    let mut parser = at;
-    let module = parser.module(params)?;
+    let at = Cursor::new(path, "");
     let root = path.canonicalize().map_err(|e| at.error(e))?;
     let dir = root
         .parent()
         .ok_or_else(|| at.error("expected a file path"))?;
-    let mut sheet = style::Sheet::default();
     let mut assets = source::Assets {
         dir,
         dependencies: vec![],
         shaders: 0,
     };
-    for &(pos, ref file) in &module.imports {
-        let css = assets.local(Cursor { pos, ..at }, file, "css")?;
-        let text = source::read(&css, &mut remaining)?;
-        sheet.parse(Cursor::new(&css, &text))?;
+    let mut modules = Modules::default();
+    let entry = modules.load(&root, params, &mut assets, &mut remaining)?;
+    let main = &modules.units[entry].module;
+    let view = main
+        .functions
+        .get(&main.root)
+        .ok_or_else(|| at.error("expected export default function View() returning a Panel"))?;
+    if !view.args.is_empty() {
+        return Err(at.error("the default view must take no arguments"));
     }
     let mut scene = Scene {
-        at,
-        module: &module,
+        modules: &modules,
         params,
-        sheet,
         assets,
         resolve,
         work: 0,
@@ -83,21 +84,9 @@ pub(crate) fn compile_linked(
         nodes: vec![],
         panel: Props::new(),
     };
-    scene.expand(
-        &module.functions[&module.root].body,
-        &Props::new(),
-        [0., 0.],
-        0,
-        true,
-    )?;
+    scene.expand(entry, &view.body, &Props::new(), [0., 0.], 0, true)?;
     let mut result = json!(scene.panel);
-    if !module.program.handlers.is_empty() {
-        let (native, web) = module.program.code();
-        result["cpp"] = json!(native);
-        result["js"] = json!(web);
-        result["canvasAudio"] = json!(module.program.audio);
-        result["canvasFFT"] = json!(module.program.fft);
-    }
+    modules.emit(&mut result);
     result["version"] = json!(1);
     result["nodes"] = Value::Array(scene.nodes);
     result["dependencies"] = json!(scene.assets.dependencies);
@@ -106,10 +95,8 @@ pub(crate) fn compile_linked(
 
 struct Scene<'a, 'b> {
     resolve: &'a mut Resolve<'b>,
-    at: Cursor<'a>,
-    module: &'a Module,
+    modules: &'a Modules,
     params: &'a [Param],
-    sheet: style::Sheet,
     assets: source::Assets<'a>,
     work: usize,
     bytes: usize,
@@ -152,15 +139,18 @@ impl Scene<'_, '_> {
 
     fn expand(
         &mut self,
+        scope: usize,
         node: &Node,
         env: &Props,
         origin: [f64; 2],
         depth: usize,
         root: bool,
     ) -> Result<[f64; 2]> {
+        let unit = &self.modules.units[scope];
         let at = Cursor {
             pos: node.pos,
-            ..self.at
+            path: &unit.path,
+            source: &unit.source,
         };
         self.work += 1;
         if depth >= 48 || self.work > 4096 {
@@ -176,8 +166,9 @@ impl Scene<'_, '_> {
                     let Expr::Reference(name) = v else {
                         return Err(at.error("Canvas handlers must reference functions"));
                     };
-                    let p = &self.module.program;
-                    let Some(&index) = p.handlers.get(name) else {
+                    let (owner, symbol, _) = self.modules.lookup(scope, name);
+                    let p = &owner.module.program;
+                    let Some(&index) = p.handlers.get(symbol) else {
                         return Err(at.error(format!(
                             "unknown handler {name}, declare function {name}(c: Canvas2D)"
                         )));
@@ -193,7 +184,7 @@ impl Scene<'_, '_> {
                     if k == "onFrame" && p.edits[index - 1] {
                         return Err(at.error("edit host parameters in input events only"));
                     }
-                    resolved.insert(k.clone(), Scalar::Number(index as f64));
+                    resolved.insert(k.clone(), Scalar::Number((owner.offset + index) as f64));
                 } else {
                     let arg = BTreeMap::from([(k.clone(), v.clone())]);
                     resolved.extend(self.resolve(at, &arg, env)?);
@@ -203,7 +194,8 @@ impl Scene<'_, '_> {
         } else {
             self.resolve(at, &node.props, env)?
         };
-        if let Some(function) = self.module.functions.get(tag) {
+        let (owner, symbol, target) = self.modules.lookup(scope, tag);
+        if let Some(function) = owner.module.functions.get(symbol) {
             if !node.children.is_empty() || !node.inline.is_empty() {
                 return Err(at.error("local components accept only their declared props"));
             }
@@ -221,13 +213,13 @@ impl Scene<'_, '_> {
             if function.args.len() != args.len() {
                 return Err(at.error(format!("unexpected prop on <{tag}>")));
             }
-            return self.expand(&function.body, &args, origin, depth + 1, root);
+            return self.expand(target, &function.body, &args, origin, depth + 1, root);
         }
         if root != (tag == "Panel") {
             return Err(at.error("the default view must return exactly one outer Panel"));
         }
         let mut props = match args.remove("className") {
-            Some(Scalar::Text(classes)) => self.sheet.resolve(at, &classes)?,
+            Some(Scalar::Text(classes)) => unit.sheet.resolve(at, &classes)?,
             Some(_) => return Err(at.error("className must be a string")),
             None => Props::new(),
         };
@@ -248,10 +240,9 @@ impl Scene<'_, '_> {
             self.panel = props.clone();
         } else if !matches!(tag, "Group" | "Column" | "Row") {
             if let Some(Scalar::Text(file)) = props.remove("src") {
-                let mut source = self.assets.shader(at, &file)?;
+                let (shader_path, mut source) = self.assets.shader(at, &file)?;
                 if file.ends_with(".wgsl") {
-                    let (metal, web, spirv) =
-                        shader::compile(&self.assets.dir.join(&file), &source)?;
+                    let (metal, web, spirv) = shader::compile(&shader_path, &source)?;
                     source = metal;
                     props.insert("spirv".into(), Scalar::Text(spirv));
                     props.insert("wgsl".into(), Scalar::Text(web));
@@ -268,6 +259,7 @@ impl Scene<'_, '_> {
             if let Some(Scalar::Analysis(name)) = props.get("source") {
                 value.as_object_mut().unwrap().remove("source");
                 (self.resolve)(name, &mut value).map_err(|mut err| {
+                    err.file = at.path.display().to_string();
                     let prefix = &at.source[..at.pos];
                     err.line = prefix.bytes().filter(|b| *b == b'\n').count() + 1;
                     err.column = prefix.rsplit('\n').next().unwrap().chars().count() + 1;
@@ -281,6 +273,7 @@ impl Scene<'_, '_> {
         let mut size = [0.0_f64; 2];
         for child in &node.children {
             let child_size = self.expand(
+                scope,
                 child,
                 env,
                 [left + offset[0], top + offset[1]],

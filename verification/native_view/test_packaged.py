@@ -17,8 +17,8 @@ class PackagedNativeView(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="mud-native-") as temp:
             work = Path(temp)
             (work / "Probe.mud").write_text(
-                'plugin NativeViewProbe "Xnvp" { view "View.tsx"; ' + dsp + ' }')
-            (work / "View.tsx").write_text(
+                'plugin NativeViewProbe "Xnvp" { view "View.mudx"; ' + dsp + ' }')
+            (work / "View.mudx").write_text(
                 'export default function View() { return ('
                 '<Panel width={480} height={240} background="#102030">'
                 + nodes + '</Panel>); }')

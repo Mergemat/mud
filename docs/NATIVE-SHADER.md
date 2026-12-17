@@ -1,15 +1,15 @@
 # Metal layers in a native editor
 
-Use a `Shader` inside a native TSX panel to paint a rectangle with a Metal
+Use a `Shader` inside a native MUDX panel to paint a rectangle with a Metal
 fragment function. Put controls and text after the layer to draw them on
 top. The `fill` colour shows through transparent pixels and remains visible
 while the pipeline starts or if the destination Mac cannot run the shader.
 
-```tsx
+```mudx
 <Shader src="./field.metal" x={24} y={32} width={640} height={160} fill="#101921" />
 ```
 
-Save this example as `field.metal` beside the TSX file. It draws a line
+Save this example as `field.metal` beside the MUDX file. It draws a line
 from the measured output spectrum and mixes two colours using the first
 parameter. The host supplies `metal_stdlib`, the Metal namespace, the
 uniform type and the vertex and fragment entry points.
