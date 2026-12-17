@@ -177,76 +177,10 @@ pub fn edit(
     )
 }
 
-// macOS compares bundle IDs case-insensitively. Use all 26 × 36³ distinct
-// codes without relying on filename, path, working directory or a registry.
-// The random choice happens only when writing the initial source.
-fn fresh_code() -> Result<String> {
-    let mut bits = getrandom::u64()
-        .map_err(|e| anyhow::anyhow!("cannot choose a plugin code: {e}. Use --code"))?;
-    let mut code = String::with_capacity(4);
-    code.push((b'A' + (bits % 26) as u8) as char);
-    bits /= 26;
-    for _ in 0..3 {
-        code.push(b"abcdefghijklmnopqrstuvwxyz0123456789"[(bits % 36) as usize] as char);
-        bits /= 36;
-    }
-    Ok(code)
-}
-
-pub fn init(path: &Path, plugin_code: Option<&str>, transport: bool) -> Result<Value> {
-    use std::io::Write;
-    let create = |body: &str| -> Result<()> {
-        fs::create_dir_all(crate::audio::parent_dir(path))?;
-        fs::File::create_new(path)?.write_all(body.as_bytes())?;
-        Ok(())
-    };
-    if path.extension().is_some_and(|ext| ext == "html") {
-        ensure!(plugin_code.is_none(), "--code only applies to .wave files");
-        if transport {
-            create(include_str!("../examples/Transport.html"))?;
-            return Ok(json!({"source":path, "kind":"transport"}));
-        }
-        create(crate::product::DEFAULT_VIEW)?;
-        return Ok(json!({"source":path, "kind":"view"}));
-    }
-    ensure!(!transport, "--transport requires a .html path");
-    ensure!(
-        path.extension().is_some_and(|ext| ext == "wave"),
-        "use a .wave processor or a .html view"
-    );
-    let name = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .context("name must be an ASCII identifier")?;
-    ensure!(
-        name.as_bytes()
-            .first()
-            .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
-            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
-        "use an ASCII plugin name starting with a letter or underscore"
-    );
-    let id = match plugin_code {
-        Some(code) => code.to_owned(),
-        None => fresh_code()?,
-    };
-    ensure!(
-        id.len() == 4
-            && id.starts_with(|c: char| c.is_ascii_uppercase())
-            && id.bytes().all(|b| b.is_ascii_alphanumeric()),
-        "use a four-character alphanumeric code starting with uppercase"
-    );
-    let source = format!(
-        "plugin {name} \"{id}\" {{\n    param amount: Float = 1 in 0..1 smooth 15ms;\n    process {{\n        output = input * amount;\n    }}\n}}\n"
-    );
-    compiler::compile_str(&source)?;
-    create(&source)?;
-    Ok(json!({"source":path,"name":name,"code":id}))
-}
-
 pub fn skill(topic: Option<&str>) -> Result<Value> {
     let data = match topic.unwrap_or("start") {
         "start" => {
-            json!({"language":"Wave 0.1 • typed stereo effects","flow":["new Name.wave","check Name.wave","inspect Name.wave","audition Name.wave","test Name.wave","build Name.wave","validate Name.wave"],"topics":["syntax","dsp","spectral","ui","audio","host","agent"],"hint":"Use wave guide TERM for one reference (e.g. buffer or Wave.onSpectrum), guide topics for the index, describe COMMAND for flags. Use --json for machines. --fields a,b selects keys, --save FILE writes full results to disk, --full expands them. Tune tone gain with probe, parameter ranges with sweep and tails with decay. Build creates local AU, VST3 and standalone."})
+            json!({"language":"Wave 0.1 • typed stereo effects","flow":["init . --name Name","check Name.wave","inspect Name.wave","audition Name.wave","test Name.wave","build Name.wave","validate Name.wave"],"topics":["syntax","dsp","spectral","ui","audio","host","agent"],"hint":"Use wave guide TERM for one reference (e.g. buffer or Wave.onSpectrum), guide topics for the index, describe COMMAND for flags. Use --json for machines. --fields a,b selects keys, --save FILE writes full results to disk, --full expands them. Tune tone gain with probe, parameter ranges with sweep and tails with decay. Build creates local AU, VST3 and standalone."})
         }
         "syntax" => {
             json!({"sample":include_str!("../examples/Filter.wave"),"types":"Float Hz ms dB Bool. 1s == 1000ms. // comments. No implicit unit coercion.","body":"param id \"Name\": T = default in min..max smooth 10ms; optional name, stable id. state id = 0; buffer id = 2s; fn f(x: Float) -> Float { return x; } process { let s = f(input); observe tap = s; output = s; }","files":"include \"relative.wave\"; view \"View.html\"; tail 3s; inside the plugin. Uppercase-first 4-character code."})

@@ -22,18 +22,21 @@ The [Apple Silicon release](docs/RELEASE.md) includes five effects and a listeni
 
 ## First sound
 
-With `wave` installed, begin in an empty folder. Give a coding agent the [authoring skill](guide/SKILL.md) and a sound to aim for. The CLI contains the [reference](guide/index.md).
+With `wave` installed, start a project and give your agent a sound to aim for. The CLI contains the [reference](guide/index.md).
 
 ```sh
 wave doctor
-wave new Glow.wave
+wave init Glow
+cd Glow
 wave check Glow.wave
 wave test Glow.wave
 wave audition Glow.wave
 wave bench Glow.wave --block 128 --automate
 ```
 
-`wave new` starts with a gain parameter. Edit `Glow.wave` to change the sound. `wave new View.html` gives you a separate, unstyled view. Add `view "View.html";` inside the plugin to use it. `wave guide api` describes parameter gestures and full-rate stereo analysis.
+`wave init` uses the current directory when you omit the path. It writes a bare gain processor, a short `AGENTS.md`, the [authoring skill](guide/SKILL.md) at `.agents/skills/wave/SKILL.md` and a `.gitignore` for `out/` and `dist/`. Existing files are preserved. The processor name comes from the folder (`soft-clip` becomes `SoftClip`). Override it with `--name`. If one `.wave` file exists, Wave reuses it. With multiple files, select the entry with `--name Glow`.
+
+`wave new` creates individual files. Edit `Glow.wave` to change the sound. `wave new View.html` gives you a separate, unstyled view. Add `view "View.html";` inside the plugin to use it. `wave guide api` describes parameter gestures and full-rate stereo analysis.
 
 A successful check is silent. Use `wave guide syntax` for a short reference, `wave COMMAND --help` for flags and `--json` for machine-readable results. `--fields` reads individual fields at full precision. `--save out/result.json` keeps every value in a file. `--budget 512` caps a terminal reply at 512 bytes. Reserve `--full` for redirecting large results.
 

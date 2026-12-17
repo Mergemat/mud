@@ -297,6 +297,20 @@ pub fn format(action: &Action, v: &Value) -> String {
             _ if v["text"].is_string() => s("text"),
             _ => details(v, usize::MAX),
         },
+        Init { .. } => {
+            let mut lines = vec![format!("{}  {}", path(&v["source"]), s("code"))];
+            for key in ["created", "kept"] {
+                let paths = array(&v[key]);
+                if !paths.is_empty() {
+                    lines.push(format!(
+                        "{key}  {}",
+                        paths.iter().map(show).collect::<Vec<_>>().join("  ")
+                    ));
+                }
+            }
+            lines.push(s("next"));
+            lines.join("\n")
+        }
         New { .. } if v["kind"].is_string() => path(&v["source"]),
         New { .. } => format!("{}  {}", path(&v["source"]), s("code")),
         Inspect {

@@ -9,6 +9,7 @@ mod listening;
 mod native;
 mod plots;
 mod product;
+mod project;
 mod protocol;
 mod query;
 mod sdk;
@@ -34,14 +35,14 @@ use wave::{compiler, lab};
     override_help = "Wave 0.1   wave <command> [options]
 
 Start     guide [syntax|dsp|spectral|ui|audio|topics|TERM]   describe COMMAND [FIELD]
-          new Name.wave   new View.html   doctor   setup
+          init [DIR]   new Name.wave   new View.html   doctor   setup
 Source    check   inspect   symbols   graph   affected   references   edit
 Audio     generate   render   audition   listen   focus   analyze   spectrum   spectrogram
           response   harmonics   compare   probe   sweep   decay   test   bench
 Product   snapshot   web   build   validate   ui
 Tools     serve   mcp   lsp
 
-wave new Name.wave   →   wave audition Name.wave   →   wave build Name.wave\nUse probe to tune frequencies, sweep for control ranges, validate for built products.
+wave init Glow   →   cd Glow   →   wave audition Glow.wave   →   wave build Glow.wave\nUse probe to tune frequencies, sweep for control ranges, validate for built products.
 wave COMMAND --help   for options
 --fields a,b   --save out/result.json   --budget 1024   --json   --full   -q"
 )]
@@ -54,6 +55,18 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Start a plugin project with a bare processor and local agent instructions
+    Init {
+        /// Project directory (created if missing)
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Processor file stem. Defaults to the only .wave file or the directory name
+        #[arg(long)]
+        name: Option<String>,
+        /// Four-character host ID for a new effect. Existing IDs stay fixed
+        #[arg(long)]
+        code: Option<String>,
+    },
     /// Create a bare processor (.wave) or editable, unstyled view (.html)
     New {
         file: PathBuf,
@@ -643,11 +656,12 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             }
             experiments::sweep(args)?
         }
+        Init { dir, name, code } => project::init(dir, name.as_deref(), code.as_deref())?,
         New {
             file,
             code,
             transport,
-        } => query::init(file, code.as_deref(), *transport)?,
+        } => project::new_file(file, code.as_deref(), *transport)?,
         Skill { topic } => query::skill(topic.as_deref())?,
         Describe {
             command,

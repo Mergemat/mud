@@ -6,6 +6,10 @@ use serde_json::{Value, json};
 
 fn help(name: &str) -> (&'static str, &'static str) {
     match name {
+        "init" => (
+            "[DIR] [--name Glow] [--code Wglw]",
+            "Start here or create a directory. Writes a bare gain effect, AGENTS.md, .agents/skills/wave/SKILL.md and .gitignore. Reuses a single .wave file. With several, select its stem using --name. Existing files are kept. Paths in created and kept are relative to the project. For one new file use wave new.",
+        ),
         "new" => (
             "Name.wave [--code Wabc] | wave new View.html | wave new Strip.html --transport",
             "Creates a bare gain effect or an unstyled HTML source using Wave.params. Add view \"View.html\"; inside the plugin. Use --transport for editable player controls. Existing files are never replaced. A fresh code is written once. Keep it stable. --code assigns a specific four-character ID starting in uppercase. Check a set with wave check A.wave B.wave.",

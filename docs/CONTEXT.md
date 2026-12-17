@@ -139,7 +139,7 @@ machine-readable list request `--json --fields matches.path`.
 [The index generator](../verification/fields.py) collects paths from
 full CLI results and the release recorder. It excludes effect-specific
 maps and user script bodies. The installed binary embeds only the
-[lookup table](../src/result_fields.tsv), about 40 kB for 1,839 paths.
+[lookup table](../src/result_fields.tsv), about 40 kB for 1,846 paths.
 The table gives examples of observed results. It does not validate
 arbitrary input. In a release workspace, `python3 -B verification/fields.py
 --exercise` also checks projected values against a separate walk of the

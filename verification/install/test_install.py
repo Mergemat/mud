@@ -123,6 +123,19 @@ class PortableInstall(unittest.TestCase):
         for neighbor in neighbors:
             self.assertEqual(neighbor.read_text(), "leave untouched")
 
+    def test_init_with_the_executable_alone(self):
+        self.install()
+        # An author may receive only the CLI and start outside any checkout.
+        self.prefix.joinpath("share").rename(self.root / "manual")
+        report = json.loads(self.call("wave", "init", "--json"))
+        self.assertEqual(report["source"], "EmptyProject.wave")
+        skill = self.workspace / ".agents/skills/wave/SKILL.md"
+        self.assertEqual(skill.read_bytes(), (ROOT / "guide/SKILL.md").read_bytes())
+        self.assertIn("EmptyProject.wave", (self.workspace / "AGENTS.md").read_text())
+        self.assertEqual(self.call("wave", "check", report["source"]), "")
+        self.assertEqual(json.loads(self.call("wave", "init", "--json"))["created"], [])
+        self.assertFalse((self.home / ".agents").exists())
+
     def test_relocated_cli_and_cold_render(self):
         self.install()
         moved = self.root / "moved installation"

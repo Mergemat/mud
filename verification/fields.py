@@ -20,6 +20,8 @@ INDEX = ROOT / "src/result_fields.tsv"
 # Run in a new working directory with the checked-in examples. A suffix is
 # one way to obtain a field, not a claim that this is its only prerequisite.
 CASES = [
+    ("init Glow", ""),
+    ("init Glow", ""),  # Exercise kept[] on a second invocation.
     ("new Blank.wave", ""),
     ("new View.html", "View.html"),
     ("new Strip.html --transport", "--transport"),

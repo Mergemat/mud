@@ -80,6 +80,134 @@ fn edit_validates_overlay_and_precondition_before_writing() {
 }
 
 #[test]
+fn init_creates_a_local_workflow_with_the_bare_new_processor() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let d = root.join("soft-clip");
+    let r = ok(root, &["init", "soft-clip", "--code", "Sc23"]);
+    assert_eq!(r["name"], "SoftClip");
+    assert_eq!(r["code"], "Sc23");
+    assert_eq!(r["source"], "soft-clip/SoftClip.wave");
+    assert_eq!(r["next"], "cd soft-clip && wave audition SoftClip.wave");
+    let skill = ".agents/skills/wave/SKILL.md";
+    assert_eq!(
+        r["created"],
+        json!(["SoftClip.wave", "AGENTS.md", skill, ".gitignore"])
+    );
+    assert_eq!(r["kept"], json!([]));
+    let instructions = fs::read_to_string(d.join("AGENTS.md")).unwrap();
+    assert!(instructions.contains(skill) && instructions.contains("wave test SoftClip.wave"));
+    assert!(instructions.len() < 512);
+    assert_eq!(
+        fs::read_to_string(d.join(skill)).unwrap(),
+        include_str!("../guide/SKILL.md")
+    );
+    assert_eq!(
+        fs::read_to_string(d.join(".gitignore")).unwrap(),
+        "/out/\n/dist/\n"
+    );
+    assert!(!d.join("View.html").exists() && !d.join(".git").exists());
+    ok(root, &["new", "SoftClip.wave", "--code", "Sc23"]);
+    assert_eq!(
+        fs::read(d.join("SoftClip.wave")).unwrap(),
+        fs::read(root.join("SoftClip.wave")).unwrap()
+    );
+    ok(&d, &["check", "SoftClip.wave"]);
+    assert_eq!(ok(&d, &["inspect", "SoftClip.wave"])["code"], "Sc23");
+    assert_eq!(
+        plain(&d, &["skill", "list"]),
+        plain(&d, &["guide", "topics"])
+    );
+    assert!(plain(&d, &["guide", "init"]).contains("wave init Glow"));
+    assert!(plain(&d, &["describe", "init"]).contains(skill));
+}
+
+#[test]
+fn init_reuses_the_entry_and_respects_edited_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let first = ok(d, &["init", "--name", "Sky"]);
+    let f = d.join("Sky.wave");
+    let edited = fs::read_to_string(&f)
+        .unwrap()
+        .replace("input * amount", "tanh(input * amount)");
+    fs::write(&f, &edited).unwrap();
+    let skill = d.join(".agents/skills/wave/SKILL.md");
+    fs::write(&skill, "custom skill\n").unwrap();
+    fs::write(d.join("AGENTS.md"), "my rules\n").unwrap();
+    fs::write(d.join(".gitignore"), "/mine/\n").unwrap();
+    let second = ok(d, &["init"]);
+    assert_eq!(second["code"], first["code"]);
+    assert_eq!(second["created"], json!([]));
+    assert_eq!(second["kept"], first["created"]);
+    assert_eq!(second["next"], "wave audition Sky.wave");
+    fs::remove_file(&skill).unwrap();
+    assert_eq!(
+        ok(d, &["init"])["created"],
+        json!([".agents/skills/wave/SKILL.md"])
+    );
+    assert_eq!(fs::read_to_string(&f).unwrap(), edited);
+    assert_eq!(
+        fs::read_to_string(d.join("AGENTS.md")).unwrap(),
+        "my rules\n"
+    );
+    assert_eq!(
+        fs::read_to_string(d.join(".gitignore")).unwrap(),
+        "/mine/\n"
+    );
+}
+
+#[test]
+fn init_selects_an_existing_entry_and_checks_before_writing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    fail(d, &["init", "bad", "--name", "../escape"]);
+    fail(d, &["init", "bad", "--code", "bad"]);
+    assert!(!d.join("bad").exists());
+    ok(d, &["new", "Dry.wave", "--code", "Dry1"]);
+    fail(d, &["init", "--code", "Dry2"]);
+    fail(d, &["init", "--name", "Missing"]);
+    ok(d, &["new", "Wet.wave", "--code", "Wet1"]);
+    fail(d, &["init"]);
+    assert!(!d.join("AGENTS.md").exists() && !d.join(".agents").exists());
+    let r = ok(d, &["init", "--name", "Wet"]);
+    assert_eq!(r["kept"], json!(["Wet.wave"]));
+    assert_eq!(r["code"], "Wet1");
+    assert!(!d.join("Missing.wave").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn init_rejects_linked_skill_directories_before_creating_any_source() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let other = tempfile::tempdir().unwrap();
+    fs::create_dir(d.join(".agents")).unwrap();
+    std::os::unix::fs::symlink(other.path(), d.join(".agents/skills")).unwrap();
+    fail(d, &["init", "--name", "Wavelet"]);
+    assert!(!d.join("Wavelet.wave").exists() && !d.join("AGENTS.md").exists());
+    assert!(!other.path().join("wave").exists());
+}
+
+#[test]
+fn init_from_current_directory_handles_names_with_spaces() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path().join("3 echo taps");
+    fs::create_dir(&d).unwrap();
+    let r = ok(&d, &["init"]);
+    assert_eq!(r["source"], "Effect3EchoTaps.wave");
+    assert_eq!(r["next"], "wave audition Effect3EchoTaps.wave");
+    let summary = plain(tmp.path(), &["init", "3 echo taps"]);
+    assert!(
+        summary.contains("kept")
+            && summary.contains("cd '3 echo taps' && wave audition Effect3EchoTaps.wave")
+    );
+    assert!(plain(&d, &["init", "--fields", "code"]).contains(r["code"].as_str().unwrap()));
+    assert!(plain(&d, &["init", "--budget", "128"]).len() <= 128);
+    assert!(plain(&d, &["init", "--quiet"]).is_empty());
+}
+
+#[test]
 fn new_is_exclusive_and_outputs_do_not_destroy_sources() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();

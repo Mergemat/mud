@@ -13,6 +13,12 @@ plugin Level "Wlvl" {
 }
 ```
 
+## Init
+
+`wave init Glow` creates a folder. `wave init` uses the current one. An empty project gets bare gain, `AGENTS.md`, `.agents/skills/wave/SKILL.md` and a `.gitignore` for `out/` and `dist/`. Run `wave audition Glow.wave` inside Glow. For an editable UI, see `wave guide ui`.
+
+Existing files stay untouched. In a folder with one `.wave` file Wave checks and reuses it. With multiple files use `wave init --name Glow` to select `Glow.wave`. Use `wave new` for individual files.
+
 ## Plugin codes
 
 `wave new Name.wave` writes a fresh four-character code once. Keep it with your effect, even after moving the source. For a specific ID use `wave new Name.wave --code Ab23`. For a different effect copied from a template, assign its own code before shipping. Never reuse an example ID.

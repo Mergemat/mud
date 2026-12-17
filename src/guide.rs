@@ -52,7 +52,7 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
         (2..=96).contains(&key.len()),
         "use wave guide topics to find a term"
     );
-    if key == "topics" {
+    if key == "topics" || key == "list" {
         let index = BOOK
             .iter()
             .map(|(name, doc)| {
@@ -83,7 +83,8 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
         "wave.values" | "values" | "subscribe" => "Wave.subscribe",
         "meters" | "meter" | "analyzer" | "visualizer" | "scope" => "Meters",
         "analysis" | "levels" | "level" | "lufs" | "loudness" => "Loudness",
-        "air" | "passband" => "Bands",
+        "air" | "passband" | "harshness" => "Bands",
+        "workspace" | "project" | "agents.md" => "Init",
         "lowpass" | "highpass" | "low-pass" | "high-pass" => "Filters",
         "impulse" | "noise" | "stereo-noise" | "sine" | "demo" => "Signals",
         "assert" | "assertion" | "test windows" | "side_peak" | "mid_peak" => "Assertions",
