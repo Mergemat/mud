@@ -20,9 +20,16 @@ two independent compressor instances and an unstyled [local panel](examples/work
 Use `mud guide libraries` for opt-in presets, A/B and undo, `mud guide functions`
 for private DSP state or `mud guide inputs` for [MIDI and sidechain ducking](examples/Keyed.mud).
 
+## Play it
+
+The [website](site/README.md) includes live examples, their source files,
+searchable docs and an installer. A local build opens directly from
+`dist/site/index.html`. Start with Parallax, drag the ribbon and compare
+the processed sound to bypass.
+
 ## Hear it
 
-The [Apple Silicon release](docs/RELEASE.md) includes five effects and a listening page. Open `Listen.html` in the full kit to hear the same performance dry, loudness matched and as a difference signal. Open a named player to load a file, adjust controls and save the result. Everything plays locally.
+The [full Apple Silicon release workflow](docs/RELEASE.md) packages five examples and a listening page. The local website and CLI kit can be built separately. Open `Listen.html` in the full kit to hear the same performance dry, loudness matched and as a difference signal. Open a named player to load a file, adjust controls and save the result. Everything plays locally.
 
 - [Lumen](examples/Lumen.mud) reduces moving resonances with a stereo spectral processor. Its [WebGL editor](docs/LUMEN-UI.md) shows measured before and after spectra.
 - [Parallax](examples/Parallax.mud) is a feedback delay with fractional reads and an [interactive shader](docs/PARALLAX-UI.md).

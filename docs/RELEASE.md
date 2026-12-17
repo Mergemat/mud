@@ -1,9 +1,13 @@
 # MUD 0.1 for Apple Silicon
 
-This is a local developer build for macOS. The CLI, five working examples,
-VS Code extension and offline listening page are available in the project's
-`dist/` directory. Git tracks their sources and measured reports. The
-archives are generated locally.
+Build the kits locally on macOS. Git tracks their sources and measured
+reports. The release scripts put generated archives in `dist/`.
+
+The [MUD site build](../site/README.md) produces a local CLI kit in
+`dist/site/` without requiring the full release pipeline. The studio
+archive, listening page and published measurement tables below describe
+the release workflow. Historical reports and pre-rename Wave archives
+identify the binaries tested at the time. They do not certify a later build.
 
 ## Pick an entry point
 

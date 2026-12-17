@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#ffda46">
+<meta name="description" content="Build and hear audio plugins with MUD. Play a stereo delay, spectral processor and analyzer, then take their source into your own project.">
+<title>MUD — Make audio plugins</title>
+<link rel="icon" href="mark.svg">
+<link rel="stylesheet" href="style.css">
+<script src="listen.js" defer></script>
+<script src="main.js" defer></script>
+</head>
+<body>
+<div class="sun">
+@@NAV@@
+</div>
+<main>
+<div class="sun"><div class="hero wrap" id="play">
+<section class="intro">
+<h1>@@WORDMARK@@</h1>
+<h2>Make audio plugins.</h2>
+<p>A toolkit for you and your AI agent. Design the sound and the controls, play it here, then build a VST3 or Audio Unit.</p>
+<div class="actions">
+<a href="#install" class="btn dark">Install MUD @@DOWN@@</a>
+<a href="docs.html" class="btn plain">Read the docs @@ARROW@@</a>
+</div>
+</section>
+<section class="rack" aria-label="Live plugin playground">
+<div class="picks">
+<div id="choose" role="group" aria-label="Choose a plugin">
+<button aria-pressed="true" data-id="Parallax">Parallax</button>
+<button aria-pressed="false" data-id="Lumen">Lumen</button>
+<button aria-pressed="false" data-id="Trace">Trace</button>
+</div>
+<button class="source plain" id="source"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6 1 12l5 6m12-12 5 6-5 6M14 3l-4 18"/></svg> Source</button>
+</div>
+<div class="chassis">
+<div class="screen"><div id="mount"></div><div id="loading" role="status">Loading Parallax…</div></div>
+<div class="transport">
+<button class="play" id="start" aria-label="Play demo" disabled>
+<svg width="22" height="22" viewBox="0 0 22 22" fill="currentColor" aria-hidden="true"><path d="M6 3L20 11L6 19Z" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/></svg>
+<span>Play</span></button>
+<div id="track" aria-hidden="true"><div></div></div>
+<span id="clock">0:00</span>
+<button id="bypass" aria-pressed="false" disabled><i></i>Bypass</button>
+<button aria-label="Open your audio" title="Open your audio" id="file" disabled><svg viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg></button>
+<a id="expand" title="Open full player" aria-label="Open full player" href="Parallax.html" target="_blank" rel="noopener"><svg viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></a>
+</div>
+</div>
+<div class="hint"><svg viewBox="0 0 48 36" width="48" height="36"><path d="M45 32Q7 32 7 5m-5 9L7 4l9 8"/></svg><span id="tip">Hit play. Drag the ribbon to bend time.</span></div>
+</section>
+</div>
+</div>
+<div class="paper">
+<section id="toolkit" class="wrap toolkit">
+<div><h2>What’s under the knobs?</h2>
+<p id="answer">A delay line, two filters and a little pitch drift. Parallax is running the same audio code here that goes into the Mac plugin.</p></div>
+<div class="journey">
+<div class="steps">
+@@STEPS@@
+</div>
+<div class="window" id="work"><div class="bar"><span id="label">Parallax.mud</span><button class="copy" data-copy="snippet">Copy</button></div>
+<pre><code id="snippet">@@EXAMPLE@@</code></pre>
+<a class="more" href="docs.html#language" id="learn">Read the language guide @@ARROW@@</a>
+</div>
+</div>
+</section>
+<section id="lab" class="wrap lab">
+<div><h2>Hear it. Prove it.</h2>
+<p>What did Parallax add? Switch between the original loop, the delay matched for loudness, and the raw difference. All three use the default settings.</p>
+<div class="listen" role="group" aria-label="Hear the measurements">
+<button id="hear" aria-label="Play comparison">▶</button>
+<button data-route="dry" aria-pressed="false">Dry</button>
+<button data-route="match" aria-pressed="true">Matched</button>
+<button data-route="diff" aria-pressed="false">Wet − dry</button>
+</div>
+<div id="notice" role="status"></div>
+<div class="plots" role="group" aria-label="Choose analysis">
+<button aria-pressed="true" data-plot="change">Difference</button>
+<button aria-pressed="false" data-plot="spectrum">Spectrum</button>
+<button aria-pressed="false" data-plot="levels">Loudness</button>
+</div>
+<a class="plain" href="docs.html#audio">Measurement guide @@ARROW@@</a></div>
+<a id="plotlink" href="change.png" target="_blank" rel="noopener" aria-label="Open the full-resolution measurement"><img id="plot" loading="lazy" src="change.png" alt="Measured change from Parallax"></a>
+</section>
+</div>
+<section id="install" class="ink">
+<div class="wrap get">
+<div><h2>Get MUD.</h2>
+<p>For Apple Silicon Macs. You’ll need Apple’s Command Line Tools and Python 3.9 or newer.</p>
+<a class="plain" href="docs.html#start">First plugin walkthrough @@ARROW@@</a></div>
+<div>
+<h3>Install in Terminal</h3>
+<div class="command"><code id="curl">@@CURL@@</code><button data-copy="curl" class="copy">Copy</button></div>
+<p class="small">Installs the CLI and guides in <code>~/.local</code>. No sudo. <a href="install.sh">Inspect the script</a></p>
+<div class="downloads"><a href="MUD-CLI.zip" download>CLI kit @@DOWN@@</a><a href="MUD-examples.zip" download>Example projects @@DOWN@@</a><a href="mud-language-0.1.0.vsix" download>VS Code @@DOWN@@</a></div>
+</div>
+</div>
+</section>
+</main>
+<footer class="wrap"><a class="home" href="#">@@MARK@@ MUD</a><a href="docs.html#agents">For agents</a><a href="docs.html#commands">CLI</a><a href="docs.html">Docs</a></footer>
+<dialog aria-label="Example project source" id="code">
+<div class="bar"><strong id="title"></strong><button id="close" aria-label="Close source">×</button></div>
+<div class="files"></div>
+<pre><code id="src"></code></pre>
+<div class="bar"><a href="MUD-examples.zip" download>Download examples @@DOWN@@</a><button class="copy" data-copy="src">Copy file</button></div>
+</dialog>
+<script type="application/json" id="data">@@DATA@@</script>
+</body>
+</html>
