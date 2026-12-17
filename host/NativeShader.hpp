@@ -49,7 +49,9 @@ struct Pipeline final {
             error = "No Metal device available";
             return false;
         }
-        const auto code = prefix + source + suffix;
+        // The WGSL frontend has already generated both entry points and
+        // the shared buffer declaration in the translated Metal module.
+        const auto code = source.rfind("// MUD WGSL v1\n", 0) == 0 ? source : prefix + source + suffix;
         auto* text = [[[NSString alloc] initWithBytes:code.data() length:code.size()
             encoding:NSUTF8StringEncoding] autorelease];
         if (!text) {
@@ -79,21 +81,12 @@ struct Pipeline final {
 
 #ifdef MUD_SHADER
 #include "NativeAnalysis.hpp"
+#include "ShaderData.hpp"
 #include <juce_graphics/juce_graphics.h>
 #include <cstring>
 #include <new>
 
 namespace mud::host::shader {
-
-// MSL float2 has eight-byte alignment. Every subsequent field is scalar.
-struct alignas(8) Uniforms {
-    float width, height, time, rate;
-    std::uint32_t paramCount, live;
-    float rms, peak, correlation, monoLoss, peakHz;
-    float params[256];
-    AnalysisFrame::Spectrum input, output, delta;
-};
-static_assert(offsetof(Uniforms, params) == 44 && sizeof(Uniforms) == 25656);
 
 // A command buffer retains all resources until completion. No completion
 // handler calls back into an editor or a plugin image that may have unloaded.
@@ -187,13 +180,19 @@ public:
     // Called only on visible editor ticks. Poll completion before submitting,
     // so a slow GPU leaves the last image in place without blocking the UI.
     template <class Controls>
-    bool tick(double width, double height, const Controls& controls, const AnalysisFrame& frame) {
+    bool tick(double width, double height, const Controls& controls, const AnalysisFrame& frame,
+              double rehearsalTime = -1.0) {
+        // Only the offline renderer requests a fixed timestamp. It needs
+        // this exact frame before encoding the resulting image.
+        const bool offline = rehearsalTime >= 0.0;
+        if (offline) waitForThreadToExit(-1);
         if (!ready.load(std::memory_order_acquire) || failed || width <= 0 || height <= 0) return false;
         @autoreleasepool {
             shader::Slot* spare = nullptr;
             shader::Slot* newest = nullptr;
             for (auto& slot : slots) {
                 if (slot.command) {
+                    if (offline) [slot.command waitUntilCompleted];
                     const auto status = slot.command.status;
                     if (status == MTLCommandBufferStatusError) {
                         failed = true;
@@ -211,32 +210,26 @@ public:
                 displayed = newest->serial;
             }
             const double now = juce::Time::getMillisecondCounterHiRes();
-            if (spare && now >= nextFrame) {
+            if (spare && (offline || now >= nextFrame)) {
                 if (submitted == 0) start = now;
                 nextFrame = now + 1000.0 / 30.0;
-                const double scale = std::min({1.0, 2048.0 / std::max(width, height),
-                                               std::sqrt(524288.0 / (width * height))});
-                const auto w = NSUInteger(std::max(1., std::floor(width * scale)));
-                const auto h = NSUInteger(std::max(1., std::floor(height * scale)));
+                const auto [w, h] = shader::extent(width, height);
                 if (spare->prepare(pipeline.device, w, h)) {
                     auto& u = *new (spare->uniforms.contents) shader::Uniforms{};
-                    u.width = float(w);
-                    u.height = float(h);
-                    u.time = float((now - start) * 0.001);
-                    u.rate = float(frame.rate);
-                    u.live = frame.live;
-                    u.paramCount = std::min<std::size_t>(controls.size(), 256);
-                    for (std::size_t i = 0; i < u.paramCount; ++i) u.params[i] = controls[i]->getValue();
-                    u.rms = frame.outputLevels.rms;
-                    u.peak = frame.outputLevels.peak;
-                    u.correlation = frame.outputLevels.correlation;
-                    u.monoLoss = frame.outputLevels.monoLoss;
-                    u.peakHz = frame.outputLevels.peakHz;
-                    u.input = frame.input;
-                    u.output = frame.output;
-                    u.delta = frame.delta;
+                    shader::pack(u, w, h, offline ? rehearsalTime : (now - start) * 0.001, controls, frame);
                     spare->serial = ++submitted;
                     failed = !spare->submit(queue, pipeline.state);
+                    if (offline && !failed) {
+                        [spare->command waitUntilCompleted];
+                        failed = spare->command.status != MTLCommandBufferStatusCompleted;
+                        [spare->command release];
+                        spare->command = nil;
+                        if (!failed) {
+                            spare->copyTo(bitmap);
+                            displayed = spare->serial;
+                        }
+                        return !failed;
+                    }
                 } else failed = true;
             }
             return newest != nullptr;

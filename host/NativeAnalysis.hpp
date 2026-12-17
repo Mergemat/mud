@@ -1,6 +1,8 @@
 #pragma once
 #include "Scope.hpp"
-#include <Accelerate/Accelerate.h>
+#if JUCE_MAC
+ #include <Accelerate/Accelerate.h>
+#endif
 #include <memory>
 
 namespace mud::host {
@@ -113,32 +115,79 @@ inline AnalysisLevels levels(const float* left, const float* right, int count) n
 class Transform final {
     static constexpr int order = 12, size = 1 << order;
     static_assert(size == AnalysisFrame::size);
-    FFTSetupD setup = vDSP_create_fftsetupD(order, kFFTRadix2);
     std::array<double, size> re, im, window;
+   #if JUCE_MAC
+    FFTSetupD setup = vDSP_create_fftsetupD(order, kFFTRadix2);
+   #else
+    std::array<double, size / 2> realRoot, imagRoot;
+
+    // Forward, unnormalised radix-2 transform on the editor thread. Keep
+    // the same packed stereo input and power calculation as Accelerate.
+    void forward() noexcept {
+        for (int i = 1, j = 0; i < size; ++i) {
+            int bit = size / 2;
+            while (j & bit) { j ^= bit; bit >>= 1; }
+            j ^= bit;
+            if (i < j) {
+                std::swap(re[i], re[j]);
+                std::swap(im[i], im[j]);
+            }
+        }
+        for (int span = 2; span <= size; span *= 2) {
+            const int half = span / 2, step = size / span;
+            for (int base = 0; base < size; base += span) {
+                for (int j = 0; j < half; ++j) {
+                    const int a = base + j, b = a + half, k = j * step;
+                    const double x = re[b] * realRoot[k] - im[b] * imagRoot[k];
+                    const double y = im[b] * realRoot[k] + re[b] * imagRoot[k];
+                    re[b] = re[a] - x;
+                    im[b] = im[a] - y;
+                    re[a] += x;
+                    im[a] += y;
+                }
+            }
+        }
+    }
+   #endif
 public:
     Transform() noexcept {
+       #if !JUCE_MAC
+        for (int i = 0; i < size / 2; ++i) {
+            const double angle = -6.28318530717958647692 * i / size;
+            realRoot[i] = std::cos(angle);
+            imagRoot[i] = std::sin(angle);
+        }
+       #endif
         for (int i = 0; i < size; ++i) {
             const double w = std::sin(3.14159265358979323846 * (i + 0.5) / size);
             window[i] = w * w;
         }
     }
+   #if JUCE_MAC
     ~Transform() { if (setup) vDSP_destroy_fftsetupD(setup); }
+   #endif
     Transform(const Transform&) = delete;
     Transform& operator=(const Transform&) = delete;
 
     float measure(const AnalysisHistory<0>::Samples& samples, int head, int lane,
                   double rate, AnalysisFrame::Spectrum& output) noexcept {
+       #if JUCE_MAC
         if (!setup) {
             output.fill(AnalysisLevels::floorDb);
             return 0;
         }
+       #endif
         for (int i = 0; i < size; ++i) {
             const int j = (head + i) & (size - 1);
             re[i] = samples[lane][j] * window[i];
             im[i] = samples[lane + 1][j] * window[i];
         }
+       #if JUCE_MAC
         DSPDoubleSplitComplex data { re.data(), im.data() };
         vDSP_fft_zipD(setup, &data, 1, order, FFT_FORWARD);
+       #else
+        forward();
+       #endif
         int peak = 0;
         for (int i = 0; i <= size / 2; ++i) {
             const int j = (size - i) & (size - 1);

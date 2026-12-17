@@ -1,0 +1,98 @@
+cmake_minimum_required(VERSION 3.22)
+project(MUDPortable VERSION 0.1.0 LANGUAGES C CXX)
+
+set(MUD_GENERATED "${CMAKE_CURRENT_LIST_DIR}/../../generated" CACHE PATH "Directory produced by mud emit")
+set(MUD_JUCE "" CACHE PATH "Local JUCE source checkout")
+option(MUD_PORTABLE_TESTS "Build the processor/editor smoke test" OFF)
+option(MUD_VULKAN "Use Vulkan to draw embedded SPIR-V shaders when available" OFF)
+
+foreach(file metadata.json plugin.hpp kernel.hpp)
+    if(NOT EXISTS "${MUD_GENERATED}/${file}")
+        message(FATAL_ERROR "Missing ${file}. Pass -DMUD_GENERATED=/path/to/mud-emit-output")
+    endif()
+endforeach()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${MUD_GENERATED}/metadata.json")
+file(READ "${MUD_GENERATED}/metadata.json" metadata)
+foreach(key name code vendor editor_kind)
+    string(JSON ${key} GET "${metadata}" ${key})
+endforeach()
+if(NOT editor_kind STREQUAL "native")
+    message(FATAL_ERROR "Portable builds require a native TSX editor or the default inspector")
+endif()
+if(NOT name MATCHES "^[a-zA-Z_][a-zA-Z_0-9]*$" OR
+   NOT code MATCHES "^[A-Z][a-zA-Z0-9][a-zA-Z0-9][a-zA-Z0-9]$")
+    message(FATAL_ERROR "Invalid plugin name or four-character plugin code")
+endif()
+string(JSON midi ERROR_VARIABLE missing GET "${metadata}" midi)
+if(missing)
+    set(midi OFF)
+endif()
+
+if(MUD_JUCE)
+    add_subdirectory("${MUD_JUCE}" juce EXCLUDE_FROM_ALL)
+else()
+    find_package(JUCE CONFIG REQUIRED)
+endif()
+
+set_property(DIRECTORY PROPERTY JUCE_COMPANY_NAME "${vendor}")
+juce_add_plugin(MUDProduct
+    BUNDLE_ID "dev.wavelang.fx.${code}"
+    PLUGIN_MANUFACTURER_CODE Wave
+    PLUGIN_CODE "${code}"
+    PRODUCT_NAME "${name}"
+    FORMATS VST3 Standalone
+    VST3_CATEGORIES Fx
+    NEEDS_MIDI_INPUT ${midi}
+    NEEDS_WEB_BROWSER FALSE
+    NEEDS_CURL FALSE
+    EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+    COPY_PLUGIN_AFTER_BUILD FALSE)
+
+target_sources(MUDProduct PRIVATE ../MUDHost.cpp)
+target_compile_features(MUDProduct PUBLIC cxx_std_17)
+target_include_directories(MUDProduct PRIVATE "${MUD_GENERATED}")
+target_compile_definitions(MUDProduct PUBLIC
+    JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0
+    JUCE_USE_FLAC=0 JUCE_USE_OGGVORBIS=0)
+target_link_libraries(MUDProduct
+    PRIVATE juce::juce_audio_utils juce::juce_gui_extra
+    PUBLIC juce::juce_recommended_config_flags)
+if(MSVC)
+    target_compile_options(MUDProduct PRIVATE /utf-8 /bigobj)
+else()
+    set_source_files_properties(../MUDHost.cpp PROPERTIES COMPILE_OPTIONS
+        "-fno-math-errno;-fno-trapping-math;-ffp-contract=on")
+endif()
+if(APPLE)
+    target_link_libraries(MUDProduct PRIVATE "-framework Accelerate")
+elseif(MUD_VULKAN)
+    find_package(Vulkan QUIET)
+    if(Vulkan_FOUND)
+        target_link_libraries(MUDProduct PRIVATE Vulkan::Vulkan)
+        target_compile_definitions(MUDProduct PRIVATE MUD_SHADER=1 MUD_VULKAN=1)
+    else()
+        message(WARNING "Vulkan development files unavailable. Drawing fallback colors.")
+    endif()
+endif()
+
+if(MUD_PORTABLE_TESTS)
+    enable_testing()
+    add_executable(MUDSmoke ../../verification/portable/Smoke.cpp)
+    target_include_directories(MUDSmoke PRIVATE "${MUD_GENERATED}")
+    target_compile_features(MUDSmoke PRIVATE cxx_std_17)
+    target_compile_definitions(MUDSmoke PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1
+        JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
+    target_link_libraries(MUDSmoke PRIVATE juce::juce_audio_processors)
+    add_dependencies(MUDSmoke MUDProduct_VST3)
+    add_test(NAME processor_editor COMMAND MUDSmoke
+        "$<TARGET_GENEX_EVAL:MUDProduct_VST3,$<TARGET_PROPERTY:MUDProduct_VST3,JUCE_PLUGIN_ARTEFACT_FILE>>"
+        "${name}")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(MUDAnalysis ../../verification/analysis/check.cpp ../CallbackProbe.cpp)
+        target_include_directories(MUDAnalysis PRIVATE ..)
+        target_compile_features(MUDAnalysis PRIVATE cxx_std_17)
+        target_compile_definitions(MUDAnalysis PRIVATE JUCE_USE_CURL=0)
+        target_link_libraries(MUDAnalysis PRIVATE juce::juce_core)
+        add_test(NAME analysis COMMAND MUDAnalysis)
+    endif()
+endif()

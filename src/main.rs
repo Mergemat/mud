@@ -6,12 +6,15 @@ mod describe;
 mod experiments;
 mod guide;
 mod listening;
+mod movie;
 mod native;
 mod plots;
+mod portable;
 mod product;
 mod project;
 mod protocol;
 mod query;
+mod rehearsal;
 mod sdk;
 mod text;
 mod verify;
@@ -39,7 +42,7 @@ Start     guide [syntax|dsp|spectral|ui|audio|topics|TERM]   describe COMMAND [F
 Source    check   inspect   symbols   graph   affected   references   edit
 Audio     generate   render   audition   listen   focus   analyze   spectrum   spectrogram
           response   harmonics   compare   probe   sweep   decay   test   bench
-Product   snapshot   web   build   validate   ui
+Product   snapshot   web   build   validate   rehearse   portable   ui
 Tools     serve   mcp   lsp
 
 mud init Glow   →   cd Glow   →   mud audition Glow.mud   →   mud build Glow.mud\nUse probe to tune frequencies, sweep for control ranges, validate for built products.
@@ -127,11 +130,29 @@ enum Action {
         #[arg(long, default_value = "out/generated")]
         out: PathBuf,
     },
-    /// Package VST3, Audio Unit and standalone app on macOS
+    /// Export a CMake project for desktop VST3 and standalone builds
+    Portable {
+        file: PathBuf,
+        #[arg(long, default_value = "out/portable")]
+        out: PathBuf,
+    },
+    /// Build VST3 and standalone, plus AU on macOS
     Build {
         file: PathBuf,
         #[arg(long, default_value = "dist")]
         out: PathBuf,
+    },
+    /// Run a scripted native VST3 session and capture frames and sound on macOS
+    Rehearse {
+        file: PathBuf,
+        #[command(flatten)]
+        options: rehearsal::Rehearsal,
+        /// Build the products from source before capture
+        #[arg(long)]
+        build: bool,
+        /// Encode a QuickTime movie with processed audio (requires --duration)
+        #[arg(long, value_name = "FILE.mov")]
+        movie: Option<PathBuf>,
     },
     /// Check the local VST3 and AU or an offline WebAudio export against the source
     Validate {
@@ -487,6 +508,9 @@ fn protect_editor(c: &compiler::Compiled, out: &Path) -> Result<()> {
     for script in c.scripts.iter().filter(|s| s.is_absolute()) {
         protect(script, out)?;
     }
+    for model in &c.models {
+        protect(&model.path, out)?;
+    }
     for input in &c.view_dependencies {
         protect(input, out)?;
     }
@@ -773,8 +797,43 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             product::emit(&c, out, &project::vendor(file)?)?;
             json!({"name":c.name,"dir":out,"files":["kernel.hpp","metadata.json","plugin.hpp","editor.html"]})
         }
+        Portable { file, out } => {
+            portable::export(&compiler::compile(file)?, out, &project::vendor(file)?)?
+        }
+        Build { file, out } if !cfg!(target_os = "macos") => {
+            portable::build(&compiler::compile(file)?, out, &project::vendor(file)?)?
+        }
         Build { file, out } => {
             product::build(&compiler::compile(file)?, out, &project::vendor(file)?)?
+        }
+        Rehearse {
+            file,
+            options,
+            build,
+            movie,
+        } => {
+            for path in options.script.iter().chain(options.input.iter()) {
+                display.protect_input(path)?;
+            }
+            let c = compiler::compile(file)?;
+            let vendor = project::vendor(file)?;
+            if let Some(path) = movie {
+                ensure!(
+                    options.duration > 0.0
+                        && !path.exists()
+                        && path.extension().is_some_and(|x| x == "mov"),
+                    "--movie requires a new .mov file and positive --duration"
+                );
+            }
+            if *build {
+                product::build(&c, &options.out, &vendor)?;
+            }
+            let mut report = rehearsal::run(&c, options, &vendor)?;
+            if let Some(path) = movie {
+                movie::encode(options, path)?;
+                report["movie"] = json!(path);
+            }
+            report
         }
         Validate { file, options } => {
             product::validate(&compiler::compile(file)?, options, &project::vendor(file)?)?

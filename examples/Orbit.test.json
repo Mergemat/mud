@@ -1,0 +1,9 @@
+[
+  {
+    "name": "Dry endpoint keeps gain and alignment while drive moves",
+    "signal": "sine", "freq": 375, "amp": 0.5, "rate": 48000, "seconds": 0.5,
+    "set": ["mix=0"], "at": ["0.1:drive=20","0.3:drive=4"], "align": true,
+    "expect": {"latency_samples": [72,72], "faults": [0,0]},
+    "windows": [{"start": 0.05, "end": 0.45, "bands": [{"hz": [350,400], "gain_db": [-0.01,0.01]}]}]
+  }
+]

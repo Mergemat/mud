@@ -1,0 +1,8 @@
+[
+  {"at":0.15,"type":"drag","x":272,"y":156,"dx":270,"dy":102,"duration":0.4},
+  {"at":0.6,"type":"expect","id":"drive","value":18},
+  {"at":0.6,"type":"expect","id":"mix","value":0.25},
+  {"at":1.1,"type":"drag","x":542,"y":258,"dx":-135,"dy":-128,"duration":0.45},
+  {"at":1.6,"type":"expect","id":"drive","value":13},
+  {"at":1.6,"type":"expect","id":"mix","value":0.75}
+]

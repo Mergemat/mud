@@ -431,6 +431,28 @@ pub fn format(action: &Action, v: &Value) -> String {
             s("after"),
             s("affected")
         ),
+        Portable { .. } => format!("{}  {}  {}", s("name"), path(&v["dir"]), s("configure")),
+        Rehearse { .. } => {
+            let mut out = format!(
+                "{}  native {}×{}  {} frames at {} fps  {}",
+                s("name"),
+                s("width"),
+                s("height"),
+                s("frames"),
+                s("fps"),
+                path(&v["capture"])
+            );
+            if let Some(draws) = v.get("metal_draws") {
+                out.push_str(&format!("  {draws} Metal draws"));
+            }
+            if let Some(movie) = v.get("movie") {
+                out.push_str(&format!("\n{}", path(movie)));
+            }
+            if let Some(diff) = v.get("comparison") {
+                out.push_str(&format!("  {} changed pixels", diff["changed_pixels"]));
+            }
+            out
+        }
         Validate { .. } => {
             let mut out = format!(
                 "{}  {} Hz  {} frames  latency {} samples  {} controls",

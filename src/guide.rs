@@ -60,7 +60,7 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
                     "{}  {}",
                     name.trim_end_matches(".md"),
                     sections(doc)
-                        .map(|(title, _)| title)
+                        .map(|(title, _)| title.trim_start_matches("MUD."))
                         .collect::<Vec<_>>()
                         .join(",")
                 )
@@ -74,7 +74,10 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
     let preferred = match key.as_str() {
         "native" | "native ui" | "editor" | "ui view" => "View",
         "jsx" | "tsx" | "panel" | "drag" | "rotary" | "knob" | "dial" => "TSX",
-        "metal" | "gpu" => "Shader",
+        "metal" | "gpu" | "wgsl" | "webgpu" | "vulkan" => "Shader",
+        "physics" | "animation" | "canvas2d" | "behavior" => "Canvas",
+        "rehearsal" | "movie" | "record" => "Rehearse",
+        "neural" | "models" | "ai" | "gru" | "lstm" => "Model",
         "component" | "css" | "typescript" => "Components",
         "readout" | "waveform" | "observation" | "analysis block" => "Signals UI",
         "a/b" | "ab" | "undo" | "redo" | "action" => "Actions",
@@ -88,7 +91,7 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
             "Oversampling"
         }
         "tail" | "tails" | "trim-tail" | "trim_tail" | "trim tail" => "Echo tails",
-        "canvas" | "layout" | "sizes" => "Layouts",
+        "layout" | "sizes" => "Layouts",
         "hz" | "ms" | "db" | "float" | "bool" => "Units",
         "param" | "params" | "parameter" => "Parameter labels",
         "truepeak" | "true peak" | "true_peak_dbtp" | "dbtp" | "rms" => "Loudness",

@@ -68,8 +68,16 @@ impl Assets<'_> {
         if self.shaders > 4 {
             return Err(at.error("limit of 4 Shader elements per view"));
         }
-        let path = self.local(at, name, "metal")?;
-        read_limited(&path, 128 * 1024, "Metal source exceeds 128 KiB")
+        let ext = match Path::new(name).extension().and_then(|x| x.to_str()) {
+            Some(ext @ ("metal" | "wgsl")) => ext,
+            _ => return Err(at.error("expected a relative .metal or .wgsl file")),
+        };
+        let path = self.local(at, name, ext)?;
+        let text = read_limited(&path, 128 * 1024, "shader source exceeds 128 KiB")?;
+        if ext == "metal" && text.starts_with(super::shader::MSL_HEADER) {
+            return Err(at.error("reserved generated shader header"));
+        }
+        Ok(text)
     }
 }
 

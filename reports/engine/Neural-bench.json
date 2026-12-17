@@ -1,0 +1,42 @@
+{
+  "automated": true,
+  "block": 128,
+  "bpm": null,
+  "cache_hit": true,
+  "callback_ns": {
+    "max": 121167,
+    "mean": 32129.1342,
+    "min": 29833,
+    "p50": 31791,
+    "p95": 33458,
+    "p99": 43125,
+    "p999": 73042
+  },
+  "checksum": 5.450258920012857,
+  "compile_ns": {
+    "max": 148417,
+    "mean": 77918.8,
+    "min": 74708,
+    "p50": 75250,
+    "p95": 89834,
+    "p99": 112500,
+    "p999": 148417
+  },
+  "deadline_misses": 0,
+  "deadline_ns": 2666666.6666666665,
+  "faults": 0,
+  "iterations": 20000,
+  "kernel_hash": "7213994ee7e2c02ecf367524f20789e5e13beddfc7c1382ff620e553602c1609",
+  "max_budget_pct": 4.543762500000001,
+  "mean_budget_pct": 1.2048425325,
+  "name": "Neural",
+  "native_load_ms": 0.310625,
+  "ns_per_stereo_frame": 251.0088609375,
+  "ok": true,
+  "p999_budget_pct": 2.739075,
+  "prepare_us": 0.291,
+  "rate": 48000,
+  "realtime_x": 82.9983979669974,
+  "scope": "in-process stereo kernel only",
+  "warmup_blocks": 750
+}

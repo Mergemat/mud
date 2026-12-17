@@ -2,9 +2,9 @@
 
 ## View
 
-The processor owns sound. Native views use a static TSX subset. MUD compiles components to a scene. No JS, React, npm or WebKit in the packaged native editor. Omit the view for automatic dials.
+The processor owns sound. Native views use compiled TSX. Use `mud guide Canvas` for frame, drawing and event callbacks in the same file. MUD compiles components to a scene. No JS, React, npm or WebKit in the packaged native editor. Omit the view for automatic dials.
 
-Start with `mud new View.tsx` and add `view "View.tsx";` inside the plugin. Match the starter's `params.amount` to your parameter ID. Run `mud check Name.mud`. Use `mud guide TSX` for components, `mud guide Signals UI` for measurements and `mud guide Shader` for Metal.
+Start with `mud new View.tsx` and add `view "View.tsx";` inside the plugin. Match the starter's `params.amount` to your parameter ID. Run `mud check Name.mud`. Use `mud guide TSX` for components, `mud guide Signals UI` for measurements and `mud guide Shader` for WGSL or Metal.
 
 `mud snapshot Name.mud --time 1.25` tests the browser preview. For actual AU and VST3 images run `mud build Name.mud` then `mud validate Name.mud --editor --capture out/native`. For a custom browser document use an explicit HTML view and `mud guide API`.
 
@@ -34,7 +34,7 @@ function Knob({ p, title }: { p: Param; title: string }) {
 }
 ```
 
-Use `<Knob p={params.drive} title="Drive" />` inside Panel. CSS example `.label { width: 80px; height: 24px; color: #fafafa; }`. Props accept number, string, Param or Analysis. Use static literals or references. No hooks, event handlers or executable expressions. `mud ui Name.mud --out MUD.d.ts` writes project types for TSX. Use TypeScript options jsx preserve and lib ES2022 without DOM. MUD checks references, geometry and local assets.
+Use `<Knob p={params.drive} title="Drive" />` inside Panel. CSS example `.label { width: 80px; height: 24px; color: #fafafa; }`. Props accept number, string, Param or Analysis. Use static literals or references. Pass named Canvas handlers. No hooks or inline expressions. `mud ui Name.mud --out MUD.d.ts` writes project types for TSX. Use TypeScript options jsx preserve and lib ES2022 without DOM. MUD checks references, geometry and local assets.
 
 ## Signals UI
 
@@ -62,17 +62,36 @@ Use Action around your own button art. Names are saveA, saveB, recallA, recallB,
 
 These are editor operations. They edit the same host parameters as dials. Host automation never creates undo steps. A/B and bounded undo history are stored per native plugin instance in session state. The web preview keeps them for the page lifetime. Use `mud guide quality` for selectable oversampling.
 
-## Shader
+## Canvas
 
-`<Shader src="Glow.metal" width={400} height={220} fill="#221c33" />` places an audio-reactive Metal layer. Source a local file beside your view.
+In View.tsx put editor state and handlers beside your components.
 
-```metal
-float4 mud(float2 uv, constant MUD& u) {
-    return float4(uv, .5 + .5 * sin(u.time), 1.);
+```tsx
+let x = 20;
+function move(c: Canvas2D) {
+    if (c.down) { x = c.x; c.set(params.mix,x/c.width); }
+}
+function paint(c: Canvas2D) {
+    c.color(1,0.4,0.2,1);
+    c.beginPath();
+    c.circle(x,c.height/2,12);
+    c.fill();
 }
 ```
 
-Use u.resolution, u.time in seconds, u.rate, u.live, u.params[i] normalized in declaration order and u.input[i], u.output[i], u.delta[i] in dB for bins 0..2048 of a 4096-point transform. Top-left UV, straight RGBA. Build on a Metal Mac for shader diagnostics. Use `validate --editor --capture DIR` for native images. Browser previews show the fill. Only build and run trusted source.
+Inside Panel use `<Canvas width={400} height={200} label="Mix" onDraw={paint} onPointerMove={move} onPointerDown={move}/>`. onDraw reads state. onFrame updates it using c.dt in seconds. onPointerUp, onDoubleClick, onWheel and onKeyDown also accept named callbacks. Use numbers, fixed Float32Array buffers, Math, braced if, constant for loops and semicolons. Run `mud ui Name.mud --out MUD.d.ts` for the complete Canvas2D API. See `mud guide rehearse` for live tests.
+
+## Shader
+
+`<Shader src="Orb.wgsl" width={400} height={220} fill="#221c33" />` places a local WGSL fragment program in your view.
+
+```wgsl
+fn mud(uv: vec2f) -> vec4f {
+    return vec4f(uv,0.5 + 0.5 * sin(u.time),1.0);
+}
+```
+
+Use u.resolution, u.time in seconds, u.rate, u.live, u.params[i] normalized in declaration order and u.input[i], u.output[i], u.delta[i] in dB for bins 0..2048 of a 4096-point transform. Top-left UV, straight RGBA. MUD targets Metal, WebGPU and optional Vulkan. WebGPU needs a secure context and a capable browser. Metal-only .metal sources and missing browser GPUs use fill in web previews. Run `mud rehearse FILE --build --capture out/take` for a real Mac VST3 image with verified Metal draws. Run only trusted code.
 
 ## API
 

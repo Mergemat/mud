@@ -2,6 +2,7 @@ use super::{Scalar, source::Cursor, style};
 use anyhow::Result;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[derive(Clone)]
 pub(super) enum Expr {
     Literal(Scalar),
     Reference(String),
@@ -25,6 +26,7 @@ pub(super) struct Module {
     pub imports: Vec<(usize, String)>,
     pub functions: BTreeMap<String, Function>,
     pub root: String,
+    pub program: super::behavior::Program,
 }
 
 impl Cursor<'_> {
@@ -42,7 +44,7 @@ impl Cursor<'_> {
         Ok(id.to_owned())
     }
 
-    pub fn module(&mut self) -> Result<Module> {
+    pub fn module(&mut self, params: &[super::Param]) -> Result<Module> {
         let mut module = Module::default();
         loop {
             self.skip()?;
@@ -52,6 +54,10 @@ impl Cursor<'_> {
             let at = *self;
             let keyword = self.name()?;
             match keyword {
+                "let" | "const" => {
+                    module.program.field(self, keyword == "let")?;
+                    continue;
+                }
                 "import" => {
                     self.skip()?;
                     if module.imports.len() >= 32 {
@@ -89,6 +95,10 @@ impl Cursor<'_> {
             }
             self.token("(")?;
             self.skip()?;
+            if keyword == "function" && !self.rest().starts_with(['{', ')']) {
+                module.program.handler(self, name, params)?;
+                continue;
+            }
             let mut args = BTreeMap::new();
             if self.eat("{") {
                 let mut ids = BTreeSet::new();

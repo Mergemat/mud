@@ -1,10 +1,13 @@
 # MUD 0.1
 
 MUD is a language for building mono and stereo audio effects. The author
-defines the controls and writes the signal equations. A separate HTML file
-can replace the generated parameter controls. The same source produces an
-offline processor, macOS AU and VST3 plugins, a standalone app and an
-offline Web Audio player.
+defines the controls and writes the signal equations. An optional TSX file controls layout, drawing and interaction.
+The same source produces an offline processor, desktop plugins, a standalone
+app and an offline Web Audio player. A [model](MODELS.md) declaration such
+as `model tone "weights.json";` binds a local trained network to a callable
+function in `process`. Float inputs follow training order. The compiler
+validates shapes and budgets and allocates independent state per expanded
+call site and channel.
 
 ## A complete effect
 
@@ -161,7 +164,7 @@ the audio thread.
 The default editor uses the same native scene machinery as an authored
 `.tsx` file. Native projects reject `script` declarations. Components, layout,
 local CSS and parameter references are resolved at build time. A compiled
-scene contains geometry, drawing primitives, control IDs, optional Metal
+scene contains geometry, drawing primitives, control IDs, optional compiled canvas handlers and shader
 layers and measurement requests. The native host renders it with JUCE
 and binds gestures to the processor's actual parameters. Each instance owns
 its state, including optional A/B slots and bounded edit history.
@@ -176,8 +179,8 @@ quality path. It is a scalar snapshot, independent of the latency-aligned
 history. Do every calculation that affects sound inside the processor.
 Display values never feed DSP. Native processing continues with no editor.
 See [view syntax](NATIVE-SYNTAX.md), [analysis](NATIVE-ANALYSIS.md) and
-[Metal](NATIVE-SHADER.md). The offline browser target renders the scene
-separately and uses a shader's fallback color.
+[canvas handlers](CANVAS.md). [WGSL](WGSL.md) targets Metal, WebGPU and optional Vulkan.
+[Metal-only shaders](NATIVE-SHADER.md) use their declared fallback on the web.
 
 ### Explicit HTML views
 

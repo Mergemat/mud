@@ -1,0 +1,21 @@
+{
+  "at": 0.0,
+  "capture": "dist/studio-final/Orbit-take",
+  "duration": 2.0,
+  "elapsed_ms": 566.731,
+  "events_run": 59,
+  "fps": 30,
+  "frames": 60,
+  "height": 390,
+  "load_ms": 2.968541,
+  "movie": "dist/studio-final/Orbit.mov",
+  "name": "Orbit",
+  "ok": true,
+  "rate": 48000,
+  "receipt": true,
+  "values": {
+    "drive": 13.0,
+    "mix": 0.75
+  },
+  "width": 760
+}

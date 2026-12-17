@@ -1,0 +1,27 @@
+{
+  "at": 0.0,
+  "capture": "dist/studio-final/Orbit-again",
+  "comparison": {
+    "changed_pixels": 0,
+    "failed_frames": 0,
+    "first_difference": null,
+    "max_delta": 0,
+    "tolerance": 0
+  },
+  "duration": 2.0,
+  "elapsed_ms": 580.842,
+  "events_run": 59,
+  "fps": 30,
+  "frames": 60,
+  "height": 390,
+  "load_ms": 3.114833,
+  "name": "Orbit",
+  "ok": true,
+  "rate": 48000,
+  "receipt": true,
+  "values": {
+    "drive": 13.0,
+    "mix": 0.75
+  },
+  "width": 760
+}

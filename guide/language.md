@@ -153,3 +153,18 @@ plugin Bend "Wbnd" {
 Pick factors from 1, 2, 4, 8, 16, 32. `offline 8` is optional and applies to host-reported native bounces. Live changes crossfade with the latency of the highest option. Use fixed rates with `buffer`. Use neither form with `spectral`. `samplerate` follows the active factor.
 
 `Choice` provides named numbers to DSP and `MUD.params`. Use 2–64 ascending values and a named default. Try `mud render Bend.mud --set quality=Eco --at 1:quality=High --align --out wet.wav` or `mud bench Bend.mud --set quality=4`.
+
+## Model
+
+Declare `model tube "weights.json";` inside the plugin, then use `let wet = tube(input);` in process. Pass Float features in training order. Each call site has independent recurrent state per channel. Sample rate and oversampling change the recurrence speed. Test at the training rate first.
+
+Version 1 accepts 1–16 inputs, 1–16 layers up to width 64, one scalar output. Use lowercase linear, tanh, relu, sigmoid, gru or lstm. Simple weights
+
+```json
+{"version":1,"inputs":1,"layers":[
+  {"type":"linear","weight":[[1.5]],"bias":[0]},
+  {"type":"tanh"}
+]}
+```
+
+Use `mud inspect Name.mud --fields models` and `mud bench Name.mud --automate`. Models compile into native and web products. No model service is needed. Use trusted weights and measure deadlines before playback.

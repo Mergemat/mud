@@ -397,3 +397,56 @@ fn metal_sources_are_bounded_utf8_and_stay_in_the_view_directory() {
         );
     }
 }
+
+#[test]
+fn compiled_canvas_separates_input_update_and_paint() {
+    let source = r#"
+        let angle=1;
+        const points=new Float32Array(16);
+        function update(c: Canvas2D) {
+            angle+=c.dt;
+            for(let i=0; i<16; i++) {points[i]=Math.sin(angle+i)*c.get(params.mix);}
+        }
+        function edit(c: Canvas2D) { c.set(params.mix,c.x/c.width); }
+        function draw(c: Canvas2D) {
+            if (c.down) { c.fillRect(1,2,3,4); }
+            c.beginPath();c.moveTo(0,0);c.lineTo(12,points[1]+c.output(3));c.stroke(2);
+        }
+        export default function View(){return <Panel width={80} height={60}>
+            <Canvas width={80} height={60} onFrame={update} onDraw={draw} onPointerDown={edit}/>
+        </Panel>}
+    "#;
+    let scene = view(source, "").unwrap();
+    assert_eq!(scene["canvasFFT"], true);
+    assert_eq!(scene["nodes"][0]["onDraw"], 3.0);
+    assert!(
+        scene["cpp"]
+            .as_str()
+            .unwrap()
+            .contains("std::array<float,16>")
+    );
+    assert!(
+        scene["js"]
+            .as_str()
+            .unwrap()
+            .contains("new Float32Array(16)")
+    );
+    for (a, b) in [
+        ("onDraw={draw}", "onDraw={edit}"),
+        ("onFrame={update}", "onFrame={draw}"),
+        ("onFrame={update}", "onFrame={edit}"),
+        ("onDraw={draw}", "onDraw={42}"),
+        ("onDraw={draw}", "onDraw={missing}"),
+        ("params.mix", "params.missing"),
+        ("c.output(3)", "c.output()"),
+        ("angle+=c.dt;", "eval(1);"),
+        ("angle+=c.dt;", "while(true) {}"),
+        ("Float32Array(16)", "Float32Array(9999999)"),
+        ("i<16", "i<1000000"),
+        ("i<16", "i<c.width"),
+        ("points[i]", "i"),
+        ("Math.sin", "Math.unknown"),
+    ] {
+        assert!(view(&source.replace(a, b), "").is_err(), "{a} -> {b}");
+    }
+}

@@ -93,3 +93,21 @@ The stock player renders from reset with latency removed and source length prese
 In a transport, call `parent.MUDPlayer.download()` on click or `await parent.MUDPlayer.render()` for a Blob. For echoes pass `{tail: 12, trimTail: -90}` to either. Round tail seconds to the nearest frame (half up) before checking the cap. The tail must add at least one frame. Trim finds the last sample above −90 dBFS in either channel. It keeps up to another 250 ms. Omit `trimTail` for fixed length.
 
 CLI equivalent `mud render Name.mud --input loop.wav --align --tail 12 --trim-tail -90 --out wet.wav`. Match `--set` and `--bpm`.
+
+## Rehearse
+
+`mud rehearse Name.mud --build --capture out/take --at 0.5 --duration 1 --movie out/demo.mov` records the native Mac VST3 in a private host. Use fresh paths. Omit --build for an unchanged build. Omit --movie and --duration for one PNG. Read 000000.png and manifest.json with control bounds, text, time and state. Check audio.wav for sequences. Use --input file.wav or --signal sine --hz 750, --size 760x390, --set mix=0.5 and --fps 30.
+
+Use --script events.json. Times are seconds. Example for a mix control
+
+```json
+[{"at":0.1,"type":"drag","target":"mix","dy":-30,"duration":0.2},
+ {"at":0.4,"type":"set","id":"mix","value":0.5},
+ {"at":0.4,"type":"expect","id":"mix","value":0.5}]
+```
+
+Repeat with --baseline out/take --capture out/next. A mismatch saves difference.png. Use `mud validate Name.mud --editor` for both AU and VST3.
+
+## Portable
+
+`mud portable Name.mud --out out/project` creates a CMake project for VST3 and standalone. Use a fresh directory. Run the commands printed in the exported README with a local JUCE 8 source path. Linux arm64 has been tested. Windows needs validation. Use WGSL for shaders and enable Vulkan on the destination. Use `mud build Name.mud` for a local build. On Linux set MUD_JUCE or install a JUCE 8 CMake package.

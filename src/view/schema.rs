@@ -14,6 +14,9 @@ fn allowed(tag: &str) -> Option<&'static str> {
         "Action" => "action",
         "Dial" => "bind color stroke strokeWidth fill endColor",
         "Path" => "d stroke strokeWidth fill",
+        "Canvas" => {
+            "label id onDraw onFrame onPointerDown onPointerMove onPointerUp onDoubleClick onWheel onKeyDown"
+        }
         "Shader" => "src fill",
         "Spectrum" => "source color strokeWidth fill minHz maxHz minDb maxDb",
         "Waveform" => "source color strokeWidth channel",
@@ -114,6 +117,15 @@ pub(super) fn check_value(at: Cursor<'_>, key: &str, value: &Scalar) -> Result<(
             }
             true
         }
+        "onDraw" | "onFrame" | "onPointerDown" | "onPointerMove" | "onPointerUp"
+        | "onDoubleClick" | "onWheel" | "onKeyDown" => (1.0..=64.0).contains(&n),
+        "id" => {
+            matches!(value, Scalar::Text(_))
+                && !text.is_empty()
+                && text.len() <= 64
+                && text.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        }
+        "label" => matches!(value, Scalar::Text(_)) && !text.trim().is_empty() && text.len() <= 256,
         "src" | "text" | "fontFamily" | "suffix" => {
             matches!(value, Scalar::Text(_)) && text.len() <= 4096
         }
@@ -166,6 +178,7 @@ pub(super) fn validate(at: Cursor<'_>, tag: &str, props: &Props, children: bool)
         "Text" => require("text")?,
         "Value" | "Dial" | "Drag" => require("bind")?,
         "Path" => require("d")?,
+        "Canvas" => require("onDraw")?,
         "Shader" => require("src")?,
         "Action" => require("action")?,
         "Spectrum" | "Spectrogram" | "Waveform" | "Readout" => {

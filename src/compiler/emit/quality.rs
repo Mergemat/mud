@@ -26,6 +26,9 @@ pub(super) fn voice(out: &mut String, p: &Program) {
         (void)previous;
 "#,
     );
+    if p.hidden > 0 {
+        out.push_str("        std::memcpy(hidden, previous.hidden, sizeof(hidden));\n");
+    }
     for i in 0..p.states.len() {
         writeln!(
             out,

@@ -28,6 +28,7 @@ struct Error {
 
 int run();
 #if MUD_PROBE_EDITOR
+void rehearse(AudioPluginInstance&, const var& job, DynamicObject& result);
 void inspectEditor(AudioPluginInstance&, AudioProcessorParameter*, const var& job,
                    const Buffer& input, DynamicObject& result);
 #endif

@@ -13,6 +13,8 @@ mod instances;
 mod ir;
 mod lexer;
 mod lower;
+mod model;
+pub use model::ModelInfo;
 mod parser;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -53,6 +55,8 @@ pub struct Compiled {
     pub code: String,
     pub params: Vec<Param>,
     pub observations: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<ModelInfo>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub analysis: std::collections::BTreeMap<String, analysis::Binding>,
     #[serde(skip)]
@@ -190,6 +194,7 @@ fn finish(ast: ast::Plugin) -> Result<Compiled> {
         fft_size: ir.fft_size,
         params: ir.params,
         observations: ir.observations,
+        models: ir.models.iter().map(|m| m.info.clone()).collect(),
         scripts: ast.scripts,
         analysis: plan.bindings,
         scene: plan.scene,

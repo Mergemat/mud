@@ -372,6 +372,7 @@
 
   const transparent = '#00000000';
   const layers = [];
+  const program = window.MUDProgram?.();
   let needsAudio = false, needsSpectrum = false, needsTaps = false;
   for (const node of nodes) {
     const n = {
@@ -398,6 +399,13 @@
       if (n.type === 'Waveform') needsAudio = true;
       else needsSpectrum = true;
       draw = n.type === 'Spectrogram' ? spectrogram(n) : () => plot(n);
+    } else if (n.type === 'Canvas') {
+      needsAudio ||= scene.canvasAudio;
+      needsSpectrum ||= scene.canvasFFT;
+      draw = window.MUDCanvas(n, ctx, target, program, invalidate, reading, () => ({audio, spectrum}));
+    } else if (n.type === 'Shader' && n.wgsl) {
+      needsAudio = needsSpectrum = true;
+      draw = window.MUDWGSL(n, ctx, invalidate, () => spectrum, reading);
     } else draw = shapeLayer(n, p);
     layers.push({x: n.x, y: n.y, draw});
   }

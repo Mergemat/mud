@@ -130,6 +130,14 @@ fn help(name: &str) -> (&'static str, &'static str) {
             "WAV [--period-ms 410 --start-ms 400] [--plot echoes.png]",
             "Use render FILE --signal impulse --tail 5 --out echoes.wav first. Crossings measure remaining captured energy after onset. A known repeat interval gives RMS, stereo balance R−L, crest and centroid per repeat. --start-ms counts from file start. Fields periods.0.balance_db, periods.1.centroid_hz. Fields regular_spacing_ms, crossings.db60.elapsed_ms, events.0.channel, tail.rms_dbfs, warnings. Retriggered peaks are heuristic. For room or delay timing use a clean impulse.",
         ),
+        "portable" => (
+            "FILE --out out/portable",
+            "Export standalone CMake sources for VST3 and desktop app. Use a fresh directory. Requires local JUCE 8 or a JUCE package at build time. See mud guide portable.",
+        ),
+        "rehearse" => (
+            "FILE --build --capture out/take --at 1 --duration 2 --movie out/demo.mov",
+            "macOS native VST3. Fresh folder for numbered PNGs, manifest and processed WAV. Omit --duration for one image. Use --script events.json for timed input, --baseline DIR to compare frames, --size 900x560 or --set drive=6. Run mud guide rehearsal for a script.",
+        ),
         "validate" => (
             "FILE [--out dist --editor [--capture DIR] | --web Name.html [--play | --timeline check.js]]",
             "Checks local VST3 and AU identity, controls, latency, bypass, state and audio against the kernel at 48 kHz. Tempo defaults to 120 BPM. --editor checks automation and reopen. --capture DIR saves native PNGs. Fields vst3.max_abs, au.receipt, au.editor. --web checks embedded WASM and aligned bypass in Node. Match mud web --bpm, including omission. Fields max_abs, rms, bypass_max_abs. Add --play for trusted HTML to test controls, spectra and WAV import/export in muted WebKit. Save WAV vs native: playback.export.max_abs. --script test.js runs at frame 45056 and returns playback.script, playback.checkpoint.rms_dbfs. Use --timeline test.js and await MUDTest.advance() for moving meters. See mud guide timeline.",

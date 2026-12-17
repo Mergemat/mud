@@ -1,0 +1,13 @@
+[
+  {"type":"click","x":326,"y":194},
+  {"type":"expect","id":"drive","value":10},
+  {"type":"expect","id":"mix","value":0.5},
+  {"at":0.02,"type":"scroll","x":326,"y":194,"dy":1},
+  {"at":0.02,"type":"expect","id":"drive","value":13},
+  {"at":0.03,"type":"drag","x":326,"y":194,"dx":108,"dy":-64,"duration":0.10},
+  {"at":0.14,"type":"expect","id":"drive","value":14},
+  {"at":0.14,"type":"expect","id":"mix","value":0.75},
+  {"at":0.25,"type":"click","x":326,"y":194,"clicks":2},
+  {"at":0.25,"type":"expect","id":"drive","value":8},
+  {"at":0.25,"type":"expect","id":"mix","value":0.65}
+]

@@ -35,6 +35,8 @@ CASES = [
     ("inspect Drive.mud", ""),
     ("inspect Keyed.mud", ""),
     ("inspect Workshop.mud", ""),
+    ("inspect Neural.mud", "model"),
+    ("portable Orbit.mud --out cmake", ""),
     ("check Keyed.mud", ""),
     ("symbols Filter.mud", ""),
     ("graph Filter.mud", ""),
@@ -221,6 +223,12 @@ def catalog(mud, fixtures, exercise=False):
     for title in ("Silt", "Strata"):
         report = ROOT / "reports" / "native" / (title + ".json")
         add("validate", json.loads(report.read_text()), "--editor")
+    for key, hint in (("Orbit", "--movie"), ("Orbit-repeat", "--baseline"), ("Prism", "")):
+        record = json.loads((ROOT / "reports" / "engine" / (key+".json")).read_text())
+        if not hint:
+            record.pop("movie", None)
+        record.pop("values", None)  # parameter IDs are specific to the example
+        add("rehearse", record, hint)
     groups = {}
     for (op, path), (kind, hint) in sorted(output.items()):
         groups.setdefault((op, kind, hint), []).append(path)

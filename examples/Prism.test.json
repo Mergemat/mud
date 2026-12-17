@@ -1,0 +1,15 @@
+[
+  {
+    "name": "Three reflections arrive at half, three quarters and full time",
+    "signal": "impulse", "rate": 48000, "amp": 0.5, "seconds": 0.4,
+    "set": ["time=320", "feedback=0", "mix=1"],
+    "expect": {"faults": [0,0]},
+    "windows": [
+      {"start": 0, "end": 0.155, "expect": {"peak": [0,0]}},
+      {"start": 0.155, "end": 0.165, "expect": {"peak": [0.249,0.251]}},
+      {"start": 0.235, "end": 0.245, "expect": {"peak": [0.249,0.251]}},
+      {"start": 0.315, "end": 0.325, "expect": {"peak": [0.149,0.151]}},
+      {"start": 0.33, "end": 0.4, "expect": {"peak": [0,0]}}
+    ]
+  }
+]

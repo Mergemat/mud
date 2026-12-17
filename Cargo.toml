@@ -25,6 +25,7 @@ ebur128 = "0.1"
 tempfile = "3"
 base64 = "0.22"
 resvg = {version = "0.46", default-features = false, features = ["text", "raster-images", "system-fonts"]}
+naga = { version = "31.0.1", default-features = false, features = ["wgsl-in", "msl-out", "spv-out"] }
 [dev-dependencies]
 proptest = "1"
 

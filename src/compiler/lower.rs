@@ -11,6 +11,7 @@ enum Binding {
     Value(Value),
     Buffer(usize),
     Function(usize),
+    Model(usize, usize),
 }
 type Names = HashMap<String, Binding>;
 
@@ -383,6 +384,22 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
                 program.buffers.push(*ms);
                 (Binding::Buffer(idx), "buffer", "Buffer")
             }
+            Decl::Model { model, .. } => {
+                if spectral {
+                    return Err(name.span.error(
+                        "SPECTRAL",
+                        "sample-by-sample models require a process block",
+                    ));
+                }
+                if builtin(&name.text).is_some() {
+                    return Err(name
+                        .span
+                        .error("RESERVED", "cannot redefine a builtin function"));
+                }
+                let idx = program.models.len();
+                program.models.push(model.clone());
+                (Binding::Model(idx, model.info.inputs), "model", "Float")
+            }
             Decl::Function {
                 args, result, body, ..
             } => {
@@ -500,7 +517,12 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
         );
         let reads_other = context.reads_other;
         let ops = context.ops;
-        program.functions[index].stateful = !cells.is_empty();
+        // Calls into models must be expanded even if the helper has no
+        // scalar state of its own. Assign hidden offsets after expansion.
+        program.functions[index].stateful = !cells.is_empty()
+            || ops
+                .iter()
+                .any(|op| matches!(op, Inst::Def(_, Op::Infer { .. })));
         program.functions[index].cells = cells;
         program.functions[index].uses_bins = uses_bins;
         program.functions[index].reads_other = reads_other;
@@ -713,6 +735,18 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
         &functions.iter().map(|f| f.0).collect::<Vec<_>>(),
     )?;
     super::instances::expand(&mut program, &ast.name.span)?;
+    for inst in &mut program.body {
+        if let Inst::Def(_, Op::Infer { model, offset, .. }) = inst {
+            *offset = program.hidden;
+            program.hidden += program.models[*model].info.state;
+            if program.states.len() + program.hidden > 2048 {
+                return Err(ast.name.span.error(
+                    "STATE_LIMIT",
+                    "expanded program including models exceeds 2048 states per channel",
+                ));
+            }
+        }
+    }
     Ok(program)
 }
 
@@ -726,6 +760,9 @@ fn verify_work(program: &Program, ast: &Plugin, names: &[&Name]) -> Result<()> {
             let mut cost = instructions.len();
             let mut depth = 1;
             for op in instructions {
+                if let Inst::Def(_, Op::Infer { model, .. }) = op {
+                    cost = cost.saturating_add(program.models[*model].cost);
+                }
                 if let Inst::Def(_, Op::Call(index, _)) = op {
                     let (extra, d) = costs[*index]?;
                     cost = cost.saturating_add(extra);
@@ -992,6 +1029,25 @@ impl<'a> Body<'a> {
             return Err(at.error(
                 "MIDI",
                 "use a literal MIDI note or controller number from 0 to 127",
+            ));
+        }
+        if let Some(Binding::Model(model, inputs)) = self.globals.get(name).copied() {
+            arity(inputs)?;
+            self.deps.insert(name.to_owned());
+            let mut values = Vec::with_capacity(inputs);
+            for arg in args {
+                let value = self.expr(arg)?;
+                expect_type(&arg.span, Float, value.ty)?;
+                values.push(value);
+            }
+            return Ok(self.def(
+                Float,
+                Rate::Channel,
+                Op::Infer {
+                    model,
+                    offset: 0,
+                    args: values,
+                },
             ));
         }
         let Some((op, n)) = builtin(name) else {

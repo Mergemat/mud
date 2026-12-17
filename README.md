@@ -1,11 +1,25 @@
 # MUD
 
-MUD is a toolkit for making audio plugins. Design a processor, build a custom editor, audition it in a browser, measure the result and package it for a DAW. A typed language, native compiler, audio lab, editor tools and agent interfaces all work on the same project. MUD targets VST3, AUv2, standalone Mac apps and self-contained WebAssembly players.
+MUD is a toolkit for making audio plugins. Design a processor, build a custom editor, audition it in a browser, measure the result and package it for a DAW. A typed language, native compiler, audio lab, editor tools and agent interfaces all work on the same project. MUD builds VST3, AUv2, standalone apps and self-contained WebAssembly players. See [portable builds](docs/PORTABLE.md) for Linux and the Windows build path.
+
+## Try the native editor loop
+
+From a configured Mac checkout, run the following with a fresh capture directory.
+
+```sh
+./mud rehearse examples/Orbit.mud --build --capture out/take \
+  --script examples/orbit/drag.json --duration 2 --movie out/Orbit.mov
+```
+
+The [rehearsal host](docs/NATIVE-VERIFY.md) loads the actual VST3, moves the XY control, checks both parameter values and writes PNGs, audio, a manifest and a movie. For authoring, try `mud guide canvas`, `mud guide shader` and `mud guide model`.
 
 ## Native editors
 
-Describe the panel in [static TSX and CSS](docs/NATIVE-SYNTAX.md). MUD checks bindings, expands components and packages a native scene. The processor owns sound and parameter state. An [analysis worker](docs/NATIVE-ANALYSIS.md) produces the plots. Native projects have no browser, JavaScript or React runtime in the plugin.
+Describe the panel in [compiled TSX and CSS](docs/NATIVE-SYNTAX.md). MUD checks bindings, expands components and packages a native scene. The processor owns sound and parameter state. An [analysis worker](docs/NATIVE-ANALYSIS.md) produces the plots. Native projects have no browser, JavaScript or React runtime in the plugin.
 
+- [Orbit](examples/orbit/View.tsx) combines spring physics, projected 3D particles and XY gestures in [one TSX file](docs/CANVAS.md).
+- [Prism](examples/prism/View.tsx) uses a single [WGSL shader](docs/WGSL.md) across Metal, WebGPU and Vulkan.
+- [Neural](examples/Neural.mud) embeds a [trained recurrent network](docs/MODELS.md) in the audio kernel.
 - [Silt](examples/Silt.mud) pairs a 4× saturator with a [custom control surface](examples/silt/View.tsx).
 - [Strata](examples/Strata.mud) declares a spectrum, spectrogram, level and correlation. Its [view](examples/strata/View.tsx) contains no FFT code.
 - [Halo](examples/Halo.mud) shows selectable oversampling, undo and redo, a DSP observation and [audio-reactive Metal](examples/halo/Glow.metal).

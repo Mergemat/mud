@@ -107,17 +107,22 @@ inspect	number	-	fft_size latency_samples oversample oversample_offline param_co
 inspect	number	symbol	byte_end byte_start column end_column end_line expr_end expr_start line
 inspect	number[]	-	params.default params.max params.min params.smooth_ms symbols.byte_end symbols.byte_start symbols.column symbols.end_column symbols.end_line symbols.line
 inspect	number[]	Choice	params.0.choices.value
+inspect	number[]	model	models.inputs models.state models.weights
 inspect	object[]	-	params symbols
 inspect	object[]	Choice	params.0.choices
+inspect	object[]	model	models
 inspect	text	-	code editor_kind kernel_hash name oversample_param vendor view
 inspect	text	symbol	expression file kind source type
 inspect	text[]	-	observations params.id params.label params.unit scripts symbols.file symbols.kind symbols.name symbols.type
 inspect	text[]	Choice	params.0.choices.label
+inspect	text[]	model	models.hash models.name models.path
 inspect	text[]	symbol	deps
 listen	number	-	frames rate seconds
 listen	text	-	output
 new	text	-	code name source
 new	text	View.tsx	kind target
+portable	bool	-	vulkan
+portable	text	-	build configure dir name
 probe	array	-	fixed
 probe	bool	-	aligned together
 probe	number	-	block count faults frames input_peak latency_samples rate runs warmup_frames
@@ -131,6 +136,13 @@ probe	value	-	bpm
 references	bool	-	direct
 references	text	-	symbol
 references	text[]	-	dependents
+rehearse	bool	--movie	receipt
+rehearse	number	-	metal_draws
+rehearse	number	--baseline	comparison.changed_pixels comparison.failed_frames comparison.max_delta comparison.tolerance
+rehearse	number	--movie	at duration elapsed_ms events_run fps frames height load_ms rate width
+rehearse	object	--baseline	comparison
+rehearse	text	--movie	capture movie name
+rehearse	value	--baseline	comparison.first_difference
 render	array	-	metrics.dynamics.warnings
 render	bool	-	aligned cache_hit metrics.dynamics.mono_null metrics.dynamics.worst_mono.mono_null
 render	bool	--tail --trim-tail	tail.guard_clipped

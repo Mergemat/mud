@@ -51,6 +51,10 @@ pub(super) struct Plugin {
 }
 
 pub(super) enum Decl {
+    Model {
+        name: Name,
+        model: std::sync::Arc<super::model::Model>,
+    },
     Param {
         name: Name,
         label: Option<Name>,
@@ -79,7 +83,8 @@ pub(super) enum Decl {
 impl Decl {
     pub fn name(&self) -> &Name {
         match self {
-            Decl::Param { name, .. }
+            Decl::Model { name, .. }
+            | Decl::Param { name, .. }
             | Decl::State { name, .. }
             | Decl::Buffer { name, .. }
             | Decl::Function { name, .. } => name,

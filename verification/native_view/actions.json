@@ -1,0 +1,21 @@
+[
+  {"at":0,"type":"expect","id":"mode","value":"Clean"},
+  {"at":0.01,"type":"click","target":"saveA"},
+  {"at":0.02,"type":"drag","x":100,"y":100,"dy":90,"duration":0.1},
+  {"at":0.13,"type":"expect","id":"gainDb","value":-19},
+  {"at":0.14,"type":"key","target":"mode","key":"right"},
+  {"at":0.15,"type":"expect","id":"mode","value":"Dense"},
+  {"at":0.16,"type":"click","target":"recallA"},
+  {"at":0.17,"type":"expect","id":"gainDb","value":-4},
+  {"at":0.18,"type":"expect","id":"mode","value":"Clean"},
+  {"at":0.20,"type":"scroll","target":"gainDb","dy":1},
+  {"at":0.21,"type":"set","id":"gainDb","value":-10},
+  {"at":0.22,"type":"expect","id":"gainDb","value":-10},
+  {"at":0.23,"type":"key","target":"gainDb","key":"enter"},
+  {"at":0.23,"type":"key","target":"entry.gainDb","key":"-"},
+  {"at":0.23,"type":"key","target":"entry.gainDb","key":"9"},
+  {"at":0.23,"type":"key","target":"entry.gainDb","key":"enter"},
+  {"at":0.23,"type":"expect","id":"gainDb","value":-9},
+  {"at":0.24,"type":"click","target":"gainDb","clicks":2},
+  {"at":0.25,"type":"expect","id":"gainDb","value":0}
+]

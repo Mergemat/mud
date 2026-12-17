@@ -1,7 +1,9 @@
 //! Static native editor frontend. Nothing from a view runs at build time.
 //! Layout and component expansion finish before the host sees the scene.
+mod behavior;
 mod parser;
 mod schema;
+mod shader;
 mod source;
 mod style;
 
@@ -53,7 +55,7 @@ pub(crate) fn compile_linked(
     let source = source::read(path, &mut remaining)?;
     let at = Cursor::new(path, &source);
     let mut parser = at;
-    let module = parser.module()?;
+    let module = parser.module(params)?;
     let root = path.canonicalize().map_err(|e| at.error(e))?;
     let dir = root
         .parent()
@@ -89,6 +91,13 @@ pub(crate) fn compile_linked(
         true,
     )?;
     let mut result = json!(scene.panel);
+    if !module.program.handlers.is_empty() {
+        let (native, web) = module.program.code();
+        result["cpp"] = json!(native);
+        result["js"] = json!(web);
+        result["canvasAudio"] = json!(module.program.audio);
+        result["canvasFFT"] = json!(module.program.fft);
+    }
     result["version"] = json!(1);
     result["nodes"] = Value::Array(scene.nodes);
     result["dependencies"] = json!(scene.assets.dependencies);
@@ -160,7 +169,40 @@ impl Scene<'_, '_> {
             ));
         }
         let tag = node.tag.as_str();
-        let mut args = self.resolve(at, &node.props, env)?;
+        let mut args = if tag == "Canvas" {
+            let mut resolved = Props::new();
+            for (k, v) in &node.props {
+                if k.starts_with("on") {
+                    let Expr::Reference(name) = v else {
+                        return Err(at.error("Canvas handlers must reference functions"));
+                    };
+                    let p = &self.module.program;
+                    let Some(&index) = p.handlers.get(name) else {
+                        return Err(at.error(format!(
+                            "unknown handler {name}, declare function {name}(c: Canvas2D)"
+                        )));
+                    };
+                    if k == "onDraw" && p.stateful[index - 1] {
+                        return Err(at.error(
+                            "onDraw must be pure, put state changes in onFrame or input events",
+                        ));
+                    }
+                    if k != "onDraw" && p.draws[index - 1] {
+                        return Err(at.error("draw only inside onDraw"));
+                    }
+                    if k == "onFrame" && p.edits[index - 1] {
+                        return Err(at.error("edit host parameters in input events only"));
+                    }
+                    resolved.insert(k.clone(), Scalar::Number(index as f64));
+                } else {
+                    let arg = BTreeMap::from([(k.clone(), v.clone())]);
+                    resolved.extend(self.resolve(at, &arg, env)?);
+                }
+            }
+            resolved
+        } else {
+            self.resolve(at, &node.props, env)?
+        };
         if let Some(function) = self.module.functions.get(tag) {
             if !node.children.is_empty() || !node.inline.is_empty() {
                 return Err(at.error("local components accept only their declared props"));
@@ -206,10 +248,15 @@ impl Scene<'_, '_> {
             self.panel = props.clone();
         } else if !matches!(tag, "Group" | "Column" | "Row") {
             if let Some(Scalar::Text(file)) = props.remove("src") {
-                props.insert(
-                    "source".into(),
-                    Scalar::Text(self.assets.shader(at, &file)?),
-                );
+                let mut source = self.assets.shader(at, &file)?;
+                if file.ends_with(".wgsl") {
+                    let (metal, web, spirv) =
+                        shader::compile(&self.assets.dir.join(&file), &source)?;
+                    source = metal;
+                    props.insert("spirv".into(), Scalar::Text(spirv));
+                    props.insert("wgsl".into(), Scalar::Text(web));
+                }
+                props.insert("source".into(), Scalar::Text(source));
                 props
                     .entry("fill".into())
                     .or_insert_with(|| Scalar::Text("#00000000".into()));

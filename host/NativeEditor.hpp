@@ -1,7 +1,13 @@
 #pragma once
 #include "NativeActions.hpp"
+#ifdef MUD_CANVAS
+ #include "NativeCanvas.hpp"
+#endif
+#include "NativeRehearsal.hpp"
 #include <sstream>
-#ifdef MUD_SHADER
+#ifdef MUD_VULKAN
+ #include "VulkanShader.hpp"
+#elif defined(MUD_SHADER)
  #include "NativeShader.hpp"
 #endif
 
@@ -287,7 +293,9 @@ struct SceneNode {
         } else if (type == "Spectrogram") {
             if (!n.hasProperty("endColor")) end = fill.interpolatedWith(ink, 0.5f);
         } else if (type == "Shader") {
-#ifdef MUD_SHADER
+#ifdef MUD_VULKAN
+            shader = std::make_unique<NativeShader>(n["spirv"].toString());
+#elif defined(MUD_SHADER)
             shader = std::make_unique<NativeShader>(source);
 #endif
         } else if (type == "Text" || type == "Readout" || type == "Value") {
@@ -511,6 +519,16 @@ public:
             layers.reserve(size_t(nodes->size()));
             for (const auto& n : *nodes) {
                 auto& node = layers.emplace_back(n);
+#ifdef MUD_CANVAS
+                if (node.type=="Canvas") {
+                    auto canvas = std::make_unique<NativeCanvas>(source, actions, program, n, node.bounds);
+                    addAndMakeVisible(*canvas);
+                    canvases.push_back(std::move(canvas));
+                    if (bool(scene["canvasAudio"])) plotBounds = plotBounds.getUnion(node.bounds);
+                    fft |= bool(scene["canvasFFT"]);
+                    continue;
+                }
+#endif
                 if (node.type == "Drag" || node.type == "Dial") {
                     auto control = std::make_unique<SceneControl>(source, actions, node.index, node.bounds);
                     addAndMakeVisible(*control);
@@ -523,7 +541,7 @@ public:
                 } else if (node.type == "Text" || node.type == "Value" || node.type == "Readout") {
                     // layers is reserved for the entire scene before any references escape.
                     auto label = std::make_unique<SceneLabel>(node, [this, &node] {
-                        return node.label(source, analysis ? &analysis->frame() : nullptr);
+                        return node.label(source, currentFrame());
                     });
                     addAndMakeVisible(*label);
                     labels.push_back(std::move(label));
@@ -540,6 +558,10 @@ public:
         setResizable(true, false);
         setResizeLimits(std::max(1, width / 2), std::max(1, height / 2), 3 * width, 3 * height);
         setSize(width, height);
+#ifdef MUD_CANVAS
+        if (!canvases.empty()) startTimerHz(60);
+        else
+#endif
         if (taps || !plotBounds.isEmpty() || std::any_of(watched.begin(), watched.end(), [](bool b) { return b; }))
             startTimer(34);
     }
@@ -565,6 +587,9 @@ public:
             for (auto& item : group)
                 item->setBounds(item->bounds.getIntersection(viewport).transformedBy(transform).toNearestIntEdges());
         };
+#ifdef MUD_CANVAS
+        layout(canvases);
+#endif
         layout(buttons);
         layout(targets);
         layout(labels);
@@ -574,11 +599,23 @@ public:
         g.fillAll(background);
         g.addTransform(transform);
         g.reduceClipRegion(0, 0, width, height);
-        const auto* frame = analysis ? &analysis->frame() : nullptr;
+        const auto* frame = currentFrame();
+#ifdef MUD_CANVAS
+        size_t index=0;
+        for (auto& layer: layers) {
+            if (layer.type=="Canvas") canvases[index++]->render(g);
+            else layer.draw(g,source,frame);
+        }
+#else
         for (auto& layer : layers) layer.draw(g, source, frame);
+#endif
     }
 
 private:
+    const AnalysisFrame* currentFrame() const {
+        if (manual) return &manual->frame();
+        return analysis ? &analysis->frame() : nullptr;
+    }
     void listen(bool active) {
         if (active == visible) return;
         visible = active;
@@ -587,12 +624,26 @@ private:
                 target->finish();
                 target->dismissEntry();
             }
+#ifdef MUD_CANVAS
+            for (auto& canvas:canvases) canvas->stop();
+            lastTick=0;
+#endif
+            if (rehearsing) rehearsal.detach(*this);
+            if (manual) source.spectrum.listen(false);
+            manual.reset();
             analysis.reset();
             return;
         }
+        if (rehearsing) rehearsal.attach(*this);
         if (!plotBounds.isEmpty()) {
-            analysis = std::make_unique<Analyser>(source.spectrum);
-            analysis->demand(true, true, fft, history);
+            if (rehearsing) {
+                manual = std::make_unique<AnalysisStream<Kernel::latencySamples>>();
+                manual->configure(fft, history);
+                source.spectrum.listen(true);
+            } else {
+                analysis = std::make_unique<Analyser>(source.spectrum);
+                analysis->demand(true, true, fft, history);
+            }
             silent = false;
             for (auto& layer : layers) layer.bitmap = {};
         }
@@ -600,6 +651,9 @@ private:
     }
 
     void timerCallback() override {
+        if (!rehearsing) advanceScene();
+    }
+    void advanceScene([[maybe_unused]] bool runFrame = true) {
         listen(presented(*this));
         if (!visible) return;
         Values now {};
@@ -610,7 +664,7 @@ private:
                     handler->notifyAccessibilityEvent(AccessibilityEvent::valueChanged);
         }
         bool changed = previous != now;
-        bool plotsChanged = false;
+        bool plotsChanged = manual && manual->update(source.spectrum, rehearsalTime * 1000.);
         if (analysis && analysis->poll()) {
             const auto& frame = analysis->frame();
             const bool quiet = frame.live && frame.inputLevels.peak <= AnalysisLevels::floorDb
@@ -619,11 +673,21 @@ private:
             silent = quiet;
         }
 #ifdef MUD_SHADER
-        for (auto& layer : layers) {
+        // Offline rendering submits once per requested capture, even when the
+        // audio and input clocks advance at a higher rate.
+        if (!rehearsing) for (auto& layer : layers) {
             if (!layer.shader) continue;
             const auto size = layer.bounds.transformedBy(transform);
-            plotsChanged |= layer.shader->tick(size.getWidth(), size.getHeight(), source.controls, analysis->frame());
+            plotsChanged |= layer.shader->tick(size.getWidth(), size.getHeight(), source.controls, *currentFrame());
         }
+#endif
+#ifdef MUD_CANVAS
+        const auto nowSec = Time::getMillisecondCounterHiRes()*.001;
+        const double step=rehearsing ? rehearsalDelta : lastTick>0 ? std::clamp(nowSec-lastTick,0.,.1) : 0.;
+        lastTick=nowSec;
+        elapsedTime=rehearsing ? rehearsalTime : elapsedTime+step;
+        if (runFrame) for (auto& canvas:canvases) canvas->tick(elapsedTime,step,currentFrame());
+        changed |= !canvases.empty();
 #endif
         if (taps) for (auto& layer : layers) {
             if (layer.source == "tap") {
@@ -637,6 +701,11 @@ private:
     }
 
     Processor& source;
+    friend class NativeRehearsal;
+    NativeRehearsal rehearsal;
+    const bool rehearsing = NativeRehearsal::requested();
+    double rehearsalTime = 0, rehearsalDelta = 0;
+    std::unique_ptr<AnalysisStream<Kernel::latencySamples>> manual;
     using Analyser = NativeAnalysis<Kernel::latencySamples>;
     std::unique_ptr<Analyser> analysis;
     Rectangle<float> plotBounds;
@@ -647,6 +716,11 @@ private:
     Colour background;
     AffineTransform transform;
     NativeActions actions {source};
+#ifdef MUD_CANVAS
+    CanvasProgram program;
+    std::vector<std::unique_ptr<NativeCanvas>> canvases;
+    double lastTick=0, elapsedTime=0;
+#endif
     std::vector<SceneNode> layers;
     std::vector<std::unique_ptr<SceneLabel>> labels;
     std::vector<std::unique_ptr<SceneButton>> buttons;

@@ -46,17 +46,39 @@ pub const WEB: Files = files!(
 pub const WEB_VALIDATE: Files = files!("web/validate.cjs", "web/engine.js");
 pub const VALIDATE: Files = files!(
     "host/check.py",
+    "host/NativeRehearsal.hpp",
+    "host/validate/Rehearsal.hpp",
     "host/build.py",
     "host/validate/CMakeLists.txt",
     "host/validate/Probe.h",
     "host/validate/Editor.mm",
     "host/validate/Probe.cpp"
 );
+pub const PORTABLE: Files = files!(
+    "host/portable/CMakeLists.txt",
+    "host/MUDHost.cpp",
+    "host/NativeEditor.hpp",
+    "host/NativeActions.hpp",
+    "host/NativeAnalysis.hpp",
+    "host/NativeCanvas.hpp",
+    "host/NativeRehearsal.hpp",
+    "host/AnalysisHistory.hpp",
+    "host/Observations.hpp",
+    "host/Scope.hpp",
+    "host/VulkanShader.hpp",
+    "host/ShaderData.hpp",
+    "host/CallbackProbe.cpp",
+    "verification/analysis/check.cpp",
+    "verification/portable/Smoke.cpp",
+);
 const HOST: Files = files!(
+    "host/ShaderData.hpp",
     "host/CMakeLists.txt",
     "host/MUDHost.cpp",
     "host/Scope.hpp",
     "host/NativeEditor.hpp",
+    "host/NativeRehearsal.hpp",
+    "host/NativeCanvas.hpp",
     "host/NativeActions.hpp",
     "host/NativeShader.hpp",
     "host/CheckShader.mm",
@@ -102,7 +124,7 @@ impl Resources {
             _lock: None,
         })
     }
-    fn write(base: &Path, files: Files) -> Result<()> {
+    pub(crate) fn write(base: &Path, files: Files) -> Result<()> {
         use std::io::Write;
         for (name, bytes) in files {
             let path = base.join(name);

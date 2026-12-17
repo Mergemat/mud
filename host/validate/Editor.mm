@@ -2,6 +2,8 @@
 // The host never needs the generated source, a desktop event or an audio device.
 #include "Probe.h"
 #import <AppKit/AppKit.h>
+#import <objc/runtime.h>
+#include "../NativeRehearsal.hpp"
 #import <WebKit/WebKit.h>
 
 // Offline host shell. Never ordered onto a screen, never key, never active.
@@ -169,6 +171,8 @@ struct NativeInspector : HostedEditor {
     std::vector<id> sliders;
     id first = nil;
 };
+
+#include "Rehearsal.hpp"
 
 struct Inspector : HostedEditor {
     Inspector(AudioPluginInstance& owner, const var& job) : HostedEditor(owner, 900, 560) {

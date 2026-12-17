@@ -895,6 +895,18 @@ impl Display {
                     .is_some_and(|f| f.eq_ignore_ascii_case(crate::project::CONFIG)),
                 "mud.json is reserved for project settings. Save results to a different file"
             );
+            // Models are project assets with the same extension as CLI reports.
+            if p.is_file()
+                && p.metadata()?.len() <= 16 * 1024 * 1024
+                && let Ok(data) = serde_json::from_reader::<_, Value>(std::fs::File::open(p)?)
+            {
+                ensure!(
+                    !(data.get("version").is_some()
+                        && data.get("inputs").is_some()
+                        && data["layers"].is_array()),
+                    "--save would overwrite a model asset"
+                );
+            }
             ensure!(
                 p.extension().is_some_and(|e| e == "json"),
                 "--save requires a .json path"

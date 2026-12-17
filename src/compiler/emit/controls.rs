@@ -18,7 +18,7 @@ struct Group<'a> {
 pub(super) fn operands(op: &Op) -> impl Iterator<Item = &Value> {
     let (args, extra) = match op {
         Op::Binary(_, x, y, _) => (std::slice::from_ref(x), Some(y)),
-        Op::Math(_, args) | Op::Call(_, args) => (args.as_slice(), None),
+        Op::Infer { args, .. } | Op::Math(_, args) | Op::Call(_, args) => (args.as_slice(), None),
         Op::Copy(x) | Op::Unary(_, x) | Op::Read(_, x) | Op::BinRead(_, x) | Op::Phase(_, x) => {
             (std::slice::from_ref(x), None)
         }

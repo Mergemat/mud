@@ -3,6 +3,9 @@ use proptest::prelude::*;
 use std::fs;
 use std::process::Command;
 
+#[path = "model_tests.rs"]
+mod model_tests;
+
 fn patch(body: &str) -> String {
     format!("plugin Spec \"W001\" {{ {body} }}")
 }
@@ -676,10 +679,16 @@ fn spectral_bin_boundaries_and_fault_counts() {
 }
 
 fn check_native<const N: usize>(fixtures: [(&str, String); N], suite: &str) {
+    check_headers(
+        fixtures.map(|(name, text)| (name, compile_str(&text).unwrap().header)),
+        suite,
+    );
+}
+
+fn check_headers<const N: usize>(fixtures: [(&str, String); N], suite: &str) {
     let dir = tempfile::tempdir().unwrap();
     let mut cpp = String::new();
-    for (ns, source) in fixtures {
-        let header = compile_str(&source).unwrap().header;
+    for (ns, header) in fixtures {
         let file = format!("{ns}.hpp");
         fs::write(
             dir.path().join(&file),

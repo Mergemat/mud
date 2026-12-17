@@ -45,7 +45,9 @@ impl Expander<'_> {
             match &mut next {
                 Inst::Def(dest, op) => {
                     match op {
-                        Op::Math(_, vs) | Op::Call(_, vs) => vs.iter_mut().for_each(map),
+                        Op::Infer { args: vs, .. } | Op::Math(_, vs) | Op::Call(_, vs) => {
+                            vs.iter_mut().for_each(map)
+                        }
                         Op::Binary(_, x, y, _) => {
                             map(x);
                             map(y);

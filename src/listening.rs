@@ -1,5 +1,5 @@
 //! Native agent-facing listening passes. Audio is never played automatically.
-mod clip;
+pub(crate) mod clip;
 use crate::audio::{MAX_WINDOWS, Window};
 use crate::{Audio, Render, audio, lab, plots, protect};
 use anyhow::{Context, Result, ensure};

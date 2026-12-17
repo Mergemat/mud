@@ -31,7 +31,7 @@ def probe(editor=False):
     src = HERE / "validate"
     sources = [src / "CMakeLists.txt", src / "Probe.h", src / "Probe.cpp"]
     if editor:
-        sources.append(src / "Editor.mm")
+        sources.extend([src / "Editor.mm", src / "Rehearsal.hpp", HERE / "NativeRehearsal.hpp"])
     ensure((JUCE / "CMakeLists.txt").is_file(), "Missing JUCE. Run mud setup first.")
     key = hashlib.sha256(platform.machine().encode())
     for path in (*sources, JUCE / "CMakeLists.txt", JUCE / "modules/juce_core/system/juce_StandardHeader.h"):
@@ -117,8 +117,10 @@ def check_exports(binary, factory):
 
 def run_host(exe, fmt, job):
     started = time.monotonic()
+    offline = job.get("rehearsal")
     result = subprocess.run([exe], input=json.dumps(job, allow_nan=False) + "\n", text=True,
-                            capture_output=True, timeout=45)
+                            capture_output=True, timeout=45 + (offline["frames"] if offline else 0),
+                            env=dict(os.environ, MUD_PRIVATE_REHEARSAL="1" if offline else "0"))
     if result.returncode:
         detail = result.stderr.strip().splitlines()[-1:] or [f"probe exited {result.returncode}"]
         raise ValueError(f"{fmt.upper()}: {detail[0][:500]}")
@@ -159,10 +161,14 @@ def check(args):
     identity = fingerprint(args.metadata.parent, args.metadata)
     job["vendor"] = identity["vendor"]
     out = args.out.resolve()
-    for ext in ("vst3", "component"):
+    rehearsal = getattr(args, "rehearsal", None)
+    if rehearsal:
+        ensure(job.get("editor_kind") == "native", "Rehearsal requires a native scene")
+        job["rehearsal"] = json.loads(rehearsal.read_text())
+    for ext in (("vst3",) if rehearsal else ("vst3", "component")):
         bundle = out / f"{name}.{ext}"
         ensure(bundle.is_dir() and not bundle.is_symlink(), f"Missing packaged {bundle.name}. Run mud build first.")
-    probe_path, built = probe(bool(editor))
+    probe_path, built = probe(bool(editor or rehearsal))
     report = dict(name=name, code=code, bpm=bpm, latency_samples=latency, rate=48000, block=128, frames=24000,
                   parameters=len(params), reference=bool(args.input), compiled_probe=built)
     # Cooperate with the native exporter so both wrappers refer to a single
@@ -172,7 +178,7 @@ def check(args):
     with locked(NATIVE / f"export-{key}.lock"):
         for fmt in ("vst3", "au"):
             spec, checked = product(out, fmt, name, code, identity, job["midi"])
-            if editor:
+            if editor or rehearsal:
                 check_exports(spec["binary"], spec.get("factory"))
             if getattr(args, "capture", None):
                 ensure(editor and job.get("editor_kind") == "native", "Capture requires a native editor")
@@ -180,6 +186,8 @@ def check(args):
                 job["capture_input"] = str((args.metadata.parent / "capture.wav").resolve(strict=True))
                 job["capture"] = str((args.capture / (fmt + ".png")).resolve())
             result = run_host(probe_path, fmt, dict(job, **spec))
+            if rehearsal:
+                return dict(result, receipt=checked)
             report[fmt] = dict(result, receipt=checked)
     report.update(ok=True, seconds=round(time.monotonic() - started, 6))
     return report
@@ -188,6 +196,7 @@ def check(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--capture", type=Path)
+    parser.add_argument("--rehearsal", type=Path)
     parser.add_argument("--bpm", type=float, default=120.0)
     for name in ("metadata", "out", "input", "reference", "editor-reference", "offline-reference", "ports-reference"):
         parser.add_argument("--" + name, type=Path, required=name in ("metadata", "out"))

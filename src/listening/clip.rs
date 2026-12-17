@@ -157,7 +157,7 @@ fn gcd(mut a: u32, mut b: u32) -> u32 {
     a
 }
 
-fn convert(a: &Audio, frames: Range<usize>, target: u32) -> Result<Audio> {
+pub(crate) fn convert(a: &Audio, frames: Range<usize>, target: u32) -> Result<Audio> {
     let source = a.rate;
     let count = audio::num_frames(frames.len() as f64 / source as f64, target)?;
     let half = radius(source, target);

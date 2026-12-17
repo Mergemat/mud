@@ -248,6 +248,14 @@ void validate(const var& job, DynamicObject& result) {
 
     open();
     result.setProperty("load_ms", elapsed(started));
+#if MUD_PROBE_EDITOR
+    if (job.hasProperty("rehearsal")) {
+        rehearse(*effect, job, result);
+        effect->releaseResources();
+        result.setProperty("ok", true);
+        return;
+    }
+#endif
     const auto began = Clock::now();
     const auto output = render(*effect, input);
     result.setProperty("render_ms", elapsed(began));

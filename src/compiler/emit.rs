@@ -3,6 +3,7 @@ use super::ir::*;
 use std::fmt::Write;
 
 mod controls;
+mod inference;
 mod linked;
 mod quality;
 
@@ -65,6 +66,18 @@ fn expression(op: &Op, program: &Program) -> String {
                 debug_assert_eq!((*op, *scale), ("/", 1000.0));
                 format!("float((double({l}) * 1000.0) / double({r}))")
             }
+        }
+        Op::Infer {
+            model,
+            offset,
+            args,
+        } => {
+            let mut values = Vec::new();
+            if program.models[*model].info.state != 0 {
+                values.push(format!("hidden[c] + {offset}"));
+            }
+            values.extend(args.iter().copied().map(var));
+            format!("infer{model}({})", values.join(", "))
         }
         Op::Call(i, args) => {
             let mut values = args.iter().copied().map(var).collect::<Vec<_>>();
@@ -237,6 +250,7 @@ pub(super) fn kernel(p: &Program) -> String {
     if !p.published.is_empty() {
         writeln!(out,"    float published[{}] {{}};\npublic:\n    float observation(int i) const noexcept {{ return published[i]; }}\nprivate:",p.published.len()).unwrap();
     }
+    inference::emit(&mut out, p);
     if p.midi || p.sidechain {
         out.push_str(include_str!("inputs.inc"));
     }
@@ -484,6 +498,9 @@ pub(super) fn kernel(p: &Program) -> String {
             )
             .unwrap();
         }
+    }
+    if p.hidden > 0 {
+        out.push_str("        std::memset(hidden, 0, sizeof(hidden));\n");
     }
     if p.midi {
         out.push_str("        std::memset(midi, 0, sizeof(midi));\n");

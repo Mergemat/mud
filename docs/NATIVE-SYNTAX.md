@@ -1,9 +1,11 @@
 # Native editor syntax
 
-Point a plugin's `view` at a local `.tsx` file. MUD checks a static subset of
-TSX and CSS, expands the components and sends the resulting drawing instructions
-to the host. The native editor needs no JavaScript runtime. A view may contain
+Point a plugin's `view` at a local `.tsx` file. MUD checks TSX and CSS, expands layout components and compiles interactive
+handlers for the target. The native editor needs no JavaScript runtime. A view may contain
 only artwork, only analysis, or any combination of artwork and controls.
+
+For interactive graphics, see [Canvas](CANVAS.md) and [portable WGSL](WGSL.md).
+Use [rehearsal](NATIVE-VERIFY.md) to inspect the real plugin.
 
 ## A complete editor
 
@@ -61,15 +63,16 @@ export default function View() {
 
 ## Components and coordinates
 
-Export one named default function with no arguments. Each function returns
+Export one named default function with no arguments. Each component returns
 one JSX element, optionally in parentheses. Local functions in the same file
 can take required destructured props with inline types. Pass a `number` as
 `x={12}`, a `string` as `label="Trim"`, a `Param` as `knob={params.trim}`
 and an `Analysis` as `signal={analysis.level}`. Forward any such prop with
 braces, as in `bind={knob}`. Local functions accept their declared props only.
 
-Use literals or references in braces. Calls, arithmetic, hooks, event handlers,
-loops, script declarations and package imports are unsupported. Strings use
+Use literals or references in JSX braces. Bind named [Canvas callbacks](CANVAS.md)
+for math, simulation state, bounded loops, drawing and input in this same file.
+Hooks, inline executable expressions and package imports are unsupported. Strings use
 single or double quotes and are read literally. JSX comments use `{/* … */}`.
 
 The outer `Panel` takes integer `width` and `height` from 1 through 4096 and an

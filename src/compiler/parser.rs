@@ -60,7 +60,7 @@ impl Reader<'_> {
         let Some(root) = self.root else {
             return Err(at.error(
                 "EXTERNAL_FILE",
-                "a view, script or include needs a file-backed plugin",
+                "a model, view, script or include needs a file-backed plugin",
             ));
         };
         if value.is_empty() || Path::new(value).is_absolute() {
@@ -90,6 +90,9 @@ impl Reader<'_> {
         Ok(path)
     }
     fn open(&mut self, path: &Path, at: &Span) -> Result<Parser> {
+        Parser::new(&self.source(path, at)?, Span::initial(path))
+    }
+    fn source(&mut self, path: &Path, at: &Span) -> Result<String> {
         self.files += 1;
         if self.files > 64 || self.stack.len() > 16 {
             return Err(at.error(
@@ -98,8 +101,11 @@ impl Reader<'_> {
             ));
         }
         let mut contents = String::new();
-        let source = if let Some(value) = self.overlays.get(path) {
-            value.as_str()
+        if let Some(value) = self.overlays.get(path) {
+            if value.len() > MAX_BYTES - self.bytes {
+                return Err(at.error("SOURCE_LIMIT", "combined sources exceed 1 MiB"));
+            }
+            contents.push_str(value);
         } else {
             if !path.is_file() {
                 return Err(at.error("IO", format!("{} is not a regular file", path.display())));
@@ -110,13 +116,12 @@ impl Reader<'_> {
                         .read_to_string(&mut contents)
                 })
                 .map_err(|e| at.error("IO", format!("{}: {e}", path.display())))?;
-            &contents
-        };
-        self.bytes += source.len();
+        }
+        self.bytes += contents.len();
         if self.bytes > MAX_BYTES {
             return Err(at.error("SOURCE_LIMIT", "combined sources exceed 1 MiB"));
         }
-        Parser::new(source, Span::initial(path))
+        Ok(contents)
     }
 }
 
@@ -367,6 +372,21 @@ impl Parser {
                     reader.stack.push(path.clone());
                     reader.open(&path, &at)?.parts(plugin, reader, true)?;
                     reader.stack.pop();
+                }
+                "model" => {
+                    let name = self.name()?;
+                    let (text, at) = self.text()?;
+                    self.expect(";")?;
+                    let path = reader.resolve(&text, &at)?;
+                    if !path.extension().is_some_and(|s| s == "json") {
+                        return Err(at.error("MODEL_FILE", "use a local .json model"));
+                    }
+                    let contents = reader.source(&path, &at)?;
+                    let model = super::model::Model::load(&name, path, &contents)?;
+                    plugin.decls.push(Decl::Model {
+                        name,
+                        model: model.into(),
+                    });
                 }
                 "script" => {
                     let (text, at) = self.text()?;

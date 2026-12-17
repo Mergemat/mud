@@ -107,16 +107,36 @@ fn editor_parts(c: &Compiled) -> Result<(String, String)> {
         // The offline browser player shares the scene, but cannot run Metal.
         // Strip native code here so it never appears in a published page.
         let mut preview = scene.clone();
+        let mut wgsl = false;
+        let object = preview.as_object_mut().unwrap();
+        object.remove("cpp");
+        let program = object.remove("js").unwrap_or_default();
+        let canvas = if program.is_string() {
+            include_str!("../ui/canvas.js")
+        } else {
+            ""
+        };
+        let program = program.as_str().unwrap_or("");
         if let Some(nodes) = preview["nodes"].as_array_mut() {
             for node in nodes.iter_mut().filter(|n| n["type"] == "Shader") {
-                node["type"] = json!("Box");
+                if node["wgsl"].is_string() {
+                    wgsl = true;
+                } else {
+                    node["type"] = json!("Box");
+                }
+                node.as_object_mut().unwrap().remove("spirv");
                 node.as_object_mut().unwrap().remove("source");
             }
         }
         let json = preview.to_string().replace('<', "\\u003c");
+        let gpu = if wgsl {
+            include_str!("../ui/wgsl.js")
+        } else {
+            ""
+        };
         let js = include_str!("../ui/scene.js").replacen("__MUD_SCENE__", &json, 1);
         format!(
-            "<!doctype html><html><head><meta charset=\"utf-8\"></head><body><script>{js}</script></body></html>"
+            "<!doctype html><html><head><meta charset=\"utf-8\"></head><body><script>{gpu}\n{program}\n{canvas}\n{js}</script></body></html>"
         )
     } else {
         match &c.view {
@@ -184,7 +204,7 @@ pub fn editor(c: &Compiled) -> Result<String> {
     Ok(page)
 }
 
-fn adapter(c: &Compiled, page: &str) -> Result<String> {
+fn adapter(c: &Compiled, page: &str, portable: bool) -> Result<String> {
     let mut code = String::from(
         r#"#pragma once
 #include <array>
@@ -272,11 +292,30 @@ struct Parameter {
         "view contains generated literal terminator"
     );
     let symbol = if c.scene.is_some() {
+        if let Some(program) = c.scene.as_ref().and_then(|s| s["cpp"].as_str()) {
+            code.push_str(program);
+        }
         writeln!(code, "#define MUD_NATIVE_VIEW 1")?;
         "editorScene"
     } else {
         "editorHTML"
     };
+    if portable && page.len() > 14000 {
+        // MSVC imposes a small limit on individual C++ string literals.
+        writeln!(code, "inline constexpr char {symbol}[] = {{")?;
+        for line in page.as_bytes().chunks(100) {
+            for byte in line {
+                if byte.is_ascii() {
+                    write!(code, "{byte},")?;
+                } else {
+                    write!(code, "char({byte}),")?;
+                }
+            }
+            code.push('\n');
+        }
+        code.push_str("0};\n}\n");
+        return Ok(code);
+    }
     writeln!(
         code,
         "inline constexpr const char *{symbol} = R\"{tag}({page}){tag}\";\n}}"
@@ -285,14 +324,42 @@ struct Parameter {
 }
 
 pub fn emit(c: &Compiled, dir: &Path, vendor: &str) -> Result<()> {
+    assemble(c, dir, vendor, false)
+}
+
+pub fn assemble(c: &Compiled, dir: &Path, vendor: &str, portable: bool) -> Result<()> {
     let html = editor(c)?;
-    let native = c.scene.as_ref().map(Value::to_string);
+    let native = c.scene.as_ref().map(|scene| {
+        let mut scene = scene.clone();
+        let object = scene.as_object_mut().unwrap();
+        object.remove("js");
+        if let Some(program) = object.remove("cpp") {
+            object.insert(
+                "programHash".into(),
+                json!(
+                    blake3::hash(program.as_str().unwrap().as_bytes())
+                        .to_hex()
+                        .to_string()
+                ),
+            );
+        }
+        for node in scene["nodes"].as_array_mut().unwrap() {
+            if !portable {
+                node.as_object_mut().unwrap().remove("spirv");
+            }
+            if portable && node["type"] == "Shader" {
+                node.as_object_mut().unwrap().remove("source");
+            }
+            node.as_object_mut().unwrap().remove("wgsl");
+        }
+        scene.to_string()
+    });
     let payload = native.as_deref().unwrap_or(&html);
-    write_file(&dir.join("plugin.hpp"), adapter(c, payload)?)?;
+    write_file(&dir.join("plugin.hpp"), adapter(c, payload, portable)?)?;
     let mut model = crate::query::metadata(c, vendor)?;
     model["editor_hash"] = json!(blake3::hash(payload.as_bytes()).to_hex().as_str());
-    if let Some(scene) = &c.scene {
-        model["scene"] = scene.clone();
+    if let Some(scene) = native {
+        model["scene"] = serde_json::from_str(&scene)?;
     }
     write_file(&dir.join("editor.html"), html)?;
     write_file(&dir.join("kernel.hpp"), &c.header)?;

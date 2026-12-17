@@ -1,0 +1,23 @@
+{
+  "at": 0.0,
+  "capture": "dist/studio-final/Prism-take",
+  "duration": 2.0,
+  "elapsed_ms": 2341.455,
+  "events_run": 0,
+  "fps": 30,
+  "frames": 60,
+  "height": 480,
+  "load_ms": 3.287583,
+  "metal_draws": 60,
+  "movie": "dist/studio-final/Prism.mov",
+  "name": "Prism",
+  "ok": true,
+  "rate": 48000,
+  "receipt": true,
+  "values": {
+    "feedback": 0.400000005960464,
+    "mix": 0.379999995231628,
+    "time": 360.0
+  },
+  "width": 840
+}
