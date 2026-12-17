@@ -1,3 +1,4 @@
+import { Dial } from "mud/ui";
 export function Control({ x, label, param, color, precision }: { x: number; label: string; param: Param; color: string; precision: number }) {
     return <Group x={x} y={368}>
         <Dial width={78} height={78} bind={param} color={color} stroke="#34323c" strokeWidth={4} fill="#191921" />

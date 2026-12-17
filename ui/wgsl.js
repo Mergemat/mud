@@ -12,8 +12,8 @@ window.MUDWGSL = (() => {
   }
 
   // Same buffer as ShaderData.hpp, including the two u32 fields at 4 and 5.
-  function uniforms() {
-    const data = new Float32Array(11 + 256 + 3 * 2049);
+  function uniforms(custom) {
+    const data = new Float32Array(11 + 256 + 3 * 2049 + 64);
     const words = new Uint32Array(data.buffer);
     words[4] = MUD.params.length;
     return (width, height, seconds, spectrum, reading) => {
@@ -39,14 +39,35 @@ window.MUDWGSL = (() => {
         data.set(spectrum.delta, 4365);
       } else {
         data.fill(-144, 267, 4365);
-        data.fill(0, 4365);
+        data.fill(0, 4365, 6414);
       }
+      if (custom) data.set(custom, 6414);
       return data;
     };
   }
 
-  return (node, ctx, invalidate, spectrum, reading) => {
-    const {width, height, fill, wgsl} = node;
+  // Decode once. Match the native straight-alpha RGBA8 input texture.
+  async function assetTexture(device, url) {
+    const asset = new Image();
+    asset.src = url;
+    await asset.decode();
+    const canvas = document.createElement('canvas');
+    const width = canvas.width = asset.naturalWidth;
+    const height = canvas.height = asset.naturalHeight;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(asset, 0, 0);
+    const texture = device.createTexture({
+      size: [width, height], format: 'rgba8unorm',
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+    });
+    device.queue.writeTexture({texture}, ctx.getImageData(0, 0, width, height).data,
+                              {bytesPerRow: width * 4}, [width, height]);
+    return texture.createView();
+  }
+
+  return (node, ctx, invalidate, spectrum, reading, custom) => {
+    const {width, height, fill, wgsl, image, fps = 30, scale = 1, passes = 1} = node;
+    const period = 1000 / fps;
     const layer = {status: 'loading'};
     layers.push(layer);
     const status = ctx.canvas.dataset;
@@ -54,7 +75,7 @@ window.MUDWGSL = (() => {
     const target = document.createElement('canvas');
     const cache = document.createElement('canvas');
     const copy = cache.getContext('2d');
-    const values = uniforms();
+    const values = uniforms(custom);
     let render, first, next = 0, timer, pending = 0;
 
     function fallback(reason) {
@@ -76,40 +97,92 @@ window.MUDWGSL = (() => {
       const format = navigator.gpu.getPreferredCanvasFormat();
       gpu.configure({device, format, alphaMode: 'premultiplied'});
       const module = device.createShaderModule({code: wgsl});
-      const pipeline = await device.createRenderPipelineAsync({
-        layout: 'auto',
-        vertex: {module, entryPoint: 'mudVertex'},
+      // Use the compiler's exact layout even if a pass doesn't sample every
+      // declared resource. Automatic reflection can omit unused bindings.
+      const entries = [{binding: 0, buffer: {type: 'read-only-storage'}}];
+      const feedback = passes > 1;
+      if (feedback) entries.push({binding: 1, buffer: {type: 'uniform'}},
+                                 {binding: 2, texture: {}}, {binding: 3, texture: {}});
+      if (feedback || image) entries.push({binding: 4, sampler: {}});
+      if (image) entries.push({binding: 5, texture: {}});
+      const bindings = device.createBindGroupLayout({
+        entries: entries.map(entry => ({...entry, visibility: GPUShaderStage.FRAGMENT}))
+      });
+      const layout = device.createPipelineLayout({bindGroupLayouts: [bindings]});
+      const makePipeline = format => device.createRenderPipelineAsync({
+        layout, vertex: {module, entryPoint: 'mudVertex'},
         fragment: {module, entryPoint: 'mudFragment', targets: [{format}]}
       });
+      const pipeline = await makePipeline(format);
+      const intermediate = feedback && await makePipeline('rgba16float');
       const buffer = device.createBuffer({
-        size: 25656, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
+        size: 25912, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST
       });
-      const bindings = device.createBindGroup({
-        layout: pipeline.getBindGroupLayout(0), entries: [{binding: 0, resource: {buffer}}]
+      const common = [{binding: 0, resource: {buffer}}];
+      if (feedback || image) common.push({binding: 4, resource: device.createSampler({
+        minFilter: 'linear', magFilter: 'linear'
+      })});
+      if (image) common.push({binding: 5, resource: await assetTexture(device, image)});
+      const meta = Array.from({length: feedback ? passes : 0}, (_, index) => {
+        const words = new Uint32Array([index, passes, 0, 0]);
+        return {words, floats: new Float32Array(words.buffer),
+                buffer: device.createBuffer({size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST})};
       });
+      let textures = [], frame = 0, last, stages;
+      function resize(x, y) {
+        target.width = cache.width = x;
+        target.height = cache.height = y;
+        frame = 0;
+        for (const t of textures) t.destroy();
+        // WebGPU clears new textures before their first sample. Textures 0
+        // and 1 alternate as history. Higher indices hold transient passes.
+        textures = Array.from({length: feedback ? passes : 0}, () => device.createTexture({
+          size: [x, y], format: 'rgba16float',
+          usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT
+        }));
+        const views = textures.map(t => t.createView());
+        stages = [0, 1].map(parity => {
+          const previous = views[1 - parity];
+          let source = previous;
+          return Array.from({length: passes}, (_, index) => {
+            const entries = [...common];
+            if (feedback) entries.push({binding: 1, resource: {buffer: meta[index].buffer}},
+                                       {binding: 2, resource: previous}, {binding: 3, resource: source});
+            const group = device.createBindGroup({layout: bindings, entries});
+            const final = index + 1 === passes;
+            source = final ? null : views[index ? index + 1 : parity];
+            return {group, view: source, state: final ? pipeline : intermediate};
+          });
+        });
+      }
       if (layer.status === 'fallback') return;
       render = now => {
-        // Cap the backing texture in physical pixels, independent of zoom.
         const transform = ctx.getTransform();
-        const w = Math.max(1, width * transform.a), h = Math.max(1, height * transform.d);
-        const scale = Math.min(1, 2048 / Math.max(w, h), Math.sqrt(524288 / (w * h)));
-        const x = Math.max(1, Math.floor(w * scale)), y = Math.max(1, Math.floor(h * scale));
-        if (target.width !== x || target.height !== y) {
-          target.width = cache.width = x;
-          target.height = cache.height = y;
-        }
+        const w = Math.max(1, width * transform.a * scale), h = Math.max(1, height * transform.d * scale);
+        const fit = Math.min(1, 4096 / Math.max(w, h), Math.sqrt(2359296 / (w * h)));
+        const x = Math.max(1, Math.floor(w * fit)), y = Math.max(1, Math.floor(h * fit));
+        if (!stages || target.width !== x || target.height !== y) resize(x, y);
         first ??= now;
         device.queue.writeBuffer(buffer, 0, values(x, y, (now - first) / 1000, spectrum(), reading));
+        for (const m of meta) {
+          m.words[2] = frame;
+          m.floats[3] = frame ? Math.min(.1, Math.max(0, (now - last) / 1000)) : 0;
+          device.queue.writeBuffer(m.buffer, 0, m.words);
+        }
         const encoder = device.createCommandEncoder();
-        const pass = encoder.beginRenderPass({colorAttachments: [{
-          view: gpu.getCurrentTexture().createView(), loadOp: 'clear',
-          clearValue: [0, 0, 0, 0], storeOp: 'store'
-        }]});
-        pass.setPipeline(pipeline);
-        pass.setBindGroup(0, bindings);
-        pass.draw(3);
-        pass.end();
+        for (const stage of stages[frame & 1]) {
+          const pass = encoder.beginRenderPass({colorAttachments: [{
+            view: stage.view ?? gpu.getCurrentTexture().createView(), loadOp: 'clear',
+            clearValue: [0, 0, 0, 0], storeOp: 'store'
+          }]});
+          pass.setPipeline(stage.state);
+          pass.setBindGroup(0, stage.group);
+          pass.draw(3);
+          pass.end();
+        }
         device.queue.submit([encoder.finish()]);
+        ++frame;
+        last = now;
         ++pending;
         device.queue.onSubmittedWorkDone().then(() => {
           --pending;
@@ -121,7 +194,7 @@ window.MUDWGSL = (() => {
         // copy so an unrelated control repaint never clears a shader layer.
         copy.globalCompositeOperation = 'copy';
         copy.drawImage(target, 0, 0);
-        next = now + 1000 / 30;
+        next = (now - next >= period ? now : next) + period;
       };
       invalidate();
     }
@@ -137,10 +210,11 @@ window.MUDWGSL = (() => {
       if (!render || document.hidden) return;
       const now = performance.now();
       try {
-        if (now >= next && pending < 3) render(now);
+        if (now + 1 >= next && pending < 3) render(now);
         ctx.drawImage(cache, 0, 0, width, height);
         clearTimeout(timer);
-        timer = setTimeout(invalidate, Math.max(0, next - now - 8));
+        if (period <= 1000 / 60) invalidate();
+        else timer = setTimeout(invalidate, Math.max(0, next - now - 8));
       } catch (error) {
         fallback(error);
       }

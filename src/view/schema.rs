@@ -10,17 +10,19 @@ fn allowed(tag: &str) -> Option<&'static str> {
         "Ellipse" => "fill stroke strokeWidth endColor",
         "Text" => "text color fontSize fontFamily weight align",
         "Value" => "bind color fontSize fontFamily weight align decimals suffix",
-        "Drag" => "bind",
+        "Drag" | "Knob" | "Select" => "bind",
+        "Slider" => "bind orientation",
+        "XYPad" => "bindX bindY",
+        "Button" => "bind value label action onClick id",
+        "Toggle" => "bind label",
         "Action" => "action",
-        "Dial" => "bind color stroke strokeWidth fill endColor",
         "Path" => "d stroke strokeWidth fill",
         "Canvas" => {
-            "label id onDraw onFrame onPointerDown onPointerMove onPointerUp onDoubleClick onWheel onKeyDown"
+            "bind state source signalKind channel color fill endColor stroke strokeWidth minHz maxHz minDb maxDb attackMs releaseMs smoothOctaves label id onDraw onFrame onPointerDown onPointerMove onPointerUp onDoubleClick onWheel onKeyDown"
         }
-        "Shader" => "src fill",
-        "Spectrum" => "source color strokeWidth fill minHz maxHz minDb maxDb",
-        "Waveform" => "source color strokeWidth channel",
-        "Spectrogram" => "source color endColor fill minHz maxHz minDb maxDb",
+        "Image" => super::assets::IMAGE_PROPS,
+        "Mesh" => super::assets::MESH_PROPS,
+        "Shader" => "src fill image fps samples scale passes",
         "Readout" => "source metric channel color fontSize fontFamily weight align decimals suffix",
         _ => return None,
     })
@@ -78,6 +80,8 @@ pub(super) fn check_value(at: Cursor<'_>, key: &str, value: &Scalar) -> Result<(
         "weight" => (1.0..=1000.).contains(&n) && n.fract() == 0.,
         "decimals" => (0.0..=6.).contains(&n) && n.fract() == 0.,
         "minDb" | "maxDb" => n.abs() <= 480.,
+        "attackMs" | "releaseMs" => (0.0..=10000.).contains(&n),
+        "smoothOctaves" => (0.0..=2.).contains(&n),
         "minHz" | "maxHz" => (0.01..=768000.).contains(&n),
         "background" | "fill" | "stroke" | "color" | "endColor" => {
             if !matches!(text.len(), 7 | 9)
@@ -99,15 +103,24 @@ pub(super) fn check_value(at: Cursor<'_>, key: &str, value: &Scalar) -> Result<(
             true
         }
         "metric" => matches!(text, "rms" | "peak" | "correlation" | "monoLoss" | "peakHz"),
+        "signalKind" => matches!(text, "waveform" | "spectrogram" | "spectrum" | "value"),
         "channel" => matches!(text, "left" | "right"),
         "source" => {
             matches!(text, "input" | "output" | "delta") || matches!(value, Scalar::Analysis(_))
         }
-        "bind" => {
+        "state" => matches!(text, "shared" | "local"),
+        "fps" => n.fract() == 0. && (1.0..=120.).contains(&n),
+        "samples" => matches!(n, 1. | 2. | 4.),
+        "passes" => n.fract() == 0. && (1.0..=4.).contains(&n),
+
+        "image" => matches!(value, Scalar::Text(_)) && text.len() <= 4096,
+        "orientation" => matches!(text, "horizontal" | "vertical"),
+        "value" => (n as f32).is_finite(),
+        "bind" | "bindX" | "bindY" => {
             if !matches!(value, Scalar::Bind(_)) {
-                return Err(
-                    at.error("bind expects a parameter reference such as bind={params.mix}")
-                );
+                return Err(at.error(format!(
+                    "{key} expects a parameter reference such as {key}={{params.mix}}"
+                )));
             }
             true
         }
@@ -117,7 +130,7 @@ pub(super) fn check_value(at: Cursor<'_>, key: &str, value: &Scalar) -> Result<(
             }
             true
         }
-        "onDraw" | "onFrame" | "onPointerDown" | "onPointerMove" | "onPointerUp"
+        "onClick" | "onDraw" | "onFrame" | "onPointerDown" | "onPointerMove" | "onPointerUp"
         | "onDoubleClick" | "onWheel" | "onKeyDown" => (1.0..=64.0).contains(&n),
         "id" => {
             matches!(value, Scalar::Text(_))
@@ -129,7 +142,7 @@ pub(super) fn check_value(at: Cursor<'_>, key: &str, value: &Scalar) -> Result<(
         "src" | "text" | "fontFamily" | "suffix" => {
             matches!(value, Scalar::Text(_)) && text.len() <= 4096
         }
-        _ => false,
+        _ => super::assets::valid(key, value),
     };
     if !valid {
         return Err(at.error(format!("invalid {key} property, check its type and range")));
@@ -143,7 +156,19 @@ pub(super) fn validate(at: Cursor<'_>, tag: &str, props: &Props, children: bool)
     if children
         && !matches!(
             tag,
-            "Panel" | "Group" | "Row" | "Column" | "Box" | "Drag" | "Action"
+            "Panel"
+                | "Group"
+                | "Row"
+                | "Column"
+                | "Box"
+                | "Drag"
+                | "Action"
+                | "Knob"
+                | "Slider"
+                | "Button"
+                | "Toggle"
+                | "Select"
+                | "XYPad"
         )
     {
         return Err(at.error(format!("<{tag}> cannot contain other elements")));
@@ -176,12 +201,58 @@ pub(super) fn validate(at: Cursor<'_>, tag: &str, props: &Props, children: bool)
             }
         }
         "Text" => require("text")?,
-        "Value" | "Dial" | "Drag" => require("bind")?,
+        "Value" | "Drag" | "Knob" | "Slider" | "Toggle" | "Select" => require("bind")?,
+        "XYPad" => {
+            require("bindX")?;
+            require("bindY")?;
+            if matches!((&props["bindX"], &props["bindY"]), (Scalar::Bind(x), Scalar::Bind(y)) if x == y)
+            {
+                return Err(at.error("XYPad needs two distinct parameters"));
+            }
+        }
+        "Button" if props.contains_key("onClick") => {
+            require("label")?;
+            if props.contains_key("action") || props.contains_key("value") {
+                return Err(at.error("Button onClick cannot also have action or value"));
+            }
+        }
+        "Button" if props.contains_key("action") => {
+            if props.contains_key("bind") || props.contains_key("value") {
+                return Err(at.error("Button expects action or bind and value, not both"));
+            }
+        }
+        "Button" => {
+            require("bind")?;
+            require("value")?;
+            require("label")?;
+        }
         "Path" => require("d")?,
-        "Canvas" => require("onDraw")?,
-        "Shader" => require("src")?,
+        "Canvas" => {
+            require("onDraw")?;
+            if let Some(Scalar::Text(kind)) = props.get("signalKind") {
+                require("source")?;
+                if let Scalar::Text(s) = &props["source"]
+                    && ((s == "delta" && kind != "spectrum")
+                        || (kind == "spectrogram" && s != "output"))
+                {
+                    return Err(at.error(format!("unsupported source {s} for {kind}")));
+                }
+            }
+            if num(props, "minHz", 20.) >= num(props, "maxHz", 20000.)
+                || num(props, "minDb", -96.) >= num(props, "maxDb", 0.)
+            {
+                return Err(at.error("frequency and level ranges must increase"));
+            }
+        }
+        "Image" | "Mesh" => require("src")?,
+        "Shader" => {
+            require("src")?;
+            if !(0.25..=2.).contains(&num(props, "scale", 1.)) {
+                return Err(at.error("Shader scale is outside 0.25..2"));
+            }
+        }
         "Action" => require("action")?,
-        "Spectrum" | "Spectrogram" | "Waveform" | "Readout" => {
+        "Readout" => {
             require("source")?;
             match &props["source"] {
                 Scalar::Analysis(_) => {
@@ -189,13 +260,10 @@ pub(super) fn validate(at: Cursor<'_>, tag: &str, props: &Props, children: bool)
                         return Err(at.error("named analysis already defines its metric"));
                     }
                 }
-                Scalar::Text(s)
-                    if (s == "delta" && tag != "Spectrum")
-                        || (s != "output" && tag == "Spectrogram") =>
-                {
+                Scalar::Text(s) if s == "delta" => {
                     return Err(at.error(format!("unsupported source {s} on <{tag}>")));
                 }
-                _ if tag == "Readout" => {
+                _ => {
                     require("metric")?;
                     if props.contains_key("channel")
                         && !matches!(&props["metric"], Scalar::Text(s) if s == "peak" || s == "rms")
@@ -203,13 +271,41 @@ pub(super) fn validate(at: Cursor<'_>, tag: &str, props: &Props, children: bool)
                         return Err(at.error("Readout channel applies only to peak and rms"));
                     }
                 }
-                _ => {}
             }
-            if num(props, "minHz", 20.) as f32 >= num(props, "maxHz", 20000.) as f32
-                || num(props, "minDb", -96.) as f32 >= num(props, "maxDb", 0.) as f32
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+// Resolve physical values and named choice ranges once at the component use site.
+pub(super) fn control(
+    at: Cursor<'_>,
+    tag: &str,
+    props: &mut Props,
+    params: &[super::Param],
+) -> Result<()> {
+    let Some(Scalar::Bind(id)) = props.get("bind") else {
+        return Ok(());
+    };
+    let Some(p) = params.iter().find(|p| &p.id == id) else {
+        return Err(at.error(format!("unknown parameter params.{id}")));
+    };
+    match tag {
+        "Select" if p.choices.is_empty() => return Err(at.error("Select needs a Choice parameter")),
+        "Toggle" if p.choices.len() > 2 => {
+            return Err(at.error("Toggle expects two choices or a numeric range"));
+        }
+        "Button" if props.contains_key("value") => {
+            let value = num(props, "value", 0.) as f32;
+            if !(p.min..=p.max).contains(&value)
+                || (!p.choices.is_empty() && !p.choices.iter().any(|c| c.value == value))
             {
-                return Err(at.error("frequency and level ranges must increase"));
+                return Err(at.error(format!(
+                    "Button value is outside the range or choices of params.{id}"
+                )));
             }
+            props.insert("value".into(), Scalar::Number(value as f64));
         }
         _ => {}
     }

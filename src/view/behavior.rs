@@ -1,8 +1,8 @@
 //! A small numeric TypeScript subset. Emit code only from checked operations.
-//! Program fields belong to one editor instance, shared by its Canvas layers.
+//! Canvas fields may be shared within an editor or local to a single layer.
 use super::{Param, source::Cursor};
 use anyhow::Result;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy)]
 struct Var {
@@ -10,17 +10,29 @@ struct Var {
     mutable: bool,
     field: bool,
 }
+// Collect only handlers linked to live layers. A static Canvas waits for
+// the parameters it reads instead of starting a perpetual animation loop.
+#[derive(Default)]
+pub(super) struct Usage {
+    pub audio: bool,
+    pub scalar: bool,
+    pub fft: bool,
+    pub history: bool,
+    pub clock: bool,
+    pub params: BTreeSet<usize>,
+    pub bound: bool,
+    pub effect: bool,
+    pub edits: bool,
+    pub draws: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Program {
     fields: BTreeMap<String, Var>,
     pub handlers: BTreeMap<String, usize>,
     pub native: String,
     pub web: String,
-    pub audio: bool,
-    pub fft: bool,
-    pub stateful: Vec<bool>,
-    pub edits: Vec<bool>,
-    pub draws: Vec<bool>,
+    pub usage: Vec<Usage>,
     slots: usize,
 }
 
@@ -98,25 +110,17 @@ impl Program {
                 native,
                 vars: self.fields.clone(),
                 work: 0,
-                effect: false,
-                edits: false,
-                draws: false,
-                audio: false,
-                fft: false,
+                usage: Usage::default(),
                 depth: 0,
             };
             let body = f.block(1)?;
             if f.work > 65536 {
                 return Err(at.error("callback exceeds 65536 operations after expanding loops"));
             }
-            self.audio |= f.audio;
-            self.fft |= f.fft;
             if native {
                 self.native
                     .push_str(&format!("template<class C> void f{index}(C& c) {body}\n"));
-                self.stateful.push(f.effect);
-                self.edits.push(f.edits);
-                self.draws.push(f.draws);
+                self.usage.push(f.usage);
             } else {
                 self.web.push_str(&format!("function f{index}(c) {body}\n"));
             }
@@ -191,11 +195,7 @@ struct Body<'a, 'b> {
     native: bool,
     vars: BTreeMap<String, Var>,
     work: usize,
-    effect: bool,
-    edits: bool,
-    draws: bool,
-    audio: bool,
-    fft: bool,
+    usage: Usage,
     depth: usize,
 }
 impl Body<'_, '_> {
@@ -269,24 +269,30 @@ impl Body<'_, '_> {
                     token(&mut self.at, ".")?;
                     let method = ident(&mut self.at)?;
                     let n = match method.as_str() {
-                        "beginPath" | "closePath" | "fill" | "save" | "restore" => 0,
-                        "rotate" | "stroke" | "alpha" => 1,
-                        "moveTo" | "lineTo" | "translate" | "scale" | "set" => 2,
-                        "circle" => 3,
-                        "rect" | "fillRect" | "quadraticCurveTo" | "color" | "text" | "value" => 4,
-                        "arc" => 5,
+                        "useInk" | "useTrack" | "useFill" | "blit" => 0,
+                        "raster" => 2,
+                        "pixel" => 3,
+                        "beginPath" | "closePath" | "fill" | "save" | "restore" | "clip"
+                        | "fillEvenOdd" | "clipEvenOdd" => 0,
+                        "rotate" | "stroke" | "alpha" | "blur" => 1,
+                        "moveTo" | "lineTo" | "translate" | "scale" | "set" | "uniform" => 2,
+                        "circle" | "radialGradient" | "fillUnder" => 3,
+                        "rect" | "fillRect" | "quadraticCurveTo" | "color" | "text" | "value"
+                        | "linearGradient" | "ellipse" => 4,
+                        "arc" | "roundRect" | "stop" | "glow" => 5,
                         "bezierCurveTo" => 6,
+                        "shadow" => 7,
                         _ => {
                             return Err(self
                                 .at
                                 .error(format!("unknown Canvas2D command {method}")));
                         }
                     };
-                    if method == "set" {
-                        self.effect = true;
-                        self.edits = true;
+                    if method == "set" || method == "uniform" {
+                        self.usage.effect = true;
+                        self.usage.edits |= method == "set";
                     } else {
-                        self.draws = true;
+                        self.usage.draws = true;
                     }
                     let args = self.args(&method, n, 0)?;
                     out += &format!("c.{method}({args})");
@@ -296,7 +302,7 @@ impl Body<'_, '_> {
                     if !var.mutable {
                         return Err(self.at.error("assignment to a constant"));
                     }
-                    self.effect |= var.field;
+                    self.usage.effect |= var.field;
                     let left = self.access(&name, var, 0)?;
                     self.at.skip()?;
                     let op = ["+=", "-=", "*=", "/=", "="]
@@ -359,15 +365,28 @@ impl Body<'_, '_> {
             if k != 0 {
                 token(&mut self.at, ",")?;
             }
-            if k == 0 && matches!(method, "get" | "set") {
-                token(&mut self.at, "params")?;
+            if k == 0 && matches!(method, "get" | "set" | "normalized") {
+                let owner = ident(&mut self.at)?;
                 token(&mut self.at, ".")?;
                 let id = ident(&mut self.at)?;
+                if owner == self.ctx && id == "param" {
+                    self.usage.bound = true;
+                    args.push("c.param".to_owned());
+                    continue;
+                }
+                if owner != "params" {
+                    return Err(self
+                        .at
+                        .error("expected params.name or the bound Canvas parameter"));
+                }
                 let i = self
                     .params
                     .iter()
                     .position(|p| p.id == id)
                     .ok_or_else(|| self.at.error(format!("unknown parameter params.{id}")))?;
+                if method != "set" {
+                    self.usage.params.insert(i);
+                }
                 args.push(i.to_string());
             } else if k == 0 && method == "text" {
                 self.at.skip()?;
@@ -436,15 +455,54 @@ impl Body<'_, '_> {
                     }
                 } else {
                     match f.as_str() {
-                        "dt" | "time" | "width" | "height" | "x" | "y" | "down" | "wheel"
-                        | "key" | "shift" => format!("c.{f}"),
-                        "rms" | "peak" | "rate" | "correlation" => {
-                            self.audio = true;
+                        "dt" | "time" => {
+                            self.usage.clock = true;
                             format!("c.{f}")
                         }
-                        "get" | "input" | "output" | "delta" | "wave" => {
-                            self.audio |= f != "get";
-                            self.fft |= matches!(f.as_str(), "input" | "output" | "delta");
+                        "width" | "height" | "x" | "y" | "down" | "wheel" | "key" | "shift" => {
+                            format!("c.{f}")
+                        }
+                        "minHz" | "maxHz" | "minDb" | "maxDb" | "strokeWidth" | "attackMs"
+                        | "releaseMs" | "smoothOctaves" => format!("c.{f}"),
+                        "signal" => {
+                            self.usage.scalar = true;
+                            format!("c.{f}")
+                        }
+                        "rms" | "peak" | "rate" | "correlation" | "live" => {
+                            self.usage.audio = true;
+                            format!("c.{f}")
+                        }
+                        "band" | "sample" | "history" | "frequency" | "binHz" | "intensity"
+                        | "envelope" | "hold" => {
+                            let n = match f.as_str() {
+                                "band" => {
+                                    self.usage.audio = true;
+                                    self.usage.fft = true;
+                                    2
+                                }
+                                "sample" | "binHz" => {
+                                    self.usage.audio = true;
+                                    1
+                                }
+                                "history" => {
+                                    self.usage.audio = true;
+                                    self.usage.fft = true;
+                                    self.usage.history = true;
+                                    2
+                                }
+                                "envelope" | "hold" => {
+                                    self.usage.effect = true;
+                                    4
+                                }
+                                _ => 1,
+                            };
+                            let args = self.args(&f, n, depth)?;
+                            format!("c.{f}({args})")
+                        }
+                        "get" | "normalized" | "read" | "input" | "output" | "delta" | "wave" => {
+                            self.usage.audio |=
+                                matches!(f.as_str(), "input" | "output" | "delta" | "wave");
+                            self.usage.fft |= matches!(f.as_str(), "input" | "output" | "delta");
                             let args = self.args(&f, 1, depth)?;
                             format!("c.{f}({args})")
                         }

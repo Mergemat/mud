@@ -2,7 +2,7 @@
 
 ## View
 
-The processor owns sound. Native views use compiled MUDX. Use `mud guide Canvas` for frame, drawing and event callbacks in the same file. MUD compiles components to a scene. No JS, React, npm or WebKit in the packaged native editor. Omit the view for automatic dials.
+The processor owns sound. Native views use compiled MUDX. Use `mud guide Canvas` for frame, drawing and event callbacks in the same file. MUD compiles components to a scene. No JS, React, npm or WebKit in the packaged native editor. Omit the view for numeric controls.
 
 `mud init` connects `Sound.mud` to `View.mudx`. For a bare processor, run `mud new View.mudx` and add `view "View.mudx";` inside the plugin. Match the starter's `params.amount` to your parameter ID. Run `mud check Name.mud`. Use `mud guide MUDX` for components, `mud guide Signals UI` for measurements and `mud guide Shader` for WGSL or Metal.
 
@@ -11,6 +11,7 @@ The processor owns sound. Native views use compiled MUDX. Use `mud guide Canvas`
 ## MUDX
 
 ```mudx
+import { Dial, Spectrum } from "mud/ui";
 export default function View() {
     return <Panel width={440} height={180} background="#151619">
         <Dial x={24} y={30} width={90} height={90} bind={params.drive} />
@@ -22,11 +23,26 @@ export default function View() {
 
 Use Group, Row or Column with gap. Draw with Box, Ellipse, Path, Text. Layer Drag over your art to bind a parameter. Bindings handle automation, keyboard, fine drag and reset. Right-click a native dial for typed input. `mud guide Components` covers reuse. `mud guide Actions` covers A/B and undo.
 
+## Headless controls
+
+MUDX regions handle gestures, keyboard and accessibility. Children draw the artwork.
+
+```mudx
+<Knob bind={params.drive} width={90} height={90}>
+    <Canvas bind={params.drive} width={90} height={90} onDraw={paintDial} />
+</Knob>
+```
+
+Read `c.normalized(c.param)` in `function paintDial(c: Canvas2D)`. Drag Knob vertically. Slider follows the pointer horizontally or with `orientation="vertical"`. XYPad takes `bindX={params.drive} bindY={params.mix}`. Shift gives finer steps. Enter edits a number. Double-click resets.
+
+Toggle switches endpoints. Select opens a Choice menu. Both take `bind`. Button takes one of `action="undo"`, `label="High" bind={params.quality} value={4}` or `label="Invert" onClick={invert}`. A click handler uses Canvas2D and can edit parameters with `c.set`. Supply `id="invert"` for native rehearsal. See `mud guide Canvas` and `mud guide Actions`.
+
 ## Components
 
 ```mudx
+import { Dial } from "mud/ui";
 import "./Style.css";
-function Knob({ p, title }: { p: Param; title: string }) {
+function PanelKnob({ p, title }: { p: Param; title: string }) {
     return <Column gap={4}>
         <Text className="label">{title}</Text>
         <Dial width={80} height={80} bind={p} stroke="#444444" />
@@ -34,19 +50,20 @@ function Knob({ p, title }: { p: Param; title: string }) {
 }
 ```
 
-Use `<Knob p={params.drive} title="Drive" />` inside Panel. CSS example `.label { width: 80px; height: 24px; color: #fafafa; }`. Props accept number, string, Param or Analysis. Use static literals or references. Pass named Canvas handlers. No hooks or inline expressions. `mud ui Name.mud --out MUD.d.ts` writes project types for MUDX. See `mud guide imports` for sharing components. MUD checks references, geometry and local assets.
+Use `<PanelKnob p={params.drive} title="Drive" />` inside Panel. CSS example `.label { width: 80px; height: 24px; color: #fafafa; }`. Props accept number, string, Param, Analysis or Signal. Use static literals or references. Pass named Canvas handlers. No hooks or inline expressions. `mud ui Name.mud --out MUD.d.ts` writes project types for MUDX. See `mud guide imports` for sharing components. MUD checks references, geometry and local assets.
 
 ## Imports
 
 In `controls/DialFace.mudx` write
 
 ```mudx
+import { Dial } from "mud/ui";
 export function Face({ p }: { p: Param }) {
     return <Dial width={80} height={80} bind={p} />
 }
 ```
 
-In `View.mudx` use `import { Face as Knob } from "./controls/DialFace.mudx";` then `<Knob p={params.amount} />`. A default component uses `export default function Face()` and `import Face from "./Face.mudx";`. Named Canvas callbacks can also be exported. Each file owns its state and CSS. Paths resolve beside the importing file and stay inside the entry view folder. Use explicit extensions. No package imports, cycles or runtime loader. Check the full graph with `mud check Sound.mud`.
+In `View.mudx` use `import { Face as PanelKnob } from "./controls/DialFace.mudx";` then `<PanelKnob p={params.amount} />`. A default component uses `export default function Face()` and `import Face from "./Face.mudx";`. Named Canvas callbacks can also be exported. Each file owns its state and CSS. Paths resolve beside the importing file and stay inside the entry view folder. Use explicit extensions. Use `mud new Library.mudx --library` to copy `mud/ui`. No external packages or cycles. Check the full graph with `mud check Sound.mud`.
 
 ## Signals UI
 
@@ -60,7 +77,15 @@ analysis {
 }
 ```
 
-Place `<Spectrum width={360} height={150} source={analysis.after} />` in MUDX. Other plots use Waveform or Spectrogram. Use `<Readout source={analysis.gain} width={90} height={24} />` to show the latest left-channel value of `observe reduction = ...;` in process. Compute anything that changes sound inside DSP. Readout also supports rms, peak, monoLoss, correlation and peakHz. Spectrogram uses output. Spectrum accepts input, output or delta. Level differences include all processing. For offline measurements including LUFS use `mud analyze`.
+Import `{ Spectrum }` from `"mud/ui"`. Place `<Spectrum width={360} height={150} source={analysis.after} />` in MUDX. Other plots use Waveform or Spectrogram. Use `<Readout source={analysis.gain} width={90} height={24} />` to show the latest left-channel value of `observe reduction = ...;` in process. Compute anything that changes sound inside DSP. Readout also supports rms, peak, monoLoss, correlation and peakHz. Spectrogram uses output. Spectrum accepts input, output or delta. Level differences include all processing. For offline measurements including LUFS use `mud analyze`.
+
+## Signal drawing
+
+Use `<Canvas width={360} height={150} source={analysis.after} onDraw={paint} />`. In `function paint(c: Canvas2D)` read `c.live`, `c.rate`, `c.band(2000,4000)` (peak dB, signed for delta), `c.binHz(i)` or `c.sample(i)`. For scalar metrics or value(tap) use `c.signal`. `c.history(x,hz)` reads output dB, newest column 179. `c.frequency(t)` and `c.intensity(db)` map log Hz and level using Canvas limits. In onFrame use `c.envelope(slot,value,attackMs,releaseMs)` and `c.hold(slot,value,ms,decayPerSecond)`. Slots 0–2048 are private to each layer. Import Dial, Spectrum, Waveform or Spectrogram from `"mud/ui"`, or copy their source with `mud new Local.mudx --library`. Spectrum accepts smoothOctaves, attackMs and releaseMs.
+
+## Assets
+
+Place `<Image src="./Bands.png" width={160} height={90} fit="contain" />` or `<Mesh src="./Model.obj" width={200} height={200} rotateX={0.3} rotateYSlot={0} perspective={0.55} color="#66bfff" />` inside the Panel. Local assets resolve beside the defining module and embed at build time. Write radians to slot 0 with `c.uniform(0,c.time)` in a Canvas onFrame handler to rotate the mesh. Mesh uses projected triangles and depth buffering. For custom materials, simulations or texture sampling see `mud guide Shader` and `mud guide Shader feedback`.
 
 ## Actions
 
@@ -93,9 +118,17 @@ function paint(c: Canvas2D) {
 
 Inside Panel use `<Canvas width={400} height={200} label="Mix" onDraw={paint} onPointerMove={move} onPointerDown={move}/>`. onDraw reads state. onFrame updates it using c.dt in seconds. onPointerUp, onDoubleClick, onWheel and onKeyDown also accept named callbacks. Use numbers, fixed Float32Array buffers, Math, braced if, constant for loops and semicolons. Run `mud ui Name.mud --out MUD.d.ts` for the complete Canvas2D API. See `mud guide rehearse` for live tests.
 
+## Canvas brushes
+
+Use `<Canvas bind={params.drive} onDraw={paint} width={80} height={80}/>` and read `c.normalized(c.param)` for 0–1 or `c.get(c.param)` in physical units. Add `state="local"` for independent fields per Canvas. Call `c.uniform(slot,value)` in onFrame or input events and read `c.read(slot)` across layers, slots 0–63.
+
+`c.linearGradient(x0,y0,x1,y1)` or `c.radialGradient(x,y,r)` starts a brush. Add `c.stop(position,r,g,b,a)` in 0–1. For masks use `c.clip()`, `c.clipEvenOdd()` or `c.fillEvenOdd()`. Scope `c.shadow(dx,dy,radius,r,g,b,a)`, `c.glow(radius,r,g,b,a)` and `c.blur(radius)` with save and restore. Blur radii cap at 64. Use a shader for dense particle fields.
+
 ## Shader
 
-`<Shader src="Orb.wgsl" width={400} height={220} fill="#221c33" />` places a local WGSL fragment program in your view.
+Set `fps={60}` (30 default, 120 max), `scale={1}` (0.25–2), `samples={4}` (1, 2, 4). Canvas `c.uniform(i,value)` writes `u.custom[i]`, slots 0–63. `image="./Noise.png"` adds `mudImage(uv)`.
+
+`<Shader src="Orb.wgsl" width={400} height={220} fill="#221c33" />` runs local WGSL.
 
 ```wgsl
 fn mud(uv: vec2f) -> vec4f {
@@ -103,7 +136,11 @@ fn mud(uv: vec2f) -> vec4f {
 }
 ```
 
-Use u.resolution, u.time in seconds, u.rate, u.live, u.params[i] normalized in declaration order and u.input[i], u.output[i], u.delta[i] in dB for bins 0..2048 of a 4096-point transform. Top-left UV, straight RGBA. MUD targets Metal, WebGPU and optional Vulkan. WebGPU needs a secure context and a capable browser. Metal-only .metal sources and missing browser GPUs use fill in web previews. Run `mud rehearse FILE --build --capture out/take` for a real Mac VST3 image with verified Metal draws. Run only trusted code.
+UV starts top left. Return straight RGBA. Read u.resolution, u.time (s), u.rate, u.live, normalized u.params[i] and u.input[i], u.output[i], u.delta[i] in dB (bins 0..2048). Targets Metal, WebGPU and optional Vulkan. Web previews show fill for .metal or missing WebGPU. Verify Metal with `mud rehearse FILE --build --capture out/take`. See `mud guide Shader feedback`.
+
+## Shader feedback
+
+With `passes={2}` through `passes={4}`, branch on `passInfo.index` (u32, starts at zero). Pass 0 stores signed RGBA16Float simulation data for this frame. `mudPrevious(uv)` reads last frame’s pass 0. `mudSource(uv)` reads this frame’s preceding pass, or the previous frame in pass 0. `passInfo.dt` is seconds since the previous frame (max 0.1). `passInfo.frame` and `passInfo.count` are u32. Final pass returns straight RGBA. Resize clears history. Verify a sequence with `mud rehearse FILE --build --duration 1 --fps 60 --capture out/take`.
 
 ## API
 
@@ -137,9 +174,11 @@ The default travel is 180 CSS pixels. `mud guide controls` lists exact keys, poi
 
 ## Controls
 
+For MUDX use `mud guide headless`. In HTML use `MUD.drag(el,id,{axis:"horizontal",bindY:"mix"})` for a pad. Omit bindY for one axis. `MUD.isEditing(id)` checks for a gesture.
+
 `MUD.drag(el,id)` binds one slider with pointer capture. Up adds one full range over 180 CSS pixels or the supplied `pixels`. Right or Up adds 1%, Left or Down subtracts 1%. PageUp or PageDown moves 10%. Shift divides each step or drag by ten. Home and End select the limits. Double-click resets to the default.
 
-The binding sets slider role and ARIA min, max and current value. It fills a missing label and tabindex. You provide `touch-action:none`, unit formatting (`aria-valuetext`) and optional typed input (`mud guide entry`). A host gesture ends on release, pointer cancellation, lost capture, window blur or detach. The returned cleanup restores the original attributes. Rebinding an element calls its old cleanup first. See `mud guide interactions` for a test.
+The binding sets slider ARIA metadata, label and tabindex. You provide `touch-action:none`, unit formatting (`aria-valuetext`) and optional typed input (`mud guide entry`). A host gesture ends on release, pointer cancellation, lost capture, window blur or detach. The returned cleanup restores the original attributes. Rebinding an element calls its old cleanup first. See `mud guide interactions` for a test.
 
 ## MUD.set and bindings
 

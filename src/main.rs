@@ -81,6 +81,9 @@ enum Action {
         /// Edit a bare player strip for mud web --transport
         #[arg(long, conflicts_with = "code")]
         transport: bool,
+        /// Copy the editable mud/ui components into a local .mudx module
+        #[arg(long, conflicts_with_all = ["code","transport"])]
+        library: bool,
     },
     /// Read one topic, API or language term. Use guide topics for the index
     #[command(visible_alias = "guide")]
@@ -725,7 +728,8 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             file,
             code,
             transport,
-        } => project::new_file(file, code.as_deref(), *transport)?,
+            library,
+        } => project::new_file(file, code.as_deref(), *transport, *library)?,
         Skill { topic } => query::skill(topic.as_deref())?,
         Describe {
             command,
@@ -1207,7 +1211,7 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             json!({"version":env!("CARGO_PKG_VERSION"),"arch":std::env::consts::ARCH,
                 "native":std::process::Command::new("clang++").arg("--version").output().is_ok_and(|o|o.status.success()),
                 "plugin_deps":tools.join("JUCE/CMakeLists.txt").is_file()&&tools.join("py/bin/cmake").exists()&&tools.join("py/bin/ninja").exists(),
-                "mcp":true,"lsp":true,"editor":"plain HTML or custom WebKit","audio":"mono or stereo WAV, 8–192 kHz","formats":["AUv2","VST3","standalone","WebAudio"]})
+                "mcp":true,"lsp":true,"editor":"native MUDX, optional HTML (WebKit on macOS)","audio":"mono or stereo WAV, 8–192 kHz","formats":["AUv2","VST3","standalone","WebAudio"]})
         }
         Serve | Mcp { .. } | Lsp => bail!("a protocol cannot start another server"),
     };

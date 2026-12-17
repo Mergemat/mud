@@ -19,7 +19,7 @@ class PackagedNativeView(unittest.TestCase):
             (work / "Probe.mud").write_text(
                 'plugin NativeViewProbe "Xnvp" { view "View.mudx"; ' + dsp + ' }')
             (work / "View.mudx").write_text(
-                'export default function View() { return ('
+                'import { Dial, Waveform } from "mud/ui"; export default function View() { return ('
                 '<Panel width={480} height={240} background="#102030">'
                 + nodes + '</Panel>); }')
 

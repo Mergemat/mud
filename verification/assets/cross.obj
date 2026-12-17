@@ -1,0 +1,9 @@
+# Two triangles with identical orthographic footprints and opposite slopes.
+# A painter's algorithm cannot draw this intersection correctly.
+v -1 -1 1
+v 1 -1 -1
+v 0 1 0
+v -1 -1 -1
+v 1 -1 1
+f 1 2 3
+f -2 -1 -3

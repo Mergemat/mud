@@ -38,7 +38,7 @@ fn nested_modules_keep_private_names_styles_and_asset_paths() {
         fs::create_dir(&part).unwrap();
         fs::write(part.join("local.css"), format!(".bg {{ fill: {color}; }}")).unwrap();
         let extra = if dir == "a" {
-            "<Dial width={60} height={60} bind={knob}/>"
+            "<Knob width={60} height={60} bind={knob}/>"
         } else {
             "<Shader width={10} height={10} src='Tile.metal'/>"
         };
@@ -96,17 +96,17 @@ fn reports_errors_at_the_import_or_nested_declaration() {
         ("function Card(){return <Box/>}", "does not export", "View"),
         ("import V from './View.mudx';", "circular", "Card"),
         (
-            "export function Card(){return <Dial width={10} height={10} bind={params.typo}/>}",
+            "export function Card(){return <Knob width={10} height={10} bind={params.typo}/>}",
             "unknown parameter",
             "Card",
         ),
         (
-            "export function Card(){return <Spectrum width={10} height={10} source={analysis.missing}/>}",
+            "export function Card(){return <Readout width={10} height={10} source={analysis.missing}/>}",
             "missing",
             "Card",
         ),
         (
-            "export function Card({p}:{p:Param}){return <Dial width={10} height={10} bind={p}/>}",
+            "export function Card({p}:{p:Param}){return <Knob width={10} height={10} bind={p}/>}",
             "requires p",
             "View",
         ),
@@ -118,7 +118,7 @@ fn reports_errors_at_the_import_or_nested_declaration() {
         assert_eq!(diag.line, 2);
     }
     for import in [
-        "import { Card as Dial } from './Card.mudx';",
+        "import { Card as Knob } from './Card.mudx';",
         "import { Card, Card } from './Card.mudx';",
         "import X from 'react';",
         "import './Card.mudx';",
@@ -163,4 +163,72 @@ fn imports_cannot_escape_or_multiply_state_limits() {
             .message
             .contains("65536")
     );
+}
+
+#[test]
+fn public_library_is_copyable_and_a_dial_never_activates_the_analyzer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let source = r#"import { Dial } from "mud/ui";
+        export default function View() {
+            return <Panel width={160} height={120}>
+                <Dial width={100} height={100} bind={params.amount}/>
+            </Panel>
+        }"#;
+    project(d, source);
+    let build = || compile(&d.join("Sound.mud")).unwrap().scene.unwrap();
+    let scene = build();
+    assert_eq!(scene["nodes"][0]["type"], "Knob");
+    assert_eq!(scene["nodes"][1]["type"], "Canvas");
+    for key in ["canvasAudio", "canvasFFT", "canvasHistory", "canvasClock"] {
+        assert_eq!(scene[key], false, "{key}");
+    }
+    let new_library = || {
+        std::process::Command::new(env!("CARGO_BIN_EXE_mud"))
+            .current_dir(d)
+            .args(["new", "Widgets.mudx", "--library"])
+            .output()
+            .unwrap()
+    };
+    assert!(new_library().status.success());
+    assert!(!new_library().status.success());
+    project(d, &source.replace("mud/ui", "./Widgets.mudx"));
+    let local = build();
+    for key in ["nodes", "cpp", "js"] {
+        assert_eq!(scene[key], local[key], "{key}");
+    }
+}
+
+#[test]
+fn subscribing_to_an_observation_alone_needs_no_audio_or_fft() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    project(
+        d,
+        r#"function dot(c: Canvas2D) { c.fillRect(0,0,c.signal,c.height); }
+        export default function View() {
+            return <Panel width={160} height={120}>
+                <Canvas width={100} height={100} onDraw={dot} source={analysis.control}/>
+            </Panel>
+        }"#,
+    );
+    let sound = d.join("Sound.mud");
+    let base = fs::read_to_string(&sound).unwrap();
+    for (op, audio, fft) in [
+        ("value(amountNow)", false, false),
+        ("rms(input)", true, false),
+        ("peakHz(output)", true, true),
+    ] {
+        fs::write(
+            &sound,
+            base.replace(
+                "process {",
+                &format!("analysis {{ control = {op}; }} process {{ observe amountNow = amount;"),
+            ),
+        )
+        .unwrap();
+        let scene = compile(&sound).unwrap().scene.unwrap();
+        assert_eq!(scene["canvasAudio"], audio, "{op}");
+        assert_eq!(scene["canvasFFT"], fft, "{op}");
+    }
 }

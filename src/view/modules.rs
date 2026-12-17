@@ -14,6 +14,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+// Local paths are canonical and absolute, so this module ID cannot shadow a file.
+pub(super) const UI: &str = "mud/ui";
+const UI_SOURCE: &str = include_str!("../../ui/library.mudx");
+
 pub(super) struct Unit {
     pub path: PathBuf,
     pub source: String,
@@ -45,7 +49,14 @@ impl Modules {
         if let Some(&id) = self.paths.get(path) {
             return Ok(id);
         }
-        let source = source::read(path, remaining)?;
+        let source = if path == Path::new(UI) {
+            *remaining = remaining.checked_sub(UI_SOURCE.len()).ok_or_else(|| {
+                Cursor::new(path, UI_SOURCE).error("native view and CSS must fit in 1 MiB")
+            })?;
+            UI_SOURCE.to_owned()
+        } else {
+            source::read(path, remaining)?
+        };
         let at = Cursor::new(path, &source);
         let mut parser = at;
         let module = parser.module(params)?;
@@ -67,7 +78,11 @@ impl Modules {
                 sheet.parse(Cursor::new(&css, &text))?;
                 continue;
             }
-            let child = assets.local(here, &import.file, "mudx")?;
+            let child = if import.file == UI {
+                PathBuf::from(UI)
+            } else {
+                assets.local(here, &import.file, "mudx")?
+            };
             if self.stack.contains(&child) {
                 return Err(here.error(format!("circular MUDX import of {}", import.file)));
             }
@@ -130,6 +145,15 @@ impl Modules {
         }
     }
 
+    // A local Canvas gets a private copy of all linked handler state, including
+    // the defining modules of imported callbacks. Bound the aggregate storage.
+    pub fn check_instances(&self, at: Cursor<'_>, local: usize) -> Result<()> {
+        if (1 + local) * self.slots > 1_048_576 {
+            return Err(at.error("local Canvas instances exceed 1048576 state values per editor"));
+        }
+        Ok(())
+    }
+
     // Each module owns a private scope per opened editor. A diamond import
     // has a single scope and a single range of globally unique callback IDs.
     pub fn emit(&self, scene: &mut Value) {
@@ -139,15 +163,13 @@ impl Modules {
         let mut cpp = String::from("#define MUD_CANVAS 1\nstruct CanvasProgram {\n");
         let mut js = String::from("window.MUDProgram=()=>{\n");
         let mut cases = String::new();
-        let mut audio = false;
-        let mut fft = false;
+
         for (i, unit) in self.units.iter().enumerate() {
             let p = &unit.module.program;
             if p.handlers.is_empty() {
                 continue;
             }
-            audio |= p.audio;
-            fft |= p.fft;
+
             cpp += &format!("struct Scope{i} {{\n{}}} m{i};\n", p.native);
             js += &format!("const m{i}=(()=>{{\n{}return {{", p.web);
             for n in 1..=p.handlers.len() {
@@ -161,7 +183,8 @@ impl Modules {
         js += &format!("return (id,c)=>{{switch(id){{{cases}}}}};\n}};\n");
         scene["cpp"] = json!(cpp);
         scene["js"] = json!(js);
-        scene["canvasAudio"] = json!(audio);
-        scene["canvasFFT"] = json!(fft);
     }
 }
+
+#[cfg(test)]
+mod components;

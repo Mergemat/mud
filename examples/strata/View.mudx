@@ -1,3 +1,4 @@
+import { Spectrogram, Spectrum } from "mud/ui";
 function Metric({ x, label, data, digits }: { x: number; label: string; data: Analysis; digits: number }) {
     return <Group x={x} y={16}>
         <Text width={130} height={16} color="#a9adb9" fontSize={13}>{label}</Text>

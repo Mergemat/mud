@@ -1,17 +1,23 @@
 #pragma once
-// Generated handlers are ordinary member functions. One program instance per
-// editor. Input and frame updates run on the message thread, outside paint.
+// Generated handlers run outside the audio callback. A Canvas can reuse
+// editor state or request independent storage for its bound instance.
 namespace mud::host {
 class NativeCanvas final : public juce::Component {
 public:
     Rectangle<float> bounds;
     double x=0, y=0, down=0, wheel=0, key=0, shift=0, width, height;
     double time=0, dt=0, rate=0, rms=-144, peak=-144, correlation=0;
+    size_t param=parameterCount;
 
     NativeCanvas(Processor& p, NativeActions& a, CanvasProgram& handlers, const var& layer,
-                 Rectangle<float> area)
+                 Rectangle<float> area, std::array<float,64>& uniforms)
         : bounds(area), width(area.getWidth()), height(area.getHeight()),
-          source(p), actions(a), program(handlers), events(layer) {
+          source(p), actions(a), local(layer["state"].toString() == "local" ? std::make_unique<CanvasProgram>() : nullptr),
+          program(local ? *local : handlers), custom(uniforms), events(layer) {
+        initSignals(layer);
+        const auto id = layer["bind"].toString();
+        for (size_t i=0; i<parameterCount; ++i)
+            if (id == parameters[i].id) { param=i; break; }
         if (layer.hasProperty("id")) setComponentID(layer["id"].toString());
         setTitle(layer.getProperty("label","Canvas").toString());
         bool interactive = false;
@@ -45,8 +51,7 @@ public:
     }
     void run(const char* name) {
         const int handler=int(events[name]);
-        if (!handler) return;
-        program.run(handler,*this);
+        if (handler) program.run(handler,*this);
         if (auto* parent=getParentComponent()) parent->repaint();
     }
     void tick(double t,double step,const AnalysisFrame* current) {
@@ -55,6 +60,7 @@ public:
             rate=frame->rate; rms=frame->outputLevels.rms; peak=frame->outputLevels.peak;
             correlation=frame->outputLevels.correlation;
         }
+        updateSignals();
         program.run(int(events["onFrame"]),*this);
     }
     static size_t index(double value,size_t size) {
@@ -64,37 +70,90 @@ public:
     double output(double i) const {return frame ? frame->output[index(i,2049)] : -144.;}
     double delta(double i) const {return frame ? frame->delta[index(i,2049)] : 0.;}
     double wave(double i) const {return frame ? frame->samples[2][index(i,4096)] : 0.;}
-    double get(size_t i) const {return source.read(i);}
+    double get(size_t i) const { return i<parameterCount ? source.read(i) : 0.; }
+    double normalized(size_t i) const { return i<parameterCount ? source.controls[i]->getValue() : 0.; }
+    void uniform(double i, double v) {
+        if (i>=0 && i<double(custom.size()) && std::floor(i)==i)
+            custom[size_t(i)] = std::isfinite(v) && std::abs(v)<=std::numeric_limits<float>::max() ? float(v) : 0.f;
+    }
+    double read(double i) const {
+        return i>=0 && i<double(custom.size()) && std::floor(i)==i ? custom[size_t(i)] : 0.;
+    }
     void set(size_t i,double v) {
-        if (!std::isfinite(v) || (!active[i] && !actions.begin(i))) return;
+        if (i>=parameterCount || !std::isfinite(v) || (!active[i] && !actions.begin(i))) return;
         source.set(i,v);
         active[i]=down!=0;
         if (!active[i]) actions.finish(i);
     }
 
+    #include "CanvasSignal.inc"
+
     void render(Graphics& g) {
         Graphics::ScopedSaveState saved(g);
         g.addTransform(AffineTransform::translation(bounds.getX(),bounds.getY()));
-        g.reduceClipRegion(0,0,int(std::ceil(width)),int(std::ceil(height)));
-        g.setColour(Colours::white);
-        graphics=&g; path.clear(); depth=skipped=0;
+        if (!g.reduceClipRegion(0,0,int(std::ceil(width)),int(std::ceil(height)))) return;
+        graphics=&g; path.clear(); style={}; skipped=0;
         program.run(int(events["onDraw"]),*this);
-        while (depth>0) restore();
+        while (!stack.empty()) restore();
+        pixels.reset();
         graphics=nullptr;
     }
     static float safe(double x) {
         return std::isfinite(x) ? float(std::clamp(x,-65536.,65536.)) : 0.f;
     }
     static float unit(double v) {return std::clamp(safe(v),0.f,1.f);}
-    void save() {if (!graphics) return; if (depth<32) { graphics->saveState();++depth; } else ++skipped;}
-    void restore() {if (skipped) {--skipped;return;} if (graphics && depth>0) {graphics->restoreState();--depth;}}
+    void save() {
+        if (stack.size()>=32) { ++skipped; return; }
+        stack.push_back(style);
+        graphics->saveState();
+    }
+    void restore() {
+        if (skipped) { --skipped; return; }
+        if (stack.empty()) return;
+        style=std::move(stack.back());
+        stack.pop_back();
+        graphics->restoreState();
+    }
     void translate(double a,double b){if(graphics)graphics->addTransform(AffineTransform::translation(safe(a),safe(b)));}
     void scale(double a,double b){if(graphics)graphics->addTransform(AffineTransform::scale(safe(a),safe(b)));}
     void rotate(double a){if(graphics)graphics->addTransform(AffineTransform::rotation(safe(a)));}
-    void color(double r,double g,double b,double a) {
-        if(graphics)graphics->setColour(Colour::fromFloatRGBA(unit(r),unit(g),unit(b),unit(a)));
+    static Colour rgba(double r,double g,double b,double a) {
+        return Colour::fromFloatRGBA(unit(r),unit(g),unit(b),unit(a));
     }
-    void alpha(double a){if(graphics)graphics->setOpacity(unit(a));}
+    void color(double r,double g,double b,double a) {
+        style.base=rgba(r,g,b,a);
+        style.stops.clear();
+        style.gradient=false;
+    }
+    void alpha(double a) { style.opacity=unit(a); }
+    void linearGradient(double x0,double y0,double x1,double y1) {
+        style.from={safe(x0),safe(y0)};
+        style.to={safe(x1),safe(y1)};
+        style.radial=false;
+        style.gradient=true;
+        style.stops.clear();
+    }
+    void radialGradient(double cx,double cy,double r) {
+        linearGradient(cx,cy,cx+std::abs(r),cy);
+        style.radial=true;
+    }
+    void stop(double offset,double r,double g,double b,double a) {
+        if (!style.gradient || style.stops.size()>=32) return;
+        const auto pos=unit(offset);
+        const auto next=std::upper_bound(style.stops.begin(), style.stops.end(), pos,
+            [](float t, const auto& entry){return t < entry.first;});
+        style.stops.insert(next, {pos,rgba(r,g,b,a)});
+    }
+    void shadow(double dx,double dy,double radius,double r,double g,double b,double a) {
+        style.offset={safe(dx),safe(dy)};
+        style.spread=std::clamp(safe(radius),0.f,64.f);
+        style.shadow=rgba(r,g,b,a);
+    }
+    void glow(double radius,double r,double g,double b,double a) { shadow(0,0,radius,r,g,b,a); }
+    void blur(double radius) {style.blur=std::clamp(safe(radius),0.f,64.f);}
+    void clip() {graphics->reduceClipRegion(path);}
+    void clipEvenOdd() {path.setUsingNonZeroWinding(false);clip();path.setUsingNonZeroWinding(true);}
+    void fillEvenOdd() {path.setUsingNonZeroWinding(false);fill();path.setUsingNonZeroWinding(true);}
     void beginPath(){path.clear();}
     void closePath(){path.closeSubPath();}
     void moveTo(double a,double b){path.startNewSubPath(safe(a),safe(b));}
@@ -116,12 +175,48 @@ public:
         path.addEllipse(safe(a)-radius,safe(b)-radius,2*radius,2*radius);
     }
     void rect(double a,double b,double w,double h){path.addRectangle(safe(a),safe(b),safe(w),safe(h));}
-    void fillRect(double a,double b,double w,double h){if(graphics)graphics->fillRect(safe(a),safe(b),safe(w),safe(h));}
-    void fill(){if (graphics) graphics->fillPath(path);}
-    void stroke(double widthPx){if (graphics && widthPx>0) graphics->strokePath(path,PathStrokeType(safe(widthPx),PathStrokeType::curved));}
+    void roundRect(double a,double b,double w,double h,double radius) {
+        path.addRoundedRectangle(safe(a),safe(b),safe(w),safe(h),std::abs(safe(radius)));
+    }
+    void ellipse(double a,double b,double rx,double ry) {
+        const auto u=std::abs(safe(rx)), v=std::abs(safe(ry));
+        path.addEllipse(safe(a)-u,safe(b)-v,2*u,2*v);
+    }
+    void fillRect(double a,double b,double w,double h) {
+        if (!effects()) { brush(); graphics->fillRect(safe(a),safe(b),safe(w),safe(h)); return; }
+        Path rectangle;
+        rectangle.addRectangle(safe(a),safe(b),safe(w),safe(h));
+        paintShape(rectangle);
+    }
+    void fill() { paintShape(path); }
+    void fillUnder(double left, double right, double baseline) {
+        Path area(path);
+        area.lineTo(safe(right),safe(baseline));
+        area.lineTo(safe(left),safe(baseline));
+        area.closeSubPath();
+        paintShape(area);
+    }
+    void stroke(double widthPx) {
+        if (safe(widthPx)<=0.f) return;
+        PathStrokeType pen(safe(widthPx),PathStrokeType::curved,PathStrokeType::rounded);
+        if (!effects()) { brush(); graphics->strokePath(path,pen); return; }
+        Path outline;
+        pen.createStrokedPath(outline,path);
+        paintShape(outline);
+    }
     void label(const String& s,double a,double b,double size){
         if (!graphics) return;
-        graphics->setFont(Font(FontOptions(std::clamp(safe(size),1.f,1024.f))));
+        const auto font = Font(FontOptions(std::clamp(safe(size),1.f,1024.f)));
+        if (effects()) {
+            GlyphArrangement glyphs;
+            glyphs.addLineOfText(font,s,safe(a),safe(b));
+            Path outline;
+            glyphs.createPath(outline);
+            paintShape(outline);
+            return;
+        }
+        brush();
+        graphics->setFont(font);
         graphics->drawSingleLineText(s,int(safe(a)),int(safe(b)));
     }
     void text(const char* s,double a,double b,double size){label(String::fromUTF8(s),a,b,size);}
@@ -130,12 +225,74 @@ public:
 private:
     Processor& source;
     NativeActions& actions;
+    std::unique_ptr<CanvasProgram> local;
     CanvasProgram& program;
+    std::array<float,64>& custom;
     var events;
     std::array<bool,parameterCount> active {};
     const AnalysisFrame* frame=nullptr;
     Graphics* graphics=nullptr;
     Path path;
-    int depth=0, skipped=0;
+    struct Style {
+        Colour base=Colours::white, shadow=Colours::transparentBlack;
+        bool gradient=false, radial=false;
+        juce::Point<float> from, to, offset;
+        std::vector<std::pair<float,Colour>> stops;
+        float opacity=1, spread=0, blur=0;
+    };
+    Style style;
+    std::vector<Style> stack;
+    int skipped=0;
+    bool effects() const { return style.blur>0 || !style.shadow.isTransparent(); }
+    void brush() {
+        if (!style.gradient || style.stops.empty()) {
+            graphics->setColour((style.gradient ? Colours::transparentBlack : style.base)
+                                  .withMultipliedAlpha(style.opacity));
+            return;
+        }
+        const auto& stops=style.stops;
+        if (style.from==style.to || stops.size()==1) {
+            graphics->setColour(stops.back().second.withMultipliedAlpha(style.opacity));
+            return;
+        }
+        ColourGradient gradient(stops.front().second,style.from,stops.back().second,style.to,style.radial);
+        for (const auto& [t,colour] : stops)
+            if (t>0 && t<1) gradient.addColour(t, colour);
+        gradient.multiplyOpacity(style.opacity);
+        graphics->setGradientFill(gradient);
+    }
+
+    // Soften the coverage mask before applying the current paint. Downsample
+    // large radii for bounded work and preserve the sharp source on glows.
+    void drawMask(const Path& shape, float radius, juce::Point<float> offset) {
+        if (radius<=0) {
+            graphics->fillPath(shape, AffineTransform::translation(offset));
+            return;
+        }
+        const auto area=shape.getBounds().translated(offset.x,offset.y).expanded(3*radius+1)
+            .getIntersection(graphics->getClipBounds().toFloat().expanded(3*radius+1));
+        if (area.isEmpty()) return;
+        const auto step=std::max({1.f,radius/2.f,area.getWidth()/1024.f,area.getHeight()/1024.f});
+        const int w=std::max(3,int(std::ceil(area.getWidth()/step)));
+        const int h=std::max(3,int(std::ceil(area.getHeight()/step)));
+        Image mask(Image::SingleChannel,w,h,true);
+        {
+            Graphics g(mask);
+            g.setColour(Colours::white);
+            g.fillPath(shape, AffineTransform::translation(offset-area.getPosition()).scaled(1/step));
+        }
+        const float sigma=radius/step;
+        mask.getPixelData()->applySingleChannelBoxBlurEffect(std::max(1,int(std::round(.75f*sigma*sigma))));
+        graphics->drawImageTransformed(mask,AffineTransform::scale(step).translated(area.getPosition()),true);
+    }
+    void paintShape(const Path& shape) {
+        if (!style.shadow.isTransparent()) {
+            const float opacity=style.opacity*(style.gradient ? 1.f : style.base.getFloatAlpha());
+            graphics->setColour(style.shadow.withMultipliedAlpha(opacity));
+            drawMask(shape,std::hypot(style.spread,style.blur),style.offset);
+        }
+        brush();
+        drawMask(shape,style.blur,{});
+    }
 };
 } // namespace mud::host

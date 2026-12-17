@@ -54,12 +54,18 @@ Neither target evaluates author code at compile time.
 - The processor owns DSP and automation. `c.get(params.drive)` reads the
   physical parameter value. `c.set(params.drive, v)` in an input handler
   routes an edit through the host. Dragged parameters keep a gesture open
-  until release. Use a Dial for built-in numeric and accessible editing.
-- Each open editor owns one set of top-level fields per module shared by its Canvas
-  nodes. They reset on reopen. A suspended or closed editor cannot be the
-  source of an audio-rate control signal. Put envelopes and LFOs in DSP.
+  until release. Wrap decorative artwork in a `Knob` or `Slider` for
+  host gestures, direct numeric editing and accessibility.
+- Each open editor owns one set of top-level fields per module. Canvas
+  layers share them by default. Use `state="local"` on a Canvas for a private
+  copy of all linked handler state, including imported callbacks. The shared
+  set and local copies together allow 1,048,576 numbers. All reset on reopen.
+  An editor may be suspended or closed. Keep audio envelopes and LFOs in DSP.
 - `onFrame` updates simulation state on the UI thread. A visible native
-  canvas targets 60 updates per second. `dt` and `time` are seconds. Live
+  canvas with an animation targets 60 updates per second or follows a faster
+  shader cadence. The browser shares one animation clock across the scene.
+  A Canvas without `onFrame` or clock reads can repaint on demand when
+  parameters, measurements or input change. `dt` and `time` are seconds. Live
   frame deltas cap at 100 ms. Integrate fast systems in smaller steps.
   Rehearsal uses the audio clock. Frame updates can also occur between
   requested captures at input event boundaries.
@@ -72,6 +78,47 @@ Neither target evaluates author code at compile time.
   are output dBFS. `correlation` measures the stereo output. `rate` is
   the sample rate. `input(i)`, `output(i)` and `delta(i)` index 2,049
   bins. `wave(i)` indexes the aligned 4,096-sample left output window.
+
+## Bind one drawing to many parameters
+
+A Canvas can bind an arbitrary parameter. Read its physical value with
+`c.get(c.param)` or its position from 0 to 1 with `c.normalized(c.param)`.
+A Choice uses the position in the option list. All parameter commands also
+accept explicit references such as `c.normalized(params.drive)`. In an
+input handler, `c.set(c.param, value)` takes physical units.
+
+This component delegates interaction to a headless knob. Its Canvas just
+paints an arc. It needs no animation loop.
+
+```mudx
+function rim(c: Canvas2D) {
+    const end = -1.25 * Math.PI + 1.5 * Math.PI * c.normalized(c.param);
+    c.beginPath();
+    c.arc(32, 32, 26, -1.25 * Math.PI, end);
+    c.linearGradient(0, 0, 64, 64);
+    c.stop(0, 1, 0.8, 0.2, 1);
+    c.stop(1, 1, 0.1, 0.05, 1);
+    c.glow(3, 1, 0.3, 0, 0.6);
+    c.stroke(3);
+}
+
+export function Ring({ param }: { param: Param }) {
+    return <Knob width={64} height={64} bind={param}>
+        <Canvas width={64} height={64} bind={param} onDraw={rim}/>
+    </Knob>;
+}
+```
+
+### Send simulation values to a shader
+
+`c.uniform(slot, value)` in `onFrame` or an input callback sets one of 64
+shared floats. Read it as `c.read(slot)` in another Canvas or
+`u.custom[slot]` in a [shader](WGSL.md). [Images and meshes](ASSETS.md)
+also accept slot bindings. Slots belong to the open editor even when
+the writing Canvas uses local state. Pick a single writer per slot.
+Updates run in layer order before Canvas drawing. A slot starts at zero.
+Invalid indices outside the integers 0–63 read zero and ignore writes.
+A non-finite or out-of-range float value is replaced with zero.
 
 ## Handler language
 
@@ -100,14 +147,80 @@ the target frame rate.
 `scale` to build transforms. `text("literal", x, baseline, size)` and
 `value(number, x, baseline, size)` draw labels and two-decimal numbers.
 
-This is a typed drawing subset. DOM access, imports of arbitrary npm
-packages, React hooks, general TypeScript, texture uploads and a retained
-3D mesh API are outside its scope. For 3D, project geometry into paths or
-compute the image in a WGSL fragment shader. For additional native DSP
-or graphics libraries, use [portable C++ source export](PORTABLE.md).
+## Brushes and masks
+
+- `linearGradient(x0,y0,x1,y1)` and `radialGradient(cx,cy,radius)` start a new
+  brush. Add up to 32 calls to `stop(position,r,g,b,a)`. Positions and
+  channels use 0–1. `color(r,g,b,a)` switches back to solid paint.
+  `alpha(a)` sets the opacity multiplier.
+- `roundRect(x,y,width,height,radius)` and `ellipse(cx,cy,rx,ry)` append
+  to the path. `clip()` intersects the drawing mask with the current path.
+  `clipEvenOdd()` cuts holes where contours overlap. `fillEvenOdd()`
+  applies the same rule for a single fill.
+- `shadow(dx,dy,radius,r,g,b,a)` casts a tinted shadow. `glow(radius,r,g,b,a)`
+  is a zero-offset shadow. `blur(radius)` softens the source itself. Radii
+  are limited to 64 logical pixels. Enclose effects and clips in `save()`
+  and `restore()`. The current path survives restore.
+- Large blur masks are downsampled. Exact softness, antialiasing, text
+  outlines and gradient edges vary by renderer. For hundreds of luminous
+  particles, use [a shader](WGSL.md) in place of separate blur operations.
+
+This is a typed drawing subset. DOM access, arbitrary npm imports, React
+hooks and general TypeScript are outside its scope. Use [Image and Mesh
+layers](ASSETS.md) for bundled PNGs and OBJ geometry. For additional
+native DSP or graphics libraries, use [portable C++ source export](PORTABLE.md).
 Custom changes to an exported tree stay in that tree.
 
+## Drawing an analysis signal
+
+Bind `source={analysis.after}` to the Canvas and declare `after = spectrum(output);`
+in the processor's analysis block. The engine supplies aligned, full-rate data.
+For a numeric measurement such as `level = rms(output);`, use `c.signal`.
+A layer reading only a DSP observation via `value(name)` requires no sample capture.
+Use `channel="left"` or `"right"` to select a side for levels and samples.
+
+| Operation | Meaning |
+| --- | --- |
+| `c.live`, `c.rate` | Availability of audio history and sample rate in Hz. A scalar tap works independently. |
+| `c.binHz(i)`, `c.sample(i)` | Bin center in Hz for the 4096-point FFT and an aligned history sample, oldest first. |
+| `c.band(lo,hi)` | Peak dB across bins and interpolated edges. For delta, select the largest absolute difference and preserve its sign. |
+| `c.frequency(t)`, `c.intensity(db)` | Map 0–1 to log frequency and dB to 0–1 using minHz/maxHz and minDb/maxDb. |
+| `c.history(x,hz)` | Output spectrum history in dB. Columns 0–179 run oldest to newest with 256 log-frequency rows. |
+| `c.envelope(slot,v,attackMs,releaseMs)` | One-pole response using elapsed time. Zero milliseconds tracks instantly. |
+| `c.hold(slot,v,ms,decay)` | Hold a new peak for ms, then fall by decay units per second. |
+| `c.useInk()`, `c.useTrack()`, `c.useFill()` | Select color, stroke or fill to endColor. `c.fillUnder(left,right,baseline)` fills below an open path without modifying it. |
+| `c.raster(w,h)`, `c.pixel(x,y,t)`, `c.blit()` | Map 0–1 through the fill, endColor and color palette, then draw the raster across the layer. |
+
+Call envelope and hold once per step in `onFrame`. Each operation has its
+own 2049 slots per layer. Both initialize at the first value. Audio readers
+reset this memory on a stream discontinuity. Use `state="local"` to isolate
+your own arrays and variables when reusing a component. See
+[the component source](../ui/library.mudx) and the [signal probe](../verification/signals/View.mudx).
+
 ## Verify
+
+Run this probe with the web test browsers installed. It checks a 3 kHz signal,
+a scalar observation, signed delta, RMS, and native envelope and hold timing.
+
+```sh
+mkdir -p out/signals
+mud ui verification/signals/Probe.mud --out out/signals/probe.html
+mud rehearse verification/signals/Probe.mud --build --signal sine --hz 3000 --level 0.5 \
+  --at 0 --duration 0.21 --fps 30 --out out/signals/out --capture out/signals/native
+node verification/signals/check.cjs out/signals
+```
+
+The [Brush fixture](../verification/canvas/View.mudx) checks local state,
+host gestures, uniform sharing, masks and effects against a VST3 rehearsal
+and both WebKit and Chromium. Its browser test also checks idle frames
+and coalesced redraws when an unbound parameter changes.
+
+```sh
+mud emit verification/canvas/Brush.mud --out out/brush/emit
+mud rehearse verification/canvas/Brush.mud --build --out out/brush/native \
+  --at 0.05 --script verification/canvas/touch.json --capture out/brush/take
+node verification/canvas/check.cjs out/brush
+```
 
 Run a [native rehearsal](NATIVE-VERIFY.md) of Orbit and inspect the
 first frame, trace and soundtrack. Use a fresh directory for each take.

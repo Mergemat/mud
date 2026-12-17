@@ -85,10 +85,19 @@ struct NativeInspector : HostedEditor {
         const auto& scene = job["scene"];
         const auto* nodes = scene["nodes"].getArray();
         require(nodes && int(scene["width"]) > 0 && int(scene["height"]) > 0, "Invalid native scene");
-        StringArray expected;
-        for (const auto& node : *nodes)
-            if (node["type"] == "Dial" || node["type"] == "Drag")
+        StringArray expected, toggles;
+        int expectedButtons = 0;
+        for (const auto& node : *nodes) {
+            const auto type = node["type"].toString();
+            if (type == "Drag" || type == "Knob" || type == "Slider" || type == "Select")
                 expected.add(node["bind"].toString());
+            if (type == "Toggle") toggles.add(node["bind"].toString());
+            if (type == "Button" || type == "Action") ++expectedButtons;
+            if (type == "XYPad") {
+                expected.add(node["bindX"].toString());
+                expected.add(node["bindY"].toString());
+            }
+        }
 
         id group = nil;
         until([&] {
@@ -121,6 +130,23 @@ struct NativeInspector : HostedEditor {
             if (param == params->begin() && !first) first = slider;
         }
         require(expected.isEmpty(), "Missing native controls: " + expected.joinIntoString(", "));
+        for (id button : buttons) {
+            const auto label = [button accessibilityLabel];
+            require([button isAccessibilityEnabled] && !NSIsEmptyRect([button accessibilityFrame]) &&
+                    [button isAccessibilitySelectorAllowed:@selector(accessibilityPerformPress)] &&
+                    ([label length] || [[button accessibilityTitle] length]), "Inaccessible native button");
+            if ([[button accessibilityRole] isEqual:NSAccessibilityCheckBoxRole]) {
+                const auto key = String::fromUTF8([label UTF8String]);
+                const int index = toggles.indexOf(key);
+                require(index >= 0, "Unexpected native switch " + key);
+                toggles.remove(index);
+                if (!first && !params->isEmpty() && (*params)[0]["id"].toString() == key) {
+                    first = button;
+                    firstToggle = true;
+                }
+            } else --expectedButtons;
+        }
+        require(toggles.isEmpty() && !expectedButtons, "Native button count does not match the scene");
     }
     static id findGroup(id root, const String& name) {
         if ([[root accessibilityRole] isEqual:NSAccessibilityGroupRole]
@@ -130,7 +156,10 @@ struct NativeInspector : HostedEditor {
         return nil;
     }
     void collect(id root) {
-        if ([[root accessibilityRole] isEqual:NSAccessibilitySliderRole]) sliders.push_back(root);
+        if ([[root accessibilityRole] isEqual:NSAccessibilitySliderRole]
+            || [[root accessibilityRole] isEqual:NSAccessibilityPopUpButtonRole]) sliders.push_back(root);
+        if ([[root accessibilityRole] isEqual:NSAccessibilityButtonRole]
+            || [[root accessibilityRole] isEqual:NSAccessibilityCheckBoxRole]) buttons.push_back(root);
         for (id child in [root accessibilityChildren]) collect(child);
     }
     static String valueText(const var& control, double target) {
@@ -144,6 +173,11 @@ struct NativeInspector : HostedEditor {
         const auto expected = valueText(control, target);
         const double range = double(control["max"]) - double(control["min"]);
         until([&] {
+            if (firstToggle) {
+                id state = [first accessibilityValue];
+                const bool on = target >= double(control["min"]) + range / 2;
+                return [state isKindOfClass:[NSNumber class]] && bool([state boolValue]) == on;
+            }
             NSString* value = [first accessibilityValue];
             if (![value isKindOfClass:[NSString class]]) return false;
             if (control["choices"].isArray()) return expected == String::fromUTF8(value.UTF8String);
@@ -153,6 +187,10 @@ struct NativeInspector : HostedEditor {
         }, "Native control " + control["id"].toString() + " did not display " + expected);
     }
     void edit(const var& control, double target) {
+        if (firstToggle) {
+            require([first accessibilityPerformPress], "Native toggle activation failed");
+            return;
+        }
         [first setAccessibilityValue:[NSString stringWithUTF8String:valueText(control, target).toRawUTF8()]];
     }
     void capture(const String& path) {
@@ -168,7 +206,8 @@ struct NativeInspector : HostedEditor {
         require([png writeToFile:[NSString stringWithUTF8String:path.toRawUTF8()] atomically:YES],
                 "Could not save native editor capture to " + path);
     }
-    std::vector<id> sliders;
+    std::vector<id> sliders, buttons;
+    bool firstToggle = false;
     id first = nil;
 };
 
@@ -329,9 +368,9 @@ void exerciseEditor(AudioPluginInstance& effect, AudioProcessorParameter* param,
         if constexpr (native) {
             interactive = ui.first != nil;
             report.setProperty("kind", "native");
-            report.setProperty("controls", int(ui.sliders.size()));
+            report.setProperty("controls", int(ui.sliders.size() + ui.buttons.size()));
             if (!interactive)
-                report.setProperty("gesture_skipped", has ? "First parameter has no Dial or Drag" : "No parameters");
+                report.setProperty("gesture_skipped", has ? "First parameter has no slider, switch or choice region" : "No parameters");
             if (interactive) ui.waitValue(control, control["default"]);
         }
         report.setProperty("open_ms", elapsed(started));

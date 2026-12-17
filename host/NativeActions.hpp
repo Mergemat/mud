@@ -20,21 +20,31 @@ public:
         }
     }
 
-    bool begin(size_t index) {
-        if (active[index]) return false;
-        active[index] = true;
-        before[index] = source.read(index);
-        versions[index] = source.restores.load();
-        source.controls[index]->beginChangeGesture();
+    // An XY drag opens both gestures together and produces one undo step.
+    bool begin(size_t index, size_t paired = parameterCount) {
+        if (active[index] || (paired < parameterCount && (active[paired] || paired == index))) return false;
+        for (const auto i : {index, paired}) {
+            if (i == parameterCount) continue;
+            active[i] = true;
+            before[i] = source.read(i);
+            versions[i] = source.restores.load();
+            source.controls[i]->beginChangeGesture();
+        }
         return true;
     }
 
-    void finish(size_t index) {
-        if (!std::exchange(active[index], false)) return;
-        source.controls[index]->endChangeGesture();
-        if (!enabled || versions[index] != source.restores.load() || source.read(index) == before[index]) return;
+    void finish(size_t index, size_t paired = parameterCount) {
+        Array<var> patch;
+        for (const auto i : {index, paired}) {
+            if (i == parameterCount || !std::exchange(active[i], false)) continue;
+            source.controls[i]->endChangeGesture();
+            if (!enabled || versions[i] != source.restores.load() || source.read(i) == before[i]) continue;
+            patch.add(position[i]);
+            patch.add(before[i]);
+        }
+        if (patch.isEmpty()) return;
         sync();
-        remember(Array<var>{position[index], before[index]});
+        remember(std::move(patch));
         persist();
     }
 

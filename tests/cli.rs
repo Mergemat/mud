@@ -3253,7 +3253,7 @@ fn typed_analysis_links_once_reports_locations_and_leaves_dsp_unchanged() {
     }"#;
     let panel = |nodes: &str| {
         fs::write(&view,format!(
-        "export default function View() {{ return <Panel width={{300}} height={{200}}>\n{nodes}\n</Panel> }}")).unwrap()
+        "import {{ Spectrum }} from 'mud/ui'; export default function View() {{ return <Panel width={{300}} height={{200}}>\n{nodes}\n</Panel> }}")).unwrap()
     };
     fs::write(&entry, source).unwrap();
     panel("");

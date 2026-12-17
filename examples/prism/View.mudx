@@ -1,3 +1,4 @@
+import { Spectrum } from "mud/ui";
 import { Control } from "./Control.mudx";
 
 export default function View() {

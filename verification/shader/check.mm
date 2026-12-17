@@ -1,6 +1,8 @@
 #define MUD_SHADER 1
 #include "NativeShader.hpp"
+#include <chrono>
 #include <iostream>
+#include <thread>
 #include <stdexcept>
 
 namespace {
@@ -45,7 +47,7 @@ float4 mud(float2 uv, constant MUD& u) {
         || abs(u.output[256] + 6.02) > 0.01 || abs(u.rms + 9.03) > 0.01
         || abs(u.peak + 6.02) > 0.01 || abs(u.correlation - 1.0) > 0.01
         || abs(u.monoLoss) > 0.01) return float4(1, 0, 0, 1);
-    if (u.resolution.x > 1000) return float4(u.resolution / float2(1024, 512), u.time > 0 ? 1 : 0, 1);
+    if (u.resolution.x > 1000) return float4(u.resolution / float2(2172, 1086), u.time > 0 ? 1 : 0, 1);
     return float4(uv, u.params[0], 0.5f);
 }
 )");
@@ -73,6 +75,9 @@ float4 mud(float2 uv, constant MUD& u) {
     p.normalized = 0.75f;
     wait(65, 37);
     near(sample(12, 28).getBlue(), 96);
+    const auto [w, h] = shader::extent(4096, 2048);
+    check(w == 2172 && h == 1086, "large image should preserve aspect ratio");
+    check(shader::extent(1680, 960) == std::make_pair(1680u, 960u), "Retina should remain full size");
     wait(4096, 2048);
     pixel = sample(30, 12);
     near(pixel.getRed(), 255);
@@ -83,11 +88,50 @@ float4 mud(float2 uv, constant MUD& u) {
     juce::Thread::sleep(35);
     shader.tick(4096, 2048, controls, analysis.frame());
 }
+
+// Drive the real, nonblocking Metal path on the same integral millisecond
+// interval used by JUCE timers. Measure completed image copies, not requests.
+// This catches implementations that skip every second refresh at 60/120 Hz.
+void pace(int hz) {
+    using Clock = std::chrono::steady_clock;
+    auto node = juce::var(new juce::DynamicObject());
+    node.getDynamicObject()->setProperty("fps", hz);
+    NativeShader layer(R"(
+float4 mud(float2 uv, constant MUD& u) {
+    return float4(uv, u.custom[63], 1.0f);
+}
+)", node);
+    std::array<Control*, 0> controls {};
+    AnalysisFrame frame;
+    std::array<float, 64> custom {};
+    custom.back() = .5f;
+    auto tick = [&] {
+        @autoreleasepool { return layer.tick(840, 332, controls, frame, -1, custom); }
+    };
+    const auto started = Clock::now();
+    while (!tick()) {
+        check(Clock::now() - started < std::chrono::seconds(5), "shader warmup timeout");
+        juce::Thread::sleep(1);
+    }
+    const auto step = std::chrono::milliseconds(1000 / hz);
+    const auto begin = Clock::now();
+    int completed = 0;
+    for (auto due = begin + step; due <= begin + std::chrono::seconds(1); due += step) {
+        std::this_thread::sleep_until(due);
+        completed += tick();
+    }
+    const auto rate = completed / std::chrono::duration<double>(Clock::now() - begin).count();
+    std::cout << hz << " Hz target at " << step.count() << " ms polling produced "
+              << rate << " completed images/s" << std::endl;
+    check(rate > hz * .80 && rate < hz * 1.1, "unexpected live shader cadence");
+}
 }
 
 int main() {
     @autoreleasepool {
         verify();
+        pace(60);
+        pace(120);
         std::cout << "Metal shader checks passed\n";
     }
 }

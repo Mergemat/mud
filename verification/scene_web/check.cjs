@@ -28,10 +28,38 @@ async function load(browser, nodes, errors, deviceScaleFactor = 1) {
   const page = await browser.newPage({viewport: {width: 480, height: 320}, deviceScaleFactor});
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', e => { if (e.type() === 'error') errors.push(e.text()); });
-  const panel = {version: 1, width: 480, height: 320, background: '#123456', nodes};
+  // Compile the public components rather than constructing private renderer
+  // node types. Keep fixture-only host signals and labels in the synthetic scene.
+  const temp=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'mud-layers-'));
+  const names=new Set(['Dial','Spectrum','Waveform','Spectrogram']);
+  let script;
+  try {
+    const markup=nodes.filter(n=>names.has(n.type)).map(({type,...props})=>{
+      const attrs=Object.entries(props).map(([k,v])=>
+        k==='bind'?`bind={params.${v}}`:typeof v==='number'?`${k}={${v}}`:`${k}="${v}"`);
+      return `<${type} ${attrs.join(' ')}/>`;
+    }).join('\n');
+    fs.writeFileSync(path.join(temp,'Scene.mud'),'plugin Scene "Scne" { view "View.mudx"; param gain: dB = 0dB in -10dB..10dB; process { output=input; } }');
+    fs.writeFileSync(path.join(temp,'View.mudx'),`import {Dial,Spectrum,Waveform,Spectrogram} from "mud/ui";
+      export default function View(){return <Panel width={480} height={320} background="#123456">${markup}</Panel>}`);
+    require('node:child_process').execFileSync(process.env.MUD || path.join(root,'mud'),
+      ['ui','Scene.mud','--out','scene.html'],{cwd:temp});
+    const html=fs.readFileSync(path.join(temp,'scene.html'),'utf8');
+    const start=html.indexOf('window.MUDProgram=');
+    const [prefix,suffix]=scene.split('__MUD_SCENE__');
+    const js=html.indexOf(prefix,start);
+    const end=js+prefix.length;
+    const stop=html.indexOf(suffix,end);
+    assert.ok(start>0 && js>start && stop>end);
+    const panel=JSON.parse(html.slice(end,stop));
+    const expanded=panel.nodes.slice();
+    panel.nodes=nodes.flatMap(n=>names.has(n.type)?expanded.splice(0,n.type==='Dial'?2:1):[n]);
+    assert.equal(expanded.length,0);
+    script=html.slice(start,end)+JSON.stringify(panel).replaceAll('<','\\u003c')+suffix;
+  } finally {fs.rmSync(temp,{recursive:true,force:true});}
   await page.setContent('<!doctype html><head><script>' +
     bridge.replace('__MUD_SCHEMA__', () => JSON.stringify(schema)) + '</script></head><body><script>' +
-    scene.replace('__MUD_SCENE__', () => JSON.stringify(panel).replaceAll('<', '\\u003c')) + '</script></body>');
+    script + '</script></body>');
   await wait(page);
   assert.deepEqual(errors, []);
   return page;
@@ -131,7 +159,7 @@ async function analysis(browser, errors) {
   const page = await load(browser, [
     node('Waveform', 0, 0, 256, 80, {source: 'input', channel: 'right', color: '#ff00ff', strokeWidth: 3}),
     node('Spectrum', 0, 80, 256, 80, {source: 'delta', minDb: -12, maxDb: 12, minHz: 375, maxHz: 1500,
-      strokeWidth: 3, color: '#00ff00', fill: '#0000ff'}),
+      strokeWidth: 3, color: '#00ff00', fill: '#0000ff', endColor: '#0000ff'}),
     node('Spectrogram', 270, 0, 180, 256, {source: 'output', fill: '#000000', endColor: '#ff0000', color: '#ffff00'}),
     ...['peak', 'rms', 'correlation', 'monoLoss', 'peakHz'].map((metric, i) =>
       node('Readout', 0, 162 + 26 * i, 130, 24, {source: 'output', metric, decimals: 2})),

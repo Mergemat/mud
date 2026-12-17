@@ -44,6 +44,7 @@ See the [analysis contract](NATIVE-ANALYSIS.md) for units and calibration.
 | `live` | `uint` | 1 when aligned samples are available, including silence |
 | `paramCount` | `uint` | Number of declared parameters |
 | `params` | `float[256]` | Host-normalized values in declaration order, starting at zero. Choices use normalized option positions |
+| `custom` | `float[64]` | Shared editor values supplied by `c.uniform(index, value)` in Canvas handlers |
 | `input`, `output`, `delta` | Three `float[2049]` arrays | Input and output stereo levels in dBFS, and output minus input in dB. Bin `k` represents `k * rate / 4096` Hz |
 | `rms`, `peak` | `float` | Combined output RMS and maximum sample peak in dBFS |
 | `correlation` | `float` | Output correlation, zero when undefined |
@@ -65,9 +66,14 @@ from the supplied file. The build check does not draw the shader.
 
 At editor creation the [native renderer](../host/NativeShader.hpp)
 compiles the same source on a low-priority thread. A visible editor
-submits up to 30 frames per second per layer. Each texture is capped at
-524,288 pixels and 2,048 pixels on either axis. Larger layers scale down
-before rendering and JUCE draws them back at the requested size.
+targets 30 frames per second per layer by default. Use `fps={60}` or
+`fps={120}` for a faster target. `scale` multiplies the physical pixel
+dimensions by 0.25–2, default 1. Each texture is capped at 2,359,296
+pixels and 4,096 pixels on either axis. Larger layers scale down before
+rendering and JUCE draws them back at the requested size. Use
+[WGSL](WGSL.md) for generated supersampling, PNG inputs and multiple
+passes including persistent feedback. Raw Metal sources support `fps`,
+`scale` and `custom`.
 
 Each of three slots owns a texture, a uniform buffer and a shared readback
 buffer. Metal renders into the texture and copies the result into the
@@ -89,4 +95,7 @@ It checks both successful and failed shader compilation, then exercises
 [real GPU rendering and JUCE compositing](../verification/shader/check.mm).
 The test covers a 3 kHz live tone, a 6.02 dB gain reduction, parameter
 updates, coordinate orientation, alpha, padded rows, resizing, the texture
-cap and closing an editor with submitted work.
+cap and closing an editor with submitted work. It also reports completed
+Metal images per second at 60 Hz and 120 Hz with a simple 840 × 332 shader.
+The test polls the live renderer on a simulated UI timer. It excludes host
+compositing and display presentation.

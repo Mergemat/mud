@@ -35,7 +35,7 @@ public:
 #if defined(MUD_SHADER) && !defined(MUD_VULKAN)
                         const auto size = layer.bounds.transformedBy(editor.transform);
                         if (!layer.shader || !layer.shader->tick(size.getWidth(), size.getHeight(),
-                                editor.source.controls, *editor.currentFrame(), editor.rehearsalTime))
+                                editor.source.controls, *editor.currentFrame(), editor.rehearsalTime, editor.uniforms))
                             return false;
                         ++editor.rehearsal.metalDraws;
 #else

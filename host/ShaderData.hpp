@@ -15,19 +15,30 @@ struct alignas(8) Uniforms {
     float rms, peak, correlation, monoLoss, peakHz;
     float params[256];
     std::array<float, 2049> input, output, delta;
+    std::array<float, 64> custom;
 };
-static_assert(offsetof(Uniforms, params) == 44 && sizeof(Uniforms) == 25656);
+static_assert(offsetof(Uniforms, params) == 44 && offsetof(Uniforms, custom) == 25656
+              && sizeof(Uniforms) == 25912);
+
+struct PassInfo {
+    std::uint32_t index, count, frame;
+    float dt;
+};
+static_assert(sizeof(PassInfo) == 16);
+
+inline constexpr unsigned maxAxis = 4096, maxPixels = 2359296;
 
 inline std::pair<unsigned, unsigned> extent(double width, double height) {
-    const double scale = std::min({1.0, 2048.0 / std::max(width, height),
-                                   std::sqrt(524288.0 / (width * height))});
+    const double scale = std::min({1.0, double(maxAxis) / std::max(width, height),
+                                   std::sqrt(double(maxPixels) / (width * height))});
     return {unsigned(std::max(1., std::floor(width * scale))),
             unsigned(std::max(1., std::floor(height * scale)))};
 }
 
 template <class Controls, class Frame>
 inline void pack(Uniforms& u, unsigned w, unsigned h, double time,
-                 const Controls& controls, const Frame& frame) {
+                 const Controls& controls, const Frame& frame,
+                 const std::array<float, 64>& custom = {}) {
     u.width = float(w);
     u.height = float(h);
     u.time = float(time);
@@ -43,6 +54,7 @@ inline void pack(Uniforms& u, unsigned w, unsigned h, double time,
     u.input = frame.input;
     u.output = frame.output;
     u.delta = frame.delta;
+    u.custom = custom;
 }
 
 } // namespace mud::host::shader

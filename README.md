@@ -17,6 +17,7 @@ The [rehearsal host](docs/NATIVE-VERIFY.md) loads the actual VST3, moves the XY 
 
 Describe the panel in [compiled MUDX and CSS](docs/NATIVE-SYNTAX.md). MUD checks bindings, expands components and packages a native scene. The processor owns sound and parameter state. An [analysis worker](docs/NATIVE-ANALYSIS.md) produces the plots. Native projects have no browser, JavaScript or React runtime in the plugin.
 
+- [Unstyled controls](docs/CONTROLS.md) handle gestures and automation. Draw your own artwork or import [editable components](docs/COMPONENTS.md) from `"mud/ui"`. Add [images and meshes](docs/ASSETS.md) directly in MUDX.
 - [Orbit](examples/orbit/View.mudx) combines spring physics, projected 3D particles and XY gestures in [one MUDX file](docs/CANVAS.md).
 - [Prism](examples/prism/View.mudx) uses a single [WGSL shader](docs/WGSL.md) across Metal, WebGPU and Vulkan.
 - [Neural](examples/Neural.mud) embeds a [trained recurrent network](docs/MODELS.md) in the audio kernel.

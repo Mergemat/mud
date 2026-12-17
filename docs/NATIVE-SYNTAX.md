@@ -4,6 +4,13 @@ Point a plugin's `view` at a local `.mudx` file. MUD checks MUDX and CSS, expand
 handlers for the target. The native editor needs no JavaScript runtime. A view may contain
 only artwork, only analysis, or any combination of artwork and controls.
 
+Use [unstyled regions](CONTROLS.md) for parameter and action bindings.
+Import `Dial`, `Waveform`, `Spectrum` and `Spectrogram` explicitly from
+`"mud/ui"` in each file that uses them. These [components](COMPONENTS.md)
+expand into ordinary regions and Canvas layers. Run `mud new Local.mudx --library`
+to copy their source and import your changes from `"./Local.mudx"`.
+See [Image and Mesh](ASSETS.md) for PNGs and 3D geometry.
+
 For interactive graphics, see [Canvas](CANVAS.md) and [portable WGSL](WGSL.md).
 Use [rehearsal](NATIVE-VERIFY.md) to inspect the real plugin.
 
@@ -25,6 +32,7 @@ plugin Trim "Tm01" {
 **Trim.mudx**
 
 ```mudx
+import { Dial, Waveform } from "mud/ui";
 import "./Trim.css";
 
 function Control({ label, knob }: { label: string; knob: Param }) {
@@ -68,7 +76,7 @@ its local file, including the extension. [Prism](../examples/prism/View.mudx)
 imports [Control](../examples/prism/Control.mudx) once for three parameters.
 
 ```mudx
-import { Control as Knob } from "./Control.mudx";
+import { Control as PanelKnob } from "./Control.mudx";
 import Meter from "./meters/Meter.mudx";
 ```
 
@@ -122,6 +130,9 @@ layout. The default gap is zero.
 
 ## Artwork and gestures
 
+[Headless controls](CONTROLS.md) provide Knob, Slider, Select, Toggle, XYPad
+and Button regions. All artwork belongs to their children.
+
 Colors use `#RRGGBB` or `#RRGGBBAA`, with alpha last. Shapes have transparent
 fill and stroke by default. `endColor` makes a vertical gradient from `fill`.
 Text styles are `color`, `fontFamily`, `fontSize`, `weight` and `align` (left,
@@ -157,7 +168,7 @@ combined. A direct string source works without a declaration.
 | Display | Direct source | Options |
 | --- | --- | --- |
 | `Waveform` | input, output | `channel` (left or right, default left), `color`, `strokeWidth`. |
-| `Spectrum` | input, output, delta | `color`, `strokeWidth`, `fill` under the trace, frequency and level limits. Choose limits on either side of zero for delta. |
+| `Spectrum` | input, output, delta | `color`, `strokeWidth`, `fill` and `endColor` under the trace, frequency and level limits, `smoothOctaves`, `attackMs` and `releaseMs`. Choose limits on either side of zero for delta. |
 | `Spectrogram` | output | `fill` for low intensity, `endColor` for the midpoint, `color` for high intensity, frequency and level limits. |
 | `Readout` | input, output | Set `metric` to rms, peak, correlation, monoLoss or peakHz. For peak and rms, choose a left or right `channel` or omit it for both. Supports text styles and numeric label options. |
 
@@ -167,7 +178,18 @@ increase. For a DSP observation, declare `analysis { meter = value(wet); }`
 alongside a process containing `observe wet = …;` and use a Readout with
 `source={analysis.meter}`.
 
-## Metal artwork
+## GPU artwork
+
+Use [WGSL](WGSL.md) for portable rendering, antialiasing, a PNG texture,
+persistent simulation data and multiple passes. Shader controls include
+`fps`, `scale`, `samples`, `image` and `passes`. In a Canvas frame or
+input handler use `c.uniform(0, value)` to publish a number to `u.custom[0]`.
+
+```mudx
+<Shader src="./Ring.wgsl" width={640} height={260} fps={60} samples={4} />
+```
+
+### Metal-only artwork
 
 Use a `Shader` for an optional rectangle of animated artwork. Give it a local
 source file and a fallback color. Browser previews show the fallback, which

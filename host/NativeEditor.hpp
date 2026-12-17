@@ -1,5 +1,16 @@
 #pragma once
 #include "NativeActions.hpp"
+#include "NativeAssets.hpp"
+namespace mud::host {
+static Colour sceneColour(const var& value, Colour fallback = Colours::transparentBlack) {
+    if (!value.isString()) return fallback;
+    const auto hex = value.toString().substring(1);
+    const auto n = static_cast<uint32>(hex.getHexValue64());
+    return Colour(hex.length() == 8 ? ((n >> 8) | (n << 24)) : n | 0xff000000u);
+}
+
+}
+
 #ifdef MUD_CANVAS
  #include "NativeCanvas.hpp"
 #endif
@@ -15,13 +26,6 @@
 // Decode its geometry once. Only the message thread owns paths and images.
 namespace mud::host {
 
-static Colour sceneColour(const var& value, Colour fallback = Colours::transparentBlack) {
-    if (!value.isString()) return fallback;
-    const auto hex = value.toString().substring(1);
-    const auto n = static_cast<uint32>(hex.getHexValue64());
-    return Colour(hex.length() == 8 ? ((n >> 8) | (n << 24)) : n | 0xff000000u);
-}
-
 static String parameterUnit(size_t index) {
     const String unit(parameters[index].unit);
     return unit == "Float" || parameters[index].count ? String() : " " + unit;
@@ -31,18 +35,24 @@ static String parameterUnit(size_t index) {
 // drawn anywhere and can have more than one editing surface in a scene.
 class SceneControl final : public juce::Component {
 public:
-    SceneControl(Processor& p, NativeActions& edits, size_t i, Rectangle<float> area)
-        : index(i), bounds(area), source(p), actions(edits), param(*p.controls[i]) {
+    enum class Mode { rotary, horizontal, vertical, menu };
+    SceneControl(Processor& p, NativeActions& edits, size_t i, Rectangle<float> area,
+                 Mode interaction, size_t y = parameterCount)
+        : index(i), bounds(area), source(p), actions(edits), param(*p.controls[i]),
+          mode(interaction), paired(y) {
         setComponentID(parameters[i].id);
         setTitle(String::fromUTF8(parameters[i].label));
         setDescription(parameters[i].id);
         setWantsKeyboardFocus(true);
-        setMouseCursor(MouseCursor::UpDownResizeCursor);
+        setMouseCursor(mode == Mode::menu ? MouseCursor::PointingHandCursor :
+                       paired < parameterCount ? MouseCursor::CrosshairCursor :
+                       mode == Mode::horizontal ? MouseCursor::LeftRightResizeCursor :
+                       MouseCursor::UpDownResizeCursor);
     }
 
     ~SceneControl() override { finish(); }
     void finish() {
-        if (std::exchange(dragging, false)) actions.finish(index);
+        if (std::exchange(dragging, false)) actions.finish(index, paired);
     }
     void dismissEntry() {
         if (entry) entry->setVisible(false);
@@ -50,22 +60,37 @@ public:
     void mouseDown(const MouseEvent& e) override {
         if (e.mods.isPopupMenu()) return showEntry();
         if (!e.mods.isLeftButtonDown()) return;
+        if (dragging) return;
         if (e.getNumberOfClicks() >= 2 || e.mods.isAltDown()) {
-            edit(parameters[index].initial);
+            if (!actions.begin(index, paired)) return;
+            source.set(index, parameters[index].initial);
+            if (paired < parameterCount) source.set(paired, parameters[paired].initial);
+            actions.finish(index, paired);
+            if (auto* parent = getParentComponent()) parent->repaint();
             return;
         }
-        // Avoid opening two simultaneous gestures on one host parameter.
-        if (dragging || !actions.begin(index)) return;
+        if (mode == Mode::menu) return showMenu();
+        if (!actions.begin(index, paired)) return;
         dragging = true;
-        previousY = e.position.y;
+        previous = e.position;
         target = param.getValue();
+        if (paired < parameterCount) targetY = source.controls[paired]->getValue();
+        if (mode != Mode::rotary && !e.mods.isShiftDown()) {
+            target = mode == Mode::horizontal ? e.position.x / std::max(1, getWidth())
+                                              : 1.f - e.position.y / std::max(1, getHeight());
+            targetY = 1.f - e.position.y / std::max(1, getHeight());
+            moveDrag();
+        }
     }
     void mouseDrag(const MouseEvent& e) override {
         if (!dragging) return;
-        const float distance = e.mods.isShiftDown() ? 1800.f : 180.f;
-        target = std::clamp(target + (previousY - e.position.y) / distance, 0.f, 1.f);
-        previousY = e.position.y;
-        moveTo(target);
+        const auto delta = (e.position - previous) * (e.mods.isShiftDown() ? .1f : 1.f);
+        previous = e.position;
+        if (mode == Mode::rotary) target -= delta.y / 180.f;
+        else if (mode == Mode::horizontal) target += delta.x / std::max(1, getWidth());
+        else target -= delta.y / std::max(1, getHeight());
+        targetY -= delta.y / std::max(1, getHeight());
+        moveDrag();
     }
     void mouseUp(const MouseEvent&) override { finish(); }
     void focusLost(FocusChangeType) override { finish(); repaint(); }
@@ -86,7 +111,8 @@ public:
         const auto& p = parameters[index];
         const float step = p.count ? 1.f / (p.count - 1)
                                    : (key.getModifiers().isShiftDown() ? 0.001f : 0.01f);
-        if (code == KeyPress::returnKey) showEntry();
+        if (mode == Mode::menu && (code == KeyPress::returnKey || code == KeyPress::spaceKey)) showMenu();
+        else if (code == KeyPress::returnKey) showEntry();
         else if (code == KeyPress::homeKey) moveTo(0);
         else if (code == KeyPress::endKey) moveTo(1);
         else if (code == KeyPress::leftKey || code == KeyPress::downKey) moveTo(param.getValue() - step);
@@ -181,11 +207,33 @@ private:
         entry->selectAll();
     }
 
-    void moveTo(float normalized) {
-        const auto value = param.convertFrom0to1(std::clamp(normalized, 0.f, 1.f));
+    void showMenu() {
         const auto& p = parameters[index];
-        edit(p.count ? p.choices[roundToInt(value)].value : value);
+        PopupMenu menu;
+        const int selected = p.index(source.read(index));
+        for (int i = 0; i < p.count; ++i)
+            menu.addItem(i + 1, String::fromUTF8(p.choices[i].label), true, i == selected);
+        auto options = PopupMenu::Options().withTargetComponent(*this).withDeletionCheck(*this)
+                                           .withMinimumWidth(getWidth());
+        menu.showMenuAsync(options, [safe = Component::SafePointer<SceneControl>(this)](int item) {
+            if (safe && item > 0) safe->edit(parameters[safe->index].choices[item - 1].value);
+        });
     }
+
+    float physical(size_t i, float normalized) const {
+        const auto value = source.controls[i]->convertFrom0to1(std::clamp(normalized, 0.f, 1.f));
+        const auto& p = parameters[i];
+        return p.count ? p.choices[roundToInt(value)].value : value;
+    }
+    void moveDrag() {
+        target = std::clamp(target, 0.f, 1.f);
+        if (paired < parameterCount) {
+            targetY = std::clamp(targetY, 0.f, 1.f);
+            source.set(paired, physical(paired, targetY));
+        }
+        moveTo(target);
+    }
+    void moveTo(float normalized) { edit(physical(index, normalized)); }
     void edit(double physical) {
         if (!std::isfinite(physical)) return;
         if (!dragging && !actions.begin(index)) return;
@@ -221,30 +269,72 @@ private:
     };
 
     std::unique_ptr<AccessibilityHandler> createAccessibilityHandler() override {
-        return std::make_unique<AccessibilityHandler>(*this, AccessibilityRole::slider,
-            AccessibilityActions{}, AccessibilityHandler::Interfaces{std::make_unique<AccessibleValue>(*this)});
+        AccessibilityActions events;
+        if (mode == Mode::menu) {
+            events.addAction(AccessibilityActionType::showMenu, [this] { showMenu(); });
+            events.addAction(AccessibilityActionType::press, [this] { showMenu(); });
+        }
+        return std::make_unique<AccessibilityHandler>(*this,
+            mode == Mode::menu ? AccessibilityRole::comboBox : AccessibilityRole::slider,
+            events, AccessibilityHandler::Interfaces{std::make_unique<AccessibleValue>(*this)});
     }
 
     Processor& source;
     NativeActions& actions;
     RangedAudioParameter& param;
     std::unique_ptr<TextEditor> entry;
-    float previousY = 0, target = 0;
+    const Mode mode;
+    const size_t paired;
+    juce::Point<float> previous;
+    float target = 0, targetY = 0;
     bool dragging = false, keyboardFocus = false;
 };
 
-class SceneButton final : public Button {
+class SceneButton final : public ToggleButton {
 public:
-    SceneButton(NativeActions& edits, const String& action, Rectangle<float> area)
-        : Button(action), bounds(area) {
-        setComponentID(action);
-        setTitle(action == "saveA" ? "Save A" : action == "saveB" ? "Save B" :
-                 action == "recallA" ? "Recall A" : action == "recallB" ? "Recall B" :
-                 action == "undo" ? "Undo" : "Redo");
-        onClick = [this, &edits, action] {
-            edits.perform(action);
+    SceneButton(Processor& source, NativeActions& edits, const var& node, size_t i, Rectangle<float> area)
+        : bounds(area), index(i), toggle(node["type"] == "Toggle"), processor(source) {
+        const auto action = node["action"].toString();
+        setClickingTogglesState(false);
+        setToggleable(toggle);
+        setComponentID(node.getProperty("id", index < parameterCount ? String(parameters[index].id) : action).toString());
+        const String title = index < parameterCount ? String::fromUTF8(parameters[index].label) :
+            action == "saveA" ? "Save A" : action == "saveB" ? "Save B" :
+            action == "recallA" ? "Recall A" : action == "recallB" ? "Recall B" :
+            action == "undo" ? "Undo" : "Redo";
+        setTitle(node.getProperty("label", title).toString());
+        if (toggle) setDescription(parameters[index].id);
+        sync();
+        onClick = [this, &source, &edits, action, value = float(node["value"])] {
+            if (index == parameterCount) edits.perform(action);
+            else if (edits.begin(index)) {
+                const auto& p = parameters[index];
+                source.set(index, toggle ? (isOn() ? p.minimum : p.maximum) : value);
+                edits.finish(index);
+            }
+            sync();
             if (auto* parent = getParentComponent()) parent->repaint();
         };
+    }
+    bool isOn() const { return processor.controls[index]->getValue() >= .5f; }
+    void sync() {
+        if (toggle) setToggleState(isOn(), dontSendNotification);
+    }
+    std::unique_ptr<AccessibilityHandler> createAccessibilityHandler() override {
+        if (!toggle) return Button::createAccessibilityHandler();
+        // Host automation may arrive before the next frame or while hidden.
+        // AX queries must observe the parameter directly, just like sliders.
+        struct Switch final : AccessibilityHandler {
+            explicit Switch(SceneButton& b)
+              : AccessibilityHandler(b, AccessibilityRole::toggleButton,
+                    AccessibilityActions{}.addAction(AccessibilityActionType::press, [&b] { b.triggerClick(); })), button(b) {}
+            AccessibleState getCurrentState() const override {
+                const auto state = AccessibilityHandler::getCurrentState().withCheckable();
+                return button.isOn() ? state.withChecked() : state;
+            }
+            SceneButton& button;
+        };
+        return std::make_unique<Switch>(*this);
     }
     bool keyPressed(const KeyPress& key) override {
         if (key.isKeyCode(KeyPress::spaceKey)) { triggerClick(); return true; }
@@ -259,6 +349,9 @@ public:
         }
     }
     const Rectangle<float> bounds;
+    const size_t index;
+    const bool toggle;
+    Processor& processor;
 };
 
 struct SceneNode {
@@ -266,12 +359,10 @@ struct SceneNode {
         : type(n["type"].toString()), bounds(float(n["x"]), float(n["y"]), float(n["width"]), float(n["height"])),
           fill(sceneColour(n["fill"])), end(sceneColour(n["endColor"], fill)),
           ink(sceneColour(n["color"], Colours::white)), stroke(sceneColour(n["stroke"])),
-          thickness(n.getProperty("strokeWidth", type == "Dial" ? 3.f : 1.f)),
+          thickness(n.getProperty("strokeWidth", 1.f)),
           source(n["source"].toString()), metric(n["metric"].toString()),
           channel(n["channel"].toString()), text(n["text"].toString()),
-          decimals(n.getProperty("decimals", 1)), tapIndex(n["tapIndex"]),
-          low(n.getProperty("minDb", -96)), high(n.getProperty("maxDb", 0)),
-          fromHz(n.getProperty("minHz", 20)), toHz(n.getProperty("maxHz", 20000)) {
+          decimals(n.getProperty("decimals", 1)), tapIndex(n["tapIndex"]) {
         const auto id = n["bind"].toString();
         for (size_t i = 0; i < parameterCount; ++i)
             if (id == parameters[i].id) { index = i; break; }
@@ -285,18 +376,13 @@ struct SceneNode {
         } else if (type == "Path") {
             shape = Drawable::parseSVGPath(n["d"].toString());
             shape.applyTransform(AffineTransform::translation(bounds.getX(), bounds.getY()));
-        } else if (type == "Dial") {
-            radius = 0.5f * std::min(bounds.getWidth(), bounds.getHeight());
-            shape.addEllipse(bounds.withSizeKeepingCentre(2*radius, 2*radius));
-            radius = std::max(0.f, radius - 0.5f * thickness);
-            arc(track, sweep);
-        } else if (type == "Spectrogram") {
-            if (!n.hasProperty("endColor")) end = fill.interpolatedWith(ink, 0.5f);
+        } else if (type == "Image" || type == "Mesh") {
+            asset = std::make_unique<NativeAsset>(n, ink);
         } else if (type == "Shader") {
 #ifdef MUD_VULKAN
-            shader = std::make_unique<NativeShader>(n["spirv"].toString());
+            shader = std::make_unique<NativeShader>(n["spirv"].toString(), n);
 #elif defined(MUD_SHADER)
-            shader = std::make_unique<NativeShader>(source);
+            shader = std::make_unique<NativeShader>(source, n);
 #endif
         } else if (type == "Text" || type == "Readout" || type == "Value") {
             const auto align = n["align"].toString();
@@ -313,11 +399,7 @@ struct SceneNode {
         }
     }
 
-    void arc(Path& path, float angle) const {
-        path.addCentredArc(bounds.getCentreX(), bounds.getCentreY(), radius, radius, 0, -sweep, angle, true);
-    }
-
-    void drawShape(Graphics& g, Processor& processor) const {
+    void drawShape(Graphics& g) const {
         if (!fill.isTransparent() || !end.isTransparent()) {
             if (fill == end) g.setColour(fill);
             else g.setGradientFill(ColourGradient(fill, 0, bounds.getY(), end, 0, bounds.getBottom(), false));
@@ -326,16 +408,7 @@ struct SceneNode {
         const PathStrokeType pen(thickness, PathStrokeType::curved, PathStrokeType::rounded);
         if (!stroke.isTransparent() && thickness > 0) {
             g.setColour(stroke);
-            g.strokePath(type == "Dial" ? track : shape, pen);
-        }
-        if (type == "Dial" && radius > 0 && thickness > 0) {
-            g.setColour(ink);
-            const float angle = (2 * processor.controls[index]->getValue() - 1) * sweep;
-            Path progress;
-            if (angle > -sweep) arc(progress, angle);
-            progress.startNewSubPath(bounds.getCentre());
-            progress.lineTo(bounds.getCentre().getPointOnCircumference(radius * 0.8f, angle));
-            g.strokePath(progress, pen);
+            g.strokePath(shape, pen);
         }
     }
 
@@ -365,75 +438,9 @@ struct SceneNode {
         return String(decimals == 0 ? std::round(value) : value, decimals) + suffix;
     }
 
-    float intensity(float db) const { return float(std::clamp((db - low) / (high - low), 0., 1.)); }
-
-    // Render every bin at its own frequency. Include fractional edge bins
-    // so that a narrow selected band also spans the available width.
-    void spectrum(Graphics& g, const AnalysisFrame& f) const {
-        if (!f.live || f.rate <= 0) return;
-        const auto& bins = source == "input" ? f.input : source == "delta" ? f.delta : f.output;
-        const double step = f.rate / AnalysisFrame::size;
-        const double first = fromHz / step, last = std::min(toHz / step, double(bins.size() - 1));
-        if (first >= last) return;
-        const double scale = bounds.getWidth() / std::log(toHz / fromHz);
-        Path path;
-        path.preallocateSpace(3 * (int(last - first) + 3));
-        auto point = [&](double bin) {
-            const int i = int(bin);
-            const auto db = jmap(float(bin - i), bins[i], bins[std::min(i + 1, int(bins.size()) - 1)]);
-            return juce::Point<float>(bounds.getX() + float(scale * std::log(bin / first)),
-                                bounds.getBottom() - bounds.getHeight() * intensity(db));
-        };
-        path.startNewSubPath(point(first));
-        for (int i = int(first) + 1; i < last; ++i) path.lineTo(point(i));
-        path.lineTo(point(last));
-        if (!fill.isTransparent()) {
-            Path area(path);
-            area.lineTo(point(last).x, bounds.getBottom());
-            area.lineTo(bounds.getBottomLeft());
-            area.closeSubPath();
-            g.setColour(fill);
-            g.fillPath(area);
-        }
-        g.setColour(ink);
-        if (thickness > 0) g.strokePath(path, PathStrokeType(thickness, PathStrokeType::curved));
-    }
-
-    void waveform(Graphics& g, const AnalysisFrame& f) const {
-        const auto& samples = f.samples[(source == "input" ? 0 : 2) + (channel == "right" ? 1 : 0)];
-        const auto point = [&](int i) {
-            return juce::Point<float>(bounds.getX() + i * bounds.getWidth() / (samples.size() - 1),
-                                bounds.getCentreY() - 0.5f * bounds.getHeight() * std::clamp(samples[i], -1.f, 1.f));
-        };
-        Path path;
-        path.preallocateSpace(3 * int(samples.size()));
-        path.startNewSubPath(point(0));
-        for (int i = 1; i < int(samples.size()); ++i) path.lineTo(point(i));
-        g.setColour(ink);
-        if (thickness > 0) g.strokePath(path, PathStrokeType(thickness, PathStrokeType::curved));
-    }
-
-    void spectrogram(Graphics& g, const AnalysisFrame& f) {
-        constexpr int w = AnalysisFrame::columns, h = AnalysisFrame::rows;
-        if (bitmap.isNull() || revision != f.historyRevision) {
-            revision = f.historyRevision;
-            if (bitmap.isNull()) bitmap = Image(Image::ARGB, w, h, false, SoftwareImageType());
-            Image::BitmapData pixels(bitmap, Image::BitmapData::writeOnly);
-            for (int y = 0; y < h; ++y) {
-                const double hz = fromHz * std::pow(toHz / fromHz, double(y) / (h - 1));
-                const int row = f.historyRow(hz);
-                for (int x = 0; x < w; ++x) {
-                    const float v = intensity(f.history(x, row));
-                    pixels.setPixelColour(x, h - 1 - y, v < 0.5f ? fill.interpolatedWith(end, 2*v)
-                                                                   : end.interpolatedWith(ink, 2*v - 1));
-                }
-            }
-        }
-        g.setOpacity(1.f);
-        g.drawImage(bitmap, bounds);
-    }
-
-    void draw(Graphics& g, Processor& processor, const AnalysisFrame* frame) {
+    void draw(Graphics& g, Processor& processor, const AnalysisFrame* frame,
+              const std::array<float,64>& uniforms) {
+        if (asset) { asset->draw(g, bounds, uniforms); return; }
         if (type != "Path" && !g.clipRegionIntersects(bounds.expanded(thickness).getSmallestIntegerContainer()))
             return;
         if (type == "Text" || type == "Readout" || type == "Value") {
@@ -446,36 +453,24 @@ struct SceneNode {
 #ifdef MUD_SHADER
             shader->draw(g, bounds);
 #endif
-        } else if (type == "Spectrum" || type == "Waveform") {
-            Graphics::ScopedSaveState save(g);
-            g.reduceClipRegion(bounds.getSmallestIntegerContainer());
-            if (!frame) return;
-            if (type == "Spectrum") spectrum(g, *frame);
-            else waveform(g, *frame);
-        } else if (type == "Spectrogram") {
-            if (frame) spectrogram(g, *frame);
-        } else if (type != "Drag" && type != "Action") drawShape(g, processor);
+        } else if (!shape.isEmpty()) drawShape(g);
     }
 
-    static constexpr float sweep = 0.75f * MathConstants<float>::pi;
     String type;
     Rectangle<float> bounds;
     Colour fill, end, ink, stroke;
-    float thickness, radius = 0;
+    float thickness;
     String source, metric, channel, text, suffix;
     int decimals, tapIndex;
     float previousTap = 0;
-    double low, high;
-    double fromHz, toHz;
     size_t index = parameterCount;
-    Path shape, track;
+    std::unique_ptr<NativeAsset> asset;
+    Path shape;
     Font font { FontOptions(16.f) };
     Justification justification { Justification::centredLeft };
-    Image bitmap;
 #ifdef MUD_SHADER
     std::unique_ptr<NativeShader> shader;
 #endif
-    std::uint64_t revision = 0;
 };
 
 // Non-interactive text remains available to VoiceOver in a meter-only
@@ -515,27 +510,75 @@ public:
         height = scene["height"];
         background = sceneColour(scene["background"], Colours::black);
         setOpaque(background.isOpaque());
+        int cadence = 0;
+        bool historyEnabled = false;
         if (auto* nodes = scene["nodes"].getArray()) {
             layers.reserve(size_t(nodes->size()));
             for (const auto& n : *nodes) {
                 auto& node = layers.emplace_back(n);
+                if (node.type == "Shader")
+                    cadence = std::max(cadence, int(n.getProperty("fps", 30)));
 #ifdef MUD_CANVAS
                 if (node.type=="Canvas") {
-                    auto canvas = std::make_unique<NativeCanvas>(source, actions, program, n, node.bounds);
+                    auto canvas = std::make_unique<NativeCanvas>(source, actions, program, n, node.bounds, uniforms);
                     addAndMakeVisible(*canvas);
                     canvases.push_back(std::move(canvas));
-                    if (bool(scene["canvasAudio"])) plotBounds = plotBounds.getUnion(node.bounds);
-                    fft |= bool(scene["canvasFFT"]);
+                    if (node.index < parameterCount) watched[node.index] = true;
+                    if (bool(n["usesAudio"])) plotBounds = plotBounds.getUnion(node.bounds);
+                    history |= bool(scene["canvasHistory"]);
+                    fft |= bool(scene["canvasFFT"]) || node.metric == "peakHz";
+                    taps |= node.source == "tap";
                     continue;
                 }
 #endif
-                if (node.type == "Drag" || node.type == "Dial") {
-                    auto control = std::make_unique<SceneControl>(source, actions, node.index, node.bounds);
+                using Mode = SceneControl::Mode;
+                auto attach = [&](size_t i, Mode mode, size_t paired = parameterCount, bool pointer = true) {
+                    if (i >= parameterCount) return;
+                    auto control = std::make_unique<SceneControl>(source, actions, i, node.bounds, mode, paired);
+                    control->setInterceptsMouseClicks(pointer, false);
                     addAndMakeVisible(*control);
                     targets.push_back(std::move(control));
-                } else if (node.type == "Action") {
-                    if (buttons.empty()) actions.enableHistory();
-                    auto button = std::make_unique<SceneButton>(actions, n["action"].toString(), node.bounds);
+                    watched[i] = true;
+                };
+                if (node.type == "Drag" || node.type == "Knob") {
+                    attach(node.index, Mode::rotary);
+                } else if (node.type == "Select") {
+                    attach(node.index, Mode::menu);
+                } else if (node.type == "Slider") {
+                    attach(node.index, n["orientation"] == "vertical" ? Mode::vertical : Mode::horizontal);
+                } else if (node.type == "XYPad") {
+                    // One pointer edits both axes. Each axis keeps an independently
+                    // focusable and accessible slider for keyboard editing.
+                    size_t x = parameterCount, y = parameterCount;
+                    for (size_t i = 0; i < parameterCount; ++i) {
+                        if (n["bindX"].toString() == parameters[i].id) x = i;
+                        if (n["bindY"].toString() == parameters[i].id) y = i;
+                    }
+                    attach(x, Mode::horizontal, y);
+                    attach(y, Mode::vertical, parameterCount, false);
+                } else if (node.type == "Action" || node.type == "Button" || node.type == "Toggle") {
+                    if (!historyEnabled && n.hasProperty("action")) {
+                        actions.enableHistory();
+                        historyEnabled = true;
+                    }
+                    auto button = std::make_unique<SceneButton>(source, actions, n, node.index, node.bounds);
+#ifdef MUD_CANVAS
+                    if (n.hasProperty("onClick")) {
+                        // Share the compiled callback state without adding an
+                        // interactive Canvas, paint layer or animation loop.
+                        auto context = std::make_shared<NativeCanvas>(source, actions, program, n, node.bounds, uniforms);
+                        button->onClick = [this, context, start = Time::getMillisecondCounterHiRes()] {
+                            const double t = rehearsing ? rehearsalTime :
+                                (Time::getMillisecondCounterHiRes() - start) * .001;
+                            context->tick(t, 0, currentFrame());
+                            context->run("onClick");
+                            repaint();
+                        };
+                        if (bool(n["usesAudio"])) plotBounds = plotBounds.getUnion(node.bounds);
+                        fft |= bool(scene["canvasFFT"]);
+                        history |= bool(scene["canvasHistory"]);
+                    }
+#endif
                     addAndMakeVisible(*button);
                     buttons.push_back(std::move(button));
                 } else if (node.type == "Text" || node.type == "Value" || node.type == "Readout") {
@@ -547,11 +590,9 @@ public:
                     labels.push_back(std::move(label));
                 }
                 if (node.index < parameterCount) watched[node.index] = true;
-                history |= node.type == "Spectrogram";
-                fft |= node.type == "Spectrum" || node.metric == "peakHz" || node.type == "Shader";
+                fft |= node.metric == "peakHz" || node.type == "Shader";
                 taps |= node.source == "tap";
-                if (node.type == "Waveform" || node.type == "Spectrogram" || node.type == "Spectrum"
-                    || node.type == "Shader" || (node.type == "Readout" && node.source != "tap"))
+                if (node.type == "Shader" || (node.type == "Readout" && node.source != "tap"))
                     plotBounds = plotBounds.getUnion(node.bounds);
             }
         }
@@ -559,10 +600,16 @@ public:
         setResizeLimits(std::max(1, width / 2), std::max(1, height / 2), 3 * width, 3 * height);
         setSize(width, height);
 #ifdef MUD_CANVAS
-        if (!canvases.empty()) startTimerHz(60);
-        else
+        // Draw-only controls observe parameter changes without repainting
+        // every tick. Only linked frame callbacks or clock reads animate.
+        canvasClock = bool(scene["canvasClock"]);
+        if (canvasClock) cadence = std::max(cadence, 60);
+        if (auto* indices = scene["canvasParams"].getArray())
+            for (const auto& i : *indices)
+                if (size_t(int(i)) < parameterCount) watched[size_t(int(i))] = true;
 #endif
-        if (taps || !plotBounds.isEmpty() || std::any_of(watched.begin(), watched.end(), [](bool b) { return b; }))
+        if (cadence > 0) startTimerHz(std::max(30, cadence));
+        else if (taps || !plotBounds.isEmpty() || std::any_of(watched.begin(), watched.end(), [](bool b) { return b; }))
             startTimer(34);
     }
 
@@ -575,6 +622,8 @@ public:
 
     int getControlParameterIndex(juce::Component& control) override {
         if (auto* target = dynamic_cast<SceneControl*>(&control)) return int(target->index);
+        if (auto* button = dynamic_cast<SceneButton*>(&control))
+            if (button->index < parameterCount) return int(button->index);
         return -1;
     }
 
@@ -604,10 +653,10 @@ public:
         size_t index=0;
         for (auto& layer: layers) {
             if (layer.type=="Canvas") canvases[index++]->render(g);
-            else layer.draw(g,source,frame);
+            else layer.draw(g,source,frame,uniforms);
         }
 #else
-        for (auto& layer : layers) layer.draw(g, source, frame);
+        for (auto& layer : layers) layer.draw(g, source, frame, uniforms);
 #endif
     }
 
@@ -645,7 +694,6 @@ private:
                 analysis->demand(true, true, fft, history);
             }
             silent = false;
-            for (auto& layer : layers) layer.bitmap = {};
         }
         repaint();
     }
@@ -664,6 +712,7 @@ private:
                     handler->notifyAccessibilityEvent(AccessibilityEvent::valueChanged);
         }
         bool changed = previous != now;
+        if (changed) for (auto& button : buttons) button->sync();
         bool plotsChanged = manual && manual->update(source.spectrum, rehearsalTime * 1000.);
         if (analysis && analysis->poll()) {
             const auto& frame = analysis->frame();
@@ -672,22 +721,25 @@ private:
             plotsChanged = history || !quiet || !silent || frame.discontinuity;
             silent = quiet;
         }
-#ifdef MUD_SHADER
-        // Offline rendering submits once per requested capture, even when the
-        // audio and input clocks advance at a higher rate.
-        if (!rehearsing) for (auto& layer : layers) {
-            if (!layer.shader) continue;
-            const auto size = layer.bounds.transformedBy(transform);
-            plotsChanged |= layer.shader->tick(size.getWidth(), size.getHeight(), source.controls, *currentFrame());
-        }
-#endif
 #ifdef MUD_CANVAS
         const auto nowSec = Time::getMillisecondCounterHiRes()*.001;
         const double step=rehearsing ? rehearsalDelta : lastTick>0 ? std::clamp(nowSec-lastTick,0.,.1) : 0.;
         lastTick=nowSec;
         elapsedTime=rehearsing ? rehearsalTime : elapsedTime+step;
         if (runFrame) for (auto& canvas:canvases) canvas->tick(elapsedTime,step,currentFrame());
-        changed |= !canvases.empty();
+        changed |= canvasClock;
+#endif
+#ifdef MUD_SHADER
+        // Offline rendering submits once per requested capture, even when the
+        // audio and input clocks advance at a higher rate.
+        if (!rehearsing) for (auto& layer : layers) {
+            if (!layer.shader) continue;
+            const auto size = layer.bounds.transformedBy(transform);
+            const auto* display = Desktop::getInstance().getDisplays().getDisplayForRect(getScreenBounds());
+            const auto pixels = display ? display->scale : 1.;
+            plotsChanged |= layer.shader->tick(size.getWidth() * pixels, size.getHeight() * pixels,
+                                                source.controls, *currentFrame(), -1., uniforms);
+        }
 #endif
         if (taps) for (auto& layer : layers) {
             if (layer.source == "tap") {
@@ -718,9 +770,11 @@ private:
     NativeActions actions {source};
 #ifdef MUD_CANVAS
     CanvasProgram program;
+    bool canvasClock = false;
     std::vector<std::unique_ptr<NativeCanvas>> canvases;
     double lastTick=0, elapsedTime=0;
 #endif
+    std::array<float,64> uniforms {};
     std::vector<SceneNode> layers;
     std::vector<std::unique_ptr<SceneLabel>> labels;
     std::vector<std::unique_ptr<SceneButton>> buttons;

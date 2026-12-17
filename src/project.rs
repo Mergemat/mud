@@ -20,12 +20,25 @@ fn fresh_code() -> Result<String> {
     Ok(code)
 }
 
-pub fn new_file(path: &Path, plugin_code: Option<&str>, transport: bool) -> Result<Value> {
+pub fn new_file(
+    path: &Path,
+    plugin_code: Option<&str>,
+    transport: bool,
+    library: bool,
+) -> Result<Value> {
     let create = |body: &str| -> Result<()> {
         fs::create_dir_all(crate::audio::parent_dir(path))?;
         fs::File::create_new(path)?.write_all(body.as_bytes())?;
         Ok(())
     };
+    if library {
+        ensure!(
+            path.extension().is_some_and(|ext| ext == "mudx"),
+            "--library requires a .mudx path"
+        );
+        create(include_str!("../ui/library.mudx"))?;
+        return Ok(json!({"source":path,"kind":"library"}));
+    }
     if path.extension().is_some_and(|ext| ext == "mudx") {
         ensure!(
             plugin_code.is_none() && !transport,

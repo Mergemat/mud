@@ -1,3 +1,4 @@
+import { Dial, Spectrum, Waveform } from "mud/ui";
 import "./Panel.css";
 
 export default function View() {
@@ -11,10 +12,10 @@ export default function View() {
       <Nameplate />
       <Monitor />
       <Row x={59.5} y={332} gap={47}>
-        <Knob label="DRIVE" param={params.drive} digits={1} ink="#c83611" cap="cap lacquer" hub="crown lacquer-center" />
-        <Knob label="BIAS" param={params.bias} digits={2} ink="#282722" cap="cap" hub="crown" />
-        <Knob label="MIX" param={params.mix} digits={2} ink="#282722" cap="cap" hub="crown" />
-        <Knob label="TRIM" param={params.trim} digits={1} ink="#282722" cap="cap" hub="crown" />
+        <PanelKnob label="DRIVE" param={params.drive} digits={1} ink="#c83611" cap="cap lacquer" hub="crown lacquer-center" />
+        <PanelKnob label="BIAS" param={params.bias} digits={2} ink="#282722" cap="cap" hub="crown" />
+        <PanelKnob label="MIX" param={params.mix} digits={2} ink="#282722" cap="cap" hub="crown" />
+        <PanelKnob label="TRIM" param={params.trim} digits={1} ink="#282722" cap="cap" hub="crown" />
       </Row>
       <Row x={242.5} y={351} gap={206}>
         <Box className="divider" />
@@ -130,7 +131,7 @@ function Decade({ a, b, c }: { a: string; b: string; c: string }) {
   );
 }
 
-function Knob({ label, param, digits, ink, cap, hub }: {
+function PanelKnob({ label, param, digits, ink, cap, hub }: {
   label: string; param: Param; digits: number; ink: string; cap: string; hub: string
 }) {
   return (

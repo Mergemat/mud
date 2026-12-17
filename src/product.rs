@@ -112,7 +112,11 @@ fn editor_parts(c: &Compiled) -> Result<(String, String)> {
         object.remove("cpp");
         let program = object.remove("js").unwrap_or_default();
         let canvas = if program.is_string() {
-            include_str!("../ui/canvas.js")
+            concat!(
+                include_str!("../ui/signals.js"),
+                "\n",
+                include_str!("../ui/canvas.js")
+            )
         } else {
             ""
         };
@@ -134,9 +138,18 @@ fn editor_parts(c: &Compiled) -> Result<(String, String)> {
         } else {
             ""
         };
+        let assets = if preview["nodes"].as_array().is_some_and(|layers| {
+            layers
+                .iter()
+                .any(|n| n["type"] == "Image" || n["type"] == "Mesh")
+        }) {
+            include_str!("../ui/assets.js")
+        } else {
+            ""
+        };
         let js = include_str!("../ui/scene.js").replacen("__MUD_SCENE__", &json, 1);
         format!(
-            "<!doctype html><html><head><meta charset=\"utf-8\"></head><body><script>{gpu}\n{program}\n{canvas}\n{js}</script></body></html>"
+            "<!doctype html><html><head><meta charset=\"utf-8\"></head><body><script>{gpu}\n{program}\n{canvas}\n{assets}\n{js}</script></body></html>"
         )
     } else {
         match &c.view {

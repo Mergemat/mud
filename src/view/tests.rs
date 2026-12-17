@@ -21,9 +21,17 @@ fn view(source: &str, css: &str) -> Result<Value> {
 }
 
 fn body(source: &str) -> Result<Value> {
+    let imports = if ["<Waveform", "<Spectrum", "<Spectrogram"]
+        .iter()
+        .any(|t| source.contains(t))
+    {
+        "import {Waveform,Spectrum,Spectrogram} from 'mud/ui';"
+    } else {
+        ""
+    };
     view(
         &format!(
-            "export default function View() {{\n return <Panel width={{800}} height={{400}}>\n{source}\n</Panel>\n}}"
+            "{imports}export default function View() {{\n return <Panel width={{800}} height={{400}}>\n{source}\n</Panel>\n}}"
         ),
         "",
     )
@@ -38,7 +46,7 @@ fn expands_components_in_paint_order_and_applies_style_precedence() {
             return (
               <Column gap={6}>
                 <Text className="heading label" style={{ fontSize: 20 }}>{label}</Text>
-                <Dial bind={knob} width={60} height={60}/>
+                <Knob bind={knob} width={60} height={60}/>
               </Column>
             );
         }
@@ -106,10 +114,10 @@ fn lowers_drawing_gestures_and_typed_analysis() {
 fn rejects_invalid_nodes_at_the_use_site() {
     for (source, expected) in [
         (
-            r#"<Dial bind={params.dry} width={30} height={30}/>"#,
+            r#"<Knob bind={params.dry} width={30} height={30}/>"#,
             "params.dry",
         ),
-        (r#"<Dial bind="mix" width={30} height={30}/>"#, "bind"),
+        (r#"<Knob bind="mix" width={30} height={30}/>"#, "bind"),
         (
             r#"<Spectrum width={20} height={12} source="input" minHz={21000}/>"#,
             "ranges",
@@ -242,8 +250,8 @@ fn documented_editor_compiles_and_links() {
     }
     let c = crate::compiler::compile(&dir.path().join("Trim.mud")).unwrap();
     let scene = c.scene.unwrap();
-    assert_eq!(scene["nodes"][5]["metric"], "peak");
-    assert_eq!(scene["nodes"][5]["source"], "output");
+    assert_eq!(scene["nodes"][6]["metric"], "peak");
+    assert_eq!(scene["nodes"][6]["source"], "output");
     assert_eq!(c.view_dependencies.len(), 1);
     assert!(scene.get("dependencies").is_none());
 }
@@ -449,4 +457,66 @@ fn compiled_canvas_separates_input_update_and_paint() {
     ] {
         assert!(view(&source.replace(a, b), "").is_err(), "{a} -> {b}");
     }
+}
+
+#[test]
+fn canvas_binds_local_parameter_and_discovers_live_dependencies() {
+    let source = r#"
+        function step(c: Canvas2D) {
+            c.uniform(0, c.dt * c.rms);
+        }
+        function meter(c: Canvas2D) {
+            c.color(c.normalized(c.param), c.read(0), c.get(params.mix), 1);
+            c.fillRect(0, 0, c.width, c.height);
+        }
+        function edit(c: Canvas2D) { c.set(c.param, c.x/c.width); }
+        export default function View() { return <Panel width={100} height={50}>
+            <Canvas width={100} height={50} bind={params.mix} state="local"
+                onDraw={meter} onPointerDown={edit}/>
+        </Panel> }
+    "#;
+    let scene = view(source, "").unwrap();
+    assert_eq!(scene["canvasClock"], false);
+    assert_eq!(scene["canvasAudio"], false);
+    assert_eq!(scene["canvasParams"], json!([0]));
+    assert_eq!(scene["nodes"][0]["state"], "local");
+    for target in ["js", "cpp"] {
+        let program = scene[target].as_str().unwrap();
+        assert!(program.contains("c.normalized(c.param)"));
+        assert!(program.contains("c.set(c.param,"));
+    }
+    let active = source.replace("onDraw=", "onFrame={step} onDraw=");
+    let scene = view(&active, "").unwrap();
+    assert_eq!(scene["canvasClock"], true);
+    assert_eq!(scene["canvasAudio"], true);
+    let timed = source.replace("c.read(0)", "c.time");
+    assert_eq!(view(&timed, "").unwrap()["canvasClock"], true);
+    for (a, b) in [
+        ("bind={params.mix}", ""),
+        ("state=\"local\"", "state=\"sometimes\""),
+        ("c.normalized(c.param)", "c.normalized(c.unknown)"),
+        ("c.read(0)", "c.read(1,2)"),
+        ("c.fillRect(0, 0, c.width, c.height);", "c.uniform(1,1);"),
+        ("c.set(c.param, c.x/c.width);", "c.blur(1);"),
+    ] {
+        assert!(view(&source.replace(a, b), "").is_err(), "{a} -> {b}");
+    }
+}
+
+#[test]
+fn canvas_accounts_for_local_storage_after_component_expansion() {
+    let make = |count| {
+        format!(
+            r#"const data=new Float32Array(65536);
+            function paint(c:Canvas2D){{ c.fillRect(0,0,data[0],10); }}
+            function Tile(){{return <Canvas state="local" width={{10}} height={{10}} onDraw={{paint}}/>;}}
+            export default function View(){{return <Panel width={{160}} height={{10}}>
+                <Row>{}</Row>
+            </Panel>;}}"#,
+            "<Tile/>".repeat(count)
+        )
+    };
+    view(&make(15), "").unwrap();
+    let error = view(&make(16), "").unwrap_err();
+    assert!(error.to_string().contains("local Canvas instances"));
 }

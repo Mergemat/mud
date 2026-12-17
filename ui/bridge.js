@@ -274,18 +274,31 @@
     if (restore) notify(restores);
     publish();
   }
+  // Keep both axes in a single history entry, even on window blur.
+  const pairs = new Map();
   function end(id) {
-    if (!editing.delete(id)) return;
-    const old = starts.get(id);
-    starts.delete(id);
-    send('end', id);
-    if (old !== values[id]) edited({[id]:old}, {[id]:values[id]});
+    if (!editing.has(id)) return;
+    const before = Object.create(null), after = Object.create(null);
+    for (const axis of pairs.has(id) ? [id, pairs.get(id)] : [id]) {
+      pairs.delete(axis);
+      editing.delete(axis);
+      const old = starts.get(axis);
+      starts.delete(axis);
+      send('end', axis);
+      if (old === values[axis]) continue;
+      before[axis] = old;
+      after[axis] = values[axis];
+    }
+    if (Object.keys(before).length) edited(before, after);
   }
   // Behavior only. The document owns rendering, layout and touch-action.
   // Capture each pointer independently, so two hands can adjust two controls.
   const bindings = new WeakMap();
-  function drag(element, id, { pixels = 180 } = {}) {
+  function drag(element, id, { pixels = 180, axis = 'relative', bindY } = {}) {
     const p = requireParam(id);
+    const second = bindY === undefined ? null : requireParam(bindY);
+    if (!['relative', 'horizontal', 'vertical'].includes(axis) ||
+        (second && (axis !== 'horizontal' || id === bindY))) throw new RangeError('Invalid drag axes');
     if (!Number.isFinite(pixels) || pixels <= 0) throw new RangeError('pixels must be positive');
     if (!element?.setPointerCapture) throw new TypeError('MUD.drag needs an element');
     bindings.get(element)?.();
@@ -293,7 +306,23 @@
     const controller = new AbortController();
     const on = (target, type, fn) => target.addEventListener(type, fn, { signal: controller.signal });
     const span = p.max - p.min;
-    let pointer = null, y = 0, key = null, last, choiceIndex;
+    let pointer = null, key = null, last, x, y, level, levelY;
+    const position = q => q.choices
+      ? q.choices.findIndex(c => c.value === values[q.id]) / (q.choices.length - 1)
+      : (values[q.id] - q.min) / (q.max - q.min);
+    function move(q, amount) {
+      const v = Math.max(0, Math.min(1, amount));
+      api.set(q.id, q.choices ? q.choices[Math.round(v * (q.choices.length - 1))].value : q.min + v * (q.max - q.min));
+      return v;
+    }
+    function beginPointer() {
+      api.begin(id);
+      if (second) {
+        api.begin(bindY);
+        pairs.set(id, bindY);
+        pairs.set(bindY, id);
+      }
+    }
     const original = new Map();
     function attr(name, value) {
       if (!original.has(name)) original.set(name, element.getAttribute(name));
@@ -320,32 +349,48 @@
     }
     const disabled = () => element.disabled || element.getAttribute('aria-disabled') === 'true';
     on(element, 'pointerdown', e => {
-      if (e.button !== 0 || disabled() || editing.has(id)) return;
+      if (e.button !== 0 || disabled() || editing.has(id) || editing.has(bindY)) return;
       element.focus({preventScroll: true});
       try { element.setPointerCapture(e.pointerId); } catch { /* Synthetic event or detached view. */ }
+      x = e.clientX;
       y = e.clientY;
-      if (p.choices) choiceIndex = p.choices.findIndex(c => c.value === values[id]);
       pointer = e.pointerId;
-      api.begin(id);
+      beginPointer();
+      if (axis === 'relative' || e.shiftKey) {
+        level = position(p);
+        if (second) levelY = position(second);
+      } else {
+        const r = element.getBoundingClientRect();
+        const vertical = (r.bottom - y) / Math.max(1, r.height);
+        level = move(p, axis === 'horizontal' ? (x - r.left) / Math.max(1, r.width) : vertical);
+        if (second) levelY = move(second, vertical);
+      }
       e.preventDefault();
     });
     on(element, 'pointermove', e => {
       if (pointer !== e.pointerId) return;
-      const delta = (y - e.clientY) / pixels;
+      const fine = e.shiftKey ? 0.1 : 1;
+      const dx = (e.clientX - x) * fine, dy = (y - e.clientY) * fine;
+      x = e.clientX;
       y = e.clientY;
-      if (p.choices) {
-        const max = p.choices.length - 1;
-        choiceIndex = Math.max(0, Math.min(max, choiceIndex + max * delta));
-        api.set(id, p.choices[Math.round(choiceIndex)].value);
-      } else api.set(id, values[id] + span * delta * (e.shiftKey ? 0.1 : 1));
+      if (axis === 'relative') level = move(p, level + dy / pixels);
+      else {
+        const r = element.getBoundingClientRect();
+        const vertical = dy / Math.max(1, r.height);
+        level = move(p, level + (axis === 'horizontal' ? dx / Math.max(1, r.width) : vertical));
+        if (second) levelY = move(second, levelY + vertical);
+      }
     });
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'])
       on(element, type, e => { if (pointer === e.pointerId) finish(); });
     on(element, 'dblclick', e => {
-      if (disabled() || editing.has(id)) return;
+      if (disabled() || editing.has(id) || editing.has(bindY)) return;
       e.preventDefault();
-      api.begin(id);
-      try { api.set(id, p.default); } finally { end(id); }
+      beginPointer();
+      try {
+        api.set(id, p.default);
+        if (second) api.set(bindY, second.default);
+      } finally { end(id); }
     });
     on(element, 'keydown', e => {
       if (e.altKey || e.ctrlKey || e.metaKey || disabled() || (editing.has(id) && key === null)) return;
@@ -393,6 +438,7 @@
   window.MUD = Object.freeze({
     name: schema.name, params: Object.freeze(params), values,
     native: !!backend, drag, ready, capture, validate, apply, session,
+    isEditing(id) { return id === undefined ? editing.size > 0 : editing.has(id); },
     onEdit(fn) { edits.add(fn); return () => edits.delete(fn); },
     get tempo() { return tempo; },
     onSpectrum(fn) { return watch(spectral, fn); },

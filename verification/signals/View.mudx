@@ -1,0 +1,36 @@
+// RGB landmarks encode independent measurements for renderer parity.
+let smoothed = 0;
+let held = 0;
+function advance(c: Canvas2D) {
+    smoothed = c.envelope(0, Math.min(1, c.time*10000), 100, 200);
+    held = c.hold(0, Math.max(0, 1-c.time*10000), 50, 2);
+}
+function tone(c: Canvas2D) {
+    c.color(-c.band(2980,3020)/24, c.binHz(256)/6000, c.live, 1);
+    c.fillRect(0,0,80,80);
+}
+function tap(c: Canvas2D) {
+    c.color(c.signal,0,0,1);
+    c.fillRect(0,0,80,80);
+}
+function level(c: Canvas2D) {
+    c.color(0,-c.signal/30,0,1);
+    c.fillRect(0,0,80,80);
+}
+function change(c: Canvas2D) {
+    c.color(-c.band(2995,3005)/12,c.intensity(-48),0,1);
+    c.fillRect(0,0,80,80);
+}
+function timing(c: Canvas2D) {
+    c.color(smoothed,held,0,1);
+    c.fillRect(0,0,80,80);
+}
+export default function View() {
+    return <Panel width={400} height={128}>
+        <Canvas width={80} height={80} onDraw={tone} source={analysis.after}/>
+        <Canvas width={80} height={80} x={80} onDraw={tap} source={analysis.amount}/>
+        <Canvas width={80} height={80} x={160} onDraw={level} source={analysis.level} channel="right"/>
+        <Canvas width={80} height={80} x={240} onDraw={change} source="delta"/>
+        <Canvas width={80} height={80} x={320} onDraw={timing} onFrame={advance}/>
+    </Panel>
+}

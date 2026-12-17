@@ -179,6 +179,11 @@ FFT and history across visible layers. A separate signal class,
 publishes the latest left-channel value at block rate from the active
 quality path. It is a scalar snapshot, independent of the latency-aligned
 history. Do every calculation that affects sound inside the processor.
+[Controls](CONTROLS.md) bind gestures to parameters and actions without
+requiring any resting artwork. [Components](COMPONENTS.md) in `mud/ui`
+expand into the same primitives as local imports. [Canvas](CANVAS.md)
+maps engine measurements to drawing commands and animation state. Its
+64 shared display values can drive [meshes](ASSETS.md) and [GPU passes](WGSL.md).
 Display values never feed DSP. Native processing continues with no editor.
 See [view syntax](NATIVE-SYNTAX.md), [analysis](NATIVE-ANALYSIS.md) and
 [canvas handlers](CANVAS.md). [WGSL](WGSL.md) targets Metal, WebGPU and optional Vulkan.

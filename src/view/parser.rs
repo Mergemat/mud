@@ -16,8 +16,25 @@ pub(super) struct Node {
     pub children: Vec<Node>,
 }
 
+pub(super) struct Argument {
+    pub ty: String,
+    pub default: Option<Scalar>,
+}
+
+impl Argument {
+    pub fn accepts(&self, value: &Scalar) -> bool {
+        matches!(
+            (self.ty.as_str(), value),
+            ("number", Scalar::Number(_))
+                | ("string" | "Signal", Scalar::Text(_))
+                | ("Param", Scalar::Bind(_))
+                | ("Analysis" | "Signal", Scalar::Analysis(_))
+        )
+    }
+}
+
 pub(super) struct Function {
-    pub args: BTreeMap<String, String>,
+    pub args: BTreeMap<String, Argument>,
     pub body: Node,
 }
 
@@ -144,50 +161,7 @@ impl Cursor<'_> {
                 module.program.handler(self, name, params)?;
                 continue;
             }
-            let mut args = BTreeMap::new();
-            if self.eat("{") {
-                let mut ids = BTreeSet::new();
-                loop {
-                    let key = self.ident()?;
-                    if !ids.insert(key) {
-                        return Err(self.error("duplicate component argument"));
-                    }
-                    self.skip()?;
-                    if self.eat("}") {
-                        break;
-                    }
-                    self.expect(",")?;
-                }
-                self.token(":")?;
-                self.token("{")?;
-                loop {
-                    self.skip()?;
-                    if self.eat("}") {
-                        break;
-                    }
-                    let key = self.ident()?;
-                    if !ids.remove(&key) {
-                        return Err(self.error(format!("unexpected type declaration for {key}")));
-                    }
-                    self.token(":")?;
-                    let ty = self.ident()?;
-                    if !matches!(ty.as_str(), "string" | "number" | "Param" | "Analysis") {
-                        return Err(self.error("expected string, number, Param or Analysis"));
-                    }
-                    args.insert(key, ty);
-                    self.skip()?;
-                    if self.eat("}") {
-                        break;
-                    }
-                    if !self.eat(";") {
-                        self.expect(",")?;
-                    }
-                }
-                if let Some(key) = ids.first() {
-                    return Err(self.error(format!("missing type for {key}")));
-                }
-                self.skip()?;
-            }
+            let args = self.arguments()?;
             self.expect(")")?;
             self.token("{")?;
             self.skip()?;
@@ -215,6 +189,85 @@ impl Cursor<'_> {
             module.functions.insert(name, Function { args, body });
         }
         Ok(module)
+    }
+
+    fn arguments(&mut self) -> Result<BTreeMap<String, Argument>> {
+        let mut args = BTreeMap::new();
+        if !self.eat("{") {
+            return Ok(args);
+        }
+        let mut bindings = BTreeMap::new();
+        loop {
+            let key = self.ident()?;
+            self.skip()?;
+            let default = if self.eat("=") {
+                let Expr::Literal(value) = self.expr()? else {
+                    return Err(self.error("expected a static component default"));
+                };
+                Some(value)
+            } else {
+                None
+            };
+            if bindings.insert(key, default).is_some() {
+                return Err(self.error("duplicate component argument"));
+            }
+            if self.eat("}") {
+                break;
+            }
+            self.token(",")?;
+            self.skip()?;
+            if self.eat("}") {
+                break;
+            }
+        }
+        self.token(":")?;
+        self.token("{")?;
+        loop {
+            self.skip()?;
+            if self.eat("}") {
+                break;
+            }
+            let at = *self;
+            let key = self.ident()?;
+            let Some(default) = bindings.remove(&key) else {
+                return Err(at.error(format!("unexpected type declaration for {key}")));
+            };
+            self.skip()?;
+            let optional = self.eat("?");
+            if optional && default.is_none() {
+                return Err(at.error(format!("optional prop {key} needs a default")));
+            }
+            if !optional && default.is_some() {
+                return Err(at.error(format!("declare {key}? to use a default")));
+            }
+            self.token(":")?;
+            let ty = self.ident()?;
+            if !matches!(
+                ty.as_str(),
+                "string" | "number" | "Param" | "Analysis" | "Signal"
+            ) {
+                return Err(at.error("expected string, number, Param, Analysis or Signal"));
+            }
+            let arg = Argument { ty, default };
+            if let Some(value) = &arg.default
+                && !arg.accepts(value)
+            {
+                return Err(at.error(format!("default for {key} must have type {}", arg.ty)));
+            }
+            args.insert(key, arg);
+            self.skip()?;
+            if self.eat("}") {
+                break;
+            }
+            if !self.eat(";") {
+                self.expect(",")?;
+            }
+        }
+        if let Some((key, _)) = bindings.first_key_value() {
+            return Err(self.error(format!("missing type for {key}")));
+        }
+        self.skip()?;
+        Ok(args)
     }
 
     fn expr(&mut self) -> Result<Expr> {

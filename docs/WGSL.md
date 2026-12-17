@@ -29,6 +29,64 @@ to a [ray-marched crystal](../examples/prism/Crystal.wgsl). The three
 controls change the camera, frame rotation and colour. The output RMS
 changes the beam width and brightness.
 
+## Quality and simulation
+
+```mudx
+<Shader src="./Trails.wgsl" width={640} height={300}
+        fps={60} scale={1} samples={4} passes={2} />
+```
+
+| Optional prop | Default | Effect |
+| --- | --- | --- |
+| `fps` | 30 | Target 1–120 submissions per second. Live cadence depends on the display, host event loop and GPU. |
+| `scale` | 1 | Resolution multiplier from 0.25 to 2, relative to physical pixels on the native or browser display. |
+| `samples` | 1 | Use 1, 2 or 4 subpixel samples per output pixel. MUD averages premultiplied colors for antialiasing. |
+| `passes` | 1 | Run the shader 1–4 times in order each frame. A single pass writes directly to the display. |
+| `image` | — | Local PNG such as `image="./Noise.png"`. Sample straight RGBA with `mudImage(uv)`. |
+
+Use a [Canvas](CANVAS.md) handler to control a simulation with parameters,
+pointer input and audio features. Write a numeric value from `onFrame`
+or input handlers via `c.uniform(0, value)`. Read it as `u.custom[0]` in
+any shader in the editor. The 64 slots start at zero and belong to the
+open editor. The shader can read them even while audio is stopped.
+
+With `passes={2}` the first invocation writes a persistent RGBA16Float
+field. The second invocation shades it for display. Here each frame
+leaves a slowly fading trail that follows the output level.
+
+```wgsl
+fn mud(uv: vec2f) -> vec4f {
+    if (passInfo.index == 0u) {
+        let level = select(0., smoothstep(-70., -8., u.rms), u.live == 1u);
+        let center = vec2f(0.5) + 0.3 * vec2f(cos(u.time), sin(u.time));
+        let spot = level * exp(-220. * dot(uv - center, uv - center));
+        let memory = mudPrevious(uv).r * exp(-3. * passInfo.dt);
+        return vec4f(max(spot, memory), 0., 0., 1.);
+    }
+    let heat = mudSource(uv).r;
+    return vec4f(heat, heat * heat, 0.08, 1.);
+}
+```
+
+With two or more passes the compiler supplies these extra inputs.
+
+| Input | Meaning |
+| --- | --- |
+| `passInfo.index`, `passInfo.count` | Zero-based pass number and total count, both `u32` |
+| `passInfo.frame`, `passInfo.dt` | Zero-based submitted frame (`u32`), seconds since last submission (`f32`, capped at 0.1). First frame has zero delta. |
+| `mudPrevious(uv)` | Previous frame's pass 0. Initially transparent black. |
+| `mudSource(uv)` | Current frame's preceding pass. In pass 0 this equals `mudPrevious(uv)`. |
+
+Texture helpers use normalized coordinates, linear filtering and clamped
+edges. A backing-size change resets history, frame index and delta time.
+Use passes 1 and 2 in a four-pass shader for horizontal and vertical
+blur. Intermediate passes store signed values without clamping or alpha
+conversion. They always run once per texel. Only the final display pass
+receives supersampling, clamping and premultiplication. For deterministic
+native verification, `mud rehearse` uses the requested capture dimensions
+and advances GPU history once per captured frame. Capture a sequence to
+test a feedback effect.
+
 ## Read-only inputs
 
 MUD supplies a global `u` of type `MUD` and both GPU entry points. Add
@@ -42,6 +100,7 @@ resource bindings and pipeline overrides are rejected.
 | `u.time` | `f32` | Seconds since the first submitted frame, including hidden time. Native rehearsal supplies the capture timestamp |
 | `u.paramCount` | `u32` | Declared parameter count, at most 256 |
 | `u.params` | `array<f32, 256>` | Normalized values in declaration order. Choices use normalized option positions |
+| `u.custom` | `array<f32, 64>` | User values written by Canvas handlers |
 | `u.live` | `u32` | 1 when aligned samples are available, including silence |
 | `u.rate` | `f32` | Host sample rate in Hz when live |
 | `u.rms`, `u.peak` | `f32` | Stereo output RMS and maximum sample peak in dBFS |
@@ -82,9 +141,12 @@ plugin and player each carry only their own shader representation.
   without a loader, configure with `-DMUD_VULKAN=OFF`. A Vulkan worker
   owns its offscreen render pass and reads back one frame at a time.
 
-A visible layer requests up to 30 frames per second. The backing texture
-is limited to 524,288 pixels and 2,048 pixels on each axis. Larger layers
-scale down proportionally. GPU calls stay outside the audio callback.
+Each backing texture is limited to 2,359,296 pixels and 4,096 pixels
+on either axis. Larger layers scale down proportionally. Two or more
+passes allocate one 8-byte intermediate pixel per pass per backing pixel,
+including the previous frame. For a busy shader start with `scale={0.5}`,
+one sample and 60 Hz, then increase the quality while checking live frame
+pacing. GPU calls stay outside the audio callback.
 Use trusted shader sources and bounded loops. The texture budget cannot
 bound the work done by each fragment. Floating-point operations and
 transcendental functions can differ between GPUs.
@@ -95,7 +157,12 @@ From the checkout, after the native and web test setup including WebKit,
 run `verification/wgsl/check.sh`. It builds Prism, validates the VST3 and
 Audio Unit, plays the Web Audio export, compares a fixed-time Metal capture
 with WebGPU and simulates an unavailable WebGPU device. A 3 kHz sine test
-checks levels, spectrum, controls, alpha, coordinates and time.
+checks levels, spectrum, controls, alpha, coordinates and time. The
+[feedback probe](../verification/wgsl/Feedback.wgsl) compares four Metal
+and WebGPU frames to expected values for signed HDR intermediates, PNG
+orientation, antialiasing, simulation uniforms and frame deltas. It also
+verifies that WebGPU resets history on resize. Backend implementers should
+see the [resource contract](GPU-CONTRACT.md).
 
 Run `verification/wgsl/vulkan.sh` with Docker for the headless Vulkan
 test alone. It builds two portable exports, checks both modules with

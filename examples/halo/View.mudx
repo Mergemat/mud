@@ -1,4 +1,5 @@
-function Knob({ x, label, param }: { x: number; label: string; param: Param }) {
+import { Dial } from "mud/ui";
+function PanelKnob({ x, label, param }: { x: number; label: string; param: Param }) {
     return <Group x={x} y={316}>
         <Dial y={2} width={68} height={68} bind={param} color="#e2ecff" stroke="#393645" />
         <Text x={84} y={8} width={114} height={22} fontSize={15} color="#aca7c3">{label}</Text>
@@ -19,8 +20,8 @@ export default function View() {
         <Action action="redo" x={666} y={28} width={64} height={36}>
             <Text width={64} height={36} align="center">Redo</Text>
         </Action>
-        <Knob x={42} label="Drive" param={params.drive} />
-        <Knob x={284} label="Mix" param={params.mix} />
-        <Knob x={524} label="Quality" param={params.quality} />
+        <PanelKnob x={42} label="Drive" param={params.drive} />
+        <PanelKnob x={284} label="Mix" param={params.mix} />
+        <PanelKnob x={524} label="Quality" param={params.quality} />
     </Panel>
 }

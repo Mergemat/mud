@@ -46,6 +46,23 @@ fn score(title: &str, body: &str, key: &str) -> u8 {
     u8::from(key.len() >= 5 && body.to_ascii_lowercase().contains(key))
 }
 
+// Advertise short, directly queryable terms for the longest titles.
+fn index_term(title: &str) -> &str {
+    match title {
+        "Headless controls" => "Headless",
+        "Signal drawing" => "Signal",
+        "Input channels and taps" => "Channels",
+        "Parameter labels" => "Param",
+        "Math, gain and phasor" => "Math",
+        "State and smoothing" => "State",
+        "Native validation" => "Validator",
+        "Mono compatibility" => "Mono",
+        "Includes and edits" => "Includes",
+        "Out-of-band power" => "Leakage",
+        _ => title,
+    }
+}
+
 pub(crate) fn lookup(term: &str) -> Result<Value> {
     let key = term.trim().to_ascii_lowercase();
     ensure!(
@@ -60,7 +77,7 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
                     "{}  {}",
                     name.trim_end_matches(".md"),
                     sections(doc)
-                        .map(|(title, _)| title.trim_start_matches("MUD."))
+                        .map(|(title, _)| index_term(title))
                         .collect::<Vec<_>>()
                         .join(",")
                 )
@@ -73,7 +90,11 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
     // actual reference in the same Markdown the installed skill links to.
     let preferred = match key.as_str() {
         "native" | "native ui" | "editor" | "ui view" => "View",
-        "jsx" | "tsx" | "mudx" | "panel" | "drag" | "rotary" | "knob" | "dial" => "MUDX",
+        "jsx" | "tsx" | "mudx" | "panel" | "dial" => "MUDX",
+        "drag" | "rotary" | "knob" | "slider" | "select" | "xypad" | "toggle" | "button"
+        | "onclick" | "headless" => "Headless controls",
+        "image" | "mesh" | "png" | "obj" | "3d" => "Assets",
+        "mud/ui" | "signal" | "envelope" | "hold" | "canvas signals" => "Signal drawing",
         "metal" | "gpu" | "wgsl" | "webgpu" | "vulkan" => "Shader",
         "physics" | "animation" | "canvas2d" | "behavior" => "Canvas",
         "rehearsal" | "movie" | "record" => "Rehearse",
@@ -97,7 +118,7 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
         "param" | "params" | "parameter" => "Parameter labels",
         "truepeak" | "true peak" | "true_peak_dbtp" | "dbtp" | "rms" => "Loudness",
         "mud.drag" | "gesture" => "Gestures",
-        "aria" | "accessibility" | "keys" | "dblclick" | "slider" | "aria-label" => "Controls",
+        "aria" | "accessibility" | "keys" | "dblclick" | "aria-label" => "Controls",
         "code" | "codes" | "plugin code" | "plugin id" | "identity" | "bundle" => "Plugin codes",
         "mud.values" | "values" | "subscribe" => "MUD.subscribe",
         "meters" | "meter" | "analyzer" | "visualizer" | "scope" => "Meters",
@@ -108,7 +129,10 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
         "lowpass" | "highpass" | "low-pass" | "high-pass" => "Filters",
         "impulse" | "noise" | "stereo-noise" | "sine" | "demo" => "Signals",
         "assert" | "assertion" | "test windows" | "side_peak" | "mid_peak" => "Assertions",
-        "reset" => "State and smoothing",
+        "state" | "reset" => "State and smoothing",
+        "math" => "Math, gain and phasor",
+        "channels" => "Input channels and taps",
+        "includes" => "Includes and edits",
         "band-test" | "band tests" | "band test" | "test bands" | "band assertions" | "gain_db" => {
             "Band assertions"
         }
@@ -203,6 +227,7 @@ mod tests {
                 assert_eq!(text.matches("\x60\x60\x60").count() % 2, 0, "{topic}");
                 let mut data = lookup(topic).unwrap();
                 assert_eq!(data["source"], *page);
+                assert_eq!(lookup(index_term(topic)).unwrap()["topic"], topic);
                 assert_eq!(data["text"], text);
                 data["ok"] = json!(true);
                 assert!(serde_json::to_vec(&data).unwrap().len() < 1024, "{topic}");

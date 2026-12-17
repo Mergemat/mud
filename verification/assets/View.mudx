@@ -1,0 +1,16 @@
+function update(c: Canvas2D) {
+    c.uniform(0, c.get(params.turn) * 1.57079633);
+    c.uniform(63, 1 - 2 * c.get(params.turn));
+}
+function draw(c: Canvas2D) {}
+export default function View() {
+    return <Panel width={480} height={200} background="#000000">
+        <Image src="bands.png" x={10} y={30} width={140} height={140} rotateSlot={0} />
+        <Mesh src="cross.obj" x={160} width={160} height={200} color="#ffffff"
+            perspective={0} lightXSlot={63} lightY={0} lightZ={1} ambient={0.2} scale={1.5} />
+        <Mesh src="crystal.obj" x={320} width={160} height={200} color="#66bfff"
+            rotateX={0.35} rotateYSlot={0} rotate={-0.24} perspective={0.55} depth={0.8} />
+        <Canvas width={1} height={1} onFrame={update} onDraw={draw} />
+        <Drag width={480} height={200} bind={params.turn} />
+    </Panel>;
+}

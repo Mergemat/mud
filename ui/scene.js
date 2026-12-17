@@ -30,12 +30,53 @@
     return el;
   }
 
-  function control(n, p) {
+  function edit(p, value) {
+    if (MUD.isEditing(p.id)) return;
+    MUD.begin(p.id);
+    try { MUD.set(p.id, value); } finally { MUD.end(p.id); }
+  }
+
+  function entry(el, p) {
+    if (MUD.isEditing(p.id)) return;
+    const field = document.createElement('input');
+    const r = el.getBoundingClientRect();
+    field.style.cssText = 'position:fixed;width:min(146px,100vw);height:28px;text-align:center;box-sizing:border-box';
+    field.style.left = Math.max(0, Math.min(innerWidth - 146, r.left + r.width / 2 - 73)) + 'px';
+    field.style.top = Math.max(0, Math.min(innerHeight - 28, r.top + r.height / 2 - 14)) + 'px';
+    field.setAttribute('aria-label', (p.label ?? p.id) + unit(p));
+    field.maxLength = 160;
+    field.value = p.choices?.find(c => c.value === MUD.values[p.id])?.label ?? MUD.values[p.id];
+    field.addEventListener('blur', () => field.remove());
+    field.addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        let text = field.value.trim();
+        const suffix = unit(p).trim();
+        if (suffix && text.toLowerCase().endsWith(suffix.toLowerCase())) text = text.slice(0, -suffix.length).trim();
+        const option = p.choices?.find(c => c.label.toLowerCase() === text.toLowerCase() || c.value === Number(text));
+        const value = p.choices ? option?.value : Number(text);
+        if (!text || !Number.isFinite(value)) {
+          field.setAttribute('aria-invalid', 'true');
+          field.style.outline = '2px solid red';
+          field.select();
+          return;
+        }
+        edit(p, value);
+      } else if (e.key !== 'Escape') return;
+      e.preventDefault();
+      el.focus({preventScroll: true}); // blur dismisses the field
+      if (field.isConnected) field.remove();
+    });
+    document.body.append(field);
+    field.select();
+    field.focus({preventScroll: true});
+  }
+
+  function control(n, p, axis = 'relative', bindY) {
     const el = target(n, 'div');
     el.dataset.param = p.id;
-    el.style.cursor = 'ns-resize';
-    el.setAttribute('aria-orientation', 'vertical');
-    MUD.drag(el, p.id);
+    el.style.cursor = bindY ? 'crosshair' : axis === 'horizontal' ? 'ew-resize' : 'ns-resize';
+    el.setAttribute('aria-orientation', axis === 'horizontal' ? 'horizontal' : 'vertical');
+    MUD.drag(el, p.id, {axis, bindY});
     // Route native reset shortcuts through the same gesture guard.
     function reset(e) {
       e.preventDefault();
@@ -46,9 +87,48 @@
       if (e.button === 0 && e.altKey) reset(e);
     }, true);
     el.addEventListener('keydown', e => {
-      if (e.key === 'Backspace' || e.key === 'Delete') reset(e);
+      if (e.key === 'Backspace' || e.key === 'Delete') {
+        e.preventDefault();
+        edit(p, p.default);
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        entry(el, p);
+      }
+    });
+    el.addEventListener('contextmenu', e => {
+      e.preventDefault();
+      entry(el, p);
     });
     if (!p.choices && unit(p)) bindings.push({el, p});
+    return el;
+  }
+
+  function select(n, p) {
+    const el = target(n, 'select');
+    el.dataset.param = p.id;
+    el.setAttribute('aria-label', p.label ?? p.id);
+    el.style.cssText += ';appearance:none;color:transparent;background:none;border:0;padding:0;cursor:pointer';
+    for (const choice of p.choices) {
+      const item = new Option(choice.label, choice.value);
+      item.style.color = 'CanvasText';
+      el.add(item);
+    }
+    const sync = () => { el.value = String(MUD.values[p.id]); };
+    MUD.subscribe(sync);
+    el.addEventListener('change', () => { edit(p, Number(el.value)); sync(); });
+    el.addEventListener('keydown', e => {
+      if (e.key === 'Backspace' || e.key === 'Delete') {
+        e.preventDefault();
+        edit(p, p.default);
+      }
+    });
+    el.addEventListener('pointerdown', e => {
+      if (e.altKey && e.button === 0) {
+        e.preventDefault();
+        edit(p, p.default);
+      }
+    });
   }
 
   // Record only completed editor changes. Undoing a patch records its
@@ -67,7 +147,7 @@
       undo.length = redo.length = 0;
     });
     return action => {
-      if (stage.querySelector('[role=slider]:active')) return;
+      if (MUD.isEditing()) return;
       if (action.startsWith('save')) {
         banks.set(action.at(-1), MUD.capture());
       } else if (action.startsWith('recall')) {
@@ -86,15 +166,38 @@
   }
 
   let perform;
-  function button(n) {
-    perform ??= actions();
+  function button(n, p) {
     const el = target(n, 'button');
     el.type = 'button';
-    el.dataset.action = n.action;
     el.style.cssText += ';appearance:none;background:none;border:0;padding:0;cursor:pointer';
-    const labels = {saveA: 'Save A', saveB: 'Save B', recallA: 'Recall A', recallB: 'Recall B', undo: 'Undo', redo: 'Redo'};
-    el.setAttribute('aria-label', labels[n.action]);
-    el.addEventListener('click', () => perform(n.action));
+    if (n.id) el.dataset.id = n.id;
+    if (n.onClick) {
+      needsAudio ||= scene.canvasAudio;
+      needsSpectrum ||= scene.canvasFFT;
+      el.setAttribute('aria-label', n.label);
+      const run = window.MUDCanvas(n, ctx, target, program, invalidate, reading,
+        () => ({audio, spectrum, observations, history:historyValue}), uniforms);
+      el.addEventListener('click', run);
+      return;
+    }
+    if (n.action) {
+      perform ??= actions();
+      el.dataset.action = n.action;
+      const labels = {saveA: 'Save A', saveB: 'Save B', recallA: 'Recall A', recallB: 'Recall B', undo: 'Undo', redo: 'Redo'};
+      el.setAttribute('aria-label', n.label ?? labels[n.action]);
+      el.addEventListener('click', () => perform(n.action));
+      return;
+    }
+    el.dataset.param = p.id;
+    el.setAttribute('aria-label', n.label ?? p.label ?? p.id);
+    if (n.type === 'Toggle') {
+      const checked = () => MUD.values[p.id] >= (p.max + p.min) / 2;
+      el.setAttribute('role', 'switch');
+      MUD.subscribe(() => el.setAttribute('aria-checked', checked()));
+      el.addEventListener('click', () => edit(p, checked() ? p.min : p.max));
+    } else {
+      el.addEventListener('click', () => edit(p, n.value));
+    }
   }
 
   // Expose the canvas text in scene order without a second visible layer.
@@ -206,19 +309,14 @@
     };
   }
 
-  function shapeLayer(n, p) {
+  function shapeLayer(n) {
     const {width: w, height: h, strokeWidth: pen} = n;
-    const x = w / 2, y = h / 2, radius = Math.min(x, y);
+    const x = w / 2, y = h / 2;
     const shape = n.type === 'Path' ? new Path2D(n.d) : new Path2D();
     // Metal is native only. The preview paints the authored fallback.
     if (n.type === 'Shader') shape.rect(0, 0, w, h);
     if (n.type === 'Box') shape.roundRect(0, 0, w, h, n.radius ?? 0);
     if (n.type === 'Ellipse') shape.ellipse(x, y, x, y, 0, 0, 2 * Math.PI);
-    if (n.type === 'Dial') shape.arc(x, y, radius, 0, 2 * Math.PI);
-    const sweep = 0.75 * Math.PI, top = -Math.PI / 2;
-    const r = Math.max(0, radius - pen / 2);
-    const track = n.type === 'Dial' ? new Path2D() : shape;
-    if (n.type === 'Dial') track.arc(x, y, r, top - sweep, top + sweep);
     let fill = n.fill;
     if (n.endColor) {
       fill = ctx.createLinearGradient(0, 0, 0, h);
@@ -235,68 +333,9 @@
       ctx.lineCap = 'round';
       if (n.stroke) {
         ctx.strokeStyle = n.stroke;
-        ctx.stroke(track);
+        ctx.stroke(shape);
       }
-      if (n.type !== 'Dial' || !r) return;
-      const v = MUD.values[p.id];
-      const fraction = p.choices ? p.choices.findIndex(c => c.value === v) / (p.choices.length - 1)
-                                 : (v - p.min) / (p.max - p.min);
-      const angle = top + (2 * fraction - 1) * sweep;
-      ctx.strokeStyle = n.color;
-      ctx.beginPath();
-      if (fraction > 0) ctx.arc(x, y, r, top - sweep, angle);
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + 0.8 * r * Math.cos(angle), y + 0.8 * r * Math.sin(angle));
-      ctx.stroke();
     };
-  }
-
-  const intensity = (n, value) => clamp((value - n.minDb) / (n.maxDb - n.minDb));
-  function plot(n) {
-    const {width: w, height: h, source, strokeWidth} = n;
-    clip(w, h);
-    const path = new Path2D();
-    if (n.type === 'Waveform') {
-      if (!audio) {
-        path.moveTo(0, h / 2);
-        path.lineTo(w, h / 2);
-      } else {
-        const data = audio[source][n.channel === 'right' ? 1 : 0];
-        for (let i = 0; i < data.length; ++i)
-          path.lineTo(i * w / (data.length - 1), h * clamp((1 - data[i]) / 2));
-      }
-    } else {
-      if (!spectrum) return;
-      const bins = spectrum[source];
-      const first = n.minHz / spectrum.binHz;
-      const last = Math.min(n.maxHz / spectrum.binHz, bins.length - 1);
-      if (first >= last) return;
-      // Include fractional band edges and stop at Nyquist even if the
-      // authored plot extends beyond it.
-      const scale = w / Math.log(n.maxHz / n.minHz);
-      function point(bin) {
-        const i = Math.floor(bin);
-        const value = bins[i] + (bin - i) * ((bins[i + 1] ?? bins[i]) - bins[i]);
-        const x = scale * Math.log(bin / first);
-        path.lineTo(x, h * (1 - intensity(n, value)));
-        return x;
-      }
-      point(first);
-      for (let i = Math.floor(first) + 1; i < last; ++i) point(i);
-      const end = point(last);
-      if (n.fill !== transparent) {
-        const area = new Path2D(path);
-        area.lineTo(end, h);
-        area.lineTo(0, h);
-        ctx.fillStyle = n.fill;
-        ctx.fill(area);
-      }
-    }
-    if (strokeWidth) {
-      ctx.strokeStyle = n.color;
-      ctx.lineWidth = strokeWidth;
-      ctx.stroke(path);
-    }
   }
 
   // Six seconds at 30 columns/s. Match NativeAnalysis's logarithmic rows:
@@ -304,6 +343,21 @@
   const columns = 180, rows = 256;
   const histories = [];
   let lastColumn = 0;
+  // One aligned rolling history for all Canvas readers.
+  const waterfall = [];
+  if (scene.canvasHistory) histories.push({
+    clear() { waterfall.length = 0; },
+    append(bands, step, shift) {
+      for (let i=1;i<shift;i++) waterfall.push(null);
+      waterfall.push(bands);
+      if (waterfall.length>columns) waterfall.splice(0,waterfall.length-columns);
+    }
+  });
+  function historyValue(x, hz) {
+    if(!spectrum || !(x>=0 && x<columns && hz>0 && hz<=spectrum.rate*.5))return -144;
+    const row=Math.round(Math.log2(Math.max(1,hz/spectrum.binHz))*(rows-1)/11);
+    return waterfall[waterfall.length-columns+Math.floor(x)]?.[row]??-144;
+  }
   function advance(frame) {
     if (frame.discontinuity || frame.stopped) {
       for (const history of histories) history.clear();
@@ -326,66 +380,34 @@
     for (const history of histories) history.append(bands, step, shift);
   }
 
-  function spectrogram(n) {
-    const bitmap = document.createElement('canvas');
-    bitmap.width = columns;
-    bitmap.height = rows;
-    const g = bitmap.getContext('2d');
-    const image = g.createImageData(columns, rows);
-    const pixels = new Uint32Array(image.data.buffer);
-    // Sample the author gradient once, including both endpoints and alpha.
-    const ramp = g.createLinearGradient(0, 0.5, 0, rows - 0.5);
-    ramp.addColorStop(0, n.fill);
-    if (n.endColor) ramp.addColorStop(0.5, n.endColor);
-    ramp.addColorStop(1, n.color);
-    g.fillStyle = ramp;
-    g.fillRect(0, 0, 1, rows);
-    const colors = new Uint32Array(g.getImageData(0, 0, 1, rows).data.buffer);
-    const color = v => colors[Math.round(intensity(n, v) * (rows - 1))];
-    const floor = color(-144);
-    const frequencies = Array.from({length: rows}, (_, y) =>
-      n.minHz * (n.maxHz / n.minHz) ** (1 - y / (rows - 1)));
-    let dirty = true;
-    pixels.fill(floor);
-    histories.push({
-      clear() { pixels.fill(floor); dirty = true; },
-      append(bands, step, shift) {
-        // Each row's trailing pixels are overwritten, so one overlapping
-        // copy shifts the entire image. Never invent missed measurements.
-        pixels.copyWithin(0, shift);
-        for (let y = 0; y < rows; ++y) {
-          const end = (y + 1) * columns;
-          if (shift > 1) pixels.fill(floor, end - shift, end - 1);
-          const bin = frequencies[y] / spectrum.binHz;
-          const band = Math.round(Math.log2(Math.max(1, bin)) / step);
-          pixels[end - 1] = bin > spectrum.fftSize / 2 ? floor : color(bands[band]);
-        }
-        dirty = true;
-      }
-    });
-    return () => {
-      if (dirty) g.putImageData(image, 0, 0);
-      dirty = false;
-      ctx.drawImage(bitmap, 0, 0, n.width, n.height);
-    };
-  }
-
   const transparent = '#00000000';
-  const layers = [];
+  const layers = [], ticks = [];
   const program = window.MUDProgram?.();
+  const uniforms = new Float32Array(64);
   let needsAudio = false, needsSpectrum = false, needsTaps = false;
   for (const node of nodes) {
     const n = {
-      color: '#ffffff', fill: transparent, strokeWidth: node.type === 'Dial' ? 3 : 1,
+      color: '#ffffff', fill: transparent, strokeWidth: 1,
       minDb: -96, maxDb: 0, minHz: 20, maxHz: 20000, ...node
     };
     const p = params.get(n.bind);
-    if (n.type === 'Action') {
-      button(n);
+    if (n.type === 'Action' || n.type === 'Button' || n.type === 'Toggle') {
+      button(n, p);
       continue;
     }
-    if (n.type === 'Dial' || n.type === 'Drag') control(n, p);
-    if (n.type === 'Drag') continue;
+    if (n.type === 'Select') {
+      select(n, p);
+      continue;
+    }
+    if (n.type === 'XYPad') {
+      control(n, params.get(n.bindX), 'horizontal', n.bindY);
+      control(n, params.get(n.bindY), 'vertical').style.pointerEvents = 'none';
+      continue;
+    }
+    if (n.type === 'Slider' || n.type === 'Knob' || n.type === 'Drag') {
+      control(n, p, n.type === 'Slider' ? n.orientation ?? 'horizontal' : 'relative');
+      continue;
+    }
     let draw;
     if (['Text', 'Value', 'Readout'].includes(n.type)) {
       draw = textLayer(n, p);
@@ -394,25 +416,31 @@
         else if (n.metric === 'peakHz') needsSpectrum = true;
         else needsAudio = true;
       }
-    } else if (n.type === 'Spectrum' || n.type === 'Waveform' || n.type === 'Spectrogram') {
-      description(n);
-      if (n.type === 'Waveform') needsAudio = true;
-      else needsSpectrum = true;
-      draw = n.type === 'Spectrogram' ? spectrogram(n) : () => plot(n);
+    } else if (n.type === 'Image' || n.type === 'Mesh') {
+      draw = window.MUDAsset(n, ctx, invalidate, uniforms);
     } else if (n.type === 'Canvas') {
+      needsTaps ||= n.source === 'tap';
       needsAudio ||= scene.canvasAudio;
-      needsSpectrum ||= scene.canvasFFT;
-      draw = window.MUDCanvas(n, ctx, target, program, invalidate, reading, () => ({audio, spectrum}));
+      needsSpectrum ||= scene.canvasFFT || n.metric === 'peakHz';
+      const instance = window.MUDCanvas(n, ctx, target, program, invalidate, reading, () => ({audio, spectrum, observations, history:historyValue}), uniforms);
+      ticks.push(instance.tick);
+      draw = instance.draw;
     } else if (n.type === 'Shader' && n.wgsl) {
       needsAudio = needsSpectrum = true;
-      draw = window.MUDWGSL(n, ctx, invalidate, () => spectrum, reading);
-    } else draw = shapeLayer(n, p);
+      draw = window.MUDWGSL(n, ctx, invalidate, () => spectrum, reading, uniforms);
+    } else draw = shapeLayer(n);
     layers.push({x: n.x, y: n.y, draw});
   }
 
-  let pending = false;
-  function paint() {
-    pending = false;
+  // One clock advances every Canvas before drawing any layer. A static
+  // view repaints only on input, automation, capture or resize.
+  let pending = null, previousTime, elapsed = 0;
+  function paint(t) {
+    pending = null;
+    const dt = previousTime === undefined ? 0 : Math.max(0, Math.min(0.1, (t - previousTime) * .001));
+    previousTime = t;
+    elapsed += dt;
+    for (const tick of ticks) tick(elapsed, dt);
     ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
     ctx.clearRect(0, 0, width, height);
     ctx.lineJoin = 'round';
@@ -422,10 +450,10 @@
       draw();
       ctx.restore();
     }
+    if (scene.canvasClock) invalidate();
   }
   function invalidate() {
-    if (!pending) requestAnimationFrame(paint);
-    pending = true;
+    if (pending === null) pending = requestAnimationFrame(paint);
   }
   function resize() {
     const scale = Math.min(innerWidth / width, innerHeight / height);
@@ -433,12 +461,17 @@
     stage.style.height = height * scale + 'px';
     canvas.width = Math.max(1, Math.round(width * scale * devicePixelRatio));
     canvas.height = Math.max(1, Math.round(height * scale * devicePixelRatio));
-    paint();
+    if (pending !== null) cancelAnimationFrame(pending);
+    paint(performance.now());
   }
   window.addEventListener('resize', resize);
   resize();
 
   const previous = new Map(nodes.filter(n => n.bind).map(n => [n.bind, MUD.values[n.bind]]));
+  for (const i of scene.canvasParams ?? []) {
+    const {id} = MUD.params[i];
+    previous.set(id, MUD.values[id]);
+  }
   MUD.subscribe(({values}) => {
     let changed = false;
     for (const [id, value] of previous) {

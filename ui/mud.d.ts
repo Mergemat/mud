@@ -67,12 +67,13 @@ declare const MUD: Readonly<{
     onRestore(fn: () => void): () => boolean;
   }>;
   begin(id: MUDId): void;
+  isEditing(id?: MUDId): boolean;
   /** Numeric value in parameter units or an exact Choice label. */
   set(id: MUDId, value: number | string): void;
   end(id: MUDId): void;
   /** Slider ARIA, drag up 180 px, arrows 1%, Page 10%, Shift ×0.1, double-click reset.
    * Set touch-action:none. Returns cleanup. See mud guide controls. */
-  drag(element: Element, id: MUDId, options?: { pixels?: number }): () => void;
+  drag(element: Element, id: MUDId, options?: { pixels?: number; axis?: "relative" | "horizontal" | "vertical"; bindY?: MUDId }): () => void;
   onFrame(callback: (state: MUDState) => void): () => boolean;
   subscribe(callback: (state: MUDState) => void): () => boolean;
   onAudio(callback: (audio: MUDAudio) => void): () => void;

@@ -22,3 +22,8 @@ if [ "${MUD_WGSL_VULKAN:-0}" = 1 ]; then
     verification/wgsl/vulkan.sh "$mud" "$out/Prism.bgra"
 fi
 node verification/wgsl/compare.cjs "$out"
+feedback=verification/wgsl/FeedbackProbe.mud
+"$mud" emit "$feedback" --out "$out/feedback"
+"$mud" build "$feedback" --out "$out/native"
+"$mud" rehearse "$feedback" --out "$out/native" --at 0 --duration 0.12 --fps 30 --capture "$out/feedback-take"
+node verification/wgsl/feedback.cjs "$out"

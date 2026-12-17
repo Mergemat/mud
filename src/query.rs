@@ -196,7 +196,7 @@ pub fn skill(topic: Option<&str>) -> Result<Value> {
         "ui" => {
             json!({
                 "default":"Native parameter inspector. No JS, React or WebKit.",
-                "custom":"Edit View.mudx. Use mud guide imports for modules. For standalone files add view \"View.mudx\"; to the plugin. Bind a Dial or Drag to params.id. Declare analysis { before = spectrum(input); } and use <Spectrum source={analysis.before} width={320} height={140} />. The engine owns measurements. Use mud guide MUDX, Canvas, components, actions and shader. Use rehearse for native input and recording. Generate editor types with mud ui FILE --out MUD.d.ts. Explicit .html projects use mud guide api.",
+                "custom":"Edit View.mudx. Use mud guide imports for modules. For standalone files add view \"View.mudx\"; to the plugin. Bind Knob or Drag to params.id. Import { Dial, Spectrum } from 'mud/ui' for stock visuals. Declare analysis { before = spectrum(input); } and use <Spectrum source={analysis.before} width={320} height={140} />. The engine owns measurements. Use mud guide MUDX, Canvas, components, actions and shader. Use rehearse for native input and recording. Generate editor types with mud ui FILE --out MUD.d.ts. Explicit .html projects use mud guide api.",
                 "test":["snapshot FILE --time 1.25 --out out/preview.png","build FILE","validate FILE --editor --capture out/native","web FILE --out out/audition.html"]
             })
         }
