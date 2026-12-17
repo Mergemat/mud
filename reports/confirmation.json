@@ -1,0 +1,821 @@
+{
+  "schema": "wave.confirmation.v1",
+  "ok": true,
+  "scope": "Three external projects completed before the identity, fields and controls changes. Same prompts and shell scoring as reports/trials.json. Separate from that population.",
+  "prompts": [
+    "i want super doper cool saturator wierd one",
+    "make a ghostly stereo delay that melts away",
+    "can u make the highs less stabby but keep the air"
+  ],
+  "guide_sha256": "9b39255bf7941baf264b81cc97a3929c854a676e6d5f350106a1f8ebf6637f97",
+  "tokenizer": "o200k_base",
+  "tokenizer_version": "0.14.0",
+  "combined": {
+    "projects": 33,
+    "unassisted": 27,
+    "authoring_time_checks": 1863,
+    "release_checks": 2103,
+    "authored_cases": 387,
+    "unassisted_medians": {
+      "elapsed_seconds": 1762.4,
+      "complete_shell_tokens": 49989,
+      "complete_command_tokens": 37495,
+      "complete_shell_events": 73,
+      "complete_failed": 2,
+      "complete_wave_event_tokens": 39318,
+      "complete_manual_page_event_tokens": 0,
+      "complete_guide_event_tokens": 10577,
+      "first_300s_shell_tokens": 20553,
+      "first_300s_command_tokens": 3780,
+      "first_300s_shell_events": 15,
+      "first_300s_failed": 0,
+      "first_300s_wave_event_tokens": 17259,
+      "first_300s_manual_page_event_tokens": 0,
+      "first_300s_guide_event_tokens": 9288
+    },
+    "first_render_event_s": 204.5
+  },
+  "medians": {
+    "elapsed_seconds": 1890.5,
+    "complete_shell_tokens": 59439,
+    "complete_command_tokens": 39763,
+    "complete_shell_events": 81,
+    "complete_failed": 1,
+    "complete_wave_event_tokens": 50472,
+    "complete_manual_page_event_tokens": 0,
+    "complete_guide_event_tokens": 22826,
+    "first_300s_shell_tokens": 23565,
+    "first_300s_command_tokens": 3080,
+    "first_300s_shell_events": 14,
+    "first_300s_failed": 0,
+    "first_300s_wave_event_tokens": 22087,
+    "first_300s_manual_page_event_tokens": 0,
+    "first_300s_guide_event_tokens": 15945
+  },
+  "shell": {
+    "projects": 3,
+    "all": {
+      "events": 248,
+      "tokens": 186587,
+      "median": 392.0,
+      "max": 12338
+    },
+    "categories": {
+      "one_wave": {
+        "events": 2,
+        "tokens": 406,
+        "median": 203.0,
+        "max": 272,
+        "over_1k_bytes": 0,
+        "snapshot_or_listen": 1
+      },
+      "only_wave_batch": {
+        "events": 19,
+        "tokens": 16947,
+        "median": 754,
+        "max": 4551,
+        "over_1k_bytes": 13
+      },
+      "other_with_wave": {
+        "events": 167,
+        "tokens": 146334,
+        "median": 520,
+        "max": 12338,
+        "over_1k_bytes": 96
+      },
+      "other": {
+        "events": 60,
+        "tokens": 22900,
+        "median": 0.0,
+        "max": 2417,
+        "over_1k_bytes": 19
+      }
+    },
+    "overlapping_flags": {
+      "reads_manual_page": {
+        "events": 2,
+        "tokens": 13082,
+        "median": 6541.0,
+        "max": 7830,
+        "projects": 1
+      },
+      "reads_bridge_output": {
+        "events": 6,
+        "tokens": 8929,
+        "median": 1405.5,
+        "max": 3071,
+        "projects": 3
+      },
+      "reads_player_output": {
+        "events": 5,
+        "tokens": 8511,
+        "median": 2260,
+        "max": 3071,
+        "projects": 2
+      },
+      "reads_runtime_output": {
+        "events": 9,
+        "tokens": 13895,
+        "median": 1552,
+        "max": 3071,
+        "projects": 3
+      },
+      "full_with_budget": {
+        "events": 2,
+        "tokens": 4157,
+        "median": 2078.5,
+        "max": 2974,
+        "projects": 1
+      }
+    },
+    "median_tokens_per_project": 59439
+  },
+  "runs": [
+    {
+      "group": "kit",
+      "prompt": 0,
+      "model": "gpt-6.3-astra",
+      "elapsed_seconds": 2084.8,
+      "interventions": 0,
+      "first_intervention_seconds": null,
+      "first_300s": {
+        "shell_events": 11,
+        "shell_tokens": 23565,
+        "command_tokens": 2109,
+        "shell_bytes": 83721,
+        "failed": 0,
+        "media": 1,
+        "embedded": 0,
+        "wave_events": 9,
+        "wave_event_tokens": 21565,
+        "manual_page_event_tokens": 13082,
+        "guide_event_tokens": 1268
+      },
+      "complete": {
+        "shell_events": 100,
+        "shell_tokens": 59439,
+        "command_tokens": 47392,
+        "shell_bytes": 178989,
+        "failed": 0,
+        "media": 27,
+        "embedded": 0,
+        "wave_events": 78,
+        "wave_event_tokens": 50472,
+        "manual_page_event_tokens": 13082,
+        "guide_event_tokens": 1832
+      },
+      "command_events": {
+        "guide": 2,
+        "doctor": 1,
+        "describe": 6,
+        "ui": 4,
+        "new": 1,
+        "analyze": 6,
+        "bench": 5,
+        "test": 14,
+        "generate": 1,
+        "check": 10,
+        "audition": 5,
+        "listen": 29,
+        "probe": 7,
+        "sweep": 7,
+        "inspect": 3,
+        "snapshot": 14,
+        "harmonics": 1,
+        "render": 2,
+        "build": 3,
+        "validate": 6,
+        "web": 3
+      },
+      "features": {
+        "json": 32,
+        "full": 10,
+        "fields": 25,
+        "save": 14,
+        "reads_distribution": 0,
+        "reads_repository": 0,
+        "opens_header": 0,
+        "reads_manual_page": 2,
+        "mentions_editor": 2,
+        "mentions_playback": 4,
+        "mentions_inspect_full": 1,
+        "full_with_budget": 2,
+        "reads_bridge_output": 2,
+        "reads_player_output": 1,
+        "reads_runtime_output": 3
+      },
+      "product": {
+        "authored_cases": 15,
+        "automation_max_abs": 0.0,
+        "calls": [
+          {
+            "check": "inspect",
+            "ok": true,
+            "seconds": 0.004
+          },
+          {
+            "check": "suite",
+            "ok": true,
+            "seconds": 0.947
+          },
+          {
+            "check": "original_native",
+            "ok": true,
+            "seconds": 0.146
+          },
+          {
+            "check": "original_web",
+            "ok": true,
+            "seconds": 0.099
+          },
+          {
+            "check": "copied_suite",
+            "ok": true,
+            "seconds": 0.924
+          },
+          {
+            "check": "rebuild",
+            "ok": true,
+            "seconds": 0.507
+          },
+          {
+            "check": "export",
+            "ok": true,
+            "seconds": 0.438
+          },
+          {
+            "check": "native_editor",
+            "ok": true,
+            "seconds": 1.327
+          },
+          {
+            "check": "web_playback",
+            "ok": true,
+            "seconds": 0.789
+          },
+          {
+            "check": "layout",
+            "ok": true,
+            "seconds": 0.659
+          }
+        ],
+        "checks": 67,
+        "code": "Gnk1",
+        "custom_transport": true,
+        "existing_bundles": true,
+        "existing_player": true,
+        "faults": 0,
+        "fft": 0,
+        "import_wav": true,
+        "latency": 72,
+        "layout": [
+          {
+            "checked": 28,
+            "kinds": [],
+            "labels": 0,
+            "omitted": 0,
+            "scroll": false,
+            "size": "390x690",
+            "unlabeled": 0
+          },
+          {
+            "checked": 28,
+            "kinds": [],
+            "labels": 0,
+            "omitted": 0,
+            "scroll": false,
+            "size": "568x320",
+            "unlabeled": 0
+          },
+          {
+            "checked": 28,
+            "kinds": [],
+            "labels": 0,
+            "omitted": 0,
+            "scroll": false,
+            "size": "640x400",
+            "unlabeled": 0
+          },
+          {
+            "checked": 28,
+            "kinds": [],
+            "labels": 0,
+            "omitted": 0,
+            "scroll": false,
+            "size": "900x560",
+            "unlabeled": 0
+          },
+          {
+            "checked": 28,
+            "kinds": [],
+            "labels": 0,
+            "omitted": 0,
+            "scroll": false,
+            "size": "1440x900",
+            "unlabeled": 0
+          }
+        ],
+        "native_max_abs": 0.0,
+        "original_max_abs": 0.0,
+        "oversampling": 4,
+        "parameters": 9,
+        "player_inputs": 4,
+        "plugin": "Gunk",
+        "reopened": true,
+        "save_wav_bypass_exact": true,
+        "save_wav_frames": 11025,
+        "save_wav_max_abs": 5.960464477539063e-08,
+        "save_wav_rate": 44100,
+        "source_bytes": 6158,
+        "source_sha256": "f02c8d449afd00ea97c21f4f32cf6614a1f9d630a224b7bfaa9fe4094f429ce9",
+        "spectrum_max_db": 3.17632127178058e-06,
+        "version": "e82a512744f16d5d72baed815797d5ee411e0f8e43e73eca7e6d0d82a2696a38",
+        "view_bytes": 113727,
+        "web_bpm": null,
+        "web_bypass": true,
+        "web_max_abs": 8.940696716308594e-08,
+        "web_spectra": 24
+      },
+      "first_render_event_seconds": 185.7,
+      "first_build_event_seconds": 1127.3,
+      "first_validate_event_seconds": 1127.3
+    },
+    {
+      "group": "kit",
+      "prompt": 1,
+      "model": "gpt-6.3-astra",
+      "elapsed_seconds": 1890.5,
+      "interventions": 0,
+      "first_intervention_seconds": null,
+      "first_300s": {
+        "shell_events": 14,
+        "shell_tokens": 22652,
+        "command_tokens": 4605,
+        "shell_bytes": 83730,
+        "failed": 0,
+        "media": 0,
+        "embedded": 0,
+        "wave_events": 13,
+        "wave_event_tokens": 22087,
+        "manual_page_event_tokens": 0,
+        "guide_event_tokens": 16284
+      },
+      "complete": {
+        "shell_events": 67,
+        "shell_tokens": 57503,
+        "command_tokens": 39763,
+        "shell_bytes": 181015,
+        "failed": 2,
+        "media": 0,
+        "embedded": 0,
+        "wave_events": 55,
+        "wave_event_tokens": 49640,
+        "manual_page_event_tokens": 0,
+        "guide_event_tokens": 22826
+      },
+      "command_events": {
+        "guide": 13,
+        "doctor": 1,
+        "new": 1,
+        "describe": 7,
+        "ui": 3,
+        "web": 4,
+        "analyze": 11,
+        "generate": 1,
+        "check": 9,
+        "decay": 13,
+        "listen": 9,
+        "render": 15,
+        "audition": 3,
+        "bench": 4,
+        "test": 13,
+        "inspect": 2,
+        "sweep": 5,
+        "snapshot": 16,
+        "build": 2,
+        "validate": 9,
+        "spectrum": 1,
+        "probe": 1
+      },
+      "features": {
+        "json": 2,
+        "full": 0,
+        "fields": 37,
+        "save": 20,
+        "reads_distribution": 0,
+        "reads_repository": 0,
+        "opens_header": 0,
+        "reads_manual_page": 0,
+        "mentions_editor": 5,
+        "mentions_playback": 8,
+        "mentions_inspect_full": 0,
+        "full_with_budget": 0,
+        "reads_bridge_output": 3,
+        "reads_player_output": 4,
+        "reads_runtime_output": 5
+      },
+      "product": {
+        "authored_cases": 15,
+        "automation_max_abs": 0.0,
+        "calls": [
+          {
+            "check": "inspect",
+            "ok": true,
+            "seconds": 0.004
+          },
+          {
+            "check": "suite",
+            "ok": true,
+            "seconds": 0.837
+          },
+          {
+            "check": "original_native",
+            "ok": true,
+            "seconds": 0.114
+          },
+          {
+            "check": "original_web",
+            "ok": true,
+            "seconds": 0.084
+          },
+          {
+            "check": "copied_suite",
+            "ok": true,
+            "seconds": 0.837
+          },
+          {
+            "check": "rebuild",
+            "ok": true,
+            "seconds": 0.512
+          },
+          {
+            "check": "export",
+            "ok": true,
+            "seconds": 0.562
+          },
+          {
+            "check": "native_editor",
+            "ok": true,
+            "seconds": 1.29
+          },
+          {
+            "check": "web_playback",
+            "ok": true,
+            "seconds": 0.743
+          },
+          {
+            "check": "layout",
+            "ok": true,
+            "seconds": 0.654
+          }
+        ],
+        "checks": 67,
+        "code": "Jqea",
+        "custom_transport": true,
+        "existing_bundles": true,
+        "existing_player": true,
+        "faults": 0,
+        "fft": 0,
+        "import_wav": true,
+        "latency": 0,
+        "layout": [
+          {
+            "checked": 19,
+            "kinds": [],
+            "labels": 0,
+            "omitted": 0,
+            "scroll": false,
+            "size": "390x690",
+            "unlabeled": 0
+          },
+          {
+            "checked": 19,
+            "kinds": [],
+            "labels": 0,
+            "omitted": 0,
+            "scroll": false,
+            "size": "568x320",
+            "unlabeled": 0
+          },
+          {
+            "checked": 19,
+            "kinds": [],
+            "labels": 0,
+            "omitted": 0,
+            "scroll": false,
+            "size": "640x400",
+            "unlabeled": 0
+          },
+          {
+            "checked": 19,
+            "kinds": [],
+            "labels": 0,
+            "omitted": 0,
+            "scroll": false,
+            "size": "900x560",
+            "unlabeled": 0
+          },
+          {
+            "checked": 19,
+            "kinds": [],
+            "labels": 0,
+            "omitted": 0,
+            "scroll": false,
+            "size": "1440x900",
+            "unlabeled": 0
+          }
+        ],
+        "native_max_abs": 0.0,
+        "original_max_abs": 0.0,
+        "oversampling": 1,
+        "parameters": 9,
+        "player_inputs": 3,
+        "plugin": "Wisp",
+        "reopened": true,
+        "save_wav_bypass_exact": true,
+        "save_wav_frames": 11025,
+        "save_wav_max_abs": 0,
+        "save_wav_rate": 44100,
+        "source_bytes": 9247,
+        "source_sha256": "6906ecdd24f4468c65261e2a0393d3f3e46c96f1e3b7ec49aec4b5cd89d92d1f",
+        "spectrum_max_db": 3.190011142351068e-06,
+        "version": "e82a512744f16d5d72baed815797d5ee411e0f8e43e73eca7e6d0d82a2696a38",
+        "view_bytes": 35355,
+        "web_bpm": 120.0,
+        "web_bypass": true,
+        "web_max_abs": 2.9206275939941406e-06,
+        "web_spectra": 24
+      },
+      "first_render_event_seconds": 232.7,
+      "first_build_event_seconds": 854.0,
+      "first_validate_event_seconds": 861.6
+    },
+    {
+      "group": "kit",
+      "prompt": 2,
+      "model": "gpt-6.3-astra",
+      "elapsed_seconds": 1431.3,
+      "interventions": 0,
+      "first_intervention_seconds": null,
+      "first_300s": {
+        "shell_events": 17,
+        "shell_tokens": 35359,
+        "command_tokens": 3080,
+        "shell_bytes": 110804,
+        "failed": 0,
+        "media": 2,
+        "embedded": 0,
+        "wave_events": 13,
+        "wave_event_tokens": 32460,
+        "manual_page_event_tokens": 0,
+        "guide_event_tokens": 15945
+      },
+      "complete": {
+        "shell_events": 81,
+        "shell_tokens": 69645,
+        "command_tokens": 33483,
+        "shell_bytes": 202619,
+        "failed": 1,
+        "media": 19,
+        "embedded": 0,
+        "wave_events": 55,
+        "wave_event_tokens": 63575,
+        "manual_page_event_tokens": 0,
+        "guide_event_tokens": 24887
+      },
+      "command_events": {
+        "guide": 17,
+        "describe": 8,
+        "doctor": 1,
+        "analyze": 11,
+        "listen": 13,
+        "spectrum": 1,
+        "new": 2,
+        "generate": 3,
+        "check": 8,
+        "probe": 12,
+        "audition": 6,
+        "bench": 7,
+        "inspect": 5,
+        "test": 10,
+        "ui": 3,
+        "compare": 14,
+        "render": 4,
+        "web": 4,
+        "snapshot": 14,
+        "build": 5,
+        "validate": 14,
+        "sweep": 2
+      },
+      "features": {
+        "json": 4,
+        "full": 4,
+        "fields": 35,
+        "save": 12,
+        "reads_distribution": 0,
+        "reads_repository": 0,
+        "opens_header": 0,
+        "reads_manual_page": 0,
+        "mentions_editor": 7,
+        "mentions_playback": 9,
+        "mentions_inspect_full": 0,
+        "full_with_budget": 0,
+        "reads_bridge_output": 1,
+        "reads_player_output": 0,
+        "reads_runtime_output": 1
+      },
+      "product": {
+        "authored_cases": 12,
+        "automation_max_abs": 0.0,
+        "calls": [
+          {
+            "check": "inspect",
+            "ok": true,
+            "seconds": 0.004
+          },
+          {
+            "check": "suite",
+            "ok": true,
+            "seconds": 1.081
+          },
+          {
+            "check": "original_native",
+            "ok": true,
+            "seconds": 0.154
+          },
+          {
+            "check": "original_web",
+            "ok": true,
+            "seconds": 0.088
+          },
+          {
+            "check": "copied_suite",
+            "ok": true,
+            "seconds": 0.631
+          },
+          {
+            "check": "rebuild",
+            "ok": true,
+            "seconds": 0.82
+          },
+          {
+            "check": "export",
+            "ok": true,
+            "seconds": 0.712
+          },
+          {
+            "check": "native_editor",
+            "ok": true,
+            "seconds": 1.243
+          },
+          {
+            "check": "web_playback",
+            "ok": true,
+            "seconds": 0.72
+          },
+          {
+            "check": "layout",
+            "ok": true,
+            "seconds": 0.661
+          }
+        ],
+        "checks": 64,
+        "code": "Bgbe",
+        "custom_transport": true,
+        "existing_bundles": true,
+        "existing_player": true,
+        "faults": 0,
+        "fft": 1024,
+        "import_wav": true,
+        "latency": 1056,
+        "layout": [
+          {
+            "checked": 12,
+            "kinds": [],
+            "labels": 13,
+            "omitted": 0,
+            "scroll": false,
+            "size": "390x690",
+            "unlabeled": 0
+          },
+          {
+            "checked": 12,
+            "kinds": [],
+            "labels": 13,
+            "omitted": 0,
+            "scroll": false,
+            "size": "568x320",
+            "unlabeled": 0
+          },
+          {
+            "checked": 12,
+            "kinds": [],
+            "labels": 16,
+            "omitted": 0,
+            "scroll": false,
+            "size": "640x400",
+            "unlabeled": 0
+          },
+          {
+            "checked": 12,
+            "kinds": [],
+            "labels": 18,
+            "omitted": 0,
+            "scroll": false,
+            "size": "900x560",
+            "unlabeled": 0
+          },
+          {
+            "checked": 12,
+            "kinds": [],
+            "labels": 18,
+            "omitted": 0,
+            "scroll": false,
+            "size": "1440x900",
+            "unlabeled": 0
+          }
+        ],
+        "native_max_abs": 0.0,
+        "original_max_abs": 0.0,
+        "oversampling": 1,
+        "parameters": 5,
+        "player_inputs": 2,
+        "plugin": "Softwing",
+        "reopened": true,
+        "save_wav_bypass_exact": true,
+        "save_wav_frames": 11025,
+        "save_wav_max_abs": 5.960464477539063e-08,
+        "save_wav_rate": 44100,
+        "source_bytes": 2671,
+        "source_sha256": "79ad8f6b7b33e349624ad67e7477e53a46cdcd264248398a6e09cc43d784b41c",
+        "spectrum_max_db": 4.545763403029923e-06,
+        "version": "e82a512744f16d5d72baed815797d5ee411e0f8e43e73eca7e6d0d82a2696a38",
+        "view_bytes": 26037,
+        "web_bpm": 100.0,
+        "web_bypass": true,
+        "web_max_abs": 5.960464477539063e-08,
+        "web_spectra": 24
+      },
+      "first_render_event_seconds": 159.0,
+      "first_build_event_seconds": 796.9,
+      "first_validate_event_seconds": 827.3
+    }
+  ],
+  "release_recheck": {
+    "wave_sha256": "9ce39a79a9362492e009949020970139189b32ea1b020a15e2c8803407f8f5e1",
+    "projects": [
+      {
+        "plugin": "Gunk",
+        "source_sha256": "f02c8d449afd00ea97c21f4f32cf6614a1f9d630a224b7bfaa9fe4094f429ce9",
+        "stages": [
+          "inspect",
+          "suite",
+          "original_native",
+          "original_web",
+          "copied_suite",
+          "rebuild",
+          "export",
+          "native_editor",
+          "web_playback",
+          "layout"
+        ],
+        "web_spectra": 24
+      },
+      {
+        "plugin": "Wisp",
+        "source_sha256": "6906ecdd24f4468c65261e2a0393d3f3e46c96f1e3b7ec49aec4b5cd89d92d1f",
+        "stages": [
+          "inspect",
+          "suite",
+          "original_native",
+          "original_web",
+          "copied_suite",
+          "rebuild",
+          "export",
+          "native_editor",
+          "web_playback",
+          "layout"
+        ],
+        "web_spectra": 24
+      },
+      {
+        "plugin": "Softwing",
+        "source_sha256": "79ad8f6b7b33e349624ad67e7477e53a46cdcd264248398a6e09cc43d784b41c",
+        "stages": [
+          "inspect",
+          "suite",
+          "original_native",
+          "original_web",
+          "copied_suite",
+          "rebuild",
+          "export",
+          "native_editor",
+          "web_playback",
+          "layout"
+        ],
+        "web_spectra": 24
+      }
+    ],
+    "same_measurements": true
+  }
+}

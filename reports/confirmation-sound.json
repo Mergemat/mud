@@ -1,0 +1,110 @@
+{
+  "ok": true,
+  "wave_sha256": "9ce39a79a9362492e009949020970139189b32ea1b020a15e2c8803407f8f5e1",
+  "gunk": {
+    "source": "f02c8d449afd00ea97c21f4f32cf6614a1f9d630a224b7bfaa9fe4094f429ce9",
+    "rate": 48000,
+    "sine_hz": 997,
+    "peak_dbfs": -12,
+    "orders": [
+      2,
+      20
+    ],
+    "rows": [
+      {
+        "set": "on=0",
+        "fundamental_dbfs": -11.999846053471835,
+        "peak": 0.25127333402633667,
+        "thd_percent": 1.2269121081238376e-07,
+        "largest_partial": 11
+      },
+      {
+        "set": "circuit=0",
+        "fundamental_dbfs": -12.404841869244468,
+        "peak": 0.2107374221086502,
+        "thd_percent": 24.027229022358455,
+        "largest_partial": 3
+      },
+      {
+        "set": "circuit=1",
+        "fundamental_dbfs": -29.60109465302715,
+        "peak": 0.18092051148414612,
+        "thd_percent": 333.0026035934862,
+        "largest_partial": 3
+      },
+      {
+        "set": "circuit=2",
+        "fundamental_dbfs": -15.31244853256149,
+        "peak": 0.19171500205993652,
+        "thd_percent": 45.72967633898516,
+        "largest_partial": 2
+      }
+    ]
+  },
+  "wisp": {
+    "source": "6906ecdd24f4468c65261e2a0393d3f3e46c96f1e3b7ec49aec4b5cd89d92d1f",
+    "rate": 48000,
+    "impulse_peak": 0.5,
+    "mix": 100,
+    "peak_s": [
+      0.3756041666666667,
+      0.5007708333333334
+    ],
+    "peak": 0.06824988126754761,
+    "threshold_dbfs": -90,
+    "first_s": 0.3755833333333333,
+    "last_s": 4.579479166666666,
+    "side_to_mid_db_1_to_6_s": -1.7160560610642275
+  },
+  "softwing": {
+    "source": "79ad8f6b7b33e349624ad67e7477e53a46cdcd264248398a6e09cc43d784b41c",
+    "fft": 8192,
+    "hop": 4096,
+    "rows": [
+      {
+        "clip": "Glass keys.wav",
+        "audio_sha256": "73ff61300643b6f5ede2e25636cc5ace568758c0a25a7e96e8b6c5764230f2a5",
+        "rate": 48000,
+        "bands": [
+          {
+            "low": 30,
+            "high": 1500,
+            "gain_db": -2.737674842520714e-07
+          },
+          {
+            "low": 3000,
+            "high": 8000,
+            "gain_db": -3.3902225729956914
+          },
+          {
+            "low": 10500,
+            "high": 19000,
+            "gain_db": -2.5112731844141657e-07
+          }
+        ]
+      },
+      {
+        "clip": "Bright drums.wav",
+        "audio_sha256": "84829d0514e3c7eaa0ff0f95ef34e277451612071f795d2adb6c17ffeec5bc80",
+        "rate": 48000,
+        "bands": [
+          {
+            "low": 30,
+            "high": 1500,
+            "gain_db": -2.748205742711227e-07
+          },
+          {
+            "low": 3000,
+            "high": 8000,
+            "gain_db": -3.4449618320509194
+          },
+          {
+            "low": 10500,
+            "high": 19000,
+            "gain_db": -2.3309413585395797e-07
+          }
+        ]
+      }
+    ]
+  }
+}
