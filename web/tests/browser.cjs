@@ -98,7 +98,8 @@ async function test(browserName) {
         if (legacy) {
           if (host || typeof Wave.receive !== 'function') throw Error('wrong legacy fixture');
         } else {
-          const keys = ['name','params','values','native','tempo','drag','begin','set','end','subscribe','onAudio','onSpectrum'];
+          const keys = ['name','params','values','native','tempo','drag','begin','set','end','subscribe','onAudio','onSpectrum',
+            'ready','capture','validate','apply','session','onEdit'];
           if (Reflect.ownKeys(Wave).sort().join() !== keys.sort().join() || Wave.native || !Object.isFrozen(Wave))
             throw Error('unexpected Wave API');
           if (!host || host.enumerable || host.writable || host.configurable || !Object.isFrozen(host.value))

@@ -168,3 +168,23 @@ field.dispatchEvent(new Event("input", {bubbles:true}))
 field.blur()
 return Wave.values[Wave.params[0].id]
 ```
+
+## Patches
+
+`Wave.capture()` returns a frozen map in parameter units. Pass an ID list for partial snapshots. `Wave.validate({quality:"High",mix:0.7})` resolves names to numbers and rejects unknown, out-of-range or non-finite values. `Wave.apply(patch)` validates before writing. Changed parameters reach the audio thread together with host gesture notifications. Returns false for no change. End overlapping drags first. Add `{session:{key:data}}` as the second argument to commit private data in the same message.
+
+`Wave.onEdit(({before,after}) => …)` observes local changes only, grouped by gesture or apply. It returns cleanup. Use `Wave.subscribe` for live values including host automation.
+
+## Libraries
+
+At plugin scope add just the scripts you need before `view "View.html";`. Scripts run in declaration order after the bridge, before the document. `script "Panel.js";` bundles a local classic script. Build dependencies into that file. Use `wave ui Name.wave --out Wave.d.ts` for types.
+
+- `script "wave:presets";` → `const bank = WavePresets([{name:"Soft",set:{mix:0.2}}]); bank.load("Soft"); bank.save("Mine");`. Export `JSON.stringify(bank)` for `wave sweep --presets`.
+- `script "wave:compare";` → after `await Wave.ready` use `const ab = WaveCompare({key:"ab"}); ab.copy(); ab.swap(); ab.select("A");`. Omit key for temporary A/B. Optional `ids` restricts the controls.
+- `script "wave:history";` → `const h = WaveHistory(100); h.undo(); h.redo();`. Session restore clears history. Dispose listeners with `h.dispose()` and `ab.dispose()`.
+
+## Session
+
+Wait for `await Wave.ready` before capturing initial values or reading saved data. `Wave.session.set("panel", {tab:2})` saves plugin-private JSON with this native instance. `Wave.session.get("panel")` returns a copy or undefined. Set undefined to delete a key. The whole record is capped at 64 KiB. `Wave.session.onRestore(fn)` returns cleanup. A web preview stores the data for this page only.
+
+Use parameters for sound. They work with the editor closed. Session data is for library state, e.g. the inactive side of an A/B comparison. Preset banks can use `Wave.session.set("bank",bank.toJSON())` and `WavePresets(Wave.session.get("bank"))`.

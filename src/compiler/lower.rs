@@ -394,6 +394,8 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
                 let idx = functions.len();
                 functions.push((name, args, body));
                 program.functions.push(Function {
+                    stateful: false,
+                    cells: Vec::new(),
                     uses_bins: false,
                     reads_other: false,
                     args: args.iter().map(|a| a.1).collect(),
@@ -421,6 +423,7 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
             );
         }
         let mut deps = BTreeSet::new();
+        let mut cells = Vec::new();
         let mut returned = false;
         for stmt in body.iter() {
             if returned {
@@ -434,6 +437,33 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
                 Statement::Let(ann) => {
                     context.bind(&stmt.name, value, ann)?;
                 }
+                Statement::State(initial) => {
+                    context.free(&stmt.name)?;
+                    context.locals.insert(
+                        stmt.name.text.clone(),
+                        Binding::Value(Value {
+                            ty: initial.ty,
+                            slot: Slot::State(cells.len()),
+                            rate: Rate::Channel,
+                        }),
+                    );
+                    cells.push(initial);
+                }
+                Statement::Assign => {
+                    let Some(Binding::Value(Value {
+                        slot: Slot::State(i),
+                        ty,
+                        ..
+                    })) = context.locals.get(&stmt.name.text)
+                    else {
+                        return Err(stmt.name.span.error(
+                            "EFFECT",
+                            "assign only a state declared inside this function",
+                        ));
+                    };
+                    expect_type(&stmt.expr.span, *ty, value.ty)?;
+                    context.ops.push(Inst::State(*i, value));
+                }
                 Statement::Return => {
                     expect_type(&stmt.expr.span, program.functions[index].result, value.ty)?;
                     context.ops.push(Inst::Return(value));
@@ -443,7 +473,7 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
                     return Err(stmt
                         .name
                         .span
-                        .error("EFFECT", "pure functions allow only let and return"));
+                        .error("EFFECT", "functions allow local state, let and return"));
                 }
             }
             deps.append(&mut context.deps);
@@ -470,17 +500,19 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
         );
         let reads_other = context.reads_other;
         let ops = context.ops;
+        program.functions[index].stateful = !cells.is_empty();
+        program.functions[index].cells = cells;
         program.functions[index].uses_bins = uses_bins;
         program.functions[index].reads_other = reads_other;
         program.functions[index].body = ops;
     }
-    if spectral {
+    if spectral || program.functions.iter().any(|f| f.stateful) {
         // Function declarations may be out of dependency order. Propagate
         // bin scope and channel access to callers before lowering the block.
         let mut users = vec![Vec::new(); program.functions.len()];
         let mut active = Vec::new();
         for (i, f) in program.functions.iter().enumerate() {
-            if f.uses_bins {
+            if f.uses_bins || f.stateful {
                 active.push(i);
             }
             for op in &f.body {
@@ -491,12 +523,18 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
         }
         while let Some(id) = active.pop() {
             let reads_other = program.functions[id].reads_other;
+            let bins = program.functions[id].uses_bins;
+            let stateful = program.functions[id].stateful;
             for &user in &users[id] {
                 let caller = &mut program.functions[user];
                 // A caller may already read its own bins but only gain
                 // access to the opposite channel through a nested helper.
-                if !caller.uses_bins || (reads_other && !caller.reads_other) {
-                    caller.uses_bins = true;
+                if (bins && !caller.uses_bins)
+                    || (stateful && !caller.stateful)
+                    || (reads_other && !caller.reads_other)
+                {
+                    caller.uses_bins |= bins;
+                    caller.stateful |= stateful;
                     caller.reads_other |= reads_other;
                     active.push(user);
                 }
@@ -520,6 +558,9 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
                 }
                 context.bind(name, value, ann)?;
                 kind = Some("let");
+            }
+            Statement::State(_) => {
+                return Err(at.error("STATE", "declare state at plugin scope or inside fn"));
             }
             Statement::Observe => {
                 if spectral {
@@ -661,6 +702,8 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
             ));
         }
     }
+    program.sidechain = context.sidechain;
+    program.midi = context.midi;
     program.phases = context.phases;
     program.reads_other = context.reads_other;
     program.body = context.ops;
@@ -669,6 +712,7 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
         ast,
         &functions.iter().map(|f| f.0).collect::<Vec<_>>(),
     )?;
+    super::instances::expand(&mut program, &ast.name.span)?;
     Ok(program)
 }
 
@@ -728,6 +772,8 @@ struct Body<'a> {
     functions: &'a [Function],
     locals: Names,
     pure: bool,
+    sidechain: bool,
+    midi: bool,
     spectral: bool,
     reads_other: bool,
     ops: Vec<Inst>,
@@ -741,6 +787,8 @@ impl<'a> Body<'a> {
             functions,
             locals: Names::new(),
             pure,
+            sidechain: false,
+            midi: false,
             spectral: false,
             reads_other: false,
             ops: vec![],
@@ -833,6 +881,13 @@ impl<'a> Body<'a> {
                     rate: Rate::Block,
                 });
             }
+            "sidechain" | "otherSidechain" if !self.globals.contains_key(name) => {
+                if self.spectral {
+                    return Err(at.error("SPECTRAL", "sidechain samples require process"));
+                }
+                self.sidechain = true;
+                Slot::Side(name == "otherSidechain")
+            }
             "input" => Slot::Input,
             "other" => {
                 self.reads_other = true;
@@ -917,6 +972,28 @@ impl<'a> Body<'a> {
                 ));
             }
         }
+        if matches!(name, "midiNote" | "midiCC") && !self.globals.contains_key(name) {
+            if self.pure || self.spectral {
+                return Err(at.error("MIDI", "read MIDI in process and pass it into helpers"));
+            }
+            arity(1)?;
+            if let ExprKind::Literal(Literal { value, ty: Float }) = args[0].kind
+                && (0.0..=127.0).contains(&value)
+                && value.fract() == 0.0
+            {
+                self.midi = true;
+                self.deps.insert(name.to_owned());
+                return Ok(Value {
+                    ty: Float,
+                    rate: Rate::Block,
+                    slot: Slot::Midi(value as usize + if name == "midiCC" { 128 } else { 0 }),
+                });
+            }
+            return Err(at.error(
+                "MIDI",
+                "use a literal MIDI note or controller number from 0 to 127",
+            ));
+        }
         let Some((op, n)) = builtin(name) else {
             let Some(Binding::Function(idx)) = self.globals.get(name).copied() else {
                 return Err(at.error("UNKNOWN_FUNCTION", format!("unknown function '{name}'")));
@@ -925,7 +1002,7 @@ impl<'a> Body<'a> {
             self.reads_other |= self.functions[idx].reads_other;
             self.deps.insert(name.to_owned());
             let mut values = Vec::with_capacity(args.len());
-            let mut rate = if self.functions[idx].uses_bins {
+            let mut rate = if self.functions[idx].uses_bins || self.functions[idx].stateful {
                 Rate::Channel
             } else {
                 Rate::Block

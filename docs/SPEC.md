@@ -58,7 +58,7 @@ the author explicitly names.
   to linear amplitude. [Language reference](../guide/language.md)
 - A numeric `param` has a default and range. A `let` binding is immutable.
   A `state` assignment takes effect immediately. User functions have typed
-  arguments and one return type. They can compose pure functions. Both
+  arguments and one return type. Each call site has private local `state`, independent across nested calls, channels and spectral bins. Both
   branches of `select` run, so bound a denominator or log input before use.
 - The Rust frontend checks names, units, dependency cycles, bounds and
   processing mode. An error identifies a source file, a one-based position
@@ -113,6 +113,13 @@ conjugate bins. Parameters are sampled at the original frame boundary.
 It trades fixed latency for lower burst cost. See the [language examples](../guide/spectral.md)
 and [measured scheduling limits](SPECTRAL.md).
 
+**Auxiliary inputs.** Sample processors reading `sidechain` or `otherSidechain`
+declare a second input bus. An unconnected bus reads as zero. MIDI note
+velocity and controller values are zero initially, with a shared value per
+number across channels. `midiNote(60)` and `midiCC(1)` enable a MIDI effect
+(AU type `aumf`) and use host event positions. See [Inputs](../guide/language.md#inputs).
+These are effect inputs. The web preview uses zero for external inputs.
+
 **Timing.** `beat` is a quarter note in milliseconds. `bpm` is a scalar.
 `hasTempo` distinguishes supplied tempo from the 120 BPM fallback.
 The native host publishes controls and tempo at block boundaries.
@@ -129,6 +136,25 @@ work. They cannot guarantee a deadline on a particular machine. No
 processor syntax performs unbounded iteration, recursion, I/O, allocation
 or locking. Reported numerical recoveries are faults worth investigating.
 A finite signal can still clip, oscillate or be uncomfortably loud.
+
+## Library boundary
+
+An `include` shares DSP declarations. A typed helper can allocate private
+state with a literal initializer inside its body. Nested calls expand after
+checking work and recursion, up to 2048 cells in sample mode or 64 per
+spectral bin. Reset, sample-rate changes and channel separation follow
+the same rules as top-level state. A single `let` shares the result.
+
+`script` bundles up to 64 distinct local JavaScript files or named optional
+libraries in declaration order. Code runs after the bridge and before the
+document. Keep the entire editor below 8 MiB. The optional libraries use
+only [public APIs](../guide/views.md#libraries). An editor patch is validated
+before publishing. A concurrent audio block can keep the previous complete
+values. The DAW receives normal individual parameter gestures. Host
+automation does not populate the editor undo stack. The inactive side of
+an A/B pair can live in the instance's 64 KiB JSON session. Active audio
+always comes from parameters. Restoring a session never executes JS on
+the audio thread.
 
 ## Editor and measurement contract
 

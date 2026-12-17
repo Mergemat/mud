@@ -27,6 +27,8 @@ fn var(v: Value) -> String {
         Slot::HasTempo => "hasHostTempo".into(),
         Slot::Input => "in".into(),
         Slot::Other => "other".into(),
+        Slot::Side(other) => format!("aux({},frame)", if other { "1-c" } else { "c" }),
+        Slot::Midi(i) => format!("midi[{i}]"),
         Slot::Channel => "float(c)".into(),
         Slot::Param(i) => format!("p{i}"),
         Slot::State(i) => format!("s{i}[c]"),
@@ -202,6 +204,12 @@ pub(super) fn kernel(p: &Program) -> String {
     let linked = linked::eligible(p);
     let mut out = String::with_capacity(PRELUDE.len() + 4000 + p.body.len() * 100);
     let dynamic = p.selector.is_some();
+    if p.sidechain {
+        out.push_str("#define WAVE_AUX_INPUT 1\n");
+    }
+    if p.midi {
+        out.push_str("#define WAVE_MIDI_INPUT 1\n");
+    }
     if dynamic {
         out.push_str(&PRELUDE.replace("struct Kernel final", "struct Voice final"));
     } else {
@@ -213,6 +221,9 @@ pub(super) fn kernel(p: &Program) -> String {
         p.latency_samples()
     )
     .unwrap();
+    if p.midi || p.sidechain {
+        out.push_str(include_str!("inputs.inc"));
+    }
     for (i, param) in p.params.iter().enumerate() {
         if param.smooth_ms > 0.0 {
             writeln!(out, "    Ramp ramp{i};").unwrap();
@@ -254,6 +265,9 @@ pub(super) fn kernel(p: &Program) -> String {
         writeln!(out, "    double ph{i}[2]{{}};").unwrap();
     }
     for (i, f) in p.functions.iter().enumerate() {
+        if f.stateful {
+            continue;
+        }
         let mut args = f
             .args
             .iter()
@@ -455,6 +469,12 @@ pub(super) fn kernel(p: &Program) -> String {
             .unwrap();
         }
     }
+    if p.midi {
+        out.push_str("        std::memset(midi, 0, sizeof(midi));\n");
+    }
+    if p.sidechain {
+        out.push_str("        setSidechain(nullptr, nullptr);\n");
+    }
     if maximum > 1 {
         out.push_str("        resetResampling();\n");
     }
@@ -520,5 +540,11 @@ pub(super) fn kernel(p: &Program) -> String {
         quality::wrapper(&mut out, p, i);
     }
     out.push_str("} // namespace wave\n");
+    if p.sidechain {
+        out.push_str("#undef WAVE_AUX_INPUT\n");
+    }
+    if p.midi {
+        out.push_str("#undef WAVE_MIDI_INPUT\n");
+    }
     out
 }

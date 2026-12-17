@@ -21,6 +21,8 @@ pub(super) enum Slot {
     HasTempo,
     Input,
     Other,
+    Side(bool),
+    Midi(usize),
     Channel,
     Param(usize),
     State(usize),
@@ -47,6 +49,7 @@ impl Value {
     }
 }
 
+#[derive(Clone)]
 pub(super) enum Op {
     Copy(Value),
     Unary(&'static str, Value),
@@ -57,6 +60,7 @@ pub(super) enum Op {
     BinRead(&'static str, Value),
     Phase(usize, Value),
 }
+#[derive(Clone)]
 pub(super) enum Inst {
     Def(Value, Op),
     State(usize, Value),
@@ -69,6 +73,8 @@ pub(super) enum Inst {
 pub(super) struct Function {
     // Per-bin inputs are immutable. Propagate their evaluation scope through
     // the call graph so even helpers taking only constants run inside the FFT.
+    pub stateful: bool,
+    pub cells: Vec<Literal>,
     pub uses_bins: bool,
     pub reads_other: bool,
     pub args: Vec<Type>,
@@ -77,6 +83,8 @@ pub(super) struct Function {
 }
 #[derive(Default)]
 pub(super) struct Program {
+    pub sidechain: bool,
+    pub midi: bool,
     pub reads_other: bool,
     pub fft_size: usize,
     pub spread: bool,

@@ -41,6 +41,7 @@ pub(super) struct Plugin {
     pub code: Name,
     pub decls: Vec<Decl>,
     pub tail_seconds: Option<f64>,
+    pub scripts: Vec<PathBuf>,
     pub view: Option<PathBuf>,
     pub fft_size: usize,
     pub spread: bool,
@@ -95,6 +96,7 @@ pub(super) struct Stmt {
 
 #[derive(Clone, Copy)]
 pub(super) enum Statement {
+    State(Literal),
     Let(Option<Type>),
     Assign,
     Write,

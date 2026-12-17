@@ -42,6 +42,9 @@ class Processor final : public AudioProcessor {
 public:
     Processor() : AudioProcessor(BusesProperties()
         .withInput("Input", AudioChannelSet::stereo(), true)
+#ifdef WAVE_SIDECHAIN
+        .withInput("Sidechain", AudioChannelSet::stereo(), false)
+#endif
         .withOutput("Output", AudioChannelSet::stereo(), true)) {
         setLatencySamples(Kernel::latencySamples);
         if constexpr (Kernel::latencySamples > 0)
@@ -63,7 +66,7 @@ public:
     }
 
     const String getName() const override { return JucePlugin_Name; }
-    bool acceptsMidi() const override { return false; }
+    bool acceptsMidi() const override { return JucePlugin_WantsMidiInput != 0; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return tailSeconds; }
@@ -77,6 +80,9 @@ public:
     AudioProcessorParameter* getBypassParameter() const override { return auBypass.get(); }
 
     bool isBusesLayoutSupported(const BusesLayout& layout) const override {
+#ifdef WAVE_SIDECHAIN
+        if (layout.inputBuses.size() != 2 || layout.inputBuses[1].size() > 2) return false;
+#endif
         const auto& main = layout.getMainOutputChannelSet();
         return (main == AudioChannelSet::mono() || main == AudioChannelSet::stereo())
             && main == layout.getMainInputChannelSet();
@@ -100,6 +106,7 @@ public:
         }
         setLatencySamples(Kernel::latencySamples);
         hostBpm.store(0.f, std::memory_order_relaxed);
+        for (size_t i = 0; i < parameterCount; ++i) committed[i] = read(i);
         scope.prepare(rate);
         spectrum.prepare(rate);
         prepared = true;
@@ -121,11 +128,11 @@ public:
         spectrum.reset();
     }
 
-    void processBlock(AudioBuffer<float>& buffer, MidiBuffer&) override {
-        process(buffer, auBypass && auBypass->get());
+    void processBlock(AudioBuffer<float>& buffer, MidiBuffer& midi) override {
+        dispatch(buffer, midi, auBypass && auBypass->get());
     }
-    void processBlockBypassed(AudioBuffer<float>& buffer, MidiBuffer&) override {
-        process(buffer, true);
+    void processBlockBypassed(AudioBuffer<float>& buffer, MidiBuffer& midi) override {
+        dispatch(buffer, midi, true);
     }
 
     // Store physical values by stable ID. Reordering declarations preserves state.
@@ -139,6 +146,8 @@ public:
             entry->setAttribute("id", parameters[i].id);
             entry->setAttribute("v", static_cast<double>(read(i)));
         }
+        const auto saved = session();
+        if (saved != "{}") state.setAttribute("session", saved);
         copyXmlToBinary(state, dest);
     }
 
@@ -147,6 +156,7 @@ public:
         const auto state = getXmlFromBinary(data, size);
         if (!state || !state->hasTagName("WaveState") || state->getIntAttribute("version") != 1
             || state->getIntAttribute("product") != static_cast<int>(JucePlugin_PluginCode)) return;
+        const Batch transaction(*this);
         if (auBypass && state->hasAttribute("auBypass"))
             auBypass->restore(state->getBoolAttribute("auBypass"));
         for (const auto* entry : state->getChildWithTagNameIterator("Value")) {
@@ -158,7 +168,33 @@ public:
                 }
             }
         }
+        saveSession(state->getStringAttribute("session", "{}"), true);
     }
+
+    // Session JSON is only touched by editor and state serialization calls.
+    String session() const {
+        const ScopedLock lock(sessionLock);
+        return sessionData;
+    }
+    void saveSession(const String& text, bool restored = false) {
+        const bool valid = text.getNumBytesAsUTF8() <= 65536 && JSON::parse(text).isObject();
+        if (!valid && !restored) return;
+        {
+            const ScopedLock lock(sessionLock);
+            sessionData = valid ? text : String("{}");
+            if (restored) ++restores;
+        }
+        if (!restored) updateHostDisplay(ChangeDetails{}.withNonParameterStateChanged(true));
+    }
+    std::atomic<unsigned> restores { 0 };
+
+    // A block racing an editor batch keeps the last complete set. Never
+    // spin or lock the audio thread waiting for JUCE gesture callbacks.
+    struct Batch {
+        Processor& p;
+        explicit Batch(Processor& owner) : p(owner) { ++p.writers; }
+        ~Batch() { ++p.revision; --p.writers; }
+    };
 
     float read(size_t i) const noexcept {
         const auto& p = parameters[i];
@@ -184,8 +220,29 @@ public:
     SpectrumQueue spectrum;
     std::array<RangedAudioParameter*, parameterCount> controls {};
 private:
-    void process(AudioBuffer<float>& buffer, bool bypassed) noexcept {
-        const auto count = buffer.getNumSamples();
+    mutable CriticalSection sessionLock;
+    String sessionData { "{}" };
+    std::atomic<unsigned> writers { 0 }, revision { 0 };
+    Values committed {};
+    void dispatch(AudioBuffer<float>& buffer, [[maybe_unused]] MidiBuffer& midi, bool bypassed) noexcept {
+        int cursor = 0;
+#ifdef WAVE_MIDI
+        // Split only on supported messages. Do not allocate a MidiMessage for SysEx.
+        for (const auto event : midi) {
+            if (event.numBytes != 3) continue;
+            const int type = event.data[0] & 0xf0;
+            if (type != 0x80 && type != 0x90 && type != 0xb0) continue;
+            const int frame = std::clamp(event.samplePosition, cursor, buffer.getNumSamples());
+            if (frame > cursor) process(buffer, bypassed, cursor, frame-cursor);
+            cursor = frame;
+            const int key = event.data[1] & 127;
+            kernel.setMidi((type == 0xb0 ? 128 : 0) + key, type == 0x80 ? 0.f : (event.data[2] & 127)/127.f);
+        }
+        midi.clear();
+#endif
+        process(buffer, bypassed, cursor, buffer.getNumSamples()-cursor);
+    }
+    void process(AudioBuffer<float>& buffer, bool bypassed, int offset, int count) noexcept {
         if (!prepared || count <= 0 || buffer.getNumChannels() == 0) return;
         ScopedNoDenormals noDenormals;
         double bpm = 0.0;
@@ -195,15 +252,25 @@ private:
         const bool hasTempo = bpm >= 1.0 && bpm <= 1000.0;
         kernel.setTempo(bpm, hasTempo);
         hostBpm.store(hasTempo ? static_cast<float>(bpm) : 0.f, std::memory_order_relaxed);
-        Values values;
-        if (!bypassed || Kernel::latencySamples != 0)
+        Values values {};
+        if (!bypassed || Kernel::latencySamples != 0) {
+            const auto version = revision.load();
             for (size_t i = 0; i < parameterCount; ++i) values[i] = read(i);
+            if (writers.load() || revision.load() != version) values = committed;
+            else committed = values;
+        }
         // A bounce may override the live selection without changing the
         // host parameter, preset or automation lane.
         if constexpr (offlineFactor != 0)
             if (isNonRealtime()) values[offlineSelector] = float(offlineFactor);
-        auto* left = buffer.getWritePointer(0);
-        auto* right = buffer.getNumChannels() > 1 ? buffer.getWritePointer(1) : nullptr;
+        auto* left = buffer.getWritePointer(0, offset);
+        auto* right = getMainBusNumInputChannels() > 1 ? buffer.getWritePointer(1, offset) : nullptr;
+#ifdef WAVE_SIDECHAIN
+        const int aux = getChannelCountOfBus(true,1);
+        const int first = getMainBusNumInputChannels();
+        kernel.setSidechain(aux ? buffer.getReadPointer(first,offset) : nullptr,
+                            aux > 1 ? buffer.getReadPointer(first+1,offset) : nullptr);
+#endif
         spectrum.process(left, right, count, [&]() noexcept {
             if constexpr (Kernel::latencySamples > 0)
                 advanceDry(left, right, count, values, bypassed);
@@ -229,6 +296,9 @@ private:
                 std::copy_n(left + offset, n, scratchL);
                 if (right) std::copy_n(right + offset, n, scratchR);
                 kernel.process(scratchL, right ? scratchR : nullptr, n, values.data());
+#ifdef WAVE_SIDECHAIN
+                kernel.advanceSidechain(n);
+#endif
                 std::swap_ranges(dryL, dryL + n, left + offset);
                 if (right) std::swap_ranges(dryR, dryR + n, right + offset);
                 else std::copy_n(dryL, n, dryR);
@@ -332,6 +402,7 @@ private:
             finishEdits();
             ++page;
             pending = freshFrame = false;
+            sequence = 0;
             source.scope.reset();
             analysis.demand(false, presented());
             ready = true;
@@ -347,6 +418,48 @@ private:
                     sent = false; // Acknowledge the subscription even before the next audio block.
                 }
             }
+            return;
+        }
+        if (type == "session") {
+            if (ready && event["value"].isString()) source.saveSession(event["value"].toString());
+            return;
+        }
+        if (type == "apply") {
+            auto* patch = event["value"].getDynamicObject();
+            if (!ready || !patch) return;
+            const auto& entries = patch->getProperties();
+            std::array<bool, parameterCount> used {};
+            Values next {};
+            for (int j = 0; j < entries.size(); ++j) {
+                const auto key = entries.getName(j).toString();
+                const auto v = entries.getValueAt(j);
+                if (!(v.isDouble() || v.isInt() || v.isInt64())) return;
+                const double raw = v;
+                size_t i = 0;
+                while (i < parameterCount && key != parameters[i].id) ++i;
+                if (i == parameterCount || !std::isfinite(raw)) return;
+                const auto& spec = parameters[i];
+                const float value = static_cast<float>(raw);
+                if (value < spec.minimum || value > spec.maximum ||
+                    (spec.count && spec.choices[spec.index(value)].value != value)) return;
+                next[i] = value;
+                used[i] = true;
+            }
+            const auto state = event["session"];
+            if (state.isString()) {
+                const auto json = state.toString();
+                if (json.getNumBytesAsUTF8() > 65536 || !JSON::parse(json).isObject()) return;
+            }
+            const Processor::Batch transaction(source);
+            for (size_t i = 0; i < parameterCount; ++i) {
+                if (!used[i]) continue;
+                if (!dragging[i]) source.controls[i]->beginChangeGesture();
+                source.set(i, next[i]);
+                if (!dragging[i]) source.controls[i]->endChangeGesture();
+            }
+            if (state.isString()) source.saveSession(state.toString());
+            sequence = static_cast<int>(event["sequence"]);
+            sent = false;
             return;
         }
         const auto id = event["id"].toString();
@@ -408,7 +521,9 @@ private:
         const auto silent = frame.left == 0 && frame.right == 0 &&
             std::all_of(frame.samples.begin(), frame.samples.end(), [](float sample) { return sample == 0; });
         auto bpm = source.hostBpm.load(std::memory_order_relaxed);
-        if (!spectrum && !force && sent && now == previous && bpm == previousBpm && silent == wasSilent && (!freshFrame || silent)) return;
+        const auto revision = source.restores.load();
+        const bool restored = force || revision != lastRestore;
+        if (!spectrum && !restored && sent && now == previous && bpm == previousBpm && silent == wasSilent && (!freshFrame || silent)) return;
         previousBpm = bpm;
         previous = now;
         sent = true;
@@ -422,6 +537,11 @@ private:
         for (float value : frame.samples) samples.add(value);
         auto payload = std::make_unique<DynamicObject>();
         payload->setProperty("values", var(values.release()));
+        if (sequence) payload->setProperty("sequence", sequence);
+        if (restored) {
+            payload->setProperty("session", source.session());
+            lastRestore = revision;
+        }
         payload->setProperty("bpm", bpm);
         payload->setProperty("peak", Array<var>{frame.left, frame.right});
         payload->setProperty("scope", std::move(samples));
@@ -437,7 +557,7 @@ private:
                                    (WebBrowserComponent::EvaluationResult result) {
             if (auto* editor = self.getComponent(); editor && editor->page == id) {
                 editor->pending = false;
-                if (result.getError()) editor->sent = false;
+                if (result.getError()) { editor->sent = false; editor->lastRestore = ~0u; }
             }
         });
     }
@@ -449,6 +569,8 @@ private:
     Scope::Frame frame;
     SpectrumView<Kernel::latencySamples> analysis { source.spectrum };
     uint32 lastFrame = 0;
+    int sequence = 0;
+    unsigned lastRestore = ~0u;
     std::uint64_t page = 0;
     bool pending = false, freshFrame = false;
     bool ready = false, sent = false, wasSilent = true;

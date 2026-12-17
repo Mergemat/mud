@@ -87,7 +87,29 @@ This one-pole lowpass follows the input. Subtraction gives a complementary highp
 
 ## Functions
 
-- Pure functions can take typed arguments and use lets, e.g. `fn square(x: Float) -> Float { return x * x; }`. Pass parameters and state as arguments. In sample mode pass signals explicitly, too. Spectral functions can read immutable FFT inputs. There are no loops, recursion, allocation or file access in the processor.
+Pass signals and parameters explicitly. Helpers may keep private state. Each call site, including a nested call, gets independent cells per channel and per FFT bin. Compute once and share a `let` for shared history. Both sides of `select` run. Keep delay buffers and `phasor` at process scope.
+
+```wave
+plugin Smooth "Smth" {
+    fn low(x: Float, pole: Float) -> Float {
+        state y = 0;
+        y = x + pole * (y - x);
+        return y;
+    }
+    process {
+        let pole = exp(-tau * (800Hz / samplerate));
+        output = low(low(input, pole), pole);
+    }
+}
+```
+
+## Inputs
+
+Within `process` use `sidechain` and `otherSidechain` for the current and opposite external channel. Missing input is zero. For a MIDI effect use `midiNote(60)` (held velocity) or `midiCC(1)`. Pass a literal 0–127. Each returns 0–1, initially zero. Channels share the latest value. Note-off clears the key. CC 120 or 123 clears all notes. Inputs activate the corresponding native buses. MIDI changes the AU type from aufx to aumf. Choose before release.
+
+`wave render Name.wave --input main.wav --sidechain key.wav --at 0.1:@note60=127 --at 0.4:@note60=0 --at 0.5:@cc1=64 --out wet.wav`
+
+Match WAV rates. Short keys are zero-padded. CLI event values use 0–127. The offline web player has no external buses.
 
 ## Includes and edits
 

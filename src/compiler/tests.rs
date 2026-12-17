@@ -1081,3 +1081,91 @@ int main() {
 "#,
     );
 }
+
+#[test]
+fn independent_function_instances_and_auxiliary_inputs() {
+    let sum = "fn two(x:Float)->Float {return accum(x) + accum(2*x);}
+        fn accum(x:Float)->Float {state z=0; z=z+x;return z;}";
+    let live = "param q:Choice = Off {Off=1, High=4}; oversample q;";
+    rejects(
+        &patch(&format!("{sum} process {{output=z;}}")),
+        "UNKNOWN_NAME",
+    );
+    rejects(&process("output=midiNote(128);"), "MIDI");
+    rejects(&process("output=midiCC(1.5);"), "MIDI");
+    rejects(&patch("spectral 128 {mask=sidechain;}"), "SPECTRAL");
+    let too_many = "two(1)+".repeat(33);
+    rejects(
+        &patch(&format!("{sum} spectral 128 {{mask={too_many}0;}}")),
+        "STATE_LIMIT",
+    );
+    check_native(
+        [
+            (
+                "stateful",
+                patch(&format!("{sum} process {{output=two(input)+accum(1);}}")),
+            ),
+            (
+                "bins",
+                patch(&format!("{sum} spectral 128 spread {{mask=two(0)+1;}}")),
+            ),
+            (
+                "aux",
+                patch(&format!(
+                    "{live} process {{output=input-sidechain + midiNote(60)*midiCC(1);}}"
+                )),
+            ),
+            (
+                "fixed",
+                patch("oversample 4; process {output=otherSidechain-other;}"),
+            ),
+        ],
+        r#"
+#include <cassert>
+int main(){
+    stateful::Kernel k;
+    k.prepare(48000);
+    float l[]{1,0,0}, r[]{-1,0,0};
+    k.process(l,r,3,nullptr);
+    for(int i=0;i<3;i++) { assert(l[i]==4+i); assert(r[i]==-2+i); }
+    k.reset();
+    k.process(l+2,nullptr,1,nullptr);
+    assert(l[2]==19);
+    constexpr int n=512;
+    float x[n],y[n],z[n];
+    bins::Kernel b;
+    b.prepare(48000);
+    std::fill_n(x,n,0.125f);
+    b.process(x,nullptr,n,nullptr);
+    assert(std::abs(x[300]-0.125f)<1e-5f);
+    aux::Kernel a;
+    a.prepare(48000);
+    for(int i=0;i<n;++i) z[i]=std::sin(i*0.09f);
+    a.setMidi(60,0.5f);
+    a.setMidi(129,0.5f);
+    for(float f : {1.f,4.f,1.f}) {
+        std::copy_n(z,n,x);
+        a.setSidechain(z,nullptr);
+        a.process(x,nullptr,n,&f);
+        for(int i=100;i<n;++i) assert(std::abs(x[i]-0.25f)<2e-5f);
+    }
+    for (int cc : {120,123}) {
+        a.setMidi(60,0.5f);
+        a.setMidi(128+cc,0);
+        std::copy_n(z,n,x);
+        a.setSidechain(z,nullptr);
+        float f=1.f;
+        a.process(x,nullptr,n,&f);
+        for(int i=100;i<n;++i) assert(std::abs(x[i])<2e-5f);
+    }
+    fixed::Kernel h;
+    h.prepare(48000);
+    std::copy_n(z,n,x);
+    std::fill_n(y,n,0.f);
+    h.setSidechain(z,y);
+    h.process(x,y,n,nullptr);
+    for(int i=0;i<n;++i) assert(x[i]==0 && y[i]==0);
+}
+"#,
+    );
+}

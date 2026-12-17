@@ -60,7 +60,7 @@ impl Reader<'_> {
         let Some(root) = self.root else {
             return Err(at.error(
                 "EXTERNAL_FILE",
-                "a view or include needs a file-backed plugin",
+                "a view, script or include needs a file-backed plugin",
             ));
         };
         if value.is_empty() || Path::new(value).is_absolute() {
@@ -315,6 +315,7 @@ impl Parser {
             },
             decls: vec![],
             tail_seconds: None,
+            scripts: Vec::new(),
             view: None,
             process: None,
             fft_size: 0,
@@ -365,6 +366,32 @@ impl Parser {
                     reader.stack.push(path.clone());
                     reader.open(&path, &at)?.parts(plugin, reader, true)?;
                     reader.stack.pop();
+                }
+                "script" => {
+                    let (text, at) = self.text()?;
+                    self.expect(";")?;
+                    let path = if text.starts_with("wave:") {
+                        if !matches!(
+                            text.as_str(),
+                            "wave:presets" | "wave:compare" | "wave:history"
+                        ) {
+                            return Err(at.error(
+                                "SCRIPT",
+                                "use wave:presets, wave:compare, wave:history or a local JS file",
+                            ));
+                        }
+                        PathBuf::from(text)
+                    } else {
+                        let path = reader.resolve(&text, &at)?;
+                        if !path.extension().is_some_and(|s| s == "js") {
+                            return Err(at.error("SCRIPT", "use a local .js file"));
+                        }
+                        path
+                    };
+                    if plugin.scripts.len() >= 64 || plugin.scripts.contains(&path) {
+                        return Err(at.error("SCRIPT", "declare up to 64 distinct scripts"));
+                    }
+                    plugin.scripts.push(path);
                 }
                 "view" => {
                     if plugin.view.is_some() {
@@ -584,6 +611,30 @@ impl Parser {
             }
             let word = self.name()?;
             let (name, kind) = match word.text.as_str() {
+                "state" => {
+                    let name = self.name()?;
+                    let ty = if self.take(":") {
+                        Some(self.ty()?)
+                    } else {
+                        None
+                    };
+                    self.expect("=")?;
+                    let span = self.peek().span.clone();
+                    let initial = self.literal(ty)?;
+                    let expr_end = self.tokens[self.pos - 1].span.end;
+                    self.expect(";")?;
+                    body.push(Stmt {
+                        name,
+                        kind: Statement::State(initial),
+                        expr_start: span.start,
+                        expr_end,
+                        expr: Expr {
+                            span,
+                            kind: ExprKind::Literal(initial),
+                        },
+                    });
+                    continue;
+                }
                 "let" => {
                     let name = self.name()?;
                     let ty = if self.take(":") {

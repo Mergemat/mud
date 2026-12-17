@@ -36,6 +36,13 @@ private:
     } paths[2];
     double rate = 0;
     unsigned cursor = 0;
+#ifdef WAVE_AUX_INPUT
+    const float* side[2] {};
+    float sideHistory[2][128] {};
+#endif
+#ifdef WAVE_MIDI_INPUT
+    float midi[256] {};
+#endif
     float history[2][128] {};
     int active = -1, progress = -1, fade = 0, lastTap = -1;
 
@@ -47,6 +54,21 @@ private:
     }
 
 public:
+#ifdef WAVE_AUX_INPUT
+    void advanceSidechain(int frames) noexcept {
+        for (auto& ptr : side) if (ptr) ptr += frames;
+    }
+    void setSidechain(const float* l, const float* r) noexcept {
+        side[0] = l; side[1] = r ? r : l;
+    }
+#endif
+#ifdef WAVE_MIDI_INPUT
+    void setMidi(int index, float value) noexcept {
+        if (index < 0 || index >= 256 || !std::isfinite(value)) return;
+        midi[index] = std::clamp(value,0.f,1.f);
+        for (auto& p : paths) p.dsp.setMidi(index, value);
+    }
+#endif
     void setTempo(double bpm, bool valid) noexcept {
         for (auto& p : paths) p.dsp.setTempo(bpm, valid);
     }
@@ -59,6 +81,13 @@ public:
         faults = cursor = 0;
         active = progress = lastTap = -1;
         std::memset(history, 0, sizeof(history));
+#ifdef WAVE_AUX_INPUT
+        std::memset(sideHistory, 0, sizeof(sideHistory));
+        setSidechain(nullptr, nullptr);
+#endif
+#ifdef WAVE_MIDI_INPUT
+        std::memset(midi, 0, sizeof(midi));
+#endif
     }
 
     void process(float* l, float* r, int frames, const float* params,
@@ -78,7 +107,13 @@ public:
         if (active < 0) {
             active = 0;
             paths[0].start(rate, target);
+#ifdef WAVE_MIDI_INPUT
+            std::memcpy(paths[0].dsp.midi, midi, sizeof(midi));
+#endif
         }
+#ifdef WAVE_AUX_INPUT
+        int offset = 0;
+#endif
         while (frames > 0) {
             auto& current = paths[active];
             auto& next = paths[1-active];
@@ -87,6 +122,13 @@ public:
             if (progress < 0 && target != current.dsp.factor) {
                 next.start(rate, target);
                 next.dsp.resume(current.dsp);
+#ifdef WAVE_AUX_INPUT
+                for (int c = 0; c < 2; ++c)
+                    next.dsp.prime(c+2, sideHistory[c], cursor-next.before);
+#endif
+#ifdef WAVE_MIDI_INPUT
+                std::memcpy(next.dsp.midi, midi, sizeof(midi));
+#endif
                 for (int c = 0; c < (r ? 2 : 1); ++c)
                     next.dsp.prime(c, history[c], cursor - next.before);
                 progress = 0;
@@ -106,6 +148,21 @@ public:
                     if (progress >= 0) incoming[c][i] = ring[(k-next.before) & 127];
                 }
             }
+#ifdef WAVE_AUX_INPUT
+            float first[2][chunk], second[2][chunk];
+            for (int c = 0; c < 2; ++c) {
+                auto* ring = sideHistory[c];
+                for (int i = 0; i < n; ++i) {
+                    const unsigned k = cursor + i;
+                    ring[k & 127] = side[c] ? side[c][offset+i] : 0.f;
+                    first[c][i] = ring[(k-current.before) & 127];
+                    if (progress >= 0) second[c][i] = ring[(k-next.before) & 127];
+                }
+            }
+            current.dsp.setSidechain(first[0], first[1]);
+            if (progress >= 0) next.dsp.setSidechain(second[0], second[1]);
+            offset += n;
+#endif
             cursor += n;
             processPath(current, l, r, n, params, a, b, tap);
             if (progress >= 0) {

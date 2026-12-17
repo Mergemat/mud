@@ -163,6 +163,8 @@ For these commands, `--plot` is optional. In JSON summaries `probe` uses a compa
 
 ## Presets
 
+For in-plugin banks use `script "wave:presets";` and `wave guide libraries`.
+
 ```sh
 wave sweep FILE --presets bank.json --input keys.wav --input drums.wav --clips out/pairs --save out/matrix.json
 ```

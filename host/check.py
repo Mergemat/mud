@@ -61,7 +61,7 @@ def probe(editor=False):
     return dest, True
 
 
-def product(out, fmt, name, code, identity):
+def product(out, fmt, name, code, identity, midi=False):
     bundle = out / f"{name}.{'vst3' if fmt == 'vst3' else 'component'}"
     ensure(bundle.is_dir() and not bundle.is_symlink(), f"Missing packaged {bundle.name}. Run wave build first.")
     contents = bundle / "Contents"
@@ -94,9 +94,10 @@ def product(out, fmt, name, code, identity):
         components = info.get("AudioComponents", [])
         ensure(len(components) == 1, "Expected one AU component")
         au = components[0]
+        kind = "aumf" if midi else "aufx"
         ensure((au["type"], au["subtype"], au["manufacturer"], au["factoryFunction"]) ==
-               ("aufx", code, "Wave", f"Wave{code}AUFactory"), "Wrong AU identity or factory")
-        job.update(target=f"AudioUnit:Effects/aufx,{code},Wave", factory=au["factoryFunction"], version=au["version"])
+               (kind, code, "Wave", f"Wave{code}AUFactory"), "Wrong AU identity or factory")
+        job.update(target=f"AudioUnit:Effects/{kind},{code},Wave", factory=au["factoryFunction"], version=au["version"])
     else:
         # JUCE's moduleinfo allows trailing commas, which strict JSON rejects.
         text = (contents / "Resources/moduleinfo.json").read_text()
@@ -144,9 +145,11 @@ def check(args):
            "Invalid Wave parameters or latency")
     bpm = getattr(args, "bpm", 120.0)
     ensure(1 <= bpm <= 1000, "Expected 1..1000 BPM")
-    job = dict(name=name, code=code, params=params, latency_samples=latency, bpm=bpm)
+    job = dict(name=name, code=code, params=params, midi=bool(meta.get("midi")), sidechain=bool(meta.get("sidechain")), latency_samples=latency, bpm=bpm)
     if args.input:
         job.update(input=str(args.input.resolve(strict=True)), reference=str(args.reference.resolve(strict=True)))
+    if getattr(args, "ports_reference", None):
+        job["ports_reference"] = str(args.ports_reference.resolve(strict=True))
     if getattr(args, "offline_reference", None):
         job["offline_reference"] = str(args.offline_reference.resolve(strict=True))
     if editor:
@@ -166,7 +169,7 @@ def check(args):
     NATIVE.mkdir(exist_ok=True, parents=True)
     with locked(NATIVE / f"export-{key}.lock"):
         for fmt in ("vst3", "au"):
-            spec, checked = product(out, fmt, name, code, identity)
+            spec, checked = product(out, fmt, name, code, identity, job["midi"])
             if editor:
                 check_exports(spec["binary"], spec.get("factory"))
             result = run_host(probe_path, fmt, dict(job, **spec))
@@ -178,7 +181,7 @@ def check(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bpm", type=float, default=120.0)
-    for name in ("metadata", "out", "input", "reference", "editor-reference", "offline-reference"):
+    for name in ("metadata", "out", "input", "reference", "editor-reference", "offline-reference", "ports-reference"):
         parser.add_argument("--" + name, type=Path, required=name in ("metadata", "out"))
     try:
         print(json.dumps(check(parser.parse_args()), allow_nan=False, separators=(",", ":")))

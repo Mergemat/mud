@@ -38,6 +38,25 @@ pub fn command_output(cmd: &mut Command) -> Result<Output> {
 
 pub(crate) const DEFAULT_VIEW: &str = include_str!("../ui/default.html");
 
+/// Pair the optional editor code with its declarations. No editor module
+/// depends on the build host or contributes bytes to an unrelated plugin.
+fn library(path: &Path) -> Option<(&'static str, &'static str)> {
+    macro_rules! resources {
+        ($name:literal) => {
+            Some((
+                include_str!(concat!("../ui/lib/", $name, ".js")),
+                include_str!(concat!("../ui/lib/", $name, ".d.ts")),
+            ))
+        };
+    }
+    match path.to_str()? {
+        "wave:presets" => resources!("presets"),
+        "wave:compare" => resources!("compare"),
+        "wave:history" => resources!("history"),
+        _ => None,
+    }
+}
+
 /// A script can use this declaration from tsc, a language server or a JS
 /// project with checkJs. Only expose knobs that exist in this processor.
 pub fn editor_types(c: &Compiled) -> String {
@@ -50,11 +69,17 @@ pub fn editor_types(c: &Compiled) -> String {
             .collect::<Vec<_>>()
             .join(" | ")
     };
-    include_str!("../ui/wave.d.ts").replacen(
+    let mut types = include_str!("../ui/wave.d.ts").replacen(
         "type WaveId = string;",
         &format!("type WaveId = {ids};"),
         1,
-    )
+    );
+    for path in &c.scripts {
+        if let Some((_, declarations)) = library(path) {
+            types.push_str(declarations);
+        }
+    }
+    types
 }
 
 fn editor_parts(c: &Compiled) -> Result<(String, String)> {
@@ -69,7 +94,34 @@ fn editor_parts(c: &Compiled) -> Result<(String, String)> {
         "view must be UTF-8, under 8 MiB, with no NUL"
     );
     let model = json!({"name":c.name,"params":c.params}).to_string();
-    let bridge = include_str!("../ui/bridge.js").replace("__WAVE_SCHEMA__", &model);
+    let mut bridge = include_str!("../ui/bridge.js").replace("__WAVE_SCHEMA__", &model);
+    for path in &c.scripts {
+        let local;
+        let source = match library(path) {
+            Some((source, _)) => source,
+            None => {
+                ensure!(
+                    path.metadata()?.len() <= 8 * 1024 * 1024,
+                    "script exceeds 8 MiB"
+                );
+                local = fs::read_to_string(path)
+                    .with_context(|| format!("script {}", path.display()))?;
+                &local
+            }
+        };
+        ensure!(
+            page.len() + bridge.len() + source.len() <= 8 * 1024 * 1024,
+            "editor and scripts exceed 8 MiB"
+        );
+        ensure!(
+            !source.contains('\0') && !source.to_ascii_lowercase().contains("</script"),
+            "avoid NUL and literal closing script tags in {}",
+            path.display()
+        );
+        bridge.push_str("\n;\n");
+        bridge.push_str(source);
+        bridge.push('\n');
+    }
     Ok((page, bridge))
 }
 
@@ -126,6 +178,12 @@ struct Parameter {
             writeln!(code, "  {{\"{}\", {:?}f}},", choice.label, choice.value)?;
         }
         writeln!(code, "}};")?;
+    }
+    if c.sidechain {
+        code.push_str("#define WAVE_SIDECHAIN 1\n");
+    }
+    if c.midi {
+        code.push_str("#define WAVE_MIDI 1\n");
     }
     let index = c
         .params
@@ -828,6 +886,31 @@ pub fn validate(c: &Compiled, settings: &Validation, vendor: &str) -> Result<Val
             &[(0, crate::audio::Change::Control(index, factor as f32))],
         )?;
     }
+    let ports = web.is_none() && (c.sidechain || c.midi);
+    let ports_reference = dir.join("ports.wav");
+    if ports {
+        let events = &[
+            (4115, crate::audio::Change::Midi(60, 1.)),
+            (12319, crate::audio::Change::Midi(60, 0.)),
+        ];
+        let mut routed = signal.clone();
+        let side = c.sidechain.then(|| Audio {
+            rate: signal.rate,
+            left: signal.right.clone(),
+            right: signal.left.clone(),
+        });
+        engine.prepare(signal.rate)?.render_with_side(
+            &mut routed,
+            Pass {
+                params: crate::audio::settings(c, &[])?,
+                bpm: Some(bpm.unwrap_or(120.)),
+                events: if c.midi { events } else { &[] },
+                ..Default::default()
+            },
+            side,
+        )?;
+        routed.write(&ports_reference)?;
+    }
     measure(signal, &reference, &[])?;
     drop(k);
     // An independent aligned pass checks Save WAV, including stereo order,
@@ -885,6 +968,9 @@ pub fn validate(c: &Compiled, settings: &Validation, vendor: &str) -> Result<Val
     }
     if settings.editor {
         adapter.arg("--editor-reference").arg(editor_reference);
+    }
+    if ports {
+        adapter.arg("--ports-reference").arg(ports_reference);
     }
     if web.is_none() && c.oversample_offline.is_some() {
         adapter.arg("--offline-reference").arg(offline_reference);

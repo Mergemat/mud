@@ -157,7 +157,7 @@ class Document(Text):
         self.starts = [t.start for t in self.tokens]
         self.names = [t for t in self.tokens if t.kind == "word"]
         self.fragment = bool(self.names and self.names[0].text in (
-            "state", "param", "fn", "process", "spectral", "oversample", "buffer", "view", "tail", "include"))
+            "state", "param", "fn", "process", "spectral", "oversample", "buffer", "view", "tail", "include", "script"))
         self.links = {}
         self.calls = set()
         self.symbols = {}
@@ -212,7 +212,7 @@ class Document(Text):
             following = tokens[i + 1] if i + 1 < len(tokens) else None
             if following and following.text == "(":
                 self.calls.add(word)
-            if word.text in ("include", "view") and following and following.kind == "string":
+            if word.text in ("include", "view", "script") and following and following.kind == "string":
                 semi = tokens[i + 2] if i + 2 < len(tokens) else None
                 end = semi.end if semi and semi.text == ";" else None
                 self.links[following] = (word.text, word.start, end)
@@ -234,7 +234,7 @@ class Document(Text):
                 continue
 
             name = following if named else word
-            owner = scope if role in ("arg", "let", "observe", "output") else plugin
+            owner = scope if scope and role in ("arg", "let", "observe", "output", "state") else plugin
             item = Symbol(self, name, role, word.start, boundaries[word], owner)
             self.symbols[name] = item
             if role == "oversample":
@@ -293,7 +293,9 @@ class Project:
         self.has_tail = any(t.text == "tail" for doc in self.docs.values() for t in doc.names)
         for doc in self.docs.values():
             for item in doc.symbols.values():
-                if item.role in ("param", "state", "fn", "buffer"):
+                if item.role == "state" and item.parent and item.parent.role == "fn":
+                    self.locals.setdefault(item.parent, {})[item.name] = item
+                elif item.role in ("param", "state", "fn", "buffer"):
                     self.globals[item.name] = item
                 elif item.role == "oversample":
                     self.oversample = item
@@ -313,7 +315,7 @@ class Project:
                 path.relative_to(self.root.path.parent)
                 self.paths.add(path)
                 self.links[token] = path
-                if kind == "view" or path in self.by_path:
+                if kind in ("view", "script") or path in self.by_path:
                     continue
                 remaining = MAX_BYTES - sum(d.size for d in self.docs.values())
                 child = opened.get(path)

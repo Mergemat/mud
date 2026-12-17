@@ -33,6 +33,7 @@ bench	value	-	bpm
 build	number	-	seconds
 build	text	-	code name
 build	text[]	-	products
+check	bool	-	midi sidechain
 check	number	-	fft_size latency_samples oversample oversample_offline params symbols
 check	number	multiple	plugins
 check	text	-	name oversample_param
@@ -101,6 +102,7 @@ harmonics	value	-	alias_candidate_dbc summary.strongest_alias
 init	text	-	code directory name next source vendor
 init	text[]	-	created kept
 inspect	array[]	-	symbols.deps
+inspect	bool	-	midi sidechain
 inspect	number	-	fft_size latency_samples oversample oversample_offline param_count symbol_count tail_seconds
 inspect	number	symbol	byte_end byte_start column end_column end_line expr_end expr_start line
 inspect	number[]	-	params.default params.max params.min params.smooth_ms symbols.byte_end symbols.byte_start symbols.column symbols.end_column symbols.end_line symbols.line
@@ -109,7 +111,7 @@ inspect	object[]	-	params symbols
 inspect	object[]	Choice	params.0.choices
 inspect	text	-	code kernel_hash name oversample_param vendor view
 inspect	text	symbol	expression file kind source type
-inspect	text[]	-	observations params.id params.label params.unit symbols.file symbols.kind symbols.name symbols.type
+inspect	text[]	-	observations params.id params.label params.unit scripts symbols.file symbols.kind symbols.name symbols.type
 inspect	text[]	Choice	params.0.choices.label
 inspect	text[]	symbol	deps
 listen	number	-	frames rate seconds
@@ -243,9 +245,9 @@ test	text	-	name stress.case stress.channel stress.layout stress.signal
 test	text[]	--case	cases.name
 ui	text	.d.ts	name output
 validate	array	--web --play	playback.errors
-validate	bool	--editor	au.bypass au.editor.bypass au.editor.editor_to_host au.editor.host_to_editor au.editor.ok au.editor.reopened au.editor.tempo au.finite au.ok au.receipt au.state compiled_probe reference vst3.bypass vst3.editor.bypass vst3.editor.editor_to_host vst3.editor.host_to_editor vst3.editor.ok vst3.editor.reopened vst3.editor.tempo vst3.finite vst3.ok vst3.receipt vst3.state
+validate	bool	--editor	au.bypass au.editor.bypass au.editor.editor_to_host au.editor.host_to_editor au.editor.ok au.editor.reopened au.editor.tempo au.editor.transactions au.finite au.ok au.receipt au.state compiled_probe reference vst3.bypass vst3.editor.bypass vst3.editor.editor_to_host vst3.editor.host_to_editor vst3.editor.ok vst3.editor.reopened vst3.editor.tempo vst3.editor.transactions vst3.finite vst3.ok vst3.receipt vst3.state
 validate	bool	--web --play	bypass has_tempo identity_checked playback.bypass playback.continuous playback.export.bypass_exact playback.export.ok playback.ok playback.parameter_updated playback.pause_resume playback.restore playback.wav_import
-validate	number	--editor	au.channel au.editor.audio_callbacks au.editor.audio_channels au.editor.audio_frames au.editor.automation_max_abs au.editor.automation_rms au.editor.began au.editor.changes au.editor.elapsed_ms au.editor.ended au.editor.open_ms au.editor.spectrum_bins au.editor.spectrum_callbacks au.editor.spectrum_max_db au.elapsed_ms au.frame au.latency_samples au.load_ms au.max_abs au.parameters au.render_ms au.rms au.state_bytes block bpm frames latency_samples parameters rate seconds vst3.channel vst3.editor.audio_callbacks vst3.editor.audio_channels vst3.editor.audio_frames vst3.editor.automation_max_abs vst3.editor.automation_rms vst3.editor.began vst3.editor.changes vst3.editor.elapsed_ms vst3.editor.ended vst3.editor.open_ms vst3.editor.spectrum_bins vst3.editor.spectrum_callbacks vst3.editor.spectrum_max_db vst3.elapsed_ms vst3.frame vst3.latency_samples vst3.load_ms vst3.max_abs vst3.parameters vst3.render_ms vst3.rms vst3.state_bytes
+validate	number	--editor	au.channel au.editor.audio_callbacks au.editor.audio_channels au.editor.audio_frames au.editor.automation_max_abs au.editor.automation_rms au.editor.began au.editor.changes au.editor.elapsed_ms au.editor.ended au.editor.open_ms au.editor.spectrum_bins au.editor.spectrum_callbacks au.editor.spectrum_max_db au.elapsed_ms au.frame au.latency_samples au.load_ms au.max_abs au.parameters au.ports_max_abs au.render_ms au.rms au.state_bytes block bpm frames latency_samples parameters rate seconds vst3.channel vst3.editor.audio_callbacks vst3.editor.audio_channels vst3.editor.audio_frames vst3.editor.automation_max_abs vst3.editor.automation_rms vst3.editor.began vst3.editor.changes vst3.editor.elapsed_ms vst3.editor.ended vst3.editor.open_ms vst3.editor.spectrum_bins vst3.editor.spectrum_callbacks vst3.editor.spectrum_max_db vst3.elapsed_ms vst3.frame vst3.latency_samples vst3.load_ms vst3.max_abs vst3.parameters vst3.ports_max_abs vst3.render_ms vst3.rms vst3.state_bytes
 validate	number	--web --play	bypass_max_abs effective_bpm max_abs playback.audio_callbacks playback.bypass_callbacks playback.checkpoint.context_frame playback.checkpoint.end_frame playback.checkpoint.rms_dbfs.difference playback.checkpoint.rms_dbfs.input playback.checkpoint.rms_dbfs.output playback.checkpoint.valid_frames playback.export.channels playback.export.frames playback.export.max_abs playback.export.rate playback.export.rms playback.frames playback.meter_callbacks playback.monitor_peak playback.overlaps playback.rate playback.spectrum_callbacks rms
 validate	object	--editor	au au.editor vst3 vst3.editor
 validate	object	--web --play	playback playback.checkpoint playback.checkpoint.rms_dbfs playback.export

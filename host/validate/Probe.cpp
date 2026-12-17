@@ -64,7 +64,7 @@ void registerLocalAU(const var& job) {
     require(factory != nullptr, "Missing AU factory");
     auto code = job["code"].toString();
     require(code.length() == 4, "Invalid AU code");
-    AudioComponentDescription id {kAudioUnitType_Effect, ByteOrder::bigEndianInt(code.toRawUTF8()), 'Wave', 0, 0};
+    AudioComponentDescription id {job["midi"] ? kAudioUnitType_MusicEffect : kAudioUnitType_Effect, ByteOrder::bigEndianInt(code.toRawUTF8()), 'Wave', 0, 0};
     auto name = (job["vendor"].toString() + ": " + job["name"].toString()).toCFString();
     auto local = AudioComponentRegister(&id, name, int(job["version"]), factory);
     CFRelease(name);
@@ -136,6 +136,8 @@ void checkControls(AudioPluginInstance& instance, Controls& controls) {
         if (param == bypass) continue;
         auto* hosted = instance.getHostedParameter(param->getParameterIndex());
         auto label = param->getName(128);
+        // JUCE exposes a non-automatable VST3 mapping per MIDI CC/channel.
+        if (instance.acceptsMidi() && hosted && !hosted->isAutomatable() && label.startsWith("MIDI CC ")) continue;
         require(hosted && hosted->isAutomatable(), "Unexpected non-automatable control " + label);
         auto it = controls.find(hosted->getParameterID());
         require(it != controls.end() && !it->second.param, "Unknown or duplicate parameter ID for " + label);
@@ -156,7 +158,9 @@ void renderRange(AudioPluginInstance& instance, Buffer& audio, int start, int en
     MidiBuffer midi;
     ScopedNoDenormals flush;
     for (int i = start; i < end; i += block) {
-        Buffer slice(audio.getArrayOfWritePointers(), 2, i, std::min(block, end - i));
+        float silence[2][block] {};
+        float* inputs[] = {audio.getWritePointer(0,i),audio.getWritePointer(1,i),silence[0],silence[1]};
+        Buffer slice(inputs, instance.getTotalNumInputChannels(), std::min(block, end - i));
         instance.processBlock(slice, midi);
     }
 }
@@ -228,11 +232,14 @@ void validate(const var& job, DynamicObject& result) {
         require(effect != nullptr, "Cannot create effect: " + error);
         require(mapped(job["binary"].toString()), "Unexpected loaded executable");
         auto stereo = AudioChannelSet::stereo();
-        require(effect->setBusesLayout({{stereo}, {stereo}}), "Stereo bus rejected");
+        AudioProcessor::BusesLayout layout {{stereo}, {stereo}};
+        if (job["sidechain"]) layout.inputBuses.add(stereo);
+        require(effect->setBusesLayout(layout), "Stereo bus rejected (inputs " + String(effect->getBusCount(true)) + ")");
+        if (job["midi"]) require(effect->acceptsMidi(), "Missing MIDI input");
         effect->setProcessingPrecision(AudioProcessor::singlePrecision);
         effect->setPlayHead(&clock);
         effect->prepareToPlay(rate, block);
-        require(effect->getTotalNumInputChannels() == 2 && effect->getTotalNumOutputChannels() == 2,
+        require(effect->getTotalNumInputChannels() == (job["sidechain"] ? 4 : 2) && effect->getTotalNumOutputChannels() == 2,
                 "Expected two channels in each direction");
         require(effect->getLatencySamples() == latency,
                 "Reported latency " + String(effect->getLatencySamples()) + " differs from " + String(latency));
@@ -253,6 +260,29 @@ void validate(const var& job, DynamicObject& result) {
         result.setProperty("channel", comparison.channel);
     }
 
+    if (job.hasProperty("ports_reference")) {
+        open();
+        const bool aux = job["sidechain"];
+        Buffer routed(2,frames);
+        for (int pos=0;pos<frames;pos+=block) {
+            const int n=std::min(block, frames-pos);
+            Buffer chunk(aux?4:2,n);
+            for (int ch=0;ch<2;++ch) {
+                chunk.copyFrom(ch,0,input,ch,pos,n);
+                if (aux) chunk.copyFrom(ch+2,0,input,1-ch,pos,n);
+            }
+            MidiBuffer events;
+            if (job["midi"]) {
+                if (pos==4096) events.addEvent(MidiMessage::noteOn(1,60,uint8(127)),19);
+                if (pos==12288) events.addEvent(MidiMessage::noteOff(1,60),31);
+            }
+            effect->processBlock(chunk,events);
+            for (int ch=0;ch<2;++ch) routed.copyFrom(ch,pos,chunk,ch,0,n);
+        }
+        Error ports(routed,readWav(job["ports_reference"].toString()),false);
+        result.setProperty("ports_max_abs",ports.peak);
+        open();
+    }
     if (job.hasProperty("offline_reference")) {
         open();
         if (auto* auClient = effect->getAudioUnitClient()) {
@@ -277,7 +307,7 @@ void validate(const var& job, DynamicObject& result) {
         control.param->setValueNotifyingHost(control.changed);
         control.param->endChangeGesture();
     }
-    Buffer silent(2, block);
+    Buffer silent(effect->getTotalNumInputChannels(), block);
     silent.clear();
     MidiBuffer midi;
     effect->processBlock(silent, midi);

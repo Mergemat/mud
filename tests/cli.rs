@@ -3136,3 +3136,91 @@ fn decimal_half_frames_align_measurement_automation_and_audio() {
         }
     }
 }
+
+#[test]
+#[cfg(target_os = "macos")]
+fn opt_in_libraries_share_a_single_editor_and_restore_scoped_patches() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let r = ok(
+        root,
+        &[
+            "snapshot",
+            "examples/Workshop.wave",
+            "--script",
+            "tests/fixtures/workshop.js",
+            "--fields",
+            "script",
+        ],
+    );
+    assert_eq!(r["script"]["drive"].as_f64(), Some(2.0));
+}
+
+#[test]
+fn sidechain_is_separate_from_main_input_and_padded_with_silence() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    fs::write(
+        d.join("Key.wave"),
+        r#"plugin Key "Wkey" { process { output = sidechain; } }"#,
+    )
+    .unwrap();
+    ok(
+        d,
+        &[
+            "generate",
+            "sine",
+            "--amp",
+            "0.8",
+            "--seconds",
+            "0.03",
+            "--out",
+            "key.wav",
+        ],
+    );
+    let r = ok(
+        d,
+        &[
+            "render",
+            "Key.wave",
+            "--signal",
+            "silence",
+            "--seconds",
+            "0.1",
+            "--sidechain",
+            "key.wav",
+            "--out",
+            "buf.wav",
+        ],
+    );
+    assert_eq!(r["frames"], 4800);
+    assert!((r["metrics"]["peak"].as_f64().unwrap() - 0.8).abs() < 1e-4);
+    let read = |file| {
+        hound::WavReader::open(d.join(file))
+            .unwrap()
+            .into_samples::<f32>()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    };
+    let key = read("key.wav");
+    let buf = read("buf.wav");
+    assert_eq!(&buf[..key.len()], &key);
+    assert!(buf[key.len()..].iter().all(|&v| v == 0.0));
+    ok(
+        d,
+        &[
+            "render",
+            "Key.wave",
+            "--input",
+            "buf.wav",
+            "--offset",
+            "0.05",
+            "--sidechain",
+            "key.wav",
+            "--out",
+            "after.wav",
+        ],
+    );
+    let after = read("after.wav");
+    assert_eq!(after.len(), 4800);
+    assert!(after.iter().all(|&v| v == 0.0));
+}

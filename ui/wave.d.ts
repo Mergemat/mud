@@ -44,12 +44,27 @@ type WaveSpectrum = WaveFrame & Readonly<{
   delta: Float32Array;
 }>;
 
+type WavePatch = Readonly<Partial<Record<WaveId, number | string>>>;
+type WaveSnapshot = Readonly<Partial<Record<WaveId, number>>>;
+type WaveEdit = Readonly<{before: WaveSnapshot; after: WaveSnapshot}>;
+
 declare const Wave: Readonly<{
   name: string;
   native: boolean;
   params: readonly WaveParam[];
   values: WaveValues;
   tempo: WaveTempo;
+  ready: Promise<void>;
+  capture(): WaveValues;
+  capture<K extends WaveId>(ids: Iterable<K>): Readonly<Record<K, number>>;
+  validate(patch: WavePatch): WaveSnapshot;
+  apply(patch: WavePatch, options?: {session?: Record<string, unknown>}): boolean;
+  onEdit(fn: (edit: WaveEdit) => void): () => boolean;
+  session: Readonly<{
+    get(key: string): unknown;
+    set(key: string, value: unknown): void;
+    onRestore(fn: () => void): () => boolean;
+  }>;
   begin(id: WaveId): void;
   /** Numeric value in parameter units or an exact Choice label. */
   set(id: WaveId, value: number | string): void;

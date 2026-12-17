@@ -169,7 +169,12 @@ fn shrink(v: &mut Value) {
                         info.retain(|k, _| {
                             matches!(
                                 k.as_str(),
-                                "ok" | "max_abs" | "receipt" | "bypass" | "state" | "editor"
+                                "ok" | "max_abs"
+                                    | "ports_max_abs"
+                                    | "receipt"
+                                    | "bypass"
+                                    | "state"
+                                    | "editor"
                             )
                         });
                         if let Some(Value::Object(editor)) = info.get_mut("editor") {
@@ -182,6 +187,7 @@ fn shrink(v: &mut Value) {
                                         | "reopened"
                                         | "host_to_editor"
                                         | "editor_to_host"
+                                        | "transactions"
                                         | "bypass"
                                 )
                             });

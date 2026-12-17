@@ -58,7 +58,13 @@ fn symmetric(body: &[Inst]) -> bool {
         | Slot::State(_)
         | Slot::Argument(_)
         | Slot::Spectral("float(k)" | "float(k) * resolution" | "hopMs" | "resolution") => true,
-        Slot::Channel | Slot::Spectral(_) | Slot::Input | Slot::Other | Slot::Output => false,
+        Slot::Side(_)
+        | Slot::Midi(_)
+        | Slot::Channel
+        | Slot::Spectral(_)
+        | Slot::Input
+        | Slot::Other
+        | Slot::Output => false,
     };
     body.iter().all(|inst| match inst {
         Inst::Def(_, Op::BinRead("m" | "other_m", index)) => shared(index),

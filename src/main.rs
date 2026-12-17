@@ -421,6 +421,9 @@ impl Source {
 #[derive(Args)]
 struct Render {
     file: PathBuf,
+    /// External key signal at the main sample rate
+    #[arg(long)]
+    sidechain: Option<PathBuf>,
     /// Simulate host tempo in quarter notes per minute. Unset uses the processor fallback
     #[arg(long,value_parser=crate::audio::tempo_value)]
     bpm: Option<f64>,
@@ -481,6 +484,9 @@ fn protect_editor(c: &compiler::Compiled, out: &Path) -> Result<()> {
             .is_some_and(|ext| ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm")),
         "editor output needs a .html extension"
     );
+    for script in c.scripts.iter().filter(|s| s.is_absolute()) {
+        protect(script, out)?;
+    }
     if let Some(view) = &c.view {
         protect(view, out)?;
     }
@@ -526,7 +532,16 @@ fn render(r: &Render, review: bool, display: &protocol::Display) -> Result<Value
     let dry = review.then(|| audio.clone());
     let engine = Engine::load(&c)?;
     let mut k = engine.prepare(audio.rate)?;
-    let ms = k.render(
+    let side = r
+        .sidechain
+        .as_deref()
+        .map(|path| -> Result<_> {
+            ensure!(c.sidechain, "processor does not read sidechain");
+            protect(path, out)?;
+            Audio::read_key(path, audio.rate, r.offset, original)
+        })
+        .transpose()?;
+    let ms = k.render_with_side(
         &mut audio,
         audio::Pass {
             params,
@@ -536,6 +551,7 @@ fn render(r: &Render, review: bool, display: &protocol::Display) -> Result<Value
             tap,
             timing: audio::Timing::align(review || r.align),
         },
+        side,
     )?;
     let decay = r.trim_tail.map(|db| audio.trim_tail(original, db));
     let mut report = json!({"name":c.name,"frames":audio.frames(),"rate":audio.rate,"block":r.block,"tap":r.tap,"bpm":r.bpm,
@@ -647,6 +663,12 @@ fn with_plot(
 
 fn checked(c: &compiler::Compiled) -> Value {
     let mut v = json!({"name":c.name,"latency_samples":c.latency_samples,"oversample":c.oversample,"fft_size":c.fft_size,"params":c.params.len(),"observations":c.observations,"symbols":c.symbols.as_array().unwrap().len()});
+    if c.midi {
+        v["midi"] = json!(true);
+    }
+    if c.sidechain {
+        v["sidechain"] = json!(true);
+    }
     if let Some(id) = &c.oversample_param {
         v["oversample_param"] = json!(id);
     }

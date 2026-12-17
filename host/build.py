@@ -161,7 +161,7 @@ def configure(build, args, run):
         import share
     config, objects = share.sdk(JUCE, NATIVE, run)
     manifest = build / "configuration.txt"
-    inputs = (HERE, JUCE, args.name, args.code, args.vendor, config, sys.executable,
+    inputs = (HERE, JUCE, args.name, args.code, args.vendor, args.midi, config, sys.executable,
               hashlib.sha256((HERE / "CMakeLists.txt").read_bytes()).hexdigest(),
               hashlib.sha256((HERE / "share.py").read_bytes()).hexdigest())
     stamp = "\n".join(map(str, inputs)) + "\n"
@@ -177,7 +177,7 @@ def configure(build, args, run):
     run("cmake", "-S", HERE, "-B", build, "-G", "Ninja",
         "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_OSX_DEPLOYMENT_TARGET=12.0",
         f"-DJUCE_DIR={config}", f"-DWAVE_SHARED={objects}", f"-DWAVE_PYTHON={sys.executable}",
-        f"-DWAVE_NAME={args.name}", f"-DWAVE_CODE={args.code}", f"-DWAVE_VENDOR:STRING={args.vendor}")
+        f"-DWAVE_MIDI={int(args.midi)}", f"-DWAVE_NAME={args.name}", f"-DWAVE_CODE={args.code}", f"-DWAVE_VENDOR:STRING={args.vendor}")
     manifest.write_text(stamp)
 
 
@@ -220,7 +220,9 @@ def main():
 
         if args.mode == "package":
             metadata = args.generated / "metadata.json"
-            args.vendor = vendor_name(json.loads(metadata.read_text())) if metadata.is_file() else "Wave"
+            meta = json.loads(metadata.read_text()) if metadata.is_file() else {}
+            args.vendor = vendor_name(meta)
+            args.midi = bool(meta.get("midi"))
             install_headers(args.generated, build)
             os.environ.setdefault("CMAKE_BUILD_PARALLEL_LEVEL", os.environ.get("WAVE_JOBS", "6"))
             configure(build, args, run)

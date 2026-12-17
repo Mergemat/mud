@@ -155,9 +155,108 @@
       if (v < (options[i - 1].value + options[i].value) / 2) return options[i - 1].value;
     return p.max;
   }
+  // Host automation is input, never a new editor gesture or undo step.
+  const edits = new Set(), starts = new Map(), restores = new Set();
+  function notify(list, change) {
+    for (const fn of list) {
+      try { fn(change); } catch (error) { console.error('Wave listener', error); }
+    }
+  }
+  function edited(before, after) {
+    if (edits.size) notify(edits, Object.freeze({
+      before: Object.freeze(before), after: Object.freeze(after)
+    }));
+  }
+  function capture(ids = byId.keys()) {
+    return Object.freeze(Object.fromEntries(Array.from(ids, id => {
+      requireParam(id);
+      return [id, values[id]];
+    })));
+  }
+  function number(p, v, strict) {
+    if (p.choices && typeof v === 'string') {
+      const choice = p.choices.find(c => c.label === v);
+      if (!choice) throw new RangeError('Unknown choice for ' + p.id + ': ' + v);
+      return choice.value;
+    }
+    if (!Number.isFinite(v)) throw new TypeError(p.id + ' needs a finite number');
+    const bounded = clamp(p, v);
+    if (strict && bounded !== v) throw new RangeError('Invalid value for ' + p.id);
+    return bounded;
+  }
+  function validate(patch) {
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch))
+      throw new TypeError('Expected a parameter map');
+    return Object.freeze(Object.fromEntries(Object.entries(patch).map(([id,v]) =>
+      [id, number(requireParam(id), v, true)])));
+  }
+  let submitted = 0;
+  function apply(patch, {session: changes} = {}) {
+    const changed = Object.entries(validate(patch)).filter(([id,v]) => values[id] !== v);
+    const state = changes === undefined ? undefined : updateSession(changes);
+    if (!changed.length && state === undefined) return false;
+    if (changed.some(([id]) => editing.has(id))) throw new Error('Finish the active gesture first');
+    const after = Object.fromEntries(changed);
+    const before = capture(Object.keys(after));
+    if (backend) {
+      backend.emitEvent('waveEdit', {type:'apply', value:after, sequence:submitted+1, session:state});
+      ++submitted;
+    }
+    if (state !== undefined) data = JSON.parse(state);
+    Object.assign(values, after);
+    if (changed.length) edited(before, after);
+    publish();
+    return true;
+  }
+  // Session data travels with the native plugin instance, never the audio stream.
+  let data = Object.create(null), resolveReady;
+  const ready = new Promise(resolve => { resolveReady = resolve; });
+  let initialized = !backend;
+  if (initialized) resolveReady();
+  function encode(record) {
+    const text = JSON.stringify(record, (_, v) => {
+      if (typeof v === 'number' && !Number.isFinite(v) ||
+          ['undefined','function','symbol'].includes(typeof v)) throw new TypeError('Expected JSON data');
+      return v;
+    });
+    if (new TextEncoder().encode(text).length > 65536) throw new RangeError('Wave session exceeds 64 KiB');
+    return text;
+  }
+  function updateSession(changes) {
+    if (!initialized) throw new Error('Await Wave.ready before saving session data');
+    if (!changes || typeof changes !== 'object' || Array.isArray(changes))
+      throw new TypeError('Expected a session map');
+    const next = Object.assign(Object.create(null), data);
+    for (const [key,value] of Object.entries(changes)) {
+      if (!key.length) throw new TypeError('Expected a session key');
+      if (value === undefined) delete next[key]; else next[key] = value;
+    }
+    return encode(next);
+  }
+  const session = Object.freeze({
+    get(key) {
+      if (!initialized) throw new Error('Await Wave.ready before reading session data');
+      return Object.hasOwn(data,key) ? JSON.parse(JSON.stringify(data[key])) : undefined;
+    },
+    set(key, value) {
+      if (typeof key !== 'string') throw new TypeError('Expected a session key');
+      const text = updateSession({[key]:value});
+      send('session', '', text);
+      data = JSON.parse(text);
+    },
+    onRestore(fn) { restores.add(fn); return () => restores.delete(fn); }
+  });
   function receive(frame) {
     if (!frame || typeof frame !== 'object') return;
-    for (const p of params) {
+    const restore = typeof frame.session === 'string';
+    if (restore) {
+      try {
+        const saved = JSON.parse(frame.session);
+        data = saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+      } catch { data = {}; }
+    }
+    // An older display packet may still be in flight when a bank is applied.
+    if (!backend || (frame.sequence || 0) >= submitted) for (const p of params) {
       const v = frame.values?.[p.id];
       if (!editing.has(p.id) && Number.isFinite(v)) values[p.id] = clamp(p, v);
     }
@@ -170,9 +269,17 @@
     if (frame.peak?.length === 2) peak = frame.peak;
     if (frame.scope) scope = frame.scope;
     if ('analysis' in frame) history(frame.analysis);
+    if (!initialized) { initialized = true; resolveReady(); }
+    if (restore) notify(restores);
     publish();
   }
-  function end(id) { if (editing.delete(id)) send('end', id); }
+  function end(id) {
+    if (!editing.delete(id)) return;
+    const old = starts.get(id);
+    starts.delete(id);
+    send('end', id);
+    if (old !== values[id]) edited({[id]:old}, {[id]:values[id]});
+  }
   // Behavior only. The document owns rendering, layout and touch-action.
   // Capture each pointer independently, so two hands can adjust two controls.
   const bindings = new WeakMap();
@@ -284,26 +391,23 @@
   });
   window.Wave = Object.freeze({
     name: schema.name, params: Object.freeze(params), values,
-    native: !!backend, drag,
+    native: !!backend, drag, ready, capture, validate, apply, session,
+    onEdit(fn) { edits.add(fn); return () => edits.delete(fn); },
     get tempo() { return tempo; },
     onSpectrum(fn) { return watch(spectral, fn); },
     onAudio(fn) { return watch(histories, fn); },
     begin(id) {
       requireParam(id);
-      if (!editing.has(id)) { editing.add(id); send('begin', id); }
+      if (!editing.has(id)) { starts.set(id, values[id]); editing.add(id); send('begin', id); }
     },
     set(id, v) {
       const p = requireParam(id);
-      if (p.choices && typeof v === 'string') {
-        const choice = p.choices.find(c => c.label === v);
-        if (!choice) throw new RangeError('Unknown choice for ' + id + ': ' + v);
-        v = choice.value;
-      }
-      if (!Number.isFinite(v)) throw new TypeError(id + ' needs a finite number');
-      const value = clamp(p, v);
-      if (values[id] === value) return;
+      const value = number(p, v, false);
+      const old = values[id];
+      if (old === value) return;
       values[id] = value;
       send('set', id, value);
+      if (!editing.has(id)) edited({[id]:old}, {[id]:value});
       publish();
     },
     end,

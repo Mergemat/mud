@@ -139,11 +139,20 @@ machine-readable list request `--json --fields matches.path`.
 [The index generator](../verification/fields.py) collects paths from
 full CLI results and the release recorder. It excludes effect-specific
 maps and user script bodies. The installed binary embeds only the
-[lookup table](../src/result_fields.tsv), about 40 kB for 1,856 paths.
+[lookup table](../src/result_fields.tsv), about 40 kB for 1,865 paths.
 The table gives examples of observed results. It does not validate
-arbitrary input. In a release workspace, `python3 -B verification/fields.py
---exercise` also checks projected values against a separate walk of the
-full JSON. We checked 3,294 columns including repeated paths across option
+arbitrary input. In a release workspace, record the extra bus checks alongside
+the existing Lumen fixtures and verify the index.
+
+```sh
+mkdir -p out/validation/Keyed
+./wave build examples/Keyed.wave --out out/framework
+./wave validate examples/Keyed.wave --out out/framework --editor --json > out/validation/Keyed/validation.json
+python3 -B verification/fields.py --exercise
+```
+
+`--exercise` also checks projected values against a separate walk of the
+full JSON. We checked 3,375 columns including repeated paths across option
 sets. Commands that build products, return timings or exercise live views
 have separate tests.
 

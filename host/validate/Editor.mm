@@ -218,6 +218,7 @@ void inspectEditor(AudioPluginInstance& effect, AudioProcessorParameter* param,
     const bool toHigh = has && static_cast<float>(control["default"]) < (lo + hi) / 2;
     const float hostTarget = toHigh ? 1.f : 0.f, editTarget = 1.f - hostTarget;
     const double hostValue = toHigh ? hi : lo, editValue = toHigh ? lo : hi;
+    MemoryBlock saved;
     @autoreleasepool {
         Inspector ui(effect, job);
         report.setProperty("open_ms", elapsed(started));
@@ -275,11 +276,32 @@ void inspectEditor(AudioPluginInstance& effect, AudioProcessorParameter* param,
         })())JS") == "1", "Bypass analysis is misaligned");
         checkBypass(effect, false, true);
         report.setProperty("bypass", true);
+        // A second edit exercises the public batch API and persists a private
+        // library value through real host serialization, independently of JS.
+        if (has) {
+            ui.eval("Wave.apply(Object.fromEntries("
+                    "Wave.params.map((p,i)=>[p.id,i?p.max:" + json(hostValue) + "])),"
+                    "{session:{'wave.probe':{step:17}}}); true");
+            until([&] { return std::abs(param->getValue()-hostTarget)<2e-5f; },
+                  "Batch was not delivered to the processor");
+            effect.getStateInformation(saved);
+            ui.eval("Wave.session.set('wave.probe',null); Wave.apply({[" + key + "]:" + json(editValue) + "}); true");
+            until([&] { return std::abs(param->getValue()-editTarget)<2e-5f; }, "Second batch failed");
+            effect.setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
+            ui.waitValues(key, hostValue, hi - lo);
+            until([&] { return ui.eval("Wave.session.get('wave.probe')?.step") == "17"; },
+                  "Session was not restored with the host state");
+            report.setProperty("transactions",true);
+        }
         ui.closeSubscriptions();
     }
     @autoreleasepool {
         Inspector reopened(effect, job);
-        if (has) reopened.waitValues(key, editValue, hi - lo);
+        if (has) {
+            reopened.waitValues(key, hostValue, hi - lo);
+            require(reopened.eval("Wave.session.get('wave.probe')?.step") == "17",
+                    "Session missing after editor reopen");
+        }
         reopened.closeSubscriptions();
     }
     report.setProperty("reopened", true);

@@ -62,7 +62,7 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
                     sections(doc)
                         .map(|(title, _)| title)
                         .collect::<Vec<_>>()
-                        .join(", ")
+                        .join(",")
                 )
             })
             .collect::<Vec<_>>()
@@ -72,6 +72,14 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
     // Common notation and terminology. Resolve to a heading, keeping the
     // actual reference in the same Markdown the installed skill links to.
     let preferred = match key.as_str() {
+        "script" | "scripts" | "library" | "modules" | "libraries" => "Libraries",
+        "apply" | "wave.apply" | "wave.validate" | "wave.capture" | "wave.onedit"
+        | "transaction" | "transactions" => "Patches",
+        "wave.session" | "wave.ready" | "session" => "Session",
+        "a/b" | "ab" | "undo" | "redo" | "wavecompare" | "wavehistory" | "wavepresets" => {
+            "Libraries"
+        }
+        "sidechain" | "othersidechain" | "midinote" | "midicc" | "midi" => "Inputs",
         "quality" | "choice" | "choices" | "oversample" | "aliasing" | "offline" | "hq" => {
             "Oversampling"
         }

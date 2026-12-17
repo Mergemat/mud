@@ -32,6 +32,9 @@ CASES = [
     ("inspect Filter.wave pole", "symbol"),
     ("inspect Lumen.wave", ""),
     ("inspect Drive.wave", ""),
+    ("inspect Keyed.wave", ""),
+    ("inspect Workshop.wave", ""),
+    ("check Keyed.wave", ""),
     ("symbols Filter.wave", ""),
     ("graph Filter.wave", ""),
     ("affected Filter.wave cutoff", ""),
@@ -208,6 +211,9 @@ def catalog(wave, fixtures, exercise=False):
         print(replayed, "column comparisons including repeated keys across options")
     for command, file, hint in NATIVE:
         add(command, json.loads((fixtures / (file + ".json")).read_text()), hint)
+    # A native effect with both optional input buses exposes additional
+    # checks. Record it separately from the standard release products.
+    add("validate", json.loads((fixtures.parent / "Keyed/validation.json").read_text()), "--editor")
     groups = {}
     for (op, path), (kind, hint) in sorted(output.items()):
         groups.setdefault((op, kind, hint), []).append(path)

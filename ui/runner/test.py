@@ -85,6 +85,36 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(result["errors"], [])
         return result
 
+    def test_transactions_and_session(self):
+        result = self.editor(script="""
+            hostState({values:{mix:.4,gain:0},session:'{"private":{"a":2}}'});
+            await Wave.ready;
+            const seen=[], log=[];
+            Wave.subscribe(()=>seen.push(Wave.capture()));
+            Wave.onEdit(edit=>log.push(edit));
+            Wave.apply({mix:1,gain:9});
+            const published=seen.length;
+            let rejected=0;
+            for(const patch of [{mix:.2,missing:2},{mix:.2,gain:NaN},{mix:.2,gain:-999}]) {
+                try { Wave.apply(patch); } catch { ++rejected; }
+            }
+            hostState({values:{mix:0,gain:-24},sequence:0});
+            const stale = Wave.capture();
+            hostState({values:{mix:1,gain:9},sequence:1});
+            Wave.begin('mix'); Wave.set('mix',0.7); Wave.set('mix',0.25); Wave.end('mix');
+            Wave.session.get('private').a=99;
+            const saved=Wave.session.get('private');
+            try {Wave.session.set('huge','a'.repeat(70000))} catch {++rejected;}
+            return {published,stale,rejected,log,saved,edits};
+        """)["script"]
+        self.assertEqual((result["published"], result["rejected"]), (2,4))
+        self.assertEqual(result["stale"], {"mix":1,"gain":9})
+        self.assertEqual(result["saved"], {"a":2})
+        self.assertEqual(result["log"], [
+            {"before":{"mix":0.4,"gain":0},"after":{"mix":1,"gain":9}},
+            {"before":{"mix":1},"after":{"mix":0.25}}])
+        self.assertEqual([edit[0] for edit in result["edits"]], ["apply","begin","set","set","end"])
+
     def test_gestures_geometry_accessibility_and_png(self):
         png = self.root / "screenshots" / "editor.png"
         report = self.editor("--width", "643", "--height", "407", "--out", png,
@@ -266,7 +296,8 @@ class RunnerTests(unittest.TestCase):
         """)
         info = result["script"]
         self.assertCountEqual(info["keys"], ["name", "params", "values", "tempo", "native",
-                                             "drag", "begin", "set", "end", "subscribe", "onSpectrum", "onAudio"])
+                                             "drag", "begin", "set", "end", "subscribe", "onSpectrum", "onAudio",
+                                             "capture", "validate", "apply", "ready", "session", "onEdit"])
         self.assertEqual(info["during"], {"mix": 1, "gain": -9})
         self.assertEqual(info["edits"], [["begin", "mix"], ["set", "mix"], ["begin", "gain"],
                                          ["set", "gain"], ["end", "mix"], ["end", "gain"]])

@@ -83,9 +83,17 @@
         Phase<32> first;
         Phase<8> extra[extraStages];
         Down audio, observation;
-    } resampler[2];
+    };
+#ifdef WAVE_AUX_INPUT
+    Resampler resampler[4];
+#else
+    Resampler resampler[2];
+#endif
     static constexpr int osChunk = 128;
     float osAudio[2][osChunk * osFactor], osTrace[2][osChunk * osFactor];
+#ifdef WAVE_AUX_INPUT
+    float osSide[2][osChunk * osFactor];
+#endif
     int traced = -1;
 
     void resetResampling() noexcept {
@@ -143,6 +151,14 @@
             for (int c = 0; c < channels; ++c)
                 for (int i = 0; i < count; ++i)
                     interpolate<Factor>(resampler[c], clean(audio[c][offset+i]), osAudio[c] + Factor*i);
+#ifdef WAVE_AUX_INPUT
+            const auto* sideL = side[0];
+            const auto* sideR = side[1];
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < count; ++i)
+                    interpolate<Factor>(resampler[c+2], aux(c,offset+i), osSide[c]+Factor*i);
+            setSidechain(osSide[0], osSide[1]);
+#endif
             render<Stereo, Trace>(osAudio[0], Stereo ? osAudio[1] : nullptr,
                                   count * Factor, params, Trace ? osTrace[0] : nullptr,
                                   Trace && Stereo ? osTrace[1] : nullptr, tap);
@@ -156,6 +172,9 @@
                     }
                 }
             }
+#ifdef WAVE_AUX_INPUT
+            setSidechain(sideL, sideR);
+#endif
             offset += count;
         }
     }

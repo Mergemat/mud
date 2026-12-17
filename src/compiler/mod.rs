@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 mod ast;
 mod emit;
+mod instances;
 mod ir;
 mod lexer;
 mod lower;
@@ -43,10 +44,16 @@ pub struct Compiled {
     /// or through a reachable spectral helper. Used to select test stimuli.
     #[serde(skip)]
     pub reads_other: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sidechain: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub midi: bool,
     pub name: String,
     pub code: String,
     pub params: Vec<Param>,
     pub observations: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub scripts: Vec<PathBuf>,
     pub view: Option<PathBuf>,
     pub tail_seconds: f64,
     pub latency_samples: usize,
@@ -163,6 +170,8 @@ fn finish(ast: ast::Plugin) -> Result<Compiled> {
     Ok(Compiled {
         header: emit::kernel(&ir),
         reads_other: ir.reads_other,
+        sidechain: ir.sidechain,
+        midi: ir.midi,
         name: ast.name.text,
         code: ast.code.text,
         latency_samples: ir.latency_samples(),
@@ -172,6 +181,7 @@ fn finish(ast: ast::Plugin) -> Result<Compiled> {
         fft_size: ir.fft_size,
         params: ir.params,
         observations: ir.observations,
+        scripts: ast.scripts,
         view: ast.view,
         tail_seconds: ast.tail_seconds.unwrap_or_default(),
         symbols: serde_json::Value::Array(ir.symbols),

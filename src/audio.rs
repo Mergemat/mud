@@ -112,6 +112,24 @@ impl Audio {
         Self::read_region(path, 0., None, |_, _| (0, 0)).map(|(audio, _)| audio)
     }
 
+    /// Only decode frames that overlap the main selection. A key ending
+    /// before the selected start behaves like a disconnected input.
+    pub fn read_key(path: &Path, rate: u32, offset: f64, frames: usize) -> Result<Self> {
+        let mut input = wav::Input::open(path)?;
+        ensure!(input.rate() == rate, "sidechain and input rates must match");
+        ensure!(offset.is_finite() && offset >= 0., "invalid offset");
+        let start = nearest_frame(offset, rate);
+        let mut key = Self {
+            left: Vec::new(),
+            right: Vec::new(),
+            rate,
+        };
+        if start < input.frames() && frames != 0 {
+            input.read(start..(start + frames).min(input.frames()), &mut key)?;
+        }
+        Ok(key)
+    }
+
     /// Read only the selection and its filter context. The callback takes
     /// the rate and first selected frame, and returns (leading, trailing)
     /// padding in frames. The returned range excludes the padding.
@@ -387,6 +405,7 @@ pub fn tempo_value(s: &str) -> std::result::Result<f64, String> {
 pub enum Change {
     Control(usize, f32),
     Tempo(Option<f64>),
+    Midi(u8, f32),
 }
 pub type Event = (usize, Change);
 pub fn events(c: &Compiled, raw: &[String], audio: &Audio) -> Result<Vec<Event>> {
@@ -408,8 +427,24 @@ pub fn events(c: &Compiled, raw: &[String], audio: &Audio) -> Result<Vec<Event>>
                 Some(tempo_value(value).map_err(anyhow::Error::msg)?)
             })
         } else {
-            let (i, v) = assignment(c, set)?;
-            Change::Control(i, v)
+            if set.starts_with("@note") || set.starts_with("@cc") {
+                ensure!(c.midi, "processor does not read MIDI");
+                let (index, value) = set
+                    .split_once('=')
+                    .context("expected @note60=100 or @cc1=64")?;
+                let (base, id) = if let Some(n) = index.strip_prefix("@note") {
+                    (0, n)
+                } else {
+                    (128, &index[3..])
+                };
+                let id = id.parse::<u8>()?;
+                let v = value.parse::<u8>()?;
+                ensure!(id < 128 && v < 128, "MIDI number and value must be 0..127");
+                Change::Midi(base + id, f32::from(v) / 127.)
+            } else {
+                let (i, v) = assignment(c, set)?;
+                Change::Control(i, v)
+            }
         };
         events.push((offset, change));
     }
@@ -461,6 +496,14 @@ impl Instance<'_> {
     /// Time in the processing loop only. File I/O, setup and latency
     /// compensation are outside the interval.
     pub fn render(&mut self, audio: &mut Audio, pass: Pass<'_>) -> Result<f64> {
+        self.render_with_side(audio, pass, None)
+    }
+    pub fn render_with_side(
+        &mut self,
+        audio: &mut Audio,
+        pass: Pass<'_>,
+        mut side: Option<Audio>,
+    ) -> Result<f64> {
         let Pass {
             mut params,
             block,
@@ -495,6 +538,14 @@ impl Instance<'_> {
                 latency
             }
         };
+        if let Some(aux) = side.as_mut() {
+            ensure!(
+                aux.rate == audio.rate,
+                "sidechain and input rates must match"
+            );
+            aux.left.resize(audio.frames(), 0.);
+            aux.right.resize(audio.frames(), 0.);
+        }
         let mut taps = tap.map(|_| (vec![0.; block], vec![0.; block]));
         let t = std::time::Instant::now();
         let mut start = 0;
@@ -507,6 +558,7 @@ impl Instance<'_> {
                 match change {
                     Change::Control(i, v) => params[i] = v,
                     Change::Tempo(bpm) => self.set_tempo(bpm)?,
+                    Change::Midi(i, v) => self.midi(i, v),
                 }
                 next += 1;
             }
@@ -516,12 +568,15 @@ impl Instance<'_> {
             let n = end - start;
             let l = &mut audio.left[start..end];
             let r = &mut audio.right[start..end];
+            let aux = side
+                .as_ref()
+                .map(|a| (&a.left[start..end], &a.right[start..end]));
             if let (Some(index), Some((a, b))) = (tap, &mut taps) {
-                self.process(l, r, &params, Some((index, &mut a[..n], &mut b[..n])));
+                self.process_with_side(l, r, &params, Some((index, &mut a[..n], &mut b[..n])), aux);
                 l.copy_from_slice(&a[..n]);
                 r.copy_from_slice(&b[..n]);
             } else {
-                self.process(l, r, &params, None);
+                self.process_with_side(l, r, &params, None, aux);
             }
             start = end;
         }

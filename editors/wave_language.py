@@ -15,8 +15,8 @@ KEYWORDS = {
     "smooth": "Set the time used to smooth parameter changes.",
     "state": "Declare persistent per-channel state. Assignments take effect immediately.",
     "buffer": "Allocate a private delay line per channel with a fixed duration.",
-    "fn": "Define a pure function with typed arguments and a result type.",
-    "return": "Return the result of a pure function.",
+    "fn": "Define a typed function. Each call site gets independent local state.",
+    "return": "Return the typed function result.",
     "process": "Run once per sample for each channel, with both original inputs available.",
     "oversample": ("Run process at 1× to 32×. Use a fixed power of two or a Choice parameter, e.g. oversample quality offline 8; "
                    "Oversampling can reduce aliasing from nonlinear operations and costs additional CPU. "
@@ -28,6 +28,7 @@ KEYWORDS = {
     "observe": "Bind a read-only local in process and expose its value to render --tap.",
     "output": "Assign the current channel's output sample.",
     "tail": "Report an effect's decay time to the host, for example tail 5s;",
+    "script": "Load a local .js file or wave:compare, wave:history or wave:presets before the editor.",
     "view": "Use a relative HTML file for the plugin's custom parameter editor.",
     "include": "Insert declarations from a relative Wave file inside the plugin.",
 }
@@ -40,6 +41,8 @@ TEMPO_VALUES = {
 
 VALUES = {
     "input": ("Float", "The original sample of the current channel."),
+    "sidechain": ("Float", "Current channel of the external stereo key. Zero when disconnected."),
+    "otherSidechain": ("Float", "Opposite channel of the external stereo key."),
     "other": ("Float", "The original sample of the opposite channel."),
     "channel": ("Float", "The current channel index, 0 or 1."),
     "samplerate": ("Hz", "Processing sample rate. With oversampling, this is the host rate times the factor."),
@@ -51,6 +54,8 @@ VALUES = {
 }
 
 FUNCTIONS = {
+    "midiNote": ("midiNote(note) -> Float", "Held velocity from 0 to 1. Use a literal note number 0–127."),
+    "midiCC": ("midiCC(controller) -> Float", "Last value from 0 to 1. Use a literal controller number 0–127."),
     "abs": ("abs(x)", "Absolute value."),
     "atan": ("atan(x: Float) -> Float", "Inverse tangent in radians."),
     "atan2": ("atan2(y: Float, x: Float) -> Float",
@@ -95,7 +100,7 @@ FFT_SIZES = (128, 256, 512, 1024, 2048, 4096, 8192)
 BIN_STATE = ("Each bin and channel keeps a separate value across FFT frames. "
              "Assignments take effect immediately. Use up to 64 state declarations.")
 BIN_HELPER = ("A pure function can read both immutable input spectra and the current channel. "
-              "Pass parameters and state as arguments. Write only let and return statements.")
+              "Pass parameters explicitly. Local state is per call site, bin and channel.")
 BIN_VALUES = {
     "bin": ("Float", "The current input bin index, from 0 (DC) through N/2 (Nyquist)."),
     "frequency": ("Hz", "The center frequency of this bin, equal to bin * resolution."),

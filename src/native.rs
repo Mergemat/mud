@@ -18,7 +18,12 @@ const SHIM: &str = r#"
 #include "kernel.hpp"
 #include <cstdint>
 #include <memory>
+template<class T> auto midi(T* k,int i,float v,int) -> decltype(k->setMidi(i,v)) {k->setMidi(i,v);}
+template<class T> void midi(T*,int,float,...) {}
+template<class T> auto side(T* k,const float* l,const float* r,int) -> decltype(k->setSidechain(l,r)) {k->setSidechain(l,r);}
+template<class T> void side(T*,const float*,const float*,...) {}
 extern "C" {
+void w_midi(wave::Kernel* k, int i, float v) noexcept { midi(k,i,v,0); }
 wave::Kernel* w_create(double rate) noexcept {
     try {
         auto k = std::make_unique<wave::Kernel>();
@@ -30,8 +35,10 @@ void w_destroy(wave::Kernel* k) noexcept { delete k; }
 void w_reset(wave::Kernel* k) noexcept { k->reset(); }
 void w_tempo(wave::Kernel* k, double bpm) noexcept { k->setTempo(bpm, bpm > 0.0); }
 uint64_t w_faults(wave::Kernel* k) noexcept { return k->faults; }
-void w_process(wave::Kernel* k, float* l, float* r, int n, const float* p, float* a, float* b, int i) noexcept {
+void w_process(wave::Kernel* k, float* l, float* r, int n, const float* p, float* a, float* b, int i, const float* x, const float* y) noexcept {
+    side(k,x,y,0);
     k->process(l,r,n,p,a,b,i);
+    side(k,nullptr,nullptr,0);
 }
 }
 "#;
@@ -44,14 +51,25 @@ const FLAGS: &[&str] = &[
     "-ffp-contract=on",
 ];
 type Raw = *mut c_void;
-type Render =
-    unsafe extern "C" fn(Raw, *mut f32, *mut f32, i32, *const f32, *mut f32, *mut f32, i32);
+type Render = unsafe extern "C" fn(
+    Raw,
+    *mut f32,
+    *mut f32,
+    i32,
+    *const f32,
+    *mut f32,
+    *mut f32,
+    i32,
+    *const f32,
+    *const f32,
+);
 
 pub struct Engine {
     _library: Library,
     create: unsafe extern "C" fn(f64) -> Raw,
     destroy: unsafe extern "C" fn(Raw),
     reset: unsafe extern "C" fn(Raw),
+    midi: unsafe extern "C" fn(Raw, i32, f32),
     tempo: unsafe extern "C" fn(Raw, f64),
     faults: unsafe extern "C" fn(Raw) -> u64,
     process: Render,
@@ -155,6 +173,7 @@ impl Engine {
                 process: *lib.get(b"w_process\0")?,
                 reset: *lib.get(b"w_reset\0")?,
                 faults: *lib.get(b"w_faults\0")?,
+                midi: *lib.get(b"w_midi\0")?,
                 tempo: *lib.get(b"w_tempo\0")?,
                 _library: lib,
                 parameters: program.params.len(),
@@ -220,6 +239,26 @@ impl Instance<'_> {
         p: &[f32],
         tap: Option<(usize, &mut [f32], &mut [f32])>,
     ) {
+        self.process_with_side(l, r, p, tap, None)
+    }
+    pub(crate) fn midi(&mut self, index: u8, value: f32) {
+        self.clean = false;
+        // SAFETY: same object and lifetime as process, scalar arguments only.
+        unsafe { (self.engine.midi)(self.raw.as_ptr(), index.into(), value) };
+    }
+    #[inline]
+    pub(crate) fn process_with_side(
+        &mut self,
+        l: &mut [f32],
+        r: &mut [f32],
+        p: &[f32],
+        tap: Option<(usize, &mut [f32], &mut [f32])>,
+        side: Option<(&[f32], &[f32])>,
+    ) {
+        let (x, y) = side.map_or((ptr::null(), ptr::null()), |(x, y)| {
+            assert!(x.len() == l.len() && y.len() == l.len());
+            (x.as_ptr(), y.as_ptr())
+        });
         self.clean = false;
         assert!(
             l.len() == r.len() && l.len() <= i32::MAX as usize && p.len() == self.engine.parameters
@@ -241,6 +280,8 @@ impl Instance<'_> {
                 a,
                 b,
                 i,
+                x,
+                y,
             )
         }
     }
