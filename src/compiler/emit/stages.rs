@@ -20,9 +20,20 @@ pub(super) fn members(out: &mut String, p: &Program) {
             stage.latency_samples()
         )
         .unwrap();
-        spectral_storage(out, stage, linked);
+        spectral_storage(out, stage, linked, &p.factors());
         functions(out, stage);
-        out.push_str("public:\n    void prepare(float rate) {sampleRate = rate; sp.prepare();}\n    void reset() noexcept {sp.reset(); faults = 0;");
+        writeln!(
+            out,
+            r#"public:
+    void allocate() {{ sp.prepare(); }}
+    void configure(float rate, int size, int density, int scale, bool spread) noexcept {{
+        sampleRate=rate;
+        sp.configure(size,density,scale,latencySamples,spread);
+    }}
+    void inherit(const Transform{id}& old) noexcept {{ sp.inherit(old.sp); }}
+    void reset() noexcept {{sp.reset(); faults = 0;"#
+        )
+        .unwrap();
         if linked {
             out.push_str(" linkedMask = true;");
         }
@@ -60,12 +71,12 @@ pub(super) fn members(out: &mut String, p: &Program) {
         out.push_str(
             r#"    struct Compensation {
         std::vector<float> ring;
-        std::size_t position = 0;
+        std::size_t position = 0, length = 0;
         void reset() noexcept { position = 0; std::fill(ring.begin(), ring.end(), 0.f); }
         float step(float x) noexcept {
             const auto prior = ring[position];
             ring[position] = x;
-            if (++position == ring.size()) position = 0;
+            if (++position == length) position = 0;
             return prior;
         }
     };
@@ -78,12 +89,55 @@ pub(super) fn members(out: &mut String, p: &Program) {
 }
 pub(super) fn prepare(out: &mut String, p: &Program) {
     for i in 0..p.stage_calls.len() {
-        writeln!(out, "        fx{i}.prepare(sampleRate);").unwrap();
+        writeln!(out, "        fx{i}.allocate();").unwrap();
+    }
+    for (i, d) in p.align.iter().enumerate() {
+        let d = d * p.factors().last().unwrap();
+        writeln!(
+            out,
+            "        for(auto& line:align{i}) line.ring.resize({d});"
+        )
+        .unwrap();
+    }
+}
+pub(super) fn configure(out: &mut String, p: &Program) {
+    let rate = if p.dynamic() {
+        "factor".to_owned()
+    } else {
+        p.oversample.to_string()
+    };
+    let value = |axis: &Selection| {
+        axis.index
+            .map(|i| format!("mode.q{i}"))
+            .unwrap_or_else(|| axis.default.to_string())
+    };
+    if let Some(w) = &p.spectrum {
+        writeln!(
+            out,
+            "        sp.configure({}, {}, {rate}, {}, {});",
+            value(&w.size),
+            value(&w.overlap),
+            p.window_delay(),
+            p.spread
+        )
+        .unwrap();
+    }
+    for (i, &id) in p.stage_calls.iter().enumerate() {
+        let stage = &p.stages[id].kernel;
+        let w = stage.spectrum.as_ref().unwrap();
+        writeln!(
+            out,
+            "        fx{i}.configure(sampleRate, {}, {}, {rate}, {});",
+            value(&w.size),
+            value(&w.overlap),
+            stage.spread
+        )
+        .unwrap();
     }
     for (i, d) in p.align.iter().enumerate() {
         writeln!(
             out,
-            "        for(auto& line:align{i}) line.ring.resize({d});"
+            "        for(auto& line:align{i}) line.length={d}*{rate};"
         )
         .unwrap();
     }

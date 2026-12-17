@@ -111,6 +111,9 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
         "mudcompare" | "mudhistory" | "mudpresets" => "Libraries",
         "sidechain" | "othersidechain" | "midinote" | "midicc" | "midi" => "Inputs",
         "pipe" | "pipes" | "pipeline" | "chain" | "stage" | "|>" => "Stages",
+        "spectral-quality" | "spectral quality" | "fft quality" | "overlap" | "hop" => {
+            "Hop and latency"
+        }
         "quality" | "choice" | "choices" | "oversample" | "aliasing" | "offline" | "hq" => {
             "Oversampling"
         }

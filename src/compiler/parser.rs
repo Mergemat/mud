@@ -188,15 +188,28 @@ impl Parser {
             Err(token.span.error("STRING", "expected a quoted string"))
         }
     }
-    fn factor(&mut self) -> Result<usize> {
-        let at = self.peek().span.clone();
-        let value = self.literal(Some(Type::Float))?.value;
-        if !super::ir::valid_factor(value) {
-            return Err(at.error("OVERSAMPLE", "use 1, 2, 4, 8, 16, 32 or a Choice parameter"));
+    fn setting(&mut self, axis: Axis) -> Result<Setting> {
+        let read = |p: &mut Self| {
+            let at = p.peek().span.clone();
+            let value = p.literal(Some(Type::Float))?.value;
+            axis.validate(value, &at)
+        };
+        if matches!(self.peek().kind, TokenKind::Word(_)) {
+            let param = self.name()?;
+            let offline = if self.take("offline") {
+                Some(if matches!(self.peek().kind, TokenKind::Word(_)) {
+                    Offline::Param(self.name()?)
+                } else {
+                    Offline::Fixed(read(self)?)
+                })
+            } else {
+                None
+            };
+            Ok(Setting::Select(param, offline))
+        } else {
+            Ok(Setting::Fixed(read(self)?))
         }
-        Ok(value as usize)
     }
-
     fn choice(&mut self, name: Name, label: Option<Name>) -> Result<Decl> {
         self.expect("=")?;
         let initial = self.name()?;
@@ -324,8 +337,7 @@ impl Parser {
             scripts: Vec::new(),
             view: None,
             process: None,
-            fft_size: 0,
-            spread: false,
+            window: None,
             oversample: None,
         };
         self.parts(&mut plugin, reader, false)?;
@@ -446,22 +458,7 @@ impl Parser {
                             "use one oversample declaration per plugin",
                         ));
                     }
-                    if plugin.fft_size != 0 {
-                        return Err(keyword
-                            .span
-                            .error("OVERSAMPLE", "oversample requires a process block"));
-                    }
-                    plugin.oversample = Some(if matches!(self.peek().kind, TokenKind::Word(_)) {
-                        let param = self.name()?;
-                        let offline = if self.take("offline") {
-                            Some(self.factor()?)
-                        } else {
-                            None
-                        };
-                        Oversample::Select(param, offline)
-                    } else {
-                        Oversample::Fixed(self.factor()?)
-                    });
+                    plugin.oversample = Some(self.setting(Axis::Rate)?);
                     self.expect(";")?;
                 }
                 "tail" => {
@@ -594,35 +591,37 @@ impl Parser {
                 }
                 "process" | "spectral" => {
                     if keyword.text == "spectral" {
-                        let named = matches!(self.peek().kind, TokenKind::Word(_));
+                        // A lone word is a size selector. Two operands name
+                        // a callable transform followed by its size.
+                        let named = matches!(self.peek().kind, TokenKind::Word(_))
+                            && match self.tokens.get(self.pos + 1).map(|t| &t.kind) {
+                                Some(TokenKind::Number(_)) => true,
+                                Some(TokenKind::Word(s)) => {
+                                    !matches!(s.as_str(), "spread" | "overlap" | "offline")
+                                }
+                                _ => false,
+                            };
                         let name = if named { Some(self.name()?) } else { None };
-                        let size = self.literal(Some(Type::Float))?.value;
-                        if !(128.0..=8192.0).contains(&size)
-                            || size.fract() != 0.
-                            || !(size as usize).is_power_of_two()
-                        {
-                            return Err(keyword.span.error(
-                                "FFT_SIZE",
-                                "spectral requires a power of two from 128 to 8192",
-                            ));
-                        }
-                        let spread = self.take("spread");
+                        let size = self.setting(Axis::Size)?;
+                        let overlap = if self.take("overlap") {
+                            self.setting(Axis::Overlap)?
+                        } else {
+                            Setting::Fixed(4)
+                        };
+                        let window = Window {
+                            size,
+                            overlap,
+                            spread: self.take("spread"),
+                        };
                         if let Some(name) = name {
                             plugin.decls.push(Decl::Stage {
                                 name,
-                                size: size as usize,
-                                spread,
+                                window,
                                 body: self.body()?,
                             });
                             continue;
                         }
-                        if plugin.oversample.is_some() {
-                            return Err(keyword
-                                .span
-                                .error("OVERSAMPLE", "oversample requires a process block"));
-                        }
-                        plugin.fft_size = size as usize;
-                        plugin.spread = spread;
+                        plugin.window = Some(window);
                     }
                     if plugin.process.is_some() {
                         return Err(keyword.span.error(

@@ -205,7 +205,7 @@ function validate() {
   const { name, code, params, latency_samples: latency } = meta;
   check(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name) && /^[A-Z][A-Za-z0-9]{3}$/.test(code) &&
     [meta.kernel_hash, meta.editor_hash].every(h => /^[a-f0-9]{64}$/.test(h)) &&
-    Number.isInteger(latency) && latency >= 0 && latency <= 8448, 'Invalid MUD identity or latency. ' + rebuild);
+    Number.isInteger(latency) && latency >= 0 && latency <= 135247, 'Invalid MUD identity or latency. ' + rebuild);
   check(Array.isArray(params) && params.length <= 256 && new Set(params.map(p => p.id)).size === params.length &&
     params.every(p => typeof p.id === 'string' && [p.min, p.max, p.default, p.smooth_ms].every(Number.isFinite) &&
       p.min <= p.default && p.default <= p.max), 'Invalid MUD controls');

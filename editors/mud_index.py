@@ -220,8 +220,10 @@ class Document(Text):
 
             role = word.text
             named = role in ("plugin", "fn", "state", "param", "buffer", "let", "observe")
-            if role == "spectral" and following and following.kind == "word":
-                named = True
+            if role == "spectral" and following and following.kind == "word" and i + 2 < len(tokens):
+                after = tokens[i + 2]
+                named = (after.kind == "number" or
+                         (after.kind == "word" and after.text not in ("spread", "overlap", "offline")))
             if named and (not following or following.kind != "word"):
                 continue
             if scope and scope.role == "fn" and word.start < body_start and following and following.text == ":":
@@ -256,15 +258,13 @@ class Document(Text):
                     scope = item
                     self.scopes.append(item)
                     body_start = brace.start if brace else len(self.text)
-                    if role == "fn" or (role == "spectral" and named):
+                    if role in ("fn", "spectral"):
                         end = min(body_start, word.start + 512)
                         item.header = " ".join(self.text[word.start:end].split())
-                    elif role == "spectral" and following and following.kind == "number":
-                        item.header = "spectral " + following.text
-                        if i + 2 < len(tokens) and tokens[i + 2].text == "spread":
-                            item.header += " spread"
             else:
                 j = i + (2 if named else 1)
+                if role == "param" and j < len(tokens) and tokens[j].kind == "string":
+                    j += 1
                 if j + 1 < len(tokens) and tokens[j].text == ":":
                     item.annotation = tokens[j + 1].text
                     if role == "arg":
@@ -289,6 +289,8 @@ class Project:
         self.locals = {}
         self.latency_samples = 0
         self.fft_size = 0
+        self.stages = {}
+        self.factor = 1
         self.spectral = any(scope.role == "spectral" and scope.name == "spectral" for doc in self.docs.values() for scope in doc.scopes)
         self.process = any(scope.role == "process" for doc in self.docs.values() for scope in doc.scopes)
         self.oversample = None
@@ -409,6 +411,8 @@ class Project:
 
     def inspect(self, result):
         self.latency_samples = result.get("latency_samples", 0)
+        self.stages = {s["name"]: s for s in result.get("spectral_stages", [])}
+        self.factor = result.get("oversample", 1)
         self.fft_size = result.get("fft_size", self.latency_samples if self.spectral else 0)
         self.params = {p["id"]: p for p in result.get("params", [])}
         for row in result.get("symbols", []):
@@ -552,17 +556,19 @@ class Project:
         elif item.role in KEYWORDS:
             notes.append(KEYWORDS[item.role])
         if item.role in ("plugin", "process") and self.oversample:
-            notes.append(self.oversample.header + " applies to the entire process block.")
+            notes.append(self.oversample.header + " sets the internal sample rate.")
         if item.role == "spectral" and item.name != "spectral":
             notes.append("One signal in, one signal out. Use " + item.name + "(input) or input |> " + item.name + ".")
             if "latency_samples" in row:
-                notes.append(f"{row['latency_samples']} internal samples of latency.")
+                notes.append(f"{row['latency_samples']} host samples of latency.")
         elif self.spectral and item.role in ("plugin", "spectral") and self.latency_samples:
-            n = self.fft_size
-            notes.append(f"{n // 2 + 1} bins per channel, {n // 4} samples per hop, "
+            stage = self.stages.get("spectral", {})
+            n = stage.get("fft_size", self.fft_size)
+            hop = stage.get("hop_samples", n // 4)
+            notes.append(f"{n * self.factor // 2 + 1} bins per channel, {hop} samples per hop, "
                          f"{self.latency_samples} samples of latency.")
-            if self.latency_samples > n:
-                notes.append(f"Spread processing adds {self.latency_samples - n} samples to distribute each hop.")
+            if stage.get("spread"):
+                notes.append(f"Spread processing adds {8 * max(1, n // 256)} samples to distribute each hop.")
         elif item.role in ("plugin", "process", "oversample") and self.latency_samples:
             notes.append(f"{self.latency_samples} samples of latency.")
         return detail, " ".join(notes)
@@ -657,11 +663,15 @@ class Project:
         spectral = scope and scope.role == "spectral"
         suffix = doc.text[offset:offset + 256]
         if not scope and re.search(r"\boversample\s+[0-9]*$", prefix):
-            if self.spectral:
-                return []
             ending = "" if re.match(r"\d*\s*;", suffix) else ";"
             return [{"label": str(n), "kind": 12, "insertText": str(n) + ending,
                      "detail": f"Run process at {n}× the host rate"} for n in (1, 2, 4, 8, 16, 32)]
+        if spectral and re.search(r"\boverlap\s+\w*$", prefix):
+            return [{"label": str(n), "kind": 12, "detail": f"Advance by N/{n} host samples"}
+                    for n in (4, 8, 16)]
+        if spectral and re.search(r"\boffline\s+\w*$", prefix):
+            return [{"label": name, "kind": 7, "detail": "Offline quality menu"}
+                    for name, param in self.globals.items() if param.annotation == "Choice"]
         if spectral and re.search(r"\bspectral\s+(?:[a-zA-Z_]\w*\s+)?[0-9]*$", prefix):
             return [{"label": str(n), "kind": 12, "sortText": f"{n:04}",
                      "detail": f"{n // 2 + 1} bins, {n // 4} samples per hop, {n} samples of latency"}
@@ -670,8 +680,11 @@ class Project:
             n = int(sized.group(1))
             if n in FFT_SIZES and "spread".startswith(sized.group(2)):
                 extra = 8 * max(1, n // 256)
-                return [{"label": "spread", "kind": 14,
-                         "detail": f"Distribute the hop over {extra} samples, total latency {n + extra} samples"}]
+                picks = [{"label": "spread", "kind": 14,
+                          "detail": f"Distribute the hop over {extra} samples, total latency {n + extra} samples"}]
+                if not sized.group(2) and not suffix.startswith("spread"):
+                    picks.append({"label": "overlap", "kind": 14, "detail": "Set 4, 8, 16 or a Choice menu"})
+                return picks
             return []
         helper = pure and self.spectral
         vocabulary = VOCABULARY
@@ -692,13 +705,13 @@ class Project:
             if scope and not pure and name == "return":
                 continue
             if (spectral or (not scope and self.spectral)) and name in (
-                    "input", "other", "observe", "output", "process", "oversample", "buffer", "read", "write", "phasor"):
+                    "input", "other", "observe", "output", "process", "buffer", "read", "write", "phasor"):
                 continue
             if name == "oversample" and self.oversample:
                 item = self.oversample
                 if item.doc is not doc or not item.token.start <= offset <= item.token.end:
                     continue
-            if name == "spectral" and (self.process or self.oversample):
+            if name == "spectral" and self.process:
                 continue
             if name in TEMPO_VALUES and (not scope or name in self.globals):
                 continue

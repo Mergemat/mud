@@ -445,6 +445,9 @@ impl Source {
 #[derive(Args)]
 struct Render {
     file: PathBuf,
+    /// Apply the plugin's host bounce settings, including offline menu automation
+    #[arg(long)]
+    offline: bool,
     /// External key signal at the main sample rate
     #[arg(long)]
     sidechain: Option<PathBuf>,
@@ -527,7 +530,7 @@ fn render(r: &Render, review: bool, display: &protocol::Display) -> Result<Value
     let out = r.out.as_deref().unwrap_or(Path::new("out/render.wav"));
     audio::check_block(r.block)?;
     let c = compiler::compile(&r.file)?;
-    let params = audio::settings(&c, &r.set)?;
+    let mut params = audio::settings(&c, &r.set)?;
     let tap = r
         .tap
         .as_ref()
@@ -557,7 +560,10 @@ fn render(r: &Render, review: bool, display: &protocol::Display) -> Result<Value
         );
     }
     audio.tail(r.tail)?;
-    let events = audio::events(&c, &r.at, &audio)?;
+    let mut events = audio::events(&c, &r.at, &audio)?;
+    if r.offline {
+        audio::apply_offline(&c, &mut params, &mut events);
+    }
     protect(&r.file, out)?;
     let dry = review.then(|| audio.clone());
     let engine = Engine::load(&c)?;
@@ -587,6 +593,9 @@ fn render(r: &Render, review: bool, display: &protocol::Display) -> Result<Value
     let mut report = json!({"name":c.name,"frames":audio.frames(),"rate":audio.rate,"block":r.block,"tap":r.tap,"bpm":r.bpm,
         "faults":k.faults(),"process_ms":ms,"latency_samples":c.latency_samples,"aligned":review||r.align,
         "cache_hit":engine.cached,"native_load_ms":engine.load_ms,"kernel_hash":engine.hash});
+    if r.offline {
+        report["offline_quality"] = json!(c.offline_quality);
+    }
     if let Some(result) = decay {
         report["tail"] = result;
     }
@@ -693,6 +702,9 @@ fn with_plot(
 
 fn checked(c: &compiler::Compiled) -> Value {
     let mut v = json!({"name":c.name,"latency_samples":c.latency_samples,"oversample":c.oversample,"fft_size":c.fft_size,"params":c.params.len(),"observations":c.observations,"symbols":c.symbols.as_array().unwrap().len()});
+    if !c.offline_quality.is_empty() {
+        v["offline_quality"] = json!(c.offline_quality);
+    }
     if !c.spectral_stages.is_empty() {
         v["spectral_stages"] = json!(c.spectral_stages);
     }

@@ -143,6 +143,8 @@ struct Case {
     block: Option<usize>,
     #[serde(default)]
     align: bool,
+    #[serde(default)]
+    offline: bool,
     amp: Option<f32>,
     freq: Option<f64>,
     #[serde(default)]
@@ -220,7 +222,11 @@ fn run_case(case: &Case, c: &Compiled, engine: &Engine) -> Result<(Value, Audio)
     }
     let plan = bands::Plan::new(case, &audio, &intervals)?;
     let dry = plan.needs_dry().then(|| audio.clone());
-    let events = audio::events(c, &case.at, &audio)?;
+    let mut events = audio::events(c, &case.at, &audio)?;
+    let mut params = audio::settings(c, &case.set)?;
+    if case.offline {
+        audio::apply_offline(c, &mut params, &mut events);
+    }
     let mut k = engine.prepare(audio.rate)?;
     let tap = case
         .tap
@@ -235,7 +241,7 @@ fn run_case(case: &Case, c: &Compiled, engine: &Engine) -> Result<(Value, Audio)
     k.render(
         &mut audio,
         audio::Pass {
-            params: audio::settings(c, &case.set)?,
+            params,
             block: case.block.unwrap_or(128),
             bpm: case.bpm,
             events: &events,

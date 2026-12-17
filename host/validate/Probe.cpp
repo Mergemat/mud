@@ -200,7 +200,7 @@ struct TestClock final : AudioPlayHead {
 
 void validate(const var& job, DynamicObject& result) {
     const int latency = job["latency_samples"];
-    require(latency >= 0 && latency <= 8448, "Invalid latency");
+    require(latency >= 0 && latency <= 135247, "Invalid latency");
     auto controls = expectedControls(job);
     const bool reference = job.hasProperty("reference");
     auto input = reference ? readWav(job["input"].toString()) : stimulus();
@@ -336,7 +336,7 @@ void validate(const var& job, DynamicObject& result) {
     checkBypass(*effect, true, false);
     Buffer dry(2, frames);
     dry.clear();
-    for (int c = 0; c < 2; ++c) dry.copyFrom(c, latency, input, c, 0, frames - latency);
+    if (latency < frames) for (int c = 0; c < 2; ++c) dry.copyFrom(c, latency, input, c, 0, frames - latency);
     Error bypassError(bypassed, dry, true);
     checkBypass(*effect, false, true);
 #if MUD_PROBE_EDITOR

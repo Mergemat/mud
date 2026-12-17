@@ -26,8 +26,7 @@ fn references<'a>(expr: &'a Expr, pending: &mut Vec<&'a str>) {
 pub(super) fn lower_stage(
     ast: &Plugin,
     name: &Name,
-    size: usize,
-    spread: bool,
+    window: &Window,
     body: &[Stmt],
 ) -> Result<Transform> {
     let mut pending = vec![];
@@ -86,19 +85,21 @@ pub(super) fn lower_stage(
             stmts.push(stmt.clone());
         }
     }
-    let kernel = lower::lower(&Plugin {
-        name: name.clone(),
-        code: ast.code.clone(),
-        decls,
-        tail_seconds: None,
-        analysis: vec![],
-        scripts: vec![],
-        view: None,
-        fft_size: size,
-        spread,
-        oversample: None,
-        process: Some(stmts),
-    })?;
+    let kernel = lower::lower_body(
+        &Plugin {
+            name: name.clone(),
+            code: ast.code.clone(),
+            decls,
+            tail_seconds: None,
+            analysis: vec![],
+            scripts: vec![],
+            view: None,
+            window: Some(window.clone()),
+            oversample: None,
+            process: Some(stmts),
+        },
+        Some(lower::spectrum(ast, window)?),
+    )?;
     Ok(Transform {
         name: name.text.clone(),
         captures,
@@ -133,15 +134,9 @@ pub(super) fn plan(p: &mut Program, at: &Span) -> Result<()> {
                 };
                 let mut time = operands(op).filter_map(arrival).max();
                 if let Op::Stage(id, _) = op {
-                    if p.selector.is_some() {
-                        return Err(at.error("OVERSAMPLE","named spectral stages require a fixed rate. Remove the quality selector or use fixed oversampling"));
-                    }
                     let stage = &p.stages[*id].kernel;
-                    let delay = stage.latency_samples();
-                    if !delay.is_multiple_of(p.oversample) {
-                        return Err(at.error("OVERSAMPLE","the spectral latency must divide into whole host samples. Remove spread or reduce oversampling"));
-                    }
-                    work = work.saturating_add(stage.work.saturating_mul(p.oversample));
+                    let delay = stage.window_delay();
+                    work = work.saturating_add(stage.work);
                     if p.stage_calls.len() >= 16 || work > 65536 {
                         return Err(at.error("WORK_LIMIT","at most 16 spectral calls and 65536 expanded instructions per host sample"));
                     }
@@ -158,7 +153,7 @@ pub(super) fn plan(p: &mut Program, at: &Span) -> Result<()> {
                             && t < target
                         {
                             let id = p.align.len();
-                            delay_storage += target - t;
+                            delay_storage += (target - t) * p.factors().last().unwrap();
                             p.align.push(target - t);
                             let aligned = Value {
                                 ty: v.ty,
@@ -185,6 +180,7 @@ pub(super) fn plan(p: &mut Program, at: &Span) -> Result<()> {
         }
         p.body.push(inst);
     }
+    p.work = work;
     p.path_latency = output.unwrap_or(0);
     Ok(())
 }

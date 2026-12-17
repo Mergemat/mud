@@ -60,7 +60,7 @@ async function mudRender({ module, values, bpm = 0, buffer, rate, bypass = false
     const wasm = new WebAssembly.Instance(module, {}).exports;
     wasm._initialize();
     const size = wasm.blockSize(), latency = wasm.latencySamples();
-    if (size !== 2048 || !Number.isInteger(latency) || latency < 0 || latency > 8448)
+    if (size !== 2048 || !Number.isInteger(latency) || latency < 0 || latency > 135247)
       throw new Error('Unsupported effect. Rebuild the player with mud web.');
     try { wasm.prepare(rate); }
     catch { throw new Error('Could not prepare the effect at this sample rate. Try a lower rate.'); }
@@ -69,6 +69,7 @@ async function mudRender({ module, values, bpm = 0, buffer, rate, bypass = false
     const left = new Float32Array(memory, wasm.left(), size);
     const right = new Float32Array(memory, wasm.right(), size);
     new Float32Array(memory, wasm.parameters(), values.length).set(values);
+    wasm.applyOffline?.();
     const frames = samples.length / 2;
     let start = performance.now();
     for (let pos = 0; pos < frames + latency; pos += size) {

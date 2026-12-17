@@ -257,7 +257,7 @@ investigation. They do not establish audibility.
 ## Budgeting a spectral processor
 
 A MUD `spectral N` effect does one forward FFT, bin processing and one
-inverse FFT every `N/4` samples. The audio callback that reaches the end of
+inverse FFT every `N/4` samples at default overlap. For live and bounce menus see [spectral quality](OVERSAMPLING.md#spectral-quality). The audio callback that reaches the end of
 each hop does that work immediately. At `N = 8192` with a 16-frame host
 buffer, only one callback in 128 starts an FFT. The 99th percentile can
 miss *every* transform. Compare p99.9 and the time of callbacks containing

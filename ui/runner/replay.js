@@ -23,7 +23,7 @@
     const ring = engine.history, n = 4096;
     const latency = engine.unpaired;
     if (!Number.isInteger(rate) || rate < 8000 || rate > 192000 ||
-        !Number.isInteger(latency) || latency < 0 || latency > 8448 ||
+        !Number.isInteger(latency) || latency < 0 || latency > 135247 ||
         buffer.numberOfChannels > 2 || ring?.data?.length !== 4 * n)
       throw Error('Unsupported snapshot audio format. Rebuild the player with mud web.');
 

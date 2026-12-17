@@ -16,7 +16,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "inspect" => (
             "FILE [NAME]",
-            "One name shows a definition and its dependencies. Otherwise params is an array of id, optional label, unit, min, max, default, smooth_ms and optional choices. --fields params.0.choices lists option names and values on a Choice. oversample is the default, oversample_param selects the rate and oversample_offline overrides native bounces. Use --json --full --fields params for all controls without source locations.",
+            "Use spectral_stages and offline_quality for FFT and bounce settings. One name shows a definition and its dependencies. Otherwise params is an array of id, optional label, unit, min, max, default, smooth_ms and optional choices. --fields params.0.choices lists option names and values on a Choice. oversample is the default, oversample_param selects the rate and oversample_offline reports a constant bounce rate. Use --json --full --fields params for all controls without source locations.",
         ),
         "check" => (
             "FILE [MORE_FILES...]",
@@ -27,11 +27,11 @@ fn help(name: &str) -> (&'static str, &'static str) {
             "Checks reset, block boundaries and parameter extremes. --out saves the highest-peak automation run. --case NAME runs one exact named test without stress checks. Its --out saves the passing audio. --fields stress includes the exact initial and target settings. --replay 48000/31 or 48000/31/stereo runs one case, skipping suite and block comparisons. Adds Name.test.json when present. Each case takes name, signal or input WAV, optional set/at, and expect bounds [lo,hi]. Use align for latency, windows for timed checks and bands for gain_db or outside_db. See mud guide tests, mud guide band-test and mud guide outside_db.",
         ),
         "render" => (
-            "FILE --signal demo --seconds 10 --align --out wet.wav",
+            "FILE --signal demo --seconds 10 --align [--offline] --out wet.wav",
             "--input dry.wav or generated sine (default), sweep, two-tone, demo, noise, stereo-noise, square, pink, impulse, silence. --set id=0.5 --at 1.2:id=0.8 --tap name --tail 2. Add --trim-tail -90 to keep the decay plus 250 ms within that limit. --bpm 120 --at 0.5:@bpm=90 sets tempo. For external inputs use --sidechain key.wav --at 0:@note60=127 --at 1:@cc1=64. WAV is float stereo. --align removes declared latency. Fields include faults, frames, process_ms, metrics.dynamics and metrics.lufs.",
         ),
         "audition" => (
-            "FILE [--input dry.wav] [--out new-directory]",
+            "FILE [--input dry.wav] [--offline] [--out new-directory]",
             "One native pass. Generates a ten-second demo by default, aligns processor latency and writes dry.wav, wet.wav, matched.wav when possible, clip.wav (dry then matched wet), spectrum.png, time.png, change.png, levels.png and report.json. Defaults to out/Name-01, -02, ... . Same --set and --at syntax as render. Query --fields compare.changes.worst_residual,compare.b.dynamics.warnings.",
         ),
         "snapshot" => (

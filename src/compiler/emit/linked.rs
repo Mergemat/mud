@@ -90,7 +90,7 @@ pub(super) const GUARD: &str = r#"    bool linkedMask = true;
         // min/max symmetric even on ties. Interpolation is between the same
         // nonnegative endpoints at the same clamped index on either side.
         std::uint32_t largest = 0;
-        for (int j = 0; j < Spectral::bins; ++j) {
+        for (int j = 0; j < sp.bins; ++j) {
             const auto& sides = sp.source[j].channel;
             std::uint32_t a, b;
             std::memcpy(&a, &sides[0].m, sizeof(a));

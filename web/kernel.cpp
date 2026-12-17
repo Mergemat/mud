@@ -40,6 +40,9 @@ EXPORT(blockSize) int blockSize() { return capacity; }
 EXPORT(latencySamples) int latencySamples() { return latency<mud::Kernel>(0); }
 EXPORT(left) float* leftBuffer() { return left; }
 EXPORT(right) float* rightBuffer() { return right; }
+#ifdef MUD_OFFLINE_QUALITY
+EXPORT(applyOffline) void applyOffline() { mud::Kernel::applyOffline(parameters); }
+#endif
 EXPORT(parameters) float* parameterBuffer() { return parameters; }
 EXPORT(faults) double faults() { return static_cast<double>(kernel.faults); }
 #ifdef MUD_OBSERVATIONS

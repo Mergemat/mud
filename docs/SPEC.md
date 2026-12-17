@@ -98,25 +98,24 @@ own timing. Musical delays and feedback are intentional effects and do
 not contribute declared latency. The compiler does not solve timing loops
 through storage. The engine allocates delay lines in prepare and clears
 them on reset. It permits at most 16 named definitions, 16 expanded calls
-and 1,048,576 frames of compensation per channel. Fixed oversampling is
-supported when the transform latency divides into whole host samples.
-A variable quality selector is rejected for these calls.
+and 1,048,576 frames of compensation per channel. Each call can have its own fixed or selectable FFT and overlap.
+Oversampling applies to the whole signal path.
 
-`mud inspect` reports the largest active FFT in `fft_size` and a list of
+`mud inspect` reports the largest default host window in `fft_size` and a list of
 calls in evaluation order in `spectral_stages`. Per-call delays there and
 the final `latency_samples` are in host samples. The latter includes any
-resampling delay. A spectral symbol reports its own internal sample count.
+resampling delay. A spectral symbol reports its own maximum host delay.
 
 ### Entry points
 
 | Property | Sample mode | Spectral mode |
 | --- | --- | --- |
 | Declaration | `process { … }` | `spectral N { … }` or `spectral N spread { … }` |
-| Execution | Each sample of each channel | Every N/4 samples, each nonnegative bin of each channel |
+| Execution | Each sample of each channel | Every N/overlap host samples, each nonnegative bin of each channel |
 | Input | `input` and opposite `other` | Complex coefficients, magnitudes and neighboring bins on both channels |
 | State | Per channel | Per channel and bin |
 | Output | One `Float` assigned to `output` | A real `mask` or a `realOut` and `imagOut` pair |
-| Reported latency | Zero at 1×, 64 samples at 2×, 72 at 4× | N samples, plus `8 × max(1, N/256)` with `spread` |
+| Reported latency | Zero at 1×, 64 samples at 2×, 72 at 4× | Largest N plus `8 × max(1, N/256)` with `spread`, plus rate filter delay |
 
 Both channels read the original input. In mono, the opposite input is the
 same signal. Parameters start at the requested value. A smoothed change
@@ -136,16 +135,32 @@ one sample through its duration. The reader clamps the age and interpolates
 linearly. Advance each buffer with one `write` per processing step.
 `phasor` has independent phase at each call site. At plugin scope, `oversample 4;`
 selects a fixed factor. `oversample quality offline 8;` selects a Choice
-whose values are drawn from 1, 2, 4, 8, 16 and 32. The optional native
-bounce override must be a declared factor. The maximum determines latency.
-Switching crossfades two aligned paths and weights the instruction budget
-by the sum of the two largest factors. Buffers require a fixed factor.
-Resampling filters run on both sides of `process`. Within the block
-`samplerate` is the internal rate. Time and frequency units retain their
-physical meaning. [Filter response, cost and latency](OVERSAMPLING.md)
+whose values are drawn from 1, 2, 4, 8, 16 and 32. The optional offline
+override can be a declared factor or a second Choice parameter whose values
+are a subset of the first. Resampling surrounds the entire graph.
+`samplerate` gives the internal rate. See [filter response and cost](OVERSAMPLING.md).
 
-**Spectral programs.** N is a power of two from 128 to 8192. Analysis and
-synthesis use Hann windows with 75% overlap. A bin-centered unit sine has
+**Spectral programs.** `spectral [name] N [offline value] [overlap K
+[offline value]] [spread]` accepts powers of two N from 128 to 8192 host
+samples and K of 4 (default), 8 or 16. Either can be a Choice with the
+same override rules as oversampling. A literal is fixed. Without an
+override every render follows the live selection. With one, native
+non-realtime processing, web Save WAV, `render --offline`, `audition
+--offline` and test cases with `"offline": true` substitute the override
+for the live control without editing the preset. `offline_quality` maps
+control IDs to constants or source IDs. Bounce substitution reads all
+sources before writing any target.
+
+At factor F the Hann analysis and synthesis use N × F points and hop by
+N × F / K internal samples. This preserves frequency spacing and hop time.
+The compiler checks every possible setting. N × F may be at most 65536.
+Spread requires more than eight host samples per hop. Spectral storage is
+budgeted at 64 MiB per voice. Variable quality excludes delay buffers.
+Each stage pads shorter windows to its maximum delay. Prepared paths
+carry per-bin state by frequency, prime for the reported latency and
+crossfade for 5 ms. The latest pending selection wins during a transition.
+
+A bin-centered unit sine has
 magnitude 1. Fractional bin reads interpolate and clamp. Imaginary output
 at DC and Nyquist is discarded. Mask and complex modes both reconstruct
 conjugate bins. Parameters are sampled at the original frame boundary.
@@ -172,7 +187,8 @@ An intentional musical delay remains audible after alignment.
 64 states per spectral bin, 120 seconds of combined delay storage per
 channel after multiplying by the oversampling factor, 64 nested calls or
 65,536 expanded instructions per host sample. These bounds limit generated
-work. They cannot guarantee a deadline on a particular machine. No
+work. The instruction estimate includes bins per hop and both active
+paths during a quality transition. They cannot guarantee a deadline on a particular machine. No
 processor syntax performs unbounded iteration, recursion, I/O, allocation
 or locking. Reported numerical recoveries are faults worth investigating.
 A finite signal can still clip, oscillate or be uncomfortably loud.

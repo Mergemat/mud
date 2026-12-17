@@ -417,7 +417,7 @@ class ProtocolTests(unittest.TestCase):
             self.assertEqual(data[4::5], [3] * 5)
             for keyword in ("fn", block):
                 top = {t["label"] for t in c.at("completion", uri, pos(text, keyword))}
-                self.assertEqual("oversample" in top, block == "process")
+                self.assertIn("oversample", top)
                 self.assertFalse({"beatDelay", "oversampledDrive", "bpm", "beat", "hasTempo"} & top)
         old = '''plugin Legacy "Wold" {
     param beat: Float = 0.5 in 0..1;
@@ -463,7 +463,8 @@ class ProtocolTests(unittest.TestCase):
         picks = complete(5, "oversample 2;", "2")
         self.assertEqual(picks["4"]["insertText"], "4")
         after = complete(6, "oversample 4;\n")
-        self.assertFalse({"spectral", "oversample", "oversampledDrive"} & after.keys())
+        self.assertIn("spectral", after)
+        self.assertFalse({"oversample", "oversampledDrive"} & after.keys())
         self.assertIn("beatDelay", after)
 
         # The compiler checks the actual expansions, including linked tab stops.
@@ -489,6 +490,24 @@ class ProtocolTests(unittest.TestCase):
             symbols = c.request("textDocument/documentSymbol", {"textDocument": {"uri": uri}})
             setting = next(s for s in flatten(symbols) if s["name"] == "oversample")
             self.assertEqual(setting["detail"], f"oversample {factor}")
+
+    @unittest.skipUnless(LIVE, "Compiler quality metadata")
+    def test_live_spectral_menus(self):
+        source = """plugin Probe "Lqry" {
+            param win: Choice = Short { Short=256, Long=1024 };
+            param detail: Choice = Dense { Fine=4, Dense=8 };
+            oversample 2;
+            spectral win offline 1024 overlap detail offline 4 { mask = 1; }
+        }"""
+        c, uri = self.client, self.uri
+        c.initialize()
+        c.open(uri, source)
+        self.assertEqual(c.diagnostics(uri, 1), [])
+        hover = c.at("hover", uri, pos(source, "spectral"))["contents"]["value"]
+        for value in ("257 bins", "32 samples per hop", "1088 samples of latency"):
+            self.assertIn(value, hover)
+        self.assertEqual(c.at("definition", uri, pos(source, "win", 1))["range"], selection(source, "win"))
+        self.assertEqual(c.at("definition", uri, pos(source, "detail", 1))["range"], selection(source, "detail"))
 
     def test_named_spectral_stage(self):
         source = """plugin Test "Ptst" {
@@ -886,8 +905,8 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
         for version, (body, code) in enumerate((
             ("oversample 3; " + sample, "OVERSAMPLE"),
             ("oversample 2; oversample 4; " + sample, "DUPLICATE_OVERSAMPLE"),
-            ("oversample 4; spectral 256 { mask = 1; }", "OVERSAMPLE"),
-            ("spectral 256 { mask = 1; } oversample 2;", "OVERSAMPLE"),
+            ("oversample 4; spectral 256 { mask = 1; }", None),
+            ("spectral 256 { mask = 1; } oversample 2;", None),
             ("oversample 4; buffer line = 31s; process { write(line, input); output = input; }", "BUFFER_LIMIT"),
             ("process { output = beat; }", "UNIT_MISMATCH"),
             ("oversample 4; " + sample, None),
@@ -980,7 +999,7 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
         c.change(uri, 2, {"range": selection(text, "2048"), "text": "1536"})
         error = c.diagnostics(uri, 2)[0]
         self.assertEqual(error["code"], "FFT_SIZE")
-        self.assertEqual(error["range"], selection(text, "spectral"))
+        self.assertEqual(error["range"], selection(text, "2048"))
         c.change(uri, 3, {"text": text})
         self.assertEqual(c.diagnostics(uri, 3), [])
         self.assertEqual(processor.read_text(), text)

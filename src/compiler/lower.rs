@@ -206,50 +206,118 @@ fn bin_name(n: &Name) -> Result<()> {
     }
 }
 
-pub(super) fn lower(ast: &Plugin) -> Result<Program> {
-    let spectral = ast.fft_size != 0;
-    let mut program = Program {
-        fft_size: ast.fft_size,
-        spread: ast.spread,
-        oversample: 1,
-        ..Program::default()
+fn resolve(ast: &Plugin, setting: &Setting, axis: Axis) -> Result<Selection> {
+    let Setting::Select(name, offline) = setting else {
+        let Setting::Fixed(default) = *setting else {
+            unreachable!()
+        };
+        return Ok(Selection {
+            index: None,
+            default,
+            offline: None,
+            choices: vec![default],
+        });
     };
-    match &ast.oversample {
-        None => (),
-        Some(Oversample::Fixed(factor)) => program.oversample = *factor,
-        Some(Oversample::Select(param, offline)) => {
-            let (index, decl) = ast
+    let found = ast
+        .decls
+        .iter()
+        .filter(|d| matches!(d, Decl::Param { .. }))
+        .enumerate()
+        .find(|(_, d)| d.name().text == name.text);
+    let Some((
+        index,
+        Decl::Param {
+            choices, default, ..
+        },
+    )) = found.filter(|(_, d)| matches!(d,Decl::Param{choices,..} if !choices.is_empty()))
+    else {
+        return Err(name.span.error(
+            axis.code(),
+            "expected a Choice parameter for this quality setting",
+        ));
+    };
+    let choices = choices
+        .iter()
+        .map(|c| axis.validate(c.value, &name.span))
+        .collect::<Result<Vec<_>>>()?;
+    let offline = match offline {
+        Some(Offline::Fixed(value)) if choices.contains(value) => Some(Bounce::Fixed(*value)),
+        Some(Offline::Fixed(_)) => {
+            return Err(name
+                .span
+                .error(axis.code(), "offline value must be in the quality choices"));
+        }
+        Some(Offline::Param(id)) => {
+            let found = ast
                 .decls
                 .iter()
                 .filter(|d| matches!(d, Decl::Param { .. }))
                 .enumerate()
-                .find(|(_, d)| d.name().text == param.text)
-                .ok_or_else(|| {
-                    param
-                        .span
-                        .error("OVERSAMPLE", "expected a Choice parameter for oversampling")
-                })?;
-            let Decl::Param {
-                choices, default, ..
-            } = decl
+                .find(|(_, d)| d.name().text == id.text);
+            let Some((
+                source,
+                Decl::Param {
+                    choices: options, ..
+                },
+            )) = found
             else {
-                unreachable!()
+                return Err(id.span.error(
+                    axis.code(),
+                    "expected a Choice parameter for offline rendering",
+                ));
             };
-            if choices.is_empty() || !choices.iter().all(|c| valid_factor(c.value)) {
-                return Err(param.span.error(
-                    "OVERSAMPLE",
-                    "use a Choice of factors from 1, 2, 4, 8, 16, 32",
+            if options.is_empty()
+                || options
+                    .iter()
+                    .any(|v| !choices.iter().any(|&c| v.value == c as f32))
+            {
+                return Err(id.span.error(
+                    axis.code(),
+                    "offline choices must be available in the live quality menu",
                 ));
             }
-            if offline.is_some_and(|f| !choices.iter().any(|c| c.value == f as f32)) {
-                return Err(param.span.error(
-                    "OVERSAMPLE",
-                    "offline factor must be in the quality choices",
-                ));
-            }
-            program.selector = Some(index);
-            program.oversample = default.value as usize;
-            program.offline = *offline;
+            Some(Bounce::Param(source))
+        }
+        None => None,
+    };
+    Ok(Selection {
+        index: Some(index),
+        default: default.value as usize,
+        choices,
+        offline,
+    })
+}
+pub(super) fn spectrum(ast: &Plugin, window: &Window) -> Result<Spectrum> {
+    let size = resolve(ast, &window.size, Axis::Size)?;
+    let overlap = resolve(ast, &window.overlap, Axis::Overlap)?;
+    if window.spread && size.choices[0] / overlap.max() <= 8 {
+        return Err(ast.name.span.error(
+            "FFT_OVERLAP",
+            "spread needs more than eight samples per hop. Use a larger FFT or lower overlap",
+        ));
+    }
+    Ok(Spectrum { size, overlap })
+}
+pub(super) fn lower(ast: &Plugin) -> Result<Program> {
+    let spectrum = ast.window.as_ref().map(|w| spectrum(ast, w)).transpose()?;
+    lower_body(ast, spectrum)
+}
+
+pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Program> {
+    let spectral = spectrum.is_some();
+    let mut program = Program {
+        fft_size: spectrum.as_ref().map_or(0, |s| s.size.default),
+        spread: ast.window.as_ref().is_some_and(|w| w.spread),
+        spectrum,
+        oversample: 1,
+        ..Program::default()
+    };
+    if let Some(rate) = &ast.oversample {
+        let axis = resolve(ast, rate, Axis::Rate)?;
+        program.oversample = axis.default;
+        program.selector = axis.index;
+        if let Some(i) = axis.index {
+            program.settings.insert(i, axis.offline);
         }
     }
     let mut globals = Names::new();
@@ -402,9 +470,7 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
                 program.models.push(model.clone());
                 (Binding::Model(idx, model.info.inputs), "model", "Float")
             }
-            Decl::Stage {
-                size, spread, body, ..
-            } => {
+            Decl::Stage { window, body, .. } => {
                 if spectral {
                     return Err(name
                         .span
@@ -421,7 +487,7 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
                         .error("WORK_LIMIT", "at most 16 named spectral stages"));
                 }
                 let idx = stages.len();
-                stages.push((name, *size, *spread, body));
+                stages.push((name, window, body));
                 (Binding::Stage(idx), "spectral", "Float")
             }
             Decl::Function {
@@ -771,14 +837,14 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
             }
         }
     }
-    for (name, size, spread, body) in stages {
-        let stage = super::stages::lower_stage(ast, name, size, spread, body)?;
+    for (name, window, body) in stages {
+        let stage = super::stages::lower_stage(ast, name, window, body)?;
         let symbol = program
             .symbols
             .iter_mut()
             .find(|s| s["name"] == name.text)
             .unwrap();
-        let deps: BTreeSet<_> = stage
+        let mut deps: BTreeSet<_> = stage
             .kernel
             .symbols
             .iter()
@@ -789,13 +855,69 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
                 globals.contains_key(*s) || bin_variable(s).is_some() || bin_function(s).is_some()
             })
             .collect();
+        for setting in [&window.size, &window.overlap] {
+            if let Setting::Select(param, _) = setting {
+                deps.insert(param.text.as_str());
+            }
+        }
         symbol["deps"] = json!(deps);
-        symbol["fft_size"] = json!(size);
+        symbol["fft_size"] = json!(stage.kernel.fft_size);
         symbol["latency_samples"] = json!(stage.kernel.latency_samples());
         program.stages.push(stage);
     }
     if !program.stages.is_empty() {
         super::stages::plan(&mut program, &ast.name.span)?;
+    }
+    let max_rate = *program.factors().last().unwrap();
+    let mut memory = 0usize;
+    let mut settings = std::mem::take(&mut program.settings);
+    for stage in std::iter::once(&program).chain(
+        program
+            .stage_calls
+            .iter()
+            .map(|&i| &program.stages[i].kernel),
+    ) {
+        let Some(config) = &stage.spectrum else {
+            continue;
+        };
+        let n = config.size.max() * max_rate;
+        if n > 65536 {
+            return Err(ast.name.span.error(
+                "FFT_SIZE",
+                "FFT size times oversampling exceeds 65536. Lower either maximum",
+            ));
+        }
+        memory += n * (96 + 4 * stage.states.len());
+        for axis in [&config.size, &config.overlap] {
+            if let Some(i) = axis.index
+                && let Some(previous) = settings.insert(i, axis.offline)
+                && previous != axis.offline
+            {
+                return Err(ast.name.span.error(
+                    "QUALITY",
+                    "use a consistent offline override for each quality parameter",
+                ));
+            }
+        }
+    }
+    program.settings = settings;
+    if program.work.saturating_mul(program.peak_factor()) > 65536 {
+        return Err(ast.name.span.error(
+            "WORK_LIMIT",
+            "quality settings exceed 65536 expanded instructions per host sample",
+        ));
+    }
+    if memory > 64 * 1024 * 1024 {
+        return Err(ast.name.span.error(
+            "WORK_LIMIT",
+            "spectral storage exceeds 64 MiB per voice. Reduce the maximum sizes or share results",
+        ));
+    }
+    if program.dynamic() && !program.buffers.is_empty() {
+        return Err(ast.name.span.error(
+            "OVERSAMPLE_BUFFER",
+            "delay buffers require fixed quality settings",
+        ));
     }
     Ok(program)
 }
@@ -850,7 +972,15 @@ fn verify_work(program: &Program, ast: &Plugin, names: &[&Name]) -> Result<usize
         }
     }
     let (instructions, depth) = count(&program.body, &costs).unwrap();
-    let work = instructions.saturating_mul(program.peak_factor());
+    // Normalize per-bin instructions to one internal sample. The parent
+    // counts each call and applies rate and transition costs once.
+    let work = if let Some(spectrum) = &program.spectrum {
+        let n = spectrum.size.choices[0];
+        let hop = n / spectrum.overlap.max();
+        instructions.saturating_mul(n / 2 + 1).div_ceil(hop)
+    } else {
+        instructions
+    };
     bounded(&ast.name, (work, depth))?;
     Ok(work)
 }

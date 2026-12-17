@@ -31,9 +31,61 @@ pub(super) struct Literal {
     pub ty: Type,
 }
 
-pub(super) enum Oversample {
+#[derive(Clone, Copy)]
+pub(super) enum Axis {
+    Rate,
+    Size,
+    Overlap,
+}
+impl Axis {
+    pub fn validate(self, x: f32, at: &Span) -> super::Result<usize> {
+        let n = x as usize;
+        let (min, max, code, msg) = match self {
+            Self::Rate => (
+                1,
+                32,
+                "OVERSAMPLE",
+                "use an oversampling factor of 1, 2, 4, 8, 16 or 32",
+            ),
+            Self::Size => (
+                128,
+                8192,
+                "FFT_SIZE",
+                "use a power of two from 128 to 8192 for the FFT",
+            ),
+            Self::Overlap => (4, 16, "FFT_OVERLAP", "use 4, 8 or 16 overlapping windows"),
+        };
+        if (min..=max).contains(&n) && n.is_power_of_two() && n as f32 == x {
+            Ok(n)
+        } else {
+            Err(at.error(code, msg))
+        }
+    }
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Rate => "OVERSAMPLE",
+            Self::Size => "FFT_SIZE",
+            Self::Overlap => "FFT_OVERLAP",
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct Window {
+    pub size: Setting,
+    pub overlap: Setting,
+    pub spread: bool,
+}
+
+#[derive(Clone)]
+pub(super) enum Offline {
     Fixed(usize),
-    Select(Name, Option<usize>),
+    Param(Name),
+}
+#[derive(Clone)]
+pub(super) enum Setting {
+    Fixed(usize),
+    Select(Name, Option<Offline>),
 }
 
 pub(super) struct Plugin {
@@ -44,9 +96,8 @@ pub(super) struct Plugin {
     pub analysis: Vec<(Name, Name, Name)>,
     pub scripts: Vec<PathBuf>,
     pub view: Option<PathBuf>,
-    pub fft_size: usize,
-    pub spread: bool,
-    pub oversample: Option<Oversample>,
+    pub window: Option<Window>,
+    pub oversample: Option<Setting>,
     pub process: Option<Vec<Stmt>>,
 }
 
@@ -54,8 +105,7 @@ pub(super) struct Plugin {
 pub(super) enum Decl {
     Stage {
         name: Name,
-        size: usize,
-        spread: bool,
+        window: Window,
         body: Vec<Stmt>,
     },
     Model {

@@ -130,6 +130,26 @@ pub(super) struct Transform {
     pub kernel: Program,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Bounce {
+    Fixed(usize),
+    Param(usize),
+}
+pub(super) struct Selection {
+    pub index: Option<usize>,
+    pub default: usize,
+    pub choices: Vec<usize>,
+    pub offline: Option<Bounce>,
+}
+impl Selection {
+    pub fn max(&self) -> usize {
+        *self.choices.last().unwrap()
+    }
+}
+pub(super) struct Spectrum {
+    pub size: Selection,
+    pub overlap: Selection,
+}
 #[derive(Default)]
 pub(super) struct Program {
     pub stages: Vec<Transform>,
@@ -140,11 +160,12 @@ pub(super) struct Program {
     pub sidechain: bool,
     pub midi: bool,
     pub reads_other: bool,
+    pub spectrum: Option<Spectrum>,
+    pub settings: std::collections::BTreeMap<usize, Option<Bounce>>,
     pub fft_size: usize,
     pub spread: bool,
     pub oversample: usize,
     pub selector: Option<usize>,
-    pub offline: Option<usize>,
     pub params: Vec<Param>,
     pub models: Vec<std::sync::Arc<super::model::Model>>,
     pub hidden: usize,
@@ -156,10 +177,6 @@ pub(super) struct Program {
     pub phases: usize,
     pub functions: Vec<Function>,
     pub body: Vec<Inst>,
-}
-
-pub(super) fn valid_factor(value: f32) -> bool {
-    matches!(value, 1.0 | 2.0 | 4.0 | 8.0 | 16.0 | 32.0)
 }
 
 impl Program {
@@ -174,19 +191,27 @@ impl Program {
         }
     }
     pub fn peak_factor(&self) -> usize {
-        self.factors().into_iter().rev().take(2).sum()
+        let factors = self.factors();
+        // A window or hop change can run two paths at the same maximum rate.
+        if self.settings.keys().any(|&i| Some(i) != self.selector) {
+            2 * factors.last().unwrap()
+        } else {
+            factors.into_iter().rev().take(2).sum()
+        }
+    }
+    pub fn dynamic(&self) -> bool {
+        !self.settings.is_empty()
     }
     // Primary pair adds 64 frames. Successive pairs add 8, 4, 2, 1.
+    pub fn fir_delay(&self) -> usize {
+        let f = *self.factors().last().unwrap();
+        if f > 1 { 80 - 32 / f } else { 0 }
+    }
+    pub fn window_delay(&self) -> usize {
+        let n = self.spectrum.as_ref().map_or(0, |w| w.size.max());
+        n + if self.spread { 8 * (n / 256).max(1) } else { 0 }
+    }
     pub fn latency_samples(&self) -> usize {
-        let factor = *self.factors().last().unwrap();
-        self.path_latency / factor
-            + match factor {
-                factor if factor >= 2 => 80 - 32 / factor,
-                // Forward, seven bin ranges and inverse. The inverse lands
-                // eight equal intervals after the input hop. At the largest
-                // size each interval is one 32-sample callback.
-                _ if self.spread => self.fft_size + 8 * (self.fft_size / 256).max(1),
-                _ => self.fft_size,
-            }
+        self.fir_delay() + self.path_latency + self.window_delay()
     }
 }

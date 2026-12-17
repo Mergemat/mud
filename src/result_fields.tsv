@@ -21,6 +21,7 @@ audition	number	-	block clip.each_s clip.gap_s clip.monitor_gain clip.start_s co
 audition	number[]	-	compare.a.band_edges_hz compare.a.band_power_fractions compare.a.dc_channels compare.a.dynamics.timeline.end_s compare.a.dynamics.timeline.pan compare.a.dynamics.timeline.peak_dbfs compare.a.dynamics.timeline.rms_dbfs compare.a.dynamics.timeline.start_s compare.a.dynamics.timeline.width compare.a.peak_channels compare.a.rms_channels compare.a.true_peak_channels compare.b.band_edges_hz compare.b.band_power_fractions compare.b.dc_channels compare.b.dynamics.timeline.end_s compare.b.dynamics.timeline.pan compare.b.dynamics.timeline.peak_dbfs compare.b.dynamics.timeline.rms_dbfs compare.b.dynamics.timeline.start_s compare.b.dynamics.timeline.width compare.b.history.rows.correlation compare.b.history.rows.end_s compare.b.history.rows.left_dbfs compare.b.history.rows.momentary_lufs compare.b.history.rows.mono_loss_db compare.b.history.rows.peak_dbfs compare.b.history.rows.right_dbfs compare.b.history.rows.rms_dbfs compare.b.history.rows.start_s compare.b.history.rows.width compare.b.peak_channels compare.b.rms_channels compare.b.true_peak_channels compare.changes.timeline.end_s compare.changes.timeline.level_delta_db compare.changes.timeline.pan_delta compare.changes.timeline.peak_delta_db compare.changes.timeline.residual_dbfs compare.changes.timeline.start_s compare.changes.timeline.width_delta compare.spectral_change.bands.a_fraction compare.spectral_change.bands.a_rms_dbfs compare.spectral_change.bands.b_fraction compare.spectral_change.bands.b_rms_dbfs compare.spectral_change.bands.delta_db compare.spectral_change.bands.delta_fraction compare.spectral_change.bands.high_hz compare.spectral_change.bands.low_hz compare.spectral_change.bands.relative_db spectrogram.band_edges_hz spectrogram.slices.centroid_hz spectrogram.slices.dominant_hz spectrogram.slices.end_s spectrogram.slices.rms_dbfs spectrogram.slices.start_s spectrum.band_edges_hz spectrum.band_power_pct spectrum.peaks.dbfs spectrum.peaks.hz
 audition	number[][]	-	spectrogram.slices.band_power_pct
 audition	object	-	clip compare compare.a compare.a.dynamics compare.a.dynamics.longest_quiet compare.a.dynamics.loudest compare.a.dynamics.max_step compare.a.dynamics.worst_mono compare.b compare.b.dynamics compare.b.dynamics.longest_quiet compare.b.dynamics.loudest compare.b.dynamics.max_step compare.b.dynamics.worst_mono compare.b.history compare.b.history.loudest_momentary compare.changes compare.changes.worst_crest compare.changes.worst_level compare.changes.worst_pan compare.changes.worst_peak compare.changes.worst_residual compare.changes.worst_width compare.detail compare.detail.loss compare.detail.peak compare.spectral_change compare.spectral_change.lag compare.spectral_change.largest_shift source spectrogram spectrogram.brightest spectrogram.largest_change spectrogram.loudest spectrum stereo stereo.worst_fold
+audition	object	--offline	offline_quality
 audition	object[]	-	compare.a.dynamics.timeline compare.b.dynamics.timeline compare.b.history.rows compare.changes.timeline compare.spectral_change.bands spectrogram.slices spectrum.peaks
 audition	text	-	channel clip.order compare.a.dynamics.max_step.channel compare.b.dynamics.max_step.channel compare.match_method compare.spectral_change.lag.status compare.spectral_change.largest_shift.band dir kernel_hash name source.input source.plugin
 audition	text[]	-	compare.spectral_change.bands.band files
@@ -36,6 +37,8 @@ build	text[]	-	products
 check	bool	-	midi sidechain
 check	number	-	fft_size latency_samples oversample oversample_offline params symbols
 check	number	multiple	plugins
+check	object	quality	offline_quality
+check	object[]	spectral	spectral_stages
 check	text	-	name oversample_param
 check	text[]	-	observations
 compare	array	-	a.dynamics.warnings b.dynamics.warnings
@@ -108,9 +111,11 @@ inspect	number	symbol	byte_end byte_start column end_column end_line expr_end ex
 inspect	number[]	-	params.default params.max params.min params.smooth_ms symbols.byte_end symbols.byte_start symbols.column symbols.end_column symbols.end_line symbols.line
 inspect	number[]	Choice	params.0.choices.value
 inspect	number[]	model	models.inputs models.state models.weights
+inspect	object	quality	offline_quality
 inspect	object[]	-	params symbols
 inspect	object[]	Choice	params.0.choices
 inspect	object[]	model	models
+inspect	object[]	spectral	spectral_stages
 inspect	text	-	code editor_kind kernel_hash name oversample_param vendor view
 inspect	text	symbol	expression file kind source type
 inspect	text[]	-	observations params.id params.label params.unit scripts symbols.file symbols.kind symbols.name symbols.type
@@ -150,6 +155,7 @@ render	number	-	block faults frames latency_samples metrics.centroid_hz metrics.
 render	number	--tail --trim-tail	tail.guard_frames tail.input_frames tail.kept_frames tail.last_above_frame tail.padded_frames tail.threshold_dbfs
 render	number[]	-	metrics.band_edges_hz metrics.band_power_fractions metrics.dc_channels metrics.dynamics.timeline.end_s metrics.dynamics.timeline.pan metrics.dynamics.timeline.peak_dbfs metrics.dynamics.timeline.rms_dbfs metrics.dynamics.timeline.start_s metrics.dynamics.timeline.width metrics.peak_channels metrics.rms_channels metrics.true_peak_channels
 render	object	-	metrics metrics.dynamics metrics.dynamics.longest_quiet metrics.dynamics.loudest metrics.dynamics.max_step metrics.dynamics.worst_mono
+render	object	--offline	offline_quality
 render	object	--tail --trim-tail	tail
 render	object[]	-	metrics.dynamics.timeline
 render	text	-	kernel_hash metrics.dynamics.max_step.channel name output

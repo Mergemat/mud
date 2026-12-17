@@ -255,17 +255,6 @@ struct Parameter {
     if c.midi {
         code.push_str("#define MUD_MIDI 1\n");
     }
-    let index = c
-        .params
-        .iter()
-        .position(|p| Some(&p.id) == c.oversample_param.as_ref())
-        .unwrap_or(0);
-    writeln!(code, "inline constexpr int offlineSelector = {index};")?;
-    writeln!(
-        code,
-        "inline constexpr int offlineFactor = {};",
-        c.oversample_offline.unwrap_or(0)
-    )?;
     writeln!(
         code,
         "inline constexpr std::array<Parameter,{}> parameters = {{{{",
@@ -1006,19 +995,15 @@ pub fn validate(c: &Compiled, settings: &Validation, vendor: &str) -> Result<Val
         measure(signal.clone(), &editor_reference, &events)?;
     }
     let offline_reference = dir.join("offline.wav");
-    if web.is_none()
-        && let Some(factor) = c.oversample_offline
-    {
-        let index = c
-            .params
-            .iter()
-            .position(|p| Some(&p.id) == c.oversample_param.as_ref())
-            .unwrap();
-        measure(
-            signal.clone(),
-            &offline_reference,
-            &[(0, crate::audio::Change::Control(index, factor as f32))],
-        )?;
+    if web.is_none() && !c.offline_quality.is_empty() {
+        let mut values = crate::audio::settings(c, &[])?;
+        crate::audio::apply_offline(c, &mut values, &mut Vec::new());
+        let changes = values
+            .into_iter()
+            .enumerate()
+            .map(|(i, value)| (0, crate::audio::Change::Control(i, value)))
+            .collect::<Vec<_>>();
+        measure(signal.clone(), &offline_reference, &changes)?;
     }
     let ports = web.is_none() && (c.sidechain || c.midi);
     let ports_reference = dir.join("ports.wav");
@@ -1061,10 +1046,12 @@ pub fn validate(c: &Compiled, settings: &Validation, vendor: &str) -> Result<Val
         *clip.right.last_mut().unwrap() = 0.375;
         clip.write(&export_input)?;
         let mut aligned = engine.prepare(clip.rate)?;
+        let mut params = crate::audio::settings(c, &[])?;
+        crate::audio::apply_offline(c, &mut params, &mut Vec::new());
         aligned.render(
             &mut clip,
             Pass {
-                params: crate::audio::settings(c, &[])?,
+                params,
                 block: 127,
                 bpm,
                 timing: Timing::Aligned,
@@ -1120,7 +1107,7 @@ pub fn validate(c: &Compiled, settings: &Validation, vendor: &str) -> Result<Val
     if ports {
         adapter.arg("--ports-reference").arg(ports_reference);
     }
-    if web.is_none() && c.oversample_offline.is_some() {
+    if web.is_none() && !c.offline_quality.is_empty() {
         adapter.arg("--offline-reference").arg(offline_reference);
     }
     let output = command_output(

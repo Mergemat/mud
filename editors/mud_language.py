@@ -18,12 +18,12 @@ KEYWORDS = {
     "fn": "Define a typed function. Each call site gets independent local state.",
     "return": "Return the typed function result.",
     "process": "Run once per sample for each channel, with both original inputs available.",
-    "oversample": ("Run process at 1× to 32×. Use a fixed power of two or a Choice parameter, e.g. oversample quality offline 8; "
+    "oversample": ("Run the processor at 1× to 32×. Use a fixed power of two or a Choice parameter, e.g. oversample quality offline 8; "
                    "Oversampling can reduce aliasing from nonlinear operations and costs additional CPU. "
-                   "Use it only with process."),
+                   "Use offline with a factor or another Choice for bounces."),
     "spectral": ("Use spectral name N for a callable transform or spectral N as the entry point. Choose a power of two from 128 to 8192. "
-                 "A Hann window of N samples advances by N/4. Default latency is N samples. "
-                 "Add spread after N to reduce peak work at the cost of extra latency."),
+                 "Use a size or Choice and optional overlap 4, 8 or 16. Each can have an offline value or menu. "
+                 "Add spread at the end of the header to reduce peak work at the cost of extra latency."),
     "let": "Bind a local value, optionally with a type annotation.",
     "observe": "Bind a read-only local in process and expose its value to render --tap.",
     "output": "Assign the current channel's output sample.",
@@ -103,10 +103,10 @@ BIN_STATE = ("Each bin and channel keeps a separate value across FFT frames. "
 BIN_HELPER = ("A pure function can read both immutable input spectra and the current channel. "
               "Pass parameters explicitly. Local state is per call site, bin and channel.")
 BIN_VALUES = {
-    "bin": ("Float", "The current input bin index, from 0 (DC) through N/2 (Nyquist)."),
+    "bin": ("Float", "The current input bin index, from 0 (DC) through half the internal FFT length (Nyquist)."),
     "frequency": ("Hz", "The center frequency of this bin, equal to bin * resolution."),
-    "resolution": ("Hz", "The frequency spacing between adjacent bins, equal to samplerate / N."),
-    "hop": ("ms", "The time between successive FFT frames, equal to N/4 samples."),
+    "resolution": ("Hz", "The frequency spacing between adjacent bins, equal to the host rate divided by the window size."),
+    "hop": ("ms", "The time between FFT frames, equal to N / overlap host samples."),
     "magnitude": ("Float", "The linear peak magnitude of this channel's input bin."),
     "real": ("Float", "The real part of this channel's complex input bin."),
     "imag": ("Float", "The imaginary part of this channel's complex input bin."),

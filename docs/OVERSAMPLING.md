@@ -19,7 +19,7 @@ plugin Drive "Qdrv" {
 }
 ```
 
-The default editor builds a plain menu. A custom editor can read `MUD.params` and call `MUD.set("quality", "High")`. The DAW can automate and restore the choice with the editor closed. The optional `offline 8` selects 8× during a host-reported non-realtime bounce, leaving the saved selection alone. Omit it to follow the live setting everywhere. The web player and CLI use the selection. Set `--set quality=Ultra` to reproduce this bounce.
+The default editor builds a plain menu. A custom editor can read `MUD.params` and call `MUD.set("quality", "High")`. The DAW can automate and restore the choice with the editor closed. The optional `offline 8` selects 8× during a host-reported non-realtime bounce, leaving the saved selection alone. Omit it to follow the live setting everywhere. Web playback and regular CLI renders follow the live menu. Save WAV, `mud render FILE --offline` and `mud audition FILE --offline` use the bounce settings.
 
 ```sh
 mud inspect examples/Drive.mud --fields params.0.choices,latency_samples
@@ -85,13 +85,47 @@ mud bench Drive.mud --rate 48000 --block 128 --iterations 20000
 
 All frame counts in this table are at the host rate. They specify group delay. A linear-phase filter can ring on both sides of the aligned impulse peak. Plan for a short tail when capturing raw output. `mud render --align` compensates the full input-to-output delay. Native products report the same delay to the host. A signal generated entirely inside the processor, such as an oscillator, passes through only the output filter. Its delay is half the reported total.
 
-- Declare a factor once at plugin scope. The setting applies to `process`, including any named transforms. Such calls require a fixed factor that divides their internal delay evenly. A standalone `spectral N` entry runs at host rate. A numeric declaration fixes the rate at build time. An omitted declaration and explicit 1× produce identical kernels.
+- Declare a factor once for the whole effect, including standalone and named spectral stages. See [spectral quality](#spectral-quality).
 - `samplerate` gives the internal rate. `input` and `other` receive synchronized interpolated samples. In mono they refer to the same signal. Each channel owns its state and buffers. One state update per tick runs once per internal sample.
 - A delay specified in milliseconds keeps its duration. The smallest causal delay is one internal sample. Oscillator frequency, host tempo, `beat` and parameter smoothing times retain their physical units. Recalculate filter coefficients from `samplerate` if their intended cutoff is in Hz.
 - A control event takes effect at the first internal tick for its host frame. Smoothing starts on that tick. The audio input has already passed through the interpolation filter. Control changes and input-independent signals travel through the output filter from that point.
 - Each active observation uses an independent copy of the output filter. This yields one tap sample per host frame with the same timing as output. A newly selected tap starts with empty filter history. Keep tracing the same tap across blocks for continuous output.
 - Total declared delay storage is limited to 120 seconds per channel divided by the factor. At 4× the total is 30 seconds. The existing 60-second per-buffer maximum also applies. The compiler weights the expanded process instruction count by the factor against the 65,536 instructions per host sample limit.
-- Metadata includes `oversample` (default), `fft_size` and `latency_samples`. Selectable rates add `oversample_param` and an optional `oversample_offline`. Sample processors without transforms have `fft_size: 0`. With transforms the field gives the largest active FFT. See `spectral_stages` for call order and individual latencies in host samples. A standalone spectral processor has `oversample: 1` and reports its FFT size plus any spread delay.
+- `oversample` gives the default. `oversample_param` identifies a live menu. `oversample_offline` reports a constant rate override. `offline_quality` includes all overrides.
+
+## Spectral quality
+
+[LumenQuality](../examples/LumenQuality.mud) exposes six independent menus. Its live defaults are 1×, 2048 samples and overlap 4. Its bounce defaults are 4×, 4096 samples and overlap 8. Both update every 512 host samples. The bounce doubles frequency resolution. Its internal FFT uses 16,384 points.
+
+- Increase the window for closer frequency spacing. The longest option sets the stage delay even on a shorter setting.
+- Increase overlap to update gains more frequently without changing bin spacing. This costs more CPU.
+- Increase oversampling to limit aliasing from nonlinear steps. It scales the FFT length with sample rate, so it does not improve bin spacing on its own.
+
+The example reserves 4096 samples for the longest window, 128 for spread and 72 for filtering. That is 4296 samples or 89.5 ms at 48 kHz. For lower monitoring latency offer smaller windows or remove spread after measuring callback peaks.
+
+```sh
+mud inspect examples/LumenQuality.mud --fields spectral_stages,offline_quality,latency_samples
+mud render examples/LumenQuality.mud --signal demo --align --offline --set exportWindow=Short --out bounce.wav
+mud bench examples/LumenQuality.mud --block 64 --automate
+```
+
+The engine prepares two paths, FFT tables and storage before playback. When a menu changes it copies state by frequency, fills the incoming path and crossfades. A new change during that transition waits for completion. The latest request wins. A fresh offline render starts at the selected quality immediately. Fixed transform windows use host samples even in an oversampled chain. When moving an older fixed 4× named transform to this contract, divide its former internal size by four to preserve frequency spacing.
+
+### Measured spectral cost
+
+Apple M5 Pro, macOS 27.2.1, 48 kHz stereo, 64 frames per callback, 8192 measured callbacks per run after warmup. Each callback has 1333.33 µs. These figures measure the native kernel alone. Host scheduling and editor rendering have separate costs.
+
+| Settings | Mean | 99.9th percentile | Worst | Misses |
+| --- | ---: | ---: | ---: | ---: |
+| Live defaults | 4.27 µs | 57.46 µs | 98.58 µs | 0 |
+| Bounce settings selected live | 37.61 µs | 236.29 µs | 305.13 µs | 0 |
+| All parameters alternate every block | 73.50 µs | 253.67 µs | 366.58 µs | 0 |
+
+```sh
+mud bench examples/LumenQuality.mud --rate 48000 --block 64 --iterations 8192
+mud bench examples/LumenQuality.mud --rate 48000 --block 64 --iterations 8192 --set rate=Quad --set window=Deep --set density=Fast
+mud bench examples/LumenQuality.mud --rate 48000 --block 64 --iterations 8192 --automate
+```
 
 ## Filters
 

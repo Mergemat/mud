@@ -41,9 +41,21 @@ pub struct Param {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(untagged)]
+pub enum QualityValue {
+    Fixed(usize),
+    Param(String),
+}
+#[derive(Debug, Clone, Serialize)]
 pub struct StageInfo {
     pub name: String,
     pub fft_size: usize,
+    pub overlap: usize,
+    pub hop_samples: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fft_param: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overlap_param: Option<String>,
     pub latency_samples: usize,
     pub spread: bool,
 }
@@ -86,6 +98,8 @@ pub struct Compiled {
     /// One record per active call in evaluation order, including repeated calls.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub spectral_stages: Vec<StageInfo>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub offline_quality: std::collections::BTreeMap<String, QualityValue>,
     pub symbols: serde_json::Value,
 }
 
@@ -192,17 +206,41 @@ pub fn compile_overlays(
 fn finish(ast: ast::Plugin) -> Result<Compiled> {
     let mut ir = lower::lower(&ast)?;
     let plan = analysis::link(&ast, &mut ir)?;
-    let spectral_stages: Vec<_> = ir
-        .stage_calls
+    let stage_info = |name: &str, kernel: &ir::Program| {
+        let window = kernel.spectrum.as_ref().unwrap();
+        StageInfo {
+            name: name.to_owned(),
+            fft_size: kernel.fft_size,
+            fft_param: window.size.index.map(|i| ir.params[i].id.clone()),
+            overlap: window.overlap.default,
+            overlap_param: window.overlap.index.map(|i| ir.params[i].id.clone()),
+            hop_samples: kernel.fft_size / window.overlap.default,
+            latency_samples: kernel.window_delay(),
+            spread: kernel.spread,
+        }
+    };
+    let spectral_stages: Vec<_> = if ir.spectrum.is_some() {
+        vec![stage_info("spectral", &ir)]
+    } else {
+        ir.stage_calls
+            .iter()
+            .map(|&i| {
+                let stage = &ir.stages[i];
+                stage_info(&stage.name, &stage.kernel)
+            })
+            .collect()
+    };
+    let offline_quality = ir
+        .settings
         .iter()
-        .map(|&i| {
-            let stage = &ir.stages[i];
-            StageInfo {
-                name: stage.name.clone(),
-                fft_size: stage.kernel.fft_size,
-                latency_samples: stage.kernel.latency_samples() / ir.oversample,
-                spread: stage.kernel.spread,
-            }
+        .filter_map(|(&i, &v)| {
+            Some((
+                ir.params[i].id.clone(),
+                match v? {
+                    ir::Bounce::Fixed(value) => QualityValue::Fixed(value),
+                    ir::Bounce::Param(j) => QualityValue::Param(ir.params[j].id.clone()),
+                },
+            ))
         })
         .collect();
     Ok(Compiled {
@@ -215,7 +253,11 @@ fn finish(ast: ast::Plugin) -> Result<Compiled> {
         latency_samples: ir.latency_samples(),
         oversample: ir.oversample,
         oversample_param: ir.selector.map(|i| ir.params[i].id.clone()),
-        oversample_offline: ir.offline,
+        oversample_offline: ir.selector.and_then(|i| match ir.settings[&i] {
+            Some(ir::Bounce::Fixed(f)) => Some(f),
+            _ => None,
+        }),
+        offline_quality,
         fft_size: spectral_stages
             .iter()
             .map(|stage| stage.fft_size)

@@ -17,6 +17,15 @@ pub(super) fn snapped(param: &Param, target: String) -> String {
 }
 
 pub(super) fn voice(out: &mut String, p: &Program) {
+    out.push_str("    struct Quality {\n");
+    for i in p.settings.keys() {
+        writeln!(out, "        int q{i};").unwrap();
+    }
+    out.push_str("        bool operator!=(const Quality& rhs) const noexcept {return false");
+    for i in p.settings.keys() {
+        write!(out, " || q{i} != rhs.q{i}").unwrap();
+    }
+    out.push_str(";}\n    } mode {};\n");
     out.push_str(
         r#"
     int factor = 1;
@@ -29,7 +38,17 @@ pub(super) fn voice(out: &mut String, p: &Program) {
     if p.hidden > 0 {
         out.push_str("        std::memcpy(hidden, previous.hidden, sizeof(hidden));\n");
     }
-    for i in 0..p.states.len() {
+    if p.spectrum.is_some() {
+        out.push_str("        sp.inherit(previous.sp);\n");
+    }
+    for i in 0..p.stage_calls.len() {
+        writeln!(out, "        fx{i}.inherit(previous.fx{i});").unwrap();
+    }
+    for i in 0..if p.spectrum.is_some() {
+        0
+    } else {
+        p.states.len()
+    } {
         writeln!(
             out,
             "        std::memcpy(s{i}, previous.s{i}, sizeof(s{i}));"
@@ -75,6 +94,10 @@ pub(super) fn voice(out: &mut String, p: &Program) {
         )
         .unwrap();
     }
+    if p.factors() == [1] {
+        out.push_str("        }\n    }\n    void prime(int, const float*, unsigned) noexcept {}\n");
+        return;
+    }
     out.push_str(
         r#"        }
     }
@@ -98,26 +121,53 @@ pub(super) fn voice(out: &mut String, p: &Program) {
     out.push_str("            }\n        }\n    }\n");
 }
 
-pub(super) fn wrapper(out: &mut String, p: &Program, i: usize) {
-    let param = &p.params[i];
-    let target = snapped(param, "raw".into());
+pub(super) fn wrapper(out: &mut String, p: &Program) {
     writeln!(
         out,
         r#"
 struct Kernel final {{
+    using Quality = Voice::Quality;
     static constexpr int latencySamples = Voice::latencySamples;
-    static constexpr int defaultFactor = {};
-    static constexpr int selector = {i};
+    static constexpr int firDelay = {};
     static constexpr int tapCount = {};
-    static int requested(const float* params) noexcept {{
-        if (!params || !std::isfinite(params[selector])) return defaultFactor;
-        const auto raw = params[selector];
-        return int({target});
-    }}"#,
-        p.oversample,
+    Quality requested(const float* params) noexcept {{
+        Quality target {{}};"#,
+        p.fir_delay(),
         p.observations.len()
     )
     .unwrap();
+    for i in p.settings.keys() {
+        let param = &p.params[*i];
+        let value = snapped(param, format!("params[{i}]"));
+        writeln!(
+            out,
+            r#"        if (params && std::isfinite(params[{i}])) target.q{i} = int({value});
+        else {{ if (params) ++faults; target.q{i} = {}; }}"#,
+            param.default as usize
+        )
+        .unwrap();
+    }
+    out.push_str("        return target;\n    }\n");
+    if p.settings.values().any(Option::is_some) {
+        out.push_str("#define MUD_OFFLINE_QUALITY 1\n    static void applyOffline(float* values) noexcept {\n");
+        // Snapshot every source before writing any target, so shared menus
+        // and parameters used in another role remain order independent.
+        for (&i, setting) in &p.settings {
+            if let Some(Bounce::Param(source)) = setting {
+                writeln!(out, "        const float bounce{i} = values[{source}];").unwrap();
+            }
+        }
+        for (&i, setting) in &p.settings {
+            match setting {
+                Some(Bounce::Fixed(n)) => writeln!(out, "        values[{i}] = {n}.f;").unwrap(),
+                Some(Bounce::Param(_)) => {
+                    writeln!(out, "        values[{i}] = bounce{i};").unwrap()
+                }
+                None => (),
+            }
+        }
+        out.push_str("    }\n");
+    }
     if !p.published.is_empty() {
         out.push_str("    float observation(int i) const noexcept { return active >= 0 ? paths[active].dsp.observation(i) : 0.0f; }\n");
     }

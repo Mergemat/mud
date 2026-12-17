@@ -269,8 +269,9 @@ private:
         }
         // A bounce may override the live selection without changing the
         // host parameter, preset or automation lane.
-        if constexpr (offlineFactor != 0)
-            if (isNonRealtime()) values[offlineSelector] = float(offlineFactor);
+#ifdef MUD_OFFLINE_QUALITY
+        if (isNonRealtime()) Kernel::applyOffline(values.data());
+#endif
         auto* left = buffer.getWritePointer(0, offset);
         auto* right = getMainBusNumInputChannels() > 1 ? buffer.getWritePointer(1, offset) : nullptr;
 #ifdef MUD_SIDECHAIN

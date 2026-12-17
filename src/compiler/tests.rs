@@ -420,7 +420,7 @@ fn oversampling_contract() {
         "oversample 2; spectral 128 { mask=1; }",
         "spectral 256 { mask=1; } oversample 1;",
     ] {
-        rejects(&patch(body), "OVERSAMPLE");
+        assert!(compile_str(&patch(body)).is_ok());
     }
     rejects(
         &patch("oversample 2Hz; process { output=input; }"),
@@ -1212,13 +1212,11 @@ fn pipe_is_syntax_for_the_same_calls() {
         "EXPR_LIMIT",
     );
     rejects(&source("input").replace("tame 512", "tame 321"), "FFT_SIZE");
-    rejects(
-        &source("input |> tame").replace(
-            "process {",
-            "param q:Choice = Off {Off=1, High=4}; oversample q; process {",
-        ),
-        "OVERSAMPLE",
+    let live = source("input |> tame").replace(
+        "process {",
+        "param q:Choice = Off {Off=1, High=4}; oversample q; process {",
     );
+    assert_eq!(compile_str(&live).unwrap().latency_samples, 512 + 72);
 }
 
 #[test]
@@ -1370,11 +1368,92 @@ template<class K, int Delay> void impulse() {
 }
 int main(){
     impulse<parallel::Kernel,656>();impulse<series::Kernel,656>();
-    static_assert(fixed::Kernel::latencySamples == 128);
+    static_assert(fixed::Kernel::latencySamples == 192);
     fixed::Kernel k;k.prepare(48000);float mono[512]{1.f};
     k.process(mono,nullptr,512,nullptr);
-    assert(std::max_element(mono,mono+512)-mono==128);
+    assert(std::max_element(mono,mono+512)-mono==192);
 }
 "#,
+    );
+}
+
+#[test]
+fn spectral_quality_contract() {
+    let header = "param window:Choice=Small {Small=128,Large=512}; param density:Choice=Mid {Mid=4,Deep=16};";
+    for (decl, code) in [
+        ("spectral 2048 overlap 2", "FFT_OVERLAP"),
+        ("spectral window overlap 32", "FFT_OVERLAP"),
+        ("spectral window overlap density spread", "FFT_OVERLAP"),
+        ("spectral density", "FFT_SIZE"),
+        ("spectral window offline 256", "FFT_SIZE"),
+        ("spectral window offline density", "FFT_SIZE"),
+        (
+            "spectral window overlap density offline ghost",
+            "FFT_OVERLAP",
+        ),
+        ("oversample 32; spectral 8192", "FFT_SIZE"),
+    ] {
+        rejects(&patch(&format!("{header} {decl} {{mask=1;}}")), code);
+    }
+    // At 32x this graph fits on a single path, but a density switch
+    // can briefly run two paths at 32x, each with 16 overlaps.
+    let ops = " + magnitude".repeat(48);
+    let body = format!(
+        "oversample 32; spectral 256 overlap 16 {{ let a=1{ops}; let b=a{ops}; mask=b{ops}; }}"
+    );
+    compile_str(&patch(&body)).unwrap();
+    rejects(
+        &patch(&format!(
+            "{header} {}",
+            body.replace("overlap 16", "overlap density")
+        )),
+        "WORK_LIMIT",
+    );
+    let example = compile(Path::new("examples/LumenQuality.mud")).unwrap();
+    let stage = &example.spectral_stages[0];
+    assert_eq!(
+        (example.latency_samples, stage.fft_size, stage.hop_samples),
+        (4296, 2048, 512)
+    );
+    assert_eq!(example.offline_quality.len(), 3);
+    assert_eq!(stage.overlap_param.as_deref(), Some("density"));
+}
+
+#[test]
+fn live_spectral_quality_is_aligned_and_allocation_free() {
+    let controls = r#"
+        param rate:Choice=Off {Off=1,Double=2,Quad=4};
+        param window:Choice=Short {Short=256,Long=1024};
+        param density:Choice=Slow {Slow=4,Medium=8,Fast=16};
+        param bounce:Choice=Long {Short=256,Long=1024};
+        oversample rate offline 4;
+    "#;
+    let fixture = |body: &str| patch(&format!("{controls} {body}"));
+    check_native(
+        [
+            (
+                "uniform",
+                fixture(
+                    "spectral window offline bounce overlap density offline 16 spread { mask=1; }",
+                ),
+            ),
+            (
+                "mixed",
+                fixture(
+                    "spectral effect window overlap density {mask=1;} process {output=lerp(input,input |> effect,0.75);}",
+                ),
+            ),
+            (
+                "clocked",
+                fixture("spectral window overlap density {mask=(resolution/1000Hz)+(hop/100ms);}"),
+            ),
+            (
+                "onlyfft",
+                patch(
+                    "param win: Choice=Short {Short=256,Long=1024}; spectral win overlap 8 {mask=1;}",
+                ),
+            ),
+        ],
+        include_str!("spectral_quality_tests.inc"),
     );
 }

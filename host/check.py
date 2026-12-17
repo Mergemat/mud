@@ -143,7 +143,7 @@ def check(args):
            "Invalid MUD product name or code")
     latency = meta["latency_samples"]
     params = meta["params"]
-    ensure(isinstance(params, list) and len(params) <= 256 and isinstance(latency, int) and 0 <= latency <= 8448,
+    ensure(isinstance(params, list) and len(params) <= 256 and isinstance(latency, int) and 0 <= latency <= 135247,
            "Invalid MUD parameters or latency")
     bpm = getattr(args, "bpm", 120.0)
     ensure(1 <= bpm <= 1000, "Expected 1..1000 BPM")

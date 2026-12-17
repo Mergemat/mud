@@ -9,11 +9,12 @@ private:
         float pending[4][64] {};
         unsigned cursor = 0;
 
-        void start(double rate, int factor) noexcept {
-            dsp.prepare(rate, factor);
+        void start(double rate, Quality target) noexcept {
+            dsp.start(rate, target);
+            const int factor = dsp.factor;
             const int delay = factor == 1 ? 0 : 80 - 32 / factor;
-            before = (latencySamples - delay) / 2;
-            after = latencySamples - delay - before;
+            before = (firDelay - delay) / 2;
+            after = firDelay - delay - before;
             std::memset(pending, 0, sizeof(pending));
             cursor = 0;
         }
@@ -74,6 +75,7 @@ public:
     }
     void prepare(double hz) {
         rate = std::isfinite(hz) && hz >= 1 && hz <= 768000 ? hz : 48000;
+        for (auto& path : paths) path.dsp.allocate();
         fade = std::max(64, int(rate * 0.005 + 0.5));
         reset();
     }
@@ -102,8 +104,7 @@ public:
             }
             lastTap = tap;
         }
-        const int target = requested(params);
-        if (params && !std::isfinite(params[selector])) ++faults;
+        const auto target = requested(params);
         if (active < 0) {
             active = 0;
             paths[0].start(rate, target);
@@ -119,7 +120,7 @@ public:
             auto& next = paths[1-active];
             // Coalesce rapid edits. A new request never truncates a fade
             // or requires a third live processor.
-            if (progress < 0 && target != current.dsp.factor) {
+            if (progress < 0 && target != current.dsp.mode) {
                 next.start(rate, target);
                 next.dsp.resume(current.dsp);
 #ifdef MUD_AUX_INPUT

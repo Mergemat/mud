@@ -200,12 +200,13 @@ fn spread_stage(out: &mut String, p: &Program, forward: &str, hop: &str) {
     names[0] = "Stereo".into();
     // The overlap ring keeps running as usual. Adding at the cursor of the
     // final slice shifts every contribution by the same number of samples.
-    out.push_str(r#"            constexpr int spacing = (latencySamples - Spectral::n) / 8;
-            static_assert(spacing >= 1 && (spacing & (spacing - 1)) == 0 && 8*spacing < Spectral::hop);
+    out.push_str(
+        r#"            const int spacing = sp.spacing;
             if (sp.cursor & (spacing - 1)) continue;
-            const int stage = (sp.cursor & (Spectral::hop - 1)) / spacing;
+            const int stage = (sp.cursor & (sp.hop - 1)) / spacing;
             if (stage == 0) {
-"#);
+"#,
+    );
     out.push_str(hop);
     writeln!(out, "                {forward}").unwrap();
     writeln!(out, "                pending = {{{}}};", names.join(", ")).unwrap();
@@ -219,8 +220,8 @@ fn spread_stage(out: &mut String, p: &Program, forward: &str, hop: &str) {
                 active = false;
                 continue;
             }
-            const int firstBin = (stage - 1) * Spectral::bins / 7;
-            const int endBin = stage * Spectral::bins / 7;
+            const int firstBin = (stage - 1) * sp.bins / 7;
+            const int endBin = stage * sp.bins / 7;
 "#,
     );
     // A value snapshot outside the bin loop avoids aliasing member writes.
@@ -235,7 +236,7 @@ fn spread_stage(out: &mut String, p: &Program, forward: &str, hop: &str) {
     out.push_str("            for (int k = firstBin; k < endBin; ++k) {\n");
 }
 
-fn spectral_storage(out: &mut String, p: &Program, linked: bool) {
+fn spectral_storage(out: &mut String, p: &Program, linked: bool, rates: &[usize]) {
     out.push_str("    struct BinState {\n");
     for (i, state) in p.states.iter().enumerate() {
         let initial = literal(state.ty, state.value);
@@ -247,8 +248,24 @@ fn spectral_storage(out: &mut String, p: &Program, linked: bool) {
         .unwrap();
     }
     out.push_str("    };\n");
-    writeln!(out, "    static constexpr int fftSize = {};", p.fft_size).unwrap();
+    let window = p.spectrum.as_ref().unwrap();
+    let sizes = window
+        .size
+        .choices
+        .iter()
+        .flat_map(|n| rates.iter().map(move |f| n * f))
+        .collect::<std::collections::BTreeSet<_>>();
     out.push_str(include_str!("spectral.inc"));
+    write!(
+        out,
+        "    using Spectral = TransformBank<{}",
+        p.window_delay() * rates.last().unwrap()
+    )
+    .unwrap();
+    for n in sizes {
+        write!(out, ", {n}").unwrap();
+    }
+    out.push_str(">;\n    Spectral sp;\n");
     if linked {
         out.push_str(linked::GUARD);
     }
@@ -290,11 +307,13 @@ fn functions(out: &mut String, p: &Program) {
         )
         .unwrap();
         if f.uses_bins {
-            out.push_str(r#"        [[maybe_unused]] const float resolution = sampleRate / float(Spectral::n);
-        [[maybe_unused]] const float hopMs = float(Spectral::hop) * 1000.0f / sampleRate;
+            out.push_str(
+                r#"        [[maybe_unused]] const float resolution = sampleRate / float(sp.n);
+        [[maybe_unused]] const float hopMs = float(sp.hop) * 1000.0f / sampleRate;
         [[maybe_unused]] const auto& current = sp.source[k].channel[c];
         [[maybe_unused]] const auto& opposite = sp.source[k].channel[oppositeIndex];
-"#);
+"#,
+            );
         }
         for inst in &f.body {
             instruction(out, "        ", inst, p);
@@ -309,8 +328,8 @@ fn spectral_frame(out: &mut String, p: &Program, linked: bool, controls: &str, h
             const auto delayed = sp.advance(dryL, Stereo ? clean(right[frame]) : dryL);
             audio[0][frame] = clean(delayed.r);
             if constexpr (Stereo) audio[1][frame] = clean(delayed.i);
-            [[maybe_unused]] const float resolution = sampleRate / float(Spectral::n);
-            [[maybe_unused]] const float hopMs = float(Spectral::hop) * 1000.0f / sampleRate;
+            [[maybe_unused]] const float resolution = sampleRate / float(sp.n);
+            [[maybe_unused]] const float hopMs = float(sp.hop) * 1000.0f / sampleRate;
 "#,
     );
     out.push_str(controls);
@@ -329,7 +348,7 @@ fn spectral_frame(out: &mut String, p: &Program, linked: bool, controls: &str, h
         .unwrap();
         out.push_str(
             r#"            constexpr bool stereo = Stereo;
-            for (int k = 0; k < Spectral::bins; ++k) {
+            for (int k = 0; k < sp.bins; ++k) {
 "#,
         );
     }
@@ -377,7 +396,7 @@ fn spectral_frame(out: &mut String, p: &Program, linked: bool, controls: &str, h
 pub(super) fn kernel(p: &Program) -> String {
     let linked = linked::eligible(p);
     let mut out = String::with_capacity(PRELUDE.len() + 4000 + p.body.len() * 100);
-    let dynamic = p.selector.is_some();
+    let dynamic = p.dynamic();
     if p.sidechain {
         out.push_str("#define MUD_AUX_INPUT 1\n");
     }
@@ -408,7 +427,7 @@ pub(super) fn kernel(p: &Program) -> String {
         }
     }
     if p.fft_size != 0 {
-        spectral_storage(&mut out, p, linked);
+        spectral_storage(&mut out, p, linked, &p.factors());
     } else {
         for (i, state) in p.states.iter().enumerate() {
             writeln!(out, "    {} s{i}[2]{{}};", ctype(state.ty)).unwrap();
@@ -436,8 +455,8 @@ pub(super) fn kernel(p: &Program) -> String {
             "parameter(params ? params[{i}] : {0:e}f, {1:e}f, {2:e}f, {0:e}f)",
             param.default, param.min, param.max
         );
-        let target = if p.selector == Some(i) {
-            "float(factor)".to_owned()
+        let target = if p.settings.contains_key(&i) {
+            format!("float(mode.q{i})")
         } else {
             quality::snapped(param, target)
         };
@@ -475,11 +494,21 @@ pub(super) fn kernel(p: &Program) -> String {
         out.push_str(include_str!("oversample.inc"));
     }
     out.push_str("public:\n");
+    out.push_str("    void allocate() {\n");
+    if p.fft_size > 0 {
+        out.push_str("        sp.prepare();\n");
+    }
+    stages::prepare(&mut out, p);
+    out.push_str("    }\n");
     if dynamic {
         quality::voice(&mut out, p);
-        out.push_str("    void prepare(double rate, int selected) {\n        factor = selected;");
+        let factor = p
+            .selector
+            .map(|i| format!("mode.q{i}"))
+            .unwrap_or_else(|| p.oversample.to_string());
+        writeln!(out,"    void start(double rate, Quality selected) noexcept {{\n        mode = selected; factor = {factor};").unwrap();
     } else {
-        out.push_str("    void prepare(double rate) {");
+        out.push_str("    void prepare(double rate) {\n        allocate();");
     }
     out.push_str(r#"
         ready = false;
@@ -490,10 +519,7 @@ pub(super) fn kernel(p: &Program) -> String {
     } else if p.oversample > 1 {
         out.push_str("        sampleRate *= osFactor;\n");
     }
-    if p.fft_size > 0 {
-        out.push_str("        sp.prepare();\n");
-    }
-    stages::prepare(&mut out, p);
+    stages::configure(&mut out, p);
     for (i, duration) in p.buffers.iter().enumerate() {
         writeln!(
             out,
@@ -583,8 +609,8 @@ pub(super) fn kernel(p: &Program) -> String {
 }};"#,
     )
     .unwrap();
-    if let Some(i) = p.selector {
-        quality::wrapper(&mut out, p, i);
+    if dynamic {
+        quality::wrapper(&mut out, p);
     }
     out.push_str("} // namespace mud\n");
     if !p.published.is_empty() {

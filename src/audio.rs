@@ -408,6 +408,41 @@ pub enum Change {
     Midi(u8, f32),
 }
 pub type Event = (usize, Change);
+/// Render from the live preset without modifying it. Remap control automation
+/// as well as initial values. Each event reads the original source once.
+pub fn apply_offline(c: &Compiled, params: &mut [f32], events: &mut Vec<Event>) {
+    use crate::compiler::QualityValue;
+    if c.offline_quality.is_empty() {
+        return;
+    }
+    let index = |id: &str| c.params.iter().position(|p| p.id == id).unwrap();
+    let initial = params.to_vec();
+    let mut routes = Vec::new();
+    for (id, value) in &c.offline_quality {
+        let i = index(id);
+        params[i] = match value {
+            QualityValue::Fixed(n) => *n as f32,
+            QualityValue::Param(source) => {
+                let j = index(source);
+                routes.push((j, i));
+                initial[j]
+            }
+        };
+    }
+    for event in std::mem::take(events) {
+        if let (at, Change::Control(i, v)) = event {
+            for &(source, target) in &routes {
+                if source == i {
+                    events.push((at, Change::Control(target, v)));
+                }
+            }
+            if c.offline_quality.contains_key(&c.params[i].id) {
+                continue;
+            }
+        }
+        events.push(event);
+    }
+}
 pub fn events(c: &Compiled, raw: &[String], audio: &Audio) -> Result<Vec<Event>> {
     let mut events = Vec::new();
     for item in raw {
