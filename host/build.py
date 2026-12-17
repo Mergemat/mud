@@ -55,6 +55,30 @@ def install_headers(source, build):
             os.replace(temp, dest)
 
 
+def vendor_name(meta):
+    # Also guard the direct build driver when given external metadata.
+    vendor = meta.get("vendor", "Wave")
+    if not (isinstance(vendor, str) and vendor.isascii() and 1 <= len(vendor) <= 63 and
+            vendor == vendor.strip() and any(c.isalnum() for c in vendor) and
+            all(c.isalnum() or c in " ._+-&'()" for c in vendor)):
+        raise ValueError("Invalid Wave vendor name")
+    return vendor
+
+
+def check_vendor(bundle, vendor, name):
+    if bundle.suffix == ".component":
+        info = plistlib.loads((bundle / "Contents/Info.plist").read_bytes())
+        names = [item.get("name") for item in info.get("AudioComponents", [])]
+        if names != [f"{vendor}: {name}"]:
+            raise ValueError("Unexpected AU vendor or name. Rebuild the effect.")
+    elif bundle.suffix == ".vst3":
+        # JUCE writes trailing commas, which strict JSON rejects.
+        text = (bundle / "Contents/Resources/moduleinfo.json").read_text()
+        vendors = re.findall(r'"Vendor"\s*:\s*"([^"]*)"', text)
+        if not vendors or any(v != vendor for v in vendors):
+            raise ValueError("Unexpected VST3 vendor. Rebuild the effect.")
+
+
 def fingerprint(generated, metadata=None):
     # Only identities go into the signed bundles. metadata.json itself can
     # contain absolute source paths and is never packaged.
@@ -66,6 +90,7 @@ def fingerprint(generated, metadata=None):
     metadata = metadata or generated / "metadata.json"
     if metadata.is_file():
         info = json.loads(metadata.read_text())
+        identity["vendor"] = vendor_name(info)
         for key in ("kernel_hash", "editor_hash"):
             if key in info:
                 if not re.fullmatch(r"[0-9a-f]{64}", str(info[key])):
@@ -81,6 +106,8 @@ def package(build, args, run):
     # Fingerprint the copies actually used by Ninja. If a caller replaced
     # its exported files during compilation, never sign them as this build.
     receipt = fingerprint(build / "generated", args.generated / "metadata.json")
+    if receipt.get("vendor", "Wave") != args.vendor:
+        raise ValueError("Vendor changed during packaging. Rebuild the effect.")
     for header, key in HEADERS:
         if receipt.get(key) != hashlib.sha256((args.generated / header).read_bytes()).hexdigest():
             raise ValueError(f"{header} changed during packaging. Rebuild the effect.")
@@ -102,6 +129,7 @@ def package(build, args, run):
                     raise ValueError(f"Refusing to replace unrelated path {dest}")
         for name, kind in zip(names, FORMATS.values()):
             run("ditto", artifacts / kind / name, stage / name)
+            check_vendor(stage / name, args.vendor, args.name)
             record = stage / name / RECEIPT
             record.parent.mkdir(parents=True, exist_ok=True)
             record.write_text(json.dumps(receipt, sort_keys=True) + "\n")
@@ -133,7 +161,7 @@ def configure(build, args, run):
         import share
     config, objects = share.sdk(JUCE, NATIVE, run)
     manifest = build / "configuration.txt"
-    inputs = (HERE, JUCE, args.name, args.code, config, sys.executable,
+    inputs = (HERE, JUCE, args.name, args.code, args.vendor, config, sys.executable,
               hashlib.sha256((HERE / "CMakeLists.txt").read_bytes()).hexdigest(),
               hashlib.sha256((HERE / "share.py").read_bytes()).hexdigest())
     stamp = "\n".join(map(str, inputs)) + "\n"
@@ -149,7 +177,7 @@ def configure(build, args, run):
     run("cmake", "-S", HERE, "-B", build, "-G", "Ninja",
         "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_OSX_DEPLOYMENT_TARGET=12.0",
         f"-DJUCE_DIR={config}", f"-DWAVE_SHARED={objects}", f"-DWAVE_PYTHON={sys.executable}",
-        f"-DWAVE_NAME={args.name}", f"-DWAVE_CODE={args.code}")
+        f"-DWAVE_NAME={args.name}", f"-DWAVE_CODE={args.code}", f"-DWAVE_VENDOR:STRING={args.vendor}")
     manifest.write_text(stamp)
 
 
@@ -191,6 +219,8 @@ def main():
                 raise ValueError("\n".join(tail) + f"\nNative build failed. See {log_path}") from None
 
         if args.mode == "package":
+            metadata = args.generated / "metadata.json"
+            args.vendor = vendor_name(json.loads(metadata.read_text())) if metadata.is_file() else "Wave"
             install_headers(args.generated, build)
             os.environ.setdefault("CMAKE_BUILD_PARALLEL_LEVEL", os.environ.get("WAVE_JOBS", "6"))
             configure(build, args, run)

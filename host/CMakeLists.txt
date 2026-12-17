@@ -13,8 +13,13 @@ if(WAVE_SHARED)
 else()
     add_subdirectory("${WAVE_JUCE}" juce EXCLUDE_FROM_ALL)
 endif()
+# Only the display name changes. AU and VST3 identities must survive a rebrand.
+if(NOT DEFINED WAVE_VENDOR)
+    set(WAVE_VENDOR "Wave")
+endif()
+# Inherit the name so even JUCE option names (e.g. FORMATS) work as brands.
+set_property(DIRECTORY PROPERTY JUCE_COMPANY_NAME "${WAVE_VENDOR}")
 juce_add_plugin(WaveProduct
-    COMPANY_NAME "Wave"
     BUNDLE_ID "dev.wavelang.fx.${WAVE_CODE}"
     PLUGIN_MANUFACTURER_CODE Wave
     PLUGIN_CODE "${WAVE_CODE}"

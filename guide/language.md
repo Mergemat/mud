@@ -17,6 +17,8 @@ plugin Level "Wlvl" {
 
 `wave init Glow` creates a folder. `wave init` uses the current one. An empty project gets bare gain, `AGENTS.md`, `.agents/skills/wave/SKILL.md` and a `.gitignore` for `out/` and `dist/`. Run `wave audition Glow.wave` inside Glow. For an editable UI, see `wave guide ui`.
 
+`wave init Glow --vendor "My Studio"` sets the VST3 and AU creator. To change it, edit `wave.json` beside the entry file, e.g. `{"vendor":"My Studio"}`. Missing file defaults to Wave. Use 1–63 ASCII characters, including a letter or digit. Internal spaces and `._+-&'()` are allowed. Rebuild, replace installed copies and rescan. Plugin IDs stay stable.
+
 Existing files stay untouched. In a folder with one `.wave` file Wave checks and reuses it. With multiple files use `wave init --name Glow` to select `Glow.wave`. Use `wave new` for individual files.
 
 ## Plugin codes

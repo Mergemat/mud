@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 fn help(name: &str) -> (&'static str, &'static str) {
     match name {
         "init" => (
-            "[DIR] [--name Glow] [--code Wglw]",
-            "Start here or create a directory. Writes a bare gain effect, AGENTS.md, .agents/skills/wave/SKILL.md and .gitignore. Reuses a single .wave file. With several, select its stem using --name. Existing files are kept. Paths in created and kept are relative to the project. For one new file use wave new.",
+            "[DIR] [--name Glow] [--code Wglw] [--vendor NAME]",
+            "Start here or create a directory. Writes a bare gain effect, wave.json (vendor defaults to Wave), AGENTS.md, .agents/skills/wave/SKILL.md and .gitignore. Reuses a single .wave file. With several, select its stem using --name. Existing files are kept. Paths in created and kept are relative to the project. For one new file use wave new.",
         ),
         "new" => (
             "Name.wave [--code Wabc] | wave new View.html | wave new Strip.html --transport",
@@ -48,7 +48,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "build" => (
             "FILE [--out dist]",
-            "macOS arm64. Run wave doctor once. If plugin_deps is false run wave setup. Outputs locally signed .vst3, .component (AUv2), .app. Does not install or register. Files in products, elapsed seconds in seconds. Keep code and parameter IDs stable.",
+            "macOS arm64. Run wave doctor once. If plugin_deps is false run wave setup. Outputs locally signed .vst3, .component (AUv2), .app. Does not install or register. Files in products, elapsed seconds in seconds. Set the creator in wave.json beside FILE. See wave guide vendor. Keep code and parameter IDs stable.",
         ),
         "spectrum" => (
             "WAV --against dry.wav --fft 8192 --plot peaks.png",

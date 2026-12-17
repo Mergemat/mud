@@ -15,9 +15,9 @@ import tempfile
 import time
 
 if __package__:
-    from .build import HEADERS, HERE, JUCE, NATIVE, RECEIPT, TOOLS, fingerprint, locked
+    from .build import HEADERS, HERE, JUCE, NATIVE, RECEIPT, TOOLS, check_vendor, fingerprint, locked
 else:
-    from build import HEADERS, HERE, JUCE, NATIVE, RECEIPT, TOOLS, fingerprint, locked
+    from build import HEADERS, HERE, JUCE, NATIVE, RECEIPT, TOOLS, check_vendor, fingerprint, locked
 
 
 def ensure(condition, message):
@@ -73,6 +73,7 @@ def product(out, fmt, name, code, identity):
     signed = subprocess.run(["/usr/bin/codesign", "--verify", "--strict", bundle],
                             capture_output=True, timeout=20)
     ensure(signed.returncode == 0, f"{bundle.name} failed signature verification. Rebuild the effect.")
+    vendor = identity.get("vendor", "Wave")
     receipt = bundle / RECEIPT
     checked = False
     if receipt.exists():
@@ -80,12 +81,14 @@ def product(out, fmt, name, code, identity):
         ensure(isinstance(saved, dict) and saved.get("version") == 1 and
                all(re.fullmatch(r"[0-9a-f]{64}", str(saved.get(k))) for _, k in HEADERS),
                f"Invalid receipt in {bundle.name}")
+        ensure(saved.get("vendor", "Wave") == vendor, f"Stale vendor in {bundle.name}. Rebuild the effect.")
         for key, kind in (("kernel_hash", "DSP"), ("kernel_sha256", "DSP"), ("editor_hash", "editor"),
                           ("plugin_sha256", "parameters or editor")):
             if key in saved and key in identity:
                 ensure(saved[key] == identity[key], f"Stale {kind} in {bundle.name}. Rebuild the effect.")
         checked = all(k in saved and k in identity for k in ("kernel_sha256", "plugin_sha256")) or (
             all(k in saved and k in identity for k in ("kernel_hash", "editor_hash")))
+    check_vendor(bundle, vendor, name)
     job = {"binary": str(exe), "target": str(bundle)}
     if fmt == "au":
         components = info.get("AudioComponents", [])
@@ -147,6 +150,7 @@ def check(args):
     if editor:
         job.update(editor_reference=str(editor.resolve(strict=True)))
     identity = fingerprint(args.metadata.parent, args.metadata)
+    job["vendor"] = identity["vendor"]
     out = args.out.resolve()
     for ext in ("vst3", "component"):
         bundle = out / f"{name}.{ext}"

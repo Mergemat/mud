@@ -66,6 +66,9 @@ enum Action {
         /// Four-character host ID for a new effect. Existing IDs stay fixed
         #[arg(long)]
         code: Option<String>,
+        /// Creator shown by plugin browsers. Stored in wave.json
+        #[arg(long)]
+        vendor: Option<String>,
     },
     /// Create a bare processor (.wave) or editable, unstyled view (.html)
     New {
@@ -656,7 +659,12 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             }
             experiments::sweep(args)?
         }
-        Init { dir, name, code } => project::init(dir, name.as_deref(), code.as_deref())?,
+        Init {
+            dir,
+            name,
+            code,
+            vendor,
+        } => project::init(dir, name.as_deref(), code.as_deref(), vendor.as_deref())?,
         New {
             file,
             code,
@@ -685,10 +693,14 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             )?;
             json!({"message":"Native build dependencies ready. Run wave build FILE."})
         }
-        Check { file, others } if others.is_empty() => checked(&compiler::compile(file)?),
+        Check { file, others } if others.is_empty() => {
+            project::vendor(file)?;
+            checked(&compiler::compile(file)?)
+        }
         Check { file, others } => {
             let paths = std::iter::once(file).chain(others);
             for path in paths.clone() {
+                project::vendor(path)?;
                 display.protect_input(path)?;
             }
             compiler::check_collection(paths.map(PathBuf::as_path))?;
@@ -698,7 +710,7 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             let c = compiler::compile(file)?;
             match symbol {
                 Some(name) => query::definition(&c, name)?,
-                None => query::metadata(&c)?,
+                None => query::metadata(&c, &project::vendor(file)?)?,
             }
         }
         Symbols { file, query } => {
@@ -726,11 +738,15 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
         } => query::edit(file, symbol, expr, *apply, expect.as_deref())?,
         Emit { file, out } => {
             let c = compiler::compile(file)?;
-            product::emit(&c, out)?;
+            product::emit(&c, out, &project::vendor(file)?)?;
             json!({"name":c.name,"dir":out,"files":["kernel.hpp","metadata.json","plugin.hpp","editor.html"]})
         }
-        Build { file, out } => product::build(&compiler::compile(file)?, out)?,
-        Validate { file, options } => product::validate(&compiler::compile(file)?, options)?,
+        Build { file, out } => {
+            product::build(&compiler::compile(file)?, out, &project::vendor(file)?)?
+        }
+        Validate { file, options } => {
+            product::validate(&compiler::compile(file)?, options, &project::vendor(file)?)?
+        }
 
         Ui { file, out } => {
             let c = compiler::compile(file)?;
@@ -760,7 +776,14 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
                 protect(p, out)?;
                 display.protect_input(p)?;
             }
-            product::web(&c, out, input, *bpm, transport.as_deref())?
+            product::web(
+                &c,
+                &project::vendor(file)?,
+                out,
+                input,
+                *bpm,
+                transport.as_deref(),
+            )?
         }
         Snapshot {
             file,

@@ -1,6 +1,8 @@
 """End-to-end validation tests for the macOS release CLI and local JUCE SDK."""
 import json
 import os
+import plistlib
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -114,6 +116,28 @@ class ValidateTests(unittest.TestCase):
             else:
                 self.assertIsNone(view["parameter"])
         return report
+
+    def test_vendor_changes_browser_labels_and_preserves_session_ids(self):
+        config = self.work / "wave.json"
+        self.addCleanup(config.unlink, missing_ok=True)
+        ids = []
+        for vendor in ("Wave", "North & South Audio"):
+            if vendor != "Wave":
+                config.write_text(json.dumps({"vendor": vendor}))
+                self.cli("validate", self.file, "--out", self.out, failure="Stale vendor")
+            self.build(SILENT)
+            self.verified(0, 0, embedded=True)
+            au = plistlib.loads((self.out / "_Silent.component/Contents/Info.plist").read_bytes())
+            component = au["AudioComponents"][0]
+            self.assertEqual(component["name"], f"{vendor}: _Silent")
+            vst = self.out / "_Silent.vst3/Contents"
+            module = (vst / "Resources/moduleinfo.json").read_text()
+            self.assertEqual(set(re.findall(r'"Vendor"\s*:\s*"([^"]+)"', module)), {vendor})
+            ids.append((au["CFBundleIdentifier"], component["type"], component["manufacturer"],
+                        component["subtype"], component["factoryFunction"],
+                        plistlib.loads((vst / "Info.plist").read_bytes())["CFBundleIdentifier"],
+                        re.findall(r'"CID"\s*:\s*"([^"]+)"', module)))
+        self.assertEqual(ids[0], ids[1])
 
     def test_zero_controls_and_staged_resources(self):
         self.build(SILENT)

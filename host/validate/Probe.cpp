@@ -65,7 +65,7 @@ void registerLocalAU(const var& job) {
     auto code = job["code"].toString();
     require(code.length() == 4, "Invalid AU code");
     AudioComponentDescription id {kAudioUnitType_Effect, ByteOrder::bigEndianInt(code.toRawUTF8()), 'Wave', 0, 0};
-    auto name = ("Wave: " + job["name"].toString()).toCFString();
+    auto name = (job["vendor"].toString() + ": " + job["name"].toString()).toCFString();
     auto local = AudioComponentRegister(&id, name, int(job["version"]), factory);
     CFRelease(name);
     require(local && AudioComponentFindNext(nullptr, &id) == local, "Could not select the process-local AU");
@@ -205,7 +205,7 @@ void validate(const var& job, DynamicObject& result) {
     format.findAllTypesForFile(found, job["target"].toString());
     require(found.size() == 1, "Expected a single loadable effect");
     const auto& desc = *found[0];
-    require(desc.name == job["name"].toString() && desc.manufacturerName == "Wave" && !desc.isInstrument,
+    require(desc.name == job["name"].toString() && desc.manufacturerName == job["vendor"].toString() && !desc.isInstrument,
             "Unexpected effect " + desc.manufacturerName + " " + desc.name);
 
     TestClock clock(job.hasProperty("bpm") ? static_cast<double>(job["bpm"]) : 120.0);

@@ -298,7 +298,12 @@ pub fn format(action: &Action, v: &Value) -> String {
             _ => details(v, usize::MAX),
         },
         Init { .. } => {
-            let mut lines = vec![format!("{}  {}", path(&v["source"]), s("code"))];
+            let mut lines = vec![format!(
+                "{}  {}  {}",
+                path(&v["source"]),
+                s("code"),
+                s("vendor")
+            )];
             for key in ["created", "kept"] {
                 let paths = array(&v[key]);
                 if !paths.is_empty() {
@@ -337,6 +342,9 @@ pub fn format(action: &Action, v: &Value) -> String {
         }
         Inspect { symbol: None, .. } => {
             let mut out = format!("{}  {}", s("name"), s("code"));
+            if v["vendor"] != crate::project::DEFAULT_VENDOR {
+                let _ = write!(out, "  vendor {}", s("vendor"));
+            }
             if v["latency_samples"].as_u64().unwrap_or(0) > 0 {
                 if v["oversample"].as_u64().is_some_and(|n| n > 1) {
                     let _ = write!(

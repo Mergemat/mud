@@ -134,10 +134,10 @@ fn adapter(c: &Compiled, page: &str) -> Result<String> {
     Ok(code)
 }
 
-pub fn emit(c: &Compiled, dir: &Path) -> Result<()> {
+pub fn emit(c: &Compiled, dir: &Path, vendor: &str) -> Result<()> {
     let html = editor(c)?;
     write_file(&dir.join("plugin.hpp"), adapter(c, &html)?)?;
-    let mut model = crate::query::metadata(c)?;
+    let mut model = crate::query::metadata(c, vendor)?;
     model["editor_hash"] = json!(blake3::hash(html.as_bytes()).to_hex().as_str());
     write_file(&dir.join("editor.html"), html)?;
     write_file(&dir.join("kernel.hpp"), &c.header)?;
@@ -148,7 +148,7 @@ pub fn emit(c: &Compiled, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn build(c: &Compiled, out: &Path) -> Result<Value> {
+pub fn build(c: &Compiled, out: &Path, vendor: &str) -> Result<Value> {
     let now = Instant::now();
     let tools = sdk::toolchain()?;
     ensure!(
@@ -160,7 +160,7 @@ pub fn build(c: &Compiled, out: &Path) -> Result<Value> {
     fs::create_dir_all(out)?;
     let out = out.canonicalize()?;
     let gen_dir = tempfile::tempdir()?;
-    emit(c, gen_dir.path())?;
+    emit(c, gen_dir.path(), vendor)?;
     let resources = Resources::native(&c.name, &c.code)?;
     command_output(
         Command::new(resources.file("scripts/build-plugin.sh"))
@@ -190,13 +190,14 @@ fn demo_loop() -> Result<Audio> {
 
 pub fn web(
     c: &Compiled,
+    vendor: &str,
     out: &Path,
     inputs: &[PathBuf],
     bpm: Option<f64>,
     transport: Option<&Path>,
 ) -> Result<Value> {
     let tmp = tempfile::tempdir()?;
-    emit(c, tmp.path())?;
+    emit(c, tmp.path(), vendor)?;
     let model = tmp.path().join("metadata.json");
     let mut schema: Value = serde_json::from_slice(&fs::read(&model)?)?;
     if let Some(tempo) = bpm {
@@ -686,7 +687,7 @@ pub struct Validation {
 /// Exercise the actual bundles in separate, process-local hosts. Inputs and
 /// references are generated in Rust, including the same untrimmed latency a
 /// DAW receives. No component installation or audio device is needed.
-pub fn validate(c: &Compiled, settings: &Validation) -> Result<Value> {
+pub fn validate(c: &Compiled, settings: &Validation, vendor: &str) -> Result<Value> {
     let out = &settings.out;
     let web = settings.web.as_deref();
     let bpm = settings.bpm;
@@ -713,7 +714,7 @@ pub fn validate(c: &Compiled, settings: &Validation) -> Result<Value> {
     }
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path();
-    emit(c, dir)?;
+    emit(c, dir, vendor)?;
     let mut signal = Audio::generate("demo", 0.5, 48000, 1000., 0.4, 1)?;
     let noise = Audio::generate("noise", 0.5, 48000, 1000., 0.02, 723)?;
     for (ch, data) in [&mut signal.left, &mut signal.right]

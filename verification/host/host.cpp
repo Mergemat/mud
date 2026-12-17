@@ -117,7 +117,7 @@ static void loadLocalAU(const var& job)
     check(code.length() == 4, "Expected a four-character AU subtype");
     const auto subtype = ByteOrder::bigEndianInt(code.toRawUTF8());
     const AudioComponentDescription d{ kAudioUnitType_Effect, subtype, 'Wave', 0, 0 };
-    auto name = ("Wave: " + job["name"].toString()).toCFString();
+    auto name = (job["vendor"].toString() + ": " + job["name"].toString()).toCFString();
     const auto component = AudioComponentRegister(&d, name, int(job["version"]), factory);
     CFRelease(name);
     check(component && AudioComponentFindNext(nullptr, &d) == component,
@@ -140,7 +140,7 @@ static PluginDescription discover(AudioPluginFormat& format, const var& job)
     check(found.size() == 1, "Expected exactly one loadable effect at " + target
           + (target.startsWith("AudioUnit:") ? " (check AU registration)" : ""));
     const auto& desc = *found[0];
-    check(desc.name == job["name"].toString() && desc.manufacturerName == "Wave" && !desc.isInstrument,
+    check(desc.name == job["name"].toString() && desc.manufacturerName == job["vendor"].toString() && !desc.isInstrument,
           "Wrong effect: " + desc.manufacturerName + " " + desc.name);
     return desc;
 }

@@ -79,6 +79,48 @@ fn validate_name(name: &str) -> Result<()> {
     Ok(())
 }
 
+pub const DEFAULT_VENDOR: &str = "Wave";
+pub const CONFIG: &str = "wave.json";
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct Config {
+    vendor: String,
+}
+
+// The display name travels through JUCE, CMake, the AU "vendor: name"
+// separator and fixed-size VST3 fields. It is never used to derive IDs.
+fn validate_vendor(name: &str) -> Result<()> {
+    ensure!(
+        !name.is_empty()
+            && name.len() <= 63
+            && name.trim() == name
+            && name.chars().any(|c| c.is_ascii_alphanumeric())
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || " ._+-&'()".contains(c)),
+        "invalid vendor in wave.json. Use 1–63 ASCII characters with letters or digits. Also allowed are internal spaces and ._+-&'()"
+    );
+    Ok(())
+}
+
+fn read_config(path: &Path) -> Result<Config> {
+    let bytes = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    let config: Config =
+        serde_json::from_slice(&bytes).with_context(|| format!("invalid {}", path.display()))?;
+    validate_vendor(&config.vendor)?;
+    Ok(config)
+}
+
+pub fn vendor(entry: &Path) -> Result<String> {
+    let path = entry.with_file_name(CONFIG);
+    if exists(&path, false)? {
+        Ok(read_config(&path)?.vendor)
+    } else {
+        Ok(DEFAULT_VENDOR.into())
+    }
+}
+
 const SKILL_PATH: &str = ".agents/skills/wave/SKILL.md";
 const SKILL: &str = include_str!("../guide/SKILL.md");
 
@@ -130,7 +172,12 @@ fn default_name(dir: &Path) -> String {
     }
 }
 
-pub fn init(dir: &Path, name: Option<&str>, code: Option<&str>) -> Result<Value> {
+pub fn init(
+    dir: &Path,
+    name: Option<&str>,
+    code: Option<&str>,
+    vendor: Option<&str>,
+) -> Result<Value> {
     ensure!(!dir.as_os_str().is_empty(), "provide a project directory");
     ensure!(dir.to_str().is_some(), "use a UTF-8 directory name");
     let present = exists(dir, true)?;
@@ -186,6 +233,23 @@ pub fn init(dir: &Path, name: Option<&str>, code: Option<&str>) -> Result<Value>
         (stem, id, Some(source))
     };
 
+    let config_path = dir.join(CONFIG);
+    let config = if exists(&config_path, false)? {
+        let existing = read_config(&config_path)?;
+        ensure!(
+            vendor.is_none_or(|v| v == existing.vendor),
+            "{} already exists. Edit its vendor field to change the creator.",
+            config_path.display()
+        );
+        existing
+    } else {
+        let vendor = vendor.unwrap_or(DEFAULT_VENDOR);
+        validate_vendor(vendor)?;
+        Config {
+            vendor: vendor.to_owned(),
+        }
+    };
+    let config_json = serde_json::to_string_pretty(&config)? + "\n";
     let agents = format!(
         "# {plugin}\n\nEdit `{file}`. Keep the plugin code and parameter IDs stable for session recall.\n\n\
          For DSP, editor, measurement or packaging work, follow the [Wave skill]({SKILL_PATH}). \
@@ -203,6 +267,7 @@ pub fn init(dir: &Path, name: Option<&str>, code: Option<&str>) -> Result<Value>
         exists(&dir.join(parent), true)?;
     }
     for (rel, body) in [
+        (CONFIG, config_json.as_str()),
         ("AGENTS.md", agents.as_str()),
         (SKILL_PATH, SKILL),
         (".gitignore", "/out/\n/dist/\n"),
@@ -236,7 +301,7 @@ pub fn init(dir: &Path, name: Option<&str>, code: Option<&str>) -> Result<Value>
     let created: Vec<_> = create.iter().map(|(path, _)| *path).collect();
     Ok(
         json!({"directory":dir,"source":source,"name":plugin,"code":id,
-        "created":created,"kept":kept,"next":next}),
+        "vendor":config.vendor,"created":created,"kept":kept,"next":next}),
     )
 }
 

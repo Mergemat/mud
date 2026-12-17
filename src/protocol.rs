@@ -885,6 +885,11 @@ impl Display {
         }
         if let Some(p) = &self.save {
             ensure!(
+                !p.file_name()
+                    .is_some_and(|f| f.eq_ignore_ascii_case(crate::project::CONFIG)),
+                "wave.json is reserved for project settings. Save results to a different file"
+            );
+            ensure!(
                 p.extension().is_some_and(|e| e == "json"),
                 "--save requires a .json path"
             );
@@ -1196,6 +1201,7 @@ fn dispatch(method: &str, p: &Value) -> Result<Value> {
         ),
         "check" | "inspect" | "symbols" | "graph" => {
             let file = p["path"].as_str().map(Path::new);
+            let vendor = file.map(crate::project::vendor).transpose()?;
             let c = match (file, p["source"].as_str()) {
                 (Some(path), Some(source)) => compiler::compile_overlay(path, source)?,
                 (Some(path), None) => compiler::compile(path)?,
@@ -1210,7 +1216,10 @@ fn dispatch(method: &str, p: &Value) -> Result<Value> {
                     if let Some(id) = p["symbol"].as_str() {
                         query::definition_from(&c, id, file, p["source"].as_str())?
                     } else {
-                        query::metadata(&c)?
+                        query::metadata(
+                            &c,
+                            vendor.as_deref().unwrap_or(crate::project::DEFAULT_VENDOR),
+                        )?
                     }
                 }
             };

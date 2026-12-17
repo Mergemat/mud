@@ -92,7 +92,13 @@ fn init_creates_a_local_workflow_with_the_bare_new_processor() {
     let skill = ".agents/skills/wave/SKILL.md";
     assert_eq!(
         r["created"],
-        json!(["SoftClip.wave", "AGENTS.md", skill, ".gitignore"])
+        json!([
+            "SoftClip.wave",
+            "wave.json",
+            "AGENTS.md",
+            skill,
+            ".gitignore"
+        ])
     );
     assert_eq!(r["kept"], json!([]));
     let instructions = fs::read_to_string(d.join("AGENTS.md")).unwrap();
@@ -120,6 +126,74 @@ fn init_creates_a_local_workflow_with_the_bare_new_processor() {
     );
     assert!(plain(&d, &["guide", "init"]).contains("wave init Glow"));
     assert!(plain(&d, &["describe", "init"]).contains(skill));
+}
+
+#[test]
+fn vendor_is_local_to_the_entry_and_separate_from_processor_identity() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let project = root.join("Glow");
+    let config = project.join("wave.json");
+    let inspect = [
+        "inspect",
+        "Glow/Glow.wave",
+        "--fields",
+        "vendor,code,kernel_hash",
+    ];
+    ok(root, &["new", "Glow/Glow.wave", "--code", "Glo1"]);
+    fs::write(root.join("wave.json"), r#"{"vendor":"Parent"}"#).unwrap();
+    let initial = ok(root, &inspect);
+    assert_eq!(initial["vendor"], "Wave");
+    let vendor = "North & South Audio";
+    assert_eq!(
+        ok(root, &["init", "Glow", "--vendor", vendor])["vendor"],
+        vendor
+    );
+    assert_eq!(ok(root, &inspect)["vendor"], vendor);
+    assert_eq!(ok(&project, &["init"])["vendor"], vendor);
+    fail(&project, &["init", "--vendor", "Other"]);
+    fail(&project, &["check", "Glow.wave", "--save", "wave.json"]);
+    assert_eq!(ok(root, &inspect)["vendor"], vendor);
+    fs::write(&config, r#"{"vendor":"Other"}"#).unwrap();
+    ok(root, &["emit", "Glow/Glow.wave", "--out", "gen"]);
+    let meta: Value =
+        serde_json::from_slice(&fs::read(root.join("gen/metadata.json")).unwrap()).unwrap();
+    assert_eq!(meta["vendor"], "Other");
+    assert_eq!(meta["code"], "Glo1");
+    assert_eq!(meta["kernel_hash"], initial["kernel_hash"]);
+    assert!(plain(root, &["guide", "vendor"]).contains("wave.json"));
+}
+
+#[test]
+fn invalid_vendor_never_silently_falls_back_or_partially_initializes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for name in [
+        "",
+        " bad",
+        "A:B",
+        "two\nlines",
+        "a;b",
+        "a/b",
+        "München",
+        &"x".repeat(64),
+    ] {
+        fail(root, &["init", "Glow", "--vendor", name]);
+        assert!(!root.join("Glow").exists());
+    }
+    ok(root, &["new", "Glow.wave"]);
+    for bad in ["{", r#"{"vender":"X"}"#, r#"{"vendor":"A:B"}"#] {
+        fs::write(root.join("wave.json"), bad).unwrap();
+        for cmd in ["check", "inspect", "build"] {
+            assert!(
+                fail(root, &[cmd, "Glow.wave"])
+                    .to_string()
+                    .contains("wave.json")
+            );
+        }
+        fail(root, &["init"]);
+        assert!(!root.join("AGENTS.md").exists());
+    }
 }
 
 #[test]

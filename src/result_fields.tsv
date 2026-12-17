@@ -98,14 +98,14 @@ harmonics	object[]	-	harmonics
 harmonics	text	-	channel
 harmonics	text	--plot	plot
 harmonics	value	-	alias_candidate_dbc summary.strongest_alias
-init	text	-	code directory name next source
+init	text	-	code directory name next source vendor
 init	text[]	-	created kept
 inspect	array[]	-	symbols.deps
 inspect	number	-	fft_size latency_samples oversample param_count symbol_count tail_seconds
 inspect	number	symbol	byte_end byte_start column end_column end_line expr_end expr_start line
 inspect	number[]	-	params.default params.max params.min params.smooth_ms symbols.byte_end symbols.byte_start symbols.column symbols.end_column symbols.end_line symbols.line
 inspect	object[]	-	params symbols
-inspect	text	-	code kernel_hash name view
+inspect	text	-	code kernel_hash name vendor view
 inspect	text	symbol	expression file kind source type
 inspect	text[]	-	observations params.id params.unit symbols.file symbols.kind symbols.name symbols.type
 inspect	text[]	symbol	deps

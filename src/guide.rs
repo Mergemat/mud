@@ -84,7 +84,8 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
         "meters" | "meter" | "analyzer" | "visualizer" | "scope" => "Meters",
         "analysis" | "levels" | "level" | "lufs" | "loudness" => "Loudness",
         "air" | "passband" | "harshness" => "Bands",
-        "workspace" | "project" | "agents.md" => "Init",
+        "workspace" | "project" | "agents.md" | "vendor" | "creator" | "manufacturer"
+        | "ableton" => "Init",
         "lowpass" | "highpass" | "low-pass" | "high-pass" => "Filters",
         "impulse" | "noise" | "stereo-noise" | "sine" | "demo" => "Signals",
         "assert" | "assertion" | "test windows" | "side_peak" | "mid_peak" => "Assertions",

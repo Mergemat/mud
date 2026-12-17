@@ -106,7 +106,7 @@ def sdk(source, native, run):
 # These definitions vary with the product. Their values stay in the actual
 # preprocessor command and in its digest whenever they affect this source.
 IDENTITY = frozenset("AAXIdentifier ARADocumentArchiveID ARAFactoryID AUExportPrefix "
-                     "AUExportPrefixQuoted CFBundleIdentifier Desc Name PluginCode".split())
+                     "AUExportPrefixQuoted CFBundleIdentifier Desc Manufacturer Name PluginCode".split())
 
 
 def eligible(modules, cmd):

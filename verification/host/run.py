@@ -146,7 +146,7 @@ def binary(bundle):
     return info, executable, hashlib.sha256(executable.read_bytes()).hexdigest()
 
 
-def target(args, fmt):
+def target(args, fmt, vendor):
     if fmt == "vst3":
         bundle = args.dist / f"{args.plugin}.vst3"
         _, exe, digest = binary(bundle)
@@ -162,6 +162,8 @@ def target(args, fmt):
     component, = info["AudioComponents"]
     if (component["type"], component["subtype"], component["manufacturer"]) != ("aufx", args.code, "Wave"):
         raise ValueError(f"Wrong AU identity in {bundle}")
+    if component["name"] != f"{vendor}: {args.plugin}":
+        raise ValueError(f"Wrong AU vendor or name in {bundle}")
     spec = {"target": f"AudioUnit:Effects/aufx,{args.code},Wave", "binary": str(exe), "sha256": digest,
             "au_mode": "process-local" if args.local_au else "registered"}
     if args.local_au:
@@ -194,6 +196,7 @@ def run(args, report):
                   macos=platform.mac_ver()[0], arch=platform.machine(),
                   edited={key: value for key, *_, value in args.params}, targets={}, tests=[])
     controls, info = parameters(args)
+    vendor = info.get("vendor", "Wave")
     (out / "inspect.json").write_text(json.dumps(info, indent=2) + "\n")
     report["source_kernel_hash"] = info.get("kernel_hash")
     report["reference_sha256"] = hashlib.sha256(args.wave.read_bytes()).hexdigest()
@@ -201,7 +204,7 @@ def run(args, report):
     ids = {}
     for fmt in formats:
         try:
-            report["targets"][fmt] = target(args, fmt)
+            report["targets"][fmt] = target(args, fmt, vendor)
         except (OSError, ValueError, KeyError, plistlib.InvalidFileException) as e:
             report["errors"].append(f"{fmt}: {e}")
     if not report["targets"]:
@@ -217,7 +220,7 @@ def run(args, report):
                     expected_latency=args.latency, transparent=args.plugin == "Trace", minimum_is_dry=args.plugin != "Ember")
         for fmt, spec in report["targets"].items():
             try:
-                result = probe(folder / fmt, dict(case, **spec, name=args.plugin, parameters=controls))
+                result = probe(folder / fmt, dict(case, **spec, name=args.plugin, vendor=vendor, parameters=controls))
                 if "error" not in result and result["host_ids"] != ids.setdefault(fmt, result["host_ids"]):
                     result["error"] = "Host IDs changed between processes"
             except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as e:

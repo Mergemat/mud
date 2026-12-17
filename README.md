@@ -34,7 +34,15 @@ wave audition Glow.wave
 wave bench Glow.wave --block 128 --automate
 ```
 
-`wave init` uses the current directory when you omit the path. It writes a bare gain processor, a short `AGENTS.md`, the [authoring skill](guide/SKILL.md) at `.agents/skills/wave/SKILL.md` and a `.gitignore` for `out/` and `dist/`. Existing files are preserved. The processor name comes from the folder (`soft-clip` becomes `SoftClip`). Override it with `--name`. If one `.wave` file exists, Wave reuses it. With multiple files, select the entry with `--name Glow`.
+`wave init` uses the current directory when you omit the path. It writes a bare gain processor, `wave.json`, a short `AGENTS.md`, the [authoring skill](guide/SKILL.md) at `.agents/skills/wave/SKILL.md` and a `.gitignore` for `out/` and `dist/`. Existing files are preserved. The processor name comes from the folder (`soft-clip` becomes `SoftClip`). Override it with `--name`. If one `.wave` file exists, Wave reuses it. With multiple files, select the entry with `--name Glow`.
+
+To group plugins under your own name in Ableton Live, start with `wave init Glow --vendor "My Studio"`. For an existing project, create or edit `wave.json` next to the entry `.wave` file.
+
+```json
+{"vendor":"My Studio"}
+```
+
+This sets the VST3 and AU creator for every entry in that directory. With no config, Wave uses `Wave`. Run `wave inspect Glow.wave --fields vendor` to check. After changing the name, rebuild, replace the installed plugins and rescan in your DAW. Keep the plugin code unchanged for session recall. See `wave guide vendor` for name limits.
 
 `wave new` creates individual files. Edit `Glow.wave` to change the sound. `wave new View.html` gives you a separate, unstyled view. Add `view "View.html";` inside the plugin to use it. `wave guide api` describes parameter gestures and full-rate stereo analysis.
 
