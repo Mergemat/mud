@@ -3,13 +3,61 @@
 use anyhow::{Result, bail, ensure};
 use serde_json::{Value, json};
 
-const BOOK: &[(&str, &str)] = &[
-    ("language.md", include_str!("../guide/language.md")),
-    ("spectral.md", include_str!("../guide/spectral.md")),
-    ("views.md", include_str!("../guide/views.md")),
-    ("audio.md", include_str!("../guide/audio.md")),
-    ("products.md", include_str!("../guide/products.md")),
+use clap::CommandFactory;
+
+// One manifest for topic discovery, CLI answers and the website. Commands
+// come from clap and the short structured answers retain their JSON fields.
+const QUICK: &[&str] = &[
+    "start", "syntax", "dsp", "spectral", "ui", "audio", "host", "agent",
 ];
+#[derive(Clone, Copy)]
+enum Kind {
+    Manual(&'static str, &'static str),
+    Short,
+    Commands,
+}
+use Kind::*;
+macro_rules! manual {
+    ($id:literal, $name:literal) => {
+        (
+            $id,
+            $name,
+            Manual(
+                concat!($id, ".md"),
+                include_str!(concat!("../guide/", $id, ".md")),
+            ),
+        )
+    };
+}
+const CHAPTERS: &[(&str, &str, Kind)] = &[
+    manual!("start", "Your first plugin"),
+    manual!("agents", "Working with agents"),
+    manual!("language", "Language"),
+    manual!("spectral", "Spectral DSP"),
+    manual!("views", "Native editors"),
+    manual!("audio", "Audio lab"),
+    manual!("products", "Build and validate"),
+    ("commands", "CLI commands", Commands),
+    ("quick", "Quick reference", Short),
+    manual!("html", "HTML editors"),
+];
+
+fn command_names() -> Vec<String> {
+    crate::Cli::command()
+        .get_subcommands()
+        .map(|c| match c.get_name() {
+            "skill" => "guide".to_owned(),
+            name => name.to_owned(),
+        })
+        .collect()
+}
+
+fn pages() -> impl Iterator<Item = (&'static str, &'static str)> {
+    CHAPTERS.iter().filter_map(|&(_, _, kind)| match kind {
+        Manual(file, body) => Some((file, body)),
+        _ => None,
+    })
+}
 
 fn sections(page: &str) -> impl Iterator<Item = (&str, &str)> {
     page.split("\n## ").skip(1).filter_map(|chunk| {
@@ -69,22 +117,32 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
         (2..=96).contains(&key.len()),
         "use mud guide topics to find a term"
     );
-    if key == "topics" || key == "list" {
-        let index = BOOK
-            .iter()
-            .map(|(name, doc)| {
-                format!(
-                    "{}  {}",
-                    name.trim_end_matches(".md"),
-                    sections(doc)
-                        .map(|(title, _)| index_term(title))
-                        .collect::<Vec<_>>()
-                        .join(",")
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        return Ok(json!({"text":index}));
+    if key == "book" {
+        return book();
+    }
+    if key == "topics" || key == "list" || key.ends_with("-topics") {
+        let chapter = key.strip_suffix("-topics");
+        let mut lines = Vec::new();
+        for &(id, title, kind) in CHAPTERS {
+            if chapter.is_some_and(|c| c != id) {
+                continue;
+            }
+            let names = match kind {
+                Manual(_, doc) => sections(doc)
+                    .map(|(topic, _)| index_term(topic))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                Kind::Short => QUICK.join(", "),
+                Kind::Commands => command_names().join(", "),
+            };
+            if chapter.is_some() {
+                lines.push(format!("{title}  {names}"));
+            } else {
+                lines.push(format!("mud guide {id}-topics  {title}"));
+            }
+        }
+        ensure!(!lines.is_empty(), "unknown chapter. Try mud guide topics");
+        return Ok(json!({"text":lines.join("\n")}));
     }
     // Common notation and terminology. Resolve to a heading, keeping the
     // actual reference in the same Markdown the installed skill links to.
@@ -126,7 +184,13 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
         "aria" | "accessibility" | "keys" | "dblclick" | "aria-label" => "Controls",
         "code" | "codes" | "plugin code" | "plugin id" | "identity" | "bundle" => "Plugin codes",
         "mud.values" | "values" | "subscribe" => "MUD.subscribe",
-        "meters" | "meter" | "analyzer" | "visualizer" | "scope" => "Meters",
+        "meters" | "level meter" | "peak meter" => "Meter",
+        "analyzer" | "visualizer" | "scope" => "Signals UI",
+        "mud.onspectrum" => "MUD.onSpectrum",
+        "html meter" => "HTML meters",
+        "first" | "quickstart" | "tutorial" | "first plugin" => "Make a processor",
+        "install" => "Install on Apple Silicon",
+        "agents" => "Start with the sound",
         "analysis" | "levels" | "level" | "lufs" | "loudness" => "Loudness",
         "air" | "passband" | "harshness" => "Bands",
         "workspace" | "project" | "agents.md" | "vendor" | "creator" | "manufacturer"
@@ -160,7 +224,7 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
     };
     let mut best = None;
     let mut priority = 0;
-    for (source, doc) in BOOK {
+    for (source, doc) in pages() {
         for (topic, text) in sections(doc) {
             let rank = score(topic, text, preferred);
             if rank > priority {
@@ -188,12 +252,60 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
     Ok(json!({"source":source,"topic":topic,"text":text}))
 }
 
+// Only an explicit full export serializes the entire manual. Plain output
+// is the chapter index, so guide discovery never prints the whole book.
+fn book() -> Result<Value> {
+    let mut chapters = Vec::new();
+    for &(id, title, kind) in CHAPTERS {
+        let mut rows = Vec::new();
+        let mut add = |heading: &str, command: String, text: &str, format: &str| {
+            rows.push(json!({"title":heading,"command":command,"text":text,"format":format}));
+        };
+        match kind {
+            Manual(_, doc) => {
+                for (heading, text) in sections(doc) {
+                    let key = heading.to_ascii_lowercase().replace(' ', "-");
+                    add(heading, format!("mud guide {key}"), text, "markdown");
+                }
+            }
+            Short => {
+                for &key in QUICK {
+                    let action = crate::Action::Skill {
+                        topic: Some(key.into()),
+                    };
+                    let text = crate::text::format(&action, &crate::query::skill(Some(key))?);
+                    add(key, format!("mud guide {key}"), &text, "plain");
+                }
+            }
+            Commands => {
+                for name in command_names() {
+                    let data = crate::describe::command_help(&name)?;
+                    add(
+                        &name,
+                        format!("mud describe {name}"),
+                        data["text"].as_str().unwrap(),
+                        "command",
+                    );
+                }
+            }
+        }
+        let source = match kind {
+            Manual(file, _) => Some(file),
+            _ => None,
+        };
+        chapters.push(json!({"id":id,"title":title,"source":source,"sections":rows}));
+    }
+    Ok(
+        json!({"text":lookup("topics")?["text"], "chapters":chapters, "version":env!("CARGO_PKG_VERSION")}),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn checked_examples_and_command_answers() {
-        for (source, doc) in BOOK {
+        for (source, doc) in pages() {
             for (topic, text) in sections(doc) {
                 for chunk in text.split("```mud\n").skip(1) {
                     let (code, _) = chunk.split_once("```").unwrap();
@@ -201,11 +313,33 @@ mod tests {
                         format!(
                             "plugin Example \"Wtst\" {{ {code} spectral 512 {{ mask = linked(bin - 2); }} }}"
                         )
+                    } else if code.starts_with("process {") {
+                        format!(
+                            "plugin Glow \"Glw1\" {{ param amount: Float = 1 in 0..1; {code} }}"
+                        )
                     } else {
                         code.to_owned()
                     };
-                    mud::compiler::compile_str(&code)
-                        .unwrap_or_else(|e| panic!("{source} {topic}: {e:?}"));
+                    if code.contains("view \"View.mudx\";") {
+                        let dir = tempfile::tempdir().unwrap();
+                        let file = dir.path().join("Level.mud");
+                        let view = lookup("meter").unwrap();
+                        let markup = view["text"]
+                            .as_str()
+                            .unwrap()
+                            .split("```mudx\n")
+                            .nth(1)
+                            .unwrap()
+                            .split("```")
+                            .next()
+                            .unwrap();
+                        std::fs::write(&file, code).unwrap();
+                        std::fs::write(dir.path().join("View.mudx"), markup).unwrap();
+                        mud::compiler::compile(&file).unwrap();
+                    } else {
+                        mud::compiler::compile_str(&code)
+                            .unwrap_or_else(|e| panic!("{source} {topic}: {e:?}"));
+                    }
                 }
             }
         }
@@ -226,12 +360,12 @@ mod tests {
     #[test]
     fn each_reference_is_unique_balanced_and_fits_the_wire_budget() {
         let mut titles = std::collections::HashSet::new();
-        for (page, doc) in BOOK {
+        for (page, doc) in pages() {
             for (topic, text) in sections(doc) {
                 assert!(titles.insert(topic), "{topic}");
                 assert_eq!(text.matches("\x60\x60\x60").count() % 2, 0, "{topic}");
                 let mut data = lookup(topic).unwrap();
-                assert_eq!(data["source"], *page);
+                assert_eq!(data["source"], page);
                 assert_eq!(lookup(index_term(topic)).unwrap()["topic"], topic);
                 assert_eq!(data["text"], text);
                 data["ok"] = json!(true);

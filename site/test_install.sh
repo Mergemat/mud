@@ -22,10 +22,13 @@ mud init Glow
 cd Glow
 test -s .agents/skills/mud/SKILL.md
 mud check Sound.mud
-python3 - "$root/site/start.md" <<'PY'
+mud guide book --json --full | cmp - "$site/guide.json"
+mud guide meter | cmp - "$site/guide/meter.md"
+python3 - <<'PY'
 from pathlib import Path
-import sys
-block = Path(sys.argv[1]).read_text().split('```mud\n')[1].split('```')[0]
+import subprocess
+topic = subprocess.check_output(["mud","guide","make-a-processor"],text=True)
+block = topic.split('```mud\n')[1].split('```')[0]
 p = Path('Sound.mud')
 p.write_text(p.read_text().split('    process')[0]+'    oversample 4;\n'+block+'}\n')
 PY

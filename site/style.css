@@ -136,3 +136,8 @@ dialog .bar:last-child{border-top:1px solid #fff2;border-bottom:none}
 }
 @media(max-width:375px){.source svg{display:none}#choose button{padding:6px 8px}nav{gap:12px}.hint{margin-left:4%}.hint span{font-size:13px}#bypass{font-size:12px}.plots{font-size:14px}.plots button{padding-inline:8px}}
 @media(prefers-reduced-motion:reduce){:root{scroll-behavior:auto}*{transition:none!important}}
+
+nav .github{display:inline-flex;align-items:center;gap:3px}
+nav .github svg{width:.9em;height:.9em}
+@media(max-width:720px){nav .github svg{display:none}nav .playlink{display:none}}
+@media(max-width:480px){nav a[href$="#toolkit"]{display:none}nav .btn svg{display:none}nav .btn{padding:7px 10px}nav{gap:14px}}

@@ -66,7 +66,7 @@ with full results through the public command line.
 The view is an author-controlled document. It can draw a blank canvas,
 build controls from plain DOM elements, render a shader or supply its own
 graphics framework. MUD does not style the document. Omitting the view
-provides plain controls. See [the API](../guide/views.md) and generate a
+provides plain controls. See [the API](../guide/html.md) and generate a
 project-specific type declaration with `mud ui Name.mud --out MUD.d.ts`.
 
 - Send gestures in parameter units. The bridge owns host normalization,
@@ -91,7 +91,7 @@ project-specific type declaration with `mud ui Name.mud --out MUD.d.ts`.
 - Code generation, native ABI, include layout, FFT scheduling, buffer
   offsets and resampling coefficients can change together. `emit` exists
   for inspection and integration. Generated headers are disposable.
-- The browser document depends on the [view API](../guide/views.md).
+- The browser document depends on the [view API](../guide/html.md).
   Packet formats, queue sizes, host thread callbacks and WebAssembly
   memory locations are private. New displays should use `onAudio` when
   they need different analysis from `onSpectrum`.

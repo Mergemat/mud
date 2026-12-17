@@ -141,7 +141,7 @@ async def exercise(client, root, live, all_tools):
     assert "audio" in await call("skill", topic="host")
     if live:
         guide = await call("skill", topic="MUD.onSpectrum")
-        assert guide["source"] == "views.md" and "2,049 bins" in guide["text"]
+        assert guide["source"] == "html.md" and "2,049 bins" in guide["text"]
     checked = await call("test", path=plugin)
     key = checked["stress"]["case"]
     stress = await call("test", path=plugin, fields=["stress.initial", "stress_peak"], replay=key)

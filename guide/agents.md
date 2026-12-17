@@ -1,7 +1,5 @@
 # Working with agents
 
-Give your coding agent a new folder, the installed `mud` command and the sound you’re after. It can read the same short guides you can.
-
 ## Start with the sound
 
 ```sh
@@ -9,11 +7,11 @@ mud init Drift
 cd Drift
 ```
 
-Open that folder in your agent and try this brief.
+Open the folder in your agent. The installed CLI supplies the manual. Try this brief.
 
 > Make a ghostly stereo delay that melts away. Keep the first repeat clear, then let each echo get darker. Give me a web player and a matched comparison on the demo loop.
 
-`mud init` writes an `AGENTS.md` and a local [skill](SKILL.md) at `.agents/skills/mud/SKILL.md`. The agent can work inside the project without a compiler checkout. Start in `Sound.mud` for DSP and `View.mudx` for the editor. Run `mud guide imports` to share controls and callbacks.
+`mud init` writes an `AGENTS.md` and a local skill at `.agents/skills/mud/SKILL.md`. The agent can work inside the project without a compiler checkout. Start in `Sound.mud` for DSP and `View.mudx` for the editor. Run `mud guide imports` to share controls and callbacks.
 
 ## Ask for evidence
 
@@ -29,7 +27,7 @@ Give the agent an audible goal, then ask it to save a short clip and check it. A
 
 ## Keep the context small
 
-Use `mud guide delay` for a single topic and `mud describe analyze peak` to discover output fields. Add `--fields` for exact values, `--json` for automation and `--save report.json` to keep full results outside the conversation.
+Use `mud guide TERM` for a single topic, such as `mud guide delay`, `mud guide meter` or `mud guide spectral-quality` and `mud describe analyze peak` to discover output fields. Add `--fields` for exact values, `--json` for automation and `--save report.json` to keep full results outside the conversation.
 
 ## MCP
 

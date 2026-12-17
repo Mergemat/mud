@@ -4,4 +4,4 @@
 
 Look up one topic at a time with `mud guide delay`, `mud guide meters` or `mud guide ui`. Use `mud describe COMMAND` for flags and result fields. Keep large measurements on disk with `--save` and select values with `--fields`.
 
-The [offline manual](index.md) has the same reference in full, about 11,500 tokens.
+Browse the [offline manual](index.md) by task or use `mud guide topics`.

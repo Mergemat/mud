@@ -63,34 +63,85 @@ def install(out, url):
     (out/'install.sh').write_text(render(read('install.sh'), HASH=sha, URL=shlex.quote(base+'/'+kit.name)))
     return html.escape('curl -fsSL '+shlex.quote(base+'/install.sh')+' | sh')
 
-def manual(cmd):
-    chapters = []
-    def add(name, label, body, group=''):
-        text = markdown.markdown(body, extensions=['fenced_code','toc','tables','sane_lists'],
-                                 extension_configs={'toc':{'separator':'-'}})
-        text = re.sub(r'<h1 id="[^"]*">','<h1>',text)
-        text = text.replace('<h2 id="','<h2 id="'+name+'-').replace('href="spectral.md"', 'href="#spectral"')
-        chapters.append((name, label, text, group))
-    add('start','Your first plugin',read('start.md'),'Getting started')
-    add('agents','Working with agents', read('agents.md'))
-    for name, label in [('language','Language'),('spectral','Spectral DSP'),('views','Custom interfaces'),
-                        ('audio','Audio lab'),('products','Build and validate')]:
-        add(name, label, (GUIDE/(name+'.md')).read_text(), 'Reference' if name=='language' else '')
-    names = mud('help').split('\n\n')[1].split()
-    text = ['# Command reference','Run `mud COMMAND --help` for all options and `mud describe COMMAND FIELD` to find a result path.']
-    for name in dict.fromkeys(names):
-        if not name.islower() or not name.isalpha():
-            continue
-        hint = json.loads(mud('describe',name,'--json','--full'))['text'].splitlines()
-        text.extend(['## '+name, hint[0], '```sh\n'+hint[1]+'\n```', *hint[2:]])
-    add('commands','CLI commands','\n\n'.join(text))
-    add('migration','From Wave', (ROOT/'docs/MIGRATION.md').read_text())
-    links = ''.join((f'<strong>{g}</strong>' if g else '')+f'<a href="#{name}">{label}</a>'
-                    for name,label,_,g in chapters)
-    articles = ''.join(f'<article id="{name}"'+('' if name=='start' else ' hidden')+'>'+body+'</article>'
-                       for name,_,body,_ in chapters)
-    block = f'<div class="bar"><pre><code id="install-cmd">{cmd}</code></pre><button class="copy" data-copy="install-cmd">Copy</button></div>'
-    return links, articles.replace('<p>@@INSTALL@@</p>',block)
+def manual(out, url):
+    """Render the shipped CLI's actual answers. Refuse stale inputs at release time."""
+    exported = mud('guide', 'book', '--json', '--full')
+    book = json.loads(exported)
+    chapters, articles, anchors = [], [], set()
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run([CLI, 'init', 'Glow'], check=True, cwd=tmp, stdout=subprocess.DEVNULL)
+        skill = (Path(tmp)/'Glow/.agents/skills/mud/SKILL.md').read_bytes()
+        if skill != (GUIDE/'SKILL.md').read_bytes():
+            raise ValueError('Stale embedded MUD skill. Rebuild the release CLI.')
+        (out/'SKILL.md').write_bytes(skill)
+    labels = {'start': 'Getting started', 'language': 'Reference', 'html': 'Optional'}
+    sources, paths = set(), set()
+    manual_url = (url.rstrip('/') if url else out.as_uri())
+    index = ['# MUD', '', 'Use one topic per request. Each link returns the matching CLI answer.', '']
+    for folder in ('guide', 'describe'):
+        (out/folder).mkdir(exist_ok=True)
+    for chapter in book['chapters']:
+        key, title = chapter['id'], html.escape(chapter['title'])
+        if chapter['source']:
+            sources.add(chapter['source'])
+            # The installer also includes offline Markdown. Compare only,
+            # never use those files to produce the website's topic content.
+            doc = (GUIDE / chapter['source']).read_text()
+            offline = [s.strip() for s in doc.split('\n## ')[1:]]
+            expected = [r['title']+'\n\n'+r['text'] for r in chapter['sections']]
+            if offline != expected:
+                raise ValueError(f'Stale CLI manual for {key}. Rebuild the release CLI.')
+        if key in labels:
+            chapters.append(f'<strong>{labels[key]}</strong>')
+        chapters.append(f'<a href="#{key}">{title}</a>')
+        hidden = '' if key=='start' else ' hidden'
+        articles.append(f'<article id="{key}"{hidden}><h1>{title}</h1>')
+        index.append('## '+title)
+        for row in chapter['sections']:
+            heading, cli, text = row['title'], row['command'], row['text']
+            if mud(*shlex.split(cli)[1:]).strip() != text.strip():
+                raise ValueError(f'Guide export differs from {cli}')
+            slug = re.sub('[^a-z0-9_ -]', '', heading.lower()).replace(' ', '-')
+            anchor = key+'-'+slug
+            if anchor in anchors:
+                raise ValueError(f'Duplicate manual anchor {anchor}')
+            anchors.add(anchor)
+            if row['format']=='markdown':
+                body = markdown.markdown(text,extensions=['fenced_code','tables','sane_lists'])
+            elif row['format']=='command':
+                lines = text.splitlines()
+                body = '<p>'+html.escape(lines[0])+'</p>'
+                if len(lines)>1:
+                    body += '<pre><code class="language-sh">'+html.escape(lines[1])+'</code></pre>'
+                for line in lines[2:]:
+                    body += '<p>'+html.escape(line)+'</p>'
+            else:
+                body = '<pre class="answer"><code>'+html.escape(text)+'</code></pre>'
+            _, action, term = shlex.split(cli)
+            if action not in ('guide', 'describe') or not re.fullmatch('[a-z0-9_.,-]+', term):
+                raise ValueError(f'Unsafe manual path for {cli}')
+            page = f'{action}/{term}.md'
+            if page in paths:
+                raise ValueError(f'Duplicate manual path {page}')
+            paths.add(page)
+            (out/page).write_text(text.strip()+'\n')
+            index.append(f'- [{heading}]({manual_url}/{page})')
+            metadata = html.escape(cli)
+            articles.append(f'<section data-command="{metadata}"><h2 id="{anchor}">{html.escape(heading)}</h2>'
+                            f'<div class="lookup"><code id="cmd-{anchor}">{metadata}</code>'
+                            f'<button data-copy="cmd-{anchor}" aria-label="Copy {metadata}">Copy</button><a href="{page}">Markdown</a></div>'
+                            f'{body}</section>')
+        articles.append('</article>')
+    expected = {p.name for p in GUIDE.glob("*.md")} - {"README.md","SKILL.md","index.md"}
+    if sources != expected:
+        raise ValueError(f'Unregistered manual pages: {expected ^ sources}')
+    (out/'guide.json').write_text(exported)
+    (out/'llms.txt').write_text('\n'.join(index)+'\n')
+    # Keep the HTML response small for text-only readers. The separate
+    # static script also works offline without fetch or a local server.
+    (out/'manual.js').write_text("document.getElementById('pages').innerHTML=" +
+                                 json.dumps(''.join(articles),ensure_ascii=False) + ';\n')
+    return ''.join(chapters)
 
 def waveform(page):
     data = array.array('f')
@@ -145,7 +196,6 @@ def main(out, url):
     out.mkdir(parents=True,exist_ok=True)
     for filename in ['style.css','main.js','mark.svg','docs.js','docs.css']:
         shutil.copyfile(HERE/filename,out/filename)
-    shutil.copyfile(GUIDE/'SKILL.md',out/'SKILL.md')
     shutil.copyfile(ROOT/'dist'/VSIX,out/VSIX)
     with zipfile.ZipFile(out/'MUD-examples.zip','w',compression=zipfile.ZIP_DEFLATED) as z:
         z.write(ROOT/'LICENSE', 'LICENSE')
@@ -160,9 +210,10 @@ def main(out, url):
         home='index.html' if docs else ''
         return f'''<nav class="wrap"><a class="home" aria-label="MUD home" href="index.html">{mark}{"MUD" if docs else ""}</a>
         <a class="playlink" href="{home}#play">Playground</a><a href="{home}#toolkit">Toolkit</a>
-        <a href="docs.html">Docs</a><a class="btn" href="{home}#install">Install {down}</a></nav>'''
-    links, articles = manual(cmd)
-    (out/'docs.html').write_text(render(read('docs.html'),NAV=nav(True),CHAPTERS=links,ARTICLES=articles))
+        <a href="docs.html">Docs</a><a class="github" href="https://github.com/Mergemat/mud" aria-label="GitHub repository">GitHub {arrow}</a><a class="btn" href="{home}#install">Install {down}</a></nav>'''
+    links = manual(out, url)
+    (out/'docs.html').write_text(render(read('docs.html'),NAV=nav(True),CHAPTERS=links))
+    mud("web", EXAMPLES/"Level.mud", "--out", out/"Level.html")
     demos = {}
     examples = [
         ('Parallax','Hit play. Drag the ribbon to bend time.',

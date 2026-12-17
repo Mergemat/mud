@@ -37,6 +37,7 @@ async function run(engine) {
   const fits=async()=>assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   try {
     await page.goto(production ? site : site+'index.html');
+    assert.equal(await page.getAttribute('nav .github','href'),'https://github.com/Mergemat/mud');
     if (production) assert.equal(await page.textContent('#curl'),'curl -fsSL '+site+'install.sh | sh');
     await ready();
     await page.waitForFunction(()=>document.querySelector('iframe').contentWindow.MUD?.name==='Parallax');
@@ -92,7 +93,23 @@ async function run(engine) {
     await page.locator('#install').scrollIntoViewIfNeeded();
     await shot('install');
     await page.goto(site+'docs.html');
+    await page.waitForSelector('#start-install-on-apple-silicon');
+    assert.equal(await page.getAttribute('nav .github','href'),'https://github.com/Mergemat/mud');
     await shot('docs');
+    await page.fill('#find','meter');
+    await page.press('#find','Enter');
+    await page.waitForSelector('#views-meter');
+    assert.equal(await page.locator('article section:visible').count(),1);
+    assert.equal(await page.getAttribute('section:visible .lookup a','href'),'guide/meter.md');
+    assert.equal(await page.getAttribute('section:visible .demo','href'),'Level.html');
+    await page.click('a[href="#start-knob-and-meter"]:visible');
+    await page.waitForSelector('#start-knob-and-meter');
+    await page.setViewportSize({width:390,height:820});
+    await page.selectOption('#pick select','#start-make-a-processor');
+    await page.waitForSelector('#start-make-a-processor');
+    await fits();
+    await shot('tutorial');
+    await page.setViewportSize({width:1300,height:860});
     await page.keyboard.press('/');
     await page.keyboard.type('oversampling');
     await page.click('#results a[href="#language-oversampling"]');

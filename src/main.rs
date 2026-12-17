@@ -85,7 +85,7 @@ enum Action {
         #[arg(long, conflicts_with_all = ["code","transport"])]
         library: bool,
     },
-    /// Read one topic, API or language term. Use guide topics for the index
+    /// Read one topic. Use guide topics for chapters or guide book --json --full to export
     #[command(visible_alias = "guide")]
     Skill { topic: Option<String> },
     /// Read a command's help or search its output paths, e.g. describe compare gain

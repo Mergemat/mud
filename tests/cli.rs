@@ -176,6 +176,7 @@ fn init_creates_a_local_workflow_with_the_bare_new_processor() {
     let instructions = fs::read_to_string(d.join("AGENTS.md")).unwrap();
     assert!(instructions.contains(skill) && instructions.contains("mud test Sound.mud"));
     assert!(instructions.len() < 512);
+    assert!(instructions.len() + fs::metadata(d.join(skill)).unwrap().len() as usize <= 1200);
     assert_eq!(
         fs::read_to_string(d.join(skill)).unwrap(),
         include_str!("../guide/SKILL.md")
@@ -2469,13 +2470,45 @@ fn compact_snapshot_preserves_css_size_and_can_skip_image_io() {
 }
 
 #[test]
+fn published_guide_matches_every_individual_lookup() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let export = ok(root, &["guide", "book", "--full"]);
+    let mut names = std::collections::HashSet::new();
+    for chapter in export["chapters"].as_array().unwrap() {
+        let index = format!("{}-topics", chapter["id"].as_str().unwrap());
+        let list = plain(root, &["guide", &index]);
+        assert!(list.len() < 1024 && !list.contains('…'));
+        for topic in chapter["sections"].as_array().unwrap() {
+            let command = topic["command"].as_str().unwrap();
+            assert!(names.insert(command), "{command}");
+            let args = command
+                .strip_prefix("mud ")
+                .unwrap()
+                .split_whitespace()
+                .collect::<Vec<_>>();
+            let answer = plain(root, &args);
+            assert_eq!(
+                answer.trim(),
+                topic["text"].as_str().unwrap().trim(),
+                "{command}"
+            );
+            assert!(answer.len() <= 1024, "{command}");
+        }
+    }
+    assert!(names.contains("mud guide meter") && names.contains("mud describe render"));
+    assert!(plain(root, &["guide", "book"]).len() < 512);
+}
+
+#[test]
 fn installed_guide_answers_without_opening_pages_or_generated_code() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     for (term, answer) in [
         ("MUD.onSpectrum", "2,049 bins"),
-        ("meter", "MUD.onSpectrum"),
-        ("scope", "mono trace"),
+        ("meter", "source={analysis.level}"),
+        ("html-meters", "MUD.onSpectrum"),
+        ("scope", "spectrum(input)"),
         ("analysis", "lufs"),
         ("air", "--bands"),
         ("tests", "--case"),

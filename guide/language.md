@@ -33,7 +33,7 @@ The plugin name is an ASCII identifier. Give each effect its own four-character 
 
 ## Input channels and taps
 
-For per-frequency control, use a [spectral block](spectral.md). In a sample processor, `process` runs for each frame, once per channel. `input` and `other` are the original samples on this channel and the opposite channel. In mono they are equal. `channel` is 0 or 1. `samplerate` is in Hz. `pi` and `tau` are constants. Assign one Float to `output`. A named `observe` binds a value like a let and makes it available to the renderer's `--tap` option.
+For per-frequency control, use a spectral block. See `mud guide spectral`. In a sample processor, `process` runs for each frame, once per channel. `input` and `other` are the original samples on this channel and the opposite channel. In mono they are equal. `channel` is 0 or 1. `samplerate` is in Hz. `pi` and `tau` are constants. Assign one Float to `output`. A named `observe` binds a value like a let and makes it available to the renderer's `--tap` option.
 
 ## State and smoothing
 

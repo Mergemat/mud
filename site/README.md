@@ -19,15 +19,27 @@ RUSTFLAGS="--remap-path-prefix=$HOME=/build --remap-path-prefix=$PWD=/mud -C str
 npm ci --prefix editors/vscode --omit=dev --ignore-scripts
 (
   cd editors/vscode
-  npx --yes @vscode/vsce@4.1.1 package --allow-missing-repository --skip-license \
+  npx --yes @vscode/vsce@4.1.1 package \
     --out ../../dist/mud-language-0.1.0.vsix
 )
 uv run site/build.py
 open dist/site/index.html
 ```
 
-The builder generates the manual from the first plugin walkthrough, agent
-guide, installed manuals, migration notes and the compiled command descriptions.
+## One manual
+
+Edit a topic in [guide](../guide/) and rebuild the CLI. A second-level
+heading starts one answer. Register new chapters in [the guide manifest](../src/guide.rs).
+Command reference entries come from the CLI itself. Keep short answers under
+1,024 bytes including their JSON envelope.
+
+The website renders `mud guide book --json --full` from the release binary
+that ships in its installer. A build fails if any section differs from
+the corresponding CLI lookup, an offline guide is stale or a chapter is
+missing. The same export produces `guide.json` and the individual Markdown
+answers linked from `llms.txt`. For instance, `guide/meter.md` contains
+the output of `mud guide meter`. Use a fresh output directory for releases.
+
 It runs `mud web` for the demos and `mud audition` for the measurements.
 The download contains the same binary, offline guides, VSIX and installer.
 The VSIX is also a separate download. The shell installer writes the CLI

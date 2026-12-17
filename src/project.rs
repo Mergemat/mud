@@ -310,10 +310,8 @@ pub fn init(
     };
     let manifest_text = toml::to_string(&config)?;
     let agents = format!(
-        "# {plugin}\n\nEdit `{file}`. Keep the plugin code and parameter IDs stable for session recall.\n\n\
-         For DSP, editor, measurement or packaging work, follow the [MUD skill]({SKILL_PATH}). \
-         Use `mud guide TERM` for one topic and `mud describe COMMAND FIELD` for result paths.\n\n\
-         After a sound change, run `mud test {file}` and `mud audition {file}`. Listen to the resulting `clip.wav`.\n"
+        "# {plugin}\n\nEdit `{file}` and run `mud test {file}`. Keep plugin and parameter IDs stable.\n\
+         For DSP, views and builds use [MUD]({SKILL_PATH}). Query one topic with `mud guide TERM`.\n"
     );
     let mut kept = vec![];
     let mut create = vec![];

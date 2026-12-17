@@ -184,7 +184,7 @@ pub fn edit(
 pub fn skill(topic: Option<&str>) -> Result<Value> {
     let data = match topic.unwrap_or("start") {
         "start" => {
-            json!({"language":"MUD 0.1 • typed stereo effects","flow":["init . --name Name","check Sound.mud","inspect Sound.mud","audition Sound.mud","test Sound.mud","build Sound.mud","validate Sound.mud"],"topics":["syntax","dsp","spectral","ui","audio","host","agent"],"hint":"Use mud guide TERM for one reference (e.g. delay or MUDX), guide topics for the index, describe COMMAND for flags. Use --json for machines. --fields a,b selects keys, --save FILE writes full results to disk, --full expands them. Tune tone gain with probe, parameter ranges with sweep and tails with decay. Build creates local AU, VST3 and standalone."})
+            json!({"language":"MUD 0.1 • typed stereo effects","flow":["init","check Sound.mud","test Sound.mud","audition Sound.mud"],"topics":["syntax","dsp","spectral","ui","audio","host","agent"],"hint":"mud guide first for a tutorial, meter for a knob and peak meter, topics for chapters. mud describe COMMAND FIELD finds result paths."})
         }
         "syntax" => {
             json!({"sample":include_str!("../examples/Filter.mud"),"types":"Float Hz ms dB Bool. 1s == 1000ms. // comments. No implicit unit coercion.","body":"param id \"Name\": T = default in min..max smooth 10ms; optional name, stable id. state id = 0; buffer id = 2s; fn f(x: Float) -> Float { return x; } process { let s = f(input); observe tap = s; output = s; }","files":"include \"relative.mud\"; view \"View.mudx\"; tail 3s; inside the plugin. Uppercase-first 4-character code."})
@@ -198,7 +198,7 @@ pub fn skill(topic: Option<&str>) -> Result<Value> {
         "ui" => {
             json!({
                 "default":"Native parameter inspector. No JS, React or WebKit.",
-                "custom":"Edit View.mudx. Use mud guide imports for modules. For standalone files add view \"View.mudx\"; to the plugin. Bind a gesture region to params.id. Its children define appearance. Use mud guide headless for gestures, mud guide style for styling and mud guide signal for plots. The engine owns measurements. Use mud guide MUDX, Canvas, components, actions and shader. Use rehearse for native input and recording. Generate editor types with mud ui FILE --out MUD.d.ts. Explicit .html projects use mud guide api.",
+                "custom":"Edit View.mudx. Use mud guide meter for a working binding or mud guide imports for modules. For standalone files add view \"View.mudx\"; to the plugin. Bind a gesture region to params.id. Its children define appearance. Use mud guide headless for gestures, mud guide style for styling and mud guide signal for plots. The engine owns measurements. Use mud guide MUDX, Canvas, components, actions and shader. Use rehearse for native input and recording. Generate editor types with mud ui FILE --out MUD.d.ts. Explicit .html projects use mud guide api.",
                 "test":["snapshot FILE --time 1.25 --out out/preview.png","build FILE","validate FILE --editor --capture out/native","web FILE --out out/audition.html"]
             })
         }
