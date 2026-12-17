@@ -93,6 +93,7 @@ pub(super) struct Program {
     pub offline: Option<usize>,
     pub params: Vec<Param>,
     pub observations: Vec<String>,
+    pub published: Vec<usize>,
     pub symbols: Vec<serde_json::Value>,
     pub states: Vec<Literal>,
     pub buffers: Vec<f32>,

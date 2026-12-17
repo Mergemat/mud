@@ -249,7 +249,7 @@
     if (graph !== audio || !playing || frame.transportId !== audio.transportId) return;
     // Values always come from the live bridge. A queued meter must never
     // rewind an edit that happened while it was in flight.
-    const packet = { values: mud.values, peak: frame.peak, scope: frame.scope };
+    const packet = { values: mud.values, peak: frame.peak, scope: frame.scope, observations: frame.observations };
     if (frame.analysis && audio.spectrum && frame.spectrumId === audio.spectrumId) {
       packet.analysis = { ...frame.analysis, discontinuity: audio.newHistory };
       audio.newHistory = false;
@@ -269,7 +269,7 @@
     play.querySelector('span').textContent = value ? 'Pause' : 'Play';
     setSpectrum(value && !!host.spectrumActive);
     if (!value && host) host.receive({ values: mud.values, peak: [0, 0],
-      scope: Array(256).fill(0), analysis: null });
+      scope: Array(256).fill(0), observations: [], analysis: null });
   }
 
   function dispose() {

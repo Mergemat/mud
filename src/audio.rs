@@ -502,8 +502,25 @@ impl Instance<'_> {
         &mut self,
         audio: &mut Audio,
         pass: Pass<'_>,
-        mut side: Option<Audio>,
+        side: Option<Audio>,
     ) -> Result<f64> {
+        self.render_tracking(audio, pass, side, &[], &mut Vec::new())
+    }
+    /// Snapshot scalar observations at display boundaries, without storing
+    /// per-sample channels or rendering the processor a second time.
+    pub fn render_tracking(
+        &mut self,
+        audio: &mut Audio,
+        pass: Pass<'_>,
+        mut side: Option<Audio>,
+        checkpoints: &[usize],
+        scalar_frames: &mut Vec<Vec<f32>>,
+    ) -> Result<f64> {
+        let slots = if checkpoints.is_empty() {
+            0
+        } else {
+            self.read_observations(&mut [])
+        };
         let Pass {
             mut params,
             block,
@@ -565,6 +582,13 @@ impl Instance<'_> {
             let end = (start + block)
                 .min(audio.frames())
                 .min(events.get(next).map_or(usize::MAX, |e| e.0));
+            let checkpoint = if slots == 0 {
+                None
+            } else {
+                checkpoints.get(scalar_frames.len()).map(|n| n + skip)
+            };
+            let end = end.min(checkpoint.unwrap_or(usize::MAX));
+            ensure!(end > start, "snapshot frames must increase");
             let n = end - start;
             let l = &mut audio.left[start..end];
             let r = &mut audio.right[start..end];
@@ -577,6 +601,11 @@ impl Instance<'_> {
                 r.copy_from_slice(&b[..n]);
             } else {
                 self.process_with_side(l, r, &params, None, aux);
+            }
+            if Some(end) == checkpoint {
+                let mut values = vec![0.; slots];
+                self.read_observations(&mut values);
+                scalar_frames.push(values);
             }
             start = end;
         }

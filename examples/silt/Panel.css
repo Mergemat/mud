@@ -1,0 +1,31 @@
+.enamel { fill: #faf5e4; end-color: #e4deca; }
+.lettering { fill: #262520; }
+.badge { fill: #d43d15; border-radius: 2px; }
+.stamp { font-family: Menlo; font-weight: 700; font-size: 21px; color: #292721; text-align: right; }
+.multiple { font-size: 23px; color: #fff7de; text-align: center; }
+.divider { width: 1px; height: 164px; fill: #63563a4d; }
+
+.bezel { fill: #171612; end-color: #47443b; stroke: #948b77; border-radius: 14px; }
+.glass { fill: #2e2421; end-color: #161516; stroke: #100f0e; stroke-width: 3px; border-radius: 9px; }
+.grid { stroke: #ffe4b429; stroke-width: 1px; }
+.minor { stroke: #ffe4b417; stroke-width: 1px; }
+.scale { font-family: Menlo; color: #c6bba6; font-size: 13px; text-align: center; height: 18px; width: 36px; }
+.db { text-align: right; width: 31px; }
+.trace { width: 540px; height: 162px; }
+.input { color: #ffe49a; }
+.output { color: #ff7040; }
+.scope { width: 166px; height: 62px; stroke-width: 1.3px; }
+.legend { font-family: Menlo; font-weight: 700; font-size: 16px; height: 22px; width: 72px; }
+.peak { width: 108px; text-align: right; }
+
+.graduations { stroke: #484437; stroke-width: 1.4px; }
+.indices { stroke: #36332c; stroke-width: 2.9px; }
+.barrel { fill: #ffe4c458; end-color: #1508005e; stroke: #17140f; }
+.flutes { stroke: #150e0a91; stroke-width: 1.8px; }
+.rim { end-color: #0b0a09; }
+.cap { fill: #4b4a45; end-color: #1b1a18; color: #fff7d9; stroke-width: 5px; }
+.crown { fill: #3c3a36; end-color: #2c2a27; }
+.lacquer { fill: #ff6d29; end-color: #c92609; }
+.lacquer-center { fill: #ed561f; end-color: #da3d13; }
+.caption { width: 160px; height: 26px; font-size: 21px; font-family: Helvetica; font-weight: 700; text-align: center; color: #282722; }
+.setting { font-family: Menlo; font-size: 20px; }

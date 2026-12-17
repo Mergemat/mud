@@ -19,6 +19,10 @@ if(NOT DEFINED MUD_VENDOR)
 endif()
 # Inherit the name so even JUCE option names (e.g. FORMATS) work as brands.
 set_property(DIRECTORY PROPERTY JUCE_COMPANY_NAME "${MUD_VENDOR}")
+set(MUD_BROWSER 1)
+if(MUD_NATIVE_VIEW)
+    set(MUD_BROWSER 0)
+endif()
 juce_add_plugin(MUDProduct
     BUNDLE_ID "dev.wavelang.fx.${MUD_CODE}"
     PLUGIN_MANUFACTURER_CODE Wave
@@ -29,7 +33,7 @@ juce_add_plugin(MUDProduct
     FORMATS AU VST3 Standalone
     VST3_CATEGORIES Fx
     NEEDS_MIDI_INPUT ${MUD_MIDI}
-    NEEDS_WEB_BROWSER TRUE
+    NEEDS_WEB_BROWSER ${MUD_BROWSER}
     NEEDS_CURL FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     MICROPHONE_PERMISSION_ENABLED TRUE
@@ -42,11 +46,22 @@ set_source_files_properties(MUDHost.cpp PROPERTIES COMPILE_OPTIONS
 target_include_directories(MUDProduct PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_features(MUDProduct PUBLIC cxx_std_17)
 target_compile_definitions(MUDProduct PUBLIC
-    JUCE_WEB_BROWSER=1 JUCE_USE_CURL=0
+    JUCE_WEB_BROWSER=${MUD_BROWSER} JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_USE_FLAC=0 JUCE_USE_OGGVORBIS=0)
 target_link_libraries(MUDProduct
     PRIVATE juce::juce_audio_utils juce::juce_gui_extra
     PUBLIC juce::juce_recommended_config_flags)
+
+if(MUD_NATIVE_VIEW)
+    target_compile_definitions(MUDProduct PRIVATE MUD_NATIVE_VIEW=1)
+    target_link_libraries(MUDProduct PRIVATE "-framework Accelerate")
+    if(MUD_SHADER)
+        set_source_files_properties(MUDHost.cpp PROPERTIES LANGUAGE OBJCXX)
+        set_property(SOURCE MUDHost.cpp APPEND PROPERTY COMPILE_OPTIONS "-fno-objc-arc")
+        target_compile_definitions(MUDProduct PRIVATE MUD_SHADER=1)
+        target_link_libraries(MUDProduct PRIVATE "-framework Metal")
+    endif()
+endif()
 
 # Only the shared-code target can reuse JUCE implementation objects. All
 # format wrappers, their definitions and their linked images stay local.
@@ -61,7 +76,7 @@ endif()
 
 # Preserve exported format entry points and drop unused static module code.
 foreach(wrapper AU VST3 Standalone)
-    target_link_options(MUDProduct_${wrapper} PRIVATE "LINKER:-dead_strip,-x")
+    target_link_options(MUDProduct_${wrapper} PRIVATE "LINKER:-dead_strip,-dead_strip_dylibs,-x")
 endforeach()
 
 # A host can carry another copy of JUCE. Exporting C++ weak symbols lets

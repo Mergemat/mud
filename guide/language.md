@@ -113,7 +113,7 @@ Match WAV rates. Short keys are zero-padded. CLI event values use 0–127. The o
 
 ## Includes and edits
 
-For separate files, put `include "Model.mud";`, `include "Processor.mud";` and optionally `view "View.html";` inside the plugin. Included files contain declarations without the plugin wrapper. Paths stay inside the plugin directory. Check the entry file.
+For separate files, put `include "Model.mud";`, `include "Processor.mud";` and optionally `view "View.tsx";` inside the plugin. Included files contain declarations without the plugin wrapper. Paths stay inside the plugin directory. Check the entry file.
 
 Query dependencies with `mud references FILE NAME` or `mud affected FILE NAME`. Preview a new let, observe or output expression with `mud edit FILE NAME --expr 'input * 0.5'`. Add `--apply` to write the checked edit. `--expect 'input'` requires an unchanged prior expression.
 

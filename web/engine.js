@@ -32,7 +32,7 @@ class MUDEngine {
     this.countdown = this.cursor = 0;
     this.trace = Array(256).fill(0);
     this.history = { rate, head: 0, endFrame: 0, data: new Float32Array(HISTORY * 4) };
-    this.frame = { peak: [0, 0], scope: Array(256).fill(0), faults: 0, transportId: 0,
+    this.frame = { observations: Array(wasm.observationCount?.() || 0).fill(0), peak: [0, 0], scope: Array(256).fill(0), faults: 0, transportId: 0,
       spectrumId: 0, analysis: spectrum && !latency ? this.history : undefined };
   }
 
@@ -135,6 +135,8 @@ class MUDEngine {
         if (!this.pending) {
           this.pending = true;
           frame.faults = this.wasm.faults();
+          for (let i = 0; i < frame.observations.length; ++i)
+            frame.observations[i] = this.mix ? this.wasm.observation(i) : 0;
           this.publish(frame);
           frame.peak[0] = frame.peak[1] = 0;
         }

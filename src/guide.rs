@@ -72,11 +72,17 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
     // Common notation and terminology. Resolve to a heading, keeping the
     // actual reference in the same Markdown the installed skill links to.
     let preferred = match key.as_str() {
+        "native" | "native ui" | "editor" | "ui view" => "View",
+        "jsx" | "tsx" | "panel" | "drag" | "rotary" | "knob" | "dial" => "TSX",
+        "metal" | "gpu" => "Shader",
+        "component" | "css" | "typescript" => "Components",
+        "readout" | "waveform" | "observation" | "analysis block" => "Signals UI",
+        "a/b" | "ab" | "undo" | "redo" | "action" => "Actions",
         "script" | "scripts" | "library" | "modules" | "libraries" => "Libraries",
         "apply" | "mud.apply" | "mud.validate" | "mud.capture" | "mud.onedit" | "transaction"
         | "transactions" => "Patches",
         "mud.session" | "mud.ready" | "session" => "Session",
-        "a/b" | "ab" | "undo" | "redo" | "mudcompare" | "mudhistory" | "mudpresets" => "Libraries",
+        "mudcompare" | "mudhistory" | "mudpresets" => "Libraries",
         "sidechain" | "othersidechain" | "midinote" | "midicc" | "midi" => "Inputs",
         "quality" | "choice" | "choices" | "oversample" | "aliasing" | "offline" | "hq" => {
             "Oversampling"
@@ -86,7 +92,7 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
         "hz" | "ms" | "db" | "float" | "bool" => "Units",
         "param" | "params" | "parameter" => "Parameter labels",
         "truepeak" | "true peak" | "true_peak_dbtp" | "dbtp" | "rms" => "Loudness",
-        "mud.drag" | "drag" | "rotary" | "knob" | "dial" | "gesture" => "Gestures",
+        "mud.drag" | "gesture" => "Gestures",
         "aria" | "accessibility" | "keys" | "dblclick" | "slider" | "aria-label" => "Controls",
         "code" | "codes" | "plugin code" | "plugin id" | "identity" | "bundle" => "Plugin codes",
         "mud.values" | "values" | "subscribe" => "MUD.subscribe",
@@ -106,7 +112,7 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
         "mudplayer.state" | "playerstate" | "gaindb" | "playhead" | "setgain" | "loops"
         | "seek" => "Player state",
         "mudplayer" | "player api" | "custom transport" => "Transport",
-        "bridge" | "declarations" | "typescript" | "mud" => "API",
+        "bridge" | "declarations" | "mud" => "API",
         "volume" => "Player state",
         "pointer" | "keyboard" | "drag test" => "Interactions",
         "numeric" | "focusin" | "focusout" => "Entry",

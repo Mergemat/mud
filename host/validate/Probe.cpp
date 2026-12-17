@@ -18,17 +18,17 @@ void require(bool ok, const String& reason) {
     if (!ok) throw std::runtime_error(reason.toStdString());
 }
 
-Buffer readWav(const String& path) {
+Buffer readWav(const String& path, int expected) {
     auto stream = File(path).createInputStream();
     require(stream != nullptr, "Cannot read " + path);
     std::unique_ptr<AudioFormatReader> reader(WavAudioFormat().createReaderFor(stream.release(), true));
     require(reader && reader->numChannels == 2 && reader->sampleRate == rate &&
-            reader->usesFloatingPointData && reader->bitsPerSample == 32 && reader->lengthInSamples == frames,
-            "Expected 24000 stereo float32 frames at 48000 Hz in " + path);
-    Buffer audio(2, frames);
-    require(reader->read(&audio, 0, frames, 0, true, true), "Incomplete audio in " + path);
+            reader->usesFloatingPointData && reader->bitsPerSample == 32 && reader->lengthInSamples == expected,
+            "Expected " + String(expected) + " stereo float32 frames at 48000 Hz in " + path);
+    Buffer audio(2, expected);
+    require(reader->read(&audio, 0, expected, 0, true, true), "Incomplete audio in " + path);
     for (int c = 0; c < 2; ++c)
-        for (int i = 0; i < frames; ++i)
+        for (int i = 0; i < expected; ++i)
             if (!std::isfinite(audio.getSample(c, i)))
                 throw std::runtime_error("Non-finite PCM in " + path.toStdString());
     return audio;

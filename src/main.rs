@@ -35,7 +35,7 @@ use std::{
     override_help = "MUD 0.1   mud <command> [options]
 
 Start     guide [syntax|dsp|spectral|ui|audio|topics|TERM]   describe COMMAND [FIELD]
-          init [DIR]   new Name.mud   new View.html   doctor   setup
+          init [DIR]   new Name.mud   new View.tsx   doctor   setup
 Source    check   inspect   symbols   graph   affected   references   edit
 Audio     generate   render   audition   listen   focus   analyze   spectrum   spectrogram
           response   harmonics   compare   probe   sweep   decay   test   bench
@@ -70,7 +70,7 @@ enum Action {
         #[arg(long)]
         vendor: Option<String>,
     },
-    /// Create a bare processor (.mud) or editable, unstyled view (.html)
+    /// Create a bare processor (.mud) or editable native view (.tsx)
     New {
         file: PathBuf,
         #[arg(long)]
@@ -486,6 +486,9 @@ fn protect_editor(c: &compiler::Compiled, out: &Path) -> Result<()> {
     );
     for script in c.scripts.iter().filter(|s| s.is_absolute()) {
         protect(script, out)?;
+    }
+    for input in &c.view_dependencies {
+        protect(input, out)?;
     }
     if let Some(view) = &c.view {
         protect(view, out)?;

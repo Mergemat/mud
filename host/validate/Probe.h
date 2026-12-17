@@ -16,7 +16,7 @@ constexpr int rate = 48000, frames = rate / 2, block = 128;
 
 double elapsed(Clock::time_point start);
 void require(bool ok, const String& reason);
-Buffer readWav(const String& path);
+Buffer readWav(const String& path, int expected = frames);
 void checkBypass(AudioPluginInstance& instance, bool enabled, bool set);
 void renderRange(AudioPluginInstance& instance, Buffer& audio, int start, int end);
 

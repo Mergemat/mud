@@ -16,7 +16,7 @@ The first build on a new computer may need `mud setup`, Xcode command line tools
 
 ## Native validation
 
-`validate` loads the VST3 and AU bundles in separate local processes. It checks controls, latency, state, bypass and a half-second of stereo audio against the native kernel. Add `--editor` to check that each editor opens, exchanges parameter gestures with its host, meters all four full-rate input/output channels, passes bypass and reopens. Without the flag the test stays audio-only. For sync effects choose a tempo with `--bpm 96` (default 120). Read `--fields vst3.max_abs,au.max_abs` for the largest sample errors. It does not register components, play audio or operate a DAW. Only validate trusted products. Rebuild when you change the source or view.
+`validate` loads the VST3 and AU bundles in separate local processes. It checks controls, latency, state, bypass and a half-second of stereo audio against the native kernel. Add `--editor` to check that each editor opens, exchanges gestures with its host when interactive, passes bypass and reopens. Add `--capture DIR` to save real native PNGs in a new directory after 6.25 seconds of demo audio. Without the flag the test stays audio-only. For sync effects choose a tempo with `--bpm 96` (default 120). Read `--fields vst3.max_abs,au.max_abs` for the largest sample errors. It does not register components, play audio or operate a DAW. Only validate trusted products. Rebuild when you change the source or view.
 
 ## Web validation
 

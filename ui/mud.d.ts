@@ -22,6 +22,7 @@ type MUDState = Readonly<{
   peak: readonly [left: number, right: number];
   /** Decimated mono trace, initially empty, then 256 points. */
   scope: readonly number[];
+  observations: readonly number[];
 }>;
 
 /** Rate in Hz. endFrame is exclusive. Stopped frames contain silence. */
@@ -72,6 +73,7 @@ declare const MUD: Readonly<{
   /** Slider ARIA, drag up 180 px, arrows 1%, Page 10%, Shift ×0.1, double-click reset.
    * Set touch-action:none. Returns cleanup. See mud guide controls. */
   drag(element: Element, id: MUDId, options?: { pixels?: number }): () => void;
+  onFrame(callback: (state: MUDState) => void): () => boolean;
   subscribe(callback: (state: MUDState) => void): () => boolean;
   onAudio(callback: (audio: MUDAudio) => void): () => void;
   onSpectrum(callback: (spectrum: MUDSpectrum) => void): () => void;

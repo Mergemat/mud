@@ -42,6 +42,12 @@ EXPORT(left) float* leftBuffer() { return left; }
 EXPORT(right) float* rightBuffer() { return right; }
 EXPORT(parameters) float* parameterBuffer() { return parameters; }
 EXPORT(faults) double faults() { return static_cast<double>(kernel.faults); }
+#ifdef MUD_OBSERVATIONS
+EXPORT(observationCount) int observationCount() { return MUD_OBSERVATIONS; }
+EXPORT(observation) float observation(int i) {
+    return i >= 0 && i < MUD_OBSERVATIONS ? kernel.observation(i) : 0.f;
+}
+#endif
 EXPORT(process) void process(int frames) {
     if (frames > 0 && frames <= capacity)
         kernel.process(left, right, frames, MUD_PARAMS ? parameters : nullptr);

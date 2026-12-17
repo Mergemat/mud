@@ -109,7 +109,7 @@ inspect	number[]	-	params.default params.max params.min params.smooth_ms symbols
 inspect	number[]	Choice	params.0.choices.value
 inspect	object[]	-	params symbols
 inspect	object[]	Choice	params.0.choices
-inspect	text	-	code kernel_hash name oversample_param vendor view
+inspect	text	-	code editor_kind kernel_hash name oversample_param vendor view
 inspect	text	symbol	expression file kind source type
 inspect	text[]	-	observations params.id params.label params.unit scripts symbols.file symbols.kind symbols.name symbols.type
 inspect	text[]	Choice	params.0.choices.label
@@ -117,7 +117,7 @@ inspect	text[]	symbol	deps
 listen	number	-	frames rate seconds
 listen	text	-	output
 new	text	-	code name source
-new	text	View.html	kind
+new	text	View.tsx	kind target
 probe	array	-	fixed
 probe	bool	-	aligned together
 probe	number	-	block count faults frames input_peak latency_samples rate runs warmup_frames
@@ -153,24 +153,24 @@ response	object[]	--hz	points
 response	text	-	channel note stimulus window
 response	text	--plot	plot
 response	value	-	bpm time.t20_r_squared time.t20_seconds time.t30_r_squared time.t30_seconds
-snapshot	array	-	accessibility.focusableAriaHidden accessibility.negativeTabIndex accessibility.unlabeled errors geometry.canvases layout.issues
+snapshot	array	-	accessibility.focusableAriaHidden accessibility.negativeTabIndex accessibility.unlabeled errors layout.issues
 snapshot	array[]	--sizes	layouts.issues
 snapshot	bool	-	geometry.overflowX geometry.overflowY
 snapshot	bool[]	-	controls.ariaHidden controls.disabled controls.focused controls.hidden controls.inViewport
 snapshot	number	-	accessibility.controlCount accessibility.visibleCount audio_time_s audio_updates geometry.body.height geometry.body.width geometry.body.x geometry.body.y geometry.devicePixelRatio geometry.height geometry.scrollHeight geometry.scrollWidth geometry.width layout.checked layout.height layout.omitted layout.unlabeled layout.width
 snapshot	number	--canvas	layout.canvas_labels
 snapshot	number	--out	screenshot.height screenshot.scale screenshot.width
-snapshot	number[]	-	controls.rect.height controls.rect.width controls.rect.x controls.rect.y controls.tabIndex
+snapshot	number[]	-	controls.rect.height controls.rect.width controls.rect.x controls.rect.y controls.tabIndex geometry.canvases.pixelHeight geometry.canvases.pixelWidth geometry.canvases.rect.height geometry.canvases.rect.width geometry.canvases.rect.x geometry.canvases.rect.y
 snapshot	number[]	--sizes	layouts.canvas_labels layouts.checked layouts.height layouts.omitted layouts.unlabeled layouts.width
 snapshot	object	-	accessibility geometry geometry.body layout values
 snapshot	object	--out	screenshot
-snapshot	object[]	-	controls controls.rect
+snapshot	object[]	-	controls controls.rect geometry.canvases geometry.canvases.rect
 snapshot	object[]	--sizes	layouts
 snapshot	text	-	accessibility.lang accessibility.title name
 snapshot	text	--out	output screenshot.path
-snapshot	text[]	-	controls.id controls.label controls.max controls.min controls.param controls.role controls.tag controls.value
+snapshot	text[]	-	controls.id controls.label controls.max controls.min controls.param controls.role controls.tag controls.value controls.valueText geometry.canvases.id geometry.canvases.label
 snapshot	value	--script	script
-snapshot	value[]	-	controls.checked controls.valueText
+snapshot	value[]	-	controls.checked
 spectrogram	bool	-	auto_hop summary.brightest.partial summary.loudest.partial summary.silent
 spectrogram	bool[]	--at --hz	points.covered points.partial
 spectrogram	number	-	bin_hz bins fft_size first_center_s frames gap_frames hop hop_seconds leading_frames sample_rate source_frames summary.brightest.centroid_hz summary.brightest.time_s summary.largest_change.distance summary.largest_change.time_s summary.loudest.rms_dbfs summary.loudest.time_s summary.silent_windows unused_tail_frames window_frames
@@ -245,13 +245,15 @@ test	text	-	name stress.case stress.channel stress.layout stress.signal
 test	text[]	--case	cases.name
 ui	text	.d.ts	name output
 validate	array	--web --play	playback.errors
-validate	bool	--editor	au.bypass au.editor.bypass au.editor.editor_to_host au.editor.host_to_editor au.editor.ok au.editor.reopened au.editor.tempo au.editor.transactions au.finite au.ok au.receipt au.state compiled_probe reference vst3.bypass vst3.editor.bypass vst3.editor.editor_to_host vst3.editor.host_to_editor vst3.editor.ok vst3.editor.reopened vst3.editor.tempo vst3.editor.transactions vst3.finite vst3.ok vst3.receipt vst3.state
+validate	bool	--editor	au.bypass au.editor.bypass au.editor.editor_to_host au.editor.host_to_editor au.editor.ok au.editor.reopened au.editor.state au.editor.tempo au.editor.transactions au.finite au.ok au.receipt au.state compiled_probe reference vst3.bypass vst3.editor.bypass vst3.editor.editor_to_host vst3.editor.host_to_editor vst3.editor.ok vst3.editor.reopened vst3.editor.state vst3.editor.tempo vst3.editor.transactions vst3.finite vst3.ok vst3.receipt vst3.state
 validate	bool	--web --play	bypass has_tempo identity_checked playback.bypass playback.continuous playback.export.bypass_exact playback.export.ok playback.ok playback.parameter_updated playback.pause_resume playback.restore playback.wav_import
-validate	number	--editor	au.channel au.editor.audio_callbacks au.editor.audio_channels au.editor.audio_frames au.editor.automation_max_abs au.editor.automation_rms au.editor.began au.editor.changes au.editor.elapsed_ms au.editor.ended au.editor.open_ms au.editor.spectrum_bins au.editor.spectrum_callbacks au.editor.spectrum_max_db au.elapsed_ms au.frame au.latency_samples au.load_ms au.max_abs au.parameters au.ports_max_abs au.render_ms au.rms au.state_bytes block bpm frames latency_samples parameters rate seconds vst3.channel vst3.editor.audio_callbacks vst3.editor.audio_channels vst3.editor.audio_frames vst3.editor.automation_max_abs vst3.editor.automation_rms vst3.editor.began vst3.editor.changes vst3.editor.elapsed_ms vst3.editor.ended vst3.editor.open_ms vst3.editor.spectrum_bins vst3.editor.spectrum_callbacks vst3.editor.spectrum_max_db vst3.elapsed_ms vst3.frame vst3.latency_samples vst3.load_ms vst3.max_abs vst3.parameters vst3.ports_max_abs vst3.render_ms vst3.rms vst3.state_bytes
+validate	number	--capture	au.editor.capture_frames vst3.editor.capture_frames
+validate	number	--editor	au.channel au.editor.audio_callbacks au.editor.audio_channels au.editor.audio_frames au.editor.automation_max_abs au.editor.automation_rms au.editor.began au.editor.changes au.editor.controls au.editor.elapsed_ms au.editor.ended au.editor.open_ms au.editor.spectrum_bins au.editor.spectrum_callbacks au.editor.spectrum_max_db au.elapsed_ms au.frame au.latency_samples au.load_ms au.max_abs au.parameters au.ports_max_abs au.render_ms au.rms au.state_bytes block bpm frames latency_samples parameters rate seconds vst3.channel vst3.editor.audio_callbacks vst3.editor.audio_channels vst3.editor.audio_frames vst3.editor.automation_max_abs vst3.editor.automation_rms vst3.editor.began vst3.editor.changes vst3.editor.controls vst3.editor.elapsed_ms vst3.editor.ended vst3.editor.open_ms vst3.editor.spectrum_bins vst3.editor.spectrum_callbacks vst3.editor.spectrum_max_db vst3.elapsed_ms vst3.frame vst3.latency_samples vst3.load_ms vst3.max_abs vst3.parameters vst3.ports_max_abs vst3.render_ms vst3.rms vst3.state_bytes
 validate	number	--web --play	bypass_max_abs effective_bpm max_abs playback.audio_callbacks playback.bypass_callbacks playback.checkpoint.context_frame playback.checkpoint.end_frame playback.checkpoint.rms_dbfs.difference playback.checkpoint.rms_dbfs.input playback.checkpoint.rms_dbfs.output playback.checkpoint.valid_frames playback.export.channels playback.export.frames playback.export.max_abs playback.export.rate playback.export.rms playback.frames playback.meter_callbacks playback.monitor_peak playback.overlaps playback.rate playback.spectrum_callbacks rms
 validate	object	--editor	au au.editor vst3 vst3.editor
 validate	object	--web --play	playback playback.checkpoint playback.checkpoint.rms_dbfs playback.export
-validate	text	--editor	au.editor.parameter code name vst3.editor.parameter
+validate	text	--capture	au.editor.capture vst3.editor.capture
+validate	text	--editor	au.editor.gesture_skipped au.editor.kind au.editor.parameter code name vst3.editor.gesture_skipped vst3.editor.kind vst3.editor.parameter
 validate	text	--web --play	format playback.engine playback.mode playback.parameter
 web	bool	-	custom_transport
 web	number	-	bytes loops

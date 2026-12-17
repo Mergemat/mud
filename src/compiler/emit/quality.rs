@@ -115,5 +115,8 @@ struct Kernel final {{
         p.observations.len()
     )
     .unwrap();
+    if !p.published.is_empty() {
+        out.push_str("    float observation(int i) const noexcept { return active >= 0 ? paths[active].dsp.observation(i) : 0.0f; }\n");
+    }
     out.push_str(include_str!("../quality.inc"));
 }

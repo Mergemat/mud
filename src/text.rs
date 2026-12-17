@@ -492,6 +492,20 @@ pub fn format(action: &Action, v: &Value) -> String {
                     }
                 );
                 if let Some(e) = p.get("editor") {
+                    if e["kind"] == "native" {
+                        let direction = if e["editor_to_host"] == true {
+                            format!("{} ↔ host", val(e, "parameter"))
+                        } else {
+                            format!("{} controls", val(e, "controls"))
+                        };
+                        let _ = write!(
+                            out,
+                            "\n      native  {direction}  PCM error {:.2e}  reopened {}",
+                            e["automation_max_abs"].as_f64().unwrap_or_default(),
+                            val(e, "reopened")
+                        );
+                        continue;
+                    }
                     let _ = write!(
                         out,
                         "\n      editor  {}  PCM error {:.2e}  {} frames  {} FFT probes  reopened {}",

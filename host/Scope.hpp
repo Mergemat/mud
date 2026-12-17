@@ -1,4 +1,5 @@
 #pragma once
+#include "AnalysisHistory.hpp"
 #include <juce_core/juce_core.h>
 #include <algorithm>
 #include <array>
@@ -246,16 +247,10 @@ private:
     int partial = 0;
 };
 
-// Largest supported FFT plus eight 32-sample intervals in spread mode.
-inline constexpr int maxLatencySamples = 8192 + 8 * 32;
-
-// Message thread only. Native and web editors consume the same planar ring.
-// The first wet samples after a discontinuity do not have a matching input
-// until the analysis delay has filled. Omit those pairs from the history.
+// Legacy HTML editor, message thread only.
 template <int Delay>
 class SpectrumView final {
 public:
-    static_assert(Delay >= 0 && Delay <= maxLatencySamples);
     explicit SpectrumView(SpectrumQueue& q) : source(q) {}
     ~SpectrumView() { source.listen(false); }
 
@@ -298,9 +293,9 @@ public:
             interval.add(SpectrumQueue::chunk, packet.block);
             holdMs = interval.hold(1000.0 / rate);
             for (int i = 0; i < SpectrumQueue::chunk; ++i)
-                append(packet.channels[0][i], packet.channels[1][i],
-                       packet.channels[2][i], packet.channels[3][i]);
-        }, canDeliver ? size / SpectrumQueue::chunk : 0, Delay - filled);
+                dirty |= ring.append(packet.channels[0][i], packet.channels[1][i],
+                                     packet.channels[2][i], packet.channels[3][i]);
+        }, canDeliver ? ring.size / SpectrumQueue::chunk : 0, Delay - ring.filled);
         if (receiving && (stream != ticket || nowMs - lastPacket > holdMs)) {
             receiving = false;
             if (stream == ticket) source.reset();
@@ -310,7 +305,7 @@ public:
         // backpressure. Only a delivered event consumes the pending history,
         // its discontinuity marker or the one-shot idle notification.
         if (!canDeliver) return std::nullopt;
-        if (audible == 0) {
+        if (ring.audible == 0) {
             if (!sentLive) return std::nullopt;
             sentLive = false;
             lastSent = nowMs;
@@ -318,12 +313,12 @@ public:
         }
         if (!dirty) return std::nullopt;
         static_assert(JUCE_LITTLE_ENDIAN && sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
-        static_assert(sizeof(history) == 4 * size * sizeof(float));
+        static_assert(sizeof(ring.history) == 4 * decltype(ring)::size * sizeof(float));
         auto analysis = std::make_unique<juce::DynamicObject>();
         analysis->setProperty("rate", rate);
-        analysis->setProperty("head", head);
-        analysis->setProperty("endFrame", static_cast<double>(endFrame));
-        analysis->setProperty("data", juce::Base64::toBase64(history.data(), sizeof(history)));
+        analysis->setProperty("head", ring.head);
+        analysis->setProperty("endFrame", static_cast<double>(ring.endFrame));
+        analysis->setProperty("data", juce::Base64::toBase64(ring.history.data(), sizeof(ring.history)));
         if (gap) analysis->setProperty("discontinuity", true);
         dirty = gap = false;
         sentLive = true;
@@ -333,45 +328,15 @@ public:
 
 private:
     void clear() noexcept {
-        for (auto& lane : history) lane.fill(0);
-        head = audible = delayHead = filled = 0;
-        endFrame = 0;
+        ring.clear();
         dirty = false;
         gap = true;
     }
-    void append(float dryL, float dryR, float wetL, float wetR) noexcept {
-        if constexpr (Delay > 0) {
-            const auto prevL = delay[0][delayHead], prevR = delay[1][delayHead];
-            delay[0][delayHead] = dryL;
-            delay[1][delayHead] = dryR;
-            if (++delayHead == Delay) delayHead = 0;
-            if (filled < Delay) { ++filled; return; }
-            dryL = prevL;
-            dryR = prevR;
-        }
-        const auto finite = [](float v) { return std::isfinite(v) ? v : 0.0f; };
-        history[0][head] = finite(dryL);
-        history[1][head] = finite(dryR);
-        history[2][head] = finite(wetL);
-        history[3][head] = finite(wetR);
-        // Keep listening when a processor mutes only its output.
-        if (history[0][head] != 0 || history[1][head] != 0
-            || history[2][head] != 0 || history[3][head] != 0)
-            audible = size;
-        else if (audible > 0)
-            --audible;
-        if (++head == size) head = 0;
-        ++endFrame;
-        dirty = true;
-    }
 
-    static constexpr int size = 4096;
     SpectrumQueue& source;
-    std::array<std::array<float, size>, 4> history {};
-    std::array<std::array<float, Delay>, 2> delay {};
-    std::uint64_t stream = 0, segment = 0, endFrame = 0;
+    AnalysisHistory<Delay> ring;
+    std::uint64_t stream = 0, segment = 0;
     double rate = 0, lastPacket = 0, lastSent = -1000, holdMs = 120;
-    int head = 0, audible = 0, delayHead = 0, filled = 0;
     bool requested = false, listening = false, receiving = false;
     bool dirty = false, gap = true, sentLive = false;
 };

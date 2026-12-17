@@ -11,7 +11,7 @@
   const byId = new Map(params.map(p => [p.id, p]));
   const values = Object.assign(Object.create(null), Object.fromEntries(params.map(p => [p.id, p.default])));
   const handlers = new Set(), editing = new Set();
-  let peak = [0, 0], scope = [];
+  let peak = [0, 0], scope = [], observations = [];
   const requireParam = id => {
     const p = byId.get(id);
     if (!p) throw new RangeError('Unknown MUD parameter ' + id);
@@ -142,7 +142,7 @@
   }
 
   let tempo = Object.freeze({bpm: 120, beatMs: 500, hasTempo: false});
-  function state() { return {values, peak, scope, tempo}; }
+  function state() { return {values, peak, scope, tempo, observations}; }
   function publish() {
     for (const fn of handlers) {
       try { fn(state()); } catch (error) { console.error('MUD subscriber', error); }
@@ -267,6 +267,7 @@
         tempo = Object.freeze({bpm, beatMs: 60000 / bpm, hasTempo});
     }
     if (frame.peak?.length === 2) peak = frame.peak;
+    if (Array.isArray(frame.observations)) observations = frame.observations;
     if (frame.scope) scope = frame.scope;
     if ('analysis' in frame) history(frame.analysis);
     if (!initialized) { initialized = true; resolveReady(); }
@@ -411,6 +412,7 @@
       publish();
     },
     end,
+    onFrame(callback) { return window.MUD.subscribe(callback); },
     subscribe(callback) {
       handlers.add(callback);
       callback(state());

@@ -67,7 +67,9 @@
         scope[255 - j] = Math.fround((ring.data[2 * n + k] + ring.data[3 * n + k]) * .5);
       }
       seek(stop / rate);
-      host.receive({ peak, scope, analysis: { ...ring, discontinuity: updates === 0 } });
+      const observations = Array.from({length: engine.wasm.observationCount?.() ?? 0},
+        (_, slot) => engine.wasm.observation(slot));
+      host.receive({ peak, scope, observations, analysis: { ...ring, discontinuity: updates === 0 } });
       ++updates;
       await new Promise(resolve => editor.requestAnimationFrame(resolve));
     }

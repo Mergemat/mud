@@ -146,6 +146,8 @@ def check(args):
     bpm = getattr(args, "bpm", 120.0)
     ensure(1 <= bpm <= 1000, "Expected 1..1000 BPM")
     job = dict(name=name, code=code, params=params, midi=bool(meta.get("midi")), sidechain=bool(meta.get("sidechain")), latency_samples=latency, bpm=bpm)
+    if meta.get("editor_kind") == "native":
+        job.update(editor_kind="native", scene=meta["scene"])
     if args.input:
         job.update(input=str(args.input.resolve(strict=True)), reference=str(args.reference.resolve(strict=True)))
     if getattr(args, "ports_reference", None):
@@ -172,6 +174,11 @@ def check(args):
             spec, checked = product(out, fmt, name, code, identity, job["midi"])
             if editor:
                 check_exports(spec["binary"], spec.get("factory"))
+            if getattr(args, "capture", None):
+                ensure(editor and job.get("editor_kind") == "native", "Capture requires a native editor")
+                args.capture.mkdir(parents=True, exist_ok=True)
+                job["capture_input"] = str((args.metadata.parent / "capture.wav").resolve(strict=True))
+                job["capture"] = str((args.capture / (fmt + ".png")).resolve())
             result = run_host(probe_path, fmt, dict(job, **spec))
             report[fmt] = dict(result, receipt=checked)
     report.update(ok=True, seconds=round(time.monotonic() - started, 6))
@@ -180,6 +187,7 @@ def check(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--capture", type=Path)
     parser.add_argument("--bpm", type=float, default=120.0)
     for name in ("metadata", "out", "input", "reference", "editor-reference", "offline-reference", "ports-reference"):
         parser.add_argument("--" + name, type=Path, required=name in ("metadata", "out"))

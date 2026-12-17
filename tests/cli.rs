@@ -531,12 +531,14 @@ fn new_html_is_editable_exclusive_and_preview_injects_the_bridge_once() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn bare_view_shows_round_trip_decimals_even_at_control_limits() {
+fn bare_html_view_shows_round_trip_decimals_even_at_control_limits() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
+    ok(d, &["new", "View.html"]);
     fs::write(
         d.join("Probe.mud"),
         r#"plugin Probe "Wprb" {
+        view "View.html";
         param amount: Float = 0.23 in 0.1..0.9;
         process {output = input*amount;}
     }"#,
@@ -2418,7 +2420,7 @@ fn installed_guide_answers_without_opening_pages_or_generated_code() {
         ("air", "--bands"),
         ("tests", "--case"),
         ("MUD.set", "clamps"),
-        ("knob", "MUD.drag"),
+        ("knob", "bind={params.drive}"),
         ("MUD.drag", "double-click"),
         ("MUDPlayer", "p.select"),
         ("bridge", "MUD.d.ts"),
@@ -3202,4 +3204,162 @@ fn sidechain_is_separate_from_main_input_and_padded_with_silence() {
     let after = read("after.wav");
     assert_eq!(after.len(), 4800);
     assert!(after.iter().all(|&v| v == 0.0));
+}
+
+#[test]
+fn native_authoring_is_the_default_and_resolves_view_assets() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    ok(d, &["init", "--name", "Form", "--code", "Form"]);
+    let kind = || ok(d, &["inspect", "Form.mud", "--fields", "editor_kind"]);
+    assert_eq!(kind()["editor_kind"], "native");
+    ok(d, &["new", "View.tsx"]);
+    fail(d, &["new", "View.tsx"]);
+    let entry = d.join("Form.mud");
+    let text = fs::read_to_string(&entry)
+        .unwrap()
+        .replace("process {", "view \"View.tsx\"; process {");
+    fs::write(&entry, text).unwrap();
+    assert_eq!(kind()["editor_kind"], "native");
+    ok(d, &["ui", "Form.mud", "--out", "Native.d.ts"]);
+    let types = fs::read_to_string(d.join("Native.d.ts")).unwrap();
+    assert!(types.contains("type MUDId = \"amount\";") && types.contains("declare const Panel"));
+    let view = d.join("View.tsx");
+    let body = fs::read_to_string(&view).unwrap();
+    fs::write(&view, body.replace("params.amount", "params.unknown")).unwrap();
+    fail(d, &["check", "Form.mud"]);
+    fail(d, &["check", "Form.mud", "Form.mud"]);
+}
+
+#[test]
+fn typed_analysis_links_once_reports_locations_and_leaves_dsp_unchanged() {
+    use mud::compiler::compile;
+    let tmp = tempfile::tempdir().unwrap();
+    let entry = tmp.path().join("Link.mud");
+    let view = tmp.path().join("View.tsx");
+    let source = r#"plugin Link "Link" {
+        view "View.tsx";
+        analysis { monitor = value(wet); level = rms(output); }
+        process { observe wet = input * 0.3; output = input; }
+    }"#;
+    let panel = |nodes: &str| {
+        fs::write(&view,format!(
+        "export default function View() {{ return <Panel width={{300}} height={{200}}>\n{nodes}\n</Panel> }}")).unwrap()
+    };
+    fs::write(&entry, source).unwrap();
+    panel("");
+    let empty = compile(&entry).unwrap();
+    assert!(!empty.header.contains("MUD_OBSERVATIONS"));
+    panel(
+        r#"<Readout width={100} height={40} source={analysis.monitor}/>
+             <Readout x={104} width={100} height={40} source={analysis.monitor}/>
+             <Readout y={80} width={100} height={40} source={analysis.level}/>"#,
+    );
+    let compiled = compile(&entry).unwrap();
+    let nodes = &compiled.scene.as_ref().unwrap()["nodes"];
+    assert!(compiled.header.contains("#define MUD_OBSERVATIONS 1"));
+    assert_eq!(nodes[0]["tapIndex"], 0);
+    assert_eq!(nodes[1]["tapIndex"], 0);
+    assert_eq!(nodes[2]["metric"], "rms");
+    assert_eq!(nodes[2]["source"], "output");
+    assert!(nodes[2].get("analysis").is_none());
+    for (tag, id, code) in [
+        ("Spectrum", "level", "ANALYSIS_TYPE"),
+        ("Readout", "missing", "ANALYSIS_NAME"),
+    ] {
+        panel(&format!(
+            "<{tag} width={{80}} height={{20}} source={{analysis.{id}}}/>"
+        ));
+        let diag = compile(&entry).unwrap_err();
+        assert_eq!(diag.code, code);
+        assert!(diag.file.ends_with("View.tsx"));
+        assert_eq!(diag.line, 2);
+    }
+    panel("");
+    for (replacement, code) in [
+        ("value(missing)", "ANALYSIS_SOURCE"),
+        ("rms(bogus)", "ANALYSIS_SOURCE"),
+        ("other(output)", "ANALYSIS_KIND"),
+        ("rms(input); level = rms(output)", "ANALYSIS_DUPLICATE"),
+    ] {
+        fs::write(&entry, source.replace("value(wet)", replacement)).unwrap();
+        assert_eq!(compile(&entry).unwrap_err().code, code);
+    }
+    fs::write(
+        &entry,
+        source.replace("view ", "script \"mud:history\"; view "),
+    )
+    .unwrap();
+    assert_eq!(compile(&entry).unwrap_err().code, "VIEW_SCRIPT");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn scalar_readouts_preserve_both_channels_and_support_dynamic_quality() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    fs::write(
+        d.join("View.tsx"),
+        r#"export default function View(){
+        return <Panel width={300} height={100}>
+          <Readout source={analysis.state} width={90} height={24}/>
+          <Readout source={analysis.other} y={34} width={90} height={24}/>
+        </Panel>
+    }"#,
+    )
+    .unwrap();
+    let code = r#"plugin Meter "Mtrz" {
+       param quality: Choice = High { Eco = 1, High = 4 };
+       oversample quality;
+       analysis { state = value(tap); other = value(second); }
+       process {
+           observe tap = 0.71;
+           observe second = 0.25;
+           output = input * tap + input * second;
+       }
+    }"#;
+    fs::write(d.join("A.mud"), code).unwrap();
+    fs::write(
+        d.join("B.mud"),
+        code.replace("analysis {", "view \"View.tsx\"; analysis {"),
+    )
+    .unwrap();
+    for source in ["A", "B"] {
+        ok(
+            d,
+            &[
+                "render",
+                &format!("{source}.mud"),
+                "--seconds",
+                "0.1",
+                "--out",
+                &format!("{source}.wav"),
+            ],
+        );
+    }
+    assert_eq!(
+        fs::read(d.join("A.wav")).unwrap(),
+        fs::read(d.join("B.wav")).unwrap()
+    );
+    fs::write(
+        d.join("read.js"),
+        "let v; const stop=MUD.onFrame(f=>v=f.observations); stop(); return v;",
+    )
+    .unwrap();
+    let result = ok(
+        d,
+        &[
+            "snapshot",
+            "B.mud",
+            "--no-image",
+            "--time",
+            "0.2",
+            "--script",
+            "read.js",
+            "--fields",
+            "script",
+        ],
+    );
+    assert!((result["script"][0].as_f64().unwrap() - 0.71).abs() < 1e-5);
+    assert_eq!(result["script"][1], 0.25);
 }

@@ -157,7 +157,7 @@ class Document(Text):
         self.starts = [t.start for t in self.tokens]
         self.names = [t for t in self.tokens if t.kind == "word"]
         self.fragment = bool(self.names and self.names[0].text in (
-            "state", "param", "fn", "process", "spectral", "oversample", "buffer", "view", "tail", "include", "script"))
+            "state", "param", "fn", "process", "spectral", "oversample", "buffer", "analysis", "view", "tail", "include", "script"))
         self.links = {}
         self.calls = set()
         self.symbols = {}

@@ -44,7 +44,7 @@
         { "include": "$self" }
       ]
     },
-    { "name": "keyword.control.mud", "match": "\\b(plugin|param|state|buffer|fn|let|observe|process|oversample|offline|return|in|smooth|tail|view|include|script)\\b" },
+    { "name": "keyword.control.mud", "match": "\\b(plugin|param|state|buffer|fn|let|observe|process|oversample|offline|return|in|smooth|tail|analysis|view|include|script)\\b" },
     { "name": "storage.type.primitive.mud", "match": "\\b(Float|Hz|ms|dB|Bool|Choice)\\b" },
     { "name": "constant.language.mud", "match": "\\b(true|false|pi|tau)\\b" },
     { "name": "variable.language.mud", "match": "\\b(input|other|sidechain|otherSidechain|channel|samplerate|output)\\b" },

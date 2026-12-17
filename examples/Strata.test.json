@@ -1,0 +1,10 @@
+[
+  {
+    "name": "Meter preserves the top octave at zero latency",
+    "signal": "sine", "freq": 18000, "amp": 0.5, "rate": 48000, "seconds": 0.5,
+    "expect": {"latency_samples": [0, 0], "faults": [0, 0]},
+    "windows": [{"start": 0.1, "end": 0.4, "bands": [
+      {"hz": [17950,18050], "gain_db": [-0.0001,0.0001]}, {"hz": [17950,18050], "outside_db": [-300,-90]}
+    ]}]
+  }
+]

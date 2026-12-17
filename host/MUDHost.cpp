@@ -1,6 +1,5 @@
 // Only this host adapter depends on JUCE. The kernel and compiler are host-neutral.
 #include <juce_audio_processors/juce_audio_processors.h>
-#include <juce_gui_extra/juce_gui_extra.h>
 #if JUCE_MAC
  #include <objc/message.h>
  #include <objc/runtime.h>
@@ -12,6 +11,12 @@
 #include <vector>
 #include "plugin.hpp"
 #include "Scope.hpp"
+#if defined(MUD_NATIVE_VIEW)
+ #include "NativeAnalysis.hpp"
+ #include "Observations.hpp"
+#else
+ #include <juce_gui_extra/juce_gui_extra.h>
+#endif
 
 namespace mud::host {
 using namespace juce;
@@ -217,6 +222,9 @@ public:
     static_assert(std::atomic<float>::is_always_lock_free);
     std::atomic<float> hostBpm { 0.0f };
     Scope scope;
+#if defined(MUD_NATIVE_VIEW)
+    Observations observations;
+#endif
     SpectrumQueue spectrum;
     std::array<RangedAudioParameter*, parameterCount> controls {};
 private:
@@ -276,7 +284,11 @@ private:
                 advanceDry(left, right, count, values, bypassed);
             if (!bypassed) kernel.process(left, right, count, values.data());
         });
+#if defined(MUD_NATIVE_VIEW)
+        observations.publish(kernel, bypassed);
+#else
         scope.push(left, right ? right : left, count);
+#endif
     }
 
     // JUCE delegates latency compensation to the plugin during bypass. Always
@@ -320,6 +332,25 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Processor)
 };
 
+static bool presented(const juce::Component& viewComponent) {
+    if (!viewComponent.isShowing()) return false;
+   #if JUCE_MAC
+    // AU and VST3 hosts can hide their containing NSView while JUCE's
+    // component remains visible. Check explicit hiding, not occlusion.
+    const id view = static_cast<id>(viewComponent.getWindowHandle());
+    static const auto hidden = sel_registerName("isHiddenOrHasHiddenAncestor");
+    const auto query = reinterpret_cast<BOOL (*)(id, SEL)>(objc_msgSend);
+    return view != nullptr && !query(view, hidden);
+   #else
+    return true;
+   #endif
+}
+
+#if defined(MUD_NATIVE_VIEW)
+} // namespace mud::host
+#include "NativeEditor.hpp"
+namespace mud::host {
+#else
 // Only the compiled, in-memory document may navigate a native-enabled view.
 class LocalBrowser final : public WebBrowserComponent {
 public:
@@ -370,20 +401,6 @@ public:
     }
 
 private:
-    bool presented() const {
-        if (!isShowing()) return false;
-       #if JUCE_MAC
-        // AU and VST3 hosts can hide their containing NSView while JUCE's
-        // component remains visible. Check explicit hiding, not occlusion.
-        const auto view = static_cast<id>(getWindowHandle());
-        static const auto hidden = sel_registerName("isHiddenOrHasHiddenAncestor");
-        const auto query = reinterpret_cast<BOOL (*)(id, SEL)>(objc_msgSend);
-        return view != nullptr && !query(view, hidden);
-       #else
-        return true;
-       #endif
-    }
-
     static std::optional<WebBrowserComponent::Resource> resource(const String& path) {
         if (path != "/") return std::nullopt;
         const auto* bytes = reinterpret_cast<const std::byte*>(editorHTML);
@@ -404,7 +421,7 @@ private:
             pending = freshFrame = false;
             sequence = 0;
             source.scope.reset();
-            analysis.demand(false, presented());
+            analysis.demand(false, presented(*this));
             ready = true;
             send(true);
             return;
@@ -414,7 +431,7 @@ private:
             if (ready && (value.isInt() || value.isDouble() || value.isInt64())) {
                 const double v = value;
                 if (v == 0 || v == 1) {
-                    analysis.demand(v == 1, presented());
+                    analysis.demand(v == 1, presented(*this));
                     sent = false; // Acknowledge the subscription even before the next audio block.
                 }
             }
@@ -493,7 +510,7 @@ private:
         if (getTimerInterval() != interval) startTimer(interval);
     }
     void send(bool force) {
-        const bool visible = ready && presented();
+        const bool visible = ready && presented(*this);
         source.scope.setActive(visible);
         analysis.show(visible);
         if (!visible) {
@@ -577,6 +594,8 @@ private:
     LocalBrowser browser;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Editor)
 };
+
+#endif
 
 AudioProcessorEditor* Processor::createEditor() { return new Editor(*this); }
 } // namespace mud::host

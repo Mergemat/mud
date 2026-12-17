@@ -23,6 +23,7 @@ CASES = [
     ("init Glow", ""),
     ("init Glow", ""),  # Exercise kept[] on a second invocation.
     ("new Blank.mud", ""),
+    ("new View.tsx", "View.tsx"),
     ("new View.html", "View.html"),
     ("new Strip.html --transport", "--transport"),
     ("check Trim.mud", ""),
@@ -183,6 +184,8 @@ def catalog(mud, fixtures, exercise=False):
             raise ValueError(f"No result from {command}")
         for key, kind in columns(result):
             hint = "--plot" if key == "plot" else option
+            if key.endswith((".capture", ".capture_frames")):
+                hint = "--capture"
             if ".choices" in key:
                 hint = "Choice"
             current = output.get((command, key))
@@ -214,6 +217,10 @@ def catalog(mud, fixtures, exercise=False):
     # A native effect with both optional input buses exposes additional
     # checks. Record it separately from the standard release products.
     add("validate", json.loads((fixtures.parent / "Keyed/validation.json").read_text()), "--editor")
+    # Native scene captures from the packaged interactive and meter-only probes.
+    for title in ("Silt", "Strata"):
+        report = ROOT / "reports" / "native" / (title + ".json")
+        add("validate", json.loads(report.read_text()), "--editor")
     groups = {}
     for (op, path), (kind, hint) in sorted(output.items()):
         groups.setdefault((op, kind, hint), []).append(path)

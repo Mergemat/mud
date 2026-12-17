@@ -2,6 +2,22 @@
 
 MUD is a toolkit for making audio plugins. Design a processor, build a custom editor, audition it in a browser, measure the result and package it for a DAW. A typed language, native compiler, audio lab, editor tools and agent interfaces all work on the same project. MUD targets VST3, AUv2, standalone Mac apps and self-contained WebAssembly players.
 
+## Native editors
+
+Describe the panel in [static TSX and CSS](docs/NATIVE-SYNTAX.md). MUD checks bindings, expands components and packages a native scene. The processor owns sound and parameter state. An [analysis worker](docs/NATIVE-ANALYSIS.md) produces the plots. Native projects have no browser, JavaScript or React runtime in the plugin.
+
+- [Silt](examples/Silt.mud) pairs a 4× saturator with a [custom control surface](examples/silt/View.tsx).
+- [Strata](examples/Strata.mud) declares a spectrum, spectrogram, level and correlation. Its [view](examples/strata/View.tsx) contains no FFT code.
+- [Halo](examples/Halo.mud) shows selectable oversampling, undo and redo, a DSP observation and [audio-reactive Metal](examples/halo/Glow.metal).
+
+```sh
+mud check examples/Silt.mud
+mud build examples/Silt.mud
+mud validate examples/Silt.mud --editor --capture out/native
+```
+
+The capture directory contains `vst3.png` and `au.png` from the actual packaged editors after a 6.25-second demo pass. The separate `mud web` and `mud snapshot` paths render the same scene in a browser with a fallback fill for Metal layers.
+
 [Moving a Wave project to MUD](docs/MIGRATION.md)
 
 ```mud
@@ -68,7 +84,7 @@ To group plugins under your own name in Ableton Live, start with `mud init Glow 
 
 This sets the VST3 and AU creator for every entry in that directory. With no config, MUD uses `MUD`. Run `mud inspect Glow.mud --fields vendor` to check. After changing the name, rebuild, replace the installed plugins and rescan in your DAW. Keep the plugin code unchanged for session recall. See `mud guide vendor` for name limits.
 
-`mud new` creates individual files. Edit `Glow.mud` to change the sound. `mud new View.html` gives you a separate, unstyled view. Add `view "View.html";` inside the plugin to use it. `mud guide api` describes parameter gestures and full-rate stereo analysis.
+`mud new` creates individual files. Edit `Glow.mud` to change the sound. `mud new View.tsx` creates a standalone native view. Add `view "View.tsx";` inside the plugin. See `mud guide view` and `mud guide "signals UI"`.
 
 A successful check is silent. Use `mud guide syntax` for a short reference, `mud COMMAND --help` for flags and `--json` for machine-readable results. `--fields` reads individual fields at full precision. `--save out/result.json` keeps every value in a file. `--budget 512` caps a terminal reply at 512 bytes. Reserve `--full` for redirecting large results.
 

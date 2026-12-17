@@ -11,8 +11,8 @@ fn help(name: &str) -> (&'static str, &'static str) {
             "Start here or create a directory. Writes a bare gain effect, mud.json (vendor defaults to MUD), AGENTS.md, .agents/skills/mud/SKILL.md and .gitignore. Reuses a single .mud file. With several, select its stem using --name. Existing files are kept. Paths in created and kept are relative to the project. For one new file use mud new.",
         ),
         "new" => (
-            "Name.mud [--code Wabc] | mud new View.html | mud new Strip.html --transport",
-            "Creates a bare gain effect or an unstyled HTML source using MUD.params. Add view \"View.html\"; inside the plugin. Use --transport for editable player controls. Existing files are never replaced. A fresh code is written once. Keep it stable. --code assigns a specific four-character ID starting in uppercase. Check a set with mud check A.mud B.mud.",
+            "Name.mud [--code Wabc] | mud new View.tsx | mud new Strip.html --transport",
+            "Create a gain effect or native TSX source. Add view \"View.tsx\"; inside the plugin. See mud guide view. Use --transport for editable player controls. Existing files are never replaced. A fresh code is written once. Keep it stable. --code assigns a specific four-character ID starting in uppercase. Check a set with mud check A.mud B.mud.",
         ),
         "inspect" => (
             "FILE [NAME]",
@@ -40,7 +40,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "ui" => (
             "FILE --out editor.html | MUD.d.ts",
-            "Static preview. For editable source use mud new View.html. Read mud guide api for the editor interface, or --out MUD.d.ts for type declarations matching this plugin. Use web for playback, snapshot for a headless PNG.",
+            "Static preview. Edit View.tsx. Read mud guide view for native UI. For HTML projects use mud guide api and --out MUD.d.ts. Use web for playback, snapshot for a headless PNG.",
         ),
         "web" => (
             "FILE [--input loop.wav]... [--bpm 110] [--transport Player.html] --out play.html",
@@ -131,8 +131,8 @@ fn help(name: &str) -> (&'static str, &'static str) {
             "Use render FILE --signal impulse --tail 5 --out echoes.wav first. Crossings measure remaining captured energy after onset. A known repeat interval gives RMS, stereo balance R−L, crest and centroid per repeat. --start-ms counts from file start. Fields periods.0.balance_db, periods.1.centroid_hz. Fields regular_spacing_ms, crossings.db60.elapsed_ms, events.0.channel, tail.rms_dbfs, warnings. Retriggered peaks are heuristic. For room or delay timing use a clean impulse.",
         ),
         "validate" => (
-            "FILE [--out dist --editor | --web Name.html [--play | --timeline check.js]]",
-            "Loads local VST3 and AUv2 in isolated hosts. Checks signatures, identity, controls, latency, bypass, state and 24,000 samples/channel at 48 kHz against the raw kernel. Tempo defaults to 120 BPM. --editor checks automation, spectra, bypass and reopen. Fields vst3.max_abs, au.receipt, au.editor. --web checks embedded WASM and aligned bypass in Node. Match mud web --bpm, including omission. Fields max_abs, rms, bypass_max_abs. Add --play for trusted HTML to test controls, spectra and WAV import/export in muted WebKit. Save WAV vs native: playback.export.max_abs. --script test.js runs at frame 45056 and returns playback.script, playback.checkpoint.rms_dbfs. Use --timeline test.js and await MUDTest.advance() for moving meters. See mud guide timeline.",
+            "FILE [--out dist --editor [--capture DIR] | --web Name.html [--play | --timeline check.js]]",
+            "Checks local VST3 and AU identity, controls, latency, bypass, state and audio against the kernel at 48 kHz. Tempo defaults to 120 BPM. --editor checks automation and reopen. --capture DIR saves native PNGs. Fields vst3.max_abs, au.receipt, au.editor. --web checks embedded WASM and aligned bypass in Node. Match mud web --bpm, including omission. Fields max_abs, rms, bypass_max_abs. Add --play for trusted HTML to test controls, spectra and WAV import/export in muted WebKit. Save WAV vs native: playback.export.max_abs. --script test.js runs at frame 45056 and returns playback.script, playback.checkpoint.rms_dbfs. Use --timeline test.js and await MUDTest.advance() for moving meters. See mud guide timeline.",
         ),
         "probe" => (
             "FILE --hz 440,3200,12000 --db -18,-6 --plot gain.png",

@@ -69,6 +69,26 @@ pub fn editor_types(c: &Compiled) -> String {
             .collect::<Vec<_>>()
             .join(" | ")
     };
+    if c.scene.is_some() {
+        let signals = c
+            .analysis
+            .keys()
+            .map(|id| json!(id).to_string())
+            .collect::<Vec<_>>()
+            .join(" | ");
+        let signals = if signals.is_empty() {
+            "never"
+        } else {
+            &signals
+        };
+        return include_str!("../ui/scene.d.ts")
+            .replacen("type MUDId = string;", &format!("type MUDId = {ids};"), 1)
+            .replacen(
+                "type MUDSignal = string;",
+                &format!("type MUDSignal = {signals};"),
+                1,
+            );
+    }
     let mut types = include_str!("../ui/mud.d.ts").replacen(
         "type MUDId = string;",
         &format!("type MUDId = {ids};"),
@@ -83,11 +103,28 @@ pub fn editor_types(c: &Compiled) -> String {
 }
 
 fn editor_parts(c: &Compiled) -> Result<(String, String)> {
-    let page = match &c.view {
-        Some(path) => {
-            fs::read_to_string(path).with_context(|| format!("view {}", path.display()))?
+    let page = if let Some(scene) = &c.scene {
+        // The offline browser player shares the scene, but cannot run Metal.
+        // Strip native code here so it never appears in a published page.
+        let mut preview = scene.clone();
+        if let Some(nodes) = preview["nodes"].as_array_mut() {
+            for node in nodes.iter_mut().filter(|n| n["type"] == "Shader") {
+                node["type"] = json!("Box");
+                node.as_object_mut().unwrap().remove("source");
+            }
         }
-        None => DEFAULT_VIEW.to_string(),
+        let json = preview.to_string().replace('<', "\\u003c");
+        let js = include_str!("../ui/scene.js").replacen("__MUD_SCENE__", &json, 1);
+        format!(
+            "<!doctype html><html><head><meta charset=\"utf-8\"></head><body><script>{js}</script></body></html>"
+        )
+    } else {
+        match &c.view {
+            Some(path) => {
+                fs::read_to_string(path).with_context(|| format!("view {}", path.display()))?
+            }
+            None => DEFAULT_VIEW.to_string(),
+        }
     };
     ensure!(
         page.len() <= 8 * 1024 * 1024 && !page.contains('\0'),
@@ -234,18 +271,29 @@ struct Parameter {
         !page.contains(&format!("){tag}\"")),
         "view contains generated literal terminator"
     );
+    let symbol = if c.scene.is_some() {
+        writeln!(code, "#define MUD_NATIVE_VIEW 1")?;
+        "editorScene"
+    } else {
+        "editorHTML"
+    };
     writeln!(
         code,
-        "inline constexpr const char *editorHTML = R\"{tag}({page}){tag}\";\n}}"
+        "inline constexpr const char *{symbol} = R\"{tag}({page}){tag}\";\n}}"
     )?;
     Ok(code)
 }
 
 pub fn emit(c: &Compiled, dir: &Path, vendor: &str) -> Result<()> {
     let html = editor(c)?;
-    write_file(&dir.join("plugin.hpp"), adapter(c, &html)?)?;
+    let native = c.scene.as_ref().map(Value::to_string);
+    let payload = native.as_deref().unwrap_or(&html);
+    write_file(&dir.join("plugin.hpp"), adapter(c, payload)?)?;
     let mut model = crate::query::metadata(c, vendor)?;
-    model["editor_hash"] = json!(blake3::hash(html.as_bytes()).to_hex().as_str());
+    model["editor_hash"] = json!(blake3::hash(payload.as_bytes()).to_hex().as_str());
+    if let Some(scene) = &c.scene {
+        model["scene"] = scene.clone();
+    }
     write_file(&dir.join("editor.html"), html)?;
     write_file(&dir.join("kernel.hpp"), &c.header)?;
     write_file(
@@ -706,7 +754,14 @@ fn frames(c: &Compiled, sets: &[String], replay: &Replay) -> Result<(Value, f64)
     let mut wet = dry.clone();
     let engine = crate::Engine::load(c)?;
     let mut k = engine.prepare(wet.rate)?;
-    k.render(
+    let fps = if dry.rate > 96000 { 60 } else { 30 };
+    let updates = (history * fps as f64).ceil() as usize;
+    // Round total elapsed samples, rather than accumulating drift at
+    // rates that are not multiples of 30 Hz.
+    let ago = |i: usize| end.saturating_sub((i * dry.rate as usize + fps / 2) / fps);
+    let stops: Vec<_> = (0..updates).rev().map(ago).filter(|n| *n > 0).collect();
+    let mut taps = Vec::new();
+    k.render_tracking(
         &mut wet,
         Pass {
             params: crate::audio::settings(c, sets)?,
@@ -714,6 +769,9 @@ fn frames(c: &Compiled, sets: &[String], replay: &Replay) -> Result<(Value, f64)
             timing: Timing::AlignedUntil(end),
             ..Default::default()
         },
+        None,
+        &stops,
+        &mut taps,
     )?;
     ensure!(
         k.faults() == 0,
@@ -722,17 +780,10 @@ fn frames(c: &Compiled, sets: &[String], replay: &Replay) -> Result<(Value, f64)
     );
     let mut packets = Vec::new();
     const N: usize = 4096;
-    let fps = if wet.rate > 96000 { 60 } else { 30 };
-    let updates = (history * fps as f64).ceil() as usize;
-    // Round total elapsed samples, rather than accumulating drift at
-    // rates that are not multiples of 30 Hz.
-    let ago = |i: usize| end.saturating_sub((i * wet.rate as usize + fps / 2) / fps);
-    for i in (0..updates).rev() {
-        let stop = ago(i);
-        if stop == 0 {
-            continue;
-        }
-        let prev = ago(i + 1);
+    for (index, &stop) in stops.iter().enumerate() {
+        let prev = index
+            .checked_sub(1)
+            .map_or_else(|| ago(updates), |i| stops[i]);
         let start = stop.saturating_sub(N);
         let mut data = Vec::with_capacity(16 * N);
         let mut peak = [0f32; 2];
@@ -756,7 +807,7 @@ fn frames(c: &Compiled, sets: &[String], replay: &Replay) -> Result<(Value, f64)
                     .map_or(0., |n| (wet.left[n] + wet.right[n]) * 0.5)
             })
             .collect::<Vec<_>>();
-        packets.push(json!({"peak":peak,"scope":scope,"bpm":replay.bpm,"analysis":{"rate":wet.rate,"head":0,"endFrame":stop,"data":STANDARD.encode(&data)}}));
+        packets.push(json!({"observations":taps.get(index),"peak":peak,"scope":scope,"bpm":replay.bpm,"analysis":{"rate":wet.rate,"head":0,"endFrame":stop,"data":STANDARD.encode(&data)}}));
     }
     Ok((Value::Array(packets), end as f64 / wet.rate as f64))
 }
@@ -783,6 +834,9 @@ pub struct Validation {
     /// Open each packaged editor, automate a control and verify full-rate metering
     #[arg(long, conflicts_with = "web")]
     editor: bool,
+    /// Save the actual packaged editors as vst3.png and au.png in a new directory
+    #[arg(long, requires = "editor", value_name = "DIR")]
+    capture: Option<PathBuf>,
     /// Native default 120. For a web export use the same tempo as mud web
     #[arg(long, value_parser=crate::audio::tempo_value)]
     bpm: Option<f64>,
@@ -966,8 +1020,22 @@ pub fn validate(c: &Compiled, settings: &Validation, vendor: &str) -> Result<Val
     if let Some(v) = bpm {
         adapter.arg("--bpm").arg(v.to_string());
     }
+    let mut capture = None;
     if settings.editor {
         adapter.arg("--editor-reference").arg(editor_reference);
+        if let Some(path) = &settings.capture {
+            ensure!(c.scene.is_some(), "--capture requires a native editor");
+            ensure!(!path.exists(), "capture directory already exists");
+            let mut preview = demo_loop()?;
+            preview.left.truncate(300_000);
+            preview.right.truncate(300_000);
+            preview.write(&dir.join("capture.wav"))?;
+            let parent = parent_dir(path);
+            fs::create_dir_all(parent)?;
+            let staging = tempfile::tempdir_in(parent)?;
+            adapter.arg("--capture").arg(staging.path());
+            capture = Some((staging, path));
+        }
     }
     if ports {
         adapter.arg("--ports-reference").arg(ports_reference);
@@ -997,6 +1065,18 @@ pub fn validate(c: &Compiled, settings: &Validation, vendor: &str) -> Result<Val
                 .all(|&fmt| report[fmt]["editor"]["ok"] == true),
             "native editor was not verified"
         );
+    }
+    if let Some((temp, path)) = capture {
+        for format in ["vst3", "au"] {
+            let name = format!("{format}.png");
+            ensure!(
+                temp.path().join(&name).metadata()?.len() > 0,
+                "missing {name}"
+            );
+            report[format]["editor"]["capture"] = json!(path.join(name));
+        }
+        ensure!(!path.exists(), "capture directory already exists");
+        fs::rename(temp.path(), path).context("publishing native editor images")?;
     }
     if let Some(player) = web.filter(|_| play) {
         ensure!(cfg!(target_os = "macos"), "--play needs WebKit on macOS");

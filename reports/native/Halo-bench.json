@@ -1,0 +1,23 @@
+{
+  "name": "Halo",
+  "iterations": 20000,
+  "block": 128,
+  "rate": 48000,
+  "automated": true,
+  "deadline_ns": 2666666.6666666665,
+  "deadline_misses": 0,
+  "callback_ns": {
+    "max": 223750,
+    "mean": 27901.02665,
+    "min": 17875,
+    "p50": 28750,
+    "p95": 35833,
+    "p99": 53083,
+    "p999": 102708
+  },
+  "mean_budget_pct": 1.0462884993750001,
+  "kernel_hash": "a0f7eb6bd0a8751c8843707977a1b832be64213263c729e1135c9070a7ab0a10",
+  "faults": 0,
+  "web_max_abs": 8.940696716308594e-08,
+  "export_max_abs": 8.940696716308594e-08
+}

@@ -123,10 +123,23 @@ fn instruction(out: &mut String, indent: &str, inst: &Inst, program: &Program) {
         ),
         Inst::State(i, v) => format!("s{i}[c] = {};", guarded(*v)),
         Inst::Write(i, v) => format!("b{i}[c].write({});", guarded(*v)),
-        Inst::Observe(i, v) => format!(
-            "if constexpr (Trace) {{ if (tap == {i} && taps[c]) taps[c][frame] = {}; }}",
-            guarded(*v)
-        ),
+        Inst::Observe(i, v) => {
+            // Capture the last left-channel sample of the active voice.
+            // Audio trace routing and scalar publication are independent.
+            let mut code = format!(
+                "if constexpr (Trace) {{ if (tap == {i} && taps[c]) taps[c][frame] = {}; }}",
+                guarded(*v)
+            );
+            if let Some(slot) = program.published.iter().position(|index| index == i) {
+                write!(
+                    code,
+                    " if (c == 0 && frame == frames - 1) published[{slot}] = {};",
+                    var(*v)
+                )
+                .unwrap();
+            }
+            code
+        }
         Inst::Return(v) => format!("return {};", var(*v)),
         Inst::Output(v) => format!("const float out = {};", guarded(*v)),
         Inst::BinOutput("mask", v) => format!(
@@ -221,6 +234,9 @@ pub(super) fn kernel(p: &Program) -> String {
         p.latency_samples()
     )
     .unwrap();
+    if !p.published.is_empty() {
+        writeln!(out,"    float published[{}] {{}};\npublic:\n    float observation(int i) const noexcept {{ return published[i]; }}\nprivate:",p.published.len()).unwrap();
+    }
     if p.midi || p.sidechain {
         out.push_str(include_str!("inputs.inc"));
     }
@@ -540,6 +556,9 @@ pub(super) fn kernel(p: &Program) -> String {
         quality::wrapper(&mut out, p, i);
     }
     out.push_str("} // namespace mud\n");
+    if !p.published.is_empty() {
+        writeln!(out, "#define MUD_OBSERVATIONS {}", p.published.len()).unwrap();
+    }
     if p.sidechain {
         out.push_str("#undef MUD_AUX_INPUT\n");
     }

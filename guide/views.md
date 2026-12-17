@@ -2,7 +2,77 @@
 
 ## View
 
-For an editable starter use `mud new View.html`. Declare `view "View.html";` in the plugin. Supply a self-contained HTML document with inline CSS, scripts and assets. The host embeds WebKit. Use DOM, Canvas, SVG or WebGL. The bridge runs before your scripts and injects no styles, widgets or layout. A plugin without a view uses unstyled HTML inputs. See `mud guide gestures` for an unstyled dial binding.
+The processor owns sound. Native views use a static TSX subset. MUD compiles components to a scene. No JS, React, npm or WebKit in the packaged native editor. Omit the view for automatic dials.
+
+Start with `mud new View.tsx` and add `view "View.tsx";` inside the plugin. Match the starter's `params.amount` to your parameter ID. Run `mud check Name.mud`. Use `mud guide TSX` for components, `mud guide Signals UI` for measurements and `mud guide Shader` for Metal.
+
+`mud snapshot Name.mud --time 1.25` tests the browser preview. For actual AU and VST3 images run `mud build Name.mud` then `mud validate Name.mud --editor --capture out/native`. For a custom browser document use an explicit HTML view and `mud guide API`.
+
+## TSX
+
+```tsx
+export default function View() {
+    return <Panel width={440} height={180} background="#151619">
+        <Dial x={24} y={30} width={90} height={90} bind={params.drive} />
+        <Value x={24} y={124} width={90} height={24} bind={params.drive} />
+        <Spectrum x={146} y={30} width={270} height={90} source="output" />
+    </Panel>
+}
+```
+
+Use Group, Row or Column with gap. Draw with Box, Ellipse, Path, Text. Layer Drag over your art to bind a parameter. Bindings handle automation, keyboard, fine drag and reset. Right-click a native dial for typed input. `mud guide Components` covers reuse. `mud guide Actions` covers A/B and undo.
+
+## Components
+
+```tsx
+import "./Style.css";
+function Knob({ p, title }: { p: Param; title: string }) {
+    return <Column gap={4}>
+        <Text className="label">{title}</Text>
+        <Dial width={80} height={80} bind={p} stroke="#444444" />
+    </Column>
+}
+```
+
+Use `<Knob p={params.drive} title="Drive" />` inside Panel. CSS example `.label { width: 80px; height: 24px; color: #fafafa; }`. Props accept number, string, Param or Analysis. Use static literals or references. No hooks, event handlers or executable expressions. `mud ui Name.mud --out MUD.d.ts` writes project types for TSX. Use TypeScript options jsx preserve and lib ES2022 without DOM. MUD checks references, geometry and local assets.
+
+## Signals UI
+
+Declare engine measurements in the plugin body, outside process.
+
+```
+analysis {
+    before = spectrum(input);
+    after = spectrum(output);
+    gain = value(reduction);
+}
+```
+
+Place `<Spectrum width={360} height={150} source={analysis.after} />` in TSX. Other plots use Waveform or Spectrogram. Use `<Readout source={analysis.gain} width={90} height={24} />` to show the latest left-channel value of `observe reduction = ...;` in process. Compute anything that changes sound inside DSP. Readout also supports rms, peak, monoLoss, correlation and peakHz. Spectrogram uses output. Spectrum accepts input, output or delta. Level differences include all processing. For offline measurements including LUFS use `mud analyze`.
+
+## Actions
+
+Use Action around your own button art. Names are saveA, saveB, recallA, recallB, undo and redo.
+
+```tsx
+<Action action="recallA" width={60} height={34}>
+    <Text width={60} height={34} align="center">A</Text>
+</Action>
+```
+
+These are editor operations. They edit the same host parameters as dials. Host automation never creates undo steps. A/B and bounded undo history are stored per native plugin instance in session state. The web preview keeps them for the page lifetime. Use `mud guide quality` for selectable oversampling.
+
+## Shader
+
+`<Shader src="Glow.metal" width={400} height={220} fill="#221c33" />` places an audio-reactive Metal layer. Source a local file beside your view.
+
+```metal
+float4 mud(float2 uv, constant MUD& u) {
+    return float4(uv, .5 + .5 * sin(u.time), 1.);
+}
+```
+
+Use u.resolution, u.time in seconds, u.rate, u.live, u.params[i] normalized in declaration order and u.input[i], u.output[i], u.delta[i] in dB for bins 0..2048 of a 4096-point transform. Top-left UV, straight RGBA. Build on a Metal Mac for shader diagnostics. Use `validate --editor --capture DIR` for native images. Browser previews show the fill. Only build and run trusted source.
 
 ## API
 

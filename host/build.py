@@ -153,6 +153,22 @@ def package(build, args, run):
             raise
 
 
+def check_shaders(build, sources, run):
+    # Only compile the pipeline. No author-supplied fragment is dispatched
+    # while checking a build. One checker binary per locked product cache.
+    key = hashlib.sha256()
+    for source in ("CheckShader.mm", "NativeShader.hpp"):
+        key.update((HERE / source).read_bytes())
+    checker = build / ("shader-check-" + key.hexdigest()[:16])
+    if not checker.is_file():
+        run("clang++", "-std=c++17", "-fno-objc-arc", "-O2", "-framework", "Foundation",
+            "-framework", "Metal", HERE / "CheckShader.mm", "-o", checker)
+    for i, src in enumerate(dict.fromkeys(sources)):
+        result = subprocess.run([checker], input=src, capture_output=True, text=True, timeout=30)
+        if result.returncode:
+            raise ValueError(f"Metal shader {i + 1}: {result.stderr.strip()[:620]}")
+
+
 def configure(build, args, run):
     # The validation-only SDK imports this module without the build helpers.
     if __package__:
@@ -161,7 +177,7 @@ def configure(build, args, run):
         import share
     config, objects = share.sdk(JUCE, NATIVE, run)
     manifest = build / "configuration.txt"
-    inputs = (HERE, JUCE, args.name, args.code, args.vendor, args.midi, config, sys.executable,
+    inputs = (HERE, JUCE, args.name, args.code, args.vendor, args.midi, args.native, args.shader, config, sys.executable,
               hashlib.sha256((HERE / "CMakeLists.txt").read_bytes()).hexdigest(),
               hashlib.sha256((HERE / "share.py").read_bytes()).hexdigest())
     stamp = "\n".join(map(str, inputs)) + "\n"
@@ -177,7 +193,7 @@ def configure(build, args, run):
     run("cmake", "-S", HERE, "-B", build, "-G", "Ninja",
         "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_OSX_DEPLOYMENT_TARGET=12.0",
         f"-DJUCE_DIR={config}", f"-DMUD_SHARED={objects}", f"-DMUD_PYTHON={sys.executable}",
-        f"-DMUD_MIDI={int(args.midi)}", f"-DMUD_NAME={args.name}", f"-DMUD_CODE={args.code}", f"-DMUD_VENDOR:STRING={args.vendor}")
+        f"-DMUD_NATIVE_VIEW={int(args.native)}", f"-DMUD_SHADER={int(args.shader)}", f"-DMUD_MIDI={int(args.midi)}", f"-DMUD_NAME={args.name}", f"-DMUD_CODE={args.code}", f"-DMUD_VENDOR:STRING={args.vendor}")
     manifest.write_text(stamp)
 
 
@@ -223,6 +239,11 @@ def main():
             meta = json.loads(metadata.read_text()) if metadata.is_file() else {}
             args.vendor = vendor_name(meta)
             args.midi = bool(meta.get("midi"))
+            args.native = meta.get("editor_kind") == "native"
+            shaders = [n["source"] for n in meta.get("scene", {}).get("nodes", []) if n["type"] == "Shader"]
+            args.shader = bool(shaders)
+            if args.shader:
+                check_shaders(build, shaders, run)
             install_headers(args.generated, build)
             os.environ.setdefault("CMAKE_BUILD_PARALLEL_LEVEL", os.environ.get("MUD_JOBS", "6"))
             configure(build, args, run)
@@ -246,5 +267,5 @@ if __name__ == "__main__":
     sys.dont_write_bytecode = True
     try:
         sys.exit(main())
-    except (OSError, ValueError, plistlib.InvalidFileException) as error:
+    except (OSError, ValueError, subprocess.TimeoutExpired, plistlib.InvalidFileException) as error:
         sys.exit(str(error))

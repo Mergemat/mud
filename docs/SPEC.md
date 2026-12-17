@@ -49,7 +49,7 @@ the author explicitly names.
   The same four characters also feed the AU subtype and VST3 class ID.
   Choose distinct names for bundles sharing an output folder.
 - `include "relative.mud";` inside the plugin brings in declarations.
-  `view "relative.html";` selects a self-contained editor. See the
+  `view "View.tsx";` selects a native editor. `view "relative.html";` explicitly selects a browser editor. See the
   [split effect](../examples/Parallax.mud) and its [source files](../examples/parallax/).
 - A declaration or assignment ends in `;`. `//` starts a line comment.
   `Float`, `Hz`, `ms`, `dB` and `Bool` are distinct. `1s` means `1000ms`.
@@ -158,7 +158,30 @@ the audio thread.
 
 ## Editor and measurement contract
 
-The stock editor uses plain HTML labels and range inputs. Authors control
+The default editor uses the same native scene machinery as an authored
+`.tsx` file. Native projects reject `script` declarations. Components, layout,
+local CSS and parameter references are resolved at build time. A compiled
+scene contains geometry, drawing primitives, control IDs, optional Metal
+layers and measurement requests. The native host renders it with JUCE
+and binds gestures to the processor's actual parameters. Each instance owns
+its state, including optional A/B slots and bounded edit history.
+
+`analysis { before = spectrum(input); after = spectrum(output); }` declares
+named, read-only measurements. Use `source={analysis.before}` in TSX.
+Unused declarations do no work. The engine shares aligned stereo capture,
+FFT and history across visible layers. A separate signal class,
+`value(name)`, reads an existing `observe name = ...;` in process. It
+publishes the latest left-channel value at block rate from the active
+quality path. It is a scalar snapshot, independent of the latency-aligned
+history. Do every calculation that affects sound inside the processor.
+Display values never feed DSP. Native processing continues with no editor.
+See [view syntax](NATIVE-SYNTAX.md), [analysis](NATIVE-ANALYSIS.md) and
+[Metal](NATIVE-SHADER.md). The offline browser target renders the scene
+separately and uses a shader's fallback color.
+
+### Explicit HTML views
+
+An HTML view or a script-only project uses the browser host. Authors control
 the entire document, including CSS, SVG, Canvas, WebGL and GLSL.
 `MUD.params` provides control metadata. Bind gestures and host changes
 through the [view API](../guide/views.md). `MUD.drag(element, id)` is

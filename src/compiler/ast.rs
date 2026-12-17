@@ -41,6 +41,7 @@ pub(super) struct Plugin {
     pub code: Name,
     pub decls: Vec<Decl>,
     pub tail_seconds: Option<f64>,
+    pub analysis: Vec<(Name, Name, Name)>,
     pub scripts: Vec<PathBuf>,
     pub view: Option<PathBuf>,
     pub fft_size: usize,

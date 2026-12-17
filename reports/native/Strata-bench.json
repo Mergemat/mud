@@ -1,0 +1,23 @@
+{
+  "name": "Strata",
+  "iterations": 20000,
+  "block": 128,
+  "rate": 48000,
+  "automated": true,
+  "deadline_ns": 2666666.6666666665,
+  "deadline_misses": 0,
+  "callback_ns": {
+    "max": 6750,
+    "mean": 76.3318,
+    "min": 0,
+    "p50": 83,
+    "p95": 84,
+    "p99": 84,
+    "p999": 167
+  },
+  "mean_budget_pct": 0.0028624425000000004,
+  "kernel_hash": "c44c0d62e414ce992049601cb9b88e1dd18d555a974444626cfd1047ba57077f",
+  "faults": 0,
+  "web_max_abs": 0,
+  "export_max_abs": 0
+}

@@ -1,0 +1,23 @@
+{
+  "name": "Silt",
+  "iterations": 20000,
+  "block": 128,
+  "rate": 48000,
+  "automated": true,
+  "deadline_ns": 2666666.6666666665,
+  "deadline_misses": 0,
+  "callback_ns": {
+    "max": 30208,
+    "mean": 11598.66125,
+    "min": 10542,
+    "p50": 11417,
+    "p95": 12458,
+    "p99": 17125,
+    "p999": 23917
+  },
+  "mean_budget_pct": 0.434949796875,
+  "kernel_hash": "4d1b91c1475d598a50bfa9ef9a4187dc1d80d8661650ed04e9301ca68273dd68",
+  "faults": 0,
+  "web_max_abs": 8.940696716308594e-08,
+  "export_max_abs": 5.960464477539063e-08
+}

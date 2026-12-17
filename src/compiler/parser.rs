@@ -315,6 +315,7 @@ impl Parser {
             },
             decls: vec![],
             tail_seconds: None,
+            analysis: Vec::new(),
             scripts: Vec::new(),
             view: None,
             process: None,
@@ -389,6 +390,24 @@ impl Parser {
                         return Err(at.error("SCRIPT", "declare up to 64 distinct scripts"));
                     }
                     plugin.scripts.push(path);
+                }
+                "analysis" => {
+                    self.expect("{")?;
+                    while !self.take("}") {
+                        let id = self.name()?;
+                        if plugin.analysis.len() >= 128 {
+                            return Err(id
+                                .span
+                                .error("ANALYSIS_LIMIT", "at most 128 analysis bindings"));
+                        }
+                        self.expect("=")?;
+                        let operation = self.name()?;
+                        self.expect("(")?;
+                        let signal = self.name()?;
+                        self.expect(")")?;
+                        self.expect(";")?;
+                        plugin.analysis.push((id, operation, signal));
+                    }
                 }
                 "view" => {
                     if plugin.view.is_some() {

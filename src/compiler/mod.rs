@@ -6,6 +6,7 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+mod analysis;
 mod ast;
 mod emit;
 mod instances;
@@ -52,6 +53,12 @@ pub struct Compiled {
     pub code: String,
     pub params: Vec<Param>,
     pub observations: Vec<String>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub analysis: std::collections::BTreeMap<String, analysis::Binding>,
+    #[serde(skip)]
+    pub scene: Option<serde_json::Value>,
+    #[serde(skip)]
+    pub view_dependencies: Vec<PathBuf>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub scripts: Vec<PathBuf>,
     pub view: Option<PathBuf>,
@@ -128,7 +135,8 @@ pub fn check_collection<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Result
     let mut seen = std::collections::BTreeMap::new();
     for path in paths {
         let ast = parser::file(path)?;
-        lower::lower(&ast)?;
+        let mut ir = lower::lower(&ast)?;
+        analysis::link(&ast, &mut ir)?;
         let code = &ast.code.text;
         if let Some(first) = seen.insert(code.to_ascii_lowercase(), path) {
             return Err(ast.code.span.error(
@@ -166,7 +174,8 @@ pub fn compile_overlays(
 }
 
 fn finish(ast: ast::Plugin) -> Result<Compiled> {
-    let ir = lower::lower(&ast)?;
+    let mut ir = lower::lower(&ast)?;
+    let plan = analysis::link(&ast, &mut ir)?;
     Ok(Compiled {
         header: emit::kernel(&ir),
         reads_other: ir.reads_other,
@@ -182,6 +191,9 @@ fn finish(ast: ast::Plugin) -> Result<Compiled> {
         params: ir.params,
         observations: ir.observations,
         scripts: ast.scripts,
+        analysis: plan.bindings,
+        scene: plan.scene,
+        view_dependencies: plan.dependencies,
         view: ast.view,
         tail_seconds: ast.tail_seconds.unwrap_or_default(),
         symbols: serde_json::Value::Array(ir.symbols),

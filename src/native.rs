@@ -35,6 +35,15 @@ void w_destroy(mud::Kernel* k) noexcept { delete k; }
 void w_reset(mud::Kernel* k) noexcept { k->reset(); }
 void w_tempo(mud::Kernel* k, double bpm) noexcept { k->setTempo(bpm, bpm > 0.0); }
 uint64_t w_faults(mud::Kernel* k) noexcept { return k->faults; }
+int w_observations(mud::Kernel* k, float* out, int count) noexcept {
+#ifdef MUD_OBSERVATIONS
+    if (out) for (int i = 0; i < std::min(count, MUD_OBSERVATIONS); ++i)
+        out[i] = k->observation(i);
+    return MUD_OBSERVATIONS;
+#else
+    return 0;
+#endif
+}
 void w_process(mud::Kernel* k, float* l, float* r, int n, const float* p, float* a, float* b, int i, const float* x, const float* y) noexcept {
     side(k,x,y,0);
     k->process(l,r,n,p,a,b,i);
@@ -72,6 +81,7 @@ pub struct Engine {
     midi: unsafe extern "C" fn(Raw, i32, f32),
     tempo: unsafe extern "C" fn(Raw, f64),
     faults: unsafe extern "C" fn(Raw) -> u64,
+    observations: unsafe extern "C" fn(Raw, *mut f32, i32) -> i32,
     process: Render,
     parameters: usize,
     taps: usize,
@@ -170,6 +180,7 @@ impl Engine {
             Ok(Self {
                 create: *lib.get(b"w_create\0")?,
                 destroy: *lib.get(b"w_destroy\0")?,
+                observations: *lib.get(b"w_observations\0")?,
                 process: *lib.get(b"w_process\0")?,
                 reset: *lib.get(b"w_reset\0")?,
                 faults: *lib.get(b"w_faults\0")?,
@@ -227,6 +238,13 @@ impl Instance<'_> {
         // Zero is the ABI sentinel for an unavailable host clock.
         unsafe { (self.engine.tempo)(self.raw.as_ptr(), bpm.unwrap_or(0.)) };
         Ok(())
+    }
+    pub fn read_observations(&self, out: &mut [f32]) -> usize {
+        // SAFETY: the ABI writes at most out.len() initialized values.
+        unsafe {
+            (self.engine.observations)(self.raw.as_ptr(), out.as_mut_ptr(), out.len() as i32)
+                as usize
+        }
     }
     pub fn faults(&self) -> u64 {
         unsafe { (self.engine.faults)(self.raw.as_ptr()) }

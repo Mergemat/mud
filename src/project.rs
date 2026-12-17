@@ -26,6 +26,14 @@ pub fn new_file(path: &Path, plugin_code: Option<&str>, transport: bool) -> Resu
         fs::File::create_new(path)?.write_all(body.as_bytes())?;
         Ok(())
     };
+    if path.extension().is_some_and(|ext| ext == "tsx") {
+        ensure!(
+            plugin_code.is_none() && !transport,
+            "--code and --transport do not apply to native views"
+        );
+        create(include_str!("../ui/View.tsx"))?;
+        return Ok(json!({"source":path,"kind":"view","target":"native"}));
+    }
     if path.extension().is_some_and(|ext| ext == "html") {
         ensure!(plugin_code.is_none(), "--code only applies to .mud files");
         if transport {
@@ -38,7 +46,7 @@ pub fn new_file(path: &Path, plugin_code: Option<&str>, transport: bool) -> Resu
     ensure!(!transport, "--transport requires a .html path");
     ensure!(
         path.extension().is_some_and(|ext| ext == "mud"),
-        "use a .mud processor or a .html view"
+        "use a .mud processor or a .tsx or .html view"
     );
     let name = path
         .file_stem()
