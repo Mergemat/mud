@@ -1,4 +1,4 @@
-// Linked only into WaveBridgeQA. Count ordinary, array and over-aligned C++
+// Linked only into MUDBridgeQA. Count ordinary, array and over-aligned C++
 // allocations on the calling thread. This does not intercept raw C mallocs.
 #include <cstdlib>
 #include <new>
@@ -33,7 +33,7 @@ void operator delete[](void* ptr, std::align_val_t) noexcept { std::free(ptr); }
 void operator delete(void* ptr, std::size_t, std::align_val_t) noexcept { std::free(ptr); }
 void operator delete[](void* ptr, std::size_t, std::align_val_t) noexcept { std::free(ptr); }
 
-namespace wave::probe {
+namespace mud::probe {
 void start() { allocations = 0; measuring = true; }
 unsigned finish() { measuring = false; return allocations; }
 }

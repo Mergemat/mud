@@ -72,7 +72,7 @@ class Session(unittest.TestCase):
         return info
 
     def call(self, name, failure=False, **args):
-        result = self.rpc("tools/call", dict(name="wave_" + name, arguments=args, **MODERN))
+        result = self.rpc("tools/call", dict(name="mud_" + name, arguments=args, **MODERN))
         self.assertEqual(result["resultType"], "complete")
         self.assertEqual(result["isError"], failure, str(result)[:500])
         self.assertEqual(json.loads(result["content"][0]["text"]), result["structuredContent"])
@@ -83,11 +83,11 @@ class Default(Session):
     def test_small_list_and_dispatch(self):
         tools = self.rpc("tools/list", MODERN)["tools"]
         self.assertEqual([tool["name"] for tool in tools],
-                         ["wave_inspect", "wave_audition", "wave_probe", "wave_listen", "wave_test", "wave_skill"])
+                         ["mud_inspect", "mud_audition", "mud_probe", "mud_listen", "mud_test", "mud_skill"])
         self.assertLess(len(json.dumps(tools, separators=(",", ":"))), 7000)
-        for name in ("wave_sweep", "wave_generate", "wave_symbols", "wave_check", "wave_capabilities"):
+        for name in ("mud_sweep", "mud_generate", "mud_symbols", "mud_check", "mud_capabilities"):
             self.rpc("tools/call", dict(name=name, arguments={}, **MODERN), error=-32602)
-        meta = self.call("inspect", path="Probe.wave")
+        meta = self.call("inspect", path="Probe.mud")
         self.assertEqual(meta["argv"][meta["argv"].index("--budget") + 1], "1024")
         for inspect in (meta, self.call("inspect", source=PROBE)):
             self.assertEqual(inspect["symbol_count"], 600)
@@ -97,15 +97,15 @@ class Default(Session):
             self.assertNotIn("symbols", inspect)
             self.assertNotIn("selection", inspect)
         self.assertEqual(self.call("inspect", source=PROBE, offset=1, limit=1)["params"], meta["params"][1:])
-        self.assertIn("level", self.call("inspect", path="Probe.wave", symbol="level")["argv"])
-        self.assertEqual(self.call("inspect", path="Probe.wave", offset=8, limit=1)["symbols"], [{"name": "p8"}])
+        self.assertIn("level", self.call("inspect", path="Probe.mud", symbol="level")["argv"])
+        self.assertEqual(self.call("inspect", path="Probe.mud", offset=8, limit=1)["symbols"], [{"name": "p8"}])
         self.assertIn("audio", self.call("skill", topic="host"))
-        self.call("audition", path="Probe.wave", out="demo", bpm=85)
+        self.call("audition", path="Probe.mud", out="demo", bpm=85)
         self.call("listen", path="demo/wet.wav")
-        self.call("test", path="Probe.wave")
+        self.call("test", path="Probe.mud")
 
     def test_probe_arguments_and_bounds(self):
-        plugin = "Probe.wave"
+        plugin = "Probe.mud"
         args = dict(path=plugin, hz=[997, 3200], db=[-12, -6], together=True, set={"drive": 3},
                     vary={"level": [0.25, 0.5], "trim": [-6, 0]}, bpm=90)
         probe = self.call("probe", **args)
@@ -134,7 +134,7 @@ class Default(Session):
                         {"seconds": 30, "warmup": 1, "rate": 192000}, {"plot": "out.png"},
                         {"command": "check"}, {"args": ["--run"]}):
             self.call("probe", failure=True, **dict({"path": plugin}, **invalid))
-        self.assertFalse(list(self.root.glob(".wave-*")))
+        self.assertFalse(list(self.root.glob(".mud-*")))
 
 
 class Stdio(Session):
@@ -149,13 +149,13 @@ class Stdio(Session):
         self.assertEqual(len(names), 24)
         self.assertEqual(len(names), len(listing["tools"]))
         self.assertEqual(set(self.call("capabilities")["tools"]), names)
-        self.assertNotIn("wave_run", names)
+        self.assertNotIn("mud_run", names)
         for tool in listing["tools"]:
             self.assertFalse(tool["inputSchema"]["additionalProperties"])
-            self.assertEqual(tool["annotations"]["readOnlyHint"], tool["name"] not in ("wave_generate", "wave_render", "wave_focus", "wave_audition", "wave_test"))
+            self.assertEqual(tool["annotations"]["readOnlyHint"], tool["name"] not in ("mud_generate", "mud_render", "mud_focus", "mud_audition", "mud_test"))
         self.rpc("tools/list", {"cursor": "bogus"}, error=-32602)
-        self.rpc("tools/call", {"name": "wave_run"}, error=-32602)
-        self.rpc("tools/call", {"name": "wave_check", "arguments": []}, error=-32602)
+        self.rpc("tools/call", {"name": "mud_run"}, error=-32602)
+        self.rpc("tools/call", {"name": "mud_check", "arguments": []}, error=-32602)
         self.rpc("not/a/method", error=-32601)
         self.rpc("ping", [], error=-32602)
 
@@ -168,7 +168,7 @@ class Stdio(Session):
         self.assertIn("2026-07-28", err["data"]["supported"])
         self.assertEqual(self.init("2025-03-26")["protocolVersion"], "2025-03-26")
         self.assertNotIn("outputSchema", self.rpc("tools/list")["tools"][0])
-        result = self.rpc("tools/call", dict(name="wave_check", arguments={"path": "Probe.wave"}))
+        result = self.rpc("tools/call", dict(name="mud_check", arguments={"path": "Probe.mud"}))
         self.assertNotIn("structuredContent", result)
         self.assertTrue(json.loads(result["content"][0]["text"])["ok"])
 
@@ -187,49 +187,49 @@ class Stdio(Session):
         self.assertEqual(self.call("check", source=PROBE)["source"], PROBE)
         self.assertEqual(self.call("inspect", source=PROBE)["method"], "inspect")
         self.assertEqual(self.call("check", source="bad", failure=True)["error"],
-                         self.call("check", path="bad.wave", failure=True)["error"])
-        self.assertEqual(self.call("check", path="bad.wave", failure=True)["error"]["column"], 7)
-        for args in ({}, {"source": "a", "path": "Probe.wave"}, {"path": "Probe.wave", "args": ["run"]}):
+                         self.call("check", path="bad.mud", failure=True)["error"])
+        self.assertEqual(self.call("check", path="bad.mud", failure=True)["error"]["column"], 7)
+        for args in ({}, {"source": "a", "path": "Probe.mud"}, {"path": "Probe.mud", "args": ["run"]}):
             self.call("check", failure=True, **args)
-        self.assertTrue(self.call("check", path=str(self.root / "Probe.wave"))["ok"])
+        self.assertTrue(self.call("check", path=str(self.root / "Probe.mud"))["ok"])
         for name, error in [("invalid", "CLI"), ("huge", "LIMIT"), ("noisy", "LIMIT")]:
-            (self.root / f"{name}.wave").touch()
-            self.assertEqual(self.call("check", path=f"{name}.wave", failure=True)["error"]["code"], error)
+            (self.root / f"{name}.mud").touch()
+            self.assertEqual(self.call("check", path=f"{name}.mud", failure=True)["error"]["code"], error)
         self.assertEqual(self.rpc("ping"), {})
 
     def test_workspace_and_no_clobber(self):
         outside = self.root.parent / "other"
         outside.mkdir()
-        (outside / "Secret.wave").write_text(PROBE)
+        (outside / "Secret.mud").write_text(PROBE)
         (self.root / "escape").symlink_to(outside)
-        (self.root / "link.wave").symlink_to(outside / "Secret.wave")
+        (self.root / "link.mud").symlink_to(outside / "Secret.mud")
         (self.root / "Probe.test.json").symlink_to(outside / "suite.json")
-        for path in ("../other/Secret.wave", "escape/Secret.wave", "link.wave", str(outside / "Secret.wave")):
+        for path in ("../other/Secret.mud", "escape/Secret.mud", "link.mud", str(outside / "Secret.mud")):
             self.call("check", path=path, failure=True)
-        self.call("test", path="Probe.wave", failure=True)
+        self.call("test", path="Probe.mud", failure=True)
         (self.root / "link.wav").symlink_to(outside / "leak.wav")
-        for out in ("../other/leak.wav", "escape/leak.wav", "link.wav", "Probe.wave", "new.txt"):
+        for out in ("../other/leak.wav", "escape/leak.wav", "link.wav", "Probe.mud", "new.txt"):
             self.call("generate", signal="sine", out=out, failure=True)
-        self.assertEqual([p.name for p in outside.iterdir()], ["Secret.wave"])
+        self.assertEqual([p.name for p in outside.iterdir()], ["Secret.mud"])
         (self.root / "keep.wav").write_bytes(b"keep")
         self.call("generate", signal="sine", out="keep.wav", failure=True)
         self.assertEqual((self.root / "keep.wav").read_bytes(), b"keep")
-        self.call("render", path="Probe.wave", tap="missing", out="partial.wav", failure=True)
+        self.call("render", path="Probe.mud", tap="missing", out="partial.wav", failure=True)
         self.assertFalse((self.root / "partial.wav").exists())
-        self.assertFalse(list(self.root.glob(".wave-*")))
+        self.assertFalse(list(self.root.glob(".mud-*")))
 
     def test_render_generate_bench_and_metrics(self):
         target = "my audio/dry take.wav"
         dry = self.call("generate", signal="sine", freq=440, seconds=0.1, out=target)
         self.assertEqual(dry["output"], target)
         self.assertEqual(dry["argv"][:2], ["generate", "sine"])
-        wet = self.call("render", path="Probe.wave", input=target, out="wet.wav",
+        wet = self.call("render", path="Probe.mud", input=target, out="wet.wav",
                         set={"level": 0.25, "trim": -3}, tap="wet", block=64)
         argv = wet["argv"]
         self.assertEqual(argv[argv.index("--input") + 1], str(self.root / target))
         self.assertNotIn("--signal", argv)
         self.assertEqual([argv[i+1] for i, item in enumerate(argv) if item == "--set"], ["level=0.25", "trim=-3"])
-        shaped = self.call("render", path="Probe.wave", input=target, out="shaped.wav", offset=0.02,
+        shaped = self.call("render", path="Probe.mud", input=target, out="shaped.wav", offset=0.02,
                            seconds=0.05, tail=0.1, trim_tail=-90, at=[{"seconds": 0.01, "id": "level", "value": 0.5}])
         self.assertIn("0.01:level=0.5", shaped["argv"])
         self.assertIn("--offset", shaped["argv"])
@@ -238,8 +238,8 @@ class Stdio(Session):
         self.assertEqual(self.call("analyze", path="wet.wav")["peak"], 0.5)
         self.call("compare", a=target, b="wet.wav")
         self.call("harmonics", path=target, freq=440)
-        self.call("test", path="Probe.wave")
-        bench = self.call("bench", path="Probe.wave", rate=44100, block=127, iterations=50)
+        self.call("test", path="Probe.mud")
+        bench = self.call("bench", path="Probe.mud", rate=44100, block=127, iterations=50)
         self.assertIn("127", bench["argv"])
         self.assertIn("50", bench["argv"])
         for overrides in ({"rate": True}, {"block": 1.5}, {"amp": -1}, {"tap": "--help"},
@@ -247,13 +247,13 @@ class Stdio(Session):
                           {"signal": "sine; echo"}, {"seconds": 31}, {"set": {"bad=id": 1}},
                           {"input": target, "signal": "sine"}, {"set": {"p": "1"}},
                           {"offset": 1}, {"at": [{"seconds": 0, "id": "a;b", "value": 1}]}):
-            self.call("render", path="Probe.wave", out="failed.wav", failure=True, **overrides)
-        self.call("bench", path="Probe.wave", block=65536, iterations=100000, failure=True)
+            self.call("render", path="Probe.mud", out="failed.wav", failure=True, **overrides)
+        self.call("bench", path="Probe.mud", block=65536, iterations=100000, failure=True)
         self.assertFalse((self.root / "failed.wav").exists())
 
     def test_sweep_decay_tempo(self):
         self.call("generate", signal="impulse", out="dry.wav")
-        options = dict(path="Probe.wave", vary={"level": [0.25, 0.5]})
+        options = dict(path="Probe.mud", vary={"level": [0.25, 0.5]})
         flags = self.call("sweep", input="dry.wav", bpm=85, **options)["argv"]
         self.assertIn("--input", flags)
         self.assertNotIn("--signal", flags)
@@ -262,7 +262,7 @@ class Stdio(Session):
         demo = self.call("sweep", **options)["argv"]
         self.assertIn("demo", demo)
         self.assertIn("10", demo)
-        self.call("sweep", path="Probe.wave", failure=True)
+        self.call("sweep", path="Probe.mud", failure=True)
         self.call("sweep", signal="sine", input="dry.wav", failure=True, **options)
         self.call("sweep", input="../audio.wav", failure=True, **options)
         self.assertIn("decay_ms", self.call("decay", path="dry.wav"))
@@ -274,10 +274,10 @@ class Stdio(Session):
         self.call("decay",path="dry.wav",start_ms=20,failure=True)
         self.call("decay",path="dry.wav",period_ms=0,failure=True)
         event = {"seconds": 0.05, "id": "@bpm", "value": 90}
-        raw = self.call("render", path="Probe.wave", bpm=85, at=[event], out="host.wav")["argv"]
+        raw = self.call("render", path="Probe.mud", bpm=85, at=[event], out="host.wav")["argv"]
         self.assertIn("0.05:@bpm=90", raw)
         self.assertIn("85", raw)
-        self.call("audition", path="Probe.wave", at=[dict(event, value=1001)], failure=True)
+        self.call("audition", path="Probe.mud", at=[dict(event, value=1001)], failure=True)
 
     def test_compare_frequency_points(self):
         self.call("generate", signal="impulse", out="dry.wav")
@@ -355,9 +355,9 @@ class Stdio(Session):
         self.assertFalse(grid(hop=938)["auto_hop"])
 
     def test_peak_case_replay_and_publication(self):
-        options = dict(path="Probe.wave", replay="48000/31", out="stress.wav")
+        options = dict(path="Probe.mud", replay="48000/31", out="stress.wav")
         for key in ("bad", "48000/31/bad", "48000/31/stereo/stereo"):
-            self.call("test", path="Probe.wave", replay=key, failure=True)
+            self.call("test", path="Probe.mud", replay=key, failure=True)
         self.call("test", **options, fields=["missing"], failure=True)
         measured = self.call("test", **options, fields=["checks", "stress.case", "output"])
         self.assertEqual(measured, {"ok": True, "checks": 1, "stress.case": "48000/31", "output": "stress.wav"})
@@ -365,23 +365,23 @@ class Stdio(Session):
 
     def test_large_pages_and_work_limits(self):
         for tool in ("inspect", "symbols"):
-            data = self.call(tool, path="Probe.wave", offset=598, limit=3)
+            data = self.call(tool, path="Probe.mud", offset=598, limit=3)
             self.assertEqual(data["symbols"], [{"name": "p598"}, {"name": "p599"}])
             self.assertIsNone(data["selection"]["symbols"]["next"])
-        graph = self.call("graph", path="Probe.wave", offset=597, limit=2)
+        graph = self.call("graph", path="Probe.mud", offset=597, limit=2)
         self.assertEqual(list(graph["dependencies"]), ["p597", "p598"])
         self.assertEqual(graph["selection"]["dependencies"]["next"], 599)
-        users = self.call("affected", path="Probe.wave", symbol="level", direct=True, offset=599)
+        users = self.call("affected", path="Probe.mud", symbol="level", direct=True, offset=599)
         self.assertEqual(users["dependents"], ["p599"])
         self.call("generate", signal="impulse", out="dry.wav")
         bins = {"start_bin": 10, "max_bins": 3}
-        response = self.call("response", path="Probe.wave", set={"level": 1}, **bins)
+        response = self.call("response", path="Probe.mud", set={"level": 1}, **bins)
         self.assertEqual(response["hz"], [10, 11, 12])
         self.assertEqual(response["group_delay_samples"], [1010, 1011, 1012])
         self.assertEqual(response["selection"]["bins"]["next"], 13)
-        single = self.call("response", path="Probe.wave", hz=20)
+        single = self.call("response", path="Probe.mud", hz=20)
         self.assertEqual(single["magnitude_db"], 1020)
-        self.call("response", path="Probe.wave", hz=20, max_bins=4, failure=True)
+        self.call("response", path="Probe.mud", hz=20, max_bins=4, failure=True)
         spectrum = self.call("spectrum", path="dry.wav", **bins)
         self.assertEqual(spectrum["dbfs"], [1010, 1011, 1012])
         self.assertEqual(spectrum["peak_hz"], 1000)
@@ -396,10 +396,10 @@ class Stdio(Session):
         self.assertIn("spectral", self.call("skill", topic="spectral")["example"])
         self.assertNotIn("arguments", self.call("describe", command="audition"))
         self.assertIn("arguments", self.call("describe", command="audition", details=True))
-        for invalid in ("--help", "new bad.wave", "../check", "audio;echo"):
+        for invalid in ("--help", "new bad.mud", "../check", "audio;echo"):
             self.call("describe", command=invalid, failure=True)
         self.call("generate", signal="sine", out="dry.wav")
-        result = self.call("render", path="Spectral.wave", input="dry.wav", align=True, out="wet.wav")
+        result = self.call("render", path="Spectral.mud", input="dry.wav", align=True, out="wet.wav")
         self.assertIn("--align", result["argv"])
         self.assertEqual(result["latency_samples"], 128)
         common = dict(path="wet.wav", against="dry.wav")
@@ -428,18 +428,18 @@ class Stdio(Session):
         region = self.call("focus", **opts)
         self.assertEqual((region["low_hz"], region["high_hz"], region["offset_s"]), (400, 1800, 0.01))
         self.assertNotIn("output", region)
-        report = self.call("audition", path="Probe.wave")
+        report = self.call("audition", path="Probe.mud")
         self.assertEqual(report["frames"], 480000)
         self.assertNotIn("files", report)
         self.assertNotIn("dir", report)
-        precise = self.call("audition", path="Probe.wave", input="dry.wav",
+        precise = self.call("audition", path="Probe.mud", input="dry.wav",
                             fields=["compare.spectral_change.rms_delta_db"], precision=4)
         self.assertEqual(precise, {"ok": True, "compare.spectral_change.rms_delta_db": -6.021})
-        for tool, args in (("wave_focus", opts), ("wave_audition", dict(path="Probe.wave", input="dry.wav"))):
+        for tool, args in (("mud_focus", opts), ("mud_audition", dict(path="Probe.mud", input="dry.wav"))):
             for mode in ("none", "plot", "audio"):
                 response = self.rpc("tools/call", dict(name=tool, arguments=dict(args, preview=mode), **MODERN))
                 self.assertFalse(response["isError"])
-                self.assertNotIn(".wave-", response["content"][0]["text"])
+                self.assertNotIn(".mud-", response["content"][0]["text"])
                 self.assertLess(len(response["content"][0]["text"]), 2048)
                 self.assertEqual(len(response["content"]), 1 if mode == "none" else 2)
                 if mode == "plot":
@@ -456,11 +456,11 @@ class Stdio(Session):
             self.call("focus", path="dry.wav", failure=True, **invalid)
         for invalid in (dict(offset=0), dict(amp=1, input="dry.wav"), dict(input="dry.wav", signal="sine"),
                         dict(preview="image"), dict(seconds=30, rate=192000, tail=1)):
-            self.call("audition", path="Probe.wave", failure=True, **invalid)
+            self.call("audition", path="Probe.mud", failure=True, **invalid)
 
     def test_audition_high_rate_preview_preserves_both_sides(self):
-        args = dict(path="Probe.wave", rate=192000, seconds=1.4, preview="audio")
-        response = self.rpc("tools/call", dict(name="wave_audition", arguments=args, **MODERN))
+        args = dict(path="Probe.mud", rate=192000, seconds=1.4, preview="audio")
+        response = self.rpc("tools/call", dict(name="mud_audition", arguments=args, **MODERN))
         self.assertFalse(response["isError"])
         info = response["structuredContent"]["audio"]
         self.assertTrue(info["truncated"])
@@ -484,7 +484,7 @@ class Stdio(Session):
         (self.root / "link.wav").symlink_to(self.root / "absent.wav")
         (self.root / "escape").symlink_to(self.root.parent)
         for out in ("dry.wav", "empty", "../outside", "escape/pass", "symlink"):
-            self.call("audition", path="Probe.wave", out=out, failure=True)
+            self.call("audition", path="Probe.mud", out=out, failure=True)
         for out in ("dry.wav", "link.wav", "escape/new.wav", "../outside.wav"):
             self.call("focus", path="dry.wav", out=out, failure=True)
         self.assertEqual((self.root / "dry.wav").read_bytes(), dry)
@@ -494,35 +494,35 @@ class Stdio(Session):
         self.assertFalse((self.root.parent / "pass").exists())
         self.assertFalse((self.root.parent / "new.wav").exists())
         self.call("focus", path="dry.wav", fields=["missing"], out="fail/f.wav", failure=True)
-        self.call("audition", path="Probe.wave", fields=["missing"], out="fail/invalid", failure=True)
+        self.call("audition", path="Probe.mud", fields=["missing"], out="fail/invalid", failure=True)
         for name, extra in (("unsafe", {}), ("huge", {"fields": ["source"]}), ("badclip", {"preview": "audio"})):
-            (self.root / f"{name}.wave").write_text(PROBE)
-            self.call("audition", path=f"{name}.wave", out=f"fail/{name}", failure=True, **extra)
+            (self.root / f"{name}.mud").write_text(PROBE)
+            self.call("audition", path=f"{name}.mud", out=f"fail/{name}", failure=True, **extra)
         self.assertFalse((self.root / "fail").exists())
         saved = self.call("focus", path="dry.wav", out="result/focus.wav", preview="audio")
         self.assertEqual(saved["output"], "result/focus.wav")
-        bundle = self.call("audition", path="Probe.wave", input="dry.wav", out="result/pass")
+        bundle = self.call("audition", path="Probe.mud", input="dry.wav", out="result/pass")
         folder = self.root / bundle["dir"]
         self.assertEqual(set(bundle["files"]), {p.name for p in folder.iterdir()})
         report = (folder / "report.json").read_text()
         self.assertEqual(json.loads(report)["dir"], "result/pass")
-        self.assertNotIn(".wave-", report)
-        self.call("audition", path="Probe.wave", out="result/pass", failure=True)
+        self.assertNotIn(".mud-", report)
+        self.call("audition", path="Probe.mud", out="result/pass", failure=True)
         self.assertEqual((folder / "report.json").read_text(), report)
-        self.assertFalse(list(self.root.rglob(".wave-*")))
+        self.assertFalse(list(self.root.rglob(".mud-*")))
 
     def test_cancelling_audition_cleans_staged_files(self):
-        (self.root / "wait.wave").touch()
-        args = dict(path="wait.wave", out="abandoned", seconds=0.1)
-        rid = self.send("tools/call", dict(name="wave_audition", arguments=args, **MODERN))
+        (self.root / "wait.mud").touch()
+        args = dict(path="wait.mud", out="abandoned", seconds=0.1)
+        rid = self.send("tools/call", dict(name="mud_audition", arguments=args, **MODERN))
         deadline = time.monotonic() + 3
         while not (self.root / "started").exists() and time.monotonic() < deadline:
             time.sleep(0.01)
         self.assertTrue((self.root / "started").exists())
         self.send("notifications/cancelled", {"requestId": rid}, notify=True)
-        self.assertTrue(self.call("check", path="Probe.wave")["ok"])
+        self.assertTrue(self.call("check", path="Probe.mud")["ok"])
         self.assertFalse((self.root / "abandoned").exists())
-        self.assertFalse(list(self.root.glob(".wave-*")))
+        self.assertFalse(list(self.root.glob(".mud-*")))
 
     def test_measurement_plots_are_opt_in_and_temporary(self):
         self.call("generate", signal="sine", out="test.wav")
@@ -532,10 +532,10 @@ class Stdio(Session):
             "spectrum": dict(path="test.wav", start_bin=3, max_bins=2),
             "spectrogram": dict(path="test.wav"),
             "harmonics": dict(path="test.wav", freq=1000),
-            "response": dict(path="Probe.wave", hz=20),
+            "response": dict(path="Probe.mud", hz=20),
         }
         for key, args in cases.items():
-            query = dict(name="wave_" + key, arguments=args, **MODERN)
+            query = dict(name="mud_" + key, arguments=args, **MODERN)
             plain = self.rpc("tools/call", query)
             self.assertEqual(len(plain["content"]), 1)
             self.assertNotIn("plot", plain["structuredContent"])
@@ -552,12 +552,12 @@ class Stdio(Session):
                 self.assertEqual(data["hz"], [3, 4])
             if key == "response":
                 self.assertEqual(data["magnitude_db"], 1020)
-        filtered = self.rpc("tools/call", dict(name="wave_analyze", **MODERN,
+        filtered = self.rpc("tools/call", dict(name="mud_analyze", **MODERN,
                              arguments=dict(path="test.wav", fields=["rms"], plot=True)))
         self.assertEqual(filtered["structuredContent"], {"ok": True, "rms": 0.12345678912345})
         decode_png(filtered["content"][1])
         self.assertFalse(list(self.root.rglob("*.png")))
-        self.assertFalse(list(self.root.parent.glob("wave-plot-*")))
+        self.assertFalse(list(self.root.parent.glob("mud-plot-*")))
         self.call("analyze", path="test.wav", plot="report.png", failure=True)
         self.call("generate", signal="sine", out="new.wav", plot=True, failure=True)
         self.assertFalse((self.root / "new.wav").exists())
@@ -565,13 +565,13 @@ class Stdio(Session):
     def test_plot_failure_returns_no_attachment(self):
         for path in ("missing.wav", "badplot.wav", "symlink.wav", "oversize.wav"):
             self.call("generate", signal="sine", out=path)
-            result = self.rpc("tools/call", dict(name="wave_analyze",
+            result = self.rpc("tools/call", dict(name="mud_analyze",
                               arguments=dict(path=path, plot=True), **MODERN))
             self.assertTrue(result["isError"])
             self.assertEqual(len(result["content"]), 1)
             expected = "LIMIT" if path == "oversize.wav" else "PLOT"
             self.assertEqual(result["structuredContent"]["error"]["code"], expected)
-            self.assertFalse(list(self.root.parent.glob("wave-plot-*")))
+            self.assertFalse(list(self.root.parent.glob("mud-plot-*")))
             self.assertTrue((self.root / path).is_file())
 
     def test_measurement_fields_precision_and_paging(self):
@@ -603,7 +603,7 @@ class Stdio(Session):
             self.call("analyze", path="tone.wav", failure=True, **opts)
 
     def listen(self, **kwargs):
-        result = self.rpc("tools/call", dict(name="wave_listen", arguments=kwargs, **MODERN))
+        result = self.rpc("tools/call", dict(name="mud_listen", arguments=kwargs, **MODERN))
         self.assertFalse(result["isError"], str(result)[:200])
         text, audio = result["content"]
         self.assertEqual((audio["type"], audio["mimeType"]), ("audio", "audio/wav"))
@@ -682,19 +682,19 @@ class Stdio(Session):
             self.assertEqual(struct.unpack("<hh", pcm), expected)
 
     def test_ping_and_cancel_running_cli(self):
-        (self.root / "wait.wave").touch()
-        rid = self.send("tools/call", dict(name="wave_check", arguments={"path": "wait.wave"}, **MODERN))
+        (self.root / "wait.mud").touch()
+        rid = self.send("tools/call", dict(name="mud_check", arguments={"path": "wait.mud"}, **MODERN))
         deadline = time.monotonic() + 3
         while not (self.root / "started").exists() and time.monotonic() < deadline:
             time.sleep(0.01)
         self.assertTrue((self.root / "started").exists())
         self.assertEqual(self.rpc("ping"), {})
         self.send("notifications/cancelled", {"requestId": rid}, notify=True)
-        self.assertTrue(self.call("check", path="Probe.wave")["ok"])
+        self.assertTrue(self.call("check", path="Probe.mud")["ok"])
 
     def test_eof_stops_abandoned_cli(self):
-        (self.root / "wait.wave").touch()
-        self.send("tools/call", dict(name="wave_check", arguments={"path": "wait.wave"}, **MODERN))
+        (self.root / "wait.mud").touch()
+        self.send("tools/call", dict(name="mud_check", arguments={"path": "wait.mud"}, **MODERN))
         self.proc.stdin.close()
         self.proc.stdin = None
         self.assertEqual(self.proc.wait(timeout=4), 0)

@@ -25,7 +25,7 @@ fn words(value: &str) -> impl Iterator<Item = &str> {
 }
 
 // Prefer a complete heading, then its words, then a term in the body.
-// API names are case-insensitive, including names without the Wave prefix.
+// API names are case-insensitive, including names without the MUD prefix.
 fn score(title: &str, body: &str, key: &str) -> u8 {
     if title.eq_ignore_ascii_case(key) || title.replace(' ', "-").eq_ignore_ascii_case(key) {
         return 4;
@@ -50,7 +50,7 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
     let key = term.trim().to_ascii_lowercase();
     ensure!(
         (2..=96).contains(&key.len()),
-        "use wave guide topics to find a term"
+        "use mud guide topics to find a term"
     );
     if key == "topics" || key == "list" {
         let index = BOOK
@@ -73,12 +73,10 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
     // actual reference in the same Markdown the installed skill links to.
     let preferred = match key.as_str() {
         "script" | "scripts" | "library" | "modules" | "libraries" => "Libraries",
-        "apply" | "wave.apply" | "wave.validate" | "wave.capture" | "wave.onedit"
-        | "transaction" | "transactions" => "Patches",
-        "wave.session" | "wave.ready" | "session" => "Session",
-        "a/b" | "ab" | "undo" | "redo" | "wavecompare" | "wavehistory" | "wavepresets" => {
-            "Libraries"
-        }
+        "apply" | "mud.apply" | "mud.validate" | "mud.capture" | "mud.onedit" | "transaction"
+        | "transactions" => "Patches",
+        "mud.session" | "mud.ready" | "session" => "Session",
+        "a/b" | "ab" | "undo" | "redo" | "mudcompare" | "mudhistory" | "mudpresets" => "Libraries",
         "sidechain" | "othersidechain" | "midinote" | "midicc" | "midi" => "Inputs",
         "quality" | "choice" | "choices" | "oversample" | "aliasing" | "offline" | "hq" => {
             "Oversampling"
@@ -88,10 +86,10 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
         "hz" | "ms" | "db" | "float" | "bool" => "Units",
         "param" | "params" | "parameter" => "Parameter labels",
         "truepeak" | "true peak" | "true_peak_dbtp" | "dbtp" | "rms" => "Loudness",
-        "wave.drag" | "drag" | "rotary" | "knob" | "dial" | "gesture" => "Gestures",
+        "mud.drag" | "drag" | "rotary" | "knob" | "dial" | "gesture" => "Gestures",
         "aria" | "accessibility" | "keys" | "dblclick" | "slider" | "aria-label" => "Controls",
         "code" | "codes" | "plugin code" | "plugin id" | "identity" | "bundle" => "Plugin codes",
-        "wave.values" | "values" | "subscribe" => "Wave.subscribe",
+        "mud.values" | "values" | "subscribe" => "MUD.subscribe",
         "meters" | "meter" | "analyzer" | "visualizer" | "scope" => "Meters",
         "analysis" | "levels" | "level" | "lufs" | "loudness" => "Loudness",
         "air" | "passband" | "harshness" => "Bands",
@@ -105,10 +103,10 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
             "Band assertions"
         }
         "outside_db" | "out-of-band" | "leakage" => "Out-of-band power",
-        "waveplayer.state" | "playerstate" | "gaindb" | "playhead" | "setgain" | "loops"
+        "mudplayer.state" | "playerstate" | "gaindb" | "playhead" | "setgain" | "loops"
         | "seek" => "Player state",
-        "waveplayer" | "player api" | "custom transport" => "Transport",
-        "bridge" | "declarations" | "typescript" | "wave" => "API",
+        "mudplayer" | "player api" | "custom transport" => "Transport",
+        "bridge" | "declarations" | "typescript" | "mud" => "API",
         "volume" => "Player state",
         "pointer" | "keyboard" | "drag test" => "Interactions",
         "numeric" | "focusin" | "focusout" => "Entry",
@@ -143,10 +141,10 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
     if priority < 4
         && let Ok(cmd) = crate::describe::command_help(&key)
     {
-        return Ok(json!({"source":"wave describe","topic":key,"text":cmd["text"]}));
+        return Ok(json!({"source":"mud describe","topic":key,"text":cmd["text"]}));
     }
     let Some((source, topic, text)) = best else {
-        bail!("unknown guide term. Try wave guide topics or wave describe COMMAND")
+        bail!("unknown guide term. Try mud guide topics or mud describe COMMAND")
     };
     Ok(json!({"source":source,"topic":topic,"text":text}))
 }
@@ -158,7 +156,7 @@ mod tests {
     fn checked_examples_and_command_answers() {
         for (source, doc) in BOOK {
             for (topic, text) in sections(doc) {
-                for chunk in text.split("```wave\n").skip(1) {
+                for chunk in text.split("```mud\n").skip(1) {
                     let (code, _) = chunk.split_once("```").unwrap();
                     let code = if code.starts_with("fn linked(") {
                         format!(
@@ -167,7 +165,7 @@ mod tests {
                     } else {
                         code.to_owned()
                     };
-                    wave::compiler::compile_str(&code)
+                    mud::compiler::compile_str(&code)
                         .unwrap_or_else(|e| panic!("{source} {topic}: {e:?}"));
                 }
             }
@@ -178,7 +176,7 @@ mod tests {
             let mut answer = lookup(name).unwrap();
             let origin = answer["source"].as_str().unwrap();
             assert!(
-                origin == "wave describe"
+                origin == "mud describe"
                     || answer["topic"].as_str().unwrap().eq_ignore_ascii_case(name)
             );
             answer["ok"] = json!(true);

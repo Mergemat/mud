@@ -8,11 +8,11 @@ fn help(name: &str) -> (&'static str, &'static str) {
     match name {
         "init" => (
             "[DIR] [--name Glow] [--code Wglw] [--vendor NAME]",
-            "Start here or create a directory. Writes a bare gain effect, wave.json (vendor defaults to Wave), AGENTS.md, .agents/skills/wave/SKILL.md and .gitignore. Reuses a single .wave file. With several, select its stem using --name. Existing files are kept. Paths in created and kept are relative to the project. For one new file use wave new.",
+            "Start here or create a directory. Writes a bare gain effect, mud.json (vendor defaults to MUD), AGENTS.md, .agents/skills/mud/SKILL.md and .gitignore. Reuses a single .mud file. With several, select its stem using --name. Existing files are kept. Paths in created and kept are relative to the project. For one new file use mud new.",
         ),
         "new" => (
-            "Name.wave [--code Wabc] | wave new View.html | wave new Strip.html --transport",
-            "Creates a bare gain effect or an unstyled HTML source using Wave.params. Add view \"View.html\"; inside the plugin. Use --transport for editable player controls. Existing files are never replaced. A fresh code is written once. Keep it stable. --code assigns a specific four-character ID starting in uppercase. Check a set with wave check A.wave B.wave.",
+            "Name.mud [--code Wabc] | mud new View.html | mud new Strip.html --transport",
+            "Creates a bare gain effect or an unstyled HTML source using MUD.params. Add view \"View.html\"; inside the plugin. Use --transport for editable player controls. Existing files are never replaced. A fresh code is written once. Keep it stable. --code assigns a specific four-character ID starting in uppercase. Check a set with mud check A.mud B.mud.",
         ),
         "inspect" => (
             "FILE [NAME]",
@@ -24,7 +24,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "test" => (
             "FILE [--suite Name.test.json --case NAME | --replay RATE/BLOCK[/stereo]] [--out WAV]",
-            "Checks reset, block boundaries and parameter extremes. --out saves the highest-peak automation run. --case NAME runs one exact named test without stress checks. Its --out saves the passing audio. --fields stress includes the exact initial and target settings. --replay 48000/31 or 48000/31/stereo runs one case, skipping suite and block comparisons. Adds Name.test.json when present. Each case takes name, signal or input WAV, optional set/at, and expect bounds [lo,hi]. Use align for latency, windows for timed checks and bands for gain_db or outside_db. See wave guide tests, wave guide band-test and wave guide outside_db.",
+            "Checks reset, block boundaries and parameter extremes. --out saves the highest-peak automation run. --case NAME runs one exact named test without stress checks. Its --out saves the passing audio. --fields stress includes the exact initial and target settings. --replay 48000/31 or 48000/31/stereo runs one case, skipping suite and block comparisons. Adds Name.test.json when present. Each case takes name, signal or input WAV, optional set/at, and expect bounds [lo,hi]. Use align for latency, windows for timed checks and bands for gain_db or outside_db. See mud guide tests, mud guide band-test and mud guide outside_db.",
         ),
         "render" => (
             "FILE --signal demo --seconds 10 --align --out wet.wav",
@@ -36,19 +36,19 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "snapshot" => (
             "FILE --time 2.75 --history 2 --out take.png",
-            "Default 900×560 CSS px. --scale 1 saves at layout size (default 2). --no-image for checks. --sizes 390x700,900x560 tests resizing, optionally --out DIR for PNGs. Add --canvas for text collisions. See wave guide layouts. --time uses the HTML loop (≤30s) or .wave demo/--input WAV. --history 0.2 replays up to 6s before capture. --set id=0.5 applies controls. --script test.js runs in the editor after replay. Return JSON or throw. Fields include geometry, player.geometry, controls, layout, layouts, script, errors.",
+            "Default 900×560 CSS px. --scale 1 saves at layout size (default 2). --no-image for checks. --sizes 390x700,900x560 tests resizing, optionally --out DIR for PNGs. Add --canvas for text collisions. See mud guide layouts. --time uses the HTML loop (≤30s) or .mud demo/--input WAV. --history 0.2 replays up to 6s before capture. --set id=0.5 applies controls. --script test.js runs in the editor after replay. Return JSON or throw. Fields include geometry, player.geometry, controls, layout, layouts, script, errors.",
         ),
         "ui" => (
-            "FILE --out editor.html | Wave.d.ts",
-            "Static preview. For editable source use wave new View.html. Read wave guide api for the editor interface, or --out Wave.d.ts for type declarations matching this plugin. Use web for playback, snapshot for a headless PNG.",
+            "FILE --out editor.html | MUD.d.ts",
+            "Static preview. For editable source use mud new View.html. Read mud guide api for the editor interface, or --out MUD.d.ts for type declarations matching this plugin. Use web for playback, snapshot for a headless PNG.",
         ),
         "web" => (
             "FILE [--input loop.wav]... [--bpm 110] [--transport Player.html] --out play.html",
-            "Standalone offline HTML with the editor, DSP and Save WAV. Repeat --input for a selector, or omit it for the built-in demo. Save WAV renders a fresh latency-aligned pass independent of playback level. The file picker decodes browser-supported audio. For custom controls run wave new Strip.html --transport and wave guide player-state.",
+            "Standalone offline HTML with the editor, DSP and Save WAV. Repeat --input for a selector, or omit it for the built-in demo. Save WAV renders a fresh latency-aligned pass independent of playback level. The file picker decodes browser-supported audio. For custom controls run mud new Strip.html --transport and mud guide player-state.",
         ),
         "build" => (
             "FILE [--out dist]",
-            "macOS arm64. Run wave doctor once. If plugin_deps is false run wave setup. Outputs locally signed .vst3, .component (AUv2), .app. Does not install or register. Files in products, elapsed seconds in seconds. Set the creator in wave.json beside FILE. See wave guide vendor. Keep code and parameter IDs stable.",
+            "macOS arm64. Run mud doctor once. If plugin_deps is false run mud setup. Outputs locally signed .vst3, .component (AUv2), .app. Does not install or register. Files in products, elapsed seconds in seconds. Set the creator in mud.json beside FILE. See mud guide vendor. Keep code and parameter IDs stable.",
         ),
         "spectrum" => (
             "WAV --against dry.wav --fft 8192 --plot peaks.png",
@@ -80,7 +80,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "bench" => (
             "FILE --rate 48000 --block 128 --iterations 20000 --automate",
-            "Measures the stereo kernel, with optional parameter changes. Inspect mean_budget_pct, p999_budget_pct, max_budget_pct and deadline_misses. For large FFTs see wave guide spread. Preflight, GUI, host and I/O are outside the timed callback.",
+            "Measures the stereo kernel, with optional parameter changes. Inspect mean_budget_pct, p999_budget_pct, max_budget_pct and deadline_misses. For large FFTs see mud guide spread. Preflight, GUI, host and I/O are outside the timed callback.",
         ),
         "generate" => (
             "demo --seconds 10 --out dry.wav",
@@ -88,7 +88,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "listen" => (
             "WAV --offset 1 --seconds 2 --out clip.wav",
-            "Default stereo float WAV at source rate. --preview writes 48 kHz PCM16. --rate 24000 selects a smaller preview (12 kHz bandwidth limit). --peak 0.84 explicitly normalizes. Otherwise gain stays at unity unless PCM16 would clip. Check gain_db. Attach the WAV via an audio tool or use wave_listen on MCP. No speaker playback or encoded text.",
+            "Default stereo float WAV at source rate. --preview writes 48 kHz PCM16. --rate 24000 selects a smaller preview (12 kHz bandwidth limit). --peak 0.84 explicitly normalizes. Otherwise gain stays at unity unless PCM16 would clip. Check gain_db. Attach the WAV via an audio tool or use mud_listen on MCP. No speaker playback or encoded text.",
         ),
         "edit" => (
             "FILE SYMBOL --expr 'input * 0.5'",
@@ -96,7 +96,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "symbols" => (
             "FILE [--query NAME]",
-            "Names, kinds, types and source locations. A substring query filters names. Use wave inspect FILE NAME for the exact expression.",
+            "Names, kinds, types and source locations. A substring query filters names. Use mud inspect FILE NAME for the exact expression.",
         ),
         "graph" => (
             "FILE",
@@ -112,19 +112,19 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "emit" => (
             "FILE --out generated",
-            "Low-level SDK export for embedding Wave in another application. For plugin authoring, use inspect, probe, snapshot and build. The host already compiles the processor and embeds its editor.",
+            "Low-level SDK export for embedding MUD in another application. For plugin authoring, use inspect, probe, snapshot and build. The host already compiles the processor and embeds its editor.",
         ),
         "skill" => (
             "[topics|TERM]",
-            "Read one authoring section. Try wave guide delay, wave guide Wave.onAudio or wave guide presets. Use wave describe COMMAND for flags and output.",
+            "Read one authoring section. Try mud guide delay, mud guide MUD.onAudio or mud guide presets. Use mud describe COMMAND for flags and output.",
         ),
         "describe" => (
             "COMMAND [FIELD]",
-            "Read usage or search --fields paths without running a command. Try wave describe spectrum phase, wave describe compare gain or wave describe analyze fields. Results show observed types, [] for columns and example options. Values may be null and available fields depend on inputs. Add --json for matches.path or --full for all matches. Use --fields arguments --full --json on command help for option details.",
+            "Read usage or search --fields paths without running a command. Try mud describe spectrum phase, mud describe compare gain or mud describe analyze fields. Results show observed types, [] for columns and example options. Values may be null and available fields depend on inputs. Add --json for matches.path or --full for all matches. Use --fields arguments --full --json on command help for option details.",
         ),
         "doctor" => (
             "",
-            "Check compiler, language services and plugin build prerequisites. Run wave setup if plugin_deps is false.",
+            "Check compiler, language services and plugin build prerequisites. Run mud setup if plugin_deps is false.",
         ),
         "decay" => (
             "WAV [--period-ms 410 --start-ms 400] [--plot echoes.png]",
@@ -132,7 +132,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "validate" => (
             "FILE [--out dist --editor | --web Name.html [--play | --timeline check.js]]",
-            "Loads local VST3 and AUv2 in isolated hosts. Checks signatures, identity, controls, latency, bypass, state and 24,000 samples/channel at 48 kHz against the raw kernel. Tempo defaults to 120 BPM. --editor checks automation, spectra, bypass and reopen. Fields vst3.max_abs, au.receipt, au.editor. --web checks embedded WASM and aligned bypass in Node. Match wave web --bpm, including omission. Fields max_abs, rms, bypass_max_abs. Add --play for trusted HTML to test controls, spectra and WAV import/export in muted WebKit. Save WAV vs native: playback.export.max_abs. --script test.js runs at frame 45056 and returns playback.script, playback.checkpoint.rms_dbfs. Use --timeline test.js and await WaveTest.advance() for moving meters. See wave guide timeline.",
+            "Loads local VST3 and AUv2 in isolated hosts. Checks signatures, identity, controls, latency, bypass, state and 24,000 samples/channel at 48 kHz against the raw kernel. Tempo defaults to 120 BPM. --editor checks automation, spectra, bypass and reopen. Fields vst3.max_abs, au.receipt, au.editor. --web checks embedded WASM and aligned bypass in Node. Match mud web --bpm, including omission. Fields max_abs, rms, bypass_max_abs. Add --play for trusted HTML to test controls, spectra and WAV import/export in muted WebKit. Save WAV vs native: playback.export.max_abs. --script test.js runs at frame 45056 and returns playback.script, playback.checkpoint.rms_dbfs. Use --timeline test.js and await MUDTest.advance() for moving meters. See mud guide timeline.",
         ),
         "probe" => (
             "FILE --hz 440,3200,12000 --db -18,-6 --plot gain.png",
@@ -144,7 +144,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "setup" => (
             "",
-            "Fetch the pinned JUCE archive and CMake and Ninja into the Wave tools cache. Requires local macOS compiler tools and Python 3. No DAW or shell configuration changes.",
+            "Fetch the pinned JUCE archive and CMake and Ninja into the MUD tools cache. Requires local macOS compiler tools and Python 3. No DAW or shell configuration changes.",
         ),
         _ => ("", ""),
     }
@@ -193,7 +193,7 @@ pub fn selectors(command: &str, term: &str) -> Result<Value> {
     }
     ensure!(
         known,
-        "no field examples for {command}. Try wave describe {command}"
+        "no field examples for {command}. Try mud describe {command}"
     );
     matches.sort_unstable();
     let rows = matches
@@ -230,7 +230,7 @@ pub(crate) fn command_help(name: &str) -> Result<Value> {
     let cli = Cli::command();
     let command = cli
         .find_subcommand(name)
-        .context("unknown command. Try wave --help")?;
+        .context("unknown command. Try mud --help")?;
     let heading = command
         .get_about()
         .map(|s| s.to_string())
@@ -253,9 +253,9 @@ pub(crate) fn command_help(name: &str) -> Result<Value> {
         args.push(json!({"name":flag,"required":arg.is_required_set(),"defaults":defaults,"help":arg.get_help().map(|h|h.to_string())}));
     }
     let usage = if !example.is_empty() {
-        format!("wave {name} {example}")
+        format!("mud {name} {example}")
     } else {
-        format!("wave {name} {}", fields.join(" "))
+        format!("mud {name} {}", fields.join(" "))
             .trim_end()
             .to_string()
     };
@@ -297,7 +297,7 @@ fn every_command_has_room_for_default_json_help() {
         let bytes = serde_json::to_vec(&json).unwrap().len() + 1;
         assert!(
             bytes <= 1024,
-            "wave describe {name} --json needs {bytes} bytes"
+            "mud describe {name} --json needs {bytes} bytes"
         );
     }
 }

@@ -14,7 +14,7 @@ from scipy.io import wavfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-SOURCE = ROOT / 'examples/Trace.wave'
+SOURCE = ROOT / 'examples/Trace.mud'
 SIZE = 4096
 HANN = 0.5 - 0.5 * np.cos(2*np.pi * (np.arange(SIZE) + 0.5) / SIZE)
 
@@ -103,7 +103,7 @@ def verify(data, x, rate, count, neighbor=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--wave', default='wave', help='Installed command or absolute binary path')
+    parser.add_argument('--mud', default='mud', help='Installed command or absolute binary path')
     parser.add_argument('--out', type=Path, help='Optional PNG with 5.8 seconds of demo history')
     args = parser.parse_args()
     assert SOURCE.exists(), SOURCE
@@ -113,11 +113,11 @@ def main():
     errors = []
     with tempfile.TemporaryDirectory(dir=sandbox) as temp:
         here = Path(temp)
-        env = {**os.environ, 'TMPDIR': temp, 'WAVE_CACHE': str(sandbox/'cache')}
-        env.pop('WAVE_ROOT', None)
+        env = {**os.environ, 'TMPDIR': temp, 'MUD_CACHE': str(sandbox/'cache')}
+        env.pop('MUD_ROOT', None)
 
         def run(*cmd):
-            p = subprocess.run([args.wave, *cmd, '--json', '--full'], cwd=here, env=env,
+            p = subprocess.run([args.mud, *cmd, '--json', '--full'], cwd=here, env=env,
                                capture_output=True, text=True, timeout=45)
             assert p.returncode == 0, p.stderr or p.stdout
             report = json.loads(p.stdout)

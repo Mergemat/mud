@@ -1,55 +1,55 @@
 {
-  "name": "wave-language",
-  "displayName": "Wave DSP",
-  "description": "Edit sample and spectral Wave audio plugins with syntax highlighting and the Wave language server.",
+  "name": "mud-language",
+  "displayName": "MUD DSP",
+  "description": "Edit sample and spectral MUD audio plugins with syntax highlighting and the MUD language server.",
   "version": "0.1.0",
-  "publisher": "wave-lang",
+  "publisher": "mud-lang",
   "private": true,
   "engines": { "vscode": "^1.82.0" },
   "categories": ["Programming Languages"],
   "main": "./extension.js",
-  "activationEvents": ["onLanguage:wave", "onCommand:wave.restartLanguageServer"],
+  "activationEvents": ["onLanguage:mud", "onCommand:mud.restartLanguageServer"],
   "extensionKind": ["workspace"],
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "Syntax highlighting is available. Running the Wave executable requires a trusted workspace.",
-      "restrictedConfigurations": ["wave.executable"]
+      "description": "Syntax highlighting is available. Running the MUD executable requires a trusted workspace.",
+      "restrictedConfigurations": ["mud.executable"]
     },
     "virtualWorkspaces": false
   },
   "contributes": {
     "languages": [{
-      "id": "wave",
-      "aliases": ["Wave", "wave"],
-      "extensions": [".wave"],
+      "id": "mud",
+      "aliases": ["MUD", "mud"],
+      "extensions": [".mud"],
       "configuration": "./language-configuration.json"
     }],
     "grammars": [{
-      "language": "wave",
-      "scopeName": "source.wave",
-      "path": "./syntaxes/wave.tmLanguage.json"
+      "language": "mud",
+      "scopeName": "source.mud",
+      "path": "./syntaxes/mud.tmLanguage.json"
     }],
     "semanticTokenScopes": [{
-      "language": "wave",
+      "language": "mud",
       "scopes": {
-        "variable.readonly.defaultLibrary": ["variable.language.wave"],
-        "function.defaultLibrary": ["support.function.builtin.wave"]
+        "variable.readonly.defaultLibrary": ["variable.language.mud"],
+        "function.defaultLibrary": ["support.function.builtin.mud"]
       }
     }],
     "commands": [{
-      "command": "wave.restartLanguageServer",
-      "title": "Wave: Restart Language Server",
+      "command": "mud.restartLanguageServer",
+      "title": "MUD: Restart Language Server",
       "enablement": "isWorkspaceTrusted"
     }],
     "configuration": {
-      "title": "Wave",
+      "title": "MUD",
       "properties": {
-        "wave.executable": {
+        "mud.executable": {
           "type": "string",
           "scope": "machine-overridable",
           "default": "",
-          "description": "Absolute path to the Wave executable or a command on PATH, without arguments. Defaults to wave on PATH, or the repository launcher in extension development mode."
+          "description": "Absolute path to the MUD executable or a command on PATH, without arguments. Defaults to mud on PATH, or the repository launcher in extension development mode."
         }
       }
     }

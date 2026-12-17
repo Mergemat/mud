@@ -1,6 +1,6 @@
 // Local WAV import uses the same clock, PCM scale and significant bits as
-// Wave's native reader. Browser codecs can resample or map +32767 to +1.
-async function waveSource(data, allocate) {
+// MUD's native reader. Browser codecs can resample or map +32767 to +1.
+async function mudSource(data, allocate) {
   const view = new DataView(data);
   if (data.byteLength < 12 || view.getUint32(0) !== 0x52494646 || view.getUint32(8) !== 0x57415645)
     return null;

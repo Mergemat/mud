@@ -6,10 +6,10 @@ change near 3.85 seconds in the eight-second demo. Select two seconds
 around that event and listen to the 2–6 kHz range.
 
 ```sh
-./wave generate demo --rate 48000 --seconds 8 --out out/demo.wav
-./wave focus out/demo.wav --low 2000 --high 6000 --offset 3 --seconds 2 --fft 4096 --out out/focus.wav --plot out/focus.png
-./wave listen out/demo.wav --offset 3 --seconds 2 --out out/original.wav
-./wave analyze out/focus.wav --json --fields peak_dbfs,rms_dbfs,correlation
+./mud generate demo --rate 48000 --seconds 8 --out out/demo.wav
+./mud focus out/demo.wav --low 2000 --high 6000 --offset 3 --seconds 2 --fft 4096 --out out/focus.wav --plot out/focus.png
+./mud listen out/demo.wav --offset 3 --seconds 2 --out out/original.wav
+./mud analyze out/focus.wav --json --fields peak_dbfs,rms_dbfs,correlation
 ```
 
 Compare `focus.wav` with `original.wav` at the same playback gain. For a
@@ -21,7 +21,7 @@ does not establish whether it is audible in the full mix.
 ## Choosing the frequency range
 
 Supply `0 ≤ low < high ≤ sample_rate / 2` in Hz. The FFT size must be a
-power of two between 16 and 262144. Wave gives full mask gain to bin
+power of two between 16 and 262144. MUD gives full mask gain to bin
 centers inside `[low, high]`. On either side, a raised cosine tapers to
 zero over four bins. A taper that reaches DC or Nyquist uses only the
 available span. Selecting DC or Nyquist itself keeps that endpoint at full
@@ -71,7 +71,7 @@ one full window. Padding cannot recover missing signal context.
 ## Using the Rust library
 
 ```rust
-use wave::lab::{focus_stats, isolate};
+use mud::lab::{focus_stats, isolate};
 
 let (band_l, band_r, report) =
     isolate(&left, &right, 48_000, 4096, 2000.0, 6000.0)?;
@@ -106,15 +106,15 @@ matched the earlier WAV and JSON byte for byte. The benchmark uses five
 alternating runs per build, a warm file cache and a new process each time.
 
 ```sh
-python3 -B verification/context/focus.py --before /path/to/earlier/wave
+python3 -B verification/context/focus.py --before /path/to/earlier/mud
 ```
 
 ## Reconstruction and verification
 
-Wave uses weighted overlap-add with Hann analysis and synthesis windows,
+MUD uses weighted overlap-add with Hann analysis and synthesis windows,
 a quarter-window hop and zero padding at the ends of the source. Each
 sample is covered by four windows. The squared windows sum to 1.5, so
-synthesis scales the inverse FFT by `2 / (3 × fft_size)`. Wave packs
+synthesis scales the inverse FFT by `2 / (3 × fft_size)`. MUD packs
 left and right into a single complex transform. A real, symmetric mask
 applies the same gain to positive and negative frequencies and preserves
 the phase relationship of retained stereo components.
@@ -149,12 +149,12 @@ These measurements apply to the tested inputs and hardware.
 Choose up to 16 ranges in Hz. This command measures stereo RMS changes at the harshness band and in the upper treble.
 
 ```sh
-wave compare dry.wav wet.wav --bands 3000..5000,11000..18500 --plot bands.png
-wave compare dry.wav wet.wav --bands 3000..5000,11000..18500 \
+mud compare dry.wav wet.wav --bands 3000..5000,11000..18500 --plot bands.png
+mud compare dry.wav wet.wav --bands 3000..5000,11000..18500 \
   --window 0..0.04,0.1..0.2 --json --fields bands.start_s,bands.low_hz,bands.gain_db
 ```
 
-Use aligned, equal-length inputs at the same sample rate. An unaligned residual includes timing differences. `wave render FILE --align` compensates the plugin's declared latency. The filtered measurements use the same stereo synthesis as `focus`. Each channel pair is transformed once per hop and used for all requested masks in the batch. For large FFTs, the masks run in groups to cap the overlap buffers at 32 MiB. The renderer measures each finalized hop directly. It writes no intermediate WAV files.
+Use aligned, equal-length inputs at the same sample rate. An unaligned residual includes timing differences. `mud render FILE --align` compensates the plugin's declared latency. The filtered measurements use the same stereo synthesis as `focus`. Each channel pair is transformed once per hop and used for all requested masks in the batch. For large FFTs, the masks run in groups to cap the overlap buffers at 32 MiB. The renderer measures each finalized hop directly. It writes no intermediate WAV files.
 
 - `--fft` sets the analysis and synthesis size. The default 4,096 samples gives a bin spacing of 11.71875 Hz at 48 kHz. Four-bin shoulders extend **outside** each passband. Overlapping bands cannot be summed to reconstruct overall power. A DC-to-Nyquist band uses the raw samples.
 - `--window` applies after filtering. Every band appears once per window in input order. This preserves the original FFT grid, the sound before the start of a selection and the tail at its end.

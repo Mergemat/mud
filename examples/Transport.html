@@ -14,7 +14,7 @@
 <span id="time"></span>
 <output id="status" aria-live="polite"></output>
 <script>
-  const p = parent.WavePlayer;
+  const p = parent.MUDPlayer;
   const control = id => document.getElementById(id);
   for (const name of p.loops) control('loop').add(new Option(name));
   control('play').onclick = p.toggle;

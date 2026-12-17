@@ -1,14 +1,14 @@
 # Control scheduling checks
 
-Compare two Wave CLIs that can both compile the fixtures. Keep the old executable before rebuilding and run the following from the project root.
+Compare two MUD CLIs that can both compile the fixtures. Keep the old executable before rebuilding and run the following from the project root.
 
 ```sh
 python3 verification/controls/run.py \
-  --baseline /path/to/previous/wave --wave target/release/wave \
+  --baseline /path/to/previous/mud --mud target/release/mud \
   --repeat 5 --iterations 4096 > controls.json
 ```
 
-The Python 3 script needs a C++17 compiler (`WAVE_CXX`, default `clang++`). It generates temporary Wave sources and uses the public `emit` command. Each program runs the two generated headers in the same process with Wave's native optimization flags. The JSON includes kernel hashes and header sizes in bytes.
+The Python 3 script needs a C++17 compiler (`MUD_CXX`, default `clang++`). It generates temporary MUD sources and uses the public `emit` command. Each program runs the two generated headers in the same process with MUD's native optimization flags. The JSON includes kernel hashes and header sizes in bytes.
 
 - **Bank** combines 16 state-variable filters, an envelope, a short feedback delay and saturation at 4× oversampling. Its 35 smoothed parameters include a wet mix that does not change any filter coefficient.
 - **EQ** and **Spread** apply eight adjustable gains across a 128-point spectral frame. The two programs use ordinary and spread processing, respectively. The mix, depth and eight trims ramp at the input sample rate.

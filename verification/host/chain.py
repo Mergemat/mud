@@ -24,8 +24,8 @@ def require(condition, reason):
 
 def setup(args):
     release = json.loads((host.ROOT / "reports/validation.json").read_text())
-    digest = hashlib.sha256(args.wave.read_bytes()).hexdigest()
-    require(digest == release["wave_sha256"], "Wave does not match release report")
+    digest = hashlib.sha256(args.mud.read_bytes()).hexdigest()
+    require(digest == release["mud_sha256"], "MUD does not match release report")
     stages = {}
     for kind in ["vst3", "au"]:
         stages[kind] = []
@@ -34,7 +34,7 @@ def setup(args):
             target = host.target(argparse.Namespace(dist=args.dist, plugin=effect, local_au=True, code=code), kind)
             expected = release["products"][effect]["sha256"]
             require(target["sha256"] == expected[kind], f"Different {kind} for {effect}")
-            kernel = host.wave(args, "inspect", f"examples/{effect}.wave")["kernel_hash"]
+            kernel = host.mud(args, "inspect", f"examples/{effect}.mud")["kernel_hash"]
             require(kernel == expected["kernel"], f"Source for {effect} changed")
             stages[kind].append(dict(**target, name=effect, latency=latency))
     return digest, stages
@@ -44,12 +44,12 @@ def render(args, directory, rate, count, seconds, first=None):
     # Different amplitudes mean a shared state or shared output cannot pass by coincidence.
     for lane in range(count):
         src = directory / f"input-{lane}.wav"
-        host.wave(args, "generate", "demo", "--seconds", str(seconds), "--rate", str(rate),
+        host.mud(args, "generate", "demo", "--seconds", str(seconds), "--rate", str(rate),
                   "--amp", str(0.5 - lane * 0.04), "--out", src)
         for stage, name in enumerate(ORDER):
             output = directory / (f"final-{lane}.wav" if stage == len(ORDER) - 1 else f"{name}-{lane}.wav")
-            source = first if first is not None and stage == 0 else f"examples/{name}.wave"
-            result = host.wave(args, "render", source, "--input", src, "--out", output,
+            source = first if first is not None and stage == 0 else f"examples/{name}.mud"
+            result = host.mud(args, "render", source, "--input", src, "--out", output,
                                "--block", "127", "--bpm", str(TEMPO))
             require((result["frames"], result["rate"], result["faults"]) == (rate * seconds, rate, 0),
                     f"Reference failed: {name}")
@@ -132,7 +132,7 @@ def main(args):
                                     max_abs=max(r["max_abs"] for r in checks[case]),
                                     deadline_us=round(budget / 1000, 4), **statistics(data[case], budget)))
     cpu = subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip()
-    return dict(ok=True, wave_sha256=digest, cpu=cpu, macos=platform.mac_ver()[0], effects=ORDER,
+    return dict(ok=True, mud_sha256=digest, cpu=cpu, macos=platform.mac_ver()[0], effects=ORDER,
                 bpm=TEMPO, seconds=seconds, passes=repetitions, latency_samples=latency,
                 skip_ms=250, timed_graphs=sum(r["calls"] for r in results),
                 plugin_calls=sum(r["calls"] * r["tracks"] * len(ORDER) for r in results),
@@ -142,10 +142,10 @@ def main(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wave", type=Path, default=host.ROOT / "target/release/wave")
+    parser.add_argument("--mud", type=Path, default=host.ROOT / "target/release/mud")
     parser.add_argument("--dist", type=Path, default=host.ROOT / "dist")
     parser.add_argument("--smoke", action="store_true")
     parser.add_argument("--skip-build", action="store_true")
     opts = parser.parse_args()
-    opts.wave, opts.dist = opts.wave.resolve(), opts.dist.resolve()
+    opts.mud, opts.dist = opts.mud.resolve(), opts.dist.resolve()
     print(json.dumps(main(opts), allow_nan=False, indent=2))

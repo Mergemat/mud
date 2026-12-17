@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare local, pinned Wave build tools without changing global installations."""
+"""Prepare local, pinned MUD build tools without changing global installations."""
 import argparse
 import fcntl
 import hashlib
@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-TOOLS = Path(os.environ.get("WAVE_TOOLS_DIR", ROOT / ".tools")).absolute()
+TOOLS = Path(os.environ.get("MUD_TOOLS_DIR", ROOT / ".tools")).absolute()
 JUCE = "677fe413279636cbd764e2a4a1b9a266e390c489"
 JUCE_SHA = "74c68b885860506b2289a5a3fded557c53ed21aeeb6bde9d505304618b8c5f53"
 VALIDATOR = "https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip"
@@ -65,13 +65,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--qa", action="store_true", help="install reference DSP packages and pluginval")
     opts = parser.parse_args()
-    if "WAVE_TOOLS_DIR" in os.environ:
+    if "MUD_TOOLS_DIR" in os.environ:
         TOOLS.mkdir(exist_ok=True, parents=True)
     if not os.path.lexists(TOOLS):
-        default = Path.home() / "Library/Caches/wave-dev/toolchain"
+        default = Path.home() / "Library/Caches/mud-dev/toolchain"
         default.mkdir(exist_ok=True, parents=True)
         TOOLS.symlink_to(default, target_is_directory=True)
     with (TOOLS / "setup.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         install(opts.qa)
-    print(f"Wave build tools ready at {TOOLS.resolve()}")
+    print(f"MUD build tools ready at {TOOLS.resolve()}")

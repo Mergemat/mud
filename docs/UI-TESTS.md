@@ -1,13 +1,13 @@
-# Test a Wave editor on macOS
+# Test a MUD editor on macOS
 
 Run the commands from the checkout root in a logged-in macOS session with Xcode Command Line Tools. The first run builds the Swift helper in `.tools/runner`. It uses an in-memory WKWebView with a nonpersistent data store. Its window is never shown or activated. WebKit captures the viewport directly, including canvas content, without screen recording or browser automation.
 
 ## Check several sizes
 
 ```sh
-wave snapshot examples/Trace.wave --time 2 --sizes 640x400,900x560,1440x900
-wave snapshot dist/Parallax.html --sizes 390x690,960x620 --time 2 --canvas --fields layouts.issues
-wave snapshot dist/Trace.html --time 6 --history 6 --canvas --scale 1 \
+mud snapshot examples/Trace.mud --time 2 --sizes 640x400,900x560,1440x900
+mud snapshot dist/Parallax.html --sizes 390x690,960x620 --time 2 --canvas --fields layouts.issues
+mud snapshot dist/Trace.html --time 6 --history 6 --canvas --scale 1 \
   --sizes 320x568,390x690,568x320,900x560 --out out/trace-check
 ```
 
@@ -40,31 +40,31 @@ See [test cases and limits](../verification/layout/README.md).
 
 ```sh
 mkdir -p .tools/runner
-./wave ui examples/Parallax.wave --out .tools/runner/parallax.html
+./mud ui examples/Parallax.mud --out .tools/runner/parallax.html
 ui/runner/run.sh .tools/runner/parallax.html \
   --width 900 --height 560 --set time=415 --set mix=0.6 \
   --out .tools/runner/parallax.png
 ```
 
-This writes an 1800 × 1120 PNG. For a fresh build and capture in one step, use `./wave snapshot examples/Parallax.wave --out .tools/runner/parallax.png --set time=415 --set mix=0.6 --json --full`. The Wave CLI can shorten long reports. For a compact 900 × 560 PNG add `--scale 1`. For interaction tests, `./wave snapshot examples/Parallax.wave --no-image --script check.js --fields script,errors` omits PNG capture. Use `--full` for the entire control list or `--fields output,geometry,values,accessibility` to select fields. The direct runner always emits the full report.
+This writes an 1800 × 1120 PNG. For a fresh build and capture in one step, use `./mud snapshot examples/Parallax.mud --out .tools/runner/parallax.png --set time=415 --set mix=0.6 --json --full`. The MUD CLI can shorten long reports. For a compact 900 × 560 PNG add `--scale 1`. For interaction tests, `./mud snapshot examples/Parallax.mud --no-image --script check.js --fields script,errors` omits PNG capture. Use `--full` for the entire control list or `--fields output,geometry,values,accessibility` to select fields. The direct runner always emits the full report.
 
 The direct runner accepts one self-contained HTML file and the following options.
 
 | Option | Behavior |
 | --- | --- |
 | `--width N`, `--height N` | Viewport in CSS pixels, default 900 × 560. Each dimension accepts integers from 1 to 4096. |
-| `--out FILE.png` | Write a PNG atomically after a successful run. Omit in the direct runner for JSON only. Use `wave snapshot --no-image` for the same check in the CLI. |
+| `--out FILE.png` | Write a PNG atomically after a successful run. Omit in the direct runner for JSON only. Use `mud snapshot --no-image` for the same check in the CLI. |
 | `--scale 1` or `--scale 2` | Output pixels per CSS pixel. Defaults to 2. A 1× capture keeps the viewport and canvas backing unchanged. |
 | `--set id=number` | Repeat for each change. Values use the declared units without suffixes. Unknown IDs and out-of-range values fail. |
 | `--script FILE.js` | Run an explicit test in the editor after applying the changes. |
 | `--timeout SECONDS` | Bound page loading, script execution and snapshot work. The default is 15 seconds, with a range of 0.1 to 300. The timer starts after compilation. This flag is specific to the direct runner. |
 
-Use trusted local previews and tests. The runner reads the HTML as UTF-8, grants no directory access to the page, and blocks navigation away from the document. Page scripts can still request network resources. This preview exercises the editor and its [Wave bridge](CONTRACT.md#editor-bridge). It does not load an audio plug-in or supply a live audio stream.
+Use trusted local previews and tests. The runner reads the HTML as UTF-8, grants no directory access to the page, and blocks navigation away from the document. Page scripts can still request network resources. This preview exercises the editor and its [MUD bridge](CONTRACT.md#editor-bridge). It does not load an audio plug-in or supply a live audio stream.
 
 ### Check moving graphics
 
 ```sh
-./wave snapshot examples/Lumen.wave --time 4 --history 3 --out out/live.png
+./mud snapshot examples/Lumen.mud --time 4 --history 3 --out out/live.png
 ```
 
 The last three seconds before the four-second mark yield 90 updates.
@@ -85,14 +85,14 @@ gives the actual count. Without any replay options, a capture is static.
 ## Capture a built player
 
 ```sh
-./wave web examples/Lumen.wave --out out/player.html
-./wave snapshot out/player.html --set depth=11 --time 2 --canvas --out out/player.png --scale 1
-./wave snapshot out/player.html --no-image --fields geometry.height,player.geometry.height,player.controls.label
+./mud web examples/Lumen.mud --out out/player.html
+./mud snapshot out/player.html --set depth=11 --time 2 --canvas --out out/player.png --scale 1
+./mud snapshot out/player.html --no-image --fields geometry.height,player.geometry.height,player.controls.label
 ```
 
 The PNG includes the actual transport. Width and height set the outer viewport. The editor often has less space, which varies with the responsive layout. `geometry`, `controls`, `--set` and `--script` still refer to the editor inside its iframe. `player` contains the surrounding document's geometry, controls and accessibility data. `--save report.json` includes bounds for every control and both viewports.
 
-Use trusted HTML from `wave web`. Playback stays suspended for this capture. Use `--time` for offline replay of the first embedded loop or use a `.wave` source plus `--input` to supply a recording. To exercise the player's embedded DSP and audio transport, use `wave validate FILE --web out/player.html --play`.
+Use trusted HTML from `mud web`. Playback stays suspended for this capture. Use `--time` for offline replay of the first embedded loop or use a `.mud` source plus `--input` to supply a recording. To exercise the player's embedded DSP and audio transport, use `mud validate FILE --web out/player.html --play`.
 
 ### Embedded audio
 
@@ -101,7 +101,7 @@ tempo and selected control values, then runs its WebAssembly engine from
 reset. Replay uses the file rate, reads ahead by the kernel latency and
 feeds zeros only after EOF. The scope and peak values come from
 unclipped output before monitor gain. The test script runs in the editor
-after replay. Read `parent.WavePlayer.state.time` for the transport
+after replay. Read `parent.MUDPlayer.state.time` for the transport
 position, `audio_time_s` and `audio_updates` for the CLI checkpoint.
 The player stays paused and no sound is routed to a device.
 
@@ -109,7 +109,7 @@ Choose an instant within the loop, up to 30 seconds, with up to 6 seconds
 of history. `--history` alone ends at its duration or one second,
 whichever is greater, clamped to the end of the file. Timed snapshots
 of older exports require rebuilding the HTML. For real transport
-transitions or file selection use `wave validate --web` with a
+transitions or file selection use `mud validate --web` with a
 [playback test](WEB.md).
 
 ## Test a range input
@@ -122,15 +122,15 @@ if (!input || input.valueAsNumber !== 635) throw new Error('Missing initial valu
 input.value = '20000';
 input.dispatchEvent(new Event('input', {bubbles:true}));
 input.dispatchEvent(new Event('change', {bubbles:true}));
-if (Wave.values.cutoff !== 20000) throw new Error('Bridge update failed');
-return {value: Wave.values.cutoff};
+if (MUD.values.cutoff !== 20000) throw new Error('Bridge update failed');
+return {value: MUD.values.cutoff};
 JS
-./wave snapshot examples/Filter.wave --set cutoff=635 \
+./mud snapshot examples/Filter.mud --set cutoff=635 \
   --script .tools/runner/cutoff.js --out .tools/runner/filter.png \
   --json --fields output,script,values,accessibility
 ```
 
-The result includes `"script":{"value":20000}`. Each assignment calls `Wave.begin`, `Wave.set` and `Wave.end` in argument order. The runner waits for fonts and two animation frames before the test and again after it resolves. Await any additional editor-specific work in the script.
+The result includes `"script":{"value":20000}`. Each assignment calls `MUD.begin`, `MUD.set` and `MUD.end` in argument order. The runner waits for fonts and two animation frames before the test and again after it resolves. Await any additional editor-specific work in the script.
 
 A test can be a single JavaScript expression or an async function body with an explicit `return`. Return a JSON value. A returned `false` is data. Throw an error or use `console.assert` to fail a test. Undefined results, cycles, BigInt and non-finite numbers fail.
 
@@ -147,6 +147,6 @@ Run `python3 ui/runner/test.py -v` to check the runner against a temporary fixtu
 
 ## Debug a failing script
 
-`wave snapshot FILE.wave --no-image --script test.js --json` returns the first error on stderr. A source snapshot installs the bridge at document start, so view positions refer to the original HTML file. Tests run in the editor for `snapshot` and in the player for `validate --web … --play`. An exception, a rejected promise, `console.error` or a failed `console.assert` can fail the check. A failed snapshot leaves the preceding image intact.
+`mud snapshot FILE.mud --no-image --script test.js --json` returns the first error on stderr. A source snapshot installs the bridge at document start, so view positions refer to the original HTML file. Tests run in the editor for `snapshot` and in the player for `validate --web … --play`. An exception, a rejected promise, `console.error` or a failed `console.assert` can fail the check. A failed snapshot leaves the preceding image intact.
 
-`error.code` and `error.message` describe the failure. `file`, `line` and `column` locate the expression when WebKit supplies the coordinates. Some cross-frame errors in an HTML player hide the location. Repeat the snapshot with the `.wave` source to isolate the view. The compact, structured and `wave serve` interfaces report the same diagnostic.
+`error.code` and `error.message` describe the failure. `file`, `line` and `column` locate the expression when WebKit supplies the coordinates. Some cross-frame errors in an HTML player hide the location. Repeat the snapshot with the `.mud` source to isolate the view. The compact, structured and `mud serve` interfaces report the same diagnostic.

@@ -25,7 +25,7 @@ fn fixture(rate: u32, left: &[f32], right: &[f32]) -> tempfile::TempDir {
 }
 
 fn run(path: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_wave"))
+    Command::new(env!("CARGO_BIN_EXE_mud"))
         .current_dir(path)
         .args(["decay", "test.wav"])
         .args(args)
@@ -193,7 +193,7 @@ fn alternating_diffuse_repeats_match_analyze_on_each_individual_clip() {
     for (i, row) in rows.iter().enumerate() {
         let first = start + i * period;
         let clip = first..first + period;
-        let a = wave::lab::analyze(&l[clip.clone()], &r[clip], 48000).unwrap();
+        let a = mud::lab::analyze(&l[clip.clone()], &r[clip], 48000).unwrap();
         for key in ["peak_dbfs", "rms_dbfs", "crest_db", "centroid_hz"] {
             near(&row[key], a[key].as_f64().unwrap());
         }

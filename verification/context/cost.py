@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure time, peak resident memory and returned data with separate Wave processes."""
+"""Measure time, peak resident memory and returned data with separate MUD processes."""
 import argparse
 import hashlib
 import json
@@ -23,8 +23,8 @@ LEVELS = {
     "inter_sample": "analyze clip.wav --json --fields true_peak_channels",
     "spectrum": "analyze clip.wav --json --fields centroid_hz,rolloff_95_hz,flatness",
     "points": "analyze clip.wav --json --at 0.128,5.217,19.321 --fields points.peak_dbfs,points.momentary_lufs",
-    "render": "render Trim.wave --input clip.wav --out result.wav --json --fields faults,frames,aligned",
-    "render_levels": "render Trim.wave --input clip.wav --out result.wav --json --fields faults,metrics.lufs,metrics.peak_dbfs",
+    "render": "render Trim.mud --input clip.wav --out result.wav --json --fields faults,frames,aligned",
+    "render_levels": "render Trim.mud --input clip.wav --out result.wav --json --fields faults,metrics.lufs,metrics.peak_dbfs",
 }
 SPECTROGRAM = {
     "matrix": "spectrogram clip.wav --json --full --fields dbfs",
@@ -89,8 +89,8 @@ def compare_levels(expected, output):
 def benchmark(after, before, repeats):
     assert repeats >= 3
     cases = LEVELS if before else SPECTROGRAM
-    executables = {"before": before, "after": after} if before else {"wave": after}
-    report = dict(schema="wave.query-cost.v1", repeats=repeats, platform=platform.system(),
+    executables = {"before": before, "after": after} if before else {"mud": after}
+    report = dict(schema="mud.query-cost.v1", repeats=repeats, platform=platform.system(),
                   arch=platform.machine(), stimulus="24 s stereo demo at 48 kHz",
                   cli_sha256={k:digest(v) for k,v in executables.items()},
                   method="One warmup per case and binary, fresh subprocesses in alternating order. "
@@ -100,7 +100,7 @@ def benchmark(after, before, repeats):
                   cases={})
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
-        shutil.copy(ROOT / "examples/Trim.wave",root)
+        shutil.copy(ROOT / "examples/Trim.mud",root)
         subprocess.run([after, "-q", "generate", "demo", "--rate", "48000", "--seconds", "24",
                         "--out", "clip.wav"], cwd=root, check=True)
         report["input_sha256"] = digest(root / "clip.wav")
@@ -154,10 +154,10 @@ def benchmark(after, before, repeats):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--wave",type=Path,default=ROOT / "target/release/wave")
+    p.add_argument("--mud",type=Path,default=ROOT / "target/release/mud")
     p.add_argument("--levels-against",type=Path,help="Pass a release build of a955115 for levels. Omit for spectrogram queries.")
     p.add_argument("--repeat", type=int, default=9)
     args = p.parse_args()
-    os.environ.pop("WAVE_ROOT",None)
+    os.environ.pop("MUD_ROOT",None)
     before = args.levels_against.resolve(strict=True) if args.levels_against else None
-    print(json.dumps(benchmark(args.wave.resolve(strict=True),before,args.repeat),indent=2))
+    print(json.dumps(benchmark(args.mud.resolve(strict=True),before,args.repeat),indent=2))

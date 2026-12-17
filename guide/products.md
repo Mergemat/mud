@@ -1,18 +1,18 @@
-# Wave products
+# MUD products
 
 ## Build
 
-Build in the current project with the installed `wave` command. Substitute your entry filename for `Name.wave`.
+Build in the current project with the installed `mud` command. Substitute your entry filename for `Name.mud`.
 
 ```sh
-wave doctor
-wave build Name.wave
-wave validate Name.wave --editor
-wave web Name.wave --out Name.html
-wave validate Name.wave --web Name.html --play
+mud doctor
+mud build Name.mud
+mud validate Name.mud --editor
+mud web Name.mud --out Name.html
+mud validate Name.mud --web Name.html --play
 ```
 
-The first build on a new computer may need `wave setup`, Xcode command line tools and internet. Native output goes into `dist/` as `Name.vst3`, `Name.component` and `Name.app`. Use the same `--out DIRECTORY` for build and validate. A cold build takes longer because it compiles the wrapper. Wave signs ad hoc for local use. `wave build` has no custom icon option. Editing a bundle invalidates its signature. Leave installation, distribution signing, notarization and DAW setup to the owner.
+The first build on a new computer may need `mud setup`, Xcode command line tools and internet. Native output goes into `dist/` as `Name.vst3`, `Name.component` and `Name.app`. Use the same `--out DIRECTORY` for build and validate. A cold build takes longer because it compiles the wrapper. MUD signs ad hoc for local use. `mud build` has no custom icon option. Editing a bundle invalidates its signature. Leave installation, distribution signing, notarization and DAW setup to the owner.
 
 ## Native validation
 
@@ -20,7 +20,7 @@ The first build on a new computer may need `wave setup`, Xcode command line tool
 
 ## Web validation
 
-Use `validate --web Name.html` to check the actual embedded WebAssembly against Wave and test latency-compensated bypass. It needs Node.js. Pass the same `--bpm` as `wave web` or omit it in both commands. `--fields max_abs,rms,bypass_max_abs` selects sample errors. The DSP checks run without the editor or a browser. On macOS add `--play` to exercise actual Play, pause, control edits, analyzer delivery, bypass, importing a fresh WAV and restoring the loop in a silent offline WebKit player. Save WAV is checked against a native render on a short fixture. Read `--fields playback.export` for the sample error and bypass check. Use it only for trusted HTML.
+Use `validate --web Name.html` to check the actual embedded WebAssembly against MUD and test latency-compensated bypass. It needs Node.js. Pass the same `--bpm` as `mud web` or omit it in both commands. `--fields max_abs,rms,bypass_max_abs` selects sample errors. The DSP checks run without the editor or a browser. On macOS add `--play` to exercise actual Play, pause, control edits, analyzer delivery, bypass, importing a fresh WAV and restoring the loop in a silent offline WebKit player. Save WAV is checked against a native render on a short fixture. Read `--fields playback.export` for the sample error and bypass check. Use it only for trusted HTML.
 
 ## Playback tests
 
@@ -30,19 +30,19 @@ For a playback assertion add `--script check.js --fields playback.script`. Use a
 const child = document.querySelector('iframe').contentWindow
 const graph = child.document.querySelector('canvas')
 if (!graph?.width) throw Error('Missing canvas')
-return { width: graph.width, count: child.Wave.params.length }
+return { width: graph.width, count: child.MUD.params.length }
 ```
 
-The UI runs with the audio clock held at frame 45,056. Don’t wait for future audio frames inside the test. `--fields playback.script,playback.checkpoint` also returns the aligned input, output and residual RMS at that instant, before the muted monitor. For moving meters see `wave guide timeline`.
+The UI runs with the audio clock held at frame 45,056. Don’t wait for future audio frames inside the test. `--fields playback.script,playback.checkpoint` also returns the aligned input, output and residual RMS at that instant, before the muted monitor. For moving meters see `mud guide timeline`.
 
 ## Timeline
 
-`wave validate Name.wave --web Name.html --timeline test.js --fields playback.script` runs a trusted test in muted WebKit on macOS. In `test.js` change a control or bypass, then advance measured audio.
+`mud validate Name.mud --web Name.html --timeline test.js --fields playback.script` runs a trusted test in muted WebKit on macOS. In `test.js` change a control or bypass, then advance measured audio.
 
 ```js
-const wet = await WaveTest.advance(2)
-WavePlayer.setBypass(true)
-const dry = await WaveTest.advance(3)
+const wet = await MUDTest.advance(2)
+MUDPlayer.setBypass(true)
+const dry = await MUDTest.advance(3)
 if (dry.rms_dbfs.difference !== null) throw Error('Bypass changed audio')
 return [wet.rms_dbfs, dry.rms_dbfs]
 ```
@@ -51,19 +51,19 @@ Each step advances 4,096 samples at 48 kHz. Default one step, 32 total. Keep pla
 
 ## Player
 
-`wave web Name.wave --out Name.html` bundles a standalone player with DSP, your editor and a demo. Use `--input Bass.wav --input Keys.wav` to add a selector. Each source is a mono or stereo WAV, up to 24 million frames combined. `--bpm 96` sets the simulated tempo. The picker reads local PCM and float WAVs at their original rate. Other formats use browser decoding at 48 kHz. Invalid files leave the previous clip available.
+`mud web Name.mud --out Name.html` bundles a standalone player with DSP, your editor and a demo. Use `--input Bass.wav --input Keys.wav` to add a selector. Each source is a mono or stereo WAV, up to 24 million frames combined. `--bpm 96` sets the simulated tempo. The picker reads local PCM and float WAVs at their original rate. Other formats use browser decoding at 48 kHz. Invalid files leave the previous clip available.
 
-Press Play to listen. Switching recordings stops playback. Bypass keeps the effect running. Volume controls monitoring from mute to 0 dB, initially −12 dB. `Save WAV` exports the current settings. Use `--transport Controls.html` for an entirely custom player strip. See `wave guide transport`. Test the built file with `wave validate Name.wave --web Name.html --play`, adding the same `--bpm` if used.
+Press Play to listen. Switching recordings stops playback. Bypass keeps the effect running. Volume controls monitoring from mute to 0 dB, initially −12 dB. `Save WAV` exports the current settings. Use `--transport Controls.html` for an entirely custom player strip. See `mud guide transport`. Test the built file with `mud validate Name.mud --web Name.html --play`, adding the same `--bpm` if used.
 
 ## Transport
 
-`wave web Name.wave --transport Controls.html --out Name.html` replaces the playback strip with your own trusted, self-contained HTML. It leaves your plug-in view alone. `wave new Controls.html --transport` writes a complete example. Minimal version below.
+`mud web Name.mud --transport Controls.html --out Name.html` replaces the playback strip with your own trusted, self-contained HTML. It leaves your plug-in view alone. `mud new Controls.html --transport` writes a complete example. Minimal version below.
 
 ```html
 <button disabled>Play</button>
 <button>Save WAV</button>
 <script>
-const p = parent.WavePlayer
+const p = parent.MUDPlayer
 const [play, save] = document.querySelectorAll("button")
 play.onclick = p.toggle
 save.onclick = p.download
@@ -76,20 +76,20 @@ p.resize(48)
 </script>
 ```
 
-`p.loops` has the labels. `p.select(i)` loads a loop. `p.open()` opens a picker. `p.openFile(file)` loads a File. Drop works by default. For exact playback behavior see `wave guide player-state`. For Save WAV see `wave guide export`.
+`p.loops` has the labels. `p.select(i)` loads a loop. `p.open()` opens a picker. `p.openFile(file)` loads a File. Drop works by default. For exact playback behavior see `mud guide player-state`. For Save WAV see `mud guide export`.
 
 ## Player state
 
-In a transport `p = parent.WavePlayer`. `p.subscribe(fn)` calls back immediately and on changes. Keep its return value for cleanup. Animate a playhead from `p.state.time` in `requestAnimationFrame` while playing. Subscriptions alone do not tick. Time and duration use seconds, rate is source Hz and bpm may be null. There is no seek method.
+In a transport `p = parent.MUDPlayer`. `p.subscribe(fn)` calls back immediately and on changes. Keep its return value for cleanup. Animate a playhead from `p.state.time` in `requestAnimationFrame` while playing. Subscriptions alone do not tick. Time and duration use seconds, rate is source Hz and bpm may be null. There is no seek method.
 
 - Await `p.toggle()`, `p.select(i)` or `p.openFile(file)` when ready and idle. Check `p.state.status` for errors. A new clip stops and rewinds. `index` starts at 0 or is −1 for a local file.
 - `p.setGain(db)` takes −60 (mute) through 0 dB in whole steps, initially −12. `p.setBypass(true)` fades to delay-aligned dry over 8 ms. DSP stays live. Export ignores monitor gain.
-- `p.resize(px)` sets the transport height (initially 96 CSS pixels). Put visuals in your view. Use `wave guide timeline` to test.
+- `p.resize(px)` sets the transport height (initially 96 CSS pixels). Put visuals in your view. Use `mud guide timeline` to test.
 
 ## Save WAV
 
 The stock player renders from reset with latency removed and source length preserved. Bypass exports the original samples. Monitor gain, listening clamp and play position have no effect. Stereo float32 can exceed 0 dBFS. PCM and float WAVs keep their rate (8–192 kHz). Other decoded formats use 48 kHz. Use mono or stereo sources up to 24 million frames.
 
-In a transport, call `parent.WavePlayer.download()` on click or `await parent.WavePlayer.render()` for a Blob. For echoes pass `{tail: 12, trimTail: -90}` to either. Round tail seconds to the nearest frame (half up) before checking the cap. The tail must add at least one frame. Trim finds the last sample above −90 dBFS in either channel. It keeps up to another 250 ms. Omit `trimTail` for fixed length.
+In a transport, call `parent.MUDPlayer.download()` on click or `await parent.MUDPlayer.render()` for a Blob. For echoes pass `{tail: 12, trimTail: -90}` to either. Round tail seconds to the nearest frame (half up) before checking the cap. The tail must add at least one frame. Trim finds the last sample above −90 dBFS in either channel. It keeps up to another 250 ms. Omit `trimTail` for fixed length.
 
-CLI equivalent `wave render Name.wave --input loop.wav --align --tail 12 --trim-tail -90 --out wet.wav`. Match `--set` and `--bpm`.
+CLI equivalent `mud render Name.mud --input loop.wav --align --tail 12 --trim-tail -90 --out wet.wav`. Match `--set` and `--bpm`.

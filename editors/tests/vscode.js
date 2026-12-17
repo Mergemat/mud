@@ -19,7 +19,7 @@ exports.run = async () => {
   const base = path.resolve(__dirname, '../../.tools/editor');
   fs.mkdirSync(base, { recursive: true });
   const folder = fs.mkdtempSync(path.join(base, 'extension test '));
-  const file = path.join(folder, 'Control.wave');
+  const file = path.join(folder, 'Control.mud');
   const source = [
     'plugin Control "Wctl" {',
     '  param trim: dB = -6dB in -48dB..12dB smooth 8ms;',
@@ -28,19 +28,19 @@ exports.run = async () => {
   ].join('\n');
   fs.writeFileSync(file, source);
   try {
-    console.log('Wave test started, trusted workspace = ' + vscode.workspace.isTrusted);
+    console.log('MUD test started, trusted workspace = ' + vscode.workspace.isTrusted);
     const doc = await vscode.workspace.openTextDocument(
-      vscode.workspace.isTrusted ? file : { language: 'wave', content: source }
+      vscode.workspace.isTrusted ? file : { language: 'mud', content: source }
     );
-    assert.equal(doc.languageId, 'wave');
-    const ext = vscode.extensions.getExtension('wave-lang.wave-language');
-    assert.ok(ext, 'Wave extension missing from the test host');
-    await eventually(() => ext.isActive, 'Opening a Wave file did not activate the extension');
+    assert.equal(doc.languageId, 'mud');
+    const ext = vscode.extensions.getExtension('mud-lang.mud-language');
+    assert.ok(ext, 'MUD extension missing from the test host');
+    await eventually(() => ext.isActive, 'Opening a MUD file did not activate the extension');
     const position = doc.positionAt(source.lastIndexOf('trim'));
     const at = (name, pos = position) => vscode.commands.executeCommand('vscode.execute' + name + 'Provider', doc.uri, pos);
     if (!vscode.workspace.isTrusted) {
       assert.equal((await at('Hover')).length, 0);
-      console.log('Wave passed Restricted Mode checks');
+      console.log('MUD passed Restricted Mode checks');
       return;
     }
     const hover = async () => (await at('Hover')).some(h =>
@@ -65,7 +65,7 @@ exports.run = async () => {
       edit.replace(doc.uri, new vscode.Range(doc.positionAt(start), doc.positionAt(start + before.length)), after);
       assert.ok(await vscode.workspace.applyEdit(edit));
     };
-    const diagnostics = () => vscode.languages.getDiagnostics(doc.uri).filter(d => d.source === 'wave');
+    const diagnostics = () => vscode.languages.getDiagnostics(doc.uri).filter(d => d.source === 'mud');
     await replace('trim', 'missingValue');
     await eventually(() => diagnostics().some(d => d.code === 'UNKNOWN_NAME'), 'Missing live diagnostic');
     await replace('missingValue', 'trim');
@@ -105,9 +105,9 @@ exports.run = async () => {
     await eventually(() => diagnostics().length === 0, 'Spectral diagnostic did not clear');
     assert.equal(doc.getText(), source);
     assert.equal(fs.readFileSync(file, 'utf8'), source);
-    await vscode.commands.executeCommand('wave.restartLanguageServer');
+    await vscode.commands.executeCommand('mud.restartLanguageServer');
     await eventually(hover, 'Restart did not replay the open document');
-    console.log('Wave passed VS Code activation, hover, completion, navigation, symbols, diagnostics and restart');
+    console.log('MUD passed VS Code activation, hover, completion, navigation, symbols, diagnostics and restart');
   } finally {
     fs.rmSync(folder, { recursive: true, force: true });
   }

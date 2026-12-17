@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 
 fn run(dir: &Path, args: &[&str]) -> Value {
-    let output = Command::new(env!("CARGO_BIN_EXE_wave"))
+    let output = Command::new(env!("CARGO_BIN_EXE_mud"))
         .current_dir(dir)
         .args(args)
         .arg("--json")
@@ -302,7 +302,7 @@ fn response_keeps_isolated_bins_and_never_joins_across_nulls() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
     fs::write(
-        d.join("Even.wave"),
+        d.join("Even.mud"),
         r#"plugin Even "Even" {
         buffer memory = 200ms;
         process {
@@ -315,13 +315,7 @@ fn response_keeps_isolated_bins_and_never_joins_across_nulls() {
     .unwrap();
     // Exactly 512 samples of delay. X[k](1+(-1)^k)/2 has zeros at odd k.
     let args = [
-        "response",
-        "Even.wave",
-        "--rate",
-        "16000",
-        "--fft",
-        "1024",
-        "--plot",
+        "response", "Even.mud", "--rate", "16000", "--fft", "1024", "--plot",
     ];
     let actual = run(d, &[&args[..], &["comb.svg", "--full"]].concat());
     for key in ["magnitude_db", "phase_deg", "group_delay_samples"] {
@@ -396,7 +390,7 @@ fn dot_projections_never_suppress_a_saved_report_or_plot() {
     let d = dir.path();
     wav(&d.join("signal.wav"), |i| tone(i, 937.5, -6.));
     fs::write(
-        d.join("Pair.wave"),
+        d.join("Pair.mud"),
         r#"plugin Pair "Pair" { process { output = 0.5 * input; } }"#,
     )
     .unwrap();
@@ -404,7 +398,7 @@ fn dot_projections_never_suppress_a_saved_report_or_plot() {
         d,
         &[
             "render",
-            "Pair.wave",
+            "Pair.mud",
             "--input",
             "signal.wav",
             "--out",
@@ -443,7 +437,7 @@ fn dot_projections_never_suppress_a_saved_report_or_plot() {
         d,
         &[
             "render",
-            "Pair.wave",
+            "Pair.mud",
             "--input",
             "signal.wav",
             "--out",

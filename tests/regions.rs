@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 fn run(dir: &Path, windows: &str, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_wave"))
+    Command::new(env!("CARGO_BIN_EXE_mud"))
         .current_dir(dir)
         .args(["compare", "a.wav", "b.wav", "--window", windows])
         .args(args)
@@ -216,7 +216,7 @@ fn cropped_focus_keeps_the_source_fft_grid_and_reads_only_its_context() {
         f.finalize().unwrap();
     };
     let render = |extra: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_wave"))
+        Command::new(env!("CARGO_BIN_EXE_mud"))
             .current_dir(d)
             .args([
                 "focus", "clip.wav", "--fft", "1024", "--low", "900", "--high", "7800", "--out",

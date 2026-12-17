@@ -8,7 +8,7 @@
 #include <limits>
 #include <optional>
 
-namespace wave::host {
+namespace mud::host {
 
 // Automation can split a single host buffer into many render calls. A
 // short final call says little about when the next buffer will arrive.
@@ -375,4 +375,4 @@ private:
     bool requested = false, listening = false, receiving = false;
     bool dirty = false, gap = true, sentLive = false;
 };
-} // namespace wave::host
+} // namespace mud::host

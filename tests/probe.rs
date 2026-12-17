@@ -18,13 +18,13 @@ const CLOCK: &str = r#"plugin Clocked "WClk" {
 
 fn setup(source: &str) -> tempfile::TempDir {
     let temp = tempfile::tempdir().unwrap();
-    fs::write(temp.path().join("Test.wave"), source).unwrap();
+    fs::write(temp.path().join("Test.mud"), source).unwrap();
     temp
 }
 fn run(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_wave"))
+    Command::new(env!("CARGO_BIN_EXE_mud"))
         .current_dir(dir)
-        .args(["probe", "Test.wave"])
+        .args(["probe", "Test.mud"])
         .args(args)
         .output()
         .unwrap()

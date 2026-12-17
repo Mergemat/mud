@@ -1,15 +1,15 @@
 # Spectral processor regressions
 
-Build Wave once with `cargo build --release`. With Python 3, NumPy and SciPy
+Build MUD once with `cargo build --release`. With Python 3, NumPy and SciPy
 installed, run the suite from the repository root.
 
 ```sh
-.tools/py/bin/python verification/spectral/run.py --wave target/release/wave
+.tools/py/bin/python verification/spectral/run.py --mud target/release/mud
 .tools/py/bin/python verification/spectral/run.py --json
 ```
 
 The default executable is relative to the repository, so absolute paths to the
-interpreter and script work from any directory. An explicit relative `--wave`
+interpreter and script work from any directory. An explicit relative `--mud`
 path is checked in the current directory first, then in the repository.
 
 Each run performs **18 tests, 48 renders and 72 numerical comparisons** across
@@ -17,7 +17,7 @@ Each run performs **18 tests, 48 renders and 72 numerical comparisons** across
 stereo float32 WAV files and checks frame counts, latency, rate, block size,
 alignment, finite samples and zero reported faults. It gives each run a fresh
 temporary directory under this folder for audio and the compiled kernel cache.
-The directory is removed on exit. The Wave executable needs its usual C++
+The directory is removed on exit. The MUD executable needs its usual C++
 compiler to render.
 
 Test results go to stderr. `--json` writes one object to stdout with `ok`,

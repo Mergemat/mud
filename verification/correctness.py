@@ -41,7 +41,7 @@ def run(binary):
 
     def suite(script):
         return json.loads(subprocess.check_output([
-            sys.executable, "-B", "verification/" + script, "--wave", binary, "--json"
+            sys.executable, "-B", "verification/" + script, "--mud", binary, "--json"
         ], cwd=ROOT, timeout=600))
 
     before = digest()
@@ -52,12 +52,12 @@ def run(binary):
     spread = suite("spectral/spread.py")
     require(spread["ok"] and spread["cpp_heap_operations"] == 0, "Incremental spectrum")
     require(before == digest(), "CLI changed while checking")
-    return dict(ok=True, wave_sha256=before, numeric=numeric, spectral=spectral,
+    return dict(ok=True, mud_sha256=before, numeric=numeric, spectral=spectral,
                 oversampling={k: fir[k] for k in ["fft", "bins", "renders", "peak", "drive", "summary"]},
                 spread=spread)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wave", type=Path, default=ROOT / "target/release/wave")
-    print(json.dumps(run(parser.parse_args().wave.resolve()), indent=2, allow_nan=False))
+    parser.add_argument("--mud", type=Path, default=ROOT / "target/release/mud")
+    print(json.dumps(run(parser.parse_args().mud.resolve()), indent=2, allow_nan=False))

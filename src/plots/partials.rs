@@ -6,7 +6,7 @@ pub fn harmonics(file: &Path, v: &Value, ch: &str, dest: &Path, samples: &[f32])
     let sr = num(&v["sample_rate"]) as u32;
     let nyq = sr as f64 / 2.;
     let fft = samples.len().next_power_of_two().clamp(64, 65536);
-    let spectrum = wave::lab::spectrum(samples, sr, fft)?;
+    let spectrum = mud::lab::spectrum(samples, sr, fft)?;
     let reference = num(&v["fundamental_dbfs"]);
     let summary = &v["summary"];
     let f0 = num(&v["fundamental_hz"]);

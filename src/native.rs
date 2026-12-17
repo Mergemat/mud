@@ -23,19 +23,19 @@ template<class T> void midi(T*,int,float,...) {}
 template<class T> auto side(T* k,const float* l,const float* r,int) -> decltype(k->setSidechain(l,r)) {k->setSidechain(l,r);}
 template<class T> void side(T*,const float*,const float*,...) {}
 extern "C" {
-void w_midi(wave::Kernel* k, int i, float v) noexcept { midi(k,i,v,0); }
-wave::Kernel* w_create(double rate) noexcept {
+void w_midi(mud::Kernel* k, int i, float v) noexcept { midi(k,i,v,0); }
+mud::Kernel* w_create(double rate) noexcept {
     try {
-        auto k = std::make_unique<wave::Kernel>();
+        auto k = std::make_unique<mud::Kernel>();
         k->prepare(rate);
         return k.release();
     } catch (...) { return nullptr; }
 }
-void w_destroy(wave::Kernel* k) noexcept { delete k; }
-void w_reset(wave::Kernel* k) noexcept { k->reset(); }
-void w_tempo(wave::Kernel* k, double bpm) noexcept { k->setTempo(bpm, bpm > 0.0); }
-uint64_t w_faults(wave::Kernel* k) noexcept { return k->faults; }
-void w_process(wave::Kernel* k, float* l, float* r, int n, const float* p, float* a, float* b, int i, const float* x, const float* y) noexcept {
+void w_destroy(mud::Kernel* k) noexcept { delete k; }
+void w_reset(mud::Kernel* k) noexcept { k->reset(); }
+void w_tempo(mud::Kernel* k, double bpm) noexcept { k->setTempo(bpm, bpm > 0.0); }
+uint64_t w_faults(mud::Kernel* k) noexcept { return k->faults; }
+void w_process(mud::Kernel* k, float* l, float* r, int n, const float* p, float* a, float* b, int i, const float* x, const float* y) noexcept {
     side(k,x,y,0);
     k->process(l,r,n,p,a,b,i);
     side(k,nullptr,nullptr,0);
@@ -89,19 +89,19 @@ pub struct Instance<'a> {
 }
 
 pub fn cache_dir() -> Result<PathBuf> {
-    if let Some(d) = env::var_os("WAVE_CACHE") {
+    if let Some(d) = env::var_os("MUD_CACHE") {
         return Ok(d.into());
     }
-    let home = env::var_os("HOME").context("Set HOME or WAVE_CACHE for compiled kernels")?;
+    let home = env::var_os("HOME").context("Set HOME or MUD_CACHE for compiled kernels")?;
     Ok(Path::new(&home).join(if cfg!(target_os = "macos") {
-        "Library/Caches/wave-lang"
+        "Library/Caches/mud-lang"
     } else {
-        ".cache/wave-lang"
+        ".cache/mud-lang"
     }))
 }
 
 fn cc() -> String {
-    env::var("WAVE_CXX").unwrap_or_else(|_| "clang++".into())
+    env::var("MUD_CXX").unwrap_or_else(|_| "clang++".into())
 }
 
 fn toolchain() -> &'static str {
@@ -153,7 +153,7 @@ impl Engine {
             let out=Command::new(cc()).current_dir(tmp.path()).args(FLAGS)
                 .args(if cfg!(target_os="macos"){&["-dynamiclib"][..]}else{&["-shared","-fPIC"][..]})
                 .arg("native.cpp").arg("-o").arg(&lib)
-                .output().context("Wave needs clang++ for native rendering. Install Command Line Tools or set WAVE_CXX")?;
+                .output().context("MUD needs clang++ for native rendering. Install Command Line Tools or set MUD_CXX")?;
             if !out.status.success() {
                 bail!(
                     "kernel compilation failed\n{}",

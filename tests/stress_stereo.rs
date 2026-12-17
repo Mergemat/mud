@@ -1,10 +1,10 @@
-//! Check stereo excitation, case selection and captures through Wave's public CLI.
+//! Check stereo excitation, case selection and captures through MUD's public CLI.
+use mud::compiler::compile_str;
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
-use wave::compiler::compile_str;
 
 fn invoke(dir: &Path, args: &[&str], success: bool) -> Value {
-    let r = Command::new(env!("CARGO_BIN_EXE_wave"))
+    let r = Command::new(env!("CARGO_BIN_EXE_mud"))
         .current_dir(dir)
         .args(["--json", "--full"])
         .args(args)
@@ -22,7 +22,7 @@ fn side_only_feedback_faults_report_a_reproducible_stereo_case() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     fs::write(
-        d.join("Side.wave"),
+        d.join("Side.mud"),
         r#"plugin Side "Asid" {
         param feedback: Float = 0 in 0..1.02;
         state z = 0;
@@ -33,17 +33,17 @@ fn side_only_feedback_faults_report_a_reproducible_stereo_case() {
     }"#,
     )
     .unwrap();
-    let mono = invoke(d, &["test", "Side.wave", "--replay", "44100/31"], true);
+    let mono = invoke(d, &["test", "Side.mud", "--replay", "44100/31"], true);
     assert_eq!(mono["stress_peak"], 0.);
     assert_eq!(mono["stress"]["layout"], "dual-mono");
     assert_eq!(mono["stress"]["signal"], "noise");
-    let bad = invoke(d, &["test", "Side.wave", "--out", "bad.wav"], false);
+    let bad = invoke(d, &["test", "Side.mud", "--out", "bad.wav"], false);
     assert!(!d.join("bad.wav").exists());
     let message = bad["error"]["message"].as_str().unwrap();
     assert!(message.contains("non-finite recoveries in automation"));
     let case = message.split_once("--replay ").unwrap().1;
     assert_eq!(case, "44100/31/stereo");
-    let replay = invoke(d, &["test", "Side.wave", "--replay", case], false);
+    let replay = invoke(d, &["test", "Side.mud", "--replay", case], false);
     assert_eq!(bad["error"], replay["error"]);
 }
 
@@ -52,11 +52,11 @@ fn sideways_worst_case_matches_replay_and_explicit_render() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     fs::write(
-        d.join("Sideways.wave"),
-        include_str!("../examples/Sideways.wave"),
+        d.join("Sideways.mud"),
+        include_str!("../examples/Sideways.mud"),
     )
     .unwrap();
-    let full = invoke(d, &["test", "Sideways.wave", "--out", "peak.wav"], true);
+    let full = invoke(d, &["test", "Sideways.mud", "--out", "peak.wav"], true);
     assert_eq!(full["checks"], 52);
     assert!(full["stress_peak"].as_f64().unwrap() > 1.);
     let s = &full["stress"];
@@ -68,7 +68,7 @@ fn sideways_worst_case_matches_replay_and_explicit_render() {
         d,
         &[
             "test",
-            "Sideways.wave",
+            "Sideways.mud",
             "--replay",
             case,
             "--out",
@@ -85,7 +85,7 @@ fn sideways_worst_case_matches_replay_and_explicit_render() {
         d,
         &[
             "render",
-            "Sideways.wave",
+            "Sideways.mud",
             "--signal",
             s["signal"].as_str().unwrap(),
             "--rate",
@@ -120,18 +120,18 @@ fn channel_local_code_preserves_legacy_noise_and_can_opt_in_to_stereo() {
     let d = tmp.path();
     // An argument called "other" is local and does not imply cross-channel reads.
     fs::write(
-        d.join("Dry.wave"),
+        d.join("Dry.mud"),
         r#"plugin Dry "Dry1" {
         fn pass(other: Float) -> Float { return other; }
         process { output = pass(input); }
     }"#,
     )
     .unwrap();
-    assert_eq!(invoke(d, &["test", "Dry.wave"], true)["checks"], 36);
+    assert_eq!(invoke(d, &["test", "Dry.mud"], true)["checks"], 36);
     let capture = |case: &str| {
         let r = invoke(
             d,
-            &["test", "Dry.wave", "--replay", case, "--out", "dry.wav"],
+            &["test", "Dry.mud", "--replay", case, "--out", "dry.wav"],
             true,
         );
         assert_eq!(r["stress"]["case"], case);
@@ -163,7 +163,7 @@ fn channel_local_code_preserves_legacy_noise_and_can_opt_in_to_stereo() {
         "48000/31/mono",
         "48000/1/stereo",
     ] {
-        invoke(d, &["test", "Dry.wave", "--replay", case], false);
+        invoke(d, &["test", "Dry.mud", "--replay", case], false);
     }
 }
 
@@ -174,7 +174,7 @@ fn spectral_helpers_propagate_only_reachable_cross_channel_reads() {
     // delta uses its own bins directly and the opposite ones indirectly
     // through a forward declaration. Propagation may take several steps.
     fs::write(
-        d.join("Bins.wave"),
+        d.join("Bins.mud"),
         r#"plugin Bins "Sopr" {
         fn probe(k: Float) -> Float { return cross(k); }
         fn cross(k: Float) -> Float { return otherBinReal(k); }
@@ -183,7 +183,7 @@ fn spectral_helpers_propagate_only_reachable_cross_channel_reads() {
     }"#,
     )
     .unwrap();
-    let report = invoke(d, &["test", "Bins.wave"], true);
+    let report = invoke(d, &["test", "Bins.mud"], true);
     assert_eq!(report["checks"], 52);
     assert_eq!(report["stress"]["layout"], "stereo");
     for bin in [

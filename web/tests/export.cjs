@@ -1,4 +1,4 @@
-// WAVE=/path/to/wave node web/tests/export.cjs [--browser]
+// MUD=/path/to/mud node web/tests/export.cjs [--browser]
 // Compare the shipped WebAssembly dry and wet paths to an independent
 // native render. No AudioContext or audio device is needed.
 'use strict';
@@ -11,15 +11,15 @@ const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '../..');
 const helper = fs.readFileSync(path.join(__dirname, '../export.js'), 'utf8');
-const run = vm.runInThisContext(helper + '\nwaveRender');
-const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'wave-export-'));
+const run = vm.runInThisContext(helper + '\nmudRender');
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'mud-export-'));
 const file = name => path.join(temp, name);
-const cli = (...args) => JSON.parse(execFileSync(process.env.WAVE || path.join(root, 'target/release/wave'),
+const cli = (...args) => JSON.parse(execFileSync(process.env.MUD || path.join(root, 'target/release/mud'),
   [...args, '--json', '--full'], {cwd: temp, encoding: 'utf8'}));
 
 function fixture(name, rate, frames, changes, bpm = 0, mono = false) {
-  const local = file(name + '.wave');
-  const source = fs.existsSync(local) ? local : path.join(root, 'examples', name + '.wave');
+  const local = file(name + '.mud');
+  const source = fs.existsSync(local) ? local : path.join(root, 'examples', name + '.mud');
   const wav = file(name + '.wav'), page = file(name + '.html'), schema = file(name);
   // Use the native WAV writer for the input. Make the end asymmetric and
   // over range so missing drain frames and audition clipping are visible.
@@ -79,9 +79,9 @@ async function bytes(promise) {
 }
 
 async function main() {
-  fs.writeFileSync(file('Broken.wave'),
+  fs.writeFileSync(file('Broken.mud'),
     'plugin Broken "Wbro" { param d: Float = 0 in 0..1; process { output = input / d; } }');
-  fs.writeFileSync(file('Glass.wave'), 'plugin Glass "Wgss" { spectral 8192 spread { mask = 1; } }');
+  fs.writeFileSync(file('Glass.mud'), 'plugin Glass "Wgss" { spectral 8192 spread { mask = 1; } }');
   const tests = [
     fixture('Lumen', 44100, 17993, {depth: 17, focus: 1750}),
     fixture('Ember', 96000, 21317, {drive: 19, bias: -.33, trim: 3}),
@@ -110,7 +110,7 @@ async function main() {
 
   // Independent sample-level check for a late right-channel echo after a
   // completely silent interval. The original's last left sample is quiet.
-  fs.writeFileSync(file('Late.wave'), 'plugin Late "Wlte" { buffer line = 1s; process { let echo=read(line,750ms); write(line,input); output=echo; } }');
+  fs.writeFileSync(file('Late.mud'), 'plugin Late "Wlte" { buffer line = 1s; process { let echo=read(line,750ms); write(line,input); output=echo; } }');
   const late = fixture('Late',8000,800,{});
   const delayed = request(late);
   const left = delayed.buffer.getChannelData(0), right = delayed.buffer.getChannelData(1);

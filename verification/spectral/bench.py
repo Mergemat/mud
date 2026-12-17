@@ -17,7 +17,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 FLAGS = ["-std=c++17", "-O3", "-DNDEBUG", "-fno-math-errno", "-fno-trapping-math", "-ffp-contract=on"]
 
-# The generated C++ header is the same one compiled into AU, VST3 and Wave's
+# The generated C++ header is the same one compiled into AU, VST3 and MUD's
 # offline processor. An indirect call keeps the driver out of the hot path.
 DRIVER = r"""
 #include "kernel.hpp"
@@ -26,7 +26,7 @@ DRIVER = r"""
 #include <cstdlib>
 
 using Clock = std::chrono::steady_clock;
-static void render(wave::Kernel& kernel, float* l, float* r, int n, const float* p) {
+static void render(mud::Kernel& kernel, float* l, float* r, int n, const float* p) {
     kernel.process(l, r, n, p);
 }
 int main(int argc, char** argv) {
@@ -38,7 +38,7 @@ int main(int argc, char** argv) {
         q.push_back(0.75f * p.back() + 0.25f * std::strtof(argv[i + 1], nullptr));
     }
     std::vector<std::uint64_t> ns(count);
-    wave::Kernel k;
+    mud::Kernel k;
     k.prepare(rate);
     std::uint32_t seed = 43;
     auto random = [&] {
@@ -73,34 +73,34 @@ int main(int argc, char** argv) {
 def fixture(name, work, examples=ROOT / "examples", spread=False):
     if spread:
         if name == "Lumen":
-            text = ('plugin Lumen "Wlum" {\n' + (examples / 'lumen/Model.wave').read_text() + '\n' +
-                    (examples / 'lumen/Processor.wave').read_text() + '\n}\n')
+            text = ('plugin Lumen "Wlum" {\n' + (examples / 'lumen/Model.mud').read_text() + '\n' +
+                    (examples / 'lumen/Processor.mud').read_text() + '\n}\n')
         else:
             text = fixture(name, work, examples).read_text()
         text, count = re.subn(r'\bspectral (\d+) \{', r'spectral \1 spread {', text)
         if count != 1:
             raise ValueError(f"Unexpected number of spectral blocks in {name}")
-        path = work / 'spread.wave'
+        path = work / 'spread.mud'
         path.write_text(text)
         return path
     if name == "Lumen":
-        return examples / "Lumen.wave"
+        return examples / "Lumen.mud"
     if name != "Stress":
-        return HERE / f"{name}.wave"
+        return HERE / f"{name}.mud"
     # Run Lumen's exact detector and state updates at the maximum transform size.
     source = examples / "lumen"
-    model = (source / "Model.wave").read_text()
-    body = (source / "Processor.wave").read_text()
+    model = (source / "Model.mud").read_text()
+    body = (source / "Processor.mud").read_text()
     if body.count("spectral 2048") != 1:
         raise ValueError("Update the Stress fixture to match Lumen's declaration")
-    path = work / "Stress.wave"
+    path = work / "Stress.mud"
     path.write_text('plugin Stress "QstR" {\n' + model + "\n" +
                     body.replace("spectral 2048", "spectral 8192") + "\n}\n")
     return path
 
 
-def compile_case(wave, source, folder, cxx):
-    subprocess.run([wave, "-q", "emit", source, "--out", folder], check=True)
+def compile_case(mud, source, folder, cxx):
+    subprocess.run([mud, "-q", "emit", source, "--out", folder], check=True)
     meta = json.loads((folder / "metadata.json").read_text())
     exe = folder / "probe"
     subprocess.run([cxx, *FLAGS, "-I", folder, "-x", "c++", "-", "-o", exe],
@@ -174,8 +174,8 @@ def paired(name, runs, fft, rate, block, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wave", type=Path, default=ROOT / "target/release/wave")
-    parser.add_argument("--baseline", type=Path, help="Earlier Wave binary for paired measurements")
+    parser.add_argument("--mud", type=Path, default=ROOT / "target/release/mud")
+    parser.add_argument("--baseline", type=Path, help="Earlier MUD binary for paired measurements")
     parser.add_argument("--spread", action="store_true",
                         help="Use the current compiler for both runs and compare regular vs spread scheduling")
     parser.add_argument("--baseline-examples", type=Path, help="Earlier examples directory for Lumen and Stress")
@@ -192,32 +192,32 @@ def main():
         parser.error("Use sample rates 8000..192000 and block sizes 1..8192")
     if not 1 <= args.repeat <= 100 or not 1 <= args.iterations <= 2_000_000:
         parser.error("Use 1..100 repetitions and 1..2000000 iterations")
-    cxx = os.environ.get("WAVE_CXX", "clang++")
+    cxx = os.environ.get("MUD_CXX", "clang++")
     if args.spread:
         if args.baseline or args.baseline_examples:
             parser.error("--spread compares two modes of the same compiler")
-        args.baseline = args.wave
+        args.baseline = args.mud
     binaries = {"baseline": args.baseline.resolve()} if args.baseline else {}
-    binaries["current"] = args.wave.resolve()
+    binaries["current"] = args.mud.resolve()
     if args.baseline_examples and not args.baseline:
         parser.error("--baseline-examples requires --baseline")
     examples = {key: args.baseline_examples.resolve() if key=="baseline" and args.baseline_examples
                 else ROOT / "examples" for key in binaries}
-    versions = {key: dict(wave_sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),
-                          lumen_sha256=hashlib.sha256((examples[key]/"lumen/Processor.wave").read_bytes()).hexdigest())
+    versions = {key: dict(mud_sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),
+                          lumen_sha256=hashlib.sha256((examples[key]/"lumen/Processor.mud").read_bytes()).hexdigest())
                 for key,exe in binaries.items()}
     rows = []
-    with tempfile.TemporaryDirectory(prefix="wave-hop-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="mud-hop-") as tmp:
         for name in dict.fromkeys(args.cases):
             programs = {}
             fft = None
             work = Path(tmp) / name
             work.mkdir()
-            for key, wave in binaries.items():
+            for key, mud in binaries.items():
                 path = work / key
                 path.mkdir()
                 source = fixture(name, path, examples[key], args.spread and key == "current")
-                n, programs[key] = compile_case(wave, source, path / "product", cxx)
+                n, programs[key] = compile_case(mud, source, path / "product", cxx)
                 if not n or (fft is not None and fft != n):
                     parser.error(f"Unexpected transform size for {name}")
                 fft = n

@@ -6,10 +6,10 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { isDeepStrictEqual, parseArgs } = require('node:util');
 const { Worker, isMainThread, parentPort } = require('node:worker_threads');
-const WaveEngine = require('./engine.js');
+const MUDEngine = require('./engine.js');
 
 const RATE = 48000, FRAMES = 24000, BLOCK = 128, MiB = 1024 * 1024;
-const rebuild = 'Rebuild the preview with wave web.';
+const rebuild = 'Rebuild the preview with mud web.';
 const sha256 = data => createHash('sha256').update(data).digest('hex');
 function check(condition, message) {
   if (!condition) throw new Error(message);
@@ -70,7 +70,7 @@ function readWav(file) {
   return channels;
 }
 
-// Match Wave's generated delimiters only. Work on byte slices so a long
+// Match MUD's generated delimiters only. Work on byte slices so a long
 // embedded demo does not get decoded to a string or copied into wasm memory.
 function field(page, prefix, suffix, max, label) {
   const start = page.indexOf(prefix), pos = start + prefix.length;
@@ -84,14 +84,14 @@ function product(args, meta, bpm) {
   // 24M total stereo frames, the module and two escaped 8 MiB documents.
   const page = read(args.web, 384 * MiB);
   const script = (tag, size, label) => field(page, '<script id="' + tag + '>', '</script>', size, label);
-  const receipt = JSON.parse(script('wave-product" type="application/json"', MiB, 'web product receipt'));
+  const receipt = JSON.parse(script('mud-product" type="application/json"', MiB, 'web product receipt'));
   check(receipt?.version === 1, 'Unsupported web product. ' + rebuild);
   for (const key of ['name', 'code', 'kernel_hash', 'editor_hash', 'latency_samples', 'params']) {
     check(isDeepStrictEqual(receipt[key], meta[key]), 'Stale web product (' + key + '). ' + rebuild);
   }
   const ids = JSON.parse(script('ids" type="application/json"', MiB, 'control IDs'));
   check(isDeepStrictEqual(ids, meta.params.map(p => p.id)), 'Mismatched web control IDs. ' + rebuild);
-  check(page.includes('<title>' + meta.name + ' · Wave preview</title>'), 'Mismatched web title. ' + rebuild);
+  check(page.includes('<title>' + meta.name + ' · MUD preview</title>'), 'Mismatched web title. ' + rebuild);
   const view = field(page, '<iframe id="editor" title="' + meta.name + ' editor" srcdoc="',
     '"></iframe>', 52 * MiB, 'editor');
   check(sha256(view) === receipt.editor_sha256, 'Damaged embedded editor. ' + rebuild);
@@ -107,7 +107,7 @@ function product(args, meta, bpm) {
   const attrs = /^data-bpm="(\d+(?:\.\d+)?)" data-rate="(\d+)"$/.exec(loop.toString('latin1'));
   check(attrs && Number(attrs[2]) >= 8000 && Number(attrs[2]) <= 192000, 'Invalid web loop metadata. ' + rebuild);
   check(Number(attrs[1]) === bpm, 'Preview tempo is ' + (Number(attrs[1]) || 'unset') +
-    ', expected ' + (bpm || 'unset') + '. Use the same --bpm for wave web and wave validate.');
+    ', expected ' + (bpm || 'unset') + '. Use the same --bpm for mud web and mud validate.');
   if (receipt.transport_sha256) {
     const custom = field(page, '<iframe id="transport" title="Playback controls" srcdoc="',
       '"></iframe>', 52 * MiB, 'transport');
@@ -166,7 +166,7 @@ function compare(module, meta, bpm, input, expected) {
   new Float32Array(memory, k.parameters(), values.length).set(values);
   // The raw kernel is compared before the clamp. Separately run the exact
   // shipped engine in settled bypass, including its delay and listening clamp.
-  const dry = new WaveEngine({ module, values, bypass: true, bpm }, RATE, () => {});
+  const dry = new MUDEngine({ module, values, bypass: true, bpm }, RATE, () => {});
   const output = [new Float32Array(BLOCK), new Float32Array(BLOCK)];
   let peak = 0, rms = 0, worst = 0, channel = 0;
   for (let pos = 0; pos < FRAMES; pos += BLOCK) {
@@ -205,10 +205,10 @@ function validate() {
   const { name, code, params, latency_samples: latency } = meta;
   check(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name) && /^[A-Z][A-Za-z0-9]{3}$/.test(code) &&
     [meta.kernel_hash, meta.editor_hash].every(h => /^[a-f0-9]{64}$/.test(h)) &&
-    Number.isInteger(latency) && latency >= 0 && latency <= 8448, 'Invalid Wave identity or latency. ' + rebuild);
+    Number.isInteger(latency) && latency >= 0 && latency <= 8448, 'Invalid MUD identity or latency. ' + rebuild);
   check(Array.isArray(params) && params.length <= 256 && new Set(params.map(p => p.id)).size === params.length &&
     params.every(p => typeof p.id === 'string' && [p.min, p.max, p.default, p.smooth_ms].every(Number.isFinite) &&
-      p.min <= p.default && p.default <= p.max), 'Invalid Wave controls');
+      p.min <= p.default && p.default <= p.max), 'Invalid MUD controls');
   const bpm = args.bpm === undefined ? (meta.bpm ?? 0) : Number(args.bpm);
   check(((bpm === 0 && args.bpm === undefined) || (Number.isFinite(bpm) && bpm >= 1 && bpm <= 1000)) &&
     (meta.bpm === undefined || meta.bpm === bpm), 'Expected matching tempo of 1..1000 BPM');

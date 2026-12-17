@@ -1,15 +1,15 @@
-# Measuring Wave's replies
+# Measuring MUD's replies
 
-`wave check` returns no text when the source is valid. When a measurement
+`mud check` returns no text when the source is valid. When a measurement
 is needed, ask for the decision first. For example, to check whether
 processing kept the top octave while cutting a harsh band, compare aligned
 audio and look at the two ranges directly.
 
 ```sh
-wave compare dry.wav wet.wav --bands 3000..5000,11000..18500
-wave spectrum wet.wav --channel stereo --hz 6000,16000 --fields points.hz,points.dbfs
-wave spectrogram wet.wav --at 0.3,0.5 --hz 440,8200 --fields points.time_s,points.hz,points.dbfs
-wave spectrogram wet.wav --plot time.png --save time.json --fields summary.loudest.time_s
+mud compare dry.wav wet.wav --bands 3000..5000,11000..18500
+mud spectrum wet.wav --channel stereo --hz 6000,16000 --fields points.hz,points.dbfs
+mud spectrogram wet.wav --at 0.3,0.5 --hz 440,8200 --fields points.time_s,points.hz,points.dbfs
+mud spectrogram wet.wav --plot time.png --save time.json --fields summary.loudest.time_s
 ```
 
 The image answers where to investigate. Read a value from measured cells
@@ -17,7 +17,7 @@ or a comparison, since a pixel can represent several bins. `--json`
 changes the format. `--fields` selects exact values. `--save` keeps the
 detailed result on disk. `--full` alone lifts the default limit. An explicit
 `--budget N` caps the result even with `--full`. If the details cannot fit,
-Wave marks the summary or JSON as truncated. `--save` still writes the full
+MUD marks the summary or JSON as truncated. `--save` still writes the full
 report. For a complete column, use `--full --fields points.dbfs`.
 
 ## Observed cost
@@ -50,7 +50,7 @@ generated files and attached media have their own contracts.
 | `guide layouts` for resizing and chart labels | 682 | 170 |
 | `guide tail` for echo export | 416 | 107 |
 | `describe snapshot` | 715 | 195 |
-| `inspect Parallax.wave feedback` | 100 | 36 |
+| `inspect Parallax.mud feedback` | 100 | 36 |
 | Parallax overview | 274 | 132 |
 | Parameter IDs and defaults as JSON | 152 | 59 |
 | All Parallax metadata | 6,863 | 2,453 |
@@ -70,7 +70,7 @@ generated files and attached media have their own contracts.
 | Two matrix cells as JSON | 76 | 37 |
 | Time of loudest window plus a saved matrix | 77 | 26 |
 
-`--budget` counts UTF-8 bytes, including the final newline. Wave selects
+`--budget` counts UTF-8 bytes, including the final newline. MUD selects
 a compact answer if the full output exceeds the specified size. The table
 counts text returned to the caller, plus two explicitly opened files.
 The five offline reference pages total 11,714 tokens. One section usually
@@ -80,10 +80,10 @@ The earlier set of 61 bounded calls still has a median of 170 tokens. The
 expanded set adds nine commands including several short field lookups.
 The change in the overall median reflects this difference in workloads.
 
-For editor work, `wave ui Parallax.wave --out Wave.d.ts` printed
+For editor work, `mud ui Parallax.mud --out MUD.d.ts` printed
 4 tokens and wrote 1,082 tokens of typed declarations.
 Opening the entire static HTML would cost 23,250 tokens.
-A fresh editable view from `wave new View.html` is 519 tokens.
+A fresh editable view from `mud new View.html` is 519 tokens.
 The last row in the table saved 961,875 measurements in a
 16,154,695-byte JSON file. The CLI printed just the time and path.
 
@@ -128,8 +128,8 @@ It keeps isolated commands separate from combined calls and source listings.
 
 ## Find a result without running an effect
 
-`wave describe spectrum phase` looks up field paths, example types and
-options without opening a WAV. `wave describe analyze fields` lists
+`mud describe spectrum phase` looks up field paths, example types and
+options without opening a WAV. `mud describe analyze fields` lists
 top-level keys. The command accepts case-insensitive path fragments.
 Use the most specific match, for example `points.rl_phase_deg` with
 `--channel stereo --hz 440,8000`. `[]` indicates an array. Layout
@@ -146,8 +146,8 @@ the existing Lumen fixtures and verify the index.
 
 ```sh
 mkdir -p out/validation/Keyed
-./wave build examples/Keyed.wave --out out/framework
-./wave validate examples/Keyed.wave --out out/framework --editor --json > out/validation/Keyed/validation.json
+./mud build examples/Keyed.mud --out out/framework
+./mud validate examples/Keyed.mud --out out/framework --editor --json > out/validation/Keyed/validation.json
 python3 -B verification/fields.py --exercise
 ```
 
@@ -161,16 +161,16 @@ have separate tests.
 The measured [Ship nightly](SHIP.md) returned plain text by default.
 On the tiny project, one definition lookup took 108 bytes, its JSON form
 623 bytes, ordinary inspection 156 bytes and JSON inspection 5,176 bytes.
-This is why the first Wave response is small even when the caller requests
+This is why the first MUD response is small even when the caller requests
 JSON. The tasks and languages differ, so these are observations of output
 size. They do not establish relative speed.
 
 [Blood](https://github.com/anomalyco/blood) describes a compiler that
-tracks individual definitions. Wave exposes source definitions,
+tracks individual definitions. MUD exposes source definitions,
 references and transitive dependents through `inspect`, `references` and
-`affected`. Wave still checks the program as a whole.
+`affected`. MUD still checks the program as a whole.
 [Baku's agent guide](https://github.com/anomalyco/baku/blob/main/.opencode/skills/baku/SKILL.md)
-demonstrates discovery by task and command. Wave's `guide TERM` and
+demonstrates discovery by task and command. MUD's `guide TERM` and
 `describe COMMAND` serve that purpose in an installed project. The
 [authoring skill](../guide/SKILL.md) links these operations without
 requiring agents to load the manuals or read generated artifacts.
@@ -178,10 +178,10 @@ requiring agents to load the manuals or read generated artifacts.
 ## Reproduce
 
 ```sh
-python3 -m venv /tmp/wave-context
-/tmp/wave-context/bin/python -m pip install tiktoken==0.14.0
-/tmp/wave-context/bin/python -B verification/context/run.py --wave target/release/wave
-/tmp/wave-context/bin/python -B verification/context/analysis.py --wave target/release/wave
+python3 -m venv /tmp/mud-context
+/tmp/mud-context/bin/python -m pip install tiktoken==0.14.0
+/tmp/mud-context/bin/python -B verification/context/run.py --mud target/release/mud
+/tmp/mud-context/bin/python -B verification/context/analysis.py --mud target/release/mud
 ```
 
 The first use may fetch tokenizer data. The script runs the CLI in a

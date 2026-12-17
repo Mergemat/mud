@@ -15,11 +15,11 @@ SIZES = [(640, 400), (900, 560), (1440, 900), (960, 680), (1600, 960), (800, 520
 
 def measure(binary, repeat):
     env = dict(os.environ)
-    env.pop("WAVE_ROOT", None)
+    env.pop("MUD_ROOT", None)
 
     def runner(options):
         before = time.perf_counter()
-        output = subprocess.check_output([binary, "snapshot", "examples/Parallax.wave", "--sizes", options],
+        output = subprocess.check_output([binary, "snapshot", "examples/Parallax.mud", "--sizes", options],
                                          cwd=ROOT, env=env, timeout=30)
         if b"0 sizes flagged" not in output:
             raise RuntimeError(output[:256])
@@ -36,13 +36,13 @@ def measure(binary, repeat):
     if len({r["checked"] for rows in results.values() for r in rows}) != 1:
         raise RuntimeError("Different control counts")
     medians = {k: statistics.median(r["ms"] for r in rows) for k, rows in results.items()}
-    return dict(schema="wave.layouts.v1", wave_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
+    return dict(schema="mud.layouts.v1", mud_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
                 sizes=sizes, median_ms=medians, runs=results)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wave", type=Path, default=ROOT / "target/release/wave")
+    parser.add_argument("--mud", type=Path, default=ROOT / "target/release/mud")
     parser.add_argument("--repeat", type=int, default=5)
     args = parser.parse_args()
-    print(json.dumps(measure(args.wave.resolve(strict=True), args.repeat), indent=2))
+    print(json.dumps(measure(args.mud.resolve(strict=True), args.repeat), indent=2))

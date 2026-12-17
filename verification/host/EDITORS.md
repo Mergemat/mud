@@ -6,11 +6,11 @@ On macOS with a graphical login and a provisioned checkout, run this against
 the current adapter sources and a built CLI.
 
 ```sh
-WAVE_ROOT="$PWD" PATH="$PWD/target/release:$PATH" python3 -B verification/host/editors.py --meters
+MUD_ROOT="$PWD" PATH="$PWD/target/release:$PATH" python3 -B verification/host/editors.py --meters
 ```
 
-Omit `WAVE_ROOT` to test the adapter bundled in the CLI. This builds the small
-[MeterProbe](editors/MeterProbe.wave) fixture into `.tools/hostperf/products`,
+Omit `MUD_ROOT` to test the adapter bundled in the CLI. This builds the small
+[MeterProbe](editors/MeterProbe.mud) fixture into `.tools/hostperf/products`,
 loads both native formats in isolated processes and inspects their hidden
 WebKit editors. The probe checks the final transient between trace samples,
 host automation during a browser gesture, partial histories across a 48 to
@@ -28,7 +28,7 @@ Run the following check on macOS to test how the packaged editor behaves
 when the page takes longer than a display interval to process an update.
 
 ```sh
-WAVE_ROOT="$PWD" PATH="$PWD/target/release:$PATH" python3 -B verification/host/editors.py --backpressure
+MUD_ROOT="$PWD" PATH="$PWD/target/release:$PATH" python3 -B verification/host/editors.py --backpressure
 ```
 
 The check builds Lumen and renders one second of bypassed stereo audio
@@ -65,7 +65,7 @@ and asynchronous work launched by a listener are outside its scope.
 
 ## Timing runs
 
-On macOS, use a graphical login, an installed `wave` on PATH and a checkout with
+On macOS, use a graphical login, an installed `mud` on PATH and a checkout with
 JUCE, Ninja and CMake provisioned under `.tools`. Run from the repository root.
 
 ```sh
@@ -97,7 +97,7 @@ rotates the three modes and reverses product order on alternate trials.
 - `closed` processes audio without creating an editor.
 - `stock` opens the shipped editor and counts its ordinary state updates.
   Parallax uses the basic meters. Lumen already requests a full spectrum.
-- `listeners` adds public `Wave.onAudio` and `Wave.onSpectrum` observers. They
+- `listeners` adds public `MUD.onAudio` and `MUD.onSpectrum` observers. They
   retain snapshots by reference for verification after timing ends.
 
 The worker supplies stereo float32 audio at 48 and 192 kHz in 128-frame
@@ -165,7 +165,7 @@ recover correctly paired samples and preserve the rendered audio.
 
 ## Release observations
 
-All three runs on an Apple M5 Pro used the same Wave executable and
+All three runs on an Apple M5 Pro used the same MUD executable and
 identical Parallax and Lumen kernel and view hashes. Each covered VST3 and
 AU. The first overlapped release validation and other work. The second and
 third avoided new builds during the timed section. The third used the

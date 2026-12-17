@@ -19,7 +19,7 @@ else:
 
 class TemporaryTest(unittest.TestCase):
     def setUp(self):
-        work = tempfile.TemporaryDirectory(prefix="Wave cache ")
+        work = tempfile.TemporaryDirectory(prefix="MUD cache ")
         self.addCleanup(work.cleanup)
         self.root = Path(work.name).resolve()
 
@@ -67,7 +67,7 @@ class PackageTests(TemporaryTest):
 
     def test_reconfigure_clears_nested_juce_helper(self):
         target = self.root / "product"
-        helper = target / "vst3_helpers/WaveProduct"
+        helper = target / "vst3_helpers/MUDProduct"
         helper.mkdir(parents=True)
         (helper / "CMakeCache.txt").touch()
         (target / "build.ninja").touch()
@@ -113,7 +113,7 @@ class LauncherTests(TemporaryTest):
             return
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("common.h", dep.read_text())
-        return "Wave reused" in result.stdout, (directory / "unit.o").read_bytes()
+        return "MUD reused" in result.stdout, (directory / "unit.o").read_bytes()
 
     def test_product_identity_cannot_leak(self):
         self.source.write_text(self.source.read_text() +
@@ -128,7 +128,7 @@ class LauncherTests(TemporaryTest):
         reused, expected = self.compile("Ember")
         self.assertFalse(reused)
         self.assertEqual((True, expected), self.compile("Lumen"))
-        self.assertFalse(self.compile("Lumen", "-DWAVE_UNRELATED=1")[0])
+        self.assertFalse(self.compile("Lumen", "-DMUD_UNRELATED=1")[0])
         self.assertFalse(self.compile("Lumen", "-g")[0])  # bypass custom flags
         self.header.write_text("#define VALUE 43\n")
         reused, changed = self.compile("Lumen")

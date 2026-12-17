@@ -5,19 +5,19 @@ between two time-aligned clips. These commands show the most useful fields for
 deciding where to listen. They assume the files from [the lab walkthrough](ANALYSIS.md).
 
 ```sh
-./wave analyze out/wet.wav --json --full \
+./mud analyze out/wet.wav --json --full \
   --fields dynamics.onset_s,dynamics.max_step,dynamics.worst_mono,dynamics.warnings
-./wave compare out/dry.wav out/wet.wav --json --full \
+./mud compare out/dry.wav out/wet.wav --json --full \
   --fields changes.typical_level_db,changes.worst_crest,changes.worst_residual
-./wave analyze out/wet.wav --json --full --fields dynamics.timeline
+./mud analyze out/wet.wav --json --full --fields dynamics.timeline
 ```
 
 For example, a `worst_residual` between 1.2 and 1.3 seconds can be heard
 with 200 ms of context on either side using the following commands.
 
 ```sh
-./wave listen out/dry.wav --offset 1 --seconds 0.5 --out out/dry-clip.wav
-./wave listen out/wet.wav --offset 1 --seconds 0.5 --out out/wet-clip.wav
+./mud listen out/dry.wav --offset 1 --seconds 0.5 --out out/dry-clip.wav
+./mud listen out/wet.wav --offset 1 --seconds 0.5 --out out/wet-clip.wav
 ```
 
 All intervals begin at `start_s` and stop just before `end_s`. Timestamps use

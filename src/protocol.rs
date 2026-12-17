@@ -893,7 +893,7 @@ impl Display {
             ensure!(
                 !p.file_name()
                     .is_some_and(|f| f.eq_ignore_ascii_case(crate::project::CONFIG)),
-                "wave.json is reserved for project settings. Save results to a different file"
+                "mud.json is reserved for project settings. Save results to a different file"
             );
             ensure!(
                 p.extension().is_some_and(|e| e == "json"),
@@ -1197,13 +1197,13 @@ pub fn diagnostic(e: &anyhow::Error) -> Value {
         return json!(d);
     }
     let text = format!("{e:#}");
-    json!({"code":"WAVE","message":text.chars().take(1000).collect::<String>()})
+    json!({"code":"MUD","message":text.chars().take(1000).collect::<String>()})
 }
 
 fn dispatch(method: &str, p: &Value) -> Result<Value> {
     match method {
         "capabilities" => Ok(
-            json!({"name":"wave","version":env!("CARGO_PKG_VERSION"),"methods":["capabilities","check","inspect","symbols","graph","run"],"transport":"jsonrpc-lines","precision":"--full"}),
+            json!({"name":"mud","version":env!("CARGO_PKG_VERSION"),"methods":["capabilities","check","inspect","symbols","graph","run"],"transport":"jsonrpc-lines","precision":"--full"}),
         ),
         "check" | "inspect" | "symbols" | "graph" => {
             let file = p["path"].as_str().map(Path::new);
@@ -1249,7 +1249,7 @@ fn dispatch(method: &str, p: &Value) -> Result<Value> {
             Ok(v)
         }
         "run" => {
-            let mut args = vec![String::from("wave")];
+            let mut args = vec![String::from("mud")];
             args.extend(serde_json::from_value::<Vec<String>>(p["args"].clone())?);
             let cli = Cli::try_parse_from(args)?;
             ensure!(

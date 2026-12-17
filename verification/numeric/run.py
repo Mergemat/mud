@@ -1,4 +1,4 @@
-"""Black-box numerical regressions for the Wave CLI. Run with --help for usage."""
+"""Black-box numerical regressions for the MUD CLI. Run with --help for usage."""
 
 import argparse
 import json
@@ -20,10 +20,10 @@ PLUGINS = HERE / "plugins"
 ROOT = HERE.parents[1]
 
 
-class WaveCase(unittest.TestCase):
-    def __init__(self, method, wave, rate, evidence):
+class MUDCase(unittest.TestCase):
+    def __init__(self, method, mud, rate, evidence):
         super().__init__(method)
-        self.wave = wave
+        self.mud = mud
         self.rate = rate
         self.evidence = evidence
 
@@ -31,13 +31,13 @@ class WaveCase(unittest.TestCase):
         return f"{self._testMethodName} ({self.rate} Hz)"
 
     def setUp(self):
-        directory = tempfile.TemporaryDirectory(prefix="wave-numeric-", dir=HERE)
+        directory = tempfile.TemporaryDirectory(prefix="mud-numeric-", dir=HERE)
         self.addCleanup(directory.cleanup)
         self.work = Path(directory.name)
         self.calls = 0
 
     def cli(self, *args):
-        command = [str(self.wave), "--json", "--full", *map(str, args)]
+        command = [str(self.mud), "--json", "--full", *map(str, args)]
         self.calls += 1
         proc = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
         if proc.returncode:
@@ -94,7 +94,7 @@ class WaveCase(unittest.TestCase):
 
     def render(self, plugin, source, *, block=128, tap=None, **params):
         path = self.work / f"output-{self.calls}.wav"
-        args = ["render", PLUGINS / f"{plugin}.wave", "--input", self.write_input(source),
+        args = ["render", PLUGINS / f"{plugin}.mud", "--input", self.write_input(source),
                 "--rate", self.rate, "--block", block, "--out", path]
         if tap is not None:
             args.extend(["--tap", tap])
@@ -155,7 +155,7 @@ class WaveCase(unittest.TestCase):
 
     def test_response(self):
         size = 4096
-        obj = self.cli("response", PLUGINS / "delay.wave", "--rate", self.rate,
+        obj = self.cli("response", PLUGINS / "delay.mud", "--rate", self.rate,
                        "--fft", size, "--set", "mix=1")
         h, delay = ref.delay_response(self.rate * ref.LAG_MS / 1000, size)
         self.check("Hz", obj["hz"], np.fft.rfftfreq(size, 1 / self.rate), 0.002)
@@ -167,7 +167,7 @@ class WaveCase(unittest.TestCase):
 
     def test_gain_response(self):
         size = 1024
-        obj = self.cli("response", PLUGINS / "gain.wave", "--rate", self.rate,
+        obj = self.cli("response", PLUGINS / "gain.mud", "--rate", self.rate,
                        "--fft", size, "--set", "level=-17.25")
         self.check("flat magnitude dB", obj["magnitude_db"], np.full(size // 2 + 1, -17.25), 0.0001)
         self.check("phase deg", obj["phase_deg"], np.zeros(size // 2 + 1), 0.001, degrees=True)
@@ -259,27 +259,27 @@ class WaveCase(unittest.TestCase):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--wave", type=Path, help="Run references and regressions against this executable")
+    mode.add_argument("--mud", type=Path, help="Run references and regressions against this executable")
     mode.add_argument("--reference-only", action="store_true", help="Validate only the Python references")
     parser.add_argument("--json", action="store_true", help="Also print machine-readable evidence on stdout")
     args = parser.parse_args()
     evidence = []
     loader = unittest.defaultTestLoader
     suite = loader.loadTestsFromTestCase(ReferenceTests)
-    wave = None
-    if args.wave is not None:
-        wave = args.wave.expanduser().resolve()
-        if not wave.is_file() or not os.access(wave, os.X_OK):
-            parser.error(f"--wave requires an executable file at {wave}")
+    mud = None
+    if args.mud is not None:
+        mud = args.mud.expanduser().resolve()
+        if not mud.is_file() or not os.access(mud, os.X_OK):
+            parser.error(f"--mud requires an executable file at {mud}")
         for rate in ref.RATES:
-            for name in loader.getTestCaseNames(WaveCase):
-                suite.addTest(WaveCase(name, wave, rate, evidence))
+            for name in loader.getTestCaseNames(MUDCase):
+                suite.addTest(MUDCase(name, mud, rate, evidence))
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     if args.json:
         print(json.dumps({
             "ok": result.wasSuccessful(),
             "reference_only": args.reference_only,
-            "wave": str(wave) if wave else None,
+            "mud": str(mud) if mud else None,
             "rates": ref.RATES, "tests_run": result.testsRun,
             "failures": len(result.failures), "errors": len(result.errors),
             "checks": evidence,

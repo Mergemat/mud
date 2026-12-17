@@ -12,10 +12,10 @@
 
 namespace {
 constexpr int block = 256, rate = 96000, frames = 2 * rate, warmup = frames / block;
-constexpr int n = 20000, count = WAVE_PARAMETER_COUNT;
+constexpr int n = 20000, count = MUD_PARAMETER_COUNT;
 struct Times { uint64_t wall, cpu; };
 
-__attribute__((noinline)) void process(wave::Kernel& k, float* l, float* r, const float* p) {
+__attribute__((noinline)) void process(mud::Kernel& k, float* l, float* r, const float* p) {
     k.process(l, r, block, p);
 }
 }
@@ -36,7 +36,7 @@ int main() {
     const double ns = double(tb.numer) / tb.denom;
     std::array<float, block> l{}, r{};
     std::vector<Times> result(n);
-    wave::Kernel dsp;
+    mud::Kernel dsp;
     dsp.prepare(rate);
     double checksum = 0;
     for (int i = 0; i < n + warmup; ++i) {

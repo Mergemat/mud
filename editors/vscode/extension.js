@@ -8,18 +8,18 @@ let client;
 let pending = Promise.resolve();
 
 function executable(context) {
-  const setting = vscode.workspace.getConfiguration('wave').get('executable', '').trim();
+  const setting = vscode.workspace.getConfiguration('mud').get('executable', '').trim();
   if (setting) {
     if (setting.includes('/') && !path.isAbsolute(setting)) {
-      throw new Error('Use an absolute path or a command on PATH in wave.executable.');
+      throw new Error('Use an absolute path or a command on PATH in mud.executable.');
     }
     return setting;
   }
   if (context.extensionMode !== vscode.ExtensionMode.Production) {
-    const launcher = path.resolve(context.extensionPath, '../../wave');
+    const launcher = path.resolve(context.extensionPath, '../../mud');
     if (fs.existsSync(launcher)) return launcher;
   }
-  return 'wave';
+  return 'mud';
 }
 
 async function stop() {
@@ -30,7 +30,7 @@ async function stop() {
 
 function activate(context) {
   const { workspace, commands, window } = vscode;
-  const output = window.createOutputChannel('Wave');
+  const output = window.createOutputChannel('MUD');
   let watcher;
 
   function restart() {
@@ -39,18 +39,18 @@ function activate(context) {
       await stop();
       if (!workspace.isTrusted) return;
       if (!watcher) {
-        watcher = workspace.createFileSystemWatcher('**/*.{wave,html}');
+        watcher = workspace.createFileSystemWatcher('**/*.{mud,html}');
         context.subscriptions.push(watcher);
       }
       const { LanguageClient } = require('vscode-languageclient/node');
       // Leaving transport unset uses stdio without adding a --stdio argument.
-      const next = new LanguageClient('wave', 'Wave', {
+      const next = new LanguageClient('mud', 'MUD', {
         command: executable(context),
         args: ['lsp']
       }, {
         documentSelector: [
-          { language: 'wave', scheme: 'file' },
-          { language: 'wave', scheme: 'untitled' }
+          { language: 'mud', scheme: 'file' },
+          { language: 'mud', scheme: 'untitled' }
         ],
         synchronize: { fileEvents: watcher },
         outputChannel: output
@@ -61,7 +61,7 @@ function activate(context) {
     }).catch(error => {
       output.appendLine(String(error));
       void window.showErrorMessage(
-        'Could not start Wave. Check wave.executable and the Wave output channel. ' + error.message
+        'Could not start MUD. Check mud.executable and the MUD output channel. ' + error.message
       );
     });
     return pending;
@@ -69,10 +69,10 @@ function activate(context) {
 
   context.subscriptions.push(
     output,
-    commands.registerCommand('wave.restartLanguageServer', restart),
+    commands.registerCommand('mud.restartLanguageServer', restart),
     workspace.onDidGrantWorkspaceTrust(restart),
     workspace.onDidChangeConfiguration(event => {
-      if (event.affectsConfiguration('wave.executable')) return restart();
+      if (event.affectsConfiguration('mud.executable')) return restart();
     })
   );
   return restart();

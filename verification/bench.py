@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Time a prebuilt Wave CLI and its native kernels. See docs/BENCH.md."""
+"""Time a prebuilt MUD CLI and its native kernels. See docs/BENCH.md."""
 
 import argparse
 import datetime
@@ -58,7 +58,7 @@ def close(actual, expected, label):
 
 
 def distribution(values):
-    """Same rounded rank convention as Wave's distribution in src/verify.rs."""
+    """Same rounded rank convention as MUD's distribution in src/verify.rs."""
     data = sorted(values)
     out = {"count": len(data), "min": data[0], "mean": statistics.mean(data), "max": data[-1]}
     for p in (50, 95, 99):
@@ -98,11 +98,11 @@ def load_average():
         return None
 
 
-def environment(wave):
-    version = re.fullmatch(r"wave ([\w.+-]+)", probe(wave, "--version"))
-    require(version, "expected a prebuilt Wave CLI with --version")
+def environment(mud):
+    version = re.fullmatch(r"mud ([\w.+-]+)", probe(mud, "--version"))
+    require(version, "expected a prebuilt MUD CLI with --version")
     # Retain a tool version only. Raw diagnostics can include local paths.
-    cc = probe(os.getenv("WAVE_CXX", "clang++"), "--version")
+    cc = probe(os.getenv("MUD_CXX", "clang++"), "--version")
     clang = re.search(r"(?:Apple )?[Cc]lang version [\d.]+", cc)
     gcc = re.search(r"(g\+\+|gcc).*?(\d+\.\d+(?:\.\d+)?)", cc)
     compiler = clang.group() if clang else (" ".join(gcc.groups()) if gcc else None)
@@ -119,14 +119,14 @@ def environment(wave):
         "arch": platform.machine(), "logical_cpus": os.cpu_count(),
         "cpu": cpu if re.fullmatch(r"[\w .()@+,-]{1,128}", cpu) else None,
         "cxx": compiler, "load_avg_1m_start": load_average(),
-        "python": platform.python_version(), "wave_version": version.group(1),
-        "wave_sha256": sha256(wave), "harness_sha256": sha256(Path(__file__)),
+        "python": platform.python_version(), "mud_version": version.group(1),
+        "mud_sha256": sha256(mud), "harness_sha256": sha256(Path(__file__)),
         "wall_timer_resolution_ns": time.get_clock_info("perf_counter").resolution * 1e9,
     }
 
 
-def invoke(wave, env, command, name, *args):
-    cmd = [str(wave), "--json", "--full", command, f"examples/{name}.wave", *map(str, args)]
+def invoke(mud, env, command, name, *args):
+    cmd = [str(mud), "--json", "--full", command, f"examples/{name}.mud", *map(str, args)]
     start = time.perf_counter_ns()
     process = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, timeout=600)
     wall_ms = (time.perf_counter_ns() - start) / 1e6
@@ -257,7 +257,7 @@ def measure(args):
     start = time.perf_counter_ns()
     stamp = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
     with phase("environment"):
-        env = environment(args.wave)
+        env = environment(args.mud)
     names = PLUGINS[:2] if args.smoke else PLUGINS
     grid = [REFERENCE] if args.smoke else list(itertools.product(RATES, BLOCKS))
     samples = {name: {"check_wall_ms": [], "render_ms": {}} for name in names}
@@ -265,12 +265,12 @@ def measure(args):
                for rate, block in (grid if name in MATRIX else [REFERENCE])
                for auto in ((False,) if name == 'Trace' else (False, True))}
     for index in range(1, args.repeat + 1):
-        with tempfile.TemporaryDirectory(prefix="wave-bench-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="mud-bench-") as tmp:
             work = Path(tmp)
-            run_env = dict(os.environ, WAVE_CACHE=str(work / "cache"))
+            run_env = dict(os.environ, MUD_CACHE=str(work / "cache"))
 
             def call(*params):
-                return invoke(args.wave, run_env, *params)
+                return invoke(args.mud, run_env, *params)
 
             for name in names:
                 with phase(f"pass {index} {name} startup"):
@@ -282,7 +282,7 @@ def measure(args):
                     row = benchmark(call, case, index, args, samples[case[0]])
                     results[case].append(row)
     env["load_avg_1m_end"] = load_average()
-    require(env["wave_sha256"] == sha256(args.wave), "Wave executable changed during measurement")
+    require(env["mud_sha256"] == sha256(args.mud), "MUD executable changed during measurement")
     for name, sample in samples.items():
         sample["check_wall_ms"] = distribution(sample["check_wall_ms"])
         sample["render_ms"] = {k: distribution(v) for k, v in sample["render_ms"].items()}
@@ -293,7 +293,7 @@ def measure(args):
             medians(compile_stats, (*PERCENTILES, "mean")) if compile_stats else None)
     summary, cells = summarize(results, args.iterations)
     return {
-        "schema": "wave.performance.v2", "ok": True, "started_utc": stamp,
+        "schema": "mud.performance.v2", "ok": True, "started_utc": stamp,
         "elapsed_s": (time.perf_counter_ns() - start) / 1e9, "environment": env,
         "config": {
             "smoke": args.smoke, "iterations": args.iterations, "repeat": args.repeat,
@@ -309,8 +309,8 @@ def measure(args):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--wave", type=Path, default=ROOT / "target/release/wave",
-                   help="path to the release executable (default: target/release/wave)")
+    p.add_argument("--mud", type=Path, default=ROOT / "target/release/mud",
+                   help="path to the release executable (default: target/release/mud)")
     p.add_argument("--iterations", type=int, help="timed callbacks per run (default: 20000)")
     p.add_argument("--repeat", type=int, help="complete passes (default: 3)")
     p.add_argument("--smoke", action="store_true",
@@ -318,10 +318,10 @@ def main():
     p.add_argument("--fail-on-miss", action="store_true",
                    help="return status 1 after publishing a report with deadline misses")
     args = p.parse_args()
-    args.wave = args.wave.resolve()
-    if not args.wave.is_file() or not os.access(args.wave, os.X_OK):
-        p.error("provide an executable release binary with --wave")
-    if args.wave == (ROOT / "wave").resolve():
+    args.mud = args.mud.resolve()
+    if not args.mud.is_file() or not os.access(args.mud, os.X_OK):
+        p.error("provide an executable release binary with --mud")
+    if args.mud == (ROOT / "mud").resolve():
         p.error("pass the prebuilt release binary, the launcher may trigger a build")
     if args.iterations is None:
         args.iterations = 64 if args.smoke else 20000

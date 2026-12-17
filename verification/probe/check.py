@@ -130,18 +130,18 @@ def check(binary, plugin, args, cwd):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wave", required=True)
-    parser.add_argument("--plugin", type=Path, default=ROOT / "examples/Lumen.wave")
+    parser.add_argument("--mud", required=True)
+    parser.add_argument("--plugin", type=Path, default=ROOT / "examples/Lumen.mud")
     parser.add_argument("--hz", type=float, default=5100.)
     parser.add_argument("--db", type=float, default=-1.12)
     parser.add_argument("--rounds", type=int, default=5)
     args = parser.parse_args()
-    path = shutil.which(args.wave)
-    if not path or Path(path).resolve() == ROOT / "wave" or args.rounds < 1:
-        parser.error("Use a native Wave binary and a positive round count")
+    path = shutil.which(args.mud)
+    if not path or Path(path).resolve() == ROOT / "mud" or args.rounds < 1:
+        parser.error("Use a native MUD binary and a positive round count")
     scratch = ROOT / ".tools/batchperf"
     scratch.mkdir(exist_ok=True, parents=True)
-    os.environ["WAVE_CACHE"] = str(scratch / "cache")
+    os.environ["MUD_CACHE"] = str(scratch / "cache")
     with tempfile.TemporaryDirectory(dir=scratch, prefix="probe-") as tmp:
         os.environ["TMPDIR"] = tmp
         report = check(Path(path).resolve(), args.plugin.resolve(), args, Path(tmp))

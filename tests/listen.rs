@@ -7,7 +7,7 @@ use std::{
 };
 
 fn run(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_wave"))
+    Command::new(env!("CARGO_BIN_EXE_mud"))
         .current_dir(dir)
         .args(["listen", "stereo.wav", "--out", "clip.wav", "--json"])
         .args(args)

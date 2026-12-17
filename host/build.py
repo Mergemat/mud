@@ -20,11 +20,11 @@ import tempfile
 from contextlib import contextmanager
 
 HERE = Path(__file__).resolve().parent
-TOOLS = Path(os.environ.get("WAVE_TOOLS_DIR", HERE.parent / ".tools")).absolute()
-JUCE = Path(os.environ.get("WAVE_JUCE_DIR", TOOLS / "JUCE")).absolute()
+TOOLS = Path(os.environ.get("MUD_TOOLS_DIR", HERE.parent / ".tools")).absolute()
+JUCE = Path(os.environ.get("MUD_JUCE_DIR", TOOLS / "JUCE")).absolute()
 FORMATS = {"component": "AU", "vst3": "VST3", "app": "Standalone"}
 NATIVE = TOOLS / "native"
-RECEIPT = "Contents/Resources/Wave.json"
+RECEIPT = "Contents/Resources/MUD.json"
 HEADERS = (("kernel.hpp", "kernel_sha256"), ("plugin.hpp", "plugin_sha256"))
 
 
@@ -57,11 +57,11 @@ def install_headers(source, build):
 
 def vendor_name(meta):
     # Also guard the direct build driver when given external metadata.
-    vendor = meta.get("vendor", "Wave")
+    vendor = meta.get("vendor", "MUD")
     if not (isinstance(vendor, str) and vendor.isascii() and 1 <= len(vendor) <= 63 and
             vendor == vendor.strip() and any(c.isalnum() for c in vendor) and
             all(c.isalnum() or c in " ._+-&'()" for c in vendor)):
-        raise ValueError("Invalid Wave vendor name")
+        raise ValueError("Invalid MUD vendor name")
     return vendor
 
 
@@ -106,16 +106,16 @@ def package(build, args, run):
     # Fingerprint the copies actually used by Ninja. If a caller replaced
     # its exported files during compilation, never sign them as this build.
     receipt = fingerprint(build / "generated", args.generated / "metadata.json")
-    if receipt.get("vendor", "Wave") != args.vendor:
+    if receipt.get("vendor", "MUD") != args.vendor:
         raise ValueError("Vendor changed during packaging. Rebuild the effect.")
     for header, key in HEADERS:
         if receipt.get(key) != hashlib.sha256((args.generated / header).read_bytes()).hexdigest():
             raise ValueError(f"{header} changed during packaging. Rebuild the effect.")
-    artifacts = build / "WaveProduct_artefacts" / "Release"
+    artifacts = build / "MUDProduct_artefacts" / "Release"
     # The output lock also covers different plugin codes using the same basename.
     key = hashlib.sha256(str(out / args.name).casefold().encode()).hexdigest()
     with locked(NATIVE / f"export-{key}.lock"), tempfile.TemporaryDirectory(
-        prefix=".wave-build-", dir=out
+        prefix=".mud-build-", dir=out
     ) as tmp:
         stage = Path(tmp)
         for name in names:
@@ -171,13 +171,13 @@ def configure(build, args, run):
     # helper cache. Resetting just the top-level CMake cache leaves it stale.
     for name in ("configuration.txt", "build.ninja", "CMakeCache.txt"):
         (build / name).unlink(missing_ok=True)
-    for name in ("CMakeFiles", "vst3_helpers", "WaveProduct_artefacts", "juce"):
+    for name in ("CMakeFiles", "vst3_helpers", "MUDProduct_artefacts", "juce"):
         if (build / name).is_dir():
             shutil.rmtree(build / name)
     run("cmake", "-S", HERE, "-B", build, "-G", "Ninja",
         "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_OSX_DEPLOYMENT_TARGET=12.0",
-        f"-DJUCE_DIR={config}", f"-DWAVE_SHARED={objects}", f"-DWAVE_PYTHON={sys.executable}",
-        f"-DWAVE_MIDI={int(args.midi)}", f"-DWAVE_NAME={args.name}", f"-DWAVE_CODE={args.code}", f"-DWAVE_VENDOR:STRING={args.vendor}")
+        f"-DJUCE_DIR={config}", f"-DMUD_SHARED={objects}", f"-DMUD_PYTHON={sys.executable}",
+        f"-DMUD_MIDI={int(args.midi)}", f"-DMUD_NAME={args.name}", f"-DMUD_CODE={args.code}", f"-DMUD_VENDOR:STRING={args.vendor}")
     manifest.write_text(stamp)
 
 
@@ -206,7 +206,7 @@ def main():
     if not (JUCE / "CMakeLists.txt").is_file() or not all(
         shutil.which(tool) for tool in ["cmake", "ninja"]
     ):
-        raise ValueError("Missing JUCE, CMake or Ninja. Install the Wave build dependencies.")
+        raise ValueError("Missing JUCE, CMake or Ninja. Install the MUD build dependencies.")
     build.mkdir(parents=True, exist_ok=True)
     log_path = build / ("build.log" if args.mode == "package" else "bridge.log")
     with locked(build / "build.lock"), log_path.open("w") as log:
@@ -224,12 +224,12 @@ def main():
             args.vendor = vendor_name(meta)
             args.midi = bool(meta.get("midi"))
             install_headers(args.generated, build)
-            os.environ.setdefault("CMAKE_BUILD_PARALLEL_LEVEL", os.environ.get("WAVE_JOBS", "6"))
+            os.environ.setdefault("CMAKE_BUILD_PARALLEL_LEVEL", os.environ.get("MUD_JOBS", "6"))
             configure(build, args, run)
         elif not (build / "build.ninja").exists():
             raise ValueError(f"Build {args.name} before testing its editor")
-        target = "WaveProduct_All" if args.mode == "package" else "WaveBridgeQA"
-        run("cmake", "--build", build, "--target", target, "--parallel", os.environ.get("WAVE_JOBS", "6"))
+        target = "MUDProduct_All" if args.mode == "package" else "MUDBridgeQA"
+        run("cmake", "--build", build, "--target", target, "--parallel", os.environ.get("MUD_JOBS", "6"))
         if args.mode == "package":
             package(build, args, run)
         else:

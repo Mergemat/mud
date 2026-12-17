@@ -1,4 +1,4 @@
-"""Resolve workspace paths and invoke the trusted Wave binary with bounded I/O."""
+"""Resolve workspace paths and invoke the trusted MUD binary with bounded I/O."""
 
 import base64
 from contextlib import contextmanager
@@ -16,7 +16,7 @@ import wav_clip
 
 
 ROOT = Path.cwd().resolve()
-BINARY = Path(os.environ.get("WAVE_BIN", Path(__file__).resolve().parents[1] / "target/release/wave")).resolve()
+BINARY = Path(os.environ.get("MUD_BIN", Path(__file__).resolve().parents[1] / "target/release/mud")).resolve()
 MAX_FRAMES = 5_760_000
 MAX_CELLS = 2_000_000
 MAX_PNG_BYTES = 4 * 1024 * 1024
@@ -65,7 +65,7 @@ def _run(argv, request, cancelled):
                                 stdin=subprocess.PIPE if data else subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     except OSError as e:
-        raise ToolError("CLI", f"Cannot start Wave ({e.strerror}). Check WAVE_BIN.") from e
+        raise ToolError("CLI", f"Cannot start MUD ({e.strerror}). Check MUD_BIN.") from e
     deadline = time.monotonic() + TIMEOUT
     out, err = bytearray(), bytearray()
     with proc, selectors.DefaultSelector() as poll:
@@ -85,7 +85,7 @@ def _run(argv, request, cancelled):
                 if cancelled.is_set():
                     raise ToolError("CANCELLED", "Request cancelled")
                 if time.monotonic() >= deadline:
-                    raise ToolError("TIMEOUT", f"Wave exceeded {TIMEOUT} seconds")
+                    raise ToolError("TIMEOUT", f"MUD exceeded {TIMEOUT} seconds")
                 for key, event in poll.select(0.1):
                     if event == selectors.EVENT_WRITE:
                         try:
@@ -102,9 +102,9 @@ def _run(argv, request, cancelled):
                         poll.unregister(key.fd)
                     buf.extend(chunk)
                     if len(buf) > limit:
-                        raise ToolError("LIMIT", "Wave response too large. Reduce the source or FFT size.")
+                        raise ToolError("LIMIT", "MUD response too large. Reduce the source or FFT size.")
         except BaseException:
-            # Include native compiler children. The context manager reaps Wave.
+            # Include native compiler children. The context manager reaps MUD.
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
             except ProcessLookupError:
@@ -124,7 +124,7 @@ def run(argv, cancelled, rpc=None, *, summary=False):
         request = (json.dumps(dict(jsonrpc="2.0", id=1, method=method, params=params),
                               ensure_ascii=False) + "\n").encode()
     else:
-        # Exact projections skip Wave's summary rounding. Omitting --full also
+        # Exact projections skip MUD's summary rounding. Omitting --full also
         # lets a point-only spectrogram avoid constructing the complete matrix.
         if projected:
             flags = ["--budget", str(MAX_TEXT + 1)]
@@ -160,19 +160,19 @@ def run(argv, cancelled, rpc=None, *, summary=False):
         value["ok"] = True
         return value
     except (ValueError, TypeError, KeyError, AttributeError, RecursionError) as e:
-        raise ToolError("CLI", f"Invalid Wave JSON response (exit {status})") from e
+        raise ToolError("CLI", f"Invalid MUD JSON response (exit {status})") from e
 
 
 def image(path, data):
     if path.is_symlink() or not path.is_file():
-        raise ToolError("PLOT", "Wave did not produce the requested PNG")
+        raise ToolError("PLOT", "MUD did not produce the requested PNG")
     with path.open("rb") as stream:
         raw = stream.read(MAX_PNG_BYTES + 1)
     if len(raw) > MAX_PNG_BYTES:
         raise ToolError("LIMIT", "Plot exceeds the 4 MiB image limit")
     if (len(raw) < 57 or not raw.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR")
             or not raw.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82")):
-        raise ToolError("PLOT", "Wave returned an invalid PNG")
+        raise ToolError("PLOT", "MUD returned an invalid PNG")
     width, height = struct.unpack_from(">II", raw, 16)
     if not (1 <= width <= 4096 and 1 <= height <= 4096 and width * height <= 4_194_304):
         raise ToolError("LIMIT", "Unexpected plot dimensions")
@@ -182,13 +182,13 @@ def image(path, data):
 
 def plotted(argv, cancelled, *, summary=False):
     """Keep transient paths and image bytes out of the measurement JSON."""
-    with tempfile.TemporaryDirectory(prefix=".wave-plot-", dir=ROOT) as folder:
+    with tempfile.TemporaryDirectory(prefix=".mud-plot-", dir=ROOT) as folder:
         path = Path(folder) / "report.png"
         data = run([*argv, "--plot", path], cancelled, summary=summary)
         if cancelled.is_set():
             raise ToolError("CANCELLED", "Request cancelled")
         if data.pop("plot", None) != str(path):
-            raise ToolError("PLOT", "Wave did not report the requested PNG")
+            raise ToolError("PLOT", "MUD did not report the requested PNG")
         return data, image(path, data)
 
 
@@ -205,7 +205,7 @@ def destination(name, directory):
 
 def check_wav(path):
     if path.is_symlink() or not path.is_file():
-        raise ToolError("CLI", "Wave did not produce a regular WAV file")
+        raise ToolError("CLI", "MUD did not produce a regular WAV file")
     with path.open("rb") as stream:
         fmt = wav_clip.header(stream)
     if (fmt.frames > MAX_FRAMES or not fmt.floating or fmt.channels != 2
@@ -259,7 +259,7 @@ def staged(argv, name, preview, cancelled):
     audition = argv[0] == "audition"
     target = destination(name, audition)
     parent = next(p for p in target.parents if p.is_dir()) if target else ROOT
-    with tempfile.TemporaryDirectory(dir=parent, prefix=".wave-") as folder:
+    with tempfile.TemporaryDirectory(dir=parent, prefix=".mud-") as folder:
         path = Path(folder) / ("pass" if audition else "audio.wav")
         command = [*argv, "--out", path]
         if preview == "plot" and not audition:
@@ -282,7 +282,7 @@ def staged(argv, name, preview, cancelled):
             if fmt.frames != data.get("frames") or fmt.rate != data.get("rate", data.get("sample_rate")):
                 raise ToolError("CLI", "WAV length or sample rate does not match the report")
             if data.pop("output", None) != str(path):
-                raise ToolError("CLI", "Wave did not report the requested WAV")
+                raise ToolError("CLI", "MUD did not report the requested WAV")
             if target:
                 data["output"] = str(target.relative_to(ROOT))
         if preview == "audio":

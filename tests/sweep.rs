@@ -18,7 +18,7 @@ const PROCESSOR: &str = r#"plugin Memory "WMem" {
 }"#;
 
 fn call(dir: &Path, args: &[&str], success: bool) -> Value {
-    let out = Command::new(env!("CARGO_BIN_EXE_wave"))
+    let out = Command::new(env!("CARGO_BIN_EXE_mud"))
         .current_dir(dir)
         .args(["--full", "--json"])
         .args(args)
@@ -40,7 +40,7 @@ fn call(dir: &Path, args: &[&str], success: bool) -> Value {
 fn parallel_rows_and_clips_match_fresh_serial_instances() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
-    fs::write(dir.join("Memory.wave"), PROCESSOR).unwrap();
+    fs::write(dir.join("Memory.mud"), PROCESSOR).unwrap();
     let files = [("a.wav", "44100", "sine"), ("b.wav", "96000", "noise")];
     for (file, rate, signal) in files {
         call(
@@ -70,7 +70,7 @@ fn parallel_rows_and_clips_match_fresh_serial_instances() {
     fs::write(dir.join("bank.json"), serde_json::to_vec(&presets).unwrap()).unwrap();
     let common = [
         "sweep",
-        "Memory.wave",
+        "Memory.mud",
         "--bpm",
         "135.5",
         "--block",
@@ -140,11 +140,11 @@ fn parallel_rows_and_clips_match_fresh_serial_instances() {
 fn later_source_errors_do_not_publish_a_partial_bank() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
-    fs::write(dir.join("Memory.wave"), PROCESSOR).unwrap();
+    fs::write(dir.join("Memory.mud"), PROCESSOR).unwrap();
     fs::create_dir(dir.join("out")).unwrap();
     let args = [
         "sweep",
-        "Memory.wave",
+        "Memory.mud",
         "--signal",
         "sine",
         "--signal",
@@ -177,7 +177,7 @@ fn worst_fold_retains_the_window_and_preset_even_if_it_falls_outside_the_table()
     let temp = tempfile::tempdir().unwrap();
     let d = temp.path();
     fs::write(
-        d.join("Fold.wave"),
+        d.join("Fold.mud"),
         r#"plugin Fold "Fno1" {
         param flip: Float = 0 in 0..1;
         process { output = input * (1 - 2 * flip * channel); }
@@ -192,7 +192,7 @@ fn worst_fold_retains_the_window_and_preset_even_if_it_falls_outside_the_table()
     fs::write(d.join("fold.json"), serde_json::to_vec(&rows).unwrap()).unwrap();
     let args = [
         "sweep",
-        "Fold.wave",
+        "Fold.mud",
         "--signal",
         "sine",
         "--seconds",
@@ -212,7 +212,7 @@ fn worst_fold_retains_the_window_and_preset_even_if_it_falls_outside_the_table()
     let expected = 10. * (0.68f64 / 0.04).log10();
     assert!((full["rows"][0]["worst_mono"]["loss_db"].as_f64().unwrap() - expected).abs() < 1e-4);
     let run = |extra: &[&str]| {
-        let o = Command::new(env!("CARGO_BIN_EXE_wave"))
+        let o = Command::new(env!("CARGO_BIN_EXE_mud"))
             .current_dir(d)
             .args(args)
             .args(extra)
@@ -255,7 +255,7 @@ fn worst_fold_retains_the_window_and_preset_even_if_it_falls_outside_the_table()
         d,
         &[
             "sweep",
-            "Fold.wave",
+            "Fold.mud",
             "--vary",
             "flip=0,0.45",
             "--signal",

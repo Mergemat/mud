@@ -1,28 +1,28 @@
-# Editing Wave
+# Editing MUD
 
-Wave ships a standard I/O language server and a desktop VS Code extension. Both use the same compiler as `wave check`. The server requires Python 3.9 or later on the Wave host and uses only the standard library. Run the commands below from the repository root.
+MUD ships a standard I/O language server and a desktop VS Code extension. Both use the same compiler as `mud check`. The server requires Python 3.9 or later on the MUD host and uses only the standard library. Run the commands below from the repository root.
 
 ## Try it in VS Code
 
 Install VS Code 1.82 or later, its `code` command, and Node.js with npm. Build the CLI once, install the extension's locked runtime dependencies and open a test window.
 
 ```sh
-./wave --help
+./mud --help
 npm ci --prefix editors/vscode --omit=dev --ignore-scripts
-code --new-window --extensionDevelopmentPath="$PWD/editors/vscode" "$PWD/examples/Trim.wave"
+code --new-window --extensionDevelopmentPath="$PWD/editors/vscode" "$PWD/examples/Trim.mud"
 ```
 
-In the development window the extension finds this checkout's `wave` launcher automatically. Open a `.wave` file in a workspace you trust. In [Restricted Mode](https://code.visualstudio.com/api/extension-guides/workspace-trust), the TextMate grammar and language configuration are available and the Wave executable stays stopped.
+In the development window the extension finds this checkout's `mud` launcher automatically. Open a `.mud` file in a workspace you trust. In [Restricted Mode](https://code.visualstudio.com/api/extension-guides/workspace-trust), the TextMate grammar and language configuration are available and the MUD executable stays stopped.
 
-In [Trim.wave](../examples/Trim.wave), hover over `trim` in `gain(trim)` to see the default, range and smoothing time. Use **Go to Definition** to jump to the parameter, or **Find All References** to see its uses. Replace `trim` in the call with `1Hz` to see the compiler's `UNIT_MISMATCH` in Problems. Undo the edit to clear the diagnostic. Try completion inside `process`, or open the Outline to see the plugin's declarations.
+In [Trim.mud](../examples/Trim.mud), hover over `trim` in `gain(trim)` to see the default, range and smoothing time. Use **Go to Definition** to jump to the parameter, or **Find All References** to see its uses. Replace `trim` in the call with `1Hz` to see the compiler's `UNIT_MISMATCH` in Problems. Undo the edit to clear the diagnostic. Try completion inside `process`, or open the Outline to see the plugin's declarations.
 
-Open [Parallax.wave](../examples/Parallax.wave) and use **Go to Definition** on a quoted `include` or `view` path. Identifiers in the processor can jump to declarations in the model. **Go to Symbol in Workspace** searches the active plugins and their included files.
+Open [Parallax.mud](../examples/Parallax.mud) and use **Go to Definition** on a quoted `include` or `view` path. Identifiers in the processor can jump to declarations in the model. **Go to Symbol in Workspace** searches the active plugins and their included files.
 
 ## Sync an echo to the host
 
-In a new plugin, request completion inside its braces and choose `beatDelay`. Tab through the buffer name, the echo name and the mix. Both uses of the buffer follow the name you type. Save this example as `Clock.wave`.
+In a new plugin, request completion inside its braces and choose `beatDelay`. Tab through the buffer name, the echo name and the mix. Both uses of the buffer follow the name you type. Save this example as `Clock.mud`.
 
-```wave
+```mud
 plugin Clock "Wclk" {
     buffer delayLine = 2s;
     tail 2s;
@@ -45,24 +45,24 @@ These read-only inputs are available in `process`, `spectral` and pure functions
 An explicit `--bpm 120` and the fallback both give a 500ms beat. Only the explicit setting makes `hasTempo` true in an offline render. Existing declarations named `beat`, `bpm` or `hasTempo` keep their meaning. Use different names for new declarations so the host values stay accessible.
 
 ```sh
-./wave render Clock.wave --signal impulse --seconds 1 --rate 48000 --bpm 90 --out Clock.wav
+./mud render Clock.mud --signal impulse --seconds 1 --rate 48000 --bpm 90 --out Clock.wav
 ```
 
 At 90 BPM the echo lands about 667ms after the input. For an eighth note, change `beat` to `beat * 0.5`. The two-second buffer caps the delay at very slow tempos.
 
 ### Hear the echo in isolation
 
-In `Clock.wave`, change `let echo` to `observe echo`. Keep the same assignment and the final `lerp`. An observation introduces a read-only local after its initializer, so the mix can still use `echo`. Hover over the name for the matching tap option, or use **Go to Definition** to return to the observation. This command renders the delay tap before the wet and dry signals are mixed.
+In `Clock.mud`, change `let echo` to `observe echo`. Keep the same assignment and the final `lerp`. An observation introduces a read-only local after its initializer, so the mix can still use `echo`. Hover over the name for the matching tap option, or use **Go to Definition** to return to the observation. This command renders the delay tap before the wet and dry signals are mixed.
 
 ```sh
-./wave render Clock.wave --signal impulse --seconds 1 --rate 48000 --bpm 90 --tap echo --out Echo.wav
+./mud render Clock.mud --signal impulse --seconds 1 --rate 48000 --bpm 90 --tap echo --out Echo.wav
 ```
 
 ## Oversample a process block
 
 Choose `oversampledDrive` inside an empty plugin for a soft clipper. To add oversampling to an existing sample processor, choose `oversample` at plugin scope and pick a power of two up to 32. Use `qualityDrive` for a host-selectable quality menu. Omitting the declaration keeps the host rate.
 
-```wave
+```mud
 plugin Drive "Wdrv" {
     oversample 2;
     process {
@@ -81,7 +81,7 @@ After an FFT size the `spread` completion shows how much scheduling latency that
 
 In an empty plugin, choose the `spectral` completion. A snippet-capable editor inserts a unity mask and opens a size picker. You can also request completion after typing `spectral ` to see the seven powers of two from 128 through 8192. The following processor attenuates the bins nearest 1 kHz.
 
-```wave
+```mud
 plugin Dip "Wdip" {
     spectral 2048 {
         mask = select(abs(frequency - 1000Hz) < resolution, 0.25, 1);
@@ -100,13 +100,13 @@ Hover over `spectral` in a valid plugin to see the compiler-reported latency. At
 | Persistent memory | Declare `state level = 0;` before the block. Each channel and bin keeps its own value between frames. The limit is 64 state declarations. |
 | Output | Set one linear `mask` or assign both `realOut` and `imagOut`. Choosing one complex component inserts its partner when needed. |
 
-Try [Lumen](../examples/Lumen.wave) for an example with per-bin history. In [its processor](../examples/lumen/Processor.wave), hover over `reduction` to see its type and dependencies, then follow `sensitivity` to [the controls](../examples/lumen/Model.wave). Completion in the spectral block omits time-domain inputs, delay buffers, oscillators and sample taps. Names such as `frequency` remain available for your own declarations in sample processors.
+Try [Lumen](../examples/Lumen.mud) for an example with per-bin history. In [its processor](../examples/lumen/Processor.mud), hover over `reduction` to see its type and dependencies, then follow `sensitivity` to [the controls](../examples/lumen/Model.mud). Completion in the spectral block omits time-domain inputs, delay buffers, oscillators and sample taps. Names such as `frequency` remain available for your own declarations in sample processors.
 
 ### Read both channels in a helper
 
 Use **Go to Definition** on `linked` in Lumen. The helper compares both input channels at the same bin index, so both channels can use the same gain. Hover over `linked` to see the two reads the compiler found.
 
-```wave
+```mud
 plugin Linked "Wlnk" {
     param threshold: Float = 0.2 in 0..1 smooth 10ms;
     fn linked(k: Float) -> Float {
@@ -124,61 +124,61 @@ The language server follows includes to decide which helpers have access to spec
 
 ## Install a local VSIX
 
-A packaged extension includes the language client and grammar. It needs a separate Wave checkout or toolchain with its Python server. Use Node.js 22 or later to package it locally after the npm step above.
+A packaged extension includes the language client and grammar. It needs a separate MUD checkout or toolchain with its Python server. Use Node.js 22 or later to package it locally after the npm step above.
 
 ```sh
 mkdir -p .tools/editor
 (
   cd editors/vscode
   npx --yes @vscode/vsce@4.1.1 package --allow-missing-repository --skip-license \
-    --out ../../.tools/editor/wave-language-0.1.0.vsix
+    --out ../../.tools/editor/mud-language-0.1.0.vsix
 )
-code --install-extension "$PWD/.tools/editor/wave-language-0.1.0.vsix"
+code --install-extension "$PWD/.tools/editor/mud-language-0.1.0.vsix"
 ```
 
-For an installed extension, put `wave` on the extension host's PATH or set **Wave › Executable** in user settings. Use the actual absolute path from `echo "$PWD/wave"` and omit arguments. The extension invokes the executable directly with `lsp`.
+For an installed extension, put `mud` on the extension host's PATH or set **MUD › Executable** in user settings. Use the actual absolute path from `echo "$PWD/mud"` and omit arguments. The extension invokes the executable directly with `lsp`.
 
 ```json
 {
-  "wave.executable": "/absolute/path/to/wave/wave"
+  "mud.executable": "/absolute/path/to/mud/mud"
 }
 ```
 
-Changing this setting restarts the client. After rebuilding the CLI, run **Wave: Restart Language Server** from the Command Palette. If startup fails, check **Output → Wave**, verify `python3 --version` and run `./wave check examples/Trim.wave` from the checkout. In a remote VS Code session the toolchain must be accessible on the extension host.
+Changing this setting restarts the client. After rebuilding the CLI, run **MUD: Restart Language Server** from the Command Palette. If startup fails, check **Output → MUD**, verify `python3 --version` and run `./mud check examples/Trim.mud` from the checkout. In a remote VS Code session the toolchain must be accessible on the extension host.
 
 ## Other editors
 
-Register file extension `.wave` with language ID `wave`. Start the server over stdio using an argument vector like `["/absolute/path/to/wave/wave", "lsp"]`. Configure a workspace folder for include discovery. You can also launch Python directly with an already built binary.
+Register file extension `.mud` with language ID `mud`. Start the server over stdio using an argument vector like `["/absolute/path/to/mud/mud", "lsp"]`. Configure a workspace folder for include discovery. You can also launch Python directly with an already built binary.
 
 ```sh
-WAVE_BIN="$PWD/target/release/wave" python3 editors/lsp.py
+MUD_BIN="$PWD/target/release/mud" python3 editors/lsp.py
 ```
 
-The client exchanges UTF-8 JSON-RPC messages framed by `Content-Length`. Positions and incremental edit ranges use UTF-16 code units. The server also accepts full text changes. It supports push diagnostics, completion with optional argument snippets, Markdown or plain-text hover, document and workspace symbols, definitions and references. Request `textDocument/semanticTokens/full` for tempo inputs, spectral inputs and indexed reads. Clients may send `workspace/didChangeWatchedFiles` events for `.wave` and `.html` files. The VS Code client supplies these events.
+The client exchanges UTF-8 JSON-RPC messages framed by `Content-Length`. Positions and incremental edit ranges use UTF-16 code units. The server also accepts full text changes. It supports push diagnostics, completion with optional argument snippets, Markdown or plain-text hover, document and workspace symbols, definitions and references. Request `textDocument/semanticTokens/full` for tempo inputs, spectral inputs and indexed reads. Clients may send `workspace/didChangeWatchedFiles` events for `.mud` and `.html` files. The VS Code client supplies these events.
 
 ## Project scope and diagnostics
 
-- Each server reuses a single `wave serve` process. It sends newline-delimited `inspect` requests, coalesces rapid edits and discards out-of-date results. The compiler reports the first error per plugin. Fix it to reveal the next error. A successful check adds inferred types, parameter metadata and direct dependencies to the source index.
+- Each server reuses a single `mud serve` process. It sends newline-delimited `inspect` requests, coalesces rapid edits and discards out-of-date results. The compiler reports the first error per plugin. Fix it to reveal the next error. A successful check adds inferred types, parameter metadata and direct dependencies to the source index.
 - Navigation and completions also work while a file is incomplete. The index distinguishes function arguments, local bindings and plugin declarations, and skips names in comments and strings. During an error or service outage this information is approximate. A `SERVICE` warning means the compiler connection failed. The next check tries to start it again.
-- Open a plugin entry file to choose a context for a fragment. When a fragment opens first, the server searches nearby `.wave` files up to the workspace boundary, with limits of eight directory levels and 64 candidates. An unmatched fragment has local navigation only. Workspace search covers open projects and their transitive includes. For a fragment shared between several open plugins, navigation uses the first matching project.
-- File-backed plugins resolve relative paths from their source files. Untitled documents support self-contained plugins. The server sends unsaved root text with its path when needed. For edits in an included file it expands fragments in memory and maps diagnostics back to their original locations. It never writes the edited sources. Malformed or repeated includes and projects near compiler limits can behave differently during expansion. Save the files and run `./wave check path/to/Plugin.wave` for a definitive check.
+- Open a plugin entry file to choose a context for a fragment. When a fragment opens first, the server searches nearby `.mud` files up to the workspace boundary, with limits of eight directory levels and 64 candidates. An unmatched fragment has local navigation only. Workspace search covers open projects and their transitive includes. For a fragment shared between several open plugins, navigation uses the first matching project.
+- File-backed plugins resolve relative paths from their source files. Untitled documents support self-contained plugins. The server sends unsaved root text with its path when needed. For edits in an included file it expands fragments in memory and maps diagnostics back to their original locations. It never writes the edited sources. Malformed or repeated includes and projects near compiler limits can behave differently during expansion. Save the files and run `./mud check path/to/Plugin.mud` for a definitive check.
 
 ## Regression tests
 
-Run the isolated protocol suite without a compiler, then run the same client against the repository's real `wave lsp` launcher.
+Run the isolated protocol suite without a compiler, then run the same client against the repository's real `mud lsp` launcher.
 
 ```sh
 python3 -B editors/tests/test_lsp.py
 python3 -B editors/tests/test_lsp.py --live
 ```
 
-Set `WAVE_BIN` to an absolute executable path to select a different CLI for `--live`. The isolated suite launches a disposable test peer to exercise cancellation, stale replies and compiler failures. The live suite adds compiler-specific checks. Each mode skips cases reserved for the other. Temporary projects are created under `.tools/editor` and removed after each test.
+Set `MUD_BIN` to an absolute executable path to select a different CLI for `--live`. The isolated suite launches a disposable test peer to exercise cancellation, stale replies and compiler failures. The live suite adds compiler-specific checks. Each mode skips cases reserved for the other. Temporary projects are created under `.tools/editor` and removed after each test.
 
 To measure the language server embedded in a release build, run the benchmark separately.
 
 ```sh
 mkdir -p .tools/editor
-env -u WAVE_ROOT WAVE_BIN="$PWD/target/release/wave" python3 -B editors/tests/test_lsp.py --bench \
+env -u MUD_ROOT MUD_BIN="$PWD/target/release/mud" python3 -B editors/tests/test_lsp.py --bench \
   > .tools/editor/lsp-bench.json
 ```
 
@@ -201,4 +201,4 @@ code --new-window --wait --disable-extensions --disable-workspace-trust \
   --extensionTestsPath="$PWD/editors/tests/vscode.js"
 ```
 
-The smoke test checks file activation, compiler-backed hover, completion, definitions, references, the outline, unsaved errors and fixes, and recovery after restart. It switches a processor to spectral mode and checks latency, bin-read snippets and FFT size diagnostics. When run in an untrusted workspace with trust checks enabled, it instead verifies that opening a Wave document activates the extension without providing language-server hover.
+The smoke test checks file activation, compiler-backed hover, completion, definitions, references, the outline, unsaved errors and fixes, and recovery after restart. It switches a processor to spectral mode and checks latency, bin-read snippets and FFT size diagnostics. When run in an untrusted workspace with trust checks enabled, it instead verifies that opening a MUD document activates the extension without providing language-server hover.

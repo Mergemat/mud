@@ -259,7 +259,7 @@ impl<'a> Windows<'a> {
     }
 }
 
-impl wave::lab::WindowSource for Windows<'_> {
+impl mud::lab::WindowSource for Windows<'_> {
     fn frames(&self) -> usize {
         self.file.frames()
     }

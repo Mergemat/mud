@@ -13,14 +13,14 @@
 
 // WebKit normally suspends requestAnimationFrame in an occluded window.
 // Supply a visible drawing context without ordering a real window onscreen.
-@interface WaveQAPanel : NSWindow
+@interface MUDQAPanel : NSWindow
 @end
-@implementation WaveQAPanel
+@implementation MUDQAPanel
 - (BOOL)isVisible { return YES; }
 - (NSWindowOcclusionState)occlusionState { return NSWindowOcclusionStateVisible; }
 @end
 
-namespace wave::probe {
+namespace mud::probe {
 void start();
 unsigned finish();
 }
@@ -148,9 +148,9 @@ bool processAndCompare(AudioProcessor& processor, WKWebView* view) {
     }
     // Some processors intentionally output silence for the first interval.
     if (leftPeak == 0 && rightPeak == 0) return false;
-    check(spinUntil([&] { return js(view, "!!_waveQA.active") == "1"; }),
-          "Live metering never reached the public Wave subscriber");
-    const auto state = JSON::parse(js(view, "JSON.stringify(_waveQA.active)"));
+    check(spinUntil([&] { return js(view, "!!_mudQA.active") == "1"; }),
+          "Live metering never reached the public MUD subscriber");
+    const auto state = JSON::parse(js(view, "JSON.stringify(_mudQA.active)"));
     const auto* peaks = state["peak"].getArray();
     const auto* scope = state["scope"].getArray();
     auto near = [](double a, double b) { return std::abs(a - b) <= 1e-6 * std::max(1.0, std::abs(b)); };
@@ -167,19 +167,19 @@ bool processAndCompare(AudioProcessor& processor, WKWebView* view) {
 constexpr int probedBlocks = 512;
 void checkCallbacks(AudioProcessor& processor) {
     void* (*volatile allocate)(std::size_t) = &::operator new;
-    wave::probe::start();
+    mud::probe::start();
     auto* test = allocate(1);
     ::operator delete(test);
-    check(wave::probe::finish() == 1, "Allocation counter self-test failed");
+    check(mud::probe::finish() == 1, "Allocation counter self-test failed");
     AudioBuffer<float> audio(2, 128);
     MidiBuffer midi;
     unsigned allocations = 0;
     for (int block = 0; block < probedBlocks; ++block) {
         std::fill_n(audio.getWritePointer(0), 128, block & 1 ? 0.2f : -0.2f);
         std::fill_n(audio.getWritePointer(1), 128, 0.12f);
-        wave::probe::start();
+        mud::probe::start();
         processor.processBlock(audio, midi);
-        allocations += wave::probe::finish();
+        allocations += mud::probe::finish();
     }
     check(allocations == 0, "The host processBlock performed C++ heap allocations");
 }
@@ -188,7 +188,7 @@ void checkCallbacks(AudioProcessor& processor) {
 // delayed effect with an uninterrupted second instance, including its overlap.
 void checkBypass(AudioProcessor& processor) {
     const int latency = processor.getLatencySamples();
-    check(latency >= 0 && latency <= wave::host::maxLatencySamples, "Invalid host latency");
+    check(latency >= 0 && latency <= mud::host::maxLatencySamples, "Invalid host latency");
     std::unique_ptr<AudioProcessor> reference(createPluginFilter());
     MemoryBlock state;
     processor.getStateInformation(state);
@@ -216,10 +216,10 @@ void checkBypass(AudioProcessor& processor) {
                     wet.setSample(ch, i, value);
                 }
             if (!bypass || latency > 0) reference->processBlock(wet, midi);
-            wave::probe::start();
+            mud::probe::start();
             if (bypass) processor.processBlockBypassed(actual, midi);
             else processor.processBlock(actual, midi);
-            check(wave::probe::finish() == 0, "Allocation during bypass or transition");
+            check(mud::probe::finish() == 0, "Allocation during bypass or transition");
             for (int ch = 0; ch < channels; ++ch)
                 for (int i = 0; i < count; ++i) {
                     const float value = actual.getSample(ch, i);
@@ -249,8 +249,8 @@ void checkBypass(AudioProcessor& processor) {
 // right channel identifies the first. Both values and the rolling trace
 // must belong to exactly the same interval, even if a read races a write.
 void checkMeter() {
-    wave::host::Scope meter;
-    wave::host::Scope::Frame frame;
+    mud::host::Scope meter;
+    mud::host::Scope::Frame frame;
     meter.prepare(24000);
     meter.setActive(true);
     constexpr int total = 131072;
@@ -305,8 +305,8 @@ void checkMeter() {
 // Deterministic transport checks independent of the plugin. Test silent wet
 // output, a mid-packet rate change, wraps, overflow, cancellation and resumption.
 void checkQueue() {
-    auto queue = std::make_unique<wave::host::SpectrumQueue>();
-    wave::host::SpectrumView<0> view(*queue);
+    auto queue = std::make_unique<mud::host::SpectrumQueue>();
+    mud::host::SpectrumView<0> view(*queue);
     std::array<float, 256> mono {};
     auto push = [&](int n) {
         mono.fill(0.25f);
@@ -374,7 +374,7 @@ void checkQueue() {
     // Validate the largest ordinary FFT delay without requiring a particular
     // processor. The right channel mirrors the left for this mono capture.
     view.demand(false, true);
-    wave::host::SpectrumView<8192> delayed(*queue);
+    mud::host::SpectrumView<8192> delayed(*queue);
     delayed.demand(true, true);
     for (int i = 0; i < 32; ++i) push(256);
     check(!delayed.poll(810), "Unmatched latency warmup appeared in the analysis");
@@ -386,8 +386,8 @@ void checkQueue() {
     // 33 packets of spread warmup must fit before the first full window.
     delayed.demand(false, true);
     queue->prepare(192000);
-    constexpr int limit = wave::host::maxLatencySamples;
-    wave::host::SpectrumView<limit> spread(*queue);
+    constexpr int limit = mud::host::maxLatencySamples;
+    mud::host::SpectrumView<limit> spread(*queue);
     spread.demand(true, true);
     int pos = 0;
     auto burst = [&](int packets) {
@@ -432,7 +432,7 @@ void checkQueue() {
 // Independently mark every sample and rate. Both threads access the real
 // bounded queue. Drops are allowed, but an unmarked discontinuity is not.
 void checkConcurrentQueue() {
-    auto queue = std::make_unique<wave::host::SpectrumQueue>();
+    auto queue = std::make_unique<mud::host::SpectrumQueue>();
     queue->listen(true);
     std::atomic<bool> done { false };
     std::thread producer([&] {
@@ -458,12 +458,12 @@ void checkConcurrentQueue() {
     bool valid = true;
     int last = 0;
     std::uint64_t serial = 0;
-    const auto consume = [&](const wave::host::SpectrumQueue::Packet& packet) {
+    const auto consume = [&](const mud::host::SpectrumQueue::Packet& packet) {
         if (packet.segment != serial) {
             serial = packet.segment;
             last = int(packet.channels[0][0]) - 1;
         }
-        for (int i = 0; i < wave::host::SpectrumQueue::chunk; ++i) {
+        for (int i = 0; i < mud::host::SpectrumQueue::chunk; ++i) {
             ++last;
             valid = valid && packet.channels[0][i] == last && packet.channels[2][i] == -last
                 && packet.channels[1][i] == packet.rate && packet.channels[3][i] == -packet.rate;
@@ -499,12 +499,12 @@ double pilotDb(const History& history, int first) {
 }
 
 int historyRate(const AudioProcessor& processor) {
-    return processor.getLatencySamples() == wave::host::maxLatencySamples ? 192000 : 48000;
+    return processor.getLatencySamples() == mud::host::maxLatencySamples ? 192000 : 48000;
 }
 
 void checkSpectrum(AudioProcessor& processor, WKWebView* view) {
     const int delay = processor.getLatencySamples();
-    check(delay >= 0 && delay <= wave::host::maxLatencySamples, "Invalid reported latency");
+    check(delay >= 0 && delay <= mud::host::maxLatencySamples, "Invalid reported latency");
     // The maximum spread delay also exercises a rate change with the
     // editor open. The high-rate bridge publishes one full window per tick.
     const auto rate = historyRate(processor);
@@ -514,23 +514,23 @@ void checkSpectrum(AudioProcessor& processor, WKWebView* view) {
         processor.prepareToPlay(rate, 257);
     }
     js(view, R"JS((() => {
-        const q = _waveQA;
-        q.alreadyActive = window[Symbol.for('wave.host')].spectrumActive;
+        const q = _mudQA;
+        q.alreadyActive = window[Symbol.for('mud.host')].spectrumActive;
         q.before = q.frames;
-        q.stopAudio = Wave.onAudio(frame => {
+        q.stopAudio = MUD.onAudio(frame => {
             if (frame.stopped) q.silentAudio = [...frame.input, ...frame.output]
                 .every(a => a.every(x => x === 0));
             else q.audio = frame;
         });
-        q.stopSpectrum = Wave.onSpectrum(frame => {
+        q.stopSpectrum = MUD.onSpectrum(frame => {
             if (frame.stopped) q.silentSpectrum = frame.input.every(x => x === -144)
                 && frame.output.every(x => x === -144) && frame.delta.every(x => x === 0);
             else q.spectrum = frame;
         });
         // The probe deliberately replayed ready. Restore a custom view's prior demand.
-        if (q.alreadyActive) window.__JUCE__.backend.emitEvent('waveEdit',{type:'spectrum',value:1});
+        if (q.alreadyActive) window.__JUCE__.backend.emitEvent('mudEdit',{type:'spectrum',value:1});
     })())JS");
-    check(spinUntil([&] { return js(view, "_waveQA.frames > _waveQA.before") == "1"; }),
+    check(spinUntil([&] { return js(view, "_mudQA.frames > _mudQA.before") == "1"; }),
           "No acknowledgement for spectrum subscription");
     const int n = highRate ? delay + 4096 : ((delay + 4096 + 768 + 255) / 256) * 256;
     const int wetStart = n - 4096, dryStart = wetStart - delay;
@@ -563,10 +563,10 @@ void checkSpectrum(AudioProcessor& processor, WKWebView* view) {
         }
         base += count;
     }
-    check(spinUntil([&] { return js(view, "!!(_waveQA.audio && _waveQA.spectrum)") == "1"; }),
+    check(spinUntil([&] { return js(view, "!!(_mudQA.audio && _mudQA.spectrum)") == "1"; }),
           "Missing public spectrum or audio history");
     const auto observed = JSON::parse(js(view, R"JS((() => {
-        const { audio:a, spectrum:s } = _waveQA;
+        const { audio:a, spectrum:s } = _mudQA;
         const lanes = [...a.input, ...a.output];
         const shape = s.rate === a.rate && s.fftSize === 4096
             && s.binHz === a.rate / 4096 && a.discontinuity && s.discontinuity
@@ -589,13 +589,13 @@ void checkSpectrum(AudioProcessor& processor, WKWebView* view) {
           && std::abs(double(observed["output"]) - wet) < 0.001
           && std::abs(double(observed["delta"]) - (wet - dry)) < 0.001,
           "Unexpected stereo spectrum level at bin 64");
-    check(spinUntil([&] { return js(view, "!!(_waveQA.silentAudio && _waveQA.silentSpectrum)") == "1"; }),
+    check(spinUntil([&] { return js(view, "!!(_mudQA.silentAudio && _mudQA.silentSpectrum)") == "1"; }),
           "Idle transport did not send a cleared analysis");
     // Exercise all active capture paths with the consumer stalled.
     checkCallbacks(processor);
-    check(js(view, "_waveQA.stopSpectrum(); window[Symbol.for('wave.host')].spectrumActive") == "1",
+    check(js(view, "_mudQA.stopSpectrum(); window[Symbol.for('mud.host')].spectrumActive") == "1",
           "Removing one subscriber disabled the other");
-    check(js(view, "_waveQA.stopAudio(); window[Symbol.for('wave.host')].spectrumActive === _waveQA.alreadyActive") == "1",
+    check(js(view, "_mudQA.stopAudio(); window[Symbol.for('mud.host')].spectrumActive === _mudQA.alreadyActive") == "1",
           "Analysis subscriptions did not return to their original state");
 }
 
@@ -619,7 +619,7 @@ bool run(AudioProcessor& processor, const char* screenshot) {
     for (int pass = 0; pass < 2; ++pass) {
         std::unique_ptr<AudioProcessorEditor> editor(processor.createEditorAndMakeActive());
         check(editor != nullptr, "Editor creation failed");
-        auto* panel = [[[WaveQAPanel alloc]
+        auto* panel = [[[MUDQAPanel alloc]
             initWithContentRect:NSMakeRect(0, 0, editor->getWidth(), editor->getHeight())
             styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO] autorelease];
         [panel setReleasedWhenClosed:NO];
@@ -634,39 +634,39 @@ bool run(AudioProcessor& processor, const char* screenshot) {
                 && js(view, "typeof window.__JUCE__?.backend === 'object' && document.readyState === 'complete'") == "1";
         }, 12.0), "The embedded document did not finish loading");
 
-        check(js(view, "window.Wave?.native === true") == "1", "Public Wave API did not bind to native host");
+        check(js(view, "window.MUD?.native === true") == "1", "Public MUD API did not bind to native host");
         check(js(view, R"JS((() => {
-            const host = Object.getOwnPropertyDescriptor(window, Symbol.for('wave.host'));
-            return !('receive' in Wave) && !('spectrumActive' in Wave)
+            const host = Object.getOwnPropertyDescriptor(window, Symbol.for('mud.host'));
+            return !('receive' in MUD) && !('spectrumActive' in MUD)
                 && host?.enumerable === false && typeof host.value.receive === 'function'
                 && typeof host.value.spectrumActive === 'boolean';
-        })())JS") == "1", "Host transport leaked onto the Wave author API or was missing");
+        })())JS") == "1", "Host transport leaked onto the MUD author API or was missing");
         // Subscribe at the transport layer too. This catches missing native
         // bindings independently of any custom metering or view design.
         js(view, R"JS((() => {
             const b = window.__JUCE__.backend;
-            window._waveQA = { frames: 0, latest: {}, peak: [], scope: [] };
-            Wave.subscribe(s => {
-                if (s.peak.length === 2 && s.scope.length === 256) _waveQA.initial = true;
-                if (s.peak.some(v => v > 0)) _waveQA.active = {peak:s.peak, scope:s.scope};
+            window._mudQA = { frames: 0, latest: {}, peak: [], scope: [] };
+            MUD.subscribe(s => {
+                if (s.peak.length === 2 && s.scope.length === 256) _mudQA.initial = true;
+                if (s.peak.some(v => v > 0)) _mudQA.active = {peak:s.peak, scope:s.scope};
             });
-            b.addEventListener('waveState', s => {
-                ++_waveQA.frames;
-                _waveQA.latest = s.values;
-                _waveQA.peak = s.peak;
-                _waveQA.scope = s.scope;
+            b.addEventListener('mudState', s => {
+                ++_mudQA.frames;
+                _mudQA.latest = s.values;
+                _mudQA.peak = s.peak;
+                _mudQA.scope = s.scope;
             });
         })())JS");
-        check(spinUntil([&] { return js(view, "!!_waveQA.initial") == "1"; }),
-              "No initial state reached a Wave subscriber after loading the editor");
+        check(spinUntil([&] { return js(view, "!!_mudQA.initial") == "1"; }),
+              "No initial state reached a MUD subscriber after loading the editor");
         js(view, R"JS((() => {
             const b = window.__JUCE__.backend;
-            b.emitEvent('waveEdit', {type:'ready'});
-            if (window[Symbol.for('wave.host')].spectrumActive) b.emitEvent('waveEdit', {type:'spectrum', value:1});
+            b.emitEvent('mudEdit', {type:'ready'});
+            if (window[Symbol.for('mud.host')].spectrumActive) b.emitEvent('mudEdit', {type:'spectrum', value:1});
         })())JS");
-        check(spinUntil([&] { return js(view, "_waveQA.frames > 0") == "1"; }),
-              "The browser did not receive waveState");
-        check(js(view, "_waveQA.peak.length === 2 && _waveQA.scope.length === 256") == "1",
+        check(spinUntil([&] { return js(view, "_mudQA.frames > 0") == "1"; }),
+              "The browser did not receive mudState");
+        check(js(view, "_mudQA.peak.length === 2 && _mudQA.scope.length === 256") == "1",
               "Unexpected visualizer shape");
         if (pass == 0) traceTested = processAndCompare(processor, view);
         if (param != nullptr) {
@@ -674,34 +674,34 @@ bool run(AudioProcessor& processor, const char* screenshot) {
             const auto target = initial > 0.5f ? 0.19f : 0.81f;
             const String actual(param->convertFrom0to1(target), 12);
             const String key = JSON::toString(var(id), true);
-            js(view, "Wave.begin(" + key + "); Wave.set(" + key + "," + actual + "); Wave.end(" + key + "); true");
+            js(view, "MUD.begin(" + key + "); MUD.set(" + key + "," + actual + "); MUD.end(" + key + "); true");
             check(spinUntil([&] { return record.ended == 1; }),
                   "Browser edit did not reach the host");
             check(record.began == 1 && record.changes == 1 && std::abs(param->getValue() - target) < 0.0001f,
                   "The host observed an invalid parameter gesture or value");
             check(spinUntil([&] {
-                return std::abs(js(view, "_waveQA.latest[" + key + "]").getDoubleValue() - actual.getDoubleValue())
+                return std::abs(js(view, "_mudQA.latest[" + key + "]").getDoubleValue() - actual.getDoubleValue())
                        < std::max(0.0001, std::abs(actual.getDoubleValue()) * 0.00001);
             }), "Edited target was never acknowledged in the browser");
-            const auto prior = js(view, "_waveQA.frames").getIntValue();
+            const auto prior = js(view, "_mudQA.frames").getIntValue();
             param->setValueNotifyingHost(initial);
             const auto expected = param->convertFrom0to1(initial);
             check(spinUntil([&] {
-                return js(view, "_waveQA.frames").getIntValue() > prior
-                    && std::abs(js(view, "Wave.values[" + key + "]").getDoubleValue() - expected)
+                return js(view, "_mudQA.frames").getIntValue() > prior
+                    && std::abs(js(view, "MUD.values[" + key + "]").getDoubleValue() - expected)
                        < std::max(0.0001, std::abs(static_cast<double>(expected)) * 0.00001);
             }), "Host automation was not reflected in the browser");
         }
         if (pass == 0 && screenshot) {
-            js(view, "window._waveQA.drawn = false; requestAnimationFrame(() => requestAnimationFrame(() => _waveQA.drawn = true)); true");
-            check(spinUntil([&] { return js(view, "_waveQA.drawn") == "1"; }), "Editor did not draw");
+            js(view, "window._mudQA.drawn = false; requestAnimationFrame(() => requestAnimationFrame(() => _mudQA.drawn = true)); true");
+            check(spinUntil([&] { return js(view, "_mudQA.drawn") == "1"; }), "Editor did not draw");
             snapshot(view, screenshot);
         }
         if (pass == 1) checkSpectrum(processor, view);
         std::unique_ptr<Recorder> interrupted;
         if (param && pass == 0) {
             interrupted = std::make_unique<Recorder>(*param);
-            js(view, "Wave.begin(" + JSON::toString(var(id), true) + "); true");
+            js(view, "MUD.begin(" + JSON::toString(var(id), true) + "); true");
             check(spinUntil([&] { return interrupted->began == 1; }), "Drag never started");
         }
         editor->setVisible(false);
@@ -736,7 +736,7 @@ int main(int argc, char** argv) {
                       << ",\"bypass_verified\":true,\"latency_samples\":" << processor->getLatencySamples()
                       << ",\"probed_blocks\":" << probedBlocks << ",\"cpp_allocations\":0}\n";
         } catch (const std::exception& e) {
-            std::cerr << "Wave bridge test failed: " << e.what() << '\n';
+            std::cerr << "MUD bridge test failed: " << e.what() << '\n';
             return 1;
         }
     }

@@ -6,7 +6,7 @@ use std::process::{Command, Output, Stdio};
 use std::{fs, str};
 
 fn invoke(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_wave"))
+    Command::new(env!("CARGO_BIN_EXE_mud"))
         .current_dir(dir)
         .arg("--json")
         .args(args)
@@ -36,7 +36,7 @@ fn fail(dir: &Path, args: &[&str]) -> Value {
 #[test]
 fn quality_is_one_plugin_parameter_for_host_render_and_analysis() {
     let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
-    let src = "Drive.wave";
+    let src = "Drive.mud";
     let meta = ok(&project, &["inspect", src]);
     assert_eq!(
         meta["params"][0]["choices"][2],
@@ -109,23 +109,23 @@ fn edit_validates_overlay_and_precondition_before_writing() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     fs::write(
-        d.join("F.wave"),
-        r#"plugin F "Fbcd" { include "body.wave"; }"#,
+        d.join("F.mud"),
+        r#"plugin F "Fbcd" { include "body.mud"; }"#,
     )
     .unwrap();
     let src = "// π\nprocess { let x = input * 0.5; observe wet = x; output = x; }\n";
-    let path = d.join("body.wave");
+    let path = d.join("body.mud");
     fs::write(&path, src).unwrap();
-    let args = ["edit", "F.wave", "x", "--expr", "input * 0.25"];
+    let args = ["edit", "F.mud", "x", "--expr", "input * 0.25"];
     let r = ok(d, &args);
     assert_eq!(r["affected"], json!(["output", "wet"]));
     assert_eq!(r["applied"], false);
     let e = fail(
         d,
-        &["edit", "F.wave", "x", "--expr", "input + 1ms", "--apply"],
+        &["edit", "F.mud", "x", "--expr", "input + 1ms", "--apply"],
     );
     assert_eq!(e["line"], 2);
-    assert!(e["file"].as_str().unwrap().ends_with("body.wave"));
+    assert!(e["file"].as_str().unwrap().ends_with("body.mud"));
     fail(
         d,
         &[args.as_slice(), &["--apply", "--expect", "stale"]].concat(),
@@ -145,7 +145,7 @@ fn edit_validates_overlay_and_precondition_before_writing() {
         src.replace("0.5", "0.25")
     );
     assert_eq!(
-        ok(d, &["inspect", "F.wave", "x"])["expression"],
+        ok(d, &["inspect", "F.mud", "x"])["expression"],
         "input * 0.25"
     );
 }
@@ -158,22 +158,16 @@ fn init_creates_a_local_workflow_with_the_bare_new_processor() {
     let r = ok(root, &["init", "soft-clip", "--code", "Sc23"]);
     assert_eq!(r["name"], "SoftClip");
     assert_eq!(r["code"], "Sc23");
-    assert_eq!(r["source"], "soft-clip/SoftClip.wave");
-    assert_eq!(r["next"], "cd soft-clip && wave audition SoftClip.wave");
-    let skill = ".agents/skills/wave/SKILL.md";
+    assert_eq!(r["source"], "soft-clip/SoftClip.mud");
+    assert_eq!(r["next"], "cd soft-clip && mud audition SoftClip.mud");
+    let skill = ".agents/skills/mud/SKILL.md";
     assert_eq!(
         r["created"],
-        json!([
-            "SoftClip.wave",
-            "wave.json",
-            "AGENTS.md",
-            skill,
-            ".gitignore"
-        ])
+        json!(["SoftClip.mud", "mud.json", "AGENTS.md", skill, ".gitignore"])
     );
     assert_eq!(r["kept"], json!([]));
     let instructions = fs::read_to_string(d.join("AGENTS.md")).unwrap();
-    assert!(instructions.contains(skill) && instructions.contains("wave test SoftClip.wave"));
+    assert!(instructions.contains(skill) && instructions.contains("mud test SoftClip.mud"));
     assert!(instructions.len() < 512);
     assert_eq!(
         fs::read_to_string(d.join(skill)).unwrap(),
@@ -184,18 +178,18 @@ fn init_creates_a_local_workflow_with_the_bare_new_processor() {
         "/out/\n/dist/\n"
     );
     assert!(!d.join("View.html").exists() && !d.join(".git").exists());
-    ok(root, &["new", "SoftClip.wave", "--code", "Sc23"]);
+    ok(root, &["new", "SoftClip.mud", "--code", "Sc23"]);
     assert_eq!(
-        fs::read(d.join("SoftClip.wave")).unwrap(),
-        fs::read(root.join("SoftClip.wave")).unwrap()
+        fs::read(d.join("SoftClip.mud")).unwrap(),
+        fs::read(root.join("SoftClip.mud")).unwrap()
     );
-    ok(&d, &["check", "SoftClip.wave"]);
-    assert_eq!(ok(&d, &["inspect", "SoftClip.wave"])["code"], "Sc23");
+    ok(&d, &["check", "SoftClip.mud"]);
+    assert_eq!(ok(&d, &["inspect", "SoftClip.mud"])["code"], "Sc23");
     assert_eq!(
         plain(&d, &["skill", "list"]),
         plain(&d, &["guide", "topics"])
     );
-    assert!(plain(&d, &["guide", "init"]).contains("wave init Glow"));
+    assert!(plain(&d, &["guide", "init"]).contains("mud init Glow"));
     assert!(plain(&d, &["describe", "init"]).contains(skill));
 }
 
@@ -204,17 +198,17 @@ fn vendor_is_local_to_the_entry_and_separate_from_processor_identity() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let project = root.join("Glow");
-    let config = project.join("wave.json");
+    let config = project.join("mud.json");
     let inspect = [
         "inspect",
-        "Glow/Glow.wave",
+        "Glow/Glow.mud",
         "--fields",
         "vendor,code,kernel_hash",
     ];
-    ok(root, &["new", "Glow/Glow.wave", "--code", "Glo1"]);
-    fs::write(root.join("wave.json"), r#"{"vendor":"Parent"}"#).unwrap();
+    ok(root, &["new", "Glow/Glow.mud", "--code", "Glo1"]);
+    fs::write(root.join("mud.json"), r#"{"vendor":"Parent"}"#).unwrap();
     let initial = ok(root, &inspect);
-    assert_eq!(initial["vendor"], "Wave");
+    assert_eq!(initial["vendor"], "MUD");
     let vendor = "North & South Audio";
     assert_eq!(
         ok(root, &["init", "Glow", "--vendor", vendor])["vendor"],
@@ -223,16 +217,16 @@ fn vendor_is_local_to_the_entry_and_separate_from_processor_identity() {
     assert_eq!(ok(root, &inspect)["vendor"], vendor);
     assert_eq!(ok(&project, &["init"])["vendor"], vendor);
     fail(&project, &["init", "--vendor", "Other"]);
-    fail(&project, &["check", "Glow.wave", "--save", "wave.json"]);
+    fail(&project, &["check", "Glow.mud", "--save", "mud.json"]);
     assert_eq!(ok(root, &inspect)["vendor"], vendor);
     fs::write(&config, r#"{"vendor":"Other"}"#).unwrap();
-    ok(root, &["emit", "Glow/Glow.wave", "--out", "gen"]);
+    ok(root, &["emit", "Glow/Glow.mud", "--out", "gen"]);
     let meta: Value =
         serde_json::from_slice(&fs::read(root.join("gen/metadata.json")).unwrap()).unwrap();
     assert_eq!(meta["vendor"], "Other");
     assert_eq!(meta["code"], "Glo1");
     assert_eq!(meta["kernel_hash"], initial["kernel_hash"]);
-    assert!(plain(root, &["guide", "vendor"]).contains("wave.json"));
+    assert!(plain(root, &["guide", "vendor"]).contains("mud.json"));
 }
 
 #[test]
@@ -252,14 +246,14 @@ fn invalid_vendor_never_silently_falls_back_or_partially_initializes() {
         fail(root, &["init", "Glow", "--vendor", name]);
         assert!(!root.join("Glow").exists());
     }
-    ok(root, &["new", "Glow.wave"]);
+    ok(root, &["new", "Glow.mud"]);
     for bad in ["{", r#"{"vender":"X"}"#, r#"{"vendor":"A:B"}"#] {
-        fs::write(root.join("wave.json"), bad).unwrap();
+        fs::write(root.join("mud.json"), bad).unwrap();
         for cmd in ["check", "inspect", "build"] {
             assert!(
-                fail(root, &[cmd, "Glow.wave"])
+                fail(root, &[cmd, "Glow.mud"])
                     .to_string()
-                    .contains("wave.json")
+                    .contains("mud.json")
             );
         }
         fail(root, &["init"]);
@@ -272,12 +266,12 @@ fn init_reuses_the_entry_and_respects_edited_files() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     let first = ok(d, &["init", "--name", "Sky"]);
-    let f = d.join("Sky.wave");
+    let f = d.join("Sky.mud");
     let edited = fs::read_to_string(&f)
         .unwrap()
         .replace("input * amount", "tanh(input * amount)");
     fs::write(&f, &edited).unwrap();
-    let skill = d.join(".agents/skills/wave/SKILL.md");
+    let skill = d.join(".agents/skills/mud/SKILL.md");
     fs::write(&skill, "custom skill\n").unwrap();
     fs::write(d.join("AGENTS.md"), "my rules\n").unwrap();
     fs::write(d.join(".gitignore"), "/mine/\n").unwrap();
@@ -285,11 +279,11 @@ fn init_reuses_the_entry_and_respects_edited_files() {
     assert_eq!(second["code"], first["code"]);
     assert_eq!(second["created"], json!([]));
     assert_eq!(second["kept"], first["created"]);
-    assert_eq!(second["next"], "wave audition Sky.wave");
+    assert_eq!(second["next"], "mud audition Sky.mud");
     fs::remove_file(&skill).unwrap();
     assert_eq!(
         ok(d, &["init"])["created"],
-        json!([".agents/skills/wave/SKILL.md"])
+        json!([".agents/skills/mud/SKILL.md"])
     );
     assert_eq!(fs::read_to_string(&f).unwrap(), edited);
     assert_eq!(
@@ -309,16 +303,16 @@ fn init_selects_an_existing_entry_and_checks_before_writing() {
     fail(d, &["init", "bad", "--name", "../escape"]);
     fail(d, &["init", "bad", "--code", "bad"]);
     assert!(!d.join("bad").exists());
-    ok(d, &["new", "Dry.wave", "--code", "Dry1"]);
+    ok(d, &["new", "Dry.mud", "--code", "Dry1"]);
     fail(d, &["init", "--code", "Dry2"]);
     fail(d, &["init", "--name", "Missing"]);
-    ok(d, &["new", "Wet.wave", "--code", "Wet1"]);
+    ok(d, &["new", "Wet.mud", "--code", "Wet1"]);
     fail(d, &["init"]);
     assert!(!d.join("AGENTS.md").exists() && !d.join(".agents").exists());
     let r = ok(d, &["init", "--name", "Wet"]);
-    assert_eq!(r["kept"], json!(["Wet.wave"]));
+    assert_eq!(r["kept"], json!(["Wet.mud"]));
     assert_eq!(r["code"], "Wet1");
-    assert!(!d.join("Missing.wave").exists());
+    assert!(!d.join("Missing.mud").exists());
 }
 
 #[cfg(unix)]
@@ -330,8 +324,8 @@ fn init_rejects_linked_skill_directories_before_creating_any_source() {
     fs::create_dir(d.join(".agents")).unwrap();
     std::os::unix::fs::symlink(other.path(), d.join(".agents/skills")).unwrap();
     fail(d, &["init", "--name", "Wavelet"]);
-    assert!(!d.join("Wavelet.wave").exists() && !d.join("AGENTS.md").exists());
-    assert!(!other.path().join("wave").exists());
+    assert!(!d.join("Wavelet.mud").exists() && !d.join("AGENTS.md").exists());
+    assert!(!other.path().join("mud").exists());
 }
 
 #[test]
@@ -340,12 +334,12 @@ fn init_from_current_directory_handles_names_with_spaces() {
     let d = tmp.path().join("3 echo taps");
     fs::create_dir(&d).unwrap();
     let r = ok(&d, &["init"]);
-    assert_eq!(r["source"], "Effect3EchoTaps.wave");
-    assert_eq!(r["next"], "wave audition Effect3EchoTaps.wave");
+    assert_eq!(r["source"], "Effect3EchoTaps.mud");
+    assert_eq!(r["next"], "mud audition Effect3EchoTaps.mud");
     let summary = plain(tmp.path(), &["init", "3 echo taps"]);
     assert!(
         summary.contains("kept")
-            && summary.contains("cd '3 echo taps' && wave audition Effect3EchoTaps.wave")
+            && summary.contains("cd '3 echo taps' && mud audition Effect3EchoTaps.mud")
     );
     assert!(plain(&d, &["init", "--fields", "code"]).contains(r["code"].as_str().unwrap()));
     assert!(plain(&d, &["init", "--budget", "128"]).len() <= 128);
@@ -356,16 +350,16 @@ fn init_from_current_directory_handles_names_with_spaces() {
 fn new_is_exclusive_and_outputs_do_not_destroy_sources() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
-    ok(d, &["new", "One.wave"]);
-    let initial = fs::read(d.join("One.wave")).unwrap();
-    fail(d, &["new", "One.wave"]);
-    fail(d, &["new", "Two.wave", "--code", "a\"{}"]);
-    fail(d, &["new", "Three.wave", "--save", "Three.wave"]);
-    assert!(!d.join("Two.wave").exists() && !d.join("Three.wave").exists());
-    fail(d, &["generate", "sine", "--out", "One.wave"]);
-    assert_eq!(fs::read(d.join("One.wave")).unwrap(), initial);
-    fail(d, &["check", "One.wave", "--fields", "not_a_field"]);
-    fail(d, &["render", "One.wave", "--set", "amount=NaN"]);
+    ok(d, &["new", "One.mud"]);
+    let initial = fs::read(d.join("One.mud")).unwrap();
+    fail(d, &["new", "One.mud"]);
+    fail(d, &["new", "Two.mud", "--code", "a\"{}"]);
+    fail(d, &["new", "Three.mud", "--save", "Three.mud"]);
+    assert!(!d.join("Two.mud").exists() && !d.join("Three.mud").exists());
+    fail(d, &["generate", "sine", "--out", "One.mud"]);
+    assert_eq!(fs::read(d.join("One.mud")).unwrap(), initial);
+    fail(d, &["check", "One.mud", "--fields", "not_a_field"]);
+    fail(d, &["render", "One.mud", "--set", "amount=NaN"]);
     assert!(!d.join("out/render.wav").exists());
 }
 
@@ -377,7 +371,7 @@ fn codes_are_fresh_for_new_projects_and_stable_after_creation() {
     // never require the random draw to guarantee global uniqueness.
     let mut ids = std::collections::BTreeSet::new();
     for group in ["one", "two", "three", "four"] {
-        let path = format!("{group}/Wisp.wave");
+        let path = format!("{group}/Wisp.mud");
         let new = ok(d, &["new", &path]);
         let id = new["code"].as_str().unwrap();
         assert_eq!(id.len(), 4);
@@ -386,30 +380,30 @@ fn codes_are_fresh_for_new_projects_and_stable_after_creation() {
         ids.insert(id.to_ascii_lowercase());
     }
     assert!(ids.len() > 1);
-    ok(d, &["new", "A.wave", "--code", "Ab23"]);
-    ok(d, &["new", "B.wave", "--code", "Cd34"]);
-    assert_eq!(ok(d, &["check", "A.wave", "B.wave"])["plugins"], 2);
+    ok(d, &["new", "A.mud", "--code", "Ab23"]);
+    ok(d, &["new", "B.mud", "--code", "Cd34"]);
+    assert_eq!(ok(d, &["check", "A.mud", "B.mud"])["plugins"], 2);
     for code in ["Ab23", "AB23"] {
         fs::write(
-            d.join("C.wave"),
+            d.join("C.mud"),
             format!("// comment\nplugin C \"{code}\" {{ process {{ output = input; }} }}"),
         )
         .unwrap();
-        let error = fail(d, &["check", "A.wave", "B.wave", "C.wave"]);
+        let error = fail(d, &["check", "A.mud", "B.mud", "C.mud"]);
         assert_eq!(error["code"], "PLUGIN_CONFLICT");
         assert_eq!(error["line"], 2);
         assert_eq!(error["column"], 10);
-        assert!(error["file"].as_str().unwrap().ends_with("C.wave"));
-        assert!(error["message"].as_str().unwrap().contains("A.wave"));
+        assert!(error["file"].as_str().unwrap().ends_with("C.mud"));
+        assert!(error["message"].as_str().unwrap().contains("A.mud"));
     }
     fs::write(
-        d.join("B.wave"),
+        d.join("B.mud"),
         "plugin B \"Good\" { process { output = missing; } }",
     )
     .unwrap();
     assert_eq!(
-        fail(d, &["check", "A.wave", "B.wave"]),
-        fail(d, &["check", "B.wave"])
+        fail(d, &["check", "A.mud", "B.mud"]),
+        fail(d, &["check", "B.mud"])
     );
 }
 
@@ -474,9 +468,9 @@ fn result_path_lookup_is_offline_bounded_and_returns_usable_selectors() {
 fn new_transport_is_the_tested_editable_player_example() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
-    fail(d, &["new", "Wrong.wave", "--transport"]);
+    fail(d, &["new", "Wrong.mud", "--transport"]);
     fail(d, &["new", "Strip.html", "--transport", "--code", "Ab23"]);
-    assert!(!d.join("Wrong.wave").exists());
+    assert!(!d.join("Wrong.mud").exists());
     assert_eq!(
         ok(d, &["new", "Strip.html", "--transport"])["kind"],
         "transport"
@@ -500,12 +494,12 @@ fn new_html_is_editable_exclusive_and_preview_injects_the_bridge_once() {
     assert_eq!(result["kind"], "view");
     assert_eq!(result["source"], view);
     let bare = fs::read_to_string(d.join(view)).unwrap();
-    assert!(bare.contains("Wave.params") && bare.contains("Wave.subscribe"));
-    assert!(!bare.contains("<style") && !bare.contains("window.Wave ="));
+    assert!(bare.contains("MUD.params") && bare.contains("MUD.subscribe"));
+    assert!(!bare.contains("<style") && !bare.contains("window.MUD ="));
     fs::write(d.join(view), bare + "<!-- my edit -->").unwrap();
     fail(d, &["new", view]);
     fs::write(
-        d.join("T.wave"),
+        d.join("T.mud"),
         r#"plugin T "Tabc" {
         view "ui/View.html";
         param inputGain: Float = 1 in 0..2;
@@ -513,25 +507,25 @@ fn new_html_is_editable_exclusive_and_preview_injects_the_bridge_once() {
     }"#,
     )
     .unwrap();
-    ok(d, &["ui", "T.wave", "--out", "preview.html"]);
+    ok(d, &["ui", "T.mud", "--out", "preview.html"]);
     let page = fs::read_to_string(d.join("preview.html")).unwrap();
     assert!(page.contains("<!-- my edit -->") && page.contains("inputGain"));
-    assert_eq!(page.matches("window.Wave =").count(), 1);
-    fail(d, &["ui", "T.wave", "--out", view]);
-    ok(d, &["ui", "T.wave", "--out", "Wave.d.ts"]);
-    let types = fs::read_to_string(d.join("Wave.d.ts")).unwrap();
-    assert!(types.starts_with("type WaveId = \"inputGain\";"));
-    assert!(types.contains("WavePlayer") && !types.contains("wave.host"));
+    assert_eq!(page.matches("window.MUD =").count(), 1);
+    fail(d, &["ui", "T.mud", "--out", view]);
+    ok(d, &["ui", "T.mud", "--out", "MUD.d.ts"]);
+    let types = fs::read_to_string(d.join("MUD.d.ts")).unwrap();
+    assert!(types.starts_with("type MUDId = \"inputGain\";"));
+    assert!(types.contains("MUDPlayer") && !types.contains("mud.host"));
     fs::write(
-        d.join("T.wave"),
+        d.join("T.mud"),
         r#"plugin T "Tabc" { process { output = input; } }"#,
     )
     .unwrap();
-    ok(d, &["ui", "T.wave", "--out", "Wave.d.ts"]);
+    ok(d, &["ui", "T.mud", "--out", "MUD.d.ts"]);
     assert!(
-        fs::read_to_string(d.join("Wave.d.ts"))
+        fs::read_to_string(d.join("MUD.d.ts"))
             .unwrap()
-            .starts_with("type WaveId = never;")
+            .starts_with("type MUDId = never;")
     );
 }
 
@@ -541,7 +535,7 @@ fn bare_view_shows_round_trip_decimals_even_at_control_limits() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     fs::write(
-        d.join("Probe.wave"),
+        d.join("Probe.mud"),
         r#"plugin Probe "Wprb" {
         param amount: Float = 0.23 in 0.1..0.9;
         process {output = input*amount;}
@@ -553,8 +547,8 @@ fn bare_view_shows_round_trip_decimals_even_at_control_limits() {
         const range = document.querySelector('input[type=range]');
         const initial = [box.value, box.min, box.max];
         for (const v of [0.1, 0.9, 0.43750003, 0.123456789, 0.32]) {
-          Wave.set('amount', v);
-          if (!box.validity.valid || Math.fround(Wave.values.amount) !== Math.fround(box.valueAsNumber))
+          MUD.set('amount', v);
+          if (!box.validity.valid || Math.fround(MUD.values.amount) !== Math.fround(box.valueAsNumber))
             throw Error('Lost precision at ' + v);
         }
         box.focus();
@@ -568,7 +562,7 @@ fn bare_view_shows_round_trip_decimals_even_at_control_limits() {
         d,
         &[
             "snapshot",
-            "Probe.wave",
+            "Probe.mud",
             "--no-image",
             "--script",
             "read.js",
@@ -595,7 +589,7 @@ fn an_explicit_byte_limit_wins_even_when_details_are_requested() {
             "--budget", &cap, "analyze", "demo.wav", "--full", "--save", "raw.json",
         ];
         for json in [false, true] {
-            let mut cmd = Command::new(env!("CARGO_BIN_EXE_wave"));
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_mud"));
             cmd.current_dir(d).args(args);
             if json {
                 cmd.arg("--json");
@@ -645,8 +639,8 @@ fn an_explicit_byte_limit_wins_even_when_details_are_requested() {
         selected["lufs"],
         serde_json::from_slice::<Value>(&expanded.stdout).unwrap()["lufs"]
     );
-    fail(d, &["new", "Never.wave", "--full", "--budget", "127"]);
-    assert!(!d.join("Never.wave").exists());
+    fail(d, &["new", "Never.mud", "--full", "--budget", "127"]);
+    assert!(!d.join("Never.mud").exists());
 }
 
 #[test]
@@ -756,14 +750,14 @@ fn bins_are_selectable_and_summaries_are_bounded() {
 #[test]
 fn rpc_recovers_from_bad_lines_and_reads_unsaved_text() {
     let tmp = tempfile::tempdir().unwrap();
-    let path = tmp.path().join("Source.wave");
+    let path = tmp.path().join("Source.mud");
     fs::write(
         &path,
         r#"plugin Source "Sabc" { process {output = input;} }"#,
     )
     .unwrap();
     let source = r#"plugin Source "Sabc" { process {output = input * 0.25;} }"#;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_wave"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_mud"))
         .arg("serve")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -800,7 +794,7 @@ fn rpc_recovers_from_bad_lines_and_reads_unsaved_text() {
 #[test]
 fn shared_kernel_meets_declared_audio_contracts() {
     let d = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let r = ok(d, &["test", "examples/Parallax.wave"]);
+    let r = ok(d, &["test", "examples/Parallax.mud"]);
     assert_eq!(r["checks"], 39);
     assert_eq!(r["max_block_delta"], 0.);
     assert_eq!(r["faults"], 0);
@@ -808,7 +802,7 @@ fn shared_kernel_meets_declared_audio_contracts() {
         d,
         &[
             "response",
-            "examples/Trim.wave",
+            "examples/Trim.mud",
             "--set",
             "trim=-6",
             "--hz",
@@ -822,7 +816,7 @@ fn shared_kernel_meets_declared_audio_contracts() {
 }
 
 fn plain(d: &Path, args: &[&str]) -> String {
-    let r = Command::new(env!("CARGO_BIN_EXE_wave"))
+    let r = Command::new(env!("CARGO_BIN_EXE_mud"))
         .current_dir(d)
         .args(args)
         .output()
@@ -846,7 +840,7 @@ fn bounded_tail_search_keeps_late_echoes_but_never_trims_the_source() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     fs::write(
-        d.join("Echo.wave"),
+        d.join("Echo.mud"),
         r#"plugin Echo "Etst" {
         buffer line = 1s;
         process {
@@ -859,7 +853,7 @@ fn bounded_tail_search_keeps_late_echoes_but_never_trims_the_source() {
     .unwrap();
     let args = [
         "render",
-        "Echo.wave",
+        "Echo.mud",
         "--rate",
         "8000",
         "--seconds",
@@ -922,7 +916,7 @@ fn bounded_tail_search_keeps_late_echoes_but_never_trims_the_source() {
         d,
         &[
             "audition",
-            "Echo.wave",
+            "Echo.mud",
             "--signal",
             "impulse",
             "--seconds",
@@ -953,10 +947,10 @@ fn bounded_tail_search_keeps_late_echoes_but_never_trims_the_source() {
 fn callback_load_matches_the_measured_block_deadline() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
-    fs::write(d.join("P.wave"), PLUGIN).unwrap();
+    fs::write(d.join("P.mud"), PLUGIN).unwrap();
     let args = [
         "bench",
-        "P.wave",
+        "P.mud",
         "--rate",
         "192000",
         "--block",
@@ -992,9 +986,9 @@ const PLUGIN: &str = r#"plugin Probe "Wprb" {
 fn small_queries_expose_help_and_keep_json_opt_in() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
-    fs::write(d.join("P.wave"), PLUGIN).unwrap();
-    assert!(plain(d, &["check", "P.wave"]).is_empty());
-    assert!(plain(d, &["inspect", "P.wave"]).contains("latency 256"));
+    fs::write(d.join("P.mud"), PLUGIN).unwrap();
+    assert!(plain(d, &["check", "P.mud"]).is_empty());
+    assert!(plain(d, &["inspect", "P.mud"]).contains("latency 256"));
     for topic in ["syntax", "dsp", "spectral", "ui", "audio", "host", "agent"] {
         let text = plain(d, &["guide", topic]);
         assert!(!text.starts_with('{') && !text.contains('…'));
@@ -1004,8 +998,8 @@ fn small_queries_expose_help_and_keep_json_opt_in() {
         .as_str()
         .unwrap()
         .to_owned();
-    fs::write(d.join("Example.wave"), example).unwrap();
-    ok(d, &["check", "Example.wave"]);
+    fs::write(d.join("Example.mud"), example).unwrap();
+    ok(d, &["check", "Example.mud"]);
     for name in [
         "probe",
         "sweep",
@@ -1033,26 +1027,26 @@ fn small_queries_expose_help_and_keep_json_opt_in() {
     ] {
         let text = plain(d, &["describe", name]);
         assert!(
-            text.contains(&format!("wave {name}")) && !text.contains('…'),
+            text.contains(&format!("mud {name}")) && !text.contains('…'),
             "{text}"
         );
         let v = ok(d, &["describe", name]);
         assert_eq!(v["text"], text.trim());
     }
     assert_eq!(
-        ok(d, &["references", "P.wave", "frequency"])["dependents"],
+        ok(d, &["references", "P.mud", "frequency"])["dependents"],
         json!(["amt"])
     );
     assert_eq!(
-        ok(d, &["affected", "P.wave", "frequency"])["dependents"],
+        ok(d, &["affected", "P.mud", "frequency"])["dependents"],
         json!(["amt", "mask"])
     );
-    let r = ok(d, &["edit", "P.wave", "mask", "--expr", "1"]);
+    let r = ok(d, &["edit", "P.mud", "mask", "--expr", "1"]);
     assert_eq!(r["before"], "amt");
-    assert_eq!(fs::read_to_string(d.join("P.wave")).unwrap(), PLUGIN);
-    assert!(plain(d, &["inspect", "P.wave", "mask", "-q"]).is_empty());
+    assert_eq!(fs::read_to_string(d.join("P.mud")).unwrap(), PLUGIN);
+    assert!(plain(d, &["inspect", "P.mud", "mask", "-q"]).is_empty());
     fail(d, &["describe", "made-up"]);
-    let err = fail(d, &["inspect", "P.wave", "--fields", "params.0.smooth"]);
+    let err = fail(d, &["inspect", "P.mud", "--fields", "params.0.smooth"]);
     assert!(err["message"].as_str().unwrap().contains("smooth_ms"));
 }
 
@@ -1060,7 +1054,7 @@ fn small_queries_expose_help_and_keep_json_opt_in() {
 fn measurement_text_and_figures_can_be_used_without_exposing_raw_arrays() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
-    fs::write(d.join("P.wave"), PLUGIN).unwrap();
+    fs::write(d.join("P.mud"), PLUGIN).unwrap();
     plain(
         d,
         &[
@@ -1077,7 +1071,7 @@ fn measurement_text_and_figures_can_be_used_without_exposing_raw_arrays() {
     plain(
         d,
         &[
-            "render", "P.wave", "--input", "dry.wav", "--align", "--out", "wet.wav",
+            "render", "P.mud", "--input", "dry.wav", "--align", "--out", "wet.wav",
         ],
     );
     for (args, words) in [
@@ -1094,7 +1088,7 @@ fn measurement_text_and_figures_can_be_used_without_exposing_raw_arrays() {
             &["loudest", "brightest", "centroid"][..],
         ),
         (
-            vec!["response", "P.wave"],
+            vec!["response", "P.mud"],
             &["phase", "delay samples", "spectral_processor"][..],
         ),
         (
@@ -1176,10 +1170,10 @@ fn measurement_text_and_figures_can_be_used_without_exposing_raw_arrays() {
 fn audition_is_aligned_reproducible_and_preserves_previous_passes() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
-    fs::write(d.join("P.wave"), PLUGIN).unwrap();
+    fs::write(d.join("P.mud"), PLUGIN).unwrap();
     let args = [
         "audition",
-        "P.wave",
+        "P.mud",
         "--signal",
         "sine",
         "--seconds",
@@ -1219,7 +1213,7 @@ fn audition_is_aligned_reproducible_and_preserves_previous_passes() {
         d,
         &[
             "audition",
-            "P.wave",
+            "P.mud",
             "--out",
             "out/Probe-01",
             "--seconds",
@@ -1238,10 +1232,10 @@ fn audition_is_aligned_reproducible_and_preserves_previous_passes() {
 fn test_case_alignment_flushes_the_tail_and_checks_dotted_results() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
-    fs::write(d.join("P.wave"), PLUGIN).unwrap();
+    fs::write(d.join("P.mud"), PLUGIN).unwrap();
     fs::write(d.join("P.test.json"),r#"[{"name":"aligned","signal":"sine","freq":750,"align":true,
         "expect":{"latency_samples":[256,256],"rms_dbfs":[-15.053,-15.05],"dynamics.balance_db":[-0.001,0.001]}}]"#).unwrap();
-    assert_eq!(ok(d, &["test", "P.wave"])["checks"], 37);
+    assert_eq!(ok(d, &["test", "P.mud"])["checks"], 37);
 }
 
 #[test]
@@ -1250,7 +1244,7 @@ fn real_audio_replay_reaches_the_embedded_editor_without_a_daw() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     fs::write(
-        d.join("P.wave"),
+        d.join("P.mud"),
         PLUGIN.replace("spectral 256", r#"view "meter.html"; spectral 256"#),
     )
     .unwrap();
@@ -1259,13 +1253,13 @@ fn real_audio_replay_reaches_the_embedded_editor_without_a_daw() {
         r#"<!doctype html><html><head></head><body><output></output>
         <script>
         window.meter={count:0};
-        Wave.onSpectrum(({rate,input,output,binHz,stopped})=>{
+        MUD.onSpectrum(({rate,input,output,binHz,stopped})=>{
             if(stopped)return;
             const k=Math.round(16500/binHz);
             meter.count++; meter.before=input[k]; meter.after=output[k];
             meter.rate=rate; meter.bins=output.length;
         });
-        Wave.onAudio(({input,endFrame,validFrames,advanceFrames,gapFrames,discontinuity})=>{
+        MUD.onAudio(({input,endFrame,validFrames,advanceFrames,gapFrames,discontinuity})=>{
             meter.frames=input[0].length; meter.endFrame=endFrame; meter.valid=validFrames;
             if (gapFrames!==null) meter.maxGap=Math.max(meter.maxGap||0,gapFrames);
             if (discontinuity) meter.first=[validFrames,advanceFrames,gapFrames];
@@ -1291,7 +1285,7 @@ fn real_audio_replay_reaches_the_embedded_editor_without_a_daw() {
     let v = ok(
         d,
         &[
-            "snapshot", "P.wave", "--input", "dry.wav", "--time", "0.35", "--script", "read.js",
+            "snapshot", "P.mud", "--input", "dry.wav", "--time", "0.35", "--script", "read.js",
             "--out", "live.png", "--full",
         ],
     );
@@ -1310,7 +1304,7 @@ fn real_audio_replay_reaches_the_embedded_editor_without_a_daw() {
         d,
         &[
             "snapshot",
-            "P.wave",
+            "P.mud",
             "--input",
             "dry.wav",
             "--history",
@@ -1343,7 +1337,7 @@ fn real_audio_replay_reaches_the_embedded_editor_without_a_daw() {
     let fast = ok(
         d,
         &[
-            "snapshot", "P.wave", "--input", "fast.wav", "--time", "0.2", "--script", "read.js",
+            "snapshot", "P.mud", "--input", "fast.wav", "--time", "0.2", "--script", "read.js",
             "--out", "fast.png", "--full",
         ],
     );
@@ -1359,7 +1353,7 @@ fn real_audio_replay_reaches_the_embedded_editor_without_a_daw() {
             d,
             &[
                 "snapshot",
-                "P.wave",
+                "P.mud",
                 "--history",
                 duration,
                 "--out",
@@ -1372,7 +1366,7 @@ fn real_audio_replay_reaches_the_embedded_editor_without_a_daw() {
     fail(
         d,
         &[
-            "snapshot", "P.wave", "--input", "dry.wav", "--time", "1.0", "--out", "bad.png",
+            "snapshot", "P.mud", "--input", "dry.wav", "--time", "1.0", "--out", "bad.png",
         ],
     );
     assert!(!d.join("bad.png").exists());
@@ -1384,7 +1378,7 @@ fn snapshot_matches_continuous_render_and_only_pads_at_eof() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     fs::write(
-        d.join("P.wave"),
+        d.join("P.mud"),
         r#"plugin Probe "Wprb" {
             view "view.html";
             spectral 1024 {
@@ -1396,7 +1390,7 @@ fn snapshot_matches_continuous_render_and_only_pads_at_eof() {
     fs::write(
         d.join("view.html"),
         r#"<!doctype html><html><head></head><body>
-        <script>Wave.onAudio(({output}) => window.tail = [...output[0].slice(-32)])</script>
+        <script>MUD.onAudio(({output}) => window.tail = [...output[0].slice(-32)])</script>
         </body></html>"#,
     )
     .unwrap();
@@ -1417,7 +1411,7 @@ fn snapshot_matches_continuous_render_and_only_pads_at_eof() {
     ok(
         d,
         &[
-            "render", "P.wave", "--input", "dry.wav", "--align", "--out", "wet.wav",
+            "render", "P.mud", "--input", "dry.wav", "--align", "--out", "wet.wav",
         ],
     );
     let wav = fs::read(d.join("wet.wav")).unwrap();
@@ -1427,7 +1421,7 @@ fn snapshot_matches_continuous_render_and_only_pads_at_eof() {
             d,
             &[
                 "snapshot",
-                "P.wave",
+                "P.mud",
                 "--input",
                 "dry.wav",
                 "--time",
@@ -1456,10 +1450,10 @@ fn snapshot_matches_continuous_render_and_only_pads_at_eof() {
 fn simultaneous_probes_compensate_latency_and_resolve_fractional_frequencies() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
-    fs::write(d.join("P.wave"), PLUGIN).unwrap();
+    fs::write(d.join("P.mud"), PLUGIN).unwrap();
     let flags = [
         "probe",
-        "P.wave",
+        "P.mud",
         "--hz",
         "417.31,1200.01,15876.25",
         "--db",
@@ -1499,7 +1493,7 @@ fn simultaneous_probes_compensate_latency_and_resolve_fractional_frequencies() {
         d,
         &[
             "probe",
-            "P.wave",
+            "P.mud",
             "--vary",
             "amount=0.5,0,1",
             "--hz",
@@ -1533,7 +1527,7 @@ fn simultaneous_probes_compensate_latency_and_resolve_fractional_frequencies() {
             "amount=0,0.1,0.2,0.3,0.4",
         ],
     ] {
-        fail(d, &[&["probe", "P.wave"][..], options.as_slice()].concat());
+        fail(d, &[&["probe", "P.mud"][..], options.as_slice()].concat());
     }
 }
 #[test]
@@ -1541,7 +1535,7 @@ fn independent_grid_matches_wavs_and_resets_state() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     fs::write(
-        d.join("G.wave"),
+        d.join("G.mud"),
         r#"plugin G "Grid" {
         param level: Float = 0.5 in 0..3 smooth 10ms;
         param mix: Float = 0.5 in 0..1;
@@ -1556,7 +1550,7 @@ fn independent_grid_matches_wavs_and_resets_state() {
     );
     let args = [
         "sweep",
-        "G.wave",
+        "G.mud",
         "--input",
         "dry.wav",
         "--vary",
@@ -1573,7 +1567,7 @@ fn independent_grid_matches_wavs_and_resets_state() {
         d,
         &[
             "render",
-            "G.wave",
+            "G.mud",
             "--input",
             "dry.wav",
             "--set",
@@ -1594,12 +1588,12 @@ fn independent_grid_matches_wavs_and_resets_state() {
             .contains("Parameter sweep")
     );
     assert!(plain(d, &args).len() <= 1024);
-    fail(d, &["sweep", "G.wave"]);
+    fail(d, &["sweep", "G.mud"]);
     fail(
         d,
         &[
             "sweep",
-            "G.wave",
+            "G.mud",
             "--vary",
             "level=1,0",
             "--input",
@@ -1614,7 +1608,7 @@ fn echo_spacing_and_decay_from_rendered_impulse() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     fs::write(
-        d.join("E.wave"),
+        d.join("E.mud"),
         r#"plugin E "Etst" {
         buffer buf = 200ms;
         process {
@@ -1629,7 +1623,7 @@ fn echo_spacing_and_decay_from_rendered_impulse() {
         d,
         &[
             "render",
-            "E.wave",
+            "E.mud",
             "--signal",
             "impulse",
             "--seconds",
@@ -1671,7 +1665,7 @@ fn echo_spacing_and_decay_from_rendered_impulse() {
         plain(d, &["guide", "spectral"])
     );
     assert!(
-        fail(d, &["validate", "E.wave"])["message"]
+        fail(d, &["validate", "E.mud"])["message"]
             .as_str()
             .unwrap()
             .contains("build")
@@ -1683,7 +1677,7 @@ fn simulated_tempo_is_sample_accurate_across_blocks_and_passes() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     fs::write(
-        d.join("Clock.wave"),
+        d.join("Clock.mud"),
         r#"plugin Clock "Tclq" {
         param level: Float = 1 in 0..1;
         process {
@@ -1695,7 +1689,7 @@ fn simulated_tempo_is_sample_accurate_across_blocks_and_passes() {
     .unwrap();
     let base = [
         "render",
-        "Clock.wave",
+        "Clock.mud",
         "--signal",
         "silence",
         "--tap",
@@ -1732,17 +1726,17 @@ fn simulated_tempo_is_sample_accurate_across_blocks_and_passes() {
         }
     }
     for bpm in ["0", "NaN", "1001"] {
-        fail(d, &["render", "Clock.wave", "--bpm", bpm]);
+        fail(d, &["render", "Clock.mud", "--bpm", bpm]);
         fail(
             d,
-            &["render", "Clock.wave", "--at", &format!("0:@bpm={bpm}")],
+            &["render", "Clock.mud", "--at", &format!("0:@bpm={bpm}")],
         );
     }
     let probe = ok(
         d,
         &[
             "probe",
-            "Clock.wave",
+            "Clock.mud",
             "--bpm",
             "96",
             "--vary",
@@ -1763,7 +1757,7 @@ fn a_stereo_comparison_has_precise_points_even_when_console_output_is_small() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     fs::write(
-        d.join("Trim.wave"),
+        d.join("Trim.mud"),
         "plugin Trim \"Tmrw\" { process { output = input * 0.5; } }",
     )
     .unwrap();
@@ -1782,7 +1776,7 @@ fn a_stereo_comparison_has_precise_points_even_when_console_output_is_small() {
     );
     ok(
         d,
-        &["render", "Trim.wave", "--input", "a.wav", "--out", "b.wav"],
+        &["render", "Trim.mud", "--input", "a.wav", "--out", "b.wav"],
     );
     let common = ["compare", "a.wav", "b.wav", "--hz", "16000,9000"];
     let v = ok(
@@ -2016,12 +2010,12 @@ fn inspect_locations_and_transfer_curves_without_loading_dense_matrices() {
     );
     assert_eq!(single["reference.dbfs"], m["points.1.dbfs"]);
     assert_eq!(single["delta_db"], 0.);
-    ok(d, &["new", "Gain.wave"]);
+    ok(d, &["new", "Gain.mud"]);
     let rows = ok(
         d,
         &[
             "response",
-            "Gain.wave",
+            "Gain.mud",
             "--hz",
             "1500,3000",
             "--fields",
@@ -2042,12 +2036,12 @@ fn json_parameter_and_symbol_types_survive_budget_limits_and_rpc() {
         .collect::<Vec<_>>()
         .join("\n");
     let source = format!(r#"plugin Contract "Wctt" {{ {controls} process {{output=input*k1;}} }}"#);
-    fs::write(d.join("C.wave"), &source).unwrap();
-    let raw = ok(d, &["inspect", "C.wave", "--full"]);
+    fs::write(d.join("C.mud"), &source).unwrap();
+    let raw = ok(d, &["inspect", "C.mud", "--full"]);
     let records = raw["params"].as_array().unwrap();
     assert_eq!(records.len(), 64);
     assert_eq!(records[63]["label"], "Control 63");
-    let brief = ok(d, &["inspect", "C.wave"]);
+    let brief = ok(d, &["inspect", "C.mud"]);
     let visible = brief["params"].as_array().unwrap();
     assert_eq!(brief["truncated"], true);
     assert_eq!(brief["param_count"], 64);
@@ -2057,7 +2051,7 @@ fn json_parameter_and_symbol_types_survive_budget_limits_and_rpc() {
         d,
         &[
             "inspect",
-            "C.wave",
+            "C.mud",
             "--fields",
             "params.63.label,params.0.default",
         ],
@@ -2069,7 +2063,7 @@ fn json_parameter_and_symbol_types_survive_budget_limits_and_rpc() {
             d,
             &[
                 "inspect",
-                "C.wave",
+                "C.mud",
                 "--fields",
                 "params.id,params.default",
                 "--budget",
@@ -2090,10 +2084,10 @@ fn json_parameter_and_symbol_types_survive_budget_limits_and_rpc() {
             assert_eq!(b[i], row["default"]);
         }
     }
-    let symbols = ok(d, &["symbols", "C.wave"]);
+    let symbols = ok(d, &["symbols", "C.mud"]);
     assert_eq!(symbols["symbols"][0]["name"], raw["symbols"][0]["name"]);
     for cap in [128, 159, 200, 401, 1000, 1024, 1523, 5000, 32768] {
-        let r = invoke(d, &["inspect", "C.wave", "--budget", &cap.to_string()]);
+        let r = invoke(d, &["inspect", "C.mud", "--budget", &cap.to_string()]);
         assert!(r.status.success() && r.stdout.len() <= cap);
         let result: Value = serde_json::from_slice(&r.stdout).unwrap();
         if let Some(xs) = result.get("params") {
@@ -2103,7 +2097,7 @@ fn json_parameter_and_symbol_types_survive_budget_limits_and_rpc() {
             assert_eq!(result["truncated"], true);
         }
     }
-    let mut service = Command::new(env!("CARGO_BIN_EXE_wave"))
+    let mut service = Command::new(env!("CARGO_BIN_EXE_mud"))
         .arg("serve")
         .current_dir(d)
         .stdin(Stdio::piped())
@@ -2130,7 +2124,7 @@ fn json_parameter_and_symbol_types_survive_budget_limits_and_rpc() {
 fn named_presets_and_mixed_rate_sweeps_match_independent_renders() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
-    fs::write(d.join("F.wave"), PLUGIN).unwrap();
+    fs::write(d.join("F.mud"), PLUGIN).unwrap();
     let bank = r#"[{"name":"Double","set":{"amount":1}},{"name":"Default","set":{}}]"#;
     fs::write(d.join("bank.json"), bank).unwrap();
     for (file, sr) in [("a.wav", "44100"), ("b.wav", "96000")] {
@@ -2152,7 +2146,7 @@ fn named_presets_and_mixed_rate_sweeps_match_independent_renders() {
     }
     let args = [
         "sweep",
-        "F.wave",
+        "F.mud",
         "--input",
         "a.wav",
         "--input",
@@ -2179,7 +2173,7 @@ fn named_presets_and_mixed_rate_sweeps_match_independent_renders() {
             let m = ok(
                 d,
                 &[
-                    "render", "F.wave", "--align", "--input", file, "--set", value, "--out",
+                    "render", "F.mud", "--align", "--input", file, "--set", value, "--out",
                     "wet.wav", "--full",
                 ],
             );
@@ -2228,7 +2222,7 @@ fn named_presets_and_mixed_rate_sweeps_match_independent_renders() {
     let mixed = ok(d, &[&args[..], &signals].concat());
     let generated = ok(
         d,
-        &[&["sweep", "F.wave", "--presets", "bank.json"][..], &signals].concat(),
+        &[&["sweep", "F.mud", "--presets", "bank.json"][..], &signals].concat(),
     );
     assert_eq!(mixed["input_count"], 4);
     assert_eq!(mixed["count"], 8);
@@ -2255,7 +2249,7 @@ fn named_presets_and_mixed_rate_sweeps_match_independent_renders() {
     );
     assert!(!d.join("bad-signal").exists());
     let file = d.join("pairs/001-001.wav");
-    let wave = fs::read(&file).unwrap();
+    let mud = fs::read(&file).unwrap();
     for extra in [
         ["--clips", "pairs"],
         ["--set", "amount=1"],
@@ -2264,7 +2258,7 @@ fn named_presets_and_mixed_rate_sweeps_match_independent_renders() {
     ] {
         fail(d, &[&args[..], &extra[..]].concat());
     }
-    assert_eq!(wave, fs::read(file).unwrap());
+    assert_eq!(mud, fs::read(file).unwrap());
     assert_eq!(fs::read_to_string(d.join("bank.json")).unwrap(), bank);
     fail(
         d,
@@ -2385,15 +2379,14 @@ fn stereo_spectra_preserve_cancellation_and_keep_reference_bins_aligned() {
 fn compact_snapshot_preserves_css_size_and_can_skip_image_io() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
-    fs::write(d.join("Fx.wave"), PLUGIN).unwrap();
+    fs::write(d.join("Fx.mud"), PLUGIN).unwrap();
     fs::write(
         d.join("check.js"),
         "return [innerWidth, innerHeight, devicePixelRatio]",
     )
     .unwrap();
     let base = [
-        "snapshot", "Fx.wave", "--width", "641", "--height", "409", "--script", "check.js",
-        "--full",
+        "snapshot", "Fx.mud", "--width", "641", "--height", "409", "--script", "check.js", "--full",
     ];
     let facts = ok(d, &[&base[..], &["--no-image"]].concat());
     assert!(facts.get("screenshot").is_none() && facts.get("output").is_none());
@@ -2405,10 +2398,10 @@ fn compact_snapshot_preserves_css_size_and_can_skip_image_io() {
     assert_eq!(result["screenshot"]["height"], 409);
     let png = fs::read(d.join("out/editor.png")).unwrap();
     assert_eq!(&png[16..20], 641u32.to_be_bytes());
-    fail(d, &["snapshot", "Fx.wave", "--scale", "3"]);
+    fail(d, &["snapshot", "Fx.mud", "--scale", "3"]);
     fail(
         d,
-        &["snapshot", "Fx.wave", "--no-image", "--out", "unused.png"],
+        &["snapshot", "Fx.mud", "--no-image", "--out", "unused.png"],
     );
     assert!(!d.join("unused.png").exists());
 }
@@ -2418,22 +2411,22 @@ fn installed_guide_answers_without_opening_pages_or_generated_code() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     for (term, answer) in [
-        ("Wave.onSpectrum", "2,049 bins"),
-        ("meter", "Wave.onSpectrum"),
+        ("MUD.onSpectrum", "2,049 bins"),
+        ("meter", "MUD.onSpectrum"),
         ("scope", "mono trace"),
         ("analysis", "lufs"),
         ("air", "--bands"),
         ("tests", "--case"),
-        ("Wave.set", "clamps"),
-        ("knob", "Wave.drag"),
-        ("Wave.drag", "double-click"),
-        ("WavePlayer", "p.select"),
-        ("bridge", "Wave.d.ts"),
+        ("MUD.set", "clamps"),
+        ("knob", "MUD.drag"),
+        ("MUD.drag", "double-click"),
+        ("MUDPlayer", "p.select"),
+        ("bridge", "MUD.d.ts"),
         ("outside_db", "Hann"),
         ("mono", "worst_mono"),
         ("export", "Blob"),
         ("pointer", "PointerEvent"),
-        ("Wave.values", "same live object"),
+        ("MUD.values", "same live object"),
         ("side_peak", "1.77:width=0"),
         ("preset", "bank.json"),
         ("attack", "--window"),
@@ -2441,7 +2434,7 @@ fn installed_guide_answers_without_opening_pages_or_generated_code() {
         ("bpm", "quarter-note"),
         ("loudness", "lufs"),
         ("response", "group_delay_samples"),
-        ("inspect", "wave inspect FILE"),
+        ("inspect", "mud inspect FILE"),
         ("feedback", "write(memory"),
         ("truepeak", "true_peak_dbtp"),
         ("highpass", "output = high;"),
@@ -2462,7 +2455,7 @@ fn installed_guide_answers_without_opening_pages_or_generated_code() {
         assert!(obj.get("truncated").is_none());
     }
     assert!(plain(d, &["describe", "ui"]).contains("--out"));
-    fail(d, &["guide", "not-a-wave-question"]);
+    fail(d, &["guide", "not-a-mud-question"]);
     assert_eq!(fs::read_dir(d).unwrap().count(), 0);
 }
 
@@ -2674,7 +2667,7 @@ fn peak_case_replays_through_the_public_render_interface() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
     fs::write(
-        d.join("Edge.wave"),
+        d.join("Edge.mud"),
         r#"plugin Edge "Edg1" {
         oversample 4;
         param amount: Float = 1 in 0..3 smooth 2ms;
@@ -2683,7 +2676,7 @@ fn peak_case_replays_through_the_public_render_interface() {
     }"#,
     )
     .unwrap();
-    let suite = ok(d, &["test", "Edge.wave", "--out", "worst.wav", "--full"]);
+    let suite = ok(d, &["test", "Edge.mud", "--out", "worst.wav", "--full"]);
     let stress = &suite["stress"];
     assert_eq!(suite["checks"], 36);
     let key = stress["case"].as_str().unwrap();
@@ -2691,7 +2684,7 @@ fn peak_case_replays_through_the_public_render_interface() {
         d,
         &[
             "test",
-            "Edge.wave",
+            "Edge.mud",
             "--replay",
             key,
             "--out",
@@ -2706,7 +2699,7 @@ fn peak_case_replays_through_the_public_render_interface() {
     let at = stress["change_frame"].as_f64().unwrap() / rate;
     let command = vec![
         "render".into(),
-        "Edge.wave".into(),
+        "Edge.mud".into(),
         "--signal".into(),
         stress["signal"].as_str().unwrap().to_string(),
         "--amp".into(),
@@ -2755,21 +2748,14 @@ fn peak_case_replays_through_the_public_render_interface() {
     for key in ["48000/1", "1000/31", "48000/abc", "0", "48000/99999"] {
         fail(
             d,
-            &[
-                "test",
-                "Edge.wave",
-                "--replay",
-                key,
-                "--out",
-                "explicit.wav",
-            ],
+            &["test", "Edge.mud", "--replay", key, "--out", "explicit.wav"],
         );
     }
     assert!(fs::read(d.join("explicit.wav")).unwrap() == expected);
     fs::write(d.join("Edge.test.json"), "not a suite").unwrap();
-    fail(d, &["test", "Edge.wave", "--out", "failure.wav"]);
+    fail(d, &["test", "Edge.mud", "--out", "failure.wav"]);
     assert!(!d.join("failure.wav").exists());
-    let isolated = ok(d, &["test", "Edge.wave", "--replay", "48000/31"]);
+    let isolated = ok(d, &["test", "Edge.mud", "--replay", "48000/31"]);
     assert_eq!(isolated["stress"]["case"], "48000/31");
 }
 
@@ -2777,7 +2763,7 @@ fn peak_case_replays_through_the_public_render_interface() {
 fn named_case_is_the_same_check_and_audio_as_a_complete_run() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
-    fs::write(d.join("Trim.wave"), include_str!("../examples/Trim.wave")).unwrap();
+    fs::write(d.join("Trim.mud"), include_str!("../examples/Trim.mud")).unwrap();
     let cases = json!([
         {"name":"steady level","signal":"sine","freq":997,"seconds":1.2,
             "set":["trim=-6"], "expect":{"faults":[0,0],"peak_dbfs":[-12.03,-12.01],"latency_samples":[0,0],
@@ -2786,13 +2772,13 @@ fn named_case_is_the_same_check_and_audio_as_a_complete_run() {
         {"name":"zero","signal":"silence","expect":{"faults":[0,0]}}
     ]);
     fs::write(d.join("Trim.test.json"), cases.to_string()).unwrap();
-    let suite = ok(d, &["test", "Trim.wave", "--full"]);
+    let suite = ok(d, &["test", "Trim.mud", "--full"]);
     assert_eq!(suite["checks"], 38);
     let named = ok(
         d,
         &[
             "test",
-            "Trim.wave",
+            "Trim.mud",
             "--case",
             "steady level",
             "--out",
@@ -2806,13 +2792,13 @@ fn named_case_is_the_same_check_and_audio_as_a_complete_run() {
     assert!(named.get("stress").is_none());
     assert_eq!(named["cases"][0], suite["cases"][0]);
     assert_eq!(named["cases"].as_array().unwrap().len(), 1);
-    let text = plain(d, &["test", "Trim.wave", "--case", "zero"]);
+    let text = plain(d, &["test", "Trim.mud", "--case", "zero"]);
     assert!(text.contains("zero") && text.contains("1 named") && !text.contains("stress"));
     ok(
         d,
         &[
             "render",
-            "Trim.wave",
+            "Trim.mud",
             "--freq",
             "997",
             "--signal",
@@ -2850,11 +2836,11 @@ fn named_case_is_the_same_check_and_audio_as_a_complete_run() {
 fn a_named_check_must_exist_pass_and_be_unique_before_publication() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
-    fs::write(d.join("Trim.wave"), include_str!("../examples/Trim.wave")).unwrap();
+    fs::write(d.join("Trim.mud"), include_str!("../examples/Trim.mud")).unwrap();
     fs::write(d.join("keep.wav"), "original").unwrap();
     let item = json!({"name":"quiet","signal":"silence","expect":{"faults":[0,0]}});
     let loud = json!({"name":"too loud","signal":"sine","expect":{"peak":[0,0]}});
-    let args = ["test", "Trim.wave", "--case", "quiet", "--out", "keep.wav"];
+    let args = ["test", "Trim.mud", "--case", "quiet", "--out", "keep.wav"];
     fail(d, &args);
     for suite in [json!([]), json!([loud]), json!([item, item])] {
         fs::write(d.join("Trim.test.json"), suite.to_string()).unwrap();
@@ -2866,7 +2852,7 @@ fn a_named_check_must_exist_pass_and_be_unique_before_publication() {
         d,
         &[
             "test",
-            "Trim.wave",
+            "Trim.mud",
             "--suite",
             "other.json",
             "--case",
@@ -2878,7 +2864,7 @@ fn a_named_check_must_exist_pass_and_be_unique_before_publication() {
         d,
         &[
             "test",
-            "Trim.wave",
+            "Trim.mud",
             "--suite",
             "other.json",
             "--case",
@@ -2890,14 +2876,7 @@ fn a_named_check_must_exist_pass_and_be_unique_before_publication() {
     fail(
         d,
         &[
-            "test",
-            "Trim.wave",
-            "--case",
-            "quiet",
-            "--replay",
-            "48000/31",
-            "--out",
-            "keep.wav",
+            "test", "Trim.mud", "--case", "quiet", "--replay", "48000/31", "--out", "keep.wav",
         ],
     );
     assert_eq!(fs::read(d.join("keep.wav")).unwrap(), b"original");
@@ -2908,7 +2887,7 @@ fn interval_assertions_find_a_one_sample_stereo_leak_and_keep_the_same_bounce() 
     let folder = tempfile::tempdir().unwrap();
     let d = folder.path();
     fs::write(
-        d.join("Leak.wave"),
+        d.join("Leak.mud"),
         r#"
         plugin Leak "Wlek" {
             param width: Float = 0 in 0..1;
@@ -2933,7 +2912,7 @@ fn interval_assertions_find_a_one_sample_stereo_leak_and_keep_the_same_bounce() 
         d,
         &[
             "test",
-            "Leak.wave",
+            "Leak.mud",
             "--case",
             "pulse",
             "--out",
@@ -2953,7 +2932,7 @@ fn interval_assertions_find_a_one_sample_stereo_leak_and_keep_the_same_bounce() 
     assert_eq!(windows[1]["values"]["side_peak"], check["side_peak"]);
     tests[0]["windows"][1]["expect"]["side_peak"] = json!([0, 0]);
     fs::write(&suite, tests.to_string()).unwrap();
-    let failure = fail(d, &["test", "Leak.wave", "--case", "pulse"]);
+    let failure = fail(d, &["test", "Leak.mud", "--case", "pulse"]);
     assert!(
         failure["message"]
             .as_str()
@@ -2963,13 +2942,13 @@ fn interval_assertions_find_a_one_sample_stereo_leak_and_keep_the_same_bounce() 
     tests[0]["windows"][1]["expect"]["side_peak"] = json!([1e-9, 1]);
     fs::write(&suite, tests.to_string()).unwrap();
     assert!(check["side_rms"].as_f64().unwrap() < check["side_peak"].as_f64().unwrap() / 100.);
-    let full = ok(d, &["test", "Leak.wave", "--full"]);
+    let full = ok(d, &["test", "Leak.mud", "--full"]);
     assert_eq!(full["cases"], named["cases"]);
     tests[0]["windows"][0]["end"] = json!(after);
     fs::write(&suite, tests.to_string()).unwrap();
     let err = fail(
         d,
-        &["test", "Leak.wave", "--case", "pulse", "--out", "bad.wav"],
+        &["test", "Leak.mud", "--case", "pulse", "--out", "bad.wav"],
     );
     let msg = err["message"].as_str().unwrap();
     assert!(
@@ -2985,9 +2964,9 @@ fn interval_assertions_find_a_one_sample_stereo_leak_and_keep_the_same_bounce() 
 fn interval_assertions_reject_empty_or_misleading_bounds() {
     let folder = tempfile::tempdir().unwrap();
     let d = folder.path();
-    fs::write(d.join("Trim.wave"), include_str!("../examples/Trim.wave")).unwrap();
+    fs::write(d.join("Trim.mud"), include_str!("../examples/Trim.mud")).unwrap();
     let window = json!({"start":0.2,"end":0.4,"expect":{"peak":[0,1]}});
-    let args = ["test", "Trim.wave", "--case", "bad"];
+    let args = ["test", "Trim.mud", "--case", "bad"];
     for (windows, reason) in [
         (json!([]), "no assertions"),
         (json!([{"start":0,"end":0.4,"expect":{}}]), "no assertions"),
@@ -3067,7 +3046,7 @@ fn decimal_half_frames_align_measurement_automation_and_audio() {
     assert!((measured["windows.0.a.peak_dbfs"].as_f64().unwrap() + 6.020599913).abs() < 1e-8);
 
     fs::write(
-        d.join("Edge.wave"),
+        d.join("Edge.mud"),
         r#"plugin Edge "Wedg" {
         param gate: Float = 0 in 0..1;
         process { output = gate; }
@@ -3086,7 +3065,7 @@ fn decimal_half_frames_align_measurement_automation_and_audio() {
             d,
             &[
                 "render",
-                "Edge.wave",
+                "Edge.mud",
                 "--seconds",
                 "0.2",
                 "--rate",
@@ -3113,7 +3092,7 @@ fn decimal_half_frames_align_measurement_automation_and_audio() {
             .to_string(),
         )
         .unwrap();
-        let result = ok(d, &["test", "Edge.wave", "--case", "edge", "--full"]);
+        let result = ok(d, &["test", "Edge.mud", "--case", "edge", "--full"]);
         assert_eq!(result["cases"][0]["windows"][1]["start_frame"], frame);
         for cmd in ["listen", "focus"] {
             let file = format!("{cmd}.wav");
@@ -3145,7 +3124,7 @@ fn opt_in_libraries_share_a_single_editor_and_restore_scoped_patches() {
         root,
         &[
             "snapshot",
-            "examples/Workshop.wave",
+            "examples/Workshop.mud",
             "--script",
             "tests/fixtures/workshop.js",
             "--fields",
@@ -3160,7 +3139,7 @@ fn sidechain_is_separate_from_main_input_and_padded_with_silence() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
     fs::write(
-        d.join("Key.wave"),
+        d.join("Key.mud"),
         r#"plugin Key "Wkey" { process { output = sidechain; } }"#,
     )
     .unwrap();
@@ -3181,7 +3160,7 @@ fn sidechain_is_separate_from_main_input_and_padded_with_silence() {
         d,
         &[
             "render",
-            "Key.wave",
+            "Key.mud",
             "--signal",
             "silence",
             "--seconds",
@@ -3209,7 +3188,7 @@ fn sidechain_is_separate_from_main_input_and_padded_with_silence() {
         d,
         &[
             "render",
-            "Key.wave",
+            "Key.mud",
             "--input",
             "buf.wav",
             "--offset",

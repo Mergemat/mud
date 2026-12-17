@@ -1,11 +1,11 @@
 //! A harmless channel read forces ordinary two-lane execution. Compare that
 //! reference with the linked path across resets, switches and hostile inputs.
+use mud::compiler::{compile, compile_str};
 use std::{fs, path::Path, process::Command};
-use wave::compiler::{compile, compile_str};
 
 #[test]
 fn only_proven_symmetric_masks_are_shared() {
-    let lumen = compile(Path::new("examples/Lumen.wave")).unwrap();
+    let lumen = compile(Path::new("examples/Lumen.mud")).unwrap();
     assert!(lumen.header.contains("forwardMask(Stereo)"));
     let patch = r#"plugin Link "Lnks" {
         state s = 0;
@@ -202,13 +202,13 @@ fn generated_kernels_match_separate_channels_bit_for_bit() {
             let file = format!("{name}{suffix}.hpp");
             fs::write(tmp.path().join(&file), header).unwrap();
             driver.push_str(&format!(
-                "#define wave {name}{suffix}\n#include \"{file}\"\n#undef wave\n"
+                "#define mud {name}{suffix}\n#include \"{file}\"\n#undef mud\n"
             ));
         }
     }
     driver.push_str(DRIVER);
     fs::write(tmp.path().join("main.cpp"), driver).unwrap();
-    let cxx = std::env::var_os("WAVE_CXX").unwrap_or_else(|| "clang++".into());
+    let cxx = std::env::var_os("MUD_CXX").unwrap_or_else(|| "clang++".into());
     let exe = tmp.path().join("linked");
     let mut cc = Command::new(cxx);
     cc.current_dir(tmp.path()).args([
@@ -221,7 +221,7 @@ fn generated_kernels_match_separate_channels_bit_for_bit() {
         "-fno-trapping-math",
         "-ffp-contract=on",
     ]);
-    if std::env::var_os("WAVE_SANITIZE").is_some() {
+    if std::env::var_os("MUD_SANITIZE").is_some() {
         cc.args([
             "-fsanitize=address,undefined,float-cast-overflow",
             "-fno-sanitize-recover=all",

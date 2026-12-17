@@ -58,9 +58,9 @@ class RegistrationTests(unittest.TestCase):
             self.assertFalse(self.destination.exists())
 
     def test_registered_parity_uses_the_selected_release(self):
-        executable = self.root / "standalone bin/wave"
+        executable = self.root / "standalone bin/mud"
         registration.check(self.out, False, False, "Lumen", executable)
-        self.assertEqual(self.commands[2][1:], ["--plugin", "Lumen", "--wave", executable])
+        self.assertEqual(self.commands[2][1:], ["--plugin", "Lumen", "--mud", executable])
 
     def test_existing_copy_is_preserved_and_conflicting_copy_refused(self):
         component = self.destination / "Lumen.component"

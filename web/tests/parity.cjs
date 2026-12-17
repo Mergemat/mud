@@ -30,7 +30,7 @@ const bpm = Number(html.match(/<script id="loop"[^>]*data-bpm="([0-9.]+)"/)[1]);
 if (name === 'Pulse') assert.equal(bpm, 96);
 k.setTempo(bpm);
 assert.equal(k.latencySamples(), latency_samples);
-const Engine = vm.runInNewContext(embedded('engine') + '\nWaveEngine', { WebAssembly });
+const Engine = vm.runInNewContext(embedded('engine') + '\nMUDEngine', { WebAssembly });
 const memory = k.memory.buffer;
 const left = new Float32Array(memory, k.left(), k.blockSize());
 const right = new Float32Array(memory, k.right(), k.blockSize());

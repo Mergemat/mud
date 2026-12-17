@@ -1,4 +1,4 @@
-"""Optional official Python MCP SDK test. Run with --live ./wave for native DSP."""
+"""Optional official Python MCP SDK test. Run with --live ./mud for native DSP."""
 
 import argparse
 import asyncio
@@ -37,8 +37,8 @@ async def exercise(client, root, live, all_tools):
     if all_tools:
         assert len(tools) == 24
     else:
-        assert set(tools) == {"wave_inspect", "wave_audition", "wave_probe", "wave_listen",
-                              "wave_test", "wave_skill"}
+        assert set(tools) == {"mud_inspect", "mud_audition", "mud_probe", "mud_listen",
+                              "mud_test", "mud_skill"}
     for tool in tools.values():
         jsonschema.Draft202012Validator.check_schema(tool["inputSchema"])
         if all_tools:
@@ -47,7 +47,7 @@ async def exercise(client, root, live, all_tools):
     plots = {}
 
     async def call(short, failure=False, **args):
-        name = "wave_" + short
+        name = "mud_" + short
         tool = tools[name]
         jsonschema.validate(args, tool["inputSchema"])
         result = (await client.call_tool(name, args)).model_dump(by_alias=True, exclude_none=True)
@@ -65,7 +65,7 @@ async def exercise(client, root, live, all_tools):
             text, image = result["content"]
             meta = decode_png(image)
             assert meta == data["plot"]
-            assert ".wave-" not in text["text"]
+            assert ".mud-" not in text["text"]
             if live:
                 assert meta["width"] == 1200
                 if short in ("audition", "compare"):
@@ -109,7 +109,7 @@ async def exercise(client, root, live, all_tools):
             assert len(result["content"]) == 1, short
         return data
 
-    plugin = "Probe.wave"
+    plugin = "Probe.mud"
     inline = await call("inspect", source=PROBE)
     meta = await call("inspect", path=plugin)
     for result in (meta, inline):
@@ -124,8 +124,8 @@ async def exercise(client, root, live, all_tools):
     if live and not all_tools:
         declarations = "".join(f"param p{i}: Float = 0.5 in 0..1 smooth {i+1}ms;\n" for i in range(24))
         many = 'plugin Many "Wmny" {\n' + declarations + 'process { output = input * p0; } }'
-        (root / "Many.wave").write_text(many)
-        for target in (dict(source=many), dict(path="Many.wave")):
+        (root / "Many.mud").write_text(many)
+        for target in (dict(source=many), dict(path="Many.mud")):
             limited = await call("inspect", **target)
             assert limited["truncated"] and "offset" in limited["hint"]
             assert limited["param_count"] == 24 and limited["symbol_count"] == 25
@@ -140,7 +140,7 @@ async def exercise(client, root, live, all_tools):
     symbol = await call("inspect", path=plugin, symbol="level")
     assert "audio" in await call("skill", topic="host")
     if live:
-        guide = await call("skill", topic="Wave.onSpectrum")
+        guide = await call("skill", topic="MUD.onSpectrum")
         assert guide["source"] == "views.md" and "2,049 bins" in guide["text"]
     checked = await call("test", path=plugin)
     key = checked["stress"]["case"]
@@ -202,7 +202,7 @@ async def exercise(client, root, live, all_tools):
                            bpm=85, at=[{"seconds": 0.02, "id": "@bpm", "value": 90}])
         assert saved["dir"] == "pass" and (root / "pass/wet.wav").is_file()
         await call("listen", path="pass/wet.wav", seconds=0.05)
-        await call("audition", path="Spectral.wave", signal="sine", seconds=0.1, preview="audio")
+        await call("audition", path="Spectral.mud", signal="sine", seconds=0.1, preview="audio")
         await call("audition", path=plugin, input="pass/dry.wav", preview="plot")
         if live:
             assert saved["bpm"] == 85
@@ -218,7 +218,7 @@ async def exercise(client, root, live, all_tools):
     assert "--against" in [item["name"] for item in details["arguments"]]
     await call("check", path=plugin)
     await call("check", source=PROBE)
-    error = (await call("check", path="bad.wave", failure=True))["error"]
+    error = (await call("check", path="bad.mud", failure=True))["error"]
     assert error["line"] > 0 and error["column"] > 0
     await call("symbols", path=plugin, query="lev")
     await call("graph", path=plugin)
@@ -231,7 +231,7 @@ async def exercise(client, root, live, all_tools):
                at=[{"seconds": 0.05, "id": "level", "value": 0.25}])
     assert (root / wet).is_file() and render["output"] == wet
     await call("listen", path=wet, seconds=0.05)
-    aligned = await call("render", path="Spectral.wave", input=dry, align=True, out="audio/aligned.wav")
+    aligned = await call("render", path="Spectral.mud", input=dry, align=True, out="audio/aligned.wav")
     assert aligned["aligned"] is True and aligned["latency_samples"] == 128
     if live:
         raw = await call("compare", a=dry, b="audio/aligned.wav", fields=["correlation"])
@@ -243,14 +243,14 @@ async def exercise(client, root, live, all_tools):
     band = await call("focus", path=wet, offset=0.02, seconds=0.05,
                       low=400, high=2000, preview="plot")
     assert abs(band["energy_share"] - 1.) < 1e-4
-    review = await call("audition", path="Spectral.wave", input=dry, preview="audio")
+    review = await call("audition", path="Spectral.mud", input=dry, preview="audio")
     assert "dir" not in review and "files" not in review and review["aligned"]
     assert review["audio"]["each_frames"] == 4800 and not review["audio"]["truncated"]
     if live:
         assert review["latency_samples"] == 128 and review["faults"] == 0
         assert math.isclose(review["compare"]["spectral_change"]["rms_delta_db"], -6.0206, abs_tol=1e-5)
     # Native clip duration exceeds the cap at high rates. Retain equal excerpts.
-    fast = await call("audition", path="Spectral.wave", signal="sine", rate=192000,
+    fast = await call("audition", path="Spectral.mud", signal="sine", rate=192000,
                       seconds=1.4, preview="audio")
     assert fast["audio"]["frames"] == 96000 and fast["audio"]["each_frames"] == 38400
     assert fast["audio"]["truncated"] and fast["audio"]["gap_frames"] == 19200
@@ -371,7 +371,7 @@ async def exercise(client, root, live, all_tools):
                         fields=["rows.0.peak", "rows.1.peak"])
     assert values == {"ok": True, "rows.0.peak": 0.125, "rows.1.peak": 0.25}
     assert len(plots) == 11
-    assert not list(root.rglob("*.png")) and not list(root.glob(".wave-*"))
+    assert not list(root.rglob("*.png")) and not list(root.glob(".mud-*"))
     saved = await call("focus", path=wet, out="audio/band.wav", low=500, high=1500)
     assert saved["output"] == "audio/band.wav" and (root / saved["output"]).is_file()
     await call("focus", path=wet, out="audio/band.wav", failure=True)
@@ -410,10 +410,10 @@ async def exercise(client, root, live, all_tools):
         assert cells["points"][0]["covered"]
         assert math.isclose(response["magnitude_db"], 20 * math.log10(0.5), abs_tol=1e-5)
         assert bench["iterations"] == 100 and bench["faults"] == 0 and bench["callback_ns"]["p50"] > 0
-        (root.parent / "private.wave").write_text("state hidden = 0;")
-        (root / "include.wave").symlink_to(root.parent / "private.wave")
-        (root / "unsafe.wave").write_text(PROBE.replace("process {", 'include "include.wave"; process {'))
-        await call("check", path="unsafe.wave", failure=True)
+        (root.parent / "private.mud").write_text("state hidden = 0;")
+        (root / "include.mud").symlink_to(root.parent / "private.mud")
+        (root / "unsafe.mud").write_text(PROBE.replace("process {", 'include "include.mud"; process {'))
+        await call("check", path="unsafe.mud", failure=True)
         print(f"Native peak {stats['peak']}, measured {spectrum['peak_hz']:.4f} Hz, "
               f"gain {response['magnitude_db']:.4f} dB, zero render/benchmark faults.")
     return len(tested)
@@ -421,7 +421,7 @@ async def exercise(client, root, live, all_tools):
 
 async def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--live", metavar="WAVE", help="Use a Wave launcher or binary instead of the fixture.")
+    parser.add_argument("--live", metavar="MUD", help="Use a MUD launcher or binary instead of the fixture.")
     args = parser.parse_args()
     for all_tools in (False, True):
         with workspace(args.live, all_tools=all_tools) as (root, command, env):

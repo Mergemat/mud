@@ -1,7 +1,7 @@
 # Can an agent ship a plugin from an empty folder?
 
 Thirty independent T3 Code runs produced thirty effects. Each author got a
-new project directory, an installed `wave`, a local link to the public
+new project directory, an installed `mud`, a local link to the public
 authoring instructions and one request. There was no starter skin, example
 project, implementation checkout or private design brief in those folders.
 
@@ -60,7 +60,7 @@ programs in the same shell invocation. Commands are counted separately.
 Media events and embedded binary data are excluded. A call can contain
 several commands. A failed call means its recorded shell status was
 unsuccessful. A render time is the first completed, successful shell event
-mentioning `render` or `audition` with a Wave source. The shell event
+mentioning `render` or `audition` with a MUD source. The shell event
 can include more work. These numbers omit the model's messages, internal
 processing, images, caching and compaction. Only provider telemetry could
 establish the actual billed token count.
@@ -73,15 +73,15 @@ stdout and stderr. They exclude command text and attached media.
 
 | Shell input | Events | Total tokens | Median per reply | Maximum |
 | --- | ---: | ---: | ---: | ---: |
-| One direct Wave invocation | 85 | 7,897 | 28 | 436 |
-| Several direct Wave invocations | 108 | 59,337 | 434.5 | 2,034 |
-| Other shell text mentioning a Wave command | 1,169 | 892,004 | 467 | 22,253 |
+| One direct MUD invocation | 85 | 7,897 | 28 | 436 |
+| Several direct MUD invocations | 108 | 59,337 | 434.5 | 2,034 |
+| Other shell text mentioning a MUD command | 1,169 | 892,004 | 467 | 22,253 |
 | Other shell text | 495 | 326,703 | 29 | 9,128 |
 
 [Classification](../verification/trials/replies.py) accepts a literal
-`wave` command or a list joined with `;` or `&&`. It puts scripts, pipes,
+`mud` command or a list joined with `;` or `&&`. It puts scripts, pipes,
 redirections, command substitutions and uncertain cases in the last two
-categories. A script can mention Wave without invoking it. Output from
+categories. A script can mention MUD without invoking it. Output from
 a mixed call cannot reliably be apportioned to the commands inside it.
 Of the 85 direct calls, 67 were `snapshot` or `listen`. For a broader
 set of standalone measurements see [the CLI audit](CONTEXT.md).
@@ -105,11 +105,11 @@ do not estimate savings from changing the guide.
 In the first group, two authors read files from the installed runtime.
 Across all six assisted runs, five mentioned generated C++ headers and
 all six printed part of the generated editor bridge. The later 24 runs
-had no observed path matches for Wave's repository, installed
+had no observed path matches for MUD's repository, installed
 implementation or generated headers. **Nine still printed bridge code.**
 That includes delay authors whose later recollection omitted the read.
 An earlier count of seven used two fixed markers. It missed partial
-extracts of `Wave.drag`, so the [scorer](../verification/trials/measure.py)
+extracts of `MUD.drag`, so the [scorer](../verification/trials/measure.py)
 now recognizes either marker or two distinct lines of 32–500 characters
 unique to the editor or player source. It decodes HTML entities and strips
 search line numbers. A match shows that code appeared in shell output.
@@ -122,15 +122,15 @@ verification below ran on all thirty regardless of the authors' claims.
 
 | Friction in the command record | Current public operation |
 | --- | --- |
-| Reading bundled JS to discover callbacks | `wave guide controls`, `wave guide player-state` and the [typed interface](CONTEXT.md) |
-| Decoding a player by hand to save a render | Save WAV and `wave validate … --web … --play` |
-| Adding silence to hear late echoes | `wave render … --tail 32 --trim-tail -100` or the [offline player API](WEB.md) |
-| Rebuilding a playback clock | `wave guide timeline` and replay at a chosen time |
-| Reopening an editor for each size | `wave snapshot … --sizes 390x690,568x320,900x560 --canvas` |
+| Reading bundled JS to discover callbacks | `mud guide controls`, `mud guide player-state` and the [typed interface](CONTEXT.md) |
+| Decoding a player by hand to save a render | Save WAV and `mud validate … --web … --play` |
+| Adding silence to hear late echoes | `mud render … --tail 32 --trim-tail -100` or the [offline player API](WEB.md) |
+| Rebuilding a playback clock | `mud guide timeline` and replay at a chosen time |
+| Reopening an editor for each size | `mud snapshot … --sizes 390x690,568x320,900x560 --canvas` |
 | Guessing how much of a long response to read | `--fields`, `--save` and an explicit `--budget` when using `--full` |
 
 See [the context audit](CONTEXT.md) for measurements of public commands
-in isolation. Use `wave guide` to discover topics on an installed version.
+in isolation. Use `mud guide` to discover topics on an installed version.
 
 ## How we checked the answers
 
@@ -171,7 +171,7 @@ against trusting a summary or an author's impression.
 2. A moving delay exposed an FFT edge-bin discrepancy. The 380–500 Hz
    mask includes 500 Hz. One window gave −48.74 dB outside that band.
    A floating-point endpoint error in a reference script gave −46.21 dB.
-   An independent bin-index calculation agreed with Wave to within
+   An independent bin-index calculation agreed with MUD to within
    `3e-13` dB across five windows.
 3. Wisp's Glass steps setting lost 0.41 dB when folded to mono over a
    whole track, yet 5.96 dB at 7.4–7.5 seconds. The worst window matched
@@ -188,11 +188,11 @@ executable, identified by hash.
 Names repeated even when the DSP was different. The [pairwise audit](../reports/identities.json)
 matched all 30 sources to their packaged AU subtypes, VST3 class IDs and
 macOS bundle IDs. There were 24 distinct IDs per plugin format and 23
-bundle IDs after folding case. The new `wave check A.wave B.wave`
+bundle IDs after folding case. The new `mud check A.mud B.mud`
 caught all eight conflicting pairs out of 435, including one pair whose
 explicit codes differed only in case.
 
-Earlier versions derived a code from the name. `wave new` now writes a
+Earlier versions derived a code from the name. `mud new` now writes a
 fresh code once. Two new projects named Wisp built to distinct host IDs
 and passed native validation. Building the second over the first was
 refused. The first then passed validation again. This is a check of one
@@ -202,18 +202,18 @@ either test AU.
 
 ## Repeat on a new project
 
-Start in an empty directory outside Wave with the CLI on `PATH`. Give a
+Start in an empty directory outside MUD with the CLI on `PATH`. Give a
 fresh author only a link to [the skill](../guide/SKILL.md) and one request.
 Capture the output before asking what took time. Ask specifically about
 the first sound, workarounds, missing measurements and the largest replies.
 Compare those answers with the command log.
 
-For a trusted trial with one self-contained `.wave` file, a local HTML view
+For a trusted trial with one self-contained `.mud` file, a local HTML view
 and the companion tests, run the tester from the toolchain checkout.
 
 ```sh
 python3 -B verification/trials/verify.py /path/to/author/project \
-  --wave "$(command -v wave)" --result out/trial.json --rebuild out/fresh-trial
+  --mud "$(command -v mud)" --result out/trial.json --rebuild out/fresh-trial
 ```
 
 For custom playback, add `--transport Controls.html` and one `--input

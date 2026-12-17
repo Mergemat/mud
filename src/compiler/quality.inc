@@ -36,11 +36,11 @@ private:
     } paths[2];
     double rate = 0;
     unsigned cursor = 0;
-#ifdef WAVE_AUX_INPUT
+#ifdef MUD_AUX_INPUT
     const float* side[2] {};
     float sideHistory[2][128] {};
 #endif
-#ifdef WAVE_MIDI_INPUT
+#ifdef MUD_MIDI_INPUT
     float midi[256] {};
 #endif
     float history[2][128] {};
@@ -54,7 +54,7 @@ private:
     }
 
 public:
-#ifdef WAVE_AUX_INPUT
+#ifdef MUD_AUX_INPUT
     void advanceSidechain(int frames) noexcept {
         for (auto& ptr : side) if (ptr) ptr += frames;
     }
@@ -62,7 +62,7 @@ public:
         side[0] = l; side[1] = r ? r : l;
     }
 #endif
-#ifdef WAVE_MIDI_INPUT
+#ifdef MUD_MIDI_INPUT
     void setMidi(int index, float value) noexcept {
         if (index < 0 || index >= 256 || !std::isfinite(value)) return;
         midi[index] = std::clamp(value,0.f,1.f);
@@ -81,11 +81,11 @@ public:
         faults = cursor = 0;
         active = progress = lastTap = -1;
         std::memset(history, 0, sizeof(history));
-#ifdef WAVE_AUX_INPUT
+#ifdef MUD_AUX_INPUT
         std::memset(sideHistory, 0, sizeof(sideHistory));
         setSidechain(nullptr, nullptr);
 #endif
-#ifdef WAVE_MIDI_INPUT
+#ifdef MUD_MIDI_INPUT
         std::memset(midi, 0, sizeof(midi));
 #endif
     }
@@ -107,11 +107,11 @@ public:
         if (active < 0) {
             active = 0;
             paths[0].start(rate, target);
-#ifdef WAVE_MIDI_INPUT
+#ifdef MUD_MIDI_INPUT
             std::memcpy(paths[0].dsp.midi, midi, sizeof(midi));
 #endif
         }
-#ifdef WAVE_AUX_INPUT
+#ifdef MUD_AUX_INPUT
         int offset = 0;
 #endif
         while (frames > 0) {
@@ -122,11 +122,11 @@ public:
             if (progress < 0 && target != current.dsp.factor) {
                 next.start(rate, target);
                 next.dsp.resume(current.dsp);
-#ifdef WAVE_AUX_INPUT
+#ifdef MUD_AUX_INPUT
                 for (int c = 0; c < 2; ++c)
                     next.dsp.prime(c+2, sideHistory[c], cursor-next.before);
 #endif
-#ifdef WAVE_MIDI_INPUT
+#ifdef MUD_MIDI_INPUT
                 std::memcpy(next.dsp.midi, midi, sizeof(midi));
 #endif
                 for (int c = 0; c < (r ? 2 : 1); ++c)
@@ -148,7 +148,7 @@ public:
                     if (progress >= 0) incoming[c][i] = ring[(k-next.before) & 127];
                 }
             }
-#ifdef WAVE_AUX_INPUT
+#ifdef MUD_AUX_INPUT
             float first[2][chunk], second[2][chunk];
             for (int c = 0; c < 2; ++c) {
                 auto* ring = sideHistory[c];

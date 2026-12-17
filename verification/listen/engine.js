@@ -36,7 +36,7 @@ const player = (() => {
         try {
           const result = {};
           for (const name of ['Dry', ...Object.keys(release.effects).filter(n => n !== 'Trace')]) {
-            const encoded = window.waveAudio[name];
+            const encoded = window.mudAudio[name];
             const bytes = typeof Uint8Array.fromBase64 === 'function'
               ? Uint8Array.fromBase64(encoded)
               : Uint8Array.from(atob(encoded), x => x.charCodeAt(0));
@@ -52,7 +52,7 @@ const player = (() => {
           buffers = result;
           resolve();
         } catch (e) { reject(e); }
-        finally { delete window.waveAudio; script.remove(); }
+        finally { delete window.mudAudio; script.remove(); }
       };
       document.head.append(script);
     }).finally(() => { loading = null; });

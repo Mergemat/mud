@@ -119,7 +119,7 @@ fn builtin(s: &str) -> Option<(&'static str, usize)> {
 
 /// JUCE's current AU and VST3 adapters use String::hashCode with the sign
 /// bit cleared. Reject collisions before the host can silently alias controls.
-/// All Wave identifiers are ASCII, so code points equal their UTF-8 bytes.
+/// All MUD identifiers are ASCII, so code points equal their UTF-8 bytes.
 fn host_parameter_id(name: &Name) -> Result<u32> {
     let id = name
         .text

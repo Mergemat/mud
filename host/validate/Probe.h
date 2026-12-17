@@ -1,5 +1,5 @@
 #pragma once
-#if WAVE_PROBE_EDITOR
+#if MUD_PROBE_EDITOR
  #include <juce_audio_processors/juce_audio_processors.h>
 #else
  #include <juce_audio_processors_headless/juce_audio_processors_headless.h>
@@ -8,7 +8,7 @@
 #include <cmath>
 #include <stdexcept>
 
-namespace wave::probe {
+namespace mud::probe {
 using namespace juce;
 using Buffer = juce::AudioBuffer<float>;
 using Clock = std::chrono::steady_clock;
@@ -27,8 +27,8 @@ struct Error {
 };
 
 int run();
-#if WAVE_PROBE_EDITOR
+#if MUD_PROBE_EDITOR
 void inspectEditor(AudioPluginInstance&, AudioProcessorParameter*, const var& job,
                    const Buffer& input, DynamicObject& result);
 #endif
-} // namespace wave::probe
+} // namespace mud::probe

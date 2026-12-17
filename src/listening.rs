@@ -247,7 +247,7 @@ pub fn audition(r: &Render, dry: &Audio, wet: &Audio, mut report: Value) -> Resu
     let parent = audio::parent_dir(&dir);
     fs::create_dir_all(parent)?;
     let tmp = tempfile::Builder::new()
-        .prefix(".wave-pass-")
+        .prefix(".mud-pass-")
         .tempdir_in(parent)?;
     let path = |file: &str| tmp.path().join(file);
     let mut cmp = comparison(

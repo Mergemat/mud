@@ -9,7 +9,7 @@
 #include <iostream>
 #include <map>
 
-namespace wave::probe {
+namespace mud::probe {
 double elapsed(Clock::time_point start) {
     return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
 }
@@ -208,7 +208,7 @@ void validate(const var& job, DynamicObject& result) {
     const auto started = Clock::now();
     const bool isAU = job.hasProperty("factory");
     if (isAU) registerLocalAU(job);
-#if WAVE_PROBE_EDITOR
+#if MUD_PROBE_EDITOR
     AudioUnitPluginFormat au;
     VST3PluginFormat vst;
 #else
@@ -331,7 +331,7 @@ void validate(const var& job, DynamicObject& result) {
     for (int c = 0; c < 2; ++c) dry.copyFrom(c, latency, input, c, 0, frames - latency);
     Error bypassError(bypassed, dry, true);
     checkBypass(*effect, false, true);
-#if WAVE_PROBE_EDITOR
+#if MUD_PROBE_EDITOR
     open();
     AudioProcessorParameter* param = nullptr;
     if (!controls.empty()) {
@@ -363,8 +363,8 @@ int run() {
         return 1;
     }
 }
-} // namespace wave::probe
+} // namespace mud::probe
 
-#if !WAVE_PROBE_EDITOR
-int main() { return wave::probe::run(); }
+#if !MUD_PROBE_EDITOR
+int main() { return mud::probe::run(); }
 #endif

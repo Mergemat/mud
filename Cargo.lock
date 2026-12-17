@@ -1169,7 +1169,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "wave-lang"
+name = "mud-lang"
 version = "0.1.0"
 dependencies = [
  "anyhow",

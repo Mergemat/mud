@@ -1,11 +1,11 @@
 // Generated headers contain all processing logic. The driver controls callback
 // order, creates aligned and unaligned blocks, and checks every delivered sample.
-#define wave Original
+#define mud Original
 #include "old/kernel.hpp"
-#undef wave
-#define wave Updated
+#undef mud
+#define mud Updated
 #include "new/kernel.hpp"
-#undef wave
+#undef mud
 #include <array>
 #include <cstdio>
 #include <cstdlib>

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Join preserved original projects with the results from a single Wave build."""
+"""Join preserved original projects with the results from a single MUD build."""
 import argparse
 import hashlib
 import json
@@ -12,8 +12,8 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def summarize(directory, original, wave):
-    digest = hashlib.sha256(wave.read_bytes()).hexdigest()
+def summarize(directory, original, mud):
+    digest = hashlib.sha256(mud.read_bytes()).hexdigest()
     rows = []
     # Match by source digest. Never identify a project by its display name
     # or AU code. Independent agents sometimes choose identical ones.
@@ -54,7 +54,7 @@ def summarize(directory, original, wave):
             size["unlabeled"] += bool(case["unlabeled"])
             size["scrolling"] += bool(case["scroll"])
             size["incomplete"] += bool(case["omitted"])
-    return dict(schema="wave.rebuilds.v2", layout_summary=layouts, ok=True, wave_sha256=digest, projects=len(rows),
+    return dict(schema="mud.rebuilds.v2", layout_summary=layouts, ok=True, mud_sha256=digest, projects=len(rows),
                 scope="Source rebuilds, fresh default web export, native and WebKit editor checks. "
                       "Original package receipt checks separate. Shared tool and compiler caches.",
                 total={k: sum(r[k] for r in rows) for k in (
@@ -69,7 +69,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, help="Per-project rebuilt verification reports")
     parser.add_argument("--original", type=Path, default=Path("reports/trials.json"))
-    parser.add_argument("--wave", type=Path, required=True)
+    parser.add_argument("--mud", type=Path, required=True)
     args = parser.parse_args()
-    print(json.dumps(summarize(args.directory, json.loads(args.original.read_text()), args.wave),
+    print(json.dumps(summarize(args.directory, json.loads(args.original.read_text()), args.mud),
                      indent=2, allow_nan=False))

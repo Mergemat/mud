@@ -13,14 +13,14 @@ type Files = &'static [(&'static str, &'static [u8])];
 pub const SETUP: Files = files!("scripts/bootstrap.py");
 pub const MCP: Files = files!(
     "agents/mcp.py",
-    "agents/wave_tools.py",
-    "agents/wave_cli.py",
+    "agents/mud_tools.py",
+    "agents/mud_cli.py",
     "agents/wav_clip.py"
 );
 pub const LSP: Files = files!(
     "editors/lsp.py",
-    "editors/wave_index.py",
-    "editors/wave_language.py"
+    "editors/mud_index.py",
+    "editors/mud_language.py"
 );
 pub const VIEW: Files = files!(
     "ui/runner/run.sh",
@@ -54,7 +54,7 @@ pub const VALIDATE: Files = files!(
 );
 const HOST: Files = files!(
     "host/CMakeLists.txt",
-    "host/WaveHost.cpp",
+    "host/MUDHost.cpp",
     "host/Scope.hpp",
     "host/build.py",
     "host/share.py",
@@ -64,17 +64,17 @@ const HOST: Files = files!(
 );
 
 pub fn toolchain() -> Result<PathBuf> {
-    if let Some(d) = env::var_os("WAVE_TOOLS_DIR") {
+    if let Some(d) = env::var_os("MUD_TOOLS_DIR") {
         return Ok(d.into());
     }
-    if let Some(root) = env::var_os("WAVE_ROOT") {
+    if let Some(root) = env::var_os("MUD_ROOT") {
         return Ok(PathBuf::from(root).join(".tools"));
     }
-    let home = PathBuf::from(env::var_os("HOME").context("Set HOME or WAVE_TOOLS_DIR")?);
+    let home = PathBuf::from(env::var_os("HOME").context("Set HOME or MUD_TOOLS_DIR")?);
     Ok(home.join(if cfg!(target_os = "macos") {
-        "Library/Caches/wave-lang/sdk"
+        "Library/Caches/mud-lang/sdk"
     } else {
-        ".cache/wave-lang/sdk"
+        ".cache/mud-lang/sdk"
     }))
 }
 
@@ -89,7 +89,7 @@ impl Resources {
         self.base.join(path)
     }
     fn dev() -> Option<Self> {
-        env::var_os("WAVE_ROOT").map(|root| Self {
+        env::var_os("MUD_ROOT").map(|root| Self {
             base: root.into(),
             _staging: None,
             _lock: None,
@@ -166,7 +166,7 @@ impl Resources {
         let old = root.join("adapter");
         if old.exists() {
             ensure!(
-                !old.is_symlink() && old.join(".wave-staged-v1").is_file(),
+                !old.is_symlink() && old.join(".mud-staged-v1").is_file(),
                 "unrecognized contents at {}",
                 old.display()
             );
@@ -176,7 +176,7 @@ impl Resources {
             .prefix("adapter")
             .rand_bytes(0)
             .tempdir_in(&root)?;
-        File::create_new(temp.path().join(".wave-staged-v1"))?;
+        File::create_new(temp.path().join(".mud-staged-v1"))?;
         Self::write(temp.path(), HOST)?;
         Ok(Self {
             base: temp.path().to_owned(),

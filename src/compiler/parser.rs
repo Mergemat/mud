@@ -370,14 +370,11 @@ impl Parser {
                 "script" => {
                     let (text, at) = self.text()?;
                     self.expect(";")?;
-                    let path = if text.starts_with("wave:") {
-                        if !matches!(
-                            text.as_str(),
-                            "wave:presets" | "wave:compare" | "wave:history"
-                        ) {
+                    let path = if text.starts_with("mud:") {
+                        if !matches!(text.as_str(), "mud:presets" | "mud:compare" | "mud:history") {
                             return Err(at.error(
                                 "SCRIPT",
-                                "use wave:presets, wave:compare, wave:history or a local JS file",
+                                "use mud:presets, mud:compare, mud:history or a local JS file",
                             ));
                         }
                         PathBuf::from(text)

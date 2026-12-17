@@ -7,8 +7,8 @@ All signed changes are **B minus A**. The measurements use the original samples
 even when `--match` writes a gain-adjusted copy.
 
 ```sh
-./wave compare out/dry.wav out/wet.wav --json --full --fields spectral_change
-./wave compare out/dry.wav out/wet.wav --json --fields spectral_change.largest_shift,spectral_change.lag
+./mud compare out/dry.wav out/wet.wav --json --full --fields spectral_change
+./mud compare out/dry.wav out/wet.wav --json --fields spectral_change.largest_shift,spectral_change.lag
 ```
 
 ## Reading a result
@@ -48,7 +48,7 @@ Rows in `bands` use these `band` identifiers, in order. Use `low_hz` and
 | `air` | 12 kHz–Nyquist |
 
 A bin on an internal boundary goes into the higher band. The final band
-includes Nyquist. Empty ranges above Nyquist are omitted. Wave sums both
+includes Nyquist. Empty ranges above Nyquist are omitted. MUD sums both
 channels' powers, so anti-phase stereo retains its energy. A mono WAV is
 duplicated into both channels.
 

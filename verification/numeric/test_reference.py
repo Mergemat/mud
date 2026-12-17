@@ -1,4 +1,4 @@
-"""Cross-check the numerical oracles without executing or emulating Wave."""
+"""Cross-check the numerical oracles without executing or emulating MUD."""
 
 import math
 import tempfile

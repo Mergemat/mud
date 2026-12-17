@@ -119,7 +119,7 @@ pub(super) fn scan(source: &str, mut pos: Span) -> Result<Vec<Token>> {
                         ));
                     }
                 };
-                // Round to Wave's Float only after scaling seconds. Otherwise
+                // Round to MUD's Float only after scaling seconds. Otherwise
                 // 0.127s can exceed a parameter's upper bound of 127ms.
                 let invalid = |_| pos.error("NUMBER", "invalid numeric literal");
                 let value = if suffix == "s" {

@@ -2,7 +2,7 @@
 use std::{fs, process::Command};
 
 fn examples(doc: &str) -> impl Iterator<Item = &str> {
-    doc.split("```wave\n")
+    doc.split("```mud\n")
         .skip(1)
         .map(|chunk| chunk.split_once("```").unwrap().0)
 }
@@ -17,7 +17,7 @@ fn published_programs_compile() {
         ("OVERSAMPLING", include_str!("../docs/OVERSAMPLING.md")),
     ] {
         for program in examples(text) {
-            wave::compiler::compile_str(program)
+            mud::compiler::compile_str(program)
                 .unwrap_or_else(|e| panic!("{name} {} {e:?}", program.lines().next().unwrap()));
             count += 1;
         }
@@ -29,13 +29,13 @@ fn published_programs_compile() {
 fn the_specification_renders_a_filtered_repeat_at_240_ms() {
     let dir = tempfile::tempdir().unwrap();
     let source = examples(include_str!("../docs/SPEC.md")).next().unwrap();
-    fs::write(dir.path().join("Glide.wave"), source).unwrap();
+    fs::write(dir.path().join("Glide.mud"), source).unwrap();
     for rate in [44100, 48000, 96000] {
-        let result = Command::new(env!("CARGO_BIN_EXE_wave"))
+        let result = Command::new(env!("CARGO_BIN_EXE_mud"))
             .current_dir(dir.path())
             .args([
                 "render",
-                "Glide.wave",
+                "Glide.mud",
                 "--signal",
                 "impulse",
                 "--tap",

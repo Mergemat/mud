@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::Command;
 
 fn call(dir: &Path, args: &[&str], success: bool) -> Value {
-    let r = Command::new(env!("CARGO_BIN_EXE_wave"))
+    let r = Command::new(env!("CARGO_BIN_EXE_mud"))
         .current_dir(dir)
         .args(["--json", "--full"])
         .args(args)
@@ -34,7 +34,7 @@ const PATCH: &str = r#"plugin Pair "Bpst" {
 fn wav_checks_match_the_cli_comparison_at_each_window_and_channel() {
     let temp = tempfile::tempdir().unwrap();
     let d = temp.path();
-    std::fs::write(d.join("Pair.wave"), PATCH).unwrap();
+    std::fs::write(d.join("Pair.mud"), PATCH).unwrap();
     std::fs::create_dir_all(d.join("checks/audio")).unwrap();
     let dry = "checks/audio/mix.wav";
     call(
@@ -69,7 +69,7 @@ fn wav_checks_match_the_cli_comparison_at_each_window_and_channel() {
             d,
             &[
                 "test",
-                "Pair.wave",
+                "Pair.mud",
                 "--suite",
                 "checks/audio.json",
                 "--case",
@@ -159,11 +159,11 @@ fn wav_checks_match_the_cli_comparison_at_each_window_and_channel() {
 fn unsupported_or_silent_inputs_cannot_satisfy_a_gain_check() {
     let temp = tempfile::tempdir().unwrap();
     let d = temp.path();
-    std::fs::write(d.join("Pair.wave"), PATCH).unwrap();
+    std::fs::write(d.join("Pair.mud"), PATCH).unwrap();
     let band = json!({"hz":[2000,4000],"gain_db":[-100,100]});
     let run = |case: Value, reason: &str| {
         std::fs::write(d.join("Pair.test.json"), json!([case]).to_string()).unwrap();
-        let r = call(d, &["test", "Pair.wave", "--case", "bad"], false);
+        let r = call(d, &["test", "Pair.mud", "--case", "bad"], false);
         assert!(r["message"].as_str().unwrap().contains(reason), "{r}");
     };
     run(
@@ -219,13 +219,13 @@ fn unsupported_or_silent_inputs_cannot_satisfy_a_gain_check() {
         run(case, why);
     }
     std::fs::create_dir(d.join("nested")).unwrap();
-    std::fs::write(d.join("nested/Pair.wave"), PATCH).unwrap();
+    std::fs::write(d.join("nested/Pair.mud"), PATCH).unwrap();
     std::fs::write(
         d.join("nested/Pair.test.json"),
         json!([{"name":"bad","input":"../tone.wav","bands":[band]}]).to_string(),
     )
     .unwrap();
-    let bad = call(d, &["test", "nested/Pair.wave", "--case", "bad"], false);
+    let bad = call(d, &["test", "nested/Pair.mud", "--case", "bad"], false);
     assert!(
         bad["message"]
             .as_str()
@@ -238,7 +238,7 @@ fn unsupported_or_silent_inputs_cannot_satisfy_a_gain_check() {
 fn outside_power_matches_numpy_and_includes_the_exact_upper_edge() {
     let temp = tempfile::tempdir().unwrap();
     let d = temp.path();
-    std::fs::write(d.join("Pair.wave"), PATCH).unwrap();
+    std::fs::write(d.join("Pair.mud"), PATCH).unwrap();
     let suite = json!([{
         "name":"tone", "signal":"sine", "freq":440, "rate":48000, "amp":0.5, "seconds":0.8,
         "windows":[{"start":0.1, "end":0.34, "bands":[
@@ -248,7 +248,7 @@ fn outside_power_matches_numpy_and_includes_the_exact_upper_edge() {
         ]}]
     }]);
     std::fs::write(d.join("Pair.test.json"), suite.to_string()).unwrap();
-    let result = call(d, &["test", "Pair.wave", "--case", "tone"], true);
+    let result = call(d, &["test", "Pair.mud", "--case", "tone"], true);
     let case = &result["cases"][0];
     let w = &case["windows"][0];
     assert!(case.get("fft").is_none());
@@ -283,7 +283,7 @@ fn outside_power_finds_automation_on_silent_input_and_names_the_failing_window()
     let temp = tempfile::tempdir().unwrap();
     let d = temp.path();
     std::fs::write(
-        d.join("Tone.wave"),
+        d.join("Tone.mud"),
         r#"plugin Tone "Tphs" {
         param pitch: Hz = 440Hz in 100Hz..1200Hz smooth 30ms;
         process { output = 0.5 * sin(tau * phasor(pitch)); }
@@ -300,7 +300,7 @@ fn outside_power_finds_automation_on_silent_input_and_names_the_failing_window()
     }]);
     let save = |suite: &Value| std::fs::write(d.join("Tone.test.json"), suite.to_string()).unwrap();
     save(&suite);
-    let run = ["test", "Tone.wave", "--case", "pitch"];
+    let run = ["test", "Tone.mud", "--case", "pitch"];
     let result = call(d, &run, true);
     let windows = &result["cases"][0]["windows"];
     let level = |i: usize| windows[i]["bands"][0]["outside_db"].as_f64().unwrap();
@@ -310,14 +310,7 @@ fn outside_power_finds_automation_on_silent_input_and_names_the_failing_window()
     let fail = call(
         d,
         &[
-            "test",
-            "Tone.wave",
-            "--case",
-            "pitch",
-            "--budget",
-            "256",
-            "--out",
-            "bad.wav",
+            "test", "Tone.mud", "--case", "pitch", "--budget", "256", "--out", "bad.wav",
         ],
         false,
     );
@@ -380,7 +373,7 @@ fn odd_and_even_windows_share_mixed_checks_in_order_across_all_channels() {
     use std::f64::consts::TAU;
     let temp = tempfile::tempdir().unwrap();
     let d = temp.path();
-    std::fs::write(d.join("Pair.wave"), PATCH).unwrap();
+    std::fs::write(d.join("Pair.mud"), PATCH).unwrap();
     let mut wav = hound::WavWriter::create(
         d.join("stereo.wav"),
         hound::WavSpec {
@@ -414,7 +407,7 @@ fn odd_and_even_windows_share_mixed_checks_in_order_across_all_channels() {
     std::fs::write(d.join("Pair.test.json"), suite.to_string()).unwrap();
     let result = call(
         d,
-        &["test", "Pair.wave", "--case", "mix", "--out", "wet.wav"],
+        &["test", "Pair.mud", "--case", "mix", "--out", "wet.wav"],
         true,
     );
     let mut wet = hound::WavReader::open(d.join("wet.wav")).unwrap();
@@ -447,7 +440,7 @@ fn odd_and_even_windows_share_mixed_checks_in_order_across_all_channels() {
 fn outside_power_rejects_unmeasurable_windows_and_ambiguous_specs() {
     let temp = tempfile::tempdir().unwrap();
     let d = temp.path();
-    std::fs::write(d.join("Pair.wave"), PATCH).unwrap();
+    std::fs::write(d.join("Pair.mud"), PATCH).unwrap();
     let band = json!({"hz":[380,500],"outside_db":[-300,0]});
     for (change, reason) in [
         (
@@ -482,7 +475,7 @@ fn outside_power_rejects_unmeasurable_windows_and_ambiguous_specs() {
             .unwrap()
             .extend(change.as_object().unwrap().clone());
         std::fs::write(d.join("Pair.test.json"), json!([spec]).to_string()).unwrap();
-        let err = call(d, &["test", "Pair.wave", "--case", "bad"], false);
+        let err = call(d, &["test", "Pair.mud", "--case", "bad"], false);
         assert!(
             err["message"].as_str().unwrap().contains(reason),
             "{change}: {err}"
@@ -494,14 +487,14 @@ fn outside_power_rejects_unmeasurable_windows_and_ambiguous_specs() {
 fn both_band_intervals_survive_the_default_json_and_text_budgets() {
     let temp = tempfile::tempdir().unwrap();
     let d = temp.path();
-    std::fs::write(d.join("Pair.wave"), PATCH).unwrap();
+    std::fs::write(d.join("Pair.mud"), PATCH).unwrap();
     let suite = json!([{"name":"tone","signal":"sine","freq":440,"seconds":0.24,
         "bands":[{"hz":[380,500],"outside_db":[-300,-28]},{"hz":[320,530],"gain_db":[-0.05,0.05]}]}]);
     std::fs::write(d.join("Pair.test.json"), suite.to_string()).unwrap();
     let get = |args: &[&str]| {
-        let o = Command::new(env!("CARGO_BIN_EXE_wave"))
+        let o = Command::new(env!("CARGO_BIN_EXE_mud"))
             .current_dir(d)
-            .args(["test", "Pair.wave", "--case", "tone"])
+            .args(["test", "Pair.mud", "--case", "tone"])
             .args(args)
             .output()
             .unwrap();

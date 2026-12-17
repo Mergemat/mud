@@ -12,8 +12,8 @@ From the repository root with the build dependencies provisioned, run
 
 ```sh
 python3 host/test_build.py
-./wave build examples/Parallax.wave --out dist
-./wave validate examples/Parallax.wave --editor --out dist
+./mud build examples/Parallax.mud --out dist
+./mud validate examples/Parallax.mud --editor --out dist
 host/check-bridge.sh Parallax Wprx reports/native-editor.png
 ```
 
@@ -38,7 +38,7 @@ bundles in a host or validator.
 
 The bridge probe checks ID-based recall after reordering the saved values and
 rejects malformed state and unrelated product codes. It opens and closes the
-editor twice, verifies the public Wave API receives native state, and exercises
+editor twice, verifies the public MUD API receives native state, and exercises
 a complete browser gesture followed by host automation. It also verifies that
 closing the editor during a drag ends the gesture. For a processor with no
 parameters it reports `parameter_roundtrip: false`. After priming the declared
@@ -84,7 +84,7 @@ can update its peaks even if it produces no decimated trace point. The
 [meter regression](../verification/host/EDITORS.md#meter-regression) exercises
 both packaged formats.
 
-The first `Wave.onAudio(fn)` or `Wave.onSpectrum(fn)` subscriber enables one
+The first `MUD.onAudio(fn)` or `MUD.onSpectrum(fn)` subscriber enables one
 shared stream. Call the returned function to unsubscribe. Closing or hiding the
 editor stops capture. The normal scope and meters work independently.
 
@@ -109,7 +109,7 @@ two windows or 50 ms into later ticks, whichever is smaller. Larger backlogs
 drain in a single tick to keep the view close to the live signal.
 A full silent history or an idle transport clears the display once.
 
-The native `waveState` event carries optional `analysis` data. Its `rate` is
+The native `mudState` event carries optional `analysis` data. Its `rate` is
 in Hz and `head` is the next write index. `data` is base64 of four planar
 4096-frame arrays of little-endian float32 samples in dry left, dry right,
 wet left, wet right order. An explicit null clears the display. The browser
@@ -171,9 +171,9 @@ Artifacts are staged and locally signed before replacing matching bundles.
 The script does not install into the system or user plug-in directories.
 Distribution signing and notarization are separate steps.
 
-`WAVE_TOOLS_DIR` defaults to `.tools` in the project. `WAVE_JUCE_DIR` overrides
+`MUD_TOOLS_DIR` defaults to `.tools` in the project. `MUD_JUCE_DIR` overrides
 the JUCE checkout. CMake and Ninja are located in `.tools/py/bin` or PATH.
-`WAVE_JOBS` controls build parallelism and defaults to six.
+`MUD_JOBS` controls build parallelism and defaults to six.
 Native logs live under `.tools/native/CHECKOUT/NAME-CODE/` as `build.log` and
 `bridge.log`. Worktrees can share the same tools. Each CMake cache is keyed
 by the resolved source root. Run `python3 host/build.py cache Parallax Wprx`
@@ -181,7 +181,7 @@ to locate the current checkout's native build directory.
 
 The first package build stores a private, relocatable JUCE package under
 `.tools/native/shared-v1/`. It uses the local JUCE checkout, CMake, Ninja and
-AppleClang. No system installation is required. Wave hashes the JUCE source tree,
+AppleClang. No system installation is required. MUD hashes the JUCE source tree,
 toolchain identity and build settings, then checks the stored package before use.
 A change selects a separate snapshot. A damaged snapshot stops the build with
 the exact directory to clear once other builds finish.

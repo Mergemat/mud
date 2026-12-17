@@ -1,14 +1,14 @@
-# Play a Wave effect offline
+# Play a MUD effect offline
 
 From the repository root, build the example and open the resulting HTML file directly in Safari or Chrome.
 
 ```sh
-./wave web examples/Parallax.wave --out out/Parallax.html
+./mud web examples/Parallax.mud --out out/Parallax.html
 ```
 
-Copy just that file to another computer. It contains the editor, a ten-second stereo demo, the compiled DSP and the player. Playback needs no server, browser extension, network connection or installed Wave tools.
+Copy just that file to another computer. It contains the editor, a ten-second stereo demo, the compiled DSP and the player. Playback needs no server, browser extension, network connection or installed MUD tools.
 
-Pass `--input loop.wav` once to replace the demo. Repeat it for a menu of recordings. Each label is the filename without its extension. Wave accepts up to 24 million frames total across the embedded WAVs. Each keeps its frame count and rate, 8–192 kHz. One second of stereo float32 adds about 500 KiB at 48 kHz or 1,000 KiB at 96 kHz after base64 encoding. A large HTML file needs additional memory when opened.
+Pass `--input loop.wav` once to replace the demo. Repeat it for a menu of recordings. Each label is the filename without its extension. MUD accepts up to 24 million frames total across the embedded WAVs. Each keeps its frame count and rate, 8–192 kHz. One second of stereo float32 adds about 500 KiB at 48 kHz or 1,000 KiB at 96 kHz after base64 encoding. A large HTML file needs additional memory when opened.
 
 ## Listening
 
@@ -20,9 +20,9 @@ Pass `--input loop.wav` once to replace the demo. Repeat it for a menu of record
 
 The upper amber trace shows the left source channel. The lower cyan trace shows the right. Both use one linear scale fitted to the louder channel, with separate zero lines and red ticks above ±1. Hover or focus the waveform to read the source interval in milliseconds, sample peak and RMS in dBFS. Arrows step through intervals. Shift moves ten at a time, Page Up and Page Down move 100, Home and End jump to the edges and Escape dismisses the readout.
 
-The player measures each decoded source sample once, before processing or resampling. It divides each channel into up to 1,600 non-overlapping windows and shows the signed extrema. Mono loads use the same data on both lanes. Values are independent of bypass and listening gain. Use `wave analyze` on a saved render for output true peak and integrated loudness.
+The player measures each decoded source sample once, before processing or resampling. It divides each channel into up to 1,600 non-overlapping windows and shows the signed extrema. Mono loads use the same data on both lanes. Values are independent of bypass and listening gain. Use `mud analyze` on a saved render for output true peak and integrated loudness.
 
-The player silences non-finite samples and clamps each channel to ±1 before the listening gain, including in bypass. The stereo peak report and scope use the same signal as the full-rate analyzer, before this listening clamp. A 1.5 peak remains measurable at +3.52 dBFS. Keep the device volume low for the first listen. For a complete unclipped float recording, use `./wave render`.
+The player silences non-finite samples and clamps each channel to ±1 before the listening gain, including in bypass. The stereo peak report and scope use the same signal as the full-rate analyzer, before this listening clamp. A 1.5 peak remains measurable at +3.52 dBFS. Keep the device volume low for the first listen. For a complete unclipped float recording, use `./mud render`.
 
 ## Exporting audio
 
@@ -31,8 +31,8 @@ Save WAV starts from reset and removes the processor's declared latency. The fil
 A fresh WebAssembly instance uses the same DSP as playback. Offline processing runs in a worker where the browser allows it. The fallback periodically yields the main thread. For a reproducible equivalent using the CLI, match the controls and tempo and align the output.
 
 ```sh
-./wave generate demo --seconds 5 --out out/Keys.wav
-./wave render examples/Parallax.wave --input out/Keys.wav --align --out out/Keys-wet.wav
+./mud generate demo --seconds 5 --out out/Keys.wav
+./mud render examples/Parallax.mud --input out/Keys.wav --align --out out/Keys-wet.wav
 ```
 
 ## Custom playback controls
@@ -40,15 +40,15 @@ A fresh WebAssembly instance uses the same DSP as playback. Offline processing r
 To give a single-file demo its own transport, supply a second, self-contained HTML document up to 8 MiB. [Transport.html](../examples/Transport.html) is a working example. The same editor continues to work in a DAW and has no transport dependency.
 
 ```sh
-./wave new out/Strip.html --transport
-./wave generate pink --seconds 2 --out out/Noise.wav
-./wave web examples/Parallax.wave --input out/Keys.wav --input out/Noise.wav \
+./mud new out/Strip.html --transport
+./mud generate pink --seconds 2 --out out/Noise.wav
+./mud web examples/Parallax.mud --input out/Keys.wav --input out/Noise.wav \
   --transport out/Strip.html --out out/Player.html
-./wave validate examples/Parallax.wave --web out/Player.html --play
-./wave ui examples/Parallax.wave --out out/Wave.d.ts
+./mud validate examples/Parallax.mud --web out/Player.html --play
+./mud ui examples/Parallax.mud --out out/MUD.d.ts
 ```
 
-Use the public `parent.WavePlayer` from the transport document. Its frame replaces the stock controls. It starts at 96 CSS pixels high. The initial callback to `subscribe` runs immediately. Disable play until `state.ready` and during `state.busy`. Check `state.rendering` before exporting. Read `state.status` to show load errors. No build step or library is needed to subscribe. For a small starting point run `wave guide transport`.
+Use the public `parent.MUDPlayer` from the transport document. Its frame replaces the stock controls. It starts at 96 CSS pixels high. The initial callback to `subscribe` runs immediately. Disable play until `state.ready` and during `state.busy`. Check `state.rendering` before exporting. Read `state.status` to show load errors. No build step or library is needed to subscribe. For a small starting point run `mud guide transport`.
 
 | Task | Interface |
 | --- | --- |
@@ -57,14 +57,14 @@ Use the public `parent.WavePlayer` from the transport document. Its frame replac
 | Listen | `toggle()`, `setBypass(boolean)`, `setGain(db)` in −60 to 0, with −60 muted. Start playback or the picker from a user gesture. |
 | Export | `download()` for a file or `await render()` for a Blob. |
 | Fit | `resize(height)` in CSS pixels. |
-| Verify | `wave snapshot out/Player.html --out out/player.png --fields player.transport.controls.label,player.transport.accessibility.unlabeled` lists the custom controls and any missing labels. `wave validate … --web … --play` tests the player and samples. |
+| Verify | `mud snapshot out/Player.html --out out/player.png --fields player.transport.controls.label,player.transport.accessibility.unlabeled` lists the custom controls and any missing labels. `mud validate … --web … --play` tests the player and samples. |
 
 For echo and reverb exports from a custom transport, set an explicit
 upper bound. This leaves the selected loop, playhead and monitor level alone.
 
 ```js
-const file = await parent.WavePlayer.render({tail: 12, trimTail: -90})
-// Or on a button click, use the same settings with WavePlayer.download.
+const file = await parent.MUDPlayer.render({tail: 12, trimTail: -90})
+// Or on a button click, use the same settings with MUDPlayer.download.
 ```
 
 `tail` adds silence **before processing** in seconds. The source plus
@@ -74,35 +74,35 @@ retaining another 250 ms when space allows. It preserves the source
 duration even for silent input. It cannot find echoes beyond the cap.
 Omitting `trimTail` keeps the fixed extension, and omitting both options
 keeps the original length. This also applies in bypass. For a CLI check
-use `wave render Delay.wave --input loop.wav --align --tail 12 --trim-tail -90 --fields tail`.
+use `mud render Delay.mud --input loop.wav --align --tail 12 --trim-tail -90 --fields tail`.
 The CLI reports whether the cap cut into the extra 250 ms.
 
-The [public TypeScript declarations](../ui/wave.d.ts) cover the web player and editor. Generating them from `wave ui` specializes control names. Changing your `.wave` parameter list requires regenerating the declarations. Keep changes to your own source files. Rebuilding replaces the generated player.
+The [public TypeScript declarations](../ui/mud.d.ts) cover the web player and editor. Generating them from `mud ui` specializes control names. Changing your `.mud` parameter list requires regenerating the declarations. Keep changes to your own source files. Rebuilding replaces the generated player.
 
 ## Validate an exported player
 
-Use a trusted local HTML product and its Wave source. The validator needs Node with WebAssembly support and no npm packages.
+Use a trusted local HTML product and its MUD source. The validator needs Node with WebAssembly support and no npm packages.
 
 ```sh
-./wave web examples/Pulse.wave --bpm 96 --out out/Pulse.html
-./wave validate examples/Pulse.wave --web out/Pulse.html --bpm 96 --json
+./mud web examples/Pulse.mud --bpm 96 --out out/Pulse.html
+./mud validate examples/Pulse.mud --web out/Pulse.html --bpm 96 --json
 ```
 
-Pass the same tempo to both commands or omit it from both. At 96 BPM, `Wave.tempo.beatMs` is 625. An unset tempo gives `hasTempo: false`, a fallback of 120 BPM and 500 ms per quarter note. The validator reports this as `bpm: 0`, `effective_bpm: 120` and `has_tempo: false`. An explicitly supplied 120 BPM sets `has_tempo: true`.
+Pass the same tempo to both commands or omit it from both. At 96 BPM, `MUD.tempo.beatMs` is 625. An unset tempo gives `hasTempo: false`, a fallback of 120 BPM and 500 ms per quarter note. The validator reports this as `bpm: 0`, `effective_bpm: 120` and `has_tempo: false`. An explicitly supplied 120 BPM sets `has_tempo: true`.
 
 Validation checks product identity, kernel and editor fingerprints, the ordered control schema, the embedded WebAssembly digest, tempo and reported latency. New exports also include digests of the serialized loop rates and samples and any custom transport. These detect accidental changes to bundled data. It compares 24,000 stereo frames of a fresh 48 kHz probe against the native kernel at default controls in 128-frame blocks. This test is independent of the chosen listening loop. The raw render includes startup latency. It must have no non-finite outputs or recovered faults, `max_abs` under 0.0001 and `rms` under 0.000005, measured before listening protection.
 
 For `bypass` the validator requires the embedded audio engine to match the local SDK exactly. It runs that SDK engine in settled bypass and checks every stereo sample against the input delayed by `latency_samples` with initial silence and the same ±1 clamp. The expected `bypass_max_abs` is zero. This check runs the embedded WebAssembly. It never evaluates JavaScript taken from the HTML. It does not exercise the editor, the browser's audio graph or the 8 ms crossfade. The browser and transition tests below cover those paths.
 
-Rebuild with `wave web` after source, editor or engine changes, or if the player predates product receipts. Receipts detect stale builds and damaged payloads. They do not authenticate the publisher. Validate only trusted files.
+Rebuild with `mud web` after source, editor or engine changes, or if the player predates product receipts. Receipts detect stale builds and damaged payloads. They do not authenticate the publisher. Validate only trusted files.
 
 ### Exercise the player in WebKit
 
 On macOS, add `--play` to run an offline browser check after the kernel comparison succeeds. This option executes the exported player's JavaScript and custom editor. Use it only for files you trust.
 
 ```sh
-./wave validate examples/Pulse.wave --web out/Pulse.html --bpm 96 --play
-./wave validate examples/Pulse.wave --web out/Pulse.html --bpm 96 --play --json --fields playback
+./mud validate examples/Pulse.mud --web out/Pulse.html --bpm 96 --play
+./mud validate examples/Pulse.mud --web out/Pulse.html --bpm 96 --play --json --fields playback
 ```
 
 A hidden WKWebView suspends media playback before loading the page. The harness routes the actual player graph through an `OfflineAudioContext` and mutes the player's own monitor. It renders 49,152 frames at 48 kHz into RAM and requires both monitor channels to remain exactly zero. It never opens a live audio context or touches the system volume.
@@ -122,7 +122,7 @@ This probe exercises a small known input regardless of the size of the
 player's recording. It does not touch the Downloads folder.
 
 ```sh
-wave validate examples/Pulse.wave --web out/Pulse.html --bpm 96 --play --fields playback.export
+mud validate examples/Pulse.mud --web out/Pulse.html --bpm 96 --play --fields playback.export
 ```
 
 To test a custom control or canvas, add `--script check.js`. The test runs in the
@@ -130,7 +130,7 @@ player at frame 45,056 with the transport playing and the offline audio clock
 held still. The editor and UI message loop remain active. A script can be an
 expression or an async body returning JSON. Throw to fail. Avoid awaiting
 future audio frames at this checkpoint. For a scrolling history with many
-updates, use `wave snapshot --history 3`.
+updates, use `mud snapshot --history 3`.
 
 Read `--fields playback.script,playback.checkpoint` to interpret a meter.
 The checkpoint uses the most recent aligned stereo window delivered to the
@@ -140,21 +140,21 @@ startup padding. `rms_dbfs` gives input, output and output minus input,
 with JSON `null` for silence. The difference measures the residual signal,
 so a phase change alone can make it nonzero. This window can include the
 bypass fade. The intentionally muted `monitor_peak` says nothing about the
-processor's output. Check other times with `wave snapshot --time`.
+processor's output. Check other times with `mud snapshot --time`.
 
 ```js
 const editor = document.querySelector('iframe').contentWindow
 const canvas = editor.document.querySelector('canvas')
 if (!canvas || !canvas.width) throw Error('No active canvas')
-return { width: canvas.width, params: editor.Wave.params.length }
+return { width: canvas.width, params: editor.MUD.params.length }
 ```
 
 ```sh
-./wave validate examples/Lumen.wave --web dist/Lumen.html --play --script check.js --fields playback.script
+./mud validate examples/Lumen.mud --web dist/Lumen.html --play --script check.js --fields playback.script
 ```
 
 
-The harness activates the Play button, changes the first editable control, engages bypass, pauses, resumes, disengages bypass and restores the original value. `playback.parameter_updated` checks the edit in the subscription, subsequent audio frames and the message sent to the processor. It is `null` on a plugin without controls. `playback.engine` reports `worklet` or `compatibility`. The test requires continuing full-rate `Wave.onAudio` and `Wave.onSpectrum` callbacks, overlapping four-channel sample histories and exact agreement between the aligned input and output during settled bypass. `playback.overlaps` counts successive matching windows across each uninterrupted run.
+The harness activates the Play button, changes the first editable control, engages bypass, pauses, resumes, disengages bypass and restores the original value. `playback.parameter_updated` checks the edit in the subscription, subsequent audio frames and the message sent to the processor. It is `null` on a plugin without controls. `playback.engine` reports `worklet` or `compatibility`. The test requires continuing full-rate `MUD.onAudio` and `MUD.onSpectrum` callbacks, overlapping four-channel sample histories and exact agreement between the aligned input and output during settled bypass. `playback.overlaps` counts successive matching windows across each uninterrupted run.
 
 On the test Mac, Pulse delivered 24 stereo windows, 24 spectra and 22 matching overlaps, with four complete windows in bypass. Callback counts can vary. Use the numeric comparison above for independent latency verification. The offline check measures transport behavior and data flow. It cannot predict real-time glitches, output-device latency or browser policies for physical user gestures.
 
@@ -163,11 +163,11 @@ On the test Mac, Pulse delivered 24 stereo windows, 24 spectra and 22 matching o
 Run a trusted JavaScript file in a muted offline WebKit player on macOS.
 The `--timeline` option implies `--play`. Choose one of `--script` and
 `--timeline`. Both start at the same checkpoint. Only the latter provides
-`WaveTest`, a local argument that the production page never receives.
+`MUDTest`, a local argument that the production page never receives.
 
 ```sh
-wave web examples/Trace.wave --out dist/Trace.html
-wave validate examples/Trace.wave --web dist/Trace.html --timeline test.js --fields playback.script
+mud web examples/Trace.mud --out dist/Trace.html
+mud validate examples/Trace.mud --web dist/Trace.html --timeline test.js --fields playback.script
 ```
 
 Save this as `test.js` to check the actual editor's numeric cursor across
@@ -176,18 +176,18 @@ successive windows while the same processor instance keeps running.
 ```js
 const child = document.querySelector('#editor').contentDocument
 const read = () => child.getElementById('reading').dataset
-const before = await WaveTest.advance()
-const next = await WaveTest.advance(3)
+const before = await MUDTest.advance()
+const next = await MUDTest.advance(3)
 if (next.end_frame <= before.end_frame || +read().end !== next.end_frame)
   throw Error('Stale meter')
 return { frame: next.context_frame, hz: +read().hz, rms: next.rms_dbfs.output }
 ```
 
 Each step advances the offline graph by 4,096 samples at 48 kHz. Call
-`await WaveTest.advance(n)` for a positive integer number of steps, one
+`await MUDTest.advance(n)` for a positive integer number of steps, one
 by default, up to 32 in total. Calls must run in sequence. Change controls
-through the editor or `Wave.begin`, `Wave.set` and `Wave.end`. Bypass via
-`WavePlayer.setBypass(true)`. Keep the transport playing, the same source
+through the editor or `MUD.begin`, `MUD.set` and `MUD.end`. Bypass via
+`MUDPlayer.setBypass(true)`. Keep the transport playing, the same source
 selected and monitor gain muted. Allow at least three windows for the
 bypass fade and a settled history. Long-latency processors may need more.
 
@@ -210,7 +210,7 @@ them to the script result.
 A custom editor can compare input and output at the full audio context rate. For example, draw a display of the gain change at 1 kHz.
 
 ```js
-const unsubscribe = Wave.onSpectrum(({ stopped, binHz, input, delta }) => {
+const unsubscribe = MUD.onSpectrum(({ stopped, binHz, input, delta }) => {
   const bin = Math.round(1000 / binHz);
   const label = document.getElementById('gain-at-1k');
   label.textContent = stopped || input[bin] < -90 ? '—' : delta[bin].toFixed(1) + ' dB';
@@ -220,7 +220,7 @@ const unsubscribe = Wave.onSpectrum(({ stopped, binHz, input, delta }) => {
 
 Each snapshot contains `rate`, `fftSize` (4096), `binHz` and three 2,049-element Float32Arrays covering DC through Nyquist. The Hann-windowed `input` and `output` magnitudes use mean stereo power in dBFS with a −144 dBFS floor. Opposite-polarity channels retain their energy. `delta` is output minus input in dB. Ignore bins with negligible input when interpreting the change.
 
-For raw samples, `Wave.onAudio(fn)` delivers the same time span as `{ rate, input: [left, right], output: [left, right], discontinuity, stopped }`. Each channel is a 4,096-sample Float32Array, oldest first. Both APIs compare the latency-aligned dry signal against the selected wet or bypass signal **before** the listening clamp and output gain. Spectrum levels can therefore exceed 0 dBFS. The snapshots can overlap or skip samples and are intended for display. For accurate scrolling use `endFrame`, `validFrames`, `advanceFrames` and `gapFrames` as in [Views](../guide/views.md).
+For raw samples, `MUD.onAudio(fn)` delivers the same time span as `{ rate, input: [left, right], output: [left, right], discontinuity, stopped }`. Each channel is a 4,096-sample Float32Array, oldest first. Both APIs compare the latency-aligned dry signal against the selected wet or bypass signal **before** the listening clamp and output gain. Spectrum levels can therefore exceed 0 dBFS. The snapshots can overlap or skip samples and are intended for display. For accurate scrolling use `endFrame`, `validFrames`, `advanceFrames` and `gapFrames` as in [Views](../guide/views.md).
 
 The first subscriber to either API enables one shared 64 KiB stereo history. The last unsubscribe stops capture and transmission. The first snapshot after starting or resuming is flagged `discontinuity` and pads unavailable history with silence. Pausing sends a final silent snapshot marked `stopped` if the display had received data. The editor computes FFTs only when a spectrum listener is present.
 
@@ -236,8 +236,8 @@ their embedded player.
 ## Build from an emitted plugin
 
 ```sh
-./wave emit examples/Parallax.wave --out out/generated
-./wave generate demo --seconds 10 --amp 0.45 --out out/loop.wav
+./mud emit examples/Parallax.mud --out out/generated
+./mud generate demo --seconds 10 --amp 0.45 --out out/loop.wav
 web/build.sh "$PWD/out/generated" "$PWD/out/loop.wav" "$PWD/out/Parallax.html"
 ```
 
@@ -247,11 +247,11 @@ The builder uses Python 3, curl and tar. On first use it downloads [WASI SDK 27.
 
 ## Runtime
 
-The embedded loop uses its recorded rate for the Web Audio `AudioBuffer`. The browser converts playback to the live audio context rate, which the player requests at 48 kHz and otherwise leaves at the browser default. The kernel's input and output and the live FFT use the actual context rate. Oversampling runs inside the processor. If the browser rejects a source rate, the player keeps the samples in a 48 or 44.1 kHz buffer and scales `playbackRate` by the source-to-buffer rate ratio. The pitch and loop duration stay the same. For offline measurements at the exact source rate, use `./wave render`.
+The embedded loop uses its recorded rate for the Web Audio `AudioBuffer`. The browser converts playback to the live audio context rate, which the player requests at 48 kHz and otherwise leaves at the browser default. The kernel's input and output and the live FFT use the actual context rate. Oversampling runs inside the processor. If the browser rejects a source rate, the player keeps the samples in a 48 or 44.1 kHz buffer and scales `playbackRate` by the source-to-buffer rate ratio. The pitch and loop duration stay the same. For offline measurements at the exact source rate, use `./mud render`.
 
 The C++ wrapper compiles the emitted header as a WebAssembly reactor. There are no JavaScript DSP replacements or required WASI imports. The player compiles the module once on the main thread. An AudioWorklet instantiates it and calls `prepare` at the actual audio context rate before taking views of the module's memory. It stages planar stereo in fixed-size buffers and splits larger render quanta as necessary. An inline `data:` module works with local file origins. If the browser blocks worklets, a compatibility path runs the same module through a 1,024-frame ScriptProcessor where available. That path has more latency and can glitch under UI load.
 
-An iframe with `srcdoc` preserves the editor's own document, CSS and viewport. The player and editor share the same [public `window.Wave` interface](../guide/views.md). Use `Wave.subscribe(fn)` for control values, tempo, stereo peaks and a 256-sample mono trace. The player sends changes in declaration order. Metering runs near 30 Hz with at most one frame awaiting acknowledgement. When a view subscribes to waveform or spectrum history above 96 kHz, the target increases to 60 Hz. A delayed meter uses the current editor values, so it cannot rewind edits. The current player and snapshot runner can also drive earlier static editors. The preview's content policy allows embedded scripts and data assets and blocks external resource loads. Use trusted, self-contained editors.
+An iframe with `srcdoc` preserves the editor's own document, CSS and viewport. The player and editor share the same [public `window.MUD` interface](../guide/views.md). Use `MUD.subscribe(fn)` for control values, tempo, stereo peaks and a 256-sample mono trace. The player sends changes in declaration order. Metering runs near 30 Hz with at most one frame awaiting acknowledgement. When a view subscribes to waveform or spectrum history above 96 kHz, the target increases to 60 Hz. A delayed meter uses the current editor values, so it cannot rewind edits. The current player and snapshot runner can also drive earlier static editors. The preview's content policy allows embedded scripts and data assets and blocks external resource loads. Use trusted, self-contained editors.
 
 ## Verification
 
@@ -263,7 +263,7 @@ python3 -B web/test.py --browser
 python3 -B web/test_validate.py
 python3 -B ui/runner/test.py
 node web/tests/source.cjs
-WAVE="$PWD/target/release/wave" node web/tests/export.cjs --browser
+MUD="$PWD/target/release/mud" node web/tests/export.cjs --browser
 node verification/types/check.mjs
 ```
 
@@ -296,4 +296,4 @@ The table shows multiples of real time on an Apple M5 Pro running Node 26.15.0. 
 | MathProbe | 365.2× | 332.9× | 138.5× |
 | Glass | 368.3× | 330.5× | 141.9× |
 
-The timed path includes the WebAssembly kernel, preview engine, 30 meter snapshots per second, structured cloning and the local editor bridge. The raw stereo mode includes chronological channel copies for `Wave.onAudio`. The spectrum mode includes the input and output FFTs for `Wave.onSpectrum`. Node runs the producer and consumer synchronously. Browser scheduling, audio hardware, painting and custom editor drawing are outside the measurement. Device latency and glitch rates require separate testing.
+The timed path includes the WebAssembly kernel, preview engine, 30 meter snapshots per second, structured cloning and the local editor bridge. The raw stereo mode includes chronological channel copies for `MUD.onAudio`. The spectrum mode includes the input and output FFTs for `MUD.onSpectrum`. Node runs the producer and consumer synchronously. Browser scheduling, audio hardware, painting and custom editor drawing are outside the measurement. Device latency and glitch rates require separate testing.

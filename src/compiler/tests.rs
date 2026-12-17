@@ -74,7 +74,7 @@ fn source_contract_and_queries() {
     );
     assert_eq!(
         program.header,
-        compile_str(&GLIDE.replace("tape", "Wave_private_name"))
+        compile_str(&GLIDE.replace("tape", "MUD_private_name"))
             .unwrap()
             .header
     );
@@ -83,20 +83,20 @@ fn source_contract_and_queries() {
 #[test]
 fn diagnostics_point_to_source_and_include_errors() {
     let dir = tempfile::tempdir().unwrap();
-    let plugin = dir.path().join("test.wave");
+    let plugin = dir.path().join("test.mud");
     let sub = dir.path().join("fragment");
     fs::create_dir(&sub).unwrap();
-    fs::write(&plugin, patch(r#"include "fragment/glob.wave";"#)).unwrap();
+    fs::write(&plugin, patch(r#"include "fragment/glob.mud";"#)).unwrap();
     fs::write(
-        sub.join("glob.wave"),
-        "view \"Skin.html\"; include \"model.wave\";\nprocess { output = trim; }",
+        sub.join("glob.mud"),
+        "view \"Skin.html\"; include \"model.mud\";\nprocess { output = trim; }",
     )
     .unwrap();
     fs::write(sub.join("Skin.html"), "<!doctype html>").unwrap();
-    let model = sub.join("model.wave");
+    let model = sub.join("model.mud");
     fs::write(&model, "// Width λ\nparam trim: dB = 1s in 0dB..5dB;").unwrap();
     let d = compile(&plugin).unwrap_err();
-    assert!(d.file.ends_with("fragment/model.wave"));
+    assert!(d.file.ends_with("fragment/model.mud"));
     assert_eq!(
         (d.code.as_str(), d.line, d.column),
         ("UNIT_MISMATCH", 2, 18)
@@ -108,7 +108,7 @@ fn diagnostics_point_to_source_and_include_errors() {
         sub.join("Skin.html").canonicalize().unwrap()
     );
     assert_eq!(c.params[0].default, 1.0);
-    fs::write(&model, "include \"../test.wave\";").unwrap();
+    fs::write(&model, "include \"../test.mud\";").unwrap();
     assert_eq!(compile(&plugin).unwrap_err().code, "INCLUDE_CYCLE");
     let overlays = std::collections::HashMap::from([(
         model.canonicalize().unwrap(),
@@ -130,7 +130,7 @@ fn diagnostics_point_to_source_and_include_errors() {
             .code,
         "PATH"
     );
-    rejects(&patch("include \"fragment/model.wave\";"), "EXTERNAL_FILE");
+    rejects(&patch("include \"fragment/model.mud\";"), "EXTERNAL_FILE");
     rejects(&patch("view \"Skin.html\";"), "EXTERNAL_FILE");
 }
 #[test]
@@ -683,14 +683,14 @@ fn check_native<const N: usize>(fixtures: [(&str, String); N], suite: &str) {
         let file = format!("{ns}.hpp");
         fs::write(
             dir.path().join(&file),
-            header.replace("namespace wave {", &format!("namespace {ns} {{")),
+            header.replace("namespace mud {", &format!("namespace {ns} {{")),
         )
         .unwrap();
         cpp.push_str(&format!("#include \"{file}\"\n"));
     }
     cpp.push_str(suite);
     fs::write(dir.path().join("test.cpp"), cpp).unwrap();
-    let mut cc = Command::new(std::env::var("WAVE_CXX").unwrap_or_else(|_| "clang++".into()));
+    let mut cc = Command::new(std::env::var("MUD_CXX").unwrap_or_else(|_| "clang++".into()));
     cc.current_dir(dir.path()).args([
         "-std=c++17",
         "-Wall",
@@ -701,7 +701,7 @@ fn check_native<const N: usize>(fixtures: [(&str, String); N], suite: &str) {
         "-fno-trapping-math",
         "-ffp-contract=on",
     ]);
-    if std::env::var_os("WAVE_SANITIZE").is_some() {
+    if std::env::var_os("MUD_SANITIZE").is_some() {
         cc.args([
             "-fsanitize=address,undefined,float-cast-overflow",
             "-fno-sanitize-recover=all",
@@ -735,9 +735,9 @@ fn safe_parameter_ids_and_host_neutral_codegen() {
         "plugin Bad \"_bad\" { process { output=input; } }",
         "PLUGIN_CODE",
     );
-    let plugin=compile_str(r#"plugin _WaveSmoke "Wqut" { param _foo: Float = 0.5 in 0..1; process { output=input*_foo; } }"#).unwrap();
+    let plugin=compile_str(r#"plugin _MUDSmoke "Wqut" { param _foo: Float = 0.5 in 0..1; process { output=input*_foo; } }"#).unwrap();
     for text in [
-        "_WaveSmoke",
+        "_MUDSmoke",
         "Wqut",
         "_foo",
         "JUCE",
@@ -984,7 +984,7 @@ fn effective_labels_are_unique_across_fragments() {
             "DUPLICATE_LABEL",
         );
     }
-    // Case-sensitive like Wave identifiers. An explicit label replaces the
+    // Case-sensitive like MUD identifiers. An explicit label replaces the
     // fallback label, even if the two displayed names are swapped.
     for (a, b) in [("wet", "Wet"), (r#"a "b""#, r#"b "a""#)] {
         compile_str(&patch(&format!(
@@ -993,11 +993,11 @@ fn effective_labels_are_unique_across_fragments() {
         .unwrap();
     }
     let dir = tempfile::tempdir().unwrap();
-    let source = dir.path().join("Test.wave");
-    let part = dir.path().join("Part.wave");
+    let source = dir.path().join("Test.mud");
+    let part = dir.path().join("Part.mud");
     fs::write(
         &source,
-        patch(r#"param a "Wet":Float=0 in 0..1; include "Part.wave"; process {output=b;}"#),
+        patch(r#"param a "Wet":Float=0 in 0..1; include "Part.mud"; process {output=b;}"#),
     )
     .unwrap();
     fs::write(
@@ -1010,7 +1010,7 @@ fn effective_labels_are_unique_across_fragments() {
         (error.code.as_str(), error.line, error.column),
         ("DUPLICATE_LABEL", 2, 9)
     );
-    assert!(error.file.ends_with("Part.wave"));
+    assert!(error.file.ends_with("Part.mud"));
     let overlays = std::collections::HashMap::from([(
         part.canonicalize().unwrap(),
         r#"param b "Dry": Float=1 in 0..1;"#.to_owned(),

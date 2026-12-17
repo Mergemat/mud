@@ -19,31 +19,31 @@ mod verify;
 use anyhow::{Context, Result, bail, ensure};
 use audio::Audio;
 use clap::{Args, Parser, Subcommand};
+use mud::{compiler, lab};
 use native::Engine;
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
     process::ExitCode,
 };
-use wave::{compiler, lab};
 
 #[derive(Parser)]
 #[command(
-    name = "wave",
+    name = "mud",
     version,
-    about = "Compile, audition and measure Wave effects. Run wave guide to start",
-    override_help = "Wave 0.1   wave <command> [options]
+    about = "Compile, audition and measure MUD effects. Run mud guide to start",
+    override_help = "MUD 0.1   mud <command> [options]
 
 Start     guide [syntax|dsp|spectral|ui|audio|topics|TERM]   describe COMMAND [FIELD]
-          init [DIR]   new Name.wave   new View.html   doctor   setup
+          init [DIR]   new Name.mud   new View.html   doctor   setup
 Source    check   inspect   symbols   graph   affected   references   edit
 Audio     generate   render   audition   listen   focus   analyze   spectrum   spectrogram
           response   harmonics   compare   probe   sweep   decay   test   bench
 Product   snapshot   web   build   validate   ui
 Tools     serve   mcp   lsp
 
-wave init Glow   →   cd Glow   →   wave audition Glow.wave   →   wave build Glow.wave\nUse probe to tune frequencies, sweep for control ranges, validate for built products.
-wave COMMAND --help   for options
+mud init Glow   →   cd Glow   →   mud audition Glow.mud   →   mud build Glow.mud\nUse probe to tune frequencies, sweep for control ranges, validate for built products.
+mud COMMAND --help   for options
 --fields a,b   --save out/result.json   --budget 1024   --json   --full   -q"
 )]
 struct Cli {
@@ -60,22 +60,22 @@ enum Action {
         /// Project directory (created if missing)
         #[arg(default_value = ".")]
         dir: PathBuf,
-        /// Processor file stem. Defaults to the only .wave file or the directory name
+        /// Processor file stem. Defaults to the only .mud file or the directory name
         #[arg(long)]
         name: Option<String>,
         /// Four-character host ID for a new effect. Existing IDs stay fixed
         #[arg(long)]
         code: Option<String>,
-        /// Creator shown by plugin browsers. Stored in wave.json
+        /// Creator shown by plugin browsers. Stored in mud.json
         #[arg(long)]
         vendor: Option<String>,
     },
-    /// Create a bare processor (.wave) or editable, unstyled view (.html)
+    /// Create a bare processor (.mud) or editable, unstyled view (.html)
     New {
         file: PathBuf,
         #[arg(long)]
         code: Option<String>,
-        /// Edit a bare player strip for wave web --transport
+        /// Edit a bare player strip for mud web --transport
         #[arg(long, conflicts_with = "code")]
         transport: bool,
     },
@@ -88,7 +88,7 @@ enum Action {
         /// A path fragment, or 'fields' for top-level results
         field: Option<String>,
     },
-    /// Install native plugin build dependencies in the Wave cache
+    /// Install native plugin build dependencies in the MUD cache
     Setup,
     /// Type and real-time checks. Multiple entries also check for conflicting plugin codes
     Check { file: PathBuf, others: Vec<PathBuf> },
@@ -161,7 +161,7 @@ enum Action {
         #[arg(long)]
         transport: Option<PathBuf>,
     },
-    /// Inspect a .wave editor or a built player .html in WebKit
+    /// Inspect a .mud editor or a built player .html in WebKit
     Snapshot {
         file: PathBuf,
         #[command(flatten)]
@@ -718,9 +718,9 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
                 std::process::Command::new("python3")
                     .arg("-B")
                     .arg(resources.file("scripts/bootstrap.py"))
-                    .env("WAVE_TOOLS_DIR", sdk::toolchain()?),
+                    .env("MUD_TOOLS_DIR", sdk::toolchain()?),
             )?;
-            json!({"message":"Native build dependencies ready. Run wave build FILE."})
+            json!({"message":"Native build dependencies ready. Run mud build FILE."})
         }
         Check { file, others } if others.is_empty() => {
             project::vendor(file)?;
@@ -1178,7 +1178,7 @@ fn entry() -> Result<()> {
                 .args(
                     matches!(cli.action, Action::Mcp { all_tools: true }).then_some("--all-tools"),
                 )
-                .env("WAVE_BIN", std::env::current_exe()?)
+                .env("MUD_BIN", std::env::current_exe()?)
                 .status()?;
             ensure!(result.success(), "{script} exited with {result}");
             Ok(())

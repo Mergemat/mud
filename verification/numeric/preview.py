@@ -21,7 +21,7 @@ def run(tool, source, dest, *args):
     return json.loads(p.stdout)
 
 
-def accuracy(wave, d):
+def accuracy(mud, d):
     """Compare decoded frames against analytic sinusoids at target sample times."""
     src, dest = d / "in.wav", d / "out.wav"
     rows = []
@@ -38,7 +38,7 @@ def accuracy(wave, d):
 
         right = np.cos(2 * np.pi * stop * x) * 0.85 if stop else -tone(x) / 2
         sf.write(src, np.column_stack((tone(x), right)), source, subtype="FLOAT")
-        r = run(wave, src, dest, "--rate", str(target), "--offset", "0.125", "--seconds", "0.75")
+        r = run(mud, src, dest, "--rate", str(target), "--offset", "0.125", "--seconds", "0.75")
         info = sf.info(dest)
         out, fs = sf.read(dest, always_2d=True)
         assert fs == target and info.channels == 2 and info.subtype == "PCM_16"
@@ -64,7 +64,7 @@ def accuracy(wave, d):
             group = np.random.default_rng(99).uniform(-.7, .7, (48000, channels))
             sf.write(src, group, 48000, subtype=kind)
             ref = sf.read(src, dtype="float32", always_2d=True)[0][6000:42000]
-            run(wave, src, dest, "--offset", "0.125", "--seconds", "0.75")
+            run(mud, src, dest, "--offset", "0.125", "--seconds", "0.75")
             assert np.array_equal(sf.read(dest)[0], np.broadcast_to(ref, (36000, 2))), kind
     return dict(resampling=rows, input_encodings=formats, channels=[1, 2])
 
@@ -99,14 +99,14 @@ def timing(new, old, directory, count):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wave", type=Path, default=Path("target/release/wave"))
+    parser.add_argument("--mud", type=Path, default=Path("target/release/mud"))
     parser.add_argument("--before", type=Path, help="Optional pre-region-read executable")
     parser.add_argument("--repeat", type=int, default=9)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as td:
         path = Path(td)
-        report = accuracy(args.wave.resolve(), path)
+        report = accuracy(args.mud.resolve(), path)
         if args.before:
             report["system"] = dict(os=platform.system(), arch=platform.machine())
-            report["timing"] = timing(args.wave.resolve(), args.before.resolve(), path, args.repeat)
+            report["timing"] = timing(args.mud.resolve(), args.before.resolve(), path, args.repeat)
         print(json.dumps(report, indent=2, sort_keys=True))

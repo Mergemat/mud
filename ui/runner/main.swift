@@ -10,7 +10,7 @@ Usage: ui/runner/run.sh EDITOR.html [--out PNG] [--width N] [--height N] [--scal
        ui/runner/run.sh EDITOR.html [--player] --sizes 640x400,900x560 [--canvas] [--shots DIR]
        ui/runner/run.sh PLAYER.html --player [--width N] [--height N] [--out FILE.png]
        ui/runner/run.sh PLAYER.html --play [--script FILE.js [--timeline]]
-Render a Wave preview in a private WKWebView. Default viewport 900 x 560, timeout 15 s.
+Render a MUD preview in a private WKWebView. Default viewport 900 x 560, timeout 15 s.
 The script may be one expression or an async function body returning a JSON value.
 """
 
@@ -182,10 +182,10 @@ struct Options {
         scriptPath = script
         html = read(file)
         if player && (play || !html.contains("id=\"wasm\"") || !html.contains("id=\"editor\"")) {
-            fail("UI_USAGE", "Use the .html player from wave web, or the .wave source for editor snapshots")
+            fail("UI_USAGE", "Use the .html player from mud web, or the .mud source for editor snapshots")
         }
         let playJS = URL(fileURLWithPath: pageJS).deletingLastPathComponent().appendingPathComponent("play.js")
-        let parameter = timeline ? "WaveTest" : ""
+        let parameter = timeline ? "MUDTest" : ""
         test = script.map { testFunction(read($0), path: $0, parameter: parameter) }
         func helper(_ name: String) -> String {
             read(playJS.deletingLastPathComponent().appendingPathComponent(name).path)
@@ -237,7 +237,7 @@ final class RenderWindow: NSWindow {
     let options: Options
     // A non-opaque origin lets WebKit supply the thrown message and line number.
     // Nothing is fetched from this synthetic URL.
-    let origin = URL(string: "wave-editor://local/editor.html")!
+    let origin = URL(string: "mud-editor://local/editor.html")!
     let window: RenderWindow
     let view: WKWebView
     var started = false
@@ -256,7 +256,7 @@ final class RenderWindow: NSWindow {
             // A separate script gives author code a stable one-line prefix in
             // every mode. Ask WebKit for its URL rather than assuming a script ID.
             let target = options.player ? "window !== top" : "window === top"
-            let binding = "if (\(target)) { window.__waveUITest.timeline = \(options.timeline); window.__waveUITest.scriptURL = new Error().sourceURL; window.__waveUITest.script = \(test); }"
+            let binding = "if (\(target)) { window.__mudUITest.timeline = \(options.timeline); window.__mudUITest.scriptURL = new Error().sourceURL; window.__mudUITest.script = \(test); }"
             config.userContentController.addUserScript(WKUserScript(
                 source: binding, injectionTime: .atDocumentStart, forMainFrameOnly: !options.player))
         }
@@ -322,7 +322,7 @@ final class RenderWindow: NSWindow {
             let raw = try await view.callAsyncJavaScript(
                 // Root the promise for WebKit even if a buggy test never resolves it.
                 """
-                const harness = window.__waveUITest;
+                const harness = window.__mudUITest;
                 harness.pending = \(options.player ? "harness.player(changes, seconds || null, history)" : options.play ? "harness.run(changes, harness.script, exportWAV)" : "harness.run(changes, harness.script)");
                 return await harness.pending;
                 """,
@@ -344,7 +344,7 @@ final class RenderWindow: NSWindow {
                     stage = "checking layout at \(w)×\(h)"
                     if batch { window.setContentSize(NSSize(width: w, height: h)) }
                     let value = try await view.callAsyncJavaScript(
-                        "return await window.__waveUITest.layout(width, height, player, resized)",
+                        "return await window.__mudUITest.layout(width, height, player, resized)",
                         arguments: ["width": w, "height": h, "player": options.player,
                                     "resized": batch], contentWorld: .page)
                     guard var row = value as? JSON else { fail("UI_JSON", "Missing layout report") }
@@ -443,8 +443,8 @@ final class RenderWindow: NSWindow {
         }
         // A frame callback can throw while the snapshot is being taken.
         let errors = try await view.evaluateJavaScript(options.player
-            ? "window.__waveUITest.errors.concat(...['editor','transport'].map(id => document.getElementById(id)?.contentWindow?.__waveUITest?.errors || []))"
-            : "window.__waveUITest.errors")
+            ? "window.__mudUITest.errors.concat(...['editor','transport'].map(id => document.getElementById(id)?.contentWindow?.__mudUITest?.errors || []))"
+            : "window.__mudUITest.errors")
         if let failures = errors as? [JSON], !failures.isEmpty { reportFailure(failures) }
         do {
             try FileManager.default.createDirectory(at: output.deletingLastPathComponent(), withIntermediateDirectories: true)

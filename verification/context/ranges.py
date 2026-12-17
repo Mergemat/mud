@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cost and independent calibration of local and global queries at Wave's frame limit."""
+"""Cost and independent calibration of local and global queries at MUD's frame limit."""
 import argparse
 import cmath
 import hashlib
@@ -55,7 +55,7 @@ def emit(path, pattern):
 
 def reference(pattern, row, col):
     # Direct complex dot product on the original integers. No FFT library
-    # or Wave analysis code participates in this calculation.
+    # or MUD analysis code participates in this calculation.
     w = [math.sin(math.pi*(n + .5)/WIDTH)**2 for n in range(WIDTH)]
     z = [x*cmath.exp(-2j*math.pi*col*n/WIDTH) for n, x in enumerate(w)]
     start = row * HOP
@@ -94,7 +94,7 @@ def check(name, obj, pattern):
 def bench(binaries, repeat):
     assert 3 <= repeat <= 50
     pattern = signal()
-    report = dict(schema="wave.long-queries.v1", source="PCM16 stereo, 48 kHz, 500 s",
+    report = dict(schema="mud.long-queries.v1", source="PCM16 stereo, 48 kHz, 500 s",
                   frames=FRAMES, fft_size=WIDTH, auto_hop=HOP, gap_peak_frame=FLASH, repeat=repeat,
                   method="One warmup per case per executable. Alternating order, median fresh process wall/CPU "
                          "time and peak RSS, warm file cache. Page and point cells checked by direct DFT. "
@@ -130,11 +130,11 @@ def bench(binaries, repeat):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wave", type=Path, default=ROOT / "target/release/wave")
+    parser.add_argument("--mud", type=Path, default=ROOT / "target/release/mud")
     parser.add_argument("--before", type=Path, help="Use a release build from 1cb2eaa to check parity")
     parser.add_argument("--repeat", type=int, default=5)
     opts = parser.parse_args()
-    os.environ.pop("WAVE_ROOT", None)
+    os.environ.pop("MUD_ROOT", None)
     binaries = {"before":opts.before.resolve(strict=True)} if opts.before else {}
-    binaries["wave"] = opts.wave.resolve(strict=True)
+    binaries["mud"] = opts.mud.resolve(strict=True)
     print(json.dumps(bench(binaries, opts.repeat), indent=2))

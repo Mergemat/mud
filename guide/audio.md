@@ -1,56 +1,56 @@
-# Wave audio
+# MUD audio
 
 ## Audition
 
-Start with `wave audition FILE` (substitute the entry path). This runs a ten-second demo or `--input source.wav` and compensates declared processing latency. Each pass gets a new directory. Listen to `clip.wav` for dry then level-matched wet around the largest residual. Open `spectrum.png` for reference versus effect, stereo phase, coherence and mono loss, `time.png` for a stereo spectrogram with event markers, `levels.png` for both channels or `change.png` for continuous stereo Δ dB and a time–frequency map of B−A. `report.json` records measurements and settings. Use `--out` with a new or empty directory.
+Start with `mud audition FILE` (substitute the entry path). This runs a ten-second demo or `--input source.wav` and compensates declared processing latency. Each pass gets a new directory. Listen to `clip.wav` for dry then level-matched wet around the largest residual. Open `spectrum.png` for reference versus effect, stereo phase, coherence and mono loss, `time.png` for a stereo spectrogram with event markers, `levels.png` for both channels or `change.png` for continuous stereo Δ dB and a time–frequency map of B−A. `report.json` records measurements and settings. Use `--out` with a new or empty directory.
 
 ## Loudness
 
-`wave analyze wet.wav --plot levels.png` reads integrated `lufs`, the final complete 400 ms and 3 s windows (`momentary_lufs` and `short_term_lufs`), `lra_lu` and `true_peak_dbtp`. A short or silent clip can return null. `peak_dbfs` measures sample peaks. True peaks use 4× interpolation below 96 kHz, 2× below 192 kHz and sample peaks at 192 kHz. Check `clipped_samples` and the dry/wet level change before judging timbre. Use `--at 0.75,1.25` for points on the timeline.
+`mud analyze wet.wav --plot levels.png` reads integrated `lufs`, the final complete 400 ms and 3 s windows (`momentary_lufs` and `short_term_lufs`), `lra_lu` and `true_peak_dbtp`. A short or silent clip can return null. `peak_dbfs` measures sample peaks. True peaks use 4× interpolation below 96 kHz, 2× below 192 kHz and sample peaks at 192 kHz. Check `clipped_samples` and the dry/wet level change before judging timbre. Use `--at 0.75,1.25` for points on the timeline.
 
 ## Plots
 
-Every standalone measurement accepts `--plot figure.png` or `--plot figure.svg`. Ask `wave describe NAME` about its units and output fields. Default text is bounded to 1 KiB. `wave focus wet.wav --low 3000 --high 7000 --offset 0.4 --seconds 0.5 --out s.wav` isolates a frequency range for listening and reports the retained energy. Its FFT mask has a four-bin transition on each side.
+Every standalone measurement accepts `--plot figure.png` or `--plot figure.svg`. Ask `mud describe NAME` about its units and output fields. Default text is bounded to 1 KiB. `mud focus wet.wav --low 3000 --high 7000 --offset 0.4 --seconds 0.5 --out s.wav` isolates a frequency range for listening and reports the retained energy. Its FFT mask has a four-bin transition on each side.
 
 ## Render
 
 Replace FILE with the plugin entry path. The CLI accepts physical parameter values without unit suffixes. Time flags use seconds unless named `-ms`. Repeated `--set` and `--at` flags set initial values and exact automation times. WAV output is stereo float32.
 
 ```sh
-wave generate demo --seconds 10 --out out/dry.wav
-wave render FILE --align --input out/dry.wav --out out/wet.wav
-wave compare out/dry.wav out/wet.wav --hz 3000,16000 --plot out/change.png --match out/matched.wav
-wave analyze out/matched.wav --at 0.25,1.2 --plot out/levels.png
-wave listen out/matched.wav --offset 1 --seconds 3 --out out/clip.wav
-wave render FILE --signal sine --freq 1000 --amp 0.25 --out out/tone.wav
-wave harmonics out/tone.wav --freq 1000
+mud generate demo --seconds 10 --out out/dry.wav
+mud render FILE --align --input out/dry.wav --out out/wet.wav
+mud compare out/dry.wav out/wet.wav --hz 3000,16000 --plot out/change.png --match out/matched.wav
+mud analyze out/matched.wav --at 0.25,1.2 --plot out/levels.png
+mud listen out/matched.wav --offset 1 --seconds 3 --out out/clip.wav
+mud render FILE --signal sine --freq 1000 --amp 0.25 --out out/tone.wav
+mud harmonics out/tone.wav --freq 1000
 ```
 
 ## Listen
 
 ```sh
-wave listen out/matched.wav --offset 1 --seconds 2 --preview --out out/clip.wav
+mud listen out/matched.wav --offset 1 --seconds 2 --preview --out out/clip.wav
 ```
 
-Attach the file with your client's audio tool. On MCP use `wave_listen` for a short native-rate audio block. Keep audio bytes out of text.
+Attach the file with your client's audio tool. On MCP use `mud_listen` for a short native-rate audio block. Keep audio bytes out of text.
 
 `--preview` writes stereo 48 kHz PCM16. `--rate 24000` halves the size and removes frequencies above 12 kHz. Use 48 kHz for air, and analyze the original render. Preview gain stays at unity unless PCM16 would clip. Check `gain_db` before comparing levels. To hear a quiet tail, explicitly normalize with `--peak 0.84`. Either flag selects PCM16. With no preview flags `listen` preserves source rate and writes stereo float32. No speaker playback.
 
 ## Frequency plots
 
 ```sh
-wave spectrum out/tone.wav --hz 3000
-wave spectrum out/wet.wav --channel stereo --against out/dry.wav --hz 3000,16000 --plot out/fft.png
-wave spectrogram out/wet.wav --at 0.5,1.25 --hz 3000,16000 --plot out/time.png
-wave response FILE --hz 1000
-wave bench FILE --rate 48000 --block 128 --automate
+mud spectrum out/tone.wav --hz 3000
+mud spectrum out/wet.wav --channel stereo --against out/dry.wav --hz 3000,16000 --plot out/fft.png
+mud spectrogram out/wet.wav --at 0.5,1.25 --hz 3000,16000 --plot out/time.png
+mud response FILE --hz 1000
+mud bench FILE --rate 48000 --block 128 --automate
 ```
 
 With `spectrum --against`, a requested bin's `delta_db` is wet minus dry, null below −120 dBFS on either side. `compare` can report a bounded cut when its output hits the −160 dBFS floor.
 
 ## Stereo spectrum
 
-`spectrum` and `spectrogram` accept `--channel stereo` to average power across both channels. The default is left. For phase issues, use `wave spectrum file.wav --channel stereo --hz 80,440,5000`. `rl_phase_deg` is R−L, `coherence` is magnitude squared. Low coherence makes phase hard to interpret. Coherence requires two non-overlapping windows with energy in both channels at that bin. `mono_loss_db` measures loss when listening to (L+R)/2. `mono_null` flags cancellation. Query `--fields stereo.worst_fold` for the worst bin above the signal gate.
+`spectrum` and `spectrogram` accept `--channel stereo` to average power across both channels. The default is left. For phase issues, use `mud spectrum file.wav --channel stereo --hz 80,440,5000`. `rl_phase_deg` is R−L, `coherence` is magnitude squared. Low coherence makes phase hard to interpret. Coherence requires two non-overlapping windows with energy in both channels at that bin. `mono_loss_db` measures loss when listening to (L+R)/2. `mono_null` flags cancellation. Query `--fields stereo.worst_fold` for the worst bin above the signal gate.
 
 ## Spectrogram
 
@@ -62,17 +62,17 @@ Sources include impulse, sine, two-tone, sweep, pink, square, silence and an ori
 
 ## Echo tails
 
-For a delay try `wave render FILE --input dry.wav --align --tail 12 --trim-tail -90 --out echoes.wav`. Trimming applies only to added silence. Both `render` and `audition` search all 12 seconds for the last sample above −90 dBFS on either side and retain up to 250 ms after it. Inspect `--fields tail`. If `guard_clipped` is true, increase `--tail`. Choose a cap longer than the gap to the latest echo you expect.
+For a delay try `mud render FILE --input dry.wav --align --tail 12 --trim-tail -90 --out echoes.wav`. Trimming applies only to added silence. Both `render` and `audition` search all 12 seconds for the last sample above −90 dBFS on either side and retain up to 250 ms after it. Inspect `--fields tail`. If `guard_clipped` is true, increase `--tail`. Choose a cap longer than the gap to the latest echo you expect.
 
 ## Tests
 
-Optional `Name.test.json` sits beside `Name.wave`. Choose `signal` or `input` (a WAV inside the suite directory). Bounds are inclusive. Adapt them to your effect.
+Optional `Name.test.json` sits beside `Name.mud`. Choose `signal` or `input` (a WAV inside the suite directory). Bounds are inclusive. Adapt them to your effect.
 
 ```json
 [{"name":"finite demo","signal":"demo","seconds":3,"expect":{"faults":[0,0],"clipped_samples":[0,0]}}]
 ```
 
-Use dotted keys like dynamics.balance_db or band_power_fractions.3. Check latency_samples for declared delay. Use "align": true to compensate FFT or oversampling delay. Set `bpm` to simulate host tempo. Other keys are `rate`, `block`, `amp`, `freq`, `tap`, `set` (e.g. `["level=-3"]`), `at` (e.g. `["1:level=-6"]`) and `windows`. See `wave guide assertions` for time slices and `wave guide band-test` for gain by frequency. `wave test FILE` runs all checks. `wave test FILE --case "finite demo" --out demo.wav` runs one named case and saves its passing output.
+Use dotted keys like dynamics.balance_db or band_power_fractions.3. Check latency_samples for declared delay. Use "align": true to compensate FFT or oversampling delay. Set `bpm` to simulate host tempo. Other keys are `rate`, `block`, `amp`, `freq`, `tap`, `set` (e.g. `["level=-3"]`), `at` (e.g. `["1:level=-6"]`) and `windows`. See `mud guide assertions` for time slices and `mud guide band-test` for gain by frequency. `mud test FILE` runs all checks. `mud test FILE --case "finite demo" --out demo.wav` runs one named case and saves its passing output.
 
 ## Assertions
 
@@ -94,7 +94,7 @@ Use `bands` on a test or inside a window. Each check measures the stereo RMS gai
 
 Use a relative WAV path beside or below the suite. The recording supplies its rate and duration. Optional `seconds` selects a prefix. To generate a stimulus instead use `"signal":"stereo-noise"`. Read `--fields cases.0.bands.gain_db` or `--fields cases.0.windows.0.bands`.
 
-For power outside a band in the output alone, use `wave guide outside_db`.
+For power outside a band in the output alone, use `mud guide outside_db`.
 
 ## Out-of-band power
 
@@ -108,29 +108,29 @@ Add your `at` events and check intervals around them. Each interval uses one Han
 
 ## Stress replay
 
-`wave test FILE --out worst.wav` writes the float stereo output of the highest-peak automation run. Inspect `--fields stress` for the peak frame and channel, noise seed and amplitude, initial settings, targets and exact change frame. The raw WAV includes latency. `wave analyze worst.wav --at SECONDS` measures a neighborhood.
+`mud test FILE --out worst.wav` writes the float stereo output of the highest-peak automation run. Inspect `--fields stress` for the peak frame and channel, noise seed and amplitude, initial settings, targets and exact change frame. The raw WAV includes latency. `mud analyze worst.wav --at SECONDS` measures a neighborhood.
 
-Use the reported case, e.g. `wave test FILE --replay 48000/31 --out again.wav`. Use `48000/31/stereo` for independent channels. A replay runs only that case. Effects reading the other channel test both layouts automatically. Keep the parameter order, ranges and latency unchanged to repeat the same stimulus across DSP edits. The stress peak is a sample peak across a finite set of cases. It gives no upper bound on true peak. Check real signals too.
+Use the reported case, e.g. `mud test FILE --replay 48000/31 --out again.wav`. Use `48000/31/stereo` for independent channels. A replay runs only that case. Effects reading the other channel test both layouts automatically. Keep the parameter order, ranges and latency unchanged to repeat the same stimulus across DSP edits. The stress peak is a sample peak across a finite set of cases. It gives no upper bound on true peak. Check real signals too.
 
 ## Fields
 
-Search without audio first. `wave describe compare gain` finds paths and example flags. `wave describe analyze fields` lists top-level keys. `[]` means an array. Fields can depend on options or be null.
+Search without audio first. `mud describe compare gain` finds paths and example flags. `mud describe analyze fields` lists top-level keys. `[]` means an array. Fields can depend on options or be null.
 
 `--json` selects JSON, `--json --full` expands raw arrays. An explicit `--budget N` still limits stdout. `--fields metrics.lufs,metrics.true_peak_dbtp` selects render metrics. For `analyze` the same fields are top level. Use `--save out/file.json` to keep full precision without dumping bins into chat.
 
-For a column use `--fields points.hz,points.dbfs`. Results follow row order, including null readings. An explicit number selects one row, e.g. `points.0.dbfs`. Nested columns work too, e.g. `points.reference.dbfs`. Get all parameter IDs and defaults with `wave inspect FILE --json --fields params.id,params.default`. Add `--full` with selected columns to lift the byte limit. An absent key on any row raises an error.
+For a column use `--fields points.hz,points.dbfs`. Results follow row order, including null readings. An explicit number selects one row, e.g. `points.0.dbfs`. Nested columns work too, e.g. `points.reference.dbfs`. Get all parameter IDs and defaults with `mud inspect FILE --json --fields params.id,params.default`. Add `--full` with selected columns to lift the byte limit. An absent key on any row raises an error.
 
 ## Experiments
 
 ```sh
-wave probe FILE --hz 440,3200,12000,16000 --db -24,-12 --plot out/gain.png
-wave probe FILE --hz 440,3200,12000 --together --db -18 --rate 44100,48000,96000,192000
-wave probe FILE --hz 5100 --db -3 --window 0.003..0.015,0.5..0.58
-wave compare a.wav b.wav --window 0.103..0.115,0.6..0.68 --plot out/burst.png
-wave sweep FILE --vary mix=0,0.5,1 --input out/dry.wav --plot out/grid.png --save out/grid.json
-wave render FILE --signal impulse --seconds 6 --out out/ir.wav
-wave decay out/ir.wav --plot out/decay.png
-wave decay out/ir.wav --period-ms 410 --start-ms 400 --plot out/repeats.png
+mud probe FILE --hz 440,3200,12000,16000 --db -24,-12 --plot out/gain.png
+mud probe FILE --hz 440,3200,12000 --together --db -18 --rate 44100,48000,96000,192000
+mud probe FILE --hz 5100 --db -3 --window 0.003..0.015,0.5..0.58
+mud compare a.wav b.wav --window 0.103..0.115,0.6..0.68 --plot out/burst.png
+mud sweep FILE --vary mix=0,0.5,1 --input out/dry.wav --plot out/grid.png --save out/grid.json
+mud render FILE --signal impulse --seconds 6 --out out/ir.wav
+mud decay out/ir.wav --plot out/decay.png
+mud decay out/ir.wav --period-ms 410 --start-ms 400 --plot out/repeats.png
 ```
 
 ## Probe
@@ -143,7 +143,7 @@ wave decay out/ir.wav --period-ms 410 --start-ms 400 --plot out/repeats.png
 
 ## Bands
 
-`wave compare dry.wav wet.wav --bands 3000..5000,11000..18500` measures stereo RMS change in two passbands, in Hz. Align the renders first. Each range uses the `focus` filter, with four-bin cosine shoulders outside the edges and `--fft 4096` by default. Overlapping filters share energy. Use `--fields bands.gain_db` for all changes, `bands.0.a.rms_dbfs` for the first dry level. B−A measures the raw residual. Band gain is null if either component is below −120 dBFS RMS. Correlation uses the same gate for stereo RMS. Add `--window 0.1..0.13,0.3..0.5` to measure the filtered audio in sample-aligned regions. Rows follow band order, then window order. `--plot change.png` includes measured levels and the residual map.
+`mud compare dry.wav wet.wav --bands 3000..5000,11000..18500` measures stereo RMS change in two passbands, in Hz. Align the renders first. Each range uses the `focus` filter, with four-bin cosine shoulders outside the edges and `--fft 4096` by default. Overlapping filters share energy. Use `--fields bands.gain_db` for all changes, `bands.0.a.rms_dbfs` for the first dry level. B−A measures the raw residual. Band gain is null if either component is below −120 dBFS RMS. Correlation uses the same gate for stereo RMS. Add `--window 0.1..0.13,0.3..0.5` to measure the filtered audio in sample-aligned regions. Rows follow band order, then window order. `--plot change.png` includes measured levels and the residual map.
 
 ## Compare
 
@@ -163,19 +163,19 @@ For these commands, `--plot` is optional. In JSON summaries `probe` uses a compa
 
 ## Presets
 
-For in-plugin banks use `script "wave:presets";` and `wave guide libraries`.
+For in-plugin banks use `script "mud:presets";` and `mud guide libraries`.
 
 ```sh
-wave sweep FILE --presets bank.json --input keys.wav --input drums.wav --clips out/pairs --save out/matrix.json
+mud sweep FILE --presets bank.json --input keys.wav --input drums.wav --clips out/pairs --save out/matrix.json
 ```
 
 Use `[{"name":"Dry","set":{"mix":0}},{"name":"Wet","set":{"mix":1}}]` in `bank.json`. Each `set` maps IDs to numbers or choice names like `"quality":"Eco"`. Missing controls stay at defaults. A fixed `--set` can supply an ID absent from the whole bank. Choose named presets or a `--vary` grid. You can mix WAVs with generated audio in the same batch, e.g. `--input keys.wav --signal demo --signal pink --signal two-tone`. WAVs run first in their input order at the file rates, then generated signals run in their signal order. In a mixed batch `--amp`, `--freq`, `--seed` and `--rate` apply to generated audio. `--seconds` and `--tail` apply to every source.
 
 ## Mono compatibility
 
-`wave sweep FILE --presets bank.json --input dry.wav --fields worst_mono` finds the preset and interval with the largest mono loss. `worst_mono.row` indexes the zero-based rows. `start_s` and `end_s` bound the interval. `mono_null` means complete cancellation. `mono_loss_db` is the loss for the entire clip.
+`mud sweep FILE --presets bank.json --input dry.wav --fields worst_mono` finds the preset and interval with the largest mono loss. `worst_mono.row` indexes the zero-based rows. `start_s` and `end_s` bound the interval. `mono_null` means complete cancellation. `mono_loss_db` is the loss for the entire clip.
 
-Use `--fields rows.settings,rows.worst_mono` for individual presets, adding `--full` for long columns. Sweep plots show whole-clip values as circles and worst intervals as diamonds. The same measurement is available in `wave analyze wet.wav --fields dynamics.worst_mono`. The grid uses consecutive 100 ms intervals including a shorter final one and ignores RMS below −60 dBFS. No qualifying loss gives null.
+Use `--fields rows.settings,rows.worst_mono` for individual presets, adding `--full` for long columns. Sweep plots show whole-clip values as circles and worst intervals as diamonds. The same measurement is available in `mud analyze wet.wav --fields dynamics.worst_mono`. The grid uses consecutive 100 ms intervals including a shorter final one and ignores RMS below −60 dBFS. No qualifying loss gives null.
 
 ## Clips
 

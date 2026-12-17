@@ -1,6 +1,6 @@
-# Wave 0.1
+# MUD 0.1
 
-Wave is a language for building mono and stereo audio effects. The author
+MUD is a language for building mono and stereo audio effects. The author
 defines the controls and writes the signal equations. A separate HTML file
 can replace the generated parameter controls. The same source produces an
 offline processor, macOS AU and VST3 plugins, a standalone app and an
@@ -8,7 +8,7 @@ offline Web Audio player.
 
 ## A complete effect
 
-```wave
+```mud
 plugin Glide "Wgld" {
     param time: ms = 240ms in 1ms..900ms smooth 20ms;
     param feedback: Float = 0.4 in 0..0.95;
@@ -30,27 +30,27 @@ plugin Glide "Wgld" {
 ```
 
 With the default controls, an impulse produces a direct signal followed
-by a filtered repeat 240 ms later. `wave render Glide.wave --signal impulse
+by a filtered repeat 240 ms later. `mud render Glide.mud --signal impulse
 --tap wet --out wet.wav` isolates the repeat. A tap only measures a value
 the author explicitly names.
 
 ## Source and types
 
-- A `.wave` entry contains one `plugin` with an ASCII identifier, a quoted
+- A `.mud` entry contains one `plugin` with an ASCII identifier, a quoted
   four-character alphanumeric ID starting with an uppercase letter and a
   block of declarations. Keep the plugin ID and parameter identifiers stable
-  for existing projects. `wave new` writes a fresh code into the source once.
+  for existing projects. `mud new` writes a fresh code into the source once.
   Pass `--code Ab23` for a specific ID. Each default draw has 26 × 36³
   possibilities after folding case. This reduces collisions between authors
   who use the same name but cannot guarantee uniqueness. Check all entry
-  points together with `wave check A.wave B.wave`. A conflict points to the
+  points together with `mud check A.mud B.mud`. A conflict points to the
   second code. The check folds case because
   [Apple bundle IDs are case-insensitive](https://developer.apple.com/documentation/BundleResources/Information-Property-List/CFBundleIdentifier).
   The same four characters also feed the AU subtype and VST3 class ID.
   Choose distinct names for bundles sharing an output folder.
-- `include "relative.wave";` inside the plugin brings in declarations.
+- `include "relative.mud";` inside the plugin brings in declarations.
   `view "relative.html";` selects a self-contained editor. See the
-  [split effect](../examples/Parallax.wave) and its [source files](../examples/parallax/).
+  [split effect](../examples/Parallax.mud) and its [source files](../examples/parallax/).
 - A declaration or assignment ends in `;`. `//` starts a line comment.
   `Float`, `Hz`, `ms`, `dB` and `Bool` are distinct. `1s` means `1000ms`.
   Scaling by `Float` preserves a unit, dividing like units yields a ratio,
@@ -88,7 +88,7 @@ expected decay time to the host. It does not truncate feedback.
 declares a discrete host parameter. Use 2–64 unique identifiers in order
 of strictly increasing finite values. The default names an option. Choices
 have no smoothing and evaluate to the selected number (`Float`) in DSP.
-The host automates option positions. Wave stores values under stable
+The host automates option positions. MUD stores values under stable
 parameter IDs. Keep option order and values stable after release.
 
 **Sample programs.** Read a declared buffer at any fractional age from
@@ -160,16 +160,16 @@ the audio thread.
 
 The stock editor uses plain HTML labels and range inputs. Authors control
 the entire document, including CSS, SVG, Canvas, WebGL and GLSL.
-`Wave.params` provides control metadata. Bind gestures and host changes
-through the [view API](../guide/views.md). `Wave.drag(element, id)` is
+`MUD.params` provides control metadata. Bind gestures and host changes
+through the [view API](../guide/views.md). `MUD.drag(element, id)` is
 optional behavior for a custom slider or dial. It has no visual theme.
 Use `begin`, `set` and `end` directly for other input models.
 Audio runs independently of the
 document. Closing it must leave the processor and automation intact.
 
-`Wave.subscribe` includes output peaks and a short display trace. For a
-frequency plot, use `Wave.onSpectrum` for 2,049 bins up to the actual
-Nyquist frequency or `Wave.onAudio` for 4,096 full-rate samples of
+`MUD.subscribe` includes output peaks and a short display trace. For a
+frequency plot, use `MUD.onSpectrum` for 2,049 bins up to the actual
+Nyquist frequency or `MUD.onAudio` for 4,096 full-rate samples of
 latency-aligned input and output on each channel. Delivery can overlap
 or skip. Check `validFrames`, `advanceFrames` and `discontinuity` before
 accumulating history. Output minus input is an observed level change.

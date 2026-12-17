@@ -1,14 +1,14 @@
-# Wave numerical regressions
+# MUD numerical regressions
 
 Run from the repository root with Python, NumPy, SciPy and SoundFile installed.
 
 ```sh
 .tools/py/bin/python verification/numeric/run.py --reference-only
-.tools/py/bin/python verification/numeric/run.py --wave ./wave
-.tools/py/bin/python verification/numeric/run.py --wave target/release/wave --json
+.tools/py/bin/python verification/numeric/run.py --mud ./mud
+.tools/py/bin/python verification/numeric/run.py --mud target/release/mud --json
 ```
 
-The first command runs seven self-checks without starting Wave. Each full run adds
+The first command runs seven self-checks without starting MUD. Each full run adds
 12 black-box cases at each of 44,100, 48,000 and 96,000 Hz. The executable must
 exist and be executable. Tests call it via argv, read JSON from stdout and open the
 actual WAV files. The harness creates temporary audio under this directory and
@@ -72,16 +72,16 @@ fail the run. No CLI cases are skipped.
 ## Listening clips
 
 ```sh
-.tools/py/bin/python -B verification/numeric/preview.py --wave target/release/wave
+.tools/py/bin/python -B verification/numeric/preview.py --mud target/release/mud
 ```
 
 This separate black-box check compares PCM16 output with analytic tones at exact sample times for nine rate pairs, including unusual clocks. The stopband column records the largest decoded sample from one out-of-band tone per applicable pair. Zero means below one PCM16 quantization step for these inputs. It does not measure the full filter response.
 
-Use `--before path/to/older/wave` to also benchmark a two-second slice 110 seconds into a two-minute stereo float32 WAV. One warm-up precedes nine interleaved pairs. Startup, file I/O, JSON and subprocess overhead are included. The comparison requires identical SHA-256 hashes for float outputs. The archived before executable used the installed build from the fifth author trial. The after build added region reads and PCM16 previews. 24-bit WAV can have three or four storage bytes per sample, so Wave retains a sequential decode path there. The timing claim is specific to float32.
+Use `--before path/to/older/mud` to also benchmark a two-second slice 110 seconds into a two-minute stereo float32 WAV. One warm-up precedes nine interleaved pairs. Startup, file I/O, JSON and subprocess overhead are included. The comparison requires identical SHA-256 hashes for float outputs. The archived before executable used the installed build from the fifth author trial. The after build added region reads and PCM16 previews. 24-bit WAV can have three or four storage bytes per sample, so MUD retains a sequential decode path there. The timing claim is specific to float32.
 
 ## Spectrum estimation and stereo support
 
-Run `.tools/py/bin/python -B verification/numeric/spatial.py --wave target/release/wave`
+Run `.tools/py/bin/python -B verification/numeric/spatial.py --mud target/release/mud`
 with NumPy and SoundFile installed. The deterministic set covers 72 isolated
 tones with random level, phase and carrier, including short, padded and
 slightly overlapping windows from 44.1 to 192 kHz. It also compares 27

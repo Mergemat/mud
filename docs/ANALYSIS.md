@@ -1,4 +1,4 @@
-# Measuring a Wave effect
+# Measuring a MUD effect
 
 All lab measurements run offline. Start with a known stimulus, preserve the dry
 audio and save the settings. Use the same sample rate and duration for comparisons.
@@ -14,7 +14,7 @@ time, even on either side of a tie.
 
 ## WAV inputs
 
-Use little-endian RIFF/WAVE, mono or stereo, 8–192 kHz. Wave accepts
+Use little-endian RIFF/WAVE, mono or stereo, 8–192 kHz. MUD accepts
 8/16/24/32-bit integer PCM and 32/64-bit IEEE float. It converts to
 32-bit float internally and duplicates mono. Integer PCM with fewer valid
 bits than storage bits follows the Microsoft
@@ -29,17 +29,17 @@ rejected during decoding.
 Run these commands from the repository root.
 
 ```sh
-./wave generate demo --rate 48000 --seconds 8 --out out/dry.wav
-./wave render examples/Parallax.wave --input out/dry.wav --out out/wet.wav
-./wave analyze out/wet.wav --at 0.25,1.2 --plot levels.png
-./wave compare out/dry.wav out/wet.wav --match out/matched.wav --difference out/delta.wav
-./wave listen out/matched.wav --offset 2 --seconds 3 --out out/clip.wav
-./wave render examples/Parallax.wave --input out/dry.wav --tap echo --out out/echo.wav
-./wave spectrogram out/echo.wav --fft 1024 --hop 256 --save out/echo.json
+./mud generate demo --rate 48000 --seconds 8 --out out/dry.wav
+./mud render examples/Parallax.mud --input out/dry.wav --out out/wet.wav
+./mud analyze out/wet.wav --at 0.25,1.2 --plot levels.png
+./mud compare out/dry.wav out/wet.wav --match out/matched.wav --difference out/delta.wav
+./mud listen out/matched.wav --offset 2 --seconds 3 --out out/clip.wav
+./mud render examples/Parallax.mud --input out/dry.wav --tap echo --out out/echo.wav
+./mud spectrogram out/echo.wav --fft 1024 --hop 256 --save out/echo.json
 ```
 
 `compare` requires equal lengths, channels and rates after mono expansion.
-`match_gain` multiplies B to approximate A's loudness. Wave uses the difference
+`match_gain` multiplies B to approximate A's loudness. MUD uses the difference
 in integrated LUFS, falls back to RMS for short or gated clips and leaves the
 gain undefined for complete silence. The match can exceed full scale. Inspect
 it before listening. `difference` writes B minus A before matching. No time shift,
@@ -62,7 +62,7 @@ The [rendered meter tests](../tests/meters.rs) check colors and level
 distances against reference signals.
 
 `analyze` measures both channels, using a float64 accumulator for signal statistics.
-A mono file is duplicated by Wave's WAV reader, so it is metered as dual mono.
+A mono file is duplicated by MUD's WAV reader, so it is metered as dual mono.
 A unit-peak sine has approximately −3.0103 dBFS RMS.
 
 | Result | Meaning |
@@ -91,7 +91,7 @@ implements [EBU R 128](https://tech.ebu.ch/docs/r/r128.pdf). The 100 ms step
 is rounded to the nearest frame. Silence or material below the integrated gate
 can return `null` for LUFS even when the samples have a measurable RMS.
 K weighting is continuous. An entirely zero momentary or short-term window
-can still contain filter decay at its leading edge. Wave treats residuals
+can still contain filter decay at its leading edge. MUD treats residuals
 below −144 LUFS as `null` only when every input sample in that window is
 zero. A real signal below that threshold retains its measured level.
 
@@ -101,7 +101,7 @@ this condition. Use `--at` or `--fields history.rows` to read exact values.
 
 `true_peak_dbtp` measures the largest estimated intersample or sample peak.
 The meter uses 4× interpolation below 96 kHz and 2× below 192 kHz. At 192 kHz
-and higher it uses sample peaks. Wave drains 24 frames of filter history after
+and higher it uses sample peaks. MUD drains 24 frames of filter history after
 reading the loudness results. Different interpolation filters can disagree,
 especially near Nyquist.
 
@@ -114,7 +114,7 @@ and every raw measurement remain available via `--save report.json`.
 
 ### Inspect a moment
 
-Run `wave analyze wet.wav --at 0.24,1.6 --plot levels.png` to read the same
+Run `mud analyze wet.wav --at 0.24,1.6 --plot levels.png` to read the same
 intervals as the figure. Each value in `points` gives the start (inclusive),
 end (exclusive), sample peaks for L and R, stereo RMS and the local stereo
 relationship. Width is the square root of side energy divided by total
@@ -134,9 +134,9 @@ only the requested numbers. Select up to 64 instants, in seconds, inside the fil
 ## Spectrum and distortion
 
 ```sh
-./wave generate sine --freq 997 --seconds 2 --amp 0.5 --out out/tone.wav
-./wave spectrum out/tone.wav --channel left --fft 8192 --hz 997
-./wave harmonics out/tone.wav --freq 997
+./mud generate sine --freq 997 --seconds 2 --amp 0.5 --out out/tone.wav
+./mud spectrum out/tone.wav --channel left --fft 8192 --hz 997
+./mud harmonics out/tone.wav --freq 997
 ```
 
 Spectrum, spectrogram, response and harmonics default to the left channel.
@@ -148,9 +148,9 @@ bin with both requested and measured frequencies. With several frequencies
 a spectrum to see the difference between mean spectra at each point.
 
 ```sh
-./wave spectrum out/wet.wav --against out/dry.wav --hz 1000,6000,16000
-./wave spectrogram out/wet.wav --at 0.25,0.5 --hz 3000,16000 --plot time.png
-./wave response examples/Filter.wave --hz 80,1000,5000 --fields points.1.phase_deg
+./mud spectrum out/wet.wav --against out/dry.wav --hz 1000,6000,16000
+./mud spectrogram out/wet.wav --at 0.25,0.5 --hz 3000,16000 --plot time.png
+./mud response examples/Filter.mud --hz 80,1000,5000 --fields points.1.phase_deg
 ```
 
 `spectrogram` returns the cross product of times and frequencies in request
@@ -181,7 +181,7 @@ For calibrated test tones use `probe` to evaluate an exact frequency.
   one quarter of the window width and grows to stay below two million cells.
   See [grid and edge conventions](SPECTRAL.md#spectrogram) for gaps and tails.
 - **Harmonics.** Use a stable sine at the exact supplied frequency. Include at
-  least three cycles and eight samples, and trim the startup transient. Wave
+  least three cycles and eight samples, and trim the startup transient. MUD
   fits DC and the sine/cosine coefficients of up to 64 in-band partials together
   at their exact frequencies. It omits components within half a bin of Nyquist.
   An absent or unresolved fitted fundamental is an error. The first row of
@@ -203,9 +203,9 @@ For calibrated test tones use `probe` to evaluate an exact frequency.
 ## Magnitude, phase, delay and decay
 
 ```sh
-./wave response examples/Filter.wave --rate 48000 --fft 8192 --hz 1000
-./wave response examples/Trim.wave --set trim=-6 --hz 1000
-./wave response examples/Parallax.wave --set mix=1 --set drift=0 --fft 262144 --hz 1000
+./mud response examples/Filter.mud --rate 48000 --fft 8192 --hz 1000
+./mud response examples/Trim.mud --set trim=-6 --hz 1000
+./mud response examples/Parallax.mud --set mix=1 --set drift=0 --fft 262144 --hz 1000
 ```
 
 `response` drives both channels together and divides by the input impulse
@@ -215,7 +215,7 @@ effect's result depends on start phase. Only a linear, time-invariant system
 has a single fixed transfer function.
 
 The FFT of the impulse response uses a rectangular window. `magnitude_db`
-gives 20 log10 of magnitude. `phase_deg` wraps around ±180°. Wave computes
+gives 20 log10 of magnitude. `phase_deg` wraps around ±180°. MUD computes
 [group delay](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.group_delay.html)
 directly in samples as Re(FFT[n h[n]] / FFT[h[n]]). This handles long delays
 without phase unwrapping. Bins at or below −240 dB relative to the largest
@@ -234,17 +234,17 @@ energy-weighted average arrival time. These timing measurements include any
 dry path. To measure a delay line, isolate the wet signal.
 
 `t20_seconds` and `t30_seconds` are broadband estimates of a 60 dB decay
-from reverse-integrated squared samples. Wave fits −5 to −25 dB and −5 to
+from reverse-integrated squared samples. MUD fits −5 to −25 dB and −5 to
 −35 dB respectively, requiring 16 samples, at least 95% of the fit span and
 R² of at least 0.98. See the [decay calculation](https://phonometry.dev/reference/api/rooms/acoustics/)
 for the underlying regression convention. Noise, truncation and sparse
-echoes can bias a fitted line. Wave applies no room correction, noise-floor
+echoes can bias a fitted line. MUD applies no room correction, noise-floor
 compensation or octave filtering. Missing values indicate insufficient
 evidence for a decay estimate.
 
 ## Replaying the built-in stress tests
 
-At 44.1, 48, 96 and 192 kHz, `wave test FILE` compares reset renders
+At 44.1, 48, 96 and 192 kHz, `mud test FILE` compares reset renders
 against a reference at five block lengths. Four deterministic automation
 runs per rate drive parameters to combinations of their limits using the
 same noise in L and R. If an effect reads the other channel, the suite
@@ -254,9 +254,9 @@ before counting author tests. Stereo layout matters. A processor driven
 by `input - other` gets an all-zero stimulus with identical channels.
 
 ```sh
-wave test examples/Sideways.wave --fields checks,stress.case,stress.layout
-wave test examples/Sideways.wave --replay 48000/31/stereo --out side.wav
-wave analyze side.wav --fields peak_dbfs,correlation
+mud test examples/Sideways.mud --fields checks,stress.case,stress.layout
+mud test examples/Sideways.mud --replay 48000/31/stereo --out side.wav
+mud analyze side.wav --fields peak_dbfs,correlation
 ```
 
 `RATE/BLOCK` preserves the original dual-mono stimulus. Appending `/stereo`
@@ -270,13 +270,13 @@ replay key.
 ## Run one authored check
 
 ```sh
-wave test examples/Lumen.wave --case "Keep air above the target" --out air.wav
-wave spectrum air.wav --hz 16000 --fields points.hz,points.dbfs
+mud test examples/Lumen.mud --case "Keep air above the target" --out air.wav
+mud spectrum air.wav --hz 16000 --fields points.hz,points.dbfs
 ```
 
 The name must identify one case in the sibling `.test.json` or an explicit
 `--suite FILE`. This skips the built-in grid. The output includes the
-test's tap selection, automation and alignment. Wave writes it only on
+test's tap selection, automation and alignment. MUD writes it only on
 success. Run the complete suite again before packaging.
 
 The [case benchmark](../reports/cases.json) alternates release builds
@@ -292,7 +292,7 @@ For example, a peak assertion can skip the loudness filters and FFT.
 | Parallax | 39 | 88.04 | 78.75 | 4.82 |
 | Lumen | 57 | 178.01 | 153.94 | 7.11 |
 
-Reproduce with `python3 verification/context/cases.py --wave target/release/wave`.
+Reproduce with `python3 verification/context/cases.py --mud target/release/mud`.
 Add `--before PATH` for the paired timing and byte comparisons.
 
 ## Verification and performance
@@ -306,7 +306,7 @@ The second command runs the opt-in lab benchmark on the local machine. It
 prints one JSON object with nanosecond statistics. Timers include planning,
 allocation and result construction. They exclude WAV decoding, startup, JSON
 text serialization and cleanup. These are offline timings, separate from the
-audio callback budget reported by `wave bench`.
+audio callback budget reported by `mud bench`.
 
 An Apple M5 Pro running macOS 27.2.1, Rust 1.100.0 and the release profile
 produced these results with three warmups and 31 measured iterations. The
@@ -331,13 +331,13 @@ certify a broadcast meter or constrain arbitrary signals.
 ## Which frequencies cancel in mono?
 
 ```sh
-wave spectrum wet.wav --channel stereo --fft 8192 --hz 80,440,6000
-wave spectrum wet.wav --channel stereo --against dry.wav --plot spatial.png
-wave spectrum wet.wav --channel stereo --fields stereo.worst_fold
-wave spectrogram wet.wav --channel stereo --at 0.5 --hz 17000
+mud spectrum wet.wav --channel stereo --fft 8192 --hz 80,440,6000
+mud spectrum wet.wav --channel stereo --against dry.wav --plot spatial.png
+mud spectrum wet.wav --channel stereo --fields stereo.worst_fold
+mud spectrogram wet.wav --channel stereo --at 0.5 --hz 17000
 ```
 
-`wave audition` uses stereo power for both frequency plots. A right-only event and a pair of opposite-polarity tones remain visible. The waveform above the heatmap spans the minimum and maximum of either channel. The same bins underlie the CLI, charts and MCP pages.
+`mud audition` uses stereo power for both frequency plots. A right-only event and a pair of opposite-polarity tones remain visible. The waveform above the heatmap spans the minimum and maximum of either channel. The same bins underlie the CLI, charts and MCP pages.
 
 For each window, let L and R be the complex coefficients at the same frequency. Average channel power is (abs(L)² + abs(R)²)/2. Each bin's hold uses the largest such power over windows. The interval, FFT, level calibration, DC and Nyquist conventions follow the single-channel measurement.
 
@@ -351,7 +351,7 @@ For each window, let L and R be the complex coefficients at the same frequency. 
 | `coherence` | Magnitude squared of the summed cross-spectrum divided by (Σ abs(L)²)(Σ abs(R)²). 0 through 1. At least two non-overlapping FFT windows must each contain a signal at this bin in both channels. Overlapping windows are dependent, so short estimates can be biased high. |
 | `mono_loss_db` | 10 log10(Σ (abs(M)² + abs(S)²) / Σ abs(M)²). Identical channels lose 0 dB. A single active channel loses 3.0103 dB. |
 | `mono_null` | True for an active stereo bin whose mono power fraction is at or below 10⁻²⁴. Loss is then undefined. |
-| `stereo.worst_fold` | Only bins at or above the larger of −120 dBFS or 60 dB below the main peak qualify. Complete mono nulls take priority. Otherwise, bins within 0.01 dB of the greatest qualifying loss tie. In either case Wave prefers the main peak bin if eligible, then the loudest remaining bin. The result gives that bin’s center frequency and measured loss. The same level gate controls visibility on the lower three plots. |
+| `stereo.worst_fold` | Only bins at or above the larger of −120 dBFS or 60 dB below the main peak qualify. Complete mono nulls take priority. Otherwise, bins within 0.01 dB of the greatest qualifying loss tie. In either case MUD prefers the main peak bin if eligible, then the loudest remaining bin. The result gives that bin’s center frequency and measured loss. The same level gate controls visibility on the lower three plots. |
 
 Phase and coherence require both pooled channel levels to reach −144 dBFS. Coherence additionally tests the same threshold in each channel per qualifying window. The calculation still pools all the windows. `stereo.coherence_available` means at least one bin qualified. Appending silence to a single observation cannot establish coherence. A zero or negligible cross-spectrum has no meaningful phase. Magnitude-squared coherence measures consistency over windows. A polarity inversion can be perfectly coherent. Stereo power below −144 dBFS has no reported fold loss. Undefined numbers are JSON null. Read `mono_null` to distinguish cancellation from silence. At several frequencies the values are under `points`. A single `--hz` selects scalars. Remove `--hz` and use `--save all.json` to keep all the bins.
 
@@ -360,8 +360,8 @@ Plots scale the mono-loss axis to 3, 6, 12 or 24 dB and name the largest loss ev
 ## Selected intervals
 
 ```sh
-./wave probe examples/Lumen.wave --hz 5100 --rate 44100,48000,192000 --window 0.003..0.015,0.5..0.58 --plot out/attack.png
-./wave compare out/dry.wav out/wet.wav --window 0.103..0.115,0.6..0.68 --plot out/burst.png
+./mud probe examples/Lumen.mud --hz 5100 --rate 44100,48000,192000 --window 0.003..0.015,0.5..0.58 --plot out/attack.png
+./mud compare out/dry.wav out/wet.wav --window 0.103..0.115,0.6..0.68 --plot out/burst.png
 ```
 
 Both use half-open intervals in seconds. Start and end round independently to the nearest sample, with ties rounded upward. At 44.1 kHz, 3–15 ms spans frames 132 through 661. Requested intervals keep their order and may overlap. Up to 16 fit in one call.
@@ -376,9 +376,9 @@ Both use half-open intervals in seconds. Start and end round independently to th
 Select arrays by name to keep the original values and omit everything else.
 
 ```sh
-wave spectrogram wet.wav --at 0.2,0.4 --hz 80,440,3000,16000 --json --fields points.time_s,points.hz,points.dbfs
-wave spectrum wet.wav --channel stereo --hz 80,440,16000 --json --fields points.hz,points.rl_phase_deg,points.coherence
-wave inspect Echo.wave --json --fields params.id,params.default
+mud spectrogram wet.wav --at 0.2,0.4 --hz 80,440,3000,16000 --json --fields points.time_s,points.hz,points.dbfs
+mud spectrum wet.wav --channel stereo --hz 80,440,16000 --json --fields points.hz,points.rl_phase_deg,points.coherence
+mud inspect Echo.mud --json --fields params.id,params.default
 ```
 
 A dotted name after an array of objects maps over records in input order. An integer selects exactly one item. Values can be null. A missing field anywhere in a populated column reports the row. Empty arrays return empty columns. For an oversized set of equal-length columns, bounded JSON emits a shared prefix with `truncated` and `rows_omitted` when those keys fit. Check `truncated` before using a bounded reply as a whole dataset. Add `--full` alongside `--fields` if the complete projection is required.
@@ -390,12 +390,12 @@ When only cells or metadata are requested, the STFT skips unneeded FFT windows. 
 [Sideways](../examples/Sideways.test.json) starts with a wide stereo signal, automates Width to zero at 250 ms and opens it again at 750 ms. The 15 ms smoothing ramp ends at 265 ms. A single render checks all three intervals. This also works with a delay or a filter whose stored state depends on earlier audio.
 
 ```sh
-wave test examples/Sideways.wave --case "Collapse to mono after the width ramp" --fields cases.0.windows
+mud test examples/Sideways.mud --case "Collapse to mono after the width ramp" --fields cases.0.windows
 ```
 
 In a test case, put up to 16 `{"start":0.265,"end":0.75,"expect":{"side_peak":[0,0],"mid_rms":[0.1,0.5]}}` entries in `windows`. The intervals can overlap. Each endpoint is independently rounded to the nearest frame. At 48 kHz this check includes frames 12,720 through 35,999. The end frame is excluded. Empty and out-of-bounds windows are errors. Timing follows the rendered audio, including latency unless `align` is true.
 
-The linear peak of the side channel is the largest absolute value of (left − right) / 2. It catches one bad frame even when the side RMS is small. The mid channel uses (left + right) / 2. Require a meaningful lower bound on its RMS so muting both channels fails the test. Use the same `side_peak`, `mid_peak`, `side_rms` and `mid_rms` fields with `wave analyze`. Measurements such as loudness or true peak start with fresh analysis state on each slice. Peak indices count from the slice start. Sample-peak failures give the absolute frame of the first maximum. In a full report, `side_peak_frame` and `mid_peak_frame` are null for a silent component. A recovered DSP fault anywhere fails the case.
+The linear peak of the side channel is the largest absolute value of (left − right) / 2. It catches one bad frame even when the side RMS is small. The mid channel uses (left + right) / 2. Require a meaningful lower bound on its RMS so muting both channels fails the test. Use the same `side_peak`, `mid_peak`, `side_rms` and `mid_rms` fields with `mud analyze`. Measurements such as loudness or true peak start with fresh analysis state on each slice. Peak indices count from the slice start. Sample-peak failures give the absolute frame of the first maximum. In a full report, `side_peak_frame` and `mid_peak_frame` are null for a silent component. A recovered DSP fault anywhere fails the case.
 
 ## Test gain by frequency
 
@@ -433,7 +433,7 @@ case `fft` sets the filter size, default 4096. Filters see the surrounding
 audio before the selected time window is measured.
 
 ```sh
-wave test examples/Lumen.wave --case "Keep air above the target" --fields cases.0.bands.gain_db
+mud test examples/Lumen.mud --case "Keep air above the target" --fields cases.0.bands.gain_db
 ```
 
 For windows, query `cases.0.windows.0.bands`. A failed gain assertion names the
@@ -470,7 +470,7 @@ the rendered samples alone. The default `stereo` sums L and R powers, so
 opposite polarity retains its energy. Select `left`, `right`, `mid` or
 `side` with `channel`. Mid and side use (L+R)/2 and (L−R)/2.
 
-Wave applies a symmetric Hann to exactly N frames, then sums squared
+MUD applies a symmetric Hann to exactly N frames, then sums squared
 magnitudes of the nonnegative FFT bins without doubling interior bins.
 The passband includes both endpoints. For a stereo array `x` containing
 the selected rendered frames, this NumPy calculation reproduces the ratio.
@@ -498,7 +498,7 @@ A delay can have little average loss while a short echo disappears in mono.
 A single sweep finds the preset, recording and exact interval to hear.
 
 ```sh
-./wave sweep examples/Parallax.wave --vary mix=0,0.5,1 --signal demo --signal pink \
+./mud sweep examples/Parallax.mud --vary mix=0,0.5,1 --signal demo --signal pink \
   --seconds 8 --tail 2 --fields worst_mono --save out/matrix.json --plot out/matrix.png
 ```
 

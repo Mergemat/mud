@@ -471,7 +471,7 @@ dialog input { accent-color: var(--focus); margin: 0; width: 1.04rem; height: 1.
 (() => {
   const $ = s => document.querySelector(s);
   const clamp = (x, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x));
-  const wave = window.Wave;
+  const mud = window.MUD;
   const field = $('#field'), choose = $('#choose'), bank = $('#bank');
   const cues = field.querySelectorAll('.cue');
   const defaults = [
@@ -484,7 +484,7 @@ dialog input { accent-color: var(--focus); margin: 0; width: 1.04rem; height: 1.
     ['mix',      'Mix',         0,    1,  .38, .01, '%']
   ];
   const params = defaults.map(([id, name, min, max, initial, step, unit]) => {
-    const spec = wave?.params?.find(p => p.id === id);
+    const spec = mud?.params?.find(p => p.id === id);
     return { id, name, min: spec?.min ?? min, max: spec?.max ?? max,
       initial: spec?.default ?? initial, value: NaN, step, unit };
   });
@@ -554,15 +554,15 @@ dialog input { accent-color: var(--focus); margin: 0; width: 1.04rem; height: 1.
   }
   function send(p, value) {
     if (paintValue(p, value)) {
-      wave?.set(p.id, p.value);
+      mud?.set(p.id, p.value);
       syncPreset();
       invalidate();
     }
   }
   function commit(p, value) {
     if (!Number.isFinite(value) || bound(p, value) === p.value) return;
-    wave?.begin(p.id);
-    try { send(p, value); } finally { wave?.end(p.id); }
+    mud?.begin(p.id);
+    try { send(p, value); } finally { mud?.end(p.id); }
   }
   function reset(list) {
     for (const p of list) commit(p, p.initial);
@@ -692,7 +692,7 @@ dialog input { accent-color: var(--focus); margin: 0; width: 1.04rem; height: 1.
     drag = null;
     el.classList.remove('held');
     if (el.hasPointerCapture(pointer)) el.releasePointerCapture(pointer);
-    for (const p of opened) wave?.end(p.id);
+    for (const p of opened) mud?.end(p.id);
   }
   function gestures(el, list) {
     const pair = list.length === 2;
@@ -721,7 +721,7 @@ dialog input { accent-color: var(--focus); margin: 0; width: 1.04rem; height: 1.
         if (!drag.opened.has(p)) {
           drag.opened.add(p);
           drag.fractions[i] = fraction(p);
-          wave?.begin(p.id);
+          mud?.begin(p.id);
         }
         const f = drag.fractions[i] = clamp(drag.fractions[i] + delta * (e.shiftKey ? .1 : 1));
         const resolution = p.step * .1;
@@ -781,7 +781,7 @@ dialog input { accent-color: var(--focus); margin: 0; width: 1.04rem; height: 1.
       }
     };
     gestures(p.dial, [p]);
-    const current = wave?.values?.[p.id];
+    const current = mud?.values?.[p.id];
     paintValue(p, Number.isFinite(current) ? current : p.initial);
   }
   syncPreset();
@@ -1317,7 +1317,7 @@ dialog input { accent-color: var(--focus); margin: 0; width: 1.04rem; height: 1.
   });
   setupGraphics();
   resize();
-  wave?.subscribe(receive);
+  mud?.subscribe(receive);
 })();
 </script>
 </body>

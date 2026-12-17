@@ -17,20 +17,20 @@ NAME, CODE, EXTRA = "SplitLumen", "Wspl", 64
 
 def alternative(args, folder, original):
     effects = host.ROOT / "examples"
-    source = folder / (NAME + ".wave")
-    text = (effects / "Lumen.wave").read_text()
+    source = folder / (NAME + ".mud")
+    text = (effects / "Lumen.mud").read_text()
     source.write_text(text.replace('Lumen "Wlum"', f'{NAME} "{CODE}"'))
     shutil.copytree(effects / "lumen", folder / "lumen")
-    processor = folder / "lumen/Processor.wave"
+    processor = folder / "lumen/Processor.mud"
     ordinary = processor.read_text()
     require(ordinary.count("spectral 2048 {") == 1, "Update Lumen fixture")
     processor.write_text(ordinary.replace("spectral 2048 {", "spectral 2048 spread {"))
-    meta = host.wave(args, "inspect", source)
+    meta = host.mud(args, "inspect", source)
     require((meta["name"], meta["code"], meta["latency_samples"]) == (NAME, CODE, 2048 + EXTRA),
             "Incorrect latency or product identity")
     dist = folder / "dist"
-    host.wave(args, "build", source, "--out", dist)
-    host.wave(args, "validate", source, "--out", dist, "--editor")
+    host.mud(args, "build", source, "--out", dist)
+    host.mud(args, "validate", source, "--out", dist, "--editor")
     stages = {}
     for kind, plugins in original.items():
         target = host.target(argparse.Namespace(dist=dist, plugin=NAME, local_au=True, code=CODE), kind)
@@ -95,17 +95,17 @@ def measure(args):
                           samples=sum(r["samples"] for r in reports[case]),
                           max_abs=max(r["max_abs"] for r in reports[case]),
                           **base.statistics(results[case], block * 1e9 / rate)))
-    return dict(ok=True, wave_sha256=digest, spread_kernel_hash=kernel, extra_latency=EXTRA,
+    return dict(ok=True, mud_sha256=digest, spread_kernel_hash=kernel, extra_latency=EXTRA,
                 rate=rate, tracks=lanes, bpm=base.TEMPO, seconds=seconds, passes=passes,
                 aligned_first_stage_frames=frames, results=cells)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wave", type=Path, default=host.ROOT / "target/release/wave")
+    parser.add_argument("--mud", type=Path, default=host.ROOT / "target/release/mud")
     parser.add_argument("--dist", type=Path, default=host.ROOT / "dist")
     parser.add_argument("--smoke", action="store_true")
     parser.add_argument("--headroom", action="store_true", help="Try 64 with spread and 128 with stock")
     args = parser.parse_args()
-    args.wave, args.dist = args.wave.resolve(), args.dist.resolve()
+    args.mud, args.dist = args.mud.resolve(), args.dist.resolve()
     print(json.dumps(measure(args), allow_nan=False, indent=2))

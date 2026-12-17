@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install a single Wave executable and the public guide in a private prefix."""
+"""Install a single MUD executable and the public guide in a private prefix."""
 import argparse
 import hashlib
 import json
@@ -10,14 +10,14 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-MARK = ".wave-install-v1"
+MARK = ".mud-install-v1"
 
 
 def dependencies(source):
     source = source.resolve()
     if not (source / "JUCE/CMakeLists.txt").is_file():
         raise SystemExit("Run python3 scripts/bootstrap.py for native package support.")
-    cache = Path.home() / "Library/Caches/wave-lang/sdk"
+    cache = Path.home() / "Library/Caches/mud-lang/sdk"
     (cache / "web").mkdir(exist_ok=True, parents=True)
     for name in ["JUCE", "py", *["web/" + p.name for p in (source / "web").glob("wasi-sdk-*")]]:
         dst = cache / name
@@ -35,8 +35,8 @@ def install(prefix, *, portable=False):
     if prefix.is_symlink():
         raise SystemExit(f"Choose a real prefix instead of the symlink {prefix}")
     prefix.mkdir(parents=True, exist_ok=True)
-    docs = prefix / "share/doc/wave"
-    exe = prefix / "bin/wave"
+    docs = prefix / "share/doc/mud"
+    exe = prefix / "bin/mud"
     # A link in the prefix could publish outside the requested destination
     # or turn several paths into aliases during transactional replacement.
     for parent in (exe.parent, prefix / "share", docs.parent, docs):
@@ -52,28 +52,28 @@ def install(prefix, *, portable=False):
         except (OSError, ValueError) as error:
             raise SystemExit(f"Missing or invalid file checksums at {marker}. "
                              "Choose a fresh --prefix to keep the previous installation.") from error
-        if not isinstance(previous, dict) or not isinstance(previous.get("wave"), str):
-            raise SystemExit(f"Invalid Wave receipt at {marker}")
+        if not isinstance(previous, dict) or not isinstance(previous.get("mud"), str):
+            raise SystemExit(f"Invalid MUD receipt at {marker}")
         for f in docs.iterdir():
             if f.name == MARK:
                 continue
-            if f.name == "wave" or f.name not in previous:
+            if f.name == "mud" or f.name not in previous:
                 raise SystemExit(f"Extra file in guide at {f}")
             if f.is_symlink() or not f.is_file() or digest(f) != previous[f.name]:
                 raise SystemExit(f"Locally changed guide at {f}")
     # Never follow a legacy link, or remove its target tree. Early releases
     # did not record hashes and cannot prove what they own.
     if os.path.lexists(exe) and (
-        exe.is_symlink() or not exe.is_file() or digest(exe) != previous.get("wave")
+        exe.is_symlink() or not exe.is_file() or digest(exe) != previous.get("mud")
     ):
         raise SystemExit(f"Another executable already exists at {exe}. Choose a fresh --prefix.")
     if not portable:
         dependencies(ROOT / ".tools")
-    with tempfile.TemporaryDirectory(dir=prefix, prefix=".install-wave-") as work:
+    with tempfile.TemporaryDirectory(dir=prefix, prefix=".install-mud-") as work:
         temp = Path(work)
         (temp / "guide").mkdir()
-        shutil.copy2(ROOT / "target/release/wave", temp / "exe")
-        files = {"wave": digest(temp / "exe")}
+        shutil.copy2(ROOT / "target/release/mud", temp / "exe")
+        files = {"mud": digest(temp / "exe")}
         for f in sorted((ROOT / "guide").glob("*.md")):
             shutil.copy2(f, temp / "guide" / f.name)
             files[f.name] = digest(f)
@@ -89,7 +89,7 @@ def install(prefix, *, portable=False):
                 (temp / name).rename(dest)
                 placed.append((name, dest))
             info = json.loads(subprocess.check_output([exe, "doctor", "--json"], cwd=prefix,
-                              env={k: v for k, v in os.environ.items() if k != "WAVE_ROOT"}))
+                              env={k: v for k, v in os.environ.items() if k != "MUD_ROOT"}))
             if not (info["mcp"] and info["lsp"] and info["ok"]):
                 raise RuntimeError("Installed CLI failed its self-check")
         except BaseException:
@@ -109,6 +109,6 @@ if __name__ == "__main__":
     args.add_argument("--built", action="store_true", help="use the existing release executable")
     opts = args.parse_args()
     if not opts.built:
-        subprocess.run(["cargo", "build", "--release", "--locked", "--bin", "wave",
+        subprocess.run(["cargo", "build", "--release", "--locked", "--bin", "mud",
                         "--target-dir", ROOT / "target"], cwd=ROOT, check=True)
     install(opts.prefix.expanduser().absolute(), portable=opts.portable)

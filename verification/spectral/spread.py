@@ -1,9 +1,9 @@
-"""Compare ordinary and spread spectral kernels. Only Python 3, Wave and C++17 are needed.
+"""Compare ordinary and spread spectral kernels. Only Python 3, MUD and C++17 are needed.
 
-    python3 verification/spectral/spread.py --wave target/release/wave --json
+    python3 verification/spectral/spread.py --mud target/release/mud --json
 
 Each run compiles the public ABI in a temporary directory. The reference mask
-is computed directly in the time domain, independently of Wave's FFT and ramps.
+is computed directly in the time domain, independently of MUD's FFT and ramps.
 """
 
 import argparse
@@ -65,20 +65,20 @@ spectral @ {
 """
 
 
-def emit(wave, folder, name, body, n, spread):
+def emit(mud, folder, name, body, n, spread):
     spec = f"{n} spread" if spread else str(n)
     tag = name + ("Spread" if spread else "Direct")
-    source = folder / f"{tag}.wave"
+    source = folder / f"{tag}.mud"
     source.write_text('plugin Probe "Qspr" {\n' + body.replace("@", spec) + "}\n")
     dest = folder / tag
-    subprocess.run([wave, "-q", "emit", source, "--out", dest], check=True)
+    subprocess.run([mud, "-q", "emit", source, "--out", dest], check=True)
     meta = json.loads((dest / "metadata.json").read_text())
     delay = n + (8 * max(1, n // 256) if spread else 0)
     expected = (n, delay, ["amount", "sign"])
     actual = (meta["fft_size"], meta["latency_samples"], [p["id"] for p in meta["params"]])
     if actual != expected:
         raise ValueError(f"{tag} metadata {actual} should be {expected}")
-    return f'#define wave {tag}\n#include "{tag}/kernel.hpp"\n#undef wave\n'
+    return f'#define mud {tag}\n#include "{tag}/kernel.hpp"\n#undef mud\n'
 
 
 DRIVER = r"""
@@ -321,26 +321,26 @@ int main() {
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--wave", type=Path, default=ROOT / "target/release/wave",
-                        help="Wave executable (default target/release/wave)")
+    parser.add_argument("--mud", type=Path, default=ROOT / "target/release/mud",
+                        help="MUD executable (default target/release/mud)")
     parser.add_argument("--sizes", type=int, choices=SIZES, nargs="+", default=SIZES,
                         help="Transform sizes to test (default all seven)")
     parser.add_argument("--sanitize", action="store_true",
                         help="Check generated C++ under AddressSanitizer and UndefinedBehaviorSanitizer")
     parser.add_argument("--json", action="store_true", help="Write one JSON summary on success")
     args = parser.parse_args()
-    wave = (args.wave if args.wave.is_file() else ROOT / args.wave).resolve()
-    if not wave.is_file():
-        parser.error(f"Wave executable missing at {wave}")
+    mud = (args.mud if args.mud.is_file() else ROOT / args.mud).resolve()
+    if not mud.is_file():
+        parser.error(f"MUD executable missing at {mud}")
     sizes = list(dict.fromkeys(args.sizes))
-    with tempfile.TemporaryDirectory(prefix="wave-spread-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="mud-spread-") as tmp:
         folder = Path(tmp)
         headers, calls = [], []
         for n in sizes:
             for kind, body in [("Mask", MASK), ("Complex", COMPLEX), ("Faults", FAULTS)]:
                 tag = f"{kind}{n}"
                 for spread in (False, True):
-                    headers.append(emit(wave, folder, tag, body, n, spread))
+                    headers.append(emit(mud, folder, tag, body, n, spread))
                 calls.append(f'probe<{tag}Direct::Kernel, {tag}Spread::Kernel, {n}>'
                              f'("{tag}", {int(body == MASK)}, {int(body == FAULTS)});')
         source = "".join(headers) + DRIVER.replace("@TESTS@", "\n    ".join(calls))
@@ -350,7 +350,7 @@ def main():
         if args.sanitize:
             flags += ["-fsanitize=address,undefined,float-cast-overflow",
                       "-fno-sanitize-recover=all", "-fno-omit-frame-pointer"]
-        cxx = os.environ.get("WAVE_CXX", "clang++")
+        cxx = os.environ.get("MUD_CXX", "clang++")
         subprocess.run([cxx, *flags, "-x", "c++", "-", "-o", exe], cwd=folder,
                        text=True, input=source, check=True)
         result = json.loads(subprocess.check_output([exe]))

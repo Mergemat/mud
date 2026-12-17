@@ -1,6 +1,6 @@
 // Exercise the shipped view and native audio relay, with no extra FFT client.
 // Exact-bin cosines distinguish a new interval from an old frame on resume.
-namespace wave::probe {
+namespace mud::probe {
 static var inspectTrace(AudioPluginInstance& plugin) {
     auto prepare = [&](int hz) {
         plugin.releaseResources();
@@ -29,7 +29,7 @@ static var inspectTrace(AudioPluginInstance& plugin) {
         View view(plugin, false);
         view.eval("window.readTrace = () => document.getElementById('reading').dataset; true");
         auto active = [&] {
-            return view.eval("window[Symbol.for('wave.host')].spectrumActive") == "1";
+            return view.eval("window[Symbol.for('mud.host')].spectrumActive") == "1";
         };
         auto expect = [&](int rate, int bin, float amplitude) {
             render(bin, amplitude);
@@ -108,4 +108,4 @@ static var inspectTrace(AudioPluginInstance& plugin) {
     report->setProperty("transparent_frames", 4096*6);
     return var(report.release());
 }
-} // namespace wave::probe
+} // namespace mud::probe

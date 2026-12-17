@@ -1,4 +1,4 @@
-# Wave 0.1 for Apple Silicon
+# MUD 0.1 for Apple Silicon
 
 This is a local developer build for macOS. The CLI, five working examples,
 VS Code extension and offline listening page are available in the project's
@@ -9,12 +9,12 @@ archives are generated locally.
 
 | File | Contents |
 | --- | --- |
-| `Wave-CLI.zip` | The installed command, public reference, authoring skill and VSIX |
-| `Wave-Studio.zip` | The CLI kit, sources, editable examples, VST3 and AUv2 bundles, standalone apps, five web players, recordings, analysis plots and listening page |
-| `Wave-source.zip` | A Git snapshot of the language, runtime, editors, documentation, verification harnesses and reports |
+| `MUD-CLI.zip` | The installed command, public reference, authoring skill and VSIX |
+| `MUD-Studio.zip` | The CLI kit, sources, editable examples, VST3 and AUv2 bundles, standalone apps, five web players, recordings, analysis plots and listening page |
+| `MUD-source.zip` | A Git snapshot of the language, runtime, editors, documentation, verification harnesses and reports |
 | `SHA256SUMS` | SHA-256 of the three adjacent archives |
 
-Both binary archives expand to `Wave/`. Extract them into different
+Both binary archives expand to `MUD/`. Extract them into different
 folders. Check `shasum -a 256 -c SHA256SUMS` alongside the three archives
 or from inside either expanded kit. Checksums detect changes to files.
 The executable and apps are signed ad hoc. They have no Developer ID
@@ -23,7 +23,7 @@ before sharing a product. Use trusted source and local views.
 
 ### Listen
 
-In the full kit, open `Wave/Listen.html`. Keep `Listen.audio.js` and the
+In the full kit, open `MUD/Listen.html`. Keep `Listen.audio.js` and the
 named folders beside it. The page loads recordings on the first play
 gesture. Switch among Dry, Matched and Difference without losing your
 position. Matched applies a constant gain for the whole recording.
@@ -38,52 +38,52 @@ Monitor volume only affects playback. See [Web Audio](WEB.md).
 
 ### Write a plugin
 
-With the CLI kit, run the first line from the expanded `Wave/` folder.
+With the CLI kit, run the first line from the expanded `MUD/` folder.
 Use any new working directory for your own project. A prepared installation
-can skip the PATH change. Agents need the link to `share/doc/wave/SKILL.md`
+can skip the PATH change. Agents need the link to `share/doc/mud/SKILL.md`
 and the sound you want. The [skill](../guide/SKILL.md) uses the same public
 interface as a human author.
 
 ```sh
 export PATH="$PWD/bin:$PATH"
-wave doctor
-wave guide syntax
+mud doctor
+mud guide syntax
 mkdir MyProject && cd MyProject
-wave new MyEffect.wave
-wave check MyEffect.wave
-wave test MyEffect.wave
-wave audition MyEffect.wave
+mud new MyEffect.mud
+mud check MyEffect.mud
+mud test MyEffect.mud
+mud audition MyEffect.mud
 ```
 
-Edit the process block. Use `wave new View.html` for bare controls and
+Edit the process block. Use `mud new View.html` for bare controls and
 add `view "View.html";` inside the plugin. See [the bridge](CONTRACT.md#editor-bridge)
 for full-rate audio, calibrated spectra and automation. Install
-`wave-language-0.1.0.vsix` with **Extensions: Install from VSIX** in
-VS Code. Set **Wave › Executable** if needed. The [editor guide](EDITOR.md)
+`mud-language-0.1.0.vsix` with **Extensions: Install from VSIX** in
+VS Code. Set **MUD › Executable** if needed. The [editor guide](EDITOR.md)
 and [MCP guide](MCP.md) cover other integrations.
 
 ### Build products
 
 Install Xcode Command Line Tools for the native compiler. The build helpers,
 MCP and language server use Python 3.9+. Use a recent Node.js with WebAssembly
-for web validation. Run `wave setup` if `wave doctor` reports missing plugin
+for web validation. Run `mud setup` if `mud doctor` reports missing plugin
 dependencies. Setup and the first web build need internet access. The
-installed command caches build tools in `~/Library/Caches/wave-lang/sdk`.
-`WAVE_TOOLS_DIR` chooses another SDK directory. `WAVE_CACHE` controls the
+installed command caches build tools in `~/Library/Caches/mud-lang/sdk`.
+`MUD_TOOLS_DIR` chooses another SDK directory. `MUD_CACHE` controls the
 compiled kernel cache separately.
 
 ```sh
-wave build MyEffect.wave
-wave validate MyEffect.wave --editor
-wave web MyEffect.wave --out MyEffect.html
-wave validate MyEffect.wave --web MyEffect.html --play
-wave snapshot MyEffect.html --canvas --sizes 390x690,568x320,900x560
+mud build MyEffect.mud
+mud validate MyEffect.mud --editor
+mud web MyEffect.mud --out MyEffect.html
+mud validate MyEffect.mud --web MyEffect.html --play
+mud snapshot MyEffect.html --canvas --sizes 390x690,568x320,900x560
 ```
 
 Builds produce local bundles under `dist/`. They leave system plugin
 folders alone. The validator loads its own copy of the AU in its process.
 The full kit stores the examples under `Plugins/`. To verify one, run
-`wave validate examples/Lumen.wave --out Plugins --editor` from that kit.
+`mud validate examples/Lumen.mud --out Plugins --editor` from that kit.
 Use `--bpm 96` when checking the packaged Pulse player.
 
 ## What was measured
@@ -142,7 +142,7 @@ spaces. [The relocation test](../verification/relocate.py) uses encoded
 Rust flags to support spaces as well.
 
 ```sh
-RUSTFLAGS="--remap-path-prefix=$HOME=/build --remap-path-prefix=$PWD=/wave -C strip=symbols" cargo build --release --locked
+RUSTFLAGS="--remap-path-prefix=$HOME=/build --remap-path-prefix=$PWD=/mud -C strip=symbols" cargo build --release --locked
 ```
 
 ### Local release gates
@@ -156,7 +156,7 @@ destination and cleans up the matching test component. Omit `--record`
 to audit existing artifacts without registering anything.
 
 ```sh
-python3 -B verification/release.py --wave "$PWD/target/release/wave" --record > validation.json
+python3 -B verification/release.py --mud "$PWD/target/release/mud" --record > validation.json
 ```
 
 To check the packaged artifacts in the release workspace, run the
@@ -171,7 +171,7 @@ new SDK directory. `--compile` also rebuilds from the archive using an
 already populated offline Cargo cache and compares the WAV byte for byte.
 
 [The page builder](../verification/listen/build.py) checks that the
-installed binary under `dist/Wave/`, recorded validation, benchmarks,
+installed binary under `dist/MUD/`, recorded validation, benchmarks,
 agent rebuilds and context measurements describe the same CLI. The
 [bundler](../verification/bundle.py) also requires a clean tracked
 checkout, the VSIX and the recorded local products. For a matching release

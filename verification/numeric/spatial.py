@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Independent short-tone, cancellation and cross-spectrum references for Wave."""
+"""Independent short-tone, cancellation and cross-spectrum references for MUD."""
 import argparse
 import json
 from pathlib import Path
@@ -10,16 +10,16 @@ import numpy as np
 import soundfile as sf
 
 
-def measure(wave, path, rate, size, stereo, fields):
+def measure(mud, path, rate, size, stereo, fields):
     sf.write(path, stereo, rate, subtype="FLOAT")
     return json.loads(subprocess.check_output([
-        wave, "spectrum", path, "--channel", "stereo", "--fft", str(size),
+        mud, "spectrum", path, "--channel", "stereo", "--fft", str(size),
         "--fields", fields, "--json", "--full",
     ]))
 
 
 def coherent(x, n):
-    # Compute two real FFTs separately. Wave uses a single complex FFT.
+    # Compute two real FFTs separately. MUD uses a single complex FFT.
     w = np.square(np.sin(np.pi * (np.arange(n) + .5) / n))
     starts = np.unique(np.r_[np.arange(0, len(x) - n, n//2, dtype=int), len(x)-n])
     frames = x[starts[:, None] + np.arange(n), :].astype(float)
@@ -40,7 +40,7 @@ def coherent(x, n):
     return valid, np.abs(cross[valid])**2 / (left_power[valid] * right_power[valid])
 
 
-def check(wave, path):
+def check(mud, path):
     rng = np.random.default_rng(45120)
     tone_err, worst = [], None
     for rate in (44100, 48000, 96000, 192000):
@@ -50,7 +50,7 @@ def check(wave, path):
                 hz = rng.uniform(.05, .42) * rate
                 phase = rng.uniform(0, 2*np.pi)
                 x = 10**(db/20) * np.sin(np.arange(length)*2*np.pi*(hz/rate) + phase)
-                data = measure(wave, path, rate, n, np.column_stack([x, -x]).astype("f4"),
+                data = measure(mud, path, rate, n, np.column_stack([x, -x]).astype("f4"),
                                "peak_hz,peak_dbfs,peak_bin,summary.peaks,stereo.worst_fold")
                 peak = data["summary.peaks"][0]
                 assert peak["hz"] == data["peak_hz"] and peak["dbfs"] == data["peak_dbfs"]
@@ -89,7 +89,7 @@ def check(wave, path):
             elif mode == "polarity":
                 x[:, 1] = -x[:, 0]
             valid, expected = coherent(x, n)
-            observed = measure(wave, path, 48000, n, x, "coherence,stereo.coherence_available,rl_phase_deg")
+            observed = measure(mud, path, 48000, n, x, "coherence,stereo.coherence_available,rl_phase_deg")
             vector = np.array(observed["coherence"], dtype=float)
             assert np.array_equal(np.isfinite(vector), valid), (n, mode)
             assert bool(np.any(valid)) == observed["stereo.coherence_available"]
@@ -109,7 +109,7 @@ def check(wave, path):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wave", type=Path, default=Path("target/release/wave"))
+    parser.add_argument("--mud", type=Path, default=Path("target/release/mud"))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        print(json.dumps(check(args.wave.resolve(), Path(tmp)/"signal.wav"), indent=2))
+        print(json.dumps(check(args.mud.resolve(), Path(tmp)/"signal.wav"), indent=2))

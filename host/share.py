@@ -1,4 +1,4 @@
-"""Wave's private JUCE package and AppleClang object cache.
+"""MUD's private JUCE package and AppleClang object cache.
 
 The product and every wrapper still have independent CMake/Ninja builds.
 Only unmodified JUCE module sources may pass through this launcher.
@@ -69,7 +69,7 @@ def signature(source):
 
 
 def sdk(source, native, run):
-    """Create a relocatable JUCE package once. Install only inside Wave's cache."""
+    """Create a relocatable JUCE package once. Install only inside MUD's cache."""
     root = native / "shared-v1"
     root.mkdir(exist_ok=True)
     key = signature(source)
@@ -162,7 +162,7 @@ def launch(cache, modules, cmd):
     with locked(cache / (key + ".lock")):
         if (obj.is_file() and record.is_file()
                 and hashlib.sha256(obj.read_bytes()).hexdigest().encode() == record.read_bytes()):
-            print("Wave reused", Path(cmd[-1]).name, flush=True)
+            print("MUD reused", Path(cmd[-1]).name, flush=True)
             with tempfile.TemporaryDirectory(dir=output.parent) as temp:
                 copy = Path(temp) / output.name
                 shutil.copyfile(obj, copy)

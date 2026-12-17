@@ -15,7 +15,7 @@ import wave
 
 
 def main(args, root):
-    exe = Path(shutil.which(args.wave)).resolve(strict=True)
+    exe = Path(shutil.which(args.mud)).resolve(strict=True)
     result = {"cli_sha256": hashlib.sha256(exe.read_bytes()).hexdigest(),
               "repetitions": args.repeat, "timing": "paired median wall ms, warm executable and DSP cache"}
 
@@ -40,7 +40,7 @@ def main(args, root):
 
     if args.saturation:
         src = args.saturation.resolve()
-        fixed = ["sweep",src/"Chomp.wave","--presets",src/"Chomp.presets.json"]
+        fixed = ["sweep",src/"Chomp.mud","--presets",src/"Chomp.presets.json"]
         trials = [["--input",src/"audio/Snack Break.wav"],["--signal","demo"],
                   ["--signal","pink"],["--signal","two-tone"]]
         mixed = call(*fixed,*sum(trials,[]))
@@ -60,7 +60,7 @@ def main(args, root):
 
     if args.delay:
         src = args.delay.resolve()
-        call("render",src/"Wisp.wave","--signal","impulse","--seconds",18,"--rate",48000,
+        call("render",src/"Wisp.mud","--signal","impulse","--seconds",18,"--rate",48000,
              "--amp",.5,"--set","mix=1","--out","wet.wav",fields="faults")
         command = ["decay","wet.wav","--start-ms",400,"--period-ms",410]
         d = call(*command)
@@ -96,7 +96,7 @@ def main(args, root):
         with wave.open(str(root/"burst.wav"),"wb") as f:
             f.setparams((2,2,48000,0,"NONE",""))
             f.writeframes(frames)
-        render = ["render",src/"Halo.wave","--align","--input","burst.wav"]
+        render = ["render",src/"Halo.mud","--align","--input","burst.wav"]
         call(*render,"--set","soften=0","--out","flat.wav",fields="faults")
         call(*render,"--out","tamed.wav",fields="faults")
         fields=",".join(f"windows.{i}.{field}" for i in (0,1) for field in ("gain_db","left_gain_db","right_gain_db"))
@@ -105,7 +105,7 @@ def main(args, root):
         assert -5.6 < onset < held-.65 and -4 < held < -3.3
         assert all(abs(regions[f"windows.{i}.left_gain_db"]-regions[f"windows.{i}.right_gain_db"])<1e-5 for i in (0,1))
         rates = [44100,48000,88200,96000,192000]
-        command = ["probe",src/"Halo.wave","--together","--hz","440,1000,3200,5100,7600,11000,13000,16000",
+        command = ["probe",src/"Halo.mud","--together","--hz","440,1000,3200,5100,7600,11000,13000,16000",
                    "--db",-26,"--rate"]
         def batch(): return call(*command,",".join(map(str,rates)))
         def many(): return [call(*command,r) for r in rates]
@@ -127,7 +127,7 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     for opt in ("saturation","delay","highs"):
         parser.add_argument("--"+opt,type=Path)
-    parser.add_argument("--wave", default="wave")
+    parser.add_argument("--mud", default="mud")
     parser.add_argument("--repeat",type=int,default=5)
     options=parser.parse_args()
     if options.repeat < 1 or not any((options.saturation,options.delay,options.highs)):

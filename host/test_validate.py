@@ -11,8 +11,8 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-WAVE = Path(os.environ.get("WAVE_BIN", ROOT / "target/release/wave")).resolve()
-TOOLS = Path(os.environ.get("WAVE_TOOLS_DIR", ROOT / ".tools")).resolve()
+MUD = Path(os.environ.get("MUD_BIN", ROOT / "target/release/mud")).resolve()
+TOOLS = Path(os.environ.get("MUD_TOOLS_DIR", ROOT / ".tools")).resolve()
 SILENT = "process { output = 0; }"
 DELAY = """
 param time_ms: ms = 26.3ms in 1ms..65ms smooth 8ms;
@@ -36,24 +36,24 @@ process { output = tanh(input * inputLevel) * bpm / 120; }
 class ValidateTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        if not WAVE.is_file() or not (TOOLS / "JUCE/CMakeLists.txt").is_file():
+        if not MUD.is_file() or not (TOOLS / "JUCE/CMakeLists.txt").is_file():
             raise RuntimeError("Build the release CLI and provision the local JUCE toolchain first")
-        temp = tempfile.TemporaryDirectory(prefix="Wave local validation ", dir=TOOLS)
+        temp = tempfile.TemporaryDirectory(prefix="MUD local validation ", dir=TOOLS)
         cls.addClassCleanup(temp.cleanup)
         cls.work = Path(temp.name).resolve()
-        cls.file = cls.work / "_Silent.wave"
+        cls.file = cls.work / "_Silent.mud"
         cls.face = cls.work / "Face.html"
         cls.out = cls.work / "test products"
         cls.generated = cls.work / "generated"
         cls.meta = cls.generated / "metadata.json"
-        cls.env = {k: v for k, v in os.environ.items() if not k.startswith("WAVE_")}
-        cls.env.update(WAVE_TOOLS_DIR=str(TOOLS), WAVE_CACHE=str(cls.work / "cache"),
-                       WAVE_JOBS=os.environ.get("WAVE_JOBS", "4"), PYTHONDONTWRITEBYTECODE="1")
+        cls.env = {k: v for k, v in os.environ.items() if not k.startswith("MUD_")}
+        cls.env.update(MUD_TOOLS_DIR=str(TOOLS), MUD_CACHE=str(cls.work / "cache"),
+                       MUD_JOBS=os.environ.get("MUD_JOBS", "4"), PYTHONDONTWRITEBYTECODE="1")
 
     def invoke(self, *argv, failure=None, embedded=False):
         env = dict(self.env)
         if not embedded:
-            env["WAVE_ROOT"] = str(ROOT)
+            env["MUD_ROOT"] = str(ROOT)
         child = subprocess.run(argv, cwd=self.work, env=env, text=True, capture_output=True, timeout=600)
         if failure:
             self.assertNotEqual(child.returncode, 0)
@@ -66,7 +66,7 @@ class ValidateTests(unittest.TestCase):
         return json.loads(child.stdout)
 
     def cli(self, *args, **kwargs):
-        return self.invoke(WAVE, *args, "--json", "--full", **kwargs)
+        return self.invoke(MUD, *args, "--json", "--full", **kwargs)
 
     def direct(self, *extra, metadata=None, failure=None):
         return self.invoke(sys.executable, "-B", ROOT / "host/check.py", "--metadata", metadata or self.meta,
@@ -118,11 +118,11 @@ class ValidateTests(unittest.TestCase):
         return report
 
     def test_vendor_changes_browser_labels_and_preserves_session_ids(self):
-        config = self.work / "wave.json"
+        config = self.work / "mud.json"
         self.addCleanup(config.unlink, missing_ok=True)
         ids = []
-        for vendor in ("Wave", "North & South Audio"):
-            if vendor != "Wave":
+        for vendor in ("MUD", "North & South Audio"):
+            if vendor != "MUD":
                 config.write_text(json.dumps({"vendor": vendor}))
                 self.cli("validate", self.file, "--out", self.out, failure="Stale vendor")
             self.build(SILENT)
@@ -158,7 +158,7 @@ process { output = tanh(input * 8); }
         report = self.direct()
         self.assertTrue(report["ok"] and not report["reference"])
         for suffix in ("vst3", "component", "app"):
-            receipt = self.out / f"_Silent.{suffix}/Contents/Resources/Wave.json"
+            receipt = self.out / f"_Silent.{suffix}/Contents/Resources/MUD.json"
             payload = receipt.read_text()
             self.assertNotIn(str(self.work), payload)
             self.assertNotIn(str(ROOT), payload)
@@ -185,7 +185,7 @@ process { output = tanh(input * 8); }
         self.cli("validate", self.file, "--out", self.out, failure="stale")
         self.source(SILENT)
         self.cli("validate", self.file, "--out", self.out, failure="stale")
-        self.cli("validate", self.file, "--out", self.work / "missing", failure="wave build")
+        self.cli("validate", self.file, "--out", self.work / "missing", failure="mud build")
 
     def test_parameterless_spectral_latency(self):
         self.build(SPECTRAL)
@@ -203,7 +203,7 @@ process { output = tanh(input * 8); }
         # A pre-existing author subscriber must coexist with the validator.
         self.source(OVERSAMPLED)
         self.face.write_text("<!doctype html><head></head><body><canvas></canvas>"
-                             "<script>Wave.onSpectrum(frame => { document.title = frame.rate })</script></body>")
+                             "<script>MUD.onSpectrum(frame => { document.title = frame.rate })</script></body>")
         self.cli("emit", self.file, "--out", self.generated)
         self.cli("build", self.file, "--out", self.out)
         self.verified(72, 1, editor=True, embedded=True)
@@ -219,8 +219,8 @@ process { output = tanh(input * 8); }
         # Repackage a view whose public spectrum is wrong at 18 kHz. Its DSP
         # still passes, so the failed bin must come from the loaded web view.
         self.face.write_text("""<!doctype html><head></head><body><script>
-          const original = Wave;
-          window.Wave = { ...original, onSpectrum(fn) {
+          const original = MUD;
+          window.MUD = { ...original, onSpectrum(fn) {
             return original.onSpectrum(frame => {
               const input = frame.input.slice();
               input[1536] += 1;
@@ -243,7 +243,7 @@ process { output = tanh(input * 8); }
         meta = json.loads(self.meta.read_text())
         for changes, message in ((dict(code="Wxxx"), "code"),
                                  (dict(latency_samples=256), "latency"),
-                                 (dict(latency_samples=8449), "Invalid Wave parameters or latency"),
+                                 (dict(latency_samples=8449), "Invalid MUD parameters or latency"),
                                  (dict(editor_hash="a" * 64), "stale"),
                                  (dict(params=[dict(id="gain", min=0, max=1, default=0.5)]), "parameter")):
             with self.subTest(expected=message):
@@ -251,7 +251,7 @@ process { output = tanh(input * 8); }
                 self.direct(metadata=wrong, failure=message)
 
         # Touch only a disposable fixture. The signed resource seal must reject it.
-        receipt = self.out / "_Silent.component/Contents/Resources/Wave.json"
+        receipt = self.out / "_Silent.component/Contents/Resources/MUD.json"
         original = receipt.read_bytes()
         try:
             receipt.write_bytes(original + b" ")

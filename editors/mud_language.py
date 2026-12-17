@@ -1,4 +1,4 @@
-"""Wave's fixed vocabulary. Project-specific names and types come from source and inspect."""
+"""MUD's fixed vocabulary. Project-specific names and types come from source and inspect."""
 
 TYPES = {
     "Float": "A dimensionless floating-point value.",
@@ -28,9 +28,9 @@ KEYWORDS = {
     "observe": "Bind a read-only local in process and expose its value to render --tap.",
     "output": "Assign the current channel's output sample.",
     "tail": "Report an effect's decay time to the host, for example tail 5s;",
-    "script": "Load a local .js file or wave:compare, wave:history or wave:presets before the editor.",
+    "script": "Load a local .js file or mud:compare, mud:history or mud:presets before the editor.",
     "view": "Use a relative HTML file for the plugin's custom parameter editor.",
-    "include": "Insert declarations from a relative Wave file inside the plugin.",
+    "include": "Insert declarations from a relative MUD file inside the plugin.",
 }
 
 TEMPO_VALUES = {

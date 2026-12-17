@@ -1,6 +1,6 @@
 # Offline manual
 
-Use `wave guide topics` to find one section. The complete reference is split by task.
+Use `mud guide topics` to find one section. The complete reference is split by task.
 
 - [Language](language.md) covers syntax, units, time and sample processing.
 - [Spectral DSP](spectral.md) covers windows, phase and per-bin state.

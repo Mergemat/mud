@@ -26,22 +26,22 @@ from host import check
 
 def collect(reps, seconds, meters=False, pressure=False, trace=False):
     tools = ROOT / ".tools"
-    wave = shutil.which("wave")
-    if platform.system() != "Darwin" or not wave or not (tools / "JUCE/CMakeLists.txt").is_file():
-        raise SystemExit("Use macOS, the installed wave CLI and a provisioned checkout.")
+    mud = shutil.which("mud")
+    if platform.system() != "Darwin" or not mud or not (tools / "JUCE/CMakeLists.txt").is_file():
+        raise SystemExit("Use macOS, the installed mud CLI and a provisioned checkout.")
     for d in ("tmp", "modules", "toolchain", "products", "cache", "stage"):
         (CACHE / d).mkdir(parents=True, exist_ok=True)
     # Use the provisioned dependencies with a separate native object cache.
-    # Current CLIs check both paths in WAVE_TOOLS_DIR before invoking CMake.
+    # Current CLIs check both paths in MUD_TOOLS_DIR before invoking CMake.
     for name in ("JUCE", "py"):
         sdk = CACHE / "toolchain" / name
         if not sdk.exists() and not sdk.is_symlink():
             sdk.symlink_to((tools / name).resolve(strict=True), target_is_directory=True)
-    env = {key: value for key, value in os.environ.items() if not key.startswith("WAVE_")}
-    if (meters or pressure or trace) and "WAVE_ROOT" in os.environ:
-        env["WAVE_ROOT"] = str(Path(os.environ["WAVE_ROOT"]).resolve())
-    env.update(WAVE_TOOLS_DIR=str(CACHE / "toolchain"), WAVE_CACHE=str(CACHE / "cache"),
-               WAVE_JUCE_DIR=str(tools / "JUCE"), WAVE_JOBS="4", TMPDIR=str(CACHE / "tmp")+"/",
+    env = {key: value for key, value in os.environ.items() if not key.startswith("MUD_")}
+    if (meters or pressure or trace) and "MUD_ROOT" in os.environ:
+        env["MUD_ROOT"] = str(Path(os.environ["MUD_ROOT"]).resolve())
+    env.update(MUD_TOOLS_DIR=str(CACHE / "toolchain"), MUD_CACHE=str(CACHE / "cache"),
+               MUD_JUCE_DIR=str(tools / "JUCE"), MUD_JOBS="4", TMPDIR=str(CACHE / "tmp")+"/",
                CLANG_MODULE_CACHE_PATH=str(CACHE / "modules"), PYTHONDONTWRITEBYTECODE="1",
                PATH=str(tools / "py/bin") + os.pathsep + env["PATH"])
 
@@ -53,7 +53,7 @@ def collect(reps, seconds, meters=False, pressure=False, trace=False):
         return child.stdout.strip()
 
     def cli(*argv):
-        return json.loads(run(wave, *argv, "--json", "--full"))
+        return json.loads(run(mud, *argv, "--json", "--full"))
 
     obj = CACHE / "obj"
     run("cmake", "-S", HERE / "editors", "-B", obj, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
@@ -62,17 +62,17 @@ def collect(reps, seconds, meters=False, pressure=False, trace=False):
     run("cmake", "--build", obj, "--parallel", "3")
     raw = dict(repetitions=reps, seconds=seconds, runs=[], products={},
                machine=dict(cpu=run("sysctl", "-n", "machdep.cpu.brand_string"), logical_cpus=os.cpu_count(),
-                            macos=platform.mac_ver()[0], arch=platform.machine(), wave=run(wave, "--version"),
+                            macos=platform.mac_ver()[0], arch=platform.machine(), mud=run(mud, "--version"),
                             clang=run("clang", "--version").splitlines()[0],
-                            wave_sha256=hashlib.sha256(Path(wave).read_bytes()).hexdigest()))
+                            mud_sha256=hashlib.sha256(Path(mud).read_bytes()).hexdigest()))
     jobs, checks = [], {}
-    sources = [ROOT / "examples/Parallax.wave", ROOT / "examples/Lumen.wave"]
+    sources = [ROOT / "examples/Parallax.mud", ROOT / "examples/Lumen.mud"]
     if trace:
-        sources = [ROOT / "examples/Trace.wave"]
+        sources = [ROOT / "examples/Trace.mud"]
     elif meters:
-        sources = [HERE / "editors/MeterProbe.wave"]
+        sources = [HERE / "editors/MeterProbe.mud"]
     elif pressure:
-        sources = [ROOT / "examples/Lumen.wave"]
+        sources = [ROOT / "examples/Lumen.mud"]
     for source in sources:
         name = source.stem
         stage = CACHE / "stage" / name
@@ -91,7 +91,7 @@ def collect(reps, seconds, meters=False, pressure=False, trace=False):
             if meters or trace:
                 kind = "trace" if trace else "meters"
                 request = dict(**spec, **native, bpm=120, **{kind: True})
-                result = json.loads(run(obj / "wave-editor-cpu", request=request))
+                result = json.loads(run(obj / "mud-editor-cpu", request=request))
                 if not result["ok"] or not result[kind]:
                     raise SystemExit(f"{fmt} did not exercise the {kind} editor")
                 checks[fmt] = result[kind]
@@ -101,7 +101,7 @@ def collect(reps, seconds, meters=False, pressure=False, trace=False):
                 for mode in ("normal", "slow", "high_rate", "stalled"):
                     request = dict(**spec, **native, bpm=120, pressure=mode,
                                    control=str(obj / "liballocation-control.so"))
-                    result = json.loads(run(obj / "wave-editor-cpu", request=request))
+                    result = json.loads(run(obj / "mud-editor-cpu", request=request))
                     if not result["ok"] or not result["pressure"]:
                         raise SystemExit(f"{fmt} did not exercise the {mode} listener")
                     checks[fmt][mode] = result["pressure"]
@@ -118,7 +118,7 @@ def collect(reps, seconds, meters=False, pressure=False, trace=False):
             request = dict(job, rotate=trial % 3, floor=name=="Parallax" and fmt=="vst3",
                            stress=trial==0 and hz==192000)
             load = os.getloadavg()[0]
-            value = json.loads(run(obj / "wave-editor-cpu", request=request))
+            value = json.loads(run(obj / "mud-editor-cpu", request=request))
             if not value["ok"] or value["stock"]["stock_spectrum"] != (name == "Lumen"):
                 raise SystemExit("Unexpected packaged view or capture demand")
             raw["runs"].append(dict(name=name, fmt=fmt, hz=hz, trial=trial, load1=load, result=value))

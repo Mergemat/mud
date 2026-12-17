@@ -1,6 +1,6 @@
 // Offline only. Keep the original clock and full headroom, independent of
 // playback, monitor gain, the worklet's delay line and its parameter changes.
-async function waveRender({ module, values, bpm = 0, buffer, rate, bypass = false, tail = 0, trimTail }) {
+async function mudRender({ module, values, bpm = 0, buffer, rate, bypass = false, tail = 0, trimTail }) {
   const original = buffer?.length;
   if (!Number.isInteger(rate) || rate < 8000 || rate > 192000)
     throw new Error('WAV export needs a source rate from 8 to 192 kHz.');
@@ -23,7 +23,7 @@ async function waveRender({ module, values, bpm = 0, buffer, rate, bypass = fals
     'setTempo', 'left', 'right', 'parameters', 'process', 'faults'];
   const names = module instanceof WebAssembly.Module ? WebAssembly.Module.exports(module).map(e => e.name) : [];
   if (!abi.every(key => names.includes(key)) || typeof bypass !== 'boolean')
-    throw new Error('Rebuild this player with wave web to export WAV.');
+    throw new Error('Rebuild this player with mud web to export WAV.');
   if (!(values instanceof Float32Array) || values.length > 256 || !values.every(Number.isFinite))
     throw new Error('Invalid effect parameters for WAV export.');
   if (!Number.isFinite(bpm) || (bpm !== 0 && (bpm < 1 || bpm > 1000)))
@@ -61,7 +61,7 @@ async function waveRender({ module, values, bpm = 0, buffer, rate, bypass = fals
     wasm._initialize();
     const size = wasm.blockSize(), latency = wasm.latencySamples();
     if (size !== 2048 || !Number.isInteger(latency) || latency < 0 || latency > 8448)
-      throw new Error('Unsupported effect. Rebuild the player with wave web.');
+      throw new Error('Unsupported effect. Rebuild the player with mud web.');
     try { wasm.prepare(rate); }
     catch { throw new Error('Could not prepare the effect at this sample rate. Try a lower rate.'); }
     wasm.setTempo(bpm);
@@ -149,7 +149,7 @@ async function waveRender({ module, values, bpm = 0, buffer, rate, bypass = fals
     samples = samples.subarray(0, frames * 2);
   }
 
-  // Same 18-byte IEEE_FLOAT format and fact chunk as native wave render.
+  // Same 18-byte IEEE_FLOAT format and fact chunk as native mud render.
   const header = new DataView(new ArrayBuffer(58));
   const tag = (at, text) => {
     for (let i = 0; i < text.length; ++i) header.setUint8(at + i, text.charCodeAt(i));

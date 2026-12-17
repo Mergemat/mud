@@ -40,15 +40,15 @@ def invoke(source, scratch, files):
 
 def air(source, path):
     song = "audio/Glasshouse.wav"
-    hashes = invoke(source, path, ["Serein.wave", "Editor.html", song])
+    hashes = invoke(source, path, ["Serein.mud", "Editor.html", song])
     parts = [[40,1500], [3000,7000], [11000,19000]]
     bounds = [[-.01,.01], [-4.5,-1.5], [-.01,.01]]
     case = {"name":"air", "input":song, "align":True, "bands":[
         {"hz":hz, "gain_db":limits} for hz, limits in zip(parts, bounds)]}
     (path / "Serein.test.json").write_text(json.dumps([case]))
-    run("render", "Serein.wave", "--input", song, "--align", "--out", "native.wav", path=path, quiet=True)
+    run("render", "Serein.mud", "--input", song, "--align", "--out", "native.wav", path=path, quiet=True)
     field = "cases.0.bands.gain_db"
-    result = run("test", "Serein.wave", "--case", "air", "--out", "passed.wav", "--fields", field, path=path)
+    result = run("test", "Serein.mud", "--case", "air", "--out", "passed.wav", "--fields", field, path=path)
     ref = run("compare", song, "native.wav", "--bands", "40..1500,3000..7000,11000..19000",
               "--fields", "bands.gain_db", path=path)
     assert result[field] == ref["bands.gain_db"]
@@ -58,20 +58,20 @@ def air(source, path):
 
 
 def pitch(source, path):
-    hashes = invoke(source, path, ["Wisp.wave","View.html","Wisp.test.json"])
+    hashes = invoke(source, path, ["Wisp.mud","View.html","Wisp.test.json"])
     suite = path / "Wisp.test.json"
     case = next(c for c in json.loads(suite.read_text()) if c["name"].startswith("Melt and Width"))
     for window in case["windows"]:
         window["bands"] = [{"hz":[380,500], "outside_db":[-300,-30]}]
     suite.write_text(json.dumps([case]))
     field = "cases.0.windows.bands"
-    result = run("test","Wisp.wave","--case",case["name"],"--out","move.wav","--fields",field,
+    result = run("test","Wisp.mud","--case",case["name"],"--out","move.wav","--fields",field,
                  "--full",path=path)[field]
-    wave, rate = sf.read(path / "move.wav")
+    mud, rate = sf.read(path / "move.wav")
     rows = []
     for window, measured in zip(case["windows"], result):
         start, end = window["start"], window["end"]
-        x = wave[round(start*rate):round(end*rate)]
+        x = mud[round(start*rate):round(end*rate)]
         spectrum = np.fft.rfft(np.hanning(len(x))[:,None] * x, axis=0)
         power = (abs(spectrum)**2).sum(axis=1)
         # Integer cross-products avoid excluding 500 Hz by one floating-point bit.
@@ -93,17 +93,17 @@ def pitch(source, path):
 
 def mono(source, path):
     presets, song = "tests/Presets.json", "demo/Lake.wav"
-    hashes = invoke(source, path, ["Wisp.wave", "View.html", song, presets])
+    hashes = invoke(source, path, ["Wisp.mud", "View.html", song, presets])
     bank = {p["name"]:p["set"] for p in json.loads((path / presets).read_text())}
     flags = ["--seconds",16,"--tail",4,"--bpm",120]
-    result = run("sweep","Wisp.wave","--presets",presets,"--input",song,"--signal","demo",
+    result = run("sweep","Wisp.mud","--presets",presets,"--input",song,"--signal","demo",
                  "--signal","pink","--signal","two-tone",*flags,"--full",path=path)
     errors = []
     for row in result["rows"]:
         source = result["inputs"][row["source"]-1]
         inputs = ["--input",song] if source["index"] == 1 else ["--signal",source["input"]]
         sets = [arg for k,v in bank[row["preset"]].items() for arg in ["--set",f"{k}={v}"]]
-        run("render","Wisp.wave","--align",*flags,*inputs,*sets,"--out","render.wav",path=path,quiet=True)
+        run("render","Wisp.mud","--align",*flags,*inputs,*sets,"--out","render.wav",path=path,quiet=True)
         x, rate = sf.read(path / "render.wav")
         assert x.shape == (source["frames"], 2)
         frames = rate//10
@@ -129,12 +129,12 @@ def mono(source, path):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--wave", default="wave")
+    parser.add_argument("--mud", default="mud")
     for name in ("air","pitch","mono"):
         parser.add_argument("--"+name, required=True, type=Path)
     args = parser.parse_args()
-    EXE = Path(shutil.which(args.wave)).resolve()
-    with tempfile.TemporaryDirectory(prefix="wave-feedback-") as d:
+    EXE = Path(shutil.which(args.mud)).resolve()
+    with tempfile.TemporaryDirectory(prefix="mud-feedback-") as d:
         folder = Path(d)
         print(json.dumps(dict(cli_sha256=digest(EXE), air=air(args.air, folder/"air"),
                               pitch=pitch(args.pitch,folder/"pitch"), mono=mono(args.mono,folder/"mono")),

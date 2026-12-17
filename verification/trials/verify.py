@@ -19,10 +19,10 @@ def digest(path):
 
 def validate(project, output, result, exe, web_bpm=None, transport=None, inputs=()):
     tempo = [] if web_bpm is None else ["--bpm", str(web_bpm)]
-    source, = project.glob("*.wave")
+    source, = project.glob("*.mud")
     stem = source.stem
     env = dict(os.environ)
-    env.pop("WAVE_ROOT", None)
+    env.pop("MUD_ROOT", None)
     calls = []
 
     def run(label, *args):
@@ -150,11 +150,11 @@ if __name__ == "__main__":
     parser.add_argument("project", type=Path)
     parser.add_argument("--result", type=Path, required=True)
     parser.add_argument("--rebuild", type=Path, help="New output directory outside the original author project")
-    parser.add_argument("--wave", default="wave")
+    parser.add_argument("--mud", default="mud")
     parser.add_argument("--web-bpm",type=float,help="Use the tempo from the original author's preview command")
     parser.add_argument("--input", type=Path, action="append", default=[], help="Relative path of an authored loop, in order")
     parser.add_argument("--transport", type=Path, help="Relative path of an authored player control file")
     args = parser.parse_args()
     raise SystemExit(validate(args.project.resolve(strict=True), args.rebuild and args.rebuild.resolve(),
-                              args.result.resolve(), Path(shutil.which(args.wave)).resolve(strict=True),
+                              args.result.resolve(), Path(shutil.which(args.mud)).resolve(strict=True),
                               args.web_bpm, args.transport, args.input))

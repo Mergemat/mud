@@ -1,6 +1,6 @@
 // Exercise the exported product through public host and editor APIs only.
 // Run short sequences without pumping the GUI to force a single meter batch.
-namespace wave::probe {
+namespace mud::probe {
 static var inspectMeters(AudioPluginInstance& plugin, AudioProcessorParameter& fader) {
     auto prepare = [&](int hz, int size = 128) {
         plugin.releaseResources();
@@ -27,11 +27,11 @@ static var inspectMeters(AudioPluginInstance& plugin, AudioProcessorParameter& f
     {
         View view(plugin, false);
         view.eval(R"JS((() => {
-            const q = waveTiming;
+            const q = mudTiming;
             q.readings = [];
             q.stops = 0;
-            q.listen = Wave.subscribe(s => q.readings.push({p:s.peak.slice(), t:s.scope.slice(), v:s.values.fader}));
-            q.audioOff = Wave.onAudio(a => {
+            q.listen = MUD.subscribe(s => q.readings.push({p:s.peak.slice(), t:s.scope.slice(), v:s.values.fader}));
+            q.audioOff = MUD.onAudio(a => {
                 if (a.stopped) ++q.stops;
                 else q.last = [a.rate, a.output[1].at(-1), a.validFrames, a.discontinuity, a.endFrame];
             });
@@ -43,15 +43,15 @@ static var inspectMeters(AudioPluginInstance& plugin, AudioProcessorParameter& f
         };
         wait(70); // Let the native subscription reach the processor.
         const auto clear = [&] {
-            view.eval("waveTiming.last = null; waveTiming.stops = waveTiming.readings.length = 0");
+            view.eval("mudTiming.last = null; mudTiming.stops = mudTiming.readings.length = 0");
         };
         const auto check = [&](int hz, float left, float right, float tail, float level, int points = 256) {
             // A control echo can publish the previous peak between clear()
             // and render(). Read the state accompanying the audio update.
             String snapshot;
             waitFor([&] {
-                snapshot = view.eval("waveTiming.last ? JSON.stringify([waveTiming.last,"
-                                     "waveTiming.readings.at(-1)]) : ''");
+                snapshot = view.eval("mudTiming.last ? JSON.stringify([mudTiming.last,"
+                                     "mudTiming.readings.at(-1)]) : ''");
                 return snapshot.isNotEmpty();
             });
             const auto payload = JSON::parse(snapshot);
@@ -77,14 +77,14 @@ static var inspectMeters(AudioPluginInstance& plugin, AudioProcessorParameter& f
         check(48000, .0625f, last, -.09375f, .5f);
         report->setProperty("last_sample", last);
 
-        view.eval("Wave.begin('fader'); Wave.set('fader', .25); true");
+        view.eval("MUD.begin('fader'); MUD.set('fader', .25); true");
         waitFor([&] { return std::abs(fader.getValue() - .25f) < 1e-6f; });
         clear();
         fader.setValueNotifyingHost(.875f);
         require(render(4096, .125f, -.25f, .5f) == .875f, "Automation did not reach the kernel");
         check(48000, .109375f, .875f, -.1640625f, .25f);
-        view.eval("Wave.end('fader'); true");
-        waitFor([&] { return view.eval("Wave.values.fader === .875") == "1"; });
+        view.eval("MUD.end('fader'); true");
+        waitFor([&] { return view.eval("MUD.values.fader === .875") == "1"; });
         report->setProperty("automation", true);
 
         clear();
@@ -94,13 +94,13 @@ static var inspectMeters(AudioPluginInstance& plugin, AudioProcessorParameter& f
         // Wait for a GUI tick with just half an analysis packet at the
         // new rate. A queued 48 kHz packet must not reach either display.
         render(128, .125f, .0625f, .0625f);
-        waitFor([&] { return view.eval("waveTiming.readings.length > 0") == "1"; });
-        require(view.eval("!waveTiming.last && waveTiming.readings[0].p.every(v => v === .0625)") == "1",
+        waitFor([&] { return view.eval("mudTiming.readings.length > 0") == "1"; });
+        require(view.eval("!mudTiming.last && mudTiming.readings[0].p.every(v => v === .0625)") == "1",
                 "Stale meter or history after a partial rate-change block");
         clear();
         render(128, .125f, .0625f, .0625f);
         check(192000, .0625f, .0625f, .0625f, .5f, 32);
-        require(view.eval("waveTiming.last[2] === 256 && waveTiming.last[3]") == "1",
+        require(view.eval("mudTiming.last[2] === 256 && mudTiming.last[3]") == "1",
                 "New history did not start with a fresh packet");
         report->setProperty("rate_change", true);
 
@@ -111,7 +111,7 @@ static var inspectMeters(AudioPluginInstance& plugin, AudioProcessorParameter& f
         check(48000, .05f, large, .125f, .5f);
         report->setProperty("large_block", large);
         waitFor([&] {
-            return view.eval("waveTiming.stops > 0 && waveTiming.readings.at(-1).p.every(v => v === 0)") == "1";
+            return view.eval("mudTiming.stops > 0 && mudTiming.readings.at(-1).p.every(v => v === 0)") == "1";
         });
 
         // One 8192-frame render period spans 171 ms. A host can split it
@@ -127,17 +127,17 @@ static var inspectMeters(AudioPluginInstance& plugin, AudioProcessorParameter& f
             }
             check(48000, .05f, large, .125f, .5f);
             wait(210);
-            require(view.eval("!waveTiming.stops && waveTiming.readings.every(r => r.p[1] > 0)"
-                              " && waveTiming.last[4] === " + String(period * 8192)) == "1",
+            require(view.eval("!mudTiming.stops && mudTiming.readings.every(r => r.p[1] > 0)"
+                              " && mudTiming.last[4] === " + String(period * 8192)) == "1",
                     "Split render caused a false idle or reset the sample clock");
         }
         // A subsequent ordinary block restores the short idle timeout.
         clear();
         render(256, .1f, .2f, .2f, true);
-        waitFor([&] { return view.eval("!!waveTiming.last") == "1"; });
+        waitFor([&] { return view.eval("!!mudTiming.last") == "1"; });
         wait(230);
-        require(view.eval("waveTiming.last[4] === 16640 && !waveTiming.last[3] && waveTiming.stops === 1"
-                          " && waveTiming.readings.at(-1).p.every(v => v === 0)") == "1",
+        require(view.eval("mudTiming.last[4] === 16640 && !mudTiming.last[3] && mudTiming.stops === 1"
+                          " && mudTiming.readings.at(-1).p.every(v => v === 0)") == "1",
                 "Meters retained a long timeout after a short block");
         report->setProperty("split_blocks", true);
 
@@ -148,10 +148,10 @@ static var inspectMeters(AudioPluginInstance& plugin, AudioProcessorParameter& f
     View reopened(plugin, false);
     require(reopened.eval(R"JS((() => {
         let silent;
-        Wave.subscribe(s => silent = s.peak.every(v => v === 0) && s.scope.every(v => v === 0))();
+        MUD.subscribe(s => silent = s.peak.every(v => v === 0) && s.scope.every(v => v === 0))();
         return silent;
     })())JS") == "1", "Reopened editor replayed old audio");
     report->setProperty("reopen_silent", true);
     return var(report.release());
 }
-} // namespace wave::probe
+} // namespace mud::probe

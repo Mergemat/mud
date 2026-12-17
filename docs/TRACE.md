@@ -1,21 +1,21 @@
 # Trace
 
-[Trace.wave](../examples/Trace.wave) is a zero-latency stereo monitor. Its
+[Trace.mud](../examples/Trace.mud) is a zero-latency stereo monitor. Its
 entire audio path is `output = input;`. The [view](../examples/trace/View.html)
-uses the public `Wave.onAudio` and `Wave.onSpectrum` subscriptions. There are
+uses the public `MUD.onAudio` and `MUD.onSpectrum` subscriptions. There are
 no parameters, display packages or styling choices required by the language.
 A new plugin still starts with plain editable controls.
 
 ## Run it
 
-From a prepared Wave checkout, create a browser player or build native
+From a prepared MUD checkout, create a browser player or build native
 products. Drag a local recording into the player to inspect other material.
 
 ```sh
-wave web examples/Trace.wave --out dist/Trace.html
-wave validate examples/Trace.wave --web dist/Trace.html --play
-wave build examples/Trace.wave
-wave validate examples/Trace.wave --editor
+mud web examples/Trace.mud --out dist/Trace.html
+mud validate examples/Trace.mud --web dist/Trace.html --play
+mud build examples/Trace.mud
+mud validate examples/Trace.mud --editor
 ```
 
 For a still image, `--time` selects the end of the inspected segment. Use
@@ -23,7 +23,7 @@ For a still image, `--time` selects the end of the inspected segment. Use
 offline measurements, see [audio analysis](ANALYSIS.md).
 
 ```sh
-wave snapshot examples/Trace.wave --time 6 --history 6 --out trace.png
+mud snapshot examples/Trace.mud --time 6 --history 6 --out trace.png
 ```
 
 ## Read the display
@@ -54,7 +54,7 @@ controls affects the audio path.
   correlation and loss when summed to mono as `(L + R) / 2`. Complete
   cancellation reads ∞. Silence or constant channels can leave a value
   undefined. Startup statistics exclude missing samples. These are
-  window readings. For true peak and integrated LUFS use `wave analyze`.
+  window readings. For true peak and integrated LUFS use `mud analyze`.
 
 ## Narrow screens
 
@@ -63,7 +63,7 @@ a single row and use fewer tick labels. Numeric precision, frequency
 coverage and the six-second time scale stay the same.
 
 ```sh
-wave snapshot dist/Trace.html --time 6 --history 6 --canvas \
+mud snapshot dist/Trace.html --time 6 --history 6 --canvas \
   --sizes 320x568,390x690,568x320,900x560 --scale 1 --out out/trace-layouts
 ```
 

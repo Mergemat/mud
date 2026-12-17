@@ -239,7 +239,7 @@ pub fn format(action: &Action, v: &Value) -> String {
             }
             if out.is_empty() {
                 format!(
-                    "No matching examples. Try wave describe {} fields",
+                    "No matching examples. Try mud describe {} fields",
                     s("command")
                 )
             } else {
@@ -253,11 +253,11 @@ pub fn format(action: &Action, v: &Value) -> String {
         Sweep(_) => crate::experiments::sweep_text(v),
         Skill { topic } => match topic.as_deref().unwrap_or("start") {
             "start" => format!(
-                "{}\n{}\nwave guide {}\n{}",
+                "{}\n{}\nmud guide {}\n{}",
                 s("language"),
                 array(&v["flow"])
                     .iter()
-                    .map(|a| format!("wave {}", show(a)))
+                    .map(|a| format!("mud {}", show(a)))
                     .collect::<Vec<_>>()
                     .join("\n"),
                 array(&v["topics"])

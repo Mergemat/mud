@@ -14,7 +14,7 @@ fn chunk(file: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     }
 }
 
-fn wave(container: u16, valid: u16, channels: u16, float: bool, data: &[u8]) -> Vec<u8> {
+fn mud(container: u16, valid: u16, channels: u16, float: bool, data: &[u8]) -> Vec<u8> {
     let mut body = b"WAVE".to_vec();
     chunk(&mut body, b"JUNK", &[1, 2, 3, 4, 5]);
     let mut fmt = Vec::new();
@@ -47,7 +47,7 @@ fn wave(container: u16, valid: u16, channels: u16, float: bool, data: &[u8]) -> 
 
 fn listen(root: &Path, input: &[u8], args: &[&str]) -> Output {
     fs::write(root.join("input.wav"), input).unwrap();
-    Command::new(env!("CARGO_BIN_EXE_wave"))
+    Command::new(env!("CARGO_BIN_EXE_mud"))
         .current_dir(root)
         .args(["listen", "input.wav", "--out", "result.wav", "--json"])
         .args(args)
@@ -96,7 +96,7 @@ fn byte_aligned_and_extensible_samples_retain_scale_sign_channels_and_offsets() 
                     }
                 }
             }
-            let file = wave(bits, valid, channels, float, &data);
+            let file = mud(bits, valid, channels, float, &data);
             for (args, range) in [
                 (&[][..], 0..34719),
                 (&["--offset", "0.31", "--seconds", "0.2"], 14880..24480),
@@ -128,21 +128,21 @@ fn partial_frames_bad_subtypes_and_numerical_faults_preserve_the_destination() {
     let d = dir.path();
     let out = d.join("result.wav");
     fs::write(&out, b"existing").unwrap();
-    let mut truncated = wave(16, 16, 2, false, &[0; 1024]);
+    let mut truncated = mud(16, 16, 2, false, &[0; 1024]);
     truncated.truncate(500);
     let mut nonfinite = vec![0; 65536];
     nonfinite.extend_from_slice(&0f32.to_le_bytes());
     nonfinite.extend_from_slice(&f32::NAN.to_le_bytes());
-    let mut damaged_guid = wave(32, 24, 2, false, &[0; 40]);
+    let mut damaged_guid = mud(32, 24, 2, false, &[0; 40]);
     let start = damaged_guid.windows(4).position(|v| v == b"fmt ").unwrap();
     damaged_guid[start + 8 + 39] = 0;
     for input in [
         truncated,
         damaged_guid,
-        wave(16, 16, 2, false, &[0; 7]),
-        wave(24, 25, 1, false, &[0; 6]),
-        wave(32, 32, 2, true, &nonfinite),
-        wave(64, 64, 1, true, &f64::MAX.to_le_bytes()),
+        mud(16, 16, 2, false, &[0; 7]),
+        mud(24, 25, 1, false, &[0; 6]),
+        mud(32, 32, 2, true, &nonfinite),
+        mud(64, 64, 1, true, &f64::MAX.to_le_bytes()),
     ] {
         let result = listen(d, &input, &[]);
         assert!(!result.status.success());
@@ -151,7 +151,7 @@ fn partial_frames_bad_subtypes_and_numerical_faults_preserve_the_destination() {
 }
 
 fn measure(root: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_wave"))
+    Command::new(env!("CARGO_BIN_EXE_mud"))
         .current_dir(root)
         .args(["spectrogram", "input.wav", "--json", "--full"])
         .args(args)
@@ -179,7 +179,7 @@ fn seeks_match_whole_grid_on_real_pcm_at_file_and_buffer_edges() {
             [l << 8, r << 8].into_iter().flat_map(i32::to_le_bytes)
         })
         .collect::<Vec<_>>();
-    fs::write(d.join("input.wav"), wave(32, 24, 2, false, &samples)).unwrap();
+    fs::write(d.join("input.wav"), mud(32, 24, 2, false, &samples)).unwrap();
     for ch in ["left", "right", "stereo"] {
         for hop in [&[][..], &["--hop", "4793"][..]] {
             let args = [&["--channel", ch, "--fft", "1024"][..], hop].concat();
@@ -232,12 +232,12 @@ fn local_queries_validate_requested_windows_while_global_measures_check_every_sa
     let mut data = vec![0.01f32; 64_010];
     data[6401] = f32::NAN;
     let pcm: Vec<_> = data.iter().flat_map(|x| x.to_le_bytes()).collect();
-    fs::write(d.join("input.wav"), wave(32, 32, 2, true, &pcm)).unwrap();
+    fs::write(d.join("input.wav"), mud(32, 32, 2, true, &pcm)).unwrap();
     // The fault is in the cache's prefetch range, but outside row zero.
     let page = values(d, &["--page", "0,0,1,2", "--fields", "dbfs"]);
     assert!(page["dbfs"][0][0].is_number());
     for args in [&["--page", "0,0,1,2"][..], &["--at", "0", "--hz", "500"]] {
-        let output = Command::new(env!("CARGO_BIN_EXE_wave"))
+        let output = Command::new(env!("CARGO_BIN_EXE_mud"))
             .current_dir(d)
             .args(["spectrogram", "input.wav", "--json"])
             .args(args)

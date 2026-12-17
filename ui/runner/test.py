@@ -1,4 +1,4 @@
-"""macOS smoke tests for the runner. Uses the real bridge without building the Wave CLI."""
+"""macOS smoke tests for the runner. Uses the real bridge without building the MUD CLI."""
 
 import base64
 import json
@@ -11,7 +11,7 @@ import zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-CACHE = Path(os.getenv("WAVE_TOOLS_DIR", HERE.parents[1] / ".tools")) / "runner"
+CACHE = Path(os.getenv("MUD_TOOLS_DIR", HERE.parents[1] / ".tools")) / "runner"
 SCHEMA = {"name": "Fixture", "params": [
     {"id": "mix", "unit": "Float", "min": 0, "max": 1, "default": 0.4, "smooth_ms": 0},
     {"id": "gain", "unit": "dB", "min": -24, "max": 12, "default": 0, "smooth_ms": 0},
@@ -25,9 +25,9 @@ PAGE = """<!doctype html><html lang="en"><head><title>Fixture</title>
 const edits = [];
 let hostState;
 window.__JUCE__ = {backend: {
-  addEventListener(name, fn) { if (name === 'waveState') hostState = fn; },
+  addEventListener(name, fn) { if (name === 'mudState') hostState = fn; },
   emitEvent(name, edit) {
-    if (name === 'waveEdit' && edit.type !== 'ready') edits.push([edit.type, edit.id]);
+    if (name === 'mudEdit' && edit.type !== 'ready') edits.push([edit.type, edit.id]);
   }
 }};
 </script><script>BRIDGE</script></head><body>
@@ -38,7 +38,7 @@ window.__JUCE__ = {backend: {
 const root = knob.attachShadow({mode:'open'});
 root.innerHTML = '<span id="label">Gain</span><div tabindex="0" role="slider" aria-labelledby="label"></div>';
 const dial = root.querySelector('[role=slider]');
-Wave.subscribe(({ values }) => {
+MUD.subscribe(({ values }) => {
   mix.value = values.mix;
   dial.setAttribute('aria-valuenow', values.gain);
   dial.textContent = values.gain + ' dB';
@@ -65,7 +65,7 @@ class RunnerTests(unittest.TestCase):
         cls.addClassCleanup(tmp.cleanup)
         cls.root = Path(tmp.name)
         cls.page = cls.root / "editor.html"
-        bridge = (HERE.parent / "bridge.js").read_text().replace("__WAVE_SCHEMA__", json.dumps(SCHEMA))
+        bridge = (HERE.parent / "bridge.js").read_text().replace("__MUD_SCHEMA__", json.dumps(SCHEMA))
         cls.page.write_text(PAGE.replace("BRIDGE", bridge))
 
     def editor(self, *args, script=None, error=None, page=None):
@@ -88,23 +88,23 @@ class RunnerTests(unittest.TestCase):
     def test_transactions_and_session(self):
         result = self.editor(script="""
             hostState({values:{mix:.4,gain:0},session:'{"private":{"a":2}}'});
-            await Wave.ready;
+            await MUD.ready;
             const seen=[], log=[];
-            Wave.subscribe(()=>seen.push(Wave.capture()));
-            Wave.onEdit(edit=>log.push(edit));
-            Wave.apply({mix:1,gain:9});
+            MUD.subscribe(()=>seen.push(MUD.capture()));
+            MUD.onEdit(edit=>log.push(edit));
+            MUD.apply({mix:1,gain:9});
             const published=seen.length;
             let rejected=0;
             for(const patch of [{mix:.2,missing:2},{mix:.2,gain:NaN},{mix:.2,gain:-999}]) {
-                try { Wave.apply(patch); } catch { ++rejected; }
+                try { MUD.apply(patch); } catch { ++rejected; }
             }
             hostState({values:{mix:0,gain:-24},sequence:0});
-            const stale = Wave.capture();
+            const stale = MUD.capture();
             hostState({values:{mix:1,gain:9},sequence:1});
-            Wave.begin('mix'); Wave.set('mix',0.7); Wave.set('mix',0.25); Wave.end('mix');
-            Wave.session.get('private').a=99;
-            const saved=Wave.session.get('private');
-            try {Wave.session.set('huge','a'.repeat(70000))} catch {++rejected;}
+            MUD.begin('mix'); MUD.set('mix',0.7); MUD.set('mix',0.25); MUD.end('mix');
+            MUD.session.get('private').a=99;
+            const saved=MUD.session.get('private');
+            try {MUD.session.set('huge','a'.repeat(70000))} catch {++rejected;}
             return {published,stale,rejected,log,saved,edits};
         """)["script"]
         self.assertEqual((result["published"], result["rejected"]), (2,4))
@@ -169,7 +169,7 @@ class RunnerTests(unittest.TestCase):
         self.editor("--scale","3",error="UI_USAGE")
 
     def test_expression_and_defaults(self):
-        report = self.editor(script="(() => ({n: Wave.params.length, ok: true}))();")
+        report = self.editor(script="(() => ({n: MUD.params.length, ok: true}))();")
         self.assertEqual(report["script"], {"n": 2, "ok": True})
         self.assertEqual((report["geometry"]["width"], report["geometry"]["height"]), (900, 560))
         self.assertNotIn("screenshot", report)
@@ -182,7 +182,7 @@ class RunnerTests(unittest.TestCase):
             return section.split("```" + language + "\n", 1)[1].split("```", 1)[0]
 
         body = PAGE.split("<body>", 1)[0].replace("BRIDGE", (HERE.parent / "bridge.js")
-              .read_text().replace("__WAVE_SCHEMA__", json.dumps(SCHEMA))) + "<body>"
+              .read_text().replace("__MUD_SCHEMA__", json.dumps(SCHEMA))) + "<body>"
         page = self.root / "guide.html"
         for topic, test in [("Gestures", "Interactions"), ("Entry", "Entry")]:
             page.write_text(body + sample(topic, "html"))
@@ -202,13 +202,13 @@ class RunnerTests(unittest.TestCase):
             const b = document.body.appendChild(document.createElement('div'));
             b.setAttribute('aria-label', 'Trim');
             let calls = 0;
-            const live = Wave.values;
-            const done = Wave.subscribe(s => {
+            const live = MUD.values;
+            const done = MUD.subscribe(s => {
               if (s.values !== live) throw Error('replaced values');
               calls++;
             });
-            const first = Wave.drag(a, 'mix', {pixels:100});
-            const second = Wave.drag(b, 'gain', {pixels:180});
+            const first = MUD.drag(a, 'mix', {pixels:100});
+            const second = MUD.drag(b, 'gain', {pixels:180});
             function point(el,type,pointerId,clientY,shiftKey=false) {
               el.dispatchEvent(new PointerEvent(type,{pointerId,clientY,shiftKey,bubbles:true,cancelable:true}));
             }
@@ -249,7 +249,7 @@ class RunnerTests(unittest.TestCase):
             point(a,'pointermove',1,25);
             check(live.mix,0.75);
             point(b,'pointerdown',3,50);
-            const third=Wave.drag(b,'mix');
+            const third=MUD.drag(b,'mix');
             second(); // A stale cleanup cannot tear down the new binding.
             point(b,'pointerdown',4,90);
             point(b,'pointermove',4,180);
@@ -259,7 +259,7 @@ class RunnerTests(unittest.TestCase):
             check(live.mix,0.25);
             let errors = 0;
             for (const pixels of [0, -1, Infinity, NaN])
-              try { Wave.drag(a,'mix',{pixels}); } catch { errors++; }
+              try { MUD.drag(a,'mix',{pixels}); } catch { errors++; }
             return {calls,errors,attrs,edits,after:[a.attributes.length,b.outerHTML]};
         """)["script"]
         self.assertEqual(data["errors"], 4)
@@ -272,27 +272,27 @@ class RunnerTests(unittest.TestCase):
 
     def test_public_bridge_and_interrupted_gestures(self):
         result = self.editor(script="""
-            const host = Object.getOwnPropertyDescriptor(window, Symbol.for('wave.host'));
+            const host = Object.getOwnPropertyDescriptor(window, Symbol.for('mud.host'));
             if (!host || host.enumerable || host.writable || host.configurable ||
                 !Object.isFrozen(host.value) || host.value.receive !== hostState ||
-                !Object.isFrozen(Wave) || !Wave.native) throw Error('Bridge shape');
+                !Object.isFrozen(MUD) || !MUD.native) throw Error('Bridge shape');
             const notifications = [];
-            const stop = Wave.subscribe(({tempo}) => notifications.push(tempo.bpm));
-            Wave.begin('mix');
-            Wave.begin('mix');
-            Wave.set('mix', 2);
-            Wave.begin('gain');
-            Wave.set('gain', -9);
+            const stop = MUD.subscribe(({tempo}) => notifications.push(tempo.bpm));
+            MUD.begin('mix');
+            MUD.begin('mix');
+            MUD.set('mix', 2);
+            MUD.begin('gain');
+            MUD.set('gain', -9);
             hostState({values: {mix: 0, gain: 0}, bpm: 90});
-            const during = {...Wave.values};
-            const tempo = Wave.tempo;
+            const during = {...MUD.values};
+            const tempo = MUD.tempo;
             window.dispatchEvent(new Event('blur'));
-            Wave.end('mix');
-            Wave.end('gain');
+            MUD.end('mix');
+            MUD.end('gain');
             stop();
             hostState({values: {mix: .25, gain: -3}, bpm: null});
-            return { keys: Object.getOwnPropertyNames(Wave), during, tempo, edits, notifications,
-                     final: Wave.tempo, paused: !host.value.spectrumActive };
+            return { keys: Object.getOwnPropertyNames(MUD), during, tempo, edits, notifications,
+                     final: MUD.tempo, paused: !host.value.spectrumActive };
         """)
         info = result["script"]
         self.assertCountEqual(info["keys"], ["name", "params", "values", "tempo", "native",
@@ -312,14 +312,14 @@ class RunnerTests(unittest.TestCase):
         data = b"".join(struct.pack("<f", value) * 4096 for value in (0.25, -0.25, 0.5, -0.5))
         packet = {"values": {"gain": -6}, "peak": [0.5, 0.5], "scope": [0.125] * 256, "bpm": 96,
                   "analysis": {"rate": 48000, "head": 83, "data": base64.b64encode(data).decode()}}
-        capture = '<script type="application/json" id="wave-snapshot-audio">' + json.dumps([packet]) + '</script>'
+        capture = '<script type="application/json" id="mud-snapshot-audio">' + json.dumps([packet]) + '</script>'
         probe = """<script>
             const replay = {};
-            Wave.subscribe(({peak, scope, tempo}) => Object.assign(replay, {peak, samples: scope.length, tempo}));
-            const stopAudio = Wave.onAudio(({input, output}) => {
+            MUD.subscribe(({peak, scope, tempo}) => Object.assign(replay, {peak, samples: scope.length, tempo}));
+            const stopAudio = MUD.onAudio(({input, output}) => {
               replay.lanes = [...input, ...output].map(data => data[4095]);
             });
-            const stopFFT = Wave.onSpectrum(({delta}) => { replay.dc = delta[0]; });
+            const stopFFT = MUD.onSpectrum(({delta}) => { replay.dc = delta[0]; });
         </script>"""
         page = self.root / "replay.html"
         page.write_text(self.page.read_text().replace("</body>", capture + probe + "</body>"))
@@ -335,20 +335,20 @@ class RunnerTests(unittest.TestCase):
         # Previously emitted self-contained pages use a public receive method.
         legacy = self.root / "legacy.html"
         legacy.write_text("""<!doctype html><script>
-          window.Wave = {params: [], values: {}, begin(){}, set(){}, end(){}, subscribe(){},
+          window.MUD = {params: [], values: {}, begin(){}, set(){}, end(){}, subscribe(){},
             receive(frame) { this.last = [frame.bpm, frame.scope.length, frame.analysis.rate]; }};
         </script>""" + capture)
-        old = self.editor(page=legacy, script="return Wave.last;")
+        old = self.editor(page=legacy, script="return MUD.last;")
         self.assertEqual(old["script"], [96, 256, 48000])
 
     def test_display_sample_clock_and_gaps(self):
         result = self.editor(script="""
-            const host = window[Symbol.for("wave.host")];
+            const host = window[Symbol.for("mud.host")];
             const signals = [], bins = [];
             const collect = list => f => list.push([f.endFrame,f.validFrames,f.advanceFrames,
                                                       f.gapFrames,f.discontinuity,f.stopped]);
-            const stopAudio = Wave.onAudio(collect(signals));
-            const stopFFT = Wave.onSpectrum(collect(bins));
+            const stopAudio = MUD.onAudio(collect(signals));
+            const stopFFT = MUD.onSpectrum(collect(bins));
             const data = new Float32Array(4 * 4096);
             const push = (endFrame, rate=192000, discontinuity=false) => {
               host.receive({analysis:{data, rate, endFrame, discontinuity}});

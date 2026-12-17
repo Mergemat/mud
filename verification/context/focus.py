@@ -15,7 +15,7 @@ from ranges import FRAMES, RATE, emit, signal
 
 def measure(executables, repeats):
     report = dict(
-        benchmark="wave.focus.v1", rate=RATE, frames=FRAMES, channels=2,
+        benchmark="mud.focus.v1", rate=RATE, frames=FRAMES, channels=2,
         repeats=repeats, platform=platform.system(), arch=platform.machine(),
         cli_sha256={k: digest(p) for k, p in executables},
         method="Median fresh process, warm file cache, alternating order, one unmeasured warm-up per CLI.",
@@ -56,13 +56,13 @@ def measure(executables, repeats):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wave", type=Path, default=ROOT / "target/release/wave")
+    parser.add_argument("--mud", type=Path, default=ROOT / "target/release/mud")
     parser.add_argument("--before", type=Path, help="Earlier release executable, before the seek optimization")
     parser.add_argument("--repeat", type=int, default=5)
     args = parser.parse_args()
     if args.repeat < 1:
         parser.error("repeat must be positive")
-    os.environ.pop("WAVE_ROOT", None)
+    os.environ.pop("MUD_ROOT", None)
     tools = [("before", args.before.resolve(strict=True))] if args.before else []
-    tools.append(("wave", args.wave.resolve(strict=True)))
+    tools.append(("mud", args.mud.resolve(strict=True)))
     print(json.dumps(measure(tools, args.repeat), indent=2, allow_nan=False))

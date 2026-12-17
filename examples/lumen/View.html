@@ -429,8 +429,8 @@ const plot = $('#plot'), optic = $('#optic'), glass = $('#glass'), spectrum = $(
 const tip = $('#tip'), amount = $('#amount'), ctx = spectrum.getContext('2d');
 const clamp = (v, min = 0, max = 1) => Math.max(min, Math.min(max, v));
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
-const api = window.Wave;
-// A bare View.html can be opened as a silent sketch. In a host Wave owns the ranges and values.
+const api = window.MUD;
+// A bare View.html can be opened as a silent sketch. In a host MUD owns the ranges and values.
 const layout = [
   // ID, label, default, min, max, increment in declared units
   ['depth',       'Depth',          9,   0,   24, .1],

@@ -1,7 +1,7 @@
-type WaveId = string;
+type MUDId = string;
 
-type WaveParam = Readonly<{
-  id: WaveId;
+type MUDParam = Readonly<{
+  id: MUDId;
   label?: string;
   unit: "Float" | "dB" | "Hz" | "ms";
   min: number;
@@ -11,13 +11,13 @@ type WaveParam = Readonly<{
   choices?: readonly Readonly<{label: string; value: number}>[];
 }>;
 
-/** Live values in declared units. Copy for history, edit with Wave.set. */
-type WaveValues = Readonly<Record<WaveId, number>>;
+/** Live values in declared units. Copy for history, edit with MUD.set. */
+type MUDValues = Readonly<Record<MUDId, number>>;
 /** One quarter note per beat. Defaults to 120 BPM when hasTempo is false. */
-type WaveTempo = Readonly<{ bpm: number; beatMs: number; hasTempo: boolean }>;
-type WaveState = Readonly<{
-  values: WaveValues;
-  tempo: WaveTempo;
+type MUDTempo = Readonly<{ bpm: number; beatMs: number; hasTempo: boolean }>;
+type MUDState = Readonly<{
+  values: MUDValues;
+  tempo: MUDTempo;
   /** Linear stereo sample peaks, possibly above 1. */
   peak: readonly [left: number, right: number];
   /** Decimated mono trace, initially empty, then 256 points. */
@@ -25,7 +25,7 @@ type WaveState = Readonly<{
 }>;
 
 /** Rate in Hz. endFrame is exclusive. Stopped frames contain silence. */
-type WaveFrame = Readonly<{ rate: number } & (
+type MUDFrame = Readonly<{ rate: number } & (
   | { stopped: true; discontinuity: false; validFrames: 0;
       endFrame: null; advanceFrames: null; gapFrames: null }
   | { stopped: false; discontinuity: boolean; validFrames: number;
@@ -33,10 +33,10 @@ type WaveFrame = Readonly<{ rate: number } & (
 )>;
 
 /** 4096 latency-aligned samples per channel, oldest first. */
-type WaveStereo = readonly [left: Float32Array, right: Float32Array];
-type WaveAudio = WaveFrame & Readonly<{ input: WaveStereo; output: WaveStereo }>;
+type MUDStereo = readonly [left: Float32Array, right: Float32Array];
+type MUDAudio = MUDFrame & Readonly<{ input: MUDStereo; output: MUDStereo }>;
 /** 2049 bins in dBFS, floored at −144. Delta is output minus input in dB. */
-type WaveSpectrum = WaveFrame & Readonly<{
+type MUDSpectrum = MUDFrame & Readonly<{
   fftSize: 4096;
   binHz: number;
   input: Float32Array;
@@ -44,41 +44,41 @@ type WaveSpectrum = WaveFrame & Readonly<{
   delta: Float32Array;
 }>;
 
-type WavePatch = Readonly<Partial<Record<WaveId, number | string>>>;
-type WaveSnapshot = Readonly<Partial<Record<WaveId, number>>>;
-type WaveEdit = Readonly<{before: WaveSnapshot; after: WaveSnapshot}>;
+type MUDPatch = Readonly<Partial<Record<MUDId, number | string>>>;
+type MUDSnapshot = Readonly<Partial<Record<MUDId, number>>>;
+type MUDEdit = Readonly<{before: MUDSnapshot; after: MUDSnapshot}>;
 
-declare const Wave: Readonly<{
+declare const MUD: Readonly<{
   name: string;
   native: boolean;
-  params: readonly WaveParam[];
-  values: WaveValues;
-  tempo: WaveTempo;
+  params: readonly MUDParam[];
+  values: MUDValues;
+  tempo: MUDTempo;
   ready: Promise<void>;
-  capture(): WaveValues;
-  capture<K extends WaveId>(ids: Iterable<K>): Readonly<Record<K, number>>;
-  validate(patch: WavePatch): WaveSnapshot;
-  apply(patch: WavePatch, options?: {session?: Record<string, unknown>}): boolean;
-  onEdit(fn: (edit: WaveEdit) => void): () => boolean;
+  capture(): MUDValues;
+  capture<K extends MUDId>(ids: Iterable<K>): Readonly<Record<K, number>>;
+  validate(patch: MUDPatch): MUDSnapshot;
+  apply(patch: MUDPatch, options?: {session?: Record<string, unknown>}): boolean;
+  onEdit(fn: (edit: MUDEdit) => void): () => boolean;
   session: Readonly<{
     get(key: string): unknown;
     set(key: string, value: unknown): void;
     onRestore(fn: () => void): () => boolean;
   }>;
-  begin(id: WaveId): void;
+  begin(id: MUDId): void;
   /** Numeric value in parameter units or an exact Choice label. */
-  set(id: WaveId, value: number | string): void;
-  end(id: WaveId): void;
+  set(id: MUDId, value: number | string): void;
+  end(id: MUDId): void;
   /** Slider ARIA, drag up 180 px, arrows 1%, Page 10%, Shift ×0.1, double-click reset.
-   * Set touch-action:none. Returns cleanup. See wave guide controls. */
-  drag(element: Element, id: WaveId, options?: { pixels?: number }): () => void;
-  subscribe(callback: (state: WaveState) => void): () => boolean;
-  onAudio(callback: (audio: WaveAudio) => void): () => void;
-  onSpectrum(callback: (spectrum: WaveSpectrum) => void): () => void;
+   * Set touch-action:none. Returns cleanup. See mud guide controls. */
+  drag(element: Element, id: MUDId, options?: { pixels?: number }): () => void;
+  subscribe(callback: (state: MUDState) => void): () => boolean;
+  onAudio(callback: (audio: MUDAudio) => void): () => void;
+  onSpectrum(callback: (spectrum: MUDSpectrum) => void): () => void;
 }>;
 
 /** Time and duration in seconds, rate in Hz. Local files have index -1. */
-type WavePlayerState = Readonly<{
+type MUDPlayerState = Readonly<{
   ready: boolean;
   busy: boolean;
   playing: boolean;
@@ -98,13 +98,13 @@ type WavePlayerState = Readonly<{
  * Round extra seconds to the nearest frame with ties up before checking the cap.
  * With trimTail in dBFS, keep through the last above-threshold sample plus
  * 250 ms within the tail. The original frames are always retained. */
-type WaveExportOptions = Readonly<{ tail: number; trimTail?: number }>;
+type MUDExportOptions = Readonly<{ tail: number; trimTail?: number }>;
 
-type WavePlayer = Readonly<{
+type MUDPlayer = Readonly<{
   loops: readonly string[];
-  state: WavePlayerState;
+  state: MUDPlayerState;
   /** Immediate snapshot and state changes. For a clock read state.time on animation frames. */
-  subscribe(callback: (state: WavePlayerState) => void): () => boolean;
+  subscribe(callback: (state: MUDPlayerState) => void): () => boolean;
   toggle(): Promise<void>;
   /** Loading a clip stops playback and rewinds. Await while ready and idle. */
   select(index: number): Promise<void>;
@@ -113,14 +113,14 @@ type WavePlayer = Readonly<{
   setBypass(value: boolean): void;
   /** Whole monitor dB from -60 (mute) to 0. Starts at -12. Does not affect export. */
   setGain(db: number): void;
-  /** Transport height in CSS pixels. Default 96. See wave guide player-state. */
+  /** Transport height in CSS pixels. Default 96. See mud guide player-state. */
   resize(heightPx: number): void;
   /** Latency-compensated stereo float WAV at the source rate. */
-  render(options?: WaveExportOptions): Promise<Blob>;
-  download(options?: WaveExportOptions): Promise<void>;
+  render(options?: MUDExportOptions): Promise<Blob>;
+  download(options?: MUDExportOptions): Promise<void>;
 }>;
 
 interface Window {
-  readonly Wave: typeof Wave;
-  readonly WavePlayer?: WavePlayer;
+  readonly MUD: typeof MUD;
+  readonly MUDPlayer?: MUDPlayer;
 }

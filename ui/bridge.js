@@ -1,5 +1,5 @@
-// Editor API: wave guide api. Use wave ui Name.wave --out Wave.d.ts for project types.
-// For playback controls and WAV export see wave guide transport.
+// Editor API: mud guide api. Use mud ui Name.mud --out MUD.d.ts for project types.
+// For playback controls and WAV export see mud guide transport.
 // The document and the native interface speak actual units, never normalized values.
 ((schema) => {
   'use strict';
@@ -14,11 +14,11 @@
   let peak = [0, 0], scope = [];
   const requireParam = id => {
     const p = byId.get(id);
-    if (!p) throw new RangeError('Unknown Wave parameter ' + id);
+    if (!p) throw new RangeError('Unknown MUD parameter ' + id);
     return p;
   };
   function send(type, id = '', value = 0) {
-    backend?.emitEvent('waveEdit', { type, id, value });
+    backend?.emitEvent('mudEdit', { type, id, value });
   }
   // Optional full-rate sample history. Neither the worklet nor the native
   // audio callback runs this code. One packed FFT transforms both channels.
@@ -32,7 +32,7 @@
     collection.add(fn);
     const changed = () => {
       send('spectrum', '', active() ? 1 : 0);
-      window.dispatchEvent(new CustomEvent('wave-spectrum', { detail: active() }));
+      window.dispatchEvent(new CustomEvent('mud-spectrum', { detail: active() }));
     };
     if (active() !== before) changed();
     return () => {
@@ -91,7 +91,7 @@
 
   function deliver(subscribers, value) {
     for (const fn of subscribers) {
-      try { fn(value); } catch (error) { console.error('Wave subscriber', error); }
+      try { fn(value); } catch (error) { console.error('MUD subscriber', error); }
     }
   }
   function history(packet) {
@@ -145,7 +145,7 @@
   function state() { return {values, peak, scope, tempo}; }
   function publish() {
     for (const fn of handlers) {
-      try { fn(state()); } catch (error) { console.error('Wave subscriber', error); }
+      try { fn(state()); } catch (error) { console.error('MUD subscriber', error); }
     }
   }
   function clamp(p, v) {
@@ -159,7 +159,7 @@
   const edits = new Set(), starts = new Map(), restores = new Set();
   function notify(list, change) {
     for (const fn of list) {
-      try { fn(change); } catch (error) { console.error('Wave listener', error); }
+      try { fn(change); } catch (error) { console.error('MUD listener', error); }
     }
   }
   function edited(before, after) {
@@ -199,7 +199,7 @@
     const after = Object.fromEntries(changed);
     const before = capture(Object.keys(after));
     if (backend) {
-      backend.emitEvent('waveEdit', {type:'apply', value:after, sequence:submitted+1, session:state});
+      backend.emitEvent('mudEdit', {type:'apply', value:after, sequence:submitted+1, session:state});
       ++submitted;
     }
     if (state !== undefined) data = JSON.parse(state);
@@ -219,11 +219,11 @@
           ['undefined','function','symbol'].includes(typeof v)) throw new TypeError('Expected JSON data');
       return v;
     });
-    if (new TextEncoder().encode(text).length > 65536) throw new RangeError('Wave session exceeds 64 KiB');
+    if (new TextEncoder().encode(text).length > 65536) throw new RangeError('MUD session exceeds 64 KiB');
     return text;
   }
   function updateSession(changes) {
-    if (!initialized) throw new Error('Await Wave.ready before saving session data');
+    if (!initialized) throw new Error('Await MUD.ready before saving session data');
     if (!changes || typeof changes !== 'object' || Array.isArray(changes))
       throw new TypeError('Expected a session map');
     const next = Object.assign(Object.create(null), data);
@@ -235,7 +235,7 @@
   }
   const session = Object.freeze({
     get(key) {
-      if (!initialized) throw new Error('Await Wave.ready before reading session data');
+      if (!initialized) throw new Error('Await MUD.ready before reading session data');
       return Object.hasOwn(data,key) ? JSON.parse(JSON.stringify(data[key])) : undefined;
     },
     set(key, value) {
@@ -286,9 +286,9 @@
   function drag(element, id, { pixels = 180 } = {}) {
     const p = requireParam(id);
     if (!Number.isFinite(pixels) || pixels <= 0) throw new RangeError('pixels must be positive');
-    if (!element?.setPointerCapture) throw new TypeError('Wave.drag needs an element');
+    if (!element?.setPointerCapture) throw new TypeError('MUD.drag needs an element');
     bindings.get(element)?.();
-    const api = window.Wave;
+    const api = window.MUD;
     const controller = new AbortController();
     const on = (target, type, fn) => target.addEventListener(type, fn, { signal: controller.signal });
     const span = p.max - p.min;
@@ -386,10 +386,10 @@
   }
   // The player and snapshot runner feed this editor from the same JS agent.
   // Keep their transport off the author API and out of Window enumeration.
-  Object.defineProperty(window, Symbol.for('wave.host'), {
+  Object.defineProperty(window, Symbol.for('mud.host'), {
     value: Object.freeze({ receive, get spectrumActive() { return active(); } }),
   });
-  window.Wave = Object.freeze({
+  window.MUD = Object.freeze({
     name: schema.name, params: Object.freeze(params), values,
     native: !!backend, drag, ready, capture, validate, apply, session,
     onEdit(fn) { edits.add(fn); return () => edits.delete(fn); },
@@ -418,6 +418,6 @@
     }
   });
   window.addEventListener('blur', () => { for (const id of editing) end(id); });
-  backend?.addEventListener('waveState', receive);
+  backend?.addEventListener('mudState', receive);
   send('ready');
-})(__WAVE_SCHEMA__);
+})(__MUD_SCHEMA__);

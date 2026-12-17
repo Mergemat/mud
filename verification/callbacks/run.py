@@ -21,12 +21,12 @@ def verify(ok, message):
 
 def run(args, folder):
     def cli(*cmd):
-        output = subprocess.check_output([args.wave.resolve(), "--json", "--full", *cmd], cwd=folder)
+        output = subprocess.check_output([args.mud.resolve(), "--json", "--full", *cmd], cwd=folder)
         data = json.loads(output)
         verify(data["ok"], cmd)
         return data
 
-    source = ROOT / "examples/Ember.wave"
+    source = ROOT / "examples/Ember.mud"
     cli("emit", source, "--out", "kernel")
     metadata = json.loads((folder / "kernel/metadata.json").read_text())
     cli("generate", "noise", "--seed", "43", "--amp", "0.45", "--seconds", "2",
@@ -46,7 +46,7 @@ def run(args, folder):
         samples += b"".join(struct.pack("<f", param[key]) for param in params)
     flags = ["-std=c++17", "-O3", "-DNDEBUG", "-fno-math-errno", "-fno-trapping-math", "-ffp-contract=on"]
     exe = folder / "timing"
-    subprocess.run(["clang++", *flags, "-Ikernel", f"-DWAVE_PARAMETER_COUNT={len(params)}",
+    subprocess.run(["clang++", *flags, "-Ikernel", f"-DMUD_PARAMETER_COUNT={len(params)}",
                     HERE / "samples.cpp", "-o", exe], cwd=folder, check=True)
 
     def measure():
@@ -80,7 +80,7 @@ def run(args, folder):
         result = {key: fn() for key, fn in (jobs if index % 2 == 0 else reversed(jobs))}
         verify(result["paired"]["checksum"] == result["cli"]["checksum"], "Checksum mismatch")
         rows.append(result)
-    return dict(wave_sha256=hashlib.sha256(args.wave.read_bytes()).hexdigest(), kernel_hash=metadata["kernel_hash"],
+    return dict(mud_sha256=hashlib.sha256(args.mud.read_bytes()).hexdigest(), kernel_hash=metadata["kernel_hash"],
                 flags=flags, example="Ember", rate=96000, block=256, automated=True, iterations=20000,
                 warmup=750, deadline_ns=DEADLINE, units="ns",
                 note="CLI wall duration. Separate paired wall/thread CPU includes two extra clock reads in CPU interval.",
@@ -89,10 +89,10 @@ def run(args, folder):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wave", type=Path, default=ROOT / "target/release/wave")
+    parser.add_argument("--mud", type=Path, default=ROOT / "target/release/mud")
     parser.add_argument("--repeat", type=int, default=16)
     config = parser.parse_args()
     if config.repeat < 1:
         parser.error("--repeat must be positive")
-    with tempfile.TemporaryDirectory(prefix="wave-clocks-") as directory:
+    with tempfile.TemporaryDirectory(prefix="mud-clocks-") as directory:
         print(json.dumps(run(config, Path(directory)), indent=2, allow_nan=False))

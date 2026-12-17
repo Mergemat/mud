@@ -63,7 +63,7 @@ if __name__ == "__main__":
     for line in sys.stdin:
         message = json.loads(line)
         assert message["jsonrpc"] == "2.0" and message["method"] == "inspect"
-        with open(os.environ["WAVE_TEST_LOG"], "a") as log:
+        with open(os.environ["MUD_TEST_LOG"], "a") as log:
             log.write(json.dumps([os.getpid(), message["id"]]) + "\n")
         answer = inspect(message["params"])
         print(json.dumps({"jsonrpc": "2.0", "id": message["id"], **answer}), flush=True)

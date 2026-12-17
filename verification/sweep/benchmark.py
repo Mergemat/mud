@@ -96,7 +96,7 @@ def check_controls(cwd, programs, effect):
 
 def run(cwd, programs, args):
     examples = ROOT / "examples"
-    trim, lumen = examples / "Trim.wave", examples / "Lumen.wave"
+    trim, lumen = examples / "Trim.mud", examples / "Lumen.mud"
     for name, signal, rate, seconds in [
         ("a", "noise", "44100", "0.73"), ("b", "sine", "96000", "0.57")
     ]:
@@ -104,7 +104,7 @@ def run(cwd, programs, args):
                                   "--out", name + ".wav"])
     jobs = {}
     if args.gnaw:
-        effect = ROOT / "dist/AgentTrials/p/Gnaw.wave"
+        effect = ROOT / "dist/AgentTrials/p/Gnaw.mud"
         shutil.copyfile(ROOT / "out/meter/demo.wav", cwd / "demo.wav")
         shutil.copyfile(ROOT / "out/meter/gnaw.presets.json", cwd / "bank.json")
         bank = [effect, "--presets", "bank.json"]
@@ -119,7 +119,7 @@ def run(cwd, programs, args):
         trim=[trim, "--input", "demo.wav", "--vary", "trim=-24,-18,-12,-9,-6,-3,0,1,2,3,4,5"],
         lumen_mixed=[lumen, "--input", "a.wav", "--input", "b.wav", "--vary", "depth=0,6,12,18",
                      "--vary", "span=0.5,2", "--clips", "pairs"],
-        delay_192k=[examples / "Parallax.wave", "--signal", "sine", "--rate", "192000",
+        delay_192k=[examples / "Parallax.mud", "--signal", "sine", "--rate", "192000",
                     "--seconds", ".09", "--vary", "mix=0,0.5,1"],
         tiny=[trim, "--signal", "sine", "--seconds", ".005", "--vary", "trim=-3,3"],
     )
@@ -130,22 +130,22 @@ def run(cwd, programs, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--baseline", default="wave")
-    parser.add_argument("--wave", required=True)
+    parser.add_argument("--baseline", default="mud")
+    parser.add_argument("--mud", required=True)
     parser.add_argument("--rounds", default=5, type=int)
     parser.add_argument("--gnaw", action="store_true", help="Include the local 12-preset AgentTrials session.")
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("--rounds must be positive")
     programs = []
-    for name in (args.baseline, args.wave):
+    for name in (args.baseline, args.mud):
         found = shutil.which(name)
-        if not found or Path(found).resolve() == ROOT / "wave":
+        if not found or Path(found).resolve() == ROOT / "mud":
             parser.error("Use native executable paths for both builds")
         programs.append(Path(found).resolve())
     SCRATCH.mkdir(parents=True, exist_ok=True)
-    os.environ.pop("WAVE_ROOT", None)
-    os.environ["WAVE_CACHE"] = str(SCRATCH / "cache")
+    os.environ.pop("MUD_ROOT", None)
+    os.environ["MUD_CACHE"] = str(SCRATCH / "cache")
     with tempfile.TemporaryDirectory(prefix="bench-", dir=SCRATCH) as folder:
         os.environ["TMPDIR"] = folder
         report = run(Path(folder), programs, args)

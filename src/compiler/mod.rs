@@ -1,4 +1,4 @@
-//! Wave's compiler. The parser produces declarations with source spans. Lowering
+//! MUD's compiler. The parser produces declarations with source spans. Lowering
 //! resolves names and dimensions before emitting a closed set of DSP operations.
 //! No part of the generated C++ is copied from the user's source text.
 

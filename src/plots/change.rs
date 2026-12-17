@@ -1,7 +1,7 @@
 //! Continuous stereo power comparison and time-frequency localization of
 //! the actual subtracted signal. A phase change need not change magnitude.
 use super::*;
-use wave::lab::DifferenceMap;
+use mud::lab::DifferenceMap;
 
 pub fn comparison(a: &Audio, v: &Value, m: &DifferenceMap, dest: &Path) -> Result<()> {
     let info = &m.summary;

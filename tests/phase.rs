@@ -16,10 +16,10 @@ plugin Phase "Pclk" {
 
 fn render(source: &str, rate: u32, seconds: &str, args: &[&str]) -> Vec<[f32; 2]> {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("Clock.wave"), source).unwrap();
-    let result = Command::new(env!("CARGO_BIN_EXE_wave"))
+    fs::write(dir.path().join("Clock.mud"), source).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_mud"))
         .current_dir(dir.path())
-        .args(["render", "Clock.wave", "--signal", "silence", "--rate"])
+        .args(["render", "Clock.mud", "--signal", "silence", "--rate"])
         .arg(rate.to_string())
         .args([
             "--seconds",

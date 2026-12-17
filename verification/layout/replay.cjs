@@ -1,4 +1,4 @@
-// node verification/layout/replay.cjs /path/to/wave
+// node verification/layout/replay.cjs /path/to/mud
 // Run the injected snapshot helper against actual, isolated web products.
 'use strict';
 const assert = require('node:assert/strict');
@@ -8,34 +8,34 @@ const path = require('node:path');
 const {execFileSync} = require('node:child_process');
 const {pathToFileURL} = require('node:url');
 const root = path.resolve(__dirname, '../..');
-const bin = path.resolve(process.argv[2] || path.join(root, 'target/release/wave'));
+const bin = path.resolve(process.argv[2] || path.join(root, 'target/release/mud'));
 process.env.PLAYWRIGHT_BROWSERS_PATH ||= path.join(root, '.tools/web/browsers');
 const driver = require(path.join(root, '.tools/web/playwright-core-1.64.0'));
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wave-replay-'));
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mud-replay-'));
 const file = name => path.join(dir, name);
-const wave = (...args) => execFileSync(bin, [...args, '--json'], {cwd: dir});
+const mud = (...args) => execFileSync(bin, [...args, '--json'], {cwd: dir});
 const probe = ['page.js','replay.js'].map(name =>
   fs.readFileSync(path.join(root, 'ui/runner', name), 'utf8')).join('\n');
 
 function fixtures() {
-  wave('generate', 'demo', '--rate', '48000', '--seconds', '10', '--amp', '0.5', '--out', 'demo.wav');
-  wave('web', path.join(root, 'examples/Trace.wave'), '--input', 'demo.wav', '--out', 'Trace.html');
+  mud('generate', 'demo', '--rate', '48000', '--seconds', '10', '--amp', '0.5', '--out', 'demo.wav');
+  mud('web', path.join(root, 'examples/Trace.mud'), '--input', 'demo.wav', '--out', 'Trace.html');
 
   // Odd source rate, a long lookahead and a non-default tempo and control.
-  fs.writeFileSync(file('Delay.wave'), [
+  fs.writeFileSync(file('Delay.mud'), [
     'plugin Delay "Wdel" {',
     '  param trim: Float = 0.25 in 0..2;',
     '  spectral 8192 spread { mask = trim * bpm / 120; }',
     '}'
   ].join('\n'));
-  wave('generate', 'stereo-noise', '--rate', '191999', '--seconds', '0.055', '--amp', '0.31', '--out', 'dry.wav');
+  mud('generate', 'stereo-noise', '--rate', '191999', '--seconds', '0.055', '--amp', '0.31', '--out', 'dry.wav');
   const signal = fs.readFileSync(file('dry.wav'));
   assert.equal(signal.toString('ascii', 50, 54), 'data');
   signal.writeFloatLE(1.75, signal.length - 8);
   signal.writeFloatLE(-1.5, signal.length - 4);
   fs.writeFileSync(file('dry.wav'), signal);
-  wave('web', 'Delay.wave', '--bpm', '90', '--input', 'dry.wav', '--out', 'Delay.html');
-  wave('render', 'Delay.wave', '--bpm', '90', '--set', 'trim=1.5', '--input', 'dry.wav',
+  mud('web', 'Delay.mud', '--bpm', '90', '--input', 'dry.wav', '--out', 'Delay.html');
+  mud('render', 'Delay.mud', '--bpm', '90', '--set', 'trim=1.5', '--input', 'dry.wav',
     '--align', '--block', '127', '--out', 'wet.wav');
 }
 
@@ -53,15 +53,15 @@ async function run(engine) {
     ].join('\n')});
     const open = async name => {
       await page.goto(pathToFileURL(file(name)).href);
-      await page.waitForFunction(() => window.WavePlayer?.state.ready);
+      await page.waitForFunction(() => window.MUDPlayer?.state.ready);
     };
     await open('Trace.html');
     const trace = await page.evaluate(async () => {
       const editor = document.getElementById('editor').contentWindow;
-      editor.__waveUITest.script = () => ({...editor.document.getElementById('reading').dataset});
-      const report = JSON.parse(await window.__waveUITest.player([], 6, 6));
+      editor.__mudUITest.script = () => ({...editor.document.getElementById('reading').dataset});
+      const report = JSON.parse(await window.__mudUITest.player([], 6, 6));
       return {time:report.audio_time_s, updates:report.audio_updates, reading:report.script,
-        state:WavePlayer.state, elapsed:document.getElementById('elapsed').textContent,
+        state:MUDPlayer.state, elapsed:document.getElementById('elapsed').textContent,
         head:document.getElementById('head').style.left, devices:audioStarts + editor.audioStarts,
         errors:report.errors};
     });
@@ -83,17 +83,17 @@ async function run(engine) {
     let worst = 0;
     for (const end of [1, 4101, frames]) {
       const actual = await page.evaluate(async ({end, rate, frames}) => {
-        const ui = window.__waveUITest, editor = document.getElementById('editor').contentWindow;
+        const ui = window.__mudUITest, editor = document.getElementById('editor').contentWindow;
         let frame, meters, count = 0;
-        const off = Wave.onAudio(f => { frame = f; ++count; });
-        const remove = Wave.subscribe(({peak,scope}) => { meters = {peak,scope}; });
-        editor.__waveUITest.script = () => ({end:frame.endFrame, trim:Wave.values.trim, bpm:Wave.tempo.bpm});
+        const off = MUD.onAudio(f => { frame = f; ++count; });
+        const remove = MUD.subscribe(({peak,scope}) => { meters = {peak,scope}; });
+        editor.__mudUITest.script = () => ({end:frame.endFrame, trim:MUD.values.trim, bpm:MUD.tempo.bpm});
         const report = JSON.parse(await ui.player([{id:'trim', value:1.5}], end === frames ? null : end/rate, .2));
         off(); remove();
         if (report.errors.length) throw Error(JSON.stringify(report.errors));
         const copy = channels => channels.map(channel => Array.from(channel));
         return {script:report.script, updates:report.audio_updates, count, meters, valid:frame.validFrames, rate:frame.rate,
-          wet:copy(frame.output), dry:copy(frame.input), time:WavePlayer.state.time, head:document.getElementById('head').style.left,
+          wet:copy(frame.output), dry:copy(frame.input), time:MUDPlayer.state.time, head:document.getElementById('head').style.left,
           devices:audioStarts + editor.audioStarts};
       }, {end, rate, frames});
       assert.equal(actual.updates, Math.ceil(end * 60 / rate));
@@ -123,7 +123,7 @@ async function run(engine) {
     }
     assert.ok(worst < 1e-5, 'Unclipped, aligned reference error '+worst);
     const rejected = await page.evaluate(async () => {
-      const ui = window.__waveUITest, errors = [];
+      const ui = window.__mudUITest, errors = [];
       for (const args of [[0], [31], [0.3], [0.01,0], [0.01,7], [1e-12]]) {
         try { await ui.replay(...args); } catch (error) { errors.push(error.message); }
       }
@@ -132,7 +132,7 @@ async function run(engine) {
       return errors;
     });
     assert.equal(rejected.length,7);
-    assert.match(rejected.at(-1), /wave web/);
+    assert.match(rejected.at(-1), /mud web/);
     assert.deepEqual(errors,[]);
     return {engine, trace_updates:trace.updates, max_abs:worst, rejected:rejected.length};
   } finally { await browser.close(); }

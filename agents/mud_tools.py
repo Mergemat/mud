@@ -1,11 +1,11 @@
-"""Typed, closed set of Wave operations. Tool schemas also drive validation."""
+"""Typed, closed set of MUD operations. Tool schemas also drive validation."""
 
 import json
 import math
 import re
 
 import wav_clip
-import wave_cli as cli
+import mud_cli as cli
 
 
 def number(description, low, high, default=None, kind="number"):
@@ -28,12 +28,12 @@ def obj(properties, required=()):
                 additionalProperties=False)
 
 
-SOURCE = string("A self-contained Wave plugin, without includes or external views.", maxLength=65536)
-PLUGIN = string("Workspace .wave plugin path.", maxLength=4096, pattern=r"^.+\.[wW][aA][vV][eE]$")
+SOURCE = string("A self-contained MUD plugin, without includes or external views.", maxLength=65536)
+PLUGIN = string("Workspace .mud plugin path.", maxLength=4096, pattern=r"^.+\.[mM][uU][dD]$")
 WAV = string("Workspace mono/stereo WAV path.", maxLength=4096, pattern=r"^.+\.[wW][aA][vV]$")
 OUT = dict(WAV, description="New .wav path in the workspace. Existing files are preserved.")
 IDENT = r"^[A-Za-z_][A-Za-z0-9_]{0,127}$"
-SYMBOL = string("Symbol name from wave_symbols.", pattern=IDENT)
+SYMBOL = string("Symbol name from mud_symbols.", pattern=IDENT)
 CHANNEL = string("Measured channel.", enum=["left", "right"], default="left")
 HZ = number("Return scalars at the nearest bin in Hz instead of a page.", 0, 96000)
 TIMES = dict(type="array", minItems=1, maxItems=64,
@@ -103,7 +103,7 @@ TOOLS = {}
 
 
 def tool(command, title, description, fields, required=(), outputs=None):
-    name = "wave_" + command
+    name = "mud_" + command
     read_only = command not in ("render", "generate", "audition", "focus", "test")
     if command in LAB_TOOLS:
         fields = dict(fields, **LAB_OPTIONS)
@@ -126,16 +126,16 @@ def tool(command, title, description, fields, required=(), outputs=None):
                                         idempotentHint=read_only, openWorldHint=False))
 
 
-tool("capabilities", "Discover Wave", "Query the installed Wave CLI, available tools and local resource limits.",
+tool("capabilities", "Discover MUD", "Query the installed MUD CLI, available tools and local resource limits.",
      {}, outputs=dict(cli="object", limits="object", tools="array"))
-tool("skill", "Read the Wave reference", "Get built-in examples, language syntax and DSP or tooling conventions.",
-     dict(topic=string("Topic or API name, e.g. dsp, Wave.onSpectrum, presets. List with topics.",
+tool("skill", "Read the MUD reference", "Get built-in examples, language syntax and DSP or tooling conventions.",
+     dict(topic=string("Topic or API name, e.g. dsp, MUD.onSpectrum, presets. List with topics.",
                        pattern=r"^[A-Za-z0-9][A-Za-z0-9_ .-]{0,95}$", default="start")))
-tool("describe", "Explain a Wave command", "Get examples and measurement conventions for one CLI command. This only returns help. Use tools/list for MCP-specific inputs.",
+tool("describe", "Explain a MUD command", "Get examples and measurement conventions for one CLI command. This only returns help. Use tools/list for MCP-specific inputs.",
      dict(command=string("CLI command, e.g. spectrum or audition.", pattern=r"^[a-z][a-z0-9-]{0,63}$"),
           details=dict(type="boolean", default=False, description="Include CLI arguments and defaults.")),
      ["command"], dict(command="string", text="string", arguments="array"))
-tool("check", "Check a plugin", "Type-check a file or in-memory Wave source. Supply exactly one. Errors include source locations.",
+tool("check", "Check a plugin", "Type-check a file or in-memory MUD source. Supply exactly one. Errors include source locations.",
      dict(path=PLUGIN, source=SOURCE),
      outputs=dict(name="string", latency_samples="integer", params="integer", observations="array", symbols="integer"))
 tool("inspect", "Inspect a plugin", "Get parameter IDs, ranges, units, observation taps and symbols. Supply exactly one of path or source.",
@@ -144,14 +144,14 @@ tool("inspect", "Inspect a plugin", "Get parameter IDs, ranges, units, observati
 tool("symbols", "List symbols", "Locate declarations, types and direct dependencies in a plugin.",
      dict(path=PLUGIN, query=string("Filter by name substring.", pattern=r"^[A-Za-z0-9_]{1,128}$"), **PAGE),
      ["path"], dict(symbols="array"))
-tool("graph", "Trace dependencies", "Read a plugin's dependency graph. Use wave_affected for a single change.",
+tool("graph", "Trace dependencies", "Read a plugin's dependency graph. Use mud_affected for a single change.",
      dict(path=PLUGIN, **PAGE), ["path"], dict(dependencies="object"))
 tool("affected", "Find affected symbols", "Find downstream symbols affected by changing a named symbol.",
      dict(path=PLUGIN, symbol=SYMBOL, direct=dict(type="boolean", description="Only direct users.", default=False), **PAGE),
      ["path", "symbol"], dict(dependents="array", direct="boolean"))
-tool("generate", "Generate test audio", "Write a reproducible stereo float WAV. Audition it with wave_listen.",
+tool("generate", "Generate test audio", "Write a reproducible stereo float WAV. Audition it with mud_listen.",
      dict(out=OUT, **STIMULUS), ["signal", "out"], dict(output="string", frames="integer", rate="integer"))
-tool("render", "Render a plugin", "Run a plugin on a signal (default sine) or input WAV (whole file by default, omit amp/freq/seed). Use wave_inspect for IDs and taps.",
+tool("render", "Render a plugin", "Run a plugin on a signal (default sine) or input WAV (whole file by default, omit amp/freq/seed). Use mud_inspect for IDs and taps.",
      dict(out=OUT, align=dict(type="boolean", default=False, description="Compensate processor latency."),
           **PROCESS), ["path", "out"],
      dict(output="string", frames="integer", rate="integer", block="integer", faults="integer",
@@ -237,12 +237,12 @@ tool("test", "Test a plugin", "Run built-in checks and the plugin's sibling .tes
 # Keep the same input constraints in both profiles. Leave field-by-field prose,
 # titles and detailed output schemas to the opt-in catalog.
 DEFAULT = {
-    "inspect": "Controls or one symbol from a .wave path or inline source.",
+    "inspect": "Controls or one symbol from a .mud path or inline source.",
     "audition": "Matched A/B audio or plot for demo, signal or WAV. Set out to save.",
     "probe": "Gain, phase, distortion. db per tone. together fits chords. vary sweeps controls. rates replaces rate. window is [[start,end],...] in seconds instead of warmup/seconds.",
     "listen": "WAV excerpt in seconds, up to 3 s or 96000 frames.",
     "test": "Stress and .test.json. Choose case by name or replay by stress ID. out saves that WAV or worst stress run.",
-    "skill": "One Wave guide topic.",
+    "skill": "One MUD guide topic.",
 }
 
 
@@ -257,14 +257,14 @@ def tools_for(all_tools):
         if result.get("required") == []:
             del result["required"]
         # Keep every constraint. A mandatory pattern can already disallow
-        # the empty string, e.g. a path ending in .wave or a control ID.
+        # the empty string, e.g. a path ending in .mud or a control ID.
         if result.get("minLength") == 1 and "pattern" in result and not re.search(result["pattern"], ""):
             del result["minLength"]
         return result
 
     result = {}
     for command, description in DEFAULT.items():
-        name = "wave_" + command
+        name = "mud_" + command
         spec = TOOLS[name]
         result[name] = dict(name=name, description=description, annotations=spec["annotations"],
                             inputSchema=concise(spec["inputSchema"]))
@@ -428,7 +428,7 @@ def compact(command, data, fields=None):
                          "mono_null loudest first_clip")
     elif command == "compare":
         # Dense stereo vectors remain available via fields. Requested
-        # frequencies are already aligned and labeled by Wave in points.
+        # frequencies are already aligned and labeled by MUD in points.
         keep("detail", "bins bin_hz peak gain loss")
         for side in ("a", "b"):
             keep(side, "peak_dbfs rms_dbfs lufs true_peak_dbtp clipped_samples correlation")
@@ -509,7 +509,7 @@ def regions(args, supplied, fmt=None):
 
 
 def experiment(args):
-    """Map typed grids to bounded argv. Wave does parameter validation and DSP."""
+    """Map typed grids to bounded argv. MUD does parameter validation and DSP."""
     varied = args.get("vary", {})
     if set(varied).intersection(args.get("set", {})):
         raise ValueError("Use one of set or vary for a given parameter")
@@ -521,7 +521,7 @@ def experiment(args):
             raise ValueError("Choose unique rates")
         if any(hz >= min(rates) / 2 for hz in args.get("hz", ())):
             raise ValueError("All tones must be below Nyquist")
-        # Without an explicit tone list, Wave selects reference tones below
+        # Without an explicit tone list, MUD selects reference tones below
         # Nyquist and checks the total grid size after that selection.
         count *= len(args["db"]) * (len(args["hz"]) if "hz" in args else 1)
         count *= len(rates) * len(args.get("window", [None]))
@@ -540,7 +540,7 @@ def experiment(args):
 
 
 def time_query(command, args, supplied, fmt):
-    """Project time lookups in Wave so dense matrices and history rows stay local."""
+    """Project time lookups in MUD so dense matrices and history rows stay local."""
     flags = []
     if command == "spectrogram":
         if ("at" in args) != ("hz" in args):
@@ -575,7 +575,7 @@ def time_query(command, args, supplied, fmt):
 def projection(args):
     flags = []
     if "fields" in args:
-        # Wave writes a filename. The adapter replaces it with image metadata.
+        # MUD writes a filename. The adapter replaces it with image metadata.
         fields = [k for k in args["fields"] if k.split(".")[0] != "plot"]
         if args["plot"]:
             fields.append("plot")
@@ -587,7 +587,7 @@ def projection(args):
 
 def execute(name, arguments, cancelled, *, brief=False):
     args = validate(arguments, TOOLS[name]["inputSchema"])
-    command = name[5:]
+    command = name.removeprefix("mud_")
     if command == "capabilities":
         backend = cli.run(["serve"], cancelled, ("capabilities", {}))
         limits = dict(listen_seconds=wav_clip.MAX_CLIP_SECONDS, listen_frames=wav_clip.MAX_CLIP_FRAMES,
@@ -653,14 +653,14 @@ def execute(name, arguments, cancelled, *, brief=False):
         if command in ("analyze", "spectrogram"):
             argv.extend(time_query(command, args, arguments, fmt))
     else:
-        path = cli.input_file(args["path"], ".wave")
+        path = cli.input_file(args["path"], ".mud")
         argv.append(path)
         if command == "test" and "case" in args:
             if "replay" in args:
                 raise ValueError("Use case or replay")
             argv.append("--case="+args["case"])
         if command == "test" and "replay" not in args:
-            # Wave automatically reads a sibling suite, even without --suite.
+            # MUD automatically reads a sibling suite, even without --suite.
             suite = cli.local(path.with_suffix(".test.json"))
             if suite.exists() and (not suite.is_file() or suite.stat().st_size > 256 * 1024):
                 raise ValueError("Expected a regular .test.json suite up to 256 KiB")

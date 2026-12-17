@@ -6,10 +6,10 @@ default channel is left. The [measurement guide](ANALYSIS.md) covers the
 detailed arrays, loudness, stereo, distortion and gain matching.
 
 ```sh
-./wave generate demo --rate 48000 --seconds 8 --out out/demo.wav
-./wave spectrum out/demo.wav --fft 8192 --json --full --fields summary
-./wave spectrogram out/demo.wav --fft 1024 --hop 256 --json --full --fields summary
-./wave response examples/Filter.wave --rate 48000 --fft 8192 --json --full --fields summary
+./mud generate demo --rate 48000 --seconds 8 --out out/demo.wav
+./mud spectrum out/demo.wav --fft 8192 --json --full --fields summary
+./mud spectrogram out/demo.wav --fft 1024 --hop 256 --json --full --fields summary
+./mud response examples/Filter.mud --rate 48000 --fft 8192 --json --full --fields summary
 ```
 
 For the supplied demo these settings put about 34% of the left channel's
@@ -19,13 +19,13 @@ inspect the event, listen to the surrounding audio and examine the shorter
 clip with a different FFT size.
 
 ```sh
-./wave listen out/demo.wav --offset 3.5 --seconds 0.8 --out out/event.wav
-./wave spectrum out/event.wav --fft 4096 --json --full --fields summary.peaks,summary.band_power_pct
+./mud listen out/demo.wav --offset 3.5 --seconds 0.8 --out out/event.wav
+./mud spectrum out/event.wav --fft 4096 --json --full --fields summary.peaks,summary.band_power_pct
 ```
 
 ## Spectrum
 
-For an unfloored narrow-bin comparison, use `wave spectrum wet.wav
+For an unfloored narrow-bin comparison, use `mud spectrum wet.wav
 --against dry.wav --hz 375,15000`. `points.delta_db` is wet minus dry.
 It is null for bins below −120 dBFS in either signal. Both absolute
 levels remain available. See [comparison bounds](DIFFERENCE.md#support-and-limits)
@@ -51,7 +51,7 @@ Nyquist. A window spreads tones across neighboring bins, so a tone near an
 edge can contribute to both bands. A band narrower than the bin spacing
 can contain no bins. Increase the actual window duration to resolve it.
 
-Wave pools squared FFT magnitudes over the windows. It doubles the power
+MUD pools squared FFT magnitudes over the windows. It doubles the power
 in interior bins to include negative frequencies and counts DC and Nyquist
 once. For RMS it divides summed power by the FFT size, window count and
 sum of squared window coefficients. For a steady sine at amplitude 0.5,
@@ -71,7 +71,7 @@ the first and final block. Discontinuous edges get separate transforms.
 
 ### Interpreting the peak list
 
-Wave looks for maxima before applying one-sided amplitude calibration. It
+MUD looks for maxima before applying one-sided amplitude calibration. It
 estimates a fractional bin from three samples of the Hann main lobe and
 corrects for the level loss between bins. A short zero-padded window uses
 a three-point log-amplitude fit with up to three bias corrections from
@@ -115,7 +115,7 @@ An exactly silent set of measured windows can coexist with a loud gap.
 The plot uses the entire source waveform and hatches unmeasured regions
 when at least one display pixel falls wholly inside them.
 
-`wave spectrogram take.wav --page 80,10,3,8` reads 3 windows × 8 bins
+`mud spectrogram take.wav --page 80,10,3,8` reads 3 windows × 8 bins
 starting at zero-based row 80, bin 10. Use `--fields dbfs,selection`
 to return the rectangle and its offsets. Frequency is
 `(selection.bins.offset + column) × bin_hz`. Indexing `dbfs.0.0` gives
@@ -205,8 +205,8 @@ For example, the first wet echo of Parallax arrives at 275 ms. At
 `silent_capture`. The longer capture measures the onset.
 
 ```sh
-./wave response examples/Parallax.wave --set mix=1 --set drift=0 --rate 48000 --fft 8192 --json --full --fields summary.onset_ms,summary.capture_ms,summary.warnings
-./wave response examples/Parallax.wave --set mix=1 --set drift=0 --rate 48000 --fft 262144 --json --full --fields summary.onset_ms,summary.capture_ms,summary.warnings
+./mud response examples/Parallax.mud --set mix=1 --set drift=0 --rate 48000 --fft 8192 --json --full --fields summary.onset_ms,summary.capture_ms,summary.warnings
+./mud response examples/Parallax.mud --set mix=1 --set drift=0 --rate 48000 --fft 262144 --json --full --fields summary.onset_ms,summary.capture_ms,summary.warnings
 ```
 
 An empty warning list cannot establish that a tail has finished. A
@@ -221,8 +221,8 @@ Use a stationary tone at its exact frequency and omit the startup
 transient. For an effect, render that tone first and measure the result.
 
 ```sh
-./wave generate sine --rate 48000 --freq 997 --seconds 2 --amp 0.5 --out out/tone.wav
-./wave harmonics out/tone.wav --freq 997 --json --full --fields fundamental_dbfs,thd_percent,thdn_percent,max_order,summary
+./mud generate sine --rate 48000 --freq 997 --seconds 2 --amp 0.5 --out out/tone.wav
+./mud harmonics out/tone.wav --freq 997 --json --full --fields fundamental_dbfs,thd_percent,thdn_percent,max_order,summary
 ```
 
 - `odd_dbc` integrates the power of orders 3, 5, 7 and up relative to
@@ -256,7 +256,7 @@ investigation. They do not establish audibility.
 
 ## Budgeting a spectral processor
 
-A Wave `spectral N` effect does one forward FFT, bin processing and one
+A MUD `spectral N` effect does one forward FFT, bin processing and one
 inverse FFT every `N/4` samples. The audio callback that reaches the end of
 each hop does that work immediately. At `N = 8192` with a 16-frame host
 buffer, only one callback in 128 starts an FFT. The 99th percentile can
@@ -284,13 +284,13 @@ All times in the table are sample frames. At the end of an input hop the kernel 
 Larger blocks may contain several slices or the entire hop. The extra latency can be a bad trade for monitoring at lower rates. Measure the actual sample rate, buffer size and processor. Even the best scheduling cannot make an arbitrarily expensive expression meet every deadline.
 
 From the checkout, benchmark the generated stereo C++ directly. Add
-`--baseline /path/to/old/wave` to compare two compiler versions or
+`--baseline /path/to/old/mud` to compare two compiler versions or
 `--json` to include every repetition.
 
 ```sh
-python3 verification/spectral/bench.py --wave target/release/wave
+python3 verification/spectral/bench.py --mud target/release/mud
 python3 verification/spectral/bench.py --spread --rates 192000 --blocks 16 32 64 --automate
-python3 verification/spectral/spread.py --wave target/release/wave --json
+python3 verification/spectral/spread.py --mud target/release/mud --json
 ```
 
 The fixtures are Lumen at its normal size of 2048, an 8192-point
@@ -393,9 +393,9 @@ The default page caught the skipped peak. Most of this recording falls
 between windows, so checking the gaps still reads most of the file.
 
 ```sh
-python3 verification/context/cost.py --wave target/release/wave
-python3 verification/context/ranges.py --wave target/release/wave
+python3 verification/context/cost.py --mud target/release/mud
+python3 verification/context/ranges.py --mud target/release/mud
 # Optional paired comparisons with a release executable from 1cb2eaa
-python3 verification/context/cost.py --levels-against /path/to/old-wave
-python3 verification/context/ranges.py --before /path/to/old-wave
+python3 verification/context/cost.py --levels-against /path/to/old-mud
+python3 verification/context/ranges.py --before /path/to/old-mud
 ```

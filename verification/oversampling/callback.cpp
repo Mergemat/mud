@@ -1,4 +1,4 @@
-// Probe.wave, via the exported public API. The command-line renderer always
+// Probe.mud, via the exported public API. The command-line renderer always
 // expands mono files to two channels. Exercise the real null-right path here.
 #include "kernel.hpp"
 #include <cstdio>
@@ -16,7 +16,7 @@ struct Audio {
     }
 };
 
-Audio play(wave::Kernel& kernel, int tap, bool stereo, int block) {
+Audio play(mud::Kernel& kernel, int tap, bool stereo, int block) {
     Audio a;
     for (int i = 0; i < frames;) {
         const float param[] = {i < 257 ? 0.125f : 0.875f, i < 1013 ? 0.0f : 1.0f};
@@ -37,11 +37,11 @@ bool close(float a, float b) {
 } // namespace
 
 int main() {
-    wave::Kernel k;
+    mud::Kernel k;
     for (int rate : {44100, 48000, 96000}) {
         k.prepare(rate);
         for (int tap = 0; tap < taps; ++tap) {
-            wave::Kernel fresh;
+            mud::Kernel fresh;
             fresh.prepare(rate);
             auto both = play(fresh, tap, true, 512);
             auto mono = play(k, tap, false, 17);

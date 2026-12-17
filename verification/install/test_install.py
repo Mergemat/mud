@@ -12,8 +12,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 INSTALLER = ROOT / "scripts/install.py"
-BUILT = ROOT / "target/release/wave"
-MARKER = ".wave-install-v1"
+BUILT = ROOT / "target/release/mud"
+MARKER = ".mud-install-v1"
 
 
 def digest(path):
@@ -34,21 +34,21 @@ class PortableInstall(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         if not BUILT.is_file() or not os.access(BUILT, os.X_OK):
-            raise RuntimeError("Build target/release/wave before running the portable installer tests")
+            raise RuntimeError("Build target/release/mud before running the portable installer tests")
 
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(prefix="wave install QA ")
+        temp = tempfile.TemporaryDirectory(prefix="mud install QA ")
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
         self.home = self.root / "home"
         self.workspace = self.root / "empty project"
         self.prefix = self.root / "local prefix"
-        self.docs = self.prefix / "share/doc/wave"
-        self.exe = self.prefix / "bin/wave"
+        self.docs = self.prefix / "share/doc/mud"
+        self.exe = self.prefix / "bin/mud"
         self.tmp = self.root / "scratch"
         for folder in (self.home, self.workspace, self.tmp):
             folder.mkdir()
-        # No inherited WAVE_*, SDK, Python module search path or user defaults.
+        # No inherited MUD_*, SDK, Python module search path or user defaults.
         self.env = {
             "HOME": str(self.home),
             "TMPDIR": str(self.tmp),
@@ -84,8 +84,8 @@ class PortableInstall(unittest.TestCase):
         self.assertEqual(digest(self.exe), digest(BUILT))
         self.assertFalse(self.exe.samefile(BUILT))
         manifest = json.loads((self.docs / MARKER).read_text())
-        self.assertEqual(set(manifest), {"wave", *guides})
-        self.assertEqual(manifest["wave"], digest(self.exe))
+        self.assertEqual(set(manifest), {"mud", *guides})
+        self.assertEqual(manifest["mud"], digest(self.exe))
         for name, source in guides.items():
             self.assertEqual(manifest[name], digest(source))
             self.assertEqual(digest(self.docs / name), digest(source))
@@ -96,7 +96,7 @@ class PortableInstall(unittest.TestCase):
                     # Keep a failing assertion from printing an entire executable.
                     self.assertFalse(os.fsencode(internal) in content, f"Build path in {path.name}")
         self.assertFalse((self.home / ".local").exists())
-        self.assertFalse((self.home / "Library/Caches/wave-lang/sdk").exists())
+        self.assertFalse((self.home / "Library/Caches/mud-lang/sdk").exists())
 
     def test_portable_layout_and_reinstall(self):
         self.install()
@@ -112,7 +112,7 @@ class PortableInstall(unittest.TestCase):
         self.exe.chmod(0o755)
         old = self.docs / "previous.md"
         old.write_text("previous guide")
-        (self.docs / MARKER).write_text(json.dumps({"wave": digest(self.exe), old.name: digest(old)}))
+        (self.docs / MARKER).write_text(json.dumps({"mud": digest(self.exe), old.name: digest(old)}))
         neighbors = (self.exe.with_name("other"), self.docs.with_name("notes.md"))
         for neighbor in neighbors:
             neighbor.write_text("leave untouched")
@@ -127,13 +127,13 @@ class PortableInstall(unittest.TestCase):
         self.install()
         # An author may receive only the CLI and start outside any checkout.
         self.prefix.joinpath("share").rename(self.root / "manual")
-        report = json.loads(self.call("wave", "init", "--json"))
-        self.assertEqual(report["source"], "EmptyProject.wave")
-        skill = self.workspace / ".agents/skills/wave/SKILL.md"
+        report = json.loads(self.call("mud", "init", "--json"))
+        self.assertEqual(report["source"], "EmptyProject.mud")
+        skill = self.workspace / ".agents/skills/mud/SKILL.md"
         self.assertEqual(skill.read_bytes(), (ROOT / "guide/SKILL.md").read_bytes())
-        self.assertIn("EmptyProject.wave", (self.workspace / "AGENTS.md").read_text())
-        self.assertEqual(self.call("wave", "check", report["source"]), "")
-        self.assertEqual(json.loads(self.call("wave", "init", "--json"))["created"], [])
+        self.assertIn("EmptyProject.mud", (self.workspace / "AGENTS.md").read_text())
+        self.assertEqual(self.call("mud", "check", report["source"]), "")
+        self.assertEqual(json.loads(self.call("mud", "init", "--json"))["created"], [])
         self.assertFalse((self.home / ".agents").exists())
 
     def test_relocated_cli_and_cold_render(self):
@@ -141,19 +141,19 @@ class PortableInstall(unittest.TestCase):
         moved = self.root / "moved installation"
         self.prefix.rename(moved)
         self.env["PATH"] = f"{moved}/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-        self.assertIn("doctor", self.call("wave", "--help"))
-        self.assertIn("plugin_deps", self.call("wave", "doctor"))
-        info = json.loads(self.call("wave", "doctor", "--json", "--full"))
+        self.assertIn("doctor", self.call("mud", "--help"))
+        self.assertIn("plugin_deps", self.call("mud", "doctor"))
+        info = json.loads(self.call("mud", "doctor", "--json", "--full"))
         self.assertTrue(info["ok"] and info["lsp"] and info["mcp"])
         self.assertFalse(info["plugin_deps"])
-        self.assertIn("wave", self.call("wave", "guide").lower())
-        self.assertIn("render", self.call("wave", "describe", "render"))
-        self.call("wave", "new", "Portable.wave")
-        self.assertEqual(self.call("wave", "check", "Portable.wave"), "")
-        effect = json.loads(self.call("wave", "inspect", "Portable.wave", "--json"))
+        self.assertIn("mud", self.call("mud", "guide").lower())
+        self.assertIn("render", self.call("mud", "describe", "render"))
+        self.call("mud", "new", "Portable.mud")
+        self.assertEqual(self.call("mud", "check", "Portable.mud"), "")
+        effect = json.loads(self.call("mud", "inspect", "Portable.mud", "--json"))
         self.assertEqual(effect["name"], "Portable")
         self.assertTrue(info["native"], "The cold render needs the system C++ compiler")
-        rendered = json.loads(self.call("wave", "render", "Portable.wave", "--signal", "impulse",
+        rendered = json.loads(self.call("mud", "render", "Portable.mud", "--signal", "impulse",
                                         "--seconds", "0.025", "--rate", "48000", "--out", "tiny.wav",
                                         "--json", "--full"))
         self.assertEqual((rendered["frames"], rendered["faults"]), (1200, 0))
@@ -165,20 +165,20 @@ class PortableInstall(unittest.TestCase):
         init = dict(request, params={"protocolVersion": "2025-11-25"})
         listing = dict(request, id=2, method="tools/list")
         stream = "".join(json.dumps(r) + "\n" for r in (init, listing))
-        hello, tools = map(json.loads, self.call("wave", "mcp", stdin=stream).splitlines())
-        self.assertEqual(hello["result"]["serverInfo"]["name"], "wave")
+        hello, tools = map(json.loads, self.call("mud", "mcp", stdin=stream).splitlines())
+        self.assertEqual(hello["result"]["serverInfo"]["name"], "mud")
         minimal = {t["name"] for t in tools["result"]["tools"]}
-        self.assertEqual(minimal, {"wave_inspect", "wave_audition", "wave_probe", "wave_listen",
-                                   "wave_test", "wave_skill"})
-        _, full = map(json.loads, self.call("wave", "mcp", "--all-tools", stdin=stream).splitlines())
+        self.assertEqual(minimal, {"mud_inspect", "mud_audition", "mud_probe", "mud_listen",
+                                   "mud_test", "mud_skill"})
+        _, full = map(json.loads, self.call("mud", "mcp", "--all-tools", stdin=stream).splitlines())
         catalog = {t["name"] for t in full["result"]["tools"]}
         self.assertTrue(minimal < catalog)
-        self.assertIn("wave_render", catalog)
-        self.assertIn("wave_spectrogram", catalog)
-        self.assertIn("2,049 bins", self.call("wave", "guide", "Wave.onSpectrum"))
+        self.assertIn("mud_render", catalog)
+        self.assertIn("mud_spectrogram", catalog)
+        self.assertIn("2,049 bins", self.call("mud", "guide", "MUD.onSpectrum"))
         payload = json.dumps(dict(request, params={"capabilities": {}}))
         stream = f"Content-Length: {len(payload)}\r\n\r\n{payload}"
-        reply = self.call("wave", "lsp", stdin=stream)
+        reply = self.call("mud", "lsp", stdin=stream)
         self.assertIn("capabilities", json.loads(reply.split("\n\n", 1)[1])["result"])
         self.assertEqual(list(self.tmp.iterdir()), [])
 
@@ -225,7 +225,7 @@ class PortableInstall(unittest.TestCase):
     def test_corrupt_or_unrecognized_receipts(self):
         self.install()
         marker = self.docs / MARKER
-        for invalid in ("", "not json", "[]", "{}", '{"wave":1}', '{"wave":"unknown"}'):
+        for invalid in ("", "not json", "[]", "{}", '{"mud":1}', '{"mud":"unknown"}'):
             with self.subTest(invalid=invalid):
                 marker.write_text(invalid)
                 self.expect_refusal()
@@ -250,7 +250,7 @@ class PortableInstall(unittest.TestCase):
                 detached.rename(path)
 
     def test_symlink_destinations_and_ancestors(self):
-        for relative in ("bin", "share", "share/doc", "bin/wave", "share/doc/wave"):
+        for relative in ("bin", "share", "share/doc", "bin/mud", "share/doc/mud"):
             with self.subTest(relative=relative):
                 dest = self.prefix / relative
                 dest.parent.mkdir(parents=True, exist_ok=True)
@@ -264,13 +264,13 @@ class PortableInstall(unittest.TestCase):
                     shutil.rmtree(self.prefix)
 
     def test_legacy_customizations_survive(self):
-        legacy = self.prefix / "lib/wave"
+        legacy = self.prefix / "lib/mud"
         legacy.mkdir(parents=True)
         (legacy / MARKER).touch()
-        (legacy / "wave").write_text("modified executable")
+        (legacy / "mud").write_text("modified executable")
         (legacy / "my-notes.md").write_text("private notes")
         self.exe.parent.mkdir()
-        self.exe.symlink_to("../lib/wave/wave")
+        self.exe.symlink_to("../lib/mud/mud")
         self.expect_refusal()
 
     def broken_candidate(self):
@@ -278,14 +278,14 @@ class PortableInstall(unittest.TestCase):
         # release. Its candidate writes proof that the failure ran *after* swap.
         candidate = self.root / "bad release"
         installer = candidate / "scripts/install.py"
-        binary = candidate / "target/release/wave"
+        binary = candidate / "target/release/mud"
         for folder in (installer.parent, binary.parent, candidate / "guide"):
             folder.mkdir(parents=True)
         shutil.copy2(INSTALLER, installer)
         (candidate / "guide/README.md").write_text("new docs")
         binary.write_text("""#!/bin/sh
-test "$1" = doctor && test -f share/doc/wave/README.md || exit 10
-cat share/doc/wave/README.md > "$HOME/observed"
+test "$1" = doctor && test -f share/doc/mud/README.md || exit 10
+cat share/doc/mud/README.md > "$HOME/observed"
 echo '{"ok":false,"lsp":true,"mcp":true}'
 """)
         binary.chmod(0o755)
@@ -296,7 +296,7 @@ echo '{"ok":false,"lsp":true,"mcp":true}'
         self.assertEqual((self.home / "observed").read_text(), "new docs")
         self.assertFalse(self.exe.exists())
         self.assertFalse(self.docs.exists())
-        self.assertFalse(list(self.prefix.glob(".install-wave-*")))
+        self.assertFalse(list(self.prefix.glob(".install-mud-*")))
 
     def test_bad_doctor_restores_prior_install(self):
         self.install()
@@ -304,7 +304,7 @@ echo '{"ok":false,"lsp":true,"mcp":true}'
         self.install(success=False, installer=self.broken_candidate())
         self.assertEqual((self.home / "observed").read_text(), "new docs")
         self.assertEqual(snapshot(self.prefix), before)
-        self.assertTrue(json.loads(self.call("wave", "doctor", "--json"))["ok"])
+        self.assertTrue(json.loads(self.call("mud", "doctor", "--json"))["ok"])
 
 
 if __name__ == "__main__":

@@ -1,12 +1,12 @@
-# Oversampling a Wave processor
+# Oversampling a MUD processor
 
-A waveshaper can create harmonics above the host's Nyquist frequency. Those harmonics fold back into the audible band as aliases. Wave can run the entire sample processor at a higher rate and filter its output before returning to the host.
+A waveshaper can create harmonics above the host's Nyquist frequency. Those harmonics fold back into the audible band as aliases. MUD can run the entire sample processor at a higher rate and filter its output before returning to the host.
 
 ## Give the musician a quality menu
 
-The [Drive entry file](../examples/Drive.wave) declares one host parameter and the rate policy. Its [DSP file](../examples/drive/Shape.wave) has no quality branches. An optional `view "View.html";` belongs alongside these declarations. Here is the same processor in one file for pasting into a new project.
+The [Drive entry file](../examples/Drive.mud) declares one host parameter and the rate policy. Its [DSP file](../examples/drive/Shape.mud) has no quality branches. An optional `view "View.html";` belongs alongside these declarations. Here is the same processor in one file for pasting into a new project.
 
-```wave
+```mud
 plugin Drive "Qdrv" {
     param quality "Quality": Choice = High { Eco = 1, Normal = 2, High = 4, Ultra = 8 };
     oversample quality offline 8;
@@ -19,16 +19,16 @@ plugin Drive "Qdrv" {
 }
 ```
 
-The default editor builds a plain menu. A custom editor can read `Wave.params` and call `Wave.set("quality", "High")`. The DAW can automate and restore the choice with the editor closed. The optional `offline 8` selects 8× during a host-reported non-realtime bounce, leaving the saved selection alone. Omit it to follow the live setting everywhere. The web player and CLI use the selection. Set `--set quality=Ultra` to reproduce this bounce.
+The default editor builds a plain menu. A custom editor can read `MUD.params` and call `MUD.set("quality", "High")`. The DAW can automate and restore the choice with the editor closed. The optional `offline 8` selects 8× during a host-reported non-realtime bounce, leaving the saved selection alone. Omit it to follow the live setting everywhere. The web player and CLI use the selection. Set `--set quality=Ultra` to reproduce this bounce.
 
 ```sh
-wave inspect examples/Drive.wave --fields params.0.choices,latency_samples
-wave probe examples/Drive.wave --hz 9375 --db -6 --rate 48000 --set drive=18 --vary quality=Eco,Normal,High,Ultra --fields rows.thdn_db
-wave bench examples/Drive.wave --set quality=Ultra --rate 48000 --block 128 --iterations 20000
-wave test examples/Drive.wave
+mud inspect examples/Drive.mud --fields params.0.choices,latency_samples
+mud probe examples/Drive.mud --hz 9375 --db -6 --rate 48000 --set drive=18 --vary quality=Eco,Normal,High,Ultra --fields rows.thdn_db
+mud bench examples/Drive.mud --set quality=Ultra --rate 48000 --block 128 --iterations 20000
+mud test examples/Drive.mud
 ```
 
-Drive reports 76 samples even in Eco. Wave splits the extra delay around the processor to align each path. A change primes the new interpolator from recent input, transfers channel state, phase and ramp timing, allows the output filter to fill, then crossfades for 5 ms (minimum 64 frames). One path runs in steady state. A second preallocated path runs during transitions. Repeated requests are coalesced until the fade completes.
+Drive reports 76 samples even in Eco. MUD splits the extra delay around the processor to align each path. A change primes the new interpolator from recent input, transfers channel state, phase and ramp timing, allows the output filter to fill, then crossfades for 5 ms (minimum 64 frames). One path runs in steady state. A second preallocated path runs during transitions. Repeated requests are coalesced until the fade completes.
 
 Use a fixed rate for `buffer` delay lines. Their histories cannot be copied and resampled at bounded cost on a mode change. For selectable rates, the compiler counts the two most expensive factors together. Recompute rate-dependent coefficients from `samplerate`.
 
@@ -48,9 +48,9 @@ The CPU columns measure the stereo kernel on an Apple M5 Pro at 48 kHz, 128 fram
 
 ## Choose a fixed rate
 
-Save this example as `Drive.wave`.
+Save this example as `Drive.mud`.
 
-```wave
+```mud
 plugin Drive "Osdr" {
     oversample 4;
     param drive: Float = 8 in 1..16 smooth 5ms;
@@ -66,10 +66,10 @@ plugin Drive "Osdr" {
 The dry and wet sides of this mix share the same resampling filters. The `wet` observation also binds an immutable local. A later statement sees the value captured there, even if the expression read a state cell that has since changed. The tap can be recorded independently.
 
 ```sh
-wave inspect Drive.wave --json --fields oversample,fft_size,latency_samples
-wave render Drive.wave --signal demo --align --out mix.wav
-wave render Drive.wave --signal demo --align --tap wet --out wet.wav
-wave bench Drive.wave --rate 48000 --block 128 --iterations 20000
+mud inspect Drive.mud --json --fields oversample,fft_size,latency_samples
+mud render Drive.mud --signal demo --align --out mix.wav
+mud render Drive.mud --signal demo --align --tap wet --out wet.wav
+mud bench Drive.mud --rate 48000 --block 128 --iterations 20000
 ```
 
 ## Timing and state
@@ -83,7 +83,7 @@ wave bench Drive.wave --rate 48000 --block 128 --iterations 20000
 | `oversample 16;` | 768 kHz | 78 frames | 1.625 ms | 39 frames |
 | `oversample 32;` | 1536 kHz | 79 frames | 1.646 ms | 39.5 frames |
 
-All frame counts in this table are at the host rate. They specify group delay. A linear-phase filter can ring on both sides of the aligned impulse peak. Plan for a short tail when capturing raw output. `wave render --align` compensates the full input-to-output delay. Native products report the same delay to the host. A signal generated entirely inside the processor, such as an oscillator, passes through only the output filter. Its delay is half the reported total.
+All frame counts in this table are at the host rate. They specify group delay. A linear-phase filter can ring on both sides of the aligned impulse peak. Plan for a short tail when capturing raw output. `mud render --align` compensates the full input-to-output delay. Native products report the same delay to the host. A signal generated entirely inside the processor, such as an oscillator, passes through only the output filter. Its delay is half the reported total.
 
 - Declare a factor once at plugin scope. The setting applies to `process` and cannot be combined with `spectral`. A numeric declaration fixes the rate at build time. An omitted declaration and explicit 1× produce identical kernels.
 - `samplerate` gives the internal rate. `input` and `other` receive synchronized interpolated samples. In mono they refer to the same signal. Each channel owns its state and buffers. One state update per tick runs once per internal sample.
@@ -110,7 +110,7 @@ Processing uses mirrored histories and fixed work arrays in the kernel. Blocks a
 
 ### Reproducing the coefficients
 
-The constants in [oversample.inc](../src/compiler/oversample.inc) are fixed at compile time. This offline recipe uses NumPy and SciPy 1.18.1. Wave itself has no filter-design dependency.
+The constants in [oversample.inc](../src/compiler/oversample.inc) are fixed at compile time. This offline recipe uses NumPy and SciPy 1.18.1. MUD itself has no filter-design dependency.
 
 ```python
 import numpy as np
@@ -135,9 +135,9 @@ Run from the repository root. The native tests compile fresh C++ with allocator 
 
 ```sh
 cargo test --locked --lib compiler
-WAVE_SANITIZE=1 cargo test --locked --lib compiler::tests::native_kernel_contract
+MUD_SANITIZE=1 cargo test --locked --lib compiler::tests::native_kernel_contract
 cargo build --release --locked
-python3 verification/oversampling/run.py --wave target/release/wave --json
+python3 verification/oversampling/run.py --mud target/release/mud --json
 ```
 
 Across 162 WAV renders at 44.1, 48 and 96 kHz, the measured worst absolute gain error of the full passthrough path was below **0.00021 dB** through 90% of host Nyquist. The test also checks callback partitioning, mono and stereo, tap timing, delay repeats, oscillator pitch, retriggered ramps and reset. For `tanh(8 * input)` on 0.6 peak sine waves at 3085/16384 and 3307/16384 cycles per host sample, the minimum measured reduction in residual power relative to the fundamental was **18.07 dB at 2×** and **46.06 dB at 4×**, compared with 1×. The first generated odd harmonic lies above host Nyquist for both test tones.
@@ -181,7 +181,7 @@ python3 verification/oversampling/paired.py --verify --contract off
 
 ### Earlier Drive baseline
 
-On an Apple M5 Pro, the release CLI ran the fixed [Drive fixture](../verification/oversampling/Drive.wave) with each factor inserted just inside the plugin. This fixture uses `tanh(input * 8)` with no controls or active tracing. Each cell is the median of three runs of 20,000 stereo callbacks with 128 frames per block. The measurements cover the native kernel on a shared development machine and exclude the host and UI.
+On an Apple M5 Pro, the release CLI ran the fixed [Drive fixture](../verification/oversampling/Drive.mud) with each factor inserted just inside the plugin. This fixture uses `tanh(input * 8)` with no controls or active tracing. Each cell is the median of three runs of 20,000 stereo callbacks with 128 frames per block. The measurements cover the native kernel on a shared development machine and exclude the host and UI.
 
 | Host rate | Factor | Callback p50 | Callback p99 | Mean time per stereo frame | Mean deadline budget |
 |---|---:|---:|---:|---:|---:|
@@ -198,16 +198,16 @@ All 360,000 measured callbacks completed with zero reported deadline misses and 
 import os, subprocess, tempfile
 from pathlib import Path
 
-source = Path("verification/oversampling/Drive.wave").read_text()
+source = Path("verification/oversampling/Drive.mud").read_text()
 with tempfile.TemporaryDirectory() as tmp:
-    env = dict(os.environ, WAVE_ROOT=str(Path.cwd()), WAVE_CACHE=tmp+"/cache")
-    path = Path(tmp) / "Drive.wave"
+    env = dict(os.environ, MUD_ROOT=str(Path.cwd()), MUD_CACHE=tmp+"/cache")
+    path = Path(tmp) / "Drive.mud"
     for factor in (1, 2, 4):
         path.write_text(source.replace("{", f"{{\n    oversample {factor};", 1))
         for rate in (48000, 192000):
             print(factor, rate, flush=True)
             for _ in range(3):
-                subprocess.run(["target/release/wave", "--json", "--full", "bench",
+                subprocess.run(["target/release/mud", "--json", "--full", "bench",
                                 path, "--rate", str(rate), "--block", "128",
                                 "--iterations", "20000"], env=env, check=True)
 ```

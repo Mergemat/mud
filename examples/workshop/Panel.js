@@ -1,8 +1,8 @@
-// Local library, bundled just like the three optional Wave libraries.
+// Local library, bundled just like the three optional MUD libraries.
 function workshopPanel(toolbar, form) {
-  const history = WaveHistory();
-  const compare = WaveCompare({key:'comparison'});
-  const presets = WavePresets([
+  const history = MUDHistory();
+  const compare = MUDCompare({key:'comparison'});
+  const presets = MUDPresets([
     {name:'Warm', set:{drive:6, mix:0.6, depth:0, route:'Upper', split:600}},
     {name:'Flutter', set:{drive:14, mix:0.85, depth:0.9, route:'Upper', split:1200}},
     {name:'Pulse', set:{drive:2, mix:1, depth:1, route:'Lower', split:250}}
@@ -24,11 +24,11 @@ function workshopPanel(toolbar, form) {
     b.setAttribute('aria-pressed', String(compare.active === 'B'));
   }
   select(compare.active);
-  Wave.session.onRestore(() => select(compare.active));
+  MUD.session.onRestore(() => select(compare.active));
   button('Copy to other', compare.copy);
   button('Undo', history.undo);
   button('Redo', history.redo);
-  for (const p of Wave.params) {
+  for (const p of MUD.params) {
     const row = document.createElement('label');
     const field = document.createElement(p.choices ? 'select' : 'input');
     if (p.choices) {
@@ -36,12 +36,12 @@ function workshopPanel(toolbar, form) {
     } else {
       Object.assign(field, {type:'range', min:p.min, max:p.max, step:'any'});
     }
-    field.oninput = () => { Wave.begin(p.id); Wave.set(p.id, Number(field.value)); };
-    field.onblur = field.onchange = () => Wave.end(p.id);
+    field.oninput = () => { MUD.begin(p.id); MUD.set(p.id, Number(field.value)); };
+    field.onblur = field.onchange = () => MUD.end(p.id);
     const value = document.createElement('output');
     row.append(p.label || p.id, ' ', field, ' ', value);
     form.append(row, document.createElement('br'));
-    Wave.subscribe(({values}) => {
+    MUD.subscribe(({values}) => {
       field.value = values[p.id];
       value.value = p.choices ? '' : Number(values[p.id].toFixed(3)) + (p.unit === 'Float' ? '' : ' ' + p.unit);
     });

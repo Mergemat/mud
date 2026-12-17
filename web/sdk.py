@@ -1,4 +1,4 @@
-"""Install the pinned WebAssembly compiler in Wave's private development cache."""
+"""Install the pinned WebAssembly compiler in MUD's private development cache."""
 
 from hashlib import sha256
 from pathlib import Path
@@ -23,7 +23,7 @@ def archive_tool(name, executable, url, expected):
     tool = destination / executable
     if tool.is_file():
         return tool
-    print(f"Wave preview: downloading {name} into {CACHE}", file=sys.stderr)
+    print(f"MUD preview: downloading {name} into {CACHE}", file=sys.stderr)
     CACHE.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=CACHE, prefix="download-") as temp:
         archive = Path(temp) / "sdk.tar.gz"

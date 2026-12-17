@@ -2,7 +2,7 @@
 
 For CPU time and deadline measurements with up to 40 simultaneous plugins, see the [serial host benchmark](CHAIN.md).
 
-Run on Apple Silicon macOS from the Wave project root. This uses Python 3, Command Line Tools, the project's `.tools/JUCE` checkout with `juce_audio_processors_headless`, and `.tools/py/bin/{cmake,ninja}`. The probe only links JUCE hosting and audio file modules. It never opens an editor, DAW or audio device.
+Run on Apple Silicon macOS from the MUD project root. This uses Python 3, Command Line Tools, the project's `.tools/JUCE` checkout with `juce_audio_processors_headless`, and `.tools/py/bin/{cmake,ninja}`. The probe only links JUCE hosting and audio file modules. It never opens an editor, DAW or audio device.
 
 ## Run
 
@@ -13,7 +13,7 @@ verification/host/run.py
 verification/host/run.py --plugin Lumen
 ```
 
-The default loads `dist/Parallax.vst3` directly and asks macOS for `aufx Wprx Wave`. It requires `~/Library/Audio/Plug-Ins/Components/Parallax.component`, checks its executable's SHA-256 against `dist/Parallax.component`, and verifies the expected binary is mapped into the host. Lumen uses `aufx Wlum Wave` and the corresponding Lumen bundles. Use `--installed-au PATH` to name a differently located registered bundle. An absent or stale AU fails this check. The runner never copies bundles into a plug-in directory or modifies the system registry.
+The default loads `dist/Parallax.vst3` directly and asks macOS for `aufx Wprx Wave`. It requires `~/Library/Audio/Plug-Ins/Components/Parallax.component`, checks its executable's SHA-256 against `dist/Parallax.component`, and verifies the expected binary is mapped into the host. Lumen uses `aufx Wlum MUD` and the corresponding Lumen bundles. Use `--installed-au PATH` to name a differently located registered bundle. An absent or stale AU fails this check. The runner never copies bundles into a plug-in directory or modifies the system registry.
 
 To test both package files before installation, select the process-local AU mode explicitly.
 
@@ -26,7 +26,7 @@ verification/host/run.py --plugin Pulse --local-au
 
 This resolves the AUv2 factory declared in the packaged Info.plist and uses `AudioComponentRegister` inside the probe process only. The probe checks which component macOS selected. This mode leaves system discovery untested and is never an automatic fallback.
 
-Use `--format vst3` or `--format au` to isolate a format, or `--build-only` to compile the probe without running Wave. Override `--dist`, `--source` or `--wave` to point to a different build directory, matching source or CLI. The defaults are `dist`, `examples/<plugin>.wave` and `./wave`. An explicit `--source examples/Lumen.wave` also selects Lumen unless `--plugin` overrides it.
+Use `--format vst3` or `--format au` to isolate a format, or `--build-only` to compile the probe without running MUD. Override `--dist`, `--source` or `--mud` to point to a different build directory, matching source or CLI. The defaults are `dist`, `examples/<plugin>.mud` and `./mud`. An explicit `--source examples/Lumen.mud` also selects Lumen unless `--plugin` overrides it.
 
 ### Registered validation
 
@@ -34,7 +34,7 @@ The separate `scripts/check-au.py --plugin Lumen` helper temporarily copies the 
 
 ## What is measured
 
-The runner independently checks the expected latency, declared parameter IDs, units, limits and defaults against `./wave inspect --json --full`. It creates two independent stereo IEEE float32 inputs, each about 1.5 seconds long.
+The runner independently checks the expected latency, declared parameter IDs, units, limits and defaults against `./mud inspect --json --full`. It creates two independent stereo IEEE float32 inputs, each about 1.5 seconds long.
 
 | Input | Rate | Block | Left | Right | Automation frame |
 | --- | ---: | ---: | --- | --- | ---: |
@@ -60,7 +60,7 @@ Ember     drive=18.75  bias=-0.3  mix=0.375  trim=-5.25
 Pulse     ratio=0.59375  manual=258.75  feedback=0.54  mix=0.625
 ```
 
-1. Render fresh defaults, all controls at minimum, all controls at maximum, the edit from the first block, and a transition from defaults at the indicated block boundary. The references use the same WAV and block size through `./wave render`, with repeated `--set` or `--at` arguments.
+1. Render fresh defaults, all controls at minimum, all controls at maximum, the edit from the first block, and a transition from defaults at the indicated block boundary. The references use the same WAV and block size through `./mud render`, with repeated `--set` or `--at` arguments.
 2. Save the edited plug-in state, change every control and process a block, then restore and check all values. Recreate the instance, restore without any manual parameter writes, and compare its audio to both the edited CLI reference and the live edited output.
 3. Enable the native VST3 bypass parameter or AU bypass property and keep calling normal processing. Require sample-for-sample dry output at the declared latency, then disable bypass and confirm processing resumes.
 4. For Lumen and Ember, switch to bypass for one block, resume for two, then enter bypass again for longer than the reported latency. Compare every sample in the resulting file to a separate uninterrupted wet render with the bypass intervals replaced by delayed input. This catches both dropped samples on entry and stale overlap on resume.
@@ -68,13 +68,13 @@ Pulse     ratio=0.59375  manual=258.75  feedback=0.54  mix=0.625
 
 Ember's minimum setting applies −24 dB of trim with an oversampling filter. It is compared to the CLI render. The other effects also check minimum against the independently delayed input. All four check native bypass against that dry reference.
 
-The host compares both channels against CLI renders directly without alignment, gain adjustment or trimming. The independent dry reference delays input by exactly the expected latency (Parallax and Pulse 0, Ember 72, Lumen 2,048 samples) and pads the start with zeros. Each CLI comparison must have maximum absolute error at most `2e-6` and RMS error at most `2e-7` in linear full-scale units. The same tolerances apply to Lumen's unity spectral mask because the FFT and overlap-add introduce rounding. Recall versus live, Parallax minimum mix versus dry, all bypass comparisons, transitions and explicit reset checks require zero numerical error. Non-finite samples, unexpected dimensions, failed host checks or nonzero Wave DSP fault counts fail the run.
+The host compares both channels against CLI renders directly without alignment, gain adjustment or trimming. The independent dry reference delays input by exactly the expected latency (Parallax and Pulse 0, Ember 72, Lumen 2,048 samples) and pads the start with zeros. Each CLI comparison must have maximum absolute error at most `2e-6` and RMS error at most `2e-7` in linear full-scale units. The same tolerances apply to Lumen's unity spectral mask because the FFT and overlap-add introduce rounding. Recall versus live, Parallax minimum mix versus dry, all bypass comparisons, transitions and explicit reset checks require zero numerical error. Non-finite samples, unexpected dimensions, failed host checks or nonzero MUD DSP fault counts fail the run.
 
 ## Evidence and scope
 
-Exit status 0 means all requested checks passed. The JSON on stdout includes `ok`, `errors`, bundle paths, hashes and the `artifacts` directory. Build progress goes to stderr. Each run has its own `.tools/hostqa/run-*/` containing `report.json`, inspection metadata, input and reference WAVs, Wave render responses, and per-format jobs and output WAVs. The host build and offline kernel cache are under `.tools/hostqa/`. The normal `./wave` launcher may first refresh its own CLI build.
+Exit status 0 means all requested checks passed. The JSON on stdout includes `ok`, `errors`, bundle paths, hashes and the `artifacts` directory. Build progress goes to stderr. Each run has its own `.tools/hostqa/run-*/` containing `report.json`, inspection metadata, input and reference WAVs, MUD render responses, and per-format jobs and output WAVs. The host build and offline kernel cache are under `.tools/hostqa/`. The normal `./mud` launcher may first refresh its own CLI build.
 
-These checks cover synchronous stereo float processing and parameter recall across fresh instances. They do not test editor behavior, real-time deadlines, sample-offset automation within a host block, restoring a live delay line, or a DAW session. Wave and the products share a DSP kernel, so matching PCM establishes host parity. Independent DSP accuracy tests and native format validators remain separate checks.
+These checks cover synchronous stereo float processing and parameter recall across fresh instances. They do not test editor behavior, real-time deadlines, sample-offset automation within a host block, restoring a live delay line, or a DAW session. MUD and the products share a DSP kernel, so matching PCM establishes host parity. Independent DSP accuracy tests and native format validators remain separate checks.
 
 ## Parameterless monitor
 

@@ -25,7 +25,7 @@ GROUPS = (("directory", "xyz"), ("standalone", "ijk"), ("guided", "pqr"), ("rele
 PROMPTS = ("i want super doper cool saturator wierd one",
            "make a ghostly stereo delay that melts away",
            "can u make the highs less stabby but keep the air")
-WORD = r"(?<![./\w-])wave\s+(?:(?:--(?:full|json|quiet)|-q)\s+)*"
+WORD = r"(?<![./\w-])mud\s+(?:(?:--(?:full|json|quiet)|-q)\s+)*"
 SUBCOMMAND = (r"(guide|describe|doctor|setup|new|emit|check|inspect|symbols|graph|affected|references|edit|"
               r"generate|render|audition|listen|focus|analyze|spectrum|spectrogram|response|harmonics|"
               r"compare|probe|sweep|decay|test|bench|snapshot|web|build|validate|ui|serve|mcp|lsp)")
@@ -68,9 +68,9 @@ PLAYER = lines((ROOT / "web/player.js").read_text())
 
 def excerpts(output):
     actual = lines(html.unescape(output))
-    bridge = ("window.Wave = Object.freeze(" in output or "const byId = new Map(params.map(" in output
+    bridge = ("window.MUD = Object.freeze(" in output or "const byId = new Map(params.map(" in output
               or len(actual & (BRIDGE - PLAYER)) >= 2)
-    player = "window.WavePlayer = Object.freeze(" in output or len(actual & (PLAYER - BRIDGE)) >= 2
+    player = "window.MUDPlayer = Object.freeze(" in output or len(actual & (PLAYER - BRIDGE)) >= 2
     return bridge, player
 
 
@@ -83,12 +83,12 @@ def measure(event, start):
     bridge, player = excerpts(output)
     commands = COMMAND.findall(command)
     manual = re.search(r"(?:/|\s)(?:language|spectral|views|audio|products)\.md\b"
-                       r"|/(?:doc|share)/wave/(?:\{[^}]*?(?:language|spectral|views|audio|products).*?\}|\*)\.md",
+                       r"|/(?:doc|share)/mud/(?:\{[^}]*?(?:language|spectral|views|audio|products).*?\}|\*)\.md",
                        command)
     full_cap = any("--full" in part and "--budget" in part and COMMAND.search(part)
                    for part in re.split(r"[;\n|&]", command))
     # Lexical mentions within scripts, pipelines and here-documents are included.
-    # A shell event can have multiple commands or no Wave command.
+    # A shell event can have multiple commands or no MUD command.
     return dict(position=event["position"], t=seconds(event["end"], start),
                 failed=event["status"] != "completed", shell_bytes=len(output.encode()),
                 shell_tokens=len(ENCODER.encode_ordinary(output)),
@@ -98,8 +98,8 @@ def measure(event, start):
                 fields="--fields" in command, save="--save" in command,
                 reads_manual_page=bool(manual), full_with_budget=full_cap,
                 reads_bridge_output=bridge, reads_player_output=player, reads_runtime_output=bridge or player,
-                reads_distribution=bool(re.search(r"\.local/lib/wave/(?:ui|host|web|src|scripts)/", command)),
-                reads_repository="/self/projects/wave/" in command,
+                reads_distribution=bool(re.search(r"\.local/lib/mud/(?:ui|host|web|src|scripts)/", command)),
+                reads_repository="/self/projects/mud/" in command,
                 opens_header=bool(re.search(r"\b(?:kernel|plugin)\.hpp", command)),
                 mentions_editor="validate" in commands and "--editor" in command,
                 mentions_playback="validate" in commands and "--play" in command,
@@ -113,7 +113,7 @@ def aggregate(events):
     flags = ("shell_tokens", "command_tokens", "shell_bytes", "failed", "media", "embedded")
     result = dict(shell_events=len(events), **{field: sum(e[field] for e in events) for field in flags})
     related = [e for e in events if e["commands"]]
-    result.update(wave_events=len(related), wave_event_tokens=sum(e["shell_tokens"] for e in related))
+    result.update(mud_events=len(related), mud_event_tokens=sum(e["shell_tokens"] for e in related))
     result.update(manual_page_event_tokens=sum(e["shell_tokens"] for e in events if e["reads_manual_page"]),
                   guide_event_tokens=sum(e["shell_tokens"] for e in events if "guide" in e["commands"]))
     return result
@@ -142,7 +142,7 @@ def summarize(data, product, n, group):
     for stage in ("render", "build", "validate"):
         names = {"render", "audition"} if stage == "render" else {stage}
         # Case-insensitive searching or accepting help would overstate early successes.
-        call = re.compile(WORD + "(" + "|".join(sorted(names)) + r")\s+[^;\n|&]{0,120}\.wave\b")
+        call = re.compile(WORD + "(" + "|".join(sorted(names)) + r")\s+[^;\n|&]{0,120}\.mud\b")
         item = next((e for e in rows if not e["failed"] and call.search(e["private_command"])), None)
         result[f"first_{stage}_event_seconds"] = item and item["t"]
     return result
@@ -151,7 +151,7 @@ def summarize(data, product, n, group):
 def med(rows):
     props = {"elapsed_seconds": [x["elapsed_seconds"] for x in rows]}
     for key in ("complete", "first_300s"):
-        for col in ("shell_tokens", "command_tokens", "shell_events", "failed", "wave_event_tokens", "manual_page_event_tokens", "guide_event_tokens"):
+        for col in ("shell_tokens", "command_tokens", "shell_events", "failed", "mud_event_tokens", "manual_page_event_tokens", "guide_event_tokens"):
             props[key + "_" + col] = [x[key][col] for x in rows]
     return {key: statistics.median(ns) for key, ns in props.items()}
 
@@ -170,7 +170,7 @@ def report(directory):
         results.extend(rows)
         medians[group] = med(rows)
     skills = Path(__file__).with_name("skills")
-    return dict(schema="wave.trial.v5", prompts=PROMPTS,
+    return dict(schema="mud.trial.v5", prompts=PROMPTS,
                 guide="Public authoring README for groups 1–7, standalone SKILL.md for groups 8–10",
                 skills={name: hashlib.sha256((skills/(name+".md")).read_bytes()).hexdigest()
                         for name in ("types", "recipe")},

@@ -25,10 +25,10 @@ def stats(times):
 
 def source(name, work):
     if name == "Ember":
-        return ROOT / "examples" / "Ember.wave"
-    text = ((HERE / "Probe.wave").read_text() if name.startswith("Probe") else
+        return ROOT / "examples" / "Ember.mud"
+    text = ((HERE / "Probe.mud").read_text() if name.startswith("Probe") else
             'plugin Cubic "Cubi" {process { let x=clamp(input,-1,1); output=x-(x*x*x)*0.33333333; }}')
-    path = work / "Input.wave"
+    path = work / "Input.mud"
     path.write_text(text.replace("{", "{oversample " + name[-1] + ";", 1))
     return path
 
@@ -36,7 +36,7 @@ def source(name, work):
 def pair(case, args, flags, work):
     new, old = work / "new", work / "old"
     plugin = source(case, work)
-    subprocess.run([args.wave, "-q", "emit", plugin, "--out", new], check=True)
+    subprocess.run([args.mud, "-q", "emit", plugin, "--out", new], check=True)
     meta = json.loads((new / "metadata.json").read_bytes())
     kernel = (new / "kernel.hpp").read_text()
     if kernel.count(GUARD) != 1:
@@ -82,7 +82,7 @@ def pair(case, args, flags, work):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--wave", type=Path, default=ROOT / "target/release/wave")
+    p.add_argument("--mud", type=Path, default=ROOT / "target/release/mud")
     p.add_argument("--baseline", type=Path, help="Optional prior compiler for exact fallback verification")
     p.add_argument("--cxx", default="clang++")
     p.add_argument("--cases", nargs="+", default=CASES, choices=CASES)

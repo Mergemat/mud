@@ -69,7 +69,7 @@ def output(*args):
 
 
 def run(archive):
-    tag = "wave-ship-" + secrets.token_hex(8)
+    tag = "mud-ship-" + secrets.token_hex(8)
     deps, runtime, image = tag + "-deps", tag + "-run", tag + ":deps"
     ncpu = min(4, int(output("info", "--format", "{{.NCPU}}")))
     limits = ["--platform", "linux/amd64", "--cpus", str(ncpu), "--memory", "6g",

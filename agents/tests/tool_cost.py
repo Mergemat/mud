@@ -38,7 +38,7 @@ def measure(command, root, env, encoder):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--live", metavar="WAVE", help="Test a Wave launcher or executable")
+    parser.add_argument("--live", metavar="MUD", help="Test a MUD launcher or executable")
     parser.add_argument("--tokens", action="store_true", help="Use tiktoken with o200k_base")
     args = parser.parse_args()
     encoder = None

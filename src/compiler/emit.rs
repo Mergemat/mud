@@ -205,10 +205,10 @@ pub(super) fn kernel(p: &Program) -> String {
     let mut out = String::with_capacity(PRELUDE.len() + 4000 + p.body.len() * 100);
     let dynamic = p.selector.is_some();
     if p.sidechain {
-        out.push_str("#define WAVE_AUX_INPUT 1\n");
+        out.push_str("#define MUD_AUX_INPUT 1\n");
     }
     if p.midi {
-        out.push_str("#define WAVE_MIDI_INPUT 1\n");
+        out.push_str("#define MUD_MIDI_INPUT 1\n");
     }
     if dynamic {
         out.push_str(&PRELUDE.replace("struct Kernel final", "struct Voice final"));
@@ -539,12 +539,12 @@ pub(super) fn kernel(p: &Program) -> String {
     if let Some(i) = p.selector {
         quality::wrapper(&mut out, p, i);
     }
-    out.push_str("} // namespace wave\n");
+    out.push_str("} // namespace mud\n");
     if p.sidechain {
-        out.push_str("#undef WAVE_AUX_INPUT\n");
+        out.push_str("#undef MUD_AUX_INPUT\n");
     }
     if p.midi {
-        out.push_str("#undef WAVE_MIDI_INPUT\n");
+        out.push_str("#undef MUD_MIDI_INPUT\n");
     }
     out
 }

@@ -1,7 +1,7 @@
-class WaveProcessor extends AudioWorkletProcessor {
+class MUDProcessor extends AudioWorkletProcessor {
   constructor(options) {
     super();
-    this.engine = new WaveEngine(options.processorOptions, sampleRate,
+    this.engine = new MUDEngine(options.processorOptions, sampleRate,
       frame => this.port.postMessage(frame));
     this.port.onmessage = event => this.engine.update(event.data);
     this.port.postMessage('ready');
@@ -15,4 +15,4 @@ class WaveProcessor extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor('wave-preview', WaveProcessor);
+registerProcessor('mud-preview', MUDProcessor);

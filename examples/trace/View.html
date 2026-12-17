@@ -288,8 +288,8 @@
   }
   function connect() {
     if (disconnect) return;
-    const offSpectrum=Wave.onSpectrum(s=>{spec=s;consume()});
-    const offAudio=Wave.onAudio(a=>{audio=a;consume()});
+    const offSpectrum=MUD.onSpectrum(s=>{spec=s;consume()});
+    const offAudio=MUD.onAudio(a=>{audio=a;consume()});
     disconnect=()=>{
       offSpectrum(); offAudio(); spec=audio=null;
       disconnect=null;
@@ -374,9 +374,9 @@
     ctx.drawImage(atlas,cut,0,columns-cut,rows,left,chartY,pivot-left,height);
     if (cut) ctx.drawImage(atlas,0,0,cut,rows,pivot,chartY,right-pivot,height);
     const half=(chartY-topY-v*.7)*.25;
-    let wavePeak=0;
-    for (const a of slots) if (a) wavePeak=Math.max(wavePeak,a.l2,-a.l1,a.r2,-a.r1);
-    const span=Math.max(.03125,Math.pow(2,Math.ceil(Math.log2(wavePeak))));
+    let mudPeak=0;
+    for (const a of slots) if (a) mudPeak=Math.max(mudPeak,a.l2,-a.l1,a.r2,-a.r1);
+    const span=Math.max(.03125,Math.pow(2,Math.ceil(Math.log2(mudPeak))));
     for (let ch=0;ch<2;ch++) {
       const color=ch?amber:cyan, y=topY+half*(1+2*ch);
       label(ch?'R':'L',left-.8*v,y,'right',color);
@@ -470,12 +470,12 @@
       line(x,gy-.34*v,x,gy-.6*v,muted);
       if (!short && width>34*v) label(String((n-6)*18),x,gy-1.13*v,'center',muted,v*.86);
     }
-    const range='±'+(wavePeak>0?span:'1');
+    const range='±'+(mudPeak>0?span:'1');
     if (dbWidth<10*v) {
       label('Wave',subX+dbWidth/2,bottom+(short?1.13:1.45)*v,'center',muted);
       label(range,subX+dbWidth/2,gy,'center',ink);
     } else {
-      label('Wave '+range,subX,gy,'left',muted,v*.94);
+      label('MUD '+range,subX,gy,'left',muted,v*.94);
       label('6 s',subX+dbWidth,gy,'right',ink,v*.94);
     }
   }

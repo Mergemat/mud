@@ -24,10 +24,10 @@
   for (const name of ['AudioContext', 'webkitAudioContext'])
     Object.defineProperty(window, name, { value: OfflinePlayer, configurable: false, writable: false });
 
-  const errors = window === top ? [] : top.__waveUITest.errors;
+  const errors = window === top ? [] : top.__mudUITest.errors;
   function report(e, code = 'WEB_PLAY') {
     if (errors.length >= 5) return;
-    const inTest = e?.sourceURL && e.sourceURL === window.__waveUITest?.scriptURL;
+    const inTest = e?.sourceURL && e.sourceURL === window.__mudUITest?.scriptURL;
     const location = inTest ? { inTest: true, line: e.line - 1, column: e.column } : {};
     errors.push({ code, message: String(e?.message || e).slice(0, 300), ...location });
   }
@@ -38,7 +38,7 @@
     const reason = args.length === 1 && args[0] instanceof Error
       ? args[0] : new Error(args.map(String).join(' ') || 'console.assert');
     errors.push({ code: 'UI_CONSOLE', message: reason.message, stack: reason.stack,
-      caller: window.__waveUITest?.scriptURL });
+      caller: window.__mudUITest?.scriptURL });
   }
   console.error = (...args) => consoleFailure(args);
   console.assert = (ok, ...args) => { if (!ok) consoleFailure(args); };
@@ -91,7 +91,7 @@
       window.AudioWorkletNode = class extends AudioWorkletNode {
         constructor(...args) {
           super(...args);
-          if (args[0] !== graph || args[1] !== 'wave-preview') return;
+          if (args[0] !== graph || args[1] !== 'mud-preview') return;
           const send = this.port.postMessage.bind(this.port);
           this.port.postMessage = (message, ...args) => {
             send(message, ...args);
@@ -101,8 +101,8 @@
       };
     }
     // The compatibility path receives updates on the page's own JS thread.
-    const update = WaveEngine.prototype.update;
-    WaveEngine.prototype.update = function (message) {
+    const update = MUDEngine.prototype.update;
+    MUDEngine.prototype.update = function (message) {
       update.call(this, message);
       record(message);
     };
@@ -123,7 +123,7 @@
   // run through the same handlers used by the offline player.
   async function importClip() {
     const original = get('name').textContent;
-    const rate = 44100, count = rate / 4, name = 'wave-import.wav';
+    const rate = 44100, count = rate / 4, name = 'mud-import.wav';
     const pcm = new DataView(new ArrayBuffer(44 + count * 2));
     const tag = (offset, text) => [...text].forEach((ch, i) => pcm.setUint8(offset + i, ch.charCodeAt(0)));
     tag(0, 'RIFF'); pcm.setUint32(4, pcm.byteLength - 8, true); tag(8, 'WAVEfmt ');
@@ -159,12 +159,12 @@
     const offline = OfflineAudioContext.prototype;
     async function advance(count = 1) {
       check(!closed, 'Playback test has finished');
-      check(!busy, 'Await each WaveTest.advance() before starting another');
+      check(!busy, 'Await each MUDTest.advance() before starting another');
       check(Number.isInteger(count) && count > 0 && frame + 2 * stride * count <= end,
             'Use a positive whole window count, at most 32 total');
       busy = true;
       try {
-        check(state === 'running' && currentFrame(), 'Keep playback running during WaveTest.advance()');
+        check(state === 'running' && currentFrame(), 'Keep playback running during MUDTest.advance()');
         const old = currentFrame().endFrame;
         for (let i = 0; i < 2 * count; i++) {
           const next = frame + stride;
@@ -182,15 +182,15 @@
         await new Promise(resolve => child.requestAnimationFrame(() => child.requestAnimationFrame(resolve)));
         const delivered = currentFrame();
         check(delivered && delivered.endFrame > old && delivered.validFrames > 0,
-              'No fresh editor audio during WaveTest.advance()');
-        return { ...readLevels(delivered, frame), bypass: WavePlayer.state.bypass };
+              'No fresh editor audio during MUDTest.advance()');
+        return { ...readLevels(delivered, frame), bypass: MUDPlayer.state.bypass };
       } finally { busy = false; }
     }
     return {
       api: Object.freeze({ advance }),
       finish() {
         closed = true;
-        check(!busy, 'Await WaveTest.advance() before returning');
+        check(!busy, 'Await MUDTest.advance() before returning');
         return { windows: (frame - initial) / (2 * stride), context_frame: frame };
       }
     };
@@ -201,17 +201,17 @@
   async function checkExport(pair) {
     const decode = s => Uint8Array.from(atob(s), ch => ch.charCodeAt(0));
     const input = decode(pair.input), reference = decode(pair.reference);
-    const player = window.WavePlayer;
-    check(player?.openFile && player.render, 'Rebuild with wave web to test WAV export');
-    await player.openFile(new File([input], 'wave-check.wav', {type:'audio/wav'}));
-    check(player.state.name === 'wave-check.wav' && player.state.rate === 44100,
+    const player = window.MUDPlayer;
+    check(player?.openFile && player.render, 'Rebuild with mud web to test WAV export');
+    await player.openFile(new File([input], 'mud-check.wav', {type:'audio/wav'}));
+    check(player.state.name === 'mud-check.wav' && player.state.rate === 44100,
           'Save WAV did not load the stereo fixture at its source rate');
     // Playback scripts can leave an altered control or bypass state.
-    for (const p of Wave.params) {
-      if (Wave.values[p.id] === p.default) continue;
-      Wave.begin(p.id);
-      try { Wave.set(p.id, p.default); }
-      finally { Wave.end(p.id); }
+    for (const p of MUD.params) {
+      if (MUD.values[p.id] === p.default) continue;
+      MUD.begin(p.id);
+      try { MUD.set(p.id, p.default); }
+      finally { MUD.end(p.id); }
     }
     player.setBypass(false);
     const anchor = HTMLAnchorElement.prototype;
@@ -256,11 +256,11 @@
   }
 
   async function validate(test, exportWAV) {
-    const timeline = window.__waveUITest.timeline;
+    const timeline = window.__mudUITest.timeline;
     if (timeline) frames += maxWindows * 2 * stride;
-    const api = window.Wave, play = get('play'), gain = get('gain'), bypass = get('bypass');
-    const latency = JSON.parse(get('wave-product').textContent).latency_samples;
-    check(api && play && !play.disabled && gain && bypass, 'Expected a loaded Wave player');
+    const api = window.MUD, play = get('play'), gain = get('gain'), bypass = get('bypass');
+    const latency = JSON.parse(get('mud-product').textContent).latency_samples;
+    check(api && play && !play.disabled && gain && bypass, 'Expected a loaded MUD player');
     check(!graph && window.AudioContext === OfflinePlayer, 'Player must wait for Play');
     gain.value = gain.min;
     gain.dispatchEvent(new Event('input'));
@@ -422,5 +422,5 @@
     try { return JSON.stringify({ ...await validate(test, exportWAV), errors }); }
     catch (error) { report(error); return JSON.stringify({ errors }); }
   }
-  Object.defineProperty(window, '__waveUITest', { value: { run, errors } });
+  Object.defineProperty(window, '__mudUITest', { value: { run, errors } });
 })();

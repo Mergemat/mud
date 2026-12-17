@@ -1,12 +1,12 @@
 # Finding spectral changes
 
 Compare time-aligned stereo files at the same sample rate and length. A is the
-reference and B is the processed signal. Use `wave render --align` or the
-aligned WAVs from `wave audition` when the processor adds latency. Even a
+reference and B is the processed signal. Use `mud render --align` or the
+aligned WAVs from `mud audition` when the processor adds latency. Even a
 one-frame offset can create a strong high-frequency residual.
 
 ```sh
-wave compare dry.wav wet.wav --hz 1000,16000 --difference diff.wav \
+mud compare dry.wav wet.wav --hz 1000,16000 --difference diff.wav \
   --plot change.png --save all.json --json --full \
   --fields detail.loss,detail.gain,detail.peak,points
 ```

@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PRODUCTS = {"Parallax": "Wprx", "Lumen": "Wlum", "Ember": "Wemb", "Pulse": "Wpls", "Trace": "Wtrc"}
 
 
-def check(out, pluginval, refresh, plugin, wave=None):
+def check(out, pluginval, refresh, plugin, mud=None):
     source = ROOT / f"dist/{plugin}.component"
     destination = Path.home() / f"Library/Audio/Plug-Ins/Components/{plugin}.component"
     code = ["aufx", PRODUCTS[plugin], "Wave"]
@@ -35,7 +35,7 @@ def check(out, pluginval, refresh, plugin, wave=None):
     installed = None
     try:
         if not destination.exists():
-            with tempfile.TemporaryDirectory(prefix=".wave-au-", dir=destination.parent) as stage:
+            with tempfile.TemporaryDirectory(prefix=".mud-au-", dir=destination.parent) as stage:
                 tmp = Path(stage) / "copy"
                 subprocess.run(["ditto", source, tmp], check=True)
                 if os.path.lexists(destination):
@@ -59,7 +59,7 @@ def check(out, pluginval, refresh, plugin, wave=None):
             raise RuntimeError(result[-900:])
         print("auval passed")
         with (out / "host.json").open("wb") as evidence:
-            executable = ["--wave", wave] if wave is not None else []
+            executable = ["--mud", mud] if mud is not None else []
             subprocess.run([ROOT / "verification/host/run.py", "--plugin", plugin, *executable],
                            stdout=evidence, check=True, timeout=240)
         if not json.loads((out / "host.json").read_text())["ok"]:
@@ -89,7 +89,7 @@ if __name__ == "__main__":
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("--plugin", choices=tuple(PRODUCTS), default="Parallax")
     args.add_argument("--out", type=Path, help="evidence directory (default out/validation, or out/validation/NAME)")
-    args.add_argument("--wave", type=Path, help="path to the CLI to use for the native reference")
+    args.add_argument("--mud", type=Path, help="path to the CLI to use for the native reference")
     args.add_argument("--pluginval", action="store_true")
     args.add_argument("--refresh", action="store_true", help="if discovery fails, refresh the per-user component registrar once")
     opts = args.parse_args()
@@ -98,4 +98,4 @@ if __name__ == "__main__":
         if opts.plugin != "Parallax":
             opts.out /= opts.plugin
     opts.out.mkdir(parents=True, exist_ok=True)
-    check(opts.out.resolve(), opts.pluginval, opts.refresh, opts.plugin, opts.wave)
+    check(opts.out.resolve(), opts.pluginval, opts.refresh, opts.plugin, opts.mud)

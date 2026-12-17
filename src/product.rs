@@ -50,9 +50,9 @@ fn library(path: &Path) -> Option<(&'static str, &'static str)> {
         };
     }
     match path.to_str()? {
-        "wave:presets" => resources!("presets"),
-        "wave:compare" => resources!("compare"),
-        "wave:history" => resources!("history"),
+        "mud:presets" => resources!("presets"),
+        "mud:compare" => resources!("compare"),
+        "mud:history" => resources!("history"),
         _ => None,
     }
 }
@@ -69,9 +69,9 @@ pub fn editor_types(c: &Compiled) -> String {
             .collect::<Vec<_>>()
             .join(" | ")
     };
-    let mut types = include_str!("../ui/wave.d.ts").replacen(
-        "type WaveId = string;",
-        &format!("type WaveId = {ids};"),
+    let mut types = include_str!("../ui/mud.d.ts").replacen(
+        "type MUDId = string;",
+        &format!("type MUDId = {ids};"),
         1,
     );
     for path in &c.scripts {
@@ -94,7 +94,7 @@ fn editor_parts(c: &Compiled) -> Result<(String, String)> {
         "view must be UTF-8, under 8 MiB, with no NUL"
     );
     let model = json!({"name":c.name,"params":c.params}).to_string();
-    let mut bridge = include_str!("../ui/bridge.js").replace("__WAVE_SCHEMA__", &model);
+    let mut bridge = include_str!("../ui/bridge.js").replace("__MUD_SCHEMA__", &model);
     for path in &c.scripts {
         let local;
         let source = match library(path) {
@@ -152,7 +152,7 @@ fn adapter(c: &Compiled, page: &str) -> Result<String> {
         r#"#pragma once
 #include <array>
 #include "kernel.hpp"
-namespace wave {
+namespace mud {
 struct Option { const char* label; float value; };
 struct Parameter {
     const char *id, *label, *unit;
@@ -180,10 +180,10 @@ struct Parameter {
         writeln!(code, "}};")?;
     }
     if c.sidechain {
-        code.push_str("#define WAVE_SIDECHAIN 1\n");
+        code.push_str("#define MUD_SIDECHAIN 1\n");
     }
     if c.midi {
-        code.push_str("#define WAVE_MIDI 1\n");
+        code.push_str("#define MUD_MIDI 1\n");
     }
     let index = c
         .params
@@ -262,7 +262,7 @@ pub fn build(c: &Compiled, out: &Path, vendor: &str) -> Result<Value> {
         tools.join("JUCE/CMakeLists.txt").is_file()
             && tools.join("py/bin/cmake").exists()
             && tools.join("py/bin/ninja").exists(),
-        "Native build dependencies are missing. Run wave setup, then repeat the build."
+        "Native build dependencies are missing. Run mud setup, then repeat the build."
     );
     fs::create_dir_all(out)?;
     let out = out.canonicalize()?;
@@ -271,7 +271,7 @@ pub fn build(c: &Compiled, out: &Path, vendor: &str) -> Result<Value> {
     let resources = Resources::native(&c.name, &c.code)?;
     command_output(
         Command::new(resources.file("scripts/build-plugin.sh"))
-            .env("WAVE_TOOLS_DIR", tools)
+            .env("MUD_TOOLS_DIR", tools)
             .arg(gen_dir.path())
             .arg(&c.name)
             .arg(&c.code)
@@ -321,7 +321,7 @@ pub fn web(
             frames += audio.frames();
             ensure!(
                 frames <= crate::audio::MAX_FRAMES,
-                "combined demo audio exceeds {} frames, shorten the loops with wave listen",
+                "combined demo audio exceeds {} frames, shorten the loops with mud listen",
                 crate::audio::MAX_FRAMES
             );
             let path = if i == 0 {
@@ -427,7 +427,7 @@ fn run_ui(cmd: &mut Command, input: &Path, script: Option<&Path>) -> Result<Valu
     if let Some(path) = &script {
         cmd.arg("--script").arg(path);
     }
-    let output = cmd.output().context("starting the Wave WebKit runner")?;
+    let output = cmd.output().context("starting the MUD WebKit runner")?;
     if output.status.success() {
         return serde_json::from_slice(&output.stdout).context("invalid WebKit report");
     }
@@ -456,13 +456,13 @@ fn run_ui(cmd: &mut Command, input: &Path, script: Option<&Path>) -> Result<Valu
     let mut message = error["message"]
         .as_str()
         .unwrap_or("WebKit validation failed")
-        .replace("wave-editor://local/editor.html", &file.to_string_lossy());
+        .replace("mud-editor://local/editor.html", &file.to_string_lossy());
     if let Some(page) = page.and_then(Path::to_str) {
         message = message.replace(page, &file.to_string_lossy());
     }
     if message == "Script error." && test.is_none() {
         message.push_str(if cmd.get_args().any(|arg|arg=="--player") {
-            " WebKit hid the frame location. Run wave snapshot on the .wave source to check its view."
+            " WebKit hid the frame location. Run mud snapshot on the .mud source to check its view."
         } else {
             " WebKit hid the source location. Use console.error or console.assert in event handlers."
         });
@@ -524,7 +524,7 @@ pub fn snapshot(
             images = Some((
                 path,
                 tempfile::Builder::new()
-                    .prefix(".wave-shots-")
+                    .prefix(".mud-shots-")
                     .tempdir_in(parent)?,
             ));
         }
@@ -558,7 +558,7 @@ pub fn snapshot(
     let page = if player {
         ensure!(
             replay.input.is_none() && replay.bpm.is_none(),
-            "HTML players use the embedded loop and tempo. For --input or --bpm use the .wave source."
+            "HTML players use the embedded loop and tempo. For --input or --bpm use the .mud source."
         );
         if simulate {
             ensure!(
@@ -591,7 +591,7 @@ pub fn snapshot(
             at = Some(time);
             write!(
                 view,
-                r#"<script id="wave-snapshot-audio" type="application/json">{packets}</script>"#
+                r#"<script id="mud-snapshot-audio" type="application/json">{packets}</script>"#
             )?;
         }
         write_file(&path, view)?;
@@ -599,7 +599,7 @@ pub fn snapshot(
     };
     let resources = Resources::stage(sdk::VIEW)?;
     let mut cmd = Command::new(resources.file("ui/runner/run.sh"));
-    cmd.env("WAVE_TOOLS_DIR", sdk::toolchain()?.canonicalize()?)
+    cmd.env("MUD_TOOLS_DIR", sdk::toolchain()?.canonicalize()?)
         .arg(&page);
     if let Some(sizes) = &capture.sizes {
         cmd.arg("--sizes").arg(sizes.replace('×', "x"));
@@ -667,7 +667,7 @@ pub struct Replay {
     /// Run the processor and send real analyzer frames from a WAV
     #[arg(long)]
     pub input: Option<std::path::PathBuf>,
-    /// End time in seconds. Uses the embedded loop for HTML or the demo for .wave without --input
+    /// End time in seconds. Uses the embedded loop for HTML or the demo for .mud without --input
     #[arg(long)]
     time: Option<f64>,
     /// Replay up to 6 seconds of analyzer history (default 0.2 s)
@@ -783,7 +783,7 @@ pub struct Validation {
     /// Open each packaged editor, automate a control and verify full-rate metering
     #[arg(long, conflicts_with = "web")]
     editor: bool,
-    /// Native default 120. For a web export use the same tempo as wave web
+    /// Native default 120. For a web export use the same tempo as mud web
     #[arg(long, value_parser=crate::audio::tempo_value)]
     bpm: Option<f64>,
 
@@ -802,7 +802,7 @@ pub fn validate(c: &Compiled, settings: &Validation, vendor: &str) -> Result<Val
     if let Some(player) = web {
         ensure!(
             player.is_file(),
-            "missing {}. Run wave web first",
+            "missing {}. Run mud web first",
             player.display()
         );
     } else {
@@ -814,7 +814,7 @@ pub fn validate(c: &Compiled, settings: &Validation, vendor: &str) -> Result<Val
             let product = out.join(format!("{}.{ext}", c.name));
             ensure!(
                 product.is_dir(),
-                "missing {}. Run wave build first",
+                "missing {}. Run mud build first",
                 product.display()
             );
         }
@@ -958,7 +958,7 @@ pub fn validate(c: &Compiled, settings: &Validation, vendor: &str) -> Result<Val
         let mut cmd = Command::new("python3");
         cmd.arg("-B")
             .arg(resources.file("host/check.py"))
-            .env("WAVE_TOOLS_DIR", sdk::toolchain()?)
+            .env("MUD_TOOLS_DIR", sdk::toolchain()?)
             .arg("--out")
             .arg(out.canonicalize()?);
         cmd
@@ -1003,7 +1003,7 @@ pub fn validate(c: &Compiled, settings: &Validation, vendor: &str) -> Result<Val
         let runner = Resources::stage(sdk::VIEW)?;
         let mut cmd = Command::new(runner.file("ui/runner/run.sh"));
         let player = player.canonicalize()?;
-        cmd.env("WAVE_TOOLS_DIR", sdk::toolchain()?.canonicalize()?)
+        cmd.env("MUD_TOOLS_DIR", sdk::toolchain()?.canonicalize()?)
             .arg(&player)
             .arg("--play")
             .arg("--export-input")

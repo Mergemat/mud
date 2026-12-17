@@ -1,5 +1,5 @@
-"""Bounded RIFF/WAVE input and PCM16 previews. Wave renders IEEE float WAVs,
-which the Python 3.9 wave reader cannot open.
+"""Bounded RIFF/WAVE input and PCM16 previews. MUD renders IEEE float WAVs,
+which the Python 3.9 mud reader cannot open.
 """
 
 import base64

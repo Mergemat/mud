@@ -1,5 +1,5 @@
 
-declare function WaveHistory(limit?: number): Readonly<{
+declare function MUDHistory(limit?: number): Readonly<{
   canUndo: boolean;
   canRedo: boolean;
   undo(): boolean;

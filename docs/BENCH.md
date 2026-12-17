@@ -1,15 +1,15 @@
-# Benchmarking Wave
+# Benchmarking MUD
 
-Use Python 3.9 or later and an existing **release** Wave executable from this
+Use Python 3.9 or later and an existing **release** MUD executable from this
 checkout. The harness uses the Python standard library. Native rendering needs
-the C++ compiler used by Wave, normally `clang++`. The script uses a temporary
+the C++ compiler used by MUD, normally `clang++`. The script uses a temporary
 kernel cache and writes one JSON document to stdout. It leaves the regular
 cache, plugin directories and system settings alone.
 
 From the repository root, check the setup with a short smoke run.
 
 ```sh
-python3 verification/bench.py --wave target/release/wave --smoke
+python3 verification/bench.py --mud target/release/mud --smoke
 ```
 
 This checks the two processing modes on Parallax and Trim at 48 kHz with
@@ -18,27 +18,27 @@ the harness. For publishable numbers, close other CPU-intensive jobs, let the
 machine settle, keep power settings consistent and run the complete matrix.
 
 ```sh
-python3 verification/bench.py --wave target/release/wave \
-  --iterations 20000 --repeat 3 > wave-bench.json
+python3 verification/bench.py --mud target/release/mud \
+  --iterations 20000 --repeat 3 > mud-bench.json
 ```
 
 Pass the built binary directly. The repository launcher can trigger a build.
 Keep the executable and example files unchanged until the run completes.
-`--wave` defaults to the checkout's `target/release/wave`. The script runs
+`--mud` defaults to the checkout's `target/release/mud`. The script runs
 subprocesses sequentially. It does not install or package plugins.
 
 ## Workloads
 
 | Effect | DSP | Sample rates in Hz | Block sizes in stereo frames |
 | --- | --- | --- | --- |
-| [Parallax](../examples/Parallax.wave) | Modulated feedback delay with interpolation, filters and saturation | 44100, 48000, 96000, 192000 | 32, 64, 128, 256, 512 |
-| [Lumen](../examples/Lumen.wave) | 2048-sample stereo spectral resonance reduction | 44100, 48000, 96000, 192000 | 32, 64, 128, 256, 512 |
-| [Ember](../examples/Ember.wave) | 4× oversampled waveshaper | 44100, 48000, 96000, 192000 | 32, 64, 128, 256, 512 |
-| [Trace](../examples/Trace.wave) | Parameterless unity gain, display closed | 48000 | 128 |
-| [Pulse](../examples/Pulse.wave) | Tempo-synced feedback echo | 48000 | 128 |
-| [Trim](../examples/Trim.wave) | Smoothed dB gain | 48000 | 128 |
-| [Filter](../examples/Filter.wave) | One-pole low-pass | 48000 | 128 |
-| [Sideways](../examples/Sideways.wave) | Mid/side width | 48000 | 128 |
+| [Parallax](../examples/Parallax.mud) | Modulated feedback delay with interpolation, filters and saturation | 44100, 48000, 96000, 192000 | 32, 64, 128, 256, 512 |
+| [Lumen](../examples/Lumen.mud) | 2048-sample stereo spectral resonance reduction | 44100, 48000, 96000, 192000 | 32, 64, 128, 256, 512 |
+| [Ember](../examples/Ember.mud) | 4× oversampled waveshaper | 44100, 48000, 96000, 192000 | 32, 64, 128, 256, 512 |
+| [Trace](../examples/Trace.mud) | Parameterless unity gain, display closed | 48000 | 128 |
+| [Pulse](../examples/Pulse.mud) | Tempo-synced feedback echo | 48000 | 128 |
+| [Trim](../examples/Trim.mud) | Smoothed dB gain | 48000 | 128 |
+| [Filter](../examples/Filter.mud) | One-pole low-pass | 48000 | 128 |
+| [Sideways](../examples/Sideways.mud) | Mid/side width | 48000 | 128 |
 
 Trace runs once at unity with no parameters. Other combinations run at
 fixed defaults and with `--automate`. Automation
@@ -51,7 +51,7 @@ reverse the case order to distribute early and late measurements.
 For an individual case use the same underlying command as the harness.
 
 ```sh
-target/release/wave --json --full bench examples/Parallax.wave \
+target/release/mud --json --full bench examples/Parallax.mud \
   --rate 48000 --block 128 --iterations 20000 --automate
 ```
 
@@ -65,14 +65,14 @@ outside those callback times.
 
 ## Reading the report
 
-The schema is `wave.performance.v2`. The following snippet prints the most
+The schema is `mud.performance.v2`. The following snippet prints the most
 useful comparisons from a saved report.
 
 ```sh
 python3 - <<'PY'
 import json
 from pathlib import Path
-r = json.loads(Path("wave-bench.json").read_text())
+r = json.loads(Path("mud-bench.json").read_text())
 s = r["summary"]
 print("misses / callbacks", s["deadline_misses"], "/", s["timed_callbacks"])
 print("largest individual spike, % of deadline", s["worst_run"]["max_budget_pct"])
@@ -120,15 +120,15 @@ measurement boundaries and overlap where indicated.
 
 | Field | Measurement |
 | --- | --- |
-| `check_wall_ms` | Python wall time to start a new `wave --json --full check` process, compile the example, collect output and wait for exit. Each pass discards one launch, then samples seven checks, or two in smoke mode. Python JSON parsing follows the timer. |
+| `check_wall_ms` | Python wall time to start a new `mud --json --full check` process, compile the example, collect output and wait for exit. Each pass discards one launch, then samples seven checks, or two in smoke mode. Python JSON parsing follows the timer. |
 | `median_run_compile_ns` | Median statistics from the fixed reference case. Each run times 100 in-process frontend compilations, including file reads, checks and C++ generation. A CLI omitting `compile_ns` yields null. |
-| `render_ms.cold_native_load` | Empty Wave kernel cache. Includes compiling and linking the native shared library and loading it. The OS file cache and C++ toolchain caches stay intact. |
-| `render_ms.warm_native_load` | Loading the cached library from a fresh Wave process. |
+| `render_ms.cold_native_load` | Empty MUD kernel cache. Includes compiling and linking the native shared library and loading it. The OS file cache and C++ toolchain caches stay intact. |
+| `render_ms.warm_native_load` | Loading the cached library from a fresh MUD process. |
 | `render_ms.cold_process`, `warm_process` | Processing the entire generated stereo signal after preparation. |
 | `render_ms.cold_wall`, `warm_wall` | Whole render process, including startup, frontend, native loading, signal generation, DSP, lab analysis, WAV writing and output collection. |
 | `kernel_hash`, `wav_sha256` | Identity of the generated kernel and SHA-256 of the rendered stereo WAV. |
 
-Each pass gets a separate temporary `WAVE_CACHE`. Every effect renders twice
+Each pass gets a separate temporary `MUD_CACHE`. Every effect renders twice
 at 48 kHz and 128 frames, with the same noise settings as above. The full run
 renders two seconds each time. Smoke mode renders half a second. The harness
 requires a miss on the first load, a hit on the second and hits for all
@@ -221,7 +221,7 @@ matched after compensation. Lumen itself uses 2,048 points. See the
 [transform schedule](SPECTRAL.md#budgeting-a-spectral-processor).
 
 ```sh
-python3 -B verification/spectral/bench.py --wave target/release/wave \
+python3 -B verification/spectral/bench.py --mud target/release/mud \
   --spread --automate --cases Lumen Identity Stress --rates 48000 192000 \
   --blocks 32 --iterations 32768 --repeat 4 --json
 ```

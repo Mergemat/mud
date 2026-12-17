@@ -1,4 +1,4 @@
-//! Wave files, test sources, parameter validation and sample-offset automation.
+//! WAV files, test sources, parameter validation and sample-offset automation.
 use crate::{compiler::Compiled, demo, native::Instance};
 use anyhow::{Context, Result, bail, ensure};
 mod wav;

@@ -14,7 +14,7 @@ const temp = fs.mkdtempSync(path.join(scratch,'test-'));
 process.env.TMPDIR = temp;
 process.env.PLAYWRIGHT_BROWSERS_PATH ||= tool('web/browsers');
 const driver = require(tool('web/playwright-core-1.64.0'));
-const wave = path.resolve(process.argv[2] || path.join(root,'target/release/wave'));
+const mud = path.resolve(process.argv[2] || path.join(root,'target/release/mud'));
 const source = fs.readFileSync(path.join(root,'ui/runner/layout.js'),'utf8');
 const sizes = [[640,400], [900,560], [1440,900]];
 
@@ -41,7 +41,7 @@ const fixtures = {
     <button id="blocker" style="left:70px;top:150px"><span>On</span></button>
     <button id="spill" style="top:220px;width:40px;overflow:hidden">Long control</button>
     <div id="rim" style="position:absolute;top:305px;width:110px;height:70px;border:10px solid;overflow:hidden">
-      <button data-wave-param="drive">Gain</button>
+      <button data-mud-param="drive">Gain</button>
     </div>
     <div id="shadow" style="position:absolute;left:220px;top:90px"></div>
     <script>
@@ -105,11 +105,11 @@ function verify(name, r) {
 
 function native() {
   const script = path.join(temp, 'inspect.js');
-  fs.writeFileSync(script,source+'\nreturn window.__waveLayout(window);');
-  const env = {...process.env, WAVE_CACHE:path.join(scratch,'cache')};
-  delete env.WAVE_ROOT;
+  fs.writeFileSync(script,source+'\nreturn window.__mudLayout(window);');
+  const env = {...process.env, MUD_CACHE:path.join(scratch,'cache')};
+  delete env.MUD_ROOT;
   function inspect(file, [w,h]) {
-    const output = execFileSync(wave, ['snapshot',file,'--no-image','--script',script,
+    const output = execFileSync(mud, ['snapshot',file,'--no-image','--script',script,
       '--width',String(w),'--height',String(h),'--json','--full','--fields','script,errors'],
       {cwd:root, env, encoding:'utf8', timeout:30000});
     const r = JSON.parse(output);
@@ -119,7 +119,7 @@ function native() {
   const once = path.join(temp,'click.js');
   fs.writeFileSync(once, 'if (window.seen) throw Error("script was repeated"); window.seen = true; return innerWidth;');
   function matrix(file, dims, extra=[]) {
-    const output = execFileSync(wave, ['snapshot', file, '--sizes', dims, '--json','--full',...extra],
+    const output = execFileSync(mud, ['snapshot', file, '--sizes', dims, '--json','--full',...extra],
         {cwd:root, env, encoding:'utf8', timeout:30000});
     const result = JSON.parse(output);
     assert.equal(result.ok,true);
@@ -127,7 +127,7 @@ function native() {
     if (!extra.includes('--out')) assert.equal(result.output,undefined);
     return result;
   }
-  const fixture = path.join(temp,'Layout.wave');
+  const fixture = path.join(temp,'Layout.mud');
   fs.writeFileSync(fixture,'plugin Layout "Lyot" { view "Layout.html"; process { output = input; } }');
   for (const [name, html] of Object.entries(fixtures)) {
     fs.writeFileSync(path.join(temp, 'Layout.html'), html);
@@ -143,7 +143,7 @@ function native() {
     }
   }
   for (const invalid of ['','0x8','14','8x9000','5x6x7',Array(13).fill('100x100').join(',')]) {
-    assert.throws(()=>execFileSync(wave,['snapshot', fixture,'--sizes',invalid],
+    assert.throws(()=>execFileSync(mud,['snapshot', fixture,'--sizes',invalid],
                                  {cwd:root, env, encoding:'utf8', stdio:'pipe', timeout:30000}),
                   e=>/sizes/i.test(e.stderr));
   }
@@ -160,26 +160,26 @@ function native() {
   }
   for (const extra of [['--out',dir],['--height','510'],['--width','840'],
                       ['--no-image','--out',path.join(temp,'none')]]) {
-    assert.throws(()=>execFileSync(wave,['snapshot',fixture,'--sizes','801x501',...extra],
+    assert.throws(()=>execFileSync(mud,['snapshot',fixture,'--sizes','801x501',...extra],
                       {cwd:root,env,encoding:'utf8',stdio:'pipe',timeout:30000}));
   }
   const crash = path.join(temp,'crash.js');
   const partial = path.join(temp,'partial');
   fs.writeFileSync(crash, 'addEventListener("resize", () => { if(innerWidth<500) console.error("On resize"); }); return true;');
-  assert.throws(()=>execFileSync(wave,['snapshot',fixture,'--sizes','640x400,340x400','--script',crash,'--out',partial],
+  assert.throws(()=>execFileSync(mud,['snapshot',fixture,'--sizes','640x400,340x400','--script',crash,'--out',partial],
                     {cwd:root,env,encoding:'utf8',stdio:'pipe',timeout:30000}),e=>e.stderr.includes('On resize') && e.stderr.includes('340×400'));
   assert.ok(!fs.existsSync(partial));
   const counts = {};
   for (const name of ['Trim','Trace','Lumen','Parallax']) {
     counts[name] = sizes.map(size => {
-      const report = inspect(path.join(root,'examples',name+'.wave'),size);
+      const report = inspect(path.join(root,'examples',name+'.mud'),size);
       verify(name,report);
       return report.checked;
     });
   }
   const group=sizes.map(pair=>pair.join('x')).join(',');
   for (const [name,list] of Object.entries(counts)) {
-    const dynamic=matrix(path.join(root,'examples',name+'.wave'),group,['--time','1.5','--no-image']);
+    const dynamic=matrix(path.join(root,'examples',name+'.mud'),group,['--time','1.5','--no-image']);
     assert.deepEqual(dynamic.layouts.map(r=>r.checked),list);
     assert.equal(dynamic.audio_updates,6);
     for (const row of dynamic.layouts) verify(name,row);
@@ -209,7 +209,7 @@ async function browser(engine) {
         const doc = frame.contentDocument;
         await doc.fonts.ready;
         const before = doc.body.innerHTML;
-        const r = window.__waveLayout(frame.contentWindow);
+        const r = window.__mudLayout(frame.contentWindow);
         if (before!==doc.body.innerHTML) throw Error('Inspector mutated the page');
         frame.remove();
         return r;
@@ -219,14 +219,14 @@ async function browser(engine) {
     let frames=0, overlays=0;
     for (const name of ['Trace','Lumen','Parallax']) {
       await p.goto(pathToFileURL(path.join(root,'dist',name+'.html')).href);
-      await p.waitForFunction(()=>window.WavePlayer?.state.ready);
+      await p.waitForFunction(()=>window.MUDPlayer?.state.ready);
       for (const [width,height] of sizes) {
         await p.setViewportSize({width,height});
         const reports = await p.evaluate(async () => {
           await new Promise(r => requestAnimationFrame(()=>requestAnimationFrame(r)));
           const windows = [window,...Array.from(
             document.querySelectorAll('iframe#editor,iframe#transport'), f=>f.contentWindow)];
-          return windows.map(w=>window.__waveLayout(w));
+          return windows.map(w=>window.__mudLayout(w));
         });
         assert.ok(reports.length>=2);
         for (const report of reports) { verify(engine+' '+name+' '+width,report); ++frames; }
@@ -238,7 +238,7 @@ async function browser(engine) {
           await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
           if (key==='choose' ? d.getElementById('bank').hidden : !d.querySelector('dialog[open]'))
             throw Error('Failed to open '+key);
-          return window.__waveLayout(w);
+          return window.__mudLayout(w);
         }, id);
         verify(engine+' '+id,report);
         ++overlays;

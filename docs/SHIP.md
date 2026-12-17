@@ -1,4 +1,4 @@
-# Ship CLI field notes for Wave
+# Ship CLI field notes for MUD
 
 **Ask for a single definition first.** In this nightly, looking up an integer function took 108 bytes. Its default inspection took 156 bytes. The same inspection with `--json` returned 5,176 bytes, of which 3,300 were the value of the `rendered` field. A compact JSON interface can omit the rendered token stream while keeping the signature, source location and direct dependencies.
 
@@ -83,10 +83,10 @@ A dry run of `ship edit patch` returned a 205-byte diff. Applying the multiplier
 
 The [testing chapter](https://ship-lang.dev/book/testing/) describes `--observe`. This nightly accepted `#observe` in the test body and rejected the corresponding CLI option. Both `test --json` and `check --json` were also rejected. An adapter should inspect the command's exit code and supported flags instead of assuming a common stream convention.
 
-## Recommendations for Wave
+## Recommendations for MUD
 
-- Keep `wave skill` short and route readers to a topic or command help. Test the published examples against the executable and expose a version so examples can be tied to a build.
-- Start with `wave symbols FILE --query NAME` and `wave inspect FILE NAME`. Keep direct users and downstream impact available through `references` and `affected`. A query with no hits should return an empty list. A missing named definition should return a structured error.
+- Keep `mud skill` short and route readers to a topic or command help. Test the published examples against the executable and expose a version so examples can be tied to a build.
+- Start with `mud symbols FILE --query NAME` and `mud inspect FILE NAME`. Keep direct users and downstream impact available through `references` and `affected`. A query with no hits should return an empty list. A missing named definition should return a structured error.
 - Keep success and failure predictable for adapters. Emit one compact JSON result on success and a nonzero exit with a structured diagnostic on failure. Preserve the failing location, actual value and expectation even under a small output budget.
 - Make detail explicit with `--fields`, `--full` or `--save`. For DSP results, report setup, summary metrics and omitted bin counts by default. Let an agent request a specific frequency or save full arrays without printing the whole spectrum.
 
@@ -104,7 +104,7 @@ The archive's agent guide at `.cursor/skills/ship/SKILL.md` points to `ship skil
 
 ## Reproduce
 
-From the Wave root with Python 3, curl and Docker capable of running Linux x86-64 containers, run
+From the MUD root with Python 3, curl and Docker capable of running Linux x86-64 containers, run
 
 ```sh
 python3 verification/ship/run.py
@@ -119,4 +119,4 @@ python3 verification/ship/check.py
 python3 verification/ship/check.py .tools/ship/replay.json
 ```
 
-Pass `--record` to the runner to refresh the [checked report](../reports/ship.json). Nightly URLs change. If the published build has rotated, put a previously verified copy of this archive in `.tools/ship/` and use `--archive ship-nightly.tar.gz`. The digest check still applies. The snapshot and compiled tools are excluded from Wave.
+Pass `--record` to the runner to refresh the [checked report](../reports/ship.json). Nightly URLs change. If the published build has rotated, put a previously verified copy of this archive in `.tools/ship/` and use `--archive ship-nightly.tar.gz`. The digest check still applies. The snapshot and compiled tools are excluded from MUD.

@@ -12,9 +12,9 @@ import tempfile
 import time
 
 
-def run(wave, plugin, directory):
+def run(mud, plugin, directory):
     def call(command, *flags):
-        argv = [str(wave), command, str(plugin), *map(str, flags), "--full", "--json"]
+        argv = [str(mud), command, str(plugin), *map(str, flags), "--full", "--json"]
         start = time.perf_counter_ns()
         report = json.loads(subprocess.check_output(argv))
         return report, (time.perf_counter_ns() - start) / 1e6
@@ -63,7 +63,7 @@ def run(wave, plugin, directory):
             timings[scenario].append(round(ms, 3))
     return dict(plugin=measured["name"], checks=measured["checks"], highest=high, matching_cases=cases,
                 matching_stereo_frames=sum(c["frames"] for c in cases),
-                comparison="Whole stereo float WAVs byte for byte with independent wave render plus raw peak scans",
+                comparison="Whole stereo float WAVs byte for byte with independent mud render plus raw peak scans",
                 method="Seven warm process pairs in alternating order. Grid includes sibling suite.",
                 wall_ms=timings, median_ms={k: statistics.median(v) for k, v in timings.items()})
 
@@ -71,7 +71,7 @@ def run(wave, plugin, directory):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("plugin", type=Path)
-    parser.add_argument("--wave", type=Path, default=Path("target/release/wave"))
+    parser.add_argument("--mud", type=Path, default=Path("target/release/mud"))
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as temp:
-        print(json.dumps(run(args.wave.resolve(), args.plugin, Path(temp)), indent=2))
+        print(json.dumps(run(args.mud.resolve(), args.plugin, Path(temp)), indent=2))

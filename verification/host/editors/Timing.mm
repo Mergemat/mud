@@ -11,7 +11,7 @@
 #include "Meters.h"
 #include "Trace.h"
 
-namespace wave::probe {
+namespace mud::probe {
 void start();
 unsigned finish();
 
@@ -46,14 +46,14 @@ static Buffer signal(int hz, int length) {
 // timed interval. Never infer packet delivery from peaks or timer counts.
 static void history(View& view, const Buffer& dry, const Buffer& wet, int hz, int delay, DynamicObject& r) {
     constexpr int width = 4096;
-    const int count = view.eval("waveTiming.audio.length").getIntValue();
-    require(count > 1 && count == view.eval("waveTiming.spectra").getIntValue(),
+    const int count = view.eval("mudTiming.audio.length").getIntValue();
+    require(count > 1 && count == view.eval("mudTiming.spectra").getIntValue(),
             "Missing onAudio/onSpectrum callback pairs");
     const int n = dry.getNumSamples();
     int last = delay, segment = delay, unique = 0, checked = 0, gaps = 0, longest = 0, discontinuities = 0;
     for (int index = 0; index < count; ++index) {
         const var frame = JSON::parse(view.eval(R"JS((i => {
-            const a = waveTiming.audio[i];
+            const a = mudTiming.audio[i];
             const encode = x => btoa(String.fromCharCode(...new Uint8Array(x.buffer,x.byteOffset,x.byteLength)));
             return JSON.stringify([a.rate,a.discontinuity,...[...a.input,...a.output].map(encode),
                                    a.endFrame,a.validFrames,a.advanceFrames,a.gapFrames]);
@@ -240,7 +240,7 @@ void inspectEditor(AudioPluginInstance& plugin, AudioProcessorParameter* param, 
                 const auto end = Clock::now();
                 waitFor([&]{ return elapsed(end) > 105; });
                 r.setProperty("stock_spectrum",view->stock);
-                r.setProperty("states", view->eval("waveTiming.states").getIntValue());
+                r.setProperty("states", view->eval("mudTiming.states").getIntValue());
                 if (capture) history(*view, dry, audio, hz, delay, r);
                 require(!stall || int(row["resets"]) > 0, "No discontinuity after forced queue overflow");
             }
@@ -269,11 +269,11 @@ void inspectEditor(AudioPluginInstance& plugin, AudioProcessorParameter* param, 
     }
     if (job["stress"] && hz==192000) run("stalled",true,true,true);
 }
-} // namespace wave::probe
+} // namespace mud::probe
 
 int main() {
     @autoreleasepool {
         [[NSApplication sharedApplication] setActivationPolicy:NSApplicationActivationPolicyProhibited];
-        return wave::probe::run();
+        return mud::probe::run();
     }
 }

@@ -1,4 +1,4 @@
-// Wave native DSP ABI 1. This file is generated. Source text never enters C++.
+// MUD native DSP ABI 1. This file is generated. Source text never enters C++.
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -7,7 +7,7 @@
 #include <cstring>
 #include <vector>
 
-namespace wave {
+namespace mud {
 struct Kernel final {
     std::uint64_t faults = 0;
 
@@ -28,7 +28,7 @@ private:
     // a host. Denormals at persistent boundaries quietly flush to zero.
     inline float clean(float x) noexcept {
         std::uint32_t bits;
-        static_assert(sizeof(x) == sizeof(bits), "Wave needs 32-bit floats");
+        static_assert(sizeof(x) == sizeof(bits), "MUD needs 32-bit floats");
         std::memcpy(&bits, &x, sizeof(x));
         const auto exponent = bits & 0x7f800000u;
         if (exponent == 0x7f800000u) { ++faults; return 0.0f; }

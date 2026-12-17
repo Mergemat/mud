@@ -34,11 +34,11 @@ def db(x):
     return (('+' if abs(x) > 1 else '') + format(20*math.log10(abs(x)), '.2f')).replace('-', '−')
 
 
-def demo_peaks(wave, audio):
+def demo_peaks(mud, audio):
     """Compute stereo peaks independently for 180 windows of real processor output."""
-    subprocess.run([wave, 'render', 'examples/Parallax.wave', '--signal', 'demo', '--seconds', '6',
+    subprocess.run([mud, 'render', 'examples/Parallax.mud', '--signal', 'demo', '--seconds', '6',
                     '--rate', '48000', '--out', audio, '--quiet'], check=True, cwd=ROOT,
-                   env={**os.environ, 'WAVE_ROOT': str(ROOT)}, timeout=45)
+                   env={**os.environ, 'MUD_ROOT': str(ROOT)}, timeout=45)
     header, pcm = audio.read_bytes().split(b'data', 1)
     assert struct.unpack_from('<HHI', header, 20) == (3, 2, 48000)
     samples = struct.unpack_from('<576000f', pcm, 4)
@@ -47,12 +47,12 @@ def demo_peaks(wave, audio):
 
 
 def replay(page, levels):
-    """A small public Wave stand-in for more updates than snapshot's six reports."""
+    """A small public MUD stand-in for more updates than snapshot's six reports."""
     stub = """<script>
     (() => {
       const pairs = PAIRS, values = {time:275}, listeners = new Set();
       const latest = {peak:pairs.at(-1), values};
-      window.Wave = {
+      window.MUD = {
         params:[], values, begin(){}, end(){},
         set(id, v) { values[id] = v; listeners.forEach(fn => fn(latest)); },
         subscribe(fn) {
@@ -70,7 +70,7 @@ def replay(page, levels):
 
 def run():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--wave', type=Path, default=ROOT/'target/release/wave')
+    p.add_argument('--mud', type=Path, default=ROOT/'target/release/mud')
     p.add_argument('--out', type=Path, default=ROOT/'.tools/parallax')
     args = p.parse_args()
     output = args.out.resolve()
@@ -88,7 +88,7 @@ def run():
                 replay(page, levels)
                 cmd = [ROOT/'ui/runner/run.sh', page]
             else:
-                cmd = [args.wave.resolve(), 'snapshot', 'examples/Parallax.wave', '--json', '--full',
+                cmd = [args.mud.resolve(), 'snapshot', 'examples/Parallax.mud', '--json', '--full',
                        '--fields', 'script,errors,geometry,accessibility']
                 if levels is None:
                     cmd.extend(['--time', '2'])
@@ -97,7 +97,7 @@ def run():
                     cmd.extend(['--input', audio, '--set', 'mix=0'])
             cmd.extend(['--width', str(size[0]), '--height', str(size[1]), '--out', output/f'{name}.png',
                         '--script', script])
-            proc = subprocess.run(cmd, cwd=ROOT, env={**os.environ, 'WAVE_ROOT': str(ROOT)},
+            proc = subprocess.run(cmd, cwd=ROOT, env={**os.environ, 'MUD_ROOT': str(ROOT)},
                                   capture_output=True, text=True, timeout=45)
             if proc.returncode:
                 raise RuntimeError(f'{name} failed {proc.stdout} {proc.stderr}')
@@ -132,7 +132,7 @@ def run():
         check('stopped', 'expanded', levels=LEVELS[:-1]+[(0.,0.)])
         check('quiet', 'compact', levels=[(0.,0.)]*6)
         check('threshold', 'expanded', (640,400), levels=[(r, l) for l, r in LEVELS[:-1]] + [(1,-1e-8)])
-        pairs = demo_peaks(args.wave.resolve(), audio)
+        pairs = demo_peaks(args.mud.resolve(), audio)
         check('history', 'expanded', levels=pairs)
         check('history-ribbon', 'compact', levels=pairs)
         check('expired-hit', 'expanded', levels=[(1.5,0.)] + pairs)

@@ -62,15 +62,15 @@ def audition(args):
     result = dict(ok=True, name="Probe", dir=str(path), files=sorted([p.name for p in path.iterdir()] + ["report.json"]),
                   clip=clip, compare=cmp, source=dict(signal="demo"), aligned=True, latency_samples=0,
                   frames=frames, rate=rate, faults=0)
-    if Path(args[0]).name == "wait.wave":
+    if Path(args[0]).name == "wait.mud":
         Path("started").touch()
         time.sleep(15)
-    if Path(args[0]).name == "huge.wave":
+    if Path(args[0]).name == "huge.mud":
         result["source"]["signal"] = "x" * 60000
-    if Path(args[0]).name == "unsafe.wave":
+    if Path(args[0]).name == "unsafe.mud":
         (path / "wet.wav").unlink()
         (path / "wet.wav").symlink_to(Path(args[0]))
-    if Path(args[0]).name == "badclip.wave":
+    if Path(args[0]).name == "badclip.mud":
         clip["each_s"] += 0.1
     (path / "report.json").write_text(json.dumps(result))
     return result
@@ -91,7 +91,7 @@ def inspection(budget):
 
 def main():
     command, *args = sys.argv[1:]
-    diagnostic = dict(code="UNIT", file="bad.wave", line=4, column=7, message="Expected Hz")
+    diagnostic = dict(code="UNIT", file="bad.mud", line=4, column=7, message="Expected Hz")
     result = dict(ok=True, argv=[command, *args])
     if command == "serve":
         msg = json.loads(sys.stdin.readline())
@@ -125,18 +125,18 @@ def main():
                       low_hz=low, high_hz=high, offset_s=offset, energy_share=1.)
     if command == "check":
         filename = Path(args[0]).name
-        if filename == "bad.wave":
+        if filename == "bad.mud":
             print(json.dumps(dict(ok=False, error=diagnostic)), file=sys.stderr)
             sys.exit(1)
-        if filename == "wait.wave":
+        if filename == "wait.mud":
             Path("started").touch()
             time.sleep(15)
-        if filename == "invalid.wave":
+        if filename == "invalid.mud":
             print("not JSON")
             return
-        if filename == "huge.wave":
+        if filename == "huge.mud":
             result.update(large="a" * 60000)
-        if filename == "noisy.wave":
+        if filename == "noisy.mud":
             sys.stderr.write("x" * 300000)
         result.update(name="Probe")
     if command == "test":

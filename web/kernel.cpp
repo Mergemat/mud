@@ -14,10 +14,10 @@ void operator delete(void* p) noexcept { std::free(p); }
 void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
 namespace {
-[[clang::no_destroy]] wave::Kernel kernel;
+[[clang::no_destroy]] mud::Kernel kernel;
 constexpr int capacity = 2048;
 float left[capacity], right[capacity];
-float parameters[WAVE_PARAMS ? WAVE_PARAMS : 1];
+float parameters[MUD_PARAMS ? MUD_PARAMS : 1];
 
 // Preserve support for previously emitted sample processors.
 template <typename T>
@@ -37,12 +37,12 @@ EXPORT(prepare) void prepare(double rate) { kernel.prepare(rate); }
 EXPORT(setTempo) void setTempo(double bpm) { sendTempo(kernel, bpm, 0); }
 EXPORT(reset) void reset() { kernel.reset(); }
 EXPORT(blockSize) int blockSize() { return capacity; }
-EXPORT(latencySamples) int latencySamples() { return latency<wave::Kernel>(0); }
+EXPORT(latencySamples) int latencySamples() { return latency<mud::Kernel>(0); }
 EXPORT(left) float* leftBuffer() { return left; }
 EXPORT(right) float* rightBuffer() { return right; }
 EXPORT(parameters) float* parameterBuffer() { return parameters; }
 EXPORT(faults) double faults() { return static_cast<double>(kernel.faults); }
 EXPORT(process) void process(int frames) {
     if (frames > 0 && frames <= capacity)
-        kernel.process(left, right, frames, WAVE_PARAMS ? parameters : nullptr);
+        kernel.process(left, right, frames, MUD_PARAMS ? parameters : nullptr);
 }

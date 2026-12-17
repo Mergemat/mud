@@ -1,4 +1,4 @@
-"""Turn an emitted Wave plugin and stereo float WAV into one offline HTML file."""
+"""Turn an emitted MUD plugin and stereo float WAV into one offline HTML file."""
 
 import argparse
 import base64
@@ -46,7 +46,7 @@ def audio_payload(path):
     if code == 65534 and len(fmt) >= 40 and fmt[24:40] == FLOAT_GUID:
         code = 3
     if (code, channels, stride, bits) != (3, 2, 8, 32):
-        raise ValueError("expected a stereo IEEE float32 WAV, or use wave web --input to convert PCM")
+        raise ValueError("expected a stereo IEEE float32 WAV, or use mud web --input to convert PCM")
     if not 8000 <= rate <= 192000:
         raise ValueError(f"unsupported WAV sample rate {rate} Hz, expected 8000..192000 Hz")
     return rate, audio
@@ -61,7 +61,7 @@ def compile_kernel(generated, count):
             "-fno-math-errno", "-fno-trapping-math", "-ffp-contract=on",
             "-mexec-model=reactor", "-Wl,--strip-all", "-Wl,--stack-first",
             "-Wl,-z,stack-size=262144", "-Wl,--max-memory=268435456",
-            "-I", generated, f"-DWAVE_PARAMS={count}", HERE / "kernel.cpp", "-o", wasm,
+            "-I", generated, f"-DMUD_PARAMS={count}", HERE / "kernel.cpp", "-o", wasm,
         ], env={**os.environ, "TMPDIR": temp}, check=True)
         return wasm.read_bytes()
 
@@ -126,7 +126,7 @@ def build(generated, source, output):
     template = (HERE / "preview.html").read_text(encoding="utf-8")
     output.parent.mkdir(parents=True, exist_ok=True)
     # The output volume can differ from the compiler cache. Publish atomically.
-    with tempfile.TemporaryDirectory(dir=output.parent, prefix=".wave-web-") as temp:
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix=".mud-web-") as temp:
         stage = Path(temp) / "preview.html"
         with stage.open("w", encoding="utf-8") as page:
             # Encode on the way to disk. Staging a 24M-frame source as one
@@ -182,4 +182,4 @@ if __name__ == "__main__":
     try:
         build(opts.GEN_DIR.absolute(), opts.SOURCE_WAV.absolute(), opts.OUTPUT_HTML.absolute())
     except (ValueError, TypeError, KeyError, OSError, RuntimeError, subprocess.CalledProcessError) as error:
-        sys.exit(f"Wave preview: {error}")
+        sys.exit(f"MUD preview: {error}")

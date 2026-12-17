@@ -1,9 +1,9 @@
 # Test the Trace editor
 
-Use macOS with Wave installed, Python 3, NumPy and SciPy. From the checkout
+Use macOS with MUD installed, Python 3, NumPy and SciPy. From the checkout
 run the following command. Omit `--out` for a numeric and interaction pass
-without a PNG. Supply `--wave /absolute/path/to/wave` to select a different
-installation. The script removes `WAVE_ROOT` from the command environment.
+without a PNG. Supply `--mud /absolute/path/to/mud` to select a different
+installation. The script removes `MUD_ROOT` from the command environment.
 
 ```sh
 .tools/py/bin/python -B verification/trace/check.py --out .tools/trace-lab/trace.png
@@ -19,7 +19,7 @@ windows and bins, and return to live mode. The adjacent bin’s visible
 labels must agree with the reference to two decimal places.
 The optional image uses 5.8 seconds of the generated demo and verifies
 the final reading after 174 updates. A public
-`wave render` checks every sample of the asymmetric signal, including
+`mud render` checks every sample of the asymmetric signal, including
 values above full scale, for exact transparency.
 
 The reference uses the original WAV samples. For the last 4,096 frames it
@@ -49,7 +49,7 @@ The script inserts a muted test sink after the actual audio graph. No
 recording, system volume changes or network access are needed.
 
 ```sh
-wave web examples/Trace.wave --out dist/Trace.html
+mud web examples/Trace.mud --out dist/Trace.html
 node verification/trace/play.cjs dist/Trace.html
 ```
 

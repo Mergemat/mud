@@ -5,13 +5,13 @@
   const file = get('file'), load = get('load'), restore = get('restore');
   const ids = JSON.parse(get('ids').textContent);
   const bpm = Number(get('loop').dataset.bpm);
-  const info = JSON.parse(get('wave-product').textContent);
+  const info = JSON.parse(get('mud-product').textContent);
   const save = get('save'), demos = get('demos');
   const loops = Object.freeze(info.loops || ['Demo loop']);
   const listeners = new Set();
   const values = new Float32Array(ids.length);
   const status = message => { get('status').textContent = message; notify(); };
-  let wave, host, demo, clip, module, graph, replayTime = 0;
+  let mud, host, demo, clip, module, graph, replayTime = 0;
   let playing = false, busy = false, dry = false, rendering = false, selectedLoop = 0;
 
   function current() {
@@ -249,7 +249,7 @@
     if (graph !== audio || !playing || frame.transportId !== audio.transportId) return;
     // Values always come from the live bridge. A queued meter must never
     // rewind an edit that happened while it was in flight.
-    const packet = { values: wave.values, peak: frame.peak, scope: frame.scope };
+    const packet = { values: mud.values, peak: frame.peak, scope: frame.scope };
     if (frame.analysis && audio.spectrum && frame.spectrumId === audio.spectrumId) {
       packet.analysis = { ...frame.analysis, discontinuity: audio.newHistory };
       audio.newHistory = false;
@@ -268,7 +268,7 @@
     play.classList.toggle('playing', value);
     play.querySelector('span').textContent = value ? 'Pause' : 'Play';
     setSpectrum(value && !!host.spectrumActive);
-    if (!value && host) host.receive({ values: wave.values, peak: [0, 0],
+    if (!value && host) host.receive({ values: mud.values, peak: [0, 0],
       scope: Array(256).fill(0), analysis: null });
   }
 
@@ -290,7 +290,7 @@
     // module is origin-independent and needs neither CORS nor a server.
     const code = get('engine').textContent + '\n' + get('worklet').textContent;
     await context.audioWorklet.addModule('data:text/javascript;charset=utf-8,' + encodeURIComponent(code));
-    const node = new AudioWorkletNode(context, 'wave-preview', {
+    const node = new AudioWorkletNode(context, 'mud-preview', {
       numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2],
       channelCount: 2, channelCountMode: 'explicit', processorOptions: options,
     });
@@ -325,7 +325,7 @@
   function compatibility(audio, options) {
     // Some file-origin policies block worklet modules. Keep the same compiled
     // kernel and control path, using larger blocks on the main thread.
-    const engine = new WaveEngine(options, audio.context.sampleRate, frame => {
+    const engine = new MUDEngine(options, audio.context.sampleRate, frame => {
       meter(audio, { ...frame, peak: frame.peak.slice(), scope: frame.scope.slice() });
       engine.update({ ack: true });
     });
@@ -355,7 +355,7 @@
       await worklet(audio, options);
     } catch (error) {
       if (!context.createScriptProcessor) throw error;
-      console.warn('Wave preview using compatibility audio', error);
+      console.warn('MUD preview using compatibility audio', error);
       compatibility(audio, options);
     }
     audio.send({ values, bypass: dry }); // showPlaying also reconciles subscriptions made during setup.
@@ -408,7 +408,7 @@
   }
 
   async function action(run) {
-    if (busy || !wave) return;
+    if (busy || !mud) return;
     busy = true;
     demos.disabled = save.disabled = true;
     document.querySelector('.deck').setAttribute('aria-busy', 'true');
@@ -457,7 +457,7 @@
     });
   }
 
-  function pick() { if (!busy && wave) file.click(); }
+  function pick() { if (!busy && mud) file.click(); }
   function openFile(selected) {
     return action(() => importAudio(selected));
   }
@@ -467,7 +467,7 @@
     status('Loading audio…');
     try {
       const data = await selected.arrayBuffer();
-      let source = await waveSource(data, allocate);
+      let source = await mudSource(data, allocate);
       if (!source) {
         const decoder = new OfflineAudioContext(2, 1, 48000);
         const buffer = await decoder.decodeAudioData(data);
@@ -503,7 +503,7 @@
     notify();
     try {
       module ||= await WebAssembly.compile(decode('wasm'));
-      return await waveRender({ module, values: params, bpm, buffer, rate, bypass, tail, trimTail });
+      return await mudRender({ module, values: params, bpm, buffer, rate, bypass, tail, trimTail });
     } finally {
       rendering = false;
       save.disabled = busy;
@@ -544,12 +544,12 @@
 
   // Only the headless snapshot runner requests a deterministic replay.
   // Share the selected file without another decode or live audio device.
-  if (window.__waveUITest?.replay) {
-    window.__waveUITest.playerSource = async () => {
+  if (window.__mudUITest?.replay) {
+    window.__mudUITest.playerSource = async () => {
       module ||= await WebAssembly.compile(decode('wasm'));
       return {
         buffer: clip.buffer, rate: clip.rate,
-        engine: new WaveEngine({module, values, bypass: dry, spectrum: true, bpm}, clip.rate, () => {}),
+        engine: new MUDEngine({module, values, bypass: dry, spectrum: true, bpm}, clip.rate, () => {}),
         seek(seconds) { replayTime = seconds; position(seconds); notify(); }
       };
     };
@@ -557,7 +557,7 @@
 
   // A separate transport document can control playback without depending
   // on the generated controls, the worklet protocol or WebAssembly memory.
-  window.WavePlayer = Object.freeze({
+  window.MUDPlayer = Object.freeze({
     loops, get state() { return current(); },
     subscribe(callback) {
       callback(current());
@@ -580,23 +580,23 @@
   window.addEventListener('load', () => {
     try {
       const editor = get('editor').contentWindow;
-      const api = editor.Wave;
+      const api = editor.MUD;
       acceptDrop(window);
       acceptDrop(editor);
       const strip = get('transport');
       if (strip) acceptDrop(strip.contentWindow);
-      // Previously emitted editor.html files carried the transport on Wave.
-      const adapter = editor[Symbol.for('wave.host')] ?? api;
+      // Previously emitted editor.html files carried the transport on MUD.
+      const adapter = editor[Symbol.for('mud.host')] ?? api;
       if (typeof adapter?.receive !== 'function' || typeof api?.subscribe !== 'function' ||
           api.params.length !== ids.length ||
           ids.some((id, i) => api.params[i].id !== id)) {
         throw new Error('Editor and metadata disagree. Re-emit the plugin.');
       }
-      window.Wave = wave = api;
+      window.MUD = mud = api;
       host = adapter;
       host.receive({bpm});
-      wave.subscribe(parameters);
-      editor.addEventListener('wave-spectrum', event => {
+      mud.subscribe(parameters);
+      editor.addEventListener('mud-spectrum', event => {
         if (playing) setSpectrum(event.detail === true);
       });
       demo = embeddedLoop();

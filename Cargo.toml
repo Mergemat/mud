@@ -1,13 +1,13 @@
 [package]
-name = "wave-lang"
+name = "mud-lang"
 version = "0.1.0"
 edition = "2024"
-default-run = "wave"
+default-run = "mud"
 [lib]
-name = "wave"
+name = "mud"
 path = "src/lib.rs"
 [[bin]]
-name = "wave"
+name = "mud"
 path = "src/main.rs"
 
 [dependencies]

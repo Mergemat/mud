@@ -7,7 +7,7 @@
     const message = String(reason?.message || reason);
     const file = details.file || reason?.sourceURL;
     const line = details.line || reason?.line, column = details.column || reason?.column;
-    if (file && file === window.__waveUITest?.scriptURL) {
+    if (file && file === window.__mudUITest?.scriptURL) {
       details = { inTest: true, line: line - 1, column };
     } else if (typeof file === "string" && !file.startsWith("user-script:")) {
       details = { file, line, column };
@@ -32,7 +32,7 @@
         const parts = method === "error" ? args : args.slice(1);
         const reason = parts.length === 1 && parts[0] instanceof Error
           ? parts[0] : new Error(parts.map(String).join(" ") || "console." + method);
-        record("UI_CONSOLE", reason, { caller: window.__waveUITest?.scriptURL });
+        record("UI_CONSOLE", reason, { caller: window.__mudUITest?.scriptURL });
       }
       original(...args);
     };
@@ -83,11 +83,11 @@
     const style = getComputedStyle(el);
     const hidden = !box.width || !box.height || style.visibility !== "visible";
     const disabled = el.matches(":disabled") || !!ancestor(el, '[inert],[aria-disabled="true"]');
-    const owner = ancestor(el, "[data-param],[data-wave-param]")?.dataset;
-    const byId = el.id && Object.hasOwn(window.Wave?.values || {}, el.id);
+    const owner = ancestor(el, "[data-param],[data-mud-param]")?.dataset;
+    const byId = el.id && Object.hasOwn(window.MUD?.values || {}, el.id);
     return {
       tag: el.localName, id: el.id, role, label: label(el, role),
-      param: owner?.param || owner?.waveParam || (byId && el.id) || el.getAttribute("name") || null,
+      param: owner?.param || owner?.mudParam || (byId && el.id) || el.getAttribute("name") || null,
       value: el.getAttribute("aria-valuenow") ?? el.value ?? null,
       valueText: el.getAttribute("aria-valuetext"),
       min: el.getAttribute("aria-valuemin") ?? el.getAttribute("min"),
@@ -122,7 +122,7 @@
     const root = document.documentElement;
     const { scrollWidth, scrollHeight } = document.scrollingElement || root;
     return {
-      name: window.Wave?.name, values: window.Wave?.values,
+      name: window.MUD?.name, values: window.MUD?.values,
       geometry: {
         width: innerWidth, height: innerHeight, devicePixelRatio,
         scrollWidth, scrollHeight, overflowX: scrollWidth > innerWidth, overflowY: scrollHeight > innerHeight,
@@ -145,15 +145,15 @@
   }
 
   async function run(changes, test, replay) {
-    const wave = window.Wave;
+    const mud = window.MUD;
     let script;
-    if (!Array.isArray(wave?.params) || !wave.values ||
-        ["begin", "set", "end", "subscribe"].some(key => typeof wave[key] !== "function")) {
-      record("UI_BRIDGE", "Expected window.Wave from ./wave ui");
+    if (!Array.isArray(mud?.params) || !mud.values ||
+        ["begin", "set", "end", "subscribe"].some(key => typeof mud[key] !== "function")) {
+      record("UI_BRIDGE", "Expected window.MUD from ./mud ui");
     } else {
       for (const change of changes) {
         const { id, value } = change;
-        const param = wave.params.find(p => p.id === id);
+        const param = mud.params.find(p => p.id === id);
         if (!param) record("UI_SET", `Unknown parameter '${id}'`);
         else if (param.choices) {
           const option = param.choices.find(c => c.label === value ||
@@ -161,7 +161,7 @@
           if (option) change.value = option.value;
           else record("UI_SET", "Unknown choice for " + id + ": " + value);
         } else if (!Number.isFinite(value)) record("UI_SET", "Expected a number for " + id);
-        // Wave's CLI validates actual values against the declared f32 range.
+        // MUD's CLI validates actual values against the declared f32 range.
         else if (Math.fround(value) < Math.fround(param.min) || Math.fround(value) > Math.fround(param.max))
           record("UI_SET", `${id}=${value} is outside [${param.min}, ${param.max}]`);
       }
@@ -169,15 +169,15 @@
     if (!errors.length) {
       try {
         for (const { id, value } of changes) {
-          wave.begin(id);
-          try { wave.set(id, value); }
-          finally { wave.end(id); }
+          mud.begin(id);
+          try { mud.set(id, value); }
+          finally { mud.end(id); }
         }
         await paint();
-        const capture = document.getElementById("wave-snapshot-audio");
+        const capture = document.getElementById("mud-snapshot-audio");
         if (capture?.type === "application/json") {
-          // Older self-contained editors expose their host transport on Wave.
-          const host = window[Symbol.for("wave.host")] ?? wave;
+          // Older self-contained editors expose their host transport on MUD.
+          const host = window[Symbol.for("mud.host")] ?? mud;
           if (typeof host.receive !== "function") throw new Error("This editor cannot replay host frames");
           for (const packet of JSON.parse(capture.textContent)) {
             host.receive(packet);
@@ -209,14 +209,14 @@
   }
   async function player(changes, seconds, history) {
     const editor = document.getElementById("editor")?.contentWindow;
-    const child = editor?.__waveUITest;
-    if (!child || !window.Wave || window.Wave !== editor.Wave || document.getElementById("play")?.disabled) {
-      record("UI_PLAYER", "Wave player did not initialize its embedded editor and loop");
+    const child = editor?.__mudUITest;
+    if (!child || !window.MUD || window.MUD !== editor.MUD || document.getElementById("play")?.disabled) {
+      record("UI_PLAYER", "MUD player did not initialize its embedded editor and loop");
       return JSON.stringify({ errors });
     }
     let checkpoint;
     const replay = history > 0 ? async () => {
-      checkpoint = await window.__waveUITest.replay(seconds, history);
+      checkpoint = await window.__mudUITest.replay(seconds, history);
     } : null;
     const report = JSON.parse(await child.run(changes, child.script, replay));
     if (checkpoint) {
@@ -224,7 +224,7 @@
       report.audio_updates = checkpoint.audio_updates;
     }
     report.errors.push(...errors);
-    const transport = document.getElementById('transport')?.contentWindow?.__waveUITest;
+    const transport = document.getElementById('transport')?.contentWindow?.__mudUITest;
     const {geometry, accessibility, controls} = inspect();
     report.player = {geometry, accessibility, controls};
     if (transport) {
@@ -256,8 +256,8 @@
         if (view.innerWidth && view.innerHeight && view.frameElement.getClientRects().length)
           await new Promise(resolve => view.requestAnimationFrame(resolve));
       }
-      const report = view.__waveUITest.inspect();
-      const found = window.__waveLayout(view);
+      const report = view.__mudUITest.inspect();
+      const found = window.__mudLayout(view);
       if (isPlayer && surface === 'editor') row.editor = {width: view.innerWidth, height: view.innerHeight};
       row.checked += found.checked;
       row.unlabeled += report.accessibility.unlabeled.length;
@@ -269,8 +269,8 @@
         }
       }
       add(found);
-      if (view.__waveUITest.canvas) {
-        const labels = view.__waveUITest.canvas();
+      if (view.__mudUITest.canvas) {
+        const labels = view.__mudUITest.canvas();
         row.canvas_labels = (row.canvas_labels || 0) + labels.checked;
         add(labels);
       }
@@ -279,8 +279,8 @@
       }
     }
     const failures = surfaces.flatMap(([surface,view]) =>
-      (view?.__waveUITest?.errors || []).map(error => ({ ...error, surface, width, height })));
+      (view?.__mudUITest?.errors || []).map(error => ({ ...error, surface, width, height })));
     return failures.length ? {errors:failures} : row;
   }
-  Object.defineProperty(window, "__waveUITest", { value: { run, player, errors, inspect, layout } });
+  Object.defineProperty(window, "__mudUITest", { value: { run, player, errors, inspect, layout } });
 })();

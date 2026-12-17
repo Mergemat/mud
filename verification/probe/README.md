@@ -1,18 +1,18 @@
 # Probe verification
 
-Use a native binary and Python 3. The test defaults to Lumen. Pass `--plugin /path/to/Other.wave` to check a different processor that preserves the test tone.
+Use a native binary and Python 3. The test defaults to Lumen. Pass `--plugin /path/to/Other.mud` to check a different processor that preserves the test tone.
 
 ```sh
 export CARGO_TARGET_DIR="$PWD/.tools/batchperf/target"
-cargo build --locked --release --bin wave
-python3 -B verification/probe/check.py --wave "$CARGO_TARGET_DIR/release/wave"
+cargo build --locked --release --bin mud
+python3 -B verification/probe/check.py --mud "$CARGO_TARGET_DIR/release/mud"
 cargo test --locked --test probe
 ```
 
 The equivalent single-tone measurement is
 
 ```sh
-"$CARGO_TARGET_DIR/release/wave" probe examples/Lumen.wave \
+"$CARGO_TARGET_DIR/release/mud" probe examples/Lumen.mud \
   --hz 5100 --db=-1.12 --rate 44100,48000,96000,192000 \
   --window 0.003..0.015,0.5..0.58 --json --full
 ```
@@ -32,7 +32,7 @@ Up to 16 distinct rates, 16 windows, 64 frequencies and 1,024 total result rows 
 On macOS with Python, NumPy and SciPy installed, run
 
 ```sh
-python3 verification/probe/display.py --wave wave > reports/display.json
+python3 verification/probe/display.py --mud mud > reports/display.json
 ```
 
 The [recorded run](../../reports/display.json) checks Lumen at 44.1, 48,

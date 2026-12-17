@@ -2,13 +2,13 @@
 
 Use a single impulse to see **when** a processor responds, which channel
 carries each repeat and how much energy remains. Start with the
-[Parallax delay](../examples/Parallax.wave) and give the tail room to finish.
+[Parallax delay](../examples/Parallax.mud) and give the tail room to finish.
 Use fresh output paths.
 
 ```sh
-./wave render examples/Parallax.wave --signal impulse --rate 48000 --seconds 10 --set time=250 --set drift=0 --set feedback=0.5 --out out/echo.wav
-./wave decay out/echo.wav --plot out/echo.png
-./wave decay out/echo.wav --json --full --fields regular_spacing_ms,events.1,events.2,crossings.db60,warnings
+./mud render examples/Parallax.mud --signal impulse --rate 48000 --seconds 10 --set time=250 --set drift=0 --set feedback=0.5 --out out/echo.wav
+./mud decay out/echo.wav --plot out/echo.png
+./mud decay out/echo.wav --json --full --fields regular_spacing_ms,events.1,events.2,crossings.db60,warnings
 ```
 
 This render includes the dry impulse at frame 0. The next two peaks are at
@@ -66,7 +66,7 @@ own peaks, so interpret these events in light of the input.
 
 ### Measured energy crossings
 
-For each frame the stereo power is `P[i] = (L[i]² + R[i]²) / 2`. Wave
+For each frame the stereo power is `P[i] = (L[i]² + R[i]²) / 2`. MUD
 accumulates it backwards in double precision. At frame `k`, the remaining
 energy ratio includes that frame and all subsequent frames.
 
@@ -76,7 +76,7 @@ remaining_db[k] = 10 log10(E[k])
 ```
 
 `crossings` contains `db6`, `db12`, `db20`, `db30`, `db40`, `db60` and
-`db80`. For each drop, Wave finds the first captured frame at or below the
+`db80`. For each drop, MUD finds the first captured frame at or below the
 threshold. The row records `frame`, `time_s`, `elapsed_s`, `elapsed_ms` and
 the actual `remaining_db`. When the remaining energy is exactly zero, the
 row still has its time and `remaining_db` is null. A missing crossing is a
@@ -113,7 +113,7 @@ It is a heuristic. Extend the render and check whether the late crossings
 and last events stay put. A recording can end in silence between two
 echoes, so silence alone cannot prove the response is complete.
 
-Run `cargo test --locked --bin wave decay` to verify the finite exponential
+Run `cargo test --locked --bin mud decay` to verify the finite exponential
 reference, stereo echo train, thresholds, silence, quiet floor, event
 selection and invalid inputs.
 
@@ -122,8 +122,8 @@ selection and invalid inputs.
 An effect that spreads an impulse can create hundreds of local maxima. For a 410 ms effect, start the first interval at 400 ms to include 10 ms before the nominal echo.
 
 ```sh
-wave decay wet.wav --period-ms 410 --start-ms 400 --plot repeats.png --save repeats.json
-wave decay wet.wav --period-ms 410 --start-ms 400 --fields periods.0.crest_db,periods.4.centroid_hz
+mud decay wet.wav --period-ms 410 --start-ms 400 --plot repeats.png --save repeats.json
+mud decay wet.wav --period-ms 410 --start-ms 400 --fields periods.0.crest_db,periods.4.centroid_hz
 ```
 
 Each interval uses all recorded samples from its start up to the next boundary, excluding that boundary. Absolute boundaries round to the nearest sample, ties later, so timing does not drift. The last interval can be partial. Use up to 1024 intervals. Silence and one-sided audio keep their exact positions.
@@ -132,4 +132,4 @@ Each interval uses all recorded samples from its start up to the next boundary, 
 - `rms_dbfs`, `peak_dbfs`, `crest_db`, `balance_db` (right RMS minus left in dB) and `centroid_hz` use the same conventions as `analyze`. Undefined ratios are null. The compact balance column gives L or R for a single active channel.
 - `step_db` is RMS change since the previous complete interval. It is null on the first, on a partial interval or across silence. It describes the captured sound and can include echoes from several taps.
 - `--plot` adds time-aligned stereo balance, crest and centroid curves. Markers sit at interval midpoints. Triangles identify unilateral audio. A hollow point marks a partial interval. The graph hides intervals more than 90 dB below the strongest interval. Raw measurements remain in `periods`.
-- Compact output shows up to eight intervals. `--save` writes all rows and peak events. With `wave mcp --all-tools`, `wave_decay` accepts `period_ms` and `start_ms`.
+- Compact output shows up to eight intervals. `--save` writes all rows and peak events. With `mud mcp --all-tools`, `mud_decay` accepts `period_ms` and `start_ms`.

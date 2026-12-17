@@ -67,14 +67,14 @@ async function test() {
     ['observe', 'storage.type'], ['wet', 'variable.other.definition'],
     ['.24', 'constant.numeric'], ['s', 'keyword.other.unit'], ['..', 'keyword.operator'],
     ['900', 'constant.numeric'], ['3e-3', 'constant.numeric'], ['ms', 'storage.type.primitive'],
-    ['scale', 'entity.name.function.wave'], ['scale', 'entity.name.function.call'],
+    ['scale', 'entity.name.function.mud'], ['scale', 'entity.name.function.call'],
     ['gain', 'support.function.builtin'], ['// input', 'comment'], ['ui//test.html', 'string'],
     ['spectral', 'keyword.control'], ['2048', 'constant.numeric'], ['// } mask', 'comment'],
     ['oversample', 'keyword.control'], ['4', 'constant.numeric'], ['bpm', 'variable.parameter'],
     ['beat', 'variable.other.definition'], ['beat', 'variable.language'], ['bpm', 'variable.language'],
     ['hasTempo', 'variable.language'],
     ['binReal', 'entity.name.function.call'], ['frequency', 'variable.other.definition'],
-    ['linked', 'entity.name.function.wave'], ['otherBinMag', 'entity.name.function.call'],
+    ['linked', 'entity.name.function.mud'], ['otherBinMag', 'entity.name.function.call'],
     ...['bin', 'hop', 'frequency', 'resolution', 'magnitude', 'real', 'imag', 'otherMagnitude',
       'otherReal', 'otherImag', 'mask', 'realOut', 'imagOut'].map(k => [k, 'variable.language']),
     ...['atan2', 'binMag', 'binReal', 'binImag', 'otherBinMag', 'otherBinReal', 'otherBinImag']
@@ -84,13 +84,13 @@ async function test() {
       'Expected ' + scope + ' on ' + word);
   }
   assert.equal(tokens.filter(([word, kind]) => word === 'gain' && kind.startsWith('support.')).length, 1);
-  assert.equal(tokens.filter(([word, kind]) => word === 'frequency' && kind === 'variable.language.wave').length, 1);
+  assert.equal(tokens.filter(([word, kind]) => word === 'frequency' && kind === 'variable.language.mud').length, 1);
   assert.equal(tokens.filter(([word, kind]) => word === 'binReal' && kind.startsWith('support.')).length, 1);
-  const mapping = manifest.contributes.semanticTokenScopes.find(m => m.language === 'wave').scopes;
-  assert.deepEqual(mapping['variable.readonly.defaultLibrary'], ['variable.language.wave']);
-  assert.deepEqual(mapping['function.defaultLibrary'], ['support.function.builtin.wave']);
+  const mapping = manifest.contributes.semanticTokenScopes.find(m => m.language === 'mud').scopes;
+  assert.deepEqual(mapping['variable.readonly.defaultLibrary'], ['variable.language.mud']);
+  assert.deepEqual(mapping['function.defaultLibrary'], ['support.function.builtin.mud']);
   registry.dispose();
-  console.log('Wave TextMate grammar passed');
+  console.log('MUD TextMate grammar passed');
 }
 
 test().catch(error => {

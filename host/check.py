@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate packaged Wave effects in separate, process-local macOS hosts."""
+"""Validate packaged MUD effects in separate, process-local macOS hosts."""
 import argparse
 import hashlib
 import json
@@ -27,17 +27,17 @@ def ensure(condition, message):
 
 def probe(editor=False):
     """Publish just the helper executable. Embedded sources may live in a new
-    temporary directory on every invocation of the installed Wave command."""
+    temporary directory on every invocation of the installed MUD command."""
     src = HERE / "validate"
     sources = [src / "CMakeLists.txt", src / "Probe.h", src / "Probe.cpp"]
     if editor:
         sources.append(src / "Editor.mm")
-    ensure((JUCE / "CMakeLists.txt").is_file(), "Missing JUCE. Run wave setup first.")
+    ensure((JUCE / "CMakeLists.txt").is_file(), "Missing JUCE. Run mud setup first.")
     key = hashlib.sha256(platform.machine().encode())
     for path in (*sources, JUCE / "CMakeLists.txt", JUCE / "modules/juce_core/system/juce_StandardHeader.h"):
         key.update(path.read_bytes())
     key.update(os.fsencode(JUCE.resolve()))
-    cache = TOOLS / "wave-validator"
+    cache = TOOLS / "mud-validator"
     cache.mkdir(exist_ok=True, parents=True)
     dest = cache / (("editor-" if editor else "probe-") + key.hexdigest()[:24])
     with locked(dest.with_suffix(".lock")):
@@ -46,24 +46,24 @@ def probe(editor=False):
         env = dict(os.environ, PATH=str(TOOLS / "py/bin") + os.pathsep + os.environ["PATH"])
         cmake = shutil.which("cmake", path=env["PATH"])
         ninja = shutil.which("ninja", path=env["PATH"])
-        ensure(cmake and ninja, "Missing CMake or Ninja. Run wave setup first.")
+        ensure(cmake and ninja, "Missing CMake or Ninja. Run mud setup first.")
         with tempfile.TemporaryDirectory(prefix="compile-", dir=cache) as tmp:
             output = Path(tmp) / "probe"
             log = dest.with_suffix(".log")
             with log.open("wb") as stream:
                 for argv in ([cmake, "-S", src, "-B", output, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
                               "-DCMAKE_OSX_DEPLOYMENT_TARGET=12.0", f"-DCMAKE_MAKE_PROGRAM={ninja}",
-                              f"-DJUCE_DIR={JUCE}", f"-DWAVE_PROBE_EDITOR={'ON' if editor else 'OFF'}"],
-                             [cmake, "--build", output, "--parallel", os.environ.get("WAVE_JOBS", "4")]):
+                              f"-DJUCE_DIR={JUCE}", f"-DMUD_PROBE_EDITOR={'ON' if editor else 'OFF'}"],
+                             [cmake, "--build", output, "--parallel", os.environ.get("MUD_JOBS", "4")]):
                     child = subprocess.run(argv, env=env, stdout=stream, stderr=subprocess.STDOUT, timeout=600)
                     ensure(child.returncode == 0, f"Could not compile the validation host. See {log}")
-            os.replace(output / "wave-probe", dest)
+            os.replace(output / "mud-probe", dest)
     return dest, True
 
 
 def product(out, fmt, name, code, identity, midi=False):
     bundle = out / f"{name}.{'vst3' if fmt == 'vst3' else 'component'}"
-    ensure(bundle.is_dir() and not bundle.is_symlink(), f"Missing packaged {bundle.name}. Run wave build first.")
+    ensure(bundle.is_dir() and not bundle.is_symlink(), f"Missing packaged {bundle.name}. Run mud build first.")
     contents = bundle / "Contents"
     exe = contents / "MacOS" / name
     info = plistlib.loads((contents / "Info.plist").read_bytes())
@@ -73,7 +73,7 @@ def product(out, fmt, name, code, identity, midi=False):
     signed = subprocess.run(["/usr/bin/codesign", "--verify", "--strict", bundle],
                             capture_output=True, timeout=20)
     ensure(signed.returncode == 0, f"{bundle.name} failed signature verification. Rebuild the effect.")
-    vendor = identity.get("vendor", "Wave")
+    vendor = identity.get("vendor", "MUD")
     receipt = bundle / RECEIPT
     checked = False
     if receipt.exists():
@@ -81,7 +81,7 @@ def product(out, fmt, name, code, identity, midi=False):
         ensure(isinstance(saved, dict) and saved.get("version") == 1 and
                all(re.fullmatch(r"[0-9a-f]{64}", str(saved.get(k))) for _, k in HEADERS),
                f"Invalid receipt in {bundle.name}")
-        ensure(saved.get("vendor", "Wave") == vendor, f"Stale vendor in {bundle.name}. Rebuild the effect.")
+        ensure(saved.get("vendor", "MUD") == vendor, f"Stale vendor in {bundle.name}. Rebuild the effect.")
         for key, kind in (("kernel_hash", "DSP"), ("kernel_sha256", "DSP"), ("editor_hash", "editor"),
                           ("plugin_sha256", "parameters or editor")):
             if key in saved and key in identity:
@@ -112,7 +112,7 @@ def check_exports(binary, factory):
     expected = {"_" + factory} if factory else {"_GetPluginFactory", "_bundleEntry", "_bundleExit"}
     result = subprocess.run(["/usr/bin/nm", "-gUj", binary], text=True, capture_output=True, timeout=20)
     ensure(result.returncode == 0 and set(result.stdout.splitlines()) == expected,
-           "Unexpected plugin exports. Rebuild with wave build before checking the editor.")
+           "Unexpected plugin exports. Rebuild with mud build before checking the editor.")
 
 
 def run_host(exe, fmt, job):
@@ -138,11 +138,11 @@ def check(args):
     meta = json.loads(args.metadata.read_text())
     name, code = meta["name"], meta["code"]
     ensure(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", name) and re.fullmatch(r"[A-Z][a-zA-Z0-9]{3}", code),
-           "Invalid Wave product name or code")
+           "Invalid MUD product name or code")
     latency = meta["latency_samples"]
     params = meta["params"]
     ensure(isinstance(params, list) and len(params) <= 256 and isinstance(latency, int) and 0 <= latency <= 8448,
-           "Invalid Wave parameters or latency")
+           "Invalid MUD parameters or latency")
     bpm = getattr(args, "bpm", 120.0)
     ensure(1 <= bpm <= 1000, "Expected 1..1000 BPM")
     job = dict(name=name, code=code, params=params, midi=bool(meta.get("midi")), sidechain=bool(meta.get("sidechain")), latency_samples=latency, bpm=bpm)
@@ -159,7 +159,7 @@ def check(args):
     out = args.out.resolve()
     for ext in ("vst3", "component"):
         bundle = out / f"{name}.{ext}"
-        ensure(bundle.is_dir() and not bundle.is_symlink(), f"Missing packaged {bundle.name}. Run wave build first.")
+        ensure(bundle.is_dir() and not bundle.is_symlink(), f"Missing packaged {bundle.name}. Run mud build first.")
     probe_path, built = probe(bool(editor))
     report = dict(name=name, code=code, bpm=bpm, latency_samples=latency, rate=48000, block=128, frames=24000,
                   parameters=len(params), reference=bool(args.input), compiled_probe=built)
@@ -186,7 +186,7 @@ def main():
     try:
         print(json.dumps(check(parser.parse_args()), allow_nan=False, separators=(",", ":")))
     except (OSError, ValueError, TypeError, KeyError, plistlib.InvalidFileException, subprocess.SubprocessError) as e:
-        sys.exit(f"Wave validation failed: {e}")
+        sys.exit(f"MUD validation failed: {e}")
 
 
 if __name__ == "__main__":

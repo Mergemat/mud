@@ -4,13 +4,13 @@
 (() => {
   'use strict';
   if (window !== top) return;
-  const harness = window.__waveUITest;
+  const harness = window.__mudUITest;
   harness.replay = async (seconds = null, history = 0.2) => {
     const editor = document.getElementById('editor')?.contentWindow;
-    const host = editor?.[Symbol.for('wave.host')];
-    const state = window.WavePlayer?.state;
+    const host = editor?.[Symbol.for('mud.host')];
+    const state = window.MUDPlayer?.state;
     if (!harness.playerSource || !host?.receive || !state?.ready)
-      throw Error('This player cannot replay audio. Rebuild it with wave web.');
+      throw Error('This player cannot replay audio. Rebuild it with mud web.');
     if (state.playing || state.busy) throw Error('Timed snapshots need an idle player.');
     if (!Number.isFinite(history) || history <= 0 || history > 6)
       throw Error('History must be greater than zero and at most 6 seconds.');
@@ -25,7 +25,7 @@
     if (!Number.isInteger(rate) || rate < 8000 || rate > 192000 ||
         !Number.isInteger(latency) || latency < 0 || latency > 8448 ||
         buffer.numberOfChannels > 2 || ring?.data?.length !== 4 * n)
-      throw Error('Unsupported snapshot audio format. Rebuild the player with wave web.');
+      throw Error('Unsupported snapshot audio format. Rebuild the player with mud web.');
 
     // Match audio::nearest_frame, including a time exactly on the midpoint.
     const lower = Math.floor(seconds * rate);

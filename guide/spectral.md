@@ -1,10 +1,10 @@
-# Wave spectral
+# MUD spectral
 
 ## FFT example
 
 Use one `spectral N` block in place of `process` for analysis, per-bin computation and resynthesis. Choose a power of two from 128 through 8192. A complete example follows.
 
-```wave
+```mud
 plugin Window "Wwin" {
     param cutoff: Hz = 4000Hz in 100Hz..18000Hz smooth 25ms;
     state weight = 1;
@@ -18,11 +18,11 @@ plugin Window "Wwin" {
 
 ## Hop and latency
 
-Wave advances by N/4 samples, using Hann windows for analysis and synthesis. Every state is independent per channel and bin. Parameters use the value at the end of each analysis frame. The first frame includes leading silence. Native hosts normally receive N samples of latency. For aligned WAVs use `wave render FILE --align` or `wave audition FILE`. At 48 kHz, 2048 samples add 42.67 ms.
+MUD advances by N/4 samples, using Hann windows for analysis and synthesis. Every state is independent per channel and bin. Parameters use the value at the end of each analysis frame. The first frame includes leading silence. Native hosts normally receive N samples of latency. For aligned WAVs use `mud render FILE --align` or `mud audition FILE`. At 48 kHz, 2048 samples add 42.67 ms.
 
 ## Spread
 
-If a large FFT overruns short host buffers, try `spectral 8192 spread { mask = 1; }`. The optional `spread` keyword divides the work across nine points on the same audio thread. The spectrum and controls are still taken at the original hop. This adds `8 × max(1, N/256)` samples. For 8192 points that means 8448 total, an extra 1.33 ms at 192 kHz. Check both `wave inspect FILE --fields fft_size,latency_samples` and `wave bench FILE --rate 192000 --block 16 --iterations 65536`. Compare `p999_budget_pct`, `max_budget_pct` and `deadline_misses`. At 192 kHz with 32 frames you have 166.67 µs for the entire graph. The measured kernel occupies only part of that. Mean CPU alone can hide bursts.
+If a large FFT overruns short host buffers, try `spectral 8192 spread { mask = 1; }`. The optional `spread` keyword divides the work across nine points on the same audio thread. The spectrum and controls are still taken at the original hop. This adds `8 × max(1, N/256)` samples. For 8192 points that means 8448 total, an extra 1.33 ms at 192 kHz. Check both `mud inspect FILE --fields fft_size,latency_samples` and `mud bench FILE --rate 192000 --block 16 --iterations 65536`. Compare `p999_budget_pct`, `max_budget_pct` and `deadline_misses`. At 192 kHz with 32 frames you have 166.67 µs for the entire graph. The measured kernel occupies only part of that. Mean CPU alone can hide bursts.
 
 ## Complex bins
 
@@ -35,11 +35,11 @@ If a large FFT overruns short host buffers, try `spectral 8192 spread { mask = 1
 - Assign a linear `mask` once to preserve phase for positive gains. For complex processing assign `realOut` and `imagOut` once each. Imaginary outputs at DC and Nyquist are discarded. The engine reconstructs the conjugate bins.
 - `state` stores up to 64 scalars per bin. Time-domain buffers, oscillators and sample taps require a sample processor. Pure functions, unit rules and finite-state checks apply to both modes.
 
-Measure a known tone with `wave render FILE --align --signal sine --freq 6000 --out tone.wav`, then `wave spectrum tone.wav --hz 6000`. One impulse cannot characterize a level-dependent mask.
+Measure a known tone with `mud render FILE --align --signal sine --freq 6000 --out tone.wav`, then `mud spectrum tone.wav --hz 6000`. One impulse cannot characterize a level-dependent mask.
 
 ## Bin helpers
 
-```wave
+```mud
 fn linked(k: Float) -> Float {
     return max(binMag(k), otherBinMag(k));
 }

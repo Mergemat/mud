@@ -10,12 +10,12 @@
 #include <vector>
 using std::size_t;
 #include "settings.hpp"
-#define wave original
+#define mud original
 #include "baseline/kernel.hpp"
-#undef wave
-#define wave revised
+#undef mud
+#define mud revised
 #include "candidate/kernel.hpp"
-#undef wave
+#undef mud
 
 static_assert(original::Kernel::latencySamples == revised::Kernel::latencySamples);
 using Clock = std::chrono::steady_clock;

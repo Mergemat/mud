@@ -1,4 +1,4 @@
-"""Check two Wave compilers on identical, paired callbacks. See README.md."""
+"""Check two MUD compilers on identical, paired callbacks. See README.md."""
 
 import argparse
 from collections import defaultdict
@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 
 HERE = Path(__file__).resolve().parent
-CXX = os.environ.get("WAVE_CXX", "clang++")
+CXX = os.environ.get("MUD_CXX", "clang++")
 FLAGS = ["-std=c++17", "-O3", "-DNDEBUG", "-fno-math-errno",
          "-fno-trapping-math", "-ffp-contract=on"]
 
@@ -109,17 +109,17 @@ def summarize(records):
 
 
 def compare(name, source, args):
-    with tempfile.TemporaryDirectory(prefix="wave-controls-") as temp:
+    with tempfile.TemporaryDirectory(prefix="mud-controls-") as temp:
         d = Path(temp)
-        file = d / f"{name}.wave"
+        file = d / f"{name}.mud"
         if isinstance(source, Path):
             file = source
         else:
             file.write_text(source)
         kernels = {}
-        for version, wave in [("baseline", args.baseline), ("candidate", args.wave)]:
+        for version, mud in [("baseline", args.baseline), ("candidate", args.mud)]:
             out = d / version
-            subprocess.run([wave, "-q", "emit", file, "--out", out], check=True)
+            subprocess.run([mud, "-q", "emit", file, "--out", out], check=True)
             meta = json.loads((out / "metadata.json").read_text())
             kernels[version] = dict(hash=meta["kernel_hash"], bytes=(out / "kernel.hpp").stat().st_size)
             hdr = settings(meta["params"])
@@ -137,7 +137,7 @@ def compare(name, source, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", type=Path, required=True)
-    parser.add_argument("--wave", type=Path, required=True)
+    parser.add_argument("--mud", type=Path, required=True)
     parser.add_argument("--repeat", type=int, default=5)
     parser.add_argument("--iterations", type=int, default=4096)
     parser.add_argument("--with-lumen", action="store_true", help="also compare the musical Lumen patch")
@@ -146,13 +146,13 @@ def main():
         parser.error("use at least one repeat and at least 400 iterations")
     report = dict(platform=platform.system(), arch=platform.machine(),
                   baseline_sha256=hashlib.sha256(args.baseline.read_bytes()).hexdigest(),
-                  candidate_sha256=hashlib.sha256(args.wave.read_bytes()).hexdigest(),
+                  candidate_sha256=hashlib.sha256(args.mud.read_bytes()).hexdigest(),
                   compiler=subprocess.check_output([CXX, "--version"], text=True).splitlines()[0],
                   flags=FLAGS, repeats=args.repeat, units="nanoseconds per stereo callback")
     for name, patch in [("Bank", bank()), ("EQ", spectral(False)), ("Spread", spectral(True))]:
         report[name] = compare(name, patch, args)
     if args.with_lumen:
-        report["Lumen"] = compare("Lumen", HERE.parents[1] / "examples" / "Lumen.wave", args)
+        report["Lumen"] = compare("Lumen", HERE.parents[1] / "examples" / "Lumen.mud", args)
     print(json.dumps(report, indent=2))
 
 

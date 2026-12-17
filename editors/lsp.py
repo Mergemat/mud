@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Wave language server. LSP Content-Length frames in, JSON lines to wave serve."""
+"""MUD language server. LSP Content-Length frames in, JSON lines to mud serve."""
 
 import asyncio
 import json
@@ -8,7 +8,7 @@ import sys
 import traceback
 from pathlib import Path
 
-from wave_index import Document, Project, Text, file_path
+from mud_index import Document, Project, Text, file_path
 
 MAX_MESSAGE = 16 << 20
 CAPABILITIES = {
@@ -78,8 +78,8 @@ class Compiler:
     """One persistent service, with exactly one in-flight inspect request."""
 
     def __init__(self):
-        launcher = Path(__file__).resolve().parent.parent / "wave"
-        self.command = os.environ.get("WAVE_BIN") or (str(launcher) if launcher.is_file() else "wave")
+        launcher = Path(__file__).resolve().parent.parent / "mud"
+        self.command = os.environ.get("MUD_BIN") or (str(launcher) if launcher.is_file() else "mud")
         self.process = None
         self.serial = 0
 
@@ -106,17 +106,17 @@ class Compiler:
         await proc.stdin.drain()
         line = await proc.stdout.readline()
         if not line:
-            raise ConnectionError("wave serve exited without a response")
+            raise ConnectionError("mud serve exited without a response")
         reply = json.loads(line)
         if not isinstance(reply, dict) or reply.get("id") != self.serial:
-            raise ValueError("Unexpected response from wave serve")
+            raise ValueError("Unexpected response from mud serve")
         if isinstance(reply.get("result"), dict):
             return reply["result"], None
         error = reply.get("error", {})
         data = error.get("data")
         if isinstance(data, dict) and "message" in data and "line" in data:
             return None, data
-        raise ValueError(error.get("message", "Invalid wave serve response"))
+        raise ValueError(error.get("message", "Invalid mud serve response"))
 
 
 def changed_document(doc, version, changes):
@@ -233,9 +233,9 @@ class Server:
             except Exception as exc:
                 await self.compiler.close()
                 why = "timed out" if isinstance(exc, asyncio.TimeoutError) else str(exc)
-                diagnostic = (uri, {"range": root.span(0, 0), "severity": 2, "source": "wave-lsp",
-                                    "code": "SERVICE", "message": f"Cannot inspect with wave serve ({why}). "
-                                    "Check WAVE_BIN or restart the Wave language server."})
+                diagnostic = (uri, {"range": root.span(0, 0), "severity": 2, "source": "mud-lsp",
+                                    "code": "SERVICE", "message": f"Cannot inspect with mud serve ({why}). "
+                                    "Check MUD_BIN or restart the MUD language server."})
                 print(diagnostic[1]["message"], file=sys.stderr, flush=True)
             if self.projects.get(uri) is not project or self.shutdown:
                 continue
@@ -369,7 +369,7 @@ class Server:
             self.snippets = completion.get("snippetSupport", False)
             self.initialized = True
             send(id=rid, result={"capabilities": CAPABILITIES,
-                                 "serverInfo": {"name": "Wave", "version": "0.1.0"}})
+                                 "serverInfo": {"name": "MUD", "version": "0.1.0"}})
         elif not self.initialized:
             fail(rid, -32002, "Server not initialized")
         elif method == "initialize":

@@ -6,16 +6,16 @@
 
 // Offline host shell. Never ordered onto a screen, never key, never active.
 // Visibility is reported to WebKit only for the embedded drawing surface.
-@interface WaveProbePanel : NSWindow
+@interface MUDProbePanel : NSWindow
 @end
-@implementation WaveProbePanel
+@implementation MUDProbePanel
 - (BOOL)isVisible { return YES; }
 - (BOOL)canBecomeKeyWindow { return NO; }
 - (BOOL)canBecomeMainWindow { return NO; }
 - (NSWindowOcclusionState)occlusionState { return NSWindowOcclusionStateVisible; }
 @end
 
-namespace wave::probe {
+namespace mud::probe {
 template<typename Test>
 void until(Test done, const String& what, double seconds = 3.0) {
     const auto started = Clock::now();
@@ -58,7 +58,7 @@ struct Inspector {
         require(instance.hasEditor(), "The packaged product has no editor");
         editor.reset(instance.createEditorAndMakeActive());
         require(editor != nullptr, "The packaged editor could not be created");
-        panel = [[[WaveProbePanel alloc] initWithContentRect:NSMakeRect(0, 0, 900, 560)
+        panel = [[[MUDProbePanel alloc] initWithContentRect:NSMakeRect(0, 0, 900, 560)
             styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO] autorelease];
         [panel setReleasedWhenClosed:NO];
         editor->addToDesktop(ComponentPeer::windowIsTemporary | ComponentPeer::windowIgnoresKeyPresses
@@ -69,8 +69,8 @@ struct Inspector {
         [view setAllMediaPlaybackSuspended:YES completionHandler:^{ suspended = true; }];
         until(^bool { return suspended; }, "Could not suspend editor media");
         until([&] {
-            return !view.loading && eval("document.readyState === 'complete' && window.Wave?.native === true") == "1";
-        }, "No public native Wave API in packaged editor", 8.0);
+            return !view.loading && eval("document.readyState === 'complete' && window.MUD?.native === true") == "1";
+        }, "No public native MUD API in packaged editor", 8.0);
         require(!panel.keyWindow && !panel.mainWindow, "Unexpected interactive editor window");
         watch(job);
     }
@@ -83,7 +83,7 @@ struct Inspector {
     }
     String eval(const String& source) { return evaluate(view, source); }
     void watch(const var& job) {
-        const auto model = JSON::parse(eval("JSON.stringify({name: Wave.name, params: Wave.params.map(p => p.id)})"));
+        const auto model = JSON::parse(eval("JSON.stringify({name: MUD.name, params: MUD.params.map(p => p.id)})"));
         auto* ids = model["params"].getArray();
         auto* params = job["params"].getArray();
         require(model["name"] == job["name"] && ids && params && ids->size() == params->size(),
@@ -91,22 +91,22 @@ struct Inspector {
         for (int i = 0; i < ids->size(); ++i)
             require((*ids)[i] == (*params)[i]["id"], "Unexpected editor parameter ID");
         eval(R"JS((() => {
-            const q = window.__waveProductQA = { audioCount:0, spectrumCount:0 };
-            q.off = Wave.subscribe(({values,scope,peak,tempo}) => {
+            const q = window.__mudProductQA = { audioCount:0, spectrumCount:0 };
+            q.off = MUD.subscribe(({values,scope,peak,tempo}) => {
                 q.values = { ...values };
                 q.scope = scope;
                 q.peak = peak;
                 q.tempo = tempo;
             });
-            q.offAudio = Wave.onAudio(frame => {
+            q.offAudio = MUD.onAudio(frame => {
                 if (!frame.stopped) { q.audio = frame; q.audioCount++; }
             });
-            q.offSpectrum = Wave.onSpectrum(frame => {
+            q.offSpectrum = MUD.onSpectrum(frame => {
                 if (!frame.stopped) { q.spectrum = frame; q.spectrumCount++; }
             });
             return true;
         })())JS");
-        until([&] { return eval("__waveProductQA.scope.length === 256 && __waveProductQA.peak.length === 2") == "1"; },
+        until([&] { return eval("__mudProductQA.scope.length === 256 && __mudProductQA.peak.length === 2") == "1"; },
             "No initial subscription values in packaged editor");
     }
     // Each synthetic burst produces one fresh pair. Drain it before the next
@@ -114,24 +114,24 @@ struct Inspector {
     void waitForAnalysis() {
         const auto next = String(++received);
         until([&] {
-            return eval("__waveProductQA.audioCount >= " + next +
-                        " && __waveProductQA.spectrumCount >= " + next) == "1";
+            return eval("__mudProductQA.audioCount >= " + next +
+                        " && __mudProductQA.spectrumCount >= " + next) == "1";
         }, "Missing onAudio/onSpectrum callback pair " + next);
     }
     void waitValues(const String& key, double target, double range) {
         until([&] {
-            const auto source = "Math.abs(__waveProductQA.values[" + key + "] - (" + json(target) + ")) < "
+            const auto source = "Math.abs(__mudProductQA.values[" + key + "] - (" + json(target) + ")) < "
                                 + json(std::max(1e-10, range * 3e-5));
             return eval(source) == "1";
-        }, "Host automation was not reflected in Wave.values");
+        }, "Host automation was not reflected in MUD.values");
     }
     void closeSubscriptions() {
-        eval("__waveProductQA.offAudio(); __waveProductQA.offSpectrum(); __waveProductQA.off(); true");
+        eval("__mudProductQA.offAudio(); __mudProductQA.offSpectrum(); __mudProductQA.off(); true");
     }
     AudioPluginInstance& instance;
     int received = 0;
     std::unique_ptr<AudioProcessorEditor> editor;
-    WaveProbePanel* panel = nil;
+    MUDProbePanel* panel = nil;
     WKWebView* view = nil;
 };
 
@@ -165,7 +165,7 @@ double spectrumBin(Stereo channels, int bin) {
 void verifyHistory(Inspector& ui, const Buffer& dry, const Buffer& wet, int offset, int latency,
                    DynamicObject& report) {
     const auto data = JSON::parse(ui.eval(R"JS((() => {
-        const q = __waveProductQA, a = q.audio, s = q.spectrum;
+        const q = __mudProductQA, a = q.audio, s = q.spectrum;
         const lanes = [...a.input, ...a.output];
         const shape = a.rate === 48000 && s.rate === a.rate && s.fftSize === 4096 &&
             s.binHz === a.rate / 4096 && lanes.length === 4 &&
@@ -226,7 +226,7 @@ void inspectEditor(AudioPluginInstance& effect, AudioProcessorParameter* param,
         Buffer actual(dry);
         renderRange(effect, actual, 0, 8192);
         until([&] {
-            return ui.eval("__waveProductQA.tempo.hasTempo && Math.abs(__waveProductQA.tempo.bpm - "
+            return ui.eval("__mudProductQA.tempo.hasTempo && Math.abs(__mudProductQA.tempo.bpm - "
                 + json(job["bpm"]) + ") < 0.001") == "1";
         }, "No host tempo received in packaged editor");
         report.setProperty("tempo", true);
@@ -243,7 +243,7 @@ void inspectEditor(AudioPluginInstance& effect, AudioProcessorParameter* param,
         ui.waitForAnalysis();
         if (has) {
             Gestures observer(param);
-            ui.eval("Wave.begin(" + key + "); Wave.set(" + key + "," + json(editValue) + "); Wave.end(" + key + "); true");
+            ui.eval("MUD.begin(" + key + "); MUD.set(" + key + "," + json(editValue) + "); MUD.end(" + key + "); true");
             until([&] {
                 return observer.started == 1 && observer.ended == 1 && observer.changes > 0 &&
                        std::abs(observer.value.load() - editTarget) < 2e-5f &&
@@ -271,7 +271,7 @@ void inspectEditor(AudioPluginInstance& effect, AudioProcessorParameter* param,
                         "Warm bypass differs from latency-aligned input");
         ui.waitForAnalysis();
         require(ui.eval(R"JS((() => {
-            const {input,output}=__waveProductQA.audio;
+            const {input,output}=__mudProductQA.audio;
             return input.every((samples,ch) => samples.every((x,i)=>x===output[ch][i]));
         })())JS") == "1", "Bypass analysis is misaligned");
         checkBypass(effect, false, true);
@@ -279,17 +279,17 @@ void inspectEditor(AudioPluginInstance& effect, AudioProcessorParameter* param,
         // A second edit exercises the public batch API and persists a private
         // library value through real host serialization, independently of JS.
         if (has) {
-            ui.eval("Wave.apply(Object.fromEntries("
-                    "Wave.params.map((p,i)=>[p.id,i?p.max:" + json(hostValue) + "])),"
-                    "{session:{'wave.probe':{step:17}}}); true");
+            ui.eval("MUD.apply(Object.fromEntries("
+                    "MUD.params.map((p,i)=>[p.id,i?p.max:" + json(hostValue) + "])),"
+                    "{session:{'mud.probe':{step:17}}}); true");
             until([&] { return std::abs(param->getValue()-hostTarget)<2e-5f; },
                   "Batch was not delivered to the processor");
             effect.getStateInformation(saved);
-            ui.eval("Wave.session.set('wave.probe',null); Wave.apply({[" + key + "]:" + json(editValue) + "}); true");
+            ui.eval("MUD.session.set('mud.probe',null); MUD.apply({[" + key + "]:" + json(editValue) + "}); true");
             until([&] { return std::abs(param->getValue()-editTarget)<2e-5f; }, "Second batch failed");
             effect.setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
             ui.waitValues(key, hostValue, hi - lo);
-            until([&] { return ui.eval("Wave.session.get('wave.probe')?.step") == "17"; },
+            until([&] { return ui.eval("MUD.session.get('mud.probe')?.step") == "17"; },
                   "Session was not restored with the host state");
             report.setProperty("transactions",true);
         }
@@ -299,7 +299,7 @@ void inspectEditor(AudioPluginInstance& effect, AudioProcessorParameter* param,
         Inspector reopened(effect, job);
         if (has) {
             reopened.waitValues(key, hostValue, hi - lo);
-            require(reopened.eval("Wave.session.get('wave.probe')?.step") == "17",
+            require(reopened.eval("MUD.session.get('mud.probe')?.step") == "17",
                     "Session missing after editor reopen");
         }
         reopened.closeSubscriptions();
@@ -309,11 +309,11 @@ void inspectEditor(AudioPluginInstance& effect, AudioProcessorParameter* param,
     report.setProperty("ok", true);
     result.setProperty("editor", editorReport);
 }
-} // namespace wave::probe
+} // namespace mud::probe
 
 int main() {
     @autoreleasepool {
         [[NSApplication sharedApplication] setActivationPolicy:NSApplicationActivationPolicyProhibited];
-        return wave::probe::run();
+        return mud::probe::run();
     }
 }

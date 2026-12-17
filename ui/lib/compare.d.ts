@@ -1,5 +1,5 @@
 
-declare function WaveCompare(options?: {ids?: Iterable<WaveId>; key?: string}): Readonly<{
+declare function MUDCompare(options?: {ids?: Iterable<MUDId>; key?: string}): Readonly<{
   active: "A" | "B";
   copy(): void;
   select(side: "A" | "B"): boolean;

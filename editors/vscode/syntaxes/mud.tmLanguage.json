@@ -1,0 +1,66 @@
+{
+  "name": "MUD",
+  "scopeName": "source.mud",
+  "fileTypes": ["mud"],
+  "patterns": [
+    { "name": "comment.line.double-slash.mud", "match": "//.*$" },
+    {
+      "name": "string.quoted.double.mud",
+      "begin": "\"",
+      "end": "\"|$",
+      "patterns": [{ "name": "invalid.illegal.escape.mud", "match": "\\\\" }]
+    },
+    {
+      "match": "\\b(plugin)\\s+([A-Za-z_][A-Za-z_0-9]*)",
+      "captures": {
+        "1": { "name": "storage.type.plugin.mud" },
+        "2": { "name": "entity.name.type.mud" }
+      }
+    },
+    {
+      "match": "\\b(fn)\\s+([A-Za-z_][A-Za-z_0-9]*)",
+      "captures": {
+        "1": { "name": "storage.type.function.mud" },
+        "2": { "name": "entity.name.function.mud" }
+      }
+    },
+    {
+      "match": "\\b(param|state|buffer|let|observe)\\s+([A-Za-z_][A-Za-z_0-9]*)",
+      "captures": {
+        "1": { "name": "storage.type.mud" },
+        "2": { "name": "variable.other.definition.mud" }
+      }
+    },
+    {
+      "name": "meta.spectral.mud",
+      "begin": "\\b(spectral)\\b(?=\\s*(?:[0-9.]|\\{|//|$))",
+      "beginCaptures": { "1": { "name": "keyword.control.mud" } },
+      "end": "\\}",
+      "endCaptures": { "0": { "name": "punctuation.section.block.mud" } },
+      "patterns": [
+        { "name": "keyword.control.mud", "match": "\\bspread\\b(?=\\s*\\{)" },
+        { "name": "variable.language.mud", "match": "\\b(bin|frequency|resolution|hop|magnitude|real|imag|otherMagnitude|otherReal|otherImag|mask|realOut|imagOut)\\b" },
+        { "name": "support.function.builtin.mud", "match": "\\b(binMag|binReal|binImag|otherBinMag|otherBinReal|otherBinImag)(?=\\s*\\()" },
+        { "include": "$self" }
+      ]
+    },
+    { "name": "keyword.control.mud", "match": "\\b(plugin|param|state|buffer|fn|let|observe|process|oversample|offline|return|in|smooth|tail|view|include|script)\\b" },
+    { "name": "storage.type.primitive.mud", "match": "\\b(Float|Hz|ms|dB|Bool|Choice)\\b" },
+    { "name": "constant.language.mud", "match": "\\b(true|false|pi|tau)\\b" },
+    { "name": "variable.language.mud", "match": "\\b(input|other|sidechain|otherSidechain|channel|samplerate|output)\\b" },
+    { "name": "variable.language.mud", "match": "\\b(bpm|beat|hasTempo)\\b(?!\\s*[:(])" },
+    {
+      "match": "(?<!\\w)((?:[0-9]+(?:\\.(?!\\.)[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?)(Hz|ms|s|dB)?(?!\\w)",
+      "captures": {
+        "1": { "name": "constant.numeric.mud" },
+        "2": { "name": "keyword.other.unit.mud" }
+      }
+    },
+    { "name": "support.function.builtin.mud", "match": "\\b(read|write|gain|sin|cos|tan|atan|atan2|exp|exp2|sqrt|tanh|abs|min|max|clamp|lerp|pow|floor|ceil|round|fract|log|log2|log10|select|phasor|midiNote|midiCC)(?=\\s*\\()" },
+    { "name": "entity.name.function.call.mud", "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=\\s*\\()" },
+    { "name": "variable.parameter.mud", "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=\\s*:)" },
+    { "name": "keyword.operator.mud", "match": "\\.\\.|->|==|!=|<=|>=|&&|\\|\\||[-+*/%=<>!]" },
+    { "name": "punctuation.section.block.mud", "match": "[{}()]" },
+    { "name": "punctuation.separator.mud", "match": "[,:;]" }
+  ]
+}

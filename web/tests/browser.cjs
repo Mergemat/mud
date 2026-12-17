@@ -13,7 +13,7 @@ function legacyEditor() {
   const fixture = `<!doctype html><script>
     const handlers = new Set();
     let state = {values: {trim: 0}, peak: [0,0], scope: []};
-    window.Wave = {
+    window.MUD = {
       params: [{id: 'trim'}], values: state.values, spectrumActive: true,
       subscribe(fn) { handlers.add(fn); fn(state); return () => handlers.delete(fn); },
       receive(packet) {
@@ -93,20 +93,20 @@ async function test(browserName) {
       assert.equal(await page.evaluate(() => testAudio.outputs), 0, 'autoplay');
       await page.evaluate(legacy => {
         const editor = document.getElementById('editor').contentWindow;
-        if (window.Wave !== editor.Wave) throw Error('separate bridge');
-        const host = Object.getOwnPropertyDescriptor(editor, Symbol.for('wave.host'));
+        if (window.MUD !== editor.MUD) throw Error('separate bridge');
+        const host = Object.getOwnPropertyDescriptor(editor, Symbol.for('mud.host'));
         if (legacy) {
-          if (host || typeof Wave.receive !== 'function') throw Error('wrong legacy fixture');
+          if (host || typeof MUD.receive !== 'function') throw Error('wrong legacy fixture');
         } else {
           const keys = ['name','params','values','native','tempo','drag','begin','set','end','subscribe','onAudio','onSpectrum',
             'ready','capture','validate','apply','session','onEdit'];
-          if (Reflect.ownKeys(Wave).sort().join() !== keys.sort().join() || Wave.native || !Object.isFrozen(Wave))
-            throw Error('unexpected Wave API');
+          if (Reflect.ownKeys(MUD).sort().join() !== keys.sort().join() || MUD.native || !Object.isFrozen(MUD))
+            throw Error('unexpected MUD API');
           if (!host || host.enumerable || host.writable || host.configurable || !Object.isFrozen(host.value))
             throw Error('unexpected host adapter');
           testAudio.host = host.value;
         }
-        Wave.subscribe(({ peak, scope, tempo, analysis }) => {
+        MUD.subscribe(({ peak, scope, tempo, analysis }) => {
           testAudio.tempo = tempo;
           if (legacy) testAudio.legacy = analysis?.data?.length ?? null;
           testAudio.peak = Math.max(...peak);
@@ -134,8 +134,8 @@ async function test(browserName) {
       const knob = doc.body.appendChild(doc.createElement('div'));
       knob.id = 'interaction-check';
       knob.style.cssText = 'position:fixed;top:140px;left:150px;width:36px;height:36px;touch-action:none;z-index:999999';
-      Wave.begin('mix'); Wave.set('mix', 0.25); Wave.end('mix');
-      testAudio.detach = Wave.drag(knob,'mix',{pixels:200});
+      MUD.begin('mix'); MUD.set('mix', 0.25); MUD.end('mix');
+      testAudio.detach = MUD.drag(knob,'mix',{pixels:200});
       knob.addEventListener('gotpointercapture', () => { testAudio.captured = true; });
     });
     const box = await dial.boundingBox();
@@ -149,33 +149,33 @@ async function test(browserName) {
     await page.keyboard.up('Shift');
     await page.mouse.up();
     await page.mouse.move(x, y);
-    assert.ok(Math.abs(await page.evaluate(() => Wave.values.mix) - 0.54) < 0.005);
+    assert.ok(Math.abs(await page.evaluate(() => MUD.values.mix) - 0.54) < 0.005);
     await dial.press('Home');
-    assert.equal(await page.evaluate(() => Wave.values.mix), 0);
+    assert.equal(await page.evaluate(() => MUD.values.mix), 0);
     await dial.dblclick();
-    assert.equal(await page.evaluate(() => Wave.values.mix === Wave.params.find(p => p.id === 'mix').default), true);
+    assert.equal(await page.evaluate(() => MUD.values.mix === MUD.params.find(p => p.id === 'mix').default), true);
     await page.evaluate(() => {
       testAudio.detach();
       document.getElementById('editor').contentDocument.getElementById('interaction-check').remove();
     });
-    assert.deepEqual(await page.evaluate(() => Wave.tempo), { bpm: 120, hasTempo: false, beatMs: 500 });
+    assert.deepEqual(await page.evaluate(() => MUD.tempo), { bpm: 120, hasTempo: false, beatMs: 500 });
     await start();
     const mix = page.frameLocator('#editor').locator('#mix');
     await mix.press('End');
-    await page.waitForFunction(() => Wave.values.mix === 1);
+    await page.waitForFunction(() => MUD.values.mix === 1);
     await pause();
     const paused = await page.evaluate(() => testAudio.context.currentTime);
     await page.waitForTimeout(90);
     assert.equal(await page.evaluate(() => testAudio.context.currentTime), paused);
     await start();
     await page.waitForFunction(t => testAudio.context.currentTime > t + 0.1, paused);
-    assert.equal(await page.evaluate(() => Wave.values.mix), 1, 'meter overwrote the edit');
+    assert.equal(await page.evaluate(() => MUD.values.mix), 1, 'meter overwrote the edit');
     await pause();
 
     await open('Pulse');
     assert.deepEqual(await page.evaluate(() => testAudio.tempo), { bpm: 96, hasTempo: true, beatMs: 625 });
     await start();
-    assert.equal(await page.evaluate(() => testAudio.tempo === Wave.tempo), true);
+    assert.equal(await page.evaluate(() => testAudio.tempo === MUD.tempo), true);
     await pause();
 
     await open('Legacy');
@@ -193,11 +193,11 @@ async function test(browserName) {
       slider.value = -9;
       slider.dispatchEvent(new editor.Event('input'));
       testAudio.host.receive({ values: { trim: -3 } });
-      const before = Wave.values.trim;
+      const before = MUD.values.trim;
       slider.dispatchEvent(new editor.PointerEvent('pointercancel'));
       testAudio.host.receive({ values: { trim: -3 } });
-      const after = Wave.values.trim;
-      Wave.set('trim', 0);
+      const after = MUD.values.trim;
+      MUD.set('trim', 0);
       return [before, after];
     }), [-9, -3]);
     await checkLayout(page);
@@ -212,7 +212,7 @@ async function test(browserName) {
       Math.abs(testAudio.peak - p) < 0.003 && Math.abs(testAudio.level() - o) < 0.003, [peak, output]);
     const attenuation = 10 ** (-12 / 20);
     await checkLevel(0.25, 0.25 * attenuation);
-    await page.evaluate(() => { Wave.begin('trim'); Wave.set('trim', -12); Wave.end('trim'); });
+    await page.evaluate(() => { MUD.begin('trim'); MUD.set('trim', -12); MUD.end('trim'); });
     await checkLevel(0.25 * attenuation, 0.25 * attenuation ** 2);
     await button('Bypass').click();
     await checkLevel(0.25, 0.25 * attenuation);
@@ -256,20 +256,20 @@ async function test(browserName) {
       const t = testAudio;
       t.changes = [];
       t.starts = t.rawFrames = 0;
-      document.getElementById('editor').contentWindow.addEventListener('wave-spectrum',
+      document.getElementById('editor').contentWindow.addEventListener('mud-spectrum',
         e => t.changes.push(e.detail));
       t.subscribe = () => {
-        t.stopFFT = Wave.onSpectrum(frame => {
+        t.stopFFT = MUD.onSpectrum(frame => {
           if (frame.discontinuity) t.starts++;
           t.fft = frame;
         });
       };
       t.subscribe();
-      t.stopRaw = Wave.onAudio(frame => {
+      t.stopRaw = MUD.onAudio(frame => {
         t.raw = frame;
         t.rawFrames++;
       });
-      Wave.set('trim', 12);
+      MUD.set('trim', 12);
     });
     assert.equal(await page.evaluate(() => testAudio.host.spectrumActive), true);
     await start();
@@ -325,7 +325,7 @@ async function test(browserName) {
     await open('Glass');
     await page.evaluate(() => {
       testAudio.errors = [];
-      Wave.onAudio(({ input, output }) => {
+      MUD.onAudio(({ input, output }) => {
         if (input[0].some(x => Math.abs(x) > 0.01)) {
           let error = 0;
           for (let ch = 0; ch < 2; ++ch) {
@@ -352,7 +352,7 @@ async function test(browserName) {
       await open('rate-' + rate);
       assert.equal(await page.locator('#duration').textContent(), '200 ms');
       await page.evaluate(() => {
-        Wave.onSpectrum(frame => { testAudio.fft = frame; });
+        MUD.onSpectrum(frame => { testAudio.fft = frame; });
       });
       await start();
       await page.waitForFunction(() => testAudio.context.currentTime - testAudio.joined > 0.35 &&
@@ -390,25 +390,25 @@ async function test(browserName) {
     // preserve source clocks and ignore both the monitor and the live state.
     await open('Choices');
     await checkLayout(page);
-    const state = () => page.evaluate(() => WavePlayer.state);
-    assert.deepEqual(await page.evaluate(() => WavePlayer.loops), ['Local & mono', 'High stereo']);
+    const state = () => page.evaluate(() => MUDPlayer.state);
+    assert.deepEqual(await page.evaluate(() => MUDPlayer.loops), ['Local & mono', 'High stereo']);
     assert.equal((await state()).rate, 44100);
     assert.equal((await state()).duration, 0.25);
     assert.equal((await state()).bpm, 117);
     await page.locator('#demos').selectOption({ index: 1 });
     assert.equal((await state()).rate, 48000);
     await start();
-    await page.evaluate(() => { Wave.set('trim', -6); WavePlayer.setGain(-60); });
+    await page.evaluate(() => { MUD.set('trim', -6); MUDPlayer.setGain(-60); });
     const fileExport = await page.evaluate(async () => {
       let updates = 0;
-      const stop = WavePlayer.subscribe(() => ++updates);
-      const pending = WavePlayer.render();
-      const concurrent = await WavePlayer.render().then(() => false, () => true);
-      Wave.set('trim', -18);
+      const stop = MUDPlayer.subscribe(() => ++updates);
+      const pending = MUDPlayer.render();
+      const concurrent = await MUDPlayer.render().then(() => false, () => true);
+      MUD.set('trim', -18);
       const bytes = new DataView(await (await pending).arrayBuffer());
       stop();
       const before = updates;
-      WavePlayer.setBypass(true);
+      MUDPlayer.setBypass(true);
       return { bytes: bytes.byteLength, rate: bytes.getUint32(24, true), l: bytes.getFloat32(66, true),
         r: bytes.getFloat32(70, true), concurrent, updates, stopped: updates === before };
     });
@@ -420,7 +420,7 @@ async function test(browserName) {
     assert.ok(Math.abs(fileExport.r + factor * 7094 / 32768) < 0.00002);
     assert.ok((await state()).playing);
     await page.locator('#demos').selectOption({ index: 0 });
-    await page.waitForFunction(() => !WavePlayer.state.busy);
+    await page.waitForFunction(() => !MUDPlayer.state.busy);
     assert.equal((await state()).playing, false);
     const download = async (control, expected) => {
       const [file] = await Promise.all([page.waitForEvent('download'), control.click()]);
@@ -449,30 +449,30 @@ async function test(browserName) {
     await transport.locator('#loop').selectOption({ index: 1 });
     assert.equal((await state()).index, 1);
     await transport.locator('#play').click();
-    await page.waitForFunction(() => WavePlayer.state.playing);
+    await page.waitForFunction(() => MUDPlayer.state.playing);
     await transport.locator('#dry').click();
     assert.ok((await state()).bypass);
     await transport.locator('#loop').selectOption({ index: 0 });
-    await page.waitForFunction(() => WavePlayer.state.index === 0 && !WavePlayer.state.busy);
+    await page.waitForFunction(() => MUDPlayer.state.index === 0 && !MUDPlayer.state.busy);
     await download(transport.locator('#save'), 'Local & mono');
 
     // The editor retains first refusal on drag/drop. Otherwise the same
     // WAV should be selected by either the picker, drop target or API.
     await page.evaluate(async () => {
-      const audio = await WavePlayer.render();
+      const audio = await MUDPlayer.render();
       const dataTransfer = new DataTransfer();
       dataTransfer.items.add(new File([audio], 'Snare.wav', { type:'audio/wav' }));
       const el = document.getElementById('editor').contentDocument.body;
       const drop = () => el.dispatchEvent(new DragEvent('drop', { bubbles:true, cancelable:true, dataTransfer }));
       el.addEventListener('drop', e => e.preventDefault(), {once:true});
       drop();
-      if (WavePlayer.state.busy) throw Error('Intercepted a handled event');
+      if (MUDPlayer.state.busy) throw Error('Intercepted a handled event');
       drop();
     });
-    await page.waitForFunction(() => !WavePlayer.state.busy && WavePlayer.state.name === 'Snare.wav');
+    await page.waitForFunction(() => !MUDPlayer.state.busy && MUDPlayer.state.name === 'Snare.wav');
     await page.evaluate(async () => {
-      const audio = await WavePlayer.render();
-      await WavePlayer.openFile(new File([audio], 'Organ.wav'));
+      const audio = await MUDPlayer.render();
+      await MUDPlayer.openFile(new File([audio], 'Organ.wav'));
     });
     assert.equal((await state()).name, 'Organ.wav');
 
@@ -498,7 +498,7 @@ async function test(browserName) {
     await open('state');
     await start('compatibility');
     await page.evaluate(() => {
-      testAudio.stopFFT = Wave.onSpectrum(frame => { testAudio.fft = frame; });
+      testAudio.stopFFT = MUD.onSpectrum(frame => { testAudio.fft = frame; });
     });
     await page.waitForFunction(() => testAudio.fft?.input.some(x => x > -80));
     await pause();

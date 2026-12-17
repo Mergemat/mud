@@ -1,6 +1,6 @@
 // Snapshot-only inspection. Coordinates and hit tests belong to the editor
 // window, which may be a same-origin frame in a larger player.
-window.__waveLayout = function (rootWindow) {
+window.__mudLayout = function (rootWindow) {
   const doc = rootWindow.document, w = rootWindow.innerWidth, h = rootWindow.innerHeight;
   const viewport = {left: 0, top: 0, right: w, bottom: h};
   const roles = 'button checkbox combobox link listbox menuitem menuitemcheckbox menuitemradio radio searchbox slider spinbutton switch tab textbox';
@@ -15,7 +15,7 @@ window.__waveLayout = function (rootWindow) {
     if (!styles.has(el)) styles.set(el, rootWindow.getComputedStyle(el));
     return styles.get(el);
   }
-  const id = el => (el.id || el.getAttribute('data-param') || el.getAttribute('data-wave-param') ||
+  const id = el => (el.id || el.getAttribute('data-param') || el.getAttribute('data-mud-param') ||
     el.getAttribute('aria-label') || el.getAttribute('name') || controls.get(el)?.fallback ||
     el.localName).trim().slice(0, 48).replace(/[\x00-\x1f\x7f]/g," ");
   function hidden(el) {

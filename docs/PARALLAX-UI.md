@@ -1,6 +1,6 @@
 # Playing Parallax
 
-[Parallax](../examples/Parallax.wave) is a stereo modulated echo. Start with **Glass Orbit** and play a short chord. Drag the ribbon to the right to separate the repeats, then up to hear a longer tail. Try **Tape Slap** for a short, close repeat or **Slow Current** for a wider, wavering return.
+[Parallax](../examples/Parallax.mud) is a stereo modulated echo. Start with **Glass Orbit** and play a short chord. Drag the ribbon to the right to separate the repeats, then up to hear a longer tail. Try **Tape Slap** for a short, close repeat or **Slow Current** for a wider, wavering return.
 
 ## Controls
 
@@ -15,7 +15,7 @@
 
 - **Ribbon** — Drag horizontally for Time and vertically for Feedback. The lower and left marks show the two settings. With keyboard focus on the display, use Left/Right and Up/Down for the same edits.
 - **Dials** — Drag up to increase a value or down to decrease it. Use the arrow keys for a single step, Page Up/Down for ten steps and Home/End for the limits. Hold Shift during a drag or arrow adjustment for one tenth of the movement.
-- **Exact values** — Click a readout or press Enter on its dial. Type `6200` or `6.2 kHz` for the same cutoff. Feedback and Mix take percentages, so `48` and `48%` both send `0.48` to Wave. Enter or leaving the field commits a valid edit. Escape cancels. Values outside the range stop at the nearest limit.
+- **Exact values** — Click a readout or press Enter on its dial. Type `6200` or `6.2 kHz` for the same cutoff. Feedback and Mix take percentages, so `48` and `48%` both send `0.48` to MUD. Enter or leaving the field commits a valid edit. Escape cancels. Values outside the range stop at the nearest limit.
 - **Reset** — Double-click, Option-click or press Delete on a dial to restore its default. The same actions on the ribbon restore both axes. The header Reset button restores all six defaults.
 - **Presets** — Step through six sounds with the chevrons or open the name to choose one. Use the arrows and Enter to select, or Escape to close. A dot marks an edited preset. The host stores the six parameter values. An exact match restores the corresponding preset name.
 
@@ -31,7 +31,7 @@ Click the plot, or focus **Expand peak history** and press Enter or Space. Two a
 
 Point to a reading in either lane or tab to the plot and use Left/Right. Both channel numbers follow the cursor. Home selects the oldest reading and End returns to **Now**. Move off the plot to return to live readings, or press Escape inside the monitor to return to the ribbon.
 
-The horizontal axis counts up to 90 successive peak reports from `Wave.subscribe`. For example, **−3** selects the third update before the latest one. That offset moves with incoming audio. The bridge supplies no sample timestamps. Delivery is typically around 30 updates per second and can slow down under load. Consecutive all-zero reports share one silent endpoint. The display measures peaks received while the editor is open.
+The horizontal axis counts up to 90 successive peak reports from `MUD.subscribe`. For example, **−3** selects the third update before the latest one. That offset moves with incoming audio. The bridge supplies no sample timestamps. Delivery is typically around 30 updates per second and can slow down under load. Consecutive all-zero reports share one silent endpoint. The display measures peaks received while the editor is open.
 
 Open the **?** menu to turn off audio-driven motion. The editor also honors the system’s reduced-motion preference. Metering and direct edits stay active. If WebGL is unavailable or its context is lost, SVG draws contours from the same 3D mesh. The ribbon remains interactive.
 
@@ -40,19 +40,19 @@ Open the **?** menu to turn off audio-driven motion. The editor also honors the 
 From the project root, generate a self-contained editor or capture the small layout with two parameters set.
 
 ```sh
-./wave ui examples/Parallax.wave --out out/parallax.html
-./wave snapshot examples/Parallax.wave --time 2 --width 640 --height 400 \
+./mud ui examples/Parallax.mud --out out/parallax.html
+./mud snapshot examples/Parallax.mud --time 2 --width 640 --height 400 \
   --set time=415 --set feedback=0.65 --out out/parallax.png \
   --fields output,geometry,values,accessibility
 ```
 
-The snapshot should show **415 ms** and **65%** with all six dials visible. See [editor tests](UI-TESTS.md) for scripted checks. The HTML preview works offline. Opening [View.html](../examples/parallax/View.html) directly also enables local edits. Both stay silent on their own. Use the plug-in or a playable Wave web build to hear the echo and see the meters respond.
+The snapshot should show **415 ms** and **65%** with all six dials visible. See [editor tests](UI-TESTS.md) for scripted checks. The HTML preview works offline. Opening [View.html](../examples/parallax/View.html) directly also enables local edits. Both stay silent on their own. Use the plug-in or a playable MUD web build to hear the echo and see the meters respond.
 
 To check the complete player, capture two seconds into the demo at phone and desktop sizes. Choose a new output directory for each run.
 
 ```sh
-./wave web examples/Parallax.wave --out out/parallax-player.html
-./wave snapshot out/parallax-player.html --canvas --time 2 --scale 1 \
+./mud web examples/Parallax.mud --out out/parallax-player.html
+./mud snapshot out/parallax-player.html --canvas --time 2 --scale 1 \
   --sizes 320x568,390x690,568x320,640x360,740x360,812x375,844x390,900x620 \
   --out out/parallax-sizes
 ```
@@ -62,9 +62,9 @@ Expect no flagged sizes. At **568 × 320**, check that both rows of dial values 
 Run the [Parallax checks](../verification/parallax/check.py) on macOS from the project root.
 
 ```sh
-python3 -B verification/parallax/check.py --wave target/release/wave
+python3 -B verification/parallax/check.py --mud target/release/mud
 ```
 
 The tests capture the production editor in WebKit at five sizes from 390×770 through 2400×1600, compare signed float WAV impulses against calculated peaks, and exercise silence, full scale, keyboard inspection, clearing and idle updates. A separate fixture computes 180 stereo reports from a six-second demo render and feeds them through a stand-in for the public subscription. It checks all 90 retained pairs and a held peak that has already scrolled out of view. PNGs go to `.tools/parallax/` by default. Use `--out DIR` to choose another folder.
 
-The editor consumes the [Wave bridge](CONTRACT.md#editor-bridge) in actual [model units](../examples/parallax/Model.wave). Each edited axis has its own begin/set/end gesture. Incoming automation repaints idle controls without writing back. The [processor](../examples/parallax/Processor.wave) defines the signal path. Wave applies the smoothing times declared in the model.
+The editor consumes the [MUD bridge](CONTRACT.md#editor-bridge) in actual [model units](../examples/parallax/Model.mud). Each edited axis has its own begin/set/end gesture. Incoming automation repaints idle controls without writing back. The [processor](../examples/parallax/Processor.mud) defines the signal path. MUD applies the smoothing times declared in the model.

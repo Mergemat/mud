@@ -448,7 +448,7 @@ int main(int argc, char** argv)
     auto& object = *report.getDynamicObject();
     try
     {
-        check(argc == 2, "Usage: wave-host-qa /absolute/path/to/job.json");
+        check(argc == 2, "Usage: mud-host-qa /absolute/path/to/job.json");
         verify(File(argv[1]), object);
     }
     catch (const std::exception& e)

@@ -3,18 +3,18 @@
 Run the regression on macOS from the project root.
 
 ```sh
-node verification/layout/check.cjs target/release/wave
-node verification/layout/replay.cjs target/release/wave
+node verification/layout/check.cjs target/release/mud
+node verification/layout/replay.cjs target/release/mud
 node verification/layout/canvas.cjs
-python3 -B verification/layout/measure.py --wave target/release/wave
+python3 -B verification/layout/measure.py --mud target/release/mud
 ```
 
 The test uses the current release build, Playwright Core 1.64.0 and browser engines
 under `.tools/web`, plus prebuilt Trace, Parallax and Lumen pages in `dist`.
 Build an updated CLI after editing the runner. The checks work offline. Temporary views, scripts and
-the Wave cache live in `.tools/layout`.
+the MUD cache live in `.tools/layout`.
 
-The native pass checks the integrated `--sizes` reports and runs the helper in WebKit via `wave snapshot --no-image --script`
+The native pass checks the integrated `--sizes` reports and runs the helper in WebKit via `mud snapshot --no-image --script`
 against the plain Trim controls and the three custom editors. Chromium and
 Playwright WebKit call the helper from the player window with a same-origin
 frame as the target. Both inspect the player and the editor at 640 × 400,

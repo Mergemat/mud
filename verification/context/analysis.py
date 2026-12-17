@@ -31,18 +31,18 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def run(wave, count):
+def run(mud, count):
     clock = time.perf_counter_ns
     encoding = tiktoken.get_encoding("o200k_base")
     env = dict(os.environ)
-    env.pop("WAVE_ROOT", None)
-    cli_hash = digest(wave.read_bytes())
+    env.pop("MUD_ROOT", None)
+    cli_hash = digest(mud.read_bytes())
     wall = {key: [] for key in WORK}
     evidence = {}
-    with tempfile.TemporaryDirectory(prefix="wave-analysis-") as name:
+    with tempfile.TemporaryDirectory(prefix="mud-analysis-") as name:
         cwd = Path(name)
         # Generate the two files rather than depending on a private cache.
-        cmd = [wave, "--json", "--full", "audition", ROOT / "examples/Lumen.wave", "--out", "session"]
+        cmd = [mud, "--json", "--full", "audition", ROOT / "examples/Lumen.mud", "--out", "session"]
         data = json.loads(subprocess.check_output(cmd, cwd=cwd, env=env))
         folder = cwd / "session"
         if not data["ok"] or data["frames"] != 480000 or data["rate"] != 48000 or not data["aligned"]:
@@ -54,7 +54,7 @@ def run(wave, count):
         for iteration in range(count+1):
             for key in (WORK if iteration % 2 else reversed(WORK)):
                 args = shlex.split(WORK[key])
-                cmd = [wave, "--json", *args]
+                cmd = [mud, "--json", *args]
                 start = clock()
                 response = subprocess.run(cmd, capture_output=True, cwd=cwd, env=env, check=True, timeout=60)
                 elapsed = clock()-start
@@ -67,7 +67,7 @@ def run(wave, count):
                     raise ValueError("Loudness changed")
                 if key == "grid" and (len(reply["dbfs"]) != 3 or not all(len(r) == 8 for r in reply["dbfs"])):
                     raise ValueError("Incorrect grid")
-                item = dict(command="wave --json " + WORK[key], bytes=len(raw),
+                item = dict(command="mud --json " + WORK[key], bytes=len(raw),
                             tokens=len(encoding.encode_ordinary(raw.decode())), reply_sha256=digest(raw))
                 for option in ("--plot", "--save"):
                     if option in args:
@@ -88,9 +88,9 @@ def run(wave, count):
     for key, samples in wall.items():
         evidence[key].update(p50_ms=round(statistics.median(samples),3), max_ms=round(max(samples),3),
                              wall_ms=[round(v,3) for v in samples])
-    if digest(wave.read_bytes()) != cli_hash:
+    if digest(mud.read_bytes()) != cli_hash:
         raise ValueError("Executable changed during test")
-    return dict(wave_sha256=cli_hash, audio=media, kernel_hash=data["kernel_hash"],
+    return dict(mud_sha256=cli_hash, audio=media, kernel_hash=data["kernel_hash"],
                 rate=48000, frames=480000, repeats=count, tiktoken=tiktoken.__version__, encoding=encoding.name,
                 timing="Fresh CLI process including input, work, output, file write and exit. One warmup. Alternating order.",
                 cases=evidence)
@@ -98,9 +98,9 @@ def run(wave, count):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wave", type=Path, default=ROOT / "target/release/wave")
+    parser.add_argument("--mud", type=Path, default=ROOT / "target/release/mud")
     parser.add_argument("--repeat", type=int, default=11)
     opts = parser.parse_args()
     if opts.repeat < 1:
         parser.error("--repeat must be positive")
-    print(json.dumps(run(opts.wave.resolve(), opts.repeat), indent=2, allow_nan=False))
+    print(json.dumps(run(opts.mud.resolve(), opts.repeat), indent=2, allow_nan=False))

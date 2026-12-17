@@ -5,7 +5,7 @@ const { join } = require('node:path');
 const { runInNewContext } = require('node:vm');
 const assert = require('node:assert/strict');
 
-const decode = runInNewContext(readFileSync(join(__dirname,'../source.js'),'utf8') + '\nwaveSource',
+const decode = runInNewContext(readFileSync(join(__dirname,'../source.js'),'utf8') + '\nmudSource',
   { performance, setTimeout, Error });
 function allocate(channels, frames, rate) {
   const data = Array.from({ length:channels }, () => new Float32Array(frames));

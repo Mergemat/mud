@@ -41,21 +41,21 @@ def entry(file):
 
 
 def common():
-    cli = DIST / "Wave"
-    guide = cli / "share/doc/wave"
-    for item in [cli / "bin/wave", *files(guide)]:
+    cli = DIST / "MUD"
+    guide = cli / "share/doc/mud"
+    for item in [cli / "bin/mud", *files(guide)]:
         yield item.relative_to(cli).as_posix(), *entry(item)
-    vsix = DIST / "wave-language-0.1.0.vsix"
+    vsix = DIST / "mud-language-0.1.0.vsix"
     with zipfile.ZipFile(vsix) as archive:
         pkg = json.loads(archive.read("extension/package.json"))
-        require(pkg["name"] == "wave-language" and pkg["version"] == "0.1.0", vsix)
+        require(pkg["name"] == "mud-language" and pkg["version"] == "0.1.0", vsix)
     yield vsix.name, *entry(vsix)
     yield "START.md", *entry(HERE / "listen/START.md")
 
 
 def all_items(source):
     yield from common()
-    yield "Wave-source.zip", *entry(source)
+    yield "MUD-source.zip", *entry(source)
     for file in ["Listen.html", "Listen.audio.js"]:
         yield file, *entry(DIST / file)
     for file in subprocess.check_output(["git", "ls-files", "-z", "examples"], cwd=ROOT).split(b"\0"):
@@ -74,7 +74,7 @@ def all_items(source):
             yield folder.name + "/" + file, *entry(folder / file)
         report = json.loads((folder / "report.json").read_text())
         report["dir"] = folder.name
-        report["source"]["plugin"] = "examples/" + name + ".wave"
+        report["source"]["plugin"] = "examples/" + name + ".mud"
         body = json.dumps(report, allow_nan=False, indent=2) + "\n"
         yield folder.name + "/report.json", body.encode(), False
 
@@ -85,14 +85,14 @@ def archive(path, contents):
         for name, data, executable in contents:
             require(name not in hashes and not Path(name).is_absolute() and ".." not in Path(name).parts, name)
             require(os.fsencode(ROOT) not in data and os.fsencode(Path.home()) + b"/" not in data, name)
-            info = zipfile.ZipInfo("Wave/" + name, (2026, 12, 16, 0, 0, 0))
+            info = zipfile.ZipInfo("MUD/" + name, (2026, 12, 16, 0, 0, 0))
             info.create_system = 3
             info.external_attr = (stat.S_IFREG | (0o755 if executable else 0o644)) << 16
             method = zipfile.ZIP_STORED if compressed(name) else zipfile.ZIP_DEFLATED
             z.writestr(info, data, compress_type=method)
             hashes[name] = digest(data)
         lines = [f"{hashes[name]}  {name}\n" for name in sorted(hashes)]
-        z.writestr(zipfile.ZipInfo("Wave/SHA256SUMS", (2026, 12, 16, 0, 0, 0)), "".join(lines))
+        z.writestr(zipfile.ZipInfo("MUD/SHA256SUMS", (2026, 12, 16, 0, 0, 0)), "".join(lines))
     with zipfile.ZipFile(path) as check:
         require(check.testzip() is None and len(check.namelist()) == len(hashes)+1, path)
 
@@ -100,20 +100,20 @@ def archive(path, contents):
 def generate(output):
     # The source archive and the prebuilt files must describe one revision.
     subprocess.run(["git", "diff", "--quiet", "HEAD", "--"], cwd=ROOT, check=True)
-    report = release.release(argparse.Namespace(wave=str(DIST / "Wave/bin/wave"), record=False))
+    report = release.release(argparse.Namespace(mud=str(DIST / "MUD/bin/mud"), record=False))
     require(report == json.loads((ROOT / "reports/validation.json").read_text()), "Audit has changed")
-    source = output / "Wave-source.zip"
-    subprocess.run(["git", "archive", "--format=zip", "--prefix=Wave-source/",
+    source = output / "MUD-source.zip"
+    subprocess.run(["git", "archive", "--format=zip", "--prefix=MUD-source/",
                     "--output=" + str(source), "HEAD"], cwd=ROOT, check=True)
-    archive(output / "Wave-CLI.zip", common())
-    archive(output / "Wave-Studio.zip", all_items(source))
+    archive(output / "MUD-CLI.zip", common())
+    archive(output / "MUD-Studio.zip", all_items(source))
     names = sorted(output.glob("*.zip"))
     lines = [f"{release.digest(file)}  {file.name}\n" for file in names]
     (output / "SHA256SUMS").write_text("".join(lines))
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(prefix=".wave-release-", dir=DIST) as name:
+    with tempfile.TemporaryDirectory(prefix=".mud-release-", dir=DIST) as name:
         folder = Path(name)
         generate(folder)
         for file in sorted(folder.iterdir(), key=lambda p: p.name == "SHA256SUMS"):

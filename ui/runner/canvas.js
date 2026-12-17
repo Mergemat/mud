@@ -90,7 +90,7 @@
     }
     return Math.round(depth);
   }
-  window.__waveUITest.canvas = () => {
+  window.__mudUITest.canvas = () => {
     const issues = [];
     let checked = 0, omitted = 0, budget = 16384;
     function add(issue) {

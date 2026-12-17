@@ -76,7 +76,7 @@ def session_timings(digest):
     paired = load("chain-spread")
     followup = load("chain-headroom")
     reports = [primary, paired, followup]
-    check(all(r["ok"] and r["wave_sha256"] == digest and r["passes"] == 3 for r in reports),
+    check(all(r["ok"] and r["mud_sha256"] == digest and r["passes"] == 3 for r in reports),
           "Recheck native plugin timing")
     check(paired["spread_kernel_hash"] == followup["spread_kernel_hash"], "Spread kernel changed")
     check(all(c["max_abs"] == 0 for r in reports for c in r["results"]), "Graph audio differs")
@@ -102,11 +102,11 @@ def session_timings(digest):
 
 def measurements(validation):
     bench, trials, context = load("benchmarks"), load("trials"), load("context")
-    digest = validation["wave_sha256"]
-    check(validation["ok"] and bench["ok"] and bench["environment"]["wave_sha256"] ==
-          context["compiler_sha256"] == digest == load("rebuilds")["wave_sha256"],
+    digest = validation["mud_sha256"]
+    check(validation["ok"] and bench["ok"] and bench["environment"]["mud_sha256"] ==
+          context["compiler_sha256"] == digest == load("rebuilds")["mud_sha256"],
           "Mismatched release and performance data")
-    check(hashlib.sha256((DIST / "Wave/bin/wave").read_bytes()).hexdigest() == digest, "CLI changed")
+    check(hashlib.sha256((DIST / "MUD/bin/mud").read_bytes()).hexdigest() == digest, "CLI changed")
     groups = []
     for group in GROUPS:
         rows = [r for r in trials["runs"] if r["group"] == group]
@@ -114,7 +114,7 @@ def measurements(validation):
         groups.append(dict(group=group, totals=[r["complete"]["shell_tokens"] for r in rows],
                            calls=trials["grouped_medians"][group]["complete_shell_events"]))
     return dict(
-        cpu=bench["environment"]["cpu"], version=bench["environment"]["wave_version"],
+        cpu=bench["environment"]["cpu"], version=bench["environment"]["mud_version"],
         summary={k: bench["summary"][k] for k in ("timed_callbacks", "deadline_misses", "faults")},
         cells=[dict(name=r["plugin"], rate=r["rate"], block=r["block"], auto=r["automated"],
                     mean=r["median_of_runs"]["callback_ns"]["mean"] / 1000,
@@ -141,7 +141,7 @@ def main():
     # Audio loads on the first play gesture. Classic local scripts work over
     # file: in Safari and Chromium without a server or cross-origin fetches.
     clip = {k: base64.b64encode(v).decode("ascii") for k, v in tracks.items()}
-    audio = "window.waveAudio=" + json.dumps(clip, separators=(",", ":")) + ";\n"
+    audio = "window.mudAudio=" + json.dumps(clip, separators=(",", ":")) + ";\n"
     for name, content in [("Listen.audio.js", audio), ("Listen.html", html)]:
         (DIST / name).write_text(content)
     print(f"{len(html.encode())} bytes before playback, {len(tracks)} unique buffers")

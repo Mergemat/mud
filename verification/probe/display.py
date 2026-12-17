@@ -32,9 +32,9 @@ def gains(rate, dry, wet):
     return 20 * np.log10(np.abs((fit @ wet[-t.size:]) / (fit @ dry[-t.size:])))
 
 
-def check(wave, out):
+def check(mud, out):
     def call(*args):
-        result = subprocess.run([wave, "--json", "--full", *map(str, args)], cwd=out, text=True,
+        result = subprocess.run([mud, "--json", "--full", *map(str, args)], cwd=out, text=True,
                                 capture_output=True, timeout=60)
         if result.returncode:
             raise RuntimeError((result.stdout + result.stderr)[-1000:])
@@ -42,7 +42,7 @@ def check(wave, out):
         assert obj["ok"]
         return obj
 
-    plugin = ROOT / "examples/Lumen.wave"
+    plugin = ROOT / "examples/Lumen.mud"
     probe = call("probe", plugin, "--rate", ",".join(map(str, RATES)), "--db", "-24",
                  "--hz", ",".join(map(str, TONES)), "--together", "--window", "0.006..0.02,0.40..0.50")
     assert len(probe["rows"]) == len(RATES) * len(TONES) * 2
@@ -97,9 +97,9 @@ def check(wave, out):
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--wave", default="wave")
+    cli.add_argument("--mud", default="mud")
     cli.add_argument("--out", type=Path, default=ROOT / "out/validation/display")
     options = cli.parse_args()
     options.out.mkdir(parents=True, exist_ok=True)
-    print(json.dumps(check(Path(shutil.which(options.wave)).resolve(), options.out.resolve()), indent=2))
+    print(json.dumps(check(Path(shutil.which(options.mud)).resolve(), options.out.resolve()), indent=2))
 

@@ -30,7 +30,7 @@ async function check({rate, frames, raw, mono, wasm, settings, bpm, blocked}) {
     }
     const module = await WebAssembly.compile(unpack(wasm));
     const values = Float32Array.from(settings);
-    const response = waveRender({module, values, bpm, buffer, rate});
+    const response = mudRender({module, values, bpm, buffer, rate});
     values.fill(0);
     const encode = async data => {
       if (data.type !== 'audio/wav') throw new Error('Unexpected MIME type');
@@ -42,7 +42,7 @@ async function check({rate, frames, raw, mono, wasm, settings, bpm, blocked}) {
     };
     const wav = await encode(await response);
     if (values.length !== settings.length) throw new Error('Detached the live controls');
-    const dry = await encode(await waveRender({module, values, bpm, buffer, rate, bypass: true}));
+    const dry = await encode(await mudRender({module, values, bpm, buffer, rate, bypass: true}));
     return {wav, dry, stats};
   } catch (error) {
     return {error: error.message, stats};

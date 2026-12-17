@@ -15,7 +15,7 @@ from cost import ROOT, digest, run, median
 
 def bench(binaries, repeat):
     assert repeat >= 3
-    report = dict(schema="wave.case-cost.v1",repeat=repeat, arch=platform.machine(),
+    report = dict(schema="mud.case-cost.v1",repeat=repeat, arch=platform.machine(),
                   method="Fresh CLI process, warmed native cache. Alternate executable order for full checks. "
                          "Median wall and CPU time in ms, peak RSS in bytes. Every full suite must return "
                          "identical bytes. All named results must reproduce the full checks exactly.",
@@ -23,7 +23,7 @@ def bench(binaries, repeat):
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         for example in ["Trim", "Parallax", "Lumen"]:
-            path = example + ".wave"
+            path = example + ".mud"
             suite = example + ".test.json"
             shutil.copy(ROOT / "examples" / path, root)
             if example == "Trim":
@@ -59,7 +59,7 @@ def bench(binaries, repeat):
                 trials = []
                 focused = f"{cmd} --case {shlex.quote(name)}"
                 for i in range(-1, repeat):
-                    raw, _, cost = run(binaries["wave"], focused, root)
+                    raw, _, cost = run(binaries["mud"], focused, root)
                     result = json.loads(raw)
                     assert result["checks"] == 1 and result["cases"] == [measured]
                     assert "stress" not in result and result["faults"] == 0
@@ -76,11 +76,11 @@ def bench(binaries, repeat):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wave", type=Path, default=ROOT / "target/release/wave")
+    parser.add_argument("--mud", type=Path, default=ROOT / "target/release/mud")
     parser.add_argument("--before", type=Path, help="Pass a release build of 3f94b08 for paired results")
     parser.add_argument("--repeat", type=int, default=5)
     opts = parser.parse_args()
-    os.environ.pop("WAVE_ROOT",None)
+    os.environ.pop("MUD_ROOT",None)
     binaries = {"before":opts.before.resolve(strict=True)} if opts.before else {}
-    binaries["wave"] = opts.wave.resolve(strict=True)
+    binaries["mud"] = opts.mud.resolve(strict=True)
     print(json.dumps(bench(binaries,opts.repeat),indent=2))

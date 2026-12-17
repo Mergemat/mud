@@ -1,4 +1,4 @@
-//! Create editable Wave sources and project-local authoring instructions.
+//! Create editable MUD sources and project-local authoring instructions.
 use crate::compiler;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -27,7 +27,7 @@ pub fn new_file(path: &Path, plugin_code: Option<&str>, transport: bool) -> Resu
         Ok(())
     };
     if path.extension().is_some_and(|ext| ext == "html") {
-        ensure!(plugin_code.is_none(), "--code only applies to .wave files");
+        ensure!(plugin_code.is_none(), "--code only applies to .mud files");
         if transport {
             create(include_str!("../examples/Transport.html"))?;
             return Ok(json!({"source":path, "kind":"transport"}));
@@ -37,8 +37,8 @@ pub fn new_file(path: &Path, plugin_code: Option<&str>, transport: bool) -> Resu
     }
     ensure!(!transport, "--transport requires a .html path");
     ensure!(
-        path.extension().is_some_and(|ext| ext == "wave"),
-        "use a .wave processor or a .html view"
+        path.extension().is_some_and(|ext| ext == "mud"),
+        "use a .mud processor or a .html view"
     );
     let name = path
         .file_stem()
@@ -79,8 +79,8 @@ fn validate_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-pub const DEFAULT_VENDOR: &str = "Wave";
-pub const CONFIG: &str = "wave.json";
+pub const DEFAULT_VENDOR: &str = "MUD";
+pub const CONFIG: &str = "mud.json";
 
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -99,7 +99,7 @@ fn validate_vendor(name: &str) -> Result<()> {
             && name
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || " ._+-&'()".contains(c)),
-        "invalid vendor in wave.json. Use 1–63 ASCII characters with letters or digits. Also allowed are internal spaces and ._+-&'()"
+        "invalid vendor in mud.json. Use 1–63 ASCII characters with letters or digits. Also allowed are internal spaces and ._+-&'()"
     );
     Ok(())
 }
@@ -121,7 +121,7 @@ pub fn vendor(entry: &Path) -> Result<String> {
     }
 }
 
-const SKILL_PATH: &str = ".agents/skills/wave/SKILL.md";
+const SKILL_PATH: &str = ".agents/skills/mud/SKILL.md";
 const SKILL: &str = include_str!("../guide/SKILL.md");
 
 /// Check each generated path before writing anything. A linked skill directory
@@ -185,7 +185,7 @@ pub fn init(
     if present {
         for entry in fs::read_dir(dir)? {
             let path = entry?.path();
-            if path.extension().is_some_and(|s| s == "wave") {
+            if path.extension().is_some_and(|s| s == "mud") {
                 entries.push(path);
             }
         }
@@ -205,11 +205,11 @@ pub fn init(
             }
         }
         None => {
-            anyhow::bail!("multiple .wave files. Select the entry with --name NAME (without .wave)")
+            anyhow::bail!("multiple .mud files. Select the entry with --name NAME (without .mud)")
         }
     };
     validate_name(&stem)?;
-    let file = format!("{stem}.wave");
+    let file = format!("{stem}.mud");
     let source = if dir == Path::new(".") {
         std::path::PathBuf::from(&file)
     } else {
@@ -227,7 +227,7 @@ pub fn init(
     } else {
         ensure!(
             entries.is_empty(),
-            "select an existing .wave file with --name or add a processor with wave new"
+            "select an existing .mud file with --name or add a processor with mud new"
         );
         let (id, source) = processor(&stem, code)?;
         (stem, id, Some(source))
@@ -252,9 +252,9 @@ pub fn init(
     let config_json = serde_json::to_string_pretty(&config)? + "\n";
     let agents = format!(
         "# {plugin}\n\nEdit `{file}`. Keep the plugin code and parameter IDs stable for session recall.\n\n\
-         For DSP, editor, measurement or packaging work, follow the [Wave skill]({SKILL_PATH}). \
-         Use `wave guide TERM` for one topic and `wave describe COMMAND FIELD` for result paths.\n\n\
-         After a sound change, run `wave test {file}` and `wave audition {file}`. Listen to the resulting `clip.wav`.\n"
+         For DSP, editor, measurement or packaging work, follow the [MUD skill]({SKILL_PATH}). \
+         Use `mud guide TERM` for one topic and `mud describe COMMAND FIELD` for result paths.\n\n\
+         After a sound change, run `mud test {file}` and `mud audition {file}`. Listen to the resulting `clip.wav`.\n"
     );
     let mut kept = vec![];
     let mut create = vec![];
@@ -263,7 +263,7 @@ pub fn init(
     } else {
         kept.push(file.as_str());
     }
-    for parent in [".agents", ".agents/skills", ".agents/skills/wave"] {
+    for parent in [".agents", ".agents/skills", ".agents/skills/mud"] {
         exists(&dir.join(parent), true)?;
     }
     for (rel, body) in [
@@ -294,9 +294,9 @@ pub fn init(
             .with_context(|| format!("creating {}", path.display()))?;
     }
     let next = if dir == Path::new(".") {
-        format!("wave audition {file}")
+        format!("mud audition {file}")
     } else {
-        format!("cd {} && wave audition {file}", shell_path(dir))
+        format!("cd {} && mud audition {file}", shell_path(dir))
     };
     let created: Vec<_> = create.iter().map(|(path, _)| *path).collect();
     Ok(

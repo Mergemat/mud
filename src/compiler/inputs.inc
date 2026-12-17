@@ -1,5 +1,5 @@
 public:
-#ifdef WAVE_AUX_INPUT
+#ifdef MUD_AUX_INPUT
     const float* side[2] {};
     void advanceSidechain(int frames) noexcept {
         for (auto& ptr : side) if (ptr) ptr += frames;
@@ -12,7 +12,7 @@ public:
         return side[c] ? clean(side[c][frame]) : 0.f;
     }
 #endif
-#ifdef WAVE_MIDI_INPUT
+#ifdef MUD_MIDI_INPUT
     float midi[256] {};
     void setMidi(int index, float value) noexcept {
         if (index < 0 || index >= 256 || !std::isfinite(value)) return;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Wave MCP stdio transport. Run from the workspace with ./wave mcp."""
+"""MUD MCP stdio transport. Run from the workspace with ./mud mcp."""
 
 from concurrent.futures import ThreadPoolExecutor, wait
 import argparse
@@ -7,11 +7,11 @@ import json
 import sys
 import threading
 
-from wave_cli import MAX_TEXT, ToolError
-from wave_tools import execute, tools_for
+from mud_cli import MAX_TEXT, ToolError
+from mud_tools import execute, tools_for
 
 
-INFO = {"name": "wave", "version": "0.1.0"}
+INFO = {"name": "mud", "version": "0.1.0"}
 CAPABILITIES = {"tools": {"listChanged": False}}
 INSTRUCTIONS = ("Paths stay within the project. Inspect a plugin for IDs and units, probe for "
                 "numbers and audition for A/B audio or plots. Omit out for temporary results.")
@@ -40,13 +40,13 @@ def tool_result(name, args, cancel, version, brief):
         data = {"ok": False, "error": {"code": "IO", "message": e.strerror or "File operation failed"}}
     except Exception as e:
         # Keep stdout clean and the connection usable if a backend changes format.
-        print(f"Wave MCP: {name} failed ({type(e).__name__})", file=sys.stderr)
-        data = {"ok": False, "error": {"code": "INTERNAL", "message": "Unexpected Wave result"}}
+        print(f"MUD MCP: {name} failed ({type(e).__name__})", file=sys.stderr)
+        data = {"ok": False, "error": {"code": "INTERNAL", "message": "Unexpected MUD result"}}
 
     try:
         text = encode(data)
     except (ValueError, RecursionError):
-        data = {"ok": False, "error": {"code": "CLI", "message": "Invalid Wave JSON data"}}
+        data = {"ok": False, "error": {"code": "CLI", "message": "Invalid MUD JSON data"}}
         text = encode(data)
     if len(text) > MAX_TEXT:
         data = {"ok": False, "error": {"code": "LIMIT", "message": "Result exceeds 48 KiB. Request fewer fields, records, bins or windows."}}
@@ -164,7 +164,7 @@ class Server:
             if rid in self.pending:
                 return fail(rid, -32600, "Duplicate in-flight request id")
             if len(self.pending) >= MAX_PENDING:
-                return fail(rid, -32000, "Wave is busy. Retry after a pending tool call completes.")
+                return fail(rid, -32000, "MUD is busy. Retry after a pending tool call completes.")
             cancel = threading.Event()
             self.pending[rid] = cancel, self.worker.submit(self.call, rid, name, args, version, cancel)
 
@@ -181,7 +181,7 @@ def parse_int(token):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--all-tools", action="store_true", help="Expose the full Wave tool catalog")
+    parser.add_argument("--all-tools", action="store_true", help="Expose the full MUD tool catalog")
     args = parser.parse_args()
     with ThreadPoolExecutor(max_workers=1) as worker:
         server = Server(worker, args.all_tools)

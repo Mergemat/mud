@@ -33,7 +33,7 @@ async function observe(engine) {
       };
     });
     await page.goto(pathToFileURL(source).href);
-    await page.waitForFunction(()=>window.WavePlayer?.state.ready);
+    await page.waitForFunction(()=>window.MUDPlayer?.state.ready);
     const doc=await (await page.locator('iframe#editor').elementHandle()).contentFrame();
     const read=()=>doc.evaluate(()=>({...document.getElementById('reading').dataset}));
     const waitForSamples=n=>doc.waitForFunction(min=>{
@@ -47,8 +47,8 @@ async function observe(engine) {
     await btn('hold').click();
     const fixed=await read();
     assert.equal(await btn('hold').getAttribute('aria-pressed'),'true');
-    const start=await page.evaluate(()=>WavePlayer.state.time);
-    await page.waitForFunction(t=>WavePlayer.state.time>t+.4,start);
+    const start=await page.evaluate(()=>MUDPlayer.state.time);
+    await page.waitForFunction(t=>MUDPlayer.state.time>t+.4,start);
     assert.deepEqual(await read(),fixed,'Held display changed while the loop continued');
     await btn('field').focus();
     await page.keyboard.press('ArrowLeft');
@@ -90,7 +90,7 @@ async function observe(engine) {
     assert.equal(data.backwards,0);
     assert.ok(data.peakFrames<=720 && data.historyFrames>=20);
     await page.locator('#play').click();
-    await page.waitForFunction(()=>!WavePlayer.state.playing);
+    await page.waitForFunction(()=>!MUDPlayer.state.playing);
     for (const [width,height] of [[640,476],[820,520],[1280,840],[2400,1600]]) {
       await page.setViewportSize({width,height});
       await doc.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r()))));

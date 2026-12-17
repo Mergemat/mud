@@ -4,7 +4,7 @@
 <body>
 <script>
 'use strict';
-document.title = Wave.name;
+document.title = MUD.name;
 // Use the shortest decimal that yields the same 32-bit control value.
 function decimal(value) {
   const f = Math.fround(value);
@@ -15,7 +15,7 @@ function decimal(value) {
   return f;
 }
 const controls = new Map();
-for (const p of Wave.params) {
+for (const p of MUD.params) {
   const row = document.createElement('div');
   const label = document.createElement('label');
   if (p.choices) {
@@ -24,9 +24,9 @@ for (const p of Wave.params) {
     for (const {label, value} of p.choices) select.add(new Option(label, value));
     select.value = p.default;
     select.onchange = () => {
-      Wave.begin(p.id);
-      Wave.set(p.id, Number(select.value));
-      Wave.end(p.id);
+      MUD.begin(p.id);
+      MUD.set(p.id, Number(select.value));
+      MUD.end(p.id);
     };
     label.append((p.label ?? p.id) + ' ', select);
     row.append(label);
@@ -48,15 +48,15 @@ for (const p of Wave.params) {
     input.max = format(p.max);
     input.step = 'any';
     input.value = format(p.default);
-    input.onpointerdown = () => Wave.begin(p.id);
+    input.onpointerdown = () => MUD.begin(p.id);
     input.oninput = () => {
       if (!Number.isFinite(input.valueAsNumber)) return;
-      Wave.begin(p.id);
-      Wave.set(p.id, input.valueAsNumber);
+      MUD.begin(p.id);
+      MUD.set(p.id, input.valueAsNumber);
     };
     input.onchange = input.onblur = input.onpointerup = input.onpointercancel = () => {
-      input.value = format(Wave.values[p.id]);
-      Wave.end(p.id);
+      input.value = format(MUD.values[p.id]);
+      MUD.end(p.id);
     };
   }
   label.append(title + ' ', range);
@@ -64,8 +64,8 @@ for (const p of Wave.params) {
   document.body.append(row);
   controls.set(p.id, [range, number]);
 }
-if (!controls.size) document.body.append(Wave.name);
-Wave.subscribe(({ values }) => {
+if (!controls.size) document.body.append(MUD.name);
+MUD.subscribe(({ values }) => {
   for (const [id, [range, number]] of controls) {
     if (!number) {
       if (Number(range.value) !== values[id]) range.value = values[id];

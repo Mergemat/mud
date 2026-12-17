@@ -21,20 +21,20 @@ PROBE = """plugin Probe "Wprb" {
 
 @contextmanager
 def workspace(live=None, *, all_tools=False):
-    with tempfile.TemporaryDirectory(prefix="wave mcp ", dir=HERE) as folder:
+    with tempfile.TemporaryDirectory(prefix="mud mcp ", dir=HERE) as folder:
         root = Path(folder) / "session"
         root.mkdir()
-        (root / "Probe.wave").write_text(PROBE)
-        (root / "Spectral.wave").write_text('plugin Spectral "Wspc" { spectral 128 { mask = -0.5; } }')
-        (root / "bad.wave").write_text('plugin Bad "Wbad" { process { output = 1Hz; } }')
+        (root / "Probe.mud").write_text(PROBE)
+        (root / "Spectral.mud").write_text('plugin Spectral "Wspc" { spectral 128 { mask = -0.5; } }')
+        (root / "bad.mud").write_text('plugin Bad "Wbad" { process { output = 1Hz; } }')
         env = dict(PYTHONDONTWRITEBYTECODE="1", TMPDIR=folder,
-                   WAVE_CACHE=str(Path(folder) / "cache"), PATH=os.environ["PATH"])
+                   MUD_CACHE=str(Path(folder) / "cache"), PATH=os.environ["PATH"])
         if live:
-            if "WAVE_ROOT" in os.environ:
-                env["WAVE_ROOT"] = str(Path(os.environ["WAVE_ROOT"]).resolve())
+            if "MUD_ROOT" in os.environ:
+                env["MUD_ROOT"] = str(Path(os.environ["MUD_ROOT"]).resolve())
             command = [str(Path(live).resolve()), "mcp"]
         else:
-            env["WAVE_BIN"] = str(HERE / "fixture_cli.py")
+            env["MUD_BIN"] = str(HERE / "fixture_cli.py")
             command = [sys.executable, "-B", str(HERE.parent / "mcp.py")]
         if all_tools:
             command.append("--all-tools")
@@ -74,7 +74,7 @@ def decode_png(block):
     for start in range(0, len(stream), stride + 1):
         mode = stream[start]
         row = bytearray(stream[start + 1:start + 1 + stride])
-        if mode == 1:  # Wave's PNG encoder normally uses the Sub filter.
+        if mode == 1:  # MUD's PNG encoder normally uses the Sub filter.
             for i in range(channels, stride):
                 row[i] = (row[i] + row[i - channels]) & 255
         elif mode != 0:

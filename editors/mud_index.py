@@ -1,4 +1,4 @@
-"""A tolerant source index for incomplete Wave programs and precise LSP ranges.
+"""A tolerant source index for incomplete MUD programs and precise LSP ranges.
 
 Only the compiler diagnoses or infers types. This index connects its declarations
 to editable name tokens (including function arguments), even during a parse error.
@@ -11,7 +11,7 @@ from itertools import islice
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from wave_language import (
+from mud_language import (
     BIN_FUNCTIONS, BIN_HELPER, BIN_OUTPUTS, BIN_READS, BIN_STATE, BIN_VOCABULARY, FFT_SIZES,
     FUNCTIONS, KEYWORDS, TEMPO_VALUES, TYPES, VOCABULARY,
 )
@@ -86,7 +86,7 @@ class Symbol:
 
 
 class Text:
-    """Positions in the same string as Python offsets, Wave coordinates and UTF-16."""
+    """Positions in the same string as Python offsets, MUD coordinates and UTF-16."""
 
     def __init__(self, text):
         self.text = text
@@ -122,7 +122,7 @@ class Text:
         return absolute - bisect_right(self.low_surrogates, absolute)
 
     def compiler_offset(self, span):
-        # Wave columns count Unicode scalars, LSP counts UTF-16 code units.
+        # MUD columns count Unicode scalars, LSP counts UTF-16 code units.
         start, end = self.bounds(max(0, int(span.get("line", 1)) - 1))
         return min(end, start + max(0, int(span.get("column", 1)) - 1))
 
@@ -336,7 +336,7 @@ class Project:
     def discover(cls, doc, opened, folders):
         """Find an enclosing plugin for a fragment opened before its entry point.
 
-        Look only at nearby .wave files, inside an explicit workspace. The first
+        Look only at nearby .mud files, inside an explicit workspace. The first
         match in the closest directory wins. Never crawl a directory tree.
         """
         if not doc.path or not doc.fragment:
@@ -348,7 +348,7 @@ class Project:
         remaining, budget = 64, 4 * MAX_BYTES
         for folder in parents[:min(boundary + 1, 8)]:
             try:
-                entries = sorted(p for p in islice(folder.iterdir(), 1024) if p.suffix == ".wave")
+                entries = sorted(p for p in islice(folder.iterdir(), 1024) if p.suffix == ".mud")
             except OSError:
                 continue
             for path in entries:
@@ -412,8 +412,8 @@ class Project:
         token = doc.token_at(start)
         end = token.end if token else min(start + 1, doc.bounds(doc.position(start)["line"])[1])
         return doc.uri, {
-            "range": doc.span(start, end), "severity": 1, "source": "wave",
-            "code": error.get("code", "WAVE"), "message": error["message"]
+            "range": doc.span(start, end), "severity": 1, "source": "mud",
+            "code": error.get("code", "MUD"), "message": error["message"]
         }
 
     def resolve(self, doc, token):
@@ -494,7 +494,7 @@ class Project:
                 continue
             pos = doc.position(token.start)
             row, start = pos["line"], pos["character"]
-            # Relative UTF-16 positions. Wave identifiers are ASCII. Both kinds
+            # Relative UTF-16 positions. MUD identifiers are ASCII. Both kinds
             # use defaultLibrary (bit 1) and variables also use readonly (bit 0).
             data.extend((row - line, start - column if line == row else start,
                          len(token.text), int(function), 2 if function else 3))
@@ -553,7 +553,7 @@ class Project:
                 return None
             _, detail, notes = entry
         if markdown:
-            detail = "~~~wave\n" + detail + "\n~~~"
+            detail = "~~~mud\n" + detail + "\n~~~"
         contents = {"kind": "markdown" if markdown else "plaintext",
                     "value": (detail + "\n\n" + notes).rstrip()}
         return {"contents": contents, "range": doc.span(token.start, token.end)}
@@ -749,7 +749,7 @@ class Project:
 
 
 class Overlay(Text):
-    """Map open fragments into the single unsaved root accepted by wave serve.
+    """Map open fragments into the single unsaved root accepted by mud serve.
 
     Source pieces keep their original offsets. Injected newlines delimit comments
     and tokens even if a declaration fragment has no terminating newline.

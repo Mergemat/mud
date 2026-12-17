@@ -1,4 +1,4 @@
-"""Black-box LSP tests. Use --live for the Wave launcher or --bench for warm round trips."""
+"""Black-box LSP tests. Use --live for the MUD launcher or --bench for warm round trips."""
 
 import json
 import os
@@ -89,12 +89,12 @@ class Client:
         self.errors = (folder / "stderr").open("w+b")
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
         if LIVE:
-            command = [str(Path(env.get("WAVE_BIN") or ROOT / "wave").resolve()), "lsp"]
+            command = [str(Path(env.get("MUD_BIN") or ROOT / "mud").resolve()), "lsp"]
         else:
-            peer = folder / "test wave"
+            peer = folder / "test mud"
             shutil.copyfile(Path(__file__).with_name("fixture_service.py"), peer)
             peer.chmod(0o700)
-            env.update(WAVE_BIN=str(peer), WAVE_TEST_LOG=str(self.log))
+            env.update(MUD_BIN=str(peer), MUD_TEST_LOG=str(self.log))
             command = [sys.executable, "-B", str(ROOT / "editors/lsp.py")]
         self.proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=self.errors, cwd=folder, env=env)
@@ -158,14 +158,14 @@ class Client:
         }}
         params = {"capabilities": capabilities, "processId": os.getpid()}
         if folder:
-            params["workspaceFolders"] = [{"uri": folder.as_uri(), "name": "Wave tests"}]
+            params["workspaceFolders"] = [{"uri": folder.as_uri(), "name": "MUD tests"}]
         result = self.request("initialize", params)
         self.send("initialized")
         return result["capabilities"]
 
     def open(self, uri, text=SOURCE):
         self.send("textDocument/didOpen", {"textDocument": {
-            "languageId": "wave", "uri": uri, "version": 1, "text": text
+            "languageId": "mud", "uri": uri, "version": 1, "text": text
         }}, split=True)
 
     def change(self, uri, version, *changes):
@@ -206,10 +206,10 @@ class Client:
 class ProtocolTests(unittest.TestCase):
     def setUp(self):
         SCRATCH.mkdir(parents=True, exist_ok=True)
-        temp = tempfile.TemporaryDirectory(prefix="wave tests ", dir=SCRATCH)
+        temp = tempfile.TemporaryDirectory(prefix="mud tests ", dir=SCRATCH)
         self.addCleanup(temp.cleanup)
         self.folder = Path(temp.name).resolve()
-        self.uri = (self.folder / "Tide 🎛.wave").as_uri()
+        self.uri = (self.folder / "Tide 🎛.mud").as_uri()
         self.client = Client(self.folder)
         self.addCleanup(self.client.close)
 
@@ -534,12 +534,12 @@ class ProtocolTests(unittest.TestCase):
         self.assertTrue(provider["full"])
         self.assertEqual(provider["legend"], {"tokenTypes": ["variable", "function"],
                                               "tokenModifiers": ["readonly", "defaultLibrary"]})
-        root = self.folder / "Linked.wave"
-        child = self.folder / "Helpers.wave"
+        root = self.folder / "Linked.mud"
+        child = self.folder / "Helpers.mud"
         main = '''plugin Linked "Wlnk" {
     param amount: Float = 1 in 0..1 smooth 10ms;
     state previous = 0;
-    include "Helpers.wave";
+    include "Helpers.mud";
     spectral 1024 { mask = linked(bin) * amount + protect(real); }
 }
 '''
@@ -616,7 +616,7 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
         self.assertFalse({"real", "imag", "otherMagnitude", "binReal", "imagOut"} & sample.keys())
 
     def test_diagnostics_incremental_edits_and_recovery(self):
-        c, uri = self.client, "untitled:NewWave"
+        c, uri = self.client, "untitled:NewMUD"
         c.initialize()
         c.open(uri)
         self.assertEqual(c.diagnostics(uri, 1), [])
@@ -625,7 +625,7 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
         errors = c.diagnostics(uri, 2)
         self.assertEqual(len(errors), 1)
         self.assertEqual(errors[0]["code"], "UNKNOWN_NAME")
-        self.assertEqual(errors[0]["source"], "wave")
+        self.assertEqual(errors[0]["source"], "mud")
         self.assertEqual(errors[0]["severity"], 1)
         self.assertEqual(errors[0]["range"], selection(bad, "missingValue"))
         self.assertEqual(c.at("definition", uri, pos(bad, "wet", 1))["range"], selection(bad, "wet"))
@@ -649,7 +649,7 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
         c = self.client
         view = self.folder / "音 🎛.html"
         view.write_text("<p>Test</p>")
-        root = self.folder / "Mixed path 🎛.wave"
+        root = self.folder / "Mixed path 🎛.mud"
         good = 'plugin Wide "Wdde" {\r\n  view "音 🎛.html"; process { output = input; }\r\n}\r\n'
         root.write_bytes(good.encode("utf-8"))
         uri = root.as_uri()
@@ -669,17 +669,17 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
         c.initialize()
         sub = self.folder / "sub folder"
         sub.mkdir()
-        root = self.folder / "Entry.wave"
-        model = sub / "Model.wave"
-        controls = sub / "Controls.wave"
-        process = sub / "Process.wave"
+        root = self.folder / "Entry.mud"
+        model = sub / "Model.mud"
+        controls = sub / "Controls.mud"
+        process = sub / "Process.mud"
         (sub / "panel 🎛.html").write_text("<p>Test</p>")
-        entry = ('plugin Entry "Went" { include "sub folder/Model.wave"; '
-                 'include "sub folder/Process.wave"; }')
+        entry = ('plugin Entry "Went" { include "sub folder/Model.mud"; '
+                 'include "sub folder/Process.mud"; }')
         declaration = 'param trim: dB = -6dB in -48dB..12dB smooth 8ms;'
         body = "process { let wet = input * gain(trim); output = wet; }"
         root.write_text(entry)
-        model.write_text('include "Controls.wave"; view "panel 🎛.html";')
+        model.write_text('include "Controls.mud"; view "panel 🎛.html";')
         controls.write_text(declaration)
         process.write_text(body)
         uri, source, control = root.as_uri(), process.as_uri(), controls.as_uri()
@@ -712,9 +712,9 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
     def test_watched_fragment_diagnostics_are_cleared(self):
         c = self.client
         c.initialize()
-        root = self.folder / "Project.wave"
-        child = self.folder / "Effect.wave"
-        entry = 'plugin Project "Wpro" { include "Effect.wave"; }'
+        root = self.folder / "Project.mud"
+        child = self.folder / "Effect.mud"
+        entry = 'plugin Project "Wpro" { include "Effect.mud"; }'
         body = "process { output = input; }"
         root.write_text(entry)
         child.write_text(body)
@@ -735,10 +735,10 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
         c = self.client
         sub = self.folder / "fragments"
         sub.mkdir()
-        root = self.folder / "Drift.wave"
-        child = sub / "Effect.wave"
+        root = self.folder / "Drift.mud"
+        child = sub / "Effect.mud"
         entry = ('plugin Drift "Wdft" { param trim: dB = -6dB in -48dB..12dB smooth 8ms; '
-                 'include "fragments/Effect.wave"; }')
+                 'include "fragments/Effect.mud"; }')
         body = "process { output = input * gain(trim); }"
         root.write_text(entry)
         child.write_text(body)
@@ -776,7 +776,7 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
     def test_isolated_projects(self):
         c = self.client
         c.initialize()
-        other = (self.folder / "Another.wave").as_uri()
+        other = (self.folder / "Another.mud").as_uri()
         c.open(self.uri)
         c.open(other, SOURCE.replace("Tide", "Another"))
         for uri in (self.uri, other):
@@ -925,8 +925,8 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
     def test_live_lumen_fragment(self):
         c = self.client
         examples = ROOT / "examples"
-        processor = examples / "lumen/Processor.wave"
-        model = examples / "lumen/Model.wave"
+        processor = examples / "lumen/Processor.mud"
+        model = examples / "lumen/Model.mud"
         uri, text = processor.as_uri(), processor.read_text()
         c.initialize(folder=examples)
         c.open(uri, text)
@@ -953,7 +953,7 @@ def benchmark():
     import statistics
 
     examples = ROOT / "examples"
-    path = examples / "lumen/Processor.wave"
+    path = examples / "lumen/Processor.mud"
     text, uri = path.read_text(), path.as_uri()
     warmups, count = 4, 100
     results = {}
@@ -970,7 +970,7 @@ def benchmark():
                 ("semanticTokens/full", None, lambda r: len(r["data"]) >= 5),
                 ("hover", "linked", lambda r: "otherBinMag" in r["contents"]["value"]),
                 ("completion", "return max", lambda r: any(s["label"] == "binMag" for s in r)),
-                ("definition", "sensitivity", lambda r: r["uri"].endswith("/Model.wave")),
+                ("definition", "sensitivity", lambda r: r["uri"].endswith("/Model.mud")),
             ]
             for method, needle, valid in requests:
                 params = {"textDocument": {"uri": uri}}

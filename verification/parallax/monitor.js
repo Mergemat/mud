@@ -1,4 +1,4 @@
-// Run in the real editor using wave snapshot --script. The Python runner sets
+// Run in the real editor using mud snapshot --script. The Python runner sets
 // the desired final view. No frame injection or private host hooks.
 const q = s => document.querySelector(s);
 const tick = () => new Promise(requestAnimationFrame);
@@ -19,9 +19,9 @@ for (const m of scope.querySelectorAll('[role=meter]')) {
     'accessible peak outside its bounds');
   if (value !== '−∞') expect(Number(value.replace('−', '-')) === actual, 'accessible peak differs from visible peak');
 }
-const controls = JSON.stringify(Wave.values);
+const controls = JSON.stringify(MUD.values);
 let last;
-const unsubscribe = Wave.subscribe(({peak}) => { last = [...peak]; });
+const unsubscribe = MUD.subscribe(({peak}) => { last = [...peak]; });
 unsubscribe();
 const within = (outer, inner) => inner.x >= outer.x - 1 && inner.y >= outer.y - 1 &&
     inner.right <= outer.right + 1 && inner.bottom <= outer.bottom + 1;
@@ -69,7 +69,7 @@ await tick();
 expect(JSON.stringify(read()) === JSON.stringify(walk[0]), 'cursor failed to select oldest peak');
 trace.dispatchEvent(new MouseEvent('pointerleave')); await tick();
 expect(JSON.stringify(stats()) === JSON.stringify(initial), 'inspecting history changed peaks');
-expect(JSON.stringify(Wave.values) === controls, 'meter changed parameter');
+expect(JSON.stringify(MUD.values) === controls, 'meter changed parameter');
 key(trace, 'Escape'); await painted();
 expect(toggle.getAttribute('aria-expanded') === 'false' && document.activeElement === toggle, 'Escape lost focus');
 layout(false);
@@ -77,12 +77,12 @@ let writes = 0;
 const observer = new MutationObserver(records => { writes += records.length; });
 observer.observe(scope, { subtree:true, characterData:true, attributes:true, childList:true });
 await painted();
-const t = Wave.values.time;
-Wave.begin('time'); Wave.set('time', t + 1); Wave.set('time', t); Wave.end('time');
+const t = MUD.values.time;
+MUD.begin('time'); MUD.set('time', t + 1); MUD.set('time', t); MUD.end('time');
 await painted();
 observer.disconnect();
 expect(writes === 0, 'unexpected idle or parameter-only meter mutations ' + writes);
-expect(JSON.stringify(Wave.values) === controls, 'failed parameter round trip');
+expect(JSON.stringify(MUD.values) === controls, 'failed parameter round trip');
 toggle.click(); await painted();
 expect(q('#reading').textContent === count, 'parameter edits advanced peak history');
 const beforeClear = stats();

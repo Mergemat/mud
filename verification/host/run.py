@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a headless host and compare packaged Wave examples with Wave's CLI."""
+"""Build a headless host and compare packaged MUD examples with MUD's CLI."""
 import argparse
 import hashlib
 import json
@@ -18,9 +18,9 @@ ROOT = HERE.parents[1]
 TOOLS = ROOT / ".tools"
 CACHE = TOOLS / "hostqa"
 BUILD = CACHE / "build"
-PROBE = BUILD / "wave-host-qa"
+PROBE = BUILD / "mud-host-qa"
 
-# Independent product expectations. Values sent to Wave are in physical units.
+# Independent product expectations. Values sent to MUD are in physical units.
 # Host edits use the corresponding linear normalized values.
 PARALLAX = [
     # id, unit, min, max, default, edited
@@ -93,19 +93,19 @@ def stimulus(path, signal, rate, block, spectral):
     return frames
 
 
-def wave(args, *command):
-    proc = subprocess.run([args.wave, *command, "--json", "--full"], cwd=ROOT, capture_output=True, text=True,
-                          timeout=120, env=dict(os.environ, WAVE_CACHE=str(CACHE / "wave")))
+def mud(args, *command):
+    proc = subprocess.run([args.mud, *command, "--json", "--full"], cwd=ROOT, capture_output=True, text=True,
+                          timeout=120, env=dict(os.environ, MUD_CACHE=str(CACHE / "mud")))
     if proc.returncode:
-        raise RuntimeError(f"wave {command[0]} failed ({proc.returncode}) {proc.stderr.strip()}")
+        raise RuntimeError(f"mud {command[0]} failed ({proc.returncode}) {proc.stderr.strip()}")
     data = json.loads(proc.stdout)
     if data.get("ok") is not True:
-        raise ValueError(f"wave {command[0]} did not report success")
+        raise ValueError(f"mud {command[0]} did not report success")
     return data
 
 
 def parameters(args):
-    info = wave(args, "inspect", args.source)
+    info = mud(args, "inspect", args.source)
     if ((info["name"], info["code"], info["latency_samples"]) != (args.plugin, args.code, args.latency)
             or len(info["params"]) != len(args.params)):
         raise ValueError("Unexpected source identity, latency or parameter count")
@@ -133,7 +133,7 @@ def references(args, folder, rate, block, frames, edit_frame, bpm):
             elif name != "default":
                 value = {"minimum": lo, "maximum": hi, "edited": edit}[name]
                 command += ["--set", f"{key}={value}"]
-        response = wave(args, *command)
+        response = mud(args, *command)
         (folder / f"{name}.json").write_text(json.dumps(response, indent=2) + "\n")
         if (response["rate"], response["frames"], response["faults"]) != (rate, frames, 0):
             raise ValueError(f"Unexpected rate, length or DSP fault in {name} render")
@@ -192,14 +192,14 @@ def run(args, report):
         report["executable"] = str(PROBE)
         return
     out = Path(tempfile.mkdtemp(prefix="run-", dir=CACHE))
-    report.update(artifacts=str(out), source=str(args.source), wave=str(args.wave), plugin=args.plugin,
+    report.update(artifacts=str(out), source=str(args.source), mud=str(args.mud), plugin=args.plugin,
                   macos=platform.mac_ver()[0], arch=platform.machine(),
                   edited={key: value for key, *_, value in args.params}, targets={}, tests=[])
     controls, info = parameters(args)
-    vendor = info.get("vendor", "Wave")
+    vendor = info.get("vendor", "MUD")
     (out / "inspect.json").write_text(json.dumps(info, indent=2) + "\n")
     report["source_kernel_hash"] = info.get("kernel_hash")
-    report["reference_sha256"] = hashlib.sha256(args.wave.read_bytes()).hexdigest()
+    report["reference_sha256"] = hashlib.sha256(args.mud.read_bytes()).hexdigest()
     formats = ("vst3", "au") if args.format == "both" else (args.format,)
     ids = {}
     for fmt in formats:
@@ -239,15 +239,15 @@ def main():
     au.add_argument("--installed-au", type=Path, help="expected registered AU bundle path")
     parser.add_argument("--dist", type=Path, default=ROOT / "dist", help="directory of built bundles")
     parser.add_argument("--plugin", choices=tuple(PRODUCTS), help="product to verify (default Parallax)")
-    parser.add_argument("--source", type=Path, help="Wave source (default examples/<plugin>.wave)")
-    parser.add_argument("--wave", type=Path, default=ROOT / "wave")
+    parser.add_argument("--source", type=Path, help="MUD source (default examples/<plugin>.mud)")
+    parser.add_argument("--mud", type=Path, default=ROOT / "mud")
     args = parser.parse_args()
     if not args.plugin:
         args.plugin = args.source.stem if args.source and args.source.stem in PRODUCTS else "Parallax"
     args.code, args.latency, args.params = PRODUCTS[args.plugin]
-    args.source = args.source or ROOT / f"examples/{args.plugin}.wave"
+    args.source = args.source or ROOT / f"examples/{args.plugin}.mud"
     args.installed_au = args.installed_au or Path.home() / f"Library/Audio/Plug-Ins/Components/{args.plugin}.component"
-    args.dist, args.source, args.wave = (p.resolve() for p in (args.dist, args.source, args.wave))
+    args.dist, args.source, args.mud = (p.resolve() for p in (args.dist, args.source, args.mud))
     report = {"errors": []}
     try:
         run(args, report)

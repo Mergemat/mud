@@ -7,7 +7,7 @@ deadline was 2.667 ms. That run captured elapsed time only.
 On Apple Silicon macOS, run this from the checkout with a built CLI.
 
 ```sh
-python3 -B verification/callbacks/run.py --wave target/release/wave --repeat 16
+python3 -B verification/callbacks/run.py --mud target/release/mud --repeat 16
 ```
 
 For each pair, `run.py` executes the original CLI benchmark and compiles

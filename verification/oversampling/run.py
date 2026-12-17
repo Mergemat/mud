@@ -59,7 +59,7 @@ def reference():
     check("third harmonic", dbc, -20 * np.log10(3), 1e-10)
     check("folded bins", peak, N - 3 * BINS, 0)
     # Project the exact pointwise nonlinearity at each internal rate and
-    # discard bins outside host Nyquist. No Wave FIR coefficients are used.
+    # discard bins outside host Nyquist. No MUD FIR coefficients are used.
     refs = {}
     for factor in LATENCY:
         x = tones(factor)
@@ -81,7 +81,7 @@ class Suite:
     def __init__(self, binary, work):
         self.binary = binary
         self.work = work
-        self.env = {**os.environ, "WAVE_ROOT": str(ROOT), "WAVE_CACHE": str(work / "cache")}
+        self.env = {**os.environ, "MUD_ROOT": str(ROOT), "MUD_CACHE": str(work / "cache")}
         self.renders = 0
 
     def run(self, *cmd):
@@ -92,26 +92,26 @@ class Suite:
             raise AssertionError(f"{Path(cmd[0]).name} exited {result.returncode}")
         return result.stdout
 
-    def wave(self, action, source, *options):
+    def mud(self, action, source, *options):
         info = json.loads(self.run(self.binary, action, source, "--json", "--full", *options))
-        require(info.get("ok"), f"unsuccessful wave {action}")
+        require(info.get("ok"), f"unsuccessful mud {action}")
         return info
 
     def prepare(self, factor):
         self.factor, self.latency = factor, LATENCY[factor]
         for name, taps, tail in [("Probe", TAPS, 0.075), ("Drive", ["cube"], 0)]:
-            source = (HERE / f"{name}.wave").read_text()
+            source = (HERE / f"{name}.mud").read_text()
             if factor > 1:
                 source = source.replace("{", f"{{\n    oversample {factor};", 1)
-            (self.work / f"{name}.wave").write_text(source)
-            info = self.wave("inspect", f"{name}.wave")
+            (self.work / f"{name}.mud").write_text(source)
+            info = self.mud("inspect", f"{name}.mud")
             for key, value in dict(oversample=factor, observations=taps, tail_seconds=tail,
                                    latency_samples=self.latency).items():
                 require(info.get(key) == value, f"{name} {key} expected {value}")
         # A real mono call requires a null right pointer. Exercise that directly.
         folder = f"generated{factor}"
-        self.wave("emit", "Probe.wave", "--out", folder)
-        self.run(os.getenv("WAVE_CXX", "clang++"), "-std=c++17", "-O3", "-ffp-contract=on",
+        self.mud("emit", "Probe.mud", "--out", folder)
+        self.run(os.getenv("MUD_CXX", "clang++"), "-std=c++17", "-O3", "-ffp-contract=on",
                  "-I", folder, HERE / "callback.cpp", "-o", "callback")
         self.run("./callback")
 
@@ -120,7 +120,7 @@ class Suite:
         output = self.work / "result.wav"
         output.unlink(missing_ok=True)
         flags = (["--align"] if align else []) + (["--tap", tap] if tap else [])
-        info = self.wave("render", "Drive.wave" if drive else "Probe.wave", "--block", str(block),
+        info = self.mud("render", "Drive.mud" if drive else "Probe.mud", "--block", str(block),
                          "--input", "input.wav", "--out", "result.wav", "--tail",
                          str(tail / self.rate), *flags, *options)
         self.renders += 1
@@ -295,10 +295,10 @@ def verify(binary, work, refs):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wave", type=Path, default=ROOT / "target/release/wave")
+    parser.add_argument("--mud", type=Path, default=ROOT / "target/release/mud")
     parser.add_argument("--json", action="store_true", help="write a single JSON report to stdout")
     parser.add_argument("--reference-only", action="store_true",
-                        help="check synthetic reference signals without invoking Wave")
+                        help="check synthetic reference signals without invoking MUD")
     args = parser.parse_args()
     report = {"ok": False, "mode": "reference" if args.reference_only else "native"}
     try:
@@ -306,8 +306,8 @@ def main():
         report.update(fft=N, bins=BINS.tolist(), peak=AMP, drive=8,
                       ideal_tanh_dbc={f"{f}x": ref[1].round(5).tolist() for f, ref in refs.items()})
         if not args.reference_only:
-            binary = args.wave if args.wave.exists() else ROOT / args.wave
-            require(binary.is_file(), "Wave executable not found")
+            binary = args.mud if args.mud.exists() else ROOT / args.mud
+            require(binary.is_file(), "MUD executable not found")
             scratch = ROOT / ".tools/oversampling"
             scratch.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(dir=scratch) as work:

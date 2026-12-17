@@ -40,7 +40,7 @@ def run(exe, args, cwd):
 def compare(before, after, repeats):
     assert repeats >= 3
     report = dict(
-        schema="wave.indexed.v1", repeats=repeats, platform=platform.system(),
+        schema="mud.indexed.v1", repeats=repeats, platform=platform.system(),
         arch=platform.machine(), keys=list(CASES), frames=24 * 48000,
         sha256={key: hashlib.sha256(exe.read_bytes()).hexdigest()
                 for key, exe in [("before", before), ("after", after)]},
@@ -73,6 +73,6 @@ if __name__ == "__main__":
     p.add_argument("after", type=Path, help="Release build at 60948de, before the automatic grid changed")
     p.add_argument("--repeat", type=int, default=9)
     args = p.parse_args()
-    os.environ.pop("WAVE_ROOT", None)
+    os.environ.pop("MUD_ROOT", None)
     print(json.dumps(compare(args.before.resolve(), args.after.resolve(), args.repeat), indent=2))
 

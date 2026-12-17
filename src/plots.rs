@@ -684,7 +684,7 @@ pub fn spectrogram(
     };
     let peak = samples(0, frames).fold(0f64, |m, x| m.max(x.abs() as f64));
     let max = if peak > 0. { peak } else { 1. };
-    let mut wave = String::new();
+    let mut mud = String::new();
     for i in 0..w {
         let a = frames * i / w;
         let b = (frames * (i + 1) / w).max(a + 1);
@@ -692,7 +692,7 @@ pub fn spectrogram(
             (lo.min(v), hi.max(v))
         });
         let _ = write!(
-            wave,
+            mud,
             "M{} {:.1}V{:.1}",
             L + i as f64 + 0.5,
             146. - maxi as f64 * 36. / max - 0.5,
@@ -701,13 +701,13 @@ pub fn spectrogram(
     }
     let _ = write!(
         fig.0,
-        r#"<path d="{wave}" stroke="{CYAN}" stroke-width="1.1"/>"#
+        r#"<path d="{mud}" stroke="{CYAN}" stroke-width="1.1"/>"#
     );
     fig.text(L - 10., 126., "Peak", 14, MUTED, "end");
     fig.text(
         L - 10.,
         148.,
-        &wave::lab::db(peak).map_or_else(|| "−∞".into(), |d| format!("{d:.2}")),
+        &mud::lab::db(peak).map_or_else(|| "−∞".into(), |d| format!("{d:.2}")),
         15,
         CYAN,
         "end",

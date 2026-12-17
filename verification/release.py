@@ -38,10 +38,10 @@ def passed(file):
     return result
 
 
-def record(wave, name, code, refresh):
+def record(mud, name, code, refresh):
     out = EVIDENCE / name
     out.mkdir(parents=True, exist_ok=True)
-    source = ROOT / "examples" / (name + ".wave")
+    source = ROOT / "examples" / (name + ".mud")
     player = DIST / (name + ".html")
     audition = DIST / (name + "-Audition")
     clock = ["--bpm", "96"] if name == "Pulse" else []
@@ -52,7 +52,7 @@ def record(wave, name, code, refresh):
             subprocess.run(args, check=True, timeout=timeout, stdout=f, cwd=ROOT)
 
     def cli(log, cmd, *args):
-        run(log + ".json", wave, cmd, *args, "--json", "--full")
+        run(log + ".json", mud, cmd, *args, "--json", "--full")
         passed(out / (log + ".json"))
 
     cli("test", "test", source)
@@ -65,18 +65,18 @@ def record(wave, name, code, refresh):
     cli("layouts", "snapshot", player, "--canvas", "--time", "2",
         "--sizes", "320x568,390x690,568x320,640x400,900x560,1440x900")
     cli("reactive", "snapshot", source, *at, *clock, "--canvas", "--out", out / "reactive.png", "--scale", "1")
-    run("emit.txt", wave, "emit", source, "--out", DIST / (name + "-source"))
-    run("audition.txt", wave, "audition", source, *clock, "--out", audition)
+    run("emit.txt", mud, "emit", source, "--out", DIST / (name + "-source"))
+    run("audition.txt", mud, "audition", source, *clock, "--out", audition)
     cli("preview", "listen", audition / "clip.wav", "--preview", "--out", audition / "preview.wav")
     if name in ("Parallax", "Lumen"):
         run("bridge.json", ROOT / "host/check-bridge.sh", name, code, out / "native.png")
-    run("host-current.json", ROOT / "verification/host/run.py", "--local-au", "--plugin", name, "--wave", wave)
+    run("host-current.json", ROOT / "verification/host/run.py", "--local-au", "--plugin", name, "--mud", mud)
     run("pluginval-vst3.log", ROOT / ".tools/validator/pluginval.app/Contents/MacOS/pluginval",
         "--timeout-ms", "120000", "--strictness-level", "10", "--random-seed", "424242",
         "--sample-rates", ",".join(map(str, RATES)), "--block-sizes", ",".join(map(str, BLOCKS)),
         "--repeat", "2", "--validate", DIST / (name + ".vst3"))
     run("registrar.log", "python3", ROOT / "scripts/check-au.py", "--plugin", name, "--out", out,
-        "--wave", wave, "--pluginval", *(["--refresh"] if refresh else []))
+        "--mud", mud, "--pluginval", *(["--refresh"] if refresh else []))
 
 
 def parity(file, mode, hashes, kernel_hash, cli_hash):
@@ -181,17 +181,17 @@ def audit(name, code, cli_hash):
 
 
 def release(args):
-    exe = Path(shutil.which(args.wave)).resolve()
+    exe = Path(shutil.which(args.mud)).resolve()
     cli_hash = digest(exe)
-    target = ROOT / "target/release/wave"
+    target = ROOT / "target/release/mud"
     require(cli_hash == digest(target), "Install this release with scripts/install.py --built")
     rows = {}
     for name, code in PRODUCTS.items():
         if args.record and (not args.only or name in args.only):
             record(exe, name, code, args.refresh)
         rows[name] = audit(name, code, cli_hash)
-        require(digest(exe) == cli_hash == digest(target), f"Wave executable changed while verifying {name}")
-    return dict(schema="wave.validation.v1", ok=True, wave_sha256=cli_hash,
+        require(digest(exe) == cli_hash == digest(target), f"MUD executable changed while verifying {name}")
+    return dict(schema="mud.validation.v1", ok=True, mud_sha256=cli_hash,
                 macos=platform.mac_ver()[0], arch=platform.machine(),
                 pluginval=dict(strictness=10, seed=424242, rates=RATES, blocks=BLOCKS, repeats=dict(vst3=2, au=1)),
                 products=rows)
@@ -199,7 +199,7 @@ def release(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wave", default="wave")
+    parser.add_argument("--mud", default="mud")
     parser.add_argument("--record", action="store_true", help="Rebuild and test, temporarily registering the AUs")
     parser.add_argument("--only", choices=tuple(PRODUCTS), action="append",
                         help="With --record, rebuild selected products only. Always audit the full set.")

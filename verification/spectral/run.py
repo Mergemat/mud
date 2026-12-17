@@ -1,4 +1,4 @@
-"""External numerical tests of Wave's spectral language. See README.md."""
+"""External numerical tests of MUD's spectral language. See README.md."""
 
 import argparse
 import json
@@ -60,7 +60,7 @@ def resynthesize(x, n, transform):
 
 
 def complex_probe(z):
-    """Reference for Complex.wave using fixed quarter- and half-bin displacements."""
+    """Reference for Complex.mud using fixed quarter- and half-bin displacements."""
     def shifted(v, offset):
         return np.take(v, np.arange(v.shape[-1]) + offset, axis=-1, mode="clip")
 
@@ -92,10 +92,10 @@ class SpectralCase(unittest.TestCase):
         out.unlink(missing_ok=True)
         path = ROOT / "examples" if plugin == "Lumen" else HERE
         flags = ["--align"] if align else ["--tail", str(n / self.rate)]
-        cmd = [self.binary, "render", path / f"{plugin}.wave", "--json", "--full",
+        cmd = [self.binary, "render", path / f"{plugin}.mud", "--json", "--full",
                "--block", str(block), "--input", source, "--out", out, *flags, *options]
         result = subprocess.run(cmd, capture_output=True, text=True, cwd=self.work,
-                                env={**os.environ, "WAVE_CACHE": str(self.work / "cache")})
+                                env={**os.environ, "MUD_CACHE": str(self.work / "cache")})
         self.assertEqual(result.returncode, 0, (result.stderr + result.stdout)[:2000])
         report = json.loads(result.stdout)
         frames = len(x) if align else len(x) + n
@@ -243,15 +243,15 @@ class SpectralCase(unittest.TestCase):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wave", type=Path, default=ROOT / "target/release/wave",
-                        help="Executable path (default target/release/wave in the repository)")
+    parser.add_argument("--mud", type=Path, default=ROOT / "target/release/mud",
+                        help="Executable path (default target/release/mud in the repository)")
     parser.add_argument("--json", action="store_true", help="Write evidence to stdout")
     args = parser.parse_args()
-    binary = args.wave.expanduser()
+    binary = args.mud.expanduser()
     if not binary.exists():
         binary = ROOT / binary
     if not binary.is_file() or not os.access(binary, os.X_OK):
-        parser.error(f"Wave executable not found at {binary}. Run cargo build --release.")
+        parser.error(f"MUD executable not found at {binary}. Run cargo build --release.")
     evidence = []
     binary = binary.resolve()
     with tempfile.TemporaryDirectory(prefix="spectral-", dir=HERE) as work:

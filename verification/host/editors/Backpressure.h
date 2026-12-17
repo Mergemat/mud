@@ -12,25 +12,25 @@ static void transportChecks(View& view, AudioPluginInstance& plugin,
         Buffer packet(dry);
         renderRange(plugin, packet, 0, 8192);
     };
-    view.eval("waveTiming.audio = []; waveTiming.maxPeak = 0");
+    view.eval("mudTiming.audio = []; mudTiming.maxPeak = 0");
     view.show(false);
     wait(130);
     render();
     wait(105);
     view.show(true);
     wait(105);
-    require(view.eval("!waveTiming.audio.length && !waveTiming.maxPeak") == "1",
+    require(view.eval("!mudTiming.audio.length && !mudTiming.maxPeak") == "1",
             "Explicitly hidden editor received or replayed meters");
 
     render();
-    waitFor([&] { return view.eval("waveTiming.audio.length > 0") == "1"; });
-    require(view.eval("waveTiming.audio[0].discontinuity && waveTiming.audio[0].endFrame === "
+    waitFor([&] { return view.eval("mudTiming.audio.length > 0") == "1"; });
+    require(view.eval("mudTiming.audio[0].discontinuity && mudTiming.audio[0].endFrame === "
                       + String(8192 - plugin.getLatencySamples())) == "1",
             "Reopened history did not start a new latency-aligned stream");
     view.reload();
     view.eval(R"JS((() => {
         window.afterReload = 0;
-        Wave.subscribe(s => { if (s.peak[0] > 0) ++afterReload; });
+        MUD.subscribe(s => { if (s.peak[0] > 0) ++afterReload; });
         return true;
     })())JS");
     wait(100);
@@ -39,10 +39,10 @@ static void transportChecks(View& view, AudioPluginInstance& plugin,
     // Signal the host as the listener enters, then keep the evaluation
     // pending while the editor closes. Lumen maps 15 dB to 0.625.
     view.eval(R"JS((() => {
-        const off = Wave.onAudio(a => {
+        const off = MUD.onAudio(a => {
             if (a.stopped) return;
             off();
-            Wave.set("depth", 15);
+            MUD.set("depth", 15);
             const started = performance.now();
             while (performance.now() - started < 300) {}
         });
@@ -72,17 +72,17 @@ static var pressure(AudioPluginInstance& plugin, AudioProcessorParameter& param,
     auto& row = *data.getDynamicObject();
     {
         View view(plugin, true);
-        view.eval("waveTiming.work = " + String(work) + "; waveTiming.once = " + String(int(stall)));
+        view.eval("mudTiming.work = " + String(work) + "; mudTiming.once = " + String(int(stall)));
         view.eval(R"JS((() => {
-            const q = waveTiming;
+            const q = mudTiming;
             q.maxPeak = q.stopCount = q.lastPeak = q.idle = 0;
             q.origin = performance.now();
-            Wave.subscribe(s => {
+            MUD.subscribe(s => {
                 q.depth = s.values.depth;
                 if (s.peak[1] > 0) q.lastPeak = performance.now() - q.origin;
                 q.maxPeak = Math.max(q.maxPeak, s.peak[1]);
             });
-            Wave.onAudio(a => {
+            MUD.onAudio(a => {
                 if (a.stopped) {
                     q.idle = performance.now() - q.origin;
                     ++q.stopCount;
@@ -100,7 +100,7 @@ static var pressure(AudioPluginInstance& plugin, AudioProcessorParameter& param,
         const auto end = Clock::now();
         waitFor([&] { return elapsed(end) >= 380; });
         const auto state = JSON::parse(view.eval(R"JS((() => {
-            const { maxPeak, lastPeak, idle, stopCount, depth } = waveTiming;
+            const { maxPeak, lastPeak, idle, stopCount, depth } = mudTiming;
             return JSON.stringify({ maxPeak, lastPeak, idle, stopCount, depth });
         })())JS"));
         const double last = double(state["lastPeak"]) - duration;
@@ -126,7 +126,7 @@ static var pressure(AudioPluginInstance& plugin, AudioProcessorParameter& param,
     }
     if (stall) {
         View reopened(plugin, false);
-        waitFor([&] { return reopened.eval("Wave.values.depth === 15") == "1"; });
+        waitFor([&] { return reopened.eval("MUD.values.depth === 15") == "1"; });
         row.setProperty("reopened", true);
     }
     checkBypass(plugin, false, true);

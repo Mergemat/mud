@@ -1,13 +1,13 @@
 # Oversampling verification
 
-Run from the Wave checkout with a built CLI, a C++17 compiler, NumPy and SciPy.
+Run from the MUD checkout with a built CLI, a C++17 compiler, NumPy and SciPy.
 
 ```sh
-.tools/py/bin/python -B verification/oversampling/run.py --wave target/release/wave --json
+.tools/py/bin/python -B verification/oversampling/run.py --mud target/release/mud --json
 .tools/py/bin/python -B verification/oversampling/run.py --reference-only --json
 ```
 
-The first command renders 162 stereo float WAVs, exports three native kernels and runs their callbacks. The second checks the analytical references without Wave. Use absolute paths to the interpreter and script from another directory. A relative `--wave` path resolves against the current directory first, then against the checkout. Each run removes its private fixtures, audio and kernel cache under `.tools/oversampling`. The callback compiler defaults to `clang++` and honors `WAVE_CXX`.
+The first command renders 162 stereo float WAVs, exports three native kernels and runs their callbacks. The second checks the analytical references without MUD. Use absolute paths to the interpreter and script from another directory. A relative `--mud` path resolves against the current directory first, then against the checkout. Each run removes its private fixtures, audio and kernel cache under `.tools/oversampling`. The callback compiler defaults to `clang++` and honors `MUD_CXX`.
 
 With `--json`, stdout is a single report. Progress and compiler diagnostics go to stderr. Failure exits nonzero. Native reports include per-factor summaries and a row for every factor and sample rate. The two-element measurements are ordered left then right. In the native rows, latency, generated delay and echo times are host frames. Error fields are maximum absolute errors, in linear units unless suffixed with `_db` or `_rad`.
 

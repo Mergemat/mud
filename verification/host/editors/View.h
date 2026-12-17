@@ -1,15 +1,15 @@
 // WebKit gets a drawable parent. Never order it, activate the application,
 // send input or let the embedded page play media.
-@interface WaveTimingPanel : NSWindow
+@interface MUDTimingPanel : NSWindow
 @end
-@implementation WaveTimingPanel
+@implementation MUDTimingPanel
 - (BOOL)isVisible { return YES; }
 - (BOOL)canBecomeKeyWindow { return NO; }
 - (BOOL)canBecomeMainWindow { return NO; }
 - (NSWindowOcclusionState)occlusionState { return NSWindowOcclusionStateVisible; }
 @end
 
-namespace wave::probe {
+namespace mud::probe {
 static void pump() {
     @autoreleasepool {
         [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.002]];
@@ -30,7 +30,7 @@ public:
     View(AudioPluginInstance& plugin, bool capture)
         : owner(plugin), editor(plugin.createEditorAndMakeActive()) {
         require(editor != nullptr, "No packaged editor");
-        panel = [[[WaveTimingPanel alloc] initWithContentRect:NSMakeRect(0,0,900,560)
+        panel = [[[MUDTimingPanel alloc] initWithContentRect:NSMakeRect(0,0,900,560)
             styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO] autorelease];
         [panel setReleasedWhenClosed:NO];
         editor->addToDesktop(ComponentPeer::windowIsTemporary | ComponentPeer::windowIgnoresKeyPresses
@@ -41,26 +41,26 @@ public:
         [browser setAllMediaPlaybackSuspended:YES completionHandler:^{ suspended = true; }];
         waitFor(^bool { return suspended; });
         waitFor([&] {
-            return !browser.loading && eval("document.readyState==='complete' && window.Wave?.native") == "1";
+            return !browser.loading && eval("document.readyState==='complete' && window.MUD?.native") == "1";
         });
         require(!panel.keyWindow && !panel.mainWindow, "Interactive editor window");
         // Read demand once, without adding a full-rate subscriber in stock mode.
         eval(R"JS((() => {
-            const q = window.waveTiming = {states:0, audio:[], spectra:0};
-            q.off = Wave.subscribe(s => { q.states++; q.scope = s.scope.length; });
+            const q = window.mudTiming = {states:0, audio:[], spectra:0};
+            q.off = MUD.subscribe(s => { q.states++; q.scope = s.scope.length; });
             return true;
         })())JS");
-        waitFor([&] { return eval("waveTiming.scope === 256") == "1"; });
-        stock = eval("window[Symbol.for('wave.host')].spectrumActive") == "1";
+        waitFor([&] { return eval("mudTiming.scope === 256") == "1"; });
+        stock = eval("window[Symbol.for('mud.host')].spectrumActive") == "1";
         if (capture) eval(R"JS((() => {
-            const q = waveTiming;
-            q.unlisten = Wave.onAudio(a => { if (!a.stopped) q.audio.push(a); });
-            q.unspectrum = Wave.onSpectrum(s => { if (!s.stopped) q.spectra++; });
+            const q = mudTiming;
+            q.unlisten = MUD.onAudio(a => { if (!a.stopped) q.audio.push(a); });
+            q.unspectrum = MUD.onSpectrum(s => { if (!s.stopped) q.spectra++; });
             return true;
         })())JS");
         const auto start = Clock::now();
         waitFor([&] { return elapsed(start) >= 110; });
-        eval("waveTiming.states = 0");
+        eval("mudTiming.states = 0");
     }
 
     ~View() {
@@ -86,7 +86,7 @@ public:
     void reload() {
         [browser reload];
         waitFor([&] {
-            return !browser.loading && eval("!!window.Wave?.native && !window.waveTiming") == "1";
+            return !browser.loading && eval("!!window.MUD?.native && !window.mudTiming") == "1";
         });
     }
 
@@ -101,7 +101,7 @@ private:
 
     AudioPluginInstance& owner;
     std::unique_ptr<AudioProcessorEditor> editor;
-    WaveTimingPanel* panel = nil;
+    MUDTimingPanel* panel = nil;
     WKWebView* browser = nil;
 };
-} // namespace wave::probe
+} // namespace mud::probe

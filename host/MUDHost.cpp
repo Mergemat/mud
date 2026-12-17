@@ -13,7 +13,7 @@
 #include "plugin.hpp"
 #include "Scope.hpp"
 
-namespace wave::host {
+namespace mud::host {
 using namespace juce;
 constexpr auto parameterCount = parameters.size();
 using Values = std::array<float, parameterCount>;
@@ -42,7 +42,7 @@ class Processor final : public AudioProcessor {
 public:
     Processor() : AudioProcessor(BusesProperties()
         .withInput("Input", AudioChannelSet::stereo(), true)
-#ifdef WAVE_SIDECHAIN
+#ifdef MUD_SIDECHAIN
         .withInput("Sidechain", AudioChannelSet::stereo(), false)
 #endif
         .withOutput("Output", AudioChannelSet::stereo(), true)) {
@@ -80,7 +80,7 @@ public:
     AudioProcessorParameter* getBypassParameter() const override { return auBypass.get(); }
 
     bool isBusesLayoutSupported(const BusesLayout& layout) const override {
-#ifdef WAVE_SIDECHAIN
+#ifdef MUD_SIDECHAIN
         if (layout.inputBuses.size() != 2 || layout.inputBuses[1].size() > 2) return false;
 #endif
         const auto& main = layout.getMainOutputChannelSet();
@@ -226,7 +226,7 @@ private:
     Values committed {};
     void dispatch(AudioBuffer<float>& buffer, [[maybe_unused]] MidiBuffer& midi, bool bypassed) noexcept {
         int cursor = 0;
-#ifdef WAVE_MIDI
+#ifdef MUD_MIDI
         // Split only on supported messages. Do not allocate a MidiMessage for SysEx.
         for (const auto event : midi) {
             if (event.numBytes != 3) continue;
@@ -265,7 +265,7 @@ private:
             if (isNonRealtime()) values[offlineSelector] = float(offlineFactor);
         auto* left = buffer.getWritePointer(0, offset);
         auto* right = getMainBusNumInputChannels() > 1 ? buffer.getWritePointer(1, offset) : nullptr;
-#ifdef WAVE_SIDECHAIN
+#ifdef MUD_SIDECHAIN
         const int aux = getChannelCountOfBus(true,1);
         const int first = getMainBusNumInputChannels();
         kernel.setSidechain(aux ? buffer.getReadPointer(first,offset) : nullptr,
@@ -296,7 +296,7 @@ private:
                 std::copy_n(left + offset, n, scratchL);
                 if (right) std::copy_n(right + offset, n, scratchR);
                 kernel.process(scratchL, right ? scratchR : nullptr, n, values.data());
-#ifdef WAVE_SIDECHAIN
+#ifdef MUD_SIDECHAIN
                 kernel.advanceSidechain(n);
 #endif
                 std::swap_ranges(dryL, dryL + n, left + offset);
@@ -337,7 +337,7 @@ public:
             .withNativeIntegrationEnabled()
             .withKeepPageLoadedWhenBrowserIsHidden()
             .withResourceProvider(resource)
-            .withEventListener("waveEdit", [this](const var& event) { edit(event); })) {
+            .withEventListener("mudEdit", [this](const var& event) { edit(event); })) {
         setOpaque(true);
         addAndMakeVisible(browser);
         setResizable(true, true);
@@ -550,7 +550,7 @@ private:
         // exposing its completion. Invoke the same backend event with a JSON
         // string argument so only one state can be in flight per document.
         const auto json = JSON::toString(var(payload.release()), true);
-        const auto script = "window.__JUCE__.backend.emitByBackend('waveState',"
+        const auto script = "window.__JUCE__.backend.emitByBackend('mudState',"
             + JSON::toString(var(json), true) + ");true;";
         pending = true;
         browser.evaluateJavascript(script, [self = Component::SafePointer<Editor>(this), id = page]
@@ -579,8 +579,8 @@ private:
 };
 
 AudioProcessorEditor* Processor::createEditor() { return new Editor(*this); }
-} // namespace wave::host
+} // namespace mud::host
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() {
-    return new wave::host::Processor();
+    return new mud::host::Processor();
 }

@@ -1,5 +1,5 @@
 // node verification/layout/canvas.cjs [Trace.html [older-Trace.html [older-Lumen.html]]]
-// Real optional player files come from "wave web". The fixtures and standalone
+// Real optional player files come from "mud web". The fixtures and standalone
 // Lumen always run. No host mocks, live audio, network or browser installation.
 'use strict';
 const assert = require('node:assert/strict');
@@ -19,7 +19,7 @@ function paintFixtures() {
   document.body.append(canvas);
   const ctx = canvas.getContext('2d');
   const results = {};
-  function sample(name) { results[name]=window.__waveUITest.canvas(); }
+  function sample(name) { results[name]=window.__mudUITest.canvas(); }
   function reset() {
     ctx.setTransform(2,0,0,2,0,0);
     ctx.clearRect(0,0,320,160);
@@ -137,7 +137,7 @@ async function run(engine) {
     verify(fixtures);
     async function chart(file,sizes,isPlayer) {
       await page.goto(pathToFileURL(path.resolve(file)).href);
-      if (isPlayer) await page.waitForFunction(()=>window.WavePlayer?.state.ready);
+      if (isPlayer) await page.waitForFunction(()=>window.MUDPlayer?.state.ready);
       const reports=[];
       for (const [width,height] of sizes) {
         await page.setViewportSize({width,height});
@@ -145,7 +145,7 @@ async function run(engine) {
           const w=player ? document.getElementById('editor').contentWindow : window;
           await w.document.fonts.ready;
           await new Promise(r=>w.requestAnimationFrame(()=>w.requestAnimationFrame(()=>w.requestAnimationFrame(r))));
-          return w.__waveUITest.canvas();
+          return w.__mudUITest.canvas();
         },isPlayer);
         assert.ok(report.checked>0, file+' '+width);
         reports.push(report);

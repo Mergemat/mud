@@ -12,8 +12,8 @@ import time
 RANGES = [(100, 1500), (3000, 5000), (5000, 7500), (7500, 9500), (11000, 18500)]
 
 
-def measure(wave, project, before, repeat, root):
-    source = project / "Cirrus.wave"
+def measure(mud, project, before, repeat, root):
+    source = project / "Cirrus.mud"
     dry = project / "examples/Loop.wav"
     wet = root / "aligned.wav"
 
@@ -24,7 +24,7 @@ def measure(wave, project, before, repeat, root):
         assert not run.stderr and result["ok"] and not result.get("truncated")
         return result
 
-    assert not call(wave, "render", source, "--input", dry, "--align", "--out", wet, "--fields", "faults")["faults"]
+    assert not call(mud, "render", source, "--input", dry, "--align", "--out", wet, "--fields", "faults")["faults"]
 
     def reference():
         def level(file):
@@ -38,7 +38,7 @@ def measure(wave, project, before, repeat, root):
 
     def bands():
         args = ",".join(f"{lo}..{hi}" for lo, hi in RANGES)
-        batch = call(wave, "compare", dry, wet, "--bands", args, "--fields",
+        batch = call(mud, "compare", dry, wet, "--bands", args, "--fields",
                      "bands.a.rms_dbfs,bands.b.rms_dbfs,bands.gain_db")
         return list(zip(*(batch["bands." + key] for key in ("a.rms_dbfs", "b.rms_dbfs", "gain_db"))))
 
@@ -55,9 +55,9 @@ def measure(wave, project, before, repeat, root):
             actual = fn()
             costs[fn.__name__].append((time.perf_counter_ns()-start) / 1e6)
             assert actual == result
-    return dict(schema="wave.cirrus.v1", rate=48000, fft=4096, pairs=repeat,
+    return dict(schema="mud.cirrus.v1", rate=48000, fft=4096, pairs=repeat,
                 hashes={name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in
-                        [("before", before), ("after", wave), ("source", source), ("dry", dry), ("wet", wet)]},
+                        [("before", before), ("after", mud), ("source", source), ("dry", dry), ("wet", wet)]},
                 columns=["low_hz", "high_hz", "a_dbfs", "b_dbfs", "gain_db"],
                 data=[[*key, *levels] for key, levels in zip(RANGES, got)], max_error_db=peak,
                 method="Alternating order after warmup. Ten focus runs vs one compare. Includes process startup, reading, filtering and writing intermediate clips.",
@@ -67,11 +67,11 @@ def measure(wave, project, before, repeat, root):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("cirrus", type=Path)
-    p.add_argument("--wave", type=Path, required=True)
-    p.add_argument("--before", type=Path, help="Earlier Wave binary for the ten focus calls.")
+    p.add_argument("--mud", type=Path, required=True)
+    p.add_argument("--before", type=Path, help="Earlier MUD binary for the ten focus calls.")
     p.add_argument("--repeat", type=int, default=7)
     args = p.parse_args()
     with tempfile.TemporaryDirectory() as temp:
-        print(json.dumps(measure(args.wave.resolve(), args.cirrus.resolve(),
-                                 (args.before or args.wave).resolve(), args.repeat, Path(temp)), indent=2))
+        print(json.dumps(measure(args.mud.resolve(), args.cirrus.resolve(),
+                                 (args.before or args.mud).resolve(), args.repeat, Path(temp)), indent=2))
 

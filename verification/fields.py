@@ -22,33 +22,33 @@ INDEX = ROOT / "src/result_fields.tsv"
 CASES = [
     ("init Glow", ""),
     ("init Glow", ""),  # Exercise kept[] on a second invocation.
-    ("new Blank.wave", ""),
+    ("new Blank.mud", ""),
     ("new View.html", "View.html"),
     ("new Strip.html --transport", "--transport"),
-    ("check Trim.wave", ""),
-    ("check Drive.wave", ""),
-    ("check Trim.wave Filter.wave", "multiple"),
-    ("inspect Filter.wave", ""),
-    ("inspect Filter.wave pole", "symbol"),
-    ("inspect Lumen.wave", ""),
-    ("inspect Drive.wave", ""),
-    ("inspect Keyed.wave", ""),
-    ("inspect Workshop.wave", ""),
-    ("check Keyed.wave", ""),
-    ("symbols Filter.wave", ""),
-    ("graph Filter.wave", ""),
-    ("affected Filter.wave cutoff", ""),
-    ("references Filter.wave pole", ""),
-    ("edit Filter.wave residual --expr 'input - y'", ""),
-    ("ui Filter.wave --out View.d.ts", ".d.ts"),
-    ("ui Filter.wave --out Tile.html", ".html"),
-    ("emit Filter.wave --out sdk", ""),
+    ("check Trim.mud", ""),
+    ("check Drive.mud", ""),
+    ("check Trim.mud Filter.mud", "multiple"),
+    ("inspect Filter.mud", ""),
+    ("inspect Filter.mud pole", "symbol"),
+    ("inspect Lumen.mud", ""),
+    ("inspect Drive.mud", ""),
+    ("inspect Keyed.mud", ""),
+    ("inspect Workshop.mud", ""),
+    ("check Keyed.mud", ""),
+    ("symbols Filter.mud", ""),
+    ("graph Filter.mud", ""),
+    ("affected Filter.mud cutoff", ""),
+    ("references Filter.mud pole", ""),
+    ("edit Filter.mud residual --expr 'input - y'", ""),
+    ("ui Filter.mud --out View.d.ts", ".d.ts"),
+    ("ui Filter.mud --out Tile.html", ".html"),
+    ("emit Filter.mud --out sdk", ""),
     ("generate demo --seconds 3.5 --out demo.wav", ""),
     ("generate sine --freq 997 --seconds 1 --out sine.wav", ""),
-    ("render Filter.wave --input demo.wav --out wet.wav", ""),
+    ("render Filter.mud --input demo.wav --out wet.wav", ""),
     ("analyze demo.wav", ""),
     ("analyze demo.wav --at 0.2,0.8 --plot levels.svg", "--at"),
-    ("render Filter.wave --input demo.wav --align --out trim.wav --tail 0.2 --trim-tail -90", "--tail --trim-tail"),
+    ("render Filter.mud --input demo.wav --align --out trim.wav --tail 0.2 --trim-tail -90", "--tail --trim-tail"),
     ("spectrum demo.wav --fft 1024", ""),
     ("spectrum demo.wav --fft 1024 --hz 440,3000", "--hz"),
     ("spectrum demo.wav --fft 1024 --against wet.wav", "--against"),
@@ -60,12 +60,12 @@ CASES = [
     ("spectrogram demo.wav --fft 512", ""),
     ("spectrogram demo.wav --fft 512 --at 0.2,0.7 --hz 440,8000", "--at --hz"),
     ("spectrogram demo.wav --fft 512 --page 1,2,3,4", "--page"),
-    ("response Filter.wave --fft 4096", ""),
-    ("response Filter.wave --fft 4096 --hz 220,5000", "--hz"),
+    ("response Filter.mud --fft 4096", ""),
+    ("response Filter.mud --fft 4096 --hz 220,5000", "--hz"),
     ("harmonics sine.wav --freq 997", ""),
     ("focus demo.wav --offset 0.5 --seconds 0.2 --low 1200 --high 6000 --out focus.wav", ""),
     ("listen demo.wav --offset 0.3 --seconds 0.3 --out clip.wav", ""),
-    ("render Parallax.wave --signal impulse --seconds 2 --out echo.wav", ""),
+    ("render Parallax.mud --signal impulse --seconds 2 --out echo.wav", ""),
     ("decay echo.wav", ""),
     ("decay echo.wav --period-ms 275 --start-ms 260", "--period-ms"),
     ("compare demo.wav wet.wav", ""),
@@ -76,21 +76,21 @@ CASES = [
     ("compare demo.wav wet.wav --window 0.1..0.4 --bands 300..500,1000..2000", "--window --bands"),
     ("compare demo.wav wet.wav --match m.wav", "--match"),
     ("compare demo.wav wet.wav --difference d.wav", "--difference"),
-    ("test Trim.wave", ""),
-    ("test Trim.wave --replay 48000/31", "--replay"),
-    ("test Sideways.wave --case 'Collapse to mono after the width ramp'", "--case"),
-    ("probe Filter.wave --hz 220,5000 --db -9", ""),
-    ("probe Filter.wave --hz 220,5000 --db -9 --vary cutoff=1500,2200", "--vary"),
-    ("probe Filter.wave --hz 220,5000 --together", "--together"),
-    ("sweep Filter.wave --vary cutoff=1500,2200 --input demo.wav", ""),
-    ("sweep Filter.wave --vary cutoff=1500,2200 --input demo.wav --clips pairs", "--clips"),
-    ("bench Filter.wave --iterations 512 --block 128 --automate", ""),
-    ("audition Filter.wave --input demo.wav --out heard", ""),
-    ("snapshot Filter.wave --time 0.7 --no-image", ""),
-    ("snapshot Filter.wave --time 0.7 --canvas --no-image", "--canvas"),
-    ("snapshot Filter.wave --time 0.7 --out shot.png", "--out"),
-    ("snapshot Filter.wave --sizes 640x400,900x560 --canvas", "--sizes"),
-    ("snapshot Filter.wave --script exercise.js --no-image", "--script"),
+    ("test Trim.mud", ""),
+    ("test Trim.mud --replay 48000/31", "--replay"),
+    ("test Sideways.mud --case 'Collapse to mono after the width ramp'", "--case"),
+    ("probe Filter.mud --hz 220,5000 --db -9", ""),
+    ("probe Filter.mud --hz 220,5000 --db -9 --vary cutoff=1500,2200", "--vary"),
+    ("probe Filter.mud --hz 220,5000 --together", "--together"),
+    ("sweep Filter.mud --vary cutoff=1500,2200 --input demo.wav", ""),
+    ("sweep Filter.mud --vary cutoff=1500,2200 --input demo.wav --clips pairs", "--clips"),
+    ("bench Filter.mud --iterations 512 --block 128 --automate", ""),
+    ("audition Filter.mud --input demo.wav --out heard", ""),
+    ("snapshot Filter.mud --time 0.7 --no-image", ""),
+    ("snapshot Filter.mud --time 0.7 --canvas --no-image", "--canvas"),
+    ("snapshot Filter.mud --time 0.7 --out shot.png", "--out"),
+    ("snapshot Filter.mud --sizes 640x400,900x560 --canvas", "--sizes"),
+    ("snapshot Filter.mud --script exercise.js --no-image", "--script"),
 ]
 # Reuse the public recorder for the slow host/UI paths. Its fixtures can be
 # refreshed by verification/release.py --record. Never infer paths from source.
@@ -153,7 +153,7 @@ def read_path(body, field):
     return read_path(body[field[0]], field[1:]) if field else body
 
 
-def replay(wave, cwd, args, original):
+def replay(mud, cwd, args, original):
     # Compare each real column (including nested arrays) to an independent
     # Python walk over the full output. Leave commands with side effects,
     # volatile timers and UI state to their dedicated checks.
@@ -164,7 +164,7 @@ def replay(wave, cwd, args, original):
     if any(name in args for name in ("--match", "--difference", "--clips")):
         return 0
     fields = [field for field, _ in columns(original) if field != "plot"]
-    proc = subprocess.run([wave, "--json", "--full", *args, "--fields", ",".join(fields)],
+    proc = subprocess.run([mud, "--json", "--full", *args, "--fields", ",".join(fields)],
                           cwd=cwd, capture_output=True, timeout=90)
     if proc.returncode:
         raise RuntimeError(f"Field replay for {args}: {proc.stderr.decode()[-250:]}")
@@ -175,7 +175,7 @@ def replay(wave, cwd, args, original):
     return len(fields)
 
 
-def catalog(wave, fixtures, exercise=False):
+def catalog(mud, fixtures, exercise=False):
     output = {}
     replayed = 0
     def add(command, result, option):
@@ -189,24 +189,24 @@ def catalog(wave, fixtures, exercise=False):
             if current is None or (current[0].startswith(("value", "array")) and not kind.startswith(("value", "array"))):
                 output[command, key] = (kind, hint)
 
-    with tempfile.TemporaryDirectory(prefix="wave-fields-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="mud-fields-") as tmp:
         path = Path(tmp)
         for entry in (ROOT / "examples").iterdir():
             (path / entry.name).symlink_to(entry)
-        (path / "exercise.js").write_text("return Wave.params.length;\n")
+        (path / "exercise.js").write_text("return MUD.params.length;\n")
         for case, option in CASES:
             args = shlex.split(case)
             if not option and args[0] in {"spectrum", "spectrogram", "compare", "harmonics", "response",
                                          "focus", "decay", "probe", "sweep"}:
                 args += ["--plot", args[0] + ".svg"]
-            cmd = [wave, "--json", "--full", *args]
+            cmd = [mud, "--json", "--full", *args]
             proc = subprocess.run(cmd, cwd=path, capture_output=True, timeout=90)
             if proc.returncode:
                 raise RuntimeError(f"{case}: {proc.stderr.decode()[-250:]}")
             result = json.loads(proc.stdout)
             add(args[0], result, option)
             if exercise:
-                replayed += replay(wave, path, args, result)
+                replayed += replay(mud, path, args, result)
     if exercise:
         print(replayed, "column comparisons including repeated keys across options")
     for command, file, hint in NATIVE:
@@ -223,12 +223,12 @@ def catalog(wave, fixtures, exercise=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wave", type=Path, default=ROOT / "target/release/wave")
+    parser.add_argument("--mud", type=Path, default=ROOT / "target/release/mud")
     parser.add_argument("--fixtures", type=Path, default=ROOT / "out/validation/Lumen")
     parser.add_argument("--update", action="store_true")
     parser.add_argument("--exercise", action="store_true", help="Check --fields projections against full results")
     args = parser.parse_args()
-    table = catalog(args.wave.resolve(strict=True), args.fixtures, args.exercise)
+    table = catalog(args.mud.resolve(strict=True), args.fixtures, args.exercise)
     if args.update:
         INDEX.write_text(table)
     elif table != INDEX.read_text():

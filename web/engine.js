@@ -1,7 +1,7 @@
 // Shared by the AudioWorklet and the compatibility path for restricted file URLs.
 // All staging arrays, DSP storage and metering buffers are prepared up front.
 const HISTORY = 4096;
-class WaveEngine {
+class MUDEngine {
   constructor({ module, values, bypass, spectrum = false, bpm = 0 }, rate, publish) {
     const wasm = new WebAssembly.Instance(module, {}).exports;
     wasm._initialize();
@@ -144,4 +144,4 @@ class WaveEngine {
 }
 
 // The local validator imports this exact implementation from the SDK.
-if (typeof module === 'object' && module?.exports) module.exports = WaveEngine;
+if (typeof module === 'object' && module?.exports) module.exports = MUDEngine;

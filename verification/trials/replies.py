@@ -10,12 +10,12 @@ import statistics
 import measure
 
 ROOT = Path(__file__).resolve().parents[2]
-BUCKETS = ("one_wave", "only_wave_batch", "other_with_wave", "other")
+BUCKETS = ("one_mud", "only_mud_batch", "other_with_mud", "other")
 
 
 def shape(command):
-    """Accept direct literal wave invocations only. Leave ambiguous text unattributed."""
-    mixed = "other_with_wave" if measure.COMMAND.search(command) else "other"
+    """Accept direct literal mud invocations only. Leave ambiguous text unattributed."""
+    mixed = "other_with_mud" if measure.COMMAND.search(command) else "other"
     literal = command.strip().replace("\\\n", "")
     if not literal or re.search(r"[\n<>|$#\x60(){}]", literal):
         return mixed
@@ -29,7 +29,7 @@ def shape(command):
     expect, count = True, 0
     for part in parts:
         if expect:
-            if part != "wave":
+            if part != "mud":
                 return mixed
             expect = False
             count += 1
@@ -40,24 +40,24 @@ def shape(command):
     if expect and parts and parts[-1] != ";":
         return mixed
     if count > 1:
-        return "only_wave_batch"
-    return "one_wave" if count == 1 else mixed
+        return "only_mud_batch"
+    return "one_mud" if count == 1 else mixed
 
 
 def cases():
     for command, expected in [
-        ("wave guide api", "one_wave"),
-        ("wave describe 'spectrum'", "one_wave"),
-        ("wave check Name.wave && wave test Name.wave", "only_wave_batch"),
-        ("wave test Name.wave &&", "other_with_wave"),
-        ("wave test Name.wave;", "one_wave"),
-        ("wave --help; wave guide syntax", "only_wave_batch"),
-        ("wave test X.wave | head", "other_with_wave"),
-        ("cat file; wave inspect X.wave --json", "other_with_wave"),
-        ("wave inspect X.wave && cat View.html", "other_with_wave"),
-        ("wave inspect X.wave > out.json", "other_with_wave"),
-        ("wave guide api\nwave describe ui", "other_with_wave"),
-        ("echo $(wave doctor)", "other_with_wave"),
+        ("mud guide api", "one_mud"),
+        ("mud describe 'spectrum'", "one_mud"),
+        ("mud check Name.mud && mud test Name.mud", "only_mud_batch"),
+        ("mud test Name.mud &&", "other_with_mud"),
+        ("mud test Name.mud;", "one_mud"),
+        ("mud --help; mud guide syntax", "only_mud_batch"),
+        ("mud test X.mud | head", "other_with_mud"),
+        ("cat file; mud inspect X.mud --json", "other_with_mud"),
+        ("mud inspect X.mud && cat View.html", "other_with_mud"),
+        ("mud inspect X.mud > out.json", "other_with_mud"),
+        ("mud guide api\nmud describe ui", "other_with_mud"),
+        ("echo $(mud doctor)", "other_with_mud"),
         ("cat README.md", "other"),
     ]:
         if shape(command) != expected:
@@ -89,8 +89,8 @@ def aggregate(groups):
         subset = [e for e in events if e[key]]
         marked[key] = dict(**sizes(e["shell_tokens"] for e in subset),
                            projects=sum(any(e[key] for e in group) for group in groups))
-    observed["one_wave"]["snapshot_or_listen"] = sum(
-        e["commands"] in (["snapshot"], ["listen"]) for e in events if e["shape"] == "one_wave")
+    observed["one_mud"]["snapshot_or_listen"] = sum(
+        e["commands"] in (["snapshot"], ["listen"]) for e in events if e["shape"] == "one_mud")
     return dict(projects=len(groups), all=sizes(e["shell_tokens"] for e in events), categories=observed,
                 overlapping_flags=marked,
                 median_tokens_per_project=statistics.median(sum(e["shell_tokens"] for e in group) for group in groups))

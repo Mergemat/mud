@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check real AU subtypes, VST3 class IDs and CFBundleIdentifiers against Wave sources."""
+"""Check real AU subtypes, VST3 class IDs and CFBundleIdentifiers against MUD sources."""
 import argparse
 from collections import Counter
 import hashlib
@@ -28,7 +28,7 @@ def call(exe, cwd, *args, error=None):
 
 
 def identity(project, exe):
-    source, = project.glob("*.wave")
+    source, = project.glob("*.mud")
     meta = call(exe, project, "inspect", source.name, "--fields", "name,code")
     name, code = meta["name"], meta["code"]
     root = project / "dist"
@@ -74,14 +74,14 @@ def fresh(exe, folder):
     roots = [folder / "first", folder / "second"]
     for root in roots:
         root.mkdir()
-        call(exe, root, "new", "Wisp.wave")
-        call(exe, root, "build", "Wisp.wave")
-        call(exe, root, "validate", "Wisp.wave")
+        call(exe, root, "new", "Wisp.mud")
+        call(exe, root, "build", "Wisp.mud")
+        call(exe, root, "validate", "Wisp.mud")
     rows = [identity(root, exe) for root in roots]
     require(all(a != b for a, b in zip(rows[0][1], rows[1][1])), "Repeat code from two random draws")
     call(exe, folder, "check", *(r[0] for r in rows))
-    call(exe, roots[1], "build", "Wisp.wave", "--out", roots[0]/"dist", error="Refusing to replace")
-    call(exe, roots[0], "validate", "Wisp.wave")
+    call(exe, roots[1], "build", "Wisp.mud", "--out", roots[0]/"dist", error="Refusing to replace")
+    call(exe, roots[0], "validate", "Wisp.mud")
     for root, row in zip(roots, rows):
         require(identity(root, exe) == row, "Existing product changed")
     return dict(same_name=True, distinct_au=True, distinct_vst3=True, distinct_bundle=True,
@@ -90,14 +90,14 @@ def fresh(exe, folder):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wave", type=Path, default=Path("target/release/wave"))
+    parser.add_argument("--mud", type=Path, default=Path("target/release/mud"))
     parser.add_argument("--projects", type=Path, help="Earlier independent source rebuilds, one folder per author")
     parser.add_argument("--count", type=int, default=30)
     args = parser.parse_args()
-    binary = args.wave.resolve(strict=True)
-    report = dict(wave_sha256=hashlib.sha256(binary.read_bytes()).hexdigest())
+    binary = args.mud.resolve(strict=True)
+    report = dict(mud_sha256=hashlib.sha256(binary.read_bytes()).hexdigest())
     if args.projects:
         report["original"] = population(args.projects.resolve(), binary, args.count)
-    with tempfile.TemporaryDirectory(prefix="wave-identity-") as work:
+    with tempfile.TemporaryDirectory(prefix="mud-identity-") as work:
         report["same_name"] = fresh(binary, Path(work))
     print(json.dumps(dict(ok=True, **report), indent=2))

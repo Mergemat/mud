@@ -10,7 +10,7 @@ use std::{fs, str};
 fn project(html: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
-        dir.path().join("Effect.wave"),
+        dir.path().join("Effect.mud"),
         r#"plugin Effect "Wqae" {
         param amount: Float = 0.75 in 0..1;
         process { output = amount * input; }
@@ -22,14 +22,14 @@ fn project(html: &str) -> tempfile::TempDir {
     dir
 }
 
-fn wave(dir: &Path) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_wave"));
+fn mud(dir: &Path) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_mud"));
     cmd.current_dir(dir);
     cmd
 }
 
 fn failure(dir: &Path, args: &[&str]) -> Value {
-    let out = wave(dir).arg("--json").args(args).output().unwrap();
+    let out = mud(dir).arg("--json").args(args).output().unwrap();
     assert!(!out.status.success() && out.stdout.is_empty(), "{args:?}");
     let text = str::from_utf8(&out.stderr).unwrap();
     assert!(
@@ -53,18 +53,18 @@ fn original_view_position_in_json_text_and_serve() {
         "<!doctype html>\r\n<head lang='en'></head>\r\n<script>\r\n  const graph = null;\r\n  graph.getContext('2d');\r\n</script>",
     );
     let dir = tmp.path();
-    let args = ["snapshot", "Effect.wave", "--no-image"];
+    let args = ["snapshot", "Effect.mud", "--no-image"];
     let d = failure(dir, &args);
     check_location(&d, "Panel.html", "UI_PAGE", 5);
     assert_eq!(d["column"], 8);
     assert!(d["message"].as_str().unwrap().contains("graph.getContext"));
-    let plain = wave(dir).args(args).output().unwrap();
+    let plain = mud(dir).args(args).output().unwrap();
     assert!(!plain.status.success() && plain.stdout.is_empty());
     let text = str::from_utf8(&plain.stderr).unwrap();
     assert!(text.starts_with("Panel.html:5:8 [UI_PAGE] "), "{text}");
     assert_eq!(text.lines().count(), 1);
 
-    let mut rpc = wave(dir)
+    let mut rpc = mud(dir)
         .arg("serve")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -84,7 +84,7 @@ fn inline_editor_uses_original_columns_and_keeps_first_failure() {
     let tmp = project(&format!(
         "{prefix}paint()</script><script>console.error('later'.repeat(900))</script>"
     ));
-    let d = failure(tmp.path(), &["snapshot", "Effect.wave", "--no-image"]);
+    let d = failure(tmp.path(), &["snapshot", "Effect.mud", "--no-image"]);
     check_location(&d, "Panel.html", "UI_PAGE", 1);
     assert_eq!(d["column"], prefix.encode_utf16().count());
     assert!(d["message"].as_str().unwrap().contains("obj.paint"));
@@ -98,7 +98,7 @@ fn script_errors_preserve_coordinates_and_previous_image() {
     fs::write(&image, b"previous").unwrap();
     let args = [
         "snapshot",
-        "Effect.wave",
+        "Effect.mud",
         "--out",
         "last.png",
         "--script",
@@ -142,8 +142,8 @@ fn script_errors_preserve_coordinates_and_previous_image() {
 fn player_snapshot_and_muted_playback_map_the_same_test() {
     let tmp = project("<!doctype html><head></head>");
     let dir = tmp.path();
-    let built = wave(dir)
-        .args(["web", "Effect.wave", "--out", "play.html"])
+    let built = mud(dir)
+        .args(["web", "Effect.mud", "--out", "play.html"])
         .output()
         .unwrap();
     assert!(
@@ -160,7 +160,7 @@ fn player_snapshot_and_muted_playback_map_the_same_test() {
         &["snapshot", "play.html", "--no-image", "--script", "test.js"][..],
         &[
             "validate",
-            "Effect.wave",
+            "Effect.mud",
             "--web",
             "play.html",
             "--timeline",
@@ -168,7 +168,7 @@ fn player_snapshot_and_muted_playback_map_the_same_test() {
         ][..],
         &[
             "validate",
-            "Effect.wave",
+            "Effect.mud",
             "--web",
             "play.html",
             "--play",
@@ -189,7 +189,7 @@ fn player_snapshot_and_muted_playback_map_the_same_test() {
         dir,
         &[
             "validate",
-            "Effect.wave",
+            "Effect.mud",
             "--web",
             "play.html",
             "--play",

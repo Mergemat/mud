@@ -51,53 +51,53 @@ def binary_difference(a, b):
 
 
 def verify(work, args):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("WAVE_")}
-    env["WAVE_CACHE"] = str(work / "Render cache")
-    env["WAVE_JOBS"] = "6"
+    env = {k: v for k, v in os.environ.items() if not k.startswith("MUD_")}
+    env["MUD_CACHE"] = str(work / "Render cache")
+    env["MUD_JOBS"] = "6"
     if args.setup:
-        env["WAVE_TOOLS_DIR"] = str(work / "Build tools")
+        env["MUD_TOOLS_DIR"] = str(work / "Build tools")
 
     def run(cwd, *cmd, timeout=600):
         return subprocess.check_output(cmd, cwd=cwd, env=env, timeout=timeout)
 
     def cli(directory, *cmd):
-        response = json.loads(run(directory, "wave", "--json", "--full", *cmd))
+        response = json.loads(run(directory, "mud", "--json", "--full", *cmd))
         check(response.get("ok"), cmd)
         return response
 
     run(DIST, "shasum", "-a", "256", "-c", "SHA256SUMS")
     report = {}
     for title in ("CLI", "Studio"):
-        run(work, "ditto", "-xk", DIST / f"Wave-{title}.zip", work / title)
-        kit = work / title / "Wave"
+        run(work, "ditto", "-xk", DIST / f"MUD-{title}.zip", work / title)
+        kit = work / title / "MUD"
         report[title] = len(run(kit, "shasum", "-a", "256", "-c", "SHA256SUMS").splitlines())
-        run(kit, "codesign", "--verify", "--strict", "bin/wave")
-        check(sha(kit / "bin/wave") == sha(DIST / "Wave/bin/wave"), title)
-    env["PATH"] = str(work / "CLI/Wave/bin") + os.pathsep + env["PATH"]
+        run(kit, "codesign", "--verify", "--strict", "bin/mud")
+        check(sha(kit / "bin/mud") == sha(DIST / "MUD/bin/mud"), title)
+    env["PATH"] = str(work / "CLI/MUD/bin") + os.pathsep + env["PATH"]
     project = work / "New project"
     project.mkdir()
     if args.setup:
         check(not cli(project, "doctor")["plugin_deps"], "Expected a new SDK directory")
-        run(project, "wave", "setup")
+        run(project, "mud", "setup")
     check(cli(project, "doctor")["plugin_deps"], "Provision native build tools first")
-    cli(project, "new", "Blank.wave")
+    cli(project, "new", "Blank.mud")
     cli(project, "new", "View.html")
-    cli(project, "check", "Blank.wave")
-    run(project, "wave", "ui", "Blank.wave", "--out", "Wave.d.ts")
-    test = cli(project, "test", "Blank.wave")
+    cli(project, "check", "Blank.mud")
+    run(project, "mud", "ui", "Blank.mud", "--out", "MUD.d.ts")
+    test = cli(project, "test", "Blank.mud")
     report["starter_checks"] = test["checks"]
     check(test["faults"] == 0, "Blank")
-    cli(project, "build", "Blank.wave")
-    cli(project, "validate", "Blank.wave", "--editor")
-    cli(project, "web", "Blank.wave", "--out", "Blank.html")
-    cli(project, "validate", "Blank.wave", "--web", "Blank.html", "--play")
-    check(sha(kit / "Wave-source.zip") == sha(DIST / "Wave-source.zip"), "Source archive changed")
+    cli(project, "build", "Blank.mud")
+    cli(project, "validate", "Blank.mud", "--editor")
+    cli(project, "web", "Blank.mud", "--out", "Blank.html")
+    cli(project, "validate", "Blank.mud", "--web", "Blank.html", "--play")
+    check(sha(kit / "MUD-source.zip") == sha(DIST / "MUD-source.zip"), "Source archive changed")
     env["PATH"] = str(kit / "bin") + os.pathsep + env["PATH"]
     report["products"] = {}
     for name in NAMES:
         for kind in ("vst3", "component", "app"):
             run(kit, "codesign", "--verify", "--strict", "--deep", f"Plugins/{name}.{kind}")
-        file = f"examples/{name}.wave"
+        file = f"examples/{name}.mud"
         clock = ["--bpm", "96"] if name == "Pulse" else []
         suite = cli(kit, "test", file)
         native = cli(kit, "validate", file, "--out", "Plugins", "--editor", *clock)
@@ -111,26 +111,26 @@ def verify(work, args):
     check(pages["ok"] and len(pages["runs"]) == 2, "Listening page")
     report["listening"] = pages["runs"]
     if args.compile:
-        run(work, "ditto", "-xk", kit / "Wave-source.zip", work / "Rebuild")
-        source = work / "Rebuild/Wave-source"
+        run(work, "ditto", "-xk", kit / "MUD-source.zip", work / "Rebuild")
+        source = work / "Rebuild/MUD-source"
         env.pop("RUSTFLAGS", None)
         env.pop("CARGO_TARGET_DIR", None)
         env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join([
             f"--remap-path-prefix={Path.home()}=/build",
-            f"--remap-path-prefix={source}=/wave", "-C", "strip=symbols"])
+            f"--remap-path-prefix={source}=/mud", "-C", "strip=symbols"])
         run(source, "cargo", "build", "--release", "--locked", "--offline", "-j", "6")
         run(source, "python3", "-B", "scripts/install.py", "--built",
             "--portable", "--prefix", work / "Built CLI")
-        rebuilt = work / "Built CLI/bin/wave"
+        rebuilt = work / "Built CLI/bin/mud"
         run(work, "codesign", "--verify", "--strict", rebuilt)
         env["PATH"] = str(rebuilt.parent) + os.pathsep + env["PATH"]
-        env["WAVE_CACHE"] = str(work / "Rebuilt kernel cache")
-        cli(project, "render", source / "examples/Lumen.wave", "--align", "--signal", "demo",
+        env["MUD_CACHE"] = str(work / "Rebuilt kernel cache")
+        cli(project, "render", source / "examples/Lumen.mud", "--align", "--signal", "demo",
             "--seconds", "10", "--out", "reconstructed.wav")
         sample = project / "reconstructed.wav"
         check(sha(sample) == sha(kit / "Lumen-Audition/wet.wav"), "Rebuilt recording differs")
-        report["rebuild"] = dict(**binary_difference(kit / "bin/wave", rebuilt), wav_sha256=sha(sample))
-    return dict(ok=True, wave_sha256=sha(kit/"bin/wave"), fresh_tools=args.setup, **report)
+        report["rebuild"] = dict(**binary_difference(kit / "bin/mud", rebuilt), wav_sha256=sha(sample))
+    return dict(ok=True, mud_sha256=sha(kit/"bin/mud"), fresh_tools=args.setup, **report)
 
 
 if __name__ == "__main__":
@@ -138,5 +138,5 @@ if __name__ == "__main__":
     parser.add_argument("--compile", action="store_true", help="Rebuild source with an offline Cargo cache")
     parser.add_argument("--setup", action="store_true", help="Download fresh native and web build tools")
     options = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="Wave relocated verification ") as folder:
+    with tempfile.TemporaryDirectory(prefix="MUD relocated verification ") as folder:
         print(json.dumps(verify(Path(folder), options), indent=2, allow_nan=False))

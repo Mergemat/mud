@@ -40,8 +40,8 @@ CASES = {
     "describe.snapshot": "describe snapshot",
     "describe.validate": "describe validate",
     "describe.bench": "describe bench",
-    "editor.types": "ui Parallax.wave --out Wave.d.ts",
-    "editor.html": "ui Parallax.wave --out static.html",
+    "editor.types": "ui Parallax.mud --out MUD.d.ts",
+    "editor.html": "ui Parallax.mud --out static.html",
     "guide.drag": "guide gestures",
     "guide.controls": "guide controls",
     "guide.player_state": "guide player-state",
@@ -54,22 +54,22 @@ CASES = {
     "fields.compare": "describe compare bands.gain_db",
     "guide.assertions": "guide assertions",
     "guide.meter": "guide meter",
-    "guide.onSpectrum": "guide Wave.onSpectrum",
+    "guide.onSpectrum": "guide MUD.onSpectrum",
     "guide.delay": "guide delay",
     "describe.spectrum": "describe spectrum",
     "describe.spectrogram": "describe spectrogram",
     "describe.test": "describe test",
-    "small.check": "check Trim.wave",
-    "bad.check": "check Invalid.wave",
-    "small.symbol": "inspect Trim.wave trim",
-    "small.inspect": "inspect Trim.wave",
-    "small.json": "inspect Trim.wave --json",
-    "small.full": "inspect Trim.wave --json --full",
-    "symbol": "inspect Parallax.wave feedback",
-    "inspect": "inspect Parallax.wave",
-    "inspect.json": "inspect Parallax.wave --json",
-    "inspect.params": "inspect Parallax.wave --json --fields params.id,params.default",
-    "inspect.full": "inspect Parallax.wave --json --full",
+    "small.check": "check Trim.mud",
+    "bad.check": "check Invalid.mud",
+    "small.symbol": "inspect Trim.mud trim",
+    "small.inspect": "inspect Trim.mud",
+    "small.json": "inspect Trim.mud --json",
+    "small.full": "inspect Trim.mud --json --full",
+    "symbol": "inspect Parallax.mud feedback",
+    "inspect": "inspect Parallax.mud",
+    "inspect.json": "inspect Parallax.mud --json",
+    "inspect.params": "inspect Parallax.mud --json --fields params.id,params.default",
+    "inspect.full": "inspect Parallax.mud --json --full",
     "levels": "analyze demo.wav",
     "levels.json": "analyze demo.wav --json",
     "levels.fields": "analyze demo.wav --json --fields peak_dbfs,rms_dbfs,lufs,true_peak_dbtp",
@@ -89,12 +89,12 @@ CASES = {
     "spectrogram.time": "spectrogram demo.wav --at 0.3,0.5 --hz 440,8200 --json --fields points.time_s,points.hz,points.dbfs",
     "spectrogram.sparse": "spectrogram demo.wav --json --fields dbfs.80.10,dbfs.82.17",
     "spectrogram.saved": "spectrogram demo.wav --save time.json --json --fields summary.loudest.time_s",
-    "test": "test Trim.wave",
-    "test.named": 'test Parallax.wave --case "dry path retains the input impulse"',
-    "test.window": 'test Sideways.wave --case "Collapse to mono after the width ramp" --json --fields cases.0.windows.1.values.side_peak',
-    "test.stress": "test Trim.wave --json --fields stress.case,stress.frame,stress.peak_dbfs",
-    "test.replay": "test Trim.wave --replay 48000/31 --json --fields stress_peak",
-    "probe": "probe Trim.wave --hz 220,880,4000 --db -18",
+    "test": "test Trim.mud",
+    "test.named": 'test Parallax.mud --case "dry path retains the input impulse"',
+    "test.window": 'test Sideways.mud --case "Collapse to mono after the width ramp" --json --fields cases.0.windows.1.values.side_peak',
+    "test.stress": "test Trim.mud --json --fields stress.case,stress.frame,stress.peak_dbfs",
+    "test.replay": "test Trim.mud --replay 48000/31 --json --fields stress_peak",
+    "probe": "probe Trim.mud --hz 220,880,4000 --db -18",
 }
 SHIP_KEYS = {"help", "skill", "skill.syntax", "tiny.symbols.twice", "tiny.symbols.twice.json",
              "tiny.inspect", "tiny.inspect.json"}
@@ -106,7 +106,7 @@ def count(body):
 
 def contents(command, args, cwd):
     result = subprocess.run([command, *shlex.split(args)], capture_output=True, cwd=cwd, timeout=45)
-    failure = "Invalid.wave" in args
+    failure = "Invalid.mud" in args
     if failure:
         assert result.returncode != 0 and not result.stdout and result.stderr
     elif result.returncode or result.stderr:
@@ -129,22 +129,22 @@ def contents(command, args, cwd):
     return info
 
 
-def main(wave):
+def main(mud):
     # Keep this a black-box exercise. The working directory has only the
-    # author's sources and input, even if Wave was built in a checkout.
-    os.environ.pop("WAVE_ROOT", None)
+    # author's sources and input, even if MUD was built in a checkout.
+    os.environ.pop("MUD_ROOT", None)
     with tempfile.TemporaryDirectory() as name:
         tmp = Path(name)
-        for example in ("Trim.wave", "Parallax.wave", "Sideways.wave", "Sideways.test.json"):
+        for example in ("Trim.mud", "Parallax.mud", "Sideways.mud", "Sideways.test.json"):
             shutil.copyfile(ROOT / "examples" / example, tmp / example)
         shutil.copyfile(ROOT / "examples/Parallax.test.json", tmp / "Parallax.test.json")
         shutil.copytree(ROOT / "examples/parallax", tmp / "parallax")
-        (tmp / "Invalid.wave").write_text('plugin Invalid "Winv" { process { output = input + 440Hz; } }\n')
-        subprocess.run([wave, "-q", "generate", "demo", "--seconds", "10", "--rate", "48000", "--out", "demo.wav"],
+        (tmp / "Invalid.mud").write_text('plugin Invalid "Winv" { process { output = input + 440Hz; } }\n')
+        subprocess.run([mud, "-q", "generate", "demo", "--seconds", "10", "--rate", "48000", "--out", "demo.wav"],
                        check=True, cwd=tmp)
-        rows = {key: contents(wave, args, tmp) for key, args in CASES.items()}
+        rows = {key: contents(mud, args, tmp) for key, args in CASES.items()}
         view_source = count((tmp / "View.html").read_bytes())
-        types = count((tmp / "Wave.d.ts").read_bytes())
+        types = count((tmp / "MUD.d.ts").read_bytes())
         preview = count((tmp / "static.html").read_bytes())
         artifact = tmp / "time.json"
         saved_bytes = artifact.stat().st_size
@@ -155,15 +155,15 @@ def main(wave):
         # The multi-megabyte matrix stays on disk. Its size is included
         # separately and it is never counted as tool text.
         response = subprocess.check_output([sys.executable, "-B", ROOT / "agents/tests/tool_cost.py",
-                                            "--live", wave, "--tokens"], cwd=tmp)
+                                            "--live", mud, "--tokens"], cwd=tmp)
         catalog = json.loads(response)
     defaults = [r for r in rows.values() if "--full" not in r["args"] or "--budget" in r["args"]]
     ship = json.loads((ROOT / "reports/ship.json").read_text())
     other = {row["id"]: dict(bytes=row["stdout_bytes"], command=row["command"])
              for row in ship["commands"] if row["id"] in SHIP_KEYS}
     assert set(other) == SHIP_KEYS
-    return dict(schema="wave.context.v1", platform=platform.system(), machine=platform.machine(),
-                compiler_sha256=hashlib.sha256(wave.read_bytes()).hexdigest(),
+    return dict(schema="mud.context.v1", platform=platform.system(), machine=platform.machine(),
+                compiler_sha256=hashlib.sha256(mud.read_bytes()).hexdigest(),
                 tiktoken=version("tiktoken"), encoding=ENC.name,
                 method="Actual stdout or diagnostic stderr, UTF-8 including final newline, encode_ordinary. "
                        "MCP counts compact tools arrays separately. Excludes file contents and model overhead.",
@@ -176,6 +176,6 @@ def main(wave):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wave", type=Path, default=ROOT / "target/release/wave")
+    parser.add_argument("--mud", type=Path, default=ROOT / "target/release/mud")
     args = parser.parse_args()
-    print(json.dumps(main(args.wave.resolve(strict=True)), indent=2))
+    print(json.dumps(main(args.mud.resolve(strict=True)), indent=2))
