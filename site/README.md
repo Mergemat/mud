@@ -2,13 +2,13 @@
 
 Open `dist/site/index.html` for installation, the project gallery and audio
 measurements. The searchable manual lives at `dist/site/docs.html`. Both pages
-work from disk without external scripts. The homepage loads still captures
-of the editors and fetches the matched A/B clip on demand.
+work from disk without external scripts. Share [agent.md](https://mud-audio.vercel.app/agent.md) with a coding agent.
+The build combines the installation guide and the project skill in that file.
 
 Vite pre-renders the [React homepage](pages/Home.tsx) and [manual](pages/Manual.tsx)
 at build time. The first screen works before React attaches its event handlers.
-Gallery images and plots load as their sections come into view. The only audio
-request starts when someone presses play.
+The browser can load responsive WebP previews before hydration. Full-resolution
+PNG reports load only when opened.
 
 ## Build locally
 
@@ -50,7 +50,7 @@ answers linked from `llms.txt`. For instance, `guide/meter.md` contains
 the output of `mud guide meter`. Use a fresh output directory for releases.
 
 The build runs `mud snapshot` with demo audio for each gallery image and
-`mud web` for the Level tutorial. The plots, measurements and A/B recording
+`mud web` for the Level tutorial. The plots and measurements
 come from `mud audition`, `mud harmonics` and `mud response`. The build reads the
 numbers from the same reports that generated the figures.
 The download contains the same binary, offline guides, VSIX and installer.
@@ -69,7 +69,7 @@ node site/test.cjs
 The shell test creates a private prefix, runs the tutorial through snapshot
 and checks reinstall, executable collision and archive corruption. The web
 suite installs the project's cached Playwright browsers. The site test uses
-them to exercise gallery scrolling, toolbar resizing, measurement selection, muted playback,
+them to exercise gallery scrolling, toolbar resizing, measurement selection,
 search and responsive layouts. Captures go in `out/mud/`.
 
 ## Deploy to Vercel
@@ -89,7 +89,7 @@ uv run site/build.py --out "$publish_dir" --url "$MUD_SITE_URL" &&
   node site/test.cjs
 ```
 
-The browser tests check the public installer command, playback, search and
+The browser tests check the public installer command, agent link, search and
 layout. They reject requests to other origins. Production screenshots go in
 `out/mud/production/`. Unset `MUD_SITE_URL` to test the offline site again.
 After a release, verify a fresh installation with the published script.

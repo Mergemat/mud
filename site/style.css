@@ -12,7 +12,7 @@ button svg,a:not(.home) svg{width:1.08em;height:1.08em;fill:none;stroke:currentC
 .wrap{max-width:1650px;margin:auto;padding-inline:var(--pad)}
 .sun{background:var(--sun)}
 [hidden]{display:none!important}
-nav,footer,.home,.terminal,.listen,.next{display:flex;align-items:center}
+nav,footer,.home,.terminal,.next{display:flex;align-items:center}
 nav,footer{height:clamp(80px,calc(.11 * var(--fold)),115px);gap:clamp(20px,3vw,54px);font-size:17px;font-weight:600;letter-spacing:-.035em}
 .home{gap:10px;margin-right:auto;font-size:22px;font-weight:900;letter-spacing:-.055em}
 .mascot{width:65px;height:auto;transition:transform .2s}
@@ -30,14 +30,12 @@ p{letter-spacing:-.026em;font-size:clamp(18px,1.55vw,24px);line-height:1.4;text-
 .hero{text-align:center;padding-block:34px 46px}
 .wordmark svg{width:min(80vw,calc(.8 * var(--fold)),810px);height:auto}
 h1{font-size:clamp(36px,3.65vw,62px);margin:clamp(22px,calc(.04 * var(--fold)),48px) 0 14px}
-.hero p{text-wrap:balance}
 .terminal{max-width:100%;margin:clamp(24px,calc(.04 * var(--fold)),45px) auto 15px;width:fit-content;gap:26px;border-radius:14px;background:var(--ink);padding:12px 12px 12px 24px;color:var(--paper);text-align:left}
 .terminal code{font-size:clamp(14px,1.27vw,20px);letter-spacing:-.04em;overflow-wrap:anywhere;user-select:all;line-height:1.4}
 .terminal code:before{content:'$ ';color:var(--sun)}
 .terminal button{background:var(--sun);color:var(--ink);width:86px;flex:none;padding:9px 0;border-radius:7px;letter-spacing:-.03em}
-.terminal button:hover,.listen button:hover{background:var(--soft)}
+.terminal button:hover{background:var(--soft)}
 .platform,.next{font-weight:500;font-size:16px;letter-spacing:-.025em}
-.platform span{margin:0 .4em}
 .platform a{font-weight:650}
 .next{align-self:center;gap:6px;font-weight:650;padding:0 0 calc(.04 * var(--fold))}
 .next svg{transition:transform .2s}
@@ -47,8 +45,6 @@ h1{font-size:clamp(36px,3.65vw,62px);margin:clamp(22px,calc(.04 * var(--fold)),4
   :root{--pad:5vw}
   nav,footer{height:78px;font-size:16px}
   .mascot{width:54px}
-  .listen{gap:10px}
-  .listen button{min-width:130px;padding:10px}
 }
 @media(max-width:780px){
   nav,footer{font-size:15px;gap:17px;height:72px}
@@ -57,7 +53,6 @@ h1{font-size:clamp(36px,3.65vw,62px);margin:clamp(22px,calc(.04 * var(--fold)),4
   nav .btn{padding:7px 12px}
   .hero{width:100%}
   h1{font-size:clamp(34px,7.5vw,47px)}
-  .hero p{max-width:28em;margin:auto}
   .terminal{padding:12px 12px 12px 15px;gap:12px}
   .terminal button{width:76px;font-size:14px}
   .gallery,.lab{min-height:auto;padding-block:58px;row-gap:30px}
@@ -74,8 +69,6 @@ h1{font-size:clamp(36px,3.65vw,62px);margin:clamp(22px,calc(.04 * var(--fold)),4
   .terminal code{font-size:13px;word-break:break-all}
   .terminal{align-items:stretch}
   .platform{font-size:14px}
-  .listen{gap:9px}
-  .listen span{font-size:14px}
   footer .home{width:100%}
 }
 @media(max-width:369px){
@@ -110,11 +103,7 @@ h1{font-size:clamp(36px,3.65vw,62px);margin:clamp(22px,calc(.04 * var(--fold)),4
 .instrument figcaption{border-top:1px solid #ffffff32;padding:14px 3.5%;font-size:clamp(16px,1.3vw,19px);min-height:78px;color:#ccd8e5}
 .instrument strong{color:var(--sun);margin-right:.55em}
 .instrument figcaption a,.lab-links a{font-weight:600;white-space:nowrap}
-.lab-links{margin-top:22px;font-size:17px}
-.listen{gap:14px}
-.listen button{background:var(--ink);color:var(--paper);border-radius:40px;padding:12px 18px;letter-spacing:-.035em;min-width:158px}
-.listen button:hover{color:var(--ink)}
-.listen span{font-size:15px}
+.lab-links{justify-content:center;margin-top:22px;font-size:17px}
 @media(max-width:780px){
   .plugins{padding-bottom:30px}
   .plugins a{height:clamp(150px,46vw,290px)}
@@ -123,7 +112,6 @@ h1{font-size:clamp(36px,3.65vw,62px);margin:clamp(22px,calc(.04 * var(--fold)),4
   .meters button{padding:10px 2px;font-size:clamp(13px,3.3vw,16px)}
   .instrument figcaption{align-items:start;flex-direction:column;gap:7px;padding:16px;min-height:146px;font-size:15px}
   .lab-links{flex-direction:column;font-size:16px}
-  .listen{flex-wrap:wrap;justify-content:center;gap:9px}
-  .listen span{font-size:14px}
-  .listen button{padding:10px 12px;min-width:137px}
 }
+.platform{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:6px 20px}
+.platform button{width:8em;letter-spacing:inherit;text-decoration:underline;text-underline-offset:3px}

@@ -17,21 +17,28 @@ export function Nav({docs=false}) {
   </nav>
 }
 
-export function Copy({target,label}: {target:string,label:string}) {
-  const [message,setMessage] = useState('Copy')
+export function Copy({target,label,text="Copy"}: {target:string,label:string,text?:string}) {
+  const [message,setMessage] = useState(text)
   async function copy() {
     const el = document.getElementById(target)!
+    const value = el instanceof HTMLAnchorElement ? el.href : el.textContent!
     try {
-      await navigator.clipboard.writeText(el.textContent!)
+      await navigator.clipboard.writeText(value)
       setMessage('Copied')
     } catch {
-      const selection = window.getSelection()!
-      selection.selectAllChildren(el)
-      const copied = document.execCommand('copy')
-      if (copied) selection.removeAllRanges()
-      setMessage(copied ? 'Copied' : 'Selected')
+      const field = document.createElement('textarea')
+      field.style.cssText='position:fixed;top:0;opacity:0'
+      field.value=value
+      const focused=document.activeElement
+      document.body.append(field)
+      field.select()
+      const copied=document.execCommand('copy')
+      field.remove()
+      if (focused instanceof HTMLElement) focused.focus({preventScroll:true})
+      if (copied) setMessage('Copied')
+      else window.prompt(label,value)
     }
-    setTimeout(()=>setMessage('Copy'),1700)
+    setTimeout(()=>setMessage(text),1700)
   }
   return <button data-copy={target} onClick={copy} aria-label={label} aria-live="polite">{message}</button>
 }

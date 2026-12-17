@@ -14,7 +14,7 @@ async function run(engine) {
   const browser = await pw[engine].launch({args:engine==='chromium'?['--mute-audio','--enable-unsafe-swiftshader']:[]});
   const page=await browser.newPage({viewport:{width:1400,height:880}});
   const errors=[], media=[];
-  page.on('request',r=>{if (/\.(jpg|png|wav)$/.test(r.url())) media.push(r.url())});
+  page.on('request',r=>{if (/\.(jpg|png|webp|wav)$/.test(r.url())) media.push(r.url())});
   page.setDefaultTimeout(production ? 40000 : 9000);
   page.on('console',msg=>{if(msg.type()==='error') errors.push(msg.text())});
   page.on('pageerror',e=>{errors.push(e.message);console.error(e.message)});
@@ -50,7 +50,11 @@ async function run(engine) {
     };
     await screen();
     await shot('main');
-    assert.deepEqual(media,[]);
+    assert.ok(media.length>0 && media.every(url=>url.endsWith('.webp')), 'Start small previews before scrolling');
+    assert.equal(await page.locator('audio').count(),0);
+    assert.equal(await page.getAttribute('#agent-link','href'),'agent.md');
+    await page.click('[data-copy=agent-link]');
+    await page.waitForFunction(()=>/Copied|Selected/.test(document.querySelector('[data-copy=agent-link]').textContent));
     await page.click('[data-copy=curl]');
     await page.waitForFunction(()=>/Copied|Selected/.test(document.querySelector('[data-copy=curl]').textContent));
     await section('#why');
@@ -73,13 +77,8 @@ async function run(engine) {
       assert.equal(await page.locator('figure:visible').count(),1);
       assert.equal(await page.getAttribute('figure:visible','id'),await option.getAttribute('aria-controls'));
       await page.locator('figure:visible img').evaluate(el=>el.decode());
-      assert.equal(await page.getAttribute('figure:visible img','src'),await page.getAttribute('.scope','href'));
+      assert.equal(await page.getAttribute('figure:visible img','src'),(await page.getAttribute('.scope','href')).replace('.png','.webp'));
     }
-    await page.evaluate(()=>document.querySelector('audio').muted=true);
-    await page.click('#play');
-    await page.waitForFunction(()=>document.querySelector('audio').currentTime>0);
-    await page.waitForFunction(()=>document.querySelector('audio').ended);
-    await page.waitForFunction(()=>document.querySelector('#play').textContent.includes('Play'));
     for(const [width,height] of [[1280,720],[768,1024],[390,844],[320,568]]){
       await page.setViewportSize({width,height});
       await settled();
@@ -129,7 +128,7 @@ async function run(engine) {
       assert.deepEqual(await page.evaluate(()=>Array.from(document.links).filter(a=>a.getAttribute('href').startsWith('#')&&!JSON.parse(document.querySelector('#data').textContent).topics.some(t=>'#'+t.id===a.hash||'#'+t.chapter===a.hash)).map(a=>a.hash)),[]);
     }
     assert.deepEqual(errors,[]);
-    console.log(engine,'gallery, plots, playback, docs and layouts OK');
+    console.log(engine,'gallery, plots, agent link, docs and layouts OK');
   } catch(e){await shot('error');throw e;}
   finally {await browser.close();}
 }

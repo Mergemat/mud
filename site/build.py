@@ -122,11 +122,33 @@ def manual(out, url):
     expected = {p.name for p in GUIDE.glob("*.md")} - {"README.md","SKILL.md","index.md"}
     if sources != expected:
         raise ValueError(f'Unregistered manual pages: {expected ^ sources}')
+    setup = (out/'guide/install-on-apple-silicon.md').read_text().strip()
+    instructions = skill.decode().split('---', 2)[-1].strip()
+    (out/'agent.md').write_text(f"""# Build a MUD audio plugin
+
+Use the user's plugin brief. If they only sent this link, ask what sound they want.
+
+## If mud is missing on Apple Silicon
+
+{setup}
+
+## Work in the user's project
+
+Check `mud doctor`. In an existing MUD project, read its `AGENTS.md`.
+For a new project, run `mud init` in an empty directory or `mud init Name` to create one.
+That writes `AGENTS.md` in the plugin root alongside `Sound.mud` and `View.mudx`,
+plus `.agents/skills/mud/SKILL.md`. Existing files are kept.
+
+{instructions}
+
+[Look up individual topics]({manual_url}/llms.txt)
+""")
+    index.insert(3, f'- [Build a plugin with MUD]({manual_url}/agent.md)')
     (out/'guide.json').write_text(exported)
     (out/'llms.txt').write_text('\n'.join(index)+'\n')
     return topics
 
-def gallery(out):
+def gallery(data):
     projects = [
         ('Parallax', 900, 560, 'A twisted ribbon floats above six delay controls.'),
         ('Silt', 900, 560, 'Cream hardware panel with two spectra and orange drive knob.'),
@@ -136,15 +158,10 @@ def gallery(out):
     ]
     slides = []
     for name, w, h, alt in projects:
-        image = name + '.jpg'
-        with tempfile.TemporaryDirectory() as tmp:
-            capture = Path(tmp)/'editor.png'
-            mud('snapshot', EXAMPLES/(name+'.mud'), '--time', '6.19' if name=='Strata' else '4.19',
-                '--history', '6' if name=='Strata' else '2.5', '--width', str(w), '--height', str(h),
-                '--scale', '2', '--out', capture)
-            subprocess.run(['sips', '-s', 'format', 'jpeg', '-s', 'formatOptions', '86', '-Z', '1100',
-                            capture, '--out', out/image], check=True, stdout=subprocess.DEVNULL)
-        slides.append(dict(name=name, image=image, alt=alt, width=w, height=h))
+        mud('snapshot', EXAMPLES/(name+'.mud'), '--time', '6.19' if name=='Strata' else '4.19',
+            '--history', '6' if name=='Strata' else '2.5', '--width', str(w), '--height', str(h),
+            '--scale', '2', '--out', data/(name+'.png'))
+        slides.append(dict(name=name, alt=alt, width=w, height=h))
     return slides
 
 def measurements(out):
@@ -156,7 +173,7 @@ def measurements(out):
         if not (report['ok'] and report['aligned'] and not report['faults']
                 and report['compare']['match_method'] == 'lufs'):
             raise ValueError('Expected an aligned, loudness-matched audition')
-        for file in ('change.png','time.png','spectrum.png','levels.png','clip.wav'):
+        for file in ('change.png','time.png','spectrum.png','levels.png'):
             shutil.copyfile(folder/file, out/file)
     comparison = report['compare']
     a, b = comparison['a'], comparison['b']
@@ -203,7 +220,7 @@ def main(out, url):
     data.mkdir(exist_ok=True)
     docs = dict(kind='docs', topics=manual(out, url))
     mud("web", EXAMPLES/"Level.mud", "--out", out/"Level.html")
-    home = dict(kind='home', curl=cmd, vsix=VSIX, projects=gallery(out), meters=measurements(out))
+    home = dict(kind='home', curl=cmd, vsix=VSIX, projects=gallery(data), meters=measurements(out))
     (data/'index.json').write_text(json.dumps(home))
     (data/'docs.json').write_text(json.dumps(docs))
     subprocess.run(['npm','run','build','--',out], check=True, cwd=HERE)

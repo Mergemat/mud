@@ -15,10 +15,13 @@ function Answer({topic,topics}:{topic:Topic;topics:Topic[]}) {
   })
   return <section>
     <h2 id={id}>{heading}</h2>
-    <div className="lookup">
+    {id==='agents-start-with-the-sound' ? <div className="lookup">
+      <a id="agent-link" href="agent.md">Agent instructions</a>
+      <Copy target="agent-link" label="Copy agent link" text="Copy agent link"/>
+    </div> : <div className="lookup">
       <code id={'cmd-'+id}>{command}</code><Copy target={'cmd-'+id} label={'Copy '+command}/>
       <a href={path}>Markdown</a>
-    </div>
+    </div>}
     {demo && <a className="demo" href="Level.html" target="_blank" rel="noopener">Play Level ↗</a>}
     {linked.split(/(<pre><code[^>]*>[\s\S]*?<\/code><\/pre>)/).map((part,i)=>
       i%2 ? <div key={i} className="sample">

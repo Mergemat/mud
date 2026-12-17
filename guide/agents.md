@@ -2,16 +2,11 @@
 
 ## Start with the sound
 
-```sh
-mud init Drift
-cd Drift
-```
+Send your coding agent [the MUD link](https://mud-audio.vercel.app/agent.md) and describe the plugin you wish existed.
 
-Open the folder in your agent. The installed CLI supplies the manual. Try this brief.
+> Make a ghostly stereo delay that melts away. Keep the first repeat clear, then let each echo get darker. Use https://mud-audio.vercel.app/agent.md
 
-> Make a ghostly stereo delay that melts away. Keep the first repeat clear, then let each echo get darker. Give me a web player and a matched comparison on the demo loop.
-
-`mud init` writes an `AGENTS.md` and a local skill at `.agents/skills/mud/SKILL.md`. The agent can work inside the project without a compiler checkout. Start in `Sound.mud` for DSP and `View.mudx` for the editor. Run `mud guide imports` to share controls and callbacks.
+The link gives the agent setup instructions, the project skill and ways to check the sound and interface. You can send it from an empty workspace.
 
 ## Ask for evidence
 
