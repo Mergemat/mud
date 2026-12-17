@@ -51,7 +51,7 @@ the output of `mud guide meter`. Use a fresh output directory for releases.
 
 The build runs `mud snapshot` with demo audio for each gallery image and
 `mud web` for the Level tutorial. The plots, measurements and A/B recording
-come from `mud audition`, `mud probe` and `mud response`. The build reads the
+come from `mud audition`, `mud harmonics` and `mud response`. The build reads the
 numbers from the same reports that generated the figures.
 The download contains the same binary, offline guides, VSIX and installer.
 The VSIX is also a separate download. The shell installer writes the CLI
@@ -69,7 +69,7 @@ node site/test.cjs
 The shell test creates a private prefix, runs the tutorial through snapshot
 and checks reinstall, executable collision and archive corruption. The web
 suite installs the project's cached Playwright browsers. The site test uses
-them to exercise gallery navigation, measurement selection, muted playback,
+them to exercise gallery scrolling, toolbar resizing, measurement selection, muted playback,
 search and responsive layouts. Captures go in `out/mud/`.
 
 ## Deploy to Vercel

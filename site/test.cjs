@@ -25,12 +25,24 @@ async function run(engine) {
     await page.goto(production ? site : site+'index.html');
     assert.equal(await page.getAttribute('nav .github','href'),'https://github.com/Mergemat/mud');
     if (production) assert.equal(await page.textContent('#curl'),'curl -fsSL '+site+'install.sh | sh');
+    const settled=()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
     const section=async selector => {
       await page.locator(selector).evaluate(el=>el.scrollIntoView({behavior:'instant'}));
       if (selector!=='#install') await page.waitForSelector(selector+' img:visible');
-      await page.locator(selector+' img:visible').evaluateAll(imgs=>Promise.all(imgs.map(img=>img.decode())));
+      if (selector!=='#install') await page.locator(selector+' img').first().evaluate(img=>img.decode());
     };
-    const current=()=>page.getAttribute('.slide:visible','aria-label');
+    async function checkToolbar(){
+      const bounds=()=>page.evaluate(()=>['#install','#why','#meters','footer'].map(sel=>{
+        const r=document.querySelector(sel).getBoundingClientRect();
+        return [r.top,r.height];
+      }));
+      const start=await bounds(), {width,height}=page.viewportSize();
+      await page.setViewportSize({width,height:height+76});
+      await settled();
+      assert.deepEqual(await bounds(),start,'Toolbar changed the layout');
+      await page.setViewportSize({width,height});
+      await settled();
+    }
     const screen=async()=>{
       await fits();
       assert.ok(await page.locator('.terminal').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
@@ -42,44 +54,42 @@ async function run(engine) {
     await page.click('[data-copy=curl]');
     await page.waitForFunction(()=>/Copied|Selected/.test(document.querySelector('[data-copy=curl]').textContent));
     await section('#why');
+    await page.locator('.plugins img').evaluateAll(images=>Promise.all(images.filter(img=>img.x<innerWidth).map(img=>img.decode())));
     await shot('gallery');
-    for(const name of ['Parallax','Silt','Lumen','Prism','Strata']){
-      assert.equal(await current(),name);
-      await page.locator('.slide:visible img').evaluate(el=>el.decode());
-      assert.ok((await page.getAttribute('.slide:visible a','href')).endsWith('/'+name+'.mud'));
-      await page.click('#next');
+    await checkToolbar();
+    const projects=page.locator('.plugins a');
+    assert.equal(await projects.count(),5);
+    for(const project of await projects.all()){
+      await project.scrollIntoViewIfNeeded();
+      await project.locator('img').evaluate(img=>img.decode());
+      assert.ok((await project.getAttribute('href')).endsWith('.mud'));
     }
-    assert.equal(await current(),'Parallax');
-    await page.keyboard.press('ArrowLeft');
-    assert.equal(await current(),'Strata');
-    await page.keyboard.press('ArrowRight');
-    assert.equal(await current(),'Parallax');
     await section('#meters');
     await shot('meters');
+    await checkToolbar();
     assert.equal(await page.locator('.meters button').count(),6);
     for (const option of await page.locator('.meters button').all()){
       await option.click();
       assert.equal(await page.locator('figure:visible').count(),1);
       assert.equal(await page.getAttribute('figure:visible','id'),await option.getAttribute('aria-controls'));
       await page.locator('figure:visible img').evaluate(el=>el.decode());
-      assert.match(await page.textContent('figure:visible code'),/^mud (audition|probe|response) examples\//);
+      assert.equal(await page.getAttribute('figure:visible img','src'),await page.getAttribute('.scope','href'));
     }
     await page.evaluate(()=>document.querySelector('audio').muted=true);
     await page.click('#play');
     await page.waitForFunction(()=>document.querySelector('audio').currentTime>0);
     await page.waitForFunction(()=>document.querySelector('audio').ended);
-    await page.waitForFunction(()=>document.querySelector('#play').textContent.includes('Hear'));
+    await page.waitForFunction(()=>document.querySelector('#play').textContent.includes('Play'));
     for(const [width,height] of [[1280,720],[768,1024],[390,844],[320,568]]){
       await page.setViewportSize({width,height});
+      await settled();
       await section('#install');
       await screen();
       if (width===390) await shot('phone');
       await section('#why');
       if (width===390) await shot('phone-gallery');
-      for(let i=0;i<5;i++){
-        await fits();
-        await page.click('#next');
-      }
+      await fits();
+      await checkToolbar();
       await section('#meters');
       if (width===390) await shot('phone-meters');
       for (const option of await page.locator('.meters button').all()){
@@ -87,14 +97,6 @@ async function run(engine) {
         await fits();
       }
     }
-    await page.locator('.slides').evaluate(el=>{
-      for (const [type,x] of [['touchstart',280],['touchend',65]]) {
-        const event = new Event(type,{bubbles:true});
-        event.touches=event.changedTouches=[{clientX:x,clientY:120}];
-        el.dispatchEvent(event);
-      }
-    });
-    assert.equal(await current(),'Silt');
     const anchors=await page.evaluate(()=>Array.from(document.links).filter(a=>a.getAttribute('href').startsWith('docs.html#')).map(a=>a.hash));
     await page.setViewportSize({width:1400,height:880});
     await page.goto(site+'docs.html');

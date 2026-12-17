@@ -128,33 +128,23 @@ def manual(out, url):
 
 def gallery(out):
     projects = [
-        ('Parallax', 900, 560, 'Stereo echo', 'A twisted ribbon floats above six delay controls.',
-         'What if you could grab an echo?',
-         'Parallax maps the ribbon’s two axes to delay time and feedback. MUD sends those gestures to your DAW and smooths the changes in the audio processor.'),
-        ('Silt', 900, 560, 'Asymmetric saturator', 'Cream hardware panel with two spectra and orange drive knob.',
-         'What if you pushed the drive harder?',
-         'Write the saturation curve. One line, <code>oversample 4;</code>, runs it at four times the sample rate. MUD builds the filters and reports the added latency to the host.'),
-        ('Lumen', 900, 560, 'Resonance suppressor', 'A glass ring marks the target band over a live spectrum.',
-         'What if you could cut the sting and keep the air?',
-         'Lumen compares each frequency with its neighbors. MUD handles the FFT and puts the audio back together, so your agent can focus on which peaks to turn down.'),
-        ('Prism', 840, 480, 'Stereo delay', 'A luminous triangular prism splits a beam above a spectrum.',
-         'What if each ear heard a different rhythm?',
-         'Read the same delay line at different times on the left and right. MUD allocates the buffers per channel. The editor draws its own GPU shader over the live spectrum.'),
-        ('Strata', 900, 540, 'Stereo analyzer', 'A violet spectrogram above a gold spectrum and stereo readouts.',
-         'What if your meter had a memory?',
-         'Ask for <code>spectrogram(output)</code> in the analysis block. MUD feeds the display while the editor is open. The audio passes through unchanged.'),
+        ('Parallax', 900, 560, 'A twisted ribbon floats above six delay controls.'),
+        ('Silt', 900, 560, 'Cream hardware panel with two spectra and orange drive knob.'),
+        ('Lumen', 900, 560, 'A glass ring marks the target band over a live spectrum.'),
+        ('Prism', 840, 480, 'A luminous triangular prism splits a beam above a spectrum.'),
+        ('Strata', 900, 540, 'A violet spectrogram above a gold spectrum and stereo readouts.'),
     ]
     slides = []
-    for name, w, h, kind, alt, idea, detail in projects:
+    for name, w, h, alt in projects:
         image = name + '.jpg'
         with tempfile.TemporaryDirectory() as tmp:
             capture = Path(tmp)/'editor.png'
             mud('snapshot', EXAMPLES/(name+'.mud'), '--time', '6.19' if name=='Strata' else '4.19',
                 '--history', '6' if name=='Strata' else '2.5', '--width', str(w), '--height', str(h),
                 '--scale', '2', '--out', capture)
-            subprocess.run(['sips', '-s', 'format', 'jpeg', '-s', 'formatOptions', '91',
+            subprocess.run(['sips', '-s', 'format', 'jpeg', '-s', 'formatOptions', '86', '-Z', '1100',
                             capture, '--out', out/image], check=True, stdout=subprocess.DEVNULL)
-        slides.append(dict(name=name, image=image, kind=kind, alt=alt, idea=idea, detail=detail))
+        slides.append(dict(name=name, image=image, alt=alt, width=w, height=h))
     return slides
 
 def measurements(out):
@@ -170,36 +160,33 @@ def measurements(out):
             shutil.copyfile(folder/file, out/file)
     comparison = report['compare']
     a, b = comparison['a'], comparison['b']
+    peak = comparison['detail']['peak']
     gain, loss = comparison['detail']['gain'], comparison['detail']['loss']
-    window = comparison['changes']['worst_residual']
-    probe = json.loads(mud('probe', EXAMPLES/'Silt.mud', '--hz', '997', '--db=-30,-18,-6',
-                           '--plot', out/'probe.png', '--json', '--full'))
     response = json.loads(mud('response', EXAMPLES/'Filter.mud', '--hz', '1000',
                               '--plot', out/'phase.png', '--json', '--full'))
-    if not (probe['ok'] and not probe['faults'] and response['ok']):
+    with tempfile.TemporaryDirectory() as temp:
+        tone = Path(temp)/'tone.wav'
+        mud('render', EXAMPLES/'Silt.mud', '--signal', 'sine', '--freq', '997', '--amp', '0.5',
+            '--seconds', '1', '--align', '--out', tone)
+        harmonics = json.loads(mud('harmonics', tone, '--freq', '997', '--plot', out/'harmonics.png',
+                                   '--json', '--full'))
+    if not (harmonics['ok'] and response['ok']):
         raise ValueError('Invalid plugin measurements')
-    audition = 'mud audition examples/Parallax.mud'
-    results = [
-        ('change', 'Spectral change', 'Where did the echo add energy?',
-         f"The biggest boost was {gain['delta_db']:+.2f} dB at {gain['hz']:.1f} Hz. The deepest cut was {loss['delta_db']:.2f} dB at {loss['hz']:.1f} Hz.",
-         audition),
-        ('levels', 'Loudness & peaks', 'Did the echo make it louder?',
-         f"Integrated loudness went from {a['lufs']:.2f} to {b['lufs']:.2f} LUFS. The output reached {b['true_peak_dbtp']:.2f} dBTP before loudness matching.",
-         audition),
-        ('spectrum', 'Stereo spectrum', 'How much wider is it?',
-         f"Left/right correlation went from {a['correlation']:.2f} to {b['correlation']:.2f}. Check mono fold loss and phase by frequency before deciding how wide to go.",
-         audition),
-        ('time', 'Time & transients', 'When did it change the most?',
-         f"The biggest RMS difference was {window['rms_dbfs']:.2f} dBFS in the {window['start_s']:.2f}–{window['end_s']:.2f} s window.",
-         audition),
-        ('probe', 'Harmonic distortion', 'How hard does Silt saturate?',
-         f"At 997 Hz, total harmonic distortion went from {probe['rows'][0]['thd_db']:.2f} to {probe['rows'][-1]['thd_db']:.2f} dB as the input rose from −30 to −6 dBFS.",
-         'mud probe examples/Silt.mud --hz 997 --db=-30,-18,-6 --plot probe.png'),
-        ('phase', 'Phase & group delay', 'What happens at the filter cutoff?',
-         f"At {response['hz']:.1f} Hz, Filter measured {response['magnitude_db']:.2f} dB of gain, {response['phase_deg']:.1f}° of phase shift and {response['group_delay_samples']:.2f} samples of group delay.",
-         'mud response examples/Filter.mud --hz 1000 --plot phase.png')
+    # Vertical bounds select one instrument from each full 1200px wide CLI report.
+    return [
+        dict(key='change', label='Spectrogram', top=650, bottom=1176, plugin='Parallax',
+             result=f"The strongest difference was at {peak['hz']:.1f} Hz, {peak['at_s']:.3f} seconds in."),
+        dict(key='spectrum', label='Spectrum', top=90, bottom=695, plugin='Parallax',
+             result=f"The biggest boost was {gain['delta_db']:+.2f} dB at {gain['hz']:.1f} Hz. The deepest cut was {loss['delta_db']:.2f} dB at {loss['hz']:.1f} Hz."),
+        dict(key='levels', label='Loudness', top=475, bottom=1018, plugin='Parallax',
+             result=f"Loudness went from {a['lufs']:.2f} to {b['lufs']:.2f} LUFS. True peak reached {b['true_peak_dbtp']:.2f} dBTP."),
+        dict(key='time', label='Transients', top=97, bottom=724, plugin='Parallax',
+             result=f"The delay reduced the crest factor from {a['crest_db']:.1f} to {b['crest_db']:.1f} dB."),
+        dict(key='harmonics', label='Harmonics', top=95, bottom=590, plugin='Silt',
+             result=f"At 997 Hz, Silt produced {harmonics['thd_percent']:.2f}% total harmonic distortion."),
+        dict(key='phase', label='Phase', top=321, bottom=797, plugin='Filter',
+             result=f"At {response['hz']:.1f} Hz, the phase shifted {response['phase_deg']:.1f}° with {response['group_delay_samples']:.2f} samples of group delay.")
     ]
-    return [dict(key=k, label=l, question=q, result=r, command=c) for k,l,q,r,c in results]
 
 def main(out, url):
     out.mkdir(parents=True,exist_ok=True)

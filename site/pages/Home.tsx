@@ -2,8 +2,8 @@ import {useEffect,useRef,useState} from 'react'
 import {Nav, Mark, Down, Arrow, Copy} from '../components/Shared'
 import wordmark from '../wordmark.svg?raw'
 
-type Project = {name:string; image:string; alt:string; kind:string; idea:string; detail:string}
-type Meter = {key:string; label:string; question:string; result:string; command:string}
+type Project = {name:string; image:string; alt:string; width:number; height:number}
+type Meter = {key:string; label:string; top:number; bottom:number; result:string; plugin:string}
 export type HomeData = {kind:'home'; curl:string; vsix:string; projects:Project[]; meters:Meter[]}
 
 // Native lazy loading can fetch both sections before the user starts scrolling.
@@ -15,7 +15,7 @@ function useVisible() {
       if (!entry.isIntersecting) return
       setVisible(true)
       observer.disconnect()
-    },{rootMargin:'0px 0px 100px'})
+    },{rootMargin:'0px 0px 190px'})
     observer.observe(ref.current!)
     return ()=>observer.disconnect()
   },[])
@@ -23,47 +23,17 @@ function useVisible() {
 }
 
 function Gallery({projects}:{projects:Project[]}) {
-  const [index,setIndex] = useState(0)
   const {ref,visible} = useVisible()
-  const start = useRef<React.Touch|null>(null)
-  const move = (by:number)=>setIndex(i=>(i+by+projects.length)%projects.length)
-  const p = projects[index]
   return <section id="why" aria-labelledby="why-title">
-    <div className="gallery wrap" role="region" aria-roledescription="carousel" aria-labelledby="why-title"
-      onKeyDown={e=>{
-        if (e.metaKey || e.altKey || e.ctrlKey) return
-        if (e.key==='ArrowLeft') move(-1)
-        if (e.key==='ArrowRight') move(1)
-      }}
-      onTouchStart={e=>start.current=e.touches.length===1 ? e.touches[0] : null}
-      onTouchEnd={e=>{
-        if (!start.current) return
-        const end=e.changedTouches[0], dx=end.clientX-start.current.clientX
-        if (Math.abs(dx)>Math.max(45,1.5*Math.abs(end.clientY-start.current.clientY))) move(dx<0 ? 1 : -1)
-        start.current=null
-      }}>
-      <div className="intro">
-        <h2 id="why-title">Why MUD?</h2>
-        <p>Define a control once. MUD connects it to the editor, DAW automation and saved presets. Your agent can focus on what makes the effect different.</p>
-      </div>
-      <div ref={ref} className="slides" aria-live="polite" aria-atomic="true">
-        <article key={p.name} className="slide" aria-label={p.name}>
-          <div className="editor">{visible && <img src={p.image} alt={p.alt}/>}</div>
-          <div className="story">
-            <p className="kind">{p.name} <span> / </span> {p.kind}</p>
-            <h3>{p.idea}</h3><p dangerouslySetInnerHTML={{__html:p.detail}}/>
-            <a className="link" href={'https://github.com/Mergemat/mud/blob/main/examples/'+p.name+'.mud'}>Read {p.name}’s source <Arrow/></a>
-          </div>
-        </article>
-      </div>
-      <div className="controls">
-        {([-1,1] as const).map(by=><span className="step" key={by}>
-          {by===1 && <span id="position">{[index+1,projects.length].map(n=>String(n).padStart(2,'0')).join(' / ')}</span>}
-          <button id={by===1?'next':'prev'} aria-label={by===1?'Next plugin':'Previous plugin'}
-            onClick={e=>{e.currentTarget.focus({preventScroll:true}); move(by)}}><Down/></button>
-        </span>)}
-        <a href="MUD-examples.zip" download>All projects <Down/></a>
-      </div>
+    <div className="wrap">
+      <h2 id="why-title">Why MUD?</h2>
+      <p>Your agent writes the sound and designs the interface. MUD handles automation, presets and native builds for your DAW.</p>
+    </div>
+    <div className="plugins" ref={ref} role="region" aria-label="Plugin projects" tabIndex={0}>
+      {projects.map(p=><a key={p.name} href={'https://github.com/Mergemat/mud/blob/main/examples/'+p.name+'.mud'}
+        aria-label={'View '+p.name+' source'} style={{aspectRatio:p.width+'/'+p.height}}>
+        {visible && <img width={p.width} height={p.height} loading="lazy" decoding="async" src={p.image} alt={p.alt}/>}
+      </a>)}
     </div>
   </section>
 }
@@ -84,39 +54,40 @@ function Listen() {
     try { await clip.play() } catch { setError(true) }
   }
   return <div className="listen">
-    <button id="play" aria-controls="clip" onClick={toggle}>{playing ? '■ Stop' : '▶ Hear Parallax'}</button>
+    <button id="play" aria-controls="clip" onClick={toggle}>{playing ? '■ Stop' : '▶ Play Parallax'}</button>
     <audio id="clip" ref={audio} onPlaying={()=>setPlaying(true)} onPause={()=>setPlaying(false)}/>
-    <span aria-live="polite">{error ? 'Audio unavailable' : 'Dry, then matched wet'}</span>
+    <span aria-live="polite">{error ? 'Audio unavailable' : 'Dry, then loudness-matched'}</span>
   </div>
 }
 
 function Lab({meters}:{meters:Meter[]}) {
   const [plot,setPlot] = useState(meters[0])
   const {ref,visible} = useVisible()
+  const height = plot.bottom - plot.top
   return <section id="meters" aria-labelledby="meters-title">
     <div className="lab wrap">
-      <div className="readings">
-        <h2 id="meters-title">Let your agent<br/> see sound.</h2>
-        <p><code>mud audition</code> renders a track through your plugin, measures the difference and gives you a loudness-matched A/B clip. Your agent can inspect the plots or <a href="docs.html#audio-fields">request one number in JSON</a>.</p>
-        <Listen/>
+      <h2 id="meters-title">What changed?</h2>
+      <p>Your agent can hear the difference, inspect the plots and pull exact readings from the same render.</p>
+      <div className="instrument" ref={ref}>
         <div className="meters" role="group" aria-label="Choose a measurement">
           {meters.map(m=><button key={m.key} aria-pressed={plot===m}
             aria-controls="active-plot" onClick={()=>setPlot(m)}>{m.label}</button>)}
         </div>
-      </div>
-      <div className="plots" aria-live="polite" ref={ref}>
-        <figure id="active-plot">
-          <a href={plot.key+'.png'} target="_blank" rel="noopener" aria-label={'Open full-size '+plot.label}>
-            {visible && <img src={plot.key+'.png'} alt={plot.label+' plot. '+plot.result}/>}
+        <figure id="active-plot" aria-live="polite">
+          <a className="scope" href={plot.key+'.png'} target="_blank" rel="noopener" aria-label={'Open full '+plot.label+' report'}>
+            <span style={{aspectRatio:1200/height}}>
+              {visible && <img key={plot.key} style={{top:(-100*plot.top/height)+'%'}} src={plot.key+'.png'} alt={plot.label+' for '+plot.plugin}/>}
+            </span>
           </a>
-          <figcaption><h3>{plot.question}</h3><p>{plot.result}</p><code>{plot.command}</code></figcaption>
+          <figcaption>
+            <div><strong>{plot.plugin}</strong> {plot.result}</div>
+            <a href={plot.key+'.png'} target="_blank" rel="noopener">Full plot <Arrow/></a>
+          </figcaption>
         </figure>
       </div>
-      <div className="more">
-        <a href="docs.html#audio-tests">Sound tests <Arrow/></a>
-        <a href="docs.html#audio-decay">Echo tails <Arrow/></a>
-        <a href="docs.html#audio-sweep">Parameter sweeps <Arrow/></a>
-        <a href="docs.html#agents-mcp">Agent tools <Arrow/></a>
+      <div className="lab-links">
+        <Listen/>
+        <a href="docs.html#audio-audition">Explore the audio tools <Arrow/></a>
       </div>
     </div>
   </section>
