@@ -148,6 +148,7 @@ def main(out, url):
     shutil.copyfile(GUIDE/'SKILL.md',out/'SKILL.md')
     shutil.copyfile(ROOT/'dist'/VSIX,out/VSIX)
     with zipfile.ZipFile(out/'MUD-examples.zip','w',compression=zipfile.ZIP_DEFLATED) as z:
+        z.write(ROOT/'LICENSE', 'LICENSE')
         for path in sorted(EXAMPLES.rglob('*')):
             if path.is_file() and path.suffix in ('.mud','.mudx','.css','.metal','.wgsl','.js','.html','.json'):
                 z.write(path, path.relative_to(ROOT))

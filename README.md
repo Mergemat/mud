@@ -2,6 +2,18 @@
 
 MUD is a toolkit for making audio plugins. Design a processor, build a custom editor, audition it in a browser, measure the result and package it for a DAW. A typed language, native compiler, audio lab, editor tools and agent interfaces all work on the same project. MUD builds VST3, AUv2, standalone apps and self-contained WebAssembly players. See [portable builds](docs/PORTABLE.md) for Linux and the Windows build path.
 
+[Playground](https://mud-audio.vercel.app/) · [Docs](https://mud-audio.vercel.app/docs.html) · [Build from source](#build-from-this-checkout) · [License](#license)
+
+## Start with one knob and a meter
+
+[Sound](examples/Level.mud) declares a gain parameter, multiplies each sample by that gain and measures the output peak. [View](examples/level/View.mudx) connects the knob to the parameter and draws the measured level. [Two tests](examples/Level.test.json) check unity and +6 dB.
+
+```sh
+git clone https://github.com/Mergemat/mud.git
+cd mud
+./mud test examples/Level.mud
+```
+
 ## Try the native editor loop
 
 From a configured Mac checkout, run the following with a fresh capture directory.
@@ -151,3 +163,9 @@ The level match writes a gain-adjusted copy of B. The difference file is raw B m
 - [Ship CLI measurements](docs/SHIP.md)
 
 The language builds mono/stereo audio effects. MIDI instruments, distribution signing and non-Mac native plugin packages are outside this release. JUCE is isolated in the [host adapter](host/). Review [third-party licensing](docs/THIRD-PARTY.md) before distributing any product.
+
+## License
+
+MUD and its examples use the [MIT License](LICENSE). You can sell plugins you make with MUD and keep your plugin source private. Include the MIT notice when distributing copies or substantial portions of MUD.
+
+The native AU, VST3 and standalone wrappers use JUCE. Check [JUCE’s licensing options](https://juce.com/get-juce/) before distributing a plugin. See [dependencies and distribution](docs/THIRD-PARTY.md) for details.

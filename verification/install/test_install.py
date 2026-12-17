@@ -75,6 +75,7 @@ class PortableInstall(unittest.TestCase):
 
     def verify_layout(self):
         guides = {p.name: p for p in (ROOT / "guide").glob("*.md")}
+        guides["LICENSE"] = ROOT / "LICENSE"
         self.assertTrue({"README.md", "SKILL.md"}.issubset(guides))
         expected = {self.exe, self.exe.parent, self.docs, self.docs.parent, self.docs.parent.parent,
                     self.docs / MARKER, *(self.docs / name for name in guides)}
@@ -128,10 +129,10 @@ class PortableInstall(unittest.TestCase):
         # An author may receive only the CLI and start outside any checkout.
         self.prefix.joinpath("share").rename(self.root / "manual")
         report = json.loads(self.call("mud", "init", "--json"))
-        self.assertEqual(report["source"], "EmptyProject.mud")
+        self.assertEqual(report["source"], "Sound.mud")
         skill = self.workspace / ".agents/skills/mud/SKILL.md"
         self.assertEqual(skill.read_bytes(), (ROOT / "guide/SKILL.md").read_bytes())
-        self.assertIn("EmptyProject.mud", (self.workspace / "AGENTS.md").read_text())
+        self.assertIn("Sound.mud", (self.workspace / "AGENTS.md").read_text())
         self.assertEqual(self.call("mud", "check", report["source"]), "")
         self.assertEqual(json.loads(self.call("mud", "init", "--json"))["created"], [])
         self.assertFalse((self.home / ".agents").exists())
@@ -282,6 +283,7 @@ class PortableInstall(unittest.TestCase):
         for folder in (installer.parent, binary.parent, candidate / "guide"):
             folder.mkdir(parents=True)
         shutil.copy2(INSTALLER, installer)
+        (candidate / "guide/LICENSE").write_bytes((ROOT / "LICENSE").read_bytes())
         (candidate / "guide/README.md").write_text("new docs")
         binary.write_text("""#!/bin/sh
 test "$1" = doctor && test -f share/doc/mud/README.md || exit 10

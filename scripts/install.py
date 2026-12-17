@@ -74,7 +74,11 @@ def install(prefix, *, portable=False):
         (temp / "guide").mkdir()
         shutil.copy2(ROOT / "target/release/mud", temp / "exe")
         files = {"mud": digest(temp / "exe")}
-        for f in sorted((ROOT / "guide").glob("*.md")):
+        # The downloadable kit carries the notice alongside its manuals.
+        notice = ROOT / "LICENSE"
+        if not notice.is_file():
+            notice = ROOT / "guide" / "LICENSE"
+        for f in [notice, *sorted((ROOT / "guide").glob("*.md"))]:
             shutil.copy2(f, temp / "guide" / f.name)
             files[f.name] = digest(f)
         (temp / "guide" / MARK).write_text(json.dumps(files, sort_keys=True) + "\n")

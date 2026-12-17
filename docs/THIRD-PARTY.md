@@ -1,6 +1,8 @@
 # Dependencies and distribution
 
-This is a local developer build. Its ad hoc signatures do not provide a Developer ID identity or notarization. No license is granted here for redistribution of the new project or its examples.
+MUD’s own source code and examples use the [MIT License](../LICENSE). You can sell your plugins and keep their source private. Include MUD’s copyright and permission notice with copies or substantial portions of MUD that you distribute. A plugin’s third-party dependencies have their own terms.
+
+Mac builds use ad hoc signatures for local testing. Public distribution may require Developer ID signing and notarization.
 
 The frontend and analysis tools are Rust. [Cargo.lock](../Cargo.lock) records exact revisions and checksums. Run `cargo metadata --locked --format-version 1` to inspect package license declarations.
 

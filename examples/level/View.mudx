@@ -1,0 +1,23 @@
+import { Dial } from "mud/ui";
+
+function meter(c: Canvas2D) {
+    const t = Math.max(0, Math.min(1, (c.signal + 48) / 48));
+    c.useInk();
+    c.fillRect(0, 0, c.width * t, c.height);
+}
+
+export default function View() {
+    return <Panel width={320} height={128}>
+        <Dial bind={params.trim}
+            x={24} y={16} width={72} height={72} />
+        <Value bind={params.trim}
+            x={12} y={92} width={96} height={24} />
+        <Text x={132} y={24} width={160} height={24}>
+            Output peak
+        </Text>
+        <Canvas source={analysis.level} onDraw={meter}
+            x={132} y={55} width={160} height={6} />
+        <Readout source={analysis.level}
+            x={132} y={68} width={160} height={36} />
+    </Panel>
+}
