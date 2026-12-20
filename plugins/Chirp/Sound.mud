@@ -29,6 +29,7 @@ plugin Chirp "Crp7" {
     state previous2 = 0;
     state slopePower = 0;
     state hiss = 0;
+    state air = 0;
     state breath = 0;
     state priorPeriod = 0;
     state centerPower = 0;
@@ -81,9 +82,21 @@ plugin Chirp "Crp7" {
         // or the repeating buffers. Predict them from the previous cycle
         // and leave the difference on the direct path.
         let expected = read(source, max(1,priorPeriod)/samplerate);
-        let innovation = abs(mono-2*previous+previous2);
+        // A sharp change in curvature can also be a vowel or a bend.
+        // Only replace a sample when the local slope and the previous
+        // cycle agree on the excursion. Otherwise the predicted sample
+        // itself can cause a click when the pitch is moving.
+        let local = 2*previous-previous2;
+        let innovation = abs(mono-local);
+        let disagreement = abs(expected-local);
         let edge = sqrt(slopePower);
-        let reject = clamp((innovation-7*edge-.0001)/(4*edge+.0001),0,1);
+        let isolated = clamp((innovation-7*edge-.0001)/(4*edge+.0001),0,1);
+        let agreement = clamp(2-4*disagreement/max(innovation,.0001),0,1);
+        // Quiet upper harmonics can have steep edges on a moving vowel.
+        // Leave those intact instead of turning them into isolated samples.
+        let level = sqrt(max(1e-10,centerPower));
+        let prominent = clamp(innovation/level*5-1,0,1);
+        let reject = isolated*agreement*prominent;
         let impulse = select(voice>.8 && refractory<=0,reject,0);
         refractory = select(impulse>.2,samplerate*1ms,max(0,refractory-1));
         let clean = lerp(mono,expected,impulse);
@@ -96,9 +109,13 @@ plugin Chirp "Crp7" {
         let priorSlope = expected-2*read(source,(priorPeriod+1)/samplerate)+read(source,(priorPeriod+2)/samplerate);
         let rough = abs(slopeError-priorSlope);
         let scaled = rough*clamp(samplerate/48000Hz,.45,2);
-        let noise = clamp((scaled/sqrt(max(1e-10,centerPower))-.22)*5,0,1);
+        let noise = clamp((scaled/level-.22)*5,0,1);
         hiss = max(noise,hiss*exp(-1/(samplerate*5ms)));
-        breath = lerp(breath,hiss,1-exp(-1/(samplerate*.28ms)));
+        // Smooth both the amount of dry air and its rate of change.
+        // An instantaneous slope change in this crossfade can tick.
+        let airflow = 1-exp(-1/(samplerate*.15ms));
+        air = lerp(air,hiss,airflow);
+        breath = lerp(breath,air,airflow);
         previous2 = previous;
         previous = clean;
         write(source,clean);

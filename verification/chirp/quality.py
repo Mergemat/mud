@@ -97,8 +97,30 @@ def check_jumps(folder, rate):
         assert slope<3.5,(freq,change,slope)
 
 
+def check_false_attacks(folder, rate):
+    # A quiet partial starts on an already vibrating vowel. The previous
+    # cycle is a poor predictor here. Substitution used to produce a single
+    # sample impulse with 15–29 times the dry peak third difference.
+    t = np.arange(3*rate)/rate
+    hz = 130*2**(.08*np.sin(2*np.pi*5*t))
+    phase = 2*np.pi*np.cumsum(hz)/rate
+    age = t % .125
+    partial = .006*np.sin(2*np.pi*2530*age)*np.maximum(0,1-age/.025)
+    x = .2*np.sin(phase)+partial
+    y = render(folder,rate,np.column_stack([x,x]),"--set","scale=Major","--set","glide=20")[:,0]
+
+    def edge(signal):
+        return np.max(abs(np.diff(signal[rate//4:], n=3)))
+
+    ratio = edge(y)/edge(x)
+    print(f"Moving vowel, peak third difference {ratio:.2f} times dry")
+    assert ratio < 1.25, ratio
+    assert np.std(y-x) > .01, "Correction was bypassed"
+
+
 def run_suite(folder,rate):
     print(f"{rate} Hz")
+    check_false_attacks(folder,rate)
     check_sibilance(folder,rate)
     check_jumps(folder,rate)
     for freq in (107, 215, 432, 710):

@@ -72,3 +72,8 @@ compensate delay. Use `mud validate` to check reported plugin latency.
 Results measure distance to the nearest semitone, with separate checks for
 large shifts, lost voicing and spectral changes. A semitone can be in tune
 and still be the wrong note.
+
+To screen the complete VocalSet row takes for new isolated transients, run
+`python3 verification/chirp/clicks.py "$VOCALSET/FULL" out/Chirp/Chirp.vst3`.
+This uses Pedalboard at 48 kHz in C major with 20 ms retune. It compares
+sharp edges against nearby dry samples. A clean scan still needs a listen.
