@@ -1,0 +1,54 @@
+[
+  {
+    "name": "Close lead",
+    "set": {
+      "glide": 32,
+      "humanize": 51,
+      "vibrato": 80,
+      "freedom": 42,
+      "tracking": 53
+    }
+  },
+  {
+    "name": "Hard lock",
+    "set": {
+      "glide": 0,
+      "tracking": 63
+    }
+  },
+  {
+    "name": "Open intervals",
+    "set": {
+      "glide": 66,
+      "freedom": 70,
+      "vibrato": 100,
+      "humanize": 75
+    }
+  },
+  {
+    "name": "Tight double",
+    "set": {
+      "glide": 12,
+      "humanize": 15,
+      "formant": -1.5,
+      "snap": 90
+    }
+  },
+  {
+    "name": "Upper third",
+    "set": {
+      "glide": 20,
+      "transpose": 4,
+      "formant": 0.7,
+      "vibrato": 42
+    }
+  },
+  {
+    "name": "MIDI lead",
+    "set": {
+      "glide": 8,
+      "perform": 1,
+      "tracking": 58
+    }
+  }
+]

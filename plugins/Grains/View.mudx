@@ -1,0 +1,416 @@
+// Horizontal drag chooses a point in the source. Vertical motion edits length.
+let startY=0;
+let startSize=0;
+function grab(c: Canvas2D){
+    startY=c.y;
+    startSize=c.get(params.size);
+    c.set(params.position,(c.x-12)/7.68);
+}
+function move(c: Canvas2D){
+    if(c.down){
+        c.set(params.position,(c.x-12)/7.68);
+        c.set(params.size,startSize+(startY-c.y)*1.2);
+    }
+}
+function cloud(c: Canvas2D){
+    c.scale(1,200/175);
+    const start=12+7.68*c.get(params.position);
+    let point=start;
+    if(c.get(params.scan)>0 || c.get(params.freeze)>.5){point=12+768*c.signal;}
+    const ms=Math.max(1,c.clipMs);
+    const spread=768*Math.min(1,c.get(params.scatter)/ms);
+    const w=Math.min(768,768*c.get(params.size)/ms*Math.pow(2,c.get(params.pitch)/12));
+    let origin=point;
+    if(c.get(params.reverse)>.5){origin=origin-w;}
+    for(let i=0;i<65;i++){
+        const x=12+i*12;
+        let h=3;
+        if(i==4*Math.floor(i/4)){
+            h=7;
+            c.color(.5,.75,1,.09); c.fillRect(x,22,1,138);
+        }
+        c.color(.56,.68,.82,.52); c.fillRect(x,169-h,1,h);
+    }
+    c.color(.63,.83,1,.24); c.fillRect(12,92,768,1);
+    c.save(); c.beginPath(); c.rect(12,18,768,144); c.clip();
+    for(let j=0;j<3;j++){
+        const shift=(j-1)*768;
+        c.color(1,.61,.77,.12); c.fillRect(point-spread*.5+shift,18,spread,144);
+        c.color(.68,.88,1,.1); c.fillRect(origin+shift,18,w,144);
+    }
+    // Draw both polarities and the measured RMS on a common linear scale.
+    c.beginPath(); c.moveTo(12,92);
+    for(let j=0;j<2048;j++){
+        c.lineTo(12+j*.375,92-69*c.clipMax(j/2048));
+    }
+    for(let j=0;j<2048;j++){
+        c.lineTo(779.625-j*.375,92-69*c.clipMin((2047-j)/2048));
+    }
+    c.linearGradient(0,25,0,159);
+    c.stop(0,.82,1,.90,1); c.stop(.26,.28,.89,.78,.94);
+    c.stop(.52,.20,.53,.71,.85); c.stop(.76,.53,.64,1,.92); c.stop(1,.89,.76,1,1); c.fill();
+    c.beginPath(); c.moveTo(12,92);
+    for(let j=0;j<2048;j++){c.lineTo(12+j*.375,92-69*c.clipRms(j/2048));}
+    for(let j=0;j<2048;j++){c.lineTo(779.625-j*.375,92+69*c.clipRms((2047-j)/2048));}
+    c.linearGradient(0,52,0,132); c.stop(0,.5,1,.88,.86); c.stop(.5,.81,.99,.99,.93); c.stop(1,.59,.7,1,.93); c.fill();
+    for(let j=0;j<3;j++){
+        const x=origin+(j-1)*768;
+        c.color(1,.68,.75,.26); c.fillRect(x,18,w,144);
+        c.color(1,.74,.85,1); c.fillRect(x,18,w,2); c.fillRect(x,160,w,2);
+        c.fillRect(x,18,1,144); c.fillRect(x+w-1,18,1,144);
+    }
+    c.restore();
+    c.color(1,.71,.83,1); c.fillRect(point-1,13,2,152);
+    c.beginPath(); c.moveTo(point-7,4); c.lineTo(point+7,4);
+    c.lineTo(point+7,10); c.lineTo(point,17); c.lineTo(point-7,10); c.fill();
+}
+function reader(c: Canvas2D){
+    if(c.signal>0 && c.get(params.mix)>0 && c.get(params.source)>0){
+        const x=12+768*c.signal;
+        c.color(1,.94,.76,.76); c.fillRect(x-.65,25,1.3,152);
+        c.beginPath(); c.circle(x,178,2.5); c.fill();
+    }
+}
+function mark(c: Canvas2D){
+    c.translate(26,26); c.rotate(.39);
+    for(let i=0;i<5;i++){
+        const h=18-4.5*Math.abs(i-2);
+        c.color(.43+.135*i,.92-.06*i,.81-.039*i,1);
+        c.beginPath(); c.roundRect(i*8-19,-h,6,h*2,3); c.fill();
+    }
+}
+
+function envelope(c: Canvas2D) {
+    const a=15+99*Math.sqrt(c.normalized(params.attack));
+    const b=a+23+63*c.normalized(params.decay);
+    const d=303-90*c.normalized(params.release);
+    const h=68-59*c.normalized(params.sustain);
+    c.beginPath(); c.moveTo(6,69); c.lineTo(a,8); c.lineTo(b,h); c.lineTo(d,h);
+    c.quadraticCurveTo(d+17,69,331,69);
+    c.color(.35,.90,.78,.14); c.fill();
+    c.beginPath(); c.moveTo(6,69); c.lineTo(a,8); c.lineTo(b,h); c.lineTo(d,h);
+    c.quadraticCurveTo(d+17,69,331,69); c.color(.37,.91,.78,1); c.stroke(2);
+    c.beginPath(); c.circle(a,8,4); c.circle(b,h,4); c.circle(d,h,4); c.fill();
+}
+function motion(c: Canvas2D){
+    c.color(1,.79,.55,.21); c.fillRect(4,35,328,1);
+    for(let i=0;i<17;i++){c.fillRect(4+i*20.5,32,1,7);}
+    const depth=15+13*Math.sqrt(c.normalized(params.scan));
+    c.beginPath(); c.moveTo(4,36);
+    for(let i=0;i<328;i++){c.lineTo(i+4,36-depth*Math.sin(6.28318*i/328));}
+    c.color(1,.73,.51,1); c.stroke(2.4);
+    const x=4+328*c.signal;
+    const y=36-depth*Math.sin(c.signal*6.28318);
+    c.beginPath(); c.circle(x,y,5); c.fill();
+}
+
+let handle=0;
+function pick(c: Canvas2D){
+    const a=15+99*Math.sqrt(c.normalized(params.attack));
+    const b=a+23+63*c.normalized(params.decay);
+    const d=303-90*c.normalized(params.release);
+    handle=1;
+    if(c.x<(a+b)*.5){handle=0;}
+    if(c.x>(b+d)*.5){handle=2;}
+}
+function reshape(c: Canvas2D){
+    if(c.down){
+        if(handle==0){
+            const a=Math.max(0,(c.x-15)/99);
+            c.set(params.attack,1+999*a*a);
+        }
+        if(handle==1){
+            const x=c.x-38-99*Math.sqrt(c.normalized(params.attack));
+            c.set(params.decay,10+1590*x/63);
+            c.set(params.sustain,100*(68-c.y)/59);
+        }
+        if(handle==2){c.set(params.release,10+1990*(303-c.x)/90);}
+    }
+}
+function lfo(c: Canvas2D){
+    if(c.down){
+        c.set(params.rate,.02+11.98*c.x/c.width);
+        c.set(params.scan,100*(1-c.y/c.height));
+    }
+}
+function filter(c: Canvas2D){
+    c.scale(1,123/96);
+    const x=12+217*Math.log(c.get(params.cutoff)/70)/5.549;
+    const q=c.normalized(params.resonance);
+    c.color(.7,.85,1,.1);
+    for(let j=0;j<9;j++){c.fillRect(6+j*29,5,1,84);}
+    for(let j=0;j<4;j++){c.fillRect(6,12+j*24,232,1);}
+    for(let i=0;i<2;i++){
+        c.beginPath(); c.moveTo(6,45); c.lineTo(Math.max(6,x-48),45);
+        c.bezierCurveTo(x-17,45,x-17,45-q*34,x,45-q*34);
+        c.bezierCurveTo(x+20,45-q*34,x+22,89,x+80,89);
+        if(i==0){
+            c.lineTo(6,89); c.linearGradient(0,13,0,90);
+            c.stop(0,.55,.76,1,.38); c.stop(1,.55,.76,1,.01); c.fill();
+        }else{c.color(.64,.84,1,1); c.stroke(2.5);}
+    }
+    c.beginPath(); c.circle(x,45-q*34,6); c.fill();
+    c.color(.09,.11,.17,1); c.beginPath(); c.circle(x,45-q*34,2); c.fill();
+}
+function cutoff(c: Canvas2D){
+    if(c.down){
+        c.set(params.cutoff,70*Math.exp((c.x-12)*5.549/217));
+        c.set(params.resonance,100*(45-c.y*96/123)/34);
+    }
+}
+function source(c: Canvas2D){
+    const h=c.normalized(params.timbre);
+    const f=c.normalized(params.morph);
+    for(let j=0;j<9;j++){
+        c.beginPath();
+        for(let i=0;i<116;i++){
+            const t=i/115;
+            const a=6.28318*t;
+            const p=a+j*.17;
+            const y=32-(Math.sin(p+h*Math.sin(3*p+f*5))+f*.68*Math.sin(4*p+f*2))*18;
+            if(i==0){c.moveTo(7,y+j*4);}else{c.lineTo(7+i*2,y+j*4);}
+        }
+        c.color(.86+j*.017,.45+j*.035,.80,.3+.08*j); c.stroke(1.6);
+    }
+    c.color(1,.72,.82,1); c.beginPath(); c.circle(7+229*f,79-65*h,6); c.fill();
+}
+function mixVoice(c: Canvas2D){
+    if(c.down){
+        c.set(params.morph,100*(c.x-7)/229);
+        c.set(params.timbre,100*(79-c.y)/65);
+    }
+}
+function space(c: Canvas2D){
+    c.scale(1,123/96);
+    const echo=c.normalized(params.echo);
+    const room=c.normalized(params.space);
+    const bloom=c.normalized(params.bloom);
+    for(let j=0;j<10;j++){
+        const r=(j+1)/10;
+        c.color(.39,.9,.82,.2+.62*r);
+        c.beginPath(); c.ellipse(124+(j-4.5)*echo*8,48,(40+72*room)*r,8+33*r*(.5+.5*bloom));
+        c.stroke(1.5);
+    }
+    c.color(.43,.96,.83,1); c.beginPath(); c.circle(9+230*room,86-73*echo,6); c.fill();
+}
+function depth(c: Canvas2D){
+    if(c.down){
+        c.set(params.space,100*(c.x-9)/230);
+        c.set(params.echo,100*(86-c.y*96/123)/73);
+    }
+}
+function Trim({x,y,title,p,digits=0}: {x:number;y:number;title:string;p:Param;digits?:number}){
+    return <Knob x={x} y={y} width={83} height={49} bind={p}>
+        <Text width={83} height={21} align="center" color="#aab6d2" fontSize={13} weight={500}>{title}</Text>
+        <Value y={21} width={83} height={25} align="center" color="#e3ebfc" fontSize={15} weight={700} bind={p} decimals={digits}/>
+    </Knob>
+}
+function line(c: Canvas2D){
+    const x=6+161*c.normalized(c.param);
+    c.color(.24,.28,.38,1); c.fillRect(6,10,161,3);
+    c.color(1,.78,.52,1); c.fillRect(6,10,x-6,3);
+    c.beginPath(); c.roundRect(x-5,3,10,17,4); c.fill();
+}
+function Fader({x,title,p}: {x:number;title:string;p:Param}){
+    return <Slider x={x} y={300} width={173} height={54} bind={p}>
+        <Text width={86} height={25} fontSize={15} weight={600} color="#dbe3f9">{title}</Text>
+        <Value x={82} width={89} height={25} align="right" fontSize={15} decimals={0} weight={600} color="#ffcf91" bind={p}/>
+        <Canvas y={27} width={173} height={24} onDraw={line} bind={p}/>
+    </Slider>
+}
+function RowSwitch({x,y,title,p}: {x:number;y:number;title:string;p:Param}){
+    return <Toggle x={x} y={y} width={109} height={40} bind={p}>
+        <Box width={109} height={40} fill="#383345" radius={5}/>
+        <Canvas x={10} y={10} width={20} height={20} bind={p} onDraw={light}/>
+        <Text x={36} width={71} height={40} fontSize={15} weight={600} color="#dfe6f9">{title}</Text>
+    </Toggle>
+}
+function light(c: Canvas2D){
+    const v=c.normalized(c.param);
+    c.beginPath(); c.circle(10,10,7);
+    c.color(.31+.12*v,.35+.58*v,.45+.35*v,1); c.fill();
+}
+function Title({x,y,title}: {x:number;y:number;title:string}){
+    return <Text x={x} y={y} width={180} height={23} color="#e8e3f4" weight={700} fontSize={16}>{title}</Text>
+}
+// Four chromatic octaves and the top C. MIDI and the audition key have
+// independent envelopes. A latched gate stays on across pointer releases.
+let latch=0;
+let touched=0;
+function play(c: Canvas2D) {
+    if(c.down){
+    if(touched==0){latch=c.get(params.gate);}
+    touched=1;
+    c.set(params.gate,1);
+    const white=Math.max(0,Math.min(28.99,c.x*29/1160));
+    let i=Math.floor(white);
+    let n=i-7*Math.floor(i/7);
+    let k=2*i-Math.floor(i/7)*2;
+    if(n>2){k=k-1;}
+    if(c.y<51){
+        if(white-i<.28 && n!=0 && n!=3){k=k-1;}
+        if(white-i>.72 && n!=2 && n!=6 && i<28){k=k+1;}
+    }
+    c.set(params.root,36+k);
+}
+ }
+function up(c: Canvas2D){c.set(params.gate,latch); touched=0;}
+function keys(c: Canvas2D){
+    const key=c.get(params.root)-36;
+    const gate=c.get(params.gate);
+    const w=1160/29;
+    for(let i=0;i<29;i++){
+        const octave=Math.floor(i/7);
+        const n=i-7*octave;
+        let k=2*i-2*octave;
+        if(n>2){k=k-1;}
+        const x=i*w;
+        c.color(.23,.27,.38,1); c.beginPath(); c.roundRect(x,0,w-2,83,5); c.fill();
+        c.color(.84,.81,.89,1);
+        const vel=c.midiNote(36+k);
+        if(vel>0 || (key==k && gate>.5)){c.color(.58-.22*vel,.95,.86,1);}
+        c.beginPath(); c.roundRect(x,0,w-2,79,5); c.fill();
+        if(n==0){
+            c.beginPath(); c.circle(x+w*.5,66,3); c.color(.21,.25,.34,1); c.fill();
+        }
+    }
+    for(let i=0;i<28;i++){
+        const octave=Math.floor(i/7);
+        const n=i-7*octave;
+        let k=2*i+1-2*octave;
+        if(n>2){k=k-1;}
+        if(n!=2 && n!=6){
+            const x=(i+.72)*w-1;
+            c.color(.09,.11,.20,1); c.beginPath(); c.roundRect(x,0,w*.56,52,4); c.fill();
+            c.color(.17,.15,.23,1);
+            const vel=c.midiNote(36+k);
+            if(vel>0 || (key==k && gate>.5)){c.color(1,.63+.1*vel,.82,1);}
+            c.beginPath(); c.roundRect(x+1,0,w*.56-2,48,4); c.fill();
+        }
+    }
+}
+
+export default function View(){
+    return <Panel width={1200} height={746} background="#110f18">
+        <Box x={3} y={3} width={1194} height={64} radius={8} fill="#252133"/>
+        <Group x={22} y={17}>
+            <Canvas x={-8} y={-8} width={52} height={52} onDraw={mark}/>
+            <Text x={47} y={-9} width={130} height={50} weight={700} fontSize={37} color="#fff2db">grains</Text>
+        </Group>
+        <Box x={204} y={15} width={284} height={40} radius={9} fill="#17141f"/>
+        <Button x={204} y={15} width={40} height={40} action="presetPrev" id="previous" label="Previous preset">
+            <Text width={40} height={37} align="center" color="#b9c2dc" fontSize={27}>‹</Text>
+        </Button>
+        <Button x={244} y={15} width={204} height={40} action="presetMenu" id="bank" label="Choose or save preset">
+            <Text status="preset" width={180} height={40} align="center" color="#f1f3ff" fontSize={17} weight={600}>Default</Text>
+            <Text x={174} width={30} height={38} align="center" color="#b9c2dc" fontSize={17}>⌄</Text>
+        </Button>
+        <Button x={448} y={15} width={40} height={40} action="presetNext" id="next" label="Next preset">
+            <Text width={40} height={37} align="center" color="#b9c2dc" fontSize={27}>›</Text>
+        </Button>
+        <Box x={513} y={15} width={292} height={40} radius={9} fill="#191625"/>
+        <Canvas x={526} y={23} width={25} height={24} onDraw={fileIcon}/>
+        <Button x={513} y={15} width={252} height={40} action="sampleOpen" id="load" label="Open WAV or AIFF">
+            <Text x={43} width={205} height={40} status="sample" fontSize={16} weight={500} color="#ffd597">Porcelain.wav</Text>
+        </Button>
+        <Button x={766} y={15} width={40} height={40} action="sampleClear" id="clear" label="Restore Porcelain.wav">
+            <Text width={40} height={40} align="center" fontSize={21} color="#a5acc4">×</Text>
+        </Button>
+        <RowSwitch x={836} y={15} title="Hold" p={params.gate}/>
+        <RowSwitch x={954} y={15} title="Freeze" p={params.freeze}/>
+        <RowSwitch x={1072} y={15} title="Reverse" p={params.reverse}/>
+        <Box x={3} y={70} width={812} height={293} fill="#1a1826" endColor="#1a1826" radius={5}/>
+        <Canvas x={13} y={86} width={792} height={200} source={analysis.playhead} label="Grain position and size" onPointerDown={grab} onPointerMove={move} onDraw={cloud}/>
+
+        <Canvas x={13} y={86} width={792} height={200} source={analysis.grain0} onDraw={reader}/>
+        <Canvas x={13} y={86} width={792} height={200} source={analysis.grain1} onDraw={reader}/>
+        <Canvas x={13} y={86} width={792} height={200} source={analysis.grain2} onDraw={reader}/>
+        <Canvas x={13} y={86} width={792} height={200} source={analysis.grain3} onDraw={reader}/>
+        <Canvas x={13} y={86} width={792} height={200} source={analysis.grain4} onDraw={reader}/>
+        <Canvas x={13} y={86} width={792} height={200} source={analysis.grain5} onDraw={reader}/>
+        <Canvas x={13} y={86} width={792} height={200} source={analysis.grain6} onDraw={reader}/>
+        <Canvas x={13} y={86} width={792} height={200} source={analysis.grain7} onDraw={reader}/>
+        <Canvas x={13} y={86} width={792} height={200} source={analysis.grain8} onDraw={reader}/>
+        <Canvas x={13} y={86} width={792} height={200} source={analysis.grain9} onDraw={reader}/>
+        <Fader x={26} p={params.position} title="Position %"/>
+        <Fader x={224} p={params.size} title="Size"/>
+        <Fader x={422} p={params.density} title="Density"/>
+        <Fader x={620} p={params.scatter} title="Scatter"/>
+        <Box x={818} y={70} width={379} height={188} fill="#252233" radius={5}/>
+        <Title x={837} y={81} title="Envelope"/>
+        <Canvas x={838} y={114} width={338} height={74} onDraw={envelope} label="Shape ADSR" onPointerDown={pick} onPointerMove={reshape}/>
+        <Box x={818} y={261} width={379} height={189} fill="#252233" radius={5}/>
+        <Title x={837} y={279} title="LFO"/>
+        <RowSwitch x={1070} y={269} title="Sync" p={params.sync}/>
+        <Canvas x={838} y={313} width={338} height={71} onDraw={motion} label="Rate and scan depth" onPointerDown={lfo} onPointerMove={lfo} source={analysis.movement}/>
+        <Box x={818} y={453} width={379} height={180} fill="#252233" radius={5}/>
+        <Title x={837} y={467} title="Master"/>
+        <Box x={3} y={366} width={269} height={267} fill="#252233" radius={5}/>
+        <Box x={275} y={366} width={269} height={267} fill="#252233" radius={5}/>
+        <Box x={547} y={366} width={268} height={267} fill="#252233" radius={5}/>
+        <Title x={22} y={381} title="Oscillator"/>
+        <Title x={296} y={381} title="Low pass"/>
+        <Title x={566} y={381} title="Ambience"/>
+        <Canvas x={14} y={414} width={248} height={96} label="Morph and timbre" onDraw={source} onPointerDown={mixVoice} onPointerMove={mixVoice}/>
+        <Canvas x={285} y={421} width={248} height={123} label="Frequency and resonance" onDraw={filter} onPointerDown={cutoff} onPointerMove={cutoff}/>
+        <Canvas x={557} y={421} width={248} height={123} label="Space and echo" onDraw={space} onPointerDown={depth} onPointerMove={depth}/>
+        <Trim x={827} y={195} p={params.attack} title="Attack" digits={0}/>
+        <Trim x={920} y={195} p={params.decay} title="Decay" digits={0}/>
+        <Trim x={1013} y={195} p={params.sustain} title="Sustain" digits={0}/>
+        <Trim x={1106} y={195} p={params.release} title="Release" digits={0}/>
+        <Trim x={827} y={389} p={params.rate} title="Rate" digits={2}/>
+        <Trim x={920} y={389} p={params.scan} title="Scan" digits={0}/>
+        <Trim x={1013} y={389} p={params.flutter} title="Vibrato" digits={0}/>
+        <Trim x={1106} y={389} p={params.pulse} title="Pulse" digits={0}/>
+        <Trim x={13} y={515} p={params.morph} title="Morph" digits={0}/>
+        <Trim x={96} y={515} p={params.timbre} title="Timbre" digits={0}/>
+        <Trim x={179} y={515} p={params.detune} title="Detune" digits={0}/>
+        <Trim x={284} y={559} p={params.cutoff} title="Cutoff" digits={0}/>
+        <Trim x={367} y={559} p={params.resonance} title="Res" digits={0}/>
+        <Trim x={450} y={559} p={params.sweep} title="LFO" digits={2}/>
+        <Trim x={557} y={559} p={params.space} title="Space" digits={0}/>
+        <Trim x={640} y={559} p={params.echo} title="Echo" digits={0}/>
+        <Trim x={723} y={559} p={params.bloom} title="Bloom" digits={0}/>
+        <Trim x={13} y={572} p={params.source} title="Sample" digits={2}/>
+        <Trim x={96} y={572} p={params.root} title="Key" digits={0}/>
+        <Trim x={179} y={572} p={params.pitch} title="Pitch" digits={0}/>
+
+        <Knob x={831} y={491} width={115} height={138} bind={params.drive}>
+            <Canvas x={13} width={89} height={89} color="#ffacd1" bind={params.drive} onDraw={rotary}/>
+            <Text y={86} width={115} height={20} align="center" fontSize={14} color="#c6cee5">Drive</Text>
+            <Value y={106} width={115} height={21} fontSize={16} align="center" weight={600} color="#f3f6ff" decimals={0} bind={params.drive}/>
+        </Knob>
+        <Knob x={950} y={491} width={115} height={138} bind={params.mix}>
+            <Canvas x={13} width={89} height={89} color="#ffc477" bind={params.mix} onDraw={rotary}/>
+            <Text y={86} width={115} height={20} align="center" fontSize={14} color="#c6cee5">Mix</Text>
+            <Value y={106} width={115} height={21} fontSize={16} align="center" weight={600} color="#f3f6ff" decimals={0} bind={params.mix}/>
+        </Knob>
+        <Knob x={1069} y={491} width={115} height={138} bind={params.gain}>
+            <Canvas x={13} width={89} height={89} color="#5de4c7" bind={params.gain} onDraw={rotary}/>
+            <Text y={86} width={115} height={20} align="center" fontSize={14} color="#c6cee5">Gain</Text>
+            <Value y={106} width={115} height={21} fontSize={16} align="center" weight={600} color="#f3f6ff" decimals={0} bind={params.gain}/>
+        </Knob>
+        <Box x={3} y={636} width={1194} height={107} fill="#181621" radius={5}/>
+        <Canvas x={21} y={648} width={1160} height={84} label="Play MIDI 36 to 84" onDraw={keys} onPointerDown={play} onPointerMove={play} onPointerUp={up}/>
+    </Panel>
+}
+function rotary(c: Canvas2D){
+    const t=c.normalized(c.param);
+    const a=(-1.24+t*1.48)*Math.PI;
+    c.translate(c.width*.5,c.height*.5);
+    c.scale(c.width/100,c.width/100);
+    c.beginPath(); c.arc(0,0,44,-1.24*Math.PI,.24*Math.PI); c.color(.31,.28,.39,1); c.stroke(5);
+    c.beginPath(); c.arc(0,0,44,-1.24*Math.PI,a); c.useInk(); c.stroke(5);
+    c.beginPath(); c.circle(0,3,35); c.color(.065,.08,.13,1); c.fill();
+    c.beginPath(); c.circle(0,-1,35); c.linearGradient(0,-28,0,34);
+    c.stop(0,.34,.31,.43,1); c.stop(1,.21,.19,.29,1); c.fill();
+    c.beginPath(); c.circle(0,-1,34); c.color(.67,.76,.85,.22); c.stroke(1);
+    c.rotate(a); c.useInk(); c.beginPath(); c.roundRect(15,-2.6,16,5.2,2.6); c.fill();
+}
+function fileIcon(c: Canvas2D){
+    c.color(1,.79,.55,1);
+    for(let i=0;i<5;i++){
+        const h=3+7*Math.abs(Math.sin(i*1.1));
+        c.beginPath(); c.roundRect(1+5*i,12-h,3,h*2,1.5); c.fill();
+    }
+}

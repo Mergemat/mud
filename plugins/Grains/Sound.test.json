@@ -1,0 +1,262 @@
+[
+  {
+    "name": "Hold generates sound on silent input and follows root changes",
+    "signal": "silence",
+    "seconds": 3,
+    "rate": 48000,
+    "set": [
+      "source=0",
+      "gate=1",
+      "root=69",
+      "mix=0",
+      "bloom=0",
+      "gain=70"
+    ],
+    "at": [
+      "0.9:root=57",
+      "1.8:gate=0"
+    ],
+    "windows": [
+      {
+        "start": 0.2,
+        "end": 0.7,
+        "expect": {
+          "rms": [
+            0.13,
+            0.25
+          ]
+        },
+        "bands": [
+          {
+            "hz": [
+              430,
+              450
+            ],
+            "outside_db": [
+              -20,
+              -4
+            ]
+          }
+        ]
+      },
+      {
+        "start": 1.2,
+        "end": 1.7,
+        "expect": {
+          "rms": [
+            0.13,
+            0.25
+          ]
+        },
+        "bands": [
+          {
+            "hz": [
+              210,
+              230
+            ],
+            "outside_db": [
+              -20,
+              -4
+            ]
+          }
+        ]
+      },
+      {
+        "start": 2.7,
+        "end": 3,
+        "expect": {
+          "peak": [
+            0,
+            0.0001
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "A four note MIDI chord responds to the mod wheel and all notes off",
+    "signal": "silence",
+    "seconds": 3,
+    "rate": 48000,
+    "block": 97,
+    "set": [
+      "source=0",
+      "mix=0",
+      "timbre=0",
+      "bloom=0",
+      "gain=70"
+    ],
+    "at": [
+      "0:@note60=100",
+      "0:@note64=90",
+      "0:@note67=100",
+      "0:@note71=80",
+      "0.8:@cc1=127",
+      "1.2:@cc123=0"
+    ],
+    "windows": [
+      {
+        "start": 0.3,
+        "end": 0.7,
+        "expect": {
+          "rms": [
+            0.2,
+            0.4
+          ]
+        },
+        "bands": [
+          {
+            "hz": [
+              250,
+              505
+            ],
+            "outside_db": [
+              -25,
+              -10
+            ]
+          }
+        ]
+      },
+      {
+        "start": 0.94,
+        "end": 1.19,
+        "expect": {
+          "rms": [
+            0.18,
+            0.4
+          ]
+        },
+        "bands": [
+          {
+            "hz": [
+              250,
+              505
+            ],
+            "outside_db": [
+              -9,
+              -3
+            ]
+          }
+        ]
+      },
+      {
+        "start": 2.5,
+        "end": 3,
+        "expect": {
+          "peak": [
+            0,
+            1e-05
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "Granular source is silent without a note",
+    "signal": "demo",
+    "rate": 48000,
+    "seconds": 1,
+    "expect": {
+      "peak": [
+        0,
+        0
+      ]
+    }
+  },
+  {
+    "name": "Entering and leaving freeze during a MIDI chord",
+    "signal": "silence",
+    "rate": 48000,
+    "seconds": 4,
+    "block": 127,
+    "set": [
+      "source=1",
+      "mix=100",
+      "bloom=0",
+      "position=46"
+    ],
+    "at": [
+      "0:@note60=116",
+      "0.3:@note67=100",
+      "0.55:freeze=1",
+      "0.66:@note60=0",
+      "0.68:@note67=0",
+      "2:freeze=0"
+    ],
+    "windows": [
+      {
+        "start": 1,
+        "end": 1.9,
+        "expect": {
+          "rms": [
+            0.01,
+            0.45
+          ]
+        }
+      },
+      {
+        "start": 3.5,
+        "end": 4,
+        "expect": {
+          "peak": [
+            0,
+            0.0001
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "Sweeping a held note between distant regions of the bundled sample",
+    "signal": "silence",
+    "rate": 44100,
+    "seconds": 2,
+    "block": 31,
+    "set": [
+      "source=1",
+      "mix=100",
+      "scatter=0",
+      "size=80",
+      "position=2",
+      "bloom=0"
+    ],
+    "at": [
+      "0:@note60=127",
+      "0.6:position=76",
+      "0.8:reverse=1",
+      "1.4:pitch=-12"
+    ],
+    "expect": {
+      "faults": [
+        0,
+        0
+      ],
+      "clipped_samples": [
+        0,
+        0
+      ]
+    },
+    "windows": [
+      {
+        "start": 0.2,
+        "end": 0.5,
+        "expect": {
+          "rms": [
+            0.02,
+            0.65
+          ]
+        }
+      },
+      {
+        "start": 1.5,
+        "end": 1.9,
+        "expect": {
+          "rms": [
+            0.02,
+            0.65
+          ]
+        }
+      }
+    ]
+  }
+]

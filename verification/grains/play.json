@@ -1,0 +1,15 @@
+[
+  {"type":"note","at":0.01,"key":48,"velocity":117},
+  {"type":"note","at":0.18,"key":55,"velocity":96},
+  {"type":"note","at":0.32,"key":63,"velocity":104},
+  {"type":"down","at":0.42,"x":487,"y":460},
+  {"type":"move","at":0.56,"x":460,"y":437},
+  {"type":"note","at":0.61,"key":67,"velocity":98},
+  {"type":"move","at":0.65,"x":434,"y":446},
+  {"type":"move","at":0.81,"x":393,"y":442},
+  {"type":"up","at":0.95,"x":393,"y":442},
+  {"type":"note","at":1.14,"key":48,"velocity":0},
+  {"type":"note","at":1.17,"key":55,"velocity":0},
+  {"type":"note","at":1.21,"key":63,"velocity":0},
+  {"type":"note","at":1.24,"key":67,"velocity":0}
+]

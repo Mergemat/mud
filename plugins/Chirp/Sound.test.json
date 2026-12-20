@@ -1,0 +1,77 @@
+[
+  {
+    "name": "Flat A4 locks up to 440 Hz",
+    "signal": "sine", "freq": 432, "seconds": 1, "rate": 44100, "block": 97,
+    "windows": [{"start": 0.5, "end": 1, "bands": [{"hz": [437, 443], "outside_db": [-300, -45]}],
+                 "expect": {"rms": [0.352, 0.355]}}]
+  },
+  {
+    "name": "Sharp A4 locks down to 440 Hz",
+    "signal": "sine", "freq": 452, "seconds": 1, "rate": 96000, "block": 31,
+    "windows": [{"start": 0.5, "end": 1, "bands": [{"hz": [437, 443], "outside_db": [-300, -45]}]}]
+  },
+  {
+    "name": "Automate from dry through half correction to full",
+    "signal": "sine", "freq": 432, "seconds": 3, "rate": 48000,
+    "set": ["snap=0"], "at": ["1:snap=50", "2:snap=100"],
+    "windows": [
+      {"start": 0.5, "end": 1, "bands": [{"hz": [429, 435], "outside_db": [-300, -50]}]},
+      {"start": 1.5, "end": 2, "bands": [{"hz": [433, 439], "outside_db": [-300, -35]}]},
+      {"start": 2.5, "end": 3, "bands": [{"hz": [437, 443], "outside_db": [-300, -45]}]}
+    ]
+  },
+  {
+    "name": "Slow glide reports the correction in cents",
+    "signal": "sine", "freq": 432, "tap": "cents", "seconds": 2, "rate": 48000,
+    "set": ["glide=180"],
+    "windows": [
+      {"start": 0.15, "end": 0.18, "expect": {"rms": [15, 22]}},
+      {"start": 1.5, "end": 2, "expect": {"rms": [31.7, 31.9]}}
+    ]
+  },
+  {
+    "name": "Unvoiced input does not trigger correction",
+    "signal": "stereo-noise", "seconds": 2, "tap": "cents",
+    "expect": {"faults": [0, 0], "peak": [0, 0]}
+  },
+  {
+    "name": "An isolated transient passes immediately and leaves no pitched tail",
+    "signal": "impulse", "seconds": 0.3, "amp": 0.5,
+    "expect": {"peak_frame": [0, 0], "peak": [0.5, 0.5]},
+    "windows": [{"start": 0.001, "end": 0.3, "expect": {"peak": [0, 0]}}]
+  },
+  {
+    "name": "A reference of 432 Hz tunes a sharp singer downward",
+    "signal": "sine", "freq": 441, "seconds": 1, "set": ["reference=432"],
+    "windows": [{"start": 0.5, "end": 1, "bands": [{"hz": [429, 435], "outside_db": [-300, -45]}]}]
+  },
+  {
+    "name": "Target follows C major, C minor, and C pentatonic",
+    "signal": "sine", "freq": 317, "tap": "selected", "seconds": 1.5,
+    "set": ["scale=Major"], "at": ["0.5:scale=Minor", "1:scale=Pentatonic"],
+    "windows": [
+      {"start": 0.25, "end": 0.5, "expect": {"rms": [64, 64]}},
+      {"start": 0.75, "end": 1, "expect": {"rms": [63, 63]}},
+      {"start": 1.25, "end": 1.5, "expect": {"rms": [64, 64]}}
+    ]
+  },
+  {
+    "name": "Transposing the major scale to F admits B flat",
+    "signal": "sine", "freq": 470, "tap": "selected", "seconds": 1,
+    "set": ["scale=Major"], "at": ["0.5:root=F"],
+    "windows": [
+      {"start": 0.25, "end": 0.5, "expect": {"rms": [71, 71]}},
+      {"start": 0.75, "end": 1, "expect": {"rms": [70, 70]}}
+    ]
+  },
+  {
+    "name": "Disabling only A4 guides a flat A4 to A flat",
+    "signal": "sine", "freq": 428, "seconds": 1, "set": ["edited=1", "keys4=3583"],
+    "windows": [{"start": 0.5, "end": 1, "bands": [{"hz": [411, 419], "outside_db": [-300, -30]}]}]
+  },
+  {
+    "name": "Low voice selection ignores a clear high note",
+    "signal": "sine", "freq": 432, "seconds": 1, "set": ["range=Low"], "tap": "current",
+    "windows": [{"start": 0.5, "end": 1, "expect": {"peak": [0, 0]}}]
+  }
+]

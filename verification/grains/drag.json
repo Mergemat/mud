@@ -1,0 +1,10 @@
+[
+  {"type":"note","at":0.01,"key":60,"velocity":105},
+  {"type":"down","at":0.12,"x":217,"y":184},
+  {"type":"expect","at":0.20,"id":"position","value":25,"tolerance":0.2},
+  {"type":"move","at":0.38,"x":601,"y":134},
+  {"type":"up","at":0.45,"x":601,"y":134},
+  {"type":"expect","at":0.54,"id":"position","value":75,"tolerance":0.2},
+  {"type":"expect","at":0.56,"id":"size","value":180,"tolerance":1.5},
+  {"type":"note","at":0.81,"key":60,"velocity":0}
+]
