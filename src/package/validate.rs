@@ -64,6 +64,7 @@ fn product(
         serde_json::from_slice(&fs::read(bundle.join(RECEIPT)).context("Missing build receipt")?)?;
     for (field, label) in [
         ("version", "receipt"),
+        ("plugin_version", "plugin version"),
         ("vendor", "vendor"),
         ("kernel_hash", "DSP"),
         ("editor_hash", "editor"),
@@ -76,7 +77,15 @@ fn product(
             bundle.display()
         );
     }
-    let info = verify_vendor(bundle, &name, job["vendor"].as_str().unwrap(), &code)?;
+    let info = verify_vendor(
+        bundle,
+        &name,
+        job["vendor"].as_str().unwrap(),
+        &code,
+        identity["plugin_version"]
+            .as_str()
+            .context("Missing plugin version")?,
+    )?;
     job["binary"] = json!(exe);
     let exports = if bundle.extension().unwrap() == "component" {
         let (category, kind) = match job["kind"].as_str() {

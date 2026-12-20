@@ -49,6 +49,9 @@ if os.environ["KITS"] == "true" and not mac:
     kits.mkdir()
     package(kit, kits / f"MUD-CLI-{platform}")
 
+if mac and entry.with_suffix(".test.json").is_file():
+    subprocess.run([cli, "test", entry, "--quiet"], cwd=project, check=True)
+
 out = root / "build"
 report = run("build", entry, "--out", out, "--target", platform)
 products = root / "products"
@@ -70,6 +73,9 @@ for path in map(Path, report["products"]):
         shutil.copytree(path, folder / path.name, symlinks=True)
     else:
         shutil.copy2(path, folder)
+for notice in ("LICENSE", "AGPL-3.0.txt"):
+    if (project / notice).is_file():
+        shutil.copy2(project / notice, folder)
 archive = package(folder, products / f"{name}-{platform}")
 with archive.open("rb") as f:
     hasher = hashlib.sha256()

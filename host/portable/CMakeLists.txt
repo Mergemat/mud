@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(MUDPortable VERSION 0.1.0 LANGUAGES C CXX)
+project(MUDPortable LANGUAGES C CXX)
 
 set(MUD_GENERATED "${CMAKE_CURRENT_LIST_DIR}/../../generated" CACHE PATH "Directory produced by mud portable")
 set(MUD_JUCE "" CACHE PATH "Local JUCE source checkout")
@@ -12,7 +12,7 @@ foreach(file metadata.json plugin.hpp kernel.hpp)
 endforeach()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${MUD_GENERATED}/metadata.json")
 file(READ "${MUD_GENERATED}/metadata.json" metadata)
-foreach(key name code vendor editor_kind kind)
+foreach(key name code vendor editor_kind kind plugin_version)
     string(JSON ${key} GET "${metadata}" ${key})
 endforeach()
 if(NOT editor_kind STREQUAL "native")
@@ -60,6 +60,7 @@ set_property(DIRECTORY PROPERTY JUCE_COMPANY_NAME "${vendor}")
 set(MUD_KIND "${kind}")
 include(../PluginKind.cmake)
 juce_add_plugin(MUDProduct
+    VERSION "${plugin_version}"
     BUNDLE_ID "audio.mud.fx.${code}"
     PLUGIN_MANUFACTURER_CODE MudA
     PLUGIN_CODE "${code}"

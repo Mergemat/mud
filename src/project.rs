@@ -116,6 +116,8 @@ struct Config {
     #[serde(default = "default_vendor")]
     vendor: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     kind: Option<Kind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     presets: Option<String>,
@@ -204,7 +206,30 @@ fn read_config(path: &Path) -> Result<Config> {
     let config: Config =
         toml::from_slice(&bytes).with_context(|| format!("invalid {}", path.display()))?;
     validate_vendor(&config.vendor)?;
+    if let Some(value) = &config.version {
+        // JUCE encodes major << 16 | minor << 8 | patch for the host.
+        let version = semver::Version::parse(value)
+            .context("expected version = \"major.minor.patch\" in mud.toml")?;
+        ensure!(
+            version.pre.is_empty()
+                && version.build.is_empty()
+                && version.major <= 65535
+                && version.minor <= 255
+                && version.patch <= 255,
+            "use a numeric plugin version in mud.toml (maximum 65535.255.255)"
+        );
+    }
     Ok(config)
+}
+
+pub fn version(c: &compiler::Compiled) -> Result<String> {
+    if let Some(path) = c.entry.as_deref().map(|p| p.with_file_name(CONFIG))
+        && exists(&path, false)?
+        && let Some(version) = read_config(&path)?.version
+    {
+        return Ok(version);
+    }
+    Ok("0.1.0".into())
 }
 
 pub fn vendor(entry: &Path) -> Result<String> {
@@ -361,6 +386,7 @@ pub fn init(
         validate_vendor(vendor)?;
         Config {
             vendor: vendor.to_owned(),
+            version: None,
             kind,
             presets: None,
             sample: None,

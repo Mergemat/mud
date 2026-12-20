@@ -176,3 +176,44 @@ fn local_targets_never_require_git_and_preflight_before_building() {
         );
     }
 }
+
+#[test]
+fn plugin_version_is_shared_by_native_metadata_and_portable_products() {
+    let dir = tempdir().unwrap();
+    let cli = env!("CARGO_BIN_EXE_mud");
+    let run = |args: &[&str]| {
+        Command::new(cli)
+            .current_dir(dir.path())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert!(run(&["init", "--name", "Stamp"]).status.success());
+    let config = dir.path().join("mud.toml");
+    let read = |file: &str| -> serde_json::Value {
+        serde_json::from_slice(&fs::read(dir.path().join(file)).unwrap()).unwrap()
+    };
+    assert!(run(&["emit", "Sound.mud", "--out", "one"]).status.success());
+    assert_eq!(read("one/metadata.json")["plugin_version"], "0.1.0");
+    fs::write(&config, "version = \"2.10.12\"").unwrap();
+    assert!(run(&["emit", "Sound.mud", "--out", "two"]).status.success());
+    assert!(
+        run(&["portable", "Sound.mud", "--out", "three"])
+            .status
+            .success()
+    );
+    for file in ["two/metadata.json", "three/generated/metadata.json"] {
+        assert_eq!(read(file)["plugin_version"], "2.10.12");
+    }
+    for bad in [
+        "2.10",
+        "0.1.256",
+        "1.1.1-dev",
+        "1.2.0+build",
+        "0.01.2",
+        "1.2.3;bad",
+    ] {
+        fs::write(&config, format!("version = \"{bad}\"")).unwrap();
+        assert!(!run(&["check", "Sound.mud"]).status.success());
+    }
+}

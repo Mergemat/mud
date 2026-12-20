@@ -18,6 +18,7 @@ pub fn metadata(c: &Compiled, vendor: &str) -> Result<Value> {
     }
     data["kind"] = json!(crate::project::product(c)?.0);
     data["vendor"] = json!(vendor);
+    data["plugin_version"] = json!(crate::project::version(c)?);
     data["editor_kind"] = json!(if c.scene.is_some() { "native" } else { "html" });
     data["param_count"] = json!(c.params.len());
     data["symbol_count"] = json!(c.symbols.as_array().unwrap().len());

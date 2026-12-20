@@ -12,6 +12,8 @@ mud web Name.mud --out Name.html
 mud validate Name.mud --web Name.html --play
 ```
 
+Set `version = "1.2.3"` in `mud.toml` for the version shown in the host. It defaults to `0.1.0`. Keep the four-character plugin code stable across releases.
+
 Use the same `--out DIRECTORY` for build and validate. The default is `dist/`. The first native build downloads JUCE. macOS also downloads CMake and Ninja and needs Apple’s Command Line Tools. Windows and Linux need CMake 3.22+ and a C++17 toolchain.
 
 ## Desktop targets

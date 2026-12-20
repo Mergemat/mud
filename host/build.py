@@ -91,6 +91,7 @@ def fingerprint(generated, metadata=None):
     if metadata.is_file():
         info = json.loads(metadata.read_text())
         identity["vendor"] = vendor_name(info)
+        identity["plugin_version"] = info.get("plugin_version", "0.1.0")
         for key in ("kernel_hash", "editor_hash"):
             if key in info:
                 if not re.fullmatch(r"[0-9a-f]{64}", str(info[key])):
@@ -177,7 +178,7 @@ def configure(build, args, run):
         import share
     config, objects = share.sdk(JUCE, NATIVE, run)
     manifest = build / "configuration.txt"
-    inputs = (HERE, JUCE, args.name, args.code, args.vendor, args.midi, args.native, args.shader, config, sys.executable,
+    inputs = (HERE, JUCE, args.name, args.code, args.vendor, args.version, args.midi, args.native, args.shader, config, sys.executable,
               hashlib.sha256((HERE / "CMakeLists.txt").read_bytes()).hexdigest(),
               hashlib.sha256((HERE / "share.py").read_bytes()).hexdigest())
     stamp = "\n".join(map(str, inputs)) + "\n"
@@ -193,7 +194,7 @@ def configure(build, args, run):
     run("cmake", "-S", HERE, "-B", build, "-G", "Ninja",
         "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_OSX_DEPLOYMENT_TARGET=12.0",
         f"-DJUCE_DIR={config}", f"-DMUD_SHARED={objects}", f"-DMUD_PYTHON={sys.executable}",
-        f"-DMUD_NATIVE_VIEW={int(args.native)}", f"-DMUD_SHADER={int(args.shader)}", f"-DMUD_MIDI={int(args.midi)}", f"-DMUD_NAME={args.name}", f"-DMUD_CODE={args.code}", f"-DMUD_VENDOR:STRING={args.vendor}")
+        f"-DMUD_PLUGIN_VERSION:STRING={args.version}", f"-DMUD_NATIVE_VIEW={int(args.native)}", f"-DMUD_SHADER={int(args.shader)}", f"-DMUD_MIDI={int(args.midi)}", f"-DMUD_NAME={args.name}", f"-DMUD_CODE={args.code}", f"-DMUD_VENDOR:STRING={args.vendor}")
     manifest.write_text(stamp)
 
 
@@ -238,6 +239,9 @@ def main():
             metadata = args.generated / "metadata.json"
             meta = json.loads(metadata.read_text()) if metadata.is_file() else {}
             args.vendor = vendor_name(meta)
+            args.version = meta.get("plugin_version", "0.1.0")
+            if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", args.version):
+                raise ValueError("Invalid plugin version")
             args.midi = bool(meta.get("midi"))
             args.native = meta.get("editor_kind") == "native"
             shaders = [n["source"] for n in meta.get("scene", {}).get("nodes", []) if n["type"] == "Shader"]

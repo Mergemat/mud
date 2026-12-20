@@ -69,7 +69,7 @@ fn jobs() -> String {
     env::var("MUD_JOBS").unwrap_or_else(|_| "6".into())
 }
 fn receipt(dir: &Path, meta: &Value) -> Result<Value> {
-    let mut r = json!({"version":1,"vendor":meta["vendor"],"kernel_hash":meta["kernel_hash"],"editor_hash":meta["editor_hash"]});
+    let mut r = json!({"version":1,"plugin_version":meta["plugin_version"],"vendor":meta["vendor"],"kernel_hash":meta["kernel_hash"],"editor_hash":meta["editor_hash"]});
     for name in ["kernel", "plugin"] {
         let path = dir.join(format!("{name}.hpp"));
         if path.is_file() {
@@ -97,11 +97,18 @@ fn plist(bundle: &Path) -> Result<Value> {
     )?;
     Ok(serde_json::from_slice(&output.stdout)?)
 }
-fn verify_vendor(bundle: &Path, name: &str, vendor: &str, code: &str) -> Result<Value> {
+fn verify_vendor(
+    bundle: &Path,
+    name: &str,
+    vendor: &str,
+    code: &str,
+    version: &str,
+) -> Result<Value> {
     let info = plist(bundle)?;
     ensure!(
         info["CFBundleIdentifier"] == format!("audio.mud.fx.{code}")
-            && info["CFBundleExecutable"] == name,
+            && info["CFBundleExecutable"] == name
+            && info["CFBundleShortVersionString"] == version,
         "Wrong product identity in {}",
         bundle.display()
     );
@@ -115,7 +122,7 @@ fn verify_vendor(bundle: &Path, name: &str, vendor: &str, code: &str) -> Result<
         ),
         Some("vst3") => {
             let module = fs::read_to_string(bundle.join("Contents/Resources/moduleinfo.json"))?;
-            for (field, expected) in [("Vendor", vendor), ("CID", code)] {
+            for (field, expected) in [("Vendor", vendor), ("CID", code), ("Version", version)] {
                 let pattern = Regex::new(&format!(r#""{field}"\s*:\s*"([^"]*)""#))?;
                 let mut values = pattern.captures_iter(&module).peekable();
                 let suffix = format!("MudA{code}")
@@ -179,7 +186,15 @@ fn sign_and_publish(
             .join(&filename);
         let bundle = stage.path().join(&filename);
         log.run(Command::new("ditto").arg(source).arg(&bundle))?;
-        verify_vendor(&bundle, name, vendor, code)?;
+        verify_vendor(
+            &bundle,
+            name,
+            vendor,
+            code,
+            meta["plugin_version"]
+                .as_str()
+                .context("Missing plugin version")?,
+        )?;
         if universal {
             let output = command_output(
                 Command::new("lipo")
@@ -345,6 +360,12 @@ pub fn build(gen_dir: &Path, name: &str, code: &str, out: &Path, universal: bool
         format!("-DMUD_NAME={name}"),
         format!("-DMUD_CODE={code}"),
         format!("-DMUD_VENDOR:STRING={vendor}"),
+        format!(
+            "-DMUD_PLUGIN_VERSION:STRING={}",
+            meta["plugin_version"]
+                .as_str()
+                .context("Missing plugin version")?
+        ),
     ];
     if universal {
         options.push("-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64".into());
