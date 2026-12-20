@@ -1,29 +1,17 @@
-import {useEffect, useRef} from 'react'
 import {Down} from './Shared'
 
-export type Detail = {name:string; preview:string; original:string}
-
-export function Inspection({detail, close}:{detail:Detail; close:()=>void}){
-  const ref=useRef<HTMLDialogElement>(null)
-  useEffect(()=>{
-    const dialog=ref.current!
-    dialog.showModal()
-    dialog.querySelector('button')?.focus({preventScroll:true})
-    return ()=>dialog.close()
-  },[])
-  return <dialog ref={ref} className="detail" aria-label={detail.name+' editor'}
-    onClose={close} onClick={event=>{if(event.target===event.currentTarget)ref.current?.close()}}>
-    <div className="enlargement">
-      <img src={detail.preview} alt={detail.name+' editor'} />
-      <img src={detail.original} decoding="async" alt="" />
-    </div>
-    <div className="detail-actions">
-      <a download href={detail.name+'-source.zip'}>{detail.name} source <Down/></a>
-      <button aria-label="Close preview" onClick={()=>ref.current?.close()}>
-        <svg viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></svg>
-      </button>
-    </div>
-  </dialog>
+export function Inspection({name}:{name:string}){
+  return <template>
+    <dialog className="detail" aria-label={name+' editor'}>
+      <div className="enlargement"/>
+      <div className="detail-actions">
+        <a download href={name+'-source.zip'}>{name} source <Down/></a>
+        <button aria-label="Close preview">
+          <svg viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></svg>
+        </button>
+      </div>
+    </dialog>
+  </template>
 }
 
 const marks:Record<string,string>={

@@ -1,14 +1,14 @@
-import {renderToString} from 'react-dom/server'
+import {renderToStaticMarkup} from 'react-dom/server'
+import {studioData} from './components/scene'
 import {Home, type HomeData} from './pages/Home'
 
-export function render(page: HomeData, script: string, preview:string, assets?:{art:string,props:string,css:string}) {
+const scene=studioData()
+export function render(page:HomeData,strip:string,preview:string,assets?:{script:string,css:string}){
   const styles=assets?`<style>${assets.css}</style>`:'<link rel="stylesheet" href="style.css">'
-  const hero=assets?`<script>${assets.art}</script>`:'<script type="module" src="/components/sculpture.ts"></script>'
-  const props=assets?.props??'/components/studio.ts'
-  const defer=assets?'defer':'type="module"'
-  const data = JSON.stringify(page).replaceAll('<','\\u003c')
+  const client=assets?`<script>${assets.script}</script>`:'<script type="module" src="/client.tsx"></script>'
+  const plots=`.scope span{background-image:url(data:image/webp;base64,${preview})}`
   // A collapsing browser toolbar resizes desktop viewports too. Keep a stable
-  // first screen through small height changes, including before hydration.
+  // first screen through small height changes, while the document is streaming.
   const fold = `<script>
     (() => {
       let w=0, h=0
@@ -29,8 +29,7 @@ export function render(page: HomeData, script: string, preview:string, assets?:{
 <title>MUD — Audio plugins for you and your agent</title>
 <link rel="alternate" type="text/markdown" href="agent.md" title="MUD agent setup">
 <link rel="icon" href="mark.svg">${styles}
-${fold}${hero}<script src="${script}" ${defer}></script><script fetchpriority="low" src="${props}" ${defer}></script></head><body>
-<div id="root">${renderToString(<Home {...page}/>)}</div>
-<style>.scope span{background-image:url(data:image/webp;base64,${preview})}</style>
-<script type="application/json" id="data">${data}</script></body></html>`
+${fold}${client}</head><body>
+${renderToStaticMarkup(<Home {...page} scene={scene} strip={strip} plots={plots}/>)}
+</body></html>`
 }

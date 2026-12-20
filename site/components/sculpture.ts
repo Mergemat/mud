@@ -57,7 +57,7 @@ function createRenderer(gl:WebGL2RenderingContext, model:ReturnType<typeof clayM
       gl.drawElementsInstanced(gl.TRIANGLES,mesh.index.length,gl.UNSIGNED_SHORT,0,instances)
     }}
   }
-  const letters=model.letters.map(m=>batch(m)), splash=batch(droplet(),count)
+  const letters=model.letters.map(m=>batch(m)), splash=count?batch(droplet(),count):null
   if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program) || 'WebGL link failed')
   gl.useProgram(program)
   gl.enable(gl.DEPTH_TEST)
@@ -65,10 +65,10 @@ function createRenderer(gl:WebGL2RenderingContext, model:ReturnType<typeof clayM
   const uniform=(name:string)=>gl.getUniformLocation(program,name)
   const view=uniform('modelViewMatrix'),projection=uniform('projectionMatrix')
   const time=uniform('time'),light=uniform('light')
-  return {letters,splash,
-    resize(aspect:number){
+  return {letters,splash:splash!,
+    resize(aspect:number,halfWidth=4.38){
       gl.viewport(0,0,gl.drawingBufferWidth,gl.drawingBufferHeight)
-      gl.uniformMatrix4fv(projection,false,[1/4.38,0,0,0,0,aspect/4.38,0,0,0,0,-.1,0,0,0,-1,1])
+      gl.uniformMatrix4fv(projection,false,[1/halfWidth,0,0,0,0,aspect/halfWidth,0,0,0,0,-.1,0,0,0,-1,1])
     },
     draw(matrix:Float32Array<ArrayBuffer>,t:number,x:number,y:number){
       gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT)
@@ -76,7 +76,7 @@ function createRenderer(gl:WebGL2RenderingContext, model:ReturnType<typeof clayM
       gl.uniform1f(time,t)
       gl.uniform2f(light,x,y)
       letters.forEach(l=>l.draw())
-      splash.draw()
+      splash?.draw()
     },
     dispose(){
       buffers.forEach(b=>gl.deleteBuffer(b))
@@ -230,3 +230,29 @@ function start(){
 const parser=new MutationObserver(start)
 parser.observe(document,{childList:true,subtree:true})
 start()
+
+// Share the exact hero model with the lettering in the second scene.
+export function title(c:HTMLCanvasElement){
+  const model=document.querySelector<ClayCanvas>('.sculpture canvas')?.model
+  if(!model)return
+  const gl=c.getContext('webgl2',{alpha:true,antialias:true})
+  if(!gl)return
+  const view=new Float32Array(16)
+  pose(view,0,0,0,-10,.12,-.05,.05)
+  let renderer=createRenderer(gl,model,0)
+  function paint(){
+    const w=Math.round(c.clientWidth*Math.min(devicePixelRatio,2))
+    const h=Math.round(c.clientHeight*Math.min(devicePixelRatio,2))
+    if(!w||!h)return
+    c.width=w;c.height=h
+    renderer.resize(w/h,3.55)
+    model!.letters.forEach((m,i)=>pose(renderer.letters[i].matrices,0,m.x,0,0,0,0,m.z))
+    renderer.draw(view,0,0,0)
+    c.dataset.ready='true'
+  }
+  function restore(){renderer=createRenderer(gl!,model!,0);paint()}
+  c.addEventListener('webglcontextrestored',restore)
+  const bounds=new ResizeObserver(paint)
+  bounds.observe(c)
+  return ()=>{bounds.disconnect();renderer.dispose();c.removeEventListener('webglcontextrestored',restore)}
+}

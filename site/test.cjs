@@ -35,8 +35,7 @@ async function run(engine) {
     const settled=()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
     const section=async selector => {
       await page.locator(selector).evaluate(el=>el.scrollIntoView({behavior:'instant'}));
-      if (selector!=='#install' && selector!=='#top') await page.waitForSelector(selector+' img:visible');
-      if (selector!=='#install' && selector!=='#top') await page.locator(selector+' img').first().evaluate(img=>img.decode());
+      if (selector==='#meters') await page.waitForSelector('#meters.sharp');
     };
     async function checkToolbar(){
       const bounds=()=>page.evaluate(()=>['#top','#plugins','#meters','#install'].map(sel=>{
@@ -81,6 +80,7 @@ async function run(engine) {
       // Simulate a cold visit with every subresource unavailable. The first
       // frame containing the terminal must already have the real WebGL hero.
       const cold=await browser.newPage({viewport:{width:1400,height:880}})
+      cold.setDefaultTimeout(9000)
       try {
         const source=production ? await (await page.request.get(site)).text() :
           require('node:fs').readFileSync(new URL('index.html',site),'utf8')
@@ -95,13 +95,51 @@ async function run(engine) {
         await cold.goto('https://cold.invalid/')
         await cold.waitForFunction(()=>window.firstHeroFrame!==undefined)
         assert.equal(await cold.evaluate(()=>window.firstHeroFrame),true,'Terminal painted before MUD')
-        await checkInk(cold)
-        await cold.setViewportSize({width:390,height:844})
-        await checkInk(cold)
+        assert.ok(require('node:zlib').gzipSync(source).length<125000,'Initial document grew beyond 125 KB')
+        assert.equal(await cold.locator('script[src], link[rel=stylesheet]').count(),0)
+        await cold.waitForFunction(()=>[...document.querySelectorAll('canvas')].every(c=>c.dataset.ready))
+        for(const width of [1400,390]){
+          await cold.setViewportSize({width,height:880})
+          await cold.locator('#top').scrollIntoViewIfNeeded()
+          await cold.evaluate(()=>scrollTo(0,0))
+          await checkInk(cold)
+          for(const id of ['top','install']){
+            await cold.locator('#'+id+' .terminal').click()
+            await cold.locator('#'+id+' [role=status]').getByText(/Copied|Selected/).waitFor()
+          }
+          for(const c of await cold.locator('[data-prop]').all()){
+            // Read the composited object with the overlaid text and controls hidden.
+            const hidden=await cold.addStyleTag({content:'.studio-title h2,.headset h2,.lab{visibility:hidden}'})
+            if(await c.evaluate(el=>el.hasAttribute('data-prop'))){
+              const stats=await require('sharp')(await c.screenshot()).stats()
+              assert.ok(stats.channels.some(v=>v.stdev>21),'Missing '+await c.getAttribute('data-prop'))
+            }
+            await hidden.evaluate(el=>el.remove())
+          }
+          for(const item of await cold.locator('.capture').all()){
+            await item.scrollIntoViewIfNeeded()
+            const stats=await require('sharp')(await item.locator('.poster').screenshot()).stats()
+            assert.ok(stats.channels.some(v=>v.stdev>28),'Blank editor '+await item.getAttribute('data-name'))
+          }
+          await cold.locator('.capture').nth(1).click()
+          await cold.locator('dialog .poster.Grains').waitFor()
+          await cold.keyboard.press('Escape')
+          const crops=new Set()
+          for(const tab of await cold.locator('.meters button').all()){
+            await tab.click()
+            const active=cold.locator('.reading:visible .scope span')
+            crops.add(await active.evaluate(el=>getComputedStyle(el).backgroundPosition))
+            const stats=await require('sharp')(await active.screenshot()).stats()
+            assert.ok(stats.channels.some(v=>v.stdev>8),'Empty plot '+await tab.textContent())
+          }
+          assert.equal(crops.size,6)
+          assert.equal(await cold.locator('#meters.sharp').count(),0)
+        }
+        console.log(engine,'All sections and controls with all external resources blocked OK')
       } finally {await cold.close()}
     }
     await shot('main');
-    assert.ok(media.length>0 && media.every(url=>url.endsWith('.webp')), 'Start small previews before scrolling');
+    assert.ok(media.every(url=>url.endsWith('-900.webp')), 'Only optional higher resolution captures may load at startup');
     assert.ok(!media.some(url=>url.endsWith('/meters.webp')), 'Loaded the plot atlas before approaching the analyzer');
     assert.equal(await page.locator('audio').count(),0);
     assert.equal(await page.locator('#install .platform').count(),0);
@@ -114,7 +152,7 @@ async function run(engine) {
     assert.equal(await page.getAttribute('#projects-title','aria-label'),'Made with MUD');
     assert.equal(await page.textContent('#projects-title s'),'love');
     assert.equal(await page.textContent('#projects-title .mud-type'),'MUD');
-    if(rendered)await page.waitForSelector('.studio-title canvas[data-lettering]');
+    if(rendered)await page.waitForSelector('.mud-type canvas[data-ready]');
     await page.locator('.showcase img').evaluateAll(list=>Promise.all(list.map(img=>img.decode())));
     assert.equal(await page.locator('.showcase').count(),3);
     assert.deepEqual(await page.locator('.showcase .capture').evaluateAll(list=>list.map(a=>a.getAttribute('href'))),['Silt-1800.webp','Grains-1800.webp','Chirp-1800.webp']);
@@ -186,31 +224,17 @@ async function run(engine) {
     await shot('meters');
     await checkToolbar();
     assert.equal(await page.locator('.meters button').count(),6);
-    // The first paint must carry real data even without the external atlas.
-    const fallback=await page.addStyleTag({content:'.scope img{display:none!important}'});
-    const crops=new Set();
-    for(const button of await page.locator('.meters button').all()){
-      await button.click();
-      const surface=page.locator('.scope span');
-      const position=await surface.evaluate(el=>getComputedStyle(el).backgroundPosition);
-      crops.add(position);
-      const stats=await require('sharp')(await surface.screenshot()).stats();
-      assert.ok(stats.channels.some(c=>c.stdev>8),'Blank inline '+await button.textContent());
-    }
-    assert.equal(crops.size,6);
-    await fallback.evaluate(el=>el.remove());
     const beforeTabs=media.length;
     for (const option of await page.locator('.meters button').all()){
       await option.click();
       assert.equal(await page.locator('figure:visible').count(),1);
       assert.equal(await page.getAttribute('figure:visible','id'),await option.getAttribute('aria-controls'));
-      await page.locator('figure:visible img').evaluate(el=>el.decode());
-      assert.equal(await page.getAttribute('figure:visible img','src'),'meters.webp');
+      assert.ok(await page.locator('.reading:visible .scope span').evaluate(el=>getComputedStyle(el).backgroundImage.includes('meters.webp')));
       assert.equal(media.length,beforeTabs,'Changing a tab fetched another image');
-      const url=new URL(await page.getAttribute('.plot-links a[href$=".json"]','href'),site);
+      const url=new URL(await page.getAttribute('.reading:visible .plot-links a[href$=".json"]','href'),site);
       const data=production ? await (await page.request.get(url.href)).json() :
         JSON.parse(require('node:fs').readFileSync(url,'utf8'));
-      const rows=await page.locator('figcaption dl div').evaluateAll(
+      const rows=await page.locator('.reading:visible figcaption dl div').evaluateAll(
         nodes=>nodes.map(n=>[n.querySelector('dt').textContent,n.querySelector('dd').textContent]));
       assert.equal(rows.length,3);
       for (const [key,display] of rows) {

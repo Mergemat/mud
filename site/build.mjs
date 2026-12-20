@@ -7,25 +7,14 @@ import { resolve } from 'node:path'
 const dir = resolve(process.argv[2] || '../dist/site')
 await build({build:{ssr:'server.tsx', outDir:'out', emptyOutDir:false}})
 const { render } = await import('./out/server.js')
-const result = await build({define:{'process.env.NODE_ENV':JSON.stringify('production')},build:{
-  outDir:dir, emptyOutDir:false,
-  lib:{entry:'client.tsx', formats:['iife'], name:'MudSite'},
-  rollupOptions:{output:{entryFileNames:'site-[hash].js'}}
+const result = await build({build:{write:false,
+  lib:{entry:'client.tsx',formats:['iife'],name:'MudSite'}
 }})
-const studio = await build({build:{
-  outDir:dir, emptyOutDir:false, lib:{entry:'components/studio.ts',formats:['iife'],name:'MudStudio'},
-  rollupOptions:{output:{entryFileNames:'studio-[hash].js'}}
-}})
-const hero = await build({build:{write:false,
-  lib:{entry:'components/sculpture.ts',formats:['iife'],name:'MudClay'}
-}})
-const art = hero[0].output.find(item => item.isEntry).code
-const props = studio[0].output.find(item => item.isEntry).fileName
-const script = result[0].output.find(item => item.isEntry).fileName
+const script=result[0].output.find(item=>item.isEntry).code
 // Export responsive displays directly from the original captures. Full plot
 // PNGs are still available from the report links, outside the preview path.
 async function previews({meters}) {
-  await Promise.all(['Silt','Grains','Chirp'].flatMap(name=>[480,900,1800].map(width =>
+  await Promise.all(['Silt','Grains','Chirp'].flatMap(name=>[900,1800].map(width =>
     sharp('out/'+name+'.png').resize({width}).webp({quality:84}).toFile(resolve(dir,name+'-'+width+'.webp')))))
   // One decoded texture for every tab. A tab switch only changes the crop.
   let height=0
@@ -49,7 +38,14 @@ async function previews({meters}) {
 }
 
 const data = JSON.parse(readFileSync('out/index.json','utf8'))
+// Put all three native editors in one style block before the strip. No
+// individual network requests are needed to compose a complete section.
+const strip=(await Promise.all(['Silt','Grains','Chirp'].map(async name=>{
+  const img=await sharp('out/'+name+'.png').resize(480).webp({quality:74,effort:5}).toBuffer()
+  return `.poster.${name}{background-image:url(data:image/webp;base64,${img.toString('base64')})}`
+}))).join('')
+writeFileSync('out/strip.css',strip)
 const preview=await previews(data)
 const css=readFileSync('style.css','utf8')
 for (const name of ['Silt','Grains','Chirp']) copyFileSync('out/'+name+'.mp4',resolve(dir,name+'.mp4'))
-writeFileSync(resolve(dir,'index.html'),render(data,script,preview,{art,props,css}))
+writeFileSync(resolve(dir,'index.html'),render(data,strip,preview,{script,css}))
