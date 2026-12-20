@@ -91,6 +91,31 @@ async function run(engine) {
       console.log(engine,'All plugin playback and reduced motion OK');
     }
     await shot('silt');
+    // Keep normal links for modified clicks, and inspect the full native
+    // capture in place with either the keyboard or pointer.
+    const preview=async (index, name)=>{
+      const trigger=page.locator('.capture').nth(index);
+      await trigger.focus();
+      const start=await page.evaluate(()=>scrollY);
+      await trigger.press('Enter');
+      const dialog=page.getByRole('dialog');
+      await dialog.waitFor({state:'visible'});
+      await dialog.locator('img').last().evaluate(img=>img.decode());
+      assert.equal(await dialog.locator('img').last().getAttribute('src'),site+name+'-1800.webp');
+      assert.equal(await dialog.locator('a[download]').getAttribute('href'),name+'-source.zip');
+      await dialog.evaluate(el=>el.getAnimations().length && Promise.all(el.getAnimations().map(a=>a.finished)));
+      assert.ok(await dialog.evaluate(el=>{
+        const r=el.getBoundingClientRect();
+        return r.top>=0 && r.bottom<=innerHeight+1 && r.width<=innerWidth;
+      }));
+      if(name==='Grains')await shot('enlarge');
+      if(index===1)await dialog.getByRole('button').click();
+      else await page.keyboard.press('Escape');
+      await page.locator('dialog').waitFor({state:'detached'});
+      assert.equal(await page.evaluate(()=>scrollY),start);
+      assert.ok(await trigger.evaluate(el=>document.activeElement===el));
+    };
+    for(const [i,name] of ['Silt','Grains','Chirp'].entries())await preview(i,name);
     await checkToolbar();
     await section('#meters');
     await shot('meters');

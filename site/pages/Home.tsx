@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react'
+import {Inspection, MeterMark, type Detail} from '../components/Inspection'
 import {Down, Arrow, Terminal} from '../components/Shared'
 
 
@@ -43,6 +44,7 @@ function NativeMotion({name}:{name:string}){
 }
 
 function Showcase() {
+  const [detail,inspect]=useState<Detail|null>(null)
   return <section id="plugins" aria-labelledby="projects-title">
     <div className="studio-title">
       <canvas data-prop="leads" aria-hidden="true"/>
@@ -57,8 +59,16 @@ function Showcase() {
     <div className="strip">
     {projects.map(([name,type])=>
       <article key={name} className="showcase">
-        <a className="capture" href={name+'-1800.webp'} aria-label={'Enlarge '+name}>
-        <img width={900} height={name==='Chirp'?550:560} decoding="async"
+        <a className="capture" href={name+'-1800.webp'} aria-label={'Enlarge '+name}
+          aria-haspopup="dialog" onClick={event=>{
+            if(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)return
+            const img=event.currentTarget.querySelector('img')!
+            if(!img.complete || !img.naturalWidth)return
+            event.preventDefault()
+            inspect({name,preview:img.currentSrc,original:event.currentTarget.href})
+          }}>
+          <img width={900} height={name==='Chirp'?550:560} decoding="async"
+          style={{aspectRatio:name==='Chirp'?'900 / 550':'900 / 560'}}
           src={name+'-900.webp'} srcSet={`${name}-480.webp 480w, ${name}-900.webp 900w, ${name}-1800.webp 1800w`}
           sizes="(max-width: 760px) 82vw, 31vw" alt={name+' editor'}/>
         <NativeMotion name={name}/>
@@ -69,6 +79,8 @@ function Showcase() {
         </div>
       </article>)}
     </div>
+    {detail && <Inspection key={detail.name} detail={detail}
+      close={()=>inspect(current=>current===detail?null:current)}/>}
   </section>
 }
 
@@ -88,7 +100,7 @@ function Lab({meters}:{meters:Meter[]}) {
           <div className="badge" aria-hidden="true"><i/> MUD <b>ANALYZER</b></div>
           <div className="meters" role="group" aria-label="Choose a measurement">
           {meters.map(m=><button key={m.key} aria-pressed={plot===m}
-            aria-controls="active-plot" onClick={()=>setPlot(m)}><i/>{m.label}</button>)}
+            aria-controls="active-plot" onClick={()=>setPlot(m)}><MeterMark name={m.key}/>{m.label}<i/></button>)}
           </div>
           <div className="vents" aria-hidden="true"/>
         </div>

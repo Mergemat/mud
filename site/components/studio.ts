@@ -15,19 +15,26 @@ function finish(key:Finish){
   return new ShaderMaterial({
     uniforms:{surface:{value:finishes[key]},grain:{value:key==='leather'?.053:.012}},
     vertexShader:`
-      varying vec3 N;
+      varying vec3 N,P;
       void main(){
+        P=position;
         N=normalMatrix*normal;
         gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
       }`,
     fragmentShader:`
-      varying vec3 N;
+      varying vec3 N,P;
       uniform vec4 surface;
       uniform float grain;
       void main(){
         vec3 n=normalize(N);
         vec3 r=reflect(vec3(0.,0.,-1.),n);
         float rough=surface.w;
+        // Fine compression folds around the earpad seam and a grazing highlight.
+        float leather=1.-step(.2,rough);
+        float angle=atan(P.y,P.x);
+        float pleat=sin(93.*angle+.09*P.z+1.5*sin(32.*angle));
+        float seam=exp(-abs(length(P.xy)-103.)*1.05);
+        float ridges=sin(P.y*3.7)*step(.8,rough);
         float k=dot(normalize(vec3(-.36,.73,.56)),n);
         float f=pow(1.-clamp(n.z,0.,1.),3.);
         float band=r.y-.26*r.x;
@@ -42,7 +49,9 @@ function finish(key:Finish){
           float edge=smoothstep(.67,.69,a)-smoothstep(.75,.77,a);
           color=surface.rgb*(.45+.34*sin(a*6.)+.83*box+.9*edge+.79*key+.8*fill+f*.82);
           color+=vec3(.33)*pow(max(0.,key),4.);
+          color*=.974+.026*ridges;
         }
+        color+=leather*((.016*pleat+.066*seam)*smoothstep(60.,108.,length(P.xy))+.023*k);
         float noise=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.005837))))-.5;
         gl_FragColor=vec4(color+noise*grain,1.);
       }`
@@ -83,7 +92,7 @@ function kit(){
     barrel(root,98,103,19,17,'steel')
     barrel(root,103,110,17,17,'steel')
     barrel(root,110,112,17,12,'steel')
-    barrel(root,112,174,8,8,'brass')
+    barrel(root,112,162,8,8,'brass')
     for(const x of [140,159])barrel(root,x,x+3,8.2,8.2,'vinyl')
     barrel(root,162,169,8.1,5.8,'brass')
     barrel(root,169,176,6,8.3,'brass')
@@ -116,9 +125,14 @@ function kit(){
       barrel(cup,8,32,104,98,'vinyl')
       barrel(cup,31,45,98,72,'vinyl')
       barrel(cup,44,49,72,59,'steel')
+      for(const x of [-69,-65,-61,21,25]){
+        barrel(cup,x,x+1.8,x<0?104:102,x<0?104:102,'vinyl')
+      }
       const pad=part(cup,new TorusGeometry(75,34,28,96),'leather')
       pad.position.x=-107
       pad.rotation.y=Math.PI/2
+      const inner=barrel(cup,-99,-77,48,48,'vinyl')
+      inner.scale.x=.96
       const badge=barrel(cup,0,10,26,25,'steel')
       badge.rotation.z=0
       badge.rotation.x=Math.PI/2
