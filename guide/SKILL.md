@@ -1,6 +1,6 @@
 ---
 name: mud
-description: Build, edit, audition and verify MUD audio effects and MIDI instruments. Use for mud.omarov.sh, .mud DSP, .mudx native editors, WAV analysis with the mud CLI, and MUD AU, VST3 or standalone builds.
+description: Build and verify native audio effects, MIDI instruments, generators and analyzers with MUD. Use for mud.omarov.sh, .mud DSP, .mudx editors, audio measurements, VST3 and standalone builds on macOS, Windows and Linux, and Audio Units on macOS.
 ---
 
 # MUD
@@ -19,16 +19,18 @@ description: Build, edit, audition and verify MUD audio effects and MIDI instrum
 
 ## Enter a project
 
-Use the installed CLI in the plugin folder. Check `mud --version` and respect project pins. For a new project on Apple Silicon, `mud update --check` compares the installation with the release. Use `mud doctor` for missing build tools. The first native build downloads its dependencies. `mud setup` prepares them ahead of time.
+Check `mud --version` and respect project pins. Run `mud doctor` for missing tools. Use the [CLI archive](https://github.com/Mergemat/mud#download-mud) for the machine. Apple Silicon installations also support `mud update --check`.
 
-```sh
-mud init Orbit
-cd Orbit
-mud check Sound.mud
-mud inspect Sound.mud --fields params.id,params.default,latency_samples
-```
+For existing projects, read `mud.toml` and use the actual entry filename. For a new project, choose the routing before writing DSP.
 
-Choose **one** starting point. Plain `init` creates an audio effect. For a playable synth use `mud init Keys --kind instrument` and work in Keys. An effect that listens to MIDI still needs its audio input. In an existing project substitute its real entry filename throughout. Use `mud check A.mud B.mud` to detect duplicate codes across products.
+| Plugin | Start | Input |
+| --- | --- | --- |
+| Effect | `mud init Orbit` | Audio, with optional MIDI and sidechain |
+| Synth or sampler | `mud init Keys --kind instrument` | MIDI, no audio input |
+| Free-running source | `mud init Drone --kind generator` | No audio or MIDI input |
+| Analyzer | `mud init Scope --kind analyzer` | Audio |
+
+Inside the project run `mud check Sound.mud`. Read the routing and controls with `mud inspect Sound.mud --fields kind,params.id,params.default,latency_samples`. An effect controlled by MIDI still needs its audio input. Test a synth with notes over silence using the instrument check below.
 
 Keep the four-character plugin code, parameter IDs and choice values stable across revisions. Assign a fresh code to a separate product. Change a host label independently of the ID. Set `vendor` and the plugin’s own `version` in `mud.toml`. Check with `mud inspect Sound.mud --fields name,vendor,kind,plugin_version`. For a large edit inspect callers with `mud references Sound.mud amount` before changing a declaration.
 
@@ -154,7 +156,7 @@ For tracking problems, capture detector frequency, confidence and correction as 
 
 ## Play instruments and exercise external inputs
 
-Run the following in the instrument starter folder. Hold one note while another starts, adjust a control, release both and leave time for the envelope.
+Run this in the instrument starter folder. Use `midiKey(voice)` and `midiVelocity(voice)` for voice state and `c.midiNote(key)` in the editor for held notes. Hold one note while another starts, adjust a control, release both and leave time for the envelope.
 
 ```sh
 mkdir -p out
@@ -206,6 +208,8 @@ MUDX compiles to a native scene. Put controls, named callbacks and animation in 
 
 ### Review the actual pixels
 
+On macOS use WebKit to check several sizes. On Windows and Linux inspect the native editor in a desktop session.
+
 ```sh
 mud snapshot Sound.mud --input out/dry.wav --time 1.5 --history 1 --canvas --sizes 640x400,960x600 --out out/layouts
 ```
@@ -216,7 +220,15 @@ For GPU work use a local WGSL Shader. Feed audio through `u.input`, `u.output` o
 
 ## Verify the deliverable
 
-For Windows and Linux run `mud build Sound.mud` and `mud validate Sound.mud --editor` in a desktop session. Use native MUDX and WGSL across platforms. For both Mac architectures add `--universal` to the build. Local `--target` and `--all` builds need matching toolchains. For a requested CI build from a pushed GitHub project with MUD CI, use `mud ci build Sound.mud`. See `products.md` for setup and host checks.
+Build on the current machine with `mud build Sound.mud`. Run `mud validate Sound.mud --editor` in a desktop session. Use native MUDX and WGSL for portable projects.
+
+| Host | Local products | Check |
+| --- | --- | --- |
+| macOS, Apple Silicon or Intel | AU, VST3, app | Audio, state, bypass, gestures, editor reopening |
+| Windows x64 | VST3, standalone | Audio, latency, editor reopening, Vulkan shaders |
+| Linux x64 or ARM64 | VST3, standalone | Audio, latency, editor reopening, Vulkan shaders |
+
+On Mac use `--universal` for both architectures. Local `--target` builds require the target SDK. `--all` requires a Mac with all three cross toolchains. For requested GitHub Actions builds use `mud ci build Sound.mud` from a clean, pushed project with the workflow enabled. See `products.md` for setup and release checks.
 
 For a DAW build on macOS, run from the project directory. Use a fresh capture directory on every pass.
 
@@ -241,14 +253,14 @@ For a repeatable gesture on the effect starter, save this array as `actions.json
 
 Inspect frames before, during and after the drag. Listen to `audio.wav`. For instruments include note-on and note-off in the same sequence. For an existing visual baseline use `--baseline` on a deterministic replay. Inspect discrepancies before changing tolerances.
 
-For a requested browser player, build with `mud web Sound.mud --out out/play.html` and check `mud validate Sound.mud --web out/play.html` with Node.js. On Mac add `--play` to exercise the player. Match tempo at build and validation. See `products.md` for host captures, web tests and transport scripts.
+For a requested browser player on macOS or Linux, build with `mud web Sound.mud --out out/play.html` and check `mud validate Sound.mud --web out/play.html` with Node.js. On Mac add `--play` to exercise the player. Match tempo at build and validation. See `products.md` for host captures, web tests and transport scripts.
 
 ## When the evidence disagrees
 
 | Symptom | Next check |
 |---|---|
 | The meter moves but the sound stays dry | Verify the ID with `inspect`, compare two extreme renders and tap the wet path before the mix. Check host bypass and preset state. |
-| The instrument renders silence | Check `mud inspect Sound.mud --fields midi`, send a nonzero note velocity, inspect the voice envelope and confirm a sample is loaded if required. |
+| The instrument renders silence | Check for `"midi": true` in `mud inspect Sound.mud --json`, send a nonzero note velocity, inspect the voice envelope and confirm a sample is loaded if required. |
 | A stereo effect vanishes in mono | Render identical channels, then independent channels. Inspect side energy and phase where both channels have measurable power. |
 | A test passes but playback clicks | Repeat with the same host rate, block length, automation and preceding signal. Check a continuous transition and callback deadlines independently. |
 | A preview works but a native layer is blank | Rebuild, verify the loaded bundle, inspect one native frame with known input and check the shader's live signal and uniforms. |
