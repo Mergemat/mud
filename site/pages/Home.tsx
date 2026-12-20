@@ -43,17 +43,26 @@ function NativeMotion({name}:{name:string}){
 }
 
 function Showcase() {
-  return <section id="plugins" aria-label="Made with MUD">
+  return <section id="plugins" aria-labelledby="projects-title">
+    <div className="studio-title">
+      <canvas data-prop="leads" aria-hidden="true"/>
+      <h2 id="projects-title">These examples are on par with your paid plugins.</h2>
+    </div>
+    <div className="strip">
     {projects.map(([name,type])=>
-      <a key={name} className="showcase" href={name+'-1800.webp'}>
-        <div className="capture">
+      <article key={name} className="showcase">
+        <a className="capture" href={name+'-1800.webp'} aria-label={'Enlarge '+name}>
         <img width={900} height={name==='Chirp'?550:560} decoding="async"
           src={name+'-900.webp'} srcSet={`${name}-480.webp 480w, ${name}-900.webp 900w, ${name}-1800.webp 1800w`}
           sizes="(max-width: 760px) 82vw, 31vw" alt={name+' editor'}/>
         <NativeMotion name={name}/>
+        </a>
+        <div className="caption">
+          <strong>{name}</strong> {type}
+          <a download href={name+'-source.zip'} aria-label={'Download '+name+' source'}>Source <Down/></a>
         </div>
-        <span><strong>{name}</strong> {type} <Arrow/></span>
-      </a>)}
+      </article>)}
+    </div>
   </section>
 }
 
@@ -65,13 +74,17 @@ function Lab({meters}:{meters:Meter[]}) {
   const source = plot.key === 'phase' ? 'Filter · Unit impulse' :
     plot.key === 'harmonics' ? 'Silt · Sine at −6.02 dBFS' : 'Silt · Stereo · 10 s'
   return <section id="meters" aria-labelledby="meters-title">
-    <div className="lab wrap">
-      <h2 id="meters-title">What your agent sees.</h2>
-      <p>Run a WAV through your plugin. Get a matched A/B, plots and exact measurements.</p>
+    <canvas data-prop="coils" aria-hidden="true"/>
+    <div className="lab">
+      <h2 id="meters-title">Your agent can measure what changed.</h2>
       <div className="instrument">
-        <div className="meters" role="group" aria-label="Choose a measurement">
+        <div className="bank">
+          <div className="badge" aria-hidden="true"><i/> MUD <b>ANALYZER</b></div>
+          <div className="meters" role="group" aria-label="Choose a measurement">
           {meters.map(m=><button key={m.key} aria-pressed={plot===m}
-            aria-controls="active-plot" onClick={()=>setPlot(m)}>{m.label}</button>)}
+            aria-controls="active-plot" onClick={()=>setPlot(m)}><i/>{m.label}</button>)}
+          </div>
+          <div className="vents" aria-hidden="true"/>
         </div>
         <figure id="active-plot" aria-live="polite">
           <a className="scope" href={plot.key+'.png'} target="_blank" rel="noopener" aria-label={'Open full '+plot.label+' report'}>
@@ -110,11 +123,14 @@ export function Home({curl,vsix,meters}:HomeData) {
   </section>
   <Showcase/>
   <Lab meters={meters}/>
-  <section id="install" className="wrap">
-    <h2>Get MUD.</h2>
+  <section id="install" aria-labelledby="get-title">
+    <div className="headset">
+      <canvas data-prop="phones" aria-hidden="true"/>
+      <h2 id="get-title">Get<br/>MUD</h2>
+    </div>
       <div className="platform">
-        <a href="MUD-CLI.zip" download>macOS · Apple Silicon <Down/></a>
-        <a href={vsix} download>VS Code</a>
+        <a href="MUD-CLI.zip" download><Down/> macOS <small>Apple Silicon</small></a>
+        <a href={vsix} download>VS Code <Down/></a>
         <a className="github" href="https://github.com/Mergemat/mud">GitHub <Arrow/></a>
         <a id="agent-link" href="agent.md">Agent setup <Arrow/></a>
       </div>

@@ -1,5 +1,6 @@
 import {Data3DTexture,Group,LinearFilter,Mesh,OrthographicCamera,RepeatWrapping,RGBAFormat,
   Scene,ShaderMaterial,SphereGeometry,WebGLRenderer} from 'three'
+import {studio} from './studio'
 import {letter} from './clay'
 
 function glaze(){
@@ -19,7 +20,7 @@ function glaze(){
       varying vec3 p,n,v;
       void main(){
         p=position;
-        vec3 q=position+normal*(texture(clay,p*.36).x-.5)*.017;
+        vec3 q=position+normal*(texture(clay,p*.36).x-.5)*.01;
         q.y+=.012*sin(time*1.6+p.x*3.+p.y*1.8);
         vec4 eye=modelViewMatrix*vec4(q,1.);
         n=normalMatrix*normal;
@@ -34,7 +35,7 @@ function glaze(){
         vec4 folds=texture(clay,p*.21);
         vec4 ridges=texture(clay,p*.65+.022*folds.xyz);
         vec4 grit=texture(clay,p*3.31+.027*ridges.xyz);
-        vec3 N=normalize(n+.20*(folds.xyz-.5)+.12*(ridges.xyz-.5)+.048*(grit.xyz-.5));
+        vec3 N=normalize(n+.145*(folds.xyz-.5)+.065*(ridges.xyz-.5)+.023*(grit.xyz-.5));
         vec3 R=reflect(-normalize(v),N);
         float rim=pow(1.-max(dot(normalize(v),N),0.),3.);
         float top=smoothstep(.26,1.,R.y);
@@ -43,10 +44,10 @@ function glaze(){
         float rimLight=smoothstep(.92,.995,dot(R,normalize(vec3(.95,.4,-.36))));
         float gloss=pow(max(0.,dot(R,normalize(vec3(-.68,.73,.38)))),72.);
         float depth=smoothstep(-.31,.32,p.z);
-        vec3 mud=vec3(.082,.047,.031)*(.64+folds.x+grit.a*.17);
+        vec3 mud=vec3(.068,.039,.024)*(.9+folds.x*.44+grit.a*.085);
         mud+=vec3(.105,.073,.046)*max(N.y+.18,0.);
         mud+=vec3(.14,.073,.014)*smoothstep(.15,.87,-N.y);
-        mud+=vec3(1.,.954,.89)*(.42*strip+.47*panel+.21*top+.62*gloss+.54*rimLight+.22*rim);
+        mud+=vec3(1.,.954,.89)*(.70*strip+.73*panel+.24*top+.86*gloss+.63*rimLight+.16*rim);
         mud*=.66+.34*depth;
         gl_FragColor=vec4(mud,1.);
       }`
@@ -65,7 +66,7 @@ export function mount(canvas:HTMLCanvasElement){
   const {material,clay}=glaze()
   const letters=[0,1,2].map(i=>{
     const mesh=new Mesh(letter(i),material)
-    mesh.position.x=[-2.23,.16,2.34][i]
+    mesh.position.x=[-2.27,.16,2.41][i]
     mesh.rotation.z=[.025,-.035,.03][i]
     group.add(mesh)
     return mesh
@@ -73,29 +74,21 @@ export function mount(canvas:HTMLCanvasElement){
   const bead=new SphereGeometry(1,18,14)
   // Splashes travel on short arcs around the letter shoulders. The
   // projection reserves room for their entire path, including yaw and pitch.
-  const drops=Array.from({length:60},(_,i)=>{
+  const drops=Array.from({length:34},(_,i)=>{
     const side=i%2?1:-1
     const u=(i*.618033989)%1
-    const base=i<40?3.21:(i%4<2?.98:1.32)
+    const base=i<21?3.32:(i%4<2?.98:1.32)
     const x=side*(base+.1+.64*u)
-    const y=i<40?Math.sin(i*19.7)*1.38:1.18+.4*Math.sin(i*35)
-    const r=.009+.078*Math.pow(.5+.5*Math.sin(71*i),3)
+    const y=i<21?Math.sin(i*19.7)*1.38:1.4+.13*Math.sin(i*35)
+    const r=.017+.086*Math.pow(.5+.5*Math.sin(71*i),3)
     const drop=new Mesh(bead,material)
     drop.position.set(x,y,.34*Math.sin(i*11))
     drop.scale.set(r,r*(1.3+.42*Math.cos(i)),r)
     drop.rotation.z=-side*(.67+Math.sin(i)*.61)
     group.add(drop)
-    return {drop,y}
+    return {drop,x,y,r}
   })
-  const pool=Array.from({length:45},(_,i)=>{
-    const mesh=new Mesh(bead,material)
-    const radius=i<12?.42+.33*Math.abs(Math.sin(i*13)):.024+.22*Math.pow(Math.sin(i),4)
-    const x=i<12?-2.99+i*.54:Math.sin(i*43)*3.82
-    mesh.position.set(x,-1.2,i<12?.04:.56*Math.sin(i*16))
-    mesh.scale.set(radius,Math.min(.13,radius*.3),radius*.84)
-    group.add(mesh)
-    return mesh
-  })
+  let portrait=false
   let frame=0,visible=false,last=0,x=0,y=0
   const reduce=matchMedia('(prefers-reduced-motion: reduce)')
   function draw(now:number){
@@ -114,10 +107,15 @@ export function mount(canvas:HTMLCanvasElement){
       m.rotation.y=Math.sin(t*.78+i*2)*.065
     })
     drops.forEach(({drop,y},i)=>{
-      drop.position.y=y+Math.sin(i+t*1.44)*.072
+      const wave=Math.sin(i+t*1.44)
+      if(portrait && i>=21){
+        const u=(i-21)/12
+        drop.position.x=-3.55+7.1*u+.16*Math.sin(i*29+t*.56)
+        drop.position.y=1.94+1.8*Math.pow(Math.sin(i*29),2)+wave*.15
+      }else drop.position.y=y+wave*.072
       drop.rotation.y=t*.37+i
     })
-    pool.forEach((m,i)=>{m.position.y=-1.20+.015*Math.sin(i+t*1.6)})
+
     renderer.render(scene,camera)
     if(!canvas.dataset.ready) canvas.dataset.ready='true'
   }
@@ -125,6 +123,14 @@ export function mount(canvas:HTMLCanvasElement){
   function resize(){
     const w=canvas.clientWidth,h=canvas.clientHeight
     if(!w||!h)return
+    portrait=h>w
+    group.rotation.z=portrait?.095:0
+    letters.forEach(m=>m.scale.y=portrait?1.2:1)
+    drops.forEach(({drop,x,r},i)=>{
+      drop.position.x=x
+      const size=portrait && i>=21? .045+.17*Math.pow(.5+.5*Math.sin(23*i),2):r
+      drop.scale.set(size,size*(1.3+.42*Math.cos(i)),size)
+    })
     renderer.setPixelRatio(Math.min(2,devicePixelRatio,1750/w))
     renderer.setSize(w,h,false)
     camera.top=4.38*h/w
@@ -154,4 +160,8 @@ export function mount(canvas:HTMLCanvasElement){
 }
 
 const canvas = document.querySelector<HTMLCanvasElement>('.sculpture canvas')
-if(canvas) mount(canvas)
+if(canvas){
+  const stop=mount(canvas)
+  const props=studio()
+  if(import.meta.hot)import.meta.hot.dispose(()=>{stop?.();props?.()})
+}

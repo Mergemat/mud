@@ -25,6 +25,11 @@ python3 site/build.py
 open dist/site/index.html
 ```
 
+After the first build, start the live site with `npm --prefix site run dev` at
+`http://127.0.0.1:5173/`. Vite reloads the source while serving the recordings,
+measurements and download archives from `dist/site`. The plugin strip links to
+source projects including the presets, shaders, tests and bundled Grains sample.
+
 For a UI-only rebuild after running the site builder, run `npm --prefix site run build`.
 This reuses the measurements and native captures in `site/out`. Run the full build for
 a release or whenever the CLI, CSS, artwork or project examples change.

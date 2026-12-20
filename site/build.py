@@ -5,6 +5,7 @@ import json
 import math
 import os
 import wave
+import zipfile
 from array import array
 from pathlib import Path
 import re
@@ -76,6 +77,22 @@ If `mud` is already installed, skip installation.
 Start in the user's plugin folder. For a new plugin run `mud init` in an empty folder.
 Use `mud guide TERM` for one answer.
 """)
+
+
+def project_sources(out):
+    # The synth is plugins/Grains, not the smaller live-buffer example.
+    projects = {
+        'Silt': (EXAMPLES, ['Silt.mud', 'Silt.test.json', 'silt/View.mudx', 'silt/Panel.css', 'silt/Strata.wgsl']),
+        'Grains': (ROOT/'plugins/Grains', ['Sound.mud', 'Sound.test.json', 'View.mudx', 'mud.toml',
+                                         'presets.json', 'Porcelain.wav', 'Pollen.wgsl']),
+        'Chirp': (ROOT/'plugins/Chirp', ['Sound.mud', 'Sound.test.json', 'View.mudx', 'mud.toml',
+                                        'bank.json', 'Veil.wgsl']),
+    }
+    for name, (folder, files) in projects.items():
+        with zipfile.ZipFile(out/f'{name}-source.zip', 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+            for path in files:
+                archive.write(folder/path, f'{name}/{path}')
+            archive.write(ROOT/'LICENSE', f'{name}/LICENSE')
 
 
 def pitch_phrase(path):
@@ -167,11 +184,11 @@ def measurements(out):
     demo = dict(plugin='Silt', signal='demo', sample_rate_hz=report['rate'],
                 frames=report['frames'], latency_compensated_samples=report['latency_samples'])
     return [
-        meter('time', 'Spectrogram', 0, 680, dict(demo, channel='stereo', rms_window_samples=2048), {
+        meter('time', 'Spectrogram', 23, 680, dict(demo, channel='stereo', rms_window_samples=2048), {
             'Max window RMS': (loudest['rms_dbfs'], 'dBFS', 2),
             'Window center': (loudest['time_s'], 's', 3),
             'Sample rate': (report['rate']/1000, 'kHz', 0)}),
-        meter('spectrum', 'Spectrum', 0, 520, dict(demo, channel='stereo', fft_samples=8192), {
+        meter('spectrum', 'Spectrum', 0, 505, dict(demo, channel='stereo', fft_samples=8192), {
             'Dominant peak': (spectrum['peaks'][0]['hz'], 'Hz', 2),
             'Centroid': (spectrum['centroid_hz'], 'Hz', 2),
             '95% rolloff': (spectrum['rolloff_95_hz'], 'Hz', 2)}),
@@ -207,6 +224,7 @@ def main(out, url):
     data = HERE/'out'
     data.mkdir(exist_ok=True)
     agent_setup(out)
+    project_sources(out)
     showcase(data)
     home = dict(curl=cmd, vsix=VSIX, meters=measurements(out))
     (data/'index.json').write_text(json.dumps(home))

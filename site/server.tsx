@@ -1,7 +1,7 @@
 import {renderToString} from 'react-dom/server'
 import {Home, type HomeData} from './pages/Home'
 
-export function render(page: HomeData, script: string, art:string) {
+export function render(page: HomeData, script: string, art:string, dev=false) {
   const data = JSON.stringify(page).replaceAll('<','\\u003c')
   // A collapsing browser toolbar resizes desktop viewports too. Keep a stable
   // first screen through small height changes, including before hydration.
@@ -26,7 +26,7 @@ export function render(page: HomeData, script: string, art:string) {
 <link rel="alternate" type="text/markdown" href="agent.md" title="MUD agent setup">
 <link rel="icon" href="mark.svg"><link rel="stylesheet" href="style.css">
 <noscript><style>.sculpture span{display:block;font-size:30vw}</style></noscript>
-${fold}<script src="${art}" defer></script><script src="${script}" defer></script></head><body>
+${fold}<script src="${art}" ${dev?'type="module"':'defer'}></script><script src="${script}" ${dev?'type="module"':'defer'}></script></head><body>
 <div id="root">${renderToString(<Home {...page}/>)}</div>
 <script type="application/json" id="data">${data}</script></body></html>`
 }

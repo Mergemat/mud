@@ -52,6 +52,7 @@ async function run(engine) {
     const screen=async()=>{
       await fits();
       assert.ok(await page.locator('.terminal').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
+      assert.ok(await page.locator('.terminal').evaluate(el=>el.scrollWidth <= el.clientWidth+1),'Copy key overflow');
       assert.equal(await page.locator('iframe').count(),0);
     };
     await screen();
@@ -71,7 +72,9 @@ async function run(engine) {
     await section('#plugins');
     await page.locator('.showcase img').evaluateAll(list=>Promise.all(list.map(img=>img.decode())));
     assert.equal(await page.locator('.showcase').count(),3);
-    assert.deepEqual(await page.locator('.showcase').evaluateAll(list=>list.map(a=>a.getAttribute('href'))),['Silt-1800.webp','Grains-1800.webp','Chirp-1800.webp']);
+    assert.deepEqual(await page.locator('.showcase .capture').evaluateAll(list=>list.map(a=>a.getAttribute('href'))),['Silt-1800.webp','Grains-1800.webp','Chirp-1800.webp']);
+    assert.deepEqual(await page.locator('.caption a[download]').evaluateAll(list=>list.map(a=>a.getAttribute('href'))),
+      ['Silt-source.zip','Grains-source.zip','Chirp-source.zip']);
     assert.equal(await page.locator('a[href*="docs.html"]').count(),0);
     assert.equal(await page.locator('nav').count(),0);
     const motion=page.locator('.showcase video');
@@ -128,6 +131,10 @@ async function run(engine) {
         await fits();
       }
     }
+    await section('#install');
+    if (rendered) await page.waitForFunction(()=>[...document.querySelectorAll('[data-prop]')].every(c=>c.dataset.ready));
+    await fits();
+    await shot('phone-get');
     assert.deepEqual(errors,[]);
     console.log(engine,'Silt, plots, agent link and layouts OK');
   } catch(e){await shot('error');throw e;}
