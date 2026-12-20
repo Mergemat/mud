@@ -39,5 +39,6 @@ async function previews({meters}) {
 
 const data = JSON.parse(readFileSync('out/index.json','utf8'))
 await previews(data)
-copyFileSync('out/Chirp.mp4',resolve(dir,'Chirp.mp4'))
+copyFileSync('style.css',resolve(dir,'style.css'))
+for (const name of ['Silt','Grains','Chirp']) copyFileSync('out/'+name+'.mp4',resolve(dir,name+'.mp4'))
 writeFileSync(resolve(dir,'index.html'),render(data,script,art))

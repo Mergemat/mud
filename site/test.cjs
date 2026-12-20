@@ -75,15 +75,15 @@ async function run(engine) {
     assert.equal(await page.locator('a[href*="docs.html"]').count(),0);
     assert.equal(await page.locator('nav').count(),0);
     const motion=page.locator('.showcase video');
-    if (await motion.evaluate(v=>!!v.canPlayType('video/mp4; codecs="avc1.64001f"'))){
+    assert.equal(await motion.count(),3);
+    if (await motion.first().evaluate(v=>!!v.canPlayType('video/mp4; codecs="avc1.64001f"'))){
       await page.waitForFunction(()=>{
-        const v=document.querySelector('.showcase video');
-        return !v.hidden && v.muted && !v.paused && v.currentTime>0.05
+        return [...document.querySelectorAll('.showcase video')].every(v=>!v.hidden && v.muted && !v.paused && v.currentTime>0.05)
       });
       await page.emulateMedia({reducedMotion:'reduce'});
-      await page.waitForFunction(()=>document.querySelector('.showcase video').hidden);
+      await page.waitForFunction(()=>[...document.querySelectorAll('.showcase video')].every(v=>v.hidden));
       await page.emulateMedia({reducedMotion:'no-preference'});
-      console.log(engine,'Chirp playback and reduced motion OK');
+      console.log(engine,'All plugin playback and reduced motion OK');
     }
     await shot('silt');
     await checkToolbar();

@@ -6,13 +6,13 @@ type Meter = {key:string; label:string; top:number; bottom:number; readings:[str
 export type HomeData = {curl:string; vsix:string; meters:Meter[]}
 
 const projects = [
-  ['Silt','Asymmetric saturation'],
+  ['Silt','Cassette tape'],
   ['Grains','Granular synthesis'],
   ['Chirp','Vocal tuning'],
 ]
 
 // The static capture stays visible until the first video frame is decoded.
-function NativeMotion(){
+function NativeMotion({name}:{name:string}){
   const ref=useRef<HTMLVideoElement>(null)
   useEffect(()=>{
     const video=ref.current!
@@ -24,7 +24,7 @@ function NativeMotion(){
         if(preference.matches) video.hidden=true
         return
       }
-      if(!video.hasAttribute('src')) video.src='Chirp.mp4'
+      if(!video.hasAttribute('src')) video.src=name+'.mp4'
       video.muted=true
       video.play().then(()=>{if(!preference.matches)video.hidden=false}).catch(()=>{video.hidden=true})
     }
@@ -38,7 +38,7 @@ function NativeMotion(){
       document.removeEventListener('visibilitychange',update)
       video.pause()
     }
-  },[])
+  },[name])
   return <video ref={ref} hidden aria-hidden="true" muted loop playsInline preload="none"/>
 }
 
@@ -50,7 +50,7 @@ function Showcase() {
         <img width={900} height={name==='Chirp'?550:560} decoding="async"
           src={name+'-900.webp'} srcSet={`${name}-480.webp 480w, ${name}-900.webp 900w, ${name}-1800.webp 1800w`}
           sizes="(max-width: 760px) 82vw, 31vw" alt={name+' editor'}/>
-        {name==='Chirp' && <NativeMotion/>}
+        <NativeMotion name={name}/>
         </div>
         <span><strong>{name}</strong> {type} <Arrow/></span>
       </a>)}

@@ -1,6 +1,6 @@
 # MUD website
 
-Vite pre-renders the [homepage](pages/Home.tsx) with the installer, Silt and six
+Vite pre-renders the [homepage](pages/Home.tsx) with the installer, three native plugin previews and six
 audio measurements. The site serves setup instructions to agents requesting
 `text/markdown` at the root URL. Run `mud guide topics` for the full manual.
 
@@ -26,10 +26,10 @@ open dist/site/index.html
 ```
 
 For a UI-only rebuild after running the site builder, run `npm --prefix site run build`.
-This reuses the measurements and Silt capture in `site/out`. Run the full build for
+This reuses the measurements and native captures in `site/out`. Run the full build for
 a release or whenever the CLI, CSS, artwork or project examples change.
 
-The build uses `mud snapshot` for Silt and generates plots from the CLI.
+The build records native previews with `mud rehearse` and generates plots from the CLI. Install FFmpeg with libx264 or set `FFMPEG` to its path.
 Publish from a fresh directory to exclude stale files.
 
 ## Check the result

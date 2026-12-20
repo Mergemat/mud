@@ -95,33 +95,36 @@ def pitch_phrase(path):
         f.setparams((1,2,rate,0,'NONE','NONE'))
         f.writeframes(audio.tobytes())
 
-def showcase(data):
-    with tempfile.TemporaryDirectory() as tmp:
-        voice = Path(tmp)/'notes.wav'
-        pitch_phrase(voice)
-        for name in ('Silt', 'Grains', 'Chirp'):
+def showcase(data, names=('Silt', 'Grains', 'Chirp')):
+    # All three editors have native GPU layers. Record what the plugin
+    # renders, including the reader positions and the turning cassette.
+    for name in names:
+        with tempfile.TemporaryDirectory() as tmp:
             sound = EXAMPLES/'Silt.mud' if name == 'Silt' else ROOT/'plugins'/name/'Sound.mud'
-            source = ['--time', '4.19', '--history', '.4']
-            if name == "Grains":
-                source += [part for value in ("gate=1","attack=121","sustain=52","decay=710","cutoff=2700","resonance=46","echo=55","space=72","position=39","morph=63","timbre=72") for part in ("--set",value)]
-            if name == "Chirp":
-                capture = Path(tmp)/'veil'
-                mud('rehearse', sound, '--build', '--out', Path(tmp)/'plugin',
-                    '--capture', capture, '--size', '1800x1100', '--input', voice,
-                    '--at', '3.92', '--set', 'scale=Major')
-                shutil.copyfile(capture/'000000.png', data/'Chirp.png')
-                movie=Path(tmp)/'Chirp.mov'
-                mud('rehearse', sound, '--out', Path(tmp)/'plugin', '--input', voice,
-                    '--capture', Path(tmp)/'motion', '--at', '0', '--duration', '4',
-                    '--fps', '60', '--set', 'scale=Major', '--movie', movie)
-                # Only the site builder needs a video encoder. Skip the test tone.
-                subprocess.run([os.environ.get('FFMPEG','ffmpeg'), '-loglevel', 'error',
-                    '-y', '-i', movie, '-an', '-vf', 'fps=30,scale=720:440:flags=lanczos',
-                    '-c:v', 'libx264', '-crf', '23', '-preset', 'slow', '-pix_fmt', 'yuv420p',
-                    '-movflags', '+faststart', data/'Chirp.mp4'], check=True)
-                continue
-            mud('snapshot', sound, *source, '--width', '900', '--height', '560',
-                '--scale', '2', '--out', data/(name+'.png'))
+            source = []
+            if name == 'Grains':
+                settings = ('gate=1', 'attack=121', 'sustain=52', 'decay=710', 'cutoff=2700',
+                            'resonance=46', 'echo=55', 'space=72', 'position=39',
+                            'morph=63', 'timbre=72', 'scan=16')
+                source = [part for value in settings for part in ('--set', value)]
+            if name == 'Chirp':
+                voice = Path(tmp)/'notes.wav'
+                pitch_phrase(voice)
+                source = ['--input', voice, '--set', 'scale=Major']
+            scene = ('rehearse', sound, '--out', Path(tmp)/'plugin', *source)
+            capture = Path(tmp)/'poster'
+            height = 1100 if name == 'Chirp' else 1120
+            mud(*scene, '--build', '--capture', capture, '--size', f'1800x{height}',
+                '--at', '3.92' if name == 'Chirp' else '1.4')
+            shutil.copyfile(capture/'000000.png', data/f'{name}.png')
+            movie = Path(tmp)/'motion.mov'
+            mud(*scene, '--capture', Path(tmp)/'frames', '--at', '0', '--duration', '4',
+                '--fps', '60', '--movie', movie)
+            subprocess.run([os.environ.get('FFMPEG','ffmpeg'), '-loglevel', 'error',
+                '-y', '-i', movie, '-an', '-vf', f'fps=30,scale=720:{height*2//5}:flags=lanczos',
+                '-c:v', 'libx264', '-crf', '23', '-preset', 'slow', '-pix_fmt', 'yuv420p',
+                '-movflags', '+faststart', data/f'{name}.mp4'], check=True)
+
 
 def measurements(out):
     # Publish the CLI's own figures and read the annotations from the same run.
@@ -146,7 +149,7 @@ def measurements(out):
     with tempfile.TemporaryDirectory() as temp:
         tone = Path(temp)/'tone.wav'
         mud('render', EXAMPLES/'Silt.mud', '--signal', 'sine', '--freq', '997', '--amp', '0.5',
-            '--seconds', '1', '--align', '--out', tone)
+            '--seconds', '1', '--align', '--set', 'wow=0', '--set', 'flutter=0', '--out', tone)
         harmonics = json.loads(mud('harmonics', tone, '--freq', '997', '--plot', out/'harmonics.png',
                                    '--json', '--full'))
     if not (harmonics['ok'] and response['ok']):
@@ -182,7 +185,7 @@ def measurements(out):
             'Frequency': (peak['hz'], 'Hz', 2),
             'Window center': (peak['at_s'], 's', 3)}),
         meter('harmonics', 'Harmonics', 0, 515,
-              dict(plugin='Silt', signal='sine', amplitude=0.5, sample_rate_hz=harmonics['sample_rate'],
+              dict(plugin='Silt', signal='sine', amplitude=0.5, wow=0, flutter=0, sample_rate_hz=harmonics['sample_rate'],
                    channel=harmonics['channel'], frames=harmonics['frames']), {
             'Fundamental': (harmonics['fundamental_hz'], 'Hz', 0),
             'THD': (harmonics['thd_percent'], '%', 2),
@@ -197,7 +200,7 @@ def measurements(out):
 
 def main(out, url):
     out.mkdir(parents=True,exist_ok=True)
-    for filename in ['style.css','mark.svg','vercel.json']:
+    for filename in ['mark.svg','vercel.json']:
         shutil.copyfile(HERE/filename,out/filename)
     shutil.copyfile(ROOT/'dist'/VSIX,out/VSIX)
     cmd = install(out, url)
