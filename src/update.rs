@@ -107,7 +107,7 @@ fn apply(release: &Release, archive: &Path, prefix: &Path) -> Result<()> {
 pub fn run(check: bool) -> Result<Value> {
     ensure!(
         cfg!(all(target_os = "macos", target_arch = "aarch64")),
-        "Prebuilt releases are available for Apple Silicon macOS. Update source builds with Cargo."
+        "mud update supports Apple Silicon macOS. On other systems download the matching CLI archive and run self-install."
     );
     let work = tempfile::tempdir()?;
     let manifest = work.path().join("release.json");

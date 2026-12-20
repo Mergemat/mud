@@ -175,7 +175,7 @@ class RunnerTests(unittest.TestCase):
         self.assertNotIn("screenshot", report)
 
     def test_published_interactions_and_entry(self):
-        guide = (HERE.parents[1] / "guide" / "html.md").read_text()
+        guide = (HERE.parents[1] / "skills" / "mud" / "html.md").read_text()
 
         def sample(topic, language):
             section = guide.split("## " + topic + "\n", 1)[1].split("\n## ", 1)[0]

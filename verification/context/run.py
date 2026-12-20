@@ -163,7 +163,7 @@ def main(mud):
                 median_tokens=statistics.median(r["tokens"] for r in defaults),
                 spectrogram={"on_disk_bytes": saved_bytes, "cells": 1875*513},
                 editable_view=view_source, project_types=types, editor_html=preview, ship_stdout=other,
-                guide={p.name: count(p.read_bytes()) for p in sorted((ROOT / "guide").glob("*.md"))})
+                guide={p.name: count(p.read_bytes()) for p in sorted((ROOT / "skills" / "mud").glob("*.md"))})
 
 
 if __name__ == "__main__":

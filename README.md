@@ -4,13 +4,13 @@ MUD is an open-source language and toolkit for building native audio effects and
 
 The CLI lets an agent test the plugin as it builds. It can measure an impulse response, compare loudness-matched renders, check how automation changes the sound and open the compiled plugin in a test host.
 
-[Website](https://mud.omarov.sh/) · [Releases](https://github.com/Mergemat/mud/releases/latest) · [CI](https://github.com/Mergemat/mud/actions/workflows/mud.yml) · [Skill](guide/SKILL.md) · [Plugins](https://github.com/Mergemat/low-fidelity) · [License](#license)
+[Website](https://mud.omarov.sh/) · [Releases](https://github.com/Mergemat/mud/releases/latest) · [CI](https://github.com/Mergemat/mud/actions/workflows/mud.yml) · [Skill](skills/mud/SKILL.md) · [Plugins](https://github.com/Mergemat/low-fidelity) · [License](#license)
 
 ## Give your agent a plugin idea
 
 > Use https://mud.omarov.sh/ to build a reverb plugin where I can draw a room and drag a sound source and a stereo mic pair around inside it. Calculate the reflections from the walls as I move them, let me automate the positions in my DAW and save rooms as presets. Deliver a tested VST3.
 
-[Agent setup](https://mud.omarov.sh/agent.md) covers installation and the [skill](guide/SKILL.md).
+The CLI installs the [MUD skill](skills/mud/SKILL.md). If your session is already open, read `~/.local/share/doc/mud/SKILL.md` directly.
 
 ## Download MUD
 
@@ -26,7 +26,7 @@ The CLI lets an agent test the plugin as it builds. It can measure an impulse re
 [linux]: https://github.com/Mergemat/mud/releases/latest/download/MUD-CLI-linux-x64.tar.gz
 [linux-arm]: https://github.com/Mergemat/mud/releases/latest/download/MUD-CLI-linux-arm64.tar.gz
 
-Extract the archive and add `MUD/bin` to your PATH. See [build requirements](docs/PORTABLE.md) for your system. On Apple Silicon you can also run `curl -fsSL https://mud.omarov.sh/install.sh | sh` and use `mud update` for new releases.
+Extract the archive and run `MUD/bin/mud self-install` (Windows uses `mud.exe`). Add `~/.local/bin` to your PATH. The installer links the skill at `~/.agents/skills/mud`. See [build requirements](docs/PORTABLE.md) for your system. On Apple Silicon you can also run `curl -fsSL https://mud.omarov.sh/install.sh | sh` and use `mud update` for new releases.
 
 ## Make a plugin
 
@@ -38,7 +38,7 @@ mud build Sound.mud
 mud validate Sound.mud --editor
 ```
 
-The native products land in `dist/`. For a MIDI instrument start with `mud init Keys --kind instrument`. Set the [plugin version](guide/products.md#plugin-version) in each project’s `mud.toml`.
+The native products land in `dist/`. For a MIDI instrument start with `mud init Keys --kind instrument`. Set the [plugin version](skills/mud/products.md#plugin-version) in each project’s `mud.toml`.
 
 Build [locally](docs/PORTABLE.md#local-targets) for the current machine or a specific target. For [GitHub Actions](docs/PORTABLE.md#github-actions), `mud init --ci` adds a workflow to your plugin repository. Once pushed, `mud ci build Sound.mud` collects all four desktop packages and validation reports.
 
@@ -62,7 +62,7 @@ With stable Rust and a C++17 compiler, test a processor from the project root. T
 ./mud test tests/plugins/Drive.mud
 ```
 
-Edit manual topics in [guide](guide/). Run `cargo test --locked` for code changes.
+Edit manual topics in [skills/mud](skills/mud/). Run `cargo test --locked` for code changes.
 See the [language spec](docs/SPEC.md),
 [benchmark harness](docs/BENCH.md) and [site build](site/README.md).
 

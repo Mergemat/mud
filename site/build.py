@@ -20,7 +20,6 @@ from urllib.parse import urlparse
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 CLI = ROOT / 'target/release/mud'
-GUIDE = ROOT / 'guide'
 PLUGINS = Path(os.environ.get('LOW_FIDELITY_DIR', ROOT.parent/'low-fidelity')).resolve()
 SHOWCASE = ('C60', 'JustGrain', 'PitchPlease')
 extension = json.loads((ROOT/'editors/vscode/package.json').read_text())
@@ -70,21 +69,6 @@ def install(out, base):
                    binary_sha256=binary_sha)
     (out/'release.json').write_text(json.dumps(release, indent=2) + '\n')
     (out/'install.sh').write_text(render(read('install.sh'), HASH=sha, URL=shlex.quote(base+'/'+kit.name)))
-
-def agent_setup(out):
-    skill = (GUIDE/'SKILL.md').read_text()
-    (out/'SKILL.md').write_text(skill)
-    body = skill.split('\n---\n', 1)[1].lstrip().removeprefix('# MUD\n').lstrip()
-    version = mud('--version').strip().split()[-1]
-    (out/'agent.md').write_text(f"""# MUD {version}
-
-The [MUD skill](https://mud.omarov.sh/SKILL.md) is included below.
-On Apple Silicon, install with `curl -fsSL https://mud.omarov.sh/install.sh | sh` if needed.
-For Intel Macs, Windows and Linux, extract the [matching CLI](https://github.com/Mergemat/mud#download-mud) and add `MUD/bin` to PATH.
-For future sessions, link the entire `share/doc/mud` folder from the installation into your agent’s skills directory as `mud`. The Apple Silicon installer puts it under `~/.local`.
-
-{body}""")
-
 
 def pitch_phrase(path):
     # A monophonic glide with vibrato exercises PitchPlease's actual detector.
@@ -212,7 +196,6 @@ def main(out, url, kit_only=False):
     if kit_only or not url:
         shutil.copyfile(ROOT/'dist'/VSIX,out/VSIX)
         install(out, base)
-        agent_setup(out)
         if kit_only:
             return
     else:

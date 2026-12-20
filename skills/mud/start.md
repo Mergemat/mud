@@ -2,7 +2,7 @@
 
 ## Install MUD
 
-Download the [CLI for your system](https://github.com/Mergemat/mud#download-mud). Extract it and add `MUD/bin` to your PATH. Run `mud doctor` to check the [native build tools](https://github.com/Mergemat/mud/blob/main/docs/PORTABLE.md).
+Download the [CLI for your system](https://github.com/Mergemat/mud#download-mud). Extract it, run `MUD/bin/mud self-install` (Windows uses `mud.exe`) and add `~/.local/bin` to your PATH. The installer links the skill at `~/.agents/skills/mud`. Read `~/.local/share/doc/mud/SKILL.md` directly in a session that started before installation. Run `mud doctor` to check the [native build tools](https://github.com/Mergemat/mud/blob/main/docs/PORTABLE.md).
 
 On Apple Silicon the installer checks the archive digest and installs the CLI and manual under `~/.local`. Install Apple’s Command Line Tools with `xcode-select --install` if needed.
 

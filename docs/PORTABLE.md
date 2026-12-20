@@ -12,7 +12,7 @@ On macOS use `--universal` to include Apple Silicon and Intel in each bundle. On
 
 ## Plugin versions
 
-Set `version` in the project’s `mud.toml` before building. [Plugin version](../guide/products.md#plugin-version) covers the accepted values and how to inspect them. [Low Fidelity](https://github.com/Mergemat/low-fidelity#releases) uses per-plugin tags to publish the same version on every platform.
+Set `version` in the project’s `mud.toml` before building. [Plugin version](../skills/mud/products.md#plugin-version) covers the accepted values and how to inspect them. [Low Fidelity](https://github.com/Mergemat/low-fidelity#releases) uses per-plugin tags to publish the same version on every platform.
 
 ## Local targets
 
@@ -36,7 +36,7 @@ Use native MUDX and WGSL. Windows and Linux require Vulkan development files and
 
 ## CLI archives
 
-Extract the [release kit](../README.md#download-mud) for your OS and architecture. Run its `MUD/bin/mud` or `MUD/bin/mud.exe` directly, or use `self-install --prefix PATH` to install the CLI and manual. Audio rendering uses MSVC on Windows and `clang++` on macOS and Linux. Override the compiler with `MUD_CXX`.
+Extract the [release kit](../README.md#download-mud) for your OS and architecture. Run `MUD/bin/mud self-install` or `MUD/bin/mud.exe self-install` for a user install under `~/.local`. It links the skill to `~/.agents/skills/mud` and preserves existing custom skills. Use `--prefix PATH` for an isolated installation elsewhere. Audio rendering uses MSVC on Windows and `clang++` on macOS and Linux. Override the compiler with `MUD_CXX`.
 
 ## Export
 

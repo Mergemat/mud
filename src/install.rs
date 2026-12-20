@@ -41,13 +41,53 @@ pub fn managed_prefix(exe: &Path) -> Result<&Path> {
     Ok(prefix)
 }
 
-pub fn install(prefix: &Path) -> Result<Value> {
-    let prefix = std::path::absolute(prefix)?;
+fn link_skill(home: &Path, docs: &Path) -> Result<PathBuf> {
+    let dir = home.join(".agents/skills");
+    let link = dir.join("mud");
+    fs::create_dir_all(&dir)?;
+    match link.symlink_metadata() {
+        Ok(_) => ensure!(
+            link.canonicalize().ok().as_deref() == Some(docs.canonicalize()?.as_path()),
+            "Keeping the existing skill at {}",
+            link.display()
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(docs, &link)?;
+            #[cfg(windows)]
+            junction::create(docs, &link)?;
+        }
+        Err(error) => return Err(error.into()),
+    }
+    Ok(link.join("SKILL.md"))
+}
+
+pub fn install(prefix: Option<&Path>) -> Result<Value> {
+    let home = std::env::home_dir();
+    let default = home.as_ref().map(|p| p.join(".local"));
+    let prefix = std::path::absolute(
+        prefix
+            .or(default.as_deref())
+            .context("No home directory. Supply --prefix PATH.")?,
+    )?;
     publish(&prefix, &std::env::current_exe()?)?;
     let exe = executable(&prefix);
-    Ok(
-        json!({"message":format!("Installed {}",exe.display()),"executable":exe,"manual":prefix.join("share/doc/mud")}),
-    )
+    let docs = prefix.join("share/doc/mud");
+    // Archives and isolated prefixes must never register a build-time path.
+    let mut skill = docs.join("SKILL.md");
+    let mut message = format!("Installed {}", exe.display());
+    if let (Some(home), Some(default)) = (home, default)
+        && default
+            .canonicalize()
+            .is_ok_and(|path| prefix.canonicalize().ok() == Some(path))
+    {
+        match link_skill(&home, &docs) {
+            Ok(path) => skill = path,
+            Err(error) => message.push_str(&format!("\nCould not link MUD automatically. {error}")),
+        }
+    }
+    message.push_str(&format!("\nAgent skill {}", skill.display()));
+    Ok(json!({"message":message,"executable":exe,"manual":docs,"skill":skill}))
 }
 fn publish(prefix: &Path, binary: &Path) -> Result<()> {
     let docs = prefix.join("share/doc/mud");
@@ -79,7 +119,7 @@ fn publish(prefix: &Path, binary: &Path) -> Result<()> {
         let mark = docs.join(MARK);
         ensure!(
             !mark.is_symlink() && mark.is_file(),
-            "Unrecognized guide at {}",
+            "Unrecognized skill directory at {}",
             docs.display()
         );
         previous = serde_json::from_slice(&fs::read(mark)?).context("Invalid MUD receipt")?;
@@ -90,7 +130,7 @@ fn publish(prefix: &Path, binary: &Path) -> Result<()> {
                 .file_name()
                 .unwrap()
                 .to_str()
-                .context("Invalid guide name")?;
+                .context("Invalid skill filename")?;
             if name == MARK {
                 continue;
             }
@@ -99,7 +139,7 @@ fn publish(prefix: &Path, binary: &Path) -> Result<()> {
                     && path.is_file()
                     && !path.is_symlink()
                     && previous.get(name) == Some(&checksum(&path)?),
-                "Unrecognized or locally changed guide file {}",
+                "Unrecognized or locally changed skill file {}",
                 path.display()
             );
         }
@@ -115,14 +155,14 @@ fn publish(prefix: &Path, binary: &Path) -> Result<()> {
         .prefix(".install-mud-")
         .tempdir_in(prefix)?;
     let temp = work.path();
-    let staged = temp.join("guide");
+    let staged = temp.join("skill");
     fs::create_dir(&staged)?;
     fs::copy(binary, temp.join("mud"))?;
     let mut files = BTreeMap::from([("mud", checksum(&temp.join("mud"))?)]);
     for (name, body) in find::REFERENCES.iter().copied().chain([
-        ("README.md", include_str!("../guide/README.md")),
-        ("index.md", include_str!("../guide/index.md")),
-        ("SKILL.md", include_str!("../guide/SKILL.md")),
+        ("README.md", include_str!("../skills/mud/README.md")),
+        ("index.md", include_str!("../skills/mud/index.md")),
+        ("SKILL.md", include_str!("../skills/mud/SKILL.md")),
         ("LICENSE", include_str!("../LICENSE")),
     ]) {
         fs::write(staged.join(name), body)?;
@@ -131,7 +171,7 @@ fn publish(prefix: &Path, binary: &Path) -> Result<()> {
     fs::write(staged.join(MARK), serde_json::to_vec(&files)?)?;
     let mut rollback: Vec<(PathBuf, PathBuf)> = vec![];
     let result = (|| -> Result<()> {
-        for (name, dest) in [("guide", &docs), ("mud", &exe)] {
+        for (name, dest) in [("skill", &docs), ("mud", &exe)] {
             fs::create_dir_all(dest.parent().unwrap())?;
             if dest.try_exists()? {
                 let old = temp.join(format!("old-{name}"));
@@ -170,6 +210,26 @@ fn publish(prefix: &Path, binary: &Path) -> Result<()> {
 #[cfg(all(unix, test))]
 mod tests {
     use super::*;
+    #[test]
+    fn skill_link_follows_reinstalls_and_preserves_custom_skills() {
+        let home = tempfile::tempdir().unwrap();
+        let docs = home.path().join(".local/share/doc/mud");
+        fs::create_dir_all(&docs).unwrap();
+        fs::write(docs.join("SKILL.md"), "one").unwrap();
+        let skill = link_skill(home.path(), &docs).unwrap();
+        assert_eq!(fs::read_to_string(&skill).unwrap(), "one");
+        fs::rename(&docs, home.path().join("old")).unwrap();
+        fs::create_dir(&docs).unwrap();
+        fs::write(docs.join("SKILL.md"), "two").unwrap();
+        assert_eq!(link_skill(home.path(), &docs).unwrap(), skill);
+        assert_eq!(fs::read_to_string(&skill).unwrap(), "two");
+        fs::remove_file(skill.parent().unwrap()).unwrap();
+        fs::create_dir(skill.parent().unwrap()).unwrap();
+        fs::write(&skill, "custom").unwrap();
+        assert!(link_skill(home.path(), &docs).is_err());
+        assert_eq!(fs::read_to_string(&skill).unwrap(), "custom");
+    }
+
     #[test]
     fn only_update_an_unchanged_managed_binary() {
         let dir = tempfile::tempdir().unwrap();

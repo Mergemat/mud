@@ -17,7 +17,7 @@ python3 host/test_build.py
 host/check-bridge.sh Parallax Wprx reports/native-editor.png
 ```
 
-Use [packaged validation](../guide/products.md#native-validation) to exercise the shipped AUv2
+Use [packaged validation](../skills/mud/products.md#native-validation) to exercise the shipped AUv2
 and VST3 with the same public API as a custom view. The optional `--editor`
 check runs both WKWebViews in separate hidden hosts and compares automated
 audio against the offline processor. Run `python3 -B host/test_validate.py`

@@ -73,7 +73,7 @@ class PortableInstall(unittest.TestCase):
                          success=success)
 
     def verify_layout(self):
-        guides = {p.name: p for p in (ROOT / "guide").glob("*.md")}
+        guides = {p.name: p for p in (ROOT / "skills" / "mud").glob("*.md")}
         guides["LICENSE"] = ROOT / "LICENSE"
         self.assertTrue({"README.md", "SKILL.md"}.issubset(guides))
         expected = {self.exe, self.exe.parent, self.docs, self.docs.parent, self.docs.parent.parent,
@@ -119,7 +119,7 @@ class PortableInstall(unittest.TestCase):
         self.install()
         self.assertEqual(digest(self.exe), digest(BUILT))
         self.assertFalse(old.exists())
-        self.assertEqual(digest(self.docs / "README.md"), digest(ROOT / "guide/README.md"))
+        self.assertEqual(digest(self.docs / "README.md"), digest(ROOT / "skills/mud/README.md"))
         for neighbor in neighbors:
             self.assertEqual(neighbor.read_text(), "leave untouched")
 

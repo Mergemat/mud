@@ -6,8 +6,6 @@ const types = new Map([
   ['MUD-CLI.zip', 'application/zip'],
   ['release.json', 'application/json'],
   ['install.sh', 'text/plain; charset=utf-8'],
-  ['agent.md', 'text/markdown; charset=utf-8'],
-  ['SKILL.md', 'text/markdown; charset=utf-8'],
 ])
 
 export default async function release(request) {
@@ -23,7 +21,6 @@ export default async function release(request) {
   if (upstream.status !== 200) return new Response('Release unavailable', { status: 502 })
   return new Response(upstream.body, { headers: {
     'Content-Type': type,
-    'Vary': 'Accept',
     'Cache-Control': 'public, max-age=0, must-revalidate',
     'Vercel-CDN-Cache-Control': 'public, s-maxage=60'
   } })

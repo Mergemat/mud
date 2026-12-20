@@ -40,10 +40,10 @@ mud init Glow
 cd Glow
 test ! -e AGENTS.md
 test ! -e .agents
-cmp "$MUD_PREFIX/share/doc/mud/SKILL.md" "$site/SKILL.md"
+cmp "$MUD_PREFIX/share/doc/mud/SKILL.md" "$root/skills/mud/SKILL.md"
+test ! -e "$site/agent.md"
+test ! -e "$site/SKILL.md"
 mud check Sound.mud
-grep -q 'SKILL.md' "$site/agent.md"
-grep -q 'mud find' "$site/SKILL.md"
 mud find reverb | grep -q 'mud decay'
 mud render Sound.mud --signal impulse --seconds 1 --out room.wav
 mud decay room.wav --rt60 --fields rt60.left.frame,rt60.right.frame >/dev/null

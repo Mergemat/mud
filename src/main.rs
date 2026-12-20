@@ -120,10 +120,11 @@ enum Action {
         #[arg(long)]
         check: bool,
     },
-    /// Install this executable and the offline manual under a private prefix
+    /// Install the CLI and agent skill for this user
     SelfInstall {
+        /// Install outside ~/.local to keep the skill private to this prefix
         #[arg(long)]
-        prefix: PathBuf,
+        prefix: Option<PathBuf>,
     },
     /// Type and real-time checks. Multiple entries also check for conflicting plugin codes
     Check { file: PathBuf, others: Vec<PathBuf> },
@@ -804,7 +805,7 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
         } => project::new_file(file, code.as_deref(), *transport, *library)?,
         Find { words } => find::run(words)?,
         Update { check } => update::run(*check)?,
-        SelfInstall { prefix } => install::install(prefix)?,
+        SelfInstall { prefix } => install::install(prefix.as_deref())?,
         Setup => {
             if cfg!(target_os = "macos") {
                 toolchain::Tools::setup()?;

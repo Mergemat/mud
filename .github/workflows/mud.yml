@@ -158,4 +158,4 @@ jobs:
           url="https://github.com/$GH_REPO/releases/download/$TAG"
           gh release create "$TAG" --verify-tag --title "MUD $TAG" \
             --notes "[Apple Silicon CLI]($url/MUD-CLI.zip) · [Intel Mac]($url/MUD-CLI-macos-x64.zip) · [Windows]($url/MUD-CLI-windows-x64.zip) · [Linux x64]($url/MUD-CLI-linux-x64.tar.gz) · [Linux ARM64]($url/MUD-CLI-linux-arm64.tar.gz) · [VS Code]($url/$(basename *.vsix)) · [Website](https://mud.omarov.sh/)" \
-            --generate-notes MUD-CLI.zip MUD-CLI-*.zip MUD-CLI-*.tar.gz *.vsix install.sh release.json agent.md SKILL.md SHA256SUMS
+            --generate-notes MUD-CLI.zip MUD-CLI-*.zip MUD-CLI-*.tar.gz *.vsix install.sh release.json SHA256SUMS

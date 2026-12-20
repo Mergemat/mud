@@ -227,7 +227,7 @@ fn starter_and_inspector_bind_values_without_artwork() {
                 .any(|n| n["type"] == "Value" && n["bind"] == "amount")
         );
     }
-    let views = include_str!("../guide/views.md");
+    let views = include_str!("../skills/mud/views.md");
     for topic in [
         "View",
         "MUDX",
@@ -3408,7 +3408,7 @@ fn skill_gain_assertion_detects_a_broken_control() {
     let root = dir.path();
     ok(root, &["init", "Orbit"]);
     let project = root.join("Orbit");
-    let suite = include_str!("../guide/SKILL.md")
+    let suite = include_str!("../skills/mud/SKILL.md")
         .split("```json\n")
         .skip(1)
         .map(|block| block.split_once("```").unwrap().0)

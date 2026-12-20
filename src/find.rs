@@ -5,13 +5,13 @@ use clap::CommandFactory;
 use serde_json::{Value, json};
 
 pub const REFERENCES: &[(&str, &str)] = &[
-    ("start.md", include_str!("../guide/start.md")),
-    ("language.md", include_str!("../guide/language.md")),
-    ("spectral.md", include_str!("../guide/spectral.md")),
-    ("views.md", include_str!("../guide/views.md")),
-    ("audio.md", include_str!("../guide/audio.md")),
-    ("products.md", include_str!("../guide/products.md")),
-    ("html.md", include_str!("../guide/html.md")),
+    ("start.md", include_str!("../skills/mud/start.md")),
+    ("language.md", include_str!("../skills/mud/language.md")),
+    ("spectral.md", include_str!("../skills/mud/spectral.md")),
+    ("views.md", include_str!("../skills/mud/views.md")),
+    ("audio.md", include_str!("../skills/mud/audio.md")),
+    ("products.md", include_str!("../skills/mud/products.md")),
+    ("html.md", include_str!("../skills/mud/html.md")),
 ];
 
 fn sections(page: &str) -> impl Iterator<Item = (&str, &str)> {
@@ -200,7 +200,7 @@ mod tests {
                     if code.contains("view \"View.mudx\";") {
                         let dir = tempfile::tempdir().unwrap();
                         let file = dir.path().join("Level.mud");
-                        let markup = sections(include_str!("../guide/views.md"))
+                        let markup = sections(include_str!("../skills/mud/views.md"))
                             .find(|(heading, _)| *heading == "Meter")
                             .unwrap()
                             .1
@@ -224,7 +224,7 @@ mod tests {
     #[test]
     fn skill_examples_use_current_syntax() {
         use clap::{Parser, error::ErrorKind};
-        let skill = include_str!("../guide/SKILL.md");
+        let skill = include_str!("../skills/mud/SKILL.md");
         for block in skill.split("```").skip(1).step_by(2) {
             let (lang, body) = block.split_once('\n').unwrap();
             match lang {
@@ -249,7 +249,7 @@ mod tests {
 
     #[test]
     fn skill_references_and_sections_resolve() {
-        let skill = include_str!("../guide/SKILL.md");
+        let skill = include_str!("../skills/mud/SKILL.md");
         for file in skill
             .split('`')
             .skip(1)

@@ -36,8 +36,8 @@ fn published_programs_compile() {
     for (name, text) in [
         ("README", include_str!("../README.md")),
         ("SPEC", include_str!("../docs/SPEC.md")),
-        ("language", include_str!("../guide/language.md")),
-        ("spectral", include_str!("../guide/spectral.md")),
+        ("language", include_str!("../skills/mud/language.md")),
+        ("spectral", include_str!("../skills/mud/spectral.md")),
     ] {
         for program in examples(text).filter(|s| s.starts_with("plugin ")) {
             mud::compiler::compile_str(program)

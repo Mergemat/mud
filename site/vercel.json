@@ -1,24 +1,8 @@
 {
   "routes": [
     {
-      "src": "^/$",
-      "has": [{ "type": "header", "key": "accept", "value": ".*text/markdown.*" }],
-      "dest": "/api/release?file=agent.md",
-      "headers": { "Vary": "Accept", "Content-Type": "text/markdown; charset=utf-8" }
-    },
-    {
-      "src": "^/$",
-      "dest": "/index.html",
-      "headers": { "Vary": "Accept" }
-    },
-    {
-      "src": "^/(MUD-CLI\\.zip|release\\.json|install\\.sh|SKILL\\.md|agent\\.md)$",
+      "src": "^/(MUD-CLI\\.zip|release\\.json|install\\.sh)$",
       "dest": "/api/release?file=$1"
-    },
-    {
-      "src": "^/(.*)\\.md$",
-      "headers": { "Content-Type": "text/markdown; charset=utf-8" },
-      "continue": true
     }
   ]
 }

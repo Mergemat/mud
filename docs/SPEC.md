@@ -3,7 +3,7 @@
 MUD is a language for building mono and stereo audio effects. The author
 defines the controls and writes the signal equations. An optional MUDX file controls layout, drawing and interaction.
 The same source produces an offline processor, desktop plugins, a standalone
-app and an offline Web Audio player. A [model](../guide/language.md#model) declaration such
+app and an offline Web Audio player. A [model](../skills/mud/language.md#model) declaration such
 as `model tone "weights.json";` binds a local trained network to a callable
 function in `process`. Float inputs follow training order. The compiler
 validates shapes and budgets and allocates independent state per expanded
@@ -52,14 +52,14 @@ the author explicitly names.
   The same four characters also feed the AU subtype and VST3 class ID.
   Choose distinct names for bundles sharing an output folder.
 - `include "relative.mud";` inside the plugin brings in declarations.
-  `view "View.mudx";` selects a native editor. [Local imports](../guide/views.md#imports)
+  `view "View.mudx";` selects a native editor. [Local imports](../skills/mud/views.md#imports)
   link named components, default components and named Canvas callbacks
   ahead of time. Imported files own their state, styles and relative paths. `view "relative.html";` explicitly selects a browser editor. See [C60](https://github.com/Mergemat/low-fidelity/blob/main/C60/Sound.mud) and its [native view](https://github.com/Mergemat/low-fidelity/blob/main/C60/View.mudx).
 - A declaration or assignment ends in `;`. `//` starts a line comment.
   `Float`, `Hz`, `ms`, `dB` and `Bool` are distinct. `1s` means `1000ms`.
   Scaling by `Float` preserves a unit, dividing like units yields a ratio,
   and multiplying frequency by duration yields cycles. `gain` converts dB
-  to linear amplitude. [Language reference](../guide/language.md)
+  to linear amplitude. [Language reference](../skills/mud/language.md)
 - A numeric `param` has a default and range. A `let` binding is immutable.
   A `state` assignment takes effect immediately. User functions have typed
   arguments and one return type. Each call site has private local `state`, independent across nested calls, channels and spectral bins. Both
@@ -79,7 +79,7 @@ work. An unnamed `spectral N` is a complete effect with one transform.
 `x |> f(a) |> g` parses as `g(f(x, a))`. The pipe is left associative with
 lower precedence than all arithmetic, comparisons and logical operators.
 Both spellings compile to identical calls. Use a local binding when a
-result has multiple consumers. See [stages](../guide/spectral.md#stages).
+result has multiple consumers. See [stages](../skills/mud/spectral.md#stages).
 
 A named `spectral tame 2048 { … }` declaration defines a callable
 `Float -> Float` transform. Like a function, it can live in an include.
@@ -164,7 +164,7 @@ magnitude 1. Fractional bin reads interpolate and clamp. Imaginary output
 at DC and Nyquist is discarded. Mask and complex modes both reconstruct
 conjugate bins. Parameters are sampled at the original frame boundary.
 `spread` distributes the work across nine positions in the audio stream.
-It trades fixed latency for lower burst cost. See the [language examples](../guide/spectral.md)
+It trades fixed latency for lower burst cost. See the [language examples](../skills/mud/spectral.md)
 for details.
 
 **Auxiliary inputs.** Sample processors reading `sidechain` or `otherSidechain`
@@ -172,7 +172,7 @@ declare a second input bus. An unconnected bus reads as zero. MIDI note
 velocity and controller values are zero initially, with a shared value per
 number across channels. `midiNote(60)` and `midiCC(1)` enable MIDI input
 and use host event positions. The manifest selects the host role independently.
-See [Inputs](../guide/language.md#inputs) and [Sample files](../guide/language.md#sample-files).
+See [Inputs](../skills/mud/language.md#inputs) and [Sample files](../skills/mud/language.md#sample-files).
 The web preview uses zero for external inputs.
 
 **Timing.** `beat` is a quarter note in milliseconds. `bpm` is a scalar.
@@ -204,7 +204,7 @@ the same rules as top-level state. A single `let` shares the result.
 `script` bundles up to 64 distinct local JavaScript files or named optional
 libraries in declaration order. Code runs after the bridge and before the
 document. Keep the entire editor below 8 MiB. The optional libraries use
-only [public APIs](../guide/html.md#libraries). An editor patch is validated
+only [public APIs](../skills/mud/html.md#libraries). An editor patch is validated
 before publishing. A concurrent audio block can keep the previous complete
 values. The DAW receives normal individual parameter gestures. Host
 automation does not populate the editor undo stack. The inactive side of
@@ -230,10 +230,10 @@ FFT and history across visible layers. A separate signal class,
 publishes the latest left-channel value at block rate from the active
 quality path. It is a scalar snapshot, independent of the latency-aligned
 history. Do every calculation that affects sound inside the processor.
-[Gesture regions](../guide/views.md#headless-controls) bind parameters to input.
+[Gesture regions](../skills/mud/views.md#headless-controls) bind parameters to input.
 Canvas, meshes and shaders can share display values. Closing the editor
-leaves processing and automation running. See [MUDX](../guide/views.md)
-and the [HTML bridge](../guide/html.md) for renderer details.
+leaves processing and automation running. See [MUDX](../skills/mud/views.md)
+and the [HTML bridge](../skills/mud/html.md) for renderer details.
 
 ## Tools and acceptance
 
@@ -243,4 +243,4 @@ One-shot commands default to concise text. `check` is silent on success.
 `--full` expands the report. Only an explicit `--budget` caps stdout. `serve` supports newline JSON-RPC and
 `lsp` supports editors.
 
-The [JUCE wrapper](THIRD-PARTY.md) builds VST3 and standalone products on macOS, Windows and Linux. macOS also builds AUv2. The project’s [plugin kind](../guide/language.md#instruments) selects the input bus layout. Its [version](../guide/products.md#plugin-version) can change independently of the plugin code and parameter IDs. See [desktop builds](PORTABLE.md) for targets and validation.
+The [JUCE wrapper](THIRD-PARTY.md) builds VST3 and standalone products on macOS, Windows and Linux. macOS also builds AUv2. The project’s [plugin kind](../skills/mud/language.md#instruments) selects the input bus layout. Its [version](../skills/mud/products.md#plugin-version) can change independently of the plugin code and parameter IDs. See [desktop builds](PORTABLE.md) for targets and validation.

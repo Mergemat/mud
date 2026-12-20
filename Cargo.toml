@@ -1,6 +1,6 @@
 [package]
 name = "mud-lang"
-version = "0.3.2"
+version = "0.3.3"
 edition = "2024"
 description = "Audio plugin framework and CLI for coding agents to build, audition and test native VST3 and Audio Unit effects and instruments"
 homepage = "https://mud.omarov.sh/"
@@ -40,6 +40,7 @@ regex = "1"
 percent-encoding = "2"
 [target.'cfg(windows)'.dependencies]
 find-msvc-tools = "0.1.18"
+junction = { version = "2.1.0", default-features = false }
 
 [dev-dependencies]
 proptest = "1"

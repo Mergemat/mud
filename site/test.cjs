@@ -37,10 +37,9 @@ async function run(engine) {
     assert.equal(schema.description,await page.getAttribute('meta[name=description]','content'));
     if (production) {
       assert.equal(await page.textContent('#top .terminal code'),'curl -fsSL '+site+'install.sh | sh');
-      const setup=await page.request.get(site,{headers:{Accept:'text/markdown'}});
-      assert.match(setup.headers()['content-type'],/^text\/markdown/);
-      assert.equal(await setup.text(),await (await page.request.get(site+'agent.md')).text());
-      assert.ok((await setup.text()).includes(site+'SKILL.md'));
+      const html=await page.request.get(site,{headers:{Accept:'text/markdown'}});
+      assert.match(html.headers()['content-type'],/^text\/html/);
+      assert.ok((await html.text()).includes('<title>MUD'));
     }
     const settled=()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
     const section=async selector => {
@@ -162,7 +161,7 @@ async function run(engine) {
     assert.equal(await page.locator('audio').count(),0);
     assert.equal(await page.locator('#install .platform').count(),0);
     assert.equal(await page.textContent('#install .terminal code'),await page.textContent('#top .terminal code'));
-    assert.equal(await page.getAttribute('link[type="text/markdown"]','href'),'agent.md');
+    assert.equal(await page.locator('link[type="text/markdown"]').count(),0);
     await page.click('#top [data-copy=curl]');
     await page.waitForFunction(()=>/Copied|Selected/.test(document.querySelector('#top [data-copy=curl]').textContent));
     await page.mouse.move(1,1);
