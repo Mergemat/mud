@@ -28,6 +28,7 @@ plugin Chirp "Crp7" {
     state previous = 0;
     state previous2 = 0;
     state slopePower = 0;
+    state noisePower = 0;
     state hiss = 0;
     state air = 0;
     state breath = 0;
@@ -71,7 +72,10 @@ plugin Chirp "Crp7" {
     state leftAge = 0;
     state rightAge = 0;
     state slip = 0;
+    state lock = 0;
     state wet = 0;
+    state candidate = 0;
+    state dwell = 0;
 
     process {
         // Both channels follow one pitch contour. Unvoiced material stays dry.
@@ -92,10 +96,11 @@ plugin Chirp "Crp7" {
         let edge = sqrt(slopePower);
         let isolated = clamp((innovation-7*edge-.0001)/(4*edge+.0001),0,1);
         let agreement = clamp(2-4*disagreement/max(innovation,.0001),0,1);
-        // Quiet upper harmonics can have steep edges on a moving vowel.
-        // Leave those intact instead of turning them into isolated samples.
+        // A consonant can cut through the peak of a periodic waveform.
+        // Reserve single-sample substitution for outliers that dominate
+        // both the vowel level and the predicted sample itself.
         let level = sqrt(max(1e-10,centerPower));
-        let prominent = clamp(innovation/level*5-1,0,1);
+        let prominent = clamp(innovation/max(level,abs(local))-1,0,1);
         let reject = isolated*agreement*prominent;
         let impulse = select(voice>.8 && refractory<=0,reject,0);
         refractory = select(impulse>.2,samplerate*1ms,max(0,refractory-1));
@@ -109,11 +114,15 @@ plugin Chirp "Crp7" {
         let priorSlope = expected-2*read(source,(priorPeriod+1)/samplerate)+read(source,(priorPeriod+2)/samplerate);
         let rough = abs(slopeError-priorSlope);
         let scaled = rough*clamp(samplerate/48000Hz,.45,2);
-        let noise = clamp((scaled/level-.22)*5,0,1);
+        // Measure sustained aperiodic energy. One steep glottal pulse
+        // must not splice unshifted harmonics into a shifted vowel.
+        let errorRatio = min(1,scaled/level);
+        noisePower = lerp(noisePower,errorRatio*errorRatio,1-exp(-1/(samplerate*.75ms)));
+        let noise = clamp((sqrt(max(0,noisePower))-.16)*6,0,1);
         hiss = max(noise,hiss*exp(-1/(samplerate*5ms)));
         // Smooth both the amount of dry air and its rate of change.
         // An instantaneous slope change in this crossfade can tick.
-        let airflow = 1-exp(-1/(samplerate*.15ms));
+        let airflow = 1-exp(-1/(samplerate*.55ms));
         air = lerp(air,hiss,airflow);
         breath = lerp(breath,air,airflow);
         previous2 = previous;
@@ -125,7 +134,9 @@ plugin Chirp "Crp7" {
         priorPeriod = cycle;
         let speed = 1 - exp(-1 / (samplerate * 4ms));
         observe certainty = pitchConfidence();
-        let voiced = certainty > 0.96 - 0.0032 * tracking;
+        // A brief fall in confidence during a voiced syllable should not
+        // switch to dry audio and immediately reacquire the same pitch.
+        let voiced = certainty > 0.96 - 0.0032 * tracking - .06 * voice;
         voice = lerp(voice, select(voiced, 1, 0), speed);
 
         // Segment note attacks before smoothing. Only slow the sustained part.
@@ -198,7 +209,17 @@ plugin Chirp "Crp7" {
             select(editedHere,keys5,allowed), select(editedHere,keys6,allowed));
         let playing = perform==1 && midiVelocity(0)>0;
         let enabled = (playing || (perform==0 && nearest>=0 && abs(nearest-tune)<=12)) && power==1;
-        key = select(playing,midiKey(0),nearest);
+        // Reject momentary key changes during a release or boundary
+        // crossing. Initial lock and explicit MIDI targets are immediate.
+        dwell = select(candidate==nearest && voiced,min(dwell+1,samplerate*50ms),0);
+        candidate = nearest;
+        let confirm = clamp(cycle*1.5,samplerate*4ms,samplerate*9ms);
+        // A shallow excursion across the midpoint is often vibrato.
+        // Release the guard on a settled pitch, or a decisive crossing.
+        let shallow = abs(nearest-decision)>.30 && abs(key-decision)<abs(key-nearest);
+        let guard = select(shallow && !plateau && !stable && abs(key-nearest)<=2,42ms,confirm/samplerate);
+        let pending = voice>.1 && key>0 && nearest>=0 && dwell<guard*samplerate;
+        key = select(playing,midiKey(0),select(pending,key,nearest));
         // At zero freedom the entire scale is active. As freedom rises,
         // ease out outside each target rather than jumping between keys.
         let capture = 1-freedom/100;
@@ -279,7 +300,11 @@ plugin Chirp "Crp7" {
         // underneath them is still locked. No crossover or lookahead.
         let texture = lerp(a-prior,b-following,phase);
         let corrected = fundamental+lerp(texture,clean-real,breath);
-        wet = lerp(wet, select(voiced && enabled, 1, 0), 1-exp(-1/(samplerate*1.55ms)));
+        // Debounce brief confidence dips before crossfading the two
+        // potentially out-of-phase signals. Keep the audio path causal.
+        let mixRate = 1-exp(-1/(samplerate*1.35ms));
+        lock = lerp(lock,select(voiced && enabled,1,0),mixRate);
+        wet = lerp(wet,lock,mixRate);
         let active = min(1,snap+abs(transpose)*100+abs(formant)*100);
         // Project the shifted mono voice back into the original pan position.
         // Uncorrelated stereo ambience and transients pass at their input time.

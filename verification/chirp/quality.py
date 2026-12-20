@@ -4,7 +4,7 @@ Run from the project root with NumPy/SciPy and MUD_CLI pointing to mud.
 from tempfile import TemporaryDirectory
 import numpy as np
 
-from scipy.signal import butter, sosfilt
+from scipy.signal import butter, sosfilt, sosfiltfilt
 from check import render
 
 
@@ -118,8 +118,32 @@ def check_false_attacks(folder, rate):
     assert np.std(y-x) > .01, "Correction was bypassed"
 
 
+def check_vowel_splices(folder, rate):
+    # A short high partial on a voiced note used to throw the entire
+    # shifted residual back to dry. Check collateral damage below 2.4 kHz
+    # after the partial has ended, keeping the attack itself out of band.
+    t = np.arange(rate * 2) / rate
+    phase = 2 * np.pi * 278 * t
+    voice = .20*np.sin(phase) + .115*np.sin(3*phase) + .065*np.sin(5*phase+.1)
+    age = (t - .07) % .104
+    partial = .054*np.sin(2*np.pi*11000*age)*np.maximum(0, 1-age/.00025)
+    band = butter(6, 2400, fs=rate, output="sos")
+    after = (age > .00035) & (age < .003) & (t > .25)
+    for glide in (0, 20):
+        opts = ("--set", "scale=Major", "--set", f"glide={glide}")
+        clean, perturbed = [
+            render(folder, rate, np.column_stack([x, x]), *opts)[:, 0]
+            for x in (voice, voice + partial)
+        ]
+        peak = np.max(abs(sosfiltfilt(band, perturbed - clean)[after]))
+        print(f"{glide} ms retune, low-band splice peak {peak:.5f}")
+        assert peak < .01
+        assert np.std(clean - voice) > .01, "Correction was bypassed"
+
+
 def run_suite(folder,rate):
     print(f"{rate} Hz")
+    check_vowel_splices(folder, rate)
     check_false_attacks(folder,rate)
     check_sibilance(folder,rate)
     check_jumps(folder,rate)
