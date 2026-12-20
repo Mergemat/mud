@@ -5,7 +5,7 @@ description: Build, edit, audition and verify MUD audio effects and MIDI instrum
 
 # MUD
 
-**Start with the sound.** Translate the brief into an audible change, the control that causes it and a condition where it should disappear. Pick a passage that exposes the difference. If the user gave only the MUD link, ask what they want to hear. If they gave you a recording or a failing timestamp, start there.
+**Start with the plugin.** Identify what the musician can play or control, how that changes the sound and what the editor should show. If the user gave only the MUD link, ask what plugin they want to build. For an instrument, establish the MIDI and voice behavior. For an effect, establish the signal path. Use a supplied recording or failing timestamp as a test case.
 
 **Use the built-in tools first.** Search for the operation and the physical quantity. Render through the actual processor. Measure the result, listen to it and inspect the actual editor. Use custom analysis for the remaining question, on the same render. Keep intermediate files in `out/`. When the user wants only a plugin, do the verification privately.
 

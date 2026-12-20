@@ -1,14 +1,14 @@
 # MUD · Native audio plugins for coding agents
 
-MUD is an open-source language and toolkit for building native audio plugins with coding agents. Write the processor in `Sound.mud` and the editor in `View.mudx`. A single parameter declaration connects the DSP, editor, host automation and presets.
+MUD is an open-source language and toolkit for building native audio effects and instruments with coding agents. Write real-time DSP in `Sound.mud` and build the editor in `View.mudx` with interactive controls, Canvas and GPU shaders. Declare a parameter once and use it in the processor, editor, DAW automation and presets.
 
-Give your agent a recording. It can render a loudness-matched A/B, measure transients and harmonics, inspect a spectrogram, then load the compiled plugin in a test host and compare its output with the processor.
+The CLI lets an agent test the plugin as it builds. It can measure an impulse response, compare loudness-matched renders, check how automation changes the sound and open the compiled plugin in a test host.
 
 [Website](https://mud.omarov.sh/) · [Releases](https://github.com/Mergemat/mud/releases/latest) · [CI](https://github.com/Mergemat/mud/actions/workflows/mud.yml) · [Skill](guide/SKILL.md) · [Plugins](https://github.com/Mergemat/low-fidelity) · [License](#license)
 
-## Use an agent
+## Give your agent a plugin idea
 
-> Use https://mud.omarov.sh/ to build a stereo delay where each repeat loses a little more high end. Keep the first echo clear. Show me the spectrogram and let me hear it on my vocal.
+> Use https://mud.omarov.sh/ to build a reverb plugin where I can draw a room and drag a sound source and a stereo mic pair around inside it. Calculate the reflections from the walls as I move them, let me automate the positions in my DAW and save rooms as presets. Deliver a tested VST3.
 
 [Agent setup](https://mud.omarov.sh/agent.md) covers installation and the [skill](guide/SKILL.md).
 
