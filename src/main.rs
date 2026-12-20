@@ -2,9 +2,9 @@
 mod audio;
 mod decay;
 mod demo;
-mod describe;
+mod desktop;
 mod experiments;
-mod guide;
+mod find;
 mod install;
 mod listening;
 mod lsp;
@@ -40,10 +40,10 @@ use std::{
 #[command(
     name = "mud",
     version,
-    about = "Compile, audition and measure MUD effects. Run mud guide to start",
+    about = "Compile, audition and measure MUD plugins",
     override_help = concat!("MUD ",env!("CARGO_PKG_VERSION"),"   mud <command> [options]
 
-Start     guide [syntax|dsp|spectral|ui|audio|topics|TERM]   describe COMMAND [FIELD]
+Start     find WORDS...   find COMMAND FIELD
           init [DIR]   new Name.mud   new View.mudx   doctor   setup   update   self-install
 Source    check   inspect   symbols   graph   affected   references   edit
 Audio     generate   render   audition   listen   focus   analyze   spectrum   spectrogram
@@ -51,7 +51,7 @@ Audio     generate   render   audition   listen   focus   analyze   spectrum   s
 Product   snapshot   web   build   validate   rehearse   portable   ui
 Tools     serve   lsp
 
-mud init Glow   →   cd Glow   →   mud audition Sound.mud   →   mud build Sound.mud\nUse probe to tune frequencies, sweep for control ranges, validate for built products.
+mud init Glow   →   cd Glow   →   mud audition Sound.mud   →   mud build Sound.mud
 mud COMMAND --help   for options
 Audio reports start with a summary. --full expands it. --fields selects exact values.\n--json   --save out/result.json   --budget BYTES   -q")
 )]
@@ -81,6 +81,9 @@ enum Action {
         /// Creator shown by plugin browsers. Stored in mud.toml
         #[arg(long)]
         vendor: Option<String>,
+        /// Add a GitHub Actions workflow for mud build --all
+        #[arg(long)]
+        ci: bool,
     },
     /// Create a bare processor (.mud) or editable native view (.mudx)
     New {
@@ -94,14 +97,10 @@ enum Action {
         #[arg(long, conflicts_with_all = ["code","transport"])]
         library: bool,
     },
-    /// Read one topic. Use guide topics for chapters or guide book --json --full to export
-    #[command(visible_alias = "guide")]
-    Skill { topic: Option<String> },
-    /// Read a command's help or search its output paths, e.g. describe compare gain
-    Describe {
-        command: String,
-        /// A path fragment, or 'fields' for top-level results
-        field: Option<String>,
+    /// Search tools and skill references, or find result paths with mud find spectrum phase
+    Find {
+        #[arg(required = true)]
+        words: Vec<String>,
     },
     /// Install native plugin build dependencies in the MUD cache
     Setup,
@@ -162,6 +161,12 @@ enum Action {
     /// Build VST3 and standalone, plus AU on macOS
     Build {
         file: PathBuf,
+        /// Build both Apple Silicon and Intel slices on macOS
+        #[arg(long)]
+        universal: bool,
+        /// Build the pushed commit on macOS, Windows and Linux via GitHub Actions
+        #[arg(long, conflicts_with = "universal")]
+        all: bool,
         #[arg(long, default_value = "dist")]
         out: PathBuf,
     },
@@ -217,7 +222,7 @@ enum Action {
         #[command(flatten)]
         replay: product::Replay,
     },
-    /// Measure gain, phase and distortion across tones, levels and parameter values
+    /// Measure gain, phase, distortion and dynamics across tones and levels
     Probe(experiments::Probe),
     /// Compare parameter combinations in one native run
     Sweep(experiments::Sweep),
@@ -235,9 +240,12 @@ enum Action {
     Audition(Render),
     /// Extract and measure a time and frequency region of stereo audio
     Focus(listening::Focus),
-    /// Report echo timing, stereo peaks and energy decay in a WAV capture
+    /// Measure echo timing and room reverberation time (--rt60)
     Decay {
         file: PathBuf,
+        /// Fit broadband and octave RT60 and measure L/R arrival in an impulse recording
+        #[arg(long, conflicts_with = "period_ms")]
+        rt60: bool,
         /// Analyze each successive interval, e.g. 410 for a 410 ms delay
         #[arg(long)]
         period_ms: Option<f64>,
@@ -324,7 +332,7 @@ enum Action {
         #[arg(long, visible_alias = "image")]
         plot: Option<PathBuf>,
     },
-    /// THD, THD+N and partials of a steady sinusoid
+    /// Measure harmonic distortion (THD, THD+N) and partials of a steady tone
     Harmonics {
         file: PathBuf,
         #[arg(long, default_value_t = 1000.)]
@@ -376,7 +384,7 @@ enum Action {
         #[arg(long, value_name = "WAV")]
         out: Option<PathBuf>,
     },
-    /// Measure callback distribution and compile time
+    /// Measure callback times, CPU budget and compile time
     Bench {
         file: PathBuf,
         /// Simulate host tempo in quarter notes per minute. Unset uses the processor fallback
@@ -761,12 +769,14 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             code,
             vendor,
             kind,
+            ci,
         } => project::init(
             dir,
             name.as_deref(),
             code.as_deref(),
             vendor.as_deref(),
             *kind,
+            *ci,
         )?,
         New {
             file,
@@ -774,19 +784,16 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             transport,
             library,
         } => project::new_file(file, code.as_deref(), *transport, *library)?,
-        Skill { topic } => query::skill(topic.as_deref())?,
-        Describe {
-            command,
-            field: Some(term),
-        } => describe::selectors(command, term)?,
-        Describe {
-            command,
-            field: None,
-        } => describe::describe(command)?,
+        Find { words } => find::run(words)?,
         Update { check } => update::run(*check)?,
         SelfInstall { prefix } => install::install(prefix)?,
         Setup => {
-            toolchain::Tools::setup()?;
+            if cfg!(target_os = "macos") {
+                toolchain::Tools::setup()?;
+            } else {
+                product::command_output(std::process::Command::new("cmake").arg("--version"))?;
+                toolchain::juce()?;
+            }
             json!({"message":"Native build dependencies ready. Run mud build FILE."})
         }
         Check { file, others } if others.is_empty() => {
@@ -843,11 +850,23 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
         Portable { file, out } => {
             portable::export(&compiler::compile(file)?, out, &project::vendor(file)?)?
         }
-        Build { file, out } if !cfg!(target_os = "macos") => {
-            portable::build(&compiler::compile(file)?, out, &project::vendor(file)?)?
-        }
-        Build { file, out } => {
-            product::build(&compiler::compile(file)?, out, &project::vendor(file)?)?
+        Build {
+            file,
+            out,
+            universal,
+            all,
+        } => {
+            let c = compiler::compile(file)?;
+            let vendor = project::vendor(file)?;
+            if *all {
+                portable::check(&c)?;
+                desktop::build(file, out, &c.name)?
+            } else if cfg!(target_os = "macos") {
+                product::build(&c, out, &vendor, *universal)?
+            } else {
+                ensure!(!universal, "--universal requires macOS");
+                portable::build(&c, out, &vendor)?
+            }
         }
         Rehearse {
             file,
@@ -869,7 +888,7 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
                 );
             }
             if *build {
-                product::build(&c, &options.out, &vendor)?;
+                product::build(&c, &options.out, &vendor, false)?;
             }
             let mut report = rehearsal::run(&c, options, &vendor)?;
             if let Some(path) = movie {
@@ -945,10 +964,14 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             file,
             plot,
             period_ms,
+            rt60,
             start_ms,
         } => {
             let a = Audio::read(file)?;
             let mut v = decay::measure(&a)?;
+            if *rt60 {
+                v["rt60"] = lab::room_decay(&a.left, &a.right, a.rate)?;
+            }
             if let Some(duration) = period_ms {
                 decay::periods(&a, *duration, *start_ms, &mut v)?;
             }
@@ -1256,10 +1279,15 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
         } => verify::bench(file, *rate, *block, *iterations, set, *automate, *bpm)?,
         Doctor => {
             let tools = sdk::toolchain()?;
+            let formats = match std::env::consts::OS {
+                "macos" => vec!["AUv2", "VST3", "standalone", "WebAudio"],
+                "linux" => vec!["VST3", "standalone", "WebAudio"],
+                _ => vec!["VST3", "standalone"],
+            };
             json!({"version":env!("CARGO_PKG_VERSION"),"arch":std::env::consts::ARCH,
                 "native":std::process::Command::new("clang++").arg("--version").output().is_ok_and(|o|o.status.success()),
                 "plugin_deps":toolchain::ready(&tools),
-                "lsp":true,"editor":"native MUDX, optional HTML (WebKit on macOS)","audio":"mono or stereo WAV, 8–192 kHz","formats":["AUv2","VST3","standalone","WebAudio"]})
+                "lsp":true,"editor":"native MUDX, optional HTML (WebKit on macOS)","audio":"mono or stereo WAV, 8–192 kHz","formats":formats})
         }
         Serve | Lsp => bail!("a protocol cannot start another server"),
     };

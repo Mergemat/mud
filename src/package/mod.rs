@@ -146,6 +146,7 @@ fn sign_and_publish(
     meta: &Value,
     out: &Path,
     log: &Log,
+    universal: bool,
 ) -> Result<()> {
     let name = meta["name"].as_str().context("Missing product name")?;
     let code = meta["code"].as_str().context("Missing product code")?;
@@ -179,6 +180,20 @@ fn sign_and_publish(
         let bundle = stage.path().join(&filename);
         log.run(Command::new("ditto").arg(source).arg(&bundle))?;
         verify_vendor(&bundle, name, vendor, code)?;
+        if universal {
+            let output = command_output(
+                Command::new("lipo")
+                    .arg("-archs")
+                    .arg(bundle.join("Contents/MacOS").join(name)),
+            )?;
+            let slices = std::str::from_utf8(&output.stdout)?;
+            ensure!(
+                ["arm64", "x86_64"]
+                    .iter()
+                    .all(|arch| slices.split_whitespace().any(|s| s == *arch)),
+                "Expected a universal Mac binary for {filename}, got {slices}"
+            );
+        }
         let record = bundle.join(RECEIPT);
         fs::create_dir_all(record.parent().unwrap())?;
         fs::write(record, serde_json::to_vec(&identity)?)?;
@@ -223,7 +238,7 @@ fn sign_and_publish(
 }
 // Use temporary files for the probe streams so a large scene or report cannot
 // block either process on an unread pipe. Kill a hung validator on timeout.
-fn request(cmd: &mut Command, bytes: &[u8], timeout: u64) -> Result<Output> {
+pub(crate) fn request(cmd: &mut Command, bytes: &[u8], timeout: u64) -> Result<Output> {
     let input = tempfile::NamedTempFile::new()?;
     fs::write(input.path(), bytes)?;
     let out = tempfile::NamedTempFile::new()?;
@@ -300,7 +315,7 @@ fn shaders(src: &Path, build: &Path, log: &Log, meta: &Value) -> Result<bool> {
     }
     Ok(!seen.is_empty())
 }
-pub fn build(gen_dir: &Path, name: &str, code: &str, out: &Path) -> Result<()> {
+pub fn build(gen_dir: &Path, name: &str, code: &str, out: &Path, universal: bool) -> Result<()> {
     let t = Tools::setup()?;
     let resources = Resources::native(name, code)?;
     let host = resources.file("host").canonicalize()?;
@@ -316,7 +331,7 @@ pub fn build(gen_dir: &Path, name: &str, code: &str, out: &Path) -> Result<()> {
     let log = Log::new(base.join("build.log"))?;
     let shader = shaders(&host, &base, &log, &meta)?;
     let (config, objects) = cache::prepare(&t, &log)?;
-    let options = [
+    let mut options = vec![
         format!("-DJUCE_DIR={}", config.display()),
         format!("-DMUD_SHARED={}", objects.display()),
         format!("-DMUD_CLI={}", env::current_exe()?.display()),
@@ -331,6 +346,9 @@ pub fn build(gen_dir: &Path, name: &str, code: &str, out: &Path) -> Result<()> {
         format!("-DMUD_CODE={code}"),
         format!("-DMUD_VENDOR:STRING={vendor}"),
     ];
+    if universal {
+        options.push("-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64".into());
+    }
     let stamp = sha(format!("{options:?}{}", checksum(&host.join("CMakeLists.txt"))?).as_bytes());
     let build = base.join(&stamp[..20]);
     let generated = build.join("generated");
@@ -351,5 +369,5 @@ pub fn build(gen_dir: &Path, name: &str, code: &str, out: &Path) -> Result<()> {
         "--parallel",
         &jobs(),
     ]))?;
-    sign_and_publish(&t, &build, gen_dir, &meta, out, &log)
+    sign_and_publish(&t, &build, gen_dir, &meta, out, &log, universal)
 }

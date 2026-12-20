@@ -181,12 +181,7 @@ fn init_creates_a_local_workflow_with_the_bare_new_processor() {
     );
     ok(&d, &["check", "Sound.mud"]);
     assert_eq!(ok(&d, &["inspect", "Sound.mud"])["code"], "Sc23");
-    assert_eq!(
-        plain(&d, &["skill", "list"]),
-        plain(&d, &["guide", "topics"])
-    );
-    assert!(plain(&d, &["guide", "init"]).contains("mud init Glow"));
-    assert!(plain(&d, &["describe", "init"]).contains("mud.toml"));
+    assert!(plain(&d, &["find", "init"]).contains("mud init"));
 }
 
 #[test]
@@ -232,12 +227,23 @@ fn starter_and_inspector_bind_values_without_artwork() {
                 .any(|n| n["type"] == "Value" && n["bind"] == "amount")
         );
     }
-    for topic in ["view", "MUDX", "components", "imports", "style", "headless"] {
-        let help = plain(d, &["guide", topic]);
-        assert!(!help.contains("Dial") && !help.contains('#'), "{topic}");
+    let views = include_str!("../guide/views.md");
+    for topic in [
+        "View",
+        "MUDX",
+        "Components",
+        "Imports",
+        "Style",
+        "Headless controls",
+    ] {
+        let (_, section) = views.split_once(&format!("## {topic}\n")).unwrap();
+        let body = section.split("\n## ").next().unwrap();
+        assert!(
+            !body.contains("Dial") && !body.replace(".md#", "").contains('#'),
+            "{topic}"
+        );
     }
-    assert!(plain(d, &["guide", "css"]).contains("className"));
-    assert!(plain(d, &["guide", "dial"]).contains("import { Dial }"));
+    assert!(views.contains("className") && views.contains("import { Dial }"));
 }
 
 #[test]
@@ -273,7 +279,7 @@ fn vendor_is_local_to_the_entry_and_separate_from_processor_identity() {
     assert_eq!(meta["vendor"], "Other");
     assert_eq!(meta["code"], "Glo1");
     assert_eq!(meta["kernel_hash"], initial["kernel_hash"]);
-    assert!(plain(root, &["guide", "vendor"]).contains("mud.toml"));
+    assert!(plain(root, &["init", "--help"]).contains("--vendor"));
 }
 
 #[test]
@@ -441,14 +447,14 @@ fn codes_are_fresh_for_new_projects_and_stable_after_creation() {
 fn result_path_lookup_is_offline_bounded_and_returns_usable_selectors() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
-    let r = ok(d, &["describe", "compare", "bands.gain-db"]);
+    let r = ok(d, &["find", "compare", "bands.gain-db"]);
     assert_eq!(
         r["matches"][0],
         json!({"path":"bands.gain_db","type":"number[]","example":"--bands"})
     );
-    let text = plain(d, &["describe", "spectrogram", "points.time_s"]);
+    let text = plain(d, &["find", "spectrogram", "points.time_s"]);
     assert!(text.contains("points.time_s  number[]  --at --hz"));
-    let r = ok(d, &["describe", "analyze", "fields", "--full"]);
+    let r = ok(d, &["find", "analyze", "fields", "--full"]);
     assert!(
         r["matches"]
             .as_array()
@@ -456,20 +462,20 @@ fn result_path_lookup_is_offline_bounded_and_returns_usable_selectors() {
             .iter()
             .all(|v| !v["path"].as_str().unwrap().contains('.'))
     );
-    let r = ok(d, &["describe", "compare", "db", "--budget", "512"]);
+    let r = ok(d, &["find", "compare", "db", "--budget", "512"]);
     assert_eq!(r["truncated"], true);
     assert!(r["matches"].as_array().unwrap().len() >= 2);
-    assert!(plain(d, &["describe", "compare", "db", "--budget", "192"]).len() <= 192);
-    let stereo = ok(d, &["describe", "spectrum", "points.rl_phase_deg"]);
+    assert!(plain(d, &["find", "compare", "db", "--budget", "192"]).len() <= 192);
+    let stereo = ok(d, &["find", "spectrum", "points.rl_phase_deg"]);
     assert_eq!(stereo["matches"][0]["example"], "--channel stereo --hz");
-    let r = ok(d, &["describe", "analyze", "unknown_field"]);
+    let r = ok(d, &["find", "analyze", "unknown_field"]);
     assert_eq!(r["count"], 0);
-    fail(d, &["describe", "unknown_cmd", "field"]);
+    assert_eq!(ok(d, &["find", "unknown_cmd", "xyzzyzzz"])["count"], 0);
     assert_eq!(fs::read_dir(d).unwrap().count(), 0);
     let r = ok(
         d,
         &[
-            "describe",
+            "find",
             "spectrum",
             "points.dbfs",
             "--fields",
@@ -1088,17 +1094,6 @@ fn small_queries_expose_help_and_keep_json_opt_in() {
     fs::write(d.join("P.mud"), PLUGIN).unwrap();
     assert!(plain(d, &["check", "P.mud"]).is_empty());
     assert!(plain(d, &["inspect", "P.mud"]).contains("latency 256"));
-    for topic in ["syntax", "dsp", "spectral", "ui", "audio", "host", "agent"] {
-        let text = plain(d, &["guide", topic]);
-        assert!(!text.starts_with('{') && !text.contains('…'));
-        assert_eq!(text, plain(d, &["skill", topic]));
-    }
-    let example = ok(d, &["guide", "spectral"])["example"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    fs::write(d.join("Example.mud"), example).unwrap();
-    ok(d, &["check", "Example.mud"]);
     for name in [
         "probe",
         "sweep",
@@ -1112,7 +1107,7 @@ fn small_queries_expose_help_and_keep_json_opt_in() {
         "response",
         "harmonics",
         "audition",
-        "guide",
+        "find",
         "build",
         "snapshot",
         "render",
@@ -1124,13 +1119,8 @@ fn small_queries_expose_help_and_keep_json_opt_in() {
         "new",
         "edit",
     ] {
-        let text = plain(d, &["describe", name]);
-        assert!(
-            text.contains(&format!("mud {name}")) && !text.contains('…'),
-            "{text}"
-        );
-        let v = ok(d, &["describe", name]);
-        assert_eq!(v["text"], text.trim());
+        let text = plain(d, &[name, "--help"]);
+        assert!(text.contains(&format!("mud {name}")), "{text}");
     }
     assert_eq!(
         ok(d, &["references", "P.mud", "frequency"])["dependents"],
@@ -1144,7 +1134,7 @@ fn small_queries_expose_help_and_keep_json_opt_in() {
     assert_eq!(r["before"], "amt");
     assert_eq!(fs::read_to_string(d.join("P.mud")).unwrap(), PLUGIN);
     assert!(plain(d, &["inspect", "P.mud", "mask", "-q"]).is_empty());
-    fail(d, &["describe", "made-up"]);
+    assert_eq!(ok(d, &["find", "xyzzyzzz"])["count"], 0);
     let err = fail(d, &["inspect", "P.mud", "--fields", "params.0.smooth"]);
     assert!(err["message"].as_str().unwrap().contains("smooth_ms"));
 }
@@ -1759,10 +1749,6 @@ fn echo_spacing_and_decay_from_rendered_impulse() {
     );
     assert_eq!(picked["first_ms_channel_db"], short["first_ms_channel_db"]);
     assert!(plain(d, &["decay", "ir.wav"]).len() <= 1024);
-    assert_eq!(
-        plain(d, &["describe", "spectral"]),
-        plain(d, &["guide", "spectral"])
-    );
     assert!(
         fail(d, &["validate", "E.mud"])["message"]
             .as_str()
@@ -2506,91 +2492,6 @@ fn compact_snapshot_preserves_css_size_and_can_skip_image_io() {
         &["snapshot", "Fx.mud", "--no-image", "--out", "unused.png"],
     );
     assert!(!d.join("unused.png").exists());
-}
-
-#[test]
-fn published_guide_matches_every_individual_lookup() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let export = ok(root, &["guide", "book", "--full"]);
-    let mut names = std::collections::HashSet::new();
-    for chapter in export["chapters"].as_array().unwrap() {
-        let index = format!("{}-topics", chapter["id"].as_str().unwrap());
-        let list = plain(root, &["guide", &index]);
-        assert!(list.len() < 1024 && !list.contains('…'));
-        for topic in chapter["sections"].as_array().unwrap() {
-            let command = topic["command"].as_str().unwrap();
-            assert!(names.insert(command), "{command}");
-            let args = command
-                .strip_prefix("mud ")
-                .unwrap()
-                .split_whitespace()
-                .collect::<Vec<_>>();
-            let answer = plain(root, &args);
-            assert_eq!(
-                answer.trim(),
-                topic["text"].as_str().unwrap().trim(),
-                "{command}"
-            );
-            assert!(answer.len() <= 1024, "{command}");
-        }
-    }
-    assert!(names.contains("mud guide meter") && names.contains("mud describe render"));
-    assert!(plain(root, &["guide", "book"]).len() < 512);
-}
-
-#[test]
-fn installed_guide_answers_without_opening_pages_or_generated_code() {
-    let tmp = tempfile::tempdir().unwrap();
-    let d = tmp.path();
-    for (term, answer) in [
-        ("MUD.onSpectrum", "2,049 bins"),
-        ("meter", "source={analysis.level}"),
-        ("html-meters", "MUD.onSpectrum"),
-        ("scope", "spectrum(input)"),
-        ("analysis", "lufs"),
-        ("air", "--bands"),
-        ("tests", "--case"),
-        ("MUD.set", "clamps"),
-        ("knob", "bind={params.drive}"),
-        ("MUD.drag", "double-click"),
-        ("MUDPlayer", "p.select"),
-        ("bridge", "MUD.d.ts"),
-        ("outside_db", "Hann"),
-        ("mono", "worst_mono"),
-        ("export", "Blob"),
-        ("pointer", "PointerEvent"),
-        ("MUD.values", "same live object"),
-        ("side_peak", "1.77:width=0"),
-        ("preset", "bank.json"),
-        ("attack", "--window"),
-        ("volume", "mute"),
-        ("bpm", "quarter-note"),
-        ("loudness", "lufs"),
-        ("response", "group_delay_samples"),
-        ("inspect", "mud inspect FILE"),
-        ("feedback", "write(memory"),
-        ("truepeak", "true_peak_dbtp"),
-        ("highpass", "output = high;"),
-        ("WebGL", "WebGL"),
-        ("impulse", "pink"),
-        ("reset", "clears delay memory"),
-        ("Hz", "cycles"),
-        ("onAudio", "4,096-sample"),
-        ("history", "advanceFrames"),
-        ("delay", "buffer memory"),
-        ("spread", "8448"),
-        ("oversampling", "oversample 4"),
-    ] {
-        let text = plain(d, &["guide", term]);
-        assert!(text.contains(answer), "{term}: {text}");
-        let obj = ok(d, &["guide", term]);
-        assert_eq!(text.trim(), obj["text"].as_str().unwrap().trim());
-        assert!(obj.get("truncated").is_none());
-    }
-    assert!(plain(d, &["describe", "ui"]).contains("--out"));
-    fail(d, &["guide", "not-a-mud-question"]);
-    assert_eq!(fs::read_dir(d).unwrap().count(), 0);
 }
 
 #[test]
@@ -3499,4 +3400,117 @@ fn scalar_readouts_preserve_both_channels_and_support_dynamic_quality() {
     );
     assert!((result["script"][0].as_f64().unwrap() - 0.71).abs() < 1e-5);
     assert_eq!(result["script"][1], 0.25);
+}
+
+#[test]
+fn skill_gain_assertion_detects_a_broken_control() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    ok(root, &["init", "Orbit"]);
+    let project = root.join("Orbit");
+    let suite = include_str!("../guide/SKILL.md")
+        .split("```json\n")
+        .skip(1)
+        .map(|block| block.split_once("```").unwrap().0)
+        .find(|body| body.contains("half-level"))
+        .unwrap();
+    fs::write(project.join("Sound.test.json"), suite).unwrap();
+    let args = ["test", "Sound.mud", "--case", "half-level"];
+    ok(&project, &args);
+    let entry = project.join("Sound.mud");
+    let source = fs::read_to_string(&entry).unwrap();
+    fs::write(entry, source.replace("input * amount", "input")).unwrap();
+    let error = fail(&project, &args);
+    assert!(
+        error["message"].as_str().unwrap().contains("gain_db"),
+        "{error}"
+    );
+}
+
+#[test]
+fn find_searches_commands_and_skill_references_offline() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    for (phrase, hit) in [
+        ("room reverb", "mud decay"),
+        ("reverberation time", "--rt60"),
+        ("stereo phase", "mud spectrum"),
+        ("shader", "views.md  Shader"),
+        ("delay", "language.md  Delay buffer"),
+        ("pitch", "language.md  Pitch tracking"),
+        ("harmonic distortion", "mud harmonics"),
+        ("cpu", "mud bench"),
+        ("clicks", "audio.md  Edges"),
+    ] {
+        let text = plain(d, &["find", phrase]);
+        assert!(text.contains(hit), "{phrase} -> {text}");
+        assert!(text.len() < 1024);
+        let mut args = vec!["find"];
+        args.extend(phrase.split_whitespace());
+        assert_eq!(plain(d, &args), text);
+        assert!(ok(d, &args)["matches"].as_array().unwrap().len() <= 5);
+    }
+    let help = plain(d, &["--help"]);
+    for old in ["guide", "describe", "skill"] {
+        assert!(!help.split_whitespace().any(|s| s == old));
+        assert!(!invoke(d, &[old]).status.success());
+    }
+    assert_eq!(fs::read_dir(d).unwrap().count(), 0);
+}
+
+#[test]
+fn measured_room_impulse_has_independent_arrivals_and_projectable_fits() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let mut writer = hound::WavWriter::create(
+        d.join("room.wav"),
+        hound::WavSpec {
+            channels: 2,
+            sample_rate: 16000,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        },
+    )
+    .unwrap();
+    for i in 0..16000 {
+        for (arrival, sign) in [(80, 1.), (128, -1.)] {
+            let x = if i < arrival {
+                0.
+            } else {
+                sign * 10f32.powf(-3. * (i - arrival) as f32 / 8000.)
+            };
+            writer.write_sample(x).unwrap();
+        }
+    }
+    writer.finalize().unwrap();
+    let args = ["decay", "room.wav", "--rt60"];
+    let result = ok(d, &args);
+    assert_eq!(result["rt60"]["left"]["ms"], 5.);
+    assert_eq!(result["rt60"]["right"]["ms"], 8.);
+    assert!((result["rt60"]["broadband"]["t30_seconds"].as_f64().unwrap() - 0.5).abs() < 0.0001);
+    assert!(result.get("events").is_none());
+    assert!(plain(d, &args).contains("Broadband"));
+    let fields = ok(
+        d,
+        &[
+            "decay",
+            "room.wav",
+            "--rt60",
+            "--fields",
+            "rt60.bands.hz,rt60.bands.t30_r_squared",
+        ],
+    );
+    assert_eq!(
+        fields["rt60.bands.hz"],
+        json!([63, 125, 250, 500, 1000, 2000, 4000])
+    );
+    assert_eq!(
+        fields["rt60.bands.t30_r_squared"].as_array().unwrap().len(),
+        7
+    );
+    let full = ok(d, &["decay", "room.wav", "--rt60", "--full"]);
+    assert!(full["crossings"].is_object());
+    assert!(full["rt60"]["bands"][0].get("t30_r_squared").is_some());
+    assert!(plain(d, &["find", "decay", "rt60"]).contains("--rt60"));
+    fail(d, &["decay", "room.wav", "--rt60", "--period-ms", "50"]);
 }

@@ -1,6 +1,6 @@
 [package]
 name = "mud-lang"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Audio plugin framework and CLI for coding agents to build, audition and test native VST3 and Audio Unit effects and instruments"
 homepage = "https://mud.omarov.sh/"

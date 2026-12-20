@@ -6,9 +6,9 @@
 
 `mud init` connects both files. Drag vertically to edit `params.amount`. For a bare processor, run `mud new View.mudx`, change both bindings to your parameter ID and add `view "View.mudx";` inside the plugin.
 
-Use `mud guide headless` for gestures, `mud guide style` for appearance, `mud guide canvas` for drawing, `mud guide "signals UI"` for measurements and `mud guide shader` for GPU layers.
+Use [Headless controls](views.md#headless-controls) for gestures, [Style](views.md#style) for appearance, [Canvas](views.md#canvas) for drawing, [Signals UI](views.md#signals-ui) for measurements and [Shader](views.md#shader) for GPU layers.
 
-Run `mud check Name.mud`. Preview with `mud snapshot Name.mud --time 1.25`. For actual AU and VST3 images run `mud build Name.mud` then `mud validate Name.mud --editor --capture out/native`. For an explicit HTML view see `mud guide API`.
+Run `mud check Name.mud`. Preview with `mud snapshot Name.mud --time 1.25`. For actual AU and VST3 images run `mud build Name.mud` then `mud validate Name.mud --editor --capture out/native`. For an explicit HTML view see [API](html.md#api).
 
 ## MUDX
 
@@ -16,7 +16,7 @@ Run `mud check Name.mud`. Preview with `mud snapshot Name.mud --time 1.25`. For 
 
 `bind={params.amount}` connects a gesture to the processor. A Value with the same binding follows edits and host automation. A Canvas can read the parameter using `c.normalized(c.param)`. Set `source={analysis.name}` for a measured signal.
 
-Use `mud guide style` for appearance, `mud guide headless` for input and `mud guide components` for reuse. Run `mud ui Sound.mud --out MUD.d.ts` for the project's types.
+Use [Style](views.md#style) for appearance, [Headless controls](views.md#headless-controls) for input and [Components](views.md#components) for reuse. Run `mud ui Sound.mud --out MUD.d.ts` for the project's types.
 
 ## Style
 
@@ -25,7 +25,7 @@ Edit `View.mudx`. Gesture regions handle input. Edit their children to change wh
 - Panel uses `background`. Text and Value accept `fontFamily`, `fontSize`, `weight`, `align` and `color`.
 - Shapes accept `fill`, `endColor`, `stroke` and `strokeWidth`.
 - For local CSS, add `import "./Style.css";` and set `className="name"` on the layer. Define `.name` in that file. Use `font-size`, `font-weight`, `text-align` and `stroke-width` in CSS. Explicit props override class rules. Inline `style` takes precedence.
-- For drawing code, edit the Canvas `onDraw` function or the file referenced by Shader `src`. See `mud guide canvas` and `mud guide shader`.
+- For drawing code, edit the Canvas `onDraw` function or the file referenced by Shader `src`. See [Canvas](views.md#canvas) and [Shader](views.md#shader).
 
 ## Headless controls
 
@@ -39,7 +39,7 @@ MUDX regions handle gestures, keyboard and accessibility. Children draw the artw
 
 Read `c.normalized(c.param)` in `function paint(c: Canvas2D)`. Drag Knob vertically. Slider follows the pointer horizontally or with `orientation="vertical"`. XYPad takes `bindX={params.drive} bindY={params.mix}`. Shift gives finer steps. Enter edits a number. Double-click resets.
 
-Toggle switches endpoints. Select opens a Choice menu. Both take `bind`. Button takes one of `action="undo"`, `label="High" bind={params.quality} value={4}` or `label="Invert" onClick={invert}`. A click handler uses Canvas2D and can edit parameters with `c.set`. Supply `id="invert"` for native rehearsal. See `mud guide Canvas` and `mud guide Actions`.
+Toggle switches endpoints. Select opens a Choice menu. Both take `bind`. Button takes one of `action="undo"`, `label="High" bind={params.quality} value={4}` or `label="Invert" onClick={invert}`. A click handler uses Canvas2D and can edit parameters with `c.set`. Supply `id="invert"` for native rehearsal. See [Canvas](views.md#canvas) and [Actions](views.md#actions).
 
 ## Components
 
@@ -51,11 +51,11 @@ function Reading({ p, w, h }: { p: Param; w: number; h: number }) {
 }
 ```
 
-Use `<Reading p={params.amount} w={100} h={24} />` inside a Panel. Props accept number, string, Param, Analysis or Signal. Use static literals or references. Pass named Canvas handlers. No hooks or inline expressions. See `mud guide imports` for sharing components and `mud guide style` for appearance.
+Use `<Reading p={params.amount} w={100} h={24} />` inside a Panel. Props accept number, string, Param, Analysis or Signal. Use static literals or references. Pass named Canvas handlers. No hooks or inline expressions. See [Imports](views.md#imports) for sharing components and [Style](views.md#style) for appearance.
 
 ## Imports
 
-In `Reading.mudx` add `export` to the function from `mud guide components`. In `View.mudx` use `import { Reading } from "./Reading.mudx";`. An alias uses `import { Reading as Display } from "./Reading.mudx";`. A default export uses `export default function Reading(...)` and `import Reading from "./Reading.mudx";`.
+In `Reading.mudx` add `export` to the function from [Components](views.md#components). In `View.mudx` use `import { Reading } from "./Reading.mudx";`. An alias uses `import { Reading as Display } from "./Reading.mudx";`. A default export uses `export default function Reading(...)` and `import Reading from "./Reading.mudx";`.
 
 Named Canvas callbacks can also be exported. Each file owns its state and CSS. Paths resolve beside the importing file and stay inside the entry view folder. Use explicit extensions. Use `mud new Library.mudx --library` to copy `mud/ui`. No external packages or cycles. Check the full graph with `mud check Sound.mud`.
 
@@ -76,7 +76,7 @@ Set `color` for the pointer and arc, `stroke` for the track and `strokeWidth` fo
 
 ## Meter
 
-Pair this `View.mudx` with `mud guide knob-and-meter`. The optional `Dial` writes the gain parameter and `Readout` displays the peak MUD measures in dBFS.
+Pair this `View.mudx` with [Knob and meter](start.md#knob-and-meter). The optional `Dial` writes the gain parameter and `Readout` displays the peak MUD measures in dBFS.
 
 ```mudx
 import { Dial } from "mud/ui";
@@ -91,7 +91,7 @@ export default function View() {
 }
 ```
 
-For a meter with your own geometry use `mud guide signal`. For input and output spectra use `mud guide signals-ui`. Check the panel with `mud snapshot Level.mud --time 1`.
+For a meter with your own geometry use [Signal drawing](views.md#signal-drawing). For input and output spectra use [Signals UI](views.md#signals-ui). Check the panel with `mud snapshot Level.mud --time 1`.
 
 ## Signals UI
 
@@ -117,11 +117,11 @@ Use `<Canvas width={360} height={150} source={analysis.after} onDraw={paint} />`
 
 ## Assets
 
-Place `<Image src="./Bands.png" width={160} height={90} fit="contain" />` or `<Mesh src="./Model.obj" width={200} height={200} rotateX={0.3} rotateYSlot={0} perspective={0.55} color="#66bfff" />` inside the Panel. Local assets resolve beside the defining module and embed at build time. Write radians to slot 0 with `c.uniform(0,c.time)` in a Canvas onFrame handler to rotate the mesh. Mesh uses projected triangles and depth buffering. For custom materials, simulations or texture sampling see `mud guide Shader` and `mud guide Shader feedback`.
+Place `<Image src="./Bands.png" width={160} height={90} fit="contain" />` or `<Mesh src="./Model.obj" width={200} height={200} rotateX={0.3} rotateYSlot={0} perspective={0.55} color="#66bfff" />` inside the Panel. Local assets resolve beside the defining module and embed at build time. Write radians to slot 0 with `c.uniform(0,c.time)` in a Canvas onFrame handler to rotate the mesh. Mesh uses projected triangles and depth buffering. For custom materials, simulations or texture sampling see [Shader](views.md#shader) and [Shader feedback](views.md#shader-feedback).
 
 ## Actions
 
-Wrap your own button art in Action. Use saveA, saveB, recallA, recallB, undo or redo. Native sample controls use `sampleOpen`, `sampleClear` and `<Text status="sample">Open sample</Text>`. See `mud guide sampleAt`.
+Wrap your own button art in Action. Use saveA, saveB, recallA, recallB, undo or redo. Native sample controls use `sampleOpen`, `sampleClear` and `<Text status="sample">Open sample</Text>`. See [Sample files](language.md#sample-files).
 
 ```mudx
 <Action action="recallA" width={60} height={34}>
@@ -129,7 +129,7 @@ Wrap your own button art in Action. Use saveA, saveB, recallA, recallB, undo or 
 </Action>
 ```
 
-These are editor operations. They edit the same host parameters as dials. Host automation never creates undo steps. A/B and bounded undo history are stored per native plugin instance in session state. The web preview keeps them for the page lifetime. Use `mud guide quality` for selectable oversampling.
+These are editor operations. They edit the same host parameters as dials. Host automation never creates undo steps. A/B and bounded undo history are stored per native plugin instance in session state. The web preview keeps them for the page lifetime. Use [Oversampling](language.md#oversampling) for selectable oversampling.
 
 ## Preset bank
 
@@ -152,7 +152,7 @@ function paint(c: Canvas2D) {
 }
 ```
 
-Inside Panel use `<Canvas width={400} height={200} label="Mix" onDraw={paint} onPointerMove={move} onPointerDown={move}/>`. onDraw reads state. onFrame updates it using c.dt in seconds. onPointerUp, onDoubleClick, onWheel and onKeyDown also accept named callbacks. Use numbers, fixed Float32Array buffers, Math, braced if, constant for loops and semicolons. Run `mud ui Name.mud --out MUD.d.ts` for the complete Canvas2D API. See `mud guide rehearse` for live tests.
+Inside Panel use `<Canvas width={400} height={200} label="Mix" onDraw={paint} onPointerMove={move} onPointerDown={move}/>`. onDraw reads state. onFrame updates it using c.dt in seconds. onPointerUp, onDoubleClick, onWheel and onKeyDown also accept named callbacks. Use numbers, fixed Float32Array buffers, Math, braced if, constant for loops and semicolons. Run `mud ui Name.mud --out MUD.d.ts` for the complete Canvas2D API. See [Rehearse](products.md#rehearse) for live tests.
 
 ## Canvas brushes
 
@@ -176,7 +176,7 @@ fn mud(uv: vec2f) -> vec4f {
 }
 ```
 
-UV starts top left. Return straight RGBA. Read u.resolution, u.time (s), u.rate, u.live, normalized u.params[i] and u.input[i], u.output[i], u.delta[i] in dB (bins 0..2048). Targets Metal, WebGPU and optional Vulkan. Web previews show fill for .metal or missing WebGPU. Verify Metal with `mud rehearse FILE --build --capture out/take`. See `mud guide Shader feedback`.
+UV starts top left. Return straight RGBA. Read u.resolution, u.time (s), u.rate, u.live, normalized u.params[i] and u.input[i], u.output[i], u.delta[i] in dB (bins 0..2048). Targets Metal, WebGPU and optional Vulkan. Web previews show fill for .metal or missing WebGPU. Verify Metal with `mud rehearse FILE --build --capture out/take`. See [Shader feedback](views.md#shader-feedback).
 
 ## Shader feedback
 

@@ -10,7 +10,7 @@ From the expanded MUD folder run the following in a shell.
 ```sh
 export PATH="$PWD/bin:$PATH"
 mud doctor
-mud guide syntax
+mud find process
 ```
 
 Use `mud setup` if the native build tools are missing. The first setup

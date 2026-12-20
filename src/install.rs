@@ -1,6 +1,6 @@
 //! Publish the running executable and its embedded manual as one reversible update.
 use crate::{
-    guide,
+    find,
     toolchain::{checksum, sha},
 };
 use anyhow::{Context, Result, ensure};
@@ -12,6 +12,11 @@ use std::{
     process::Command,
 };
 
+fn executable(prefix: &Path) -> PathBuf {
+    prefix
+        .join("bin")
+        .join(format!("mud{}", std::env::consts::EXE_SUFFIX))
+}
 const MARK: &str = ".mud-install-v1";
 
 pub fn managed_prefix(exe: &Path) -> Result<&Path> {
@@ -20,7 +25,7 @@ pub fn managed_prefix(exe: &Path) -> Result<&Path> {
         .and_then(Path::parent)
         .context("Missing installation prefix")?;
     ensure!(
-        exe == prefix.join("bin/mud"),
+        exe == executable(prefix),
         "Run the installed bin/mud to update. Rebuild source checkouts with Cargo."
     );
     let receipt = prefix.join("share/doc/mud").join(MARK);
@@ -39,14 +44,14 @@ pub fn managed_prefix(exe: &Path) -> Result<&Path> {
 pub fn install(prefix: &Path) -> Result<Value> {
     let prefix = std::path::absolute(prefix)?;
     publish(&prefix, &std::env::current_exe()?)?;
-    let exe = prefix.join("bin/mud");
+    let exe = executable(&prefix);
     Ok(
         json!({"message":format!("Installed {}",exe.display()),"executable":exe,"manual":prefix.join("share/doc/mud")}),
     )
 }
 fn publish(prefix: &Path, binary: &Path) -> Result<()> {
     let docs = prefix.join("share/doc/mud");
-    let exe = prefix.join("bin/mud");
+    let exe = executable(prefix);
     for dir in [
         prefix,
         exe.parent().unwrap(),
@@ -61,6 +66,8 @@ fn publish(prefix: &Path, binary: &Path) -> Result<()> {
         );
     }
     fs::create_dir_all(prefix)?;
+    #[cfg(windows)]
+    let _guard = crate::toolchain::lock(&prefix.join(".mud-install.lock"))?;
     #[cfg(unix)]
     let _guard = {
         let dir = fs::File::open(prefix)?;
@@ -112,7 +119,7 @@ fn publish(prefix: &Path, binary: &Path) -> Result<()> {
     fs::create_dir(&staged)?;
     fs::copy(binary, temp.join("mud"))?;
     let mut files = BTreeMap::from([("mud", checksum(&temp.join("mud"))?)]);
-    for (name, body) in guide::pages().chain([
+    for (name, body) in find::REFERENCES.iter().copied().chain([
         ("README.md", include_str!("../guide/README.md")),
         ("index.md", include_str!("../guide/index.md")),
         ("SKILL.md", include_str!("../guide/SKILL.md")),

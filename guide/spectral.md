@@ -16,7 +16,7 @@ plugin Shape "Shp7" {
 }
 ```
 
-Each call owns its FFT, inverse and per-bin state. A named stage takes one Float and can read plugin parameters. Use it from process or a helper. MUD aligns dry and wet signal paths and reports total latency. For independent rate, window and overlap menus see `mud guide spectral-quality`. See `mud inspect FILE --fields spectral_stages,latency_samples`.
+Each call owns its FFT, inverse and per-bin state. A named stage takes one Float and can read plugin parameters. Use it from process or a helper. MUD aligns dry and wet signal paths and reports total latency. For independent rate, window and overlap menus see [Hop and latency](spectral.md#hop-and-latency). See `mud inspect FILE --fields spectral_stages,latency_samples`.
 
 ## FFT example
 

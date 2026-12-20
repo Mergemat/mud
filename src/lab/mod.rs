@@ -10,6 +10,7 @@ mod bands;
 mod difference;
 mod dynamics;
 mod focus;
+mod room;
 mod spectral;
 mod temporal;
 mod tones;
@@ -17,6 +18,7 @@ mod tones;
 pub use difference::{DifferenceMap, difference_map, supported_delta};
 pub use dynamics::{compare_window, history_rows, meter_history};
 pub use focus::{Band, compare_bands, focus_stats, isolate};
+pub use room::room_decay;
 pub use spectral::{
     PageScope, STEREO_FIELDS, TimeDetail, TimePage, TimeQuery, WindowSource, response, spectrogram,
     spectrum, stereo_spectrum, time_map, time_map_from,

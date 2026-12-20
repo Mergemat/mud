@@ -66,7 +66,7 @@ plugin Level "LvK1" {
 }
 ```
 
-Save this separate example as `Level.mud` in a new folder. For its view run `mud guide meter`. At +6 dB a −12 dBFS tone reaches −6 dBFS. The parameter also works when the editor is closed.
+Save this separate example as `Level.mud` in a new folder. For its view see [Meter](views.md#meter). At +6 dB a −12 dBFS tone reaches −6 dBFS. The parameter also works when the editor is closed.
 
 ## Build for a DAW
 

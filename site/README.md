@@ -2,7 +2,7 @@
 
 Vite pre-renders the [homepage](pages/Home.tsx) with the installer, three native plugin previews and six
 audio measurements. The site serves setup instructions to agents requesting
-`text/markdown` at the root URL. Run `mud guide topics` for the full manual.
+`text/markdown` at the root URL. The agent entry point is `SKILL.md`.
 
 React renders the page during the Vite build. Three.js supplies the geometry and transforms for the inline WebGL renderer. The HTML also contains the controls, three editor captures and all six analyzer previews. Higher resolution images replace previews after decoding. Hover-capable devices preload paused clips unless reduced motion or data saving is enabled. Only the hovered editor plays.
 

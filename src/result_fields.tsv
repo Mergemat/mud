@@ -63,6 +63,10 @@ compare	text	--match	matched
 compare	text	--plot	plot
 compare	text[]	-	spectral_change.bands.band
 compare	value	-	a.dynamics.first_clip a.dynamics.last_clip b.dynamics.first_clip b.dynamics.last_clip
+decay	object	--rt60	rt60 rt60.left rt60.right rt60.broadband
+decay	object[]	--rt60	rt60.bands
+decay	value	--rt60	rt60.left.frame rt60.left.ms rt60.right.frame rt60.right.ms rt60.broadband.t20_seconds rt60.broadband.t30_seconds rt60.broadband.t20_r_squared rt60.broadband.t30_r_squared
+decay	number[]	--rt60	rt60.bands.hz rt60.bands.t20_seconds rt60.bands.t30_seconds rt60.bands.t20_r_squared rt60.bands.t30_r_squared
 decay	array	-	warnings
 decay	bool	-	silent tail.steady
 decay	bool[]	--period-ms	periods.partial
@@ -201,7 +205,10 @@ spectrogram	object	--page	selection selection.bins selection.windows
 spectrogram	object[]	-	summary.slices
 spectrogram	object[]	--at --hz	points
 spectrogram	text	-	channel window
-spectrogram	text	--plot	plot
+spectrogram	text	--plot	plot edge.channel
+spectrogram	object	--plot	edge
+spectrogram	bool	--plot	edge.marked
+spectrogram	number	--plot	edge.frame edge.time_s edge.contrast_db edge.level_dbfs
 spectrum	bool	-	summary.silent
 spectrum	bool	--against	reference.summary.silent
 spectrum	bool	--channel stereo	stereo.coherence_available stereo.worst_fold.mono_null

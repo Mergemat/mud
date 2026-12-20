@@ -237,75 +237,32 @@ pub fn format(action: &Action, v: &Value) -> String {
     let dst = || path(&v["output"]);
     match action {
         Check { .. } => String::new(),
-        Describe { field: Some(_), .. } => {
+        Find { .. } => {
             let mut out = String::new();
             for item in array(&v["matches"]) {
-                let _ = write!(out, "{}  {}", val(item, "path"), val(item, "type"));
+                out.push_str(&val(item, "path"));
+                if let Some(detail) = item["type"]
+                    .as_str()
+                    .or_else(|| item["detail"].as_str())
+                    .filter(|s| !s.is_empty())
+                {
+                    let _ = write!(out, "  {detail}");
+                }
                 if let Some(example) = item["example"].as_str() {
                     let _ = write!(out, "  {example}");
                 }
                 out.push('\n');
             }
             if out.is_empty() {
-                format!(
-                    "No matching examples. Try mud describe {} fields",
-                    s("command")
-                )
+                "No matches. Try a shorter term or mud --help.".into()
             } else {
                 out
             }
         }
-        Describe { .. } => s("text"),
         Setup | Update { .. } | SelfInstall { .. } => s("message"),
         Decay { .. } => crate::decay::summary(v),
         Probe(_) => crate::experiments::probe_text(v),
         Sweep(_) => crate::experiments::sweep_text(v),
-        Skill { topic } => match topic.as_deref().unwrap_or("start") {
-            "start" => format!(
-                "{}\n{}\nmud guide {}\n{}",
-                s("language"),
-                array(&v["flow"])
-                    .iter()
-                    .map(|a| format!("mud {}", show(a)))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-                array(&v["topics"])
-                    .iter()
-                    .map(show)
-                    .collect::<Vec<_>>()
-                    .join("|"),
-                s("hint")
-            ),
-            "syntax" => format!(
-                "{}{}\n{}\n{}",
-                s("sample"),
-                s("types"),
-                s("body"),
-                s("files")
-            ),
-            "dsp" => format!("{}\n{}\n{}", s("scope"), s("math"), s("memory")),
-            "ui" => format!(
-                "{}\n{}\n{}",
-                s("default"),
-                s("custom"),
-                array(&v["test"])
-                    .iter()
-                    .map(show)
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            ),
-            "audio" => format!(
-                "{}\n{}",
-                s("units"),
-                array(&v["commands"])
-                    .iter()
-                    .map(show)
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            ),
-            _ if v["text"].is_string() => s("text"),
-            _ => details(v, usize::MAX),
-        },
         Init { .. } => {
             let mut lines = vec![format!(
                 "{}  {}  {}",
@@ -471,6 +428,14 @@ pub fn format(action: &Action, v: &Value) -> String {
                 s("latency_samples"),
                 s("parameters")
             );
+            if v["format"] == "vst3" {
+                return format!(
+                    "{out}\nVST3  peak error {}  editor opens {}  Vulkan shaders {}",
+                    s("max_abs"),
+                    s("editor_opens"),
+                    s("shaders")
+                );
+            }
             if v["format"] == "web" {
                 let _ = write!(
                     out,

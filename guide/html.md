@@ -8,7 +8,7 @@ In the view `window.MUD` is ready before your scripts. Read `MUD.name`, `MUD.par
 - `MUD.onAudio(fn)` supplies aligned full-rate stereo input and output.
 - `MUD.onSpectrum(fn)` supplies FFT bins, dBFS and Hz.
 
-Each registration returns cleanup. See `mud guide MUD.onAudio` or another method for details. `mud ui Name.mud --out MUD.d.ts` writes TypeScript declarations with the actual control IDs. Rebuild after editing your model. `mud guide interactions` tests the result and `mud guide player` covers the separate playback strip.
+Each registration returns cleanup. See [MUD.onAudio](html.md#mudonaudio) or another method for details. `mud ui Name.mud --out MUD.d.ts` writes TypeScript declarations with the actual control IDs. Rebuild after editing your model. [Interactions](html.md#interactions) tests the result and [Player](products.md#player) covers the separate playback strip.
 
 ## Gestures
 
@@ -28,15 +28,15 @@ const stop = MUD.subscribe(({values}) => {
 </script>
 ```
 
-The default travel is 180 CSS pixels. `mud guide controls` lists exact keys, pointer behavior and ARIA. For custom Canvas hit testing see `mud guide MUD.set`.
+The default travel is 180 CSS pixels. [Controls](html.md#controls) lists exact keys, pointer behavior and ARIA. For custom Canvas hit testing see [MUD.set and bindings](html.md#mudset-and-bindings).
 
 ## Controls
 
-For MUDX use `mud guide headless`. In HTML use `MUD.drag(el,id,{axis:"horizontal",bindY:"mix"})` for a pad. Omit bindY for one axis. `MUD.isEditing(id)` checks for a gesture.
+For MUDX use [Headless controls](views.md#headless-controls). In HTML use `MUD.drag(el,id,{axis:"horizontal",bindY:"mix"})` for a pad. Omit bindY for one axis. `MUD.isEditing(id)` checks for a gesture.
 
 `MUD.drag(el,id)` binds one slider with pointer capture. Up adds one full range over 180 CSS pixels or the supplied `pixels`. Right or Up adds 1%, Left or Down subtracts 1%. PageUp or PageDown moves 10%. Shift divides each step or drag by ten. Home and End select the limits. Double-click resets to the default.
 
-The binding sets slider ARIA metadata, label and tabindex. You provide `touch-action:none`, unit formatting (`aria-valuetext`) and optional typed input (`mud guide entry`). A host gesture ends on release, pointer cancellation, lost capture, window blur or detach. The returned cleanup restores the original attributes. Rebinding an element calls its old cleanup first. See `mud guide interactions` for a test.
+The binding sets slider ARIA metadata, label and tabindex. You provide `touch-action:none`, unit formatting (`aria-valuetext`) and optional typed input ([Entry](html.md#entry)). A host gesture ends on release, pointer cancellation, lost capture, window blur or detach. The returned cleanup restores the original attributes. Rebinding an element calls its old cleanup first. See [Interactions](html.md#interactions) for a test.
 
 ## MUD.set and bindings
 
@@ -46,7 +46,7 @@ Use `p.label ?? p.id` when showing a name and `p.id` to bind a control. Wrap eac
 
 - `MUD.name` identifies the plugin. `MUD.params` lists the controls in declaration order with `id`, `unit`, `min`, `max`, `default` and `smooth_ms`. Read `MUD.values[id]` in declared units. `MUD.native` is true when connected to the native plugin host.
 
-- A `Choice` has `p.choices` in display order. Each option has a `label` and a numeric `value`. The default editor creates a plain select. In a custom view send `MUD.begin("quality"); MUD.set("quality", "High"); MUD.end("quality");` or pass the numeric value. Read the current number from `MUD.values.quality`. See `mud guide oversampling`.
+- A `Choice` has `p.choices` in display order. Each option has a `label` and a numeric `value`. The default editor creates a plain select. In a custom view send `MUD.begin("quality"); MUD.set("quality", "High"); MUD.end("quality");` or pass the numeric value. Read the current number from `MUD.values.quality`. See [Oversampling](language.md#oversampling).
 
 ## HTML meters
 
@@ -100,11 +100,11 @@ WebGL fragment and vertex shaders, 3D geometry and audio-driven uniforms are sup
 
 `mud snapshot FILE --input dry.wav --time 1.5 --bpm 90 --out reactive.png` renders the actual kernel and replays recent frames ending at 1.5s before capture. For a first look use `--scale 1` (900×560) to keep the layout with a quarter of the pixels. The default `--scale 2` captures 1800×1120. Use `--no-image --script check.js --fields script,errors` to run a test without writing an image. Use `--time` alone for the demo or an HTML player’s own loop. Use `--history 3` to feed a scrolling analyzer 90 updates at 48 kHz (default 0.2 s, limit 6 s). `--script check.js` runs afterward and can return JSON or throw.
 
-For a tested `check.js` use `mud guide interactions`. For a numeric field see `mud guide entry`.
+For a tested `check.js` use [Interactions](html.md#interactions). For a numeric field see [Entry](html.md#entry).
 
 ## Interactions
 
-Test a `MUD.drag` dial from `mud guide gestures` with `mud snapshot FILE --no-image --script check.js --fields script,errors`. Use a starting value below the maximum. This `check.js` simulates a drag and keyboard edit.
+Test a `MUD.drag` dial from [Gestures](html.md#gestures) with `mud snapshot FILE --no-image --script check.js --fields script,errors`. Use a starting value below the maximum. This `check.js` simulates a drag and keyboard edit.
 
 ```js
 const el = document.getElementById("dial")

@@ -1,0 +1,267 @@
+//! Search the same declarations that drive the CLI, offline skill and measurements.
+use crate::Cli;
+use anyhow::{Result, ensure};
+use clap::CommandFactory;
+use serde_json::{Value, json};
+
+pub const REFERENCES: &[(&str, &str)] = &[
+    ("start.md", include_str!("../guide/start.md")),
+    ("language.md", include_str!("../guide/language.md")),
+    ("spectral.md", include_str!("../guide/spectral.md")),
+    ("views.md", include_str!("../guide/views.md")),
+    ("audio.md", include_str!("../guide/audio.md")),
+    ("products.md", include_str!("../guide/products.md")),
+    ("html.md", include_str!("../guide/html.md")),
+];
+
+fn sections(page: &str) -> impl Iterator<Item = (&str, &str)> {
+    page.split("\n## ").skip(1).filter_map(|chunk| {
+        let (heading, body) = chunk.split_once('\n')?;
+        Some((heading.trim(), body.trim()))
+    })
+}
+
+fn words(s: &str) -> impl Iterator<Item = &str> {
+    s.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+}
+
+fn score(query: &str, keys: &[&str], label: &str, text: &str) -> usize {
+    let name = label.to_ascii_lowercase();
+    let body = text.to_ascii_lowercase();
+    let mut weight = 0;
+    let mut matched = 0;
+    for &key in keys {
+        let matches = |word: &str| word == key || (key.len() >= 4 && word.starts_with(key));
+        weight += if words(&name).any(|word| word == key) {
+            10
+        } else if words(&name).any(matches) {
+            7
+        } else if words(&body).any(matches) {
+            2
+        } else {
+            continue;
+        };
+        matched += 1;
+    }
+    if name == query || name.replace(' ', "-") == query {
+        100 + weight
+    } else if keys.len() > 1 && matched == 1 && weight == 2 {
+        // Ignore a lone incidental mention in a multi-word query.
+        0
+    } else {
+        weight
+    }
+}
+
+pub fn run(args: &[String]) -> Result<Value> {
+    let query = args.join(" ").trim().to_ascii_lowercase();
+    ensure!(
+        (2..=256).contains(&query.len()),
+        "use mud find WORDS or mud find COMMAND FIELD"
+    );
+    let cli = Cli::command();
+    let parts = query.split_whitespace().collect::<Vec<_>>();
+    if let [name, field] = parts.as_slice()
+        && cli.find_subcommand(name).is_some()
+        && let Some(result) = selectors(name, field)?
+        && (result["count"] != 0 || field.contains(['.', '_']))
+    {
+        return Ok(result);
+    }
+    let mut keys = words(&query).filter(|w| w.len() > 1).collect::<Vec<_>>();
+    keys.sort_unstable();
+    keys.dedup();
+    let score = |label: &str, text: &str| score(&query, &keys, label, text);
+    let mut hits = Vec::new();
+    for cmd in cli.get_subcommands() {
+        let name = cmd.get_name();
+        let about = cmd.get_about().map(ToString::to_string).unwrap_or_default();
+        let mut best = score(name, &about);
+        let mut detail = about;
+        for arg in cmd.get_arguments().filter(|a| !a.is_global_set()) {
+            let Some(flag) = arg.get_long() else { continue };
+            let help = arg.get_help().map(ToString::to_string).unwrap_or_default();
+            let rank = score(flag, &help);
+            if rank > best {
+                best = rank;
+                detail = format!("--{flag}  {help}");
+            }
+        }
+        if best > 0 {
+            hits.push((best, format!("mud {name}"), detail));
+        }
+    }
+    for &(file, doc) in REFERENCES {
+        for (heading, body) in sections(doc) {
+            let rank = score(heading, body);
+            if rank > 0 {
+                hits.push((rank, format!("{file}  {heading}"), String::new()));
+            }
+        }
+    }
+    hits.sort_by_key(|h| std::cmp::Reverse(h.0));
+    let matches = hits
+        .into_iter()
+        .map(|(_, path, detail)| json!({"path":path,"detail":detail}))
+        .collect::<Vec<_>>();
+    Ok(json!({"query":query,"count":matches.len(),"matches":matches}))
+}
+
+fn selectors(command: &str, term: &str) -> Result<Option<Value>> {
+    let term = term.trim().to_ascii_lowercase().replace('-', "_");
+    ensure!(
+        !term.is_empty() && term.len() <= 96,
+        "use a field name or 'fields'"
+    );
+    let mut matches = Vec::new();
+    let mut known = false;
+    for row in include_str!("result_fields.tsv").lines() {
+        let mut cells = row.split('\t');
+        if cells.next() != Some(command) {
+            continue;
+        }
+        known = true;
+        let kind = cells.next().unwrap();
+        let example = cells.next().unwrap();
+        for path in cells.next().unwrap().split_ascii_whitespace() {
+            let key = path.to_ascii_lowercase();
+            let root = term == "fields";
+            if (root && !key.contains('.')) || (!root && key.contains(&term)) {
+                let last = key.rsplit('.').next().unwrap();
+                // Put a usable exact selection before a longer partial match.
+                let rank = if root {
+                    0
+                } else if key == term {
+                    1
+                } else if last == term {
+                    2
+                } else if last.starts_with(&term) {
+                    3
+                } else if last.contains(&term) {
+                    4
+                } else {
+                    5
+                };
+                matches.push((rank, path.matches('.').count(), path, kind, example));
+            }
+        }
+    }
+    if !known {
+        return Ok(None);
+    }
+    matches.sort_unstable();
+    let rows = matches
+        .into_iter()
+        .map(|(_, _, path, kind, example)| {
+            let mut result = json!({"path":path,"type":kind});
+            if example != "-" {
+                result["example"] = json!(example);
+            }
+            result
+        })
+        .collect::<Vec<_>>();
+    Ok(Some(
+        json!({"command":command, "query":term, "count":rows.len(), "matches":rows}),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn matches_only_text_present_in_the_search_entry() {
+        let rank = |term: &str| score(term, &[term], "Decay", "Measure reverberation time");
+        assert!(rank("reverb") > 0);
+        assert!(rank("time") > 0);
+        assert_eq!(rank("rt60"), 0);
+        assert_eq!(rank("t20"), 0);
+        assert_eq!(rank("verb"), 0);
+        assert_eq!(score("saturation", &["saturation"], "Harmonics", "THD"), 0);
+    }
+
+    #[test]
+    fn reference_examples_compile() {
+        for &(source, doc) in REFERENCES {
+            for (topic, text) in sections(doc) {
+                for chunk in text.split("```mud\n").skip(1) {
+                    let (code, _) = chunk.split_once("```").unwrap();
+                    let code = if code.starts_with("fn linked(") {
+                        format!(
+                            "plugin Example \"Wtst\" {{ {code} spectral 512 {{ mask = linked(bin - 2); }} }}"
+                        )
+                    } else if code.starts_with("process {") {
+                        format!(
+                            "plugin Glow \"Glw1\" {{ param amount: Float = 1 in 0..1; {code} }}"
+                        )
+                    } else {
+                        code.to_owned()
+                    };
+                    if code.contains("view \"View.mudx\";") {
+                        let dir = tempfile::tempdir().unwrap();
+                        let file = dir.path().join("Level.mud");
+                        let markup = sections(include_str!("../guide/views.md"))
+                            .find(|(heading, _)| *heading == "Meter")
+                            .unwrap()
+                            .1
+                            .split("```mudx\n")
+                            .nth(1)
+                            .unwrap()
+                            .split("```")
+                            .next()
+                            .unwrap();
+                        std::fs::write(&file, code).unwrap();
+                        std::fs::write(dir.path().join("View.mudx"), markup).unwrap();
+                        mud::compiler::compile(&file).unwrap();
+                    } else {
+                        mud::compiler::compile_str(&code)
+                            .unwrap_or_else(|e| panic!("{source} {topic}: {e:?}"));
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn skill_examples_use_current_syntax() {
+        use clap::{Parser, error::ErrorKind};
+        let skill = include_str!("../guide/SKILL.md");
+        for block in skill.split("```").skip(1).step_by(2) {
+            let (lang, body) = block.split_once('\n').unwrap();
+            match lang {
+                "sh" => {
+                    for cmd in body.lines().filter(|line| line.starts_with("mud ")) {
+                        if let Err(e) = Cli::try_parse_from(cmd.split_ascii_whitespace()) {
+                            assert_eq!(e.kind(), ErrorKind::DisplayHelp, "{cmd}\n{e}");
+                        }
+                    }
+                }
+                "json" => {
+                    serde_json::from_str::<Value>(body).unwrap();
+                }
+                "mud" => {
+                    mud::compiler::compile_str(&format!("plugin Example \"Sk01\" {{ {body} }}"))
+                        .unwrap();
+                }
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn skill_references_and_sections_resolve() {
+        let skill = include_str!("../guide/SKILL.md");
+        for file in skill
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .filter(|s| s.ends_with(".md"))
+        {
+            assert!(REFERENCES.iter().any(|&(name, _)| name == file), "{file}");
+        }
+        for &(file, doc) in REFERENCES {
+            for (heading, body) in sections(doc) {
+                assert_eq!(body.matches("```").count() % 2, 0, "{file} {heading}");
+            }
+        }
+    }
+}

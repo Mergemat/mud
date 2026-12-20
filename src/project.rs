@@ -268,6 +268,7 @@ pub fn init(
     code: Option<&str>,
     vendor: Option<&str>,
     kind: Option<Kind>,
+    ci: bool,
 ) -> Result<Value> {
     ensure!(!dir.as_os_str().is_empty(), "provide a project directory");
     ensure!(dir.to_str().is_some(), "use a UTF-8 directory name");
@@ -414,16 +415,31 @@ pub fn init(
             create.push((rel, body));
         }
     }
+    let workflow;
+    if ci {
+        let path = crate::desktop::WORKFLOW;
+        for parent in [".github", ".github/workflows"] {
+            exists(&dir.join(parent), true)?;
+        }
+        if exists(&dir.join(path), false)? {
+            kept.push(path);
+        } else {
+            workflow = crate::desktop::workflow();
+            create.push((path, &workflow));
+        }
+    }
     for (rel, body) in &create {
         let path = dir.join(rel);
         let parent = crate::audio::parent_dir(&path);
         fs::create_dir_all(parent)?;
-        let mut temp = tempfile::Builder::new();
+        let temp = tempfile::Builder::new();
         #[cfg(unix)]
-        {
+        let temp = {
+            let mut temp = temp;
             use std::os::unix::fs::PermissionsExt;
             temp.permissions(fs::Permissions::from_mode(0o666));
-        }
+            temp
+        };
         let mut tmp = temp.tempfile_in(parent)?;
         tmp.write_all(body.as_bytes())?;
         tmp.persist_noclobber(&path)

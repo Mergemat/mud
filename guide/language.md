@@ -15,7 +15,7 @@ plugin Level "Wlvl" {
 
 ## Init
 
-`mud init Glow` creates a folder. `mud init` uses the current one. An empty project gets `Sound.mud` with bare gain, `View.mudx`, `mud.toml`, and a `.gitignore` for `out/` and `dist/`. Run `mud audition Sound.mud` inside Glow. For an editable UI, see `mud guide ui`.
+`mud init Glow` creates a folder. `mud init` uses the current one. An empty project gets `Sound.mud` with bare gain, `View.mudx`, `mud.toml`, and a `.gitignore` for `out/` and `dist/`. Run `mud audition Sound.mud` inside Glow. For an editable UI, see [View](views.md#view).
 
 `mud init Glow --vendor "My Studio"` sets the VST3 and AU creator. To change it, edit `mud.toml` beside the entry file, e.g. `vendor = "My Studio"`. Missing file defaults to MUD. Use 1–63 ASCII characters, including a letter or digit. Internal spaces and `._+-&'()` are allowed. Rebuild, replace installed copies and rescan. Plugin IDs stay stable.
 
@@ -33,7 +33,7 @@ The plugin name is an ASCII identifier. Give each effect its own four-character 
 
 ## Input channels and taps
 
-For per-frequency control, use a spectral block. See `mud guide spectral`. In a sample processor, `process` runs for each frame, once per channel. `input` and `other` are the original samples on this channel and the opposite channel. In mono they are equal. `channel` is 0 or 1. `samplerate` is in Hz. `pi` and `tau` are constants. Assign one Float to `output`. A named `observe` binds a value like a let and makes it available to the renderer's `--tap` option.
+For per-frequency control, use a spectral block. See [Spectral DSP](spectral.md). In a sample processor, `process` runs for each frame, once per channel. `input` and `other` are the original samples on this channel and the opposite channel. In mono they are equal. `channel` is 0 or 1. `samplerate` is in Hz. `pi` and `tau` are constants. Assign one Float to `output`. A named `observe` binds a value like a let and makes it available to the renderer's `--tap` option.
 
 ## State and smoothing
 
@@ -172,7 +172,7 @@ plugin Bend "Wbnd" {
 }
 ```
 
-Pick factors from 1, 2, 4, 8, 16, 32. `offline 8` or `offline bounceMenu` applies to native bounces, Save WAV and `render` or `audition` with `--offline`. Omit it to follow live settings. MUD crossfades changes with fixed latency. `samplerate` follows the active factor. Buffers require fixed quality. For FFT effects see `mud guide spectral-quality`.
+Pick factors from 1, 2, 4, 8, 16, 32. `offline 8` or `offline bounceMenu` applies to native bounces, Save WAV and `render` or `audition` with `--offline`. Omit it to follow live settings. MUD crossfades changes with fixed latency. `samplerate` follows the active factor. Buffers require fixed quality. For FFT effects see [Hop and latency](spectral.md#hop-and-latency).
 
 `Choice` provides named numbers to DSP and `MUD.params`. Use 2–64 ascending values and a named default. Try `mud render Bend.mud --set quality=Eco --at 1:quality=High --align --out wet.wav` or `mud bench Bend.mud --set quality=4`.
 

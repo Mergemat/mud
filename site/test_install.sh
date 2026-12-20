@@ -42,11 +42,15 @@ test ! -e AGENTS.md
 test ! -e .agents
 cmp "$MUD_PREFIX/share/doc/mud/SKILL.md" "$site/SKILL.md"
 mud check Sound.mud
-mud guide meter >/dev/null
+grep -q 'SKILL.md' "$site/agent.md"
+grep -q 'mud find' "$site/SKILL.md"
+mud find reverb | grep -q 'mud decay'
+mud render Sound.mud --signal impulse --seconds 1 --out room.wav
+mud decay room.wav --rt60 --fields rt60.left.frame,rt60.right.frame >/dev/null
 test ! -e "$site/docs.html"
 sed '/^    process/,$d' Sound.mud > edited.mud
 echo '    oversample 4;' >> edited.mud
-mud guide make-a-processor | awk '/^```mud$/ {block=1; next} /^```$/ && block {exit} block' >> edited.mud
+awk '/^```mud$/ {block=1; next} /^```$/ && block {exit} block' "$MUD_PREFIX/share/doc/mud/start.md" >> edited.mud
 echo '}' >> edited.mud
 mv edited.mud Sound.mud
 if test "${MUD_TEST_NATIVE:-0}" = 1; then

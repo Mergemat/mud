@@ -55,7 +55,7 @@ def install(out, base):
             for f in bundle.files(mud_cli):
                 yield f.relative_to(mud_cli).as_posix(), *bundle.entry(f)
             yield VSIX, *bundle.entry(out/VSIX)
-            yield 'START.md', b'# MUD\n\nRun bin/mud doctor and bin/mud init Glow. For the manual open share/doc/mud/README.md.\n', False
+            yield 'START.md', b'# MUD\n\nStart with share/doc/mud/SKILL.md. Run bin/mud doctor to check the toolchain.\n', False
         bundle.archive(folder/kit.name, items())
         (folder/kit.name).replace(kit)
     sha = hashlib.sha256(kit.read_bytes()).hexdigest()
@@ -72,26 +72,17 @@ def install(out, base):
     (out/'install.sh').write_text(render(read('install.sh'), HASH=sha, URL=shlex.quote(base+'/'+kit.name)))
 
 def agent_setup(out):
-    (out/'SKILL.md').write_bytes((GUIDE/'SKILL.md').read_bytes())
-    setup = mud('guide', 'install-on-apple-silicon').strip()
-    registration = mud('guide', 'skill').strip()
-    (out/'agent.md').write_text(f"""# Build a MUD audio plugin
+    skill = (GUIDE/'SKILL.md').read_text()
+    (out/'SKILL.md').write_text(skill)
+    body = skill.split('\n---\n', 1)[1].lstrip().removeprefix('# MUD\n').lstrip()
+    version = mud('--version').strip().split()[-1]
+    (out/'agent.md').write_text(f"""# MUD {version}
 
-Use the sound described by the user. If the link came alone, ask what they want to hear.
-This site ships MUD {mud('--version').strip().split()[-1]} for Apple Silicon. Check `mud --version` first.
-For a new project use the current release. Check an existing install with `mud update --check` and use `mud update` if needed. If the update command is missing, run the installer below. Respect pinned versions.
+The [MUD skill](https://mud.omarov.sh/SKILL.md) is included below.
+On Apple Silicon, install with `curl -fsSL https://mud.omarov.sh/install.sh | sh` if needed.
+For future sessions, link the entire `~/.local/share/doc/mud` directory as `mud` in your agent’s skills directory. The reference files below are local to that directory.
 
-## Install on Apple Silicon
-
-{setup}
-
-## Use the skill
-
-{registration}
-
-Start in the user's plugin folder. For a new plugin run `mud init` in an empty folder.
-Use `mud guide TERM` for one answer.
-""")
+{body}""")
 
 
 def pitch_phrase(path):

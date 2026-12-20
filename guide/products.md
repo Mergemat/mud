@@ -12,11 +12,19 @@ mud web Name.mud --out Name.html
 mud validate Name.mud --web Name.html --play
 ```
 
-The first build needs Apple’s Command Line Tools and internet access to download build dependencies. Native output goes into `dist/` as `Name.vst3`, `Name.component` and `Name.app`. Use the same `--out DIRECTORY` for build and validate. A cold build takes longer because it compiles the wrapper. MUD signs ad hoc for local use. `mud build` has no custom icon option. Editing a bundle invalidates its signature. Leave installation, distribution signing, notarization and DAW setup to the owner.
+Use the same `--out DIRECTORY` for build and validate. The default is `dist/`. The first native build downloads JUCE. macOS also downloads CMake and Ninja and needs Apple’s Command Line Tools. Windows and Linux need CMake 3.22+ and a C++17 toolchain.
+
+## Desktop targets
+
+`mud build Name.mud` produces a VST3 and standalone app for this machine. macOS adds an ad hoc signed AU. Use `mud build Name.mud --universal` for both Apple Silicon and Intel. Check each slice with `mud validate Name.mud --editor --arch arm64` and `--arch x86_64` on an Apple Silicon Mac with Rosetta.
+
+For desktop CI, run `mud init --ci` in the plugin repository root. Commit the generated workflow on the default branch. With GitHub CLI authenticated and a clean pushed branch, run `mud build Name.mud --all`. It downloads the Mac universal, Windows x64 and Linux x64 and ARM64 archives with validation reports under the output directory. It leaves publishing to you. Use native MUDX and WGSL for shared projects.
 
 ## Native validation
 
-`validate` loads the VST3 and AU bundles in separate local processes. It checks controls, latency, state, bypass and a half-second of stereo audio against the native kernel. Add `--editor` to check that each editor opens, exchanges gestures with its host when interactive, passes bypass and reopens. Add `--capture DIR` to save real native PNGs in a new directory after 6.25 seconds of demo audio. Without the flag the test stays audio-only. For sync effects choose a tempo with `--bpm 96` (default 120). Read `--fields vst3.max_abs,au.max_abs` for the largest sample errors. It does not register components, play audio or operate a DAW. Only validate trusted products. Rebuild when you change the source or view.
+On Windows and Linux, `mud validate Name.mud` compares the built VST3 with its kernel. Add `--editor` in a desktop session to reopen the editor and render each WGSL shader with Vulkan.
+
+On macOS, `validate` loads the VST3 and AU bundles in separate local processes. It checks controls, latency, state, bypass and a half-second of stereo audio against the native kernel. Add `--editor` to check that each editor opens, exchanges gestures with its host when interactive, passes bypass and reopens. Add `--capture DIR` to save real native PNGs in a new directory after 6.25 seconds of demo audio. Without the flag the test stays audio-only. For sync effects choose a tempo with `--bpm 96` (default 120). Read `--fields vst3.max_abs,au.max_abs` for the largest sample errors. It does not register components, play audio or operate a DAW. Only validate trusted products. Rebuild when you change the source or view.
 
 ## Web validation
 
@@ -33,7 +41,7 @@ if (!graph?.width) throw Error('Missing canvas')
 return { width: graph.width, count: child.MUD.params.length }
 ```
 
-The UI runs with the audio clock held at frame 45,056. Don’t wait for future audio frames inside the test. `--fields playback.script,playback.checkpoint` also returns the aligned input, output and residual RMS at that instant, before the muted monitor. For moving meters see `mud guide timeline`.
+The UI runs with the audio clock held at frame 45,056. Don’t wait for future audio frames inside the test. `--fields playback.script,playback.checkpoint` also returns the aligned input, output and residual RMS at that instant, before the muted monitor. For moving meters see [Timeline](products.md#timeline).
 
 ## Timeline
 
@@ -53,7 +61,7 @@ Each step advances 4,096 samples at 48 kHz. Default one step, 32 total. Keep pla
 
 `mud web Name.mud --out Name.html` bundles a standalone player with DSP, your editor and a demo. Use `--input Bass.wav --input Keys.wav` to add a selector. Each source is a mono or stereo WAV, up to 24 million frames combined. `--bpm 96` sets the simulated tempo. The picker reads local PCM and float WAVs at their original rate. Other formats use browser decoding at 48 kHz. Invalid files leave the previous clip available.
 
-Press Play to listen. Switching recordings stops playback. Bypass keeps the effect running. Volume controls monitoring from mute to 0 dB, initially −12 dB. `Save WAV` exports the current settings. Use `--transport Controls.html` for an entirely custom player strip. See `mud guide transport`. Test the built file with `mud validate Name.mud --web Name.html --play`, adding the same `--bpm` if used.
+Press Play to listen. Switching recordings stops playback. Bypass keeps the effect running. Volume controls monitoring from mute to 0 dB, initially −12 dB. `Save WAV` exports the current settings. Use `--transport Controls.html` for an entirely custom player strip. See [Transport](products.md#transport). Test the built file with `mud validate Name.mud --web Name.html --play`, adding the same `--bpm` if used.
 
 ## Transport
 
@@ -76,7 +84,7 @@ p.resize(48)
 </script>
 ```
 
-`p.loops` has the labels. `p.select(i)` loads a loop. `p.open()` opens a picker. `p.openFile(file)` loads a File. Drop works by default. For exact playback behavior see `mud guide player-state`. For Save WAV see `mud guide export`.
+`p.loops` has the labels. `p.select(i)` loads a loop. `p.open()` opens a picker. `p.openFile(file)` loads a File. Drop works by default. For exact playback behavior see [Player state](products.md#player-state). For Save WAV see [Save WAV](products.md#save-wav).
 
 ## Player state
 
@@ -84,7 +92,7 @@ In a transport `p = parent.MUDPlayer`. `p.subscribe(fn)` calls back immediately 
 
 - Await `p.toggle()`, `p.select(i)` or `p.openFile(file)` when ready and idle. Check `p.state.status` for errors. A new clip stops and rewinds. `index` starts at 0 or is −1 for a local file.
 - `p.setGain(db)` takes −60 (mute) through 0 dB in whole steps, initially −12. `p.setBypass(true)` fades to delay-aligned dry over 8 ms. DSP stays live. Export ignores monitor gain.
-- `p.resize(px)` sets the transport height (initially 96 CSS pixels). Put visuals in your view. Use `mud guide timeline` to test.
+- `p.resize(px)` sets the transport height (initially 96 CSS pixels). Put visuals in your view. Use [Timeline](products.md#timeline) to test.
 
 ## Save WAV
 
@@ -110,4 +118,4 @@ Repeat with --baseline out/take --capture out/next. A mismatch saves difference.
 
 ## Portable
 
-`mud portable Name.mud --out out/project` creates a CMake project for VST3 and standalone. Use a fresh directory. Run the commands printed in the exported README with a local JUCE 8 source path. Linux arm64 has been tested. Windows needs validation. Use WGSL for shaders and enable Vulkan on the destination. Use `mud build Name.mud` for a local build. On Linux set MUD_JUCE or install a JUCE 8 CMake package.
+`mud portable Name.mud --out out/project` creates a CMake project for VST3 and standalone. Use a fresh directory. Run the commands printed in the exported README with a local JUCE 8 source path. Windows and Linux use Vulkan for WGSL and require a Vulkan SDK and driver. Set `MUD_JUCE_DIR` to use your own JUCE checkout for local builds.

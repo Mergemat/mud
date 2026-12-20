@@ -375,7 +375,31 @@ pub fn summary(v: &Value) -> String {
         v["sample_rate"],
         number(&v["seconds"], 4)
     );
-    if let Some(rows) = v["periods"].as_array() {
+    if let Some(room) = v.get("rt60") {
+        let _ = write!(
+            text,
+            "\nArrival at −80 dB relative to each peak   L {} ms   R {} ms\nRT60 (seconds)      T20      T30",
+            number(&room["left"]["ms"], 4),
+            number(&room["right"]["ms"], 4)
+        );
+        let mut missing = false;
+        let mut row = |label: String, fit: &Value| {
+            missing |= fit["t20_seconds"].is_null() || fit["t30_seconds"].is_null();
+            let _ = write!(
+                text,
+                "\n{label:<14} {:>8} {:>8}",
+                number(&fit["t20_seconds"], 4),
+                number(&fit["t30_seconds"], 4)
+            );
+        };
+        row("Broadband".into(), &room["broadband"]);
+        for band in room["bands"].as_array().unwrap() {
+            row(format!("{} Hz", band["hz"]), band);
+        }
+        if missing {
+            text.push_str("\nMissing fit? Check the impulse length and noise floor.");
+        }
+    } else if let Some(rows) = v["periods"].as_array() {
         if v["silent"] == true {
             text.push_str("  silent");
         } else {
@@ -430,42 +454,42 @@ pub fn summary(v: &Value) -> String {
             text.push_str("\nSignal active at recording end");
         }
         return text;
-    }
-    if v["silent"] == true {
+    } else if v["silent"] == true {
         text.push_str("  silent, no crossings or events");
         return text;
-    }
-    let _ = write!(
-        text,
-        "  peak {} dBFS\nActive {}–{} s  trailing quiet {} s\nRemaining energy, ms from onset",
-        number(&v["peak_dbfs"], 2),
-        number(&v["onset_s"], 6),
-        number(&v["last_active_s"], 6),
-        number(&v["trailing_quiet_s"], 4)
-    );
-    for drop in DROPS {
+    } else {
         let _ = write!(
             text,
-            "  -{drop}dB {}",
-            number(&v["crossings"][format!("db{drop}")]["elapsed_ms"], 3)
+            "  peak {} dBFS\nActive {}–{} s  trailing quiet {} s\nRemaining energy, ms from onset",
+            number(&v["peak_dbfs"], 2),
+            number(&v["onset_s"], 6),
+            number(&v["last_active_s"], 6),
+            number(&v["trailing_quiet_s"], 4)
         );
-    }
-    let _ = write!(text, "\n{} events", v["event_count"]);
-    if v["regular_spacing_ms"].is_number() {
-        let _ = write!(text, "  spacing {} ms", number(&v["regular_spacing_ms"], 4));
-    }
-    text.push_str("  (s, channel, dBFS)");
-    for row in v["events"].as_array().into_iter().flatten().take(8) {
-        let _ = write!(
-            text,
-            "  {} {} {}",
-            number(&row["time_s"], 6),
-            row["channel"].as_str().unwrap_or("?"),
-            number(&row["peak_dbfs"], 1)
-        );
-    }
-    if v["event_count"].as_u64().unwrap_or(0) > 8 {
-        text.push_str("  …");
+        for drop in DROPS {
+            let _ = write!(
+                text,
+                "  -{drop}dB {}",
+                number(&v["crossings"][format!("db{drop}")]["elapsed_ms"], 3)
+            );
+        }
+        let _ = write!(text, "\n{} events", v["event_count"]);
+        if v["regular_spacing_ms"].is_number() {
+            let _ = write!(text, "  spacing {} ms", number(&v["regular_spacing_ms"], 4));
+        }
+        text.push_str("  (s, channel, dBFS)");
+        for row in v["events"].as_array().into_iter().flatten().take(8) {
+            let _ = write!(
+                text,
+                "  {} {} {}",
+                number(&row["time_s"], 6),
+                row["channel"].as_str().unwrap_or("?"),
+                number(&row["peak_dbfs"], 1)
+            );
+        }
+        if v["event_count"].as_u64().unwrap_or(0) > 8 {
+            text.push_str("  …");
+        }
     }
     if let Some(w) = v["warnings"].as_array()
         && !w.is_empty()

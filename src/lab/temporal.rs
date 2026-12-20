@@ -104,31 +104,8 @@ pub(super) fn measure(ir: &[f32], rate: u32) -> Value {
         total += x * x;
         moment += x * x * i as f64;
     }
-    let mut t20 = Fit::default();
-    let mut t30 = Fit::default();
-    if let Some(start) = onset {
-        // Reverse integration avoids subtracting a large direct arrival from
-        // total energy when measuring a much quieter tail.
-        let mut tail = 0.;
-        for (i, &x) in ir[start..].iter().enumerate().rev() {
-            tail += f64::from(x).powi(2);
-            let fraction = tail / total;
-            // 10^(-35/10) ... 10^(-5/10). Evaluate log only in the fit band.
-            if fraction > 0.316227766016838 {
-                break;
-            }
-            if fraction >= 0.00031622776601683794 {
-                let level = 10. * fraction.log10();
-                let t = i as f64 / sr;
-                t30.add(t, level);
-                if level >= -25. {
-                    t20.add(t, level);
-                }
-            }
-        }
-    }
-    let (duration20, r20) = t20.estimate(20.);
-    let (duration30, r30) = t30.estimate(30.);
+    let ((duration20, r20), (duration30, r30)) =
+        fits(ir.iter().rev().map(|&x| f64::from(x).powi(2)), total, sr);
     json!({
         "frames": ir.len(),
         "onset_threshold_db": -80.,
@@ -138,4 +115,37 @@ pub(super) fn measure(ir: &[f32], rate: u32) -> Value {
         "t20_seconds": duration20, "t20_r_squared": r20,
         "t30_seconds": duration30, "t30_r_squared": r30
     })
+}
+
+type Estimate = (Option<f64>, Option<f64>);
+
+pub(super) fn fits(
+    reversed: impl Iterator<Item = f64>,
+    total: f64,
+    sr: f64,
+) -> (Estimate, Estimate) {
+    let mut t20 = Fit::default();
+    let mut t30 = Fit::default();
+    if total > 0. {
+        // Reverse integration avoids subtracting a large direct arrival from
+        // total energy when measuring a much quieter tail.
+        let mut tail = 0.;
+        for (i, energy) in reversed.enumerate() {
+            tail += energy;
+            let fraction = tail / total;
+            // 10^(-35/10) ... 10^(-5/10). Evaluate log only in the fit band.
+            if fraction > 0.316227766016838 {
+                break;
+            }
+            if fraction >= 0.00031622776601683794 {
+                let level = 10. * fraction.log10();
+                let t = -(i as f64) / sr;
+                t30.add(t, level);
+                if level >= -25. {
+                    t20.add(t, level);
+                }
+            }
+        }
+    }
+    (t20.estimate(20.), t30.estimate(30.))
 }

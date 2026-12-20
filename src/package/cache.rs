@@ -1,36 +1,10 @@
 //! Reuse only unmodified JUCE modules. Hash expanded source and regenerate
 //! the actual dependency file even on hits. Never reuse wrapper objects.
 use super::*;
+use crate::toolchain::tree;
 use std::io::Read;
 use std::process::Stdio;
 
-fn tree(path: &Path) -> Result<String> {
-    fn walk(path: &Path, hash: &mut blake3::Hasher) -> Result<()> {
-        let mut entries = fs::read_dir(path)?.collect::<std::io::Result<Vec<_>>>()?;
-        entries.sort_by_key(|e| e.file_name());
-        for entry in entries {
-            if entry.file_name() == ".git" {
-                continue;
-            }
-            hash.update(entry.file_name().as_encoded_bytes())
-                .update(&[0]);
-            let p = entry.path();
-            if p.is_dir() {
-                ensure!(!p.is_symlink(), "Linked JUCE directory {}", p.display());
-                hash.update(b"D");
-                walk(&p, hash)?;
-                hash.update(&[0]);
-            } else {
-                hash.update(b"F")
-                    .update(blake3::hash(&fs::read(p)?).as_bytes());
-            }
-        }
-        Ok(())
-    }
-    let mut h = blake3::Hasher::new();
-    walk(path, &mut h)?;
-    Ok(h.finalize().to_hex().to_string())
-}
 fn tool(path: &Path) -> Result<String> {
     let p = path.canonicalize()?;
     let m = p.metadata()?;

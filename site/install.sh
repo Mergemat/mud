@@ -21,7 +21,7 @@ curl -fsSL --proto '=https,file' --proto-redir '=https' "$url" -o "$tmp/kit.zip"
 ditto -xk "$tmp/kit.zip" "$tmp"
 "$tmp/MUD/bin/mud" self-install --prefix "$prefix"
 "$prefix/bin/mud" --version
-printf 'Run mud init Glow for a new plugin or mud update to upgrade.\n'
+printf 'Agent skill: %s/share/doc/mud/SKILL.md\n' "$prefix"
 case ":$PATH:" in
     *":$prefix/bin:"*) ;;
     *) printf 'Add the install directory to PATH with\n  export PATH="%s/bin:$PATH"\n' "$prefix" ;;

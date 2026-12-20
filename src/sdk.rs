@@ -89,7 +89,7 @@ pub fn toolchain() -> Result<PathBuf> {
     if let Some(root) = env::var_os("MUD_ROOT") {
         return Ok(PathBuf::from(root).join(".tools"));
     }
-    let home = PathBuf::from(env::var_os("HOME").context("Set HOME or MUD_TOOLS_DIR")?);
+    let home = env::home_dir().context("Set MUD_TOOLS_DIR or configure a home directory")?;
     Ok(home.join(if cfg!(target_os = "macos") {
         "Library/Caches/mud-lang/sdk"
     } else {
@@ -138,6 +138,7 @@ impl Resources {
         }
         let temp = tempfile::tempdir()?;
         Self::write(temp.path(), files)?;
+        #[cfg(unix)]
         if files
             .iter()
             .any(|(n, _)| n.starts_with("web/") || n.starts_with("ui/"))
@@ -150,13 +151,11 @@ impl Resources {
             _lock: None,
         })
     }
+    #[cfg(unix)]
     fn cache_link(base: &Path) -> Result<()> {
         let tools = toolchain()?;
         fs::create_dir_all(&tools)?;
-        #[cfg(unix)]
         std::os::unix::fs::symlink(tools.canonicalize()?, base.join(".tools"))?;
-        #[cfg(not(unix))]
-        anyhow::bail!("Native packaging requires Unix");
         Ok(())
     }
     pub fn native(name: &str, code: &str) -> Result<Self> {

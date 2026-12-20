@@ -112,10 +112,35 @@ const NINJA: Archive = Archive {
     entry: "ninja",
 };
 pub fn ready(root: &Path) -> bool {
+    if !cfg!(target_os = "macos") {
+        return juce_path(root).join(JUCE.entry).is_file()
+            && command_output(Command::new("cmake").arg("--version")).is_ok();
+    }
     [JUCE, CMAKE, NINJA]
         .iter()
         .all(|a| root.join(a.name).join(a.entry).is_file())
 }
+fn juce_path(root: &Path) -> PathBuf {
+    env::var_os("MUD_JUCE_DIR")
+        .or_else(|| env::var_os("MUD_JUCE"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join(JUCE.name))
+}
+
+pub fn juce() -> Result<PathBuf> {
+    let root = std::path::absolute(sdk::toolchain()?)?;
+    let path = juce_path(&root);
+    if path == root.join(JUCE.name) {
+        JUCE.install(&root)?;
+    }
+    ensure!(
+        path.join(JUCE.entry).is_file(),
+        "Missing JUCE at {}",
+        path.display()
+    );
+    std::path::absolute(path).map_err(Into::into)
+}
+
 pub struct Tools {
     pub root: PathBuf,
     pub juce: PathBuf,
@@ -126,18 +151,7 @@ impl Tools {
     pub fn setup() -> Result<Self> {
         ensure!(cfg!(target_os = "macos"), "Native builds require macOS");
         let root = std::path::absolute(sdk::toolchain()?)?;
-        let juce = match env::var_os("MUD_JUCE_DIR") {
-            Some(p) => PathBuf::from(p),
-            None => {
-                JUCE.install(&root)?;
-                root.join(JUCE.name)
-            }
-        };
-        ensure!(
-            juce.join("CMakeLists.txt").is_file(),
-            "Missing JUCE at {}",
-            juce.display()
-        );
+        let juce = juce()?;
         let cmake = CMAKE.install(&root)?;
         let ninja = NINJA.install(&root)?;
         Ok(Self {
@@ -192,4 +206,32 @@ pub fn wasi() -> Result<PathBuf> {
         entry: "bin/clang++",
     }
     .install(&sdk::toolchain()?.join("web"))
+}
+
+pub(crate) fn tree(path: &Path) -> Result<String> {
+    fn walk(path: &Path, hash: &mut blake3::Hasher) -> Result<()> {
+        let mut entries = fs::read_dir(path)?.collect::<std::io::Result<Vec<_>>>()?;
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            if entry.file_name() == ".git" {
+                continue;
+            }
+            hash.update(entry.file_name().as_encoded_bytes())
+                .update(&[0]);
+            let p = entry.path();
+            if p.is_dir() {
+                ensure!(!p.is_symlink(), "Linked directory {}", p.display());
+                hash.update(b"D");
+                walk(&p, hash)?;
+                hash.update(&[0]);
+            } else {
+                hash.update(b"F")
+                    .update(blake3::hash(&fs::read(p)?).as_bytes());
+            }
+        }
+        Ok(())
+    }
+    let mut h = blake3::Hasher::new();
+    walk(path, &mut h)?;
+    Ok(h.finalize().to_hex().to_string())
 }

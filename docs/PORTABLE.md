@@ -1,26 +1,30 @@
-# Portable desktop builds
+# Desktop builds
 
-`mud portable` writes a CMake source project for a VST3 effect and a standalone
-app. The destination needs JUCE 8 and a C++17 build environment. The compiler
-packages the kernel, editor, metadata, host and test sources. Trained weights,
-local styles and graphics data travel inside the generated headers. Treat the
-export as source code, including any model weights it contains.
+`mud build Sound.mud` builds a VST3 and standalone app locally. Run `mud validate Sound.mud --editor` from the same directory. Use the same `--out` on both commands. The CLI downloads a pinned JUCE checkout unless you set `MUD_JUCE_DIR`.
+
+| Target | Build tools | Products |
+| --- | --- | --- |
+| macOS | Apple Command Line Tools | AU, VST3, app |
+| Windows x64 | MSVC, Windows SDK, CMake 3.22+ | VST3, exe |
+| Linux x64 or ARM64 | C++17, CMake 3.22+, development packages below | VST3, executable |
+
+On macOS use `--universal` to include Apple Silicon and Intel in each bundle. On Apple Silicon with Rosetta, validate the Intel slice with `mud validate Sound.mud --editor --arch x86_64`. Mac signatures are ad hoc.
+
+## GitHub Actions
+
+Run `mud init --ci` at the plugin repository root. Commit `.github/workflows/mud-build.yml` to the default branch. The workflow pins the MUD release matching the CLI version. That tag must exist on GitHub.
+
+From a clean, pushed branch with GitHub CLI authenticated, run `mud build Sound.mud --all`. The command sends the branch, commit and entry path to GitHub Actions. Native runners build the same commit and check the packaged plugins. The CLI checks archive digests before moving the complete set and validation reports into `dist/<name>-<run-id>/`. Publishing is separate.
+
+Use native MUDX and WGSL. Windows and Linux require Vulkan development files and a driver for shaders. CI uses Mesa software Vulkan on these runners. The Mac runner needs Metal for WGSL or Metal projects.
+
+## CLI archives
+
+Extract the release kit for your OS and architecture. Run its `MUD/bin/mud` or `MUD/bin/mud.exe` directly, or use `self-install --prefix PATH` to install the CLI and manual. Audio rendering outside a plugin host uses `clang++`.
 
 ## Export
 
-Choose a new output directory for each export.
-
-```sh
-git clone https://github.com/Mergemat/low-fidelity.git ../low-fidelity
-./mud portable ../low-fidelity/C60/Sound.mud --out out/C60
-```
-
-Move the whole directory to the target machine. The [C60 editor](https://github.com/Mergemat/low-fidelity/blob/main/C60/View.mudx) travels with its processor. The default inspector,
-native controls, canvas handlers and analyzers use JUCE. HTML views and
-Metal-only shaders need a different editor for portable builds. For
-WGSL shaders use the Vulkan flag printed in the export's README and install
-the Vulkan development files and a suitable driver. Without GPU rendering
-the editor draws each shader's fallback fill.
+`mud portable Sound.mud --out out/project` writes a self-contained CMake source tree for Windows or Linux. The destination needs JUCE 8 and the native build tools. Include any embedded samples, graphics and weights in your distribution review.
 
 ## Linux
 
@@ -30,7 +34,7 @@ On Debian 12 the following packages cover the build tested here.
 apt-get install build-essential clang cmake ninja-build pkg-config \
     libasound2-dev libfreetype6-dev libfontconfig1-dev libx11-dev \
     libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev \
-    libxrandr-dev libxrender-dev libgl1-mesa-dev libxkbcommon-dev
+    libxrandr-dev libxrender-dev libgl1-mesa-dev libxkbcommon-dev libvulkan-dev
 ```
 
 From the exported directory, supply an absolute path to a JUCE 8 source
@@ -52,8 +56,7 @@ untouched.
 ## Windows
 
 Use a Visual Studio developer shell with the C++ desktop workload and a
-Windows SDK. The CMake project supports an MSVC generator. Windows compilation
-and host loading have not been verified in this environment.
+Windows SDK. For WGSL install the Vulkan SDK.
 
 ```powershell
 cmake -S host/portable -B build -G "Visual Studio 17 2022" -A x64 -DMUD_JUCE=C:/src/JUCE
@@ -70,7 +73,7 @@ The export includes a JUCE test host. Configure with
 `ctest --test-dir build -C Release -V` in a graphical session. The test scans
 the packaged VST3, loads it at 48 kHz, checks latency, compares 24,064
 stereo frames against the generated kernel and opens the editor twice.
-It uses default settings, an empty MIDI stream and no external key input.
+It uses default settings, sends note-on and note-off to MIDI plugins and leaves the sidechain silent.
 Effects requiring a specific stimulus need additional listening or signal
 tests. Linux also runs the analysis suite against the portable radix-2 FFT,
 including stereo calibration, history, latency alignment and callback
@@ -82,7 +85,7 @@ JUCE checkout as arguments.
 
 ```sh
 CC=clang CXX=clang++ CMAKE_GENERATOR=Ninja \
-    verification/portable/check.sh out/C60 /path/to/JUCE
+    verification/portable/check.sh out/project /path/to/JUCE
 ```
 
 The script configures the exported sources, runs both tests under a virtual

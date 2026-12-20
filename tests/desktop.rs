@@ -1,0 +1,138 @@
+use std::{fs, process::Command};
+use tempfile::tempdir;
+
+#[test]
+fn github_workflow_is_opt_in_versioned_and_never_overwritten() {
+    let tmp = tempdir().unwrap();
+    let dir = tmp.path();
+    let file = dir.join(".github/workflows/mud-build.yml");
+    let init = |args: &[&str]| {
+        let result = Command::new(env!("CARGO_BIN_EXE_mud"))
+            .current_dir(dir)
+            .args(["init", "--name", "Noise"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{:?}", result);
+    };
+    init(&[]);
+    assert!(!file.exists());
+    init(&["--ci"]);
+    let yaml = fs::read_to_string(&file).unwrap();
+    assert!(yaml.contains(concat!("desktop.yml@v", env!("CARGO_PKG_VERSION"))));
+    assert!(yaml.contains("commit: ${{ inputs.commit }}"));
+    fs::write(&file, "local edits").unwrap();
+    init(&["--ci"]);
+    assert_eq!(fs::read_to_string(file).unwrap(), "local edits");
+}
+
+#[test]
+#[cfg(unix)]
+fn dispatch_uses_pushed_commit_and_only_publishes_complete_verified_artifacts() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempdir().unwrap();
+    let dir = tmp.path().join("plugin repo");
+    let cli = env!("CARGO_BIN_EXE_mud");
+    assert!(
+        Command::new(cli)
+            .arg("init")
+            .arg(&dir)
+            .args(["--ci", "--name", "Echo"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let git = |args: &[&str]| {
+        let result = Command::new("git")
+            .current_dir(&dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{:?}", result);
+    };
+    git(&["init", "-b", "feature/echo"]);
+    git(&["add", "."]);
+    git(&[
+        "-c",
+        "user.email=test@example.org",
+        "-c",
+        "user.name=MUD",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-m",
+        "fixture",
+    ]);
+    let gh = tmp.path().join("gh");
+    fs::write(
+        &gh,
+        r#"#!/bin/sh
+set -eu
+case "$1 $2" in
+    "api repos/"*) echo "${REMOTE:-$(git rev-parse HEAD)}";;
+    "api --method")
+        echo "$@" >> ../dispatch
+        echo '{"workflow_run_id":42,"html_url":"https://example.org/42"}';;
+    "run watch") test "$3" = 42; echo progress;;
+    "run download")
+        test "$3" = 42
+        target=${5#mud-products-}
+        mkdir -p "$7"
+        case "$target" in
+            linux-x64|linux-arm64) ext=tar.gz;;
+            *) ext=zip;;
+        esac
+        printf abc > "$7/Echo-$target.$ext"
+        echo ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad > "$7/$target.sha256"
+        if test "${BAD:-}" = "$target"; then echo bad > "$7/Echo-$target.$ext"; fi;;
+    *) exit 9;;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    let build = || {
+        let mut cmd = Command::new(cli);
+        cmd.current_dir(&dir)
+            .args(["build", "Sound.mud", "--all", "--json"])
+            .env("PATH", format!("{}:/usr/bin:/bin", tmp.path().display()));
+        cmd
+    };
+    fs::write(dir.join("edit"), "pending").unwrap();
+    assert!(!build().output().unwrap().status.success());
+    fs::remove_file(dir.join("edit")).unwrap();
+    assert!(
+        !build()
+            .env("REMOTE", "stale")
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert!(!tmp.path().join("dispatch").exists());
+    assert!(
+        !build()
+            .env("BAD", "windows-x64")
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert!(!dir.join("dist/Echo-42").exists());
+    let result = build().output().unwrap();
+    assert!(result.status.success(), "{:?}", result);
+    let json: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    let products = json["products"].as_array().unwrap();
+    assert_eq!(products.len(), 4);
+    for path in products {
+        assert!(dir.join(path.as_str().unwrap()).is_file());
+    }
+    let dispatch = fs::read_to_string(tmp.path().join("dispatch")).unwrap();
+    assert!(dispatch.contains("inputs[source]=Sound.mud"));
+    assert!(dispatch.contains("ref=feature/echo"));
+    assert!(dispatch.contains(&format!(
+        "inputs[commit]={}",
+        json["commit"].as_str().unwrap()
+    )));
+}

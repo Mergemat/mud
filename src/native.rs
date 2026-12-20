@@ -24,21 +24,26 @@ template<class T> auto side(T* k,const float* l,const float* r,int) -> decltype(
 template<class T> void side(T*,const float*,const float*,...) {}
 template<class T> auto sample(T* k,const float* l,const float* r,int n,double hz,int) -> decltype(k->setSample(l,r,n,hz),true) {k->setSample(l,r,n,hz);return true;}
 template<class T> bool sample(T*,const float*,const float*,int,double,...) {return false;}
+#ifdef _WIN32
+#define MUD_API __declspec(dllexport)
+#else
+#define MUD_API
+#endif
 extern "C" {
-bool w_sample(mud::Kernel* k,const float* l,const float* r,int n,double hz) noexcept {return sample(k,l,r,n,hz,0);}
-void w_midi(mud::Kernel* k, int i, float v) noexcept { midi(k,i,v,0); }
-mud::Kernel* w_create(double rate) noexcept {
+MUD_API bool w_sample(mud::Kernel* k,const float* l,const float* r,int n,double hz) noexcept {return sample(k,l,r,n,hz,0);}
+MUD_API void w_midi(mud::Kernel* k, int i, float v) noexcept { midi(k,i,v,0); }
+MUD_API mud::Kernel* w_create(double rate) noexcept {
     try {
         auto k = std::make_unique<mud::Kernel>();
         k->prepare(rate);
         return k.release();
     } catch (...) { return nullptr; }
 }
-void w_destroy(mud::Kernel* k) noexcept { delete k; }
-void w_reset(mud::Kernel* k) noexcept { k->reset(); }
-void w_tempo(mud::Kernel* k, double bpm) noexcept { k->setTempo(bpm, bpm > 0.0); }
-uint64_t w_faults(mud::Kernel* k) noexcept { return k->faults; }
-int w_observations(mud::Kernel* k, float* out, int count) noexcept {
+MUD_API void w_destroy(mud::Kernel* k) noexcept { delete k; }
+MUD_API void w_reset(mud::Kernel* k) noexcept { k->reset(); }
+MUD_API void w_tempo(mud::Kernel* k, double bpm) noexcept { k->setTempo(bpm, bpm > 0.0); }
+MUD_API uint64_t w_faults(mud::Kernel* k) noexcept { return k->faults; }
+MUD_API int w_observations(mud::Kernel* k, float* out, int count) noexcept {
 #ifdef MUD_OBSERVATIONS
     if (out) for (int i = 0; i < std::min(count, MUD_OBSERVATIONS); ++i)
         out[i] = k->observation(i);
@@ -47,7 +52,7 @@ int w_observations(mud::Kernel* k, float* out, int count) noexcept {
     return 0;
 #endif
 }
-void w_process(mud::Kernel* k, float* l, float* r, int n, const float* p, float* a, float* b, int i, const float* x, const float* y) noexcept {
+MUD_API void w_process(mud::Kernel* k, float* l, float* r, int n, const float* p, float* a, float* b, int i, const float* x, const float* y) noexcept {
     side(k,x,y,0);
     k->process(l,r,n,p,a,b,i);
     side(k,nullptr,nullptr,0);
@@ -107,7 +112,7 @@ pub fn cache_dir() -> Result<PathBuf> {
     if let Some(d) = env::var_os("MUD_CACHE") {
         return Ok(d.into());
     }
-    let home = env::var_os("HOME").context("Set HOME or MUD_CACHE for compiled kernels")?;
+    let home = env::home_dir().context("Set MUD_CACHE or configure a home directory")?;
     Ok(Path::new(&home).join(if cfg!(target_os = "macos") {
         "Library/Caches/mud-lang"
     } else {
@@ -165,11 +170,25 @@ impl Engine {
                 .tempdir_in(&root)?;
             fs::write(tmp.path().join("kernel.hpp"), kernel.as_bytes())?;
             fs::write(tmp.path().join("native.cpp"), SHIM)?;
-            let lib = tmp.path().join("native.so");
-            let out=Command::new(cc()).current_dir(tmp.path()).args(FLAGS)
-                .args(if cfg!(target_os="macos"){&["-dynamiclib"][..]}else{&["-shared","-fPIC"][..]})
-                .arg("native.cpp").arg("-o").arg(&lib)
-                .output().context("MUD needs clang++ for native rendering. Install Command Line Tools or set MUD_CXX")?;
+            let lib = tmp
+                .path()
+                .join(format!("native.{}", env::consts::DLL_EXTENSION));
+            let link: &[&str] = if cfg!(target_os = "macos") {
+                &["-dynamiclib"]
+            } else if cfg!(windows) {
+                &["-shared"]
+            } else {
+                &["-shared", "-fPIC"]
+            };
+            let out = Command::new(cc())
+                .current_dir(tmp.path())
+                .args(FLAGS)
+                .args(link)
+                .arg("native.cpp")
+                .arg("-o")
+                .arg(&lib)
+                .output()
+                .context("MUD needs clang++ for native rendering. Install LLVM or set MUD_CXX")?;
             if !out.status.success() {
                 bail!(
                     "kernel compilation failed\n{}",

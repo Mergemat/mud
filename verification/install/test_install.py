@@ -131,7 +131,7 @@ class PortableInstall(unittest.TestCase):
         self.assertEqual(report["source"], "Sound.mud")
         self.assertFalse((self.workspace / "AGENTS.md").exists())
         self.assertFalse((self.workspace / ".agents").exists())
-        self.assertIn("SKILL.md", self.call("mud", "guide", "skill"))
+        self.assertIn("mud decay", self.call("mud", "find", "rt60"))
         self.assertEqual(self.call("mud", "check", report["source"]), "")
         self.assertEqual(json.loads(self.call("mud", "init", "--json"))["created"], [])
         self.assertFalse((self.home / ".agents").exists())
@@ -146,8 +146,8 @@ class PortableInstall(unittest.TestCase):
         info = json.loads(self.call("mud", "doctor", "--json", "--full"))
         self.assertTrue(info["ok"] and info["lsp"])
         self.assertFalse(info["plugin_deps"])
-        self.assertIn("mud", self.call("mud", "guide").lower())
-        self.assertIn("render", self.call("mud", "describe", "render"))
+        self.assertIn("mud find", (moved / "share/doc/mud/SKILL.md").read_text())
+        self.assertIn("render", self.call("mud", "find", "render"))
         self.call("mud", "new", "Portable.mud")
         self.assertEqual(self.call("mud", "check", "Portable.mud"), "")
         effect = json.loads(self.call("mud", "inspect", "Portable.mud", "--json"))
@@ -162,7 +162,7 @@ class PortableInstall(unittest.TestCase):
     def test_embedded_language_server(self):
         self.install()
         request = {"jsonrpc": "2.0", "id": 1, "method": "initialize"}
-        self.assertIn("2,049 bins", self.call("mud", "guide", "MUD.onSpectrum"))
+        self.assertIn("html.md  MUD.onSpectrum", self.call("mud", "find", "MUD.onSpectrum"))
         payload = json.dumps(dict(request, params={"capabilities": {}}))
         stream = f"Content-Length: {len(payload)}\r\n\r\n{payload}"
         reply = self.call("mud", "lsp", stdin=stream)

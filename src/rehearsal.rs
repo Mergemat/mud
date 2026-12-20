@@ -108,7 +108,8 @@ pub fn run(c: &Compiled, o: &Rehearsal, vendor: &str) -> Result<Value> {
     let request = json!({"width":width,"height":height,"frames":count,"fps":o.fps,
         "start":start,"end":end,"input":input.canonicalize()?,"dir":dir,
         "settings":settings,"events":events});
-    let mut report = crate::package::validate(work.path(), &o.out, o.bpm, None, Some(request))?;
+    let mut report =
+        crate::package::validate(work.path(), &o.out, o.bpm, None, Some(request), None)?;
     ensure!(report["ok"] == true, "native rehearsal did not finish");
     let shaders = scene["nodes"]
         .as_array()

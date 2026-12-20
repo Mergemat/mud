@@ -423,13 +423,13 @@ pub fn assemble(c: &Compiled, dir: &Path, vendor: &str, portable: bool) -> Resul
     Ok(())
 }
 
-pub fn build(c: &Compiled, out: &Path, vendor: &str) -> Result<Value> {
+pub fn build(c: &Compiled, out: &Path, vendor: &str, universal: bool) -> Result<Value> {
     let now = Instant::now();
     fs::create_dir_all(out)?;
     let out = out.canonicalize()?;
     let gen_dir = tempfile::tempdir()?;
     emit(c, gen_dir.path(), vendor)?;
-    crate::package::build(gen_dir.path(), &c.name, &c.code, &out)?;
+    crate::package::build(gen_dir.path(), &c.name, &c.code, &out, universal)?;
     let products = ["vst3", "component", "app"].map(|ext| out.join(format!("{}.{ext}", c.name)));
     for p in &products {
         ensure!(
@@ -891,6 +891,9 @@ pub struct Validation {
     /// Open each packaged editor, automate a control and verify full-rate metering
     #[arg(long, conflicts_with = "web")]
     editor: bool,
+    /// Run the macOS host for a specific slice of a universal build
+    #[arg(long, conflicts_with="web", value_parser=["x86_64","arm64"])]
+    arch: Option<String>,
     /// Save the actual packaged editors as vst3.png and au.png in a new directory
     #[arg(long, requires = "editor", value_name = "DIR")]
     capture: Option<PathBuf>,
@@ -908,6 +911,13 @@ pub struct Validation {
 pub fn validate(c: &Compiled, settings: &Validation, vendor: &str) -> Result<Value> {
     let out = &settings.out;
     let web = settings.web.as_deref();
+    if web.is_none() && !cfg!(target_os = "macos") {
+        ensure!(
+            settings.capture.is_none() && settings.bpm.is_none() && settings.arch.is_none(),
+            "Portable validation supports --editor. --arch, --capture and --bpm require macOS."
+        );
+        return crate::portable::validate(c, out, vendor, settings.editor);
+    }
     let bpm = settings.bpm;
     let play = settings.play || settings.timeline.is_some();
     if let Some(player) = web {
@@ -917,10 +927,6 @@ pub fn validate(c: &Compiled, settings: &Validation, vendor: &str) -> Result<Val
             player.display()
         );
     } else {
-        ensure!(
-            cfg!(target_os = "macos"),
-            "packaged validation currently requires macOS"
-        );
         for ext in ["vst3", "component"] {
             let product = out.join(format!("{}.{ext}", c.name));
             ensure!(
@@ -1112,6 +1118,7 @@ pub fn validate(c: &Compiled, settings: &Validation, vendor: &str) -> Result<Val
             bpm.unwrap_or(120.),
             capture.as_ref().map(|(d, _)| d.path()),
             None,
+            settings.arch.as_deref(),
         )?
     };
     ensure!(

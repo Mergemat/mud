@@ -4,7 +4,7 @@ MUD is an open-source framework for building audio effects and instruments with 
 
 Your agent can write real-time DSP in `Sound.mud` and design a native editor with GPU shaders in `View.mudx`. MUD connects the controls to DAW automation and presets. Its CLI renders loudness-matched A/B clips, plots spectrograms and tests the compiled plugin against the original processor.
 
-[Website](https://mud.omarov.sh/) · [Releases](https://github.com/Mergemat/mud/releases/latest) · [CI](https://github.com/Mergemat/mud/actions/workflows/mud.yml) · [Manual](guide/) · [Plugins](https://github.com/Mergemat/low-fidelity) · [License](#license)
+[Website](https://mud.omarov.sh/) · [Releases](https://github.com/Mergemat/mud/releases/latest) · [CI](https://github.com/Mergemat/mud/actions/workflows/mud.yml) · [Skill](guide/SKILL.md) · [Plugins](https://github.com/Mergemat/low-fidelity) · [License](#license)
 
 ## Use an agent
 
@@ -29,15 +29,12 @@ Check the installed build with `mud update --check`. Run `mud update` to refresh
 
 [Low Fidelity](https://github.com/Mergemat/low-fidelity) contains C60, just grain and Pitch Please, plus smaller examples of [spectral processing](https://github.com/Mergemat/low-fidelity/tree/main/Spectrum) and [live granulation](https://github.com/Mergemat/low-fidelity/tree/main/Grains). Each project includes its sound tests.
 
-## Find one answer
-
-Run `mud guide topics` to choose a chapter, `mud guide skill` for agent setup or ask for a topic directly.
+## Find a capability
 
 ```sh
-mud guide knob
-mud guide meter
-mud guide spectral-quality
-mud describe analyze peak
+mud find stereo phase
+mud spectrum --help
+mud find spectrum coherence
 ```
 
 ## Build from this checkout
@@ -48,7 +45,7 @@ With stable Rust and a C++17 compiler, test a processor from the project root. T
 ./mud test tests/plugins/Drive.mud
 ```
 
-Run `./mud build tests/plugins/Drive.mud` on macOS. The first build downloads verified JUCE, CMake and Ninja packages. See [portable builds](docs/PORTABLE.md) for Linux and Windows.
+`mud build Sound.mud` produces a native VST3 and standalone app, plus an Audio Unit on macOS. Use `--universal` for both Mac architectures. For [desktop CI](docs/PORTABLE.md), `mud init --ci` adds a workflow and `mud build Sound.mud --all` collects the validated Mac, Windows and Linux packages from a pushed commit.
 
 Edit manual topics in [guide](guide/). Run `cargo test --locked` for code changes.
 See the [language spec](docs/SPEC.md),

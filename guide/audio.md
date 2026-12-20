@@ -10,7 +10,7 @@ Start with `mud audition FILE` (substitute the entry path). This runs a ten-seco
 
 ## Plots
 
-Every standalone measurement accepts `--plot figure.png` or `--plot figure.svg`. Ask `mud describe NAME` about its units and output fields. Start with the summary. Use `--full` only when you need every row or bin. `mud focus wet.wav --low 3000 --high 7000 --offset 0.4 --seconds 0.5 --out s.wav` isolates a frequency range for listening and reports the retained energy. Its FFT mask has a four-bin transition on each side.
+Every standalone measurement accepts `--plot figure.png` or `--plot figure.svg`. Ask `mud NAME --help` about its units and output fields. Start with the summary. Use `--full` only when you need every row or bin. `mud focus wet.wav --low 3000 --high 7000 --offset 0.4 --seconds 0.5 --out s.wav` isolates a frequency range for listening and reports the retained energy. Its FFT mask has a four-bin transition on each side.
 
 ## Render
 
@@ -54,7 +54,7 @@ With `spectrum --against`, a requested bin's `delta_db` is wet minus dry, null b
 
 ## Spectrogram
 
-Spectrogram and B−A plots use frequency reassignment with long windows for bass and short windows for attacks. Color shows dBFS per display row. Numeric output uses a Hann grid (default 1024 samples). Set `--fft` or `--hop` to plot that grid with peak pooling. Hatching marks gaps. See `mud guide edges` for clicks.
+Spectrogram and B−A plots use frequency reassignment with long windows for bass and short windows for attacks. Color shows dBFS per display row. Numeric output uses a Hann grid (default 1024 samples). Set `--fft` or `--hop` to plot that grid with peak pooling. Hatching marks gaps. See [Edges](audio.md#edges) for clicks.
 
 Use `--at 1 --hz 440 --fields points.0.time_s,points.0.hz,points.0.dbfs` for the nearest cell. Points are ordered by time then frequency. Automatic hops include partial edge windows. Explicit hops use complete windows from sample zero. Check `covered` and `unmeasured` for gaps.
 
@@ -62,7 +62,7 @@ Use `--at 1 --hz 440 --fields points.0.time_s,points.0.hz,points.0.dbfs` for the
 
 ## Edges
 
-The Edges strip checks the original samples even between FFT windows. Each pixel keeps the highest local crest factor of the fourth difference (scaled by 1/16, ±72 samples, −100 dBFS noise floor). Orange marks 15 dB or more. Natural attacks can trigger it too. With `--plot`, use `--fields edge` for the strongest edge’s zero-based frame, time, channel and contrast. A null means no edge rose above local RMS.
+The Edges strip highlights possible clicks between FFT windows by checking the original samples. Each pixel keeps the highest local crest factor of the fourth difference (scaled by 1/16, ±72 samples, −100 dBFS noise floor). Orange marks 15 dB or more. Natural attacks can trigger it too. With `--plot`, use `--fields edge` for the strongest edge’s zero-based frame, time, channel and contrast. A null means no edge rose above local RMS.
 
 ## Signals
 
@@ -80,7 +80,7 @@ Optional `Name.test.json` sits beside `Name.mud`. Choose `signal` or `input` (a 
 [{"name":"finite demo","signal":"demo","seconds":3,"expect":{"faults":[0,0],"clipped_samples":[0,0]}}]
 ```
 
-Use dotted keys like dynamics.balance_db or band_power_fractions.3. Check latency_samples for declared delay. Use "align": true to compensate FFT or oversampling delay. Set `bpm` to simulate host tempo. Other keys are `rate`, `block`, `amp`, `freq`, `tap`, `set` (e.g. `["level=-3"]`), `at` (e.g. `["1:level=-6"]`) and `windows`. See `mud guide assertions` for time slices and `mud guide band-test` for gain by frequency. `mud test FILE` runs all checks. `mud test FILE --case "finite demo" --out demo.wav` runs one named case and saves its passing output.
+Use dotted keys like dynamics.balance_db or band_power_fractions.3. Check latency_samples for declared delay. Use "align": true to compensate FFT or oversampling delay. Set `bpm` to simulate host tempo. Other keys are `rate`, `block`, `amp`, `freq`, `tap`, `set` (e.g. `["level=-3"]`), `at` (e.g. `["1:level=-6"]`) and `windows`. See [Assertions](audio.md#assertions) for time slices and [Band assertions](audio.md#band-assertions) for gain by frequency. `mud test FILE` runs all checks. `mud test FILE --case "finite demo" --out demo.wav` runs one named case and saves its passing output.
 
 ## Assertions
 
@@ -102,7 +102,7 @@ Use `bands` on a test or inside a window. Each check measures the stereo RMS gai
 
 Use a relative WAV path beside or below the suite. The recording supplies its rate and duration. Optional `seconds` selects a prefix. To generate a stimulus instead use `"signal":"stereo-noise"`. Read `--fields cases.0.bands.gain_db` or `--fields cases.0.windows.0.bands`.
 
-For power outside a band in the output alone, use `mud guide outside_db`.
+For power outside a band in the output alone, use [Out-of-band power](audio.md#out-of-band-power).
 
 ## Out-of-band power
 
@@ -122,7 +122,7 @@ Use the reported case, e.g. `mud test FILE --replay 48000/31 --out again.wav`. U
 
 ## Fields
 
-Search without audio first. `mud describe compare gain` finds paths and example flags. `mud describe analyze fields` lists top-level keys. `[]` means an array. Fields can depend on options or be null.
+Search without audio first. `mud find compare gain` finds paths and example flags. `mud find analyze fields` lists top-level keys. `[]` means an array. Fields can depend on options or be null.
 
 `--json` preserves measured values at full precision. `--full` expands arrays. An explicit `--budget N` still limits stdout. `--fields metrics.lufs,metrics.true_peak_dbtp` selects render metrics. For `analyze` the same fields are top level. Use `--save out/file.json` to store the complete result.
 
@@ -163,7 +163,9 @@ mud decay out/ir.wav --period-ms 410 --start-ms 400 --plot out/repeats.png
 
 ## Decay
 
-- `decay` measures the peaks and energy remaining in a recording. Use an impulse to see individual echoes. Read `regular_spacing_ms`, `events.0.time_s` (absolute), `crossings.db60.elapsed_ms` (from onset), and `warnings`. If the recording ends while still active, render more tail. For diffuse echoes, measure fixed intervals with `--period-ms`. Use `periods.0.balance_db` (right minus left), `periods.0.crest_db`, `periods.0.centroid_hz` and `periods.1.step_db` (RMS change). `--start-ms` counts from the file start.
+`mud decay ir.wav` reports peaks, spacing and remaining energy. `crossings.db60.elapsed_ms` measures a crossing from onset. For repeats, `--period-ms` gives `periods.step_db`, `periods.balance_db` (R−L) and `periods.centroid_hz`. `--start-ms` counts from the file start.
+
+`mud decay ir.wav --rt60` takes a clean room impulse response. Arrival is the first sample above −80 dB relative to each channel’s peak. T20 and T30 estimate reverberation time by extrapolating a 60 dB drop from −5 to −25 or −35 dB of reverse-integrated stereo energy, broadband and in reverse-filtered octave bands. Null indicates insufficient span, too few samples, R² below 0.98 or too much energy in the last 50 ms. Use `mud find decay rt60` for fields.
 
 ## Tables
 
@@ -171,7 +173,7 @@ For these commands, `--plot` is optional. In JSON summaries `probe` uses a compa
 
 ## Presets
 
-For native plugins see `mud guide preset-bank`.
+For native plugins see [Preset bank](views.md#preset-bank).
 
 ```sh
 mud sweep FILE --presets bank.json --input keys.wav --input drums.wav --clips out/pairs --save out/matrix.json

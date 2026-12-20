@@ -72,7 +72,7 @@ declare const MUD: Readonly<{
   set(id: MUDId, value: number | string): void;
   end(id: MUDId): void;
   /** Slider ARIA, drag up 180 px, arrows 1%, Page 10%, Shift ×0.1, double-click reset.
-   * Set touch-action:none. Returns cleanup. See mud guide controls. */
+   * Set touch-action:none. Returns cleanup. See mud find controls. */
   drag(element: Element, id: MUDId, options?: { pixels?: number; axis?: "relative" | "horizontal" | "vertical"; bindY?: MUDId }): () => void;
   onFrame(callback: (state: MUDState) => void): () => boolean;
   subscribe(callback: (state: MUDState) => void): () => boolean;
@@ -116,7 +116,7 @@ type MUDPlayer = Readonly<{
   setBypass(value: boolean): void;
   /** Whole monitor dB from -60 (mute) to 0. Starts at -12. Does not affect export. */
   setGain(db: number): void;
-  /** Transport height in CSS pixels. Default 96. See mud guide player-state. */
+  /** Transport height in CSS pixels. Default 96. See mud find player-state. */
   resize(heightPx: number): void;
   /** Latency-compensated stereo float WAV at the source rate. */
   render(options?: MUDExportOptions): Promise<Blob>;

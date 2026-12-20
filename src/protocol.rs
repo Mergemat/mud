@@ -396,6 +396,27 @@ fn shrink(v: &mut Value) {
                 }
                 map.insert("table".into(), json!(table));
             }
+            if map.contains_key("rt60") && map.contains_key("crossings") {
+                map.retain(|k, _| {
+                    matches!(
+                        k.as_str(),
+                        "ok" | "sample_rate"
+                            | "seconds"
+                            | "rt60"
+                            | "warnings"
+                            | "saved"
+                            | "plot"
+                            | "hint"
+                    )
+                });
+                if let Some(rows) = map["rt60"]["bands"].as_array_mut() {
+                    for row in rows {
+                        if let Some(obj) = row.as_object_mut() {
+                            obj.retain(|k, _| !k.ends_with("_r_squared"));
+                        }
+                    }
+                }
+            }
             if map.contains_key("crossings") && map.contains_key("event_count") {
                 if let Some(Value::Object(drops)) = map.remove("crossings") {
                     let compact = drops
@@ -748,6 +769,13 @@ fn summarize(action: &Action, v: &mut Value) -> Option<String> {
         Compare { .. } => "spectral bins and time windows".into(),
         Probe(_) | Sweep(_) if v["count"] == 1 => "the complete measurement".into(),
         Probe(_) | Sweep(_) => format!("all {} measurement rows", v["count"]),
+        Decay { rt60: true, .. } => {
+            // The event list is only shown in the full report.
+            if let Some(warnings) = v["warnings"].as_array_mut() {
+                warnings.retain(|w| w != "events_limited");
+            }
+            "decay crossings, peaks and fit quality".into()
+        }
         Decay {
             period_ms: Some(_), ..
         } => format!("all {} decay periods and detected peaks", v["period_count"]),
@@ -766,15 +794,11 @@ fn summarize(action: &Action, v: &mut Value) -> Option<String> {
             "case and stress details".into()
         }
         Test { .. } => "all case measurements".into(),
-        Skill { topic: Some(topic) } if topic == "book" => {
-            v.as_object_mut()?.remove("chapters");
-            "the complete manual".into()
-        }
-        Inspect { symbol: None, .. } | Symbols { .. } | Describe { field: Some(_), .. } => {
+        Inspect { symbol: None, .. } | Symbols { .. } | Find { .. } => {
             let (key, limit) = match action {
                 Inspect { .. } => ("params", 8),
                 Symbols { .. } => ("symbols", 16),
-                _ => ("matches", 12),
+                _ => ("matches", if v.get("command").is_some() { 12 } else { 5 }),
             };
             let rows = v.get_mut(key)?.as_array_mut()?;
             let count = rows.len();
@@ -1015,7 +1039,7 @@ impl Display {
             let mut s = if let Some(keys) = &self.fields {
                 crate::text::selected(&v, keys, budget)
             } else {
-                if self.full && !matches!(action, Action::Describe { field: Some(_), .. }) {
+                if self.full && !matches!(action, Action::Find { .. }) {
                     let mut details = crate::text::details(&v, budget);
                     if let Some(p) = &self.save {
                         details.push_str(&format!("saved {}\n", p.display()));
@@ -1034,7 +1058,7 @@ impl Display {
                 if let Some(p) = v["plot"].as_str() {
                     summary.push_str(&format!("\nplot  {p}"));
                 }
-                if self.full && !matches!(action, Action::Describe { field: Some(_), .. }) {
+                if self.full && !matches!(action, Action::Find { .. }) {
                     summary.insert_str(0, "Summary only · details exceed --budget\n");
                 } else if let Some(hint) = hint {
                     summary.push('\n');

@@ -1,10 +1,11 @@
 use super::*;
 use crate::sdk;
 
-fn probe(t: &Tools, editor: bool) -> Result<(PathBuf, bool)> {
+fn probe(t: &Tools, editor: bool, arch: &str) -> Result<(PathBuf, bool)> {
     let mut key = blake3::Hasher::new();
     key.update(cache::signature(t)?.as_bytes())
-        .update(&[editor as u8]);
+        .update(&[editor as u8])
+        .update(arch.as_bytes());
     for (_, bytes) in sdk::VALIDATE {
         key.update(bytes);
     }
@@ -25,6 +26,7 @@ fn probe(t: &Tools, editor: bool) -> Result<(PathBuf, bool)> {
         &build,
         &[
             format!("-DJUCE_DIR={}", t.juce.display()),
+            format!("-DCMAKE_OSX_ARCHITECTURES={arch}"),
             format!("-DMUD_PROBE_EDITOR={}", u8::from(editor)),
         ],
     )?;
@@ -37,7 +39,13 @@ fn probe(t: &Tools, editor: bool) -> Result<(PathBuf, bool)> {
     fs::rename(build.join("mud-probe"), &dest)?;
     Ok((dest, true))
 }
-fn product(bundle: &Path, job: &mut Value, identity: &Value, editor: bool) -> Result<()> {
+fn product(
+    bundle: &Path,
+    job: &mut Value,
+    identity: &Value,
+    editor: bool,
+    arch: &str,
+) -> Result<()> {
     let name = job["name"].as_str().unwrap().to_owned();
     let code = job["code"].as_str().unwrap().to_owned();
     let exe = bundle.join("Contents/MacOS").join(&name);
@@ -99,7 +107,11 @@ fn product(bundle: &Path, job: &mut Value, identity: &Value, editor: bool) -> Re
         ]
     };
     if editor {
-        let result = command_output(Command::new("/usr/bin/nm").arg("-gUj").arg(&exe))?;
+        let result = command_output(
+            Command::new("/usr/bin/nm")
+                .args(["-arch", arch, "-gUj"])
+                .arg(&exe),
+        )?;
         let mut actual = std::str::from_utf8(&result.stdout)?
             .lines()
             .collect::<Vec<_>>();
@@ -117,6 +129,7 @@ pub fn validate(
     bpm: f64,
     capture: Option<&Path>,
     rehearsal: Option<Value>,
+    arch: Option<&str>,
 ) -> Result<Value> {
     let started = Instant::now();
     let dir = dir.canonicalize()?;
@@ -163,9 +176,14 @@ pub fn validate(
     }
     let editor = offline || job.get("editor_reference").is_some();
     let t = Tools::setup()?;
-    let (exe, built) = probe(&t, editor)?;
+    let arch = arch.unwrap_or(if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x86_64"
+    });
+    let (exe, built) = probe(&t, editor, arch)?;
     let _lock = export_lock(&t, &out, name)?;
-    let mut report = json!({"name":name,"code":meta["code"],"bpm":bpm,"latency_samples":meta["latency_samples"],"rate":48000,"block":128,"frames":24000,"parameters":meta["params"].as_array().unwrap().len(),"reference":!offline,"compiled_probe":built,"ok":true});
+    let mut report = json!({"architecture":arch,"name":name,"code":meta["code"],"bpm":bpm,"latency_samples":meta["latency_samples"],"rate":48000,"block":128,"frames":24000,"parameters":meta["params"].as_array().unwrap().len(),"reference":!offline,"compiled_probe":built,"ok":true});
     for (format, ext) in [("vst3", "vst3"), ("au", "component")] {
         let mut spec = job.clone();
         product(
@@ -173,6 +191,7 @@ pub fn validate(
             &mut spec,
             &identity,
             editor,
+            arch,
         )?;
         if let Some(path) = capture {
             spec["capture"] = json!(path.canonicalize()?.join(format!("{format}.png")));
