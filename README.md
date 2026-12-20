@@ -45,7 +45,7 @@ With stable Rust and a C++17 compiler, test a processor from the project root. T
 ./mud test tests/plugins/Drive.mud
 ```
 
-`mud build Sound.mud` produces a native VST3 and standalone app, plus an Audio Unit on macOS. Use `--universal` for both Mac architectures. For [desktop CI](docs/PORTABLE.md), `mud init --ci` adds a workflow and `mud build Sound.mud --all` collects the validated Mac, Windows and Linux packages from a pushed commit.
+`mud build Sound.mud` produces a native VST3 and standalone app, plus an Audio Unit on macOS. Use `--universal` for both Mac architectures. Choose a [local target](docs/PORTABLE.md#local-targets) with `--target`. For optional [desktop CI](docs/PORTABLE.md#github-actions), `mud init --ci` adds a workflow and `mud ci build Sound.mud` collects the validated Mac, Windows and Linux packages from a pushed commit.
 
 Edit manual topics in [guide](guide/). Run `cargo test --locked` for code changes.
 See the [language spec](docs/SPEC.md),

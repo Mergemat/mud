@@ -216,7 +216,7 @@ For GPU work use a local WGSL Shader. Feed audio through `u.input`, `u.output` o
 
 ## Verify the deliverable
 
-For Windows and Linux run `mud build Sound.mud` and `mud validate Sound.mud --editor` in a desktop session. Use native MUDX and WGSL across platforms. For both Mac architectures add `--universal` to the build. For a requested multi-platform build from a pushed GitHub project with MUD CI, use `mud build Sound.mud --all`. See `products.md` for setup and host checks.
+For Windows and Linux run `mud build Sound.mud` and `mud validate Sound.mud --editor` in a desktop session. Use native MUDX and WGSL across platforms. For both Mac architectures add `--universal` to the build. Local `--target` and `--all` builds need matching toolchains. For a requested CI build from a pushed GitHub project with MUD CI, use `mud ci build Sound.mud`. See `products.md` for setup and host checks.
 
 For a DAW build on macOS, run from the project directory. Use a fresh capture directory on every pass.
 

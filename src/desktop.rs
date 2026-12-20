@@ -1,6 +1,10 @@
-//! A desktop build runs on native runners in the plugin owner's repository.
-//! Only the ref, commit and repo-relative entry path cross the dispatch boundary.
-use crate::{product::command_output, toolchain::checksum};
+//! Local builds never contact a forge. Only explicit CI dispatch uses GitHub.
+use crate::{
+    compiler::Compiled,
+    portable,
+    product::{self, command_output},
+    toolchain::checksum,
+};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -10,7 +14,110 @@ use std::{
 };
 
 pub const WORKFLOW: &str = ".github/workflows/mud-build.yml";
-const TARGETS: [&str; 4] = ["macos-universal", "linux-x64", "linux-arm64", "windows-x64"];
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum Target {
+    MacosUniversal,
+    LinuxX64,
+    LinuxArm64,
+    WindowsX64,
+}
+
+const TARGETS: [Target; 4] = [
+    Target::MacosUniversal,
+    Target::LinuxX64,
+    Target::LinuxArm64,
+    Target::WindowsX64,
+];
+
+impl Target {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::MacosUniversal => "macos-universal",
+            Self::LinuxX64 => "linux-x64",
+            Self::LinuxArm64 => "linux-arm64",
+            Self::WindowsX64 => "windows-x64",
+        }
+    }
+
+    fn native(self) -> bool {
+        match self {
+            Self::MacosUniversal => cfg!(target_os = "macos"),
+            Self::WindowsX64 => cfg!(all(windows, target_arch = "x86_64")),
+            Self::LinuxX64 => cfg!(all(target_os = "linux", target_arch = "x86_64")),
+            Self::LinuxArm64 => cfg!(all(target_os = "linux", target_arch = "aarch64")),
+        }
+    }
+
+    fn toolchain(self) -> Result<Option<PathBuf>> {
+        if self.native() {
+            return Ok(None);
+        }
+        ensure!(
+            self != Self::MacosUniversal,
+            "Building macOS bundles requires a Mac with Apple Command Line Tools"
+        );
+        let dir = std::env::var_os("MUD_TOOLCHAINS")
+            .map(PathBuf::from)
+            .unwrap_or(crate::sdk::toolchain()?.join("targets"));
+        let file = dir.join(format!("{}.cmake", self.name()));
+        ensure!(
+            file.is_file(),
+            "Missing local toolchain {}. Set MUD_TOOLCHAINS to a directory containing an SDK toolchain file for each foreign target.",
+            file.display()
+        );
+        Ok(Some(std::path::absolute(file)?))
+    }
+}
+
+pub fn local(
+    c: &Compiled,
+    out: &Path,
+    vendor: &str,
+    universal: bool,
+    target: Option<Target>,
+    all: bool,
+) -> Result<Value> {
+    if !all && target.is_none() {
+        if cfg!(target_os = "macos") {
+            return product::build(c, out, vendor, universal);
+        }
+        ensure!(!universal, "--universal requires macOS");
+        return portable::build(c, out, vendor, None);
+    }
+    let targets = if all { &TARGETS[..] } else { target.as_slice() };
+    if targets.iter().any(|t| *t != Target::MacosUniversal) {
+        portable::check(c)?;
+    }
+    // Resolve the entire request before creating output or starting any compiler.
+    let plans = targets
+        .iter()
+        .map(|&t| Ok((t, t.toolchain()?)))
+        .collect::<Result<Vec<_>>>()?;
+    let mut products = Vec::new();
+    for (t, toolchain) in plans {
+        let dir = if all {
+            out.join(t.name())
+        } else {
+            out.to_owned()
+        };
+        let report = if t == Target::MacosUniversal {
+            product::build(c, &dir, vendor, true)?
+        } else {
+            portable::build(c, &dir, vendor, toolchain.as_deref().map(|file| (t, file)))?
+        };
+        if !all {
+            return Ok(report);
+        }
+        products.extend(
+            report["products"]
+                .as_array()
+                .context("Missing desktop products")?
+                .iter()
+                .cloned(),
+        );
+    }
+    Ok(json!({"name":c.name,"products":products}))
+}
 
 pub fn workflow() -> String {
     let version = env!("CARGO_PKG_VERSION");
@@ -49,6 +156,7 @@ fn collect(dir: &Path, name: &str) -> Result<Vec<PathBuf>> {
     TARGETS
         .iter()
         .map(|target| {
+            let target = target.name();
             let suffix = if target.starts_with("linux") {
                 "tar.gz"
             } else {
@@ -66,7 +174,7 @@ fn collect(dir: &Path, name: &str) -> Result<Vec<PathBuf>> {
         .collect()
 }
 
-pub fn build(file: &Path, out: &Path, name: &str) -> Result<Value> {
+pub fn dispatch(file: &Path, out: &Path, name: &str) -> Result<Value> {
     let path = file.canonicalize()?;
     let git = || {
         let mut cmd = Command::new("git");
@@ -93,10 +201,10 @@ pub fn build(file: &Path, out: &Path, name: &str) -> Result<Value> {
     );
     ensure!(
         read(git().args(["status", "--porcelain", "--untracked-files=normal"]))?.is_empty(),
-        "Commit your plugin changes and push before using --all. CI builds a Git commit."
+        "Commit your plugin changes and push before using mud ci build. CI builds a Git commit."
     );
     let branch = read(git().args(["symbolic-ref", "--short", "HEAD"]))
-        .context("--all needs a pushed branch")?;
+        .context("mud ci build needs a pushed branch")?;
     let commit = read(git().args(["rev-parse", "HEAD"]))?;
     let gh = || {
         let mut cmd = Command::new("gh");
@@ -113,7 +221,7 @@ pub fn build(file: &Path, out: &Path, name: &str) -> Result<Value> {
     ]))?;
     ensure!(
         remote == commit,
-        "Push the current commit on {branch} before using --all"
+        "Push the current commit on {branch} before using mud ci build"
     );
     fs::create_dir_all(out)?;
     let stage = tempfile::tempdir_in(out)?;
@@ -145,6 +253,7 @@ pub fn build(file: &Path, out: &Path, name: &str) -> Result<Value> {
     ensure!(status.success(), "Check the desktop build at {url}");
     let directory = std::path::absolute(stage.path())?;
     for target in TARGETS {
+        let target = target.name();
         command_output(
             gh().args([
                 "run",

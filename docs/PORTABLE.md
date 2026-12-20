@@ -10,11 +10,23 @@
 
 On macOS use `--universal` to include Apple Silicon and Intel in each bundle. On Apple Silicon with Rosetta, validate the Intel slice with `mud validate Sound.mud --editor --arch x86_64`. Mac signatures are ad hoc.
 
+## Local targets
+
+`mud build` runs on your machine and needs no repository. Choose a target with `--target macos-universal`, `windows-x64`, `linux-x64` or `linux-arm64`. A matching host uses its native tools. Building Mac bundles requires macOS.
+
+For another Windows or Linux target, set `MUD_TOOLCHAINS` to a directory of trusted CMake toolchain files named after the targets, such as `linux-arm64.cmake`. Supply Ninja and a host compiler for JUCE's build tools. The Mac CLI provides Ninja and CMake. Each file must select the target OS, architecture, compiler, linker and SDK.
+
+- Linux needs a target sysroot with the development packages below, a matching archiver and pkg-config paths for the sysroot.
+- Windows needs a compiler compatible with MSVC, the Windows SDK, C++ runtime and resource compiler. JUCE rejects MinGW.
+- For WGSL include target Vulkan headers and libraries.
+
+On a Mac with all three cross toolchains, `mud build Sound.mud --all` writes each target under `dist/<target>/`. Missing toolchain files stop the build before compilation. Cross builds leave out the optional VST3 scan manifest because JUCE generates it by loading the binary. Run a native build and validation on the destination OS for release packages.
+
 ## GitHub Actions
 
 Run `mud init --ci` at the plugin repository root. Commit `.github/workflows/mud-build.yml` to the default branch. The workflow pins the MUD release matching the CLI version. That tag must exist on GitHub.
 
-From a clean, pushed branch with GitHub CLI authenticated, run `mud build Sound.mud --all`. The command sends the branch, commit and entry path to GitHub Actions. Native runners build the same commit and check the packaged plugins. The CLI checks archive digests before moving the complete set and validation reports into `dist/<name>-<run-id>/`. Publishing is separate.
+From a clean, pushed branch with GitHub CLI authenticated, run `mud ci build Sound.mud`. The command sends the branch, commit and entry path to GitHub Actions. Native runners build the same commit and check the packaged plugins. The CLI checks archive digests before moving the complete set and validation reports into `dist/<name>-<run-id>/`. Publishing is separate.
 
 Use native MUDX and WGSL. Windows and Linux require Vulkan development files and a driver for shaders. CI uses Mesa software Vulkan on these runners. The Mac runner needs Metal for WGSL or Metal projects.
 

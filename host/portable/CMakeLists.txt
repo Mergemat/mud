@@ -34,6 +34,28 @@ else()
     find_package(JUCE CONFIG REQUIRED)
 endif()
 
+# JUCE's manifest helper loads the VST3 after linking. Only native builds can
+# execute that step. Cross builds export a directly scannable VST3 bundle.
+set(auto_manifest TRUE)
+if(CMAKE_CROSSCOMPILING)
+    set(auto_manifest FALSE)
+endif()
+if(DEFINED MUD_TARGET)
+    set(actual_target "")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Windows" AND JUCE_TARGET_ARCHITECTURE STREQUAL "x86_64")
+        set(actual_target "windows-x64")
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        if(JUCE_TARGET_ARCHITECTURE STREQUAL "x86_64")
+            set(actual_target "linux-x64")
+        elseif(JUCE_TARGET_ARCHITECTURE STREQUAL "aarch64")
+            set(actual_target "linux-arm64")
+        endif()
+    endif()
+    if(NOT CMAKE_CROSSCOMPILING OR NOT actual_target STREQUAL MUD_TARGET)
+        message(FATAL_ERROR "Expected a ${MUD_TARGET} toolchain, got ${CMAKE_SYSTEM_NAME} ${JUCE_TARGET_ARCHITECTURE}")
+    endif()
+endif()
+
 set_property(DIRECTORY PROPERTY JUCE_COMPANY_NAME "${vendor}")
 set(MUD_KIND "${kind}")
 include(../PluginKind.cmake)
@@ -43,6 +65,7 @@ juce_add_plugin(MUDProduct
     PLUGIN_CODE "${code}"
     PRODUCT_NAME "${name}"
     FORMATS VST3 Standalone
+    VST3_AUTO_MANIFEST ${auto_manifest}
     ${MUD_FORMAT}
     NEEDS_MIDI_INPUT ${midi}
     NEEDS_WEB_BROWSER FALSE

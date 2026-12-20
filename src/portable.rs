@@ -61,11 +61,19 @@ pub fn export(c: &Compiled, out: &Path, vendor: &str) -> Result<Value> {
     Ok(json!({"name":c.name,"dir":out,"configure":args,"build":build,"vulkan":vulkan}))
 }
 
-pub fn build(c: &Compiled, out: &Path, vendor: &str) -> Result<Value> {
+pub fn build(
+    c: &Compiled,
+    out: &Path,
+    vendor: &str,
+    cross: Option<(crate::desktop::Target, &Path)>,
+) -> Result<Value> {
     check(c)?;
     fs::create_dir_all(out)?;
     let base = std::path::absolute(out)?;
-    let folder = base.join(format!("{}-portable", c.name));
+    let folder = base.join(match cross {
+        None => format!("{}-portable", c.name),
+        Some((target, _)) => format!("{}-{}", c.name, target.name()),
+    });
     if !folder.exists() {
         fs::create_dir(&folder)?;
         fs::write(folder.join(".mud-build-v1"), &c.code)?;
@@ -90,8 +98,31 @@ pub fn build(c: &Compiled, out: &Path, vendor: &str) -> Result<Value> {
         fs::rename(&src, work.path().join("old"))?;
     }
     fs::rename(stage, &src)?;
-    let build = folder.join("build");
-    let mut cmd = Command::new("cmake");
+    let build = match cross {
+        Some((_, file)) => {
+            let mut key = blake3::Hasher::new();
+            key.update(file.as_os_str().as_encoded_bytes())
+                .update(&fs::read(file)?);
+            folder.join(format!("build-{}", &key.finalize().to_hex()[..12]))
+        }
+        None => folder.join("build"),
+    };
+    let tools = if cfg!(target_os = "macos") {
+        Some(crate::toolchain::Tools::setup()?)
+    } else {
+        None
+    };
+    let cmake = || match &tools {
+        Some(t) => t.command(),
+        None => Ok(Command::new("cmake")),
+    };
+    let mut cmd = cmake()?;
+    if let Some((target, file)) = cross {
+        cmd.args(["-G", "Ninja"])
+            .arg("--toolchain")
+            .arg(file)
+            .arg(format!("-DMUD_TARGET={}", target.name()));
+    }
     cmd.arg("-S")
         .arg(src.join("host/portable"))
         .arg("-B")
@@ -104,14 +135,17 @@ pub fn build(c: &Compiled, out: &Path, vendor: &str) -> Result<Value> {
         ));
     product::command_output(&mut cmd)
         .context("install CMake and JUCE 8 or set MUD_JUCE to its source checkout")?;
-    product::command_output(Command::new("cmake").arg("--build").arg(&build).args([
+    product::command_output(cmake()?.arg("--build").arg(&build).args([
         "--config",
         "Release",
         "--target",
         "MUDProduct_VST3",
         "MUDProduct_Standalone",
     ]))?;
-    let files = products(c, &build);
+    let windows = cross.map_or(cfg!(windows), |(target, _)| {
+        target == crate::desktop::Target::WindowsX64
+    });
+    let files = products(c, &build, windows);
     ensure!(
         files.iter().all(|p| p.exists()),
         "CMake did not produce both requested products"
@@ -135,7 +169,7 @@ pub fn validate(c: &Compiled, out: &Path, vendor: &str, editor: bool) -> Result<
     let guard = fs::File::open(folder.join(".mud-build-v1")).context("Run mud build first")?;
     guard.lock()?;
     let build = folder.join("build");
-    let files = products(c, &build);
+    let files = products(c, &build, cfg!(windows));
     let expected: Value = serde_json::from_slice(
         &fs::read(folder.join("build.json")).context("Run mud build first")?,
     )?;
@@ -188,11 +222,11 @@ pub fn validate(c: &Compiled, out: &Path, vendor: &str, editor: bool) -> Result<
     Ok(report)
 }
 
-fn products(c: &Compiled, build: &Path) -> [std::path::PathBuf; 2] {
+fn products(c: &Compiled, build: &Path, windows: bool) -> [std::path::PathBuf; 2] {
     let root = build.join("MUDProduct_artefacts/Release");
     [
         root.join(format!("VST3/{}.vst3", c.name)),
         root.join("Standalone")
-            .join(format!("{}{}", c.name, std::env::consts::EXE_SUFFIX)),
+            .join(format!("{}{}", c.name, if windows { ".exe" } else { "" })),
     ]
 }

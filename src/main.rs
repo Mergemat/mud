@@ -48,7 +48,7 @@ Start     find WORDS...   find COMMAND FIELD
 Source    check   inspect   symbols   graph   affected   references   edit
 Audio     generate   render   audition   listen   focus   analyze   spectrum   spectrogram
           response   harmonics   compare   probe   sweep   decay   test   bench
-Product   snapshot   web   build   validate   rehearse   portable   ui
+Product   snapshot   web   build   validate   rehearse   portable   ci   ui
 Tools     serve   lsp
 
 mud init Glow   →   cd Glow   →   mud audition Sound.mud   →   mud build Sound.mud
@@ -60,6 +60,16 @@ struct Cli {
     action: Action,
     #[command(flatten)]
     display: protocol::Display,
+}
+
+#[derive(Subcommand)]
+enum CiAction {
+    /// Build a pushed commit on the plugin repository's GitHub Actions runners
+    Build {
+        file: PathBuf,
+        #[arg(long, default_value = "dist")]
+        out: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -81,7 +91,7 @@ enum Action {
         /// Creator shown by plugin browsers. Stored in mud.toml
         #[arg(long)]
         vendor: Option<String>,
-        /// Add a GitHub Actions workflow for mud build --all
+        /// Add a GitHub Actions workflow for mud ci build
         #[arg(long)]
         ci: bool,
     },
@@ -158,13 +168,21 @@ enum Action {
         #[arg(long, default_value = "out/portable")]
         out: PathBuf,
     },
-    /// Build VST3 and standalone, plus AU on macOS
+    /// Run optional GitHub Actions builds in your plugin repository
+    Ci {
+        #[command(subcommand)]
+        action: CiAction,
+    },
+    /// Build locally. VST3 and standalone, plus AU on macOS
     Build {
         file: PathBuf,
         /// Build both Apple Silicon and Intel slices on macOS
         #[arg(long)]
         universal: bool,
-        /// Build the pushed commit on macOS, Windows and Linux via GitHub Actions
+        /// Local target. Cross builds use MUD_TOOLCHAINS/<target>.cmake
+        #[arg(long, value_enum, conflicts_with_all = ["universal", "all"])]
+        target: Option<desktop::Target>,
+        /// Build all four desktop targets locally. Requires a Mac with cross toolchains
         #[arg(long, conflicts_with = "universal")]
         all: bool,
         #[arg(long, default_value = "dist")]
@@ -850,23 +868,23 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
         Portable { file, out } => {
             portable::export(&compiler::compile(file)?, out, &project::vendor(file)?)?
         }
+        Ci {
+            action: CiAction::Build { file, out },
+        } => {
+            let c = compiler::compile(file)?;
+            portable::check(&c)?;
+            desktop::dispatch(file, out, &c.name)?
+        }
         Build {
             file,
             out,
             universal,
+            target,
             all,
         } => {
             let c = compiler::compile(file)?;
             let vendor = project::vendor(file)?;
-            if *all {
-                portable::check(&c)?;
-                desktop::build(file, out, &c.name)?
-            } else if cfg!(target_os = "macos") {
-                product::build(&c, out, &vendor, *universal)?
-            } else {
-                ensure!(!universal, "--universal requires macOS");
-                portable::build(&c, out, &vendor)?
-            }
+            desktop::local(&c, out, &vendor, *universal, *target, *all)?
         }
         Rehearse {
             file,

@@ -95,7 +95,7 @@ esac
     let build = || {
         let mut cmd = Command::new(cli);
         cmd.current_dir(&dir)
-            .args(["build", "Sound.mud", "--all", "--json"])
+            .args(["ci", "build", "Sound.mud", "--json"])
             .env("PATH", format!("{}:/usr/bin:/bin", tmp.path().display()));
         cmd
     };
@@ -135,4 +135,44 @@ esac
         "inputs[commit]={}",
         json["commit"].as_str().unwrap()
     )));
+}
+
+#[test]
+fn local_targets_never_require_git_and_preflight_before_building() {
+    let dir = tempdir().unwrap();
+    let cli = env!("CARGO_BIN_EXE_mud");
+    let run = |args: &[&str]| {
+        Command::new(cli)
+            .current_dir(dir.path())
+            .env("MUD_TOOLCHAINS", dir.path().join("empty"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert!(run(&["init", "--name", "Local"]).status.success());
+    let foreign = if cfg!(target_os = "linux") {
+        "windows-x64"
+    } else {
+        "linux-x64"
+    };
+    for args in [
+        &["build", "Sound.mud", "--all"][..],
+        &["build", "Sound.mud", "--target", foreign],
+    ] {
+        let result = run(args);
+        let err = String::from_utf8_lossy(&result.stderr);
+        assert!(!result.status.success());
+        assert!(
+            err.contains("toolchain") || err.contains("requires a Mac"),
+            "{err}"
+        );
+        assert!(!err.contains("GitHub") && !dir.path().join("dist").exists());
+    }
+    for flag in ["--all", "--universal"] {
+        assert!(
+            !run(&["build", "Sound.mud", "--target", foreign, flag])
+                .status
+                .success()
+        );
+    }
 }

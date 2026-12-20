@@ -515,7 +515,7 @@ pub fn format(action: &Action, v: &Value) -> String {
             out
         }
         Emit { .. } => format!("{}  {}", path(&v["dir"]), s("files")),
-        Build { .. } => array(&v["products"])
+        Build { .. } | Ci { .. } => array(&v["products"])
             .iter()
             .map(path)
             .collect::<Vec<_>>()

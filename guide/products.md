@@ -18,7 +18,9 @@ Use the same `--out DIRECTORY` for build and validate. The default is `dist/`. T
 
 `mud build Name.mud` produces a VST3 and standalone app for this machine. macOS adds an ad hoc signed AU. Use `mud build Name.mud --universal` for both Apple Silicon and Intel. Check each slice with `mud validate Name.mud --editor --arch arm64` and `--arch x86_64` on an Apple Silicon Mac with Rosetta.
 
-For desktop CI, run `mud init --ci` in the plugin repository root. Commit the generated workflow on the default branch. With GitHub CLI authenticated and a clean pushed branch, run `mud build Name.mud --all`. It downloads the Mac universal, Windows x64 and Linux x64 and ARM64 archives with validation reports under the output directory. It leaves publishing to you. Use native MUDX and WGSL for shared projects.
+Local builds accept `--target macos-universal|linux-x64|linux-arm64|windows-x64`. To cross-compile, provide `MUD_TOOLCHAINS/<target>.cmake` with the compiler and target SDK. On macOS with all three foreign toolchains, `--all` builds every target locally. Validate on the destination OS.
+
+For desktop CI, run `mud init --ci` in the plugin repository root. Commit the generated workflow on the default branch. With GitHub CLI authenticated and a clean pushed branch, run `mud ci build Name.mud`. It downloads the Mac universal, Windows x64 and Linux x64 and ARM64 archives with validation reports under the output directory. It leaves publishing to you. Use native MUDX and WGSL for shared projects.
 
 ## Native validation
 

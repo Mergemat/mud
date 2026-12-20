@@ -50,7 +50,7 @@ if os.environ["KITS"] == "true" and not mac:
     package(kit, kits / f"MUD-CLI-{platform}")
 
 out = root / "build"
-report = run("build", entry, "--out", out, *(["--universal"] if mac else []))
+report = run("build", entry, "--out", out, "--target", platform)
 products = root / "products"
 products.mkdir()
 args = ["validate", entry, "--editor", "--out", out]
