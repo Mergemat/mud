@@ -79,6 +79,7 @@ async function run(engine) {
     if(engine==='chromium')assert.equal(rendered,'true');
     await shot('main');
     assert.ok(media.length>0 && media.every(url=>url.endsWith('.webp')), 'Start small previews before scrolling');
+    assert.ok(!media.some(url=>url.endsWith('/meters.webp')), 'Loaded the plot atlas before approaching the analyzer');
     assert.equal(await page.locator('audio').count(),0);
     assert.equal(await page.getAttribute('#agent-link','href'),'agent.md');
     assert.ok(await page.locator('#install a#agent-link').isVisible());
@@ -156,6 +157,7 @@ async function run(engine) {
     for(const [i,name] of ['Silt','Grains','Chirp'].entries())await preview(i,name);
     await checkToolbar();
     await section('#meters');
+    assert.equal(media.filter(url=>url.endsWith('/meters.webp')).length,1);
     await shot('meters');
     await checkToolbar();
     assert.equal(await page.locator('.meters button').count(),6);

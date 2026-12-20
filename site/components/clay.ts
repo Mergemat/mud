@@ -16,7 +16,8 @@ const letters: Stroke[][] = [
 
 export function letter(index:number) {
   const strokes=letters[index]
-  const step=.035, width=83, height=87, plane=width*height, depth=33
+  const step=.042, cx=34, cy=36, cz=14
+  const width=2*cx+1, height=2*cy+1, plane=width*height, depth=2*cz+1
   const field=new Float32Array(plane*depth)
   const id=new Int32Array(field.length)
   const positions:number[]=[], triangles:number[]=[]
@@ -26,7 +27,7 @@ export function letter(index:number) {
   const radii=new Float64Array(strokes.length)
   const widths=new Float64Array(strokes.length)
   for(let j=0;j<height;j++) for(let i=0;i<width;i++){
-    const x=(i-41)*step, y=(j-43)*step
+    const x=(i-cx)*step, y=(j-cy)*step
     for(let m=0;m<strokes.length;m++){
       const s=strokes[m]
       const dx=s[2]-s[0], dy=s[3]-s[1]
@@ -37,8 +38,8 @@ export function letter(index:number) {
     }
     const ripple=.012*Math.sin(x*7+index*8+y*3)
     const grain=.006*Math.sin(y*17+x*5)
-    const center=16*plane+j*width+i
-    for(let k=0;k<=16;k++){
+    const center=cz*plane+j*width+i
+    for(let k=0;k<=cz;k++){
       const z=k*step, z2=z*z
       let d=4
       for(let m=0;m<strokes.length;m++){
@@ -70,7 +71,7 @@ export function letter(index:number) {
     }
     if(!count)continue
     const a=id[n]=positions.length/3
-    positions.push((i-41+x/count)*step,(j-43+y/count)*step,(k-16+z/count)*step)
+    positions.push((i-cx+x/count)*step,(j-cy+y/count)*step,(k-cz+z/count)*step)
     for(let axis=0;axis<3;axis++){
       if((field[n]<0)===(field[n+stride[axis]]<0))continue
       const u=stride[(axis+1)%3], v=stride[(axis+2)%3]

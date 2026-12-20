@@ -1,4 +1,4 @@
-import {Data3DTexture,Group,LinearFilter,Mesh,OrthographicCamera,RepeatWrapping,RGBAFormat,
+import {Data3DTexture,DynamicDrawUsage,Group,InstancedMesh,LinearFilter,Object3D,OrthographicCamera,RepeatWrapping,RGBAFormat,
   Scene,ShaderMaterial,SphereGeometry,Vector2,WebGLRenderer} from 'three'
 import {studio} from './studio'
 import {letter} from './clay'
@@ -24,8 +24,11 @@ function glaze(){
         float weight=smoothstep(.73,1.35,-p.y);
         q.y-=weight*weight*(.052+.075*sin(time*1.7+p.x*4.));
         q.y+=.012*sin(time*1.6+p.x*3.+p.y*1.8);
-        vec4 eye=modelViewMatrix*vec4(q,1.);
-        n=normalMatrix*normal;
+        // Inverse scale keeps highlights on the stretched droplet surfaces.
+        mat3 m=mat3(instanceMatrix);
+        vec3 scale2=vec3(dot(m[0],m[0]),dot(m[1],m[1]),dot(m[2],m[2]));
+        vec4 eye=modelViewMatrix*(instanceMatrix*vec4(q,1.));
+        n=normalMatrix*(m*(normal/scale2));
         v=-eye.xyz;
         gl_Position=projectionMatrix*eye;
       }`,
@@ -78,7 +81,8 @@ export function mount(canvas:HTMLCanvasElement, prepare:()=>void){
   camera.position.z=10
   const {material,clay}=glaze()
   const letters=[0,1,2].map(i=>{
-    const mesh=new Mesh(letter(i),material)
+    // Use one shader program for the letters and the entire splash.
+    const mesh=new InstancedMesh(letter(i),material,1)
     mesh.position.x=[-2.27,.16,2.41][i]
     mesh.rotation.z=[.025,-.035,.03][i]
     group.add(mesh)
@@ -86,7 +90,7 @@ export function mount(canvas:HTMLCanvasElement, prepare:()=>void){
   })
   // Plump tips trail off into a narrow neck. Reuse one mesh for every
   // droplet, oriented along the tangent of its own ballistic arc.
-  const bead=new SphereGeometry(1,24,16)
+  const bead=new SphereGeometry(1,16,12)
   const pos=bead.attributes.position
   for(let i=0;i<pos.count;i++){
     const y=pos.getY(i), taper=1+.24*y
@@ -104,14 +108,15 @@ export function mount(canvas:HTMLCanvasElement, prepare:()=>void){
     [3.56,-.18,.51,-.22,.117],[3.48,-.83,.41,-.52,.065]
   ]
   const drops=spray.flatMap(([sx,sy,vx,vy,r],i)=>
-    [1,.39,.18].map((size,j)=>{
-      const drop=new Mesh(bead,material)
-      group.add(drop)
-      return {drop,sx,sy,vx,vy,size:r*size,i,j}
-    }))
+    [1,.39,.18].map((size,j)=>({sx,sy,vx,vy,size:r*size,i,j})))
+  const splash=new InstancedMesh(bead,material,drops.length)
+  splash.instanceMatrix.setUsage(DynamicDrawUsage)
+  splash.frustumCulled=false
+  group.add(splash)
+  const drop=new Object3D()
   let portrait=false
   let frame=0,visible=false,last=0,x=0,y=0
-  let t=0
+  let t=0,top=0,height=1
   const spread=[.61,1,.25]
   const light=material.uniforms.light.value
   const reduce=matchMedia('(prefers-reduced-motion: reduce)')
@@ -129,7 +134,7 @@ export function mount(canvas:HTMLCanvasElement, prepare:()=>void){
     const follow=reduce.matches?1:1-Math.exp(-7*dt)
     light.x+=((reduce.matches?0:x)-light.x)*follow
     light.y+=((reduce.matches?0:-y)-light.y)*follow
-    const scroll=reduce.matches?0:Math.min(1,Math.max(0,-canvas.getBoundingClientRect().top/canvas.clientHeight))
+    const scroll=reduce.matches?0:Math.min(1,Math.max(0,(scrollY-top)/height))
     group.rotation.y+=((reduce.matches?0:x*.115)+Math.sin(t*.61)*.055-group.rotation.y)*follow
     group.rotation.x+=((reduce.matches?0:y*.06)+.105+.02*Math.sin(t*.93)+scroll*.17-group.rotation.x)*follow
     material.uniforms.time.value=t
@@ -137,7 +142,7 @@ export function mount(canvas:HTMLCanvasElement, prepare:()=>void){
       m.position.y=.032*Math.sin(t*1.42+i*2.3)-.018
       m.rotation.y=Math.sin(t*.78+i*2)*.065
     })
-    drops.forEach(({drop,sx,sy,vx,vy,size,i,j})=>{
+    drops.forEach(({sx,sy,vx,vy,size,i,j},index)=>{
       const phase=i*2.39+t*(.82+.12*(i%5))-j*.42
       const flight=spread[j]+.105*Math.sin(phase)
       const high=portrait && sy>1
@@ -151,7 +156,10 @@ export function mount(canvas:HTMLCanvasElement, prepare:()=>void){
       const radius=size*(high?1.8:1)
       const stretch=1.45+.24*Math.sin(phase+.65)
       drop.scale.set(radius/Math.sqrt(stretch),radius*stretch,radius)
+      drop.updateMatrix()
+      splash.setMatrixAt(index,drop.matrix)
     })
+    splash.instanceMatrix.needsUpdate=true
 
     renderer.render(scene,camera)
     if(!canvas.dataset.ready) canvas.dataset.ready='true'
@@ -161,6 +169,8 @@ export function mount(canvas:HTMLCanvasElement, prepare:()=>void){
   function resize(){
     const w=canvas.clientWidth,h=canvas.clientHeight
     if(!w||!h)return
+    top=canvas.getBoundingClientRect().top+scrollY
+    height=h
     portrait=h>w
     group.rotation.z=portrait ? .095 : .015
     letters.forEach(m=>m.scale.y=portrait?1.2:1)
@@ -198,8 +208,8 @@ export function mount(canvas:HTMLCanvasElement, prepare:()=>void){
     canvas.removeEventListener('webglcontextrestored',wake)
     document.removeEventListener('visibilitychange',wake)
     reduce.removeEventListener('change',wake)
-    letters.forEach(m=>m.geometry.dispose())
-    bead.dispose();clay.dispose();material.dispose();renderer.dispose()
+    letters.forEach(m=>{m.dispose();m.geometry.dispose()})
+    splash.dispose();bead.dispose();clay.dispose();material.dispose();renderer.dispose()
   }
 }
 

@@ -76,7 +76,7 @@ function Showcase() {
             hover(null)
             inspect({name,preview:img.currentSrc,original:event.currentTarget.href})
           }}>
-          <img width={900} height={name==='Chirp'?550:560} decoding="async"
+          <img fetchPriority="low" width={900} height={name==='Chirp'?550:560} decoding="async"
             style={{aspectRatio:name==='Chirp'?'900 / 550':'900 / 560'}}
             src={name+'-900.webp'} srcSet={`${name}-480.webp 480w, ${name}-900.webp 900w, ${name}-1800.webp 1800w`}
             sizes="(max-width: 760px) 82vw, 31vw" alt={name+' editor'}/>
@@ -95,12 +95,24 @@ function Showcase() {
 
 function Lab({meters}:{meters:Meter[]}) {
   const [plot,setPlot] = useState(meters[0])
+  const screen=useRef<HTMLElement>(null)
+  const [near,show]=useState(false)
+  useEffect(()=>{
+    // Start one atlas on approach. All six plots then share its decoded pixels.
+    const observer=new IntersectionObserver(([entry])=>{
+      if(!entry.isIntersecting)return
+      observer.disconnect()
+      show(true)
+    },{rootMargin:Math.min(720,innerWidth*.85)+'px 0px'})
+    observer.observe(screen.current!)
+    return ()=>observer.disconnect()
+  },[])
   const height = plot.bottom - plot.top
   const offset = meters.slice(0,meters.indexOf(plot)).reduce((sum,m)=>sum+m.bottom-m.top,0)
   const total = meters.reduce((sum,m)=>sum+m.bottom-m.top,0)
   const source = plot.key === 'phase' ? 'Filter · Unit impulse' :
     plot.key === 'harmonics' ? 'Silt · Sine at −6.02 dBFS' : 'Silt · Stereo · 10 s'
-  return <section id="meters" aria-labelledby="meters-title">
+  return <section ref={screen} id="meters" aria-labelledby="meters-title">
     <canvas data-prop="coils" aria-hidden="true"/>
     <div className="lab">
       <h2 id="meters-title">Your agent can measure what changed.</h2>
@@ -116,8 +128,8 @@ function Lab({meters}:{meters:Meter[]}) {
         <figure id="active-plot" aria-live="polite">
           <a className="scope" href={plot.key+'.png'} target="_blank" rel="noopener" aria-label={'Open full '+plot.label+' report'}>
             <span style={{aspectRatio:1200/height}}>
-              <img width={1200} height={total} style={{top:(-100*offset/height)+'%'}}
-                src="meters.webp" alt={plot.label+' for '+source}/>
+              {near && <img width={1200} height={total} style={{top:(-100*offset/height)+'%'}}
+                src="meters.webp" alt={plot.label+' for '+source}/>}
             </span>
           </a>
           <figcaption>
