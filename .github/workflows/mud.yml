@@ -75,11 +75,17 @@ jobs:
         run: |
           python3 site/build.py --kit-only --out dist/local
           sh site/test_install.sh dist/local
-      - name: Pin installer to the tested archive
+      - name: Collect tested downloads
         run: |
-          python3 site/build.py --kit-only --out dist/release \
-            --url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$MUD_VERSION"
-          cmp dist/local/MUD-CLI.zip dist/release/MUD-CLI.zip
+          if [[ $GITHUB_REF == refs/tags/* ]]; then
+            python3 site/build.py --kit-only --out dist/release \
+              --url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$MUD_VERSION"
+            cmp dist/local/MUD-CLI.zip dist/release/MUD-CLI.zip
+          else
+            # Branch binaries have no public release URL, even when the version matches.
+            mkdir dist/release
+            cp dist/local/MUD-CLI.zip dist/local/*.vsix dist/release/
+          fi
           cd dist/release
           shasum -a 256 * > SHA256SUMS
       - uses: actions/upload-artifact@v4
