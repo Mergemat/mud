@@ -55,9 +55,9 @@ function glaze(){
   return {clay,material}
 }
 
-export function mount(canvas:HTMLCanvasElement){
+export function mount(canvas:HTMLCanvasElement, prepare:()=>void){
   const context=canvas.getContext('webgl2',{alpha:true,antialias:true})
-  if(!context){canvas.dataset.fallback='true';return}
+  if(!context){canvas.dataset.fallback='true';prepare();return}
   const renderer=new WebGLRenderer({canvas,context,alpha:true,antialias:true})
   const scene=new Scene(), group=new Group()
   scene.add(group)
@@ -118,6 +118,7 @@ export function mount(canvas:HTMLCanvasElement){
 
     renderer.render(scene,camera)
     if(!canvas.dataset.ready) canvas.dataset.ready='true'
+    prepare()
   }
   function wake(){if(!frame)frame=requestAnimationFrame(draw)}
   function resize(){
@@ -139,7 +140,11 @@ export function mount(canvas:HTMLCanvasElement){
     wake()
   }
   const bounds=new ResizeObserver(resize)
-  const observer=new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;wake()})
+  const observer=new IntersectionObserver(([entry])=>{
+    visible=entry.isIntersecting
+    if(!visible)prepare()
+    wake()
+  })
   function point(e:PointerEvent){
     x=Math.max(-1,Math.min(1,e.clientX/innerWidth*2-1))
     y=Math.max(-1,Math.min(1,e.clientY/innerHeight*2-1))
@@ -161,7 +166,16 @@ export function mount(canvas:HTMLCanvasElement){
 
 const canvas = document.querySelector<HTMLCanvasElement>('.sculpture canvas')
 if(canvas){
-  const stop=mount(canvas)
-  const props=studio()
-  if(import.meta.hot)import.meta.hot.dispose(()=>{stop?.();props?.()})
+  // Let the hero paint before preparing the next section. A deep link
+  // starts the studio immediately, even when the hero never enters view.
+  let props:ReturnType<typeof studio>
+  let pending=0
+  const stop=mount(canvas,()=>{
+    if(!pending)pending=requestAnimationFrame(()=>{props=studio()})
+  })
+  if(import.meta.hot)import.meta.hot.dispose(()=>{
+    cancelAnimationFrame(pending)
+    stop?.()
+    props?.()
+  })
 }

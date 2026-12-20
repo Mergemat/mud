@@ -161,20 +161,24 @@ function kit(){
   return {assemble,materials}
 }
 
-// Render at backing-store resolution on entry and resize. The three still
-// lifes share one WebGL context and cost no animation frames while scrolling.
+// Render directly into each visible canvas. Copying from a shared WebGL
+// buffer forces the main thread to wait for the GPU, including the hero.
 export function studio(){
   const targets=document.querySelectorAll<HTMLCanvasElement>('canvas[data-prop]')
-  const buffer=document.createElement('canvas')
-  const context=buffer.getContext('webgl2',{alpha:true,antialias:true})
-  if(!context)return
-  const gl=new WebGLRenderer({canvas:buffer,context,alpha:true,antialias:true})
+  const renderers=new Map<HTMLCanvasElement,WebGLRenderer>()
   const {assemble,materials}=kit()
   function paint(c:HTMLCanvasElement){
-    const w=Math.min(2400,Math.round(c.clientWidth*Math.min(devicePixelRatio,2)))
+    const w=Math.min(2200,Math.round(c.clientWidth*Math.min(devicePixelRatio,2)))
     if(!w)return
     const h=Math.round(w*c.clientHeight/c.clientWidth)
-    if(c.width===w && c.height===h && c.dataset.ready)return
+    let gl=renderers.get(c)
+    if(!gl){
+      const context=c.getContext('webgl2',{alpha:true,antialias:true})
+      if(!context)return
+      gl=new WebGLRenderer({canvas:c,context,alpha:true,antialias:true})
+      renderers.set(c,gl)
+      c.addEventListener('webglcontextrestored',restore)
+    }else if(c.width===w && c.height===h && c.dataset.ready)return
     const x=600,y=x*h/w
     const camera=new OrthographicCamera(-x,x,y,-y,1,2000)
     camera.position.z=900
@@ -182,20 +186,26 @@ export function studio(){
     scene.add(object)
     gl.setSize(w,h,false)
     gl.render(scene,camera)
-    c.width=w;c.height=h
-    c.getContext('2d')?.drawImage(buffer,0,0)
     c.dataset.ready='true'
     object.traverse(o=>{if(o instanceof Mesh)o.geometry.dispose()})
+  }
+  function restore(event:Event){
+    const canvas=event.target as HTMLCanvasElement
+    delete canvas.dataset.ready
+    paint(canvas)
   }
   const resize=new ResizeObserver(entries=>entries.forEach(e=>paint(e.target as HTMLCanvasElement)))
   const observer=new IntersectionObserver(entries=>entries.forEach(e=>{
     if(e.isIntersecting)resize.observe(e.target)
     else resize.unobserve(e.target)
-  }),{rootMargin:'450px'})
+  }),{rootMargin:'360px'})
   targets.forEach(t=>observer.observe(t))
   return ()=>{
     observer.disconnect();resize.disconnect()
     materials.forEach(m=>m.dispose())
-    gl.dispose()
+    renderers.forEach((gl,c)=>{
+      c.removeEventListener('webglcontextrestored',restore)
+      gl.dispose()
+    })
   }
 }

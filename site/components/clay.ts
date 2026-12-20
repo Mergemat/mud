@@ -21,20 +21,35 @@ export function letter(index:number) {
   const id=new Int32Array(field.length)
   const positions:number[]=[], triangles:number[]=[]
   const stride=[1,width,plane]
-  for(let k=0,n=0;k<depth;k++) for(let j=0;j<height;j++) for(let i=0;i<width;i++,n++){
-    const x=(i-41)*step, y=(j-43)*step, z=(k-16)*step
-    let d=4
-    for(const s of strokes){
+  // A stroke has the same projection at every depth. Compute it once
+  // per column, then mirror the untextured shape about the centre plane.
+  const radii=new Float64Array(strokes.length)
+  const widths=new Float64Array(strokes.length)
+  for(let j=0;j<height;j++) for(let i=0;i<width;i++){
+    const x=(i-41)*step, y=(j-43)*step
+    for(let m=0;m<strokes.length;m++){
+      const s=strokes[m]
       const dx=s[2]-s[0], dy=s[3]-s[1]
       const t=Math.min(1,Math.max(0,((x-s[0])*dx+(y-s[1])*dy)/(dx*dx+dy*dy)))
       const a=x-s[0]-t*dx, b=y-s[1]-t*dy
-      // A broad face and soft bevel catch different parts of the studio light.
-      const r=Math.sqrt(a*a+b*b)
-      const f=Math.sqrt(r*r+z*z-.89*r*r*z*z/(r*r+z*z+.0001))-s[4]-t*((s[5]??s[4])-s[4])
-      const h=Math.max(.115-Math.abs(f-d),0)
-      d=Math.min(d,f)-h*h/.46
+      radii[m]=a*a+b*b
+      widths[m]=s[4]+t*((s[5]??s[4])-s[4])
     }
-    field[n]=d+.012*Math.sin(x*7+index*8+y*3)*Math.cos(y*6+z*5)+.006*Math.sin(y*17+x*5)*Math.cos(x*14-z*8)
+    const ripple=.012*Math.sin(x*7+index*8+y*3)
+    const grain=.006*Math.sin(y*17+x*5)
+    const center=16*plane+j*width+i
+    for(let k=0;k<=16;k++){
+      const z=k*step, z2=z*z
+      let d=4
+      for(let m=0;m<strokes.length;m++){
+        const r2=radii[m]
+        const f=Math.sqrt(r2+z2-.89*r2*z2/(r2+z2+.0001))-widths[m]
+        const h=Math.max(.115-Math.abs(f-d),0)
+        d=Math.min(d,f)-h*h/.46
+      }
+      field[center+k*plane]=d+ripple*Math.cos(y*6+z*5)+grain*Math.cos(x*14-z*8)
+      field[center-k*plane]=d+ripple*Math.cos(y*6-z*5)+grain*Math.cos(x*14+z*8)
+    }
   }
   // Surface nets: one vertex per crossing cell, one quad per crossed edge.
   for(let k=0;k<depth-1;k++) for(let j=0;j<height-1;j++) for(let i=0;i<width-1;i++){

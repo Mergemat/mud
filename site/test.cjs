@@ -70,6 +70,8 @@ async function run(engine) {
     await page.click('[data-copy=curl]');
     await page.waitForFunction(()=>/Copied|Selected/.test(document.querySelector('[data-copy=curl]').textContent));
     await section('#plugins');
+    assert.equal(await page.getAttribute('#projects-title','aria-label'),'Made with MUD');
+    assert.equal(await page.textContent('#projects-title s'),'love');
     await page.locator('.showcase img').evaluateAll(list=>Promise.all(list.map(img=>img.decode())));
     assert.equal(await page.locator('.showcase').count(),3);
     assert.deepEqual(await page.locator('.showcase .capture').evaluateAll(list=>list.map(a=>a.getAttribute('href'))),['Silt-1800.webp','Grains-1800.webp','Chirp-1800.webp']);

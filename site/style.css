@@ -42,7 +42,9 @@ canvas[data-prop]{filter:drop-shadow(0 .2vw .13vw #32120035) drop-shadow(0 1.1vw
 /* Native surfaces sit on angled cases. Keep the video and poster coplanar. */
 #plugins{background:radial-gradient(ellipse at 50% 15%,#fffdf5,#f2ebdc 90%);padding:6vw 0 3vw}
 .studio-title{position:relative;aspect-ratio:1200/236;display:grid;place-items:center}
-.studio-title h2{font-size:4.32vw;position:relative;max-width:33vw;line-height:.98}
+.studio-title h2{position:relative;font-size:6.4vw;line-height:.96;white-space:nowrap}
+.studio-title s{position:relative;font:italic 1.08em/.8 Georgia,"Times New Roman",serif;letter-spacing:-.07em;text-decoration:none}
+.studio-title svg{position:absolute;width:124%;height:85%;top:12%;left:-10%;fill:#f43e12;stroke:none;transform:rotate(-4deg)}
 .strip{display:flex;gap:2.4vw;padding:4.4vw 3.2vw 6.5vw;align-items:center}
 .showcase{flex:1;min-width:0;perspective:85vw;--yaw:0deg;--tilt:0deg}
 .showcase:first-child{--yaw:10deg;--tilt:-4deg}
@@ -134,7 +136,7 @@ dd span{font-size:.56em;letter-spacing:0;color:#b3c0cf}
   .terminal code{letter-spacing:-.05em}
   #plugins{padding:13vw 0 5vw}
   .studio-title{width:137%;margin-left:-18.5%}
-  .studio-title h2{font-size:6.1vw;max-width:45vw}
+  .studio-title h2{font-size:8.65vw}
   .strip{padding:10vw 7vw 8vw;gap:6vw;scroll-padding-left:7vw;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none}
   .showcase{flex:0 0 82vw;scroll-snap-align:start;perspective:190vw}
   .showcase .capture{--yaw:0deg;--tilt:0deg;padding:.9vw;border-radius:2.15vw;transform:rotateX(7deg);box-shadow:inset 0 1px 2px #fff9,0 .75vw #454240,0 1.35vw #171313,0 4vw 4vw -1vw #39200980}
