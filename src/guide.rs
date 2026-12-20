@@ -52,7 +52,7 @@ fn command_names() -> Vec<String> {
         .collect()
 }
 
-fn pages() -> impl Iterator<Item = (&'static str, &'static str)> {
+pub(crate) fn pages() -> impl Iterator<Item = (&'static str, &'static str)> {
     CHAPTERS.iter().filter_map(|&(_, _, kind)| match kind {
         Manual(file, body) => Some((file, body)),
         _ => None,

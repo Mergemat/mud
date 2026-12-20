@@ -1,10 +1,9 @@
-"""Black-box LSP tests. Use --live for the MUD launcher or --bench for warm round trips."""
+"""Black-box LSP tests. Use --bench for warm round trips."""
 
 import json
 import os
 import re
 import select
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,7 +14,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SCRATCH = ROOT / ".tools" / "editor"
 BENCH = "--bench" in sys.argv
-LIVE = "--live" in sys.argv or BENCH
 if "--live" in sys.argv:
     sys.argv.remove("--live")
 
@@ -85,17 +83,9 @@ def flatten(nodes):
 
 class Client:
     def __init__(self, folder):
-        self.log = folder / "calls"
         self.errors = (folder / "stderr").open("w+b")
         env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
-        if LIVE:
-            command = [str(Path(env.get("MUD_BIN") or ROOT / "mud").resolve()), "lsp"]
-        else:
-            peer = folder / "test mud"
-            shutil.copyfile(Path(__file__).with_name("fixture_service.py"), peer)
-            peer.chmod(0o700)
-            env.update(MUD_BIN=str(peer), MUD_TEST_LOG=str(self.log))
-            command = [sys.executable, "-B", str(ROOT / "editors/lsp.py")]
+        command = [str(Path(env.get("MUD_BIN") or ROOT / "mud").resolve()), "lsp"]
         self.proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=self.errors, cwd=folder, env=env)
         self.buf = b""
@@ -135,7 +125,7 @@ class Client:
             self.buf += data
 
     def until(self, predicate):
-        deadline = time.monotonic() + (30 if LIVE else 5)
+        deadline = time.monotonic() + 30
         while True:
             for i, message in enumerate(self.events):
                 if predicate(message):
@@ -249,7 +239,6 @@ class ProtocolTests(unittest.TestCase):
         c.send("exit")
         self.assertEqual(c.proc.wait(timeout=4), 0)
 
-    @unittest.skipUnless(LIVE, "display labels need a live compiler")
     def test_control_label_keeps_stable_automation_name(self):
         c, uri = self.client, self.uri
         c.initialize()
@@ -485,13 +474,11 @@ class ProtocolTests(unittest.TestCase):
                 shown = c.at("hover", uri, pos(text, word))["contents"]["value"]
                 self.assertIn(f"oversample {factor}", shown)
                 self.assertNotIn("bins per channel", shown)
-                if LIVE:
-                    self.assertIn("samples of latency", shown)
+                self.assertIn("samples of latency", shown)
             symbols = c.request("textDocument/documentSymbol", {"textDocument": {"uri": uri}})
             setting = next(s for s in flatten(symbols) if s["name"] == "oversample")
             self.assertEqual(setting["detail"], f"oversample {factor}")
 
-    @unittest.skipUnless(LIVE, "Compiler quality metadata")
     def test_live_spectral_menus(self):
         source = """plugin Probe "Lqry" {
             param win: Choice = Short { Short=256, Long=1024 };
@@ -683,10 +670,6 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
         self.assertEqual(c.diagnostics(uri, 5), [])
         c.send("textDocument/didSave", {"textDocument": {"uri": uri}})
         self.assertEqual(c.diagnostics(uri, 5), [])
-        if not LIVE:
-            calls = [json.loads(line) for line in c.log.read_text().splitlines()]
-            self.assertEqual(len({pid for pid, _ in calls}), 1)
-            self.assertEqual([i for _, i in calls], [1, 2, 3, 4, 5, 6])
 
     def test_utf16_and_crlf(self):
         c = self.client
@@ -799,12 +782,10 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
                          {"uri": root.as_uri(), "range": selection(entry, "trim")})
         c.change(uri, 2, {"text": ""})
         self.assertEqual(c.diagnostics(uri, 2), [])
-        if LIVE:
-            self.assertEqual(c.diagnostics(root.as_uri(), None)[0]["code"], "MISSING_PROCESS")
+        self.assertEqual(c.diagnostics(root.as_uri(), None)[0]["code"], "MISSING_PROCESS")
         c.change(uri, 3, {"text": body.replace("input", "missingValue")})
         self.assertEqual(c.diagnostics(uri, 3)[0]["code"], "UNKNOWN_NAME")
-        if LIVE:
-            self.assertEqual(c.diagnostics(root.as_uri(), None), [])
+        self.assertEqual(c.diagnostics(root.as_uri(), None), [])
         c.change(uri, 4, {"text": body})
         self.assertEqual(c.diagnostics(uri, 4), [])
         c.open(root.as_uri(), entry.replace("-6dB", "-4dB"))
@@ -831,43 +812,29 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
         self.assertEqual(c.diagnostics(self.uri, None), [])
         self.assertEqual(len(c.request("workspace/symbol", {"query": "shade"})), 1)
 
-    @unittest.skipIf(LIVE, "Inject failures only into the test peer")
-    def test_service_restart_and_fallback(self):
+    def test_server_uses_compiler_in_process(self):
         c = self.client
         c.initialize()
         c.open(self.uri, SOURCE + "// disconnect")
-        self.assertEqual(c.diagnostics(self.uri, 1)[0]["code"], "SERVICE")
+        self.assertEqual(c.diagnostics(self.uri, 1), [])
+        c.change(self.uri, 2, {"text": SOURCE.replace("output = wet", "output = missing")})
+        self.assertEqual(c.diagnostics(self.uri, 2)[0]["code"], "UNKNOWN_NAME")
+        c.change(self.uri, 3, {"text": SOURCE})
+        self.assertEqual(c.diagnostics(self.uri, 3), [])
         self.assertEqual(c.at("definition", self.uri, pos(SOURCE, "wet", 2))["range"],
                          selection(SOURCE, "wet"))
-        c.change(self.uri, 2, {"text": SOURCE})
-        self.assertEqual(c.diagnostics(self.uri, 2), [])
-        c.change(self.uri, 3, {"text": SOURCE + "// invalid json"})
-        self.assertEqual(c.diagnostics(self.uri, 3)[0]["code"], "SERVICE")
-        c.change(self.uri, 4, {"text": SOURCE})
-        self.assertEqual(c.diagnostics(self.uri, 4), [])
-        calls = [json.loads(line) for line in c.log.read_text().splitlines()]
-        self.assertEqual(len({pid for pid, _ in calls}), 3)
 
-    @unittest.skipIf(LIVE, "Inject delays only into the test peer")
-    def test_cancel_and_suppress_stale_diagnostics(self):
-        c, uri = self.client, self.uri
+    def test_coalesce_consecutive_edits(self):
+        c = self.client
         c.initialize()
-        c.open(uri, SOURCE.replace("output = wet", "output = missingValue") + "// delay")
-        deadline = time.monotonic() + 2
-        while not c.log.exists() and time.monotonic() < deadline:
-            time.sleep(0.01)
-        self.assertTrue(c.log.exists())
-        c.send("textDocument/hover", {"textDocument": {"uri": uri},
-                                     "position": pos(SOURCE, "wet")}, rid="waiting")
-        c.send("$/cancelRequest", {"id": "waiting"})
-        self.assertEqual(c.until(lambda m: m.get("id") == "waiting")["error"]["code"], -32800)
-        for version in range(2, 15):
-            c.change(uri, version, {"text": SOURCE})
-        self.assertEqual(c.diagnostics(uri, 14), [])
+        c.open(self.uri)
+        self.assertEqual(c.diagnostics(self.uri, 1), [])
+        for version in range(2, 14):
+            c.change(self.uri, version, {"text": SOURCE.replace("output = wet", "output = missing")})
+        c.change(self.uri, 14, {"text": SOURCE})
+        self.assertEqual(c.diagnostics(self.uri, 14), [])
         self.assertFalse([m for m in c.events if m.get("method") == "textDocument/publishDiagnostics"])
-        self.assertEqual(len(c.log.read_text().splitlines()), 2)
 
-    @unittest.skipUnless(LIVE, "MUDX import diagnostics")
     def test_live_mudx_module_saved(self):
         c = self.client
         c.initialize(folder=self.folder)
@@ -883,7 +850,6 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
         c.send("workspace/didChangeWatchedFiles", {"changes": [{"uri": strip.as_uri(), "type": 2}]})
         self.assertEqual(c.diagnostics(strip.as_uri(), None), [])
 
-    @unittest.skipUnless(LIVE, "Compiler-specific unit semantics")
     def test_live_unit_error(self):
         c, uri = self.client, self.uri
         c.initialize()
@@ -895,7 +861,6 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
         c.change(uri, 2, {"text": SOURCE})
         self.assertEqual(c.diagnostics(uri, 2), [])
 
-    @unittest.skipUnless(LIVE, "Compiler-specific oversample diagnostics")
     def test_live_oversampling_diagnostics(self):
         c, uri = self.client, self.uri
         c.initialize()
@@ -915,7 +880,6 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
             errors = c.diagnostics(uri, version)
             self.assertEqual([e["code"] for e in errors], [code] if code else [], body)
 
-    @unittest.skipUnless(LIVE, "Compiler-specific spectral semantics")
     def test_live_spectral_diagnostics(self):
         c, uri = self.client, self.uri
         c.initialize()
@@ -941,7 +905,6 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
                 info = c.at("hover", uri, pos(text, "spectral"))["contents"]["value"]
                 self.assertIn(f"{size} samples of latency", info)
 
-    @unittest.skipUnless(LIVE, "Compiler-specific spread latency")
     def test_live_fft_size_and_schedule_are_distinct(self):
         c, uri = self.client, self.uri
         c.initialize()
@@ -960,7 +923,6 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
         scope = next(s for s in flatten(symbols) if s["name"] == "spectral")
         self.assertEqual(scope["detail"], "spectral 8192 spread")
 
-    @unittest.skipUnless(LIVE, "Compiler-specific spectral helper semantics")
     def test_live_spectral_helper_permissions(self):
         c, uri = self.client, self.uri
         c.initialize()
@@ -980,7 +942,6 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
             errors = c.diagnostics(uri, version)
             self.assertEqual([e["code"] for e in errors], [code] if code else [], body)
 
-    @unittest.skipUnless(LIVE, "Inspect the bundled Lumen project through the compiler")
     def test_live_lumen_fragment(self):
         c = self.client
         examples = ROOT / "examples"

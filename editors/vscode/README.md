@@ -2,7 +2,7 @@
 
 Open a `.mud` file to activate syntax highlighting. In a trusted workspace, MUD also provides compiler diagnostics, completions, hover details, an outline, workspace symbols, definitions and references.
 
-Install the MUD toolchain separately and make sure `python3` is available. Set **MUD › Executable** to the absolute path of the MUD launcher, or put `mud` on the extension host's PATH. Leave off the `lsp` argument. The extension supplies it.
+Install the MUD toolchain separately. Set **MUD › Executable** to the absolute path of the MUD launcher, or put `mud` on the extension host's PATH. Leave off the `lsp` argument. The extension supplies it.
 
 Try hovering over a parameter to see its range and smoothing time. Use **Go to Definition** on an identifier, an include path or a custom view path. Open the plugin entry file to select the context for a shared fragment.
 

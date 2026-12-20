@@ -184,7 +184,7 @@ def release(args):
     exe = Path(shutil.which(args.mud)).resolve()
     cli_hash = digest(exe)
     target = ROOT / "target/release/mud"
-    require(cli_hash == digest(target), "Install this release with scripts/install.py --built")
+    require(cli_hash == digest(target), "Install this release with target/release/mud self-install --prefix ~/.local")
     rows = {}
     for name, code in PRODUCTS.items():
         if args.record and (not args.only or name in args.only):

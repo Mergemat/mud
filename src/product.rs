@@ -374,26 +374,11 @@ pub fn assemble(c: &Compiled, dir: &Path, vendor: &str, portable: bool) -> Resul
 
 pub fn build(c: &Compiled, out: &Path, vendor: &str) -> Result<Value> {
     let now = Instant::now();
-    let tools = sdk::toolchain()?;
-    ensure!(
-        tools.join("JUCE/CMakeLists.txt").is_file()
-            && tools.join("py/bin/cmake").exists()
-            && tools.join("py/bin/ninja").exists(),
-        "Native build dependencies are missing. Run mud setup, then repeat the build."
-    );
     fs::create_dir_all(out)?;
     let out = out.canonicalize()?;
     let gen_dir = tempfile::tempdir()?;
     emit(c, gen_dir.path(), vendor)?;
-    let resources = Resources::native(&c.name, &c.code)?;
-    command_output(
-        Command::new(resources.file("scripts/build-plugin.sh"))
-            .env("MUD_TOOLS_DIR", tools)
-            .arg(gen_dir.path())
-            .arg(&c.name)
-            .arg(&c.code)
-            .arg(&out),
-    )?;
+    crate::package::build(gen_dir.path(), &c.name, &c.code, &out)?;
     let products = ["vst3", "component", "app"].map(|ext| out.join(format!("{}.{ext}", c.name)));
     for p in &products {
         ensure!(
@@ -422,57 +407,9 @@ pub fn web(
 ) -> Result<Value> {
     let tmp = tempfile::tempdir()?;
     emit(c, tmp.path(), vendor)?;
-    let model = tmp.path().join("metadata.json");
-    let mut schema: Value = serde_json::from_slice(&fs::read(&model)?)?;
-    if let Some(tempo) = bpm {
-        schema["bpm"] = json!(tempo);
-    }
-    let wav = tmp.path().join("loop.wav");
-    if inputs.is_empty() {
-        demo_loop()?.write(&wav)?;
-    } else {
-        let mut names = Vec::with_capacity(inputs.len());
-        let mut frames = 0;
-        for (i, p) in inputs.iter().enumerate() {
-            let audio = Audio::read(p).with_context(|| format!("reading {}", p.display()))?;
-            frames += audio.frames();
-            ensure!(
-                frames <= crate::audio::MAX_FRAMES,
-                "combined demo audio exceeds {} frames, shorten the loops with mud listen",
-                crate::audio::MAX_FRAMES
-            );
-            let path = if i == 0 {
-                wav.clone()
-            } else {
-                tmp.path().join(format!("loop{i}.wav"))
-            };
-            audio.write(&path)?;
-            names.push(p.file_stem().unwrap_or_default().to_string_lossy());
-        }
-        if inputs.len() > 1 {
-            schema["loops"] = json!(names);
-        }
-    }
-    if let Some(html) = transport {
-        ensure!(
-            html.metadata()?.len() <= 8 * 1024 * 1024,
-            "transport HTML exceeds 8 MiB"
-        );
-        let page = fs::read_to_string(html).context("reading transport HTML")?;
-        ensure!(!page.trim().is_empty(), "empty transport HTML");
-        write_file(&tmp.path().join("transport.html"), page)?;
-        schema["transport"] = json!(true);
-    }
-    write_file(&model, serde_json::to_vec(&schema)?)?;
     fs::create_dir_all(parent_dir(out))?;
     let path = std::path::absolute(out)?;
-    let resources = Resources::stage(sdk::WEB)?;
-    command_output(
-        Command::new(resources.file("web/build.sh"))
-            .arg(tmp.path())
-            .arg(&wav)
-            .arg(&path),
-    )?;
+    crate::web::build(tmp.path(), &path, inputs, bpm, transport)?;
     Ok(
         json!({"output":path,"bytes":path.metadata()?.len(),"bpm":bpm,
         "loops":inputs.len().max(1), "custom_transport":transport.is_some()}),
@@ -1064,63 +1001,48 @@ pub fn validate(c: &Compiled, settings: &Validation, vendor: &str) -> Result<Val
         );
         clip.write(&export_output)?;
     }
-    let resources = Resources::stage(if web.is_some() {
-        sdk::WEB_VALIDATE
-    } else {
-        sdk::VALIDATE
-    })?;
-    let mut adapter = if let Some(player) = web {
+    let mut capture = None;
+    if let Some(path) = &settings.capture {
+        ensure!(
+            settings.editor && c.scene.is_some(),
+            "--capture requires a native editor"
+        );
+        ensure!(!path.exists(), "capture directory already exists");
+        let mut preview = demo_loop()?;
+        preview.left.truncate(300_000);
+        preview.right.truncate(300_000);
+        preview.write(&dir.join("capture.wav"))?;
+        let parent = parent_dir(path);
+        fs::create_dir_all(parent)?;
+        capture = Some((tempfile::tempdir_in(parent)?, path));
+    }
+    let mut report: Value = if let Some(player) = web {
+        let resources = Resources::stage(sdk::WEB_VALIDATE)?;
         let mut cmd = Command::new("node");
         cmd.arg(resources.file("web/validate.cjs"))
             .arg("--web")
             .arg(player.canonicalize()?);
-        cmd
-    } else {
-        let mut cmd = Command::new("python3");
-        cmd.arg("-B")
-            .arg(resources.file("host/check.py"))
-            .env("MUD_TOOLS_DIR", sdk::toolchain()?)
-            .arg("--out")
-            .arg(out.canonicalize()?);
-        cmd
-    };
-    if let Some(v) = bpm {
-        adapter.arg("--bpm").arg(v.to_string());
-    }
-    let mut capture = None;
-    if settings.editor {
-        adapter.arg("--editor-reference").arg(editor_reference);
-        if let Some(path) = &settings.capture {
-            ensure!(c.scene.is_some(), "--capture requires a native editor");
-            ensure!(!path.exists(), "capture directory already exists");
-            let mut preview = demo_loop()?;
-            preview.left.truncate(300_000);
-            preview.right.truncate(300_000);
-            preview.write(&dir.join("capture.wav"))?;
-            let parent = parent_dir(path);
-            fs::create_dir_all(parent)?;
-            let staging = tempfile::tempdir_in(parent)?;
-            adapter.arg("--capture").arg(staging.path());
-            capture = Some((staging, path));
+        if let Some(v) = bpm {
+            cmd.arg("--bpm").arg(v.to_string());
         }
-    }
-    if ports {
-        adapter.arg("--ports-reference").arg(ports_reference);
-    }
-    if web.is_none() && !c.offline_quality.is_empty() {
-        adapter.arg("--offline-reference").arg(offline_reference);
-    }
-    let output = command_output(
-        adapter
-            .arg("--metadata")
-            .arg(dir.join("metadata.json"))
-            .arg("--input")
-            .arg(dry)
-            .arg("--reference")
-            .arg(reference),
-    )?;
-    let mut report: Value =
-        serde_json::from_slice(&output.stdout).context("invalid product validation report")?;
+        let output = command_output(
+            cmd.arg("--metadata")
+                .arg(dir.join("metadata.json"))
+                .arg("--input")
+                .arg(dry)
+                .arg("--reference")
+                .arg(reference),
+        )?;
+        serde_json::from_slice(&output.stdout).context("invalid web validation report")?
+    } else {
+        crate::package::validate(
+            dir,
+            out,
+            bpm.unwrap_or(120.),
+            capture.as_ref().map(|(d, _)| d.path()),
+            None,
+        )?
+    };
     ensure!(
         report["ok"] == true && report["reference"] == true,
         "product comparison failed"

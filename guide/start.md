@@ -2,14 +2,14 @@
 
 ## Install on Apple Silicon
 
-Install Apple’s Command Line Tools with `xcode-select --install` if needed. Use Python 3.9 or newer. The installer checks the archive digest and places the CLI and manual under `~/.local`.
+Install Apple’s Command Line Tools with `xcode-select --install` if needed. The installer checks the archive digest and places the CLI and manual under `~/.local`.
 
 ```sh
 curl -fsSL https://mud-audio.vercel.app/install.sh | sh
 mud doctor
 ```
 
-If the shell cannot find `mud`, add `~/.local/bin` to your PATH. Run `mud setup` before your first native build. See the [source and platform notes](https://github.com/Mergemat/mud#build-from-this-checkout) for other systems.
+If the shell cannot find `mud`, add `~/.local/bin` to your PATH. The first `mud build` fetches JUCE, CMake and Ninja automatically. Use `mud setup` to download them ahead of time. See the [source and platform notes](https://github.com/Mergemat/mud#build-from-this-checkout) for other systems.
 
 ## Make a processor
 

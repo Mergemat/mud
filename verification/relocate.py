@@ -119,8 +119,7 @@ def verify(work, args):
             f"--remap-path-prefix={Path.home()}=/build",
             f"--remap-path-prefix={source}=/mud", "-C", "strip=symbols"])
         run(source, "cargo", "build", "--release", "--locked", "--offline", "-j", "6")
-        run(source, "python3", "-B", "scripts/install.py", "--built",
-            "--portable", "--prefix", work / "Built CLI")
+        run(source, source / "target/release/mud", "self-install", "--prefix", work / "Built CLI")
         rebuilt = work / "Built CLI/bin/mud"
         run(work, "codesign", "--verify", "--strict", rebuilt)
         env["PATH"] = str(rebuilt.parent) + os.pathsep + env["PATH"]

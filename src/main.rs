@@ -5,9 +5,12 @@ mod demo;
 mod describe;
 mod experiments;
 mod guide;
+mod install;
 mod listening;
+mod lsp;
 mod movie;
 mod native;
+mod package;
 mod plots;
 mod portable;
 mod product;
@@ -17,7 +20,9 @@ mod query;
 mod rehearsal;
 mod sdk;
 mod text;
+mod toolchain;
 mod verify;
+mod web;
 
 use anyhow::{Context, Result, bail, ensure};
 use audio::Audio;
@@ -38,7 +43,7 @@ use std::{
     override_help = "MUD 0.1   mud <command> [options]
 
 Start     guide [syntax|dsp|spectral|ui|audio|topics|TERM]   describe COMMAND [FIELD]
-          init [DIR]   new Name.mud   new View.mudx   doctor   setup
+          init [DIR]   new Name.mud   new View.mudx   doctor   setup   self-install
 Source    check   inspect   symbols   graph   affected   references   edit
 Audio     generate   render   audition   listen   focus   analyze   spectrum   spectrogram
           response   harmonics   compare   probe   sweep   decay   test   bench
@@ -96,6 +101,11 @@ enum Action {
     },
     /// Install native plugin build dependencies in the MUD cache
     Setup,
+    /// Install this executable and the offline manual under a private prefix
+    SelfInstall {
+        #[arg(long)]
+        prefix: PathBuf,
+    },
     /// Type and real-time checks. Multiple entries also check for conflicting plugin codes
     Check { file: PathBuf, others: Vec<PathBuf> },
     /// Model and signal metadata or one definition
@@ -749,18 +759,9 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             command,
             field: None,
         } => describe::describe(command)?,
+        SelfInstall { prefix } => install::install(prefix)?,
         Setup => {
-            ensure!(
-                cfg!(target_os = "macos"),
-                "plugin builds currently require macOS"
-            );
-            let resources = sdk::Resources::stage(sdk::SETUP)?;
-            product::command_output(
-                std::process::Command::new("python3")
-                    .arg("-B")
-                    .arg(resources.file("scripts/bootstrap.py"))
-                    .env("MUD_TOOLS_DIR", sdk::toolchain()?),
-            )?;
+            toolchain::Tools::setup()?;
             json!({"message":"Native build dependencies ready. Run mud build FILE."})
         }
         Check { file, others } if others.is_empty() => {
@@ -1224,7 +1225,7 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             let tools = sdk::toolchain()?;
             json!({"version":env!("CARGO_PKG_VERSION"),"arch":std::env::consts::ARCH,
                 "native":std::process::Command::new("clang++").arg("--version").output().is_ok_and(|o|o.status.success()),
-                "plugin_deps":tools.join("JUCE/CMakeLists.txt").is_file()&&tools.join("py/bin/cmake").exists()&&tools.join("py/bin/ninja").exists(),
+                "plugin_deps":toolchain::ready(&tools),
                 "lsp":true,"editor":"native MUDX, optional HTML (WebKit on macOS)","audio":"mono or stereo WAV, 8–192 kHz","formats":["AUv2","VST3","standalone","WebAudio"]})
         }
         Serve | Lsp => bail!("a protocol cannot start another server"),
@@ -1234,6 +1235,12 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
 }
 
 fn entry() -> Result<()> {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "__compile")
+    {
+        return package::launch();
+    }
     let cli = match Cli::try_parse() {
         Ok(c) => c,
         Err(err) if err.use_stderr() => return Err(anyhow::anyhow!("{err}")),
@@ -1245,16 +1252,7 @@ fn entry() -> Result<()> {
     cli.display.validate()?;
     match cli.action {
         Action::Serve => protocol::serve(),
-        Action::Lsp => {
-            let resources = sdk::Resources::stage(sdk::LSP)?;
-            let result = std::process::Command::new("python3")
-                .arg("-B")
-                .arg(resources.file("editors/lsp.py"))
-                .env("MUD_BIN", std::env::current_exe()?)
-                .status()?;
-            ensure!(result.success(), "editors/lsp.py exited with {result}");
-            Ok(())
-        }
+        Action::Lsp => lsp::run(),
         _ => {
             let value = execute(&cli.action, &cli.display)?;
             use std::io::Write;

@@ -54,6 +54,6 @@ Use a fresh directory per pass. Add `--input track.wav` to audition the user's a
 ## Deliver the requested format
 
 - Browser player → `mud web Sound.mud --out out/play.html`, then `mud validate Sound.mud --web out/play.html --play` on macOS.
-- DAW → check `mud doctor` and run `mud setup` if build dependencies are missing. Run `mud build Sound.mud` then `mud validate Sound.mud --editor --capture out/native`. Inspect both packaged editor PNGs. Installation is a separate user request.
+- DAW → run `mud build Sound.mud` then `mud validate Sound.mud --editor --capture out/native`. Inspect both packaged editor PNGs. Installation is a separate user request.
 
 Link the requested artifact and the most useful evidence. Distinguish what you heard, measured and tested in a host.

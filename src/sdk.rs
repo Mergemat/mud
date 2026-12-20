@@ -10,12 +10,6 @@ macro_rules! files {
     ($($path:literal),+ $(,)?) => { &[$(($path,include_bytes!(concat!("../",$path)).as_slice())),+] }
 }
 type Files = &'static [(&'static str, &'static [u8])];
-pub const SETUP: Files = files!("scripts/bootstrap.py");
-pub const LSP: Files = files!(
-    "editors/lsp.py",
-    "editors/mud_index.py",
-    "editors/mud_language.py"
-);
 pub const VIEW: Files = files!(
     "ui/runner/run.sh",
     "ui/runner/page.js",
@@ -26,9 +20,6 @@ pub const VIEW: Files = files!(
     "ui/runner/main.swift"
 );
 pub const WEB: Files = files!(
-    "web/build.py",
-    "web/build.sh",
-    "web/sdk.py",
     "web/kernel.cpp",
     "web/player.js",
     "web/export.js",
@@ -39,10 +30,8 @@ pub const WEB: Files = files!(
 );
 pub const WEB_VALIDATE: Files = files!("web/validate.cjs", "web/engine.js");
 pub const VALIDATE: Files = files!(
-    "host/check.py",
     "host/NativeRehearsal.hpp",
     "host/validate/Rehearsal.hpp",
-    "host/build.py",
     "host/validate/CMakeLists.txt",
     "host/validate/Probe.h",
     "host/validate/Editor.mm",
@@ -83,11 +72,8 @@ const HOST: Files = files!(
     "host/NativeAnalysis.hpp",
     "host/AnalysisHistory.hpp",
     "host/Observations.hpp",
-    "host/build.py",
-    "host/share.py",
     "host/BridgeQA.mm",
     "host/CallbackProbe.cpp",
-    "scripts/build-plugin.sh"
 );
 
 pub fn toolchain() -> Result<PathBuf> {

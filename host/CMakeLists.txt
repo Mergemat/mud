@@ -65,11 +65,11 @@ endif()
 
 # Only the shared-code target can reuse JUCE implementation objects. All
 # format wrappers, their definitions and their linked images stay local.
-if(MUD_SHARED AND CMAKE_GENERATOR STREQUAL "Ninja")
+if(MUD_CLI AND MUD_SHARED AND CMAKE_GENERATOR STREQUAL "Ninja")
     foreach(lang C CXX OBJC OBJCXX)
         if(CMAKE_${lang}_COMPILER_ID STREQUAL "AppleClang")
             set_property(TARGET MUDProduct PROPERTY ${lang}_COMPILER_LAUNCHER
-                "${MUD_PYTHON};-B;${CMAKE_CURRENT_SOURCE_DIR}/share.py;${MUD_SHARED};${JUCE_MODULES_DIR}")
+                "${MUD_CLI};__compile;${MUD_SHARED};${JUCE_MODULES_DIR}")
         endif()
     endforeach()
 endif()

@@ -8,7 +8,7 @@ audio measurements. The site serves setup instructions to agents requesting
 
 Use an Apple Silicon Mac with Apple's Command Line Tools, Rust, Node.js 22+
 and Python 3.10 or newer. Run from the repository root. The first web build downloads the
-[pinned WASI toolchain](../web/sdk.py). The release archive checks the
+[pinned WASI toolchain](../src/toolchain.rs). The release archive checks the
 binary for local build paths, so keep the Rust path remapping flags.
 
 ```sh
@@ -40,8 +40,8 @@ python3 -B web/test.py --browser
 node site/test.cjs
 ```
 
-The shell test creates a private prefix, runs the tutorial through snapshot
-and checks reinstall, executable collision and archive corruption. The web
+The shell test blocks Python, pip, Cargo and rustc, installs in a private prefix, runs the tutorial through snapshot
+and checks reinstall, executable collision and archive corruption. Set `MUD_TEST_NATIVE=1` to include a native build and editor validation. The web
 suite installs the project's cached Playwright browsers. The site test uses
 them to exercise toolbar resizing, measurement selection and responsive layouts. Captures go in `out/mud/`.
 

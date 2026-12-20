@@ -39,12 +39,11 @@ def install(out, url):
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         folder = Path(tmp)
         mud_cli = folder / 'MUD'
-        subprocess.run([sys.executable, ROOT/'scripts/install.py', '--built', '--portable',
+        subprocess.run([CLI, 'self-install',
                         '--prefix', mud_cli], check=True, stdout=subprocess.DEVNULL)
         def items():
             for f in bundle.files(mud_cli):
                 yield f.relative_to(mud_cli).as_posix(), *bundle.entry(f)
-            yield 'scripts/install.py', *bundle.entry(ROOT/'scripts/install.py')
             yield VSIX, *bundle.entry(out/VSIX)
             yield 'START.md', b'# MUD\n\nRun bin/mud doctor and bin/mud init Glow. For the manual open share/doc/mud/README.md.\n', False
         bundle.archive(folder/kit.name, items())

@@ -256,7 +256,7 @@ pub fn format(action: &Action, v: &Value) -> String {
             }
         }
         Describe { .. } => s("text"),
-        Setup => s("message"),
+        Setup | SelfInstall { .. } => s("message"),
         Decay { .. } => crate::decay::summary(v),
         Probe(_) => crate::experiments::probe_text(v),
         Sweep(_) => crate::experiments::sweep_text(v),

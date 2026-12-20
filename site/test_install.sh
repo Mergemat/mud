@@ -3,20 +3,32 @@
 set -eu
 cd "$(dirname "$0")/.."
 root=$PWD
-site="$root/dist/site"
+site=${1:-"$root/dist/site"}
+site=$(cd "$site" && pwd -P)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' INT TERM HUP
 export MUD_PREFIX="$tmp/test install"
-url=$(python3 -c 'import pathlib,sys; print(pathlib.Path(sys.argv[1]).as_uri())' "$site/install.sh")
+# Fail even if a subprocess tries Python or Rust tooling and silently falls back.
+mkdir "$tmp/guard"
+cat > "$tmp/guard/python3" <<'SH'
+#!/bin/sh
+echo "$0" >> "$MUD_FORBIDDEN_LOG"
+exit 84
+SH
+chmod +x "$tmp/guard/python3"
+for name in python pip pip3 cargo rustc; do ln -s python3 "$tmp/guard/$name"; done
+export MUD_FORBIDDEN_LOG="$tmp/unexpected-tool"
+export PATH="$tmp/guard:$PATH"
+unset MUD_ROOT
 case "$(grep '^url=' "$site/install.sh")" in
     *file://*) ;;
     *) echo 'Rebuild the site without --url before this local test.' >&2; exit 1 ;;
 esac
 cd "$tmp"
-curl -fsSL "$url" | sh
+sh "$site/install.sh"
 cmp "$MUD_PREFIX/bin/mud" "$root/target/release/mud"
-curl -fsSL "$url" | sh
+sh "$site/install.sh"
 export PATH="$MUD_PREFIX/bin:$PATH"
 mud init Glow
 cd Glow
@@ -26,14 +38,15 @@ cmp "$MUD_PREFIX/share/doc/mud/SKILL.md" "$site/SKILL.md"
 mud check Sound.mud
 mud guide meter >/dev/null
 test ! -e "$site/docs.html"
-python3 - <<'PY'
-from pathlib import Path
-import subprocess
-topic = subprocess.check_output(["mud","guide","make-a-processor"],text=True)
-block = topic.split('```mud\n')[1].split('```')[0]
-p = Path('Sound.mud')
-p.write_text(p.read_text().split('    process')[0]+'    oversample 4;\n'+block+'}\n')
-PY
+sed '/^    process/,$d' Sound.mud > edited.mud
+echo '    oversample 4;' >> edited.mud
+mud guide make-a-processor | awk '/^```mud$/ {block=1; next} /^```$/ && block {exit} block' >> edited.mud
+echo '}' >> edited.mud
+mv edited.mud Sound.mud
+if test "${MUD_TEST_NATIVE:-0}" = 1; then
+    mud build Sound.mud
+    mud validate Sound.mud --editor
+fi
 mud test Sound.mud
 mud audition Sound.mud --out out/first
 mud web Sound.mud --out Glow.html
@@ -51,4 +64,5 @@ printf 'broken archive' > broken.zip
 sed "s|^url=.*|url=file://$tmp/broken.zip|" "$site/install.sh" > broken.sh
 if sh broken.sh > checksum.log 2>&1; then exit 1; fi
 grep -q 'FAILED' checksum.log
+test ! -e "$MUD_FORBIDDEN_LOG"
 echo 'Install, reinstall, tutorial, collision and checksum checks passed.'

@@ -12,7 +12,7 @@ mud web Name.mud --out Name.html
 mud validate Name.mud --web Name.html --play
 ```
 
-The first build on a new computer may need `mud setup`, Xcode command line tools and internet. Native output goes into `dist/` as `Name.vst3`, `Name.component` and `Name.app`. Use the same `--out DIRECTORY` for build and validate. A cold build takes longer because it compiles the wrapper. MUD signs ad hoc for local use. `mud build` has no custom icon option. Editing a bundle invalidates its signature. Leave installation, distribution signing, notarization and DAW setup to the owner.
+The first build needs Apple’s Command Line Tools and internet access to download build dependencies. Native output goes into `dist/` as `Name.vst3`, `Name.component` and `Name.app`. Use the same `--out DIRECTORY` for build and validate. A cold build takes longer because it compiles the wrapper. MUD signs ad hoc for local use. `mud build` has no custom icon option. Editing a bundle invalidates its signature. Leave installation, distribution signing, notarization and DAW setup to the owner.
 
 ## Native validation
 

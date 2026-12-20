@@ -11,7 +11,7 @@ Send your agent the [homepage](https://mud-audio.vercel.app/) and describe the s
 
 ## Make a plugin
 
-On Apple Silicon macOS with Apple’s Command Line Tools and Python 3.9 or newer, run the [installer](site/install.sh).
+On Apple Silicon macOS with Apple’s Command Line Tools, run the [installer](site/install.sh).
 
 ```sh
 curl -fsSL https://mud-audio.vercel.app/install.sh | sh
@@ -41,7 +41,7 @@ With stable Rust and a C++17 compiler, run the first example from the project ro
 ./mud test examples/Level.mud
 ```
 
-For native Mac builds run `python3 scripts/bootstrap.py`, then `./mud build examples/Level.mud`. See [portable builds](docs/PORTABLE.md) for Linux and Windows.
+Run `./mud build examples/Level.mud` on macOS. The first build downloads verified JUCE, CMake and Ninja packages. See [portable builds](docs/PORTABLE.md) for Linux and Windows.
 
 Edit manual topics in [guide](guide/). Run `cargo test --locked` for code changes.
 See the [language spec](docs/SPEC.md),

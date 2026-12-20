@@ -3,14 +3,12 @@ use crate::{
     audio::{self, Audio},
     compiler::Compiled,
     product,
-    sdk::{self, Resources},
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 const RATE: u32 = 48000;
@@ -110,28 +108,7 @@ pub fn run(c: &Compiled, o: &Rehearsal, vendor: &str) -> Result<Value> {
     let request = json!({"width":width,"height":height,"frames":count,"fps":o.fps,
         "start":start,"end":end,"input":input.canonicalize()?,"dir":dir,
         "settings":settings,"events":events});
-    let job = work.path().join("rehearsal.json");
-    fs::write(&job, serde_json::to_vec(&request)?)?;
-    let resources = Resources::stage(sdk::VALIDATE)?;
-    let output = product::command_output(
-        Command::new("python3")
-            .arg("-B")
-            .arg(resources.file("host/check.py"))
-            .env("MUD_TOOLS_DIR", sdk::toolchain()?)
-            .arg("--metadata")
-            .arg(work.path().join("metadata.json"))
-            .arg("--out")
-            .arg(
-                o.out
-                    .canonicalize()
-                    .context("missing product directory, build first")?,
-            )
-            .arg("--bpm")
-            .arg(o.bpm.to_string())
-            .arg("--rehearsal")
-            .arg(job),
-    )?;
-    let mut report: Value = serde_json::from_slice(&output.stdout)?;
+    let mut report = crate::package::validate(work.path(), &o.out, o.bpm, None, Some(request))?;
     ensure!(report["ok"] == true, "native rehearsal did not finish");
     let shaders = scene["nodes"]
         .as_array()

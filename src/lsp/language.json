@@ -1,0 +1,438 @@
+{
+  "VOCABULARY": {
+    "plugin": [
+      14,
+      "plugin",
+      "Declare one plugin with a name and a four-character code starting with an uppercase letter."
+    ],
+    "param": [
+      14,
+      "param",
+      "Expose a host control. An optional quoted display name follows its stable automation ID."
+    ],
+    "in": [
+      14,
+      "in",
+      "Set the inclusive parameter range, for example in 0..1."
+    ],
+    "smooth": [
+      14,
+      "smooth",
+      "Set the time used to smooth parameter changes."
+    ],
+    "state": [
+      14,
+      "state",
+      "Declare persistent per-channel state. Assignments take effect immediately."
+    ],
+    "buffer": [
+      14,
+      "buffer",
+      "Allocate a private delay line per channel with a fixed duration."
+    ],
+    "fn": [
+      14,
+      "fn",
+      "Define a typed function. Each call site gets independent local state."
+    ],
+    "return": [
+      14,
+      "return",
+      "Return the typed function result."
+    ],
+    "process": [
+      14,
+      "process",
+      "Run once per sample for each channel, with both original inputs available."
+    ],
+    "oversample": [
+      14,
+      "oversample",
+      "Run the processor at 1× to 32×. Use a fixed power of two or a Choice parameter, e.g. oversample quality offline 8; Oversampling can reduce aliasing from nonlinear operations and costs additional CPU. Use offline with a factor or another Choice for bounces."
+    ],
+    "spectral": [
+      14,
+      "spectral",
+      "Use spectral name N for a callable transform or spectral N as the entry point. Choose a power of two from 128 to 8192. Use a size or Choice and optional overlap 4, 8 or 16. Each can have an offline value or menu. Add spread at the end of the header to reduce peak work at the cost of extra latency."
+    ],
+    "let": [
+      14,
+      "let",
+      "Bind a local value, optionally with a type annotation."
+    ],
+    "observe": [
+      14,
+      "observe",
+      "Bind a read-only local in process and expose its value to render --tap."
+    ],
+    "output": [
+      14,
+      "output",
+      "Assign the current channel's output sample."
+    ],
+    "tail": [
+      14,
+      "tail",
+      "Report an effect's decay time to the host, for example tail 5s;"
+    ],
+    "script": [
+      14,
+      "script",
+      "Load a local .js file or mud:compare, mud:history or mud:presets before the editor."
+    ],
+    "view": [
+      14,
+      "view",
+      "Use a local .mudx file for a native scene, or .html for a browser editor."
+    ],
+    "analysis": [
+      14,
+      "analysis",
+      "Name read-only display sources such as before = spectrum(input); inside this block."
+    ],
+    "include": [
+      14,
+      "include",
+      "Insert declarations from a relative MUD file inside the plugin."
+    ],
+    "Float": [
+      7,
+      "Float",
+      "A dimensionless floating-point value."
+    ],
+    "Hz": [
+      7,
+      "Hz",
+      "Frequency in hertz."
+    ],
+    "ms": [
+      7,
+      "ms",
+      "Duration in milliseconds. The literal 1s is equivalent to 1000ms."
+    ],
+    "dB": [
+      7,
+      "dB",
+      "Level in decibels. Use gain(level) to get a linear multiplier."
+    ],
+    "Bool": [
+      7,
+      "Bool",
+      "A truth value, either true or false."
+    ],
+    "input": [
+      21,
+      "input: Float",
+      "The original sample of the current channel."
+    ],
+    "sidechain": [
+      21,
+      "sidechain: Float",
+      "Current channel of the external stereo key. Zero when disconnected."
+    ],
+    "otherSidechain": [
+      21,
+      "otherSidechain: Float",
+      "Opposite channel of the external stereo key."
+    ],
+    "other": [
+      21,
+      "other: Float",
+      "The original sample of the opposite channel."
+    ],
+    "channel": [
+      21,
+      "channel: Float",
+      "The current channel index, 0 or 1."
+    ],
+    "samplerate": [
+      21,
+      "samplerate: Hz",
+      "Processing sample rate. With oversampling, this is the host rate times the factor."
+    ],
+    "bpm": [
+      21,
+      "bpm: Float",
+      "Host tempo in quarter notes per minute. Defaults to 120 when tempo is unavailable."
+    ],
+    "beat": [
+      21,
+      "beat: ms",
+      "Duration of one quarter note. At 120 BPM this is 500ms. Use beat * 0.5 for an eighth note."
+    ],
+    "hasTempo": [
+      21,
+      "hasTempo: Bool",
+      "True when the host supplies valid tempo or render receives --bpm. False at fallback tempo."
+    ],
+    "pi": [
+      21,
+      "pi: Float",
+      "The constant π."
+    ],
+    "tau": [
+      21,
+      "tau: Float",
+      "One turn in radians, 2π."
+    ],
+    "true": [
+      21,
+      "true: Bool",
+      "The Boolean value true."
+    ],
+    "false": [
+      21,
+      "false: Bool",
+      "The Boolean value false."
+    ],
+    "midiNote": [
+      3,
+      "midiNote(note) -> Float",
+      "Held velocity from 0 to 1. Use a literal note number 0–127."
+    ],
+    "midiCC": [
+      3,
+      "midiCC(controller) -> Float",
+      "Last value from 0 to 1. Use a literal controller number 0–127."
+    ],
+    "abs": [
+      3,
+      "abs(x)",
+      "Absolute value."
+    ],
+    "atan": [
+      3,
+      "atan(x: Float) -> Float",
+      "Inverse tangent in radians."
+    ],
+    "atan2": [
+      3,
+      "atan2(y: Float, x: Float) -> Float",
+      "Return the signed angle of (x, y) in radians. Use atan2(imag, real) for bin phase."
+    ],
+    "ceil": [
+      3,
+      "ceil(x: Float) -> Float",
+      "Round up to the nearest integer."
+    ],
+    "clamp": [
+      3,
+      "clamp(x, low, high)",
+      "Limit a value to an interval."
+    ],
+    "cos": [
+      3,
+      "cos(x: Float) -> Float",
+      "Cosine of an angle in radians."
+    ],
+    "exp": [
+      3,
+      "exp(x: Float) -> Float",
+      "The natural exponential of x."
+    ],
+    "exp2": [
+      3,
+      "exp2(x: Float) -> Float",
+      "Raise two to the power x."
+    ],
+    "floor": [
+      3,
+      "floor(x: Float) -> Float",
+      "Round down to the nearest integer."
+    ],
+    "fract": [
+      3,
+      "fract(x: Float) -> Float",
+      "Fractional part of x."
+    ],
+    "gain": [
+      3,
+      "gain(level: dB) -> Float",
+      "Convert decibels to linear gain. 0dB gives unity gain."
+    ],
+    "lerp": [
+      3,
+      "lerp(a, b, weight: Float)",
+      "Interpolate from a to b."
+    ],
+    "log": [
+      3,
+      "log(x: Float) -> Float",
+      "Natural logarithm."
+    ],
+    "log2": [
+      3,
+      "log2(x: Float) -> Float",
+      "Base-2 logarithm."
+    ],
+    "log10": [
+      3,
+      "log10(x: Float) -> Float",
+      "Base-10 logarithm."
+    ],
+    "max": [
+      3,
+      "max(a, b)",
+      "The larger of two values."
+    ],
+    "min": [
+      3,
+      "min(a, b)",
+      "The smaller of two values."
+    ],
+    "phasor": [
+      3,
+      "phasor(frequency: Hz) -> Float",
+      "Generate a phase ramp. Each call site owns its phase."
+    ],
+    "pow": [
+      3,
+      "pow(base, exponent)",
+      "Raise base to a power."
+    ],
+    "read": [
+      3,
+      "read(buffer, delay: ms) -> Float",
+      "Read a causal, linearly interpolated delay tap."
+    ],
+    "round": [
+      3,
+      "round(x: Float) -> Float",
+      "Round to the nearest integer."
+    ],
+    "select": [
+      3,
+      "select(condition: Bool, a, b)",
+      "Choose a when the condition is true, otherwise b."
+    ],
+    "sin": [
+      3,
+      "sin(x: Float) -> Float",
+      "Sine of an angle in radians."
+    ],
+    "sqrt": [
+      3,
+      "sqrt(x: Float) -> Float",
+      "Square root."
+    ],
+    "tan": [
+      3,
+      "tan(x: Float) -> Float",
+      "Tangent of an angle in radians."
+    ],
+    "tanh": [
+      3,
+      "tanh(x: Float) -> Float",
+      "Hyperbolic tangent."
+    ],
+    "write": [
+      3,
+      "write(buffer, sample: Float)",
+      "Write and advance a delay line once per frame."
+    ]
+  },
+  "BIN_VOCABULARY": {
+    "channel": [
+      21,
+      "channel: Float",
+      "The current channel index, 0 or 1."
+    ],
+    "bin": [
+      21,
+      "bin: Float",
+      "The current input bin index, from 0 (DC) through half the internal FFT length (Nyquist)."
+    ],
+    "frequency": [
+      21,
+      "frequency: Hz",
+      "The center frequency of this bin, equal to bin * resolution."
+    ],
+    "resolution": [
+      21,
+      "resolution: Hz",
+      "The frequency spacing between adjacent bins, equal to the host rate divided by the window size."
+    ],
+    "hop": [
+      21,
+      "hop: ms",
+      "The time between FFT frames, equal to N / overlap host samples."
+    ],
+    "magnitude": [
+      21,
+      "magnitude: Float",
+      "The linear peak magnitude of this channel's input bin."
+    ],
+    "real": [
+      21,
+      "real: Float",
+      "The real part of this channel's complex input bin."
+    ],
+    "imag": [
+      21,
+      "imag: Float",
+      "The imaginary part of this channel's complex input bin."
+    ],
+    "otherMagnitude": [
+      21,
+      "otherMagnitude: Float",
+      "The linear peak magnitude of the opposite channel's input bin."
+    ],
+    "otherReal": [
+      21,
+      "otherReal: Float",
+      "The real part of the opposite channel's input bin."
+    ],
+    "otherImag": [
+      21,
+      "otherImag: Float",
+      "The imaginary part of the opposite channel's input bin."
+    ],
+    "binMag": [
+      3,
+      "binMag(index: Float) -> Float",
+      "Read the magnitude of the current channel's input at an absolute bin index. Fractional indices interpolate linearly. Indices clamp to 0..N/2."
+    ],
+    "binReal": [
+      3,
+      "binReal(index: Float) -> Float",
+      "Read the real part of the current channel's input at an absolute bin index. Fractional indices interpolate linearly. Indices clamp to 0..N/2."
+    ],
+    "binImag": [
+      3,
+      "binImag(index: Float) -> Float",
+      "Read the imaginary part of the current channel's input at an absolute bin index. Fractional indices interpolate linearly. Indices clamp to 0..N/2."
+    ],
+    "otherBinMag": [
+      3,
+      "otherBinMag(index: Float) -> Float",
+      "Read the magnitude of the opposite channel's input at an absolute bin index. Fractional indices interpolate linearly. Indices clamp to 0..N/2."
+    ],
+    "otherBinReal": [
+      3,
+      "otherBinReal(index: Float) -> Float",
+      "Read the real part of the opposite channel's input at an absolute bin index. Fractional indices interpolate linearly. Indices clamp to 0..N/2."
+    ],
+    "otherBinImag": [
+      3,
+      "otherBinImag(index: Float) -> Float",
+      "Read the imaginary part of the opposite channel's input at an absolute bin index. Fractional indices interpolate linearly. Indices clamp to 0..N/2."
+    ],
+    "mask": [
+      5,
+      "mask: Float",
+      "Multiply this complex bin by one linear gain. Assign mask once or write both realOut and imagOut."
+    ],
+    "realOut": [
+      5,
+      "realOut: Float",
+      "Set the real part of the output bin. Assign both realOut and imagOut and omit mask."
+    ],
+    "imagOut": [
+      5,
+      "imagOut: Float",
+      "Set the imaginary part of the output bin. Assign both realOut and imagOut and omit mask."
+    ]
+  },
+  "BIN_STATE": "Each bin and channel keeps a separate value across FFT frames. Assignments take effect immediately. Use up to 64 state declarations.",
+  "BIN_HELPER": "A pure function can read both immutable input spectra and the current channel. Pass parameters explicitly. Local state is per call site, bin and channel."
+}

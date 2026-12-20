@@ -11,7 +11,6 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-INSTALLER = ROOT / "scripts/install.py"
 BUILT = ROOT / "target/release/mud"
 MARKER = ".mud-install-v1"
 
@@ -69,8 +68,8 @@ class PortableInstall(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, f"Unexpected success: {result.stdout}")
         return result.stdout
 
-    def install(self, success=True, installer=INSTALLER):
-        return self.call(sys.executable, installer, "--portable", "--built", "--prefix", self.prefix,
+    def install(self, success=True):
+        return self.call(BUILT, "self-install", "--prefix", self.prefix,
                          success=success)
 
     def verify_layout(self):
@@ -260,41 +259,6 @@ class PortableInstall(unittest.TestCase):
         self.exe.parent.mkdir()
         self.exe.symlink_to("../lib/mud/mud")
         self.expect_refusal()
-
-    def broken_candidate(self):
-        # Stage the unmodified production script next to a simulated broken
-        # release. Its candidate writes proof that the failure ran *after* swap.
-        candidate = self.root / "bad release"
-        installer = candidate / "scripts/install.py"
-        binary = candidate / "target/release/mud"
-        for folder in (installer.parent, binary.parent, candidate / "guide"):
-            folder.mkdir(parents=True)
-        shutil.copy2(INSTALLER, installer)
-        (candidate / "guide/LICENSE").write_bytes((ROOT / "LICENSE").read_bytes())
-        (candidate / "guide/README.md").write_text("new docs")
-        binary.write_text("""#!/bin/sh
-test "$1" = doctor && test -f share/doc/mud/README.md || exit 10
-cat share/doc/mud/README.md > "$HOME/observed"
-echo '{"ok":false,"lsp":true}'
-""")
-        binary.chmod(0o755)
-        return installer
-
-    def test_bad_doctor_retracts_first_install(self):
-        self.install(success=False, installer=self.broken_candidate())
-        self.assertEqual((self.home / "observed").read_text(), "new docs")
-        self.assertFalse(self.exe.exists())
-        self.assertFalse(self.docs.exists())
-        self.assertFalse(list(self.prefix.glob(".install-mud-*")))
-
-    def test_bad_doctor_restores_prior_install(self):
-        self.install()
-        before = snapshot(self.prefix)
-        self.install(success=False, installer=self.broken_candidate())
-        self.assertEqual((self.home / "observed").read_text(), "new docs")
-        self.assertEqual(snapshot(self.prefix), before)
-        self.assertTrue(json.loads(self.call("mud", "doctor", "--json"))["ok"])
-
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

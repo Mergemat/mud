@@ -1,0 +1,195 @@
+//! Download native tools into a private cache. Never mutate the caller's PATH.
+use crate::{product::command_output, sdk};
+use anyhow::{Context, Result, bail, ensure};
+use sha2::{Digest, Sha256};
+use std::{
+    env,
+    fs::{self, File},
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+pub fn sha(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+pub fn checksum(path: &Path) -> Result<String> {
+    let mut digest = Sha256::new();
+    std::io::copy(&mut File::open(path)?, &mut digest)?;
+    Ok(format!("{:x}", digest.finalize()))
+}
+pub fn lock(path: &Path) -> Result<File> {
+    let f = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)?;
+    f.lock()?;
+    Ok(f)
+}
+
+struct Archive<'a> {
+    name: &'a str,
+    url: &'a str,
+    digest: &'a str,
+    entry: &'a str,
+}
+impl Archive<'_> {
+    fn install(&self, root: &Path) -> Result<PathBuf> {
+        let dest = root.join(self.name);
+        let tool = dest.join(self.entry);
+        if tool.is_file() {
+            return Ok(tool);
+        }
+        fs::create_dir_all(root)?;
+        let _lock = lock(&root.join(format!("{}.lock", self.name)))?;
+        if tool.is_file() {
+            return Ok(tool);
+        }
+        ensure!(
+            !dest.try_exists()?,
+            "Incomplete tool installation at {}",
+            dest.display()
+        );
+        let temp = tempfile::tempdir_in(root)?;
+        let file = temp.path().join("archive");
+        command_output(
+            Command::new("curl")
+                .args([
+                    "-q",
+                    "-fsSL",
+                    "--proto",
+                    "=https",
+                    "--retry",
+                    "3",
+                    "--connect-timeout",
+                    "30",
+                    "-o",
+                ])
+                .arg(&file)
+                .arg(self.url),
+        )
+        .with_context(|| format!("downloading {}", self.name))?;
+        ensure!(
+            checksum(&file)? == self.digest,
+            "SHA-256 mismatch for {}",
+            self.name
+        );
+        let stage = temp.path().join("unpacked");
+        fs::create_dir(&stage)?;
+        let mut tar = Command::new("tar");
+        tar.arg("-xf").arg(&file).arg("-C").arg(&stage);
+        if !self.url.ends_with(".zip") {
+            tar.arg("--strip-components=1");
+        }
+        command_output(&mut tar)?;
+        ensure!(
+            stage.join(self.entry).is_file(),
+            "missing {} in {}",
+            self.entry,
+            self.name
+        );
+        fs::rename(stage, dest)?;
+        Ok(tool)
+    }
+}
+const JUCE: Archive = Archive {
+    name: "JUCE",
+    url: "https://codeload.github.com/juce-framework/JUCE/tar.gz/677fe413279636cbd764e2a4a1b9a266e390c489",
+    digest: "74c68b885860506b2289a5a3fded557c53ed21aeeb6bde9d505304618b8c5f53",
+    entry: "CMakeLists.txt",
+};
+const CMAKE: Archive = Archive {
+    name: "cmake-3.31.10",
+    url: "https://github.com/Kitware/CMake/releases/download/v3.31.10/cmake-3.31.10-macos-universal.tar.gz",
+    digest: "be9f3faeeaf7921cc2d77cea711dd5e6f72c63af2810cacd9205b3ce8d1593c9",
+    entry: "CMake.app/Contents/bin/cmake",
+};
+const NINJA: Archive = Archive {
+    name: "ninja-1.13.2",
+    url: "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-mac.zip",
+    digest: "c99048673aa765960a99cf10c6ddb9f1fad506099ff0a0e137ad8960a88f321b",
+    entry: "ninja",
+};
+pub fn ready(root: &Path) -> bool {
+    [JUCE, CMAKE, NINJA]
+        .iter()
+        .all(|a| root.join(a.name).join(a.entry).is_file())
+}
+pub struct Tools {
+    pub root: PathBuf,
+    pub juce: PathBuf,
+    pub cmake: PathBuf,
+    pub ninja: PathBuf,
+}
+impl Tools {
+    pub fn setup() -> Result<Self> {
+        ensure!(cfg!(target_os = "macos"), "Native builds require macOS");
+        let root = std::path::absolute(sdk::toolchain()?)?;
+        let juce = match env::var_os("MUD_JUCE_DIR") {
+            Some(p) => PathBuf::from(p),
+            None => {
+                JUCE.install(&root)?;
+                root.join(JUCE.name)
+            }
+        };
+        ensure!(
+            juce.join("CMakeLists.txt").is_file(),
+            "Missing JUCE at {}",
+            juce.display()
+        );
+        let cmake = CMAKE.install(&root)?;
+        let ninja = NINJA.install(&root)?;
+        Ok(Self {
+            root,
+            juce: juce.canonicalize()?,
+            cmake,
+            ninja,
+        })
+    }
+    pub fn command(&self) -> Result<Command> {
+        let mut cmd = Command::new(&self.cmake);
+        let paths = env::var_os("PATH").unwrap_or_default();
+        let bins = [
+            self.cmake.parent().unwrap().to_owned(),
+            self.ninja.parent().unwrap().to_owned(),
+        ];
+        cmd.env(
+            "PATH",
+            env::join_paths(bins.into_iter().chain(env::split_paths(&paths)))?,
+        );
+        Ok(cmd)
+    }
+}
+pub fn wasi() -> Result<PathBuf> {
+    let (host, digest) = match (env::consts::ARCH, env::consts::OS) {
+        ("aarch64", "macos") => (
+            "arm64-macos",
+            "055c3dc2766772c38e71a05d353e35c322c7b2c6458a36a26a836f9808a550f8",
+        ),
+        ("x86_64", "macos") => (
+            "x86_64-macos",
+            "163dfd47f989b1a682744c1ae1f0e09a83ff5c4bbac9dcd8546909ab54cda5a1",
+        ),
+        ("aarch64", "linux") => (
+            "arm64-linux",
+            "4cf4c553c4640e63e780442146f87d83fdff5737f988c06a6e3b2f0228e37665",
+        ),
+        ("x86_64", "linux") => (
+            "x86_64-linux",
+            "b7d4d944c88503e4f21d84af07ac293e3440b1b6210bfd7fe78e0afd92c23bc2",
+        ),
+        _ => bail!("No pinned WASI SDK for this platform"),
+    };
+    let name = format!("wasi-sdk-27.0-{host}");
+    let url = format!(
+        "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-27/{name}.tar.gz"
+    );
+    Archive {
+        name: &name,
+        url: &url,
+        digest,
+        entry: "bin/clang++",
+    }
+    .install(&sdk::toolchain()?.join("web"))
+}
