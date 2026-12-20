@@ -21,7 +21,7 @@ canvas[data-prop]{filter:drop-shadow(0 .2vw .13vw #32120035) drop-shadow(0 1.1vw
 .hero{width:100%;padding:12px 0 4%}
 .sculpture{position:relative;width:min(99%,calc(1.51 * var(--fold)),1860px);aspect-ratio:2;margin:auto}
 .sculpture span{display:none}
-.sculpture:has(canvas[data-fallback]) span{display:grid;place-content:center;position:absolute;inset:0;font-size:min(32vw,calc(.5 * var(--fold)));font-weight:900;letter-spacing:-.09em}
+.sculpture:not(:has(canvas[data-ready])) span{display:grid;place-content:center;position:absolute;inset:0;font-size:min(32vw,calc(.5 * var(--fold)));font-weight:900;letter-spacing:-.09em}
 .sculpture:has(canvas[data-ready])::before{
   content:'';position:absolute;inset:77% 7% 7%;
   background:

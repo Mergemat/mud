@@ -52,10 +52,10 @@ async function run(engine) {
     }
     // A ready flag survives a cleared WebGL buffer. Check the composited
     // screenshot for actual ink in the middle of the wordmark on resize.
-    async function checkInk(){
-      const shot=await page.screenshot()
+    async function checkInk(pageToCheck=page){
+      const shot=await pageToCheck.screenshot()
       const {data,info}=await require('sharp')(shot).removeAlpha().raw().toBuffer({resolveWithObject:true})
-      const r=await page.locator('.sculpture').boundingBox()
+      const r=await pageToCheck.locator('.sculpture').boundingBox()
       let ink=0
       for(let y=Math.floor(r.y+r.height*.25); y<r.y+r.height*.75; y+=2){
         for(let x=Math.floor(r.x); x<r.x+r.width; x+=2){
@@ -63,7 +63,7 @@ async function run(engine) {
           if(data[i]<115 && data[i+1]<100)ink++
         }
       }
-      assert.ok(ink>r.width*r.height*.016,'Empty 3D wordmark on return to the top')
+      assert.ok(ink>r.width*r.height*.016,'Empty 3D wordmark')
     }
     const screen=async()=>{
       await fits();
@@ -77,6 +77,29 @@ async function run(engine) {
       !document.createElement('canvas').getContext('webgl2'));
     const rendered=await page.locator('.sculpture canvas').getAttribute('data-ready');
     if(engine==='chromium')assert.equal(rendered,'true');
+    if(rendered){
+      // Simulate a cold visit with every subresource unavailable. The first
+      // frame containing the terminal must already have the real WebGL hero.
+      const cold=await browser.newPage({viewport:{width:1400,height:880}})
+      try {
+        const source=production ? await (await page.request.get(site)).text() :
+          require('node:fs').readFileSync(new URL('index.html',site),'utf8')
+        await cold.route('**/*',r=>r.request().isNavigationRequest() ?
+          r.fulfill({contentType:'text/html',body:source}) : r.abort())
+        await cold.addInitScript(()=>{
+          requestAnimationFrame(function check(){
+            if(!document.querySelector('#top .terminal'))return requestAnimationFrame(check)
+            window.firstHeroFrame=!!document.querySelector('.sculpture canvas[data-ready]')
+          })
+        })
+        await cold.goto('https://cold.invalid/')
+        await cold.waitForFunction(()=>window.firstHeroFrame!==undefined)
+        assert.equal(await cold.evaluate(()=>window.firstHeroFrame),true,'Terminal painted before MUD')
+        await checkInk(cold)
+        await cold.setViewportSize({width:390,height:844})
+        await checkInk(cold)
+      } finally {await cold.close()}
+    }
     await shot('main');
     assert.ok(media.length>0 && media.every(url=>url.endsWith('.webp')), 'Start small previews before scrolling');
     assert.ok(!media.some(url=>url.endsWith('/meters.webp')), 'Loaded the plot atlas before approaching the analyzer');

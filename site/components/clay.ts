@@ -1,5 +1,3 @@
-import {BufferGeometry, Float32BufferAttribute} from 'three'
-
 // Inflated strokes and tapered drips. Round their intersections in the field
 // before meshing, so the highlights run continuously over the joints.
 type Stroke = [number,number,number,number,number,number?]
@@ -80,9 +78,109 @@ export function letter(index:number) {
       else triangles.push(a,d,c,a,c,b)
     }
   }
-  const mesh=new BufferGeometry()
-  mesh.setAttribute('position',new Float32BufferAttribute(positions,3))
-  mesh.setIndex(triangles)
-  mesh.computeVertexNormals()
-  return mesh
+  return surface(positions,triangles)
 }
+
+function surface(coords:number[], faces:number[]){
+  const position=new Float32Array(coords), index=new Uint16Array(faces)
+  const normal=new Float32Array(position.length)
+  for(let i=0;i<index.length;i+=3){
+    const a=index[i]*3,b=index[i+1]*3,c=index[i+2]*3
+    const u=position[b]-position[a],v=position[b+1]-position[a+1],w=position[b+2]-position[a+2]
+    const x=position[c]-position[a],y=position[c+1]-position[a+1],z=position[c+2]-position[a+2]
+    for(let j=i;j<i+3;j++){
+      const k=index[j]*3
+      normal[k]+=v*z-w*y
+      normal[k+1]+=w*x-u*z
+      normal[k+2]+=u*y-v*x
+    }
+  }
+  for(let k=0;k<normal.length;k+=3){
+    const length=Math.sqrt(normal[k]**2+normal[k+1]**2+normal[k+2]**2)||1
+    normal[k]/=length; normal[k+1]/=length; normal[k+2]/=length
+  }
+  return {position,normal,index}
+}
+
+// A single tapered bead, instanced along every splash trajectory.
+export function droplet(){
+  const coords:number[]=[],faces:number[]=[]
+  for(let j=0;j<=12;j++){
+    const y=Math.cos(Math.PI*j/12), r=Math.sin(Math.PI*j/12)*(1+.24*y)
+    for(let i=0;i<16;i++){
+      const a=i*Math.PI/8
+      coords.push(-Math.cos(a)*r+.14*y*y,y,Math.sin(a)*r)
+      if(j===0)continue
+      const u=j*16+i,v=j*16+(i+1)%16
+      if(j!==1)faces.push(v-16,u-16,v)
+      if(j!==12)faces.push(u-16,u,v)
+    }
+  }
+  return surface(coords,faces)
+}
+
+export function clayModel(){
+  let seed=17
+  const bytes=new Uint8Array(32*32*32*4)
+  for(let i=0;i<bytes.length;i++)bytes[i]=(seed=Math.imul(1664525,seed)+1013904223|0)>>>24
+  return {
+    bytes,
+    letters:[0,1,2].map(i=>({...letter(i),x:[-2.27,.16,2.41][i],z:[.025,-.035,.03][i]})),
+    vertexShader:`
+      uniform highp sampler3D clay;
+      uniform float time;
+      varying vec3 p,n,v;
+      void main(){
+        p=position;
+        vec3 q=position+normal*(texture(clay,p*.36).x-.5)*.009;
+        float weight=smoothstep(.73,1.35,-p.y);
+        q.y-=weight*weight*(.052+.075*sin(time*1.7+p.x*4.));
+        q.y+=.012*sin(time*1.6+p.x*3.+p.y*1.8);
+        // Inverse scale keeps highlights on the stretched droplet surfaces.
+        mat3 m=mat3(instanceMatrix);
+        vec3 scale2=vec3(dot(m[0],m[0]),dot(m[1],m[1]),dot(m[2],m[2]));
+        vec4 eye=modelViewMatrix*(instanceMatrix*vec4(q,1.));
+        n=normalize(normalMatrix*(m*(normal/scale2)));
+        v=-eye.xyz;
+        gl_Position=projectionMatrix*eye;
+      }`,
+    fragmentShader:`
+      uniform highp sampler3D clay;
+      uniform vec2 light;
+      varying vec3 p,n,v;
+      void main(){
+        // Low frequency folds under a wet surface, with smaller grains in the pits.
+        vec4 folds=texture(clay,p*.21);
+        vec4 ridges=texture(clay,p*.65+.022*folds.xyz);
+        vec4 grit=texture(clay,p*3.31+.027*ridges.xyz);
+        float pores=smoothstep(.50,.84,grit.x+.14*ridges.y);
+        vec3 N=normalize(n+.11*(folds.xyz-.5)+.048*(ridges.xyz-.5)+.028*(grit.xyz-.5));
+        N.xy-=light*.044;
+        N=normalize(N);
+        vec3 R=reflect(-normalize(v),N);
+        float rim=pow(1.-max(dot(normalize(v),N),0.),3.);
+        float top=smoothstep(.26,1.,R.y);
+        float strip=(1.-smoothstep(0.,.08,abs(R.y+.28*R.x-.54)-.085))*smoothstep(-.12,.37,-R.x);
+        float panel=smoothstep(.82,.98,dot(R,normalize(vec3(-.84,.4,-.7))));
+        float rimLight=smoothstep(.92,.995,dot(R,normalize(vec3(.95,.4,-.36))));
+        float gloss=pow(max(0.,dot(R,normalize(vec3(-.68,.73,.38)))),72.);
+        float depth=smoothstep(-.31,.32,p.z);
+        // Warm bounce from the floor and the two long strips of the softbox.
+        float kick=pow(max(0.,dot(R,normalize(vec3(.73,-.50,.48)))),18.);
+        float rail=1.-smoothstep(.018,.11,abs(R.y+.4*R.x-.97));
+        float sheen=pow(max(dot(R,normalize(vec3(-.32,.3,1.))),0.),12.);
+        vec3 mud=vec3(.108,.059,.034)*(.75+folds.x*.48+grit.a*.15);
+        mud+=vec3(.12,.059,.018)*kick+vec3(.145,.094,.068)*sheen;
+        mud*=1.-.12*pores;
+        mud+=vec3(.55,.44,.34)*rail*smoothstep(.3,.8,R.x);
+        mud+=vec3(.105,.073,.046)*max(N.y+.18,0.);
+        mud+=vec3(.14,.073,.014)*smoothstep(.15,.87,-N.y);
+        mud+=vec3(1.,.954,.89)*(.82*strip+.78*panel+.22*top+.91*gloss+.67*rimLight+.10*rim);
+        mud*=.66+.34*depth;
+        gl_FragColor=vec4(mud,1.);
+      }`
+  }
+}
+
+// The deferred Three.js studio reuses the hero meshes and exact same glaze.
+export type ClayCanvas=HTMLCanvasElement & {model?:ReturnType<typeof clayModel>}

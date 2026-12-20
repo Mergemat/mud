@@ -157,7 +157,7 @@ export function Home({curl,meters}:HomeData) {
   <section id="top" aria-labelledby="headline">
     <div className="hero">
       <h1 className="sculpture" id="headline" aria-label="MUD">
-        <canvas aria-hidden="true" />
+        <canvas aria-hidden="true" suppressHydrationWarning />
         <span>MUD</span>
       </h1>
       <Terminal command={curl}/>

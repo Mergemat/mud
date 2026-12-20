@@ -12,11 +12,15 @@ const result = await build({define:{'process.env.NODE_ENV':JSON.stringify('produ
   lib:{entry:'client.tsx', formats:['iife'], name:'MudSite'},
   rollupOptions:{output:{entryFileNames:'site-[hash].js'}}
 }})
-const hero = await build({build:{
-  outDir:dir, emptyOutDir:false, lib:{entry:'components/sculpture.ts',formats:['iife'],name:'MudClay'},
-  rollupOptions:{output:{entryFileNames:'clay-[hash].js'}}
+const studio = await build({build:{
+  outDir:dir, emptyOutDir:false, lib:{entry:'components/studio.ts',formats:['iife'],name:'MudStudio'},
+  rollupOptions:{output:{entryFileNames:'studio-[hash].js'}}
 }})
-const art = hero[0].output.find(item => item.isEntry).fileName
+const hero = await build({build:{write:false,
+  lib:{entry:'components/sculpture.ts',formats:['iife'],name:'MudClay'}
+}})
+const art = hero[0].output.find(item => item.isEntry).code
+const props = studio[0].output.find(item => item.isEntry).fileName
 const script = result[0].output.find(item => item.isEntry).fileName
 // Export responsive displays directly from the original captures. Full plot
 // PNGs are still available from the report links, outside the preview path.
@@ -46,6 +50,6 @@ async function previews({meters}) {
 
 const data = JSON.parse(readFileSync('out/index.json','utf8'))
 const preview=await previews(data)
-copyFileSync('style.css',resolve(dir,'style.css'))
+const css=readFileSync('style.css','utf8')
 for (const name of ['Silt','Grains','Chirp']) copyFileSync('out/'+name+'.mp4',resolve(dir,name+'.mp4'))
-writeFileSync(resolve(dir,'index.html'),render(data,script,art,preview))
+writeFileSync(resolve(dir,'index.html'),render(data,script,preview,{art,props,css}))

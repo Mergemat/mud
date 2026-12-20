@@ -1,7 +1,9 @@
 import {
+  BufferAttribute, BufferGeometry, Data3DTexture, InstancedMesh, LinearFilter, RepeatWrapping, Vector2,
   CatmullRomCurve3, CylinderGeometry, Group, Mesh, OrthographicCamera, Scene,
   ShaderMaterial, TorusGeometry, TubeGeometry, Vector3, WebGLRenderer
 } from 'three'
+import type {ClayCanvas} from './clay'
 
 type Point = [number,number,number]
 type Finish = 'vinyl'|'steel'|'brass'|'saffron'|'signal'|'leather'
@@ -177,7 +179,8 @@ function kit(){
 
 // Render directly into each visible canvas. Copying from a shared WebGL
 // buffer forces the main thread to wait for the GPU, including the hero.
-export function studio(word?:Group){
+function studio(){
+  let word:Group|undefined
   const targets=document.querySelectorAll<HTMLCanvasElement>('canvas[data-prop]')
   const renderers=new Map<HTMLCanvasElement,WebGLRenderer>()
   const {assemble,materials}=kit()
@@ -200,6 +203,7 @@ export function studio(word?:Group){
     scene.add(object)
     // Align the lettering with the live text baseline. Draw it into the
     // existing cable scene, with no additional canvas or animation loop.
+    if(c.dataset.prop==='leads')word??=lettering()
     if(word && c.dataset.prop==='leads'){
       const slot=c.parentElement!.querySelector('.mud-type')!.getBoundingClientRect()
       const rect=c.getBoundingClientRect()
@@ -235,3 +239,32 @@ export function studio(word?:Group){
     })
   }
 }
+
+function lettering(){
+  const model=document.querySelector<ClayCanvas>('.sculpture canvas')?.model
+  if(!model)return
+  const clay=new Data3DTexture(model.bytes,32,32,32)
+  clay.minFilter=clay.magFilter=LinearFilter
+  clay.wrapS=clay.wrapT=clay.wrapR=RepeatWrapping
+  clay.needsUpdate=true
+  const material=new ShaderMaterial({
+    uniforms:{clay:{value:clay},time:{value:0},light:{value:new Vector2()}},
+    vertexShader:model.vertexShader,fragmentShader:model.fragmentShader
+  })
+  const group=new Group()
+  group.rotation.set(.12,-.05,.05)
+  for(const {position,normal,index,x,z} of model.letters){
+    const geometry=new BufferGeometry()
+    geometry.setAttribute('position',new BufferAttribute(position,3))
+    geometry.setAttribute('normal',new BufferAttribute(normal,3))
+    geometry.setIndex(new BufferAttribute(index,1))
+    const mesh=new InstancedMesh(geometry,material,1)
+    mesh.position.x=x
+    mesh.rotation.z=z
+    group.add(mesh)
+  }
+  return group
+}
+
+const stop=studio()
+if(import.meta.hot)import.meta.hot.dispose(stop)
