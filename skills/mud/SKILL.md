@@ -47,7 +47,7 @@ The first query searches command help and reference sections. The second shows a
 
 Reports open with a summary. Use `--fields` for exact values, `--json` for machine comparisons and `--save out/report.json` to retain the complete result. `--full` can emit thousands of rows. A path like `points.0.hz` selects one row and `points.hz` selects the column. Null can mean the signal was too quiet or the fit failed. Check the input before interpreting it.
 
-The reference files live alongside `SKILL.md`. Open the named heading returned by `find`. The short worked example is in `start.md`.
+Open the file and heading returned by `mud find` in this skill’s directory. See `start.md` for a worked example.
 
 ## Write the processor
 
