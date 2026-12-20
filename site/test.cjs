@@ -49,6 +49,21 @@ async function run(engine) {
       await page.setViewportSize({width,height});
       await settled();
     }
+    // A ready flag survives a cleared WebGL buffer. Check the composited
+    // screenshot for actual ink in the middle of the wordmark on resize.
+    async function checkInk(){
+      const shot=await page.screenshot()
+      const {data,info}=await require('sharp')(shot).removeAlpha().raw().toBuffer({resolveWithObject:true})
+      const r=await page.locator('.sculpture').boundingBox()
+      let ink=0
+      for(let y=Math.floor(r.y+r.height*.25); y<r.y+r.height*.75; y+=2){
+        for(let x=Math.floor(r.x); x<r.x+r.width; x+=2){
+          const i=(y*info.width+x)*info.channels
+          if(data[i]<115 && data[i+1]<100)ink++
+        }
+      }
+      assert.ok(ink>r.width*r.height*.016,'Empty 3D wordmark on return to the top')
+    }
     const screen=async()=>{
       await fits();
       assert.ok(await page.locator('.terminal').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
@@ -100,6 +115,7 @@ async function run(engine) {
       await trigger.press('Enter');
       const dialog=page.getByRole('dialog');
       await dialog.waitFor({state:'visible'});
+      await page.waitForFunction(()=>[...document.querySelectorAll('.showcase video')].every(v=>v.paused));
       await dialog.locator('img').last().evaluate(img=>img.decode());
       assert.equal(await dialog.locator('img').last().getAttribute('src'),site+name+'-1800.webp');
       assert.equal(await dialog.locator('a[download]').getAttribute('href'),name+'-source.zip');
@@ -146,9 +162,19 @@ async function run(engine) {
       await settled();
       await section('#top');
       await screen();
+      if(rendered)await checkInk();
       if (width===390) await shot('phone');
       await section('#plugins');
-      if (width===390) await shot('phone-silt');
+      if (width===390){
+        await shot('phone-silt');
+        const last=page.locator('.capture').last();
+        await last.scrollIntoViewIfNeeded();
+        await last.click();
+        await page.locator('dialog[open]').waitFor();
+        assert.equal(await page.locator('dialog a').getAttribute('href'),'Chirp-source.zip');
+        await page.mouse.click(8,8);
+        await page.locator('dialog').waitFor({state:'detached'});
+      }
       await fits();
       await checkToolbar();
       await section('#meters');

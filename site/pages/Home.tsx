@@ -13,14 +13,14 @@ const projects = [
 ]
 
 // The static capture stays visible until the first video frame is decoded.
-function NativeMotion({name}:{name:string}){
+function NativeMotion({name,covered}:{name:string; covered:boolean}){
   const ref=useRef<HTMLVideoElement>(null)
   useEffect(()=>{
     const video=ref.current!
     const preference=matchMedia('(prefers-reduced-motion: reduce)')
     let visible=false
     function update(){
-      if(preference.matches || !visible || document.hidden){
+      if(preference.matches || !visible || covered || document.hidden){
         video.pause()
         if(preference.matches) video.hidden=true
         return
@@ -39,7 +39,7 @@ function NativeMotion({name}:{name:string}){
       document.removeEventListener('visibilitychange',update)
       video.pause()
     }
-  },[name])
+  },[name,covered])
   return <video ref={ref} hidden aria-hidden="true" muted loop playsInline preload="none"/>
 }
 
@@ -68,10 +68,10 @@ function Showcase() {
             inspect({name,preview:img.currentSrc,original:event.currentTarget.href})
           }}>
           <img width={900} height={name==='Chirp'?550:560} decoding="async"
-          style={{aspectRatio:name==='Chirp'?'900 / 550':'900 / 560'}}
-          src={name+'-900.webp'} srcSet={`${name}-480.webp 480w, ${name}-900.webp 900w, ${name}-1800.webp 1800w`}
-          sizes="(max-width: 760px) 82vw, 31vw" alt={name+' editor'}/>
-        <NativeMotion name={name}/>
+            style={{aspectRatio:name==='Chirp'?'900 / 550':'900 / 560'}}
+            src={name+'-900.webp'} srcSet={`${name}-480.webp 480w, ${name}-900.webp 900w, ${name}-1800.webp 1800w`}
+            sizes="(max-width: 760px) 82vw, 31vw" alt={name+' editor'}/>
+          <NativeMotion name={name} covered={!!detail}/>
         </a>
         <div className="caption">
           <strong>{name}</strong> {type}

@@ -118,7 +118,10 @@ export function mount(canvas:HTMLCanvasElement, prepare:()=>void){
   function draw(now:number){
     frame=0
     if(!visible||document.hidden)return
+    render(now)
     if(!reduce.matches)frame=requestAnimationFrame(draw)
+  }
+  function render(now:number){
     const dt=Math.min(.05,Math.max(0,(now-last)*.001))
     last=now
     if(reduce.matches)t=0
@@ -161,12 +164,14 @@ export function mount(canvas:HTMLCanvasElement, prepare:()=>void){
     portrait=h>w
     group.rotation.z=portrait ? .095 : .015
     letters.forEach(m=>m.scale.y=portrait?1.2:1)
-    renderer.setPixelRatio(Math.min(2,devicePixelRatio,1850/w))
-    renderer.setSize(w,h,false)
+    // Resizing clears the framebuffer, even when the canvas is offscreen.
+    // Populate it in the same paint cycle so a jump back never shows only
+    // the shadow while the intersection observer is still catching up.
+    renderer.setDrawingBufferSize(w,h,Math.min(2,devicePixelRatio,1850/w))
     camera.top=4.38*h/w
     camera.bottom=-camera.top
     camera.updateProjectionMatrix()
-    wake()
+    render(performance.now())
   }
   const bounds=new ResizeObserver(resize)
   const observer=new IntersectionObserver(([entry])=>{
