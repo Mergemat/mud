@@ -845,7 +845,7 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             }
             let mut report = rehearsal::run(&c, options, &vendor)?;
             if let Some(path) = movie {
-                movie::encode(options, path)?;
+                movie::encode(&options.capture, path)?;
                 report["movie"] = json!(path);
             }
             report

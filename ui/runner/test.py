@@ -175,7 +175,7 @@ class RunnerTests(unittest.TestCase):
         self.assertNotIn("screenshot", report)
 
     def test_published_interactions_and_entry(self):
-        guide = (HERE.parents[1] / "guide" / "views.md").read_text()
+        guide = (HERE.parents[1] / "guide" / "html.md").read_text()
 
         def sample(topic, language):
             section = guide.split("## " + topic + "\n", 1)[1].split("\n## ", 1)[0]
@@ -297,7 +297,8 @@ class RunnerTests(unittest.TestCase):
         info = result["script"]
         self.assertCountEqual(info["keys"], ["name", "params", "values", "tempo", "native",
                                              "drag", "begin", "set", "end", "subscribe", "onSpectrum", "onAudio",
-                                             "capture", "validate", "apply", "ready", "session", "onEdit"])
+                                             "capture", "validate", "apply", "ready", "session", "onEdit",
+                                             "isEditing", "onFrame"])
         self.assertEqual(info["during"], {"mix": 1, "gain": -9})
         self.assertEqual(info["edits"], [["begin", "mix"], ["set", "mix"], ["begin", "gain"],
                                          ["set", "gain"], ["end", "mix"], ["end", "gain"]])

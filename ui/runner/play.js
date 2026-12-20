@@ -276,7 +276,7 @@
       if (message.bypass === false && bypassOn) bypassOff = true;
     });
     let meters = 0, audio = 0, spectra = 0, stops = 0, starts = 0, verified = 0;
-    let checkingBypass = false, firstSegmentEnd = 0, resumePeak, current, checkpoint;
+    let bypassFrom = Infinity, firstSegmentEnd = 0, resumePeak, current, checkpoint;
     const stat = api.subscribe(({ values, peak, scope }) => {
       if (param && changed !== undefined && values[param.id] === changed) editSeen = true;
       if (state === 'running' && scope.length === 256) {
@@ -313,7 +313,7 @@
       previous = next;
       current = frame;
       if (editSeen && api.values[param.id] === changed) retained = true;
-      if (checkingBypass) {
+      if (frame.endFrame + latency >= bypassFrom) {
         for (let ch = 0; ch < 2; ++ch)
           check(frame.input[ch].every((x, i) => x === frame.output[ch][i]), 'Misaligned bypass history');
         verified++;
@@ -357,11 +357,14 @@
         check(!param || (editSeen && retained && forwarded), 'Live parameter change was lost');
         bypass.click();
         check(bypassOn && bypass.getAttribute('aria-pressed') === 'true', 'Bypass did not engage');
+        // Give the worklet a turn to receive the change before resuming.
+        // A history queued before the fade can arrive after a checkpoint.
+        // Gate by the audio clock, allowing a fade and a full history window.
+        bypassFrom = (i + 4) * stride;
+        await tick();
       }
-      // Allow the 8 ms fade and a complete 4,096-sample window to pass.
-      if (i === 12) checkingBypass = true;
       if (i === 16) {
-        checkingBypass = false;
+        bypassFrom = Infinity;
         check(verified > 0, 'No settled bypass frames received');
         await transport(false);
         check(stops === 1, 'Pause did not stop analysis');

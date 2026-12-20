@@ -97,8 +97,8 @@ function product(args, meta, bpm) {
   check(sha256(view) === receipt.editor_sha256, 'Damaged embedded editor. ' + rebuild);
   const editor = path.join(path.dirname(args.metadata), 'editor.html');
   if (fs.existsSync(editor)) {
-    // Match build.py's universal newlines and html.escape(quote=True).
-    const fresh = read(editor, 9 * MiB).toString('utf8').replace(/\r\n?/g, '\n')
+    // Hash the exact UTF-8 and escaped characters embedded by src/web.rs.
+    const fresh = read(editor, 9 * MiB).toString('utf8')
       .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
       .replaceAll('"', '&quot;').replaceAll("'", '&#x27;');
     check(sha256(fresh) === receipt.editor_sha256, 'Embedded editor differs from current editor. ' + rebuild);

@@ -10,14 +10,16 @@ macro_rules! files {
     ($($path:literal),+ $(,)?) => { &[$(($path,include_bytes!(concat!("../",$path)).as_slice())),+] }
 }
 type Files = &'static [(&'static str, &'static [u8])];
+pub const MOVIE: Files = files!("scripts/apple-helper.sh", "host/Movie.mm");
 pub const VIEW: Files = files!(
+    "scripts/apple-helper.sh",
     "ui/runner/run.sh",
     "ui/runner/page.js",
     "ui/runner/layout.js",
     "ui/runner/canvas.js",
     "ui/runner/replay.js",
     "ui/runner/play.js",
-    "ui/runner/main.swift"
+    "ui/runner/main.mm"
 );
 pub const WEB: Files = files!(
     "web/kernel.cpp",

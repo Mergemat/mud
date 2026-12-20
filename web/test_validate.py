@@ -97,6 +97,8 @@ class Validation(unittest.TestCase):
         invalid = self.work / "over-limit.json"
         meta = json.loads((target / "metadata.json").read_text())
         invalid.write_text(json.dumps(dict(meta, latency_samples=8449)))
+        self.verify(target, metadata=invalid, fail="Stale web product (latency_samples)")
+        invalid.write_text(json.dumps(dict(meta, latency_samples=135248)))
         self.verify(target, metadata=invalid, fail="Invalid MUD identity or latency")
         if sys.platform == "darwin":
             self.assertTrue(self.play(target / "page.html")["parameter_updated"])
