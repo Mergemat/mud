@@ -76,8 +76,11 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $icd = Get-ChildItem mesa -Recurse -Filter 'lvp_icd.x86_64.json' | Select-Object -First 1
           if (!$icd) { throw 'Missing 64-bit Vulkan ICD' }
-          "VK_DRIVER_FILES=$($icd.FullName)" >> $env:GITHUB_ENV
-          $icd.DirectoryName >> $env:GITHUB_PATH
+          # Elevated Windows jobs need the software driver registered with the loader.
+          $drivers = 'HKLM:\SOFTWARE\Khronos\Vulkan\Drivers'
+          if (!(Test-Path $drivers)) { New-Item -Path $drivers -Force | Out-Null }
+          New-ItemProperty -Path $drivers -Name $icd.FullName -Value 0 -PropertyType DWord -Force | Out-Null
+          "VK_LOADER_DEBUG=error,warn" >> $env:GITHUB_ENV
       - name: Compile MUD
         working-directory: sdk
         shell: bash
