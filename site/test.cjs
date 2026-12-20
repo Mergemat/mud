@@ -13,7 +13,8 @@ const out = path.join(root,production ? 'out/mud/production/' : 'out/mud/');
 async function run(engine) {
   const browser = await pw[engine].launch({args:engine==='chromium'?['--mute-audio','--enable-unsafe-swiftshader']:[]});
   const page=await browser.newPage({viewport:{width:1400,height:880}});
-  const errors=[], media=[];
+  const errors=[], media=[], videos=new Set();
+  page.on('request',r=>{if(r.url().endsWith('.mp4'))videos.add(r.url().split('/').pop())});
   page.on('request',r=>{if (/\.(jpg|png|webp|wav)$/.test(r.url())) media.push(r.url())});
   page.setDefaultTimeout(production ? 40000 : 9000);
   page.on('console',msg=>{if(msg.type()==='error') errors.push(msg.text())});
@@ -84,6 +85,7 @@ async function run(engine) {
     assert.equal(await page.getAttribute('link[type="text/markdown"]','href'),'agent.md');
     await page.click('[data-copy=curl]');
     await page.waitForFunction(()=>/Copied|Selected/.test(document.querySelector('[data-copy=curl]').textContent));
+    await page.mouse.move(1,1);
     await section('#plugins');
     assert.equal(await page.getAttribute('#projects-title','aria-label'),'Made with MUD');
     assert.equal(await page.textContent('#projects-title s'),'love');
@@ -96,14 +98,34 @@ async function run(engine) {
     assert.equal(await page.locator('nav').count(),0);
     const motion=page.locator('.showcase video');
     assert.equal(await motion.count(),3);
+    const still=()=>page.waitForFunction(()=>[...document.querySelectorAll('.showcase video')].every(v=>v.hidden && v.paused))
+    await settled();
+    await still();
+    assert.equal(await page.locator('.showcase video[src]').count(),0);
+    assert.equal(videos.size,0,'Scrolling into the strip fetched a video');
     if (await motion.first().evaluate(v=>!!v.canPlayType('video/mp4; codecs="avc1.64001f"'))){
-      await page.waitForFunction(()=>{
-        return [...document.querySelectorAll('.showcase video')].every(v=>!v.hidden && v.muted && !v.paused && v.currentTime>0.05)
-      });
+      const captures=page.locator('.capture');
+      const playing=index=>page.waitForFunction(i=>[...document.querySelectorAll('.showcase video')].every((v,j)=>
+        i===j ? !v.hidden && v.muted && !v.paused && v.currentTime>0.05 : v.hidden && v.paused),index);
       await page.emulateMedia({reducedMotion:'reduce'});
-      await page.waitForFunction(()=>[...document.querySelectorAll('.showcase video')].every(v=>v.hidden));
+      await captures.first().hover();
+      await page.waitForTimeout(150);
+      assert.equal(await page.locator('.showcase video[src]').count(),0);
       await page.emulateMedia({reducedMotion:'no-preference'});
-      console.log(engine,'All plugin playback and reduced motion OK');
+      await playing(0);
+      assert.deepEqual([...videos],['Silt.mp4']);
+      await captures.nth(1).hover();
+      await playing(1);
+      assert.deepEqual([...videos],['Silt.mp4','Grains.mp4']);
+      await page.mouse.move(1,1);
+      await still();
+      await captures.last().hover();
+      await playing(2);
+      await page.emulateMedia({reducedMotion:'reduce'});
+      await still();
+      await page.mouse.move(1,1);
+      await page.emulateMedia({reducedMotion:'no-preference'});
+      console.log(engine,'Hover-only playback, request isolation and reduced motion OK');
     }
     await shot('silt');
     // Keep normal links for modified clicks, and inspect the full native

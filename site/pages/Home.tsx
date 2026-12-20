@@ -12,38 +12,44 @@ const projects = [
   ['Chirp','Vocal tuning'],
 ]
 
-// The static capture stays visible until the first video frame is decoded.
-function NativeMotion({name,covered}:{name:string; covered:boolean}){
+// Keep the still in place until playback starts. A quick pass over the
+// strip shouldn't fetch a recording for every editor along the way.
+function NativeMotion({name,active}:{name:string; active:boolean}){
   const ref=useRef<HTMLVideoElement>(null)
   useEffect(()=>{
+    if(!active)return
     const video=ref.current!
     const preference=matchMedia('(prefers-reduced-motion: reduce)')
-    let visible=false
-    function update(){
-      if(preference.matches || !visible || covered || document.hidden){
-        video.pause()
-        if(preference.matches) video.hidden=true
-        return
-      }
-      if(!video.hasAttribute('src')) video.src=name+'.mp4'
-      video.muted=true
-      video.play().then(()=>{if(!preference.matches)video.hidden=false}).catch(()=>{video.hidden=true})
+    let timer:number
+    function stop(){
+      clearTimeout(timer)
+      video.hidden=true
+      video.pause()
     }
-    const observer=new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;update()})
-    observer.observe(video.parentElement!)
+    function update(){
+      stop()
+      if(preference.matches || document.hidden)return
+      timer=window.setTimeout(()=>{
+        if(!video.hasAttribute('src')) video.src=name+'.mp4'
+        video.muted=true
+        video.play().catch(()=>{}) // The still also covers blocked playback.
+      },video.readyState>=2?0:80)
+    }
+    update()
     preference.addEventListener('change',update)
     document.addEventListener('visibilitychange',update)
     return ()=>{
-      observer.disconnect()
+      stop()
       preference.removeEventListener('change',update)
       document.removeEventListener('visibilitychange',update)
-      video.pause()
     }
-  },[name,covered])
-  return <video ref={ref} hidden aria-hidden="true" muted loop playsInline preload="none"/>
+  },[name,active])
+  return <video ref={ref} hidden aria-hidden="true" muted loop playsInline preload="none"
+    onPlaying={({currentTarget:v})=>{if(active && !v.paused)v.hidden=false}}/>
 }
 
 function Showcase() {
+  const [hovered,hover]=useState<string|null>(null)
   const [detail,inspect]=useState<Detail|null>(null)
   return <section id="plugins" aria-labelledby="projects-title">
     <div className="studio-title">
@@ -60,18 +66,21 @@ function Showcase() {
     {projects.map(([name,type])=>
       <article key={name} className="showcase">
         <a className="capture" href={name+'-1800.webp'} aria-label={'Enlarge '+name}
+          onPointerEnter={e=>{if(e.pointerType!=='touch' && !e.buttons)hover(name)}}
+          onPointerLeave={()=>hover(null)} onPointerCancel={()=>hover(null)}
           aria-haspopup="dialog" onClick={event=>{
             if(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)return
             const img=event.currentTarget.querySelector('img')!
             if(!img.complete || !img.naturalWidth)return
             event.preventDefault()
+            hover(null)
             inspect({name,preview:img.currentSrc,original:event.currentTarget.href})
           }}>
           <img width={900} height={name==='Chirp'?550:560} decoding="async"
             style={{aspectRatio:name==='Chirp'?'900 / 550':'900 / 560'}}
             src={name+'-900.webp'} srcSet={`${name}-480.webp 480w, ${name}-900.webp 900w, ${name}-1800.webp 1800w`}
             sizes="(max-width: 760px) 82vw, 31vw" alt={name+' editor'}/>
-          <NativeMotion name={name} covered={!!detail}/>
+          <NativeMotion name={name} active={hovered===name && !detail}/>
         </a>
         <div className="caption">
           <strong>{name}</strong> {type}
