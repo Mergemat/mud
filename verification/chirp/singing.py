@@ -10,7 +10,7 @@ import numpy as np
 import parselmouth
 from scipy.io.wavfile import read, write
 
-ENTRY = Path(__file__).resolve().parents[2] / "plugins/Chirp/Sound.mud"
+ENTRY = Path(__file__).resolve().parents[2] / "plugins/PitchPlease/Sound.mud"
 RATE = 44100
 
 

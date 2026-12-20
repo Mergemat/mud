@@ -56,7 +56,7 @@ def compare(args):
     shared = valid.copy()
     results = {}
     for ms in (20, 0):
-        for name, path in [("Chirp", args.chirp), ("Antares", args.antares)]:
+        for name, path in [("PitchPlease", args.chirp), ("Antares", args.antares)]:
             y = perform(path, x, ms, name == "Antares")
             if args.listen:
                 write(args.out / f"{name}-{ms}.wav", RATE, y[-len(sample) :])

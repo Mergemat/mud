@@ -91,12 +91,12 @@ Use `mud guide TERM` for one answer.
 
 
 def project_sources(out):
-    # The synth is plugins/Grains, not the smaller live-buffer example.
+    # The synth is plugins/JustGrain, not the smaller live-buffer example.
     projects = {
-        'Silt': (EXAMPLES, ['Silt.mud', 'Silt.test.json', 'silt/View.mudx', 'silt/Panel.css', 'silt/Strata.wgsl']),
-        'Grains': (ROOT/'plugins/Grains', ['Sound.mud', 'Sound.test.json', 'View.mudx', 'mud.toml',
+        'C60': (EXAMPLES, ['C60.mud', 'C60.test.json', 'c60/View.mudx', 'c60/Panel.css', 'c60/Strata.wgsl']),
+        'JustGrain': (ROOT/'plugins/JustGrain', ['Sound.mud', 'Sound.test.json', 'View.mudx', 'mud.toml',
                                          'presets.json', 'Porcelain.wav', 'Pollen.wgsl']),
-        'Chirp': (ROOT/'plugins/Chirp', ['Sound.mud', 'Sound.test.json', 'View.mudx', 'mud.toml',
+        'PitchPlease': (ROOT/'plugins/PitchPlease', ['Sound.mud', 'Sound.test.json', 'View.mudx', 'mud.toml',
                                         'bank.json', 'Veil.wgsl']),
     }
     for name, (folder, files) in projects.items():
@@ -107,7 +107,7 @@ def project_sources(out):
 
 
 def pitch_phrase(path):
-    # A monophonic glide with vibrato exercises Chirp's actual detector.
+    # A monophonic glide with vibrato exercises PitchPlease's actual detector.
     rate = 48000
     notes = (57, 59, 62, 61, 57, 59, 62, 64, 62)
     phase = pitch = 0.
@@ -123,27 +123,27 @@ def pitch_phrase(path):
         f.setparams((1,2,rate,0,'NONE','NONE'))
         f.writeframes(audio.tobytes())
 
-def showcase(data, names=('Silt', 'Grains', 'Chirp')):
+def showcase(data, names=('C60', 'JustGrain', 'PitchPlease')):
     # All three editors have native GPU layers. Record what the plugin
     # renders, including the reader positions and the turning cassette.
     for name in names:
         with tempfile.TemporaryDirectory() as tmp:
-            sound = EXAMPLES/'Silt.mud' if name == 'Silt' else ROOT/'plugins'/name/'Sound.mud'
+            sound = EXAMPLES/'C60.mud' if name == 'C60' else ROOT/'plugins'/name/'Sound.mud'
             source = []
-            if name == 'Grains':
+            if name == 'JustGrain':
                 settings = ('gate=1', 'attack=121', 'sustain=52', 'decay=710', 'cutoff=2700',
                             'resonance=46', 'echo=55', 'space=72', 'position=39',
                             'morph=63', 'timbre=72', 'scan=16')
                 source = [part for value in settings for part in ('--set', value)]
-            if name == 'Chirp':
+            if name == 'PitchPlease':
                 voice = Path(tmp)/'notes.wav'
                 pitch_phrase(voice)
                 source = ['--input', voice, '--set', 'scale=Major']
             scene = ('rehearse', sound, '--out', Path(tmp)/'plugin', *source)
             capture = Path(tmp)/'poster'
-            height = 1100 if name == 'Chirp' else 1120
+            height = 1100 if name == 'PitchPlease' else 1120
             mud(*scene, '--build', '--capture', capture, '--size', f'1800x{height}',
-                '--at', '3.92' if name == 'Chirp' else '1.4')
+                '--at', '3.92' if name == 'PitchPlease' else '1.4')
             shutil.copyfile(capture/'000000.png', data/f'{name}.png')
             movie = Path(tmp)/'motion.mov'
             mud(*scene, '--capture', Path(tmp)/'frames', '--at', '0', '--duration', '4',
@@ -158,7 +158,7 @@ def measurements(out):
     # Publish the CLI's own figures and read the annotations from the same run.
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)/'pass'
-        mud('audition', EXAMPLES/'Silt.mud', '--out', folder)
+        mud('audition', EXAMPLES/'C60.mud', '--out', folder)
         report = json.loads((folder/'report.json').read_text())
         if not (report['ok'] and report['aligned'] and not report['faults']
                 and report['compare']['match_method'] == 'lufs'):
@@ -176,7 +176,7 @@ def measurements(out):
                               '--plot', out/'phase.png', '--json', '--full'))
     with tempfile.TemporaryDirectory() as temp:
         tone = Path(temp)/'tone.wav'
-        mud('render', EXAMPLES/'Silt.mud', '--signal', 'sine', '--freq', '997', '--amp', '0.5',
+        mud('render', EXAMPLES/'C60.mud', '--signal', 'sine', '--freq', '997', '--amp', '0.5',
             '--seconds', '1', '--align', '--set', 'wow=0', '--set', 'flutter=0', '--out', tone)
         harmonics = json.loads(mud('harmonics', tone, '--freq', '997', '--plot', out/'harmonics.png',
                                    '--json', '--full'))
@@ -192,7 +192,7 @@ def measurements(out):
                     readings=[(name, f'{value:.{digits}f}', unit)
                               for name, (value, unit, digits) in fields.items()])
 
-    demo = dict(plugin='Silt', signal='demo', sample_rate_hz=report['rate'],
+    demo = dict(plugin='C60', signal='demo', sample_rate_hz=report['rate'],
                 frames=report['frames'], latency_compensated_samples=report['latency_samples'])
     return [
         meter('time', 'Spectrogram', 23, 680, dict(demo, channel='stereo', rms_window_samples=2048), {
@@ -213,7 +213,7 @@ def measurements(out):
             'Frequency': (peak['hz'], 'Hz', 2),
             'Window center': (peak['at_s'], 's', 3)}),
         meter('harmonics', 'Harmonics', 0, 515,
-              dict(plugin='Silt', signal='sine', amplitude=0.5, wow=0, flutter=0, sample_rate_hz=harmonics['sample_rate'],
+              dict(plugin='C60', signal='sine', amplitude=0.5, wow=0, flutter=0, sample_rate_hz=harmonics['sample_rate'],
                    channel=harmonics['channel'], frames=harmonics['frames']), {
             'Fundamental': (harmonics['fundamental_hz'], 'Hz', 0),
             'THD': (harmonics['thd_percent'], '%', 2),

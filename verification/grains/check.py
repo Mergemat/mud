@@ -9,7 +9,7 @@ import numpy as np
 from scipy.io import wavfile
 
 ROOT = Path(__file__).resolve().parents[2]
-PLUGIN = ROOT / 'plugins/Grains'
+PLUGIN = ROOT / 'plugins/JustGrain'
 SOUND = PLUGIN / 'Sound.mud'
 
 

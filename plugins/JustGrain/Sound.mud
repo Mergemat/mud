@@ -1,6 +1,6 @@
 // Four independent MIDI voices plus a latched audition key.
 // Grain positions and scan depth share the editor's normalized file timeline.
-plugin Grains "Grc9" {
+plugin JustGrain "Grc9" {
     view "View.mudx";
     param size "Size": ms = 120ms in 30ms..240ms smooth 35ms;
     param pitch "Pitch (st)": Float = 0 in -12..12 smooth 14ms;

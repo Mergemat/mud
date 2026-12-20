@@ -1,11 +1,11 @@
-# Chirp listening and regression checks
+# PitchPlease listening and regression checks
 
 Run from the repo root. The offline checks need Python, NumPy and SciPy.
 The singing benchmark also uses praat-parselmouth.
 
 ```sh
 export MUD_CLI=./mud
-./mud test plugins/Chirp/Sound.mud
+./mud test plugins/PitchPlease/Sound.mud
 python3 verification/chirp/check.py
 python3 verification/chirp/quality.py
 python3 verification/chirp/expression.py
@@ -62,11 +62,11 @@ python3 verification/chirp/vocals.py "$MIR1K" --held-out --reference /tmp/chirp-
 With Pedalboard 0.9.26 and a licensed AutoTune Advanced VST3 installed locally, run
 
 ```sh
-python3 verification/chirp/head_to_head.py "$MIR1K" out/Chirp/Chirp.vst3
+python3 verification/chirp/head_to_head.py "$MIR1K" out/PitchPlease/PitchPlease.vst3
 ```
 
 Both VST3s get identical dual-mono audio at 48 kHz, 64 frames per block,
-chromatic, 20 ms and 0 ms. Antares uses Live, Modern and Alto/Tenor. Chirp
+chromatic, 20 ms and 0 ms. Antares uses Live, Modern and Alto/Tenor. PitchPlease
 uses Auto range. A 432 Hz probe must come back at 440 Hz. The host may
 compensate delay. Use `mud validate` to check reported plugin latency.
 Results measure distance to the nearest semitone, with separate checks for
@@ -74,6 +74,6 @@ large shifts, lost voicing and spectral changes. A semitone can be in tune
 and still be the wrong note.
 
 To screen the complete VocalSet row takes for new isolated transients, run
-`python3 verification/chirp/clicks.py "$VOCALSET/FULL" out/Chirp/Chirp.vst3`.
+`python3 verification/chirp/clicks.py "$VOCALSET/FULL" out/PitchPlease/PitchPlease.vst3`.
 This uses Pedalboard at 48 kHz in C major with 20 ms retune. It compares
 sharp edges against nearby dry samples. A clean scan still needs a listen.

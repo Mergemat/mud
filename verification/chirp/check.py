@@ -12,7 +12,7 @@ from scipy.signal import hilbert, savgol_filter
 def render(folder, rate, x, *options):
     src, dst = Path(folder) / "in.wav", Path(folder) / "out.wav"
     wavfile.write(src, rate, x.astype("float32"))
-    run([os.environ.get("MUD_CLI","./mud"), "render", "plugins/Chirp/Sound.mud", "--input", src,
+    run([os.environ.get("MUD_CLI","./mud"), "render", "plugins/PitchPlease/Sound.mud", "--input", src,
          "--out", dst, "--quiet", *options], check=True)
     output_rate, y = wavfile.read(dst)
     assert output_rate == rate and y.shape == x.shape and np.isfinite(y).all()

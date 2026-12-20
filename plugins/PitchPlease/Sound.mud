@@ -1,5 +1,5 @@
 // Scale-aware pitch correction for one voice, 65–900 Hz.
-plugin Chirp "Crp7" {
+plugin PitchPlease "Crp7" {
     view "View.mudx";
     param snap: Float = 100 in 0..100 smooth 12ms;
     param glide: ms = 32ms in 0ms..180ms smooth 20ms;

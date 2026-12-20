@@ -67,7 +67,7 @@ canvas[data-prop]{filter:drop-shadow(0 .2vw .13vw #32120035) drop-shadow(0 1.1vw
 .capture video{position:absolute;top:.34vw;left:.34vw;width:calc(100% - .68vw);height:calc(100% - .68vw);pointer-events:none}
 .capture video,.poster{display:block;border-radius:.75vw}
 .poster{width:100%;aspect-ratio:900/560;background-size:100% 100%;overflow:hidden}
-.poster.Chirp{aspect-ratio:900/550}
+.poster.PitchPlease{aspect-ratio:900/550}
 .poster img{display:block;width:100%;height:100%}
 .caption{display:flex;justify-content:center;align-items:center;gap:.53em;font-size:clamp(12px,1.4vw,23px);letter-spacing:-.034em;margin-top:4vw}
 .showcase strong{font-size:1.25em;letter-spacing:-.055em}

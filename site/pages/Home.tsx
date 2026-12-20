@@ -6,9 +6,9 @@ type Meter = {key:string; label:string; top:number; bottom:number; readings:[str
 export type HomeData = {curl:string; meters:Meter[]}
 
 const projects = [
-  ['Silt','Cassette tape'],
-  ['Grains','Granular synthesis'],
-  ['Chirp','Vocal tuning'],
+  ['C60','C60','Cassette tape'],
+  ['JustGrain','just grain','Granular synthesis'],
+  ['PitchPlease','Pitch Please','Vocal tuning'],
 ]
 
 function Showcase() {
@@ -24,17 +24,17 @@ function Showcase() {
       </h2>
     </div>
     <div className="strip">
-    {projects.map(([name,type])=>
+    {projects.map(([name,title,type])=>
       <article key={name} className="showcase">
-        <a className="capture" href={name+'-1800.webp'} aria-label={'Enlarge '+name}
+        <a className="capture" href={name+'-1800.webp'} aria-label={'Enlarge '+title}
           data-name={name} aria-haspopup="dialog">
-          <span className={'poster '+name} role="img" aria-label={name+' editor'}/>
+          <span className={'poster '+name} role="img" aria-label={title+' editor'}/>
           <video hidden aria-hidden="true" muted loop playsInline preload="none"/>
         </a>
-        <Inspection name={name}/>
+        <Inspection name={name} title={title}/>
         <div className="caption">
-          <strong>{name}</strong> {type}
-          <a download href={name+'-source.zip'} aria-label={'Download '+name+' source'}>Source <Down/></a>
+          <strong>{title}</strong> {type}
+          <a download href={name+'-source.zip'} aria-label={'Download '+title+' source'}>Source <Down/></a>
         </div>
       </article>)}
     </div>
@@ -61,7 +61,7 @@ function Lab({meters}:{meters:Meter[]}) {
             const height=plot.bottom-plot.top
             const offset=meters.slice(0,i).reduce((sum,m)=>sum+m.bottom-m.top,0)
             const source = plot.key === 'phase' ? 'Filter · Unit impulse' :
-              plot.key === 'harmonics' ? 'Silt · Sine at −6.02 dBFS' : 'Silt · Stereo · 10 s'
+              plot.key === 'harmonics' ? 'C60 · Sine at −6.02 dBFS' : 'C60 · Stereo · 10 s'
             return <div key={plot.key} hidden={i!==0} className="reading">
               <a className="scope" href={plot.key+'.png'} target="_blank" rel="noopener" aria-label={'Open full '+plot.label+' report'}>
                 <span style={{aspectRatio:1200/height,backgroundSize:'100% '+(100*total/height)+'%',

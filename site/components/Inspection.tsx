@@ -1,11 +1,11 @@
 import {Down} from './Shared'
 
-export function Inspection({name}:{name:string}){
+export function Inspection({name,title}:{name:string;title:string}){
   return <template>
-    <dialog className="detail" aria-label={name+' editor'}>
+    <dialog className="detail" aria-label={title+' editor'}>
       <div className="enlargement"/>
       <div className="detail-actions">
-        <a download href={name+'-source.zip'}>{name} source <Down/></a>
+        <a download href={name+'-source.zip'}>{title} source <Down/></a>
         <button aria-label="Close preview">
           <svg viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></svg>
         </button>

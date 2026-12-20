@@ -1,6 +1,6 @@
 // Oversampled tape saturation with record and playback EQ.
-plugin Silt "Sltt" {
-    view "silt/View.mudx";
+plugin C60 "Sltt" {
+    view "c60/View.mudx";
     oversample 4;
     param drive: dB = 12dB in 0dB..30dB smooth 15ms;
     param bias "Asymmetry": Float = 0 in -0.6..0.6 smooth 20ms;

@@ -43,22 +43,25 @@ function capture(link:HTMLAnchorElement){
   const poster=link.querySelector<HTMLElement>('.poster')!
   const video=link.querySelector('video')!
   const motion=matchMedia('(prefers-reduced-motion: reduce)')
-  let inside=false,timer=0,frame=0
+  const hover=matchMedia('(any-hover: hover)')
+  const connection=(navigator as Navigator & {connection?:{saveData?:boolean}}).connection
+  let inside=false,frame=0
   function stop(){
-    clearTimeout(timer)
     if(frame)video.cancelVideoFrameCallback(frame)
     frame=0
     video.hidden=true
     video.pause()
   }
   function update(){
-    stop()
-    if(!inside||motion.matches||document.hidden)return
-    timer=window.setTimeout(()=>{
-      if(!video.hasAttribute('src'))video.src=name+'.mp4'
+    if(motion.matches||document.hidden)return stop()
+    // Warm a paused frame while the visitor is still on the hero.
+    if(!video.hasAttribute('src')&&(inside||(hover.matches&&!connection?.saveData))){
       video.muted=true
-      video.play().catch(stop)
-    },video.readyState>=2?0:80)
+      video.preload='auto'
+      video.src=name+'.mp4'
+    }
+    // Leaving mid-start rejects play(). A stale rejection must never stop a new hover.
+    if(inside)void video.play().catch(()=>{})
   }
   video.onplaying=()=>{
     if(!inside||video.paused)return
@@ -72,8 +75,10 @@ function capture(link:HTMLAnchorElement){
     update()
   }
   link.onpointerleave=link.onpointercancel=()=>{inside=false;stop()}
+  hover.addEventListener('change',update)
   motion.addEventListener('change',update)
   document.addEventListener('visibilitychange',update)
+  update()
   link.onclick=e=>{
     if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return
     e.preventDefault()

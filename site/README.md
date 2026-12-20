@@ -4,7 +4,7 @@ Vite pre-renders the [homepage](pages/Home.tsx) with the installer, three native
 audio measurements. The site serves setup instructions to agents requesting
 `text/markdown` at the root URL. Run `mud guide topics` for the full manual.
 
-React renders the page during the Vite build. Three.js supplies the geometry and transforms for the inline WebGL renderer. The HTML also contains the controls, three editor captures and all six analyzer previews. Higher resolution images replace previews after decoding. Video downloads start on hover.
+React renders the page during the Vite build. Three.js supplies the geometry and transforms for the inline WebGL renderer. The HTML also contains the controls, three editor captures and all six analyzer previews. Higher resolution images replace previews after decoding. Hover-capable devices preload paused clips unless reduced motion or data saving is enabled. Only the hovered editor plays.
 
 ## Build locally
 
@@ -30,7 +30,7 @@ open dist/site/index.html
 After the first build, start the live site with `npm --prefix site run dev` at
 `http://127.0.0.1:5173/`. Vite reloads the source while serving the recordings,
 measurements and download archives from `dist/site`. The plugin strip links to
-source projects including the presets, shaders, tests and bundled Grains sample.
+source projects including the presets, shaders, tests and bundled JustGrain sample.
 
 For a UI-only rebuild after running the site builder, run `npm --prefix site run build`.
 This reuses the measurements and native captures in `site/out`. Run the full build for

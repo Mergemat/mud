@@ -54,7 +54,7 @@ the author explicitly names.
 - `include "relative.mud";` inside the plugin brings in declarations.
   `view "View.mudx";` selects a native editor. [Local imports](../guide/views.md#imports)
   link named components, default components and named Canvas callbacks
-  ahead of time. Imported files own their state, styles and relative paths. `view "relative.html";` explicitly selects a browser editor. See [Silt](../examples/Silt.mud) and its [native view](../examples/silt/View.mudx).
+  ahead of time. Imported files own their state, styles and relative paths. `view "relative.html";` explicitly selects a browser editor. See [C60](../examples/C60.mud) and its [native view](../examples/c60/View.mudx).
 - A declaration or assignment ends in `;`. `//` starts a line comment.
   `Float`, `Hz`, `ms`, `dB` and `Bool` are distinct. `1s` means `1000ms`.
   Scaling by `Float` preserves a unit, dividing like units yields a ratio,

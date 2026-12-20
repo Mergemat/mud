@@ -4,7 +4,7 @@ import tempfile, subprocess
 import numpy as np
 from scipy.io import wavfile
 
-sound=Path(__file__).resolve().parents[2]/'plugins/Grains/Sound.mud'
+sound=Path(__file__).resolve().parents[2]/'plugins/JustGrain/Sound.mud'
 with tempfile.TemporaryDirectory() as tmp:
     d=Path(tmp)
     rate=44100

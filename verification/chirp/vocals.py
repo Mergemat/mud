@@ -15,7 +15,7 @@ from scipy.io.wavfile import read, write
 from scipy.signal import resample_poly
 
 HERE = Path(__file__).resolve().parent
-ENTRY = HERE.parents[1] / "plugins/Chirp/Sound.mud"
+ENTRY = HERE.parents[1] / "plugins/PitchPlease/Sound.mud"
 RATE = 48000
 
 

@@ -15,7 +15,7 @@ CLI = Path(os.environ.get("MUD_CLI", ROOT / "mud")).resolve()
 def render(path, rate, source, **controls):
     wavfile.write(path / "source.wav", rate, np.column_stack((source, source)).astype("float32"))
     subprocess.run([
-        CLI, "render", ROOT / "examples/Silt.mud", "--input", path / "source.wav",
+        CLI, "render", ROOT / "examples/C60.mud", "--input", path / "source.wav",
         "--out", path / "print.wav", "--align", "-q",
         *[arg for k, v in controls.items() for arg in ("--set", f"{k}={v}")],
     ], check=True)

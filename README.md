@@ -24,7 +24,7 @@ Check the installed build with `mud update --check`. Run `mud update` to refresh
 
 ## Examples
 
-- [Silt](examples/Silt.mud) models a cassette deck with tape saturation, wear, wow, flutter and hiss. Switch the [native editor](examples/silt/View.mudx) to Spectrum to compare input and output.
+- [C60](examples/C60.mud) models a cassette deck with tape saturation, wear, wow, flutter and hiss. Switch the [native editor](examples/c60/View.mudx) to Spectrum to compare input and output.
 - [Spectrum](examples/Spectrum.mud) compares each FFT bin with its neighbors and turns down narrow peaks around a chosen frequency.
 - [Grains](examples/Grains.mud) plays four overlapping slices of the live input. Change the read speed to shift pitch and scatter the starting positions to vary the texture.
 
@@ -46,10 +46,10 @@ mud describe analyze peak
 With stable Rust and a C++17 compiler, run the first example from the project root. The launcher builds the CLI on first use.
 
 ```sh
-./mud test examples/Silt.mud
+./mud test examples/C60.mud
 ```
 
-Run `./mud build examples/Silt.mud` on macOS. The first build downloads verified JUCE, CMake and Ninja packages. See [portable builds](docs/PORTABLE.md) for Linux and Windows.
+Run `./mud build examples/C60.mud` on macOS. The first build downloads verified JUCE, CMake and Ninja packages. See [portable builds](docs/PORTABLE.md) for Linux and Windows.
 
 Edit manual topics in [guide](guide/). Run `cargo test --locked` for code changes.
 See the [language spec](docs/SPEC.md),

@@ -188,12 +188,19 @@ export default function View(){
         <Box x={37} y={14} width={826} height={283} radius={11} fill="#0d0b0a" stroke="#55514d" strokeWidth={1.5}/>
         <Box x={42} y={19} width={816} height={271} radius={7} fill="#f9ecd5" endColor="#e7d4b4"/>
         <Shader x={42} y={92} width={816} height={198} src="Strata.wgsl" scale={1} fps={60} fill="#7f2e21"/>
-        <Text x={62} y={32} width={80} height={46} color="#241e19" fontSize={28} weight={600}>Silt</Text>
-        <Box x={148} y={34} width={1} height={43} fill="#392c20"/>
-        <Text x={169} y={34} width={224} height={24} color="#241e19" fontSize={20} weight={700}>Compact Cassette</Text>
-        <Text x={170} y={57} width={230} height={19} color="#42362b" fontSize={13} weight={600}>TYPE I    /    FERRIC OXIDE</Text>
-        <Box x={398} y={66} width={307} height={1} fill="#463726"/>
-        <Text x={724} y={24} width={119} height={62} color="#ce3915" fontSize={52} weight={800} align="right">C60</Text>
+        <Path x={60} y={33} width={155} height={45} fill="#221d18"
+            d="M49 16 L34 16 Q35 10 28 10 C19 10 17 21 17 28 Q17 35 24 35 Q31 35 33 28 L48 28 Q45 45 23 45 C7 45 -1 37 2 22 Q6 0 29 0 Q51 0 49 16 Z
+               M98 13 L83 13 Q82 9 77 9 Q69 9 67 19 Q73 15 82 15 C95 15 99 23 96 32 Q92 45 73 45 C55 45 48 38 52 21 Q57 0 78 0 Q98 0 98 13 Z
+               M66 31 C66 38 79 38 81 30 C83 22 67 22 66 31 Z
+               M100 24 Q104 0 129 0 Q155 0 150 23 Q146 45 122 45 Q96 45 100 24 Z
+               M116 25 Q114 35 122 35 Q132 35 134 21 Q137 10 129 10 Q119 10 116 25 Z"/>
+        <Path x={217} y={35} width={65} height={41} d="M0 41 L14 0 L28 0 L14 41 Z" fill="#93241c"/>
+        <Path x={217} y={35} width={65} height={41} d="M17 41 L31 0 L45 0 L31 41 Z" fill="#e6521c"/>
+        <Path x={217} y={35} width={65} height={41} d="M34 41 L48 0 L62 0 L48 41 Z" fill="#f69a27"/>
+        <Box x={301} y={48} width={315} height={1} fill="#81674e"/>
+        <Box x={301} y={71} width={315} height={1} fill="#81674e"/>
+        <Text x={625} y={29} width={213} height={30} color="#211c18" fontSize={22} weight={800} align="right">Compact Cassette</Text>
+        <Text x={625} y={58} width={212} height={19} color="#4e3b30" fontSize={13} weight={600} align="right">TYPE I    /    FERRIC OXIDE</Text>
         <Box x={62} y={114} width={52} height={53} radius={4} fill="#f5e8cf"/>
         <Text x={62} y={111} width={52} height={55} align="center" color="#211d1d" fontSize={40} weight={700}>A</Text>
         <Box x={220} y={117} width={460} height={154} radius={77} fill="#1a1312" stroke="#efb18065" strokeWidth={2}/>

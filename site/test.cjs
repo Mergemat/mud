@@ -23,6 +23,7 @@ async function run(engine) {
   const shot=label=>page.screenshot({path:out+engine+'-'+label+'.png'});
   const fits=async()=>assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   try {
+    await page.emulateMedia({reducedMotion:'reduce'});
     await page.goto(production ? site : site+'index.html');
     assert.equal(await page.getAttribute('#install .github','href'),'https://github.com/Mergemat/mud');
     if (production) {
@@ -122,7 +123,7 @@ async function run(engine) {
             assert.ok(stats.channels.some(v=>v.stdev>28),'Blank editor '+await item.getAttribute('data-name'))
           }
           await cold.locator('.capture').nth(1).click()
-          await cold.locator('dialog .poster.Grains').waitFor()
+          await cold.locator('dialog .poster.JustGrain').waitFor()
           await cold.keyboard.press('Escape')
           const crops=new Set()
           for(const tab of await cold.locator('.meters button').all()){
@@ -155,9 +156,9 @@ async function run(engine) {
     if(rendered)await page.waitForSelector('.mud-type canvas[data-ready]');
     await page.locator('.showcase img').evaluateAll(list=>Promise.all(list.map(img=>img.decode())));
     assert.equal(await page.locator('.showcase').count(),3);
-    assert.deepEqual(await page.locator('.showcase .capture').evaluateAll(list=>list.map(a=>a.getAttribute('href'))),['Silt-1800.webp','Grains-1800.webp','Chirp-1800.webp']);
+    assert.deepEqual(await page.locator('.showcase .capture').evaluateAll(list=>list.map(a=>a.getAttribute('href'))),['C60-1800.webp','JustGrain-1800.webp','PitchPlease-1800.webp']);
     assert.deepEqual(await page.locator('.caption a[download]').evaluateAll(list=>list.map(a=>a.getAttribute('href'))),
-      ['Silt-source.zip','Grains-source.zip','Chirp-source.zip']);
+      ['C60-source.zip','JustGrain-source.zip','PitchPlease-source.zip']);
     assert.equal(await page.locator('a[href*="docs.html"]').count(),0);
     assert.equal(await page.locator('nav').count(),0);
     const motion=page.locator('.showcase video');
@@ -166,7 +167,7 @@ async function run(engine) {
     await settled();
     await still();
     assert.equal(await page.locator('.showcase video[src]').count(),0);
-    assert.equal(videos.size,0,'Scrolling into the strip fetched a video');
+    assert.equal(videos.size,0,'Reduced motion fetched a video');
     if (await motion.first().evaluate(v=>!!v.canPlayType('video/mp4; codecs="avc1.64001f"'))){
       const captures=page.locator('.capture');
       const playing=index=>page.waitForFunction(i=>[...document.querySelectorAll('.showcase video')].every((v,j)=>
@@ -175,12 +176,17 @@ async function run(engine) {
       await captures.first().hover();
       await page.waitForTimeout(150);
       assert.equal(await page.locator('.showcase video[src]').count(),0);
+      await page.mouse.move(1,1);
       await page.emulateMedia({reducedMotion:'no-preference'});
+      if(await page.evaluate(()=>matchMedia('(any-hover: hover)').matches)){
+        await page.waitForFunction(()=>[...document.querySelectorAll('.showcase video')].every(v=>
+          v.readyState>=2 && v.currentTime===0 && v.hidden && v.paused));
+        assert.deepEqual([...videos].sort(),['C60.mp4','JustGrain.mp4','PitchPlease.mp4']);
+      }
+      await captures.first().hover();
       await playing(0);
-      assert.deepEqual([...videos],['Silt.mp4']);
       await captures.nth(1).hover();
       await playing(1);
-      assert.deepEqual([...videos],['Silt.mp4','Grains.mp4']);
       await page.mouse.move(1,1);
       await still();
       await captures.last().hover();
@@ -189,9 +195,9 @@ async function run(engine) {
       await still();
       await page.mouse.move(1,1);
       await page.emulateMedia({reducedMotion:'no-preference'});
-      console.log(engine,'Hover-only playback, request isolation and reduced motion OK');
+      console.log(engine,'Paused preload, hover-only playback and reduced motion OK');
     }
-    await shot('silt');
+    await shot('c60');
     // Keep normal links for modified clicks, and inspect the full native
     // capture in place with either the keyboard or pointer.
     const preview=async (index, name)=>{
@@ -210,14 +216,14 @@ async function run(engine) {
         const r=el.getBoundingClientRect();
         return r.top>=0 && r.bottom<=innerHeight+1 && r.width<=innerWidth;
       }));
-      if(name==='Grains')await shot('enlarge');
+      if(name==='JustGrain')await shot('enlarge');
       if(index===1)await dialog.getByRole('button').click();
       else await page.keyboard.press('Escape');
       await page.locator('dialog').waitFor({state:'detached'});
       assert.equal(await page.evaluate(()=>scrollY),start);
       assert.ok(await trigger.evaluate(el=>document.activeElement===el));
     };
-    for(const [i,name] of ['Silt','Grains','Chirp'].entries())await preview(i,name);
+    for(const [i,name] of ['C60','JustGrain','PitchPlease'].entries())await preview(i,name);
     await checkToolbar();
     await section('#meters');
     assert.equal(media.filter(url=>url.endsWith('/meters.webp')).length,1);
@@ -252,12 +258,12 @@ async function run(engine) {
       if (width===390) await shot('phone');
       await section('#plugins');
       if (width===390){
-        await shot('phone-silt');
+        await shot('phone-c60');
         const last=page.locator('.capture').last();
         await last.scrollIntoViewIfNeeded();
         await last.click();
         await page.locator('dialog[open]').waitFor();
-        assert.equal(await page.locator('dialog a').getAttribute('href'),'Chirp-source.zip');
+        assert.equal(await page.locator('dialog a').getAttribute('href'),'PitchPlease-source.zip');
         await page.mouse.click(8,8);
         await page.locator('dialog').waitFor({state:'detached'});
       }

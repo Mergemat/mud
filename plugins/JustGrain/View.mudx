@@ -314,32 +314,86 @@ function keys(c: Canvas2D){
     }
 }
 
+function modePlate(c: Canvas2D){
+    const a=c.normalized(c.param);
+    if(a>.5){
+        c.color(.83,1,.54,.10); c.fillRect(0,0,124,64);
+        c.color(.83,1,.54,1); c.fillRect(0,61,124,3);
+    }
+}
+function holdIcon(c: Canvas2D){
+    const a=c.normalized(c.param);
+    c.color(.55+.28*a,.78+.22*a,.77-.23*a,1);
+    c.beginPath(); c.roundRect(4,4,4,16,2); c.fill();
+    c.beginPath(); c.roundRect(12,4,4,16,2); c.fill();
+}
+function frostIcon(c: Canvas2D){
+    const a=c.normalized(c.param);
+    c.color(.55+.28*a,.78+.22*a,.77-.23*a,1);
+    c.translate(11,12);
+    for(let i=0;i<6;i++){
+        c.beginPath(); c.moveTo(0,0); c.lineTo(0,10);
+        c.moveTo(-3,5); c.lineTo(0,7.5); c.lineTo(3,5); c.stroke(1.5);
+        c.rotate(Math.PI/3);
+    }
+}
+function reverseIcon(c: Canvas2D){
+    const a=c.normalized(c.param);
+    c.color(.55+.28*a,.78+.22*a,.77-.23*a,1);
+    c.beginPath(); c.moveTo(2,12); c.lineTo(11,5); c.lineTo(11,19); c.fill();
+    c.beginPath(); c.moveTo(11,12); c.lineTo(20,5); c.lineTo(20,19); c.fill();
+}
+function Mode({x,title,p}: {x:number;title:string;p:Param}){
+    return <Toggle x={x} y={3} width={124} height={64} bind={p}>
+        <Canvas width={124} height={64} bind={p} onDraw={modePlate}/>
+        <Text x={46} width={78} height={64} fontSize={16} weight={500} color="#ddedea">{title}</Text>
+    </Toggle>
+}
+
 export default function View(){
     return <Panel width={1200} height={746} background="#243337">
-        <Box x={3} y={3} width={1194} height={64} radius={8} fill="#091317"/>
-        <Text x={25} y={15} width={114} height={40} weight={600} fontSize={26} color="#deeeef">Grains</Text>
-        <Box x={150} y={15} width={318} height={40} radius={9} fill="#112226"/>
-        <Button x={150} y={15} width={40} height={40} action="presetPrev" id="previous" label="Previous preset">
-            <Text width={40} height={37} align="center" color="#b9c2dc" fontSize={27}>‹</Text>
+        <Box x={3} y={3} width={1194} height={64} fill="#091317"/>
+        <Path x={21} y={18} width={133} height={36} fill="#d9ff91"
+            d="M4 9 L10 9 L10 27 Q10 35 1 35 L0 35 L0 30 Q4 30 4 27 Z
+               M13 9 L19 9 L19 20 C19 25 26 25 26 20 L26 9 L32 9 L32 28 L26 28 L26 26 C21 31 13 29 13 21 Z
+               M51 15 L45 15 C45 12 39 12 39 14 C39 16 51 15 51 22 C51 31 34 31 34 22 L40 22 C40 25 46 25 46 23 C46 20 34 22 34 15 C34 6 51 6 51 15 Z
+               M54 4 L60 4 L60 9 L64 9 L64 14 L60 14 L60 21 Q60 24 64 23 L64 28 Q54 30 54 22 L54 14 L52 14 L52 9 L54 9 Z"/>
+        <Path x={21} y={18} width={157} height={36} fill="#e8fff7"
+            d="M84 9 L90 9 L90 26 C90 38 71 38 71 28 L77 28 C77 32 84 32 84 26 L84 25 C79 30 70 26 70 18 C70 10 78 6 84 11 Z
+               M76 18 C76 24 84 24 84 18 C84 12 76 12 76 18 Z
+               M93 9 L99 9 L99 12 Q101 8 105 9 L105 15 Q99 14 99 20 L99 28 L93 28 Z
+               M119 9 L125 9 L125 28 L119 28 L119 26 C114 31 105 28 105 19 C105 10 113 6 119 11 Z
+               M111 19 C111 25 119 25 119 19 C119 12 111 12 111 19 Z
+               M128 9 L134 9 L134 28 L128 28 Z
+               M137 9 L143 9 L143 11 C147 6 156 8 156 16 L156 28 L150 28 L150 17 C150 12 143 12 143 17 L143 28 L137 28 Z"/>
+        <Ellipse x={24} y={17} width={8} height={8} fill="#d9ff91"/>
+        <Ellipse x={148} y={17} width={8} height={8} fill="#e8fff7"/>
+        <Box x={197} y={17} width={1} height={36} fill="#314346"/>
+        <Button x={207} y={10} width={151} height={50} action="presetMenu" id="bank" label="Choose or save preset">
+            <Text x={9} width={121} height={50} status="preset" color="#eef7f3" fontSize={16} weight={500}>Default</Text>
+            <Path x={131} y={22} width={12} height={8} d="M1 1 L6 6 L11 1" stroke="#bad7d5" strokeWidth={1.6}/>
         </Button>
-        <Button x={190} y={15} width={238} height={40} action="presetMenu" id="bank" label="Choose or save preset">
-            <Text status="preset" width={214} height={40} align="center" color="#f1f3ff" fontSize={17} weight={600}>Default</Text>
-            <Text x={208} width={30} height={38} align="center" color="#b9c2dc" fontSize={17}>⌄</Text>
+        <Button x={358} y={10} width={36} height={50} action="presetPrev" id="previous" label="Previous preset">
+            <Path x={14} y={18} width={10} height={15} d="M8 1 L2 7 L8 13" stroke="#bdd1ce" strokeWidth={1.8}/>
         </Button>
-        <Button x={428} y={15} width={40} height={40} action="presetNext" id="next" label="Next preset">
-            <Text width={40} height={37} align="center" color="#b9c2dc" fontSize={27}>›</Text>
+        <Button x={394} y={10} width={36} height={50} action="presetNext" id="next" label="Next preset">
+            <Path x={12} y={18} width={10} height={15} d="M2 1 L8 7 L2 13" stroke="#bdd1ce" strokeWidth={1.8}/>
         </Button>
-        <Box x={491} y={15} width={314} height={40} radius={9} fill="#112226"/>
-        <Canvas x={504} y={23} width={25} height={24} onDraw={fileIcon}/>
-        <Button x={491} y={15} width={274} height={40} action="sampleOpen" id="load" label="Open WAV or AIFF">
-            <Text x={43} width={227} height={40} status="sample" fontSize={16} weight={500} color="#c1f6e7">Porcelain.wav</Text>
+        <Box x={440} y={13} width={358} height={44} radius={6} stroke="#264149" fill="#060e12"/>
+        <Canvas x={458} y={23} width={25} height={24} onDraw={fileIcon}/>
+        <Button x={440} y={13} width={312} height={44} action="sampleOpen" id="load" label="Open WAV or AIFF">
+            <Text x={57} width={250} height={44} status="sample" fontSize={17} weight={500} color="#b9f7e8">Porcelain.wav</Text>
         </Button>
-        <Button x={766} y={15} width={40} height={40} action="sampleClear" id="clear" label="Restore Porcelain.wav">
-            <Text width={40} height={40} align="center" fontSize={21} color="#a5acc4">×</Text>
+        <Button x={752} y={13} width={46} height={44} action="sampleClear" id="clear" label="Restore Porcelain.wav">
+            <Path x={17} y={16} width={13} height={13} d="M1 1 L12 12 M12 1 L1 12" stroke="#93afaf" strokeWidth={1.6}/>
         </Button>
-        <RowSwitch x={836} y={15} title="Hold" p={params.gate}/>
-        <RowSwitch x={954} y={15} title="Freeze" p={params.freeze}/>
-        <RowSwitch x={1072} y={15} title="Reverse" p={params.reverse}/>
+        <Box x={816} y={3} width={1} height={64} fill="#294045"/>
+        <Mode x={819} title="Hold" p={params.gate}/>
+        <Mode x={944} title="Freeze" p={params.freeze}/>
+        <Mode x={1070} title="Reverse" p={params.reverse}/>
+        <Canvas x={835} y={23} width={23} height={24} bind={params.gate} onDraw={holdIcon}/>
+        <Canvas x={960} y={23} width={23} height={24} bind={params.freeze} onDraw={frostIcon}/>
+        <Canvas x={1086} y={23} width={23} height={24} bind={params.reverse} onDraw={reverseIcon}/>
         <Box x={3} y={70} width={812} height={293} fill="#070e14" endColor="#070e14" radius={1}/>
         <Shader x={3} y={76} width={812} height={218} src="Pollen.wgsl" scale={1} fps={60} fill="#070e14"/>
         <Canvas x={13} y={86} width={792} height={200} onFrame={pollen} source={analysis.playhead} label="Grain position and size" onPointerDown={grab} onPointerMove={move} onDraw={cloud}/>
