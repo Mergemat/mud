@@ -5,7 +5,7 @@ use std::{fs, path::Path, process::Command};
 
 #[test]
 fn only_proven_symmetric_masks_are_shared() {
-    let lumen = compile(Path::new("examples/Lumen.mud")).unwrap();
+    let lumen = compile(Path::new("tests/plugins/Lumen.mud")).unwrap();
     assert!(lumen.header.contains("forwardMask(Stereo)"));
     let patch = r#"plugin Link "Lnks" {
         state s = 0;

@@ -1,6 +1,0 @@
-[
-  {"name":"Unity", "signal":"sine", "freq":1000, "amp":0.25,
-   "expect":{"peak":[0.2499,0.2501]}},
-  {"name":"Plus 6 dB", "signal":"sine", "freq":1000, "amp":0.25, "set":["trim=6"],
-   "expect":{"peak":[0.4987,0.4989]}}
-]

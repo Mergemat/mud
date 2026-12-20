@@ -9,7 +9,7 @@ fn export_contains_native_scene_and_no_web_runtime() {
         cmd.args([
             "--json",
             "portable",
-            &format!("examples/{name}.mud"),
+            &format!("tests/plugins/{name}.mud"),
             "--out",
         ])
         .arg(&out);
@@ -43,7 +43,7 @@ fn compiled_canvas_typechecks() {
     fs::write(tmp.path().join("View.mudx"), source).unwrap();
     fs::write(
         tmp.path().join("Orbit.mud"),
-        include_str!("../examples/Orbit.mud").replace("orbit/", ""),
+        include_str!("plugins/Orbit.mud").replace("orbit/", ""),
     )
     .unwrap();
     let result = Command::new(env!("CARGO_BIN_EXE_mud"))

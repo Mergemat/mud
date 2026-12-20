@@ -49,7 +49,7 @@ The script inserts a muted test sink after the actual audio graph. No
 recording, system volume changes or network access are needed.
 
 ```sh
-mud web examples/Trace.mud --out dist/Trace.html
+mud web tests/plugins/Trace.mud --out dist/Trace.html
 node verification/trace/play.cjs dist/Trace.html
 ```
 

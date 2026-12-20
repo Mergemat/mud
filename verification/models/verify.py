@@ -71,12 +71,12 @@ def check(folder):
     compare(folder, source, y - 0.4 * y.flip(1))
 
     # Load the actual distributed example without using the training script.
-    memory, readout = json.loads((ROOT / "examples/neural/memory.json").read_text())["layers"]
+    memory, readout = json.loads((ROOT / "tests/plugins/neural/memory.json").read_text())["layers"]
     gru, linear = nn.GRU(1, 8), nn.Linear(8, 1)
     gru.load_state_dict({k + "_l0": torch.tensor(v) for k, v in memory.items() if k != "type"})
     linear.load_state_dict({k: torch.tensor(v) for k, v in readout.items() if k != "type"})
     expected = linear(gru((x * 10**(9/20)).unsqueeze(-1))[0]).squeeze(-1)
-    compare(folder, ROOT / "examples/Neural.mud", expected, "--tap", "learned")
+    compare(folder, ROOT / "tests/plugins/Neural.mud", expected, "--tap", "learned")
 
 
 if __name__ == "__main__":

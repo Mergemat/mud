@@ -8,6 +8,29 @@ fn examples(doc: &str) -> impl Iterator<Item = &str> {
 }
 
 #[test]
+fn native_examples_pass_their_sound_tests() {
+    for name in ["Silt", "Spectrum", "Grains"] {
+        let path = format!("examples/{name}.mud");
+        let plugin = mud::compiler::compile(std::path::Path::new(&path)).unwrap();
+        assert!(plugin.scene.is_some(), "{name} needs a native editor");
+        assert!(
+            std::path::Path::new(&path)
+                .with_extension("test.json")
+                .is_file()
+        );
+        let run = Command::new(env!("CARGO_BIN_EXE_mud"))
+            .args(["test", &path, "--quiet"])
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
+}
+
+#[test]
 fn published_programs_compile() {
     let mut count = 0;
     for (name, text) in [

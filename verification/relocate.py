@@ -97,7 +97,7 @@ def verify(work, args):
     for name in NAMES:
         for kind in ("vst3", "component", "app"):
             run(kit, "codesign", "--verify", "--strict", "--deep", f"Plugins/{name}.{kind}")
-        file = f"examples/{name}.mud"
+        file = f"tests/plugins/{name}.mud"
         clock = ["--bpm", "96"] if name == "Pulse" else []
         suite = cli(kit, "test", file)
         native = cli(kit, "validate", file, "--out", "Plugins", "--editor", *clock)
@@ -124,7 +124,7 @@ def verify(work, args):
         run(work, "codesign", "--verify", "--strict", rebuilt)
         env["PATH"] = str(rebuilt.parent) + os.pathsep + env["PATH"]
         env["MUD_CACHE"] = str(work / "Rebuilt kernel cache")
-        cli(project, "render", source / "examples/Lumen.mud", "--align", "--signal", "demo",
+        cli(project, "render", source / "tests/plugins/Lumen.mud", "--align", "--signal", "demo",
             "--seconds", "10", "--out", "reconstructed.wav")
         sample = project / "reconstructed.wav"
         check(sha(sample) == sha(kit / "Lumen-Audition/wet.wav"), "Rebuilt recording differs")

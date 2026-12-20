@@ -40,7 +40,8 @@ The web validation runs the generated player in muted WebKit.
 set -e
 out=$(mktemp -d)
 for name in Silt Halo Strata; do
-    file=examples/$name.mud
+    file=tests/plugins/$name.mud
+    if [ "$name" = Silt ]; then file=examples/Silt.mud; fi
     mud test "$file"
     mud build "$file" --out "$out"
     mud validate "$file" --out "$out" --editor --capture "$out/$name-capture" --save "$out/$name-report.json"

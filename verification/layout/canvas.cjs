@@ -153,7 +153,7 @@ async function run(engine) {
       return reports;
     }
     const sizes=[[320,568],[375,667],[390,690],[430,840],[568,320],[640,470],[900,620]];
-    const current=await chart(path.join(root,'examples/lumen/View.html'),[[320,503],[568,222],[900,560]],false);
+    const current=await chart(path.join(root,'tests/plugins/lumen/View.html'),[[320,503],[568,222],[900,560]],false);
     if (trace) current.push(...await chart(trace,sizes,true));
     for (const r of current) assert.deepEqual([r.issues,r.omitted],[[],0]);
     const prior={};

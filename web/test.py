@@ -19,13 +19,13 @@ from sdk import CACHE, archive_tool
 ROOT = HERE.parent
 TESTS = HERE / "tests"
 CASES = {
-    "examples/Parallax.mud": [(12903, "mix", 0.83), (50113, "time", 312.75),
+    "tests/plugins/Parallax.mud": [(12903, "mix", 0.83), (50113, "time", 312.75),
                                (57312, "feedback", 0.85), (125121, "drive", 9),
                                (276440, "tone", 1500), (276440, "drift", 7.25)],
-    "examples/Pulse.mud": [(48500, "feedback", 0.5)],
-    "examples/Ember.mud": [(11736, "drive", 24), (208676, "bias", -0.4)],
-    "examples/Lumen.mud": [(111113, "depth", 12)],
-    "examples/Trim.mud": [(33, "trim", -15), (36001, "trim", 8.25)],
+    "tests/plugins/Pulse.mud": [(48500, "feedback", 0.5)],
+    "tests/plugins/Ember.mud": [(11736, "drive", 24), (208676, "bias", -0.4)],
+    "tests/plugins/Lumen.mud": [(111113, "depth", 12)],
+    "tests/plugins/Trim.mud": [(33, "trim", -15), (36001, "trim", 8.25)],
     "verification/numeric/plugins/state.mud": [],
     "web/tests/MathProbe.mud": [],
 }
@@ -66,7 +66,7 @@ def embedded_rates(temp):
         frequency = 16000 if rate >= 44100 else 1000
         cli("generate", "sine", "--rate", str(rate), "--freq", str(frequency),
             "--amp", "0.25", "--seconds", "0.2", "--out", loop)
-        cli("web", "examples/Trim.mud", "--input", loop, "--out", page)
+        cli("web", "tests/plugins/Trim.mud", "--input", loop, "--out", page)
         encoded = re.search(r'<script id="loop"[^>]*data-rate="(\d+)">([^<]*)</script>',
                             page.read_text(encoding="utf-8"))
         assert encoded and int(encoded[1]) == rate
@@ -74,7 +74,7 @@ def embedded_rates(temp):
         assert original_rate == rate and len(samples) == rate // 5 * 8
         assert base64.b64decode(encoded[2], validate=True) == samples
         native = temp / "render.wav"
-        cli("render", "examples/Trim.mud", "--input", loop, "--block", "128", "--out", native)
+        cli("render", "tests/plugins/Trim.mud", "--input", loop, "--block", "128", "--out", native)
         native_rate, reference = audio_payload(native)
         assert native_rate == rate
         raw = temp / "rate-reference.f32"
@@ -146,8 +146,8 @@ def browsers(temp):
         cycle = [math.sin(math.tau * i / 3) for i in range(3)]
         wav.writeframes(b"".join(struct.pack("<hh", round(16384 * x), round(-8192 * x))
                                  for x in cycle) * 8000)
-    for name, flags in [("Choices", []), ("Controls", ["--transport", "examples/Transport.html"])]:
-        cli("web", "examples/Trim.mud", "--input", temp / "Local & mono.wav", "--input",
+    for name, flags in [("Choices", []), ("Controls", ["--transport", "web/Transport.html"])]:
+        cli("web", "tests/plugins/Trim.mud", "--input", temp / "Local & mono.wav", "--input",
             temp / "High stereo.wav", "--bpm", "117", *flags, "--out", temp / f"{name}.html")
     subprocess.run([node, TESTS / "browser.cjs", driver.parent, temp], env=env, check=True)
 

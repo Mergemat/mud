@@ -51,11 +51,7 @@ fn side_only_feedback_faults_report_a_reproducible_stereo_case() {
 fn sideways_worst_case_matches_replay_and_explicit_render() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
-    fs::write(
-        d.join("Sideways.mud"),
-        include_str!("../examples/Sideways.mud"),
-    )
-    .unwrap();
+    fs::write(d.join("Sideways.mud"), include_str!("plugins/Sideways.mud")).unwrap();
     let full = invoke(d, &["test", "Sideways.mud", "--out", "peak.wav"], true);
     assert_eq!(full["checks"], 52);
     assert!(full["stress_peak"].as_f64().unwrap() > 1.);

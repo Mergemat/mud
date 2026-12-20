@@ -90,7 +90,7 @@ class SpectralCase(unittest.TestCase):
         source, out = self.work / "source.wav", self.work / "result.wav"
         wavfile.write(source, self.rate, x)
         out.unlink(missing_ok=True)
-        path = ROOT / "examples" if plugin == "Lumen" else HERE
+        path = ROOT / "tests/plugins" if plugin == "Lumen" else HERE
         flags = ["--align"] if align else ["--tail", str(n / self.rate)]
         cmd = [self.binary, "render", path / f"{plugin}.mud", "--json", "--full",
                "--block", str(block), "--input", source, "--out", out, *flags, *options]

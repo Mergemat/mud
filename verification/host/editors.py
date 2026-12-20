@@ -66,13 +66,13 @@ def collect(reps, seconds, meters=False, pressure=False, trace=False):
                             clang=run("clang", "--version").splitlines()[0],
                             mud_sha256=hashlib.sha256(Path(mud).read_bytes()).hexdigest()))
     jobs, checks = [], {}
-    sources = [ROOT / "examples/Parallax.mud", ROOT / "examples/Lumen.mud"]
+    sources = [ROOT / "tests/plugins/Parallax.mud", ROOT / "tests/plugins/Lumen.mud"]
     if trace:
-        sources = [ROOT / "examples/Trace.mud"]
+        sources = [ROOT / "tests/plugins/Trace.mud"]
     elif meters:
         sources = [HERE / "editors/MeterProbe.mud"]
     elif pressure:
-        sources = [ROOT / "examples/Lumen.mud"]
+        sources = [ROOT / "tests/plugins/Lumen.mud"]
     for source in sources:
         name = source.stem
         stage = CACHE / "stage" / name

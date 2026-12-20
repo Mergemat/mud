@@ -70,7 +70,7 @@ int main(int argc, char** argv) {
 """
 
 
-def fixture(name, work, examples=ROOT / "examples", spread=False):
+def fixture(name, work, examples=ROOT / "tests/plugins", spread=False):
     if spread:
         if name == "Lumen":
             text = ('plugin Lumen "Wlum" {\n' + (examples / 'lumen/Model.mud').read_text() + '\n' +
@@ -202,7 +202,7 @@ def main():
     if args.baseline_examples and not args.baseline:
         parser.error("--baseline-examples requires --baseline")
     examples = {key: args.baseline_examples.resolve() if key=="baseline" and args.baseline_examples
-                else ROOT / "examples" for key in binaries}
+                else ROOT / "tests/plugins" for key in binaries}
     versions = {key: dict(mud_sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),
                           lumen_sha256=hashlib.sha256((examples[key]/"lumen/Processor.mud").read_bytes()).hexdigest())
                 for key,exe in binaries.items()}

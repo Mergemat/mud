@@ -95,7 +95,7 @@ def check_controls(cwd, programs, effect):
 
 
 def run(cwd, programs, args):
-    examples = ROOT / "examples"
+    examples = ROOT / "tests/plugins"
     trim, lumen = examples / "Trim.mud", examples / "Lumen.mud"
     for name, signal, rate, seconds in [
         ("a", "noise", "44100", "0.73"), ("b", "sine", "96000", "0.57")

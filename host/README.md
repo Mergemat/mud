@@ -12,8 +12,8 @@ From the repository root with the build dependencies provisioned, run
 
 ```sh
 python3 host/test_build.py
-./mud build examples/Parallax.mud --out dist
-./mud validate examples/Parallax.mud --editor --out dist
+./mud build tests/plugins/Parallax.mud --out dist
+./mud validate tests/plugins/Parallax.mud --editor --out dist
 host/check-bridge.sh Parallax Wprx reports/native-editor.png
 ```
 

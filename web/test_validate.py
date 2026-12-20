@@ -26,7 +26,7 @@ class Validation(unittest.TestCase):
     @classmethod
     def build(cls, name, *options, source=None):
         directory = cls.work / name
-        source = source or f"examples/{name}.mud"
+        source = source or f"tests/plugins/{name}.mud"
         cls.cli("emit", source, "--out", directory)
         cls.cli("web", source, "--input", cls.loop, "--out", directory / "page.html", *options)
         cls.cli("render", source, "--input", cls.dry, "--block", "128",
@@ -188,7 +188,7 @@ class Validation(unittest.TestCase):
                           "MUDPlayer.setBypass(true); return true;")
         for name, directory, tempo in (("Lumen", self.lumen, []), ("Pulse", self.pulse, ["--bpm", "96"]),
                                        ("Ember", self.ember, [])):
-            run = validate(ROOT / "examples" / (name + ".mud"), directory / "page.html",
+            run = validate(ROOT / "tests/plugins" / (name + ".mud"), directory / "page.html",
                            *tempo, "--script", custom)
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertLess(len(run.stdout), 512)
@@ -207,7 +207,7 @@ class Validation(unittest.TestCase):
         ]:
             self.assertEqual(page.count(old), 1)
             output.write_text(page.replace(old, new))
-            run = validate(ROOT / "examples/Ember.mud", output)
+            run = validate(ROOT / "tests/plugins/Ember.mud", output)
             self.assertNotEqual(run.returncode, 0)
             self.assertIn(expected, run.stderr + run.stdout)
             self.assertLess(len(run.stderr + run.stdout), 1024)
@@ -335,8 +335,8 @@ class Validation(unittest.TestCase):
         second = self.work / 'Keys & <tag> @@AUDIO@@.wav'
         second.write_bytes(self.dry.read_bytes())
         page = self.work / "custom.html"
-        self.cli("web", "examples/Lumen.mud", "--input", self.loop, "--input", second,
-                 "--transport", "examples/Transport.html", "--out", page)
+        self.cli("web", "tests/plugins/Lumen.mud", "--input", self.loop, "--input", second,
+                 "--transport", "web/Transport.html", "--out", page)
         self.verify(self.lumen, web=page)
         original = page.read_text()
         self.assertNotIn(str(self.work), original)
@@ -374,7 +374,7 @@ class Validation(unittest.TestCase):
         page.write_text("<button>Play</button>")
         for args in [["--out", page], ["--out", self.work / "result.html", "--save", page],
                      ["--out", self.loop], ["--out", self.dry]]:
-            proc = subprocess.run([MUD,"web","examples/Trim.mud","--transport",page,"--input",
+            proc = subprocess.run([MUD,"web","tests/plugins/Trim.mud","--transport",page,"--input",
                                    self.loop,"--input",self.dry,*args], cwd=ROOT, env=self.env, capture_output=True)
             self.assertNotEqual(proc.returncode, 0)
         self.assertEqual(page.read_text(), "<button>Play</button>")

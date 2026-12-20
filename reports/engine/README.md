@@ -8,11 +8,11 @@ session or global plugin installation was involved.
 ## Motion and shaders
 
 ```sh
-mud rehearse examples/Orbit.mud --build --capture dist/a --duration 2 \
-    --at 0 --fps 30 --script examples/orbit/drag.json --movie dist/Orbit.mov
-mud rehearse examples/Orbit.mud --capture dist/b --duration 2 \
-    --at 0 --fps 30 --script examples/orbit/drag.json --baseline dist/a
-mud rehearse examples/Prism.mud --build --capture dist/gpu --duration 2 \
+mud rehearse tests/plugins/Orbit.mud --build --capture dist/a --duration 2 \
+    --at 0 --fps 30 --script tests/plugins/orbit/drag.json --movie dist/Orbit.mov
+mud rehearse tests/plugins/Orbit.mud --capture dist/b --duration 2 \
+    --at 0 --fps 30 --script tests/plugins/orbit/drag.json --baseline dist/a
+mud rehearse tests/plugins/Prism.mud --build --capture dist/gpu --duration 2 \
     --at 0 --fps 30 --movie dist/Prism.mov
 ```
 
@@ -33,14 +33,14 @@ runtime measurement was made.
 
 ```sh
 for name in Orbit Prism Neural; do
-  mud test examples/$name.mud
-  mud build examples/$name.mud
-  mud validate examples/$name.mud --editor
-  mud web examples/$name.mud --out dist/$name.html
-  mud validate examples/$name.mud --web dist/$name.html --play
+  mud test tests/plugins/$name.mud
+  mud build tests/plugins/$name.mud
+  mud validate tests/plugins/$name.mud --editor
+  mud web tests/plugins/$name.mud --out dist/$name.html
+  mud validate tests/plugins/$name.mud --web dist/$name.html --play
 done
 node verification/scene_web/orbit.cjs dist/Orbit.html
-mud bench examples/Neural.mud --rate 48000 --block 128 --iterations 20000 --automate
+mud bench tests/plugins/Neural.mud --rate 48000 --block 128 --iterations 20000 --automate
 ```
 
 The three test suites completed 37, 37 and 39 checks respectively. Native AU

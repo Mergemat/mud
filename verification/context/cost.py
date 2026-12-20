@@ -100,7 +100,7 @@ def benchmark(after, before, repeats):
                   cases={})
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
-        shutil.copy(ROOT / "examples/Trim.mud",root)
+        shutil.copy(ROOT / "tests/plugins/Trim.mud",root)
         subprocess.run([after, "-q", "generate", "demo", "--rate", "48000", "--seconds", "24",
                         "--out", "clip.wav"], cwd=root, check=True)
         report["input_sha256"] = digest(root / "clip.wav")

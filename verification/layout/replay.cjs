@@ -19,7 +19,7 @@ const probe = ['page.js','replay.js'].map(name =>
 
 function fixtures() {
   mud('generate', 'demo', '--rate', '48000', '--seconds', '10', '--amp', '0.5', '--out', 'demo.wav');
-  mud('web', path.join(root, 'examples/Trace.mud'), '--input', 'demo.wav', '--out', 'Trace.html');
+  mud('web', path.join(root, 'tests/plugins/Trace.mud'), '--input', 'demo.wav', '--out', 'Trace.html');
 
   // Odd source rate, a long lookahead and a non-default tempo and control.
   fs.writeFileSync(file('Delay.mud'), [

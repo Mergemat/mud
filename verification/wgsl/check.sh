@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../.."
 mud=${1:-./mud}
 out="$(mktemp -d "${TMPDIR:-/tmp}/mud-wgsl.XXXXXX")"
 trap 'rm -rf "$out"' EXIT
-prism=examples/Prism.mud
+prism=tests/plugins/Prism.mud
 probe=verification/wgsl/UniformProbe.mud
 "$mud" test "$prism"
 "$mud" emit "$prism" --out "$out/emit"

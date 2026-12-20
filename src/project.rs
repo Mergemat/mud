@@ -50,7 +50,7 @@ pub fn new_file(
     if path.extension().is_some_and(|ext| ext == "html") {
         ensure!(plugin_code.is_none(), "--code only applies to .mud files");
         if transport {
-            create(include_str!("../examples/Transport.html"))?;
+            create(include_str!("../web/Transport.html"))?;
             return Ok(json!({"source":path, "kind":"transport"}));
         }
         create(crate::product::DEFAULT_VIEW)?;

@@ -152,7 +152,7 @@ def main():
     for name, patch in [("Bank", bank()), ("EQ", spectral(False)), ("Spread", spectral(True))]:
         report[name] = compare(name, patch, args)
     if args.with_lumen:
-        report["Lumen"] = compare("Lumen", HERE.parents[1] / "examples" / "Lumen.mud", args)
+        report["Lumen"] = compare("Lumen", HERE.parents[1] / "tests/plugins" / "Lumen.mud", args)
     print(json.dumps(report, indent=2))
 
 

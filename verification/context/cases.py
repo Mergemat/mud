@@ -25,7 +25,7 @@ def bench(binaries, repeat):
         for example in ["Trim", "Parallax", "Lumen"]:
             path = example + ".mud"
             suite = example + ".test.json"
-            shutil.copy(ROOT / "examples" / path, root)
+            shutil.copy(ROOT / "tests/plugins" / path, root)
             if example == "Trim":
                 authored = [dict(name=f"tone-{hz}", signal="sine", freq=hz, seconds=8,
                                  expect=dict(faults=[0,0], peak=[.49,.51],rms_dbfs=[-9.04,-9.02]))
@@ -35,8 +35,8 @@ def bench(binaries, repeat):
                 (root / suite).write_text(json.dumps(authored))
             else:
                 view = example.lower()
-                shutil.copytree(ROOT / "examples" / view, root / view)
-                shutil.copy(ROOT / "examples" / suite, root)
+                shutil.copytree(ROOT / "tests/plugins" / view, root / view)
+                shutil.copy(ROOT / "tests/plugins" / suite, root)
                 authored = json.loads((root / suite).read_text())
             cmd = f"test {path} --json --full"
             expected = None

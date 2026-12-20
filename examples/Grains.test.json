@@ -1,0 +1,26 @@
+[
+  {
+    "name": "At unity speed the four windows reconstruct a single delayed impulse",
+    "signal": "impulse", "amp": 0.5, "seconds": 0.5, "rate": 48000, "block": 97,
+    "set": ["pitch=0", "scatter=0", "mix=1"],
+    "expect": {"peak": [0.499, 0.501], "rms": [0.00322, 0.00324]},
+    "windows": [
+      {"start": 0, "end": 0.199, "expect": {"peak": [0, 0]}},
+      {"start": 0.199, "end": 0.201, "expect": {"peak": [0.499, 0.501]}}
+    ]
+  },
+  {
+    "name": "Double-speed grains transpose 400 Hz to 800 Hz",
+    "signal": "sine", "freq": 400, "seconds": 1, "rate": 48000,
+    "set": ["pitch=12", "scatter=0", "mix=1"],
+    "expect": {"peak": [0.49, 0.51]},
+    "windows": [{"start": 0.4, "end": 0.9, "bands": [{"hz": [775, 825], "outside_db": [-300, -50]}]}]
+  },
+  {
+    "name": "Scattered grains remain bounded through pitch and size changes",
+    "signal": "stereo-noise", "seconds": 2, "rate": 44100, "block": 31,
+    "set": ["mix=1", "scatter=200", "pitch=-12", "size=160"],
+    "at": ["0.7:pitch=12", "0.9:size=20", "1.3:size=160"],
+    "expect": {"faults": [0, 0], "peak": [0.1, 0.501]}
+  }
+]

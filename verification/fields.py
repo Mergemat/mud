@@ -196,7 +196,7 @@ def catalog(mud, fixtures, exercise=False):
 
     with tempfile.TemporaryDirectory(prefix="mud-fields-") as tmp:
         path = Path(tmp)
-        for entry in (ROOT / "examples").iterdir():
+        for entry in (ROOT / "tests/plugins").iterdir():
             (path / entry.name).symlink_to(entry)
         (path / "exercise.js").write_text("return MUD.params.length;\n")
         for case, option in CASES:

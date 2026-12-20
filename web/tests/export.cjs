@@ -19,7 +19,7 @@ const cli = (...args) => JSON.parse(execFileSync(process.env.MUD || path.join(ro
 
 function fixture(name, rate, frames, changes, bpm = 0, mono = false) {
   const local = file(name + '.mud');
-  const source = fs.existsSync(local) ? local : path.join(root, 'examples', name + '.mud');
+  const source = fs.existsSync(local) ? local : path.join(root, 'tests/plugins', name + '.mud');
   const wav = file(name + '.wav'), page = file(name + '.html'), schema = file(name);
   // Use the native WAV writer for the input. Make the end asymmetric and
   // over range so missing drain frames and audition clipping are visible.

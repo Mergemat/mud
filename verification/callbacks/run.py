@@ -26,7 +26,7 @@ def run(args, folder):
         verify(data["ok"], cmd)
         return data
 
-    source = ROOT / "examples/Ember.mud"
+    source = ROOT / "tests/plugins/Ember.mud"
     cli("emit", source, "--out", "kernel")
     metadata = json.loads((folder / "kernel/metadata.json").read_text())
     cli("generate", "noise", "--seed", "43", "--amp", "0.45", "--seconds", "2",

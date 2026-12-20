@@ -26,7 +26,7 @@ verification/host/run.py --plugin Pulse --local-au
 
 This resolves the AUv2 factory declared in the packaged Info.plist and uses `AudioComponentRegister` inside the probe process only. The probe checks which component macOS selected. This mode leaves system discovery untested and is never an automatic fallback.
 
-Use `--format vst3` or `--format au` to isolate a format, or `--build-only` to compile the probe without running MUD. Override `--dist`, `--source` or `--mud` to point to a different build directory, matching source or CLI. The defaults are `dist`, `examples/<plugin>.mud` and `./mud`. An explicit `--source examples/Lumen.mud` also selects Lumen unless `--plugin` overrides it.
+Use `--format vst3` or `--format au` to isolate a format, or `--build-only` to compile the probe without running MUD. Override `--dist`, `--source` or `--mud` to point to a different build directory, matching source or CLI. The defaults are `dist`, `tests/plugins/<plugin>.mud` and `./mud`. An explicit `--source tests/plugins/Lumen.mud` also selects Lumen unless `--plugin` overrides it.
 
 ### Registered validation
 

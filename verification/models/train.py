@@ -50,7 +50,7 @@ def train():
         error = (y - target).square().mean().sqrt().item()
         print(f"Held-out RMSE {error:.6f}")
         assert error < 0.012
-    export(ROOT / "examples/neural/memory.json", 1, memory, readout)
+    export(ROOT / "tests/plugins/neural/memory.json", 1, memory, readout)
 
 
 if __name__ == "__main__":

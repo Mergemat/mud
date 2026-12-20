@@ -14,7 +14,7 @@ from scipy.io import wavfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-SOURCE = ROOT / 'examples/Trace.mud'
+SOURCE = ROOT / 'tests/plugins/Trace.mud'
 SIZE = 4096
 HANN = 0.5 - 0.5 * np.cos(2*np.pi * (np.arange(SIZE) + 0.5) / SIZE)
 

@@ -172,14 +172,14 @@ function native() {
   const counts = {};
   for (const name of ['Trim','Trace','Lumen','Parallax']) {
     counts[name] = sizes.map(size => {
-      const report = inspect(path.join(root,'examples',name+'.mud'),size);
+      const report = inspect(path.join(root,'tests/plugins',name+'.mud'),size);
       verify(name,report);
       return report.checked;
     });
   }
   const group=sizes.map(pair=>pair.join('x')).join(',');
   for (const [name,list] of Object.entries(counts)) {
-    const dynamic=matrix(path.join(root,'examples',name+'.mud'),group,['--time','1.5','--no-image']);
+    const dynamic=matrix(path.join(root,'tests/plugins',name+'.mud'),group,['--time','1.5','--no-image']);
     assert.deepEqual(dynamic.layouts.map(r=>r.checked),list);
     assert.equal(dynamic.audio_updates,6);
     for (const row of dynamic.layouts) verify(name,row);

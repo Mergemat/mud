@@ -58,7 +58,12 @@ def all_items(source):
     yield "MUD-source.zip", *entry(source)
     for file in ["Listen.html", "Listen.audio.js"]:
         yield file, *entry(DIST / file)
-    for file in subprocess.check_output(["git", "ls-files", "-z", "examples"], cwd=ROOT).split(b"\0"):
+    # Include the public examples and only the fixtures for packaged effects.
+    paths = ["examples"]
+    for name in PRODUCTS:
+        paths.extend(f"tests/plugins/{name}{ext}" for ext in (".mud", ".test.json", ".presets.json"))
+        paths.append(f"tests/plugins/{name.lower()}")
+    for file in subprocess.check_output(["git", "ls-files", "-z", "--", *paths], cwd=ROOT).split(b"\0"):
         if file:
             yield file.decode(), *entry(ROOT / file.decode())
     for name in PRODUCTS:
@@ -74,7 +79,7 @@ def all_items(source):
             yield folder.name + "/" + file, *entry(folder / file)
         report = json.loads((folder / "report.json").read_text())
         report["dir"] = folder.name
-        report["source"]["plugin"] = "examples/" + name + ".mud"
+        report["source"]["plugin"] = "tests/plugins/" + name + ".mud"
         body = json.dumps(report, allow_nan=False, indent=2) + "\n"
         yield folder.name + "/report.json", body.encode(), False
 

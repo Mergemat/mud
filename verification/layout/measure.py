@@ -19,7 +19,7 @@ def measure(binary, repeat):
 
     def runner(options):
         before = time.perf_counter()
-        output = subprocess.check_output([binary, "snapshot", "examples/Parallax.mud", "--sizes", options],
+        output = subprocess.check_output([binary, "snapshot", "tests/plugins/Parallax.mud", "--sizes", options],
                                          cwd=ROOT, env=env, timeout=30)
         if b"0 sizes flagged" not in output:
             raise RuntimeError(output[:256])

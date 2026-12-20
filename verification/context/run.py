@@ -133,9 +133,9 @@ def main(mud):
     with tempfile.TemporaryDirectory() as name:
         tmp = Path(name)
         for example in ("Trim.mud", "Parallax.mud", "Sideways.mud", "Sideways.test.json"):
-            shutil.copyfile(ROOT / "examples" / example, tmp / example)
-        shutil.copyfile(ROOT / "examples/Parallax.test.json", tmp / "Parallax.test.json")
-        shutil.copytree(ROOT / "examples/parallax", tmp / "parallax")
+            shutil.copyfile(ROOT / "tests/plugins" / example, tmp / example)
+        shutil.copyfile(ROOT / "tests/plugins/Parallax.test.json", tmp / "Parallax.test.json")
+        shutil.copytree(ROOT / "tests/plugins/parallax", tmp / "parallax")
         (tmp / "Invalid.mud").write_text('plugin Invalid "Winv" { process { output = input + 440Hz; } }\n')
         subprocess.run([mud, "-q", "generate", "demo", "--seconds", "10", "--rate", "48000", "--out", "demo.wav"],
                        check=True, cwd=tmp)

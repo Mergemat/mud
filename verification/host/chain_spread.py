@@ -16,7 +16,7 @@ NAME, CODE, EXTRA = "SplitLumen", "Wspl", 64
 
 
 def alternative(args, folder, original):
-    effects = host.ROOT / "examples"
+    effects = host.ROOT / "tests/plugins"
     source = folder / (NAME + ".mud")
     text = (effects / "Lumen.mud").read_text()
     source.write_text(text.replace('Lumen "Wlum"', f'{NAME} "{CODE}"'))

@@ -1409,7 +1409,7 @@ fn spectral_quality_contract() {
         )),
         "WORK_LIMIT",
     );
-    let example = compile(Path::new("examples/LumenQuality.mud")).unwrap();
+    let example = compile(Path::new("tests/plugins/LumenQuality.mud")).unwrap();
     let stage = &example.spectral_stages[0];
     assert_eq!(
         (example.latency_samples, stage.fft_size, stage.hop_samples),

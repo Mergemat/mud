@@ -54,8 +54,7 @@ the author explicitly names.
 - `include "relative.mud";` inside the plugin brings in declarations.
   `view "View.mudx";` selects a native editor. [Local imports](../guide/views.md#imports)
   link named components, default components and named Canvas callbacks
-  ahead of time. Imported files own their state, styles and relative paths. `view "relative.html";` explicitly selects a browser editor. See the
-  [split effect](../examples/Parallax.mud) and its [source files](../examples/parallax/).
+  ahead of time. Imported files own their state, styles and relative paths. `view "relative.html";` explicitly selects a browser editor. See [Silt](../examples/Silt.mud) and its [native view](../examples/silt/View.mudx).
 - A declaration or assignment ends in `;`. `//` starts a line comment.
   `Float`, `Hz`, `ms`, `dB` and `Bool` are distinct. `1s` means `1000ms`.
   Scaling by `Float` preserves a unit, dividing like units yields a ratio,
@@ -80,7 +79,7 @@ work. An unnamed `spectral N` is a complete effect with one transform.
 `x |> f(a) |> g` parses as `g(f(x, a))`. The pipe is left associative with
 lower precedence than all arithmetic, comparisons and logical operators.
 Both spellings compile to identical calls. Use a local binding when a
-result has multiple consumers. See [Contour](../examples/Contour.mud).
+result has multiple consumers. See [stages](../guide/spectral.md#stages).
 
 A named `spectral tame 2048 { … }` declaration defines a callable
 `Float -> Float` transform. Like a function, it can live in an include.

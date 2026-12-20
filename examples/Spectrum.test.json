@@ -1,0 +1,18 @@
+[
+  {
+    "name": "A sustained resonance at the focus loses about 9 dB",
+    "signal": "sine", "freq": 3200, "align": true, "rate": 48000,
+    "expect": {"latency_samples": [2048, 2048]},
+    "windows": [{"start": 0.2, "end": 0.8, "bands": [{"hz": [3000, 3400], "gain_db": [-9.05, -8.7]}]}]
+  },
+  {
+    "name": "A tone above the focus region passes unchanged",
+    "signal": "sine", "freq": 12000, "align": true, "rate": 44100, "block": 97,
+    "bands": [{"hz": [11000, 13000], "gain_db": [-0.01, 0.01]}]
+  },
+  {
+    "name": "Zero depth reconstructs both channels",
+    "signal": "stereo-noise", "align": true, "set": ["depth=0"],
+    "bands": [{"hz": [40, 18000], "gain_db": [-0.001, 0.001]}]
+  }
+]

@@ -96,7 +96,7 @@ def measurements(out):
     loudest = report['spectrogram']['loudest']
     peak = comparison['detail']['peak']
     spectrum = report['spectrum']
-    response = json.loads(mud('response', EXAMPLES/'Filter.mud', '--hz', '1000', '--fft', '32768',
+    response = json.loads(mud('response', ROOT/'tests/plugins/Filter.mud', '--hz', '1000', '--fft', '32768',
                               '--plot', out/'phase.png', '--json', '--full'))
     with tempfile.TemporaryDirectory() as temp:
         tone = Path(temp)/'tone.wav'

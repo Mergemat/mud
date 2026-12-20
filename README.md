@@ -20,7 +20,13 @@ cd Glow
 mud audition Sound.mud
 ```
 
-Start with [one knob and a meter](guide/start.md#knob-and-meter). Compare the [processor](examples/Level.mud), [editor](examples/level/View.mudx) and [sound tests](examples/Level.test.json).
+## Examples
+
+- [Silt](examples/Silt.mud) processes each sample through an asymmetric saturation curve. Compare the wet signal to the input in its [native editor](examples/silt/View.mudx).
+- [Spectrum](examples/Spectrum.mud) compares each FFT bin with its neighbors and turns down narrow peaks around a chosen frequency.
+- [Grains](examples/Grains.mud) plays four overlapping slices of the live input. Change the read speed to shift pitch and scatter the starting positions to vary the texture.
+
+From the checkout, try a recording with `mud audition examples/Grains.mud --input take.wav`. Omit `--input take.wav` for the built-in demo. Listen to `clip.wav` in the output directory for a level-matched comparison.
 
 ## Find one answer
 
@@ -38,10 +44,10 @@ mud describe analyze peak
 With stable Rust and a C++17 compiler, run the first example from the project root. The launcher builds the CLI on first use.
 
 ```sh
-./mud test examples/Level.mud
+./mud test examples/Silt.mud
 ```
 
-Run `./mud build examples/Level.mud` on macOS. The first build downloads verified JUCE, CMake and Ninja packages. See [portable builds](docs/PORTABLE.md) for Linux and Windows.
+Run `./mud build examples/Silt.mud` on macOS. The first build downloads verified JUCE, CMake and Ninja packages. See [portable builds](docs/PORTABLE.md) for Linux and Windows.
 
 Edit manual topics in [guide](guide/). Run `cargo test --locked` for code changes.
 See the [language spec](docs/SPEC.md),

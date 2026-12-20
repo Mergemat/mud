@@ -42,7 +42,7 @@ def run(mud, count):
     with tempfile.TemporaryDirectory(prefix="mud-analysis-") as name:
         cwd = Path(name)
         # Generate the two files rather than depending on a private cache.
-        cmd = [mud, "--json", "--full", "audition", ROOT / "examples/Lumen.mud", "--out", "session"]
+        cmd = [mud, "--json", "--full", "audition", ROOT / "tests/plugins/Lumen.mud", "--out", "session"]
         data = json.loads(subprocess.check_output(cmd, cwd=cwd, env=env))
         folder = cwd / "session"
         if not data["ok"] or data["frames"] != 480000 or data["rate"] != 48000 or not data["aligned"]:

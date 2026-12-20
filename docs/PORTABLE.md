@@ -11,12 +11,10 @@ export as source code, including any model weights it contains.
 Choose a new output directory for each export.
 
 ```sh
-./mud portable examples/Orbit.mud --out out/Orbit
+./mud portable examples/Silt.mud --out out/Silt
 ```
 
-Move the whole directory to the target machine. Use the same workflow for
-[Neural](../examples/Neural.mud) to exercise a trained GRU or
-[Silt](../examples/Silt.mud) for a native MUDX editor. The default inspector,
+Move the whole directory to the target machine. The [Silt editor](../examples/silt/View.mudx) travels with its processor. The default inspector,
 native controls, canvas handlers and analyzers use JUCE. HTML views and
 Metal-only shaders need a different editor for portable builds. For
 WGSL shaders use the Vulkan flag printed in the export's README and install
@@ -45,8 +43,8 @@ cmake -S host/portable -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
 cmake --build build --target MUDProduct_VST3 MUDProduct_Standalone
 ```
 
-For Orbit the results are `build/MUDProduct_artefacts/Release/VST3/Orbit.vst3`
-and `build/MUDProduct_artefacts/Release/Standalone/Orbit`. Copy the entire
+For Silt the results are `build/MUDProduct_artefacts/Release/VST3/Silt.vst3`
+and `build/MUDProduct_artefacts/Release/Standalone/Silt`. Copy the entire
 VST3 directory when moving a bundle. These commands leave plugin folders
 untouched.
 
@@ -83,7 +81,7 @@ JUCE checkout as arguments.
 
 ```sh
 CC=clang CXX=clang++ CMAKE_GENERATOR=Ninja \
-    verification/portable/check.sh out/Orbit /path/to/JUCE
+    verification/portable/check.sh out/Silt /path/to/JUCE
 ```
 
 The script configures the exported sources, runs both tests under a virtual

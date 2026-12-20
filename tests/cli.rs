@@ -35,7 +35,7 @@ fn fail(dir: &Path, args: &[&str]) -> Value {
 
 #[test]
 fn quality_is_one_plugin_parameter_for_host_render_and_analysis() {
-    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/plugins");
     let src = "Drive.mud";
     let meta = ok(&project, &["inspect", src]);
     assert_eq!(
@@ -508,7 +508,7 @@ fn new_transport_is_the_tested_editable_player_example() {
     fail(d, &["new", "Strip.html"]);
     assert_eq!(
         fs::read_to_string(d.join("Strip.html")).unwrap(),
-        include_str!("../examples/Transport.html")
+        include_str!("../web/Transport.html")
     );
 }
 
@@ -747,7 +747,7 @@ fn compact_coordinates_distinguish_samples_and_both_sides_of_a_boundary() {
 fn analyzer_summaries_advertise_expansion_and_queries_are_lossless() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
-    fs::write(d.join("Trim.mud"), include_str!("../examples/Trim.mud")).unwrap();
+    fs::write(d.join("Trim.mud"), include_str!("plugins/Trim.mud")).unwrap();
     plain(
         d,
         &["generate", "sine", "--seconds", "0.5", "--out", "tone.wav"],
@@ -898,7 +898,7 @@ fn rpc_recovers_from_bad_lines_and_reads_unsaved_text() {
 #[test]
 fn shared_kernel_meets_declared_audio_contracts() {
     let d = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let r = ok(d, &["test", "examples/Parallax.mud"]);
+    let r = ok(d, &["test", "tests/plugins/Parallax.mud"]);
     assert_eq!(r["checks"], 39);
     assert_eq!(r["max_block_delta"], 0.);
     assert_eq!(r["faults"], 0);
@@ -906,7 +906,7 @@ fn shared_kernel_meets_declared_audio_contracts() {
         d,
         &[
             "response",
-            "examples/Trim.mud",
+            "tests/plugins/Trim.mud",
             "--set",
             "trim=-6",
             "--hz",
@@ -2902,7 +2902,7 @@ fn peak_case_replays_through_the_public_render_interface() {
 fn named_case_is_the_same_check_and_audio_as_a_complete_run() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
-    fs::write(d.join("Trim.mud"), include_str!("../examples/Trim.mud")).unwrap();
+    fs::write(d.join("Trim.mud"), include_str!("plugins/Trim.mud")).unwrap();
     let cases = json!([
         {"name":"steady level","signal":"sine","freq":997,"seconds":1.2,
             "set":["trim=-6"], "expect":{"faults":[0,0],"peak_dbfs":[-12.03,-12.01],"latency_samples":[0,0],
@@ -2975,7 +2975,7 @@ fn named_case_is_the_same_check_and_audio_as_a_complete_run() {
 fn a_named_check_must_exist_pass_and_be_unique_before_publication() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
-    fs::write(d.join("Trim.mud"), include_str!("../examples/Trim.mud")).unwrap();
+    fs::write(d.join("Trim.mud"), include_str!("plugins/Trim.mud")).unwrap();
     fs::write(d.join("keep.wav"), "original").unwrap();
     let item = json!({"name":"quiet","signal":"silence","expect":{"faults":[0,0]}});
     let loud = json!({"name":"too loud","signal":"sine","expect":{"peak":[0,0]}});
@@ -3103,7 +3103,7 @@ fn interval_assertions_find_a_one_sample_stereo_leak_and_keep_the_same_bounce() 
 fn interval_assertions_reject_empty_or_misleading_bounds() {
     let folder = tempfile::tempdir().unwrap();
     let d = folder.path();
-    fs::write(d.join("Trim.mud"), include_str!("../examples/Trim.mud")).unwrap();
+    fs::write(d.join("Trim.mud"), include_str!("plugins/Trim.mud")).unwrap();
     let window = json!({"start":0.2,"end":0.4,"expect":{"peak":[0,1]}});
     let args = ["test", "Trim.mud", "--case", "bad"];
     for (windows, reason) in [
@@ -3263,7 +3263,7 @@ fn opt_in_libraries_share_a_single_editor_and_restore_scoped_patches() {
         root,
         &[
             "snapshot",
-            "examples/Workshop.mud",
+            "tests/plugins/Workshop.mud",
             "--script",
             "tests/fixtures/workshop.js",
             "--fields",

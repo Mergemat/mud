@@ -239,13 +239,13 @@ def main():
     au.add_argument("--installed-au", type=Path, help="expected registered AU bundle path")
     parser.add_argument("--dist", type=Path, default=ROOT / "dist", help="directory of built bundles")
     parser.add_argument("--plugin", choices=tuple(PRODUCTS), help="product to verify (default Parallax)")
-    parser.add_argument("--source", type=Path, help="MUD source (default examples/<plugin>.mud)")
+    parser.add_argument("--source", type=Path, help="MUD source (default tests/plugins/<plugin>.mud)")
     parser.add_argument("--mud", type=Path, default=ROOT / "mud")
     args = parser.parse_args()
     if not args.plugin:
         args.plugin = args.source.stem if args.source and args.source.stem in PRODUCTS else "Parallax"
     args.code, args.latency, args.params = PRODUCTS[args.plugin]
-    args.source = args.source or ROOT / f"examples/{args.plugin}.mud"
+    args.source = args.source or ROOT / f"tests/plugins/{args.plugin}.mud"
     args.installed_au = args.installed_au or Path.home() / f"Library/Audio/Plug-Ins/Components/{args.plugin}.component"
     args.dist, args.source, args.mud = (p.resolve() for p in (args.dist, args.source, args.mud))
     report = {"errors": []}

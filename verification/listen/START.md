@@ -34,7 +34,8 @@ the following files.
   The Performance and Agent trials tabs contain the measured results.
 - Open a named player such as `Lumen.html` to adjust parameters, choose
   a different recording or export a WAV. Each player works on its own.
-- Read `examples/` for the editable processors and views. Look in
+- Read `examples/` for the three DSP examples. Sources for the packaged
+  validation effects are in `tests/plugins/`. Look in
   `Plugins/` for the local AUv2, VST3 and standalone Mac products.
   Opening the listening page requires no installation or audio input.
 - `MUD-source.zip` includes the language, full reference, test harnesses,

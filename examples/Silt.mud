@@ -23,6 +23,7 @@ plugin Silt "Sltt" {
     }
     process {
         let scale = gain(drive);
+        // Bend around the bias point, then remove the slow DC component.
         let nonlinear = bend(input * scale, bias) / sqrt(scale);
         dc = dc + (1 - exp(-tau * 14Hz / samplerate)) * (nonlinear - dc);
         observe wet = nonlinear - dc;

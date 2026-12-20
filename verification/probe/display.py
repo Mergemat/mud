@@ -42,7 +42,7 @@ def check(mud, out):
         assert obj["ok"]
         return obj
 
-    plugin = ROOT / "examples/Lumen.mud"
+    plugin = ROOT / "tests/plugins/Lumen.mud"
     probe = call("probe", plugin, "--rate", ",".join(map(str, RATES)), "--db", "-24",
                  "--hz", ",".join(map(str, TONES)), "--together", "--window", "0.006..0.02,0.40..0.50")
     assert len(probe["rows"]) == len(RATES) * len(TONES) * 2

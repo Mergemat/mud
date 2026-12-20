@@ -25,7 +25,7 @@ def stats(times):
 
 def source(name, work):
     if name == "Ember":
-        return ROOT / "examples" / "Ember.mud"
+        return ROOT / "tests/plugins" / "Ember.mud"
     text = ((HERE / "Probe.mud").read_text() if name.startswith("Probe") else
             'plugin Cubic "Cubi" {process { let x=clamp(input,-1,1); output=x-(x*x*x)*0.33333333; }}')
     path = work / "Input.mud"

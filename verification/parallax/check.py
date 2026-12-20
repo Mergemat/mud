@@ -36,7 +36,7 @@ def db(x):
 
 def demo_peaks(mud, audio):
     """Compute stereo peaks independently for 180 windows of real processor output."""
-    subprocess.run([mud, 'render', 'examples/Parallax.mud', '--signal', 'demo', '--seconds', '6',
+    subprocess.run([mud, 'render', 'tests/plugins/Parallax.mud', '--signal', 'demo', '--seconds', '6',
                     '--rate', '48000', '--out', audio, '--quiet'], check=True, cwd=ROOT,
                    env={**os.environ, 'MUD_ROOT': str(ROOT)}, timeout=45)
     header, pcm = audio.read_bytes().split(b'data', 1)
@@ -64,7 +64,7 @@ def replay(page, levels):
       };
     })();
     </script>""".replace('PAIRS', json.dumps(levels))
-    html = (ROOT/'examples/parallax/View.html').read_text()
+    html = (ROOT/'tests/plugins/parallax/View.html').read_text()
     page.write_text(html.replace('</head>', stub + '</head>'))
 
 
@@ -88,7 +88,7 @@ def run():
                 replay(page, levels)
                 cmd = [ROOT/'ui/runner/run.sh', page]
             else:
-                cmd = [args.mud.resolve(), 'snapshot', 'examples/Parallax.mud', '--json', '--full',
+                cmd = [args.mud.resolve(), 'snapshot', 'tests/plugins/Parallax.mud', '--json', '--full',
                        '--fields', 'script,errors,geometry,accessibility']
                 if levels is None:
                     cmd.extend(['--time', '2'])

@@ -41,7 +41,7 @@ def passed(file):
 def record(mud, name, code, refresh):
     out = EVIDENCE / name
     out.mkdir(parents=True, exist_ok=True)
-    source = ROOT / "examples" / (name + ".mud")
+    source = ROOT / "tests/plugins" / (name + ".mud")
     player = DIST / (name + ".html")
     audition = DIST / (name + "-Audition")
     clock = ["--bpm", "96"] if name == "Pulse" else []

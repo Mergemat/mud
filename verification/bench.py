@@ -126,7 +126,7 @@ def environment(mud):
 
 
 def invoke(mud, env, command, name, *args):
-    cmd = [str(mud), "--json", "--full", command, f"examples/{name}.mud", *map(str, args)]
+    cmd = [str(mud), "--json", "--full", command, f"tests/plugins/{name}.mud", *map(str, args)]
     start = time.perf_counter_ns()
     process = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, timeout=600)
     wall_ms = (time.perf_counter_ns() - start) / 1e6

@@ -66,6 +66,21 @@ fn sections(page: &str) -> impl Iterator<Item = (&str, &str)> {
     })
 }
 
+pub(crate) fn sample_program() -> Result<&'static str> {
+    let Some((_, body)) = sections(include_str!("../guide/language.md"))
+        .find(|(heading, _)| *heading == "Sample example")
+    else {
+        bail!("missing sample example in language guide");
+    };
+    let Some(code) = body
+        .strip_prefix("```mud\n")
+        .and_then(|s| s.strip_suffix("```"))
+    else {
+        bail!("expected a MUD code block in sample example");
+    };
+    Ok(code)
+}
+
 fn words(value: &str) -> impl Iterator<Item = &str> {
     value
         .split(|ch: char| !ch.is_ascii_alphanumeric())

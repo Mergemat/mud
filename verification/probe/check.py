@@ -131,7 +131,7 @@ def check(binary, plugin, args, cwd):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mud", required=True)
-    parser.add_argument("--plugin", type=Path, default=ROOT / "examples/Lumen.mud")
+    parser.add_argument("--plugin", type=Path, default=ROOT / "tests/plugins/Lumen.mud")
     parser.add_argument("--hz", type=float, default=5100.)
     parser.add_argument("--db", type=float, default=-1.12)
     parser.add_argument("--rounds", type=int, default=5)

@@ -6,7 +6,7 @@ mud=${1:-./mud}
 temp=$(mktemp -d "${TMPDIR:-/tmp}/mud-vulkan.XXXXXX")
 trap 'rm -rf "$temp"' EXIT
 "$mud" portable verification/wgsl/UniformProbe.mud --out "$temp/probe"
-"$mud" portable examples/Prism.mud --out "$temp/prism"
+"$mud" portable tests/plugins/Prism.mud --out "$temp/prism"
 cp verification/wgsl/vulkan.cpp verification/wgsl/vulkan.py "$temp"
 (cd "$temp" && python3 vulkan.py --fixtures)
 "$mud" portable "$temp/Feedback.mud" --out "$temp/feedback"

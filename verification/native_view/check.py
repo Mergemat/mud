@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 MUD = os.getenv("MUD_BIN", str(ROOT / "mud"))
 ACTIONS = HERE.parent / "native_actions/Actions.mud"
-ORBIT = ROOT / "examples/Orbit.mud"
+ORBIT = ROOT / "tests/plugins/Orbit.mud"
 
 
 def check(temp):

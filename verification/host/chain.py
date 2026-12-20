@@ -34,7 +34,7 @@ def setup(args):
             target = host.target(argparse.Namespace(dist=args.dist, plugin=effect, local_au=True, code=code), kind)
             expected = release["products"][effect]["sha256"]
             require(target["sha256"] == expected[kind], f"Different {kind} for {effect}")
-            kernel = host.mud(args, "inspect", f"examples/{effect}.mud")["kernel_hash"]
+            kernel = host.mud(args, "inspect", f"tests/plugins/{effect}.mud")["kernel_hash"]
             require(kernel == expected["kernel"], f"Source for {effect} changed")
             stages[kind].append(dict(**target, name=effect, latency=latency))
     return digest, stages
@@ -48,7 +48,7 @@ def render(args, directory, rate, count, seconds, first=None):
                   "--amp", str(0.5 - lane * 0.04), "--out", src)
         for stage, name in enumerate(ORDER):
             output = directory / (f"final-{lane}.wav" if stage == len(ORDER) - 1 else f"{name}-{lane}.wav")
-            source = first if first is not None and stage == 0 else f"examples/{name}.mud"
+            source = first if first is not None and stage == 0 else f"tests/plugins/{name}.mud"
             result = host.mud(args, "render", source, "--input", src, "--out", output,
                                "--block", "127", "--bpm", str(TEMPO))
             require((result["frames"], result["rate"], result["faults"]) == (rate * seconds, rate, 0),

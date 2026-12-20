@@ -273,7 +273,7 @@ fn independent_ramps_and_connected_expressions_preserve_automation() {
 
 #[test]
 fn simple_processors_stay_on_one_counter_and_large_banks_are_bounded() {
-    let simple = compile_str(include_str!("../examples/Ember.mud")).unwrap();
+    let simple = compile_str(include_str!("plugins/Ember.mud")).unwrap();
     assert_eq!(simple.header.matches("int controlFrames").count(), 1);
     let mut src = String::from("plugin Many \"Many\" { param wet: Float = 1 in 0..1 smooth 1ms;");
     for i in 1..256 {
