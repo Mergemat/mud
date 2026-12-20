@@ -33,12 +33,19 @@ async function previews({meters}) {
       .resize({width:1200}).png().toBuffer()
     return {input,top,left:0}
   }))
-  await sharp({create:{width:1200,height,channels:3,background:'#0d141e'}})
-    .composite(layers).webp({quality:85,smartSubsample:true}).toFile(resolve(dir,'meters.webp'))
+  const atlas=sharp({create:{width:1200,height,channels:3,background:'#0d141e'}})
+    .composite(layers)
+  const image=await atlas.png().toBuffer()
+  await sharp(image).webp({quality:85,smartSubsample:true}).toFile(resolve(dir,'meters.webp'))
+  // A small, real copy of every plot ships in the HTML. It remains visible
+  // even if the full-size image is slow or the browser blocks it.
+  const preview=await sharp(image).resize({width:420}).webp({quality:72,effort:5}).toBuffer()
+  writeFileSync('out/plot-preview.webp',preview)
+  return preview.toString('base64')
 }
 
 const data = JSON.parse(readFileSync('out/index.json','utf8'))
-await previews(data)
+const preview=await previews(data)
 copyFileSync('style.css',resolve(dir,'style.css'))
 for (const name of ['Silt','Grains','Chirp']) copyFileSync('out/'+name+'.mp4',resolve(dir,name+'.mp4'))
-writeFileSync(resolve(dir,'index.html'),render(data,script,art))
+writeFileSync(resolve(dir,'index.html'),render(data,script,art,preview))

@@ -163,6 +163,19 @@ async function run(engine) {
     await shot('meters');
     await checkToolbar();
     assert.equal(await page.locator('.meters button').count(),6);
+    // The first paint must carry real data even without the external atlas.
+    const fallback=await page.addStyleTag({content:'.scope img{display:none!important}'});
+    const crops=new Set();
+    for(const button of await page.locator('.meters button').all()){
+      await button.click();
+      const surface=page.locator('.scope span');
+      const position=await surface.evaluate(el=>getComputedStyle(el).backgroundPosition);
+      crops.add(position);
+      const stats=await require('sharp')(await surface.screenshot()).stats();
+      assert.ok(stats.channels.some(c=>c.stdev>8),'Blank inline '+await button.textContent());
+    }
+    assert.equal(crops.size,6);
+    await fallback.evaluate(el=>el.remove());
     const beforeTabs=media.length;
     for (const option of await page.locator('.meters button').all()){
       await option.click();

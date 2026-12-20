@@ -25,7 +25,8 @@ const app = await createServer({
             }
             const {render}=await vite.ssrLoadModule('/server.tsx')
             const data=JSON.parse(await readFile('out/index.json','utf8'))
-            const html=render(data,'/client.tsx','/components/sculpture.ts',true)
+            const preview=await readFile('out/plot-preview.webp','base64')
+            const html=render(data,'/client.tsx','/components/sculpture.ts',preview,true)
             res.setHeader('Content-Type','text/html; charset=utf-8')
             return res.end(await vite.transformIndexHtml('/',html))
           }catch(err){vite.ssrFixStacktrace(err);next(err)}

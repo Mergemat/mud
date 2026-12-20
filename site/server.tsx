@@ -1,7 +1,7 @@
 import {renderToString} from 'react-dom/server'
 import {Home, type HomeData} from './pages/Home'
 
-export function render(page: HomeData, script: string, art:string, dev=false) {
+export function render(page: HomeData, script: string, art:string, preview:string, dev=false) {
   const data = JSON.stringify(page).replaceAll('<','\\u003c')
   // A collapsing browser toolbar resizes desktop viewports too. Keep a stable
   // first screen through small height changes, including before hydration.
@@ -28,5 +28,6 @@ export function render(page: HomeData, script: string, art:string, dev=false) {
 <noscript><style>.sculpture span{display:block;font-size:30vw}</style></noscript>
 ${fold}<script fetchpriority="high" src="${art}" ${dev?'type="module"':'defer'}></script><script src="${script}" ${dev?'type="module"':'defer'}></script></head><body>
 <div id="root">${renderToString(<Home {...page}/>)}</div>
+<style>.scope span{background-image:url(data:image/webp;base64,${preview})}</style>
 <script type="application/json" id="data">${data}</script></body></html>`
 }

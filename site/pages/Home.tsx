@@ -97,6 +97,7 @@ function Lab({meters}:{meters:Meter[]}) {
   const [plot,setPlot] = useState(meters[0])
   const screen=useRef<HTMLElement>(null)
   const [near,show]=useState(false)
+  const [loaded,setLoaded]=useState(false)
   useEffect(()=>{
     // Start one atlas on approach. All six plots then share its decoded pixels.
     const observer=new IntersectionObserver(([entry])=>{
@@ -127,8 +128,10 @@ function Lab({meters}:{meters:Meter[]}) {
         </div>
         <figure id="active-plot" aria-live="polite">
           <a className="scope" href={plot.key+'.png'} target="_blank" rel="noopener" aria-label={'Open full '+plot.label+' report'}>
-            <span style={{aspectRatio:1200/height}}>
-              {near && <img width={1200} height={total} style={{top:(-100*offset/height)+'%'}}
+            <span style={{aspectRatio:1200/height,backgroundSize:'100% '+(100*total/height)+'%',
+              backgroundPosition:'0 '+(100*offset/(total-height))+'%'}}>
+              {near && <img width={1200} height={total} onLoad={()=>setLoaded(true)}
+                style={{top:(-100*offset/height)+'%',opacity:loaded?1:0}}
                 src="meters.webp" alt={plot.label+' for '+source}/>}
             </span>
           </a>
