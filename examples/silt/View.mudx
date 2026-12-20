@@ -1,202 +1,236 @@
-import { Dial, Spectrum, Waveform } from "mud/ui";
+import { Waveform } from "mud/ui";
 import "./Panel.css";
 
-export default function View() {
-  return (
-    <Panel width={900} height={560} background="#ebe5d3">
-      <Box className="enamel" width={900} height={560} />
-      <Screw x={14} y={14} />
-      <Screw x={872} y={14} />
-      <Screw x={14} y={532} />
-      <Screw x={872} y={532} />
-      <Nameplate />
-      <Monitor />
-      <Row x={59.5} y={332} gap={47}>
-        <PanelKnob label="DRIVE" param={params.drive} digits={1} ink="#c83611" cap="cap lacquer" hub="crown lacquer-center" />
-        <PanelKnob label="BIAS" param={params.bias} digits={2} ink="#282722" cap="cap" hub="crown" />
-        <PanelKnob label="MIX" param={params.mix} digits={2} ink="#282722" cap="cap" hub="crown" />
-        <PanelKnob label="TRIM" param={params.trim} digits={1} ink="#282722" cap="cap" hub="crown" />
-      </Row>
-      <Row x={242.5} y={351} gap={206}>
-        <Box className="divider" />
-        <Box className="divider" />
-        <Box className="divider" />
-      </Row>
+// The sun and ridges share a clock driven by the input envelope.
+// Bass, middle and high frequencies excite different parts of the surface.
+let time=0;
+let spool=0;
+let spectrum=0;
+function advance(c: Canvas2D){
+    const peak=Math.max(0,Math.min(1,(c.rms+55)/45));
+    const fast=c.envelope(0,peak,19,185);
+    const slow=c.envelope(1,peak,170,500);
+    const impulse=Math.max(0,fast-slow);
+    time+=Math.min(.06,c.dt)*(.30+.75*fast+1.5*impulse);
+    // Integrated tape travel. A larger pack winds more slowly.
+    spool+=Math.min(.066,c.dt)*c.envelope(5,Math.min(1,peak*8),60,390);
+    c.uniform(5,spool);
+    c.uniform(0,fast);
+    c.uniform(1,time);
+    c.uniform(2,c.envelope(2,c.intensity(c.band(38,180)),65,410));
+    c.uniform(3,c.envelope(3,c.intensity(c.band(350,1450)),38,290));
+    c.uniform(4,c.envelope(4,c.intensity(c.band(3600,12000)),28,220));
+}
+function switchView(c: Canvas2D){spectrum=1-spectrum;}
+function mode(c: Canvas2D){
+    c.color(.19,.13,.13,1); c.beginPath(); c.roundRect(0,3,126,34,17); c.fill();
+    c.color(1,.65,.40,1);
+    if(spectrum==0){
+        for(let j=0;j<5;j++){
+            const h=4+11*Math.abs(Math.sin(j*1.85));
+            c.fillRect(15+j*3,20-h*.5,1.7,h);
+        }
+        c.text("Spectrum",39,25,15);
+    }else{
+        c.beginPath(); c.arc(23,22,7,Math.PI,2*Math.PI); c.fill();
+        c.fillRect(13,24,20,1.5); c.text("Cassette",36,25,15);
+    }
+}
+
+// Both traces use the same 20 Hz–20 kHz axis. Keep the readouts and
+// scopes live when the surface is covered by the spectrum.
+function grid(c: Canvas2D){
+    if(spectrum==0){return;}
+    c.color(.06,.04,.052,1); c.fillRect(0,0,900,372);
+    c.translate(53,99);
+    for(let i=0;i<5;i++){
+        c.color(.98,.75,.6,.16); c.fillRect(0,i*44,795,1);
+    }
+    c.color(.85,.74,.65,1);
+    c.text("0",-19,5,13); c.text("−24",-34,49,13); c.text("−48",-34,93,13);
+    c.text("−72",-34,137,13); c.text("−96",-34,181,13);
+    for(let j=0;j<3;j++){
+        for(let k=0;k<9;k++){
+            const x=265*j+265*Math.log(k+1)/Math.log(10);
+            c.color(1,.78,.62,.075); c.fillRect(x,0,1,176);
+        }
+    }
+    c.color(.85,.74,.65,1);
+    c.text("20",-6,197,13); c.text("50",98,197,13); c.text("100",174,197,13);
+    c.text("200",253,197,13); c.text("500",358,197,13); c.text("1k",441,197,13);
+    c.text("2k",521,197,13); c.text("5k",628,197,13); c.text("10k",703,197,13);
+    c.text("20k",783,197,13);
+}
+function trace(c: Canvas2D){
+    if(spectrum==0 || !c.live){return;}
+    c.beginPath();
+    for(let i=0;i<796;i++){
+        const db=c.band(c.frequency(Math.max(0,i-.5)/795),c.frequency(Math.min(795,i+.5)/795));
+        const y=176*(1-c.intensity(db));
+        if(i==0){c.moveTo(i,y);}else{c.lineTo(i,y);}
+    }
+    c.useFill(); c.fillUnder(0,795,176); c.useInk(); c.stroke(1.5);
+}
+
+// Each hub has six teeth and a separate tape pack. The two packs
+// share linear speed. Reel angles integrate inverse radius.
+let left=0;
+let right=0;
+let last=0;
+function rotate(c: Canvas2D){
+    const travel=c.read(5);
+    const step=travel-last;
+    last=travel;
+    const wound=.35+.29*Math.sin(.004*travel);
+    const supply=Math.sqrt(3600+4400*(1-wound));
+    const take=Math.sqrt(3600+4400*wound);
+    left+=step*211/supply;
+    right+=step*211/take;
+    c.uniform(6,left); c.uniform(7,right);
+    c.uniform(8,supply); c.uniform(9,take);
+}
+function wheels(c: Canvas2D){
+    c.save();
+    c.beginPath(); c.roundRect(0,0,444,136,66); c.clip();
+    for(let j=0;j<2;j++){
+        c.save();
+        c.translate(75+j*294,68);
+        const r=c.read(8+j);
+        c.beginPath(); c.circle(0,0,r); c.color(.055,.041,.044,1); c.fill();
+        for(let i=0;i<20;i++){
+            const rad=49+(r-49)*i/20;
+            c.color(.49,.29,.21,.16+.10*Math.cos(i*7));
+            c.beginPath(); c.circle(0,0,rad); c.stroke(.85);
+        }
+        c.beginPath(); c.circle(0,0,53); c.color(.022,.018,.022,1); c.fill();
+        c.beginPath(); c.circle(0,0,48);
+        c.linearGradient(0,-47,0,47); c.stop(0,.99,.97,.86,1); c.stop(.75,.86,.80,.69,1); c.stop(1,.53,.49,.44,1); c.fill();
+        c.beginPath(); c.circle(0,0,42); c.color(.53,.45,.34,1); c.stroke(1);
+        c.beginPath(); c.circle(0,0,33); c.color(.08,.072,.076,1); c.fill();
+        c.rotate(c.read(6+j));
+        for(let k=0;k<6;k++){
+            c.rotate(Math.PI/3);
+            c.beginPath(); c.roundRect(-5,22,10,14,1); c.color(.95,.89,.77,1); c.fill();
+            c.beginPath(); c.circle(0,39,2.2); c.color(.55,.48,.38,1); c.fill();
+        }
+        c.color(1,.26,.07,1); c.fillRect(-3,35,6,11);
+        c.restore();
+    }
+    c.restore();
+    for(let k=0;k<21;k++){
+        let h=3;
+        if(k==5*Math.floor(k/5)){h=8;}
+        c.color(.9,.84,.7,.65); c.fillRect(160+k*6.2,110,1,h);
+    }
+    c.beginPath(); c.roundRect(2,2,440,132,65); c.color(.96,.84,.72,.14); c.stroke(1);
+}
+function screw(c: Canvas2D){
+    c.translate(11,11); c.rotate(.58);
+    c.beginPath(); c.circle(0,0,10); c.color(.04,.035,.03,1); c.fill();
+    c.beginPath(); c.circle(0,0,7); c.linearGradient(0,-7,0,7);
+    c.stop(0,.59,.56,.49,1); c.stop(.6,.29,.27,.25,1); c.stop(1,.16,.14,.14,1); c.fill();
+    c.color(.048,.04,.038,1); c.fillRect(-5,-1,10,2); c.fillRect(-1,-5,2,10);
+}
+function led(c: Canvas2D){
+    const db=c.envelope(0,Math.max(0,Math.min(1,(c.signal+48)/51)),9,175);
+    c.uniform(10,db);
+}
+function meter(c: Canvas2D){
+    const x=c.read(10);
+    for(let i=0;i<25;i++){
+        let a=.17;
+        if(i<x*25){a=1;}
+        c.color(1,.78-.59*Math.pow(i/24,3),.22,a); c.fillRect(i*5,1,3.6,9);
+    }
+}
+function edge(c: Canvas2D){
+    for(let j=0;j<2;j++){
+        for(let i=0;i<76;i++){
+            c.color(.7,.67,.64,.11); c.fillRect(6+865*j,36+3.9*i,22,1);
+        }
+    }
+    for(let i=0;i<112;i++){
+        c.color(.96,.91,.84,.06); c.fillRect(220+i*4.1,308,1,49);
+    }
+}
+function strip(c: Canvas2D){
+    const n=c.normalized(c.param);
+    const x=6+182*n;
+    c.color(.028,.027,.028,1); c.beginPath(); c.roundRect(4,12,186,8,4); c.fill();
+    c.color(.29,.26,.24,1); c.fillRect(6,20,182,1);
+    for(let i=0;i<21;i++){
+        let h=2;
+        if(i==5*Math.floor(i/5)){h=5;}
+        c.color(.73,.65,.56,.70); c.fillRect(6+i*9.1,8-h,1,h);
+    }
+    c.color(1,.32,.10,1); c.fillRect(6,15,x-6,2);
+    c.color(.04,.025,.023,.9); c.beginPath(); c.roundRect(x-7,6,15,26,2); c.fill();
+    c.linearGradient(0,4,0,28); c.stop(0,1,.97,.86,1); c.stop(.5,.73,.69,.62,1);
+    c.stop(.92,.95,.88,.76,1); c.stop(1,.57,.51,.44,1);
+    c.beginPath(); c.roundRect(x-6,4,12,24,1.5); c.fill();
+    c.color(.84,.23,.05,1); c.fillRect(x-1,5,2,22);
+}
+function Control({x,y,title,p,places=0}: {x:number;y:number;title:string;p:Param;places?:number}){
+    return <Slider x={x} y={y} width={194} height={67} bind={p}>
+        <Text className="caption" x={4}>{title}</Text>
+        <Value className="setting" x={104} bind={p} decimals={places}/>
+        <Canvas y={28} width={194} height={34} bind={p} onDraw={strip}/>
+    </Slider>
+}
+export default function View(){
+    return <Panel width={900} height={560} background="#161617">
+        <Box x={2} y={2} width={896} height={362} radius={18} fill="#383635" endColor="#1b1a1a" stroke="#504c48"/>
+        <Canvas width={900} height={360} onDraw={edge}/>
+        <Canvas x={10} y={9} width={22} height={22} onDraw={screw}/>
+        <Canvas x={868} y={9} width={22} height={22} onDraw={screw}/>
+        <Canvas x={10} y={330} width={22} height={22} onDraw={screw}/>
+        <Canvas x={868} y={330} width={22} height={22} onDraw={screw}/>
+        <Box x={37} y={14} width={826} height={283} radius={11} fill="#0d0b0a" stroke="#55514d" strokeWidth={1.5}/>
+        <Box x={42} y={19} width={816} height={271} radius={7} fill="#f9ecd5" endColor="#e7d4b4"/>
+        <Shader x={42} y={92} width={816} height={198} src="Strata.wgsl" scale={1} fps={60} fill="#7f2e21"/>
+        <Group x={58} y={28}>
+            <Path width={165} height={55} fill="#201d1b" d="
+                M0 37 L16 37 Q16 44 25 44 C34 44 36 38 29 36 L17 32 C-3 26 4 1 31 1
+                Q55 1 53 18 L37 18 Q37 12 30 12 C22 12 19 18 26 20 L38 24
+                C60 31 49 55 23 55 Q-2 55 0 37 Z M63 2 L80 2 L69 54 L52 54 Z
+                M86 2 L103 2 L95 40 L119 40 L116 54 L75 54 Z M114 2 L165 2 L162 16 L145 16 L137 54 L120 54 L128 16 L111 16 Z"/>
+        </Group>
+        <Box x={243} y={34} width={2} height={43} fill="#392c20"/>
+        <Text x={262} y={34} width={224} height={24} color="#241e19" fontSize={20} weight={700}>Compact Cassette</Text>
+        <Text x={263} y={57} width={230} height={19} color="#42362b" fontSize={13} weight={600}>TYPE I    /    FERRIC OXIDE</Text>
+        <Box x={506} y={66} width={199} height={1} fill="#463726"/>
+        <Text x={724} y={24} width={119} height={62} color="#ce3915" fontSize={52} weight={800} align="right">C60</Text>
+        <Box x={62} y={114} width={52} height={53} radius={4} fill="#f5e8cf"/>
+        <Text x={62} y={111} width={52} height={55} align="center" color="#211d1d" fontSize={40} weight={700}>A</Text>
+        <Box x={220} y={117} width={460} height={154} radius={77} fill="#1a1312" stroke="#efb18065" strokeWidth={2}/>
+        <Box x={228} y={126} width={444} height={136} radius={68} fill="#080809" endColor="#342725" stroke="#000000" strokeWidth={3}/>
+        <Canvas x={228} y={126} width={444} height={136} onFrame={rotate} onDraw={wheels}/>
+        <Waveform x={388} y={143} width={124} height={31} source={analysis.inWave} color="#ffdc9d" strokeWidth={1}/>
+        <Waveform x={388} y={178} width={124} height={31} source={analysis.outWave} color="#ff6739" strokeWidth={1}/>
+        <Canvas x={388} y={215} width={124} height={13} source={analysis.outPeak} onFrame={led} onDraw={meter}/>
+        <Path x={187} y={303} width={526} height={60} d="M0 60 L19 1 L507 1 L526 60 Z" fill="#11111180" stroke="#101010" strokeWidth={2}/>
+        <Ellipse x={232} y={328} width={23} height={23} fill="#090909" stroke="#494643"/>
+        <Ellipse x={645} y={328} width={23} height={23} fill="#090909" stroke="#494643"/>
+        <Box x={308} y={323} width={26} height={19} fill="#080808" stroke="#494643" radius={4}/>
+        <Box x={566} y={323} width={26} height={19} fill="#080808" stroke="#494643" radius={4}/>
+        <Canvas width={900} height={372} source={analysis.before} onFrame={advance} onDraw={grid}/>
+        <Canvas x={53} y={99} width={795} height={176} source={analysis.before} color="#ffd697" fill="#ffb55720" onDraw={trace}/>
+        <Canvas x={53} y={99} width={795} height={176} source={analysis.after} color="#ff6632" fill="#ff471030" onDraw={trace}/>
+        <Button x={387} y={313} width={126} height={40} id="spectrum" label="Switch spectrum and cassette" onClick={switchView}>
+            <Canvas width={126} height={40} onDraw={mode}/>
+        </Button>
+        <Text x={51} y={316} width={32} height={30} className="title">IN</Text>
+        <Readout className="peak" x={81} y={316} source={analysis.inPeak} color="#ffda9e"/>
+        <Text x={714} y={316} width={41} height={30} className="title">OUT</Text>
+        <Readout className="peak" x={758} y={316} source={analysis.outPeak} color="#ff804e"/>
+        <Box y={370} width={900} height={190} fill="#242324" endColor="#151516"/>
+        <Control x={24} y={387} p={params.drive} title="Drive" places={1}/>
+        <Control x={244} y={387} p={params.wear} title="Wear"/>
+        <Control x={464} y={387} p={params.wow} title="Wow"/>
+        <Control x={684} y={387} p={params.flutter} title="Flutter"/>
+        <Control x={24} y={475} p={params.bias} title="Asymmetry" places={2}/>
+        <Control x={244} y={475} p={params.hiss} title="Hiss"/>
+        <Control x={464} y={475} p={params.mix} title="Mix" places={2}/>
+        <Control x={684} y={475} p={params.trim} title="Trim" places={1}/>
     </Panel>
-  );
-}
-
-function Screw({ x, y }: { x: number; y: number }) {
-  return (
-    <Group x={x} y={y}>
-      <Ellipse y={1} width={14} height={14} fill="#fffcef" />
-      <Ellipse width={14} height={14} fill="#696257" endColor="#b0a996" />
-      <Ellipse x={1.5} y={1.5} width={11} height={11} fill="#fffef4" endColor="#a19988" />
-      <Path width={14} height={14} d="M4 3 L10 11" stroke="#544e44" strokeWidth={2} />
-    </Group>
-  );
-}
-
-function Nameplate() {
-  return (
-    <Group x={44} y={22}>
-      <Path width={64} height={55} stroke="#dc4118" strokeWidth={6} d="
-        M12 14 C43 14 29 5 61 5 M10 23 C41 23 27 14 59 14 M8 32 C39 32 25 23 57 23
-        M6 41 C37 41 23 32 55 32 M4 50 C35 50 21 41 53 41" />
-      <Path x={68} className="lettering" width={165} height={55} d="
-        M0 37 L16 37 Q16 44 25 44 C34 44 36 38 29 36 L17 32 C-3 26 4 1 31 1
-        Q55 1 53 18 L37 18 Q37 12 30 12 C22 12 19 18 26 20 L38 24
-        C60 31 49 55 23 55 Q-2 55 0 37 Z
-        M63 2 L80 2 L69 54 L52 54 Z
-        M86 2 L103 2 L95 40 L119 40 L116 54 L75 54 Z
-        M114 2 L165 2 L162 16 L145 16 L137 54 L120 54 L128 16 L111 16 Z" />
-      <Text className="stamp" x={448} y={9} width={302} height={38}>ASYMMETRIC SATURATOR</Text>
-      <Box className="badge" x={762} y={13} width={49} height={30}>
-        <Text className="stamp multiple" width={49} height={30}>4×</Text>
-      </Box>
-    </Group>
-  );
-}
-
-function Monitor() {
-  return (
-    <Group x={33} y={93}>
-      <Box width={834} height={224} y={2} radius={14} fill="#fffdf2" />
-      <Box className="bezel" width={834} height={224} />
-      <Box className="glass" x={7} y={7} width={820} height={210} />
-      <Group x={53} y={27}>
-        <Graticule />
-        <Spectrum className="trace input" source={analysis.before} fill="#ffc25518" strokeWidth={1.55} />
-        <Spectrum className="trace output" source={analysis.after} fill="#ff521c33" strokeWidth={1.75} />
-      </Group>
-      <Box x={617} y={24} width={1} height={176} fill="#ffebc14a" />
-      <Group x={638} y={20}>
-        <ScopeGrid />
-        <Text className="legend input">IN</Text>
-        <Readout className="legend peak input" x={58} source={analysis.inPeak} />
-        <Waveform className="scope input" y={24} source={analysis.inWave} />
-      </Group>
-      <Group x={638} y={116}>
-        <ScopeGrid />
-        <Text className="legend output">OUT</Text>
-        <Readout className="legend peak output" x={58} source={analysis.outPeak} />
-        <Waveform className="scope output" y={24} source={analysis.outWave} />
-      </Group>
-      <Path width={820} height={210} x={7} y={7} fill="#fff8e605" d="M10 2 L495 2 L355 208 L10 208 Q2 208 2 200 L2 10 Q2 2 10 2 Z" />
-    </Group>
-  );
-}
-
-function ScopeGrid() {
-  return (
-    <Group y={24}>
-      <Path className="minor" width={166} height={62} d="M0 0 L166 0 L166 62 L0 62 Z M41.5 0 L41.5 62 M83 0 L83 62 M124.5 0 L124.5 62" />
-      <Path className="grid" width={166} height={62} d="M0 31 L166 31" />
-    </Group>
-  );
-}
-
-// Three log decades, 180 px each. Label positions are relative to the trace.
-function Graticule() {
-  return (
-    <Group>
-      <Path className="grid" width={540} height={162} d="M0 0 L540 0 L540 162 L0 162 Z M0 40.5 L540 40.5 M0 81 L540 81 M0 121.5 L540 121.5" />
-      <Path className="minor" width={540} height={162} d="M0 20 L540 20 M0 61 L540 61 M0 101 L540 101 M0 142 L540 142" />
-      <Column x={-39} y={-9} gap={22.5}>
-        <Text className="scale db">0</Text>
-        <Text className="scale db">−24</Text>
-        <Text className="scale db">−48</Text>
-        <Text className="scale db">−72</Text>
-        <Text className="scale db">−96</Text>
-      </Column>
-      <Row>
-        <Decade a="20" b="50" c="100" />
-        <Decade a="200" b="500" c="1k" />
-        <Decade a="2k" b="5k" c="10k" />
-      </Row>
-      <Text className="scale" x={522} y={166}>20k</Text>
-    </Group>
-  );
-}
-
-function Decade({ a, b, c }: { a: string; b: string; c: string }) {
-  return (
-    <Group width={180}>
-      <Path className="grid" width={180} height={162} d="M72 0 L72 162 M126 0 L126 162 M180 0 L180 162" />
-      <Path className="minor" width={180} height={162} d="M32 0 L32 162 M54 0 L54 162 M86 0 L86 162 M98 0 L98 162 M108 0 L108 162 M118 0 L118 162" />
-      <Text className="scale" x={-18} y={166}>{a}</Text>
-      <Text className="scale" x={54} y={166}>{b}</Text>
-      <Text className="scale" x={108} y={166}>{c}</Text>
-    </Group>
-  );
-}
-
-function PanelKnob({ label, param, digits, ink, cap, hub }: {
-  label: string; param: Param; digits: number; ink: string; cap: string; hub: string
-}) {
-  return (
-    <Group width={160}>
-      <Text className="caption" color={ink}>{label}</Text>
-      <Group y={24}>
-        <Ticks />
-        <Ellipse x={17} y={27} width={130} height={126} fill="#45230606" />
-        <Ellipse x={19} y={28} width={126} height={123} fill="#45230609" />
-        <Ellipse x={21} y={29} width={122} height={120} fill="#321c090d" />
-        <Ellipse x={24} y={31} width={116} height={115} fill="#321c0913" />
-        <Ellipse x={25} y={31} width={112} height={112} fill="#1d110b24" />
-        <Ellipse x={26} y={30} width={110} height={110} fill="#1d110b43" />
-        <Ellipse x={26} y={28} width={108} height={108} fill={ink} />
-        <Ellipse className="barrel" x={26} y={28} width={108} height={108} />
-        <Knurl />
-        <Ellipse className="rim" fill={ink} x={30} y={30} width={100} height={100} />
-        <Dial className={cap} bind={param} x={32} y={32} width={96} height={96} />
-        <Ellipse className={hub} x={63} y={63} width={34} height={34} />
-        <Ellipse x={34.5} y={34.5} width={91} height={91} stroke={ink} strokeWidth={6.5} />
-        <Ellipse x={38} y={38} width={84} height={84} stroke="#170b0552" />
-        <Path x={31} y={31} width={98} height={98} d="M0 49 C0 22 22 0 49 0 C76 0 98 22 98 49" stroke="#fff3db83" strokeWidth={2} />
-        <Path x={34} y={34} width={92} height={92} d="M6 25 C21 -6 71 -6 86 25" stroke="#fff6e435" strokeWidth={4} />
-      </Group>
-      <Value className="caption setting" y={172} color={ink} bind={param} decimals={digits} />
-    </Group>
-  );
-}
-
-// Fixed 270° scale around the native dial, centred at (80, 80).
-function Ticks() {
-  return (
-    <Group>
-      <Path className="graduations" width={160} height={160} d="
-        M31.3 118.4 L28.2 120.9 M27.1 112.4 L23.7 114.5 M23.7 106 L20.1 107.6 M21 99.2 L17.2 100.4 M18.2 84.9 L14.2 85.2
-        M18 77.6 L14.1 77.4 M18.8 70.3 L14.8 69.7 M20.3 63.2 L16.5 62.1 M25.9 49.7 L22.4 47.8 M29.8 43.6 L26.6 41.2
-        M34.5 37.9 L31.5 35.2 M39.7 32.9 L37.1 29.8 M51.9 24.8 L50 21.2 M58.5 21.8 L57.2 18.1 M65.5 19.7 L64.6 15.8
-        M72.7 18.4 L72.2 14.5 M87.3 18.4 L87.8 14.5 M94.5 19.7 L95.4 15.8 M101.5 21.8 L102.8 18.1 M108.1 24.8 L110 21.2
-        M120.3 32.9 L122.9 29.8 M125.5 37.9 L128.5 35.2 M130.2 43.6 L133.4 41.2 M134.1 49.7 L137.6 47.8 M139.7 63.2 L143.5 62.1
-        M141.2 70.3 L145.2 69.7 M142 77.6 L145.9 77.4 M141.8 84.9 L145.8 85.2 M139 99.2 L142.8 100.4 M136.3 106 L139.9 107.6
-        M132.9 112.4 L136.3 114.5 M128.7 118.4 L131.8 120.9" />
-      <Path className="indices" width={160} height={160} d="
-        M36.9 123.1 L29.8 130.2 M20.2 91.9 L10.4 93.9 M23.6 56.7 L14.4 52.8 M46.1 29.3 L40.6 21 M80 19 L80 9
-        M113.9 29.3 L119.4 21 M136.4 56.7 L145.6 52.8 M139.8 91.9 L149.6 93.9 M123.1 123.1 L130.2 130.2" />
-    </Group>
-  );
-}
-
-function Knurl() {
-  return (
-    <Path className="flutes" width={160} height={160} d="
-        M80 34 L80 28.6 M84.2 34.2 L84.7 28.8 M88.3 34.7 L89.3 29.4 M92.4 35.6 L93.8 30.4 M96.4 36.9 L98.3 31.8
-        M100.3 38.5 L102.6 33.6 M104 40.4 L106.7 35.8 M107.5 42.7 L110.6 38.3 M110.9 45.2 L114.3 41.1 M113.9 48.1 L117.8 44.2
-        M116.8 51.1 L120.9 47.7 M119.3 54.5 L123.7 51.4 M121.6 58 L126.2 55.3 M123.5 61.7 L128.4 59.4 M125.1 65.6 L130.2 63.7
-        M126.4 69.6 L131.6 68.2 M127.3 73.7 L132.6 72.7 M127.8 77.8 L133.2 77.3 M128 82 L133.4 82 M127.8 86.2 L133.2 86.7
-        M127.3 90.3 L132.6 91.3 M126.4 94.4 L131.6 95.8 M125.1 98.4 L130.2 100.3 M123.5 102.3 L128.4 104.6 M121.6 106 L126.2 108.7
-        M119.3 109.5 L123.7 112.6 M116.8 112.9 L120.9 116.3 M113.9 115.9 L117.8 119.8 M110.9 118.8 L114.3 122.9 M107.5 121.3 L110.6 125.7
-        M104 123.6 L106.7 128.2 M100.3 125.5 L102.6 130.4 M96.4 127.1 L98.3 132.2 M92.4 128.4 L93.8 133.6 M88.3 129.3 L89.3 134.6
-        M84.2 129.8 L84.7 135.2 M80 130 L80 135.4 M75.8 129.8 L75.3 135.2 M71.7 129.3 L70.7 134.6 M67.6 128.4 L66.2 133.6
-        M63.6 127.1 L61.7 132.2 M59.7 125.5 L57.4 130.4 M56 123.6 L53.3 128.2 M52.5 121.3 L49.4 125.7 M49.1 118.8 L45.7 122.9
-        M46.1 115.9 L42.2 119.8 M43.2 112.9 L39.1 116.3 M40.7 109.5 L36.3 112.6 M38.4 106 L33.8 108.7 M36.5 102.3 L31.6 104.6
-        M34.9 98.4 L29.8 100.3 M33.6 94.4 L28.4 95.8 M32.7 90.3 L27.4 91.3 M32.2 86.2 L26.8 86.7 M32 82 L26.6 82
-        M32.2 77.8 L26.8 77.3 M32.7 73.7 L27.4 72.7 M33.6 69.6 L28.4 68.2 M34.9 65.6 L29.8 63.7 M36.5 61.7 L31.6 59.4
-        M38.4 58 L33.8 55.3 M40.7 54.5 L36.3 51.4 M43.2 51.1 L39.1 47.7 M46.1 48.1 L42.2 44.2 M49.1 45.2 L45.7 41.1
-        M52.5 42.7 L49.4 38.3 M56 40.4 L53.3 35.8 M59.7 38.5 L57.4 33.6 M63.6 36.9 L61.7 31.8 M67.6 35.6 L66.2 30.4
-        M71.7 34.7 L70.7 29.4 M75.8 34.2 L75.3 28.8" />
-  );
 }

@@ -1,6 +1,6 @@
 [
   {
-    "name": "Default drive adds harmonics to a steady note",
+    "name": "Default cassette adds harmonics and transport sidebands",
     "signal": "sine", "freq": 750, "amp": 0.5, "seconds": 0.5, "rate": 48000, "align": true,
     "windows": [
       {"start": 0.2, "end": 0.4, "bands": [{"hz": [725, 775], "outside_db": [-17, -16]}]}
@@ -9,7 +9,7 @@
   {
     "name": "Dry mix retains the output trim without saturation",
     "signal": "sine", "freq": 750, "amp": 0.5, "seconds": 0.5, "rate": 48000, "align": true,
-    "set": ["mix=0"],
+    "set": ["mix=0", "trim=-3", "hiss=55", "wow=90", "flutter=80"],
     "windows": [
       {"start": 0.2, "end": 0.4, "bands": [
         {"hz": [725, 775], "gain_db": [-3.01, -2.99]},

@@ -22,7 +22,7 @@ mud audition Sound.mud
 
 ## Examples
 
-- [Silt](examples/Silt.mud) processes each sample through an asymmetric saturation curve. Compare the wet signal to the input in its [native editor](examples/silt/View.mudx).
+- [Silt](examples/Silt.mud) models a cassette deck with tape saturation, wear, wow, flutter and hiss. Switch the [native editor](examples/silt/View.mudx) to Spectrum to compare input and output.
 - [Spectrum](examples/Spectrum.mud) compares each FFT bin with its neighbors and turns down narrow peaks around a chosen frequency.
 - [Grains](examples/Grains.mud) plays four overlapping slices of the live input. Change the read speed to shift pitch and scatter the starting positions to vary the texture.
 
