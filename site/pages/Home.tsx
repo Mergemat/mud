@@ -59,7 +59,7 @@ function Showcase() {
         <s aria-hidden="true">love<svg viewBox="0 0 180 75">
           <path d="M4 62Q54 39 171 7C178 5 181 11 173 13Q90 37 10 70Q1 71 4 62Z"/>
           <path d="M12 11Q65 20 165 57Q180 65 168 67Q64 30 8 21Q1 18 12 11Z"/>
-        </svg></s> MUD
+        </svg></s> <span className="mud-type">MUD</span>
       </h2>
     </div>
     <div className="strip">

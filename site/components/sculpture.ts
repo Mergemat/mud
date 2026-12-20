@@ -28,7 +28,7 @@ function glaze(){
         mat3 m=mat3(instanceMatrix);
         vec3 scale2=vec3(dot(m[0],m[0]),dot(m[1],m[1]),dot(m[2],m[2]));
         vec4 eye=modelViewMatrix*(instanceMatrix*vec4(q,1.));
-        n=normalMatrix*(m*(normal/scale2));
+        n=normalize(normalMatrix*(m*(normal/scale2)));
         v=-eye.xyz;
         gl_Position=projectionMatrix*eye;
       }`,
@@ -71,7 +71,7 @@ function glaze(){
   return {clay,material}
 }
 
-export function mount(canvas:HTMLCanvasElement, prepare:()=>void){
+export function mount(canvas:HTMLCanvasElement, prepare:(word?:Group)=>void){
   const context=canvas.getContext('webgl2',{alpha:true,antialias:true})
   if(!context){canvas.dataset.fallback='true';prepare();return}
   const renderer=new WebGLRenderer({canvas,context,alpha:true,antialias:true})
@@ -88,6 +88,9 @@ export function mount(canvas:HTMLCanvasElement, prepare:()=>void){
     group.add(mesh)
     return mesh
   })
+  // The inline title shares the meshes and glaze, without the flying drops.
+  const word=group.clone()
+  word.rotation.set(.12,-.05,.05)
   // Plump tips trail off into a narrow neck. Reuse one mesh for every
   // droplet, oriented along the tangent of its own ballistic arc.
   const bead=new SphereGeometry(1,16,12)
@@ -163,7 +166,7 @@ export function mount(canvas:HTMLCanvasElement, prepare:()=>void){
 
     renderer.render(scene,camera)
     if(!canvas.dataset.ready) canvas.dataset.ready='true'
-    prepare()
+    prepare(word)
   }
   function wake(){if(!frame)frame=requestAnimationFrame(draw)}
   function resize(){
@@ -186,7 +189,7 @@ export function mount(canvas:HTMLCanvasElement, prepare:()=>void){
   const bounds=new ResizeObserver(resize)
   const observer=new IntersectionObserver(([entry])=>{
     visible=entry.isIntersecting
-    if(!visible)prepare()
+    if(!visible)prepare(word)
     wake()
   })
   function point(e:PointerEvent){
@@ -209,6 +212,7 @@ export function mount(canvas:HTMLCanvasElement, prepare:()=>void){
     document.removeEventListener('visibilitychange',wake)
     reduce.removeEventListener('change',wake)
     letters.forEach(m=>{m.dispose();m.geometry.dispose()})
+    word.children.forEach(m=>{if(m instanceof InstancedMesh)m.dispose()})
     splash.dispose();bead.dispose();clay.dispose();material.dispose();renderer.dispose()
   }
 }
@@ -219,8 +223,8 @@ if(canvas){
   // starts the studio immediately, even when the hero never enters view.
   let props:ReturnType<typeof studio>
   let pending=0
-  const stop=mount(canvas,()=>{
-    if(!pending)pending=requestAnimationFrame(()=>{props=studio()})
+  const stop=mount(canvas,word=>{
+    if(!pending)pending=requestAnimationFrame(()=>{props=studio(word)})
   })
   if(import.meta.hot)import.meta.hot.dispose(()=>{
     cancelAnimationFrame(pending)

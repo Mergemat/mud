@@ -90,6 +90,8 @@ async function run(engine) {
     await section('#plugins');
     assert.equal(await page.getAttribute('#projects-title','aria-label'),'Made with MUD');
     assert.equal(await page.textContent('#projects-title s'),'love');
+    assert.equal(await page.textContent('#projects-title .mud-type'),'MUD');
+    if(rendered)await page.waitForSelector('.studio-title canvas[data-lettering]');
     await page.locator('.showcase img').evaluateAll(list=>Promise.all(list.map(img=>img.decode())));
     assert.equal(await page.locator('.showcase').count(),3);
     assert.deepEqual(await page.locator('.showcase .capture').evaluateAll(list=>list.map(a=>a.getAttribute('href'))),['Silt-1800.webp','Grains-1800.webp','Chirp-1800.webp']);

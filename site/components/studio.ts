@@ -177,7 +177,7 @@ function kit(){
 
 // Render directly into each visible canvas. Copying from a shared WebGL
 // buffer forces the main thread to wait for the GPU, including the hero.
-export function studio(){
+export function studio(word?:Group){
   const targets=document.querySelectorAll<HTMLCanvasElement>('canvas[data-prop]')
   const renderers=new Map<HTMLCanvasElement,WebGLRenderer>()
   const {assemble,materials}=kit()
@@ -198,6 +198,18 @@ export function studio(){
     camera.position.z=900
     const scene=new Scene(), object=assemble(c.dataset.prop!,y)
     scene.add(object)
+    // Align the lettering with the live text baseline. Draw it into the
+    // existing cable scene, with no additional canvas or animation loop.
+    if(word && c.dataset.prop==='leads'){
+      const slot=c.parentElement!.querySelector('.mud-type')!.getBoundingClientRect()
+      const rect=c.getBoundingClientRect()
+      const units=2*x/rect.width
+      word.position.set((slot.left+slot.width/2-rect.left)*units-x,
+        y-(slot.top+slot.height*.53-rect.top)*units,0)
+      word.scale.setScalar(slot.width*units/6.97)
+      scene.add(word)
+      c.dataset.lettering='true'
+    }
     gl.setSize(w,h,false)
     gl.render(scene,camera)
     c.dataset.ready='true'

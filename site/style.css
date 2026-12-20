@@ -47,6 +47,8 @@ canvas[data-prop]{filter:drop-shadow(0 .2vw .13vw #32120035) drop-shadow(0 1.1vw
 #plugins{background:radial-gradient(ellipse at 50% 15%,#fffdf5,#f2ebdc 90%);padding:6vw 0 3vw}
 .studio-title{position:relative;aspect-ratio:1200/236;display:grid;place-items:center}
 .studio-title h2{position:relative;font-size:6.4vw;line-height:.96;white-space:nowrap}
+.mud-type{display:inline-block;margin-left:.085em;width:2.45em;line-height:.92;vertical-align:baseline}
+.studio-title canvas[data-lettering] + h2 .mud-type{color:transparent}
 .studio-title s{position:relative;font:italic 1.08em/.8 Georgia,"Times New Roman",serif;letter-spacing:-.07em;text-decoration:none}
 .studio-title svg{position:absolute;width:124%;height:85%;top:12%;left:-10%;fill:#f43e12;stroke:none;transform:rotate(-4deg)}
 .strip{display:flex;gap:2.4vw;padding:4.4vw 3.2vw 6.5vw;align-items:center}
