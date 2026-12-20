@@ -26,7 +26,7 @@ async function run(engine) {
     await page.goto(production ? site : site+'index.html');
     assert.equal(await page.getAttribute('#install .github','href'),'https://github.com/Mergemat/mud');
     if (production) {
-      assert.equal(await page.textContent('#curl'),'curl -fsSL '+site+'install.sh | sh');
+      assert.equal(await page.textContent('#top .terminal code'),'curl -fsSL '+site+'install.sh | sh');
       const setup=await page.request.get(site,{headers:{Accept:'text/markdown'}});
       assert.match(setup.headers()['content-type'],/^text\/markdown/);
       assert.equal(await setup.text(),await (await page.request.get(site+'agent.md')).text());
@@ -67,8 +67,8 @@ async function run(engine) {
     }
     const screen=async()=>{
       await fits();
-      assert.ok(await page.locator('.terminal').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
-      assert.ok(await page.locator('.terminal').evaluate(el=>el.scrollWidth <= el.clientWidth+1),'Copy key overflow');
+      assert.ok(await page.locator('#top .terminal').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
+      assert.ok(await page.locator('#top .terminal').evaluate(el=>el.scrollWidth <= el.clientWidth+1),'Copy key overflow');
       assert.equal(await page.locator('iframe').count(),0);
     };
     await screen();
@@ -81,11 +81,11 @@ async function run(engine) {
     assert.ok(media.length>0 && media.every(url=>url.endsWith('.webp')), 'Start small previews before scrolling');
     assert.ok(!media.some(url=>url.endsWith('/meters.webp')), 'Loaded the plot atlas before approaching the analyzer');
     assert.equal(await page.locator('audio').count(),0);
-    assert.equal(await page.getAttribute('#agent-link','href'),'agent.md');
-    assert.ok(await page.locator('#install a#agent-link').isVisible());
+    assert.equal(await page.locator('#install .platform').count(),0);
+    assert.equal(await page.textContent('#install .terminal code'),await page.textContent('#top .terminal code'));
     assert.equal(await page.getAttribute('link[type="text/markdown"]','href'),'agent.md');
-    await page.click('[data-copy=curl]');
-    await page.waitForFunction(()=>/Copied|Selected/.test(document.querySelector('[data-copy=curl]').textContent));
+    await page.click('#top [data-copy=curl]');
+    await page.waitForFunction(()=>/Copied|Selected/.test(document.querySelector('#top [data-copy=curl]').textContent));
     await page.mouse.move(1,1);
     await section('#plugins');
     assert.equal(await page.getAttribute('#projects-title','aria-label'),'Made with MUD');
@@ -214,8 +214,12 @@ async function run(engine) {
     if (rendered) await page.waitForFunction(()=>[...document.querySelectorAll('[data-prop]')].every(c=>c.dataset.ready));
     await fits();
     await shot('phone-get');
+    const install=page.locator('#install .terminal');
+    assert.ok(await install.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await install.click();
+    await install.getByText('Copied').waitFor();
     assert.deepEqual(errors,[]);
-    console.log(engine,'Silt, plots, agent link and layouts OK');
+    console.log(engine,'Plugin strip, plots, both install buttons and layouts OK');
   } catch(e){await shot('error');throw e;}
   finally {await browser.close();}
 }

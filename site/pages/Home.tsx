@@ -4,7 +4,7 @@ import {Down, Arrow, Terminal} from '../components/Shared'
 
 
 type Meter = {key:string; label:string; top:number; bottom:number; readings:[string,string,string][]}
-export type HomeData = {curl:string; vsix:string; meters:Meter[]}
+export type HomeData = {curl:string; meters:Meter[]}
 
 const projects = [
   ['Silt','Cassette tape'],
@@ -148,7 +148,7 @@ function Lab({meters}:{meters:Meter[]}) {
   </section>
 }
 
-export function Home({curl,vsix,meters}:HomeData) {
+export function Home({curl,meters}:HomeData) {
   return <>
 <main>
   <section id="top" aria-labelledby="headline">
@@ -165,14 +165,9 @@ export function Home({curl,vsix,meters}:HomeData) {
   <section id="install" aria-labelledby="get-title">
     <div className="headset">
       <canvas data-prop="phones" aria-hidden="true"/>
-      <h2 id="get-title">Get<br/>MUD</h2>
+      <h2 id="get-title"><a className="github" href="https://github.com/Mergemat/mud" title="MUD on GitHub">Get<br/>MUD</a></h2>
     </div>
-      <div className="platform">
-        <a href="MUD-CLI.zip" download><Down/> macOS <small>Apple Silicon</small></a>
-        <a href={vsix} download>VS Code <Down/></a>
-        <a className="github" href="https://github.com/Mergemat/mud">GitHub <Arrow/></a>
-        <a id="agent-link" href="agent.md">Agent setup <Arrow/></a>
-      </div>
+    <Terminal command={curl}/>
   </section>
 </main>
   </>

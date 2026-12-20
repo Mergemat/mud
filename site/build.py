@@ -226,7 +226,7 @@ def main(out, url):
     agent_setup(out)
     project_sources(out)
     showcase(data)
-    home = dict(curl=cmd, vsix=VSIX, meters=measurements(out))
+    home = dict(curl=cmd, meters=measurements(out))
     (data/'index.json').write_text(json.dumps(home))
     subprocess.run(['npm','run','build','--',out], check=True, cwd=HERE)
     print(out/'index.html')

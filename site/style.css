@@ -94,7 +94,7 @@ canvas[data-prop]{filter:drop-shadow(0 .2vw .13vw #32120035) drop-shadow(0 1.1vw
 .badge i{background:#ff6631;box-shadow:0 0 10px #ff6828aa,inset 0 1px 2px #fffa;vertical-align:middle;margin-right:.15em}
 .badge b{font:500 .42em var(--mono);letter-spacing:.035em;margin-left:.3em}
 .meters{display:grid;flex:1;gap:clamp(8px,1.12cqw,15px)}
-.meters button,.platform a{
+.meters button{
   display:flex;align-items:center;justify-content:flex-start;gap:.75em;border-radius:.5em;
   font-size:clamp(13px,1.17vw,18px);letter-spacing:-.025em;font-weight:600;
   padding:.6em .85em;background:linear-gradient(#454445,#353434);color:#fffcf3;
@@ -105,8 +105,8 @@ canvas[data-prop]{filter:drop-shadow(0 .2vw .13vw #32120035) drop-shadow(0 1.1vw
 .meters button[aria-pressed=true]{text-shadow:0 1px #fff5}
 .meters i{margin-left:auto;background:radial-gradient(circle at 40% 32%,#484746,#191816 67%)}
 .meters [aria-pressed=true] i{background:#ff6d17;box-shadow:inset 0 1px 2px #fff8,0 0 0 2px #452905,0 0 .6em #ff7000}
-.meters button:hover,.platform a:hover{filter:brightness(1.13)}
-.meters [aria-pressed=true],.platform a:first-child{
+.meters button:hover{filter:brightness(1.13)}
+.meters [aria-pressed=true]{
   background:linear-gradient(#ffe269,#ffcb14);color:#291f11;
   box-shadow:0 0 0 2px #181716,inset 0 1px 2px #fff9,0 2px #865c0e,0 4px #181715;
 }
@@ -128,14 +128,13 @@ dd span{font-size:.56em;letter-spacing:0;color:#b3c0cf}
 .plot-links a{color:#fff9f0;font-weight:600}
 .plot-links a:hover{text-decoration:underline}
 
-/* Headband around the wordmark and a row of tactile transport keys. */
-#install{padding:5vw 0 9vw}
+/* Headband around the download heading. */
+#install{padding:5vw 0 max(9vw,76px)}
+.headset .github{display:block}
+.headset .github:hover{text-decoration:underline;text-decoration-thickness:.045em;text-underline-offset:.055em}
 .headset{position:relative;aspect-ratio:1200/780;width:min(84vw,calc(var(--fold)*1.18),1220px);margin:auto;display:grid;place-items:center;container-type:inline-size}
 .headset h2{font-size:14.75cqw;position:relative;line-height:.83;transform:translate(-1%,6%)}
-.platform{position:relative;display:flex;gap:8px;justify-content:center;width:fit-content;margin:0 auto;background:#262421;padding:10px 10px 13px;border-radius:20px;box-shadow:inset 0 2px 2px #fff5,0 6px #161512,0 11px 9px #41200866,0 26px 32px -12px #41200a66}
-.platform a{justify-content:center;gap:.5em;padding:1.35em 1.5em;font-size:clamp(15px,1.3vw,22px)}
-.platform small{font-size:.78em;font-weight:500}
-.platform a:active,.meters button:active{transform:translateY(3px)}
+.meters button:active{transform:translateY(3px)}
 @container (max-width:830px){
   .meters button i{display:none}
   .meters button{padding-inline:.56em}
@@ -176,8 +175,6 @@ dd span{font-size:.56em;letter-spacing:0;color:#b3c0cf}
   dd span{display:block;font-size:.63em;margin-top:3px}
   #install{padding:15vw 0 23vw}
   .headset{width:112vw;margin-left:-6vw}
-  .platform{display:grid;grid-template-columns:1fr 1fr;margin-top:3vw;padding:8px 8px 11px;border-radius:15px}
-  .platform a{font-size:clamp(13px,3.3vw,18px);padding:1.25em .6em;gap:.3em}
 }
 @media(max-width:520px){
   .terminal{min-height:46px;font-size:clamp(10px,2.64vw,13px);padding:.55em .6em .55em 1em}

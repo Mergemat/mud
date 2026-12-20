@@ -26,7 +26,7 @@ export function Terminal({command}:{command:string}) {
     timer.current=window.setTimeout(()=>setCopied(false),1700)
   }
   return <button className="terminal" data-copy="curl" onClick={copy} aria-label="Copy install command">
-    <code id="curl">{command}</code>
+    <code>{command}</code>
     <svg viewBox="0 0 24 24" aria-hidden="true">{copied ? <path d="m4 12 5 5L20 6"/> :
       <><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M4 16a3 3 0 0 1-1-2V6a3 3 0 0 1 3-3h8a3 3 0 0 1 2.5 1.5"/></>}</svg>
     <span role="status">{copied?'Copied':''}</span>
