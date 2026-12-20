@@ -27,22 +27,8 @@ pub(super) fn draw(f: &mut Figure, v: &Value, seconds: f64) {
     let centroid = top("centroid_hz", 500.);
     let centers =
         |row: &Value| L + W * (num(&row["start_s"]) + num(&row["end_s"])) / (2. * seconds);
-    let note = format!(
-        "{} windows    ·    {:.3} ms    ·    start {:.3} ms",
-        periods.len(),
-        num(&v["period_ms"]),
-        num(&v["start_ms"])
-    );
-    f.text(L, 735., "By repeat", 23, INK, "start");
-    f.text(L + W, 735., &note, 17, INK, "end");
     for (index, (title, key, lo, hi, color)) in [
-        (
-            "Stereo balance   /   right minus left   ·   dB",
-            "balance_db",
-            -balance,
-            balance,
-            AMBER,
-        ),
+        ("R − L   /   dB", "balance_db", -balance, balance, AMBER),
         ("Crest factor   /   dB", "crest_db", 0., crest, "#b99afb"),
         (
             "Spectral centroid   /   Hz",
@@ -56,7 +42,7 @@ pub(super) fn draw(f: &mut Figure, v: &Value, seconds: f64) {
     .enumerate()
     {
         let panel = Y {
-            top: 800. + index as f64 * 205.,
+            top: 642. + index as f64 * 205.,
             height: 140.,
             lo: *lo,
             hi: *hi,
@@ -109,5 +95,4 @@ pub(super) fn draw(f: &mut Figure, v: &Value, seconds: f64) {
             previous = Some((x, y));
         }
     }
-    f.text(L,1421.,"Midpoints   ·   triangle = single channel   ·   hollow = partial   ·   hide below strongest RMS −90 dB",16,MUTED,"start");
 }

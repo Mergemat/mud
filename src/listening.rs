@@ -211,7 +211,7 @@ pub fn comparison(a: &Audio, b: &Audio, query: Comparison<'_>) -> Result<Value> 
     }
     let map = lab::difference_map(l, r, a.rate)?;
     if let Some(dest) = plot {
-        plots::comparison(a, &value, &map, dest)?;
+        plots::comparison(a, b, &value, &map, dest)?;
     }
     if !hz.is_empty() {
         let step = map.hz[1];
@@ -308,18 +308,11 @@ pub fn audition(r: &Render, dry: &Audio, wet: &Audio, mut report: Value) -> Resu
         wet.rate,
         width,
         lab::TimeQuery {
-            detail: lab::TimeDetail::Full,
+            detail: lab::TimeDetail::Summary,
             ..Default::default()
         },
     )?;
-    plots::spectrogram(
-        Path::new("wet.wav"),
-        &stft,
-        ch,
-        &path("time.png"),
-        &wet.left,
-        Some(&wet.right),
-    )?;
+    plots::spectrogram(&stft, &path("time.png"), &wet.left, Some(&wet.right), true)?;
     report["stereo"] = spectrum["stereo"].take();
     report["dir"] = json!(dir);
     report["files"] = json!(files);

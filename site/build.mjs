@@ -26,7 +26,8 @@ async function previews({projects,meters}) {
     p.srcSet = files.join(', ')
   }
   await Promise.all(meters.map(m => sharp(resolve(dir,m.key+'.png'))
-    .extract({left:0,top:m.top,width:1200,height:m.bottom-m.top})
+    .extract({left:0,top:m.top*2,width:2400,height:(m.bottom-m.top)*2})
+    .resize({width:1200})
     .webp({quality:88,smartSubsample:true}).toFile(resolve(dir,m.key+'.webp'))))
 }
 

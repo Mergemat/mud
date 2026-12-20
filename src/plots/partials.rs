@@ -8,24 +8,7 @@ pub fn harmonics(file: &Path, v: &Value, ch: &str, dest: &Path, samples: &[f32])
     let fft = samples.len().next_power_of_two().clamp(64, 65536);
     let spectrum = mud::lab::spectrum(samples, sr, fft)?;
     let reference = num(&v["fundamental_dbfs"]);
-    let summary = &v["summary"];
-    let f0 = num(&v["fundamental_hz"]);
-    let mut fig = Figure::new(
-        "Harmonic detail",
-        &format!(
-            "{}   ·   {}   ·   {} Hz   ·   {} samples",
-            label(file),
-            ch,
-            sr,
-            samples.len()
-        ),
-        &format!(
-            "THD  {} dB     THD+N  {} dB",
-            metric(&v["thd_db"]),
-            metric(&v["thdn_db"])
-        ),
-        899,
-    );
+    let mut fig = Figure::new(&format!("Harmonic detail · {} · {ch}", label(file)), 515);
     // dBc can be positive when a partial or another signal dominates
     // the requested carrier. Preserve zero on a grid line in all cases.
     let values = array(&spectrum["dbfs"]);
@@ -44,8 +27,8 @@ pub fn harmonics(file: &Path, v: &Value, ch: &str, dest: &Path, samples: &[f32])
     let up = ((highest + 6.) / step).ceil() as u32;
     let down = (140. / step).ceil() as u32;
     let axis = Y {
-        top: 148.,
-        height: 356.,
+        top: 48.,
+        height: 416.,
         lo: -step * down as f64,
         hi: step * up as f64,
     };
@@ -118,107 +101,6 @@ pub fn harmonics(file: &Path, v: &Value, ch: &str, dest: &Path, samples: &[f32])
             );
         }
     }
-    fig.text(
-        L,
-        567.,
-        &format!("Carrier   {f0:.3} Hz    ·    {reference:.2} dBFS"),
-        17,
-        INK,
-        "start",
-    );
-    fig.text(
-        L + W,
-        567.,
-        &format!(
-            "FFT   {fft}    ·    {:.3} Hz/bin    ·    dots fitted independently",
-            num(&spectrum["bin_hz"])
-        ),
-        16,
-        MUTED,
-        "end",
-    );
-    fig.line(L, 591., L + W, 591., GRID);
-    fig.text(L, 627., "Strongest fitted partials", 18, INK, "start");
-    fig.text(
-        L + W,
-        627.,
-        &format!(
-            "Odd  {} dBc       Even  {} dBc      Residual  {} dBFS",
-            metric(&summary["odd_dbc"]),
-            metric(&summary["even_dbc"]),
-            metric(&summary["residual_dbfs"])
-        ),
-        16,
-        MUTED,
-        "end",
-    );
-    for (i, p) in partials
-        .iter()
-        .filter(|x| x["order"] != 1)
-        .take(6)
-        .enumerate()
-    {
-        let x = L + (i % 2) as f64 * 552.;
-        let y = 677. + (i / 2) as f64 * 46.;
-        fig.text(x, y, &format!("H{}", p["order"]), 18, color(p), "start");
-        for (dx, key, unit) in [
-            (172., "hz", "Hz"),
-            (327., "dbc", "dBc"),
-            (496., "dbfs", "dBFS"),
-        ] {
-            fig.text(
-                x + dx,
-                y,
-                &format!("{:.2} {unit}", num(&p[key])),
-                17,
-                INK,
-                "end",
-            );
-        }
-        fig.line(x, y + 14., x + 496., y + 14., GRID);
-    }
-    if partials.len() <= 1 {
-        fig.text(
-            L,
-            682.,
-            "No measurable in-band partials",
-            18,
-            MUTED,
-            "start",
-        );
-    }
-    let folded = &summary["strongest_alias"];
-    let note = if let Some(freq) = folded["hz"].as_f64() {
-        format!(
-            "Fold candidate   H{}   ·   {freq:.2} Hz   ·   {:.2} dBc",
-            folded["order"],
-            num(&folded["dbc"])
-        )
-    } else {
-        "No resolved fold candidate above threshold".to_owned()
-    };
-    fig.text(
-        L,
-        827.,
-        &note,
-        16,
-        if folded.is_object() { ORANGE } else { MUTED },
-        "start",
-    );
-    let flags = array(&summary["warnings"])
-        .iter()
-        .filter_map(Value::as_str)
-        .map(|s| s.replace('_', " "))
-        .collect::<Vec<_>>()
-        .join("    ·    ");
-    fig.text(L, 864., &flags, 16, ORANGE, "start");
-    fig.text(
-        L + W,
-        827.,
-        "Harmonics from a steady sine",
-        16,
-        MUTED,
-        "end",
-    );
+    fig.text(L + W + 23., 492., "Hz", 14, MUTED, "start");
     fig.finish(dest)
 }

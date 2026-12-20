@@ -17,27 +17,12 @@ pub(super) fn draw(fig: &mut Figure, v: &Value, nyq: f64) -> Result<()> {
             .unwrap_or(24.)
     };
     let y = Y {
-        top: 751.,
+        top: 542.,
         height: 146.,
         lo: 0.,
         hi: ceiling,
     };
     fig.chart_title(y, "Mono fold loss   /   dB");
-    let message = if !worst.is_object() {
-        "No bins above gate".into()
-    } else {
-        let loss = if worst["mono_null"] == true {
-            "Null".into()
-        } else {
-            format!("{:.2} dB", num(&worst["mono_loss_db"]))
-        };
-        format!(
-            "Largest    {loss}    ·    bin {:.2} Hz    ·    {:.1} dBFS",
-            num(&worst["hz"]),
-            num(&worst["dbfs"])
-        )
-    };
-    fig.text(L + W, y.top - 17., &message, 17, AMBER, "end");
     y.grid(fig, if ceiling < 12. { 3 } else { 4 });
     fig.freq(y, nyq, false);
     let fold = |k: usize| {
@@ -59,7 +44,7 @@ pub(super) fn draw(fig: &mut Figure, v: &Value, nyq: f64) -> Result<()> {
         );
     }
     let c = Y {
-        top: 963.,
+        top: 754.,
         height: 120.,
         lo: 0.,
         hi: 1.,
@@ -84,26 +69,11 @@ pub(super) fn draw(fig: &mut Figure, v: &Value, nyq: f64) -> Result<()> {
             false,
             false,
         );
-        fig.text(
-            L + W,
-            c.top - 17.,
-            "1   coherent        0   incoherent",
-            16,
-            MUTED,
-            "end",
-        );
     } else {
-        fig.text(
-            L + W / 2.,
-            c.top + 48.,
-            "Need two non-overlapping windows with signal in both channels",
-            17,
-            MUTED,
-            "middle",
-        );
+        fig.text(L + W / 2., c.top + 48., "Unavailable", 17, MUTED, "middle");
     }
     let p = Y {
-        top: 1147.,
+        top: 938.,
         height: 188.,
         lo: -180.,
         hi: 180.,
@@ -111,18 +81,6 @@ pub(super) fn draw(fig: &mut Figure, v: &Value, nyq: f64) -> Result<()> {
     p.grid(fig, 4);
     fig.freq(p, nyq, true);
     fig.chart_title(p, "Phase difference    R − L   /   degrees");
-    fig.text(
-        L + W,
-        p.top - 17.,
-        if available {
-            "Dots fade at low coherence"
-        } else {
-            "Short-time estimate"
-        },
-        16,
-        MUTED,
-        "end",
-    );
     // Pool phase samples at high FFT sizes into a bounded density image.
     // A connected trace invents lines between wraps in adjacent bins.
     const SCALE: usize = 2;
@@ -165,14 +123,6 @@ pub(super) fn draw(fig: &mut Figure, v: &Value, nyq: f64) -> Result<()> {
         r#"<image x="{L}" y="{}" width="{W}" height="{}" preserveAspectRatio="none" xlink:href="data:image/png;base64,{image}"/>"#,
         p.top, p.height
     );
-    fig.text(L, 1402., "Frequency   /   Hz", 17, INK, "start");
-    fig.text(
-        L + W,
-        1402.,
-        &format!("Stereo gate   {gate:.1} dBFS   ·   Loss display capped at {ceiling:.0} dB"),
-        16,
-        MUTED,
-        "end",
-    );
+    fig.text(L + W + 23., p.bottom() + 28., "Hz", 14, MUTED, "start");
     Ok(())
 }

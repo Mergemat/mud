@@ -223,7 +223,7 @@ fn worst_fold_retains_the_window_and_preset_even_if_it_falls_outside_the_table()
     };
     assert!(run(&[]).contains("Worst mono   Vanishing   null   0.000–0.100 s"));
     assert!(
-        fs::read_to_string(d.join("fold.svg"))
+        !fs::read_to_string(d.join("fold.svg"))
             .unwrap()
             .contains("Worst mono   Vanishing")
     );

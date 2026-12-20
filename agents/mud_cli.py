@@ -174,7 +174,7 @@ def image(path, data):
             or not raw.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82")):
         raise ToolError("PLOT", "MUD returned an invalid PNG")
     width, height = struct.unpack_from(">II", raw, 16)
-    if not (1 <= width <= 4096 and 1 <= height <= 4096 and width * height <= 4_194_304):
+    if not (1 <= width <= 4096 and 1 <= height <= 4096 and width * height <= 6_000_000):
         raise ToolError("LIMIT", "Unexpected plot dimensions")
     data["plot"] = dict(width=width, height=height, bytes=len(raw))
     return dict(type="image", mimeType="image/png", data=base64.b64encode(raw).decode("ascii"))

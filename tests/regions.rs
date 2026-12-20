@@ -138,7 +138,7 @@ fn compare_regions_round_to_adjacent_samples_and_report_stereo_nulls() {
     assert_eq!(full["points"][0]["requested_hz"], 1000.0);
     assert_eq!(full["windows"], exact["windows"]);
     assert!(
-        std::fs::read_to_string(root.join("r.svg"))
+        !std::fs::read_to_string(root.join("r.svg"))
             .unwrap()
             .contains("Side dB")
     );

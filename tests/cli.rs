@@ -2580,7 +2580,8 @@ fn compare_bands_reports_focus_levels_with_out_of_order_times_and_a_plot() {
         assert!((level.as_f64().unwrap() + 6.020599913).abs() < 1e-7);
     }
     let svg = fs::read_to_string(dir.join("bands.svg")).unwrap();
-    assert!(svg.contains("Passbands") && svg.contains("-6.0206"));
+    assert!(!svg.contains("Passbands") && !svg.contains("-6.0206"));
+    assert!(svg.contains("fill-opacity=\".1\""));
     let preview = plain(dir, &args);
     assert!(preview.contains("2500") && preview.contains("-6.0206"));
     for bad in ["2.5..2", "0..25000", "0..inf", "0..NaN", "something"] {
@@ -2591,7 +2592,7 @@ fn compare_bands_reports_focus_levels_with_out_of_order_times_and_a_plot() {
 }
 
 #[test]
-fn plots_keep_numeric_footers_and_the_original_timeline() {
+fn plots_keep_the_original_timeline_and_leave_reports_in_the_cli() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
     let mut f = hound::WavWriter::create(
@@ -2614,17 +2615,21 @@ fn plots_keep_numeric_footers_and_the_original_timeline() {
     ok(d, &["analyze", audio, "--plot", "image.svg"]);
     let levels = fs::read_to_string(&plot).unwrap();
     assert!(levels.contains("tone &amp; tail.wav"));
-    assert!(levels.contains("46.81 dB"));
+    assert!(!levels.contains("46.81 dB"));
     ok(
         d,
         &["spectrogram", audio, "--plot", "image.svg", "--hop", "256"],
     );
     let sparse = fs::read_to_string(&plot).unwrap();
-    assert!(sparse.contains("128 at end") && sparse.contains("0.999979 s"));
+    let warnings = plain(d, &["spectrogram", audio, "--hop", "256"]);
+    assert!(
+        warnings.contains("128 tail") && warnings.contains("0.999979s"),
+        "{warnings}"
+    );
     assert!(sparse.contains("1.00s") && sparse.contains("url(#gap)"));
     ok(d, &["spectrogram", audio, "--plot", "image.svg"]);
     let full = fs::read_to_string(&plot).unwrap();
-    assert!(full.contains("Loudest") && !full.contains("url(#gap)"));
+    assert!(!full.contains("Loudest") && !full.contains("url(#gap)"));
     let text = plain(d, &["spectrum", audio]);
     assert!(text.contains("clip RMS -46.81") && text.contains("Hann RMS"));
     assert!(!text.contains("11.72 Hz / "));

@@ -72,11 +72,11 @@ fn no_false_energy_in_silent_windows_even_below_minus_160_dbfs() {
         assert!(points[0].is_null() && points[2].is_null());
         assert!((points[1].as_f64().unwrap() - level).abs() < 0.001);
         let png = Pixmap::load_png(d.join("time.png")).unwrap();
-        // Look inside both silent time ranges, allowing for a 15% dashed
-        // grid. The pre-fix −166 dB test turned these regions full white.
-        for x in [202, 234, 321, 981, 1098] {
+        // The pre-fix −166 dB test turned silent regions full white.
+        assert_eq!((png.width(), png.height()), (2400, 1360));
+        for x in [404, 468, 642, 1962, 2196] {
             let mut floor = 0;
-            for y in 221..621 {
+            for y in 56..1136 {
                 let p = png.pixel(x, y).unwrap();
                 if (p.red(), p.green(), p.blue()) == (3, 8, 18) {
                     floor += 1;
@@ -86,13 +86,13 @@ fn no_false_energy_in_silent_windows_even_below_minus_160_dbfs() {
                     "{level} dB at {x},{y}"
                 );
             }
-            assert!(floor > 360);
+            assert!(floor > 990);
         }
-        let bright = (220..627)
-            .filter(|&y| png.pixel(650, y).unwrap().red() >= 170)
+        let bright = (56..1136)
+            .filter(|&y| png.pixel(1248, y).unwrap().red() >= 170)
             .collect::<Vec<_>>();
-        assert!(!bright.is_empty() && bright.len() < 48);
-        assert!(bright.iter().all(|&y| (539..594).contains(&y)));
+        assert!(!bright.is_empty() && bright.len() < 18);
+        assert!(bright.iter().all(|&y| (976..1000).contains(&y)));
     }
 }
 
@@ -120,23 +120,23 @@ fn low_level_history_tracks_a_real_step_and_retains_hot_float_headroom() {
     let delta = levels[1].as_f64().unwrap() - levels[0].as_f64().unwrap();
     assert!((delta - 40.).abs() < 0.01);
     let pixels = Pixmap::load_png(d.join("step.png")).unwrap();
-    let rms_y = |x| {
-        (517..737)
+    let rms_y = |x: u32| {
+        (834..1274)
             .find(|&y| {
-                let p = pixels.pixel(x, y).unwrap();
+                let p = pixels.pixel(x * 2, y).unwrap();
                 p.blue() > 175 && p.green() > 158 && p.red() < 135
             })
             .expect("missing RMS trace")
     };
     let jump = rms_y(330) - rms_y(882);
     assert!(
-        (102..=108).contains(&jump),
+        (205..=215).contains(&jump),
         "{jump} px, expected 40 dB on 84 dB axis"
     );
     wav(&d.join("over.wav"), |i| tone(i, 1875., 4.));
     run(d, &["analyze", "over.wav", "--plot", "hot.svg"]);
     let svg = fs::read_to_string(d.join("hot.svg")).unwrap();
-    assert!(svg.contains(">12</text>") && svg.contains("Sample peak  4.00"));
+    assert!(svg.contains(">12</text>") && !svg.contains("Sample peak  4.00"));
     run(
         d,
         &["compare", "step.wav", "over.wav", "--plot", "change.svg"],
@@ -233,17 +233,17 @@ fn silence_and_subnormals_cannot_flatten_the_level_axis() {
         assert_eq!(result["momentary_lufs"].is_null(), tail == 0.);
         assert_eq!(result["points.0.momentary_lufs"], result["momentary_lufs"]);
         let pixels = Pixmap::load_png(d.join("rest.png")).unwrap();
-        let peak_y = |x| {
-            (517..737)
+        let peak_y = |x: u32| {
+            (834..1274)
                 .find(|&y| {
-                    let p = pixels.pixel(x, y).unwrap();
+                    let p = pixels.pixel(x * 2, y).unwrap();
                     p.red() > 125 && p.green() > 135 && p.blue() > 150
                 })
                 .expect("missing sample peak")
         };
         let jump = peak_y(468) - peak_y(201);
         assert!(
-            (66..=108).contains(&jump),
+            (132..=216).contains(&jump),
             "tail {tail} shifted a 40 dB step to {jump} pixels"
         );
     }
@@ -333,16 +333,16 @@ fn response_keeps_isolated_bins_and_never_joins_across_nulls() {
         }
     }
     let svg = fs::read_to_string(d.join("comb.svg")).unwrap();
-    assert_eq!(svg.matches("257 of 513 bins").count(), 3);
+    assert!(!svg.contains("257 of 513 bins"));
     assert_eq!(svg.matches("h.01").count(), 257 * 3);
     run(d, &[&args[..], &["comb.png"]].concat());
     let png = Pixmap::load_png(d.join("comb.png")).unwrap();
     // The low-frequency points are several pixels apart. Require actual
     // visible dots, with no continuation through the first null.
-    for top in [144, 366, 588] {
-        let colored = |x| {
+    for top in [44u32, 266, 488] {
+        let colored = |x: u32| {
             (top..top + 156).any(|y| {
-                let p = png.pixel(x, y).unwrap();
+                let p = png.pixel(x * 2, y * 2).unwrap();
                 p.red().abs_diff(p.blue()) > 75
             })
         };
@@ -375,11 +375,12 @@ fn partials_above_the_requested_carrier_retain_their_real_levels() {
     for (k, db) in [(2, 46.0206), (5, 33.9794)] {
         let measured = levels["harmonics"][k - 1]["dbc"].as_f64().unwrap();
         assert!((measured - db).abs() < 0.001);
-        let header = svg.split("Strongest fitted partials").next().unwrap();
+        assert!(!svg.contains("Strongest fitted partials"));
+        let header = &svg;
         assert!(header.contains(&format!(">H{k}</text>")));
         assert!(header.contains(&format!(
             "cy=\"{:.2}\"",
-            148. + 356. * (60. - measured) / 210.
+            48. + 416. * (60. - measured) / 210.
         )));
     }
 }
@@ -452,4 +453,50 @@ fn dot_projections_never_suppress_a_saved_report_or_plot() {
         fs::read(d.join("copy.wav")).unwrap(),
         fs::read(d.join("focused.wav")).unwrap()
     );
+}
+
+#[test]
+fn adaptive_map_separates_bass_notes_and_short_high_frequency_bursts() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    wav(&d.join("detail.wav"), |i| {
+        let burst = if (48000..48240).contains(&i) || (48960..49200).contains(&i) {
+            tone(i, 15000., -8.)
+        } else {
+            0.
+        };
+        tone(i, 92., -12.) + tone(i, 108., -12.) + burst
+    });
+    let args = [
+        "spectrogram",
+        "detail.wav",
+        "--channel",
+        "stereo",
+        "--at",
+        "0.25,1",
+        "--hz",
+        "100,15000",
+        "--fields",
+        "points.dbfs",
+    ];
+    let raw = run(d, &args);
+    let with = run(d, &[&args[..], &["--plot", "detail.png"]].concat());
+    assert_eq!(raw["points.dbfs"], with["points.dbfs"]);
+    let png = Pixmap::load_png(d.join("detail.png")).unwrap();
+    let reading = |s: f64, hz: f64| {
+        let x = 198 + (s * 1050.).round() as u32;
+        // Read the pixel containing the frequency. A three-pixel maximum
+        // would include the shoulders of the neighboring bass notes.
+        let y = (1136. - 1080. * (hz / 550.).ln_1p() / (24000f64 / 550.).ln_1p()).floor() as u32;
+        png.pixel(x, y).unwrap().green()
+    };
+    for hz in [92., 108.] {
+        assert!(reading(0.5, hz) > 170);
+    }
+    assert!(reading(0.5, 100.) < 110);
+    for t in [1.002, 1.022] {
+        assert!(reading(t, 15000.) > 170);
+    }
+    assert!(reading(1.012, 15000.) < 50);
+    assert!(fs::metadata(d.join("detail.png")).unwrap().len() < 4 * 1024 * 1024);
 }

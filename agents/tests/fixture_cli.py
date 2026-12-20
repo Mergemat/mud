@@ -198,7 +198,7 @@ def main():
                     if isinstance(value, list) and len(value) == 5000:
                         track[key] = value[index]
     if command == "spectrogram":
-        fft = int(args[args.index("--fft") + 1])
+        fft = int(args[args.index("--fft") + 1]) if "--fft" in args else 1024
         hop = int(args[args.index("--hop") + 1]) if "--hop" in args else fft // 4
         auto = "--hop" not in args
         # Synthetic 4800-frame fixture. Native grid limits and FFT

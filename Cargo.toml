@@ -28,6 +28,7 @@ rustfft = "6.4"
 ebur128 = "0.1"
 tempfile = "3"
 base64 = "0.22"
+png = "0.17"
 resvg = {version = "0.46", default-features = false, features = ["text", "raster-images", "system-fonts"]}
 naga = { version = "31.0.1", default-features = false, features = ["wgsl-in", "msl-out", "spv-out"] }
 [dev-dependencies]

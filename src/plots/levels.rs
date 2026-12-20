@@ -61,16 +61,9 @@ fn trace(fig: &mut Figure, axis: Y, rows: &[Value], duration: f64, key: &str, co
     if !d.is_empty() {
         let _ = write!(
             fig.0,
-            r#"<path d="{d}" fill="none" stroke="{color}" stroke-width="1.85" stroke-linejoin="round"/>"#
+            r#"<path d="{d}" fill="none" stroke="{color}" stroke-width="1.45" stroke-linejoin="round"/>"#
         );
     }
-}
-
-fn precise(value: &Value, places: usize) -> String {
-    value
-        .as_f64()
-        .map(|x| format!("{x:.places$}"))
-        .unwrap_or_else(|| "–".into())
 }
 
 // Keep an absolute, shared linear scale for L/R even when both are tiny.
@@ -108,7 +101,7 @@ fn history_axis(rows: &[Value]) -> Y {
     };
     let tick = (((hi - low) / 7. / 6.).ceil() * 6.).clamp(12., 18.);
     Y {
-        top: 517.,
+        top: 417.,
         height: 220.,
         lo: hi - tick * 7.,
         hi,
@@ -117,24 +110,15 @@ fn history_axis(rows: &[Value]) -> Y {
 
 pub fn waveform(file: &Path, m: &Value, a: &Audio, dest: &Path) -> Result<()> {
     let secs = a.frames() as f64 / a.rate as f64;
-    let mut fig = Figure::new(
-        "Level and stereo history",
-        &format!("{}   ·   {} Hz   ·   {:.4} s", label(file), a.rate, secs),
-        &format!(
-            "{} LUFS integrated     {} dBTP",
-            precise(&m["lufs"], 2),
-            precise(&m["true_peak_dbtp"], 2)
-        ),
-        1136,
-    );
+    let mut fig = Figure::new(&format!("Level and stereo history · {}", label(file)), 914);
     let scale = amplitude_scale(num(&m["peak"]));
     let h = &m["history"];
     let rows = array(&h["rows"]);
     ensure!(!rows.is_empty(), "missing time history");
     let x = |t: f64| L + W * t / secs;
     for (i, (name, signal, color, top)) in [
-        ("Left", &a.left, AMBER, 145.),
-        ("Right", &a.right, CYAN, 328.),
+        ("Left", &a.left, AMBER, 45.),
+        ("Right", &a.right, CYAN, 228.),
     ]
     .iter()
     .enumerate()
@@ -147,26 +131,6 @@ pub fn waveform(file: &Path, m: &Value, a: &Audio, dest: &Path) -> Result<()> {
             &format!("{name}   /   linear amplitude"),
             secs,
             (color, false),
-        );
-        let db = |key: &str| {
-            let v = num(&m[key][i]);
-            if v > 0. {
-                format!("{:.2}", 20. * v.log10())
-            } else {
-                "–".into()
-            }
-        };
-        fig.text(
-            L + W,
-            top - 17.,
-            &format!(
-                "Sample peak  {} dBFS    ·    True peak  {} dBTP",
-                db("peak_channels"),
-                db("true_peak_channels")
-            ),
-            16,
-            MUTED,
-            "end",
         );
         // Mark every overload interval, even if the waveform itself is too
         // dense to distinguish individual clipped samples at this width.
@@ -182,14 +146,8 @@ pub fn waveform(file: &Path, m: &Value, a: &Audio, dest: &Path) -> Result<()> {
             }
         }
     }
-    let step = num(&h["step_s"]) * 1000.;
     let y = history_axis(rows);
-    let below = rows.iter().any(|r| {
-        ["peak_dbfs", "rms_dbfs", "momentary_lufs"]
-            .iter()
-            .any(|&key| r[key].as_f64().is_some_and(|v| v < y.lo))
-    });
-    fig.chart_title(y, &format!("Levels   /   {step:.1} ms intervals"));
+    fig.chart_title(y, "Levels");
     for (index, (label, key, color)) in [
         ("Sample peak · dBFS", "peak_dbfs", MUTED),
         ("RMS · dBFS", "rms_dbfs", CYAN),
@@ -224,22 +182,14 @@ pub fn waveform(file: &Path, m: &Value, a: &Audio, dest: &Path) -> Result<()> {
                 y.top
             );
         }
-        fig.text(
-            L + W,
-            y.bottom() + 28.,
-            &format!("Max momentary  {lufs:.2} LUFS    ·    window ending at {t:.3} s"),
-            16,
-            MUTED,
-            "end",
-        );
     }
     let phase = Y {
-        top: 822.,
+        top: 694.,
         height: 168.,
         lo: -1.,
         hi: 1.,
     };
-    fig.chart_title(phase, "Stereo   /   L–R correlation and side energy");
+    fig.chart_title(phase, "Stereo");
     let _ = write!(
         fig.0,
         r#"<rect x="{L}" y="{}" width="{W}" height="{}" fill="{ORANGE}" opacity=".05"/>"#,
@@ -249,63 +199,8 @@ pub fn waveform(file: &Path, m: &Value, a: &Audio, dest: &Path) -> Result<()> {
     phase.grid(&mut fig, 4);
     fig.time(phase, secs, true);
     trace_key(&mut fig, 695., phase.top - 17., CYAN, "Correlation");
-    trace_key(&mut fig, 908., phase.top - 17., AMBER, "Width   /   0 to 1");
+    trace_key(&mut fig, 908., phase.top - 17., AMBER, "Width");
     trace(&mut fig, phase, rows, secs, "width", AMBER);
     trace(&mut fig, phase, rows, secs, "correlation", CYAN);
-    fig.text(
-        L,
-        1061.,
-        &format!(
-            "Correlation   {}   ·   Width   {}   ·   Crest   {} dB",
-            precise(&m["correlation"], 4),
-            precise(&m["width"], 4),
-            precise(&m["crest_db"], 2)
-        ),
-        17,
-        INK,
-        "start",
-    );
-    fig.text(
-        L + W,
-        1061.,
-        &format!(
-            "{} full-scale samples    ·    {} above",
-            m["clipped_samples"], m["over_samples"]
-        ),
-        17,
-        if m["clipped_samples"] == 0 {
-            MUTED
-        } else {
-            ORANGE
-        },
-        "end",
-    );
-    let tail = if m["dynamics"]["mono_null"] == true {
-        "Complete cancellation".into()
-    } else if let Some(v) = m["dynamics"]["mono_loss_db"].as_f64() {
-        format!("{v:.2} dB loss")
-    } else {
-        "–".into()
-    };
-    fig.text(
-        L,
-        1100.,
-        &format!("Mono sum   /   {tail}"),
-        16,
-        MUTED,
-        "start",
-    );
-    fig.text(
-        L + W,
-        1100.,
-        if below {
-            "Gaps indicate unavailable or below-scale values"
-        } else {
-            "Gaps indicate unavailable values"
-        },
-        15,
-        MUTED,
-        "end",
-    );
     fig.finish(dest)
 }

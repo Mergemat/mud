@@ -185,19 +185,19 @@ def measurements(out):
                                    '--json', '--full'))
     if not (harmonics['ok'] and response['ok']):
         raise ValueError('Invalid plugin measurements')
-    # Vertical bounds select one instrument from each full 1200px wide CLI report.
+    # Vertical bounds select one instrument from each CLI plot in logical pixels.
     return [
-        dict(key='change', label='Spectrogram', top=650, bottom=1176, plugin='Parallax',
+        dict(key='change', label='Spectrogram', top=506, bottom=1048, plugin='Parallax',
              result=f"The strongest difference was at {peak['hz']:.1f} Hz, {peak['at_s']:.3f} seconds in."),
-        dict(key='spectrum', label='Spectrum', top=90, bottom=695, plugin='Parallax',
+        dict(key='spectrum', label='Spectrum', top=0, bottom=520, plugin='Parallax',
              result=f"The biggest boost was {gain['delta_db']:+.2f} dB at {gain['hz']:.1f} Hz. The deepest cut was {loss['delta_db']:.2f} dB at {loss['hz']:.1f} Hz."),
-        dict(key='levels', label='Loudness', top=475, bottom=1018, plugin='Parallax',
+        dict(key='levels', label='Loudness', top=375, bottom=914, plugin='Parallax',
              result=f"Loudness went from {a['lufs']:.2f} to {b['lufs']:.2f} LUFS. True peak reached {b['true_peak_dbtp']:.2f} dBTP."),
-        dict(key='time', label='Transients', top=97, bottom=724, plugin='Parallax',
+        dict(key='time', label='Transients', top=0, bottom=680, plugin='Parallax',
              result=f"The delay reduced the crest factor from {a['crest_db']:.1f} to {b['crest_db']:.1f} dB."),
-        dict(key='harmonics', label='Harmonics', top=95, bottom=590, plugin='Silt',
+        dict(key='harmonics', label='Harmonics', top=0, bottom=515, plugin='Silt',
              result=f"At 997 Hz, Silt produced {harmonics['thd_percent']:.2f}% total harmonic distortion."),
-        dict(key='phase', label='Phase', top=321, bottom=797, plugin='Filter',
+        dict(key='phase', label='Phase', top=224, bottom=695, plugin='Filter',
              result=f"At {response['hz']:.1f} Hz, the phase shifted {response['phase_deg']:.1f}° with {response['group_delay_samples']:.2f} samples of group delay.")
     ]
 

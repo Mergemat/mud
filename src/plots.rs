@@ -18,6 +18,7 @@ const W: f64 = 1050.;
 const INK: &str = "#e4ecf5";
 const MUTED: &str = "#a5b5c7";
 const GRID: &str = "#2a3749";
+const MINOR: &str = "#172331";
 const AMBER: &str = "#ffd070";
 const ORANGE: &str = "#ff9379";
 const CYAN: &str = "#66d9f7";
@@ -41,11 +42,6 @@ fn label(file: &Path) -> String {
 fn num(n: &Value) -> f64 {
     n.as_f64().unwrap_or(0.)
 }
-fn metric(n: &Value) -> String {
-    n.as_f64()
-        .map(|x| format!("{x:.1}"))
-        .unwrap_or_else(|| "–".to_owned())
-}
 fn array(n: &Value) -> &[Value] {
     n.as_array().map(Vec::as_slice).unwrap_or_default()
 }
@@ -65,6 +61,10 @@ impl Y {
         self.bottom() - self.height * ((v - self.lo) / (self.hi - self.lo)).clamp(0., 1.)
     }
     fn grid(self, fig: &mut Figure, steps: u32) {
+        for i in 0..steps {
+            let y = self.top + self.height * (i as f64 + 0.5) / f64::from(steps);
+            fig.line(L, y, L + W, y, MINOR);
+        }
         for i in 0..=steps {
             let val = self.lo + (self.hi - self.lo) * i as f64 / steps as f64;
             let y = self.y(val);
@@ -96,21 +96,16 @@ impl Y {
 }
 struct Figure(String);
 impl Figure {
-    fn new(title: &str, subtitle: &str, summary: &str, h: u32) -> Self {
-        let mut f = Self(format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="{h}" viewBox="0 0 1200 {h}" role="img"><title>{}</title>
+    // Layout uses logical units. The raster and all embedded images use
+    // two samples per unit. Keep the accessible name outside the plot area.
+    fn new(title: &str, h: u32) -> Self {
+        Self(format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="2400" height="{}" viewBox="0 0 1200 {h}" role="img"><title>{}</title>
 <defs><linearGradient id="wash" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="{AMBER}" stop-opacity="0.27"/><stop offset="100%" stop-color="{AMBER}" stop-opacity="0.015"/></linearGradient></defs>
 <rect width="1200" height="{h}" fill="#0c141f"/><g font-family="Helvetica Neue,Helvetica,Arial,DejaVu Sans,sans-serif">"##,
+            h * 2,
             escape(title)
-        ));
-        let _ = write!(
-            f.0,
-            r#"<text x="42" y="53" font-size="31" font-weight="700" fill="{INK}">{}</text>"#,
-            escape(title)
-        );
-        f.text(42., 84., subtitle, 18, MUTED, "start");
-        f.text(1150., 52., summary, 21, INK, "end");
-        f
+        ))
     }
     fn text(&mut self, x: f64, y: f64, label: &str, size: u32, color: &str, anchor: &str) {
         let _ = write!(
@@ -129,6 +124,12 @@ impl Figure {
         self.text(L, y.top - 17., txt, 17, INK, "start");
     }
     fn time(&mut self, y: Y, duration: f64, labels: bool) {
+        for i in 0..32 {
+            if i % 4 != 0 {
+                let x = L + W * i as f64 / 32.;
+                self.line(x, y.top, x, y.bottom(), MINOR);
+            }
+        }
         for i in 0..=8 {
             let t = i as f64 / 8.;
             let x = L + W * t;
@@ -146,6 +147,14 @@ impl Figure {
         }
     }
     fn freq(&mut self, y: Y, nyq: f64, labels: bool) {
+        for i in 0..=52 {
+            let hz = 20. * 2f64.powf(i as f64 / 4.);
+            if hz >= nyq {
+                break;
+            }
+            let x = L + W * log_pos(hz, nyq);
+            self.line(x, y.top, x, y.bottom(), MINOR);
+        }
         for &hz in &TICKS {
             if hz > nyq {
                 break;
@@ -158,7 +167,14 @@ impl Figure {
         }
         self.line(L + W, y.top, L + W, y.bottom(), GRID);
     }
-    fn finish(mut self, path: &Path) -> Result<()> {
+    fn finish(self, path: &Path) -> Result<()> {
+        self.export(path, |pix| Ok(pix.encode_png()?))
+    }
+    fn export(
+        mut self,
+        path: &Path,
+        encode: impl FnOnce(&tiny_skia::Pixmap) -> Result<Vec<u8>>,
+    ) -> Result<()> {
         self.0.push_str("</g></svg>\n");
         let fmt = path.extension().unwrap_or_default();
         if fmt.eq_ignore_ascii_case("svg") {
@@ -189,7 +205,7 @@ impl Figure {
         let mut pix =
             tiny_skia::Pixmap::new(size.width(), size.height()).context("plot resolution")?;
         resvg::render(&tree, tiny_skia::Transform::default(), &mut pix.as_mut());
-        write_file(path, pix.encode_png()?)
+        write_file(path, encode(&pix)?)
     }
 }
 
@@ -214,12 +230,6 @@ fn hz_label(x: f64) -> String {
 fn log_pos(hz: f64, nyq: f64) -> f64 {
     (hz / 50.).ln_1p() / (nyq / 50.).ln_1p()
 }
-fn size_label(n: &Value) -> String {
-    format!("{} Hz   ·   FFT {}", n["sample_rate"], n["fft_size"])
-}
-
-// Keep extrema within each half-pixel column in time/frequency order. This
-// keeps a 262144-point transform legible without losing narrow resonances.
 fn curve(fig: &mut Figure, y: Y, values: &[Value], color: &str, nyq: f64, fill: bool, phase: bool) {
     draw_curve(
         fig,
@@ -323,46 +333,10 @@ fn draw_curve(
     }
     let _ = write!(
         fig.0,
-        r#"<path d="{d}" fill="none" stroke="{color}" stroke-width="1.85" stroke-linejoin="round" stroke-linecap="round"/>"#
+        r#"<path d="{d}" fill="none" stroke="{color}" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round"/>"#
     );
 }
 
-fn peak_marks(fig: &mut Figure, y: Y, v: &Value, nyq: f64) {
-    let mut used: Vec<(f64, f64)> = Vec::new();
-    for peak in array(&v["summary"]["peaks"]) {
-        let hz = num(&peak["hz"]);
-        let level = num(&peak["dbfs"]);
-        let x = L + W * log_pos(hz, nyq);
-        let cy = y.y(level);
-        let tx = x.clamp(L + 51., L + W - 51.);
-        if level < y.lo || used.iter().any(|(a, _)| (a - tx).abs() < 38.) {
-            continue;
-        }
-        let mut ty = cy - 38.;
-        while used
-            .iter()
-            .any(|(a, b)| (a - tx).abs() < 111. && (b - ty).abs() < 46.)
-        {
-            ty -= 49.;
-        }
-        if ty < y.top + 15. {
-            continue;
-        }
-        used.push((tx, ty));
-        let _ = write!(
-            fig.0,
-            r##"<path d="M{x:.1} {cy:.1} L{tx:.1} {:.1}" stroke="#edd093" stroke-opacity=".9" stroke-width="1.3"/><circle cx="{x:.1}" cy="{cy:.1}" r="4.2" stroke="{AMBER}" fill="#101820" stroke-width="2.2"/><rect x="{:.1}" y="{:.1}" width="105" height="44" rx="3" fill="#0c141f" fill-opacity=".92"/>"##,
-            ty + 20.,
-            tx - 52.5,
-            ty - 19.
-        );
-        fig.text(tx, ty - 1., &format!("{hz:.1} Hz"), 17, INK, "middle");
-        fig.text(tx, ty + 18., &format!("{level:.1} dB"), 15, AMBER, "middle");
-        if used.len() == 5 {
-            break;
-        }
-    }
-}
 fn trace_key(fig: &mut Figure, x: f64, y: f64, color: &str, label: &str) {
     let _ = write!(
         fig.0,
@@ -386,20 +360,8 @@ fn spectrum_top(max: f64) -> f64 {
 pub fn spectrum(file: &Path, v: &Value, ch: &str, dest: &Path) -> Result<()> {
     let reference = &v["reference"];
     let mut fig = Figure::new(
-        "Spectrum",
-        &format!("{}   ·   {}   ·   {}", label(file), ch, size_label(v)),
-        &if v["peak_hz"].is_number() {
-            format!(
-                "Peak   {} Hz     {} dBFS",
-                metric(&v["peak_hz"]),
-                metric(&v["peak_dbfs"])
-            )
-        } else if v["summary"]["silent"] == true {
-            "Silence".to_owned()
-        } else {
-            "No distinct tonal peak".to_owned()
-        },
-        if ch == "stereo" { 1434 } else { 722 },
+        &format!("Spectrum · {} · {ch}", label(file)),
+        if ch == "stereo" { 1190 } else { 520 },
     );
     let nyq = num(&v["sample_rate"]) / 2.;
     let max = [&v["hold_dbfs"], &reference["dbfs"]]
@@ -409,7 +371,7 @@ pub fn spectrum(file: &Path, v: &Value, ch: &str, dest: &Path) -> Result<()> {
         .fold(f64::NEG_INFINITY, f64::max);
     let hi = spectrum_top(max);
     let y = Y {
-        top: 148.,
+        top: 48.,
         height: 423.,
         lo: hi - 120.,
         hi,
@@ -429,18 +391,6 @@ pub fn spectrum(file: &Path, v: &Value, ch: &str, dest: &Path) -> Result<()> {
                 label(source).chars().take(17).collect::<String>()
             ),
         );
-    }
-    for i in 0..=20 {
-        let d = y.lo + i as f64 * 6.;
-        fig.line(L, y.y(d), L + W, y.y(d), "#1b2837");
-    }
-    for i in 0..=44 {
-        let hz = 20. * 2f64.powf(i as f64 / 4.);
-        if hz >= nyq {
-            break;
-        }
-        let x = L + W * log_pos(hz, nyq);
-        fig.line(x, y.top, x, y.bottom(), "#1b2837");
     }
     fig.freq(y, nyq, true);
     y.grid(&mut fig, 10);
@@ -467,59 +417,7 @@ pub fn spectrum(file: &Path, v: &Value, ch: &str, dest: &Path) -> Result<()> {
         );
     }
     curve(&mut fig, y, array(&v["dbfs"]), AMBER, nyq, true, false);
-    peak_marks(&mut fig, y, v, nyq);
-    let biased = v["summary"]["window_bias_db"].is_number();
-    fig.text(
-        L,
-        641.,
-        &format!("Clip RMS   {} dBFS", metric(&v["summary"]["clip_rms_dbfs"])),
-        17,
-        if biased { ORANGE } else { INK },
-        "start",
-    );
-    fig.text(
-        L + W,
-        641.,
-        &format!(
-            "Hann   ·   {} windows   ·   {:.2} Hz per bin",
-            v["windows"],
-            num(&v["bin_hz"])
-        ),
-        16,
-        MUTED,
-        "end",
-    );
-    let a = &v["summary"];
-    fig.line(L, 657., L + W, 657., GRID);
-    for (x, title, key, units) in [
-        (0., "Hann RMS", "rms_dbfs", "dBFS"),
-        (280., "Centroid", "centroid_hz", "Hz"),
-        (575., "95% below", "rolloff_95_hz", "Hz"),
-    ] {
-        fig.text(L + x, 691., title, 17, MUTED, "start");
-        fig.text(
-            L + x + 107.,
-            691.,
-            &format!("{} {units}", metric(&a[key])),
-            18,
-            INK,
-            "start",
-        );
-    }
-    fig.text(
-        L + W,
-        691.,
-        if a["silent"] == true {
-            "Silence"
-        } else if biased {
-            "Check transients"
-        } else {
-            "No tilt"
-        },
-        16,
-        if biased { ORANGE } else { MUTED },
-        "end",
-    );
+    fig.text(L + W + 23., y.bottom() + 28., "Hz", 14, MUTED, "start");
     if ch == "stereo" {
         spatial::draw(&mut fig, v, nyq)?;
     }
@@ -541,15 +439,7 @@ fn range(values: &[Value], min_span: f64) -> (f64, f64) {
     )
 }
 pub fn response(file: &Path, v: &Value, ch: &str, dest: &Path) -> Result<()> {
-    let mut fig = Figure::new(
-        "Impulse response",
-        &format!("{}   ·   {}   ·   {}", label(file), ch, size_label(v)),
-        &format!(
-            "Capture  {:.1} ms",
-            1000. * num(&v["frames_used"]) / num(&v["sample_rate"])
-        ),
-        856,
-    );
+    let mut fig = Figure::new(&format!("Impulse response · {} · {ch}", label(file)), 695);
     let nyq = num(&v["sample_rate"]) / 2.;
     for (i, (key, title, color)) in [
         ("magnitude_db", "Magnitude   /   dB", AMBER),
@@ -561,55 +451,31 @@ pub fn response(file: &Path, v: &Value, ch: &str, dest: &Path) -> Result<()> {
     {
         let values = array(&v[key]);
         let (lo, hi) = if i == 1 {
-            (-180., 180.)
+            let extent = values
+                .iter()
+                .filter_map(Value::as_f64)
+                .map(f64::abs)
+                .fold(0., f64::max);
+            let span = [5., 15., 30., 60., 90., 180.]
+                .into_iter()
+                .find(|s| *s >= extent)
+                .unwrap_or(180.);
+            (-span, span)
         } else {
             range(values, if i == 0 { 6. } else { 2. })
         };
         let y = Y {
-            top: 144. + i as f64 * 222.,
+            top: 44. + i as f64 * 222.,
             height: 156.,
             lo,
             hi,
         };
         fig.chart_title(y, title);
-        let valid = values.iter().filter(|v| v.is_number()).count();
-        if valid < values.len() {
-            fig.text(
-                L + W,
-                y.top - 17.,
-                &format!(
-                    "{valid} of {} bins     ·     gaps at {}",
-                    values.len(),
-                    if i == 0 {
-                        "nulls"
-                    } else {
-                        "unsupported magnitudes"
-                    }
-                ),
-                16,
-                MUTED,
-                "end",
-            );
-        }
         fig.freq(y, nyq, i == 2);
         y.grid(&mut fig, 4);
         curve(&mut fig, y, values, color, nyq, false, i == 1);
     }
-    fig.text(L, 819., "Frequency   /   Hz", 17, INK, "start");
-    fig.text(
-        L + W,
-        819.,
-        if num(&v["latency_samples"]) >= num(&v["frames_used"]) {
-            "Reported latency exceeds this capture. Increase the FFT size."
-        } else if num(&v["latency_samples"]) > 0. {
-            "Spectral effect   ·   response depends on stimulus and frame alignment"
-        } else {
-            "Dual-mono impulse   ·   only linear time-invariant systems have a fixed response"
-        },
-        15,
-        MUTED,
-        "end",
-    );
+    fig.text(L + W + 23., 672., "Hz", 14, MUTED, "start");
     fig.finish(dest)
 }
 
@@ -630,225 +496,8 @@ fn heat(x: f64) -> [u8; 3] {
     let i = (f as usize).min(C.len() - 2);
     std::array::from_fn(|j| (C[i][j] + (C[i + 1][j] - C[i][j]) * (f - i as f64)).round() as u8)
 }
-pub fn spectrogram(
-    file: &Path,
-    v: &Value,
-    ch: &str,
-    dest: &Path,
-    signal: &[f32],
-    right: Option<&[f32]>,
-) -> Result<()> {
-    let rows = array(&v["dbfs"]);
-    let bins = num(&v["bins"]) as usize;
-    let nyq = num(&v["sample_rate"]) * 0.5;
-    let frames = signal.len();
-    let duration = frames as f64 / num(&v["sample_rate"]);
-    let mut fig = Figure::new(
-        "Spectrogram",
-        &format!("{}   ·   {}   ·   {}", label(file), ch, size_label(v)),
-        &format!(
-            "{} windows     {:.2} ms hop",
-            rows.len(),
-            1000. * num(&v["hop_seconds"])
-        ),
-        if v["unmeasured"].is_object() {
-            846
-        } else {
-            820
-        },
-    );
-    let (w, h) = (W as usize, 423usize);
-    let max_bin = rows
-        .iter()
-        .flat_map(array)
-        .filter_map(Value::as_f64)
-        .fold(f64::NEG_INFINITY, f64::max);
-    let ceiling = if !max_bin.is_finite() || (-45.0..=0.0).contains(&max_bin) {
-        0
-    } else {
-        (max_bin / 10.).ceil() as i32 * 10
-    };
-    let image = Heatmap {
-        top: 207.,
-        rows: h,
-        knee: 440.,
-        nyq,
-        ceiling,
-    };
-    let covered = frames - num(&v["unused_tail_frames"]) as usize;
-    let extent = (covered * w).div_ceil(frames).clamp(1, w);
-    let samples = |a: usize, b: usize| {
-        signal[a..b]
-            .iter()
-            .chain(right.map(|r| &r[a..b]).unwrap_or_default().iter())
-    };
-    let peak = samples(0, frames).fold(0f64, |m, x| m.max(x.abs() as f64));
-    let max = if peak > 0. { peak } else { 1. };
-    let mut mud = String::new();
-    for i in 0..w {
-        let a = frames * i / w;
-        let b = (frames * (i + 1) / w).max(a + 1);
-        let (min, maxi) = samples(a, b).fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &v| {
-            (lo.min(v), hi.max(v))
-        });
-        let _ = write!(
-            mud,
-            "M{} {:.1}V{:.1}",
-            L + i as f64 + 0.5,
-            146. - maxi as f64 * 36. / max - 0.5,
-            146. - min as f64 * 36. / max + 0.5
-        );
-    }
-    let _ = write!(
-        fig.0,
-        r#"<path d="{mud}" stroke="{CYAN}" stroke-width="1.1"/>"#
-    );
-    fig.text(L - 10., 126., "Peak", 14, MUTED, "end");
-    fig.text(
-        L - 10.,
-        148.,
-        &mud::lab::db(peak).map_or_else(|| "−∞".into(), |d| format!("{d:.2}")),
-        15,
-        CYAN,
-        "end",
-    );
-    fig.text(L - 10., 168., "dBFS", 14, MUTED, "end");
-    if num(&v["leading_frames"]) > 0. {
-        fig.text(
-            L + W,
-            84.,
-            "Edge windows use the available samples",
-            15,
-            MUTED,
-            "end",
-        );
-    }
-    // Assign every source bin and analysis window to at least one pixel.
-    // Display peak bin level, never the sum of different frequency bins.
-    let mut grid = vec![0u8; w * h];
-    let mut measured = vec![false; w];
-    let freq =
-        |b: f64| (h as f64 * image.freq(nyq * b.max(0.) / (bins - 1) as f64)).round() as usize;
-    let bands = (0..bins)
-        .map(|k| {
-            let a = freq(k as f64 - 0.5).min(h - 1);
-            let b = freq(k as f64 + 0.5).min(h).max(a + 1);
-            (h - b, h - a)
-        })
-        .collect::<Vec<_>>();
-    for (i, row) in rows.iter().enumerate() {
-        let boundary = |index: usize| {
-            if index == 0 {
-                return 0;
-            }
-            if index == rows.len() {
-                return extent;
-            }
-            let center = 0.5 * num(&v["window_frames"]) - num(&v["leading_frames"])
-                + (index as f64 - 0.5) * num(&v["hop"]);
-            (center * w as f64 / frames as f64).round() as usize
-        };
-        // Sparse STFTs have real holes. Do not assign a missed impulse to
-        // the nearest measured window.
-        let gap = num(&v["gap_frames"]) > 0.;
-        let hop = num(&v["hop"]) as usize;
-        let x0 = if gap {
-            (i * hop * w / frames).min(w - 1)
-        } else {
-            boundary(i).min(w - 1)
-        };
-        let x1 = if gap {
-            ((i * hop + num(&v["window_frames"]) as usize) * w)
-                .div_ceil(frames)
-                .min(w)
-        } else {
-            boundary(i + 1).max(x0 + 1).min(w)
-        };
-        measured[x0..x1].fill(true);
-        for (&(y1, y2), level) in bands.iter().zip(array(row)) {
-            // Digital zero has no finite decibel value. On an adaptive
-            // palette even −160 dBFS may be the brightest color.
-            let Some(db) = level.as_f64() else { continue };
-            let p = image.color(db);
-            if p == 0 {
-                continue;
-            }
-            for y in y1..y2 {
-                for cell in &mut grid[y * w + x0..y * w + x1] {
-                    *cell = (*cell).max(p);
-                }
-            }
-        }
-    }
-    image.draw(&mut fig, duration, grid.into_iter())?;
-    if v["unmeasured"].is_object() {
-        // Preserve the whole time axis. Never color a gap like measured silence.
-        fig.0.push_str(r##"<defs><pattern id="gap" patternUnits="userSpaceOnUse" width="6" height="6"><rect width="6" height="6" fill="#312c36"/><path d="M0 6L6 0" stroke="#856657" stroke-width="1"/></pattern></defs>"##);
-        let mut i = 0;
-        while i < w {
-            if measured[i] {
-                i += 1;
-                continue;
-            }
-            let start = i;
-            while i < w && !measured[i] {
-                i += 1;
-            }
-            let _ = write!(
-                fig.0,
-                r#"<rect x="{}" y="207" width="{}" height="{h}" fill="url(#gap)"/>"#,
-                L + start as f64,
-                i - start
-            );
-        }
-    }
-    for (i, (key, title, color)) in [
-        ("loudest", "Loudest", CYAN),
-        ("brightest", "Brightest", AMBER),
-        ("largest_change", "Largest change", ORANGE),
-    ]
-    .iter()
-    .enumerate()
-    {
-        if let Some(t) = v["summary"][key]["time_s"].as_f64() {
-            let x = L + W * t / duration;
-            let _ = write!(
-                fig.0,
-                r#"<path d="M{x:.2} 106V197" stroke="{color}" stroke-width="1.8"/><path d="M{x:.2} 204l-6 -9h12Z" fill="{color}"/>"#
-            );
-            trace_key(
-                &mut fig,
-                L + i as f64 * 350.,
-                701.,
-                color,
-                &format!("{title}   {t:.3} s"),
-            );
-        }
-    }
-    image.scale(&mut fig, 744.);
-    if let Some(unseen) = v.get("unmeasured") {
-        let peak = if let Some(db) = unseen["peak_dbfs"].as_f64() {
-            format!(
-                "   ·   peak {db:.2} dBFS at {:.6} s",
-                num(&unseen["peak_s"])
-            )
-        } else {
-            "   ·   silent".into()
-        };
-        fig.text(
-            L,
-            820.,
-            &format!(
-                "{} unmeasured frames   ·   {} per gap   ·   {} at end{peak}",
-                unseen["frames"], v["gap_frames"], v["unused_tail_frames"]
-            ),
-            16,
-            ORANGE,
-            "start",
-        );
-    }
-    fig.finish(dest)
-}
+mod spectrogram;
+pub use spectrogram::spectrogram;
 
 mod levels;
 pub use levels::waveform;
@@ -865,11 +514,6 @@ pub fn probe(file: &Path, v: &Value, dest: &Path) -> Result<()> {
         .map(num)
         .reduce(f64::min)
         .unwrap_or_else(|| num(&v["rate"]));
-    let subtitle = if rates.len() > 1 {
-        format!("{} sample rates", rates.len())
-    } else {
-        format!("{rate:.0} Hz")
-    };
     let n = 1 + rows
         .iter()
         .map(|r| num(&r["series"]) as usize)
@@ -882,19 +526,9 @@ pub fn probe(file: &Path, v: &Value, dest: &Path) -> Result<()> {
         n <= colors.len(),
         "overlay at most eight series (rates × levels × settings × windows) per figure, or omit --plot for the entire grid"
     );
-    let title = if v["together"] == true {
-        "Simultaneous tones"
-    } else {
-        "Single-tone passes"
-    };
     let mut fig = Figure::new(
-        "Measured gain",
-        &format!("{}   ·   {}   ·   {}", label(file), subtitle, title),
-        &format!(
-            "{} measurements    ·    {} samples aligned",
-            v["count"], v["latency_samples"]
-        ),
-        720 + 32 * n.div_ceil(2) as u32,
+        &format!("Measured gain · {}", label(file)),
+        546 + 32 * n.div_ceil(2) as u32,
     );
     let mut lo = -1f64;
     let mut hi = 1f64;
@@ -911,7 +545,7 @@ pub fn probe(file: &Path, v: &Value, dest: &Path) -> Result<()> {
     hi = step * (hi / step).ceil();
     for (i, ch) in ["left", "right"].into_iter().enumerate() {
         let y = Y {
-            top: 145. + 250. * i as f64,
+            top: 45. + 250. * i as f64,
             height: 190.,
             lo,
             hi,
@@ -952,15 +586,7 @@ pub fn probe(file: &Path, v: &Value, dest: &Path) -> Result<()> {
             }
         }
     }
-    fig.text(L, 655., "Frequency   /   Hz", 17, INK, "start");
-    fig.text(
-        L + W,
-        655.,
-        "Measured dots   ·   × unresolved   ·   lines guide the eye",
-        16,
-        MUTED,
-        "end",
-    );
+    fig.text(L + W + 23., 513., "Hz", 14, MUTED, "start");
     for (series, color) in colors.iter().take(n).enumerate() {
         if let Some(row) = rows.iter().find(|r| r["series"] == series) {
             let mut label = String::new();
@@ -989,7 +615,7 @@ pub fn probe(file: &Path, v: &Value, dest: &Path) -> Result<()> {
             trace_key(
                 &mut fig,
                 L + (series % 2) as f64 * 530.,
-                699. + (series / 2) as f64 * 32.,
+                551. + (series / 2) as f64 * 32.,
                 color,
                 &short,
             );
@@ -1011,36 +637,25 @@ pub fn decay(file: &Path, v: &Value, a: &Audio, dest: &Path) -> Result<()> {
         .max(1e-12);
     let total = num(&v["total_energy"]);
     let mut f = Figure::new(
-        "Echoes and decay",
-        &format!(
-            "{}    ·    {} Hz    ·    {:.3} s    ·    {} attacks",
-            label(file),
-            a.rate,
-            seconds,
-            v["event_count"]
-        ),
-        &v["regular_spacing_ms"].as_f64().map_or_else(
-            || "Captured stereo energy".to_owned(),
-            |x| format!("{x:.2} ms spacing"),
-        ),
-        if v["periods"].is_array() { 1490 } else { 770 },
+        &format!("Echoes and decay · {}", label(file)),
+        if v["periods"].is_array() { 1245 } else { 602 },
     );
     let levels = Y {
-        top: 146.,
+        top: 46.,
         height: 230.,
         lo: -96.,
         hi: 0.,
     };
     let tail = Y {
-        top: 456.,
+        top: 356.,
         height: 196.,
         lo: -96.,
         hi: 0.,
     };
-    f.chart_title(levels, "Peak level from strongest sample   /   dB");
+    f.chart_title(levels, "Relative peak   /   dB");
     trace_key(&mut f, 937., levels.top - 17., CYAN, "Left");
     trace_key(&mut f, 1032., levels.top - 17., AMBER, "Right");
-    f.chart_title(tail, "Remaining energy in capture   /   dB");
+    f.chart_title(tail, "Remaining energy   /   dB");
     for y in [levels, tail] {
         y.grid(&mut f, 6);
         f.time(y, seconds, true);
@@ -1103,24 +718,9 @@ pub fn decay(file: &Path, v: &Value, a: &Audio, dest: &Path) -> Result<()> {
             "middle",
         );
     }
-    let foot = if array(&v["warnings"]).is_empty() {
-        "Observed energy only    ·    No extrapolation beyond capture".to_owned()
-    } else {
-        array(&v["warnings"])
-            .iter()
-            .filter_map(|w| w.as_str())
-            .map(|s| s.replace('_', " "))
-            .take(3)
-            .collect::<Vec<_>>()
-            .join("    ·    ")
-    };
-    let y = if v["periods"].is_array() {
+    if v["periods"].is_array() {
         repeats::draw(&mut f, v, seconds);
-        1455.
-    } else {
-        732.
-    };
-    f.text(L, y, &foot, 17, MUTED, "start");
+    }
     f.finish(dest)
 }
 
@@ -1129,29 +729,13 @@ pub fn decay(file: &Path, v: &Value, a: &Audio, dest: &Path) -> Result<()> {
 pub fn sweep(file: &Path, v: &Value, dest: &Path) -> Result<()> {
     let a = array(&v["rows"]);
     let size = a.len();
-    let subtitle = if v["input_count"] == 1 {
-        format!(
-            "{}    ·    {} Hz    ·    {:.2} s per setting    ·    source order",
-            label(file),
-            v["rate"],
-            num(&v["frames"]) / num(&v["rate"])
-        )
-    } else {
-        format!(
-            "{}   ·   {} settings per input    ·    {} inputs in order",
-            label(file),
-            v["conditions"],
-            v["input_count"]
-        )
-    };
-    let worst = crate::experiments::worst_mono_text(&v["worst_mono"]);
-    let mut f = Figure::new(
-        "Parameter sweep",
-        &subtitle,
-        &format!("{size} trials    ·    {} clipped", v["clipped_settings"]),
-        if worst.is_some() { 985 } else { 950 },
-    );
+    let mut f = Figure::new(&format!("Parameter sweep · {}", label(file)), 815);
     let step = W / size as f64;
+    let show_names = a.iter().all(|r| {
+        r["settings"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty() && (s.chars().count() + 2) as f64 * 9. < step)
+    });
     let dx = |i: usize| L + step * (i as f64 + 0.5);
     for (j, (key, title, color)) in [
         ("lufs", "Integrated loudness   /   LUFS", CYAN),
@@ -1195,7 +779,7 @@ pub fn sweep(file: &Path, v: &Value, dest: &Path) -> Result<()> {
             }
         };
         let y = Y {
-            top: 139. + 190. * j as f64,
+            top: 39. + 190. * j as f64,
             height: 133.,
             lo,
             hi,
@@ -1252,7 +836,11 @@ pub fn sweep(file: &Path, v: &Value, dest: &Path) -> Result<()> {
                 f.text(
                     x,
                     y.bottom() + 26.,
-                    &format!("{}", i + 1),
+                    &if show_names {
+                        row["settings"].as_str().unwrap().to_string()
+                    } else {
+                        (i + 1).to_string()
+                    },
                     16,
                     MUTED,
                     "middle",
@@ -1260,61 +848,14 @@ pub fn sweep(file: &Path, v: &Value, dest: &Path) -> Result<()> {
                 labels = Some(x);
             }
         }
-        let b = &v["ranges"][key];
-        if b["min"].is_array() {
-            let describe = |which: &str| {
-                format!(
-                    "{:.2}  {}",
-                    num(&b[which][0]),
-                    b[which][1]
-                        .as_str()
-                        .unwrap_or("")
-                        .chars()
-                        .take(25)
-                        .collect::<String>()
-                )
-            };
-            f.text(
-                L + W,
-                y.top - 17.,
-                &format!("min {}     ·     max {}", describe("min"), describe("max")),
-                16,
-                MUTED,
-                "end",
-            );
-        }
     }
-    f.text(L, 917., "Setting number   /   row + 1", 17, INK, "start");
-    f.text(
-        L + W,
-        917.,
-        "Orange marks clipping or recovery    ·    × unavailable",
-        16,
-        MUTED,
-        "end",
+    if !show_names {
+        f.text(L, 793., "Setting", 16, MUTED, "start");
+    }
+    let _ = write!(
+        f.0,
+        r#"<path d="M954 787l6 6 -6 6 -6 -6Z" fill="none" stroke="{CYAN}" stroke-width="1.5"/>"#
     );
-    if let Some(worst) = worst {
-        f.text(
-            L,
-            951.,
-            &worst.chars().take(80).collect::<String>(),
-            16,
-            CYAN,
-            "start",
-        );
-        // Keep the key independent of font coverage in the rasterizer.
-        let _ = write!(
-            f.0,
-            r#"<path d="M893 940l6 6 -6 6 -6 -6Z" fill="none" stroke="{CYAN}" stroke-width="1.5"/>"#
-        );
-        f.text(
-            910.,
-            951.,
-            "Worst 100 ms     ∞  mono null",
-            16,
-            CYAN,
-            "start",
-        );
-    }
+    f.text(969., 798., "Worst 100 ms", 16, CYAN, "start");
     f.finish(dest)
 }

@@ -67,20 +67,13 @@ async def exercise(client, root, live, all_tools):
             assert meta == data["plot"]
             assert ".mud-" not in text["text"]
             if live:
-                assert meta["width"] == 1200
-                if short in ("audition", "compare"):
-                    height = 1176
-                    if args.get("window"):
-                        height += 64 + 32*len(args["window"])
-                    if args.get("bands"):
-                        height += 94 + 32*min(16,len(args["bands"])*len(args.get("window",[None])))
-                    assert meta["height"] == height, meta
-                elif short == "decay" and args.get("period_ms") is not None:
-                    assert meta["height"] == 1490, meta
-                elif short == "analyze":
-                    assert meta["height"] == 1136, meta
+                assert meta["width"] == 2400
+                heights = {"audition": 2096, "compare": 2096, "analyze": 1828, "spectrogram": 1360,
+                           "decay": 2490 if args.get("period_ms") is not None else 1204}
+                if short in heights:
+                    assert meta["height"] == heights[short], meta
                 else:
-                    assert 500 <= meta["height"] <= 1000, meta
+                    assert 1000 <= meta["height"] <= 2490, meta
             plots[short] = len(text["text"])
             assert plots[short] < 2048, (short, plots[short])
         elif short == "listen" or args.get("preview") == "audio":

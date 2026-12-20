@@ -60,8 +60,8 @@ def decode_png(block):
         if kind == b"IHDR":
             width, height, depth, color, comp, filt, interlace = struct.unpack(">IIBBBBB", data)
             assert (depth, comp, filt, interlace) == (8, 0, 0, 0)
-            assert 0 < width * height <= 4_194_304
-            channels = {2: 3, 6: 4}[color]
+            assert 0 < width * height <= 6_000_000
+            channels = {2: 3, 3: 1, 6: 4}[color]
         elif kind == b"IDAT":
             chunks.extend(data)
         pos = end + 4

@@ -2,7 +2,7 @@
 
 ## Audition
 
-Start with `mud audition FILE` (substitute the entry path). This runs a ten-second demo or `--input source.wav` and compensates declared processing latency. Each pass gets a new directory. Listen to `clip.wav` for dry then level-matched wet around the largest residual. Open `spectrum.png` for reference versus effect, stereo phase, coherence and mono loss, `time.png` for a stereo spectrogram with event markers, `levels.png` for both channels or `change.png` for continuous stereo Δ dB and a time–frequency map of B−A. `report.json` records measurements and settings. Use `--out` with a new or empty directory.
+Start with `mud audition FILE` (substitute the entry path). This runs a ten-second demo or `--input source.wav` and compensates declared processing latency. Each pass gets a new directory. Listen to `clip.wav` for dry then level-matched wet around the largest residual. Open `spectrum.png` for reference versus effect, stereo phase, coherence and mono loss, `time.png` for a multiresolution stereo spectrogram, `levels.png` for both channels or `change.png` for continuous stereo Δ dB and a time–frequency map of B−A. `report.json` records measurements and settings. Use `--out` with a new or empty directory.
 
 ## Loudness
 
@@ -53,6 +53,8 @@ With `spectrum --against`, a requested bin's `delta_db` is wet minus dry, null b
 `spectrum` and `spectrogram` accept `--channel stereo` to average power across both channels. The default is left. For phase issues, use `mud spectrum file.wav --channel stereo --hz 80,440,5000`. `rl_phase_deg` is R−L, `coherence` is magnitude squared. Low coherence makes phase hard to interpret. Coherence requires two non-overlapping windows with energy in both channels at that bin. `mono_loss_db` measures loss when listening to (L+R)/2. `mono_null` flags cancellation. Query `--fields stereo.worst_fold` for the worst bin above the signal gate.
 
 ## Spectrogram
+
+The default spectrogram and B−A images use frequency reassignment across multiple window sizes. Long windows separate bass notes. Short windows locate attacks. The color scale shows energy per display row in dBFS. Numeric output always uses a single Hann grid (1024 samples by default). Set `--fft` or `--hop` on `spectrogram` to plot that grid with peak pooling. Hatched areas have no measurement.
 
 Read a precise spot with `--fields points.0.time_s,points.0.hz,points.0.dbfs`. Spectrogram points are the nearest measured cells, in time then frequency order. Auto includes edge windows marked `partial`. Center time is `first_center_s + row × hop_seconds`. Explicit `--hop` requests full windows from sample zero. Keep the same grid across calls. Check `covered` and `unmeasured` for time gaps. `--page 80,10,3,8` gets 3 windows × 8 bins starting at row 80 and bin 10. Rows and bins are zero-based. Use `--fields dbfs,selection` for the exact rectangle and offsets. Selected fields seek to just those windows. Request `summary` or a plot to analyze the entire file. `analyze --at` returns local peak, RMS, correlation, width and trailing 400 ms LUFS over time. Use `--fields history.loudest_momentary` for the loudest window.
 

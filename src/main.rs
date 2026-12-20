@@ -258,8 +258,9 @@ enum Action {
     /// Time versus frequency bins
     Spectrogram {
         file: PathBuf,
-        #[arg(long, default_value_t = 1024)]
-        fft: usize,
+        /// Fixed FFT for both data and image. Default data uses 1024, image uses multiple scales.
+        #[arg(long)]
+        fft: Option<usize>,
         /// Window step in samples. Defaults to FFT/4, increased for long files
         #[arg(long)]
         hop: Option<usize>,
@@ -1002,9 +1003,14 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             channel: ch,
             plot,
         } => {
+            let adaptive = fft.is_none() && hop.is_none();
+            let fft = fft.unwrap_or(1024);
             let rows = display.time_rows(page.is_some());
             let detail = match (plot, page, rows.as_deref()) {
-                (Some(_), _, _) => lab::TimeDetail::Full,
+                (Some(_), _, _) if !adaptive || page.is_some() || display.needs("dbfs") => {
+                    lab::TimeDetail::Full
+                }
+                (Some(_), _, _) => lab::TimeDetail::Summary,
                 (_, Some(p), _) => lab::TimeDetail::Page(
                     *p,
                     if rows.is_some() {
@@ -1029,7 +1035,7 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             if plot.is_none() {
                 let mut reader = audio::Windows::open(file, ch)?;
                 let rate = reader.rate();
-                let mut v = lab::time_map_from(&mut reader, rate, *fft, query)?;
+                let mut v = lab::time_map_from(&mut reader, rate, fft, query)?;
                 v["channel"] = json!(ch);
                 v
             } else {
@@ -1039,12 +1045,11 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
                 } else {
                     (channel(&decoded, ch)?, None)
                 };
-                let v = lab::time_map(signal, right, decoded.rate, *fft, query)?;
+                let v = lab::time_map(signal, right, decoded.rate, fft, query)?;
                 let crop = page.map(|p| p.from_dense(&v)).transpose()?;
-                let mut result =
-                    with_plot(v, &[], file, ch, plot.as_deref(), |file, v, ch, path| {
-                        plots::spectrogram(file, v, ch, path, signal, right)
-                    })?;
+                let mut result = with_plot(v, &[], file, ch, plot.as_deref(), |_, v, _, path| {
+                    plots::spectrogram(v, path, signal, right, adaptive)
+                })?;
                 if let Some((selection, dbfs)) = crop {
                     result["selection"] = selection;
                     result["dbfs"] = dbfs;

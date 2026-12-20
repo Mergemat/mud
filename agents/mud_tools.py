@@ -80,7 +80,7 @@ SUMMARIES = {"probe", "sweep", "decay"}
 LAB_TOOLS = {"analyze", "compare", "spectrum", "spectrogram", "response", "harmonics"} | SUMMARIES
 LAB_OPTIONS = dict(
     plot=dict(type="boolean", default=False,
-              description="Attach the complete report as a PNG image. No workspace file is created."),
+              description="Attach the meter as a PNG image. No workspace file is created."),
     fields=dict(type="array", minItems=1, maxItems=24,
                 description='Exact result paths after paging, e.g. ["summary","dbfs.0"]. Use dots for nested fields.',
                 items=string("One dotted result path.", maxLength=160,
@@ -188,8 +188,8 @@ tool("spectrum", "Measure a spectrum", "Average and maximum hold per bin. Set hz
           fft=dict(FFT, default=4096), channel=dict(CHANNEL, enum=["left", "right", "stereo"]), hz=HZ, **BINS),
      ["path"], dict(hz=BIN_DATA, dbfs=BIN_DATA, hold_dbfs=BIN_DATA, reference="object", summary="object", stereo="object",
                    mono_loss_db=BIN_DATA, coherence=BIN_DATA, rl_phase_deg=BIN_DATA))
-tool("spectrogram", "Measure a spectrogram", "Get a dBFS page [window][bin], or supply at and hz for up to 64 time × frequency points. Check covered for gaps.",
-     dict(path=WAV, channel=dict(CHANNEL, enum=["left", "right", "stereo"]), fft=dict(FFT, default=1024), at=TIMES, hz=FREQUENCIES,
+tool("spectrogram", "Measure a spectrogram", "Plots use multiple resolutions unless fft or hop is explicit. Get a dBFS page [window][bin], or supply at and hz for up to 64 time × frequency points. Check covered for gaps.",
+     dict(path=WAV, channel=dict(CHANNEL, enum=["left", "right", "stereo"]), fft=FFT, at=TIMES, hz=FREQUENCIES,
           hop=integer("Complete windows starting at zero. Omit for automatic edge coverage.", 1, cli.MAX_FRAMES),
           start_window=integer("First time window, zero-based.", 0, cli.MAX_CELLS, 0),
           max_windows=integer("Maximum time windows to return.", 1, 12, 2), **BINS),
