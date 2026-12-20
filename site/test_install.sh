@@ -41,8 +41,7 @@ cd Glow
 test ! -e AGENTS.md
 test ! -e .agents
 cmp "$MUD_PREFIX/share/doc/mud/SKILL.md" "$root/skills/mud/SKILL.md"
-test ! -e "$site/agent.md"
-test ! -e "$site/SKILL.md"
+for page in "$site"/*.md; do test ! -e "$page"; done
 mud check Sound.mud
 mud find reverb | grep -q 'mud decay'
 mud render Sound.mud --signal impulse --seconds 1 --out room.wav

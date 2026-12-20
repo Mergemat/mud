@@ -54,7 +54,6 @@ def install(out, base):
             for f in bundle.files(mud_cli):
                 yield f.relative_to(mud_cli).as_posix(), *bundle.entry(f)
             yield VSIX, *bundle.entry(out/VSIX)
-            yield 'START.md', b'# MUD\n\nStart with share/doc/mud/SKILL.md. Run bin/mud doctor to check the toolchain.\n', False
         bundle.archive(folder/kit.name, items())
         (folder/kit.name).replace(kit)
     sha = hashlib.sha256(kit.read_bytes()).hexdigest()

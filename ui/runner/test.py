@@ -333,14 +333,13 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(info["tempo"], {"bpm": 96, "beatMs": 625, "hasTempo": True})
         self.assertEqual(result["values"]["gain"], -6)
 
-        # Previously emitted self-contained pages use a public receive method.
-        legacy = self.root / "legacy.html"
-        legacy.write_text("""<!doctype html><script>
+        missing = self.root / "missing-host.html"
+        missing.write_text("""<!doctype html><script>
           window.MUD = {params: [], values: {}, begin(){}, set(){}, end(){}, subscribe(){},
-            receive(frame) { this.last = [frame.bpm, frame.scope.length, frame.analysis.rate]; }};
+            receive() { throw Error("Unexpected public callback"); }};
         </script>""" + capture)
-        old = self.editor(page=legacy, script="return MUD.last;")
-        self.assertEqual(old["script"], [96, 256, 48000])
+        result = self.editor(page=missing, error="UI_BRIDGE")
+        self.assertIn("cannot replay host frames", str(result))
 
     def test_display_sample_clock_and_gaps(self):
         result = self.editor(script="""

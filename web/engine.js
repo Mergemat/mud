@@ -6,7 +6,7 @@ class MUDEngine {
     const wasm = new WebAssembly.Instance(module, {}).exports;
     wasm._initialize();
     wasm.prepare(rate);
-    wasm.setTempo?.(bpm);
+    wasm.setTempo(bpm);
     this.wasm = wasm;
     const memory = wasm.memory.buffer;
     this.size = wasm.blockSize();
@@ -18,7 +18,7 @@ class MUDEngine {
     this.step = 1 / Math.round(rate * 0.008);
     // Keep the dry path clocked while wet, even with no visible analyzer.
     // Otherwise an FFT processor jumps ahead by a window on bypass.
-    const latency = wasm.latencySamples?.() || 0;
+    const latency = wasm.latencySamples();
     this.delay = latency ? { head: 0, left: new Float32Array(latency), right: new Float32Array(latency) } : null;
     this.unpaired = latency;
     this.capture = spectrum;

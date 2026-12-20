@@ -42,8 +42,8 @@ def entry(file):
 
 def common():
     cli = DIST / "MUD"
-    guide = cli / "share/doc/mud"
-    for item in [cli / "bin/mud", *files(guide)]:
+    skill = cli / "share/doc/mud"
+    for item in [cli / "bin/mud", *files(skill)]:
         yield item.relative_to(cli).as_posix(), *entry(item)
     vsix = DIST / "mud-language-0.1.0.vsix"
     with zipfile.ZipFile(vsix) as archive:

@@ -10,7 +10,7 @@ The CLI lets an agent test the plugin as it builds. It can measure an impulse re
 
 > Use https://mud.omarov.sh/ to build a reverb plugin where I can draw a room and drag a sound source and a stereo mic pair around inside it. Calculate the reflections from the walls as I move them, let me automate the positions in my DAW and save rooms as presets. Deliver a tested VST3.
 
-The CLI installs the [MUD skill](skills/mud/SKILL.md). If your session is already open, read `~/.local/share/doc/mud/SKILL.md` directly.
+The CLI installs the [MUD skill](skills/mud/SKILL.md). If your session is already open, read `~/.agents/skills/mud/SKILL.md` directly.
 
 ## Download MUD
 
@@ -62,7 +62,7 @@ With stable Rust and a C++17 compiler, test a processor from the project root. T
 ./mud test tests/plugins/Drive.mud
 ```
 
-Edit manual topics in [skills/mud](skills/mud/). Run `cargo test --locked` for code changes.
+Edit the skill and its references in [skills/mud](skills/mud/). Run `cargo test --locked` for code changes.
 See the [language spec](docs/SPEC.md),
 [benchmark harness](docs/BENCH.md) and [site build](site/README.md).
 

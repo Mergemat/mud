@@ -18,16 +18,13 @@ and WebAssembly build require internet access. The Apple command line
 tools provide the C++ compiler. The editor extension is included as a
 VSIX. Use “Extensions: Install from VSIX” in Visual Studio Code.
 
-For a fresh plugin project, point an agent to `share/doc/mud/SKILL.md`
-and give it the sound you want. The command works from other directories.
-Start with `mud new MyEffect.mud`, then `mud test MyEffect.mud`.
-`mud audition MyEffect.mud` records the output and generates plots.
-Use a new name for each trial to keep earlier renders.
+The CLI includes the [MUD skill](share/doc/mud/SKILL.md) and its references.
+Create a project with `mud init MyEffect`. In the project directory, run
+`mud test Sound.mud` and `mud audition Sound.mud` to test and hear the effect.
 
 ## Open the complete kit
 
-The CLI archive contains the tools and guide. The full kit also includes
-the following files.
+The full kit also includes these files.
 
 - Open `Listen.html` in a browser to compare all five effects. Keep the
   adjacent audio file and folders together. Start at a low playback level.

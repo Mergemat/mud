@@ -1,4 +1,4 @@
-//! Publish the running executable and its embedded manual as one reversible update.
+//! Publish the running executable and its bundled skill as one reversible update.
 use crate::{
     find,
     toolchain::{checksum, sha},
@@ -87,7 +87,7 @@ pub fn install(prefix: Option<&Path>) -> Result<Value> {
         }
     }
     message.push_str(&format!("\nAgent skill {}", skill.display()));
-    Ok(json!({"message":message,"executable":exe,"manual":docs,"skill":skill}))
+    Ok(json!({"message":message,"executable":exe,"skill":skill}))
 }
 fn publish(prefix: &Path, binary: &Path) -> Result<()> {
     let docs = prefix.join("share/doc/mud");
@@ -160,8 +160,6 @@ fn publish(prefix: &Path, binary: &Path) -> Result<()> {
     fs::copy(binary, temp.join("mud"))?;
     let mut files = BTreeMap::from([("mud", checksum(&temp.join("mud"))?)]);
     for (name, body) in find::REFERENCES.iter().copied().chain([
-        ("README.md", include_str!("../skills/mud/README.md")),
-        ("index.md", include_str!("../skills/mud/index.md")),
         ("SKILL.md", include_str!("../skills/mud/SKILL.md")),
         ("LICENSE", include_str!("../LICENSE")),
     ]) {
@@ -268,6 +266,6 @@ mod tests {
             fs::read(prefix.join("bin/mud")).unwrap(),
             fs::read(good).unwrap()
         );
-        assert!(prefix.join("share/doc/mud/README.md").exists());
+        assert!(prefix.join("share/doc/mud/SKILL.md").exists());
     }
 }

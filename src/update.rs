@@ -93,7 +93,7 @@ fn apply(release: &Release, archive: &Path, prefix: &Path) -> Result<()> {
         String::from_utf8(reported.stdout)?.trim() == format!("mud {}", release.version),
         "Release version mismatch"
     );
-    // Let the new binary publish its own embedded manual, check receipts
+    // Let the new binary publish its own bundled skill, check receipts
     // under the installer lock and roll back if the self-check fails.
     command_output(
         Command::new(candidate)
@@ -127,7 +127,7 @@ pub fn run(check: bool) -> Result<Value> {
         fetch("MUD-CLI.zip", &path, 64 * 1024 * 1024)?;
         apply(&release, &path, prefix)?;
         format!(
-            "Installed MUD {latest} and its manual in {}",
+            "Installed MUD {latest} and its skill in {}",
             prefix.display()
         )
     } else {

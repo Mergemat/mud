@@ -27,7 +27,7 @@ test('public release routes return the matching GitHub assets directly',async t=
 test('only known downloads can reach the release server', async t=>{
   const fetch=t.mock.method(globalThis,'fetch',async()=>new Response('not found',{status:404}))
   const url=origin+'/api/release?file='
-  for(const name of ['unknown','agent.md','SKILL.md']){
+  for(const name of ['unknown','example.md']){
     assert.equal((await release(new Request(url+name))).status,404)
   }
   assert.ok(routes.every(route=>!new RegExp(route.src).test('/')))

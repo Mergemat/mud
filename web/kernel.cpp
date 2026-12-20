@@ -18,26 +18,14 @@ namespace {
 constexpr int capacity = 2048;
 float left[capacity], right[capacity];
 float parameters[MUD_PARAMS ? MUD_PARAMS : 1];
-
-// Preserve support for previously emitted sample processors.
-template <typename T>
-constexpr auto latency(int) -> decltype(T::latencySamples) { return T::latencySamples; }
-template <typename T>
-constexpr int latency(...) { return 0; }
-template <typename T>
-auto sendTempo(T& impl, double bpm, int) -> decltype(impl.setTempo(bpm, true)) {
-    impl.setTempo(bpm, bpm > 0);
-}
-template <typename T>
-void sendTempo(T&, double, ...) {}
 }
 
 #define EXPORT(name) extern "C" __attribute__((export_name(#name)))
 EXPORT(prepare) void prepare(double rate) { kernel.prepare(rate); }
-EXPORT(setTempo) void setTempo(double bpm) { sendTempo(kernel, bpm, 0); }
+EXPORT(setTempo) void setTempo(double bpm) { kernel.setTempo(bpm, bpm > 0); }
 EXPORT(reset) void reset() { kernel.reset(); }
 EXPORT(blockSize) int blockSize() { return capacity; }
-EXPORT(latencySamples) int latencySamples() { return latency<mud::Kernel>(0); }
+EXPORT(latencySamples) int latencySamples() { return mud::Kernel::latencySamples; }
 EXPORT(left) float* leftBuffer() { return left; }
 EXPORT(right) float* rightBuffer() { return right; }
 #ifdef MUD_OFFLINE_QUALITY

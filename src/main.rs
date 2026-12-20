@@ -114,7 +114,7 @@ enum Action {
     },
     /// Install native plugin build dependencies in the MUD cache
     Setup,
-    /// Update the installed CLI and manual from mud.omarov.sh (Apple Silicon)
+    /// Update the installed CLI and skill from mud.omarov.sh (Apple Silicon)
     Update {
         /// Compare versions and builds without changing the installation
         #[arg(long)]

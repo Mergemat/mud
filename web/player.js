@@ -585,8 +585,7 @@
       acceptDrop(editor);
       const strip = get('transport');
       if (strip) acceptDrop(strip.contentWindow);
-      // Previously emitted editor.html files carried the transport on MUD.
-      const adapter = editor[Symbol.for('mud.host')] ?? api;
+      const adapter = editor[Symbol.for('mud.host')];
       if (typeof adapter?.receive !== 'function' || typeof api?.subscribe !== 'function' ||
           api.params.length !== ids.length ||
           ids.some((id, i) => api.params[i].id !== id)) {

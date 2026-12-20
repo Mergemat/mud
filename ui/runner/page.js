@@ -176,9 +176,8 @@
         await paint();
         const capture = document.getElementById("mud-snapshot-audio");
         if (capture?.type === "application/json") {
-          // Older self-contained editors expose their host transport on MUD.
-          const host = window[Symbol.for("mud.host")] ?? mud;
-          if (typeof host.receive !== "function") throw new Error("This editor cannot replay host frames");
+          const host = window[Symbol.for("mud.host")];
+          if (typeof host?.receive !== "function") throw new Error("This editor cannot replay host frames");
           for (const packet of JSON.parse(capture.textContent)) {
             host.receive(packet);
             await new Promise(resolve => requestAnimationFrame(resolve));

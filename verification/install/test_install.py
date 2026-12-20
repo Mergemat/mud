@@ -73,20 +73,20 @@ class PortableInstall(unittest.TestCase):
                          success=success)
 
     def verify_layout(self):
-        guides = {p.name: p for p in (ROOT / "skills" / "mud").glob("*.md")}
-        guides["LICENSE"] = ROOT / "LICENSE"
-        self.assertTrue({"README.md", "SKILL.md"}.issubset(guides))
+        skill_files = {p.name: p for p in (ROOT / "skills" / "mud").glob("*.md")}
+        skill_files["LICENSE"] = ROOT / "LICENSE"
+        self.assertIn("SKILL.md", skill_files)
         expected = {self.exe, self.exe.parent, self.docs, self.docs.parent, self.docs.parent.parent,
-                    self.docs / MARKER, *(self.docs / name for name in guides)}
+                    self.docs / MARKER, *(self.docs / name for name in skill_files)}
         self.assertEqual(set(self.prefix.rglob("*")), expected)
         self.assertFalse(any(p.is_symlink() for p in expected))
         self.assertTrue(os.access(self.exe, os.X_OK))
         self.assertEqual(digest(self.exe), digest(BUILT))
         self.assertFalse(self.exe.samefile(BUILT))
         manifest = json.loads((self.docs / MARKER).read_text())
-        self.assertEqual(set(manifest), {"mud", *guides})
+        self.assertEqual(set(manifest), {"mud", *skill_files})
         self.assertEqual(manifest["mud"], digest(self.exe))
-        for name, source in guides.items():
+        for name, source in skill_files.items():
             self.assertEqual(manifest[name], digest(source))
             self.assertEqual(digest(self.docs / name), digest(source))
         for path in expected:
@@ -105,13 +105,13 @@ class PortableInstall(unittest.TestCase):
         self.verify_layout()
 
     def test_upgrade_retains_unrelated_prefix_files(self):
-        # A legitimate earlier receipt describes different bytes and an old guide.
+        # A legitimate earlier receipt describes different bytes and an old skill.
         self.exe.parent.mkdir(parents=True)
         self.docs.mkdir(parents=True)
         self.exe.write_text("previous release")
         self.exe.chmod(0o755)
         old = self.docs / "previous.md"
-        old.write_text("previous guide")
+        old.write_text("previous skill")
         (self.docs / MARKER).write_text(json.dumps({"mud": digest(self.exe), old.name: digest(old)}))
         neighbors = (self.exe.with_name("other"), self.docs.with_name("notes.md"))
         for neighbor in neighbors:
@@ -119,14 +119,14 @@ class PortableInstall(unittest.TestCase):
         self.install()
         self.assertEqual(digest(self.exe), digest(BUILT))
         self.assertFalse(old.exists())
-        self.assertEqual(digest(self.docs / "README.md"), digest(ROOT / "skills/mud/README.md"))
+        self.assertEqual(digest(self.docs / "SKILL.md"), digest(ROOT / "skills/mud/SKILL.md"))
         for neighbor in neighbors:
             self.assertEqual(neighbor.read_text(), "leave untouched")
 
     def test_init_with_the_executable_alone(self):
         self.install()
         # An author may receive only the CLI and start outside any checkout.
-        self.prefix.joinpath("share").rename(self.root / "manual")
+        self.prefix.joinpath("share").rename(self.root / "skill")
         report = json.loads(self.call("mud", "init", "--json"))
         self.assertEqual(report["source"], "Sound.mud")
         self.assertFalse((self.workspace / "AGENTS.md").exists())
@@ -179,9 +179,9 @@ class PortableInstall(unittest.TestCase):
         self.exe.write_text("owned by someone else")
         self.expect_refusal()
 
-    def test_guide_collision(self):
+    def test_skill_collision(self):
         self.docs.mkdir(parents=True)
-        (self.docs / "README.md").write_text("owned by someone else")
+        (self.docs / "SKILL.md").write_text("owned by someone else")
         self.expect_refusal()
 
     def test_modified_executable(self):
@@ -189,17 +189,17 @@ class PortableInstall(unittest.TestCase):
         self.exe.write_bytes(b"local replacement")
         self.expect_refusal()
 
-    def test_modified_guide(self):
+    def test_modified_skill(self):
         self.install()
-        (self.docs / "README.md").write_text("my own notes")
+        (self.docs / "SKILL.md").write_text("my own notes")
         self.expect_refusal()
 
-    def test_extra_file_in_guide(self):
+    def test_extra_file_in_skill(self):
         self.install()
         (self.docs / "notes.txt").write_text("private notes")
         self.expect_refusal()
 
-    def test_new_release_guide_name_conflicts_with_unmanaged_file(self):
+    def test_new_release_skill_name_conflicts_with_unmanaged_file(self):
         self.install()
         # The old release didn't ship spectral.md, but the user created it.
         marker = self.docs / MARKER
@@ -227,7 +227,7 @@ class PortableInstall(unittest.TestCase):
 
     def test_symlinked_receipt_or_managed_file(self):
         self.install()
-        for path in (self.docs / MARKER, self.docs / "README.md", self.exe):
+        for path in (self.docs / MARKER, self.docs / "SKILL.md", self.exe):
             with self.subTest(path=path.name):
                 detached = self.root / path.name
                 path.rename(detached)
@@ -250,15 +250,14 @@ class PortableInstall(unittest.TestCase):
                 finally:
                     shutil.rmtree(self.prefix)
 
-    def test_legacy_customizations_survive(self):
-        legacy = self.prefix / "lib/mud"
-        legacy.mkdir(parents=True)
-        (legacy / MARKER).touch()
-        (legacy / "mud").write_text("modified executable")
-        (legacy / "my-notes.md").write_text("private notes")
-        self.exe.parent.mkdir()
-        self.exe.symlink_to("../lib/mud/mud")
-        self.expect_refusal()
+    def test_user_install_registers_the_bundled_skill(self):
+        for _ in range(2):
+            report = json.loads(self.call(BUILT, "self-install", "--json", "--full"))
+            skill = self.home / ".agents/skills/mud/SKILL.md"
+            self.assertEqual(Path(report["skill"]), skill)
+            self.assertEqual(digest(skill), digest(ROOT / "skills/mud/SKILL.md"))
+            self.assertEqual({f.name for f in skill.parent.glob("*.md")},
+                             {f.name for f in (ROOT / "skills/mud").glob("*.md")})
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

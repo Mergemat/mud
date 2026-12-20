@@ -98,10 +98,7 @@ jobs:
           RUSTFLAGS="--remap-path-prefix=$HOME=/build --remap-path-prefix=$PWD=/mud -C strip=symbols" cargo +stable build --release --locked
           codesign --verify --strict target/release/mud
           version=$(target/release/mud --version | cut -d' ' -f2)
-          if [[ $GITHUB_REF == refs/tags/* ]]; then
-            [[ $GITHUB_REF_NAME == "v$version" ]] || { echo "Expected tag v$version"; exit 1; }
-          fi
-          echo "MUD_VERSION=$version" >> "$GITHUB_ENV"
+          [[ $GITHUB_REF_NAME == "v$version" ]] || { echo "Expected tag v$version"; exit 1; }
       - name: Package VS Code extension
         working-directory: editors/vscode
         run: |
@@ -114,15 +111,9 @@ jobs:
           sh site/test_install.sh dist/local
       - name: Collect tested downloads
         run: |
-          if [[ $GITHUB_REF == refs/tags/* ]]; then
-            python3 site/build.py --kit-only --out dist/release \
-              --url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$MUD_VERSION"
-            cmp dist/local/MUD-CLI.zip dist/release/MUD-CLI.zip
-          else
-            # Branch binaries have no public release URL, even when the version matches.
-            mkdir dist/release
-            cp dist/local/MUD-CLI.zip dist/local/*.vsix dist/release/
-          fi
+          python3 site/build.py --kit-only --out dist/release \
+            --url "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
+          cmp dist/local/MUD-CLI.zip dist/release/MUD-CLI.zip
           cd dist/release
           shasum -a 256 * > SHA256SUMS
       - uses: actions/upload-artifact@v4

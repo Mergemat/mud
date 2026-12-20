@@ -1,5 +1,3 @@
-// MUD 0.2.0 expects a direct response from mud.omarov.sh. Follow GitHub's
-// asset redirects here, without forwarding any visitor headers or cookies.
 export const config = { runtime: 'edge' }
 
 const types = new Map([

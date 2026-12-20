@@ -6,26 +6,6 @@ const { pathToFileURL } = require('node:url');
 const [driver, temp] = process.argv.slice(2);
 const playwright = require(driver);
 
-// A standalone editor using the former transport shape, paired with today's
-// player and the actual Trim WebAssembly kernel. No modern adapter is present.
-function legacyEditor() {
-  const page = fs.readFileSync(path.join(temp, 'Trim.html'), 'utf8');
-  const fixture = `<!doctype html><script>
-    const handlers = new Set();
-    let state = {values: {trim: 0}, peak: [0,0], scope: []};
-    window.MUD = {
-      params: [{id: 'trim'}], values: state.values, spectrumActive: true,
-      subscribe(fn) { handlers.add(fn); fn(state); return () => handlers.delete(fn); },
-      receive(packet) {
-        state = {...state, ...packet};
-        for (const fn of handlers) fn(state);
-      }
-    };
-  </script>`;
-  const html = fixture.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-  fs.writeFileSync(path.join(temp, 'Legacy.html'), page.replace(/srcdoc="[^"]*"/, 'srcdoc="' + html + '"'));
-}
-
 function instrument() {
   if (window !== top) return;
   const state = window.testAudio = { outputs: 0, frames: 0, peak: 0 };
@@ -91,28 +71,23 @@ async function test(browserName) {
       await page.goto(pathToFileURL(path.join(temp, name + '.html')).href);
       assert.equal(await play.isEnabled(), true, await page.locator('#status').textContent());
       assert.equal(await page.evaluate(() => testAudio.outputs), 0, 'autoplay');
-      await page.evaluate(legacy => {
+      await page.evaluate(() => {
         const editor = document.getElementById('editor').contentWindow;
         if (window.MUD !== editor.MUD) throw Error('separate bridge');
         const host = Object.getOwnPropertyDescriptor(editor, Symbol.for('mud.host'));
-        if (legacy) {
-          if (host || typeof MUD.receive !== 'function') throw Error('wrong legacy fixture');
-        } else {
-          const keys = ['name','params','values','native','tempo','drag','begin','set','end','subscribe','onAudio','onSpectrum',
-            'ready','capture','validate','apply','session','onEdit'];
-          if (Reflect.ownKeys(MUD).sort().join() !== keys.sort().join() || MUD.native || !Object.isFrozen(MUD))
-            throw Error('unexpected MUD API');
-          if (!host || host.enumerable || host.writable || host.configurable || !Object.isFrozen(host.value))
-            throw Error('unexpected host adapter');
-          testAudio.host = host.value;
-        }
-        MUD.subscribe(({ peak, scope, tempo, analysis }) => {
+        const keys = ['name','params','values','native','tempo','drag','begin','set','end','subscribe','onAudio','onSpectrum',
+          'ready','capture','validate','apply','session','onEdit'];
+        if (Reflect.ownKeys(MUD).sort().join() !== keys.sort().join() || MUD.native || !Object.isFrozen(MUD))
+          throw Error('unexpected MUD API');
+        if (!host || host.enumerable || host.writable || host.configurable || !Object.isFrozen(host.value))
+          throw Error('unexpected host adapter');
+        testAudio.host = host.value;
+        MUD.subscribe(({ peak, scope, tempo }) => {
           testAudio.tempo = tempo;
-          if (legacy) testAudio.legacy = analysis?.data?.length ?? null;
           testAudio.peak = Math.max(...peak);
           if (peak.length === 2 && scope.length === 256 && scope.some(v => v !== 0)) ++testAudio.frames;
         });
-      }, name === 'Legacy');
+      });
     };
     const start = async (mode = 'worklet') => {
       await button('Play').press('Space');
@@ -177,12 +152,6 @@ async function test(browserName) {
     await start();
     assert.equal(await page.evaluate(() => testAudio.tempo === MUD.tempo), true);
     await pause();
-
-    await open('Legacy');
-    await start();
-    await page.waitForFunction(() => testAudio.legacy === 4 * 4096);
-    await pause();
-    assert.equal(await page.evaluate(() => testAudio.legacy), null);
 
     await open('Trim');
     // The default editor closes a cancelled drag so host automation resumes.
@@ -506,12 +475,11 @@ async function test(browserName) {
     assert.deepEqual(errors, []);
     assert.deepEqual(requests, []);
     console.log(JSON.stringify({ browser: browserName, version: browser.version(), worklet: true,
-      compatibility: true, legacyEditor: true, pointerCancel: true, tempo: true,
+      compatibility: true, pointerCancel: true, tempo: true,
       spectrum, rates, networkRequests: requests.length, errors: errors.length }));
   } finally { await browser.close(); }
 }
 
 (async () => {
-  legacyEditor();
   for (const name of ['chromium', 'webkit']) await test(name);
 })().catch(error => { console.error(error); process.exitCode = 1; });
