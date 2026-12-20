@@ -35,7 +35,7 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --prefix editors/vscode --ignore-scripts && npm test --prefix editors/vscode
-      - run: npm ci --prefix site --ignore-scripts && cd site && npx --no-install tsc --noEmit
+      - run: npm ci --prefix site --ignore-scripts && npm run check --prefix site
       - run: node --test site/release.test.mjs
 
   desktop:

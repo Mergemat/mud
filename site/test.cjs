@@ -45,10 +45,10 @@ async function run(engine) {
     const settled=()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
     const section=async selector => {
       await page.locator(selector).evaluate(el=>el.scrollIntoView({behavior:'instant'}));
-      if (selector==='#meters') await page.waitForSelector('#meters.sharp');
+      if (selector==='#meters') await page.waitForSelector('#meters .instrument.sharp');
     };
     async function checkToolbar(){
-      const bounds=()=>page.evaluate(()=>['#top','#plugins','#meters','#install'].map(sel=>{
+      const bounds=()=>page.evaluate(()=>['#top','#plugins','#inside','#meters','#install'].map(sel=>{
         const r=document.querySelector(sel).getBoundingClientRect();
         return [r.top,r.height];
       }));
@@ -138,6 +138,10 @@ async function run(engine) {
           await cold.locator('.capture').nth(1).click()
           await cold.locator('dialog .poster.JustGrain').waitFor()
           await cold.keyboard.press('Escape')
+          await cold.getByRole('button',{name:'Next feature'}).click()
+          await cold.waitForFunction(()=>document.querySelector('#features').scrollLeft>50)
+          await cold.getByRole('button',{name:'Previous feature'}).click()
+          await cold.waitForFunction(()=>document.querySelector('#features').scrollLeft<2)
           const crops=new Set()
           for(const tab of await cold.locator('.meters button').all()){
             await tab.click()
@@ -147,7 +151,7 @@ async function run(engine) {
             assert.ok(stats.channels.some(v=>v.stdev>8),'Empty plot '+await tab.textContent())
           }
           assert.equal(crops.size,6)
-          assert.equal(await cold.locator('#meters.sharp').count(),0)
+          assert.equal(await cold.locator('#meters .instrument.sharp').count(),0)
         }
         console.log(engine,'All sections and controls with all external resources blocked OK')
       } finally {await cold.close()}
@@ -240,6 +244,17 @@ async function run(engine) {
     };
     for(const [i,name] of ['C60','JustGrain','PitchPlease'].entries())await preview(i,name);
     await checkToolbar();
+    await section('#inside');
+    const rail=page.locator('#features');
+    const next=page.getByRole('button',{name:'Next feature'});
+    const prev=page.getByRole('button',{name:'Previous feature'});
+    assert.equal(await rail.locator('a').count(),5);
+    assert.ok(await prev.isDisabled());
+    await next.click();
+    await page.waitForFunction(()=>document.querySelector('#features').scrollLeft>50);
+    await prev.click();
+    await page.waitForFunction(()=>document.querySelector('#features').scrollLeft<2);
+    await shot('inside');
     await section('#meters');
     assert.equal(media.filter(url=>url.endsWith('/meters.webp')).length,1);
     await shot('meters');
@@ -284,6 +299,9 @@ async function run(engine) {
       }
       await fits();
       await checkToolbar();
+      await section('#inside');
+      assert.ok(await rail.locator('pre').evaluateAll(els=>els.every(el=>el.scrollWidth<=el.clientWidth+1)));
+      if(width===390)await shot('phone-inside');
       await section('#meters');
       if (width===390) await shot('phone-meters');
       for (const option of await page.locator('.meters button').all()){

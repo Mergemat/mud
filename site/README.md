@@ -1,14 +1,21 @@
 # MUD website
 
-Vite pre-renders the [homepage](pages/Home.tsx) with the installer, three native plugin previews and six
-audio measurements. The site serves setup instructions to agents requesting
-`text/markdown` at the root URL. The agent entry point is `SKILL.md`.
+Astro builds the [homepage](pages/index.astro) as static HTML. The copy buttons, plugin
+previews, feature carousel and analyzer are React islands. The analyzer hydrates as
+it approaches the viewport. Three.js supplies geometry for the WebGL scenes, which
+run independently of React. The root URL also serves setup instructions to agents
+requesting `text/markdown`. The agent entry point is `SKILL.md`.
 
-React renders the page during the Vite build. Three.js supplies the geometry and transforms for the inline WebGL renderer. The HTML also contains the controls, three editor captures and all six analyzer previews. Higher resolution images replace previews after decoding. Hover-capable devices preload paused clips unless reduced motion or data saving is enabled. Only the hovered editor plays.
+The [build script](build.mjs) prepares the media and runs Astro in `site/out/astro`
+to keep the downloads in the destination intact. The [offline packaging step](offline.mjs)
+embeds the island modules using an import map so the controls work over `file://`.
+The page includes small AVIF previews of all three editors and six plots. Larger images
+replace them after decoding. Hover-capable devices preload paused clips unless reduced
+motion or data saving is enabled. Only the hovered editor plays.
 
 ## Build locally
 
-Use an Apple Silicon Mac with Apple's Command Line Tools, Rust, Node.js 22+
+Use an Apple Silicon Mac with Apple's Command Line Tools, Rust, Node.js 22.23.4+
 and Python 3.10 or newer. Run from the repository root. The first web build downloads the
 [pinned WASI toolchain](../src/toolchain.rs). The release archive checks the
 binary for local build paths, so keep the Rust path remapping flags.
@@ -31,13 +38,14 @@ open dist/site/index.html
 Set `LOW_FIDELITY_DIR` to use an existing plugin checkout elsewhere. The website build renders the editors and measures the audio from this checkout.
 
 After the first build, start the live site with `npm --prefix site run dev` at
-`http://127.0.0.1:5173/`. Vite reloads the source while serving the recordings,
+`http://127.0.0.1:5173/`. Astro reloads the source while serving the recordings,
 measurements and download archives from `dist/site`. The plugin strip links to
 each project folder on [GitHub](https://github.com/Mergemat/low-fidelity).
 
 For a UI-only rebuild after running the site builder, run `npm --prefix site run build`.
-This reuses the measurements and native captures in `site/out`. Run the full build for
-a release or whenever the CLI, CSS, artwork or project examples change.
+This reuses the measurements and native captures in `site/out`. Use `npm --prefix site run check` to check Astro and TypeScript without the
+native captures. Run the full build for a release or whenever the CLI, artwork
+or project examples change.
 
 The build records native previews with `mud rehearse` and generates plots from the CLI. Install FFmpeg with libx264 or set `FFMPEG` to its path.
 Publish from a fresh directory to exclude stale files.

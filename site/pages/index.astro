@@ -1,0 +1,125 @@
+---
+import { readFileSync } from 'node:fs'
+import { studioData } from '../components/scene'
+import { Terminal } from '../components/Shared'
+import { Inside } from '../components/Inside'
+import { Showcase } from '../components/Showcase'
+import { Lab } from '../components/Lab'
+import css from '../style.css?raw'
+
+const { curl, meters } = JSON.parse(readFileSync('out/index.json', 'utf8'))
+const previews = readFileSync('out/previews.css', 'utf8')
+const canonical = Astro.site!.href
+const title='MUD — Build VST3 and AU audio plugins with AI agents'
+const description='Create native synths and effects with your coding agent. MUD lets you design GPU-powered editors, audition real recordings and test your DSP without a DAW.'
+const image=canonical+'mud-social.jpg'
+const imageAlt='MUD in 3D lettering on yellow. Build the audio plugin you wish existed.'
+const schema = {
+    '@context':'https://schema.org', '@type':'SoftwareSourceCode',
+    name:'MUD', url:canonical, image, description,
+    codeRepository:'https://github.com/Mergemat/mud',
+    license:'https://github.com/Mergemat/mud/blob/main/LICENSE',
+    programmingLanguage:['Rust','C++'],
+    targetProduct:{
+      '@type':'SoftwareApplication', name:'MUD', applicationCategory:'DeveloperApplication',
+      operatingSystem:'macOS', downloadUrl:canonical+'MUD-CLI.zip',
+      isAccessibleForFree:true
+    }
+}
+---
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="theme-color" content="#fed325" />
+  <title>{title}</title>
+  <meta name="description" content={description}/>
+  <link rel="canonical" href={canonical}/>
+  <meta name="robots" content="max-image-preview:large"/>
+  <meta property="og:type" content="website"/>
+  <meta property="og:site_name" content="MUD"/>
+  <meta property="og:url" content={canonical}/>
+  <meta property="og:title" content={title}/>
+  <meta property="og:description" content={description}/>
+  <meta property="og:image" content={image}/>
+  <meta property="og:image:width" content="1200"/>
+  <meta property="og:image:height" content="630"/>
+  <meta property="og:image:alt" content={imageAlt}/>
+  <meta name="twitter:card" content="summary_large_image"/>
+  <meta name="twitter:title" content={title}/>
+  <meta name="twitter:description" content={description}/>
+  <meta name="twitter:image" content={image}/>
+  <meta name="twitter:image:alt" content={imageAlt}/>
+  <script is:inline type="application/ld+json" set:html={JSON.stringify(schema)} />
+  <link rel="alternate" type="text/markdown" href="agent.md" title="MUD agent setup" />
+  <link rel="icon" href="mark.svg" />
+  <style is:inline set:html={css} />
+  <script is:inline>
+    (() => {
+      let w=0, h=0
+      function measure(){
+        if (innerWidth===w && Math.abs(innerHeight-h)<140) return
+        w=innerWidth
+        h=innerHeight
+        document.documentElement.style.setProperty('--fold',h+'px')
+      }
+      measure()
+      addEventListener('resize',measure)
+    })()
+  </script>
+  <script>
+    import { studio } from '../components/studio'
+    function start() {
+      const stop = studio(JSON.parse(document.getElementById('scene')!.textContent!))
+      if (import.meta.hot) import.meta.hot.dispose(stop)
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true })
+    else start()
+  </script>
+</head>
+<body>
+<main>
+  <section id="top" aria-labelledby="headline">
+    <div class="hero">
+      <div class="sculpture" role="img" aria-label="MUD">
+        <canvas aria-hidden="true" />
+        <span>MUD</span>
+      </div>
+      <h1 id="headline">Build the audio plugin you wish existed.</h1>
+      <Terminal client:load command={curl} />
+    </div>
+  </section>
+  <script is:inline type="application/json" id="scene" set:html={studioData()} />
+  <style is:inline set:html={previews} />
+  <section id="plugins" aria-labelledby="projects-title">
+    <div class="studio-title">
+      <canvas data-prop="leads" aria-hidden="true"/>
+      <h2 id="projects-title" aria-label="Made with MUD">
+        Made with<br/>
+        <s aria-hidden="true">love<svg viewBox="0 0 180 75">
+          <path d="M4 62Q54 39 171 7C178 5 181 11 173 13Q90 37 10 70Q1 71 4 62Z"/>
+          <path d="M12 11Q65 20 165 57Q180 65 168 67Q64 30 8 21Q1 18 12 11Z"/>
+        </svg></s> <span class="mud-type">MUD<canvas aria-hidden="true"/></span>
+      </h2>
+    </div>
+    <Showcase client:load />
+  </section>
+  <Inside client:load />
+  <section id="meters" aria-labelledby="meters-title">
+    <canvas data-prop="coils" aria-hidden="true" />
+    <div class="lab">
+      <h2 id="meters-title">Your agent can measure what changed.</h2>
+      <Lab client:visible={{ rootMargin: '720px' }} meters={meters} />
+    </div>
+  </section>
+  <section id="install" aria-labelledby="get-title">
+    <div class="headset">
+      <canvas data-prop="phones" aria-hidden="true"/>
+      <h2 id="get-title"><a class="github" href="https://github.com/Mergemat/mud" title="MUD on GitHub">Get<br/>MUD</a></h2>
+    </div>
+    <Terminal client:load command={curl} />
+  </section>
+</main>
+</body>
+</html>

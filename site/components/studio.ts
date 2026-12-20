@@ -168,7 +168,7 @@ export function studio(data:Studio){
     delete c.dataset.ready
     paint(c)
   }
-  const seen=new Set<HTMLCanvasElement>()
+  const canvases=document.querySelectorAll<HTMLCanvasElement>('canvas[data-prop]')
   // Warm offscreen programs after the hero paints. On a deep link,
   // prioritize the visible section and prepare the others one per frame.
   const pending=new Set<HTMLCanvasElement>()
@@ -188,27 +188,18 @@ export function studio(data:Studio){
     if(next)start(next)
     if(pending.size)frame=requestAnimationFrame(warm)
   }
-  function attach(){
-    for(const c of document.querySelectorAll<HTMLCanvasElement>('canvas[data-prop]')){
-      if(seen.has(c))continue
-      seen.add(c)
-      c.addEventListener('webglcontextrestored',restore)
-      const rect=c.getBoundingClientRect()
-      if((rect.bottom>0&&rect.top<innerHeight)||c.closest('section')?.matches(':target'))start(c)
-      else pending.add(c)
-    }
-    if(pending.size&&!frame)frame=requestAnimationFrame(()=>{frame=requestAnimationFrame(warm)})
-    if(document.querySelector('[data-prop=phones]'))parser.disconnect()
+  for(const c of canvases){
+    c.addEventListener('webglcontextrestored',restore)
+    const rect=c.getBoundingClientRect()
+    if((rect.bottom>0&&rect.top<innerHeight)||c.closest('section')?.matches(':target'))start(c)
+    else pending.add(c)
   }
-  const parser=new MutationObserver(attach)
-  parser.observe(document,{childList:true,subtree:true})
-  attach()
+  if(pending.size)frame=requestAnimationFrame(()=>{frame=requestAnimationFrame(warm)})
   return ()=>{
-    parser.disconnect()
     cancelAnimationFrame(frame)
     stopTitle?.()
     resize.disconnect()
-    seen.forEach(c=>c.removeEventListener('webglcontextrestored',restore))
+    canvases.forEach(c=>c.removeEventListener('webglcontextrestored',restore))
     renders.forEach(r=>r.dispose())
   }
 }
