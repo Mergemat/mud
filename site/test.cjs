@@ -64,16 +64,12 @@ async function run(engine) {
     await page.click('[data-copy=curl]');
     await page.waitForFunction(()=>/Copied|Selected/.test(document.querySelector('[data-copy=curl]').textContent));
     await section('#why');
-    await page.locator('.plugins img').evaluateAll(images=>Promise.all(images.filter(img=>img.x<innerWidth).map(img=>img.decode())));
-    await shot('gallery');
+    await page.locator('.showcase img').evaluate(img=>img.decode());
+    assert.match(await page.getAttribute('.showcase','href'),/examples\/Silt\.mud$/);
+    assert.equal(await page.locator('a[href*="docs.html"]').count(),0);
+    assert.equal(await page.getAttribute('nav .btn','href'),'MUD-CLI.zip');
+    await shot('silt');
     await checkToolbar();
-    const projects=page.locator('.plugins a');
-    assert.equal(await projects.count(),5);
-    for(const project of await projects.all()){
-      await project.scrollIntoViewIfNeeded();
-      await project.locator('img').evaluate(img=>img.decode());
-      assert.ok((await project.getAttribute('href')).endsWith('.mud'));
-    }
     await section('#meters');
     await shot('meters');
     await checkToolbar();
@@ -84,6 +80,17 @@ async function run(engine) {
       assert.equal(await page.getAttribute('figure:visible','id'),await option.getAttribute('aria-controls'));
       await page.locator('figure:visible img').evaluate(el=>el.decode());
       assert.equal(await page.getAttribute('figure:visible img','src'),(await page.getAttribute('.scope','href')).replace('.png','.webp'));
+      const url=new URL(await page.getAttribute('.plot-links a[href$=".json"]','href'),site);
+      const data=production ? await (await page.request.get(url.href)).json() :
+        JSON.parse(require('node:fs').readFileSync(url,'utf8'));
+      const rows=await page.locator('figcaption dl div').evaluateAll(
+        nodes=>nodes.map(n=>[n.querySelector('dt').textContent,n.querySelector('dd').textContent]));
+      assert.equal(rows.length,3);
+      for (const [key,display] of rows) {
+        const {value,unit}=data.measurements[key];
+        const precision=display.split(' ')[0].split('.')[1]?.length || 0;
+        assert.equal(display,value.toFixed(precision)+' '+unit);
+      }
     }
     for(const [width,height] of [[1280,720],[768,1024],[390,844],[320,568]]){
       await page.setViewportSize({width,height});
@@ -92,7 +99,7 @@ async function run(engine) {
       await screen();
       if (width===390) await shot('phone');
       await section('#why');
-      if (width===390) await shot('phone-gallery');
+      if (width===390) await shot('phone-silt');
       await fits();
       await checkToolbar();
       await section('#meters');
@@ -102,39 +109,8 @@ async function run(engine) {
         await fits();
       }
     }
-    const anchors=await page.evaluate(()=>Array.from(document.links).filter(a=>a.getAttribute('href').startsWith('docs.html#')).map(a=>a.hash));
-    await page.setViewportSize({width:1400,height:880});
-    await page.goto(site+'docs.html');
-    await page.waitForSelector('#start-install-on-apple-silicon');
-    assert.equal(await page.getAttribute('nav .github','href'),'https://github.com/Mergemat/mud');
-    const ids=await page.evaluate(()=>JSON.parse(document.querySelector('#data').textContent).topics.map(t=>'#'+t.id));
-    for(const anchor of anchors) assert.ok(ids.includes(anchor),anchor);
-    await shot('docs');
-    await page.fill('#find','meter');
-    await page.press('#find','Enter');
-    await page.waitForSelector('#views-meter');
-    assert.equal(await page.locator('article section:visible').count(),1);
-    assert.equal(await page.getAttribute('section:visible .lookup a','href'),'guide/meter.md');
-    assert.equal(await page.getAttribute('section:visible .demo','href'),'Level.html');
-    await page.click('a[href="#start-knob-and-meter"]:visible');
-    await page.waitForSelector('#start-knob-and-meter');
-    await page.setViewportSize({width:390,height:820});
-    await page.selectOption('#pick select','#start-make-a-processor');
-    await page.waitForSelector('#start-make-a-processor');
-    await fits();
-    await shot('tutorial');
-    await page.setViewportSize({width:1300,height:860});
-    await page.keyboard.press('/');
-    await page.keyboard.type('oversampling');
-    await page.click('#results a[href="#language-oversampling"]');
-    await page.waitForSelector('#language-oversampling');
-    for (const width of [1280,390,320]) {
-      await page.setViewportSize({width,height:820});
-      await fits();
-      assert.deepEqual(await page.evaluate(()=>Array.from(document.links).filter(a=>a.getAttribute('href').startsWith('#')&&!JSON.parse(document.querySelector('#data').textContent).topics.some(t=>'#'+t.id===a.hash||'#'+t.chapter===a.hash)).map(a=>a.hash)),[]);
-    }
     assert.deepEqual(errors,[]);
-    console.log(engine,'gallery, plots, agent link, docs and layouts OK');
+    console.log(engine,'Silt, plots, agent link and layouts OK');
   } catch(e){await shot('error');throw e;}
   finally {await browser.close();}
 }

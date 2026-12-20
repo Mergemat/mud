@@ -1,5 +1,5 @@
 import {hydrateRoot} from 'react-dom/client'
-import {App, type Page} from './App'
+import {Home, type HomeData} from './pages/Home'
 
-const page: Page = JSON.parse(document.getElementById('data')!.textContent!)
-hydrateRoot(document.getElementById('root')!, <App page={page}/>)
+const page: HomeData = JSON.parse(document.getElementById('data')!.textContent!)
+hydrateRoot(document.getElementById('root')!, <Home {...page}/>)

@@ -2,7 +2,7 @@
 
 Build an audio plugin from two files. `Sound.mud` processes the audio and publishes measurements. `View.mudx` draws a native editor and connects controls to host parameters. Hear it in a browser, measure it from the CLI and build VST3, AUv2 or standalone products.
 
-[Website](https://mud-audio.vercel.app/) · [Manual](https://mud-audio.vercel.app/docs.html) · [Examples](examples) · [License](#license)
+[Website](https://mud-audio.vercel.app/) · [Manual](guide/) · [Examples](examples) · [License](#license)
 
 ## Use an agent
 
@@ -20,11 +20,11 @@ cd Glow
 mud audition Sound.mud
 ```
 
-Start with [one knob and a meter](https://mud-audio.vercel.app/docs.html#start-knob-and-meter). Compare the [processor](examples/Level.mud), [editor](examples/level/View.mudx) and [sound tests](examples/Level.test.json).
+Start with [one knob and a meter](guide/start.md#knob-and-meter). Compare the [processor](examples/Level.mud), [editor](examples/level/View.mudx) and [sound tests](examples/Level.test.json).
 
 ## Find one answer
 
-Run `mud guide topics` to choose a chapter or ask for one topic directly. The [website](https://mud-audio.vercel.app/docs.html) renders the same CLI answers. Use `mud guide skill` for agent setup. The [topic index](https://mud-audio.vercel.app/llms.txt) links to individual answers.
+Run `mud guide topics` to choose a chapter, `mud guide skill` for agent setup or ask for a topic directly.
 
 ```sh
 mud guide knob

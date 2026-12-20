@@ -5,15 +5,13 @@ export const Mark = () => <span className="mascot" aria-hidden="true" dangerousl
 export const Down = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v17m-7-7 7 7 7-7"/></svg>
 export const Arrow = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg>
 
-export function Nav({docs=false}) {
-  const home = docs ? 'index.html' : ''
+export function Nav() {
   return <nav className="wrap">
-    <a className="home" aria-label="MUD home" href="index.html"><Mark/>{docs && 'MUD'}</a>
-    <a className="section-link" href={home+'#why'}>Why MUD?</a>
-    <a className="section-link" href={home+'#meters'}>Meters</a>
-    <a href="docs.html">Docs</a>
+    <a className="home" aria-label="MUD home" href="#install"><Mark/></a>
+    <a className="section-link" href="#why">Why MUD?</a>
+    <a className="section-link" href="#meters">Meters</a>
     <a className="github" href="https://github.com/Mergemat/mud" aria-label="GitHub repository">GitHub <Arrow/></a>
-    <a className="btn" href={docs ? 'index.html#install' : 'docs.html#start-install-on-apple-silicon'}>Install {docs ? <Down/> : <Arrow/>}</a>
+    <a className="btn" href="MUD-CLI.zip" download>Download <Down/></a>
   </nav>
 }
 

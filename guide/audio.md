@@ -54,9 +54,11 @@ With `spectrum --against`, a requested bin's `delta_db` is wet minus dry, null b
 
 ## Spectrogram
 
-The default spectrogram and B−A images use frequency reassignment across multiple window sizes. Long windows separate bass notes. Short windows locate attacks. The color scale shows energy per display row in dBFS. Numeric output always uses a single Hann grid (1024 samples by default). Set `--fft` or `--hop` on `spectrogram` to plot that grid with peak pooling. Hatched areas have no measurement.
+Spectrogram and B−A plots use frequency reassignment with long windows for bass and short windows for attacks. Color shows dBFS per display row. Numeric output uses a Hann grid (default 1024 samples). Set `--fft` or `--hop` to plot that grid with peak pooling. Hatching marks gaps.
 
-Read a precise spot with `--fields points.0.time_s,points.0.hz,points.0.dbfs`. Spectrogram points are the nearest measured cells, in time then frequency order. Auto includes edge windows marked `partial`. Center time is `first_center_s + row × hop_seconds`. Explicit `--hop` requests full windows from sample zero. Keep the same grid across calls. Check `covered` and `unmeasured` for time gaps. `--page 80,10,3,8` gets 3 windows × 8 bins starting at row 80 and bin 10. Rows and bins are zero-based. Use `--fields dbfs,selection` for the exact rectangle and offsets. Selected fields seek to just those windows. Request `summary` or a plot to analyze the entire file. `analyze --at` returns local peak, RMS, correlation, width and trailing 400 ms LUFS over time. Use `--fields history.loudest_momentary` for the loudest window.
+Use `--at 1 --hz 440 --fields points.0.time_s,points.0.hz,points.0.dbfs` for the nearest cell. Points are ordered by time then frequency. Automatic hops include partial edge windows. Explicit hops use complete windows from sample zero. Check `covered` and `unmeasured` for gaps.
+
+`--page 80,10,3,8 --fields dbfs,selection` reads three windows by eight bins from row 80, bin 10 (zero-based). Center time is `first_center_s + row × hop_seconds`. A plot or `summary` scans the file.
 
 ## Signals
 

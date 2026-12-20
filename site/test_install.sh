@@ -24,8 +24,8 @@ test ! -e AGENTS.md
 test ! -e .agents
 cmp "$MUD_PREFIX/share/doc/mud/SKILL.md" "$site/SKILL.md"
 mud check Sound.mud
-mud guide book --json --full | cmp - "$site/guide.json"
-mud guide meter | cmp - "$site/guide/meter.md"
+mud guide meter >/dev/null
+test ! -e "$site/docs.html"
 python3 - <<'PY'
 from pathlib import Path
 import subprocess

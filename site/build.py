@@ -1,11 +1,6 @@
-# /// script
-# requires-python = ">=3.10"
-# dependencies = ["Markdown==3.10"]
-# ///
-"""Build a static toolkit site, including offline players and installation assets."""
+"""Build the homepage and the downloadable MUD installer."""
 import argparse
 import hashlib
-import html
 import json
 from pathlib import Path
 import re
@@ -15,9 +10,7 @@ import subprocess
 import sys
 import tempfile
 from urllib.parse import urlparse
-import zipfile
 
-import markdown
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -60,69 +53,10 @@ def install(out, url):
     (out/'install.sh').write_text(render(read('install.sh'), HASH=sha, URL=shlex.quote(base+'/'+kit.name)))
     return 'curl -fsSL '+shlex.quote(base+'/install.sh')+' | sh'
 
-def manual(out, url):
-    """Render the shipped CLI's actual answers. Refuse stale inputs at release time."""
-    exported = mud('guide', 'book', '--json', '--full')
-    book = json.loads(exported)
-    topics, anchors = [], set()
-    with zipfile.ZipFile(out/'MUD-CLI.zip') as kit:
-        skill = kit.read('MUD/share/doc/mud/SKILL.md')
-    if skill != (GUIDE/'SKILL.md').read_bytes():
-        raise ValueError('Installer skill differs from the authoring skill.')
-    (out/'SKILL.md').write_bytes(skill)
-    sources, paths = set(), set()
-    manual_url = (url.rstrip('/') if url else out.as_uri())
-    index = ['# MUD', '', 'Use one topic per request. Each link returns the matching CLI answer.', '']
-    for folder in ('guide', 'describe'):
-        (out/folder).mkdir(exist_ok=True)
-    for chapter in book['chapters']:
-        key, title = chapter['id'], html.escape(chapter['title'])
-        if chapter['source']:
-            sources.add(chapter['source'])
-            # The installer also includes offline Markdown. Compare only,
-            # never use those files to produce the website's topic content.
-            doc = (GUIDE / chapter['source']).read_text()
-            offline = [s.strip() for s in doc.split('\n## ')[1:]]
-            expected = [r['title']+'\n\n'+r['text'] for r in chapter['sections']]
-            if offline != expected:
-                raise ValueError(f'Stale CLI manual for {key}. Rebuild the release CLI.')
-        index.append('## '+title)
-        for row in chapter['sections']:
-            heading, cli, text = row['title'], row['command'], row['text']
-            if mud(*shlex.split(cli)[1:]).strip() != text.strip():
-                raise ValueError(f'Guide export differs from {cli}')
-            slug = re.sub('[^a-z0-9_ -]', '', heading.lower()).replace(' ', '-')
-            anchor = key+'-'+slug
-            if anchor in anchors:
-                raise ValueError(f'Duplicate manual anchor {anchor}')
-            anchors.add(anchor)
-            if row['format']=='markdown':
-                body = markdown.markdown(text,extensions=['fenced_code','tables','sane_lists'])
-            elif row['format']=='command':
-                lines = text.splitlines()
-                body = '<p>'+html.escape(lines[0])+'</p>'
-                if len(lines)>1:
-                    body += '<pre><code class="language-sh">'+html.escape(lines[1])+'</code></pre>'
-                for line in lines[2:]:
-                    body += '<p>'+html.escape(line)+'</p>'
-            else:
-                body = '<pre class="answer"><code>'+html.escape(text)+'</code></pre>'
-            _, action, term = shlex.split(cli)
-            if action not in ('guide', 'describe') or not re.fullmatch('[a-z0-9_.,-]+', term):
-                raise ValueError(f'Unsafe manual path for {cli}')
-            page = f'{action}/{term}.md'
-            if page in paths:
-                raise ValueError(f'Duplicate manual path {page}')
-            paths.add(page)
-            (out/page).write_text(text.strip()+'\n')
-            index.append(f'- [{heading}]({manual_url}/{page})')
-            topics.append(dict(chapter=key, title=chapter['title'], heading=heading,
-                               command=cli, id=anchor, path=page, body=body))
-    expected = {p.name for p in GUIDE.glob("*.md")} - {"README.md","SKILL.md","index.md"}
-    if sources != expected:
-        raise ValueError(f'Unregistered manual pages: {expected ^ sources}')
-    setup = (out/'guide/install-on-apple-silicon.md').read_text().strip()
-    registration = (out/'guide/skill.md').read_text().strip()
+def agent_setup(out):
+    (out/'SKILL.md').write_bytes((GUIDE/'SKILL.md').read_bytes())
+    setup = mud('guide', 'install-on-apple-silicon').strip()
+    registration = mud('guide', 'skill').strip()
     (out/'agent.md').write_text(f"""# Build a MUD audio plugin
 
 Use the sound described by the user. If the link came alone, ask what they want to hear.
@@ -137,45 +71,33 @@ If `mud` is already installed, skip installation.
 {registration}
 
 Start in the user's plugin folder. For a new plugin run `mud init` in an empty folder.
-Use `mud guide TERM` for one answer or [look up individual topics]({manual_url}/llms.txt).
+Use `mud guide TERM` for one answer.
 """)
-    index.insert(3, f'- [Build a plugin with MUD]({manual_url}/agent.md)')
-    (out/'guide.json').write_text(exported)
-    (out/'llms.txt').write_text('\n'.join(index)+'\n')
-    return topics
 
-def gallery(data):
-    projects = [
-        ('Parallax', 900, 560, 'A twisted ribbon floats above six delay controls.'),
-        ('Silt', 900, 560, 'Cream hardware panel with two spectra and orange drive knob.'),
-        ('Lumen', 900, 560, 'A glass ring marks the target band over a live spectrum.'),
-        ('Prism', 840, 480, 'A luminous triangular prism splits a beam above a spectrum.'),
-        ('Strata', 900, 540, 'A violet spectrogram above a gold spectrum and stereo readouts.'),
-    ]
-    slides = []
-    for name, w, h, alt in projects:
-        mud('snapshot', EXAMPLES/(name+'.mud'), '--time', '6.19' if name=='Strata' else '4.19',
-            '--history', '6' if name=='Strata' else '2.5', '--width', str(w), '--height', str(h),
-            '--scale', '2', '--out', data/(name+'.png'))
-        slides.append(dict(name=name, alt=alt, width=w, height=h))
-    return slides
+
+def showcase(data):
+    mud('snapshot', EXAMPLES/'Silt.mud', '--time', '4.19', '--history', '2.5',
+        '--width', '900', '--height', '560', '--scale', '2', '--out', data/'Silt.png')
 
 def measurements(out):
     # Publish the CLI's own figures and read the annotations from the same run.
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)/'pass'
-        mud('audition', EXAMPLES/'Parallax.mud', '--out', folder)
+        mud('audition', EXAMPLES/'Silt.mud', '--out', folder)
         report = json.loads((folder/'report.json').read_text())
         if not (report['ok'] and report['aligned'] and not report['faults']
                 and report['compare']['match_method'] == 'lufs'):
             raise ValueError('Expected an aligned, loudness-matched audition')
         for file in ('change.png','time.png','spectrum.png','levels.png'):
             shutil.copyfile(folder/file, out/file)
+    if report['rate'] != 48000:
+        raise ValueError('Update the display window sizes for the new demo rate')
     comparison = report['compare']
     a, b = comparison['a'], comparison['b']
+    loudest = report['spectrogram']['loudest']
     peak = comparison['detail']['peak']
-    gain, loss = comparison['detail']['gain'], comparison['detail']['loss']
-    response = json.loads(mud('response', EXAMPLES/'Filter.mud', '--hz', '1000',
+    spectrum = report['spectrum']
+    response = json.loads(mud('response', EXAMPLES/'Filter.mud', '--hz', '1000', '--fft', '32768',
                               '--plot', out/'phase.png', '--json', '--full'))
     with tempfile.TemporaryDirectory() as temp:
         tone = Path(temp)/'tone.wav'
@@ -185,40 +107,62 @@ def measurements(out):
                                    '--json', '--full'))
     if not (harmonics['ok'] and response['ok']):
         raise ValueError('Invalid plugin measurements')
-    # Vertical bounds select one instrument from each CLI plot in logical pixels.
+    # Only the displayed measurements go in the page. Preserve unrounded
+    # values, units and the test conditions in a separate file for each plot.
+    def meter(key, label, top, bottom, source, fields):
+        (out/f'{key}.json').write_text(json.dumps(
+            dict(source=source, measurements={name: dict(value=value, unit=unit)
+                for name, (value, unit, _) in fields.items()}), indent=2, allow_nan=False) + '\n')
+        return dict(key=key, label=label, top=top, bottom=bottom,
+                    readings=[(name, f'{value:.{digits}f}', unit)
+                              for name, (value, unit, digits) in fields.items()])
+
+    demo = dict(plugin='Silt', signal='demo', sample_rate_hz=report['rate'],
+                frames=report['frames'], latency_compensated_samples=report['latency_samples'])
     return [
-        dict(key='change', label='Spectrogram', top=506, bottom=1048, plugin='Parallax',
-             result=f"The strongest difference was at {peak['hz']:.1f} Hz, {peak['at_s']:.3f} seconds in."),
-        dict(key='spectrum', label='Spectrum', top=0, bottom=520, plugin='Parallax',
-             result=f"The biggest boost was {gain['delta_db']:+.2f} dB at {gain['hz']:.1f} Hz. The deepest cut was {loss['delta_db']:.2f} dB at {loss['hz']:.1f} Hz."),
-        dict(key='levels', label='Loudness', top=375, bottom=914, plugin='Parallax',
-             result=f"Loudness went from {a['lufs']:.2f} to {b['lufs']:.2f} LUFS. True peak reached {b['true_peak_dbtp']:.2f} dBTP."),
-        dict(key='time', label='Transients', top=0, bottom=680, plugin='Parallax',
-             result=f"The delay reduced the crest factor from {a['crest_db']:.1f} to {b['crest_db']:.1f} dB."),
-        dict(key='harmonics', label='Harmonics', top=0, bottom=515, plugin='Silt',
-             result=f"At 997 Hz, Silt produced {harmonics['thd_percent']:.2f}% total harmonic distortion."),
-        dict(key='phase', label='Phase', top=224, bottom=695, plugin='Filter',
-             result=f"At {response['hz']:.1f} Hz, the phase shifted {response['phase_deg']:.1f}° with {response['group_delay_samples']:.2f} samples of group delay.")
+        meter('time', 'Spectrogram', 0, 680, dict(demo, channel='stereo', rms_window_samples=2048), {
+            'Max window RMS': (loudest['rms_dbfs'], 'dBFS', 2),
+            'Window center': (loudest['time_s'], 's', 3),
+            'Sample rate': (report['rate']/1000, 'kHz', 0)}),
+        meter('spectrum', 'Spectrum', 0, 520, dict(demo, channel='stereo', fft_samples=8192), {
+            'Dominant peak': (spectrum['peaks'][0]['hz'], 'Hz', 2),
+            'Centroid': (spectrum['centroid_hz'], 'Hz', 2),
+            '95% rolloff': (spectrum['rolloff_95_hz'], 'Hz', 2)}),
+        meter('levels', 'Loudness', 375, 914, demo, {
+            'Input integrated': (a['lufs'], 'LUFS', 2),
+            'Output integrated': (b['lufs'], 'LUFS', 2),
+            'Output true peak': (b['true_peak_dbtp'], 'dBTP', 2)}),
+        meter('change', 'Difference', 506, 1048, dict(demo, signal='wet minus dry',
+              fft_samples=comparison['detail']['time_fft_size']), {
+            'Residual peak': (peak['dbfs'], 'dBFS', 2),
+            'Frequency': (peak['hz'], 'Hz', 2),
+            'Window center': (peak['at_s'], 's', 3)}),
+        meter('harmonics', 'Harmonics', 0, 515,
+              dict(plugin='Silt', signal='sine', amplitude=0.5, sample_rate_hz=harmonics['sample_rate'],
+                   channel=harmonics['channel'], frames=harmonics['frames']), {
+            'Fundamental': (harmonics['fundamental_hz'], 'Hz', 0),
+            'THD': (harmonics['thd_percent'], '%', 2),
+            'THD + noise': (harmonics['thdn_percent'], '%', 2)}),
+        meter('phase', 'Phase', 224, 695,
+              dict(plugin='Filter', signal=response['stimulus'], sample_rate_hz=response['sample_rate'],
+                   channel=response['channel'], fft_samples=response['fft_size']), {
+            'Bin center': (response['hz'], 'Hz', 2),
+            'Phase': (response['phase_deg'], '°', 2),
+            'Group delay': (response['group_delay_samples'], 'samples', 2)})
     ]
 
 def main(out, url):
     out.mkdir(parents=True,exist_ok=True)
-    for filename in ['style.css','mark.svg','docs.css','vercel.json']:
+    for filename in ['style.css','mark.svg','vercel.json']:
         shutil.copyfile(HERE/filename,out/filename)
     shutil.copyfile(ROOT/'dist'/VSIX,out/VSIX)
-    with zipfile.ZipFile(out/'MUD-examples.zip','w',compression=zipfile.ZIP_DEFLATED) as z:
-        z.write(ROOT/'LICENSE', 'LICENSE')
-        for path in sorted(EXAMPLES.rglob('*')):
-            if path.is_file() and path.suffix in ('.mud','.mudx','.css','.metal','.wgsl','.js','.html','.json'):
-                z.write(path, path.relative_to(ROOT))
     cmd = install(out, url)
     data = HERE/'out'
     data.mkdir(exist_ok=True)
-    docs = dict(kind='docs', topics=manual(out, url))
-    mud("web", EXAMPLES/"Level.mud", "--out", out/"Level.html")
-    home = dict(kind='home', curl=cmd, vsix=VSIX, projects=gallery(data), meters=measurements(out))
+    agent_setup(out)
+    showcase(data)
+    home = dict(curl=cmd, vsix=VSIX, meters=measurements(out))
     (data/'index.json').write_text(json.dumps(home))
-    (data/'docs.json').write_text(json.dumps(docs))
     subprocess.run(['npm','run','build','--',out], check=True, cwd=HERE)
     print(out/'index.html')
 
