@@ -28,7 +28,7 @@ PROMPTS = ("i want super doper cool saturator wierd one",
 WORD = r"(?<![./\w-])mud\s+(?:(?:--(?:full|json|quiet)|-q)\s+)*"
 SUBCOMMAND = (r"(guide|describe|doctor|setup|new|emit|check|inspect|symbols|graph|affected|references|edit|"
               r"generate|render|audition|listen|focus|analyze|spectrum|spectrogram|response|harmonics|"
-              r"compare|probe|sweep|decay|test|bench|snapshot|web|build|validate|ui|serve|mcp|lsp)")
+              r"compare|probe|sweep|decay|test|bench|snapshot|web|build|validate|ui|serve|lsp)")
 COMMAND = re.compile(WORD + SUBCOMMAND + r"\b")
 BINARY = re.compile(r"[0-9A-Za-z+/=]{1024,}")
 # Separate the shell-escaped argv from its output even with multi-line heredocs.

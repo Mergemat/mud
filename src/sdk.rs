@@ -11,12 +11,6 @@ macro_rules! files {
 }
 type Files = &'static [(&'static str, &'static [u8])];
 pub const SETUP: Files = files!("scripts/bootstrap.py");
-pub const MCP: Files = files!(
-    "agents/mcp.py",
-    "agents/mud_tools.py",
-    "agents/mud_cli.py",
-    "agents/wav_clip.py"
-);
 pub const LSP: Files = files!(
     "editors/lsp.py",
     "editors/mud_index.py",

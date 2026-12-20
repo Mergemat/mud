@@ -1,23 +1,23 @@
 {
-  "schema": "wave.context.v1",
+  "schema": "mud.context.v1",
   "platform": "Darwin",
   "machine": "arm64",
-  "compiler_sha256": "9ce39a79a9362492e009949020970139189b32ea1b020a15e2c8803407f8f5e1",
+  "compiler_sha256": "fd4276b1880730899096326c6bac49398bb953e3b821c247d25bdb835f1df4b2",
   "tiktoken": "0.14.0",
   "encoding": "o200k_base",
-  "method": "Actual stdout or diagnostic stderr, UTF-8 including final newline, encode_ordinary. MCP counts compact tools arrays separately. Excludes file contents and model overhead.",
+  "method": "Actual stdout or diagnostic stderr, UTF-8 including final newline, encode_ordinary. Excludes file contents and model overhead.",
   "cases": {
     "help": {
       "args": "--help",
       "exit": 0,
-      "bytes": 781,
-      "tokens": 196
+      "bytes": 878,
+      "tokens": 222
     },
     "guide": {
       "args": "guide",
       "exit": 0,
-      "bytes": 601,
-      "tokens": 144
+      "bytes": 310,
+      "tokens": 82
     },
     "view.new": {
       "args": "new View.html",
@@ -28,44 +28,44 @@
     "guide.fields": {
       "args": "guide fields",
       "exit": 0,
-      "bytes": 926,
-      "tokens": 220
+      "bytes": 895,
+      "tokens": 209
     },
     "guide.topics": {
       "args": "guide topics",
       "exit": 0,
-      "bytes": 956,
-      "tokens": 225
+      "bytes": 400,
+      "tokens": 93
     },
     "guide.syntax": {
       "args": "guide syntax",
       "exit": 0,
-      "bytes": 663,
-      "tokens": 206
+      "bytes": 662,
+      "tokens": 209
     },
     "guide.dsp": {
       "args": "guide dsp",
       "exit": 0,
-      "bytes": 698,
-      "tokens": 208
+      "bytes": 724,
+      "tokens": 212
     },
     "guide.ui": {
       "args": "guide ui",
       "exit": 0,
-      "bytes": 931,
-      "tokens": 247
+      "bytes": 736,
+      "tokens": 170
     },
     "guide.api": {
       "args": "guide api",
       "exit": 0,
-      "bytes": 796,
-      "tokens": 192
+      "bytes": 779,
+      "tokens": 204
     },
     "guide.interactions": {
       "args": "guide interactions",
       "exit": 0,
-      "bytes": 828,
-      "tokens": 215
+      "bytes": 820,
+      "tokens": 220
     },
     "guide.outside": {
       "args": "guide outside_db",
@@ -76,65 +76,65 @@
     "guide.mono": {
       "args": "guide mono",
       "exit": 0,
-      "bytes": 720,
-      "tokens": 166
+      "bytes": 684,
+      "tokens": 157
     },
     "guide.player": {
       "args": "guide transport",
       "exit": 0,
-      "bytes": 885,
-      "tokens": 221
+      "bytes": 879,
+      "tokens": 222
     },
     "guide.export": {
       "args": "guide export",
       "exit": 0,
-      "bytes": 898,
-      "tokens": 222
+      "bytes": 894,
+      "tokens": 223
     },
     "guide.timeline": {
       "args": "guide timeline",
       "exit": 0,
-      "bytes": 819,
-      "tokens": 207
+      "bytes": 814,
+      "tokens": 211
     },
     "guide.layouts": {
       "args": "guide layouts",
       "exit": 0,
-      "bytes": 682,
-      "tokens": 170
+      "bytes": 680,
+      "tokens": 171
     },
     "guide.tail": {
       "args": "guide tail",
       "exit": 0,
-      "bytes": 416,
+      "bytes": 415,
       "tokens": 107
     },
     "describe.snapshot": {
       "args": "describe snapshot",
       "exit": 0,
-      "bytes": 715,
+      "bytes": 711,
       "tokens": 195
     },
     "describe.validate": {
       "args": "describe validate",
       "exit": 0,
-      "bytes": 941,
-      "tokens": 225
+      "bytes": 909,
+      "tokens": 220
     },
     "describe.bench": {
       "args": "describe bench",
       "exit": 0,
-      "bytes": 368,
+      "bytes": 366,
       "tokens": 86
     },
     "editor.types": {
-      "args": "ui Parallax.wave --out Wave.d.ts",
+      "args": "ui Parallax.mud --out MUD.d.ts",
       "exit": 0,
-      "bytes": 10,
-      "tokens": 4
+      "bytes": 9,
+      "tokens": 5
     },
     "editor.html": {
-      "args": "ui Parallax.wave --out static.html",
+      "args": "ui Parallax.mud --out static.html",
       "exit": 0,
       "bytes": 12,
       "tokens": 3
@@ -142,26 +142,26 @@
     "guide.drag": {
       "args": "guide gestures",
       "exit": 0,
-      "bytes": 762,
-      "tokens": 191
+      "bytes": 756,
+      "tokens": 195
     },
     "guide.controls": {
       "args": "guide controls",
       "exit": 0,
-      "bytes": 772,
-      "tokens": 169
+      "bytes": 899,
+      "tokens": 214
     },
     "guide.player_state": {
       "args": "guide player-state",
       "exit": 0,
-      "bytes": 852,
+      "bytes": 850,
       "tokens": 221
     },
     "guide.codes": {
       "args": "guide codes",
       "exit": 0,
-      "bytes": 607,
-      "tokens": 129
+      "bytes": 599,
+      "tokens": 134
     },
     "transport.new": {
       "args": "new Strip.html --transport",
@@ -209,14 +209,14 @@
     "guide.meter": {
       "args": "guide meter",
       "exit": 0,
-      "bytes": 750,
-      "tokens": 164
+      "bytes": 645,
+      "tokens": 172
     },
     "guide.onSpectrum": {
-      "args": "guide Wave.onSpectrum",
+      "args": "guide MUD.onSpectrum",
       "exit": 0,
-      "bytes": 729,
-      "tokens": 180
+      "bytes": 728,
+      "tokens": 181
     },
     "guide.delay": {
       "args": "guide delay",
@@ -227,103 +227,103 @@
     "describe.spectrum": {
       "args": "describe spectrum",
       "exit": 0,
-      "bytes": 932,
-      "tokens": 237
+      "bytes": 926,
+      "tokens": 236
     },
     "describe.spectrogram": {
       "args": "describe spectrogram",
       "exit": 0,
-      "bytes": 889,
-      "tokens": 230
+      "bytes": 971,
+      "tokens": 249
     },
     "describe.test": {
       "args": "describe test",
       "exit": 0,
-      "bytes": 788,
+      "bytes": 784,
       "tokens": 179
     },
     "small.check": {
-      "args": "check Trim.wave",
+      "args": "check Trim.mud",
       "exit": 0,
       "bytes": 0,
       "tokens": 0
     },
     "bad.check": {
-      "args": "check Invalid.wave",
+      "args": "check Invalid.mud",
       "exit": 1,
-      "bytes": 57,
-      "tokens": 18
+      "bytes": 56,
+      "tokens": 19
     },
     "small.symbol": {
-      "args": "inspect Trim.wave trim",
+      "args": "inspect Trim.mud trim",
       "exit": 0,
-      "bytes": 80,
-      "tokens": 37
+      "bytes": 79,
+      "tokens": 38
     },
     "small.inspect": {
-      "args": "inspect Trim.wave",
+      "args": "inspect Trim.mud",
       "exit": 0,
       "bytes": 43,
       "tokens": 23
     },
     "small.json": {
-      "args": "inspect Trim.wave --json",
+      "args": "inspect Trim.mud --json",
       "exit": 0,
-      "bytes": 342,
-      "tokens": 133,
+      "bytes": 380,
+      "tokens": 144,
       "truncated": false
     },
     "small.full": {
-      "args": "inspect Trim.wave --json --full",
+      "args": "inspect Trim.mud --json --full",
       "exit": 0,
-      "bytes": 848,
-      "tokens": 320,
+      "bytes": 884,
+      "tokens": 333,
       "truncated": false
     },
     "symbol": {
-      "args": "inspect Parallax.wave feedback",
+      "args": "inspect Parallax.mud feedback",
       "exit": 0,
-      "bytes": 100,
-      "tokens": 36
+      "bytes": 99,
+      "tokens": 37
     },
     "inspect": {
-      "args": "inspect Parallax.wave",
+      "args": "inspect Parallax.mud",
       "exit": 0,
       "bytes": 274,
       "tokens": 132
     },
     "inspect.json": {
-      "args": "inspect Parallax.wave --json",
+      "args": "inspect Parallax.mud --json",
       "exit": 0,
-      "bytes": 907,
-      "tokens": 361,
+      "bytes": 943,
+      "tokens": 372,
       "truncated": false
     },
     "inspect.params": {
-      "args": "inspect Parallax.wave --json --fields params.id,params.default",
+      "args": "inspect Parallax.mud --json --fields params.id,params.default",
       "exit": 0,
       "bytes": 152,
       "tokens": 59,
       "truncated": false
     },
     "inspect.full": {
-      "args": "inspect Parallax.wave --json --full",
+      "args": "inspect Parallax.mud --json --full",
       "exit": 0,
-      "bytes": 6863,
-      "tokens": 2476,
+      "bytes": 6877,
+      "tokens": 2509,
       "truncated": false
     },
     "levels": {
       "args": "analyze demo.wav",
       "exit": 0,
-      "bytes": 488,
-      "tokens": 256
+      "bytes": 578,
+      "tokens": 273
     },
     "levels.json": {
       "args": "analyze demo.wav --json",
       "exit": 0,
-      "bytes": 839,
-      "tokens": 337,
+      "bytes": 1114,
+      "tokens": 421,
       "truncated": false
     },
     "levels.fields": {
@@ -349,14 +349,14 @@
     "levels.cap": {
       "args": "analyze demo.wav --full --budget 2200",
       "exit": 0,
-      "bytes": 528,
-      "tokens": 264
+      "bytes": 559,
+      "tokens": 269
     },
     "levels.json.cap": {
       "args": "analyze demo.wav --json --full --budget 2200",
       "exit": 0,
-      "bytes": 900,
-      "tokens": 353,
+      "bytes": 1107,
+      "tokens": 423,
       "truncated": true
     },
     "levels.three": {
@@ -368,21 +368,21 @@
     "spectrum": {
       "args": "spectrum demo.wav --channel stereo",
       "exit": 0,
-      "bytes": 521,
-      "tokens": 282
+      "bytes": 610,
+      "tokens": 295
     },
     "spectrum.json": {
       "args": "spectrum demo.wav --channel stereo --json",
       "exit": 0,
-      "bytes": 904,
-      "tokens": 383,
+      "bytes": 1187,
+      "tokens": 471,
       "truncated": false
     },
     "spectrum.tone": {
       "args": "spectrum demo.wav --channel stereo --hz 3000",
       "exit": 0,
-      "bytes": 176,
-      "tokens": 78
+      "bytes": 224,
+      "tokens": 86
     },
     "spectrum.points": {
       "args": "spectrum demo.wav --channel stereo --hz 200,1000,6000,16000 --json --fields points.hz,points.dbfs",
@@ -401,14 +401,14 @@
     "spectrogram": {
       "args": "spectrogram demo.wav",
       "exit": 0,
-      "bytes": 679,
-      "tokens": 269
+      "bytes": 739,
+      "tokens": 286
     },
     "spectrogram.json": {
       "args": "spectrogram demo.wav --json",
       "exit": 0,
-      "bytes": 877,
-      "tokens": 330,
+      "bytes": 1115,
+      "tokens": 403,
       "truncated": false
     },
     "spectrogram.grid": {
@@ -440,87 +440,63 @@
       "truncated": false
     },
     "test": {
-      "args": "test Trim.wave",
+      "args": "test Trim.mud",
       "exit": 0,
-      "bytes": 136,
-      "tokens": 53
+      "bytes": 176,
+      "tokens": 62
     },
     "test.named": {
-      "args": "test Parallax.wave --case \"dry path retains the input impulse\"",
+      "args": "test Parallax.mud --case \"dry path retains the input impulse\"",
       "exit": 0,
-      "bytes": 95,
-      "tokens": 30
+      "bytes": 133,
+      "tokens": 38
     },
     "test.window": {
-      "args": "test Sideways.wave --case \"Collapse to mono after the width ramp\" --json --fields cases.0.windows.1.values.side_peak",
+      "args": "test Sideways.mud --case \"Collapse to mono after the width ramp\" --json --fields cases.0.windows.1.values.side_peak",
       "exit": 0,
       "bytes": 53,
       "tokens": 19,
       "truncated": false
     },
     "test.stress": {
-      "args": "test Trim.wave --json --fields stress.case,stress.frame,stress.peak_dbfs",
+      "args": "test Trim.mud --json --fields stress.case,stress.frame,stress.peak_dbfs",
       "exit": 0,
       "bytes": 96,
       "tokens": 33,
       "truncated": false
     },
     "test.replay": {
-      "args": "test Trim.wave --replay 48000/31 --json --fields stress_peak",
+      "args": "test Trim.mud --replay 48000/31 --json --fields stress_peak",
       "exit": 0,
       "bytes": 44,
       "tokens": 16,
       "truncated": false
     },
     "probe": {
-      "args": "probe Trim.wave --hz 220,880,4000 --db -18",
+      "args": "probe Trim.mud --hz 220,880,4000 --db -18",
       "exit": 0,
-      "bytes": 344,
-      "tokens": 150
+      "bytes": 384,
+      "tokens": 159
     }
   },
-  "bounded_cases": 70,
-  "maximum_bytes": 956,
-  "median_tokens": 157.0,
+  "summary_cases": 70,
+  "maximum_bytes": 1187,
+  "median_tokens": 150.5,
   "spectrogram": {
     "on_disk_bytes": 16154695,
     "cells": 961875
   },
   "editable_view": {
-    "bytes": 2042,
-    "tokens": 519
+    "bytes": 2644,
+    "tokens": 684
   },
   "project_types": {
-    "bytes": 4055,
-    "tokens": 1082
+    "bytes": 4996,
+    "tokens": 1396
   },
   "editor_html": {
-    "bytes": 75265,
-    "tokens": 23250
-  },
-  "mcp": {
-    "tokenizer": {
-      "tiktoken": "0.14.0",
-      "encoding": "o200k_base"
-    },
-    "default": {
-      "tools": 6,
-      "array_bytes": 6678,
-      "response_bytes": {
-        "2025-11-25": 6723,
-        "2026-07-28": 6865
-      },
-      "array_tokens": 2052
-    },
-    "all_tools": {
-      "tools": 24,
-      "array_bytes": 45600,
-      "response_bytes": {
-        "2025-11-25": 45645,
-        "2026-07-28": 45787
-      },
-      "array_tokens": 12112
-    }
+    "bytes": 83024,
+    "tokens": 25227
   },
   "ship_stdout": {
     "help": {
@@ -554,36 +530,48 @@
   },
   "guide": {
     "README.md": {
-      "bytes": 424,
-      "tokens": 104
+      "bytes": 484,
+      "tokens": 121
     },
     "SKILL.md": {
-      "bytes": 2337,
-      "tokens": 552
+      "bytes": 4762,
+      "tokens": 1115
     },
     "audio.md": {
-      "bytes": 17221,
-      "tokens": 4440
+      "bytes": 17127,
+      "tokens": 4426
+    },
+    "html.md": {
+      "bytes": 12020,
+      "tokens": 3045
     },
     "index.md": {
-      "bytes": 501,
-      "tokens": 115
+      "bytes": 758,
+      "tokens": 172
     },
     "language.md": {
-      "bytes": 7550,
-      "tokens": 1911
+      "bytes": 10195,
+      "tokens": 2671
     },
     "products.md": {
-      "bytes": 7241,
-      "tokens": 1725
+      "bytes": 8527,
+      "tokens": 2118
     },
     "spectral.md": {
-      "bytes": 3377,
-      "tokens": 848
+      "bytes": 4725,
+      "tokens": 1232
+    },
+    "start.md": {
+      "bytes": 2497,
+      "tokens": 647
     },
     "views.md": {
-      "bytes": 11374,
-      "tokens": 2790
+      "bytes": 12405,
+      "tokens": 3255
+    },
+    "workflow.md": {
+      "bytes": 1475,
+      "tokens": 363
     }
   }
 }

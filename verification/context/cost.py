@@ -125,15 +125,11 @@ def benchmark(after, before, repeats):
                 elif key in ("at","point_default"):
                     for point in data["points"]:
                         value = matrix[point["frame"]][point["bin"]]
-                        if key == "point_default":
-                            # Compact JSON rounds to six significant digits.
-                            assert abs(point["dbfs"] - value) < .001
-                        else:
-                            assert point["dbfs"] == value
+                        assert point["dbfs"] == value
                 elif key == "summary":
                     assert report["grid"] == [data["frames"],data["bins"]]
                 if key != "matrix":
-                    assert len(expected)<=1024 and not data.get("truncated")
+                    assert not data.get("truncated") and "dbfs" not in data.get("summary", {})
             samples = {label:[] for label in executables}
             for n in range(repeats):
                 order = list(executables.items())

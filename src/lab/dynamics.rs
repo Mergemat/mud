@@ -196,6 +196,14 @@ fn local_correlation(l: &[f32], r: &[f32]) -> Option<f64> {
     coefficient(lr, ll, rr)
 }
 
+fn history_step(frames: usize, rate: u32) -> usize {
+    ((rate as usize + 10) / 20).max(frames.div_ceil(4096))
+}
+
+pub fn history_rows(frames: usize, rate: u32) -> usize {
+    frames.div_ceil(history_step(frames, rate))
+}
+
 // Use the same ring length for a local query and a full report. The
 // summation order of the 400 ms window depends on where the ring wraps.
 pub(super) fn history_mode(frames: usize, rate: u32) -> ebur128::Mode {
@@ -231,7 +239,7 @@ pub(super) fn history(
     filter: &mut ebur128::EbuR128,
 ) -> anyhow::Result<Value> {
     let frames = left.len();
-    let step = ((rate as usize + 10) / 20).max(frames.div_ceil(4096));
+    let step = history_step(frames, rate);
     let sr = f64::from(rate);
     let m_frames = ((rate as usize + 5) / 10) * 4;
     let mut history = Vec::with_capacity(frames.div_ceil(step));

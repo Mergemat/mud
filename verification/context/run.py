@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure real CLI output and MCP tool definitions, including successful empty output."""
+"""Measure real CLI output, including successful empty output."""
 import argparse
 import hashlib
 from importlib.metadata import version
@@ -11,7 +11,6 @@ import shlex
 import shutil
 import statistics
 import subprocess
-import sys
 import tempfile
 
 import tiktoken
@@ -116,8 +115,6 @@ def contents(command, args, cwd):
     if "--budget" in args:
         limit = int(shlex.split(args)[shlex.split(args).index("--budget") + 1])
         assert info["bytes"] <= limit, info
-    elif "--full" not in args:
-        assert info["bytes"] <= 1024, info
     if "--json" in args:
         value = json.loads(actual)
         assert value["ok"] is True
@@ -154,9 +151,6 @@ def main(mud):
             assert len(full["dbfs"][0]) == full["bins"] == 513
         # The multi-megabyte matrix stays on disk. Its size is included
         # separately and it is never counted as tool text.
-        response = subprocess.check_output([sys.executable, "-B", ROOT / "agents/tests/tool_cost.py",
-                                            "--live", mud, "--tokens"], cwd=tmp)
-        catalog = json.loads(response)
     defaults = [r for r in rows.values() if "--full" not in r["args"] or "--budget" in r["args"]]
     ship = json.loads((ROOT / "reports/ship.json").read_text())
     other = {row["id"]: dict(bytes=row["stdout_bytes"], command=row["command"])
@@ -166,11 +160,11 @@ def main(mud):
                 compiler_sha256=hashlib.sha256(mud.read_bytes()).hexdigest(),
                 tiktoken=version("tiktoken"), encoding=ENC.name,
                 method="Actual stdout or diagnostic stderr, UTF-8 including final newline, encode_ordinary. "
-                       "MCP counts compact tools arrays separately. Excludes file contents and model overhead.",
-                cases=rows, bounded_cases=len(defaults), maximum_bytes=max(r["bytes"] for r in defaults),
+                       "Excludes file contents and model overhead.",
+                cases=rows, summary_cases=len(defaults), maximum_bytes=max(r["bytes"] for r in defaults),
                 median_tokens=statistics.median(r["tokens"] for r in defaults),
                 spectrogram={"on_disk_bytes": saved_bytes, "cells": 1875*513},
-                editable_view=view_source, project_types=types, editor_html=preview, mcp=catalog, ship_stdout=other,
+                editable_view=view_source, project_types=types, editor_html=preview, ship_stdout=other,
                 guide={p.name: count(p.read_bytes()) for p in sorted((ROOT / "guide").glob("*.md"))})
 
 

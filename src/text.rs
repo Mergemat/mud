@@ -168,17 +168,26 @@ fn path(v: &Value) -> String {
     }
     path.display().to_string()
 }
-fn decimal(v: &Value, digits: usize) -> String {
+// Keep tables readable without presenting a nonzero measurement as zero.
+fn measured(n: f64, digits: usize) -> String {
+    if n != 0. && n.abs() < 10f64.powi(-(digits as i32)) {
+        format!("{n:.3e}")
+    } else {
+        format!("{n:.digits$}")
+    }
+}
+
+pub(crate) fn decimal(v: &Value, digits: usize) -> String {
     v.as_f64()
-        .map(|n| format!("{n:.digits$}"))
+        .map(|n| measured(n, digits))
         .unwrap_or_else(|| "–".into())
 }
 fn loudness(m: &Value) -> String {
     format!(
         "{} LUFS  {} dBTP  peak {} dBFS  clips {}",
-        decimal(&m["lufs"], 2),
-        decimal(&m["true_peak_dbtp"], 2),
-        decimal(&m["peak_dbfs"], 2),
+        decimal(&m["lufs"], 3),
+        decimal(&m["true_peak_dbtp"], 3),
+        decimal(&m["peak_dbfs"], 3),
         val(m, "clipped_samples")
     )
 }
@@ -606,15 +615,15 @@ pub fn format(action: &Action, v: &Value) -> String {
         Focus(_) => format!(
             "{}  {}–{}s  {}–{} Hz  Δ {} Hz  shoulder {} Hz\n{} dBFS RMS  {} dBFS peak at {}s source  {} of stereo energy{}",
             dst(),
-            f("offset_s"),
-            f("end_s"),
+            decimal(&v["offset_s"], 6),
+            decimal(&v["end_s"], 6),
             s("low_hz"),
             s("high_hz"),
-            f("bin_hz"),
+            s("bin_hz"),
             f("transition_hz"),
-            f("rms_dbfs"),
-            f("peak_dbfs"),
-            decimal(&v["source_peak_s"], 4),
+            decimal(&v["rms_dbfs"], 3),
+            decimal(&v["peak_dbfs"], 3),
+            decimal(&v["source_peak_s"], 6),
             percent(&v["energy_share"]),
             notices(v)
         ),
@@ -645,18 +654,18 @@ pub fn format(action: &Action, v: &Value) -> String {
         }
         Analyze { .. } if v["points"].is_array() => {
             let mut out = String::from(
-                "interval s       L peak    R peak   RMS dBFS   LUFS-M    corr   width",
+                "interval s             L peak    R peak   RMS dBFS   LUFS-M    corr   width",
             );
             for row in array(&v["points"]) {
                 let _ = write!(
                     out,
                     "\n{}–{}  {:>8}  {:>8}  {:>9}  {:>7}  {:>6}  {:>6}",
-                    decimal(&row["start_s"], 3),
-                    decimal(&row["end_s"], 3),
-                    decimal(&row["left_dbfs"], 2),
-                    decimal(&row["right_dbfs"], 2),
-                    decimal(&row["rms_dbfs"], 2),
-                    decimal(&row["momentary_lufs"], 2),
+                    decimal(&row["start_s"], 6),
+                    decimal(&row["end_s"], 6),
+                    decimal(&row["left_dbfs"], 3),
+                    decimal(&row["right_dbfs"], 3),
+                    decimal(&row["rms_dbfs"], 3),
+                    decimal(&row["momentary_lufs"], 3),
                     decimal(&row["correlation"], 3),
                     decimal(&row["width"], 3)
                 );
@@ -666,7 +675,7 @@ pub fn format(action: &Action, v: &Value) -> String {
         Analyze { .. } => format!(
             "{} Hz  {} s\n{}",
             s("sample_rate"),
-            f("seconds"),
+            decimal(&v["seconds"], 6),
             metrics(v, false)
         ),
         Spectrum { .. } | Response { .. } if v["points"].is_array() => frequency_rows(v),
@@ -678,22 +687,22 @@ pub fn format(action: &Action, v: &Value) -> String {
         Spectrum { hz, .. } if hz.len() == 1 => format!(
             "{}  {} Hz  {} dBFS  bin {}  requested {} Hz  Δ {} Hz",
             s("channel"),
-            f("hz"),
-            f("dbfs"),
+            s("hz"),
+            decimal(&v["dbfs"], 4),
             s("bin"),
-            f("requested_hz"),
-            f("bin_hz")
+            s("requested_hz"),
+            s("bin_hz")
         ),
         Spectrum { .. } => spectrum(v),
         Spectrogram { .. } => spectrogram(v),
         Response { hz, .. } if hz.len() == 1 => format!(
             "{}  {} Hz  {} dB  {}°  group delay {} samples  requested {} Hz{}",
             s("channel"),
-            f("hz"),
-            f("magnitude_db"),
-            f("phase_deg"),
-            f("group_delay_samples"),
-            f("requested_hz"),
+            s("hz"),
+            decimal(&v["magnitude_db"], 4),
+            decimal(&v["phase_deg"], 4),
+            decimal(&v["group_delay_samples"], 6),
+            s("requested_hz"),
             notices(&v["summary"])
         ),
         Response { .. } => response(v),
@@ -780,7 +789,7 @@ pub fn format(action: &Action, v: &Value) -> String {
                 s("deadline_misses")
             )
         }
-        Doctor | Serve | Lsp | Mcp { .. } => details(v, usize::MAX),
+        Doctor | Serve | Lsp => details(v, usize::MAX),
     }
 }
 
@@ -793,12 +802,18 @@ fn time(v: &Value) -> String {
 }
 fn percent(v: &Value) -> String {
     v.as_f64()
-        .map(|x| format!("{:.2}%", 100. * x))
+        .map(|x| format!("{}%", measured(100. * x, 2)))
         .unwrap_or_else(|| "–".into())
 }
 fn signed(v: &Value) -> String {
     v.as_f64()
-        .map(|x| format!("{x:+.2}"))
+        .map(|x| {
+            format!(
+                "{}{}",
+                if x.is_sign_negative() { "" } else { "+" },
+                measured(x, 3)
+            )
+        })
         .unwrap_or_else(|| "–".into())
 }
 fn notices(d: &Value) -> String {
@@ -827,23 +842,23 @@ fn metrics(v: &Value, brief: bool) -> String {
     let mut out = format!(
         "{}  RMS {} dBFS  crest {} dB",
         loudness(v),
-        decimal(&v["rms_dbfs"], 2),
-        decimal(&v["crest_db"], 2)
+        decimal(&v["rms_dbfs"], 3),
+        decimal(&v["crest_db"], 3)
     );
     let _ = write!(
         out,
         "\nwidth {}  correlation {}  R−L {} dB  mono loss {} dB",
-        decimal(&v["width"], 3),
-        decimal(&v["correlation"], 4),
+        decimal(&v["width"], 6),
+        decimal(&v["correlation"], 6),
         signed(&d["balance_db"]),
-        decimal(&d["mono_loss_db"], 2)
+        decimal(&d["mono_loss_db"], 3)
     );
     if !brief {
         let _ = write!(
             out,
             "\ncentroid {} Hz  rolloff95 {} Hz  DC {}  invalid {}",
-            decimal(&v["centroid_hz"], 1),
-            decimal(&v["rolloff_95_hz"], 1),
+            decimal(&v["centroid_hz"], 3),
+            decimal(&v["rolloff_95_hz"], 3),
             decimal(&v["dc"], 6),
             v["non_finite"]
         );
@@ -859,7 +874,7 @@ fn metrics(v: &Value, brief: bool) -> String {
                 out,
                 "\nloudest {}  {} dBFS RMS  peak frame {}  max step {} at {}s",
                 time(&d["loudest"]),
-                decimal(&d["loudest"]["rms_dbfs"], 2),
+                decimal(&d["loudest"]["rms_dbfs"], 3),
                 val(v, "peak_frame"),
                 decimal(&v["max_step"], 4),
                 decimal(&d["max_step"]["at_s"], 5)
@@ -869,8 +884,8 @@ fn metrics(v: &Value, brief: bool) -> String {
             let _ = write!(
                 out,
                 "\nactive {}–{}s  gate {} dBFS  LRA {} LU",
-                decimal(&d["onset_s"], 3),
-                decimal(&d["active_end_s"], 3),
+                decimal(&d["onset_s"], 6),
+                decimal(&d["active_end_s"], 6),
                 val(d, "gate_dbfs"),
                 decimal(&v["lra_lu"], 1)
             );
@@ -891,14 +906,14 @@ fn metrics(v: &Value, brief: bool) -> String {
         let loss = if mono["mono_null"] == true {
             "null".to_owned()
         } else {
-            format!("{} dB loss", decimal(&mono["loss_db"], 2))
+            format!("{} dB loss", decimal(&mono["loss_db"], 3))
         };
         let _ = write!(
             out,
             "\nworst mono {}  {}  correlation {}",
             time(mono),
             loss,
-            decimal(&mono["correlation"], 3)
+            decimal(&mono["correlation"], 6)
         );
     }
     out
@@ -909,7 +924,7 @@ fn frequency_rows(v: &Value) -> String {
     let mut out = format!(
         "{}  Δ {} Hz\nrequested Hz    bin Hz  {}",
         val(v, "channel"),
-        decimal(&v["bin_hz"], 3),
+        decimal(&v["bin_hz"], 4),
         if transfer {
             " gain dB   phase °   delay smp"
         } else if v.get("reference").is_some() {
@@ -930,8 +945,8 @@ fn frequency_rows(v: &Value) -> String {
         let _ = write!(
             out,
             "\n{:>12} {:>9}",
-            decimal(&p["requested_hz"], 2),
-            decimal(&p["hz"], 2)
+            show(&p["requested_hz"]),
+            decimal(&p["hz"], 4)
         );
         let keys: &[&str] = if transfer {
             &["magnitude_db", "phase_deg", "group_delay_samples"]
@@ -946,7 +961,7 @@ fn frequency_rows(v: &Value) -> String {
                 out,
                 " {:>10} {:>7}",
                 decimal(&p["reference"]["dbfs"], 3),
-                decimal(&p["delta_db"], 2)
+                decimal(&p["delta_db"], 3)
             );
         }
         if spatial {
@@ -954,7 +969,7 @@ fn frequency_rows(v: &Value) -> String {
                 out,
                 " {:>9} {:>8} {:>10}",
                 decimal(&p["rl_phase_deg"], 2),
-                decimal(&p["coherence"], 4),
+                decimal(&p["coherence"], 6),
                 if p["mono_null"] == true {
                     "null".to_owned()
                 } else {
@@ -972,7 +987,7 @@ fn spectrum(v: &Value) -> String {
         "{}  {} bins  Δ {} Hz  {} windows",
         val(v, "channel"),
         array(&v["hz"]).len(),
-        decimal(&v["bin_hz"], 2),
+        decimal(&v["bin_hz"], 4),
         v["windows"]
     );
     if summary["silent"] == true {
@@ -983,14 +998,14 @@ fn spectrum(v: &Value) -> String {
             out,
             "\nreference {}  peak {} Hz / {} dBFS  centroid {} Hz",
             path(&reference["source"]),
-            decimal(&reference["peak_hz"], 1),
-            decimal(&reference["peak_dbfs"], 1),
-            decimal(&reference["summary"]["centroid_hz"], 1)
+            decimal(&reference["peak_hz"], 3),
+            decimal(&reference["peak_dbfs"], 3),
+            decimal(&reference["summary"]["centroid_hz"], 3)
         );
     }
     let peaks = array(&summary["peaks"])
         .iter()
-        .map(|p| format!("{} / {}", decimal(&p["hz"], 1), decimal(&p["dbfs"], 1)))
+        .map(|p| format!("{} / {}", decimal(&p["hz"], 3), decimal(&p["dbfs"], 3)))
         .collect::<Vec<_>>();
     if peaks.is_empty() {
         out.push_str("\nNo distinct tonal peaks");
@@ -1006,10 +1021,10 @@ fn spectrum(v: &Value) -> String {
     let _ = write!(
         out,
         "\nclip RMS {}  Hann RMS {} dBFS  centroid {} Hz  rolloff95 {} Hz  flatness {}",
-        decimal(&summary["clip_rms_dbfs"], 2),
-        decimal(&summary["rms_dbfs"], 2),
-        decimal(&summary["centroid_hz"], 1),
-        decimal(&summary["rolloff_95_hz"], 1),
+        decimal(&summary["clip_rms_dbfs"], 3),
+        decimal(&summary["rms_dbfs"], 3),
+        decimal(&summary["centroid_hz"], 3),
+        decimal(&summary["rolloff_95_hz"], 3),
         decimal(&summary["flatness"], 5)
     );
     if v["stereo"].is_object() {
@@ -1018,16 +1033,16 @@ fn spectrum(v: &Value) -> String {
             let loss = if p["mono_null"] == true {
                 "null".to_owned()
             } else {
-                format!("{} dB", decimal(&p["mono_loss_db"], 2))
+                format!("{} dB", decimal(&p["mono_loss_db"], 3))
             };
             let _ = write!(
                 out,
                 "\nworst fold {loss} at bin {} Hz  {} dBFS  R−L {}°  coh² {}  gate {} dBFS",
-                decimal(&p["hz"], 2),
-                decimal(&p["dbfs"], 1),
+                decimal(&p["hz"], 4),
+                decimal(&p["dbfs"], 3),
                 decimal(&p["rl_phase_deg"], 2),
-                decimal(&p["coherence"], 4),
-                decimal(&v["stereo"]["gate_dbfs"], 1)
+                decimal(&p["coherence"], 6),
+                decimal(&v["stereo"]["gate_dbfs"], 3)
             );
         }
     }
@@ -1041,12 +1056,12 @@ fn spectrum(v: &Value) -> String {
 fn spectrogram(v: &Value) -> String {
     let a = &v["summary"];
     let mut out = format!(
-        "{}  {} frames × {} bins  hop {:.2} ms  Δ {} Hz",
+        "{}  {} frames × {} bins  hop {:.5} ms  Δ {} Hz",
         val(v, "channel"),
         v["frames"],
         v["bins"],
         v["hop_seconds"].as_f64().unwrap_or(0.) * 1000.,
-        decimal(&v["bin_hz"], 2)
+        decimal(&v["bin_hz"], 4)
     );
     if let Some(n) = a["silent_windows"].as_u64() {
         let _ = write!(out, "  {n} silent");
@@ -1060,7 +1075,8 @@ fn spectrogram(v: &Value) -> String {
         if let Some(db) = unseen["peak_dbfs"].as_f64() {
             let _ = write!(
                 out,
-                "  peak {db:.2} dBFS at {}s",
+                "  peak {} dBFS at {}s",
+                measured(db, 3),
                 decimal(&unseen["peak_s"], 6)
             );
         }
@@ -1074,13 +1090,13 @@ fn spectrogram(v: &Value) -> String {
         let dt = v["hop_seconds"].as_f64().unwrap_or_default();
         let _ = write!(out, "\nrow  center s     bin dBFS   Hz →");
         for k in first..first + count {
-            let _ = write!(out, " {:>9.2}", k as f64 * step);
+            let _ = write!(out, " {:>9.3}", k as f64 * step);
         }
         for (i, row) in array(&v["dbfs"]).iter().enumerate() {
             let j = start + i as u64;
             let _ = write!(out, "\n{j:>6}  {:>11.6}            ", t0 + j as f64 * dt);
             for cell in array(row) {
-                let _ = write!(out, " {:>9}", decimal(cell, 2));
+                let _ = write!(out, " {:>9}", decimal(cell, 3));
             }
         }
         return out;
@@ -1091,11 +1107,11 @@ fn spectrogram(v: &Value) -> String {
             let _ = write!(
                 out,
                 "\n{:>10} {:>8}  {:>10} {:>9} {:>9}{}",
-                decimal(&p["requested_s"], 4),
-                decimal(&p["requested_hz"], 1),
-                decimal(&p["time_s"], 5),
-                decimal(&p["hz"], 2),
-                decimal(&p["dbfs"], 2),
+                show(&p["requested_s"]),
+                show(&p["requested_hz"]),
+                decimal(&p["time_s"], 6),
+                decimal(&p["hz"], 4),
+                decimal(&p["dbfs"], 3),
                 if p["covered"] == false {
                     "  ! outside window"
                 } else if p["partial"] == true {
@@ -1114,9 +1130,9 @@ fn spectrogram(v: &Value) -> String {
         out,
         "\nloudest {}s ({} dBFS RMS)  brightest {}s ({} Hz)",
         decimal(&a["loudest"]["time_s"], 3),
-        decimal(&a["loudest"]["rms_dbfs"], 2),
+        decimal(&a["loudest"]["rms_dbfs"], 3),
         decimal(&a["brightest"]["time_s"], 3),
-        decimal(&a["brightest"]["centroid_hz"], 1)
+        decimal(&a["brightest"]["centroid_hz"], 3)
     );
     if a["largest_change"].is_object() {
         let _ = write!(
@@ -1135,9 +1151,9 @@ fn spectrogram(v: &Value) -> String {
             out,
             "\n{:<16} {:>11} {:>10} {:>13}",
             time(row),
-            decimal(&row["dominant_hz"], 1),
-            decimal(&row["rms_dbfs"], 1),
-            decimal(&row["centroid_hz"], 1)
+            decimal(&row["dominant_hz"], 3),
+            decimal(&row["rms_dbfs"], 3),
+            decimal(&row["centroid_hz"], 3)
         );
     }
     out
@@ -1148,7 +1164,7 @@ fn response(v: &Value) -> String {
         "{}  {} bins  Δ {} Hz  onset {} ms  capture {} ms  impulse {}",
         val(v, "channel"),
         array(&v["hz"]).len(),
-        decimal(&v["bin_hz"], 2),
+        decimal(&v["bin_hz"], 4),
         decimal(&a["onset_ms"], 3),
         decimal(&a["capture_ms"], 2),
         val(v, "amplitude")
@@ -1160,10 +1176,10 @@ fn response(v: &Value) -> String {
     let _ = write!(
         out,
         "\nmax {} dB at {} Hz  min {} dB at {} Hz  nulls {}",
-        decimal(&a["maximum"]["magnitude_db"], 2),
-        decimal(&a["maximum"]["hz"], 1),
-        decimal(&a["minimum"]["magnitude_db"], 2),
-        decimal(&a["minimum"]["hz"], 1),
+        decimal(&a["maximum"]["magnitude_db"], 3),
+        decimal(&a["maximum"]["hz"], 3),
+        decimal(&a["minimum"]["magnitude_db"], 3),
+        decimal(&a["minimum"]["hz"], 3),
         a["null_count"]
     );
     let _ = write!(out, "\n       Hz       dB    phase °   delay samples");
@@ -1171,10 +1187,10 @@ fn response(v: &Value) -> String {
         let _ = write!(
             out,
             "\n{:>9} {:>8} {:>10} {:>14}",
-            decimal(&row["hz"], 1),
-            decimal(&row["magnitude_db"], 2),
-            decimal(&row["phase_deg"], 1),
-            decimal(&row["group_delay_samples"], 3)
+            decimal(&row["hz"], 3),
+            decimal(&row["magnitude_db"], 3),
+            decimal(&row["phase_deg"], 3),
+            decimal(&row["group_delay_samples"], 5)
         );
     }
     out.push_str("\nDual-mono impulse. Only linear time-invariant effects have a fixed response.");
@@ -1187,7 +1203,7 @@ fn harmonics(v: &Value) -> String {
         (
             format!(
                 "{} dB ({}%)",
-                decimal(&v["thd_db"], 2),
+                decimal(&v["thd_db"], 3),
                 decimal(&v["thd_percent"], 4)
             ),
             if order == 2 {
@@ -1202,16 +1218,16 @@ fn harmonics(v: &Value) -> String {
     let mut out = format!(
         "{}  {} Hz  {} dBFS  THD {thd}  THD+N {} dB",
         val(v, "channel"),
-        decimal(&v["fundamental_hz"], 2),
-        decimal(&v["fundamental_dbfs"], 2),
-        decimal(&v["thdn_db"], 2)
+        decimal(&v["fundamental_hz"], 3),
+        decimal(&v["fundamental_dbfs"], 3),
+        decimal(&v["thdn_db"], 3)
     );
     let _ = write!(
         out,
         "\n{series}  odd {} dBc  even {} dBc  residual {} dBFS RMS  DC {}",
-        decimal(&a["odd_dbc"], 2),
-        decimal(&a["even_dbc"], 2),
-        decimal(&a["residual_dbfs"], 2),
+        decimal(&a["odd_dbc"], 3),
+        decimal(&a["even_dbc"], 3),
+        decimal(&a["residual_dbfs"], 3),
         decimal(&v["dc"], 6)
     );
     for part in array(&a["strongest"]) {
@@ -1219,9 +1235,9 @@ fn harmonics(v: &Value) -> String {
             out,
             "\nH{:<3} {:>9} Hz  {:>8} dBc  {:>8} dBFS",
             part["order"],
-            decimal(&part["hz"], 1),
-            decimal(&part["dbc"], 2),
-            decimal(&part["dbfs"], 2)
+            decimal(&part["hz"], 3),
+            decimal(&part["dbc"], 3),
+            decimal(&part["dbfs"], 3)
         );
     }
     let alias = &a["strongest_alias"];
@@ -1229,10 +1245,10 @@ fn harmonics(v: &Value) -> String {
         let _ = write!(
             out,
             "\nfolded candidates {} dBc  strongest H{} at {} Hz ({} dBc)",
-            decimal(&v["alias_candidate_dbc"], 2),
+            decimal(&v["alias_candidate_dbc"], 3),
             alias["order"],
-            decimal(&alias["hz"], 2),
-            decimal(&alias["dbc"], 2)
+            decimal(&alias["hz"], 3),
+            decimal(&alias["dbc"], 3)
         );
     }
     out.push_str(&notices(a));
@@ -1257,7 +1273,7 @@ fn detail(out: &mut String, v: &Value) {
             let _ = write!(
                 out,
                 "  {title} {} Hz {} dB",
-                decimal(&x["hz"], 1),
+                decimal(&x["hz"], 3),
                 measured_change(x)
             );
         }
@@ -1267,11 +1283,11 @@ fn detail(out: &mut String, v: &Value) {
         let _ = write!(
             out,
             "  B−A {} dBFS at {}s",
-            decimal(&peak["dbfs"], 1),
+            decimal(&peak["dbfs"], 3),
             decimal(&peak["at_s"], 4)
         );
         if peak["hz"].is_number() {
-            let _ = write!(out, " / {} Hz", decimal(&peak["hz"], 1));
+            let _ = write!(out, " / {} Hz", decimal(&peak["hz"], 3));
         }
     }
 }
@@ -1378,7 +1394,7 @@ fn compare(v: &Value) -> String {
             let _ = write!(
                 out,
                 "\n{:>9}  {:>9}  {:>9}  {:>8}   {:>9}",
-                decimal(&p["hz"], 2),
+                decimal(&p["hz"], 4),
                 decimal(&p["a_dbfs"], 2),
                 decimal(&p["b_dbfs"], 2),
                 measured_change(p),

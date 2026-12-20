@@ -15,7 +15,7 @@ mod temporal;
 mod tones;
 
 pub use difference::{DifferenceMap, difference_map, supported_delta};
-pub use dynamics::{compare_window, meter_history};
+pub use dynamics::{compare_window, history_rows, meter_history};
 pub use focus::{Band, compare_bands, focus_stats, isolate};
 pub use spectral::{
     PageScope, STEREO_FIELDS, TimeDetail, TimePage, TimeQuery, WindowSource, response, spectrogram,

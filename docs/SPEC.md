@@ -239,8 +239,8 @@ and the [HTML bridge](../guide/html.md) for renderer details.
 
 One-shot commands default to concise text. `check` is silent on success.
 `--json` selects structured output. `--fields` requests specific values,
-`--save` writes a detailed artifact. `--full` removes the default limit. An
-explicit `--budget` always caps the terminal response. `serve` supports newline JSON-RPC, `mcp` exposes tools and
+`--save` writes a detailed artifact. Measurement summaries keep full precision in JSON.
+`--full` expands the report. Only an explicit `--budget` caps stdout. `serve` supports newline JSON-RPC and
 `lsp` supports editors.
 
 This release targets local Apple Silicon macOS use. The native wrapper

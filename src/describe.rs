@@ -16,7 +16,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "inspect" => (
             "FILE [NAME]",
-            "Use spectral_stages and offline_quality for FFT and bounce settings. One name shows a definition and its dependencies. Otherwise params is an array of id, optional label, unit, min, max, default, smooth_ms and optional choices. --fields params.0.choices lists option names and values on a Choice. oversample is the default, oversample_param selects the rate and oversample_offline reports a constant bounce rate. Use --json --full --fields params for all controls without source locations.",
+            "Use spectral_stages and offline_quality for FFT and bounce settings. One name shows a definition and its dependencies. Otherwise params is an array of id, optional label, unit, min, max, default, smooth_ms and optional choices. --fields params.0.choices lists option names and values on a Choice. oversample is the default, oversample_param selects the rate and oversample_offline reports a constant bounce rate. Use --json --fields params for all controls without source locations.",
         ),
         "check" => (
             "FILE [MORE_FILES...]",
@@ -88,7 +88,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "listen" => (
             "WAV --offset 1 --seconds 2 --out clip.wav",
-            "Default stereo float WAV at source rate. --preview writes 48 kHz PCM16. --rate 24000 selects a smaller preview (12 kHz bandwidth limit). --peak 0.84 explicitly normalizes. Otherwise gain stays at unity unless PCM16 would clip. Check gain_db. Attach the WAV via an audio tool or use mud_listen on MCP. No speaker playback or encoded text.",
+            "Default stereo float WAV at source rate. --preview writes 48 kHz PCM16. --rate 24000 selects a smaller preview (12 kHz bandwidth limit). --peak 0.84 explicitly normalizes. Otherwise gain stays at unity unless PCM16 would clip. Check gain_db. Attach the WAV via an audio tool. No speaker playback or encoded text.",
         ),
         "edit" => (
             "FILE SYMBOL --expr 'input * 0.5'",
@@ -120,7 +120,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "describe" => (
             "COMMAND [FIELD]",
-            "Read usage or search --fields paths without running a command. Try mud describe spectrum phase, mud describe compare gain or mud describe analyze fields. Results show observed types, [] for columns and example options. Values may be null and available fields depend on inputs. Add --json for matches.path or --full for all matches. Use --fields arguments --full --json on command help for option details.",
+            "Read usage or search --fields paths without running a command. Try mud describe spectrum phase, mud describe compare gain or mud describe analyze fields. Results show observed types, [] for columns and example options. Values may be null and available fields depend on inputs. Add --json for matches.path or --full for all matches. Use --fields arguments --json on command help for option details.",
         ),
         "doctor" => (
             "",
@@ -148,7 +148,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "sweep" => (
             "FILE --vary mix=0,0.5,1 --input dry.wav",
-            "Compare settings on a reset, latency-aligned kernel. Repeat --vary id=a,b for a grid, or use --presets bank.json with [{\"name\":\"Soft\",\"set\":{\"mix\":0.3}}]. Mix --input WAV and --signal NAME. WAVs come first at native rates. --rate, --amp, --seed, --freq apply to generated signals in a mixed batch. --seconds applies to all. Ten seconds of demo by default. --tail adds silence, --clips NEW_DIR saves matched A/B pairs. --plot grid.png visualizes levels and stereo by row. worst_mono locates the worst active 100 ms fold. --fields rows.settings,rows.worst_mono selects each row. Add --full for a long list. --save grid.json keeps every row.",
+            "Compare settings on a reset, latency-aligned kernel. Repeat --vary id=a,b for a grid, or use --presets bank.json with [{\"name\":\"Soft\",\"set\":{\"mix\":0.3}}]. Mix --input WAV and --signal NAME. WAVs come first at native rates. --rate, --amp, --seed, --freq apply to generated signals in a mixed batch. --seconds applies to all. Ten seconds of demo by default. --tail adds silence, --clips NEW_DIR saves matched A/B pairs. --plot grid.png visualizes levels and stereo by row. worst_mono locates the worst active 100 ms fold. --fields rows.settings,rows.worst_mono selects each row. --save grid.json keeps every row.",
         ),
         "setup" => (
             "",
@@ -278,7 +278,7 @@ pub(crate) fn command_help(name: &str) -> Result<Value> {
             .join(" ")
     };
     let hint = if fields.iter().any(|f| f == "--plot") {
-        "PNG or SVG. --fields selects data or columns. --save full.json keeps all arrays on disk."
+        "PNG or SVG. --fields selects values. --full expands. --save report.json writes all."
     } else {
         ""
     };

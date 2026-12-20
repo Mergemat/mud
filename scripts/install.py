@@ -93,7 +93,7 @@ def install(prefix, *, portable=False):
                 placed.append((name, dest))
             info = json.loads(subprocess.check_output([exe, "doctor", "--json"], cwd=prefix,
                               env={k: v for k, v in os.environ.items() if k != "MUD_ROOT"}))
-            if not (info["mcp"] and info["lsp"] and info["ok"]):
+            if not (info["lsp"] and info["ok"]):
                 raise RuntimeError("Installed CLI failed its self-check")
         except BaseException:
             for name, dest in reversed(placed):

@@ -231,8 +231,14 @@ fn worst_fold_retains_the_window_and_preset_even_if_it_falls_outside_the_table()
     assert!(small.len() <= 751);
     let compact: Value = serde_json::from_str(&small).unwrap();
     assert_eq!(compact["worst_mono"]["row"], 14, "{small}");
-    let column: Value =
-        serde_json::from_str(&run(&["--json", "--fields", "rows.worst_mono"])).unwrap();
+    let column: Value = serde_json::from_str(&run(&[
+        "--json",
+        "--fields",
+        "rows.worst_mono",
+        "--budget",
+        "1024",
+    ]))
+    .unwrap();
     let kept = column["rows.worst_mono"].as_array().unwrap().len();
     assert!(kept > 0 && kept < 16);
     assert_eq!(column["rows_omitted"], 16 - kept);
@@ -243,10 +249,10 @@ fn worst_fold_retains_the_window_and_preset_even_if_it_falls_outside_the_table()
     let selected: Value =
         serde_json::from_str(&run(&["--json", "--fields", "rate,rows.worst_mono"])).unwrap();
     assert_eq!(selected["rate"], 48000);
-    assert!(
-        selected["rows.worst_mono"]
-            .as_array()
-            .is_some_and(|a| !a.is_empty())
+    assert_eq!(selected["rows.worst_mono"].as_array().unwrap().len(), 16);
+    assert_eq!(
+        selected["rows.worst_mono"][14],
+        full["rows"][14]["worst_mono"]
     );
     let complete: Value =
         serde_json::from_str(&run(&["--json", "--fields", "rows.worst_mono", "--full"])).unwrap();

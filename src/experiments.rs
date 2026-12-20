@@ -768,15 +768,7 @@ pub fn sweep(args: &Sweep) -> Result<Value> {
 }
 
 fn number(v: &Value) -> String {
-    v.as_f64()
-        .map(|f| {
-            if f.abs() < 0.005 {
-                "0.00".to_owned()
-            } else {
-                format!("{f:.2}")
-            }
-        })
-        .unwrap_or_else(|| "–".into())
+    crate::text::decimal(v, 3)
 }
 fn rows(v: &Value) -> &[Value] {
     v["rows"].as_array().expect("experiment rows")
@@ -901,7 +893,7 @@ pub fn probe_text(v: &Value) -> String {
         for i in 1..=series.min(8) {
             let _ = write!(out, " {i:>8}");
         }
-        for i in 0..width {
+        for i in 0..width.min(8) {
             let _ = write!(out, "\n{:>9}", number(&results[i]["hz"]));
             for chunk in results.chunks(width).take(8) {
                 let _ = write!(out, " {:>8}", number(&chunk[i]["left"]["gain_db"]));
@@ -913,7 +905,7 @@ pub fn probe_text(v: &Value) -> String {
         return out;
     }
     let mut prev = Value::Null;
-    for row in rows(v) {
+    for row in rows(v).iter().take(10) {
         if prev != row["series"] {
             let _ = write!(
                 out,
@@ -941,9 +933,6 @@ pub fn probe_text(v: &Value) -> String {
                 number(&row["thd_db"]),
                 number(&row["thdn_db"])
             );
-        }
-        if out.len() > 1060 {
-            break;
         }
     }
     out
@@ -1013,7 +1002,7 @@ pub fn sweep_text(v: &Value) -> String {
         }
     }
     out.push_str("\n    LUFS     Δ LU      dBTP   RMS dBFS      corr    settings");
-    for row in rows(v) {
+    for row in rows(v).iter().take(8) {
         let _ = write!(
             out,
             "\n{:>8} {:>8} {:>9} {:>10} {:>9}    {}",
@@ -1024,9 +1013,6 @@ pub fn sweep_text(v: &Value) -> String {
             number(&row["correlation"]),
             row["settings"].as_str().unwrap_or("")
         );
-        if out.len() > 1060 {
-            break;
-        }
     }
     out
 }

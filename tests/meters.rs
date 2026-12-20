@@ -250,6 +250,29 @@ fn silence_and_subnormals_cannot_flatten_the_level_axis() {
 }
 
 #[test]
+fn summaries_preserve_measurements_and_small_nonzero_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    wav(&d.join("quiet.wav"), |_| -1.23456789123e-8);
+    let summary = run(d, &["analyze", "quiet.wav"]);
+    let fields = run(
+        d,
+        &["analyze", "quiet.wav", "--fields", "dc,rms_dbfs,peak_dbfs"],
+    );
+    for key in ["dc", "rms_dbfs", "peak_dbfs"] {
+        assert!(fields[key].is_number());
+        assert_eq!(summary[key], fields[key]);
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_mud"))
+        .current_dir(d)
+        .args(["analyze", "quiet.wav"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("DC -1.235e-8"), "{text}");
+}
+
+#[test]
 fn default_meter_summaries_fit_without_losing_timing_or_energy() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
@@ -289,8 +312,7 @@ fn default_meter_summaries_fit_without_losing_timing_or_energy() {
                 assert_eq!(rows.len(), 8);
                 let full = run(d, &[args, &["--fields", "summary.slices.2"]].concat());
                 for (i, key) in ["start_s", "dominant_hz", "rms_dbfs"].iter().enumerate() {
-                    let value = full["summary.slices.2"][key].as_f64().unwrap();
-                    assert!((rows[2][i].as_f64().unwrap() - value).abs() < 1e-5 * value.abs());
+                    assert_eq!(rows[2][i], full["summary.slices.2"][key]);
                 }
             }
         }

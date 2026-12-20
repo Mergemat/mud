@@ -145,7 +145,7 @@ class PortableInstall(unittest.TestCase):
         self.assertIn("doctor", self.call("mud", "--help"))
         self.assertIn("plugin_deps", self.call("mud", "doctor"))
         info = json.loads(self.call("mud", "doctor", "--json", "--full"))
-        self.assertTrue(info["ok"] and info["lsp"] and info["mcp"])
+        self.assertTrue(info["ok"] and info["lsp"])
         self.assertFalse(info["plugin_deps"])
         self.assertIn("mud", self.call("mud", "guide").lower())
         self.assertIn("render", self.call("mud", "describe", "render"))
@@ -160,22 +160,9 @@ class PortableInstall(unittest.TestCase):
         self.assertEqual((rendered["frames"], rendered["faults"]), (1200, 0))
         self.assertEqual((self.workspace / "tiny.wav").read_bytes()[:4], b"RIFF")
 
-    def test_embedded_language_services(self):
+    def test_embedded_language_server(self):
         self.install()
         request = {"jsonrpc": "2.0", "id": 1, "method": "initialize"}
-        init = dict(request, params={"protocolVersion": "2025-11-25"})
-        listing = dict(request, id=2, method="tools/list")
-        stream = "".join(json.dumps(r) + "\n" for r in (init, listing))
-        hello, tools = map(json.loads, self.call("mud", "mcp", stdin=stream).splitlines())
-        self.assertEqual(hello["result"]["serverInfo"]["name"], "mud")
-        minimal = {t["name"] for t in tools["result"]["tools"]}
-        self.assertEqual(minimal, {"mud_inspect", "mud_audition", "mud_probe", "mud_listen",
-                                   "mud_test", "mud_skill"})
-        _, full = map(json.loads, self.call("mud", "mcp", "--all-tools", stdin=stream).splitlines())
-        catalog = {t["name"] for t in full["result"]["tools"]}
-        self.assertTrue(minimal < catalog)
-        self.assertIn("mud_render", catalog)
-        self.assertIn("mud_spectrogram", catalog)
         self.assertIn("2,049 bins", self.call("mud", "guide", "MUD.onSpectrum"))
         payload = json.dumps(dict(request, params={"capabilities": {}}))
         stream = f"Content-Length: {len(payload)}\r\n\r\n{payload}"
@@ -288,7 +275,7 @@ class PortableInstall(unittest.TestCase):
         binary.write_text("""#!/bin/sh
 test "$1" = doctor && test -f share/doc/mud/README.md || exit 10
 cat share/doc/mud/README.md > "$HOME/observed"
-echo '{"ok":false,"lsp":true,"mcp":true}'
+echo '{"ok":false,"lsp":true}'
 """)
         binary.chmod(0o755)
         return installer

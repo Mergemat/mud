@@ -43,11 +43,11 @@ Source    check   inspect   symbols   graph   affected   references   edit
 Audio     generate   render   audition   listen   focus   analyze   spectrum   spectrogram
           response   harmonics   compare   probe   sweep   decay   test   bench
 Product   snapshot   web   build   validate   rehearse   portable   ui
-Tools     serve   mcp   lsp
+Tools     serve   lsp
 
 mud init Glow   →   cd Glow   →   mud audition Sound.mud   →   mud build Sound.mud\nUse probe to tune frequencies, sweep for control ranges, validate for built products.
 mud COMMAND --help   for options
---fields a,b   --save out/result.json   --budget 1024   --json   --full   -q"
+Audio reports start with a summary. --full expands it. --fields selects exact values.\n--json   --save out/result.json   --budget BYTES   -q"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -376,12 +376,6 @@ enum Action {
     },
     /// JSON-RPC 2.0 on stdin and stdout
     Serve,
-    /// Model Context Protocol server over stdio
-    Mcp {
-        /// Advertise the extended set of audio analysis and compiler tools
-        #[arg(long)]
-        all_tools: bool,
-    },
     /// Language Server Protocol over stdio
     Lsp,
     /// Discover toolchain and local build support
@@ -1231,9 +1225,9 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             json!({"version":env!("CARGO_PKG_VERSION"),"arch":std::env::consts::ARCH,
                 "native":std::process::Command::new("clang++").arg("--version").output().is_ok_and(|o|o.status.success()),
                 "plugin_deps":tools.join("JUCE/CMakeLists.txt").is_file()&&tools.join("py/bin/cmake").exists()&&tools.join("py/bin/ninja").exists(),
-                "mcp":true,"lsp":true,"editor":"native MUDX, optional HTML (WebKit on macOS)","audio":"mono or stereo WAV, 8–192 kHz","formats":["AUv2","VST3","standalone","WebAudio"]})
+                "lsp":true,"editor":"native MUDX, optional HTML (WebKit on macOS)","audio":"mono or stereo WAV, 8–192 kHz","formats":["AUv2","VST3","standalone","WebAudio"]})
         }
-        Serve | Mcp { .. } | Lsp => bail!("a protocol cannot start another server"),
+        Serve | Lsp => bail!("a protocol cannot start another server"),
     };
     v["ok"] = json!(true);
     Ok(v)
@@ -1251,22 +1245,14 @@ fn entry() -> Result<()> {
     cli.display.validate()?;
     match cli.action {
         Action::Serve => protocol::serve(),
-        Action::Mcp { .. } | Action::Lsp => {
-            let (script, files) = if matches!(cli.action, Action::Mcp { .. }) {
-                ("agents/mcp.py", sdk::MCP)
-            } else {
-                ("editors/lsp.py", sdk::LSP)
-            };
-            let resources = sdk::Resources::stage(files)?;
+        Action::Lsp => {
+            let resources = sdk::Resources::stage(sdk::LSP)?;
             let result = std::process::Command::new("python3")
                 .arg("-B")
-                .arg(resources.file(script))
-                .args(
-                    matches!(cli.action, Action::Mcp { all_tools: true }).then_some("--all-tools"),
-                )
+                .arg(resources.file("editors/lsp.py"))
                 .env("MUD_BIN", std::env::current_exe()?)
                 .status()?;
-            ensure!(result.success(), "{script} exited with {result}");
+            ensure!(result.success(), "editors/lsp.py exited with {result}");
             Ok(())
         }
         _ => {

@@ -368,10 +368,7 @@ pub fn periods(a: &Audio, period_ms: f64, start_ms: f64, result: &mut Value) -> 
 }
 
 pub fn summary(v: &Value) -> String {
-    let number = |x: &Value, digits: usize| {
-        x.as_f64()
-            .map_or_else(|| "–".to_string(), |f| format!("{f:.digits$}"))
-    };
+    use crate::text::decimal as number;
     let mut text = format!(
         "{} frames at {} Hz  {} s",
         v["frames"],
@@ -419,7 +416,7 @@ pub fn summary(v: &Value) -> String {
         if rows.len() > 8 {
             let _ = write!(
                 text,
-                "\n{} more, use --fields periods.8 or --full --json",
+                "\n{} more periods (--fields periods.8 for the next)",
                 rows.len() - 8
             );
         }

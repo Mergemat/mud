@@ -10,7 +10,7 @@ Start with `mud audition FILE` (substitute the entry path). This runs a ten-seco
 
 ## Plots
 
-Every standalone measurement accepts `--plot figure.png` or `--plot figure.svg`. Ask `mud describe NAME` about its units and output fields. Default text is bounded to 1 KiB. `mud focus wet.wav --low 3000 --high 7000 --offset 0.4 --seconds 0.5 --out s.wav` isolates a frequency range for listening and reports the retained energy. Its FFT mask has a four-bin transition on each side.
+Every standalone measurement accepts `--plot figure.png` or `--plot figure.svg`. Ask `mud describe NAME` about its units and output fields. Start with the summary. Use `--full` only when you need every row or bin. `mud focus wet.wav --low 3000 --high 7000 --offset 0.4 --seconds 0.5 --out s.wav` isolates a frequency range for listening and reports the retained energy. Its FFT mask has a four-bin transition on each side.
 
 ## Render
 
@@ -32,7 +32,7 @@ mud harmonics out/tone.wav --freq 1000
 mud listen out/matched.wav --offset 1 --seconds 2 --preview --out out/clip.wav
 ```
 
-Attach the file with your client's audio tool. On MCP use `mud_listen` for a short native-rate audio block. Keep audio bytes out of text.
+Attach the file with your client's audio tool. Keep audio bytes out of text.
 
 `--preview` writes stereo 48 kHz PCM16. `--rate 24000` halves the size and removes frequencies above 12 kHz. Use 48 kHz for air, and analyze the original render. Preview gain stays at unity unless PCM16 would clip. Check `gain_db` before comparing levels. To hear a quiet tail, explicitly normalize with `--peak 0.84`. Either flag selects PCM16. With no preview flags `listen` preserves source rate and writes stereo float32. No speaker playback.
 
@@ -120,9 +120,9 @@ Use the reported case, e.g. `mud test FILE --replay 48000/31 --out again.wav`. U
 
 Search without audio first. `mud describe compare gain` finds paths and example flags. `mud describe analyze fields` lists top-level keys. `[]` means an array. Fields can depend on options or be null.
 
-`--json` selects JSON, `--json --full` expands raw arrays. An explicit `--budget N` still limits stdout. `--fields metrics.lufs,metrics.true_peak_dbtp` selects render metrics. For `analyze` the same fields are top level. Use `--save out/file.json` to keep full precision without dumping bins into chat.
+`--json` preserves measured values at full precision. `--full` expands arrays. An explicit `--budget N` still limits stdout. `--fields metrics.lufs,metrics.true_peak_dbtp` selects render metrics. For `analyze` the same fields are top level. Use `--save out/file.json` to store the complete result.
 
-For a column use `--fields points.hz,points.dbfs`. Results follow row order, including null readings. An explicit number selects one row, e.g. `points.0.dbfs`. Nested columns work too, e.g. `points.reference.dbfs`. Get all parameter IDs and defaults with `mud inspect FILE --json --fields params.id,params.default`. Add `--full` with selected columns to lift the byte limit. An absent key on any row raises an error.
+For a column use `--fields points.hz,points.dbfs`. Results follow row order, including null readings. An explicit number selects one row, e.g. `points.0.dbfs`. Nested columns work too, e.g. `points.reference.dbfs`. Get all parameter IDs and defaults with `mud inspect FILE --json --fields params.id,params.default`. Selected columns include every row. An absent key on any row raises an error.
 
 ## Experiments
 
@@ -179,7 +179,7 @@ Use `[{"name":"Dry","set":{"mix":0}},{"name":"Wet","set":{"mix":1}}]` in `bank.j
 
 `mud sweep FILE --presets bank.json --input dry.wav --fields worst_mono` finds the preset and interval with the largest mono loss. `worst_mono.row` indexes the zero-based rows. `start_s` and `end_s` bound the interval. `mono_null` means complete cancellation. `mono_loss_db` is the loss for the entire clip.
 
-Use `--fields rows.settings,rows.worst_mono` for individual presets, adding `--full` for long columns. Sweep plots show whole-clip values as circles and worst intervals as diamonds. The same measurement is available in `mud analyze wet.wav --fields dynamics.worst_mono`. The grid uses consecutive 100 ms intervals including a shorter final one and ignores RMS below −60 dBFS. No qualifying loss gives null.
+Use `--fields rows.settings,rows.worst_mono` for individual presets. Sweep plots show whole-clip values as circles and worst intervals as diamonds. The same measurement is available in `mud analyze wet.wav --fields dynamics.worst_mono`. The grid uses consecutive 100 ms intervals including a shorter final one and ignores RMS below −60 dBFS. No qualifying loss gives null.
 
 ## Clips
 

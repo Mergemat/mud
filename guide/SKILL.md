@@ -11,7 +11,7 @@ Work in the plugin folder with the installed `mud` CLI. If the user sent only a 
 
 - New plugin in an empty folder → `mud init`. From a parent folder → `mud init Glow`, then `cd Glow`. Use the requested plugin name. Set the DAW maker in `mud.toml`.
 - Existing plugin → `mud inspect Sound.mud`. Substitute the actual entry throughout. Keep the plugin code, parameter IDs and choice values stable so sessions recall correctly. Use `mud affected Sound.mud amount` before changing a binding.
-- Look up one concept with `mud guide TERM`. Use `mud describe COMMAND` for flags or `mud describe COMMAND FIELD` for result paths. Prefer `--fields` for a reading, `--plot` for a figure and `--save report.json` for large results.
+- Look up one concept with `mud guide TERM`. Use `mud describe COMMAND` for flags or `mud describe COMMAND FIELD` for result paths. Read the summary first. Use `--fields` for a reading, `--plot` for a figure and `--save report.json` for large results. `--full` can print millions of values.
 
 ## Sound
 

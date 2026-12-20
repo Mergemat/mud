@@ -27,17 +27,3 @@ Give the agent an audible goal, then ask it to save a short clip and check it. A
 ## Keep the context small
 
 Use `mud guide TERM` for a single topic, such as `mud guide delay`, `mud guide meter` or `mud guide spectral-quality` and `mud describe analyze peak` to discover output fields. Add `--fields` for exact values, `--json` for automation and `--save report.json` to keep full results outside the conversation.
-
-## MCP
-
-For clients that support MCP, launch `mud mcp` over stdio with the plugin folder as the working directory. Configure an absolute path if the client cannot find your shell’s PATH.
-
-```json
-{
-  "mcpServers": {
-    "mud": { "command": "mud", "args": ["mcp"] }
-  }
-}
-```
-
-The default server offers six tools for guidance, inspection, listening, probing, auditioning and testing. Use `mud mcp --all-tools` for the 24-tool profile. Audio and image interpretation depend on the client and model. The CLI also works on its own.

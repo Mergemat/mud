@@ -1,4 +1,4 @@
-//! Bounded CLI summaries and JSON-RPC over newline-delimited stdin/stdout.
+//! CLI summaries and JSON-RPC over newline-delimited stdin/stdout.
 use crate::{Action, Cli, audio::write_file, checked, compiler, execute, lab, query};
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Args, Parser};
@@ -10,7 +10,7 @@ use std::{
 
 #[derive(Args, Default)]
 pub struct Display {
-    /// Return full precision and all bins. May be large
+    /// Expand the summary to the complete report. Can be very large
     #[arg(long, global = true)]
     full: bool,
     /// Write the full JSON result to a file, keep stdout short
@@ -19,7 +19,7 @@ pub struct Display {
     /// Select values or columns, e.g. points.hz,points.dbfs or points.0.hz
     #[arg(long, global = true)]
     fields: Option<String>,
-    /// Limit result bytes even with --full (128..1000000, default 1024 or unlimited for --full)
+    /// Optionally cap stdout in bytes (128..1000000), including --full
     #[arg(long, global = true)]
     budget: Option<usize>,
     /// Machine-readable results and diagnostics
@@ -93,30 +93,8 @@ fn select(value: &Value, fields: &str) -> Result<Value> {
     }
     Ok(result)
 }
-// Rounding an amplitude saves bytes. Rounding a query or an interval can
-// move it across a sample boundary, even in a ten-second recording.
-fn coordinate(key: &str) -> bool {
-    key.ends_with("_s")
-        || key.starts_with("requested_")
-        || matches!(
-            key,
-            "Hz" | "hz" | "low_hz" | "high_hz" | "hop_seconds" | "seconds"
-        )
-}
-fn shrink_rows(rows: &mut Value, exact: &[usize]) {
-    if let Value::Array(rows) = rows {
-        for row in rows {
-            if let Value::Array(cells) = row {
-                for (i, cell) in cells.iter_mut().enumerate() {
-                    if !exact.contains(&i) {
-                        shrink(cell);
-                    }
-                }
-            }
-        }
-    }
-}
-
+// Compact the shape of a result, never its measurements. A retained number
+// must round-trip identically through summaries, field queries and saved JSON.
 fn shrink(v: &mut Value) {
     match v {
         Value::Object(map) => {
@@ -241,6 +219,14 @@ fn shrink(v: &mut Value) {
                     map.entry("bins").or_insert(json!(n));
                 }
             }
+            // A frequency lookup already carries local values and reference
+            // measurements. Do not repeat whole-spectrum statistics per query.
+            if map.contains_key("peak_bin")
+                && (map.contains_key("requested_hz") || map.contains_key("points"))
+            {
+                map.remove("summary");
+                map.remove("stereo");
+            }
             if map.contains_key("sample_rate")
                 && map
                     .get("bands")
@@ -330,10 +316,31 @@ fn shrink(v: &mut Value) {
             {
                 // Keep the global event even in a large sweep. Explicit selectors
                 // and saved reports retain every per-setting interval.
-                for row in rows {
+                let count = rows.len();
+                rows.truncate(8);
+                for row in rows.iter_mut() {
                     if let Some(fields) = row.as_object_mut() {
-                        fields.remove("worst_mono");
+                        fields.retain(|k, _| {
+                            matches!(
+                                k.as_str(),
+                                "settings"
+                                    | "source"
+                                    | "lufs"
+                                    | "lufs_delta"
+                                    | "true_peak_dbtp"
+                                    | "rms_dbfs"
+                                    | "correlation"
+                                    | "clipped_samples"
+                                    | "faults"
+                            )
+                        });
                     }
+                }
+                if count > rows.len() {
+                    map.insert("rows_omitted".into(), json!(count - 8));
+                }
+                if let Some(Value::Array(inputs)) = map.get_mut("inputs") {
+                    inputs.truncate(4);
                 }
             }
             if map.contains_key("together")
@@ -470,7 +477,6 @@ fn shrink(v: &mut Value) {
                 }
             }
             // An explicit time query is a request for the actual intervals.
-            // Keep up to three typical points inside a 1 KiB response.
             if map.contains_key("history")
                 && map.contains_key("points")
                 && map.contains_key("peak_channels")
@@ -597,6 +603,20 @@ fn shrink(v: &mut Value) {
                     )
                 });
             }
+            if map.contains_key("compare") && map.contains_key("clip") {
+                // The complete audition is also available in report.json.
+                for (name, fields) in [
+                    ("spectrogram", &["loudest", "largest_change", "silent"][..]),
+                    (
+                        "spectrum",
+                        &["centroid_hz", "rolloff_95_hz", "clip_rms_dbfs"][..],
+                    ),
+                ] {
+                    if let Some(Value::Object(meter)) = map.get_mut(name) {
+                        meter.retain(|key, _| fields.contains(&key.as_str()));
+                    }
+                }
+            }
             if let Some(Value::Object(summary)) = map.get_mut("compare") {
                 summary.retain(|k, _| {
                     matches!(
@@ -615,8 +635,6 @@ fn shrink(v: &mut Value) {
                 map.remove("symbols");
             }
             if map.contains_key("id") && map.contains_key("smooth_ms") {
-                // These values may be fed back into a host. Rounding a
-                // bound or default can move it outside its declared range.
                 return;
             }
             if map.contains_key("byte_start") && map.contains_key("kind") {
@@ -638,6 +656,15 @@ fn shrink(v: &mut Value) {
                 && let Some(Value::Array(records)) = map.remove("harmonics")
             {
                 map.insert("harmonic_count".into(), json!(records.len()));
+                for key in ["alias_candidates", "unresolved_alias_orders"] {
+                    if let Some(Value::Array(rows)) = map.get_mut(key) {
+                        let total = rows.len();
+                        rows.truncate(4);
+                        if total > 4 {
+                            map.insert(format!("{key}_omitted"), json!(total - 4));
+                        }
+                    }
+                }
                 let mut partials = records
                     .into_iter()
                     .filter(|x| x["order"].as_u64().is_some_and(|n| n > 1) && x["dbc"].is_number())
@@ -686,40 +713,81 @@ fn shrink(v: &mut Value) {
                     });
                 }
             }
-            let coordinates: Vec<_> = map
-                .get("columns")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .enumerate()
-                .filter_map(|(i, key)| key.as_str().is_some_and(coordinate).then_some(i))
-                .collect();
-            for (key, val) in map.iter_mut() {
-                match key.as_str() {
-                    "table" => shrink_rows(val, &coordinates),
-                    "slice_s_hz_dbfs" => shrink_rows(val, &[0]),
-                    "groups_dbfs_settings_rate_start_s_end_s" => shrink_rows(val, &[3, 4]),
-                    name if coordinate(name) && val.is_number() => (),
-                    _ => shrink(val),
-                }
+            for value in map.values_mut() {
+                shrink(value);
             }
         }
-        Value::Array(a) => {
-            for val in a {
-                shrink(val);
-            }
-        }
-        Value::Number(n) if n.is_f64() => {
-            let x = n.as_f64().unwrap();
-            if x != 0.0 && x.abs() < 1e15 {
-                let scale = 10.0f64.powf(5. - x.abs().log10().floor());
-                if scale.is_finite() {
-                    *v = json!((x * scale).round() / scale);
-                }
-            }
-        }
+        Value::Array(items) => items.iter_mut().for_each(shrink),
         _ => {}
     }
+}
+
+/// Select whole records before either formatter runs. Only called after
+/// saving the complete result and never on explicit fields or full reports.
+fn summarize(action: &Action, v: &mut Value) -> Option<String> {
+    use Action::*;
+    let detail = match action {
+        Spectrum { hz, .. } | Response { hz, .. } if hz.len() == 1 => {
+            "the detailed single-bin report".into()
+        }
+        Spectrum { fft, .. } | Response { fft, .. } => {
+            format!("all {} frequency bins", fft / 2 + 1)
+        }
+        Spectrogram { page: Some(_), .. } => "page metadata and whole-file statistics".into(),
+        Spectrogram { .. } => format!("the {} × {} time-frequency grid", v["frames"], v["bins"]),
+        Analyze { .. } => {
+            let frames = v["frames"].as_u64()?;
+            let rate = v["sample_rate"].as_u64()?;
+            let rows = crate::lab::history_rows(frames as usize, rate as u32);
+            format!("{rows} level windows and channel measurements")
+        }
+        Harmonics { .. } => format!("all {} harmonic orders and alias estimates", v["max_order"]),
+        Compare { bands, window, .. } if !bands.is_empty() || !window.is_empty() => {
+            "channel measurements for each region".into()
+        }
+        Compare { .. } => "spectral bins and time windows".into(),
+        Probe(_) | Sweep(_) if v["count"] == 1 => "the complete measurement".into(),
+        Probe(_) | Sweep(_) => format!("all {} measurement rows", v["count"]),
+        Decay {
+            period_ms: Some(_), ..
+        } => format!("all {} decay periods and detected peaks", v["period_count"]),
+        Decay { .. } => "decay crossings and detected peaks".into(),
+        Focus(_) => "passband and timing details".into(),
+        Audition(_) => "the complete dry and wet comparison".into(),
+        Render(_) => "render settings and channel measurements".into(),
+        Bench { .. } => "all timing measurements".into(),
+        Test { case: None, .. } => {
+            let cases = v.get_mut("cases")?.as_array_mut()?;
+            let count = cases.len();
+            cases.truncate(4);
+            if count > 4 {
+                v["cases_omitted"] = json!(count - 4);
+            }
+            "case and stress details".into()
+        }
+        Test { .. } => "all case measurements".into(),
+        Skill { topic: Some(topic) } if topic == "book" => {
+            v.as_object_mut()?.remove("chapters");
+            "the complete manual".into()
+        }
+        Inspect { symbol: None, .. } | Symbols { .. } | Describe { field: Some(_), .. } => {
+            let (key, limit) = match action {
+                Inspect { .. } => ("params", 8),
+                Symbols { .. } => ("symbols", 16),
+                _ => ("matches", 12),
+            };
+            let rows = v.get_mut(key)?.as_array_mut()?;
+            let count = rows.len();
+            if count <= limit {
+                return None;
+            }
+            rows.truncate(limit);
+            v[format!("{key}_omitted")] = json!(count - limit);
+            format!("all {count} {key}")
+        }
+        _ => return None,
+    };
+    Some(format!("Use --full for {detail}."))
 }
 
 /// Keep explicitly requested columns aligned when they exceed the budget.
@@ -755,8 +823,7 @@ fn column_prefix(
     if count == 0 {
         return None;
     }
-    let mut out =
-        json!({"ok":true,"truncated":true,"hint":"--full with --fields","rows_omitted":count});
+    let mut out = json!({"ok":true,"truncated":true,"hint":"omit --budget","rows_omitted":count});
     for name in &names {
         out[name] = json!([]);
     }
@@ -935,21 +1002,16 @@ impl Display {
         Ok(selection)
     }
 
-    // --full requests detail. Only the implicit cap can be lifted.
-    fn limit(&self) -> Option<usize> {
-        self.budget.or((!self.full).then_some(1024))
-    }
-
     pub fn print(&self, action: &Action, value: Value, out: &mut impl Write) -> Result<()> {
         if self.json {
-            let data = self.present(value)?;
+            let data = self.present(value, Some(action))?;
             serde_json::to_writer(&mut *out, &data)?;
             out.write_all(b"\n")?;
             return Ok(());
         }
-        let v = self.project(value)?;
+        let mut v = self.project(value)?;
         if !self.quiet {
-            let budget = self.limit().unwrap_or(usize::MAX);
+            let budget = self.budget.unwrap_or(usize::MAX);
             let mut s = if let Some(keys) = &self.fields {
                 crate::text::selected(&v, keys, budget)
             } else {
@@ -963,12 +1025,20 @@ impl Display {
                         return Ok(());
                     }
                 }
+                let hint = if self.full {
+                    None
+                } else {
+                    summarize(action, &mut v)
+                };
                 let mut summary = crate::text::format(action, &v);
                 if let Some(p) = v["plot"].as_str() {
                     summary.push_str(&format!("\nplot  {p}"));
                 }
-                if self.full {
+                if self.full && !matches!(action, Action::Describe { field: Some(_), .. }) {
                     summary.insert_str(0, "Summary only · details exceed --budget\n");
+                } else if let Some(hint) = hint {
+                    summary.push('\n');
+                    summary.push_str(&hint);
                 }
                 summary
             };
@@ -983,12 +1053,19 @@ impl Display {
         Ok(())
     }
 
-    pub fn present(&self, v: Value) -> Result<Value> {
+    fn present(&self, v: Value, action: Option<&Action>) -> Result<Value> {
         let mut v = self.project(v)?;
         if let Some(p) = &self.save {
             v["saved"] = json!(p);
         }
-        let Some(budget) = self.limit() else {
+        if !self.full && self.fields.is_none() {
+            let hint = action.and_then(|a| summarize(a, &mut v));
+            shrink(&mut v);
+            if let Some(hint) = hint {
+                v["hint"] = Value::String(hint);
+            }
+        }
+        let Some(budget) = self.budget else {
             return Ok(v);
         };
         // Stop measuring at the user's byte budget. Never allocate a serialized
@@ -1002,25 +1079,23 @@ impl Display {
                 budget - 1 - remaining.len()
             }
         };
-        if self.fields.is_none() {
-            if self.full && size(&v) < budget {
-                return Ok(v);
-            }
-            shrink(&mut v);
-            if self.full {
-                v["truncated"] = Value::Bool(true);
-                v["hint"] = json!("--fields KEY or --save result.json");
-            }
-        }
         if size(&v) < budget {
             return Ok(v);
+        }
+        if self.full && self.fields.is_none() {
+            shrink(&mut v);
+            v["truncated"] = Value::Bool(true);
+            v["hint"] = json!("--fields KEY or --save result.json");
+            if size(&v) < budget {
+                return Ok(v);
+            }
         }
         if let Some(offset) = v["selection"]["windows"]["offset"].as_u64()
             && let Some(rows) = v["dbfs"].as_array()
         {
             // The next page starts at the first row the caller did not
             // receive. A truncated response must never skip part of a page.
-            let mut page = json!({"ok":true, "truncated":true,"hint":"--full or a smaller page",
+            let mut page = json!({"ok":true, "truncated":true,"hint":"omit --budget or use a smaller page",
                 "selection":v["selection"], "dbfs":[], "rows_omitted":rows.len()});
             let mut n = 0;
             let mut bytes = size(&page) + 20; // reserve room for a new next offset
@@ -1047,9 +1122,9 @@ impl Display {
             return Ok(prefix);
         }
         let hint = if v.get("matches").is_some() && v.get("command").is_some() {
-            "narrow the field name or add --full"
+            "narrow the field name or omit --budget"
         } else if self.fields.is_some() {
-            "--full with --fields or --save result.json"
+            "omit --budget or use --save result.json"
         } else {
             "--fields KEY or --save result.json"
         };
@@ -1085,6 +1160,8 @@ impl Display {
             "screenshot",
             "saved",
             "plot",
+            "clipped_settings",
+            "faults",
             "columns",
             "band_warnings",
             "groups_dbfs_settings",
@@ -1105,7 +1182,6 @@ impl Display {
             "clips",
             "input_count",
             "ranges",
-            "clipped_settings",
             "warnings",
             "onset_s",
             "event_count",
@@ -1141,7 +1217,6 @@ impl Display {
             "reference",
             "frames",
             "rate",
-            "faults",
             "peak_dbfs",
             "rms_dbfs",
             "lufs",
@@ -1215,7 +1290,7 @@ pub fn diagnostic(e: &anyhow::Error) -> Value {
 fn dispatch(method: &str, p: &Value) -> Result<Value> {
     match method {
         "capabilities" => Ok(
-            json!({"name":"mud","version":env!("CARGO_PKG_VERSION"),"methods":["capabilities","check","inspect","symbols","graph","run"],"transport":"jsonrpc-lines","precision":"--full"}),
+            json!({"name":"mud","version":env!("CARGO_PKG_VERSION"),"methods":["capabilities","check","inspect","symbols","graph","run"],"transport":"jsonrpc-lines","precision":"roundtrip"}),
         ),
         "check" | "inspect" | "symbols" | "graph" => {
             let file = p["path"].as_str().map(Path::new);
@@ -1253,7 +1328,7 @@ fn dispatch(method: &str, p: &Value) -> Result<Value> {
                     ..Display::default()
                 };
                 display.validate()?;
-                return display.present(v);
+                return display.present(v, None);
             }
             if let Some(keys) = p["fields"].as_str() {
                 v = select(&v, keys)?;
@@ -1265,11 +1340,12 @@ fn dispatch(method: &str, p: &Value) -> Result<Value> {
             args.extend(serde_json::from_value::<Vec<String>>(p["args"].clone())?);
             let cli = Cli::try_parse_from(args)?;
             ensure!(
-                !matches!(cli.action, Action::Serve | Action::Lsp | Action::Mcp { .. }),
+                !matches!(cli.action, Action::Serve | Action::Lsp),
                 "cannot nest protocol processes"
             );
             cli.display.validate()?;
-            cli.display.present(execute(&cli.action, &cli.display)?)
+            cli.display
+                .present(execute(&cli.action, &cli.display)?, Some(&cli.action))
         }
         _ => bail!("method not found"),
     }

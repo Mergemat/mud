@@ -107,7 +107,7 @@ impl Heatmap {
 }
 
 // Reserve 192 calibrated heat colors and four anti-aliased ramps for axes
-// and traces. A palette PNG keeps even broadband noise under the MCP cap.
+// and traces. Palette encoding keeps broadband noise images compact.
 fn palette() -> [[u8; 3]; 256] {
     let ink = [
         [228u8, 236, 245],

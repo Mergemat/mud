@@ -744,6 +744,78 @@ fn compact_coordinates_distinguish_samples_and_both_sides_of_a_boundary() {
 }
 
 #[test]
+fn analyzer_summaries_advertise_expansion_and_queries_are_lossless() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    fs::write(d.join("Trim.mud"), include_str!("../examples/Trim.mud")).unwrap();
+    plain(
+        d,
+        &["generate", "sine", "--seconds", "0.5", "--out", "tone.wav"],
+    );
+    for args in [
+        &["analyze", "tone.wav"][..],
+        &["spectrum", "tone.wav"],
+        &["spectrogram", "tone.wav"],
+        &["harmonics", "tone.wav"],
+        &["decay", "tone.wav", "--period-ms", "25"],
+        &["compare", "tone.wav", "tone.wav"],
+        &["focus", "tone.wav", "--low", "500", "--high", "1500"],
+        &["probe", "Trim.mud", "--hz", "250,1000"],
+        &[
+            "sweep",
+            "Trim.mud",
+            "--vary",
+            "trim=-6,0",
+            "--input",
+            "tone.wav",
+        ],
+        &["response", "Trim.mud"],
+        &["bench", "Trim.mud", "--iterations", "100"],
+        &["test", "Trim.mud"],
+        &["render", "Trim.mud", "--input", "tone.wav"],
+        &["audition", "Trim.mud", "--input", "tone.wav"],
+    ] {
+        let text = plain(d, args);
+        let data = ok(d, args);
+        let hint = data["hint"].as_str().unwrap_or_default();
+        assert!(
+            hint.starts_with("Use --full") && text.lines().any(|s| s == hint),
+            "{args:?} {text}"
+        );
+        assert!(
+            !hint.contains("null") && data["truncated"] != true,
+            "{args:?}"
+        );
+        assert!(
+            text.len() < 2048 && data.to_string().len() < 4096,
+            "{args:?}"
+        );
+    }
+    let brief = ok(d, &["spectrum", "tone.wav"]);
+    assert!(brief["hint"].as_str().unwrap().contains("2049"));
+    assert!(brief.get("dbfs").is_none());
+    let single = ok(d, &["spectrum", "tone.wav", "--hz", "440"]);
+    assert!(single["hint"].as_str().unwrap().contains("single-bin"));
+    let all = ok(d, &["spectrum", "tone.wav", "--full"]);
+    assert!(all.get("hint").is_none());
+    let bins = ok(d, &["spectrum", "tone.wav", "--fields", "dbfs"]);
+    assert_eq!(bins, json!({"ok":true, "dbfs":all["dbfs"]}));
+    assert_eq!(bins["dbfs"].as_array().unwrap().len(), 2049);
+    let hz = (1..=64)
+        .map(|n| (n * 100).to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let points = ok(d, &["spectrum", "tone.wav", "--hz", &hz]);
+    assert_eq!(points["points"].as_array().unwrap().len(), 64);
+    for point in points["points"].as_array().unwrap() {
+        assert_eq!(
+            point["dbfs"],
+            all["dbfs"][point["bin"].as_u64().unwrap() as usize]
+        );
+    }
+}
+
+#[test]
 fn bins_are_selectable_and_summaries_are_bounded() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
@@ -859,11 +931,6 @@ fn plain(d: &Path, args: &[&str]) -> String {
         String::from_utf8_lossy(&r.stderr)
     );
     assert!(r.stderr.is_empty());
-    assert!(
-        r.stdout.len() <= 1024,
-        "{args:?} returned {} bytes",
-        r.stdout.len()
-    );
     String::from_utf8(r.stdout).unwrap()
 }
 
@@ -2073,7 +2140,10 @@ fn json_parameter_and_symbol_types_survive_budget_limits_and_rpc() {
     let records = raw["params"].as_array().unwrap();
     assert_eq!(records.len(), 64);
     assert_eq!(records[63]["label"], "Control 63");
-    let brief = ok(d, &["inspect", "C.mud"]);
+    let summary = ok(d, &["inspect", "C.mud"]);
+    assert_eq!(summary["params_omitted"], 56);
+    assert!(summary["hint"].as_str().unwrap().contains("--full"));
+    let brief = ok(d, &["inspect", "C.mud", "--budget", "1024"]);
     let visible = brief["params"].as_array().unwrap();
     assert_eq!(brief["truncated"], true);
     assert_eq!(brief["param_count"], 64);
