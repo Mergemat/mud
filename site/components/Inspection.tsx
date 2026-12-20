@@ -1,11 +1,19 @@
-import {Down} from './Shared'
+import {Arrow} from './Shared'
 
-export function Inspection({name,title}:{name:string;title:string}){
+type Project = {name:string;title:string}
+export function Source({name,title,compact}:Project & {compact?:boolean}){
+  return <a href={'https://github.com/Mergemat/low-fidelity/tree/main/'+name}
+    target="_blank" rel="noopener" aria-label={title+' source on GitHub'}>
+    {compact?'Source':title+' source'} <Arrow/>
+  </a>
+}
+
+export function Inspection({name,title}:Project){
   return <template>
     <dialog className="detail" aria-label={title+' editor'}>
       <div className="enlargement"/>
       <div className="detail-actions">
-        <a download href={name+'-source.zip'}>{title} source <Down/></a>
+        <Source name={name} title={title}/>
         <button aria-label="Close preview">
           <svg viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></svg>
         </button>

@@ -157,8 +157,10 @@ async function run(engine) {
     await page.locator('.showcase img').evaluateAll(list=>Promise.all(list.map(img=>img.decode())));
     assert.equal(await page.locator('.showcase').count(),3);
     assert.deepEqual(await page.locator('.showcase .capture').evaluateAll(list=>list.map(a=>a.getAttribute('href'))),['C60-1800.webp','JustGrain-1800.webp','PitchPlease-1800.webp']);
-    assert.deepEqual(await page.locator('.caption a[download]').evaluateAll(list=>list.map(a=>a.getAttribute('href'))),
-      ['C60-source.zip','JustGrain-source.zip','PitchPlease-source.zip']);
+    const source=name=>'https://github.com/Mergemat/low-fidelity/tree/main/'+name;
+    assert.equal(await page.locator('.caption a[download]').count(),0);
+    assert.deepEqual(await page.locator('.caption a').evaluateAll(list=>list.map(a=>a.getAttribute('href'))),
+      ['C60','JustGrain','PitchPlease'].map(source));
     assert.equal(await page.locator('a[href*="docs.html"]').count(),0);
     assert.equal(await page.locator('nav').count(),0);
     const motion=page.locator('.showcase video');
@@ -210,7 +212,7 @@ async function run(engine) {
       await page.waitForFunction(()=>[...document.querySelectorAll('.showcase video')].every(v=>v.paused));
       await dialog.locator('img').last().evaluate(img=>img.decode());
       assert.equal(await dialog.locator('img').last().getAttribute('src'),site+name+'-1800.webp');
-      assert.equal(await dialog.locator('a[download]').getAttribute('href'),name+'-source.zip');
+      assert.equal(await dialog.locator('a:not([download])').getAttribute('href'),source(name));
       await dialog.evaluate(el=>el.getAnimations().length && Promise.all(el.getAnimations().map(a=>a.finished)));
       assert.ok(await dialog.evaluate(el=>{
         const r=el.getBoundingClientRect();
@@ -263,7 +265,7 @@ async function run(engine) {
         await last.scrollIntoViewIfNeeded();
         await last.click();
         await page.locator('dialog[open]').waitFor();
-        assert.equal(await page.locator('dialog a').getAttribute('href'),'PitchPlease-source.zip');
+        assert.equal(await page.locator('dialog a').getAttribute('href'),source('PitchPlease'));
         await page.mouse.click(8,8);
         await page.locator('dialog').waitFor({state:'detached'});
       }

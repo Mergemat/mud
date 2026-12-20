@@ -91,20 +91,6 @@ Use `mud guide TERM` for one answer.
 """)
 
 
-def project_sources(out):
-    if not (PLUGINS/'C60/Sound.mud').is_file():
-        raise SystemExit('Clone https://github.com/Mergemat/low-fidelity next to MUD or set LOW_FIDELITY_DIR.')
-    for name in SHOWCASE:
-        files = subprocess.check_output(['git', 'ls-files', '-z', '--', name], cwd=PLUGINS)
-        paths = [path.decode() for path in files.split(b'\0') if path]
-        if f'{name}/Sound.mud' not in paths:
-            raise ValueError(f'Missing tracked project {name} in {PLUGINS}')
-        with zipfile.ZipFile(out/f'{name}-source.zip', 'w', compression=zipfile.ZIP_DEFLATED) as archive:
-            for path in paths:
-                archive.write(PLUGINS/path, path)
-            archive.write(PLUGINS/'LICENSE', f'{name}/LICENSE')
-
-
 def pitch_phrase(path):
     # A monophonic glide with vibrato exercises PitchPlease's actual detector.
     rate = 48000
@@ -226,6 +212,8 @@ def measurements(out):
     ]
 
 def main(out, url):
+    if not (PLUGINS/'C60/Sound.mud').is_file():
+        raise SystemExit('Clone https://github.com/Mergemat/low-fidelity next to MUD or set LOW_FIDELITY_DIR.')
     out.mkdir(parents=True,exist_ok=True)
     for filename in ['mark.svg','vercel.json']:
         shutil.copyfile(HERE/filename,out/filename)
@@ -234,7 +222,6 @@ def main(out, url):
     data = HERE/'out'
     data.mkdir(exist_ok=True)
     agent_setup(out)
-    project_sources(out)
     showcase(data)
     home = dict(curl=cmd, meters=measurements(out))
     (data/'index.json').write_text(json.dumps(home))

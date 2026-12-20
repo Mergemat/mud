@@ -28,12 +28,12 @@ python3 site/build.py
 open dist/site/index.html
 ```
 
-Set `LOW_FIDELITY_DIR` to use an existing plugin checkout elsewhere. The website build packages the tracked project files from this checkout.
+Set `LOW_FIDELITY_DIR` to use an existing plugin checkout elsewhere. The website build renders the editors and measures the audio from this checkout.
 
 After the first build, start the live site with `npm --prefix site run dev` at
 `http://127.0.0.1:5173/`. Vite reloads the source while serving the recordings,
 measurements and download archives from `dist/site`. The plugin strip links to
-source projects including the presets, shaders, tests and bundled JustGrain sample.
+each project folder on [GitHub](https://github.com/Mergemat/low-fidelity).
 
 For a UI-only rebuild after running the site builder, run `npm --prefix site run build`.
 This reuses the measurements and native captures in `site/out`. Run the full build for

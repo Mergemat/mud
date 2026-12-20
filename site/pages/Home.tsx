@@ -1,5 +1,5 @@
-import {Inspection, MeterMark} from '../components/Inspection'
-import {Down, Arrow, Terminal} from '../components/Shared'
+import {Inspection, MeterMark, Source} from '../components/Inspection'
+import {Arrow, Terminal} from '../components/Shared'
 
 
 type Meter = {key:string; label:string; top:number; bottom:number; readings:[string,string,string][]}
@@ -34,7 +34,7 @@ function Showcase() {
         <Inspection name={name} title={title}/>
         <div className="caption">
           <strong>{title}</strong> {type}
-          <a download href={name+'-source.zip'} aria-label={'Download '+title+' source'}>Source <Down/></a>
+          <Source name={name} title={title} compact/>
         </div>
       </article>)}
     </div>
