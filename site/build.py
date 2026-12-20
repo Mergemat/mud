@@ -80,7 +80,8 @@ def agent_setup(out):
 
 The [MUD skill](https://mud.omarov.sh/SKILL.md) is included below.
 On Apple Silicon, install with `curl -fsSL https://mud.omarov.sh/install.sh | sh` if needed.
-For future sessions, link the entire `~/.local/share/doc/mud` directory as `mud` in your agent’s skills directory. The reference files below are local to that directory.
+For Intel Macs, Windows and Linux, extract the [matching CLI](https://github.com/Mergemat/mud#download-mud) and add `MUD/bin` to PATH.
+For future sessions, link the entire `share/doc/mud` folder from the installation into your agent’s skills directory as `mud`. The Apple Silicon installer puts it under `~/.local`.
 
 {body}""")
 

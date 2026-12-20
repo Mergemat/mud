@@ -57,7 +57,7 @@ them to exercise toolbar resizing, measurement selection and responsive layouts.
 
 ## Release MUD
 
-Bump the version in `Cargo.toml`, refresh `Cargo.lock` and push the matching stable tag, for example `v0.3.0`. [CI](../.github/workflows/mud.yml) tests the installer in a temporary prefix, builds a native plugin and checks AU and VST3 before publishing the CLI, VS Code extension, manual and checksums to GitHub Releases.
+Bump the CLI version in `Cargo.toml`, refresh `Cargo.lock` and push the matching stable tag. [CI](../.github/workflows/mud.yml) validates a test plugin on macOS, Windows and Linux and checks the Apple Silicon installer in a temporary prefix. It publishes [five CLI archives](../README.md#download-mud), the VS Code extension, agent instructions and checksums. The [Low Fidelity plugins](https://github.com/Mergemat/low-fidelity#releases) have independent versions and releases.
 
 The installer pins its download to the tag. The [release handler](api/release.js) serves the latest stable assets to `mud update` and the public install command. Allow a minute for the edge cache to refresh. CLI releases do not require a website deploy.
 

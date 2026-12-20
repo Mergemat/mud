@@ -30,7 +30,7 @@ mud inspect Sound.mud --fields params.id,params.default,latency_samples
 
 Choose **one** starting point. Plain `init` creates an audio effect. For a playable synth use `mud init Keys --kind instrument` and work in Keys. An effect that listens to MIDI still needs its audio input. In an existing project substitute its real entry filename throughout. Use `mud check A.mud B.mud` to detect duplicate codes across products.
 
-Keep the four-character plugin code, parameter IDs and choice values stable across revisions. Assign a fresh code to a separate product. Change a host label independently of the ID. Set the creator with `vendor` in `mud.toml`. For a large edit inspect callers with `mud references Sound.mud amount` before changing a declaration.
+Keep the four-character plugin code, parameter IDs and choice values stable across revisions. Assign a fresh code to a separate product. Change a host label independently of the ID. Set `vendor` and the plugin’s own `version` in `mud.toml`. Check with `mud inspect Sound.mud --fields name,vendor,kind,plugin_version`. For a large edit inspect callers with `mud references Sound.mud amount` before changing a declaration.
 
 ## Look up a capability
 
@@ -241,7 +241,7 @@ For a repeatable gesture on the effect starter, save this array as `actions.json
 
 Inspect frames before, during and after the drag. Listen to `audio.wav`. For instruments include note-on and note-off in the same sequence. For an existing visual baseline use `--baseline` on a deterministic replay. Inspect discrepancies before changing tolerances.
 
-For a requested browser player, build with `mud web Sound.mud --out out/play.html` and check `mud validate Sound.mud --web out/play.html --play`. Match tempo at build and validation. This exercises the embedded processor and player. See `products.md` for host captures, web tests and transport scripts.
+For a requested browser player, build with `mud web Sound.mud --out out/play.html` and check `mud validate Sound.mud --web out/play.html` with Node.js. On Mac add `--play` to exercise the player. Match tempo at build and validation. See `products.md` for host captures, web tests and transport scripts.
 
 ## When the evidence disagrees
 

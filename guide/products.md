@@ -8,21 +8,30 @@ Build in the current project with the installed `mud` command. Substitute your e
 mud doctor
 mud build Name.mud
 mud validate Name.mud --editor
-mud web Name.mud --out Name.html
-mud validate Name.mud --web Name.html --play
 ```
-
-Set `version = "1.2.3"` in `mud.toml` for the version shown in the host. It defaults to `0.1.0`. Keep the four-character plugin code stable across releases.
 
 Use the same `--out DIRECTORY` for build and validate. The default is `dist/`. The first native build downloads JUCE. macOS also downloads CMake and Ninja and needs Apple’s Command Line Tools. Windows and Linux need CMake 3.22+ and a C++17 toolchain.
 
+## Plugin version
+
+MUD 0.3.1 and newer read the version from `mud.toml` beside each processor. Each plugin can ship on its own schedule.
+
+```toml
+vendor = "My Studio"
+version = "1.2.3"
+```
+
+Use three numeric components. The maximum is `65535.255.255` and the default is `0.1.0`. Keep the plugin code and parameter IDs stable. Check `mud inspect Sound.mud --fields name,vendor,kind,plugin_version`, then rebuild and validate.
+
 ## Desktop targets
 
-`mud build Name.mud` produces a VST3 and standalone app for this machine. macOS adds an ad hoc signed AU. Use `mud build Name.mud --universal` for both Apple Silicon and Intel. Check each slice with `mud validate Name.mud --editor --arch arm64` and `--arch x86_64` on an Apple Silicon Mac with Rosetta.
+`mud build Name.mud` builds a local VST3 and standalone app. macOS adds an ad hoc signed AU. Use `--universal` for both Mac architectures. On Apple Silicon with Rosetta, validate each slice with `--arch arm64` and `--arch x86_64`.
 
-Local builds accept `--target macos-universal|linux-x64|linux-arm64|windows-x64`. To cross-compile, provide `MUD_TOOLCHAINS/<target>.cmake` with the compiler and target SDK. On macOS with all three foreign toolchains, `--all` builds every target locally. Validate on the destination OS.
+Choose `--target macos-universal`, `windows-x64`, `linux-x64` or `linux-arm64`. For cross-compilation provide `MUD_TOOLCHAINS/<target>.cmake` with the compiler and target SDK. On a Mac with all three cross toolchains, `--all` builds every target locally. Validate on the destination OS.
 
-For desktop CI, run `mud init --ci` in the plugin repository root. Commit the generated workflow on the default branch. With GitHub CLI authenticated and a clean pushed branch, run `mud ci build Name.mud`. It downloads the Mac universal, Windows x64 and Linux x64 and ARM64 archives with validation reports under the output directory. It leaves publishing to you. Use native MUDX and WGSL for shared projects.
+## GitHub Actions
+
+Run `mud init --ci` at the plugin repository root and commit the workflow to the default branch. From a clean, pushed branch with GitHub CLI authenticated, run `mud ci build Name.mud`. It downloads four verified archives and their reports. Publishing is a separate step in your repository. See [Low Fidelity’s independent plugin releases](https://github.com/Mergemat/low-fidelity/blob/main/.github/workflows/plugins.yml).
 
 ## Native validation
 
@@ -32,7 +41,7 @@ On macOS, `validate` loads the VST3 and AU bundles in separate local processes. 
 
 ## Web validation
 
-Use `validate --web Name.html` to check the actual embedded WebAssembly against MUD and test latency-compensated bypass. It needs Node.js. Pass the same `--bpm` as `mud web` or omit it in both commands. `--fields max_abs,rms,bypass_max_abs` selects sample errors. The DSP checks run without the editor or a browser. On macOS add `--play` to exercise actual Play, pause, control edits, analyzer delivery, bypass, importing a fresh WAV and restoring the loop in a silent offline WebKit player. Save WAV is checked against a native render on a short fixture. Read `--fields playback.export` for the sample error and bypass check. Use it only for trusted HTML.
+On macOS or Linux, run `mud web Name.mud --out Name.html`. Use `mud validate Name.mud --web Name.html` to check the actual embedded WebAssembly against MUD and test latency-compensated bypass. It needs Node.js. Pass the same `--bpm` as `mud web` or omit it in both commands. `--fields max_abs,rms,bypass_max_abs` selects sample errors. The DSP checks run without the editor or a browser. On macOS add `--play` to exercise actual Play, pause, control edits, analyzer delivery, bypass, importing a fresh WAV and restoring the loop in a silent offline WebKit player. Save WAV is checked against a native render on a short fixture. Read `--fields playback.export` for the sample error and bypass check. Use it only for trusted HTML.
 
 ## Playback tests
 

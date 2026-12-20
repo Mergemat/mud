@@ -243,7 +243,4 @@ One-shot commands default to concise text. `check` is silent on success.
 `--full` expands the report. Only an explicit `--budget` caps stdout. `serve` supports newline JSON-RPC and
 `lsp` supports editors.
 
-This release targets local Apple Silicon macOS use. The native wrapper
-uses [JUCE](THIRD-PARTY.md). Distribution signing, notarization, MIDI
-instrument support, multichannel buses and native packages for other
-platforms are outside this release.
+The [JUCE wrapper](THIRD-PARTY.md) builds VST3 and standalone products on macOS, Windows and Linux. macOS also builds AUv2. The project’s [plugin kind](../guide/language.md#instruments) selects the input bus layout. Its [version](../guide/products.md#plugin-version) can change independently of the plugin code and parameter IDs. See [desktop builds](PORTABLE.md) for targets and validation.
