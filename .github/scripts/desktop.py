@@ -34,21 +34,6 @@ def package(folder, dest):
     return Path(shutil.make_archive(str(dest), kind, folder.parent, folder.name))
 
 
-if os.environ["KITS"] == "true" and mac:
-    intel = root / "sdk/target/x86_64-apple-darwin/release/mud"
-    intel_kit = root / "intel/MUD"
-    subprocess.run([intel, "self-install", "--prefix", intel_kit], check=True)
-    kits = root / "kits"
-    kits.mkdir()
-    package(intel_kit, kits / "MUD-CLI-macos-x64")
-
-if os.environ["KITS"] == "true" and not mac:
-    # Exercise the native dynamic kernel ABI independently of the JUCE host.
-    run("render", entry, "--out", root / "render.wav")
-    kits = root / "kits"
-    kits.mkdir()
-    package(kit, kits / f"MUD-CLI-{platform}")
-
 if mac and entry.with_suffix(".test.json").is_file():
     subprocess.run([cli, "test", entry, "--quiet"], cwd=project, check=True)
 

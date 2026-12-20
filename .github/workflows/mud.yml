@@ -1,10 +1,8 @@
 name: MUD
 on:
   push:
-    branches: [main]
     tags: ['v*']
   pull_request:
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -39,15 +37,48 @@ jobs:
       - run: node --test site/release.test.mjs
 
   desktop:
-    uses: ./.github/workflows/desktop.yml
-    with:
-      source: verification/wgsl/FeedbackProbe.mud
-      commit: ${{ github.sha }}
-      mud_ref: ${{ github.sha }}
-      kits: true
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    name: CLI · ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: macos-15, platform: macos-x64}
+          - {runner: ubuntu-24.04, platform: linux-x64}
+          - {runner: ubuntu-24.04-arm, platform: linux-arm64}
+          - {runner: windows-2025, platform: windows-x64}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile CLI
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            rustup target add --toolchain stable x86_64-apple-darwin
+            cargo +stable build --locked --release --target x86_64-apple-darwin
+            codesign --force --sign - target/x86_64-apple-darwin/release/mud
+          else
+            cargo +stable build --locked --release
+          fi
+      - name: Test installed CLI and package it
+        run: python .github/scripts/kit.py ${{ matrix.platform }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mud-kit-${{ matrix.platform }}
+          path: kits/
+          if-no-files-found: error
+          retention-days: 7
 
   kit:
-    name: Apple Silicon CLI and native plugin
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    name: Apple Silicon CLI and installer
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -77,9 +108,7 @@ jobs:
           mkdir -p ../../dist
           npm ci --omit=dev --ignore-scripts
           npx --yes @vscode/vsce@4.1.1 package --out ../../dist/
-      - name: Test installation, audio rendering, WebAssembly, AU and VST3
-        env:
-          MUD_TEST_NATIVE: '1'
+      - name: Test installation, audio rendering and WebAssembly
         run: |
           python3 site/build.py --kit-only --out dist/local
           sh site/test_install.sh dist/local

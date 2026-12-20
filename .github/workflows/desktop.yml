@@ -11,9 +11,6 @@ on:
       mud_ref:
         required: true
         type: string
-      kits:
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -45,7 +42,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          repository: ${{ inputs.kits && github.repository || 'Mergemat/mud' }}
+          repository: Mergemat/mud
           ref: ${{ inputs.mud_ref }}
           path: sdk
           persist-credentials: false
@@ -87,18 +84,10 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           cargo +stable build --locked --release
-      - name: Compile the Intel CLI
-        if: inputs.kits && runner.os == 'macOS'
-        working-directory: sdk
-        run: |
-          rustup target add --toolchain stable x86_64-apple-darwin
-          cargo +stable build --locked --release --target x86_64-apple-darwin
-          codesign --force --sign - target/x86_64-apple-darwin/release/mud
       - name: Build, load, compare audio, open the editor and package
         env:
           ENTRY: ${{ inputs.source }}
           PLATFORM: ${{ matrix.platform }}
-          KITS: ${{ inputs.kits }}
         shell: bash
         run: |
           if [[ "$RUNNER_OS" == Linux ]]; then
@@ -110,12 +99,5 @@ jobs:
         with:
           name: mud-products-${{ matrix.platform }}
           path: products/
-          if-no-files-found: error
-          retention-days: 7
-      - uses: actions/upload-artifact@v4
-        if: inputs.kits
-        with:
-          name: mud-kit-${{ matrix.platform }}
-          path: kits/
           if-no-files-found: error
           retention-days: 7
