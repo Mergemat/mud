@@ -330,11 +330,10 @@ function indicator(c: Canvas2D){
 }
 export default function View(){
     return <Panel width={1080} height={660} background="#0d0d10">
-        <Path x={24} y={17} width={42} height={42} d="M1 30 C8 29 8 14 18 12 C27 10 32 18 40 5 M1 37 C13 36 12 20 22 19 C30 18 34 23 40 13" stroke="#abbcff" strokeWidth={3}/>
-        <Text x={71} y={12} width={120} height={55} color="#f4f4fe" fontSize={34} weight={700}>Chirp</Text>
-        <Choice x={218} title="Range" p={params.range}/>
-        <Choice x={383} title="Key" p={params.root}/>
-        <Choice x={548} title="Scale" p={params.scale}/>
+        <Text x={24} y={12} width={116} height={55} color="#f4f4fe" fontSize={26} weight={600}>Chirp</Text>
+        <Choice x={157} title="Range" p={params.range}/>
+        <Choice x={345} title="Key" p={params.root}/>
+        <Choice x={533} title="Scale" p={params.scale}/>
         <Box x={718} y={22} width={1} height={33} fill="#303241"/>
         <Button x={736} y={18} width={42} height={44} action="presetPrev" label="Previous preset">
             <Text width={42} height={44} align="center" color="#aab1ca" fontSize={24}>‹</Text>

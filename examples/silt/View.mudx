@@ -188,17 +188,11 @@ export default function View(){
         <Box x={37} y={14} width={826} height={283} radius={11} fill="#0d0b0a" stroke="#55514d" strokeWidth={1.5}/>
         <Box x={42} y={19} width={816} height={271} radius={7} fill="#f9ecd5" endColor="#e7d4b4"/>
         <Shader x={42} y={92} width={816} height={198} src="Strata.wgsl" scale={1} fps={60} fill="#7f2e21"/>
-        <Group x={58} y={28}>
-            <Path width={165} height={55} fill="#201d1b" d="
-                M0 37 L16 37 Q16 44 25 44 C34 44 36 38 29 36 L17 32 C-3 26 4 1 31 1
-                Q55 1 53 18 L37 18 Q37 12 30 12 C22 12 19 18 26 20 L38 24
-                C60 31 49 55 23 55 Q-2 55 0 37 Z M63 2 L80 2 L69 54 L52 54 Z
-                M86 2 L103 2 L95 40 L119 40 L116 54 L75 54 Z M114 2 L165 2 L162 16 L145 16 L137 54 L120 54 L128 16 L111 16 Z"/>
-        </Group>
-        <Box x={243} y={34} width={2} height={43} fill="#392c20"/>
-        <Text x={262} y={34} width={224} height={24} color="#241e19" fontSize={20} weight={700}>Compact Cassette</Text>
-        <Text x={263} y={57} width={230} height={19} color="#42362b" fontSize={13} weight={600}>TYPE I    /    FERRIC OXIDE</Text>
-        <Box x={506} y={66} width={199} height={1} fill="#463726"/>
+        <Text x={62} y={32} width={80} height={46} color="#241e19" fontSize={28} weight={600}>Silt</Text>
+        <Box x={148} y={34} width={1} height={43} fill="#392c20"/>
+        <Text x={169} y={34} width={224} height={24} color="#241e19" fontSize={20} weight={700}>Compact Cassette</Text>
+        <Text x={170} y={57} width={230} height={19} color="#42362b" fontSize={13} weight={600}>TYPE I    /    FERRIC OXIDE</Text>
+        <Box x={398} y={66} width={307} height={1} fill="#463726"/>
         <Text x={724} y={24} width={119} height={62} color="#ce3915" fontSize={52} weight={800} align="right">C60</Text>
         <Box x={62} y={114} width={52} height={53} radius={4} fill="#f5e8cf"/>
         <Text x={62} y={111} width={52} height={55} align="center" color="#211d1d" fontSize={40} weight={700}>A</Text>
