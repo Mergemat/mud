@@ -20,6 +20,8 @@ cd Glow
 mud audition Sound.mud
 ```
 
+Check the installed build with `mud update --check`. Run `mud update` to refresh the CLI and manual. For 0.1.0, rerun the installer once.
+
 ## Examples
 
 - [Silt](examples/Silt.mud) models a cassette deck with tape saturation, wear, wow, flutter and hiss. Switch the [native editor](examples/silt/View.mudx) to Spectrum to compare input and output.

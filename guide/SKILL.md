@@ -7,6 +7,8 @@ description: Build, edit, measure and package audio effects with the MUD CLI. Us
 
 Work in the plugin folder with the installed `mud` CLI. If the user sent only a link, ask what they want to hear. For a loose brief, pick a specific sound and a way to tell whether it worked.
 
+For a new task, check `mud --version`. Use `mud update --check` to compare with the release when online. Keep a project’s pinned version.
+
 ## Start or edit
 
 - New plugin in an empty folder → `mud init`. From a parent folder → `mud init Glow`, then `cd Glow`. Use the requested plugin name. Set the DAW maker in `mud.toml`.

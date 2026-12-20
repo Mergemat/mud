@@ -193,7 +193,7 @@ pub fn edit(
 pub fn skill(topic: Option<&str>) -> Result<Value> {
     let data = match topic.unwrap_or("start") {
         "start" => {
-            json!({"language":"MUD 0.1 • typed stereo effects","flow":["init","check Sound.mud","test Sound.mud","audition Sound.mud"],"topics":["syntax","dsp","spectral","ui","audio","host","agent"],"hint":"mud guide first for a tutorial, meter for a knob and peak meter, skill for agent setup, topics for chapters. mud describe COMMAND FIELD finds result paths."})
+            json!({"language":concat!("MUD ",env!("CARGO_PKG_VERSION")," • typed stereo effects"),"flow":["init","check Sound.mud","test Sound.mud","audition Sound.mud"],"topics":["syntax","dsp","spectral","ui","audio","host","agent"],"hint":"mud guide first for a tutorial, meter for a knob and peak meter, skill for agent setup, topics for chapters. mud describe COMMAND FIELD finds result paths."})
         }
         "syntax" => {
             json!({"sample":crate::guide::sample_program()?,"types":"Float Hz ms dB Bool. 1s == 1000ms. // comments. No implicit unit coercion.","body":"param id \"Name\": T = default in min..max smooth 10ms; optional name, stable id. state id = 0; buffer id = 2s; fn f(x: Float) -> Float { return x; } process { let s = f(input); observe tap = s; output = s; }","files":"include \"relative.mud\"; view \"View.mudx\"; tail 3s; inside the plugin. Uppercase-first 4-character code."})

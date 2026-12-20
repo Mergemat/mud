@@ -21,6 +21,7 @@ mod rehearsal;
 mod sdk;
 mod text;
 mod toolchain;
+mod update;
 mod verify;
 mod web;
 
@@ -40,10 +41,10 @@ use std::{
     name = "mud",
     version,
     about = "Compile, audition and measure MUD effects. Run mud guide to start",
-    override_help = "MUD 0.1   mud <command> [options]
+    override_help = concat!("MUD ",env!("CARGO_PKG_VERSION"),"   mud <command> [options]
 
 Start     guide [syntax|dsp|spectral|ui|audio|topics|TERM]   describe COMMAND [FIELD]
-          init [DIR]   new Name.mud   new View.mudx   doctor   setup   self-install
+          init [DIR]   new Name.mud   new View.mudx   doctor   setup   update   self-install
 Source    check   inspect   symbols   graph   affected   references   edit
 Audio     generate   render   audition   listen   focus   analyze   spectrum   spectrogram
           response   harmonics   compare   probe   sweep   decay   test   bench
@@ -52,7 +53,7 @@ Tools     serve   lsp
 
 mud init Glow   →   cd Glow   →   mud audition Sound.mud   →   mud build Sound.mud\nUse probe to tune frequencies, sweep for control ranges, validate for built products.
 mud COMMAND --help   for options
-Audio reports start with a summary. --full expands it. --fields selects exact values.\n--json   --save out/result.json   --budget BYTES   -q"
+Audio reports start with a summary. --full expands it. --fields selects exact values.\n--json   --save out/result.json   --budget BYTES   -q")
 )]
 struct Cli {
     #[command(subcommand)]
@@ -104,6 +105,12 @@ enum Action {
     },
     /// Install native plugin build dependencies in the MUD cache
     Setup,
+    /// Update the installed CLI and manual from mud.omarov.sh (Apple Silicon)
+    Update {
+        /// Compare versions and builds without changing the installation
+        #[arg(long)]
+        check: bool,
+    },
     /// Install this executable and the offline manual under a private prefix
     SelfInstall {
         #[arg(long)]
@@ -776,6 +783,7 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             command,
             field: None,
         } => describe::describe(command)?,
+        Update { check } => update::run(*check)?,
         SelfInstall { prefix } => install::install(prefix)?,
         Setup => {
             toolchain::Tools::setup()?;

@@ -150,6 +150,10 @@ fn help(name: &str) -> (&'static str, &'static str) {
             "FILE --vary mix=0,0.5,1 --input dry.wav",
             "Compare settings on a reset, latency-aligned kernel. Repeat --vary id=a,b for a grid, or use --presets bank.json with [{\"name\":\"Soft\",\"set\":{\"mix\":0.3}}]. Mix --input WAV and --signal NAME. WAVs come first at native rates. --rate, --amp, --seed, --freq apply to generated signals in a mixed batch. --seconds applies to all. Ten seconds of demo by default. --tail adds silence, --clips NEW_DIR saves matched A/B pairs. --plot grid.png visualizes levels and stereo by row. worst_mono locates the worst active 100 ms fold. --fields rows.settings,rows.worst_mono selects each row. --save grid.json keeps every row.",
         ),
+        "update" => (
+            "[--check]",
+            "Compare the Apple Silicon release with this executable. --check reports current, latest, status and available without installing. With no flag, update the managed installation in place, including the manual. Never downgrades a newer version.",
+        ),
         "self-install" => (
             "--prefix DIR",
             "Install the current MUD executable and its embedded manual into DIR.",

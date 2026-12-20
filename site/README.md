@@ -52,6 +52,8 @@ them to exercise toolbar resizing, measurement selection and responsive layouts.
 
 ## Deploy to Vercel
 
+Bump the CLI version in `Cargo.toml` for each release, refresh `Cargo.lock` and rebuild the release binary. The builder writes `release.json` with its version and the SHA-256 of the kit and executable. Publish the manifest, installer and kit together.
+
 The [production site](https://mud.omarov.sh/) serves the generated static
 files. A local build uses file URLs. Regenerate with the public origin before
 deploying so the install command and the archive URL both point to production.
@@ -77,6 +79,7 @@ prefix=$(mktemp -d)
 curl -fsSL https://mud.omarov.sh/install.sh | MUD_PREFIX="$prefix" sh
 cmp "$prefix/bin/mud" target/release/mud
 "$prefix/bin/mud" --version
+"$prefix/bin/mud" update --check
 ```
 
 The CLI kit is ad hoc signed. See [distribution and signing](../docs/THIRD-PARTY.md)

@@ -14,6 +14,28 @@ use std::{
 
 const MARK: &str = ".mud-install-v1";
 
+pub fn managed_prefix(exe: &Path) -> Result<&Path> {
+    let prefix = exe
+        .parent()
+        .and_then(Path::parent)
+        .context("Missing installation prefix")?;
+    ensure!(
+        exe == prefix.join("bin/mud"),
+        "Run the installed bin/mud to update. Rebuild source checkouts with Cargo."
+    );
+    let receipt = prefix.join("share/doc/mud").join(MARK);
+    ensure!(
+        receipt.is_file() && !receipt.is_symlink(),
+        "No MUD install receipt. Update this copy using its original installer."
+    );
+    let files: BTreeMap<String, String> = serde_json::from_slice(&fs::read(receipt)?)?;
+    ensure!(
+        files.get("mud") == Some(&checksum(exe)?),
+        "The installed executable differs from its receipt. Use a fresh prefix to preserve local changes."
+    );
+    Ok(prefix)
+}
+
 pub fn install(prefix: &Path) -> Result<Value> {
     let prefix = std::path::absolute(prefix)?;
     publish(&prefix, &std::env::current_exe()?)?;
@@ -141,6 +163,27 @@ fn publish(prefix: &Path, binary: &Path) -> Result<()> {
 #[cfg(all(unix, test))]
 mod tests {
     use super::*;
+    #[test]
+    fn only_update_an_unchanged_managed_binary() {
+        let dir = tempfile::tempdir().unwrap();
+        let prefix = dir.path().join("custom install");
+        let exe = prefix.join("bin/mud");
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::write(&exe, b"first").unwrap();
+        assert!(managed_prefix(&exe).is_err());
+        let docs = prefix.join("share/doc/mud");
+        fs::create_dir_all(&docs).unwrap();
+        fs::write(
+            docs.join(MARK),
+            json!({"mud":checksum(&exe).unwrap()}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(managed_prefix(&exe).unwrap(), prefix);
+        fs::write(&exe, b"local edits").unwrap();
+        assert!(managed_prefix(&exe).is_err());
+        assert_eq!(fs::read(&exe).unwrap(), b"local edits");
+    }
+
     #[test]
     fn failed_self_check_rolls_back_new_and_existing_installs() {
         let dir = tempfile::tempdir().unwrap();

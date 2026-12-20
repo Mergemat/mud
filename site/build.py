@@ -54,6 +54,16 @@ def install(out, url):
         bundle.archive(folder/kit.name, items())
         (folder/kit.name).replace(kit)
     sha = hashlib.sha256(kit.read_bytes()).hexdigest()
+    version = mud('--version').strip().removeprefix('mud ')
+    if not re.fullmatch(r'\d+\.\d+\.\d+', version):
+        raise ValueError('Expected a stable MUD release')
+    with zipfile.ZipFile(kit) as archive:
+        binary_sha = hashlib.sha256(archive.read('MUD/bin/mud')).hexdigest()
+    if binary_sha != hashlib.sha256(CLI.read_bytes()).hexdigest():
+        raise ValueError('MUD executable changed while packaging')
+    release = dict(version=version, target='aarch64-apple-darwin', sha256=sha,
+                   binary_sha256=binary_sha)
+    (out/'release.json').write_text(json.dumps(release, indent=2) + '\n')
     (out/'install.sh').write_text(render(read('install.sh'), HASH=sha, URL=shlex.quote(base+'/'+kit.name)))
     return 'curl -fsSL '+shlex.quote(base+'/install.sh')+' | sh'
 
@@ -64,7 +74,8 @@ def agent_setup(out):
     (out/'agent.md').write_text(f"""# Build a MUD audio plugin
 
 Use the sound described by the user. If the link came alone, ask what they want to hear.
-If `mud` is already installed, skip installation.
+This site ships MUD {mud('--version').strip().split()[-1]} for Apple Silicon. Check `mud --version` first.
+For a new project use the current release. Check an existing install with `mud update --check` and use `mud update` if needed. If the update command is missing, run the installer below. Respect pinned versions.
 
 ## Install on Apple Silicon
 

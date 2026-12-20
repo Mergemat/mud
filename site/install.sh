@@ -20,7 +20,8 @@ curl -fsSL --proto '=https,file' --proto-redir '=https' "$url" -o "$tmp/kit.zip"
 (cd "$tmp" && printf '%s  kit.zip\n' '@@HASH@@' | shasum -a 256 -c -)
 ditto -xk "$tmp/kit.zip" "$tmp"
 "$tmp/MUD/bin/mud" self-install --prefix "$prefix"
-printf 'Installed MUD. Run mud guide skill for agent setup or mud init Glow for a new plugin.\n'
+"$prefix/bin/mud" --version
+printf 'Run mud init Glow for a new plugin or mud update to upgrade.\n'
 case ":$PATH:" in
     *":$prefix/bin:"*) ;;
     *) printf 'Add the install directory to PATH with\n  export PATH="%s/bin:$PATH"\n' "$prefix" ;;

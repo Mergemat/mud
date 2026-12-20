@@ -28,6 +28,12 @@ esac
 cd "$tmp"
 sh "$site/install.sh"
 cmp "$MUD_PREFIX/bin/mud" "$root/target/release/mud"
+version=$(plutil -extract version raw -o - "$site/release.json")
+test "$("$MUD_PREFIX/bin/mud" --version)" = "mud $version"
+test "$(plutil -extract target raw -o - "$site/release.json")" = aarch64-apple-darwin
+test "$(plutil -extract sha256 raw -o - "$site/release.json")" = "$(shasum -a 256 "$site/MUD-CLI.zip" | cut -d' ' -f1)"
+test "$(plutil -extract binary_sha256 raw -o - "$site/release.json")" = "$(shasum -a 256 "$MUD_PREFIX/bin/mud" | cut -d' ' -f1)"
+"$MUD_PREFIX/bin/mud" update --help | grep -q -- '--check'
 sh "$site/install.sh"
 export PATH="$MUD_PREFIX/bin:$PATH"
 mud init Glow

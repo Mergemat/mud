@@ -54,13 +54,15 @@ With `spectrum --against`, a requested bin's `delta_db` is wet minus dry, null b
 
 ## Spectrogram
 
-Spectrogram and B−A plots use frequency reassignment with long windows for bass and short windows for attacks. Color shows dBFS per display row. Numeric output uses a Hann grid (default 1024 samples). Set `--fft` or `--hop` to plot that grid with peak pooling. Hatching marks gaps.
-
-The Edges strip checks the original samples even between FFT windows. Each pixel keeps the highest local crest factor of the fourth difference (scaled by 1/16, ±72 samples, −100 dBFS noise floor). Orange marks 15 dB or more. Natural attacks can trigger it too. With `--plot`, use `--fields edge` for the strongest edge’s zero-based frame, time, channel and contrast. A null means no edge rose above local RMS.
+Spectrogram and B−A plots use frequency reassignment with long windows for bass and short windows for attacks. Color shows dBFS per display row. Numeric output uses a Hann grid (default 1024 samples). Set `--fft` or `--hop` to plot that grid with peak pooling. Hatching marks gaps. See `mud guide edges` for clicks.
 
 Use `--at 1 --hz 440 --fields points.0.time_s,points.0.hz,points.0.dbfs` for the nearest cell. Points are ordered by time then frequency. Automatic hops include partial edge windows. Explicit hops use complete windows from sample zero. Check `covered` and `unmeasured` for gaps.
 
 `--page 80,10,3,8 --fields dbfs,selection` reads three windows by eight bins from row 80, bin 10 (zero-based). Center time is `first_center_s + row × hop_seconds`. A plot or `summary` scans the file.
+
+## Edges
+
+The Edges strip checks the original samples even between FFT windows. Each pixel keeps the highest local crest factor of the fourth difference (scaled by 1/16, ±72 samples, −100 dBFS noise floor). Orange marks 15 dB or more. Natural attacks can trigger it too. With `--plot`, use `--fields edge` for the strongest edge’s zero-based frame, time, channel and contrast. A null means no edge rose above local RMS.
 
 ## Signals
 

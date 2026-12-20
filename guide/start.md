@@ -11,6 +11,10 @@ mud doctor
 
 If the shell cannot find `mud`, add `~/.local/bin` to your PATH. The first `mud build` fetches JUCE, CMake and Ninja automatically. Use `mud setup` to download them ahead of time. See the [source and platform notes](https://github.com/Mergemat/mud#build-from-this-checkout) for other systems.
 
+## Update MUD
+
+Run `mud --version` to identify the CLI. On Apple Silicon, `mud update --check` compares the version and executable with the published release. Run `mud update` to install the CLI and manual in the same prefix. If the command is unavailable, run the installer above once. Rebuild source checkouts with Cargo.
+
 ## Make a processor
 
 Start with one control. MUD creates a gain effect, an editor and a stable ID for your DAW.
