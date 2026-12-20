@@ -37,14 +37,8 @@ fn export_contains_native_scene_and_no_web_runtime() {
 }
 
 #[test]
-fn compiled_canvas_example_in_manual_typechecks() {
-    let source = include_str!("../docs/CANVAS.md")
-        .split("```mudx\n")
-        .nth(1)
-        .unwrap()
-        .split("```")
-        .next()
-        .unwrap();
+fn compiled_canvas_typechecks() {
+    let source = include_str!("fixtures/Orbit.mudx");
     let tmp = tempfile::tempdir().unwrap();
     fs::write(tmp.path().join("View.mudx"), source).unwrap();
     fs::write(

@@ -3,7 +3,7 @@
 MUD is a language for building mono and stereo audio effects. The author
 defines the controls and writes the signal equations. An optional MUDX file controls layout, drawing and interaction.
 The same source produces an offline processor, desktop plugins, a standalone
-app and an offline Web Audio player. A [model](MODELS.md) declaration such
+app and an offline Web Audio player. A [model](../guide/language.md#model) declaration such
 as `model tone "weights.json";` binds a local trained network to a callable
 function in `process`. Float inputs follow training order. The compiler
 validates shapes and budgets and allocates independent state per expanded
@@ -52,7 +52,7 @@ the author explicitly names.
   The same four characters also feed the AU subtype and VST3 class ID.
   Choose distinct names for bundles sharing an output folder.
 - `include "relative.mud";` inside the plugin brings in declarations.
-  `view "View.mudx";` selects a native editor. [Local imports](NATIVE-SYNTAX.md#imports)
+  `view "View.mudx";` selects a native editor. [Local imports](../guide/views.md#imports)
   link named components, default components and named Canvas callbacks
   ahead of time. Imported files own their state, styles and relative paths. `view "relative.html";` explicitly selects a browser editor. See the
   [split effect](../examples/Parallax.mud) and its [source files](../examples/parallax/).
@@ -138,7 +138,7 @@ selects a fixed factor. `oversample quality offline 8;` selects a Choice
 whose values are drawn from 1, 2, 4, 8, 16 and 32. The optional offline
 override can be a declared factor or a second Choice parameter whose values
 are a subset of the first. Resampling surrounds the entire graph.
-`samplerate` gives the internal rate. See [filter response and cost](OVERSAMPLING.md).
+`samplerate` gives the internal rate.
 
 **Spectral programs.** `spectral [name] N [offline value] [overlap K
 [offline value]] [spread]` accepts powers of two N from 128 to 8192 host
@@ -166,7 +166,7 @@ at DC and Nyquist is discarded. Mask and complex modes both reconstruct
 conjugate bins. Parameters are sampled at the original frame boundary.
 `spread` distributes the work across nine positions in the audio stream.
 It trades fixed latency for lower burst cost. See the [language examples](../guide/spectral.md)
-and [measured scheduling limits](SPECTRAL.md).
+for details.
 
 **Auxiliary inputs.** Sample processors reading `sidechain` or `otherSidechain`
 declare a second input bus. An unconnected bus reads as zero. MIDI note
@@ -204,7 +204,7 @@ the same rules as top-level state. A single `let` shares the result.
 `script` bundles up to 64 distinct local JavaScript files or named optional
 libraries in declaration order. Code runs after the bridge and before the
 document. Keep the entire editor below 8 MiB. The optional libraries use
-only [public APIs](../guide/views.md#libraries). An editor patch is validated
+only [public APIs](../guide/html.md#libraries). An editor patch is validated
 before publishing. A concurrent audio block can keep the previous complete
 values. The DAW receives normal individual parameter gestures. Host
 automation does not populate the editor undo stack. The inactive side of
@@ -230,35 +230,10 @@ FFT and history across visible layers. A separate signal class,
 publishes the latest left-channel value at block rate from the active
 quality path. It is a scalar snapshot, independent of the latency-aligned
 history. Do every calculation that affects sound inside the processor.
-[Controls](CONTROLS.md) bind gestures to parameters and actions without
-requiring any resting artwork. [Components](COMPONENTS.md) in `mud/ui`
-expand into the same primitives as local imports. [Canvas](CANVAS.md)
-maps engine measurements to drawing commands and animation state. Its
-64 shared display values can drive [meshes](ASSETS.md) and [GPU passes](WGSL.md).
-Display values never feed DSP. Native processing continues with no editor.
-See [view syntax](NATIVE-SYNTAX.md), [analysis](NATIVE-ANALYSIS.md) and
-[canvas handlers](CANVAS.md). [WGSL](WGSL.md) targets Metal, WebGPU and optional Vulkan.
-[Metal-only shaders](NATIVE-SHADER.md) use their declared fallback on the web.
-
-### Explicit HTML views
-
-An HTML view or a script-only project uses the browser host. Authors control
-the entire document, including CSS, SVG, Canvas, WebGL and GLSL.
-`MUD.params` provides control metadata. Bind gestures and host changes
-through the [view API](../guide/views.md). `MUD.drag(element, id)` is
-optional behavior for a custom slider or dial. It has no visual theme.
-Use `begin`, `set` and `end` directly for other input models.
-Audio runs independently of the
-document. Closing it must leave the processor and automation intact.
-
-`MUD.subscribe` includes output peaks and a short display trace. For a
-frequency plot, use `MUD.onSpectrum` for 2,049 bins up to the actual
-Nyquist frequency or `MUD.onAudio` for 4,096 full-rate samples of
-latency-aligned input and output on each channel. Delivery can overlap
-or skip. Check `validFrames`, `advanceFrames` and `discontinuity` before
-accumulating history. Output minus input is an observed level change.
-It cannot identify an internal detector's gain. For exact measurements
-across a whole file use the [offline lab](ANALYSIS.md).
+[Gesture regions](../guide/views.md#headless-controls) bind parameters to input.
+Canvas, meshes and shaders can share display values. Closing the editor
+leaves processing and automation running. See [MUDX](../guide/views.md)
+and the [HTML bridge](../guide/html.md) for renderer details.
 
 ## Tools and acceptance
 
@@ -266,15 +241,7 @@ One-shot commands default to concise text. `check` is silent on success.
 `--json` selects structured output. `--fields` requests specific values,
 `--save` writes a detailed artifact. `--full` removes the default limit. An
 explicit `--budget` always caps the terminal response. `serve` supports newline JSON-RPC, `mcp` exposes tools and
-`lsp` supports editors. Read the [interface decisions](CONTRACT.md) before
-adding a command or a second implementation of a measurement.
-
-A release should pass source, diagnostic and kernel tests, agree with
-independent numerical references, verify real plugin state and bypass,
-exercise automation with the editor open, verify the offline player's
-audio against native output, and measure callback tails and output cost.
-Use separate author projects with an installed CLI and the public guide
-for usability trials. Reproduction starts in [the project guide](../README.md).
+`lsp` supports editors.
 
 This release targets local Apple Silicon macOS use. The native wrapper
 uses [JUCE](THIRD-PARTY.md). Distribution signing, notarization, MIDI

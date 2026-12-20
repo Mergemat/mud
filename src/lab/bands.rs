@@ -1,5 +1,4 @@
 //! Level-independent spectral changes and bounded stereo lag diagnostics.
-//! See docs/BANDS.md for thresholds, sign conventions and limitations.
 
 use std::f64::consts::PI;
 

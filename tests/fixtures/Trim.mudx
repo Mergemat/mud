@@ -1,0 +1,28 @@
+import { Dial, Waveform } from "mud/ui";
+import "./Trim.css";
+
+function Control({ label, knob }: { label: string; knob: Param }) {
+    return (
+        <Column gap={6}>
+            <Text className="caption">{label}</Text>
+            <Dial width={80} height={80} bind={knob} className="dial"/>
+            <Value className="caption" bind={knob} decimals={1}/>
+        </Column>
+    );
+}
+
+export default function View() {
+    return (
+        <Panel width={400} height={180} background="#151719">
+            <Row x={16} y={20} gap={24}>
+                <Control label="Trim" knob={params.trim}/>
+                <Column gap={6}>
+                    <Text className="caption">Output</Text>
+                    <Waveform source="output" width={260} height={80}
+                              style={{ color: "#ffc069", strokeWidth: 2 }}/>
+                    <Readout source={analysis.level} className="caption"/>
+                </Column>
+            </Row>
+        </Panel>
+    );
+}

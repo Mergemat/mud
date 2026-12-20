@@ -78,13 +78,7 @@ fn rejects_ambiguous_actions_and_invalid_bindings() {
 }
 
 #[test]
-fn docs_example_compiles() {
-    let example = include_str!("../docs/CONTROLS.md")
-        .split_once("```mudx\n")
-        .unwrap()
-        .1
-        .split_once("```")
-        .unwrap()
-        .0;
+fn custom_knob_compiles() {
+    let example = include_str!("fixtures/Gesture.mudx");
     with_view(example).unwrap();
 }

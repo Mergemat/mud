@@ -130,9 +130,9 @@ class PortableInstall(unittest.TestCase):
         self.prefix.joinpath("share").rename(self.root / "manual")
         report = json.loads(self.call("mud", "init", "--json"))
         self.assertEqual(report["source"], "Sound.mud")
-        skill = self.workspace / ".agents/skills/mud/SKILL.md"
-        self.assertEqual(skill.read_bytes(), (ROOT / "guide/SKILL.md").read_bytes())
-        self.assertIn("Sound.mud", (self.workspace / "AGENTS.md").read_text())
+        self.assertFalse((self.workspace / "AGENTS.md").exists())
+        self.assertFalse((self.workspace / ".agents").exists())
+        self.assertIn("SKILL.md", self.call("mud", "guide", "skill"))
         self.assertEqual(self.call("mud", "check", report["source"]), "")
         self.assertEqual(json.loads(self.call("mud", "init", "--json"))["created"], [])
         self.assertFalse((self.home / ".agents").exists())

@@ -1,0 +1,29 @@
+let x = 100;
+let velocity = 0;
+
+function aim(c: Canvas2D) {
+    if (c.down) {
+        c.set(params.drive, 24 * c.x / c.width);
+        c.set(params.mix, 1 - c.y / c.height);
+    }
+}
+function spring(c: Canvas2D) {
+    const destination = c.width * c.get(params.drive) / 24;
+    const h = Math.min(0.025, c.dt);
+    velocity += (180 * (destination - x) - 15 * velocity) * h;
+    x += velocity * h;
+}
+function paint(c: Canvas2D) {
+    const y = c.height * (1 - c.get(params.mix));
+    c.color(1, 0.7, 0.3, 1);
+    c.beginPath();
+    c.circle(x, y, 12);
+    c.fill();
+}
+export default function View() {
+    return <Panel width={600} height={300} background="#15151b">
+        <Canvas id="pad" label="Drive and mix" width={600} height={300}
+            onPointerDown={aim} onPointerMove={aim}
+            onFrame={spring} onDraw={paint} />
+    </Panel>
+}

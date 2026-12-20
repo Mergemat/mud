@@ -1,4 +1,4 @@
-//! Create editable MUD sources and project-local authoring instructions.
+//! Create editable MUD sources and project settings.
 use crate::compiler;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -109,15 +109,6 @@ fn validate_name(name: &str) -> Result<()> {
 
 pub const DEFAULT_VENDOR: &str = "MUD";
 pub const CONFIG: &str = "mud.toml";
-pub const LEGACY_CONFIG: &str = "mud.json";
-
-fn config_name(dir: &Path) -> Result<&'static str> {
-    if !exists(&dir.join(CONFIG), false)? && exists(&dir.join(LEGACY_CONFIG), false)? {
-        Ok(LEGACY_CONFIG)
-    } else {
-        Ok(CONFIG)
-    }
-}
 
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -143,17 +134,14 @@ fn validate_vendor(name: &str) -> Result<()> {
 
 fn read_config(path: &Path) -> Result<Config> {
     let bytes = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    let config: Config = if path.ends_with(LEGACY_CONFIG) {
-        serde_json::from_slice(&bytes).with_context(|| format!("invalid {}", path.display()))?
-    } else {
-        toml::from_slice(&bytes).with_context(|| format!("invalid {}", path.display()))?
-    };
+    let config: Config =
+        toml::from_slice(&bytes).with_context(|| format!("invalid {}", path.display()))?;
     validate_vendor(&config.vendor)?;
     Ok(config)
 }
 
 pub fn vendor(entry: &Path) -> Result<String> {
-    let path = entry.with_file_name(config_name(crate::audio::parent_dir(entry))?);
+    let path = entry.with_file_name(CONFIG);
     if exists(&path, false)? {
         Ok(read_config(&path)?.vendor)
     } else {
@@ -161,11 +149,6 @@ pub fn vendor(entry: &Path) -> Result<String> {
     }
 }
 
-const SKILL_PATH: &str = ".agents/skills/mud/SKILL.md";
-const SKILL: &str = include_str!("../guide/SKILL.md");
-
-/// Check each generated path before writing anything. A linked skill directory
-/// could otherwise turn a local initialization into a change to a shared skill.
 fn exists(path: &Path, directory: bool) -> Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(meta) => {
@@ -291,8 +274,7 @@ pub fn init(
         (stem, id, Some(source))
     };
 
-    let manifest = config_name(dir)?;
-    let config_path = dir.join(manifest);
+    let config_path = dir.join(CONFIG);
     let config = if exists(&config_path, false)? {
         let existing = read_config(&config_path)?;
         ensure!(
@@ -309,10 +291,6 @@ pub fn init(
         }
     };
     let manifest_text = toml::to_string(&config)?;
-    let agents = format!(
-        "# {plugin}\n\nEdit `{file}` and run `mud test {file}`. Keep plugin and parameter IDs stable.\n\
-         For DSP, views and builds use [MUD]({SKILL_PATH}). Query one topic with `mud guide TERM`.\n"
-    );
     let mut kept = vec![];
     let mut create = vec![];
     if let Some(body) = body.as_deref() {
@@ -324,13 +302,8 @@ pub fn init(
             kept.push("View.mudx");
         }
     }
-    for parent in [".agents", ".agents/skills", ".agents/skills/mud"] {
-        exists(&dir.join(parent), true)?;
-    }
     for (rel, body) in [
-        (manifest, manifest_text.as_str()),
-        ("AGENTS.md", agents.as_str()),
-        (SKILL_PATH, SKILL),
+        (CONFIG, manifest_text.as_str()),
         (".gitignore", "/out/\n/dist/\n"),
     ] {
         if exists(&dir.join(rel), false)? {

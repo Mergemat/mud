@@ -17,7 +17,7 @@ python3 host/test_build.py
 host/check-bridge.sh Parallax Wprx reports/native-editor.png
 ```
 
-Use [packaged validation](../docs/VALIDATE.md) to exercise the shipped AUv2
+Use [packaged validation](../guide/products.md#native-validation) to exercise the shipped AUv2
 and VST3 with the same public API as a custom view. The optional `--editor`
 check runs both WKWebViews in separate hidden hosts and compares automated
 audio against the offline processor. Run `python3 -B host/test_validate.py`
@@ -150,7 +150,7 @@ AUv2 bypass transitions, state recall and explicit resets.
 
 - Parameters use their declared IDs, a linear host range and physical values in
   state. The editor can choose any mapping from a gesture to a physical value.
-  A versioned WaveState XML document stores parameter values by ID, along with
+  A versioned MUDState XML document stores parameter values by ID, along with
   the plugin code. Delay memory and temporary UI state are intentionally omitted.
 - At the start of each block the processor copies the atomic parameters into a
   fixed array. Sample smoothing runs inside the generated kernel. Mono and

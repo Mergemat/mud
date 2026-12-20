@@ -1,5 +1,4 @@
 //! Stereo before/after spectra and a bounded residual spectrogram.
-//! See docs/DIFFERENCE.md for windowing, support and selector conventions.
 
 use super::{check_finite, check_stereo};
 use anyhow::{Result, ensure};

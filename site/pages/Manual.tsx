@@ -15,13 +15,10 @@ function Answer({topic,topics}:{topic:Topic;topics:Topic[]}) {
   })
   return <section>
     <h2 id={id}>{heading}</h2>
-    {id==='agents-start-with-the-sound' ? <div className="lookup">
-      <a id="agent-link" href="agent.md">Agent instructions</a>
-      <Copy target="agent-link" label="Copy agent link" text="Copy agent link"/>
-    </div> : <div className="lookup">
+    <div className="lookup">
       <code id={'cmd-'+id}>{command}</code><Copy target={'cmd-'+id} label={'Copy '+command}/>
       <a href={path}>Markdown</a>
-    </div>}
+    </div>
     {demo && <a className="demo" href="Level.html" target="_blank" rel="noopener">Play Level ↗</a>}
     {linked.split(/(<pre><code[^>]*>[\s\S]*?<\/code><\/pre>)/).map((part,i)=>
       i%2 ? <div key={i} className="sample">
@@ -56,8 +53,7 @@ export function Manual({topics}:DocsData) {
   useEffect(()=>{
     function open(){
       const hash=location.hash.slice(1)
-      const legacy=hash==='views-meters' ? 'html-html-meters' : hash.replace(/^views-/,'html-')
-      setTopic(topics.find(t=>t.id===hash||t.chapter===hash)??topics.find(t=>t.id===legacy)??topics[0])
+      setTopic(topics.find(t=>t.id===hash||t.chapter===hash)??topics[0])
       setQuery('')
     }
     function shortcuts(e:KeyboardEvent){
@@ -101,7 +97,7 @@ export function Manual({topics}:DocsData) {
             {labels[t.chapter] && <strong>{labels[t.chapter]}</strong>}
             <a href={'#'+t.chapter} aria-current={topic.chapter===t.chapter?'page':undefined}>{t.title}</a>
           </Fragment>)}</div>}
-        <div className="resources"><a href="MUD-examples.zip">Example projects ↓</a><a href="llms.txt">Topic index for agents</a><a href="https://github.com/Mergemat/mud/blob/main/docs/MIGRATION.md">From Wave ↗</a></div>
+        <div className="resources"><a href="MUD-examples.zip">Example projects ↓</a><a href="llms.txt">Topic index for agents</a></div>
       </aside>
       <div id="read">
         <div id="pick"><select aria-label="Choose a topic" value={'#'+topic.id} onChange={e=>location.hash=e.target.value}>

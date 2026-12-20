@@ -13,7 +13,7 @@ if(MUD_SHARED)
 else()
     add_subdirectory("${MUD_JUCE}" juce EXCLUDE_FROM_ALL)
 endif()
-# Only the display name changes. AU and VST3 identities must survive a rebrand.
+# Vendor controls the display name independently of plugin identity.
 if(NOT DEFINED MUD_VENDOR)
     set(MUD_VENDOR "MUD")
 endif()
@@ -24,11 +24,11 @@ if(MUD_NATIVE_VIEW)
     set(MUD_BROWSER 0)
 endif()
 juce_add_plugin(MUDProduct
-    BUNDLE_ID "dev.wavelang.fx.${MUD_CODE}"
-    PLUGIN_MANUFACTURER_CODE Wave
+    BUNDLE_ID "audio.mud.fx.${MUD_CODE}"
+    PLUGIN_MANUFACTURER_CODE MudA
     PLUGIN_CODE "${MUD_CODE}"
     PRODUCT_NAME "${MUD_NAME}"
-    AU_EXPORT_PREFIX "Wave${MUD_CODE}AU"
+    AU_EXPORT_PREFIX "MudA${MUD_CODE}AU"
     AU_SANDBOX_SAFE TRUE
     FORMATS AU VST3 Standalone
     VST3_CATEGORIES Fx
@@ -86,7 +86,7 @@ target_link_options(MUDProduct_VST3 PRIVATE
     "LINKER:-exported_symbol,_GetPluginFactory"
     "LINKER:-exported_symbol,_bundleEntry"
     "LINKER:-exported_symbol,_bundleExit")
-target_link_options(MUDProduct_AU PRIVATE "LINKER:-exported_symbol,_Wave${MUD_CODE}AUFactory")
+target_link_options(MUDProduct_AU PRIVATE "LINKER:-exported_symbol,_MudA${MUD_CODE}AUFactory")
 
 # Explicit opt-in. This reuses the exact product's compiled module and editor.
 add_executable(MUDBridgeQA EXCLUDE_FROM_ALL BridgeQA.mm CallbackProbe.cpp)

@@ -1,0 +1,20 @@
+{
+  "routes": [
+    {
+      "src": "^/$",
+      "has": [{ "type": "header", "key": "accept", "value": ".*text/markdown.*" }],
+      "dest": "/agent.md",
+      "headers": { "Vary": "Accept", "Content-Type": "text/markdown; charset=utf-8" }
+    },
+    {
+      "src": "^/$",
+      "dest": "/index.html",
+      "headers": { "Vary": "Accept" }
+    },
+    {
+      "src": "^/(.*)\\.md$",
+      "headers": { "Content-Type": "text/markdown; charset=utf-8" },
+      "continue": true
+    }
+  ]
+}

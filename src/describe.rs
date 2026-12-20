@@ -8,7 +8,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
     match name {
         "init" => (
             "[DIR] [--name Glow] [--code Wglw] [--vendor NAME]",
-            "Start here or create a directory. Writes Sound.mud, View.mudx, mud.toml (vendor defaults to MUD), AGENTS.md, .agents/skills/mud/SKILL.md and .gitignore. Reuses a single .mud file. With several, select its stem using --name. Existing files are kept. Paths in created and kept are relative to the project. For one new file use mud new.",
+            "Start here or create a directory. Writes Sound.mud, View.mudx, mud.toml (vendor defaults to MUD), and .gitignore. Reuses a single .mud file. With several, select its stem using --name. Existing files are kept. Paths in created and kept are relative to the project. For one new file use mud new.",
         ),
         "new" => (
             "Name.mud [--code Wabc] | mud new View.mudx | mud new Strip.html --transport",
@@ -116,7 +116,7 @@ fn help(name: &str) -> (&'static str, &'static str) {
         ),
         "skill" => (
             "[topics|TERM]",
-            "Read one authoring section. Try mud guide delay, mud guide MUD.onAudio or mud guide presets. Use mud describe COMMAND for flags and output.",
+            "Read one authoring section. Use mud guide skill for agent setup. Try mud guide delay, mud guide MUD.onAudio or mud guide presets. Use mud describe COMMAND for flags and output.",
         ),
         "describe" => (
             "COMMAND [FIELD]",

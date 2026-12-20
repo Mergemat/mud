@@ -67,7 +67,7 @@ def product(out, fmt, name, code, identity, midi=False):
     contents = bundle / "Contents"
     exe = contents / "MacOS" / name
     info = plistlib.loads((contents / "Info.plist").read_bytes())
-    ensure(info.get("CFBundleIdentifier") == f"dev.wavelang.fx.{code}" and
+    ensure(info.get("CFBundleIdentifier") == f"audio.mud.fx.{code}" and
            info.get("CFBundleExecutable") == name and exe.is_file() and not exe.is_symlink(),
            f"{bundle.name} does not match the current name and code. Rebuild the effect.")
     signed = subprocess.run(["/usr/bin/codesign", "--verify", "--strict", bundle],
@@ -75,19 +75,18 @@ def product(out, fmt, name, code, identity, midi=False):
     ensure(signed.returncode == 0, f"{bundle.name} failed signature verification. Rebuild the effect.")
     vendor = identity.get("vendor", "MUD")
     receipt = bundle / RECEIPT
-    checked = False
-    if receipt.exists():
-        saved = json.loads(receipt.read_text())
-        ensure(isinstance(saved, dict) and saved.get("version") == 1 and
-               all(re.fullmatch(r"[0-9a-f]{64}", str(saved.get(k))) for _, k in HEADERS),
-               f"Invalid receipt in {bundle.name}")
-        ensure(saved.get("vendor", "MUD") == vendor, f"Stale vendor in {bundle.name}. Rebuild the effect.")
-        for key, kind in (("kernel_hash", "DSP"), ("kernel_sha256", "DSP"), ("editor_hash", "editor"),
-                          ("plugin_sha256", "parameters or editor")):
-            if key in saved and key in identity:
-                ensure(saved[key] == identity[key], f"Stale {kind} in {bundle.name}. Rebuild the effect.")
-        checked = all(k in saved and k in identity for k in ("kernel_sha256", "plugin_sha256")) or (
-            all(k in saved and k in identity for k in ("kernel_hash", "editor_hash")))
+    ensure(receipt.is_file(), f"Missing build receipt in {bundle.name}. Rebuild the effect.")
+    saved = json.loads(receipt.read_text())
+    ensure(isinstance(saved, dict) and saved.get("version") == 1 and
+           all(re.fullmatch(r"[0-9a-f]{64}", str(saved.get(k))) for _, k in HEADERS),
+           f"Invalid receipt in {bundle.name}")
+    ensure(saved.get("vendor") == vendor, f"Stale vendor in {bundle.name}. Rebuild the effect.")
+    for key, kind in (("kernel_hash", "DSP"), ("kernel_sha256", "DSP"), ("editor_hash", "editor"),
+                      ("plugin_sha256", "parameters or editor")):
+        if key in identity:
+            ensure(saved.get(key) == identity[key], f"Stale {kind} in {bundle.name}. Rebuild the effect.")
+    ensure(all(k in identity for _, k in HEADERS) or
+           all(k in identity for k in ("kernel_hash", "editor_hash")), "Missing build fingerprints")
     check_vendor(bundle, vendor, name)
     job = {"binary": str(exe), "target": str(bundle)}
     if fmt == "au":
@@ -96,15 +95,15 @@ def product(out, fmt, name, code, identity, midi=False):
         au = components[0]
         kind = "aumf" if midi else "aufx"
         ensure((au["type"], au["subtype"], au["manufacturer"], au["factoryFunction"]) ==
-               (kind, code, "Wave", f"Wave{code}AUFactory"), "Wrong AU identity or factory")
-        job.update(target=f"AudioUnit:Effects/{kind},{code},Wave", factory=au["factoryFunction"], version=au["version"])
+               (kind, code, "MudA", f"MudA{code}AUFactory"), "Wrong AU identity or factory")
+        job.update(target=f"AudioUnit:Effects/{kind},{code},MudA", factory=au["factoryFunction"], version=au["version"])
     else:
         # JUCE's moduleinfo allows trailing commas, which strict JSON rejects.
         text = (contents / "Resources/moduleinfo.json").read_text()
         ids = re.findall(r'"CID"\s*:\s*"([0-9a-fA-F]{32})"', text)
-        suffix = ("Wave" + code).encode().hex()
+        suffix = ("MudA" + code).encode().hex()
         ensure(ids and all(cid.lower().endswith(suffix) for cid in ids), "Wrong VST3 class identity")
-    return job, checked
+    return job
 
 
 def check_exports(binary, factory):
@@ -177,7 +176,7 @@ def check(args):
     NATIVE.mkdir(exist_ok=True, parents=True)
     with locked(NATIVE / f"export-{key}.lock"):
         for fmt in ("vst3", "au"):
-            spec, checked = product(out, fmt, name, code, identity, job["midi"])
+            spec = product(out, fmt, name, code, identity, job["midi"])
             if editor or rehearsal:
                 check_exports(spec["binary"], spec.get("factory"))
             if getattr(args, "capture", None):
@@ -187,8 +186,8 @@ def check(args):
                 job["capture"] = str((args.capture / (fmt + ".png")).resolve())
             result = run_host(probe_path, fmt, dict(job, **spec))
             if rehearsal:
-                return dict(result, receipt=checked)
-            report[fmt] = dict(result, receipt=checked)
+                return dict(result, receipt=True)
+            report[fmt] = dict(result, receipt=True)
     report.update(ok=True, seconds=round(time.monotonic() - started, 6))
     return report
 

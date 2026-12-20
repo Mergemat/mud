@@ -160,11 +160,11 @@ def target(args, fmt, vendor):
     if not args.local_au and digest != binary(packaged)[2]:
         raise ValueError(f"Installed AU executable differs from {packaged}")
     component, = info["AudioComponents"]
-    if (component["type"], component["subtype"], component["manufacturer"]) != ("aufx", args.code, "Wave"):
+    if (component["type"], component["subtype"], component["manufacturer"]) != ("aufx", args.code, "MudA"):
         raise ValueError(f"Wrong AU identity in {bundle}")
     if component["name"] != f"{vendor}: {args.plugin}":
         raise ValueError(f"Wrong AU vendor or name in {bundle}")
-    spec = {"target": f"AudioUnit:Effects/aufx,{args.code},Wave", "binary": str(exe), "sha256": digest,
+    spec = {"target": f"AudioUnit:Effects/aufx,{args.code},MudA", "binary": str(exe), "sha256": digest,
             "au_mode": "process-local" if args.local_au else "registered"}
     if args.local_au:
         spec.update(factory=component["factoryFunction"], version=component["version"], code=args.code)

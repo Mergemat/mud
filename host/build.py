@@ -125,7 +125,7 @@ def package(build, args, run):
             if dest.exists():
                 info = dest / "Contents" / "Info.plist"
                 data = plistlib.loads(info.read_bytes()) if info.is_file() else None
-                if not isinstance(data, dict) or data.get("CFBundleIdentifier") != f"dev.wavelang.fx.{args.code}":
+                if not isinstance(data, dict) or data.get("CFBundleIdentifier") != f"audio.mud.fx.{args.code}":
                     raise ValueError(f"Refusing to replace unrelated path {dest}")
         for name, kind in zip(names, FORMATS.values()):
             run("ditto", artifacts / kind / name, stage / name)

@@ -1,6 +1,5 @@
 #!/bin/sh
 # Run the production offscreen pass with Mesa's software Vulkan driver.
-# A separate portable JUCE editor check is described in docs/WGSL.md.
 set -eu
 cd "$(dirname "$0")/../.."
 mud=${1:-./mud}

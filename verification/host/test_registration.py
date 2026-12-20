@@ -52,7 +52,7 @@ class RegistrationTests(unittest.TestCase):
         for plugin, code in (("Lumen", "Wlum"), ("Parallax", "Wprx")):
             self.commands.clear()
             registration.check(self.out, True, False, plugin)
-            self.assertEqual(self.commands[1], ["auval", "-v", "aufx", code, "Wave"])
+            self.assertEqual(self.commands[1], ["auval", "-v", "aufx", code, "MudA"])
             self.assertEqual(self.commands[2][1:], ["--plugin", plugin])
             self.assertEqual(self.commands[3][-1], self.destination / f"{plugin}.component")
             self.assertFalse(self.destination.exists())

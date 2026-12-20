@@ -1,4 +1,4 @@
-//! Offline, sample-aligned stereo frequency selection. See docs/FOCUS.md.
+//! Offline, sample-aligned stereo frequency selection.
 
 use std::f64::consts::PI;
 

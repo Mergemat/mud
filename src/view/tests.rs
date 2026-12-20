@@ -235,20 +235,12 @@ fn decoration_needs_no_parameters_or_runtime_code() {
 }
 
 #[test]
-fn documented_editor_compiles_and_links() {
-    let dir = tempfile::tempdir().unwrap();
-    let source = include_str!("../../docs/NATIVE-SYNTAX.md");
-    for (kind, extension) in [("mud", "mud"), ("mudx", "mudx"), ("css", "css")] {
-        let content = source
-            .split_once(&format!("```{kind}\n"))
-            .unwrap()
-            .1
-            .split_once("\n```")
-            .unwrap()
-            .0;
-        fs::write(dir.path().join(format!("Trim.{extension}")), content).unwrap();
-    }
-    let c = crate::compiler::compile(&dir.path().join("Trim.mud")).unwrap();
+fn editor_with_imports_compiles_and_links() {
+    let c = crate::compiler::compile(std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/Trim.mud"
+    )))
+    .unwrap();
     let scene = c.scene.unwrap();
     assert_eq!(scene["nodes"][6]["metric"], "peak");
     assert_eq!(scene["nodes"][6]["source"], "output");

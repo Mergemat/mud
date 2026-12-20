@@ -1,6 +1,6 @@
     // Linear-phase half-bands. The even polyphase branch is a pure delay.
     // These are the first halves of the symmetric odd branches, normalized
-    // for unity interpolation gain. See docs/OVERSAMPLING.md for the design.
+    // for unity interpolation gain.
     static constexpr float primary[32] = {
         -1.5180090486e-05f,  2.8648355510e-05f, -5.4759875638e-05f,  9.5576964668e-05f,
         -1.5652968432e-04f,  2.4430514895e-04f, -3.6698370241e-04f,  5.3416995797e-04f,

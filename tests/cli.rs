@@ -160,27 +160,12 @@ fn init_creates_a_local_workflow_with_the_bare_new_processor() {
     assert_eq!(r["code"], "Sc23");
     assert_eq!(r["source"], "soft-clip/Sound.mud");
     assert_eq!(r["next"], "cd soft-clip && mud audition Sound.mud");
-    let skill = ".agents/skills/mud/SKILL.md";
     assert_eq!(
         r["created"],
-        json!([
-            "Sound.mud",
-            "View.mudx",
-            "mud.toml",
-            "AGENTS.md",
-            skill,
-            ".gitignore"
-        ])
+        json!(["Sound.mud", "View.mudx", "mud.toml", ".gitignore"])
     );
     assert_eq!(r["kept"], json!([]));
-    let instructions = fs::read_to_string(d.join("AGENTS.md")).unwrap();
-    assert!(instructions.contains(skill) && instructions.contains("mud test Sound.mud"));
-    assert!(instructions.len() < 512);
-    assert!(instructions.len() + fs::metadata(d.join(skill)).unwrap().len() as usize <= 1200);
-    assert_eq!(
-        fs::read_to_string(d.join(skill)).unwrap(),
-        include_str!("../guide/SKILL.md")
-    );
+    assert!(!d.join("AGENTS.md").exists() && !d.join(".agents").exists());
     assert_eq!(
         fs::read_to_string(d.join(".gitignore")).unwrap(),
         "/out/\n/dist/\n"
@@ -201,7 +186,7 @@ fn init_creates_a_local_workflow_with_the_bare_new_processor() {
         plain(&d, &["guide", "topics"])
     );
     assert!(plain(&d, &["guide", "init"]).contains("mud init Glow"));
-    assert!(plain(&d, &["describe", "init"]).contains(skill));
+    assert!(plain(&d, &["describe", "init"]).contains("mud.toml"));
 }
 
 #[test]
@@ -334,6 +319,7 @@ fn init_reuses_the_entry_and_respects_edited_files() {
         .replace("input * amount", "tanh(input * amount)");
     fs::write(&f, &edited).unwrap();
     let skill = d.join(".agents/skills/mud/SKILL.md");
+    fs::create_dir_all(skill.parent().unwrap()).unwrap();
     fs::write(&skill, "custom skill\n").unwrap();
     fs::write(d.join("AGENTS.md"), "my rules\n").unwrap();
     fs::write(d.join(".gitignore"), "/mine/\n").unwrap();
@@ -342,11 +328,7 @@ fn init_reuses_the_entry_and_respects_edited_files() {
     assert_eq!(second["created"], json!([]));
     assert_eq!(second["kept"], first["created"]);
     assert_eq!(second["next"], "mud audition Sound.mud");
-    fs::remove_file(&skill).unwrap();
-    assert_eq!(
-        ok(d, &["init"])["created"],
-        json!([".agents/skills/mud/SKILL.md"])
-    );
+    assert_eq!(fs::read_to_string(skill).unwrap(), "custom skill\n");
     assert_eq!(fs::read_to_string(&f).unwrap(), edited);
     assert_eq!(
         fs::read_to_string(d.join("AGENTS.md")).unwrap(),
@@ -375,19 +357,6 @@ fn init_selects_an_existing_entry_and_checks_before_writing() {
     assert_eq!(r["kept"], json!(["Wet.mud"]));
     assert_eq!(r["code"], "Wet1");
     assert!(!d.join("Missing.mud").exists());
-}
-
-#[cfg(unix)]
-#[test]
-fn init_rejects_linked_skill_directories_before_creating_any_source() {
-    let tmp = tempfile::tempdir().unwrap();
-    let d = tmp.path();
-    let other = tempfile::tempdir().unwrap();
-    fs::create_dir(d.join(".agents")).unwrap();
-    std::os::unix::fs::symlink(other.path(), d.join(".agents/skills")).unwrap();
-    fail(d, &["init", "--name", "Wavelet"]);
-    assert!(!d.join("Sound.mud").exists() && !d.join("AGENTS.md").exists());
-    assert!(!other.path().join("mud").exists());
 }
 
 #[test]

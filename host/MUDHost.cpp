@@ -29,7 +29,7 @@ using Values = std::array<float, parameterCount>;
 // This control is intentionally absent from the public effect parameters.
 class AUBypass final : public AudioParameterBool {
 public:
-    AUBypass() : AudioParameterBool(ParameterID("wave.au.bypass", 1), "Bypass", false) {}
+    AUBypass() : AudioParameterBool(ParameterID("mud.au.bypass", 1), "Bypass", false) {}
 
     bool consumeEntryReset() noexcept { return pending.exchange(false); }
     void restore(bool active) {
@@ -142,7 +142,7 @@ public:
 
     // Store physical values by stable ID. Reordering declarations preserves state.
     void getStateInformation(MemoryBlock& dest) override {
-        XmlElement state("WaveState");
+        XmlElement state("MUDState");
         state.setAttribute("version", 1);
         if (auBypass) state.setAttribute("auBypass", auBypass->get());
         state.setAttribute("product", static_cast<int>(JucePlugin_PluginCode));
@@ -159,7 +159,7 @@ public:
     void setStateInformation(const void* data, int size) override {
         if (data == nullptr || size <= 0 || size > 16 * 1024 * 1024) return;
         const auto state = getXmlFromBinary(data, size);
-        if (!state || !state->hasTagName("WaveState") || state->getIntAttribute("version") != 1
+        if (!state || !state->hasTagName("MUDState") || state->getIntAttribute("version") != 1
             || state->getIntAttribute("product") != static_cast<int>(JucePlugin_PluginCode)) return;
         const Batch transaction(*this);
         if (auBypass && state->hasAttribute("auBypass"))

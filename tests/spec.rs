@@ -13,16 +13,16 @@ fn published_programs_compile() {
     for (name, text) in [
         ("README", include_str!("../README.md")),
         ("SPEC", include_str!("../docs/SPEC.md")),
-        ("EDITOR", include_str!("../docs/EDITOR.md")),
-        ("OVERSAMPLING", include_str!("../docs/OVERSAMPLING.md")),
+        ("language", include_str!("../guide/language.md")),
+        ("spectral", include_str!("../guide/spectral.md")),
     ] {
-        for program in examples(text) {
+        for program in examples(text).filter(|s| s.starts_with("plugin ")) {
             mud::compiler::compile_str(program)
                 .unwrap_or_else(|e| panic!("{name} {} {e:?}", program.lines().next().unwrap()));
             count += 1;
         }
     }
-    assert!(count >= 7);
+    assert!(count >= 10);
 }
 
 #[test]

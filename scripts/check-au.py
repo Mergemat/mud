@@ -22,7 +22,7 @@ PRODUCTS = {"Parallax": "Wprx", "Lumen": "Wlum", "Ember": "Wemb", "Pulse": "Wpls
 def check(out, pluginval, refresh, plugin, mud=None):
     source = ROOT / f"dist/{plugin}.component"
     destination = Path.home() / f"Library/Audio/Plug-Ins/Components/{plugin}.component"
-    code = ["aufx", PRODUCTS[plugin], "Wave"]
+    code = ["aufx", PRODUCTS[plugin], "MudA"]
 
     def digest(path):
         return hashlib.sha256((path / "Contents/MacOS" / plugin).read_bytes()).hexdigest()

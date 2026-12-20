@@ -2,8 +2,7 @@
 
 Open `dist/site/index.html` for installation, the project gallery and audio
 measurements. The searchable manual lives at `dist/site/docs.html`. Both pages
-work from disk without external scripts. Share [agent.md](https://mud-audio.vercel.app/agent.md) with a coding agent.
-The build combines the installation guide and the project skill in that file.
+work from disk without external scripts. Share the [homepage](https://mud-audio.vercel.app/) with an agent. The root URL serves setup instructions for requests with `Accept: text/markdown`. The HTML includes the same link beside the installer. The downloadable skill comes from the installer archive.
 
 Vite pre-renders the [React homepage](pages/Home.tsx) and [manual](pages/Manual.tsx)
 at build time. The first screen works before React attaches its event handlers.
@@ -14,7 +13,7 @@ PNG reports load only when opened.
 
 Use an Apple Silicon Mac with Apple's Command Line Tools, Rust, Node.js 22+
 and uv. Run from the repository root. The first web build downloads the
-[pinned WASI toolchain](../docs/WEB.md). The release archive checks the
+[pinned WASI toolchain](../web/sdk.py). The release archive checks the
 binary for local build paths, so keep the Rust path remapping flags.
 
 ```sh

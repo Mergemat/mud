@@ -247,7 +247,7 @@ private:
     int partial = 0;
 };
 
-// Legacy HTML editor, message thread only.
+// HTML editor, message thread only.
 template <int Delay>
 class SpectrumView final {
 public:

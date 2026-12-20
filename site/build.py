@@ -65,12 +65,11 @@ def manual(out, url):
     exported = mud('guide', 'book', '--json', '--full')
     book = json.loads(exported)
     topics, anchors = [], set()
-    with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run([CLI, 'init', 'Glow'], check=True, cwd=tmp, stdout=subprocess.DEVNULL)
-        skill = (Path(tmp)/'Glow/.agents/skills/mud/SKILL.md').read_bytes()
-        if skill != (GUIDE/'SKILL.md').read_bytes():
-            raise ValueError('Stale embedded MUD skill. Rebuild the release CLI.')
-        (out/'SKILL.md').write_bytes(skill)
+    with zipfile.ZipFile(out/'MUD-CLI.zip') as kit:
+        skill = kit.read('MUD/share/doc/mud/SKILL.md')
+    if skill != (GUIDE/'SKILL.md').read_bytes():
+        raise ValueError('Installer skill differs from the authoring skill.')
+    (out/'SKILL.md').write_bytes(skill)
     sources, paths = set(), set()
     manual_url = (url.rstrip('/') if url else out.as_uri())
     index = ['# MUD', '', 'Use one topic per request. Each link returns the matching CLI answer.', '']
@@ -123,25 +122,22 @@ def manual(out, url):
     if sources != expected:
         raise ValueError(f'Unregistered manual pages: {expected ^ sources}')
     setup = (out/'guide/install-on-apple-silicon.md').read_text().strip()
-    instructions = skill.decode().split('---', 2)[-1].strip()
+    registration = (out/'guide/skill.md').read_text().strip()
     (out/'agent.md').write_text(f"""# Build a MUD audio plugin
 
-Use the user's plugin brief. If they only sent this link, ask what sound they want.
+Use the sound described by the user. If the link came alone, ask what they want to hear.
+If `mud` is already installed, skip installation.
 
-## If mud is missing on Apple Silicon
+## Install on Apple Silicon
 
 {setup}
 
-## Work in the user's project
+## Use the skill
 
-Check `mud doctor`. In an existing MUD project, read its `AGENTS.md`.
-For a new project, run `mud init` in an empty directory or `mud init Name` to create one.
-That writes `AGENTS.md` in the plugin root alongside `Sound.mud` and `View.mudx`,
-plus `.agents/skills/mud/SKILL.md`. Existing files are kept.
+{registration}
 
-{instructions}
-
-[Look up individual topics]({manual_url}/llms.txt)
+Start in the user's plugin folder. For a new plugin run `mud init` in an empty folder.
+Use `mud guide TERM` for one answer or [look up individual topics]({manual_url}/llms.txt).
 """)
     index.insert(3, f'- [Build a plugin with MUD]({manual_url}/agent.md)')
     (out/'guide.json').write_text(exported)
@@ -207,7 +203,7 @@ def measurements(out):
 
 def main(out, url):
     out.mkdir(parents=True,exist_ok=True)
-    for filename in ['style.css','mark.svg','docs.css']:
+    for filename in ['style.css','mark.svg','docs.css','vercel.json']:
         shutil.copyfile(HERE/filename,out/filename)
     shutil.copyfile(ROOT/'dist'/VSIX,out/VSIX)
     with zipfile.ZipFile(out/'MUD-examples.zip','w',compression=zipfile.ZIP_DEFLATED) as z:

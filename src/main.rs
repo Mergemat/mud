@@ -58,7 +58,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
-    /// Start a plugin project with a bare processor and local agent instructions
+    /// Start a plugin project with a bare processor, native editor and settings
     Init {
         /// Project directory (created if missing)
         #[arg(default_value = ".")]

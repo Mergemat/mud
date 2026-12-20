@@ -23,7 +23,7 @@ For the stereo callback test the deadline was 2,666.67 µs.
 | Strata | 0.076 | 0.084 | 6.750 | 0 |
 
 Strata passes audio through unchanged. These timings exclude display capture,
-[analysis](../../docs/NATIVE-ANALYSIS.md), graphics and DAW overhead.
+[analysis](../../guide/views.md#signals-ui), graphics and DAW overhead.
 The benchmarks apply automation where controls exist. Silt can exceed full
 scale at extreme settings (+2.565 dBFS in `mud test`). Lower Trim if you need
 headroom. Halo checks quality changes with a time-aligned dry signal. Strata

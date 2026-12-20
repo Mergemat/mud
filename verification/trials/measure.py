@@ -176,7 +176,7 @@ def report(directory):
                         for name in ("types", "recipe")},
                 tokenizer="o200k_base", tokenizer_version=tiktoken.__version__,
                 scope="Recorded shell stdout + stderr. Commands measured separately. Mixed commands included, media removed. "
-                      "Token proxy only. See docs/AGENTS.md for limits.",
+                      "Token proxy only.",
                 grouped_medians=medians, runs=results)
 
 

@@ -31,7 +31,7 @@ macro_rules! manual {
 }
 const CHAPTERS: &[(&str, &str, Kind)] = &[
     manual!("start", "Your first plugin"),
-    manual!("agents", "Working with agents"),
+    manual!("workflow", "Working with agents"),
     manual!("language", "Language"),
     manual!("spectral", "Spectral DSP"),
     manual!("views", "Native editors"),
@@ -190,11 +190,10 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
         "html meter" => "HTML meters",
         "first" | "quickstart" | "tutorial" | "first plugin" => "Make a processor",
         "install" => "Install on Apple Silicon",
-        "agents" => "Start with the sound",
+        "agents" | "workflow" => "Start with the sound",
         "analysis" | "levels" | "level" | "lufs" | "loudness" => "Loudness",
         "air" | "passband" | "harshness" => "Bands",
-        "workspace" | "project" | "agents.md" | "vendor" | "creator" | "manufacturer"
-        | "ableton" => "Init",
+        "workspace" | "project" | "vendor" | "creator" | "manufacturer" | "ableton" => "Init",
         "lowpass" | "highpass" | "low-pass" | "high-pass" => "Filters",
         "impulse" | "noise" | "stereo-noise" | "sine" | "demo" => "Signals",
         "assert" | "assertion" | "test windows" | "side_peak" | "mid_peak" => "Assertions",

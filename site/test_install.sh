@@ -20,7 +20,9 @@ curl -fsSL "$url" | sh
 export PATH="$MUD_PREFIX/bin:$PATH"
 mud init Glow
 cd Glow
-test -s .agents/skills/mud/SKILL.md
+test ! -e AGENTS.md
+test ! -e .agents
+cmp "$MUD_PREFIX/share/doc/mud/SKILL.md" "$site/SKILL.md"
 mud check Sound.mud
 mud guide book --json --full | cmp - "$site/guide.json"
 mud guide meter | cmp - "$site/guide/meter.md"

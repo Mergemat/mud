@@ -2,11 +2,15 @@
 
 ## Start with the sound
 
-Send your coding agent [the MUD link](https://mud-audio.vercel.app/agent.md) and describe the plugin you wish existed.
+Give your agent the homepage and the sound you have in mind.
 
-> Make a ghostly stereo delay that melts away. Keep the first repeat clear, then let each echo get darker. Use https://mud-audio.vercel.app/agent.md
+> Use https://mud-audio.vercel.app/ to make a delay that keeps the first repeat clear and makes each echo darker.
 
-The link gives the agent setup instructions, the project skill and ways to check the sound and interface. You can send it from an empty workspace.
+## Skill
+
+Read [the MUD skill](https://mud-audio.vercel.app/SKILL.md) or open `~/.local/share/doc/mud/SKILL.md` after installation. For repeated use, register it once as `mud/SKILL.md` in your agent’s skills directory. A symlink to the installed file tracks updates. For a custom prefix, replace `~/.local` with the install prefix.
+
+Run `mud doctor` to check the toolchain. Use `mud guide topics` for the manual and `mud describe COMMAND` for flags and output fields.
 
 ## Ask for evidence
 

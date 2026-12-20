@@ -23,7 +23,7 @@ mkdir -p "$tmp/MUD/target/release"
 mv "$tmp/MUD/bin/mud" "$tmp/MUD/target/release/mud"
 mv "$tmp/MUD/share/doc/mud" "$tmp/MUD/guide"
 python3 -I "$tmp/MUD/scripts/install.py" --portable --built --prefix "$prefix"
-printf 'Installed MUD. Open a new project with mud init Glow\n'
+printf 'Installed MUD. Run mud guide skill for agent setup or mud init Glow for a new plugin.\n'
 case ":$PATH:" in
     *":$prefix/bin:"*) ;;
     *) printf 'Add the install directory to PATH with\n  export PATH="%s/bin:$PATH"\n' "$prefix" ;;

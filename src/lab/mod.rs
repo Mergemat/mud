@@ -1,5 +1,4 @@
 //! Offline, reproducible signal measurements. Never call these from an audio callback.
-//! See docs/ANALYSIS.md for conventions and tests.
 
 use std::borrow::Cow;
 

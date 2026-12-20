@@ -24,7 +24,13 @@ async function run(engine) {
   try {
     await page.goto(production ? site : site+'index.html');
     assert.equal(await page.getAttribute('nav .github','href'),'https://github.com/Mergemat/mud');
-    if (production) assert.equal(await page.textContent('#curl'),'curl -fsSL '+site+'install.sh | sh');
+    if (production) {
+      assert.equal(await page.textContent('#curl'),'curl -fsSL '+site+'install.sh | sh');
+      const setup=await page.request.get(site,{headers:{Accept:'text/markdown'}});
+      assert.match(setup.headers()['content-type'],/^text\/markdown/);
+      assert.equal(await setup.text(),await (await page.request.get(site+'agent.md')).text());
+      assert.ok((await setup.text()).includes(site+'SKILL.md'));
+    }
     const settled=()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
     const section=async selector => {
       await page.locator(selector).evaluate(el=>el.scrollIntoView({behavior:'instant'}));
@@ -53,8 +59,8 @@ async function run(engine) {
     assert.ok(media.length>0 && media.every(url=>url.endsWith('.webp')), 'Start small previews before scrolling');
     assert.equal(await page.locator('audio').count(),0);
     assert.equal(await page.getAttribute('#agent-link','href'),'agent.md');
-    await page.click('[data-copy=agent-link]');
-    await page.waitForFunction(()=>/Copied|Selected/.test(document.querySelector('[data-copy=agent-link]').textContent));
+    assert.ok(await page.locator('#install a#agent-link').isVisible());
+    assert.equal(await page.getAttribute('link[type="text/markdown"]','href'),'agent.md');
     await page.click('[data-copy=curl]');
     await page.waitForFunction(()=>/Copied|Selected/.test(document.querySelector('[data-copy=curl]').textContent));
     await section('#why');

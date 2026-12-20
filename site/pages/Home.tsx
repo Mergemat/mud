@@ -70,7 +70,7 @@ export function Home({curl,vsix,projects,meters}:HomeData) {
       </div>
       <div className="platform">
         <a href="MUD-CLI.zip" download>macOS · Apple Silicon <Down/></a>
-        <Copy target="agent-link" label="Copy agent link" text="Copy agent link"/>
+        <a id="agent-link" href="agent.md">Agent setup <Arrow/></a>
       </div>
     </div>
     <a className="next" href="#why">Why MUD? <Down/></a>
@@ -81,7 +81,6 @@ export function Home({curl,vsix,projects,meters}:HomeData) {
 <footer className="wrap">
   <a href="#install" className="home" aria-label="Back to install"><Mark/> MUD</a>
   <a href="docs.html">Docs</a>
-  <a id="agent-link" href="agent.md">Agent guide</a>
   <a href={vsix} download>VS Code</a>
   <a href="https://github.com/Mergemat/mud">GitHub <Arrow/></a>
 </footer>

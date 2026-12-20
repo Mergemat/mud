@@ -1,4 +1,4 @@
-//! Finite-capture energy decay and separated peak events. See docs/DECAY.md.
+//! Finite-capture energy decay and separated peak events.
 use crate::audio::{self, Audio};
 use anyhow::{Result, ensure};
 use serde_json::{Value, json};

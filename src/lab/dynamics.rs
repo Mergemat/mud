@@ -1,4 +1,4 @@
-//! Bounded, time-local evidence for the offline meters. See docs/DYNAMICS.md.
+//! Bounded, time-local evidence for the offline meters.
 
 use super::{coefficient, db};
 use serde_json::{Value, json};

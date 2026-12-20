@@ -1,6 +1,6 @@
 # Local listening room
 
-Generate this page after [release validation](../../docs/RELEASE.md) and
+Generate this page after [release validation](../../guide/products.md#native-validation) and
 the [benchmark matrix](../../docs/BENCH.md).
 
 ```sh

@@ -116,7 +116,7 @@ static void loadLocalAU(const var& job)
     const auto code = job["code"].toString();
     check(code.length() == 4, "Expected a four-character AU subtype");
     const auto subtype = ByteOrder::bigEndianInt(code.toRawUTF8());
-    const AudioComponentDescription d{ kAudioUnitType_Effect, subtype, 'Wave', 0, 0 };
+    const AudioComponentDescription d{ kAudioUnitType_Effect, subtype, 'MudA', 0, 0 };
     auto name = (job["vendor"].toString() + ": " + job["name"].toString()).toCFString();
     const auto component = AudioComponentRegister(&d, name, int(job["version"]), factory);
     CFRelease(name);

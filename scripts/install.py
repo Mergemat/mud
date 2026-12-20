@@ -61,8 +61,7 @@ def install(prefix, *, portable=False):
                 raise SystemExit(f"Extra file in guide at {f}")
             if f.is_symlink() or not f.is_file() or digest(f) != previous[f.name]:
                 raise SystemExit(f"Locally changed guide at {f}")
-    # Never follow a legacy link, or remove its target tree. Early releases
-    # did not record hashes and cannot prove what they own.
+    # Only replace a binary that matches the installation receipt.
     if os.path.lexists(exe) and (
         exe.is_symlink() or not exe.is_file() or digest(exe) != previous.get("mud")
     ):

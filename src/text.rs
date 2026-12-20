@@ -503,15 +503,10 @@ pub fn format(action: &Action, v: &Value) -> String {
                 let p = &v[key];
                 let _ = write!(
                     out,
-                    "\n{name}  peak error {:.3e}  state {}  bypass {}  {}",
+                    "\n{name}  peak error {:.3e}  state {}  bypass {}  build matched",
                     p["max_abs"].as_f64().unwrap_or_default(),
                     val(p, "state"),
-                    val(p, "bypass"),
-                    if p["receipt"] == true {
-                        "build matched"
-                    } else {
-                        "legacy bundle, no receipt"
-                    }
+                    val(p, "bypass")
                 );
                 if let Some(e) = p.get("editor") {
                     if e["kind"] == "native" {

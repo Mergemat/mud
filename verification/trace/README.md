@@ -71,4 +71,4 @@ transparency, Hold while rendering, demand for the high-rate stream,
 Clear, sample-rate changes and closing/reopening. A retained AU editor
 may display the last reading as Stopped. A fresh one should be Ready.
 In either case the next live window must replace it. No physical inputs,
-speakers or DAW automation are involved. See [the results](../../docs/TRACE.md).
+speakers or DAW automation are involved. See [the results](../../reports/trace.json).

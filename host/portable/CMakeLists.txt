@@ -36,8 +36,8 @@ endif()
 
 set_property(DIRECTORY PROPERTY JUCE_COMPANY_NAME "${vendor}")
 juce_add_plugin(MUDProduct
-    BUNDLE_ID "dev.wavelang.fx.${code}"
-    PLUGIN_MANUFACTURER_CODE Wave
+    BUNDLE_ID "audio.mud.fx.${code}"
+    PLUGIN_MANUFACTURER_CODE MudA
     PLUGIN_CODE "${code}"
     PRODUCT_NAME "${name}"
     FORMATS VST3 Standalone

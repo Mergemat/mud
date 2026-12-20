@@ -13,7 +13,7 @@ verification/host/run.py
 verification/host/run.py --plugin Lumen
 ```
 
-The default loads `dist/Parallax.vst3` directly and asks macOS for `aufx Wprx Wave`. It requires `~/Library/Audio/Plug-Ins/Components/Parallax.component`, checks its executable's SHA-256 against `dist/Parallax.component`, and verifies the expected binary is mapped into the host. Lumen uses `aufx Wlum MUD` and the corresponding Lumen bundles. Use `--installed-au PATH` to name a differently located registered bundle. An absent or stale AU fails this check. The runner never copies bundles into a plug-in directory or modifies the system registry.
+The default loads `dist/Parallax.vst3` directly and asks macOS for `aufx Wprx MudA`. It requires `~/Library/Audio/Plug-Ins/Components/Parallax.component`, checks its executable's SHA-256 against `dist/Parallax.component`, and verifies the expected binary is mapped into the host. Lumen uses `aufx Wlum MudA` and the corresponding Lumen bundles. Use `--installed-au PATH` to name a differently located registered bundle. An absent or stale AU fails this check. The runner never copies bundles into a plug-in directory or modifies the system registry.
 
 To test both package files before installation, select the process-local AU mode explicitly.
 

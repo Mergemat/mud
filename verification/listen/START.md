@@ -38,8 +38,7 @@ the following files.
   `Plugins/` for the local AUv2, VST3 and standalone Mac products.
   Opening the listening page requires no installation or audio input.
 - `MUD-source.zip` includes the language, full reference, test harnesses,
-  toolchain sources and performance reports. Read `docs/RELEASE.md` and
-  `docs/THIRD-PARTY.md` in that archive before distributing products.
+  toolchain sources and performance reports. Read `docs/THIRD-PARTY.md` in that archive before distributing products.
 
 Check file integrity after extraction with `shasum -a 256 -c SHA256SUMS`.
 The checksums detect file changes. Authenticating a publisher requires a separate signature.

@@ -24,6 +24,7 @@ export function render(page: Page, script: string) {
 <meta name="theme-color" content="#ffda46">
 <meta name="description" content="Build native audio plugins with your coding agent. MUD handles the host, renders test audio and measures what changed.">
 <title>${docs ? 'MUD docs' : 'MUD — Audio plugins for you and your agent'}</title>
+<link rel="alternate" type="text/markdown" href="agent.md" title="MUD agent setup">
 <link rel="icon" href="mark.svg"><link rel="stylesheet" href="style.css">
 ${docs ? '<link rel="stylesheet" href="docs.css">' : ''}
 ${fold}<script src="${script}" defer></script></head><body>

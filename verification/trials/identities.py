@@ -38,14 +38,14 @@ def identity(project, exe):
 
     au = info("component")
     bundle = au["CFBundleIdentifier"]
-    require(bundle == f"dev.wavelang.fx.{code}", name)
+    require(bundle == f"audio.mud.fx.{code}", name)
     require(all(info(k)["CFBundleIdentifier"] == bundle for k in ("vst3", "app")), name)
     entry, = au["AudioComponents"]
-    require(entry["subtype"] == code and entry["manufacturer"] == "Wave", name)
+    require(entry["subtype"] == code and entry["manufacturer"] == "MudA", name)
     # VST3 moduleinfo allows trailing commas. Only read the audio class.
     module = (root / (name + ".vst3") / "Contents/Resources/moduleinfo.json").read_text()
     cid, = re.findall(r'"CID"\s*:\s*"([A-Fa-f0-9]{32})"\s*,\s*"Category"\s*:\s*"Audio Module Class"', module)
-    require(cid.lower().endswith(("Wave" + code).encode().hex()), name)
+    require(cid.lower().endswith(("MudA" + code).encode().hex()), name)
     return source, (bundle.casefold(), entry["subtype"], cid.lower())
 
 

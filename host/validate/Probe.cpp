@@ -64,7 +64,7 @@ void registerLocalAU(const var& job) {
     require(factory != nullptr, "Missing AU factory");
     auto code = job["code"].toString();
     require(code.length() == 4, "Invalid AU code");
-    AudioComponentDescription id {job["midi"] ? kAudioUnitType_MusicEffect : kAudioUnitType_Effect, ByteOrder::bigEndianInt(code.toRawUTF8()), 'Wave', 0, 0};
+    AudioComponentDescription id {job["midi"] ? kAudioUnitType_MusicEffect : kAudioUnitType_Effect, ByteOrder::bigEndianInt(code.toRawUTF8()), 'MudA', 0, 0};
     auto name = (job["vendor"].toString() + ": " + job["name"].toString()).toCFString();
     auto local = AudioComponentRegister(&id, name, int(job["version"]), factory);
     CFRelease(name);

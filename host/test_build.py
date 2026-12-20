@@ -18,7 +18,7 @@ else:
 class ExportTests(unittest.TestCase):
     def test_only_format_entry_points_are_public(self):
         for factory, expected in (
-            ("WaveWabcAUFactory", "_WaveWabcAUFactory\n"),
+            ("MudAWabcAUFactory", "_MudAWabcAUFactory\n"),
             (None, "_GetPluginFactory\n_bundleEntry\n_bundleExit\n"),
         ):
             with self.subTest(factory=factory), patch.object(check.subprocess, "run") as nm:
@@ -41,7 +41,7 @@ class BuildTests(unittest.TestCase):
         patcher = patch.object(build, "NATIVE", self.native)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.args = SimpleNamespace(name="Delay", code="Wabc", out=self.root / "output", generated=self.root)
+        self.args = SimpleNamespace(name="Delay", code="Wabc", vendor="MUD", out=self.root / "output", generated=self.root)
         self.cache = build.cache_path(self.args.name, self.args.code)
         self.cache.mkdir(parents=True)
         for name in ("plugin.hpp", "kernel.hpp"):
@@ -85,9 +85,13 @@ class BuildTests(unittest.TestCase):
         for ext in build.FORMATS:
             bundle = self.args.out / f"Delay.{ext}" / "Contents"
             bundle.mkdir(parents=True)
-            (bundle / "Info.plist").write_bytes(
-                plistlib.dumps({"CFBundleIdentifier": "dev.wavelang.fx.Wabc"})
-            )
+            info = {"CFBundleIdentifier": "audio.mud.fx.Wabc"}
+            if ext == "component":
+                info["AudioComponents"] = [{"name": "MUD: Delay"}]
+            if ext == "vst3":
+                (bundle / "Resources").mkdir()
+                (bundle / "Resources/moduleinfo.json").write_text('{"Vendor":"MUD"}')
+            (bundle / "Info.plist").write_bytes(plistlib.dumps(info))
 
         def stage(tool, *args):
             if tool == "ditto":

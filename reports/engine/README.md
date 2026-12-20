@@ -25,7 +25,7 @@ checks completion of one Metal draw per frame. An older product without
 draw accounting was rejected. Elapsed times cover offline processing and
 image export and must not be interpreted as live FPS.
 
-The [WGSL checks](../../docs/WGSL.md) compare Metal and Vulkan output with
+The [WGSL checks](../../verification/wgsl/) compare Metal and Vulkan output with
 WebGPU. Linux testing used ARM64 with a software Vulkan driver. No Windows
 runtime measurement was made.
 
@@ -53,6 +53,6 @@ reset passed on Chromium and WebKit.
 [Neural benchmark](Neural-bench.json) measured a mean callback of 32.129 µs
 with a 2,666.67 µs deadline. The 99.9th percentile was 73.042 µs. No deadline
 misses occurred. This is an in-process stereo kernel measurement with automation,
-excluding host and display overhead. The [PyTorch comparison](../../docs/MODELS.md)
+excluding host and display overhead. The [PyTorch comparison](../../verification/models/)
 found maximum absolute errors of 2.98e-7 for Neural and 1.19e-7 for a stacked
 conditioned network at blocks of 1, 37 and 512.
