@@ -44,6 +44,17 @@ plugin Chirp "Crp7" {
     state slope = 0;
     state lastCross = 0;
     state sinceTurn = 0;
+    state extreme = 0;
+    state halfCycle = 0;
+    state width = 0;
+    state midpoint = 0;
+    state fastest = 0;
+    state stillPitch = 0;
+    state stillTime = 0;
+    state lastPitch = 0;
+    state running = 0;
+    state lastAverage = 0;
+    state motion = 0;
     state cycles = 0;
     state travel = 0;
     state toneSlip = 0;
@@ -85,8 +96,8 @@ plugin Chirp "Crp7" {
         let priorSlope = expected-2*read(source,(priorPeriod+1)/samplerate)+read(source,(priorPeriod+2)/samplerate);
         let rough = abs(slopeError-priorSlope);
         let scaled = rough*clamp(samplerate/48000Hz,.45,2);
-        let noise = clamp((scaled/sqrt(max(1e-10,centerPower))-.085)*3,0,1);
-        hiss = max(noise,hiss*exp(-1/(samplerate*9ms)));
+        let noise = clamp((scaled/sqrt(max(1e-10,centerPower))-.22)*5,0,1);
+        hiss = max(noise,hiss*exp(-1/(samplerate*5ms)));
         breath = lerp(breath,hiss,1-exp(-1/(samplerate*.28ms)));
         previous2 = previous;
         previous = clean;
@@ -103,37 +114,68 @@ plugin Chirp "Crp7" {
         // Segment note attacks before smoothing. Only slow the sustained part.
         let offset = 12 * log2(hz / reference);
         let note = 69 + offset;
-        let restart = voice < 0.1 || abs(note - anchor) > 0.82;
-        anchor = select(restart,note,anchor);
-        sustainAge = select(restart,0,min(sustainAge+1,samplerate*1s));
-        let held = clamp((sustainAge-samplerate*75ms)/(samplerate*130ms),0,1);
-        center = select(restart, note, lerp(center, note, 1 - exp(-1 / (samplerate * 68ms))));
-
-        // Only pass a modulation after repeated changes of direction in
-        // the singing vibrato band. A single scoop is not a vibrato cycle.
-        smoothed = select(restart,note,lerp(smoothed,note,1-exp(-1/(samplerate*9ms))));
-        let up = smoothed > lastCross+.045;
-        let down = smoothed < lastCross-.045;
+        // Follow the shape of complete half-cycles. Continuous vibrato can
+        // cross several piano keys. A step or plateau is a new note instead.
+        let moving = abs(note-stillPitch)>.004;
+        stillPitch = select(moving,note,stillPitch);
+        stillTime = select(moving,0,min(stillTime+1,samplerate*1s));
+        let plateau = stillTime>samplerate*27ms;
+        let reset = voice<.1 || abs(note-lastPitch)>.65;
+        lastPitch = note;
+        smoothed = select(reset,note,lerp(smoothed,note,1-exp(-1/(samplerate*10ms))));
+        let up = smoothed > lastCross+.085;
+        let down = smoothed < lastCross-.085;
         let turn = (up && slope<0) || (down && slope>0);
-        slope = select(restart,0,select(up,1,select(down,-1,slope)));
-        lastCross = select(restart || turn,smoothed,select(slope>0,max(smoothed,lastCross),min(smoothed,lastCross)));
-        let periodic = sinceTurn>samplerate*43ms && sinceTurn<samplerate*165ms;
-        cycles = select(restart || sinceTurn>samplerate*165ms,0,select(turn,select(periodic,min(4,cycles+1),0),cycles));
-        sinceTurn = select(restart || turn,0,min(sinceTurn+1,samplerate*1s));
-        travel = lerp(travel,select(cycles>=2,1,0),1-exp(-1/(samplerate*22ms)));
-        observe vibratoDepth = (note-center)*travel*100;
-        let tune = lerp(note,center,vibrato/100*travel);
-        // Nudge only the note decision towards a held key near a boundary.
-        // A steady pitch eventually wins even when the onset was ambiguous.
-        let anchored = voice > 0.92 && abs(tune - center) > 0.025;
-        let hysteresis = .04 + travel*.11*humanize/100;
-        let steer = select(anchored, clamp((key - tune) * .3, -hysteresis, hysteresis), 0);
+        let span = abs(lastCross-extreme);
+        // The peak velocity of a sinusoid is pi/2 times its mean
+        // absolute velocity. A trill spends much more time at each end.
+        let smoothArc = fastest*sinceTurn < span*samplerate*10ms*2.47;
+        fastest = select(turn || reset,0,max(fastest,abs(note-smoothed)));
+        let validArc = smoothArc && sinceTurn>samplerate*41ms && sinceTurn<samplerate*161ms && span>.13 && span<3.7;
+        let consistent = abs(sinceTurn-halfCycle)<halfCycle*.55 && span<width*2.4 && width<span*2.4;
+        let expired = sinceTurn>samplerate*165ms || (cycles>=2 && sinceTurn>halfCycle*1.35);
+        let escaped = cycles>=2 && abs(smoothed-midpoint)>width*.93+.24;
+        let resetArc = reset || expired || escaped || !voiced || plateau;
+        let continuing = cycles>=2;
+        cycles = select(resetArc,0,select(turn,select(validArc,select(consistent,min(4,cycles+1),1),0),cycles));
+        // Integrate in pitch space so narrow and asymmetric swings can
+        // still have the same centre. Stop accumulating on a long hold.
+        let average = running / max(1,sinceTurn);
+        running = select(reset || turn,smoothed,select(sinceTurn<samplerate*1s,running+smoothed,running));
+        let pair = (average+lastAverage)*.5;
+        midpoint = select(turn && cycles>=2,select(continuing,lerp(midpoint,pair,.4),pair),midpoint);
+        lastAverage = select(turn,average,lastAverage);
+        extreme = select(resetArc,0,select(turn,lastCross,extreme));
+        halfCycle = select(turn,select(cycles>=2,lerp(halfCycle,sinceTurn,.4),sinceTurn),halfCycle);
+        width = select(turn,select(cycles>=2,lerp(width,span,.4),span),width);
+        sinceTurn = select(reset || turn,1,min(sinceTurn+1,samplerate*1s));
+        slope = select(reset,0,select(up,1,select(down,-1,slope)));
+        lastCross = select(reset || turn,smoothed,select(slope>0,max(smoothed,lastCross),min(smoothed,lastCross)));
+        let stable = cycles>=2;
+        travel = select(resetArc,0,lerp(travel,select(stable,1,0),1-exp(-1/(samplerate*16ms))));
+        let nearArc = cycles==1 && abs(smoothed-lastAverage)<width*.82+.1;
+        let decision = select(stable,midpoint,select(nearArc,lastAverage,note));
+        let newNote = reset || abs(decision-anchor)>.82;
+        anchor = select(newNote,decision,anchor);
+        sustainAge = select(newNote,0,min(sustainAge+1,samplerate*1s));
+        let held = clamp((sustainAge-samplerate*75ms)/(samplerate*130ms),0,1);
+        center = select(newNote,note,lerp(center,note,1-exp(-1/(samplerate*68ms))));
+        observe vibratoDepth = (note-midpoint)*travel*100;
+        // In natural mode correct the mean of a wide vibrato. A zero
+        // retune time still permits a deliberately flat, hard-tuned sound.
+        let natural = select(perform==1,0,clamp((glide-5ms)/20ms,0,1));
+        let preserve = clamp((width-.7)*1.5,0,1)*natural;
+        let expression = vibrato/100 + preserve*max(0,1-vibrato/100);
+        let tune = lerp(note,midpoint,expression*travel);
+        let follow = select(nearArc,lerp(note,lastAverage,natural),tune);
+        let anchored = voice > .92 && abs(note-center) > .025 && !stable;
+        let steer = select(anchored,clamp((key-note)*.3,-.04,.04),select(stable,clamp((key-midpoint)*.3,-.045,.045),0));
         // Rotate the interval pattern at block rate. One key is one bit.
         let pattern = select(scale==1,2741,select(scale==2,1453,select(scale==3,661,4095)));
         let rotated = pattern * exp2(root);
         let allowed = rotated % 4096 + floor(rotated/4096);
         let editedHere = round(edited) == 1 + root + scale*12;
-        let nearest = nearestNote(tune+steer,24,
+        let nearest = nearestNote(decision+steer,24,
             select(editedHere,keys1,allowed), select(editedHere,keys2,allowed),
             select(editedHere,keys3,allowed), select(editedHere,keys4,allowed),
             select(editedHere,keys5,allowed), select(editedHere,keys6,allowed));
@@ -145,21 +187,34 @@ plugin Chirp "Crp7" {
         let capture = 1-freedom/100;
         let region = clamp((capture-abs(tune-key))/.12,0,1);
         let gate = select(playing,1,lerp(1,region,min(1,freedom/10)));
-        let target = select(voiced && enabled,clamp(key-tune,-12,12)*snap/100*gate,0);
+        // With just one half-cycle the centre is provisional. Avoid a
+        // large pull until the next turn confirms it.
+        let provisional = nearArc && !playing && scale==0 && !editedHere;
+        let bend = select(provisional,clamp(key-follow,-.62,.62),clamp(key-tune,-12,12));
+        let target = select(voiced && enabled,bend*snap/100*gate,0);
         // Acquire a new syllable quickly. Keep long glides intentional
         // and allow a settled vowel to carry the singer's expression.
         let acquire = 1 - .78*clamp((80ms-glide)/60ms,0,1)*(1-held);
-        let retune = glide*acquire + held*(humanize/100)*(humanize/100)*70ms;
+        // Let a fast flourish finish when a noisy half-cycle interrupts
+        // tracking. Release on a plateau or a new onset.
+        let swing = select(nearArc || stable,1,max(0,motion-1/(samplerate*85ms)));
+        let portamento = clamp((abs(note-smoothed)-.19)*6,0,1);
+        motion = select(plateau || reset,0,max(swing,portamento));
+        let retune = glide*acquire + motion*natural*100ms + held*(humanize/100)*(humanize/100)*70ms;
         shift = lerp(shift,target,1-exp(-1/max(.001,samplerate*retune)));
+        // Retain phase on a centred vowel. Hard retune and MIDI still
+        // obey fractional offsets all the way down to zero.
+        let fade = clamp(abs(shift)*100-1,0,1);
+        let correction = shift*lerp(1,fade*fade*(3-2*fade),natural);
         observe current = select(voiced, note, 0);
         observe selected = select(voiced && enabled && snap > 0, key, 0);
-        observe cents = shift * 100 * voice;
+        observe cents = correction * 100 * voice;
         observe deviation = select(voiced && enabled,(note-key)*100,0);
         // Pitch-synchronous overlap-add. Each grain runs at the original
         // sample rate to retain the shape of the vocal tract resonances.
         // At every output pitch mark, move the next grain by the accumulated
         // timing difference, wrapping by whole *input* periods only.
-        let ratio = exp2(clamp(shift+transpose,-12,12)/12);
+        let ratio = exp2(clamp(correction+transpose,-12,12)/12);
         let colorRate = exp2(formant/12);
         let drift = 1-colorRate;
         let next = phase + ratio / cycle;
@@ -207,7 +262,7 @@ plugin Chirp "Crp7" {
         // underneath them is still locked. No crossover or lookahead.
         let texture = lerp(a-prior,b-following,phase);
         let corrected = fundamental+lerp(texture,clean-real,breath);
-        wet = lerp(wet, select(voiced && enabled, 1, 0), speed);
+        wet = lerp(wet, select(voiced && enabled, 1, 0), 1-exp(-1/(samplerate*1.55ms)));
         let active = min(1,snap+abs(transpose)*100+abs(formant)*100);
         // Project the shifted mono voice back into the original pan position.
         // Uncorrelated stereo ambience and transients pass at their input time.

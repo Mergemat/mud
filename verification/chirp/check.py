@@ -118,7 +118,7 @@ def check_vibrato(folder):
 def check_responsiveness(folder):
     rate = 48000
     onset = rate // 10
-    for f in (105, 215, 432, 710):
+    for f, limit_ms in [(105, 18), (215, 11), (432, 7), (710, 5)]:
         t = np.arange(rate) / rate
         x = .32 * np.sin(2 * np.pi * f * t + .4)
         x[:onset] = 0
@@ -129,7 +129,7 @@ def check_responsiveness(folder):
         target = 69 + 12*np.log2(f/440)
         first = np.flatnonzero(abs(note-target)<.1)[0]
         assert np.flatnonzero(wet[:, 0])[0] == onset
-        assert onset <= first <= onset + rate*.04
+        assert onset <= first <= onset + rate*limit_ms/1000
         print(f"{f} Hz: first output +0 samples, first pitch within 10 cents +{(first-onset)/48:.2f} ms")
     # A transient is audible immediately, even when straddling a host block.
     impulse = np.zeros_like(x)
