@@ -18,8 +18,13 @@ canvas[data-prop]{filter:drop-shadow(0 .2vw .13vw #32120035) drop-shadow(0 1.1vw
 /* The camera and the browser share a stable fold, even as the toolbar hides. */
 #top,#install{background:radial-gradient(ellipse at 48% 30%,#ffe15e 0%,#ffd429 53%,#ffc310 105%)}
 #top{min-height:var(--fold);display:grid;place-items:center}
-.hero{width:100%;padding:12px 0 4%}
-.sculpture{position:relative;width:min(99%,calc(1.51 * var(--fold)),1860px);aspect-ratio:2;margin:auto}
+.hero{width:100%;padding-bottom:calc(.05 * var(--fold))}
+#headline{
+  font-size:clamp(24px,min(3.25vw,calc(.053 * var(--fold))),60px);
+  font-weight:700;line-height:1.02;letter-spacing:-.055em;
+  margin:0 auto .65em;text-wrap:balance
+}
+.sculpture{position:relative;width:min(99%,calc(1.44 * var(--fold)),1860px);aspect-ratio:2;margin:auto}
 .sculpture span{display:none}
 .sculpture:not(:has(canvas[data-ready])) span{display:grid;place-content:center;position:absolute;inset:0;font-size:min(32vw,calc(.5 * var(--fold)));font-weight:900;letter-spacing:-.09em}
 .sculpture:has(canvas[data-ready])::before{
@@ -151,6 +156,7 @@ dd span{font-size:.56em;letter-spacing:0;color:#b3c0cf}
 }
 @media(max-width:760px){
   .hero{padding-bottom:6%}
+  #headline{font-size:clamp(24px,min(8.6vw,calc(.059 * var(--fold))),42px);max-width:10em;margin-top:-.75em;margin-bottom:0}
   .sculpture{aspect-ratio:1/1.1;width:min(100%,calc(.61 * var(--fold)))}
   .sculpture:has(canvas[data-ready])::before{inset:72% 7% 21%}
   .terminal{margin-top:6vw;font-size:min(2.6vw,14px);gap:.8em;padding-left:.8em}
@@ -189,8 +195,9 @@ dd span{font-size:.56em;letter-spacing:0;color:#b3c0cf}
   .caption a::after,.plot-links a::after{content:"";position:absolute;inset:-12px -4px}
 }
 @media(max-height:540px){
-  .hero{padding:0}
-  .sculpture{aspect-ratio:2;width:min(94%,calc(1.34 * var(--fold)))}
+  .hero{padding:0 0 12px}
+  #headline{max-width:none;margin:0 auto .55em;font-size:min(4.9vw,calc(.055 * var(--fold)))}
+  .sculpture{aspect-ratio:2;width:min(94%,calc(1.23 * var(--fold)))}
   .sculpture:has(canvas[data-ready])::before{inset:77% 8% 9%}
   .terminal{margin:0}
 }

@@ -1,12 +1,15 @@
-# MUD
+# MUD · Native audio plugins for coding agents
 
-Build an audio plugin from two files. `Sound.mud` processes the audio and publishes measurements. `View.mudx` draws a native editor and connects controls to host parameters. Hear it in a browser, measure it from the CLI and build VST3, AUv2 or standalone products.
+MUD is an open-source framework for building audio effects and instruments with an AI coding agent. Describe the sound, try it on your own recording, then load the plugin in your DAW as a VST3 or Audio Unit.
+
+Your agent can write real-time DSP in `Sound.mud` and design a native editor with GPU shaders in `View.mudx`. MUD connects the controls to DAW automation and presets. Its CLI renders loudness-matched A/B clips, plots spectrograms and tests the compiled plugin against the original processor.
 
 [Website](https://mud.omarov.sh/) · [Manual](guide/) · [Plugins](https://github.com/Mergemat/low-fidelity) · [License](#license)
 
 ## Use an agent
 
-Send your agent the [homepage](https://mud.omarov.sh/) and describe the sound.
+> Use https://mud.omarov.sh/ to build a stereo delay where each repeat loses a little more high end. Keep the first echo clear. Show me the spectrogram and let me hear it on my vocal.
+
 [Agent setup](https://mud.omarov.sh/agent.md) covers installation and the [skill](guide/SKILL.md).
 
 ## Make a plugin
@@ -20,7 +23,7 @@ cd Glow
 mud audition Sound.mud
 ```
 
-Check the installed build with `mud update --check`. Run `mud update` to refresh the CLI and manual. For 0.1.0, rerun the installer once.
+Check the installed build with `mud update --check`. Run `mud update` to refresh the CLI and manual.
 
 ## Plugins
 

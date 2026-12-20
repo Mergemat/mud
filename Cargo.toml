@@ -2,7 +2,10 @@
 name = "mud-lang"
 version = "0.2.0"
 edition = "2024"
-description = "Build, audition and measure audio plugins with MUD and MUDX"
+description = "Audio plugin framework and CLI for coding agents to build, audition and test native VST3 and Audio Unit effects and instruments"
+homepage = "https://mud.omarov.sh/"
+keywords = ["audio-plugin", "vst3", "dsp", "synthesizer", "ai-agents"]
+categories = ["multimedia::audio", "command-line-utilities"]
 license = "MIT"
 repository = "https://github.com/Mergemat/mud"
 default-run = "mud"

@@ -26,6 +26,15 @@ async function run(engine) {
     await page.emulateMedia({reducedMotion:'reduce'});
     await page.goto(production ? site : site+'index.html');
     assert.equal(await page.getAttribute('#install .github','href'),'https://github.com/Mergemat/mud');
+    const canonical='https://mud.omarov.sh/';
+    assert.equal(await page.getAttribute('link[rel=canonical]','href'),canonical);
+    assert.equal(await page.getAttribute('meta[property="og:url"]','content'),canonical);
+    assert.equal(await page.getAttribute('meta[property="og:title"]','content'),await page.title());
+    assert.equal(await page.getAttribute('meta[property="og:image"]','content'),canonical+'mud-social.jpg');
+    assert.equal(await page.getAttribute('meta[name="twitter:image"]','content'),canonical+'mud-social.jpg');
+    const schema=JSON.parse(await page.textContent('script[type="application/ld+json"]'));
+    assert.equal(schema.codeRepository,'https://github.com/Mergemat/mud');
+    assert.equal(schema.description,await page.getAttribute('meta[name=description]','content'));
     if (production) {
       assert.equal(await page.textContent('#top .terminal code'),'curl -fsSL '+site+'install.sh | sh');
       const setup=await page.request.get(site,{headers:{Accept:'text/markdown'}});
@@ -67,6 +76,10 @@ async function run(engine) {
     }
     const screen=async()=>{
       await fits();
+      const heading=page.getByRole('heading',{level:1});
+      assert.match(await heading.innerText(),/audio plugin/i);
+      const box=await heading.boundingBox(), key=await page.locator('#top .terminal').boundingBox();
+      assert.ok(box.y>=0 && box.y+box.height<=key.y,'Headline overlaps the install command');
       assert.ok(await page.locator('#top .terminal').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
       assert.ok(await page.locator('#top .terminal').evaluate(el=>el.scrollWidth <= el.clientWidth+1),'Copy key overflow');
       assert.equal(await page.locator('iframe').count(),0);

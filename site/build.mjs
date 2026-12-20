@@ -6,7 +6,7 @@ import { resolve } from 'node:path'
 // Render the homepage at build time. A classic bundle also works over file://.
 const dir = resolve(process.argv[2] || '../dist/site')
 await build({build:{ssr:'server.tsx', outDir:'out', emptyOutDir:false}})
-const { render } = await import('./out/server.js')
+const { render, canonical } = await import('./out/server.js')
 const result = await build({build:{write:false,
   lib:{entry:'client.tsx',formats:['iife'],name:'MudSite'}
 }})
@@ -48,4 +48,9 @@ writeFileSync('out/strip.css',strip)
 const preview=await previews(data)
 const css=readFileSync('style.css','utf8')
 for (const name of ['C60','JustGrain','PitchPlease']) copyFileSync('out/'+name+'.mp4',resolve(dir,name+'.mp4'))
+copyFileSync('mud-social.jpg',resolve(dir,'mud-social.jpg'))
+writeFileSync(resolve(dir,'robots.txt'),`User-agent: *\nAllow: /\nSitemap: ${canonical}sitemap.xml\n`)
+writeFileSync(resolve(dir,'sitemap.xml'),`<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${canonical}</loc></url></urlset>
+`)
 writeFileSync(resolve(dir,'index.html'),render(data,strip,preview,{script,css}))

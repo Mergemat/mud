@@ -90,10 +90,11 @@ export function Home({curl,meters,strip,plots,scene}:HomeData & {strip:string;pl
 <main>
   <section id="top" aria-labelledby="headline">
     <div className="hero">
-      <h1 className="sculpture" id="headline" aria-label="MUD">
+      <div className="sculpture" role="img" aria-label="MUD">
         <canvas aria-hidden="true" />
         <span>MUD</span>
-      </h1>
+      </div>
+      <h1 id="headline">Build the audio plugin you wish existed.</h1>
       <Terminal command={curl}/>
     </div>
   </section>
