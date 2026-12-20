@@ -64,7 +64,7 @@ void registerLocalAU(const var& job) {
     require(factory != nullptr, "Missing AU factory");
     auto code = job["code"].toString();
     require(code.length() == 4, "Invalid AU code");
-    AudioComponentDescription id {job["midi"] ? kAudioUnitType_MusicEffect : kAudioUnitType_Effect, ByteOrder::bigEndianInt(code.toRawUTF8()), 'MudA', 0, 0};
+    AudioComponentDescription id {job["kind"].toString()=="instrument" ? kAudioUnitType_MusicDevice : job["kind"].toString()=="generator" ? kAudioUnitType_Generator : job["midi"] ? kAudioUnitType_MusicEffect : kAudioUnitType_Effect, ByteOrder::bigEndianInt(code.toRawUTF8()), 'MudA', 0, 0};
     auto name = (job["vendor"].toString() + ": " + job["name"].toString()).toCFString();
     auto local = AudioComponentRegister(&id, name, int(job["version"]), factory);
     CFRelease(name);
@@ -136,6 +136,8 @@ void checkControls(AudioPluginInstance& instance, Controls& controls) {
         if (param == bypass) continue;
         auto* hosted = instance.getHostedParameter(param->getParameterIndex());
         auto label = param->getName(128);
+        // JUCE exposes the VST3 preset selector as a separate 'prst' parameter.
+        if (hosted && hosted->getParameterID()==String(0x70727374) && label=="Program") continue;
         // JUCE exposes a non-automatable VST3 mapping per MIDI CC/channel.
         if (instance.acceptsMidi() && hosted && !hosted->isAutomatable() && label.startsWith("MIDI CC ")) continue;
         require(hosted && hosted->isAutomatable(), "Unexpected non-automatable control " + label);
@@ -160,7 +162,7 @@ void renderRange(AudioPluginInstance& instance, Buffer& audio, int start, int en
     for (int i = start; i < end; i += block) {
         float silence[2][block] {};
         float* inputs[] = {audio.getWritePointer(0,i),audio.getWritePointer(1,i),silence[0],silence[1]};
-        Buffer slice(inputs, instance.getTotalNumInputChannels(), std::min(block, end - i));
+        Buffer slice(inputs, std::max(2, instance.getTotalNumInputChannels()), std::min(block, end - i));
         instance.processBlock(slice, midi);
     }
 }
@@ -220,7 +222,10 @@ void validate(const var& job, DynamicObject& result) {
     format.findAllTypesForFile(found, job["target"].toString());
     require(found.size() == 1, "Expected a single loadable effect");
     const auto& desc = *found[0];
-    require(desc.name == job["name"].toString() && desc.manufacturerName == job["vendor"].toString() && !desc.isInstrument,
+    const bool synth = job["kind"].toString()=="instrument";
+    const bool outputOnly = synth || job["kind"].toString()=="generator";
+    result.setProperty("instrument",desc.isInstrument);
+    require(desc.name == job["name"].toString() && desc.manufacturerName == job["vendor"].toString() && (desc.isInstrument==synth || job["kind"].toString()=="generator"),
             "Unexpected effect " + desc.manufacturerName + " " + desc.name);
 
     TestClock clock(job.hasProperty("bpm") ? static_cast<double>(job["bpm"]) : 120.0);
@@ -233,13 +238,14 @@ void validate(const var& job, DynamicObject& result) {
         require(mapped(job["binary"].toString()), "Unexpected loaded executable");
         auto stereo = AudioChannelSet::stereo();
         AudioProcessor::BusesLayout layout {{stereo}, {stereo}};
+        if (outputOnly) layout.inputBuses.clear();
         if (job["sidechain"]) layout.inputBuses.add(stereo);
         require(effect->setBusesLayout(layout), "Stereo bus rejected (inputs " + String(effect->getBusCount(true)) + ")");
         if (job["midi"]) require(effect->acceptsMidi(), "Missing MIDI input");
         effect->setProcessingPrecision(AudioProcessor::singlePrecision);
         effect->setPlayHead(&clock);
         effect->prepareToPlay(rate, block);
-        require(effect->getTotalNumInputChannels() == (job["sidechain"] ? 4 : 2) && effect->getTotalNumOutputChannels() == 2,
+        require(effect->getTotalNumInputChannels() == (outputOnly ? 0 : job["sidechain"] ? 4 : 2) && effect->getTotalNumOutputChannels() == 2,
                 "Expected two channels in each direction");
         require(effect->getLatencySamples() == latency,
                 "Reported latency " + String(effect->getLatencySamples()) + " differs from " + String(latency));
@@ -268,8 +274,16 @@ void validate(const var& job, DynamicObject& result) {
         result.setProperty("channel", comparison.channel);
     }
 
+    if (job["presets"].size()>0) {
+        const auto& bank=job["presets"];
+        require(effect->getNumPrograms()==bank.size()+1,"Unexpected program count " + String(effect->getNumPrograms()));
+        for (int i=0;i<bank.size();++i)
+            require(effect->getProgramName(i+1)==bank[i]["name"].toString(),"Program name mismatch at "+String(i+1));
+        result.setProperty("programs",effect->getNumPrograms());
+    }
     if (job.hasProperty("ports_reference")) {
         open();
+        auto renderPorts = [&]() {
         const bool aux = job["sidechain"];
         Buffer routed(2,frames);
         for (int pos=0;pos<frames;pos+=block) {
@@ -287,8 +301,29 @@ void validate(const var& job, DynamicObject& result) {
             effect->processBlock(chunk,events);
             for (int ch=0;ch<2;++ch) routed.copyFrom(ch,pos,chunk,ch,0,n);
         }
+        return routed;
+        };
+        const auto routed=renderPorts();
         Error ports(routed,readWav(job["ports_reference"].toString()),false);
         result.setProperty("ports_max_abs",ports.peak);
+        result.setProperty("ports_peak",routed.getMagnitude(0,frames));
+#if MUD_PROBE_EDITOR
+        if (job.hasProperty("sample_reference")) {
+            open();
+            attachSample(*effect,job);
+            MemoryBlock recall;
+            effect->getStateInformation(recall);
+            const auto target=readWav(job["sample_reference"].toString());
+            const auto actual=renderPorts();
+            Error sample(actual,target,false);
+            result.setProperty("sample_max_abs",sample.peak);
+            result.setProperty("sample_peak",actual.getMagnitude(0,frames));
+            open();
+            effect->setStateInformation(recall.getData(),int(recall.getSize()));
+            Error restored(renderPorts(),target,false);
+            result.setProperty("sample_restore_max_abs",restored.peak);
+        }
+#endif
         open();
     }
     if (job.hasProperty("offline_reference")) {
@@ -315,7 +350,7 @@ void validate(const var& job, DynamicObject& result) {
         control.param->setValueNotifyingHost(control.changed);
         control.param->endChangeGesture();
     }
-    Buffer silent(effect->getTotalNumInputChannels(), block);
+    Buffer silent(std::max(2, effect->getTotalNumInputChannels()), block);
     silent.clear();
     MidiBuffer midi;
     effect->processBlock(silent, midi);

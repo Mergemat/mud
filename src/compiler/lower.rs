@@ -610,9 +610,17 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
         // Models and transforms also own per-call storage. Expand their
         // callers before assigning offsets or scheduling channel pairs.
         program.functions[index].stateful = !cells.is_empty()
-            || ops
-                .iter()
-                .any(|op| matches!(op, Inst::Def(_, Op::Infer { .. } | Op::Stage(..))));
+            || ops.iter().any(|op| {
+                matches!(
+                    op,
+                    Inst::Def(
+                        _,
+                        Op::Infer { .. }
+                            | Op::Stage(..)
+                            | Op::Math("sampleAt" | "sampleDuration", _)
+                    )
+                )
+            });
         program.functions[index].cells = cells;
         program.functions[index].uses_bins = uses_bins;
         program.functions[index].reads_other = reads_other;
@@ -816,6 +824,7 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
     }
     program.sidechain = context.sidechain;
     program.midi = context.midi;
+    program.voices = context.voices;
     program.phases = context.phases;
     program.reads_other = context.reads_other;
     program.body = context.ops;
@@ -986,12 +995,14 @@ fn verify_work(program: &Program, ast: &Plugin, names: &[&Name]) -> Result<usize
 }
 
 struct Body<'a> {
+    pitch_tracker: bool,
     globals: &'a Names,
     functions: &'a [Function],
     locals: Names,
     pure: bool,
     sidechain: bool,
     midi: bool,
+    voices: usize,
     spectral: bool,
     reads_other: bool,
     ops: Vec<Inst>,
@@ -1007,11 +1018,13 @@ impl<'a> Body<'a> {
             pure,
             sidechain: false,
             midi: false,
+            voices: 0,
             spectral: false,
             reads_other: false,
             ops: vec![],
             deps: BTreeSet::new(),
             phases: 0,
+            pitch_tracker: false,
         }
     }
     fn free(&self, name: &Name) -> Result<()> {
@@ -1190,7 +1203,68 @@ impl<'a> Body<'a> {
                 ));
             }
         }
-        if matches!(name, "midiNote" | "midiCC") && !self.globals.contains_key(name) {
+        if name == "nearestNote" && !self.globals.contains_key(name) {
+            if !(3..=13).contains(&args.len()) {
+                return Err(at.error(
+                    "ARITY",
+                    "nearestNote expects pitch, first note and 1–11 octave masks",
+                ));
+            }
+            let mut values = Vec::with_capacity(args.len());
+            let mut rate = Rate::Block;
+            for arg in args {
+                let v = self.expr(arg)?;
+                expect_type(&arg.span, Float, v.ty)?;
+                rate = rate.max(v.rate);
+                values.push(v);
+            }
+            self.deps.insert(name.to_owned());
+            return Ok(self.def(Float, rate, Op::Math("nearestNote", values)));
+        }
+        if matches!(name, "pitchHz" | "pitchConfidence") && !self.globals.contains_key(name) {
+            if self.pure || self.spectral {
+                return Err(at.error("PITCH", "track pitch in process"));
+            }
+            self.deps.insert(name.to_owned());
+            if name == "pitchConfidence" {
+                arity(0)?;
+                if !self.pitch_tracker {
+                    return Err(at.error("PITCH", "call pitchHz before pitchConfidence"));
+                }
+                return Ok(self.def(Float, Rate::Channel, Op::Math("pitchConfidence", vec![])));
+            }
+            arity(3)?;
+            let mut values = Vec::new();
+            for (arg, ty) in args.iter().zip([Float, Hz, Hz]) {
+                let v = self.expr(arg)?;
+                expect_type(&arg.span, ty, v.ty)?;
+                values.push(v);
+            }
+            if std::mem::replace(&mut self.pitch_tracker, true) {
+                return Err(at.error(
+                    "PITCH",
+                    "use one pitchHz per processor and reuse its result",
+                ));
+            }
+            return Ok(self.def(Hz, Rate::Channel, Op::Math("pitchHz", values)));
+        }
+        if matches!(name, "sampleAt" | "sampleDuration") && !self.globals.contains_key(name) {
+            if self.spectral {
+                return Err(at.error("SAMPLE", "read samples in a time-domain processor"));
+            }
+            self.deps.insert(name.to_owned());
+            if name == "sampleDuration" {
+                arity(0)?;
+                return Ok(self.def(Ms, Rate::Block, Op::Math("sampleDuration", vec![])));
+            }
+            arity(1)?;
+            let position = self.expr(&args[0])?;
+            expect_type(&args[0].span, Ms, position.ty)?;
+            return Ok(self.def(Float, Rate::Channel, Op::Math("sampleAt", vec![position])));
+        }
+        if matches!(name, "midiNote" | "midiCC" | "midiKey" | "midiVelocity")
+            && !self.globals.contains_key(name)
+        {
             if self.pure || self.spectral {
                 return Err(at.error("MIDI", "read MIDI in process and pass it into helpers"));
             }
@@ -1200,6 +1274,15 @@ impl<'a> Body<'a> {
                 && value.fract() == 0.0
             {
                 self.midi = true;
+                if matches!(name, "midiKey" | "midiVelocity") {
+                    self.voices = self.voices.max(value as usize + 1);
+                    self.deps.insert(name.to_owned());
+                    return Ok(Value {
+                        ty: Float,
+                        rate: Rate::Block,
+                        slot: Slot::Voice(value as usize, name == "midiVelocity"),
+                    });
+                }
                 self.deps.insert(name.to_owned());
                 return Ok(Value {
                     ty: Float,
@@ -1209,7 +1292,7 @@ impl<'a> Body<'a> {
             }
             return Err(at.error(
                 "MIDI",
-                "use a literal MIDI note or controller number from 0 to 127",
+                "use a literal MIDI key, voice or controller number from 0 to 127",
             ));
         }
         if let Some(Binding::Stage(idx)) = self.globals.get(name).copied() {

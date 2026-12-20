@@ -381,7 +381,9 @@ private:
             if (engine->update(source, juce::Time::getMillisecondCounterHiRes())) {
                 publish(engine->frame());
             }
-            wait(15);
+            // Waveform-only views can track high refresh displays. Spectral
+            // transforms keep their independent, more expensive cadence.
+            wait(plot || scroll ? 15 : 6);
         }
     }
     void publish(const AnalysisFrame& value) noexcept {

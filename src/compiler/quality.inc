@@ -43,6 +43,9 @@ private:
 #endif
 #ifdef MUD_MIDI_INPUT
     float midi[256] {};
+#ifdef MUD_VOICE_COUNT
+    Voice::NoteBank notes{};
+#endif
 #endif
     float history[2][128] {};
     int active = -1, progress = -1, fade = 0, lastTap = -1;
@@ -55,6 +58,11 @@ private:
     }
 
 public:
+#ifdef MUD_SAMPLE_INPUT
+    void setSample(const float* l,const float* r,int frames,double hz) noexcept {
+        for(auto& path:paths)path.dsp.setSample(l,r,frames,hz);
+    }
+#endif
 #ifdef MUD_AUX_INPUT
     void advanceSidechain(int frames) noexcept {
         for (auto& ptr : side) if (ptr) ptr += frames;
@@ -67,6 +75,10 @@ public:
     void setMidi(int index, float value) noexcept {
         if (index < 0 || index >= 256 || !std::isfinite(value)) return;
         midi[index] = std::clamp(value,0.f,1.f);
+#ifdef MUD_VOICE_COUNT
+        notes.update(index,midi[index],midi);
+#endif
+        if (index==248 || index==251) std::fill_n(midi,128,0.f);
         for (auto& p : paths) p.dsp.setMidi(index, value);
     }
 #endif
@@ -89,6 +101,9 @@ public:
 #endif
 #ifdef MUD_MIDI_INPUT
         std::memset(midi, 0, sizeof(midi));
+#ifdef MUD_VOICE_COUNT
+        notes={};
+#endif
 #endif
     }
 
@@ -110,6 +125,9 @@ public:
             paths[0].start(rate, target);
 #ifdef MUD_MIDI_INPUT
             std::memcpy(paths[0].dsp.midi, midi, sizeof(midi));
+#ifdef MUD_VOICE_COUNT
+            paths[0].dsp.notes=notes;
+#endif
 #endif
         }
 #ifdef MUD_AUX_INPUT
@@ -129,6 +147,9 @@ public:
 #endif
 #ifdef MUD_MIDI_INPUT
                 std::memcpy(next.dsp.midi, midi, sizeof(midi));
+#ifdef MUD_VOICE_COUNT
+            next.dsp.notes=notes;
+#endif
 #endif
                 for (int c = 0; c < (r ? 2 : 1); ++c)
                     next.dsp.prime(c, history[c], cursor - next.before);

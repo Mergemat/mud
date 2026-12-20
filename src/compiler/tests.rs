@@ -1457,3 +1457,69 @@ fn live_spectral_quality_is_aligned_and_allocation_free() {
         include_str!("spectral_quality_tests.inc"),
     );
 }
+
+#[test]
+fn causal_tracker_is_scoped_and_optional() {
+    let hz = "let f=pitchHz(input,65Hz,900Hz);";
+    let plugin = compile_str(&process(&format!(
+        "{hz} output=f/1000Hz*pitchConfidence();"
+    )))
+    .unwrap();
+    assert!(plugin.header.contains("tracker[c].push"));
+    assert!(plugin.header.contains("t.reset(sampleRate)"));
+    assert!(
+        !compile_str(&process("output=input;"))
+            .unwrap()
+            .header
+            .contains("PitchTracker")
+    );
+    rejects(&process("output=pitchConfidence();"), "PITCH");
+    rejects(
+        &process(&format!("{hz} output=pitchHz(other,65Hz,900Hz)/1Hz;")),
+        "PITCH",
+    );
+    rejects(
+        &patch("fn f(a: Float) -> Hz { return pitchHz(a,65Hz,900Hz); } process { output=input; }"),
+        "PITCH",
+    );
+}
+
+#[test]
+fn nearest_note_respects_octave_boundaries_and_empty_masks() {
+    rejects(&process("output=nearestNote(input,36);"), "ARITY");
+    rejects(
+        &process("output=nearestNote(input,36,2Hz);"),
+        "UNIT_MISMATCH",
+    );
+    check_native(
+        [
+            (
+                "notes",
+                patch(
+                    "fn snap(x:Float)->Float {return nearestNote(x,36,2048,0,1);} process {output=snap(input);}",
+                ),
+            ),
+            ("none", process("output=nearestNote(input,24,0,0);")),
+            ("top", process("output=nearestNote(input,120,4095);")),
+        ],
+        r#"
+#include <cassert>
+int main() {
+    notes::Kernel k;
+    k.prepare(48000);
+    float x[] = {0,47,53.4f,53.5f,60,120};
+    k.process(x,nullptr,6,nullptr);
+    for (int i=0;i<6;i++) assert(x[i] == (i<3 ? 47 : 60));
+    none::Kernel bypass;
+    bypass.prepare(48000);
+    bypass.process(x,nullptr,6,nullptr);
+    for (float value:x) assert(value == -1);
+    top::Kernel topKey;
+    topKey.prepare(48000);
+    x[0]=132;
+    topKey.process(x,nullptr,1,nullptr);
+    assert(x[0]==127);
+}
+"#,
+    );
+}

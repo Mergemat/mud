@@ -22,7 +22,10 @@ template<class T> auto midi(T* k,int i,float v,int) -> decltype(k->setMidi(i,v))
 template<class T> void midi(T*,int,float,...) {}
 template<class T> auto side(T* k,const float* l,const float* r,int) -> decltype(k->setSidechain(l,r)) {k->setSidechain(l,r);}
 template<class T> void side(T*,const float*,const float*,...) {}
+template<class T> auto sample(T* k,const float* l,const float* r,int n,double hz,int) -> decltype(k->setSample(l,r,n,hz),true) {k->setSample(l,r,n,hz);return true;}
+template<class T> bool sample(T*,const float*,const float*,int,double,...) {return false;}
 extern "C" {
+bool w_sample(mud::Kernel* k,const float* l,const float* r,int n,double hz) noexcept {return sample(k,l,r,n,hz,0);}
 void w_midi(mud::Kernel* k, int i, float v) noexcept { midi(k,i,v,0); }
 mud::Kernel* w_create(double rate) noexcept {
     try {
@@ -78,6 +81,7 @@ pub struct Engine {
     create: unsafe extern "C" fn(f64) -> Raw,
     destroy: unsafe extern "C" fn(Raw),
     reset: unsafe extern "C" fn(Raw),
+    sample: unsafe extern "C" fn(Raw, *const f32, *const f32, i32, f64) -> bool,
     midi: unsafe extern "C" fn(Raw, i32, f32),
     tempo: unsafe extern "C" fn(Raw, f64),
     faults: unsafe extern "C" fn(Raw) -> u64,
@@ -96,6 +100,7 @@ pub struct Instance<'a> {
     engine: &'a Engine,
     rate: u32,
     clean: bool,
+    sample: Option<crate::audio::Audio>,
 }
 
 pub fn cache_dir() -> Result<PathBuf> {
@@ -143,7 +148,8 @@ impl Engine {
     pub fn load(program: &Compiled) -> Result<Self> {
         let start = Instant::now();
         let mut key = blake3::Hasher::new();
-        for v in [toolchain(), &FLAGS.join(" "), SHIM, &program.header] {
+        let kernel = crate::project::kernel(program)?;
+        for v in [toolchain(), &FLAGS.join(" "), SHIM, &kernel] {
             key.update(v.as_bytes()).update(&[0]);
         }
         let hash = key.finalize().to_hex().to_string();
@@ -157,7 +163,7 @@ impl Engine {
             let tmp = tempfile::Builder::new()
                 .prefix("native-")
                 .tempdir_in(&root)?;
-            fs::write(tmp.path().join("kernel.hpp"), &program.header)?;
+            fs::write(tmp.path().join("kernel.hpp"), kernel.as_bytes())?;
             fs::write(tmp.path().join("native.cpp"), SHIM)?;
             let lib = tmp.path().join("native.so");
             let out=Command::new(cc()).current_dir(tmp.path()).args(FLAGS)
@@ -184,6 +190,7 @@ impl Engine {
                 process: *lib.get(b"w_process\0")?,
                 reset: *lib.get(b"w_reset\0")?,
                 faults: *lib.get(b"w_faults\0")?,
+                sample: *lib.get(b"w_sample\0")?,
                 midi: *lib.get(b"w_midi\0")?,
                 tempo: *lib.get(b"w_tempo\0")?,
                 _library: lib,
@@ -191,7 +198,7 @@ impl Engine {
                 taps: program.observations.len(),
                 latency: program.latency_samples,
                 cached,
-                hash: blake3::hash(program.header.as_bytes()).to_hex().to_string(),
+                hash: blake3::hash(kernel.as_bytes()).to_hex().to_string(),
                 load_ms: start.elapsed().as_secs_f64() * 1000.,
             })
         }
@@ -209,6 +216,7 @@ impl Engine {
             raw,
             rate,
             clean: true,
+            sample: None,
         })
     }
 }
@@ -218,6 +226,28 @@ impl Drop for Instance<'_> {
     }
 }
 impl Instance<'_> {
+    pub fn set_sample(&mut self, a: crate::audio::Audio) -> Result<()> {
+        ensure!(
+            a.left.len() == a.right.len() && !a.left.is_empty(),
+            "expected equal, nonempty sample channels"
+        );
+        let frames = i32::try_from(a.left.len())?;
+        // SAFETY: the two vectors stay owned by this instance through kernel destruction.
+        ensure!(
+            unsafe {
+                (self.engine.sample)(
+                    self.raw.as_ptr(),
+                    a.left.as_ptr(),
+                    a.right.as_ptr(),
+                    frames,
+                    a.rate.into(),
+                )
+            },
+            "processor does not use sampleAt or sampleDuration"
+        );
+        self.sample = Some(a);
+        Ok(())
+    }
     pub fn latency_samples(&self) -> usize {
         self.engine.latency
     }

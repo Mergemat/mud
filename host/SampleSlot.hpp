@@ -1,0 +1,134 @@
+#pragma once
+#include <juce_audio_formats/juce_audio_formats.h>
+
+namespace mud::host {
+// One immutable stereo sample per processor. Only the publisher owns clips.
+// The audio thread borrows the same clip for every MIDI span in a block.
+class SampleSlot final {
+    using String = juce::String;
+public:
+    struct Preview {
+        static constexpr size_t bins=2048;
+        std::array<float,bins> high{}, low{}, rms{};
+        double duration=0;
+        Preview()=default;
+        Preview(const float* l,const float* r,int n,double rate) : duration(1000.*n/rate) {
+            for (size_t j=0;j<bins;++j) {
+                const auto begin=j*n/bins, end=std::max(begin+1,(j+1)*n/bins);
+                double energy=0;
+                for (size_t i=begin;i<end;++i) {
+                    high[j]=std::max({high[j],l[i],r[i]});
+                    low[j]=std::min({low[j],l[i],r[i]});
+                    energy+=double(l[i])*l[i]+double(r[i])*r[i];
+                }
+                rms[j]=float(std::sqrt(energy/(2*(end-begin))));
+            }
+        }
+    };
+private:
+    static std::shared_ptr<const Preview> factory() {
+#ifdef MUD_FACTORY_SAMPLE
+        static const auto view=std::make_shared<const Preview>(factoryLeft,factoryRight,factoryFrames,factoryRate);
+#else
+        static const auto view=std::make_shared<const Preview>();
+#endif
+        return view;
+    }
+    struct Clip {
+        std::shared_ptr<const Preview> preview;
+        juce::AudioBuffer<float> pcm;
+        double rate{};
+    };
+    std::unique_ptr<Clip> owned;
+    std::vector<std::unique_ptr<Clip>> retired;
+    std::atomic<const Clip*> active{};
+    std::atomic<unsigned> readers{};
+    static_assert(decltype(active)::is_always_lock_free && decltype(readers)::is_always_lock_free);
+    mutable juce::CriticalSection lock;
+    String path, label;
+    unsigned revision{};
+    juce::ThreadPool pool{1};
+    static std::unique_ptr<Clip> decode(const String& file) {
+        if (!juce::File::isAbsolutePath(file)) return {};
+        const juce::File f(file);
+        if (!f.hasFileExtension("wav;aif;aiff") || !f.existsAsFile()) return {};
+        juce::AudioFormatManager formats;
+        formats.registerFormat(new juce::WavAudioFormat(), true);
+        formats.registerFormat(new juce::AiffAudioFormat(), false);
+        std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(f));
+        if (!reader || reader->numChannels < 1 || reader->numChannels > 2 ||
+            !(reader->sampleRate >= 8000 && reader->sampleRate <= 192000) ||
+            reader->lengthInSamples <= 0 || reader->lengthInSamples > 24000000) return {};
+        auto clip = std::make_unique<Clip>();
+        clip->rate = reader->sampleRate;
+        auto& pcm = clip->pcm;
+        pcm.setSize(2, int(reader->lengthInSamples));
+        if (!reader->read(&pcm, 0, pcm.getNumSamples(), 0, true, true)) return {};
+        if (reader->numChannels == 1) pcm.copyFrom(1,0,pcm,0,0,pcm.getNumSamples());
+        for (int c=0; c<2; ++c) {
+            const auto* samples=pcm.getReadPointer(c);
+            if (!std::all_of(samples, samples+pcm.getNumSamples(), [](float v){return std::isfinite(v);})) return {};
+        }
+        clip->preview=std::make_shared<const Preview>(pcm.getReadPointer(0),pcm.getReadPointer(1),pcm.getNumSamples(),clip->rate);
+        return clip;
+    }
+    void load(const String& file, unsigned id, bool restore) {
+        { const juce::ScopedLock l(lock); if (id != revision) return; }
+        std::unique_ptr<Clip> next;
+        try { if (file.isNotEmpty()) next = decode(file); }
+        catch (const std::bad_alloc&) {}
+        const juce::ScopedLock l(lock);
+        if (id != revision) return;
+        const auto name = file.fromLastOccurrenceOf(juce::File::getSeparatorString(),false,false);
+        if (!next && file.isNotEmpty() && !restore) {
+            label = "Load failed" + (path.isEmpty() ? String{} : " - keeping " + juce::File(path).getFileName());
+            return;
+        }
+        path = file;
+        label = next || file.isEmpty() ? name : "Missing: " + name;
+        if (owned) retired.push_back(std::move(owned));
+        owned = std::move(next);
+        ++published;
+        // Sequential consistency pairs publication and the reader count.
+        active.store(owned.get());
+        if (readers.load() == 0) retired.clear();
+    }
+    std::atomic<unsigned> published{1};
+public:
+    bool snapshot(unsigned& received, std::shared_ptr<const Preview>& out) const {
+        if (received==published.load(std::memory_order_acquire)) return false;
+        const juce::ScopedLock l(lock);
+        if (received==published) return false;
+        out=owned ? owned->preview : factory();
+        received=published;
+        return true;
+    }
+    ~SampleSlot() { pool.removeAllJobs(true,-1); }
+    String description() const { const juce::ScopedLock l(lock); return label; }
+    String reference() const { const juce::ScopedLock l(lock); return path; }
+    void open(const String& file, std::function<void()> ready) {
+        unsigned id;
+        { const juce::ScopedLock l(lock); id=++revision; label="Loading..."; }
+        pool.addJob([this,file,id,ready] {
+            load(file,id,false);
+            juce::MessageManager::callAsync(ready);
+        });
+    }
+    void restore(const String& file) {
+        unsigned id;
+        { const juce::ScopedLock l(lock); id=++revision; }
+        load(file,id,true);
+    }
+    struct Block {
+        SampleSlot& owner;
+        Block(SampleSlot& slot,Kernel& kernel) noexcept : owner(slot) {
+            ++owner.readers;
+            if (const auto* clip=owner.active.load()) {
+                const auto& data=clip->pcm;
+                kernel.setSample(data.getReadPointer(0),data.getReadPointer(1),data.getNumSamples(),clip->rate);
+            } else kernel.setSample(nullptr,nullptr,0,0);
+        }
+        ~Block() { --owner.readers; }
+    };
+};
+}

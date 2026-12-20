@@ -182,6 +182,12 @@ pub(crate) fn lookup(term: &str) -> Result<Value> {
         | "transactions" => "Patches",
         "mud.session" | "mud.ready" | "session" => "Session",
         "mudcompare" | "mudhistory" | "mudpresets" => "Libraries",
+        "preset" | "presetmenu" => "Preset bank",
+        "pitchhz" | "pitchconfidence" | "nearestnote" => "Pitch tracking",
+        "sampleopen" => "Actions",
+        "clipms" | "clipmax" | "clipmin" | "clippeak" | "cliprms" => "Sample timeline",
+        "midikey" | "midivelocity" | "instrument" | "generator" | "kind" => "Instruments",
+        "sampleat" | "sampleduration" | "sampler" => "Sample files",
         "sidechain" | "othersidechain" | "midinote" | "midicc" | "midi" => "Inputs",
         "pipe" | "pipes" | "pipeline" | "chain" | "stage" | "|>" => "Stages",
         "spectral-quality" | "spectral quality" | "fft quality" | "overlap" | "hop" => {

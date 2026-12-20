@@ -35,7 +35,7 @@ pub fn export(c: &Compiled, out: &Path, vendor: &str) -> Result<Value> {
     fs::write(
         generated.join("metadata.json"),
         serde_json::to_vec_pretty(&json!({
-            "name":c.name,"code":c.code,"vendor":vendor,"midi":c.midi,"editor_kind":"native",
+            "name":c.name,"code":c.code,"vendor":vendor,"kind":crate::project::product(c)?.0,"midi":c.midi,"editor_kind":"native",
             "shader":vulkan
         }))?,
     )?;

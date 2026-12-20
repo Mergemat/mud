@@ -107,6 +107,10 @@ analysis {
 
 Import `{ Spectrum }` from `"mud/ui"`. Place `<Spectrum width={360} height={150} source={analysis.after} />` in MUDX. Other plots use Waveform or Spectrogram. Use `<Readout source={analysis.gain} width={90} height={24} />` to show the latest left-channel value of `observe reduction = ...;` in process. Compute anything that changes sound inside DSP. Readout also supports rms, peak, monoLoss, correlation and peakHz. Spectrogram uses output. Spectrum accepts input, output or delta. Level differences include all processing. For offline measurements including LUFS use `mud analyze`.
 
+## Sample timeline
+
+For a sample timeline, read `c.clipMs` (duration) and `c.clipMin(x)`, `c.clipMax(x)`, `c.clipPeak(x)` or `c.clipRms(x)` at normalized positions 0–1. The loader computes 2048 bins over both channels. Use a `value` tap for the DSP cursor. In the native editor `c.midiNote(key)` reads held velocity from the host. A rehearsal event `{"type":"note","at":0.1,"key":60,"velocity":110}` presses a key. Send velocity 0 to release it.
+
 ## Signal drawing
 
 Use `<Canvas width={360} height={150} source={analysis.after} onDraw={paint} />`. In `function paint(c: Canvas2D)` read `c.live`, `c.rate`, `c.band(2000,4000)` (peak dB, signed for delta), `c.binHz(i)` or `c.sample(i)`. For scalar metrics or value(tap) use `c.signal`. `c.history(x,hz)` reads output dB, newest column 179. `c.frequency(t)` and `c.intensity(db)` map log Hz and level using Canvas limits. In onFrame use `c.envelope(slot,value,attackMs,releaseMs)` and `c.hold(slot,value,ms,decayPerSecond)`. Slots 0–2048 are private to each layer. Import Spectrum, Waveform or Spectrogram from `"mud/ui"`, or copy their source with `mud new Local.mudx --library`. Spectrum accepts smoothOctaves, attackMs and releaseMs.
@@ -117,7 +121,7 @@ Place `<Image src="./Bands.png" width={160} height={90} fit="contain" />` or `<M
 
 ## Actions
 
-Use Action around your own button art. Names are saveA, saveB, recallA, recallB, undo and redo.
+Wrap your own button art in Action. Use saveA, saveB, recallA, recallB, undo or redo. Native sample controls use `sampleOpen`, `sampleClear` and `<Text status="sample">Open sample</Text>`. See `mud guide sampleAt`.
 
 ```mudx
 <Action action="recallA" width={60} height={34}>
@@ -126,6 +130,10 @@ Use Action around your own button art. Names are saveA, saveB, recallA, recallB,
 ```
 
 These are editor operations. They edit the same host parameters as dials. Host automation never creates undo steps. A/B and bounded undo history are stored per native plugin instance in session state. The web preview keeps them for the page lifetime. Use `mud guide quality` for selectable oversampling.
+
+## Preset bank
+
+For a factory bank add `presets = "bank.json"` to `mud.toml`. The file is a JSON array beside the manifest, e.g. `[{"name":"Soft","set":{"gain":0.3}}]`. Values use physical units. Unspecified controls return to their defaults. The host lists Default first. `presetMenu` opens the bank and native preset file commands. Use `presetPrev`, `presetNext` and `<Text status="preset">Default</Text>` for navigation and the current name. User presets save a snapshot of plugin state including the sample path.
 
 ## Canvas
 
@@ -151,6 +159,10 @@ Inside Panel use `<Canvas width={400} height={200} label="Mix" onDraw={paint} on
 Use `<Canvas bind={params.drive} onDraw={paint} width={80} height={80}/>` and read `c.normalized(c.param)` for 0–1 or `c.get(c.param)` in physical units. Add `state="local"` for independent fields per Canvas. Call `c.uniform(slot,value)` in onFrame or input events and read `c.read(slot)` across layers, slots 0–63.
 
 `c.linearGradient(x0,y0,x1,y1)` or `c.radialGradient(x,y,r)` starts a brush. Add `c.stop(position,r,g,b,a)` in 0–1. For masks use `c.clip()`, `c.clipEvenOdd()` or `c.fillEvenOdd()`. Scope `c.shadow(dx,dy,radius,r,g,b,a)`, `c.glow(radius,r,g,b,a)` and `c.blur(radius)` with save and restore. Blur radii cap at 64. Use a shader for dense particle fields.
+
+## Raster
+
+`c.raster(w,h)` starts a frame of up to 65,536 cells. Use `c.pixel(x,y,level)` to map 0–1 through the Canvas fill, endColor and color. Finish with `c.blit()` or `c.blitNearest()` to keep individual cells sharp.
 
 ## Shader
 

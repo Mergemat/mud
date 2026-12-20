@@ -64,6 +64,12 @@ window.MUDSignals = (c, n, ctx, signal, reading) => {
       if(data && x>=0 && y>=0 && x<raster.width && y<raster.height)
         data[Math.floor(y)*raster.width+Math.floor(x)] = colors[Math.round(clamp(v)*255)];
     },
+    blitNearest() {
+      ctx.save();
+      ctx.imageSmoothingEnabled=false;
+      c.blit();
+      ctx.restore();
+    },
     blit() {
       if(!data)return;
       g.putImageData(raster.buffer,0,0);ctx.drawImage(raster,0,0,n.width,n.height);data=null;

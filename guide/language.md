@@ -105,7 +105,29 @@ plugin Smooth "Smth" {
 
 ## Inputs
 
-Within `process` use `sidechain` and `otherSidechain` for the current and opposite external channel. Missing input is zero. For a MIDI effect use `midiNote(60)` (held velocity) or `midiCC(1)`. Pass a literal 0–127. Each returns 0–1, initially zero. Channels share the latest value. Note-off clears the key. CC 120 or 123 clears all notes. Inputs activate the corresponding native buses. MIDI changes the AU type from aufx to aumf. Choose before release.
+Within `process` use `sidechain` and `otherSidechain` for the current and opposite external channel. Missing input is zero. For a MIDI effect use `midiNote(60)` (held velocity) or `midiCC(1)`. Pass a literal 0–127. Each returns 0–1, initially zero. Channels share the latest value. Note-off clears the key. CC 120 or 123 clears all notes. Inputs activate the corresponding native buses. A MIDI-controlled effect uses AU type aumf.
+
+## Instruments
+
+Start with `mud init Keys --kind instrument`. Use `midiKey(0)` and `midiVelocity(0)` to follow the first voice. The highest literal slot selects the voice count. Velocity falls to zero on release, keeping the key for the envelope tail. Sustain (CC64) holds notes. When full, the oldest voice gives way to the newest note.
+
+Set `kind` in `mud.toml` beside the entry point. `"effect"` (default) and `"analyzer"` take audio in and out. Use `"instrument"` for a synth or sampler (AU aumu), or `"generator"` for a free-running source (AU augn). Both are output-only. Read MIDI explicitly in an instrument. A generator cannot request MIDI. Only plugins with an audio input can request a sidechain. Choose the kind before publishing.
+
+## Sample files
+
+`sampleDuration()` returns the length in ms. `sampleAt(25ms)` reads the current channel with linear interpolation at the file's rate. Positions outside the file read as zero. Mono feeds both channels. The native editor accepts one WAV or AIFF by drag and drop, up to 24 million frames at 8–192 kHz. Sessions reference the absolute path.
+
+`mud render Sound.mud --sample keys.wav --signal silence --at 0:@note60=110 --at 1:@note60=0 --out note.wav`
+
+Use `sample = "Keys.wav"` in `mud.toml` to bundle a WAV beside the manifest (up to 524288 frames). Clearing a user sample restores it. The CLI accepts `--sample` independently of `--input`. Browser previews use the bundled file.
+
+## Pitch tracking
+
+In `process`, call `let f = pitchHz((input+other)*.5, 65Hz, 900Hz);` once. Read `pitchConfidence()` afterwards (0–1). Each channel tracks one voice. Feed both the same signal to link stereo. Frequency holds its last estimate when confidence falls, so gate corrections on confidence. The bounds select a range within 65–1500 Hz. A trailing 12 ms window updates about every 1.5 ms. The detector adds no lookahead. Allow time after an onset to collect enough cycles.
+
+`nearestNote(pitch, first, mask, ...)` snaps a fractional MIDI pitch to the closest enabled key. Each of 1–11 masks covers 12 notes starting at first, then first+12, and so on. Add powers of two to enable keys. With first=60, 1 means C4, 2 means C♯4 and 4095 enables the octave. Masks round to integers. Ties go up. An empty keyboard returns −1. Keys outside 0–127 are ignored.
+
+## MIDI events
 
 `mud render Name.mud --input main.wav --sidechain key.wav --at 0.1:@note60=127 --at 0.4:@note60=0 --at 0.5:@cc1=64 --out wet.wav`
 

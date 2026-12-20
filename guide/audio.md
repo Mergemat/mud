@@ -167,7 +167,7 @@ For these commands, `--plot` is optional. In JSON summaries `probe` uses a compa
 
 ## Presets
 
-For in-plugin banks use `script "mud:presets";` and `mud guide libraries`.
+For native plugins see `mud guide preset-bank`.
 
 ```sh
 mud sweep FILE --presets bank.json --input keys.wav --input drums.wav --clips out/pairs --save out/matrix.json

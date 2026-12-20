@@ -11,6 +11,9 @@
 #include <vector>
 #include "plugin.hpp"
 #include "Scope.hpp"
+#ifdef MUD_HAS_SAMPLE
+ #include "SampleSlot.hpp"
+#endif
 #if defined(MUD_NATIVE_VIEW)
  #include "NativeAnalysis.hpp"
  #include "Observations.hpp"
@@ -46,7 +49,9 @@ private:
 class Processor final : public AudioProcessor {
 public:
     Processor() : AudioProcessor(BusesProperties()
+#ifndef MUD_OUTPUT_ONLY
         .withInput("Input", AudioChannelSet::stereo(), true)
+#endif
 #ifdef MUD_SIDECHAIN
         .withInput("Sidechain", AudioChannelSet::stereo(), false)
 #endif
@@ -71,14 +76,46 @@ public:
     }
 
     const String getName() const override { return JucePlugin_Name; }
+#ifdef MUD_MIDI
+    // Read-only mirror for editor keys. No callbacks into UI code from DSP.
+    std::array<std::atomic<unsigned char>,128> noteVelocity{};
+    std::atomic<unsigned> noteRevision{};
+    void clearNotes() noexcept {
+        for (auto& v:noteVelocity) v.store(0,std::memory_order_relaxed);
+        noteRevision.fetch_add(1,std::memory_order_release);
+    }
+#endif
     bool acceptsMidi() const override { return JucePlugin_WantsMidiInput != 0; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return tailSeconds; }
-    int getNumPrograms() override { return 1; }
-    int getCurrentProgram() override { return 0; }
-    void setCurrentProgram(int) override {}
-    const String getProgramName(int) override { return "Default"; }
+    int getNumPrograms() override { return int(std::size(programs)); }
+    int getCurrentProgram() override { return std::max(0,selected.load()); }
+    void setCurrentProgram(int index) override {
+        if (index < 0 || index >= getNumPrograms()) return;
+        const Batch transaction(*this);
+        for (size_t i=0; i<parameterCount; ++i) set(i,programs[index].values[i]);
+        selected.store(index);
+    }
+    const String getProgramName(int index) override {
+        return index>=0 && index<getNumPrograms() ? String(programs[index].name) : String{};
+    }
+    String presetLabel() {
+        const auto index = selected.load();
+        if (index < 0) { const ScopedLock lock(sessionLock); return customName; }
+        for (size_t i=0; i<parameterCount; ++i)
+            if (std::abs(read(i) - programs[index].values[i]) > 1.e-6f * (parameters[i].maximum-parameters[i].minimum))
+                return getProgramName(index) + " *";
+        return getProgramName(index);
+    }
+    void userPreset(const String& name) {
+        const ScopedLock lock(sessionLock);
+        customName = name;
+        selected.store(-1);
+    }
+#ifdef MUD_HAS_SAMPLE
+    SampleSlot samples;
+#endif
     void changeProgramName(int, const String&) override {}
     bool hasEditor() const override { return true; }
     AudioProcessorEditor* createEditor() override;
@@ -90,10 +127,17 @@ public:
 #endif
         const auto& main = layout.getMainOutputChannelSet();
         return (main == AudioChannelSet::mono() || main == AudioChannelSet::stereo())
+#ifdef MUD_OUTPUT_ONLY
+            && layout.inputBuses.isEmpty();
+#else
             && main == layout.getMainInputChannelSet();
+#endif
     }
 
     void prepareToPlay(double rate, int) override {
+#ifdef MUD_MIDI
+        clearNotes();
+#endif
         prepared = false;
         // A property set before initialization has no paired wrapper reset.
         if (auBypass) auBypass->consumeEntryReset();
@@ -118,6 +162,9 @@ public:
     }
 
     void reset() override {
+#ifdef MUD_MIDI
+        clearNotes();
+#endif
         if (auBypass && auBypass->consumeEntryReset()) return;
         if (prepared) {
             kernel.reset();
@@ -128,6 +175,9 @@ public:
         spectrum.reset();
     }
     void releaseResources() override {
+#ifdef MUD_MIDI
+        clearNotes();
+#endif
         prepared = false;
         scope.reset();
         spectrum.reset();
@@ -151,6 +201,11 @@ public:
             entry->setAttribute("id", parameters[i].id);
             entry->setAttribute("v", static_cast<double>(read(i)));
         }
+        state.setAttribute("program",selected.load());
+        if (selected.load()<0) state.setAttribute("userPreset",presetLabel());
+#ifdef MUD_HAS_SAMPLE
+        state.setAttribute("sample",samples.reference());
+#endif
         const auto saved = session();
         if (saved != "{}") state.setAttribute("session", saved);
         copyXmlToBinary(state, dest);
@@ -161,7 +216,13 @@ public:
         const auto state = getXmlFromBinary(data, size);
         if (!state || !state->hasTagName("MUDState") || state->getIntAttribute("version") != 1
             || state->getIntAttribute("product") != static_cast<int>(JucePlugin_PluginCode)) return;
+#ifdef MUD_HAS_SAMPLE
+        samples.restore(state->getStringAttribute("sample"));
+#endif
         const Batch transaction(*this);
+        const int index = state->getIntAttribute("program");
+        if (index<0) userPreset(state->getStringAttribute("userPreset","User"));
+        else selected.store(index < getNumPrograms() ? index : 0);
         if (auBypass && state->hasAttribute("auBypass"))
             auBypass->restore(state->getBoolAttribute("auBypass"));
         for (const auto* entry : state->getChildWithTagNameIterator("Value")) {
@@ -228,11 +289,19 @@ public:
     SpectrumQueue spectrum;
     std::array<RangedAudioParameter*, parameterCount> controls {};
 private:
+    std::atomic<int> selected{};
+    String customName;
     mutable CriticalSection sessionLock;
     String sessionData { "{}" };
     std::atomic<unsigned> writers { 0 }, revision { 0 };
     Values committed {};
     void dispatch(AudioBuffer<float>& buffer, [[maybe_unused]] MidiBuffer& midi, bool bypassed) noexcept {
+#ifdef MUD_OUTPUT_ONLY
+        buffer.clear();
+#endif
+#ifdef MUD_HAS_SAMPLE
+        SampleSlot::Block clip(samples,kernel);
+#endif
         int cursor = 0;
 #ifdef MUD_MIDI
         // Split only on supported messages. Do not allocate a MidiMessage for SysEx.
@@ -244,6 +313,10 @@ private:
             if (frame > cursor) process(buffer, bypassed, cursor, frame-cursor);
             cursor = frame;
             const int key = event.data[1] & 127;
+            if (type!=0xb0) {
+                noteVelocity[size_t(key)].store(type==0x80 ? 0 : event.data[2]&127,std::memory_order_relaxed);
+                noteRevision.fetch_add(1,std::memory_order_release);
+            } else if (key==120 || key==123) clearNotes();
             kernel.setMidi((type == 0xb0 ? 128 : 0) + key, type == 0x80 ? 0.f : (event.data[2] & 127)/127.f);
         }
         midi.clear();
@@ -273,7 +346,7 @@ private:
         if (isNonRealtime()) Kernel::applyOffline(values.data());
 #endif
         auto* left = buffer.getWritePointer(0, offset);
-        auto* right = getMainBusNumInputChannels() > 1 ? buffer.getWritePointer(1, offset) : nullptr;
+        auto* right = getMainBusNumOutputChannels() > 1 ? buffer.getWritePointer(1, offset) : nullptr;
 #ifdef MUD_SIDECHAIN
         const int aux = getChannelCountOfBus(true,1);
         const int first = getMainBusNumInputChannels();

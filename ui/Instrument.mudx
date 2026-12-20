@@ -1,0 +1,16 @@
+// The host handles MIDI independently of control gestures.
+function held(c: Canvas2D) {
+    for(let key=0;key<128;key++){
+        const v=c.midiNote(key);
+        if(v>0){c.fillRect(key*2,24-24*v,2,24*v);}
+    }
+}
+export default function View() {
+    return <Panel width={320} height={120}>
+        <Drag x={32} y={14} width={256} height={56} bind={params.amount}>
+            <Text width={160} height={56}>Level</Text>
+            <Value x={160} width={96} height={56} decimals={2} bind={params.amount} />
+        </Drag>
+        <Canvas x={32} y={78} width={256} height={24} onDraw={held}/>
+    </Panel>
+}

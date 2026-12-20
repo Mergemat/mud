@@ -6,7 +6,29 @@ class NativeCanvas final : public juce::Component {
 public:
     Rectangle<float> bounds;
     double x=0, y=0, down=0, wheel=0, key=0, shift=0, width, height;
-    double time=0, dt=0, rate=0, rms=-144, peak=-144, correlation=0;
+#ifdef MUD_HAS_SAMPLE
+    std::shared_ptr<const SampleSlot::Preview> clipView;
+    unsigned clipRevision=0;
+#endif
+    double clipMs=0;
+    double clipValue([[maybe_unused]] double position, [[maybe_unused]] int mode) const noexcept {
+#ifdef MUD_HAS_SAMPLE
+        if (position>=0 && position<=1 && clipView) {
+            constexpr auto n=SampleSlot::Preview::bins;
+            const auto i=std::min(n-1,size_t(position*n));
+            if (mode==1) return clipView->high[i];
+            if (mode==2) return clipView->low[i];
+            if (mode==3) return clipView->rms[i];
+            return std::max(clipView->high[i],-clipView->low[i]);
+        }
+#endif
+        return 0;
+    }
+    double clipPeak(double x) const noexcept {return clipValue(x,0);}
+    double clipMax(double x) const noexcept {return clipValue(x,1);}
+    double clipMin(double x) const noexcept {return clipValue(x,2);}
+    double clipRms(double x) const noexcept {return clipValue(x,3);}
+    double endFrame=0, time=0, dt=0, rate=0, rms=-144, peak=-144, correlation=0;
     size_t param=parameterCount;
 
     NativeCanvas(Processor& p, NativeActions& a, CanvasProgram& handlers, const var& layer,
@@ -15,6 +37,10 @@ public:
           source(p), actions(a), local(layer["state"].toString() == "local" ? std::make_unique<CanvasProgram>() : nullptr),
           program(local ? *local : handlers), custom(uniforms), events(layer) {
         initSignals(layer);
+#ifdef MUD_HAS_SAMPLE
+        source.samples.snapshot(clipRevision,clipView);
+        clipMs=clipView->duration;
+#endif
         const auto id = layer["bind"].toString();
         for (size_t i=0; i<parameterCount; ++i)
             if (id == parameters[i].id) { param=i; break; }
@@ -24,7 +50,8 @@ public:
         for (auto id : {"onPointerDown","onPointerMove","onPointerUp","onDoubleClick","onKeyDown","onWheel"})
             interactive |= layer.hasProperty(id);
         setInterceptsMouseClicks(interactive,false);
-        setWantsKeyboardFocus(interactive);
+        setWantsKeyboardFocus(layer.hasProperty("onKeyDown"));
+        setMouseClickGrabsKeyboardFocus(layer.hasProperty("onKeyDown"));
     }
     ~NativeCanvas() override { finish(); }
     void finish() {
@@ -56,6 +83,10 @@ public:
     }
     void tick(double t,double step,const AnalysisFrame* current) {
         time=t; dt=step; frame=current;
+        endFrame=frame ? double(frame->endFrame) : 0;
+#ifdef MUD_HAS_SAMPLE
+        if (source.samples.snapshot(clipRevision,clipView)) clipMs=clipView->duration;
+#endif
         if (frame) {
             rate=frame->rate; rms=frame->outputLevels.rms; peak=frame->outputLevels.peak;
             correlation=frame->outputLevels.correlation;
@@ -69,6 +100,12 @@ public:
     double input(double i) const {return frame ? frame->input[index(i,2049)] : -144.;}
     double output(double i) const {return frame ? frame->output[index(i,2049)] : -144.;}
     double delta(double i) const {return frame ? frame->delta[index(i,2049)] : 0.;}
+    double midiNote([[maybe_unused]] double n) const noexcept {
+#ifdef MUD_MIDI
+        if (n>=0 && n<128 && n==std::floor(n)) return source.noteVelocity[size_t(n)].load(std::memory_order_relaxed)/127.;
+#endif
+        return 0.;
+    }
     double wave(double i) const {return frame ? frame->samples[2][index(i,4096)] : 0.;}
     double get(size_t i) const { return i<parameterCount ? source.read(i) : 0.; }
     double normalized(size_t i) const { return i<parameterCount ? source.controls[i]->getValue() : 0.; }

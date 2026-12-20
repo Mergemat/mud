@@ -8,7 +8,7 @@ fn allowed(tag: &str) -> Option<&'static str> {
         "Row" | "Column" => "gap",
         "Box" => "fill stroke strokeWidth endColor radius",
         "Ellipse" => "fill stroke strokeWidth endColor",
-        "Text" => "text color fontSize fontFamily weight align",
+        "Text" => "text status color fontSize fontFamily weight align",
         "Value" => "bind color fontSize fontFamily weight align decimals suffix",
         "Drag" | "Knob" | "Select" => "bind",
         "Slider" => "bind orientation",
@@ -92,13 +92,24 @@ pub(super) fn check_value(at: Cursor<'_>, key: &str, value: &Scalar) -> Result<(
             }
             true
         }
+        "status" => matches!(text, "preset" | "sample"),
         "align" => matches!(text, "left" | "center" | "right"),
         "action" => {
             if !matches!(
                 text,
-                "saveA" | "saveB" | "recallA" | "recallB" | "undo" | "redo"
+                "saveA"
+                    | "saveB"
+                    | "recallA"
+                    | "recallB"
+                    | "undo"
+                    | "redo"
+                    | "presetMenu"
+                    | "presetNext"
+                    | "presetPrev"
+                    | "sampleOpen"
+                    | "sampleClear"
             ) {
-                return Err(at.error("action expects saveA, saveB, recallA, recallB, undo or redo"));
+                return Err(at.error("action expects saveA, saveB, recallA, recallB, undo, redo, presetMenu, presetNext, presetPrev, sampleOpen or sampleClear"));
             }
             true
         }

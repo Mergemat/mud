@@ -63,6 +63,8 @@ pub struct StageInfo {
 #[derive(Debug, Clone, Serialize)]
 pub struct Compiled {
     #[serde(skip)]
+    pub entry: Option<PathBuf>,
+    #[serde(skip)]
     pub header: String,
     /// The processing body can read the opposite input channel, directly
     /// or through a reachable spectral helper. Used to select test stimuli.
@@ -72,6 +74,8 @@ pub struct Compiled {
     pub sidechain: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub midi: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sample: bool,
     pub name: String,
     pub code: String,
     pub params: Vec<Param>,
@@ -155,7 +159,9 @@ impl Span {
 
 /// Compile a plugin, resolving fragments and view paths relative to their owner.
 pub fn compile(path: &Path) -> Result<Compiled> {
-    finish(parser::file(path)?)
+    let mut program = finish(parser::file(path)?)?;
+    program.entry = Some(path.to_owned());
+    Ok(program)
 }
 
 /// Check entry points together before packaging. AU subtypes and VST3
@@ -244,10 +250,12 @@ fn finish(ast: ast::Plugin) -> Result<Compiled> {
         })
         .collect();
     Ok(Compiled {
+        entry: None,
         header: emit::kernel(&ir),
         reads_other: ir.reads_other,
         sidechain: ir.sidechain,
         midi: ir.midi,
+        sample: ir.uses_sample(),
         name: ast.name.text,
         code: ast.code.text,
         latency_samples: ir.latency_samples(),

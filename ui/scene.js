@@ -133,6 +133,13 @@
 
   // Record only completed editor changes. Undoing a patch records its
   // actual inverse, so intervening automation on other parameters survives.
+  const programs = [{name:'Default', set:Object.fromEntries(MUD.params.map(p=>[p.id,p.default]))}, ...(scene.presets ?? [])];
+  let selected = 0;
+  function choose(index) {
+    selected = (index+programs.length)%programs.length;
+    MUD.apply(programs[selected].set);
+    invalidate();
+  }
   function actions() {
     const banks = new Map(), undo = [], redo = [];
     let destination = null;
@@ -176,11 +183,29 @@
       needsSpectrum ||= scene.canvasFFT;
       el.setAttribute('aria-label', n.label);
       const run = window.MUDCanvas(n, ctx, target, program, invalidate, reading,
-        () => ({audio, spectrum, observations, history:historyValue}), uniforms);
+        () => ({audio, spectrum, observations, history:historyValue,clip:scene.clip}), uniforms);
       el.addEventListener('click', run);
       return;
     }
     if (n.action) {
+      if (n.action.startsWith('sample')) {
+        el.setAttribute('aria-label','Sample import is available in the native plugin');
+        el.disabled=true;
+        return;
+      }
+      if (n.action.startsWith('preset')) {
+        el.setAttribute('aria-label', n.label ?? n.action);
+        if (n.action==='presetMenu') {
+          const select=target(n,'select');
+          select.style.opacity=0; select.style.cursor='pointer';
+          select.setAttribute('aria-label','Choose a preset');
+          programs.forEach(p=>select.add(new Option(p.name)));
+          select.addEventListener('pointerdown',()=>select.selectedIndex=selected);
+          select.addEventListener('change',()=>choose(select.selectedIndex));
+          el.remove();
+        } else el.addEventListener('click',()=>choose(selected+(n.action==='presetNext'?1:-1)));
+        return;
+      }
       perform ??= actions();
       el.dataset.action = n.action;
       const labels = {saveA: 'Save A', saveB: 'Save B', recallA: 'Recall A', recallB: 'Recall B', undo: 'Undo', redo: 'Redo'};
@@ -277,6 +302,11 @@
   }
 
   function label(n, p) {
+    if (n.status==='sample') return scene.clip?.name??'Native sample slot';
+    if (n.status==='preset') {
+      const row=programs[selected];
+      return row.name+(MUD.params.some(p=>Math.abs(row.set[p.id]-MUD.values[p.id])>1e-6*(p.max-p.min))?' *':'');
+    }
     if (n.type === 'Text') return n.text;
     const value = p ? MUD.values[p.id] : reading(n);
     const suffix = n.suffix ?? (p ? unit(p) : n.metric === 'peakHz' ? ' Hz' :
@@ -422,7 +452,7 @@
       needsTaps ||= n.source === 'tap';
       needsAudio ||= scene.canvasAudio;
       needsSpectrum ||= scene.canvasFFT || n.metric === 'peakHz';
-      const instance = window.MUDCanvas(n, ctx, target, program, invalidate, reading, () => ({audio, spectrum, observations, history:historyValue}), uniforms);
+      const instance = window.MUDCanvas(n, ctx, target, program, invalidate, reading, () => ({audio, spectrum, observations, history:historyValue,clip:scene.clip}), uniforms);
       ticks.push(instance.tick);
       draw = instance.draw;
     } else if (n.type === 'Shader' && n.wgsl) {

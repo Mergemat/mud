@@ -259,6 +259,7 @@ fn add_action(c: &Compiled, event: &Value, end: usize, out: &mut Vec<Value>) -> 
     );
     let mut e = event.clone();
     let allowed = match kind {
+        "note" => "key velocity",
         "expect" => "id value tolerance",
         "set" => "id value",
         "down" | "click" => "x y target shift alt right clicks",
@@ -275,6 +276,20 @@ fn add_action(c: &Compiled, event: &Value, end: usize, out: &mut Vec<Value>) -> 
         );
     }
     e["sample"] = json!(sample);
+    if kind == "note" {
+        ensure!(
+            c.midi && sample < end,
+            "note needs MIDI input and audio after its timestamp"
+        );
+        for field in ["key", "velocity"] {
+            ensure!(
+                e[field].as_u64().is_some_and(|n| n <= 127),
+                "{field} must be 0..127"
+            );
+        }
+        out.push(e);
+        return Ok(());
+    }
     if matches!(kind, "set" | "expect") {
         let id = e["id"].as_str().context("expected parameter id")?;
         let raw = e["value"]

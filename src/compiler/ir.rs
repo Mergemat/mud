@@ -23,6 +23,7 @@ pub(super) enum Slot {
     Other,
     Side(bool),
     Midi(usize),
+    Voice(usize, bool),
     Channel,
     Param(usize),
     State(usize),
@@ -159,6 +160,7 @@ pub(super) struct Program {
     pub work: usize,
     pub sidechain: bool,
     pub midi: bool,
+    pub voices: usize,
     pub reads_other: bool,
     pub spectrum: Option<Spectrum>,
     pub settings: std::collections::BTreeMap<usize, Option<Bounce>>,
@@ -180,6 +182,11 @@ pub(super) struct Program {
 }
 
 impl Program {
+    pub fn uses_sample(&self) -> bool {
+        self.body
+            .iter()
+            .any(|i| matches!(i, Inst::Def(_, Op::Math("sampleAt" | "sampleDuration", _))))
+    }
     pub fn factors(&self) -> Vec<usize> {
         match self.selector {
             None => vec![self.oversample],

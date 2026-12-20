@@ -29,6 +29,12 @@ public:
             try {
                 const auto event = JSON::parse(String::fromUTF8(json));
                 const auto type = event["type"].toString();
+#ifdef MUD_HAS_SAMPLE
+                if (type == "drop") {
+                    editor.filesDropped({event["path"].toString()},0,0);
+                    return true;
+                }
+#endif
                 if (type == "capture") {
                     for (auto& layer : editor.layers) {
                         if (layer.type != "Shader") continue;
@@ -54,6 +60,9 @@ public:
                 }
                 if (type == "inspect") {
                     var report(new DynamicObject());
+#ifdef MUD_HAS_SAMPLE
+                    report.getDynamicObject()->setProperty("sample",editor.source.samples.reference());
+#endif
                     Array<var> controls, text;
                     for (auto* control : editor.getChildren()) {
                         const auto id = control->getComponentID();

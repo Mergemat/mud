@@ -15,6 +15,7 @@ struct Var {
 #[derive(Default)]
 pub(super) struct Usage {
     pub audio: bool,
+    pub notes: bool,
     pub scalar: bool,
     pub fft: bool,
     pub history: bool,
@@ -269,7 +270,7 @@ impl Body<'_, '_> {
                     token(&mut self.at, ".")?;
                     let method = ident(&mut self.at)?;
                     let n = match method.as_str() {
-                        "useInk" | "useTrack" | "useFill" | "blit" => 0,
+                        "useInk" | "useTrack" | "useFill" | "blit" | "blitNearest" => 0,
                         "raster" => 2,
                         "pixel" => 3,
                         "beginPath" | "closePath" | "fill" | "save" | "restore" | "clip"
@@ -464,11 +465,16 @@ impl Body<'_, '_> {
                         }
                         "minHz" | "maxHz" | "minDb" | "maxDb" | "strokeWidth" | "attackMs"
                         | "releaseMs" | "smoothOctaves" => format!("c.{f}"),
+                        "clipMs" => "c.clipMs".into(),
+                        "clipPeak" | "clipMax" | "clipMin" | "clipRms" => {
+                            let args = self.args(&f, 1, depth)?;
+                            format!("c.{f}({args})")
+                        }
                         "signal" => {
                             self.usage.scalar = true;
                             format!("c.{f}")
                         }
-                        "rms" | "peak" | "rate" | "correlation" | "live" => {
+                        "rms" | "peak" | "rate" | "correlation" | "live" | "endFrame" => {
                             self.usage.audio = true;
                             format!("c.{f}")
                         }
@@ -499,7 +505,9 @@ impl Body<'_, '_> {
                             let args = self.args(&f, n, depth)?;
                             format!("c.{f}({args})")
                         }
-                        "get" | "normalized" | "read" | "input" | "output" | "delta" | "wave" => {
+                        "get" | "normalized" | "read" | "midiNote" | "input" | "output"
+                        | "delta" | "wave" => {
+                            self.usage.notes |= f == "midiNote";
                             self.usage.audio |=
                                 matches!(f.as_str(), "input" | "output" | "delta" | "wave");
                             self.usage.fft |= matches!(f.as_str(), "input" | "output" | "delta");

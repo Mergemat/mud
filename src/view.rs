@@ -96,6 +96,9 @@ pub(crate) fn compile_linked(
     let mut result = json!(scene.panel);
     modules.emit(&mut result);
     if result.get("cpp").is_some() {
+        if scene.demand.notes {
+            result["canvasNotes"] = json!(true);
+        }
         result["canvasAudio"] = json!(scene.demand.audio);
         result["canvasFFT"] = json!(scene.demand.fft);
         result["canvasHistory"] = json!(scene.demand.history);
@@ -196,6 +199,7 @@ impl Scene<'_, '_> {
                         )));
                     };
                     let usage = &p.usage[index - 1];
+                    self.demand.notes |= usage.notes;
                     reads_signal |= usage.scalar;
                     reads_audio |= usage.audio;
                     self.demand.fft |= usage.fft;

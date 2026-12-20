@@ -1,0 +1,8 @@
+set(MUD_FORMAT VST3_CATEGORIES Fx)
+if(MUD_KIND STREQUAL "instrument")
+    set(MUD_FORMAT IS_SYNTH TRUE VST3_CATEGORIES Instrument Synth)
+elseif(MUD_KIND STREQUAL "generator")
+    set(MUD_FORMAT IS_SYNTH TRUE AU_MAIN_TYPE kAudioUnitType_Generator VST3_CATEGORIES Fx Generator)
+elseif(MUD_KIND STREQUAL "analyzer")
+    set(MUD_FORMAT VST3_CATEGORIES Fx Analyzer)
+endif()

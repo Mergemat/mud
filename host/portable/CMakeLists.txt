@@ -13,7 +13,7 @@ foreach(file metadata.json plugin.hpp kernel.hpp)
 endforeach()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${MUD_GENERATED}/metadata.json")
 file(READ "${MUD_GENERATED}/metadata.json" metadata)
-foreach(key name code vendor editor_kind)
+foreach(key name code vendor editor_kind kind)
     string(JSON ${key} GET "${metadata}" ${key})
 endforeach()
 if(NOT editor_kind STREQUAL "native")
@@ -35,17 +35,19 @@ else()
 endif()
 
 set_property(DIRECTORY PROPERTY JUCE_COMPANY_NAME "${vendor}")
+set(MUD_KIND "${kind}")
+include(../PluginKind.cmake)
 juce_add_plugin(MUDProduct
     BUNDLE_ID "audio.mud.fx.${code}"
     PLUGIN_MANUFACTURER_CODE MudA
     PLUGIN_CODE "${code}"
     PRODUCT_NAME "${name}"
     FORMATS VST3 Standalone
-    VST3_CATEGORIES Fx
+    ${MUD_FORMAT}
     NEEDS_MIDI_INPUT ${midi}
     NEEDS_WEB_BROWSER FALSE
     NEEDS_CURL FALSE
-    EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+    EDITOR_WANTS_KEYBOARD_FOCUS FALSE
     COPY_PLUGIN_AFTER_BUILD FALSE)
 
 target_sources(MUDProduct PRIVATE ../MUDHost.cpp)

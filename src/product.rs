@@ -107,6 +107,28 @@ fn editor_parts(c: &Compiled) -> Result<(String, String)> {
         // The offline browser player shares the scene, but cannot run Metal.
         // Strip native code here so it never appears in a published page.
         let mut preview = scene.clone();
+        if let Some((file, audio)) = crate::project::factory(c)? {
+            let mut high = vec![0f32; 2048];
+            let mut low = vec![0f32; 2048];
+            let mut rms = vec![0f32; 2048];
+            for j in 0..2048 {
+                let begin = j * audio.frames() / 2048;
+                let end = (begin + 1).max((j + 1) * audio.frames() / 2048);
+                let mut energy = 0.;
+                for i in begin..end {
+                    let (l, r) = (audio.left[i], audio.right[i]);
+                    high[j] = high[j].max(l).max(r);
+                    low[j] = low[j].min(l).min(r);
+                    energy += f64::from(l).powi(2) + f64::from(r).powi(2);
+                }
+                rms[j] = (energy / (2 * (end - begin)) as f64).sqrt() as f32;
+            }
+            preview["clip"] = json!({"name":file,"ms":audio.frames() as f64*1000./audio.rate as f64,"high":high,"low":low,"rms":rms});
+        }
+        let presets = crate::project::presets(c)?;
+        if !presets.is_empty() {
+            preview["presets"] = json!(presets);
+        }
         let mut wgsl = false;
         let object = preview.as_object_mut().unwrap();
         object.remove("cpp");
@@ -237,6 +259,32 @@ struct Parameter {
 };
 "#,
     );
+    let (role, _) = crate::project::product(c)?;
+    if c.sample {
+        code.push_str("#define MUD_HAS_SAMPLE 1\n");
+    }
+    let bank = crate::project::presets(c)?;
+    writeln!(
+        code,
+        "struct Program {{ const char* name; std::array<float,{}> values; }};\ninline constexpr Program programs[] = {{",
+        c.params.len()
+    )?;
+    for row in std::iter::once(None).chain(bank.iter().map(Some)) {
+        let name = row.map_or("Default", |p| p.name.as_str());
+        write!(code, "  {{\"{name}\", {{")?;
+        for p in &c.params {
+            let value = row.map_or(p.default, |preset| preset.set[&p.id]);
+            write!(code, "{value:?}f,")?;
+        }
+        writeln!(code, "}}}},")?;
+    }
+    code.push_str("};\n");
+    if matches!(
+        role,
+        crate::project::Kind::Instrument | crate::project::Kind::Generator
+    ) {
+        code.push_str("#define MUD_OUTPUT_ONLY 1\n");
+    }
     for (i, p) in c
         .params
         .iter()
@@ -364,7 +412,10 @@ pub fn assemble(c: &Compiled, dir: &Path, vendor: &str, portable: bool) -> Resul
         model["scene"] = serde_json::from_str(&scene)?;
     }
     write_file(&dir.join("editor.html"), html)?;
-    write_file(&dir.join("kernel.hpp"), &c.header)?;
+    write_file(
+        &dir.join("kernel.hpp"),
+        crate::project::kernel(c)?.as_bytes(),
+    )?;
     write_file(
         &dir.join("metadata.json"),
         serde_json::to_vec_pretty(&model)?,
@@ -893,6 +944,15 @@ pub fn validate(c: &Compiled, settings: &Validation, vendor: &str) -> Result<Val
         }
         data[0] += 0.22;
     }
+    if web.is_none()
+        && matches!(
+            crate::project::product(c)?.0,
+            crate::project::Kind::Instrument | crate::project::Kind::Generator
+        )
+    {
+        signal.left.fill(0.);
+        signal.right.fill(0.);
+    }
     let dry = dir.join("in.wav");
     let reference = dir.join("reference.wav");
     signal.write(&dry)?;
@@ -942,7 +1002,8 @@ pub fn validate(c: &Compiled, settings: &Validation, vendor: &str) -> Result<Val
             .collect::<Vec<_>>();
         measure(signal.clone(), &offline_reference, &changes)?;
     }
-    let ports = web.is_none() && (c.sidechain || c.midi);
+    let sample_check = settings.editor && c.scene.is_some() && c.sample;
+    let ports = web.is_none() && (c.sidechain || c.midi || sample_check);
     let ports_reference = dir.join("ports.wav");
     if ports {
         let events = &[
@@ -955,16 +1016,26 @@ pub fn validate(c: &Compiled, settings: &Validation, vendor: &str) -> Result<Val
             left: signal.right.clone(),
             right: signal.left.clone(),
         });
-        engine.prepare(signal.rate)?.render_with_side(
-            &mut routed,
-            Pass {
+        let pass = || -> Result<_> {
+            Ok(Pass {
                 params: crate::audio::settings(c, &[])?,
                 bpm: Some(bpm.unwrap_or(120.)),
                 events: if c.midi { events } else { &[] },
                 ..Default::default()
-            },
-            side,
-        )?;
+            })
+        };
+        if sample_check {
+            let mut voice = engine.prepare(signal.rate)?;
+            let file = dir.join("clip.wav");
+            Audio::generate("stereo-noise", 0.2, 44100, 1000., 0.45, 382)?.write(&file)?;
+            voice.set_sample(Audio::read(&file)?)?;
+            let mut audio = signal.clone();
+            voice.render_with_side(&mut audio, pass()?, side.clone())?;
+            audio.write(&dir.join("sample-ref.wav"))?;
+        }
+        engine
+            .prepare(signal.rate)?
+            .render_with_side(&mut routed, pass()?, side)?;
         routed.write(&ports_reference)?;
     }
     measure(signal, &reference, &[])?;

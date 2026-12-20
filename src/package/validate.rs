@@ -71,7 +71,12 @@ fn product(bundle: &Path, job: &mut Value, identity: &Value, editor: bool) -> Re
     let info = verify_vendor(bundle, &name, job["vendor"].as_str().unwrap(), &code)?;
     job["binary"] = json!(exe);
     let exports = if bundle.extension().unwrap() == "component" {
-        let kind = if job["midi"] == true { "aumf" } else { "aufx" };
+        let (category, kind) = match job["kind"].as_str() {
+            Some("instrument") => ("Synths", "aumu"),
+            Some("generator") => ("Generators", "augn"),
+            _ if job["midi"] == true => ("Effects", "aumf"),
+            _ => ("Effects", "aufx"),
+        };
         let component = &info["AudioComponents"][0];
         let factory = format!("MudA{code}AUFactory");
         ensure!(
@@ -81,7 +86,7 @@ fn product(bundle: &Path, job: &mut Value, identity: &Value, editor: bool) -> Re
                 && component["factoryFunction"] == factory,
             "Wrong AU identity or factory"
         );
-        job["target"] = json!(format!("AudioUnit:Effects/{kind},{code},MudA"));
+        job["target"] = json!(format!("AudioUnit:{category}/{kind},{code},MudA"));
         job["version"] = component["version"].clone();
         job["factory"] = json!(factory);
         vec![format!("_{factory}")]
@@ -128,6 +133,8 @@ pub fn validate(
         "vendor",
         "params",
         "midi",
+        "kind",
+        "presets",
         "sidechain",
         "latency_samples",
         "editor_kind",
@@ -144,6 +151,8 @@ pub fn validate(
         ("reference", "reference.wav"),
         ("editor_reference", "editor.wav"),
         ("ports_reference", "ports.wav"),
+        ("sample_reference", "sample-ref.wav"),
+        ("sample_file", "clip.wav"),
         ("offline_reference", "offline.wav"),
         ("capture_input", "capture.wav"),
     ] {

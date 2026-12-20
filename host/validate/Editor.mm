@@ -213,6 +213,17 @@ struct NativeInspector : HostedEditor {
 
 #include "Rehearsal.hpp"
 
+void attachSample(AudioPluginInstance& effect,const var& job) {
+    setenv("MUD_PRIVATE_REHEARSAL","1",1);
+    OffscreenScene scene(effect,job);
+    setenv("MUD_PRIVATE_REHEARSAL","0",1);
+    auto load=scene.command("drop");
+    load.getDynamicObject()->setProperty("path",job["sample_file"]);
+    scene.call(load);
+    until([&]{return scene.state("inspect")["sample"].toString()==job["sample_file"].toString();},
+          "Dropped sample did not load");
+}
+
 struct Inspector : HostedEditor {
     Inspector(AudioPluginInstance& owner, const var& job) : HostedEditor(owner, 900, 560) {
         until([&] { view = findView(panel.contentView); return view != nil; }, "No WKWebView in the packaged editor");

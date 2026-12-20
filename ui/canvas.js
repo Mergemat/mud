@@ -59,7 +59,10 @@ window.MUDCanvas = (n, ctx, target, run, invalidate, reading, signal, uniforms) 
   const touched = new Set();
   const c = {
     width:n.width, height:n.height, x:0, y:0, shift:0, down:0, wheel:0, key:0, time:0, dt:0,
-    rate:0, peak:-144, rms:-144, correlation:0,
+    get clipMs(){return signal().clip?.ms??0;},
+    clipMax:x=>clipRead(x,'high'), clipMin:x=>clipRead(x,'low'), clipRms:x=>clipRead(x,'rms'),
+    clipPeak:x=>Math.max(clipRead(x,'high'),-clipRead(x,'low')),
+    endFrame:0, midiNote:()=>0, rate:0, peak:-144, rms:-144, correlation:0,
     index:(i,size) => i>=0 && i<size ? Math.floor(i) : 0,
     param:MUD.params.findIndex(p=>p.id===n.bind),
     get:i => MUD.values[MUD.params[i].id],
@@ -182,11 +185,18 @@ window.MUDCanvas = (n, ctx, target, run, invalidate, reading, signal, uniforms) 
     el.onkeydown=e=>{c.shift=+e.shiftKey;c.key=e.keyCode;send(n.onKeyDown);c.key=0;};
     window.addEventListener('pagehide',finish);
   }
+  let sourceClip;
+  function clipRead(x, field) {
+    if (!(x>=0 && x<=1)) return 0;
+    sourceClip ??= signal().clip;
+    return sourceClip?.[field][Math.min(2047,Math.floor(x*2048))]??0;
+  }
   const updateSignals=window.MUDSignals(c,n,ctx,signal,reading);
   function tick(time,dt) {
     c.time=time;
     c.dt=dt;
     const {audio,spectrum}=signal();
+    c.endFrame=audio?.endFrame??0;
     c.rate=audio?.rate??spectrum?.rate??0;
     for(const metric of ['peak','rms','correlation']) c[metric]=reading({source:'output',metric})??(metric==='correlation'?0:-144);
     updateSignals();

@@ -31,7 +31,7 @@ declare const Column: typeof Row;
 declare const Box: Layer<Shape & Container & {radius?: number}>;
 declare const Ellipse: Layer<Shape>;
 declare const Path: Layer<Omit<Shape, "endColor"> & {d: string}>;
-declare const Text: Layer<Typography & {text?: string; children?: string}>;
+declare const Text: Layer<Typography & {text?: string; status?: "preset" | "sample"; children?: string}>;
 declare const Value: Layer<Numeric & {bind: Param}>;
 declare const Drag: Layer<Container & {bind: Param}>;
 declare const Knob: typeof Drag;
@@ -39,7 +39,7 @@ declare const Slider: Layer<Container & {bind: Param; orientation?: "horizontal"
 declare const XYPad: Layer<Container & {bindX: Param; bindY: Param}>;
 declare const Select: typeof Drag;
 declare const Toggle: Layer<Container & {bind: Param; label?: string}>;
-type MUDAction = "saveA" | "saveB" | "recallA" | "recallB" | "undo" | "redo";
+type MUDAction = "saveA" | "saveB" | "recallA" | "recallB" | "undo" | "redo" | "presetMenu" | "presetNext" | "presetPrev" | "sampleOpen" | "sampleClear";
 declare const Action: Layer<Container & {action: MUDAction}>;
 declare const Button: Layer<Container & {id?: string} & (
     {action: MUDAction; label?: string; bind?: never; value?: never; onClick?: never} |
@@ -59,12 +59,15 @@ interface Canvas2D {
     readonly live:number; readonly signal:number;
     readonly minDb:number; readonly maxDb:number; readonly minHz:number; readonly maxHz:number;
     readonly strokeWidth:number; readonly attackMs:number; readonly releaseMs:number; readonly smoothOctaves:number;
+    readonly clipMs:number; clipPeak(position:number):number;
+    clipMax(position:number):number; clipMin(position:number):number; clipRms(position:number):number;
+    readonly endFrame:number; midiNote(note:number):number;
     sample(index:number):number; history(column:number,hz:number):number;
     frequency(t:number):number; binHz(index:number):number; intensity(db:number):number;
     band(lowHz:number,highHz:number):number;
     envelope(slot:number,value:number,attackMs:number,releaseMs:number):number;
     hold(slot:number,value:number,ms:number,decayPerSecond:number):number;
-    raster(width:number,height:number):void; pixel(x:number,y:number,v:number):void; blit():void;
+    raster(width:number,height:number):void; pixel(x:number,y:number,v:number):void; blit():void; blitNearest():void;
     fillUnder(left:number,right:number,baseline:number):void;
     useInk():void; useTrack():void; useFill():void;
     readonly width:number; readonly height:number;

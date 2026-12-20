@@ -113,7 +113,74 @@ pub const CONFIG: &str = "mud.toml";
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
+    #[serde(default = "default_vendor")]
     vendor: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind: Option<Kind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    presets: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sample: Option<String>,
+}
+
+fn default_vendor() -> String {
+    DEFAULT_VENDOR.into()
+}
+
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, serde::Deserialize, serde::Serialize, clap::ValueEnum,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    #[default]
+    Effect,
+    Instrument,
+    Generator,
+    Analyzer,
+}
+
+pub fn product(c: &compiler::Compiled) -> Result<(Kind, Option<std::path::PathBuf>)> {
+    if !c.sample
+        && let Some(nodes) = c.scene.as_ref().and_then(|s| s["nodes"].as_array())
+    {
+        ensure!(
+            !nodes.iter().any(|n| n["status"] == "sample"
+                || matches!(n["action"].as_str(), Some("sampleOpen" | "sampleClear"))),
+            "sample controls require sampleAt or sampleDuration in the processor"
+        );
+    }
+    let Some(path) = c.entry.as_deref().map(|p| p.with_file_name(CONFIG)) else {
+        return Ok((Kind::Effect, None));
+    };
+    if !exists(&path, false)? {
+        return Ok((Kind::Effect, None));
+    }
+    let cfg = read_config(&path)?;
+    ensure!(
+        cfg.sample.is_none() || c.sample,
+        "bundled sample requires sampleAt or sampleDuration"
+    );
+    let role = cfg.kind.unwrap_or_default();
+    ensure!(
+        !matches!(role, Kind::Instrument | Kind::Generator) || !c.sidechain,
+        "output-only plugins cannot have sidechain inputs"
+    );
+    ensure!(
+        role != Kind::Generator || !c.midi,
+        "use kind = \"instrument\" for a MIDI-driven generator"
+    );
+    let bank = cfg
+        .presets
+        .map(|name| -> Result<_> {
+            ensure!(
+                Path::new(&name).file_name().and_then(|s| s.to_str()) == Some(name.as_str())
+                    && name.ends_with(".json"),
+                "presets must name a JSON file beside mud.toml"
+            );
+            Ok(path.with_file_name(name))
+        })
+        .transpose()?;
+    Ok((role, bank))
 }
 
 // The display name travels through JUCE, CMake, the AU "vendor: name"
@@ -200,6 +267,7 @@ pub fn init(
     name: Option<&str>,
     code: Option<&str>,
     vendor: Option<&str>,
+    kind: Option<Kind>,
 ) -> Result<Value> {
     ensure!(!dir.as_os_str().is_empty(), "provide a project directory");
     ensure!(dir.to_str().is_some(), "use a UTF-8 directory name");
@@ -278,6 +346,10 @@ pub fn init(
     let config = if exists(&config_path, false)? {
         let existing = read_config(&config_path)?;
         ensure!(
+            kind.is_none_or(|k| k == existing.kind.unwrap_or_default()),
+            "edit kind in mud.toml to change the plugin role"
+        );
+        ensure!(
             vendor.is_none_or(|v| v == existing.vendor),
             "{} already exists. Edit its vendor field to change the creator.",
             config_path.display()
@@ -288,14 +360,44 @@ pub fn init(
         validate_vendor(vendor)?;
         Config {
             vendor: vendor.to_owned(),
+            kind,
+            presets: None,
+            sample: None,
         }
+    };
+    let role = config.kind.unwrap_or_default();
+    let body = if let Some(body) = body {
+        let dsp = match role {
+            Kind::Instrument => Some(include_str!("../ui/Instrument.inc")),
+            Kind::Generator => {
+                Some("    process { output = sin(tau * phasor(220Hz)) * 0.1 * amount; }")
+            }
+            _ => None,
+        };
+        Some(if let Some(dsp) = dsp {
+            format!(
+                "plugin {plugin} \"{id}\" {{\n    view \"View.mudx\";\n    param amount: Float = 0.7 in 0..1 smooth 15ms;\n{}\n}}\n",
+                dsp.trim_end()
+            )
+        } else {
+            body
+        })
+    } else {
+        None
     };
     let manifest_text = toml::to_string(&config)?;
     let mut kept = vec![];
     let mut create = vec![];
     if let Some(body) = body.as_deref() {
         create.push((file.as_str(), body));
-        create.push(("View.mudx", include_str!("../ui/View.mudx")));
+        create.push((
+            "View.mudx",
+            if role == Kind::Instrument {
+                include_str!("../ui/Instrument.mudx")
+            } else {
+                include_str!("../ui/View.mudx")
+            },
+        ));
     } else {
         kept.push(file.as_str());
         if exists(&dir.join("View.mudx"), false)? {
@@ -327,10 +429,15 @@ pub fn init(
         tmp.persist_noclobber(&path)
             .with_context(|| format!("creating {}", path.display()))?;
     }
-    let next = if dir == Path::new(".") {
-        format!("mud audition {file}")
+    let demo = if role == Kind::Instrument {
+        format!("mud render {file} --signal silence --at 0:@note60=100 --at 1:@note60=0")
     } else {
-        format!("cd {} && mud audition {file}", shell_path(dir))
+        format!("mud audition {file}")
+    };
+    let next = if dir == Path::new(".") {
+        demo
+    } else {
+        format!("cd {} && {demo}", shell_path(dir))
     };
     let created: Vec<_> = create.iter().map(|(path, _)| *path).collect();
     Ok(
@@ -351,4 +458,114 @@ fn shell_path(dir: &Path) -> String {
     } else {
         format!("'{prefix}{}'", path.replace('\'', "'\\''"))
     }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Preset {
+    pub name: String,
+    pub set: std::collections::BTreeMap<String, f32>,
+}
+
+pub fn presets(c: &compiler::Compiled) -> Result<Vec<Preset>> {
+    let Some(path) = product(c)?.1 else {
+        return Ok(vec![]);
+    };
+    ensure!(
+        fs::metadata(&path)?.len() <= 1024 * 1024,
+        "preset bank must be 1 MiB or smaller"
+    );
+    let mut bank: Vec<Preset> =
+        serde_json::from_slice(&fs::read(&path)?).with_context(|| path.display().to_string())?;
+    ensure!(
+        (1..=256).contains(&bank.len()),
+        "expected 1..256 factory presets"
+    );
+    let mut names = std::collections::HashSet::from(["default".to_owned()]);
+    for p in &mut bank {
+        ensure!(
+            !p.name.trim().is_empty()
+                && p.name.len() <= 64
+                && p.name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || " -_()".contains(c))
+                && names.insert(p.name.to_lowercase()),
+            "invalid or duplicate preset name {}",
+            p.name
+        );
+        ensure!(!p.set.is_empty(), "{} has no settings", p.name);
+        let values = crate::audio::settings(
+            c,
+            &p.set
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>(),
+        )
+        .with_context(|| format!("preset {}", p.name))?;
+        p.set = c
+            .params
+            .iter()
+            .zip(values)
+            .map(|(param, value)| (param.id.clone(), value))
+            .collect();
+    }
+    Ok(bank)
+}
+
+pub fn factory(c: &compiler::Compiled) -> Result<Option<(String, crate::audio::Audio)>> {
+    if !c.sample {
+        return Ok(None);
+    }
+    let Some(path) = c.entry.as_deref().map(|p| p.with_file_name(CONFIG)) else {
+        return Ok(None);
+    };
+    if !exists(&path, false)? {
+        return Ok(None);
+    }
+    let Some(name) = read_config(&path)?.sample else {
+        return Ok(None);
+    };
+    ensure!(
+        Path::new(&name).file_name().and_then(|s| s.to_str()) == Some(name.as_str())
+            && name.ends_with(".wav"),
+        "sample must name a WAV beside mud.toml"
+    );
+    let file = path.with_file_name(&name);
+    let audio = crate::audio::Audio::read(&file)?;
+    ensure!(
+        audio.frames() <= 524288,
+        "bundled samples are limited to 524288 frames. Load longer recordings in the editor"
+    );
+    Ok(Some((name, audio)))
+}
+
+// One native/CLI/WASM definition. The generated header owns the PCM, so
+// opening a project on another machine never needs the original source tree.
+pub fn kernel(c: &compiler::Compiled) -> Result<std::borrow::Cow<'_, str>> {
+    use std::fmt::Write;
+    let Some((_, audio)) = factory(c)? else {
+        return Ok((&c.header).into());
+    };
+    let mut data = format!(
+        "#pragma once\n#define MUD_FACTORY_SAMPLE 1\nnamespace mud {{\ninline constexpr int factoryRate={},factoryFrames={};\n",
+        audio.rate,
+        audio.frames()
+    );
+    for (key, ch) in [("Left", &audio.left), ("Right", &audio.right)] {
+        if key == "Right" && audio.left == audio.right {
+            data.push_str("inline constexpr const float* factoryRight=factoryLeft;\n");
+            continue;
+        }
+        writeln!(data, "inline constexpr float factory{key}[]={{")?;
+        for block in ch.chunks(32) {
+            for sample in block {
+                write!(data, "{sample:e}f,")?;
+            }
+            data.push('\n');
+        }
+        data.push_str("};\n");
+    }
+    data.push_str("}\n");
+    data.push_str(&c.header);
+    Ok(data.into())
 }

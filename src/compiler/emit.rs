@@ -35,6 +35,13 @@ fn var(v: Value) -> String {
         Slot::Input => "in".into(),
         Slot::Other => "other".into(),
         Slot::Side(other) => format!("aux({},frame)", if other { "1-c" } else { "c" }),
+        Slot::Voice(i, vel) => {
+            if vel {
+                format!("notes.slots[{i}].velocity")
+            } else {
+                format!("float(notes.slots[{i}].key)")
+            }
+        }
         Slot::Midi(i) => format!("midi[{i}]"),
         Slot::Channel => "float(c)".into(),
         Slot::Param(i) => format!("p{i}"),
@@ -119,10 +126,20 @@ fn expression(op: &Op, program: &Program) -> String {
             let channel = if hz.rate == Rate::Channel { "c" } else { "0" };
             format!("phase(ph{i}[{channel}], {})", var(*hz))
         }
+        Op::Math("pitchHz", a) => format!(
+            "tracker[c].push({}, {}, {})",
+            guarded(a[0]),
+            guarded(a[1]),
+            guarded(a[2])
+        ),
+        Op::Math("pitchConfidence", _) => "tracker[c].confidence".into(),
+        Op::Math("sampleDuration", _) => "sampleDurationMs".into(),
+        Op::Math("sampleAt", args) => format!("sampleAt(c, {})", guarded(args[0])),
         Op::Math(name, args) => {
             let arg = args.iter().copied().map(var).collect::<Vec<_>>();
             let a = &arg[0];
             match *name {
+                "nearestNote" => format!("nearestNote({})", arg.join(", ")),
                 "fract" => format!("{a} - std::floor({a})"),
                 "gain" => format!("std::pow(10.0f, {a} * 0.05f)"),
                 "select" => format!("{a} ? {} : {}", arg[1], arg[2]),
@@ -397,6 +414,10 @@ pub(super) fn kernel(p: &Program) -> String {
     let linked = linked::eligible(p);
     let mut out = String::with_capacity(PRELUDE.len() + 4000 + p.body.len() * 100);
     let dynamic = p.dynamic();
+    let has_sample = p.uses_sample();
+    if has_sample {
+        out.push_str("#define MUD_SAMPLE_INPUT 1\n");
+    }
     if p.sidechain {
         out.push_str("#define MUD_AUX_INPUT 1\n");
     }
@@ -417,8 +438,26 @@ pub(super) fn kernel(p: &Program) -> String {
     if !p.published.is_empty() {
         writeln!(out,"    float published[{}] {{}};\npublic:\n    float observation(int i) const noexcept {{ return published[i]; }}\nprivate:",p.published.len()).unwrap();
     }
+    let pitch = p
+        .body
+        .iter()
+        .any(|i| matches!(i, Inst::Def(_, Op::Math("pitchHz", _))));
+    if pitch {
+        out.push_str(include_str!("pitch.inc"));
+    }
+    if p.body
+        .iter()
+        .chain(p.functions.iter().flat_map(|f| &f.body))
+        .any(|i| matches!(i, Inst::Def(_, Op::Math("nearestNote", _))))
+    {
+        out.push_str(include_str!("notes.inc"));
+    }
     inference::emit(&mut out, p);
-    if p.midi || p.sidechain {
+    if p.voices > 0 {
+        writeln!(out, "#define MUD_VOICE_COUNT {}\npublic:", p.voices).unwrap();
+        out.push_str(include_str!("voices.inc"));
+    }
+    if p.midi || p.sidechain || has_sample {
         out.push_str(include_str!("inputs.inc"));
     }
     for (i, param) in p.params.iter().enumerate() {
@@ -528,6 +567,9 @@ pub(super) fn kernel(p: &Program) -> String {
         .unwrap();
     }
     out.push_str("        reset();\n        ready = true;\n    }\n    void reset() noexcept {\n        faults = 0;\n");
+    if pitch {
+        out.push_str("        for (auto& t:tracker) t.reset(sampleRate);\n");
+    }
     for (i, param) in p.params.iter().enumerate() {
         if param.smooth_ms > 0.0 {
             writeln!(
@@ -540,6 +582,9 @@ pub(super) fn kernel(p: &Program) -> String {
     }
     if p.hidden > 0 {
         out.push_str("        std::memset(hidden, 0, sizeof(hidden));\n");
+    }
+    if p.voices > 0 {
+        out.push_str("        notes = {};\n");
     }
     if p.midi {
         out.push_str("        std::memset(midi, 0, sizeof(midi));\n");
@@ -618,6 +663,12 @@ pub(super) fn kernel(p: &Program) -> String {
     }
     if p.sidechain {
         out.push_str("#undef MUD_AUX_INPUT\n");
+    }
+    if has_sample {
+        out.push_str("#undef MUD_SAMPLE_INPUT\n");
+    }
+    if p.voices > 0 {
+        out.push_str("#undef MUD_VOICE_COUNT\n");
     }
     if p.midi {
         out.push_str("#undef MUD_MIDI_INPUT\n");

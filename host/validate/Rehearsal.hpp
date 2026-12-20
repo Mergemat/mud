@@ -69,6 +69,7 @@ void rehearse(AudioPluginInstance& effect, const var& job, DynamicObject& result
         set.getDynamicObject()->setProperty("value", (*settings)[i]);
         scene.call(set);
     }
+    MidiBuffer notes;
     Array<var> trace;
     int frame = 0, event = 0, position = 0;
     auto tick = scene.command("tick");
@@ -81,7 +82,11 @@ void rehearse(AudioPluginInstance& effect, const var& job, DynamicObject& result
             bool edited = false;
             while (event < events->size() && int((*events)[event]["sample"]) == position) {
                 const auto& e = (*events)[event++];
-                if (e["type"] == "expect") {
+                if (e["type"]=="note") {
+                    int key=e["key"], velocity=e["velocity"];
+                    require(effect.acceptsMidi() && key>=0 && key<128 && velocity>=0 && velocity<128,"Invalid MIDI action");
+                    notes.addEvent(velocity ? MidiMessage::noteOn(1,key,uint8(velocity)) : MidiMessage::noteOff(1,key),0);
+                } else if (e["type"] == "expect") {
                     const auto id = e["id"].toString();
                     const auto values = scene.state();
                     const double actual = values[Identifier(id)];
@@ -120,6 +125,15 @@ void rehearse(AudioPluginInstance& effect, const var& job, DynamicObject& result
             if (frame < count) next = std::min(next, nextFrame());
             if (event < events->size()) next = std::min(next, int((*events)[event]["sample"]));
             require(next > position, "Invalid native event order");
+            if (!notes.isEmpty()) {
+                const int n=std::min(block,next-position);
+                float silent[2][block]{};
+                float* lanes[]={audio.getWritePointer(0,position),audio.getWritePointer(1,position),silent[0],silent[1]};
+                Buffer slice(lanes,std::max(2,effect.getTotalNumInputChannels()),n);
+                effect.processBlock(slice,notes);
+                notes.clear();
+                position+=n;
+            }
             renderRange(effect, audio, position, next);
             position = next;
         }

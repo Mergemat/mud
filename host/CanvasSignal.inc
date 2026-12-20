@@ -132,6 +132,11 @@ public:
         if (pixels && x>=0 && y>=0 && x<pixels->width && y<pixels->height)
             pixels->setPixelColour(int(x),int(y),palette[size_t(unit(value)*255+.5f)]);
     }
+    void blitNearest() {
+        Graphics::ScopedSaveState save(*graphics);
+        graphics->setImageResamplingQuality(Graphics::lowResamplingQuality);
+        blit();
+    }
     void blit() {
         if (!pixels) return;
         pixels.reset();

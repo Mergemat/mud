@@ -74,6 +74,9 @@ enum Action {
         /// Four-character host ID for a new effect. Existing IDs stay fixed
         #[arg(long)]
         code: Option<String>,
+        /// Plugin role and host I/O (default effect)
+        #[arg(long, value_enum)]
+        kind: Option<project::Kind>,
         /// Creator shown by plugin browsers. Stored in mud.toml
         #[arg(long)]
         vendor: Option<String>,
@@ -450,6 +453,9 @@ impl Source {
 #[derive(Args)]
 struct Render {
     file: PathBuf,
+    /// Attach a WAV for sampleAt and sampleDuration independently of the input bus
+    #[arg(long)]
+    sample: Option<PathBuf>,
     /// Apply the plugin's host bounce settings, including offline menu automation
     #[arg(long)]
     offline: bool,
@@ -573,6 +579,10 @@ fn render(r: &Render, review: bool, display: &protocol::Display) -> Result<Value
     let dry = review.then(|| audio.clone());
     let engine = Engine::load(&c)?;
     let mut k = engine.prepare(audio.rate)?;
+    if let Some(sample) = &r.sample {
+        protect(sample, out)?;
+        k.set_sample(Audio::read(sample)?)?;
+    }
     let side = r
         .sidechain
         .as_deref()
@@ -743,7 +753,14 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             name,
             code,
             vendor,
-        } => project::init(dir, name.as_deref(), code.as_deref(), vendor.as_deref())?,
+            kind,
+        } => project::init(
+            dir,
+            name.as_deref(),
+            code.as_deref(),
+            vendor.as_deref(),
+            *kind,
+        )?,
         New {
             file,
             code,
@@ -766,7 +783,10 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
         }
         Check { file, others } if others.is_empty() => {
             project::vendor(file)?;
-            checked(&compiler::compile(file)?)
+            let program = compiler::compile(file)?;
+            project::presets(&program)?;
+            project::factory(&program)?;
+            checked(&program)
         }
         Check { file, others } => {
             let paths = std::iter::once(file).chain(others);

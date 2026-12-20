@@ -326,6 +326,7 @@ pub fn build(gen_dir: &Path, name: &str, code: &str, out: &Path) -> Result<()> {
         ),
         format!("-DMUD_SHADER={}", u8::from(shader)),
         format!("-DMUD_MIDI={}", u8::from(meta["midi"] == true)),
+        format!("-DMUD_KIND={}", meta["kind"].as_str().unwrap_or("effect")),
         format!("-DMUD_NAME={name}"),
         format!("-DMUD_CODE={code}"),
         format!("-DMUD_VENDOR:STRING={vendor}"),

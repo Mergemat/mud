@@ -12,11 +12,20 @@ use std::{
 
 pub fn metadata(c: &Compiled, vendor: &str) -> Result<Value> {
     let mut data = serde_json::to_value(c)?;
+    let bank = crate::project::presets(c)?;
+    if !bank.is_empty() {
+        data["presets"] = json!(bank);
+    }
+    data["kind"] = json!(crate::project::product(c)?.0);
     data["vendor"] = json!(vendor);
     data["editor_kind"] = json!(if c.scene.is_some() { "native" } else { "html" });
     data["param_count"] = json!(c.params.len());
     data["symbol_count"] = json!(c.symbols.as_array().unwrap().len());
-    data["kernel_hash"] = json!(blake3::hash(c.header.as_bytes()).to_hex().as_str());
+    data["kernel_hash"] = json!(
+        blake3::hash(crate::project::kernel(c)?.as_bytes())
+            .to_hex()
+            .as_str()
+    );
     Ok(data)
 }
 pub fn graph(c: &Compiled) -> Value {

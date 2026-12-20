@@ -44,6 +44,7 @@ public:
         setTitle(String::fromUTF8(parameters[i].label));
         setDescription(parameters[i].id);
         setWantsKeyboardFocus(true);
+        setMouseClickGrabsKeyboardFocus(false);
         setMouseCursor(mode == Mode::menu ? MouseCursor::PointingHandCursor :
                        paired < parameterCount ? MouseCursor::CrosshairCursor :
                        mode == Mode::horizontal ? MouseCursor::LeftRightResizeCursor :
@@ -302,6 +303,7 @@ public:
             action == "saveA" ? "Save A" : action == "saveB" ? "Save B" :
             action == "recallA" ? "Recall A" : action == "recallB" ? "Recall B" :
             action == "undo" ? "Undo" : "Redo";
+        setMouseClickGrabsKeyboardFocus(false);
         setTitle(node.getProperty("label", title).toString());
         if (toggle) setDescription(parameters[index].id);
         sync();
@@ -361,7 +363,7 @@ struct SceneNode {
           ink(sceneColour(n["color"], Colours::white)), stroke(sceneColour(n["stroke"])),
           thickness(n.getProperty("strokeWidth", 1.f)),
           source(n["source"].toString()), metric(n["metric"].toString()),
-          channel(n["channel"].toString()), text(n["text"].toString()),
+          channel(n["channel"].toString()), text(n["text"].toString()), status(n["status"].toString()),
           decimals(n.getProperty("decimals", 1)), tapIndex(n["tapIndex"]) {
         const auto id = n["bind"].toString();
         for (size_t i = 0; i < parameterCount; ++i)
@@ -413,6 +415,13 @@ struct SceneNode {
     }
 
     String label(Processor& processor, const AnalysisFrame* frame) const {
+        if (status == "preset") return processor.presetLabel();
+#ifdef MUD_HAS_SAMPLE
+        if (status == "sample") {
+            const auto label = processor.samples.description();
+            return label.isEmpty() ? text : label;
+        }
+#endif
         if (type == "Text") return text;
         float value = 0;
         if (type == "Value") {
@@ -460,7 +469,7 @@ struct SceneNode {
     Rectangle<float> bounds;
     Colour fill, end, ink, stroke;
     float thickness;
-    String source, metric, channel, text, suffix;
+    String source, metric, channel, text, status, suffix;
     int decimals, tapIndex;
     float previousTap = 0;
     size_t index = parameterCount;
@@ -499,11 +508,99 @@ private:
     std::function<String()> value;
 };
 
-class Editor final : public AudioProcessorEditor, private Timer {
+class Editor final : public AudioProcessorEditor, private Timer
+#ifdef MUD_HAS_SAMPLE
+    , public FileDragAndDropTarget
+#endif
+{
+    std::unique_ptr<FileChooser> chooser;
+    using SafeEditor = Component::SafePointer<Editor>;
+    String lastPreset, lastSample;
+    bool tracksPrograms=false, tracksSample=false;
+
+    void pickProgram(int index) {
+        source.setCurrentProgram(index);
+        source.updateHostDisplay(AudioProcessor::ChangeDetails{}.withProgramChanged(true));
+        repaint();
+    }
+    void presetFile(bool save) {
+        auto folder=File::getSpecialLocation(File::userApplicationDataDirectory)
+            .getChildFile("MUD").getChildFile("Presets").getChildFile(source.getName());
+        if (save) folder.createDirectory();
+        chooser=std::make_unique<FileChooser>(save ? "Save preset" : "Open preset",folder,"*.mudpreset");
+        chooser->launchAsync(FileBrowserComponent::canSelectFiles | (save ?
+                FileBrowserComponent::saveMode | FileBrowserComponent::warnAboutOverwriting :
+                FileBrowserComponent::openMode), [safe=SafeEditor(this),save](const FileChooser& fc) {
+            if (!safe || fc.getResult()==File{}) return;
+            const auto file=fc.getResult().withFileExtension("mudpreset");
+            auto& p=safe->source;
+            bool ok=false;
+            if (save) {
+                MemoryBlock data;
+                p.getStateInformation(data);
+                ok=file.replaceWithData(data.getData(),data.getSize());
+            } else if (file.getSize()>0 && file.getSize()<=16*1024*1024) {
+                MemoryBlock data;
+                if (file.loadFileAsData(data)) {
+                    const auto before=p.restores.load();
+                    p.setStateInformation(data.getData(),int(data.getSize()));
+                    ok=p.restores.load()!=before;
+                }
+            }
+            if (ok) {
+                p.userPreset(file.getFileNameWithoutExtension());
+                p.updateHostDisplay(AudioProcessor::ChangeDetails{}.withNonParameterStateChanged(true));
+                safe->repaint();
+            } else AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon,
+                "Preset error", "Could not "+String(save ? "save " : "open ")+file.getFileName());
+        });
+    }
+    void presetAction(const String& action) {
+        const int count=source.getNumPrograms();
+        if (action!="presetMenu") {
+            pickProgram((source.getCurrentProgram() + (action=="presetNext" ? 1 : count-1)) % count);
+            return;
+        }
+        PopupMenu menu;
+        for (int i=0;i<count;++i)
+            menu.addItem(i+1,source.getProgramName(i),true,source.presetLabel()==source.getProgramName(i));
+        menu.addSeparator();
+        menu.addItem(count+1,"Open preset...");
+        menu.addItem(count+2,"Save preset as...");
+        menu.showMenuAsync(PopupMenu::Options().withParentComponent(this),[safe=SafeEditor(this),count](int id) {
+            if (!safe || !id) return;
+            if (id<=count) safe->pickProgram(id-1);
+            else safe->presetFile(id==count+2);
+        });
+    }
+#ifdef MUD_HAS_SAMPLE
+    void openSample(const String& path) {
+        source.samples.open(path,[safe=SafeEditor(this)] {
+            if (safe) {
+                safe->source.updateHostDisplay(AudioProcessor::ChangeDetails{}.withNonParameterStateChanged(true));
+                safe->repaint();
+            }
+        });
+    }
+    bool isInterestedInFileDrag(const StringArray& paths) override {
+        return paths.size()==1 && File(paths[0]).hasFileExtension("wav;aiff;aif");
+    }
+    void filesDropped(const StringArray& paths,int,int) override {
+        if (isInterestedInFileDrag(paths)) openSample(paths[0]);
+    }
+    void chooseSample() {
+        chooser=std::make_unique<FileChooser>("Load sample",File{},"*.wav;*.aif;*.aiff");
+        chooser->launchAsync(FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
+            [safe=SafeEditor(this)](const FileChooser& fc) {
+                if (safe && fc.getResult()!=File{}) safe->openSample(fc.getResult().getFullPathName());
+            });
+    }
+#endif
 public:
     explicit Editor(Processor& p) : AudioProcessorEditor(p), source(p) {
         const auto scene = JSON::parse(String::fromUTF8(editorScene));
         setComponentID("mud-native");
+        setMouseClickGrabsKeyboardFocus(false);
         setTitle(p.getName());
         setFocusContainerType(FocusContainerType::keyboardFocusContainer);
         width = scene["width"];
@@ -516,6 +613,8 @@ public:
             layers.reserve(size_t(nodes->size()));
             for (const auto& n : *nodes) {
                 auto& node = layers.emplace_back(n);
+                tracksPrograms |= node.status=="preset";
+                tracksSample |= node.status=="sample";
                 if (node.type == "Shader")
                     cadence = std::max(cadence, int(n.getProperty("fps", 30)));
 #ifdef MUD_CANVAS
@@ -557,11 +656,17 @@ public:
                     attach(x, Mode::horizontal, y);
                     attach(y, Mode::vertical, parameterCount, false);
                 } else if (node.type == "Action" || node.type == "Button" || node.type == "Toggle") {
-                    if (!historyEnabled && n.hasProperty("action")) {
+                    const auto action=n["action"].toString();
+                    if (!historyEnabled && n.hasProperty("action") && !action.startsWith("preset") && !action.startsWith("sample")) {
                         actions.enableHistory();
                         historyEnabled = true;
                     }
                     auto button = std::make_unique<SceneButton>(source, actions, n, node.index, node.bounds);
+                    if (action.startsWith("preset")) button->onClick=[this,action]{presetAction(action);};
+#ifdef MUD_HAS_SAMPLE
+                    if (action=="sampleOpen") button->onClick=[this]{chooseSample();};
+                    if (action=="sampleClear") button->onClick=[this]{openSample({});};
+#endif
 #ifdef MUD_CANVAS
                     if (n.hasProperty("onClick")) {
                         // Share the compiled callback state without adding an
@@ -608,13 +713,23 @@ public:
             for (const auto& i : *indices)
                 if (size_t(int(i)) < parameterCount) watched[size_t(int(i))] = true;
 #endif
-        if (cadence > 0) startTimerHz(std::max(30, cadence));
-        else if (taps || !plotBounds.isEmpty() || std::any_of(watched.begin(), watched.end(), [](bool b) { return b; }))
-            startTimer(34);
+        // A GUI timer and a display refresh have independent phases. Drive
+        // moving scenes from the display, keeping a watchdog for host peers
+        // which never deliver a vblank notification.
+        if (!rehearsing && (cadence > 0 || taps || !plotBounds.isEmpty() || bool(scene["canvasNotes"]))) {
+            refresh = VBlankAttachment(this,[this] {
+                lastRefresh=Time::getMillisecondCounterHiRes();
+                advanceScene();
+            });
+            startTimer(16);
+        }
+        else if (!rehearsing && (tracksSample || tracksPrograms || std::any_of(watched.begin(), watched.end(), [](bool b) { return b; })))
+            startTimer(16);
     }
 
     ~Editor() override {
         stopTimer();
+        refresh=VBlankAttachment{};
         listen(false);
     }
     void visibilityChanged() override { listen(presented(*this)); }
@@ -652,7 +767,10 @@ public:
 #ifdef MUD_CANVAS
         size_t index=0;
         for (auto& layer: layers) {
-            if (layer.type=="Canvas") canvases[index++]->render(g);
+            if (layer.type=="Canvas") {
+                auto& canvas=canvases[index++];
+                if (g.clipRegionIntersects(layer.bounds.getSmallestIntegerContainer())) canvas->render(g);
+            }
             else layer.draw(g,source,frame,uniforms);
         }
 #else
@@ -698,8 +816,11 @@ private:
         repaint();
     }
 
+    VBlankAttachment refresh;
+    double lastRefresh = -100.;
+    unsigned lastNoteRevision=0;
     void timerCallback() override {
-        if (!rehearsing) advanceScene();
+        if (!rehearsing && Time::getMillisecondCounterHiRes()-lastRefresh>45.) advanceScene();
     }
     void advanceScene([[maybe_unused]] bool runFrame = true) {
         listen(presented(*this));
@@ -712,6 +833,22 @@ private:
                     handler->notifyAccessibilityEvent(AccessibilityEvent::valueChanged);
         }
         bool changed = previous != now;
+#ifdef MUD_MIDI
+        const auto currentNotes=source.noteRevision.load(std::memory_order_acquire);
+        changed |= std::exchange(lastNoteRevision,currentNotes)!=currentNotes;
+#endif
+        if (tracksPrograms) {
+            auto label=source.presetLabel();
+            changed |= label!=lastPreset;
+            lastPreset=std::move(label);
+        }
+#ifdef MUD_HAS_SAMPLE
+        if (tracksSample) {
+            auto label=source.samples.description();
+            changed |= label!=lastSample;
+            lastSample=std::move(label);
+        }
+#endif
         if (changed) for (auto& button : buttons) button->sync();
         bool plotsChanged = manual && manual->update(source.spectrum, rehearsalTime * 1000.);
         if (analysis && analysis->poll()) {

@@ -170,9 +170,10 @@ for details.
 **Auxiliary inputs.** Sample processors reading `sidechain` or `otherSidechain`
 declare a second input bus. An unconnected bus reads as zero. MIDI note
 velocity and controller values are zero initially, with a shared value per
-number across channels. `midiNote(60)` and `midiCC(1)` enable a MIDI effect
-(AU type `aumf`) and use host event positions. See [Inputs](../guide/language.md#inputs).
-These are effect inputs. The web preview uses zero for external inputs.
+number across channels. `midiNote(60)` and `midiCC(1)` enable MIDI input
+and use host event positions. The manifest selects the host role independently.
+See [Inputs](../guide/language.md#inputs) and [Sample files](../guide/language.md#sample-files).
+The web preview uses zero for external inputs.
 
 **Timing.** `beat` is a quarter note in milliseconds. `bpm` is a scalar.
 `hasTempo` distinguishes supplied tempo from the 120 BPM fallback.

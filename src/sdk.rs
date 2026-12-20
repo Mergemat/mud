@@ -42,6 +42,8 @@ pub const VALIDATE: Files = files!(
 pub const PORTABLE: Files = files!(
     "host/portable/CMakeLists.txt",
     "host/MUDHost.cpp",
+    "host/PluginKind.cmake",
+    "host/SampleSlot.hpp",
     "host/NativeEditor.hpp",
     "host/NativeActions.hpp",
     "host/NativeAnalysis.hpp",
@@ -62,6 +64,8 @@ const HOST: Files = files!(
     "host/ShaderData.hpp",
     "host/CMakeLists.txt",
     "host/MUDHost.cpp",
+    "host/PluginKind.cmake",
+    "host/SampleSlot.hpp",
     "host/Scope.hpp",
     "host/NativeEditor.hpp",
     "host/NativeRehearsal.hpp",
