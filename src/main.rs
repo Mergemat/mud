@@ -1285,7 +1285,7 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
                 _ => vec!["VST3", "standalone"],
             };
             json!({"version":env!("CARGO_PKG_VERSION"),"arch":std::env::consts::ARCH,
-                "native":std::process::Command::new("clang++").arg("--version").output().is_ok_and(|o|o.status.success()),
+                "native":native::ready(),
                 "plugin_deps":toolchain::ready(&tools),
                 "lsp":true,"editor":"native MUDX, optional HTML (WebKit on macOS)","audio":"mono or stereo WAV, 8–192 kHz","formats":formats})
         }

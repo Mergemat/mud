@@ -691,6 +691,7 @@ dependencies = [
  "blake3",
  "clap",
  "ebur128",
+ "find-msvc-tools",
  "getrandom",
  "hound",
  "libloading",

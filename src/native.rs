@@ -120,22 +120,45 @@ pub fn cache_dir() -> Result<PathBuf> {
     }))
 }
 
-fn cc() -> String {
-    env::var("MUD_CXX").unwrap_or_else(|_| "clang++".into())
+fn compiler() -> Result<Command> {
+    if let Some(tool) = env::var_os("MUD_CXX") {
+        return Ok(Command::new(tool));
+    }
+    #[cfg(windows)]
+    {
+        find_msvc_tools::find(env::consts::ARCH, "cl.exe")
+            .context("Install Visual Studio C++ build tools and the Windows SDK or set MUD_CXX")
+    }
+    #[cfg(not(windows))]
+    Ok(Command::new("clang++"))
 }
 
-fn toolchain() -> &'static str {
+fn msvc(cmd: &Command) -> bool {
+    cfg!(windows)
+        && Path::new(cmd.get_program())
+            .file_stem()
+            .is_some_and(|s| s.eq_ignore_ascii_case("cl") || s.eq_ignore_ascii_case("clang-cl"))
+}
+
+pub fn ready() -> bool {
+    compiler().is_ok_and(|mut cmd| {
+        let flag = if msvc(&cmd) { "/?" } else { "--version" };
+        cmd.arg(flag).output().is_ok_and(|o| o.status.success())
+    })
+}
+
+fn toolchain(cmd: &Command) -> &'static str {
     static ID: OnceLock<String> = OnceLock::new();
     ID.get_or_init(|| {
         // Avoid a subprocess on cache hits. Fingerprint the selected compiler and SDK.
-        let tool = cc();
+        let tool = cmd.get_program();
         let path = env::split_paths(&env::var_os("PATH").unwrap_or_default())
-            .map(|dir| dir.join(&tool))
+            .map(|dir| dir.join(tool))
             .find(|p| p.is_file())
-            .unwrap_or_else(|| PathBuf::from(&tool));
+            .unwrap_or_else(|| PathBuf::from(tool));
         let stamp = |p: &Path| fs::metadata(p).ok().and_then(|m| m.modified().ok());
         format!(
-            "{} {} {tool} {:?} {:?} {:?} {:?} {:?}",
+            "{} {} {tool:?} {:?} {:?} {:?} {:?} {:?}",
             env::consts::OS,
             env::consts::ARCH,
             path,
@@ -154,7 +177,23 @@ impl Engine {
         let start = Instant::now();
         let mut key = blake3::Hasher::new();
         let kernel = crate::project::kernel(program)?;
-        for v in [toolchain(), &FLAGS.join(" "), SHIM, &kernel] {
+        let mut cmd = compiler()?;
+        let flags: &[&str] = if msvc(&cmd) {
+            &[
+                "/nologo",
+                "/std:c++17",
+                "/utf-8",
+                "/EHsc",
+                "/O2",
+                "/MD",
+                "/DNDEBUG",
+                "/bigobj",
+                "/LD",
+            ]
+        } else {
+            FLAGS
+        };
+        for v in [toolchain(&cmd), &flags.join(" "), SHIM, &kernel] {
             key.update(v.as_bytes()).update(&[0]);
         }
         let hash = key.finalize().to_hex().to_string();
@@ -173,25 +212,27 @@ impl Engine {
             let lib = tmp
                 .path()
                 .join(format!("native.{}", env::consts::DLL_EXTENSION));
-            let link: &[&str] = if cfg!(target_os = "macos") {
-                &["-dynamiclib"]
-            } else if cfg!(windows) {
-                &["-shared"]
+            cmd.current_dir(tmp.path()).args(flags);
+            if msvc(&cmd) {
+                cmd.args(["native.cpp", "/Fe:native.dll"]);
             } else {
-                &["-shared", "-fPIC"]
-            };
-            let out = Command::new(cc())
-                .current_dir(tmp.path())
-                .args(FLAGS)
-                .args(link)
-                .arg("native.cpp")
-                .arg("-o")
-                .arg(&lib)
+                if cfg!(target_os = "macos") {
+                    cmd.arg("-dynamiclib");
+                } else {
+                    cmd.arg("-shared");
+                    if !cfg!(windows) {
+                        cmd.arg("-fPIC");
+                    }
+                }
+                cmd.arg("native.cpp").arg("-o").arg(&lib);
+            }
+            let out = cmd
                 .output()
-                .context("MUD needs clang++ for native rendering. Install LLVM or set MUD_CXX")?;
+                .context("Cannot run the native C++ compiler. Check MUD_CXX")?;
             if !out.status.success() {
                 bail!(
-                    "kernel compilation failed\n{}",
+                    "kernel compilation failed\n{}{}",
+                    String::from_utf8_lossy(&out.stdout),
                     String::from_utf8_lossy(&out.stderr)
                 );
             }

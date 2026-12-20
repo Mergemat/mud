@@ -20,7 +20,7 @@ Use native MUDX and WGSL. Windows and Linux require Vulkan development files and
 
 ## CLI archives
 
-Extract the release kit for your OS and architecture. Run its `MUD/bin/mud` or `MUD/bin/mud.exe` directly, or use `self-install --prefix PATH` to install the CLI and manual. Audio rendering outside a plugin host uses `clang++`.
+Extract the release kit for your OS and architecture. Run its `MUD/bin/mud` or `MUD/bin/mud.exe` directly, or use `self-install --prefix PATH` to install the CLI and manual. Audio rendering uses MSVC on Windows and `clang++` on macOS and Linux. Override the compiler with `MUD_CXX`.
 
 ## Export
 
