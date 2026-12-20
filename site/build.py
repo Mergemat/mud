@@ -37,11 +37,14 @@ def mud(*args):
 def render(text, **values):
     return re.sub(r'@@(\w+)@@', lambda m: values[m[1]], text)
 
-def install(out, url):
+def base_url(out, url):
     base = url.rstrip('/') if url else out.as_uri()
     if url and (urlparse(base).scheme != 'https' or not urlparse(base).hostname
                 or re.search(r"[^a-zA-Z0-9:/._~-]", base)):
         raise ValueError('Use an HTTPS origin with an optional path')
+    return base
+
+def install(out, base):
     kit = out / 'MUD-CLI.zip'
     with tempfile.TemporaryDirectory(dir=out) as tmp:
         folder = Path(tmp)
@@ -67,7 +70,6 @@ def install(out, url):
                    binary_sha256=binary_sha)
     (out/'release.json').write_text(json.dumps(release, indent=2) + '\n')
     (out/'install.sh').write_text(render(read('install.sh'), HASH=sha, URL=shlex.quote(base+'/'+kit.name)))
-    return 'curl -fsSL '+shlex.quote(base+'/install.sh')+' | sh'
 
 def agent_setup(out):
     (out/'SKILL.md').write_bytes((GUIDE/'SKILL.md').read_bytes())
@@ -214,11 +216,17 @@ def measurements(out):
 
 def main(out, url, kit_only=False):
     out.mkdir(parents=True,exist_ok=True)
-    shutil.copyfile(ROOT/'dist'/VSIX,out/VSIX)
-    cmd = install(out, url)
-    agent_setup(out)
-    if kit_only:
-        return
+    base = base_url(out, url)
+    if kit_only or not url:
+        shutil.copyfile(ROOT/'dist'/VSIX,out/VSIX)
+        install(out, base)
+        agent_setup(out)
+        if kit_only:
+            return
+    else:
+        # Production follows the tested GitHub release, never this checkout's binary.
+        shutil.copytree(HERE/'api',out/'api',dirs_exist_ok=True)
+    cmd = 'curl -fsSL '+shlex.quote(base+'/install.sh')+' | sh'
     if not (PLUGINS/'C60/Sound.mud').is_file():
         raise SystemExit('Clone https://github.com/Mergemat/low-fidelity next to MUD or set LOW_FIDELITY_DIR.')
     for filename in ['mark.svg','vercel.json']:

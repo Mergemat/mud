@@ -36,6 +36,7 @@ jobs:
           node-version: 22
       - run: npm ci --prefix editors/vscode --ignore-scripts && npm test --prefix editors/vscode
       - run: npm ci --prefix site --ignore-scripts && cd site && npx --no-install tsc --noEmit
+      - run: node --test site/release.test.mjs
 
   kit:
     name: Apple Silicon CLI and native plugin

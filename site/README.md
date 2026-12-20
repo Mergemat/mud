@@ -55,13 +55,15 @@ and checks reinstall, executable collision and archive corruption. Set `MUD_TEST
 suite installs the project's cached Playwright browsers. The site test uses
 them to exercise toolbar resizing, measurement selection and responsive layouts. Captures go in `out/mud/`.
 
+## Release MUD
+
+Bump the version in `Cargo.toml`, refresh `Cargo.lock` and push the matching stable tag, for example `v0.3.0`. [CI](../.github/workflows/mud.yml) tests the installer in a temporary prefix, builds a native plugin and checks AU and VST3 before publishing the CLI, VS Code extension, manual and checksums to GitHub Releases.
+
+The installer pins its download to the tag. The [release handler](api/release.js) serves the latest stable assets to `mud update` and the public install command. Allow a minute for the edge cache to refresh. CLI releases do not require a website deploy.
+
 ## Deploy to Vercel
 
-Bump the CLI version in `Cargo.toml` for each release, refresh `Cargo.lock` and rebuild the release binary. The builder writes `release.json` with its version and the SHA-256 of the kit and executable. Publish the manifest, installer and kit together.
-
-The [production site](https://mud.omarov.sh/) serves the generated static
-files. A local build uses file URLs. Regenerate with the public origin before
-deploying so the install command and the archive URL both point to production.
+Local builds include a private installer for testing. With `--url`, the site uses the release handler and leaves local binaries out of the deploy.
 
 Run the local build steps above first. From the repository root with the
 Vercel CLI signed in, deploy the generated files in a fresh directory.
@@ -82,7 +84,6 @@ After a release, verify a fresh installation with the published script.
 ```sh
 prefix=$(mktemp -d)
 curl -fsSL https://mud.omarov.sh/install.sh | MUD_PREFIX="$prefix" sh
-cmp "$prefix/bin/mud" target/release/mud
 "$prefix/bin/mud" --version
 "$prefix/bin/mud" update --check
 ```
