@@ -123,7 +123,7 @@ Use `sample = "Keys.wav"` in `mud.toml` to bundle a WAV beside the manifest (up 
 
 ## Pitch tracking
 
-In `process`, call `let f = pitchHz((input+other)*.5, 65Hz, 900Hz);` once. Read `pitchConfidence()` afterwards (0–1). Each channel tracks one voice. Feed both the same signal to link stereo. Frequency holds its last estimate when confidence falls, so gate corrections on confidence. The bounds select a range within 65–1500 Hz. A trailing 12 ms window updates about every 1.5 ms. The detector adds no lookahead. Allow time after an onset to collect enough cycles.
+In `process`, call `let f = pitchHz((input+other)*.5, 65Hz, 900Hz);` once. Read `pitchConfidence()` afterwards (0–1). Each channel tracks one voice. Feed both the same signal to link stereo. Frequency holds its last estimate when confidence falls, so gate corrections on confidence. The bounds select a range within 65–1500 Hz. Every ~1.5 ms the tracker compares up to 12 ms against earlier audio. After silence it uses the available overlap. No lookahead. Initial pitch detection takes longer for low notes.
 
 `nearestNote(pitch, first, mask, ...)` snaps a fractional MIDI pitch to the closest enabled key. Each of 1–11 masks covers 12 notes starting at first, then first+12, and so on. Add powers of two to enable keys. With first=60, 1 means C4, 2 means C♯4 and 4095 enables the octave. Masks round to integers. Ties go up. An empty keyboard returns −1. Keys outside 0–127 are ignored.
 

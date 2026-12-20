@@ -17,7 +17,7 @@ HERE = Path(__file__).resolve().parent
 ENTRY = HERE.parents[1] / "plugins/Chirp/Sound.mud"
 RATE = 48000
 
-def evaluate(root, folder, held_out):
+def evaluate(root, folder, held_out, reference=None):
     names = (HERE / "clips.txt").read_text().splitlines()
     subset = names[19:] if held_out else names[:19]
     signals, frames, labels = [], [], []
@@ -60,21 +60,47 @@ def evaluate(root, folder, held_out):
         f = pitch.selected_array["frequency"][at.clip(0, pitch.n_frames - 1)]
         return np.where(f > 0, 69 + 12 * np.log2(np.maximum(1, f)/440), np.nan)
     original = estimate_note(dry)
+    renders = {}
     for mode, ms in [("default",32), ("hard",0)]:
         wet = render(mode, "--set", f"glide={ms}")
-        tuned = estimate_note(wet)
-        valid = sung & np.isfinite(tuned) & np.isfinite(original)
-        def deviation(midi):
-            return 100*np.median(np.abs(midi[valid] - np.round(midi[valid])))
-        print(f"{mode}: Praat {valid.sum()} paired frames, median distance to nearest semitone "
-              f"{deviation(original):.2f} -> {deviation(tuned):.2f} cents, "
-              f">100 cent moves {100*np.mean(np.abs(original[valid]-tuned[valid])>1):.2f}%")
+        renders["chirp-"+mode] = wet
+    if reference:
+        for mode in ("default","fast"):
+            def ref(x):
+                result = run([reference,mode],input=x.astype("float32").tobytes(),
+                             capture_output=True,check=True)
+                y = np.frombuffer(result.stdout,dtype="float32")
+                assert len(y)==len(x) and np.isfinite(y).all()
+                return y
+            impulse = np.zeros(RATE//2,"float32")
+            impulse[4096] = .5
+            offset = int(np.argmax(abs(ref(impulse))))-4096
+            assert 0<=offset<4096
+            print(f"x42 {mode} impulse peak +{offset} samples, aligned before scoring")
+            renders["x42-"+mode] = ref(np.pad(dry,(0,offset)))[offset:]
+    pitches = {name: estimate_note(x) for name,x in renders.items()}
+    # Restrict pitch comparisons to the same frames across every engine.
+    # Separately count any voiced frames lost by individual engines.
+    valid = sung & np.isfinite(original)
+    shared = valid.copy()
+    for notes in pitches.values():
+        shared &= np.isfinite(notes)
+    def distance(notes):
+        return np.abs(notes[shared] - np.round(notes[shared]))*100
+    print(f"Praat {shared.sum()} shared voiced frames, dry median {np.median(distance(original)):.2f} cents")
+    for name,notes in pitches.items():
+        moves = np.abs(notes[shared]-original[shared])
+        lost = np.sum(valid & ~np.isfinite(notes))
+        p50,p90 = np.percentile(distance(notes),[50,90])
+        print(f"{name} cents median {p50:.2f}, p90 {p90:.2f}, "
+              f">100 cent moves {100*np.mean(moves>1):.2f}%, lost {lost}/{valid.sum()}")
     assert np.mean(error[sung]<.5) > .8 and detected[~sung].mean() < .12
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("root",type=Path)
     parser.add_argument("--held-out",action="store_true")
+    parser.add_argument("--reference",type=Path,help="Optional x42 reference executable")
     args = parser.parse_args()
     with TemporaryDirectory() as folder:
-        evaluate(args.root,Path(folder),args.held_out)
+        evaluate(args.root,Path(folder),args.held_out,args.reference)
