@@ -4,11 +4,11 @@
 
 Give your agent the homepage and the sound you have in mind.
 
-> Use https://mud-audio.vercel.app/ to make a delay that keeps the first repeat clear and makes each echo darker.
+> Use https://mud.omarov.sh/ to make a delay that keeps the first repeat clear and makes each echo darker.
 
 ## Skill
 
-Read [the MUD skill](https://mud-audio.vercel.app/SKILL.md) or open `~/.local/share/doc/mud/SKILL.md` after installation. For repeated use, register it once as `mud/SKILL.md` in your agent’s skills directory. A symlink to the installed file tracks updates. For a custom prefix, replace `~/.local` with the install prefix.
+Read [the MUD skill](https://mud.omarov.sh/SKILL.md) or open `~/.local/share/doc/mud/SKILL.md` after installation. For repeated use, register it once as `mud/SKILL.md` in your agent’s skills directory. A symlink to the installed file tracks updates. For a custom prefix, replace `~/.local` with the install prefix.
 
 Run `mud doctor` to check the toolchain. Use `mud guide topics` for the manual and `mud describe COMMAND` for flags and output fields.
 

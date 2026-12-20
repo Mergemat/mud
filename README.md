@@ -2,19 +2,19 @@
 
 Build an audio plugin from two files. `Sound.mud` processes the audio and publishes measurements. `View.mudx` draws a native editor and connects controls to host parameters. Hear it in a browser, measure it from the CLI and build VST3, AUv2 or standalone products.
 
-[Website](https://mud-audio.vercel.app/) · [Manual](guide/) · [Examples](examples) · [License](#license)
+[Website](https://mud.omarov.sh/) · [Manual](guide/) · [Examples](examples) · [License](#license)
 
 ## Use an agent
 
-Send your agent the [homepage](https://mud-audio.vercel.app/) and describe the sound.
-[Agent setup](https://mud-audio.vercel.app/agent.md) covers installation and the [skill](guide/SKILL.md).
+Send your agent the [homepage](https://mud.omarov.sh/) and describe the sound.
+[Agent setup](https://mud.omarov.sh/agent.md) covers installation and the [skill](guide/SKILL.md).
 
 ## Make a plugin
 
 On Apple Silicon macOS with Apple’s Command Line Tools, run the [installer](site/install.sh).
 
 ```sh
-curl -fsSL https://mud-audio.vercel.app/install.sh | sh
+curl -fsSL https://mud.omarov.sh/install.sh | sh
 mud init Glow
 cd Glow
 mud audition Sound.mud

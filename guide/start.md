@@ -5,7 +5,7 @@
 Install Apple’s Command Line Tools with `xcode-select --install` if needed. The installer checks the archive digest and places the CLI and manual under `~/.local`.
 
 ```sh
-curl -fsSL https://mud-audio.vercel.app/install.sh | sh
+curl -fsSL https://mud.omarov.sh/install.sh | sh
 mud doctor
 ```
 

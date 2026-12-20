@@ -52,7 +52,7 @@ them to exercise toolbar resizing, measurement selection and responsive layouts.
 
 ## Deploy to Vercel
 
-The [production site](https://mud-audio.vercel.app/) serves the generated static
+The [production site](https://mud.omarov.sh/) serves the generated static
 files. A local build uses file URLs. Regenerate with the public origin before
 deploying so the install command and the archive URL both point to production.
 
@@ -60,7 +60,7 @@ Run the local build steps above first. From the repository root with the
 Vercel CLI signed in, deploy the generated files in a fresh directory.
 
 ```sh
-export MUD_SITE_URL=https://mud-audio.vercel.app/
+export MUD_SITE_URL=https://mud.omarov.sh/
 publish_dir=$(mktemp -d)
 python3 site/build.py --out "$publish_dir" --url "$MUD_SITE_URL" &&
   vercel deploy "$publish_dir" --project mud-audio --prod --yes &&
@@ -74,7 +74,7 @@ After a release, verify a fresh installation with the published script.
 
 ```sh
 prefix=$(mktemp -d)
-curl -fsSL https://mud-audio.vercel.app/install.sh | MUD_PREFIX="$prefix" sh
+curl -fsSL https://mud.omarov.sh/install.sh | MUD_PREFIX="$prefix" sh
 cmp "$prefix/bin/mud" target/release/mud
 "$prefix/bin/mud" --version
 ```
