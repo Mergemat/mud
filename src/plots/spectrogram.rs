@@ -1,5 +1,6 @@
 //! Offline display analysis. Fixed grids preserve the exact requested cells.
 //! Automatic displays use long windows for bass and short ones for attacks.
+mod edges;
 use super::*;
 use heatmap::WIDTH;
 use rustfft::{FftPlanner, num_complex::Complex64};
@@ -11,7 +12,7 @@ pub fn spectrogram(
     signal: &[f32],
     right: Option<&[f32]>,
     multiscale: bool,
-) -> Result<()> {
+) -> Result<Value> {
     let rate = num(&v["sample_rate"]);
     let mut fig = Figure::new("Spectrogram", 680);
     let map = Heatmap::new(28., 540, rate / 2.);
@@ -47,7 +48,9 @@ pub fn spectrogram(
             );
         }
     }
-    fig.export(dest, heatmap::encode)
+    let edge = edges::draw(&mut fig, rate, signal, right);
+    fig.export(dest, heatmap::encode)?;
+    Ok(edge)
 }
 
 // Use the same centers as --at and preserve sparse hops and uncovered tails.

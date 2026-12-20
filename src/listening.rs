@@ -312,7 +312,7 @@ pub fn audition(r: &Render, dry: &Audio, wet: &Audio, mut report: Value) -> Resu
             ..Default::default()
         },
     )?;
-    plots::spectrogram(&stft, &path("time.png"), &wet.left, Some(&wet.right), true)?;
+    let edge = plots::spectrogram(&stft, &path("time.png"), &wet.left, Some(&wet.right), true)?;
     report["stereo"] = spectrum["stereo"].take();
     report["dir"] = json!(dir);
     report["files"] = json!(files);
@@ -320,6 +320,7 @@ pub fn audition(r: &Render, dry: &Audio, wet: &Audio, mut report: Value) -> Resu
     report["channel"] = json!(ch);
     report["spectrum"] = spectrum["summary"].take();
     report["spectrogram"] = stft["summary"].clone();
+    report["spectrogram"]["edge"] = edge;
     report["compare"] = cmp;
     report["source"] = json!({"plugin":r.file,"input":r.input,"signal":if r.input.is_some(){None}else{Some(r.signal.as_deref().unwrap_or("demo"))},
     "freq":r.source.freq,"amp":r.source.amp,"seed":r.source.seed,"offset":r.offset,"seconds":r.source.seconds,"tail":r.tail,"trim_tail":r.trim_tail,"set":r.set,"at":r.at,"tap":r.tap,"bpm":r.bpm});

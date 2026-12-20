@@ -1066,6 +1066,16 @@ fn spectrogram(v: &Value) -> String {
     if let Some(n) = a["silent_windows"].as_u64() {
         let _ = write!(out, "  {n} silent");
     }
+    if let Some(edge) = v.get("edge").filter(|e| e["marked"] == true) {
+        let _ = write!(
+            out,
+            "\nsharp edge  {}s  frame {}  {}  {} dB above local RMS",
+            decimal(&edge["time_s"], 7),
+            edge["frame"],
+            val(edge, "channel"),
+            decimal(&edge["contrast_db"], 2)
+        );
+    }
     if let Some(unseen) = v.get("unmeasured") {
         let _ = write!(
             out,

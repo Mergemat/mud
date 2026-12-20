@@ -1047,29 +1047,34 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
                 hz,
                 detail,
             };
-            if plot.is_none() {
-                let mut reader = audio::Windows::open(file, ch)?;
-                let rate = reader.rate();
-                let mut v = lab::time_map_from(&mut reader, rate, fft, query)?;
-                v["channel"] = json!(ch);
-                v
-            } else {
+            if let Some(path) = plot {
+                protect(file, path)?;
                 let decoded = Audio::read(file)?;
                 let (signal, right) = if ch == "stereo" {
                     (&decoded.left[..], Some(&decoded.right[..]))
                 } else {
                     (channel(&decoded, ch)?, None)
                 };
-                let v = lab::time_map(signal, right, decoded.rate, fft, query)?;
-                let crop = page.map(|p| p.from_dense(&v)).transpose()?;
-                let mut result = with_plot(v, &[], file, ch, plot.as_deref(), |_, v, _, path| {
-                    plots::spectrogram(v, path, signal, right, adaptive)
-                })?;
+                let mut result = lab::time_map(signal, right, decoded.rate, fft, query)?;
+                let crop = page.map(|p| p.from_dense(&result)).transpose()?;
+                let mut edge = plots::spectrogram(&result, path, signal, right, adaptive)?;
+                if edge.is_object() && right.is_none() {
+                    edge["channel"] = json!(ch);
+                }
+                result["edge"] = edge;
+                result["channel"] = json!(ch);
+                result["plot"] = json!(path);
                 if let Some((selection, dbfs)) = crop {
                     result["selection"] = selection;
                     result["dbfs"] = dbfs;
                 }
                 result
+            } else {
+                let mut reader = audio::Windows::open(file, ch)?;
+                let rate = reader.rate();
+                let mut v = lab::time_map_from(&mut reader, rate, fft, query)?;
+                v["channel"] = json!(ch);
+                v
             }
         }
         Harmonics {

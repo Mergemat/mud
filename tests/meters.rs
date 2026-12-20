@@ -522,3 +522,58 @@ fn adaptive_map_separates_bass_notes_and_short_high_frequency_bursts() {
     assert!(reading(1.012, 15000.) < 50);
     assert!(fs::metadata(d.join("detail.png")).unwrap().len() < 4 * 1024 * 1024);
 }
+
+#[test]
+fn spectrogram_marks_single_sample_edges_even_between_fft_windows() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let mut writer = hound::WavWriter::create(
+        d.join("edges.wav"),
+        hound::WavSpec {
+            channels: 2,
+            sample_rate: 48000,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        },
+    )
+    .unwrap();
+    let frame = 48_123;
+    for i in 0..96_000 {
+        let vowel = tone(i, 320., -9.) as f32;
+        writer.write_sample(vowel).unwrap();
+        writer
+            .write_sample(vowel + if i == frame { 0.015 } else { 0. })
+            .unwrap();
+    }
+    writer.finalize().unwrap();
+    let args = [
+        "spectrogram",
+        "edges.wav",
+        "--fft",
+        "256",
+        "--hop",
+        "4096",
+        "--plot",
+        "edges.png",
+    ];
+    let report = run(d, &[&args[..], &["--channel", "stereo"]].concat());
+    let edge = &report["edge"];
+    assert_eq!(edge["marked"], true);
+    assert_eq!(edge["frame"], frame);
+    assert_eq!(edge["time_s"], frame as f64 / 48000.);
+    assert_eq!(edge["channel"], "right");
+    let png = Pixmap::load_png(d.join("edges.png")).unwrap();
+    let x = 198 + frame as u32 * 2100 / 96000;
+    let mark = png.pixel(x, 16).unwrap();
+    assert!(mark.red() > 220 && mark.blue() < 150);
+    let left = run(d, &args);
+    assert!(left["edge"].is_null() || left["edge"]["marked"] == false);
+    assert!(
+        Pixmap::load_png(d.join("edges.png"))
+            .unwrap()
+            .pixel(x, 16)
+            .unwrap()
+            .red()
+            < 100
+    );
+}
