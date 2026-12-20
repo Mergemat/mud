@@ -76,7 +76,7 @@ async function test(browserName) {
         if (window.MUD !== editor.MUD) throw Error('separate bridge');
         const host = Object.getOwnPropertyDescriptor(editor, Symbol.for('mud.host'));
         const keys = ['name','params','values','native','tempo','drag','begin','set','end','subscribe','onAudio','onSpectrum',
-          'ready','capture','validate','apply','session','onEdit'];
+          'ready','capture','validate','apply','session','onEdit','isEditing','onFrame'];
         if (Reflect.ownKeys(MUD).sort().join() !== keys.sort().join() || MUD.native || !Object.isFrozen(MUD))
           throw Error('unexpected MUD API');
         if (!host || host.enumerable || host.writable || host.configurable || !Object.isFrozen(host.value))
@@ -159,8 +159,8 @@ async function test(browserName) {
       const editor = document.getElementById('editor').contentWindow;
       const slider = editor.document.querySelector('[data-param="trim"]');
       slider.dispatchEvent(new editor.PointerEvent('pointerdown'));
-      slider.value = -9;
-      slider.dispatchEvent(new editor.Event('input'));
+      if (!MUD.isEditing('trim')) throw Error('Missing trim gesture');
+      MUD.set('trim', -9);
       testAudio.host.receive({ values: { trim: -3 } });
       const before = MUD.values.trim;
       slider.dispatchEvent(new editor.PointerEvent('pointercancel'));
