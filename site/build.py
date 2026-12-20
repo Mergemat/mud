@@ -2,6 +2,10 @@
 import argparse
 import hashlib
 import json
+import math
+import os
+import wave
+from array import array
 from pathlib import Path
 import re
 import shlex
@@ -74,9 +78,50 @@ Use `mud guide TERM` for one answer.
 """)
 
 
+def pitch_phrase(path):
+    # A monophonic glide with vibrato exercises Chirp's actual detector.
+    rate = 48000
+    notes = (57, 59, 62, 61, 57, 59, 62, 64, 62)
+    phase = pitch = 0.
+    audio = array('h')
+    for i in range(4 * rate):
+        t = i / rate
+        note = notes[int(t*2.25)]
+        pitch += (note - pitch) * 0.00095
+        freq = 440 * 2 ** ((pitch - 69 + .31 * math.sin(33*t) + .13) / 12)
+        phase += math.tau * freq / rate
+        audio.append(int(10600 * (math.sin(phase) + .4*math.sin(phase*2) + .27*math.sin(phase*3))))
+    with wave.open(str(path), 'wb') as f:
+        f.setparams((1,2,rate,0,'NONE','NONE'))
+        f.writeframes(audio.tobytes())
+
 def showcase(data):
-    mud('snapshot', EXAMPLES/'Silt.mud', '--time', '4.19', '--history', '2.5',
-        '--width', '900', '--height', '560', '--scale', '2', '--out', data/'Silt.png')
+    with tempfile.TemporaryDirectory() as tmp:
+        voice = Path(tmp)/'notes.wav'
+        pitch_phrase(voice)
+        for name in ('Silt', 'Grains', 'Chirp'):
+            sound = EXAMPLES/'Silt.mud' if name == 'Silt' else ROOT/'plugins'/name/'Sound.mud'
+            source = ['--time', '4.19', '--history', '.4']
+            if name == "Grains":
+                source += [part for value in ("gate=1","attack=121","sustain=52","decay=710","cutoff=2700","resonance=46","echo=55","space=72","position=39","morph=63","timbre=72") for part in ("--set",value)]
+            if name == "Chirp":
+                capture = Path(tmp)/'veil'
+                mud('rehearse', sound, '--build', '--out', Path(tmp)/'plugin',
+                    '--capture', capture, '--size', '1800x1100', '--input', voice,
+                    '--at', '3.92', '--set', 'scale=Major')
+                shutil.copyfile(capture/'000000.png', data/'Chirp.png')
+                movie=Path(tmp)/'Chirp.mov'
+                mud('rehearse', sound, '--out', Path(tmp)/'plugin', '--input', voice,
+                    '--capture', Path(tmp)/'motion', '--at', '0', '--duration', '4',
+                    '--fps', '60', '--set', 'scale=Major', '--movie', movie)
+                # Only the site builder needs a video encoder. Skip the test tone.
+                subprocess.run([os.environ.get('FFMPEG','ffmpeg'), '-loglevel', 'error',
+                    '-y', '-i', movie, '-an', '-vf', 'fps=30,scale=720:440:flags=lanczos',
+                    '-c:v', 'libx264', '-crf', '23', '-preset', 'slow', '-pix_fmt', 'yuv420p',
+                    '-movflags', '+faststart', data/'Chirp.mp4'], check=True)
+                continue
+            mud('snapshot', sound, *source, '--width', '900', '--height', '560',
+                '--scale', '2', '--out', data/(name+'.png'))
 
 def measurements(out):
     # Publish the CLI's own figures and read the annotations from the same run.

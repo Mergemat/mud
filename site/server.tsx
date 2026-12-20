@@ -1,7 +1,7 @@
 import {renderToString} from 'react-dom/server'
 import {Home, type HomeData} from './pages/Home'
 
-export function render(page: HomeData, script: string) {
+export function render(page: HomeData, script: string, art:string) {
   const data = JSON.stringify(page).replaceAll('<','\\u003c')
   // A collapsing browser toolbar resizes desktop viewports too. Keep a stable
   // first screen through small height changes, including before hydration.
@@ -20,12 +20,13 @@ export function render(page: HomeData, script: string) {
   </script>`
   return `<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#ffda46">
+<meta name="theme-color" content="#fed325">
 <meta name="description" content="Build native audio plugins with your coding agent. MUD handles the host, renders test audio and measures what changed.">
 <title>MUD — Audio plugins for you and your agent</title>
 <link rel="alternate" type="text/markdown" href="agent.md" title="MUD agent setup">
 <link rel="icon" href="mark.svg"><link rel="stylesheet" href="style.css">
-${fold}<script src="${script}" defer></script></head><body>
+<noscript><style>.sculpture span{display:block;font-size:30vw}</style></noscript>
+${fold}<script src="${art}" defer></script><script src="${script}" defer></script></head><body>
 <div id="root">${renderToString(<Home {...page}/>)}</div>
 <script type="application/json" id="data">${data}</script></body></html>`
 }

@@ -23,7 +23,7 @@ async function run(engine) {
   const fits=async()=>assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   try {
     await page.goto(production ? site : site+'index.html');
-    assert.equal(await page.getAttribute('nav .github','href'),'https://github.com/Mergemat/mud');
+    assert.equal(await page.getAttribute('#install .github','href'),'https://github.com/Mergemat/mud');
     if (production) {
       assert.equal(await page.textContent('#curl'),'curl -fsSL '+site+'install.sh | sh');
       const setup=await page.request.get(site,{headers:{Accept:'text/markdown'}});
@@ -34,11 +34,11 @@ async function run(engine) {
     const settled=()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
     const section=async selector => {
       await page.locator(selector).evaluate(el=>el.scrollIntoView({behavior:'instant'}));
-      if (selector!=='#install') await page.waitForSelector(selector+' img:visible');
-      if (selector!=='#install') await page.locator(selector+' img').first().evaluate(img=>img.decode());
+      if (selector!=='#install' && selector!=='#top') await page.waitForSelector(selector+' img:visible');
+      if (selector!=='#install' && selector!=='#top') await page.locator(selector+' img').first().evaluate(img=>img.decode());
     };
     async function checkToolbar(){
-      const bounds=()=>page.evaluate(()=>['#install','#why','#meters','footer'].map(sel=>{
+      const bounds=()=>page.evaluate(()=>['#top','#plugins','#meters','#install'].map(sel=>{
         const r=document.querySelector(sel).getBoundingClientRect();
         return [r.top,r.height];
       }));
@@ -55,6 +55,11 @@ async function run(engine) {
       assert.equal(await page.locator('iframe').count(),0);
     };
     await screen();
+    assert.equal(await page.locator('#top img').count(),0);
+    await page.waitForFunction(()=>document.querySelector('.sculpture canvas').dataset.ready||
+      !document.createElement('canvas').getContext('webgl2'));
+    const rendered=await page.locator('.sculpture canvas').getAttribute('data-ready');
+    if(engine==='chromium')assert.equal(rendered,'true');
     await shot('main');
     assert.ok(media.length>0 && media.every(url=>url.endsWith('.webp')), 'Start small previews before scrolling');
     assert.equal(await page.locator('audio').count(),0);
@@ -63,23 +68,37 @@ async function run(engine) {
     assert.equal(await page.getAttribute('link[type="text/markdown"]','href'),'agent.md');
     await page.click('[data-copy=curl]');
     await page.waitForFunction(()=>/Copied|Selected/.test(document.querySelector('[data-copy=curl]').textContent));
-    await section('#why');
-    await page.locator('.showcase img').evaluate(img=>img.decode());
-    assert.match(await page.getAttribute('.showcase','href'),/examples\/Silt\.mud$/);
+    await section('#plugins');
+    await page.locator('.showcase img').evaluateAll(list=>Promise.all(list.map(img=>img.decode())));
+    assert.equal(await page.locator('.showcase').count(),3);
+    assert.deepEqual(await page.locator('.showcase').evaluateAll(list=>list.map(a=>a.getAttribute('href'))),['Silt-1800.webp','Grains-1800.webp','Chirp-1800.webp']);
     assert.equal(await page.locator('a[href*="docs.html"]').count(),0);
-    assert.equal(await page.getAttribute('nav .btn','href'),'MUD-CLI.zip');
+    assert.equal(await page.locator('nav').count(),0);
+    const motion=page.locator('.showcase video');
+    if (await motion.evaluate(v=>!!v.canPlayType('video/mp4; codecs="avc1.64001f"'))){
+      await page.waitForFunction(()=>{
+        const v=document.querySelector('.showcase video');
+        return !v.hidden && v.muted && !v.paused && v.currentTime>0.05
+      });
+      await page.emulateMedia({reducedMotion:'reduce'});
+      await page.waitForFunction(()=>document.querySelector('.showcase video').hidden);
+      await page.emulateMedia({reducedMotion:'no-preference'});
+      console.log(engine,'Chirp playback and reduced motion OK');
+    }
     await shot('silt');
     await checkToolbar();
     await section('#meters');
     await shot('meters');
     await checkToolbar();
     assert.equal(await page.locator('.meters button').count(),6);
+    const beforeTabs=media.length;
     for (const option of await page.locator('.meters button').all()){
       await option.click();
       assert.equal(await page.locator('figure:visible').count(),1);
       assert.equal(await page.getAttribute('figure:visible','id'),await option.getAttribute('aria-controls'));
       await page.locator('figure:visible img').evaluate(el=>el.decode());
-      assert.equal(await page.getAttribute('figure:visible img','src'),(await page.getAttribute('.scope','href')).replace('.png','.webp'));
+      assert.equal(await page.getAttribute('figure:visible img','src'),'meters.webp');
+      assert.equal(media.length,beforeTabs,'Changing a tab fetched another image');
       const url=new URL(await page.getAttribute('.plot-links a[href$=".json"]','href'),site);
       const data=production ? await (await page.request.get(url.href)).json() :
         JSON.parse(require('node:fs').readFileSync(url,'utf8'));
@@ -95,10 +114,10 @@ async function run(engine) {
     for(const [width,height] of [[1280,720],[768,1024],[390,844],[320,568]]){
       await page.setViewportSize({width,height});
       await settled();
-      await section('#install');
+      await section('#top');
       await screen();
       if (width===390) await shot('phone');
-      await section('#why');
+      await section('#plugins');
       if (width===390) await shot('phone-silt');
       await fits();
       await checkToolbar();

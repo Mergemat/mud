@@ -1,42 +1,34 @@
-import {useState} from 'react'
-import mark from '../mark.svg?raw'
+import {useRef, useState} from 'react'
 
-export const Mark = () => <span className="mascot" aria-hidden="true" dangerouslySetInnerHTML={{__html:mark}}/>
 export const Down = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v17m-7-7 7 7 7-7"/></svg>
 export const Arrow = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14"/></svg>
 
-export function Nav() {
-  return <nav className="wrap">
-    <a className="home" aria-label="MUD home" href="#install"><Mark/></a>
-    <a className="section-link" href="#why">Why MUD?</a>
-    <a className="section-link" href="#meters">Meters</a>
-    <a className="github" href="https://github.com/Mergemat/mud" aria-label="GitHub repository">GitHub <Arrow/></a>
-    <a className="btn" href="MUD-CLI.zip" download>Download <Down/></a>
-  </nav>
-}
-
-export function Copy({target,label,text="Copy"}: {target:string,label:string,text?:string}) {
-  const [message,setMessage] = useState(text)
+export function Terminal({command}:{command:string}) {
+  const [copied,setCopied] = useState(false)
+  const timer = useRef<number>(0)
   async function copy() {
-    const el = document.getElementById(target)!
-    const value = el instanceof HTMLAnchorElement ? el.href : el.textContent!
     try {
-      await navigator.clipboard.writeText(value)
-      setMessage('Copied')
+      await navigator.clipboard.writeText(command)
     } catch {
       const field = document.createElement('textarea')
       field.style.cssText='position:fixed;top:0;opacity:0'
-      field.value=value
+      field.value=command
       const focused=document.activeElement
       document.body.append(field)
       field.select()
-      const copied=document.execCommand('copy')
+      const success=document.execCommand('copy')
       field.remove()
       if (focused instanceof HTMLElement) focused.focus({preventScroll:true})
-      if (copied) setMessage('Copied')
-      else window.prompt(label,value)
+      if (!success) return window.prompt('Copy install command',command)
     }
-    setTimeout(()=>setMessage(text),1700)
+    setCopied(true)
+    clearTimeout(timer.current)
+    timer.current=window.setTimeout(()=>setCopied(false),1700)
   }
-  return <button data-copy={target} onClick={copy} aria-label={label} aria-live="polite">{message}</button>
+  return <button className="terminal" data-copy="curl" onClick={copy} aria-label="Copy install command">
+    <code id="curl">{command}</code>
+    <svg viewBox="0 0 24 24" aria-hidden="true">{copied ? <path d="m4 12 5 5L20 6"/> :
+      <><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M4 16a3 3 0 0 1-1-2V6a3 3 0 0 1 3-3h8a3 3 0 0 1 2.5 1.5"/></>}</svg>
+    <span role="status">{copied?'Copied':''}</span>
+  </button>
 }
