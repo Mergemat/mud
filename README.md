@@ -4,7 +4,7 @@ MUD is an open-source framework for building audio effects and instruments with 
 
 Your agent can write real-time DSP in `Sound.mud` and design a native editor with GPU shaders in `View.mudx`. MUD connects the controls to DAW automation and presets. Its CLI renders loudness-matched A/B clips, plots spectrograms and tests the compiled plugin against the original processor.
 
-[Website](https://mud.omarov.sh/) · [Manual](guide/) · [Plugins](https://github.com/Mergemat/low-fidelity) · [License](#license)
+[Website](https://mud.omarov.sh/) · [Releases](https://github.com/Mergemat/mud/releases/latest) · [CI](https://github.com/Mergemat/mud/actions/workflows/mud.yml) · [Manual](guide/) · [Plugins](https://github.com/Mergemat/low-fidelity) · [License](#license)
 
 ## Use an agent
 

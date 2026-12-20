@@ -23,7 +23,8 @@ CLI = ROOT / 'target/release/mud'
 GUIDE = ROOT / 'guide'
 PLUGINS = Path(os.environ.get('LOW_FIDELITY_DIR', ROOT.parent/'low-fidelity')).resolve()
 SHOWCASE = ('C60', 'JustGrain', 'PitchPlease')
-VSIX = 'mud-language-0.1.0.vsix'
+extension = json.loads((ROOT/'editors/vscode/package.json').read_text())
+VSIX = f"{extension['name']}-{extension['version']}.vsix"
 sys.path.insert(0, str(ROOT / 'verification'))
 import bundle
 
@@ -211,17 +212,19 @@ def measurements(out):
             'Group delay': (response['group_delay_samples'], 'samples', 2)})
     ]
 
-def main(out, url):
-    if not (PLUGINS/'C60/Sound.mud').is_file():
-        raise SystemExit('Clone https://github.com/Mergemat/low-fidelity next to MUD or set LOW_FIDELITY_DIR.')
+def main(out, url, kit_only=False):
     out.mkdir(parents=True,exist_ok=True)
-    for filename in ['mark.svg','vercel.json']:
-        shutil.copyfile(HERE/filename,out/filename)
     shutil.copyfile(ROOT/'dist'/VSIX,out/VSIX)
     cmd = install(out, url)
+    agent_setup(out)
+    if kit_only:
+        return
+    if not (PLUGINS/'C60/Sound.mud').is_file():
+        raise SystemExit('Clone https://github.com/Mergemat/low-fidelity next to MUD or set LOW_FIDELITY_DIR.')
+    for filename in ['mark.svg','vercel.json']:
+        shutil.copyfile(HERE/filename,out/filename)
     data = HERE/'out'
     data.mkdir(exist_ok=True)
-    agent_setup(out)
     showcase(data)
     home = dict(curl=cmd, meters=measurements(out))
     (data/'index.json').write_text(json.dumps(home))
@@ -232,5 +235,6 @@ if __name__=='__main__':
     ap=argparse.ArgumentParser()
     ap.add_argument('--out',type=Path,default=ROOT/'dist/site')
     ap.add_argument('--url', help='HTTPS site root including any path prefix. Defaults to the absolute local file URL.')
+    ap.add_argument('--kit-only', action='store_true', help='Package just the CLI, editor extension and agent files.')
     args=ap.parse_args()
-    main(args.out.resolve(),args.url)
+    main(args.out.resolve(),args.url,args.kit_only)
