@@ -56,7 +56,8 @@ plugin Chirp "Crp7" {
     state lastPitch = 0;
     state running = 0;
     state lastAverage = 0;
-    state motion = 0;
+    state movement = 0;
+    state intent = 0;
     state cycles = 0;
     state travel = 0;
     state toneSlip = 0;
@@ -191,7 +192,7 @@ plugin Chirp "Crp7" {
         observe vibratoDepth = (note-midpoint)*travel*100;
         // In natural mode correct the mean of a wide vibrato. A zero
         // retune time still permits a deliberately flat, hard-tuned sound.
-        let natural = select(perform==1,0,clamp((glide-5ms)/20ms,0,1));
+        let natural = select(perform==1,0,clamp((glide-5ms)/15ms,0,1));
         let preserve = clamp((width-.7)*1.5,0,1)*natural;
         let expression = vibrato/100 + preserve*max(0,1-vibrato/100);
         let tune = lerp(note,midpoint,expression*travel);
@@ -230,16 +231,23 @@ plugin Chirp "Crp7" {
         let provisional = nearArc && !playing && scale==0 && !editedHere;
         let bend = select(provisional,clamp(key-follow,-.62,.62),clamp(key-tune,-12,12));
         let target = select(voiced && enabled,bend*snap/100*gate,0);
-        // Acquire a new syllable quickly. Keep long glides intentional
-        // and allow a settled vowel to carry the singer's expression.
-        let acquire = 1 - .78*clamp((80ms-glide)/60ms,0,1)*(1-held);
-        // Let a fast flourish finish when a noisy half-cycle interrupts
-        // tracking. Release on a plateau or a new onset.
-        let swing = select(nearArc || stable,1,max(0,motion-1/(samplerate*85ms)));
-        let portamento = clamp((abs(note-smoothed)-.19)*6,0,1);
-        motion = select(plateau || reset,0,max(swing,portamento));
-        let retune = glide*acquire + motion*natural*100ms + held*(humanize/100)*(humanize/100)*70ms;
-        shift = lerp(shift,target,1-exp(-1/max(.001,samplerate*retune)));
+        // Measure movement over time. A momentary change of direction
+        // at the top of a scoop should not sound like a settled note.
+        // Start a new syllable as moving until there is pitch history.
+        let speedError = min(1,abs(note-smoothed));
+        movement = select(voice<.1,.18,lerp(movement,speedError,1-exp(-1/(samplerate*18ms))));
+        let movingPitch = clamp((max(movement,speedError*.7)-.035)*11,0,1);
+        let flowing = max(movingPitch,travel);
+        // Let a slide finish before pulling towards a tentative scale
+        // target. For a confirmed vibrato follow the cycle centre.
+        let protection = natural*clamp((120ms-glide)/40ms,0,1)*flowing;
+        let unsettled = protection*(1-travel);
+        let pull = target*(1-unsettled*.94);
+        let acquire = 1 - .78*clamp((80ms-glide)/60ms,0,1)*(1-natural)*(1-held);
+        let retune = glide*acquire + protection*65ms + held*(humanize/100)*(humanize/100)*70ms;
+        let focus = natural*select(plateau,0,1)*8ms;
+        intent = lerp(intent,pull,1-exp(-1/max(.001,samplerate*focus)));
+        shift = lerp(shift,select(natural>0,intent,target),1-exp(-1/max(.001,samplerate*retune)));
         // Retain phase on a centred vowel. Hard retune and MIDI still
         // obey fractional offsets all the way down to zero.
         let fade = clamp(abs(shift)*100-1,0,1);

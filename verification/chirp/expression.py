@@ -73,6 +73,24 @@ def vibrato(folder, rate):
     assert max(errors) < 6 and min(depths) > 0.75 and max(depths) < 1.18
 
 
+def scoop(folder, rate):
+    # Slide across the G/A boundary, then hold 32 cents sharp of A.
+    # Measure the render itself so simply disabling tuning cannot pass.
+    t = np.arange(rate) / rate
+    f = 220 * 2 ** ((.32 - 1.85 * np.clip(1 - t / .130, 0, 1) ** 1.35) / 12)
+    voice = .3 * np.sin(np.cumsum(f) * 2 * np.pi / rate)
+    wet = render(folder, rate, stereo(voice), "--set", "glide=20", "--set", "scale=Major")[:, 0]
+    phase = np.unwrap(np.angle(hilbert(wet.astype(float))))
+    hz = savgol_filter(np.diff(phase), 2 * int(.007 * rate) + 1, 2) * rate / (2 * np.pi)
+    slide = slice(int(.04 * rate), int(.11 * rate))
+    hold = slice(int(.28 * rate), int(.8 * rate))
+    assert np.all(hz[slide] > 0) and np.all(hz[hold] > 0)
+    change = np.percentile(abs(1200 * np.log2(hz[slide] / f[1:][slide])), 95)
+    error = np.median(abs(1200 * np.log2(hz[hold] / 220)))
+    print(f"{rate} Hz, scoop change p95 {change:.2f} cents, held error median {error:.2f} cents")
+    assert change < 10 and error < 1
+
+
 def trills(folder, rate):
     # Identical repetition rate to vibrato, but with deliberate plateaus.
     t = np.arange(2 * rate) / rate
@@ -100,4 +118,5 @@ if __name__ == "__main__":
         for sample_rate in (44100, 48000, 96000):
             centred(directory, sample_rate)
             vibrato(directory, sample_rate)
+            scoop(directory, sample_rate)
             trills(directory, sample_rate)
