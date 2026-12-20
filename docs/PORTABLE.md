@@ -11,10 +11,11 @@ export as source code, including any model weights it contains.
 Choose a new output directory for each export.
 
 ```sh
-./mud portable examples/C60.mud --out out/C60
+git clone https://github.com/Mergemat/low-fidelity.git ../low-fidelity
+./mud portable ../low-fidelity/C60/Sound.mud --out out/C60
 ```
 
-Move the whole directory to the target machine. The [C60 editor](../examples/c60/View.mudx) travels with its processor. The default inspector,
+Move the whole directory to the target machine. The [C60 editor](https://github.com/Mergemat/low-fidelity/blob/main/C60/View.mudx) travels with its processor. The default inspector,
 native controls, canvas handlers and analyzers use JUCE. HTML views and
 Metal-only shaders need a different editor for portable builds. For
 WGSL shaders use the Vulkan flag printed in the export's README and install

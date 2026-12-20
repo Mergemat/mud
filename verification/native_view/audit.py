@@ -7,7 +7,7 @@ from pathlib import Path
 
 def verify(root):
     sizes = {}
-    for name in ("C60", "Halo", "Strata"):
+    for name in ("Prism", "Halo", "Strata"):
         report = json.loads((root / f"{name}-report.json").read_text())
         assert report["ok"] and report["name"] == name
         for fmt in ("au", "vst3"):

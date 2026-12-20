@@ -21,8 +21,12 @@ function terminal(button:HTMLButtonElement){
         status.textContent='Copied'
       }else status.textContent='Selected'
     }
+    button.toggleAttribute('data-copied',status.textContent==='Copied')
     clearTimeout(timeout)
-    timeout=window.setTimeout(()=>status.textContent='',1700)
+    timeout=window.setTimeout(()=>{
+      status.textContent=''
+      button.removeAttribute('data-copied')
+    },1700)
   }
 }
 

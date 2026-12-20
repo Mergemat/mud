@@ -14,6 +14,7 @@ and Python 3.10 or newer. Run from the repository root. The first web build down
 binary for local build paths, so keep the Rust path remapping flags.
 
 ```sh
+git clone https://github.com/Mergemat/low-fidelity.git ../low-fidelity
 npm ci --prefix site
 mkdir -p dist
 RUSTFLAGS="--remap-path-prefix=$HOME=/build --remap-path-prefix=$PWD=/mud -C strip=symbols" cargo build --release --locked
@@ -26,6 +27,8 @@ npm ci --prefix editors/vscode --omit=dev --ignore-scripts
 python3 site/build.py
 open dist/site/index.html
 ```
+
+Set `LOW_FIDELITY_DIR` to use an existing plugin checkout elsewhere. The website build packages the tracked project files from this checkout.
 
 After the first build, start the live site with `npm --prefix site run dev` at
 `http://127.0.0.1:5173/`. Vite reloads the source while serving the recordings,

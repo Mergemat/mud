@@ -34,7 +34,7 @@ the following files.
   The Performance and Agent trials tabs contain the measured results.
 - Open a named player such as `Lumen.html` to adjust parameters, choose
   a different recording or export a WAV. Each player works on its own.
-- Read `examples/` for the three DSP examples. Sources for the packaged
+- See [Low Fidelity](https://github.com/Mergemat/low-fidelity) for DSP examples. Sources for the packaged
   validation effects are in `tests/plugins/`. Look in
   `Plugins/` for the local AUv2, VST3 and standalone Mac products.
   Opening the listening page requires no installation or audio input.

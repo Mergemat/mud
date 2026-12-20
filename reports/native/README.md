@@ -39,9 +39,8 @@ The web validation runs the generated player in muted WebKit.
 ```sh
 set -e
 out=$(mktemp -d)
-for name in C60 Halo Strata; do
+for name in Prism Halo Strata; do
     file=tests/plugins/$name.mud
-    if [ "$name" = C60 ]; then file=examples/C60.mud; fi
     mud test "$file"
     mud build "$file" --out "$out"
     mud validate "$file" --out "$out" --editor --capture "$out/$name-capture" --save "$out/$name-report.json"

@@ -283,7 +283,11 @@ async function run(engine) {
     const install=page.locator('#install .terminal');
     assert.ok(await install.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     await install.click();
-    await install.getByText('Copied').waitFor();
+    await install.locator('.check').waitFor();
+    assert.equal(await install.locator('[role=status]').textContent(),'Copied');
+    assert.equal(await install.locator('[role=status]').evaluate(el=>getComputedStyle(el).clipPath),'inset(50%)');
+    await install.locator('svg g').waitFor();
+    assert.equal(await install.locator('.check').isVisible(),false);
     assert.deepEqual(errors,[]);
     console.log(engine,'Plugin strip, plots, both install buttons and layouts OK');
   } catch(e){await shot('error');throw e;}

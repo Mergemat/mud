@@ -41,7 +41,8 @@ canvas[data-prop]{filter:drop-shadow(0 .2vw .13vw #32120035) drop-shadow(0 1.1vw
 .terminal svg{color:#32210d;background:linear-gradient(#ffe86c,var(--sun));border-radius:.6em;width:2.65em;height:2.42em;padding:.59em;box-shadow:0 2px #b9770a,0 3px 4px #0a0603,inset 0 1px 2px #fff9}
 .terminal:hover svg{background:#ffef86}
 .terminal:active svg{transform:translateY(2px);box-shadow:inset 0 1px 3px #0004}
-.terminal span{position:absolute;top:128%;left:0;right:0;color:var(--ink);font-size:14px}
+.terminal [role=status]{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.terminal[data-copied] g,.terminal:not([data-copied]) .check{display:none}
 
 /* Native surfaces sit on angled cases. Keep the video and poster coplanar. */
 #plugins{background:radial-gradient(ellipse at 50% 15%,#fffdf5,#f2ebdc 90%);padding:6vw 0 3vw}

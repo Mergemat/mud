@@ -58,8 +58,8 @@ def all_items(source):
     yield "MUD-source.zip", *entry(source)
     for file in ["Listen.html", "Listen.audio.js"]:
         yield file, *entry(DIST / file)
-    # Include the public examples and only the fixtures for packaged effects.
-    paths = ["examples"]
+    # Bundle the fixtures for packaged effects.
+    paths = []
     for name in PRODUCTS:
         paths.extend(f"tests/plugins/{name}{ext}" for ext in (".mud", ".test.json", ".presets.json"))
         paths.append(f"tests/plugins/{name.lower()}")

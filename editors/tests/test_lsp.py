@@ -944,7 +944,7 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
 
     def test_live_lumen_fragment(self):
         c = self.client
-        examples = ROOT / "examples"
+        examples = ROOT / "tests/plugins"
         processor = examples / "lumen/Processor.mud"
         model = examples / "lumen/Model.mud"
         uri, text = processor.as_uri(), processor.read_text()
@@ -972,7 +972,7 @@ def benchmark():
     import platform
     import statistics
 
-    examples = ROOT / "examples"
+    examples = ROOT / "tests/plugins"
     path = examples / "lumen/Processor.mud"
     text, uri = path.read_text(), path.as_uri()
     warmups, count = 4, 100

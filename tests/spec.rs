@@ -8,9 +8,9 @@ fn examples(doc: &str) -> impl Iterator<Item = &str> {
 }
 
 #[test]
-fn native_examples_pass_their_sound_tests() {
-    for name in ["C60", "Spectrum", "Grains"] {
-        let path = format!("examples/{name}.mud");
+fn native_fixtures_pass_their_sound_tests() {
+    for name in ["Prism", "Strata", "Halo"] {
+        let path = format!("tests/plugins/{name}.mud");
         let plugin = mud::compiler::compile(std::path::Path::new(&path)).unwrap();
         assert!(plugin.scene.is_some(), "{name} needs a native editor");
         assert!(

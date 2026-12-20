@@ -2,7 +2,7 @@
 
 Build an audio plugin from two files. `Sound.mud` processes the audio and publishes measurements. `View.mudx` draws a native editor and connects controls to host parameters. Hear it in a browser, measure it from the CLI and build VST3, AUv2 or standalone products.
 
-[Website](https://mud.omarov.sh/) · [Manual](guide/) · [Examples](examples) · [License](#license)
+[Website](https://mud.omarov.sh/) · [Manual](guide/) · [Plugins](https://github.com/Mergemat/low-fidelity) · [License](#license)
 
 ## Use an agent
 
@@ -22,13 +22,9 @@ mud audition Sound.mud
 
 Check the installed build with `mud update --check`. Run `mud update` to refresh the CLI and manual. For 0.1.0, rerun the installer once.
 
-## Examples
+## Plugins
 
-- [C60](examples/C60.mud) models a cassette deck with tape saturation, wear, wow, flutter and hiss. Switch the [native editor](examples/c60/View.mudx) to Spectrum to compare input and output.
-- [Spectrum](examples/Spectrum.mud) compares each FFT bin with its neighbors and turns down narrow peaks around a chosen frequency.
-- [Grains](examples/Grains.mud) plays four overlapping slices of the live input. Change the read speed to shift pitch and scatter the starting positions to vary the texture.
-
-From the checkout, try a recording with `mud audition examples/Grains.mud --input take.wav`. Omit `--input take.wav` for the built-in demo. Listen to `clip.wav` in the output directory for a level-matched comparison.
+[Low Fidelity](https://github.com/Mergemat/low-fidelity) contains C60, just grain and Pitch Please, plus smaller examples of [spectral processing](https://github.com/Mergemat/low-fidelity/tree/main/Spectrum) and [live granulation](https://github.com/Mergemat/low-fidelity/tree/main/Grains). Each project includes its sound tests.
 
 ## Find one answer
 
@@ -43,13 +39,13 @@ mud describe analyze peak
 
 ## Build from this checkout
 
-With stable Rust and a C++17 compiler, run the first example from the project root. The launcher builds the CLI on first use.
+With stable Rust and a C++17 compiler, test a processor from the project root. The launcher builds the CLI on first use.
 
 ```sh
-./mud test examples/C60.mud
+./mud test tests/plugins/Drive.mud
 ```
 
-Run `./mud build examples/C60.mud` on macOS. The first build downloads verified JUCE, CMake and Ninja packages. See [portable builds](docs/PORTABLE.md) for Linux and Windows.
+Run `./mud build tests/plugins/Drive.mud` on macOS. The first build downloads verified JUCE, CMake and Ninja packages. See [portable builds](docs/PORTABLE.md) for Linux and Windows.
 
 Edit manual topics in [guide](guide/). Run `cargo test --locked` for code changes.
 See the [language spec](docs/SPEC.md),

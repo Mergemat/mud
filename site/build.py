@@ -21,7 +21,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 CLI = ROOT / 'target/release/mud'
 GUIDE = ROOT / 'guide'
-EXAMPLES = ROOT / 'examples'
+PLUGINS = Path(os.environ.get('LOW_FIDELITY_DIR', ROOT.parent/'low-fidelity')).resolve()
+SHOWCASE = ('C60', 'JustGrain', 'PitchPlease')
 VSIX = 'mud-language-0.1.0.vsix'
 sys.path.insert(0, str(ROOT / 'verification'))
 import bundle
@@ -91,19 +92,17 @@ Use `mud guide TERM` for one answer.
 
 
 def project_sources(out):
-    # The synth is plugins/JustGrain, not the smaller live-buffer example.
-    projects = {
-        'C60': (EXAMPLES, ['C60.mud', 'C60.test.json', 'c60/View.mudx', 'c60/Panel.css', 'c60/Strata.wgsl']),
-        'JustGrain': (ROOT/'plugins/JustGrain', ['Sound.mud', 'Sound.test.json', 'View.mudx', 'mud.toml',
-                                         'presets.json', 'Porcelain.wav', 'Pollen.wgsl']),
-        'PitchPlease': (ROOT/'plugins/PitchPlease', ['Sound.mud', 'Sound.test.json', 'View.mudx', 'mud.toml',
-                                        'bank.json', 'Veil.wgsl']),
-    }
-    for name, (folder, files) in projects.items():
+    if not (PLUGINS/'C60/Sound.mud').is_file():
+        raise SystemExit('Clone https://github.com/Mergemat/low-fidelity next to MUD or set LOW_FIDELITY_DIR.')
+    for name in SHOWCASE:
+        files = subprocess.check_output(['git', 'ls-files', '-z', '--', name], cwd=PLUGINS)
+        paths = [path.decode() for path in files.split(b'\0') if path]
+        if f'{name}/Sound.mud' not in paths:
+            raise ValueError(f'Missing tracked project {name} in {PLUGINS}')
         with zipfile.ZipFile(out/f'{name}-source.zip', 'w', compression=zipfile.ZIP_DEFLATED) as archive:
-            for path in files:
-                archive.write(folder/path, f'{name}/{path}')
-            archive.write(ROOT/'LICENSE', f'{name}/LICENSE')
+            for path in paths:
+                archive.write(PLUGINS/path, path)
+            archive.write(PLUGINS/'LICENSE', f'{name}/LICENSE')
 
 
 def pitch_phrase(path):
@@ -123,12 +122,12 @@ def pitch_phrase(path):
         f.setparams((1,2,rate,0,'NONE','NONE'))
         f.writeframes(audio.tobytes())
 
-def showcase(data, names=('C60', 'JustGrain', 'PitchPlease')):
+def showcase(data, names=SHOWCASE):
     # All three editors have native GPU layers. Record what the plugin
     # renders, including the reader positions and the turning cassette.
     for name in names:
         with tempfile.TemporaryDirectory() as tmp:
-            sound = EXAMPLES/'C60.mud' if name == 'C60' else ROOT/'plugins'/name/'Sound.mud'
+            sound = PLUGINS/name/'Sound.mud'
             source = []
             if name == 'JustGrain':
                 settings = ('gate=1', 'attack=121', 'sustain=52', 'decay=710', 'cutoff=2700',
@@ -158,7 +157,7 @@ def measurements(out):
     # Publish the CLI's own figures and read the annotations from the same run.
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)/'pass'
-        mud('audition', EXAMPLES/'C60.mud', '--out', folder)
+        mud('audition', PLUGINS/'C60/Sound.mud', '--out', folder)
         report = json.loads((folder/'report.json').read_text())
         if not (report['ok'] and report['aligned'] and not report['faults']
                 and report['compare']['match_method'] == 'lufs'):
@@ -176,7 +175,7 @@ def measurements(out):
                               '--plot', out/'phase.png', '--json', '--full'))
     with tempfile.TemporaryDirectory() as temp:
         tone = Path(temp)/'tone.wav'
-        mud('render', EXAMPLES/'C60.mud', '--signal', 'sine', '--freq', '997', '--amp', '0.5',
+        mud('render', PLUGINS/'C60/Sound.mud', '--signal', 'sine', '--freq', '997', '--amp', '0.5',
             '--seconds', '1', '--align', '--set', 'wow=0', '--set', 'flutter=0', '--out', tone)
         harmonics = json.loads(mud('harmonics', tone, '--freq', '997', '--plot', out/'harmonics.png',
                                    '--json', '--full'))
