@@ -67,6 +67,17 @@ jobs:
           else
             cargo +stable build --locked --release
           fi
+      - name: Compile a Windows installer with Inno Setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $inno = "${env:ProgramFiles(x86)}\Inno Setup 6"
+          if (!(Test-Path "$inno\ISCC.exe")) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          $env:PATH = "$inno;$env:PATH"
+          cargo +stable test --locked --release --bin mud installer::windows::compile_setup -- --ignored --exact
       - name: Test installed CLI and package it
         run: python .github/scripts/kit.py ${{ matrix.platform }}
       - uses: actions/upload-artifact@v4

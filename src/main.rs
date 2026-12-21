@@ -6,6 +6,7 @@ mod desktop;
 mod experiments;
 mod find;
 mod install;
+mod installer;
 mod listening;
 mod lsp;
 mod movie;
@@ -48,7 +49,7 @@ Start     find WORDS...   find COMMAND FIELD
 Source    check   inspect   symbols   graph   affected   references   edit
 Audio     generate   render   audition   listen   focus   analyze   spectrum   spectrogram
           response   harmonics   compare   probe   sweep   decay   test   bench
-Product   snapshot   web   build   validate   rehearse   portable   ci   ui
+Product   snapshot   web   build   package   validate   rehearse   portable   ci   ui
 Tools     serve   lsp
 
 mud init Glow   →   cd Glow   →   mud audition Sound.mud   →   mud build Sound.mud
@@ -174,6 +175,8 @@ enum Action {
         #[command(subcommand)]
         action: CiAction,
     },
+    /// Build a native installer (.pkg, .exe or .deb) with optional distribution signing
+    Package(installer::Options),
     /// Build locally. VST3 and standalone, plus AU on macOS
     Build {
         file: PathBuf,
@@ -933,6 +936,7 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             portable::check(&c)?;
             desktop::dispatch(file, out, &c.name)?
         }
+        Package(options) => installer::run(options, display)?,
         Build {
             file,
             out,

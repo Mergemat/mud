@@ -33,6 +33,16 @@ Choose `--target macos-universal`, `windows-x64`, `linux-x64` or `linux-arm64`. 
 
 Add `--clap` to `mud build Name.mud` for CLAP. Add `--aax` for AAX on macOS or Windows. Both can be combined. These extra formats require testing in their own hosts. AAX distribution needs Avid signing. See [distribution](https://github.com/Mergemat/mud/blob/main/docs/THIRD-PARTY.md).
 
+## Installers and signing
+
+`mud package Sound.mud` builds a versioned installer in `dist/` for the current OS. Add `--clap` to include CLAP. Use `--out DIR` for a separate release directory. An existing installer is never replaced. Use `--json` for its path, SHA-256 and signing status.
+
+- **macOS** creates a universal `.pkg` with separate VST3, AU and app choices. Without credentials the installer is unsigned and its bundles are ad hoc signed. For distribution, install both Developer ID Application and Developer ID Installer identities in Keychain. Set `MUD_DEVELOPER_ID` to their shared suffix, such as `My Studio (AB12345678)`. Run `mud package Sound.mud --sign` to sign locally. To also submit the package to Apple, store credentials with `xcrun notarytool store-credentials`, set `MUD_NOTARY_PROFILE` to that profile name and run `mud package Sound.mud --notarize`. This signs, submits, waits for acceptance, staples the ticket and checks Gatekeeper.
+- **Windows x64** creates a setup `.exe` with Inno Setup 6.3+ (`ISCC.exe` on PATH). For Authenticode, put the Windows SDK’s `signtool.exe` on PATH, set `MUD_CERT_SHA1` to a certificate thumbprint in the current user’s Personal store and `MUD_TIMESTAMP_URL` to an RFC 3161 endpoint. `--sign` uses SHA-256 for binaries, setup and uninstaller.
+- **Debian and Ubuntu** use `dpkg-deb` for x64 or ARM64. The `.deb` installs into `/usr/lib/vst3`, `/usr/lib/clap` and `/usr/bin`. Sign repository metadata separately.
+
+Use a trusted build machine. Keep private keys in the system store. Only submit for notarization when the publisher requests it. AAX needs separate Avid signing and is excluded.
+
 ## GitHub Actions
 
 Run `mud init --ci` at the plugin repository root and commit the workflow to the default branch. From a clean, pushed branch with GitHub CLI authenticated, run `mud ci build Name.mud`. It downloads four verified archives and their reports. Publishing is a separate step in your repository. See [Low Fidelity’s independent plugin releases](https://github.com/Mergemat/low-fidelity/blob/main/.github/workflows/plugins.yml).

@@ -230,7 +230,7 @@ Build on the current machine with `mud build Sound.mud`. Run `mud validate Sound
 | Windows x64 | VST3, standalone | Audio, latency, editor reopening, Vulkan shaders |
 | Linux x64 or ARM64 | VST3, standalone | Audio, latency, editor reopening, Vulkan shaders |
 
-On Mac use `--universal` for both architectures. Local `--target` builds require the target SDK. `--all` requires a Mac with all three cross toolchains. For requested GitHub Actions builds use `mud ci build Sound.mud` from a clean, pushed project with the workflow enabled. See `products.md` for setup and release checks.
+On Mac use `--universal` for both architectures. Local `--target` builds require the target SDK. `--all` requires a Mac with all three cross toolchains. For requested GitHub Actions builds use `mud ci build Sound.mud` from a clean, pushed project with the workflow enabled. For an installer use `mud package Sound.mud`. See `mud find signing` for publisher credentials and notarization.
 
 For a DAW build on macOS, run from the project directory. Use a fresh capture directory on every pass.
 

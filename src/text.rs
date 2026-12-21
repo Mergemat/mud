@@ -515,6 +515,7 @@ pub fn format(action: &Action, v: &Value) -> String {
             out
         }
         Emit { .. } => format!("{}  {}", path(&v["dir"]), s("files")),
+        Package(_) => format!("{}  {}", dst(), s("status")),
         Build { .. } | Ci { .. } => array(&v["products"])
             .iter()
             .map(path)

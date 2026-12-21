@@ -42,6 +42,8 @@ The native products land in `dist/`. For a MIDI instrument start with `mud init 
 
 Build [locally](docs/PORTABLE.md#local-targets) for the current machine or a specific target. For [GitHub Actions](docs/PORTABLE.md#github-actions), `mud init --ci` adds a workflow to your plugin repository. Once pushed, `mud ci build Sound.mud` collects all four desktop packages and validation reports.
 
+For a native installer, run `mud package Sound.mud` on the target OS. See [installers and signing](skills/mud/products.md#installers-and-signing) for macOS PKG, Windows Setup, Linux DEB and publisher credentials.
+
 ## Plugins
 
 Explore [C60](https://github.com/Mergemat/low-fidelity/tree/main/C60) for cassette saturation, [just grain](https://github.com/Mergemat/low-fidelity/tree/main/JustGrain) for granular synthesis and [Pitch Please](https://github.com/Mergemat/low-fidelity/tree/main/PitchPlease) for vocal tuning. [Low Fidelity](https://github.com/Mergemat/low-fidelity) publishes each plugin independently.
