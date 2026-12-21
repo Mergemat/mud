@@ -61,6 +61,9 @@ for path in map(Path, report["products"]):
 for notice in ("LICENSE", "AGPL-3.0.txt"):
     if (project / notice).is_file():
         shutil.copy2(project / notice, folder)
+if os.environ.get("GITHUB_REF_TYPE") == "tag":
+    from validators import check_release
+    check_release(folder, name, platform)
 archive = package(folder, products / f"{name}-{platform}")
 with archive.open("rb") as f:
     hasher = hashlib.sha256()

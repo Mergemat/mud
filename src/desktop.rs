@@ -69,6 +69,37 @@ impl Target {
     }
 }
 
+#[derive(Default, Clone, Copy, clap::Args)]
+pub struct Formats {
+    /// Also build CLAP using the pinned clap-juce-extensions SDK
+    #[arg(long)]
+    pub clap: bool,
+    /// Also build AAX on macOS and Windows. Distribution requires Avid signing
+    #[arg(long)]
+    pub aax: bool,
+}
+
+impl Formats {
+    pub fn configure(self) -> Result<[String; 2]> {
+        let path = if self.clap {
+            crate::toolchain::clap_extensions()?
+        } else {
+            PathBuf::new()
+        };
+        Ok([
+            format!("-DMUD_AAX={}", u8::from(self.aax)),
+            format!("-DMUD_CLAP_EXTENSIONS:PATH={}", path.display()),
+        ])
+    }
+
+    pub fn extra(self) -> impl Iterator<Item = (&'static str, &'static str)> {
+        self.clap
+            .then_some(("clap", "CLAP"))
+            .into_iter()
+            .chain(self.aax.then_some(("aaxplugin", "AAX")))
+    }
+}
+
 pub fn local(
     c: &Compiled,
     out: &Path,
@@ -76,13 +107,19 @@ pub fn local(
     universal: bool,
     target: Option<Target>,
     all: bool,
+    formats: Formats,
 ) -> Result<Value> {
+    let supports_aax = |t: Target| matches!(t, Target::MacosUniversal | Target::WindowsX64);
+    ensure!(
+        !formats.aax || all || target.map_or(cfg!(any(windows, target_os = "macos")), supports_aax),
+        "AAX requires a Windows or macOS target"
+    );
     if !all && target.is_none() {
         if cfg!(target_os = "macos") {
-            return product::build(c, out, vendor, universal);
+            return product::build(c, out, vendor, universal, formats);
         }
         ensure!(!universal, "--universal requires macOS");
-        return portable::build(c, out, vendor, None);
+        return portable::build(c, out, vendor, None, formats);
     }
     let targets = if all { &TARGETS[..] } else { target.as_slice() };
     if targets.iter().any(|t| *t != Target::MacosUniversal) {
@@ -100,10 +137,20 @@ pub fn local(
         } else {
             out.to_owned()
         };
+        let formats = Formats {
+            aax: formats.aax && supports_aax(t),
+            ..formats
+        };
         let report = if t == Target::MacosUniversal {
-            product::build(c, &dir, vendor, true)?
+            product::build(c, &dir, vendor, true, formats)?
         } else {
-            portable::build(c, &dir, vendor, toolchain.as_deref().map(|file| (t, file)))?
+            portable::build(
+                c,
+                &dir,
+                vendor,
+                toolchain.as_deref().map(|file| (t, file)),
+                formats,
+            )?
         };
         if !all {
             return Ok(report);

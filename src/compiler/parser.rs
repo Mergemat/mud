@@ -125,13 +125,19 @@ impl Reader<'_> {
     }
 }
 
+mod banks;
+
 struct Parser {
+    loops: Vec<banks::Iteration>,
+    remaining: usize,
     tokens: Vec<Token>,
     pos: usize,
 }
 impl Parser {
     fn new(source: &str, initial: Span) -> Result<Self> {
         Ok(Self {
+            loops: vec![],
+            remaining: 65536,
             tokens: lexer::scan(source, initial)?,
             pos: 0,
         })
@@ -210,6 +216,18 @@ impl Parser {
             Ok(Setting::Fixed(read(self)?))
         }
     }
+    fn param_version(&mut self) -> Result<u16> {
+        if !self.take("version") {
+            return Ok(1);
+        }
+        let at = self.peek().span.clone();
+        let v = self.literal(Some(Type::Float))?.value;
+        if !(1.0..=65535.0).contains(&v) || v.fract() != 0. {
+            return Err(at.error("PARAM_VERSION", "expected an integer from 1 to 65535"));
+        }
+        Ok(v as u16)
+    }
+
     fn choice(&mut self, name: Name, label: Option<Name>) -> Result<Decl> {
         self.expect("=")?;
         let initial = self.name()?;
@@ -244,6 +262,7 @@ impl Parser {
                 break;
             }
         }
+        let version = self.param_version()?;
         self.expect(";")?;
         if choices.len() < 2 {
             return Err(name.span.error("CHOICE", "provide at least two choices"));
@@ -261,6 +280,10 @@ impl Parser {
                     .error("CHOICE", "default must name one of the choices")
             })?;
         Ok(Decl::Param {
+            mapping: super::ParamMapping {
+                version,
+                ..Default::default()
+            },
             name,
             label,
             ty: Type::Float,
@@ -333,6 +356,7 @@ impl Parser {
             },
             decls: vec![],
             tail_seconds: None,
+            latency: None,
             analysis: Vec::new(),
             scripts: Vec::new(),
             view: None,
@@ -382,8 +406,35 @@ impl Parser {
                         return Err(at.error("INCLUDE_CYCLE", format!("cyclic include of {text}")));
                     }
                     reader.stack.push(path.clone());
-                    reader.open(&path, &at)?.parts(plugin, reader, true)?;
+                    let mut included = reader.open(&path, &at)?;
+                    included.remaining = self.remaining;
+                    included.parts(plugin, reader, true)?;
+                    self.remaining = included.remaining;
                     reader.stack.pop();
+                }
+                "impulse" => {
+                    let name = self.name()?;
+                    let (text, at) = self.text()?;
+                    self.expect(";")?;
+                    let path = reader.resolve(&text, &at)?;
+                    let used: f64 = plugin
+                        .decls
+                        .iter()
+                        .filter_map(|d| match d {
+                            Decl::Impulse { ir, .. } => Some(ir.duration()),
+                            _ => None,
+                        })
+                        .sum();
+                    let ir = super::impulse::Impulse::load(path, &at)?;
+                    if used + ir.duration() > 2.0 {
+                        return Err(
+                            at.error("IMPULSE", "combined impulse assets exceed two seconds")
+                        );
+                    }
+                    plugin.decls.push(Decl::Impulse {
+                        name,
+                        ir: ir.into(),
+                    });
                 }
                 "model" => {
                     let name = self.name()?;
@@ -461,6 +512,22 @@ impl Parser {
                     plugin.oversample = Some(self.setting(Axis::Rate)?);
                     self.expect(";")?;
                 }
+                "latency" => {
+                    if plugin.latency.is_some() {
+                        return Err(keyword
+                            .span
+                            .error("DUPLICATE_LATENCY", "declare the total custom latency once"));
+                    }
+                    let frames = self.literal(Some(Type::Float))?.value;
+                    self.expect(";")?;
+                    if !(0.0..=135247.0).contains(&frames) || frames.fract() != 0.0 {
+                        return Err(keyword.span.error(
+                            "LATENCY_RANGE",
+                            "latency must be 0 to 135247 whole host samples",
+                        ));
+                    }
+                    plugin.latency = Some(frames as usize);
+                }
                 "tail" => {
                     if plugin.tail_seconds.is_some() {
                         return Err(keyword
@@ -501,11 +568,36 @@ impl Parser {
                     let min = self.literal(Some(ty))?;
                     self.expect("..")?;
                     let max = self.literal(Some(ty))?;
+                    let logarithmic = self.take("log");
+                    if logarithmic && min.value <= 0. {
+                        return Err(name
+                            .span
+                            .error("PARAM_LOG", "a logarithmic range needs a positive minimum"));
+                    }
+                    let step = if !logarithmic && self.take("step") {
+                        let step = self.literal(Some(ty))?.value;
+                        let ticks =
+                            |x: f32| (f64::from(x) - f64::from(min.value)) / f64::from(step);
+                        let aligned = |n: f64| (n - n.round()).abs() <= 1e-6 * n.abs().max(1.);
+                        if step <= 0.
+                            || min.value + step == min.value
+                            || max.value - step == max.value
+                            || !(1.0..=65535.0).contains(&ticks(max.value).round())
+                            || !aligned(ticks(max.value))
+                            || !aligned(ticks(default.value))
+                        {
+                            return Err(name.span.error("PARAM_STEP", "use 1 to 65535 equal steps that include the default and both endpoints"));
+                        }
+                        step
+                    } else {
+                        0.
+                    };
                     let smooth = if self.take("smooth") {
                         self.literal(Some(Type::Ms))?.value
                     } else {
                         0.0
                     };
+                    let version = self.param_version()?;
                     self.expect(";")?;
                     if min.value >= max.value || !(max.value - min.value).is_finite() {
                         return Err(name.span.error(
@@ -524,6 +616,11 @@ impl Parser {
                             .error("SMOOTH_RANGE", "smoothing must be between 0ms and 60s"));
                     }
                     plugin.decls.push(Decl::Param {
+                        mapping: super::ParamMapping {
+                            logarithmic,
+                            step,
+                            version,
+                        },
                         name,
                         label,
                         ty,
@@ -536,6 +633,7 @@ impl Parser {
                 }
                 "buffer" => {
                     let name = self.name()?;
+                    let names = self.bank(name.clone())?;
                     self.expect("=")?;
                     let ms = self.literal(Some(Type::Ms))?.value;
                     self.expect(";")?;
@@ -545,19 +643,28 @@ impl Parser {
                             "buffer length must be positive and no longer than 60s",
                         ));
                     }
-                    plugin.decls.push(Decl::Buffer { name, ms });
+                    plugin
+                        .decls
+                        .extend(names.into_iter().map(|name| Decl::Buffer { name, ms }));
                 }
                 "state" => {
                     let name = self.name()?;
+                    let names = self.bank(name)?;
                     let ty = if self.take(":") {
                         Some(self.ty()?)
                     } else {
                         None
                     };
                     self.expect("=")?;
+                    if ty.is_none() && self.take("{") {
+                        self.record(&names, &mut plugin.decls)?;
+                        continue;
+                    }
                     let initial = self.literal(ty)?;
                     self.expect(";")?;
-                    plugin.decls.push(Decl::State { name, initial });
+                    plugin
+                        .decls
+                        .extend(names.into_iter().map(|name| Decl::State { name, initial }));
                 }
                 "fn" => {
                     let name = self.name()?;
@@ -637,12 +744,22 @@ impl Parser {
                         .error("DECLARATION", format!("unknown declaration '{other}'")));
                 }
             }
+            if plugin.decls.len() > 2048 {
+                return Err(keyword.span.error(
+                    "DECL_LIMIT",
+                    "too many declarations including bank elements",
+                ));
+            }
         }
         Ok(())
     }
     fn body(&mut self) -> Result<Vec<Stmt>> {
-        self.expect("{")?;
         let mut body = vec![];
+        self.statements(&mut body)?;
+        Ok(body)
+    }
+    fn statements(&mut self, body: &mut Vec<Stmt>) -> Result<()> {
+        self.expect("{")?;
         while !self.take("}") {
             if matches!(self.peek().kind, TokenKind::End) {
                 return Err(self
@@ -656,10 +773,26 @@ impl Parser {
                     .span
                     .error("STMT_LIMIT", "too many statements in one block"));
             }
+            let start = self.pos;
             let word = self.name()?;
-            let (name, kind) = match word.text.as_str() {
+            let (mut name, kind) = match word.text.as_str() {
+                "for" => {
+                    self.iteration(body)?;
+                    continue;
+                }
                 "state" => {
+                    if !self.loops.is_empty() {
+                        return Err(word
+                            .span
+                            .error("STATE", "declare a state bank before the loop"));
+                    }
                     let name = self.name()?;
+                    let names = self.bank(name)?;
+                    if names.len() + body.len() > 4096 {
+                        return Err(word
+                            .span
+                            .error("STMT_LIMIT", "too many statements including bank elements"));
+                    }
                     let ty = if self.take(":") {
                         Some(self.ty()?)
                     } else {
@@ -670,19 +803,25 @@ impl Parser {
                     let initial = self.literal(ty)?;
                     let expr_end = self.tokens[self.pos - 1].span.end;
                     self.expect(";")?;
-                    body.push(Stmt {
-                        name,
-                        kind: Statement::State(initial),
-                        expr_start: span.start,
-                        expr_end,
-                        expr: Expr {
-                            span,
-                            kind: ExprKind::Literal(initial),
-                        },
-                    });
+                    for name in names {
+                        body.push(Stmt {
+                            name,
+                            kind: Statement::State(initial),
+                            expr_start: span.start,
+                            expr_end,
+                            expr: Expr {
+                                span: span.clone(),
+                                kind: ExprKind::Literal(initial),
+                            },
+                        });
+                    }
                     continue;
                 }
                 "let" => {
+                    let mutable = matches!(
+                        self.tokens.get(self.pos + 1).map(|t| &t.kind),
+                        Some(TokenKind::Word(_))
+                    ) && self.take("mut");
                     let name = self.name()?;
                     let ty = if self.take(":") {
                         Some(self.ty()?)
@@ -690,23 +829,49 @@ impl Parser {
                         None
                     };
                     self.expect("=")?;
-                    (name, Statement::Let(ty))
+                    (
+                        name,
+                        if mutable {
+                            Statement::Mutable(ty)
+                        } else {
+                            Statement::Let(ty)
+                        },
+                    )
+                }
+                "sendNote" | "sendCC" if matches!(self.peek().kind, TokenKind::Symbol("(")) => {
+                    self.pos -= 1;
+                    (word, Statement::Send)
                 }
                 // Like other builtin names, write can also name a state cell.
                 "write" if self.take("(") => {
                     let name = self.name()?;
+                    let name = self.access(name)?;
                     self.expect(",")?;
                     (name, Statement::Write)
                 }
-                "observe" => {
+                "observe" | "stem" | "return" if !self.loops.is_empty() => {
+                    return Err(word.span.error(
+                        "LOOP_EFFECT",
+                        "declare observations, stems and return values after the loop",
+                    ));
+                }
+                "observe" | "stem" => {
                     let name = self.name()?;
                     self.expect("=")?;
-                    (name, Statement::Observe)
+                    (
+                        name,
+                        if word.text == "stem" {
+                            Statement::Stem
+                        } else {
+                            Statement::Observe
+                        },
+                    )
                 }
                 "return" => (word, Statement::Return),
                 _ => {
+                    let name = self.access(word)?;
                     self.expect("=")?;
-                    (word, Statement::Assign)
+                    (name, Statement::Assign)
                 }
             };
             let expr_start = self.peek().span.start;
@@ -716,6 +881,12 @@ impl Parser {
                 self.expect(")")?;
             }
             self.expect(";")?;
+            if !self.loops.is_empty() {
+                self.charge(self.pos - start, &name.span)?;
+                if matches!(kind, Statement::Let(_) | Statement::Mutable(_)) {
+                    self.loop_binding(&mut name, body.len())?;
+                }
+            }
             body.push(Stmt {
                 name,
                 kind,
@@ -724,7 +895,7 @@ impl Parser {
                 expr_end,
             });
         }
-        Ok(body)
+        Ok(())
     }
     /// The second result bounds the actual tree height, including flat left folds.
     fn expr(&mut self, min_bp: u8, depth: usize) -> Result<(Expr, usize)> {
@@ -748,7 +919,7 @@ impl Parser {
                     value: if w == "true" { 1.0 } else { 0.0 },
                 })
             }
-            TokenKind::Word(w) => ExprKind::Var(w),
+            TokenKind::Word(w) => self.reference(w, t.span.clone())?,
             TokenKind::Symbol(op @ ("!" | "-" | "+")) => {
                 let (e, h) = self.expr(7, depth + 1)?;
                 height = h + 1;

@@ -28,19 +28,19 @@ nonzero and gives the location of the largest discrepancy.
 
 ## What the tests measure
 
-- **Gain and latency.** A 128-point real mask scales by 0.625. An 8192-point
+- **Gain and latency.** A 64-point real mask scales by 0.625. An 8192-point
   complex identity passes both channels. The probe includes unrelated stereo
   noise, anti-phase audio, DC, Nyquist, a silent channel, and impulses at both
-  file edges and around a hop. A separate 17-sample clip ends before the first
-  hop. Raw output with one window of tail must equal the expected samples
-  delayed by exactly one window. After dropping the latency, blocks of 511
+  file edges and around a hop. A separate 13-sample clip ends before the first
+  hop. Raw output must equal the expected samples delayed by half
+  of the active window. At 96 kHz the window and hop double. After dropping the latency, blocks of 511
   samples must agree exactly with `--align` using single-sample blocks.
 - **Per-bin gains.** A 1024-point mask changes sign at 3.8 kHz and handles DC
   and Nyquist separately. The reference uses independent SciPy real FFTs for
-  the two channels, a half-sample-shifted periodic Hann, quarter-window hops
+  the two channels, a cosine-weighted sine-power window, quarter-window hops
   and explicit per-sample overlap normalization. It pads the signal with zeros
   on both ends. For steady DC and Nyquist a second, analytical check uses the
-  Hann power weights. The reconstructed gain is `(2 × edge + neighbor) / 3`.
+  projection onto cosine modes at each synthesis phase.
 - **Complex bins.** A 512-point processor rotates phase, applies nonlinear
   magnitude weighting, mixes opposite-channel bins and reads all six
   fractional bin functions at offsets −1.25 and +2.5. The reference uses
@@ -49,13 +49,12 @@ nonzero and gives the location of the largest discrepancy.
   and half that at DC and Nyquist. Real inverse FFTs discard imaginary
   components at the endpoints.
 - **State.** Storing each channel's real and imaginary components in per-bin
-  state for a single frame adds exactly 64 samples to a 256-point transform.
-  The test includes the final delayed sample and compares 63- and 512-sample
-  blocks.
+  state for a single frame adds exactly one hop to the active transform.
+  The test includes the final delayed sample and compares different block partitions.
 - **Automation.** Step changes land immediately before and on hop boundaries.
   A 4 ms linear ramp is interrupted, then another starts four samples before
   the file ends. The time-domain reference samples both controls on each
-  frame's last sample and convolves those gains with the squared Hann. Blocks
+  frame's last sample and convolves those gains with the normalized window product. Blocks
   of 1 and 997 samples must produce identical samples.
 - **Lumen.** A half-second, integer-cycle projection measures the settled
   complex gain at 440 Hz, 3.2 kHz and 12 kHz simultaneously. The right focus

@@ -14,6 +14,8 @@ Run `mud check Name.mud`. Preview with `mud snapshot Name.mud --time 1.25`. For 
 
 `View.mudx` exports one default function returning a Panel. Its width and height set the design coordinates. Assign bounds to each drawing or input layer. Children use local coordinates. Group, Row and Column arrange children.
 
+For a second layout, set `compactWidth` and `compactHeight` on Panel. Move groups using `compactX` and `compactY` in parent coordinates. For example, in a 480×140 panel with a 240×280 compact layout, `<Group x={240} compactX={0} compactY={140}>` moves the right column below the left. The editor picks the layout with the larger fitting scale. Gestures, drawings and accessibility targets move together.
+
 `bind={params.amount}` connects a gesture to the processor. A Value with the same binding follows edits and host automation. A Canvas can read the parameter using `c.normalized(c.param)`. Set `source={analysis.name}` for a measured signal.
 
 Use [Style](views.md#style) for appearance, [Headless controls](views.md#headless-controls) for input and [Components](views.md#components) for reuse. Run `mud ui Sound.mud --out MUD.d.ts` for the project's types.
@@ -133,7 +135,7 @@ These are editor operations. They edit the same host parameters as dials. Host a
 
 ## Preset bank
 
-For a factory bank add `presets = "bank.json"` to `mud.toml`. The file is a JSON array beside the manifest, e.g. `[{"name":"Soft","set":{"gain":0.3}}]`. Values use physical units. Unspecified controls return to their defaults. The host lists Default first. `presetMenu` opens the bank and native preset file commands. Use `presetPrev`, `presetNext` and `<Text status="preset">Default</Text>` for navigation and the current name. User presets save a snapshot of plugin state including the sample path.
+For a factory bank add `presets = "bank.json"` to `mud.toml`. The file is a JSON array beside the manifest, e.g. `[{"name":"Soft","set":{"gain":0.3}}]`. Values use physical units. Unspecified controls return to their defaults. The host lists Default first. `presetMenu` opens the bank and native preset file commands. Use `presetPrev`, `presetNext` and `<Text status="preset">Default</Text>` for navigation and the current name. Saving a user preset collects the loaded sample beside the `.mudpreset` file. Move the folder together. If the editor shows a missing sample, load the replacement and save again. Controls added since the preset was created start at their declared defaults.
 
 ## Canvas
 

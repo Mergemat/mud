@@ -2,38 +2,79 @@
     // The two real input channels travel in one complex FFT. Each hop uses
     // Hermitian symmetry to separate the spectra and pack them for inversion.
     // All tables and scratch storage are allocated in prepare(), never on RT.
-    template<int MaxDelay, int... Sizes>
+    template<bool TrackPhase, int MaxDelay, int... Sizes>
     struct TransformBank {
         int n = 0, bins = 0, hop = 0, spacing = 0;
-        int delay = 0, outputCursor = 0;
-        float normalization = 0;
+        int delay = 0, outputCursor = 0, slices = 0;
+        int expansion = 1, synthesis = 0, densityIndex = 0;
         struct Pair { float r, i; };
         struct Bin { float r, i, m; };
         struct Bins { Bin channel[2]; };
         int cursor = 0;
         std::vector<Pair> history, overlap;
         std::vector<BinState> states;
-        std::vector<Bins> source;
+        std::vector<Bins> source, previousFrame;
         std::vector<float> lanes;
+        static constexpr int synthesisLength(int size) { return size * 7/16; }
         struct Plan {
             int size = 0;
-            std::vector<float> hann, real, imag;
+            std::vector<float> analysis, real, imag;
             std::vector<std::uint16_t> reversed;
 
+            // Dual windows depend only on host rate, FFT length and overlap.
+            // Prepare all three here so automation never builds a table.
+            std::vector<float> dual[3];
             void prepare(int length) {
                 size = length;
-                hann.resize(size);
+                analysis.resize(size);
                 real.resize(size);
                 imag.resize(size);
                 reversed.resize(size / 2);
                 for (int i = 1; i < size / 2; ++i)
                     reversed[i] = std::uint16_t((reversed[i / 2] / 2) | ((i & 1) * (size / 2)));
                 const double step = 6.28318530717958647692 / size;
-                for (int k = 0; k < size; ++k)
-                    hann[k] = float(0.5 - 0.5 * std::cos(step * (k + 0.5)));
+                // Bell detection uses a later energy centre. Only the
+                // resynthesis window needs a smooth slope at both ends.
+                // Normalize both to N/2 for the peak convention in pack().
+                double sum = 0;
+                for (int k = 0; k < size; ++k) {
+                    const double x = step * (k + 0.5);
+                    const double sine = std::sin(0.5*x);
+                    const double w = MaxDelay == 0
+                        ? std::pow(sine,0.75) * ((k+0.5)/size)
+                        : std::pow(sine,1.25) * (1+0.14*std::cos(x));
+                    analysis[k] = float(w);
+                    sum += w;
+                }
+                const float gain = float(0.5 * size / sum);
+                for (auto& w : analysis) w *= gain;
                 for (int k = 0; k < size / 2; ++k) {
                     real[size/2+k] = float(std::cos(step*k));
                     imag[size/2+k] = float(-std::sin(step*k));
+                }
+                // Reserve up to N/16 for computing the transform. Only
+                // samples in the newest 7N/16 can reach the output in time.
+                const int support = synthesisLength(size);
+                if constexpr (MaxDelay > 0) for (int d=0; d<3; ++d) {
+                    const int stepSize = size / (4 << d);
+                    auto& w = dual[d];
+                    w.resize(support);
+                    // At 4x some samples have just one contributor. Keep a
+                    // flat centre there. Denser hops allow progressively longer tapers.
+                    const double edge = support * (2 + d) / 8.0;
+                    for (int j=0; j<support; ++j) {
+                        const double t = (std::min(j, support-1-j)+0.5)/edge;
+                        w[j] = t>=1 ? 1.f : float(0.5-0.5*std::cos(3.141592653589793*t));
+                    }
+                    // Normalise the analysis/synthesis product independently
+                    // at each phase of the hop, including partial overlaps.
+                    for (int i=0; i<stepSize; ++i) {
+                        double sum = 0;
+                        for (int j=i; j<support; j+=stepSize)
+                            sum += double(w[j])*analysis[size-support+j];
+                        for (int j=i; j<support; j+=stepSize)
+                            w[j] = float(w[j]/sum);
+                    }
                 }
                 for (int i = size / 2 - 1; i > 0; --i) {
                     real[i] = real[2*i];
@@ -42,27 +83,35 @@
             }
         } plans[sizeof...(Sizes)];
         int selected = 0, hostSize = 0;
-        void prepare() {
-            constexpr int maxSize = std::max({Sizes...});
+        void prepare(int multiplier) {
+            // Host rate only. Oversampling already scales both axes.
+            constexpr int largest = std::max({Sizes...});
+            expansion = multiplier;
+            const int maxSize = largest * expansion;
             history.resize(maxSize);
-            overlap.resize(MaxDelay);
+            overlap.resize(MaxDelay*expansion);
             lanes.resize(2*maxSize);
             source.resize(maxSize/2+2);
+            if constexpr (TrackPhase) previousFrame.resize(source.size());
             states.resize(maxSize/2+1);
             int i = 0;
-            (plans[i++].prepare(Sizes), ...);
+            (plans[i++].prepare(Sizes*expansion), ...);
         }
         // Window length and the hop are expressed at the host rate.
         // A separate synthesis cursor absorbs padding while every mode
         // retains exactly the same host delay, including spread slices.
         void configure(int size, int density, int rate, int latency, bool spread) noexcept {
-            hostSize = size;
-            n = size * rate;
+            hostSize = size * expansion;
+            n = hostSize * rate;
             bins = n/2+1;
-            hop = n/density;
-            spacing = spread ? std::max(1,size/256)*rate : 0;
-            delay = latency*rate - 8*spacing;
-            normalization = 8.f/(3.f*float(density));
+            hop = n / density;
+            synthesis = synthesisLength(n);
+            densityIndex = density == 4 ? 0 : density == 8 ? 1 : 2;
+            // A quality menu can span both 64/16 and large scheduled
+            // transforms. Finish the four-sample hop in one pass.
+            slices = hop < 8 ? 0 : n == 64 || hop == 8 ? 4 : n >= 8192 ? 16 : 8;
+            spacing = spread && slices ? std::min(n/16, hop/2)/slices : 0;
+            delay = MaxDelay ? latency*rate*expansion - slices*spacing : 0;
             selected = 0;
             while (plans[selected].size != n) ++selected;
         }
@@ -79,6 +128,7 @@
         }
         void reset() noexcept {
             cursor = outputCursor = 0;
+            if constexpr (TrackPhase) std::fill(source.begin(),source.end(),Bins{});
             std::fill(history.begin(), history.end(), Pair{});
             std::fill(overlap.begin(), overlap.end(), Pair{});
             std::fill(states.begin(), states.end(), BinState{});
@@ -98,7 +148,9 @@
         }
         // Fuse adjacent radix-2 stages without changing the order of the
         // arithmetic inside a butterfly. The template fixes all loop strides.
-        template<bool Inverse, int gap, int Size> void fft() noexcept {
+        template<bool Inverse, int gap, int Size, int Stop> void fft() noexcept {
+            if constexpr (gap >= Size || gap >= Stop) return;
+            else
             if constexpr (gap * 2 == Size) {
                 for (int j = 0; j < gap; ++j) {
                     const auto v = combine<Inverse>(get(j), get(j + gap), root(gap + j));
@@ -119,25 +171,38 @@
                         put(j + 3*gap, d.minus);
                     }
                 }
-                if constexpr (gap * 4 < Size) fft<Inverse, gap * 4, Size>();
+                if constexpr (gap * 4 < Size) fft<Inverse, gap * 4, Size, Stop>();
             }
         }
-        template<bool Inverse, int First> void execute() noexcept {
+        template<bool Inverse, int First, int Stop=65536> void execute() noexcept {
             // Dispatch once per transform, retaining compile-time FFT strides.
-            (void)((Sizes == n && (fft<Inverse,First,Sizes>(), true)) || ...);
+            if constexpr (std::max({Sizes...}) <= 16384) {
+                if (expansion==4) {
+                    (void)((Sizes*4 == n && (fft<Inverse,First,Sizes*4,Stop>(), true)) || ...);
+                    return;
+                }
+            }
+            if constexpr (std::max({Sizes...}) <= 32768) {
+                if (expansion==2) {
+                    (void)((Sizes*2 == n && (fft<Inverse,First,Sizes*2,Stop>(), true)) || ...);
+                    return;
+                }
+            }
+            (void)((Sizes == n && (fft<Inverse,First,Sizes,Stop>(), true)) || ...);
         }
         inline Pair advance(float l, float r) noexcept {
+            history[cursor] = {l, r};
+            cursor = (cursor + 1) & (n - 1);
+            if constexpr (MaxDelay == 0) return {l,r};
             const auto result = overlap[outputCursor];
             overlap[outputCursor] = {};
             if (++outputCursor == delay) outputCursor = 0;
-            history[cursor] = {l, r};
-            cursor = (cursor + 1) & (n - 1);
             return result;
         }
         inline bool due() const noexcept { return (cursor & (hop - 1)) == 0; }
 
-        void forward() noexcept {
-            const auto& hann = plans[selected].hann;
+        void beginForward() noexcept {
+            const auto& analysis = plans[selected].analysis;
             const auto& reversed = plans[selected].reversed;
             // Inputs half a window apart are adjacent after bit reversal.
             // Window them and perform stage one before writing the FFT planes.
@@ -145,12 +210,16 @@
                 const int j = i + n / 2;
                 const auto a = history[(cursor + i) & (n - 1)];
                 const auto b = history[(cursor + j) & (n - 1)];
-                const auto v = combine<false>({a.r * hann[i], a.i * hann[i]},
-                                              {b.r * hann[j], b.i * hann[j]}, root(1));
+                const auto v = combine<false>({a.r * analysis[i], a.i * analysis[i]},
+                                              {b.r * analysis[j], b.i * analysis[j]}, root(1));
                 put(reversed[i], v.plus);
                 put(reversed[i] + 1, v.minus);
             }
-            execute<false, 2>();
+            execute<false,2,128>();
+        }
+        void forward() noexcept {
+            execute<false,128>();
+            if constexpr (TrackPhase) source.swap(previousFrame);
             for (int k = 0; k < bins; ++k) {
                 const auto a = get(k), b = get((n - k) & (n - 1));
                 const auto scale = (k == 0 || k == n / 2 ? 1.f : 2.f) / float(n);
@@ -160,6 +229,41 @@
                 source[k].channel[1] = {r, ri, std::sqrt(r*r + ri*ri)};
             }
             source[bins] = source[bins - 1]; // Interpolation guard at Nyquist.
+        }
+        // Assign an analysis main lobe to its strongest local maximum. Share
+        // the anchor across channels so panning cannot split a partial.
+        float peak(int k) const noexcept {
+            const auto mag = [&](int j) {
+                const auto* b = source[j].channel;
+                return std::max(b[0].m,b[1].m);
+            };
+            int center = k;
+            for (int j=std::max(0,k-2); j<=std::min(bins-1,k+2); ++j)
+                if (mag(j)>mag(center)) center = j;
+            if (mag(center)<1e-12f) return float(k);
+            if (center==0 || center==bins-1) return float(center);
+            const float l=mag(center-1), m=mag(center), r=mag(center+1);
+            if (l>m || r>m) return float(k);
+            if (center==1 || center==bins-2) return float(center);
+            // Invert the main-lobe amplitude ratio using the stronger
+            // neighbour. Cubic fit to the window DTFT over [0, 0.5] bins.
+            const float side = std::max(l,r);
+            const float q = side/(m+side);
+            const float offset = std::clamp(MaxDelay == 0
+                ? ((1.0555698f*q - 1.4848274f)*q + 3.0075209f)*q - 0.7644385f
+                : ((-0.255239f*q + 0.376096f)*q
+                                              + 1.844087f)*q - 0.484168f, 0.f, 0.5f);
+            return float(center)+(r>l ? offset : -offset);
+        }
+        // Unwrap the measured rotation to the cycle nearest the bin's
+        // expected advance. The first frame and silent bins coast at center.
+        float phaseStep(int k, int c) const noexcept {
+            constexpr float tau = 6.28318530718f;
+            const float expected = float(k)*float(hop)/float(n);
+            const auto a = previousFrame[k].channel[c], b = source[k].channel[c];
+            if (a.m<1e-12f || b.m<1e-12f) return tau*expected;
+            const float angle = std::atan2(a.r*b.i-a.i*b.r,a.r*b.r+a.i*b.i);
+            return angle+tau*std::round(expected-angle/tau);
         }
         template<float Bin::*Field>
         inline float read(float index, int c, std::uint64_t& faults) const noexcept {
@@ -194,25 +298,24 @@
                 put(n - 1 - reversed[k - 1], {(a.r + b.i) * 0.25f, (b.r - a.i) * 0.25f});
             }
         }
+        void beginInverse() noexcept { execute<true,1,64>(); }
         void inverse() noexcept {
-            execute<true, 1>();
-            const auto& hann = plans[selected].hann;
-            // Squared periodic Hann windows sum to 3*density/8.
+            execute<true,64>();
+            const auto& dual = plans[selected].dual[densityIndex];
+            const int offset = n-synthesis;
             // Split at the ring wrap so both spans use contiguous loads and
             // stores. This keeps the accumulation order and permits SIMD.
             const auto add = [&](int from, int count, int dest) {
                 for (int i = 0; i < count; ++i) {
                     auto& v = overlap[dest + i];
-                    const float w = hann[from + i] * normalization;
-                    v.r += w * lanes[from + i];
-                    v.i += w * lanes[n + from + i];
+                    const float w = dual[from + i];
+                    v.r += w * lanes[offset + from + i];
+                    v.i += w * lanes[n + offset + from + i];
                 }
             };
-            // This frame describes the preceding n samples. Write its
-            // oldest sample at now + delay - n, not at the next read.
-            const int first = outputCursor < n ? outputCursor + delay - n : outputCursor - n;
-            const int span = std::min(n, delay-first);
+            const int first = outputCursor < synthesis ? outputCursor + delay - synthesis : outputCursor - synthesis;
+            const int span = std::min(synthesis, delay-first);
             add(0, span, first);
-            add(span, n-span, 0);
+            add(span, synthesis-span, 0);
         }
     };

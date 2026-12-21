@@ -11,6 +11,73 @@ fn sided(k: usize, last: usize) -> f64 {
     if k == 0 || k == last { 1. } else { 2. }
 }
 
+// One accumulator per possible peak center, bounded independently of clip
+// duration. A peak crossing a bin boundary still belongs to the same lobe.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Track {
+    count: usize,
+    min: f64,
+    max: f64,
+}
+
+impl Track {
+    pub(super) fn observe(tracks: &mut [Self], power: &[f64], coherent: f64) {
+        let last = power.len() - 1;
+        let floor = (coherent * 0.4e-5).powi(2);
+        for (k, &p) in power.iter().enumerate() {
+            if p < floor {
+                continue;
+            }
+            let l = power[k.saturating_sub(1)];
+            let r = power[(k + 1).min(last)];
+            if p < l || p < r || p <= l.min(r) * (1. + 1e-12) || (k > 0 && p == l) {
+                continue;
+            }
+            let mut level = super::amplitude(p.sqrt(), k, 2 * last, coherent);
+            let mut offset = 0.;
+            if k > 1 && k + 1 < last {
+                (offset, level) = super::interpolate_hann(l.sqrt(), p.sqrt(), r.sqrt(), level);
+            }
+            if level < 1e-5 {
+                continue;
+            }
+            let bin = k as f64 + offset;
+            // Only associate centres within one bin, breaking equidistant
+            // ties in favour of the stronger peak, then the lower frequency.
+            let start = k.saturating_sub(1);
+            for (i, t) in tracks[start..=(k + 1).min(last)].iter_mut().enumerate() {
+                let center = start + i;
+                if (center as f64 - bin).abs() > 1. {
+                    continue;
+                }
+                if center > k && k + 2 <= last && power[k + 2] > p {
+                    continue;
+                }
+                if center < k && k >= 2 && power[k - 2] >= p {
+                    continue;
+                }
+                t.min = if t.count == 0 { bin } else { t.min.min(bin) };
+                t.max = t.max.max(bin);
+                t.count += 1;
+            }
+        }
+    }
+    pub(super) fn write(&self, peak: &mut Value, windows: usize, step: f64) {
+        peak["active_windows"] = json!(self.count);
+        peak["persistence"] = json!(self.count as f64 / windows as f64);
+        peak["min_hz"] = Value::Null;
+        peak["max_hz"] = Value::Null;
+        peak["drift_hz"] = Value::Null;
+        if self.count > 0 {
+            peak["min_hz"] = json!(self.min * step);
+            peak["max_hz"] = json!(self.max * step);
+            if self.count > 1 {
+                peak["drift_hz"] = json!((self.max - self.min) * step);
+            }
+        }
+    }
+}
+
 pub(super) struct Grid {
     rate: f64,
     size: usize,

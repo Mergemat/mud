@@ -3,8 +3,8 @@ use anyhow::Result;
 
 fn allowed(tag: &str) -> Option<&'static str> {
     Some(match tag {
-        "Panel" => "background",
-        "Group" => "",
+        "Panel" => "background compactWidth compactHeight",
+        "Group" => "compactX compactY",
         "Row" | "Column" => "gap",
         "Box" => "fill stroke strokeWidth endColor radius",
         "Ellipse" => "fill stroke strokeWidth endColor",
@@ -74,9 +74,11 @@ pub(super) fn check_value(at: Cursor<'_>, key: &str, value: &Scalar) -> Result<(
         _ => f64::NAN,
     };
     let valid = match key {
-        "width" | "height" | "fontSize" => n as f32 > 0. && n <= 16384.,
+        "width" | "height" | "compactWidth" | "compactHeight" | "fontSize" => {
+            n as f32 > 0. && n <= 16384.
+        }
         "strokeWidth" | "radius" | "gap" => (0.0..=16384.).contains(&n),
-        "x" | "y" => n.abs() <= 65536.,
+        "x" | "y" | "compactX" | "compactY" => n.abs() <= 65536.,
         "weight" => (1.0..=1000.).contains(&n) && n.fract() == 0.,
         "decimals" => (0.0..=6.).contains(&n) && n.fract() == 0.,
         "minDb" | "maxDb" => n.abs() <= 480.,
@@ -204,6 +206,17 @@ pub(super) fn validate(at: Cursor<'_>, tag: &str, props: &Props, children: bool)
     }
     match tag {
         "Panel" => {
+            if props.contains_key("compactWidth") || props.contains_key("compactHeight") {
+                for key in ["compactWidth", "compactHeight"] {
+                    require(key)?;
+                    let v = num(props, key, 0.);
+                    if v.fract() != 0. || !(1.0..=4096.).contains(&v) {
+                        return Err(
+                            at.error("compact Panel dimensions must be integers in 1..4096")
+                        );
+                    }
+                }
+            }
             if ["width", "height"].iter().any(|k| {
                 let n = num(props, k, 0.);
                 n.fract() != 0. || !(1.0..=4096.).contains(&n)

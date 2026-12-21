@@ -1,6 +1,8 @@
 //! WAV files, test sources, parameter validation and sample-offset automation.
 use crate::{compiler::Compiled, demo, native::Instance};
 use anyhow::{Context, Result, bail, ensure};
+pub(crate) mod midi;
+pub(crate) mod performance;
 mod wav;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
@@ -108,6 +110,38 @@ impl Audio {
     pub fn frames(&self) -> usize {
         self.left.len()
     }
+    pub fn selected(path: &Path, window: Option<Window>) -> Result<Self> {
+        let Some(window) = window else {
+            return Self::read(path);
+        };
+        let mut input = wav::Input::open(path)?;
+        let span = input.selection(Some(window))?;
+        let mut audio = Self {
+            rate: input.rate(),
+            left: Vec::new(),
+            right: Vec::new(),
+        };
+        input.read(span, &mut audio)?;
+        Ok(audio)
+    }
+    /// Reject oversized bundled assets before allocating their channel data.
+    pub fn read_bundled(path: &Path, limit: usize) -> Result<Self> {
+        let mut input = wav::Input::open(path)?;
+        let frames = input.frames();
+        ensure!(
+            frames <= limit,
+            "bundled sample {} exceeds the remaining {limit} frames",
+            path.display()
+        );
+        let mut audio = Self {
+            rate: input.rate(),
+            left: Vec::new(),
+            right: Vec::new(),
+        };
+        input.read(0..frames, &mut audio)?;
+        Ok(audio)
+    }
+
     pub fn read(path: &Path) -> Result<Self> {
         Self::read_region(path, 0., None, |_, _| (0, 0)).map(|(audio, _)| audio)
     }
@@ -383,6 +417,12 @@ pub fn assignment(c: &Compiled, s: &str) -> Result<(usize, f32)> {
         p.max,
         p.unit
     );
+    let step = p.mapping.step;
+    let value = if step > 0. {
+        (p.min + ((value - p.min) / step).round() * step).clamp(p.min, p.max)
+    } else {
+        value
+    };
     Ok((i, value))
 }
 
@@ -405,7 +445,12 @@ pub fn tempo_value(s: &str) -> std::result::Result<f64, String> {
 pub enum Change {
     Control(usize, f32),
     Tempo(Option<f64>),
-    Midi(u8, f32),
+    Midi(u16, f32),
+    Position(f64),
+    Bar(f64),
+    Playing(bool),
+    Meter(u8, u8),
+    Loop(f64, f64),
 }
 pub type Event = (usize, Change);
 /// Render from the live preset without modifying it. Remap control automation
@@ -443,6 +488,77 @@ pub fn apply_offline(c: &Compiled, params: &mut [f32], events: &mut Vec<Event>) 
         events.push(event);
     }
 }
+fn musical_event(c: &Compiled, assignment: &str) -> Result<Change> {
+    let (key, value) = assignment
+        .split_once('=')
+        .context("expected @note60=100 or @ppq=8")?;
+    let ppq = |s: &str| -> Result<f64> {
+        let v = s.parse::<f64>()?;
+        ensure!(
+            v.abs() <= 1e9,
+            "expected a finite position within ±1 billion quarter notes"
+        );
+        Ok(v)
+    };
+    match key {
+        "@ppq" => return Ok(Change::Position(ppq(value)?)),
+        "@barStart" => return Ok(Change::Bar(ppq(value)?)),
+        "@playing" => return Ok(Change::Playing(value.parse::<bool>()?)),
+        "@meter" => {
+            let (top, bottom) = value.split_once('/').context("expected @meter=7/8")?;
+            let (top, bottom) = (top.parse::<u8>()?, bottom.parse::<u8>()?);
+            ensure!(
+                top > 0 && bottom.is_power_of_two(),
+                "invalid time signature"
+            );
+            return Ok(Change::Meter(top, bottom));
+        }
+        "@loop" => {
+            if value == "off" {
+                return Ok(Change::Loop(0., 0.));
+            }
+            let (start, end) = value
+                .split_once("..")
+                .context("expected @loop=4..8 or @loop=off")?;
+            let (start, end) = (ppq(start)?, ppq(end)?);
+            ensure!(end > start, "loop end must follow start");
+            return Ok(Change::Loop(start, end));
+        }
+        _ => {}
+    }
+    ensure!(c.midi, "processor does not read MIDI");
+    let (key, ch) = key.split_once('/').unwrap_or((key, "1"));
+    let ch = ch.parse::<u16>()?;
+    ensure!((1..=16).contains(&ch), "MIDI channel must be 1..16");
+    let index = (ch - 1) * 512;
+    if key == "@bend" {
+        let bend = value.parse::<i16>()?;
+        ensure!(
+            (-8192..=8191).contains(&bend),
+            "MIDI bend must be -8192..8191"
+        );
+        return Ok(Change::Midi(index + 256, f32::from(bend) / 8192.));
+    }
+    let v = value.parse::<u8>()?;
+    ensure!(v < 128, "MIDI number and value must be 0..127");
+    let id = if key == "@pressure" {
+        257
+    } else {
+        let (base, n) = if let Some(n) = key.strip_prefix("@note") {
+            (0, n)
+        } else if let Some(n) = key.strip_prefix("@cc") {
+            (128, n)
+        } else if let Some(n) = key.strip_prefix("@poly") {
+            (258, n)
+        } else {
+            bail!("unknown automation event {key}")
+        };
+        let n = n.parse::<u16>()?;
+        ensure!(n < 128, "MIDI number and value must be 0..127");
+        base + n
+    };
+    Ok(Change::Midi(index + id, f32::from(v) / 127.))
+}
 pub fn events(c: &Compiled, raw: &[String], audio: &Audio) -> Result<Vec<Event>> {
     let mut events = Vec::new();
     for item in raw {
@@ -461,25 +577,11 @@ pub fn events(c: &Compiled, raw: &[String], audio: &Audio) -> Result<Vec<Event>>
             } else {
                 Some(tempo_value(value).map_err(anyhow::Error::msg)?)
             })
+        } else if set.starts_with('@') {
+            musical_event(c, set)?
         } else {
-            if set.starts_with("@note") || set.starts_with("@cc") {
-                ensure!(c.midi, "processor does not read MIDI");
-                let (index, value) = set
-                    .split_once('=')
-                    .context("expected @note60=100 or @cc1=64")?;
-                let (base, id) = if let Some(n) = index.strip_prefix("@note") {
-                    (0, n)
-                } else {
-                    (128, &index[3..])
-                };
-                let id = id.parse::<u8>()?;
-                let v = value.parse::<u8>()?;
-                ensure!(id < 128 && v < 128, "MIDI number and value must be 0..127");
-                Change::Midi(base + id, f32::from(v) / 127.)
-            } else {
-                let (i, v) = assignment(c, set)?;
-                Change::Control(i, v)
-            }
+            let (i, v) = assignment(c, set)?;
+            Change::Control(i, v)
         };
         events.push((offset, change));
     }
@@ -531,13 +633,13 @@ impl Instance<'_> {
     /// Time in the processing loop only. File I/O, setup and latency
     /// compensation are outside the interval.
     pub fn render(&mut self, audio: &mut Audio, pass: Pass<'_>) -> Result<f64> {
-        self.render_with_side(audio, pass, None)
+        self.render_with_side(audio, pass, vec![])
     }
     pub fn render_with_side(
         &mut self,
         audio: &mut Audio,
         pass: Pass<'_>,
-        side: Option<Audio>,
+        side: Vec<Audio>,
     ) -> Result<f64> {
         self.render_tracking(audio, pass, side, &[], &mut Vec::new())
     }
@@ -547,7 +649,7 @@ impl Instance<'_> {
         &mut self,
         audio: &mut Audio,
         pass: Pass<'_>,
-        mut side: Option<Audio>,
+        mut side: Vec<Audio>,
         checkpoints: &[usize],
         scalar_frames: &mut Vec<Vec<f32>>,
     ) -> Result<f64> {
@@ -590,7 +692,7 @@ impl Instance<'_> {
                 latency
             }
         };
-        if let Some(aux) = side.as_mut() {
+        for aux in &mut side {
             ensure!(
                 aux.rate == audio.rate,
                 "sidechain and input rates must match"
@@ -611,6 +713,11 @@ impl Instance<'_> {
                     Change::Control(i, v) => params[i] = v,
                     Change::Tempo(bpm) => self.set_tempo(bpm)?,
                     Change::Midi(i, v) => self.midi(i, v),
+                    Change::Position(v) => self.position(0, v, 0.),
+                    Change::Playing(v) => self.position(1, f64::from(v), 0.),
+                    Change::Meter(a, b) => self.position(2, a.into(), b.into()),
+                    Change::Loop(a, b) => self.position(3, a, b),
+                    Change::Bar(v) => self.position(4, v, 0.),
                 }
                 next += 1;
             }
@@ -627,15 +734,22 @@ impl Instance<'_> {
             let n = end - start;
             let l = &mut audio.left[start..end];
             let r = &mut audio.right[start..end];
-            let aux = side
-                .as_ref()
-                .map(|a| (&a.left[start..end], &a.right[start..end]));
             if let (Some(index), Some((a, b))) = (tap, &mut taps) {
-                self.process_with_side(l, r, &params, Some((index, &mut a[..n], &mut b[..n])), aux);
+                self.process_with_side(
+                    l,
+                    r,
+                    &params,
+                    Some((index, &mut a[..n], &mut b[..n])),
+                    &side,
+                    start,
+                );
                 l.copy_from_slice(&a[..n]);
                 r.copy_from_slice(&b[..n]);
             } else {
-                self.process_with_side(l, r, &params, None, aux);
+                self.process_with_side(l, r, &params, None, &side, start);
+            }
+            if self.midi_output.is_some() {
+                self.capture_midi(start)?;
             }
             if Some(end) == checkpoint {
                 let mut values = vec![0.; slots];

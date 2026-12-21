@@ -29,6 +29,10 @@ Use three numeric components. The maximum is `65535.255.255` and the default is 
 
 Choose `--target macos-universal`, `windows-x64`, `linux-x64` or `linux-arm64`. For cross-compilation provide `MUD_TOOLCHAINS/<target>.cmake` with the compiler and target SDK. On a Mac with all three cross toolchains, `--all` builds every target locally. Validate on the destination OS.
 
+## CLAP and AAX
+
+Add `--clap` to `mud build Name.mud` for CLAP. Add `--aax` for AAX on macOS or Windows. Both can be combined. These extra formats require testing in their own hosts. AAX distribution needs Avid signing. See [distribution](https://github.com/Mergemat/mud/blob/main/docs/THIRD-PARTY.md).
+
 ## GitHub Actions
 
 Run `mud init --ci` at the plugin repository root and commit the workflow to the default branch. From a clean, pushed branch with GitHub CLI authenticated, run `mud ci build Name.mud`. It downloads four verified archives and their reports. Publishing is a separate step in your repository. See [Low Fidelity’s independent plugin releases](https://github.com/Mergemat/low-fidelity/blob/main/.github/workflows/plugins.yml).
@@ -74,9 +78,9 @@ Each step advances 4,096 samples at 48 kHz. Default one step, 32 total. Keep pla
 
 `mud web Name.mud --out Name.html` bundles a standalone player with DSP, your editor and a demo. Use `--input Bass.wav --input Keys.wav` to add a selector. Each source is a mono or stereo WAV, up to 24 million frames combined. `--bpm 96` sets the simulated tempo. The picker reads local PCM and float WAVs at their original rate. Other formats use browser decoding at 48 kHz. Invalid files leave the previous clip available.
 
-Press Play to listen. Switching recordings stops playback. Bypass keeps the effect running. Volume controls monitoring from mute to 0 dB, initially −12 dB. `Save WAV` exports the current settings. Use `--transport Controls.html` for an entirely custom player strip. See [Transport](products.md#transport). Test the built file with `mud validate Name.mud --web Name.html --play`, adding the same `--bpm` if used.
+Press Play to listen. Switching recordings stops playback. Bypass keeps the effect running. Volume controls monitoring from mute to 0 dB, initially −12 dB. `Save WAV` exports the current settings. Use `--transport Controls.html` for an entirely custom player strip. See [Transport](products.md#web-player-transport). Test the built file with `mud validate Name.mud --web Name.html --play`, adding the same `--bpm` if used.
 
-## Transport
+## Web player transport
 
 `mud web Name.mud --transport Controls.html --out Name.html` replaces the playback strip with your own trusted, self-contained HTML. It leaves your plug-in view alone. `mud new Controls.html --transport` writes a complete example. Minimal version below.
 

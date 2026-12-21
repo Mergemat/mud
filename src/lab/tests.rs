@@ -580,3 +580,36 @@ fn subset_analysis_matches_shared_history_and_complete_report() {
         }
     }
 }
+
+#[test]
+fn spectral_tracks_distinguish_drift_dropouts_and_secondary_partials() {
+    let samples = signal(2 * 48_000, |t| {
+        let tone = (TAU * (440. * t + t * t)).sin();
+        0.5 * tone
+            + if t < 1. {
+                0.05 * (TAU * 900. * t).sin()
+            } else {
+                0.
+            }
+    });
+    let full = spectrum(&samples, SR, 8192).unwrap();
+    let compact = spectrum_summary(&samples, SR, 8192).unwrap();
+    assert_eq!(full["summary"], compact["summary"]);
+    assert_eq!(full["tracks"], compact["tracks"]);
+    assert!(compact.get("dbfs").is_none());
+    near(&full["tracks"][0]["persistence"], 1., 0.);
+    near(&full["tracks"][0]["drift_hz"], 3.66, 0.12);
+    near(&full["tracks"][1]["persistence"], 0.5, 0.1);
+    near(&full["summary"]["secondary_dbc"], -23., 0.6);
+    let opposite: Vec<_> = samples.iter().map(|x| -x).collect();
+    let both = stereo_spectrum(&samples, &opposite, SR, 8192).unwrap();
+    let brief = stereo_spectrum_summary(&samples, &opposite, SR, 8192).unwrap();
+    for name in ["stereo", "summary", "tracks"] {
+        assert_eq!(brief[name], both[name]);
+    }
+    assert!(brief.get("left_dbfs").is_none());
+    let short = spectrum_summary(&samples, SR, 1 << 20).unwrap();
+    assert_eq!(short["windows"], 1);
+    assert!(short.get("tracks").is_none());
+    assert!(spectrum_summary(&samples, SR, 1 << 23).is_err());
+}

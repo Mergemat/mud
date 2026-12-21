@@ -5,8 +5,8 @@
 
 namespace mud::host {
 
-// Largest supported FFT plus eight 32-sample intervals in spread mode.
-inline constexpr int maxLatencySamples = 8192 + 8 * 32;
+// Up to sixteen spectral barriers and a fixed resampling delay.
+inline constexpr int maxLatencySamples = 16 * 8192 + 79;
 
 // Consumer-owned in both editor backends. After a gap the first wet samples
 // have no matching input. Omit them, even when Delay isn't a packet multiple.
@@ -17,6 +17,7 @@ struct AnalysisHistory {
     using Samples = std::array<std::array<float, size>, 4>;
     Samples history {};
     std::uint64_t endFrame = 0;
+    int latency = Delay;
     int head = 0, audible = 0, filled = 0;
 
     void clear() noexcept {
@@ -26,12 +27,12 @@ struct AnalysisHistory {
     }
 
     bool append(float dryL, float dryR, float wetL, float wetR) noexcept {
-        if constexpr (Delay > 0) {
+        if (latency > 0) {
             const auto prevL = delay[0][delayHead], prevR = delay[1][delayHead];
             delay[0][delayHead] = dryL;
             delay[1][delayHead] = dryR;
-            if (++delayHead == Delay) delayHead = 0;
-            if (filled < Delay) { ++filled; return false; }
+            if (++delayHead == latency) delayHead = 0;
+            if (filled < latency) { ++filled; return false; }
             dryL = prevL;
             dryR = prevR;
         }
@@ -51,7 +52,7 @@ struct AnalysisHistory {
     }
 
 private:
-    std::array<std::array<float, Delay>, 2> delay {};
+    std::array<std::array<float, 4 * Delay>, 2> delay {};
     int delayHead = 0;
 };
 

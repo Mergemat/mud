@@ -74,6 +74,7 @@ impl Expander<'_> {
                     *id += base;
                     map(v);
                 }
+                Inst::Send(_, _, args) => args.iter_mut().for_each(map),
                 Inst::Observe(_, v)
                 | Inst::Output(v)
                 | Inst::BinOutput(_, v)

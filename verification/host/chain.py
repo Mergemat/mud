@@ -58,6 +58,13 @@ def render(args, directory, rate, count, seconds, first=None):
             src = output
 
 
+def at_rate(stages, rate):
+    # Lumen is the sole spectral stage in this fixed fixture chain.
+    scale = 4 if rate > 100000 else 2 if rate > 50000 else 1
+    return [dict(stage, latency=stage["latency"] * scale if i == 0 else stage["latency"])
+            for i, stage in enumerate(stages)]
+
+
 def time_graph(directory, params):
     config = directory / "job.json"
     config.write_text(json.dumps(params))
@@ -98,7 +105,6 @@ def statistics(rows, budget):
 
 def main(args):
     digest, stages = setup(args)
-    latency = sum(host.PRODUCTS[name][1] for name in ORDER)
     seconds, repetitions = (2, 1) if args.smoke else (10, 3)
     settings = {48000: (64, 128), 96000: (64,), 192000: (32,)}
     if args.smoke:
@@ -116,8 +122,10 @@ def main(args):
             for index in range(repetitions):
                 for case in cases if index % 2 == 0 else cases[::-1]:
                     block, count, kind = case
+                    chain = at_rate(stages[kind], rate)
+                    latency = sum(stage["latency"] for stage in chain)
                     params = dict(rate=rate, frames=seconds * rate, block=block, lanes=count,
-                                  expected_latency=latency, chain=stages[kind], bpm=TEMPO)
+                                  expected_latency=latency, chain=chain, bpm=TEMPO)
                     report, rows = time_graph(directory, params)
                     data[case].extend(rows)
                     checks[case].append(report)
@@ -128,12 +136,12 @@ def main(args):
                 budget = 1e9 * block / rate
                 samples = sum(r["samples"] for r in checks[case])
                 require(samples == count * seconds * rate * repetitions * 2, "Incomplete audio")
-                results.append(dict(rate=rate, block=block, tracks=count, format=kind, samples=samples,
+                results.append(dict(rate=rate, block=block, tracks=count, latency_samples=latency, format=kind, samples=samples,
                                     max_abs=max(r["max_abs"] for r in checks[case]),
                                     deadline_us=round(budget / 1000, 4), **statistics(data[case], budget)))
     cpu = subprocess.check_output(["sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip()
     return dict(ok=True, mud_sha256=digest, cpu=cpu, macos=platform.mac_ver()[0], effects=ORDER,
-                bpm=TEMPO, seconds=seconds, passes=repetitions, latency_samples=latency,
+                bpm=TEMPO, seconds=seconds, passes=repetitions,
                 skip_ms=250, timed_graphs=sum(r["calls"] for r in results),
                 plugin_calls=sum(r["calls"] * r["tracks"] * len(ORDER) for r in results),
                 samples=sum(r["samples"] for r in results), max_abs=max(r["max_abs"] for r in results),

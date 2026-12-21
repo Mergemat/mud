@@ -236,6 +236,7 @@ public:
                 segment = p.segment;
                 stream = p.ticket;
                 result.rate = p.rate;
+                ring.latency = p.latency < 0 ? Delay : std::min(p.latency, 4*Delay);
                 interval = {};
             }
             lastPacket = nowMs;

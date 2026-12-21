@@ -6,27 +6,33 @@ use std::collections::{BTreeSet, HashMap};
 
 use Type::*;
 
+mod primitives;
+
 #[derive(Clone, Copy)]
 enum Binding {
     Value(Value),
+    Mutable(Value),
     Buffer(usize),
     Function(usize),
     Stage(usize),
     Model(usize, usize),
+    Impulse(usize),
 }
 type Names = HashMap<String, Binding>;
 
-fn reserved(name: &Name, local_fn: bool) -> Result<()> {
-    let text = name.text.as_str();
+pub(super) fn reserved(name: &Name, local_fn: bool) -> Result<()> {
+    let text = name.text.split(['[', '@', '.']).next().unwrap();
     if matches!(
         text,
         "let"
+            | "for"
             | "plugin"
             | "param"
             | "state"
             | "buffer"
             | "fn"
             | "observe"
+            | "stem"
             | "return"
             | "output"
             | "process"
@@ -84,7 +90,7 @@ fn symbol(name: &Name, kind: &str, ty: &str, deps: &BTreeSet<String>) -> serde_j
     let span = &name.span;
     json!({"name":name.text,"kind":kind,"type":ty,"file":&*span.file,
         "line":span.line,"column":span.column,"end_line":span.line,
-        "end_column":span.column+name.text.len(),"byte_start":span.start,"byte_end":span.end,"deps":deps})
+        "end_column":span.column+span.end-span.start,"byte_start":span.start,"byte_end":span.end,"deps":deps})
 }
 fn builtin(s: &str) -> Option<(&'static str, usize)> {
     const OPS: &[(&str, usize)] = &[
@@ -172,6 +178,15 @@ fn bin_variable(s: &str) -> Option<(&'static str, Type)> {
         "frequency" => ("float(k) * resolution", Hz),
         "resolution" => ("resolution", Hz),
         "hop" => ("hopMs", Ms),
+        "fftSize" => ("float(sp.n)", Float),
+        "hopSamples" => ("float(sp.hop)", Float),
+        "peakBin" => ("sp.peak(k)", Float),
+        "peakHz" => ("sp.peak(k) * resolution", Hz),
+        "phaseAdvance" => ("sp.phaseStep(k,c)", Float),
+        "phaseHz" => (
+            "sp.phaseStep(k,c) * (sampleRate / (6.28318530718f * sp.hop))",
+            Hz,
+        ),
         "magnitude" => ("current.m", Float),
         "real" => ("current.r", Float),
         "imag" => ("current.i", Float),
@@ -192,12 +207,22 @@ fn bin_function(s: &str) -> Option<&'static str> {
         _ => None,
     }
 }
+// The three output families use disjoint bits. Bell frequency and Q
+// are optional. A gain alone addresses a bell at the bin frequency.
+fn bin_output(s: &str) -> Option<(u8, &'static str, Type)> {
+    Some(match s {
+        "mask" => (1, "mask", Float),
+        "realOut" => (2, "r", Float),
+        "imagOut" => (4, "i", Float),
+        "bellGain" => (8, "db", Db),
+        "bellHz" => (16, "hz", Hz),
+        "bellQ" => (32, "q", Float),
+        _ => return None,
+    })
+}
 fn bin_name(n: &Name) -> Result<()> {
-    let s = n.text.as_str();
-    if bin_variable(s).is_some()
-        || bin_function(s).is_some()
-        || matches!(s, "mask" | "realOut" | "imagOut")
-    {
+    let s = n.text.split(['[', '@', '.']).next().unwrap();
+    if bin_variable(s).is_some() || bin_function(s).is_some() || bin_output(s).is_some() {
         Err(n
             .span
             .error("RESERVED", format!("'{s}' is reserved in spectral blocks")))
@@ -296,7 +321,11 @@ pub(super) fn spectrum(ast: &Plugin, window: &Window) -> Result<Spectrum> {
             "spread needs more than eight samples per hop. Use a larger FFT or lower overlap",
         ));
     }
-    Ok(Spectrum { size, overlap })
+    Ok(Spectrum {
+        size,
+        overlap,
+        output: SpectralOutput::Mask,
+    })
 }
 pub(super) fn lower(ast: &Plugin) -> Result<Program> {
     let spectrum = ast.window.as_ref().map(|w| spectrum(ast, w)).transpose()?;
@@ -307,9 +336,11 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
     let spectral = spectrum.is_some();
     let mut program = Program {
         fft_size: spectrum.as_ref().map_or(0, |s| s.size.default),
-        spread: ast.window.as_ref().is_some_and(|w| w.spread),
+        spread: ast.window.as_ref().is_some_and(|w| w.spread)
+            || spectrum.as_ref().is_some_and(|s| s.size.max() >= 2048),
         spectrum,
         oversample: 1,
+        declared_latency: ast.latency.unwrap_or_default(),
         ..Program::default()
     };
     if let Some(rate) = &ast.oversample {
@@ -321,6 +352,7 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
         }
     }
     let mut globals = Names::new();
+    let mut declarations = HashMap::new();
     let mut host_ids = HashMap::new();
     let mut labels = HashMap::new();
     let empty = BTreeSet::new();
@@ -330,11 +362,21 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
     for decl in &ast.decls {
         let name = decl.name();
         ensure_free(&globals, name, false)?;
+        let base = name.text.split(['[', '.']).next().unwrap();
+        let location = (&name.span.file, name.span.start);
+        if let Some(other) = declarations.insert(base, location)
+            && other != location
+        {
+            return Err(name
+                .span
+                .error("DUPLICATE", format!("duplicate name '{base}'")));
+        }
         if spectral {
             bin_name(name)?;
         }
         let (binding, kind, ty) = match decl {
             Decl::Param {
+                mapping,
                 label,
                 ty,
                 default,
@@ -383,6 +425,7 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
                     ));
                 }
                 program.params.push(Param {
+                    mapping: mapping.clone(),
                     id: name.text.clone(),
                     label: label.as_ref().map(|s| s.text.clone()),
                     unit: ty.label().into(),
@@ -453,6 +496,16 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
                 let idx = program.buffers.len();
                 program.buffers.push(*ms);
                 (Binding::Buffer(idx), "buffer", "Buffer")
+            }
+            Decl::Impulse { ir, .. } => {
+                if builtin(&name.text).is_some() {
+                    return Err(name
+                        .span
+                        .error("RESERVED", "cannot redefine a builtin function"));
+                }
+                let idx = program.impulses.len();
+                program.impulses.push(ir.clone());
+                (Binding::Impulse(idx), "impulse", "Float")
             }
             Decl::Model { model, .. } => {
                 if spectral {
@@ -541,9 +594,15 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
             }
             let value = context.expr(&stmt.expr)?;
             match stmt.kind {
-                Statement::Let(ann) => {
-                    context.bind(&stmt.name, value, ann)?;
+                Statement::Let(ann) | Statement::Mutable(ann) => {
+                    let snapshot = context.bind(&stmt.name, value, ann)?;
+                    if matches!(stmt.kind, Statement::Mutable(_)) {
+                        context
+                            .locals
+                            .insert(stmt.name.text.clone(), Binding::Mutable(snapshot));
+                    }
                 }
+                Statement::Assign if context.rebind(&stmt.name, value)? => {}
                 Statement::State(initial) => {
                     context.free(&stmt.name)?;
                     context.locals.insert(
@@ -617,7 +676,15 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
                         _,
                         Op::Infer { .. }
                             | Op::Stage(..)
-                            | Op::Math("sampleAt" | "sampleDuration", _)
+                            | Op::Math(
+                                "sampleAt"
+                                    | "sampleDuration"
+                                    | "zoneAt"
+                                    | "sampleRoot"
+                                    | "zoneDuration"
+                                    | "sampleVoice",
+                                _
+                            )
                     )
                 )
             });
@@ -669,20 +736,60 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
     for stmt in ast.process.as_deref().unwrap_or_default() {
         let name = &stmt.name;
         let at = &name.span;
+        if matches!(stmt.kind, Statement::Send) {
+            if spectral || program.sends >= 128 {
+                return Err(at.error(
+                    "MIDI",
+                    "up to 128 MIDI output statements are allowed in process",
+                ));
+            }
+            let ExprKind::Call(operation, args) = &stmt.expr.kind else {
+                return Err(at.error(
+                    "MIDI",
+                    "expected sendNote(channel,key,velocity) or sendCC(channel,controller,value)",
+                ));
+            };
+            if operation != &name.text || args.len() != 3 {
+                return Err(at.error(
+                    "MIDI",
+                    "expected sendNote(channel,key,velocity) or sendCC(channel,controller,value)",
+                ));
+            }
+            let mut values = [Value::constant(Literal {
+                value: 0.,
+                ty: Float,
+            }); 3];
+            for (arg, slot) in args.iter().zip(&mut values) {
+                *slot = context.expr(arg)?;
+                expect_type(&arg.span, Float, slot.ty)?;
+            }
+            context
+                .ops
+                .push(Inst::Send(program.sends, name.text == "sendNote", values));
+            program.sends += 1;
+            context.deps.clear();
+            continue;
+        }
         let value = context.expr(&stmt.expr)?;
         let mut kind = None;
         match stmt.kind {
-            Statement::Let(ann) => {
+            Statement::Let(ann) | Statement::Mutable(ann) => {
                 if spectral {
                     bin_name(name)?;
                 }
-                context.bind(name, value, ann)?;
+                let snapshot = context.bind(name, value, ann)?;
+                if matches!(stmt.kind, Statement::Mutable(_)) {
+                    context
+                        .locals
+                        .insert(name.text.clone(), Binding::Mutable(snapshot));
+                }
                 kind = Some("let");
             }
+            Statement::Assign if context.rebind(name, value)? => {}
             Statement::State(_) => {
                 return Err(at.error("STATE", "declare state at plugin scope or inside fn"));
             }
-            Statement::Observe => {
+            Statement::Observe | Statement::Stem => {
                 if spectral {
                     return Err(at.error(
                         "SPECTRAL",
@@ -694,6 +801,16 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
                         at.error("OBSERVE_LIMIT", "a plugin supports up to 128 observations")
                     );
                 }
+                if matches!(stmt.kind, Statement::Stem) {
+                    expect_type(at, Float, value.ty)?;
+                    if program.stems.len() >= 8 || name.text.len() > 31 {
+                        return Err(at.error(
+                            "STEM",
+                            "use up to eight stems with names of 1 to 31 characters",
+                        ));
+                    }
+                    program.stems.push(program.observations.len());
+                }
                 numeric(at, value.ty)?;
                 let snapshot = context.bind(name, value, None)?;
                 context
@@ -702,19 +819,18 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
                 program.observations.push(name.text.clone());
                 kind = Some("observe");
             }
-            Statement::Assign
-                if spectral && matches!(name.text.as_str(), "mask" | "realOut" | "imagOut") =>
-            {
-                expect_type(&stmt.expr.span, Float, value.ty)?;
-                let (bit, target) = match name.text.as_str() {
-                    "mask" => (1, "mask"),
-                    "realOut" => (2, "r"),
-                    _ => (4, "i"),
+            Statement::Assign if spectral && bin_output(&name.text).is_some() => {
+                let (bit, target, ty) = bin_output(&name.text).unwrap();
+                expect_type(&stmt.expr.span, ty, value.ty)?;
+                let family = match bit {
+                    1 => 1,
+                    2 | 4 => 6,
+                    _ => 56,
                 };
-                if bin_targets & bit != 0 || bin_targets == 1 || bit == 1 && bin_targets != 0 {
+                if bin_targets & bit != 0 || bin_targets & !family != 0 {
                     return Err(at.error(
                         "DUPLICATE_OUTPUT",
-                        "assign mask once or assign both realOut and imagOut",
+                        "choose one spectral output: mask, realOut and imagOut, or bellGain with optional bellHz and bellQ",
                     ));
                 }
                 bin_targets |= bit;
@@ -725,7 +841,7 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
                 if spectral {
                     return Err(at.error(
                         "SPECTRAL",
-                        "assign mask = gainFactor; or assign realOut and imagOut",
+                        "assign mask, bellGain, or both realOut and imagOut",
                     ));
                 }
                 if has_output {
@@ -761,6 +877,7 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
                 expect_type(&stmt.expr.span, *ty, value.ty)?;
                 context.ops.push(Inst::State(*idx, value));
             }
+            Statement::Send => unreachable!(),
             Statement::Write => {
                 let id = context.buffer(&name.text, at)?;
                 if written[id] {
@@ -800,11 +917,18 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
         }
         context.deps.clear();
     }
-    if spectral && !matches!(bin_targets, 1 | 6) {
-        return Err(ast.name.span.error(
-            "MISSING_OUTPUT",
-            "spectral needs mask, or both realOut and imagOut",
-        ));
+    if let Some(window) = &mut program.spectrum {
+        window.output = match bin_targets {
+            1 => SpectralOutput::Mask,
+            6 => SpectralOutput::Complex,
+            bits if bits & 8 != 0 => SpectralOutput::Bells,
+            _ => {
+                return Err(ast.name.span.error(
+                    "MISSING_OUTPUT",
+                    "spectral needs mask, bellGain, or both realOut and imagOut",
+                ));
+            }
+        };
     }
     if !has_output && !spectral {
         return Err(ast
@@ -822,7 +946,7 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
             ));
         }
     }
-    program.sidechain = context.sidechain;
+    program.sidechains = context.sidechains;
     program.midi = context.midi;
     program.voices = context.voices;
     program.phases = context.phases;
@@ -896,7 +1020,8 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
                 "FFT size times oversampling exceeds 65536. Lower either maximum",
             ));
         }
-        memory += n * (96 + 4 * stage.states.len());
+        // Include host-rate expansion, dual windows and optional phase history.
+        memory += (n * 4).min(65536) * (144 + 4 * stage.states.len());
         for axis in [&config.size, &config.overlap] {
             if let Some(i) = axis.index
                 && let Some(previous) = settings.insert(i, axis.offline)
@@ -922,10 +1047,37 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
             "spectral storage exceeds 64 MiB per voice. Reduce the maximum sizes or share results",
         ));
     }
+    if (!program.stems.is_empty() || program.sidechains > 1) && (program.dynamic() || max_rate != 1)
+    {
+        return Err(ast.name.span.error(
+            "ROUTING",
+            "multiple auxiliary buses and stems need fixed 1x processing",
+        ));
+    }
     if program.dynamic() && !program.buffers.is_empty() {
         return Err(ast.name.span.error(
             "OVERSAMPLE_BUFFER",
             "delay buffers require fixed quality settings",
+        ));
+    }
+    let mut duration = 0.;
+    let mut convolvers = 0;
+    for inst in &program.body {
+        if let Inst::Def(_, Op::Convolve(index, _)) = inst {
+            duration += program.impulses[*index].duration();
+            convolvers += 1;
+        }
+    }
+    if convolvers > 0 && (program.dynamic() || max_rate != 1 || duration > 2.0 || convolvers > 8) {
+        return Err(ast.name.span.error(
+            "IMPULSE",
+            "use fixed quality at 1x with at most eight convolution calls totaling two seconds",
+        ));
+    }
+    if program.latency_samples() > 135247 {
+        return Err(ast.name.span.error(
+            "LATENCY_RANGE",
+            "declared latency plus engine delay exceeds 135247 host samples",
         ));
     }
     Ok(program)
@@ -1000,7 +1152,7 @@ struct Body<'a> {
     functions: &'a [Function],
     locals: Names,
     pure: bool,
-    sidechain: bool,
+    sidechains: usize,
     midi: bool,
     voices: usize,
     spectral: bool,
@@ -1016,7 +1168,7 @@ impl<'a> Body<'a> {
             functions,
             locals: Names::new(),
             pure,
-            sidechain: false,
+            sidechains: 0,
             midi: false,
             voices: 0,
             spectral: false,
@@ -1045,6 +1197,18 @@ impl<'a> Body<'a> {
         self.locals.insert(name.text.clone(), Binding::Value(temp));
         Ok(temp)
     }
+    // Reassignment changes the next read, never the value of a previous
+    // snapshot. A mutable local doesn't consume persistent state.
+    fn rebind(&mut self, name: &Name, value: Value) -> Result<bool> {
+        let Some(Binding::Mutable(previous)) = self.locals.get(&name.text) else {
+            return Ok(false);
+        };
+        expect_type(&name.span, previous.ty, value.ty)?;
+        let temp = self.def(value.ty, value.rate, Op::Copy(value));
+        self.locals
+            .insert(name.text.clone(), Binding::Mutable(temp));
+        Ok(true)
+    }
     fn def(&mut self, ty: Type, rate: Rate, op: Op) -> Value {
         let value = Value {
             ty,
@@ -1062,7 +1226,7 @@ impl<'a> Body<'a> {
         }
     }
     fn variable(&mut self, name: &str, at: &Span) -> Result<Value> {
-        if let Some(Binding::Value(value)) = self.locals.get(name) {
+        if let Some(Binding::Value(value) | Binding::Mutable(value)) = self.locals.get(name) {
             if !self.pure {
                 self.deps.insert(name.to_owned());
             }
@@ -1070,7 +1234,8 @@ impl<'a> Body<'a> {
         }
         if self.spectral {
             if let Some((raw, ty)) = bin_variable(name) {
-                self.reads_other |= name.starts_with("other");
+                self.reads_other |=
+                    name.starts_with("other") || matches!(name, "peakHz" | "peakBin");
                 self.deps.insert(name.to_owned());
                 return Ok(Value {
                     ty,
@@ -1112,12 +1277,48 @@ impl<'a> Body<'a> {
                     rate: Rate::Block,
                 });
             }
+            "ppq" | "barStart" | "playing" | "looping" | "loopStart" | "loopEnd" | "meterTop"
+            | "meterBottom" | "hasPosition"
+                if !self.globals.contains_key(name) =>
+            {
+                if self.pure || self.spectral {
+                    return Err(at.error(
+                        "TRANSPORT",
+                        "read transport in process and pass it into helpers",
+                    ));
+                }
+                self.deps.insert(name.to_owned());
+                let (ty, expr, rate) = match name {
+                    "ppq" => (
+                        Float,
+                        "float(transport.beatAt(frame,tempoBpm,sampleRate))",
+                        Rate::Frame,
+                    ),
+                    "barStart" => (
+                        Float,
+                        "float(transport.barAt(frame,tempoBpm,sampleRate))",
+                        Rate::Frame,
+                    ),
+                    "playing" => (Bool, "transport.playing", Rate::Block),
+                    "looping" => (Bool, "transport.looping", Rate::Block),
+                    "hasPosition" => (Bool, "transport.valid", Rate::Block),
+                    "loopStart" => (Float, "float(transport.start)", Rate::Block),
+                    "loopEnd" => (Float, "float(transport.end)", Rate::Block),
+                    "meterTop" => (Float, "float(transport.top)", Rate::Block),
+                    _ => (Float, "float(transport.bottom)", Rate::Block),
+                };
+                return Ok(Value {
+                    ty,
+                    slot: Slot::Transport(expr),
+                    rate,
+                });
+            }
             "sidechain" | "otherSidechain" if !self.globals.contains_key(name) => {
                 if self.spectral {
                     return Err(at.error("SPECTRAL", "sidechain samples require process"));
                 }
-                self.sidechain = true;
-                Slot::Side(name == "otherSidechain")
+                self.sidechains = self.sidechains.max(1);
+                Slot::Side(0, name == "otherSidechain")
             }
             "input" => Slot::Input,
             "other" => {
@@ -1203,6 +1404,33 @@ impl<'a> Body<'a> {
                 ));
             }
         }
+        if matches!(name, "sidechain" | "otherSidechain") && !self.globals.contains_key(name) {
+            if self.pure || self.spectral {
+                return Err(at.error("SIDECHAIN", "read sidechains in process"));
+            }
+            arity(1)?;
+            if let ExprKind::Literal(Literal { value, ty: Float }) = args[0].kind
+                && (1.0..=4.0).contains(&value)
+                && value.fract() == 0.0
+            {
+                self.sidechains = self.sidechains.max(value as usize);
+                self.deps.insert(name.to_owned());
+                return Ok(Value {
+                    ty: Float,
+                    slot: Slot::Side(value as usize - 1, name == "otherSidechain"),
+                    rate: Rate::Channel,
+                });
+            }
+            return Err(at.error(
+                "SIDECHAIN",
+                "use a literal sidechain bus number from 1 to 4",
+            ));
+        }
+        if !self.globals.contains_key(name)
+            && let Some(value) = self.primitive(name, args, at)?
+        {
+            return Ok(value);
+        }
         if name == "nearestNote" && !self.globals.contains_key(name) {
             if !(3..=13).contains(&args.len()) {
                 return Err(at.error(
@@ -1248,21 +1476,46 @@ impl<'a> Body<'a> {
             }
             return Ok(self.def(Hz, Rate::Channel, Op::Math("pitchHz", values)));
         }
-        if matches!(name, "sampleAt" | "sampleDuration") && !self.globals.contains_key(name) {
+        if matches!(
+            name,
+            "sampleAt" | "sampleDuration" | "sampleVoice" | "sampleRoot"
+        ) && !self.globals.contains_key(name)
+        {
             if self.spectral {
                 return Err(at.error("SAMPLE", "read samples in a time-domain processor"));
             }
             self.deps.insert(name.to_owned());
-            if name == "sampleDuration" {
-                arity(0)?;
-                return Ok(self.def(Ms, Rate::Block, Op::Math("sampleDuration", vec![])));
+            let (op, types, ty): (_, &[Type], _) = match (name, args.len()) {
+                ("sampleDuration", 0) => {
+                    return Ok(self.def(Ms, Rate::Block, Op::Math("sampleDuration", vec![])));
+                }
+                ("sampleDuration", _) => ("zoneDuration", &[Float], Ms),
+                ("sampleRoot", _) => ("sampleRoot", &[Float], Float),
+                ("sampleVoice", _) => ("sampleVoice", &[Float, Ms], Float),
+                ("sampleAt", 3) => ("zoneAt", &[Ms, Float, Float], Float),
+                ("sampleAt", 2) => ("sampleAt", &[Ms, Float], Float),
+                _ => ("sampleAt", &[Ms], Float),
+            };
+            arity(types.len())?;
+            let mut values = Vec::new();
+            for (arg, ty) in args.iter().zip(types) {
+                let value = self.expr(arg)?;
+                expect_type(&arg.span, *ty, value.ty)?;
+                values.push(value);
             }
-            arity(1)?;
-            let position = self.expr(&args[0])?;
-            expect_type(&args[0].span, Ms, position.ty)?;
-            return Ok(self.def(Float, Rate::Channel, Op::Math("sampleAt", vec![position])));
+            return Ok(self.def(ty, Rate::Channel, Op::Math(op, values)));
         }
-        if matches!(name, "midiNote" | "midiCC" | "midiKey" | "midiVelocity")
+        let voice = match name {
+            "midiKey" => Some("midiKey"),
+            "midiVelocity" => Some("midiVelocity"),
+            "midiChannel" => Some("midiChannel"),
+            "midiBend" => Some("midiBend"),
+            "midiPressure" => Some("midiPressure"),
+            "midiPolyPressure" => Some("midiPolyPressure"),
+            "midiSlide" => Some("midiSlide"),
+            _ => None,
+        };
+        if (matches!(name, "midiNote" | "midiCC") || voice.is_some())
             && !self.globals.contains_key(name)
         {
             if self.pure || self.spectral {
@@ -1274,13 +1527,13 @@ impl<'a> Body<'a> {
                 && value.fract() == 0.0
             {
                 self.midi = true;
-                if matches!(name, "midiKey" | "midiVelocity") {
+                if let Some(field) = voice {
                     self.voices = self.voices.max(value as usize + 1);
                     self.deps.insert(name.to_owned());
                     return Ok(Value {
                         ty: Float,
                         rate: Rate::Block,
-                        slot: Slot::Voice(value as usize, name == "midiVelocity"),
+                        slot: Slot::Voice(value as usize, field),
                     });
                 }
                 self.deps.insert(name.to_owned());
@@ -1304,6 +1557,16 @@ impl<'a> Body<'a> {
             expect_type(&args[0].span, Float, signal.ty)?;
             self.deps.insert(name.to_owned());
             return Ok(self.def(Float, Rate::Channel, Op::Stage(idx, signal)));
+        }
+        if let Some(Binding::Impulse(index)) = self.globals.get(name).copied() {
+            if self.pure || self.spectral {
+                return Err(at.error("IMPULSE", "call an impulse response in process"));
+            }
+            arity(1)?;
+            let x = self.expr(&args[0])?;
+            expect_type(&args[0].span, Float, x.ty)?;
+            self.deps.insert(name.to_owned());
+            return Ok(self.def(Float, Rate::Channel, Op::Convolve(index, x)));
         }
         if let Some(Binding::Model(model, inputs)) = self.globals.get(name).copied() {
             arity(inputs)?;

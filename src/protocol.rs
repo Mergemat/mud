@@ -219,6 +219,9 @@ fn shrink(v: &mut Value) {
                     map.entry("bins").or_insert(json!(n));
                 }
             }
+            if let Some(Value::Array(tracks)) = map.get_mut("tracks") {
+                tracks.truncate(1);
+            }
             // A frequency lookup already carries local values and reference
             // measurements. Do not repeat whole-spectrum statistics per query.
             if map.contains_key("peak_bin")
@@ -226,6 +229,7 @@ fn shrink(v: &mut Value) {
             {
                 map.remove("summary");
                 map.remove("stereo");
+                map.remove("tracks");
             }
             if map.contains_key("sample_rate")
                 && map

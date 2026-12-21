@@ -9,6 +9,7 @@ use std::sync::Arc;
 mod analysis;
 mod ast;
 mod emit;
+mod impulse;
 mod instances;
 mod ir;
 mod lexer;
@@ -25,7 +26,30 @@ pub struct Choice {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ParamMapping {
+    pub logarithmic: bool,
+    pub step: f32,
+    pub version: u16,
+}
+impl ParamMapping {
+    fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+impl Default for ParamMapping {
+    fn default() -> Self {
+        Self {
+            logarithmic: false,
+            step: 0.,
+            version: 1,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Param {
+    #[serde(flatten, skip_serializing_if = "ParamMapping::is_default")]
+    pub mapping: ParamMapping,
     /// Stable automation and preset identifier.
     pub id: String,
     /// Optional host-facing name. Without it hosts display the identifier.
@@ -52,12 +76,33 @@ pub struct StageInfo {
     pub fft_size: usize,
     pub overlap: usize,
     pub hop_samples: usize,
+    pub output: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fft_param: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub overlap_param: Option<String>,
     pub latency_samples: usize,
     pub spread: bool,
+}
+
+/// Latency in host frames. Only the spectral part scales with sample rate.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Timing {
+    fixed: usize,
+    spectral: usize,
+    max_expansion: usize,
+}
+impl Timing {
+    pub fn at(self, rate: u32) -> usize {
+        let scale = if rate > 100000 {
+            4
+        } else if rate > 50000 {
+            2
+        } else {
+            1
+        };
+        self.fixed + self.spectral * scale.min(self.max_expansion)
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -70,18 +115,29 @@ pub struct Compiled {
     /// or through a reachable spectral helper. Used to select test stimuli.
     #[serde(skip)]
     pub reads_other: bool,
+    #[serde(skip)]
+    pub independent_channels: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub sidechain: bool,
+    pub sidechains: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stems: Vec<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub midi: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub midi_output: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub sample: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sample_bank: bool,
     pub name: String,
     pub code: String,
     pub params: Vec<Param>,
     pub observations: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<ModelInfo>,
+    #[serde(skip)]
+    pub impulses: Vec<PathBuf>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub analysis: std::collections::BTreeMap<String, analysis::Binding>,
     #[serde(skip)]
@@ -93,6 +149,7 @@ pub struct Compiled {
     pub view: Option<PathBuf>,
     pub tail_seconds: f64,
     pub latency_samples: usize,
+    pub timing: Timing,
     pub oversample: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub oversample_param: Option<String>,
@@ -221,6 +278,11 @@ fn finish(ast: ast::Plugin) -> Result<Compiled> {
             overlap: window.overlap.default,
             overlap_param: window.overlap.index.map(|i| ir.params[i].id.clone()),
             hop_samples: kernel.fft_size / window.overlap.default,
+            output: match window.output {
+                ir::SpectralOutput::Mask => "mask",
+                ir::SpectralOutput::Complex => "complex",
+                ir::SpectralOutput::Bells => "bellGain",
+            },
             latency_samples: kernel.window_delay(),
             spread: kernel.spread,
         }
@@ -253,12 +315,26 @@ fn finish(ast: ast::Plugin) -> Result<Compiled> {
         entry: None,
         header: emit::kernel(&ir),
         reads_other: ir.reads_other,
-        sidechain: ir.sidechain,
+        independent_channels: ir.independent_channels(),
+        sidechain: ir.sidechains > 0,
+        sidechains: ir.sidechains,
+        stems: ir
+            .stems
+            .iter()
+            .map(|&i| ir.observations[i].clone())
+            .collect(),
         midi: ir.midi,
+        midi_output: ir.sends > 0,
         sample: ir.uses_sample(),
+        sample_bank: ir.uses_bank(),
         name: ast.name.text,
         code: ast.code.text,
         latency_samples: ir.latency_samples(),
+        timing: Timing {
+            fixed: ir.fixed_latency(),
+            spectral: ir.window_delay() + ir.path_latency,
+            max_expansion: ir.expansion_limit(),
+        },
         oversample: ir.oversample,
         oversample_param: ir.selector.map(|i| ir.params[i].id.clone()),
         oversample_offline: ir.selector.and_then(|i| match ir.settings[&i] {
@@ -274,6 +350,7 @@ fn finish(ast: ast::Plugin) -> Result<Compiled> {
         spectral_stages,
         params: ir.params,
         observations: ir.observations,
+        impulses: ir.impulses.iter().map(|ir| ir.path.clone()).collect(),
         models: ir.models.iter().map(|m| m.info.clone()).collect(),
         scripts: ast.scripts,
         analysis: plan.bindings,

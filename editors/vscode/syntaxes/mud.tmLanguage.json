@@ -25,7 +25,7 @@
       }
     },
     {
-      "match": "\\b(param|state|buffer|let|observe)\\s+([A-Za-z_][A-Za-z_0-9]*)",
+      "match": "\\b(param|state|buffer|let(?:\\s+mut)?|observe|stem|impulse|for)\\s+([A-Za-z_][A-Za-z_0-9]*)",
       "captures": {
         "1": { "name": "storage.type.mud" },
         "2": { "name": "variable.other.definition.mud" }
@@ -39,16 +39,16 @@
       "endCaptures": { "0": { "name": "punctuation.section.block.mud" } },
       "patterns": [
         { "name": "keyword.control.mud", "match": "\\bspread\\b(?=\\s*\\{)" },
-        { "name": "variable.language.mud", "match": "\\b(bin|frequency|resolution|hop|magnitude|real|imag|otherMagnitude|otherReal|otherImag|mask|realOut|imagOut)\\b" },
+        { "name": "variable.language.mud", "match": "\\b(bin|frequency|resolution|hop|fftSize|hopSamples|peakHz|peakBin|phaseAdvance|phaseHz|magnitude|real|imag|otherMagnitude|otherReal|otherImag|mask|realOut|imagOut|bellGain|bellHz|bellQ)\\b" },
         { "name": "support.function.builtin.mud", "match": "\\b(binMag|binReal|binImag|otherBinMag|otherBinReal|otherBinImag)(?=\\s*\\()" },
         { "include": "$self" }
       ]
     },
-    { "name": "keyword.control.mud", "match": "\\b(plugin|param|state|buffer|fn|let|observe|process|oversample|offline|overlap|return|in|smooth|tail|analysis|view|include|script)\\b" },
+    { "name": "keyword.control.mud", "match": "\\b(plugin|param|state|buffer|fn|let|observe|process|oversample|offline|overlap|return|in|smooth|tail|analysis|version|step|impulse|stem|latency|for|mut|view|include|script)\\b" },
     { "name": "storage.type.primitive.mud", "match": "\\b(Float|Hz|ms|dB|Bool|Choice)\\b" },
     { "name": "constant.language.mud", "match": "\\b(true|false|pi|tau)\\b" },
     { "name": "variable.language.mud", "match": "\\b(input|other|sidechain|otherSidechain|channel|samplerate|output)\\b" },
-    { "name": "variable.language.mud", "match": "\\b(bpm|beat|hasTempo)\\b(?!\\s*[:(])" },
+    { "name": "variable.language.mud", "match": "\\b(bpm|beat|hasTempo|ppq|barStart|loopStart|loopEnd|playing|looping|meterTop|meterBottom|hasPosition)\\b(?!\\s*[:(])" },
     {
       "match": "(?<!\\w)((?:[0-9]+(?:\\.(?!\\.)[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?)(Hz|ms|s|dB)?(?!\\w)",
       "captures": {
@@ -56,7 +56,7 @@
         "2": { "name": "keyword.other.unit.mud" }
       }
     },
-    { "name": "support.function.builtin.mud", "match": "\\b(read|write|gain|sin|cos|tan|atan|atan2|exp|exp2|sqrt|tanh|abs|min|max|clamp|lerp|pow|floor|ceil|round|fract|log|log2|log10|select|phasor|midiNote|midiCC)(?=\\s*\\()" },
+    { "name": "support.function.builtin.mud", "match": "\\b(read|write|gain|sin|cos|tan|atan|atan2|exp|exp2|sqrt|tanh|abs|min|max|clamp|lerp|pow|floor|ceil|round|fract|log|log2|log10|select|phasor|midiNote|midiCC|midiKey|midiVelocity|midiChannel|midiBend|midiPressure|midiPolyPressure|midiSlide|sendNote|sendCC|saw|square|lowpass|highpass|bandpass|envelope|compressorGain|sampleRoot|sampleAt|sampleDuration|sampleVoice)(?=\\s*\\()" },
     { "name": "entity.name.function.call.mud", "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=\\s*\\()" },
     { "name": "variable.parameter.mud", "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=\\s*:)" },
     { "name": "keyword.operator.mud", "match": "\\.\\.|\\|>|->|==|!=|<=|>=|&&|\\|\\||[-+*/%=<>!]" },

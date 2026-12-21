@@ -135,7 +135,8 @@ fn latency_compensation_and_independent_measurements_agree() {
         "0.005..0.04,0.125..0.25",
     ];
     let both = report(tmp.path(), &[basic.as_slice(), &extended].concat());
-    assert_eq!(both["latency_samples"], 512);
+    assert!(both["latency_samples"].is_null());
+    assert_eq!(both["latency_by_rate"], json!([256, 512]));
     assert_eq!(both["runs"], 4);
     assert_eq!(both["count"], 8);
     for (i, rate) in ["48000", "96000"].iter().enumerate() {

@@ -267,7 +267,7 @@ pub fn probe(args: &Probe) -> Result<Value> {
     let captures = args
         .rate
         .iter()
-        .map(|&rate| Capture::new(args, rate, c.latency_samples))
+        .map(|&rate| Capture::new(args, rate, c.timing.at(rate)))
         .collect::<Result<Vec<_>>>()?;
     let window_count = args.window.len().max(1);
     let nyquist = f64::from(*args.rate.iter().min().unwrap()) / 2.;
@@ -386,6 +386,7 @@ pub fn probe(args: &Probe) -> Result<Value> {
     report["rows"] = Value::Array(rows);
     if let [capture] = captures.as_slice() {
         report["rate"] = json!(capture.rate);
+        report["latency_samples"] = json!(c.timing.at(capture.rate));
         if let [span] = capture.windows.as_slice() {
             report["warmup_frames"] = json!(span.start);
             report["frames"] = json!(span.len());
@@ -393,6 +394,13 @@ pub fn probe(args: &Probe) -> Result<Value> {
     }
     if captures.len() > 1 || !args.window.is_empty() {
         report["rates"] = json!(args.rate);
+        let delays: Vec<_> = args.rate.iter().map(|&r| c.timing.at(r)).collect();
+        report["latency_samples"] = if delays.iter().all(|&d| d == delays[0]) {
+            json!(delays[0])
+        } else {
+            Value::Null
+        };
+        report["latency_by_rate"] = json!(delays);
         report["window_count"] = json!(window_count);
     }
     if let Some(p) = &args.plot {
@@ -521,7 +529,7 @@ fn sweep_workers(c: &Compiled, input: &Audio, jobs: usize) -> usize {
         .as_array()
         .is_none_or(|s| s.iter().any(|v| v["kind"] == "buffer"));
     let delay = if buffers { 120 * rate * 8 } else { 0 };
-    let per_worker = 8 * (input.frames() + c.latency_samples) + delay + 64 * rate + (8 << 20);
+    let per_worker = 8 * (input.frames() + c.timing.at(input.rate)) + delay + 64 * rate + (8 << 20);
     let limit = (256 << 20) / per_worker;
     let cores = thread::available_parallelism().map_or(1, usize::from);
     jobs.min(cores).min(limit).clamp(1, 4)
@@ -601,7 +609,7 @@ pub fn sweep(args: &Sweep) -> Result<Value> {
         None
     };
     let engine = Engine::load(&c)?;
-    let latency = c.latency_samples;
+    let mut latencies = BTreeSet::new();
     let mut rows = Vec::with_capacity(settings.len() * count);
     let mut sources = Vec::with_capacity(count);
     let mut total_frames = 0;
@@ -627,6 +635,8 @@ pub fn sweep(args: &Sweep) -> Result<Value> {
             )
         };
         input.tail(args.tail)?;
+        let latency = c.timing.at(input.rate);
+        latencies.insert(latency);
         total_frames += (input.frames() + latency) * settings.len();
         ensure!(
             total_frames <= FRAME_LIMIT,
@@ -634,7 +644,7 @@ pub fn sweep(args: &Sweep) -> Result<Value> {
         );
         let dry = lab::analyze(&input.left, &input.right, input.rate)?;
         let id = index + 1;
-        sources.push(json!({"index":id,"input":label,"rate":input.rate,"frames":input.frames(),"lufs":dry["lufs"],"true_peak_dbtp":dry["true_peak_dbtp"],"rms_dbfs":dry["rms_dbfs"]}));
+        sources.push(json!({"index":id,"input":label,"rate":input.rate,"latency_samples":latency,"frames":input.frames(),"lufs":dry["lufs"],"true_peak_dbtp":dry["true_peak_dbtp"],"rms_dbfs":dry["rms_dbfs"]}));
         let workers = sweep_workers(&c, &input, settings.len());
         let measured = sweep_source(&engine, &input, settings.len(), workers, |n, k, wet| {
             let (preset, params) = &settings[n];
@@ -716,7 +726,7 @@ pub fn sweep(args: &Sweep) -> Result<Value> {
     };
     let ranges = json!({"lufs":bounds("lufs"),"true_peak_dbtp":bounds("true_peak_dbtp"),"rms_dbfs":bounds("rms_dbfs"),"mono_loss_db":bounds("mono_loss_db"),"correlation":bounds("correlation"),"dc":bounds("dc"),"lufs_delta":bounds("lufs_delta")});
     let mut report = json!({"name":c.name,"kernel_hash":engine.hash,"block":args.settings.block,
-        "aligned":true,"latency_samples":latency,"faults":total_faults,"clipped_settings":clips,
+        "aligned":true,"latency_samples":if latencies.len()==1 {latencies.first()} else {None},"faults":total_faults,"clipped_settings":clips,
         "conditions":settings.len(),"input_count":count,"conditions_clipped":clipped_presets.len(),
         "bpm":args.settings.bpm,"fixed":args.settings.set,"count":rows.len(),"ranges":ranges});
     if count == 1 {
@@ -844,7 +854,10 @@ pub fn probe_text(v: &Value) -> String {
         if joined { "simultaneous" } else { "isolated" },
         v["runs"],
         if v["runs"] == 1 { "run" } else { "runs" },
-        v["latency_samples"],
+        v["latency_samples"]
+            .as_u64()
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| v["latency_by_rate"].to_string()),
         v["faults"]
     );
     if v["input_peak"].as_f64().is_some_and(|n| n > 1.) {

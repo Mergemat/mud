@@ -85,14 +85,13 @@ A named `spectral tame 2048 { … }` declaration defines a callable
 `Float -> Float` transform. Like a function, it can live in an include.
 A call in `process` or a sample helper supplies one signal. Both channels
 reach the transform together, so `otherMagnitude` describes the other
-channel at this point in the chain. Each call owns the FFT, overlap,
-inverse and any local per-bin state. A named transform may read plugin
+channel at this point in the chain. Each call owns the FFT, any local per-bin state and its filters or resynthesis buffers. A named transform may read plugin
 parameters and call ordinary math helpers. Pass bin values explicitly
 to those helpers. The optional `spread` has the same timing as below.
 
 Serial latencies add. At a feed-forward join the compiler delays earlier
 audio paths to the latest arrival. For example, mixing the input with a
-1024-point stage costs 1024 samples, even at zero wet. Controls keep their
+1024-point mask at 48 kHz costs 512 samples, even at zero wet. Controls keep their
 own timing. Musical delays and feedback are intentional effects and do
 not contribute declared latency. The compiler does not solve timing loops
 through storage. The engine allocates delay lines in prepare and clears
@@ -102,7 +101,7 @@ Oversampling applies to the whole signal path.
 
 `mud inspect` reports the largest default host window in `fft_size` and a list of
 calls in evaluation order in `spectral_stages`. Per-call delays there and
-the final `latency_samples` are in host samples. The latter includes any
+the final `latency_samples` are in host samples at 48 kHz. The latter includes any
 resampling delay. A spectral symbol reports its own maximum host delay.
 
 ### Entry points
@@ -110,11 +109,11 @@ resampling delay. A spectral symbol reports its own maximum host delay.
 | Property | Sample mode | Spectral mode |
 | --- | --- | --- |
 | Declaration | `process { … }` | `spectral N { … }` or `spectral N spread { … }` |
-| Execution | Each sample of each channel | Every N/overlap host samples, each nonnegative bin of each channel |
+| Execution | Each sample of each channel | Every scaled N/overlap host samples, each nonnegative bin of each channel |
 | Input | `input` and opposite `other` | Complex coefficients, magnitudes and neighboring bins on both channels |
 | State | Per channel | Per channel and bin |
-| Output | One `Float` assigned to `output` | A real `mask` or a `realOut` and `imagOut` pair |
-| Reported latency | Zero at 1×, 64 samples at 2×, 72 at 4× | Largest N plus `8 × max(1, N/256)` with `spread`, plus rate filter delay |
+| Output | One `Float` assigned to `output` | `bellGain`, `mask`, or paired `realOut` and `imagOut` |
+| Reported latency | Zero at 1×, 64 samples at 2×, 72 at 4× | Zero for bells or half the largest scaled N for resynthesis, plus resampling delay |
 
 Both channels read the original input. In mono, the opposite input is the
 same signal. Parameters start at the requested value. A smoothed change
@@ -140,7 +139,7 @@ are a subset of the first. Resampling surrounds the entire graph.
 `samplerate` gives the internal rate.
 
 **Spectral programs.** `spectral [name] N [offline value] [overlap K
-[offline value]] [spread]` accepts powers of two N from 128 to 8192 host
+[offline value]] [spread]` accepts powers of two N from 64 to 8192 host
 samples and K of 4 (default), 8 or 16. Either can be a Choice with the
 same override rules as oversampling. A literal is fixed. Without an
 override every render follows the live selection. With one, native
@@ -150,35 +149,60 @@ for the live control without editing the preset. `offline_quality` maps
 control IDs to constants or source IDs. Bounce substitution reads all
 sources before writing any target.
 
-At factor F the Hann analysis and synthesis use N × F points and hop by
-N × F / K internal samples. This preserves frequency spacing and hop time.
-The compiler checks every possible setting. N × F may be at most 65536.
-Spread requires more than eight host samples per hop. Spectral storage is
+The host multiplier H is 1 through 50 kHz, 2 above 50 kHz and 4 above
+100 kHz. The graph uses the largest such multiplier that keeps all N × H × F
+within 65536 points for every oversampling factor F. N × F alone must fit.
+Analysis uses L = N × H × F points and a hop of L / K internal samples.
+For x = π(i + ½)/L the window is sin(x)^1.25 × (1 + 0.14 cos(2x)),
+scaled to a mean of ½. Synthesis tapers the newest 7/16 of that transform,
+with the product of both windows normalized independently for each hop phase.
+Each resynthesis stage reserves max(N) × H / 2 host frames. Resampling delay stays
+fixed in host frames. A render reports the actual delay at its sample rate.
+Spectral storage is
 budgeted at 64 MiB per voice. Variable quality excludes delay buffers.
-Each stage pads shorter windows to its maximum delay. Prepared paths
+Each resynthesis stage pads shorter windows to its maximum delay. Prepared paths
 carry per-bin state by frequency, prime for the reported latency and
 crossfade for 5 ms. The latest pending selection wins during a transition.
 
-A bin-centered unit sine has
-magnitude 1. Fractional bin reads interpolate and clamp. Imaginary output
+**Live bell filters.** Assign `bellGain` (dB) once per bin, optionally with
+`bellHz` (default `frequency`) and `bellQ` (Float, default 4). This output
+excludes mask and complex assignments. The FFT analyses the stage input.
+The audio runs through causal minimum-phase peaking filters with zero
+added samples. The detector window is (x/π) × sin(x)^0.75 at the same normalization. Detector response depends on the window, scheduling and hop.
+Quality switches warm up the new detector while the previous path plays.
+
+A zero gain, a centre outside [1 Hz, internal Nyquist) or nonpositive Q
+skips the candidate. Gains clamp to −48 through +12 dB and Q to 0.25–100.
+Each channel retains up to 24 candidates by absolute gain. Centres
+closer than half a bin compete for one slot. The first wins a tie.
+Changes ramp over one hop. A retiring band fades to unity before reuse.
+The `spectral_stages.output` field reports `bellGain`, `mask` or `complex`.
+
+Interior bins use a one-sided peak scale of 2 / sum(window). DC and Nyquist
+use 1 / sum(window). Fractional bin reads interpolate and clamp. Imaginary output
 at DC and Nyquist is discarded. Mask and complex modes both reconstruct
 conjugate bins. Parameters are sampled at the original frame boundary.
-`spread` distributes the work across nine positions in the audio stream.
-It trades fixed latency for lower burst cost. See the [language examples](../skills/mud/spectral.md)
-for details.
+The engine schedules FFT and bin work across samples automatically for
+stages whose maximum N is at least 2048. Explicit `spread` also splits smaller
+stages with more than eight host samples per hop. Both use the same delay.
+`fftSize` and `hopSamples` count internal samples. `peakBin` and `peakHz`
+estimate a shared stereo peak. `phaseAdvance` and `phaseHz` measure per-channel
+rotation between frames. See [spectral DSP](../skills/mud/spectral.md).
 
 **Auxiliary inputs.** Sample processors reading `sidechain` or `otherSidechain`
-declare a second input bus. An unconnected bus reads as zero. MIDI note
-velocity and controller values are zero initially, with a shared value per
-number across channels. `midiNote(60)` and `midiCC(1)` enable MIDI input
-and use host event positions. The manifest selects the host role independently.
+declare a second input bus. Numbered reads such as `sidechain(3)` expose up to four key buses. An unconnected bus reads as zero. Use `stem name = signal;` for up to eight additional outputs. Extra keys and stems require fixed 1× processing. MIDI note
+velocity and controller values are zero initially. `midiNote(60)` takes the
+highest held velocity and `midiCC(1)` the latest value across channels.
+Voice slots keep channel, key, sustain, bend, pressure and slide independent.
+`sendNote` and `sendCC` enable a MIDI output bus. The manifest selects the host role independently.
 See [Inputs](../skills/mud/language.md#inputs) and [Sample files](../skills/mud/language.md#sample-files).
 The web preview uses zero for external inputs.
 
 **Timing.** `beat` is a quarter note in milliseconds. `bpm` is a scalar.
 `hasTempo` distinguishes supplied tempo from the 120 BPM fallback.
-The native host publishes controls and tempo at block boundaries.
-Offline automation splits a block at the requested frame. `render` keeps
+The native host supplies tempo, PPQ position, bar, meter, play and loop
+state when available. `ppq` advances per frame while playing.
+VST3 reconstructs continuous automation in normalized space and holds discrete values until their timestamp. AUv2 accepts immediate events and explicit ramps, up to 4,096 events per render. Offline automation splits a block at the requested frame. `render` keeps
 processing latency by default. `--align` appends silence and removes the
 leading latency. Auditions and comparison probes align automatically.
 An intentional musical delay remains audible after alignment.

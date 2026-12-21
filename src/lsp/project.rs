@@ -78,7 +78,7 @@ impl Project {
             !s.local()
                 && doc.name(s) == name
                 && if call {
-                    matches!(s.role.as_str(), "fn" | "spectral")
+                    matches!(s.role.as_str(), "fn" | "spectral" | "impulse")
                 } else {
                     matches!(s.role.as_str(), "param" | "state" | "buffer")
                 }
@@ -112,7 +112,8 @@ impl Project {
                     None
                 }
             });
-            if let Some(ty) = ty.or_else(|| matches!(role, "observe" | "output").then_some("Float"))
+            if let Some(ty) =
+                ty.or_else(|| matches!(role, "observe" | "output" | "stem").then_some("Float"))
             {
                 detail += &format!(": {ty}");
             }
@@ -163,7 +164,7 @@ impl Project {
                 );
             }
             if let Some(n) = self.meta["latency"].as_u64() {
-                notes += &format!(" {n} samples of latency.");
+                notes += &format!(" {n} samples of latency at 48 kHz.");
             }
         }
         (detail, notes)

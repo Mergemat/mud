@@ -155,9 +155,12 @@ pub fn validate(
         "vendor",
         "params",
         "midi",
+        "midi_output",
         "kind",
         "presets",
         "sidechain",
+        "sidechains",
+        "stems",
         "latency_samples",
         "editor_kind",
         "scene",
@@ -182,6 +185,21 @@ pub fn validate(
         if path.is_file() {
             job[field] = json!(path);
         }
+    }
+    if job.get("ports_reference").is_some() && job["midi_output"] == true {
+        job["expected_midi"] = serde_json::from_slice(&fs::read(dir.join("midi.json"))?)?;
+    }
+    if job.get("ports_reference").is_some() && job["midi"] == true {
+        let phrase = crate::audio::performance::phrase(24000)
+            .into_iter()
+            .map(|(at, event)| {
+                let crate::audio::Change::Midi(key, value) = event else {
+                    unreachable!()
+                };
+                json!([at, key, (value * 127.).round() as u8])
+            })
+            .collect();
+        job["notes"] = Value::Array(phrase);
     }
     let editor = offline || job.get("editor_reference").is_some();
     let t = Tools::setup()?;

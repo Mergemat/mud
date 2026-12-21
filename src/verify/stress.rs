@@ -3,7 +3,7 @@
 //! automation ordering, latency policy and peak detector.
 
 use crate::{
-    audio::{self, Audio},
+    audio::{self, Audio, performance},
     compiler::Compiled,
     lab,
     native::Instance,
@@ -79,6 +79,34 @@ impl FromStr for StressId {
     }
 }
 
+pub(super) fn excite(c: &Compiled, input: &mut Audio) -> Result<(Vec<audio::Event>, Vec<Audio>)> {
+    if performance::output_only(c)? {
+        input.left.fill(0.);
+        input.right.fill(0.);
+    }
+    let events = if c.midi {
+        performance::performance(input.frames())
+    } else {
+        vec![]
+    };
+    Ok((events, keys(c, input.frames(), input.rate)?))
+}
+
+pub(super) fn keys(c: &Compiled, frames: usize, rate: u32) -> Result<Vec<Audio>> {
+    (0..c.sidechains)
+        .map(|bus| {
+            Audio::generate(
+                "stereo-noise",
+                frames as f64 / rate as f64,
+                rate,
+                1000.,
+                0.4,
+                731 + bus as u64,
+            )
+        })
+        .collect()
+}
+
 struct Peak {
     case: StressId,
     frames: usize,
@@ -101,7 +129,7 @@ impl Stress {
         capture: bool,
     ) -> Result<usize> {
         let seconds =
-            if id.index == 1 { 1.0 } else { 0.08 } + c.latency_samples as f64 / id.rate as f64;
+            if id.index == 1 { 1.0 } else { 0.08 } + c.timing.at(id.rate) as f64 / id.rate as f64;
         let mut probe = Audio::generate(id.signal(), seconds, id.rate, 1000., AMPLITUDE, SEED)?;
         let frames = probe.frames();
         let (params, events): (Vec<_>, Vec<_>) = id
@@ -109,14 +137,18 @@ impl Stress {
             .enumerate()
             .map(|(i, (start, end))| (start, (frames / 3, audio::Change::Control(i, end))))
             .unzip();
-        kernel.render(
+        let (mut stimuli, side) = excite(c, &mut probe)?;
+        stimuli.extend(events);
+        stimuli.sort_by_key(|e| e.0);
+        kernel.render_with_side(
             &mut probe,
             audio::Pass {
                 params,
                 block: id.block(),
-                events: &events,
+                events: &stimuli,
                 ..Default::default()
             },
+            side,
         )?;
         ensure!(
             kernel.faults() == 0,
@@ -166,9 +198,17 @@ impl Stress {
             target[&param.id] = json!(end);
         }
         result["stress_peak"] = json!(p.value);
+        result["silent"] = json!(p.value == 0.);
+        result["midi_events_per_cycle"] = json!(if c.midi {
+            performance::performance(p.frames).len()
+        } else {
+            0
+        });
+        result["sidechain_active"] = json!(c.sidechain);
+        let output_only = performance::output_only(c)?;
         result["stress"] = json!({"case":id.key(),"rate":id.rate,"block":id.block(),"frames":p.frames,
-            "signal":id.signal(),"layout":if id.stereo { "stereo" } else { "dual-mono" },
-            "amp":AMPLITUDE,"seed":SEED,"frame":(p.value>0.).then_some(p.frame),
+            "signal":if output_only {"silence"} else {id.signal()},"layout":if id.stereo { "stereo" } else { "dual-mono" },
+            "amp":if output_only {0.} else {AMPLITUDE},"seed":SEED,"frame":(p.value>0.).then_some(p.frame),
             "time_s":(p.value>0.).then_some(p.frame as f64 / id.rate as f64),
             "channel":(p.value>0.).then_some(p.channel),"peak_dbfs":lab::db(p.value as f64),
             "change_frame":(!c.params.is_empty()).then_some(p.frames/3),"initial":initial,"target":target});

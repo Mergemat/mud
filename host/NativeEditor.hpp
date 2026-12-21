@@ -16,6 +16,7 @@ static Colour sceneColour(const var& value, Colour fallback = Colours::transpare
 #endif
 #include "NativeRehearsal.hpp"
 #include <sstream>
+#include <map>
 #ifdef MUD_VULKAN
  #include "VulkanShader.hpp"
 #elif defined(MUD_SHADER)
@@ -110,7 +111,7 @@ public:
     bool keyPressed(const KeyPress& key) override {
         const int code = key.getKeyCode();
         const auto& p = parameters[index];
-        const float step = p.count ? 1.f / (p.count - 1)
+        const float step = p.step>0 ? p.step/(p.maximum-p.minimum) : p.count ? 1.f / (p.count - 1)
                                    : (key.getModifiers().isShiftDown() ? 0.001f : 0.01f);
         if (mode == Mode::menu && (code == KeyPress::returnKey || code == KeyPress::spaceKey)) showMenu();
         else if (code == KeyPress::returnKey) showEntry();
@@ -257,7 +258,7 @@ private:
         }
         AccessibleValueRange getRange() const override {
             if (spec.count) return {{0., double(spec.count - 1)}, 1.};
-            return {{spec.minimum, spec.maximum}, (double(spec.maximum) - spec.minimum) / 100.};
+            return {{spec.minimum, spec.maximum}, spec.step>0 ? double(spec.step) : (double(spec.maximum) - spec.minimum) / 100.};
         }
         void setValue(double v) override {
             if (!std::isfinite(v)) return;
@@ -466,6 +467,7 @@ struct SceneNode {
     }
 
     String type;
+    juce::Point<float> compactOffset;
     Rectangle<float> bounds;
     Colour fill, end, ink, stroke;
     float thickness;
@@ -514,6 +516,7 @@ class Editor final : public AudioProcessorEditor, private Timer
 #endif
 {
     std::unique_ptr<FileChooser> chooser;
+    std::unique_ptr<ThreadPool> presetSaves;
     using SafeEditor = Component::SafePointer<Editor>;
     String lastPreset, lastSample;
     bool tracksPrograms=false, tracksSample=false;
@@ -534,25 +537,25 @@ class Editor final : public AudioProcessorEditor, private Timer
             if (!safe || fc.getResult()==File{}) return;
             const auto file=fc.getResult().withFileExtension("mudpreset");
             auto& p=safe->source;
-            bool ok=false;
+            auto finish=[safe,file,save](bool ok) {
+                if (!safe) return;
+                if (ok) {
+                    safe->source.userPreset(file.getFileNameWithoutExtension());
+                    safe->source.updateHostDisplay(AudioProcessor::ChangeDetails{}.withNonParameterStateChanged(true));
+                    safe->repaint();
+                } else AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon,
+                    "Preset error", "Could not "+String(save ? "save " : "open ")+file.getFileName());
+            };
             if (save) {
                 MemoryBlock data;
                 p.getStateInformation(data);
-                ok=file.replaceWithData(data.getData(),data.getSize());
-            } else if (file.getSize()>0 && file.getSize()<=16*1024*1024) {
-                MemoryBlock data;
-                if (file.loadFileAsData(data)) {
-                    const auto before=p.restores.load();
-                    p.setStateInformation(data.getData(),int(data.getSize()));
-                    ok=p.restores.load()!=before;
-                }
-            }
-            if (ok) {
-                p.userPreset(file.getFileNameWithoutExtension());
-                p.updateHostDisplay(AudioProcessor::ChangeDetails{}.withNonParameterStateChanged(true));
-                safe->repaint();
-            } else AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon,
-                "Preset error", "Could not "+String(save ? "save " : "open ")+file.getFileName());
+                // Copying a long clip must not stall message-thread drawing.
+                if (!safe->presetSaves) safe->presetSaves=std::make_unique<ThreadPool>(1);
+                safe->presetSaves->addJob([file,data=std::move(data),finish] {
+                    const bool ok=Processor::savePreset(file,data);
+                    MessageManager::callAsync([finish,ok]{ finish(ok); });
+                });
+            } else finish(p.openPreset(file));
         });
     }
     void presetAction(const String& action) {
@@ -603,8 +606,10 @@ public:
         setMouseClickGrabsKeyboardFocus(false);
         setTitle(p.getName());
         setFocusContainerType(FocusContainerType::keyboardFocusContainer);
-        width = scene["width"];
-        height = scene["height"];
+        width = wideWidth = scene["width"];
+        height = wideHeight = scene["height"];
+        compactWidth = scene["compactWidth"];
+        compactHeight = scene["compactHeight"];
         background = sceneColour(scene["background"], Colours::black);
         setOpaque(background.isOpaque());
         int cadence = 0;
@@ -613,6 +618,11 @@ public:
             layers.reserve(size_t(nodes->size()));
             for (const auto& n : *nodes) {
                 auto& node = layers.emplace_back(n);
+                node.compactOffset={float(n["compactX"]),float(n["compactY"])};
+                const auto registerChild=[&](Component& child) {
+                    if (compactWidth) offsets.emplace(&child,node.compactOffset);
+                    addAndMakeVisible(child);
+                };
                 tracksPrograms |= node.status=="preset";
                 tracksSample |= node.status=="sample";
                 if (node.type == "Shader")
@@ -620,7 +630,7 @@ public:
 #ifdef MUD_CANVAS
                 if (node.type=="Canvas") {
                     auto canvas = std::make_unique<NativeCanvas>(source, actions, program, n, node.bounds, uniforms);
-                    addAndMakeVisible(*canvas);
+                    registerChild(*canvas);
                     canvases.push_back(std::move(canvas));
                     if (node.index < parameterCount) watched[node.index] = true;
                     if (bool(n["usesAudio"])) plotBounds = plotBounds.getUnion(node.bounds);
@@ -635,7 +645,7 @@ public:
                     if (i >= parameterCount) return;
                     auto control = std::make_unique<SceneControl>(source, actions, i, node.bounds, mode, paired);
                     control->setInterceptsMouseClicks(pointer, false);
-                    addAndMakeVisible(*control);
+                    registerChild(*control);
                     targets.push_back(std::move(control));
                     watched[i] = true;
                 };
@@ -684,14 +694,14 @@ public:
                         history |= bool(scene["canvasHistory"]);
                     }
 #endif
-                    addAndMakeVisible(*button);
+                    registerChild(*button);
                     buttons.push_back(std::move(button));
                 } else if (node.type == "Text" || node.type == "Value" || node.type == "Readout") {
                     // layers is reserved for the entire scene before any references escape.
                     auto label = std::make_unique<SceneLabel>(node, [this, &node] {
                         return node.label(source, currentFrame());
                     });
-                    addAndMakeVisible(*label);
+                    registerChild(*label);
                     labels.push_back(std::move(label));
                 }
                 if (node.index < parameterCount) watched[node.index] = true;
@@ -702,7 +712,10 @@ public:
             }
         }
         setResizable(true, false);
-        setResizeLimits(std::max(1, width / 2), std::max(1, height / 2), 3 * width, 3 * height);
+        const int alternateW=compactWidth ? compactWidth : width;
+        const int alternateH=compactHeight ? compactHeight : height;
+        setResizeLimits(std::max(1,std::min(width,alternateW)/2),std::max(1,std::min(height,alternateH)/2),
+                        3*std::max(width,alternateW),3*std::max(height,alternateH));
         setSize(width, height);
 #ifdef MUD_CANVAS
         // Draw-only controls observe parameter changes without repainting
@@ -728,6 +741,7 @@ public:
     }
 
     ~Editor() override {
+        if (presetSaves) presetSaves->removeAllJobs(false,-1);
         stopTimer();
         refresh=VBlankAttachment{};
         listen(false);
@@ -743,13 +757,19 @@ public:
     }
 
     void resized() override {
-        const float scale = std::min(float(getWidth()) / width, float(getHeight()) / height);
+        const auto fit=[&](int w,int h){ return std::min(float(getWidth())/w,float(getHeight())/h); };
+        compact=compactWidth && compactHeight && fit(compactWidth,compactHeight)>fit(wideWidth,wideHeight);
+        width=compact ? compactWidth : wideWidth;
+        height=compact ? compactHeight : wideHeight;
+        const float scale = fit(width,height);
         transform = AffineTransform::scale(scale).translated(0.5f * (getWidth() - width * scale),
                                                             0.5f * (getHeight() - height * scale));
         const auto viewport = Rectangle<float>(0, 0, float(width), float(height));
         const auto layout = [&](auto& group) {
-            for (auto& item : group)
-                item->setBounds(item->bounds.getIntersection(viewport).transformedBy(transform).toNearestIntEdges());
+            for (auto& item : group) {
+                const auto shift=compact ? offsets.at(item.get()) : juce::Point<float>{};
+                item->setBounds((item->bounds+shift).getIntersection(viewport).transformedBy(transform).toNearestIntEdges());
+            }
         };
 #ifdef MUD_CANVAS
         layout(canvases);
@@ -766,16 +786,22 @@ public:
         const auto* frame = currentFrame();
 #ifdef MUD_CANVAS
         size_t index=0;
+#endif
         for (auto& layer: layers) {
+            if (compact) {
+                g.saveState();
+                g.addTransform(AffineTransform::translation(layer.compactOffset.x,layer.compactOffset.y));
+            }
+#ifdef MUD_CANVAS
             if (layer.type=="Canvas") {
                 auto& canvas=canvases[index++];
                 if (g.clipRegionIntersects(layer.bounds.getSmallestIntegerContainer())) canvas->render(g);
             }
-            else layer.draw(g,source,frame,uniforms);
-        }
-#else
-        for (auto& layer : layers) layer.draw(g, source, frame, uniforms);
+            else
 #endif
+                layer.draw(g,source,frame,uniforms);
+            if (compact) g.restoreState();
+        }
     }
 
 private:
@@ -884,7 +910,7 @@ private:
                 changed |= std::exchange(layer.previousTap, next) != next;
             }
         }
-        if (changed) repaint();
+        if (changed || (compact && plotsChanged)) repaint();
         else if (plotsChanged) repaint(plotBounds.transformedBy(transform).getSmallestIntegerContainer().expanded(1));
         previous = now;
     }
@@ -901,6 +927,9 @@ private:
     std::array<bool, parameterCount> watched {};
     Values previous {};
     bool visible = false, history = false, fft = false, taps = false, silent = false;
+    int wideWidth=0, wideHeight=0, compactWidth=0, compactHeight=0;
+    bool compact=false;
+    std::map<Component*,juce::Point<float>> offsets;
     int width = 0, height = 0;
     Colour background;
     AffineTransform transform;

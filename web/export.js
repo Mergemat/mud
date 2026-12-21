@@ -59,11 +59,11 @@ async function mudRender({ module, values, bpm = 0, buffer, rate, bypass = false
   async function render({ module, values, bpm, rate, samples }, cooperative) {
     const wasm = new WebAssembly.Instance(module, {}).exports;
     wasm._initialize();
-    const size = wasm.blockSize(), latency = wasm.latencySamples();
-    if (size !== 2048 || !Number.isInteger(latency) || latency < 0 || latency > 135247)
-      throw new Error('Unsupported effect. Rebuild the player with mud web.');
     try { wasm.prepare(rate); }
     catch { throw new Error('Could not prepare the effect at this sample rate. Try a lower rate.'); }
+    const size = wasm.blockSize(), latency = wasm.latencySamples();
+    if (size !== 2048 || !Number.isInteger(latency) || latency < 0 || latency > 4 * 135247)
+      throw new Error('Unsupported effect. Rebuild the player with mud web.');
     wasm.setTempo(bpm);
     const memory = wasm.memory.buffer;
     const left = new Float32Array(memory, wasm.left(), size);

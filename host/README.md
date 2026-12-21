@@ -119,9 +119,10 @@ is independent of any FFT used by the effect itself.
 ## Host latency and bypass
 
 The processor tells JUCE the generated kernel's latency in samples.
-The default spectral schedule reports the FFT size N. With the optional
-`spectral N spread` schedule the reported latency is
-`N + 8 * max(1, N / 256)`, up to 8,448 samples for an 8,192-point FFT.
+Each spectral stage reserves half its largest scaled window.
+A 4096-point stage adds 2048 frames at 48 kHz and 4096 at 96 kHz.
+Scheduling fits within that delay. The processor reports the total again
+when the host changes rate, including compensation for parallel paths.
 The editor aligns its input history using this same delay.
 
 During preparation a delayed effect reserves a stereo dry delay and scratch storage.

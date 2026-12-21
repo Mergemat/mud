@@ -52,7 +52,7 @@ PULSE = [
     ("mix",      "Float",   0,      1, 0.35, 0.625),
 ]
 # code, reported latency in frames, control contract
-PRODUCTS = {"Parallax": ("Wprx", 0, PARALLAX), "Lumen": ("Wlum", 2048, LUMEN),
+PRODUCTS = {"Parallax": ("Wprx", 0, PARALLAX), "Lumen": ("Wlum", 1024, LUMEN),
             "Ember": ("Wemb", 72, EMBER), "Pulse": ("Wpls", 0, PULSE), "Trace": ("Wtrc", 0, [])}
 CASES = [("impulse", 48000, 257), ("tone", 44100, 128)]
 

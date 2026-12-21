@@ -2,7 +2,14 @@
 
 MUD’s own source code and examples use the [MIT License](../LICENSE). You can sell your plugins and keep their source private. Include MUD’s copyright and permission notice with copies or substantial portions of MUD that you distribute. A plugin’s third-party dependencies have their own terms.
 
-Mac builds use ad hoc signatures for local testing. Public distribution may require Developer ID signing and notarization.
+Mac builds use ad hoc signatures for local testing. To create a signed DMG on macOS, configure a Developer ID Application identity and a [notarytool keychain profile](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow). Run the following from the MUD checkout with your plugin paths. This uploads a copy to Apple for notarization and staples the accepted ticket to the disk image. Keep the signed original bundles inside that image.
+
+```sh
+scripts/notarize.sh "Developer ID Application: My Studio (TEAMID)" mud-profile Echo.dmg \
+    dist/Echo.vst3 dist/Echo.component dist/Echo.app
+```
+
+`mud build --clap` downloads pinned [clap-juce-extensions](https://github.com/free-audio/clap-juce-extensions/tree/cacbc07d54a86f35c2c4430ab37cdb57b6b746da), [CLAP](https://github.com/free-audio/clap) and [clap-helpers](https://github.com/free-audio/clap-helpers). Retain their license notices. `--aax` uses the AAX SDK bundled with JUCE. Review [Avid’s SDK and signing requirements](https://developer.avid.com/aax) before distributing or loading in production Pro Tools. The DMG script excludes AAX.
 
 The frontend and analysis tools are Rust. [Cargo.lock](../Cargo.lock) records exact revisions and checksums. Run `cargo metadata --locked --format-version 1` to inspect package license declarations.
 

@@ -48,10 +48,10 @@ impl Axis {
                 "use an oversampling factor of 1, 2, 4, 8, 16 or 32",
             ),
             Self::Size => (
-                128,
+                64,
                 8192,
                 "FFT_SIZE",
-                "use a power of two from 128 to 8192 for the FFT",
+                "use a power of two from 64 to 8192 for the FFT",
             ),
             Self::Overlap => (4, 16, "FFT_OVERLAP", "use 4, 8 or 16 overlapping windows"),
         };
@@ -93,6 +93,7 @@ pub(super) struct Plugin {
     pub code: Name,
     pub decls: Vec<Decl>,
     pub tail_seconds: Option<f64>,
+    pub latency: Option<usize>,
     pub analysis: Vec<(Name, Name, Name)>,
     pub scripts: Vec<PathBuf>,
     pub view: Option<PathBuf>,
@@ -108,11 +109,16 @@ pub(super) enum Decl {
         window: Window,
         body: Vec<Stmt>,
     },
+    Impulse {
+        name: Name,
+        ir: std::sync::Arc<super::impulse::Impulse>,
+    },
     Model {
         name: Name,
         model: std::sync::Arc<super::model::Model>,
     },
     Param {
+        mapping: super::ParamMapping,
         name: Name,
         label: Option<Name>,
         ty: Type,
@@ -142,6 +148,7 @@ impl Decl {
         match self {
             Decl::Stage { name, .. }
             | Decl::Model { name, .. }
+            | Decl::Impulse { name, .. }
             | Decl::Param { name, .. }
             | Decl::State { name, .. }
             | Decl::Buffer { name, .. }
@@ -163,9 +170,12 @@ pub(super) struct Stmt {
 pub(super) enum Statement {
     State(Literal),
     Let(Option<Type>),
+    Mutable(Option<Type>),
     Assign,
     Write,
+    Send,
     Observe,
+    Stem,
     Return,
 }
 

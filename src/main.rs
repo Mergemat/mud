@@ -39,9 +39,9 @@ use std::{
 #[derive(Parser)]
 #[command(
     name = "mud",
-    version,
+    version = env!("MUD_BUILD_VERSION"),
     about = "Compile, audition and measure MUD plugins",
-    override_help = concat!("MUD ",env!("CARGO_PKG_VERSION"),"   mud <command> [options]
+    override_help = concat!("MUD ",env!("MUD_BUILD_VERSION"),"   mud <command> [options]
 
 Start     find WORDS...   find COMMAND FIELD
           init [DIR]   new Name.mud   new View.mudx   doctor   setup   update   self-install
@@ -177,6 +177,8 @@ enum Action {
     /// Build locally. VST3 and standalone, plus AU on macOS
     Build {
         file: PathBuf,
+        #[command(flatten)]
+        formats: desktop::Formats,
         /// Build both Apple Silicon and Intel slices on macOS
         #[arg(long)]
         universal: bool,
@@ -262,13 +264,16 @@ enum Action {
     /// Measure echo timing and room reverberation time (--rt60)
     Decay {
         file: PathBuf,
+        /// Measure START..END seconds. Times in the result are relative to START
+        #[arg(long, value_name = "START..END")]
+        window: Option<audio::Window>,
         /// Fit broadband and octave RT60 and measure L/R arrival in an impulse recording
         #[arg(long, conflicts_with = "period_ms")]
         rt60: bool,
         /// Analyze each successive interval, e.g. 410 for a 410 ms delay
         #[arg(long)]
         period_ms: Option<f64>,
-        /// Begin the first interval here, in milliseconds from the file start
+        /// Begin the first interval here, in milliseconds from the selected start
         #[arg(long, requires = "period_ms", default_value_t = 0.)]
         start_ms: f64,
         #[arg(long, visible_alias = "image")]
@@ -277,6 +282,9 @@ enum Action {
     /// Loudness, true peak, spectrum summary and stereo statistics
     Analyze {
         file: PathBuf,
+        /// Measure START..END seconds. Times in the result are relative to START
+        #[arg(long, value_name = "START..END")]
+        window: Option<audio::Window>,
         /// Inspect local levels and phase at one or more times in seconds
         #[arg(long, value_delimiter = ',')]
         at: Vec<f64>,
@@ -284,12 +292,16 @@ enum Action {
         #[arg(long, visible_alias = "image")]
         plot: Option<PathBuf>,
     },
-    /// Hann-window spectrum, with optional frequency lookup
+    /// Measure spectral peaks, frequency drift, persistence and secondary partials
     Spectrum {
         file: PathBuf,
+        /// Measure START..END seconds. Times in the result are relative to START
+        #[arg(long, value_name = "START..END")]
+        window: Option<audio::Window>,
         /// Overlay a reference signal at the same sample rate
         #[arg(long)]
         against: Option<PathBuf>,
+        /// Hann FFT size, power of two from 16 to 4194304
         #[arg(long, default_value_t = 4096)]
         fft: usize,
         /// Query the nearest bins to these frequencies
@@ -305,6 +317,9 @@ enum Action {
     /// Time versus frequency bins
     Spectrogram {
         file: PathBuf,
+        /// Measure START..END seconds. Times in the result are relative to START
+        #[arg(long, value_name = "START..END")]
+        window: Option<audio::Window>,
         /// Fixed FFT for both data and image. Default data uses 1024, image uses multiple scales.
         #[arg(long)]
         fft: Option<usize>,
@@ -354,6 +369,9 @@ enum Action {
     /// Measure harmonic distortion (THD, THD+N) and partials of a steady tone
     Harmonics {
         file: PathBuf,
+        /// Measure START..END seconds. Times in the result are relative to START
+        #[arg(long, value_name = "START..END")]
+        window: Option<audio::Window>,
         #[arg(long, default_value_t = 1000.)]
         freq: f64,
         #[arg(long, default_value = "left")]
@@ -487,15 +505,18 @@ impl Source {
 #[derive(Args)]
 struct Render {
     file: PathBuf,
+    /// Save outgoing note and CC events to a Standard MIDI file
+    #[arg(long)]
+    midi_out: Option<PathBuf>,
     /// Attach a WAV for sampleAt and sampleDuration independently of the input bus
     #[arg(long)]
     sample: Option<PathBuf>,
     /// Apply the plugin's host bounce settings, including offline menu automation
     #[arg(long)]
     offline: bool,
-    /// External key signal at the main sample rate
+    /// External key WAV at the main sample rate. Repeat in bus order
     #[arg(long)]
-    sidechain: Option<PathBuf>,
+    sidechain: Vec<PathBuf>,
     /// Simulate host tempo in quarter notes per minute. Unset uses the processor fallback
     #[arg(long,value_parser=crate::audio::tempo_value)]
     bpm: Option<f64>,
@@ -562,6 +583,9 @@ fn protect_editor(c: &compiler::Compiled, out: &Path) -> Result<()> {
     for model in &c.models {
         protect(&model.path, out)?;
     }
+    for impulse in &c.impulses {
+        protect(impulse, out)?;
+    }
     for input in &c.view_dependencies {
         protect(input, out)?;
     }
@@ -610,6 +634,9 @@ fn render(r: &Render, review: bool, display: &protocol::Display) -> Result<Value
         audio::apply_offline(&c, &mut params, &mut events);
     }
     protect(&r.file, out)?;
+    for (_, path) in project::sample_paths(&c)? {
+        protect(&path, out)?;
+    }
     let dry = review.then(|| audio.clone());
     let engine = Engine::load(&c)?;
     let mut k = engine.prepare(audio.rate)?;
@@ -617,15 +644,34 @@ fn render(r: &Render, review: bool, display: &protocol::Display) -> Result<Value
         protect(sample, out)?;
         k.set_sample(Audio::read(sample)?)?;
     }
+    ensure!(
+        r.sidechain.len() <= c.sidechains,
+        "processor accepts {} sidechain buses",
+        c.sidechains
+    );
     let side = r
         .sidechain
-        .as_deref()
+        .iter()
         .map(|path| -> Result<_> {
-            ensure!(c.sidechain, "processor does not read sidechain");
             protect(path, out)?;
             Audio::read_key(path, audio.rate, r.offset, original)
         })
-        .transpose()?;
+        .collect::<Result<Vec<_>>>()?;
+    if let Some(path) = &r.midi_out {
+        ensure!(!review, "use render for MIDI output");
+        ensure!(
+            c.midi_output,
+            "MIDI export requires sendNote or sendCC in process"
+        );
+        ensure!(
+            path.extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case("mid"))
+                && path != out,
+            "use a separate .mid file for MIDI output"
+        );
+        ensure!(!path.try_exists()?, "choose a new MIDI output file");
+        k.midi_output = Some(Vec::new());
+    }
     let ms = k.render_with_side(
         &mut audio,
         audio::Pass {
@@ -640,7 +686,7 @@ fn render(r: &Render, review: bool, display: &protocol::Display) -> Result<Value
     )?;
     let decay = r.trim_tail.map(|db| audio.trim_tail(original, db));
     let mut report = json!({"name":c.name,"frames":audio.frames(),"rate":audio.rate,"block":r.block,"tap":r.tap,"bpm":r.bpm,
-        "faults":k.faults(),"process_ms":ms,"latency_samples":c.latency_samples,"aligned":review||r.align,
+        "faults":k.faults(),"process_ms":ms,"latency_samples":k.latency_samples(),"aligned":review||r.align,
         "cache_hit":engine.cached,"native_load_ms":engine.load_ms,"kernel_hash":engine.hash});
     if r.offline {
         report["offline_quality"] = json!(c.offline_quality);
@@ -652,6 +698,13 @@ fn render(r: &Render, review: bool, display: &protocol::Display) -> Result<Value
         dry.left.truncate(audio.frames());
         dry.right.truncate(audio.frames());
         return listening::audition(r, &dry, &audio, report);
+    }
+    if let (Some(path), Some(output)) = (&r.midi_out, &k.midi_output) {
+        let (file, count) =
+            audio::midi::encode(output, audio.frames(), audio.rate, r.bpm, &events)?;
+        audio::write_file(path, file)?;
+        report["midi_output"] = json!(path);
+        report["midi_output_events"] = json!(count);
     }
     report["output"] = json!(out);
     if let Some(metrics) = display.render_metrics() {
@@ -750,12 +803,15 @@ fn with_plot(
 }
 
 fn checked(c: &compiler::Compiled) -> Value {
-    let mut v = json!({"name":c.name,"latency_samples":c.latency_samples,"oversample":c.oversample,"fft_size":c.fft_size,"params":c.params.len(),"observations":c.observations,"symbols":c.symbols.as_array().unwrap().len()});
+    let mut v = json!({"name":c.name,"latency_samples":c.latency_samples,"timing":c.timing,"oversample":c.oversample,"fft_size":c.fft_size,"params":c.params.len(),"observations":c.observations,"symbols":c.symbols.as_array().unwrap().len()});
     if !c.offline_quality.is_empty() {
         v["offline_quality"] = json!(c.offline_quality);
     }
     if !c.spectral_stages.is_empty() {
         v["spectral_stages"] = json!(c.spectral_stages);
+    }
+    if c.midi_output {
+        v["midi_output"] = json!(true);
     }
     if c.midi {
         v["midi"] = json!(true);
@@ -820,6 +876,7 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             let program = compiler::compile(file)?;
             project::presets(&program)?;
             project::factory(&program)?;
+            project::sample_bank(&program)?;
             checked(&program)
         }
         Check { file, others } => {
@@ -880,12 +937,13 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             file,
             out,
             universal,
+            formats,
             target,
             all,
         } => {
             let c = compiler::compile(file)?;
             let vendor = project::vendor(file)?;
-            desktop::local(&c, out, &vendor, *universal, *target, *all)?
+            desktop::local(&c, out, &vendor, *universal, *target, *all, *formats)?
         }
         Rehearse {
             file,
@@ -907,7 +965,13 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
                 );
             }
             if *build {
-                product::build(&c, &options.out, &vendor, false)?;
+                product::build(
+                    &c,
+                    &options.out,
+                    &vendor,
+                    false,
+                    desktop::Formats::default(),
+                )?;
             }
             let mut report = rehearsal::run(&c, options, &vendor)?;
             if let Some(path) = movie {
@@ -981,12 +1045,13 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
         Focus(r) => listening::focus(r)?,
         Decay {
             file,
+            window,
             plot,
             period_ms,
             rt60,
             start_ms,
         } => {
-            let a = Audio::read(file)?;
+            let a = Audio::selected(file, *window)?;
             let mut v = decay::measure(&a)?;
             if *rt60 {
                 v["rt60"] = lab::room_decay(&a.left, &a.right, a.rate)?;
@@ -1001,8 +1066,13 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             }
             v
         }
-        Analyze { file, at, plot } => {
-            let a = Audio::read(file)?;
+        Analyze {
+            file,
+            at,
+            plot,
+            window,
+        } => {
+            let a = Audio::selected(file, *window)?;
             let mut v = display
                 .analysis(!at.is_empty(), plot.is_some())
                 .measure(&a.left, &a.right, a.rate)?;
@@ -1033,21 +1103,32 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
         }
         Spectrum {
             file,
+            window,
             against,
             fft,
             hz,
             channel: ch,
             plot,
         } => {
+            let compact = plot.is_none()
+                && hz.is_empty()
+                && !["hz", "hold_dbfs", "dbfs", "reference"]
+                    .iter()
+                    .chain(lab::STEREO_FIELDS)
+                    .any(|key| display.needs(key));
             let measure = |a: &Audio| match ch.as_str() {
+                "left" | "right" if compact => lab::spectrum_summary(channel(a, ch)?, a.rate, *fft),
+                "stereo" if compact => {
+                    lab::stereo_spectrum_summary(&a.left, &a.right, a.rate, *fft)
+                }
                 "stereo" => lab::stereo_spectrum(&a.left, &a.right, a.rate, *fft),
                 "left" | "right" => lab::spectrum(channel(a, ch)?, a.rate, *fft),
                 _ => bail!("spectrum channel must be left, right or stereo"),
             };
-            let a = Audio::read(file)?;
+            let a = Audio::selected(file, *window)?;
             let mut v = measure(&a)?;
             if let Some(path) = against {
-                let b = Audio::read(path)?;
+                let b = Audio::selected(path, *window)?;
                 ensure!(b.rate == a.rate, "reference must have the same sample rate");
                 let mut reference = measure(&b)?;
                 reference["source"] = json!(path);
@@ -1060,6 +1141,7 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
         }
         Spectrogram {
             file,
+            window,
             fft,
             hop,
             page,
@@ -1099,7 +1181,7 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             };
             if let Some(path) = plot {
                 protect(file, path)?;
-                let decoded = Audio::read(file)?;
+                let decoded = Audio::selected(file, *window)?;
                 let (signal, right) = if ch == "stereo" {
                     (&decoded.left[..], Some(&decoded.right[..]))
                 } else {
@@ -1120,7 +1202,7 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
                 }
                 result
             } else {
-                let mut reader = audio::Windows::open(file, ch)?;
+                let mut reader = audio::Windows::open(file, ch, *window)?;
                 let rate = reader.rate();
                 let mut v = lab::time_map_from(&mut reader, rate, fft, query)?;
                 v["channel"] = json!(ch);
@@ -1129,11 +1211,12 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
         }
         Harmonics {
             file,
+            window,
             freq,
             channel: ch,
             plot,
         } => {
-            let a = Audio::read(file)?;
+            let a = Audio::selected(file, *window)?;
             let signal = channel(&a, ch)?;
             let v = lab::harmonics(signal, a.rate, *freq)?;
             with_plot(v, &[], file, ch, plot.as_deref(), |file, v, ch, path| {
@@ -1171,12 +1254,12 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             let mut bins = lab::response(channel(&a, ch)?, *rate, *fft)?;
             bins["amplitude"] = json!(amp);
             bins["bpm"] = json!(bpm);
-            bins["latency_samples"] = json!(c.latency_samples);
-            if c.latency_samples > 0 {
+            bins["latency_samples"] = json!(kernel.latency_samples());
+            if kernel.latency_samples() > 0 {
                 bins["summary"]["warnings"]
                     .as_array_mut()
                     .unwrap()
-                    .push(json!(if *fft <= c.latency_samples {
+                    .push(json!(if *fft <= kernel.latency_samples() {
                         "latency_outside_capture"
                     } else if c.fft_size > 0 {
                         "spectral_processor"
@@ -1303,13 +1386,32 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
                 "linux" => vec!["VST3", "standalone", "WebAudio"],
                 _ => vec!["VST3", "standalone"],
             };
-            json!({"version":env!("CARGO_PKG_VERSION"),"arch":std::env::consts::ARCH,
+            json!({"version":env!("CARGO_PKG_VERSION"),"build":env!("MUD_BUILD_VERSION"),"revision":env!("MUD_REVISION"),"arch":std::env::consts::ARCH,
+                "optional_formats":if cfg!(any(windows,target_os="macos")) {vec!["CLAP","AAX"]} else {vec!["CLAP"]},
                 "native":native::ready(),
                 "plugin_deps":toolchain::ready(&tools),
                 "lsp":true,"editor":"native MUDX, optional HTML (WebKit on macOS)","audio":"mono or stereo WAV, 8–192 kHz","formats":formats})
         }
         Serve | Lsp => bail!("a protocol cannot start another server"),
     };
+    if let Analyze {
+        window: Some(w), ..
+    }
+    | Spectrum {
+        window: Some(w), ..
+    }
+    | Spectrogram {
+        window: Some(w), ..
+    }
+    | Decay {
+        window: Some(w), ..
+    }
+    | Harmonics {
+        window: Some(w), ..
+    } = action
+    {
+        v["region"] = json!({"start_s":w.start,"end_s":w.end});
+    }
     v["ok"] = json!(true);
     Ok(v)
 }

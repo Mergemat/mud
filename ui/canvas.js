@@ -69,7 +69,7 @@ window.MUDCanvas = (n, ctx, target, run, invalidate, reading, signal, uniforms) 
     normalized(i) {
       const p=MUD.params[i], v=c.get(i);
       return p.choices ? p.choices.findIndex(x=>x.value===v)/(p.choices.length-1)
-                       : (v-p.min)/(p.max-p.min);
+                       : p.logarithmic ? Math.log(v/p.min)/Math.log(p.max/p.min) : (v-p.min)/(p.max-p.min);
     },
     uniform(i,value) { if(validSlot(i)) uniforms[i]=Number.isFinite(Math.fround(value))?value:0; },
     read:i=>validSlot(i)?uniforms[i]:0,

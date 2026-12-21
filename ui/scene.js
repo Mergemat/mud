@@ -1,7 +1,12 @@
 // Browser preview of the compiler's ordered, flat scene.
 ((scene) => {
   'use strict';
-  const { width, height, nodes } = scene;
+  const { nodes } = scene;
+  let { width, height } = scene;
+  let compact = false;
+  const targets = [];
+  const left = n => n.x + (compact ? n.compactX ?? 0 : 0);
+  const top = n => n.y + (compact ? n.compactY ?? 0 : 0);
   const params = new Map(MUD.params.map(p => [p.id, p]));
   const stage = document.createElement('main');
   const canvas = document.createElement('canvas');
@@ -22,10 +27,7 @@
   function target(n, tag) {
     const el = document.createElement(tag);
     el.style.cssText = 'position:absolute;touch-action:none;outline-offset:-3px';
-    Object.assign(el.style, {
-      left: n.x / width * 100 + '%', top: n.y / height * 100 + '%',
-      width: n.width / width * 100 + '%', height: n.height / height * 100 + '%'
-    });
+    targets.push({el, n});
     stage.append(el);
     return el;
   }
@@ -459,7 +461,7 @@
       needsAudio = needsSpectrum = true;
       draw = window.MUDWGSL(n, ctx, invalidate, () => spectrum, reading, uniforms);
     } else draw = shapeLayer(n);
-    layers.push({x: n.x, y: n.y, draw});
+    layers.push({n, draw});
   }
 
   // One clock advances every Canvas before drawing any layer. A static
@@ -474,9 +476,9 @@
     ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
     ctx.clearRect(0, 0, width, height);
     ctx.lineJoin = 'round';
-    for (const {x, y, draw} of layers) {
+    for (const {n, draw} of layers) {
       ctx.save();
-      ctx.translate(x, y);
+      ctx.translate(left(n), top(n));
       draw();
       ctx.restore();
     }
@@ -486,7 +488,15 @@
     if (pending === null) pending = requestAnimationFrame(paint);
   }
   function resize() {
-    const scale = Math.min(innerWidth / width, innerHeight / height);
+    const fit = (w,h) => Math.min(innerWidth / w, innerHeight / h);
+    compact = scene.compactWidth && fit(scene.compactWidth, scene.compactHeight) > fit(scene.width, scene.height);
+    width = compact ? scene.compactWidth : scene.width;
+    height = compact ? scene.compactHeight : scene.height;
+    for (const {el, n} of targets) Object.assign(el.style, {
+      left: left(n) / width * 100 + '%', top: top(n) / height * 100 + '%',
+      width: n.width / width * 100 + '%', height: n.height / height * 100 + '%'
+    });
+    const scale = fit(width, height);
     stage.style.width = width * scale + 'px';
     stage.style.height = height * scale + 'px';
     canvas.width = Math.max(1, Math.round(width * scale * devicePixelRatio));

@@ -14,11 +14,13 @@ void operator delete[](void* p) noexcept { ::operator delete(p); }
 
 // The impulse and sine oracles are independent of the window or FIR code.
 template<class K>
-void check() {
+void check(int hz) {
     K k;
-    k.prepare(48000);
+    k.prepare(hz);
     const unsigned before = allocations;
-    constexpr int d = K::latencySamples, length=22000;
+    const int d = K::latencyAt(hz);
+    assert(d==512*(hz/48000)+72);
+    constexpr int length=22000;
     float left[length], right[length], reference[length];
     for(float rate : {1.f,2.f,4.f}) for(float size : {256.f,1024.f}) for(float density : {4.f,8.f,16.f}){
         k.reset();
@@ -56,10 +58,12 @@ void check() {
     assert(allocations==before);
 }
 int main() {
-    static_assert(uniform::Kernel::latencySamples==1056+72);
-    static_assert(mixed::Kernel::latencySamples==1024+72);
-    check<uniform::Kernel>();
-    check<mixed::Kernel>();
+    static_assert(uniform::Kernel::latencySamples==512+72);
+    static_assert(mixed::Kernel::latencySamples==512+72);
+    for (int hz : {48000,96000,192000}) {
+        check<uniform::Kernel>(hz);
+        check<mixed::Kernel>(hz);
+    }
     float settings[]={1,256,4,1024};
     uniform::Kernel::applyOffline(settings);
     assert(settings[0]==4 && settings[1]==1024 && settings[2]==16 && settings[3]==1024);
@@ -67,7 +71,7 @@ int main() {
     simple.prepare(44100);
     float mono[8192]{1};
     simple.process(mono,nullptr,8192,nullptr);
-    assert(std::abs(mono[1024]-1.f)<2e-6f);
+    assert(std::abs(mono[512]-1.f)<2e-6f);
     clocked::Kernel k;
     k.prepare(48000);
     for(float rate:{1.f,2.f,4.f})for(float size:{256.f,1024.f})for(float density:{4.f,8.f,16.f}){

@@ -61,7 +61,7 @@ impl Symbol {
     pub fn kind(&self) -> (i32, i32) {
         match self.role.as_str() {
             "plugin" => (2, 9),
-            "fn" | "process" | "spectral" => (12, 3),
+            "fn" | "process" | "spectral" | "impulse" => (12, 3),
             "param" => (7, 10),
             "buffer" => (18, 6),
             "output" => (8, 5),
@@ -73,7 +73,7 @@ impl Symbol {
         matches!(self.role.as_str(), "fn" | "process" | "spectral")
     }
     pub fn local(&self) -> bool {
-        matches!(self.role.as_str(), "observe" | "arg" | "let")
+        matches!(self.role.as_str(), "observe" | "arg" | "let" | "stem")
             || (self.role == "state" && self.owner.is_some())
     }
 }
@@ -148,7 +148,15 @@ impl Doc {
             }
             let mut named = matches!(
                 role,
-                "plugin" | "param" | "fn" | "state" | "buffer" | "let" | "observe"
+                "plugin"
+                    | "param"
+                    | "fn"
+                    | "state"
+                    | "buffer"
+                    | "let"
+                    | "observe"
+                    | "impulse"
+                    | "stem"
             ) || role == "spectral"
                 && word(next)
                 && !matches!(after, "spread" | "overlap" | "offline" | "{" | "");
@@ -156,8 +164,10 @@ impl Doc {
                 role = "arg";
                 named = false;
             }
-            if matches!(role, "mask" | "imagOut" | "realOut")
-                && next == "="
+            if matches!(
+                role,
+                "mask" | "imagOut" | "realOut" | "bellGain" | "bellHz" | "bellQ"
+            ) && next == "="
                 && scope.is_some_and(|(id, _, _)| self.symbols[id].role == "spectral")
             {
                 role = "output";
@@ -172,7 +182,13 @@ impl Doc {
             {
                 continue;
             }
-            let id = i + usize::from(named);
+            let mut id = i + usize::from(named);
+            if role == "let" && next == "mut" {
+                if !word(after) {
+                    continue;
+                }
+                id += 1;
+            }
             let mut sym = Symbol {
                 role: role.to_string(),
                 id,
@@ -208,6 +224,14 @@ impl Doc {
                     .join(" ");
             } else if role == "arg" {
                 sym.range.end = self.tokens.get(i + 2).map_or(t.end, |r| r.end);
+            }
+            if role == "impulse" && after.starts_with('"') {
+                let link = p
+                    .parent()
+                    .unwrap_or(Path::new("."))
+                    .join(after.trim_matches('"'));
+                self.links
+                    .insert(i + 2, link.canonicalize().unwrap_or(link));
             }
             self.symbols.push(sym);
         }

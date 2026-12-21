@@ -21,9 +21,10 @@ pub(super) enum Slot {
     HasTempo,
     Input,
     Other,
-    Side(bool),
+    Side(usize, bool),
     Midi(usize),
-    Voice(usize, bool),
+    Voice(usize, &'static str),
+    Transport(&'static str),
     Channel,
     Param(usize),
     State(usize),
@@ -65,6 +66,7 @@ pub(super) enum Op {
         args: Vec<Value>,
     },
     Read(usize, Value),
+    Convolve(usize, Value),
     BinRead(&'static str, Value),
     Phase(usize, Value),
 }
@@ -77,6 +79,7 @@ pub(super) fn operands(op: &Op) -> impl Iterator<Item = &Value> {
         | Op::Copy(x)
         | Op::Unary(_, x)
         | Op::Read(_, x)
+        | Op::Convolve(_, x)
         | Op::BinRead(_, x)
         | Op::Phase(_, x) => (std::slice::from_ref(x), None),
     };
@@ -96,6 +99,7 @@ impl Op {
             Self::Stage(_, v)
             | Self::Align(_, v)
             | Self::Read(_, v)
+            | Self::Convolve(_, v)
             | Self::Phase(_, v)
             | Self::BinRead(_, v)
             | Self::Unary(_, v)
@@ -108,6 +112,7 @@ pub(super) enum Inst {
     Def(Value, Op),
     State(usize, Value),
     Write(usize, Value),
+    Send(usize, bool, [Value; 3]),
     Observe(usize, Value),
     Return(Value),
     Output(Value),
@@ -147,7 +152,14 @@ impl Selection {
         *self.choices.last().unwrap()
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SpectralOutput {
+    Mask,
+    Complex,
+    Bells,
+}
 pub(super) struct Spectrum {
+    pub output: SpectralOutput,
     pub size: Selection,
     pub overlap: Selection,
 }
@@ -157,9 +169,12 @@ pub(super) struct Program {
     pub stage_calls: Vec<usize>,
     pub align: Vec<usize>,
     pub path_latency: usize,
+    pub declared_latency: usize,
     pub work: usize,
-    pub sidechain: bool,
+    pub sidechains: usize,
+    pub stems: Vec<usize>,
     pub midi: bool,
+    pub sends: usize,
     pub voices: usize,
     pub reads_other: bool,
     pub spectrum: Option<Spectrum>,
@@ -169,6 +184,7 @@ pub(super) struct Program {
     pub oversample: usize,
     pub selector: Option<usize>,
     pub params: Vec<Param>,
+    pub impulses: Vec<std::sync::Arc<super::impulse::Impulse>>,
     pub models: Vec<std::sync::Arc<super::model::Model>>,
     pub hidden: usize,
     pub observations: Vec<String>,
@@ -182,6 +198,48 @@ pub(super) struct Program {
 }
 
 impl Program {
+    // A pair-local kernel is safe on wider layouts only if it neither
+    // observes the channel index nor exchanges samples with its neighbour.
+    pub fn independent_channels(&self) -> bool {
+        let pair_specific = |v: &Value| matches!(v.slot, Slot::Other | Slot::Channel);
+        !self.reads_other
+            && !self.midi
+            && self.sends == 0
+            && self.sidechains == 0
+            && self.stems.is_empty()
+            && !self.uses_sample()
+            && !self.uses_bank()
+            && self.impulses.iter().all(|ir| ir.channels.len() == 1)
+            && self
+                .stage_calls
+                .iter()
+                .all(|&id| self.stages[id].kernel.independent_channels())
+            && !self
+                .body
+                .iter()
+                .chain(self.functions.iter().flat_map(|f| &f.body))
+                .any(|i| match i {
+                    Inst::Def(_, op) => operands(op).any(pair_specific),
+                    Inst::State(_, v)
+                    | Inst::Write(_, v)
+                    | Inst::Observe(_, v)
+                    | Inst::Return(v)
+                    | Inst::Output(v)
+                    | Inst::BinOutput(_, v) => pair_specific(v),
+                    Inst::Send(..) => true,
+                })
+    }
+    pub fn uses_bank(&self) -> bool {
+        self.body.iter().any(|i| {
+            matches!(
+                i,
+                Inst::Def(
+                    _,
+                    Op::Math("zoneAt" | "zoneDuration" | "sampleRoot" | "sampleVoice", _)
+                )
+            )
+        })
+    }
     pub fn uses_sample(&self) -> bool {
         self.body
             .iter()
@@ -214,11 +272,34 @@ impl Program {
         let f = *self.factors().last().unwrap();
         if f > 1 { 80 - 32 / f } else { 0 }
     }
+    pub fn bells(&self) -> bool {
+        self.spectrum
+            .as_ref()
+            .is_some_and(|s| s.output == SpectralOutput::Bells)
+    }
     pub fn window_delay(&self) -> usize {
+        if self.bells() {
+            return 0;
+        }
         let n = self.spectrum.as_ref().map_or(0, |w| w.size.max());
-        n + if self.spread { 8 * (n / 256).max(1) } else { 0 }
+        // The newest 7/16 supplies output. One more sixteenth schedules the transform.
+        n / 2
+    }
+    // Every branch of a mixed graph shares one clock, even if a single
+    // large transform limits the rate multiplier for the entire graph.
+    pub fn expansion_limit(&self) -> usize {
+        let largest = std::iter::once(self)
+            .chain(self.stage_calls.iter().map(|&i| &self.stages[i].kernel))
+            .filter_map(|s| s.spectrum.as_ref().map(|w| w.size.max()))
+            .max();
+        largest.map_or(1, |n| (65536 / (n * self.factors().last().unwrap())).min(4))
+    }
+    // Custom lookahead is already present in the authored signal path.
+    // Only the oversampling FIR delay participates in quality-path padding.
+    pub fn fixed_latency(&self) -> usize {
+        self.declared_latency + self.fir_delay()
     }
     pub fn latency_samples(&self) -> usize {
-        self.fir_delay() + self.path_latency + self.window_delay()
+        self.fixed_latency() + self.path_latency + self.window_delay()
     }
 }

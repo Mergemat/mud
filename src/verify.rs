@@ -1,7 +1,7 @@
 //! Reproducible execution tests and callback timing. No printing or allocation
 //! occurs inside the timed block. Inputs are replenished before each measurement.
 use crate::{
-    audio::{self, Audio},
+    audio::{self, Audio, performance},
     compiler::{self, Compiled},
     lab,
     native::Engine,
@@ -67,26 +67,76 @@ pub fn bench(
     let setup_us = t.elapsed().as_secs_f64() * 1e6;
     let frames = (rate as usize * 2).max(block * 2);
     let source = Audio::generate("noise", frames as f64 / rate as f64, rate, 1000., 0.45, 43)?;
+    let side = stress::keys(&compiled, frames, rate)?;
     let mut left = vec![0f32; block];
     let mut right = left.clone();
     let mut ns = Vec::with_capacity(iterations);
     let deadline = block as f64 * 1e9 / rate as f64;
     let warmup = (rate as usize * 2).div_ceil(block).max(64);
     let mut checksum = 0.0;
+    let output_only = performance::output_only(&compiled)?;
+    let cycle = (rate as usize).div_ceil(block).max(1);
+    let events = if compiled.midi {
+        performance::performance(cycle * block)
+    } else {
+        vec![]
+    };
+    let mut next = 0;
+    let mut peak = 0f32;
+    let mut clipped = 0usize;
     for i in 0..iterations + warmup {
         let offset = (i * block) % (frames - block + 1);
-        left.copy_from_slice(&source.left[offset..offset + block]);
-        right.copy_from_slice(&source.right[frames - offset - block..frames - offset]);
+        let x = &source.left[offset..offset + block];
+        let y = &source.right[frames - offset - block..frames - offset];
+        if output_only {
+            left.fill(0.);
+            right.fill(0.);
+        } else {
+            left.copy_from_slice(x);
+            right.copy_from_slice(y);
+        }
+        // End warmup on a complete phrase so even short measurements
+        // include an attack. Take the first (possibly partial) cycle as pickup.
+        let phase = (i + cycle - warmup % cycle) % cycle * block;
+        if phase == 0 {
+            next = 0;
+        }
         let p = if automate && i % 2 == 1 {
             &changes
         } else {
             &params
         };
         let t = Instant::now();
-        k.process(&mut left, &mut right, p, None);
+        let mut cursor = 0;
+        while cursor < block {
+            while let Some(&(at, audio::Change::Midi(id, v))) = events.get(next) {
+                if at > phase + cursor {
+                    break;
+                }
+                k.midi(id, v);
+                next += 1;
+            }
+            let end = events
+                .get(next)
+                .map_or(block, |&(at, _)| block.min(at - phase));
+            k.process_with_side(
+                &mut left[cursor..end],
+                &mut right[cursor..end],
+                p,
+                None,
+                &side,
+                offset + cursor,
+            );
+            cursor = end;
+        }
         let elapsed = t.elapsed().as_nanos() as u64;
         if i >= warmup {
             ns.push(elapsed);
+            for (&l, &r) in left.iter().zip(&right) {
+                let level = l.abs().max(r.abs());
+                peak = peak.max(level);
+                clipped += usize::from(level > 1.);
+            }
         }
         checksum += black_box(left[i % block]) as f64;
     }
@@ -105,6 +155,8 @@ pub fn bench(
         "realtime_x":deadline/mean,"mean_budget_pct":100.*mean/deadline,"deadline_ns":deadline,
         "p999_budget_pct":100.*stats["p999"].as_f64().unwrap()/deadline,
         "max_budget_pct":100.*stats["max"].as_f64().unwrap()/deadline,
+        "midi_events_per_cycle":events.len(),"sidechain_active":compiled.sidechain,
+        "output_peak":peak,"silent":peak==0.,"over_full_scale_frames":clipped,
         "deadline_misses":misses,"faults":faults,"checksum":checksum,"scope":"in-process stereo kernel only"}),
     )
 }
@@ -122,12 +174,31 @@ struct WindowCheck {
     bands: Vec<bands::Check>,
 }
 
+fn key_files<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Vec<std::path::PathBuf>, D::Error> {
+    use std::path::PathBuf;
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Keys {
+        One(PathBuf),
+        Many(Vec<PathBuf>),
+    }
+    Ok(match Keys::deserialize(d)? {
+        Keys::One(file) => vec![file],
+        Keys::Many(files) => files,
+    })
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Case {
     name: String,
     signal: Option<String>,
     input: Option<std::path::PathBuf>,
+    #[serde(default, deserialize_with = "key_files")]
+    sidechain: Vec<std::path::PathBuf>,
+    sample: Option<std::path::PathBuf>,
     fft: Option<usize>,
     #[serde(default)]
     bands: Vec<bands::Check>,
@@ -238,7 +309,20 @@ fn run_case(case: &Case, c: &Compiled, engine: &Engine) -> Result<(Value, Audio)
                 .with_context(|| format!("unknown observation {id}"))
         })
         .transpose()?;
-    k.render(
+    if let Some(path) = &case.sample {
+        k.set_sample(Audio::read(path)?)?;
+    }
+    ensure!(
+        case.sidechain.len() <= c.sidechains,
+        "processor accepts {} sidechain buses",
+        c.sidechains
+    );
+    let side = case
+        .sidechain
+        .iter()
+        .map(|x| Audio::read(x))
+        .collect::<Result<Vec<_>>>()?;
+    k.render_with_side(
         &mut audio,
         audio::Pass {
             params,
@@ -248,13 +332,14 @@ fn run_case(case: &Case, c: &Compiled, engine: &Engine) -> Result<(Value, Audio)
             tap,
             timing: audio::Timing::align(case.align),
         },
+        side,
     )?;
     let values = check_metrics(
         &case.name,
         &case.expect,
         &audio,
         0..audio.frames(),
-        Some((c.latency_samples, k.faults())),
+        Some((k.latency_samples(), k.faults())),
     )?;
     let mut result = json!({"name":case.name,"values":values});
     if !case.windows.is_empty() {
@@ -365,7 +450,12 @@ fn load_suite(
     // Resolve only selected cases. WAV fixtures travel with the suite and
     // stay inside its directory even when reached through a symbolic link.
     for case in &mut tests {
-        if let Some(path) = &mut case.input {
+        for path in case
+            .input
+            .iter_mut()
+            .chain(&mut case.sidechain)
+            .chain(&mut case.sample)
+        {
             let root = std::path::absolute(p)?.parent().unwrap().canonicalize()?;
             ensure!(
                 path.is_relative()
@@ -439,7 +529,7 @@ pub fn test(
         let mut kernel = engine.prepare(rate)?;
         let mut input = Audio::generate(
             "noise",
-            0.125 + c.latency_samples as f64 / rate as f64,
+            0.125 + c.timing.at(rate) as f64 / rate as f64,
             rate,
             1000.,
             0.5,
@@ -447,13 +537,16 @@ pub fn test(
         )?;
         input.right.reverse();
         let params = audio::settings(&c, &[])?;
+        let (events, side) = stress::excite(&c, &mut input)?;
         let mut reference = input.clone();
-        kernel.render(
+        kernel.render_with_side(
             &mut reference,
             audio::Pass {
                 params: params.clone(),
+                events: &events,
                 ..Default::default()
             },
+            side.clone(),
         )?;
         ensure!(
             kernel.faults() == 0,
@@ -461,13 +554,15 @@ pub fn test(
         );
         for (index, block) in stress::BLOCKS.into_iter().enumerate() {
             let mut probe = input.clone();
-            kernel.render(
+            kernel.render_with_side(
                 &mut probe,
                 audio::Pass {
                     params: params.clone(),
                     block,
+                    events: &events,
                     ..Default::default()
                 },
+                side.clone(),
             )?;
             for (&x, &y) in probe
                 .left

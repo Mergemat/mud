@@ -3,8 +3,11 @@ use super::ir::*;
 use std::fmt::Write;
 
 mod controls;
+mod convolution;
+mod idle;
 mod inference;
 mod linked;
+mod primitives;
 mod quality;
 mod stages;
 
@@ -34,15 +37,23 @@ fn var(v: Value) -> String {
         Slot::HasTempo => "hasHostTempo".into(),
         Slot::Input => "in".into(),
         Slot::Other => "other".into(),
-        Slot::Side(other) => format!("aux({},frame)", if other { "1-c" } else { "c" }),
-        Slot::Voice(i, vel) => {
-            if vel {
-                format!("notes.slots[{i}].velocity")
-            } else {
-                format!("float(notes.slots[{i}].key)")
+        Slot::Side(i, other) => format!("sideInput[{i}][{}]", if other { "1-c" } else { "c" }),
+        Slot::Voice(i, field) => {
+            let voice = format!("notes.slots[{i}]");
+            let group = format!("NoteBank::channel({voice}.id)");
+            match field {
+                "midiVelocity" => format!("{voice}.velocity"),
+                "midiKey" => format!("float(NoteBank::key({voice}.id))"),
+                "midiChannel" => format!("float(1+{group})"),
+                "midiBend" => format!("notes.channels[{group}].bend"),
+                "midiSlide" => format!("notes.channels[{group}].slide"),
+                "midiPressure" => format!("notes.channels[{group}].pressure"),
+                "midiPolyPressure" => format!("notes.keys[{voice}.id].pressure"),
+                _ => unreachable!(),
             }
         }
-        Slot::Midi(i) => format!("midi[{i}]"),
+        Slot::Transport(expr) => format!("({expr})"),
+        Slot::Midi(i) => format!("midi.merged[{i}]"),
         Slot::Channel => "float(c)".into(),
         Slot::Param(i) => format!("p{i}"),
         Slot::State(i) => format!("s{i}[c]"),
@@ -118,6 +129,7 @@ fn expression(op: &Op, program: &Program) -> String {
                 var(*index)
             )
         }
+        Op::Convolve(..) => unreachable!("convolution owns a call-site history"),
         Op::Read(i, delay) => format!(
             "b{i}[c].read(double({}) * (double(sampleRate) * 0.001))",
             guarded(*delay)
@@ -126,6 +138,21 @@ fn expression(op: &Op, program: &Program) -> String {
             let channel = if hz.rate == Rate::Channel { "c" } else { "0" };
             format!("phase(ph{i}[{channel}], {})", var(*hz))
         }
+        Op::Math(op @ ("saw" | "square"), a) => format!(
+            "blepOsc({}, {}, {})",
+            var(a[0]),
+            guarded(a[1]),
+            *op == "square"
+        ),
+        Op::Math(op @ ("svfK" | "svfG" | "timeCoefficient"), a) => {
+            format!("{op}({})", guarded(a[0]))
+        }
+        Op::Math("compressorGain", a) => format!(
+            "compressorGain({}, {}, {})",
+            var(a[0]),
+            guarded(a[1]),
+            guarded(a[2])
+        ),
         Op::Math("pitchHz", a) => format!(
             "tracker[c].push({}, {}, {})",
             guarded(a[0]),
@@ -133,8 +160,19 @@ fn expression(op: &Op, program: &Program) -> String {
             guarded(a[2])
         ),
         Op::Math("pitchConfidence", _) => "tracker[c].confidence".into(),
+        Op::Math("zoneAt", a) => format!(
+            "zoneAt(c, {}, {}, {})",
+            guarded(a[0]),
+            guarded(a[1]),
+            guarded(a[2])
+        ),
+        Op::Math("sampleVoice", a) => {
+            format!("sampleVoice(c, {}, {})", guarded(a[0]), guarded(a[1]))
+        }
+        Op::Math("sampleRoot", a) => format!("float(zone({}).root)", guarded(a[0])),
+        Op::Math("zoneDuration", a) => format!("zone({}).duration()", guarded(a[0])),
         Op::Math("sampleDuration", _) => "sampleDurationMs".into(),
-        Op::Math("sampleAt", args) => format!("sampleAt(c, {})", guarded(args[0])),
+        Op::Math("sampleAt", _) => unreachable!("sample reads own a head"),
         Op::Math(name, args) => {
             let arg = args.iter().copied().map(var).collect::<Vec<_>>();
             let a = &arg[0];
@@ -151,8 +189,49 @@ fn expression(op: &Op, program: &Program) -> String {
     }
 }
 
+fn auto_readers(p: &Program) -> impl Iterator<Item = String> + '_ {
+    p.body.iter().filter_map(|i| match i {
+        Inst::Def(v, Op::Math("sampleAt", _)) => Some(var(*v)),
+        _ => None,
+    })
+}
+
+fn advance_head(out: &mut String, indent: &str, v: Value, args: &[Value]) {
+    let speed = args
+        .get(1)
+        .map(|s| {
+            format!(
+                ", std::abs(double({}))*samplesPerMs*1000./sampleRate",
+                guarded(*s)
+            )
+        })
+        .unwrap_or_default();
+    writeln!(
+        out,
+        "{indent}read{}[c].advance({}*samplesPerMs{speed});",
+        var(v),
+        guarded(args[0])
+    )
+    .unwrap();
+}
+
 fn instruction(out: &mut String, indent: &str, inst: &Inst, program: &Program) {
     let code = match inst {
+        Inst::Def(v, Op::Convolve(_, x)) => format!(
+            "[[maybe_unused]] const float {0} = clean(conv{0}[c].step({1}));",
+            var(*v),
+            guarded(*x)
+        ),
+        Inst::Def(v, Op::Math("sampleAt", args)) => {
+            advance_head(out, indent, *v, args);
+            format!(
+                "[[maybe_unused]] const float {0} = interpolate(c,read{0}[c]);",
+                var(*v)
+            )
+        }
+        Inst::Def(v, Op::Math(op, args)) if primitives::site(op).is_some() => {
+            primitives::instruction(*v, op, args)
+        }
         Inst::Def(v, op) => format!(
             "[[maybe_unused]] const {} {} = {};",
             ctype(v.ty),
@@ -161,6 +240,19 @@ fn instruction(out: &mut String, indent: &str, inst: &Inst, program: &Program) {
         ),
         Inst::State(i, v) => format!("s{i}[c] = {};", guarded(*v)),
         Inst::Write(i, v) => format!("b{i}[c].write({});", guarded(*v)),
+        Inst::Send(i, note, args) => {
+            let factor = if program.dynamic() {
+                "factor".to_owned()
+            } else {
+                program.oversample.to_string()
+            };
+            format!(
+                "if (c==0 && events && frame%{factor}==0) events->send(frame/{factor},{i},{note},{},{},{});",
+                guarded(args[0]),
+                guarded(args[1]),
+                guarded(args[2])
+            )
+        }
         Inst::Observe(i, v) => {
             // Capture the last left-channel sample of the active voice.
             // Audio trace routing and scalar publication are independent.
@@ -168,6 +260,14 @@ fn instruction(out: &mut String, indent: &str, inst: &Inst, program: &Program) {
                 "if constexpr (Trace) {{ if (tap == {i} && taps[c]) taps[c][frame] = {}; }}",
                 guarded(*v)
             );
+            if let Some(bus) = program.stems.iter().position(|j| j == i) {
+                write!(
+                    code,
+                    " if (stems[{bus}][c]) stems[{bus}][c][frame] = {};",
+                    guarded(*v)
+                )
+                .unwrap();
+            }
             if let Some(slot) = program.published.iter().position(|index| index == i) {
                 write!(
                     code,
@@ -209,7 +309,7 @@ fn hop_values(p: &Program) -> Vec<(&'static str, String)> {
     values
 }
 
-fn spread_stage(out: &mut String, p: &Program, forward: &str, hop: &str) {
+fn spread_stage(out: &mut String, p: &Program, linked: bool, hop: &str) {
     let mut names = hop_values(p)
         .into_iter()
         .map(|(_, name)| name)
@@ -219,26 +319,50 @@ fn spread_stage(out: &mut String, p: &Program, forward: &str, hop: &str) {
     // final slice shifts every contribution by the same number of samples.
     out.push_str(
         r#"            const int spacing = sp.spacing;
-            if (sp.cursor & (spacing - 1)) continue;
-            const int stage = (sp.cursor & (sp.hop - 1)) / spacing;
+            const int position = sp.cursor & (sp.hop - 1);
+            if (position & (spacing - 1)) continue;
+            const int stage = spacing ? position / spacing : 0;
             if (stage == 0) {
 "#,
     );
     out.push_str(hop);
-    writeln!(out, "                {forward}").unwrap();
+    out.push_str("                sp.beginForward();\n");
     writeln!(out, "                pending = {{{}}};", names.join(", ")).unwrap();
     out.push_str(
         r#"                active = true;
-                continue;
+                if (spacing) continue;
             }
             if (!active) continue;
-            if (stage == 8) {
+            if (stage <= 1) {
+"#,
+    );
+    out.push_str(if linked {
+        "                forwardMask(pending.stereo);\n"
+    } else {
+        "                sp.forward();\n"
+    });
+    out.push_str(
+        r#"                if (spacing) continue;
+            }
+"#,
+    );
+    if !p.bells() {
+        out.push_str(
+            r#"            if (stage == sp.slices-1) {
+                sp.beginInverse();
+                continue;
+            }
+            if (spacing && stage == sp.slices) {
                 sp.inverse();
                 active = false;
                 continue;
             }
-            const int firstBin = (stage - 1) * sp.bins / 7;
-            const int endBin = stage * sp.bins / 7;
+"#,
+        );
+    }
+    out.push_str(
+        r#"            const int firstBin = spacing ? (stage - 2) * sp.bins / (sp.slices-3) : 0;
+            const int endBin = spacing ? (stage - 1) * sp.bins / (sp.slices-3) : sp.bins;
 "#,
     );
     // A value snapshot outside the bin loop avoids aliasing member writes.
@@ -272,17 +396,34 @@ fn spectral_storage(out: &mut String, p: &Program, linked: bool, rates: &[usize]
         .iter()
         .flat_map(|n| rates.iter().map(move |f| n * f))
         .collect::<std::collections::BTreeSet<_>>();
+    let uses_phase =
+        |v: &Value| matches!(v.slot,Slot::Spectral(s) if s.starts_with("sp.phaseStep("));
+    let phase = p
+        .body
+        .iter()
+        .chain(p.functions.iter().flat_map(|f| &f.body))
+        .any(|i| match i {
+            Inst::Def(_, op) => operands(op).any(uses_phase),
+            Inst::State(_, v) | Inst::Return(v) | Inst::BinOutput(_, v) => uses_phase(v),
+            _ => false,
+        });
     out.push_str(include_str!("spectral.inc"));
     write!(
         out,
-        "    using Spectral = TransformBank<{}",
+        "    using Bank = TransformBank<{phase}, {}",
         p.window_delay() * rates.last().unwrap()
     )
     .unwrap();
     for n in sizes {
         write!(out, ", {n}").unwrap();
     }
-    out.push_str(">;\n    Spectral sp;\n");
+    out.push_str(">;\n");
+    if p.bells() {
+        out.push_str(include_str!("bells.inc"));
+    } else {
+        out.push_str("    using Spectral = Bank;\n");
+    }
+    out.push_str("    Spectral sp;\n");
     if linked {
         out.push_str(linked::GUARD);
     }
@@ -342,9 +483,9 @@ fn functions(out: &mut String, p: &Program) {
 fn spectral_frame(out: &mut String, p: &Program, linked: bool, controls: &str, hop: &str) {
     out.push_str(
         r#"            const float dryL = clean(left[frame]);
-            const auto delayed = sp.advance(dryL, Stereo ? clean(right[frame]) : dryL);
-            audio[0][frame] = clean(delayed.r);
-            if constexpr (Stereo) audio[1][frame] = clean(delayed.i);
+            const auto result = sp.advance(dryL, Stereo ? clean(right[frame]) : dryL);
+            audio[0][frame] = clean(result.r);
+            if constexpr (Stereo) audio[1][frame] = clean(result.i);
             [[maybe_unused]] const float resolution = sampleRate / float(sp.n);
             [[maybe_unused]] const float hopMs = float(sp.hop) * 1000.0f / sampleRate;
 "#,
@@ -356,11 +497,11 @@ fn spectral_frame(out: &mut String, p: &Program, linked: bool, controls: &str, h
         "sp.forward();"
     };
     if p.spread {
-        spread_stage(out, p, forward, hop);
+        spread_stage(out, p, linked, hop);
     } else {
         writeln!(
             out,
-            "            if (!sp.due()) continue;\n{hop}            {forward}"
+            "            if (!sp.due()) continue;\n{hop}            sp.beginForward(); {forward}"
         )
         .unwrap();
         out.push_str(
@@ -369,7 +510,11 @@ fn spectral_frame(out: &mut String, p: &Program, linked: bool, controls: &str, h
 "#,
         );
     }
-    out.push_str("                Spectral::Pair changed[2] {};\n");
+    if p.bells() {
+        out.push_str("                Spectral::Bell changed[2] {};\n                changed[0].hz = changed[1].hz = float(k)*resolution;\n");
+    } else {
+        out.push_str("                Spectral::Pair changed[2] {};\n");
+    }
     if linked {
         out.push_str(
             r#"                const bool shared = linkedMask;
@@ -400,14 +545,25 @@ fn spectral_frame(out: &mut String, p: &Program, linked: bool, controls: &str, h
             _ => instruction(out, "                    ", inst, p),
         }
     }
-    out.push_str(
-        r#"                }
-                sp.pack(k, changed[0], changed[1]);
-            }
-"#,
-    );
-    if !p.spread {
-        out.push_str("            sp.inverse();\n");
+    out.push_str("                }\n");
+    if p.bells() {
+        out.push_str("                sp.offer(changed, stereo, resolution);\n            }\n");
+        if p.spread {
+            out.push_str(
+                "            if (endBin == sp.bins) { sp.commit(sampleRate); active = false; }\n",
+            );
+        } else {
+            out.push_str("            sp.commit(sampleRate);\n");
+        }
+        return;
+    }
+    out.push_str("                sp.pack(k, changed[0], changed[1]);\n            }\n");
+    if p.spread {
+        out.push_str(
+            "            if (!spacing) { sp.beginInverse(); sp.inverse(); active = false; }\n",
+        );
+    } else {
+        out.push_str("            sp.beginInverse(); sp.inverse();\n");
     }
 }
 pub(super) fn kernel(p: &Program) -> String {
@@ -418,8 +574,8 @@ pub(super) fn kernel(p: &Program) -> String {
     if has_sample {
         out.push_str("#define MUD_SAMPLE_INPUT 1\n");
     }
-    if p.sidechain {
-        out.push_str("#define MUD_AUX_INPUT 1\n");
+    if p.sidechains > 0 {
+        writeln!(out, "#define MUD_AUX_INPUT {}", p.sidechains).unwrap();
     }
     if p.midi {
         out.push_str("#define MUD_MIDI_INPUT 1\n");
@@ -431,8 +587,19 @@ pub(super) fn kernel(p: &Program) -> String {
     }
     writeln!(
         out,
-        "public:\n    static constexpr int latencySamples = {};\nprivate:",
-        p.latency_samples()
+        "public:\n    static constexpr int latencySamples = {};
+    static constexpr int expansionAt(double hz) noexcept {{
+        return std::min({}, hz > 100000 ? 4 : hz > 50000 ? 2 : 1);
+    }}
+    static constexpr int latencyAt(double hz) noexcept {{
+        return {} + {} * expansionAt(hz);
+    }}
+private:
+    int expansion = 1;",
+        p.latency_samples(),
+        p.expansion_limit(),
+        p.fixed_latency(),
+        p.window_delay() + p.path_latency
     )
     .unwrap();
     if !p.published.is_empty() {
@@ -452,13 +619,33 @@ pub(super) fn kernel(p: &Program) -> String {
     {
         out.push_str(include_str!("notes.inc"));
     }
+    convolution::members(&mut out, p);
+    primitives::members(&mut out, p);
     inference::emit(&mut out, p);
+    if p.sends > 0 {
+        writeln!(out, "#define MUD_MIDI_SENDS {}\npublic:", p.sends).unwrap();
+        out.push_str(include_str!("midi_output.inc"));
+        out.push_str("    MidiOutput* events=nullptr;\nprivate:\n");
+    }
     if p.voices > 0 {
         writeln!(out, "#define MUD_VOICE_COUNT {}\npublic:", p.voices).unwrap();
         out.push_str(include_str!("voices.inc"));
     }
-    if p.midi || p.sidechain || has_sample {
+    if p.midi || p.sidechains > 0 || has_sample || p.uses_bank() {
         out.push_str(include_str!("inputs.inc"));
+    }
+    if has_sample || p.uses_bank() {
+        // Generate once at compile time, including a guard point for interpolation.
+        out.push_str("    inline static constexpr float sincTable[] = {1.f,");
+        for i in 1..=16 * 128 {
+            let angle = std::f64::consts::PI * f64::from(i) / 128.0;
+            let window = 0.42 + 0.5 * (angle / 16.).cos() + 0.08 * (angle / 8.).cos();
+            write!(out, "{:e}f,", (window * angle.sin() / angle) as f32).unwrap();
+        }
+        out.push_str("0.f};\n");
+        for reader in auto_readers(p) {
+            writeln!(out, "    SampleHead read{reader}[2];").unwrap();
+        }
     }
     for (i, param) in p.params.iter().enumerate() {
         if param.smooth_ms > 0.0 {
@@ -526,6 +713,17 @@ pub(super) fn kernel(p: &Program) -> String {
     }
     out.push_str("        }\n");
     stages::finish(&mut out, p);
+    if p.sends > 0 {
+        let factor = if dynamic {
+            "factor".to_owned()
+        } else {
+            p.oversample.to_string()
+        };
+        writeln!(out, "        if (events) events->cursor+=frames/{factor};").unwrap();
+    }
+    if p.fft_size == 0 {
+        out.push_str("        transport.elapsed+=frames;\n");
+    }
     out.push_str("    }\n\n");
     let maximum = *p.factors().last().unwrap();
     if maximum > 1 {
@@ -533,9 +731,12 @@ pub(super) fn kernel(p: &Program) -> String {
         out.push_str(include_str!("oversample.inc"));
     }
     out.push_str("public:\n");
-    out.push_str("    void allocate() {\n");
+    if !p.stems.is_empty() {
+        writeln!(out, "    float* stems[{}][2] {{}};", p.stems.len()).unwrap();
+    }
+    out.push_str("    void allocate(double hz) {\n        expansion = expansionAt(hz);\n");
     if p.fft_size > 0 {
-        out.push_str("        sp.prepare();\n");
+        out.push_str("        sp.prepare(expansion);\n");
     }
     stages::prepare(&mut out, p);
     out.push_str("    }\n");
@@ -547,7 +748,7 @@ pub(super) fn kernel(p: &Program) -> String {
             .unwrap_or_else(|| p.oversample.to_string());
         writeln!(out,"    void start(double rate, Quality selected) noexcept {{\n        mode = selected; factor = {factor};").unwrap();
     } else {
-        out.push_str("    void prepare(double rate) {\n        allocate();");
+        out.push_str("    void prepare(double rate) {\n        allocate(rate);");
     }
     out.push_str(r#"
         ready = false;
@@ -559,6 +760,7 @@ pub(super) fn kernel(p: &Program) -> String {
         out.push_str("        sampleRate *= osFactor;\n");
     }
     stages::configure(&mut out, p);
+    convolution::prepare(&mut out, p);
     for (i, duration) in p.buffers.iter().enumerate() {
         writeln!(
             out,
@@ -566,7 +768,7 @@ pub(super) fn kernel(p: &Program) -> String {
         )
         .unwrap();
     }
-    out.push_str("        reset();\n        ready = true;\n    }\n    void reset() noexcept {\n        faults = 0;\n");
+    out.push_str("        reset();\n        ready = true;\n    }\n    void reset() noexcept {\n        transport = {};\n        faults = 0;\n");
     if pitch {
         out.push_str("        for (auto& t:tracker) t.reset(sampleRate);\n");
     }
@@ -584,13 +786,16 @@ pub(super) fn kernel(p: &Program) -> String {
         out.push_str("        std::memset(hidden, 0, sizeof(hidden));\n");
     }
     if p.voices > 0 {
-        out.push_str("        notes = {};\n");
+        out.push_str("        notes.reset();\n");
     }
     if p.midi {
-        out.push_str("        std::memset(midi, 0, sizeof(midi));\n");
+        out.push_str("        midi = {};\n");
     }
-    if p.sidechain {
-        out.push_str("        setSidechain(nullptr, nullptr);\n");
+    if p.sidechains > 0 {
+        out.push_str("        for (auto& channel : side) channel=nullptr;\n");
+    }
+    if !p.stems.is_empty() {
+        out.push_str("        for (auto& bus : stems) bus[0] = bus[1] = nullptr;\n");
     }
     if maximum > 1 {
         out.push_str("        resetResampling();\n");
@@ -613,7 +818,14 @@ pub(super) fn kernel(p: &Program) -> String {
             .unwrap();
         }
     }
+    for reader in auto_readers(p) {
+        writeln!(out, "        read{reader}[0] = read{reader}[1] = {{}};").unwrap();
+    }
+    for (_, id) in primitives::sites(p) {
+        writeln!(out, "        hist{id}[0] = hist{id}[1] = {{}};").unwrap();
+    }
     stages::reset(&mut out, p);
+    convolution::reset(&mut out, p);
     for i in 0..p.buffers.len() {
         writeln!(out, "        for (auto& line : b{i}) line.reset();").unwrap();
     }
@@ -657,18 +869,40 @@ pub(super) fn kernel(p: &Program) -> String {
     if dynamic {
         quality::wrapper(&mut out, p);
     }
+    if p.sends > 0 {
+        out.push_str("#undef MUD_MIDI_SENDS\n#define MUD_HAS_MIDI_OUTPUT 1\n");
+    }
     out.push_str("} // namespace mud\n");
     if !p.published.is_empty() {
         writeln!(out, "#define MUD_OBSERVATIONS {}", p.published.len()).unwrap();
     }
-    if p.sidechain {
+    if p.sidechains > 0 {
         out.push_str("#undef MUD_AUX_INPUT\n");
+        if p.sidechains > 1 {
+            writeln!(out, "#define MUD_MULTI_AUX {}", p.sidechains).unwrap();
+        }
     }
     if has_sample {
         out.push_str("#undef MUD_SAMPLE_INPUT\n");
     }
     if p.voices > 0 {
         out.push_str("#undef MUD_VOICE_COUNT\n");
+        let expression = |v: &Value| {
+            matches!(
+                v.slot,
+                Slot::Voice(_, "midiBend" | "midiSlide" | "midiPressure")
+            )
+        };
+        if p.body.iter().any(|inst| match inst {
+            Inst::Def(_, op) => operands(op).any(expression),
+            Inst::Send(_, _, args) => args.iter().any(expression),
+            Inst::Observe(_, v) | Inst::State(_, v) | Inst::Write(_, v) | Inst::Output(v) => {
+                expression(v)
+            }
+            _ => false,
+        }) {
+            out.push_str("#define MUD_MPE 1\n");
+        }
     }
     if p.midi {
         out.push_str("#undef MUD_MIDI_INPUT\n");

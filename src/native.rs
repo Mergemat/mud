@@ -36,12 +36,49 @@ MUD_API mud::Kernel* w_create(double rate) noexcept {
     try {
         auto k = std::make_unique<mud::Kernel>();
         k->prepare(rate);
+#ifdef MUD_HAS_MIDI_OUTPUT
+        k->events=new mud::Kernel::MidiOutput{};
+#endif
         return k.release();
     } catch (...) { return nullptr; }
 }
-MUD_API void w_destroy(mud::Kernel* k) noexcept { delete k; }
-MUD_API void w_reset(mud::Kernel* k) noexcept { k->reset(); }
+MUD_API void w_destroy(mud::Kernel* k) noexcept {
+#ifdef MUD_HAS_MIDI_OUTPUT
+    delete k->events;
+#endif
+    delete k;
+}
+MUD_API void w_reset(mud::Kernel* k) noexcept {
+#ifdef MUD_HAS_MIDI_OUTPUT
+    *k->events={};
+#endif
+    k->reset();
+}
+MUD_API int w_read_midi(mud::Kernel* k, uint64_t* dst, int capacity) noexcept {
+#ifdef MUD_HAS_MIDI_OUTPUT
+    const auto& bus=*k->events;
+    if (bus.dropped || bus.count>capacity) return -1;
+    for (int i=0;i<bus.count;++i) {
+        const auto& ev=bus.events[i];
+        dst[i]=(uint64_t(ev.frame)<<24)|(ev.data[0]<<16)|(ev.data[1]<<8)|ev.data[2];
+    }
+    return bus.count;
+#else
+    return 0;
+#endif
+}
 MUD_API void w_tempo(mud::Kernel* k, double bpm) noexcept { k->setTempo(bpm, bpm > 0.0); }
+MUD_API void w_position(mud::Kernel* k,int field,double a,double b) noexcept {
+    auto t=k->position();
+    switch (field) {
+        case 0: t.ppq=a; break;
+        case 1: t.playing=(a!=0); break;
+        case 2: t.top=int(a); t.bottom=int(b); break;
+        case 3: t.start=a; t.end=b; t.looping=b>a; break;
+        case 4: t.bar=a; break;
+    }
+    k->setTransport(t);
+}
 MUD_API uint64_t w_faults(mud::Kernel* k) noexcept { return k->faults; }
 MUD_API int w_observations(mud::Kernel* k, float* out, int count) noexcept {
 #ifdef MUD_OBSERVATIONS
@@ -52,10 +89,19 @@ MUD_API int w_observations(mud::Kernel* k, float* out, int count) noexcept {
     return 0;
 #endif
 }
-MUD_API void w_process(mud::Kernel* k, float* l, float* r, int n, const float* p, float* a, float* b, int i, const float* x, const float* y) noexcept {
-    side(k,x,y,0);
+MUD_API void w_process(mud::Kernel* k, float* l, float* r, int n, const float* p, float* a, float* b, int i, const float* const* keys) noexcept {
+#ifdef MUD_HAS_MIDI_OUTPUT
+    k->events->begin();
+#endif
+#ifdef MUD_MULTI_AUX
+    for (int bus=0;bus<MUD_MULTI_AUX;++bus) k->setSidechain(keys[2*bus],keys[2*bus+1],bus);
+    k->process(l,r,n,p,a,b,i);
+    for (int bus=0;bus<MUD_MULTI_AUX;++bus) k->setSidechain(nullptr,nullptr,bus);
+#else
+    side(k,keys[0],keys[1],0);
     k->process(l,r,n,p,a,b,i);
     side(k,nullptr,nullptr,0);
+#endif
 }
 }
 "#;
@@ -77,8 +123,7 @@ type Render = unsafe extern "C" fn(
     *mut f32,
     *mut f32,
     i32,
-    *const f32,
-    *const f32,
+    *const *const f32,
 );
 
 pub struct Engine {
@@ -88,13 +133,15 @@ pub struct Engine {
     reset: unsafe extern "C" fn(Raw),
     sample: unsafe extern "C" fn(Raw, *const f32, *const f32, i32, f64) -> bool,
     midi: unsafe extern "C" fn(Raw, i32, f32),
+    read_midi: unsafe extern "C" fn(Raw, *mut u64, i32) -> i32,
+    position: unsafe extern "C" fn(Raw, i32, f64, f64),
     tempo: unsafe extern "C" fn(Raw, f64),
     faults: unsafe extern "C" fn(Raw) -> u64,
     observations: unsafe extern "C" fn(Raw, *mut f32, i32) -> i32,
     process: Render,
     parameters: usize,
     taps: usize,
-    latency: usize,
+    timing: crate::compiler::Timing,
     pub cached: bool,
     pub load_ms: f64,
     pub hash: String,
@@ -105,6 +152,7 @@ pub struct Instance<'a> {
     engine: &'a Engine,
     rate: u32,
     clean: bool,
+    pub midi_output: Option<Vec<[usize; 4]>>,
     sample: Option<crate::audio::Audio>,
 }
 
@@ -252,11 +300,13 @@ impl Engine {
                 faults: *lib.get(b"w_faults\0")?,
                 sample: *lib.get(b"w_sample\0")?,
                 midi: *lib.get(b"w_midi\0")?,
+                read_midi: *lib.get(b"w_read_midi\0")?,
+                position: *lib.get(b"w_position\0")?,
                 tempo: *lib.get(b"w_tempo\0")?,
                 _library: lib,
                 parameters: program.params.len(),
                 taps: program.observations.len(),
-                latency: program.latency_samples,
+                timing: program.timing,
                 cached,
                 hash: blake3::hash(kernel.as_bytes()).to_hex().to_string(),
                 load_ms: start.elapsed().as_secs_f64() * 1000.,
@@ -276,6 +326,7 @@ impl Engine {
             raw,
             rate,
             clean: true,
+            midi_output: None,
             sample: None,
         })
     }
@@ -309,7 +360,7 @@ impl Instance<'_> {
         Ok(())
     }
     pub fn latency_samples(&self) -> usize {
-        self.engine.latency
+        self.engine.timing.at(self.rate)
     }
     pub fn start(&mut self, rate: u32, bpm: Option<f64>) -> Result<()> {
         ensure!(rate == self.rate, "kernel and audio sample rates differ");
@@ -318,7 +369,37 @@ impl Instance<'_> {
             unsafe { (self.engine.reset)(self.raw.as_ptr()) }
         }
         self.clean = true;
+        if let Some(out) = &mut self.midi_output {
+            out.clear();
+        }
         self.set_tempo(bpm)
+    }
+    pub(crate) fn capture_midi(&mut self, start: usize) -> Result<()> {
+        let Some(out) = &mut self.midi_output else {
+            return Ok(());
+        };
+        let mut batch = [0_u64; 640];
+        // SAFETY: the shim writes at most batch.len() packed scalar events.
+        let n = unsafe {
+            (self.engine.read_midi)(self.raw.as_ptr(), batch.as_mut_ptr(), batch.len() as i32)
+        };
+        ensure!(
+            n >= 0,
+            "MIDI output overflow at frame {start}. Reduce event rate or block size"
+        );
+        ensure!(
+            out.len() + n as usize <= 2_000_000,
+            "MIDI render exceeds 2 million events"
+        );
+        out.extend(batch[..n as usize].iter().map(|&e| {
+            [
+                start + (e >> 24) as usize,
+                ((e >> 16) & 255) as usize,
+                ((e >> 8) & 255) as usize,
+                (e & 255) as usize,
+            ]
+        }));
+        Ok(())
     }
     pub fn set_tempo(&mut self, bpm: Option<f64>) -> Result<()> {
         ensure!(
@@ -339,17 +420,12 @@ impl Instance<'_> {
     pub fn faults(&self) -> u64 {
         unsafe { (self.engine.faults)(self.raw.as_ptr()) }
     }
-    #[inline]
-    pub fn process(
-        &mut self,
-        l: &mut [f32],
-        r: &mut [f32],
-        p: &[f32],
-        tap: Option<(usize, &mut [f32], &mut [f32])>,
-    ) {
-        self.process_with_side(l, r, p, tap, None)
+    pub(crate) fn position(&mut self, field: i32, a: f64, b: f64) {
+        self.clean = false;
+        // SAFETY: same object and lifetime as process, scalar arguments only.
+        unsafe { (self.engine.position)(self.raw.as_ptr(), field, a, b) };
     }
-    pub(crate) fn midi(&mut self, index: u8, value: f32) {
+    pub(crate) fn midi(&mut self, index: u16, value: f32) {
         self.clean = false;
         // SAFETY: same object and lifetime as process, scalar arguments only.
         unsafe { (self.engine.midi)(self.raw.as_ptr(), index.into(), value) };
@@ -361,12 +437,14 @@ impl Instance<'_> {
         r: &mut [f32],
         p: &[f32],
         tap: Option<(usize, &mut [f32], &mut [f32])>,
-        side: Option<(&[f32], &[f32])>,
+        side: &[crate::audio::Audio],
+        offset: usize,
     ) {
-        let (x, y) = side.map_or((ptr::null(), ptr::null()), |(x, y)| {
-            assert!(x.len() == l.len() && y.len() == l.len());
-            (x.as_ptr(), y.as_ptr())
-        });
+        let mut keys = [ptr::null(); 8];
+        for (bus, key) in side.iter().enumerate() {
+            keys[2 * bus] = key.left[offset..][..l.len()].as_ptr();
+            keys[2 * bus + 1] = key.right[offset..][..l.len()].as_ptr();
+        }
         self.clean = false;
         assert!(
             l.len() == r.len() && l.len() <= i32::MAX as usize && p.len() == self.engine.parameters
@@ -388,8 +466,7 @@ impl Instance<'_> {
                 a,
                 b,
                 i,
-                x,
-                y,
+                keys.as_ptr(),
             )
         }
     }

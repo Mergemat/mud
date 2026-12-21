@@ -359,6 +359,7 @@ impl Scene<'_, '_> {
             }
             self.nodes.push(value);
         }
+        let first_child = self.nodes.len();
         let gap = num(&props, "gap", 0.);
         let mut offset = [0., 0.];
         let mut size = [0.0_f64; 2];
@@ -378,6 +379,24 @@ impl Scene<'_, '_> {
                 "Row" => offset[0] = size[0] + gap,
                 "Column" => offset[1] = size[1] + gap,
                 _ => {}
+            }
+        }
+        // Keep a single node graph and callback state. Only group origins
+        // change between the two compositions, including nested components.
+        if tag == "Group" && (props.contains_key("compactX") || props.contains_key("compactY")) {
+            if !self.panel.contains_key("compactWidth") {
+                return Err(
+                    at.error("compact positions require compactWidth and compactHeight on Panel")
+                );
+            }
+            for node in &mut self.nodes[first_child..] {
+                for (key, base) in [("compactX", x), ("compactY", y)] {
+                    let offset = node[key].as_f64().unwrap_or(0.) + num(&props, key, base) - base;
+                    if offset.abs() > 65536. {
+                        return Err(at.error("compact offset exceeds ±65536 pixels"));
+                    }
+                    node[key] = json!(offset);
+                }
             }
         }
         Ok([

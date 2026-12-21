@@ -6,41 +6,47 @@ analyze	bool	-	dynamics.mono_null dynamics.worst_mono.mono_null
 analyze	bool[]	-	history.rows.mono_null
 analyze	bool[]	--at	points.mono_null
 analyze	number	-	centroid_hz clipped_samples correlation crest_db dc dynamics.active_end_s dynamics.balance_db dynamics.gate_dbfs dynamics.leading_quiet_s dynamics.longest_quiet.duration_s dynamics.longest_quiet.end_s dynamics.longest_quiet.start_s dynamics.loudest.end_s dynamics.loudest.peak_dbfs dynamics.loudest.rms_dbfs dynamics.loudest.start_s dynamics.max_step.at_s dynamics.max_step.delta dynamics.max_step.frame dynamics.mono_loss_db dynamics.onset_s dynamics.trailing_quiet_s dynamics.window_ms dynamics.worst_mono.correlation dynamics.worst_mono.end_s dynamics.worst_mono.loss_db dynamics.worst_mono.start_s flatness frames history.count history.loudest_momentary.end_s history.loudest_momentary.lufs history.step_frames history.step_s lra_lu lufs max_step mid_peak mid_peak_frame mid_rms momentary_lufs non_finite over_samples peak peak_dbfs peak_frame rms rms_dbfs rolloff_95_hz sample_rate seconds short_term_lufs side_peak side_peak_frame side_rms true_peak true_peak_dbtp width
+analyze	number	--window	region.end_s region.start_s
 analyze	number[]	-	band_edges_hz band_power_fractions dc_channels dynamics.timeline.end_s dynamics.timeline.pan dynamics.timeline.peak_dbfs dynamics.timeline.rms_dbfs dynamics.timeline.start_s dynamics.timeline.width history.rows.correlation history.rows.end_s history.rows.left_dbfs history.rows.momentary_lufs history.rows.mono_loss_db history.rows.peak_dbfs history.rows.right_dbfs history.rows.rms_dbfs history.rows.start_s history.rows.width peak_channels rms_channels true_peak_channels
 analyze	number[]	--at	points.correlation points.end_s points.left_dbfs points.momentary_lufs points.mono_loss_db points.peak_dbfs points.requested_s points.right_dbfs points.rms_dbfs points.start_s points.width
 analyze	object	-	dynamics dynamics.longest_quiet dynamics.loudest dynamics.max_step dynamics.worst_mono history history.loudest_momentary
+analyze	object	--window	region
 analyze	object[]	-	dynamics.timeline history.rows
 analyze	object[]	--at	points
 analyze	text	-	dynamics.max_step.channel
 analyze	text	--plot	plot
 analyze	value	-	dynamics.first_clip dynamics.last_clip
 audition	array	-	compare.a.dynamics.warnings compare.b.dynamics.warnings source.at source.set
-audition	bool	-	aligned cache_hit compare.a.dynamics.mono_null compare.a.dynamics.worst_mono.mono_null compare.b.dynamics.mono_null compare.b.dynamics.worst_mono.mono_null compare.spectral_change.short_clip spectrogram.brightest.partial spectrogram.loudest.partial spectrogram.silent spectrum.silent stereo.coherence_available stereo.worst_fold.mono_null
+audition	bool	-	aligned cache_hit compare.a.dynamics.mono_null compare.a.dynamics.worst_mono.mono_null compare.b.dynamics.mono_null compare.b.dynamics.worst_mono.mono_null compare.spectral_change.short_clip spectrogram.brightest.partial spectrogram.edge.marked spectrogram.loudest.partial spectrogram.silent spectrum.silent stereo.coherence_available stereo.worst_fold.mono_null
 audition	bool[]	-	compare.b.history.rows.mono_null
-audition	number	-	block clip.each_s clip.gap_s clip.monitor_gain clip.start_s compare.a.centroid_hz compare.a.clipped_samples compare.a.correlation compare.a.crest_db compare.a.dc compare.a.dynamics.active_end_s compare.a.dynamics.balance_db compare.a.dynamics.gate_dbfs compare.a.dynamics.leading_quiet_s compare.a.dynamics.longest_quiet.duration_s compare.a.dynamics.longest_quiet.end_s compare.a.dynamics.longest_quiet.start_s compare.a.dynamics.loudest.end_s compare.a.dynamics.loudest.peak_dbfs compare.a.dynamics.loudest.rms_dbfs compare.a.dynamics.loudest.start_s compare.a.dynamics.max_step.at_s compare.a.dynamics.max_step.delta compare.a.dynamics.max_step.frame compare.a.dynamics.mono_loss_db compare.a.dynamics.onset_s compare.a.dynamics.trailing_quiet_s compare.a.dynamics.window_ms compare.a.dynamics.worst_mono.correlation compare.a.dynamics.worst_mono.end_s compare.a.dynamics.worst_mono.loss_db compare.a.dynamics.worst_mono.start_s compare.a.flatness compare.a.frames compare.a.lra_lu compare.a.lufs compare.a.max_step compare.a.mid_peak compare.a.mid_peak_frame compare.a.mid_rms compare.a.momentary_lufs compare.a.non_finite compare.a.over_samples compare.a.peak compare.a.peak_dbfs compare.a.peak_frame compare.a.rms compare.a.rms_dbfs compare.a.rolloff_95_hz compare.a.sample_rate compare.a.seconds compare.a.short_term_lufs compare.a.side_peak compare.a.side_peak_frame compare.a.side_rms compare.a.true_peak compare.a.true_peak_dbtp compare.a.width compare.b.centroid_hz compare.b.clipped_samples compare.b.correlation compare.b.crest_db compare.b.dc compare.b.dynamics.active_end_s compare.b.dynamics.balance_db compare.b.dynamics.gate_dbfs compare.b.dynamics.leading_quiet_s compare.b.dynamics.longest_quiet.duration_s compare.b.dynamics.longest_quiet.end_s compare.b.dynamics.longest_quiet.start_s compare.b.dynamics.loudest.end_s compare.b.dynamics.loudest.peak_dbfs compare.b.dynamics.loudest.rms_dbfs compare.b.dynamics.loudest.start_s compare.b.dynamics.max_step.at_s compare.b.dynamics.max_step.delta compare.b.dynamics.max_step.frame compare.b.dynamics.mono_loss_db compare.b.dynamics.onset_s compare.b.dynamics.trailing_quiet_s compare.b.dynamics.window_ms compare.b.dynamics.worst_mono.correlation compare.b.dynamics.worst_mono.end_s compare.b.dynamics.worst_mono.loss_db compare.b.dynamics.worst_mono.start_s compare.b.flatness compare.b.frames compare.b.history.count compare.b.history.loudest_momentary.end_s compare.b.history.loudest_momentary.lufs compare.b.history.step_frames compare.b.history.step_s compare.b.lra_lu compare.b.lufs compare.b.max_step compare.b.mid_peak compare.b.mid_peak_frame compare.b.mid_rms compare.b.momentary_lufs compare.b.non_finite compare.b.over_samples compare.b.peak compare.b.peak_dbfs compare.b.peak_frame compare.b.rms compare.b.rms_dbfs compare.b.rolloff_95_hz compare.b.sample_rate compare.b.seconds compare.b.short_term_lufs compare.b.side_peak compare.b.side_peak_frame compare.b.side_rms compare.b.true_peak compare.b.true_peak_dbtp compare.b.width compare.changes.gained_audio_s compare.changes.gate_dbfs compare.changes.joint_active_s compare.changes.level_spread_db compare.changes.lost_audio_s compare.changes.typical_level_db compare.changes.window_ms compare.changes.worst_crest.delta_db compare.changes.worst_crest.end_s compare.changes.worst_crest.start_s compare.changes.worst_level.delta_db compare.changes.worst_level.end_s compare.changes.worst_level.start_s compare.changes.worst_pan.delta compare.changes.worst_pan.end_s compare.changes.worst_pan.start_s compare.changes.worst_peak.delta_db compare.changes.worst_peak.end_s compare.changes.worst_peak.start_s compare.changes.worst_residual.correlation compare.changes.worst_residual.end_s compare.changes.worst_residual.rms_dbfs compare.changes.worst_residual.start_s compare.changes.worst_width.delta compare.changes.worst_width.end_s compare.changes.worst_width.start_s compare.correlation compare.detail.bin_hz compare.detail.bins compare.detail.fft_size compare.detail.floor_dbfs compare.detail.hop_frames compare.detail.input_gate_dbfs compare.detail.loss.a_dbfs compare.detail.loss.b_dbfs compare.detail.loss.bin compare.detail.loss.delta_db compare.detail.loss.hz compare.detail.loss.residual_dbfs compare.detail.loss.support_windows compare.detail.peak.at_s compare.detail.peak.dbfs compare.detail.peak.frame compare.detail.peak.hz compare.detail.peak.window_center_frame compare.detail.support_gate_dbfs compare.detail.time_fft_size compare.detail.window_frames compare.detail.window_gate_dbfs compare.detail.windows compare.difference_dbfs compare.difference_peak compare.difference_peak_dbfs compare.difference_rms compare.frames compare.match_gain compare.match_gain_db compare.matched_difference_dbfs compare.matched_difference_rms compare.sample_rate compare.spectral_change.balance_delta_db compare.spectral_change.bin_hz compare.spectral_change.bin_redistributed_fraction compare.spectral_change.fft_size compare.spectral_change.lag.confidence compare.spectral_change.lag.correlation compare.spectral_change.lag.ms compare.spectral_change.lag.samples compare.spectral_change.lag.search_samples compare.spectral_change.largest_shift.delta_db compare.spectral_change.largest_shift.delta_fraction compare.spectral_change.largest_shift.relative_db compare.spectral_change.redistributed_fraction compare.spectral_change.rms_delta_db compare.spectral_change.window_frames compare.spectral_change.windows faults frames latency_samples native_load_ms process_ms rate source.amp source.freq source.offset source.seed source.tail spectrogram.brightest.centroid_hz spectrogram.brightest.time_s spectrogram.largest_change.distance spectrogram.largest_change.time_s spectrogram.loudest.rms_dbfs spectrogram.loudest.time_s spectrogram.silent_windows spectrum.centroid_hz spectrum.clip_rms_dbfs spectrum.flatness spectrum.rms_dbfs spectrum.rolloff_95_hz stereo.gate_dbfs stereo.worst_fold.bin stereo.worst_fold.coherence stereo.worst_fold.dbfs stereo.worst_fold.hz stereo.worst_fold.mono_loss_db stereo.worst_fold.rl_phase_deg
+audition	number	-	block clip.each_s clip.gap_s clip.monitor_gain clip.start_s compare.a.centroid_hz compare.a.clipped_samples compare.a.correlation compare.a.crest_db compare.a.dc compare.a.dynamics.active_end_s compare.a.dynamics.balance_db compare.a.dynamics.gate_dbfs compare.a.dynamics.leading_quiet_s compare.a.dynamics.longest_quiet.duration_s compare.a.dynamics.longest_quiet.end_s compare.a.dynamics.longest_quiet.start_s compare.a.dynamics.loudest.end_s compare.a.dynamics.loudest.peak_dbfs compare.a.dynamics.loudest.rms_dbfs compare.a.dynamics.loudest.start_s compare.a.dynamics.max_step.at_s compare.a.dynamics.max_step.delta compare.a.dynamics.max_step.frame compare.a.dynamics.mono_loss_db compare.a.dynamics.onset_s compare.a.dynamics.trailing_quiet_s compare.a.dynamics.window_ms compare.a.dynamics.worst_mono.correlation compare.a.dynamics.worst_mono.end_s compare.a.dynamics.worst_mono.loss_db compare.a.dynamics.worst_mono.start_s compare.a.flatness compare.a.frames compare.a.lra_lu compare.a.lufs compare.a.max_step compare.a.mid_peak compare.a.mid_peak_frame compare.a.mid_rms compare.a.momentary_lufs compare.a.non_finite compare.a.over_samples compare.a.peak compare.a.peak_dbfs compare.a.peak_frame compare.a.rms compare.a.rms_dbfs compare.a.rolloff_95_hz compare.a.sample_rate compare.a.seconds compare.a.short_term_lufs compare.a.side_peak compare.a.side_peak_frame compare.a.side_rms compare.a.true_peak compare.a.true_peak_dbtp compare.a.width compare.b.centroid_hz compare.b.clipped_samples compare.b.correlation compare.b.crest_db compare.b.dc compare.b.dynamics.active_end_s compare.b.dynamics.balance_db compare.b.dynamics.gate_dbfs compare.b.dynamics.leading_quiet_s compare.b.dynamics.longest_quiet.duration_s compare.b.dynamics.longest_quiet.end_s compare.b.dynamics.longest_quiet.start_s compare.b.dynamics.loudest.end_s compare.b.dynamics.loudest.peak_dbfs compare.b.dynamics.loudest.rms_dbfs compare.b.dynamics.loudest.start_s compare.b.dynamics.max_step.at_s compare.b.dynamics.max_step.delta compare.b.dynamics.max_step.frame compare.b.dynamics.mono_loss_db compare.b.dynamics.onset_s compare.b.dynamics.trailing_quiet_s compare.b.dynamics.window_ms compare.b.dynamics.worst_mono.correlation compare.b.dynamics.worst_mono.end_s compare.b.dynamics.worst_mono.loss_db compare.b.dynamics.worst_mono.start_s compare.b.flatness compare.b.frames compare.b.history.count compare.b.history.loudest_momentary.end_s compare.b.history.loudest_momentary.lufs compare.b.history.step_frames compare.b.history.step_s compare.b.lra_lu compare.b.lufs compare.b.max_step compare.b.mid_peak compare.b.mid_peak_frame compare.b.mid_rms compare.b.momentary_lufs compare.b.non_finite compare.b.over_samples compare.b.peak compare.b.peak_dbfs compare.b.peak_frame compare.b.rms compare.b.rms_dbfs compare.b.rolloff_95_hz compare.b.sample_rate compare.b.seconds compare.b.short_term_lufs compare.b.side_peak compare.b.side_peak_frame compare.b.side_rms compare.b.true_peak compare.b.true_peak_dbtp compare.b.width compare.changes.gained_audio_s compare.changes.gate_dbfs compare.changes.joint_active_s compare.changes.level_spread_db compare.changes.lost_audio_s compare.changes.typical_level_db compare.changes.window_ms compare.changes.worst_crest.delta_db compare.changes.worst_crest.end_s compare.changes.worst_crest.start_s compare.changes.worst_level.delta_db compare.changes.worst_level.end_s compare.changes.worst_level.start_s compare.changes.worst_pan.delta compare.changes.worst_pan.end_s compare.changes.worst_pan.start_s compare.changes.worst_peak.delta_db compare.changes.worst_peak.end_s compare.changes.worst_peak.start_s compare.changes.worst_residual.correlation compare.changes.worst_residual.end_s compare.changes.worst_residual.rms_dbfs compare.changes.worst_residual.start_s compare.changes.worst_width.delta compare.changes.worst_width.end_s compare.changes.worst_width.start_s compare.correlation compare.detail.bin_hz compare.detail.bins compare.detail.fft_size compare.detail.floor_dbfs compare.detail.hop_frames compare.detail.input_gate_dbfs compare.detail.loss.a_dbfs compare.detail.loss.b_dbfs compare.detail.loss.bin compare.detail.loss.delta_db compare.detail.loss.hz compare.detail.loss.residual_dbfs compare.detail.loss.support_windows compare.detail.peak.at_s compare.detail.peak.dbfs compare.detail.peak.frame compare.detail.peak.hz compare.detail.peak.window_center_frame compare.detail.support_gate_dbfs compare.detail.time_fft_size compare.detail.window_frames compare.detail.window_gate_dbfs compare.detail.windows compare.difference_dbfs compare.difference_peak compare.difference_peak_dbfs compare.difference_rms compare.frames compare.match_gain compare.match_gain_db compare.matched_difference_dbfs compare.matched_difference_rms compare.sample_rate compare.spectral_change.balance_delta_db compare.spectral_change.bin_hz compare.spectral_change.bin_redistributed_fraction compare.spectral_change.fft_size compare.spectral_change.lag.confidence compare.spectral_change.lag.correlation compare.spectral_change.lag.ms compare.spectral_change.lag.samples compare.spectral_change.lag.search_samples compare.spectral_change.largest_shift.delta_db compare.spectral_change.largest_shift.delta_fraction compare.spectral_change.largest_shift.relative_db compare.spectral_change.redistributed_fraction compare.spectral_change.rms_delta_db compare.spectral_change.window_frames compare.spectral_change.windows faults frames latency_samples native_load_ms process_ms rate source.amp source.freq source.offset source.seed source.tail spectrogram.brightest.centroid_hz spectrogram.brightest.time_s spectrogram.edge.contrast_db spectrogram.edge.frame spectrogram.edge.level_dbfs spectrogram.edge.time_s spectrogram.largest_change.distance spectrogram.largest_change.time_s spectrogram.loudest.rms_dbfs spectrogram.loudest.time_s spectrogram.silent_windows spectrum.centroid_hz spectrum.clip_rms_dbfs spectrum.flatness spectrum.rms_dbfs spectrum.rolloff_95_hz spectrum.secondary_dbc stereo.gate_dbfs stereo.worst_fold.bin stereo.worst_fold.coherence stereo.worst_fold.dbfs stereo.worst_fold.hz stereo.worst_fold.mono_loss_db stereo.worst_fold.rl_phase_deg
+audition	number	--offline	compare.detail.gain.a_dbfs compare.detail.gain.b_dbfs compare.detail.gain.bin compare.detail.gain.delta_db compare.detail.gain.hz compare.detail.gain.residual_dbfs compare.detail.gain.support_windows
 audition	number[]	-	compare.a.band_edges_hz compare.a.band_power_fractions compare.a.dc_channels compare.a.dynamics.timeline.end_s compare.a.dynamics.timeline.pan compare.a.dynamics.timeline.peak_dbfs compare.a.dynamics.timeline.rms_dbfs compare.a.dynamics.timeline.start_s compare.a.dynamics.timeline.width compare.a.peak_channels compare.a.rms_channels compare.a.true_peak_channels compare.b.band_edges_hz compare.b.band_power_fractions compare.b.dc_channels compare.b.dynamics.timeline.end_s compare.b.dynamics.timeline.pan compare.b.dynamics.timeline.peak_dbfs compare.b.dynamics.timeline.rms_dbfs compare.b.dynamics.timeline.start_s compare.b.dynamics.timeline.width compare.b.history.rows.correlation compare.b.history.rows.end_s compare.b.history.rows.left_dbfs compare.b.history.rows.momentary_lufs compare.b.history.rows.mono_loss_db compare.b.history.rows.peak_dbfs compare.b.history.rows.right_dbfs compare.b.history.rows.rms_dbfs compare.b.history.rows.start_s compare.b.history.rows.width compare.b.peak_channels compare.b.rms_channels compare.b.true_peak_channels compare.changes.timeline.end_s compare.changes.timeline.level_delta_db compare.changes.timeline.pan_delta compare.changes.timeline.peak_delta_db compare.changes.timeline.residual_dbfs compare.changes.timeline.start_s compare.changes.timeline.width_delta compare.spectral_change.bands.a_fraction compare.spectral_change.bands.a_rms_dbfs compare.spectral_change.bands.b_fraction compare.spectral_change.bands.b_rms_dbfs compare.spectral_change.bands.delta_db compare.spectral_change.bands.delta_fraction compare.spectral_change.bands.high_hz compare.spectral_change.bands.low_hz compare.spectral_change.bands.relative_db spectrogram.band_edges_hz spectrogram.slices.centroid_hz spectrogram.slices.dominant_hz spectrogram.slices.end_s spectrogram.slices.rms_dbfs spectrogram.slices.start_s spectrum.band_edges_hz spectrum.band_power_pct spectrum.peaks.dbfs spectrum.peaks.hz
 audition	number[][]	-	spectrogram.slices.band_power_pct
-audition	object	-	clip compare compare.a compare.a.dynamics compare.a.dynamics.longest_quiet compare.a.dynamics.loudest compare.a.dynamics.max_step compare.a.dynamics.worst_mono compare.b compare.b.dynamics compare.b.dynamics.longest_quiet compare.b.dynamics.loudest compare.b.dynamics.max_step compare.b.dynamics.worst_mono compare.b.history compare.b.history.loudest_momentary compare.changes compare.changes.worst_crest compare.changes.worst_level compare.changes.worst_pan compare.changes.worst_peak compare.changes.worst_residual compare.changes.worst_width compare.detail compare.detail.loss compare.detail.peak compare.spectral_change compare.spectral_change.lag compare.spectral_change.largest_shift source spectrogram spectrogram.brightest spectrogram.largest_change spectrogram.loudest spectrum stereo stereo.worst_fold
-audition	object	--offline	offline_quality
+audition	object	-	clip compare compare.a compare.a.dynamics compare.a.dynamics.longest_quiet compare.a.dynamics.loudest compare.a.dynamics.max_step compare.a.dynamics.worst_mono compare.b compare.b.dynamics compare.b.dynamics.longest_quiet compare.b.dynamics.loudest compare.b.dynamics.max_step compare.b.dynamics.worst_mono compare.b.history compare.b.history.loudest_momentary compare.changes compare.changes.worst_crest compare.changes.worst_level compare.changes.worst_pan compare.changes.worst_peak compare.changes.worst_residual compare.changes.worst_width compare.detail compare.detail.loss compare.detail.peak compare.spectral_change compare.spectral_change.lag compare.spectral_change.largest_shift source spectrogram spectrogram.brightest spectrogram.edge spectrogram.largest_change spectrogram.loudest spectrum stereo stereo.worst_fold
+audition	object	--offline	compare.detail.gain offline_quality
 audition	object[]	-	compare.a.dynamics.timeline compare.b.dynamics.timeline compare.b.history.rows compare.changes.timeline compare.spectral_change.bands spectrogram.slices spectrum.peaks
-audition	text	-	channel clip.order compare.a.dynamics.max_step.channel compare.b.dynamics.max_step.channel compare.match_method compare.spectral_change.lag.status compare.spectral_change.largest_shift.band dir kernel_hash name source.input source.plugin
+audition	text	-	channel clip.order compare.a.dynamics.max_step.channel compare.b.dynamics.max_step.channel compare.match_method compare.spectral_change.lag.status compare.spectral_change.largest_shift.band dir kernel_hash name source.input source.plugin spectrogram.edge.channel
 audition	text[]	-	compare.spectral_change.bands.band files
-audition	value	-	bpm compare.a.dynamics.first_clip compare.a.dynamics.last_clip compare.b.dynamics.first_clip compare.b.dynamics.last_clip compare.detail.gain source.bpm source.seconds source.signal source.tap source.trim_tail tap
-bench	bool	-	automated cache_hit
-bench	number	-	block callback_ns.max callback_ns.mean callback_ns.min callback_ns.p50 callback_ns.p95 callback_ns.p99 callback_ns.p999 checksum compile_ns.max compile_ns.mean compile_ns.min compile_ns.p50 compile_ns.p95 compile_ns.p99 compile_ns.p999 deadline_misses deadline_ns faults iterations max_budget_pct mean_budget_pct native_load_ms ns_per_stereo_frame p999_budget_pct prepare_us rate realtime_x warmup_blocks
+audition	value	-	bpm compare.a.dynamics.first_clip compare.a.dynamics.last_clip compare.b.dynamics.first_clip compare.b.dynamics.last_clip source.bpm source.seconds source.signal source.tap source.trim_tail tap
+bench	bool	-	automated cache_hit sidechain_active silent
+bench	number	-	block callback_ns.max callback_ns.mean callback_ns.min callback_ns.p50 callback_ns.p95 callback_ns.p99 callback_ns.p999 checksum compile_ns.max compile_ns.mean compile_ns.min compile_ns.p50 compile_ns.p95 compile_ns.p99 compile_ns.p999 deadline_misses deadline_ns faults iterations max_budget_pct mean_budget_pct midi_events_per_cycle native_load_ms ns_per_stereo_frame output_peak over_full_scale_frames p999_budget_pct prepare_us rate realtime_x warmup_blocks
 bench	object	-	callback_ns compile_ns
 bench	text	-	kernel_hash name scope
 bench	value	-	bpm
 build	number	-	seconds
 build	text	-	code name
 build	text[]	-	products
-check	bool	-	midi sidechain
-check	number	-	fft_size latency_samples oversample oversample_offline params symbols
+check	bool	-	midi midi_output sidechain
+check	bool[]	spectral	spectral_stages.spread
+check	number	-	fft_size latency_samples oversample oversample_offline params symbols timing.fixed timing.max_expansion timing.spectral
 check	number	multiple	plugins
-check	object	quality	offline_quality
+check	number[]	spectral	spectral_stages.fft_size spectral_stages.hop_samples spectral_stages.latency_samples spectral_stages.overlap
+check	object	-	offline_quality timing
 check	object[]	spectral	spectral_stages
 check	text	-	name oversample_param
 check	text[]	-	observations
+check	text[]	spectral	spectral_stages.name spectral_stages.output
 compare	array	-	a.dynamics.warnings b.dynamics.warnings
 compare	array[]	--bands	bands.warnings
 compare	bool	-	a.dynamics.mono_null a.dynamics.worst_mono.mono_null b.dynamics.mono_null b.dynamics.worst_mono.mono_null spectral_change.short_clip
@@ -63,25 +69,29 @@ compare	text	--match	matched
 compare	text	--plot	plot
 compare	text[]	-	spectral_change.bands.band
 compare	value	-	a.dynamics.first_clip a.dynamics.last_clip b.dynamics.first_clip b.dynamics.last_clip
-decay	object	--rt60	rt60 rt60.left rt60.right rt60.broadband
-decay	object[]	--rt60	rt60.bands
-decay	value	--rt60	rt60.left.frame rt60.left.ms rt60.right.frame rt60.right.ms rt60.broadband.t20_seconds rt60.broadband.t30_seconds rt60.broadband.t20_r_squared rt60.broadband.t30_r_squared
-decay	number[]	--rt60	rt60.bands.hz rt60.bands.t20_seconds rt60.bands.t30_seconds rt60.bands.t20_r_squared rt60.bands.t30_r_squared
-decay	array	-	warnings
 decay	bool	-	silent tail.steady
 decay	bool[]	--period-ms	periods.partial
 decay	number	-	activity_gate_dbfs crossings.db12.elapsed_ms crossings.db12.elapsed_s crossings.db12.frame crossings.db12.remaining_db crossings.db12.time_s crossings.db20.elapsed_ms crossings.db20.elapsed_s crossings.db20.frame crossings.db20.remaining_db crossings.db20.time_s crossings.db30.elapsed_ms crossings.db30.elapsed_s crossings.db30.frame crossings.db30.remaining_db crossings.db30.time_s crossings.db40.elapsed_ms crossings.db40.elapsed_s crossings.db40.frame crossings.db40.remaining_db crossings.db40.time_s crossings.db6.elapsed_ms crossings.db6.elapsed_s crossings.db6.frame crossings.db6.remaining_db crossings.db6.time_s crossings.db60.elapsed_ms crossings.db60.elapsed_s crossings.db60.frame crossings.db60.remaining_db crossings.db60.time_s crossings.db80.elapsed_ms crossings.db80.elapsed_s crossings.db80.frame crossings.db80.remaining_db crossings.db80.time_s event_count event_gate_dbfs event_hold_frames frames last_active_frame last_active_s leading_quiet_s leading_silence_frames onset_frame onset_s peak_dbfs peak_frame sample_rate seconds tail.change_db tail.energy_db tail.rms_dbfs tail.start_s tail.window_frames total_energy trailing_quiet_s trailing_silence_frames
 decay	number	--period-ms	period_count period_ms start_ms
+decay	number	--rt60	rt60.left.frame rt60.left.ms rt60.right.frame rt60.right.ms
+decay	number	--window	region.end_s region.start_s
 decay	number[]	-	events.elapsed_ms events.frame events.left events.peak_dbfs events.relative_db events.right events.time_s
 decay	number[]	--period-ms	periods.balance_db periods.centroid_hz periods.crest_db periods.end_frame periods.end_s periods.energy periods.peak_dbfs periods.peak_frame periods.peak_ms periods.rms_dbfs periods.start_frame periods.start_s periods.step_db
+decay	number[]	--rt60	rt60.bands.hz rt60.bands.t20_r_squared rt60.bands.t30_r_squared
 decay	object	-	crossings crossings.db12 crossings.db20 crossings.db30 crossings.db40 crossings.db6 crossings.db60 crossings.db80 tail
+decay	object	--rt60	rt60 rt60.broadband rt60.left rt60.right
+decay	object	--window	region
 decay	object[]	-	events
 decay	object[]	--period-ms	periods
+decay	object[]	--rt60	rt60.bands
 decay	text	-	note
 decay	text	--plot	plot
 decay	text[]	-	events.channel
 decay	text[]	--period-ms	periods.side
+decay	text[]	--window	warnings
 decay	value	-	regular_spacing_frames regular_spacing_ms
+decay	value	--rt60	rt60.broadband.t20_r_squared rt60.broadband.t20_seconds rt60.broadband.t30_r_squared rt60.broadband.t30_seconds
+decay	value[]	--rt60	rt60.bands.t20_seconds rt60.bands.t30_seconds
 edit	array	-	affected
 edit	bool	-	applied
 edit	text	-	after before file symbol
@@ -100,32 +110,34 @@ graph	text	-	name
 harmonics	array	-	alias_candidates summary.strongest summary.warnings unresolved_alias_orders
 harmonics	bool	-	order_limited
 harmonics	number	-	dc frames fundamental_amplitude fundamental_dbfs fundamental_hz max_order residual_rms sample_rate summary.even_dbc summary.odd_dbc summary.residual_dbfs thd thd_db thd_percent thdn thdn_db thdn_percent
+harmonics	number	--window	region.end_s region.start_s
 harmonics	number[]	-	harmonics.amplitude harmonics.dbc harmonics.dbfs harmonics.hz harmonics.order
 harmonics	object	-	summary
+harmonics	object	--window	region
 harmonics	object[]	-	harmonics
 harmonics	text	-	channel
 harmonics	text	--plot	plot
 harmonics	value	-	alias_candidate_dbc summary.strongest_alias
 init	text	-	code directory name next source vendor
 init	text[]	-	created kept
-inspect	array[]	-	symbols.deps
-inspect	bool	-	midi sidechain
-inspect	number	-	fft_size latency_samples oversample oversample_offline param_count symbol_count tail_seconds
+inspect	bool	-	midi midi_output sidechain
+inspect	bool[]	-	spectral_stages.spread
+inspect	number	-	fft_size latency_samples oversample oversample_offline param_count sidechains symbol_count tail_seconds timing.fixed timing.max_expansion timing.spectral
 inspect	number	symbol	byte_end byte_start column end_column end_line expr_end expr_start line
-inspect	number[]	-	params.default params.max params.min params.smooth_ms symbols.byte_end symbols.byte_start symbols.column symbols.end_column symbols.end_line symbols.line
+inspect	number[]	-	params.default params.max params.min params.smooth_ms spectral_stages.fft_size spectral_stages.hop_samples spectral_stages.latency_samples spectral_stages.overlap symbols.byte_end symbols.byte_start symbols.column symbols.end_column symbols.end_line symbols.expr_end symbols.expr_start symbols.line
 inspect	number[]	Choice	params.0.choices.value
 inspect	number[]	model	models.inputs models.state models.weights
-inspect	object	quality	offline_quality
-inspect	object[]	-	params symbols
+inspect	object	-	offline_quality timing
+inspect	object[]	-	params spectral_stages symbols
 inspect	object[]	Choice	params.0.choices
 inspect	object[]	model	models
-inspect	object[]	spectral	spectral_stages
-inspect	text	-	code editor_kind kernel_hash name oversample_param vendor view
-inspect	text	symbol	expression file kind source type
-inspect	text[]	-	observations params.id params.label params.unit scripts symbols.file symbols.kind symbols.name symbols.type
+inspect	text	-	code editor_kind kernel_hash kind name oversample_param plugin_version vendor view
+inspect	text	symbol	expression file source type
+inspect	text[]	-	observations params.id params.label params.unit scripts spectral_stages.name spectral_stages.output symbols.file symbols.kind symbols.name symbols.type
 inspect	text[]	Choice	params.0.choices.label
 inspect	text[]	model	models.hash models.name models.path
 inspect	text[]	symbol	deps
+inspect	text[][]	-	symbols.deps
 listen	number	-	frames rate seconds
 listen	text	-	output
 new	text	-	code name source
@@ -135,7 +147,9 @@ portable	text	-	build configure dir name
 probe	array	-	fixed
 probe	bool	-	aligned together
 probe	number	-	block count faults frames input_peak latency_samples rate runs warmup_frames
+probe	number	--rate	window_count
 probe	number[]	-	rows.alias_candidate_dbc rows.end_frame rows.end_s rows.faults rows.hz rows.input_dbfs rows.input_peak rows.left.amplitude rows.left.dbfs rows.left.gain_db rows.left.phase_deg rows.peak rows.rate rows.right.amplitude rows.right.dbfs rows.right.gain_db rows.right.phase_deg rows.series rows.start_frame rows.start_s rows.thd_db rows.thdn_db rows.window
+probe	number[]	--rate	latency_by_rate rates
 probe	object[]	-	rows rows.left rows.right
 probe	text	-	kernel_hash name
 probe	text	--plot	plot
@@ -156,6 +170,7 @@ render	array	-	metrics.dynamics.warnings
 render	bool	-	aligned cache_hit metrics.dynamics.mono_null metrics.dynamics.worst_mono.mono_null
 render	bool	--tail --trim-tail	tail.guard_clipped
 render	number	-	block faults frames latency_samples metrics.centroid_hz metrics.clipped_samples metrics.correlation metrics.crest_db metrics.dc metrics.dynamics.active_end_s metrics.dynamics.balance_db metrics.dynamics.gate_dbfs metrics.dynamics.leading_quiet_s metrics.dynamics.longest_quiet.duration_s metrics.dynamics.longest_quiet.end_s metrics.dynamics.longest_quiet.start_s metrics.dynamics.loudest.end_s metrics.dynamics.loudest.peak_dbfs metrics.dynamics.loudest.rms_dbfs metrics.dynamics.loudest.start_s metrics.dynamics.max_step.at_s metrics.dynamics.max_step.delta metrics.dynamics.max_step.frame metrics.dynamics.mono_loss_db metrics.dynamics.onset_s metrics.dynamics.trailing_quiet_s metrics.dynamics.window_ms metrics.dynamics.worst_mono.correlation metrics.dynamics.worst_mono.end_s metrics.dynamics.worst_mono.loss_db metrics.dynamics.worst_mono.start_s metrics.flatness metrics.frames metrics.lra_lu metrics.lufs metrics.max_step metrics.mid_peak metrics.mid_peak_frame metrics.mid_rms metrics.momentary_lufs metrics.non_finite metrics.over_samples metrics.peak metrics.peak_dbfs metrics.peak_frame metrics.rms metrics.rms_dbfs metrics.rolloff_95_hz metrics.sample_rate metrics.seconds metrics.short_term_lufs metrics.side_peak metrics.side_peak_frame metrics.side_rms metrics.true_peak metrics.true_peak_dbtp metrics.width native_load_ms process_ms rate
+render	number	--midi-out	midi_output_events
 render	number	--tail --trim-tail	tail.guard_frames tail.input_frames tail.kept_frames tail.last_above_frame tail.padded_frames tail.threshold_dbfs
 render	number[]	-	metrics.band_edges_hz metrics.band_power_fractions metrics.dc_channels metrics.dynamics.timeline.end_s metrics.dynamics.timeline.pan metrics.dynamics.timeline.peak_dbfs metrics.dynamics.timeline.rms_dbfs metrics.dynamics.timeline.start_s metrics.dynamics.timeline.width metrics.peak_channels metrics.rms_channels metrics.true_peak_channels
 render	object	-	metrics metrics.dynamics metrics.dynamics.longest_quiet metrics.dynamics.loudest metrics.dynamics.max_step metrics.dynamics.worst_mono
@@ -163,6 +178,7 @@ render	object	--offline	offline_quality
 render	object	--tail --trim-tail	tail
 render	object[]	-	metrics.dynamics.timeline
 render	text	-	kernel_hash metrics.dynamics.max_step.channel name output
+render	text	--midi-out	midi_output
 render	value	-	bpm metrics.dynamics.first_clip metrics.dynamics.last_clip tap
 response	array	-	summary.nulls_hz summary.warnings
 response	bool	-	summary.silent truncated
@@ -193,22 +209,21 @@ snapshot	text	--out	output screenshot.path
 snapshot	text[]	-	controls.id controls.label controls.max controls.min controls.param controls.role controls.tag controls.value controls.valueText geometry.canvases.id geometry.canvases.label
 snapshot	value	--script	script
 snapshot	value[]	-	controls.checked
-spectrogram	bool	-	auto_hop summary.brightest.partial summary.loudest.partial summary.silent
+spectrogram	bool	-	auto_hop edge.marked summary.brightest.partial summary.loudest.partial summary.silent
 spectrogram	bool[]	--at --hz	points.covered points.partial
-spectrogram	number	-	bin_hz bins fft_size first_center_s frames gap_frames hop hop_seconds leading_frames sample_rate source_frames summary.brightest.centroid_hz summary.brightest.time_s summary.largest_change.distance summary.largest_change.time_s summary.loudest.rms_dbfs summary.loudest.time_s summary.silent_windows unused_tail_frames window_frames
+spectrogram	number	-	bin_hz bins edge.contrast_db edge.frame edge.level_dbfs edge.time_s fft_size first_center_s frames gap_frames hop hop_seconds leading_frames sample_rate source_frames summary.brightest.centroid_hz summary.brightest.time_s summary.largest_change.distance summary.largest_change.time_s summary.loudest.rms_dbfs summary.loudest.time_s summary.silent_windows unused_tail_frames window_frames
 spectrogram	number	--page	selection.bins.count selection.bins.next selection.bins.offset selection.bins.total selection.windows.count selection.windows.next selection.windows.offset selection.windows.total
+spectrogram	number	--window	region.end_s region.start_s
 spectrogram	number[]	-	summary.band_edges_hz summary.slices.centroid_hz summary.slices.dominant_hz summary.slices.end_s summary.slices.rms_dbfs summary.slices.start_s
 spectrogram	number[]	--at --hz	points.bin points.dbfs points.end_s points.frame points.hz points.requested_hz points.requested_s points.start_s points.time_s
 spectrogram	number[][]	-	dbfs summary.slices.band_power_pct
-spectrogram	object	-	summary summary.brightest summary.largest_change summary.loudest
+spectrogram	object	-	edge summary summary.brightest summary.largest_change summary.loudest
 spectrogram	object	--page	selection selection.bins selection.windows
+spectrogram	object	--window	region
 spectrogram	object[]	-	summary.slices
 spectrogram	object[]	--at --hz	points
-spectrogram	text	-	channel window
-spectrogram	text	--plot	plot edge.channel
-spectrogram	object	--plot	edge
-spectrogram	bool	--plot	edge.marked
-spectrogram	number	--plot	edge.frame edge.time_s edge.contrast_db edge.level_dbfs
+spectrogram	text	-	channel edge.channel window
+spectrogram	text	--plot	plot
 spectrum	bool	-	summary.silent
 spectrum	bool	--against	reference.summary.silent
 spectrum	bool	--channel stereo	stereo.coherence_available stereo.worst_fold.mono_null
@@ -217,12 +232,13 @@ spectrum	bool[]	--channel stereo	mono_null
 spectrum	bool[]	--channel stereo --against	reference.mono_null
 spectrum	bool[]	--channel stereo --against --hz	points.reference.mono_null
 spectrum	bool[]	--channel stereo --hz	points.mono_null
-spectrum	number	-	bin_hz fft_size frames_used peak_bin peak_dbfs peak_hz sample_rate summary.centroid_hz summary.clip_rms_dbfs summary.flatness summary.rms_dbfs summary.rolloff_95_hz window_frames windows
-spectrum	number	--against	reference.bin_hz reference.fft_size reference.frames_used reference.peak_bin reference.peak_dbfs reference.peak_hz reference.sample_rate reference.summary.centroid_hz reference.summary.clip_rms_dbfs reference.summary.flatness reference.summary.rms_dbfs reference.summary.rolloff_95_hz reference.window_frames reference.windows
+spectrum	number	-	bin_hz fft_size frames_used peak_bin peak_dbfs peak_hz sample_rate summary.centroid_hz summary.clip_rms_dbfs summary.flatness summary.rms_dbfs summary.rolloff_95_hz summary.secondary_dbc window_frames windows
+spectrum	number	--against	reference.bin_hz reference.fft_size reference.frames_used reference.peak_bin reference.peak_dbfs reference.peak_hz reference.sample_rate reference.summary.centroid_hz reference.summary.clip_rms_dbfs reference.summary.flatness reference.summary.rms_dbfs reference.summary.rolloff_95_hz reference.summary.secondary_dbc reference.window_frames reference.windows
 spectrum	number	--channel stereo	stereo.gate_dbfs stereo.worst_fold.bin stereo.worst_fold.coherence stereo.worst_fold.dbfs stereo.worst_fold.hz stereo.worst_fold.mono_loss_db stereo.worst_fold.rl_phase_deg
 spectrum	number	--channel stereo --against	reference.stereo.gate_dbfs reference.stereo.worst_fold.bin reference.stereo.worst_fold.coherence reference.stereo.worst_fold.dbfs reference.stereo.worst_fold.hz reference.stereo.worst_fold.mono_loss_db reference.stereo.worst_fold.rl_phase_deg
-spectrum	number[]	-	dbfs hold_dbfs hz summary.band_edges_hz summary.band_power_pct summary.peaks.dbfs summary.peaks.hz
-spectrum	number[]	--against	reference.dbfs reference.hold_dbfs reference.hz reference.summary.band_edges_hz reference.summary.band_power_pct reference.summary.peaks.dbfs reference.summary.peaks.hz
+spectrum	number	--window	region.end_s region.start_s
+spectrum	number[]	-	dbfs hold_dbfs hz summary.band_edges_hz summary.band_power_pct summary.peaks.dbfs summary.peaks.hz tracks.active_windows tracks.drift_hz tracks.hz tracks.max_hz tracks.min_hz tracks.persistence
+spectrum	number[]	--against	reference.dbfs reference.hold_dbfs reference.hz reference.summary.band_edges_hz reference.summary.band_power_pct reference.summary.peaks.dbfs reference.summary.peaks.hz reference.tracks.active_windows reference.tracks.drift_hz reference.tracks.hz reference.tracks.max_hz reference.tracks.min_hz reference.tracks.persistence
 spectrum	number[]	--against --hz	points.delta_db points.reference.dbfs points.reference.hold_dbfs points.reference.hz
 spectrum	number[]	--channel stereo	coherence left_dbfs mid_dbfs mono_loss_db right_dbfs rl_phase_deg side_dbfs
 spectrum	number[]	--channel stereo --against	reference.coherence reference.left_dbfs reference.mid_dbfs reference.mono_loss_db reference.right_dbfs reference.rl_phase_deg reference.side_dbfs
@@ -233,8 +249,9 @@ spectrum	object	-	summary
 spectrum	object	--against	reference reference.summary
 spectrum	object	--channel stereo	stereo stereo.worst_fold
 spectrum	object	--channel stereo --against	reference.stereo reference.stereo.worst_fold
-spectrum	object[]	-	summary.peaks
-spectrum	object[]	--against	reference.summary.peaks
+spectrum	object	--window	region
+spectrum	object[]	-	summary.peaks tracks
+spectrum	object[]	--against	reference.summary.peaks reference.tracks
 spectrum	object[]	--against --hz	points.reference
 spectrum	object[]	--hz	points
 spectrum	text	-	channel window
@@ -245,7 +262,7 @@ sweep	array[]	-	rows.warnings
 sweep	bool	-	aligned worst_mono.mono_null
 sweep	bool[]	-	rows.worst_mono.mono_null
 sweep	number	-	block clipped_settings conditions conditions_clipped count faults frames input_count latency_samples rate worst_mono.correlation worst_mono.end_s worst_mono.loss_db worst_mono.row worst_mono.source worst_mono.start_s
-sweep	number[]	-	inputs.frames inputs.index inputs.lufs inputs.rate inputs.rms_dbfs inputs.true_peak_dbtp rows.centroid_hz rows.clipped_samples rows.correlation rows.crest_db rows.dc rows.faults rows.lufs rows.lufs_delta rows.match_gain_db rows.mono_loss_db rows.peak rows.peak_dbfs rows.rms_dbfs rows.source rows.true_peak_dbtp rows.width rows.worst_mono.correlation rows.worst_mono.end_s rows.worst_mono.loss_db rows.worst_mono.start_s
+sweep	number[]	-	inputs.frames inputs.index inputs.latency_samples inputs.lufs inputs.rate inputs.rms_dbfs inputs.true_peak_dbtp rows.centroid_hz rows.clipped_samples rows.correlation rows.crest_db rows.dc rows.faults rows.lufs rows.lufs_delta rows.match_gain_db rows.mono_loss_db rows.peak rows.peak_dbfs rows.rms_dbfs rows.source rows.true_peak_dbtp rows.width rows.worst_mono.correlation rows.worst_mono.end_s rows.worst_mono.loss_db rows.worst_mono.start_s
 sweep	number[]	--clips	rows.clip.each_s rows.clip.gap_s rows.clip.monitor_gain rows.clip.start_s
 sweep	object	-	ranges worst_mono
 sweep	object[]	-	inputs rows rows.worst_mono
@@ -260,8 +277,9 @@ symbols	array[]	-	symbols.deps
 symbols	number[]	-	symbols.byte_end symbols.byte_start symbols.column symbols.end_column symbols.end_line symbols.line
 symbols	object[]	-	symbols
 symbols	text[]	-	symbols.file symbols.kind symbols.name symbols.type
+test	bool	-	sidechain_active silent
 test	bool	--replay	replay
-test	number	-	checks faults max_block_delta stress.amp stress.block stress.change_frame stress.frame stress.frames stress.initial.trim stress.peak_dbfs stress.rate stress.seed stress.target.trim stress.time_s stress_frames stress_peak
+test	number	-	checks faults max_block_delta midi_events_per_cycle stress.amp stress.block stress.change_frame stress.frame stress.frames stress.initial.trim stress.peak_dbfs stress.rate stress.seed stress.target.trim stress.time_s stress_frames stress_peak
 test	number[][]	--case	cases.windows.end_frame cases.windows.start_frame
 test	object	-	stress stress.initial stress.target
 test	object[]	--case	cases cases.values

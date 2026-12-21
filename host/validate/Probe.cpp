@@ -92,7 +92,9 @@ Controls expectedControls(const var& job) {
         const float lo = p["min"], hi = p["max"], initial = p["default"];
         require(key.isNotEmpty() && name.isNotEmpty() && lo < hi && initial >= lo && initial <= hi, "Invalid parameter " + name);
         float norm = (initial - lo) / (hi - lo);
-        int steps = 0;
+        if (bool(p["logarithmic"])) norm=float(std::log(double(initial)/lo)/std::log(double(hi)/lo));
+        const float step=p["step"];
+        int steps = step>0 ? int(std::round((hi-lo)/step))+1 : 0;
         if (auto* choices = p["choices"].getArray()) {
             steps = choices->size();
             int index = 0;
@@ -156,14 +158,32 @@ void checkControls(AudioPluginInstance& instance, Controls& controls) {
         require(control.param != nullptr, "Missing parameter " + control.name);
 }
 
-void renderRange(AudioPluginInstance& instance, Buffer& audio, int start, int end) {
+struct TestClock final : AudioPlayHead {
+    explicit TestClock(double bpm) { current.setBpm(bpm); current.setIsPlaying(true); }
+    void seek(int frame) {
+        current.setTimeInSamples(frame);
+        current.setTimeInSeconds(double(frame)/rate);
+        const auto ppq=frame*current.getBpm().orFallback(120.)/(60.*rate);
+        current.setPpqPosition(ppq);
+        current.setPpqPositionOfLastBarStart(4.*std::floor(ppq/4.));
+    }
+    Optional<PositionInfo> getPosition() const override { return current; }
+    PositionInfo current;
+};
+
+void renderRange(AudioPluginInstance& instance, Buffer& audio, int start, int end, MidiBuffer* initial) {
     MidiBuffer midi;
     ScopedNoDenormals flush;
+    const int channels=std::max(instance.getTotalNumInputChannels(), instance.getTotalNumOutputChannels());
+    Buffer slice(channels, block);
     for (int i = start; i < end; i += block) {
-        float silence[2][block] {};
-        float* inputs[] = {audio.getWritePointer(0,i),audio.getWritePointer(1,i),silence[0],silence[1]};
-        Buffer slice(inputs, std::max(2, instance.getTotalNumInputChannels()), std::min(block, end - i));
-        instance.processBlock(slice, midi);
+        slice.setSize(channels,std::min(block,end-i),false,false,true);
+        slice.clear();
+        for (int c=0;c<2;++c) slice.copyFrom(c,0,audio,c,i,slice.getNumSamples());
+        if (auto* clock=dynamic_cast<TestClock*>(instance.getPlayHead())) clock->seek(i);
+        midi.clear();
+        instance.processBlock(slice, i==start && initial ? *initial : midi);
+        for (int c=0;c<2;++c) audio.copyFrom(c,i,slice,c,0,slice.getNumSamples());
     }
 }
 
@@ -194,12 +214,6 @@ Error::Error(const Buffer& output, const Buffer& reference, bool exact) {
             + " channel " + String(channel) + ", peak " + String(peak, 9) + ", RMS " + String(rms, 9));
 }
 
-struct TestClock final : AudioPlayHead {
-    explicit TestClock(double bpm) { current.setBpm(bpm); current.setIsPlaying(true); }
-    Optional<PositionInfo> getPosition() const override { return current; }
-    PositionInfo current;
-};
-
 void validate(const var& job, DynamicObject& result) {
     const int latency = job["latency_samples"];
     require(latency >= 0 && latency <= 135247, "Invalid latency");
@@ -228,6 +242,9 @@ void validate(const var& job, DynamicObject& result) {
     require(desc.name == job["name"].toString() && desc.manufacturerName == job["vendor"].toString() && (desc.isInstrument==synth || job["kind"].toString()=="generator"),
             "Unexpected effect " + desc.manufacturerName + " " + desc.name);
 
+    // JUCE's AU host re-stamps outgoing packets with wall time. Capture the
+    // plugin callback directly so the validator checks actual sample offsets.
+    MidiBuffer auMidi;
     TestClock clock(job.hasProperty("bpm") ? static_cast<double>(job["bpm"]) : 120.0);
     std::unique_ptr<AudioPluginInstance> effect;
     auto open = [&] {
@@ -239,13 +256,40 @@ void validate(const var& job, DynamicObject& result) {
         auto stereo = AudioChannelSet::stereo();
         AudioProcessor::BusesLayout layout {{stereo}, {stereo}};
         if (outputOnly) layout.inputBuses.clear();
-        if (job["sidechain"]) layout.inputBuses.add(stereo);
+        const int keys=std::max(int(job["sidechains"]),job["sidechain"] ? 1 : 0);
+        const int stems=job["stems"].size();
+        for (int j=0;j<keys;++j) layout.inputBuses.add(stereo);
+        for (int j=0;j<stems;++j) layout.outputBuses.add(stereo);
+        if (keys) result.setProperty("sidechains",keys);
+        if (stems) result.setProperty("stems",stems);
         require(effect->setBusesLayout(layout), "Stereo bus rejected (inputs " + String(effect->getBusCount(true)) + ")");
         if (job["midi"]) require(effect->acceptsMidi(), "Missing MIDI input");
+        if (job["midi_output"]) {
+            require(effect->producesMidi(), "Missing MIDI output");
+            result.setProperty("midi_output",true);
+        }
         effect->setProcessingPrecision(AudioProcessor::singlePrecision);
         effect->setPlayHead(&clock);
         effect->prepareToPlay(rate, block);
-        require(effect->getTotalNumInputChannels() == (outputOnly ? 0 : job["sidechain"] ? 4 : 2) && effect->getTotalNumOutputChannels() == 2,
+        if (job["midi_output"] && isAU) {
+            AUMIDIOutputCallbackStruct callback {};
+            callback.userData=&auMidi;
+            callback.midiOutputCallback=[](void* data, const AudioTimeStamp*, UInt32, const MIDIPacketList* list) -> OSStatus {
+                auto& output=*static_cast<MidiBuffer*>(data);
+                const MIDIPacket* p=&list->packet[0];
+                for (UInt32 i=0;i<list->numPackets;++i) {
+                    // sendNote and sendCC always emit complete three-byte messages.
+                    if (p->length%3 || p->timeStamp>=block) return kAudio_ParamError;
+                    for (int j=0;j<p->length;j+=3) output.addEvent(p->data+j,3,int(p->timeStamp));
+                    p=MIDIPacketNext(p);
+                }
+                return noErr;
+            };
+            require(AudioUnitSetProperty(effect->getAudioUnitClient()->getAudioUnitHandle(),
+                    kAudioUnitProperty_MIDIOutputCallback,kAudioUnitScope_Global,0,
+                    &callback,sizeof(callback))==noErr,"Cannot capture AU MIDI output");
+        }
+        require(effect->getTotalNumInputChannels() == (outputOnly ? 0 : 2+keys*2) && effect->getTotalNumOutputChannels() == 2+stems*2,
                 "Expected two channels in each direction");
         require(effect->getLatencySamples() == latency,
                 "Reported latency " + String(effect->getLatencySamples()) + " differs from " + String(latency));
@@ -283,27 +327,52 @@ void validate(const var& job, DynamicObject& result) {
     }
     if (job.hasProperty("ports_reference")) {
         open();
-        auto renderPorts = [&]() {
-        const bool aux = job["sidechain"];
+        auto renderPorts = [&](bool checkMidi=false) {
+        const int keys=std::max(int(job["sidechains"]), job["sidechain"] ? 1 : 0);
+        int sent=0;
         Buffer routed(2,frames);
         for (int pos=0;pos<frames;pos+=block) {
             const int n=std::min(block, frames-pos);
-            Buffer chunk(aux?4:2,n);
+            Buffer chunk(std::max(effect->getTotalNumInputChannels(),effect->getTotalNumOutputChannels()),n);
+            chunk.clear();
             for (int ch=0;ch<2;++ch) {
                 chunk.copyFrom(ch,0,input,ch,pos,n);
-                if (aux) chunk.copyFrom(ch+2,0,input,1-ch,pos,n);
+                for (int key=1;key<=keys;++key) chunk.copyFrom(ch+2*key,0,input.getReadPointer(1-ch,pos),n,1.f/key);
             }
             MidiBuffer events;
             if (job["midi"]) {
-                if (pos==4096) events.addEvent(MidiMessage::noteOn(1,60,uint8(127)),19);
-                if (pos==12288) events.addEvent(MidiMessage::noteOff(1,60),31);
+                const auto& notes=job["notes"];
+                require(notes.size()>0, "Missing MIDI validation phrase");
+                for (int i=0;i<notes.size();++i) {
+                    const int offset=int(notes[i][0])-pos;
+                    if (offset<0 || offset>=n) continue;
+                    const int key=notes[i][1], velocity=notes[i][2];
+                    events.addEvent(velocity ? MidiMessage::noteOn(1,key,uint8(velocity)) :
+                                              MidiMessage::noteOff(1,key),offset);
+                }
             }
+            auMidi.clear();
+            clock.seek(pos);
             effect->processBlock(chunk,events);
+            if (checkMidi) {
+                const auto& reference=job["expected_midi"];
+                for (const auto event:(isAU ? auMidi : events)) {
+                    require(sent<reference.size() && event.numBytes==3,"Unexpected MIDI output");
+                    const auto& row=reference[sent++];
+                    require(int(row[0])==pos+event.samplePosition && int(row[1])==event.data[0]
+                        && int(row[2])==event.data[1] && int(row[3])==event.data[2],
+                        "MIDI event mismatch at frame "+String(pos+event.samplePosition)+" event "+String(sent));
+                }
+            }
             for (int ch=0;ch<2;++ch) routed.copyFrom(ch,pos,chunk,ch,0,n);
+        }
+        if (checkMidi) {
+            require(sent==job["expected_midi"].size(),"Missing MIDI output events");
+            result.setProperty("midi_output_events",sent);
         }
         return routed;
         };
-        const auto routed=renderPorts();
+        const auto routed=renderPorts(bool(job["midi_output"]));
         Error ports(routed,readWav(job["ports_reference"].toString()),false);
         result.setProperty("ports_max_abs",ports.peak);
         result.setProperty("ports_peak",routed.getMagnitude(0,frames));
@@ -350,7 +419,7 @@ void validate(const var& job, DynamicObject& result) {
         control.param->setValueNotifyingHost(control.changed);
         control.param->endChangeGesture();
     }
-    Buffer silent(std::max(2, effect->getTotalNumInputChannels()), block);
+    Buffer silent(std::max(effect->getTotalNumOutputChannels(), effect->getTotalNumInputChannels()), block);
     silent.clear();
     MidiBuffer midi;
     effect->processBlock(silent, midi);

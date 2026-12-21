@@ -78,6 +78,20 @@ jobs:
           if (!(Test-Path $drivers)) { New-Item -Path $drivers -Force | Out-Null }
           New-ItemProperty -Path $drivers -Name $icd.FullName -Value 0 -PropertyType DWord -Force | Out-Null
           "VK_LOADER_DEBUG=error,warn" >> $env:GITHUB_ENV
+      - name: Get pluginval sources for Linux ARM64
+        if: github.ref_type == 'tag' && matrix.platform == 'linux-arm64'
+        uses: actions/checkout@v4
+        with:
+          repository: Tracktion/pluginval
+          ref: ed19c2c16b57a6d94db391bea3ef4a80b769d5bf
+          path: validator
+          persist-credentials: false
+          submodules: recursive
+      - name: Build native validator for Linux ARM64
+        if: github.ref_type == 'tag' && matrix.platform == 'linux-arm64'
+        run: |
+          cmake -S validator -B validator/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build validator/build --target pluginval
       - name: Compile MUD
         working-directory: sdk
         shell: bash
@@ -86,6 +100,7 @@ jobs:
           cargo +stable build --locked --release
       - name: Build, load, compare audio, open the editor and package
         env:
+          MUD_RUNNER_ENVIRONMENT: ${{ runner.environment }}
           ENTRY: ${{ inputs.source }}
           PLATFORM: ${{ matrix.platform }}
         shell: bash
@@ -95,6 +110,14 @@ jobs:
           else
             python sdk/.github/scripts/desktop.py
           fi
+      - name: Preserve independent release validation logs
+        if: always() && github.ref_type == 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: validators-${{ matrix.platform }}
+          path: validator-logs/
+          if-no-files-found: warn
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
           name: mud-products-${{ matrix.platform }}

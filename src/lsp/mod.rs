@@ -17,7 +17,7 @@ use std::{
     sync::LazyLock,
 };
 
-static LANG: LazyLock<Value> =
+pub(crate) static LANG: LazyLock<Value> =
     LazyLock::new(|| serde_json::from_str(include_str!("language.json")).unwrap());
 struct Buffer {
     uri: String,
@@ -79,7 +79,7 @@ impl Server {
         "completionProvider":{"triggerCharacters":[":","(","|"]},"definitionProvider":true,"referencesProvider":true,"hoverProvider":true,
         "documentSymbolProvider":true,"workspaceSymbolProvider":true,
         "semanticTokensProvider":{"legend":{"tokenTypes":["variable","function"],"tokenModifiers":["readonly","defaultLibrary"]},"full":true},
-        "workspace":{"workspaceFolders":{"supported":true,"changeNotifications":true}}},"serverInfo":{"name":"MUD","version":env!("CARGO_PKG_VERSION")}})
+        "workspace":{"workspaceFolders":{"supported":true,"changeNotifications":true}}},"serverInfo":{"name":"MUD","version":env!("MUD_BUILD_VERSION")}})
     }
     fn discover(&self, p: &Path) -> Option<(PathBuf, Project)> {
         let root = self

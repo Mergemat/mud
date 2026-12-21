@@ -2,7 +2,7 @@
   {
     "name": "Reduce the focused resonance by about 9 dB",
     "signal": "sine", "freq": 3200, "align": true,
-    "expect": {"rms_dbfs": [-18.1, -17.8], "latency_samples": [2048, 2048]},
+    "expect": {"rms_dbfs": [-18.1, -17.8], "latency_samples": [1024, 1024]},
     "bands": [{"hz":[3000,3600], "gain_db":[-9.05,-8.75]}]
   },
   {

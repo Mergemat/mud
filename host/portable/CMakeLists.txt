@@ -23,6 +23,7 @@ if(NOT name MATCHES "^[a-zA-Z_][a-zA-Z_0-9]*$" OR
     message(FATAL_ERROR "Invalid plugin name or four-character plugin code")
 endif()
 string(JSON shader GET "${metadata}" shader)
+string(JSON midi_output GET "${metadata}" midi_output)
 string(JSON midi ERROR_VARIABLE missing GET "${metadata}" midi)
 if(missing)
     set(midi OFF)
@@ -65,14 +66,16 @@ juce_add_plugin(MUDProduct
     PLUGIN_MANUFACTURER_CODE MudA
     PLUGIN_CODE "${code}"
     PRODUCT_NAME "${name}"
-    FORMATS VST3 Standalone
+    FORMATS VST3 Standalone ${MUD_EXTRA_FORMATS}
     VST3_AUTO_MANIFEST ${auto_manifest}
     ${MUD_FORMAT}
     NEEDS_MIDI_INPUT ${midi}
+    NEEDS_MIDI_OUTPUT ${midi_output}
     NEEDS_WEB_BROWSER FALSE
     NEEDS_CURL FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
     COPY_PLUGIN_AFTER_BUILD FALSE)
+mud_add_clap("${code}")
 
 target_sources(MUDProduct PRIVATE ../MUDHost.cpp)
 target_compile_features(MUDProduct PUBLIC cxx_std_17)
@@ -129,3 +132,5 @@ if(MUD_PORTABLE_TESTS)
         add_test(NAME analysis COMMAND MUDAnalysis)
     endif()
 endif()
+
+include(../Automation.cmake)

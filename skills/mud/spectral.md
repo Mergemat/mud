@@ -16,11 +16,31 @@ plugin Shape "Shp7" {
 }
 ```
 
-Each call owns its FFT, inverse and per-bin state. A named stage takes one Float and can read plugin parameters. Use it from process or a helper. MUD aligns dry and wet signal paths and reports total latency. For independent rate, window and overlap menus see [Hop and latency](spectral.md#hop-and-latency). See `mud inspect FILE --fields spectral_stages,latency_samples`.
+Each call owns its FFT and per-bin state. Its output selects either live filters or inverse FFT synthesis. A named stage takes one Float and can read plugin parameters. Use it from process or a helper. MUD aligns dry and wet signal paths and reports total latency. For independent rate, window and overlap menus see [Hop and latency](spectral.md#hop-and-latency). See `mud inspect FILE --fields spectral_stages,latency_samples`.
+
+## Zero latency resonance suppression
+
+Use `bellGain` when the FFT should steer minimum-phase filters on live audio. This stereo detector follows a loud partial near 110 Hz.
+
+```mud
+plugin Tame "Tme2" {
+    spectral 4096 overlap 8 {
+        let loud = max(magnitude, otherMagnitude) > 0.12;
+        let low = abs(peakHz - 110Hz) < 6Hz;
+        bellHz = peakHz;
+        bellQ = 28;
+        bellGain = select(loud && low, -18dB, 0dB);
+    }
+}
+```
+
+Each bin proposes a bell. Use `0dB` to skip it. The engine merges centres within half a bin, keeps the 24 largest absolute gains per channel and ramps changes over one hop. `bellHz` defaults to `frequency` and `bellQ` to 4. Raise Q for a narrower cut. Linked detection uses the same controls in both channels. The detector weights the recent part of its window more heavily for faster attack. This broadens the peak compared with the symmetric reconstruction window.
+
+The first sample passes immediately. The detector needs history to identify a tone, so its onset can pass before the cut settles. Test the attack and sustained level separately. For phase edits, freeze or arbitrary per-bin gains use resynthesis.
 
 ## FFT example
 
-Use one `spectral N` block in place of `process` for analysis, per-bin computation and resynthesis. Choose a power of two from 128 through 8192. A complete example follows.
+Use one `spectral N` block in place of `process` for analysis, per-bin computation and resynthesis. Choose a power of two from 64 through 8192. A complete example follows.
 
 ```mud
 plugin Window "Wwin" {
@@ -36,7 +56,19 @@ plugin Window "Wwin" {
 
 ## Hop and latency
 
-`N` is the window in host samples. With Hann windows, `overlap` 4 (default), 8 or 16 advances by N/4, N/8 or N/16. At 48 kHz, 2048 gives 23.44 Hz bins. Overlap 8 updates every 5.33 ms. Oversampling scales the internal FFT and rate together, preserving both numbers.
+For live monitoring, choose the smallest fixed window that separates the tones you need. At 48 kHz a mask or complex stage without oversampling adds half a window of delay. A bell stage adds zero samples at every window size.
+
+| N | Resynthesis delay | Bin spacing |
+| ---: | ---: | ---: |
+| 64 | 0.67 ms | 750 Hz |
+| 256 | 2.67 ms | 187.5 Hz |
+| 512 | 5.33 ms | 93.75 Hz |
+| 2048 | 21.33 ms | 23.44 Hz |
+| 4096 | 42.67 ms | 11.72 Hz |
+
+Test two close tones at the bottom of the control range. Increasing overlap updates a detector more often at the same latency.
+
+MUD scales N and the hop together by 2 above 50 kHz and by 4 above 100 kHz. At 48, 96 and 192 kHz the same stage has the same bin spacing and hop duration. Oversampling multiplies the internal rate and transform length together. MUD limits the host multiplier for the entire graph if any combination of window and oversampling would exceed 65536 points. Use `fftSize`, `hopSamples` and `resolution` for the active grid.
 
 ```mud
 plugin Detail "Dta7" {
@@ -48,17 +80,25 @@ plugin Detail "Dta7" {
 }
 ```
 
-Use a second Choice instead of any offline number for a bounce menu. Its values must exist in the live menu. Omit offline to follow playback. Same options on named stages. Each reserves its longest window plus optional spread. MUD adds filter delay once. Check `mud inspect FILE --fields spectral_stages,offline_quality,latency_samples`. Render with `--offline --align`.
+Use a second Choice instead of any offline number for a bounce menu. Its values must exist in the live menu. Omit offline to follow playback. Same options on named stages. A resynthesis window menu reserves half its longest scaled window even when a smaller option is selected. MUD aligns branches and adds the resampling delay once. `mud inspect FILE --fields spectral_stages,timing,latency_samples` gives the nominal values at 48 kHz. Use the actual `latency_samples` from a render at the session rate. Render with `--offline --align` for a compensated bounce.
 
-## Spread
+## Callback timing
 
-If a large FFT overruns short host buffers, try `spectral 8192 spread { mask = 1; }`. The optional `spread` keyword divides the work across nine points on the same audio thread. The spectrum and controls are still taken at the original hop. This adds `8 × max(1, N/256)` samples. At 1× with N fixed to 8192 that means 8448 total, an extra 1.33 ms at 192 kHz. Check both `mud inspect FILE --fields fft_size,latency_samples` and `mud bench FILE --rate 192000 --block 16 --iterations 65536`. Compare `p999_budget_pct`, `max_budget_pct` and `deadline_misses`. At 192 kHz with 32 frames you have 166.67 µs for the entire graph. The measured kernel occupies only part of that. Mean CPU alone can hide bursts.
+Stages with a maximum window of 2048 or larger split analysis, bin operations and any inverse FFT across samples by default. Controls and input still refer to the hop boundary. The same scheduling is available on smaller windows with `spread`. For live filters, scheduling affects detector reaction time only.
+
+Run `mud bench FILE --rate 192000 --block 64 --automate --iterations 30000` on a high-rate target. Compare `p999_budget_pct`, `max_budget_pct` and `deadline_misses`. A 64-frame callback at 192 kHz leaves 333 µs for the entire graph.
 
 ## Complex bins
 
-- `bin` is a Float index from 0 to half the internal FFT length (N × oversampling / 2). `frequency` and `resolution` use Hz. `hop` is a duration in ms. `channel` is 0 or 1.
-- `real`, `imag` and `magnitude` are one-sided input coefficients normalized to peak amplitude. A centered unit sine has magnitude 1. For the opposite channel use `otherReal`, `otherImag` and `otherMagnitude`. Phase is `atan2(imag, real)`.
+- `bin` is a Float index from 0 to `fftSize / 2`. `frequency` and `resolution` use Hz. `hop` is a duration in ms. `channel` is 0 or 1.
+- `real`, `imag` and `magnitude` are one-sided input coefficients normalized to peak amplitude. An isolated bin-centered unit sine reads close to 1. Near DC or Nyquist the mirrored lobe can affect the reading. For the opposite channel use `otherReal`, `otherImag` and `otherMagnitude`. Phase is `atan2(imag, real)`.
 - `binMag(bin + 3)`, `binReal(bin)`, `binImag(bin)` and their `otherBinMag`, `otherBinReal`, `otherBinImag` variants read the immutable input at an **absolute** index. Fractional indices interpolate and endpoints clamp.
+
+## Peak tracking and phase propagation
+
+- `peakBin` locates the strongest local peak within two bins, interpolated across the analysis window’s main lobe. `peakHz` gives its frequency. Both channels share the same anchor. A bin with no nearby peak keeps its own index.
+- `phaseAdvance` measures the phase change in radians since the last hop in this channel, unwrapped around the bin frequency. `phaseHz` converts it to Hz. The first frame and silent bins use the expected advance. Gate estimates by magnitude in noisy regions.
+- For a freeze, capture the magnitude, `atan2(imag, real)` and `phaseAdvance` while the signal is present. During the hold, advance the saved angle by the saved step each hop and wrap with `tau * fract(angle / tau)`. Write the magnitude times cosine and sine to the complex outputs. Check for pitch drift after the source stops.
 
 ## Mask and phase
 

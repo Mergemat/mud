@@ -22,15 +22,15 @@ const MAX_FFT: usize = 262_144;
 const MAX_CELLS: usize = 2_000_000;
 
 fn validate(samples: &[f32], rate: u32, size: usize) -> Result<()> {
-    validate_grid(samples.len(), rate, size)?;
+    validate_grid(samples.len(), rate, size, MAX_FFT)?;
     check_finite(samples)
 }
-fn validate_grid(len: usize, rate: u32, size: usize) -> Result<()> {
+fn validate_grid(len: usize, rate: u32, size: usize, limit: usize) -> Result<()> {
     check_rate(rate)?;
     ensure!(len > 0, "empty audio");
     ensure!(
-        (16..=MAX_FFT).contains(&size) && size.is_power_of_two(),
-        "fft_size must be a power of two in 16..={MAX_FFT}"
+        (16..=limit).contains(&size) && size.is_power_of_two(),
+        "fft_size must be a power of two in 16..={limit}"
     );
     Ok(())
 }
@@ -275,13 +275,25 @@ fn interpolate_padded(l: f64, m: f64, r: f64, level: f64, spacing: f64) -> (f64,
 /// One-sided, coherent-gain-corrected RMS of per-window peak amplitudes.
 /// The peak estimate interpolates an isolated sinusoid's Hann main lobe.
 pub fn spectrum(samples: &[f32], rate: u32, fft_size: usize) -> Result<Value> {
-    spectrum_impl(samples, None, rate, fft_size)
+    spectrum_impl(samples, None, rate, fft_size, true)
+}
+
+/// Identical measurements without allocating or serializing dense bin arrays.
+pub fn spectrum_summary(samples: &[f32], rate: u32, fft_size: usize) -> Result<Value> {
+    spectrum_impl(samples, None, rate, fft_size, false)
 }
 
 pub fn stereo_spectrum(left: &[f32], right: &[f32], rate: u32, fft_size: usize) -> Result<Value> {
-    ensure!(left.len() == right.len(), "mismatched channel lengths");
-    check_finite(right)?;
-    spectrum_impl(left, Some(right), rate, fft_size)
+    spectrum_impl(left, Some(right), rate, fft_size, true)
+}
+
+pub fn stereo_spectrum_summary(
+    left: &[f32],
+    right: &[f32],
+    rate: u32,
+    fft_size: usize,
+) -> Result<Value> {
+    spectrum_impl(left, Some(right), rate, fft_size, false)
 }
 
 fn spectrum_impl(
@@ -289,14 +301,31 @@ fn spectrum_impl(
     right: Option<&[f32]>,
     rate: u32,
     fft_size: usize,
+    dense: bool,
 ) -> Result<Value> {
-    validate(samples, rate, fft_size)?;
+    if let Some(r) = right {
+        ensure!(samples.len() == r.len(), "mismatched channel lengths");
+        check_finite(r)?;
+    }
+    validate_grid(samples.len(), rate, fft_size, 4_194_304)?;
+    check_finite(samples)?;
     let width = fft_size.min(samples.len());
     let window = hann(width);
     let coherent_sum = window.iter().sum();
     let mut fft = Transform::new(fft_size);
     let mut powers = vec![0.; fft_size / 2 + 1];
-    let mut maxima = vec![0.0_f64; powers.len()];
+    let mut maxima = if dense {
+        vec![0.0_f64; powers.len()]
+    } else {
+        Vec::new()
+    };
+    let tracking = samples.len() > width;
+    let mut frame = if tracking {
+        vec![0.; powers.len()]
+    } else {
+        Vec::new()
+    };
+    let mut tracks = vec![reports::Track::default(); frame.len()];
     let mut windows = 0usize;
     let mut spatial = right.map(|r| (r, vec![stereo::Bin::default(); powers.len()]));
     // Compare raw powers in the loop. Interior amplitudes count both
@@ -317,16 +346,29 @@ fn spectrum_impl(
                     start..start + width,
                     min_power,
                 );
+                if tracking {
+                    frame[k] = magnitude;
+                }
                 powers[k] += magnitude;
-                maxima[k] = maxima[k].max(magnitude);
+                if dense {
+                    maxima[k] = maxima[k].max(magnitude);
+                }
             }
         } else {
             fft.mono(&samples[start..start + width], &window);
-            for ((power, maximum), z) in powers.iter_mut().zip(&mut maxima).zip(&fft.bins) {
+            for (k, (power, z)) in powers.iter_mut().zip(&fft.bins).enumerate() {
                 let magnitude = z.norm_sqr();
                 *power += magnitude;
-                *maximum = maximum.max(magnitude);
+                if dense {
+                    maxima[k] = maxima[k].max(magnitude);
+                }
+                if tracking {
+                    frame[k] = magnitude;
+                }
             }
+        }
+        if tracking {
+            reports::Track::observe(&mut tracks, &frame, coherent_sum);
         }
         windows += 1;
     }
@@ -335,6 +377,22 @@ fn spectrum_impl(
     // correction. A louder off-grid tone can have a lower raw bin than a
     // quieter centered tone. The raw arrays keep their measured bin levels.
     let (mut report, peak) = reports::Grid::new(rate, fft_size, &window).spectrum(&powers, windows);
+    let mut partials = Vec::new();
+    if tracking {
+        for p in report["peaks"].as_array().unwrap() {
+            let hz = p["hz"].as_f64().unwrap();
+            let bin = (hz / bin_hz).round() as usize;
+            let mut track = json!({"hz":hz});
+            tracks[bin].write(&mut track, windows, bin_hz);
+            partials.push(track);
+        }
+    }
+    if let (Some(first), Some(next)) = (
+        report["peaks"][0]["dbfs"].as_f64(),
+        report["peaks"][1]["dbfs"].as_f64(),
+    ) {
+        report["secondary_dbc"] = json!(next - first);
+    }
     let energy = |a: &[f32]| a.iter().map(|&x| f64::from(x).powi(2)).sum::<f64>();
     let left = energy(samples);
     let total = right.map_or(left, |r| 0.5 * (left + energy(r)));
@@ -344,6 +402,25 @@ fn spectrum_impl(
         && (actual - weighted).abs() >= 3.
     {
         report["window_bias_db"] = json!(weighted - actual);
+    }
+    let mut v = json!({
+        "sample_rate": rate, "fft_size": fft_size, "bin_hz": bin_hz,
+        "window": "hann", "window_frames": width, "windows": windows,
+        "frames_used": samples.len(),
+        "peak_bin": peak.map(|p| p.center),
+        "peak_hz": peak.map(|p| p.bin * bin_hz), "peak_dbfs": peak.and_then(|p| db(p.level)),
+        "summary": report
+    });
+    if tracking {
+        v["tracks"] = Value::Array(partials);
+    }
+    if let Some((_, bins)) = spatial {
+        stereo::report(&mut v, &bins, &powers, coherent_sum, windows, dense);
+    }
+    if !dense {
+        v["bins"] = json!(powers.len());
+        v["arrays_omitted"] = json!(true);
+        return Ok(v);
     }
     let hz: Vec<_> = (0..powers.len()).map(|k| k as f64 * bin_hz).collect();
     let dbfs: Vec<_> = powers
@@ -363,17 +440,9 @@ fn spectrum_impl(
         .enumerate()
         .map(|(i, max)| db(amplitude(max.sqrt(), i, fft_size, coherent_sum)))
         .collect();
-    let mut v = json!({
-        "sample_rate": rate, "fft_size": fft_size, "bin_hz": bin_hz,
-        "window": "hann", "window_frames": width, "windows": windows,
-        "frames_used": samples.len(), "hz": hz, "dbfs": dbfs,
-        "hold_dbfs":hold,"peak_bin": peak.map(|p| p.center),
-        "peak_hz": peak.map(|p| p.bin * bin_hz), "peak_dbfs": peak.and_then(|p| db(p.level)),
-        "summary": report
-    });
-    if let Some((_, bins)) = spatial {
-        stereo::report(&mut v, &bins, fft_size, coherent_sum, windows);
-    }
+    v["hz"] = Value::from(hz);
+    v["dbfs"] = Value::from(dbfs);
+    v["hold_dbfs"] = Value::from(hold);
     Ok(v)
 }
 
@@ -634,7 +703,7 @@ pub fn time_map_from(
         TimeDetail::Rows(_) | TimeDetail::Page(_, PageScope::Local)
     );
     let len = source.frames();
-    validate_grid(len, rate, fft_size)?;
+    validate_grid(len, rate, fft_size, MAX_FFT)?;
     let width = len.min(fft_size);
     let columns = fft_size / 2 + 1;
     let limit = MAX_CELLS / columns;

@@ -26,6 +26,9 @@ set(MUD_BROWSER 1)
 if(MUD_NATIVE_VIEW)
     set(MUD_BROWSER 0)
 endif()
+if(NOT DEFINED MUD_MIDI_OUT)
+    set(MUD_MIDI_OUT FALSE)
+endif()
 include(PluginKind.cmake)
 juce_add_plugin(MUDProduct
     BUNDLE_ID "audio.mud.fx.${MUD_CODE}"
@@ -34,15 +37,17 @@ juce_add_plugin(MUDProduct
     PRODUCT_NAME "${MUD_NAME}"
     AU_EXPORT_PREFIX "MudA${MUD_CODE}AU"
     AU_SANDBOX_SAFE TRUE
-    FORMATS AU VST3 Standalone
+    FORMATS AU VST3 Standalone ${MUD_EXTRA_FORMATS}
     ${MUD_FORMAT}
     NEEDS_MIDI_INPUT ${MUD_MIDI}
+    NEEDS_MIDI_OUTPUT ${MUD_MIDI_OUT}
     NEEDS_WEB_BROWSER ${MUD_BROWSER}
     NEEDS_CURL FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
     MICROPHONE_PERMISSION_ENABLED TRUE
     MICROPHONE_PERMISSION_TEXT "Enable live input to process audio with ${MUD_NAME}."
     COPY_PLUGIN_AFTER_BUILD FALSE)
+mud_add_clap("${MUD_CODE}")
 target_sources(MUDProduct PRIVATE MUDHost.cpp)
 # Match the offline Clang kernel's floating-point contract. Keep NaN checks.
 set_source_files_properties(MUDHost.cpp PROPERTIES COMPILE_OPTIONS
@@ -97,3 +102,11 @@ add_executable(MUDBridgeQA EXCLUDE_FROM_ALL BridgeQA.mm CallbackProbe.cpp)
 target_include_directories(MUDBridgeQA PRIVATE $<TARGET_PROPERTY:MUDProduct,INCLUDE_DIRECTORIES>)
 target_link_libraries(MUDBridgeQA PRIVATE MUDProduct "-framework WebKit")
 target_compile_definitions(MUDBridgeQA PRIVATE JucePlugin_Build_Standalone=1)
+
+include(Automation.cmake)
+
+if(TARGET MUDProduct_AAX)
+    foreach(entry CanUnloadNow GetClassFactory GetSDKVersion RegisterComponent RegisterPlugin Shutdown Startup)
+        target_link_options(MUDProduct_AAX PRIVATE "LINKER:-exported_symbol,_ACF${entry}")
+    endforeach()
+endif()

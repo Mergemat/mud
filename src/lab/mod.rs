@@ -21,7 +21,7 @@ pub use focus::{Band, compare_bands, focus_stats, isolate};
 pub use room::room_decay;
 pub use spectral::{
     PageScope, STEREO_FIELDS, TimeDetail, TimePage, TimeQuery, WindowSource, response, spectrogram,
-    spectrum, stereo_spectrum, time_map, time_map_from,
+    spectrum, spectrum_summary, stereo_spectrum, stereo_spectrum_summary, time_map, time_map_from,
 };
 pub use temporal::period_metrics;
 pub use tones::{carriers, harmonics};

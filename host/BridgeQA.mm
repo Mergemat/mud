@@ -383,11 +383,11 @@ void checkQueue() {
     check(exact(delayed.poll(844), 256), "The first latency-compensated pair did not match");
 
     // At 192 kHz the queue can hold back a partial display window. All
-    // 33 packets of spread warmup must fit before the first full window.
+    // 64 packets of high-rate warmup must fit before the first full window.
     delayed.demand(false, true);
-    queue->prepare(192000);
-    constexpr int limit = mud::host::maxLatencySamples;
-    mud::host::SpectrumView<limit> spread(*queue);
+    constexpr int nominal = 4096, limit = 4 * nominal;
+    queue->prepare(192000, limit);
+    mud::host::SpectrumView<nominal> spread(*queue);
     spread.demand(true, true);
     int pos = 0;
     auto burst = [&](int packets) {
@@ -423,7 +423,9 @@ void checkQueue() {
         check((*frame)["data"].toString() == Base64::toBase64(expected.data(), sizeof(expected)),
               "Misaligned spread history at 192 kHz");
     };
-    burst(limit / 256 + 24);
+    burst(limit / 256);
+    check(!spread.poll(880), "Unpaired high-rate warmup reached the editor");
+    burst(24);
     verify(900, 4096);
     burst(4);
     verify(916, 7168);
@@ -499,13 +501,11 @@ double pilotDb(const History& history, int first) {
 }
 
 int historyRate(const AudioProcessor& processor) {
-    return processor.getLatencySamples() == mud::host::maxLatencySamples ? 192000 : 48000;
+    return processor.getLatencySamples() >= 4096 ? 192000 : 48000;
 }
 
 void checkSpectrum(AudioProcessor& processor, WKWebView* view) {
-    const int delay = processor.getLatencySamples();
-    check(delay >= 0 && delay <= mud::host::maxLatencySamples, "Invalid reported latency");
-    // The maximum spread delay also exercises a rate change with the
+    // A large spectral stage also exercises a rate change with the
     // editor open. The high-rate bridge publishes one full window per tick.
     const auto rate = historyRate(processor);
     const bool highRate = rate == 192000;
@@ -513,6 +513,8 @@ void checkSpectrum(AudioProcessor& processor, WKWebView* view) {
         processor.releaseResources();
         processor.prepareToPlay(rate, 257);
     }
+    const int delay = processor.getLatencySamples();
+    check(delay >= 0 && delay <= 4 * mud::host::maxLatencySamples, "Invalid reported latency");
     js(view, R"JS((() => {
         const q = _mudQA;
         q.alreadyActive = window[Symbol.for('mud.host')].spectrumActive;
@@ -725,6 +727,7 @@ int main(int argc, char** argv) {
             checkQueue();
             checkConcurrentQueue();
             processor->prepareToPlay(48000, 128);
+            const int nominalLatency = processor->getLatencySamples();
             checkBypass(*processor);
             const auto trace = run(*processor, argc > 1 ? argv[1] : nullptr);
             processor->releaseResources();
@@ -733,7 +736,7 @@ int main(int argc, char** argv) {
                       << ",\"state_roundtrip\":true,\"signal_verified\":" << (trace ? "true" : "false")
                       << ",\"spectrum_verified\":true,\"history_frames\":4096,\"queue_verified\":true"
                       << ",\"history_rate\":" << historyRate(*processor)
-                      << ",\"bypass_verified\":true,\"latency_samples\":" << processor->getLatencySamples()
+                      << ",\"bypass_verified\":true,\"latency_samples\":" << nominalLatency
                       << ",\"probed_blocks\":" << probedBlocks << ",\"cpp_allocations\":0}\n";
         } catch (const std::exception& e) {
             std::cerr << "MUD bridge test failed: " << e.what() << '\n';

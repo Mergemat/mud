@@ -37,7 +37,7 @@ Keep the four-character plugin code, parameter IDs and choice values stable acro
 ## Look up a capability
 
 ```sh
-mud find stereo phase
+mud find spectral peaks
 mud spectrum --help
 mud find spectrum coherence
 mud find analyze fields
@@ -68,10 +68,10 @@ Check a settled −18 dBFS sine at +6 dB. Expect −12 dBFS sample peak for a to
 
 - **Time and state.** Process runs once per channel per frame. `input` and `other` read the original pair. Each channel has its own state. Save the previous value in a let before writing state. A stateful helper owns separate history at each call site. Compute once and reuse the result when paths must share history. Both arms of `select` execute.
 - **Timing.** Use units on time and frequency literals. Derive steps from `samplerate`. Read a delay buffer before advancing it, write once per frame and handle changes of tap position deliberately. A moving read head bends pitch. For a clean jump, crossfade two taps. Bound feedback and test decay after input stops. Declare the host tail separately.
-- **Stages.** Use a let for branches and `input |> shape(drive) |> tame` for serial work. A named spectral stage owns the FFT, bin processing and inverse transform. With a unity mask check the recombined signal against dry after latency compensation. Inspect `spectral_stages` and `latency_samples` before adding any manual delay.
+- **Stages.** Use a let for branches and `input |> shape(drive) |> tame` for serial work. For zero added latency, use `bellGain` in a spectral stage to drive minimum-phase filters. Check detector attack separately. Use `mask` or complex outputs for FFT resynthesis. With a unity mask check the recombined signal against dry after latency compensation. Use `peakHz` to locate a partial and `phaseAdvance` to carry it across hops. Read `resolution` and `hop` from the active transform. Check the rendered `latency_samples` at each host rate.
 - **Quality.** Compare the fast and high-quality paths on identical input. Drive a high tone and look for folded energy. Test switching during playback and repeat with `--offline` if bounce settings differ. Oversampling changes the internal sample rate. Check envelope times, delay lengths and recurrent models again. A low reported latency says nothing about how fast a detector acquires a note.
 
-Use `language.md` for units, buffers, stateful functions, sidechains, pitch tracking, oversampling and models. Open `spectral.md` for per-bin state, hop size, overlap, quality menus and spreading work across callbacks.
+Use `language.md` for units, buffers, stateful functions, sidechains, pitch tracking, oversampling and models. Open `spectral.md` for resonance suppression, per-bin state, hop size, overlap, quality menus and spreading work across callbacks.
 
 ## Run a controlled comparison
 
@@ -125,6 +125,8 @@ mud compare out/dry.wav out/wet.wav --bands 80..250,3000..5000 --fields bands.ga
 mud analyze out/wet.wav --at 0.5,1.5 --fields points.correlation,dynamics.mono_loss_db
 ```
 
+For a sustained sound, render past the end of the input. Measure just the tail with `mud spectrum out/wet.wav --window 2..5 --fft 32768 --fields peak_hz,tracks.0.persistence,tracks.0.drift_hz,summary.secondary_dbc`. Inspect the peak list before deciding which partials are unwanted. Check a nearby untouched tone separately. For a short attack use `mud spectrogram out/wet.wav --window 0..0.1 --plot out/attack.png`.
+
 Use `--channel stereo` for coherence, phase and mono loss. Check the measured bin frequency. Low coherence makes phase hard to interpret. A full-file correlation score can hide a short cancellation. Narrow the time window, then inspect the mid and side levels. Confirm a left/right swap mirrors the result when the design is symmetric.
 
 ### Arrivals, echoes and room decay
@@ -176,7 +178,7 @@ mud test Sound.mud --out out/stress.wav
 mud bench Sound.mud --rate 48000 --block 64 --automate --fields p999_budget_pct,max_budget_pct,deadline_misses
 ```
 
-Read the stress case, channel and change frame. Reproduce a suspect case with its reported ID, for example `mud test Sound.mud --replay 48000/31 --out out/replay.wav`. The stress render includes latency. Recheck at the user's rate and block size. A low mean can hide missed deadlines. Benchmark the heaviest settings and compare automated and fixed runs. The benchmark measures the kernel. Host and GPU performance need separate checks.
+Read the stress case, channel and change frame. Reproduce a suspect case with its reported ID, for example `mud test Sound.mud --replay 48000/31 --out out/replay.wav`. The stress render includes latency. Recheck at the user's rate and block size. For spectral processors, repeat the same two-tone test at 48, 96 and 192 kHz. Compare target gain, neighboring gain and callback time independently. A low mean can hide missed deadlines. Benchmark the heaviest settings and compare automated and fixed runs. The benchmark measures the kernel. Host and GPU performance need separate checks.
 
 Keep a test beside the entry file in `Sound.test.json`. This example checks the starter's gain after automation settles. Adapt its signal, event, expected range and time window to the actual design. Append to existing cases.
 

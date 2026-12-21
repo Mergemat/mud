@@ -69,7 +69,7 @@ fn jobs() -> String {
     env::var("MUD_JOBS").unwrap_or_else(|_| "6".into())
 }
 fn receipt(dir: &Path, meta: &Value) -> Result<Value> {
-    let mut r = json!({"version":1,"plugin_version":meta["plugin_version"],"vendor":meta["vendor"],"kernel_hash":meta["kernel_hash"],"editor_hash":meta["editor_hash"]});
+    let mut r = json!({"version":1,"compiler":env!("MUD_BUILD_VERSION"),"plugin_version":meta["plugin_version"],"vendor":meta["vendor"],"kernel_hash":meta["kernel_hash"],"editor_hash":meta["editor_hash"]});
     for name in ["kernel", "plugin"] {
         let path = dir.join(format!("{name}.hpp"));
         if path.is_file() {
@@ -147,13 +147,13 @@ fn verify_vendor(
     Ok(info)
 }
 fn sign_and_publish(
-    t: &Tools,
     build: &Path,
     gen_dir: &Path,
     meta: &Value,
     out: &Path,
     log: &Log,
     universal: bool,
+    formats: crate::desktop::Formats,
 ) -> Result<()> {
     let name = meta["name"].as_str().context("Missing product name")?;
     let code = meta["code"].as_str().context("Missing product code")?;
@@ -163,12 +163,14 @@ fn sign_and_publish(
         receipt(gen_dir, meta)? == identity,
         "Generated headers changed during build"
     );
-    let _guard = export_lock(t, out, name)?;
     let stage = tempfile::Builder::new()
         .prefix(".mud-build-")
         .tempdir_in(out)?;
     let mut names = vec![];
-    for (ext, kind) in [("component", "AU"), ("vst3", "VST3"), ("app", "Standalone")] {
+    for (ext, kind) in [("component", "AU"), ("vst3", "VST3"), ("app", "Standalone")]
+        .into_iter()
+        .chain(formats.extra())
+    {
         let filename = format!("{name}.{ext}");
         let dest = out.join(&filename);
         ensure!(
@@ -330,7 +332,14 @@ fn shaders(src: &Path, build: &Path, log: &Log, meta: &Value) -> Result<bool> {
     }
     Ok(!seen.is_empty())
 }
-pub fn build(gen_dir: &Path, name: &str, code: &str, out: &Path, universal: bool) -> Result<()> {
+pub fn build(
+    gen_dir: &Path,
+    name: &str,
+    code: &str,
+    out: &Path,
+    universal: bool,
+    formats: crate::desktop::Formats,
+) -> Result<()> {
     let t = Tools::setup()?;
     let resources = Resources::native(name, code)?;
     let host = resources.file("host").canonicalize()?;
@@ -355,6 +364,7 @@ pub fn build(gen_dir: &Path, name: &str, code: &str, out: &Path, universal: bool
             u8::from(meta["editor_kind"] == "native")
         ),
         format!("-DMUD_SHADER={}", u8::from(shader)),
+        format!("-DMUD_MIDI_OUT={}", u8::from(meta["midi_output"] == true)),
         format!("-DMUD_MIDI={}", u8::from(meta["midi"] == true)),
         format!("-DMUD_KIND={}", meta["kind"].as_str().unwrap_or("effect")),
         format!("-DMUD_NAME={name}"),
@@ -367,6 +377,7 @@ pub fn build(gen_dir: &Path, name: &str, code: &str, out: &Path, universal: bool
                 .context("Missing plugin version")?
         ),
     ];
+    options.extend(formats.configure()?);
     if universal {
         options.push("-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64".into());
     }
@@ -390,5 +401,6 @@ pub fn build(gen_dir: &Path, name: &str, code: &str, out: &Path, universal: bool
         "--parallel",
         &jobs(),
     ]))?;
-    sign_and_publish(&t, &build, gen_dir, &meta, out, &log, universal)
+    let _publish = export_lock(&t, out, name)?;
+    sign_and_publish(&build, gen_dir, &meta, out, &log, universal, formats)
 }

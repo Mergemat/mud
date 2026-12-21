@@ -149,6 +149,7 @@
     }
   }
   function clamp(p, v) {
+    if (p.step) v = p.min + Math.round((v - p.min) / p.step) * p.step;
     if (!p.choices) return Math.min(p.max, Math.max(p.min, v));
     const options = p.choices;
     for (let i = 1; i < options.length; ++i)
@@ -309,10 +310,11 @@
     let pointer = null, key = null, last, x, y, level, levelY;
     const position = q => q.choices
       ? q.choices.findIndex(c => c.value === values[q.id]) / (q.choices.length - 1)
+      : q.logarithmic ? Math.log(values[q.id]/q.min) / Math.log(q.max/q.min)
       : (values[q.id] - q.min) / (q.max - q.min);
     function move(q, amount) {
       const v = Math.max(0, Math.min(1, amount));
-      api.set(q.id, q.choices ? q.choices[Math.round(v * (q.choices.length - 1))].value : q.min + v * (q.max - q.min));
+      api.set(q.id, q.choices ? q.choices[Math.round(v * (q.choices.length - 1))].value : q.logarithmic ? q.min * (q.max/q.min) ** v : q.min + v * (q.max - q.min));
       return v;
     }
     function beginPointer() {
@@ -394,7 +396,7 @@
     });
     on(element, 'keydown', e => {
       if (e.altKey || e.ctrlKey || e.metaKey || disabled() || (editing.has(id) && key === null)) return;
-      const step = span * (e.shiftKey ? 0.001 : 0.01);
+      const step = p.step || span * (e.shiftKey ? 0.001 : 0.01);
       let next = values[id];
       switch (e.key) {
         case 'ArrowLeft': case 'ArrowDown': next -= step; break;

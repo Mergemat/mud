@@ -12,7 +12,7 @@ import chain as base
 import run as host
 
 require = base.require
-NAME, CODE, EXTRA = "SplitLumen", "Wspl", 64
+NAME, CODE = "SplitLumen", "Wspl"
 
 
 def alternative(args, folder, original):
@@ -26,7 +26,7 @@ def alternative(args, folder, original):
     require(ordinary.count("spectral 2048 {") == 1, "Update Lumen fixture")
     processor.write_text(ordinary.replace("spectral 2048 {", "spectral 2048 spread {"))
     meta = host.mud(args, "inspect", source)
-    require((meta["name"], meta["code"], meta["latency_samples"]) == (NAME, CODE, 2048 + EXTRA),
+    require((meta["name"], meta["code"], meta["latency_samples"]) == (NAME, CODE, 1024),
             "Incorrect latency or product identity")
     dist = folder / "dist"
     host.mud(args, "build", source, "--out", dist)
@@ -34,7 +34,7 @@ def alternative(args, folder, original):
     stages = {}
     for kind, plugins in original.items():
         target = host.target(argparse.Namespace(dist=dist, plugin=NAME, local_au=True, code=CODE), kind)
-        stages[kind] = [dict(**target, name=NAME, latency=2048 + EXTRA), *plugins[1:]]
+        stages[kind] = [dict(**target, name=NAME, latency=1024), *plugins[1:]]
     return source, stages, meta["kernel_hash"]
 
 
@@ -75,12 +75,12 @@ def measure(args):
             filename = f"Lumen-{k}.wav"
             normal, spread = (pcm(directory / mode / filename) for mode in ("stock", "spread"))
             require(len(normal) == len(spread) == seconds * rate * 8, "Bad stereo frame count")
-            require(normal[:-EXTRA*8] == spread[EXTRA*8:], "Spread changed Lumen audio")
-            frames += len(normal) // 8 - EXTRA
+            require(normal == spread, "Spread changed Lumen audio")
+            frames += len(normal) // 8
         for iteration in range(passes):
             for case in cases if iteration % 2 == 0 else cases[::-1]:
                 kind, block, mode = case
-                stages = original[kind] if mode == "stock" else split[kind]
+                stages = base.at_rate(original[kind] if mode == "stock" else split[kind], rate)
                 params = dict(rate=rate, frames=rate * seconds, block=block, lanes=lanes,
                               chain=stages, expected_latency=sum(p["latency"] for p in stages), bpm=base.TEMPO)
                 report, rows = base.time_graph(directory / mode, params)
@@ -95,7 +95,7 @@ def measure(args):
                           samples=sum(r["samples"] for r in reports[case]),
                           max_abs=max(r["max_abs"] for r in reports[case]),
                           **base.statistics(results[case], block * 1e9 / rate)))
-    return dict(ok=True, mud_sha256=digest, spread_kernel_hash=kernel, extra_latency=EXTRA,
+    return dict(ok=True, mud_sha256=digest, spread_kernel_hash=kernel, extra_latency=0,
                 rate=rate, tracks=lanes, bpm=base.TEMPO, seconds=seconds, passes=passes,
                 aligned_first_stage_frames=frames, results=cells)
 

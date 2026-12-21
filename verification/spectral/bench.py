@@ -111,17 +111,18 @@ def compile_case(mud, source, folder, cxx):
         return subprocess.check_output([exe, str(rate), str(block), str(iterations),
                                         str(int(automate)), *params])
 
+    measure.timing = meta.get("timing")
     measure.latency = meta["latency_samples"]
+    measure.sliced = bool(meta.get("spectral_stages") and meta["spectral_stages"][0]["spread"])
     return meta["fft_size"], measure
 
 
-def stats(raw, iterations, rate, block, hop, delay=0):
+def stats(raw, iterations, rate, block, hop, phases):
     times = array("Q", raw)
     if len(times) != iterations:
         raise RuntimeError("Incomplete timing data")
     warmup = max(64, (rate * 2 + block - 1) // block)
     # A slice at index P runs when sample P has just been consumed.
-    phases = [0] if not delay else [j * delay // 8 for j in range(9)]
     active_by_start = [any((i - p) // hop != (i + block - p) // hop for p in phases)
                        for i in range(hop)]
     active = sorted(t for i, t in enumerate(times, warmup)
@@ -150,7 +151,20 @@ def aligned_channels(raw, block, offset, count):
 def paired(name, runs, fft, rate, block, args):
     results = {key: [] for key in runs}
     warmup = max(64, (rate * 2 + block - 1) // block)
-    shifts = {key: getattr(run, "latency", fft) - fft for key, run in runs.items()}
+    delays, active = {}, {}
+    for key, run in runs.items():
+        if run.timing:
+            scale = min(run.timing["max_expansion"], 4 if rate > 100000 else 2 if rate > 50000 else 1)
+            size = fft * scale
+            delays[key] = run.timing["fixed"] + run.timing["spectral"] * scale
+            slices = 4 if size == 64 else 16 if size >= 8192 else 8
+            phases = range(0, size//16 + 1, size//16//slices) if run.sliced else [0]
+        else:
+            size = fft
+            delays[key] = run.latency
+            phases = [j * (run.latency - fft) // 8 for j in range(9)]
+        active[key] = (size // 4, phases)
+    shifts = {key: delay - min(delays.values()) for key, delay in delays.items()}
     if "baseline" in runs:
         count = warmup * block - max(shifts.values())
         check = [aligned_channels(run(rate, block, 0, args.automate), block, shifts[key], count)
@@ -160,7 +174,7 @@ def paired(name, runs, fft, rate, block, args):
     for repeat in range(args.repeat):
         for key in (reversed(runs) if repeat & 1 else runs):
             raw = runs[key](rate, block, args.iterations, args.automate)
-            results[key].append(stats(raw, args.iterations, rate, block, fft // 4, shifts[key]))
+            results[key].append(stats(raw, args.iterations, rate, block, *active[key]))
     summary = {}
     for key, rows in results.items():
         summary[key] = {metric: median(r[metric] for r in rows) for metric in rows[0]
@@ -168,7 +182,7 @@ def paired(name, runs, fft, rate, block, args):
         summary[key].update(max_ns=max(r["max_ns"] for r in rows),
                             deadline_misses=sum(r["deadline_misses"] for r in rows))
     return dict(name=name, rate=rate, block=block, fft=fft, deadline_ns=block * 1e9 / rate,
-                warmup_blocks=warmup, extra_latency=shifts, exact_preflight=True if "baseline" in runs else None,
+                warmup_blocks=warmup, latency_samples=delays, extra_latency=shifts, exact_preflight=True if "baseline" in runs else None,
                 summary=summary, runs=results)
 
 
@@ -177,7 +191,7 @@ def main():
     parser.add_argument("--mud", type=Path, default=ROOT / "target/release/mud")
     parser.add_argument("--baseline", type=Path, help="Earlier MUD binary for paired measurements")
     parser.add_argument("--spread", action="store_true",
-                        help="Use the current compiler for both runs and compare regular vs spread scheduling")
+                        help="Use the current compiler for both runs and compare automatic and explicit scheduling")
     parser.add_argument("--baseline-examples", type=Path, help="Earlier examples directory for Lumen and Stress")
     parser.add_argument("--cases", nargs="+", choices=("Lumen", "Identity", "Stress", "Complex", "Gain"),
                         default=["Lumen", "Identity", "Stress"])

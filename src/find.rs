@@ -32,7 +32,10 @@ fn score(query: &str, keys: &[&str], label: &str, text: &str) -> usize {
     let mut weight = 0;
     let mut matched = 0;
     for &key in keys {
-        let matches = |word: &str| word == key || (key.len() >= 4 && word.starts_with(key));
+        let matches = |word: &str| {
+            let root = key.strip_suffix('s').unwrap_or(key);
+            word == key || (root.len() >= 4 && word.starts_with(root))
+        };
         weight += if words(&name).any(|word| word == key) {
             10
         } else if words(&name).any(matches) {
@@ -46,6 +49,8 @@ fn score(query: &str, keys: &[&str], label: &str, text: &str) -> usize {
     }
     if name == query || name.replace(' ', "-") == query {
         100 + weight
+    } else if keys.len() > 1 && matched == keys.len() {
+        weight + 15
     } else if keys.len() > 1 && matched == 1 && weight == 2 {
         // Ignore a lone incidental mention in a multi-word query.
         0
@@ -82,7 +87,7 @@ pub fn run(args: &[String]) -> Result<Value> {
         for arg in cmd.get_arguments().filter(|a| !a.is_global_set()) {
             let Some(flag) = arg.get_long() else { continue };
             let help = arg.get_help().map(ToString::to_string).unwrap_or_default();
-            let rank = score(flag, &help);
+            let rank = score(&format!("{name} {flag}"), &help);
             if rank > best {
                 best = rank;
                 detail = format!("--{flag}  {help}");
@@ -94,9 +99,22 @@ pub fn run(args: &[String]) -> Result<Value> {
     }
     for &(file, doc) in REFERENCES {
         for (heading, body) in sections(doc) {
-            let rank = score(heading, body);
+            let rank = score(heading, &format!("{file} {body}"));
             if rank > 0 {
                 hits.push((rank, format!("{file}  {heading}"), String::new()));
+            }
+        }
+    }
+    // Search signatures and hover text from the same vocabulary as the LSP.
+    // Keep exact symbol names prominent and avoid fabricating keyword aliases.
+    for group in ["VOCABULARY", "BIN_VOCABULARY"] {
+        for (name, row) in crate::lsp::LANG[group].as_object().unwrap() {
+            let signature = row[1].as_str().unwrap();
+            let detail = row[2].as_str().unwrap();
+            let rank = score(name, &format!("{signature} {detail}"));
+            if rank > 0 {
+                // A symbol description is more specific than a passing mention in a long section.
+                hits.push((rank + 1, signature.to_owned(), detail.to_owned()));
             }
         }
     }
@@ -178,6 +196,27 @@ mod tests {
         assert_eq!(rank("t20"), 0);
         assert_eq!(rank("verb"), 0);
         assert_eq!(score("saturation", &["saturation"], "Harmonics", "THD"), 0);
+    }
+
+    #[test]
+    fn lookup_finds_dsp_and_expression_from_actual_symbols() {
+        for (query, expected) in [
+            ("voice stealing", "midiKey("),
+            ("pitch bend", "midiBend("),
+            ("compressor", "compressorGain("),
+            ("transport", "ppq:"),
+            ("aftertouch", "midiPressure("),
+            ("clap", "mud build"),
+        ] {
+            let report = run(&[query.to_owned()]).unwrap();
+            let hits = report["matches"].as_array().unwrap();
+            assert!(
+                hits.iter()
+                    .take(5)
+                    .any(|hit| hit["path"].as_str().unwrap().starts_with(expected)),
+                "{query}: {report}"
+            );
+        }
     }
 
     #[test]

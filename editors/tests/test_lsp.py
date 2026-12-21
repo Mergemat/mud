@@ -491,7 +491,7 @@ class ProtocolTests(unittest.TestCase):
         c.open(uri, source)
         self.assertEqual(c.diagnostics(uri, 1), [])
         hover = c.at("hover", uri, pos(source, "spectral"))["contents"]["value"]
-        for value in ("257 bins", "32 samples per hop", "1088 samples of latency"):
+        for value in ("257 bins", "32 samples per hop", "576 samples of latency at 48 kHz"):
             self.assertIn(value, hover)
         self.assertEqual(c.at("definition", uri, pos(source, "win", 1))["range"], selection(source, "win"))
         self.assertEqual(c.at("definition", uri, pos(source, "detail", 1))["range"], selection(source, "detail"))
@@ -529,7 +529,7 @@ class ProtocolTests(unittest.TestCase):
         values = {"bin", "frequency", "resolution", "hop", "magnitude", "real", "imag",
                   "otherMagnitude", "otherReal", "otherImag"}
         reads = {"binMag", "binReal", "binImag", "otherBinMag", "otherBinReal", "otherBinImag"}
-        outputs = {"mask", "realOut", "imagOut"}
+        outputs = {"mask", "realOut", "imagOut", "bellGain", "bellQ", "bellHz"}
         self.assertTrue(values | reads | outputs | {"channel", "samplerate", "envelope", "helper"} <= body.keys())
         self.assertFalse({"input", "other", "process", "output", "buffer", "phasor", "read",
                           "write", "observe", "return"} & body.keys())
@@ -544,7 +544,7 @@ class ProtocolTests(unittest.TestCase):
         self.assertTrue(values | reads | {"channel", "atan2", "return", "pi", "tau", "samplerate"} <= pure)
         self.assertFalse((outputs | {"envelope", "input", "other", "output", "observe", "read",
                                      "write", "phasor", "helper"}) & pure)
-        for word, detail in (("spectral", "1025 bins per channel"), ("Prism", "2048 samples of latency"),
+        for word, detail in (("spectral", "1025 bins per channel"), ("Prism", "1024 samples of latency at 48 kHz"),
                              ("frequency", "frequency: Hz"), ("resolution", "resolution: Hz"),
                              ("hop", "hop: ms"), ("binMag", "interpolate linearly"),
                              ("state", "Each bin"), ("envelope", "Each bin"), ("mask", "mask: Float")):
@@ -628,7 +628,7 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
         self.assertIn("mask = ${2:1}", snippet)
         self.assertIn("2048,", snippet)
         sizes = complete(2, "spectral ")
-        self.assertEqual(set(sizes), {"128", "256", "512", "1024", "2048", "4096", "8192"})
+        self.assertEqual(set(sizes), {"64", "128", "256", "512", "1024", "2048", "4096", "8192"})
         self.assertIn("2048 samples per hop", sizes["8192"]["detail"])
         start = "spectral 2048 {\n    // Choose a form\n    "
         empty = complete(3, start)
@@ -640,7 +640,10 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
         for version, line in enumerate(("mask = 1;", "realOut = real; imagOut = imag;"), 5):
             items = complete(version, start + line + "\n")
             self.assertFalse({"mask", "realOut", "imagOut"} & items.keys())
-        sample = complete(7, "fn binMag(x: Float) -> Float { return x; }\nprocess { let mask = binMag(input);\n")
+        bells = complete(7, start + "bellHz = peakHz;\n    ")
+        self.assertFalse({"mask", "realOut", "imagOut", "bellHz"} & bells.keys())
+        self.assertTrue({"bellGain", "bellQ"} <= bells.keys())
+        sample = complete(8, "fn binMag(x: Float) -> Float { return x; }\nprocess { let mask = binMag(input);\n")
         self.assertEqual(sample["binMag"]["insertText"], "binMag(${1:x})$0")
         self.assertIn("mask", sample)
         self.assertFalse({"real", "imag", "otherMagnitude", "binReal", "imagOut"} & sample.keys())
@@ -886,7 +889,8 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
         c.open(uri, SPECTRAL)
         self.assertEqual(c.diagnostics(uri, 1), [])
         for version, (size, body, code) in enumerate((
-            (64, "mask = 1;", "FFT_SIZE"),
+            (32, "mask = 1;", "FFT_SIZE"),
+            (64, "mask = 1;", None),
             (1536, "mask = 1;", "FFT_SIZE"),
             (16384, "mask = 1;", "FFT_SIZE"),
             (128, "mask = binMag(frequency);", "UNIT_MISMATCH"),
@@ -903,7 +907,7 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
             self.assertEqual([e["code"] for e in errors], [code] if code else [])
             if not code:
                 info = c.at("hover", uri, pos(text, "spectral"))["contents"]["value"]
-                self.assertIn(f"{size} samples of latency", info)
+                self.assertIn(f"{size // 2} samples of latency at 48 kHz", info)
 
     def test_live_fft_size_and_schedule_are_distinct(self):
         c, uri = self.client, self.uri
@@ -915,10 +919,10 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
             info = c.at("hover", uri, pos(src, name))["contents"]["value"]
             self.assertIn("4097 bins per channel", info)
             self.assertIn("2048 samples per hop", info)
-            self.assertIn("8448 samples of latency", info)
+            self.assertIn("4096 samples of latency", info)
         choices = c.at("completion", uri, pos(src, "spread"))
         self.assertEqual([s["label"] for s in choices], ["spread"])
-        self.assertIn("8448", choices[0]["detail"])
+        self.assertIn("4096", choices[0]["detail"])
         symbols = c.request("textDocument/documentSymbol", {"textDocument": {"uri": uri}})
         scope = next(s for s in flatten(symbols) if s["name"] == "spectral")
         self.assertEqual(scope["detail"], "spectral 8192 spread")

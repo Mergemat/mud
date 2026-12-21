@@ -125,16 +125,8 @@ void rehearse(AudioPluginInstance& effect, const var& job, DynamicObject& result
             if (frame < count) next = std::min(next, nextFrame());
             if (event < events->size()) next = std::min(next, int((*events)[event]["sample"]));
             require(next > position, "Invalid native event order");
-            if (!notes.isEmpty()) {
-                const int n=std::min(block,next-position);
-                float silent[2][block]{};
-                float* lanes[]={audio.getWritePointer(0,position),audio.getWritePointer(1,position),silent[0],silent[1]};
-                Buffer slice(lanes,std::max(2,effect.getTotalNumInputChannels()),n);
-                effect.processBlock(slice,notes);
-                notes.clear();
-                position+=n;
-            }
-            renderRange(effect, audio, position, next);
+            renderRange(effect, audio, position, next, &notes);
+            notes.clear();
             position = next;
         }
     }

@@ -18,7 +18,7 @@ double elapsed(Clock::time_point start);
 void require(bool ok, const String& reason);
 Buffer readWav(const String& path, int expected = frames);
 void checkBypass(AudioPluginInstance& instance, bool enabled, bool set);
-void renderRange(AudioPluginInstance& instance, Buffer& audio, int start, int end);
+void renderRange(AudioPluginInstance& instance, Buffer& audio, int start, int end, MidiBuffer* initial=nullptr);
 
 struct Error {
     double peak = 0, rms = 0;

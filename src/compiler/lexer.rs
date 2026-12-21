@@ -148,8 +148,11 @@ pub(super) fn scan(source: &str, mut pos: Span) -> Result<Vec<Token>> {
                     _ => match bytes[p] {
                         b'{' => "{",
                         b'}' => "}",
+                        b'[' => "[",
+                        b']' => "]",
                         b'(' => "(",
                         b')' => ")",
+                        b'.' => ".",
                         b',' => ",",
                         b':' => ":",
                         b';' => ";",

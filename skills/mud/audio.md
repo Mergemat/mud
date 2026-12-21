@@ -48,6 +48,19 @@ mud bench FILE --rate 48000 --block 128 --automate
 
 With `spectrum --against`, a requested bin's `delta_db` is wet minus dry, null below −120 dBFS on either side. `compare` can report a bounded cut when its output hits the −160 dBFS floor.
 
+## Spectral peaks, persistence and drift
+
+Use `--window 3..22` on `analyze`, `spectrum`, `spectrogram`, `harmonics` or `decay` to read only seconds 3 through 22 of a continuous render. The end is exclusive. Times such as `--at` start at zero inside the selection. A spectrum reference uses the same interval.
+
+```sh
+mud spectrum out/tail.wav --window 3..22 --fft 1048576 --fields peak_hz,summary.peaks,summary.secondary_dbc
+mud spectrum out/tail.wav --window 3..22 --fft 65536 --fields tracks
+```
+
+The first command separates close tones. Spectrum accepts powers of two through 4194304. Padding a short recording gives a finer grid without adding information. `secondary_dbc` is the second distinct peak relative to the strongest. A single detected lobe has no measurable secondary.
+
+The second command follows local peaks over multiple half-overlapping Hann windows. Each track counts windows with a peak of at least −100 dBFS within one bin of the aggregate peak’s center bin. `persistence` is the fraction of windows with a match. `drift_hz` is maximum minus minimum matched frequency and needs at least two matches. A large glide can leave that neighborhood. Inspect the spectrogram for moving tones.
+
 ## Stereo spectrum
 
 `spectrum` and `spectrogram` accept `--channel stereo` to average power across both channels. The default is left. For phase issues, use `mud spectrum file.wav --channel stereo --hz 80,440,5000`. `rl_phase_deg` is R−L, `coherence` is magnitude squared. Low coherence makes phase hard to interpret. Coherence requires two non-overlapping windows with energy in both channels at that bin. `mono_loss_db` measures loss when listening to (L+R)/2. `mono_null` flags cancellation. Query `--fields stereo.worst_fold` for the worst bin above the signal gate.
@@ -74,7 +87,7 @@ For a delay try `mud render FILE --input dry.wav --align --tail 12 --trim-tail -
 
 ## Tests
 
-Optional `Name.test.json` sits beside `Name.mud`. Choose `signal` or `input` (a WAV inside the suite directory). Bounds are inclusive. Adapt them to your effect.
+Optional `Name.test.json` sits beside `Name.mud`. Choose `signal` or `input` (a WAV inside the suite directory). Use `sidechain` and `sample` for independent WAV paths in that directory. With multiple keys, use an array in bus order, e.g. `"sidechain":["kick.wav","snare.wav"]`. Bounds are inclusive. Adapt them to your effect.
 
 ```json
 [{"name":"finite demo","signal":"demo","seconds":3,"expect":{"faults":[0,0],"clipped_samples":[0,0]}}]
@@ -115,6 +128,8 @@ For power outside a band in the output alone, use [Out-of-band power](audio.md#o
 Add your `at` events and check intervals around them. Each interval uses one Hann FFT at its exact length (16–262144 frames). Allow at least two bin widths for the band. Silence fails. The floor is −300 dB. The stereo default adds left and right power. For one component use `"channel":"side"`, `"mid"`, `"left"` or `"right"`.
 
 ## Stress replay
+
+Automatic stress tests and `mud bench` play a repeated chord with retriggers, sustain and expression when MIDI is enabled. Sidechains receive a separate key signal. Inspect `silent`, `midi_events_per_cycle` and `sidechain_active`. A silent pass only checks numerical behavior. Confirm sound with a named test. Bench reports `output_peak` and `over_full_scale_frames` across measured blocks.
 
 `mud test FILE --out worst.wav` writes the float stereo output of the highest-peak automation run. Inspect `--fields stress` for the peak frame and channel, noise seed and amplitude, initial settings, targets and exact change frame. The raw WAV includes latency. `mud analyze worst.wav --at SECONDS` measures a neighborhood.
 

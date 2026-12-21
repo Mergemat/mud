@@ -8,6 +8,7 @@ fn view(source: &str, css: &str) -> Result<Value> {
     fs::write(&path, source)?;
     fs::write(dir.path().join("mix.css"), css)?;
     let param = Param {
+        mapping: Default::default(),
         id: "mix".into(),
         label: None,
         unit: "Float".into(),
@@ -511,4 +512,26 @@ fn canvas_accounts_for_local_storage_after_component_expansion() {
     view(&make(15), "").unwrap();
     let error = view(&make(16), "").unwrap_err();
     assert!(error.to_string().contains("local Canvas instances"));
+}
+
+#[test]
+fn compact_layout_composes_group_offsets_on_one_control_tree() {
+    let scene = view(
+        r#"export default function View() {
+        return <Panel width={480} height={140} compactWidth={240} compactHeight={280}>
+          <Group x={240} compactX={0} compactY={140}>
+            <Group x={10} compactX={20}><Knob bind={params.mix} width={60} height={60}/></Group>
+          </Group>
+        </Panel>
+    }"#,
+        "",
+    )
+    .unwrap();
+    let nodes = scene["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0]["x"], 250.);
+    assert_eq!(nodes[0]["compactX"], -230.);
+    assert_eq!(nodes[0]["compactY"], 140.);
+    assert!(body("<Group compactX={0}><Text>Invalid</Text></Group>").is_err());
+    assert!(view("export default function View(){return <Panel width={500} height={400} compactWidth={200}/>}", "").is_err());
 }

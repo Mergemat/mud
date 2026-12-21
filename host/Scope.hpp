@@ -146,13 +146,15 @@ public:
         std::array<std::array<float, chunk>, 4> channels;
         std::uint64_t ticket, segment;
         double rate;
-        int block;
+        int block, latency;
     };
+    int latency = -1;
 
     // Preparation is serialized with DSP. Either side can invalidate the
     // queued stream before the first new 256-frame packet is complete.
-    void prepare(double rate) noexcept {
+    void prepare(double rate, int delay = -1) noexcept {
         sampleRate = rate;
+        latency = delay;
         reset();
     }
     void reset() noexcept { request.fetch_add(2, std::memory_order_release); }
@@ -183,6 +185,7 @@ public:
                     packet.ticket = ticket;
                     packet.segment = segment;
                     packet.rate = sampleRate;
+                    packet.latency = latency;
                     packet.block = count;
                 }
                 const int n = std::min(count - i, chunk - offset);
@@ -286,6 +289,7 @@ public:
                 interval = {};
                 segment = packet.segment;
                 rate = packet.rate;
+                ring.latency = packet.latency < 0 ? Delay : std::min(packet.latency, 4*Delay);
             }
             receiving = true;
             stream = packet.ticket;
@@ -295,7 +299,7 @@ public:
             for (int i = 0; i < SpectrumQueue::chunk; ++i)
                 dirty |= ring.append(packet.channels[0][i], packet.channels[1][i],
                                      packet.channels[2][i], packet.channels[3][i]);
-        }, canDeliver ? ring.size / SpectrumQueue::chunk : 0, Delay - ring.filled);
+        }, canDeliver ? ring.size / SpectrumQueue::chunk : 0, ring.latency - ring.filled);
         if (receiving && (stream != ticket || nowMs - lastPacket > holdMs)) {
             receiving = false;
             if (stream == ticket) source.reset();

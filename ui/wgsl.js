@@ -31,7 +31,7 @@ window.MUDWGSL = (() => {
       MUD.params.forEach((p, index) => {
         const v = MUD.values[p.id];
         data[11 + index] = p.choices ? p.choices.findIndex(c => c.value === v) / (p.choices.length - 1)
-                                     : (v - p.min) / (p.max - p.min);
+                                     : p.logarithmic ? Math.log(v/p.min)/Math.log(p.max/p.min) : (v - p.min) / (p.max - p.min);
       });
       if (spectrum) {
         data.set(spectrum.input, 267);

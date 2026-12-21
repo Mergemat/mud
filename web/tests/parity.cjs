@@ -194,10 +194,11 @@ if (name === 'Trim' && rate === 48000) {
 }
 
 if (name === 'Glass' || name === 'Spread') {
-  assert.equal(latency_samples, name === 'Glass' ? 2048 : 8448);
+  assert.equal(latency_samples, name === 'Glass' ? 1024 : 4096);
   // A unity spectral mask exposes any sample jump during an 8 ms crossfade.
   // Enable capture partway through, with an already warm dry delay line.
   const sampleRate = name === 'Glass' ? 48000 : 192000;
+  const delay = latency_samples * (sampleRate / 48000);
   const engine = new Engine({ module: dsp, values: [], bypass: false }, sampleRate, () => {});
   const tone = (n, ch) => n < 0 ? 0 : Math.fround((ch ? -0.5 : 0.8) * Math.cos(n * (ch ? 0.05 : 0.731)));
   // Start capture before the dry partner exists. Cover both a cold start
@@ -207,9 +208,9 @@ if (name === 'Glass' || name === 'Spread') {
     const cold = new Engine({ module: dsp, values: [], spectrum: true }, sampleRate, frame => {
       ++meters;
       if (!frame.analysis) return;
-      assert.ok(cursor > latency_samples);
+      assert.ok(cursor > delay);
       assert.equal(frame.spectrumId, toggle ? 2 : 0);
-      assert.equal(frame.analysis.endFrame, cursor - latency_samples);
+      assert.equal(frame.analysis.endFrame, cursor - delay);
       ++published;
     });
     const feed = count => {
@@ -219,7 +220,7 @@ if (name === 'Glass' || name === 'Spread') {
       cold.update({ ack: true });
       cold.render(...dry, ...wet);
     };
-    for (let i = 0; i < latency_samples / 128 - 1; ++i) {
+    for (let i = 0; i < delay / 128 - 1; ++i) {
       if (toggle && i === 2) cold.update({ spectrum: false, spectrumId: 1 });
       if (toggle && i === 4) cold.update({ spectrum: true, spectrumId: 2 });
       feed(128);
@@ -240,7 +241,7 @@ if (name === 'Glass' || name === 'Spread') {
     assert.ok(published > 0, 'listener did not start after the latency line filled');
   }
   let position = 0, captured = 0, maxError = 0;
-  for (const [count, bypass, spectrum, resume] of [[latency_samples + 2955, false, false], [163, true, true],
+  for (const [count, bypass, spectrum, resume] of [[delay + 2955, false, false], [163, true, true],
       [4288, true, true], [111, false, false], [6171, false, true, true]]) {
     if (resume) engine.update({ transportId: 1 });
     engine.update({ bypass, spectrum, ack: true });
@@ -255,7 +256,7 @@ if (name === 'Glass' || name === 'Spread') {
     }
     for (let ch = 0; ch < 2; ++ch) {
       for (let i = 0; i < count; ++i) {
-        const expected = tone(position + i - latency_samples, ch);
+        const expected = tone(position + i - delay, ch);
         maxError = Math.max(maxError, Math.abs(output[ch][i] - expected));
         if (spectrum && i >= count - 4096) {
           const { head, data } = engine.frame.analysis;
@@ -268,7 +269,7 @@ if (name === 'Glass' || name === 'Spread') {
     position += count;
   }
   assert.ok(maxError < 2e-6, 'audible jump or phase error on bypass: ' + maxError);
-  console.log(JSON.stringify({ name, sampleRate, latencySamples: latency_samples, bypassMaxError: maxError }));
+  console.log(JSON.stringify({ name, sampleRate, latencySamples: delay, bypassMaxError: maxError }));
 }
 
 if (process.argv.includes('--bench')) {

@@ -27,6 +27,7 @@ CASES = [
     ("new View.html", "View.html"),
     ("new Strip.html --transport", "--transport"),
     ("check Trim.mud", ""),
+    ("check Lumen.mud", "spectral"),
     ("check Drive.mud", ""),
     ("check Trim.mud Filter.mud", "multiple"),
     ("inspect Filter.mud", ""),
@@ -38,6 +39,8 @@ CASES = [
     ("inspect Neural.mud", "model"),
     ("portable Orbit.mud --out cmake", ""),
     ("check Keyed.mud", ""),
+    ("check MIDI.mud", ""),
+    ("inspect MIDI.mud", ""),
     ("symbols Filter.mud", ""),
     ("graph Filter.mud", ""),
     ("affected Filter.mud cutoff", ""),
@@ -49,9 +52,11 @@ CASES = [
     ("generate demo --seconds 3.5 --out demo.wav", ""),
     ("generate sine --freq 997 --seconds 1 --out sine.wav", ""),
     ("render Filter.mud --input demo.wav --out wet.wav", ""),
+    ("render Drive.mud --input demo.wav --offline --out bounce.wav", "--offline"),
     ("analyze demo.wav", ""),
     ("analyze demo.wav --at 0.2,0.8 --plot levels.svg", "--at"),
     ("render Filter.mud --input demo.wav --align --out trim.wav --tail 0.2 --trim-tail -90", "--tail --trim-tail"),
+    ("render MIDI.mud --at 0:@note60=100 --seconds 0.1 --midi-out notes.mid --out notes.wav", "--midi-out"),
     ("spectrum demo.wav --fft 1024", ""),
     ("spectrum demo.wav --fft 1024 --hz 440,3000", "--hz"),
     ("spectrum demo.wav --fft 1024 --against wet.wav", "--against"),
@@ -70,6 +75,12 @@ CASES = [
     ("listen demo.wav --offset 0.3 --seconds 0.3 --out clip.wav", ""),
     ("render Parallax.mud --signal impulse --seconds 2 --out echo.wav", ""),
     ("decay echo.wav", ""),
+    ("decay echo.wav --rt60", "--rt60"),
+    ("analyze demo.wav --window 0.1..1", "--window"),
+    ("spectrum demo.wav --window 0.1..1", "--window"),
+    ("spectrogram demo.wav --window 0.1..1", "--window"),
+    ("harmonics sine.wav --freq 997 --window 0.1..0.9", "--window"),
+    ("decay demo.wav --window 0.1..1", "--window"),
     ("decay echo.wav --period-ms 275 --start-ms 260", "--period-ms"),
     ("compare demo.wav wet.wav", ""),
     ("compare wet.wav demo.wav", ""),
@@ -85,10 +96,12 @@ CASES = [
     ("probe Filter.mud --hz 220,5000 --db -9", ""),
     ("probe Filter.mud --hz 220,5000 --db -9 --vary cutoff=1500,2200", "--vary"),
     ("probe Filter.mud --hz 220,5000 --together", "--together"),
+    ("probe Filter.mud --hz 220 --rate 48000,96000", "--rate"),
     ("sweep Filter.mud --vary cutoff=1500,2200 --input demo.wav", ""),
     ("sweep Filter.mud --vary cutoff=1500,2200 --input demo.wav --clips pairs", "--clips"),
     ("bench Filter.mud --iterations 512 --block 128 --automate", ""),
     ("audition Filter.mud --input demo.wav --out heard", ""),
+    ("audition Drive.mud --input demo.wav --offline --out heard-bounce", "--offline"),
     ("snapshot Filter.mud --time 0.7 --no-image", ""),
     ("snapshot Filter.mud --time 0.7 --canvas --no-image", "--canvas"),
     ("snapshot Filter.mud --time 0.7 --out shot.png", "--out"),
@@ -104,7 +117,7 @@ NATIVE = [
     ("validate", "validation-web", "--web --play"),
 ]
 # Children here depend on the selected effect, file or JS return value.
-OPAQUE = {"set", "settings", "values", "ranges", "params_by_id", "script", "dependencies", "band_values"}
+OPAQUE = {"offline_quality", "set", "settings", "values", "ranges", "params_by_id", "script", "dependencies", "band_values"}
 
 
 def shape(value):
@@ -199,6 +212,7 @@ def catalog(mud, fixtures, exercise=False):
         for entry in (ROOT / "tests/plugins").iterdir():
             (path / entry.name).symlink_to(entry)
         (path / "exercise.js").write_text("return MUD.params.length;\n")
+        (path / "MIDI.mud").write_text('plugin MIDI "Midi" { process { sendNote(1, 60, midiVelocity(0)); output=input; } }')
         for case, option in CASES:
             args = shlex.split(case)
             if not option and args[0] in {"spectrum", "spectrogram", "compare", "harmonics", "response",

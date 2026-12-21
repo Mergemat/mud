@@ -172,18 +172,18 @@ int main() {
     {
         sstate::Kernel k;
         k.prepare(96000);
-        float l[2400],r[2400],ref[2400];
+        float l[4800],r[4800],ref[4800];
         const auto before=allocations;
         for(int trial=0;trial<2;++trial){
             k.reset();
-            for (int i=0;i<2400;++i){ l[i]=.4f; r[i]=-.4f; }
-            k.process(l,r,2400,nullptr);
-            for (int i=0;i<2400;++i){
+            for (int i=0;i<4800;++i){ l[i]=.4f; r[i]=-.4f; }
+            k.process(l,r,4800,nullptr);
+            for (int i=0;i<4800;++i){
                 if (trial) CHECK(ref[i]==l[i]);
                 else ref[i]=l[i];
                 CHECK(near(l[i],-r[i]));
             }
-            CHECK(l[350]>.2f && l[2100]<.01f);
+            CHECK(l[sstate::Kernel::latencyAt(96000)+188]>.2f && l[4200]<.01f);
         }
         CHECK(k.faults==0 && allocations==before);
     }

@@ -25,7 +25,8 @@ pub(super) fn members(out: &mut String, p: &Program) {
         writeln!(
             out,
             r#"public:
-    void allocate() {{ sp.prepare(); }}
+    int window() const noexcept {{ return sp.hostSize; }}
+    void allocate(int multiplier) {{ sp.prepare(multiplier); }}
     void configure(float rate, int size, int density, int scale, bool spread) noexcept {{
         sampleRate=rate;
         sp.configure(size,density,scale,latencySamples,spread);
@@ -89,13 +90,13 @@ pub(super) fn members(out: &mut String, p: &Program) {
 }
 pub(super) fn prepare(out: &mut String, p: &Program) {
     for i in 0..p.stage_calls.len() {
-        writeln!(out, "        fx{i}.allocate();").unwrap();
+        writeln!(out, "        fx{i}.allocate(expansion);").unwrap();
     }
     for (i, d) in p.align.iter().enumerate() {
         let d = d * p.factors().last().unwrap();
         writeln!(
             out,
-            "        for(auto& line:align{i}) line.ring.resize({d});"
+            "        for(auto& line:align{i}) line.ring.resize({d}*expansion);"
         )
         .unwrap();
     }
@@ -137,7 +138,7 @@ pub(super) fn configure(out: &mut String, p: &Program) {
     for (i, d) in p.align.iter().enumerate() {
         writeln!(
             out,
-            "        for(auto& line:align{i}) line.length={d}*{rate};"
+            "        for(auto& line:align{i}) line.length={d}*{rate}*expansion;"
         )
         .unwrap();
     }
@@ -201,6 +202,7 @@ fn segments(p: &Program) -> Vec<Segment> {
                 use_value(v);
                 plan[current].result = true;
             }
+            Inst::Send(_, _, args) => args.iter().for_each(use_value),
             Inst::Observe(_, v) | Inst::State(_, v) | Inst::Write(_, v) => use_value(v),
             _ => unreachable!(),
         }
@@ -213,7 +215,17 @@ pub(super) fn frame(out: &mut String, p: &Program) {
     out.push_str(
         "            const float x[2] = {left[frame], Stereo ? right[frame] : left[frame]};\n",
     );
-    let mut body = p.body.iter();
+    // Input and output buses may share a JUCE buffer. Snapshot both channels
+    // before writing any stem, even when a later expression reads the key.
+    if p.sidechains > 0 {
+        out.push_str("            const float sideInput[][2] = {");
+        for i in 0..p.sidechains {
+            write!(out, "{{aux(0,frame,{i}),aux(1,frame,{i})}},").unwrap();
+        }
+        out.push_str("};\n");
+    }
+    let idle = idle::Plan::new(p);
+    let mut body = p.body.iter().enumerate();
     let mut has_output = false;
     for (index, segment) in plan.iter().enumerate() {
         let call = p.stage_calls.get(index);
@@ -235,7 +247,7 @@ pub(super) fn frame(out: &mut String, p: &Program) {
             .unwrap();
         }
         let mut result = None;
-        for inst in body.by_ref() {
+        for (i, inst) in body.by_ref() {
             match inst {
                 Inst::Def(v, Op::Stage(_, signal)) => {
                     writeln!(out, "                pair{index}[c] = {};", var(*signal)).unwrap();
@@ -246,7 +258,7 @@ pub(super) fn frame(out: &mut String, p: &Program) {
                     break;
                 }
                 Inst::Def(v, _) if v.rate != Rate::Channel => continue,
-                _ => instruction(out, "                ", inst, p),
+                _ => idle.emit(out, i, inst, p),
             }
         }
         for &t in segment.save.keys() {

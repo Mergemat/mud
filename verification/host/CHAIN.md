@@ -73,9 +73,9 @@ exceeded the elapsed budget, plus two blocks elsewhere in the cycle.
 
 ## Moving the work
 
-The [paired experiment](../../reports/chain-spread.json) changed one DSP
+The historical [paired experiment](../../reports/chain-spread.json) changed one DSP
 declaration, `spectral 2048 {` to `spectral 2048 spread {`. It also used a
-separate bundle identity for the local variant. The [compiler schedule](../../skills/mud/spectral.md#spread)
+separate bundle identity for the local variant. The [compiler schedule](../../skills/mud/spectral.md#callback-timing)
 adds 64 samples, 0.333 ms at 192 kHz. A byte comparison matched all
 15,359,488 overlapping stereo frames from the two Lumen processors
 after this shift. Parallax uses a moving delay downstream, so each
@@ -110,4 +110,4 @@ and 640.58 µs respectively, below the 666.67 µs budget. The elapsed
 maxima were 1,283.75 and 671.79 µs. These runs support using a larger
 buffer for this graph at 192 kHz. For 32-frame monitoring, measure each
 target host with the intended number of simultaneous processors and
-try `spread` when the additional latency is acceptable.
+remeasure at the actual session rate. Large transforms now split work automatically.

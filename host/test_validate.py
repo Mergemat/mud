@@ -189,12 +189,12 @@ process { output = tanh(input * 8); }
 
     def test_parameterless_spectral_latency(self):
         self.build(SPECTRAL)
-        self.verified(2048, 0)
+        self.verified(1024, 0)
         self.build("spectral 8192 { mask = 1; }")
-        self.verified(8192, 0, editor=True)
+        self.verified(4096, 0, editor=True)
 
     def test_spread_latency_and_editor_history(self):
-        for size, latency in ((128, 136), (8192, 8448)):
+        for size, latency in ((64, 32), (128, 64), (8192, 4096)):
             with self.subTest(size=size):
                 self.build(f"param trim: Float = 0.75 in 0..1; spectral {size} spread {{ mask = trim; }}")
                 self.verified(latency, 1, editor=True)
@@ -243,7 +243,7 @@ process { output = tanh(input * 8); }
         meta = json.loads(self.meta.read_text())
         for changes, message in ((dict(code="Wxxx"), "code"),
                                  (dict(latency_samples=256), "latency"),
-                                 (dict(latency_samples=8449), "Invalid MUD parameters or latency"),
+                                 (dict(latency_samples=135248), "Invalid MUD parameters or latency"),
                                  (dict(editor_hash="a" * 64), "stale"),
                                  (dict(params=[dict(id="gain", min=0, max=1, default=0.5)]), "parameter")):
             with self.subTest(expected=message):

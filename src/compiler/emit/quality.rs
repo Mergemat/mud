@@ -4,6 +4,12 @@ use super::*;
 use crate::compiler::Param;
 
 pub(super) fn snapped(param: &Param, target: String) -> String {
+    if param.mapping.step > 0. {
+        let (lo, hi, step) = (param.min, param.max, param.mapping.step);
+        return format!(
+            "[](float x) {{ return std::clamp({lo:e}f + std::round((x - {lo:e}f) / {step:e}f) * {step:e}f, {lo:e}f, {hi:e}f); }}({target})"
+        );
+    }
     if param.choices.is_empty() {
         return target;
     }
@@ -17,6 +23,16 @@ pub(super) fn snapped(param: &Param, target: String) -> String {
 }
 
 pub(super) fn voice(out: &mut String, p: &Program) {
+    out.push_str("    int detectorWarmup() const noexcept {\n        int window = 0;\n");
+    if p.bells() {
+        out.push_str("        window = sp.hostSize;\n");
+    }
+    for (i, &id) in p.stage_calls.iter().enumerate() {
+        if p.stages[id].kernel.bells() {
+            writeln!(out, "        window = std::max(window, fx{i}.window());").unwrap();
+        }
+    }
+    out.push_str("        return window + window/2;\n    }\n");
     out.push_str("    struct Quality {\n");
     for i in p.settings.keys() {
         writeln!(out, "        int q{i};").unwrap();
@@ -52,6 +68,13 @@ pub(super) fn voice(out: &mut String, p: &Program) {
         writeln!(
             out,
             "        std::memcpy(s{i}, previous.s{i}, sizeof(s{i}));"
+        )
+        .unwrap();
+    }
+    for (_, id) in primitives::sites(p) {
+        writeln!(
+            out,
+            "        std::memcpy(hist{id}, previous.hist{id}, sizeof(hist{id}));"
         )
         .unwrap();
     }
@@ -126,8 +149,12 @@ pub(super) fn wrapper(out: &mut String, p: &Program) {
         out,
         r#"
 struct Kernel final {{
+#ifdef MUD_SAMPLE_INPUT
+    using SampleStream = Voice::SampleStream;
+#endif
     using Quality = Voice::Quality;
     static constexpr int latencySamples = Voice::latencySamples;
+    static constexpr int latencyAt(double hz) noexcept {{ return Voice::latencyAt(hz); }}
     static constexpr int firDelay = {};
     static constexpr int tapCount = {};
     Quality requested(const float* params) noexcept {{

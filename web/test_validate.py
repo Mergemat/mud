@@ -75,7 +75,7 @@ class Validation(unittest.TestCase):
         return report
 
     def test_actual_stereo_products(self):
-        for folder, latency, count in [(self.lumen, 2048, 6), (self.ember, 72, 4)]:
+        for folder, latency, count in [(self.lumen, 1024, 6), (self.ember, 72, 4)]:
             report = self.verify(folder)
             self.assertEqual((report["latency_samples"], report["parameters"]), (latency, count))
             self.assertEqual((report["bpm"], report["has_tempo"], report["effective_bpm"]), (0, False, 120))
@@ -93,7 +93,7 @@ class Validation(unittest.TestCase):
         source.write_text('plugin Spread "Wspr" { param trim: Float = 0.75 in 0..1; '
                           'spectral 8192 spread { mask = trim; } }')
         target = self.build("Spread", source=source)
-        self.assertEqual(self.verify(target)["latency_samples"], 8448)
+        self.assertEqual(self.verify(target)["latency_samples"], 4096)
         invalid = self.work / "over-limit.json"
         meta = json.loads((target / "metadata.json").read_text())
         invalid.write_text(json.dumps(dict(meta, latency_samples=8449)))
@@ -389,7 +389,7 @@ class Validation(unittest.TestCase):
         for before, after, failure in [
             ('id="mud-product"', 'id="old"', 'mud web'),
             ('"code":"Wlum"', '"code":"Walt"', 'code'),
-            ('"latency_samples":2048', '"latency_samples":0', 'latency_samples'),
+            ('"latency_samples":1024', '"latency_samples":0', 'latency_samples'),
             ('"id":"depth"', '"id":"stale"', 'params'),
             ('["depth",', '["other",', 'control IDs'),
             ('srcdoc="', 'srcdoc=" ', 'embedded editor'),

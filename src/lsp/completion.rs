@@ -65,17 +65,17 @@ impl Project {
                 );
             }
             if pattern(r"^spectral\s+(?:[a-zA-Z_]\w*\s+)?[0-9]*$", line) {
-                return Value::Array([128,256,512,1024,2048,4096,8192].map(|n|json!({"label":n.to_string(),"kind":12,"sortText":format!("{n:04}"),"detail":format!("{} bins, {} samples per hop, {n} samples of latency",n/2+1,n/4)})).to_vec());
+                return Value::Array([64,128,256,512,1024,2048,4096,8192].map(|n|json!({"label":n.to_string(),"kind":12,"sortText":format!("{n:04}"),"detail":format!("{} bins, {} samples per hop, {} samples of latency for resynthesis, zero for bellGain",n/2+1,n/4,n/2)})).to_vec());
             }
             if let Some(c) =
-                Regex::new(r"^spectral\s+(?:[a-zA-Z_]\w*\s+)?(\d{3,4})\s+([A-Za-z_]*)$")
+                Regex::new(r"^spectral\s+(?:[a-zA-Z_]\w*\s+)?(\d{2,4})\s+([A-Za-z_]*)$")
                     .unwrap()
                     .captures(line)
             {
                 let n = c[1].parse::<usize>().unwrap();
                 let mut picks = vec![];
                 if "spread".starts_with(&c[2]) {
-                    picks.push(json!({"label":"spread","kind":14,"detail":format!("{} samples of latency",n+8*(n/256).max(1))}));
+                    picks.push(json!({"label":"spread","kind":14,"detail":format!("{} samples of latency for resynthesis, zero for bellGain",n/2)}));
                 }
                 if c[2].is_empty() && !suffix.starts_with("spread") {
                     picks.push(json!({"label":"overlap","kind":14}));
@@ -96,6 +96,7 @@ impl Project {
             })
         };
         let (mask, real, imag) = (written("mask"), written("realOut"), written("imagOut"));
+        let bells = written("bellGain") || written("bellHz") || written("bellQ");
         if param {
             items.insert(
                 "Choice".into(),
@@ -114,9 +115,18 @@ impl Project {
                     if types && (kind != 7 || param && k == "Bool") {
                         continue;
                     }
+                    if k == "mut" && line.trim() != "let"
+                        || k == "for" && !inside
+                        || matches!(k, "stem" | "sendNote" | "sendCC") && !inside
+                    {
+                        continue;
+                    }
                     if inside
                         && kind == 14
-                        && !matches!(k, "let" | "return" | "observe" | "output")
+                        && !matches!(
+                            k,
+                            "let" | "return" | "observe" | "output" | "for" | "mut" | "stem"
+                        )
                         && !(spectral && k == "state" && d.name(current.unwrap()) != "spectral")
                     {
                         continue;
@@ -146,14 +156,62 @@ impl Project {
                     if matches!(k, "bpm" | "beat" | "hasTempo") && (!inside || global(k)) {
                         continue;
                     }
+                    if matches!(
+                        k,
+                        "ppq"
+                            | "barStart"
+                            | "loopStart"
+                            | "loopEnd"
+                            | "meterTop"
+                            | "meterBottom"
+                            | "playing"
+                            | "looping"
+                            | "hasPosition"
+                            | "midiNote"
+                            | "midiCC"
+                            | "midiKey"
+                            | "midiVelocity"
+                            | "midiChannel"
+                            | "midiBend"
+                            | "midiPressure"
+                            | "midiPolyPressure"
+                            | "midiSlide"
+                    ) && (!inside || pure || spectral || global(k))
+                    {
+                        continue;
+                    }
+                    if matches!(
+                        k,
+                        "sampleRoot" | "sampleAt" | "sampleDuration" | "sampleVoice"
+                    ) && (spectral || helper || global(k))
+                    {
+                        continue;
+                    }
+                    if matches!(
+                        k,
+                        "saw"
+                            | "square"
+                            | "lowpass"
+                            | "bandpass"
+                            | "highpass"
+                            | "envelope"
+                            | "compressorGain"
+                            | "stem"
+                            | "sendNote"
+                            | "sendCC"
+                    ) && (spectral || pure || global(k))
+                    {
+                        continue;
+                    }
                     if kind == 5
                         && (!spectral
                             || !statement
                             || mask
                             || match k {
-                                "mask" => real || imag,
-                                "realOut" => real,
-                                _ => imag,
+                                "mask" => real || imag || bells,
+                                "realOut" => real || bells,
+                                "imagOut" => imag || bells,
+                                _ => real || imag || written(k),
                             })
                     {
                         continue;
@@ -175,6 +233,8 @@ impl Project {
                                         | "false"
                                         | "return"
                                         | "let"
+                                        | "for"
+                                        | "mut"
                                 ))
                     {
                         continue;
@@ -194,13 +254,15 @@ impl Project {
                     if doc.uri != d.uri || s.owner != scope || at < s.range.end {
                         continue;
                     }
-                } else if !matches!(role, "fn" | "param" | "state" | "buffer" | "spectral")
-                    || pure && (role != "fn" || current.is_some_and(|x| std::ptr::eq(x, s)))
+                } else if !matches!(
+                    role,
+                    "fn" | "param" | "state" | "buffer" | "spectral" | "impulse"
+                ) || pure && (role != "fn" || current.is_some_and(|x| std::ptr::eq(x, s)))
                 {
                     continue;
                 }
                 if buffer && role != "buffer"
-                    || spectral && matches!(role, "buffer" | "spectral")
+                    || spectral && matches!(role, "buffer" | "spectral" | "impulse")
                     || role == "spectral" && doc.name(s) == "spectral"
                 {
                     continue;
@@ -223,7 +285,7 @@ impl Project {
                     let parts = sig
                         .split_once('(')
                         .and_then(|(_, s)| s.split_once(')'))
-                        .map(|(s, _)| s)
+                        .map(|(s, _)| s.split('[').next().unwrap().trim())
                         .unwrap_or("signal");
                     let skip = usize::from(
                         line.rsplit_once("|>")
@@ -246,10 +308,13 @@ impl Project {
                 } else if k == "spectral" && !tail.starts_with('{') {
                     snippet(
                         item,
-                        "spectral ${1|2048,128,256,512,1024,4096,8192|} {\n\tmask = ${2:1};\n}$0",
+                        "spectral ${1|2048,64,128,256,512,1024,4096,8192|} {\n\tmask = ${2:1};\n}$0",
                     )
                 } else if item["kind"] == 5 && !tail.starts_with('=') {
                     let (a, b) = match k {
+                        "bellGain" => ("bellGain = ${1:select(magnitude > 0.1, -6dB, 0dB)};", ""),
+                        "bellHz" => ("bellHz = ${1:peakHz};", ""),
+                        "bellQ" => ("bellQ = ${1:4};", ""),
                         "mask" => ("mask = ${1:1};", ""),
                         "realOut" => ("realOut = ${1:real};", "\nimagOut = ${2:imag};"),
                         _ => ("imagOut = ${1:imag};", "\nrealOut = ${2:real};"),

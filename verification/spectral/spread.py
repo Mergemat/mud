@@ -15,7 +15,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SIZES = (128, 256, 512, 1024, 2048, 4096, 8192)
+SIZES = (64, 128, 256, 512, 1024, 2048, 4096, 8192)
 PARAMS = """
 param amount: Float = 1 in 0..1 smooth 3ms;
 param sign: Float = 1 in -1..1;
@@ -73,7 +73,7 @@ def emit(mud, folder, name, body, n, spread):
     dest = folder / tag
     subprocess.run([mud, "-q", "emit", source, "--out", dest], check=True)
     meta = json.loads((dest / "metadata.json").read_text())
-    delay = n + (8 * max(1, n // 256) if spread else 0)
+    delay = n // 2
     expected = (n, delay, ["amount", "sign"])
     actual = (meta["fft_size"], meta["latency_samples"], [p["id"] for p in meta["params"]])
     if actual != expected:
@@ -140,7 +140,7 @@ struct Tape {
     int channelHops = 0;
 
     Tape(int n, int frames) : left(frames), right(frames), controls(frames), gains(frames) {
-        const int hop = n / 4, step = std::max(1, n / 256);
+        const int hop = n / 4, step = std::max(1, n / (n >= 8192 ? 256 : 128));
         const int ramp = int(std::round(rate * 0.003));
         std::uint32_t seed = 51;
         auto noise = [&] {
@@ -159,8 +159,8 @@ struct Tape {
             // Mode 0 is static mono, 1 static stereo, 2 automated mono,
             // 3 automated stereo, 4 changes layout during pending work.
             bool change = mode >= 2 && i > 0 && i < 5*n &&
-                (pos == hop-1 || pos == hop-3 || pos == 8*step-1 ||
-                 (pos <= 8*step && pos % step == 0));
+                (pos == hop-1 || pos == hop-3 || pos == n/16-1 ||
+                 (pos <= n/16 && pos % step == 0));
             if (change) {
                 ++event;
                 start = value;
@@ -219,14 +219,23 @@ template<class K> static void reset(K& k) {
     if (k.faults != 0) fail("fault count after reset", 0, double(k.faults), 0);
 }
 
-// A uniform gain multiplies each captured frame. Four squared Hann windows
+// A uniform gain multiplies each captured frame. Dual-window weights
 // reconstruct the time-domain result. No transform or waveform fit is used.
 static void checkMask(const Tape& t, const Audio& a, int n, int frames) {
     const int hop = n / 4;
     std::vector<double> window(n);
     for (int i = 0; i < n; ++i) {
-        const auto w = 0.5 - 0.5 * std::cos(6.283185307179586 * (i+0.5) / n);
-        window[i] = w * w * (2.0 / 3.0);
+        const auto sine = std::sin(3.141592653589793 * (i+0.5) / n);
+        const auto w = std::pow(sine, 1.25) * (1.14 - 0.28*sine*sine);
+        const int length = n*7/16;
+        const double edge = std::min(i - (n-length), n-1-i) + 0.5;
+        const double phase = std::clamp(edge / (length * 0.25), 0., 1.);
+        window[i] = w * (0.5 - 0.5 * std::cos(3.141592653589793 * phase));
+    }
+    for (int i=0; i<hop; ++i) {
+        double total = 0;
+        for (int k=i;k<n;k+=hop) total += window[k];
+        for (int k=i;k<n;k+=hop) window[k] /= total;
     }
     for (int i = 0; i < frames; ++i) {
         double scale = 0;
@@ -241,7 +250,7 @@ static void checkMask(const Tape& t, const Audio& a, int n, int frames) {
             error = std::max(error, e);
             ++analytic;
         };
-        const int delayed = i + n + 8 * std::max(1, n/256);
+        const int delayed = i + n / 2;
         check(a.l[delayed], t.left[i]);
         if (mode % 2) check(a.r[delayed], t.right[i]);
     }
@@ -251,32 +260,34 @@ static void checkMask(const Tape& t, const Audio& a, int n, int frames) {
 DRIVER += r"""
 template<class Direct, class Spread, int N>
 static void probe(const char* name, bool mask, bool invalid) {
-    constexpr int step = std::max(1, N/256), extra = 8*step;
-    constexpr int frames = 7*N + extra + 1;
-    static_assert(Direct::latencySamples == N);
-    static_assert(Spread::latencySamples == N + extra);
+    static_assert(Direct::latencySamples == N/2);
+    static_assert(Spread::latencySamples == Direct::latencySamples);
     fixture = name;
     Direct direct;
     Spread spread;
     for (int hz : {44100, 48000, 192000}) {
         rate = hz;
+        const int n = hz == 192000 ? 4*N : N;
+        const int slices = n == 64 ? 4 : n >= 8192 ? 16 : 8;
+        const int step = n/16/slices;
+        const int frames = 7*n + n/16 + 1;
         direct.prepare(rate);
         spread.prepare(rate);
         for (mode = 0; mode < 5; ++mode) {
-            const Tape t(N, frames);
+            const Tape t(n, frames);
             partition = 0;
             reset(direct);
-            const auto ref = run(direct, t, N, frames);
+            const auto ref = run(direct, t, n, frames);
             const auto expectedFaults = invalid ? t.channelHops : 0;
             if (ref.faults != std::uint64_t(expectedFaults))
                 fail("ordinary fault count", frames, double(ref.faults), expectedFaults);
             auto check = [&] {
-                const auto got = run(spread, t, N, frames);
+                const auto got = run(spread, t, n, frames);
                 if (got.faults != ref.faults)
                     fail("spread fault count", frames, double(got.faults), double(ref.faults));
                 for (int i = 0; i < frames; ++i) {
                     auto same = [&](const char* channel, float actual, const std::vector<float>& data) {
-                        const float want = i < extra ? 0.f : data[i-extra];
+                        const float want = data[i];
                         if (!std::isfinite(actual) || std::memcmp(&actual, &want, sizeof(float)))
                             fail(channel, i, actual, want);
                         ++comparisons;
@@ -284,10 +295,10 @@ static void probe(const char* name, bool mask, bool invalid) {
                     same("left", got.l[i], ref.l);
                     // A mono call has no right output to observe. Compare the
                     // right channel wherever both host calls requested it.
-                    if (t.controls[i].stereo && (i < extra || t.controls[i-extra].stereo))
+                    if (t.controls[i].stereo)
                         same("right", got.r[i], ref.r);
                 }
-                if (mask) checkMask(t, got, N, frames - N - extra);
+                if (mask) checkMask(t, got, n, frames - n);
                 ++scenarios;
             };
             for (partition = 0; partition < 3; ++partition) {
@@ -298,9 +309,9 @@ static void probe(const char* name, bool mask, bool invalid) {
                 // Prime history and state, then cancel immediately after the
                 // capture, between bin slices and just before synthesis.
                 partition = 2;
-                for (int stage = 0; stage < (step > 1 ? 9 : 8); ++stage) {
+                for (int stage = 0; stage <= slices; ++stage) {
                     reset(spread);
-                    run(spread, t, N, 5*(N/4) + std::min(stage*step, extra-1));
+                    run(spread, t, n, 5*(n/4) + stage*step);
                     reset(spread);
                     check();
                     ++resets;
@@ -324,7 +335,7 @@ def main():
     parser.add_argument("--mud", type=Path, default=ROOT / "target/release/mud",
                         help="MUD executable (default target/release/mud)")
     parser.add_argument("--sizes", type=int, choices=SIZES, nargs="+", default=SIZES,
-                        help="Transform sizes to test (default all seven)")
+                        help="Transform sizes to test (default all sizes)")
     parser.add_argument("--sanitize", action="store_true",
                         help="Check generated C++ under AddressSanitizer and UndefinedBehaviorSanitizer")
     parser.add_argument("--json", action="store_true", help="Write one JSON summary on success")

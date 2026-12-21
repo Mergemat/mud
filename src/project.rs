@@ -123,6 +123,15 @@ struct Config {
     presets: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sample: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    samples: Vec<Sample>,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct Sample {
+    root: u8,
+    file: String,
 }
 
 fn default_vendor() -> String {
@@ -161,6 +170,10 @@ pub fn product(c: &compiler::Compiled) -> Result<(Kind, Option<std::path::PathBu
     ensure!(
         cfg.sample.is_none() || c.sample,
         "bundled sample requires sampleAt or sampleDuration"
+    );
+    ensure!(
+        cfg.samples.is_empty() || c.sample_bank,
+        "samples requires sampleVoice, sampleRoot or a keyed sampleAt/sampleDuration"
     );
     let role = cfg.kind.unwrap_or_default();
     ensure!(
@@ -390,6 +403,7 @@ pub fn init(
             kind,
             presets: None,
             sample: None,
+            samples: Vec::new(),
         }
     };
     let role = config.kind.unwrap_or_default();
@@ -567,43 +581,123 @@ pub fn factory(c: &compiler::Compiled) -> Result<Option<(String, crate::audio::A
     let Some(name) = read_config(&path)?.sample else {
         return Ok(None);
     };
-    ensure!(
-        Path::new(&name).file_name().and_then(|s| s.to_str()) == Some(name.as_str())
-            && name.ends_with(".wav"),
-        "sample must name a WAV beside mud.toml"
-    );
-    let file = path.with_file_name(&name);
-    let audio = crate::audio::Audio::read(&file)?;
-    ensure!(
-        audio.frames() <= 524288,
-        "bundled samples are limited to 524288 frames. Load longer recordings in the editor"
-    );
+    let file = sample_path(&path, &name)?;
+    let audio = crate::audio::Audio::read_bundled(&file, 524288)?;
     Ok(Some((name, audio)))
 }
 
-// One native/CLI/WASM definition. The generated header owns the PCM, so
-// opening a project on another machine never needs the original source tree.
-pub fn kernel(c: &compiler::Compiled) -> Result<std::borrow::Cow<'_, str>> {
-    use std::fmt::Write;
-    let Some((_, audio)) = factory(c)? else {
-        return Ok((&c.header).into());
-    };
-    let mut data = format!(
-        "#pragma once\n#define MUD_FACTORY_SAMPLE 1\nnamespace mud {{\ninline constexpr int factoryRate={},factoryFrames={};\n",
-        audio.rate,
-        audio.frames()
+fn sample_path(path: &Path, name: &str) -> Result<std::path::PathBuf> {
+    ensure!(
+        Path::new(name).file_name().and_then(|s| s.to_str()) == Some(name)
+            && name.ends_with(".wav"),
+        "sample must name a WAV beside mud.toml"
     );
+    let file = path.with_file_name(name);
+    ensure!(exists(&file, false)?, "missing sample {}", file.display());
+    Ok(file)
+}
+
+pub fn sample_paths(c: &compiler::Compiled) -> Result<Vec<(u8, std::path::PathBuf)>> {
+    if !c.sample_bank {
+        return Ok(vec![]);
+    }
+    let path = c
+        .entry
+        .as_deref()
+        .context("sample bank requires mud.toml")?
+        .with_file_name(CONFIG);
+    let mut samples = read_config(&path)?.samples;
+    ensure!(
+        !samples.is_empty() && samples.len() <= 128,
+        "set samples in mud.toml with 1 to 128 WAV files and distinct root keys"
+    );
+    samples.sort_by_key(|s| s.root);
+    ensure!(
+        samples.iter().all(|s| s.root < 128) && samples.windows(2).all(|s| s[0].root != s[1].root),
+        "sample root keys must be unique MIDI notes from 0 to 127"
+    );
+    samples
+        .into_iter()
+        .map(|s| Ok((s.root, sample_path(&path, &s.file)?)))
+        .collect()
+}
+
+pub fn sample_bank(c: &compiler::Compiled) -> Result<Vec<(u8, crate::audio::Audio)>> {
+    let mut total = 0;
+    sample_paths(c)?
+        .into_iter()
+        .map(|(key, path)| {
+            let limit = 524288.min(2097152 - total);
+            let audio = crate::audio::Audio::read_bundled(&path, limit)?;
+            total += audio.frames();
+            Ok((key, audio))
+        })
+        .collect()
+}
+
+fn emit_pcm(data: &mut String, name: &str, audio: &crate::audio::Audio) -> Result<()> {
+    use std::fmt::Write;
     for (key, ch) in [("Left", &audio.left), ("Right", &audio.right)] {
         if key == "Right" && audio.left == audio.right {
-            data.push_str("inline constexpr const float* factoryRight=factoryLeft;\n");
+            writeln!(
+                data,
+                "inline constexpr const float* {name}Right={name}Left;"
+            )?;
             continue;
         }
-        writeln!(data, "inline constexpr float factory{key}[]={{")?;
+        writeln!(data, "inline constexpr float {name}{key}[]={{")?;
         for block in ch.chunks(32) {
             for sample in block {
                 write!(data, "{sample:e}f,")?;
             }
             data.push('\n');
+        }
+        data.push_str("};\n");
+    }
+    Ok(())
+}
+
+// One immutable PCM bank shared by native, CLI and WASM kernels. Resolve
+// nearest roots at compile time, choosing the lower root at a midpoint.
+pub fn kernel(c: &compiler::Compiled) -> Result<std::borrow::Cow<'_, str>> {
+    use std::fmt::Write;
+    let clip = factory(c)?;
+    let bank = sample_bank(c)?;
+    if clip.is_none() && bank.is_empty() {
+        return Ok((&c.header).into());
+    }
+    let mut data = String::from("#pragma once\nnamespace mud {\n");
+    if let Some((_, audio)) = clip {
+        writeln!(
+            data,
+            "#define MUD_FACTORY_SAMPLE 1\ninline constexpr int factoryRate={},factoryFrames={};",
+            audio.rate,
+            audio.frames()
+        )?;
+        emit_pcm(&mut data, "factory", &audio)?;
+    }
+    if !bank.is_empty() {
+        data.push_str("#define MUD_FACTORY_BANK 1\nstruct SampleZone { const float* data[2]; int frames,rate,root; float duration() const noexcept { return float(frames * 1000. / rate); } };\n");
+        for (root, audio) in &bank {
+            emit_pcm(&mut data, &format!("zone{root}"), audio)?;
+        }
+        data.push_str("inline constexpr SampleZone zones[] = {\n");
+        for (root, audio) in &bank {
+            writeln!(
+                data,
+                "{{{{zone{root}Left,zone{root}Right}},{},{},{root}}},",
+                audio.frames(),
+                audio.rate
+            )?;
+        }
+        data.push_str("};\ninline constexpr unsigned char zoneForKey[128] = {");
+        for k in 0u8..128 {
+            let (index, _) = bank
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, (root, _))| k.abs_diff(*root))
+                .unwrap();
+            write!(data, "{index},")?;
         }
         data.push_str("};\n");
     }

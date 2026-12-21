@@ -53,7 +53,7 @@
     "spectral": [
       14,
       "spectral",
-      "Use spectral name N for a callable transform or spectral N as the entry point. Choose a power of two from 128 to 8192. Use a size or Choice and optional overlap 4, 8 or 16. Each can have an offline value or menu. Add spread at the end of the header to reduce peak work at the cost of extra latency."
+      "Use spectral name N for a callable transform or spectral N as the entry point. Choose a power of two from 64 to 8192. Use a size or Choice and optional overlap 4, 8 or 16. Each can have an offline value or menu. The engine schedules large transforms in slices. Host rates above 50 and 100 kHz expand the FFT and hop together within the 65536-point limit."
     ],
     "let": [
       14,
@@ -128,12 +128,12 @@
     "sidechain": [
       21,
       "sidechain: Float",
-      "Current channel of the external stereo key. Zero when disconnected."
+      "Current channel of the external stereo key. sidechain(1) to sidechain(4) select auxiliary buses. Zero when disconnected."
     ],
     "otherSidechain": [
       21,
       "otherSidechain: Float",
-      "Opposite channel of the external stereo key."
+      "Opposite channel of the external stereo key. Use otherSidechain(1) to otherSidechain(4) to select a bus."
     ],
     "other": [
       21,
@@ -184,6 +184,16 @@
       21,
       "false: Bool",
       "The Boolean value false."
+    ],
+    "sendNote": [
+      3,
+      "sendNote(channel, key, velocity)",
+      "Route MIDI output. A positive velocity (0–1) starts a note. Zero closes it. Use channels 1–16."
+    ],
+    "sendCC": [
+      3,
+      "sendCC(channel, controller, value)",
+      "Send a MIDI controller (0–127) when the normalized level changes."
     ],
     "midiNote": [
       3,
@@ -329,6 +339,176 @@
       3,
       "write(buffer, sample: Float)",
       "Write and advance a delay line once per frame."
+    ],
+    "latency": [
+      14,
+      "latency",
+      "Declare algorithmic latency in host samples, e.g. latency 240; for a lookahead processor."
+    ],
+    "for": [
+      14,
+      "for",
+      "Repeat a fixed number of times, e.g. for i in 0..8 { ... }."
+    ],
+    "mut": [
+      14,
+      "mut",
+      "Reassign a local accumulator declared with let mut."
+    ],
+    "ppq": [
+      21,
+      "ppq: Float",
+      "Host transport position in quarter notes."
+    ],
+    "barStart": [
+      21,
+      "barStart: Float",
+      "Start of the current bar in quarter notes."
+    ],
+    "loopStart": [
+      21,
+      "loopStart: Float",
+      "Start of the playback loop in quarter notes."
+    ],
+    "loopEnd": [
+      21,
+      "loopEnd: Float",
+      "End of the playback loop in quarter notes."
+    ],
+    "meterTop": [
+      21,
+      "meterTop: Float",
+      "Time signature numerator."
+    ],
+    "meterBottom": [
+      21,
+      "meterBottom: Float",
+      "Time signature denominator."
+    ],
+    "playing": [
+      21,
+      "playing: Bool",
+      "True while the host transport is playing."
+    ],
+    "looping": [
+      21,
+      "looping: Bool",
+      "True while the host loop is enabled."
+    ],
+    "hasPosition": [
+      21,
+      "hasPosition: Bool",
+      "True if the host supplies song position."
+    ],
+    "midiKey": [
+      3,
+      "midiKey(slot) -> Float",
+      "MIDI key for a voice. Voice stealing replaces the oldest active voice when all slots are busy. Pass a literal slot from 0 to 127."
+    ],
+    "midiVelocity": [
+      3,
+      "midiVelocity(slot) -> Float",
+      "Note velocity in 0..1. The highest referenced slot sets the polyphony. Pass a literal slot from 0 to 127."
+    ],
+    "midiChannel": [
+      3,
+      "midiChannel(slot) -> Float",
+      "MIDI channel number in 1..16. The same key can play on multiple channels. Pass a literal slot from 0 to 127."
+    ],
+    "midiBend": [
+      3,
+      "midiBend(slot) -> Float",
+      "Pitch bend for this voice’s MIDI channel, normalized around zero (−1..1). Pass a literal slot from 0 to 127."
+    ],
+    "midiPressure": [
+      3,
+      "midiPressure(slot) -> Float",
+      "Channel pressure (channel aftertouch) in 0..1. Pass a literal slot from 0 to 127."
+    ],
+    "midiPolyPressure": [
+      3,
+      "midiPolyPressure(slot) -> Float",
+      "Polyphonic aftertouch for this key and channel in 0..1. Pass a literal slot from 0 to 127."
+    ],
+    "midiSlide": [
+      3,
+      "midiSlide(slot) -> Float",
+      "MPE slide via CC74 on the voice’s MIDI channel, normalized to 0..1. Pass a literal slot from 0 to 127."
+    ],
+    "saw": [
+      3,
+      "saw(rate: Hz) -> Float",
+      "Band-limited sawtooth oscillator."
+    ],
+    "square": [
+      3,
+      "square(rate: Hz) -> Float",
+      "Band-limited square wave oscillator."
+    ],
+    "lowpass": [
+      3,
+      "lowpass(input: Float, cutoff: Hz, q: Float) -> Float",
+      "Low-pass filter with resonance."
+    ],
+    "bandpass": [
+      3,
+      "bandpass(input: Float, cutoff: Hz, q: Float) -> Float",
+      "Band-pass filter with resonance."
+    ],
+    "highpass": [
+      3,
+      "highpass(input: Float, cutoff: Hz, q: Float) -> Float",
+      "High-pass filter with resonance."
+    ],
+    "envelope": [
+      3,
+      "envelope(signal: Float, attack: ms, release: ms) -> Float",
+      "Track the signal envelope using attack and release times."
+    ],
+    "compressorGain": [
+      3,
+      "compressorGain(signal: Float, threshold: dB, ratio: Float, attack: ms, release: ms) -> Float",
+      "Compressor gain reduction as a linear multiplier. Pass a sidechain signal for external keying."
+    ],
+    "sampleVoice": [
+      3,
+      "sampleVoice(key: Float, elapsed: ms) -> Float",
+      "Multisample playback. Select the closest root in mud.toml and transpose its WAV by the key offset."
+    ],
+    "sampleRoot": [
+      3,
+      "sampleRoot(key: Float) -> Float",
+      "Return the nearest MIDI root in the sample bank. Midpoints select the lower root."
+    ],
+    "sampleAt": [
+      3,
+      "sampleAt(position: ms [, speed: Float [, key: Float]]) -> Float",
+      "Read a band-limited clip or select a bank zone by MIDI key. Speed describes the read head ratio."
+    ],
+    "sampleDuration": [
+      3,
+      "sampleDuration([key: Float]) -> ms",
+      "Duration of the loaded sample, or the original length of a MIDI key's bank zone."
+    ],
+    "stem": [
+      14,
+      "stem",
+      "Route a named Float to a separate stereo output bus. Up to eight stems at fixed 1×."
+    ],
+    "impulse": [
+      14,
+      "impulse",
+      "Declare a mono or stereo convolution WAV. Call its name in process for zero added delay at fixed 1×."
+    ],
+    "version": [
+      14,
+      "version",
+      "Set a parameter version hint, starting at 1. Assign a higher version to parameters added in subsequent releases."
+    ],
+    "step": [
+      14,
+      "step",
+      "Set a discrete parameter increment that divides the range and includes the default."
     ]
   },
   "BIN_VOCABULARY": {
@@ -341,6 +521,36 @@
       21,
       "bin: Float",
       "The current input bin index, from 0 (DC) through half the internal FFT length (Nyquist)."
+    ],
+    "fftSize": [
+      21,
+      "fftSize: Float",
+      "Internal FFT length including rate scaling and oversampling."
+    ],
+    "hopSamples": [
+      21,
+      "hopSamples: Float",
+      "Internal samples between successive transforms."
+    ],
+    "peakBin": [
+      21,
+      "peakBin: Float",
+      "Fractional index of the strongest local peak within two bins, shared by both channels."
+    ],
+    "peakHz": [
+      21,
+      "peakHz: Hz",
+      "Frequency of the local peak estimated from the analysis window’s main lobe."
+    ],
+    "phaseAdvance": [
+      21,
+      "phaseAdvance: Float",
+      "Phase change in radians since the preceding hop, unwrapped around the expected bin rotation."
+    ],
+    "phaseHz": [
+      21,
+      "phaseHz: Hz",
+      "Per-channel instantaneous frequency estimated from phaseAdvance."
     ],
     "frequency": [
       21,
@@ -355,7 +565,7 @@
     "hop": [
       21,
       "hop: ms",
-      "The time between FFT frames, equal to N / overlap host samples."
+      "The time between FFT frames, equal to hopSamples / samplerate."
     ],
     "magnitude": [
       21,
@@ -417,10 +627,25 @@
       "otherBinImag(index: Float) -> Float",
       "Read the imaginary part of the opposite channel's input at an absolute bin index. Fractional indices interpolate linearly. Indices clamp to 0..N/2."
     ],
+    "bellGain": [
+      5,
+      "bellGain: dB",
+      "Drive up to 24 minimum-phase bells per channel from the strongest absolute gains. Zero skips a bin. No audio buffering. Use bellHz and bellQ for tuning, or omit both for the bin frequency and Q 4."
+    ],
+    "bellHz": [
+      5,
+      "bellHz: Hz",
+      "Centre frequency for bellGain. Use peakHz to track a partial between bins. Defaults to frequency."
+    ],
+    "bellQ": [
+      5,
+      "bellQ: Float",
+      "Selectivity for bellGain. Defaults to 4. Higher values narrow the bell. Positive Q clamps to 0.25–100."
+    ],
     "mask": [
       5,
       "mask: Float",
-      "Multiply this complex bin by one linear gain. Assign mask once or write both realOut and imagOut."
+      "Multiply this complex bin by one linear gain. Use bellGain instead for causal filtering."
     ],
     "realOut": [
       5,

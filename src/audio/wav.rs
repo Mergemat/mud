@@ -154,6 +154,19 @@ impl Input {
         }
         bail!("missing WAV data")
     }
+    pub(super) fn selection(&self, window: Option<super::Window>) -> Result<Range<usize>> {
+        let span = window
+            .map(|w| w.frames(self.rate()))
+            .transpose()?
+            .unwrap_or(0..self.frames());
+        ensure!(span.end <= self.frames(), "window exceeds input duration");
+        ensure!(
+            (1..=super::MAX_FRAMES).contains(&span.len()),
+            "selection must contain 1..{} frames",
+            super::MAX_FRAMES
+        );
+        Ok(span)
+    }
     pub(super) fn frames(&self) -> usize {
         self.frames
     }
@@ -225,19 +238,20 @@ impl Input {
 // isolated rows reads at most a small block per seek, including overlap.
 pub(crate) struct Windows<'a> {
     file: Input,
+    selection: Range<usize>,
     channels: &'a str,
     start: usize,
     clip: Audio,
 }
 
 impl<'a> Windows<'a> {
-    pub(crate) fn open(path: &Path, channels: &'a str) -> Result<Self> {
+    pub(crate) fn open(
+        path: &Path,
+        channels: &'a str,
+        window: Option<super::Window>,
+    ) -> Result<Self> {
         let file = Input::open(path)?;
-        ensure!(
-            file.frames() <= super::MAX_FRAMES,
-            "input must contain 1..{} frames",
-            super::MAX_FRAMES
-        );
+        let selection = file.selection(window)?;
         ensure!(
             matches!(channels, "left" | "right" | "stereo"),
             "channel must be left, right or stereo"
@@ -249,6 +263,7 @@ impl<'a> Windows<'a> {
         };
         Ok(Self {
             file,
+            selection,
             channels,
             start: 0,
             clip,
@@ -261,18 +276,21 @@ impl<'a> Windows<'a> {
 
 impl mud::lab::WindowSource for Windows<'_> {
     fn frames(&self) -> usize {
-        self.file.frames()
+        self.selection.len()
     }
     fn read_window(&mut self, span: Range<usize>) -> Result<(&[f32], Option<&[f32]>)> {
         if span.start < self.start || span.end > self.start + self.clip.frames() {
             self.start = span.start;
             let end = span.end.max(self.start + 8192).min(self.frames());
-            self.file.decode(self.start..end, &mut self.clip)?;
+            let offset = self.selection.start;
+            self.file
+                .decode(offset + self.start..offset + end, &mut self.clip)?;
         }
         let local = span.start - self.start..span.end - self.start;
         let l = &self.clip.left[local.clone()];
         let r = &self.clip.right[local];
-        self.file.validate(l, r, span.start)?;
+        self.file
+            .validate(l, r, self.selection.start + span.start)?;
         Ok(match self.channels {
             "left" => (l, None),
             "right" => (r, None),

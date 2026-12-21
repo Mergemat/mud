@@ -97,20 +97,13 @@ impl Bin {
     }
 }
 
-fn worst_fold(v: &Value, gate: f64) -> Option<usize> {
+fn worst_fold(
+    candidates: impl Iterator<Item = (usize, f64, f64)> + Clone,
+    peak_bin: Option<u64>,
+    gate: f64,
+) -> Option<usize> {
     const TIE_DB: f64 = 0.01;
-    let levels = v["dbfs"].as_array()?;
-    let losses = &v["mono_loss_db"];
-    let nulls = &v["mono_null"];
-    let candidates = levels.iter().enumerate().filter_map(|(k, level)| {
-        let level = level.as_f64().filter(|&db| db >= gate)?;
-        let loss = if nulls[k] == true {
-            f64::INFINITY
-        } else {
-            losses[k].as_f64()?
-        };
-        Some((k, level, loss))
-    });
+    let candidates = candidates.filter(|&(_, level, _)| level >= gate);
     // Rounding in proportional channels can give a weak sidelobe a
     // slightly larger loss. Anchor the tolerance to the global maximum
     // to prevent chained ties. Infinity admits only other complete nulls.
@@ -118,7 +111,6 @@ fn worst_fold(v: &Value, gate: f64) -> Option<usize> {
         .clone()
         .map(|(_, _, loss)| loss)
         .reduce(f64::max)?;
-    let peak_bin = v["peak_bin"].as_u64();
     let mut worst = None;
     let mut best = (false, f64::NEG_INFINITY);
     for (k, level, loss) in candidates {
@@ -133,25 +125,62 @@ fn worst_fold(v: &Value, gate: f64) -> Option<usize> {
     worst
 }
 
-pub(super) fn report(v: &mut Value, bins: &[Bin], size: usize, coherent: f64, windows: usize) {
-    let mut columns: [Vec<Value>; 8] = std::array::from_fn(|_| Vec::with_capacity(bins.len()));
+pub(super) fn report(
+    v: &mut Value,
+    bins: &[Bin],
+    powers: &[f64],
+    coherent: f64,
+    windows: usize,
+    dense: bool,
+) {
+    let size = 2 * (bins.len() - 1);
+    let scale = |k| amplitude(1. / (windows as f64).sqrt(), k, size, coherent);
+    let level = |k: usize| {
+        db(amplitude(
+            (powers[k] / windows as f64).sqrt(),
+            k,
+            size,
+            coherent,
+        ))
+    };
     let gate = (v["peak_dbfs"].as_f64().unwrap_or(-120.) - 60.).max(-120.);
     let mut coherence_available = false;
+    let mut columns: [Vec<Value>; 8] =
+        std::array::from_fn(|_| Vec::with_capacity(if dense { bins.len() } else { 0 }));
+    // Keep only audible candidates for the global tie-break. A summary of
+    // a long FFT must not materialize eight columns of JSON per bin.
+    let mut candidates = Vec::new();
     for (k, bin) in bins.iter().enumerate() {
-        let scale = amplitude(1. / (windows as f64).sqrt(), k, size, coherent);
-        let row = bin.levels(scale);
+        let row = bin.levels(scale(k));
         coherence_available |= row[5].is_number();
-        for (column, value) in columns.iter_mut().zip(row) {
-            column.push(value);
+        if let Some(db) = level(k).filter(|&db| db >= gate) {
+            let loss = if row[7] == true {
+                Some(f64::INFINITY)
+            } else {
+                row[6].as_f64()
+            };
+            if let Some(loss) = loss {
+                candidates.push((k, db, loss));
+            }
+        }
+        if dense {
+            for (column, value) in columns.iter_mut().zip(row) {
+                column.push(value);
+            }
         }
     }
-    for (key, column) in STEREO_FIELDS.iter().zip(columns) {
-        v[*key] = Value::Array(column);
+    if dense {
+        for (key, column) in STEREO_FIELDS.iter().zip(columns) {
+            v[*key] = Value::Array(column);
+        }
     }
-    let worst = worst_fold(v, gate).map(|k| json!({
-        "bin":k, "hz":v["hz"][k], "dbfs":v["dbfs"][k], "mono_loss_db":v["mono_loss_db"][k],
-        "mono_null":v["mono_null"][k], "coherence":v["coherence"][k], "rl_phase_deg":v["rl_phase_deg"][k]
-    }));
+    let worst = worst_fold(candidates.iter().copied(),v["peak_bin"].as_u64(),gate).map(|k| {
+        let row=bins[k].levels(scale(k));
+        json!({
+            "bin":k, "hz":v["bin_hz"].as_f64().unwrap() * k as f64, "dbfs":level(k), "mono_loss_db":row[6],
+            "mono_null":row[7], "coherence":row[5], "rl_phase_deg":row[4]
+        })
+    });
     v["stereo"] = json!({
         "gate_dbfs":gate, "worst_fold":worst, "coherence_available":coherence_available
     });
@@ -368,20 +397,22 @@ mod tests {
     fn fold_ties_are_relative_to_the_gated_maximum_and_nulls_take_priority() {
         // Neighbors differ by 0.008 dB, but the loud main peak is 0.016 dB
         // below the global maximum. The last bin is a null below the gate.
-        let mut report = serde_json::json!({
-            "peak_bin": 2,
-            "dbfs": [-50., -30., -10., -80.],
-            "mono_loss_db": [10., 9.992, 9.984, null],
-            "mono_null": [false, false, false, true],
-        });
-        assert_eq!(super::worst_fold(&report, -70.), Some(1));
-        report["mono_loss_db"][2] = 9.99.into();
-        assert_eq!(super::worst_fold(&report, -70.), Some(2));
-        assert_eq!(super::worst_fold(&report, -80.), Some(3));
-        report["mono_null"][0] = true.into();
-        report["mono_loss_db"][0] = serde_json::Value::Null;
-        assert_eq!(super::worst_fold(&report, -80.), Some(0));
-        assert_eq!(super::worst_fold(&report, -9.), None);
+        let mut rows = [
+            (0, -50., 10.),
+            (1, -30., 9.992),
+            (2, -10., 9.984),
+            (3, -80., f64::INFINITY),
+        ];
+        let worst = |rows: &[(usize, f64, f64)], gate| {
+            super::worst_fold(rows.iter().copied(), Some(2), gate)
+        };
+        assert_eq!(worst(&rows, -70.), Some(1));
+        rows[2].2 = 9.99;
+        assert_eq!(worst(&rows, -70.), Some(2));
+        assert_eq!(worst(&rows, -80.), Some(3));
+        rows[0].2 = f64::INFINITY;
+        assert_eq!(worst(&rows, -80.), Some(0));
+        assert_eq!(worst(&rows, -9.), None);
     }
 
     #[test]

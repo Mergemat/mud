@@ -58,9 +58,10 @@ fn symmetric(body: &[Inst]) -> bool {
         | Slot::State(_)
         | Slot::Argument(_)
         | Slot::Spectral("float(k)" | "float(k) * resolution" | "hopMs" | "resolution") => true,
-        Slot::Side(_)
+        Slot::Side(..)
         | Slot::Midi(_)
         | Slot::Voice(..)
+        | Slot::Transport(_)
         | Slot::Channel
         | Slot::Spectral(_)
         | Slot::Input

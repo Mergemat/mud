@@ -614,6 +614,9 @@ pub fn format(action: &Action, v: &Value) -> String {
                     }
                 );
             }
+            if let Some(file) = v["midi_output"].as_str() {
+                let _ = write!(out, "\n{}  {} MIDI events", file, s("midi_output_events"));
+            }
             tail(&mut out, v);
             out
         }
@@ -703,6 +706,9 @@ pub fn format(action: &Action, v: &Value) -> String {
                     val(stress, "frame"),
                     val(stress, "case")
                 );
+                if v["silent"] == true {
+                    out.push_str("\n! Silent stress output. Check the stimulus before relying on these results.");
+                }
             }
             if let Some(path) = v["output"].as_str() {
                 let _ = write!(out, "\n{path}");
@@ -731,7 +737,7 @@ pub fn format(action: &Action, v: &Value) -> String {
         Bench { .. } => {
             let us = |k: &str| v["callback_ns"][k].as_f64().unwrap_or(0.) / 1000.;
             format!(
-                "{}  {} Hz × {} frames  {} stereo callbacks\nµs  mean {:.3}  p50 {:.3}  p95 {:.3}  p99 {:.3}  p99.9 {:.3}  max {:.3}\n{:.2} µs budget  mean {}%  p99.9 {}%  max {}%  {}{} misses",
+                "{}  {} Hz × {} frames  {} stereo callbacks\nµs  mean {:.3}  p50 {:.3}  p95 {:.3}  p99 {:.3}  p99.9 {:.3}  max {:.3}\n{:.2} µs budget  mean {}%  p99.9 {}%  max {}%  {}{} misses{}",
                 s("name"),
                 s("rate"),
                 s("block"),
@@ -751,7 +757,12 @@ pub fn format(action: &Action, v: &Value) -> String {
                 } else {
                     ""
                 },
-                s("deadline_misses")
+                s("deadline_misses"),
+                if v["silent"] == true {
+                    "\n! Silent benchmark output. Check the stimulus before relying on these results."
+                } else {
+                    ""
+                }
             )
         }
         Doctor | Serve | Lsp => details(v, usize::MAX),
@@ -951,7 +962,7 @@ fn spectrum(v: &Value) -> String {
     let mut out = format!(
         "{}  {} bins  Δ {} Hz  {} windows",
         val(v, "channel"),
-        array(&v["hz"]).len(),
+        v["fft_size"].as_u64().unwrap_or_default() / 2 + 1,
         decimal(&v["bin_hz"], 4),
         v["windows"]
     );
@@ -976,6 +987,16 @@ fn spectrum(v: &Value) -> String {
         out.push_str("\nNo distinct tonal peaks");
     } else {
         let _ = write!(out, "\npeaks Hz / dBFS  {}", peaks.join("   "));
+    }
+    let first = &v["tracks"][0];
+    if let Some(share) = first["persistence"].as_f64() {
+        let _ = write!(out, "\nlead peak  {:.1}% of windows", 100. * share);
+        if let Some(drift) = first["drift_hz"].as_f64() {
+            let _ = write!(out, "  span {drift:.4} Hz");
+        }
+    }
+    if let Some(relative) = summary["secondary_dbc"].as_f64() {
+        let _ = write!(out, "\nsecond peak  {relative:.2} dBc");
     }
     if let Some(bias) = summary["window_bias_db"].as_f64() {
         let _ = write!(

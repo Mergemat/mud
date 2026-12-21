@@ -32,14 +32,22 @@ def probe(n):
     return x
 
 
-def hann(n):
-    """Sample the periodic Hann at k + 1/2, avoiding a zero at either end."""
-    return signal.windows.hann(2 * n, sym=False)[1::2]
+def analysis(n):
+    """Cosine-weighted sine-power window with a coherent gain of 1/2."""
+    w = signal.windows.cosine(n) ** 1.25 * (1.14 - 0.28 * signal.windows.cosine(n)**2)
+    return w * (0.5 / w.mean())
+
+
+def synthesis(n):
+    support = n * 7 // 16
+    # Sample the flat-top taper at half-sample centres.
+    taper = signal.windows.tukey(2 * support + 1, alpha=0.5)[1::2]
+    return np.pad(taper, (n - support, 0))
 
 
 def resynthesize(x, n, transform):
-    """Batched, independent real FFTs. Explicitly normalize every sample by window power."""
-    win = hann(n)
+    """Batched, independent real FFTs. Explicitly normalize every sample by the window product."""
+    win, dual = analysis(n), synthesis(n)
     hop = n // 4
     pad = n - hop
     padded = np.pad(x.astype(float), ((pad, n - 1), (0, 0)))
@@ -53,8 +61,8 @@ def resynthesize(x, n, transform):
     weight = np.zeros(len(padded))
     for i, frame in enumerate(frames):
         region = slice(i * hop, i * hop + n)
-        y[region] += (frame * win).T
-        weight[region] += win ** 2
+        y[region] += (frame * dual).T
+        weight[region] += win * dual
     keep = slice(pad, pad + len(x))
     return y[keep] / weight[keep, None]
 
@@ -82,6 +90,7 @@ class SpectralCase(unittest.TestCase):
         super().__init__(method)
         self.rate, self.binary, self.work = rate, binary, work
         self.evidence = evidence
+        self.scale = 2 if rate == 96000 else 1
 
     def __str__(self):
         return f"{self._testMethodName} ({self.rate} Hz)"
@@ -91,15 +100,15 @@ class SpectralCase(unittest.TestCase):
         wavfile.write(source, self.rate, x)
         out.unlink(missing_ok=True)
         path = ROOT / "tests/plugins" if plugin == "Lumen" else HERE
-        flags = ["--align"] if align else ["--tail", str(n / self.rate)]
+        flags = ["--align"] if align else ["--tail", str((n // 2) / self.rate)]
         cmd = [self.binary, "render", path / f"{plugin}.mud", "--json", "--full",
                "--block", str(block), "--input", source, "--out", out, *flags, *options]
         result = subprocess.run(cmd, capture_output=True, text=True, cwd=self.work,
                                 env={**os.environ, "MUD_CACHE": str(self.work / "cache")})
         self.assertEqual(result.returncode, 0, (result.stderr + result.stdout)[:2000])
         report = json.loads(result.stdout)
-        frames = len(x) if align else len(x) + n
-        for key, value in dict(ok=True, faults=0, latency_samples=n, aligned=align,
+        frames = len(x) if align else len(x) + n // 2
+        for key, value in dict(ok=True, faults=0, latency_samples=n // 2, aligned=align,
                                block=block, frames=frames, rate=self.rate).items():
             self.assertEqual(report[key], value, key)
         rate, y = wavfile.read(out)
@@ -127,42 +136,55 @@ class SpectralCase(unittest.TestCase):
                       f"error {maximum:.4g} exceeds {tolerance:g}")
 
     def test_gain_and_latency(self):
-        for plugin, n, gain in [("Gain", 128, 0.625), ("Identity", 8192, 1.)]:
+        for plugin, n, gain in [("Gain", 64, 0.625), ("Identity", 8192, 1.)]:
+            n *= self.scale
             x = probe(n)
             aligned = self.render(plugin, x, n, block=1)
             raw = self.render(plugin, x, n, block=511, align=False)
             expected = x.astype(float) * gain
             self.check(plugin + " aligned samples", aligned, expected, 8e-7)
-            self.check(plugin + " raw latency", raw, np.pad(expected, ((n, 0), (0, 0))), 8e-7)
-            self.check(plugin + " partition invariance", raw[n:], aligned, 0)
+            self.check(plugin + " raw latency", raw, np.pad(expected, ((n // 2, 0), (0, 0))), 8e-7)
+            self.check(plugin + " partition invariance", raw[n // 2:], aligned, 0)
             self.check(plugin + " anti-phase sum", aligned[n:2 * n].sum(1), np.zeros(n), 8e-7)
             # The entire input can fit inside the first hop.
-            short = x[:17]
-            self.check(plugin + " short input", self.render(plugin, short, n), expected[:17], 8e-7)
+            short = x[:13]
+            self.check(plugin + " short input", self.render(plugin, short, n), expected[:13], 8e-7)
 
     def test_real_mask(self):
-        n = 1024
+        n = 1024 * self.scale
         x = probe(n)
         gains = np.where(fft.rfftfreq(n, 1 / self.rate) < 3800, -0.375, 0.8125)
         gains[[0, -1]] = 0.25, -0.5
         expected = resynthesize(x, n, lambda z: z * gains)
-        # At a steady endpoint frequency, 2/3 of the reconstructed amplitude
-        # comes from the endpoint and 1/3 from its adjacent Hann sideband.
+        # At DC and Nyquist the input has only a constant component
+        # after demodulation. Project the even window on cosine modes,
+        # reversing the gains at Nyquist. No framing or FFT is needed.
         steady = slice(3 * n - n // 4, 3 * n + n // 4)
-        closed_form = x[steady] * np.array([(2 * 0.25 - 0.375) / 3, (-1 + 0.8125) / 3])
+        dual = synthesis(n).reshape(4, -1)
+        win = analysis(n)
+        total = (dual * win.reshape(4, -1)).sum(axis=0)
+        response = np.zeros((n, 2))
+        cosine = np.cos(np.pi * np.arange(2*n) / n)
+        phase = 2 * np.arange(n) + 1
+        for j in range(n // 2):
+            basis = cosine[(j * phase) % (2*n)]
+            amplitude = np.dot(win, basis) * (2 if j else 1) / n
+            response += (amplitude * basis)[:, None] * [gains[j], gains[-1-j]]
+        weighted = (dual[..., None] * response.reshape(4, -1, 2)).sum(axis=0)
+        closed_form = x[steady] * np.tile(weighted / total[:, None], (2, 1))
         self.check("analytic DC and Nyquist reference", expected[steady], closed_form, 2e-14)
         y = self.render("Bands", x, n)
         self.check("per-bin signed gains", y, expected, 8e-7)
 
     def test_complex(self):
-        n = 512
+        n = 512 * self.scale
         x = probe(n)
         expected = resynthesize(x, n, complex_probe)
         y = self.render("Complex", x, n)
         self.check("complex resynthesis", y, expected, 1e-6)
 
     def test_memory(self):
-        n = 256
+        n = 256 * self.scale
         hop = n // 4
         x = probe(n)
         extended = np.pad(x, ((0, hop), (0, 0)))
@@ -172,7 +194,7 @@ class SpectralCase(unittest.TestCase):
         self.check("memory across blocks", self.render("Memory", extended, n, block=512), y, 0)
 
     def test_automation(self):
-        n, hop = 512, 128
+        n, hop = 512 * self.scale, 128 * self.scale
         x = probe(n)
         end = len(x) + n
         sign = np.ones(end)
@@ -191,10 +213,11 @@ class SpectralCase(unittest.TestCase):
                 length = np.arange(1, end - sample + 1)
                 amount[sample:] = np.interp(length, [0, ramp], [amount[sample - 1], target])
         # A constant gain across frequency acts as a scalar on each window.
-        # Synthesis weights the four overlapping frame gains by squared Hann.
+        # Normalize the window product separately for each hop phase.
         weights = np.zeros(end - end % hop)
         weights[::hop] = (amount * sign)[hop - 1::hop]
-        envelope = np.convolve(weights, hann(n) ** 2) * (2 / 3)
+        product = analysis(n) * synthesis(n)
+        envelope = np.convolve(weights, product / np.tile(product.reshape(4, -1).sum(axis=0), 4))
         expected = x * envelope[n - hop:n - hop + len(x), None]
         y = self.render("Automation", x, n, *options, block=1)
         self.check("frame gain on stepped and interrupted ramps", y, expected, 8e-7)
@@ -202,7 +225,7 @@ class SpectralCase(unittest.TestCase):
         self.check("automation across blocks", other, y, 0)
 
     def test_lumen(self):
-        n = 2048
+        n = 2048 * self.scale
         t = np.arange(self.rate + 23) / self.rate
         tones = np.array([440., 3200., 12000.])
         angle = (2 * np.pi * t[:, None]) * tones

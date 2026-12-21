@@ -90,9 +90,9 @@ async function main() {
     fixture('Glass', 12345, 197, {}),
     fixture('Broken', 8000, 557, {})
   ];
-  assert.equal(tests[0].delay, 2048);
+  assert.equal(tests[0].delay, 1024);
   assert.ok(tests[1].delay > 0);
-  assert.equal(tests[4].delay, 8448);
+  assert.equal(tests[4].delay, 4096);
   for (const t of tests) {
     const req = request(t);
     const dry = await bytes(run({...req, bypass: true}));

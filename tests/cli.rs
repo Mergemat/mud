@@ -1093,7 +1093,7 @@ fn small_queries_expose_help_and_keep_json_opt_in() {
     let d = tmp.path();
     fs::write(d.join("P.mud"), PLUGIN).unwrap();
     assert!(plain(d, &["check", "P.mud"]).is_empty());
-    assert!(plain(d, &["inspect", "P.mud"]).contains("latency 256"));
+    assert!(plain(d, &["inspect", "P.mud"]).contains("latency 128"));
     for name in [
         "probe",
         "sweep",
@@ -1272,7 +1272,7 @@ fn audition_is_aligned_reproducible_and_preserves_previous_passes() {
     ];
     let first = plain(d, &args);
     assert!(
-        first.contains("latency 256") && first.contains("matched wet"),
+        first.contains("latency 128") && first.contains("matched wet"),
         "{first}"
     );
     let dir = d.join("out/Probe-01");
@@ -1283,7 +1283,7 @@ fn audition_is_aligned_reproducible_and_preserves_previous_passes() {
     let bytes = fs::read(dir.join("report.json")).unwrap();
     let data: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(data["aligned"], true);
-    assert_eq!(data["latency_samples"], 256);
+    assert_eq!(data["latency_samples"], 128);
     assert_eq!(data["frames"], 19200);
     assert!((data["compare"]["match_gain_db"].as_f64().unwrap() - 6.0206).abs() < 0.01);
     for file in ["dry.wav", "wet.wav", "matched.wav"] {
@@ -1323,7 +1323,7 @@ fn test_case_alignment_flushes_the_tail_and_checks_dotted_results() {
     let d = tmp.path();
     fs::write(d.join("P.mud"), PLUGIN).unwrap();
     fs::write(d.join("P.test.json"),r#"[{"name":"aligned","signal":"sine","freq":750,"align":true,
-        "expect":{"latency_samples":[256,256],"rms_dbfs":[-15.053,-15.05],"dynamics.balance_db":[-0.001,0.001]}}]"#).unwrap();
+        "expect":{"latency_samples":[128,128],"rms_dbfs":[-15.053,-15.05],"dynamics.balance_db":[-0.001,0.001]}}]"#).unwrap();
     assert_eq!(ok(d, &["test", "P.mud"])["checks"], 37);
 }
 
@@ -1561,7 +1561,7 @@ fn simultaneous_probes_compensate_latency_and_resolve_fractional_frequencies() {
             .contains("Measured gain")
     );
     let full: Value = serde_json::from_slice(&fs::read(d.join("tones.json")).unwrap()).unwrap();
-    assert_eq!(full["latency_samples"], 256);
+    assert_eq!(full["latency_samples"], 128);
     assert_eq!(full["runs"], 2);
     for row in full["rows"].as_array().unwrap() {
         for ch in ["left", "right"] {
@@ -3439,6 +3439,9 @@ fn find_searches_commands_and_skill_references_offline() {
         ("delay", "language.md  Delay buffer"),
         ("pitch", "language.md  Pitch tracking"),
         ("harmonic distortion", "mud harmonics"),
+        ("spectral peaks", "mud spectrum"),
+        ("frequency drift", "mud spectrum"),
+        ("peak persistence", "mud spectrum"),
         ("cpu", "mud bench"),
         ("clicks", "audio.md  Edges"),
     ] {
@@ -3513,4 +3516,73 @@ fn measured_room_impulse_has_independent_arrivals_and_projectable_fits() {
     assert!(full["rt60"]["bands"][0].get("t30_r_squared").is_some());
     assert!(plain(d, &["find", "decay", "rt60"]).contains("--rt60"));
     fail(d, &["decay", "room.wav", "--rt60", "--period-ms", "50"]);
+}
+
+#[test]
+fn measurement_windows_use_one_frame_range_for_streams_and_references() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    ok(
+        d,
+        &[
+            "generate",
+            "sine",
+            "--freq",
+            "1000",
+            "--rate",
+            "48000",
+            "--seconds",
+            "2",
+            "--out",
+            "tone.wav",
+        ],
+    );
+    for command in ["analyze", "spectrogram", "spectrum", "decay", "harmonics"] {
+        let result = ok(
+            d,
+            &[
+                command,
+                "tone.wav",
+                "--window",
+                "0.25..1.25",
+                "--fields",
+                "region",
+            ],
+        );
+        assert_eq!(result["region"], json!({"start_s":0.25,"end_s":1.25}));
+        fail(d, &[command, "tone.wav", "--window", "1..2.1"]);
+    }
+    let v = ok(
+        d,
+        &[
+            "spectrum",
+            "tone.wav",
+            "--against",
+            "tone.wav",
+            "--window",
+            "0.25..1.25",
+            "--fields",
+            "frames_used,reference.frames_used,tracks.persistence",
+        ],
+    );
+    assert_eq!(v["frames_used"], 48000);
+    assert_eq!(v["reference.frames_used"], 48000);
+    assert_eq!(v["tracks.persistence"][0], 1.);
+    let options = [
+        "spectrogram",
+        "tone.wav",
+        "--window",
+        "0.25..1.25",
+        "--fft",
+        "512",
+        "--at",
+        "0.2",
+        "--hz",
+        "1000",
+        "--fields",
+        "points",
+    ];
+    let streamed = ok(d, &options);
+    let plotted = ok(d, &[&options[..], &["--plot", "map.png"]].concat());
+    assert_eq!(streamed["points"], plotted["points"]);
 }

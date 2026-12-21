@@ -10,6 +10,10 @@
 
 On macOS use `--universal` to include Apple Silicon and Intel in each bundle. On Apple Silicon with Rosetta, validate the Intel slice with `mud validate Sound.mud --editor --arch x86_64`. Mac signatures are ad hoc.
 
+## Optional formats
+
+`mud build Sound.mud --clap --aax` adds CLAP and AAX. CLAP targets all desktop platforms. AAX targets Windows and macOS only. With `--all`, Linux skips AAX. For exported CMake projects, configure with `-DMUD_AAX=ON` or `-DMUD_CLAP_EXTENSIONS=/path/to/recursive/clap-juce-extensions` and build the corresponding `MUDProduct_AAX` or `MUDProduct_CLAP` target. Validate these formats separately in a compatible host. See [distribution](THIRD-PARTY.md) for signing.
+
 ## Plugin versions
 
 Set `version` in the project’s `mud.toml` before building. [Plugin version](../skills/mud/products.md#plugin-version) covers the accepted values and how to inspect them. [Low Fidelity](https://github.com/Mergemat/low-fidelity#releases) uses per-plugin tags to publish the same version on every platform.
@@ -34,9 +38,13 @@ From a clean, pushed branch with GitHub CLI authenticated, run `mud ci build Sou
 
 Use native MUDX and WGSL. Windows and Linux require Vulkan development files and a driver for shaders. CI uses Mesa software Vulkan on these runners. The Mac runner needs Metal for WGSL or Metal projects.
 
+For tag releases the reusable workflow runs pluginval at strictness 10 on each VST3 and auval on the Mac AU. It saves validator logs separately. Pin a MUD revision containing these checks in the plugin repository.
+
 ## CLI archives
 
 Extract the [release kit](../README.md#download-mud) for your OS and architecture. Run `MUD/bin/mud self-install` or `MUD/bin/mud.exe self-install` for a user install under `~/.local`. It links the skill to `~/.agents/skills/mud` and preserves existing custom skills. Use `--prefix PATH` for an isolated installation elsewhere. Audio rendering uses MSVC on Windows and `clang++` on macOS and Linux. Override the compiler with `MUD_CXX`.
+
+`mud --version` includes the Git revision on development builds. `mud doctor --json` shows the package version, build identifier, revision and optional formats.
 
 ## Export
 
@@ -81,6 +89,12 @@ cmake --build build --config Release --target MUDProduct_VST3 MUDProduct_Standal
 
 Look under `build/MUDProduct_artefacts/Release` for the VST3 bundle and
 standalone executable.
+
+## Optional formats
+
+`mud build Sound.mud --clap --aax` adds CLAP and AAX. CLAP supports all desktop targets. AAX targets Windows and macOS only. With `--all`, Linux skips AAX. For exported CMake projects, configure with `-DMUD_AAX=ON` or `-DMUD_CLAP_EXTENSIONS=/path/to/recursive/clap-juce-extensions` and add the corresponding `MUDProduct_AAX` or `MUDProduct_CLAP` target. Validate these formats separately in a compatible host. See [distribution](THIRD-PARTY.md) for signing.
+
+The reusable desktop workflow runs pluginval at strictness 10 on staged VST3s for tag releases, plus auval for the Mac AU. It saves validator logs separately. Pin a MUD revision containing these checks in the plugin repository.
 
 ## Verify a product
 

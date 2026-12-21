@@ -3,6 +3,9 @@ use proptest::prelude::*;
 use std::fs;
 use std::process::Command;
 
+#[path = "banks_tests.rs"]
+mod banks_tests;
+
 #[path = "model_tests.rs"]
 mod model_tests;
 
@@ -408,7 +411,7 @@ fn oversampling_contract() {
     let bins = compile_str(&patch("spectral 1024 { mask = 1; }")).unwrap();
     assert_eq!(
         (bins.oversample, bins.fft_size, bins.latency_samples),
-        (1, 1024, 1024)
+        (1, 1024, 512)
     );
     for value in ["0", "1.5", "-2", "3", "64"] {
         rejects(
@@ -632,12 +635,11 @@ fn native_kernel_contract() {
 #[test]
 fn spectral_bin_boundaries_and_fault_counts() {
     let cases = [("a", 1024), ("b", 2048), ("d", 4096)].map(|(name, n)| {
-        let last = n / 2;
         let source = patch(&format!(
             r#"
             fn part(i: Float) -> Float {{ return otherBinReal(i); }}
             spectral {n} {{
-                let k = select(bin == {last}, 65536, bin);
+                let k = select(bin == fftSize/2, 65536, bin);
                 realOut = part(select(bin == 0, 0 / bin, k));
                 imagOut = otherBinImag(select(bin == 0, -1 / bin, k));
             }}
@@ -650,20 +652,21 @@ fn spectral_bin_boundaries_and_fault_counts() {
         r#"
         #include <cassert>
         template<class K> void swapChannels() {
-            constexpr int n = K::latencySamples, frames = 3*n + 37;
+            constexpr int frames = 6*K::latencySamples + K::latencySamples/4;
             K k;
             std::vector<float> left(frames), right(frames);
             auto l = [](int i) { return i % 2 ? 0.55f : -0.23f; };
             auto r = [](int i) { return 0.01f * float(i*71 % 113 - 56); };
             for (bool stereo : {true, false}) {
                 k.prepare(stereo ? 48000 : 96000);
+                const int n = K::latencyAt(stereo ? 48000 : 96000);
                 for (int block : {1, n/4 - 1, n/4 + 1, 1023}) {
                     k.reset();
                     for (int i = 0; i < frames; ++i) { left[i] = l(i); right[i] = r(i); }
                     for (int i = 0; i < frames; i += block)
                         k.process(&left[i], stereo ? &right[i] : nullptr,
                                   std::min(block, frames - i), nullptr);
-                    assert(k.faults == (frames / (n / 4)) * (stereo ? 4u : 2u));
+                    assert(k.faults == (frames / (n / 2)) * (stereo ? 4u : 2u));
                     for (int i = 0; i < frames; ++i) {
                         const float first = i < n ? 0.f : l(i-n);
                         const float second = i < n ? 0.f : r(i-n);
@@ -801,8 +804,8 @@ fn spectral_declarations_keep_units_and_sources() {
         }"#,
     ))
     .unwrap();
-    assert_eq!(c.latency_samples, 512);
-    assert!(c.header.contains("latencySamples = 512;"));
+    assert_eq!(c.latency_samples, 256);
+    assert!(c.header.contains("latencySamples = 256;"));
     assert!(c.observations.is_empty());
     let rows = c.symbols.as_array().unwrap();
     let row = |n: &str| rows.iter().find(|r| r["name"] == n).unwrap();
@@ -819,17 +822,17 @@ fn spectral_declarations_keep_units_and_sources() {
     let basic = compile_str(&process("let bin = input; let mask = bin; output = mask;")).unwrap();
     assert_eq!(basic.latency_samples, 0);
     assert!(!basic.header.contains("struct Spectral"));
-    for n in [128, 256, 512, 1024, 2048, 4096, 8192] {
+    for n in [64, 128, 256, 512, 1024, 2048, 4096, 8192] {
         let c = compile_str(&patch(&format!(
             "spectral {n} {{ realOut = real; imagOut = imag; }}"
         )))
         .unwrap();
-        assert_eq!(c.latency_samples, n);
+        assert_eq!(c.latency_samples, n / 2);
     }
 }
 #[test]
 fn spectral_programs_reject_inconsistent_io_and_out_of_domain_operations() {
-    for n in ["0", "64", "128.5", "300", "16384"] {
+    for n in ["0", "32", "128.5", "300", "16384"] {
         rejects(&patch(&format!("spectral {n} {{mask=1;}}")), "FFT_SIZE");
     }
     for (source, code) in [
@@ -1030,18 +1033,14 @@ fn effective_labels_are_unique_across_fragments() {
 }
 
 #[test]
-fn split_hops_are_opt_in_and_keep_bin_indices_and_control_time() {
-    for (n, extra) in [
-        (128, 8),
-        (256, 8),
-        (512, 16),
-        (1024, 32),
-        (2048, 64),
-        (4096, 128),
-        (8192, 256),
-    ] {
+fn split_hops_keep_latency_bin_indices_and_control_time() {
+    for n in [64, 128, 256, 512, 1024, 2048, 4096, 8192] {
         let bins = compile_str(&patch(&format!("spectral {n} spread {{ mask = 1; }}"))).unwrap();
-        assert_eq!((bins.fft_size, bins.latency_samples), (n, n + extra));
+        assert_eq!((bins.fft_size, bins.latency_samples), (n, n / 2));
+        if n >= 2048 {
+            let auto = compile_str(&patch(&format!("spectral {n} {{ mask = 1; }}"))).unwrap();
+            assert_eq!(auto.header, bins.header);
+        }
     }
     let regular = patch(
         r#"
@@ -1081,7 +1080,7 @@ int main() {
         b.process(ml+i, mr+i, width, &p);
         i+=width;
     }
-    static_assert(delta == 32);
+    static_assert(delta == 0);
     for (int i=delta;i<n;++i) {
         assert(ml[i] == l[i-delta]); assert(mr[i] == r[i-delta]);
     }
@@ -1196,7 +1195,7 @@ fn pipe_is_syntax_for_the_same_calls() {
     ] {
         let c = compile_str(&source(expr)).unwrap();
         assert_eq!(c.header, baseline.header);
-        assert_eq!(c.latency_samples, 512);
+        assert_eq!(c.latency_samples, 256);
         assert_eq!(c.fft_size, 512);
         assert_eq!(c.spectral_stages[0].name, "tame");
     }
@@ -1216,7 +1215,7 @@ fn pipe_is_syntax_for_the_same_calls() {
         "process {",
         "param q:Choice = Off {Off=1, High=4}; oversample q; process {",
     );
-    assert_eq!(compile_str(&live).unwrap().latency_samples, 512 + 72);
+    assert_eq!(compile_str(&live).unwrap().latency_samples, 256 + 72);
 }
 
 #[test]
@@ -1247,7 +1246,7 @@ fn included_transform_tracks_its_public_dependencies() {
     .unwrap();
     let c = compile(&entry).unwrap();
     assert!(c.reads_other);
-    assert_eq!(c.latency_samples, 1056);
+    assert_eq!(c.latency_samples, 512);
     let stage = c
         .symbols
         .as_array()
@@ -1345,7 +1344,7 @@ fn mixed_paths_align_only_the_engine_delay() {
     ));
     let c = compile_str(&mix).unwrap();
     assert_eq!(c.spectral_stages.len(), 3);
-    assert_eq!((c.fft_size, c.latency_samples), (512, 656));
+    assert_eq!((c.fft_size, c.latency_samples), (512, 320));
     check_native(
         [("parallel", mix), ("series", serial), ("fixed", fixed)],
         r#"
@@ -1367,11 +1366,11 @@ template<class K, int Delay> void impulse() {
     }
 }
 int main(){
-    impulse<parallel::Kernel,656>();impulse<series::Kernel,656>();
-    static_assert(fixed::Kernel::latencySamples == 192);
+    impulse<parallel::Kernel,320>();impulse<series::Kernel,320>();
+    static_assert(fixed::Kernel::latencySamples == 128);
     fixed::Kernel k;k.prepare(48000);float mono[512]{1.f};
     k.process(mono,nullptr,512,nullptr);
-    assert(std::max_element(mono,mono+512)-mono==192);
+    assert(std::max_element(mono,mono+512)-mono==128);
 }
 "#,
     );
@@ -1413,7 +1412,7 @@ fn spectral_quality_contract() {
     let stage = &example.spectral_stages[0];
     assert_eq!(
         (example.latency_samples, stage.fft_size, stage.hop_samples),
-        (4296, 2048, 512)
+        (2120, 2048, 512)
     );
     assert_eq!(example.offline_quality.len(), 3);
     assert_eq!(stage.overlap_param.as_deref(), Some("density"));
@@ -1521,5 +1520,374 @@ int main() {
     assert(x[0]==127);
 }
 "#,
+    );
+}
+
+#[test]
+fn spectral_frequency_and_phase_follow_the_host_clock() {
+    let tone = patch(
+        r#"
+        fn tracked() -> Hz { return phaseHz; }
+        spectral 2048 overlap 8 {
+            let estimate = abs(peakHz - 443Hz) < 0.2Hz && abs(tracked() - 443Hz) < 0.2Hz;
+            let clock = fftSize == hopSamples * 8 && abs(peakBin * resolution - peakHz) < 0.001Hz;
+            mask = select(estimate && clock && phaseAdvance > 0, 1, 0);
+        }"#,
+    );
+    check_native(
+        [("tone", tone)],
+        r#"
+#include <cassert>
+int main() {
+    tone::Kernel k;
+    for(int rate:{48000,96000,192000}) {
+        k.prepare(rate);
+        const int delay = rate*1024/48000;
+        assert(k.latencyAt(rate)==delay);
+        std::vector<float> input(rate/2);
+        for(int i=0;i<rate/2;++i) input[i]=float(std::sin(6.283185307179586*443*i/rate));
+        auto x=input;
+        k.process(x.data(),nullptr,int(x.size()),nullptr);
+        double energy=0;
+        for(int i=rate/4;i<rate/2;++i) energy+=x[i]*input[i-delay];
+        assert(energy*8/rate>0.98 && energy*8/rate<1.02);
+        assert(k.faults==0);
+    }
+}"#,
+    );
+}
+
+#[test]
+fn short_spectral_windows_and_scheduled_quality_menus() {
+    let small = patch("spectral 64 overlap 16 { mask = select(frequency < 9000Hz, 0.5, 1); }");
+    let menu =
+        patch("param win:Choice=Live {Live=64,Detail=2048}; spectral win overlap 16 {mask=1;}");
+    check_native(
+        [("live", small), ("menu", menu)],
+        r#"
+#include <cassert>
+int main() {
+    for (int rate : {44100,48000,96000,192000}) {
+        const int scale = rate > 100000 ? 4 : rate > 50000 ? 2 : 1;
+        live::Kernel live;
+        live.prepare(rate);
+        const int delay = live.latencyAt(rate);
+        assert(delay == 32*scale);
+        // Both tones land on the same bins at every rate. Measure gain
+        // against the delayed input, including across partial host blocks.
+        constexpr int frames = 16384;
+        std::vector<float> x(frames);
+        const double step = 6.283185307179586/(64*scale);
+        for(int i=0;i<frames;++i) x[i]=float(0.25*(std::sin(4*step*i)+std::sin(24*step*i)));
+        for(int i=0;i<frames;i+=31) live.process(x.data()+i,nullptr,std::min(frames-i,31),nullptr);
+        for(int bin : {4,24}) {
+            double gain=0;
+            for(int i=frames/2;i<frames;++i) gain+=x[i]*std::sin(bin*step*(i-delay));
+            assert(std::abs(gain*16/frames-(bin==4?0.5:1.0))<0.005);
+        }
+        assert(live.faults==0);
+
+        menu::Kernel menu;
+        menu.prepare(rate);
+        const int padded = menu.latencyAt(rate);
+        assert(padded == 1024*scale);
+        std::vector<float> signal(8*padded);
+        for(int i=0;i<int(signal.size());++i) signal[i]=float(std::sin(i*0.117));
+        auto dry = signal;
+        for(int i=0;i<int(signal.size());i+=padded) {
+            const float window = (i/padded)%4<2 ? 64.f : 2048.f;
+            menu.process(signal.data()+i,nullptr,padded,&window);
+        }
+        for(int i=0;i<int(signal.size());++i)
+            assert(std::abs(signal[i]-(i<padded?0.f:dry[i-padded]))<2e-6f);
+        assert(menu.faults==0);
+    }
+}"#,
+    );
+}
+
+#[test]
+fn narrow_low_frequency_cut_is_stable_across_rates() {
+    let cut = patch(
+        r#"
+        spectral 4096 overlap 8 {
+            let dist = abs(log2(max(frequency,1Hz)/110Hz));
+            let u = clamp((1-dist/0.25)*1.65,0,1);
+            mask = 1-u*u*(3-2*u);
+        }"#,
+    );
+    check_native(
+        [("cut", cut)],
+        r#"
+#include <cassert>
+int main(){
+    cut::Kernel k;
+    for (int rate : {48000,96000,192000}) {
+        k.prepare(rate);
+        const double step = 6.283185307179586/rate;
+        std::vector<float> x(rate);
+        for(int i=0;i<rate;++i)
+            x[i]=float(0.25*(std::sin(step*110*i)+std::sin(step*146*i)));
+        for(int i=0;i<rate;i+=64)
+            k.process(x.data()+i,nullptr,std::min(rate-i,64),nullptr);
+        // Orthogonal tones over the final half second after warm-up.
+        auto gainDb = [&](int frequency) {
+            double re=0, im=0;
+            for(int i=rate/2;i<rate;++i){
+                re+=x[i]*std::cos(step*frequency*i);
+                im+=x[i]*std::sin(step*frequency*i);
+            }
+            return 20*std::log10(std::hypot(re,im)*16/rate);
+        };
+        assert(gainDb(110)<-26);
+        assert(std::abs(gainDb(146))<0.1);
+        assert(k.faults==0);
+    }
+}"#,
+    );
+}
+
+#[test]
+fn minimum_phase_outputs_are_typed_and_compose_with_resynthesis() {
+    for (body, code) in [
+        ("bellHz = 110Hz;", "MISSING_OUTPUT"),
+        ("bellGain = 0;", "UNIT_MISMATCH"),
+        ("bellGain = 0dB; bellHz = 80;", "UNIT_MISMATCH"),
+        ("bellQ = 6Hz; bellGain = 3dB;", "UNIT_MISMATCH"),
+        ("bellGain = 1dB; bellGain = 2dB;", "DUPLICATE_OUTPUT"),
+        ("mask = 1; bellGain = -3dB;", "DUPLICATE_OUTPUT"),
+        ("bellQ = 1; realOut = real;", "DUPLICATE_OUTPUT"),
+    ] {
+        rejects(&patch(&format!("spectral 4096 {{ {body} }}")), code);
+    }
+    let mixed = patch(
+        r#"
+        oversample 2;
+        spectral monitor 4096 { bellGain = 0dB; }
+        spectral edit 256 { mask = 1; }
+        process { output = lerp(input |> monitor, input |> edit, 0.5); }
+    "#,
+    );
+    let c = compile_str(&mixed).unwrap();
+    assert_eq!(c.latency_samples, 64 + 128);
+    assert_eq!(c.spectral_stages[0].output, "bellGain");
+    assert_eq!(c.spectral_stages[0].latency_samples, 0);
+    assert_eq!(c.spectral_stages[1].output, "mask");
+    check_native(
+        [("mixed", mixed)],
+        r#"
+#include <cassert>
+int main(){
+    mixed::Kernel k;
+    k.prepare(48000);
+    std::vector<float> a(4096);
+    a[0]=1;
+    k.process(a.data(),nullptr,4096,nullptr);
+    assert(std::max_element(a.begin(),a.end())-a.begin()==192);
+    assert(a[192]>0.8f && !k.faults);
+}"#,
+    );
+}
+
+#[test]
+fn minimum_phase_tracks_input_without_buffering_audio() {
+    let live = patch(
+        r#"
+        spectral 4096 overlap 8 {
+            let loud = max(magnitude, otherMagnitude) > 0.12;
+            let low = abs(peakHz - 110Hz) < 6Hz;
+            bellHz = peakHz;
+            bellQ = 28;
+            bellGain = select(loud && low, -18dB, 0dB);
+        }
+    "#,
+    );
+    assert_eq!(compile_str(&live).unwrap().latency_samples, 0);
+    check_native(
+        [("live", live)],
+        r#"
+#include <cassert>
+int main(){
+    live::Kernel k;
+    for(int rate : {44100,48000,96000,192000}) {
+        k.prepare(rate);
+        assert(k.latencyAt(rate)==0);
+        const double step = 6.283185307179586/rate;
+        if (rate==48000) {
+            std::vector<float> probe(1920);
+            for (int i=0;i<1920;++i) probe[i]=float(0.25*std::sin(step*110*i));
+            const auto dry=probe;
+            k.process(probe.data(),nullptr,int(probe.size()),nullptr);
+            bool responded=false;
+            for (int i=0;i<1920;++i) responded|=std::abs(probe[i]-dry[i])>1e-5f;
+            assert(responded);
+            k.reset();
+        }
+        std::vector<float> x(rate),y(rate);
+        for (int i=0; i<rate; ++i) {
+            x[i]=float(0.25*(std::sin(step*110*i)+std::sin(step*146*i)));
+            y[i]=x[i]*0.25f; // Below threshold alone. Must follow left.
+        }
+        x[0]=0.5f;
+        y[0]=0.125f;
+        auto a=x,b=y;
+        for(int i=0;i<rate;i+=31)
+            k.process(x.data()+i,y.data()+i,std::min(31,rate-i),nullptr);
+        assert(x[0]==0.5f && y[0]==0.125f);
+        auto gainDb = [&](int f) {
+            double re=0, im=0;
+            for(int i=rate/2;i<rate;++i) {
+                re+=x[i]*std::cos(step*f*i);
+                im+=x[i]*std::sin(step*f*i);
+            }
+            return 20*std::log10(std::hypot(re,im)*16/rate);
+        };
+        assert(std::abs(gainDb(110)+18)<0.35);
+        assert(std::abs(gainDb(146))<0.2);
+        for(int i=0;i<rate;++i) assert(std::abs(x[i]*0.25f-y[i])<1e-6f);
+        assert(!k.faults);
+        k.reset();
+        k.process(a.data(),b.data(),rate,nullptr);
+        assert(x==a && y==b);
+    }
+}"#,
+    );
+}
+
+#[test]
+fn minimum_phase_switches_detectors_and_retires_bands() {
+    let live = patch(
+        r#"
+        param size:Choice=Short {Short=64,Long=4096};
+        spectral tame size overlap 16 {
+            bellGain = select(bin == 1, -12dB, 0dB);
+            bellHz = 750Hz;
+        }
+        process { output = input |> tame; }
+    "#,
+    );
+    let moving = patch(
+        r#"
+        param start: Hz = 220Hz in 10Hz..16000Hz;
+        param depth: dB = -10dB in -48dB..12dB;
+        spectral 512 {
+            bellHz = start + bin * 150Hz;
+            bellQ = 8;
+            bellGain = select(bin < 32 && channel == 0, depth, 0dB);
+        }
+    "#,
+    );
+    check_native(
+        [("live", live), ("moving", moving)],
+        r#"
+#include <cassert>
+int main(){
+    live::Kernel k;
+    k.prepare(48000);
+    assert(k.latencyAt(48000)==0);
+    // A cold incoming detector would let the tone through during a switch.
+    for(int i=0;i<40000;++i) {
+        const float dry=float(0.25*std::sin(i*6.283185307179586/64));
+        float x=dry;
+        const float window=(i/8000)%2 ? 4096.f : 64.f;
+        k.process(&x,nullptr,1,&window);
+        if (i>2000) assert(std::abs(x-0.25118864f*dry)<1e-4f);
+    }
+    assert(!k.faults);
+    moving::Kernel m;
+    m.prepare(48000);
+    bool changed=false;
+    for(int block=0;block<400;++block) {
+        float l[37],r[37];
+        const float settings[]={block%9<4 ? 500.f : 12000.f,block>=380 ? 0.f : -10.f};
+        for(int i=0;i<37;++i) l[i]=r[i]=float(0.25*std::sin((block*37+i)*0.065));
+        m.process(l,r,37,settings);
+        for(int i=0;i<37;++i) {
+            assert(std::abs(l[i])<1);
+            assert(r[i]==float(0.25*std::sin((block*37+i)*0.065)));
+            changed |= l[i]!=r[i];
+            if(block>=390) assert(l[i]==r[i]);
+        }
+    }
+    assert(changed && !m.faults);
+}"#,
+    );
+}
+
+#[test]
+fn mapping_contract_rejects_unreachable_values() {
+    let source = |decl: &str| {
+        patch(&format!(
+            "param p: Float = {decl}; process {{ output = input*p; }}"
+        ))
+    };
+    rejects(&source("1 in 0..2 log"), "PARAM_LOG");
+    rejects(&source("1 in 0..2 step 0.3"), "PARAM_STEP");
+    rejects(&source("0.3 in 0..1 step 0.5"), "PARAM_STEP");
+    rejects(&source("0 in 0..1 version 0"), "PARAM_VERSION");
+    let c = compile_str(&source("1 in 0.1..10 log version 3")).unwrap();
+    assert!(c.params[0].mapping.logarithmic);
+    assert_eq!(c.params[0].mapping.version, 3);
+}
+
+#[test]
+fn octave_up_rejects_aliases_forward_and_reverse() {
+    check_native(
+        [
+            ("up", process("output = sampleAt(phasor(2Hz)*1000ms);")),
+            (
+                "back",
+                process("output = sampleAt(1000ms - phasor(2Hz)*1000ms, -2);"),
+            ),
+        ],
+        r#"
+#include <cassert>
+template<class K>
+void exercise() {
+    float source[48000], mono[8192];
+    for (int hz : {1000,15000}) {
+        K k;
+        k.prepare(48000);
+        for (int i=0;i<48000;++i) source[i]=float(std::sin(6.283185307179586*hz*i/48000));
+        k.setSample(source,nullptr,48000,48000);
+        std::fill_n(mono,8192,0.f);
+        k.process(mono,nullptr,8192,nullptr);
+        double power=0;
+        for (int i=128;i<8192;++i) power+=double(mono[i])*mono[i];
+        power/=8192-128;
+        if (hz==1000) assert(std::abs(power-0.5)<0.001);
+        else assert(power<1e-8);
+        assert(!k.faults);
+    }
+}
+int main(){ exercise<up::Kernel>(); exercise<back::Kernel>(); }
+"#,
+    );
+}
+
+#[test]
+fn midi_output_reserves_note_offs_even_when_controllers_flood_the_queue() {
+    check_native(
+        [(
+            "midi",
+            process("sendNote(2, 60, midiVelocity(0)); sendCC(2, 74, midiSlide(0)); output=input;"),
+        )],
+        r#"
+    #include <cassert>
+    int main() {
+        midi::Kernel::MidiOutput bus;
+        bus.begin();
+        bus.send(0,0,true,2,60,1);
+        for (int i=0;i<600;++i) bus.send(i,1,false,2,74,i%2);
+        assert(bus.count==512 && bus.dropped>0);
+        bus.send(611,0,true,2,60,0);
+        assert(bus.count==513 && bus.events[512].frame==611 && bus.events[512].data[0]==0x81);
+        bus.begin();
+        bus.send(0,0,true,5,65,1);
+        bus.begin();
+        bus.release();
+        assert(bus.count==1 && bus.events[0].data[0]==0x84 && bus.events[0].data[1]==65);
+    }
+    "#,
     );
 }

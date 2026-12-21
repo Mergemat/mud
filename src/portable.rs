@@ -40,7 +40,7 @@ pub fn export(c: &Compiled, out: &Path, vendor: &str) -> Result<Value> {
     fs::write(
         generated.join("metadata.json"),
         serde_json::to_vec_pretty(&json!({
-            "name":c.name,"code":c.code,"vendor":vendor,"plugin_version":crate::project::version(c)?,"kind":crate::project::product(c)?.0,"midi":c.midi,"editor_kind":"native",
+            "name":c.name,"code":c.code,"vendor":vendor,"plugin_version":crate::project::version(c)?,"kind":crate::project::product(c)?.0,"midi":c.midi,"midi_output":c.midi_output,"editor_kind":"native",
             "shader":vulkan
         }))?,
     )?;
@@ -66,6 +66,7 @@ pub fn build(
     out: &Path,
     vendor: &str,
     cross: Option<(crate::desktop::Target, &Path)>,
+    formats: crate::desktop::Formats,
 ) -> Result<Value> {
     check(c)?;
     fs::create_dir_all(out)?;
@@ -123,7 +124,8 @@ pub fn build(
             .arg(file)
             .arg(format!("-DMUD_TARGET={}", target.name()));
     }
-    cmd.arg("-S")
+    cmd.args(formats.configure()?)
+        .arg("-S")
         .arg(src.join("host/portable"))
         .arg("-B")
         .arg(&build)
@@ -135,22 +137,34 @@ pub fn build(
         ));
     product::command_output(&mut cmd)
         .context("install CMake and JUCE 8 or set MUD_JUCE to its source checkout")?;
-    product::command_output(cmake()?.arg("--build").arg(&build).args([
+    let mut compile = cmake()?;
+    compile.arg("--build").arg(&build).args([
         "--config",
         "Release",
         "--target",
         "MUDProduct_VST3",
         "MUDProduct_Standalone",
-    ]))?;
+    ]);
+    for (_, kind) in formats.extra() {
+        compile.arg(format!("MUDProduct_{kind}"));
+    }
+    product::command_output(&mut compile)?;
     let windows = cross.map_or(cfg!(windows), |(target, _)| {
         target == crate::desktop::Target::WindowsX64
     });
-    let files = products(c, &build, windows);
+    let primary = products(c, &build, windows);
+    let mut files = primary.to_vec();
+    for (ext, kind) in formats.extra() {
+        files.push(build.join(format!(
+            "MUDProduct_artefacts/Release/{kind}/{}.{ext}",
+            c.name
+        )));
+    }
     ensure!(
         files.iter().all(|p| p.exists()),
-        "CMake did not produce both requested products"
+        "CMake did not produce all requested products"
     );
-    let record = fingerprint(&src, &files)?;
+    let record = fingerprint(&src, &primary)?;
     crate::audio::write_file(&folder.join("build.json"), serde_json::to_vec(&record)?)?;
     Ok(json!({"name":c.name,"products":files}))
 }

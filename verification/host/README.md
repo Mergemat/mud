@@ -84,3 +84,22 @@ A parameterless AU can omit the host's proxy bypass parameter. The probe
 sets and reads the native AU bypass property directly. Transparency alone
 could hide a broken toggle. See [Trace](../trace/README.md) for the
 separate live editor checks.
+
+## Automation, bus and sample regression tests
+
+Run these macOS checks from the repo root with a freshly built CLI. They open local products without installing them. The media test writes a 48 MB mono WAV in a disposable directory.
+
+```sh
+set -eu
+qa=$(mktemp -d)
+for name in Curves Wide Stems; do
+    target/debug/mud build "verification/host/$name.mud" --out "$qa/plugins"
+done
+target/debug/mud emit verification/host/Media.mud --out "$qa/media"
+cmake -S verification/host -B "$qa/build" -G Ninja -DJUCE_DIR="$PWD/.tools/JUCE" -DMUD_MEDIA_DIR="$qa/media"
+cmake --build "$qa/build" --target mud-vst3-automation mud-au-automation mud-surround-qa mud-media-qa
+"$qa/build/mud-vst3-automation" "$qa/plugins/Curves.vst3"
+"$qa/build/mud-au-automation" "$qa/plugins/Curves.component/Contents/MacOS/Curves"
+"$qa/build/mud-surround-qa" "$qa/plugins/Wide.vst3" "$qa/plugins/Stems.vst3"
+"$qa/build/mud-media-qa" "$(mktemp -d "$qa/audio.XXXXXX")"
+```

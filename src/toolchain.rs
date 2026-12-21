@@ -235,3 +235,45 @@ pub(crate) fn tree(path: &Path) -> Result<String> {
     walk(path, &mut h)?;
     Ok(h.finalize().to_hex().to_string())
 }
+
+// A recursive checkout pinned at cacbc07. Use the same verified archive
+// installer as JUCE, staging all three parts before exposing them to CMake.
+pub fn clap_extensions() -> Result<PathBuf> {
+    let root = std::path::absolute(sdk::toolchain()?)?;
+    fs::create_dir_all(&root)?;
+    let dest = root.join("clap-juce-cacbc07");
+    let _lock = lock(&root.join("clap-juce-cacbc07.lock"))?;
+    if !dest.try_exists()? {
+        let stage = tempfile::tempdir_in(&root)?;
+        let top = Archive {
+            name: "extensions",
+            url: "https://codeload.github.com/free-audio/clap-juce-extensions/tar.gz/cacbc07d54a86f35c2c4430ab37cdb57b6b746da",
+            digest: "ab7242138944255c96a0899b12b435cf930f9c9727cb82acf4d56db3eb9812d1",
+            entry: "CMakeLists.txt",
+        }.install(stage.path())?;
+        let tree = top.parent().unwrap();
+        for lib in [
+            Archive {
+                name: "clap",
+                url: "https://codeload.github.com/free-audio/clap/tar.gz/195b42a004144fab0b3cf95e9c067187d15365b7",
+                digest: "30f68830ee462dbe86acf0cdb57743cfb9539c6f1fa0d3e2275aa1b06b179cca",
+                entry: "CMakeLists.txt",
+            },
+            Archive {
+                name: "clap-helpers",
+                url: "https://codeload.github.com/free-audio/clap-helpers/tar.gz/a380c978f429103e08afc1d17e9efbf3e3c96ee2",
+                digest: "e902dd65e6b3996c656ece9dfb09e57d7cc28b118ba482cbdf61a1dbdf27abbf",
+                entry: "CMakeLists.txt",
+            },
+        ] {
+            lib.install(stage.path())?;
+            let path = tree.join("clap-libs").join(lib.name);
+            if path.exists() {
+                fs::remove_dir(&path)?;
+            }
+            fs::rename(stage.path().join(lib.name), path)?;
+        }
+        fs::rename(tree, &dest)?;
+    }
+    Ok(dest)
+}

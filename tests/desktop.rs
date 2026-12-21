@@ -217,3 +217,32 @@ fn plugin_version_is_shared_by_native_metadata_and_portable_products() {
         assert!(!run(&["check", "Sound.mud"]).status.success());
     }
 }
+
+#[test]
+fn development_identifier_and_optional_formats_are_discoverable() {
+    let dir = tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mud"))
+            .current_dir(dir.path())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let doctor: serde_json::Value =
+        serde_json::from_slice(&run(&["doctor", "--json"]).stdout).unwrap();
+    assert_eq!(doctor["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(doctor["build"], env!("MUD_BUILD_VERSION"));
+    assert_eq!(doctor["revision"], env!("MUD_REVISION"));
+    assert_eq!(doctor["optional_formats"][0], "CLAP");
+    assert!(
+        String::from_utf8_lossy(&run(&["--version"]).stdout).contains(env!("MUD_BUILD_VERSION"))
+    );
+    fs::write(
+        dir.path().join("Sound.mud"),
+        "plugin Echo \"Eh42\" { process { output=input; } }",
+    )
+    .unwrap();
+    let bad = run(&["build", "Sound.mud", "--target", "linux-x64", "--aax"]);
+    assert!(!bad.status.success());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("AAX requires"));
+}

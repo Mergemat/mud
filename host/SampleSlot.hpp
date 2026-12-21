@@ -1,5 +1,6 @@
 #pragma once
 #include <juce_audio_formats/juce_audio_formats.h>
+#include "SampleStream.hpp"
 
 namespace mud::host {
 // One immutable stereo sample per processor. Only the publisher owns clips.
@@ -38,6 +39,7 @@ private:
         std::shared_ptr<const Preview> preview;
         juce::AudioBuffer<float> pcm;
         double rate{};
+        std::unique_ptr<SampleStream> stream;
     };
     std::unique_ptr<Clip> owned;
     std::vector<std::unique_ptr<Clip>> retired;
@@ -58,9 +60,28 @@ private:
         std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(f));
         if (!reader || reader->numChannels < 1 || reader->numChannels > 2 ||
             !(reader->sampleRate >= 8000 && reader->sampleRate <= 192000) ||
-            reader->lengthInSamples <= 0 || reader->lengthInSamples > 24000000) return {};
+            reader->lengthInSamples <= 0 || reader->lengthInSamples > 2147483647) return {};
         auto clip = std::make_unique<Clip>();
         clip->rate = reader->sampleRate;
+        if (reader->lengthInSamples>24000000) {
+            // Sample the waveform for navigation without loading the whole
+            // source. All reads happen before publication on the loader.
+            auto preview=std::make_shared<Preview>();
+            preview->duration=1000.*reader->lengthInSamples/clip->rate;
+            juce::AudioBuffer<float> chunk(2,256);
+            for (int j=0;j<int(Preview::bins);++j) {
+                const auto pos=j*reader->lengthInSamples/juce::int64(Preview::bins);
+                if (!reader->read(&chunk,0,256,pos,true,true)) return {};
+                const auto range=chunk.findMinMax(0,0,256);
+                preview->high[j]=range.getEnd();
+                preview->low[j]=range.getStart();
+                preview->rms[j]=chunk.getRMSLevel(0,0,256);
+            }
+            clip->preview=std::move(preview);
+            clip->stream=std::make_unique<SampleStream>(std::move(reader));
+            if (!clip->stream->start()) return {};
+            return clip;
+        }
         auto& pcm = clip->pcm;
         pcm.setSize(2, int(reader->lengthInSamples));
         if (!reader->read(&pcm, 0, pcm.getNumSamples(), 0, true, true)) return {};
@@ -76,7 +97,7 @@ private:
         { const juce::ScopedLock l(lock); if (id != revision) return; }
         std::unique_ptr<Clip> next;
         try { if (file.isNotEmpty()) next = decode(file); }
-        catch (const std::bad_alloc&) {}
+        catch (const std::exception&) {}
         const juce::ScopedLock l(lock);
         if (id != revision) return;
         const auto name = file.fromLastOccurrenceOf(juce::File::getSeparatorString(),false,false);
@@ -121,9 +142,20 @@ public:
     }
     struct Block {
         SampleSlot& owner;
-        Block(SampleSlot& slot,Kernel& kernel) noexcept : owner(slot) {
+        Block(SampleSlot& slot,Kernel& kernel,bool offline) noexcept : owner(slot) {
             ++owner.readers;
             if (const auto* clip=owner.active.load()) {
+                if (auto* stream=clip->stream.get()) {
+                    stream->offline=offline;
+                    Kernel::SampleStream source{stream,SampleStream::acquire,SampleStream::release};
+                    if (!offline) {
+                        source.base[0]=stream->lowBand(0);
+                        source.base[1]=stream->lowBand(1);
+                        source.stride=stream->decimation();
+                    }
+                    kernel.setStream(source,stream->frames,clip->rate);
+                    return;
+                }
                 const auto& data=clip->pcm;
                 kernel.setSample(data.getReadPointer(0),data.getReadPointer(1),data.getNumSamples(),clip->rate);
             } else kernel.setSample(nullptr,nullptr,0,0);

@@ -6,7 +6,7 @@ use std::{fs, path::Path, process::Command};
 #[test]
 fn only_proven_symmetric_masks_are_shared() {
     let lumen = compile(Path::new("tests/plugins/Lumen.mud")).unwrap();
-    assert!(lumen.header.contains("forwardMask(Stereo)"));
+    assert!(lumen.header.contains("void forwardMask("));
     let patch = r#"plugin Link "Lnks" {
         state s = 0;
         fn peak(k: Float) -> Float { return max(binMag(k), otherBinMag(k)); }
@@ -21,7 +21,7 @@ fn only_proven_symmetric_masks_are_shared() {
         compile_str(src)
             .unwrap()
             .header
-            .contains("forwardMask(Stereo)")
+            .contains("void forwardMask(")
     };
     assert!(linked(patch));
     for (before, after) in [
@@ -119,20 +119,21 @@ static void test() {
         };
         // Two invalid index reads, one state and one mask fault per lane.
         // A spread hop follows the layout at capture, even during mono slices.
-        run(32, true, 0); run(8, false, 0);
+        const int scale=rate==192000 ? 4 : 1;
+        run(32*scale, true, 0); run(8*scale, false, 0);
         CHECK(candidate.faults == 8);
-        run(24, false, 0); run(8, true, 0);
+        run(24*scale, false, 0); run(8*scale, true, 0);
         CHECK(candidate.faults == 12);
         for (int stress : {0, 1, 2, 3, 4, 5}) {
             reset();
-            run(35, true, 5);
+            run(35*scale, true, 5);
             reset(); // A spread hop is pending.
-            run(257, true, stress);
+            for (int j=0;j<scale;++j) run(257, true, stress);
             if (stress == 3) CHECK(candidate.faults > 8 * 8);
             for (int n : {1, 7, 31, 32, 33, 129, 513}) run(n, true, 5);
             // A mono hop advances only the left state. Afterwards the two
             // histories must stay independent despite symmetric input reads.
-            run(32, false, 5);
+            run(32*scale, false, 5);
             for (int n : {64, 3, 129, 513}) run(n, true, 5);
         }
     }
@@ -196,7 +197,7 @@ fn generated_kernels_match_separate_channels_bit_for_bit() {
         ] {
             let header = compile_str(&source).unwrap().header;
             assert_eq!(
-                header.contains("forwardMask(Stereo)"),
+                header.contains("void forwardMask("),
                 matches!(name, "Linked" | "Shared")
             );
             let file = format!("{name}{suffix}.hpp");

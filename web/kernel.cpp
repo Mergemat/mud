@@ -15,17 +15,18 @@ void operator delete(void* p, std::size_t) noexcept { std::free(p); }
 
 namespace {
 [[clang::no_destroy]] mud::Kernel kernel;
+int latency = mud::Kernel::latencySamples;
 constexpr int capacity = 2048;
 float left[capacity], right[capacity];
 float parameters[MUD_PARAMS ? MUD_PARAMS : 1];
 }
 
 #define EXPORT(name) extern "C" __attribute__((export_name(#name)))
-EXPORT(prepare) void prepare(double rate) { kernel.prepare(rate); }
+EXPORT(prepare) void prepare(double rate) { kernel.prepare(rate); latency = mud::Kernel::latencyAt(rate); }
 EXPORT(setTempo) void setTempo(double bpm) { kernel.setTempo(bpm, bpm > 0); }
 EXPORT(reset) void reset() { kernel.reset(); }
 EXPORT(blockSize) int blockSize() { return capacity; }
-EXPORT(latencySamples) int latencySamples() { return mud::Kernel::latencySamples; }
+EXPORT(latencySamples) int latencySamples() { return latency; }
 EXPORT(left) float* leftBuffer() { return left; }
 EXPORT(right) float* rightBuffer() { return right; }
 #ifdef MUD_OFFLINE_QUALITY

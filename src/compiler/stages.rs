@@ -91,6 +91,7 @@ pub(super) fn lower_stage(
             code: ast.code.clone(),
             decls,
             tail_seconds: None,
+            latency: None,
             analysis: vec![],
             scripts: vec![],
             view: None,
@@ -117,11 +118,12 @@ pub(super) fn plan(p: &mut Program, at: &Span) -> Result<()> {
     // Track the incoming path separately from the intentional delay time.
     let mut buffers = vec![Some(0); p.buffers.len()];
     let mut output = None;
+    let mut stems = Vec::new();
     let mut delay_storage = 0usize;
     let mut work = p.work;
     for mut inst in body {
         let arrival = |v: &Value| match v.slot {
-            Slot::Input | Slot::Other | Slot::Side(_) => Some(0),
+            Slot::Input | Slot::Other | Slot::Side(..) => Some(0),
             Slot::Temp(i) => latency[i],
             Slot::State(i) => cells[i],
             Slot::Output => output,
@@ -164,7 +166,9 @@ pub(super) fn plan(p: &mut Program, at: &Span) -> Result<()> {
                             *v = aligned;
                         }
                     });
-                    if delay_storage > 1_048_576 || work + p.align.len() > 65536 {
+                    if delay_storage * p.expansion_limit() > 1_048_576
+                        || work + p.align.len() > 65536
+                    {
                         return Err(at.error(
                             "WORK_LIMIT",
                             "too many parallel paths to align. Share the result of a mix with let",
@@ -174,6 +178,7 @@ pub(super) fn plan(p: &mut Program, at: &Span) -> Result<()> {
                 latency[index] = time;
             }
             Inst::Output(v) => output = arrival(v),
+            Inst::Observe(i, v) if p.stems.contains(i) => stems.push((*i, arrival(v))),
             Inst::State(i, v) => cells[*i] = arrival(v),
             Inst::Write(i, v) => buffers[*i] = arrival(v),
             _ => {}
@@ -182,5 +187,16 @@ pub(super) fn plan(p: &mut Program, at: &Span) -> Result<()> {
     }
     p.work = work;
     p.path_latency = output.unwrap_or(0);
+    for (index, delay) in stems {
+        if delay.unwrap_or(0) != p.path_latency {
+            return Err(at.error(
+                "ROUTING",
+                format!(
+                    "stem '{}' and the main output must have the same spectral latency",
+                    p.observations[index]
+                ),
+            ));
+        }
+    }
     Ok(())
 }

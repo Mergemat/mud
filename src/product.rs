@@ -251,6 +251,9 @@ struct Parameter {
     float minimum, maximum, initial, smoothMs;
     const Option* choices;
     int count;
+    float step;
+    bool logarithmic;
+    int version;
     int index(float v) const noexcept {
         for (int i = 1; i < count; ++i)
             if (double(v) < (double(choices[i-1].value) + choices[i].value) * 0.5) return i-1;
@@ -284,6 +287,8 @@ struct Parameter {
         crate::project::Kind::Instrument | crate::project::Kind::Generator
     ) {
         code.push_str("#define MUD_OUTPUT_ONLY 1\n");
+    } else if c.independent_channels {
+        code.push_str("#define MUD_SURROUND 1\n");
     }
     for (i, p) in c
         .params
@@ -298,7 +303,15 @@ struct Parameter {
         writeln!(code, "}};")?;
     }
     if c.sidechain {
-        code.push_str("#define MUD_SIDECHAIN 1\n");
+        writeln!(code, "#define MUD_SIDECHAIN {}", c.sidechains)?;
+    }
+    if !c.stems.is_empty() {
+        writeln!(code, "#define MUD_STEMS {}", c.stems.len())?;
+        writeln!(code, "inline constexpr const char* stemNames[] = {{")?;
+        for name in &c.stems {
+            writeln!(code, "    \"{name}\",")?;
+        }
+        writeln!(code, "}};")?;
     }
     if c.midi {
         code.push_str("#define MUD_MIDI 1\n");
@@ -316,7 +329,7 @@ struct Parameter {
         };
         writeln!(
             code,
-            "  {{\"{}\",\"{}\",\"{}\",{:?}f,{:?}f,{:?}f,{:?}f,{options},{}}},",
+            "  {{\"{}\",\"{}\",\"{}\",{:?}f,{:?}f,{:?}f,{:?}f,{options},{},{:?}f,{},{}}},",
             p.id,
             p.label.as_deref().unwrap_or(&p.id),
             p.unit,
@@ -324,7 +337,10 @@ struct Parameter {
             p.max,
             p.default,
             p.smooth_ms,
-            p.choices.len()
+            p.choices.len(),
+            p.mapping.step,
+            p.mapping.logarithmic,
+            p.mapping.version
         )?;
     }
     writeln!(
@@ -423,14 +439,24 @@ pub fn assemble(c: &Compiled, dir: &Path, vendor: &str, portable: bool) -> Resul
     Ok(())
 }
 
-pub fn build(c: &Compiled, out: &Path, vendor: &str, universal: bool) -> Result<Value> {
+pub fn build(
+    c: &Compiled,
+    out: &Path,
+    vendor: &str,
+    universal: bool,
+    formats: crate::desktop::Formats,
+) -> Result<Value> {
     let now = Instant::now();
     fs::create_dir_all(out)?;
     let out = out.canonicalize()?;
     let gen_dir = tempfile::tempdir()?;
     emit(c, gen_dir.path(), vendor)?;
-    crate::package::build(gen_dir.path(), &c.name, &c.code, &out, universal)?;
-    let products = ["vst3", "component", "app"].map(|ext| out.join(format!("{}.{ext}", c.name)));
+    crate::package::build(gen_dir.path(), &c.name, &c.code, &out, universal, formats)?;
+    let products = ["vst3", "component", "app"]
+        .into_iter()
+        .chain(formats.extra().map(|(ext, _)| ext))
+        .map(|ext| out.join(format!("{}.{ext}", c.name)))
+        .collect::<Vec<_>>();
     for p in &products {
         ensure!(
             p.join("Contents/MacOS").join(&c.name).is_file(),
@@ -796,7 +822,7 @@ fn frames(c: &Compiled, sets: &[String], replay: &Replay) -> Result<(Value, f64)
     // the lookahead needed for the last latency-compensated display frame.
     let duration = replay.time.unwrap_or(history.max(1.));
     let mut dry = if let Some(file) = &replay.input {
-        Audio::read_region(file, 0., Some(duration), |_, _| (0, c.latency_samples))?.0
+        Audio::read_region(file, 0., Some(duration), |rate, _| (0, c.timing.at(rate)))?.0
     } else {
         demo_loop()?
     };
@@ -806,8 +832,8 @@ fn frames(c: &Compiled, sets: &[String], replay: &Replay) -> Result<(Value, f64)
         "snapshot time lies past the audio"
     );
     let end = requested.min(dry.frames());
-    dry.left.truncate(end + c.latency_samples);
-    dry.right.truncate(end + c.latency_samples);
+    dry.left.truncate(end + c.timing.at(dry.rate));
+    dry.right.truncate(end + c.timing.at(dry.rate));
     let mut wet = dry.clone();
     let engine = crate::Engine::load(c)?;
     let mut k = engine.prepare(wet.rate)?;
@@ -826,7 +852,7 @@ fn frames(c: &Compiled, sets: &[String], replay: &Replay) -> Result<(Value, f64)
             timing: Timing::AlignedUntil(end),
             ..Default::default()
         },
-        None,
+        vec![],
         &stops,
         &mut taps,
     )?;
@@ -1009,24 +1035,26 @@ pub fn validate(c: &Compiled, settings: &Validation, vendor: &str) -> Result<Val
         measure(signal.clone(), &offline_reference, &changes)?;
     }
     let sample_check = settings.editor && c.scene.is_some() && c.sample;
-    let ports = web.is_none() && (c.sidechain || c.midi || sample_check);
+    let ports = web.is_none() && (c.sidechain || c.midi || c.midi_output || sample_check);
     let ports_reference = dir.join("ports.wav");
     if ports {
-        let events = &[
-            (4115, crate::audio::Change::Midi(60, 1.)),
-            (12319, crate::audio::Change::Midi(60, 0.)),
-        ];
+        let events = crate::audio::performance::phrase(signal.frames());
         let mut routed = signal.clone();
-        let side = c.sidechain.then(|| Audio {
-            rate: signal.rate,
-            left: signal.right.clone(),
-            right: signal.left.clone(),
-        });
+        let side: Vec<Audio> = (0..c.sidechains)
+            .map(|bus| {
+                let gain = 1. / (bus + 1) as f32;
+                Audio {
+                    rate: signal.rate,
+                    left: signal.right.iter().map(|x| x * gain).collect(),
+                    right: signal.left.iter().map(|x| x * gain).collect(),
+                }
+            })
+            .collect();
         let pass = || -> Result<_> {
             Ok(Pass {
                 params: crate::audio::settings(c, &[])?,
                 bpm: Some(bpm.unwrap_or(120.)),
-                events: if c.midi { events } else { &[] },
+                events: if c.midi { &events } else { &[] },
                 ..Default::default()
             })
         };
@@ -1039,9 +1067,14 @@ pub fn validate(c: &Compiled, settings: &Validation, vendor: &str) -> Result<Val
             voice.render_with_side(&mut audio, pass()?, side.clone())?;
             audio.write(&dir.join("sample-ref.wav"))?;
         }
-        engine
-            .prepare(signal.rate)?
-            .render_with_side(&mut routed, pass()?, side)?;
+        let mut ports = engine.prepare(signal.rate)?;
+        if c.midi_output {
+            ports.midi_output = Some(Vec::new());
+        }
+        ports.render_with_side(&mut routed, pass()?, side)?;
+        if let Some(messages) = &ports.midi_output {
+            write_file(&dir.join("midi.json"), serde_json::to_vec(messages)?)?;
+        }
         routed.write(&ports_reference)?;
     }
     measure(signal, &reference, &[])?;
