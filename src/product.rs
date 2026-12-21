@@ -988,7 +988,7 @@ pub fn validate(c: &Compiled, settings: &Validation, vendor: &str) -> Result<Val
     let dry = dir.join("in.wav");
     let reference = dir.join("reference.wav");
     signal.write(&dry)?;
-    let engine = crate::Engine::load(c)?;
+    let engine = crate::Engine::load_for_slice(c, settings.arch.as_deref())?;
     let mut k = engine.prepare(signal.rate)?;
     let mut measure =
         |mut audio: Audio, path: &Path, events: &[crate::audio::Event]| -> Result<()> {

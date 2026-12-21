@@ -105,14 +105,33 @@ MUD_API void w_process(mud::Kernel* k, float* l, float* r, int n, const float* p
 }
 }
 "#;
-const FLAGS: &[&str] = &[
-    "-std=c++17",
-    "-O3",
-    "-DNDEBUG",
-    "-fno-math-errno",
-    "-fno-trapping-math",
-    "-ffp-contract=on",
-];
+// Universal Mac builds target baseline x86_64 without fused multiply-add.
+// Match its rounding when the reference is compiled on an ARM machine.
+fn clang_flags(slice: Option<&str>) -> [&'static str; 6] {
+    [
+        "-std=c++17",
+        "-O3",
+        "-DNDEBUG",
+        "-fno-math-errno",
+        "-fno-trapping-math",
+        if slice == Some("x86_64") {
+            "-ffp-contract=off"
+        } else {
+            "-ffp-contract=on"
+        },
+    ]
+}
+
+#[test]
+fn intel_reference_has_a_distinct_kernel_cache_key() {
+    assert_eq!(clang_flags(None), clang_flags(Some("arm64")));
+    assert_ne!(
+        clang_flags(None).join(" "),
+        clang_flags(Some("x86_64")).join(" ")
+    );
+    assert!(clang_flags(Some("x86_64")).contains(&"-ffp-contract=off"));
+}
+
 type Raw = *mut c_void;
 type Render = unsafe extern "C" fn(
     Raw,
@@ -222,6 +241,10 @@ fn toolchain(cmd: &Command) -> &'static str {
 
 impl Engine {
     pub fn load(program: &Compiled) -> Result<Self> {
+        Self::load_for_slice(program, None)
+    }
+
+    pub fn load_for_slice(program: &Compiled, slice: Option<&str>) -> Result<Self> {
         let start = Instant::now();
         let mut key = blake3::Hasher::new();
         let kernel = crate::project::kernel(program)?;
@@ -239,7 +262,7 @@ impl Engine {
                 "/LD",
             ]
         } else {
-            FLAGS
+            &clang_flags(slice)
         };
         for v in [toolchain(&cmd), &flags.join(" "), SHIM, &kernel] {
             key.update(v.as_bytes()).update(&[0]);
