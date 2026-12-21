@@ -17,7 +17,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
 EVIDENCE = ROOT / "out/validation"
-PRODUCTS = {"Parallax": "Wprx", "Lumen": "Wlum", "Ember": "Wemb", "Pulse": "Wpls", "Trace": "Wtrc"}
+PRODUCTS = {"Parallax": "Wprx", "BandCut": "Wbct", "Ember": "Wemb", "Pulse": "Wpls", "Trace": "Wtrc"}
 RATES = [44100, 48000, 96000, 192000]
 BLOCKS = [1, 16, 32, 64, 128, 239, 512, 1024]
 FORMATS = {"vst3": "vst3", "au": "component", "standalone": "app"}
@@ -68,7 +68,7 @@ def record(mud, name, code, refresh):
     run("emit.txt", mud, "emit", source, "--out", DIST / (name + "-source"))
     run("audition.txt", mud, "audition", source, *clock, "--out", audition)
     cli("preview", "listen", audition / "clip.wav", "--preview", "--out", audition / "preview.wav")
-    if name in ("Parallax", "Lumen"):
+    if name in ("Parallax", "BandCut"):
         run("bridge.json", ROOT / "host/check-bridge.sh", name, code, out / "native.png")
     run("host-current.json", ROOT / "verification/host/run.py", "--local-au", "--plugin", name, "--mud", mud)
     run("pluginval-vst3.log", ROOT / ".tools/validator/pluginval.app/Contents/MacOS/pluginval",
@@ -165,7 +165,7 @@ def audit(name, code, cli_hash):
                           pluginval=True, editor=editor)
     checks = [parity(root / file, mode, hashes, meta["kernel_hash"], cli_hash)
               for file, mode in (("host-current.json", "process-local"), ("host.json", "registered"))]
-    if name in ("Parallax", "Lumen"):
+    if name in ("Parallax", "BandCut"):
         bridge = passed(root / "bridge.json")
         require(not bridge["cpp_allocations"], name)
         hosts["bridge"] = bridge
@@ -184,7 +184,7 @@ def release(args):
     exe = Path(shutil.which(args.mud)).resolve()
     cli_hash = digest(exe)
     target = ROOT / "target/release/mud"
-    require(cli_hash == digest(target), "Install this release with target/release/mud self-install --prefix ~/.local")
+    require(cli_hash == digest(target), "Install this release with target/release/mud self-install")
     rows = {}
     for name, code in PRODUCTS.items():
         if args.record and (not args.only or name in args.only):

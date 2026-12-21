@@ -56,7 +56,7 @@ nonzero and gives the location of the largest discrepancy.
   the file ends. The time-domain reference samples both controls on each
   frame's last sample and convolves those gains with the normalized window product. Blocks
   of 1 and 997 samples must produce identical samples.
-- **Lumen.** A half-second, integer-cycle projection measures the settled
+- **BandCut.** A half-second, integer-cycle projection measures the settled
   complex gain at 440 Hz, 3.2 kHz and 12 kHz simultaneously. The right focus
   tone is about 63 dB quieter and in quadrature. Both channels should lose
   about 9 dB at 3.2 kHz and preserve the other tones. Removing the loud left
@@ -72,11 +72,11 @@ nonzero and gives the location of the largest discrepancy.
 | Nonlinear complex resynthesis | 1 × 10⁻⁶ FS |
 | Reference endpoint check in float64 | 2 × 10⁻¹⁴ FS |
 | Block partition differences | 0 |
-| Lumen focus gain relative to −9 dB | 0.1 dB |
-| Lumen retained tones relative to unity | 0.01 dB |
-| Lumen settled phase change | 0.05° |
-| Lumen quiet tone relative to unity | 0.3 dB |
+| BandCut focus gain relative to −9 dB | 0.1 dB |
+| BandCut retained tones relative to unity | 0.01 dB |
+| BandCut settled phase change | 0.05° |
+| BandCut quiet tone relative to unity | 0.3 dB |
 
 FS is full-scale sample amplitude. The sample tolerances allow float32 FFT and
-overlap rounding. Lumen's gain varies slightly with the location of the tone
+overlap rounding. BandCut's gain varies slightly with the location of the tone
 between FFT bins. The quiet-tone check allows a small response from the soft gate.

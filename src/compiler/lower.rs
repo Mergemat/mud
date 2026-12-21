@@ -93,36 +93,8 @@ fn symbol(name: &Name, kind: &str, ty: &str, deps: &BTreeSet<String>) -> serde_j
         "end_column":span.column+span.end-span.start,"byte_start":span.start,"byte_end":span.end,"deps":deps})
 }
 fn builtin(s: &str) -> Option<(&'static str, usize)> {
-    const OPS: &[(&str, usize)] = &[
-        ("sin", 1),
-        ("cos", 1),
-        ("tan", 1),
-        ("atan", 1),
-        ("atan2", 2),
-        ("exp", 1),
-        ("exp2", 1),
-        ("sqrt", 1),
-        ("tanh", 1),
-        ("abs", 1),
-        ("min", 2),
-        ("max", 2),
-        ("clamp", 3),
-        ("lerp", 3),
-        ("pow", 2),
-        ("floor", 1),
-        ("ceil", 1),
-        ("round", 1),
-        ("fract", 1),
-        ("log", 1),
-        ("log2", 1),
-        ("log10", 1),
-        ("select", 3),
-        ("gain", 1),
-        ("phasor", 1),
-        ("read", 2),
-        ("write", 2),
-    ];
-    OPS.iter().copied().find(|(op, _)| *op == s)
+    let entry = crate::language::lookup(s)?;
+    (entry.family == "builtin").then_some((entry.name, entry.parameters.len()))
 }
 
 /// JUCE's current AU and VST3 adapters use String::hashCode with the sign
@@ -540,7 +512,7 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
                         .error("WORK_LIMIT", "at most 16 named spectral stages"));
                 }
                 let idx = stages.len();
-                stages.push((name, window, body));
+                stages.push((name, window, body, super::stages::dependencies(ast, body)));
                 (Binding::Stage(idx), "spectral", "Float")
             }
             Decl::Function {
@@ -570,7 +542,12 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
     }
     for (index, (name, args, body)) in functions.iter().enumerate() {
         let mut context = Body::new(&globals, &program.functions, true);
-        context.spectral = spectral;
+        // A named stage imports its helpers transitively. Check those helpers
+        // in bin scope here too, even when the entry point is a sample loop.
+        context.spectral = spectral
+            || stages
+                .iter()
+                .any(|(_, _, _, used)| used.contains(name.text.as_str()));
         for (i, (arg, ty)) in args.iter().enumerate() {
             ensure_free(&context.locals, arg, true)?;
             context.locals.insert(
@@ -654,7 +631,7 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
             .iter_mut()
             .find(|row| row["name"] == name.text)
             .unwrap();
-        let uses_bins = spectral
+        let uses_bins = context.spectral
             && deps
                 .iter()
                 .any(|n| bin_variable(n).is_some() || bin_function(n).is_some() || n == "channel");
@@ -693,7 +670,7 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
         program.functions[index].reads_other = reads_other;
         program.functions[index].body = ops;
     }
-    if spectral || program.functions.iter().any(|f| f.stateful) {
+    if program.functions.iter().any(|f| f.uses_bins || f.stateful) {
         // Function declarations may be out of dependency order. Propagate
         // bin scope and channel access to callers before lowering the block.
         let mut users = vec![Vec::new(); program.functions.len()];
@@ -726,6 +703,16 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
                     active.push(user);
                 }
             }
+        }
+    }
+    for (row, f) in program
+        .symbols
+        .iter_mut()
+        .filter(|s| s["kind"] == "fn")
+        .zip(&program.functions)
+    {
+        if f.uses_bins {
+            row["uses_bins"] = json!(true);
         }
     }
     let mut context = Body::new(&globals, &program.functions, false);
@@ -903,6 +890,9 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
             let mut row = symbol(name, k, value.ty.label(), &context.deps);
             row["expr_start"] = json!(stmt.expr_start);
             row["expr_end"] = json!(stmt.expr_end);
+            program
+                .symbol_rates
+                .insert(program.symbols.len(), value.rate);
             program.symbols.push(row);
         } else {
             let row = program
@@ -958,6 +948,9 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
         &functions.iter().map(|f| f.0).collect::<Vec<_>>(),
     )?;
     super::instances::expand(&mut program, &ast.name.span)?;
+    if spectral {
+        specialize_bin_reads(&mut program);
+    }
     for inst in &mut program.body {
         if let Inst::Def(_, Op::Infer { model, offset, .. }) = inst {
             *offset = program.hidden;
@@ -970,8 +963,8 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
             }
         }
     }
-    for (name, window, body) in stages {
-        let stage = super::stages::lower_stage(ast, name, window, body)?;
+    for (name, window, body, used) in stages {
+        let stage = super::stages::lower_stage(ast, name, window, body, &used)?;
         let symbol = program
             .symbols
             .iter_mut()
@@ -1021,7 +1014,11 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
             ));
         }
         // Include host-rate expansion, dual windows and optional phase history.
-        memory += (n * 4).min(65536) * (144 + 4 * stage.states.len());
+        let points = (n * 4).min(65536);
+        memory += points * (144 + 4 * stage.states.len());
+        if super::emit::linked_mask(stage) && super::emit::whole_reduction(stage) != 0 {
+            memory += (points / 2 + 1) * size_of::<f32>();
+        }
         for axis in [&config.size, &config.overlap] {
             if let Some(i) = axis.index
                 && let Some(previous) = settings.insert(i, axis.offline)
@@ -1081,6 +1078,57 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
         ));
     }
     Ok(program)
+}
+
+// A shared helper may receive both fractional and whole indices. Specialize
+// an argument only if every call passes a bounded integer. Look through one
+// bin offset, never arbitrary arithmetic, casts, state or user parameters.
+fn specialize_bin_reads(program: &mut Program) {
+    fn whole(index: Slot, body: &[Inst]) -> bool {
+        let bounded = |s| match s {
+            Slot::Spectral("float(k)") => true,
+            Slot::Constant(x) => x.abs() <= 65536. && x.fract() == 0.,
+            _ => false,
+        };
+        match index {
+            Slot::Temp(i) => matches!(&body[i],
+                Inst::Def(_, Op::Binary("+" | "-", a, b, 1.0))
+                    if bounded(a.slot) && bounded(b.slot)),
+            _ => bounded(index),
+        }
+    }
+    let mut args: Vec<_> = program
+        .functions
+        .iter()
+        .map(|f| vec![true; f.args.len()])
+        .collect();
+    for body in std::iter::once(&program.body).chain(program.functions.iter().map(|f| &f.body)) {
+        for inst in body {
+            if let Inst::Def(_, Op::Call(id, values)) = inst {
+                for (flag, value) in args[*id].iter_mut().zip(values) {
+                    *flag &= whole(value.slot, body);
+                }
+            }
+        }
+    }
+    fn mark(body: &mut [Inst], args: &[bool]) {
+        for i in 0..body.len() {
+            let (previous, rest) = body.split_at_mut(i);
+            if let Inst::Def(_, Op::BinRead(_, index, mode)) = &mut rest[0] {
+                let known = match index.slot {
+                    Slot::Argument(arg) => args[arg],
+                    _ => whole(index.slot, previous),
+                };
+                if known {
+                    *mode = BinIndex::Whole;
+                }
+            }
+        }
+    }
+    mark(&mut program.body, &[]);
+    for (f, flags) in program.functions.iter_mut().zip(args) {
+        mark(&mut f.body, &flags);
+    }
 }
 
 /// Acyclic graphs can still expand exponentially. Bound the effective number
@@ -1225,6 +1273,74 @@ impl<'a> Body<'a> {
             Err(at.error("BUFFER", format!("'{name}' is not a delay buffer")))
         }
     }
+    fn unknown(&self, name: &str, at: &Span, call: bool) -> super::Diagnostic {
+        use crate::language;
+        let (code, kind) = if call {
+            ("UNKNOWN_FUNCTION", "function")
+        } else {
+            ("UNKNOWN_NAME", "value")
+        };
+        let context = match (self.spectral, self.pure) {
+            (true, true) => "spectral-fn",
+            (true, false) => "spectral",
+            (false, true) => "fn",
+            (false, false) => "process",
+        };
+        let mut err = at.error(code, format!("unknown {kind} '{name}'"));
+        err.end_column = Some(at.column + at.end.saturating_sub(at.start));
+        if let Some(e) = language::lookup(name) {
+            let hint = if !e.available(context) {
+                err.message = format!("'{name}' is unavailable in {context}");
+                if e.bin_only() {
+                    format!(
+                        "Use {name} inside a spectral block{}. Run mud lang describe {name}.",
+                        if e.available("spectral-fn") {
+                            " or a helper called from one"
+                        } else {
+                            ""
+                        }
+                    )
+                } else {
+                    format!(
+                        "Use {name} in {}. Run mud lang describe {name}.",
+                        e.contexts.join(" or ")
+                    )
+                }
+            } else {
+                format!("Use {}. Example: {}", e.signature, e.example)
+            };
+            return err.advise(hint, None);
+        }
+        let local = self
+            .locals
+            .iter()
+            .chain(self.globals)
+            .filter(|(_, b)| match b {
+                Binding::Value(_) | Binding::Mutable(_) => !call,
+                Binding::Buffer(_) => false,
+                _ => call,
+            })
+            .map(|(k, _)| k.as_str())
+            .filter(|k| !self.pure || self.locals.contains_key(*k) || call);
+        let builtins = language::ENTRIES
+            .values()
+            .filter(|e| {
+                e.available(context)
+                    && if call {
+                        e.callable()
+                    } else {
+                        matches!(e.family, "value" | "bin-value")
+                    }
+            })
+            .map(|e| e.name);
+        if name.len() >= 3
+            && let Some(found) = language::suggestion(name, local.chain(builtins))
+        {
+            let hint = format!("Did you mean '{found}'?");
+            return err.advise(hint, Some(found));
+        }
+        err
+    }
     fn variable(&mut self, name: &str, at: &Span) -> Result<Value> {
         if let Some(Binding::Value(value) | Binding::Mutable(value)) = self.locals.get(name) {
             if !self.pure {
@@ -1240,7 +1356,12 @@ impl<'a> Body<'a> {
                 return Ok(Value {
                     ty,
                     slot: Slot::Spectral(raw),
-                    rate: Rate::Channel,
+                    // The grid is constant for this quality path. Coefficients
+                    // derived from it and controls can run outside the bin loop.
+                    rate: match name {
+                        "resolution" | "hop" | "fftSize" | "hopSamples" => Rate::Block,
+                        _ => Rate::Channel,
+                    },
                 });
             }
             if matches!(name, "input" | "other") {
@@ -1338,7 +1459,7 @@ impl<'a> Body<'a> {
                     ));
                 }
                 Some(_) => return Err(at.error("VALUE", format!("'{name}' is not a scalar value"))),
-                None => return Err(at.error("UNKNOWN_NAME", format!("unknown value '{name}'"))),
+                None => return Err(self.unknown(name, at, false)),
             },
         };
         if self.pure && !(self.spectral && name == "channel") {
@@ -1374,7 +1495,37 @@ impl<'a> Body<'a> {
                 let (ty, scale) = binary(at, op, a.ty, b.ty)?;
                 Ok(self.def(ty, a.rate.max(b.rate), Op::Binary(op, a, b, scale)))
             }
-            ExprKind::Call(name, args) => self.call(name, args, at),
+            ExprKind::Call(name, args) => self.call(name, args, at).map_err(|mut err| {
+                if err.advice.is_none()
+                    && matches!(err.code.as_str(), "UNIT_MISMATCH" | "ARITY")
+                    && !self.globals.get(name).is_some_and(|b| {
+                        matches!(
+                            b,
+                            Binding::Function(_)
+                                | Binding::Stage(_)
+                                | Binding::Model(..)
+                                | Binding::Impulse(_)
+                        )
+                    })
+                    && let Some(entry) = crate::language::lookup(name)
+                {
+                    if let Some(span) = std::iter::once(at)
+                        .chain(args.iter().map(|arg| &arg.span))
+                        .find(|s| {
+                            s.line == err.line
+                                && s.column == err.column
+                                && s.file.as_ref() == err.file
+                        })
+                    {
+                        err.end_column = Some(span.column + span.end.saturating_sub(span.start));
+                    }
+                    err = err.advise(
+                        format!("{}  Example: {}", entry.signature, entry.example),
+                        None,
+                    );
+                }
+                err
+            }),
         }
     }
     fn call(&mut self, name: &str, args: &[Expr], at: &Span) -> Result<Value> {
@@ -1395,7 +1546,11 @@ impl<'a> Body<'a> {
                 let index = self.expr(&args[0])?;
                 expect_type(&args[0].span, Float, index.ty)?;
                 self.deps.insert(name.to_owned());
-                return Ok(self.def(Float, Rate::Channel, Op::BinRead(field, index)));
+                return Ok(self.def(
+                    Float,
+                    Rate::Channel,
+                    Op::BinRead(field, index, BinIndex::Interpolated),
+                ));
             }
             if matches!(name, "read" | "write" | "phasor") {
                 return Err(at.error(
@@ -1589,9 +1744,15 @@ impl<'a> Body<'a> {
         }
         let Some((op, n)) = builtin(name) else {
             let Some(Binding::Function(idx)) = self.globals.get(name).copied() else {
-                return Err(at.error("UNKNOWN_FUNCTION", format!("unknown function '{name}'")));
+                return Err(self.unknown(name, at, true));
             };
             arity(self.functions[idx].args.len())?;
+            if !self.spectral && !self.pure && self.functions[idx].uses_bins {
+                return Err(at.error(
+                    "SPECTRAL",
+                    format!("'{name}' reads bins. Call it inside a spectral block."),
+                ));
+            }
             self.reads_other |= self.functions[idx].reads_other;
             self.deps.insert(name.to_owned());
             let mut values = Vec::with_capacity(args.len());

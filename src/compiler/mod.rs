@@ -17,7 +17,9 @@ mod lower;
 mod model;
 pub use model::ModelInfo;
 mod parser;
+mod schedule;
 mod stages;
+pub use schedule::explain;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Choice {
@@ -83,6 +85,8 @@ pub struct StageInfo {
     pub overlap_param: Option<String>,
     pub latency_samples: usize,
     pub spread: bool,
+    /// The kernel can share a proven symmetric mask across stereo lanes.
+    pub linked_mask: bool,
 }
 
 /// Latency in host frames. Only the spectral part scales with sample rate.
@@ -93,7 +97,7 @@ pub struct Timing {
     max_expansion: usize,
 }
 impl Timing {
-    pub fn at(self, rate: u32) -> usize {
+    pub fn expansion(self, rate: u32) -> usize {
         let scale = if rate > 100000 {
             4
         } else if rate > 50000 {
@@ -101,7 +105,10 @@ impl Timing {
         } else {
             1
         };
-        self.fixed + self.spectral * scale.min(self.max_expansion)
+        scale.min(self.max_expansion)
+    }
+    pub fn at(self, rate: u32) -> usize {
+        self.fixed + self.spectral * self.expansion(rate)
     }
 }
 
@@ -171,6 +178,39 @@ pub struct Diagnostic {
     pub file: String,
     pub line: usize,
     pub column: usize,
+    /// One-based, exclusive end of the token when its width is known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_column: Option<usize>,
+    #[serde(flatten)]
+    pub advice: Option<Box<Advice>>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Advice {
+    pub fix_hint: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggestion: Option<String>,
+}
+impl Diagnostic {
+    fn advise(mut self, fix_hint: String, replacement: Option<&str>) -> Self {
+        self.advice = Some(Box::new(Advice {
+            fix_hint,
+            suggestion: replacement.map(str::to_owned),
+        }));
+        self
+    }
+    pub fn hint(&self) -> Option<&str> {
+        if let Some(a) = &self.advice {
+            return Some(&a.fix_hint);
+        }
+        include_str!("../diagnostics.tsv").lines().find_map(|line| {
+            let (codes, record) = line.split_once('\t')?;
+            codes
+                .split_ascii_whitespace()
+                .any(|c| c == self.code)
+                .then(|| record.split_once('\t').unwrap().1)
+        })
+    }
 }
 impl std::fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -210,6 +250,8 @@ impl Span {
             file: self.file.to_string(),
             line: self.line,
             column: self.column,
+            end_column: None,
+            advice: None,
         }
     }
 }
@@ -267,8 +309,17 @@ pub fn compile_overlays(
 }
 
 fn finish(ast: ast::Plugin) -> Result<Compiled> {
+    finish_with(ast, None)
+}
+fn finish_with(
+    ast: ast::Plugin,
+    schedule: Option<&mut Vec<serde_json::Value>>,
+) -> Result<Compiled> {
     let mut ir = lower::lower(&ast)?;
     let plan = analysis::link(&ast, &mut ir)?;
+    if let Some(out) = schedule {
+        schedule::collect(&ir, out);
+    }
     let stage_info = |name: &str, kernel: &ir::Program| {
         let window = kernel.spectrum.as_ref().unwrap();
         StageInfo {
@@ -285,6 +336,7 @@ fn finish(ast: ast::Plugin) -> Result<Compiled> {
             },
             latency_samples: kernel.window_delay(),
             spread: kernel.spread,
+            linked_mask: emit::linked_mask(kernel),
         }
     };
     let spectral_stages: Vec<_> = if ir.spectrum.is_some() {

@@ -4,6 +4,7 @@ use super::*;
 pub struct Project {
     pub docs: BTreeMap<PathBuf, Doc>,
     pub meta: Value,
+    pub bin_helpers: BTreeSet<String>,
     pub error: Option<compiler::Diagnostic>,
 }
 pub fn read(p: &Path) -> Option<String> {
@@ -44,6 +45,14 @@ impl Project {
     pub fn compile(&mut self, path: &Path, overlays: &HashMap<PathBuf, String>) {
         match compiler::compile_overlays(path, overlays) {
             Ok(c) => {
+                self.bin_helpers = c
+                    .symbols
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|s| s["uses_bins"] == true)
+                    .filter_map(|s| s["name"].as_str().map(str::to_owned))
+                    .collect();
                 self.meta = json!({"symbols":c.symbols,"fft":c.fft_size,"factor":c.oversample,"latency":c.latency_samples,"stages":c.spectral_stages})
             }
             Err(error) => self.error = Some(error),
@@ -118,17 +127,10 @@ impl Project {
                 detail += &format!(": {ty}");
             }
         }
-        let spectral = self.spectral();
-        let mut notes = match role {
-            "state" if spectral => LANG["BIN_STATE"].as_str().unwrap().to_owned(),
-            "fn" if spectral => LANG["BIN_HELPER"].as_str().unwrap().to_owned(),
-            "observe" => {
-                format!("Read this local later in process. Render it separately with --tap {name}.")
-            }
-            _ => LANG["VOCABULARY"][role][2]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
+        let mut notes = if role == "observe" {
+            format!("Read this local later in process. Render it separately with --tap {name}.")
+        } else {
+            language::lookup(role).map_or_else(String::new, |e| e.description.to_owned())
         };
         if let Some(deps) = data
             .and_then(|r| r["deps"].as_array())
@@ -150,7 +152,7 @@ impl Project {
                 a.iter()
                     .find(|v| v["name"] == if role == "spectral" { name } else { "spectral" })
             });
-            if (spectral || role == "spectral")
+            if (self.spectral() || role == "spectral")
                 && let Some(n) = stage
                     .and_then(|v| v["fft_size"].as_u64())
                     .or_else(|| self.meta["fft"].as_u64())
@@ -158,10 +160,14 @@ impl Project {
                 let hop = stage
                     .and_then(|v| v["hop_samples"].as_u64())
                     .unwrap_or(n / 4);
+                let bins = n * self.meta["factor"].as_u64().unwrap_or(1) / 2 + 1;
                 notes += &format!(
-                    " {} bins per channel, {hop} samples per hop.",
-                    n * self.meta["factor"].as_u64().unwrap_or(1) / 2 + 1
+                    " {bins} bins per channel, {hop} samples per hop. At 48 kHz this visits {:.0} bins/s/channel.",
+                    bins as f64 * 48000.0 / hop as f64
                 );
+                if stage.is_some_and(|s| s["linked_mask"] == true) {
+                    notes += " MUD can share this mask between stereo channels.";
+                }
             }
             if let Some(n) = self.meta["latency"].as_u64() {
                 notes += &format!(" {n} samples of latency at 48 kHz.");
@@ -212,9 +218,9 @@ impl Project {
             let spectral = self.spectral();
             for (i, t) in d.tokens.iter().enumerate() {
                 let name = d.token(i);
-                let bin = &LANG["BIN_VOCABULARY"][name];
+                let bin = language::lookup(name).filter(|e| e.bin_only() || e.name == "channel");
                 let tempo = matches!(name, "bpm" | "beat" | "hasTempo");
-                if !tempo && (bin.is_null() || bin[0] == 5) {
+                if !tempo && bin.is_none_or(|e| e.family == "output") {
                     continue;
                 }
                 let Some(scope) = d.scope(t.start) else {
@@ -222,11 +228,12 @@ impl Project {
                 };
                 if !tempo
                     && !(d.symbols[scope].role == "spectral"
-                        || spectral && d.symbols[scope].role == "fn")
+                        || d.symbols[scope].role == "fn"
+                            && (spectral || self.bin_helpers.contains(d.name(&d.symbols[scope]))))
                 {
                     continue;
                 }
-                let function = bin[0] == 3;
+                let function = bin.is_some_and(|e| e.callable());
                 if function != (d.token(i + 1) == "(") || self.resolve(d, i).is_some() {
                     continue;
                 }
@@ -242,7 +249,69 @@ impl Project {
             }
             return json!({"data":data});
         }
+        if method == "textDocument/codeAction" {
+            // Use only the active compiler diagnostic, never an edit supplied
+            // in a request. Ignore fixes for another include or cursor range.
+            let Some(err) = &self.error else {
+                return json!([]);
+            };
+            let Some(replacement) = err.advice.as_ref().and_then(|a| a.suggestion.as_deref())
+            else {
+                return json!([]);
+            };
+            if path(&d.uri).as_deref() != Some(Path::new(&err.file)) {
+                return json!([]);
+            }
+            let diag = d.diagnostic(err);
+            let range = &diag["range"];
+            if offset(&d.text, &p["range"]["end"]) < offset(&d.text, &range["start"])
+                || offset(&d.text, &p["range"]["start"]) > offset(&d.text, &range["end"])
+            {
+                return json!([]);
+            }
+            return json!([{"title":format!("Use {replacement}"),"kind":"quickfix","diagnostics":[diag],
+                "edit":{"changes":{(d.uri.clone()):[{"range":range,"newText":replacement}]}}}]);
+        }
         let at = offset(&d.text, &p["position"]);
+        if method == "textDocument/signatureHelp" {
+            let mut depth = 0;
+            let mut argument = 0;
+            let before = d.tokens.partition_point(|t| t.end <= at);
+            for i in (0..before).rev() {
+                match d.token(i) {
+                    ")" => depth += 1,
+                    "(" if depth > 0 => depth -= 1,
+                    "(" if i > 0 => {
+                        let name = d.token(i - 1);
+                        let skip = usize::from(i >= 2 && d.token(i - 2) == "|>");
+                        let (detail, notes) = if let Some((doc, s)) = self.resolve(d, i - 1) {
+                            self.describe(doc, s)
+                        } else if let Some(e) = language::lookup(name).filter(|e| e.callable()) {
+                            (e.signature.to_owned(), e.description.to_owned())
+                        } else {
+                            continue;
+                        };
+                        let Some((_, args)) = detail.split_once('(') else {
+                            return Value::Null;
+                        };
+                        let params = args
+                            .split(')')
+                            .next()
+                            .unwrap()
+                            .split(',')
+                            .filter(|s| !s.trim().is_empty())
+                            .map(|s| json!({"label":s.trim_matches([' ', '[',']'])}))
+                            .collect::<Vec<_>>();
+                        return json!({"signatures":[{"label":detail,"documentation":notes,"parameters":params}],
+                            "activeSignature":0,"activeParameter":(argument+skip).min(params.len().saturating_sub(1))});
+                    }
+                    "," if depth == 0 => argument += 1,
+                    ";" | "{" | "}" => break,
+                    _ => {}
+                }
+            }
+            return Value::Null;
+        }
         if method == "textDocument/completion" {
             return self.complete(d, at, options.snippets);
         }
@@ -276,23 +345,18 @@ impl Project {
         let (detail, notes) = if let Some((doc, s)) = target {
             self.describe(doc, s)
         } else {
-            let bin = &LANG["BIN_VOCABULARY"][name];
-            let builtin = if !bin.is_null()
-                && (self.spectral() || d.scope(at).is_some_and(|k| d.symbols[k].role == "spectral"))
-            {
-                bin
-            } else {
-                &LANG["VOCABULARY"][name]
-            };
-            let Some(label) = builtin[1].as_str() else {
+            let Some(entry) = language::lookup(name) else {
                 return Value::Null;
             };
-            let help = if name == "state" && self.spectral() {
-                &LANG["BIN_STATE"]
-            } else {
-                &builtin[2]
-            };
-            (label.into(), help.as_str().unwrap_or_default().to_owned())
+            (
+                entry.signature.into(),
+                format!(
+                    "{} {} Example: {}",
+                    entry.description,
+                    entry.execution(),
+                    entry.example
+                ),
+            )
         };
         let (kind, text) = if options.markdown {
             ("markdown", format!("```mud\n{detail}\n```\n\n{notes}"))

@@ -131,6 +131,8 @@ Add your `at` events and check intervals around them. Each interval uses one Han
 
 Automatic stress tests and `mud bench` play a repeated chord with retriggers, sustain and expression when MIDI is enabled. Sidechains receive a separate key signal. Inspect `silent`, `midi_events_per_cycle` and `sidechain_active`. A silent pass only checks numerical behavior. Confirm sound with a named test. Bench reports `output_peak` and `over_full_scale_frames` across measured blocks.
 
+On macOS, `mud bench` schedules each callback at the audio rate. `deadline_misses` includes late wakeups. Check `kernel_deadline_misses` for elapsed processing time alone. Use `--unpaced` for consecutive callbacks, the default on other platforms. The JSON field `realtime` records the mode.
+
 `mud test FILE --out worst.wav` writes the float stereo output of the highest-peak automation run. Inspect `--fields stress` for the peak frame and channel, noise seed and amplitude, initial settings, targets and exact change frame. The raw WAV includes latency. `mud analyze worst.wav --at SECONDS` measures a neighborhood.
 
 Use the reported case, e.g. `mud test FILE --replay 48000/31 --out again.wav`. Use `48000/31/stereo` for independent channels. A replay runs only that case. Effects reading the other channel test both layouts automatically. Keep the parameter order, ranges and latency unchanged to repeat the same stimulus across DSP edits. The stress peak is a sample peak across a finite set of cases. It gives no upper bound on true peak. Check real signals too.

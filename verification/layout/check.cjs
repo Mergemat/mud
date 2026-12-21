@@ -170,7 +170,7 @@ function native() {
                     {cwd:root,env,encoding:'utf8',stdio:'pipe',timeout:30000}),e=>e.stderr.includes('On resize') && e.stderr.includes('340×400'));
   assert.ok(!fs.existsSync(partial));
   const counts = {};
-  for (const name of ['Trim','Trace','Lumen','Parallax']) {
+  for (const name of ['Trim','Trace','BandCut','Parallax']) {
     counts[name] = sizes.map(size => {
       const report = inspect(path.join(root,'tests/plugins',name+'.mud'),size);
       verify(name,report);
@@ -217,7 +217,7 @@ async function browser(engine) {
       verify(name,report);
     }
     let frames=0, overlays=0;
-    for (const name of ['Trace','Lumen','Parallax']) {
+    for (const name of ['Trace','BandCut','Parallax']) {
       await p.goto(pathToFileURL(path.join(root,'dist',name+'.html')).href);
       await p.waitForFunction(()=>window.MUDPlayer?.state.ready);
       for (const [width,height] of sizes) {

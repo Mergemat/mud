@@ -35,9 +35,6 @@ pub(super) fn members(out: &mut String, p: &Program) {
     void reset() noexcept {{sp.reset(); faults = 0;"#
         )
         .unwrap();
-        if linked {
-            out.push_str(" linkedMask = true;");
-        }
         if stage.spread {
             out.push_str(" active = false;");
         }
@@ -62,6 +59,7 @@ pub(super) fn members(out: &mut String, p: &Program) {
                 instruction(&mut controls, "            ", inst, stage);
             }
         }
+        spectral_grid(out);
         spectral_frame(out, stage, linked, "", &controls);
         out.push_str("        } while (false);\n    }\n    };\n");
     }

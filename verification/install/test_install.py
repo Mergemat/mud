@@ -132,6 +132,16 @@ class PortableInstall(unittest.TestCase):
         self.assertFalse((self.workspace / "AGENTS.md").exists())
         self.assertFalse((self.workspace / ".agents").exists())
         self.assertIn("mud decay", self.call("mud", "find", "rt60"))
+        self.assertIn("mud guide start", self.call("mud", "guide"))
+        self.assertIn("mask = amount", self.call("mud", "lang"))
+        self.assertIn("mud init . --example spectral", self.call("mud", "examples", "search", "spectral"))
+        self.assertIn("observe difference", self.call("mud", "examples", "show", "spectral"))
+        self.assertIn("observe removed", self.call("mud", "examples", "show", "resonance"))
+        self.assertIn("otherMagnitude", self.call("mud", "examples", "show", "linked-mask"))
+        self.assertIn("Hz", self.call("mud", "lang", "search", "lowpass"))
+        self.assertIn("per channel", self.call("mud", "explain", report["source"]))
+        self.assertIn("FFT", self.call("mud", "guide", "spectral", "Callback timing"))
+        self.assertIn("deadline_misses", self.call("mud", "describe", "bench", "--full"))
         self.assertEqual(self.call("mud", "check", report["source"]), "")
         self.assertEqual(json.loads(self.call("mud", "init", "--json"))["created"], [])
         self.assertFalse((self.home / ".agents").exists())
@@ -158,6 +168,9 @@ class PortableInstall(unittest.TestCase):
                                         "--json", "--full"))
         self.assertEqual((rendered["frames"], rendered["faults"]), (1200, 0))
         self.assertEqual((self.workspace / "tiny.wav").read_bytes()[:4], b"RIFF")
+        self.assertEqual(Path(info["sdk"]), moved / "share/mud/sdk")
+        self.assertTrue((moved / "share/mud/cache/kernels").is_dir())
+        self.assertFalse((self.home / ".local").exists())
 
     def test_embedded_language_server(self):
         self.install()
@@ -250,14 +263,88 @@ class PortableInstall(unittest.TestCase):
                 finally:
                     shutil.rmtree(self.prefix)
 
-    def test_user_install_registers_the_bundled_skill(self):
-        for _ in range(2):
-            report = json.loads(self.call(BUILT, "self-install", "--json", "--full"))
-            skill = self.home / ".agents/skills/mud/SKILL.md"
+    def test_default_is_shared_and_self_contained(self):
+        prefix = self.home / ".local"
+        root = prefix / "share/mud"
+        exe = prefix / "bin/mud"
+        self.env["PATH"] = f"{exe.parent}:" + self.env["PATH"]
+        for args in [[], ["--prefix", prefix]]:
+            report = json.loads(self.call(BUILT, "self-install", *args, "--json", "--full"))
+            skill = root / "current/skills/mud/SKILL.md"
             self.assertEqual(Path(report["skill"]), skill)
+            self.assertEqual(Path(report["executable"]), exe)
+            self.assertTrue(exe.is_symlink() and (root / "current").is_symlink())
+            self.assertEqual(exe.resolve(), Path(report["version_dir"]) / "bin/mud")
+            self.assertEqual(skill.resolve().parent.parent.parent.parent, root / "versions")
             self.assertEqual(digest(skill), digest(ROOT / "skills/mud/SKILL.md"))
             self.assertEqual({f.name for f in skill.parent.glob("*.md")},
                              {f.name for f in (ROOT / "skills/mud").glob("*.md")})
+            self.assertEqual(len(list((root / "versions").iterdir())), 1)
+            self.assertEqual(set(self.home.iterdir()), {prefix})
+            self.assertEqual(set(prefix.iterdir()), {prefix / "share", prefix / "bin"})
+        self.assertEqual(list(self.workspace.iterdir()), [])
+        self.assertIn("mud find", self.call("mud", "guide"))
+        info = json.loads(self.call("mud", "doctor", "--json"))
+        self.assertEqual(Path(info["sdk"]), root / "sdk")
+        self.assertEqual(Path(info["cache"]), root / "cache")
+        for project in ("One", "Two"):
+            self.call("mud", "init", project)
+            self.call("mud", "render", f"{project}/Sound.mud", "--signal", "impulse", "--seconds",
+                      "0.01", "--out", f"{project}/test.wav")
+            self.assertFalse((self.workspace / project / ".agents").exists())
+        self.assertTrue((root / "cache/kernels").is_dir())
+        self.assertFalse((self.home / ".agents").exists())
+        self.env.update(MUD_TOOLS_DIR=str(self.tmp / "tools"), MUD_CACHE=str(self.tmp / "cache"))
+        overridden = json.loads(self.call("mud", "doctor", "--json"))
+        self.assertEqual(Path(overridden["cache"]), self.tmp / "cache")
+        self.assertEqual(Path(overridden["sdk"]), self.tmp / "tools")
+
+    def test_legacy_installer_link_is_retired_and_files_preserved(self):
+        prefix = self.home / ".local"
+        self.install()
+        self.prefix.rename(prefix)
+        docs = prefix / "share/doc/mud"
+        link = self.home / ".agents/skills/mud"
+        link.parent.mkdir(parents=True)
+        link.symlink_to(docs)
+        self.call(BUILT, "self-install", "--prefix", prefix)
+        self.assertFalse(link.is_symlink() or docs.exists())
+        legacy, = (prefix / "share/mud/versions").glob("legacy-*")
+        self.assertEqual(digest(legacy / "bin/mud"), digest(BUILT))
+        self.assertEqual(digest(legacy / "skills/mud/SKILL.md"), digest(ROOT / "skills/mud/SKILL.md"))
+        self.assertTrue((prefix / "bin/mud").is_symlink())
+
+    def test_custom_agent_files_are_left_alone(self):
+        skills = self.home / ".agents/skills"
+        (skills / "mud").mkdir(parents=True)
+        (skills / "mud/SKILL.md").write_text("custom")
+        (self.home / ".zshrc").write_text("export FOO=bar")
+        before = snapshot(skills)
+        self.call(BUILT, "self-install")
+        self.assertEqual(snapshot(skills), before)
+        self.assertEqual((self.home / ".zshrc").read_text(), "export FOO=bar")
+
+    def test_foreign_launcher_and_redirected_version_are_refused(self):
+        launcher = self.home / ".local/bin/mud"
+        other = self.root / "other"
+        other.write_text("keep")
+        launcher.parent.mkdir(parents=True)
+        launcher.symlink_to(other)
+        self.call(BUILT, "self-install", success=False)
+        self.assertEqual(launcher.resolve(), other)
+        launcher.unlink()
+        launcher.write_text("keep")
+        self.call(BUILT, "self-install", success=False)
+        self.assertEqual(launcher.read_text(), "keep")
+        launcher.unlink()
+        current = self.home / ".local/share/mud/current"
+        current.parent.mkdir(parents=True, exist_ok=True)
+        current.symlink_to(self.workspace)
+        self.call(BUILT, "self-install", success=False)
+        self.assertEqual(current.resolve(), self.workspace)
+        self.assertEqual(list(self.workspace.iterdir()), [])
+        self.assertEqual(other.read_text(), "keep")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

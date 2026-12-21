@@ -1,6 +1,6 @@
 // node verification/layout/canvas.cjs [Trace.html [older-Trace.html [older-Lumen.html]]]
 // Real optional player files come from "mud web". The fixtures and standalone
-// Lumen always run. No host mocks, live audio, network or browser installation.
+// BandCut always run. No host mocks, live audio, network or browser installation.
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -153,7 +153,7 @@ async function run(engine) {
       return reports;
     }
     const sizes=[[320,568],[375,667],[390,690],[430,840],[568,320],[640,470],[900,620]];
-    const current=await chart(path.join(root,'tests/plugins/lumen/View.html'),[[320,503],[568,222],[900,560]],false);
+    const current=await chart(path.join(root,'tests/plugins/bandcut/View.html'),[[320,503],[568,222],[900,560]],false);
     if (trace) current.push(...await chart(trace,sizes,true));
     for (const r of current) assert.deepEqual([r.issues,r.omitted],[[],0]);
     const prior={};

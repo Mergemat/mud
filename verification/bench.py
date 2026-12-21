@@ -22,8 +22,8 @@ ROOT = Path(__file__).resolve().parents[1]
 REFERENCE = (48000, 128)
 RATES = (44100, 48000, 96000, 192000)
 BLOCKS = (32, 64, 128, 256, 512)
-MATRIX = ("Parallax", "Lumen", "Ember")
-PLUGINS = ("Parallax", "Trim", "Lumen", "Ember", "Filter", "Sideways", "Pulse", "Trace")
+MATRIX = ("Parallax", "BandCut", "Ember")
+PLUGINS = ("Parallax", "Trim", "BandCut", "Ember", "Filter", "Sideways", "Pulse", "Trace")
 PERCENTILES = ("min", "p50", "p95", "p99", "p999", "max")
 
 
@@ -174,7 +174,8 @@ def startup(call, name, work, args, result):
 
 def benchmark(call, case, index, args, plugin):
     name, rate, block, automated = case
-    options = ["--rate", rate, "--block", block, "--iterations", args.iterations]
+    # Historical throughput results count kernel time only, without wakeups.
+    options = ["--unpaced", "--rate", rate, "--block", block, "--iterations", args.iterations]
     if automated:
         options.append("--automate")
     data, _ = call("bench", name, *options)
@@ -296,7 +297,7 @@ def measure(args):
         "schema": "mud.performance.v2", "ok": True, "started_utc": stamp,
         "elapsed_s": (time.perf_counter_ns() - start) / 1e9, "environment": env,
         "config": {
-            "smoke": args.smoke, "iterations": args.iterations, "repeat": args.repeat,
+            "smoke": args.smoke, "iterations": args.iterations, "repeat": args.repeat, "realtime": False,
             "matrix_plugins": [n for n in names if n in MATRIX], "rates": sorted({r for r, _ in grid}),
             "blocks": sorted({b for _, b in grid}), "reference_plugins": names,
             "reference_rate": REFERENCE[0], "reference_block": REFERENCE[1],

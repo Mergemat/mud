@@ -10,7 +10,29 @@ The CLI lets an agent test the plugin as it builds. It can measure an impulse re
 
 > Use https://mud.omarov.sh/ to build a reverb plugin where I can draw a room and drag a sound source and a stereo mic pair around inside it. Calculate the reflections from the walls as I move them, let me automate the positions in my DAW and save rooms as presets. Deliver a tested VST3.
 
-The CLI installs the [MUD skill](skills/mud/SKILL.md). If your session is already open, read `~/.agents/skills/mud/SKILL.md` directly.
+Run `mud lang` to see how the same gain control runs per sample and per FFT hop, `mud guide` for the [plugin workflow](skills/mud/SKILL.md) or `mud guide start` for a walkthrough. The CLI includes every topic offline. You can use it from any project without registering a skill.
+
+```sh
+mud guide
+mud commands
+mud search loudness
+mud describe analyze
+mud describe analyze --full --json
+mud describe --errors
+```
+
+The spectral starter uses one stereo transform and exposes the difference between dry and processed audio. At unity gain the difference should be near silence. The trial compares an expression against the original without changing files. The matrix measures 16 rate and buffer combinations. On macOS it runs in real time by default and takes about five minutes. Add `--unpaced` for a faster stress test.
+
+```sh
+mud init Glow --example spectral
+cd Glow
+mud explain Sound.mud --symbol scale
+mud render Sound.mud --signal sine --set amount=1 --tap difference --align --out out/difference.wav
+mud try Sound.mud --expr 'input' --compare --bench
+mud bench Sound.mud --matrix --automate
+```
+
+For a complete effect design, use `mud examples search WORDS` and `mud examples show NAME`. Run `mud examples run NAME --bench` to test it without creating a project.
 
 ## Download MUD
 
@@ -26,7 +48,7 @@ The CLI installs the [MUD skill](skills/mud/SKILL.md). If your session is alread
 [linux]: https://github.com/Mergemat/mud/releases/latest/download/MUD-CLI-linux-x64.tar.gz
 [linux-arm]: https://github.com/Mergemat/mud/releases/latest/download/MUD-CLI-linux-arm64.tar.gz
 
-Extract the archive and run `MUD/bin/mud self-install` (Windows uses `mud.exe`). Add `~/.local/bin` to your PATH. The installer links the skill at `~/.agents/skills/mud`. See [build requirements](docs/PORTABLE.md) for your system. On Apple Silicon you can also run `curl -fsSL https://mud.omarov.sh/install.sh | sh` and use `mud update` for new releases.
+Extract the archive and run `MUD/bin/mud self-install` (Windows uses `mud.exe`). Add `~/.local/bin` to your PATH. The command links to a per-user installation in `~/.local/share/mud`. Releases, the skill, the SDK and render cache live there. MUD leaves shell profiles and agent settings alone. See [installation and build requirements](docs/PORTABLE.md#cli-archives). On Apple Silicon you can also run `curl -fsSL https://mud.omarov.sh/install.sh | sh` and use `mud update` for new releases.
 
 ## Make a plugin
 

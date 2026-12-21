@@ -95,12 +95,12 @@ fn apply(release: &Release, archive: &Path, prefix: &Path) -> Result<()> {
     );
     // Let the new binary publish its own bundled skill, check receipts
     // under the installer lock and roll back if the self-check fails.
-    command_output(
-        Command::new(candidate)
-            .args(["self-install", "--prefix"])
-            .arg(prefix)
-            .env_remove("MUD_ROOT"),
-    )?;
+    let mut installer = Command::new(candidate);
+    installer.arg("self-install").env_remove("MUD_ROOT");
+    if !install::is_user_prefix(prefix) {
+        installer.arg("--prefix").arg(prefix);
+    }
+    command_output(&mut installer)?;
     Ok(())
 }
 
@@ -115,9 +115,16 @@ pub fn run(check: bool) -> Result<Value> {
     let release: Release =
         serde_json::from_slice(&fs::read(manifest)?).context("Invalid MUD release manifest")?;
     let current = env!("CARGO_PKG_VERSION");
-    let exe = std::env::current_exe()?;
+    let mut exe = std::env::current_exe()?.canonicalize()?;
     let hash = checksum(&exe)?;
     let status = release.status(&Version::parse(current)?, &hash)?;
+    // Never replace a development snapshot with an older installer carrying
+    // the same package version. A newer published version still upgrades it.
+    let status = if status == "different_build" && env!("MUD_BUILD_VERSION") != current {
+        "development"
+    } else {
+        status
+    };
     let available = matches!(status, "available" | "different_build");
     let updated = available && !check;
     let latest = &release.version;
@@ -125,13 +132,18 @@ pub fn run(check: bool) -> Result<Value> {
         let prefix = install::managed_prefix(&exe)?;
         let path = work.path().join("MUD-CLI.zip");
         fetch("MUD-CLI.zip", &path, 64 * 1024 * 1024)?;
-        apply(&release, &path, prefix)?;
+        apply(&release, &path, &prefix)?;
+        exe = prefix.join("bin/mud").canonicalize()?;
         format!(
-            "Installed MUD {latest} and its skill in {}",
-            prefix.display()
+            "Installed MUD {latest} at {}. Run mud guide to get started.",
+            exe.display()
         )
     } else {
         match status {
+            "development" => format!(
+                "MUD {} is a local build. The latest release is {latest}.",
+                env!("MUD_BUILD_VERSION")
+            ),
             "ahead" => format!("MUD {current} is newer than the published {latest}."),
             "available" => format!("MUD {current} → {latest}. Run mud update."),
             "different_build" => format!(

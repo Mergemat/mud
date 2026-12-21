@@ -118,6 +118,7 @@ jobs:
           npx --yes @vscode/vsce@4.1.1 package --out ../../dist/
       - name: Test installation, audio rendering and WebAssembly
         run: |
+          python3 verification/install/test_install.py
           python3 site/build.py --kit-only --out dist/local
           sh site/test_install.sh dist/local
       - name: Collect tested downloads

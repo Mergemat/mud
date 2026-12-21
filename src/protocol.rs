@@ -787,6 +787,30 @@ fn summarize(action: &Action, v: &mut Value) -> Option<String> {
         Focus(_) => "passband and timing details".into(),
         Audition(_) => "the complete dry and wet comparison".into(),
         Render(_) => "render settings and channel measurements".into(),
+        Bench { matrix: true, .. } => {
+            for row in v["rows"].as_array_mut()? {
+                row.as_object_mut()?.retain(|k, _| {
+                    matches!(
+                        k.as_str(),
+                        "rate"
+                            | "block"
+                            | "realtime"
+                            | "deadline_ns"
+                            | "mean_budget_pct"
+                            | "p999_budget_pct"
+                            | "max_budget_pct"
+                            | "max_response_budget_pct"
+                            | "kernel_deadline_misses"
+                            | "cpu_deadline_misses"
+                            | "deadline_misses"
+                            | "deadline_met"
+                            | "faults"
+                            | "silent"
+                    )
+                });
+            }
+            "all timing measurements per setting".into()
+        }
         Bench { .. } => "all timing measurements".into(),
         Test { case: None, .. } => {
             let cases = v.get_mut("cases")?.as_array_mut()?;
@@ -1043,7 +1067,17 @@ impl Display {
             let mut s = if let Some(keys) = &self.fields {
                 crate::text::selected(&v, keys, budget)
             } else {
-                if self.full && !matches!(action, Action::Find { .. }) {
+                let manual = matches!(
+                    action,
+                    Action::Find { .. }
+                        | Action::Lang { .. }
+                        | Action::Examples { .. }
+                        | Action::Guide { .. }
+                        | Action::Describe { .. }
+                        | Action::Search { .. }
+                        | Action::Commands { .. }
+                );
+                if self.full && !manual {
                     let mut details = crate::text::details(&v, budget);
                     if let Some(p) = &self.save {
                         details.push_str(&format!("saved {}\n", p.display()));
@@ -1062,7 +1096,7 @@ impl Display {
                 if let Some(p) = v["plot"].as_str() {
                     summary.push_str(&format!("\nplot  {p}"));
                 }
-                if self.full && !matches!(action, Action::Find { .. }) {
+                if self.full && !manual {
                     summary.insert_str(0, "Summary only · details exceed --budget\n");
                 } else if let Some(hint) = hint {
                     summary.push('\n');
@@ -1306,7 +1340,13 @@ impl Display {
 }
 pub fn diagnostic(e: &anyhow::Error) -> Value {
     if let Some(d) = e.downcast_ref::<compiler::Diagnostic>() {
-        return json!(d);
+        let mut v = json!(d);
+        if d.advice.is_none()
+            && let Some(hint) = d.hint()
+        {
+            v["fix_hint"] = json!(hint);
+        }
+        return v;
     }
     if let Some(d) = e.downcast_ref::<crate::product::UiDiagnostic>() {
         return json!(d);
@@ -1337,9 +1377,17 @@ fn dispatch(method: &str, p: &Value) -> Result<Value> {
                     if let Some(id) = p["symbol"].as_str() {
                         query::definition_from(&c, id, file, p["source"].as_str())?
                     } else {
-                        query::metadata(
+                        query::inspect(
                             &c,
                             vendor.as_deref().unwrap_or(crate::project::DEFAULT_VENDOR),
+                            serde_json::from_value(p.get("rate").cloned().unwrap_or(json!(48000)))?,
+                            serde_json::from_value(p.get("block").cloned().unwrap_or(json!(128)))?,
+                            &serde_json::from_value::<Vec<String>>(
+                                p.get("set").cloned().unwrap_or(json!([])),
+                            )?,
+                            serde_json::from_value(
+                                p.get("offline").cloned().unwrap_or(json!(false)),
+                            )?,
                         )?
                     }
                 }

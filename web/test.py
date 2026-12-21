@@ -24,7 +24,7 @@ CASES = {
                                (276440, "tone", 1500), (276440, "drift", 7.25)],
     "tests/plugins/Pulse.mud": [(48500, "feedback", 0.5)],
     "tests/plugins/Ember.mud": [(11736, "drive", 24), (208676, "bias", -0.4)],
-    "tests/plugins/Lumen.mud": [(111113, "depth", 12)],
+    "tests/plugins/BandCut.mud": [(111113, "depth", 12)],
     "tests/plugins/Trim.mud": [(33, "trim", -15), (36001, "trim", 8.25)],
     "verification/numeric/plugins/state.mud": [],
     "web/tests/MathProbe.mud": [],

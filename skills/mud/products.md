@@ -12,6 +12,8 @@ mud validate Name.mud --editor
 
 Use the same `--out DIRECTORY` for build and validate. The default is `dist/`. The first native build downloads JUCE. macOS also downloads CMake and Ninja and needs Apple’s Command Line Tools. Windows and Linux need CMake 3.22+ and a C++17 toolchain.
 
+`mud doctor` shows the per-user cache and SDK. To keep new kernel builds inside the project, run `export MUD_CACHE="$PWD/out/cache"` before rendering or benchmarking. To isolate SDK downloads too, set `MUD_TOOLS_DIR="$PWD/out/sdk"` in the environment before setup and build.
+
 ## Plugin version
 
 MUD 0.3.1 and newer read the version from `mud.toml` beside each processor. Each plugin can ship on its own schedule.

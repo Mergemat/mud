@@ -165,6 +165,14 @@ fn init_creates_a_local_workflow_with_the_bare_new_processor() {
         json!(["Sound.mud", "View.mudx", "mud.toml", ".gitignore"])
     );
     assert_eq!(r["kept"], json!([]));
+    let view = fs::read_to_string(d.join("View.mudx")).unwrap();
+    for heading in ["Style", "Signals UI"] {
+        assert!(
+            view.contains(&format!("mud guide views {heading:?}"))
+                || view.contains(&format!("mud guide views {heading}."))
+        );
+        assert!(plain(root, &["guide", "views", heading]).starts_with(&format!("## {heading}")));
+    }
     assert!(!d.join("AGENTS.md").exists() && !d.join(".agents").exists());
     assert_eq!(
         fs::read_to_string(d.join(".gitignore")).unwrap(),
@@ -1056,6 +1064,7 @@ fn callback_load_matches_the_measured_block_deadline() {
     let args = [
         "bench",
         "P.mud",
+        "--unpaced",
         "--rate",
         "192000",
         "--block",
@@ -1065,6 +1074,8 @@ fn callback_load_matches_the_measured_block_deadline() {
         "--automate",
     ];
     let data = ok(d, &[args.as_slice(), &["--full"]].concat());
+    assert_eq!(data["realtime"], false);
+    assert!(data.get("response_ns").is_none());
     let deadline = 32e9 / 192000.;
     for key in ["mean", "p999", "max"] {
         let expected = 100. * data["callback_ns"][key].as_f64().unwrap() / deadline;
@@ -1076,6 +1087,7 @@ fn callback_load_matches_the_measured_block_deadline() {
         data["max_budget_pct"].as_f64().unwrap() >= 100.
     );
     let text = plain(d, &args);
+    assert!(text.contains("Unpaced stress test"));
     assert!(text.contains("166.67 µs budget") && text.contains("p99.9") && text.contains("misses"));
 }
 
@@ -3454,10 +3466,112 @@ fn find_searches_commands_and_skill_references_offline() {
         assert!(ok(d, &args)["matches"].as_array().unwrap().len() <= 5);
     }
     let help = plain(d, &["--help"]);
-    for old in ["guide", "describe", "skill"] {
-        assert!(!help.split_whitespace().any(|s| s == old));
-        assert!(!invoke(d, &[old]).status.success());
+    assert!(help.contains("guide [TOPIC]"));
+    assert!(help.contains("describe --errors"));
+    assert!(!invoke(d, &["skill"]).status.success());
+    assert_eq!(fs::read_dir(d).unwrap().count(), 0);
+}
+
+#[test]
+fn command_catalog_uses_the_cli_and_its_result_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let list = ok(d, &["commands", "--category", "audio"]);
+    let rows = list["commands"].as_array().unwrap();
+    assert!(rows.iter().all(|r| r["category"] == "audio"));
+    assert!(rows.iter().any(|r| r["name"] == "render"));
+    let search = ok(d, &["search", "callback", "budget"]);
+    assert_eq!(search["matches"][0]["name"], "bench");
+    assert_eq!(
+        plain(d, &["search", "loudness"]),
+        plain(d, &["search", "LOUDNESS"])
+    );
+    let short = ok(d, &["describe", "bench"]);
+    assert!(short["signature"].as_str().unwrap().contains("mud bench"));
+    assert_eq!(short["more"], "mud describe bench --full");
+    let full = ok(d, &["describe", "bench", "--full"]);
+    let realtime = cfg!(target_os = "macos").to_string();
+    assert!(
+        full["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| { p["name"] == "--realtime" && p["default"] == realtime })
+    );
+    assert!(
+        full["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "--unpaced")
+    );
+    assert!(
+        full["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "--block" && p["type"] == "integer" && p["default"] == "128")
+    );
+    assert!(
+        full["result_fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["path"] == "deadline_misses" && p["type"] == "number")
+    );
+    assert!(plain(d, &["describe", "ci", "build"]).contains("mud ci build"));
+    assert!(plain(d, &["describe", "--errors"]).contains("UNIT_MISMATCH"));
+    assert!(
+        ok(d, &["describe", "--errors"])["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["code"] == "UNKNOWN_FUNCTION"
+                && e["fix"].as_str().unwrap().contains("mud find"))
+    );
+    for args in [
+        &["describe", "unknown"][..],
+        &["describe", "bench", "--errors"],
+        &["commands", "--category", "unknown"],
+    ] {
+        fail(d, args);
     }
+    assert_eq!(fs::read_dir(d).unwrap().count(), 0);
+}
+
+#[test]
+fn guide_reads_the_bundled_workflow_and_reference_sections_offline() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let workflow = plain(d, &["guide"]);
+    assert!(workflow.starts_with("# MUD\n"));
+    assert!(workflow.contains("mud guide start") && workflow.contains("mud bench"));
+    assert_eq!(workflow, plain(d, &["guide", "--full"]));
+    assert_eq!(
+        plain(d, &["guide", "build"]),
+        plain(d, &["guide", "products", "Build"])
+    );
+    let page = plain(d, &["guide", "spectral"]);
+    assert_eq!(
+        page.trim(),
+        include_str!("../skills/mud/spectral.md").trim()
+    );
+    let section = ok(d, &["guide", "spectral.md", "Callback timing"]);
+    let text = section["text"].as_str().unwrap();
+    assert!(text.starts_with("## Callback timing") && text.contains("--fields workload"));
+    assert!(page.contains(text) && !text.contains("## Complex bins"));
+    assert!(
+        fail(d, &["guide", "../audio"])["message"]
+            .as_str()
+            .unwrap()
+            .contains("topic")
+    );
+    assert!(
+        fail(d, &["guide", "spectral", "unknown"])["message"]
+            .as_str()
+            .unwrap()
+            .contains("section")
+    );
     assert_eq!(fs::read_dir(d).unwrap().count(), 0);
 }
 
@@ -3585,4 +3699,434 @@ fn measurement_windows_use_one_frame_range_for_streams_and_references() {
     let streamed = ok(d, &options);
     let plotted = ok(d, &[&options[..], &["--plot", "map.png"]].concat());
     assert_eq!(streamed["points"], plotted["points"]);
+}
+
+#[test]
+fn workload_tracks_the_selected_grid_and_actual_callback() {
+    let d = Path::new("tests/plugins");
+    let args = [
+        "--rate",
+        "192000",
+        "--block",
+        "64",
+        "--set",
+        "rate=Quad",
+        "--set",
+        "window=Deep",
+        "--set",
+        "density=Dense",
+    ];
+    let meta = ok(d, &[&["inspect", "QualityGrid.mud"][..], &args].concat());
+    let w = &meta["workload"];
+    assert_eq!(meta["fft_size"], 2048);
+    assert_eq!(w["internal_rate"], 768000);
+    assert_eq!(w["internal_frames"], 256);
+    assert_eq!(w["latency_samples"], 8264);
+    let stage = &w["stages"][0];
+    assert_eq!(stage["fft_size"], 65536);
+    assert_eq!(stage["hop_samples"], 4096);
+    assert_eq!(stage["work_slots"], 256);
+    assert_eq!(stage["slot_spacing_samples"], 16);
+    assert_eq!(stage["hops_per_second"], 187.5);
+    assert_eq!(stage["bins_per_second_per_channel"], 6144187.5);
+    let offline = ok(
+        d,
+        &[&["inspect", "QualityGrid.mud", "--offline"][..], &args].concat(),
+    );
+    assert_eq!(offline["workload"]["stages"][0]["overlap"], 8);
+    let bench = ok(
+        d,
+        &[
+            "bench",
+            "QualityGrid.mud",
+            "--automate",
+            "--iterations",
+            "16",
+            "--full",
+        ],
+    );
+    assert_eq!(bench["workload"]["stages"][0]["fft_size"], 2048);
+    assert_eq!(bench["alternate_workload"]["stages"][0]["fft_size"], 16384);
+    assert_eq!(bench["deadline_met"], bench["deadline_misses"] == 0);
+    fail(d, &["inspect", "QualityGrid.mud", "--set", "rate=Bad"]);
+    fail(d, &["inspect", "QualityGrid.mud", "--rate", "0"]);
+    fail(d, &["inspect", "QualityGrid.mud", "--block", "0"]);
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(
+        temp.path().join("Twin.mud"),
+        r#"plugin Twin "TwIn" {
+        oversample 4;
+        spectral stage 8192 { mask = 1; }
+        process { output = stage(stage(input)); }
+    }"#,
+    )
+    .unwrap();
+    let stages = ok(
+        temp.path(),
+        &[
+            "inspect",
+            "Twin.mud",
+            "--rate",
+            "192000",
+            "--fields",
+            "workload.stages.fft_size",
+        ],
+    );
+    assert_eq!(stages["workload.stages.fft_size"], json!([65536, 65536]));
+}
+
+#[test]
+fn language_search_signatures_completions_and_errors_agree() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let quick = plain(d, &["lang"]);
+    assert!(quick.len() < 3000 && quick.contains("input * amount"));
+    assert!(quick.contains("spectral scale") && quick.contains("mask = amount"));
+    let programs = quick
+        .split("```mud\n")
+        .skip(1)
+        .map(|p| p.split_once("```").unwrap().0)
+        .collect::<Vec<_>>();
+    assert_eq!(programs.len(), 2);
+    for program in programs {
+        mud::compiler::compile_str(program).unwrap();
+    }
+    let result = ok(d, &["lang", "search", "low", "pass", "filter"]);
+    let top = &result["items"][0];
+    assert_eq!(top["name"], "lowpass");
+    assert_eq!(top["parameters"][1]["unit"], "Hz");
+    assert!(top["execution"].as_str().unwrap().contains("channel"));
+    let bin = ok(d, &["lang", "describe", "binMag"]);
+    assert!(
+        bin["contexts"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("spectral"))
+    );
+    let list = ok(d, &["lang", "list", "--context", "process", "--full"]);
+    assert!(
+        !list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["name"] == "binMag")
+    );
+    assert_eq!(fs::read_dir(d).unwrap().count(), 0);
+    ok(d, &["init", "Tone"]);
+    let file = "Tone/Sound.mud";
+    let original = fs::read_to_string(d.join(file)).unwrap();
+    let complete = ok(
+        d,
+        &["lang", "complete", file, "--at", "5:18", "--prefix", "low"],
+    );
+    assert_eq!(complete["context"], "process");
+    assert_eq!(complete["items"][0]["detail"], top["signature"]);
+    let checked = ok(
+        d,
+        &["try", file, "--expr", top["example"].as_str().unwrap()],
+    );
+    assert_eq!(checked["applied"], false);
+    for (expr, code, hint, suggestion) in [
+        (
+            "lowpas(input,440Hz,0.7)",
+            "UNKNOWN_FUNCTION",
+            "lowpass",
+            Some("lowpass"),
+        ),
+        (
+            "lowpass(input,440,0.7)",
+            "UNIT_MISMATCH",
+            "cutoff: Hz",
+            None,
+        ),
+        ("lowpass(input)", "ARITY", "lowpass(input", None),
+        ("binMag(3)", "UNKNOWN_FUNCTION", "spectral", None),
+        ("amountt", "UNKNOWN_NAME", "amount", Some("amount")),
+        ("input + 1ms", "UNIT_MISMATCH", "unit", None),
+    ] {
+        let err = fail(d, &["try", file, "--expr", expr]);
+        assert_eq!(err["code"], code, "{err}");
+        assert!(err["fix_hint"].as_str().unwrap().contains(hint), "{err}");
+        assert_eq!(err["suggestion"].as_str(), suggestion);
+        if suggestion.is_some() {
+            let col = err["column"].as_u64().unwrap() - 1;
+            let end = err["end_column"].as_u64().unwrap() - 1;
+            assert_eq!(
+                &expr[..(end - col) as usize],
+                expr.split('(').next().unwrap()
+            );
+        }
+    }
+    assert_eq!(fs::read_to_string(d.join(file)).unwrap(), original);
+}
+
+#[test]
+fn first_spectral_example_teaches_alignment_without_picking_a_detector() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let hint = plain(d, &["examples", "search", "spectral"]);
+    assert!(hint.contains("mud init . --example spectral"));
+    assert!(hint.contains("mud guide spectral \"Stereo spectral processing\""));
+    let source = plain(d, &["examples", "show", "spectral"]);
+    let body = source.split_once('{').unwrap().1.trim();
+    for page in [
+        plain(d, &["lang"]),
+        plain(d, &["guide", "spectral", "Stereo spectral processing"]),
+    ] {
+        assert!(page.contains(body), "{page}");
+    }
+    for page in [
+        plain(d, &["--help"]),
+        plain(d, &["guide"]),
+        plain(d, &["guide", "spectral"]),
+        plain(d, &["lang"]),
+    ] {
+        assert!(!page.contains("--example linked-mask") && !page.contains("let target ="));
+    }
+    ok(d, &["init", ".", "--example", "spectral"]);
+    let file = "Sound.mud";
+    let plan = ok(d, &["explain", file, "--symbol", "scale"]);
+    let stages = plan["workload"]["stages"].as_array().unwrap();
+    assert_eq!(stages.len(), 1);
+    assert_eq!(stages[0]["hop_samples"], 512);
+    for (setting, path, expected) in [
+        ("amount=1", "unity.wav", 0.0),
+        ("amount=0.5", "half.wav", 0.25),
+    ] {
+        let render = ok(
+            d,
+            &[
+                "render",
+                file,
+                "--signal",
+                "sine",
+                "--freq",
+                "1000",
+                "--set",
+                setting,
+                "--tap",
+                "difference",
+                "--align",
+                "--out",
+                path,
+            ],
+        );
+        assert_eq!(render["latency_samples"], 1024);
+        assert_eq!(render["faults"], 0);
+        let peak = ok(d, &["analyze", path, "--fields", "peak"])["peak"]
+            .as_f64()
+            .unwrap();
+        assert!((peak - expected).abs() < 1e-5, "{setting}: {peak}");
+    }
+}
+
+#[test]
+fn runnable_examples_share_their_source_and_explain_the_emitted_schedule() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let hits = ok(d, &["examples", "search", "spectral", "suppression"]);
+    assert_eq!(hits["examples"][0]["name"], "linked-mask");
+    let recipe = plain(d, &["examples", "show", "resonance"]);
+    assert!(recipe.contains("otherBinMag") && recipe.contains("observe removed"));
+    for item in ok(d, &["examples"])["examples"].as_array().unwrap() {
+        let id = item["name"].as_str().unwrap();
+        let text = plain(d, &["examples", "show", id]);
+        mud::compiler::compile_str(&text).unwrap();
+        let run = ok(d, &["examples", "run", id]);
+        assert_eq!(text.trim(), run["source"].as_str().unwrap().trim());
+        assert_eq!(run["audio"]["frames"], 48000);
+        assert!(run["comparison"]["difference_rms"].as_f64().unwrap() > 0.0);
+    }
+    assert_eq!(fs::read_dir(d).unwrap().count(), 0);
+    ok(d, &["init", "Tame", "--example", "linked-mask"]);
+    let file = "Tame/Sound.mud";
+    let original = fs::read_to_string(d.join(file)).unwrap();
+    fail(d, &["init", "Tame", "--example", "delay"]);
+    let plan = ok(d, &["explain", file, "--rate", "96000", "--block", "32"]);
+    let inspect = ok(d, &["inspect", file, "--rate", "96000", "--block", "32"]);
+    assert_eq!(plan["workload"], inspect["workload"]);
+    assert_eq!(plan["workload"]["stages"][0]["linked_mask"], true);
+    assert_eq!(plan["workload"]["stages"][0]["overlap"], 4);
+    for (name, rate) in [
+        ("remove.rise", "hop"),
+        ("remove.depth", "bin"),
+        ("process.output", "channel"),
+    ] {
+        let focus = ok(d, &["explain", file, "--symbol", name]);
+        assert_eq!(focus["scopes"][0]["bindings"][0]["evaluation"], rate);
+    }
+    fail(d, &["explain", file, "--symbol", "missing"]);
+    let trial = ok(
+        d,
+        &[
+            "try",
+            file,
+            "--expr",
+            "input",
+            "--compare",
+            "--bench",
+            "--automate",
+        ],
+    );
+    assert_eq!(trial["applied"], false);
+    assert_eq!(trial["comparison"]["frames"], 48000);
+    assert!(trial["comparison"]["difference_rms"].as_f64().unwrap() > 0.);
+    for side in ["before", "after"] {
+        assert_eq!(trial["bench"][side]["faults"], 0);
+        assert_eq!(trial["bench"][side]["automated"], true);
+    }
+    assert_eq!(fs::read_to_string(d.join(file)).unwrap(), original);
+    let twice = original.replace(
+        "output = input - removed;",
+        "output = remove(input) - removed;",
+    );
+    fs::write(d.join(file), twice).unwrap();
+    let twice = ok(d, &["explain", file]);
+    assert_eq!(twice["scopes"][1]["calls"], 2);
+    assert!(twice["notes"][0].as_str().unwrap().contains("Repeated"));
+}
+
+#[test]
+fn matrix_runs_all_settings_and_preserves_timing_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    ok(d, &["new", "Gain.mud"]);
+    let result = ok(
+        d,
+        &[
+            "bench",
+            "Gain.mud",
+            "--matrix",
+            "--iterations",
+            "16",
+            "--automate",
+            "--save",
+            "timing.json",
+        ],
+    );
+    let full: Value = serde_json::from_slice(&fs::read(d.join("timing.json")).unwrap()).unwrap();
+    assert_eq!(result["rows"].as_array().unwrap().len(), 16);
+    assert_eq!(result["total_callbacks"], 256);
+    let realtime = cfg!(target_os = "macos");
+    assert_eq!(result["realtime"], realtime);
+    assert_eq!(full["realtime"], realtime);
+    let mut misses = 0;
+    for (i, row) in result["rows"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(row["rate"], [44100, 48000, 96000, 192000][i / 4]);
+        assert_eq!(row["block"], [16, 32, 64, 128][i % 4]);
+        assert_eq!(row["faults"], 0);
+        assert_eq!(row["realtime"], realtime);
+        assert_eq!(row["max_response_budget_pct"].is_number(), realtime);
+        assert_eq!(full["rows"][i]["response_ns"]["max"].is_number(), realtime);
+        assert!(row.get("callback_ns").is_none());
+        assert!(full["rows"][i]["callback_ns"]["p999"].is_number());
+        assert_eq!(row["max_budget_pct"], full["rows"][i]["max_budget_pct"]);
+        assert_eq!(full["rows"][i]["automated"], true);
+        misses += row["deadline_misses"].as_u64().unwrap();
+    }
+    assert_eq!(result["deadline_misses"], misses);
+    assert_eq!(result["deadline_met"], misses == 0);
+    fail(
+        d,
+        &["bench", "Gain.mud", "--matrix", "--iterations", "2000000"],
+    );
+    assert!(
+        !invoke(d, &["bench", "Gain.mud", "--matrix", "--block", "64"])
+            .status
+            .success()
+    );
+    assert!(
+        !invoke(d, &["bench", "Gain.mud", "--realtime", "--unpaced"])
+            .status
+            .success()
+    );
+    let stress = ok(
+        d,
+        &[
+            "bench",
+            "Gain.mud",
+            "--matrix",
+            "--unpaced",
+            "--iterations",
+            "16",
+            "--automate",
+            "--full",
+        ],
+    );
+    assert_eq!(stress["realtime"], false);
+    for (i, row) in stress["rows"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(row["realtime"], false);
+        assert!(row.get("response_ns").is_none());
+        assert_eq!(row["checksum"], full["rows"][i]["checksum"]);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn paced_bench_keeps_the_audio_and_counts_late_finishes() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    ok(d, &["new", "Gain.mud"]);
+    let args = [
+        "bench",
+        "Gain.mud",
+        "--automate",
+        "--rate",
+        "192000",
+        "--block",
+        "16",
+        "--iterations",
+        "1024",
+        "--full",
+    ];
+    let paced = ok(d, &args);
+    let plain = ok(d, &[&args[..], &["--unpaced"]].concat());
+    let explicit = ok(d, &[&args[..], &["--realtime"]].concat());
+    assert_eq!(paced["realtime"], true);
+    assert_eq!(explicit["realtime"], true);
+    assert_eq!(explicit["scope"], paced["scope"]);
+    assert_eq!(explicit["checksum"], paced["checksum"]);
+    assert_eq!(plain["realtime"], false);
+    for field in [
+        "checksum",
+        "warmup_blocks",
+        "iterations",
+        "output_peak",
+        "deadline_ns",
+        "kernel_hash",
+    ] {
+        assert_eq!(plain[field], paced[field], "{field}");
+    }
+    assert!(plain.get("response_ns").is_none());
+    for (row, duration, misses) in [
+        (&plain, "callback_ns", "deadline_misses"),
+        (&plain, "callback_cpu_ns", "cpu_deadline_misses"),
+        (&paced, "callback_ns", "kernel_deadline_misses"),
+        (&paced, "callback_cpu_ns", "cpu_deadline_misses"),
+        (&paced, "response_ns", "deadline_misses"),
+    ] {
+        assert_eq!(
+            row[misses] == 0,
+            row[duration]["max"].as_f64().unwrap() < row["deadline_ns"].as_f64().unwrap()
+        );
+    }
+    assert!(paced["response_ns"]["max"].as_u64() >= paced["wake_ns"]["max"].as_u64());
+    assert!(paced["deadline_misses"].as_u64() >= paced["kernel_deadline_misses"].as_u64());
+    assert_eq!(paced["deadline_met"], paced["deadline_misses"] == 0);
+    let tiny = [
+        "bench",
+        "Gain.mud",
+        "--rate",
+        "192000",
+        "--block",
+        "1",
+        "--iterations",
+        "16",
+    ];
+    let error = fail(d, &tiny).to_string();
+    assert!(error.contains("callback period") && error.contains("--unpaced"));
+    assert_eq!(
+        ok(d, &[&tiny[..], &["--unpaced"]].concat())["realtime"],
+        false
+    );
 }

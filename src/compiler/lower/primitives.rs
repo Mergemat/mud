@@ -9,16 +9,11 @@ impl Body<'_> {
         args: &[Expr],
         at: &Span,
     ) -> Result<Option<Value>> {
-        let (op, signature): (&'static str, &[Type]) = match name {
-            "saw" => ("saw", &[Hz]),
-            "square" => ("square", &[Hz]),
-            "lowpass" => ("lowpass", &[Float, Hz, Float]),
-            "highpass" => ("highpass", &[Float, Hz, Float]),
-            "bandpass" => ("bandpass", &[Float, Hz, Float]),
-            "envelope" => ("envelope", &[Float, Ms, Ms]),
-            "compressorGain" => ("compressorGain", &[Float, Db, Float, Ms, Ms]),
-            _ => return Ok(None),
+        let Some(entry) = crate::language::lookup(name).filter(|e| e.family == "primitive") else {
+            return Ok(None);
         };
+        let op = entry.name;
+        let signature = &entry.parameters;
         if self.pure || self.spectral {
             return Err(at.error("EFFECT", format!("call {name} inside process")));
         }
@@ -35,7 +30,8 @@ impl Body<'_> {
         let mut values = Vec::new();
         for (arg, ty) in args.iter().zip(signature) {
             let v = self.expr(arg)?;
-            expect_type(&arg.span, *ty, v.ty)?;
+            let expected = Type::from_label(ty.unit.expect("primitive unit")).expect("known unit");
+            expect_type(&arg.span, expected, v.ty)?;
             values.push(v);
         }
         self.deps.insert(name.to_owned());

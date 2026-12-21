@@ -45,7 +45,7 @@ class Validation(unittest.TestCase):
         cls.dry, cls.loop = cls.work / "dry.wav", cls.work / "loop.wav"
         cls.cli("generate", "demo", "--seconds", "0.5", "--amp", "0.4", "--out", cls.dry)
         cls.cli("generate", "sine", "--rate", "44100", "--seconds", "0.1", "--out", cls.loop)
-        cls.lumen = cls.build("Lumen")
+        cls.bandcut = cls.build("BandCut")
         cls.pulse = cls.build("Pulse", "--bpm", "96")
         cls.ember = cls.build("Ember")
 
@@ -75,7 +75,7 @@ class Validation(unittest.TestCase):
         return report
 
     def test_actual_stereo_products(self):
-        for folder, latency, count in [(self.lumen, 1024, 6), (self.ember, 72, 4)]:
+        for folder, latency, count in [(self.bandcut, 1024, 6), (self.ember, 72, 4)]:
             report = self.verify(folder)
             self.assertEqual((report["latency_samples"], report["parameters"]), (latency, count))
             self.assertEqual((report["bpm"], report["has_tempo"], report["effective_bpm"]), (0, False, 120))
@@ -83,7 +83,7 @@ class Validation(unittest.TestCase):
         self.assertEqual((report["latency_samples"], report["has_tempo"], report["bpm"]), (0, True, 96))
         self.verify(self.pulse, fail="--bpm")
         self.verify(self.pulse, "--bpm", "97", fail="--bpm")
-        self.verify(self.lumen, "--bpm", "120", fail="--bpm")
+        self.verify(self.bandcut, "--bpm", "120", fail="--bpm")
         metadata = self.work / "with-tempo.json"
         metadata.write_text(json.dumps(dict(json.loads((self.pulse / "metadata.json").read_text()), bpm=96)))
         self.assertEqual(self.verify(self.pulse, metadata=metadata)["bpm"], 96)
@@ -143,7 +143,7 @@ class Validation(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "darwin", "WKWebView needs macOS")
     def test_player_capture(self):
-        page = self.lumen / "page.html"
+        page = self.bandcut / "page.html"
         js = self.work / "capture.js"
         js.write_text("return [innerWidth, innerHeight, window !== top, MUD.values.depth];")
         output = self.work / "whole player.png"
@@ -188,7 +188,7 @@ class Validation(unittest.TestCase):
         custom = self.work / "edit.js"
         custom.write_text("MUD.set(MUD.params[0].id, MUD.params[0].min); "
                           "MUDPlayer.setBypass(true); return true;")
-        for name, directory, tempo in (("Lumen", self.lumen, []), ("Pulse", self.pulse, ["--bpm", "96"]),
+        for name, directory, tempo in (("BandCut", self.bandcut, []), ("Pulse", self.pulse, ["--bpm", "96"]),
                                        ("Ember", self.ember, [])):
             run = validate(ROOT / "tests/plugins" / (name + ".mud"), directory / "page.html",
                            *tempo, "--script", custom)
@@ -266,7 +266,7 @@ class Validation(unittest.TestCase):
                   script="MUDTest.advance(); return true")
         self.play(page, fail="at most 32 total", timeline=True,
                   script="await MUDTest.advance(32); return MUDTest.advance()")
-        for bundle in [self.lumen, self.ember]:
+        for bundle in [self.bandcut, self.ember]:
             continued = self.play(bundle / "page.html", timeline=True,
                                   script="return (await MUDTest.advance()).context_frame")
             self.assertEqual(continued["script"], 49152)
@@ -284,8 +284,8 @@ class Validation(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "darwin", "WKWebView needs macOS")
     def test_offline_player(self):
-        lumen = self.lumen / "page.html"
-        report = self.play(lumen, script="""
+        bandcut = self.bandcut / "page.html"
+        report = self.play(bandcut, script="""
           const child = document.querySelector("iframe").contentWindow;
           if (!document.getElementById("play").classList.contains("playing")) throw Error("Not playing");
           if (MUD !== child.MUD) throw Error("Wrong editor");
@@ -294,12 +294,12 @@ class Validation(unittest.TestCase):
         """)
         self.assertEqual(report["script"]["id"], "depth")
         self.assertGreater(report["script"]["views"], 0)
-        self.play(lumen, fail="script failure", script="throw Error('script failure')")
+        self.play(bandcut, fail="script failure", script="throw Error('script failure')")
         self.assertIn(report["engine"], ("worklet", "compatibility"))
         self.assertEqual(report["parameter"], "depth")
         self.assertIs(report["parameter_updated"], True)
         fixture = self.work / "alternate transport.html"
-        original = lumen.read_text()
+        original = bandcut.read_text()
         fixture.write_text(original.replace("selectClip(audioClip(source.buffer, source.rate), selected.name);", ""))
         self.play(fixture, fail="WAV import")
         fixture.write_text(original.replace("load.focus();", "restore.hidden = false;"))
@@ -330,16 +330,16 @@ class Validation(unittest.TestCase):
         self.assertNotEqual(engine, broken)
         (self.work / "engine.js").write_text(broken)
         page = self.work / "bypass.html"
-        page.write_text((self.lumen / "page.html").read_text().replace(engine, broken))
-        self.verify(self.lumen, adapter=validator, web=page, fail="Bypass mismatch")
+        page.write_text((self.bandcut / "page.html").read_text().replace(engine, broken))
+        self.verify(self.bandcut, adapter=validator, web=page, fail="Bypass mismatch")
 
     def test_loop_bank_and_custom_transport(self):
         second = self.work / 'Keys & <tag> @@AUDIO@@.wav'
         second.write_bytes(self.dry.read_bytes())
         page = self.work / "custom.html"
-        self.cli("web", "tests/plugins/Lumen.mud", "--input", self.loop, "--input", second,
+        self.cli("web", "tests/plugins/BandCut.mud", "--input", self.loop, "--input", second,
                  "--transport", "web/Transport.html", "--out", page)
-        self.verify(self.lumen, web=page)
+        self.verify(self.bandcut, web=page)
         original = page.read_text()
         self.assertNotIn(str(self.work), original)
         self.assertNotIn('<tag>', original)
@@ -349,7 +349,7 @@ class Validation(unittest.TestCase):
                 ('Example playback controls', 'Other title', 'playback controls')]:
             self.assertIn(before, original)
             broken.write_text(original.replace(before, after, 1))
-            self.verify(self.lumen, web=broken, fail=error)
+            self.verify(self.bandcut, web=broken, fail=error)
         if sys.platform == "darwin":
             report = self.play(page, script="""
               const transport = document.getElementById("transport").contentDocument;
@@ -384,11 +384,11 @@ class Validation(unittest.TestCase):
         self.assertEqual(self.loop.read_bytes()[:4], b"RIFF")
 
     def test_reject_unproven_or_changed_product(self):
-        page = (self.lumen / "page.html").read_text()
+        page = (self.bandcut / "page.html").read_text()
         broken = self.work / "stale.html"
         for before, after, failure in [
             ('id="mud-product"', 'id="old"', 'mud web'),
-            ('"code":"Wlum"', '"code":"Walt"', 'code'),
+            ('"code":"Wbct"', '"code":"Walt"', 'code'),
             ('"latency_samples":1024', '"latency_samples":0', 'latency_samples'),
             ('"id":"depth"', '"id":"stale"', 'params'),
             ('["depth",', '["other",', 'control IDs'),
@@ -400,29 +400,29 @@ class Validation(unittest.TestCase):
             with self.subTest(before=before):
                 self.assertIn(before, page)
                 broken.write_text(page.replace(before, after, 1))
-                self.verify(self.lumen, web=broken, fail=failure)
-        self.verify(self.lumen, web=self.ember / "page.html", fail="Stale")
+                self.verify(self.bandcut, web=broken, fail=failure)
+        self.verify(self.bandcut, web=self.ember / "page.html", fail="Stale")
         receipt = re.search(r'<script id="mud-product".*?</script>', page).group()
         broken.write_text(page + receipt)
-        self.verify(self.lumen, web=broken, fail="ambiguous")
+        self.verify(self.bandcut, web=broken, fail="ambiguous")
         with broken.open("wb") as f:
             f.truncate(385 * 1024 * 1024)
-        self.verify(self.lumen, web=broken, fail="at most")
+        self.verify(self.bandcut, web=broken, fail="at most")
 
     def test_probe_format_and_reference_comparison(self):
         broken = self.work / "altered.wav"
-        b = bytearray((self.lumen / "wet.wav").read_bytes())
+        b = bytearray((self.bandcut / "wet.wav").read_bytes())
         i = b.index(b"data") + 8 + 8 * 23999 + 4
         struct.pack_into("<f", b, i, 1.25)
         broken.write_bytes(b)
-        self.verify(self.lumen, reference=broken, fail="23999, channel 1")
+        self.verify(self.bandcut, reference=broken, fail="23999, channel 1")
         struct.pack_into("<f", b, i, float("nan"))
         broken.write_bytes(b)
-        self.verify(self.lumen, reference=broken, fail="Non-finite")
+        self.verify(self.bandcut, reference=broken, fail="Non-finite")
         broken.write_bytes(b[:-1])
-        self.verify(self.lumen, input=broken, fail="RIFF")
-        self.verify(self.lumen, input=self.loop, fail="24000")
-        self.verify(self.lumen, reference=self.dry, fail="mismatch")
+        self.verify(self.bandcut, input=broken, fail="RIFF")
+        self.verify(self.bandcut, input=self.loop, fail="24000")
+        self.verify(self.bandcut, reference=self.dry, fail="mismatch")
 
 
 if __name__ == "__main__":

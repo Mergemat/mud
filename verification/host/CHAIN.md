@@ -20,7 +20,7 @@ python3 -B verification/host/chain_spread.py > out/chain-spread.json
 python3 -B verification/host/chain_spread.py --headroom > out/chain-headroom.json
 ```
 
-The [host](Chain.h) creates fresh copies of Lumen, Ember, Parallax, Pulse
+The [host](Chain.h) creates fresh copies of BandCut, Ember, Parallax, Pulse
 and Trace on each track, in that order. Each graph runs one format.
 Tracks play the ten-second performance at 96 BPM with different input
 amplitudes, from 0.50 down to 0.22. The host requires 2,120 samples of
@@ -75,8 +75,8 @@ exceeded the elapsed budget, plus two blocks elsewhere in the cycle.
 
 The historical [paired experiment](../../reports/chain-spread.json) changed one DSP
 declaration, `spectral 2048 {` to `spectral 2048 spread {`. It also used a
-separate bundle identity for the local variant. The [compiler schedule](../../skills/mud/spectral.md#callback-timing)
-adds 64 samples, 0.333 ms at 192 kHz. A byte comparison matched all
+separate bundle identity for the local variant. The schedule used for that run added 64 samples, 0.333 ms at 192 kHz.
+[Current scheduling](../../skills/mud/spectral.md#callback-timing) spreads a 2048-point stage automatically without extra latency. A byte comparison matched all
 15,359,488 overlapping stereo frames from the two Lumen processors
 after this shift. Parallax uses a moving delay downstream, so each
 complete chain is checked against its own offline reference. Both

@@ -10,6 +10,86 @@ use std::{
     path::Path,
 };
 
+pub fn inspect(
+    c: &Compiled,
+    vendor: &str,
+    rate: u32,
+    block: usize,
+    sets: &[String],
+    offline: bool,
+) -> Result<Value> {
+    crate::audio::check_rate(rate)?;
+    crate::audio::check_block(block)?;
+    let mut params = crate::audio::settings(c, sets)?;
+    if offline {
+        crate::audio::apply_offline(c, &mut params, &mut Vec::new());
+    }
+    let mut data = metadata(c, vendor)?;
+    data["workload"] = workload(c, rate, block, &params);
+    data["workload"]["offline"] = json!(offline);
+    Ok(data)
+}
+
+/// Count the work scheduled for one steady path. Keep nominal metadata and
+/// actual callback measurements separate from these clock conversions.
+pub fn workload(c: &Compiled, rate: u32, block: usize, params: &[f32]) -> Value {
+    let value = |id: &Option<String>, default| {
+        id.as_ref().map_or(default, |id| {
+            params[c.params.iter().position(|p| p.id == *id).unwrap()] as usize
+        })
+    };
+    let factor = value(&c.oversample_param, c.oversample);
+    let internal_rate = rate as usize * factor;
+    let expansion = c.timing.expansion(rate);
+    let stages = c
+        .spectral_stages
+        .iter()
+        .map(|s| {
+            let n = value(&s.fft_param, s.fft_size) * expansion * factor;
+            let overlap = value(&s.overlap_param, s.overlap);
+            let hop = n / overlap;
+            let hops = internal_rate as f64 / hop as f64;
+            let bins = n / 2 + 1;
+            // Mirror TransformBank::configure for the active path. The
+            // detector has its own reaction clock and no inverse transform.
+            let spread = s.spread && hop >= 8;
+            let (slots, spacing) = if !spread {
+                (1, 0)
+            } else if s.output != "bellGain" && n >= 2048 {
+                let slots = 32 * (n / 8192).max(1);
+                (slots, n / 16 / slots)
+            } else {
+                let slices = if n == 64 || hop == 8 {
+                    4
+                } else if n >= 8192 {
+                    16
+                } else {
+                    8
+                };
+                let stages = if s.output == "bellGain" {
+                    slices - 1
+                } else {
+                    slices + 1
+                };
+                (stages, (n / 16).min(hop / 2) / slices)
+            };
+            json!({
+                "name": s.name, "output": s.output, "fft_size": n, "overlap": overlap,
+                "hop_samples": hop, "hop_ms": 1000. / hops, "hops_per_second": hops,
+                "bins": bins, "bins_per_second_per_channel": bins as f64 * hops,
+                "resolution_hz": internal_rate as f64 / n as f64,
+                "linked_mask": s.linked_mask, "spread": spread,
+                "work_slots": slots, "slot_spacing_samples": spacing
+            })
+        })
+        .collect::<Vec<_>>();
+    json!({
+        "rate":rate, "block":block, "deadline_us":block as f64 * 1e6 / rate as f64,
+        "latency_samples":c.timing.at(rate), "oversample":factor, "internal_rate":internal_rate,
+        "internal_frames":block * factor, "stages":stages
+    })
+}
+
 pub fn metadata(c: &Compiled, vendor: &str) -> Result<Value> {
     let mut data = serde_json::to_value(c)?;
     let bank = crate::project::presets(c)?;
@@ -141,6 +221,15 @@ pub fn edit(
     apply: bool,
     expect: Option<&str>,
 ) -> Result<Value> {
+    Ok(replacement(path, name, expr, apply, expect)?.0)
+}
+pub fn replacement(
+    path: &Path,
+    name: &str,
+    expr: &str,
+    apply: bool,
+    expect: Option<&str>,
+) -> Result<(Value, Compiled, Compiled)> {
     ensure!(
         !expr.contains([';', '{', '}', '\n', '\r']) && !expr.contains("//") && expr.len() <= 4096,
         "provide one expression with no semicolon or comment"
@@ -174,10 +263,11 @@ pub fn edit(
     let prior = rhs.trim();
     let mut new = old.clone();
     new.replace_range(begin..end, expr);
-    let checked = compiler::compile_overlays(
+    let mut checked = compiler::compile_overlays(
         path,
         &std::collections::HashMap::from([(file.clone(), new.clone())]),
     )?;
+    checked.entry = c.entry.clone();
     let affected = affected(&checked, name, false)?;
     if apply {
         ensure!(
@@ -186,7 +276,74 @@ pub fn edit(
         );
         write_file(&file, new)?;
     }
-    Ok(
+    Ok((
         json!({"applied":apply,"file":file,"symbol":name,"before":prior,"after":expr,"affected":affected["dependents"]}),
+        c,
+        checked,
+    ))
+}
+
+#[derive(clap::Args)]
+pub struct Explain {
+    pub file: std::path::PathBuf,
+    /// Focus on a stage or binding. Use stage.name to disambiguate locals.
+    #[arg(long)]
+    pub symbol: Option<String>,
+    #[arg(long, default_value_t = 48000)]
+    pub rate: u32,
+    #[arg(long, default_value_t = 128)]
+    pub block: usize,
+    /// Choose a live parameter value, e.g. quality=High
+    #[arg(long)]
+    pub set: Vec<String>,
+    /// Inspect the host bounce settings
+    #[arg(long)]
+    pub offline: bool,
+}
+
+pub fn explain(args: &Explain) -> Result<Value> {
+    crate::audio::check_rate(args.rate)?;
+    crate::audio::check_block(args.block)?;
+    let (c, mut scopes) = compiler::explain(&args.file)?;
+    let mut params = crate::audio::settings(&c, &args.set)?;
+    if args.offline {
+        crate::audio::apply_offline(&c, &mut params, &mut Vec::new());
+    }
+    let mut work = workload(&c, args.rate, args.block, &params);
+    work["offline"] = json!(args.offline);
+    if let Some(symbol) = &args.symbol {
+        scopes.retain_mut(|scope| {
+            if scope["scope"] == *symbol {
+                return true;
+            }
+            let name = scope["scope"].as_str().unwrap().to_owned();
+            let rows = scope["bindings"].as_array_mut().unwrap();
+            rows.retain(|b| {
+                let binding = b["name"].as_str().unwrap();
+                symbol == binding || *symbol == format!("{name}.{binding}")
+            });
+            !rows.is_empty()
+        });
+        ensure!(
+            !scopes.is_empty(),
+            "Unknown or inactive binding '{symbol}'. Omit --symbol for all active scopes."
+        );
+    }
+    let mut notes = vec![];
+    if scopes.iter().any(|s| s["calls"].as_u64().unwrap() > 1) {
+        notes.push("Repeated stage calls have separate FFTs and histories. Reuse a let when consumers need the same signal.");
+    }
+    if !c.spectral_stages.is_empty() {
+        notes.push("Controls are sampled at each hop. A shared mask still transforms both channels. Bin rates are per channel per call.");
+    }
+    if c.oversample_param.is_some() || !c.offline_quality.is_empty() {
+        notes.push(
+            "This is one steady setting. Compare --offline and benchmark changes with --automate.",
+        );
+    }
+    Ok(
+        json!({"name":c.name,"workload":work,"scopes":scopes,"notes":notes,
+        "rates":{"block":"once per kernel block","control":"at block start and while controls ramp","frame":"once per internal frame","channel":"per channel per internal frame","hop":"per spectral hop","bin":"per bin per hop","stereo_stage":"one stereo transform stream per call site","call_site":"depends on the caller"},
+        "measurement":"Static schedule. Use mud bench for measured callback time and deadline misses."}),
     )
 }

@@ -37,7 +37,7 @@ static void transportChecks(View& view, AudioPluginInstance& plugin,
     render();
     waitFor([&] { return view.eval("afterReload > 0") == "1"; });
     // Signal the host as the listener enters, then keep the evaluation
-    // pending while the editor closes. Lumen maps 15 dB to 0.625.
+    // pending while the editor closes. BandCut maps 15 dB to 0.625.
     view.eval(R"JS((() => {
         const off = MUD.onAudio(a => {
             if (a.stopped) return;

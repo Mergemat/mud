@@ -1,55 +1,59 @@
 # MUD spectral
 
-## Stages
+## Stereo spectral processing
 
-`x |> f(a) |> g` means `g(f(x, a))`. A pipe takes the expression on its left as the first argument. Arithmetic binds first. Use `let` to share a result or branch.
+One call to a named stage owns one stereo transform and its history. MUD collects samples each frame, captures controls once per hop, transforms both channels together and visits every bin from DC through Nyquist. A mask or complex output also runs an inverse transform.
+
+In an empty folder run `mud init . --example spectral`. The stage below applies the same control to every bin. It makes timing and alignment easy to check before adding your own processing.
 
 ```mud
-plugin Shape "Shp7" {
-    spectral tame 1024 {
-        mask = select(frequency > 5000Hz, 0.5, 1);
+plugin Probe "Prb1" {
+    param amount: Float = 0.7 in 0..1 smooth 15ms;
+    spectral scale 2048 overlap 4 {
+        mask = amount;
     }
     process {
-        let wet = input |> tanh |> tame;
-        output = lerp(input, wet, 0.75);
+        let wet = scale(input);
+        observe difference = input - wet;
+        output = wet;
     }
 }
 ```
 
-Each call owns its FFT and per-bin state. Its output selects either live filters or inverse FFT synthesis. A named stage takes one Float and can read plugin parameters. Use it from process or a helper. MUD aligns dry and wet signal paths and reports total latency. For independent rate, window and overlap menus see [Hop and latency](spectral.md#hop-and-latency). See `mud inspect FILE --fields spectral_stages,latency_samples`.
+```sh
+mud explain Sound.mud --symbol scale
+mud render Sound.mud --signal sine --set amount=1 --tap difference --align --out out/difference.wav
+mud analyze out/difference.wav --fields peak
+```
+
+At 48 kHz expect a 2048-point FFT every 512 frames, 1024 frames of reported latency and a difference near floating-point noise. MUD aligns the dry path for subtraction. Reusing `wet` gives the observation and output the same history. Another `scale(input)` call would add a second FFT stream.
+
+- **Controls.** A hop lasts `hopSamples / samplerate`. Use `hop` for its duration in ms. Changing overlap from 4 to 8 halves the update interval and doubles the transform count at the same window size. Restricting a mask to a narrow band still visits every bin.
+- **State.** Declare per-bin state inside the named stage. Plugin-level state belongs to `process`. Each channel has its own history. Both arms of `select` run. Expressions that depend only on controls and `hop` can run once per hop. Use `mud explain Sound.mud` to see where they run.
+- **Stereo.** `magnitude` and `otherMagnitude` read the same bin on opposite channels. A symmetric mask can share its calculation across the pair. Check `workload.stages.linked_mask` and the reason in `mud explain`. Verify the intended level and phase relationship on unequal channels.
+- **Verification.** Test material the processor should change and a clean recording it should preserve. Compare at equal target reduction and inspect the removed signal. Check the attack and the sustained section separately. Use `mud bench Sound.mud --matrix --automate` to measure callback deadlines.
+
+## Stages
+
+`x |> f(a) |> g` means `g(f(x, a))`. Pipes pass the expression on the left as the first argument. Arithmetic binds first. For a serial path the example above can use `let wet = input |> scale;`. For parallel consumers reuse the same binding.
+
+A named stage takes one Float and can read plugin parameters. Call it from `process` or a helper. Each call owns its FFT and per-bin state. MUD aligns dry and wet paths and reports total latency. Use `mud inspect Sound.mud --fields spectral_stages,latency_samples`. For independent rate, window and overlap menus see [Hop and latency](spectral.md#hop-and-latency).
 
 ## Zero latency resonance suppression
 
-Use `bellGain` when the FFT should steer minimum-phase filters on live audio. This stereo detector follows a loud partial near 110 Hz.
+Assign `bellGain` when analysis should control minimum-phase filters on live audio. Each bin proposes a bell. A gain of `0dB` skips the bin. `bellHz` defaults to `frequency` and `bellQ` defaults to 4. The engine merges centers within half a bin, keeps the 24 largest absolute gains per channel and ramps changes over one hop.
 
-```mud
-plugin Tame "Tme2" {
-    spectral 4096 overlap 8 {
-        let loud = max(magnitude, otherMagnitude) > 0.12;
-        let low = abs(peakHz - 110Hz) < 6Hz;
-        bellHz = peakHz;
-        bellQ = 28;
-        bellGain = select(loud && low, -18dB, 0dB);
-    }
-}
-```
-
-Each bin proposes a bell. Use `0dB` to skip it. The engine merges centres within half a bin, keeps the 24 largest absolute gains per channel and ramps changes over one hop. `bellHz` defaults to `frequency` and `bellQ` to 4. Raise Q for a narrower cut. Linked detection uses the same controls in both channels. The detector weights the recent part of its window more heavily for faster attack. This broadens the peak compared with the symmetric reconstruction window.
-
-The first sample passes immediately. The detector needs history to identify a tone, so its onset can pass before the cut settles. Test the attack and sustained level separately. For phase edits, freeze or arbitrary per-bin gains use resynthesis.
+The first sample passes immediately. The detector still needs history, so the onset can pass before a gain change settles. The analysis window weights recent samples more heavily, broadening the peak compared with the symmetric reconstruction window. For phase edits or arbitrary per-bin gains use resynthesis.
 
 ## FFT example
 
-Use one `spectral N` block in place of `process` for analysis, per-bin computation and resynthesis. Choose a power of two from 64 through 8192. A complete example follows.
+For a processor with no sample path, use one `spectral N` block in place of `process`. Choose a power of two from 64 through 8192. This identity check exercises the forward transform, complex output and inverse transform.
 
 ```mud
-plugin Window "Wwin" {
-    param cutoff: Hz = 4000Hz in 100Hz..18000Hz smooth 25ms;
-    state weight = 1;
+plugin Identity "Wwin" {
     spectral 2048 {
-        let wanted = select(frequency < cutoff, 1, 0.125);
-        weight = lerp(weight, wanted, 1 - exp(-(hop / 30ms)));
-        mask = weight;
+        realOut = real;
+        imagOut = imag;
     }
 }
 ```
@@ -84,9 +88,21 @@ Use a second Choice instead of any offline number for a bounce menu. Its values 
 
 ## Callback timing
 
-Stages with a maximum window of 2048 or larger split analysis, bin operations and any inverse FFT across samples by default. Controls and input still refer to the hop boundary. The same scheduling is available on smaller windows with `spread`. For live filters, scheduling affects detector reaction time only.
+In the spectral starter, run `mud explain Sound.mud --symbol scale` to see where the stage executes and why MUD shares its mask or evaluates it separately. Use `--symbol scale.mask` to focus on a binding. A schedule shows what runs and how often. Use `mud bench Sound.mud --matrix --automate` for measured timing at 16, 32, 64 and 128 frames from 44.1 to 192 kHz. Repeat without automation for steady settings.
 
-Run `mud bench FILE --rate 192000 --block 64 --automate --iterations 30000` on a high-rate target. Compare `p999_budget_pct`, `max_budget_pct` and `deadline_misses`. A 64-frame callback at 192 kHz leaves 333 µs for the entire graph.
+Stages with a maximum window of 2048 or larger split analysis, bin operations and any inverse FFT across samples by default. MUD captures input and controls at the hop boundary. In `workload.stages`, `work_slots` counts steps per hop and `slot_spacing_samples` is the distance between them at the internal sample rate. The same scheduling is available on smaller windows with `spread`. For live filters, scheduling affects detector reaction time only.
+
+Check each target rate before committing to a design. For example, `spectral 2048 overlap 4` at 192 kHz and 1× uses an 8192-point FFT every 2048 host frames. That gives 93.75 hops per second and 4097 bins per channel per hop. Doubling overlap doubles the visits. Raising oversampling increases the number of bins while keeping the same frequency spacing within the expansion limit. Narrowing the focus band changes the mask and leaves the loop length intact.
+
+```sh
+mud inspect Sound.mud --rate 192000 --block 64 --fields workload
+mud bench Sound.mud --rate 192000 --block 64 --iterations 30000
+mud bench Sound.mud --rate 192000 --block 64 --iterations 30000 --automate
+```
+
+Repeat with the heaviest live choices set explicitly. During a quality change MUD can run two paths while priming and crossfading. Compare `mud inspect Sound.mud --rate 192000 --block 64 --offline --fields workload` at the same rate for a bounce. Workload counts describe one steady path. Only a timed run gives CPU cost. Compare `p999_budget_pct`, `max_budget_pct` and `deadline_misses`. A 64-frame callback at 192 kHz leaves 333 µs for the entire graph.
+
+On macOS the default real-time test counts wakeup delay in `deadline_misses`. Check `kernel_deadline_misses` for processing alone and `cpu_deadline_misses` for thread CPU time. Add `--unpaced` to stress-test consecutive callbacks. Keep both results when reporting a timing problem.
 
 ## Complex bins
 
@@ -98,7 +114,7 @@ Run `mud bench FILE --rate 192000 --block 64 --automate --iterations 30000` on a
 
 - `peakBin` locates the strongest local peak within two bins, interpolated across the analysis window’s main lobe. `peakHz` gives its frequency. Both channels share the same anchor. A bin with no nearby peak keeps its own index.
 - `phaseAdvance` measures the phase change in radians since the last hop in this channel, unwrapped around the bin frequency. `phaseHz` converts it to Hz. The first frame and silent bins use the expected advance. Gate estimates by magnitude in noisy regions.
-- For a freeze, capture the magnitude, `atan2(imag, real)` and `phaseAdvance` while the signal is present. During the hold, advance the saved angle by the saved step each hop and wrap with `tau * fract(angle / tau)`. Write the magnitude times cosine and sine to the complex outputs. Check for pitch drift after the source stops.
+- Use `atan2(imag, real)` for the current angle in radians. `phaseAdvance` is the change over one hop. Check phase and pitch on a sustained test tone at multiple host rates.
 
 ## Mask and phase
 

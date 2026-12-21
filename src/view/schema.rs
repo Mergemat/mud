@@ -139,7 +139,7 @@ pub(super) fn check_value(at: Cursor<'_>, key: &str, value: &Scalar) -> Result<(
         }
         "d" => {
             if text.len() > 32768 || !valid_path(text) {
-                return Err(at.error("expected a Path starting with M and explicit M, L, Q, C, Z commands (up to 32 KiB)"));
+                return Err(at.error("Path needs explicit M, L, Q, C, Z commands (up to 32 KiB). Replace H and V with L x y, e.g. M0 12 L96 12"));
             }
             true
         }
@@ -185,6 +185,9 @@ pub(super) fn validate(at: Cursor<'_>, tag: &str, props: &Props, children: bool)
         )
     {
         return Err(at.error(format!("<{tag}> cannot contain other elements")));
+    }
+    if tag == "Path" && (!props.contains_key("width") || !props.contains_key("height")) {
+        return Err(at.error(r#"<Path> needs width and height. Use explicit M L Q C Z commands, e.g. <Path width={96} height={24} d="M0 12 L96 12" />"#));
     }
     for (key, value) in props {
         let geometry = matches!(key.as_str(), "width" | "height")

@@ -12,18 +12,18 @@ import chain as base
 import run as host
 
 require = base.require
-NAME, CODE = "SplitLumen", "Wspl"
+NAME, CODE = "SplitBandCut", "Wspl"
 
 
 def alternative(args, folder, original):
     effects = host.ROOT / "tests/plugins"
     source = folder / (NAME + ".mud")
-    text = (effects / "Lumen.mud").read_text()
-    source.write_text(text.replace('Lumen "Wlum"', f'{NAME} "{CODE}"'))
-    shutil.copytree(effects / "lumen", folder / "lumen")
-    processor = folder / "lumen/Processor.mud"
+    text = (effects / "BandCut.mud").read_text()
+    source.write_text(text.replace('BandCut "Wbct"', f'{NAME} "{CODE}"'))
+    shutil.copytree(effects / "bandcut", folder / "bandcut")
+    processor = folder / "bandcut/Processor.mud"
     ordinary = processor.read_text()
-    require(ordinary.count("spectral 2048 {") == 1, "Update Lumen fixture")
+    require(ordinary.count("spectral 2048 {") == 1, "Update BandCut fixture")
     processor.write_text(ordinary.replace("spectral 2048 {", "spectral 2048 spread {"))
     meta = host.mud(args, "inspect", source)
     require((meta["name"], meta["code"], meta["latency_samples"]) == (NAME, CODE, 1024),
@@ -72,10 +72,10 @@ def measure(args):
             base.render(args, folder, rate, lanes, seconds, alt if mode == "spread" else None)
         frames = 0
         for k in range(lanes):
-            filename = f"Lumen-{k}.wav"
+            filename = f"BandCut-{k}.wav"
             normal, spread = (pcm(directory / mode / filename) for mode in ("stock", "spread"))
             require(len(normal) == len(spread) == seconds * rate * 8, "Bad stereo frame count")
-            require(normal == spread, "Spread changed Lumen audio")
+            require(normal == spread, "Spread changed BandCut audio")
             frames += len(normal) // 8
         for iteration in range(passes):
             for case in cases if iteration % 2 == 0 else cases[::-1]:

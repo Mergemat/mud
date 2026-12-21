@@ -143,7 +143,7 @@ clears the flag during initialization and state recall. An explicit
 is serialized in the AU's state and leaves user parameter IDs and count
 unchanged. VST3 uses JUCE's regular `processBlockBypassed` path.
 
-When updating JUCE, run `verification/host/run.py --plugin Lumen --local-au`
+When updating JUCE, run `verification/host/run.py --plugin BandCut --local-au`
 on newly built bundles. It verifies the wrapper's reset sequence through real
 AUv2 bypass transitions, state recall and explicit resets.
 

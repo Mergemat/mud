@@ -187,7 +187,12 @@ stages whose maximum N is at least 2048. Explicit `spread` also splits smaller
 stages with more than eight host samples per hop. Both use the same delay.
 `fftSize` and `hopSamples` count internal samples. `peakBin` and `peakHz`
 estimate a shared stereo peak. `phaseAdvance` and `phaseHz` measure per-channel
-rotation between frames. See [spectral DSP](../skills/mud/spectral.md).
+rotation between frames. A named spectral block owns its local state.
+A helper reading bins, even through another helper, must run in a spectral
+block. A helper with no bin dependency can also be used in `process`.
+Grid constants and parameter-only coefficients can be computed outside
+the bin loop. For stereo masks, `spectral_stages.linked_mask` describes
+eligibility for shared computation. See [benchmarking](BENCH.md) and [spectral DSP](../skills/mud/spectral.md).
 
 **Auxiliary inputs.** Sample processors reading `sidechain` or `otherSidechain`
 declare a second input bus. Numbered reads such as `sidechain(3)` expose up to four key buses. An unconnected bus reads as zero. Use `stem name = signal;` for up to eight additional outputs. Extra keys and stems require fixed 1× processing. MIDI note

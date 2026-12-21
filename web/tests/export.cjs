@@ -83,7 +83,7 @@ async function main() {
     'plugin Broken "Wbro" { param d: Float = 0 in 0..1; process { output = input / d; } }');
   fs.writeFileSync(file('Glass.mud'), 'plugin Glass "Wgss" { spectral 8192 spread { mask = 1; } }');
   const tests = [
-    fixture('Lumen', 44100, 17993, {depth: 17, focus: 1750}),
+    fixture('BandCut', 44100, 17993, {depth: 17, focus: 1750}),
     fixture('Ember', 96000, 21317, {drive: 19, bias: -.33, trim: 3}),
     fixture('Pulse', 48000, 35011, {ratio: .25, mix: .8}, 90),
     fixture('Trim', 192000, 997, {trim: 6}, 0, true),

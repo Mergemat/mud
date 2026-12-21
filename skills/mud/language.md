@@ -1,5 +1,40 @@
 # MUD language
 
+## DSP in one page
+
+These programs apply the same linear gain. Set `amount` to 1 for unity or 0.5 for about −6.02 dB. The difference is when MUD reads the control and how much work runs.
+
+```mud
+plugin Level "Wlvl" {
+    param amount: Float = 0.7 in 0..1 smooth 15ms;
+    process {
+        let wet = input * amount;
+        observe difference = input - wet;
+        output = wet;
+    }
+}
+```
+
+`process` runs once per channel per internal frame. `input` and `other` read the original pair. Each channel owns its state. Each call to a stateful helper owns a separate history. Both arms of `select` run. Use `samplerate` for the internal rate. Units include `Hz`, `ms`, `dB` and unitless `Float`.
+
+```mud
+plugin Probe "Prb1" {
+    param amount: Float = 0.7 in 0..1 smooth 15ms;
+    spectral scale 2048 overlap 4 {
+        mask = amount;
+    }
+    process {
+        let wet = scale(input);
+        observe difference = input - wet;
+        output = wet;
+    }
+}
+```
+
+`scale(input)` owns one stereo FFT stream. Every hop captures the controls and visits each bin. `mask` is linear gain. A second stage call creates a second stream, so share `wet` between consumers. MUD aligns `input` for the subtraction. Put per-bin state inside the named stage.
+
+Run `mud init . --example spectral` in an empty folder for the second program with an editor. Use `mud explain Sound.mud` to inspect the schedule and `mud guide spectral "Stereo spectral processing"` to verify the difference signal. For a primitive, `mud lang search lowpass` returns its signature, units and execution scope.
+
 ## Sample example
 
 ```mud
@@ -46,19 +81,22 @@ Declare `state previous = 0;` at plugin scope. In the processor, copy it with `l
 ## Voice banks and bounded iteration
 
 ```mud
-plugin Stack "Stk8" {
-    state voice[8] = { level: 0, pitch: 440Hz };
+plugin Slots "Stk8" {
+    state voice[8] = { level: 0, key: 0 };
     process {
-        let mut mix = 0;
+        let mut active = 0;
         for i in 0..8 {
-            voice[i].pitch = 440Hz * exp2((midiKey(i) - 69) / 12);
-            voice[i].level = envelope(midiVelocity(i), 5ms, 120ms);
-            mix = mix + saw(voice[i].pitch) * voice[i].level;
+            voice[i].key = midiKey(i);
+            voice[i].level = midiVelocity(i);
+            active = active + select(voice[i].level > 0, 1, 0);
         }
-        output = mix * 0.1;
+        observe occupancy = active / 8;
+        output = input;
     }
 }
 ```
+
+Use `--tap occupancy` to inspect voice allocation while the audio passes through. Two slots with positive velocity give 0.25. The literal loop bounds determine the number of slots.
 
 Use `state level[8] = 0;` for one value per voice, a record for named fields, or `buffer lines[8] = 500ms;` for independent delay lines. Index with a literal or loop counter. Each iteration owns its own call sites, including phase, filter and helper state. Voice clocks and state keep running through releases. MUD skips private sample reads and oscillator math behind a zero voice gain or an inactive select branch when it can do so safely. Shared values still run. Use increasing literal ranges with an exclusive upper bound. MUD expands them before type checking and enforces the DSP work limit.
 
@@ -72,19 +110,7 @@ Declare `latency 240;` when your DSP already delays the signal by 240 host sampl
 
 ## Feedback
 
-```mud
-plugin Echo "Wech" {
-    buffer memory = 1s;
-    tail 3s;
-    process {
-        observe repeat = read(memory, 200ms);
-        write(memory, input + repeat * 0.5);
-        output = lerp(input, repeat, 0.4);
-    }
-}
-```
-
-Read before writing. This loop halves the amplitude on each return (−6.02 dB). Each channel has its own history. Check the spacing and level with `mud render Echo.mud --signal impulse --seconds 3 --out tail.wav` and `mud decay tail.wav --period-ms 200`.
+A buffer stores exactly what you pass to `write`. Reading the previous value before writing lets you feed part of it back. Each channel owns its buffer. Check the spacing and level of successive returns with an impulse render and `mud decay`. For a complete feedback loop, use `mud examples show delay`.
 
 ## Convolution
 
@@ -96,22 +122,7 @@ Declare `impulse room "Room.wav";` beside `tail 2s;`, then use `output = lerp(in
 
 ## Filters
 
-Use `lowpass(input, 1000Hz, 0.707)`, `highpass` or `bandpass` in `process` for a two-pole state-variable filter. The last argument is Q (0.05–100). Bandpass has unity gain at the center frequency.
-
-
-```mud
-plugin Split "Wspl" {
-    state low = 0;
-    process {
-        let pole = exp(-tau * (250Hz / samplerate));
-        low = low + (1 - pole) * (input - low);
-        observe high = input - low;
-        output = high;
-    }
-}
-```
-
-This one-pole lowpass follows the input. Subtraction gives a complementary highpass. Set `output = low;` for the low band. The pole formula approximates a 250 Hz corner. Measure the actual level and phase with `mud response Split.mud --hz 250`.
+`lowpass(input, 1000Hz, 0.707)` calls a two-pole state-variable filter. The last argument is Q (0.05–100). `highpass` and `bandpass` use the same arguments. Bandpass has unity gain at the center frequency. Every call has separate state. To observe a band and use it in the output, assign the result once with `observe band = lowpass(input, cutoff, q);` and reuse `band`. Check level and phase with `mud response Sound.mud --hz 1000`.
 
 ## Units
 
@@ -129,18 +140,23 @@ This one-pole lowpass follows the input. Subtraction gives a complementary highp
 Pass signals and parameters explicitly. Helpers may keep private state. Each call site, including a nested call, gets independent cells per channel and per FFT bin. Compute once and share a `let` for shared history. Both sides of `select` run. Keep delay buffers and `phasor` at process scope.
 
 ```mud
-plugin Smooth "Smth" {
-    fn low(x: Float, pole: Float) -> Float {
-        state y = 0;
-        y = x + pole * (y - x);
-        return y;
+plugin History "Hst1" {
+    fn previous(x: Float) -> Float {
+        state last = 0;
+        let saved = last;
+        last = x;
+        return saved;
     }
     process {
-        let pole = exp(-tau * (800Hz / samplerate));
-        output = low(low(input, pole), pole);
+        let a = previous(input);
+        let b = previous(other);
+        observe partner = b;
+        output = a;
     }
 }
 ```
+
+Each call returns zero on its first frame. The next frame returns the previous input to that particular call. Use `--tap partner` to inspect the second history.
 
 ## Inputs
 
@@ -149,8 +165,8 @@ Within `process`, `sidechain` and `otherSidechain` read the current and opposite
 ```mud
 process {
     stem clean = input;
-    stem ducked = input * compressorGain(sidechain(2), -18dB, 4, 5ms, 80ms);
-    output = ducked;
+    stem aux = sidechain(2);
+    output = clean;
 }
 ```
 
@@ -215,17 +231,15 @@ In `process`, `ppq`, `barStart`, `loopStart` and `loopEnd` use quarter notes. Re
 `beat` is the current quarter-note duration in ms. `bpm` is a Float. `hasTempo` is true when the host supplies a valid tempo. These names also work in spectral processors and functions. Without host tempo, `beat` is 500 ms and `bpm` is 120. A DAW or wrapper can provide a default tempo. Avoid using these names for your own variables.
 
 ```mud
-plugin Repeat "Wrpt" {
-    buffer line = 2s;
-    tail 2s;
+plugin Clock "Wrpt" {
     process {
-        let interval = select(hasTempo, beat * 0.75, 375ms);
-        observe echo = read(line, interval);
-        write(line, input);
-        output = lerp(input, echo, 0.45);
+        observe hostClock = select(hasTempo, 1, 0);
+        output = input;
     }
 }
 ```
+
+Render with `--tap hostClock --bpm 120 --at 1:@bpm=off`. The tap changes from one to zero at one second. The fallback stays at 120 BPM, so the value of `bpm` alone cannot tell you whether the host supplied tempo.
 
 ## Beat automation
 
@@ -239,7 +253,7 @@ A quarter note is `beat`, a dotted eighth `beat * 0.75`, and an eighth-note trip
 plugin Bend "Wbnd" {
     param quality "Quality": Choice = High { Eco=1, Normal=2, High=4, Ultra=8 };
     oversample quality offline 8;
-    process { output = 0.5 * tanh(input * 6); }
+    process { output = input; }
 }
 ```
 

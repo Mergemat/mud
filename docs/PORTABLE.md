@@ -42,7 +42,15 @@ For tag releases the reusable workflow runs pluginval at strictness 10 on each V
 
 ## CLI archives
 
-Extract the [release kit](../README.md#download-mud) for your OS and architecture. Run `MUD/bin/mud self-install` or `MUD/bin/mud.exe self-install` for a user install under `~/.local`. It links the skill to `~/.agents/skills/mud` and preserves existing custom skills. Use `--prefix PATH` for an isolated installation elsewhere. Audio rendering uses MSVC on Windows and `clang++` on macOS and Linux. Override the compiler with `MUD_CXX`.
+Extract the [release kit](../README.md#download-mud) and run `MUD/bin/mud self-install` (Windows uses `mud.exe`). On Apple Silicon you can also run `curl -fsSL https://mud.omarov.sh/install.sh | sh`. Both installers use one directory per user, shared by all projects. Use the command in `~/.local/bin` or add that directory to your user PATH. MUD leaves shell profiles unchanged.
+
+- `~/.local/share/mud/versions/` holds each CLI alongside its matching skill. The installer checks a new build before switching `current`. The command at `~/.local/bin/mud` follows that switch. Windows uses a hard link for `mud.exe` and a junction for `current`.
+- `mud guide` prints the workflow. Read a complete reference with `mud guide spectral` or a section with `mud guide spectral "Callback timing"`. Editors that need a skill directory can use `~/.local/share/mud/current/skills/mud`. Registration is optional.
+- `sdk/` and `cache/` under the same MUD directory hold build tools and compiled kernels across updates. Run `mud doctor` to see their locations. Set `MUD_TOOLS_DIR` and `MUD_CACHE` to override them. Audio rendering uses MSVC on Windows and `clang++` on macOS and Linux. Override the compiler with `MUD_CXX`.
+
+On upgrade from a flat installation, MUD verifies the old files, keeps them in a legacy version directory and removes only the old installer’s matching skill link. Custom skills and old caches stay in place. Run `mud setup` to populate the new SDK location when needed.
+
+For a standalone kit use `mud self-install --prefix PATH` with a fresh directory outside the default prefix. This puts the CLI in `bin/`, the skill in `share/doc/mud/` and build data in `share/mud/` under that directory. The shell installer accepts `MUD_PREFIX` for the same purpose. Explicitly passing `~/.local` selects the user installation for compatibility with earlier updaters.
 
 `mud --version` includes the Git revision on development builds. `mud doctor --json` shows the package version, build identifier, revision and optional formats.
 

@@ -22,7 +22,7 @@ def bench(binaries, repeat):
                   cli_sha256={k:digest(v) for k,v in binaries.items()}, cases={})
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
-        for example in ["Trim", "Parallax", "Lumen"]:
+        for example in ["Trim", "Parallax", "BandCut"]:
             path = example + ".mud"
             suite = example + ".test.json"
             shutil.copy(ROOT / "tests/plugins" / path, root)

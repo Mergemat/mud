@@ -297,16 +297,10 @@ impl Parser {
 
     fn ty(&mut self) -> Result<Type> {
         let name = self.name()?;
-        match name.text.as_str() {
-            "Float" => Ok(Type::Float),
-            "Hz" => Ok(Type::Hz),
-            "ms" => Ok(Type::Ms),
-            "dB" => Ok(Type::Db),
-            "Bool" => Ok(Type::Bool),
-            _ => Err(name
-                .span
-                .error("TYPE", "expected Float, Hz, ms, dB or Bool")),
-        }
+        Type::from_label(&name.text).ok_or_else(|| {
+            name.span
+                .error("TYPE", "expected Float, Hz, ms, dB or Bool")
+        })
     }
     fn literal(&mut self, expected: Option<Type>) -> Result<Literal> {
         let minus = self.take("-");

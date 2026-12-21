@@ -648,6 +648,34 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
         self.assertIn("mask", sample)
         self.assertFalse({"real", "imag", "otherMagnitude", "binReal", "imagOut"} & sample.keys())
 
+    def test_dsp_quick_fix_and_active_argument(self):
+        c, uri = self.client, self.uri
+        caps = c.initialize()
+        self.assertIn(",", caps["signatureHelpProvider"]["triggerCharacters"])
+        self.assertTrue(caps["codeActionProvider"])
+        src = 'plugin Tone "Tn01" { process { output = lowpas(input, 440Hz, 0.707); } }'
+        c.open(uri, src)
+        errors = c.diagnostics(uri, 1)
+        self.assertEqual(errors[0]["range"], selection(src, "lowpas"))
+        self.assertIn("lowpass", errors[0]["message"])
+
+        def fixes(name):
+            return c.request("textDocument/codeAction", {
+                "textDocument": {"uri": uri}, "range": selection(src, name),
+                "context": {"diagnostics": errors}})
+        self.assertEqual(fixes("input"), [])
+        self.assertEqual(fixes("lowpas")[0]["edit"]["changes"][uri],
+                         [{"range": selection(src, "lowpas"), "newText": "lowpass"}])
+        for version, expr in enumerate(("lowpass(tanh(input), 440Hz, 0.707)",
+                                        "input |> lowpass(440Hz, 0.707)"), 2):
+            good = src.replace("lowpas(input, 440Hz, 0.707)", expr)
+            c.change(uri, version, {"text": good})
+            self.assertEqual(c.diagnostics(uri, version), [])
+            help_ = c.at("signatureHelp", uri, pos(good, "0.707"))
+            self.assertEqual(help_["activeParameter"], 2)
+            self.assertIn("cutoff: Hz", help_["signatures"][0]["label"])
+            self.assertEqual(fixes("lowpas"), [])
+
     def test_diagnostics_incremental_edits_and_recovery(self):
         c, uri = self.client, "untitled:NewMUD"
         c.initialize()
@@ -946,11 +974,31 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
             errors = c.diagnostics(uri, version)
             self.assertEqual([e["code"] for e in errors], [code] if code else [], body)
 
-    def test_live_lumen_fragment(self):
+    def test_named_stage_bin_helpers_and_cost(self):
+        c, uri = self.client, self.uri
+        c.initialize()
+        src = """plugin Focus "Fcs8" {
+            fn peak(k: Float) -> Float { return max(binMag(k), otherBinMag(k)); }
+            spectral cut 2048 overlap 8 { mask = peak(bin); }
+            process { output = cut(input); }
+        }"""
+        c.open(uri, src)
+        self.assertEqual(c.diagnostics(uri, 1), [])
+        info = c.at("hover", uri, pos(src, "cut"))["contents"]["value"]
+        self.assertIn("bins/s/channel", info)
+        self.assertIn("share this mask", info)
+        self.assertIn("absolute bin index", c.at("hover", uri, pos(src, "binMag"))["contents"]["value"])
+        def offers(token):
+            return {v["label"] for v in c.at("completion", uri, pos(src, token))}
+        self.assertIn("otherBinMag", offers("return"))
+        self.assertIn("peak", offers("mask"))
+        self.assertNotIn("peak", offers("output"))
+
+    def test_live_bandcut_fragment(self):
         c = self.client
         examples = ROOT / "tests/plugins"
-        processor = examples / "lumen/Processor.mud"
-        model = examples / "lumen/Model.mud"
+        processor = examples / "bandcut/Processor.mud"
+        model = examples / "bandcut/Model.mud"
         uri, text = processor.as_uri(), processor.read_text()
         c.initialize(folder=examples)
         c.open(uri, text)
@@ -971,13 +1019,13 @@ fn protect(real: Float) -> Float { return real; } // otherBinMag(real)
 
 
 def benchmark():
-    """Time real stdio requests after Lumen has finished its initial compiler check."""
+    """Time real stdio requests after BandCut has finished its initial compiler check."""
     import hashlib
     import platform
     import statistics
 
     examples = ROOT / "tests/plugins"
-    path = examples / "lumen/Processor.mud"
+    path = examples / "bandcut/Processor.mud"
     text, uri = path.read_text(), path.as_uri()
     warmups, count = 4, 100
     results = {}

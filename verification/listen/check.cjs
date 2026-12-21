@@ -8,7 +8,7 @@ const root = path.resolve(__dirname, '../..');
 const dist = path.resolve(process.argv[2] || path.join(root, 'dist'));
 process.env.PLAYWRIGHT_BROWSERS_PATH ||= path.join(root, '.tools/web/browsers');
 const driver = require(path.join(root, '.tools/web/playwright-core-1.64.0'));
-const names = ['Lumen','Ember','Parallax','Pulse','Trace'];
+const names = ['BandCut','Ember','Parallax','Pulse','Trace'];
 const file = pathToFileURL(path.join(dist,'Listen.html')).href;
 const plans = names.flatMap(name => ['dry','match','diff'].map(mode=>({name,mode})));
 function load(name, type) {

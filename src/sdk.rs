@@ -1,6 +1,6 @@
 //! The installed command is a single executable. Only external compilers need
 //! paths to helper resources. Scope those paths to the lifetime of a command.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use std::env;
 use std::fs::{self, File, FileTimes};
 use std::path::{Path, PathBuf};
@@ -97,12 +97,7 @@ pub fn toolchain() -> Result<PathBuf> {
     if let Some(root) = env::var_os("MUD_ROOT") {
         return Ok(PathBuf::from(root).join(".tools"));
     }
-    let home = env::home_dir().context("Set MUD_TOOLS_DIR or configure a home directory")?;
-    Ok(home.join(if cfg!(target_os = "macos") {
-        "Library/Caches/mud-lang/sdk"
-    } else {
-        ".cache/mud-lang/sdk"
-    }))
+    Ok(crate::install::data_root()?.join("sdk"))
 }
 
 pub struct Resources {

@@ -31,7 +31,7 @@ when the page takes longer than a display interval to process an update.
 MUD_ROOT="$PWD" PATH="$PWD/target/release:$PATH" python3 -B verification/host/editors.py --backpressure
 ```
 
-The check builds Lumen and renders one second of bypassed stereo audio
+The check builds BandCut and renders one second of bypassed stereo audio
 per run. Only the offscreen WebKit listener is deliberately slowed. The
 worker keeps feeding the actual plugin in 128-sample blocks.
 
@@ -73,7 +73,7 @@ python3 -B verification/host/editors.py --quick
 python3 -B verification/host/editors.py
 ```
 
-The full command rebuilds Parallax and Lumen in `.tools/hostperf/products`,
+The full command rebuilds Parallax and BandCut in `.tools/hostperf/products`,
 checks their signatures, exported entry points and receipts, then loads each
 VST3 and AUv2 in a fresh helper for each sample rate and repetition. The AU
 factory exists only in that process. The host uses a hidden WKWebView with
@@ -96,14 +96,14 @@ rotates the three modes and reverses product order on alternate trials.
 
 - `closed` processes audio without creating an editor.
 - `stock` opens the shipped editor and counts its ordinary state updates.
-  Parallax uses the basic meters. Lumen already requests a full spectrum.
+  Parallax uses the basic meters. BandCut already requests a full spectrum.
 - `listeners` adds public `MUD.onAudio` and `MUD.onSpectrum` observers. They
   retain snapshots by reference for verification after timing ends.
 
 The worker supplies stereo float32 audio at 48 and 192 kHz in 128-frame
 blocks. Each channel mixes two tones with seeded noise. The host supplies
 120 BPM and sets the first control to 0.625 normalized, giving Parallax a
-542.5 ms delay and Lumen 15 dB depth. Each mode resets the processor and
+542.5 ms delay and BandCut 15 dB depth. Each mode resets the processor and
 warms it for 128 blocks. The complete measured output must match byte for
 byte across modes. No rendering time is spent on a physical audio stream.
 

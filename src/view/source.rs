@@ -105,6 +105,8 @@ impl<'a> Cursor<'a> {
             code: "VIEW".into(),
             file: self.path.display().to_string(),
             line: prefix.bytes().filter(|&c| c == b'\n').count() + 1,
+            end_column: None,
+            advice: None,
             column: prefix.rsplit('\n').next().unwrap().chars().count() + 1,
             message: message.to_string(),
         }

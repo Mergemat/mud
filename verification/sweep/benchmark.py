@@ -96,7 +96,7 @@ def check_controls(cwd, programs, effect):
 
 def run(cwd, programs, args):
     examples = ROOT / "tests/plugins"
-    trim, lumen = examples / "Trim.mud", examples / "Lumen.mud"
+    trim, bandcut = examples / "Trim.mud", examples / "BandCut.mud"
     for name, signal, rate, seconds in [
         ("a", "noise", "44100", "0.73"), ("b", "sine", "96000", "0.57")
     ]:
@@ -113,11 +113,11 @@ def run(cwd, programs, args):
                     gnaw_mixed=bank + ["--input", "a.wav", "--input", "b.wav", "--tail", ".07",
                                        "--block", "73", "--bpm", "139.25", "--clips", "pairs"])
     else:
-        effect = lumen
+        effect = bandcut
         invoke(cwd, programs[0], ["generate", "demo", "--seconds", "10", "--out", "demo.wav"])
     jobs.update(
         trim=[trim, "--input", "demo.wav", "--vary", "trim=-24,-18,-12,-9,-6,-3,0,1,2,3,4,5"],
-        lumen_mixed=[lumen, "--input", "a.wav", "--input", "b.wav", "--vary", "depth=0,6,12,18",
+        bandcut_mixed=[bandcut, "--input", "a.wav", "--input", "b.wav", "--vary", "depth=0,6,12,18",
                      "--vary", "span=0.5,2", "--clips", "pairs"],
         delay_192k=[examples / "Parallax.mud", "--signal", "sine", "--rate", "192000",
                     "--seconds", ".09", "--vary", "mix=0,0.5,1"],

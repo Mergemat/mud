@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, hint::black_box, path::Path, time::Instant};
 
 mod bands;
+mod pacing;
 mod stress;
 pub use stress::StressId;
 
@@ -22,143 +23,259 @@ fn distribution(mut ns: Vec<u64>) -> Value {
     json!({"mean":mean,"min":ns[0],"p50":percentile(0.5),"p95":percentile(0.95),"p99":percentile(0.99),"p999":percentile(0.999),"max":ns.last()})
 }
 
-pub fn bench(
-    path: &Path,
-    rate: u32,
-    block: usize,
-    iterations: usize,
-    sets: &[String],
-    automate: bool,
-    bpm: Option<f64>,
-) -> Result<Value> {
-    audio::check_rate(rate)?;
-    audio::check_block(block)?;
+fn check_iterations(iterations: usize, frames: usize) -> Result<()> {
     ensure!(
-        (10..=2_000_000).contains(&iterations) && iterations * block <= 1_000_000_000,
-        "use 10..2000000 iterations and at most a billion frames"
+        (10..=2_000_000).contains(&iterations) && iterations <= 1_000_000_000 / frames,
+        "use 10..2000000 iterations and at most a billion frames (up to {} iterations for these settings)",
+        (1_000_000_000 / frames).min(2_000_000)
     );
-    let compiled = compiler::compile(path)?;
-    let mut times = Vec::with_capacity(100);
-    for _ in 0..100 {
-        let t = Instant::now();
-        let c = compiler::compile(path)?;
-        times.push(t.elapsed().as_nanos() as u64);
-        black_box(c);
-    }
-    let params = audio::settings(&compiled, sets)?;
-    let changes = compiled
-        .params
-        .iter()
-        .zip(&params)
-        .map(|(p, value)| {
-            if p.choices.is_empty() {
-                0.75 * p.default + 0.25 * p.max
-            } else if *value == p.max {
-                p.min
-            } else {
-                p.max
+    Ok(())
+}
+
+pub(crate) struct Benchmark<'a> {
+    pub iterations: usize,
+    pub sets: &'a [String],
+    pub automate: bool,
+    pub bpm: Option<f64>,
+    pub realtime: bool,
+}
+impl Benchmark<'_> {
+    /// Keep all settings apart from rate and block fixed. Each row prepares a
+    /// fresh instance and performs its own warmup outside the timed callbacks.
+    pub fn matrix(&self, path: &Path) -> Result<Value> {
+        let iterations = self.iterations;
+        let automate = self.automate;
+        const RATES: [u32; 4] = [44100, 48000, 96000, 192000];
+        const BLOCKS: [usize; 4] = [16, 32, 64, 128];
+        check_iterations(iterations, RATES.len() * BLOCKS.iter().sum::<usize>())?;
+        let compiled = compiler::compile(path)?;
+        let mut rows = Vec::new();
+        let mut misses = 0;
+        for rate in RATES {
+            for block in BLOCKS {
+                let row = self
+                    .compiled(&compiled, rate, block)
+                    .with_context(|| format!("benchmark at {rate} Hz, {block} frames"))?;
+                misses += row["deadline_misses"].as_u64().unwrap();
+                rows.push(row);
             }
-        })
-        .collect::<Vec<_>>();
-    let engine = Engine::load(&compiled)?;
-    let t = Instant::now();
-    let mut k = engine.prepare(rate)?;
-    k.set_tempo(bpm)?;
-    let setup_us = t.elapsed().as_secs_f64() * 1e6;
-    let frames = (rate as usize * 2).max(block * 2);
-    let source = Audio::generate("noise", frames as f64 / rate as f64, rate, 1000., 0.45, 43)?;
-    let side = stress::keys(&compiled, frames, rate)?;
-    let mut left = vec![0f32; block];
-    let mut right = left.clone();
-    let mut ns = Vec::with_capacity(iterations);
-    let deadline = block as f64 * 1e9 / rate as f64;
-    let warmup = (rate as usize * 2).div_ceil(block).max(64);
-    let mut checksum = 0.0;
-    let output_only = performance::output_only(&compiled)?;
-    let cycle = (rate as usize).div_ceil(block).max(1);
-    let events = if compiled.midi {
-        performance::performance(cycle * block)
-    } else {
-        vec![]
-    };
-    let mut next = 0;
-    let mut peak = 0f32;
-    let mut clipped = 0usize;
-    for i in 0..iterations + warmup {
-        let offset = (i * block) % (frames - block + 1);
-        let x = &source.left[offset..offset + block];
-        let y = &source.right[frames - offset - block..frames - offset];
-        if output_only {
-            left.fill(0.);
-            right.fill(0.);
-        } else {
-            left.copy_from_slice(x);
-            right.copy_from_slice(y);
         }
-        // End warmup on a complete phrase so even short measurements
-        // include an attack. Take the first (possibly partial) cycle as pickup.
-        let phase = (i + cycle - warmup % cycle) % cycle * block;
-        if phase == 0 {
-            next = 0;
+        let mut report = json!({
+            "name":compiled.name, "automated":automate, "iterations":iterations,
+            "total_callbacks":iterations*rows.len(), "deadline_misses":misses,
+            "deadline_met":misses==0, "scope":rows[0]["scope"], "realtime":self.realtime
+        });
+        for key in ["cpu_deadline_misses", "kernel_deadline_misses"] {
+            if rows[0].get(key).is_some() {
+                report[key] = json!(
+                    rows.iter()
+                        .map(|row| row[key].as_u64().unwrap())
+                        .sum::<u64>()
+                );
+            }
         }
-        let p = if automate && i % 2 == 1 {
-            &changes
-        } else {
-            &params
-        };
-        let t = Instant::now();
-        let mut cursor = 0;
-        while cursor < block {
-            while let Some(&(at, audio::Change::Midi(id, v))) = events.get(next) {
-                if at > phase + cursor {
-                    break;
+        report["rows"] = Value::Array(rows);
+        Ok(report)
+    }
+
+    pub fn bench(&self, path: &Path, rate: u32, block: usize) -> Result<Value> {
+        let iterations = self.iterations;
+        audio::check_rate(rate)?;
+        audio::check_block(block)?;
+        check_iterations(iterations, block)?;
+        let compiled = compiler::compile(path)?;
+        let mut times = Vec::with_capacity(100);
+        for _ in 0..100 {
+            let t = Instant::now();
+            let c = compiler::compile(path)?;
+            times.push(t.elapsed().as_nanos() as u64);
+            black_box(c);
+        }
+        let mut result = self.compiled(&compiled, rate, block)?;
+        result["compile_ns"] = distribution(times);
+        Ok(result)
+    }
+
+    pub(crate) fn compiled(&self, compiled: &Compiled, rate: u32, block: usize) -> Result<Value> {
+        if self.realtime {
+            return std::thread::scope(|scope| {
+                scope
+                    .spawn(|| self.measure(compiled, rate, block))
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("audio benchmark worker failed"))?
+            });
+        }
+        self.measure(compiled, rate, block)
+    }
+    fn measure(&self, compiled: &Compiled, rate: u32, block: usize) -> Result<Value> {
+        let Self {
+            iterations,
+            sets,
+            automate,
+            bpm,
+            realtime,
+        } = *self;
+        let params = audio::settings(compiled, sets)?;
+        let changes = compiled
+            .params
+            .iter()
+            .zip(&params)
+            .map(|(p, value)| {
+                if p.choices.is_empty() {
+                    0.75 * p.default + 0.25 * p.max
+                } else if *value == p.max {
+                    p.min
+                } else {
+                    p.max
                 }
-                k.midi(id, v);
-                next += 1;
+            })
+            .collect::<Vec<_>>();
+        let engine = Engine::load(compiled)?;
+        let t = Instant::now();
+        let mut k = engine.prepare(rate)?;
+        k.set_tempo(bpm)?;
+        let setup_us = t.elapsed().as_secs_f64() * 1e6;
+        let frames = (rate as usize * 2).max(block * 2);
+        let source = Audio::generate("noise", frames as f64 / rate as f64, rate, 1000., 0.45, 43)?;
+        let side = stress::keys(compiled, frames, rate)?;
+        let mut left = vec![0f32; block];
+        let mut right = left.clone();
+        // Write all pages before any audio deadlines start.
+        let mut ns = vec![1u64; iterations];
+        #[cfg(target_os = "macos")]
+        let mut cpu = vec![1u64; iterations];
+        let deadline = block as f64 * 1e9 / rate as f64;
+        let warmup = (rate as usize * 2).div_ceil(block).max(64);
+        let mut checksum = 0.0;
+        let output_only = performance::output_only(compiled)?;
+        let cycle = (rate as usize).div_ceil(block).max(1);
+        let events = if compiled.midi {
+            performance::performance(cycle * block)
+        } else {
+            vec![]
+        };
+        let mut next = 0;
+        let mut peak = 0f32;
+        let mut clipped = 0usize;
+        let mut pacer = if realtime {
+            Some(pacing::Pacer::start(rate, block, iterations)?)
+        } else {
+            None
+        };
+        for i in 0..iterations + warmup {
+            let offset = (i * block) % (frames - block + 1);
+            let x = &source.left[offset..offset + block];
+            let y = &source.right[frames - offset - block..frames - offset];
+            if output_only {
+                left.fill(0.);
+                right.fill(0.);
+            } else {
+                left.copy_from_slice(x);
+                right.copy_from_slice(y);
             }
-            let end = events
-                .get(next)
-                .map_or(block, |&(at, _)| block.min(at - phase));
-            k.process_with_side(
-                &mut left[cursor..end],
-                &mut right[cursor..end],
-                p,
-                None,
-                &side,
-                offset + cursor,
-            );
-            cursor = end;
-        }
-        let elapsed = t.elapsed().as_nanos() as u64;
-        if i >= warmup {
-            ns.push(elapsed);
-            for (&l, &r) in left.iter().zip(&right) {
-                let level = l.abs().max(r.abs());
-                peak = peak.max(level);
-                clipped += usize::from(level > 1.);
+            // End warmup on a complete phrase so even short measurements
+            // include an attack. Take the first (possibly partial) cycle as pickup.
+            let phase = (i + cycle - warmup % cycle) % cycle * block;
+            if phase == 0 {
+                next = 0;
             }
+            let p = if automate && i % 2 == 1 {
+                &changes
+            } else {
+                &params
+            };
+            let wake = match &mut pacer {
+                Some(clock) => clock.wait(i)?,
+                None => 0,
+            };
+            #[cfg(target_os = "macos")]
+            let cpu_start = pacing::thread_cpu_ns();
+            let t = Instant::now();
+            let mut cursor = 0;
+            while cursor < block {
+                while let Some(&(at, audio::Change::Midi(id, v))) = events.get(next) {
+                    if at > phase + cursor {
+                        break;
+                    }
+                    k.midi(id, v);
+                    next += 1;
+                }
+                let end = events
+                    .get(next)
+                    .map_or(block, |&(at, _)| block.min(at - phase));
+                k.process_with_side(
+                    &mut left[cursor..end],
+                    &mut right[cursor..end],
+                    p,
+                    None,
+                    &side,
+                    offset + cursor,
+                );
+                cursor = end;
+            }
+            let elapsed = t.elapsed().as_nanos() as u64;
+            if i >= warmup {
+                ns[i - warmup] = elapsed;
+                if let Some(clock) = &mut pacer {
+                    clock.record(i - warmup, wake);
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    cpu[i - warmup] = pacing::thread_cpu_ns().saturating_sub(cpu_start);
+                }
+                for (&l, &r) in left.iter().zip(&right) {
+                    let level = l.abs().max(r.abs());
+                    peak = peak.max(level);
+                    clipped += usize::from(level > 1.);
+                }
+            }
+            checksum += black_box(left[i % block]) as f64;
         }
-        checksum += black_box(left[i % block]) as f64;
-    }
-    let faults = k.faults();
-    ensure!(
-        faults == 0 && checksum.is_finite(),
-        "benchmark detected {faults} invalid sample(s)"
-    );
-    let misses = ns.iter().filter(|&&v| v as f64 >= deadline).count();
-    let stats = distribution(ns);
-    let mean = stats["mean"].as_f64().unwrap();
-    Ok(
-        json!({"name":compiled.name,"kernel_hash":engine.hash,"rate":rate,"block":block,"iterations":iterations,"automated":automate,"bpm":bpm,
-        "warmup_blocks":warmup,"callback_ns":stats,"compile_ns":distribution(times),"cache_hit":engine.cached,
+        let paced = pacer.map(|p| (p.wake, p.finish));
+        let faults = k.faults();
+        ensure!(
+            faults == 0 && checksum.is_finite(),
+            "benchmark detected {faults} invalid sample(s)"
+        );
+        let late = |times: &[u64]| times.iter().filter(|&&v| v as f64 >= deadline).count();
+        let kernel_misses = late(&ns);
+        let misses = paced
+            .as_ref()
+            .map_or(kernel_misses, |(_, finish)| late(finish));
+        let stats = distribution(ns);
+        let mean = stats["mean"].as_f64().unwrap();
+        let mut result = json!({"name":compiled.name,"kernel_hash":engine.hash,"rate":rate,"block":block,"iterations":iterations,"automated":automate,"bpm":bpm,
+        "workload":crate::query::workload(compiled,rate,block,&params),"deadline_met":misses==0,
+        "warmup_blocks":warmup,"callback_ns":stats,"cache_hit":engine.cached,
         "native_load_ms":engine.load_ms,"prepare_us":setup_us,"ns_per_stereo_frame":mean/block as f64,
-        "realtime_x":deadline/mean,"mean_budget_pct":100.*mean/deadline,"deadline_ns":deadline,
+        "realtime":realtime,"realtime_x":deadline/mean,"mean_budget_pct":100.*mean/deadline,"deadline_ns":deadline,
         "p999_budget_pct":100.*stats["p999"].as_f64().unwrap()/deadline,
         "max_budget_pct":100.*stats["max"].as_f64().unwrap()/deadline,
         "midi_events_per_cycle":events.len(),"sidechain_active":compiled.sidechain,
         "output_peak":peak,"silent":peak==0.,"over_full_scale_frames":clipped,
-        "deadline_misses":misses,"faults":faults,"checksum":checksum,"scope":"in-process stereo kernel only"}),
-    )
+        "deadline_misses":misses,"faults":faults,"checksum":checksum,"scope":"in-process stereo kernel only"});
+        #[cfg(target_os = "macos")]
+        {
+            result["cpu_deadline_misses"] = json!(late(&cpu));
+            result["callback_cpu_ns"] = distribution(cpu);
+        }
+        if let Some((wake, finish)) = paced {
+            let response = distribution(finish);
+            result["kernel_deadline_misses"] = json!(kernel_misses);
+            result["max_response_budget_pct"] =
+                json!(100. * response["max"].as_f64().unwrap() / deadline);
+            result["wake_ns"] = distribution(wake);
+            result["response_ns"] = response;
+            result["scope"] = json!("macOS real-time stereo kernel, deadline includes wake delay");
+        }
+        if automate {
+            let alternate = crate::query::workload(compiled, rate, block, &changes);
+            if alternate != result["workload"] {
+                result["alternate_workload"] = alternate;
+            }
+        }
+        Ok(result)
+    }
 }
 
 type Expectations = BTreeMap<String, [f64; 2]>;

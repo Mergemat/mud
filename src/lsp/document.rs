@@ -283,6 +283,10 @@ impl Doc {
                 .map(char::len_utf8)
                 .sum::<usize>();
         let range = self.at(at).map_or(at..at, |i| self.tokens[i].clone());
-        json!({"code":err.code,"message":err.message,"source":"mud","severity":1,"range":self.span(&range)})
+        let message = err.hint().map_or_else(
+            || err.message.clone(),
+            |hint| format!("{}\n{hint}", err.message),
+        );
+        json!({"code":err.code,"message":message,"source":"mud","severity":1,"range":self.span(&range)})
     }
 }

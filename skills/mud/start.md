@@ -2,9 +2,11 @@
 
 ## Install MUD
 
-Download the [CLI for your system](https://github.com/Mergemat/mud#download-mud). Extract it, run `MUD/bin/mud self-install` (Windows uses `mud.exe`) and add `~/.local/bin` to your PATH. The installer links the skill at `~/.agents/skills/mud`. Read `~/.agents/skills/mud/SKILL.md` directly in a session that started before installation. Run `mud doctor` to check the [native build tools](https://github.com/Mergemat/mud/blob/main/docs/PORTABLE.md).
+Download the [CLI for your system](https://github.com/Mergemat/mud#download-mud). Extract it and run `MUD/bin/mud self-install` (Windows uses `mud.exe`). Use `~/.local/bin/mud` or add that bin directory to your user PATH. Run `mud guide` for the workflow and `mud doctor` for the [native build tools](https://github.com/Mergemat/mud/blob/main/docs/PORTABLE.md).
 
-On Apple Silicon the installer checks the archive digest and installs the CLI and skill under `~/.local`. Install Apple’s Command Line Tools with `xcode-select --install` if needed.
+The installer keeps releases, the bundled skill, SDK and render cache under `~/.local/share/mud`, shared by your projects. Agents can read the guide directly from the CLI. Registration in an agent application is optional.
+
+On Apple Silicon the following installer checks the archive digest. Install Apple’s Command Line Tools with `xcode-select --install` if needed.
 
 ```sh
 curl -fsSL https://mud.omarov.sh/install.sh | sh
@@ -24,25 +26,32 @@ cd Glow
 mud check Sound.mud
 ```
 
-Open `Sound.mud`. Keep its generated plugin code. Replace just the `process` block with this soft clipper.
+Open `Sound.mud`. Keep its generated plugin code and parameter. Replace only `process` to expose the difference between input and output.
 
 ```mud
 process {
-    let drive = 1 + amount * 8;
-    output = tanh(input * drive) / drive;
+    let wet = input * amount;
+    observe difference = input - wet;
+    output = wet;
 }
 ```
 
-At higher amounts loud peaks round off sooner. Dividing by `drive` preserves the slope for quiet signals. Add `oversample 4;` above `process` to reduce aliasing.
+```sh
+mud check Sound.mud
+mud explain Sound.mud
+mud render Sound.mud --signal sine --set amount=1 --tap difference --out out/difference.wav
+```
+
+The tap should be silent at unity. Repeat with `--set amount=0.5` and a new output path. Half the input should now reach the tap. The editor and host still control `amount` through the same ID.
 
 ## Hear the change
 
 ```sh
 mud test Sound.mud
-mud audition Sound.mud --out out/first
+mud audition Sound.mud --set amount=0.5 --out out/first
 ```
 
-Listen to `out/first/clip.wav` for a loudness-matched comparison. To try your own recording, run `mud audition Sound.mud --input vocal.wav --out out/vocal`.
+Listen to `out/first/clip.wav`. The loudness-matched pair should sound alike because only level changed. In the raw render, halving the amplitude lowers the level by 6.02 dB. To try your own recording, run `mud audition Sound.mud --input vocal.wav --out out/vocal`.
 
 On macOS or Linux you can also run `mud web Sound.mud --out Glow.html`. Open the file in a browser, press play and drag Amount.
 

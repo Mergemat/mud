@@ -9,7 +9,10 @@ declare namespace JSX {
     interface ElementChildrenAttribute { children: unknown }
 }
 declare module "*.css" {}
-type Layer<P = {}> = (props: Geometry & P) => JSX.Element;
+// All layers except Group, Row and Column need dimensions, inline or through CSS.
+type Sized = {width: number; height: number} | {className: string};
+type Layer<P = {}> = (props: Geometry & Sized & P) => JSX.Element;
+type Layout<P> = (props: Geometry & P) => JSX.Element;
 type Geometry = {
     className?: string;
     x?: number; y?: number; width?: number; height?: number;
@@ -24,12 +27,13 @@ type Numeric = Typography & { suffix?: string; decimals?: number };
 type Trace = { color?: string; strokeWidth?: number };
 type RangeHz = { minHz?: number; maxHz?: number; minDb?: number; maxDb?: number };
 type SignalSource = "input" | "output" | Analysis;
-declare const Panel: Layer<Container & {background?: string}>;
-declare const Group: Layer<Container>;
-declare const Row: Layer<Container & {gap?: number}>;
+declare const Panel: Layer<Container & {background?: string; compactWidth?: number; compactHeight?: number}>;
+declare const Group: Layout<Container & {compactX?: number; compactY?: number}>;
+declare const Row: Layout<Container & {gap?: number}>;
 declare const Column: typeof Row;
 declare const Box: Layer<Shape & Container & {radius?: number}>;
 declare const Ellipse: Layer<Shape>;
+/** Absolute M L Q C Z only. Use <Path width={96} height={24} d="M0 12 L96 12" />. */
 declare const Path: Layer<Omit<Shape, "endColor"> & {d: string}>;
 declare const Text: Layer<Typography & {text?: string; status?: "preset" | "sample"; children?: string}>;
 declare const Value: Layer<Numeric & {bind: Param}>;

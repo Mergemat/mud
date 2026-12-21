@@ -5,8 +5,8 @@ use std::{fs, path::Path, process::Command};
 
 #[test]
 fn only_proven_symmetric_masks_are_shared() {
-    let lumen = compile(Path::new("tests/plugins/Lumen.mud")).unwrap();
-    assert!(lumen.header.contains("void forwardMask("));
+    let bandcut = compile(Path::new("tests/plugins/BandCut.mud")).unwrap();
+    assert!(bandcut.header.contains("void forwardMask("));
     let patch = r#"plugin Link "Lnks" {
         state s = 0;
         fn peak(k: Float) -> Float { return max(binMag(k), otherBinMag(k)); }
@@ -24,8 +24,32 @@ fn only_proven_symmetric_masks_are_shared() {
             .contains("void forwardMask(")
     };
     assert!(linked(patch));
+    for index in [
+        "bin - 4",
+        "bin + 0.25",
+        "peakBin - 2",
+        "peakHz / resolution",
+    ] {
+        let paired = patch.replace(
+            "binMag(k), otherBinMag(k)",
+            &format!("binMag({index}), otherBinMag({index})"),
+        );
+        assert!(linked(&paired), "{index}");
+    }
     for (before, after) in [
         ("otherBinMag(k)", "otherBinMag(k + 1)"),
+        (
+            "binMag(k), otherBinMag(k)",
+            "binMag(bin-4), otherBinMag(bin+4)",
+        ),
+        (
+            "binMag(k), otherBinMag(k)",
+            "binMag(bin-1), otherBinMag(bin-2)",
+        ),
+        (
+            "binMag(k), otherBinMag(k)",
+            "binMag(bin+channel), otherBinMag(bin+channel)",
+        ),
         ("binMag(k)", "binReal(k)"),
         ("peak(k);", "peak(k) + channel;"),
         ("bin + 0.25", "bin + magnitude"),
@@ -36,6 +60,43 @@ fn only_proven_symmetric_masks_are_shared() {
         ("x + s;", "x + s; s = channel;"),
     ] {
         assert!(!linked(&patch.replace(before, after)), "{after}");
+    }
+}
+
+const BAND: &str = r#"plugin Band "Bnds" {
+    param edge: Hz = 8000Hz in 0Hz..18000Hz;
+    param speed: Float = 1 in 0..1;
+    fn pair(i: Float) -> Float { return max(binMag(i), otherBinMag(i)); }
+    spectral detect 2048 overlap 4 {
+        state depth = 0;
+        let bed = (pair(bin-5) + pair(bin+5)) / 2;
+        let peak = max(magnitude, otherMagnitude);
+        let excess = clamp((peak - bed) / (peak + 0.001), 0, 1);
+        let band = clamp((edge - frequency) / 100Hz, 0, 1);
+        depth = lerp(depth, excess * band, 0.2 / speed);
+        mask = 1 - gain(-6dB * depth);
+    }
+    process { output = detect(input); }
+}"#;
+
+#[test]
+fn silent_bins_need_a_proven_zero_mask_and_fault_free_updates() {
+    let guarded = |src: &str| {
+        compile_str(src)
+            .unwrap()
+            .header
+            .contains("if constexpr (shared)")
+    };
+    assert!(guarded(BAND));
+    for (old, new) in [
+        ("pair(bin-5)", "pair(bin-5.25)"),
+        ("peak + 0.001", "peak"),
+        ("peak - bed", "peak * 3e38"),
+        ("excess * band", "excess + band"),
+        ("1 - gain", "0.9 - gain"),
+        ("depth = lerp", "depth = 0.01 + lerp"),
+    ] {
+        assert!(!guarded(&BAND.replace(old, new)), "{new}");
     }
 }
 
@@ -50,7 +111,8 @@ const PATCH: &str = r#"plugin Link "Lnks" {
     spectral 128 MODE {
         let here = max(magnitude, otherMagnitude);
         let offset = select(bin == 0, 0 / bin, bin + amount - 0.625);
-        let v = neighbor(offset);
+        let flank = max(binMag(peakBin-4), otherBinMag(peakBin-4));
+        let v = neighbor(offset) + flank;
         let previous = memory;
         memory = lerp(memory, v + here, 0.2);
         memory = select(bin == 1, 1 / (bin - 1), memory);
@@ -163,6 +225,39 @@ static void zeroSign(int before, int after) {
 }
 #endif
 
+template<class A, class B>
+void testBand() {
+    A ordinary;
+    B linked;
+    for (int rate : {44100, 48000, 96000, 192000}) {
+        ordinary.prepare(rate);
+        linked.prepare(rate);
+        unsigned seed = 7;
+        auto noise = [&] { seed = seed * 1664525u + 1013904223u; return float(seed) * 0x1p-32f - .5f; };
+        bool signal = false;
+        for (int block = 0; block < 360; ++block) {
+            float a[513], b[513], x[513], y[513];
+            int n = (block * 89) % 513 + 1;
+            for (int j = 0; j < n; ++j) { a[j] = x[j] = noise(); b[j] = y[j] = noise(); }
+            // Close the band during release. With the band still closed,
+            // a non-finite coefficient must still trigger state faults.
+            float params[] = {block < 80 || block >= 220 ? 12000.f : 0.f,
+                              block >= 155 && block < 200 ? 0.f : 1.f};
+            bool stereo = block < 240 || block > 260;
+            if (block == 155 || block == 300) { ordinary.reset(); linked.reset(); }
+            ordinary.process(a, stereo ? b : nullptr, n, params);
+            linked.process(x, stereo ? y : nullptr, n, params);
+            CHECK(ordinary.faults == linked.faults);
+            if (block == 199) CHECK(linked.faults > 0);
+            CHECK(!std::memcmp(a, x, n * sizeof(float)));
+            CHECK(!std::memcmp(b, y, n * sizeof(float)));
+            if (block > 100 && block < 140)
+                for (int j = 0; j < n; ++j) signal |= a[j] != 0.f;
+        }
+        CHECK(signal);
+    }
+}
+
 int main() {
 #if defined(FE_DOWNWARD) && defined(FE_TONEAREST)
     for (int a : {FE_DOWNWARD, FE_TONEAREST})
@@ -173,6 +268,9 @@ int main() {
 #endif
     test<Ordinary::Kernel, Linked::Kernel>();
     test<OrdinarySpread::Kernel, LinkedSpread::Kernel>();
+    testBand<BandRef::Kernel, Band::Kernel>();
+    testBand<MinRef::Kernel, Min::Kernel>();
+    testBand<MixedRef::Kernel, Mixed::Kernel>();
 }
 "#;
 
@@ -200,6 +298,26 @@ fn generated_kernels_match_separate_channels_bit_for_bit() {
                 header.contains("void forwardMask("),
                 matches!(name, "Linked" | "Shared")
             );
+            let file = format!("{name}{suffix}.hpp");
+            fs::write(tmp.path().join(&file), header).unwrap();
+            driver.push_str(&format!(
+                "#define mud {name}{suffix}\n#include \"{file}\"\n#undef mud\n"
+            ));
+        }
+    }
+    for (name, src) in [
+        ("Band", BAND.to_owned()),
+        ("Min", BAND.replace("max(binMag", "min(binMag")),
+        (
+            "Mixed",
+            BAND.replace("pair(bin+5)", "min(binMag(bin+5),otherBinMag(bin+5))"),
+        ),
+    ] {
+        for (suffix, source) in [
+            ("Ref", src.replace("mask =", "let unused = channel; mask =")),
+            ("", src),
+        ] {
+            let header = compile_str(&source).unwrap().header;
             let file = format!("{name}{suffix}.hpp");
             fs::write(tmp.path().join(&file), header).unwrap();
             driver.push_str(&format!(

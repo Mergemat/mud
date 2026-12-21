@@ -42,7 +42,7 @@ def check(mud, out):
         assert obj["ok"]
         return obj
 
-    plugin = ROOT / "tests/plugins/Lumen.mud"
+    plugin = ROOT / "tests/plugins/BandCut.mud"
     probe = call("probe", plugin, "--rate", ",".join(map(str, RATES)), "--db", "-24",
                  "--hz", ",".join(map(str, TONES)), "--together", "--window", "0.006..0.02,0.40..0.50")
     assert len(probe["rows"]) == len(RATES) * len(TONES) * 2
@@ -78,7 +78,7 @@ def check(mud, out):
         consider = audible & (pre >= max(-84, pre[audible].max() - 42))
         peak = max(0, (pre - post)[consider].max())
         snap = call("snapshot", plugin, "--input", source, "--time", "0.5",
-                    "--script", HERE / "read_lumen.js", "--out", f"lumen-{rate}.png")
+                    "--script", HERE / "read_bandcut.js", "--out", f"bandcut-{rate}.png")
         assert snap["audio_time_s"] == 0.5 and not snap["errors"]
         displayed = snap["script"]
         errors = [abs(peak - displayed["peak"])]

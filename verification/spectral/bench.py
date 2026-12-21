@@ -72,9 +72,9 @@ int main(int argc, char** argv) {
 
 def fixture(name, work, examples=ROOT / "tests/plugins", spread=False):
     if spread:
-        if name == "Lumen":
-            text = ('plugin Lumen "Wlum" {\n' + (examples / 'lumen/Model.mud').read_text() + '\n' +
-                    (examples / 'lumen/Processor.mud').read_text() + '\n}\n')
+        if name == "BandCut":
+            text = ('plugin BandCut "Wbct" {\n' + (examples / 'bandcut/Model.mud').read_text() + '\n' +
+                    (examples / 'bandcut/Processor.mud').read_text() + '\n}\n')
         else:
             text = fixture(name, work, examples).read_text()
         text, count = re.subn(r'\bspectral (\d+) \{', r'spectral \1 spread {', text)
@@ -83,16 +83,16 @@ def fixture(name, work, examples=ROOT / "tests/plugins", spread=False):
         path = work / 'spread.mud'
         path.write_text(text)
         return path
-    if name == "Lumen":
-        return examples / "Lumen.mud"
+    if name == "BandCut":
+        return examples / "BandCut.mud"
     if name != "Stress":
         return HERE / f"{name}.mud"
-    # Run Lumen's exact detector and state updates at the maximum transform size.
-    source = examples / "lumen"
+    # Run BandCut's exact detector and state updates at the maximum transform size.
+    source = examples / "bandcut"
     model = (source / "Model.mud").read_text()
     body = (source / "Processor.mud").read_text()
     if body.count("spectral 2048") != 1:
-        raise ValueError("Update the Stress fixture to match Lumen's declaration")
+        raise ValueError("Update the Stress fixture to match BandCut's declaration")
     path = work / "Stress.mud"
     path.write_text('plugin Stress "QstR" {\n' + model + "\n" +
                     body.replace("spectral 2048", "spectral 8192") + "\n}\n")
@@ -111,6 +111,17 @@ def compile_case(mud, source, folder, cxx):
         return subprocess.check_output([exe, str(rate), str(block), str(iterations),
                                         str(int(automate)), *params])
 
+    def schedule(rate):
+        # Ask each compiler for its actual steady path, including expansion.
+        # Older baselines expose only the fixed slicing scheme below.
+        result = subprocess.run([mud, "--json", "--full", "inspect", source, "--rate", str(rate)],
+                                capture_output=True, text=True)
+        if result.returncode:
+            return None
+        stages = json.loads(result.stdout).get("workload", {}).get("stages", [])
+        return stages[0] if stages and "work_slots" in stages[0] else None
+
+    measure.schedule = schedule
     measure.timing = meta.get("timing")
     measure.latency = meta["latency_samples"]
     measure.sliced = bool(meta.get("spectral_stages") and meta["spectral_stages"][0]["spread"])
@@ -163,7 +174,12 @@ def paired(name, runs, fft, rate, block, args):
             size = fft
             delays[key] = run.latency
             phases = [j * (run.latency - fft) // 8 for j in range(9)]
-        active[key] = (size // 4, phases)
+        stage = run.schedule(rate)
+        if stage:
+            phases = [i * stage["slot_spacing_samples"] for i in range(stage["work_slots"])]
+            active[key] = (stage["hop_samples"], phases)
+        else:
+            active[key] = (size // 4, phases)
     shifts = {key: delay - min(delays.values()) for key, delay in delays.items()}
     if "baseline" in runs:
         count = warmup * block - max(shifts.values())
@@ -192,9 +208,9 @@ def main():
     parser.add_argument("--baseline", type=Path, help="Earlier MUD binary for paired measurements")
     parser.add_argument("--spread", action="store_true",
                         help="Use the current compiler for both runs and compare automatic and explicit scheduling")
-    parser.add_argument("--baseline-examples", type=Path, help="Earlier examples directory for Lumen and Stress")
-    parser.add_argument("--cases", nargs="+", choices=("Lumen", "Identity", "Stress", "Complex", "Gain"),
-                        default=["Lumen", "Identity", "Stress"])
+    parser.add_argument("--baseline-examples", type=Path, help="Earlier examples directory for BandCut and Stress")
+    parser.add_argument("--cases", nargs="+", choices=("BandCut", "Identity", "Stress", "Complex", "Gain"),
+                        default=["BandCut", "Identity", "Stress"])
     parser.add_argument("--rates", nargs="+", type=int, default=[48000, 192000])
     parser.add_argument("--blocks", nargs="+", type=int, default=[32])
     parser.add_argument("--iterations", type=int, default=32768)
@@ -218,7 +234,7 @@ def main():
     examples = {key: args.baseline_examples.resolve() if key=="baseline" and args.baseline_examples
                 else ROOT / "tests/plugins" for key in binaries}
     versions = {key: dict(mud_sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),
-                          lumen_sha256=hashlib.sha256((examples[key]/"lumen/Processor.mud").read_bytes()).hexdigest())
+                          bandcut_sha256=hashlib.sha256((examples[key]/"bandcut/Processor.mud").read_bytes()).hexdigest())
                 for key,exe in binaries.items()}
     rows = []
     with tempfile.TemporaryDirectory(prefix="mud-hop-") as tmp:

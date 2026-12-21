@@ -31,7 +31,7 @@ PARALLAX = [
     ("drive",    "dB",        0,    18,    4, 9),
     ("mix",      "Float",     0,     1, 0.38, 0.625),
 ]
-LUMEN = [
+BANDCUT = [
     ("depth",       "dB",      0,    24,    9, 18),
     ("focus",       "Hz",    250, 16000, 3200, 2218.75),
     ("span",        "Float", 0.25,    5,  1.5, 3.21875),
@@ -52,7 +52,7 @@ PULSE = [
     ("mix",      "Float",   0,      1, 0.35, 0.625),
 ]
 # code, reported latency in frames, control contract
-PRODUCTS = {"Parallax": ("Wprx", 0, PARALLAX), "Lumen": ("Wlum", 1024, LUMEN),
+PRODUCTS = {"Parallax": ("Wprx", 0, PARALLAX), "BandCut": ("Wbct", 1024, BANDCUT),
             "Ember": ("Wemb", 72, EMBER), "Pulse": ("Wpls", 0, PULSE), "Trace": ("Wtrc", 0, [])}
 CASES = [("impulse", 48000, 257), ("tone", 44100, 128)]
 
@@ -73,7 +73,7 @@ def stimulus(path, signal, rate, block, spectral):
     if signal == "impulse":
         struct.pack_into("<f", pcm, 0, 0.75)
         struct.pack_into("<f", pcm, 8 * 173 + 4, -0.5)
-        # An isolated broadband impulse produces a flat mask in Lumen.
+        # An isolated broadband impulse produces a flat mask in BandCut.
         # Excite the detector before and after the automation transition too.
         if spectral:
             for start in (rate // 16, rate * 5 // 8):

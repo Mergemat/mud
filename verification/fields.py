@@ -20,6 +20,21 @@ INDEX = ROOT / "src/result_fields.tsv"
 # Run in a new working directory with the checked-in examples. A suffix is
 # one way to obtain a field, not a claim that this is its only prerequisite.
 CASES = [
+    ("guide start", ""),
+    ("lang", ""),
+    ("lang search filter", "search"),
+    ("lang describe lowpass", "describe"),
+    ("lang complete Trim.mud --at 1:1", "complete"),
+    ("examples", ""),
+    ("examples run linked-mask --bench", "run --bench"),
+    ("explain BandCut.mud", ""),
+    ("try Trim.mud --expr tanh(input) --compare --bench", "--compare --bench"),
+    ("commands --category audio", ""),
+    ("search loudness", ""),
+    ("describe bench", ""),
+    ("describe --errors", "--errors"),
+    ("find spectral peaks", ""),
+    ("doctor", ""),
     ("init Glow", ""),
     ("init Glow", ""),  # Exercise kept[] on a second invocation.
     ("new Blank.mud", ""),
@@ -27,12 +42,12 @@ CASES = [
     ("new View.html", "View.html"),
     ("new Strip.html --transport", "--transport"),
     ("check Trim.mud", ""),
-    ("check Lumen.mud", "spectral"),
+    ("check BandCut.mud", "spectral"),
     ("check Drive.mud", ""),
     ("check Trim.mud Filter.mud", "multiple"),
     ("inspect Filter.mud", ""),
     ("inspect Filter.mud pole", "symbol"),
-    ("inspect Lumen.mud", ""),
+    ("inspect BandCut.mud", ""),
     ("inspect Drive.mud", ""),
     ("inspect Keyed.mud", ""),
     ("inspect Workshop.mud", ""),
@@ -100,6 +115,9 @@ CASES = [
     ("sweep Filter.mud --vary cutoff=1500,2200 --input demo.wav", ""),
     ("sweep Filter.mud --vary cutoff=1500,2200 --input demo.wav --clips pairs", "--clips"),
     ("bench Filter.mud --iterations 512 --block 128 --automate", ""),
+    ("bench BandCut.mud --iterations 64 --unpaced", "spectral"),
+    ("bench Filter.mud --matrix --iterations 32 --automate", "--matrix"),
+    ("bench QualityGrid.mud --iterations 64 --automate --unpaced", "--automate"),
     ("audition Filter.mud --input demo.wav --out heard", ""),
     ("audition Drive.mud --input demo.wav --offline --out heard-bounce", "--offline"),
     ("snapshot Filter.mud --time 0.7 --no-image", ""),
@@ -253,7 +271,7 @@ def catalog(mud, fixtures, exercise=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mud", type=Path, default=ROOT / "target/release/mud")
-    parser.add_argument("--fixtures", type=Path, default=ROOT / "out/validation/Lumen")
+    parser.add_argument("--fixtures", type=Path, default=ROOT / "out/validation/Parallax")
     parser.add_argument("--update", action="store_true")
     parser.add_argument("--exercise", action="store_true", help="Check --fields projections against full results")
     args = parser.parse_args()

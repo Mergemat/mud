@@ -179,12 +179,7 @@ pub fn cache_dir() -> Result<PathBuf> {
     if let Some(d) = env::var_os("MUD_CACHE") {
         return Ok(d.into());
     }
-    let home = env::home_dir().context("Set MUD_CACHE or configure a home directory")?;
-    Ok(Path::new(&home).join(if cfg!(target_os = "macos") {
-        "Library/Caches/mud-lang"
-    } else {
-        ".cache/mud-lang"
-    }))
+    Ok(crate::install::data_root()?.join("cache"))
 }
 
 fn compiler() -> Result<Command> {

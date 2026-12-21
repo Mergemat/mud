@@ -140,7 +140,7 @@ def main():
     parser.add_argument("--mud", type=Path, required=True)
     parser.add_argument("--repeat", type=int, default=5)
     parser.add_argument("--iterations", type=int, default=4096)
-    parser.add_argument("--with-lumen", action="store_true", help="also compare the musical Lumen patch")
+    parser.add_argument("--with-bandcut", action="store_true", help="also compare the musical BandCut patch")
     args = parser.parse_args()
     if args.repeat < 1 or args.iterations < 400:
         parser.error("use at least one repeat and at least 400 iterations")
@@ -151,8 +151,8 @@ def main():
                   flags=FLAGS, repeats=args.repeat, units="nanoseconds per stereo callback")
     for name, patch in [("Bank", bank()), ("EQ", spectral(False)), ("Spread", spectral(True))]:
         report[name] = compare(name, patch, args)
-    if args.with_lumen:
-        report["Lumen"] = compare("Lumen", HERE.parents[1] / "tests/plugins" / "Lumen.mud", args)
+    if args.with_bandcut:
+        report["BandCut"] = compare("BandCut", HERE.parents[1] / "tests/plugins" / "BandCut.mud", args)
     print(json.dumps(report, indent=2))
 
 

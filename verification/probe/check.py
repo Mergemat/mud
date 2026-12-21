@@ -77,10 +77,12 @@ def check(binary, plugin, args, cwd):
     gain_error, phase_error = 0., 0.
     for i, rate in enumerate(RATES):
         # Continue past the last window by more than the declared latency.
-        seconds = .6 + result["latency_samples"] / rate
+        latency = result["latency_by_rate"][i]
+        seconds = .6 + latency / rate
         run("generate", "sine", "--freq", args.hz, "--amp", 10**(args.db/20),
             "--seconds", seconds, "--rate", rate, "--out", "dry.wav")
-        run("render", plugin, "--align", "--input", "dry.wav", "--out", "wet.wav", "--block", 73)
+        render = run("render", plugin, "--align", "--input", "dry.wav", "--out", "wet.wav", "--block", 73)
+        assert render["latency_samples"] == latency
         dry, wet = stereo(cwd / "dry.wav"), stereo(cwd / "wet.wav")
         values = []
         for j, interval in enumerate(WINDOWS):
@@ -96,7 +98,7 @@ def check(binary, plugin, args, cwd):
                 gain_error = max(gain_error, abs(20*log10(b/a) - row[name]["gain_db"]))
                 phase_error = max(phase_error, abs((q-p-row[name]["phase_deg"] + 180) % 360 - 180))
             values.append(row["left"]["gain_db"])
-        measurements.append(dict(rate=rate, onset_db=values[0], held_db=values[1]))
+        measurements.append(dict(rate=rate, latency_samples=latency, onset_db=values[0], held_db=values[1]))
     assert gain_error < .0002 and phase_error < .002, (gain_error, phase_error)
 
     # A separate exercise mirrors the eight simultaneous tones in the trial.
@@ -131,7 +133,7 @@ def check(binary, plugin, args, cwd):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mud", required=True)
-    parser.add_argument("--plugin", type=Path, default=ROOT / "tests/plugins/Lumen.mud")
+    parser.add_argument("--plugin", type=Path, default=ROOT / "tests/plugins/BandCut.mud")
     parser.add_argument("--hz", type=float, default=5100.)
     parser.add_argument("--db", type=float, default=-1.12)
     parser.add_argument("--rounds", type=int, default=5)

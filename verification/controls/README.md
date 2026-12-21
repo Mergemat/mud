@@ -13,7 +13,7 @@ The Python 3 script needs a C++17 compiler (`MUD_CXX`, default `clang++`). It ge
 - **Bank** combines 16 state-variable filters, an envelope, a short feedback delay and saturation at 4× oversampling. Its 35 smoothed parameters include a wet mix that does not change any filter coefficient.
 - **EQ** and **Spread** apply eight adjustable gains across a 128-point spectral frame. The two programs use ordinary and spread processing, respectively. The mix, depth and eight trims ramp at the input sample rate.
 
-Use `--with-lumen` to include the 2048-point linked spectral detector.
+Use `--with-bandcut` to include the 2048-point linked spectral detector.
 The compiler and settings for each run are stored with the measurements.
 The paired harness asserts exact PCM within the specific pair under test.
 The original control optimization, hop scheduling and stereo linking used

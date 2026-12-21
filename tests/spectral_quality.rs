@@ -8,7 +8,7 @@ fn bounce_follows_export_automation_and_preserves_the_live_selection() {
         let result = Command::new(env!("CARGO_BIN_EXE_mud"))
             .args([
                 "render",
-                "tests/plugins/LumenQuality.mud",
+                "tests/plugins/QualityGrid.mud",
                 "--signal",
                 "demo",
                 "--seconds",

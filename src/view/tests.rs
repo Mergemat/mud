@@ -124,6 +124,8 @@ fn rejects_invalid_nodes_at_the_use_site() {
             "ranges",
         ),
         (r#"<Path width={10} height={10} d="M1 L2 3"/>"#, "Path"),
+        (r#"<Path d="M0 12 H96"/>"#, "width and height"),
+        (r#"<Path width={96} height={24} d="M0 12 H96"/>"#, "L x y"),
         (
             r#"<Text width={40} height={10} className="absent">音量</Text>"#,
             "absent",

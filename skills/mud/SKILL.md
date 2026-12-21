@@ -5,6 +5,16 @@ description: Build and verify native audio effects, MIDI instruments, generators
 
 # MUD
 
+In an empty folder, run `mud init .`. For an existing plugin, open its entry file. `Sound.mud` owns audio and parameters, `View.mudx` draws the editor and `mud.toml` sets product metadata.
+
+`mud lang` shows the same control in two execution models. `process` runs per sample and channel. A named `spectral` call transforms the stereo pair once per hop. Reuse its result to share the work. For FFT timing and alignment, read `mud guide spectral "Stereo spectral processing"`.
+
+Check the edit with `mud check Sound.mud`. Inspect the compiled schedule with `mud explain Sound.mud`. Audition with `mud audition Sound.mud` and measure deadlines with `mud bench Sound.mud --matrix --automate`. On macOS this runs in real time. Use `--unpaced` for a quick stress test.
+
+Use `mud guide start` for a walkthrough, `mud lang search WORDS` for DSP, `mud search WORDS` for commands and `mud find WORDS` for reference sections. Read a single section with `mud guide TOPIC "Heading"`. Use `mud guide build` for native delivery.
+
+## Choose the goal
+
 **Start with the plugin.** Identify what the musician can play or control, how that changes the sound and what the editor should show. If the user gave only the MUD link, ask what plugin they want to build. For an instrument, establish the MIDI and voice behavior. For an effect, establish the signal path. Use a supplied recording or failing timestamp as a test case.
 
 **Use the built-in tools first.** Search for the operation and the physical quantity. Render through the actual processor. Measure the result, listen to it and inspect the actual editor. Use custom analysis for the remaining question, on the same render. Keep intermediate files in `out/`. When the user wants only a plugin, do the verification privately.
@@ -12,10 +22,10 @@ description: Build and verify native audio effects, MIDI instruments, generators
 ## The loop
 
 1. **Establish the baseline.** Read the entry file, manifest, view and tests. Save a short render of the existing behavior before editing. Record input, settings, sample rate and automation. For new work use dry audio, a known signal or an agreed reference.
-2. **Build a complete path.** Get sound from input or MIDI to output. Connect the most important control through host automation to DSP and back to the editor. The processor must keep working with the editor closed.
+2. **Plan the work.** Identify what runs per block, frame, channel, voice or FFT bin. Count calls to stateful helpers and named stages. Make one result serve every consumer that needs the same history. Get sound from input or MIDI to output. Connect the most important control through host automation to DSP and back to the editor. The processor must keep working with the editor closed.
 3. **Try to disprove it.** Predict what will happen in two contrasting cases. Change one variable and check both. A passing compile and a non-silent WAV are weak evidence. If the result is unchanged, trace the signal before adding features.
 4. **Review the result.** Audition at matched loudness. Measure at the original level. Look at the smallest intended layout, the most demanding live state and the transition between them. Fix the first reproducible defect, then replay that exact case.
-5. **Protect and package.** Turn the important behavior into a repeatable assertion. Benchmark at the target block size. Rebuild the requested products, validate them and inspect the files being delivered. Report concrete results and any checks that couldn't run.
+5. **Protect and package.** Turn the important behavior into a repeatable assertion. Benchmark fixed settings and automation at the target block size. Include the heaviest selectable live combination, even when the user only asked about sound. Rebuild the requested products, validate them and inspect the files being delivered. Report concrete results and any checks that couldn't run.
 
 ## Enter a project
 
@@ -30,11 +40,15 @@ For existing projects, read `mud.toml` and use the actual entry filename. For a 
 | Free-running source | `mud init Drone --kind generator` | No audio or MIDI input |
 | Analyzer | `mud init Scope --kind analyzer` | Audio |
 
-Inside the project run `mud check Sound.mud`. Read the routing and controls with `mud inspect Sound.mud --fields kind,params.id,params.default,latency_samples`. An effect controlled by MIDI still needs its audio input. Test a synth with notes over silence using the instrument check below.
+Inside the project run `mud check Sound.mud`. Read the routing and controls with `mud inspect Sound.mud --fields kind,params.id,params.default,workload`. An effect controlled by MIDI still needs its audio input. Test a synth with notes over silence using the instrument check below.
 
 Keep the four-character plugin code, parameter IDs and choice values stable across revisions. Assign a fresh code to a separate product. Change a host label independently of the ID. Set `vendor` and the plugin’s own `version` in `mud.toml`. Check with `mud inspect Sound.mud --fields name,vendor,kind,plugin_version`. For a large edit inspect callers with `mud references Sound.mud amount` before changing a declaration.
 
 ## Look up a capability
+
+For DSP, `mud lang search low pass filter` returns the best signature, units, execution rules and example together. Use `mud lang describe binMag --json` for typed arguments, `mud lang list --context spectral` for valid names or `mud lang complete Sound.mud --at 5:18` for editor suggestions at a one-based line and column. Use the first error's range and fix hint. `mud describe --errors` lists the diagnostic codes.
+
+For a working effect design, search `mud examples search WORDS`. Use `mud examples show NAME` to inspect its source or `mud examples run NAME --bench` to measure it without creating a project. Treat example settings as hypotheses to check against the requested sound.
 
 ```sh
 mud find spectral peaks
@@ -47,7 +61,7 @@ The first query searches command help and reference sections. The second shows a
 
 Reports open with a summary. Use `--fields` for exact values, `--json` for machine comparisons and `--save out/report.json` to retain the complete result. `--full` can emit thousands of rows. A path like `points.0.hz` selects one row and `points.hz` selects the column. Null can mean the signal was too quiet or the fit failed. Check the input before interpreting it.
 
-Open the file and heading returned by `mud find` in this skill’s directory. See `start.md` for a worked example.
+Read a section by passing the file and heading returned by `mud find`, for example `mud guide spectral "Callback timing"`. The file extension is optional.
 
 ## Write the processor
 
@@ -71,9 +85,13 @@ Check a settled −18 dBFS sine at +6 dB. Expect −12 dBFS sample peak for a to
 - **Stages.** Use a let for branches and `input |> shape(drive) |> tame` for serial work. For zero added latency, use `bellGain` in a spectral stage to drive minimum-phase filters. Check detector attack separately. Use `mask` or complex outputs for FFT resynthesis. With a unity mask check the recombined signal against dry after latency compensation. Use `peakHz` to locate a partial and `phaseAdvance` to carry it across hops. Read `resolution` and `hop` from the active transform. Check the rendered `latency_samples` at each host rate.
 - **Quality.** Compare the fast and high-quality paths on identical input. Drive a high tone and look for folded energy. Test switching during playback and repeat with `--offline` if bounce settings differ. Oversampling changes the internal sample rate. Check envelope times, delay lengths and recurrent models again. A low reported latency says nothing about how fast a detector acquires a note.
 
-Use `language.md` for units, buffers, stateful functions, sidechains, pitch tracking, oversampling and models. Open `spectral.md` for resonance suppression, per-bin state, hop size, overlap, quality menus and spreading work across callbacks.
+**Before tuning CPU**, inspect the compiled path at the session rate. `mud inspect Sound.mud --rate 96000 --block 64 --fields workload` shows the internal rate, latency and one row per transform call. Check repeated stage names, FFT size, hops per second and whether MUD can share a stereo mask. A small focus band still visits every bin. Read [the spectral loop](spectral.md#stereo-spectral-processing) before choosing a window or adding a second detector. For a sample effect, try 1× first and measure what oversampling buys on the same signal. For an instrument, fill the voice pool and check sustained notes and release tails.
+
+Use `language.md` for units, buffers, stateful functions, sidechains, pitch tracking, oversampling and models. Open `spectral.md` for FFT inputs and outputs, per-bin state, hop size, overlap, quality menus and spreading work across callbacks.
 
 ## Run a controlled comparison
+
+Use `mud try Sound.mud --expr 'tanh(input)' --compare --bench` before committing to a change. The optional second argument names a local binding, defaulting to output. The trial checks an in-memory edit, compares aligned audio on the same demo or `--input` WAV and times both kernels for 512 callbacks. Add `--automate` for parameter changes. This is a short unpaced comparison. Confirm the selected version with `mud bench Sound.mud --matrix --automate` and save evidence with `--save out/timing.json`.
 
 These commands use the generated effect's `amount` parameter. Use actual IDs and values in physical units. For user audio substitute the original WAV for `out/dry.wav`. WAVs retain their sample rate. Use fresh output directories for audition and captures.
 
@@ -125,7 +143,7 @@ mud compare out/dry.wav out/wet.wav --bands 80..250,3000..5000 --fields bands.ga
 mud analyze out/wet.wav --at 0.5,1.5 --fields points.correlation,dynamics.mono_loss_db
 ```
 
-For a sustained sound, render past the end of the input. Measure just the tail with `mud spectrum out/wet.wav --window 2..5 --fft 32768 --fields peak_hz,tracks.0.persistence,tracks.0.drift_hz,summary.secondary_dbc`. Inspect the peak list before deciding which partials are unwanted. Check a nearby untouched tone separately. For a short attack use `mud spectrogram out/wet.wav --window 0..0.1 --plot out/attack.png`.
+For a sustained sound, render past the end of the input. Measure just the tail with `mud spectrum out/wet.wav --window 2..5 --fft 32768 --fields peak_hz,tracks.0.persistence,tracks.0.drift_hz,summary.secondary_dbc`. Inspect the peak list before deciding which partials are unwanted. A vocal harmonic can look like a resonance. Check the clean musical input and a copy with an added peak. Match peak reduction before comparing damage to the clean input. Check a nearby untouched tone separately. For a short attack use `mud spectrogram out/wet.wav --window 0..0.1 --plot out/attack.png`.
 
 Use `--channel stereo` for coherence, phase and mono loss. Check the measured bin frequency. Low coherence makes phase hard to interpret. A full-file correlation score can hide a short cancellation. Narrow the time window, then inspect the mid and side levels. Confirm a left/right swap mirrors the result when the design is symmetric.
 
@@ -175,10 +193,11 @@ Use `--sample keys.wav` for the file read by `sampleAt`, `--input track.wav` for
 ```sh
 mud check Sound.mud
 mud test Sound.mud --out out/stress.wav
+mud bench Sound.mud --rate 48000 --block 64 --fields mean_budget_pct,p999_budget_pct,max_budget_pct,deadline_misses
 mud bench Sound.mud --rate 48000 --block 64 --automate --fields p999_budget_pct,max_budget_pct,deadline_misses
 ```
 
-Read the stress case, channel and change frame. Reproduce a suspect case with its reported ID, for example `mud test Sound.mud --replay 48000/31 --out out/replay.wav`. The stress render includes latency. Recheck at the user's rate and block size. For spectral processors, repeat the same two-tone test at 48, 96 and 192 kHz. Compare target gain, neighboring gain and callback time independently. A low mean can hide missed deadlines. Benchmark the heaviest settings and compare automated and fixed runs. The benchmark measures the kernel. Host and GPU performance need separate checks.
+Read the stress case, channel and change frame. Reproduce a suspect case with its reported ID, for example `mud test Sound.mud --replay 48000/31 --out out/replay.wav`. The stress render includes latency. Recheck at the user's rate and block size. For spectral processors, repeat the same two-tone test at 48, 96 and 192 kHz. Compare target gain, neighboring gain and callback time independently. Use explicit `--set` values for heavy modes. `--automate` alternates settings each block and can miss steady loads. Aim for zero `deadline_misses` with room for the rest of the session. On a miss repeat the same run, isolate one cost, then recheck the audio and timings. Flag any remaining misses. A silent benchmark needs a separate stimulus check. The benchmark measures the kernel. Host and GPU performance need separate checks.
 
 Keep a test beside the entry file in `Sound.test.json`. This example checks the starter's gain after automation settles. Adapt its signal, event, expected range and time window to the actual design. Append to existing cases.
 

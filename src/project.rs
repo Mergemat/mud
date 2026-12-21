@@ -307,6 +307,7 @@ pub fn init(
     vendor: Option<&str>,
     kind: Option<Kind>,
     ci: bool,
+    example: Option<&str>,
 ) -> Result<Value> {
     ensure!(!dir.as_os_str().is_empty(), "provide a project directory");
     ensure!(dir.to_str().is_some(), "use a UTF-8 directory name");
@@ -407,7 +408,14 @@ pub fn init(
         }
     };
     let role = config.kind.unwrap_or_default();
-    let body = if let Some(body) = body {
+    let body = if let Some(example) = example {
+        ensure!(
+            body.is_some(),
+            "--example needs a new project. Existing sources are unchanged."
+        );
+        ensure!(role == Kind::Effect, "Examples require an effect project");
+        Some(crate::examples::source(example, &plugin, &id, true)?)
+    } else if let Some(body) = body {
         let dsp = match role {
             Kind::Instrument => Some(include_str!("../ui/Instrument.inc")),
             Kind::Generator => {

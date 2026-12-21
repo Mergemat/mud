@@ -1,7 +1,7 @@
 // The five buffers share a sample clock. Two gain coefficients produce
 // dry, loudness-matched wet or the original wet minus dry residual.
 const player = (() => {
-  let context, master, buffers, clips, loading, selection = 'Lumen', path = 'match';
+  let context, master, buffers, clips, loading, selection = 'BandCut', path = 'match';
   const duration = 10, rate = 48000;
   const state = { playing:false, busy:false, volume:-12, offset:0, start:0 };
   const current = () => (state.offset + (state.playing ?

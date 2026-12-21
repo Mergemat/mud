@@ -230,6 +230,40 @@ pub fn fit(mut s: String, budget: usize) -> String {
     s.push_str(suffix);
     s
 }
+pub(crate) fn workload(out: &mut String, w: &Value) {
+    let _ = write!(
+        out,
+        "\n{}× oversampling  {} Hz internal  {} frames  latency {} host samples",
+        w["oversample"], w["internal_rate"], w["internal_frames"], w["latency_samples"]
+    );
+    for stage in array(&w["stages"]) {
+        let _ = write!(
+            out,
+            "\n  {}  {}  FFT {}  hop {} ({:.3} ms)  {:.0} bins/s/channel  {}",
+            val(stage, "name"),
+            val(stage, "output"),
+            stage["fft_size"],
+            stage["hop_samples"],
+            stage["hop_ms"].as_f64().unwrap_or_default(),
+            stage["bins_per_second_per_channel"]
+                .as_f64()
+                .unwrap_or_default(),
+            if stage["linked_mask"] == true {
+                "shared stereo mask"
+            } else {
+                "per channel"
+            }
+        );
+        if stage["spread"] == true {
+            let _ = write!(
+                out,
+                "  spread over {} steps, {} samples apart",
+                stage["work_slots"], stage["slot_spacing_samples"]
+            );
+        }
+    }
+}
+
 pub fn format(action: &Action, v: &Value) -> String {
     use Action::*;
     let s = |k: &str| val(v, k);
@@ -237,6 +271,42 @@ pub fn format(action: &Action, v: &Value) -> String {
     let dst = || path(&v["output"]);
     match action {
         Check { .. } => String::new(),
+        Examples { .. } | Try(_) => crate::examples::text(v),
+        Explain(_) => {
+            let w = &v["workload"];
+            let mut out = format!(
+                "{}  {} Hz  {} host frames  {:.1} µs deadline",
+                s("name"),
+                w["rate"],
+                w["block"],
+                w["deadline_us"].as_f64().unwrap()
+            );
+            workload(&mut out, w);
+            for scope in array(&v["scopes"]) {
+                let _ = write!(out, "\n\n{}  ×{}", val(scope, "scope"), scope["calls"]);
+                if let Some(why) = scope["sharing"].as_str() {
+                    let _ = write!(out, "\n  {why}");
+                }
+                for (key, label) in v["rates"].as_object().unwrap() {
+                    let names = array(&scope["bindings"])
+                        .iter()
+                        .filter(|b| b["evaluation"] == *key)
+                        .map(|b| val(b, "name"))
+                        .collect::<Vec<_>>();
+                    if !names.is_empty() {
+                        let _ = write!(out, "\n  {}  {}", show(label), names.join(", "));
+                    }
+                }
+            }
+            for note in array(&v["notes"]) {
+                let _ = write!(out, "\n{}", show(note));
+            }
+            let _ = write!(out, "\n{}", s("measurement"));
+            out
+        }
+        Lang { .. } => crate::lang::text(v),
+        Guide { .. } => s("text"),
+        Commands { .. } | Search { .. } | Describe { .. } => crate::catalog::format(action, v),
         Find { .. } => {
             let mut out = String::new();
             for item in array(&v["matches"]) {
@@ -311,26 +381,20 @@ pub fn format(action: &Action, v: &Value) -> String {
             if v["vendor"] != crate::project::DEFAULT_VENDOR {
                 let _ = write!(out, "  vendor {}", s("vendor"));
             }
-            if v["latency_samples"].as_u64().unwrap_or(0) > 0 {
-                if let Some(id) = v["oversample_param"].as_str() {
-                    let _ = write!(
-                        out,
-                        "  oversample {id}, latency {} samples",
-                        v["latency_samples"]
-                    );
-                    if let Some(f) = v["oversample_offline"].as_u64() {
-                        let _ = write!(out, ", offline {f}×");
-                    }
-                } else if v["oversample"].as_u64().is_some_and(|n| n > 1) {
-                    let _ = write!(
-                        out,
-                        "  {}× oversampling, latency {} samples",
-                        v["oversample"], v["latency_samples"]
-                    );
+            let w = &v["workload"];
+            let _ = write!(
+                out,
+                "  {}  {} Hz × {} frames  {} µs budget",
+                if w["offline"] == true {
+                    "offline"
                 } else {
-                    let _ = write!(out, "  spectral, latency {} samples", v["latency_samples"]);
-                }
-            }
+                    "live"
+                },
+                w["rate"],
+                w["block"],
+                decimal(&w["deadline_us"], 2)
+            );
+            workload(&mut out, w);
             if v["tail_seconds"].as_f64().unwrap_or(0.) > 0. {
                 let _ = write!(out, "  tail {}s", s("tail_seconds"));
             }
@@ -735,9 +799,56 @@ pub fn format(action: &Action, v: &Value) -> String {
             }
             out
         }
+        Bench { matrix: true, .. } => {
+            let realtime = v["realtime"] == true;
+            let mut out = format!(
+                "{}  {} stereo kernel callbacks  {}  {} misses\n    Hz   frames     mean %   p99.9 %     max %   misses",
+                s("name"),
+                s("total_callbacks"),
+                if v["automated"] == true {
+                    "automated"
+                } else {
+                    "fixed"
+                },
+                s("deadline_misses")
+            );
+            if realtime {
+                out.push_str("  finish %");
+            }
+            for r in array(&v["rows"]) {
+                let _ = write!(
+                    out,
+                    "\n{:>6}   {:>6}   {:>8.3}   {:>7.2}   {:>7.2}   {:>6}{}{}",
+                    val(r, "rate"),
+                    val(r, "block"),
+                    r["mean_budget_pct"].as_f64().unwrap(),
+                    r["p999_budget_pct"].as_f64().unwrap(),
+                    r["max_budget_pct"].as_f64().unwrap(),
+                    val(r, "deadline_misses"),
+                    if r["deadline_met"] == false { " !" } else { "" },
+                    if r["silent"] == true { " silent" } else { "" }
+                );
+                if let Some(finish) = r["max_response_budget_pct"].as_f64() {
+                    let _ = write!(out, "  {finish:>8.2}");
+                }
+            }
+            if let Some(cpu) = v["cpu_deadline_misses"].as_u64() {
+                let _ = write!(out, "\n{cpu} thread CPU overruns");
+            }
+            if realtime {
+                let _ = write!(
+                    out,
+                    "  {} kernel-only misses\nmacOS real-time thread. Finish and misses include wake delay.",
+                    s("kernel_deadline_misses")
+                );
+            } else {
+                out.push_str("\nUnpaced stress test. Misses count callback time only.");
+            }
+            out
+        }
         Bench { .. } => {
             let us = |k: &str| v["callback_ns"][k].as_f64().unwrap_or(0.) / 1000.;
-            format!(
+            let mut out = format!(
                 "{}  {} Hz × {} frames  {} stereo callbacks\nµs  mean {:.3}  p50 {:.3}  p95 {:.3}  p99 {:.3}  p99.9 {:.3}  max {:.3}\n{:.2} µs budget  mean {}%  p99.9 {}%  max {}%  {}{} misses{}",
                 s("name"),
                 s("rate"),
@@ -764,7 +875,26 @@ pub fn format(action: &Action, v: &Value) -> String {
                 } else {
                     ""
                 }
-            )
+            );
+            if let Some(cpu) = v["cpu_deadline_misses"].as_u64() {
+                let maximum = v["callback_cpu_ns"]["max"].as_f64().unwrap() / 1000.;
+                let _ = write!(out, "\nThread CPU  max {maximum:.3} µs  {cpu} overruns");
+            }
+            if let Some(finish) = v["max_response_budget_pct"].as_f64() {
+                let _ = write!(
+                    out,
+                    "\nmacOS real-time thread  worst finish {finish:.2}% including wake delay  {} kernel-only misses",
+                    v["kernel_deadline_misses"]
+                );
+            } else {
+                out.push_str("\nUnpaced stress test. Misses count callback time only.");
+            }
+            workload(&mut out, &v["workload"]);
+            if v["alternate_workload"].is_object() {
+                out.push_str("\nAutomated quality change (both paths can run during a transition)");
+                workload(&mut out, &v["alternate_workload"]);
+            }
+            out
         }
         Doctor | Serve | Lsp => details(v, usize::MAX),
     }

@@ -72,7 +72,8 @@ class PackageTests(TemporaryTest):
         (helper / "CMakeCache.txt").touch()
         (target / "build.ninja").touch()
         (target / "configuration.txt").write_text("old")
-        args = SimpleNamespace(name="One", code="Wa11")
+        args = SimpleNamespace(name="One", code="Wa11", vendor="MUD", version="0.1.0",
+                               midi=False, midi_output=False, native=False, shader=False)
         calls = []
 
         def configure(*cmd):
@@ -118,7 +119,7 @@ class LauncherTests(TemporaryTest):
     def test_product_identity_cannot_leak(self):
         self.source.write_text(self.source.read_text() +
                                'const char* getName() { return JucePlugin_Name; }\n')
-        for name in ("Ember", "Lumen"):
+        for name in ("Ember", "BandCut"):
             reused, data = self.compile(name)
             self.assertFalse(reused)
             self.assertIn(name.encode(), data)
@@ -127,11 +128,11 @@ class LauncherTests(TemporaryTest):
     def test_reuse_and_invalidation(self):
         reused, expected = self.compile("Ember")
         self.assertFalse(reused)
-        self.assertEqual((True, expected), self.compile("Lumen"))
-        self.assertFalse(self.compile("Lumen", "-DMUD_UNRELATED=1")[0])
-        self.assertFalse(self.compile("Lumen", "-g")[0])  # bypass custom flags
+        self.assertEqual((True, expected), self.compile("BandCut"))
+        self.assertFalse(self.compile("BandCut", "-DMUD_UNRELATED=1")[0])
+        self.assertFalse(self.compile("BandCut", "-g")[0])  # bypass custom flags
         self.header.write_text("#define VALUE 43\n")
-        reused, changed = self.compile("Lumen")
+        reused, changed = self.compile("BandCut")
         self.assertFalse(reused)
         self.assertNotEqual(changed, expected)
 

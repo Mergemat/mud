@@ -10,7 +10,7 @@ python3 -B verification/layout/measure.py --mud target/release/mud
 ```
 
 The test uses the current release build, Playwright Core 1.64.0 and browser engines
-under `.tools/web`, plus prebuilt Trace, Parallax and Lumen pages in `dist`.
+under `.tools/web`, plus prebuilt Trace, Parallax and BandCut pages in `dist`.
 Build an updated CLI after editing the runner. The checks work offline. Temporary views, scripts and
 the MUD cache live in `.tools/layout`.
 

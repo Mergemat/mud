@@ -1,12 +1,15 @@
 //! Small-by-default CLI. Pass --full for array data or --save to retain it locally.
 mod audio;
+mod catalog;
 mod decay;
 mod demo;
 mod desktop;
+mod examples;
 mod experiments;
 mod find;
 mod install;
 mod installer;
+mod lang;
 mod listening;
 mod lsp;
 mod movie;
@@ -44,15 +47,18 @@ use std::{
     about = "Compile, audition and measure MUD plugins",
     override_help = concat!("MUD ",env!("MUD_BUILD_VERSION"),"   mud <command> [options]
 
-Start     find WORDS...   find COMMAND FIELD
-          init [DIR]   new Name.mud   new View.mudx   doctor   setup   update   self-install
-Source    check   inspect   symbols   graph   affected   references   edit
+Learn     guide [TOPIC]   commands   search WORDS...   describe COMMAND [--full] [--json]
+          describe --errors   find WORDS...   find COMMAND FIELD
+DSP       lang (sample and FFT execution)   lang search WORDS   lang describe NAME   lang list   lang complete FILE --at LINE:COLUMN
+Start     init [DIR]   new Name.mud   new View.mudx   doctor   setup   update   self-install
+          examples [search|show|run]   init DIR --example spectral   try FILE --expr EXPR --compare --bench
+Source    check   inspect   explain   symbols   graph   affected   references   edit
 Audio     generate   render   audition   listen   focus   analyze   spectrum   spectrogram
           response   harmonics   compare   probe   sweep   decay   test   bench
 Product   snapshot   web   build   package   validate   rehearse   portable   ci   ui
 Tools     serve   lsp
 
-mud init Glow   →   cd Glow   →   mud audition Sound.mud   →   mud build Sound.mud
+mud guide   →   mud init Glow   →   cd Glow   →   mud check Sound.mud   →   mud audition Sound.mud
 mud COMMAND --help   for options
 Audio reports start with a summary. --full expands it. --fields selects exact values.\n--json   --save out/result.json   --budget BYTES   -q")
 )]
@@ -75,6 +81,13 @@ enum CiAction {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Search, print or run complete DSP examples offline
+    Examples {
+        #[command(subcommand)]
+        action: Option<examples::Command>,
+    },
+    /// Try an expression in memory. Compare and benchmark without writing project files
+    Try(examples::Trial),
     /// Start a plugin project with a bare processor, native editor and settings
     Init {
         /// Project directory (created if missing)
@@ -92,6 +105,9 @@ enum Action {
         /// Creator shown by plugin browsers. Stored in mud.toml
         #[arg(long)]
         vendor: Option<String>,
+        /// Start an effect from a runnable processor. List with mud examples
+        #[arg(long)]
+        example: Option<String>,
         /// Add a GitHub Actions workflow for mud ci build
         #[arg(long)]
         ci: bool,
@@ -108,6 +124,41 @@ enum Action {
         #[arg(long, conflicts_with_all = ["code","transport"])]
         library: bool,
     },
+    /// Print the offline plugin guide to DSP, spectral processing, editors, testing and delivery
+    #[command(
+        after_help = "Examples: mud guide   |   mud guide spectral   |   mud guide spectral \"Callback timing\""
+    )]
+    Guide {
+        /// start, language, spectral, audio, views, html, products, build or skill
+        topic: Option<String>,
+        /// Heading from mud find, within the selected topic
+        section: Option<String>,
+    },
+    /// Discover DSP syntax, execution rules and editor completions offline
+    Lang {
+        #[command(subcommand)]
+        action: Option<lang::Command>,
+    },
+    /// List commands by category. Use --full for descriptions
+    Commands {
+        /// Restrict the list to learn, start, source, audio, product or tools
+        #[arg(long)]
+        category: Option<String>,
+    },
+    /// Find commands by name, task or option. For DSP symbols and guides use mud find
+    Search {
+        #[arg(required = true)]
+        words: Vec<String>,
+    },
+    /// Show usage, an example and result fields. Use --full for argument details
+    Describe {
+        /// Command name, for example render or ci build
+        #[arg(required_unless_present = "errors", num_args = 1..=2)]
+        command: Vec<String>,
+        /// List diagnostic codes and what to check before retrying
+        #[arg(long, conflicts_with = "command")]
+        errors: bool,
+    },
     /// Search tools and skill references, or find result paths with mud find spectrum phase
     Find {
         #[arg(required = true)]
@@ -121,18 +172,32 @@ enum Action {
         #[arg(long)]
         check: bool,
     },
-    /// Install the CLI and agent skill for this user
+    /// Install MUD for this user with its own tools, cache and offline guide
     SelfInstall {
-        /// Install outside ~/.local to keep the skill private to this prefix
+        /// Use a standalone installation directory instead of the user default
         #[arg(long)]
         prefix: Option<PathBuf>,
     },
     /// Type and real-time checks. Multiple entries also check for conflicting plugin codes
     Check { file: PathBuf, others: Vec<PathBuf> },
-    /// Model and signal metadata or one definition
+    /// Explain the compiled execution schedule, stereo sharing, latency and repeated work
+    Explain(query::Explain),
+    /// Model, signal metadata and DSP workload at a host rate, or one definition
     Inspect {
         file: PathBuf,
         symbol: Option<String>,
+        /// Host sample rate for the workload (Hz)
+        #[arg(long, default_value_t = 48000, conflicts_with = "symbol")]
+        rate: u32,
+        /// Host frames per callback for the workload
+        #[arg(long, default_value_t = 128, conflicts_with = "symbol")]
+        block: usize,
+        /// Select live settings for the workload, e.g. --set quality=High
+        #[arg(long, conflicts_with = "symbol")]
+        set: Vec<String>,
+        /// Apply the plugin's bounce settings to the workload
+        #[arg(long, conflicts_with = "symbol")]
+        offline: bool,
     },
     /// List definitions with optional name filtering
     Symbols {
@@ -258,7 +323,7 @@ enum Action {
         #[command(flatten)]
         source: Source,
     },
-    /// Run the native kernel with a source, tap or automation
+    /// Render plugin audio to a WAV with a source, tap or automation
     Render(Render),
     /// Render and compare a plugin. Returns figures and a matched A/B clip
     Audition(Render),
@@ -424,7 +489,7 @@ enum Action {
         #[arg(long, value_name = "WAV")]
         out: Option<PathBuf>,
     },
-    /// Measure callback times, CPU budget and compile time
+    /// Measure plugin audio callback times, CPU budget and deadline misses
     Bench {
         file: PathBuf,
         /// Simulate host tempo in quarter notes per minute. Unset uses the processor fallback
@@ -435,10 +500,21 @@ enum Action {
         rate: u32,
         #[arg(long, default_value_t = 128)]
         block: usize,
+        /// Test 44.1, 48, 96 and 192 kHz at 16, 32, 64 and 128 frames
+        #[arg(long, conflicts_with_all = ["block","rate"])]
+        matrix: bool,
+        /// Pace callbacks and count wakeup delays (macOS default, about 5 minutes for --matrix)
+        #[arg(long, default_value_t = cfg!(target_os = "macos"))]
+        realtime: bool,
+        /// Stress-test back-to-back callbacks (default outside macOS)
+        #[arg(long, conflicts_with = "realtime")]
+        unpaced: bool,
+        /// Timed callbacks per case (10..2000000, up to a billion frames total)
         #[arg(long, default_value_t = 20000)]
         iterations: usize,
         #[arg(long)]
         set: Vec<String>,
+        /// Alternate two parameter sets each block, including quality switches
         #[arg(long)]
         automate: bool,
     },
@@ -834,6 +910,10 @@ fn checked(c: &compiler::Compiled) -> Value {
 fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
     use Action::*;
     let mut v = match action {
+        Explain(args) => {
+            display.protect_input(&args.file)?;
+            query::explain(args)?
+        }
         Probe(args) => experiments::probe(args)?,
         Sweep(args) => {
             if let Some(bank) = &args.presets {
@@ -841,8 +921,17 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             }
             experiments::sweep(args)?
         }
+        Examples { action } => examples::run(action.as_ref())?,
+        Try(t) => {
+            display.protect_input(&t.file)?;
+            if let Some(p) = &t.input {
+                display.protect_input(p)?;
+            }
+            examples::trial(t)?
+        }
         Init {
             dir,
+            example,
             name,
             code,
             vendor,
@@ -855,6 +944,7 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             vendor.as_deref(),
             *kind,
             *ci,
+            example.as_deref(),
         )?,
         New {
             file,
@@ -862,6 +952,26 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             transport,
             library,
         } => project::new_file(file, code.as_deref(), *transport, *library)?,
+        Guide { topic, section } => find::guide(topic.as_deref(), section.as_deref())?,
+        Commands { category } => catalog::commands(category.as_deref(), display.needs("commands"))?,
+        Search { words } => catalog::search(words)?,
+        Describe { errors: true, .. } => catalog::errors(),
+        Describe { command, .. } => catalog::describe(
+            &command.join(" "),
+            display.needs("parameters") || display.needs("result_fields") || display.needs("help"),
+        )?,
+        Lang {
+            action: Some(action),
+        } => {
+            if let lang::Command::Complete { file, entry, .. } = action {
+                display.protect_input(file)?;
+                if let Some(path) = entry {
+                    display.protect_input(path)?;
+                }
+            }
+            lang::run(action, display.needs("items"))?
+        }
+        Lang { action: None } => find::guide(Some("language"), Some("DSP in one page"))?,
         Find { words } => find::run(words)?,
         Update { check } => update::run(*check)?,
         SelfInstall { prefix } => install::install(prefix.as_deref())?,
@@ -891,11 +1001,18 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             compiler::check_collection(paths.map(PathBuf::as_path))?;
             json!({"plugins":1 + others.len()})
         }
-        Inspect { file, symbol } => {
+        Inspect {
+            file,
+            symbol,
+            rate,
+            block,
+            set,
+            offline,
+        } => {
             let c = compiler::compile(file)?;
             match symbol {
                 Some(name) => query::definition(&c, name)?,
-                None => query::metadata(&c, &project::vendor(file)?)?,
+                None => query::inspect(&c, &project::vendor(file)?, *rate, *block, set, *offline)?,
             }
         }
         Symbols { file, query } => {
@@ -1382,7 +1499,24 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             iterations,
             set,
             automate,
-        } => verify::bench(file, *rate, *block, *iterations, set, *automate, *bpm)?,
+            matrix,
+            realtime,
+            unpaced,
+        } => {
+            display.protect_input(file)?;
+            let test = verify::Benchmark {
+                iterations: *iterations,
+                sets: set,
+                automate: *automate,
+                bpm: *bpm,
+                realtime: *realtime && !*unpaced,
+            };
+            if *matrix {
+                test.matrix(file)?
+            } else {
+                test.bench(file, *rate, *block)?
+            }
+        }
         Doctor => {
             let tools = sdk::toolchain()?;
             let formats = match std::env::consts::OS {
@@ -1393,6 +1527,7 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             json!({"version":env!("CARGO_PKG_VERSION"),"build":env!("MUD_BUILD_VERSION"),"revision":env!("MUD_REVISION"),"arch":std::env::consts::ARCH,
                 "optional_formats":if cfg!(any(windows,target_os="macos")) {vec!["CLAP","AAX"]} else {vec!["CLAP"]},
                 "native":native::ready(),
+                "sdk":tools, "cache":native::cache_dir()?,
                 "plugin_deps":toolchain::ready(&tools),
                 "lsp":true,"editor":"native MUDX, optional HTML (WebKit on macOS)","audio":"mono or stereo WAV, 8–192 kHz","formats":formats})
         }
@@ -1476,6 +1611,9 @@ fn main() -> ExitCode {
                     d.code,
                     d.message
                 );
+                if let Some(hint) = d.hint() {
+                    eprintln!("Help  {hint}");
+                }
             } else {
                 eprintln!(
                     "{}",

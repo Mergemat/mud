@@ -3,13 +3,13 @@ const all = selector => [...document.querySelectorAll(selector)];
 const fmt = n => n.toLocaleString('en-US');
 const fixed = (n,k=2) => n == null ? '−∞' : n.toFixed(k).replace('-', '−');
 const descriptions = {
-  Lumen: ['Spectral suppression', 'Listen for the edge of the keyboard attacks near 3.2 kHz. Difference isolates what the detector took away.', 'M1 16H6L11 5L17 18L23 4L29 18L34 7L39 15'],
+  BandCut: ['Spectral suppression', 'Listen for the edge of the keyboard attacks near 3.2 kHz. Difference isolates what the detector took away.', 'M1 16H6L11 5L17 18L23 4L29 18L34 7L39 15'],
   Parallax: ['Stereo delay', 'Follow the first echo 275 ms after the keys. At the end of the phrase, the repeats keep drifting across the stereo field.', 'M1 11H4M6 3V19M11 5V17M16 7V15M21 8V14M26 9V13M31 10V12M36 11H39'],
   Ember: ['4× saturation', 'A biased waveshaper bends positive and negative peaks differently. Compare the bite of the bass and percussion at matched loudness.', 'M1 19C11 19 13 19 19 11S27 3 39 3'],
   Pulse: ['Tempo delay', 'At 96 BPM the delayed notes fall between beats. Follow the bass as the repeats build a second rhythm.', 'M1 17H4V4H13V17H24V4H33V17H39'],
   Trace: ['Stereo monitor', 'The processor returns its input unchanged. Difference should be silent. Open Trace to inspect the live six-second history.', 'M1 11H8L11 5L15 19L19 2L23 16L26 8L29 11H39']
 };
-let effect = 'Lumen', route = 'match', plot = 'time', frameRequest = 0;
+let effect = 'BandCut', route = 'match', plot = 'time', frameRequest = 0;
 const svg = (d,w=40,h=22) => `<svg aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" viewBox="0 0 ${w} ${h}"><path d="${d}"/></svg>`;
 const names = Object.keys(release.effects);
 $('version').textContent = `v${release.version}   /   macOS arm64`;

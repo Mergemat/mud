@@ -17,8 +17,42 @@ use std::{
     sync::LazyLock,
 };
 
-pub(crate) static LANG: LazyLock<Value> =
-    LazyLock::new(|| serde_json::from_str(include_str!("language.json")).unwrap());
+use mud::language;
+/// CLI cursors count Unicode scalar values, starting at line 1, column 1.
+pub(crate) fn completions(file: &Path, at: &str, entry: Option<&Path>) -> Result<Value> {
+    let (line, column) = at
+        .split_once(':')
+        .context("Use --at LINE:COLUMN, starting at 1:1")?;
+    let line = line.parse::<usize>()?;
+    let column = column.parse::<usize>()?;
+    ensure!(line > 0 && column > 0, "Lines and columns start at 1");
+    let file = file.canonicalize()?;
+    let root = entry.unwrap_or(&file).canonicalize()?;
+    let mut project = Project::open(&root, &Buffers::new());
+    project.compile(&root, &HashMap::new());
+    let doc = project
+        .docs
+        .get(&file)
+        .context("File is missing, too large or outside the entry's includes")?;
+    let mut offset = 0;
+    for _ in 1..line {
+        offset += doc.text[offset..].find('\n').context("Line outside file")? + 1;
+    }
+    let text = doc.text[offset..].split(['\n', '\r']).next().unwrap();
+    ensure!(column - 1 <= text.chars().count(), "Column outside line");
+    offset += text
+        .char_indices()
+        .nth(column - 1)
+        .map_or(text.len(), |(i, _)| i);
+    let scope = doc
+        .scope(offset)
+        .map_or("plugin", |i| doc.symbols[i].role.as_str());
+    let items = project.complete(doc, offset, true);
+    Ok(
+        json!({"file":file,"line":line,"column":column,"context":scope,"count":items.as_array().unwrap().len(),"items":items}),
+    )
+}
+
 struct Buffer {
     uri: String,
     text: String,
@@ -76,6 +110,7 @@ impl Server {
             self.folders.insert(root);
         }
         json!({"capabilities":{"positionEncoding":"utf-16","textDocumentSync":{"openClose":true,"change":2,"save":{"includeText":true}},
+        "codeActionProvider":true,"signatureHelpProvider":{"triggerCharacters":["(",","]},
         "completionProvider":{"triggerCharacters":[":","(","|"]},"definitionProvider":true,"referencesProvider":true,"hoverProvider":true,
         "documentSymbolProvider":true,"workspaceSymbolProvider":true,
         "semanticTokensProvider":{"legend":{"tokenTypes":["variable","function"],"tokenModifiers":["readonly","defaultLibrary"]},"full":true},
@@ -270,6 +305,8 @@ impl Server {
         if !matches!(
             method,
             "textDocument/hover"
+                | "textDocument/signatureHelp"
+                | "textDocument/codeAction"
                 | "textDocument/completion"
                 | "textDocument/definition"
                 | "textDocument/references"

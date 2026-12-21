@@ -29,7 +29,7 @@ The full kit also includes these files.
 - Open `Listen.html` in a browser to compare all five effects. Keep the
   adjacent audio file and folders together. Start at a low playback level.
   The Performance and Agent trials tabs contain the measured results.
-- Open a named player such as `Lumen.html` to adjust parameters, choose
+- Open a named player such as `BandCut.html` to adjust parameters, choose
   a different recording or export a WAV. Each player works on its own.
 - See [Low Fidelity](https://github.com/Mergemat/low-fidelity) for DSP examples. Sources for the packaged
   validation effects are in `tests/plugins/`. Look in

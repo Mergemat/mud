@@ -31,7 +31,8 @@ impl Project {
         let current = scope.map(|k| &d.symbols[k]);
         let pure = current.is_some_and(|s| s.role == "fn");
         let spectral = current.is_some_and(|s| s.role == "spectral");
-        let helper = pure && self.spectral();
+        let helper = pure
+            && (self.spectral() || current.is_some_and(|s| self.bin_helpers.contains(d.name(s))));
         let inside = scope.is_some();
         let types = pattern(r":\s*\w*$", line);
         let param = types && line.starts_with("param ");
@@ -97,153 +98,61 @@ impl Project {
         };
         let (mask, real, imag) = (written("mask"), written("realOut"), written("imagOut"));
         let bells = written("bellGain") || written("bellHz") || written("bellQ");
-        if param {
-            items.insert(
-                "Choice".into(),
-                json!({"label":"Choice","kind":13,"detail":"Named numeric options"}),
-            );
-        }
-        let mut vocabulary = vec![&LANG["VOCABULARY"]];
-        if spectral || helper {
-            vocabulary.push(&LANG["BIN_VOCABULARY"]);
-        }
+        let context = if spectral {
+            "spectral"
+        } else if helper {
+            "spectral-fn"
+        } else if pure {
+            "fn"
+        } else if inside {
+            "process"
+        } else {
+            "plugin"
+        };
         if !buffer {
-            for entries in vocabulary {
-                for (name, row) in entries.as_object().unwrap() {
-                    let k = name.as_str();
-                    let kind = row[0].as_u64().unwrap();
-                    if types && (kind != 7 || param && k == "Bool") {
+            for entry in language::ENTRIES.values() {
+                let k = entry.name;
+                let kind = match entry.family {
+                    "type" => 7,
+                    "keyword" => 14,
+                    "output" => 5,
+                    "value" | "bin-value" => 21,
+                    _ => 3,
+                };
+                if types {
+                    if kind != 7 || (param && k == "Bool") || (!param && k == "Choice") {
                         continue;
                     }
-                    if k == "mut" && line.trim() != "let"
-                        || k == "for" && !inside
-                        || matches!(k, "stem" | "sendNote" | "sendCC") && !inside
-                    {
-                        continue;
-                    }
-                    if inside
-                        && kind == 14
-                        && !matches!(
-                            k,
-                            "let" | "return" | "observe" | "output" | "for" | "mut" | "stem"
-                        )
-                        && !(spectral && k == "state" && d.name(current.unwrap()) != "spectral")
-                    {
-                        continue;
-                    }
-                    if !pure && k == "return" {
-                        continue;
-                    }
-                    if (spectral || !inside && bins)
-                        && matches!(
-                            k,
-                            "input"
-                                | "other"
-                                | "observe"
-                                | "output"
-                                | "process"
-                                | "buffer"
-                                | "read"
-                                | "write"
-                                | "phasor"
-                        )
-                    {
-                        continue;
-                    }
-                    if k == "oversample" && os || k == "spectral" && process {
-                        continue;
-                    }
-                    if matches!(k, "bpm" | "beat" | "hasTempo") && (!inside || global(k)) {
-                        continue;
-                    }
-                    if matches!(
-                        k,
-                        "ppq"
-                            | "barStart"
-                            | "loopStart"
-                            | "loopEnd"
-                            | "meterTop"
-                            | "meterBottom"
-                            | "playing"
-                            | "looping"
-                            | "hasPosition"
-                            | "midiNote"
-                            | "midiCC"
-                            | "midiKey"
-                            | "midiVelocity"
-                            | "midiChannel"
-                            | "midiBend"
-                            | "midiPressure"
-                            | "midiPolyPressure"
-                            | "midiSlide"
-                    ) && (!inside || pure || spectral || global(k))
-                    {
-                        continue;
-                    }
-                    if matches!(
-                        k,
-                        "sampleRoot" | "sampleAt" | "sampleDuration" | "sampleVoice"
-                    ) && (spectral || helper || global(k))
-                    {
-                        continue;
-                    }
-                    if matches!(
-                        k,
-                        "saw"
-                            | "square"
-                            | "lowpass"
-                            | "bandpass"
-                            | "highpass"
-                            | "envelope"
-                            | "compressorGain"
-                            | "stem"
-                            | "sendNote"
-                            | "sendCC"
-                    ) && (spectral || pure || global(k))
-                    {
-                        continue;
-                    }
-                    if kind == 5
-                        && (!spectral
-                            || !statement
-                            || mask
-                            || match k {
-                                "mask" => real || imag || bells,
-                                "realOut" => real || bells,
-                                "imagOut" => imag || bells,
-                                _ => real || imag || written(k),
-                            })
-                    {
-                        continue;
-                    }
-                    if pure
-                        && (matches!(k, "read" | "write" | "phasor")
-                            || kind != 7
-                                && kind != 3
-                                && !(helper && !LANG["BIN_VOCABULARY"][k].is_null())
-                                && !matches!(
-                                    k,
-                                    "bpm"
-                                        | "beat"
-                                        | "hasTempo"
-                                        | "pi"
-                                        | "tau"
-                                        | "samplerate"
-                                        | "true"
-                                        | "false"
-                                        | "return"
-                                        | "let"
-                                        | "for"
-                                        | "mut"
-                                ))
-                    {
-                        continue;
-                    }
-                    items.insert(
-                        name.clone(),
-                        json!({"label":name,"kind":kind,"detail":row[1],"documentation":row[2]}),
-                    );
+                } else if !entry.available(context) || k == "Choice" {
+                    continue;
                 }
+                if k == "mut" && line.trim() != "let"
+                    || k == "state" && spectral && d.name(current.unwrap()) == "spectral"
+                    || k == "oversample" && os
+                    || k == "spectral" && process
+                    || bins && !inside && matches!(k, "process" | "buffer")
+                    || matches!(
+                        k,
+                        "overlap" | "offline" | "spread" | "step" | "smooth" | "version" | "in"
+                    ) && line.is_empty()
+                    || !matches!(entry.family, "builtin" | "type" | "keyword" | "output")
+                        && global(k)
+                {
+                    continue;
+                }
+                if kind == 5
+                    && (!statement
+                        || mask
+                        || match k {
+                            "mask" => real || imag || bells,
+                            "realOut" => real || bells,
+                            "imagOut" => imag || bells,
+                            _ => real || imag || written(k),
+                        })
+                {
+                    continue;
+                }
+                items.insert(k.to_owned(),json!({"label":k,"kind":kind,"detail":entry.signature,"documentation":entry.description}));
             }
         }
         let mut aliases = vec![];
@@ -262,6 +171,11 @@ impl Project {
                     continue;
                 }
                 if buffer && role != "buffer"
+                    || !spectral
+                        && !helper
+                        && role == "fn"
+                        && self.bin_helpers.contains(doc.name(s))
+                    || spectral && !bins && !s.local() && role == "state"
                     || spectral && matches!(role, "buffer" | "spectral" | "impulse")
                     || role == "spectral" && doc.name(s) == "spectral"
                 {

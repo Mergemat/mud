@@ -67,7 +67,7 @@ pub(super) enum Op {
     },
     Read(usize, Value),
     Convolve(usize, Value),
-    BinRead(&'static str, Value),
+    BinRead(&'static str, Value, BinIndex),
     Phase(usize, Value),
 }
 pub(super) fn operands(op: &Op) -> impl Iterator<Item = &Value> {
@@ -80,7 +80,7 @@ pub(super) fn operands(op: &Op) -> impl Iterator<Item = &Value> {
         | Op::Unary(_, x)
         | Op::Read(_, x)
         | Op::Convolve(_, x)
-        | Op::BinRead(_, x)
+        | Op::BinRead(_, x, _)
         | Op::Phase(_, x) => (std::slice::from_ref(x), None),
     };
     args.iter().chain(extra)
@@ -101,11 +101,16 @@ impl Op {
             | Self::Read(_, v)
             | Self::Convolve(_, v)
             | Self::Phase(_, v)
-            | Self::BinRead(_, v)
+            | Self::BinRead(_, v, _)
             | Self::Unary(_, v)
             | Self::Copy(v) => visit(v),
         }
     }
+}
+#[derive(Clone, Copy)]
+pub(super) enum BinIndex {
+    Interpolated,
+    Whole,
 }
 #[derive(Clone)]
 pub(super) enum Inst {
@@ -190,6 +195,7 @@ pub(super) struct Program {
     pub observations: Vec<String>,
     pub published: Vec<usize>,
     pub symbols: Vec<serde_json::Value>,
+    pub symbol_rates: std::collections::BTreeMap<usize, Rate>,
     pub states: Vec<Literal>,
     pub buffers: Vec<f32>,
     pub phases: usize,

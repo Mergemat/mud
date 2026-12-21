@@ -25,7 +25,8 @@ Use [Style](views.md#style) for appearance, [Headless controls](views.md#headles
 Edit `View.mudx`. Gesture regions handle input. Edit their children to change what appears inside them. Keep `bind` intact to preserve automation.
 
 - Panel uses `background`. Text and Value accept `fontFamily`, `fontSize`, `weight`, `align` and `color`.
-- Shapes accept `fill`, `endColor`, `stroke` and `strokeWidth`.
+- Box and Ellipse accept `fill`, `endColor`, `stroke` and `strokeWidth`.
+- Path requires a width and height. Use absolute `M L Q C Z` commands, with explicit endpoints for horizontal and vertical lines. Example `<Path width={96} height={24} d="M0 12 L96 12" strokeWidth={1} />`
 - For local CSS, add `import "./Style.css";` and set `className="name"` on the layer. Define `.name` in that file. Use `font-size`, `font-weight`, `text-align` and `stroke-width` in CSS. Explicit props override class rules. Inline `style` takes precedence.
 - For drawing code, edit the Canvas `onDraw` function or the file referenced by Shader `src`. See [Canvas](views.md#canvas) and [Shader](views.md#shader).
 

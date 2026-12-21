@@ -633,6 +633,76 @@ fn native_kernel_contract() {
 // Exercise both parities of log2(N) and both endpoints of the inverse bit
 // permutation. Invalid reads must still count once per channel and call.
 #[test]
+fn spectral_whole_bin_reads_require_proof_at_every_call() {
+    let compile = |index: &str| {
+        compile_str(&patch(&format!(
+            r#"
+        fn linked(i: Float) -> Float {{ return max(binMag(i), otherBinMag(i)); }}
+        spectral 2048 {{
+            let bed = linked(bin - 4) + linked({index});
+            mask = gain(-6dB * clamp(bed, 0, 1));
+        }}"#
+        )))
+        .unwrap()
+        .header
+    };
+    let whole = compile("bin + 4");
+    assert_eq!(whole.matches("sp.read<&Spectral::Bin::m, true>").count(), 2);
+    for other in ["bin + 0.25", "bin / 0", "peakBin", "1e20", "magnitude"] {
+        let mixed = compile(other);
+        assert_eq!(
+            mixed.matches("sp.read<&Spectral::Bin::m, false>").count(),
+            2,
+            "{other}"
+        );
+    }
+}
+
+#[test]
+fn spectral_whole_bins_match_interpolation_at_edges_and_unity_gain() {
+    let source = |offset: &str| {
+        patch(&format!(
+            r#"
+        param distance: Float = 4 in 0..8;
+        fn nearby(i: Float) -> Float {{ return otherBinReal(i); }}
+        spectral 2048 {{
+            let cut = select(bin > 120, -6dB, 0dB);
+            realOut = nearby(bin - {offset}) * gain(cut);
+            imagOut = binImag(bin + {offset}) * gain(cut);
+        }}"#
+        ))
+    };
+    check_native(
+        [("direct", source("4")), ("general", source("distance"))],
+        r#"
+        #include <cassert>
+        int main() {
+            direct::Kernel a;
+            general::Kernel b;
+            for (int rate : {48000, 192000}) {
+                a.prepare(rate);
+                b.prepare(rate);
+                bool signal = false;
+                for (int j=0; j<1024; ++j) {
+                    float l[31], r[31], x[31], y[31];
+                    for (int i=0; i<31; ++i) {
+                        l[i]=x[i]=float((i*23+j)%61-30)*0.02f;
+                        r[i]=y[i]=float((i*7+j)%19-9)*0.05f;
+                    }
+                    a.process(l,r,31,nullptr);
+                    b.process(x,y,31,nullptr);
+                    for (int i=0; i<31; ++i) {
+                        assert(l[i]==x[i] && r[i]==y[i]);
+                        signal |= l[i]!=0 || r[i]!=0;
+                    }
+                }
+                assert(signal && a.faults==0 && b.faults==0);
+            }
+        }"#,
+    );
+}
+
+#[test]
 fn spectral_bin_boundaries_and_fault_counts() {
     let cases = [("a", 1024), ("b", 2048), ("d", 4096)].map(|(name, n)| {
         let source = patch(&format!(
@@ -1065,26 +1135,83 @@ fn split_hops_keep_latency_bin_indices_and_control_time() {
 #include <cassert>
 int main() {
     direct::Kernel a; split::Kernel b;
-    a.prepare(48000); b.prepare(48000);
-    constexpr int n = 18000, delta = b.latencySamples - a.latencySamples;
-    float l[n], r[n], ml[n], mr[n];
-    for (int i=0;i<n;++i) {
-        ml[i] = l[i] = float(i % 137) / 140.f;
-        mr[i] = r[i] = float(i % 19) / 100.f;
+    for(int rate : {48000, 96000, 192000}) {
+        a.prepare(rate); b.prepare(rate);
+        constexpr int n = 18000, delta = b.latencySamples - a.latencySamples;
+        float l[n], r[n], ml[n], mr[n];
+        for (int i=0;i<n;++i) {
+            ml[i] = l[i] = float(i % 137) / 140.f;
+            mr[i] = r[i] = float(i % 19) / 100.f;
+        }
+        for (int i=0; i<n; ) {
+            const int width=std::min(1 + i%23, n-i);
+            const float p = i%5 * 0.2f;
+            a.setTempo(133, i%2 != 0); b.setTempo(133, i%2 != 0);
+            a.process(l+i, r+i, width, &p);
+            b.process(ml+i, mr+i, width, &p);
+            i+=width;
+        }
+        static_assert(delta == 0);
+        for (int i=delta;i<n;++i) {
+            assert(ml[i] == l[i-delta]); assert(mr[i] == r[i-delta]);
+        }
+        assert(!a.faults && !b.faults);
     }
-    for (int i=0; i<n; ) {
-        const int width=std::min(1 + i%23, n-i);
-        const float p = i%5 * 0.2f;
-        a.setTempo(133, i%2 != 0); b.setTempo(133, i%2 != 0);
-        a.process(l+i, r+i, width, &p);
-        b.process(ml+i, mr+i, width, &p);
-        i+=width;
+}
+"#,
+    );
+}
+
+#[test]
+fn distributed_fft_matches_single_hop_through_65536_points() {
+    // Force the ordinary evaluation path for the same IR. Both paths
+    // must observe the same spectrum, previous phase and control snapshot.
+    let source = patch(
+        r#"
+        oversample 2;
+        param amount: Float = 0.75 in 0..1 smooth 4ms;
+        state memory = 0;
+        spectral 8192 overlap 16 {
+            memory = lerp(memory, magnitude, 0.12);
+            let neighbor = binMag(bin - 2.5) + otherBinMag(bin + 3);
+            let phase = select(phaseAdvance > 0, 1, 0.5);
+            mask = phase * amount * (0.7 + neighbor + memory);
+        }"#,
+    );
+    let ast = parser::memory(&source).unwrap();
+    let mut ir = lower::lower(&ast).unwrap();
+    analysis::link(&ast, &mut ir).unwrap();
+    assert!(ir.spread);
+    let spread = emit::kernel(&ir);
+    ir.spread = false;
+    check_headers(
+        [("direct", emit::kernel(&ir)), ("split", spread)],
+        r#"
+#include <cassert>
+int main() {
+    direct::Kernel a; split::Kernel b;
+    static_assert(a.latencySamples == b.latencySamples);
+    for (int rate : {48000, 96000, 192000}) {
+        a.prepare(rate); b.prepare(rate);
+        float l[257], r[257], ml[257], mr[257];
+        bool audible = false;
+        for (int i = 0; i < 70000; ) {
+            const int frames = 1 + (i * 19) % 257;
+            const float amount = (i % 11) * 0.09f;
+            for (int j = 0; j < frames; ++j) {
+                ml[j] = l[j] = float((i+j) % 137) / 140.f;
+                mr[j] = r[j] = float((i+j) % 19) / 100.f;
+            }
+            a.process(l,r,frames,&amount);
+            b.process(ml,mr,frames,&amount);
+            for (int j = 0; j < frames; ++j) {
+                assert(l[j] == ml[j] && r[j] == mr[j]);
+                audible |= std::abs(l[j]) > 0.01f;
+            }
+            i += frames;
+        }
+        assert(audible && !a.faults && !b.faults);
     }
-    static_assert(delta == 0);
-    for (int i=delta;i<n;++i) {
-        assert(ml[i] == l[i-delta]); assert(mr[i] == r[i-delta]);
-    }
-    assert(!a.faults && !b.faults);
 }
 "#,
     );
@@ -1408,7 +1535,7 @@ fn spectral_quality_contract() {
         )),
         "WORK_LIMIT",
     );
-    let example = compile(Path::new("tests/plugins/LumenQuality.mud")).unwrap();
+    let example = compile(Path::new("tests/plugins/QualityGrid.mud")).unwrap();
     let stage = &example.spectral_stages[0];
     assert_eq!(
         (example.latency_samples, stage.fft_size, stage.hop_samples),
@@ -1889,5 +2016,72 @@ fn midi_output_reserves_note_offs_even_when_controllers_flood_the_queue() {
         assert(bus.count==1 && bus.events[0].data[0]==0x84 && bus.events[0].data[1]==65);
     }
     "#,
+    );
+}
+
+#[test]
+fn named_stage_owns_transitive_bin_helpers_and_hop_coefficients() {
+    let source = patch(
+        r#"
+        fn shoulders(k: Float) -> Float { return linked(k-4) + linked(k+4); }
+        fn linked(k: Float) -> Float { return max(binMag(k), otherBinMag(k)); }
+        fn scale(x: Float) -> Float { return x * 0.5; }
+        param release: ms = 50ms in 5ms..200ms smooth 8ms;
+        spectral isolate 2048 overlap 8 {
+            state depth = 0;
+            let target = scale(shoulders(bin));
+            let decay = 1 - exp(-(hop / release));
+            depth = lerp(depth, target, decay);
+            mask = 1 - depth;
+        }
+        process { let wet = isolate(input); output = scale(input - wet); }
+    "#,
+    );
+    let c = compile_str(&source).unwrap();
+    assert!(c.spectral_stages[0].linked_mask);
+    let step = c.header.split("void step(float* pair").nth(1).unwrap();
+    assert!(step.find("std::exp(").unwrap() < step.find("for (int k = firstBin").unwrap());
+    rejects(
+        &source.replace("scale(input - wet)", "shoulders(0)"),
+        "SPECTRAL",
+    );
+    let outer = source
+        .replace("state depth = 0;", "")
+        .replace("spectral isolate", "state depth = 0; spectral isolate");
+    assert!(
+        compile_str(&outer)
+            .unwrap_err()
+            .message
+            .contains("inside the named spectral block")
+    );
+    let mut manual = source.clone();
+    manual.replace_range(
+        manual.find("fn shoulders").unwrap()..manual.find("fn scale").unwrap(),
+        "",
+    );
+    let manual = manual.replace("scale(shoulders(bin))",
+        "scale(max(binMag(bin-4), otherBinMag(bin-4)) + max(binMag(bin+4), otherBinMag(bin+4)))")
+        .replace("mask = 1 - depth", "let force = channel; mask = 1 - depth");
+    check_native(
+        [("helpers", source), ("manual", manual)],
+        r#"
+#include <cassert>
+int main() {
+    for(int rate : {48000,192000}) {
+        helpers::Kernel a; manual::Kernel b; a.prepare(rate); b.prepare(rate);
+        for(int n=0;n<512;n++) {
+            float x[61], y[61], l[61], r[61];
+            for(int i=0;i<61;i++) {
+                x[i]=l[i]=std::sin(float(61*n+i)*0.17f);
+                y[i]=r[i]=std::cos(float(61*n+i)*0.11f);
+            }
+            const float release[] = {n%2 ? 20.f : 100.f};
+            a.process(x,y,61,release); b.process(l,r,61,release);
+            assert(!std::memcmp(x,l,sizeof x) && !std::memcmp(y,r,sizeof y));
+        }
+        assert(!a.faults && !b.faults);
+    }
+}
+"#,
     );
 }

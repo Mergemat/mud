@@ -19,7 +19,11 @@ printf 'Downloading MUD for Apple Silicon…\n'
 curl -fsSL --proto '=https,file' --proto-redir '=https' "$url" -o "$tmp/kit.zip"
 (cd "$tmp" && printf '%s  kit.zip\n' '@@HASH@@' | shasum -a 256 -c -)
 ditto -xk "$tmp/kit.zip" "$tmp"
-"$tmp/MUD/bin/mud" self-install --prefix "$prefix"
+if [ -n "${MUD_PREFIX:-}" ]; then
+    "$tmp/MUD/bin/mud" self-install --prefix "$prefix"
+else
+    "$tmp/MUD/bin/mud" self-install
+fi
 "$prefix/bin/mud" --version
 case ":$PATH:" in
     *":$prefix/bin:"*) ;;

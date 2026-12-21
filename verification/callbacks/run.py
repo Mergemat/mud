@@ -67,7 +67,7 @@ def run(args, folder):
                     slowest=dict(index=slowest, wall=wall, thread=cpu))
 
     def control():
-        result = cli("bench", source, "--rate", "96000", "--block", "256",
+        result = cli("bench", source, "--unpaced", "--rate", "96000", "--block", "256",
                      "--iterations", "20000", "--automate")
         verify(result["kernel_hash"] == metadata["kernel_hash"] and result["faults"] == 0, "Kernel mismatch")
         times = result["callback_ns"]

@@ -1,9 +1,10 @@
 //! Search the same declarations that drive the CLI, offline skill and measurements.
 use crate::Cli;
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use clap::CommandFactory;
 use serde_json::{Value, json};
 
+pub const SKILL: &str = include_str!("../skills/mud/SKILL.md");
 pub const REFERENCES: &[(&str, &str)] = &[
     ("start.md", include_str!("../skills/mud/start.md")),
     ("language.md", include_str!("../skills/mud/language.md")),
@@ -13,6 +14,45 @@ pub const REFERENCES: &[(&str, &str)] = &[
     ("products.md", include_str!("../skills/mud/products.md")),
     ("html.md", include_str!("../skills/mud/html.md")),
 ];
+
+/// Read the exact pages shipped with this executable, even in an empty workspace.
+pub fn guide(topic: Option<&str>, section: Option<&str>) -> Result<Value> {
+    let overview = topic.is_none();
+    let topic = topic.unwrap_or("skill").to_ascii_lowercase();
+    let key = topic.strip_suffix(".md").unwrap_or(&topic);
+    let (key, section) = match (key, section) {
+        ("build", None) => ("products", Some("Build")),
+        _ => (key, section),
+    };
+    let (file, page) = if key == "skill" {
+        (
+            "SKILL.md",
+            &SKILL[SKILL.find("\n# ").context("Missing skill heading")? + 1..],
+        )
+    } else {
+        REFERENCES
+            .iter()
+            .copied()
+            .find(|(name, _)| name.strip_suffix(".md") == Some(key))
+            .context("Unknown topic. Run mud guide --help for the list of topics.")?
+    };
+    let text = if let Some(title) = section {
+        let (heading, body) = sections(page)
+            .find(|(heading, _)| heading.eq_ignore_ascii_case(title))
+            .with_context(|| {
+                format!("Unknown section. Run mud guide {key} to see the headings.")
+            })?;
+        format!("## {heading}\n\n{body}")
+    } else {
+        let guide = if overview {
+            page.split_once("\n## ").map_or(page, |p| p.0)
+        } else {
+            page
+        };
+        guide.trim_end().to_owned()
+    };
+    Ok(json!({"file":file,"text":text}))
+}
 
 fn sections(page: &str) -> impl Iterator<Item = (&str, &str)> {
     page.split("\n## ").skip(1).filter_map(|chunk| {
@@ -26,7 +66,7 @@ fn words(s: &str) -> impl Iterator<Item = &str> {
         .filter(|w| !w.is_empty())
 }
 
-fn score(query: &str, keys: &[&str], label: &str, text: &str) -> usize {
+pub(super) fn score(query: &str, keys: &[&str], label: &str, text: &str) -> usize {
     let name = label.to_ascii_lowercase();
     let body = text.to_ascii_lowercase();
     let mut weight = 0;
@@ -107,15 +147,12 @@ pub fn run(args: &[String]) -> Result<Value> {
     }
     // Search signatures and hover text from the same vocabulary as the LSP.
     // Keep exact symbol names prominent and avoid fabricating keyword aliases.
-    for group in ["VOCABULARY", "BIN_VOCABULARY"] {
-        for (name, row) in crate::lsp::LANG[group].as_object().unwrap() {
-            let signature = row[1].as_str().unwrap();
-            let detail = row[2].as_str().unwrap();
-            let rank = score(name, &format!("{signature} {detail}"));
-            if rank > 0 {
-                // A symbol description is more specific than a passing mention in a long section.
-                hits.push((rank + 1, signature.to_owned(), detail.to_owned()));
-            }
+    for entry in mud::language::ENTRIES.values() {
+        let signature = entry.signature;
+        let detail = entry.description;
+        let rank = score(entry.name, &format!("{signature} {detail}"));
+        if rank > 0 {
+            hits.push((rank + 1, signature.to_owned(), detail.to_owned()));
         }
     }
     hits.sort_by_key(|h| std::cmp::Reverse(h.0));
@@ -126,7 +163,7 @@ pub fn run(args: &[String]) -> Result<Value> {
     Ok(json!({"query":query,"count":matches.len(),"matches":matches}))
 }
 
-fn selectors(command: &str, term: &str) -> Result<Option<Value>> {
+pub(super) fn selectors(command: &str, term: &str) -> Result<Option<Value>> {
     let term = term.trim().to_ascii_lowercase().replace('-', "_");
     ensure!(
         !term.is_empty() && term.len() <= 96,
@@ -145,7 +182,7 @@ fn selectors(command: &str, term: &str) -> Result<Option<Value>> {
         for path in cells.next().unwrap().split_ascii_whitespace() {
             let key = path.to_ascii_lowercase();
             let root = term == "fields";
-            if (root && !key.contains('.')) || (!root && key.contains(&term)) {
+            if term == "*" || (root && !key.contains('.')) || (!root && key.contains(&term)) {
                 let last = key.rsplit('.').next().unwrap();
                 // Put a usable exact selection before a longer partial match.
                 let rank = if root {

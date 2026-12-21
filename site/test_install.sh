@@ -26,6 +26,18 @@ case "$(grep '^url=' "$site/install.sh")" in
     *) echo 'Rebuild the site without --url before this local test.' >&2; exit 1 ;;
 esac
 cd "$tmp"
+(
+    unset MUD_PREFIX MUD_CACHE MUD_TOOLS_DIR
+    export HOME="$tmp/empty home"
+    mkdir "$HOME"
+    sh "$site/install.sh"
+    sh "$site/install.sh"
+    test -L "$HOME/.local/bin/mud"
+    test ! -e "$HOME/.agents"
+    cmp "$HOME/.local/share/mud/current/skills/mud/SKILL.md" "$root/skills/mud/SKILL.md"
+    "$HOME/.local/bin/mud" guide spectral "Callback timing" | grep -q 'workload'
+    "$HOME/.local/bin/mud" describe bench --full | grep -q 'deadline_misses'
+)
 sh "$site/install.sh"
 cmp "$MUD_PREFIX/bin/mud" "$root/target/release/mud"
 version=$(plutil -extract version raw -o - "$site/release.json")

@@ -29,16 +29,33 @@ audition	object[]	-	compare.a.dynamics.timeline compare.b.dynamics.timeline comp
 audition	text	-	channel clip.order compare.a.dynamics.max_step.channel compare.b.dynamics.max_step.channel compare.match_method compare.spectral_change.lag.status compare.spectral_change.largest_shift.band dir kernel_hash name source.input source.plugin spectrogram.edge.channel
 audition	text[]	-	compare.spectral_change.bands.band files
 audition	value	-	bpm compare.a.dynamics.first_clip compare.a.dynamics.last_clip compare.b.dynamics.first_clip compare.b.dynamics.last_clip source.bpm source.seconds source.signal source.tap source.trim_tail tap
-bench	bool	-	automated cache_hit sidechain_active silent
-bench	number	-	block callback_ns.max callback_ns.mean callback_ns.min callback_ns.p50 callback_ns.p95 callback_ns.p99 callback_ns.p999 checksum compile_ns.max compile_ns.mean compile_ns.min compile_ns.p50 compile_ns.p95 compile_ns.p99 compile_ns.p999 deadline_misses deadline_ns faults iterations max_budget_pct mean_budget_pct midi_events_per_cycle native_load_ms ns_per_stereo_frame output_peak over_full_scale_frames p999_budget_pct prepare_us rate realtime_x warmup_blocks
-bench	object	-	callback_ns compile_ns
+bench	array[]	--matrix	rows.workload.stages
+bench	bool	-	automated cache_hit deadline_met realtime sidechain_active silent
+bench	bool[]	--automate	alternate_workload.stages.linked_mask alternate_workload.stages.spread
+bench	bool[]	--matrix	rows.automated rows.cache_hit rows.deadline_met rows.realtime rows.sidechain_active rows.silent
+bench	bool[]	spectral	workload.stages.linked_mask workload.stages.spread
+bench	number	-	block callback_cpu_ns.max callback_cpu_ns.mean callback_cpu_ns.min callback_cpu_ns.p50 callback_cpu_ns.p95 callback_cpu_ns.p99 callback_cpu_ns.p999 callback_ns.max callback_ns.mean callback_ns.min callback_ns.p50 callback_ns.p95 callback_ns.p99 callback_ns.p999 checksum compile_ns.max compile_ns.mean compile_ns.min compile_ns.p50 compile_ns.p95 compile_ns.p99 compile_ns.p999 cpu_deadline_misses deadline_misses deadline_ns faults iterations kernel_deadline_misses max_budget_pct max_response_budget_pct mean_budget_pct midi_events_per_cycle native_load_ms ns_per_stereo_frame output_peak over_full_scale_frames p999_budget_pct prepare_us rate realtime_x response_ns.max response_ns.mean response_ns.min response_ns.p50 response_ns.p95 response_ns.p99 response_ns.p999 wake_ns.max wake_ns.mean wake_ns.min wake_ns.p50 wake_ns.p95 wake_ns.p99 wake_ns.p999 warmup_blocks workload.block workload.deadline_us workload.internal_frames workload.internal_rate workload.latency_samples workload.oversample workload.rate
+bench	number	--automate	alternate_workload.block alternate_workload.deadline_us alternate_workload.internal_frames alternate_workload.internal_rate alternate_workload.latency_samples alternate_workload.oversample alternate_workload.rate
+bench	number	--matrix	total_callbacks
+bench	number[]	--automate	alternate_workload.stages.bins alternate_workload.stages.bins_per_second_per_channel alternate_workload.stages.fft_size alternate_workload.stages.hop_ms alternate_workload.stages.hop_samples alternate_workload.stages.hops_per_second alternate_workload.stages.overlap alternate_workload.stages.resolution_hz alternate_workload.stages.slot_spacing_samples alternate_workload.stages.work_slots
+bench	number[]	--matrix	rows.block rows.callback_cpu_ns.max rows.callback_cpu_ns.mean rows.callback_cpu_ns.min rows.callback_cpu_ns.p50 rows.callback_cpu_ns.p95 rows.callback_cpu_ns.p99 rows.callback_cpu_ns.p999 rows.callback_ns.max rows.callback_ns.mean rows.callback_ns.min rows.callback_ns.p50 rows.callback_ns.p95 rows.callback_ns.p99 rows.callback_ns.p999 rows.checksum rows.cpu_deadline_misses rows.deadline_misses rows.deadline_ns rows.faults rows.iterations rows.kernel_deadline_misses rows.max_budget_pct rows.max_response_budget_pct rows.mean_budget_pct rows.midi_events_per_cycle rows.native_load_ms rows.ns_per_stereo_frame rows.output_peak rows.over_full_scale_frames rows.p999_budget_pct rows.prepare_us rows.rate rows.realtime_x rows.response_ns.max rows.response_ns.mean rows.response_ns.min rows.response_ns.p50 rows.response_ns.p95 rows.response_ns.p99 rows.response_ns.p999 rows.wake_ns.max rows.wake_ns.mean rows.wake_ns.min rows.wake_ns.p50 rows.wake_ns.p95 rows.wake_ns.p99 rows.wake_ns.p999 rows.warmup_blocks rows.workload.block rows.workload.deadline_us rows.workload.internal_frames rows.workload.internal_rate rows.workload.latency_samples rows.workload.oversample rows.workload.rate
+bench	number[]	spectral	workload.stages.bins workload.stages.bins_per_second_per_channel workload.stages.fft_size workload.stages.hop_ms workload.stages.hop_samples workload.stages.hops_per_second workload.stages.overlap workload.stages.resolution_hz workload.stages.slot_spacing_samples workload.stages.work_slots
+bench	object	-	callback_cpu_ns callback_ns compile_ns response_ns wake_ns workload
+bench	object	--automate	alternate_workload
+bench	object[]	--automate	alternate_workload.stages
+bench	object[]	--matrix	rows rows.callback_cpu_ns rows.callback_ns rows.response_ns rows.wake_ns rows.workload
+bench	object[]	spectral	workload.stages
 bench	text	-	kernel_hash name scope
+bench	text[]	--automate	alternate_workload.stages.name alternate_workload.stages.output
+bench	text[]	--matrix	rows.kernel_hash rows.name rows.scope
+bench	text[]	spectral	workload.stages.name workload.stages.output
 bench	value	-	bpm
+bench	value[]	--matrix	rows.bpm
 build	number	-	seconds
 build	text	-	code name
 build	text[]	-	products
 check	bool	-	midi midi_output sidechain
-check	bool[]	spectral	spectral_stages.spread
+check	bool[]	spectral	spectral_stages.linked_mask spectral_stages.spread
 check	number	-	fft_size latency_samples oversample oversample_offline params symbols timing.fixed timing.max_expansion timing.spectral
 check	number	multiple	plugins
 check	number[]	spectral	spectral_stages.fft_size spectral_stages.hop_samples spectral_stages.latency_samples spectral_stages.overlap
@@ -47,6 +64,12 @@ check	object[]	spectral	spectral_stages
 check	text	-	name oversample_param
 check	text[]	-	observations
 check	text[]	spectral	spectral_stages.name spectral_stages.output
+commands	bool[][]	-	commands.parameters.required
+commands	number	-	count
+commands	object[]	-	commands
+commands	object[][]	-	commands.parameters commands.result_fields
+commands	text[]	-	commands.category commands.example commands.help commands.name commands.signature commands.summary
+commands	text[][]	-	commands.options commands.parameters.help commands.parameters.name commands.parameters.type commands.result_fields.path commands.result_fields.type commands.result_keys
 compare	array	-	a.dynamics.warnings b.dynamics.warnings
 compare	array[]	--bands	bands.warnings
 compare	bool	-	a.dynamics.mono_null a.dynamics.worst_mono.mono_null b.dynamics.mono_null b.dynamics.worst_mono.mono_null spectral_change.short_clip
@@ -92,11 +115,50 @@ decay	text[]	--window	warnings
 decay	value	-	regular_spacing_frames regular_spacing_ms
 decay	value	--rt60	rt60.broadband.t20_r_squared rt60.broadband.t20_seconds rt60.broadband.t30_r_squared rt60.broadband.t30_seconds
 decay	value[]	--rt60	rt60.bands.t20_seconds rt60.bands.t30_seconds
+describe	bool[]	-	parameters.required
+describe	bool[]	--errors	errors.retry_without_changes
+describe	number	--errors	exit_code
+describe	object[]	-	parameters result_fields
+describe	object[]	--errors	errors
+describe	text	-	category example help name signature summary
+describe	text	--errors	retry shape
+describe	text[]	-	options parameters.help parameters.name parameters.type result_fields.path result_fields.type result_keys
+describe	text[]	--errors	errors.code errors.fix errors.meaning
+doctor	bool	-	lsp native plugin_deps
+doctor	text	-	arch audio build cache editor revision sdk version
+doctor	text[]	-	formats optional_formats
 edit	array	-	affected
 edit	bool	-	applied
 edit	text	-	after before file symbol
 emit	text	-	dir name
 emit	text[]	-	files
+examples	bool	run --bench	bench.automated bench.silent
+examples	bool[]	run --bench	workload.stages.linked_mask workload.stages.spread
+examples	number	-	count
+examples	number	run --bench	audio.frames audio.rate audio.seconds bench.deadline_misses bench.faults bench.iterations bench.max_budget_pct bench.mean_budget_pct bench.p999_budget_pct comparison.correlation comparison.difference_dbfs comparison.difference_peak comparison.difference_rms comparison.frames comparison.matched_difference_dbfs comparison.sample_rate workload.block workload.deadline_us workload.internal_frames workload.internal_rate workload.latency_samples workload.oversample workload.rate
+examples	number[]	run --bench	workload.stages.bins workload.stages.bins_per_second_per_channel workload.stages.fft_size workload.stages.hop_ms workload.stages.hop_samples workload.stages.hops_per_second workload.stages.overlap workload.stages.resolution_hz workload.stages.slot_spacing_samples workload.stages.work_slots
+examples	object	run --bench	audio bench comparison workload
+examples	object[]	-	examples
+examples	object[]	run --bench	workload.stages
+examples	text	run --bench	bench.scope example source
+examples	text[]	-	examples.description examples.name
+examples	text[]	run --bench	workload.stages.name workload.stages.output
+explain	array[][]	-	scopes.bindings.dependencies
+explain	bool	-	workload.offline
+explain	bool[]	-	workload.stages.linked_mask workload.stages.spread
+explain	number	-	workload.block workload.deadline_us workload.internal_frames workload.internal_rate workload.latency_samples workload.oversample workload.rate
+explain	number[]	-	scopes.calls scopes.definitions.bin scopes.definitions.block scopes.definitions.hop scopes.state_cells workload.stages.bins workload.stages.bins_per_second_per_channel workload.stages.fft_size workload.stages.hop_ms workload.stages.hop_samples workload.stages.hops_per_second workload.stages.overlap workload.stages.resolution_hz workload.stages.slot_spacing_samples workload.stages.work_slots
+explain	number[][]	-	scopes.bindings.line
+explain	object	-	rates workload
+explain	object[]	-	scopes scopes.definitions workload.stages
+explain	object[][]	-	scopes.bindings
+explain	text	-	measurement name rates.bin rates.block rates.call_site rates.channel rates.control rates.frame rates.hop rates.stereo_stage
+explain	text[]	-	notes scopes.scope scopes.sharing workload.stages.name workload.stages.output
+explain	text[][]	-	scopes.bindings.evaluation scopes.bindings.file scopes.bindings.kind scopes.bindings.name
+find	number	-	count
+find	object[]	-	matches
+find	text	-	query
+find	text[]	-	matches.detail matches.path
 focus	array	-	warnings
 focus	number	-	bin_hz end_s energy_share fft_size frames high_hz hop input_energy loudest.rms_dbfs loudest.time_s low_hz offset_s output_energy passband_bins peak_dbfs peak_frame peak_s rms_dbfs sample_rate source_peak_s transition_hz
 focus	number[]	-	passband_hz stopband_edges_hz
@@ -107,6 +169,7 @@ generate	number	-	frames rate seconds
 generate	text	-	output signal
 graph	object	-	dependencies
 graph	text	-	name
+guide	text	-	file text
 harmonics	array	-	alias_candidates summary.strongest summary.warnings unresolved_alias_orders
 harmonics	bool	-	order_limited
 harmonics	number	-	dc frames fundamental_amplitude fundamental_dbfs fundamental_hz max_order residual_rms sample_rate summary.even_dbc summary.odd_dbc summary.residual_dbfs thd thd_db thd_percent thdn thdn_db thdn_percent
@@ -120,24 +183,39 @@ harmonics	text	--plot	plot
 harmonics	value	-	alias_candidate_dbc summary.strongest_alias
 init	text	-	code directory name next source vendor
 init	text[]	-	created kept
-inspect	bool	-	midi midi_output sidechain
-inspect	bool[]	-	spectral_stages.spread
-inspect	number	-	fft_size latency_samples oversample oversample_offline param_count sidechains symbol_count tail_seconds timing.fixed timing.max_expansion timing.spectral
+inspect	bool	-	midi midi_output sidechain workload.offline
+inspect	bool[]	-	spectral_stages.linked_mask spectral_stages.spread workload.stages.linked_mask workload.stages.spread
+inspect	number	-	fft_size latency_samples oversample oversample_offline param_count sidechains symbol_count tail_seconds timing.fixed timing.max_expansion timing.spectral workload.block workload.deadline_us workload.internal_frames workload.internal_rate workload.latency_samples workload.oversample workload.rate
 inspect	number	symbol	byte_end byte_start column end_column end_line expr_end expr_start line
-inspect	number[]	-	params.default params.max params.min params.smooth_ms spectral_stages.fft_size spectral_stages.hop_samples spectral_stages.latency_samples spectral_stages.overlap symbols.byte_end symbols.byte_start symbols.column symbols.end_column symbols.end_line symbols.expr_end symbols.expr_start symbols.line
+inspect	number[]	-	params.default params.max params.min params.smooth_ms spectral_stages.fft_size spectral_stages.hop_samples spectral_stages.latency_samples spectral_stages.overlap symbols.byte_end symbols.byte_start symbols.column symbols.end_column symbols.end_line symbols.expr_end symbols.expr_start symbols.line workload.stages.bins workload.stages.bins_per_second_per_channel workload.stages.fft_size workload.stages.hop_ms workload.stages.hop_samples workload.stages.hops_per_second workload.stages.overlap workload.stages.resolution_hz workload.stages.slot_spacing_samples workload.stages.work_slots
 inspect	number[]	Choice	params.0.choices.value
 inspect	number[]	model	models.inputs models.state models.weights
-inspect	object	-	offline_quality timing
-inspect	object[]	-	params spectral_stages symbols
+inspect	object	-	offline_quality timing workload
+inspect	object[]	-	params spectral_stages symbols workload.stages
 inspect	object[]	Choice	params.0.choices
 inspect	object[]	model	models
 inspect	text	-	code editor_kind kernel_hash kind name oversample_param plugin_version vendor view
 inspect	text	symbol	expression file source type
-inspect	text[]	-	observations params.id params.label params.unit scripts spectral_stages.name spectral_stages.output symbols.file symbols.kind symbols.name symbols.type
+inspect	text[]	-	observations params.id params.label params.unit scripts spectral_stages.name spectral_stages.output symbols.file symbols.kind symbols.name symbols.type workload.stages.name workload.stages.output
 inspect	text[]	Choice	params.0.choices.label
 inspect	text[]	model	models.hash models.name models.path
 inspect	text[]	symbol	deps
 inspect	text[][]	-	symbols.deps
+lang	bool[]	describe	parameters.optional
+lang	number	complete	column line
+lang	number	search	count
+lang	number[]	complete	items.kind
+lang	object[]	describe	parameters
+lang	object[]	search	items
+lang	object[][]	search	items.parameters
+lang	text	-	file text
+lang	text	complete	context
+lang	text	describe	description example execution family name result signature
+lang	text	search	query
+lang	text[]	complete	items.detail items.documentation items.label
+lang	text[]	describe	contexts parameters.name parameters.unit
+lang	text[]	search	items.description items.example items.execution items.family items.name items.result items.signature
+lang	text[][]	search	items.contexts
 listen	number	-	frames rate seconds
 listen	text	-	output
 new	text	-	code name source
@@ -191,6 +269,10 @@ response	object[]	--hz	points
 response	text	-	channel note stimulus window
 response	text	--plot	plot
 response	value	-	bpm time.t20_r_squared time.t20_seconds time.t30_r_squared time.t30_seconds
+search	number	-	count
+search	object[]	-	matches
+search	text	-	query
+search	text[]	-	matches.category matches.example matches.name matches.summary
 snapshot	array	-	accessibility.focusableAriaHidden accessibility.negativeTabIndex accessibility.unlabeled errors layout.issues
 snapshot	array[]	--sizes	layouts.issues
 snapshot	bool	-	geometry.overflowX geometry.overflowY
@@ -286,6 +368,11 @@ test	object[]	--case	cases cases.values
 test	object[][]	--case	cases.windows cases.windows.values
 test	text	-	name stress.case stress.channel stress.layout stress.signal
 test	text[]	--case	cases.name
+try	array	--compare --bench	affected workload.stages
+try	bool	--compare --bench	applied bench.after.automated bench.after.silent bench.before.automated bench.before.silent
+try	number	--compare --bench	bench.after.deadline_misses bench.after.faults bench.after.iterations bench.after.max_budget_pct bench.after.mean_budget_pct bench.after.p999_budget_pct bench.before.deadline_misses bench.before.faults bench.before.iterations bench.before.max_budget_pct bench.before.mean_budget_pct bench.before.p999_budget_pct comparison.correlation comparison.difference_dbfs comparison.difference_peak comparison.difference_rms comparison.frames comparison.matched_difference_dbfs comparison.sample_rate workload.block workload.deadline_us workload.internal_frames workload.internal_rate workload.latency_samples workload.oversample workload.rate
+try	object	--compare --bench	bench bench.after bench.before comparison workload
+try	text	--compare --bench	after before bench.after.scope bench.before.scope file source symbol
 ui	text	.d.ts	name output
 validate	array	--web --play	playback.errors
 validate	bool	--editor	au.bypass au.editor.bypass au.editor.editor_to_host au.editor.host_to_editor au.editor.ok au.editor.reopened au.editor.state au.editor.tempo au.editor.transactions au.finite au.ok au.receipt au.state compiled_probe reference vst3.bypass vst3.editor.bypass vst3.editor.editor_to_host vst3.editor.host_to_editor vst3.editor.ok vst3.editor.reopened vst3.editor.state vst3.editor.tempo vst3.editor.transactions vst3.finite vst3.ok vst3.receipt vst3.state

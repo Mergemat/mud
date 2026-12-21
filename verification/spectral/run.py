@@ -99,7 +99,7 @@ class SpectralCase(unittest.TestCase):
         source, out = self.work / "source.wav", self.work / "result.wav"
         wavfile.write(source, self.rate, x)
         out.unlink(missing_ok=True)
-        path = ROOT / "tests/plugins" if plugin == "Lumen" else HERE
+        path = ROOT / "tests/plugins" if plugin == "BandCut" else HERE
         flags = ["--align"] if align else ["--tail", str((n // 2) / self.rate)]
         cmd = [self.binary, "render", path / f"{plugin}.mud", "--json", "--full",
                "--block", str(block), "--input", source, "--out", out, *flags, *options]
@@ -224,7 +224,7 @@ class SpectralCase(unittest.TestCase):
         other = self.render("Automation", x, n, *options, block=997)
         self.check("automation across blocks", other, y, 0)
 
-    def test_lumen(self):
+    def test_bandcut(self):
         n = 2048 * self.scale
         t = np.arange(self.rate + 23) / self.rate
         tones = np.array([440., 3200., 12000.])
@@ -234,7 +234,7 @@ class SpectralCase(unittest.TestCase):
         left = np.sin(angle) @ [0.11, 0.35, 0.08]
         right = np.cos(angle) @ [0.14, 0.00025, -0.16]
         x = np.column_stack([left, right]).astype(np.float32)
-        y = self.render("Lumen", x, n)
+        y = self.render("BandCut", x, n)
         steady = slice(self.rate // 4, 3 * self.rate // 4)
         basis = np.exp(-1j * angle[steady]).T
 
@@ -243,25 +243,25 @@ class SpectralCase(unittest.TestCase):
 
         transfer = gain(y, x)
         db = 20 * np.log10(abs(transfer))
-        self.check("Lumen focus gain", db[1], [-9., -9.], 0.1, unit="dB")
-        self.check("Lumen out-of-band gain", db[[0, 2]], np.zeros((2, 2)), 0.01, unit="dB")
+        self.check("BandCut focus gain", db[1], [-9., -9.], 0.1, unit="dB")
+        self.check("BandCut out-of-band gain", db[[0, 2]], np.zeros((2, 2)), 0.01, unit="dB")
         phase = np.angle(transfer, deg=True)
-        self.check("Lumen phase", phase, np.zeros((3, 2)), 0.05, unit="deg")
+        self.check("BandCut phase", phase, np.zeros((3, 2)), 0.05, unit="deg")
 
         # Removing the loud left tone lets the quiet right tone through.
         quiet = x.copy()
         quiet[:, 0] = np.sin(angle) @ [0.11, 0., 0.08]
-        soft = self.render("Lumen", quiet, n)
+        soft = self.render("BandCut", quiet, n)
         quiet_ratio = (basis[1] @ soft[steady, 1]) / (basis[1] @ quiet[steady, 1])
         quiet_db = 20 * np.log10(abs(quiet_ratio))
-        self.check("Lumen quiet tone", quiet_db, 0., 0.3, unit="dB")
+        self.check("BandCut quiet tone", quiet_db, 0., 0.3, unit="dB")
 
-        moved = self.render("Lumen", x, n, "--set", "focus=12000")
+        moved = self.render("BandCut", x, n, "--set", "focus=12000")
         shifted = 20 * np.log10(abs(gain(moved, x)))
-        self.check("Lumen retuned focus", shifted[2], [-9., -9.], 0.1, unit="dB")
-        self.check("Lumen former focus", shifted[1], [0., 0.], 0.01, unit="dB")
-        bypass = self.render("Lumen", x, n, "--set", "mix=0")
-        self.check("Lumen dry samples", bypass, x, 8e-7)
+        self.check("BandCut retuned focus", shifted[2], [-9., -9.], 0.1, unit="dB")
+        self.check("BandCut former focus", shifted[1], [0., 0.], 0.01, unit="dB")
+        bypass = self.render("BandCut", x, n, "--set", "mix=0")
+        self.check("BandCut dry samples", bypass, x, 8e-7)
 
 
 def main():

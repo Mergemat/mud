@@ -7,8 +7,10 @@ mod convolution;
 mod idle;
 mod inference;
 mod linked;
+pub(super) use linked::{eligible as linked_mask, sharing, whole_reduction};
 mod primitives;
 mod quality;
+mod quiet;
 mod stages;
 
 const PRELUDE: &str = concat!(
@@ -114,18 +116,24 @@ fn expression(op: &Op, program: &Program) -> String {
                 values.extend(["tempoBpm".into(), "hasHostTempo".into()]);
             }
             if program.functions[*i].uses_bins {
-                values.extend(["k".into(), "c".into(), "oppositeIndex".into()]);
+                values.extend([
+                    "k".into(),
+                    "c".into(),
+                    "oppositeIndex".into(),
+                    "shared".into(),
+                ]);
             }
             format!("fn{i}({})", values.join(", "))
         }
-        Op::BinRead(field, index) => {
+        Op::BinRead(field, index, mode) => {
             let (component, which) = if let Some(f) = field.strip_prefix("other_") {
                 (f, "oppositeIndex")
             } else {
                 (*field, "c")
             };
+            let whole = matches!(mode, BinIndex::Whole);
             format!(
-                "sp.read<&Spectral::Bin::{component}>({}, {which}, faults)",
+                "sp.read<&Spectral::Bin::{component}, {whole}>({}, {which}, faults, shared)",
                 var(*index)
             )
         }
@@ -179,6 +187,11 @@ fn expression(op: &Op, program: &Program) -> String {
             match *name {
                 "nearestNote" => format!("nearestNote({})", arg.join(", ")),
                 "fract" => format!("{a} - std::floor({a})"),
+                // Outside the active band a spectral mask often has exactly
+                // zero dB of cut. Both signs of zero map to unity.
+                "gain" if program.fft_size != 0 => {
+                    format!("{a} == 0.f ? 1.f : std::pow(10.0f, {a} * 0.05f)")
+                }
                 "gain" => format!("std::pow(10.0f, {a} * 0.05f)"),
                 "select" => format!("{a} ? {} : {}", arg[1], arg[2]),
                 "clamp" => format!("std::min(std::max({a}, {}), {})", arg[1], arg[2]),
@@ -309,7 +322,7 @@ fn hop_values(p: &Program) -> Vec<(&'static str, String)> {
     values
 }
 
-fn spread_stage(out: &mut String, p: &Program, linked: bool, hop: &str) {
+fn spread_stage(out: &mut String, p: &Program, linked: bool, hop: &str) -> Vec<String> {
     let mut names = hop_values(p)
         .into_iter()
         .map(|(_, name)| name)
@@ -326,55 +339,38 @@ fn spread_stage(out: &mut String, p: &Program, linked: bool, hop: &str) {
 "#,
     );
     out.push_str(hop);
-    out.push_str("                sp.beginForward();\n");
     writeln!(out, "                pending = {{{}}};", names.join(", ")).unwrap();
     out.push_str(
         r#"                active = true;
-                if (spacing) continue;
             }
             if (!active) continue;
-            if (stage <= 1) {
+            if (stage < sp.firstBinStage) {
+                sp.forwardSlice(stage);
 "#,
     );
-    out.push_str(if linked {
-        "                forwardMask(pending.stereo);\n"
-    } else {
-        "                sp.forward();\n"
-    });
-    out.push_str(
-        r#"                if (spacing) continue;
-            }
-"#,
-    );
+    if linked {
+        out.push_str("                if (!spacing || stage + 1 == sp.firstBinStage) forwardMask(pending.stereo);\n");
+    }
+    out.push_str("                if (spacing) continue;\n            }\n");
     if !p.bells() {
         out.push_str(
-            r#"            if (stage == sp.slices-1) {
-                sp.beginInverse();
-                continue;
-            }
-            if (spacing && stage == sp.slices) {
-                sp.inverse();
-                active = false;
+            r#"            if (spacing && stage >= sp.inverseStage) {
+                sp.inverseSlice(stage);
+                if (stage == sp.slices) active = false;
                 continue;
             }
 "#,
         );
     }
     out.push_str(
-        r#"            const int firstBin = spacing ? (stage - 2) * sp.bins / (sp.slices-3) : 0;
-            const int endBin = spacing ? (stage - 1) * sp.bins / (sp.slices-3) : sp.bins;
+        r#"            const int binStages = sp.inverseStage - sp.firstBinStage;
+            const int slice = stage - sp.firstBinStage;
+            const int firstBin = spacing ? slice * sp.bins / binStages : 0;
+            const int endBin = spacing ? (slice + 1) * sp.bins / binStages : sp.bins;
 "#,
     );
-    // A value snapshot outside the bin loop avoids aliasing member writes.
-    // This is important for sharing coefficients across the entire slice.
     names[0] = "stereo".into();
-    writeln!(
-        out,
-        "            [[maybe_unused]] const auto [{}] = pending;",
-        names.join(", ")
-    )
-    .unwrap();
-    out.push_str("            for (int k = firstBin; k < endBin; ++k) {\n");
+    names
 }
 
 fn spectral_storage(out: &mut String, p: &Program, linked: bool, rates: &[usize]) {
@@ -407,10 +403,15 @@ fn spectral_storage(out: &mut String, p: &Program, linked: bool, rates: &[usize]
             Inst::State(_, v) | Inst::Return(v) | Inst::BinOutput(_, v) => uses_phase(v),
             _ => false,
         });
+    let reduction = if linked {
+        linked::whole_reduction(p)
+    } else {
+        0
+    };
     out.push_str(include_str!("spectral.inc"));
     write!(
         out,
-        "    using Bank = TransformBank<{phase}, {}",
+        "    using Bank = TransformBank<{phase}, {reduction}, {}",
         p.window_delay() * rates.last().unwrap()
     )
     .unwrap();
@@ -438,7 +439,7 @@ fn spectral_storage(out: &mut String, p: &Program, linked: bool, rates: &[usize]
 
 fn functions(out: &mut String, p: &Program) {
     for (i, f) in p.functions.iter().enumerate() {
-        if f.stateful {
+        if f.stateful || (f.uses_bins && p.spectrum.is_none()) {
             continue;
         }
         let mut args = f
@@ -455,6 +456,7 @@ fn functions(out: &mut String, p: &Program) {
         }
         if f.uses_bins {
             args.extend(["int k".into(), "int c".into(), "int oppositeIndex".into()]);
+            args.push("[[maybe_unused]] bool shared".into());
         }
         let qualifier = if f.uses_bins { "" } else { "const " };
         writeln!(
@@ -465,10 +467,9 @@ fn functions(out: &mut String, p: &Program) {
         )
         .unwrap();
         if f.uses_bins {
+            spectral_grid(out);
             out.push_str(
-                r#"        [[maybe_unused]] const float resolution = sampleRate / float(sp.n);
-        [[maybe_unused]] const float hopMs = float(sp.hop) * 1000.0f / sampleRate;
-        [[maybe_unused]] const auto& current = sp.source[k].channel[c];
+                r#"        [[maybe_unused]] const auto& current = sp.source[k].channel[c];
         [[maybe_unused]] const auto& opposite = sp.source[k].channel[oppositeIndex];
 "#,
             );
@@ -480,24 +481,30 @@ fn functions(out: &mut String, p: &Program) {
     }
 }
 
+fn spectral_grid(out: &mut String) {
+    out.push_str(
+        r#"        [[maybe_unused]] const float resolution = sampleRate / float(sp.n);
+        [[maybe_unused]] const float hopMs = float(sp.hop) * 1000.0f / sampleRate;
+"#,
+    );
+}
+
 fn spectral_frame(out: &mut String, p: &Program, linked: bool, controls: &str, hop: &str) {
     out.push_str(
         r#"            const float dryL = clean(left[frame]);
             const auto result = sp.advance(dryL, Stereo ? clean(right[frame]) : dryL);
             audio[0][frame] = clean(result.r);
             if constexpr (Stereo) audio[1][frame] = clean(result.i);
-            [[maybe_unused]] const float resolution = sampleRate / float(sp.n);
-            [[maybe_unused]] const float hopMs = float(sp.hop) * 1000.0f / sampleRate;
 "#,
     );
     out.push_str(controls);
     let forward = if linked {
-        "forwardMask(Stereo);"
+        "sp.forward(); forwardMask(Stereo);"
     } else {
         "sp.forward();"
     };
-    if p.spread {
-        spread_stage(out, p, linked, hop);
+    let captured = if p.spread {
+        Some(spread_stage(out, p, linked, hop))
     } else {
         writeln!(
             out,
@@ -506,9 +513,33 @@ fn spectral_frame(out: &mut String, p: &Program, linked: bool, controls: &str, h
         .unwrap();
         out.push_str(
             r#"            constexpr bool stereo = Stereo;
-            for (int k = 0; k < sp.bins; ++k) {
+            const int firstBin = 0, endBin = sp.bins;
 "#,
         );
+        None
+    };
+    // The guard applies to the entire slice. Specialize the shared loop
+    // so the inner detector has one fixed channel and no per-bin dispatch.
+    if linked {
+        out.push_str(
+            "            const auto runBins = [&](auto mode) {\n                constexpr bool shared = decltype(mode)::value;\n",
+        );
+    } else {
+        out.push_str("            [[maybe_unused]] constexpr bool shared = false;\n");
+    }
+    // Snapshot once per slice, inside the lambda. C++17 lambdas cannot
+    // capture structured bindings from the surrounding function.
+    if let Some(names) = captured {
+        writeln!(
+            out,
+            "            [[maybe_unused]] const auto [{}] = pending;",
+            names.join(", ")
+        )
+        .unwrap();
+    }
+    out.push_str("            for (int k = firstBin; k < endBin; ++k) {\n");
+    if linked && let Some(guard) = quiet::guard(p) {
+        out.push_str(&guard);
     }
     if p.bells() {
         out.push_str("                Spectral::Bell changed[2] {};\n                changed[0].hz = changed[1].hz = float(k)*resolution;\n");
@@ -517,7 +548,7 @@ fn spectral_frame(out: &mut String, p: &Program, linked: bool, controls: &str, h
     }
     if linked {
         out.push_str(
-            r#"                const bool shared = linkedMask;
+            r#"                bool silent = false;
                 for (int c = 0; c < (stereo && !shared ? 2 : 1); ++c) {
                     const auto before = faults;
 "#,
@@ -557,7 +588,15 @@ fn spectral_frame(out: &mut String, p: &Program, linked: bool, controls: &str, h
         }
         return;
     }
+    if linked {
+        out.push_str("                if (silent) continue;\n");
+    }
     out.push_str("                sp.pack(k, changed[0], changed[1]);\n            }\n");
+    if linked {
+        out.push_str(
+            "            };\n            if (sp.linkedMask) runBins(std::true_type{}); else runBins(std::false_type{});\n",
+        );
+    }
     if p.spread {
         out.push_str(
             "            if (!spacing) { sp.beginInverse(); sp.inverse(); active = false; }\n",
@@ -692,6 +731,9 @@ private:
             writeln!(out, "        ramp{i}.target({target});").unwrap();
         }
     }
+    if p.spectrum.is_some() {
+        spectral_grid(&mut out);
+    }
     for inst in &p.body {
         if matches!(inst,Inst::Def(v,_) if v.rate == Rate::Block) {
             instruction(&mut out, "        ", inst, p);
@@ -802,9 +844,6 @@ private:
     }
     if p.fft_size > 0 {
         out.push_str("        sp.reset();\n");
-        if linked {
-            out.push_str("        linkedMask = true;\n");
-        }
         if p.spread {
             out.push_str("        active = false;\n");
         }

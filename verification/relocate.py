@@ -11,7 +11,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
-NAMES = ("Lumen", "Ember", "Pulse", "Trace", "Parallax")
+NAMES = ("BandCut", "Ember", "Pulse", "Trace", "Parallax")
 
 
 def check(passed, why):
@@ -124,10 +124,10 @@ def verify(work, args):
         run(work, "codesign", "--verify", "--strict", rebuilt)
         env["PATH"] = str(rebuilt.parent) + os.pathsep + env["PATH"]
         env["MUD_CACHE"] = str(work / "Rebuilt kernel cache")
-        cli(project, "render", source / "tests/plugins/Lumen.mud", "--align", "--signal", "demo",
+        cli(project, "render", source / "tests/plugins/BandCut.mud", "--align", "--signal", "demo",
             "--seconds", "10", "--out", "reconstructed.wav")
         sample = project / "reconstructed.wav"
-        check(sha(sample) == sha(kit / "Lumen-Audition/wet.wav"), "Rebuilt recording differs")
+        check(sha(sample) == sha(kit / "BandCut-Audition/wet.wav"), "Rebuilt recording differs")
         report["rebuild"] = dict(**binary_difference(kit / "bin/mud", rebuilt), wav_sha256=sha(sample))
     return dict(ok=True, mud_sha256=sha(kit/"bin/mud"), fresh_tools=args.setup, **report)
 

@@ -20,6 +20,20 @@ if version != "mud " + os.environ["GITHUB_REF_NAME"].removeprefix("v"):
 if not (kit / "share/doc/mud/SKILL.md").is_file():
     sys.exit("Missing skill")
 with tempfile.TemporaryDirectory() as temp:
+    home = Path(temp) / "test home"
+    home.mkdir()
+    env = dict(os.environ, HOME=str(home), USERPROFILE=str(home))
+    for _ in range(2):
+        subprocess.run([cli, "self-install"], env=env, check=True)
+    installed = home / ".local/bin" / binary
+    current = home / ".local/share/mud/current"
+    if (home / ".agents").exists() or not installed.samefile(current / "bin" / binary):
+        sys.exit("Unexpected user installation layout")
+    guide = subprocess.check_output([installed, "guide", "spectral"], env=env, encoding="utf-8")
+    if guide.strip() != (current / "skills/mud/spectral.md").read_text(encoding="utf-8").strip():
+        sys.exit("Installed guide does not match the CLI")
+    # Keep the verification kernel out of the release archive.
+    os.environ["MUD_CACHE"] = str(Path(temp) / "cache")
     subprocess.run([cli, "init", "Gain"], cwd=temp, check=True)
     project = Path(temp) / "Gain"
     subprocess.run([cli, "check", "Sound.mud"], cwd=project, check=True)

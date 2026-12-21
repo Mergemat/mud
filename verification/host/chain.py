@@ -13,7 +13,7 @@ import tempfile
 
 import run as host
 
-ORDER = ("Lumen", "Ember", "Parallax", "Pulse", "Trace")
+ORDER = ("BandCut", "Ember", "Parallax", "Pulse", "Trace")
 TEMPO = 96
 
 
@@ -59,7 +59,7 @@ def render(args, directory, rate, count, seconds, first=None):
 
 
 def at_rate(stages, rate):
-    # Lumen is the sole spectral stage in this fixed fixture chain.
+    # BandCut is the sole spectral stage in this fixed fixture chain.
     scale = 4 if rate > 100000 else 2 if rate > 50000 else 1
     return [dict(stage, latency=stage["latency"] * scale if i == 0 else stage["latency"])
             for i, stage in enumerate(stages)]

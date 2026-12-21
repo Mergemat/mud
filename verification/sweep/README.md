@@ -15,7 +15,7 @@ Python 3 on macOS or Linux is sufficient. The script keeps scratch files and the
 Each case reports medians of five warm launches. `--rounds N` changes this count, with at least 25 samples for the tiny sweep. Wall time includes process launch, source I/O, rendering, metering, report serialization and requested clip writes. CPU time sums user and system time across workers. Peak RSS is measured per child via `wait4` and reported in MiB. Post-run JSON parsing and file comparisons are outside the measured interval.
 
 - Trim tests twelve gain settings on a ten-second stereo source. The tiny case runs two settings on five milliseconds.
-- Lumen tests a two-dimensional spectral control grid with 44.1 and 96 kHz inputs and matched A/B clips.
+- BandCut tests a two-dimensional spectral control grid with 44.1 and 96 kHz inputs and matched A/B clips.
 - Parallax at 192 kHz exercises the conservative memory fallback for a delay plugin.
 - Optional `--gnaw` adds the local AgentTrials session with twelve distortion presets, both with and without matched clips, plus a mixed-rate test with tail and 73-frame blocks. This option needs `dist/AgentTrials/p/Gnaw.mud`, its view, `out/meter/gnaw.presets.json` and `out/meter/demo.wav`.
 

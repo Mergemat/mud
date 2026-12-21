@@ -23,12 +23,7 @@ fn references<'a>(expr: &'a Expr, pending: &mut Vec<&'a str>) {
     }
 }
 
-pub(super) fn lower_stage(
-    ast: &Plugin,
-    name: &Name,
-    window: &Window,
-    body: &[Stmt],
-) -> Result<Transform> {
+pub(super) fn dependencies<'a>(ast: &'a Plugin, body: &'a [Stmt]) -> HashSet<&'a str> {
     let mut pending = vec![];
     for stmt in body {
         references(&stmt.expr, &mut pending);
@@ -51,6 +46,16 @@ pub(super) fn lower_stage(
             }
         }
     }
+    used
+}
+
+pub(super) fn lower_stage(
+    ast: &Plugin,
+    name: &Name,
+    window: &Window,
+    body: &[Stmt],
+    used: &HashSet<&str>,
+) -> Result<Transform> {
     let mut decls = vec![];
     let mut captures = vec![];
     let mut param = 0;
@@ -100,7 +105,14 @@ pub(super) fn lower_stage(
             process: Some(stmts),
         },
         Some(lower::spectrum(ast, window)?),
-    )?;
+    ).map_err(|mut error| {
+        if matches!(error.code.as_str(), "UNKNOWN_NAME" | "ASSIGN_TARGET")
+            && ast.decls.iter().any(|decl| matches!(decl, Decl::State { name, .. }
+                if error.message.contains(&format!("'{}'", name.text)))) {
+            error.message.push_str(". Declare per-bin state inside the named spectral block. Plugin-level state belongs to process.");
+        }
+        error
+    })?;
     Ok(Transform {
         name: name.text.clone(),
         captures,

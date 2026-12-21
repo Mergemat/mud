@@ -10,7 +10,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 DIST = ROOT / "dist"
 REPORTS = ROOT / "reports"
-NAMES = ("Lumen", "Parallax", "Ember", "Pulse", "Trace")
+NAMES = ("BandCut", "Parallax", "Ember", "Pulse", "Trace")
 GROUPS = ("directory", "standalone", "guided", "release", "indexed",
           "measured", "final", "skill", "types", "recipe")
 

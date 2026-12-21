@@ -1,6 +1,6 @@
 # Probe verification
 
-Use a native binary and Python 3. The test defaults to Lumen. Pass `--plugin /path/to/Other.mud` to check a different processor that preserves the test tone.
+Use a native binary and Python 3. The test defaults to BandCut. Pass `--plugin /path/to/Other.mud` to check a different processor that preserves the test tone.
 
 ```sh
 export CARGO_TARGET_DIR="$PWD/.tools/batchperf/target"
@@ -12,7 +12,7 @@ cargo test --locked --test probe
 The equivalent single-tone measurement is
 
 ```sh
-"$CARGO_TARGET_DIR/release/mud" probe tests/plugins/Lumen.mud \
+"$CARGO_TARGET_DIR/release/mud" probe tests/plugins/BandCut.mud \
   --hz 5100 --db=-1.12 --rate 44100,48000,96000,192000 \
   --window 0.003..0.015,0.5..0.58 --json --full
 ```

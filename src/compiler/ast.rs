@@ -9,6 +9,11 @@ pub(super) enum Type {
     Bool,
 }
 impl Type {
+    pub fn from_label(label: &str) -> Option<Self> {
+        [Self::Float, Self::Hz, Self::Ms, Self::Db, Self::Bool]
+            .into_iter()
+            .find(|ty| ty.label() == label)
+    }
     pub fn label(self) -> &'static str {
         match self {
             Self::Float => "Float",

@@ -66,13 +66,13 @@ def collect(reps, seconds, meters=False, pressure=False, trace=False):
                             clang=run("clang", "--version").splitlines()[0],
                             mud_sha256=hashlib.sha256(Path(mud).read_bytes()).hexdigest()))
     jobs, checks = [], {}
-    sources = [ROOT / "tests/plugins/Parallax.mud", ROOT / "tests/plugins/Lumen.mud"]
+    sources = [ROOT / "tests/plugins/Parallax.mud", ROOT / "tests/plugins/BandCut.mud"]
     if trace:
         sources = [ROOT / "tests/plugins/Trace.mud"]
     elif meters:
         sources = [HERE / "editors/MeterProbe.mud"]
     elif pressure:
-        sources = [ROOT / "tests/plugins/Lumen.mud"]
+        sources = [ROOT / "tests/plugins/BandCut.mud"]
     for source in sources:
         name = source.stem
         stage = CACHE / "stage" / name
@@ -119,7 +119,7 @@ def collect(reps, seconds, meters=False, pressure=False, trace=False):
                            stress=trial==0 and hz==192000)
             load = os.getloadavg()[0]
             value = json.loads(run(obj / "mud-editor-cpu", request=request))
-            if not value["ok"] or value["stock"]["stock_spectrum"] != (name == "Lumen"):
+            if not value["ok"] or value["stock"]["stock_spectrum"] != (name == "BandCut"):
                 raise SystemExit("Unexpected packaged view or capture demand")
             raw["runs"].append(dict(name=name, fmt=fmt, hz=hz, trial=trial, load1=load, result=value))
             output = CACHE / "smoke-raw.json" if reps == 1 else RAW
