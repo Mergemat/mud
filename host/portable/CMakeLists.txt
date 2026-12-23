@@ -5,7 +5,7 @@ set(MUD_GENERATED "${CMAKE_CURRENT_LIST_DIR}/../../generated" CACHE PATH "Direct
 set(MUD_JUCE "" CACHE PATH "Local JUCE source checkout")
 option(MUD_PORTABLE_TESTS "Build the processor/editor smoke test" OFF)
 
-foreach(file metadata.json plugin.hpp kernel.hpp)
+foreach(file metadata.json plugin.hpp libmud_kernel.a)
     if(NOT EXISTS "${MUD_GENERATED}/${file}")
         message(FATAL_ERROR "Missing ${file}. Pass -DMUD_GENERATED=/path/to/portable/generated")
     endif()
@@ -84,7 +84,7 @@ target_compile_definitions(MUDProduct PUBLIC
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0
     JUCE_USE_FLAC=0 JUCE_USE_OGGVORBIS=0)
 target_link_libraries(MUDProduct
-    PRIVATE juce::juce_audio_utils juce::juce_gui_extra
+    PRIVATE juce::juce_audio_utils juce::juce_gui_extra "${MUD_GENERATED}/libmud_kernel.a"
     PUBLIC juce::juce_recommended_config_flags)
 if(MSVC)
     target_compile_options(MUDProduct PRIVATE /utf-8 /bigobj)

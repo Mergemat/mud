@@ -1,0 +1,1522 @@
+namespace mud_compiler
+
+// Emits a self-contained, zero-allocation native DSP kernel
+// with `@export` C ABI entry points for both `cdylib` (CLI runtime) and `staticlib` (JUCE host).
+
+fn f64_lit(v: f32) -> str {
+    f64_lit_exact(v.to_f64())
+}
+
+fn f64_lit_exact(x: f64) -> str {
+    if !std.f64.is_finite(x) { return "0.0" }
+    let s = "${x}"
+    if s.contains(".") || s.contains("e") || s.contains("E") { s } else { "${s}.0" }
+}
+
+fn emit_val(v: Val, in_spectral: bool) -> str {
+    match v.kind {
+        .Const => {
+            if v.ty == .Bool {
+                if v.const_f64 != 0.0 { "true" } else { "false" }
+            } else {
+                f64_lit_exact(v.const_f64)
+            }
+        },
+        .SampleRate => "sr",
+        .Tempo => "tempo_bpm",
+        .Beat => "(60000.0 / tempo_bpm)",
+        .HasTempo => "has_tempo",
+        .Ppq => "ppq",
+        .Input => "inp",
+        .Other => "oth",
+        .Side => "side_in",
+        .OtherSide => "other_side_in",
+        .Channel => "ch_f",
+        .Param => "p_${v.idx}",
+        .State => {
+            if in_spectral { "state[bin_state_base + ${v.idx}u64]" }
+            else { "state[STATE_OFF + ch * NUM_STATES + ${v.idx}u64]" }
+        },
+        .Temp => "t_${v.idx}",
+        .Bin => "bin_f",
+        .Frequency => "freq_hz",
+        .HopMs => "hop_ms",
+        .FftSize => "fft_f",
+        .HopSamples => "hop_f",
+        .Magnitude => "mag_cur",
+        .OtherMagnitude => "mag_oth",
+        .RealIn => "re_in",
+        .ImagIn => "im_in",
+        .PeakBin => "peak_bin_f",
+        .PeakHz => "peak_hz_f",
+    }
+}
+
+fn emit_op(mut out: std.bytes.Bytes, op: IrOp, in_spectral: bool) {
+    match op {
+        .Copy(v) => out.push_str(emit_val(v, in_spectral)),
+        .Unary { op: uo, v } => {
+            if uo == "!" {
+                out.push_str("!(")
+                out.push_str(emit_val(v, in_spectral))
+                out.push_byte(')')
+            } else {
+                out.push_str("-(")
+                out.push_str(emit_val(v, in_spectral))
+                out.push_byte(')')
+            }
+        },
+        .Binary { op: bo, a, b, scale } => {
+            let la = emit_val(a, in_spectral)
+            let rb = emit_val(b, in_spectral)
+            if bo == "%" {
+                out.push_str("mud_fmod($la, $rb)")
+            } else if scale != 1.0 {
+                if bo == "*" {
+                    out.push_str("(($la * $rb) * 0.001)")
+                } else {
+                    out.push_str("(($la * 1000.0) / $rb)")
+                }
+            } else {
+                out.push_str("($la $bo $rb)")
+            }
+        },
+        .Math { name, args } => {
+            if name == "gain" && args.len() == 1 {
+                // 10^(x/20) == exp(x * ln(10)/20): exact to f64 precision and ~4x faster than pow()
+                out.push_str("std.f64.exp((${emit_val(args[0], in_spectral)}) * 0.11512925464970229)")
+            } else if name == "db" && args.len() == 1 {
+                out.push_str("mud_db(${emit_val(args[0], in_spectral)})")
+            } else if name == "select" && args.len() == 3 {
+                out.push_str("(if ${emit_val(args[0], in_spectral)} { ${emit_val(args[1], in_spectral)} } else { ${emit_val(args[2], in_spectral)} })")
+            } else if name == "lerp" && args.len() == 3 {
+                out.push_str("std.f64.lerp(${emit_val(args[0], in_spectral)}, ${emit_val(args[1], in_spectral)}, ${emit_val(args[2], in_spectral)})")
+            } else if name == "clamp" && args.len() == 3 {
+                out.push_str("mud_clamp(${emit_val(args[0], in_spectral)}, ${emit_val(args[1], in_spectral)}, ${emit_val(args[2], in_spectral)})")
+            } else if name == "min" && args.len() == 2 {
+                out.push_str("std.f64.min(${emit_val(args[0], in_spectral)}, ${emit_val(args[1], in_spectral)})")
+            } else if name == "max" && args.len() == 2 {
+                out.push_str("std.f64.max(${emit_val(args[0], in_spectral)}, ${emit_val(args[1], in_spectral)})")
+            } else if name == "abs" && args.len() == 1 {
+                out.push_str("std.f64.abs(${emit_val(args[0], in_spectral)})")
+            } else if name == "sqrt" && args.len() == 1 {
+                out.push_str("std.f64.sqrt(std.f64.max(0.0, ${emit_val(args[0], in_spectral)}))")
+            } else if name == "sin" && args.len() == 1 {
+                out.push_str("std.f64.sin(${emit_val(args[0], in_spectral)})")
+            } else if name == "cos" && args.len() == 1 {
+                out.push_str("std.f64.cos(${emit_val(args[0], in_spectral)})")
+            } else if name == "tan" && args.len() == 1 {
+                out.push_str("std.f64.tan(${emit_val(args[0], in_spectral)})")
+            } else if name == "tanh" && args.len() == 1 {
+                out.push_str("std.f64.tanh(${emit_val(args[0], in_spectral)})")
+            } else if name == "atan" && args.len() == 1 {
+                out.push_str("std.f64.atan(${emit_val(args[0], in_spectral)})")
+            } else if name == "atan2" && args.len() == 2 {
+                out.push_str("std.f64.atan2(${emit_val(args[0], in_spectral)}, ${emit_val(args[1], in_spectral)})")
+            } else if name == "exp" && args.len() == 1 {
+                out.push_str("std.f64.exp(${emit_val(args[0], in_spectral)})")
+            } else if name == "log" && args.len() == 1 {
+                out.push_str("std.f64.ln(std.f64.max(1.0e-30, ${emit_val(args[0], in_spectral)}))")
+            } else if name == "log2" && args.len() == 1 {
+                out.push_str("std.f64.log2(std.f64.max(1.0e-30, ${emit_val(args[0], in_spectral)}))")
+            } else if name == "log10" && args.len() == 1 {
+                out.push_str("std.f64.log10(std.f64.max(1.0e-30, ${emit_val(args[0], in_spectral)}))")
+            } else if name == "pow" && args.len() == 2 {
+                out.push_str("std.f64.pow(${emit_val(args[0], in_spectral)}, ${emit_val(args[1], in_spectral)})")
+            } else if name == "floor" && args.len() == 1 {
+                out.push_str("std.f64.floor(${emit_val(args[0], in_spectral)})")
+            } else if name == "ceil" && args.len() == 1 {
+                out.push_str("std.f64.ceil(${emit_val(args[0], in_spectral)})")
+            } else if name == "round" && args.len() == 1 {
+                out.push_str("std.f64.round(${emit_val(args[0], in_spectral)})")
+            } else if name == "sign" && args.len() == 1 {
+                out.push_str("mud_sign(${emit_val(args[0], in_spectral)})")
+            } else if name == "fract" && args.len() == 1 {
+                out.push_str("mud_fract(${emit_val(args[0], in_spectral)})")
+            } else if name == "wrap" && args.len() == 1 {
+                out.push_str("mud_fract(${emit_val(args[0], in_spectral)})")
+            } else if name == "smoothstep" && args.len() == 3 {
+                out.push_str("std.f64.smoothstep(${emit_val(args[0], in_spectral)}, ${emit_val(args[1], in_spectral)}, ${emit_val(args[2], in_spectral)})")
+            } else {
+                out.push_str("0.0")
+            }
+        },
+        .ReadBuf { buf_idx, delay_ms } => {
+            out.push_str("buf_read(state, buf_off_${buf_idx} + ch * buf_stride_${buf_idx}, buf_cap_${buf_idx}, (${emit_val(delay_ms, in_spectral)}) * sr * 0.001)")
+        },
+        .Phasor { phase_idx, freq_hz } => {
+            out.push_str("step_phasor(mut state, PHASE_OFF + ch * NUM_PHASES + ${phase_idx}u64, ${emit_val(freq_hz, in_spectral)}, sr)")
+        },
+        .MidiNote { key } => {
+            out.push_str("midi_note_vel(state, ${emit_val(key, in_spectral)})")
+        },
+        .MidiCc { cc } => {
+            out.push_str("midi_cc_val(state, ${emit_val(cc, in_spectral)})")
+        },
+        .Infer { model_idx, hidden_off, args } => {
+            out.push_str("infer_model_${model_idx}(mut state, MODEL_OFF + ch * MODEL_HIDDEN_TOTAL + ${hidden_off}u64")
+            for a in args {
+                out.push_str(", ")
+                out.push_str(emit_val(a, in_spectral))
+            }
+            out.push_byte(')')
+        },
+        .Convolve { imp_idx, sig } => {
+            out.push_str("convolve_${imp_idx}(mut state, ch, ${emit_val(sig, in_spectral)})")
+        },
+        .StageCall { stage_idx, sig, .. } => {
+            out.push_str("stage_step_${stage_idx}(mut state, ch, ${emit_val(sig, in_spectral)}, cur_params, sr, tempo_bpm, has_tempo, ppq)")
+        },
+        .BinMag { other, bin_val } => {
+            let arr = if other { "oth_mags" } else { "cur_mags" }
+            out.push_str("sample_bin_mag(state, $arr, bins, ${emit_val(bin_val, in_spectral)})")
+        },
+    }
+}
+
+fn emit_model_fn(mut out: std.bytes.Bytes, midx: u64, m: ModelData) {
+    out.push_str("fn infer_model_${midx}(mut state: [f64], h_off: u64")
+    for i in 0..m.inputs {
+        out.push_str(", x_${i}: f64")
+    }
+    out.push_str(") -> f64 {\n")
+    out.push_str("    let a: [f64; 64] = [0.0; 64]\n")
+    out.push_str("    let b: [f64; 64] = [0.0; 64]\n")
+    for i in 0..m.inputs {
+        out.push_str("    a[${i}u64] = x_${i}\n")
+    }
+    let cur_h: u64 = 0
+    for li in 0..m.layers.len() {
+        match m.layers[li] {
+            .Linear { rows, cols, weight, bias } => {
+                for r in 0..rows {
+                    out.push_str("    b[${r}u64] = ")
+                    out.push_str(f64_lit(bias[r]))
+                    for c in 0..cols {
+                        let w = weight[r * cols + c]
+                        out.push_str(" + (")
+                        out.push_str(f64_lit(w))
+                        out.push_str(") * a[${c}u64]")
+                    }
+                    out.push_byte('\n')
+                }
+                for r in 0..rows { out.push_str("    a[${r}u64] = b[${r}u64]\n") }
+            },
+            .Gru { hidden, inputs, weight_ih, weight_hh, bias_ih, bias_hh } => {
+                // PyTorch GRU gate order: r (0..H), z (H..2H), n (2H..3H)
+                for h in 0..hidden {
+                    // r_h
+                    out.push_str("    let r_${li}_${h} = mud_sigmoid(")
+                    out.push_str(f64_lit(bias_ih[h]))
+                    out.push_str(" + ")
+                    out.push_str(f64_lit(bias_hh[h]))
+                    for c in 0..inputs {
+                        out.push_str(" + (")
+                        out.push_str(f64_lit(weight_ih[h * inputs + c]))
+                        out.push_str(") * a[${c}u64]")
+                    }
+                    for c in 0..hidden {
+                        out.push_str(" + (")
+                        out.push_str(f64_lit(weight_hh[h * hidden + c]))
+                        out.push_str(") * state[h_off + ${cur_h + c}u64]")
+                    }
+                    out.push_str(")\n")
+                    // z_h
+                    let zi = hidden + h
+                    out.push_str("    let z_${li}_${h} = mud_sigmoid(")
+                    out.push_str(f64_lit(bias_ih[zi]))
+                    out.push_str(" + ")
+                    out.push_str(f64_lit(bias_hh[zi]))
+                    for c in 0..inputs {
+                        out.push_str(" + (")
+                        out.push_str(f64_lit(weight_ih[zi * inputs + c]))
+                        out.push_str(") * a[${c}u64]")
+                    }
+                    for c in 0..hidden {
+                        out.push_str(" + (")
+                        out.push_str(f64_lit(weight_hh[zi * hidden + c]))
+                        out.push_str(") * state[h_off + ${cur_h + c}u64]")
+                    }
+                    out.push_str(")\n")
+                    // n_h
+                    let ni = 2 * hidden + h
+                    out.push_str("    let nih_${li}_${h} = ")
+                    out.push_str(f64_lit(bias_ih[ni]))
+                    for c in 0..inputs {
+                        out.push_str(" + (")
+                        out.push_str(f64_lit(weight_ih[ni * inputs + c]))
+                        out.push_str(") * a[${c}u64]")
+                    }
+                    out.push_byte('\n')
+                    out.push_str("    let nhh_${li}_${h} = ")
+                    out.push_str(f64_lit(bias_hh[ni]))
+                    for c in 0..hidden {
+                        out.push_str(" + (")
+                        out.push_str(f64_lit(weight_hh[ni * hidden + c]))
+                        out.push_str(") * state[h_off + ${cur_h + c}u64]")
+                    }
+                    out.push_byte('\n')
+                    out.push_str("    let n_${li}_${h} = std.f64.tanh(nih_${li}_${h} + r_${li}_${h} * nhh_${li}_${h})\n")
+                    out.push_str("    b[${h}u64] = (1.0 - z_${li}_${h}) * n_${li}_${h} + z_${li}_${h} * state[h_off + ${cur_h + h}u64]\n")
+                }
+                for h in 0..hidden {
+                    out.push_str("    state[h_off + ${cur_h + h}u64] = b[${h}u64]\n")
+                    out.push_str("    a[${h}u64] = b[${h}u64]\n")
+                }
+                cur_h += hidden
+            },
+            .Lstm { hidden, inputs, weight_ih, weight_hh, bias_ih, bias_hh } => {
+                // PyTorch LSTM gate order: i, f, g, o
+                for h in 0..hidden {
+                    for g in 0..4u64 {
+                        let gi = g * hidden + h
+                        let fn_name = if g == 2 { "std.f64.tanh" } else { "mud_sigmoid" }
+                        out.push_str("    let g_${li}_${g}_${h} = $fn_name(")
+                        out.push_str(f64_lit(bias_ih[gi]))
+                        out.push_str(" + ")
+                        out.push_str(f64_lit(bias_hh[gi]))
+                        for c in 0..inputs {
+                            out.push_str(" + (")
+                            out.push_str(f64_lit(weight_ih[gi * inputs + c]))
+                            out.push_str(") * a[${c}u64]")
+                        }
+                        for c in 0..hidden {
+                            out.push_str(" + (")
+                            out.push_str(f64_lit(weight_hh[gi * hidden + c]))
+                            out.push_str(") * state[h_off + ${cur_h + c}u64]")
+                        }
+                        out.push_str(")\n")
+                    }
+                    out.push_str("    let nc_${li}_${h} = g_${li}_1_${h} * state[h_off + ${cur_h + hidden + h}u64] + g_${li}_0_${h} * g_${li}_2_${h}\n")
+                    out.push_str("    state[h_off + ${cur_h + hidden + h}u64] = nc_${li}_${h}\n")
+                    out.push_str("    b[${h}u64] = g_${li}_3_${h} * std.f64.tanh(nc_${li}_${h})\n")
+                }
+                for h in 0..hidden {
+                    out.push_str("    state[h_off + ${cur_h + h}u64] = b[${h}u64]\n")
+                    out.push_str("    a[${h}u64] = b[${h}u64]\n")
+                }
+                cur_h += hidden * 2
+            },
+            .Tanh => {
+                out.push_str("    for k in 0..64u64 { a[k] = std.f64.tanh(a[k]) }\n")
+            },
+            .Relu => {
+                out.push_str("    for k in 0..64u64 { if a[k] < 0.0 { a[k] = 0.0 } }\n")
+            },
+            .Sigmoid => {
+                out.push_str("    for k in 0..64u64 { a[k] = mud_sigmoid(a[k]) }\n")
+            },
+        }
+    }
+    out.push_str("    a[0u64]\n}\n\n")
+}
+
+fn val_is_hop_inv(v: Val, hop_inv: Set<u64>) -> bool {
+    match v.kind {
+        .Const | .SampleRate | .Tempo | .Beat | .HasTempo | .Ppq | .Param | .HopMs | .FftSize | .HopSamples | .PeakBin | .PeakHz => true,
+        .Temp => hop_inv.contains(v.idx),
+        _ => false,
+    }
+}
+
+fn op_is_hop_inv(op: IrOp, hop_inv: Set<u64>) -> bool {
+    match op {
+        .Copy(v) => val_is_hop_inv(v, hop_inv),
+        .Unary { v, .. } => val_is_hop_inv(v, hop_inv),
+        .Binary { a, b, .. } => val_is_hop_inv(a, hop_inv) && val_is_hop_inv(b, hop_inv),
+        .Math { args, .. } => {
+            for a in args { if !val_is_hop_inv(a, hop_inv) { return false } }
+            true
+        },
+        _ => false,
+    }
+}
+
+fn val_is_block_inv(v: Val, params: [Param], block_inv: Set<u64>) -> bool {
+    match v.kind {
+        .Const | .SampleRate | .Tempo | .Beat | .HasTempo | .Ppq => true,
+        .Param => v.idx < params.len() && params[v.idx].smooth_ms <= 0.0f32,
+        .Temp => block_inv.contains(v.idx),
+        _ => false,
+    }
+}
+
+fn op_is_block_inv(op: IrOp, params: [Param], block_inv: Set<u64>) -> bool {
+    match op {
+        .Copy(v) => val_is_block_inv(v, params, block_inv),
+        .Unary { v, .. } => val_is_block_inv(v, params, block_inv),
+        .Binary { a, b, .. } => val_is_block_inv(a, params, block_inv) && val_is_block_inv(b, params, block_inv),
+        .Math { args, .. } => {
+            for a in args { if !val_is_block_inv(a, params, block_inv) { return false } }
+            true
+        },
+        _ => false,
+    }
+}
+
+fn val_is_frame_inv(v: Val, frame_inv: Set<u64>) -> bool {
+    match v.kind {
+        .Const | .SampleRate | .Tempo | .Beat | .HasTempo | .Ppq | .Param => true,
+        .Temp => frame_inv.contains(v.idx),
+        _ => false,
+    }
+}
+
+fn op_is_frame_inv(op: IrOp, frame_inv: Set<u64>) -> bool {
+    match op {
+        .Copy(v) => val_is_frame_inv(v, frame_inv),
+        .Unary { v, .. } => val_is_frame_inv(v, frame_inv),
+        .Binary { a, b, .. } => val_is_frame_inv(a, frame_inv) && val_is_frame_inv(b, frame_inv),
+        .Math { args, .. } => {
+            for a in args { if !val_is_frame_inv(a, frame_inv) { return false } }
+            true
+        },
+        _ => false,
+    }
+}
+
+fn blood_ty_for(ty: MudType) -> str {
+    if ty == .Bool { "bool" } else { "f64" }
+}
+
+pub fn emit_blood_kernel(
+    prog: LoweredProgram,
+    fixed_lat: u64,
+    spec_lat: u64,
+    total_lat: u64,
+) -> str {
+    let out = std.bytes.Bytes.with_capacity(8192)
+    let np = prog.params.len()
+    let nobs = prog.observations.len()
+    let nstates = prog.states.len()
+    let nphases = prog.phases
+    let nbufs = prog.buffers_ms.len()
+    let nstages = prog.stages.len()
+
+    let param_off: u64 = 16
+    let obs_off: u64 = param_off + np
+    let midi_off: u64 = obs_off + nobs
+    let state_off: u64 = midi_off + 256
+    let phase_off: u64 = state_off + nstates * 2
+    let model_off: u64 = phase_off + nphases * 2
+    // Oversampler state per channel: 5 halfband stages * 256 doubles + decimation = 4096 per channel
+    let os_off: u64 = model_off + prog.model_hidden_total * 2
+    let os_len: u64 = if prog.oversample_max > 1 { 4096u64 * 2 } else { 0u64 }
+    let dyn_off: u64 = os_off + os_len
+
+    out.push_str("// Generated by MUD (${mud_core.VERSION}) for plugin ${prog.name} (${prog.code})\n")
+    out.push_str("namespace mud_kernel\n\n")
+    out.push_str("const NUM_PARAMS: u64 = ${np}u64\n")
+    out.push_str("const NUM_OBS: u64 = ${nobs}u64\n")
+    out.push_str("const NUM_STATES: u64 = ${nstates}u64\n")
+    out.push_str("const NUM_PHASES: u64 = ${nphases}u64\n")
+    out.push_str("const PARAM_OFF: u64 = ${param_off}u64\n")
+    out.push_str("const OBS_OFF: u64 = ${obs_off}u64\n")
+    out.push_str("const MIDI_OFF: u64 = ${midi_off}u64\n")
+    out.push_str("const STATE_OFF: u64 = ${state_off}u64\n")
+    out.push_str("const PHASE_OFF: u64 = ${phase_off}u64\n")
+    out.push_str("const MODEL_OFF: u64 = ${model_off}u64\n")
+    out.push_str("const MODEL_HIDDEN_TOTAL: u64 = ${prog.model_hidden_total}u64\n")
+    out.push_str("const OS_OFF: u64 = ${os_off}u64\n")
+    out.push_str("const DYN_OFF: u64 = ${dyn_off}u64\n")
+    out.push_str("const FIXED_LAT: u64 = ${fixed_lat}u64\n")
+    out.push_str("const SPEC_LAT: u64 = ${spec_lat}u64\n")
+    out.push_str("const OS_DEFAULT: u64 = ${prog.oversample_default}u64\n")
+    out.push_str("const OS_MAX: u64 = ${prog.oversample_max}u64\n\n")
+
+    // Core zero-alloc DSP helpers
+    out.push_str(r#"
+fn mud_clean(x: f64, mut faults: u64) -> f64 {
+    if std.f64.is_finite(x) { x } else { faults += 1u64; 0.0 }
+}
+
+fn mud_clamp(x: f64, lo: f64, hi: f64) -> f64 {
+    if lo > hi { lo } else if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn mud_fmod(a: f64, b: f64) -> f64 {
+    if b == 0.0 { 0.0 } else { a - b * std.f64.floor(a / b) }
+}
+
+fn mud_sign(x: f64) -> f64 {
+    if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 }
+}
+
+fn mud_fract(x: f64) -> f64 {
+    x - std.f64.floor(x)
+}
+
+fn mud_db(x: f64) -> f64 {
+    let a = std.f64.abs(x)
+    if a <= 1.0e-15 { -300.0 } else { 20.0 * std.f64.log10(a) }
+}
+
+fn mud_sigmoid(x: f64) -> f64 {
+    1.0 / (1.0 + std.f64.exp(-x))
+}
+
+fn step_phasor(mut state: [f64], off: u64, freq_hz: f64, sr: f64) -> f64 {
+    let cur = state[off]
+    let next = cur + freq_hz / sr
+    let wrapped = next - std.f64.floor(next)
+    state[off] = wrapped
+    cur
+}
+
+fn buf_read(state: [f64], base: u64, cap: u64, delay_samples: f64) -> f64 {
+    if cap == 0u64 { return 0.0 }
+    let w = state[base].to_u64()
+    let max_d = cap.to_f64()
+    let d = mud_clamp(delay_samples, 1.0, max_d)
+    let d0 = std.f64.floor(d).to_u64()
+    let frac = d - d0.to_f64()
+    let d1 = if d0 + 1u64 <= cap { d0 + 1u64 } else { cap }
+    let stride = cap + 1u64
+    let i0 = (w + stride - (d0 % stride)) % stride
+    let i1 = (w + stride - (d1 % stride)) % stride
+    let s0 = state[base + 1u64 + i0]
+    let s1 = state[base + 1u64 + i1]
+    s0 + (s1 - s0) * frac
+}
+
+fn buf_write(mut state: [f64], base: u64, cap: u64, val: f64) {
+    if cap == 0u64 { return }
+    let stride = cap + 1u64
+    let w = state[base].to_u64() % stride
+    state[base + 1u64 + w] = val
+    state[base] = ((w + 1u64) % stride).to_f64()
+}
+
+fn midi_note_vel(state: [f64], key: f64) -> f64 {
+    let k = std.f64.round(key).to_i64()
+    if k < 0 || k > 127 { 0.0 } else { state[MIDI_OFF + k.to_u64()] }
+}
+
+fn midi_cc_val(state: [f64], cc: f64) -> f64 {
+    let c = std.f64.round(cc).to_i64()
+    if c < 0 || c > 127 { 0.0 } else { state[MIDI_OFF + 128u64 + c.to_u64()] }
+}
+
+fn sample_bin_mag(state: [f64], base: u64, bins: u64, k_f: f64) -> f64 {
+    if bins == 0u64 { return 0.0 }
+    let clamped = mud_clamp(k_f, 0.0, (bins - 1u64).to_f64())
+    let i0 = std.f64.floor(clamped).to_u64()
+    let i1 = if i0 + 1u64 < bins { i0 + 1u64 } else { bins - 1u64 }
+    let frac = clamped - i0.to_f64()
+    let a = state[base + i0]
+    let b = state[base + i1]
+    a + (b - a) * frac
+}
+"#)
+
+    // Linear-phase halfband polyphase FIR filters when oversampling > 1
+    if prog.oversample_max > 1 {
+        out.push_str(r#"
+const HB_PRIMARY: [f64; 32] = [
+    -1.5180090486e-05,  2.8648355510e-05, -5.4759875638e-05,  9.5576964668e-05,
+    -1.5652968432e-04,  2.4430514895e-04, -3.6698370241e-04,  5.3416995797e-04,
+    -7.5711810496e-04,  1.0488546686e-03, -1.4243058395e-03,  1.9004441565e-03,
+    -2.4964737240e-03,  3.2340893522e-03, -4.1378508322e-03,  5.2357553504e-03,
+    -6.5601030365e-03,  8.1488350406e-03, -1.0047580115e-02,  1.2312854640e-02,
+    -1.5017094091e-02,  1.8256748095e-02, -2.2165693343e-02,  2.6938294992e-02,
+    -3.2871108502e-02,  4.0443222970e-02, -5.0484318286e-02,  6.4566850662e-02,
+    -8.6070373654e-02,  1.2379988283e-01, -2.1007655561e-01,  6.3591349125e-01,
+]
+const HB_SECONDARY: [f64; 8] = [
+    -6.9586807513e-05,  6.3625822077e-04, -3.1285376754e-03,  1.0907661170e-02,
+    -3.0377596617e-02,  7.3627963662e-02, -1.7468906939e-01,  6.2309288979e-01,
+]
+
+// Each halfband phase slot uses 1 + 4*N doubles in `state[base..]`
+fn hb_up32(mut state: [f64], base: u64, x: f64) -> (f64, f64) {
+    let pos = (state[base].to_u64() + 63u64) & 63u64
+    state[base] = pos.to_f64()
+    state[base + 1u64 + pos] = x
+    state[base + 1u64 + pos + 64u64] = x
+    let w = state[(base + 1u64 + pos)..(base + 65u64 + pos)]
+    let even = w[32u64]
+    let odd = 0.0
+    for j in 0..32u64 {
+        odd += HB_PRIMARY[j] * (w[j] + w[63u64 - j])
+    }
+    (even, odd)
+}
+
+fn hb_up8(mut state: [f64], base: u64, x: f64) -> (f64, f64) {
+    let pos = (state[base].to_u64() + 15u64) & 15u64
+    state[base] = pos.to_f64()
+    state[base + 1u64 + pos] = x
+    state[base + 1u64 + pos + 16u64] = x
+    let w = state[(base + 1u64 + pos)..(base + 17u64 + pos)]
+    let even = w[8u64]
+    let odd = 0.0
+    for j in 0..8u64 {
+        odd += HB_SECONDARY[j] * (w[j] + w[15u64 - j])
+    }
+    (even, odd)
+}
+
+// Decimate32 slot uses 1 + 128 + 32 = 161 doubles
+fn hb_down32(mut state: [f64], base: u64, even: f64, odd_in: f64) -> f64 {
+    let pos = state[base].to_u64() & 63u64
+    let dir_i = pos & 31u64
+    let w = state[(base + 1u64 + pos)..(base + 65u64 + pos)]
+    let odd = 0.0
+    for j in 0..32u64 {
+        odd += HB_PRIMARY[j] * (w[j] + w[63u64 - j])
+    }
+    let res = 0.5 * state[base + 129u64 + dir_i] + 0.5 * odd
+    state[base + 129u64 + dir_i] = even
+    let npos = (pos + 63u64) & 63u64
+    state[base] = npos.to_f64()
+    state[base + 1u64 + npos] = odd_in
+    state[base + 1u64 + npos + 64u64] = odd_in
+    res
+}
+
+// Decimate8 slot uses 1 + 32 + 8 = 41 doubles
+fn hb_down8(mut state: [f64], base: u64, even: f64, odd_in: f64) -> f64 {
+    let pos = state[base].to_u64() & 15u64
+    let dir_i = pos & 7u64
+    let w = state[(base + 1u64 + pos)..(base + 17u64 + pos)]
+    let odd = 0.0
+    for j in 0..8u64 {
+        odd += HB_SECONDARY[j] * (w[j] + w[15u64 - j])
+    }
+    let res = 0.5 * state[base + 33u64 + dir_i] + 0.5 * odd
+    state[base + 33u64 + dir_i] = even
+    let npos = (pos + 15u64) & 15u64
+    state[base] = npos.to_f64()
+    state[base + 1u64 + npos] = odd_in
+    state[base + 1u64 + npos + 16u64] = odd_in
+    res
+}
+"#)
+    }
+
+// Inline radix-2 FFT helper with precomputed twiddle tables (zero trig calls per hop!)
+    if nstages > 0 {
+        out.push_str(r#"
+fn mud_fft(mut state: [f64], re_off: u64, im_off: u64, twr_off: u64, twi_off: u64, n: u64, inverse: bool) {
+    let j: u64 = 0
+    for i in 1..n {
+        let bit = n >> 1
+        while (j & bit) != 0u64 {
+            j = j ^ bit
+            bit = bit >> 1
+        }
+        j = j ^ bit
+        if i < j {
+            let tr = state[re_off + i]
+            state[re_off + i] = state[re_off + j]
+            state[re_off + j] = tr
+            let ti = state[im_off + i]
+            state[im_off + i] = state[im_off + j]
+            state[im_off + j] = ti
+        }
+    }
+    // Stage len=2 fast pass (twiddle = 1+0i, zero multiplies)
+    let p2: u64 = 0
+    while p2 < n {
+        let u = re_off + p2
+        let v = u + 1u64
+        let a_r = state[u]
+        let b_r = state[v]
+        state[u] = a_r + b_r
+        state[v] = a_r - b_r
+        let iu = im_off + p2
+        let iv = iu + 1u64
+        let a_i = state[iu]
+        let b_i = state[iv]
+        state[iu] = a_i + b_i
+        state[iv] = a_i - b_i
+        p2 += 2u64
+    }
+    let sign = if inverse { -1.0 } else { 1.0 }
+    let len: u64 = 4
+    while len <= n {
+        let half = len >> 1
+        let step = n / len
+        for k in 0..half {
+            let tw = k * step
+            let wr = state[twr_off + tw]
+            let wi = sign * state[twi_off + tw]
+            let base = k
+            while base < n {
+                let u = base
+                let v = u + half
+                let vr = state[re_off + v]
+                let vi = state[im_off + v]
+                let tr = wr * vr - wi * vi
+                let ti = wr * vi + wi * vr
+                state[re_off + v] = state[re_off + u] - tr
+                state[im_off + v] = state[im_off + u] - ti
+                state[re_off + u] = state[re_off + u] + tr
+                state[im_off + u] = state[im_off + u] + ti
+                base += len
+            }
+        }
+        len = len << 1
+    }
+    if inverse {
+        let inv = 1.0 / n.to_f64()
+        for i in 0..n {
+            state[re_off + i] = state[re_off + i] * inv
+            state[im_off + i] = state[im_off + i] * inv
+        }
+    }
+}
+"#)
+    }
+
+    // Neural model inference functions
+    for mi in 0..prog.models.len() {
+        emit_model_fn(mut out, mi, prog.models[mi])
+    }
+
+    // Dynamic buffer & spectral layout calculator
+    out.push_str("fn calc_buf_cap(ms: f64, rate: f64) -> u64 {\n")
+    out.push_str("    let n = std.f64.ceil(ms * 0.001 * rate * OS_MAX.to_f64()).to_u64()\n")
+    out.push_str("    if n < 1u64 { 1u64 } else { n }\n")
+    out.push_str("}\n\n")
+
+    // Spectral stage memory size per stage:
+    //   8 header + 2 * per_ch + ana_win[N] + syn_win[N] + tw_re[N/2] + tw_im[N/2]
+    for si in 0..nstages {
+        let st = prog.stages[si]
+        let n = st.fft_max
+        let bins = n / 2 + 1
+        let st_cnt = st.states.len()
+        let per_ch = n * 4 + bins * (1 + st_cnt)
+        let ana_off = 8 + per_ch * 2
+        let syn_off = ana_off + n
+        let twr_off = syn_off + n
+        let twi_off = twr_off + n / 2
+        let total_st = twi_off + n / 2
+        out.push_str("const STAGE_${si}_N: u64 = ${n}u64\n")
+        out.push_str("const STAGE_${si}_OVERLAP: u64 = ${st.overlap_default}u64\n")
+        out.push_str("const STAGE_${si}_BINS: u64 = ${bins}u64\n")
+        out.push_str("const STAGE_${si}_STATES: u64 = ${st_cnt}u64\n")
+        out.push_str("const STAGE_${si}_PER_CH: u64 = ${per_ch}u64\n")
+        out.push_str("const STAGE_${si}_ANA_OFF: u64 = ${ana_off}u64\n")
+        out.push_str("const STAGE_${si}_SYN_OFF: u64 = ${syn_off}u64\n")
+        out.push_str("const STAGE_${si}_TWR_OFF: u64 = ${twr_off}u64\n")
+        out.push_str("const STAGE_${si}_TWI_OFF: u64 = ${twi_off}u64\n")
+        out.push_str("const STAGE_${si}_TOTAL: u64 = ${total_st}u64\n")
+    }
+    out.push_byte('\n')
+
+    // Emit spectral stage processing functions (precomputed windows + twiddles + hoisted hop-invariants!)
+    for si in 0..nstages {
+        let st = prog.stages[si]
+        // Classify hop-invariant instructions (independent of ch, bin, frequency, magnitude, real/imag, state)
+        let hop_inv: Set<u64> = Set.new()
+        for inst in st.insts {
+            match inst {
+                .Def { dst, op } => {
+                    if op_is_hop_inv(op, hop_inv) {
+                        let _ = hop_inv.insert(dst.idx)
+                    }
+                },
+                _ => (),
+            }
+        }
+        out.push_str("fn stage_hop_${si}(mut state: [f64], sbase: u64, sr: f64, tempo_bpm: f64, has_tempo: bool, ppq: f64")
+        for pi in 0..np { out.push_str(", p_${pi}: f64") }
+        out.push_str(") {\n")
+        out.push_str("    let n = STAGE_${si}_N\n")
+        out.push_str("    let bins = STAGE_${si}_BINS\n")
+        out.push_str("    let hop = n / STAGE_${si}_OVERLAP\n")
+        out.push_str("    let fft_f = n.to_f64()\n")
+        out.push_str("    let hop_f = hop.to_f64()\n")
+        out.push_str("    let hop_ms = hop_f * 1000.0 / sr\n")
+        out.push_str("    let wpos = state[sbase].to_u64() % n\n")
+        out.push_str("    let ana_off = sbase + STAGE_${si}_ANA_OFF\n")
+        out.push_str("    let syn_off = sbase + STAGE_${si}_SYN_OFF\n")
+        out.push_str("    let twr_off = sbase + STAGE_${si}_TWR_OFF\n")
+        out.push_str("    let twi_off = sbase + STAGE_${si}_TWI_OFF\n")
+        out.push_str("    let mag_scale = state[sbase + 2u64]\n")
+        out.push_str("    for ch in 0..2u64 {\n")
+        out.push_str("        let cb = sbase + 8u64 + ch * STAGE_${si}_PER_CH\n")
+        out.push_str("        let in_off = cb\n")
+        out.push_str("        let re_off = cb + n * 2u64\n")
+        out.push_str("        let im_off = cb + n * 3u64\n")
+        out.push_str("        let mag_off = cb + n * 4u64\n")
+        out.push_str("        for i in 0..n {\n")
+        out.push_str("            let idx = (wpos + i) % n\n")
+        out.push_str("            state[re_off + i] = state[in_off + idx] * state[ana_off + i]\n")
+        out.push_str("            state[im_off + i] = 0.0\n")
+        out.push_str("        }\n")
+        out.push_str("        mud_fft(mut state, re_off, im_off, twr_off, twi_off, n, false)\n")
+        out.push_str("        for k in 0..bins {\n")
+        out.push_str("            let sc = if k == 0u64 || k == bins - 1u64 { mag_scale * 0.5 } else { mag_scale }\n")
+        out.push_str("            let rk = state[re_off + k]\n")
+        out.push_str("            let ik = state[im_off + k]\n")
+        out.push_str("            state[mag_off + k] = std.f64.sqrt(rk * rk + ik * ik) * sc\n")
+        out.push_str("        }\n")
+        out.push_str("    }\n")
+        // Compute shared stereo peakBin / peakHz
+        out.push_str("    let peak_bin_f = 0.0\n")
+        out.push_str("    let peak_v = -1.0\n")
+        out.push_str("    let m0_off = sbase + 8u64 + n * 4u64\n")
+        out.push_str("    let m1_off = sbase + 8u64 + STAGE_${si}_PER_CH + n * 4u64\n")
+        out.push_str("    for k in 1..bins {\n")
+        out.push_str("        let mv = std.f64.max(state[m0_off + k], state[m1_off + k])\n")
+        out.push_str("        if mv > peak_v { peak_v = mv; peak_bin_f = k.to_f64() }\n")
+        out.push_str("    }\n")
+        out.push_str("    let peak_hz_f = peak_bin_f * sr / fft_f\n")
+        out.push_str("    let bin_hz_step = sr / fft_f\n")
+        // Emit hop-invariant expressions ONCE per hop (instead of 2*bins times!)
+        for inst in st.insts {
+            match inst {
+                .Def { dst, op } => {
+                    if hop_inv.contains(dst.idx) {
+                        out.push_str("    let t_${dst.idx}: ${blood_ty_for(dst.ty)} = ")
+                        emit_op(mut out, op, true)
+                        out.push_byte('\n')
+                    }
+                },
+                _ => (),
+            }
+        }
+        // Run user spectral body per channel and bin, then inverse FFT + overlap-add
+        out.push_str("    for ch in 0..2u64 {\n")
+        out.push_str("        let ch_f = ch.to_f64()\n")
+        out.push_str("        let cb = sbase + 8u64 + ch * STAGE_${si}_PER_CH\n")
+        out.push_str("        let ob = sbase + 8u64 + (1u64 - ch) * STAGE_${si}_PER_CH\n")
+        out.push_str("        let out_off = cb + n\n")
+        out.push_str("        let re_off = cb + n * 2u64\n")
+        out.push_str("        let im_off = cb + n * 3u64\n")
+        out.push_str("        let cur_mags = cb + n * 4u64\n")
+        out.push_str("        let oth_mags = ob + n * 4u64\n")
+        out.push_str("        let bstate_off = cur_mags + bins\n")
+        out.push_str("        for k in 0..bins {\n")
+        out.push_str("            let bin_f = k.to_f64()\n")
+        out.push_str("            let freq_hz = bin_f * bin_hz_step\n")
+        out.push_str("            let mag_cur = state[cur_mags + k]\n")
+        out.push_str("            let mag_oth = state[oth_mags + k]\n")
+        out.push_str("            let re_in = state[re_off + k]\n")
+        out.push_str("            let im_in = state[im_off + k]\n")
+        out.push_str("            let bin_state_base = bstate_off + k * STAGE_${si}_STATES\n")
+        out.push_str("            let mask_out = 1.0\n")
+        out.push_str("            let re_out = re_in\n")
+        out.push_str("            let im_out = im_in\n")
+        for inst in st.insts {
+            match inst {
+                .Def { dst, op } => {
+                    if !hop_inv.contains(dst.idx) {
+                        out.push_str("            let t_${dst.idx}: ${blood_ty_for(dst.ty)} = ")
+                        emit_op(mut out, op, true)
+                        out.push_byte('\n')
+                    }
+                },
+                .SetState { state_idx, v } => {
+                    out.push_str("            state[bin_state_base + ${state_idx}u64] = ")
+                    out.push_str(emit_val(v, true))
+                    out.push_byte('\n')
+                },
+                .BinOut { field, v } => {
+                    if field == "mask" {
+                        out.push_str("            mask_out = ")
+                        out.push_str(emit_val(v, true))
+                        out.push_byte('\n')
+                    } else if field == "realOut" {
+                        out.push_str("            re_out = ")
+                        out.push_str(emit_val(v, true))
+                        out.push_byte('\n')
+                    } else if field == "imagOut" {
+                        out.push_str("            im_out = ")
+                        out.push_str(emit_val(v, true))
+                        out.push_byte('\n')
+                    } else if field == "bellGain" {
+                        out.push_str("            mask_out = std.f64.exp(mud_clamp(")
+                        out.push_str(emit_val(v, true))
+                        out.push_str(", -48.0, 12.0) * 0.11512925464970229)\n")
+                    }
+                },
+                _ => (),
+            }
+        }
+        match st.output {
+            .Mask | .Bells => {
+                out.push_str("            let nr = re_in * mask_out\n")
+                out.push_str("            let ni = if k == 0u64 || k == bins - 1u64 { 0.0 } else { im_in * mask_out }\n")
+                out.push_str("            state[re_off + k] = nr\n")
+                out.push_str("            state[im_off + k] = ni\n")
+                out.push_str("            if k > 0u64 && k < bins - 1u64 {\n")
+                out.push_str("                state[re_off + n - k] = nr\n")
+                out.push_str("                state[im_off + n - k] = -ni\n")
+                out.push_str("            }\n")
+            },
+            .Complex => {
+                out.push_str("            let ni = if k == 0u64 || k == bins - 1u64 { 0.0 } else { im_out }\n")
+                out.push_str("            state[re_off + k] = re_out\n")
+                out.push_str("            state[im_off + k] = ni\n")
+                out.push_str("            if k > 0u64 && k < bins - 1u64 {\n")
+                out.push_str("                state[re_off + n - k] = re_out\n")
+                out.push_str("                state[im_off + n - k] = -ni\n")
+                out.push_str("            }\n")
+            },
+        }
+        out.push_str("        }\n")
+        out.push_str("        mud_fft(mut state, re_off, im_off, twr_off, twi_off, n, true)\n")
+        // Overlap-add using precomputed synthesis window
+        out.push_str("        for i in 0..n {\n")
+        out.push_str("            let idx = (wpos + i) % n\n")
+        out.push_str("            state[out_off + idx] = state[out_off + idx] + state[re_off + i] * state[syn_off + i]\n")
+        out.push_str("        }\n")
+        out.push_str("    }\n")
+        out.push_str("}\n\n")
+    }
+
+    // Exported state_len
+    out.push_str("@export(\"mud_kernel_state_len\")\n")
+    out.push_str("pub fn mud_kernel_state_len(rate: f64) -> u64 {\n")
+    out.push_str("    let total = DYN_OFF\n")
+    for bi in 0..nbufs {
+        out.push_str("    let cap_${bi} = calc_buf_cap(${f64_lit(prog.buffers_ms[bi])}, rate)\n")
+        out.push_str("    total += (cap_${bi} + 2u64) * 2u64\n")
+    }
+    for si in 0..nstages {
+        out.push_str("    total += STAGE_${si}_TOTAL\n")
+    }
+    out.push_str("    total + 16u64\n")
+    out.push_str("}\n\n")
+
+    // Exported latency
+    out.push_str("@export(\"mud_kernel_latency\")\n")
+    out.push_str("pub fn mud_kernel_latency(rate: f64) -> i32 {\n")
+    out.push_str("    let _ = rate\n")
+    out.push_str("    ${total_lat}i32\n")
+    out.push_str("}\n\n")
+
+    // Exported reset (also precomputes spectral analysis/synthesis windows & FFT twiddles once!)
+    out.push_str("@export(\"mud_kernel_reset\")\n")
+    out.push_str("pub fn mud_kernel_reset(mut state: [f64], rate: f64) {\n")
+    out.push_str("    for i in 0..state.len() { state[i] = 0.0 }\n")
+    out.push_str("    state[0u64] = rate\n")
+    out.push_str("    state[1u64] = 120.0\n")
+    out.push_str("    state[6u64] = 4.0\n")
+    out.push_str("    state[7u64] = 4.0\n")
+    for pi in 0..np {
+        out.push_str("    state[PARAM_OFF + ${pi}u64] = ${f64_lit(prog.params[pi].default_val)}\n")
+    }
+    for si in 0..nstates {
+        let iv = f64_lit(prog.states[si])
+        if prog.states[si] != 0.0f32 {
+            out.push_str("    state[STATE_OFF + ${si}u64] = $iv\n")
+            out.push_str("    state[STATE_OFF + NUM_STATES + ${si}u64] = $iv\n")
+        }
+    }
+    if nstages > 0 {
+        out.push_str("    let dyn_cur = DYN_OFF\n")
+        for bi in 0..nbufs {
+            out.push_str("    let rcap_${bi} = calc_buf_cap(${f64_lit(prog.buffers_ms[bi])}, rate)\n")
+            out.push_str("    dyn_cur += (rcap_${bi} + 2u64) * 2u64\n")
+        }
+        for si in 0..nstages {
+            out.push_str("    {\n")
+            out.push_str("        let sb = dyn_cur\n")
+            out.push_str("        let n = STAGE_${si}_N\n")
+            out.push_str("        let fft_f = n.to_f64()\n")
+            out.push_str("        let ana_off = sb + STAGE_${si}_ANA_OFF\n")
+            out.push_str("        let syn_off = sb + STAGE_${si}_SYN_OFF\n")
+            out.push_str("        let twr_off = sb + STAGE_${si}_TWR_OFF\n")
+            out.push_str("        let twi_off = sb + STAGE_${si}_TWI_OFF\n")
+            out.push_str("        let win_sum = 0.0\n")
+            out.push_str("        let ola_norm = 2.0 / STAGE_${si}_OVERLAP.to_f64()\n")
+            out.push_str("        for i in 0..n {\n")
+            out.push_str("            let x = std.f64.PI * (i.to_f64() + 0.5) / fft_f\n")
+            out.push_str("            let s = std.f64.sin(x)\n")
+            out.push_str("            state[ana_off + i] = s\n")
+            out.push_str("            state[syn_off + i] = s * ola_norm\n")
+            out.push_str("            win_sum += s\n")
+            out.push_str("        }\n")
+            out.push_str("        state[sb + 2u64] = if win_sum > 0.0 { 2.0 / win_sum } else { 1.0 }\n")
+            let st_ref = prog.stages[si]
+            for sti in 0..st_ref.states.len() {
+                if st_ref.states[sti] != 0.0f32 {
+                    let iv = f64_lit(st_ref.states[sti])
+                    out.push_str("        for ch in 0..2u64 {\n")
+                    out.push_str("            let bs = sb + 8u64 + ch * STAGE_${si}_PER_CH + n * 4u64 + STAGE_${si}_BINS\n")
+                    out.push_str("            for k in 0..STAGE_${si}_BINS {\n")
+                    out.push_str("                state[bs + k * STAGE_${si}_STATES + ${sti}u64] = $iv\n")
+                    out.push_str("            }\n")
+                    out.push_str("        }\n")
+                }
+            }
+            out.push_str("        let half = n >> 1\n")
+            out.push_str("        for k in 0..half {\n")
+            out.push_str("            let ang = -std.f64.TAU * k.to_f64() / fft_f\n")
+            out.push_str("            let sc = std.f64.sin_cos(ang)\n")
+            out.push_str("            state[twr_off + k] = sc.1\n")
+            out.push_str("            state[twi_off + k] = sc.0\n")
+            out.push_str("        }\n")
+            out.push_str("    }\n")
+            out.push_str("    dyn_cur += STAGE_${si}_TOTAL\n")
+        }
+    }
+    out.push_str("}\n\n")
+
+    // Exported tempo / midi / observations
+    out.push_str("@export(\"mud_kernel_set_tempo\")\n")
+    out.push_str("pub fn mud_kernel_set_tempo(mut state: [f64], bpm: f64, valid: i32) {\n")
+    out.push_str("    if state.len() >= 3u64 {\n")
+    out.push_str("        state[1u64] = if valid != 0i32 && bpm > 0.0 { bpm } else { 120.0 }\n")
+    out.push_str("        state[2u64] = if valid != 0i32 && bpm > 0.0 { 1.0 } else { 0.0 }\n")
+    out.push_str("    }\n")
+    out.push_str("}\n\n")
+
+    out.push_str("@export(\"mud_kernel_set_midi\")\n")
+    out.push_str("pub fn mud_kernel_set_midi(mut state: [f64], index: i32, value: f32) {\n")
+    out.push_str("    if index >= 0i32 && index < 256i32 {\n")
+    out.push_str("        let idx = MIDI_OFF + index.to_u64()\n")
+    out.push_str("        if idx < state.len() { state[idx] = value.to_f64() }\n")
+    out.push_str("    }\n")
+    out.push_str("}\n\n")
+
+    out.push_str("@export(\"mud_kernel_observations\")\n")
+    out.push_str("pub fn mud_kernel_observations(state: [f64], mut out: [f32]) -> i32 {\n")
+    out.push_str("    let n = if out.len() < NUM_OBS { out.len() } else { NUM_OBS }\n")
+    out.push_str("    for i in 0..n { out[i] = state[OBS_OFF + i].to_f32() }\n")
+    out.push_str("    NUM_OBS.to_i32()\n")
+    out.push_str("}\n\n")
+
+    // Classify block-invariant and frame-invariant (channel+oversample-invariant) ops in sample mode
+    let block_inv: Set<u64> = Set.new()
+    let frame_inv: Set<u64> = Set.new()
+    let hoisted_list: Vec<(u64, MudType)> = []
+    if !prog.is_top_spectral {
+        for inst in prog.insts {
+            match inst {
+                .Def { dst, op } => {
+                    if op_is_block_inv(op, prog.params, block_inv) {
+                        let _ = block_inv.insert(dst.idx)
+                        let _ = frame_inv.insert(dst.idx)
+                        hoisted_list.push((dst.idx, dst.ty))
+                    } else if op_is_frame_inv(op, frame_inv) {
+                        let _ = frame_inv.insert(dst.idx)
+                        hoisted_list.push((dst.idx, dst.ty))
+                    }
+                },
+                _ => (),
+            }
+        }
+    }
+
+    // Core per-sample stereo processing function (called at 1x or oversampled internal rate)
+    out.push_str("fn eval_frame(\n")
+    out.push_str("    mut state: [f64],\n")
+    out.push_str("    in_l: f64, in_r: f64,\n")
+    out.push_str("    side_l: f64, side_r: f64,\n")
+    out.push_str("    sr: f64, tempo_bpm: f64, has_tempo: bool, ppq: f64,\n")
+    out.push_str("    tap_index: i32,\n")
+    for pi in 0..np { out.push_str("    p_${pi}: f64,\n") }
+    for bi in 0..nbufs { out.push_str("    buf_off_${bi}: u64, buf_stride_${bi}: u64, buf_cap_${bi}: u64,\n") }
+    for si in 0..nstages { out.push_str("    stage_off_${si}: u64,\n") }
+    for h in hoisted_list { out.push_str("    t_${h.0}: ${blood_ty_for(h.1)},\n") }
+    out.push_str("    mut faults: u64,\n")
+    out.push_str(") -> (f64, f64, f64, f64) {\n")
+
+    if prog.is_top_spectral {
+        let si = prog.top_stage_idx
+        out.push_str("    let sbase = stage_off_${si}\n")
+        out.push_str("    let n = STAGE_${si}_N\n")
+        out.push_str("    let hop = n / STAGE_${si}_OVERLAP\n")
+        out.push_str("    let wpos = state[sbase].to_u64() % n\n")
+        out.push_str("    let hcnt = state[sbase + 1u64].to_u64()\n")
+        out.push_str("    let cb0 = sbase + 8u64\n")
+        out.push_str("    let cb1 = sbase + 8u64 + STAGE_${si}_PER_CH\n")
+        out.push_str("    state[cb0 + wpos] = in_l\n")
+        out.push_str("    state[cb1 + wpos] = in_r\n")
+        out.push_str("    let out_l = state[cb0 + n + wpos]\n")
+        out.push_str("    let out_r = state[cb1 + n + wpos]\n")
+        out.push_str("    state[cb0 + n + wpos] = 0.0\n")
+        out.push_str("    state[cb1 + n + wpos] = 0.0\n")
+        out.push_str("    let nwpos = (wpos + 1u64) % n\n")
+        out.push_str("    state[sbase] = nwpos.to_f64()\n")
+        out.push_str("    let nhcnt = hcnt + 1u64\n")
+        out.push_str("    if nhcnt >= hop {\n")
+        out.push_str("        state[sbase + 1u64] = 0.0\n")
+        out.push_str("        stage_hop_${si}(mut state, sbase, sr, tempo_bpm, has_tempo, ppq")
+        for pi in 0..np { out.push_str(", p_${pi}") }
+        out.push_str(")\n")
+        out.push_str("    } else {\n")
+        out.push_str("        state[sbase + 1u64] = nhcnt.to_f64()\n")
+        out.push_str("    }\n")
+        out.push_str("    (mud_clean(out_l, mut faults), mud_clean(out_r, mut faults), out_l, out_r)\n")
+    } else if prog.is_explicit_stereo {
+        out.push_str("    let ch: u64 = 0u64\n")
+        out.push_str("    let ch_f: f64 = 0.0\n")
+        out.push_str("    let inp = in_l\n")
+        out.push_str("    let oth = in_r\n")
+        out.push_str("    let side_in = side_l\n")
+        out.push_str("    let other_side_in = side_r\n")
+        out.push_str("    let out_l: f64 = 0.0\n")
+        out.push_str("    let out_r: f64 = 0.0\n")
+        out.push_str("    let tap_out_l: f64 = 0.0\n")
+        out.push_str("    let tap_out_r: f64 = 0.0\n")
+        for inst in prog.insts {
+            match inst {
+                .Def { dst, op } => {
+                    match op {
+                        .StageCall { stage_idx, sig, stereo_ch } => {
+                            let sv = emit_val(sig, false)
+                            let sch = if stereo_ch >= 0i64 { "${stereo_ch}u64" } else { "0u64" }
+                            let advance = stereo_ch == 1i64
+                            out.push_str("    let t_${dst.idx}: f64 = {\n")
+                            out.push_str("        let sb = stage_off_${stage_idx}\n")
+                            out.push_str("        let sn = STAGE_${stage_idx}_N\n")
+                            out.push_str("        let wp = state[sb].to_u64() % sn\n")
+                            out.push_str("        let cb = sb + 8u64 + ${sch} * STAGE_${stage_idx}_PER_CH\n")
+                            out.push_str("        state[cb + wp] = $sv\n")
+                            out.push_str("        let y = state[cb + sn + wp]\n")
+                            out.push_str("        state[cb + sn + wp] = 0.0\n")
+                            if advance {
+                                out.push_str("        state[sb] = ((wp + 1u64) % sn).to_f64()\n")
+                                out.push_str("        let hc = state[sb + 1u64].to_u64() + 1u64\n")
+                                out.push_str("        if hc >= sn / STAGE_${stage_idx}_OVERLAP {\n")
+                                out.push_str("            state[sb + 1u64] = 0.0\n")
+                                out.push_str("            stage_hop_${stage_idx}(mut state, sb, sr, tempo_bpm, has_tempo, ppq")
+                                for pi in 0..np { out.push_str(", p_${pi}") }
+                                out.push_str(")\n")
+                                out.push_str("        } else { state[sb + 1u64] = hc.to_f64() }\n")
+                            }
+                            out.push_str("        y\n")
+                            out.push_str("    }\n")
+                        },
+                        _ => {
+                            if !frame_inv.contains(dst.idx) {
+                                out.push_str("    let t_${dst.idx}: ${blood_ty_for(dst.ty)} = ")
+                                emit_op(mut out, op, false)
+                                out.push_byte('\n')
+                            }
+                        },
+                    }
+                },
+                .SetState { state_idx, v } => {
+                    out.push_str("    state[STATE_OFF + ${state_idx}u64] = mud_clean(${emit_val(v, false)}, mut faults)\n")
+                },
+                .WriteBuf { buf_idx, v } => {
+                    out.push_str("    buf_write(mut state, buf_off_${buf_idx}, buf_cap_${buf_idx}, mud_clean(${emit_val(v, false)}, mut faults))\n")
+                },
+                .Observe { obs_idx, v } => {
+                    out.push_str("    let obs_v_${obs_idx} = mud_clean(${emit_val(v, false)}, mut faults)\n")
+                    out.push_str("    state[OBS_OFF + ${obs_idx}u64] = obs_v_${obs_idx}\n")
+                    out.push_str("    if tap_index == ${obs_idx}i32 { tap_out_l = obs_v_${obs_idx}; tap_out_r = obs_v_${obs_idx} }\n")
+                },
+                .OutputStereo { l, r } => {
+                    out.push_str("    out_l = mud_clean(${emit_val(l, false)}, mut faults)\n")
+                    out.push_str("    out_r = mud_clean(${emit_val(r, false)}, mut faults)\n")
+                },
+                .Output { v } => {
+                    out.push_str("    let mono_out = mud_clean(${emit_val(v, false)}, mut faults)\n")
+                    out.push_str("    out_l = mono_out; out_r = mono_out\n")
+                },
+                _ => (),
+            }
+        }
+        out.push_str("    (out_l, out_r, tap_out_l, tap_out_r)\n")
+    } else {
+        out.push_str("    let out_l: f64 = 0.0\n")
+        out.push_str("    let out_r: f64 = 0.0\n")
+        out.push_str("    let tap_out_l: f64 = 0.0\n")
+        out.push_str("    let tap_out_r: f64 = 0.0\n")
+        // If named spectral stages are used inside process, handle them cleanly per channel
+        out.push_str("    for ch in 0..2u64 {\n")
+        out.push_str("        let ch_f = ch.to_f64()\n")
+        out.push_str("        let inp = if ch == 0u64 { in_l } else { in_r }\n")
+        out.push_str("        let oth = if ch == 0u64 { in_r } else { in_l }\n")
+        out.push_str("        let side_in = if ch == 0u64 { side_l } else { side_r }\n")
+        out.push_str("        let other_side_in = if ch == 0u64 { side_r } else { side_l }\n")
+        out.push_str("        let chan_out: f64 = 0.0\n")
+        out.push_str("        let chan_tap: f64 = 0.0\n")
+        for inst in prog.insts {
+            match inst {
+                .Def { dst, op } => {
+                    match op {
+                        .StageCall { stage_idx, sig, .. } => {
+                            let sv = emit_val(sig, false)
+                            out.push_str("        let t_${dst.idx}: f64 = {\n")
+                            out.push_str("            let sb = stage_off_${stage_idx}\n")
+                            out.push_str("            let sn = STAGE_${stage_idx}_N\n")
+                            out.push_str("            let wp = state[sb].to_u64() % sn\n")
+                            out.push_str("            let cb = sb + 8u64 + ch * STAGE_${stage_idx}_PER_CH\n")
+                            out.push_str("            state[cb + wp] = $sv\n")
+                            out.push_str("            let y = state[cb + sn + wp]\n")
+                            out.push_str("            state[cb + sn + wp] = 0.0\n")
+                            out.push_str("            if ch == 1u64 {\n")
+                            out.push_str("                state[sb] = ((wp + 1u64) % sn).to_f64()\n")
+                            out.push_str("                let hc = state[sb + 1u64].to_u64() + 1u64\n")
+                            out.push_str("                if hc >= sn / STAGE_${stage_idx}_OVERLAP {\n")
+                            out.push_str("                    state[sb + 1u64] = 0.0\n")
+                            out.push_str("                    stage_hop_${stage_idx}(mut state, sb, sr, tempo_bpm, has_tempo, ppq")
+                            for pi in 0..np { out.push_str(", p_${pi}") }
+                            out.push_str(")\n")
+                            out.push_str("                } else { state[sb + 1u64] = hc.to_f64() }\n")
+                            out.push_str("            }\n")
+                            out.push_str("            y\n")
+                            out.push_str("        }\n")
+                        },
+                        _ => {
+                            if !frame_inv.contains(dst.idx) {
+                                out.push_str("        let t_${dst.idx}: ${blood_ty_for(dst.ty)} = ")
+                                emit_op(mut out, op, false)
+                                out.push_byte('\n')
+                            }
+                        },
+                    }
+                },
+                .SetState { state_idx, v } => {
+                    out.push_str("        state[STATE_OFF + ch * NUM_STATES + ${state_idx}u64] = mud_clean(${emit_val(v, false)}, mut faults)\n")
+                },
+                .WriteBuf { buf_idx, v } => {
+                    out.push_str("        buf_write(mut state, buf_off_${buf_idx} + ch * buf_stride_${buf_idx}, buf_cap_${buf_idx}, mud_clean(${emit_val(v, false)}, mut faults))\n")
+                },
+                .Observe { obs_idx, v } => {
+                    out.push_str("        let obs_v_${obs_idx} = mud_clean(${emit_val(v, false)}, mut faults)\n")
+                    out.push_str("        if ch == 0u64 { state[OBS_OFF + ${obs_idx}u64] = obs_v_${obs_idx} }\n")
+                    out.push_str("        if tap_index == ${obs_idx}i32 { chan_tap = obs_v_${obs_idx} }\n")
+                },
+                .Output { v } => {
+                    out.push_str("        chan_out = mud_clean(${emit_val(v, false)}, mut faults)\n")
+                },
+                _ => (),
+            }
+        }
+        out.push_str("        if ch == 0u64 { out_l = chan_out; tap_out_l = chan_tap } else { out_r = chan_out; tap_out_r = chan_tap }\n")
+        out.push_str("    }\n")
+        out.push_str("    (out_l, out_r, tap_out_l, tap_out_r)\n")
+    }
+    out.push_str("}\n\n")
+
+    // Exported block processor: mud_kernel_process
+    out.push_str("@export(\"mud_kernel_process\")\n")
+    out.push_str("pub fn mud_kernel_process(\n")
+    out.push_str("    mut state: [f64],\n")
+    out.push_str("    mut left: [f32],\n")
+    out.push_str("    mut right: [f32],\n")
+    out.push_str("    params: [f32],\n")
+    out.push_str("    mut tap_l: [f32],\n")
+    out.push_str("    mut tap_r: [f32],\n")
+    out.push_str("    tap_index: i32,\n")
+    out.push_str("    side_l: [f32],\n")
+    out.push_str("    side_r: [f32],\n")
+    out.push_str(") -> u64 {\n")
+    out.push_str("    let n = left.len()\n")
+    out.push_str("    if n == 0u64 { return 0u64 }\n")
+    out.push_str("    let host_sr = if state[0u64] > 0.0 { state[0u64] } else { 48000.0 }\n")
+    out.push_str("    let tempo_bpm = if state[1u64] > 0.0 { state[1u64] } else { 120.0 }\n")
+    out.push_str("    let has_tempo = state[2u64] > 0.5\n")
+    out.push_str("    let ppq = state[4u64]\n")
+    out.push_str("    let primed = state[11u64] > 0.5\n")
+    out.push_str("    let faults: u64 = 0u64\n")
+
+    // Compute dynamic buffer and stage offsets once per block
+    out.push_str("    let dyn_cur = DYN_OFF\n")
+    for bi in 0..nbufs {
+        out.push_str("    let buf_cap_${bi} = calc_buf_cap(${f64_lit(prog.buffers_ms[bi])}, host_sr)\n")
+        out.push_str("    let buf_stride_${bi} = buf_cap_${bi} + 2u64\n")
+        out.push_str("    let buf_off_${bi} = dyn_cur\n")
+        out.push_str("    dyn_cur += buf_stride_${bi} * 2u64\n")
+    }
+    for si in 0..nstages {
+        out.push_str("    let stage_off_${si} = dyn_cur\n")
+        out.push_str("    dyn_cur += STAGE_${si}_TOTAL\n")
+    }
+
+    // Parameter targets and smoothing coefficients
+    for pi in 0..np {
+        let p = prog.params[pi]
+        out.push_str("    let tgt_${pi} = if ${pi}u64 < params.len() { params[${pi}u64].to_f64() } else { ${f64_lit(p.default_val)} }\n")
+        if p.smooth_ms > 0.0f32 {
+            out.push_str("    let p_${pi} = if !primed { tgt_${pi} } else { state[PARAM_OFF + ${pi}u64] }\n")
+            out.push_str("    let sm_${pi} = 1.0 - std.f64.exp(-1.0 / std.f64.max(1.0, ${f64_lit(p.smooth_ms)} * 0.001 * host_sr))\n")
+        } else {
+            out.push_str("    let p_${pi} = tgt_${pi}\n")
+        }
+    }
+    out.push_str("    state[11u64] = 1.0\n")
+
+    // Active oversampling factor
+    if prog.oversample_max > 1 {
+        if prog.oversample_param is .Some(opi) {
+            out.push_str("    let os_factor = std.f64.round(tgt_${opi}).to_u64()\n")
+            out.push_str("    let os_f = if os_factor < 1u64 { 1u64 } else if os_factor > OS_MAX { OS_MAX } else { os_factor }\n")
+        } else {
+            out.push_str("    let os_f = OS_DEFAULT\n")
+        }
+        out.push_str("    let sr = host_sr * os_f.to_f64()\n")
+    } else {
+        out.push_str("    let sr = host_sr\n")
+    }
+
+    // Hoisted block-invariant expressions (computed ONCE per callback block!)
+    if !prog.is_top_spectral {
+        for inst in prog.insts {
+            match inst {
+                .Def { dst, op } => {
+                    if block_inv.contains(dst.idx) {
+                        out.push_str("    let t_${dst.idx}: ${blood_ty_for(dst.ty)} = ")
+                        emit_op(mut out, op, false)
+                        out.push_byte('\n')
+                    }
+                },
+                _ => (),
+            }
+        }
+    }
+
+    out.push_str("    let have_tap = tap_index >= 0i32 && tap_l.len() >= n && tap_r.len() >= n\n")
+    out.push_str("    let have_side = side_l.len() >= n && side_r.len() >= n\n")
+    out.push_str("    for i in 0..n {\n")
+    for pi in 0..np {
+        if prog.params[pi].smooth_ms > 0.0f32 {
+            out.push_str("        p_${pi} = p_${pi} + sm_${pi} * (tgt_${pi} - p_${pi})\n")
+        }
+    }
+    // Hoisted frame-invariant expressions (computed ONCE per host frame instead of 2*os_f times!)
+    if !prog.is_top_spectral {
+        for inst in prog.insts {
+            match inst {
+                .Def { dst, op } => {
+                    if frame_inv.contains(dst.idx) && !block_inv.contains(dst.idx) {
+                        out.push_str("        let t_${dst.idx}: ${blood_ty_for(dst.ty)} = ")
+                        emit_op(mut out, op, false)
+                        out.push_byte('\n')
+                    }
+                },
+                _ => (),
+            }
+        }
+    }
+    out.push_str("        let il = left[i].to_f64()\n")
+    out.push_str("        let ir = right[i].to_f64()\n")
+    out.push_str("        let sl = if have_side { side_l[i].to_f64() } else { 0.0 }\n")
+    out.push_str("        let sr_s = if have_side { side_r[i].to_f64() } else { 0.0 }\n")
+
+    if prog.oversample_max > 1 {
+        // Multi-stage halfband upsample -> eval_frame -> halfband downsample
+        out.push_str("        if os_f == 1u64 {\n")
+        out.push_str("            let res = eval_frame(mut state, il, ir, sl, sr_s, sr, tempo_bpm, has_tempo, ppq, tap_index")
+        for pi in 0..np { out.push_str(", p_${pi}") }
+        for bi in 0..nbufs { out.push_str(", buf_off_${bi}, buf_stride_${bi}, buf_cap_${bi}") }
+        for si in 0..nstages { out.push_str(", stage_off_${si}") }
+        for h in hoisted_list { out.push_str(", t_${h.0}") }
+        out.push_str(", mut faults)\n")
+        out.push_str("            left[i] = res.0.to_f32()\n")
+        out.push_str("            right[i] = res.1.to_f32()\n")
+        out.push_str("            if have_tap { tap_l[i] = res.2.to_f32(); tap_r[i] = res.3.to_f32() }\n")
+        out.push_str("        } else {\n")
+        // Up to 8x/16x/32x cascade: stage0 = hb_up32 (129 doubles), stage1..4 = hb_up8 (33 doubles each), down0 = hb_down32 (161), down1..4 = hb_down8 (41 each)
+        out.push_str("            let ul = hb_up32(mut state, OS_OFF, il)\n")
+        out.push_str("            let ur = hb_up32(mut state, OS_OFF + 4096u64, ir)\n")
+        out.push_str("            if os_f == 2u64 {\n")
+        out.push_str("                let r0 = eval_frame(mut state, ul.0, ur.0, sl, sr_s, sr, tempo_bpm, has_tempo, ppq, tap_index")
+        for pi in 0..np { out.push_str(", p_${pi}") }
+        for bi in 0..nbufs { out.push_str(", buf_off_${bi}, buf_stride_${bi}, buf_cap_${bi}") }
+        for si in 0..nstages { out.push_str(", stage_off_${si}") }
+        for h in hoisted_list { out.push_str(", t_${h.0}") }
+        out.push_str(", mut faults)\n")
+        out.push_str("                let r1 = eval_frame(mut state, ul.1, ur.1, sl, sr_s, sr, tempo_bpm, has_tempo, ppq, tap_index")
+        for pi in 0..np { out.push_str(", p_${pi}") }
+        for bi in 0..nbufs { out.push_str(", buf_off_${bi}, buf_stride_${bi}, buf_cap_${bi}") }
+        for si in 0..nstages { out.push_str(", stage_off_${si}") }
+        for h in hoisted_list { out.push_str(", t_${h.0}") }
+        out.push_str(", mut faults)\n")
+        out.push_str("                left[i] = hb_down32(mut state, OS_OFF + 512u64, r0.0, r1.0).to_f32()\n")
+        out.push_str("                right[i] = hb_down32(mut state, OS_OFF + 4096u64 + 512u64, r0.1, r1.1).to_f32()\n")
+        out.push_str("                if have_tap {\n")
+        out.push_str("                    tap_l[i] = hb_down32(mut state, OS_OFF + 1024u64, r0.2, r1.2).to_f32()\n")
+        out.push_str("                    tap_r[i] = hb_down32(mut state, OS_OFF + 4096u64 + 1024u64, r0.3, r1.3).to_f32()\n")
+        out.push_str("                }\n")
+        out.push_str("            } else {\n")
+        // 4x (or higher via recursive 2x steps): up32 -> up8 -> [4 samples or 8 samples] -> down8 -> down32
+        out.push_str("                let u0l = hb_up8(mut state, OS_OFF + 160u64, ul.0)\n")
+        out.push_str("                let u1l = hb_up8(mut state, OS_OFF + 160u64, ul.1)\n")
+        out.push_str("                let u0r = hb_up8(mut state, OS_OFF + 4096u64 + 160u64, ur.0)\n")
+        out.push_str("                let u1r = hb_up8(mut state, OS_OFF + 4096u64 + 160u64, ur.1)\n")
+        out.push_str("                let s4l: [f64; 4] = [u0l.0, u0l.1, u1l.0, u1l.1]\n")
+        out.push_str("                let s4r: [f64; 4] = [u0r.0, u0r.1, u1r.0, u1r.1]\n")
+        out.push_str("                let o4l: [f64; 4] = [0.0; 4]\n")
+        out.push_str("                let o4r: [f64; 4] = [0.0; 4]\n")
+        out.push_str("                let t4l: [f64; 4] = [0.0; 4]\n")
+        out.push_str("                let t4r: [f64; 4] = [0.0; 4]\n")
+        out.push_str("                if os_f == 4u64 {\n")
+        out.push_str("                    for k in 0..4u64 {\n")
+        out.push_str("                        let rk = eval_frame(mut state, s4l[k], s4r[k], sl, sr_s, sr, tempo_bpm, has_tempo, ppq, tap_index")
+        for pi in 0..np { out.push_str(", p_${pi}") }
+        for bi in 0..nbufs { out.push_str(", buf_off_${bi}, buf_stride_${bi}, buf_cap_${bi}") }
+        for si in 0..nstages { out.push_str(", stage_off_${si}") }
+        for h in hoisted_list { out.push_str(", t_${h.0}") }
+        out.push_str(", mut faults)\n")
+        out.push_str("                        o4l[k] = rk.0; o4r[k] = rk.1; t4l[k] = rk.2; t4r[k] = rk.3\n")
+        out.push_str("                    }\n")
+        out.push_str("                } else {\n")
+        // 8x (each of the 4 samples goes through a third hb_up8/hb_down8)
+        out.push_str("                    for k in 0..4u64 {\n")
+        out.push_str("                        let v8l = hb_up8(mut state, OS_OFF + 224u64, s4l[k])\n")
+        out.push_str("                        let v8r = hb_up8(mut state, OS_OFF + 4096u64 + 224u64, s4r[k])\n")
+        out.push_str("                        let ra = eval_frame(mut state, v8l.0, v8r.0, sl, sr_s, sr, tempo_bpm, has_tempo, ppq, tap_index")
+        for pi in 0..np { out.push_str(", p_${pi}") }
+        for bi in 0..nbufs { out.push_str(", buf_off_${bi}, buf_stride_${bi}, buf_cap_${bi}") }
+        for si in 0..nstages { out.push_str(", stage_off_${si}") }
+        for h in hoisted_list { out.push_str(", t_${h.0}") }
+        out.push_str(", mut faults)\n")
+        out.push_str("                        let rb = eval_frame(mut state, v8l.1, v8r.1, sl, sr_s, sr, tempo_bpm, has_tempo, ppq, tap_index")
+        for pi in 0..np { out.push_str(", p_${pi}") }
+        for bi in 0..nbufs { out.push_str(", buf_off_${bi}, buf_stride_${bi}, buf_cap_${bi}") }
+        for si in 0..nstages { out.push_str(", stage_off_${si}") }
+        for h in hoisted_list { out.push_str(", t_${h.0}") }
+        out.push_str(", mut faults)\n")
+        out.push_str("                        o4l[k] = hb_down8(mut state, OS_OFF + 800u64, ra.0, rb.0)\n")
+        out.push_str("                        o4r[k] = hb_down8(mut state, OS_OFF + 4096u64 + 800u64, ra.1, rb.1)\n")
+        out.push_str("                        t4l[k] = hb_down8(mut state, OS_OFF + 1300u64, ra.2, rb.2)\n")
+        out.push_str("                        t4r[k] = hb_down8(mut state, OS_OFF + 4096u64 + 1300u64, ra.3, rb.3)\n")
+        out.push_str("                    }\n")
+        out.push_str("                }\n")
+        out.push_str("                let d0l = hb_down8(mut state, OS_OFF + 720u64, o4l[0u64], o4l[1u64])\n")
+        out.push_str("                let d1l = hb_down8(mut state, OS_OFF + 720u64, o4l[2u64], o4l[3u64])\n")
+        out.push_str("                let d0r = hb_down8(mut state, OS_OFF + 4096u64 + 720u64, o4r[0u64], o4r[1u64])\n")
+        out.push_str("                let d1r = hb_down8(mut state, OS_OFF + 4096u64 + 720u64, o4r[2u64], o4r[3u64])\n")
+        out.push_str("                left[i] = hb_down32(mut state, OS_OFF + 512u64, d0l, d1l).to_f32()\n")
+        out.push_str("                right[i] = hb_down32(mut state, OS_OFF + 4096u64 + 512u64, d0r, d1r).to_f32()\n")
+        out.push_str("                if have_tap {\n")
+        out.push_str("                    let td0l = hb_down8(mut state, OS_OFF + 1220u64, t4l[0u64], t4l[1u64])\n")
+        out.push_str("                    let td1l = hb_down8(mut state, OS_OFF + 1220u64, t4l[2u64], t4l[3u64])\n")
+        out.push_str("                    let td0r = hb_down8(mut state, OS_OFF + 4096u64 + 1220u64, t4r[0u64], t4r[1u64])\n")
+        out.push_str("                    let td1r = hb_down8(mut state, OS_OFF + 4096u64 + 1220u64, t4r[2u64], t4r[3u64])\n")
+        out.push_str("                    tap_l[i] = hb_down32(mut state, OS_OFF + 1024u64, td0l, td1l).to_f32()\n")
+        out.push_str("                    tap_r[i] = hb_down32(mut state, OS_OFF + 4096u64 + 1024u64, td0r, td1r).to_f32()\n")
+        out.push_str("                }\n")
+        out.push_str("            }\n")
+        out.push_str("        }\n")
+    } else {
+        out.push_str("        let res = eval_frame(mut state, il, ir, sl, sr_s, sr, tempo_bpm, has_tempo, ppq, tap_index")
+        for pi in 0..np { out.push_str(", p_${pi}") }
+        for bi in 0..nbufs { out.push_str(", buf_off_${bi}, buf_stride_${bi}, buf_cap_${bi}") }
+        for si in 0..nstages { out.push_str(", stage_off_${si}") }
+        for h in hoisted_list { out.push_str(", t_${h.0}") }
+        out.push_str(", mut faults)\n")
+        out.push_str("        left[i] = res.0.to_f32()\n")
+        out.push_str("        right[i] = res.1.to_f32()\n")
+        out.push_str("        if have_tap { tap_l[i] = res.2.to_f32(); tap_r[i] = res.3.to_f32() }\n")
+    }
+    out.push_str("    }\n")
+
+    for pi in 0..np {
+        out.push_str("    state[PARAM_OFF + ${pi}u64] = p_${pi}\n")
+    }
+    out.push_str("    state[3u64] = state[3u64] + faults.to_f64()\n")
+    out.push_str("    faults\n")
+    out.push_str("}\n")
+
+    std.bytes.Bytes.into_str(move out) ?? ""
+}
+
+// Minimal C++ metadata + staticlib ABI wrapper for host/MUDHost.cpp
+pub fn emit_plugin_hpp(prog: LoweredProgram, total_lat: u64, analysis: [(str, str, str)]) -> str {
+    let out = std.bytes.Bytes.with_capacity(2048)
+    out.push_str("// Generated by MUD (${mud_core.VERSION}) - links against libmud_kernel.a\n")
+    out.push_str("#pragma once\n")
+    out.push_str("#include <array>\n#include <cstddef>\n#include <cstdint>\n#include <vector>\n\n")
+    out.push_str("extern \"C\" {\n")
+    out.push_str("uint64_t mud_kernel_state_len(double rate);\n")
+    out.push_str("int32_t  mud_kernel_latency(double rate);\n")
+    out.push_str("void     mud_kernel_reset(double* state_ptr, size_t state_len, double rate);\n")
+    out.push_str("void     mud_kernel_set_tempo(double* state_ptr, size_t state_len, double bpm, int32_t valid);\n")
+    out.push_str("void     mud_kernel_set_midi(double* state_ptr, size_t state_len, int32_t index, float value);\n")
+    out.push_str("int32_t  mud_kernel_observations(const double* state_ptr, size_t state_len, float* out_ptr, size_t out_len);\n")
+    out.push_str("uint64_t mud_kernel_process(double* state_ptr, size_t state_len, float* l_ptr, size_t l_len, float* r_ptr, size_t r_len, const float* p_ptr, size_t p_len, float* tl_ptr, size_t tl_len, float* tr_ptr, size_t tr_len, int32_t tap_index, const float* sl_ptr, size_t sl_len, const float* sr_ptr, size_t sr_len);\n")
+    out.push_str("}\n\n")
+
+    if prog.midi { out.push_str("#define MUD_MIDI 1\n") }
+    if prog.sidechains > 0 { out.push_str("#define MUD_SIDECHAIN ${prog.sidechains}\n") }
+    if prog.observations.len() > 0 { out.push_str("#define MUD_OBSERVATIONS ${prog.observations.len()}\n") }
+    let _ = analysis
+
+    out.push_str("\nnamespace mud {\n")
+    out.push_str("struct Kernel final {\n")
+    out.push_str("    struct Transport { double ppq = 0.0; bool playing = false; int top = 4; int bottom = 4; double start = 0.0; double end = 0.0; bool looping = false; double bar = 0.0; };\n")
+    out.push_str("    struct MidiOutput { struct Ev { int frame; uint8_t data[3]; }; Ev events[256]{}; int count = 0; bool dropped = false; void begin() noexcept { count = 0; dropped = false; } };\n")
+    out.push_str("    static constexpr int latencySamples = ${total_lat};\n")
+    out.push_str("    static int latencyAt(double rate) noexcept { return mud_kernel_latency(rate); }\n")
+    out.push_str("    static void applyOffline(float*) noexcept {}\n")
+    out.push_str("    std::vector<double> state;\n")
+    out.push_str("    double sampleRate = 48000.0;\n")
+    out.push_str("    uint64_t faults = 0;\n")
+    out.push_str("    MidiOutput* events = nullptr;\n")
+    out.push_str("    Transport transport{};\n")
+    out.push_str("    const float* sideL = nullptr;\n")
+    out.push_str("    const float* sideR = nullptr;\n")
+    out.push_str("    void prepare(double rate) {\n")
+    out.push_str("        sampleRate = rate;\n")
+    out.push_str("        state.assign(static_cast<size_t>(mud_kernel_state_len(rate)), 0.0);\n")
+    out.push_str("        reset();\n")
+    out.push_str("    }\n")
+    out.push_str("    void reset() noexcept {\n")
+    out.push_str("        faults = 0;\n")
+    out.push_str("        if (!state.empty()) mud_kernel_reset(state.data(), state.size(), sampleRate);\n")
+    out.push_str("    }\n")
+    out.push_str("    void setTempo(double bpm, bool valid) noexcept {\n")
+    out.push_str("        if (!state.empty()) mud_kernel_set_tempo(state.data(), state.size(), bpm, valid ? 1 : 0);\n")
+    out.push_str("    }\n")
+    out.push_str("    void setTransport(const Transport& t) noexcept { transport = t; }\n")
+    out.push_str("    Transport position() const noexcept { return transport; }\n")
+    out.push_str("    void setMidi(int index, float val) noexcept {\n")
+    out.push_str("        if (!state.empty()) mud_kernel_set_midi(state.data(), state.size(), index & 255, val);\n")
+    out.push_str("    }\n")
+    out.push_str("    float noteLevel(int) const noexcept { return 0.0f; }\n")
+    out.push_str("    void setSidechain(const float* l, const float* r, int = 0) noexcept { sideL = l; sideR = r; }\n")
+    out.push_str("    float observation(int idx) const noexcept {\n")
+    out.push_str("        float tmp[64]{};\n")
+    out.push_str("        int n = state.empty() ? 0 : mud_kernel_observations(state.data(), state.size(), tmp, 64);\n")
+    out.push_str("        return (idx >= 0 && idx < n) ? tmp[idx] : 0.0f;\n")
+    out.push_str("    }\n")
+    out.push_str("    void process(float* l, float* r, int n, const float* p, float* tl = nullptr, float* tr = nullptr, int tap = -1) noexcept {\n")
+    out.push_str("        if (state.empty() || n <= 0) return;\n")
+    out.push_str("        const size_t nf = static_cast<size_t>(n);\n")
+    out.push_str("        faults += mud_kernel_process(state.data(), state.size(), l, nf, r, nf, p, ${prog.params.len()}, tl, tl ? nf : 0, tr, tr ? nf : 0, tap, sideL, sideL ? nf : 0, sideR, sideR ? nf : 0);\n")
+    out.push_str("    }\n")
+    out.push_str("};\n\n")
+    out.push_str("struct Choice { const char* label; float value; };\n")
+    out.push_str("struct Parameter {\n")
+    out.push_str("    const char* id; const char* label; const char* unit;\n")
+    out.push_str("    float initial; float minimum; float maximum; float step; bool logarithmic; int version;\n")
+    out.push_str("    const Choice* choices; int count;\n")
+    out.push_str("    int index(float v) const noexcept {\n")
+    out.push_str("        int best = 0; float bd = 1e30f;\n")
+    out.push_str("        for (int i = 0; i < count; ++i) { float d = choices[i].value > v ? choices[i].value - v : v - choices[i].value; if (d < bd) { bd = d; best = i; } }\n")
+    out.push_str("        return best;\n")
+    out.push_str("    }\n")
+    out.push_str("};\n")
+    for pi in 0..prog.params.len() {
+        let p = prog.params[pi]
+        if !p.choices.is_empty() {
+            out.push_str("static constexpr Choice choices_${pi}[] = {")
+            for c in p.choices {
+                out.push_str("{${mud_core.json_escape(c.label)}, ${f64_lit(c.value)}f}, ")
+            }
+            out.push_str("};\n")
+        }
+    }
+    out.push_str("static constexpr std::array<Parameter, ${prog.params.len()}> parameters = {{\n")
+    for pi in 0..prog.params.len() {
+        let p = prog.params[pi]
+        let lbl = match p.label { .Some(s) => s, .None => p.id.clone() }
+        let cptr = if p.choices.is_empty() { "nullptr" } else { "choices_${pi}" }
+        out.push_str("    {${mud_core.json_escape(p.id)}, ${mud_core.json_escape(lbl)}, ${mud_core.json_escape(p.ty.label())}, ${f64_lit(p.default_val)}f, ${f64_lit(p.min_val)}f, ${f64_lit(p.max_val)}f, ${f64_lit(p.step)}f, ${if p.logarithmic { "true" } else { "false" }}, ${p.version}, $cptr, ${p.choices.len()}},\n")
+    }
+    out.push_str("}};\n")
+    out.push_str("static constexpr double tailSeconds = ${mud_core.format_f64(prog.tail_seconds, 6)};\n")
+    out.push_str("struct Program { const char* name; std::array<float, ${prog.params.len()}> values; };\n")
+    out.push_str("static constexpr Program programs[] = {{\"Default\", {")
+    for pi in 0..prog.params.len() {
+        if pi > 0 { out.push_str(", ") }
+        out.push_str("${f64_lit(prog.params[pi].default_val)}f")
+    }
+    out.push_str("}}};\n")
+    out.push_str("} // namespace mud\n")
+
+    std.bytes.Bytes.into_str(move out) ?? ""
+}

@@ -1,0 +1,12 @@
+[
+  {
+    "name": "silence when no notes held, audible triad during MIDI note-on",
+    "signal": "silence", "rate": 48000, "seconds": 0.8,
+    "at": ["0.1:@note60=110", "0.1:@note64=100", "0.1:@note67=95", "0.4:@note60=0", "0.4:@note64=0", "0.4:@note67=0"],
+    "expect": {"faults": [0, 0]},
+    "windows": [
+      {"start": 0.0, "end": 0.09, "expect": {"peak": [0, 0]}},
+      {"start": 0.15, "end": 0.35, "expect": {"rms_dbfs": [-24, -4]}}
+    ]
+  }
+]

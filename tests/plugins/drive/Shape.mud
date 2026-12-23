@@ -1,6 +1,6 @@
-param drive "Drive": dB = 12dB in 0dB..36dB smooth 10ms;
+param drive = 12dB in 0dB..36dB
 
-process {
-    observe wet = tanh(input * gain(drive));
-    output = wet * 0.5;
+fn process(x) {
+    let wet = tap("wet", tanh(x * gain(drive)))
+    wet * 0.5
 }

@@ -1,0 +1,14 @@
+Package {
+    name: "mud"
+    deps: [
+        Dep { name: "mud_core" }
+        Dep { name: "mud_compiler" }
+        Dep { name: "mud_runtime", allow_ffi: true }
+        Dep { name: "mud_lab", allow_ffi: true }
+        Dep { name: "mud_plots" }
+        Dep { name: "mud_view" }
+        Dep { name: "mud_host", allow_ffi: true }
+        Dep { name: "mud_lsp" }
+    ]
+    ffi: Ffi { symbols: ["mud_dl_*"] }
+}

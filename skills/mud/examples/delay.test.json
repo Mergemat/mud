@@ -1,0 +1,12 @@
+[
+  {
+    "name": "first impulse reflection arrives at 250ms on left channel",
+    "signal": "impulse", "amp": 0.5, "rate": 48000, "seconds": 0.6,
+    "set": ["time=250", "sync=Off", "feedback=0", "tone=18000", "mix=1"],
+    "expect": {"faults": [0, 0]},
+    "windows": [
+      {"start": 0.0, "end": 0.24, "expect": {"peak": [0, 0]}},
+      {"start": 0.245, "end": 0.27, "expect": {"peak": [0.25, 0.52]}}
+    ]
+  }
+]

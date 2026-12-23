@@ -1,0 +1,27 @@
+namespace mud_view
+
+test "translate WGSL shader to WebGPU, Metal MSL 2.3 and SPIR-V" {
+    let src = "fn mud(uv: vec2f) -> vec4f { return vec4f(uv, u.params[0] + u.output[u32(uv.x * 2048.)], 1.); }"
+    let sh = compile_wgsl("ok.wgsl", src, 1u32, 1u32, false)?
+    assert sh.spirv_hex.starts_with("0723020300010000")
+    assert sh.metal.starts_with(MSL_HEADER)
+    assert sh.metal.contains("[[buffer(0)]]")
+    assert sh.metal.contains("float4 mud(")
+    assert sh.web.contains("@fragment fn mudFragment")
+}
+
+test "translate real Crystal.wgsl and Orbit/Prism views" {
+    provide { std.sys.Host } {
+        let crystal = std.sys.Fs.read_text("tests/plugins/prism/Crystal.wgsl")?
+        let sh = compile_wgsl("tests/plugins/prism/Crystal.wgsl", crystal, 2u32, 1u32, false)?
+        assert sh.metal.contains("float2x2 rotation(float angle)")
+        assert sh.metal.contains("fragment float4 mudFragment")
+        assert sh.spirv_hex.starts_with("0723020300010000")
+
+        let orbit = mud_compiler.compile_file("tests/plugins/Orbit.mud")?
+        let v = compile_view(orbit)?
+        assert v.width == 760 && v.height == 390
+        assert v.html.contains("Orbit")
+        assert v.dts.contains("drive: number")
+    }
+}

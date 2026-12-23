@@ -1,0 +1,22 @@
+[
+  {
+    "name": "quiet signal below threshold passes at unity",
+    "signal": "sine", "freq": 1000, "amp": 0.03162, "rate": 48000, "seconds": 0.5,
+    "set": ["threshold=-18", "ratio=4", "mix=1"],
+    "expect": {"faults": [0, 0]},
+    "windows": [
+      {"start": 0.25, "end": 0.45, "bands": [{"hz": [900, 1100], "gain_db": [-0.15, 0.15]}]}
+    ]
+  },
+  {
+    "name": "loud signal compresses and returns to dry when mix drops to 0",
+    "signal": "sine", "freq": 1000, "amp": 0.5, "rate": 48000, "seconds": 1.0,
+    "set": ["threshold=-18", "ratio=4", "mix=1"],
+    "at": ["0.5:mix=0"],
+    "expect": {"faults": [0, 0]},
+    "windows": [
+      {"start": 0.2, "end": 0.45, "bands": [{"hz": [900, 1100], "gain_db": [-10.0, -5.0]}]},
+      {"start": 0.7, "end": 0.95, "bands": [{"hz": [900, 1100], "gain_db": [-0.05, 0.05]}]}
+    ]
+  }
+]

@@ -1,0 +1,71 @@
+namespace mud_core
+
+test "plugin code validation and generation" {
+    assert is_valid_plugin_code("Qdrv")
+    assert is_valid_plugin_code("Wprx")
+    assert !is_valid_plugin_code("qdrv")
+    assert !is_valid_plugin_code("Ab1")
+    assert !is_valid_plugin_code("Ab123")
+    let c = generate_plugin_code(42)
+    assert is_valid_plugin_code(c)
+}
+
+test "mud.toml parsing" {
+    let cfg = parse_mud_toml("name = \"Glow\"\nversion = \"1.2.3\"\nvendor = \"Acme\"\nkind = \"instrument\"\n")?
+    assert cfg.name == "Glow"
+    assert cfg.version == "1.2.3"
+    assert cfg.vendor == "Acme"
+    assert cfg.kind == .Instrument
+}
+
+test "wav f32 and pcm16 round-trip" {
+    let a = generate_signal("sine", 0.05, 48000, 1000.0, 0.5f32, 1)?
+    let f32_bytes = encode_wav_f32(a)
+    let b = decode_wav(f32_bytes)?
+    assert b.rate == 48000
+    assert b.frames() == a.frames()
+    for i in 0..b.frames() {
+        assert std.f32.abs(a.left[i] - b.left[i]) < 1.0e-6f32
+        assert std.f32.abs(a.right[i] - b.right[i]) < 1.0e-6f32
+    }
+    let pcm_bytes = encode_wav_pcm16(a)
+    let c = decode_wav(pcm_bytes)?
+    assert c.frames() == a.frames()
+    assert std.f32.abs(a.left[12] - c.left[12]) < 1.0e-3f32
+}
+
+test "fft forward and inverse round-trip" {
+    let plan = FftPlan.new(256)?
+    let re: Vec<f64> = []
+    let im: Vec<f64> = []
+    for i in 0..256u64 {
+        re.push(std.f64.sin(std.f64.TAU * 7.0 * i.to_f64() / 256.0))
+        im.push(0.0)
+    }
+    plan.transform(mut re, mut im, false)
+    // Peak should be at bin 7 with magnitude 128
+    let mag7 = std.f64.hypot(re[7], im[7])
+    assert std.f64.abs(mag7 - 128.0) < 1.0e-9
+    plan.transform(mut re, mut im, true)
+    assert std.f64.abs(re[13] - std.f64.sin(std.f64.TAU * 7.0 * 13.0 / 256.0)) < 1.0e-9
+}
+
+test "bs1770 loudness on 1khz sine" {
+    // 0.1 linear peak = -20 dBFS peak, -23.01 dBFS RMS per channel; stereo K-weighted ~ -20.0 LUFS
+    let a = generate_signal("sine", 1.0, 48000, 1000.0, 0.1f32, 1)?
+    let m = measure_loudness(a.left, a.right, a.rate)
+    assert m.lufs > -21.0 && m.lufs < -19.0
+    assert std.f64.abs(m.peak_dbfs - (-20.0)) < 0.05
+    assert m.clipped_samples == 0
+    assert m.correlation > 0.999
+}
+
+test "midi smf encoding" {
+    let evs: Vec<MidiEvent> = [
+        MidiEvent { frame: 0, status: 0x90u8, data1: 60u8, data2: 100u8 },
+        MidiEvent { frame: 24000, status: 0x80u8, data1: 60u8, data2: 0u8 },
+    ]
+    let smf = encode_smf(evs, 48000, 120.0)
+    assert smf.len() > 22
+    assert smf[0] == 'M' && smf[1] == 'T' && smf[2] == 'h' && smf[3] == 'd'
+}

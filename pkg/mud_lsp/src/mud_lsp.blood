@@ -1,0 +1,171 @@
+namespace mud_lsp
+
+// Compact LSP (Content-Length framed) and newline JSON-RPC 2.0 server for MUD.
+
+pub fn frame_message(body: str) -> str {
+    "Content-Length: ${body.len()}\r\n\r\n$body"
+}
+
+fn diagnostics_notification(uri: str, src: str) -> str needs { std.sys.Fs } {
+    let diag_json = try {
+        let _ = mud_compiler.compile_str(src)?
+        "[]"
+    } catch {
+        mud_core.MudError { code, message, line, column, end_column, hint, .. } => {
+            let l0 = if line > 0 { line - 1 } else { 0u64 }
+            let c0 = if column > 0 { column - 1 } else { 0u64 }
+            let c1 = if end_column > column { end_column - 1 } else { c0 + 1 }
+            let full_msg = if hint.is_empty() { message } else { "$message\nhint: $hint" }
+            "[{\"range\":{\"start\":{\"line\":$l0,\"character\":$c0},\"end\":{\"line\":$l0,\"character\":$c1}},\"severity\":1,\"code\":${mud_core.json_escape(code)},\"source\":\"mud\",\"message\":${mud_core.json_escape(full_msg)}}]"
+        }
+    }
+    "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":${mud_core.json_escape(uri)},\"diagnostics\":$diag_json}}"
+}
+
+fn completion_items_json() -> str {
+    "[{\"label\":\"plugin\",\"kind\":14},{\"label\":\"param\",\"kind\":14},{\"label\":\"params\",\"kind\":14},{\"label\":\"state\",\"kind\":14},{\"label\":\"fn\",\"kind\":14},{\"label\":\"let\",\"kind\":14},{\"label\":\"if\",\"kind\":14},{\"label\":\"else\",\"kind\":14},{\"label\":\"use\",\"kind\":14},{\"label\":\"@spectral\",\"kind\":14},{\"label\":\"oversample\",\"kind\":14},{\"label\":\"ctx.rate\",\"kind\":6},{\"label\":\"ctx.bpm\",\"kind\":6},{\"label\":\"ctx.beat\",\"kind\":6},{\"label\":\"ctx.has_tempo\",\"kind\":6},{\"label\":\"ctx.channel\",\"kind\":6},{\"label\":\"bin.freq\",\"kind\":6},{\"label\":\"bin.mag\",\"kind\":6},{\"label\":\"bin.other_mag\",\"kind\":6},{\"label\":\"midi.note\",\"kind\":2},{\"label\":\"midi.cc\",\"kind\":2},{\"label\":\"delay\",\"kind\":3},{\"label\":\"phasor\",\"kind\":3},{\"label\":\"model\",\"kind\":3},{\"label\":\"impulse\",\"kind\":3},{\"label\":\"tap\",\"kind\":3},{\"label\":\"bell\",\"kind\":3},{\"label\":\"complex\",\"kind\":3},{\"label\":\"gain\",\"kind\":3},{\"label\":\"db\",\"kind\":3},{\"label\":\"lerp\",\"kind\":3},{\"label\":\"clamp\",\"kind\":3},{\"label\":\"select\",\"kind\":3},{\"label\":\"tanh\",\"kind\":3},{\"label\":\"sin\",\"kind\":3},{\"label\":\"cos\",\"kind\":3},{\"label\":\"exp\",\"kind\":3},{\"label\":\"sqrt\",\"kind\":3},{\"label\":\"abs\",\"kind\":3}]"
+}
+
+pub fn handle_lsp_message(
+    msg: str,
+    mut docs: Map<str, str>,
+) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let cur = std.json.Cursor.new(msg)
+    let method = cur.str_or("method", "") ?? ""
+    let has_id = (cur.opt_field("id") ?? .None).is_some()
+    let id_raw = if has_id {
+        let ic = try { cur.field("id")? } catch { std.json.Bad { .. } => return out }
+        let raw_b = ic.raw() ?? []
+        std.text.from_utf8_lossy(raw_b)
+    } else {
+        "null"
+    }
+
+    if method == "initialize" {
+        out.push("{\"jsonrpc\":\"2.0\",\"id\":$id_raw,\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"documentSymbolProvider\":true,\"hoverProvider\":true},\"serverInfo\":{\"name\":\"mud-lsp\",\"version\":${mud_core.json_escape(mud_core.VERSION)}}}}")
+    } else if method == "shutdown" {
+        out.push("{\"jsonrpc\":\"2.0\",\"id\":$id_raw,\"result\":null}")
+    } else if method == "textDocument/didOpen" {
+        if (cur.opt_field("params") ?? .None) is .Some(pc) {
+            if (pc.opt_field("textDocument") ?? .None) is .Some(td) {
+                let uri = td.str_or("uri", "") ?? ""
+                let text = td.str_or("text", "") ?? ""
+                docs.insert(uri.clone(), text.clone())
+                out.push(diagnostics_notification(uri, text))
+            }
+        }
+    } else if method == "textDocument/didChange" {
+        if (cur.opt_field("params") ?? .None) is .Some(pc) {
+            let uri = if (pc.opt_field("textDocument") ?? .None) is .Some(td) { td.str_or("uri", "") ?? "" } else { "" }
+            if (pc.opt_field("contentChanges") ?? .None) is .Some(cc) {
+                let first = cc.next_elem() ?? .None
+                if first is .Some(ch) {
+                    let text = ch.str_or("text", "") ?? ""
+                    docs.insert(uri.clone(), text.clone())
+                    out.push(diagnostics_notification(uri, text))
+                }
+            }
+        }
+    } else if method == "textDocument/completion" {
+        out.push("{\"jsonrpc\":\"2.0\",\"id\":$id_raw,\"result\":${completion_items_json()}}")
+    } else if method == "textDocument/hover" {
+        out.push("{\"jsonrpc\":\"2.0\",\"id\":$id_raw,\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"MUD Audio DSP (${mud_core.VERSION})\"}}}")
+    } else if method == "textDocument/documentSymbol" {
+        let syms_json = std.bytes.Bytes.new()
+        syms_json.push_byte('[')
+        if (cur.opt_field("params") ?? .None) is .Some(pc) {
+            let uri = if (pc.opt_field("textDocument") ?? .None) is .Some(td) { td.str_or("uri", "") ?? "" } else { "" }
+            if docs.lookup(uri) is .Some(src) {
+                let compiled: Option<mud_compiler.Compiled> = try {
+                    .Some(mud_compiler.compile_str(src)?)
+                } catch {
+                    mud_core.MudError { .. } => .None
+                }
+                if compiled is .Some(c) {
+                    for i in 0..c.symbols.len() {
+                        if i > 0 { syms_json.push_byte(',') }
+                        let s = c.symbols[i]
+                        let l0 = if s.line > 0 { s.line - 1 } else { 0u64 }
+                        syms_json.push_str("{\"name\":${mud_core.json_escape(s.name)},\"kind\":12,\"range\":{\"start\":{\"line\":$l0,\"character\":0},\"end\":{\"line\":$l0,\"character\":1}},\"selectionRange\":{\"start\":{\"line\":$l0,\"character\":0},\"end\":{\"line\":$l0,\"character\":1}}}")
+                    }
+                }
+            }
+        }
+        syms_json.push_byte(']')
+        let body = std.bytes.Bytes.into_str(move syms_json) ?? "[]"
+        out.push("{\"jsonrpc\":\"2.0\",\"id\":$id_raw,\"result\":$body}")
+    } else if has_id {
+        out.push("{\"jsonrpc\":\"2.0\",\"id\":$id_raw,\"result\":null}")
+    }
+    out
+}
+
+pub fn run_lsp_stdio() needs { std.sys.Fs, std.sys.Stdio } {
+    let docs: Map<str, str> = Map.new()
+    let buf = std.bytes.Bytes.new()
+    loop {
+        let got = std.sys.Stdio.read_in(mut buf) ?? 0u64
+        if got == 0u64 && buf.is_empty() { break }
+        // Process all complete Content-Length framed messages in buf
+        loop {
+            let raw = buf.view_of()
+            let sep = std.bytes.find(raw, 0, raw.len(), "\r\n\r\n")
+            if sep == raw.len() { break }
+            let hdr_str = std.text.from_utf8_lossy(raw[0..sep])
+            let clen: u64 = 0
+            for line in hdr_str.lines() {
+                if line.starts_with("Content-Length:") || line.starts_with("content-length:") {
+                    let v = line[15..line.len()].trim()
+                    clen = std.num.parse_u64(v) ?? 0u64
+                }
+            }
+            let body_start = sep + 4
+            if raw.len() < body_start + clen { break }
+            let msg = std.text.from_utf8_lossy(raw[body_start..(body_start + clen)])
+            buf.consume(body_start + clen)
+            if msg.contains("\"method\":\"exit\"") || msg.contains("\"method\": \"exit\"") {
+                return
+            }
+            let replies = handle_lsp_message(msg, mut docs)
+            for rep in replies {
+                let framed = frame_message(rep)
+                std.sys.Stdio.write_out(framed) ?? ()
+            }
+        }
+        if got == 0u64 { break }
+    }
+}
+
+pub fn handle_rpc_line(line: str) -> str needs { std.sys.Fs } {
+    let cur = std.json.Cursor.new(line)
+    let method = cur.str_or("method", "") ?? ""
+    let id_raw = if (cur.opt_field("id") ?? .None) is .Some(ic) {
+        std.text.from_utf8_lossy(ic.raw() ?? [])
+    } else {
+        "null"
+    }
+    if method == "check" || method == "explain" {
+        let file = if (cur.opt_field("params") ?? .None) is .Some(pc) { pc.str_or("file", "") ?? "" } else { "" }
+        let res = try {
+            let c = mud_compiler.compile_file(file)?
+            "{\"jsonrpc\":\"2.0\",\"id\":$id_raw,\"result\":${mud_compiler.explain_json(c)}}"
+        } catch {
+            e => "{\"jsonrpc\":\"2.0\",\"id\":$id_raw,\"error\":{\"code\":-32000,\"message\":${mud_core.json_escape(e.format())}}}"
+        }
+        return res
+    }
+    "{\"jsonrpc\":\"2.0\",\"id\":$id_raw,\"error\":{\"code\":-32601,\"message\":\"unknown method\"}}"
+}
+
+pub fn run_serve_stdio() needs { std.sys.Fs, std.sys.Stdio } {
+    let buf = std.bytes.Bytes.new()
+    while (std.sys.Stdio.read_in(mut buf) ?? 0u64) > 0u64 {}
+    let text = std.text.from_utf8_lossy(buf.view_of())
+    for line in text.lines() {
+        let t = line.trim()
+        if t.is_empty() { continue }
+        let rep = handle_rpc_line(t)
+        std.sys.Stdio.write_out("$rep\n") ?? ()
+    }
+}

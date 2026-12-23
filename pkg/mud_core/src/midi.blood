@@ -1,0 +1,76 @@
+namespace mud_core
+
+// Standard MIDI File (SMF Format 0) encoder for outgoing plugin MIDI events.
+
+@derive(Copy)
+pub struct MidiEvent {
+    pub frame: u64
+    pub status: u8
+    pub data1: u8
+    pub data2: u8
+}
+
+fn push_vlq(mut out: std.bytes.Bytes, v: u64) {
+    let val = v
+    let buf: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8]
+    let count: u64 = 1
+    buf[0] = (val & 0x7fu64).to_u8()
+    val = val >> 7
+    while val > 0 && count < 5 {
+        buf[count] = ((val & 0x7fu64) | 0x80u64).to_u8()
+        val = val >> 7
+        count += 1
+    }
+    let i = count
+    while i > 0 {
+        i -= 1
+        out.push_byte(buf[i])
+    }
+}
+
+pub fn encode_smf(events: [MidiEvent], rate: u32, bpm: f64) -> Vec<u8> {
+    let tempo_bpm = if bpm > 0.0 { bpm } else { 120.0 }
+    let tpqn: u16 = 480u16
+    let us_per_quarter = std.f64.round(60000000.0 / tempo_bpm).to_u32()
+    let ticks_per_frame = (tpqn.to_f64() * tempo_bpm) / (60.0 * rate.to_f64())
+
+    let track = std.bytes.Bytes.with_capacity(events.len() * 6 + 32)
+    // Set Tempo meta-event (FF 51 03 tt tt tt)
+    push_vlq(mut track, 0)
+    track.push_byte(0xffu8)
+    track.push_byte(0x51u8)
+    track.push_byte(0x03u8)
+    track.push_byte(((us_per_quarter >> 16) & 0xffu32).to_u8())
+    track.push_byte(((us_per_quarter >> 8) & 0xffu32).to_u8())
+    track.push_byte((us_per_quarter & 0xffu32).to_u8())
+
+    let last_tick: u64 = 0
+    for ev in events {
+        let tick = std.f64.round(ev.frame.to_f64() * ticks_per_frame).to_u64()
+        let delta = if tick > last_tick { tick - last_tick } else { 0u64 }
+        last_tick = if tick > last_tick { tick } else { last_tick }
+        push_vlq(mut track, delta)
+        track.push_byte(ev.status)
+        track.push_byte(ev.data1 & 0x7fu8)
+        let kind = ev.status & 0xf0u8
+        if kind != 0xc0u8 && kind != 0xd0u8 {
+            track.push_byte(ev.data2 & 0x7fu8)
+        }
+    }
+    // End of track (FF 2F 00)
+    push_vlq(mut track, 0)
+    track.push_byte(0xffu8)
+    track.push_byte(0x2fu8)
+    track.push_byte(0x00u8)
+
+    let out = std.bytes.Bytes.with_capacity(14 + 8 + track.len())
+    out.push_str("MThd")
+    out.push_u32_be(6u32)
+    out.push_u16_be(0u16)
+    out.push_u16_be(1u16)
+    out.push_u16_be(tpqn)
+    out.push_str("MTrk")
+    out.push_u32_be(track.len().to_u32())
+    out.push_bytes(track.view_of())
+    std.bytes.Bytes.into_vec(move out)
+}

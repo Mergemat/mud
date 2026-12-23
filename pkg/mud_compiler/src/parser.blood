@@ -1,0 +1,975 @@
+namespace mud_compiler
+
+// Clean 6-keyword MUD parser:
+//   plugin, param (or params {}), state (or state {}), fn (and @spectral fn), let, if/else, use.
+// Newline-delimited (semicolons optional), inferred units, explicit function I/O, tail returns.
+
+struct Parser {
+    file: str
+    src: str
+    tokens: Vec<Token>
+    pos: u64
+}
+
+fn Parser.peek(p: Parser) -> view Token {
+    if p.pos < p.tokens.len() { p.tokens[p.pos] } else { p.tokens[p.tokens.len() - 1] }
+}
+
+fn Parser.prev(p: Parser) -> view Token {
+    if p.pos > 0 { p.tokens[p.pos - 1] } else { p.tokens[0] }
+}
+
+fn Parser.peek_kind(p: Parser) -> TokKind {
+    p.peek().kind
+}
+
+fn Parser.peek_text(p: Parser) -> view str {
+    p.peek().text
+}
+
+fn Parser.peek_line(p: Parser) -> u64 {
+    p.peek().span.line
+}
+
+fn Parser.same_line(p: Parser) -> bool {
+    p.pos > 0 && p.peek().span.line == p.prev().span.line
+}
+
+fn Parser.peek_display(p: Parser) -> str {
+    if p.peek_kind() == .Eof { "end of file" } else { "'${p.peek_text()}'" }
+}
+
+fn Parser.peek_ahead_kind(p: Parser, offset: u64) -> TokKind {
+    let idx = p.pos + offset
+    if idx < p.tokens.len() { p.tokens[idx].kind } else { .Eof }
+}
+
+fn Parser.advance(mut p: Parser) -> Token {
+    let idx = if p.pos < p.tokens.len() { p.pos } else { p.tokens.len() - 1 }
+    if p.pos + 1 < p.tokens.len() { p.pos += 1 }
+    p.tokens[idx].clone()
+}
+
+fn Parser.skip_semis(mut p: Parser) {
+    while p.peek_kind() == .Semi { let _ = p.advance() }
+}
+
+fn Parser.err_hint(p: Parser, code: str, msg: str, hint: str) -> mud_core.MudError {
+    let tok = p.peek()
+    let sp = tok.span
+    let slen = if sp.end > sp.start { sp.end - sp.start } else { 1u64 }
+    mud_core.err_diag("parse", code, msg, p.file, sp.line, sp.column, slen, p.src, hint)
+}
+
+fn Parser.err_at(p: Parser, code: str, msg: str, sp: mud_core.Span, hint: str) -> mud_core.MudError {
+    let slen = if sp.end > sp.start { sp.end - sp.start } else { 1u64 }
+    mud_core.err_diag("parse", code, msg, p.file, sp.line, sp.column, slen, p.src, hint)
+}
+
+fn Parser.expect(mut p: Parser, kind: TokKind, what: str) -> Token fails { mud_core.MudError } {
+    if p.peek_kind() == kind {
+        p.advance()
+    } else {
+        let hint = if kind == .RBrace { "check for a missing '}' closing this block" }
+            else if kind == .RParen { "check for a missing ')' closing this group or call" }
+            else if kind == .Colon { "config fields use `key: value`" }
+            else { "" }
+        fail p.err_hint("PARSE", "expected $what, found ${p.peek_display()}", hint)
+    }
+}
+
+fn Parser.expect_kw(mut p: Parser, kw: str) -> Token fails { mud_core.MudError } {
+    if p.peek_kind() == .Ident && p.peek_text() == kw {
+        p.advance()
+    } else {
+        fail p.err_hint("PARSE", "expected '$kw', found ${p.peek_display()}", "")
+    }
+}
+
+fn Parser.eat_kw(mut p: Parser, kw: str) -> bool {
+    if p.peek_kind() == .Ident && p.peek_text() == kw {
+        let _ = p.advance()
+        true
+    } else {
+        false
+    }
+}
+
+fn Parser.expect_ident(mut p: Parser) -> NameSpan fails { mud_core.MudError } {
+    let tok = p.expect(.Ident, "identifier")?
+    NameSpan { text: move tok.text, file: p.file.clone(), span: tok.span }
+}
+
+fn Parser.parse_signed_lit(mut p: Parser) -> LiteralVal fails { mud_core.MudError } {
+    let neg = if p.peek_kind() == .Minus {
+        let _ = p.advance()
+        true
+    } else {
+        false
+    }
+    if p.peek_kind() == .Ident && (p.peek_text() == "true" || p.peek_text() == "false") {
+        if neg { fail p.err_hint("PARSE", "cannot negate boolean literal", "use `!flag` for negation") }
+        let tok = p.advance()
+        return LiteralVal { value: if tok.text == "true" { 1.0 } else { 0.0 }, ty: .Bool }
+    }
+    let tok = p.expect(.Number, "number")?
+    let v = if neg { -tok.num_val } else { tok.num_val }
+    LiteralVal { value: v, ty: tok.num_ty }
+}
+
+fn resolve_rel(base_file: str, rel: str) -> str {
+    if rel.starts_with("/") || rel.starts_with("mud:") { return rel.clone() }
+    let parent = try { std.path.parent(base_file)? } catch { NotFound => "." }
+    if parent == "." || parent.is_empty() {
+        rel.clone()
+    } else {
+        std.path.normalize(std.path.join(parent, rel))
+    }
+}
+
+fn title_case_id(id: str) -> str {
+    let b: [u8] = id
+    if b.is_empty() { return id.clone() }
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    let cap_next = true
+    for i in 0..b.len() {
+        let c = b[i]
+        if c == '_' {
+            out.push_byte(' ')
+            cap_next = true
+        } else if cap_next && c >= 'a' && c <= 'z' {
+            out.push_byte(c - 32u8)
+            cap_next = false
+        } else {
+            out.push_byte(c)
+            cap_next = false
+        }
+    }
+    std.bytes.Bytes.into_str(move out) ?? id.clone()
+}
+
+fn unify_param_unit(
+    p: Parser,
+    param_id: str,
+    def_lit: LiteralVal,
+    min_lit: LiteralVal,
+    max_lit: LiteralVal,
+    sp: mud_core.Span,
+) -> MudType fails { mud_core.MudError } {
+    let ty = if def_lit.ty != .Float { def_lit.ty }
+        else if min_lit.ty != .Float { min_lit.ty }
+        else { max_lit.ty }
+    // Every non-Float literal must agree with the inferred unit
+    if def_lit.ty != .Float && def_lit.ty != ty {
+        fail p.err_at("UNIT", "param '$param_id' default has unit ${def_lit.ty.label()}, expected ${ty.label()}", sp, "use matching units for default, min, and max")
+    }
+    if min_lit.ty != .Float && min_lit.ty != ty {
+        fail p.err_at("UNIT", "param '$param_id' min has unit ${min_lit.ty.label()}, expected ${ty.label()}", sp, "use matching units for default, min, and max")
+    }
+    if max_lit.ty != .Float && max_lit.ty != ty {
+        fail p.err_at("UNIT", "param '$param_id' max has unit ${max_lit.ty.label()}, expected ${ty.label()}", sp, "use matching units for default, min, and max")
+    }
+    ty
+}
+
+// Parse one parameter entry:
+//   id = true|false [{ label: "..." }]
+//   id = Def { A: 1, B: 2 } [{ label: "..." }]
+//   id = 12dB in 0dB..30dB [{ smooth: 10ms, log: true, step: 0.1, label: "...", version: 1 }]
+fn Parser.parse_param_entry(mut p: Parser) -> Param fails { mud_core.MudError } {
+    let name = p.expect_ident()?
+    let _ = p.expect(.Eq, "'='")?
+
+    let label: Option<str> = .None
+    let smooth_ms: f32 = 10.0f32
+    let smooth_explicit = false
+    let logarithmic = false
+    let step: f32 = 0.0f32
+    let version: u32 = 1u32
+
+    // Choice param: `id = DefName { A: 1, B: 2 }`
+    if p.peek_kind() == .Ident && p.peek_text() != "true" && p.peek_text() != "false" {
+        let def_name = p.expect_ident()?
+        let open = p.expect(.LBrace, "'{'")?
+        let choices: Vec<Choice> = []
+        let def_val: f32 = 0.0f32
+        let found_def = false
+        while p.peek_kind() != .RBrace && p.peek_kind() != .Eof {
+            let cname = p.expect_ident()?
+            let _ = p.expect(.Colon, "':'")?
+            let lit = p.parse_signed_lit()?
+            if cname.text == def_name.text {
+                def_val = lit.value.to_f32()
+                found_def = true
+            }
+            choices.push(Choice { label: cname.text, value: lit.value.to_f32() })
+            if p.peek_kind() == .Comma { let _ = p.advance() }
+        }
+        if p.peek_kind() != .RBrace {
+            fail p.err_at("UNCLOSED_DELIMITER", "unclosed '{' in choice param '${name.text}'", open.span, "close choices with '}'")
+        }
+        let _ = p.advance()
+        if choices.len() < 2 || choices.len() > 64 {
+            fail p.err_at("CHOICE", "choice param '${name.text}' needs 2..64 options", name.span, "provide at least 2 options: { Off: 0, On: 1 }")
+        }
+        if !found_def {
+            fail p.err_at("CHOICE", "default choice '${def_name.text}' not found in options", def_name.span, "match one of the option names inside { ... }")
+        }
+        // Optional metadata block `{ label: "...", version: 1 }` on same line
+        if p.peek_kind() == .LBrace && p.same_line() {
+            let meta = p.parse_param_meta(name.text)?
+            if meta.0 is .Some(l) { label = .Some(l) }
+            if meta.4 > 0u32 { version = meta.4 }
+        }
+        p.skip_semis()
+        let min_v = choices[0].value
+        let max_v = choices[choices.len() - 1].value
+        return Param {
+            id: name.text.clone(),
+            label: match label { .Some(s) => .Some(s), .None => .Some(title_case_id(name.text)) },
+            ty: .Float,
+            default_val: def_val,
+            min_val: min_v,
+            max_val: max_v,
+            smooth_ms: 0.0f32,
+            version,
+            choices,
+            file: p.file.clone(),
+            line: name.span.line,
+            column: name.span.column,
+        }
+    }
+
+    // Bool param: `id = true|false`
+    if p.peek_kind() == .Ident && (p.peek_text() == "true" || p.peek_text() == "false") {
+        let bt = p.advance()
+        let dv = if bt.text == "true" { 1.0f32 } else { 0.0f32 }
+        if p.peek_kind() == .LBrace && p.same_line() {
+            let meta = p.parse_param_meta(name.text)?
+            if meta.0 is .Some(l) { label = .Some(l) }
+            if meta.4 > 0u32 { version = meta.4 }
+        }
+        p.skip_semis()
+        return Param {
+            id: name.text.clone(),
+            label: match label { .Some(s) => .Some(s), .None => .Some(title_case_id(name.text)) },
+            ty: .Bool,
+            default_val: dv,
+            min_val: 0.0f32,
+            max_val: 1.0f32,
+            smooth_ms: 0.0f32,
+            step: 1.0f32,
+            version,
+            choices: [],
+            file: p.file.clone(),
+            line: name.span.line,
+            column: name.span.column,
+        }
+    }
+
+    // Continuous numeric param: `id = DEF in MIN..MAX [{ smooth: 10ms, log: true, label: "...", step: N }]`
+    let def_sp = p.peek().span
+    let def_lit = p.parse_signed_lit()?
+    let _ = p.expect_kw("in")?
+    let min_sp = p.peek().span
+    let min_lit = p.parse_signed_lit()?
+    let _ = p.expect(.DotDot, "'..'")?
+    let max_lit = p.parse_signed_lit()?
+
+    let ty = unify_param_unit(p, name.text, def_lit, min_lit, max_lit, def_sp)?
+    if min_lit.value >= max_lit.value {
+        fail p.err_at("RANGE", "param '${name.text}' min (${min_lit.value}) must be less than max (${max_lit.value})", min_sp, "widen or swap the min..max bounds")
+    }
+    if def_lit.value < min_lit.value || def_lit.value > max_lit.value {
+        fail p.err_at("RANGE", "param '${name.text}' default (${def_lit.value}) is outside ${min_lit.value}..${max_lit.value}", def_sp, "set the default inside min..max")
+    }
+
+    if p.peek_kind() == .LBrace && p.same_line() {
+        let meta = p.parse_param_meta(name.text)?
+        if meta.0 is .Some(l) { label = .Some(l) }
+        if meta.1 is .Some(sm) { smooth_ms = sm; smooth_explicit = true }
+        logarithmic = meta.2
+        step = meta.3
+        if meta.4 > 0u32 { version = meta.4 }
+    }
+    let _ = smooth_explicit
+    p.skip_semis()
+
+    Param {
+        id: name.text.clone(),
+        label: match label { .Some(s) => .Some(s), .None => .Some(title_case_id(name.text)) },
+        ty,
+        default_val: def_lit.value.to_f32(),
+        min_val: min_lit.value.to_f32(),
+        max_val: max_lit.value.to_f32(),
+        smooth_ms,
+        logarithmic,
+        step,
+        version,
+        choices: [],
+        file: p.file.clone(),
+        line: name.span.line,
+        column: name.span.column,
+    }
+}
+
+// Parse `{ smooth: 15ms, log: true, step: 0.5, label: "Cutoff", version: 2 }`
+fn Parser.parse_param_meta(mut p: Parser, param_id: str) -> (Option<str>, Option<f32>, bool, f32, u32) fails { mud_core.MudError } {
+    let open = p.expect(.LBrace, "'{'")?
+    let label: Option<str> = .None
+    let smooth: Option<f32> = .None
+    let is_log = false
+    let step: f32 = 0.0f32
+    let version: u32 = 0u32
+
+    while p.peek_kind() != .RBrace && p.peek_kind() != .Eof {
+        let k = p.expect_ident()?
+        let _ = p.expect(.Colon, "':'")?
+        if k.text == "label" {
+            let st = p.expect(.Str, "string label")?
+            label = .Some(st.text)
+        } else if k.text == "smooth" {
+            let sp = p.peek().span
+            let lit = p.parse_signed_lit()?
+            if lit.ty != .Ms && lit.value != 0.0 {
+                fail p.err_at("UNIT", "param '$param_id' smooth must be ms/s (e.g. 10ms or 0ms)", sp, "write `smooth: 10ms` or `smooth: 0ms`")
+            }
+            if lit.value < 0.0 {
+                fail p.err_at("RANGE", "param '$param_id' smooth cannot be negative", sp, "use `smooth: 0ms` to disable smoothing")
+            }
+            smooth = .Some(lit.value.to_f32())
+        } else if k.text == "log" {
+            let lit = p.parse_signed_lit()?
+            is_log = lit.value != 0.0
+        } else if k.text == "step" {
+            let lit = p.parse_signed_lit()?
+            step = lit.value.to_f32()
+        } else if k.text == "version" {
+            let lit = p.parse_signed_lit()?
+            version = lit.value.to_u32()
+        } else {
+            let hint = match mud_core.closest_match(k.text, ["smooth", "log", "step", "label", "version"], 2) {
+                .Some(near) => "did you mean '$near'? valid keys: smooth, log, step, label, version",
+                .None => "valid param option keys: smooth, log, step, label, version",
+            }
+            fail p.err_at("PARSE", "unknown param option '${k.text}'", k.span, hint)
+        }
+        if p.peek_kind() == .Comma { let _ = p.advance() }
+    }
+    if p.peek_kind() != .RBrace {
+        fail p.err_at("UNCLOSED_DELIMITER", "unclosed '{' in param options", open.span, "add '}'")
+    }
+    let _ = p.advance()
+    (label, smooth, is_log, step, version)
+}
+
+fn Parser.parse_state_entry(mut p: Parser) -> StateDecl fails { mud_core.MudError } {
+    let name = p.expect_ident()?
+    let _ = p.expect(.Eq, "'='")?
+    let init: StateInit = if p.peek_kind() == .Ident && p.peek_ahead_kind(1) == .LParen {
+        let ctor = p.expect_ident()?
+        let _ = p.expect(.LParen, "'('")?
+        let res: StateInit = if ctor.text == "delay" || ctor.text == "Delay" {
+            let lsp = p.peek().span
+            let lit = p.parse_signed_lit()?
+            if lit.ty != .Ms || lit.value <= 0.0 {
+                fail p.err_at("BUFFER", "delay() capacity must be positive ms or s", lsp, "write e.g. `state tape = delay(1s)`")
+            }
+            .Delay(lit.value.to_f32())
+        } else if ctor.text == "phasor" || ctor.text == "Phasor" {
+            .Phasor
+        } else if ctor.text == "model" || ctor.text == "Model" {
+            let mtok = p.expect(.Str, "model JSON path")?
+            .Model(resolve_rel(p.file, mtok.text))
+        } else if ctor.text == "impulse" || ctor.text == "Impulse" {
+            let itok = p.expect(.Str, "impulse WAV path")?
+            .Impulse(resolve_rel(p.file, itok.text))
+        } else {
+            let hint = match mud_core.closest_match(ctor.text, ["delay", "phasor", "model", "impulse"], 2) {
+                .Some(near) => "did you mean `$near(...)`?",
+                .None => "valid state constructors: delay(1s), phasor(), model(\"...\"), impulse(\"...\"), or a numeric literal",
+            }
+            fail p.err_at("PARSE", "unknown state constructor '${ctor.text}'", ctor.span, hint)
+        }
+        let _ = p.expect(.RParen, "')'")?
+        res
+    } else {
+        .Scalar(p.parse_signed_lit()?)
+    }
+    p.skip_semis()
+    StateDecl { name, init }
+}
+
+fn Parser.parse_block(mut p: Parser) -> Vec<Stmt> fails { mud_core.MudError } {
+    let open = p.expect(.LBrace, "'{'")?
+    let stmts: Vec<Stmt> = []
+    p.skip_semis()
+    while p.peek_kind() != .RBrace && p.peek_kind() != .Eof {
+        stmts.push(p.parse_stmt()?)
+        p.skip_semis()
+    }
+    if p.peek_kind() != .RBrace {
+        fail p.err_at("UNCLOSED_DELIMITER", "unclosed '{' block", open.span, "add a matching '}' for the block opened at line ${open.span.line}")
+    }
+    let _ = p.advance()
+    // Promote last ExprStmt in block to TailExpr (implicit tail return)
+    if !stmts.is_empty() {
+        let last_i = stmts.len() - 1
+        let is_expr_stmt = match stmts[last_i].kind {
+            .ExprStmt(_) => true,
+            _ => false,
+        }
+        if is_expr_stmt {
+            let old = stmts[last_i].clone()
+            match old.kind {
+                .ExprStmt(e) => {
+                    stmts[last_i] = Stmt { file: old.file, span: old.span, kind: .TailExpr(e) }
+                },
+                _ => (),
+            }
+        }
+    }
+    stmts
+}
+
+fn Parser.parse_stmt(mut p: Parser) -> Stmt fails { mud_core.MudError } {
+    let sp = p.peek().span
+    if p.peek_kind() == .Ident {
+        let kw = p.peek_text()
+        if kw == "for" || kw == "while" || kw == "loop" {
+            fail p.err_hint("SYNTAX", "MUD has no runtime '$kw' loops in DSP kernels", "unroll fixed stages or call a helper `fn` (each call site owns private state)")
+        }
+        if kw == "buffer" {
+            fail p.err_hint("SYNTAX", "`buffer` was replaced by `state tape = delay(1s)`", "use `state line = delay(1s)` with `line.at(ms)` and `line.push(x)`")
+        }
+        if kw == "const" || kw == "var" {
+            fail p.err_hint("SYNTAX", "MUD uses `let` for locals and `state` for persistent memory", "write `let x = ...` or `state x = 0`")
+        }
+    }
+
+    if p.eat_kw("state") {
+        let sd = p.parse_state_entry()?
+        return Stmt { file: p.file.clone(), span: sp, kind: .State(sd) }
+    }
+    if p.eat_kw("let") {
+        let _ = p.eat_kw("mut") // silently allow `let mut` for ergonomics, `let` is already mutable
+        let name = p.expect_ident()?
+        let ann: Option<MudType> = if p.peek_kind() == .Colon {
+            let _ = p.advance()
+            let tn = p.expect_ident()?
+            match parse_mud_type(tn.text) {
+                .Some(t) => .Some(t),
+                .None => fail p.err_at("TYPE", "unknown type '${tn.text}'", tn.span, "valid types: Float, Hz, ms, dB, Bool"),
+            }
+        } else {
+            .None
+        }
+        let _ = p.expect(.Eq, "'='")?
+        let expr = p.parse_expr()?
+        return Stmt { file: p.file.clone(), span: sp, kind: .LetBind { name, ann, expr } }
+    }
+    if p.eat_kw("return") {
+        let expr = p.parse_expr()?
+        return Stmt { file: p.file.clone(), span: sp, kind: .Return(expr) }
+    }
+    // Assignment or compound assignment: `name = expr` / `name += expr` / `-=` / `*=` / `/=`
+    if p.peek_kind() == .Ident && (p.peek_ahead_kind(1) is .Eq | .PlusEq | .MinusEq | .StarEq | .SlashEq) {
+        let target = p.expect_ident()?
+        let op_tok = p.advance()
+        let rhs = p.parse_expr()?
+        let final_expr = if op_tok.kind == .Eq {
+            rhs
+        } else {
+            let bop = if op_tok.kind == .PlusEq { "+" }
+                else if op_tok.kind == .MinusEq { "-" }
+                else if op_tok.kind == .StarEq { "*" }
+                else { "/" }
+            let lhs_var = Expr { file: p.file.clone(), span: target.span, kind: .Var(target.text.clone()) }
+            Expr { file: p.file.clone(), span: op_tok.span, kind: .Binary { op: bop, lhs: Box.new(move lhs_var), rhs: Box.new(move rhs) } }
+        }
+        return Stmt { file: p.file.clone(), span: sp, kind: .Assign { name: target, expr: final_expr } }
+    }
+
+    let expr = p.parse_expr()?
+    Stmt { file: p.file.clone(), span: sp, kind: .ExprStmt(expr) }
+}
+
+fn Parser.parse_expr(mut p: Parser) -> Expr fails { mud_core.MudError } {
+    p.parse_pipe()?
+}
+
+fn Parser.parse_pipe(mut p: Parser) -> Expr fails { mud_core.MudError } {
+    let lhs = p.parse_or()?
+    while p.peek_kind() == .PipeGt {
+        let _ = p.advance()
+        let callee = p.expect_ident()?
+        let args: Vec<Expr> = [move lhs]
+        if p.peek_kind() == .LParen && p.same_line() {
+            let open = p.advance()
+            while p.peek_kind() != .RParen && p.peek_kind() != .Eof {
+                args.push(p.parse_expr()?)
+                if p.peek_kind() == .Comma { let _ = p.advance() } else { break }
+            }
+            if p.peek_kind() != .RParen {
+                fail p.err_at("UNCLOSED_DELIMITER", "unclosed '(' in pipe call", open.span, "add ')'")
+            }
+            let _ = p.advance()
+        }
+        lhs = Expr { file: p.file.clone(), span: callee.span, kind: .Call { callee: callee.text, args } }
+    }
+    lhs
+}
+
+fn Parser.parse_or(mut p: Parser) -> Expr fails { mud_core.MudError } {
+    let lhs = p.parse_and()?
+    while p.peek_kind() == .OrOr {
+        let tok = p.advance()
+        let rhs = p.parse_and()?
+        lhs = Expr { file: p.file.clone(), span: tok.span, kind: .Binary { op: "||", lhs: Box.new(move lhs), rhs: Box.new(move rhs) } }
+    }
+    lhs
+}
+
+fn Parser.parse_and(mut p: Parser) -> Expr fails { mud_core.MudError } {
+    let lhs = p.parse_cmp()?
+    while p.peek_kind() == .AndAnd {
+        let tok = p.advance()
+        let rhs = p.parse_cmp()?
+        lhs = Expr { file: p.file.clone(), span: tok.span, kind: .Binary { op: "&&", lhs: Box.new(move lhs), rhs: Box.new(move rhs) } }
+    }
+    lhs
+}
+
+fn Parser.parse_cmp(mut p: Parser) -> Expr fails { mud_core.MudError } {
+    let lhs = p.parse_add()?
+    while (p.peek_kind() is .EqEq | .BangEq | .Lt | .LtEq | .Gt | .GtEq) && p.same_line() {
+        let tok = p.advance()
+        let rhs = p.parse_add()?
+        lhs = Expr { file: p.file.clone(), span: tok.span, kind: .Binary { op: tok.text, lhs: Box.new(move lhs), rhs: Box.new(move rhs) } }
+    }
+    lhs
+}
+
+fn Parser.parse_add(mut p: Parser) -> Expr fails { mud_core.MudError } {
+    let lhs = p.parse_mul()?
+    while (p.peek_kind() == .Plus) || (p.peek_kind() == .Minus && p.same_line()) {
+        let tok = p.advance()
+        let rhs = p.parse_mul()?
+        lhs = Expr { file: p.file.clone(), span: tok.span, kind: .Binary { op: tok.text, lhs: Box.new(move lhs), rhs: Box.new(move rhs) } }
+    }
+    lhs
+}
+
+fn Parser.parse_mul(mut p: Parser) -> Expr fails { mud_core.MudError } {
+    let lhs = p.parse_unary()?
+    while (p.peek_kind() is .Star | .Slash | .Percent) && p.same_line() {
+        let tok = p.advance()
+        let rhs = p.parse_unary()?
+        lhs = Expr { file: p.file.clone(), span: tok.span, kind: .Binary { op: tok.text, lhs: Box.new(move lhs), rhs: Box.new(move rhs) } }
+    }
+    lhs
+}
+
+fn Parser.parse_unary(mut p: Parser) -> Expr fails { mud_core.MudError } {
+    if p.peek_kind() is .Minus | .Bang {
+        let tok = p.advance()
+        let inner = p.parse_unary()?
+        return Expr { file: p.file.clone(), span: tok.span, kind: .Unary { op: tok.text, inner: Box.new(move inner) } }
+    }
+    p.parse_postfix()?
+}
+
+fn Parser.parse_arg_list(mut p: Parser) -> Vec<Expr> fails { mud_core.MudError } {
+    let open = p.expect(.LParen, "'('")?
+    let args: Vec<Expr> = []
+    while p.peek_kind() != .RParen && p.peek_kind() != .Eof {
+        args.push(p.parse_expr()?)
+        if p.peek_kind() == .Comma { let _ = p.advance() } else { break }
+    }
+    if p.peek_kind() != .RParen {
+        fail p.err_at("UNCLOSED_DELIMITER", "unclosed '(' in argument list", open.span, "add a matching ')'")
+    }
+    let _ = p.advance()
+    args
+}
+
+fn Parser.parse_postfix(mut p: Parser) -> Expr fails { mud_core.MudError } {
+    let cur = p.parse_primary()?
+    while p.peek_kind() == .Dot && p.same_line() {
+        let _ = p.advance()
+        let field = p.expect_ident()?
+        if p.peek_kind() == .LParen && p.same_line() {
+            let args = p.parse_arg_list()?
+            cur = Expr { file: p.file.clone(), span: field.span, kind: .Method { recv: Box.new(move cur), name: field.text, args } }
+        } else {
+            cur = Expr { file: p.file.clone(), span: field.span, kind: .Field { recv: Box.new(move cur), name: field.text } }
+        }
+    }
+    cur
+}
+
+fn Parser.parse_if_expr(mut p: Parser) -> Expr fails { mud_core.MudError } {
+    let sp = p.expect_kw("if")?.span
+    let cond = p.parse_expr()?
+    let then_stmts = p.parse_block()?
+    if !p.eat_kw("else") {
+        fail p.err_at("SYNTAX", "`if` expression in DSP requires an `else` branch", sp, "write `if cond { a } else { b }` (both branches must yield a value)")
+    }
+    let else_stmts: Vec<Stmt> = if p.peek_kind() == .Ident && p.peek_text() == "if" {
+        let nested = p.parse_if_expr()?
+        [Stmt { file: p.file.clone(), span: nested.span, kind: .TailExpr(nested) }]
+    } else {
+        p.parse_block()?
+    }
+    Expr { file: p.file.clone(), span: sp, kind: .IfExpr { cond: Box.new(move cond), then_stmts, else_stmts } }
+}
+
+fn Parser.parse_primary(mut p: Parser) -> Expr fails { mud_core.MudError } {
+    let k = p.peek_kind()
+    if k == .Number {
+        let tok = p.advance()
+        return Expr { file: p.file.clone(), span: tok.span, kind: .Lit(LiteralVal { value: tok.num_val, ty: tok.num_ty }) }
+    }
+    if k == .Str {
+        let tok = p.advance()
+        return Expr { file: p.file.clone(), span: tok.span, kind: .StrLit(tok.text) }
+    }
+    if k == .LParen {
+        let open = p.advance()
+        let first = p.parse_expr()?
+        if p.peek_kind() == .Comma {
+            let _ = p.advance()
+            let second = p.parse_expr()?
+            if p.peek_kind() == .Comma { let _ = p.advance() }
+            if p.peek_kind() != .RParen {
+                fail p.err_at("UNCLOSED_DELIMITER", "unclosed '(' in stereo tuple", open.span, "expected ')' after `(left, right)`")
+            }
+            let _ = p.advance()
+            return Expr { file: p.file.clone(), span: open.span, kind: .Tuple2 { left: Box.new(move first), right: Box.new(move second) } }
+        }
+        if p.peek_kind() != .RParen {
+            fail p.err_at("UNCLOSED_DELIMITER", "unclosed '(' in expression", open.span, "add matching ')'")
+        }
+        let _ = p.advance()
+        return first
+    }
+    if k == .Ident {
+        if p.peek_text() == "if" {
+            return p.parse_if_expr()?
+        }
+        let tok = p.advance()
+        if tok.text == "true" {
+            return Expr { file: p.file.clone(), span: tok.span, kind: .Lit(LiteralVal { value: 1.0, ty: .Bool }) }
+        }
+        if tok.text == "false" {
+            return Expr { file: p.file.clone(), span: tok.span, kind: .Lit(LiteralVal { value: 0.0, ty: .Bool }) }
+        }
+        if p.peek_kind() == .LParen && p.same_line() {
+            let args = p.parse_arg_list()?
+            return Expr { file: p.file.clone(), span: tok.span, kind: .Call { callee: tok.text, args } }
+        }
+        return Expr { file: p.file.clone(), span: tok.span, kind: .Var(tok.text) }
+    }
+    fail p.err_hint("PARSE", "expected expression, found ${p.peek_display()}", "expected a number, identifier, `if`, call, or `(`")
+}
+
+// Parse `@spectral(fft: 2048, overlap: 4, offline_fft: ..., offline_overlap: ..., spread: true)`
+fn Parser.parse_spectral_attr(mut p: Parser) -> WindowSpec fails { mud_core.MudError } {
+    let _ = p.expect(.At, "'@'")?
+    let attr = p.expect_ident()?
+    if attr.text != "spectral" {
+        fail p.err_at("PARSE", "unknown attribute '@${attr.text}'", attr.span, "supported function attribute: @spectral(fft: 2048, overlap: 4)")
+    }
+    let open = p.expect(.LParen, "'('")?
+    let fft_fixed: Option<u64> = .None
+    let fft_param: Option<NameSpan> = .None
+    let off_fft: OfflineSpec = .None
+    let ov_fixed: Option<u64> = .None
+    let ov_param: Option<NameSpan> = .None
+    let off_ov: OfflineSpec = .None
+    let spread = false
+
+    while p.peek_kind() != .RParen && p.peek_kind() != .Eof {
+        let k = p.expect_ident()?
+        let _ = p.expect(.Colon, "':'")?
+        if k.text == "fft" {
+            if p.peek_kind() == .Number { fft_fixed = .Some(p.advance().num_val.to_u64()) }
+            else { fft_param = .Some(p.expect_ident()?) }
+        } else if k.text == "offline_fft" {
+            if p.peek_kind() == .Number { off_fft = .Fixed(p.advance().num_val.to_u64()) }
+            else { off_fft = .Param(p.expect_ident()?) }
+        } else if k.text == "overlap" {
+            if p.peek_kind() == .Number { ov_fixed = .Some(p.advance().num_val.to_u64()) }
+            else { ov_param = .Some(p.expect_ident()?) }
+        } else if k.text == "offline_overlap" {
+            if p.peek_kind() == .Number { off_ov = .Fixed(p.advance().num_val.to_u64()) }
+            else { off_ov = .Param(p.expect_ident()?) }
+        } else if k.text == "spread" {
+            let lit = p.parse_signed_lit()?
+            spread = lit.value != 0.0
+        } else {
+            let hint = match mud_core.closest_match(k.text, ["fft", "offline_fft", "overlap", "offline_overlap", "spread"], 2) {
+                .Some(near) => "did you mean '$near'?",
+                .None => "valid @spectral keys: fft, offline_fft, overlap, offline_overlap, spread",
+            }
+            fail p.err_at("PARSE", "unknown @spectral key '${k.text}'", k.span, hint)
+        }
+        if p.peek_kind() == .Comma { let _ = p.advance() }
+    }
+    if p.peek_kind() != .RParen {
+        fail p.err_at("UNCLOSED_DELIMITER", "unclosed '(' in @spectral(...)", open.span, "add ')'")
+    }
+    let _ = p.advance()
+
+    let size_spec: SettingSpec = match fft_param {
+        .Some(nm) => .Select { param: nm, offline: off_fft },
+        .None => .Fixed(fft_fixed ?? 2048u64),
+    }
+    let ov_spec: SettingSpec = match ov_param {
+        .Some(nm) => .Select { param: nm, offline: off_ov },
+        .None => .Fixed(ov_fixed ?? 4u64),
+    }
+    WindowSpec { size: size_spec, overlap: ov_spec, spread }
+}
+
+fn Parser.parse_fn_decl(mut p: Parser, spectral: Option<WindowSpec>) -> FnDecl fails { mud_core.MudError } {
+    let _ = p.expect_kw("fn")?
+    let name = p.expect_ident()?
+    let open = p.expect(.LParen, "'('")?
+    let params: Vec<FnParam> = []
+    while p.peek_kind() != .RParen && p.peek_kind() != .Eof {
+        let pname = p.expect_ident()?
+        let ty_name: Option<str> = if p.peek_kind() == .Colon {
+            let _ = p.advance()
+            .Some(p.expect_ident()?.text)
+        } else {
+            .None
+        }
+        params.push(FnParam { name: pname, ty_name })
+        if p.peek_kind() == .Comma { let _ = p.advance() } else { break }
+    }
+    if p.peek_kind() != .RParen {
+        fail p.err_at("UNCLOSED_DELIMITER", "unclosed '(' in fn '${name.text}' parameters", open.span, "add ')'")
+    }
+    let _ = p.advance()
+    let ret_ty: Option<str> = if p.peek_kind() == .Arrow {
+        let _ = p.advance()
+        if p.peek_kind() == .LParen {
+            let _ = p.advance()
+            let a = p.expect_ident()?.text
+            let _ = p.expect(.Comma, "','")?
+            let b = p.expect_ident()?.text
+            let _ = p.expect(.RParen, "')'")?
+            .Some("($a,$b)")
+        } else {
+            .Some(p.expect_ident()?.text)
+        }
+    } else {
+        .None
+    }
+    let body = p.parse_block()?
+    FnDecl { name, params, ret_ty, spectral: spectral.clone(), body }
+}
+
+fn Parser.parse_plugin_header(mut p: Parser, mut ast: PluginAst) fails { mud_core.MudError } {
+    let pname = p.expect_ident()?
+    ast.name = pname
+    let open = p.expect(.LBrace, "'{'")?
+    let os_fixed: Option<u64> = .None
+    let os_param: Option<NameSpan> = .None
+    let os_offline: OfflineSpec = .None
+
+    while p.peek_kind() != .RBrace && p.peek_kind() != .Eof {
+        let k = p.expect_ident()?
+        let _ = p.expect(.Colon, "':'")?
+        if k.text == "code" {
+            let ct = p.expect(.Str, "4-char plugin code")?
+            if !mud_core.is_valid_plugin_code(ct.text) {
+                fail p.err_at("PLUGIN_CODE", "plugin code '${ct.text}' must be 4 alphanumeric characters starting with A-Z", ct.span, "examples: \"Orbt\", \"Mgai\", \"Prs1\"")
+            }
+            ast.code = NameSpan { text: ct.text, file: p.file.clone(), span: ct.span }
+        } else if k.text == "tail" {
+            let sp = p.peek().span
+            let lit = p.parse_signed_lit()?
+            if lit.ty != .Ms || lit.value < 0.0 {
+                fail p.err_at("UNIT", "tail must be non-negative ms or s", sp, "write e.g. `tail: 4s`")
+            }
+            ast.tail_seconds = lit.value / 1000.0
+        } else if k.text == "latency" {
+            let lit = p.parse_signed_lit()?
+            ast.declared_latency = .Some(lit.value.to_u64())
+        } else if k.text == "oversample" {
+            if p.peek_kind() == .Number { os_fixed = .Some(p.advance().num_val.to_u64()) }
+            else { os_param = .Some(p.expect_ident()?) }
+        } else if k.text == "offline_oversample" {
+            if p.peek_kind() == .Number { os_offline = .Fixed(p.advance().num_val.to_u64()) }
+            else { os_offline = .Param(p.expect_ident()?) }
+        } else if k.text == "view" {
+            let vt = p.expect(.Str, "view file path")?
+            ast.view = .Some(resolve_rel(p.file, vt.text))
+        } else if k.text == "scripts" {
+            let _ = p.expect(.LBracket, "'['")?
+            while p.peek_kind() != .RBracket && p.peek_kind() != .Eof {
+                let st = p.expect(.Str, "script path")?
+                ast.scripts.push(resolve_rel(p.file, st.text))
+                if p.peek_kind() == .Comma { let _ = p.advance() } else { break }
+            }
+            let _ = p.expect(.RBracket, "']'")?
+        } else {
+            let hint = match mud_core.closest_match(k.text, ["code", "tail", "latency", "oversample", "offline_oversample", "view", "scripts"], 2) {
+                .Some(near) => "did you mean '$near'?",
+                .None => "valid plugin header keys: code, tail, latency, oversample, offline_oversample, view, scripts",
+            }
+            fail p.err_at("PARSE", "unknown plugin key '${k.text}'", k.span, hint)
+        }
+        if p.peek_kind() == .Comma { let _ = p.advance() }
+        p.skip_semis()
+    }
+    if p.peek_kind() != .RBrace {
+        fail p.err_at("UNCLOSED_DELIMITER", "unclosed '{' in plugin header", open.span, "add '}'")
+    }
+    let _ = p.advance()
+    if os_param is .Some(op) {
+        ast.oversample = .Some(.Select { param: op, offline: os_offline })
+    } else if os_fixed is .Some(ofv) {
+        ast.oversample = .Some(.Fixed(ofv))
+    }
+}
+
+fn parse_top_items(
+    mut p: Parser,
+    mut ast: PluginAst,
+    mut visited: Set<str>,
+    allow_fs: bool,
+) needs { std.sys.Fs } fails { mud_core.MudError } {
+    p.skip_semis()
+    while p.peek_kind() != .Eof {
+        if p.eat_kw("plugin") {
+            p.parse_plugin_header(mut ast)?
+            p.skip_semis()
+            continue
+        }
+        if p.eat_kw("use") {
+            let path_tok = p.expect(.Str, "module path")?
+            p.skip_semis()
+            if !allow_fs {
+                fail p.err_at("INCLUDE", "`use` requires a file path", path_tok.span, "compile from disk with `mud check FILE.mud`")
+            }
+            let full = resolve_rel(p.file, path_tok.text)
+            if visited.contains(full) {
+                fail p.err_at("INCLUDE_CYCLE", "cyclic `use` of '$full'", path_tok.span, "remove the circular `use`")
+            }
+            let _ = visited.insert(full.clone())
+            let src = try { std.sys.Fs.read_text(full)? } catch {
+                std.sys.IoError { .. } => fail p.err_at("IO", "cannot read '$full'", path_tok.span, "check path relative to '${p.file}'"),
+                std.Malformed { .. } => fail p.err_at("IO", "invalid UTF-8 in '$full'", path_tok.span, "save file as UTF-8"),
+            }
+            ast.sources.insert(full.clone(), src.clone())
+            let toks = lex(full, src)?
+            let sub = Parser { file: full, src, tokens: move toks, pos: 0 }
+            parse_top_items(mut sub, mut ast, mut visited, true)?
+            continue
+        }
+        if p.eat_kw("params") {
+            let open = p.expect(.LBrace, "'{'")?
+            p.skip_semis()
+            while p.peek_kind() != .RBrace && p.peek_kind() != .Eof {
+                ast.params.push(p.parse_param_entry()?)
+                p.skip_semis()
+            }
+            if p.peek_kind() != .RBrace {
+                fail p.err_at("UNCLOSED_DELIMITER", "unclosed `params {` block", open.span, "add '}'")
+            }
+            let _ = p.advance()
+            p.skip_semis()
+            continue
+        }
+        if p.eat_kw("param") {
+            ast.params.push(p.parse_param_entry()?)
+            p.skip_semis()
+            continue
+        }
+        if p.eat_kw("state") {
+            if p.peek_kind() == .LBrace {
+                let open = p.advance()
+                p.skip_semis()
+                while p.peek_kind() != .RBrace && p.peek_kind() != .Eof {
+                    ast.states.push(p.parse_state_entry()?)
+                    p.skip_semis()
+                }
+                if p.peek_kind() != .RBrace {
+                    fail p.err_at("UNCLOSED_DELIMITER", "unclosed `state {` block", open.span, "add '}'")
+                }
+                let _ = p.advance()
+            } else {
+                ast.states.push(p.parse_state_entry()?)
+            }
+            p.skip_semis()
+            continue
+        }
+        if p.peek_kind() == .At {
+            let spec = p.parse_spectral_attr()?
+            ast.functions.push(p.parse_fn_decl(.Some(spec))?)
+            p.skip_semis()
+            continue
+        }
+        if p.peek_kind() == .Ident && p.peek_text() == "fn" {
+            ast.functions.push(p.parse_fn_decl(.None)?)
+            p.skip_semis()
+            continue
+        }
+        let kw = p.peek_text()
+        let hint = if kw == "process" { "write `fn process(x) { ... }` or `fn process(l, r) { ... }` with explicit inputs" }
+            else if kw == "buffer" { "write `state line = delay(1s)` instead of `buffer`" }
+            else if kw == "include" { "write `use \"path.mud\"` instead of `include`" }
+            else if kw == "oversample" || kw == "tail" || kw == "latency" || kw == "view" { "put `$kw: ...` inside the `plugin Name { ... }` header" }
+            else if kw == "spectral" { "write `@spectral(fft: 2048, overlap: 4) fn stage(bin, ctx) { ... }`" }
+            else {
+                match mud_core.closest_match(kw, ["plugin", "param", "params", "state", "fn", "use"], 2) {
+                    .Some(near) => "did you mean `$near`? top-level items: plugin, param/params, state, fn, @spectral fn, use",
+                    .None => "valid top-level items: plugin, param/params, state, fn, @spectral fn, use",
+                }
+            }
+        fail p.err_hint("PARSE", "unexpected top-level item ${p.peek_display()}", hint)
+    }
+}
+
+pub fn parse_plugin_str(file: str, src: str, allow_fs: bool) -> PluginAst needs { std.sys.Fs } fails { mud_core.MudError } {
+    let toks = lex(file, src)?
+    let p = Parser { file: file.clone(), src: src.clone(), tokens: move toks, pos: 0 }
+    let sources: Map<str, str> = Map.new()
+    sources.insert(file.clone(), src.clone())
+    let empty_sp = mud_core.span_initial()
+    let ast = PluginAst {
+        name: NameSpan { text: "", file: file.clone(), span: empty_sp },
+        code: NameSpan { text: "", file: file.clone(), span: empty_sp },
+        entry_file: file.clone(),
+        params: [],
+        states: [],
+        functions: [],
+        scripts: [],
+        view: .None,
+        tail_seconds: 0.0,
+        declared_latency: .None,
+        oversample: .None,
+        sources: move sources,
+    }
+    let visited: Set<str> = Set.new()
+    let _ = visited.insert(file.clone())
+    parse_top_items(mut p, mut ast, mut visited, allow_fs)?
+    if ast.name.text.is_empty() {
+        fail mud_core.err_diag("parse", "ENTRY", "missing `plugin Name { code: \"Ab12\" }` header", file, 1, 1, 1, ast.sources.lookup(file) ?? "", "start the file with: plugin MyPlugin { code: \"Mplg\" }")
+    }
+    if ast.code.text.is_empty() {
+        fail mud_core.err_diag("parse", "PLUGIN_CODE", "plugin '${ast.name.text}' is missing `code: \"Ab12\"`", ast.name.file, ast.name.span.line, ast.name.span.column, ast.name.text.len(), ast.sources.lookup(ast.name.file) ?? "", "add `code: \"Ab12\"` (4 alphanumeric chars starting with A-Z) inside `plugin ${ast.name.text} { ... }`")
+    }
+    ast
+}
+
+pub fn parse_plugin_file(path: str) -> PluginAst needs { std.sys.Fs } fails { mud_core.MudError } {
+    let src = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => fail mud_core.err("IO", "failed to read '$path'"),
+        std.Malformed { .. } => fail mud_core.err("IO", "invalid UTF-8 in '$path'"),
+    }
+    parse_plugin_str(path, src, true)?
+}

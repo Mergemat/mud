@@ -1,10 +1,12 @@
-plugin Keyed "Wkey" {
-    param depth "Depth": Float = 0.8 in 0..1 smooth 5ms;
-    include "workshop/Tools.mud";
-    process {
-        let external = max(abs(sidechain), abs(otherSidechain));
-        let trigger = max(external, max(midiNote(60), midiCC(1)));
-        observe control = follow(trigger, exp(-1 / (samplerate * 3ms)), exp(-1 / (samplerate * 85ms)));
-        output = input * (1 - depth * min(1, control));
-    }
+plugin Keyed { code: "Wkey" }
+
+param depth = 0.8 in 0..1 { smooth: 5ms }
+
+use "workshop/Tools.mud"
+
+fn process(x, side_l, side_r, midi, ctx) {
+    let external = max(abs(side_l), abs(side_r))
+    let trigger = max(external, max(midi.note(60), midi.cc(1)))
+    let ctrl = tap("control", follow(trigger, exp(-1 / (ctx.rate * 3ms)), exp(-1 / (ctx.rate * 85ms))))
+    x * (1 - depth * min(1, ctrl))
 }

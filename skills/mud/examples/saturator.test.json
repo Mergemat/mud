@@ -1,0 +1,17 @@
+[
+  {
+    "name": "zero mix passes 1 kHz sine cleanly with 4x latency",
+    "signal": "sine", "freq": 1000, "amp": 0.5, "rate": 48000, "seconds": 0.4,
+    "set": ["drive=18", "mix=0", "trim=0"], "align": true,
+    "expect": {"latency_samples": [72, 72], "faults": [0, 0]},
+    "windows": [
+      {"start": 0.1, "end": 0.35, "expect": {"peak": [0.49, 0.51]}}
+    ]
+  },
+  {
+    "name": "driven wet path stays bounded and removes DC bias",
+    "signal": "sine", "freq": 1000, "amp": 0.5, "rate": 48000, "seconds": 0.5,
+    "set": ["drive=18", "bias=0.35", "mix=1", "trim=0"], "align": true,
+    "expect": {"faults": [0, 0], "peak": [0.1, 0.95]}
+  }
+]

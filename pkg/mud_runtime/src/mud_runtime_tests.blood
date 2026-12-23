@@ -1,0 +1,82 @@
+namespace mud_runtime
+
+test "compile and execute Trim.mud kernel end-to-end" {
+    provide { std.sys.Host, DlKernel } {
+        let c = mud_compiler.compile_file("tests/plugins/Trim.mud")?
+        let sig = mud_core.generate_signal("sine", 0.2, 48000, 1000.0, 0.5f32, 1)?
+        let res = render(c, sig, .None, RenderOptions { set: ["trim=-6"] })?
+        assert res.faults == 0
+        assert res.latency_samples == 0
+        let m = mud_core.measure_loudness(res.audio.left, res.audio.right, res.audio.rate)
+        // -6 dB on 0.5 peak -> ~0.2506 peak (~ -12.02 dBFS)
+        assert std.f64.abs(m.peak_dbfs - (-12.04)) < 0.15
+    }
+}
+
+test "compile and execute Prism.mud delay reflections" {
+    provide { std.sys.Host, DlKernel } {
+        let c = mud_compiler.compile_file("tests/plugins/Prism.mud")?
+        let sig = mud_core.generate_signal("impulse", 0.4, 48000, 1000.0, 0.5f32, 1)?
+        let res = render(c, sig, .None, RenderOptions { set: ["time=320", "feedback=0", "mix=1"] })?
+        assert res.faults == 0
+        // Peak at 160ms (0.5 * 320ms) on left channel: 0.5 * 0.5 = 0.25
+        let w1 = res.audio.slice_frames(7440, 7920)
+        let m1 = mud_core.measure_loudness(w1.left, w1.right, w1.rate)
+        assert m1.peak > 0.24 && m1.peak < 0.26
+    }
+}
+
+test "compile and execute Orbit.mud 4x oversampled saturator" {
+    provide { std.sys.Host, DlKernel } {
+        let c = mud_compiler.compile_file("tests/plugins/Orbit.mud")?
+        let sig = mud_core.generate_signal("sine", 0.2, 48000, 375.0, 0.5f32, 1)?
+        let res = render(c, sig, .None, RenderOptions { set: ["mix=0"], align: true })?
+        assert res.faults == 0
+        assert res.latency_samples == 72
+        let steady = res.audio.slice_frames(2400, 7200)
+        let m = mud_core.measure_loudness(steady.left, steady.right, steady.rate)
+        // Dry mix=0 should preserve 0.5 amplitude (-6.02 dBFS peak)
+        assert std.f64.abs(m.peak - 0.5) < 0.01
+    }
+}
+
+test "compile and execute Neural.mud GRU model" {
+    provide { std.sys.Host, DlKernel } {
+        let c = mud_compiler.compile_file("tests/plugins/Neural.mud")?
+        let sig = mud_core.generate_signal("impulse", 0.02, 48000, 1000.0, 0.5f32, 1)?
+        let res = render(c, sig, .None, RenderOptions {})?
+        assert res.faults == 0
+        // Recurrent path outlasts 1-sample impulse
+        let tail = res.audio.slice_frames(2, 20)
+        let m = mud_core.measure_loudness(tail.left, tail.right, tail.rate)
+        assert m.peak > 0.01
+    }
+}
+
+test "compile and execute Keyed.mud MIDI ducking" {
+    provide { std.sys.Host, DlKernel } {
+        let c = mud_compiler.compile_file("tests/plugins/Keyed.mud")?
+        let sig = mud_core.generate_signal("sine", 0.5, 48000, 1000.0, 0.5f32, 1)?
+        let res = render(c, sig, .None, RenderOptions { at: ["0.1:@note60=127", "0.3:@note60=0"] })?
+        assert res.faults == 0
+        let before = res.audio.slice_frames(480, 4320)
+        let ducked = res.audio.slice_frames(8640, 12960)
+        let mb = mud_core.measure_loudness(before.left, before.right, before.rate)
+        let md = mud_core.measure_loudness(ducked.left, ducked.right, ducked.rate)
+        assert mb.rms_dbfs - md.rms_dbfs > 10.0
+    }
+}
+
+test "compile and execute BandCut.mud spectral STFT processor" {
+    provide { std.sys.Host, DlKernel } {
+        let c = mud_compiler.compile_file("tests/plugins/BandCut.mud")?
+        let sig = mud_core.generate_signal("sine", 0.3, 48000, 3200.0, 0.5f32, 1)?
+        let res = render(c, sig, .None, RenderOptions { align: true })?
+        assert res.faults == 0
+        assert res.latency_samples == 1024
+        let steady = res.audio.slice_frames(4800, 12000)
+        let m = mud_core.measure_loudness(steady.left, steady.right, steady.rate)
+        // Focused 3200Hz tone should be noticeably attenuated relative to -9.03 dBFS input RMS
+        assert m.rms_dbfs < -13.0
+    }
+}

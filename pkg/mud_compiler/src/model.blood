@@ -1,0 +1,142 @@
+namespace mud_compiler
+
+fn read_f32_vec(cur: std.json.Cursor, path: str) -> Vec<f32> fails { mud_core.MudError } {
+    let c = cur
+    let out: Vec<f32> = []
+    loop {
+        let next = try { c.next_elem()? } catch {
+            std.json.Bad { .. } => fail mud_core.err("MODEL_JSON", "invalid array in model '$path'")
+        }
+        let .Some(el) = next else { break }
+        let v = try { el.as_f64()? } catch {
+            std.json.Bad { .. } => fail mud_core.err("MODEL_JSON", "expected number in model '$path'")
+        }
+        if !std.f64.is_finite(v) {
+            fail mud_core.err("MODEL_SHAPE", "non-finite weight in model '$path'")
+        }
+        out.push(v.to_f32())
+    }
+    out
+}
+
+fn read_f32_matrix(cur: std.json.Cursor, path: str) -> (u64, u64, Vec<f32>) fails { mud_core.MudError } {
+    let c = cur
+    let rows: u64 = 0
+    let cols: u64 = 0
+    let flat: Vec<f32> = []
+    loop {
+        let next = try { c.next_elem()? } catch {
+            std.json.Bad { .. } => fail mud_core.err("MODEL_JSON", "invalid matrix in model '$path'")
+        }
+        let .Some(row_cur) = next else { break }
+        let row = read_f32_vec(row_cur, path)?
+        if rows == 0 {
+            cols = row.len()
+        } else if row.len() != cols {
+            fail mud_core.err("MODEL_SHAPE", "ragged weight matrix in model '$path'")
+        }
+        for v in row { flat.push(v) }
+        rows += 1
+    }
+    (rows, cols, move flat)
+}
+
+pub fn load_model_json(name: str, path: str, text: str) -> ModelData fails { mud_core.MudError } {
+    let cur = std.json.Cursor.new(text)
+    let version = try { cur.field("version")?.as_u64()? } catch {
+        std.json.Bad { .. } => fail mud_core.err("MODEL_JSON", "missing or invalid 'version' in '$path'")
+    }
+    if version != 1 {
+        fail mud_core.err("MODEL_VERSION", "expected model version 1 in '$path'")
+    }
+    let inputs = try { cur.field("inputs")?.as_u64()? } catch {
+        std.json.Bad { .. } => fail mud_core.err("MODEL_JSON", "missing or invalid 'inputs' in '$path'")
+    }
+    if inputs < 1 || inputs > 16 {
+        fail mud_core.err("MODEL_SHAPE", "model inputs must be 1..16 in '$path'")
+    }
+    let layers_cur = try { cur.field("layers")? } catch {
+        std.json.Bad { .. } => fail mud_core.err("MODEL_JSON", "missing 'layers' in '$path'")
+    }
+    let layers: Vec<ModelLayer> = []
+    let width = inputs
+    let state_len: u64 = 0
+
+    loop {
+        let next = try { layers_cur.next_elem()? } catch {
+            std.json.Bad { .. } => fail mud_core.err("MODEL_JSON", "invalid layer entry in '$path'")
+        }
+        let .Some(lcur) = next else { break }
+        let ltype = try { lcur.field("type")?.as_str()? } catch {
+            std.json.Bad { .. } => fail mud_core.err("MODEL_JSON", "missing layer 'type' in '$path'")
+        }
+        if ltype == "linear" {
+            let mat = read_f32_matrix(
+                try { lcur.field("weight")? } catch { std.json.Bad { .. } => fail mud_core.err("MODEL_JSON", "missing linear weight") },
+                path,
+            )?
+            let bias = read_f32_vec(
+                try { lcur.field("bias")? } catch { std.json.Bad { .. } => fail mud_core.err("MODEL_JSON", "missing linear bias") },
+                path,
+            )?
+            if mat.1 != width || bias.len() != mat.0 || mat.0 < 1 || mat.0 > 64 {
+                fail mud_core.err("MODEL_SHAPE", "linear layer shape mismatch in '$path'")
+            }
+            width = mat.0
+            layers.push(.Linear { rows: mat.0, cols: mat.1, weight: move mat.2, bias: move bias })
+        } else if ltype == "gru" || ltype == "lstm" {
+            let gates: u64 = if ltype == "gru" { 3 } else { 4 }
+            let wih = read_f32_matrix(
+                try { lcur.field("weight_ih")? } catch { std.json.Bad { .. } => fail mud_core.err("MODEL_JSON", "missing weight_ih") },
+                path,
+            )?
+            let whh = read_f32_matrix(
+                try { lcur.field("weight_hh")? } catch { std.json.Bad { .. } => fail mud_core.err("MODEL_JSON", "missing weight_hh") },
+                path,
+            )?
+            let bih = read_f32_vec(
+                try { lcur.field("bias_ih")? } catch { std.json.Bad { .. } => fail mud_core.err("MODEL_JSON", "missing bias_ih") },
+                path,
+            )?
+            let bhh = read_f32_vec(
+                try { lcur.field("bias_hh")? } catch { std.json.Bad { .. } => fail mud_core.err("MODEL_JSON", "missing bias_hh") },
+                path,
+            )?
+            let hidden = whh.1
+            if hidden < 1 || hidden > 64 || wih.0 != gates * hidden || wih.1 != width || whh.0 != gates * hidden || bih.len() != gates * hidden || bhh.len() != gates * hidden {
+                fail mud_core.err("MODEL_SHAPE", "recurrent layer shape mismatch in '$path'")
+            }
+            let in_w = width
+            width = hidden
+            if ltype == "gru" {
+                state_len += hidden
+                layers.push(.Gru { hidden, inputs: in_w, weight_ih: move wih.2, weight_hh: move whh.2, bias_ih: move bih, bias_hh: move bhh })
+            } else {
+                state_len += hidden * 2
+                layers.push(.Lstm { hidden, inputs: in_w, weight_ih: move wih.2, weight_hh: move whh.2, bias_ih: move bih, bias_hh: move bhh })
+            }
+        } else if ltype == "tanh" {
+            layers.push(.Tanh)
+        } else if ltype == "relu" {
+            layers.push(.Relu)
+        } else if ltype == "sigmoid" {
+            layers.push(.Sigmoid)
+        } else {
+            fail mud_core.err("MODEL_JSON", "unsupported layer type '$ltype' in '$path'")
+        }
+    }
+    if layers.is_empty() || layers.len() > 16 {
+        fail mud_core.err("MODEL_SHAPE", "model needs 1..16 layers in '$path'")
+    }
+    if width != 1 {
+        fail mud_core.err("MODEL_SHAPE", "model final output width must be 1, got $width")
+    }
+    ModelData {
+        name: name.clone(),
+        path: path.clone(),
+        hash: mud_core.blake3_hex(text),
+        inputs,
+        state_len,
+        layers: move layers,
+    }
+}

@@ -1,0 +1,683 @@
+namespace mud
+
+// CLI command definitions and typed JSON output schemas for MUD.
+
+@derive(Copy, Eq)
+pub enum OutputFormat {
+    Tty,
+    Compact,
+    Json,
+}
+
+pub struct GlobalOpts {
+    pub format: OutputFormat = .Tty
+    pub quiet: bool = false
+}
+
+pub fn GlobalOpts.is_json(g: GlobalOpts) -> bool {
+    g.format == .Json
+}
+
+// --- Typed JSON report structs (`@derive(std.Json)`) ---
+
+@derive(std.Json)
+pub struct ErrorEnvelope {
+    pub ok: bool = false
+    pub error: mud_core.MudError
+}
+
+@derive(std.Json)
+pub struct CliErrorDetail {
+    pub code: str
+    pub stage: str = "cli"
+    pub message: str
+    pub usage: str = ""
+}
+
+@derive(std.Json)
+pub struct CliErrorEnvelope {
+    pub ok: bool = false
+    pub error: CliErrorDetail
+}
+
+@derive(std.Json)
+pub struct InitReport {
+    pub ok: bool = true
+    pub dir: str
+    pub name: str
+    pub code: str
+    pub kind: str
+    pub files: Vec<str>
+}
+
+@derive(std.Json)
+pub struct NewReport {
+    pub ok: bool = true
+    pub file: str
+    pub name: str
+    pub code: str
+}
+
+@derive(std.Json)
+pub struct CheckPluginInfo {
+    pub name: str
+    pub code: str
+    pub latency_samples: u64
+    pub oversample: u64
+    pub kernel_hash: str
+}
+
+@derive(std.Json)
+pub struct CheckReport {
+    pub ok: bool = true
+    pub checked: u64
+    pub plugins: Vec<CheckPluginInfo>
+}
+
+@derive(std.Json)
+pub struct SymbolRowJson {
+    pub name: str
+    pub kind: str
+    pub ty: str
+    pub file: str
+    pub line: u64
+}
+
+@derive(std.Json)
+pub struct ParamDetailJson {
+    pub kind: str = "param"
+    pub id: str
+    pub unit: str
+    pub default_val: f64
+    pub min: f64
+    pub max: f64
+    pub smooth_ms: f64
+}
+
+@derive(std.Json)
+pub struct GenerateReportJson {
+    pub output: str
+    pub signal: str
+    pub frames: u64
+    pub rate: u32
+    pub lufs: f64
+    pub peak_dbfs: f64
+}
+
+@derive(std.Json)
+pub struct RenderReportJson {
+    pub name: str
+    pub output: str
+    pub frames: u64
+    pub rate: u32
+    pub latency_samples: u64
+    pub faults: u64
+    pub process_ms: f64
+    pub compile_ms: f64
+    pub cache_hit: bool
+    pub lufs: f64
+    pub peak_dbfs: f64
+    pub rms_dbfs: f64
+}
+
+@derive(std.Json)
+pub struct AuditionReportJson {
+    pub plugin: str
+    pub dir: str
+    pub rate: u32
+    pub frames: u64
+    pub latency_samples: u64
+    pub dry_lufs: f64
+    pub wet_lufs: f64
+    pub lufs_delta: f64
+    pub diff_rms_dbfs: f64
+    pub correlation: f64
+    pub process_ms: f64
+    pub faults: u64
+    pub files: Vec<str>
+}
+
+@derive(std.Json)
+pub struct LoudnessJson {
+    pub file: str
+    pub frames: u64
+    pub rate: u32
+    pub lufs: f64
+    pub true_peak_dbtp: f64
+    pub peak_dbfs: f64
+    pub rms_dbfs: f64
+    pub correlation: f64
+    pub clipped_samples: u64
+}
+
+@derive(std.Json)
+pub struct FreqPointJson {
+    pub hz: f64
+    pub db: f64
+}
+
+@derive(std.Json)
+pub struct SpectrumJson {
+    pub peak_hz: f64
+    pub peak_dbfs: f64
+    pub coherence: f64
+    pub mono_loss_db: f64
+    pub points: Vec<FreqPointJson>
+}
+
+@derive(std.Json)
+pub struct SpectrogramJson {
+    pub mode: str
+    pub rows: u64
+    pub bins: u64
+    pub fft: u64
+    pub hop: u64
+    pub rate: u32
+}
+
+@derive(std.Json)
+pub struct HarmonicsJson {
+    pub fundamental_hz: f64
+    pub fundamental_dbfs: f64
+    pub thd_pct: f64
+    pub thd_db: f64
+    pub thdn_pct: f64
+}
+
+@derive(std.Json)
+pub struct ResponsePointJson {
+    pub hz: f64
+    pub gain_db: f64
+    pub phase_rad: f64
+    pub group_delay_ms: f64
+}
+
+@derive(std.Json)
+pub struct ResponseJson {
+    pub plugin: str
+    pub rate: u32
+    pub fft: u64
+    pub latency_samples: u64
+    pub bins: u64
+    pub points: Vec<ResponsePointJson>
+}
+
+@derive(std.Json)
+pub struct DecayJson {
+    pub rt60_seconds: f64
+    pub peak_ms: f64
+}
+
+@derive(std.Json)
+pub struct CompareJson {
+    pub a_lufs: f64
+    pub b_lufs: f64
+    pub lufs_delta: f64
+    pub rms_delta_db: f64
+    pub diff_rms_dbfs: f64
+    pub diff_peak_dbfs: f64
+    pub correlation: f64
+}
+
+@derive(std.Json)
+pub struct TestCaseJson {
+    pub name: str
+    pub passed: bool
+    pub detail: str
+}
+
+@derive(std.Json)
+pub struct TestSuiteJson {
+    pub ok: bool
+    pub plugin: str
+    pub passed: u64
+    pub failed: u64
+    pub cases: Vec<TestCaseJson>
+}
+
+@derive(std.Json)
+pub struct BenchRowJson {
+    pub plugin: str
+    pub rate: u32
+    pub block: u64
+    pub iterations: u64
+    pub budget_us: f64
+    pub mean_us: f64
+    pub p50_us: f64
+    pub p95_us: f64
+    pub p99_us: f64
+    pub max_us: f64
+    pub cpu_pct: f64
+    pub deadline_misses: u64
+    pub faults: u64
+}
+
+@derive(std.Json)
+pub struct OkOutputJson {
+    pub ok: bool = true
+    pub output: str
+}
+
+@derive(std.Json)
+pub struct OkMessageJson {
+    pub ok: bool = true
+    pub message: str
+}
+
+// --- Declarative CLI tree (`@derive(cli.Command)`) ---
+
+/// Subcommands for `mud render`
+@derive(cli.Command)
+pub enum RenderCmd {
+    /// Render a .mud plugin offline to a WAV file
+    @cli.Command(root: true)
+    File {
+        @cli.Command(positional: true, help: "Plugin .mud file")
+        file: str,
+        @cli.Command(long: "out", help: "Output WAV path", default: "out/render.wav")
+        out: str,
+        @cli.Command(long: "input", help: "Input stereo/mono WAV file (overrides --signal)")
+        input: Option<str>,
+        @cli.Command(long: "signal", help: "Test signal: sine|impulse|demo|sweep|noise|stereo-noise|pink|two-tone|square|silence", default: "sine")
+        signal: str,
+        @cli.Command(long: "seconds", help: "Duration in seconds", default: "2.0")
+        seconds: str,
+        @cli.Command(long: "rate", help: "Sample rate in Hz", default: "48000")
+        rate: u64,
+        @cli.Command(long: "freq", help: "Tone frequency in Hz", default: "1000.0")
+        freq: str,
+        @cli.Command(long: "amp", help: "Peak amplitude 0..1", default: "0.5")
+        amp: str,
+        @cli.Command(long: "seed", help: "PRNG seed for noise/demo", default: "1")
+        seed: u64,
+        @cli.Command(long: "tail", help: "Extra silent tail seconds", default: "0.0")
+        tail: str,
+        @cli.Command(long: "block", help: "Host callback block size", default: "128")
+        block: u64,
+        @cli.Command(long: "bpm", help: "Host tempo in BPM (sets hasTempo=true)")
+        bpm: Option<str>,
+        @cli.Command(long: "sidechain", help: "External sidechain WAV path")
+        sidechain: Option<str>,
+        @cli.Command(long: "set", help: "Set parameter ID=VAL (repeatable)")
+        set: Vec<str>,
+        @cli.Command(long: "at", help: "Timed automation SEC:TARGET=VAL (repeatable)")
+        at: Vec<str>,
+        @cli.Command(long: "tap", help: "Capture named `observe` tap instead of main output")
+        tap: Option<str>,
+        @cli.Command(long: "align", help: "Compensate reported plugin latency")
+        align: bool,
+        @cli.Command(long: "offline", help: "Use offline/bounce quality selectors")
+        offline: bool,
+    },
+    /// Generate a reference test WAV signal
+    Generate {
+        @cli.Command(positional: true, help: "Signal: sine|impulse|demo|sweep|noise|stereo-noise|pink|two-tone|square|silence")
+        signal: str,
+        @cli.Command(long: "out", help: "Output WAV path", default: "out/signal.wav")
+        out: str,
+        @cli.Command(long: "seconds", help: "Duration in seconds", default: "2.0")
+        seconds: str,
+        @cli.Command(long: "rate", help: "Sample rate in Hz", default: "48000")
+        rate: u64,
+        @cli.Command(long: "freq", help: "Tone frequency in Hz", default: "1000.0")
+        freq: str,
+        @cli.Command(long: "amp", help: "Peak amplitude 0..1", default: "0.5")
+        amp: str,
+        @cli.Command(long: "seed", help: "PRNG seed", default: "1")
+        seed: u64,
+    },
+    /// Render a latency-aligned A/B audition bundle (dry/wet/matched/diff WAVs + plots + report.json)
+    Audition {
+        @cli.Command(positional: true, help: "Plugin .mud file")
+        file: str,
+        @cli.Command(long: "out", help: "Output directory", default: "out/audition")
+        out: str,
+        @cli.Command(long: "input", help: "Input WAV file (overrides --signal)")
+        input: Option<str>,
+        @cli.Command(long: "signal", help: "Test signal", default: "demo")
+        signal: str,
+        @cli.Command(long: "seconds", help: "Duration in seconds", default: "4.0")
+        seconds: str,
+        @cli.Command(long: "rate", help: "Sample rate in Hz", default: "48000")
+        rate: u64,
+        @cli.Command(long: "freq", help: "Tone frequency in Hz", default: "1000.0")
+        freq: str,
+        @cli.Command(long: "amp", help: "Peak amplitude 0..1", default: "0.5")
+        amp: str,
+        @cli.Command(long: "seed", help: "PRNG seed", default: "1")
+        seed: u64,
+        @cli.Command(long: "tail", help: "Extra silent tail seconds", default: "0.0")
+        tail: str,
+        @cli.Command(long: "block", help: "Host callback block size", default: "128")
+        block: u64,
+        @cli.Command(long: "bpm", help: "Host tempo in BPM")
+        bpm: Option<str>,
+        @cli.Command(long: "sidechain", help: "External sidechain WAV path")
+        sidechain: Option<str>,
+        @cli.Command(long: "set", help: "Set parameter ID=VAL (repeatable)")
+        set: Vec<str>,
+        @cli.Command(long: "at", help: "Timed automation SEC:TARGET=VAL (repeatable)")
+        at: Vec<str>,
+        @cli.Command(long: "tap", help: "Capture named `observe` tap")
+        tap: Option<str>,
+        @cli.Command(long: "offline", help: "Use offline quality selectors")
+        offline: bool,
+    },
+}
+
+/// Subcommands for `mud analyze`
+@derive(cli.Command)
+pub enum AnalyzeCmd {
+    /// Measure BS.1770-4 LUFS, 4x true peak, RMS, correlation, and clipping on a WAV file
+    @cli.Command(root: true)
+    Wav {
+        @cli.Command(positional: true, help: "Input WAV file")
+        wav: str,
+    },
+    /// Welch averaged spectrum, stereo coherence, and optional PNG/SVG plot
+    Spectrum {
+        @cli.Command(positional: true, help: "Input WAV file")
+        wav: str,
+        @cli.Command(long: "fft", help: "FFT size (power of 2)", default: "4096")
+        fft: u64,
+        @cli.Command(long: "channel", help: "Channel: left|right|stereo", default: "left")
+        channel: str,
+        @cli.Command(long: "hz", help: "Comma-separated query frequencies in Hz")
+        hz: Vec<str>,
+        @cli.Command(long: "plot", help: "Save spectrum plot (.png or .svg)")
+        plot: Option<str>,
+    },
+    /// Time-frequency spectrogram or wet-vs-dry difference spectrogram PNG
+    Spectrogram {
+        @cli.Command(positional: true, help: "Input WAV file")
+        wav: str,
+        @cli.Command(long: "against", help: "Compare against second WAV (orange=boost, blue=cut)")
+        against: Option<str>,
+        @cli.Command(long: "diff", help: "Explicit diff mode with --against")
+        diff: bool,
+        @cli.Command(long: "fft", help: "FFT size", default: "1024")
+        fft: u64,
+        @cli.Command(long: "hop", help: "Hop size in samples (0 = fft/4)", default: "0")
+        hop: u64,
+        @cli.Command(long: "channel", help: "Channel: left|right|stereo", default: "left")
+        channel: str,
+        @cli.Command(long: "plot", help: "Save spectrogram PNG")
+        plot: Option<str>,
+    },
+    /// Measure THD and THD+N on a steady tone WAV
+    Harmonics {
+        @cli.Command(positional: true, help: "Input WAV file")
+        wav: str,
+        @cli.Command(long: "freq", help: "Expected fundamental frequency in Hz", default: "1000.0")
+        freq: str,
+        @cli.Command(long: "channel", help: "Channel: left|right|stereo", default: "left")
+        channel: str,
+        @cli.Command(long: "plot", help: "Save harmonics bar chart PNG")
+        plot: Option<str>,
+    },
+    /// Measure impulse frequency response, phase, and group delay of a .mud plugin
+    Response {
+        @cli.Command(positional: true, help: "Plugin .mud file")
+        file: str,
+        @cli.Command(long: "fft", help: "Impulse FFT size", default: "8192")
+        fft: u64,
+        @cli.Command(long: "rate", help: "Sample rate in Hz", default: "48000")
+        rate: u64,
+        @cli.Command(long: "amp", help: "Impulse amplitude", default: "1.0")
+        amp: str,
+        @cli.Command(long: "channel", help: "Channel: left|right|stereo", default: "left")
+        channel: str,
+        @cli.Command(long: "set", help: "Set parameter ID=VAL (repeatable)")
+        set: Vec<str>,
+        @cli.Command(long: "hz", help: "Comma-separated query frequencies in Hz")
+        hz: Vec<str>,
+        @cli.Command(long: "plot", help: "Save magnitude response plot (.png or .svg)")
+        plot: Option<str>,
+    },
+    /// Schroeder backward-integrated RT60 decay curve and periodic tap peaks
+    Decay {
+        @cli.Command(positional: true, help: "Input impulse-response WAV file")
+        wav: str,
+        @cli.Command(long: "rt60", help: "Report RT60")
+        rt60: bool,
+        @cli.Command(long: "period-ms", help: "Tap spacing in ms")
+        period_ms: Option<str>,
+        @cli.Command(long: "start-ms", help: "Tap scan start in ms", default: "0.0")
+        start_ms: str,
+        @cli.Command(long: "plot", help: "Save decay curve PNG")
+        plot: Option<str>,
+    },
+    /// Loudness-matched A/B comparison and residual difference WAV
+    Compare {
+        @cli.Command(positional: true, help: "Reference WAV A")
+        a: str,
+        @cli.Command(positional: true, help: "Candidate WAV B")
+        b: str,
+        @cli.Command(long: "match", help: "Write loudness-matched B WAV")
+        match_out: Option<str>,
+        @cli.Command(long: "difference", help: "Write residual (B - A) WAV")
+        difference: Option<str>,
+    },
+}
+
+/// Audio DSP compiler & native plugin toolkit
+@derive(cli.Command)
+@cli.Command(
+    name: "mud",
+    version: "0.7.0",
+    about: "Audio DSP compiler & native plugin toolkit",
+    after_help: "Global flags (before or after verb): --json · --format=tty|compact|json · --quiet · -V · --completions SHELL\nNew to MUD? Run `mud guide` (language/CLI), `mud guide lang` (builtins & units), or `mud guide list`."
+)
+pub enum MudCmd {
+    /// Create a plugin project (Sound.mud, Sound.test.json, mud.toml)
+    Init {
+        @cli.Command(positional: true, help: "Project directory", default: ".")
+        dir: str,
+        @cli.Command(long: "name", help: "Plugin identifier")
+        name: Option<str>,
+        @cli.Command(long: "code", help: "4-char plugin code starting with A-Z")
+        code: Option<str>,
+        @cli.Command(long: "vendor", help: "Vendor name in mud.toml", default: "MUD")
+        vendor: str,
+        @cli.Command(long: "kind", help: "Starter kind: effect|instrument|generator", default: "effect")
+        kind: str,
+    },
+    /// Create a standalone .mud file with a fresh 4-char code
+    New {
+        @cli.Command(positional: true, help: "Target .mud file path")
+        file: str,
+        @cli.Command(long: "code", help: "4-char plugin code starting with A-Z")
+        code: Option<str>,
+    },
+    /// Lex, parse, unit-check & validate .mud files and code collisions
+    Check {
+        @cli.Command(positional: true, help: ".mud files to check")
+        files: Vec<str>,
+    },
+    /// Inspect params, latency breakdown, spectral stages, observations & kernel hash
+    @cli.Command(alias: "inspect")
+    Explain {
+        @cli.Command(positional: true, help: "Plugin .mud file")
+        file: str,
+        @cli.Command(long: "symbol", help: "Inspect one declared param/state/buffer/fn/stage")
+        symbol: Option<str>,
+    },
+    /// List declared params, states, buffers, functions & spectral stages
+    Symbols {
+        @cli.Command(positional: true, help: "Plugin .mud file")
+        file: str,
+        @cli.Command(long: "query", help: "Substring filter on symbol name")
+        query: Option<str>,
+    },
+    /// Render WAV, test signal (generate), or matched A/B bundle (audition)
+    Render {
+        sub: RenderCmd,
+    },
+    /// Measure WAV/plugin (spectrum, spectrogram, harmonics, response, decay, compare)
+    Analyze {
+        sub: AnalyzeCmd,
+    },
+    /// Run built-in DSP invariants and .test.json suites
+    Test {
+        @cli.Command(positional: true, help: "Plugin .mud file")
+        file: str,
+        @cli.Command(long: "suite", help: "Explicit .test.json path (auto-discovers <Stem>.test.json)")
+        suite: Option<str>,
+        @cli.Command(long: "case", help: "Run only the named case from the suite")
+        only_case: Option<str>,
+    },
+    /// Callback latency & CPU budget profiler on compiled native kernels
+    Bench {
+        @cli.Command(positional: true, help: "Plugin .mud file")
+        file: str,
+        @cli.Command(long: "rate", help: "Sample rate in Hz", default: "48000")
+        rate: u64,
+        @cli.Command(long: "block", help: "Callback block size in frames", default: "128")
+        block: u64,
+        @cli.Command(long: "iterations", help: "Timed callbacks after warmup", default: "5000")
+        iterations: u64,
+        @cli.Command(long: "set", help: "Fix parameter ID=VAL (repeatable)")
+        set: Vec<str>,
+        @cli.Command(long: "automate", help: "Alternate controls every block")
+        automate: bool,
+        @cli.Command(long: "matrix", help: "Run full 44.1/48/96/192 kHz x 16/32/64/128 matrix")
+        matrix: bool,
+    },
+    /// Compile .mudx view & WGSL shaders to HTML or TypeScript .d.ts
+    Ui {
+        @cli.Command(positional: true, help: "Plugin .mud file")
+        file: str,
+        @cli.Command(long: "out", help: "Output .html or .d.ts path", default: "out/editor.html")
+        out: str,
+    },
+    /// Bundle standalone browser preview HTML
+    Web {
+        @cli.Command(positional: true, help: "Plugin .mud file")
+        file: str,
+        @cli.Command(long: "out", help: "Output HTML path", default: "out/play.html")
+        out: str,
+    },
+    /// Compile native DSP staticlib + JUCE VST3/AU/Standalone
+    Build {
+        @cli.Command(positional: true, help: "Plugin .mud file")
+        file: str,
+        @cli.Command(long: "out", help: "Output directory", default: "dist")
+        out: str,
+        @cli.Command(short: "j", long: "jobs", help: "Parallel CMake jobs", default: "6")
+        jobs: u64,
+    },
+    /// Export self-contained native staticlib + C++ host project
+    Portable {
+        @cli.Command(positional: true, help: "Plugin .mud file")
+        file: str,
+        @cli.Command(long: "out", help: "Output directory", default: "out/portable")
+        out: str,
+    },
+    /// Validate built VST3 bundle with pluginval
+    Validate {
+        @cli.Command(positional: true, help: "Plugin .mud file")
+        file: str,
+        @cli.Command(long: "dist", help: "Built product directory", default: "dist")
+        dist: str,
+    },
+    /// Download and verify pinned JUCE + pluginval into .tools
+    Bootstrap {
+        @cli.Command(long: "tools", help: "Tools directory", default: ".tools")
+        tools: str,
+    },
+    /// Check local compiler, CMake, Ninja, Clang & JUCE toolchain
+    Doctor {},
+    /// Offline reference (overview, lang, cli, test, spectral, ui, perf, errors, traps, list)
+    Guide {
+        @cli.Command(positional: true, help: "Guide topic or 'list'", default: "overview")
+        topic: str,
+    },
+    /// Look up .mud built-in function signatures
+    Lang {
+        @cli.Command(positional: true, help: "Built-in name, search term, or 'list'", default: "")
+        query: str,
+    },
+    /// Show detailed flags, defaults & example for a verb
+    Describe {
+        @cli.Command(positional: true, help: "Verb name")
+        verb: str,
+    },
+    /// Start Content-Length framed LSP server on stdio
+    Lsp {},
+    /// Start newline-delimited JSON-RPC 2.0 server on stdio
+    Serve {},
+}
+
+pub fn cli_err(code: str, message: str, hint: str) -> mud_core.MudError {
+    mud_core.MudError { code: code.clone(), stage: "cli", message: message.clone(), hint: hint.clone() }
+}
+
+pub fn is_cli_error(e: mud_core.MudError) -> bool {
+    e.stage == "cli" || e.code == "ARGS" || e.code == "CLI" || e.code == "UNKNOWN_FLAG"
+        || e.code == "MISSING_VALUE" || e.code == "BAD_VALUE" || e.code == "NO_MATCH"
+        || e.code == "BAD_TOPIC" || e.code == "UNKNOWN_BUILTIN" || e.code == "UNKNOWN_CMD"
+}
+
+pub fn parse_f64_opt(flag: str, raw: str) -> f64 fails { mud_core.MudError } {
+    try { std.num.parse_f64(raw)? } catch {
+        std.Malformed { .. } => fail cli_err("BAD_VALUE", "invalid number '$raw' for $flag", "pass a finite decimal number")
+    }
+}
+
+// Strip global --json / --quiet / --format flags anywhere in argv so they work before or after verbs.
+pub fn parse_global_prefix(args: [str]) -> (GlobalOpts, Vec<str>) fails { mud_core.MudError } {
+    let g = GlobalOpts {}
+    let rest: Vec<str> = []
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i]
+        if a == "--" {
+            while i < args.len() { rest.push(args[i].clone()); i += 1 }
+            break
+        }
+        if a == "--json" {
+            g.format = .Json
+            i += 1
+            continue
+        }
+        if a == "--quiet" || a == "-q" {
+            g.quiet = true
+            i += 1
+            continue
+        }
+        if a == "--format" {
+            if i + 1 >= args.len() {
+                fail cli_err("MISSING_VALUE", "flag '--format' requires a value", "use --format=tty, --format=compact, or --format=json")
+            }
+            g.format = parse_format_val(args[i + 1])?
+            i += 2
+            continue
+        }
+        if a.starts_with("--format=") {
+            let fv: view str = a[9..a.len()]
+            g.format = parse_format_val(fv.to_owned())?
+            i += 1
+            continue
+        }
+        rest.push(a.clone())
+        i += 1
+    }
+    (g, move rest)
+}
+
+fn parse_format_val(v: str) -> OutputFormat fails { mud_core.MudError } {
+    if v == "tty" { .Tty }
+    else if v == "compact" { .Compact }
+    else if v == "json" { .Json }
+    else { fail cli_err("BAD_VALUE", "unknown format '$v'", "valid values: tty, compact, json") }
+}
+
+pub fn all_verbs() -> Vec<str> {
+    [
+        "init", "new", "check", "explain", "inspect", "symbols",
+        "render", "analyze", "test", "bench",
+        "ui", "web", "build", "portable", "validate",
+        "bootstrap", "doctor", "guide", "lang", "describe",
+        "lsp", "serve",
+    ]
+}

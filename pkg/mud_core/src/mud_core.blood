@@ -1,0 +1,405 @@
+namespace mud_core
+
+pub const VERSION: str = "0.7.0"
+
+@derive(std.Json)
+pub struct MudError {
+    pub code: str
+    pub message: str
+    pub file: str = ""
+    pub line: u64 = 0
+    pub column: u64 = 0
+    pub end_column: u64 = 0
+    pub source_line: str = ""
+    pub hint: str = ""
+    pub stage: str = ""
+}
+
+pub fn err(code: str, message: str) -> MudError {
+    MudError { code: code.clone(), message: message.clone() }
+}
+
+pub fn err_hint(code: str, message: str, hint: str) -> MudError {
+    MudError { code: code.clone(), message: message.clone(), hint: hint.clone() }
+}
+
+pub fn err_at(code: str, message: str, file: str, line: u64, column: u64) -> MudError {
+    MudError { code: code.clone(), message: message.clone(), file: file.clone(), line, column }
+}
+
+pub fn extract_source_line(src: str, target_line: u64) -> str {
+    if target_line == 0 || src.is_empty() { return "" }
+    let b: [u8] = src
+    let n = b.len()
+    let cur: u64 = 1
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        if cur == target_line {
+            start = i
+            while i < n && b[i] != '\n' && b[i] != '\r' { i += 1 }
+            let v: view str = src[start..i]
+            return v.to_owned()
+        }
+        if b[i] == '\n' { cur += 1 }
+        i += 1
+    }
+    ""
+}
+
+pub fn err_diag(
+    stage: str,
+    code: str,
+    message: str,
+    file: str,
+    line: u64,
+    column: u64,
+    span_len: u64,
+    src: str,
+    hint: str,
+) -> MudError {
+    let end_col = if column > 0 { column + (if span_len > 0 { span_len } else { 1u64 }) } else { 0u64 }
+    MudError {
+        code: code.clone(),
+        message: message.clone(),
+        file: file.clone(),
+        line,
+        column,
+        end_column: end_col,
+        source_line: extract_source_line(src, line),
+        hint: hint.clone(),
+        stage: stage.clone(),
+    }
+}
+
+pub fn edit_distance(a: str, b: str) -> u64 {
+    let ab: [u8] = a
+    let bb: [u8] = b
+    let m = ab.len()
+    let n = bb.len()
+    if m == 0 { return n }
+    if n == 0 { return m }
+    if m > 64 || n > 64 { return 999u64 }
+    let w = n + 1
+    let dp: Vec<u64> = Vec.with_capacity((m + 1) * w)
+    for _ in 0..((m + 1) * w) { dp.push(0) }
+    for i in 0..=m { dp[i * w] = i }
+    for j in 0..=n { dp[j] = j }
+    for i in 1..=m {
+        let ca = ab[i - 1]
+        let ca_lo = if ca >= 'A' && ca <= 'Z' { ca + 32u8 } else { ca }
+        for j in 1..=n {
+            let cb = bb[j - 1]
+            let cb_lo = if cb >= 'A' && cb <= 'Z' { cb + 32u8 } else { cb }
+            let cost: u64 = if ca_lo == cb_lo { 0 } else { 1 }
+            let del = dp[(i - 1) * w + j] + 1
+            let ins = dp[i * w + (j - 1)] + 1
+            let sub = dp[(i - 1) * w + (j - 1)] + cost
+            let best = if del < ins { del } else { ins }
+            let cur = if sub < best { sub } else { best }
+            if i > 1 && j > 1 {
+                let pa = ab[i - 2]
+                let pa_lo = if pa >= 'A' && pa <= 'Z' { pa + 32u8 } else { pa }
+                let pb = bb[j - 2]
+                let pb_lo = if pb >= 'A' && pb <= 'Z' { pb + 32u8 } else { pb }
+                if ca_lo == pb_lo && pa_lo == cb_lo {
+                    let tr = dp[(i - 2) * w + (j - 2)] + 1
+                    if tr < cur { cur = tr }
+                }
+            }
+            dp[i * w + j] = cur
+        }
+    }
+    dp[m * w + n]
+}
+
+pub fn closest_match(needle: str, candidates: [str], max_dist: u64) -> Option<str> {
+    if needle.is_empty() { return .None }
+    let best_d = max_dist + 1
+    let best_same_len = false
+    let best: Option<str> = .None
+    for cand in candidates {
+        if cand == needle { return .Some(cand.clone()) }
+        let d = edit_distance(needle, cand)
+        let same_len = cand.len() == needle.len()
+        if d < best_d || (d == best_d && same_len && !best_same_len) {
+            best_d = d
+            best_same_len = same_len
+            best = .Some(cand.clone())
+        }
+    }
+    if best_d <= max_dist { best } else { .None }
+}
+
+pub fn MudError.format_compact(e: MudError) -> str {
+    let out = std.bytes.Bytes.with_capacity(128)
+    if !e.file.is_empty() {
+        out.push_str("${e.file}:${e.line}:${e.column} ")
+    }
+    if !e.stage.is_empty() {
+        out.push_str("[${e.stage}:${e.code}] ")
+    } else {
+        out.push_str("[${e.code}] ")
+    }
+    out.push_str(e.message)
+    if !e.hint.is_empty() {
+        out.push_str(" (hint: ${e.hint})")
+    }
+    std.bytes.Bytes.into_str(move out) ?? e.message.clone()
+}
+
+pub fn MudError.format_tty(e: MudError) -> str {
+    let out = std.bytes.Bytes.with_capacity(256)
+    let prefix = if !e.stage.is_empty() { "[${e.stage}] ${e.code}" } else { "[${e.code}]" }
+    if e.file.is_empty() {
+        out.push_str("$prefix: ${e.message}")
+    } else {
+        out.push_str("$prefix: ${e.message} at ${e.file}:${e.line}:${e.column}")
+    }
+    if !e.source_line.is_empty() && e.line > 0 {
+        let lnum = "${e.line}"
+        let pad_len = lnum.len()
+        out.push_str("\n")
+        for _ in 0..pad_len { out.push_byte(' ') }
+        out.push_str("--> ${e.file}:${e.line}:${e.column}\n")
+        for _ in 0..pad_len { out.push_byte(' ') }
+        out.push_str(" |\n")
+        out.push_str("$lnum | ${e.source_line}\n")
+        for _ in 0..pad_len { out.push_byte(' ') }
+        out.push_str(" | ")
+        let col0 = if e.column > 0 { e.column - 1 } else { 0u64 }
+        let sb: [u8] = e.source_line
+        for k in 0..col0 {
+            if k < sb.len() && sb[k] == '\t' { out.push_byte('\t') }
+            else { out.push_byte(' ') }
+        }
+        let width: u64 = if e.end_column > e.column { e.end_column - e.column } else { 1u64 }
+        let capped = if width > 48 { 48u64 } else { width }
+        for _ in 0..capped { out.push_byte('^') }
+    }
+    if !e.hint.is_empty() {
+        out.push_str("\n  = hint: ${e.hint}")
+    }
+    std.bytes.Bytes.into_str(move out) ?? e.message.clone()
+}
+
+pub fn MudError.format_json(e: MudError) -> str {
+    std.json.encode(e)
+}
+
+pub fn MudError.format(e: MudError) -> str {
+    e.format_tty()
+}
+
+@derive(Copy, Eq)
+pub struct Span {
+    pub line: u64
+    pub column: u64
+    pub start: u64
+    pub end: u64
+}
+
+pub fn span_initial() -> Span {
+    Span { line: 1, column: 1, start: 0, end: 0 }
+}
+
+@derive(Copy, Eq)
+pub enum PluginKind {
+    Effect,
+    Instrument,
+    Generator,
+}
+
+pub fn PluginKind.as_str(k: PluginKind) -> str {
+    match k {
+        .Effect => "effect",
+        .Instrument => "instrument",
+        .Generator => "generator",
+    }
+}
+
+pub fn parse_plugin_kind(s: str) -> PluginKind fails { MudError } {
+    if s == "effect" { .Effect }
+    else if s == "instrument" { .Instrument }
+    else if s == "generator" { .Generator }
+    else { fail err("PROJECT", "unknown plugin kind '$s' (expected effect, instrument, or generator)") }
+}
+
+pub struct ProjectConfig {
+    pub name: str = ""
+    pub version: str = "0.1.0"
+    pub vendor: str = "MUD"
+    pub kind: PluginKind = .Effect
+}
+
+pub fn is_valid_ident(s: str) -> bool {
+    let b: [u8] = s
+    if b.len() == 0 { return false }
+    let c0 = b[0]
+    let ok0 = (c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z') || c0 == '_'
+    if !ok0 { return false }
+    for i in 1..b.len() {
+        let c = b[i]
+        let ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+        if !ok { return false }
+    }
+    true
+}
+
+pub fn is_valid_plugin_code(s: str) -> bool {
+    let b: [u8] = s
+    if b.len() != 4 { return false }
+    if !(b[0] >= 'A' && b[0] <= 'Z') { return false }
+    for i in 1..4u64 {
+        let c = b[i]
+        let ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        if !ok { return false }
+    }
+    true
+}
+
+pub fn generate_plugin_code(seed: u64) -> str {
+    let upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    let alnum = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+    let ub: [u8] = upper
+    let ab: [u8] = alnum
+    let s = seed ^ 0x9e3779b97f4a7c15u64
+    let out = std.bytes.Bytes.with_capacity(4)
+    out.push_byte(ub[s % 26])
+    let s1 = s.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+    out.push_byte(ab[(s1 >> 16) % 62])
+    let s2 = s1.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+    out.push_byte(ab[(s2 >> 16) % 62])
+    let s3 = s2.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+    out.push_byte(ab[(s3 >> 16) % 62])
+    std.bytes.Bytes.into_str(move out) ?? "Mud0"
+}
+
+pub fn parse_mud_toml(text: str) -> ProjectConfig fails { MudError } {
+    let cfg = ProjectConfig {}
+    let lines = text.lines()
+    for line in lines {
+        let t = line.trim()
+        if t.is_empty() || t.starts_with("#") || t.starts_with("[") { continue }
+        let eq = try { t.find("=")? } catch { NotFound => continue }
+        let key = t[0..eq].trim()
+        let raw_val = t[(eq + 1)..t.len()].trim()
+        let val = unquote_toml_str(raw_val)
+        if key == "name" { cfg.name = val }
+        else if key == "version" { cfg.version = val }
+        else if key == "vendor" { cfg.vendor = val }
+        else if key == "kind" { cfg.kind = parse_plugin_kind(val)? }
+    }
+    cfg
+}
+
+fn unquote_toml_str(s: str) -> str {
+    let b: [u8] = s
+    if b.len() >= 2 && ((b[0] == '"' && b[b.len() - 1] == '"') || (b[0] == '\'' && b[b.len() - 1] == '\'')) {
+        let inner: view str = s[1..(b.len() - 1)]
+        inner.to_owned()
+    } else {
+        s.clone()
+    }
+}
+
+pub fn load_project_config(dir: str) -> ProjectConfig needs { std.sys.Fs } fails { MudError } {
+    let path = std.path.join(dir, "mud.toml")
+    let exists = std.sys.Fs.exists(path) ?? false
+    if !exists {
+        return ProjectConfig {}
+    }
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => fail err("IO", "failed to read $path"),
+        std.Malformed { .. } => fail err("IO", "invalid UTF-8 in $path"),
+    }
+    parse_mud_toml(text)?
+}
+
+pub fn blake3_hex(data: [u8]) -> str {
+    let digest = std.hash.blake3(data)
+    bytes_to_hex(digest)
+}
+
+pub fn bytes_to_hex(data: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(data.len() * 2)
+    for b in data {
+        let hi = (b >> 4).to_u64()
+        let lo = (b & 0x0fu8).to_u64()
+        out.push_byte(std.enc.hex_digit_lower(hi))
+        out.push_byte(std.enc.hex_digit_lower(lo))
+    }
+    std.bytes.Bytes.into_str(move out) ?? ""
+}
+
+pub fn db_from_linear(x: f64) -> f64 {
+    let ax = std.f64.abs(x)
+    if ax <= 1.0e-15 { -300.0 } else { 20.0 * std.f64.log10(ax) }
+}
+
+pub fn linear_from_db(db: f64) -> f64 {
+    std.f64.pow(10.0, db / 20.0)
+}
+
+pub fn json_escape(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len() + 2)
+    out.push_byte('"')
+    let b: [u8] = s
+    for c in b {
+        if c == '"' { out.push_str("\\\"") }
+        else if c == '\\' { out.push_str("\\\\") }
+        else if c == '\n' { out.push_str("\\n") }
+        else if c == '\r' { out.push_str("\\r") }
+        else if c == '\t' { out.push_str("\\t") }
+        else if c < 32u8 {
+            out.push_str("\\u00")
+            out.push_byte(std.enc.hex_digit_lower((c >> 4).to_u64()))
+            out.push_byte(std.enc.hex_digit_lower((c & 15u8).to_u64()))
+        } else {
+            out.push_byte(c)
+        }
+    }
+    out.push_byte('"')
+    std.bytes.Bytes.into_str(move out) ?? "\"\""
+}
+
+pub fn format_f64(v: f64, decimals: u64) -> str {
+    if std.f64.is_nan(v) { return "0" }
+    if std.f64.is_infinite(v) {
+        return if v < 0.0 { "-inf" } else { "inf" }
+    }
+    let neg = v < 0.0
+    let a = std.f64.abs(v)
+    let scale = std.f64.pow(10.0, decimals.to_f64())
+    let scaled = std.f64.round(a * scale).to_u64()
+    let sc_u = std.f64.round(scale).to_u64()
+    let whole = if sc_u == 0 { scaled } else { scaled / sc_u }
+    let frac = if sc_u == 0 { 0u64 } else { scaled % sc_u }
+    let out = std.bytes.Bytes.with_capacity(24)
+    if neg && (whole > 0 || frac > 0) { out.push_byte('-') }
+    out.push_u64(whole)
+    if decimals > 0 {
+        out.push_byte('.')
+        let div: u64 = sc_u / 10u64
+        let rem: u64 = frac
+        for _ in 0..decimals {
+            let d: u64 = if div > 0u64 { rem / div } else { 0u64 }
+            out.push_byte((48u64 + (d % 10u64)).to_u8())
+            if div > 0u64 {
+                rem = rem % div
+                div = div / 10u64
+            }
+        }
+    }
+    std.bytes.Bytes.into_str(move out) ?? "0"
+}
+
+pub fn ascii_lower(s: str) -> str {
+    let b: [u8] = s
+    let out = std.bytes.Bytes.with_capacity(b.len())
+    for c in b {
+        if c >= 'A' && c <= 'Z' { out.push_byte(c + 32u8) }
+        else { out.push_byte(c) }
+    }
+    std.bytes.Bytes.into_str(move out) ?? s.clone()
+}

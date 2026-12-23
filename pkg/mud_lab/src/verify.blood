@@ -1,0 +1,253 @@
+namespace mud_lab
+
+pub struct CaseOutcome {
+    pub name: str
+    pub passed: bool
+    pub detail: str
+}
+
+pub struct SuiteReport {
+    pub plugin: str
+    pub passed: u64
+    pub failed: u64
+    pub cases: Vec<CaseOutcome>
+}
+
+// Built-in DSP invariants: reset determinism, block-size invariance, zero faults across rates.
+pub fn run_builtin_invariants(
+    c: mud_compiler.Compiled,
+    eng: mud_runtime.LoadedEngine,
+) -> Vec<CaseOutcome> needs { mud_runtime.DlKernel } fails { mud_core.MudError } {
+    let out: Vec<CaseOutcome> = []
+
+    // 1. Reset determinism (two runs must match bit-for-bit)
+    let sig = mud_core.generate_signal("demo", 0.25, 48000, 1000.0, 0.4f32, 7)?
+    let r1 = mud_runtime.render_with_engine(c, eng, sig, .None, mud_runtime.RenderOptions { block: 128 })?
+    let r2 = mud_runtime.render_with_engine(c, eng, sig, .None, mud_runtime.RenderOptions { block: 128 })?
+    let max_diff = 0.0f32
+    for i in 0..r1.audio.frames() {
+        let dl = std.f32.abs(r1.audio.left[i] - r2.audio.left[i])
+        let dr = std.f32.abs(r1.audio.right[i] - r2.audio.right[i])
+        if dl > max_diff { max_diff = dl }
+        if dr > max_diff { max_diff = dr }
+    }
+    out.push(CaseOutcome {
+        name: "reset determinism",
+        passed: r1.faults == 0 && r2.faults == 0 && max_diff == 0.0f32,
+        detail: "faults=${r1.faults + r2.faults}, max_diff=$max_diff",
+    })
+
+    // 2. Block-boundary invariance (block 31 vs block 256)
+    let rb = mud_runtime.render_with_engine(c, eng, sig, .None, mud_runtime.RenderOptions { block: 31 })?
+    let bdiff = 0.0f32
+    for i in 0..r1.audio.frames() {
+        let dl = std.f32.abs(r1.audio.left[i] - rb.audio.left[i])
+        let dr = std.f32.abs(r1.audio.right[i] - rb.audio.right[i])
+        if dl > bdiff { bdiff = dl }
+        if dr > bdiff { bdiff = dr }
+    }
+    out.push(CaseOutcome {
+        name: "block boundary invariance (31 vs 128)",
+        passed: rb.faults == 0 && bdiff < 1.0e-4f32,
+        detail: "faults=${rb.faults}, max_diff=$bdiff",
+    })
+
+    // 3. Multi-rate & stress grid (44.1 kHz, 48 kHz, 96 kHz)
+    let rates: [u32; 3] = [44100u32, 48000u32, 96000u32]
+    let grid_faults: u64 = 0
+    for sr in rates {
+        let s = mud_core.generate_signal("stereo-noise", 0.1, sr, 1000.0, 0.5f32, 3)?
+        let rr = mud_runtime.render_with_engine(c, eng, s, .None, mud_runtime.RenderOptions { block: 64 })?
+        grid_faults += rr.faults
+    }
+    out.push(CaseOutcome {
+        name: "stress grid (44.1/48/96 kHz)",
+        passed: grid_faults == 0,
+        detail: "faults=$grid_faults",
+    })
+
+    out
+}
+
+fn check_range(name: str, got: f64, lo: f64, hi: f64, mut errs: Vec<str>) {
+    if got < lo || got > hi {
+        errs.push("$name=$got not in [$lo, $hi]")
+    }
+}
+
+fn parse_str_array(cur: std.json.Cursor) -> Vec<str> {
+    let c = cur
+    let out: Vec<str> = []
+    loop {
+        let nx = c.next_elem() ?? .None
+        let .Some(el) = nx else { break }
+        let s = el.as_str() ?? ""
+        out.push(s)
+    }
+    out
+}
+
+fn read_f64_pair(cur: std.json.Cursor) -> Option<(f64, f64)> {
+    let c = cur
+    let lo = match c.next_elem() ?? .None {
+        .Some(a) => a.as_f64() ?? 0.0,
+        .None => return .None,
+    }
+    let hi = match c.next_elem() ?? .None {
+        .Some(b) => b.as_f64() ?? 0.0,
+        .None => return .None,
+    }
+    .Some((lo, hi))
+}
+
+fn check_expect_block(
+    exp_cur: std.json.Cursor,
+    m: mud_core.LoudnessMetrics,
+    lat: u64,
+    faults: u64,
+    mut errs: Vec<str>,
+) {
+    let c = exp_cur
+    loop {
+        let nf = c.next_field() ?? .None
+        let .Some(field) = nf else { break }
+        let .Some(pair) = read_f64_pair(field.value) else { continue }
+        let lo = pair.0
+        let hi = pair.1
+        if field.key_eq("rms") { check_range("rms", m.rms, lo, hi, mut errs) }
+        else if field.key_eq("rms_dbfs") { check_range("rms_dbfs", m.rms_dbfs, lo, hi, mut errs) }
+        else if field.key_eq("peak") { check_range("peak", m.peak, lo, hi, mut errs) }
+        else if field.key_eq("peak_dbfs") { check_range("peak_dbfs", m.peak_dbfs, lo, hi, mut errs) }
+        else if field.key_eq("lufs") { check_range("lufs", m.lufs, lo, hi, mut errs) }
+        else if field.key_eq("true_peak_dbtp") { check_range("true_peak_dbtp", m.true_peak_dbtp, lo, hi, mut errs) }
+        else if field.key_eq("correlation") { check_range("correlation", m.correlation, lo, hi, mut errs) }
+        else if field.key_eq("clipped_samples") { check_range("clipped_samples", m.clipped_samples.to_f64(), lo, hi, mut errs) }
+        else if field.key_eq("latency_samples") { check_range("latency_samples", lat.to_f64(), lo, hi, mut errs) }
+        else if field.key_eq("faults") { check_range("faults", faults.to_f64(), lo, hi, mut errs) }
+    }
+}
+
+fn check_bands_block(
+    bands_cur: std.json.Cursor,
+    dry: mud_core.Audio,
+    wet: mud_core.Audio,
+    mut errs: Vec<str>,
+) fails { mud_core.MudError } {
+    let c = bands_cur
+    loop {
+        let nx = c.next_elem() ?? .None
+        let .Some(bc) = nx else { break }
+        let hz_c = try { bc.field("hz")? } catch { std.json.Bad { .. } => continue }
+        let .Some(hz_pair) = read_f64_pair(hz_c) else { continue }
+        let lo_hz = hz_pair.0
+        let hi_hz = hz_pair.1
+        let bm = measure_band(dry, wet, lo_hz, hi_hz)?
+        if (bc.opt_field("gain_db") ?? .None) is .Some(gc) {
+            if read_f64_pair(gc) is .Some(gp) {
+                check_range("band[${lo_hz}..${hi_hz}].gain_db", bm.0, gp.0, gp.1, mut errs)
+            }
+        }
+        if (bc.opt_field("outside_db") ?? .None) is .Some(oc) {
+            if read_f64_pair(oc) is .Some(op) {
+                check_range("band[${lo_hz}..${hi_hz}].outside_db", bm.1, op.0, op.1, mut errs)
+            }
+        }
+    }
+}
+
+pub fn run_test_suite(
+    c: mud_compiler.Compiled,
+    suite_path: Option<str>,
+    only_case: Option<str>,
+) -> SuiteReport needs { std.sys.Env, std.sys.Fs, std.sys.Process, mud_runtime.DlKernel } fails { mud_core.MudError } {
+    let eng = mud_runtime.load_engine(c)?
+    let cases: Vec<CaseOutcome> = []
+    if only_case.is_none() {
+        let builtins = run_builtin_invariants(c, eng)?
+        for b in move builtins { cases.push(move b) }
+    }
+
+    if suite_path is .Some(spath) {
+        let text = try { std.sys.Fs.read_text(spath)? } catch {
+            std.sys.IoError { .. } => {
+                mud_runtime.unload_engine(eng)
+                fail mud_core.err("IO", "failed to read test suite '$spath'")
+            },
+            std.Malformed { .. } => {
+                mud_runtime.unload_engine(eng)
+                fail mud_core.err("IO", "invalid UTF-8 in '$spath'")
+            },
+        }
+        let root = std.json.Cursor.new(text)
+        loop {
+            let nx = root.next_elem() ?? .None
+            let .Some(item) = nx else { break }
+            let cname = item.str_or("name", "unnamed") ?? "unnamed"
+            if only_case is .Some(want) {
+                if cname != want { continue }
+            }
+            let sig_name = item.str_or("signal", "sine") ?? "sine"
+            let freq = item.f64_or("freq", 1000.0) ?? 1000.0
+            let amp = (item.f64_or("amp", 0.5) ?? 0.5).to_f32()
+            let rate = (item.u64_or("rate", 48000) ?? 48000).to_u32()
+            let seconds = item.f64_or("seconds", 1.0) ?? 1.0
+            let block = item.u64_or("block", 128) ?? 128
+            let align = item.bool_or("align", false) ?? false
+            let offline = item.bool_or("offline", false) ?? false
+            let tap = item.opt_str("tap") ?? .None
+            let set_args: Vec<str> = if (item.opt_field("set") ?? .None) is .Some(sc) { parse_str_array(sc) } else { [] }
+            let at_args: Vec<str> = if (item.opt_field("at") ?? .None) is .Some(ac) { parse_str_array(ac) } else { [] }
+
+            let dry = mud_core.generate_signal(sig_name, seconds, rate, freq, amp, 1)?
+            let rr = mud_runtime.render_with_engine(c, eng, dry, .None, mud_runtime.RenderOptions {
+                block,
+                set: move set_args,
+                at: move at_args,
+                tap,
+                align,
+                offline,
+            })?
+            let errs: Vec<str> = []
+            let m = mud_core.measure_loudness(rr.audio.left, rr.audio.right, rr.audio.rate)
+            if (item.opt_field("expect") ?? .None) is .Some(ec) {
+                check_expect_block(ec, m, rr.latency_samples, rr.faults, mut errs)
+            }
+            if (item.opt_field("bands") ?? .None) is .Some(bc) {
+                check_bands_block(bc, dry, rr.audio, mut errs)?
+            }
+            if (item.opt_field("windows") ?? .None) is .Some(wc) {
+                let wcur = wc
+                loop {
+                    let wn = wcur.next_elem() ?? .None
+                    let .Some(witem) = wn else { break }
+                    let ws = witem.f64_or("start", 0.0) ?? 0.0
+                    let we = witem.f64_or("end", seconds) ?? seconds
+                    let f0 = std.f64.round(ws * rate.to_f64()).to_u64()
+                    let f1 = std.f64.round(we * rate.to_f64()).to_u64()
+                    let dry_w = dry.slice_frames(f0, f1)
+                    let wet_w = rr.audio.slice_frames(f0, f1)
+                    let mw = mud_core.measure_loudness(wet_w.left, wet_w.right, wet_w.rate)
+                    if (witem.opt_field("expect") ?? .None) is .Some(ec) {
+                        check_expect_block(ec, mw, rr.latency_samples, rr.faults, mut errs)
+                    }
+                    if (witem.opt_field("bands") ?? .None) is .Some(bc) {
+                        check_bands_block(bc, dry_w, wet_w, mut errs)?
+                    }
+                }
+            }
+            cases.push(CaseOutcome {
+                name: cname,
+                passed: errs.is_empty(),
+                detail: if errs.is_empty() { "ok" } else { std.text.join(errs, "; ") },
+            })
+        }
+    }
+
+    mud_runtime.unload_engine(eng)
+    let passed: u64 = 0
+    let failed: u64 = 0
+    for c_out in cases {
+        if c_out.passed { passed += 1 } else { failed += 1 }
+    }
+    SuiteReport { plugin: c.name.clone(), passed, failed, cases: move cases }
+}

@@ -1,0 +1,27 @@
+namespace mud_lsp
+
+test "lsp initialize, diagnostics, symbols and completions" {
+    provide { std.sys.Fs.Empty } {
+        let docs: Map<str, str> = Map.new()
+        let init_rep = handle_lsp_message("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}", mut docs)
+        assert init_rep.len() == 1
+        assert init_rep[0].contains("mud-lsp")
+
+        let good = "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"file:///Test.mud\",\"text\":\"plugin Test { code: \\\"Tst1\\\" }\\nparam g = 0dB in -12dB..12dB\\nfn process(x) { x * gain(g) }\"}}}"
+        let d1 = handle_lsp_message(good, mut docs)
+        assert d1.len() == 1
+        assert d1[0].contains("\"diagnostics\":[]")
+
+        let syms = handle_lsp_message("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"textDocument/documentSymbol\",\"params\":{\"textDocument\":{\"uri\":\"file:///Test.mud\"}}}", mut docs)
+        assert syms.len() == 1
+        assert syms[0].contains("\"name\":\"g\"")
+
+        let bad = "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{\"textDocument\":{\"uri\":\"file:///Test.mud\"},\"contentChanges\":[{\"text\":\"plugin Bad { code: \\\"bad1\\\" }\\nfn process(x) { x }\"}]}}"
+        let d2 = handle_lsp_message(bad, mut docs)
+        assert d2.len() == 1
+        assert d2[0].contains("PLUGIN_CODE")
+
+        let comp = handle_lsp_message("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"textDocument/completion\",\"params\":{}}", mut docs)
+        assert comp[0].contains("oversample")
+    }
+}

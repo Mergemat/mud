@@ -1,0 +1,195 @@
+namespace mud_compiler
+
+test "compile inline gain plugin to native kernel" {
+    provide { std.sys.Fs.Empty } {
+        let src = r#"
+plugin Trim { code: "Wtrm" }
+
+param trim = 0dB in -48dB..12dB
+
+fn process(x) {
+    x * gain(trim)
+}
+"#
+        let c = compile_str(src)?
+        assert c.name == "Trim"
+        assert c.code == "Wtrm"
+        assert c.params.len() == 1
+        assert c.params[0].smooth_ms == 10.0f32
+        assert c.latency_samples == 0
+        assert c.kernel_blood.contains("@export(\"mud_kernel_process\")")
+        assert c.plugin_hpp.contains("mud_kernel_process")
+    }
+}
+
+test "compile explicit stereo plugin with branchless if/else and delay state" {
+    provide { std.sys.Fs.Empty } {
+        let src = r#"
+plugin StereoPing { code: "Spng", tail: 4s }
+
+params {
+    time = 200ms in 10ms..1000ms
+    wide = true
+    mix  = 0.5 in 0..1
+}
+
+state {
+    dl = delay(1s)
+    dr = delay(1s)
+}
+
+fn process(l, r) {
+    let el = dl.at(time)
+    let er = dr.at(time)
+    dl.push(l + er * 0.4)
+    dr.push(r + el * 0.4)
+    let ol = lerp(l, el, mix)
+    let or = lerp(r, er, mix)
+    if wide { (ol, or) } else { (l, r) }
+}
+"#
+        let c = compile_str(src)?
+        assert c.name == "StereoPing"
+        assert c.params.len() == 3
+        assert c.reads_other
+        // Explicit stereo avoids `for ch in 0..2u64` in eval_frame
+        assert !c.kernel_blood.contains("for ch in 0..2u64")
+    }
+}
+
+test "compile all real test plugins and examples on disk" {
+    provide { std.sys.Host } {
+        let plugins: Vec<str> = [
+            "tests/plugins/Trim.mud",
+            "tests/plugins/Filter.mud",
+            "tests/plugins/Ember.mud",
+            "tests/plugins/Orbit.mud",
+            "tests/plugins/Drive.mud",
+            "tests/plugins/Halo.mud",
+            "tests/plugins/Prism.mud",
+            "tests/plugins/Pulse.mud",
+            "tests/plugins/Sideways.mud",
+            "tests/plugins/Keyed.mud",
+            "tests/plugins/Parallax.mud",
+            "tests/plugins/BandCut.mud",
+            "tests/plugins/QualityGrid.mud",
+            "tests/plugins/Neural.mud",
+            "tests/plugins/Strata.mud",
+            "tests/plugins/Trace.mud",
+            "tests/plugins/Workshop.mud",
+            "skills/mud/examples/gain.mud",
+            "skills/mud/examples/saturator.mud",
+            "skills/mud/examples/compressor.mud",
+            "skills/mud/examples/delay.mud",
+            "skills/mud/examples/spectral_gate.mud",
+            "skills/mud/examples/synth.mud",
+        ]
+        for p in plugins {
+            let c = compile_file(p)?
+            assert !c.name.is_empty()
+            assert c.kernel_blood.contains("mud_kernel_process")
+        }
+    }
+}
+
+test "detect unit mismatch and bad plugin code" {
+    provide { std.sys.Fs.Empty } {
+        let bad_code = try {
+            let _ = compile_str("plugin Bad { code: \"abcd\" }\nfn process(x) { x }")?
+            false
+        } catch {
+            mud_core.MudError { code, .. } => code == "PLUGIN_CODE"
+        }
+        assert bad_code
+
+        let bad_unit = try {
+            let _ = compile_str("plugin Bad { code: \"Abcd\" }\nparam f = 100Hz in 20Hz..1000Hz\nparam t = 10ms in 1ms..100ms\nfn process(x) { f + t }")?
+            false
+        } catch {
+            mud_core.MudError { code, .. } => code == "UNIT"
+        }
+        assert bad_unit
+    }
+}
+
+test "rich diagnostics with source lines, carets, hints and fuzzy matches" {
+    provide { std.sys.Fs.Empty } {
+        // Unknown function refuses (never silently emits 0.0) and suggests fix
+        let ufn = try {
+            let _ = compile_str("plugin T { code: \"Tst1\" }\nfn process(x) {\n  lowpass(x, 1000Hz)\n}")?
+            ""
+        } catch {
+            e => e.format_tty()
+        }
+        assert ufn.contains("UNKNOWN_FN")
+        assert ufn.contains("lowpass(x, 1000Hz)")
+        assert ufn.contains("^^^^^^^")
+        assert ufn.contains("hint:")
+
+        // Typo suggests closest builtin
+        let typo = try {
+            let _ = compile_str("plugin T { code: \"Tst1\" }\nfn process(x) { tahn(x) }")?
+            ""
+        } catch {
+            e => e.format_tty()
+        }
+        assert typo.contains("UNKNOWN_FN")
+        assert typo.contains("tanh")
+
+        // Block comment refused with helpful hint
+        let blk = try {
+            let _ = compile_str("/* nope */\nplugin T { code: \"Tst1\" }\nfn process(x) { x }")?
+            ""
+        } catch {
+            e => e.format_tty()
+        }
+        assert blk.contains("BLOCK_COMMENT")
+        assert blk.contains("//")
+
+        // State mutation inside branchless if/else refused with actionable hint
+        let br_eff = try {
+            let _ = compile_str("plugin T { code: \"Tst1\" }\nstate y = 0\nfn process(x) { if x > 0 { y = x; y } else { 0 } }")?
+            ""
+        } catch {
+            e => e.format_tty()
+        }
+        assert br_eff.contains("BRANCH_EFFECT")
+
+        // Read-only param assignment refused
+        let ro = try {
+            let _ = compile_str("plugin T { code: \"Tst1\" }\nparam g = 0dB in -12dB..12dB\nfn process(x) { g = 1dB\n x }")?
+            ""
+        } catch {
+            e => e.format_tty()
+        }
+        assert ro.contains("READONLY")
+
+        // Spectral ctx field in sample mode refused
+        let mode_err = try {
+            let _ = compile_str("plugin T { code: \"Tst1\" }\nfn process(x, ctx) { ctx.hop / 1ms }")?
+            ""
+        } catch {
+            e => e.format_tty()
+        }
+        assert mode_err.contains("MODE")
+
+        // Missing return value refused
+        let no_out = try {
+            let _ = compile_str("plugin T { code: \"Tst1\" }\nfn process(x) { let y = x }")?
+            ""
+        } catch {
+            e => e.format_tty()
+        }
+        assert no_out.contains("NO_RETURN")
+
+        // Wrong arity reports exact signature
+        let arity = try {
+            let _ = compile_str("plugin T { code: \"Tst1\" }\nfn process(x) { clamp(x, 0) }")?
+            ""
+        } catch {
+            e => e.format_tty()
+        }
+        assert arity.contains("ARITY")
+        assert arity.contains("clamp(x: T, lo: T, hi: T)")
+    }
+}

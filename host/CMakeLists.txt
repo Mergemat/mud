@@ -60,6 +60,9 @@ target_compile_definitions(MUDProduct PUBLIC
 target_link_libraries(MUDProduct
     PRIVATE juce::juce_audio_utils juce::juce_gui_extra
     PUBLIC juce::juce_recommended_config_flags)
+if(DEFINED MUD_KERNEL_LIB AND EXISTS "${MUD_KERNEL_LIB}")
+    target_link_libraries(MUDProduct PRIVATE "${MUD_KERNEL_LIB}")
+endif()
 
 if(MUD_NATIVE_VIEW)
     target_compile_definitions(MUDProduct PRIVATE MUD_NATIVE_VIEW=1)

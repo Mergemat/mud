@@ -1,0 +1,46 @@
+namespace mud_lab
+
+test "spectrum peak detection and harmonics on pure sine" {
+    let a = mud_core.generate_signal("sine", 0.5, 48000, 1000.0, 0.5f32, 1)?
+    let spec = analyze_spectrum(a, 4096, "left", [1000.0])?
+    assert std.f64.abs(spec.peak_hz - 1000.0) < 15.0
+    assert spec.query_points.len() == 1
+    let harm = analyze_harmonics(a, 1000.0, "left")?
+    assert harm.thd_pct < 0.1
+}
+
+test "compare loudness matching and difference" {
+    let a = mud_core.generate_signal("sine", 0.5, 48000, 1000.0, 0.5f32, 1)?
+    let b = mud_core.generate_signal("sine", 0.5, 48000, 1000.0, 0.25f32, 1)?
+    let cmp = analyze_compare(a, b)?
+    assert std.f64.abs(cmp.rms_delta_db - (-6.02)) < 0.05
+    assert cmp.correlation > 0.999
+}
+
+test "schroeder rt60 decay measurement" {
+    // Exponentially decaying noise with exact 0.5 s RT60 (-60 dB at t=0.5s => amplitude exp(-6.907755 * t / 0.5))
+    let a = mud_core.generate_signal("noise", 1.0, 48000, 1000.0, 0.5f32, 42)?
+    let sr = 48000.0
+    for i in 0..a.frames() {
+        let t = i.to_f64() / sr
+        let env = std.f64.exp(-6.907755 * t / 0.5).to_f32()
+        a.left[i] = a.left[i] * env
+        a.right[i] = a.right[i] * env
+    }
+    let dec = analyze_decay(a, .None, 0.0)
+    assert dec.rt60_seconds > 0.42 && dec.rt60_seconds < 0.58
+}
+
+test "run real Prism.test.json and Orbit.test.json suites" {
+    provide { std.sys.Host, mud_runtime.DlKernel } {
+        let prism = mud_compiler.compile_file("tests/plugins/Prism.mud")?
+        let r_prism = run_test_suite(prism, .Some("tests/plugins/Prism.test.json"), .None)?
+        assert r_prism.failed == 0
+        assert r_prism.passed >= 4
+
+        let orbit = mud_compiler.compile_file("tests/plugins/Orbit.mud")?
+        let r_orbit = run_test_suite(orbit, .Some("tests/plugins/Orbit.test.json"), .None)?
+        assert r_orbit.failed == 0
+        assert r_orbit.passed >= 4
+    }
+}

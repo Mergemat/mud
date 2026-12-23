@@ -1,0 +1,684 @@
+namespace mud
+
+// Built-in offline guide (`mud guide`), builtin lookup (`mud lang`), and verb specs (`mud describe`).
+// Single-screen offline reference designed for both humans and coding agents.
+
+pub fn guide_topics() -> Vec<(str, str)> {
+    [
+        ("overview", "Default overview: minimal plugin, 6 keywords, 5 laws, workflow"),
+        ("lang", "Complete .mud syntax, unit algebra, state objects, ctx/bin/midi & recipes"),
+        ("cli", "All CLI verbs, subcommands, flags, exit codes & JSON schemas"),
+        ("test", "Built-in invariants & .test.json suite schema (expect, bands, windows)"),
+        ("spectral", "@spectral functions, bin/ctx fields, bell/complex, latency & hoisting"),
+        ("ui", ".mudx layout, WGSL struct MUD shader contract, mud ui/web & JUCE build"),
+        ("perf", "Zero-alloc native kernels, explicit stereo, hoisting & callback budgets"),
+        ("errors", "Compiler & runtime diagnostic codes, causes & fixes"),
+        ("traps", "Common DSP & .mud pitfalls and what MUD deliberately omits"),
+    ]
+}
+
+pub fn print_guide(topic: str, as_json: bool) needs { std.sys.Stdio } fails { mud_core.MudError } {
+    if topic == "list" {
+        if as_json {
+            let out = std.bytes.Bytes.new()
+            out.push_str("{\"topics\":[")
+            let list = guide_topics()
+            for i in 0..list.len() {
+                if i > 0 { out.push_byte(',') }
+                out.push_str("{\"name\":${mud_core.json_escape(list[i].0)},\"summary\":${mud_core.json_escape(list[i].1)}}")
+            }
+            out.push_str("]}")
+            println(std.bytes.Bytes.into_str(move out) ?? "{}")
+            return
+        }
+        println("MUD guide topics (run `mud guide <topic>`, `mud guide list`, or add `--json`):")
+        for t in guide_topics() {
+            println("  ${pad_right(t.0, 12)}  ${t.1}")
+        }
+        return
+    }
+
+    let text = match guide_body(topic) {
+        .Some(s) => s,
+        .None => {
+            let names: Vec<str> = []
+            for t in guide_topics() { names.push(t.0.clone()) }
+            let hint = match mud_core.closest_match(topic, names, 2) {
+                .Some(near) => "did you mean `mud guide $near`? run `mud guide list` for all topics",
+                .None => "run `mud guide list` to see available topics",
+            }
+            fail mud_core.MudError { code: "BAD_TOPIC", stage: "cli", message: "unknown guide topic '$topic'", hint }
+        },
+    }
+    if as_json {
+        println("{\"topic\":${mud_core.json_escape(topic)},\"content\":${mud_core.json_escape(text)}}")
+    } else {
+        println(text)
+    }
+}
+
+fn guide_body(topic: str) -> Option<str> {
+    if topic.is_empty() || topic == "overview" {
+        return .Some(r#"MUD guide (0.7.0 — Audio DSP compiler & native plugin toolkit)
+
+6 keywords: plugin, param (params {}), state (state {}), fn (@spectral fn), let, if/else (+ use)
+
+Sound.mud:
+  plugin Drive { code: "Mdrv", oversample: 4 }
+
+  params {
+      drive = 12dB in 0dB..30dB
+      mix   = 0.8  in 0..1
+  }
+
+  state dc = 0
+
+  fn process(x, ctx) {
+      let k = gain(drive)
+      let inv = 1 / sqrt(k)
+      let dc_a = 1 - exp(-tau * (14Hz / ctx.rate))
+      let y = tanh(x * k) * inv
+      dc += dc_a * (y - dc)
+      let wet = tap("wet", y - dc)
+      lerp(x, wet, mix)
+  }
+
+Inner loop:
+  mud check Sound.mud                          lex, parse, unit-check & validate
+  mud test Sound.mud                           invariants + Sound.test.json
+  mud render audition Sound.mud --out out/ab   dry/wet/matched/diff WAVs + plots
+  mud bench Sound.mud --rate 48000 --block 64  callback timing & CPU budget
+  mud build Sound.mud                          native JUCE VST3/AU/Standalone
+
+5 core laws:
+  1. Units inferred from literals: Float, Hz (kHz), ms (s), dB, Bool. Continuous params smooth at 10ms by default.
+  2. Explicit I/O: `fn process(x)` (per-channel), `fn process(l, r) -> (l, r)` (explicit stereo), `fn process(midi, ctx)` (synth).
+  3. Unified state: `state y = 0`, `delay(1s)`, `phasor()`, `model("w.json")`, `impulse("ir.wav")`. Private per `fn` call site.
+  4. Branchless `if`: `if cond { a } else { b }` evaluates both arms (no state writes inside branches); no runtime loops.
+  5. Zero-alloc kernels: const folding + block/frame/hop hoisting + single-pass explicit stereo + precomputed FFT tables.
+
+Lookup: mud lang [NAME] | mud describe VERB | mud guide lang | mud guide list"#)
+    }
+    if topic == "lang" || topic == "builtins" {
+        return .Some(r#"MUD language & built-ins card
+
+Plugin header (flat file, no wrapper block, semicolons optional, // comments only):
+  plugin Name {
+      code: "Ab12",                          // 4 alnum chars starting with A-Z
+      tail: 4s, latency: 240,                // optional host metadata
+      oversample: 4 | qualityParam,          // fixed 1|2|4|8|16|32 or Choice param
+      offline_oversample: 8 | bounceParam,   // optional bounce-time override
+      view: "View.mudx", scripts: ["mud:presets"],
+  }
+  use "relative/file.mud"                    // splice shared params/state/fns
+
+Params (units inferred; continuous defaults to smooth: 10ms; Choice/Bool default to 0ms):
+  param drive = 12dB in 0dB..30dB { smooth: 15ms, log: true, step: 0.1, label: "Drive" }
+  param mode  = High { Eco: 1, Normal: 2, High: 4, Ultra: 8 }
+  param wide  = true
+  params { drive = 12dB in 0dB..30dB; mix = 1 in 0..1 }   // grouped form (newline-separated)
+
+State (plugin-scope or local inside any `fn` for private per-call-site memory):
+  state x = 0                                // f64 scalar (per-channel or per-bin)
+  state line = delay(1s)                     // line.at(ms) / line.read(ms), line.push(x)
+  state osc  = phasor()                      // osc.step(freq_hz) -> [0, 1)
+  state net  = model("weights.json")         // net.run(x, ...)
+  state ir   = impulse("hall.wav")           // ir.run(x)
+  state { line = delay(1s); lp = 0 }         // grouped form
+
+Functions & entry points (tail expression returns automatically; `let` is mutable, +=/-=/*=/ /=):
+  fn process(x)              { ... }         // per-channel mono effect -> Float
+  fn process(l, r)           { ... (ol, or) }// explicit stereo effect -> (Float, Float)
+  fn process(x, side, ctx)   { ... }         // sidechain + host ctx
+  fn process(midi, ctx)      { ... }         // MIDI synth -> Float or (Float, Float)
+  @spectral(fft: 2048, overlap: 4) fn process(bin, ctx) { ... }  // top-level STFT
+  @spectral(fft: 2048) fn gate(bin, ctx) { ... }                 // stage: `x |> gate`
+
+Context objects:
+  ctx:  ctx.rate (Hz), ctx.bpm, ctx.beat (ms), ctx.has_tempo (Bool), ctx.ppq, ctx.channel (0|1)
+        sample: ctx.other, ctx.side, ctx.other_side  |  spectral: ctx.hop (ms), ctx.fft_size, ctx.hop_samples
+  midi: midi.note(key), midi.cc(cc), midi.send_note(ch, k, v), midi.send_cc(ch, cc, v)
+  bin:  bin.index, bin.freq (Hz), bin.mag, bin.other_mag, bin.real, bin.imag,
+        bin.peak_index, bin.peak_freq (Hz), bin.mag_at(k), bin.other_mag_at(k)
+
+Unit algebra:
+  T±T->T | Float*T->T | T/Float->T | T/T->Float | Hz*ms->Float (x0.001) | Float/Hz->ms | Float/ms->Hz
+  gain(dB)->Float | db(Float)->dB | == != < <= > >= -> Bool | ! && || -> Bool
+
+Built-in ops (run `mud lang NAME` for exact signature):
+  gain db select lerp clamp smoothstep min max abs sqrt sin cos tan tanh atan atan2
+  exp log log2 log10 pow floor ceil round sign fract wrap
+  tap("name", expr)  or  expr |> tap("name")   |  Spectral returns: mask (Float), bell(dB), complex(re, im)
+  Constants: pi, tau, e  |  Pipe: x |> f(a) |> stage == stage(f(x, a))
+
+DSP recipes:
+  1-pole LP:  fn lp(x, fc, ctx) { state y = 0; let a = 1 - exp(-tau * (fc / ctx.rate)); y += a * (x - y); y }
+  Envelope:   fn follow(x, att, rel) { state e = 0; let p = if x > e { att } else { rel }; e = x + p * (e - x); e }
+  Delay tap:  let d = line.at(time); line.push(x + tanh(d * fb))
+  Stereo M/S: fn process(l, r) { let m = (l + r) * 0.5; let s = (l - r) * 0.5; (m + s * width, m - s * width) }"#)
+    }
+    if topic == "cli" {
+        return .Some(r#"MUD CLI reference
+
+Global flags (before or after verb):
+  --json                 structured JSON output (and JSON error envelopes on stderr)
+  --format=tty|compact|json
+  --quiet                suppress non-essential status text
+  -V, --version          print version
+
+Exit codes:
+  0  success
+  1  compile, runtime, audio, or test failure
+  2  CLI usage error (unknown verb/flag, missing operand, zero --case matches)
+
+Verbs:
+  init [DIR]       --name N --code C --vendor V --kind effect|instrument|generator
+  new FILE         --code C
+  check FILE...    lex, parse, unit-check & check plugin code collisions
+  explain FILE     [--symbol NAME] params, latency, states, buffers, stages, kernel hash
+  inspect FILE     alias of explain
+  symbols FILE     [--query Q] declared params, states, fns, stages
+  render FILE      --out WAV [--input WAV | --signal S] [--seconds N] [--rate R] [--freq F]
+                   [--amp A] [--seed N] [--tail S] [--block B] [--bpm B] [--sidechain WAV]
+                   [--set id=val]... [--at sec:target=val]... [--tap obs] [--align] [--offline]
+  render generate  SIGNAL --out WAV [--seconds N] [--rate R] [--freq F] [--amp A] [--seed N]
+  render audition  FILE --out DIR [--input WAV | --signal S] [--set ...] [--at ...]
+  analyze WAV      LUFS, true peak, peak, RMS, correlation, clipped samples
+  analyze spectrum     WAV [--fft N] [--channel left|right|stereo] [--hz F1,F2] [--plot PNG|SVG]
+  analyze spectrogram  WAV [--against B.wav] [--fft N] [--hop N] [--channel C] [--plot PNG]
+  analyze harmonics    WAV [--freq F] [--channel C] [--plot PNG]
+  analyze response     FILE.mud [--fft N] [--rate R] [--amp A] [--set K=V]... [--hz F1,F2] [--plot PNG|SVG]
+  analyze decay        WAV [--period-ms M] [--start-ms M] [--plot PNG]
+  analyze compare      A.wav B.wav [--match WAV] [--difference WAV]
+  test FILE.mud    [--suite JSON] [--case NAME] (auto-discovers <Stem>.test.json)
+  bench FILE.mud   [--rate R] [--block B] [--iterations N] [--set K=V]... [--automate] [--matrix]
+  ui FILE.mud      --out FILE.html|.d.ts
+  web FILE.mud     --out FILE.html
+  build FILE.mud   [--out DIR] [-j N]
+  portable FILE    [--out DIR]
+  validate FILE    [--dist DIR]
+  bootstrap        [--tools DIR]
+  doctor           check compiler, cmake, ninja, clang++, auval, JUCE
+  guide [TOPIC]    overview | lang | cli | test | spectral | ui | perf | errors | traps | list
+  lang [NAME]      inspect .mud built-in function signatures
+  describe VERB    detailed flags, defaults, JSON fields & example
+  lsp / serve      stdio LSP / JSON-RPC servers"#)
+    }
+    if topic == "test" {
+        return .Some(r#"MUD testing (.test.json + built-in invariants)
+
+Run: mud test Sound.mud [--suite custom.test.json] [--case "name"] [--json]
+Auto-discovers sibling <Stem>.test.json. Always runs 3 built-in invariants (unless --case):
+  1. reset determinism (two renders match bit-for-bit, 0 faults)
+  2. block boundary invariance (block 31 vs block 128 < 1e-4)
+  3. stress grid (stereo-noise across 44.1 / 48 / 96 kHz, 0 faults)
+
+.test.json schema (JSON array of case objects):
+  [
+    {
+      "name": "mix returns to dry",
+      "signal": "sine", "freq": 1000, "amp": 0.5, "rate": 48000, "seconds": 1.0,
+      "block": 128, "align": true, "offline": false, "tap": null,
+      "set": ["threshold=-18", "mix=1"],
+      "at": ["0.5:mix=0", "0.1:@note60=110", "0.2:@cc1=64", "0.3:@bpm=140"],
+      "expect": { "faults": [0, 0], "latency_samples": [0, 0] },
+      "bands": [ { "hz": [900, 1100], "gain_db": [-9, -7.5], "outside_db": [-300, -60] } ],
+      "windows": [
+        { "start": 0.2, "end": 0.45, "expect": { "rms_dbfs": [-18, -12] } },
+        { "start": 0.7, "end": 0.95, "bands": [{ "hz": [900, 1100], "gain_db": [-0.05, 0.05] }] }
+      ]
+    }
+  ]
+
+Signals: sine, impulse, demo, sweep, noise, stereo-noise, pink, two-tone, square, silence
+Expect keys ([min, max] bounds):
+  rms, rms_dbfs, peak, peak_dbfs, lufs, true_peak_dbtp, correlation,
+  clipped_samples, latency_samples, faults"#)
+    }
+    if topic == "spectral" {
+        return .Some(r#"MUD spectral processing (@spectral STFT functions)
+
+Two forms:
+  1. Top-level entry:
+     @spectral(fft: 2048, overlap: 4)
+     fn process(bin, ctx) { ... mask_expr }
+
+  2. Named stage called from fn process:
+     @spectral(fft: 2048, overlap: 4)
+     fn tame(bin, ctx) { ... mask_expr }
+     fn process(x) { x |> tame }
+
+Settings:
+  fft: 64..8192 pow2 or Choice param  |  offline_fft: N or Choice param
+  overlap: 4..16 pow2 or Choice param |  offline_overlap: N or Choice param
+  spread: true|false
+
+Return modes (tail expression of @spectral fn):
+  mask_expr           // Float linear gain (unity = 1.0, exact COLA sqrt-Hann!)
+  bell(gain_db)       // dB gain clamped -48..+12 dB -> linear mask (0 latency)
+  complex(re, im)     // direct complex FFT bin resynthesis
+
+Bin & context fields:
+  bin.index (0..N/2), bin.freq (Hz), bin.mag, bin.other_mag, bin.real, bin.imag,
+  bin.peak_index, bin.peak_freq (Hz), bin.mag_at(k), bin.other_mag_at(k)
+  ctx.rate (Hz), ctx.hop (ms), ctx.fft_size, ctx.hop_samples, ctx.channel (0|1)
+
+Latency & performance:
+  - Resynthesis latency = N / 2 host samples (2048 -> 1024). Use --align in render/test.
+  - Analysis window, synthesis window, and FFT twiddle tables compute ONCE in reset().
+  - Expressions independent of bin/state (e.g. gain(threshold), 1 - exp(-(ctx.hop / release)))
+    hoist automatically outside the 2*bins inner loop!
+  - Preserve off-center tone lobes with 3-bin max:
+    fn linked(bin, k) { max(bin.mag_at(k), bin.other_mag_at(k)) }
+    let lvl = max(linked(bin, bin.index), max(linked(bin, bin.index - 1), linked(bin, bin.index + 1)))"#)
+    }
+    if topic == "ui" {
+        return .Some(r##"MUD views (.mudx), WGSL shaders & desktop builds
+
+Attach a view in the plugin header:
+  plugin Orbit { code: "Orbt", view: "View.mudx" }   // or view: "View.html"
+
+Minimal View.mudx:
+  export default function View() {
+      return <Panel width={760} height={420} background="#0c141f">
+          <Shader src="Glow.wgsl" width={760} height={240} />
+      </Panel>;
+  }
+
+WGSL shader contract (emits WebGPU + Metal MSL 2.3 + SPIR-V 1.0):
+  Implement:  fn mud(uv: vec2f) -> vec4f { ... }
+  Do NOT add custom @vertex/@fragment entry points or @group/@binding declarations.
+  Predefined storage buffer `u: MUD`:
+    u.resolution: vec2f, u.time: f32, u.rate: f32, u.paramCount: u32, u.live: u32
+    u.rms, u.peak, u.correlation, u.monoLoss, u.peakHz: f32
+    u.params: array<f32, 256>
+    u.input / u.output / u.delta: array<f32, 2049>
+    u.custom: array<f32, 64>
+
+Commands:
+  mud ui Sound.mud --out out/editor.html      compile editor HTML
+  mud ui Sound.mud --out out/editor.d.ts      emit typed MudParams / MudBridge TypeScript defs
+  mud web Sound.mud --out out/play.html       bundle standalone browser preview
+  mud bootstrap                               fetch pinned JUCE + pluginval into .tools/
+  mud build Sound.mud --out dist -j 6         build VST3 / AU / Standalone linking libmud_kernel.a
+  mud portable Sound.mud --out out/port       export self-contained staticlib + C++ project
+  mud validate Sound.mud --dist dist          validate VST3 with pluginval (strictness 5)"##)
+    }
+    if topic == "perf" {
+        return .Some(r#"MUD DSP kernel performance
+
+Callback budget = block / sample_rate:
+  48 kHz / 64 frames   = 1333.3 us    | 48 kHz / 128 frames = 2666.7 us
+  96 kHz / 64 frames   =  666.7 us    | 192 kHz / 16 frames =   83.3 us
+
+What the MUD compiler optimizes automatically:
+  1. Compile-time constant folding: gain(-9dB), tau * 14Hz fold to f64 literals.
+  2. Fast dB->linear: gain(x) emits exp(x * 0.11512925464970229) (~4x faster than pow(10, x/20)).
+  3. Block-invariant hoisting: expressions of ctx.rate + unsmoothed params ({ smooth: 0ms }) run ONCE per block.
+  4. Frame-invariant hoisting: expressions of smoothed params run ONCE per host frame
+     (instead of 2*oversample times inside the stereo oversampled loop).
+  5. Single-pass explicit stereo: `fn process(l, r)` runs ONE straight-line stereo body (no ch loop;
+     linked detectors run once instead of twice!).
+  6. Hop-invariant hoisting: @spectral expressions independent of bin/state run ONCE per STFT hop.
+  7. Precomputed spectral tables: COLA sqrt-Hann windows & radix-2 twiddles compute ONCE in reset().
+
+Write fast .mud:
+  - Use `fn process(l, r, ctx)` for stereo-linked dynamics/M-S so shared detectors run once per frame.
+  - Set `{ smooth: 0ms }` on attack/release/coefficient params to enable block-level `exp(...)` hoisting.
+  - Bind shared transcendentals & reciprocals once: `let k = gain(drive); let inv = 1 / sqrt(k)`.
+  - Share one spectral stage binding: `let w = x |> stage` (calling twice allocates 2 FFTs).
+  - Measure before shipping:
+      mud bench Sound.mud --rate 48000 --block 64 --iterations 2000
+      mud bench Sound.mud --matrix --automate"#)
+    }
+    if topic == "errors" {
+        return .Some(r#"MUD diagnostic codes
+
+| Code               | Stage | Meaning / Fix |
+|--------------------|-------|---------------|
+| BLOCK_COMMENT      | lex   | /* */ refused; use // line comments |
+| UNTERMINATED_STRING| lex   | missing closing " on string literal |
+| LEX                | lex   | unexpected character or malformed number |
+| UNIT               | lex/parse/check | unknown unit suffix or incompatible unit arithmetic (Hz/ms/dB/Float/Bool) |
+| PARSE              | parse | syntax error (unexpected token, header key, or param option) |
+| UNCLOSED_DELIMITER | parse | unclosed `{`, `(`, or `[` (points at opener line) |
+| SYNTAX             | parse | unsupported control flow (`for`, `while`, `loop`, `if` without `else`, legacy `buffer`/`process {`) |
+| PLUGIN_CODE        | parse | code must be 4 alnum chars starting with A-Z (e.g. "Orbt") |
+| TYPE               | parse/check | invalid type annotation, tuple/scalar mismatch, or non-scalar object use |
+| CHOICE             | parse | Choice needs 2..64 options and default must name one |
+| RANGE              | parse | param min >= max, default out of range, or negative smooth |
+| BUFFER             | parse | delay() capacity must be positive ms/s |
+| INCLUDE / INCLUDE_CYCLE | parse | `use` needs file path or formed a cycle |
+| UNKNOWN_FN         | check | function not declared and not a built-in (never silently emits 0.0) |
+| ARITY              | check | wrong argument count for built-in, method, fn, or spectral stage |
+| UNBOUND            | check | unknown identifier or legacy global (`input`, `samplerate`, ...) with migration hint |
+| FIELD / METHOD     | check | unknown field on `ctx`/`bin` or unknown method on `delay`/`phasor`/`model`/`midi`/`bin` |
+| BRANCH_EFFECT      | check | state/delay/phasor mutation inside branchless `if`/`else`; compute value inside and assign outside |
+| READONLY           | check | assigning to a `param`; bind `let x = param` to modify |
+| MODE               | check | sample-only op in `@spectral` or spectral-only op in `fn process` |
+| DUPLICATE          | check | duplicate param, state, or fn name |
+| PARAM              | check | invalid parameter signature on `fn process` or `@spectral fn` |
+| NO_RETURN / NO_OUTPUT | check | function body does not return a value (or wrong return shape) |
+| RECURSION          | check | inline call depth > 64 (functions cannot recurse) |
+| ENTRY              | check | plugin is missing `fn process(...)` |
+| OVERSAMPLE / FFT_SIZE / FFT_OVERLAP | check | setting not a power of 2 in allowed range |
+| PLUGIN_CONFLICT    | check | two files share a case-insensitive 4-char plugin code |
+| MODEL_JSON / MODEL_SHAPE / MODEL_VERSION | check | invalid neural model JSON schema or layer dimensions |"#)
+    }
+    if topic == "traps" {
+        return .Some(r#"MUD traps & deliberate omissions
+
+| Trap | Why / Fix |
+|------|-----------|
+| `if cond { a }` without `else` | DSP `if` is a branchless expression; always write `if cond { a } else { b }` (both arms evaluate!) |
+| Writing `state` inside `if`/`else` | Refused (`BRANCH_EFFECT`) because both arms run; compute value with `if`/`else`, assign `state` outside |
+| `for i in 0..8` fails | No runtime loops; unroll fixed stages or call a helper `fn` multiple times (each call owns private `state`) |
+| `/* comment */` fails | Only `//` line comments exist |
+| `lowpass(x, 1000Hz)` fails | MUD compiles primitive math; write a 4-line 1-pole `fn` (see `mud guide lang`) |
+| `1000hz` or `-6db` fails | Unit suffixes are case-sensitive: `Hz`, `kHz`, `ms`, `s`, `dB` |
+| Forgetting `{ smooth: 0ms }` on attack/release | Continuous params smooth at 10ms by default; set `{ smooth: 0ms }` for block-hoisted filter/env coeffs |
+| Calling spectral stage twice | Each `x |> stage` allocates an independent FFT stream; bind `let wet = x |> stage` once |
+| Unaligned spectral compare | STFT resynthesis adds N/2 latency (4x oversample adds 72 samples); pass `--align` to `mud render` / `.test.json` |
+| `line.at(ms)` after `line.push(x)` | Read all delay taps with `.at(ms)` BEFORE calling `.push(x)` once per sample |
+| Missing `tail` on delay/reverb | Declare `tail: 4s` in `plugin Name { ... }`, and pass `--tail 4` to extend offline `mud render` |"#)
+    }
+    .None
+}
+
+pub fn print_lang(query: str, as_json: bool) needs { std.sys.Stdio } fails { mud_core.MudError } {
+    let all = mud_compiler.all_builtins()
+    if query.is_empty() || query == "list" {
+        if as_json {
+            let out = std.bytes.Bytes.new()
+            out.push_str("{\"builtins\":[")
+            for i in 0..all.len() {
+                if i > 0 { out.push_byte(',') }
+                let b = all[i]
+                out.push_str("{\"name\":${mud_core.json_escape(b.name)},\"sig\":${mud_core.json_escape(b.sig)},\"arity\":${b.arity},\"context\":${mud_core.json_escape(b.context)},\"summary\":${mud_core.json_escape(b.summary)}}")
+            }
+            out.push_str("]}")
+            println(std.bytes.Bytes.into_str(move out) ?? "{}")
+            return
+        }
+        println("MUD built-in DSP functions (${all.len()} total — run `mud lang <name>` or `mud guide lang`):")
+        for b in all {
+            println("  ${pad_right(b.name, 13)} [${pad_right(b.context, 8)}]  ${pad_right(b.sig, 50)}  ${b.summary}")
+        }
+        return
+    }
+    if mud_compiler.lookup_builtin(query) is .Some(b) {
+        if as_json {
+            println("{\"name\":${mud_core.json_escape(b.name)},\"sig\":${mud_core.json_escape(b.sig)},\"arity\":${b.arity},\"context\":${mud_core.json_escape(b.context)},\"summary\":${mud_core.json_escape(b.summary)}}")
+        } else {
+            println("${b.sig}")
+            println("  context: ${b.context}")
+            println("  summary: ${b.summary}")
+        }
+        return
+    }
+    let matches: Vec<mud_compiler.BuiltinSpec> = []
+    let qlo = mud_core.ascii_lower(query)
+    for b in all {
+        if mud_core.ascii_lower(b.name).contains(qlo) || mud_core.ascii_lower(b.summary).contains(qlo) {
+            matches.push(b.clone())
+        }
+    }
+    if !matches.is_empty() {
+        if as_json {
+            let out = std.bytes.Bytes.new()
+            out.push_str("{\"query\":${mud_core.json_escape(query)},\"matches\":[")
+            for i in 0..matches.len() {
+                if i > 0 { out.push_byte(',') }
+                let b = matches[i]
+                out.push_str("{\"name\":${mud_core.json_escape(b.name)},\"sig\":${mud_core.json_escape(b.sig)},\"arity\":${b.arity},\"context\":${mud_core.json_escape(b.context)},\"summary\":${mud_core.json_escape(b.summary)}}")
+            }
+            out.push_str("]}")
+            println(std.bytes.Bytes.into_str(move out) ?? "{}")
+        } else {
+            for b in matches {
+                println("  ${pad_right(b.name, 13)} [${pad_right(b.context, 8)}]  ${pad_right(b.sig, 50)}  ${b.summary}")
+            }
+        }
+        return
+    }
+    let hint = mud_compiler.unknown_fn_hint(query, [])
+    fail mud_core.MudError { code: "UNKNOWN_BUILTIN", stage: "cli", message: "no MUD built-in matching '$query'", hint }
+}
+
+pub fn verb_help(verb: str) -> Option<str> {
+    if verb == "init" {
+        return .Some(r#"usage: mud init [DIR] [--name NAME] [--code CODE] [--vendor VENDOR] [--kind KIND]
+
+Create a new MUD plugin project (Sound.mud, Sound.test.json, mud.toml).
+
+flags:
+  --name NAME     plugin identifier (default: directory basename or Sound)
+  --code CODE     4-char plugin code starting with A-Z (default: random)
+  --vendor VENDOR vendor string in mud.toml (default: MUD)
+  --kind KIND     effect (default) | instrument | generator
+
+example:
+  mud init Orbit --kind effect --vendor Acme"#)
+    }
+    if verb == "new" {
+        return .Some(r#"usage: mud new FILE.mud [--code CODE]
+
+Create a single standalone .mud file with a fresh 4-character plugin code.
+
+flags:
+  --code CODE     4-char plugin code starting with A-Z (default: random)
+
+example:
+  mud new Saturator.mud"#)
+    }
+    if verb == "check" {
+        return .Some(r#"usage: mud check FILE.mud [MORE.mud...] [--json] [--format=tty|compact|json]
+
+Lex, parse, unit-check, validate built-ins, and check case-insensitive 4-char code uniqueness.
+
+json: {"ok":true,"checked":N,"plugins":[{"name","code","latency_samples","kernel_hash"}]}
+example:
+  mud check Sound.mud"#)
+    }
+    if verb == "explain" || verb == "inspect" {
+        return .Some(r#"usage: mud explain FILE.mud [--symbol NAME] [--json]
+       mud inspect FILE.mud [--symbol NAME] [--json]
+
+Inspect parameters, ranges, smoothing, latency breakdown, spectral stages, observations, and kernel hash.
+
+flags:
+  --symbol NAME   filter to one declared param, state, fn, or spectral stage
+  --json          structured JSON metadata
+
+example:
+  mud explain Sound.mud --json"#)
+    }
+    if verb == "symbols" {
+        return .Some(r#"usage: mud symbols FILE.mud [--query TEXT] [--json]
+
+List all declared params, states, functions, and spectral stages with file:line locations.
+
+flags:
+  --query TEXT    substring filter on symbol name
+  --json          JSON array of {name, kind, type, file, line}
+
+example:
+  mud symbols Sound.mud --query drive"#)
+    }
+    if verb == "render" {
+        return .Some(r#"usage: mud render FILE.mud [options]
+       mud render audition FILE.mud --out DIR [options]
+       mud render generate SIGNAL --out WAV [options]
+
+Compile and execute a .mud plugin offline (or generate a test WAV / matched A/B audition bundle).
+
+flags:
+  --out PATH          output WAV (or directory for `audition`; default: out/render.wav)
+  --input WAV         input stereo/mono WAV file (overrides --signal)
+  --signal NAME       sine|impulse|demo|sweep|noise|stereo-noise|pink|two-tone|square|silence
+  --seconds N         duration in seconds (default: 2.0, audition: 4.0)
+  --rate HZ           sample rate in Hz (default: 48000)
+  --freq HZ           oscillator frequency for sine/square/two-tone (default: 1000)
+  --amp FLOAT         peak amplitude 0..1 (default: 0.5)
+  --seed N            PRNG seed for noise/pink/demo (default: 1)
+  --tail SEC          append silent tail seconds before rendering (default: 0)
+  --block FRAMES      host callback block size (default: 128)
+  --bpm BPM           host tempo in BPM (sets ctx.has_tempo=true)
+  --sidechain WAV     external sidechain WAV
+  --set ID=VAL        set parameter value or Choice label (repeatable)
+  --at SEC:TGT=VAL    sample-accurate automation: param, @bpm=N|off, @noteK=V, @ccN=V (repeatable)
+  --tap NAME          capture `tap("NAME", expr)` instead of main output
+  --align             compensate plugin latency (always on for `audition`)
+  --offline           use offline quality selectors (oversample/spectral offline overrides)
+
+audition writes: dry.wav, wet.wav, matched.wav, diff.wav, spectrum.png, spectrogram.png, report.json
+
+example:
+  mud render audition Sound.mud --signal demo --set drive=12 --out out/ab"#)
+    }
+    if verb == "analyze" {
+        return .Some(r#"usage: mud analyze WAV [--json]
+       mud analyze spectrum     WAV [--fft N] [--channel left|right|stereo] [--hz F1,F2] [--plot PNG|SVG]
+       mud analyze spectrogram  WAV [--against OTHER.wav] [--fft N] [--hop N] [--channel C] [--plot PNG]
+       mud analyze harmonics    WAV [--freq HZ] [--channel C] [--plot PNG]
+       mud analyze response     FILE.mud [--fft N] [--rate HZ] [--amp A] [--set K=V]... [--hz F1,F2] [--plot PNG|SVG]
+       mud analyze decay        WAV [--period-ms MS] [--start-ms MS] [--plot PNG]
+       mud analyze compare      A.wav B.wav [--match WAV] [--difference WAV]
+
+Measure loudness (BS.1770-4 LUFS, 4x true peak), spectrum, spectrogram, THD/THD+N, impulse response,
+Schroeder RT60 decay, and loudness-matched A/B comparisons.
+
+example:
+  mud analyze spectrum out/ab/wet.wav --hz 100,1000,8000 --plot out/ab/spec.png"#)
+    }
+    if verb == "test" {
+        return .Some(r#"usage: mud test FILE.mud [--suite JSON] [--case NAME] [--json]
+
+Run built-in DSP invariants (reset determinism, block-boundary invariance, 44.1/48/96 kHz stress)
+plus <Stem>.test.json (auto-discovered unless --suite is given). Exits 1 on failure, 2 if --case matches 0 cases.
+
+flags:
+  --suite PATH    explicit .test.json path
+  --case NAME     run only the named case from the suite (skips built-in invariants)
+  --json          JSON report with plugin, passed, failed, cases[]
+
+example:
+  mud test Sound.mud"#)
+    }
+    if verb == "bench" {
+        return .Some(r#"usage: mud bench FILE.mud [--rate HZ] [--block FRAMES] [--iterations N] [--set K=V]... [--automate] [--matrix] [--json]
+
+Benchmark real-time audio callback latency and CPU budget percentage on the compiled native kernel.
+
+flags:
+  --rate HZ       sample rate (default: 48000)
+  --block FRAMES  callback buffer size (default: 128; use 64 for tight DAW budget)
+  --iterations N  timed callbacks after warmup (default: 5000)
+  --set ID=VAL    fix a parameter setting (repeatable)
+  --automate      alternate control values every block to measure smoothing/switching cost
+  --matrix        run full 44.1/48/96/192 kHz x 16/32/64/128 frame matrix
+  --json          structured JSON (object or array for --matrix)
+
+example:
+  mud bench Sound.mud --rate 48000 --block 64 --automate"#)
+    }
+    if verb == "ui" {
+        return .Some(r#"usage: mud ui FILE.mud [--out FILE.html|.d.ts]
+
+Compile the plugin's .mudx view (and WGSL shaders) to standalone HTML or TypeScript definitions (.d.ts).
+
+example:
+  mud ui Sound.mud --out out/editor.html"#)
+    }
+    if verb == "web" {
+        return .Some(r#"usage: mud web FILE.mud [--out FILE.html]
+
+Bundle a standalone browser preview HTML for the plugin.
+
+example:
+  mud web Sound.mud --out out/play.html"#)
+    }
+    if verb == "build" {
+        return .Some(r#"usage: mud build FILE.mud [--out DIR] [-j JOBS]
+
+Compile native DSP staticlib (libmud_kernel.a) and build JUCE VST3/AU/Standalone via CMake+Ninja.
+
+flags:
+  --out DIR       output directory (default: dist)
+  -j JOBS         parallel CMake build jobs (default: 6)
+
+example:
+  mud build Sound.mud --out dist -j 8"#)
+    }
+    if verb == "portable" {
+        return .Some(r#"usage: mud portable FILE.mud [--out DIR]
+
+Export a self-contained native staticlib + plugin.hpp + metadata + editor directory for external JUCE builds.
+
+example:
+  mud portable Sound.mud --out out/portable"#)
+    }
+    if verb == "validate" {
+        return .Some(r#"usage: mud validate FILE.mud [--dist DIR]
+
+Validate the built VST3 bundle in DIR with pluginval (strictness level 5).
+
+example:
+  mud validate Sound.mud --dist dist"#)
+    }
+    if verb == "bootstrap" {
+        return .Some(r#"usage: mud bootstrap [--tools DIR]
+
+Download and SHA-256 verify pinned JUCE + pluginval into DIR (default: .tools).
+
+example:
+  mud bootstrap"#)
+    }
+    if verb == "doctor" {
+        return .Some(r#"usage: mud doctor [--json]
+
+Check local toolchain availability: compiler, cmake, ninja, clang++, auval, and cached JUCE.
+
+example:
+  mud doctor"#)
+    }
+    if verb == "guide" {
+        return .Some(r#"usage: mud guide [TOPIC | list] [--json]
+
+Print offline MUD reference docs. Topics: overview, lang, cli, test, spectral, ui, perf, errors, traps.
+
+example:
+  mud guide lang"#)
+    }
+    if verb == "lang" {
+        return .Some(r#"usage: mud lang [NAME | list] [--json]
+
+Look up .mud built-in DSP function signatures, context, and summaries.
+
+example:
+  mud lang gain"#)
+    }
+    if verb == "describe" {
+        return .Some(r#"usage: mud describe VERB [--json]
+
+Show exact usage, flags, defaults, JSON fields, and an example for any MUD verb.
+
+example:
+  mud describe render"#)
+    }
+    if verb == "lsp" {
+        return .Some("usage: mud lsp\n\nStart Content-Length framed LSP server on stdio (diagnostics, symbols, completions, hover).")
+    }
+    if verb == "serve" {
+        return .Some("usage: mud serve\n\nStart newline-delimited JSON-RPC 2.0 server on stdio (methods: check, explain).")
+    }
+    .None
+}
+
+pub fn pad_right(s: str, width: u64) -> str {
+    if s.len() >= width { return s.clone() }
+    let out = std.bytes.Bytes.with_capacity(width)
+    out.push_str(s)
+    for _ in 0..(width - s.len()) { out.push_byte(' ') }
+    std.bytes.Bytes.into_str(move out) ?? s.clone()
+}

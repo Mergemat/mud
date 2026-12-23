@@ -1,0 +1,6 @@
+Package {
+    name: "mud_compiler"
+    deps: [
+        Dep { name: "mud_core" }
+    ]
+}

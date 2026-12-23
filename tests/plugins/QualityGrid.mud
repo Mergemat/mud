@@ -1,20 +1,25 @@
 // Exercise independent live and bounce selectors with a predictable mask.
-plugin QualityGrid "Qgrd" {
-    param mix: Float = 1 in 0..1 smooth 10ms;
-    param rate "Live rate": Choice = Off { Off=1, Double=2, Quad=4 };
-    param window "Live FFT size": Choice = Fine { Short=512, Medium=1024, Fine=2048, Deep=4096 };
-    param density "Live overlap": Choice = Normal { Normal=4, Fast=8, Dense=16 };
-    param exportRate "Bounce rate": Choice = Quad { Off=1, Double=2, Quad=4 };
-    param exportWindow "Bounce FFT size": Choice = Deep { Short=512, Medium=1024, Fine=2048, Deep=4096 };
-    param exportDensity "Bounce overlap": Choice = Fast { Normal=4, Fast=8, Dense=16 };
+plugin QualityGrid {
+    code: "Qgrd",
+    oversample: rate,
+    offline_oversample: exportRate,
+}
 
-    oversample rate offline exportRate;
+params {
+    mix           = 1      in 0..1
+    rate          = Off    { Off: 1, Double: 2, Quad: 4 }                       { label: "Live rate" }
+    window        = Fine   { Short: 512, Medium: 1024, Fine: 2048, Deep: 4096 } { label: "Live FFT size" }
+    density       = Normal { Normal: 4, Fast: 8, Dense: 16 }                    { label: "Live overlap" }
+    exportRate    = Quad   { Off: 1, Double: 2, Quad: 4 }                       { label: "Bounce rate" }
+    exportWindow  = Deep   { Short: 512, Medium: 1024, Fine: 2048, Deep: 4096 } { label: "Bounce FFT size" }
+    exportDensity = Fast   { Normal: 4, Fast: 8, Dense: 16 }                    { label: "Bounce overlap" }
+}
 
-    spectral cut window offline exportWindow overlap density offline exportDensity {
-        mask = select(abs(frequency - 3200Hz) < 500Hz, gain(-9dB), 1);
-    }
-    process {
-        let wet = input |> cut;
-        output = lerp(input, wet, mix);
-    }
+@spectral(fft: window, offline_fft: exportWindow, overlap: density, offline_overlap: exportDensity)
+fn cut(bin) {
+    if abs(bin.freq - 3200Hz) < 500Hz { gain(-9dB) } else { 1 }
+}
+
+fn process(x) {
+    lerp(x, x |> cut, mix)
 }

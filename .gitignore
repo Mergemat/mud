@@ -1,7 +1,8 @@
-/dist/
-/out/
+.blood/
+build/
+dist/
+out/
+.tools
+target
 .DS_Store
-__pycache__/
-*.pyc
-/target
-/.tools
+node_modules/

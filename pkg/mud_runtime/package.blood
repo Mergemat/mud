@@ -1,0 +1,13 @@
+Package {
+    name: "mud_runtime"
+    deps: [
+        Dep { name: "mud_core" }
+        Dep { name: "mud_compiler" }
+    ]
+    ffi: Ffi {
+        symbols: ["mud_dl_*"]
+        common: Link {
+            c_sources: ["src/dl_bridge.c"]
+        }
+    }
+}

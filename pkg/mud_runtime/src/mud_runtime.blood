@@ -1,0 +1,587 @@
+namespace mud_runtime
+
+pub extern service DlKernel {
+    fn open(path: std.ffi.CStr) -> u64 = "mud_dl_open"
+    fn close(handle: u64) = "mud_dl_close"
+    fn state_len(handle: u64, rate: f64) -> u64 = "mud_dl_state_len"
+    fn latency(handle: u64, rate: f64) -> i32 = "mud_dl_latency"
+    fn reset(handle: u64, mut st: [f64], rate: f64) = "mud_dl_reset"
+    fn set_tempo(handle: u64, mut st: [f64], bpm: f64, valid: i32) = "mud_dl_set_tempo"
+    fn set_midi(handle: u64, mut st: [f64], index: i32, value: f32) = "mud_dl_set_midi"
+    fn observations(handle: u64, st: [f64], mut out: [f32]) -> i32 = "mud_dl_observations"
+    fn process(
+        handle: u64,
+        mut st: [f64],
+        mut l: [f32],
+        mut r: [f32],
+        p: [f32],
+        mut tl: [f32],
+        mut tr: [f32],
+        tap_index: i32,
+        sl: [f32],
+        sr: [f32],
+    ) -> u64 = "mud_dl_process"
+}
+
+pub fn find_blood_bin() -> str needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("BLOOD_BIN") is .Some(b) {
+        if !b.is_empty() { return b }
+    }
+    if std.sys.Env.var("HOME") is .Some(h) {
+        let cand = std.path.join(h, ".blood/bin/blood")
+        if (std.sys.Fs.exists(cand) ?? false) { return cand }
+    }
+    "blood"
+}
+
+fn cache_dir() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("MUD_CACHE_DIR") is .Some(d) {
+        if !d.is_empty() { return d }
+    }
+    if std.sys.Env.var("HOME") is .Some(h) {
+        return std.path.join(h, ".cache/mud-blood")
+    }
+    "/tmp/mud-blood-cache"
+}
+
+fn kernel_pkg_manifest() -> str {
+    "Package {\n    name: \"mud_kernel\"\n    ffi: Ffi { symbols: [\"mud_kernel_*\"] }\n}\n"
+}
+
+pub struct LoadedEngine {
+    pub handle: u64
+    pub hash: str
+    pub cached: bool
+    pub compile_ms: f64
+}
+
+pub fn build_kernel_artifact(
+    c: mud_compiler.Compiled,
+    emit_kind: str,
+    out_path: str,
+    opt_level: str,
+) -> f64 needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
+    let t0 = std.perf.now_ns()
+    let cdir = cache_dir()
+    let work_dir = std.path.join(cdir, "src_${c.kernel_hash[0..16]}")
+    let src_dir = std.path.join(work_dir, "src")
+    try { std.sys.Fs.make_dir_all(src_dir)? } catch {
+        std.sys.IoError { .. } => fail mud_core.err("CACHE", "failed to create kernel cache dir '$src_dir'")
+    }
+    let pkg_path = std.path.join(work_dir, "package.blood")
+    let kern_path = std.path.join(src_dir, "kernel.blood")
+    if !(std.sys.Fs.exists(pkg_path) ?? false) {
+        mud_core.write_text_file(pkg_path, kernel_pkg_manifest())?
+    }
+    if !(std.sys.Fs.exists(kern_path) ?? false) {
+        mud_core.write_text_file(kern_path, c.kernel_blood)?
+    }
+    mud_core.ensure_parent_dir(out_path)?
+    let staged = std.path.join(work_dir, "artifact_${emit_kind}_${std.perf.now_ns()}")
+
+    let blood_bin = find_blood_bin()
+    let cmd = std.sys.command(blood_bin)
+    std.sys.in_dir(mut cmd, work_dir)
+    std.sys.arg(mut cmd, "build")
+    std.sys.arg(mut cmd, "mud_kernel")
+    std.sys.arg(mut cmd, "--emit")
+    std.sys.arg(mut cmd, emit_kind)
+    std.sys.arg(mut cmd, "--opt")
+    std.sys.arg(mut cmd, opt_level)
+    std.sys.arg(mut cmd, "-o")
+    std.sys.arg(mut cmd, staged.clone())
+
+    let res = try { std.sys.run_bytes(cmd, 1024 * 1024)? } catch {
+        std.sys.IoError { .. } => fail mud_core.err("BUILD", "failed to launch '$blood_bin' to compile DSP kernel")
+    }
+    let ok = match res.status {
+        .Code(code) => code == 0u8,
+        _ => false,
+    }
+    if !ok {
+        let stderr_s = std.text.from_utf8_lossy(res.stderr)
+        let stdout_s = std.text.from_utf8_lossy(res.stdout)
+        fail mud_core.err("KERNEL_BUILD", "DSP kernel compilation failed:\n$stderr_s\n$stdout_s")
+    }
+    try { let _ = std.sys.Fs.copy_file(staged, out_path)? } catch {
+        std.sys.IoError { .. } => fail mud_core.err("IO", "failed to copy compiled kernel to '$out_path'")
+    }
+    let dt = (std.perf.now_ns() - t0).to_f64() / 1000000.0
+    dt
+}
+
+pub fn load_engine(c: mud_compiler.Compiled) -> LoadedEngine needs { std.sys.Env, std.sys.Fs, std.sys.Process, DlKernel } fails { mud_core.MudError } {
+    let cdir = cache_dir()
+    let lib_dir = std.path.join(cdir, "bin")
+    let lib_path = std.path.join(lib_dir, "libmud_${c.kernel_hash[0..24]}.dylib")
+    let cached = std.sys.Fs.exists(lib_path) ?? false
+    let compile_ms = 0.0
+    if !cached {
+        let tmp_path = "${lib_path}.tmp.${std.perf.now_ns()}"
+        compile_ms = build_kernel_artifact(c, "cdylib", tmp_path, "3")?
+        try { std.sys.Fs.rename(tmp_path, lib_path)? } catch {
+            std.sys.IoError { .. } => {
+                // Another process may have raced us; if lib_path exists, use it
+                if !(std.sys.Fs.exists(lib_path) ?? false) {
+                    fail mud_core.err("CACHE", "failed to move compiled kernel into cache '$lib_path'")
+                }
+            }
+        }
+    }
+    let handle: u64 = provide { std.mem.Arena } {
+        let cpath = try { std.ffi.CStr.from_str(lib_path)? } catch {
+            std.Malformed { .. } => fail mud_core.err("DLOPEN", "invalid path '$lib_path'")
+        }
+        DlKernel.open(cpath)
+    }
+    if handle == 0u64 {
+        fail mud_core.err("DLOPEN", "failed to load compiled DSP kernel '$lib_path'")
+    }
+    LoadedEngine { handle, hash: c.kernel_hash.clone(), cached, compile_ms }
+}
+
+pub fn unload_engine(eng: LoadedEngine) needs { DlKernel } {
+    DlKernel.close(eng.handle)
+}
+
+// --- Parameter & Automation Event Parsing ---
+
+pub fn parse_param_value(p: mud_compiler.Param, raw: str) -> f32 fails { mud_core.MudError } {
+    for ch in p.choices {
+        if ch.label == raw { return ch.value }
+    }
+    let v = try { std.num.parse_f64(raw)? } catch {
+        std.Malformed { .. } => fail mud_core.err("PARAM", "invalid value '$raw' for parameter '${p.id}'")
+    }
+    let vf = v.to_f32()
+    if vf < p.min_val || vf > p.max_val {
+        fail mud_core.err("PARAM", "value $vf out of range [${p.min_val}, ${p.max_val}] for '${p.id}'")
+    }
+    vf
+}
+
+pub fn default_params(c: mud_compiler.Compiled) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(c.params.len())
+    for p in c.params { out.push(p.default_val) }
+    out
+}
+
+pub fn apply_settings(c: mud_compiler.Compiled, set_args: [str]) -> Vec<f32> fails { mud_core.MudError } {
+    let vals = default_params(c)
+    for spec in set_args {
+        let eq = try { spec.find("=")? } catch {
+            NotFound => fail mud_core.err("PARAM", "expected id=value in --set '$spec'")
+        }
+        let id = spec[0..eq].trim()
+        let raw = spec[(eq + 1)..spec.len()].trim()
+        let found = false
+        for i in 0..c.params.len() {
+            if c.params[i].id == id {
+                vals[i] = parse_param_value(c.params[i], raw)?
+                found = true
+                break
+            }
+        }
+        if !found {
+            fail mud_core.err("PARAM", "unknown parameter '$id'")
+        }
+    }
+    vals
+}
+
+pub fn apply_offline_quality(c: mud_compiler.Compiled, mut vals: Vec<f32>) {
+    if c.oversample_param is .Some(pname) {
+        let pidx: Option<u64> = .None
+        for i in 0..c.params.len() {
+            if c.params[i].id == pname { pidx = .Some(i); break }
+        }
+        if pidx is .Some(idx) {
+            if c.oversample_offline is .Some(fv) {
+                vals[idx] = fv.to_f32()
+            } else if c.oversample_offline_param is .Some(src_name) {
+                for j in 0..c.params.len() {
+                    if c.params[j].id == src_name {
+                        vals[idx] = vals[j]
+                        break
+                    }
+                }
+            }
+        }
+    }
+}
+
+@derive(Copy, Eq)
+pub enum EventKind {
+    Param,
+    Tempo,
+    TempoOff,
+    MidiNote,
+    MidiCc,
+}
+
+@derive(Copy)
+pub struct AutoEvent {
+    pub frame: u64
+    pub kind: EventKind
+    pub idx: u64
+    pub val: f64
+}
+
+pub fn parse_events(c: mud_compiler.Compiled, at_args: [str], rate: u32) -> Vec<AutoEvent> fails { mud_core.MudError } {
+    let out: Vec<AutoEvent> = []
+    for spec in at_args {
+        let colon = try { spec.find(":")? } catch {
+            NotFound => fail mud_core.err("EVENT", "expected seconds:target=value in --at '$spec'")
+        }
+        let sec_s = spec[0..colon].trim()
+        let rest = spec[(colon + 1)..spec.len()].trim()
+        let sec = try { std.num.parse_f64(sec_s)? } catch {
+            std.Malformed { .. } => fail mud_core.err("EVENT", "invalid time '$sec_s' in '$spec'")
+        }
+        if sec < 0.0 || !std.f64.is_finite(sec) {
+            fail mud_core.err("EVENT", "event time must be >= 0 in '$spec'")
+        }
+        let frame = std.f64.round(sec * rate.to_f64()).to_u64()
+        let eq = try { rest.find("=")? } catch {
+            NotFound => fail mud_core.err("EVENT", "expected target=value in '$spec'")
+        }
+        let target = rest[0..eq].trim()
+        let raw = rest[(eq + 1)..rest.len()].trim()
+
+        if target == "@bpm" {
+            if raw == "off" {
+                out.push(AutoEvent { frame, kind: .TempoOff, idx: 0, val: 0.0 })
+            } else {
+                let bpm = try { std.num.parse_f64(raw)? } catch {
+                    std.Malformed { .. } => fail mud_core.err("EVENT", "invalid bpm '$raw'")
+                }
+                out.push(AutoEvent { frame, kind: .Tempo, idx: 0, val: bpm })
+            }
+        } else if target.starts_with("@note") {
+            let ks: view str = target[5..target.len()]
+            let key = try { std.num.parse_u64(ks.to_owned())? } catch {
+                std.Malformed { .. } | std.Overflow { .. } => fail mud_core.err("EVENT", "invalid MIDI note '$target'")
+            }
+            let vel = try { std.num.parse_f64(raw)? } catch {
+                std.Malformed { .. } => fail mud_core.err("EVENT", "invalid MIDI velocity '$raw'")
+            }
+            let norm = if vel > 1.0 { vel / 127.0 } else { vel }
+            out.push(AutoEvent { frame, kind: .MidiNote, idx: key, val: std.f64.clamp(norm, 0.0, 1.0) })
+        } else if target.starts_with("@cc") {
+            let cs: view str = target[3..target.len()]
+            let cc = try { std.num.parse_u64(cs.to_owned())? } catch {
+                std.Malformed { .. } | std.Overflow { .. } => fail mud_core.err("EVENT", "invalid MIDI CC '$target'")
+            }
+            let v = try { std.num.parse_f64(raw)? } catch {
+                std.Malformed { .. } => fail mud_core.err("EVENT", "invalid MIDI CC value '$raw'")
+            }
+            let norm = if v > 1.0 { v / 127.0 } else { v }
+            out.push(AutoEvent { frame, kind: .MidiCc, idx: cc, val: std.f64.clamp(norm, 0.0, 1.0) })
+        } else {
+            let found = false
+            for i in 0..c.params.len() {
+                if c.params[i].id == target {
+                    let pv = parse_param_value(c.params[i], raw)?
+                    out.push(AutoEvent { frame, kind: .Param, idx: i, val: pv.to_f64() })
+                    found = true
+                    break
+                }
+            }
+            if !found { fail mud_core.err("EVENT", "unknown automation target '$target'") }
+        }
+    }
+    // Insertion sort by frame (stable)
+    for i in 1..out.len() {
+        let cur = out[i]
+        let j = i
+        while j > 0 && out[j - 1].frame > cur.frame {
+            out[j] = out[j - 1]
+            j -= 1
+        }
+        out[j] = cur
+    }
+    out
+}
+
+pub struct RenderOptions {
+    pub block: u64 = 128
+    pub bpm: Option<f64> = .None
+    pub set: Vec<str> = []
+    pub at: Vec<str> = []
+    pub tap: Option<str> = .None
+    pub align: bool = false
+    pub offline: bool = false
+}
+
+pub struct RenderResult {
+    pub audio: mud_core.Audio
+    pub latency_samples: u64
+    pub faults: u64
+    pub process_ms: f64
+    pub compile_ms: f64
+    pub cache_hit: bool
+    pub kernel_hash: str
+}
+
+pub fn render_with_engine(
+    c: mud_compiler.Compiled,
+    eng: LoadedEngine,
+    input: mud_core.Audio,
+    side: Option<mud_core.Audio>,
+    opts: RenderOptions,
+) -> RenderResult needs { DlKernel } fails { mud_core.MudError } {
+    let block = if opts.block < 1 { 128u64 } else { opts.block }
+    let params = apply_settings(c, opts.set)?
+    if opts.offline { apply_offline_quality(c, mut params) }
+    let events = parse_events(c, opts.at, input.rate)?
+
+    let tap_idx: i32 = -1i32
+    if opts.tap is .Some(tname) {
+        let found = false
+        for i in 0..c.observations.len() {
+            if c.observations[i] == tname {
+                tap_idx = i.to_i32()
+                found = true
+                break
+            }
+        }
+        if !found { fail mud_core.err("TAP", "unknown tap '$tname'") }
+    }
+
+    let rate_f = input.rate.to_f64()
+    let st_len: u64 = DlKernel.state_len(eng.handle, rate_f)
+    let lat_i32: i32 = DlKernel.latency(eng.handle, rate_f)
+    let lat = if lat_i32 > 0i32 { lat_i32.to_u64() } else { 0u64 }
+
+    let state: Vec<f64> = Vec.with_capacity(st_len)
+    for _ in 0..st_len { state.push(0.0) }
+
+    DlKernel.reset(eng.handle, mut state, rate_f)
+    if opts.bpm is .Some(b) {
+        DlKernel.set_tempo(eng.handle, mut state, b, 1i32)
+    }
+
+    let orig_frames = input.frames()
+    let total_frames = if opts.align { orig_frames + lat } else { orig_frames }
+    let out_l: Vec<f32> = Vec.with_capacity(total_frames)
+    let out_r: Vec<f32> = Vec.with_capacity(total_frames)
+    for i in 0..total_frames {
+        if i < orig_frames {
+            out_l.push(input.left[i])
+            out_r.push(input.right[i])
+        } else {
+            out_l.push(0.0f32)
+            out_r.push(0.0f32)
+        }
+    }
+
+    let tap_l: Vec<f32> = Vec.with_capacity(if tap_idx >= 0i32 { total_frames } else { 0 })
+    let tap_r: Vec<f32> = Vec.with_capacity(if tap_idx >= 0i32 { total_frames } else { 0 })
+    if tap_idx >= 0i32 {
+        for _ in 0..total_frames { tap_l.push(0.0f32); tap_r.push(0.0f32) }
+    }
+
+    let blk_l: Vec<f32> = Vec.with_capacity(block)
+    let blk_r: Vec<f32> = Vec.with_capacity(block)
+    let blk_tl: Vec<f32> = Vec.with_capacity(block)
+    let blk_tr: Vec<f32> = Vec.with_capacity(block)
+    let blk_sl: Vec<f32> = Vec.with_capacity(block)
+    let blk_sr: Vec<f32> = Vec.with_capacity(block)
+
+    let faults: u64 = 0
+    let ev_i: u64 = 0
+    let pos: u64 = 0
+    let t0 = std.perf.now_ns()
+
+    while pos < total_frames {
+        // Apply all events at or before current frame
+        while ev_i < events.len() && events[ev_i].frame <= pos {
+            let ev = events[ev_i]
+            match ev.kind {
+                .Param => params[ev.idx] = ev.val.to_f32(),
+                .Tempo => DlKernel.set_tempo(eng.handle, mut state, ev.val, 1i32),
+                .TempoOff => DlKernel.set_tempo(eng.handle, mut state, 120.0, 0i32),
+                .MidiNote => DlKernel.set_midi(eng.handle, mut state, ev.idx.to_i32(), ev.val.to_f32()),
+                .MidiCc => DlKernel.set_midi(eng.handle, mut state, (128u64 + ev.idx).to_i32(), ev.val.to_f32()),
+            }
+            ev_i += 1
+        }
+        let end = pos + block
+        if end > total_frames { end = total_frames }
+        if ev_i < events.len() && events[ev_i].frame < end {
+            end = events[ev_i].frame
+        }
+        let n = end - pos
+        blk_l.clear()
+        blk_r.clear()
+        blk_tl.clear()
+        blk_tr.clear()
+        blk_sl.clear()
+        blk_sr.clear()
+        for k in 0..n {
+            blk_l.push(out_l[pos + k])
+            blk_r.push(out_r[pos + k])
+            if tap_idx >= 0i32 { blk_tl.push(0.0f32); blk_tr.push(0.0f32) }
+            if side is .Some(sa) {
+                let si = pos + k
+                blk_sl.push(if si < sa.left.len() { sa.left[si] } else { 0.0f32 })
+                blk_sr.push(if si < sa.right.len() { sa.right[si] } else { 0.0f32 })
+            }
+        }
+        let fdelta: u64 = DlKernel.process(eng.handle, mut state, mut blk_l, mut blk_r, params, mut blk_tl, mut blk_tr, tap_idx, blk_sl, blk_sr)
+        faults += fdelta
+        for k in 0..n {
+            out_l[pos + k] = blk_l[k]
+            out_r[pos + k] = blk_r[k]
+            if tap_idx >= 0i32 {
+                tap_l[pos + k] = blk_tl[k]
+                tap_r[pos + k] = blk_tr[k]
+            }
+        }
+        pos = end
+    }
+
+    let process_ms = (std.perf.now_ns() - t0).to_f64() / 1000000.0
+    let final_audio = if tap_idx >= 0i32 {
+        mud_core.Audio { rate: input.rate, left: move tap_l, right: move tap_r }
+    } else {
+        mud_core.Audio { rate: input.rate, left: move out_l, right: move out_r }
+    }
+    let aligned = if opts.align && lat > 0 && lat < final_audio.frames() {
+        final_audio.slice_frames(lat, lat + orig_frames)
+    } else {
+        move final_audio
+    }
+
+    RenderResult {
+        audio: move aligned,
+        latency_samples: lat,
+        faults,
+        process_ms,
+        compile_ms: eng.compile_ms,
+        cache_hit: eng.cached,
+        kernel_hash: eng.hash.clone(),
+    }
+}
+
+pub fn render(
+    c: mud_compiler.Compiled,
+    input: mud_core.Audio,
+    side: Option<mud_core.Audio>,
+    opts: RenderOptions,
+) -> RenderResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, DlKernel } fails { mud_core.MudError } {
+    let eng = load_engine(c)?
+    let res = try { render_with_engine(c, eng, input, side, opts)? } catch {
+        e => {
+            unload_engine(eng)
+            fail e
+        }
+    }
+    unload_engine(eng)
+    res
+}
+
+// --- Callback Performance Benchmarker ---
+
+pub struct BenchCaseResult {
+    pub rate: u32
+    pub block: u64
+    pub iterations: u64
+    pub budget_us: f64
+    pub mean_us: f64
+    pub p50_us: f64
+    pub p95_us: f64
+    pub p99_us: f64
+    pub max_us: f64
+    pub cpu_pct: f64
+    pub deadline_misses: u64
+    pub faults: u64
+}
+
+pub fn bench_case(
+    c: mud_compiler.Compiled,
+    eng: LoadedEngine,
+    rate: u32,
+    block: u64,
+    iterations: u64,
+    set_args: [str],
+    automate: bool,
+) -> BenchCaseResult needs { DlKernel } fails { mud_core.MudError } {
+    let params_a = apply_settings(c, set_args)?
+    let params_b = default_params(c)
+    for i in 0..c.params.len() {
+        let p = c.params[i]
+        params_b[i] = (p.min_val + p.max_val) * 0.5f32
+    }
+    let rate_f = rate.to_f64()
+    let st_len: u64 = DlKernel.state_len(eng.handle, rate_f)
+    let state: Vec<f64> = Vec.with_capacity(st_len)
+    for _ in 0..st_len { state.push(0.0) }
+    DlKernel.reset(eng.handle, mut state, rate_f)
+
+    let l: Vec<f32> = Vec.with_capacity(block)
+    let r: Vec<f32> = Vec.with_capacity(block)
+    let empty_tl: Vec<f32> = []
+    let empty_tr: Vec<f32> = []
+    let empty_side: Vec<f32> = []
+    for k in 0..block {
+        let v = (0.25 * std.f64.sin(std.f64.TAU * 440.0 * k.to_f64() / rate_f)).to_f32()
+        l.push(v)
+        r.push(v)
+    }
+
+    // Warmup
+    let warmup = if iterations > 20 { 20u64 } else { 4u64 }
+    for _ in 0..warmup {
+        let _ = DlKernel.process(eng.handle, mut state, mut l, mut r, params_a, mut empty_tl, mut empty_tr, -1i32, empty_side, empty_side)
+    }
+
+    let budget_us = (block.to_f64() / rate_f) * 1000000.0
+    let times_us: Vec<f64> = Vec.with_capacity(iterations)
+    let sum_us = 0.0
+    let misses: u64 = 0
+    let faults: u64 = 0
+
+    for it in 0..iterations {
+        for k in 0..block {
+            let v = (0.25 * std.f64.sin(std.f64.TAU * 440.0 * k.to_f64() / rate_f)).to_f32()
+            l[k] = v
+            r[k] = v
+        }
+        let use_b = automate && ((it & 1u64) == 1u64)
+        let t0 = std.perf.now_ns()
+        let fd: u64 = if use_b {
+            DlKernel.process(eng.handle, mut state, mut l, mut r, params_b, mut empty_tl, mut empty_tr, -1i32, empty_side, empty_side)
+        } else {
+            DlKernel.process(eng.handle, mut state, mut l, mut r, params_a, mut empty_tl, mut empty_tr, -1i32, empty_side, empty_side)
+        }
+        let dt_us = (std.perf.now_ns() - t0).to_f64() / 1000.0
+        faults += fd
+        sum_us += dt_us
+        if dt_us > budget_us { misses += 1 }
+        times_us.push(dt_us)
+    }
+    times_us.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    let n = times_us.len()
+    let mean_us = if n > 0 { sum_us / n.to_f64() } else { 0.0 }
+    let p50 = if n > 0 { times_us[n / 2] } else { 0.0 }
+    let p95 = if n > 0 { times_us[(n * 95) / 100] } else { 0.0 }
+    let p99 = if n > 0 { times_us[(n * 99) / 100] } else { 0.0 }
+    let max_us = if n > 0 { times_us[n - 1] } else { 0.0 }
+    let cpu_pct = if budget_us > 0.0 { (mean_us / budget_us) * 100.0 } else { 0.0 }
+
+    BenchCaseResult {
+        rate,
+        block,
+        iterations,
+        budget_us,
+        mean_us,
+        p50_us: p50,
+        p95_us: p95,
+        p99_us: p99,
+        max_us,
+        cpu_pct,
+        deadline_misses: misses,
+        faults,
+    }
+}

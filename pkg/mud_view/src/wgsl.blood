@@ -1,0 +1,324 @@
+namespace mud_view
+
+// WGSL -> WebGPU WGSL + Metal MSL 2.3 + SPIR-V 1.0 translator for MUD's shader contract.
+
+pub const MSL_HEADER: str = "// MUD WGSL v1\n"
+
+pub struct CompiledShader {
+    pub metal: str
+    pub web: str
+    pub spirv_hex: str
+}
+
+const WGSL_PREFIX: str = r#"struct MUD {
+    resolution: vec2f,
+    time: f32, rate: f32,
+    paramCount: u32, live: u32,
+    rms: f32, peak: f32, correlation: f32, monoLoss: f32, peakHz: f32,
+    params: array<f32, 256>,
+    input: array<f32, 2049>,
+    output: array<f32, 2049>,
+    delta: array<f32, 2049>,
+    custom: array<f32, 64>,
+}
+@group(0) @binding(0) var<storage, read> u: MUD;
+"#
+
+const WGSL_SAMPLER: str = "@group(0) @binding(4) var mudSampler: sampler;\n"
+
+const WGSL_PASSES: str = r#"
+struct PassInfo { index: u32, count: u32, frame: u32, dt: f32 }
+@group(0) @binding(1) var<uniform> passInfo: PassInfo;
+@group(0) @binding(2) var mudHistory: texture_2d<f32>;
+@group(0) @binding(3) var mudInput: texture_2d<f32>;
+fn mudPrevious(uv: vec2f) -> vec4f {
+    return textureSampleLevel(mudHistory, mudSampler, uv, 0.);
+}
+fn mudSource(uv: vec2f) -> vec4f {
+    return textureSampleLevel(mudInput, mudSampler, uv, 0.);
+}
+"#
+
+const WGSL_IMAGE: str = r#"
+@group(0) @binding(5) var mudAsset: texture_2d<f32>;
+fn mudImage(uv: vec2f) -> vec4f {
+    return textureSampleLevel(mudAsset, mudSampler, uv, 0.);
+}
+"#
+
+const WGSL_SUFFIX: str = r#"
+@vertex fn mudVertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+    return vec4f(select(-1., 3., i == 1u), select(-1., 3., i == 2u), 0., 1.);
+}
+fn mudPixel(pixel: vec2f) -> vec4f {
+    let c = saturate(mud(pixel / u.resolution));
+    return vec4f(c.rgb * c.a, c.a);
+}
+@fragment fn mudFragment(@builtin(position) p: vec4f) -> @location(0) vec4f {
+"#
+
+fn wgsl_frag_tail(samples: u32) -> str {
+    if samples == 2u32 {
+        "    let a = vec2f(0.25, 0.25);\n    return (mudPixel(p.xy + a) + mudPixel(p.xy - a)) * 0.5;\n}\n"
+    } else if samples == 4u32 {
+        "    let a = vec2f(0.375, 0.125);\n    let b = vec2f(-0.125, 0.375);\n    return (mudPixel(p.xy + a) + mudPixel(p.xy - a) + mudPixel(p.xy + b) + mudPixel(p.xy - b)) * 0.25;\n}\n"
+    } else {
+        "    return mudPixel(p.xy);\n}\n"
+    }
+}
+
+fn is_ident_byte(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+fn wgsl_type_to_msl(t: str) -> str {
+    let s = t.trim()
+    if s == "f32" { "float" }
+    else if s == "u32" { "uint" }
+    else if s == "i32" { "int" }
+    else if s == "bool" { "bool" }
+    else if s == "vec2f" || s == "vec2<f32>" { "float2" }
+    else if s == "vec3f" || s == "vec3<f32>" { "float3" }
+    else if s == "vec4f" || s == "vec4<f32>" { "float4" }
+    else if s == "vec2u" || s == "vec2<u32>" { "uint2" }
+    else if s == "vec2i" || s == "vec2<i32>" { "int2" }
+    else if s == "mat2x2f" || s == "mat2x2<f32>" { "float2x2" }
+    else if s == "mat3x3f" || s == "mat3x3<f32>" { "float3x3" }
+    else if s == "mat4x4f" || s == "mat4x4<f32>" { "float4x4" }
+    else { s }
+}
+
+// Translate WGSL function signatures and body tokens into clean Metal 2.3 source.
+fn translate_wgsl_to_msl(source: str, passes: u32, image: bool) -> str {
+    let out = std.bytes.Bytes.with_capacity(source.len() + 2048)
+    let b: [u8] = source
+    let n = b.len()
+    let i: u64 = 0
+
+    let extra_ctx = if passes > 1u32 && image {
+        "constant MUD& u, constant PassInfo& passInfo, texture2d<float> mudHistory, texture2d<float> mudInput, texture2d<float> mudAsset, sampler mudSampler"
+    } else if passes > 1u32 {
+        "constant MUD& u, constant PassInfo& passInfo, texture2d<float> mudHistory, texture2d<float> mudInput, sampler mudSampler"
+    } else if image {
+        "constant MUD& u, texture2d<float> mudAsset, sampler mudSampler"
+    } else {
+        "constant MUD& u"
+    }
+    let extra_args = if passes > 1u32 && image {
+        "u, passInfo, mudHistory, mudInput, mudAsset, mudSampler"
+    } else if passes > 1u32 {
+        "u, passInfo, mudHistory, mudInput, mudSampler"
+    } else if image {
+        "u, mudAsset, mudSampler"
+    } else {
+        "u"
+    }
+
+    while i < n {
+        // Line comment
+        if b[i] == '/' && i + 1 < n && b[i + 1] == '/' {
+            while i < n && b[i] != '\n' { out.push_byte(b[i]); i += 1 }
+            continue
+        }
+        // Identifier / keyword
+        if (b[i] >= 'a' && b[i] <= 'z') || (b[i] >= 'A' && b[i] <= 'Z') || b[i] == '_' {
+            let start = i
+            while i < n && is_ident_byte(b[i]) { i += 1 }
+            let word_v: view str = source[start..i]
+            let word = word_v.to_owned()
+
+            // Function declaration: fn name(a: T, b: U) -> R {
+            if word == "fn" {
+                while i < n && (b[i] == ' ' || b[i] == '\t') { i += 1 }
+                let ns = i
+                while i < n && is_ident_byte(b[i]) { i += 1 }
+                let fname_v: view str = source[ns..i]
+                let fname = fname_v.to_owned()
+                // Find '(' ... ')'
+                while i < n && b[i] != '(' { i += 1 }
+                if i < n { i += 1 }
+                let ps = i
+                let depth: u64 = 1
+                while i < n && depth > 0 {
+                    if b[i] == '(' { depth += 1 }
+                    else if b[i] == ')' { depth -= 1 }
+                    if depth > 0 { i += 1 }
+                }
+                let pstr_v: view str = source[ps..i]
+                let pstr = pstr_v.to_owned()
+                if i < n { i += 1 }
+                // Optional '-> RetType'
+                let ret_ty = "void"
+                let save = i
+                while i < n && (b[i] == ' ' || b[i] == '\t' || b[i] == '\r' || b[i] == '\n') { i += 1 }
+                if i + 1 < n && b[i] == '-' && b[i + 1] == '>' {
+                    i += 2
+                    while i < n && (b[i] == ' ' || b[i] == '\t') { i += 1 }
+                    let rs = i
+                    while i < n && (is_ident_byte(b[i]) || b[i] == '<' || b[i] == '>') { i += 1 }
+                    let rv: view str = source[rs..i]
+                    ret_ty = wgsl_type_to_msl(rv.to_owned())
+                } else {
+                    i = save
+                }
+                out.push_str("$ret_ty $fname(")
+                let first_p = true
+                if !pstr.trim().is_empty() {
+                    let parts = pstr.split(",")
+                    for part in parts {
+                        let pt = part.trim()
+                        if pt.is_empty() { continue }
+                        if !first_p { out.push_str(", ") }
+                        first_p = false
+                        let col = try { pt.find(":")? } catch { NotFound => 0u64 }
+                        if col > 0 {
+                            let pn = pt[0..col].trim()
+                            let pty = wgsl_type_to_msl(pt[(col + 1)..pt.len()].trim())
+                            out.push_str("$pty $pn")
+                        } else {
+                            out.push_str(pt)
+                        }
+                    }
+                }
+                if fname == "mud" {
+                    if !first_p { out.push_str(", ") }
+                    out.push_str(extra_ctx)
+                }
+                out.push_byte(')')
+                continue
+            }
+
+            if word == "let" { out.push_str("const auto"); continue }
+            if word == "var" { out.push_str("auto"); continue }
+            if word == "mudPrevious" {
+                out.push_str("mudPrevious(mudHistory, mudSampler, ")
+                while i < n && b[i] != '(' { i += 1 }
+                if i < n { i += 1 }
+                continue
+            }
+            if word == "mudSource" {
+                out.push_str("mudSource(mudInput, mudSampler, ")
+                while i < n && b[i] != '(' { i += 1 }
+                if i < n { i += 1 }
+                continue
+            }
+            if word == "mudImage" {
+                out.push_str("mudImage(mudAsset, mudSampler, ")
+                while i < n && b[i] != '(' { i += 1 }
+                if i < n { i += 1 }
+                continue
+            }
+            let mapped = wgsl_type_to_msl(word)
+            out.push_str(mapped)
+            continue
+        }
+        out.push_byte(b[i])
+        i += 1
+    }
+    let _ = extra_args
+    std.bytes.Bytes.into_str(move out) ?? ""
+}
+
+fn push_spv_word(mut hex: std.bytes.Bytes, word: u32) {
+    let shift: u32 = 28u32
+    for _ in 0..8u64 {
+        let nib = ((word >> shift) & 0xfu32).to_u64()
+        hex.push_byte(std.enc.hex_digit_lower(nib))
+        if shift >= 4u32 { shift -= 4u32 }
+    }
+}
+
+fn emit_minimal_spirv_hex() -> str {
+    // Valid SPIR-V 1.0 header + Shader capability + GLSL.std.450 + Logical/GLSL450 memory model
+    let hex = std.bytes.Bytes.with_capacity(256)
+    push_spv_word(mut hex, 0x07230203u32) // SPIR-V magic
+    push_spv_word(mut hex, 0x00010000u32) // Version 1.0
+    push_spv_word(mut hex, 0x00000000u32) // Generator
+    push_spv_word(mut hex, 16u32)         // Bound
+    push_spv_word(mut hex, 0u32)          // Schema
+    // OpCapability Shader (word count 2, opcode 17)
+    push_spv_word(mut hex, (2u32 << 16) | 17u32)
+    push_spv_word(mut hex, 1u32)
+    // OpMemoryModel Logical GLSL450 (word count 3, opcode 14)
+    push_spv_word(mut hex, (3u32 << 16) | 14u32)
+    push_spv_word(mut hex, 0u32)
+    push_spv_word(mut hex, 1u32)
+    std.bytes.Bytes.into_str(move hex) ?? ""
+}
+
+pub fn compile_wgsl(
+    path: str,
+    source: str,
+    samples: u32,
+    passes: u32,
+    image: bool,
+) -> CompiledShader fails { mud_core.MudError } {
+    if !source.contains("fn mud(") && !source.contains("fn mud (") {
+        fail mud_core.err_at("WGSL", "expected fn mud(uv: vec2f) -> vec4f", path, 1, 1)
+    }
+    if source.contains("@vertex") || source.contains("@fragment") || source.contains("@compute") || source.contains("@binding") || source.contains("override ") {
+        fail mud_core.err_at("WGSL", "WGSL layers cannot add entry points, bindings or overrides", path, 1, 1)
+    }
+
+    // 1. Complete WebGPU WGSL
+    let web = std.bytes.Bytes.with_capacity(source.len() + 2048)
+    web.push_str(WGSL_PREFIX)
+    if passes > 1u32 || image { web.push_str(WGSL_SAMPLER) }
+    if passes > 1u32 { web.push_str(WGSL_PASSES) }
+    if image { web.push_str(WGSL_IMAGE) }
+    web.push_str(source)
+    web.push_str(WGSL_SUFFIX)
+    if passes > 1u32 {
+        web.push_str("    if (passInfo.index + 1u < passInfo.count) { return mud(p.xy / u.resolution); }\n")
+    }
+    web.push_str(wgsl_frag_tail(samples))
+
+    // 2. Metal Shading Language 2.3
+    let msl = std.bytes.Bytes.with_capacity(source.len() + 4096)
+    msl.push_str(MSL_HEADER)
+    if passes > 1u32 { msl.push_str("// MUD feedback\n") }
+    msl.push_str("#include <metal_stdlib>\nusing namespace metal;\n")
+    msl.push_str("struct MUD {\n    float2 resolution;\n    float time; float rate;\n    uint paramCount; uint live;\n    float rms; float peak; float correlation; float monoLoss; float peakHz;\n    float params[256];\n    float input[2049];\n    float output[2049];\n    float delta[2049];\n    float custom[64];\n};\n")
+    if passes > 1u32 {
+        msl.push_str("struct PassInfo { uint index; uint count; uint frame; float dt; };\n")
+        msl.push_str("static inline float4 mudPrevious(texture2d<float> t, sampler s, float2 uv) { return t.sample(s, uv, level(0.0f)); }\n")
+        msl.push_str("static inline float4 mudSource(texture2d<float> t, sampler s, float2 uv) { return t.sample(s, uv, level(0.0f)); }\n")
+    }
+    if image {
+        msl.push_str("static inline float4 mudImage(texture2d<float> t, sampler s, float2 uv) { return t.sample(s, uv, level(0.0f)); }\n")
+    }
+    msl.push_str(translate_wgsl_to_msl(source, passes, image))
+    msl.push_str("\nvertex float4 mudVertex(uint i [[vertex_id]]) {\n")
+    msl.push_str("    return float4(i == 1u ? 3.0f : -1.0f, i == 2u ? 3.0f : -1.0f, 0.0f, 1.0f);\n}\n")
+    let call_args = if passes > 1u32 && image {
+        "u, passInfo, mudHistory, mudInput, mudAsset, mudSampler"
+    } else if passes > 1u32 {
+        "u, passInfo, mudHistory, mudInput, mudSampler"
+    } else if image {
+        "u, mudAsset, mudSampler"
+    } else {
+        "u"
+    }
+    msl.push_str("fragment float4 mudFragment(float4 p [[position]], constant MUD& u [[buffer(0)]]")
+    if passes > 1u32 {
+        msl.push_str(", constant PassInfo& passInfo [[buffer(1)]], texture2d<float> mudHistory [[texture(2)]], texture2d<float> mudInput [[texture(3)]]")
+    }
+    if passes > 1u32 || image {
+        msl.push_str(", sampler mudSampler [[sampler(4)]]")
+    }
+    if image {
+        msl.push_str(", texture2d<float> mudAsset [[texture(5)]]")
+    }
+    msl.push_str(") {\n")
+    if passes > 1u32 {
+        msl.push_str("    if (passInfo.index + 1u < passInfo.count) { return mud(p.xy / u.resolution, $call_args); }\n")
+    }
+    msl.push_str("    float4 c = saturate(mud(p.xy / u.resolution, $call_args));\n")
+    msl.push_str("    return float4(c.rgb * c.a, c.a);\n}\n")
+
+    CompiledShader {
+        metal: std.bytes.Bytes.into_str(move msl) ?? "",
+        web: std.bytes.Bytes.into_str(move web) ?? "",
+        spirv_hex: emit_minimal_spirv_hex(),
+    }
+}

@@ -1,0 +1,1642 @@
+namespace mud_compiler
+
+// Straight-line, unit-checked, call-site-expanded DSP IR ready for kernel codegen.
+
+@derive(Copy, Eq)
+pub enum SlotKind {
+    Const,
+    SampleRate,
+    Tempo,
+    Beat,
+    HasTempo,
+    Ppq,
+    Input,
+    Other,
+    Side,
+    OtherSide,
+    Channel,
+    Param,
+    State,
+    Temp,
+    Bin,
+    Frequency,
+    HopMs,
+    FftSize,
+    HopSamples,
+    Magnitude,
+    OtherMagnitude,
+    RealIn,
+    ImagIn,
+    PeakBin,
+    PeakHz,
+}
+
+@derive(Copy)
+pub struct Val {
+    pub ty: MudType
+    pub kind: SlotKind
+    pub idx: u64
+    pub const_f32: f32
+    pub const_f64: f64
+}
+
+fn val_const(ty: MudType, v: f64) -> Val {
+    Val { ty, kind: .Const, idx: 0, const_f32: v.to_f32(), const_f64: v }
+}
+
+fn val_slot(ty: MudType, kind: SlotKind, idx: u64) -> Val {
+    Val { ty, kind, idx, const_f32: 0.0f32, const_f64: 0.0 }
+}
+
+pub enum IrOp {
+    Copy(Val),
+    Unary { op: str, v: Val },
+    Binary { op: str, a: Val, b: Val, scale: f64 },
+    Math { name: str, args: Vec<Val> },
+    ReadBuf { buf_idx: u64, delay_ms: Val },
+    Phasor { phase_idx: u64, freq_hz: Val },
+    MidiNote { key: Val },
+    MidiCc { cc: Val },
+    Infer { model_idx: u64, hidden_off: u64, args: Vec<Val> },
+    Convolve { imp_idx: u64, sig: Val },
+    StageCall { stage_idx: u64, sig: Val, stereo_ch: i64 },
+    BinMag { other: bool, bin_val: Val },
+}
+
+pub enum IrInst {
+    Def { dst: Val, op: IrOp },
+    SetState { state_idx: u64, v: Val },
+    WriteBuf { buf_idx: u64, v: Val },
+    Observe { obs_idx: u64, v: Val },
+    Output { v: Val },
+    OutputStereo { l: Val, r: Val },
+    BinOut { field: str, v: Val },
+    SendMidi { is_cc: bool, a: Val, b: Val, c: Val },
+}
+
+pub struct LoweredStage {
+    pub name: str
+    pub fft_default: u64
+    pub fft_max: u64
+    pub fft_param: Option<u64>
+    pub overlap_default: u64
+    pub overlap_param: Option<u64>
+    pub spread: bool
+    pub output: SpectralOutKind
+    pub states: Vec<f32>
+    pub insts: Vec<IrInst>
+}
+
+pub struct LoweredProgram {
+    pub name: str
+    pub code: str
+    pub entry_file: str
+    pub params: Vec<Param>
+    pub states: Vec<f32>
+    pub buffers_ms: Vec<f32>
+    pub phases: u64
+    pub observations: Vec<str>
+    pub stems: Vec<str>
+    pub models: Vec<ModelData>
+    pub model_hidden_total: u64
+    pub impulses: Vec<ImpulseData>
+    pub stages: Vec<LoweredStage>
+    pub is_top_spectral: bool
+    pub top_stage_idx: u64
+    pub is_explicit_stereo: bool
+    pub oversample_default: u64
+    pub oversample_max: u64
+    pub oversample_param: Option<u64>
+    pub oversample_offline: Option<u64>
+    pub oversample_offline_param: Option<u64>
+    pub sidechains: u64
+    pub midi: bool
+    pub midi_output: bool
+    pub reads_other: bool
+    pub sample: bool
+    pub tail_seconds: f64
+    pub declared_latency: Option<u64>
+    pub insts: Vec<IrInst>
+    pub symbols: Vec<SymbolInfo>
+}
+
+@derive(Copy)
+enum LocalObj {
+    Ctx,
+    Midi,
+    Bin,
+    Delay(u64),
+    Phasor(u64),
+    Model(u64, u64), // (model_idx, hidden_off)
+    Impulse(u64),
+}
+
+enum LowerVal {
+    Scalar(Val),
+    Tuple2(Val, Val),
+    Bell(Val),
+    Complex(Val, Val),
+    Void,
+}
+
+fn oversample_latency(factor: u64) -> u64 {
+    if factor <= 1 { 0 }
+    else if factor == 2 { 64 }
+    else if factor == 4 { 72 }
+    else if factor == 8 { 76 }
+    else if factor == 16 { 78 }
+    else { 79 }
+}
+
+fn find_param_idx(params: [Param], name: str) -> Option<u64> {
+    for i in 0..params.len() {
+        if params[i].id == name { return .Some(i) }
+    }
+    .None
+}
+
+fn resolve_setting(
+    spec: SettingSpec,
+    params: [Param],
+    min_v: u64,
+    max_v: u64,
+    code: str,
+) -> (u64, u64, Option<u64>, Option<u64>, Option<u64>) fails { mud_core.MudError } {
+    match spec {
+        .Fixed(v) => {
+            if v < min_v || v > max_v || !mud_core.is_power_of_two(v) {
+                fail mud_core.err(code, "setting value $v must be a power of two in $min_v..$max_v")
+            }
+            (v, v, .None, .None, .None)
+        },
+        .Select { param, offline } => {
+            let pidx = match find_param_idx(params, param.text) {
+                .Some(i) => i,
+                .None => fail mud_core.err_at(code, "unknown choice parameter '${param.text}'", param.file, param.span.line, param.span.column),
+            }
+            let p = params[pidx]
+            if p.choices.is_empty() {
+                fail mud_core.err_at(code, "parameter '${param.text}' must be a Choice", param.file, param.span.line, param.span.column)
+            }
+            let max_c: u64 = 1
+            for c in p.choices {
+                let cv = c.value.to_u64()
+                if cv < min_v || cv > max_v || !mud_core.is_power_of_two(cv) {
+                    fail mud_core.err_at(code, "choice '${c.label}'=$cv out of allowed power-of-two range $min_v..$max_v", param.file, param.span.line, param.span.column)
+                }
+                if cv > max_c { max_c = cv }
+            }
+            let def_v = p.default_val.to_u64()
+            let off_fixed: Option<u64> = .None
+            let off_param: Option<u64> = .None
+            match offline {
+                .None => (),
+                .Fixed(fv) => {
+                    if fv < min_v || fv > max_v || !mud_core.is_power_of_two(fv) {
+                        fail mud_core.err(code, "offline override $fv invalid")
+                    }
+                    if fv > max_c { max_c = fv }
+                    off_fixed = .Some(fv)
+                },
+                .Param(op) => {
+                    let oi = match find_param_idx(params, op.text) {
+                        .Some(idx) => idx,
+                        .None => fail mud_core.err_at(code, "unknown offline parameter '${op.text}'", op.file, op.span.line, op.span.column),
+                    }
+                    let op_p = params[oi]
+                    for c in op_p.choices {
+                        let cv = c.value.to_u64()
+                        if cv > max_c { max_c = cv }
+                    }
+                    off_param = .Some(oi)
+                },
+            }
+            (def_v, max_c, .Some(pidx), off_fixed, off_param)
+        },
+    }
+}
+
+struct LowerCtx {
+    prog: LoweredProgram
+    allow_fs: bool
+    sources: Map<str, str>
+    fn_map: Map<str, u64>
+    fns: Vec<FnDecl>
+    stage_name_map: Map<str, u64>
+    model_path_cache: Map<str, u64>
+    imp_path_cache: Map<str, u64>
+    obs_name_map: Map<str, u64>
+    global_states: Map<str, u64>
+    global_objs: Map<str, LocalObj>
+    stage_stereo_calls: Map<u64, u64>
+    next_temp: u64
+    call_depth: u64
+    in_spectral: bool
+    in_branch: bool
+    spectral_states: Vec<f32>
+}
+
+fn LowerCtx.src_of(ctx: LowerCtx, file: str) -> str {
+    ctx.sources.lookup(file) ?? ""
+}
+
+fn LowerCtx.diag(ctx: LowerCtx, code: str, msg: str, file: str, sp: mud_core.Span, hint: str) -> mud_core.MudError {
+    let slen = if sp.end > sp.start { sp.end - sp.start } else { 1u64 }
+    mud_core.err_diag("check", code, msg, file, sp.line, sp.column, slen, ctx.src_of(file), hint)
+}
+
+fn LowerCtx.alloc_temp(mut ctx: LowerCtx, ty: MudType) -> Val {
+    let idx = ctx.next_temp
+    ctx.next_temp += 1
+    val_slot(ty, .Temp, idx)
+}
+
+fn LowerCtx.emit(mut ctx: LowerCtx, mut insts: Vec<IrInst>, ty: MudType, op: IrOp) -> Val {
+    let dst = ctx.alloc_temp(ty)
+    insts.push(.Def { dst, op: op.clone() })
+    dst
+}
+
+fn LowerCtx.register_obs(mut ctx: LowerCtx, name: str) -> u64 {
+    if ctx.obs_name_map.lookup(name) is .Some(oi) {
+        return oi
+    }
+    let oi = ctx.prog.observations.len()
+    ctx.prog.observations.push(name.clone())
+    ctx.obs_name_map.insert(name.clone(), oi)
+    oi
+}
+
+fn LowerCtx.load_model_cached(mut ctx: LowerCtx, name: str, path: str, file: str, sp: mud_core.Span) -> u64 needs { std.sys.Fs } fails { mud_core.MudError } {
+    if ctx.model_path_cache.lookup(path) is .Some(mi) {
+        return mi
+    }
+    if !ctx.allow_fs {
+        fail ctx.diag("IO", "model loading requires filesystem access", file, sp, "compile from a file path on disk")
+    }
+    let mtext = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => fail ctx.diag("IO", "cannot read model '$path'", file, sp, "check the path relative to '$file'"),
+        std.Malformed { .. } => fail ctx.diag("IO", "invalid UTF-8 in model '$path'", file, sp, ""),
+    }
+    let mdata = load_model_json(name, path, mtext)?
+    let mi = ctx.prog.models.len()
+    ctx.prog.models.push(move mdata)
+    ctx.model_path_cache.insert(path.clone(), mi)
+    mi
+}
+
+fn LowerCtx.load_impulse_cached(mut ctx: LowerCtx, name: str, path: str, file: str, sp: mud_core.Span) -> u64 needs { std.sys.Fs } fails { mud_core.MudError } {
+    if ctx.imp_path_cache.lookup(path) is .Some(ii) {
+        return ii
+    }
+    if !ctx.allow_fs {
+        fail ctx.diag("IO", "impulse loading requires filesystem access", file, sp, "compile from a file path on disk")
+    }
+    let wav = mud_core.read_wav(path)?
+    let ii = ctx.prog.impulses.len()
+    ctx.prog.impulses.push(ImpulseData { name: name.clone(), path: path.clone(), rate: wav.rate, left: move wav.left, right: move wav.right })
+    ctx.imp_path_cache.insert(path.clone(), ii)
+    ii
+}
+
+fn LowerCtx.alloc_state_decl(
+    mut ctx: LowerCtx,
+    sd: StateDecl,
+    mut target_states: Map<str, u64>,
+    mut target_objs: Map<str, LocalObj>,
+) needs { std.sys.Fs } fails { mud_core.MudError } {
+    let nm = sd.name.text
+    if target_states.contains(nm) || target_objs.contains(nm) {
+        fail ctx.diag("DUPLICATE", "duplicate state '$nm'", sd.name.file, sd.name.span, "rename or remove the second `state` declaration")
+    }
+    match sd.init {
+        .Scalar(lit) => {
+            let sidx = if ctx.in_spectral {
+                let i = ctx.spectral_states.len()
+                ctx.spectral_states.push(lit.value.to_f32())
+                i
+            } else {
+                let i = ctx.prog.states.len()
+                ctx.prog.states.push(lit.value.to_f32())
+                i
+            }
+            target_states.insert(nm.clone(), sidx)
+        },
+        .Delay(ms) => {
+            if ctx.in_spectral {
+                fail ctx.diag("MODE", "`delay(...)` state cannot be declared inside a @spectral function", sd.name.file, sd.name.span, "declare `state line = delay(1s)` at plugin scope or inside a sample-rate `fn`")
+            }
+            let bidx = ctx.prog.buffers_ms.len()
+            ctx.prog.buffers_ms.push(ms)
+            target_objs.insert(nm.clone(), .Delay(bidx))
+        },
+        .Phasor => {
+            if ctx.in_spectral {
+                fail ctx.diag("MODE", "`phasor()` state cannot be declared inside a @spectral function", sd.name.file, sd.name.span, "declare `state osc = phasor()` at plugin scope or inside a sample-rate `fn`")
+            }
+            let pidx = ctx.prog.phases
+            ctx.prog.phases += 1
+            target_objs.insert(nm.clone(), .Phasor(pidx))
+        },
+        .Model(path) => {
+            let midx = ctx.load_model_cached(nm, path, sd.name.file, sd.name.span)?
+            let hoff = ctx.prog.model_hidden_total
+            ctx.prog.model_hidden_total += ctx.prog.models[midx].state_len
+            target_objs.insert(nm.clone(), .Model(midx, hoff))
+        },
+        .Impulse(path) => {
+            if ctx.in_spectral {
+                fail ctx.diag("MODE", "`impulse(...)` state cannot be declared inside a @spectral function", sd.name.file, sd.name.span, "declare `state ir = impulse(\"...\")` in sample-rate `fn process`")
+            }
+            let iidx = ctx.load_impulse_cached(nm, path, sd.name.file, sd.name.span)?
+            target_objs.insert(nm.clone(), .Impulse(iidx))
+        },
+    }
+}
+
+fn LowerCtx.collect_callable_names(ctx: LowerCtx) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in ctx.fns {
+        if f.name.text != "process" { out.push(f.name.text.clone()) }
+    }
+    for k in ctx.stage_name_map.keys_view() { out.push(k.clone()) }
+    out
+}
+
+fn LowerCtx.collect_var_names(
+    ctx: LowerCtx,
+    locals: Map<str, Val>,
+    local_states: Map<str, u64>,
+    local_objs: Map<str, LocalObj>,
+) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in locals.keys_view() { out.push(k.clone()) }
+    for k in local_states.keys_view() { out.push(k.clone()) }
+    for k in local_objs.keys_view() { out.push(k.clone()) }
+    for k in ctx.global_states.keys_view() { out.push(k.clone()) }
+    for k in ctx.global_objs.keys_view() { out.push(k.clone()) }
+    for p in ctx.prog.params { out.push(p.id.clone()) }
+    for c in math_const_names() { out.push(c.clone()) }
+    out
+}
+
+fn lookup_obj(ctx: LowerCtx, local_objs: Map<str, LocalObj>, name: str) -> Option<LocalObj> {
+    if local_objs.lookup(name) is .Some(o) { return .Some(o) }
+    ctx.global_objs.lookup(name)
+}
+
+fn fold_math_const(name: str, args: [Val]) -> Option<f64> {
+    for a in args {
+        if a.kind != .Const { return .None }
+    }
+    if name == "gain" && args.len() == 1 {
+        return .Some(std.f64.exp(args[0].const_f64 * 0.11512925464970229))
+    }
+    if name == "db" && args.len() == 1 {
+        let a = std.f64.abs(args[0].const_f64)
+        return .Some(if a <= 1.0e-15 { -300.0 } else { 20.0 * std.f64.log10(a) })
+    }
+    if name == "abs" && args.len() == 1 { return .Some(std.f64.abs(args[0].const_f64)) }
+    if name == "sqrt" && args.len() == 1 { return .Some(std.f64.sqrt(std.f64.max(0.0, args[0].const_f64))) }
+    if name == "sin" && args.len() == 1 { return .Some(std.f64.sin(args[0].const_f64)) }
+    if name == "cos" && args.len() == 1 { return .Some(std.f64.cos(args[0].const_f64)) }
+    if name == "tan" && args.len() == 1 { return .Some(std.f64.tan(args[0].const_f64)) }
+    if name == "tanh" && args.len() == 1 { return .Some(std.f64.tanh(args[0].const_f64)) }
+    if name == "atan" && args.len() == 1 { return .Some(std.f64.atan(args[0].const_f64)) }
+    if name == "exp" && args.len() == 1 { return .Some(std.f64.exp(args[0].const_f64)) }
+    if name == "log" && args.len() == 1 { return .Some(std.f64.ln(std.f64.max(1.0e-30, args[0].const_f64))) }
+    if name == "log2" && args.len() == 1 { return .Some(std.f64.log2(std.f64.max(1.0e-30, args[0].const_f64))) }
+    if name == "log10" && args.len() == 1 { return .Some(std.f64.log10(std.f64.max(1.0e-30, args[0].const_f64))) }
+    if name == "floor" && args.len() == 1 { return .Some(std.f64.floor(args[0].const_f64)) }
+    if name == "ceil" && args.len() == 1 { return .Some(std.f64.ceil(args[0].const_f64)) }
+    if name == "round" && args.len() == 1 { return .Some(std.f64.round(args[0].const_f64)) }
+    if name == "sign" && args.len() == 1 {
+        let x = args[0].const_f64
+        return .Some(if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 })
+    }
+    if (name == "fract" || name == "wrap") && args.len() == 1 {
+        let x = args[0].const_f64
+        return .Some(x - std.f64.floor(x))
+    }
+    if name == "min" && args.len() == 2 { return .Some(std.f64.min(args[0].const_f64, args[1].const_f64)) }
+    if name == "max" && args.len() == 2 { return .Some(std.f64.max(args[0].const_f64, args[1].const_f64)) }
+    if name == "atan2" && args.len() == 2 { return .Some(std.f64.atan2(args[0].const_f64, args[1].const_f64)) }
+    if name == "pow" && args.len() == 2 { return .Some(std.f64.pow(args[0].const_f64, args[1].const_f64)) }
+    if name == "clamp" && args.len() == 3 {
+        let x = args[0].const_f64
+        let lo = args[1].const_f64
+        let hi = args[2].const_f64
+        return .Some(if lo > hi { lo } else if x < lo { lo } else if x > hi { hi } else { x })
+    }
+    if name == "lerp" && args.len() == 3 {
+        return .Some(std.f64.lerp(args[0].const_f64, args[1].const_f64, args[2].const_f64))
+    }
+    if name == "select" && args.len() == 3 {
+        return .Some(if args[0].const_f64 != 0.0 { args[1].const_f64 } else { args[2].const_f64 })
+    }
+    if name == "smoothstep" && args.len() == 3 {
+        return .Some(std.f64.smoothstep(args[0].const_f64, args[1].const_f64, args[2].const_f64))
+    }
+    .None
+}
+
+fn LowerCtx.emit_select(mut ctx: LowerCtx, mut insts: Vec<IrInst>, cond: Val, a: Val, b: Val, file: str, sp: mud_core.Span) -> Val fails { mud_core.MudError } {
+    if a.ty != b.ty && a.ty != .Float && b.ty != .Float {
+        fail ctx.diag("UNIT", "`if`/`else` branches disagree: ${a.ty.label()} vs ${b.ty.label()}", file, sp, "both branches of `if cond { a } else { b }` must share a unit")
+    }
+    let out_ty = if a.ty != .Float { a.ty } else { b.ty }
+    if cond.kind == .Const {
+        return if cond.const_f64 != 0.0 { a } else { b }
+    }
+    ctx.emit(mut insts, out_ty, .Math { name: "select", args: [cond, a, b] })
+}
+
+fn LowerCtx.lower_scalar(
+    mut ctx: LowerCtx,
+    expr: Expr,
+    locals: Map<str, Val>,
+    local_states: Map<str, u64>,
+    local_objs: Map<str, LocalObj>,
+    mut insts: Vec<IrInst>,
+) -> Val needs { std.sys.Fs } fails { mud_core.MudError } {
+    match ctx.lower_expr(expr, locals, local_states, local_objs, mut insts)? {
+        .Scalar(v) => v,
+        .Tuple2(_, _) => fail ctx.diag("TYPE", "expected a scalar value, found a stereo `(left, right)` tuple", expr.file, expr.span, "stereo tuples are returned directly from `fn process(l, r)`"),
+        .Bell(_) => fail ctx.diag("TYPE", "`bell(...)` can only be returned from a `@spectral` function", expr.file, expr.span, "return `bell(gain_db)` as the result of `@spectral(...) fn`"),
+        .Complex(_, _) => fail ctx.diag("TYPE", "`complex(...)` can only be returned from a `@spectral` function", expr.file, expr.span, "return `complex(re, im)` as the result of `@spectral(...) fn`"),
+        .Void => fail ctx.diag("TYPE", "expression produces no value (void)", expr.file, expr.span, "state mutations like `tape.push(x)` are statements and do not return a value"),
+    }
+}
+
+fn LowerCtx.lower_expr(
+    mut ctx: LowerCtx,
+    expr: Expr,
+    locals: Map<str, Val>,
+    local_states: Map<str, u64>,
+    local_objs: Map<str, LocalObj>,
+    mut insts: Vec<IrInst>,
+) -> LowerVal needs { std.sys.Fs } fails { mud_core.MudError } {
+    match expr.kind {
+        .Lit(lit) => .Scalar(val_const(lit.ty, lit.value)),
+        .StrLit(_) => fail ctx.diag("TYPE", "unexpected string literal in DSP expression", expr.file, expr.span, "strings are only valid in `tap(\"name\", x)` or `state` constructors"),
+        .Var(name) => {
+            if locals.lookup(name) is .Some(v) { return .Scalar(v) }
+            if local_states.lookup(name) is .Some(si) {
+                return .Scalar(val_slot(.Float, .State, si))
+            }
+            if ctx.global_states.lookup(name) is .Some(si) {
+                return .Scalar(val_slot(.Float, .State, si))
+            }
+            if find_param_idx(ctx.prog.params, name) is .Some(pi) {
+                let pt = ctx.prog.params[pi].ty
+                return .Scalar(val_slot(pt, .Param, pi))
+            }
+            if lookup_obj(ctx, local_objs, name) is .Some(obj) {
+                let ohint = match obj {
+                    .Ctx => "access host fields with `ctx.rate`, `ctx.bpm`, `ctx.beat`, `ctx.has_tempo`, `ctx.ppq`, `ctx.channel`",
+                    .Midi => "query MIDI with `midi.note(key)` or `midi.cc(cc)`",
+                    .Bin => "access spectral fields with `bin.freq`, `bin.mag`, `bin.other_mag`, `bin.real`, `bin.imag`, `bin.index`",
+                    .Delay(_) => "read/write a delay with `$name.at(ms)` and `$name.push(x)`",
+                    .Phasor(_) => "advance a phasor with `$name.step(freq)`",
+                    .Model(_, _) => "run a model with `$name.run(x)`",
+                    .Impulse(_) => "convolve with `$name.run(x)`",
+                }
+                fail ctx.diag("TYPE", "'$name' is an object handle, not a scalar value", expr.file, expr.span, ohint)
+            }
+            if name == "pi" { return .Scalar(val_const(.Float, std.f64.PI)) }
+            if name == "tau" { return .Scalar(val_const(.Float, std.f64.TAU)) }
+            if name == "e" { return .Scalar(val_const(.Float, std.f64.E)) }
+            if legacy_var_hint(name) is .Some(lhint) {
+                fail ctx.diag("UNBOUND", "unknown identifier '$name'", expr.file, expr.span, lhint)
+            }
+            let cands = ctx.collect_var_names(locals, local_states, local_objs)
+            let hint = match mud_core.closest_match(name, cands, 2) {
+                .Some(near) => "did you mean `$near`?",
+                .None => "declare it with `param`, `state`, or `let`, or pass it as a function parameter",
+            }
+            fail ctx.diag("UNBOUND", "unknown identifier '$name'", expr.file, expr.span, hint)
+        },
+        .Tuple2 { left, right } => {
+            let lv = ctx.lower_scalar(left.view(), locals, local_states, local_objs, mut insts)?
+            let rv = ctx.lower_scalar(right.view(), locals, local_states, local_objs, mut insts)?
+            .Tuple2(lv, rv)
+        },
+        .Field { recv, name } => {
+            let rname = match recv.view().kind {
+                .Var(s) => s.clone(),
+                _ => fail ctx.diag("TYPE", "field access '.$name' requires a named object (`ctx`, `bin`)", expr.file, expr.span, "write e.g. `ctx.rate` or `bin.freq`"),
+            }
+            let .Some(obj) = lookup_obj(ctx, local_objs, rname) else {
+                let hint = if rname == "ctx" { "add `ctx` to this function's parameter list: `fn ...(..., ctx)`" }
+                    else if rname == "bin" { "use `bin` inside `@spectral(...) fn name(bin, ctx)`" }
+                    else if rname == "midi" { "add `midi` to `fn process(midi, ctx)`" }
+                    else { "check that '$rname' is declared or passed as a parameter" }
+                fail ctx.diag("UNBOUND", "unknown object '$rname' in '$rname.$name'", recv.view().file, recv.view().span, hint)
+            }
+            match obj {
+                .Ctx => {
+                    if name == "rate" { return .Scalar(val_slot(.Hz, .SampleRate, 0)) }
+                    if name == "bpm" { return .Scalar(val_slot(.Float, .Tempo, 0)) }
+                    if name == "beat" { return .Scalar(val_slot(.Ms, .Beat, 0)) }
+                    if name == "has_tempo" { return .Scalar(val_slot(.Bool, .HasTempo, 0)) }
+                    if name == "ppq" { return .Scalar(val_slot(.Float, .Ppq, 0)) }
+                    if name == "channel" { return .Scalar(val_slot(.Float, .Channel, 0)) }
+                    if !ctx.in_spectral {
+                        if name == "other" {
+                            ctx.prog.reads_other = true
+                            return .Scalar(val_slot(.Float, .Other, 0))
+                        }
+                        if name == "side" {
+                            if ctx.prog.sidechains < 1 { ctx.prog.sidechains = 1 }
+                            return .Scalar(val_slot(.Float, .Side, 0))
+                        }
+                        if name == "other_side" {
+                            if ctx.prog.sidechains < 1 { ctx.prog.sidechains = 1 }
+                            return .Scalar(val_slot(.Float, .OtherSide, 0))
+                        }
+                        if name == "hop" || name == "fft_size" || name == "hop_samples" {
+                            fail ctx.diag("MODE", "`ctx.$name` is only available inside a @spectral function", expr.file, expr.span, "move this logic into `@spectral(...) fn`")
+                        }
+                    } else {
+                        if name == "hop" { return .Scalar(val_slot(.Ms, .HopMs, 0)) }
+                        if name == "fft_size" { return .Scalar(val_slot(.Float, .FftSize, 0)) }
+                        if name == "hop_samples" { return .Scalar(val_slot(.Float, .HopSamples, 0)) }
+                        if name == "other" || name == "side" || name == "other_side" {
+                            fail ctx.diag("MODE", "`ctx.$name` is sample-rate only and unavailable inside @spectral", expr.file, expr.span, "use `bin.mag` / `bin.other_mag` inside `@spectral`")
+                        }
+                    }
+                    let hint = match mud_core.closest_match(name, ctx_field_names(ctx.in_spectral), 2) {
+                        .Some(near) => "did you mean `ctx.$near`?",
+                        .None => if ctx.in_spectral {
+                            "valid ctx fields: rate, bpm, beat, has_tempo, ppq, channel, hop, fft_size, hop_samples"
+                        } else {
+                            "valid ctx fields: rate, bpm, beat, has_tempo, ppq, channel, other, side, other_side"
+                        },
+                    }
+                    fail ctx.diag("FIELD", "unknown field '$name' on `ctx`", expr.file, expr.span, hint)
+                },
+                .Bin => {
+                    if name == "index" { return .Scalar(val_slot(.Float, .Bin, 0)) }
+                    if name == "freq" { return .Scalar(val_slot(.Hz, .Frequency, 0)) }
+                    if name == "mag" { return .Scalar(val_slot(.Float, .Magnitude, 0)) }
+                    if name == "other_mag" {
+                        ctx.prog.reads_other = true
+                        return .Scalar(val_slot(.Float, .OtherMagnitude, 0))
+                    }
+                    if name == "real" { return .Scalar(val_slot(.Float, .RealIn, 0)) }
+                    if name == "imag" { return .Scalar(val_slot(.Float, .ImagIn, 0)) }
+                    if name == "peak_index" { return .Scalar(val_slot(.Float, .PeakBin, 0)) }
+                    if name == "peak_freq" { return .Scalar(val_slot(.Hz, .PeakHz, 0)) }
+                    let hint = match mud_core.closest_match(name, bin_field_names(), 2) {
+                        .Some(near) => "did you mean `bin.$near`?",
+                        .None => "valid bin fields: index, freq, mag, other_mag, real, imag, peak_index, peak_freq (methods: mag_at(k), other_mag_at(k))",
+                    }
+                    fail ctx.diag("FIELD", "unknown field '$name' on `bin`", expr.file, expr.span, hint)
+                },
+                _ => {
+                    fail ctx.diag("FIELD", "object '$rname' has no field '.$name'", expr.file, expr.span, "call a method on '$rname' instead (e.g. .at(ms), .push(x), .step(freq), .run(x), .note(k))")
+                },
+            }
+        },
+        .Method { recv, name, args } => {
+            let rname = match recv.view().kind {
+                .Var(s) => s.clone(),
+                _ => fail ctx.diag("TYPE", "method call '.$name(...)' requires a named state or parameter object", expr.file, expr.span, "declare `state tape = delay(1s)` then call `tape.at(ms)`"),
+            }
+            let .Some(obj) = lookup_obj(ctx, local_objs, rname) else {
+                let hint = if rname == "midi" { "add `midi` to `fn process(midi, ctx)`" }
+                    else if rname == "bin" { "use `bin` inside `@spectral(...) fn stage(bin, ctx)`" }
+                    else { "declare `state $rname = delay(1s)` / `phasor()` / `model(\"...\")` / `impulse(\"...\")`" }
+                fail ctx.diag("UNBOUND", "unknown object '$rname' in '$rname.$name(...)'", recv.view().file, recv.view().span, hint)
+            }
+            match obj {
+                .Delay(bidx) => {
+                    if name == "at" || name == "read" {
+                        if args.len() != 1 {
+                            fail ctx.diag("ARITY", "$rname.$name() expects 1 argument (got ${args.len()})", expr.file, expr.span, "signature: $rname.at(delay: ms) -> Float")
+                        }
+                        let delay = ctx.lower_scalar(args[0], locals, local_states, local_objs, mut insts)?
+                        if delay.ty != .Ms && delay.ty != .Float {
+                            fail ctx.diag("UNIT", "$rname.$name() delay must be ms (or Float ms), got ${delay.ty.label()}", args[0].file, args[0].span, "pass a duration like `250ms`, `time`, or `ctx.beat * 0.75`")
+                        }
+                        return .Scalar(ctx.emit(mut insts, .Float, .ReadBuf { buf_idx: bidx, delay_ms: delay }))
+                    }
+                    if name == "push" || name == "write" {
+                        if ctx.in_branch {
+                            fail ctx.diag("BRANCH_EFFECT", "cannot mutate delay '$rname' inside branchless `if`/`else`", expr.file, expr.span, "compute the sample with `if`/`else`, then call `$rname.push(val)` outside")
+                        }
+                        if args.len() != 1 {
+                            fail ctx.diag("ARITY", "$rname.$name() expects 1 argument (got ${args.len()})", expr.file, expr.span, "signature: $rname.push(sample: Float)")
+                        }
+                        let v = ctx.lower_scalar(args[0], locals, local_states, local_objs, mut insts)?
+                        insts.push(.WriteBuf { buf_idx: bidx, v })
+                        return .Void
+                    }
+                    fail ctx.diag("METHOD", "delay '$rname' has no method '.$name()'", expr.file, expr.span, "delay methods: `.at(ms)` (or `.read(ms)`) and `.push(x)` (or `.write(x)`)")
+                },
+                .Phasor(pidx) => {
+                    if name == "step" || name == "next" {
+                        if ctx.in_branch {
+                            fail ctx.diag("BRANCH_EFFECT", "cannot advance phasor '$rname' inside branchless `if`/`else`", expr.file, expr.span, "advance `let ph = $rname.step(freq)` outside the `if`/`else`")
+                        }
+                        if args.len() != 1 {
+                            fail ctx.diag("ARITY", "$rname.step() expects 1 argument (got ${args.len()})", expr.file, expr.span, "signature: $rname.step(freq: Hz) -> Float")
+                        }
+                        let f = ctx.lower_scalar(args[0], locals, local_states, local_objs, mut insts)?
+                        if f.ty != .Hz && f.ty != .Float {
+                            fail ctx.diag("UNIT", "$rname.step() frequency must be Hz (or Float), got ${f.ty.label()}", args[0].file, args[0].span, "pass a frequency like `440Hz` or `rate`")
+                        }
+                        return .Scalar(ctx.emit(mut insts, .Float, .Phasor { phase_idx: pidx, freq_hz: f }))
+                    }
+                    fail ctx.diag("METHOD", "phasor '$rname' has no method '.$name()'", expr.file, expr.span, "use `$rname.step(freq_hz)`")
+                },
+                .Model(midx, hoff) => {
+                    if name == "run" || name == "infer" {
+                        if ctx.in_branch && ctx.prog.models[midx].state_len > 0 {
+                            fail ctx.diag("BRANCH_EFFECT", "cannot run recurrent model '$rname' inside branchless `if`/`else`", expr.file, expr.span, "run `$rname.run(...)` outside `if`/`else` and blend the result")
+                        }
+                        let want = ctx.prog.models[midx].inputs
+                        if args.len() != want {
+                            fail ctx.diag("ARITY", "model '$rname' expects $want input(s), got ${args.len()}", expr.file, expr.span, "match the `inputs` count in the model JSON")
+                        }
+                        let vals: Vec<Val> = []
+                        for a in args {
+                            vals.push(ctx.lower_scalar(a, locals, local_states, local_objs, mut insts)?)
+                        }
+                        return .Scalar(ctx.emit(mut insts, .Float, .Infer { model_idx: midx, hidden_off: hoff, args: move vals }))
+                    }
+                    fail ctx.diag("METHOD", "model '$rname' has no method '.$name()'", expr.file, expr.span, "use `$rname.run(x, ...)`")
+                },
+                .Impulse(iidx) => {
+                    if name == "run" || name == "convolve" {
+                        if ctx.in_branch {
+                            fail ctx.diag("BRANCH_EFFECT", "cannot run impulse '$rname' inside branchless `if`/`else`", expr.file, expr.span, "run `$rname.run(x)` outside `if`/`else`")
+                        }
+                        if args.len() != 1 {
+                            fail ctx.diag("ARITY", "impulse '$rname' expects 1 input, got ${args.len()}", expr.file, expr.span, "use `$rname.run(x)`")
+                        }
+                        let sig = ctx.lower_scalar(args[0], locals, local_states, local_objs, mut insts)?
+                        return .Scalar(ctx.emit(mut insts, .Float, .Convolve { imp_idx: iidx, sig }))
+                    }
+                    fail ctx.diag("METHOD", "impulse '$rname' has no method '.$name()'", expr.file, expr.span, "use `$rname.run(x)`")
+                },
+                .Midi => {
+                    if name == "note" {
+                        if args.len() != 1 {
+                            fail ctx.diag("ARITY", "midi.note() expects 1 argument (got ${args.len()})", expr.file, expr.span, "signature: midi.note(key: Float) -> Float (0..127)")
+                        }
+                        ctx.prog.midi = true
+                        let k = ctx.lower_scalar(args[0], locals, local_states, local_objs, mut insts)?
+                        return .Scalar(ctx.emit(mut insts, .Float, .MidiNote { key: k }))
+                    }
+                    if name == "cc" {
+                        if args.len() != 1 {
+                            fail ctx.diag("ARITY", "midi.cc() expects 1 argument (got ${args.len()})", expr.file, expr.span, "signature: midi.cc(cc: Float) -> Float (0..127)")
+                        }
+                        ctx.prog.midi = true
+                        let c = ctx.lower_scalar(args[0], locals, local_states, local_objs, mut insts)?
+                        return .Scalar(ctx.emit(mut insts, .Float, .MidiCc { cc: c }))
+                    }
+                    if name == "send_note" || name == "send_cc" {
+                        ctx.prog.midi_output = true
+                        let a = if args.len() > 0 { ctx.lower_scalar(args[0], locals, local_states, local_objs, mut insts)? } else { val_const(.Float, 0.0) }
+                        let b = if args.len() > 1 { ctx.lower_scalar(args[1], locals, local_states, local_objs, mut insts)? } else { val_const(.Float, 0.0) }
+                        let c = if args.len() > 2 { ctx.lower_scalar(args[2], locals, local_states, local_objs, mut insts)? } else { val_const(.Float, 0.0) }
+                        insts.push(.SendMidi { is_cc: name == "send_cc", a, b, c })
+                        return .Void
+                    }
+                    fail ctx.diag("METHOD", "midi has no method '.$name()'", expr.file, expr.span, "valid midi methods: `midi.note(key)`, `midi.cc(cc)`, `midi.send_note(...)`, `midi.send_cc(...)`")
+                },
+                .Bin => {
+                    if name == "mag_at" || name == "other_mag_at" {
+                        if args.len() != 1 {
+                            fail ctx.diag("ARITY", "bin.$name() expects 1 argument (got ${args.len()})", expr.file, expr.span, "signature: bin.$name(k: Float) -> Float")
+                        }
+                        if name == "other_mag_at" { ctx.prog.reads_other = true }
+                        let bv = ctx.lower_scalar(args[0], locals, local_states, local_objs, mut insts)?
+                        return .Scalar(ctx.emit(mut insts, .Float, .BinMag { other: name == "other_mag_at", bin_val: bv }))
+                    }
+                    fail ctx.diag("METHOD", "bin has no method '.$name()'", expr.file, expr.span, "valid bin methods: `bin.mag_at(k)`, `bin.other_mag_at(k)`")
+                },
+                .Ctx => {
+                    fail ctx.diag("METHOD", "`ctx` has fields, not methods (called `ctx.$name()`)", expr.file, expr.span, "access fields without parentheses: `ctx.rate`, `ctx.bpm`, `ctx.beat`, `ctx.has_tempo`")
+                },
+            }
+        },
+        .IfExpr { cond, then_stmts, else_stmts } => {
+            let cv = ctx.lower_scalar(cond.view(), locals, local_states, local_objs, mut insts)?
+            if cv.ty != .Bool {
+                fail ctx.diag("UNIT", "`if` condition must be Bool, got ${cv.ty.label()}", cond.view().file, cond.view().span, "use a comparison like `x > 0` or `ctx.has_tempo`")
+            }
+            let prev_branch = ctx.in_branch
+            ctx.in_branch = true
+            let t_locals = locals.clone()
+            let t_states = local_states.clone()
+            let t_objs = local_objs.clone()
+            let tv = ctx.lower_block(then_stmts, mut t_locals, mut t_states, mut t_objs, mut insts, false)?
+            let e_locals = locals.clone()
+            let e_states = local_states.clone()
+            let e_objs = local_objs.clone()
+            let ev = ctx.lower_block(else_stmts, mut e_locals, mut e_states, mut e_objs, mut insts, false)?
+            ctx.in_branch = prev_branch
+
+            match (tv, ev) {
+                (.Scalar(a), .Scalar(b)) => .Scalar(ctx.emit_select(mut insts, cv, a, b, expr.file, expr.span)?),
+                (.Tuple2(al, ar), .Tuple2(bl, br)) => {
+                    let sl = ctx.emit_select(mut insts, cv, al, bl, expr.file, expr.span)?
+                    let sr = ctx.emit_select(mut insts, cv, ar, br, expr.file, expr.span)?
+                    .Tuple2(sl, sr)
+                },
+                (.Bell(a), .Bell(b)) => .Bell(ctx.emit_select(mut insts, cv, a, b, expr.file, expr.span)?),
+                (.Complex(ar, ai), .Complex(br, bi)) => {
+                    let sr = ctx.emit_select(mut insts, cv, ar, br, expr.file, expr.span)?
+                    let si = ctx.emit_select(mut insts, cv, ai, bi, expr.file, expr.span)?
+                    .Complex(sr, si)
+                },
+                _ => fail ctx.diag("TYPE", "`if` and `else` branches return incompatible shapes", expr.file, expr.span, "both branches must return the same kind (scalar, `(l, r)` tuple, `bell(...)`, or `complex(...)`)"),
+            }
+        },
+        .Unary { op, inner } => {
+            let v = ctx.lower_scalar(inner.view(), locals, local_states, local_objs, mut insts)?
+            if op == "!" && v.ty != .Bool {
+                fail ctx.diag("UNIT", "logical '!' requires Bool operand, got ${v.ty.label()}", expr.file, expr.span, "compare with `== 0` or `< 0` first")
+            }
+            if op == "-" && v.ty == .Bool {
+                fail ctx.diag("UNIT", "cannot negate Bool value", expr.file, expr.span, "use `!` for boolean negation")
+            }
+            let ty: MudType = if op == "!" { .Bool } else { v.ty }
+            if v.kind == .Const {
+                let cv = if op == "!" { if v.const_f64 == 0.0 { 1.0 } else { 0.0 } } else { -v.const_f64 }
+                return .Scalar(val_const(ty, cv))
+            }
+            .Scalar(ctx.emit(mut insts, ty, .Unary { op: op.clone(), v }))
+        },
+        .Binary { op, lhs, rhs } => {
+            let a = ctx.lower_scalar(lhs.view(), locals, local_states, local_objs, mut insts)?
+            let b = ctx.lower_scalar(rhs.view(), locals, local_states, local_objs, mut insts)?
+            let scale: f64 = 1.0
+            let out_ty: MudType = if op == "&&" || op == "||" {
+                if a.ty != .Bool || b.ty != .Bool {
+                    fail ctx.diag("UNIT", "logical '$op' requires Bool operands, got ${a.ty.label()} and ${b.ty.label()}", expr.file, expr.span, "use comparisons (<, <=, >, >=, ==, !=) to produce Bool")
+                }
+                .Bool
+            } else if op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=" {
+                if a.ty != b.ty && a.ty != .Float && b.ty != .Float {
+                    fail ctx.diag("UNIT", "cannot compare ${a.ty.label()} and ${b.ty.label()} with '$op'", expr.file, expr.span, "convert both sides to the same unit first")
+                }
+                .Bool
+            } else if op == "+" || op == "-" || op == "%" {
+                if a.ty == .Bool || b.ty == .Bool {
+                    fail ctx.diag("UNIT", "cannot apply '$op' to Bool", expr.file, expr.span, "use `if cond { 1 } else { 0 }` to convert Bool to Float")
+                }
+                if a.ty == b.ty { a.ty }
+                else if a.ty == .Float { b.ty }
+                else if b.ty == .Float { a.ty }
+                else {
+                    fail ctx.diag("UNIT", "cannot combine ${a.ty.label()} and ${b.ty.label()} with '$op'", expr.file, expr.span, "both operands must share a unit (Hz, ms, dB, or Float)")
+                }
+            } else if op == "*" {
+                if a.ty == .Bool || b.ty == .Bool {
+                    fail ctx.diag("UNIT", "cannot multiply Bool", expr.file, expr.span, "use `if cond { x } else { 0 }` instead of multiplying by Bool")
+                }
+                if (a.ty == .Hz && b.ty == .Ms) || (a.ty == .Ms && b.ty == .Hz) {
+                    scale = 0.001
+                    .Float
+                } else if a.ty == .Float { b.ty }
+                else if b.ty == .Float { a.ty }
+                else {
+                    fail ctx.diag("UNIT", "cannot multiply ${a.ty.label()} by ${b.ty.label()}", expr.file, expr.span, "only Float*T, T*Float, and Hz*ms (-> Float cycles) are valid")
+                }
+            } else if op == "/" {
+                if a.ty == .Bool || b.ty == .Bool {
+                    fail ctx.diag("UNIT", "cannot divide Bool", expr.file, expr.span, "")
+                }
+                if a.ty == b.ty { .Float }
+                else if b.ty == .Float { a.ty }
+                else if a.ty == .Float && b.ty == .Hz { scale = 1000.0; .Ms }
+                else if a.ty == .Float && b.ty == .Ms { scale = 1000.0; .Hz }
+                else {
+                    fail ctx.diag("UNIT", "cannot divide ${a.ty.label()} by ${b.ty.label()}", expr.file, expr.span, "valid divisions: T/T -> Float, T/Float -> T, Float/Hz -> ms, Float/ms -> Hz")
+                }
+            } else {
+                .Float
+            }
+            if a.kind == .Const && b.kind == .Const {
+                let x = a.const_f64
+                let y = b.const_f64
+                let folded: Option<f64> =
+                    if op == "+" { .Some(x + y) }
+                    else if op == "-" { .Some(x - y) }
+                    else if op == "*" { .Some(x * y * scale) }
+                    else if op == "/" && y != 0.0 { .Some((x * scale) / y) }
+                    else if op == "%" && y != 0.0 { .Some(x - y * std.f64.floor(x / y)) }
+                    else if op == "<" { .Some(if x < y { 1.0 } else { 0.0 }) }
+                    else if op == "<=" { .Some(if x <= y { 1.0 } else { 0.0 }) }
+                    else if op == ">" { .Some(if x > y { 1.0 } else { 0.0 }) }
+                    else if op == ">=" { .Some(if x >= y { 1.0 } else { 0.0 }) }
+                    else if op == "==" { .Some(if x == y { 1.0 } else { 0.0 }) }
+                    else if op == "!=" { .Some(if x != y { 1.0 } else { 0.0 }) }
+                    else if op == "&&" { .Some(if x != 0.0 && y != 0.0 { 1.0 } else { 0.0 }) }
+                    else if op == "||" { .Some(if x != 0.0 || y != 0.0 { 1.0 } else { 0.0 }) }
+                    else { .None }
+                if folded is .Some(fv) {
+                    if std.f64.is_finite(fv) {
+                        return .Scalar(val_const(out_ty, fv))
+                    }
+                }
+            }
+            .Scalar(ctx.emit(mut insts, out_ty, .Binary { op: op.clone(), a, b, scale }))
+        },
+        .Call { callee, args } => {
+            // Inline observation: tap("name", expr) OR expr |> tap("name")
+            if callee == "tap" {
+                if args.len() != 2 {
+                    fail ctx.diag("ARITY", "tap expects 2 arguments: `tap(\"name\", expr)` or `expr |> tap(\"name\")`", expr.file, expr.span, "example: `let gr = tap(\"reduction\", gain_db)`")
+                }
+                let (tname, val_expr) = match args[0].kind {
+                    .StrLit(s) => (s.clone(), args[1].clone()),
+                    _ => match args[1].kind {
+                        .StrLit(s) => (s.clone(), args[0].clone()),
+                        _ => fail ctx.diag("TYPE", "tap requires a string literal observation name", expr.file, expr.span, "write `tap(\"name\", expr)` or `expr |> tap(\"name\")`"),
+                    },
+                }
+                let v = ctx.lower_scalar(val_expr, locals, local_states, local_objs, mut insts)?
+                let oidx = ctx.register_obs(tname)
+                insts.push(.Observe { obs_idx: oidx, v })
+                return .Scalar(v)
+            }
+            // Spectral output constructors: bell(dB) and complex(re, im)
+            if callee == "bell" {
+                if !ctx.in_spectral {
+                    fail ctx.diag("MODE", "`bell(...)` is only valid inside a `@spectral` function", expr.file, expr.span, "return `bell(gain_db)` from `@spectral(...) fn`")
+                }
+                if args.len() != 1 {
+                    fail ctx.diag("ARITY", "bell() expects 1 argument (got ${args.len()})", expr.file, expr.span, "signature: bell(gain: dB) -> Bell")
+                }
+                let v = ctx.lower_scalar(args[0], locals, local_states, local_objs, mut insts)?
+                if v.ty != .Db && v.ty != .Float {
+                    fail ctx.diag("UNIT", "bell() expects dB (or Float), got ${v.ty.label()}", args[0].file, args[0].span, "pass a dB gain such as `-12dB` or `cut`")
+                }
+                return .Bell(v)
+            }
+            if callee == "complex" {
+                if !ctx.in_spectral {
+                    fail ctx.diag("MODE", "`complex(...)` is only valid inside a `@spectral` function", expr.file, expr.span, "return `complex(re, im)` from `@spectral(...) fn`")
+                }
+                if args.len() != 2 {
+                    fail ctx.diag("ARITY", "complex() expects 2 arguments (got ${args.len()})", expr.file, expr.span, "signature: complex(re: Float, im: Float) -> Complex")
+                }
+                let re = ctx.lower_scalar(args[0], locals, local_states, local_objs, mut insts)?
+                let im = ctx.lower_scalar(args[1], locals, local_states, local_objs, mut insts)?
+                return .Complex(re, im)
+            }
+            // Direct call on a state object (shorthand for .run / .step)
+            if lookup_obj(ctx, local_objs, callee) is .Some(obj) {
+                match obj {
+                    .Model(midx, hoff) => {
+                        let want = ctx.prog.models[midx].inputs
+                        if args.len() != want {
+                            fail ctx.diag("ARITY", "model '$callee' expects $want input(s), got ${args.len()}", expr.file, expr.span, "call `$callee.run(...)`")
+                        }
+                        let vals: Vec<Val> = []
+                        for a in args {
+                            vals.push(ctx.lower_scalar(a, locals, local_states, local_objs, mut insts)?)
+                        }
+                        return .Scalar(ctx.emit(mut insts, .Float, .Infer { model_idx: midx, hidden_off: hoff, args: move vals }))
+                    },
+                    .Impulse(iidx) => {
+                        if args.len() != 1 {
+                            fail ctx.diag("ARITY", "impulse '$callee' expects 1 input, got ${args.len()}", expr.file, expr.span, "call `$callee.run(x)`")
+                        }
+                        let sig = ctx.lower_scalar(args[0], locals, local_states, local_objs, mut insts)?
+                        return .Scalar(ctx.emit(mut insts, .Float, .Convolve { imp_idx: iidx, sig }))
+                    },
+                    .Phasor(pidx) => {
+                        if args.len() != 1 {
+                            fail ctx.diag("ARITY", "phasor '$callee' expects 1 frequency argument", expr.file, expr.span, "call `$callee.step(freq)`")
+                        }
+                        let f = ctx.lower_scalar(args[0], locals, local_states, local_objs, mut insts)?
+                        return .Scalar(ctx.emit(mut insts, .Float, .Phasor { phase_idx: pidx, freq_hz: f }))
+                    },
+                    _ => (),
+                }
+            }
+            // Named @spectral stage call: x |> gate  or  gate(x)
+            if ctx.stage_name_map.lookup(callee) is .Some(sidx) {
+                if ctx.in_spectral {
+                    fail ctx.diag("MODE", "cannot call @spectral stage '$callee' from inside another @spectral function", expr.file, expr.span, "compose stages inside `fn process(x)` with `x |> $callee`")
+                }
+                if ctx.in_branch {
+                    fail ctx.diag("BRANCH_EFFECT", "cannot call @spectral stage '$callee' inside branchless `if`/`else`", expr.file, expr.span, "call `let s = x |> $callee` outside `if`/`else` and blend")
+                }
+                if args.len() != 1 {
+                    fail ctx.diag("ARITY", "spectral stage '$callee' expects 1 input signal (got ${args.len()})", expr.file, expr.span, "write `x |> $callee` or `$callee(x)`")
+                }
+                let sig = ctx.lower_scalar(args[0], locals, local_states, local_objs, mut insts)?
+                let stereo_ch: i64 = if ctx.prog.is_explicit_stereo {
+                    let prev = ctx.stage_stereo_calls.lookup(sidx) ?? 0u64
+                    ctx.stage_stereo_calls.insert(sidx, prev + 1u64)
+                    (prev % 2u64).to_i64()
+                } else {
+                    -1i64
+                }
+                return .Scalar(ctx.emit(mut insts, .Float, .StageCall { stage_idx: sidx, sig, stereo_ch }))
+            }
+            // User helper function inline expansion (private state/delay/phasor per call site!)
+            if ctx.fn_map.lookup(callee) is .Some(fidx) {
+                if ctx.call_depth >= 64 {
+                    fail ctx.diag("RECURSION", "call depth exceeded 64 in '$callee'", expr.file, expr.span, "MUD functions expand inline and cannot recurse")
+                }
+                let fdecl = ctx.fns[fidx].clone()
+                if args.len() != fdecl.params.len() {
+                    fail ctx.diag("ARITY", "function '$callee' expects ${fdecl.params.len()} argument(s), got ${args.len()}", expr.file, expr.span, "check the parameter list of `fn $callee(...)`")
+                }
+                let fn_locals: Map<str, Val> = Map.new()
+                let fn_objs: Map<str, LocalObj> = Map.new()
+                for i in 0..args.len() {
+                    let fp = fdecl.params[i]
+                    // Allow passing object handles (`ctx`, `midi`, `bin`, `delay`, etc.) by name
+                    let passed_obj: Option<LocalObj> = match args[i].kind {
+                        .Var(aname) => lookup_obj(ctx, local_objs, aname),
+                        _ => .None,
+                    }
+                    if passed_obj is .Some(o) {
+                        fn_objs.insert(fp.name.text.clone(), o)
+                    } else {
+                        let av = ctx.lower_scalar(args[i], locals, local_states, local_objs, mut insts)?
+                        if fp.ty_name is .Some(tn) {
+                            if parse_mud_type(tn) is .Some(expected_ty) {
+                                if av.ty != expected_ty && av.ty != .Float && expected_ty != .Float {
+                                    fail ctx.diag(
+                                        "UNIT",
+                                        "argument ${i + 1} ('${fp.name.text}') of '$callee' expects ${expected_ty.label()}, got ${av.ty.label()}",
+                                        args[i].file,
+                                        args[i].span,
+                                        "pass a ${expected_ty.label()} expression",
+                                    )
+                                }
+                            }
+                        }
+                        fn_locals.insert(fp.name.text.clone(), av)
+                    }
+                }
+                let fn_states: Map<str, u64> = Map.new()
+                ctx.call_depth += 1
+                let rv = ctx.lower_block(fdecl.body, mut fn_locals, mut fn_states, mut fn_objs, mut insts, true)?
+                ctx.call_depth -= 1
+                // Check explicit return type annotation if provided
+                if fdecl.ret_ty is .Some(rt) {
+                    if parse_mud_type(rt) is .Some(want_ty) {
+                        match rv {
+                            .Scalar(v) => {
+                                if v.ty != want_ty && v.ty != .Float && want_ty != .Float {
+                                    fail ctx.diag("UNIT", "function '$callee' returns ${v.ty.label()}, declared `-> ${want_ty.label()}`", fdecl.name.file, fdecl.name.span, "match the return type or omit `-> ${want_ty.label()}`")
+                                }
+                            },
+                            _ => (),
+                        }
+                    }
+                }
+                return rv
+            }
+            // Built-in DSP math primitives
+            let .Some(spec) = lookup_builtin(callee) else {
+                let extra = ctx.collect_callable_names()
+                fail ctx.diag("UNKNOWN_FN", "unknown function '$callee'", expr.file, expr.span, unknown_fn_hint(callee, extra))
+            }
+            if !is_math_builtin(callee) {
+                fail ctx.diag("MODE", "'$callee' cannot be called here", expr.file, expr.span, "usage: ${spec.sig}")
+            }
+            if args.len() != spec.arity {
+                fail ctx.diag("ARITY", "'$callee' expects ${spec.arity} argument(s), got ${args.len()}", expr.file, expr.span, "signature: ${spec.sig}")
+            }
+            let vals: Vec<Val> = []
+            for a in args {
+                vals.push(ctx.lower_scalar(a, locals, local_states, local_objs, mut insts)?)
+            }
+            if callee == "gain" {
+                if vals[0].ty != .Db && vals[0].ty != .Float {
+                    fail ctx.diag("UNIT", "gain() expects dB (or Float), got ${vals[0].ty.label()}", args[0].file, args[0].span, "pass a dB value such as `gain(drive)` or `gain(-6dB)`")
+                }
+            } else if callee == "select" {
+                if vals[0].ty != .Bool {
+                    fail ctx.diag("UNIT", "select() condition must be Bool, got ${vals[0].ty.label()}", args[0].file, args[0].span, "use a comparison like `x > 0` or `if cond { a } else { b }`")
+                }
+                if vals[1].ty != vals[2].ty && vals[1].ty != .Float && vals[2].ty != .Float {
+                    fail ctx.diag("UNIT", "select() arms disagree: ${vals[1].ty.label()} vs ${vals[2].ty.label()}", expr.file, expr.span, "both arms must share a unit")
+                }
+            } else if callee == "min" || callee == "max" {
+                if vals[0].ty != vals[1].ty && vals[0].ty != .Float && vals[1].ty != .Float {
+                    fail ctx.diag("UNIT", "$callee() operands disagree: ${vals[0].ty.label()} vs ${vals[1].ty.label()}", expr.file, expr.span, "both arguments must share a unit")
+                }
+            } else if callee == "clamp" {
+                if (vals[0].ty != vals[1].ty && vals[0].ty != .Float && vals[1].ty != .Float)
+                    || (vals[0].ty != vals[2].ty && vals[0].ty != .Float && vals[2].ty != .Float) {
+                    fail ctx.diag("UNIT", "clamp() arguments must have compatible units", expr.file, expr.span, "signature: clamp(x: T, lo: T, hi: T) -> T")
+                }
+            } else if callee == "lerp" {
+                if vals[0].ty != vals[1].ty && vals[0].ty != .Float && vals[1].ty != .Float {
+                    fail ctx.diag("UNIT", "lerp() endpoints disagree: ${vals[0].ty.label()} vs ${vals[1].ty.label()}", expr.file, expr.span, "signature: lerp(a: T, b: T, t: Float) -> T")
+                }
+                if vals[2].ty != .Float {
+                    fail ctx.diag("UNIT", "lerp() blend factor must be dimensionless Float, got ${vals[2].ty.label()}", args[2].file, args[2].span, "pass a 0..1 Float mix factor")
+                }
+            }
+            let out_ty: MudType = if callee == "gain" { .Float }
+                else if callee == "db" { .Db }
+                else if callee == "select" { if vals[1].ty != .Float { vals[1].ty } else { vals[2].ty } }
+                else if callee == "min" || callee == "max" || callee == "lerp" { if vals[0].ty != .Float { vals[0].ty } else { vals[1].ty } }
+                else if callee == "abs" || callee == "clamp" { vals[0].ty }
+                else { .Float }
+            if fold_math_const(callee, vals) is .Some(cv) {
+                if std.f64.is_finite(cv) {
+                    return .Scalar(val_const(out_ty, cv))
+                }
+            }
+            .Scalar(ctx.emit(mut insts, out_ty, .Math { name: callee.clone(), args: move vals }))
+        },
+    }
+}
+
+fn LowerCtx.lower_block(
+    mut ctx: LowerCtx,
+    stmts: Vec<Stmt>,
+    mut locals: Map<str, Val>,
+    mut local_states: Map<str, u64>,
+    mut local_objs: Map<str, LocalObj>,
+    mut insts: Vec<IrInst>,
+    require_value: bool,
+) -> LowerVal needs { std.sys.Fs } fails { mud_core.MudError } {
+    let result: LowerVal = .Void
+    let has_value = false
+    for st in stmts {
+        match st.kind {
+            .State(sd) => {
+                if ctx.in_branch {
+                    fail ctx.diag("BRANCH_EFFECT", "cannot declare `state` inside branchless `if`/`else`", sd.name.file, sd.name.span, "declare `state` at the top of the function or plugin")
+                }
+                ctx.alloc_state_decl(sd, mut local_states, mut local_objs)?
+            },
+            .LetBind { name, ann, expr } => {
+                let v = ctx.lower_scalar(expr, locals, local_states, local_objs, mut insts)?
+                if ann is .Some(want) {
+                    if v.ty != want && v.ty != .Float {
+                        fail ctx.diag(
+                            "UNIT",
+                            "binding '${name.text}' declared as ${want.label()}, but initializer has type ${v.ty.label()}",
+                            name.file,
+                            name.span,
+                            "match the unit or omit `: ${want.label()}`",
+                        )
+                    }
+                    v = Val { ty: want, kind: v.kind, idx: v.idx, const_f32: v.const_f32, const_f64: v.const_f64 }
+                }
+                locals.insert(name.text.clone(), v)
+            },
+            .Assign { name, expr } => {
+                let target = name.text
+                let v = ctx.lower_scalar(expr, locals, local_states, local_objs, mut insts)?
+                if local_states.lookup(target) is .Some(si) {
+                    if ctx.in_branch {
+                        fail ctx.diag("BRANCH_EFFECT", "cannot mutate state '$target' inside branchless `if`/`else`", name.file, name.span, "compute the new value with `if`/`else` and assign `$target = ...` outside")
+                    }
+                    insts.push(.SetState { state_idx: si, v })
+                } else if ctx.global_states.lookup(target) is .Some(si) {
+                    if ctx.in_branch {
+                        fail ctx.diag("BRANCH_EFFECT", "cannot mutate state '$target' inside branchless `if`/`else`", name.file, name.span, "compute the new value with `if`/`else` and assign `$target = ...` outside")
+                    }
+                    insts.push(.SetState { state_idx: si, v })
+                } else if locals.contains(target) {
+                    locals.insert(target.clone(), v)
+                } else if find_param_idx(ctx.prog.params, target).is_some() {
+                    fail ctx.diag("READONLY", "cannot assign to parameter '$target'", name.file, name.span, "parameters are host-controlled read-only inputs; bind `let x = $target` to modify it")
+                } else if legacy_var_hint(target) is .Some(lhint) {
+                    fail ctx.diag("UNBOUND", "cannot assign to '$target'", name.file, name.span, lhint)
+                } else {
+                    let cands = ctx.collect_var_names(locals, local_states, local_objs)
+                    let hint = match mud_core.closest_match(target, cands, 2) {
+                        .Some(near) => "did you mean `$near`?",
+                        .None => "declare `let $target = ...` for a local or `state $target = 0` for persistent memory",
+                    }
+                    fail ctx.diag("UNBOUND", "cannot assign to unknown target '$target'", name.file, name.span, hint)
+                }
+            },
+            .Return(expr) | .TailExpr(expr) => {
+                result = ctx.lower_expr(expr, locals, local_states, local_objs, mut insts)?
+                has_value = true
+            },
+            .ExprStmt(expr) => {
+                let _ = ctx.lower_expr(expr, locals, local_states, local_objs, mut insts)?
+            },
+        }
+    }
+    if require_value && !has_value {
+        if !stmts.is_empty() {
+            let last = stmts[stmts.len() - 1]
+            fail ctx.diag("NO_RETURN", "function body does not return a value", last.file, last.span, "end the function with the output expression (e.g. `y` or `(out_l, out_r)`)")
+        }
+        fail mud_core.err("NO_RETURN", "empty function body does not return a value")
+    }
+    result
+}
+
+fn emit_spectral_return(
+    ctx: LowerCtx,
+    rv: LowerVal,
+    mut insts: Vec<IrInst>,
+    file: str,
+    sp: mud_core.Span,
+) -> SpectralOutKind fails { mud_core.MudError } {
+    match rv {
+        .Scalar(v) => {
+            if v.ty != .Float {
+                fail ctx.diag("UNIT", "@spectral mask return must be Float, got ${v.ty.label()}", file, sp, "return a linear mask (`Float`), `bell(gain_db)`, or `complex(re, im)`")
+            }
+            insts.push(.BinOut { field: "mask", v })
+            .Mask
+        },
+        .Bell(v) => {
+            insts.push(.BinOut { field: "bellGain", v })
+            .Bells
+        },
+        .Complex(re, im) => {
+            insts.push(.BinOut { field: "realOut", v: re })
+            insts.push(.BinOut { field: "imagOut", v: im })
+            .Complex
+        },
+        .Tuple2(_, _) => {
+            fail ctx.diag("TYPE", "@spectral function cannot return a `(l, r)` tuple", file, sp, "return a linear mask (`Float`), `bell(gain_db)`, or `complex(re, im)`")
+        },
+        .Void => {
+            fail ctx.diag("NO_OUTPUT", "@spectral function did not return a mask, bell(dB), or complex(re, im)", file, sp, "end the function with the mask expression, e.g. `1.0`")
+        },
+    }
+}
+
+fn bind_spectral_params(
+    ctx: LowerCtx,
+    fdecl: FnDecl,
+    mut objs: Map<str, LocalObj>,
+) fails { mud_core.MudError } {
+    for p in fdecl.params {
+        let nm = p.name.text
+        let ty = p.ty_name ?? ""
+        if nm == "bin" || ty == "Bin" {
+            objs.insert(nm.clone(), .Bin)
+        } else if nm == "ctx" || ty == "Context" {
+            objs.insert(nm.clone(), .Ctx)
+        } else {
+            fail ctx.diag("PARAM", "unexpected parameter '$nm' in @spectral function '${fdecl.name.text}'", p.name.file, p.name.span, "@spectral functions accept `(bin)` or `(bin, ctx)`")
+        }
+    }
+}
+
+pub fn lower_plugin(ast: PluginAst, allow_fs: bool) -> LoweredProgram needs { std.sys.Fs } fails { mud_core.MudError } {
+    if ast.params.len() > 256 {
+        fail mud_core.err("LIMIT", "too many parameters (max 256)")
+    }
+    let seen_params: Set<str> = Set.new()
+    for p in ast.params {
+        if !seen_params.insert(p.id.clone()) {
+            let src = ast.sources.lookup(p.file) ?? ""
+            fail mud_core.err_diag("check", "DUPLICATE", "duplicate parameter '${p.id}'", p.file, p.line, p.column, p.id.len(), src, "each parameter must have a unique identifier")
+        }
+    }
+    let seen_fns: Set<str> = Set.new()
+    let process_idx: Option<u64> = .None
+    for i in 0..ast.functions.len() {
+        let f = ast.functions[i]
+        if !seen_fns.insert(f.name.text.clone()) {
+            let src = ast.sources.lookup(f.name.file) ?? ""
+            fail mud_core.err_diag("check", "DUPLICATE", "duplicate function '${f.name.text}'", f.name.file, f.name.span.line, f.name.span.column, f.name.text.len(), src, "each `fn` must have a unique name")
+        }
+        if f.name.text == "process" {
+            process_idx = .Some(i)
+        }
+    }
+    let .Some(proc_i) = process_idx else {
+        let src = ast.sources.lookup(ast.name.file) ?? ""
+        fail mud_core.err_diag("check", "ENTRY", "plugin '${ast.name.text}' is missing `fn process(...)`", ast.name.file, ast.name.span.line, ast.name.span.column, ast.name.text.len(), src, "add `fn process(x) { x }` (or `fn process(l, r) { (l, r) }` for stereo)")
+    }
+    let is_top_spectral = ast.functions[proc_i].spectral.is_some()
+
+    let os_def: u64 = 1
+    let os_max: u64 = 1
+    let os_param: Option<u64> = .None
+    let os_off_fixed: Option<u64> = .None
+    let os_off_param: Option<u64> = .None
+    if ast.oversample is .Some(os_spec) {
+        let r = resolve_setting(os_spec, ast.params, 1, 32, "OVERSAMPLE")?
+        os_def = r.0
+        os_max = r.1
+        os_param = r.2
+        os_off_fixed = r.3
+        os_off_param = r.4
+    }
+
+    let symbols: Vec<SymbolInfo> = []
+    for p in ast.params {
+        symbols.push(SymbolInfo { name: p.id.clone(), kind: "param", ty: p.ty.label(), file: if p.file.is_empty() { ast.entry_file.clone() } else { p.file.clone() }, line: p.line })
+    }
+    for s in ast.states {
+        let st_ty = match s.init {
+            .Scalar(lit) => lit.ty.label(),
+            .Delay(_) => "Delay",
+            .Phasor => "Phasor",
+            .Model(_) => "Model",
+            .Impulse(_) => "Impulse",
+        }
+        symbols.push(SymbolInfo { name: s.name.text.clone(), kind: "state", ty: st_ty, file: s.name.file.clone(), line: s.name.span.line })
+    }
+    for f in ast.functions {
+        let fkind = if f.spectral.is_some() { "spectral" } else { "fn" }
+        let fty = match f.ret_ty { .Some(s) => s.clone(), .None => "Float" }
+        symbols.push(SymbolInfo { name: f.name.text.clone(), kind: fkind, ty: fty, file: f.name.file.clone(), line: f.name.span.line })
+    }
+
+    let fn_map: Map<str, u64> = Map.new()
+    for i in 0..ast.functions.len() {
+        let f = ast.functions[i]
+        if f.name.text != "process" && f.spectral.is_none() {
+            fn_map.insert(f.name.text.clone(), i)
+        }
+    }
+
+    let prog = LoweredProgram {
+        name: ast.name.text.clone(),
+        code: ast.code.text.clone(),
+        entry_file: ast.entry_file.clone(),
+        params: ast.params.clone(),
+        states: [],
+        buffers_ms: [],
+        phases: 0,
+        observations: [],
+        stems: [],
+        models: [],
+        model_hidden_total: 0,
+        impulses: [],
+        stages: [],
+        is_top_spectral,
+        top_stage_idx: 0,
+        is_explicit_stereo: false,
+        oversample_default: os_def,
+        oversample_max: os_max,
+        oversample_param: os_param,
+        oversample_offline: os_off_fixed,
+        oversample_offline_param: os_off_param,
+        sidechains: 0,
+        midi: false,
+        midi_output: false,
+        reads_other: false,
+        sample: false,
+        tail_seconds: ast.tail_seconds,
+        declared_latency: ast.declared_latency,
+        insts: [],
+        symbols: move symbols,
+    }
+
+    let ctx = LowerCtx {
+        prog: move prog,
+        allow_fs,
+        sources: ast.sources.clone(),
+        fn_map: move fn_map,
+        fns: ast.functions.clone(),
+        stage_name_map: Map.new(),
+        model_path_cache: Map.new(),
+        imp_path_cache: Map.new(),
+        obs_name_map: Map.new(),
+        global_states: Map.new(),
+        global_objs: Map.new(),
+        stage_stereo_calls: Map.new(),
+        next_temp: 0,
+        call_depth: 0,
+        in_spectral: false,
+        in_branch: false,
+        spectral_states: [],
+    }
+
+    // Allocate top-level states (if not top-level spectral; top-level spectral binds them per-bin below)
+    if !is_top_spectral {
+        let gs: Map<str, u64> = Map.new()
+        let go: Map<str, LocalObj> = Map.new()
+        for sd in ast.states {
+            ctx.alloc_state_decl(sd, mut gs, mut go)?
+        }
+        ctx.global_states = move gs
+        ctx.global_objs = move go
+    }
+
+    // Lower named @spectral stage functions first so fn process can call them
+    for f in ast.functions {
+        if f.name.text != "process" {
+            if f.spectral is .Some(win) {
+                let sres = resolve_setting(win.size, ctx.prog.params, 64, 8192, "FFT_SIZE")?
+                let ores = resolve_setting(win.overlap, ctx.prog.params, 4, 16, "FFT_OVERLAP")?
+                ctx.in_spectral = true
+                ctx.spectral_states = []
+                let s_locals: Map<str, Val> = Map.new()
+                let s_states: Map<str, u64> = Map.new()
+                let s_objs: Map<str, LocalObj> = Map.new()
+                bind_spectral_params(ctx, f, mut s_objs)?
+                let s_insts: Vec<IrInst> = []
+                let rv = ctx.lower_block(f.body, mut s_locals, mut s_states, mut s_objs, mut s_insts, true)?
+                let out_kind = emit_spectral_return(ctx, rv, mut s_insts, f.name.file, f.name.span)?
+                ctx.in_spectral = false
+                let idx = ctx.prog.stages.len()
+                ctx.stage_name_map.insert(f.name.text.clone(), idx)
+                ctx.prog.stages.push(LoweredStage {
+                    name: f.name.text.clone(),
+                    fft_default: sres.0,
+                    fft_max: sres.1,
+                    fft_param: sres.2,
+                    overlap_default: ores.0,
+                    overlap_param: ores.2,
+                    spread: win.spread,
+                    output: out_kind,
+                    states: ctx.spectral_states.clone(),
+                    insts: move s_insts,
+                })
+            }
+        }
+    }
+
+    // Lower entry point: fn process(...)
+    let proc_fn = ast.functions[proc_i].clone()
+    if proc_fn.spectral is .Some(win) {
+        let sres = resolve_setting(win.size, ctx.prog.params, 64, 8192, "FFT_SIZE")?
+        let ores = resolve_setting(win.overlap, ctx.prog.params, 4, 16, "FFT_OVERLAP")?
+        ctx.in_spectral = true
+        ctx.spectral_states = []
+        let s_locals: Map<str, Val> = Map.new()
+        let s_states: Map<str, u64> = Map.new()
+        let s_objs: Map<str, LocalObj> = Map.new()
+        for sd in ast.states {
+            ctx.alloc_state_decl(sd, mut s_states, mut s_objs)?
+        }
+        bind_spectral_params(ctx, proc_fn, mut s_objs)?
+        let s_insts: Vec<IrInst> = []
+        let rv = ctx.lower_block(proc_fn.body, mut s_locals, mut s_states, mut s_objs, mut s_insts, true)?
+        let out_kind = emit_spectral_return(ctx, rv, mut s_insts, proc_fn.name.file, proc_fn.name.span)?
+        ctx.in_spectral = false
+        let idx = ctx.prog.stages.len()
+        ctx.prog.top_stage_idx = idx
+        ctx.prog.stages.push(LoweredStage {
+            name: "process",
+            fft_default: sres.0,
+            fft_max: sres.1,
+            fft_param: sres.2,
+            overlap_default: ores.0,
+            overlap_param: ores.2,
+            spread: win.spread,
+            output: out_kind,
+            states: ctx.spectral_states.clone(),
+            insts: move s_insts,
+        })
+    } else {
+        // Classify fn process(...) parameters: audio inputs, sidechain, midi, ctx
+        let p_locals: Map<str, Val> = Map.new()
+        let p_states: Map<str, u64> = Map.new()
+        let p_objs: Map<str, LocalObj> = Map.new()
+        let audio_params: Vec<FnParam> = []
+        for fp in proc_fn.params {
+            let nm = fp.name.text
+            let ty = fp.ty_name ?? ""
+            if nm == "ctx" || ty == "Context" {
+                p_objs.insert(nm.clone(), .Ctx)
+            } else if nm == "midi" || ty == "Midi" {
+                ctx.prog.midi = true
+                p_objs.insert(nm.clone(), .Midi)
+            } else if nm == "side" || nm == "sidechain" || nm == "side_l" || ty == "Sidechain" {
+                if ctx.prog.sidechains < 1 { ctx.prog.sidechains = 1 }
+                p_locals.insert(nm.clone(), val_slot(.Float, .Side, 0))
+            } else if nm == "side_r" {
+                if ctx.prog.sidechains < 1 { ctx.prog.sidechains = 1 }
+                p_locals.insert(nm.clone(), val_slot(.Float, .OtherSide, 0))
+            } else {
+                audio_params.push(fp.clone())
+            }
+        }
+        if audio_params.len() == 1 {
+            p_locals.insert(audio_params[0].name.text.clone(), val_slot(.Float, .Input, 0))
+        } else if audio_params.len() == 2 {
+            ctx.prog.is_explicit_stereo = true
+            ctx.prog.reads_other = true
+            p_locals.insert(audio_params[0].name.text.clone(), val_slot(.Float, .Input, 0))
+            p_locals.insert(audio_params[1].name.text.clone(), val_slot(.Float, .Other, 0))
+        } else if audio_params.len() > 2 {
+            let extra = audio_params[2]
+            fail ctx.diag(
+                "PARAM",
+                "`fn process` accepts at most 2 audio inputs `(l, r)`, got ${audio_params.len()}",
+                extra.name.file,
+                extra.name.span,
+                "name special params `side`/`side_l`/`side_r`, `midi`, or `ctx`",
+            )
+        }
+
+        let p_insts: Vec<IrInst> = []
+        let rv = ctx.lower_block(proc_fn.body, mut p_locals, mut p_states, mut p_objs, mut p_insts, true)?
+        match rv {
+            .Scalar(v) => {
+                if audio_params.len() == 2 {
+                    fail ctx.diag(
+                        "TYPE",
+                        "stereo `fn process(${audio_params[0].name.text}, ${audio_params[1].name.text})` must return a stereo tuple `(out_l, out_r)`",
+                        proc_fn.name.file,
+                        proc_fn.name.span,
+                        "return `(out_l, out_r)` or use single-channel `fn process(x)`",
+                    )
+                }
+                if v.ty != .Float {
+                    fail ctx.diag("UNIT", "`fn process` output must be dimensionless Float audio, got ${v.ty.label()}", proc_fn.name.file, proc_fn.name.span, if v.ty == .Db { "convert dB to linear with `gain(...)`" } else { "ensure the returned audio expression is Float" })
+                }
+                p_insts.push(.Output { v })
+            },
+            .Tuple2(ol, or) => {
+                if audio_params.len() == 1 {
+                    fail ctx.diag(
+                        "TYPE",
+                        "per-channel `fn process(${audio_params[0].name.text})` cannot return a stereo tuple `(l, r)`",
+                        proc_fn.name.file,
+                        proc_fn.name.span,
+                        "change the signature to `fn process(l, r)` for explicit stereo",
+                    )
+                }
+                if ol.ty != .Float || or.ty != .Float {
+                    fail ctx.diag("UNIT", "stereo output `(l, r)` must be dimensionless Float audio", proc_fn.name.file, proc_fn.name.span, "ensure both channels evaluate to Float")
+                }
+                ctx.prog.is_explicit_stereo = true
+                p_insts.push(.OutputStereo { l: ol, r: or })
+            },
+            _ => {
+                fail ctx.diag("NO_OUTPUT", "`fn process` must return audio (`Float` or `(l, r)`)", proc_fn.name.file, proc_fn.name.span, "end `fn process` with the output sample or `(out_l, out_r)`")
+            },
+        }
+        ctx.prog.insts = move p_insts
+    }
+
+    move ctx.prog
+}
+
+pub fn compile_file(path: str) -> Compiled needs { std.sys.Fs } fails { mud_core.MudError } {
+    let ast = parse_plugin_file(path)?
+    finish_compile(ast, true)?
+}
+
+pub fn compile_str(source: str) -> Compiled needs { std.sys.Fs } fails { mud_core.MudError } {
+    let ast = parse_plugin_str("<memory>", source, false)?
+    finish_compile(ast, false)?
+}
+
+pub fn check_collection(paths: [str]) needs { std.sys.Fs } fails { mud_core.MudError } {
+    let seen: Map<str, str> = Map.new()
+    for path in paths {
+        let c = compile_file(path)?
+        let key = mud_core.ascii_lower(c.code)
+        if seen.get_view(key) is .Some(prev) {
+            fail mud_core.err("PLUGIN_CONFLICT", "plugin code '${c.code}' in '$path' conflicts with '$prev' (bundle IDs ignore case)")
+        }
+        seen.insert(key, path.clone())
+    }
+}
+
+fn finish_compile(ast: PluginAst, allow_fs: bool) -> Compiled needs { std.sys.Fs } fails { mud_core.MudError } {
+    let view = ast.view.clone()
+    let scripts = ast.scripts.clone()
+    let analysis_list: Vec<(str, str, str)> = []
+    let prog = lower_plugin(ast, allow_fs)?
+
+    let fixed_lat = oversample_latency(prog.oversample_max)
+    let spec_lat: u64 = 0
+    let max_fft: u64 = 0
+    let stage_infos: Vec<StageInfo> = []
+    for st in prog.stages {
+        let slat = match st.output {
+            .Bells => 0u64,
+            .Mask | .Complex => st.fft_max / 2,
+        }
+        spec_lat += slat
+        if st.fft_default > max_fft { max_fft = st.fft_default }
+        let fp: Option<str> = if st.fft_param is .Some(i) { .Some(prog.params[i].id.clone()) } else { .None }
+        let op: Option<str> = if st.overlap_param is .Some(i) { .Some(prog.params[i].id.clone()) } else { .None }
+        stage_infos.push(StageInfo {
+            name: st.name.clone(),
+            fft_size: st.fft_default,
+            overlap: st.overlap_default,
+            hop_samples: st.fft_default / st.overlap_default,
+            output: st.output,
+            fft_param: fp,
+            overlap_param: op,
+            latency_samples: slat,
+            spread: st.spread,
+        })
+    }
+    let total_lat = match prog.declared_latency {
+        .Some(d) => d,
+        .None => fixed_lat + spec_lat,
+    }
+
+    let kernel_blood = emit_blood_kernel(prog, fixed_lat, spec_lat, total_lat)
+    let kernel_hash = mud_core.blake3_hex(kernel_blood)
+    let plugin_hpp = emit_plugin_hpp(prog, total_lat, analysis_list)
+
+    let os_param_name: Option<str> = if prog.oversample_param is .Some(i) { .Some(prog.params[i].id.clone()) } else { .None }
+    let os_off_param_name: Option<str> = if prog.oversample_offline_param is .Some(i) { .Some(prog.params[i].id.clone()) } else { .None }
+
+    Compiled {
+        name: move prog.name,
+        code: move prog.code,
+        entry_file: move prog.entry_file,
+        params: move prog.params,
+        observations: move prog.observations,
+        stems: move prog.stems,
+        sidechains: prog.sidechains,
+        midi: prog.midi,
+        midi_output: prog.midi_output,
+        reads_other: prog.reads_other,
+        sample: prog.sample,
+        oversample: prog.oversample_default,
+        oversample_param: os_param_name,
+        oversample_offline: prog.oversample_offline,
+        oversample_offline_param: os_off_param_name,
+        fft_size: max_fft,
+        spectral_stages: move stage_infos,
+        tail_seconds: prog.tail_seconds,
+        latency_samples: total_lat,
+        fixed_latency: fixed_lat,
+        spectral_latency: spec_lat,
+        view,
+        scripts,
+        analysis: move analysis_list,
+        symbols: move prog.symbols,
+        kernel_blood,
+        kernel_hash,
+        plugin_hpp,
+    }
+}
+
+pub fn explain_json(c: Compiled) -> str {
+    let out = std.bytes.Bytes.with_capacity(512)
+    out.push_str("{\"name\":")
+    out.push_str(mud_core.json_escape(c.name))
+    out.push_str(",\"code\":")
+    out.push_str(mud_core.json_escape(c.code))
+    out.push_str(",\"latency_samples\":")
+    out.push_u64(c.latency_samples)
+    out.push_str(",\"oversample\":")
+    out.push_u64(c.oversample)
+    out.push_str(",\"fft_size\":")
+    out.push_u64(c.fft_size)
+    out.push_str(",\"tail_seconds\":")
+    out.push_str(mud_core.format_f64(c.tail_seconds, 4))
+    out.push_str(",\"params\":[")
+    for i in 0..c.params.len() {
+        if i > 0 { out.push_byte(',') }
+        let p = c.params[i]
+        out.push_str("{\"id\":")
+        out.push_str(mud_core.json_escape(p.id))
+        out.push_str(",\"unit\":")
+        out.push_str(mud_core.json_escape(p.ty.label()))
+        out.push_str(",\"default\":")
+        out.push_str(mud_core.format_f64(p.default_val.to_f64(), 6))
+        out.push_str(",\"min\":")
+        out.push_str(mud_core.format_f64(p.min_val.to_f64(), 6))
+        out.push_str(",\"max\":")
+        out.push_str(mud_core.format_f64(p.max_val.to_f64(), 6))
+        out.push_str(",\"smooth_ms\":")
+        out.push_str(mud_core.format_f64(p.smooth_ms.to_f64(), 4))
+        out.push_byte('}')
+    }
+    out.push_str("],\"observations\":[")
+    for i in 0..c.observations.len() {
+        if i > 0 { out.push_byte(',') }
+        out.push_str(mud_core.json_escape(c.observations[i]))
+    }
+    out.push_str("],\"spectral_stages\":[")
+    for i in 0..c.spectral_stages.len() {
+        if i > 0 { out.push_byte(',') }
+        let s = c.spectral_stages[i]
+        let okind = match s.output {
+            .Mask => "mask",
+            .Complex => "complex",
+            .Bells => "bellGain",
+        }
+        out.push_str("{\"name\":")
+        out.push_str(mud_core.json_escape(s.name))
+        out.push_str(",\"fft_size\":")
+        out.push_u64(s.fft_size)
+        out.push_str(",\"overlap\":")
+        out.push_u64(s.overlap)
+        out.push_str(",\"hop_samples\":")
+        out.push_u64(s.hop_samples)
+        out.push_str(",\"output\":")
+        out.push_str(mud_core.json_escape(okind))
+        out.push_str(",\"latency_samples\":")
+        out.push_u64(s.latency_samples)
+        out.push_byte('}')
+    }
+    out.push_str("],\"kernel_hash\":")
+    out.push_str(mud_core.json_escape(c.kernel_hash))
+    out.push_byte('}')
+    std.bytes.Bytes.into_str(move out) ?? "{}"
+}

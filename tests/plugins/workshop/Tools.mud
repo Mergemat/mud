@@ -1,17 +1,19 @@
-// No plugin globals. Every call has its own filter and envelope.
-fn low(x: Float, pole: Float) -> Float {
-    state y = 0;
-    y = x + pole * (y - x);
-    return y;
+// No plugin globals. Every call site owns its own filter and envelope state.
+fn low(x, pole) {
+    state y = 0
+    y = x + pole * (y - x)
+    y
 }
-fn follow(x: Float, attack: Float, release: Float) -> Float {
-    state envelope = 0;
-    let level = abs(x);
-    let pole = select(level > envelope, attack, release);
-    envelope = level + pole * (envelope - level);
-    return envelope;
+
+fn follow(x, attack, release) {
+    state envelope = 0
+    let level = abs(x)
+    let pole = if level > envelope { attack } else { release }
+    envelope = level + pole * (envelope - level)
+    envelope
 }
-fn compress(x: Float, threshold: Float) -> Float {
-    let level = follow(x, exp(-1 / (samplerate * 6ms)), exp(-1 / (samplerate * 100ms)));
-    return x * sqrt(threshold / max(threshold, level));
+
+fn compress(x, threshold, ctx) {
+    let level = follow(x, exp(-1 / (ctx.rate * 6ms)), exp(-1 / (ctx.rate * 100ms)))
+    x * sqrt(threshold / max(threshold, level))
 }

@@ -1,0 +1,798 @@
+namespace mud
+
+pub fn println(s: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out("$s\n") ?? ()
+}
+
+fn eprintln(s: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(s)
+}
+
+fn path_basename(p: str) -> str {
+    let parts = p.split("/")
+    if parts.is_empty() { return "Sound" }
+    let last = parts[parts.len() - 1]
+    if last.is_empty() { "Sound" } else { last.clone() }
+}
+
+fn path_stem(p: str) -> str {
+    let base = path_basename(p)
+    let dot = try { base.find(".")? } catch { NotFound => return base }
+    if dot == 0 { base } else {
+        let v: view str = base[0..dot]
+        v.to_owned()
+    }
+}
+
+fn parse_hz_list(raw_vals: [str]) -> Vec<f64> fails { mud_core.MudError } {
+    let out: Vec<f64> = []
+    for raw in raw_vals {
+        for part in raw.split(",") {
+            let t = part.trim()
+            if !t.is_empty() {
+                let v = parse_f64_opt("--hz", t)?
+                if v <= 0.0 || !std.f64.is_finite(v) {
+                    fail cli_err("BAD_VALUE", "frequency must be positive in --hz (got '$t')", "pass positive Hz values like --hz 100,1000,8000")
+                }
+                out.push(v)
+            }
+        }
+    }
+    out
+}
+
+fn starter_source(name: str, code: str, kind: str) -> (str, str) {
+    if kind == "instrument" {
+        let b = std.bytes.Bytes.new()
+        b.push_str("plugin $name { code: \"$code\", tail: 2s }\n\n")
+        b.push_str(r#"params {
+    cutoff  = 2400Hz in 200Hz..12000Hz { smooth: 15ms }
+    release = 180ms  in 20ms..1000ms   { smooth: 0ms }
+    level   = -6dB   in -36dB..0dB
+}
+
+fn voice(midi, key, freq, att_p, rel_p) {
+    state env = 0
+    state osc = phasor()
+    let vel = midi.note(key)
+    let pole = if vel > env { att_p } else { rel_p }
+    env = vel + pole * (env - vel)
+    let saw = osc.step(freq) * 2 - 1
+    saw * env
+}
+
+state lp = 0
+
+fn process(midi, ctx) {
+    let att_p = exp(-1 / (ctx.rate * 4ms))
+    let rel_p = exp(-1 / (ctx.rate * release))
+    let lp_a = 1 - exp(-tau * (min(cutoff, ctx.rate * 0.45) / ctx.rate))
+    let sum = voice(midi, 60, 261.6256Hz, att_p, rel_p)
+            + voice(midi, 64, 329.6276Hz, att_p, rel_p)
+            + voice(midi, 67, 391.9954Hz, att_p, rel_p)
+    lp += lp_a * (sum * 0.5 - lp)
+    tanh(lp) * gain(level)
+}
+"#)
+        let test_json = r#"[
+  {
+    "name": "silent at rest and audible on C4 note-on",
+    "signal": "silence", "rate": 48000, "seconds": 0.6,
+    "at": ["0.1:@note60=110", "0.35:@note60=0"],
+    "expect": {"faults": [0, 0]},
+    "windows": [
+      {"start": 0.0, "end": 0.09, "expect": {"peak": [0, 0]}},
+      {"start": 0.14, "end": 0.32, "expect": {"rms_dbfs": [-30, -4]}}
+    ]
+  }
+]
+"#
+        return (std.bytes.Bytes.into_str(move b) ?? "", test_json)
+    }
+    if kind == "generator" {
+        let b = std.bytes.Bytes.new()
+        b.push_str("plugin $name { code: \"$code\" }\n\n")
+        b.push_str(r#"params {
+    freq  = 220Hz in 20Hz..4000Hz
+    level = -12dB in -48dB..0dB
+}
+
+state osc = phasor()
+
+fn process() {
+    sin(tau * osc.step(freq)) * gain(level)
+}
+"#)
+        let test_json = r#"[
+  {
+    "name": "generates steady 220 Hz sine at -12 dBFS peak",
+    "signal": "silence", "rate": 48000, "seconds": 0.5,
+    "expect": {"faults": [0, 0], "peak_dbfs": [-12.2, -11.8]}
+  }
+]
+"#
+        return (std.bytes.Bytes.into_str(move b) ?? "", test_json)
+    }
+    let b = std.bytes.Bytes.new()
+    b.push_str("plugin $name { code: \"$code\" }\n\n")
+    b.push_str(r#"param trim = 0dB in -48dB..12dB { label: "Gain" }
+
+fn process(x) {
+    x * gain(trim)
+}
+"#)
+    let test_json = r#"[
+  {
+    "name": "trim -6 dB halves amplitude cleanly",
+    "signal": "sine", "freq": 1000, "amp": 0.5, "rate": 48000, "seconds": 0.4,
+    "set": ["trim=-6"],
+    "expect": {"faults": [0, 0]},
+    "windows": [
+      {"start": 0.1, "end": 0.35, "bands": [{"hz": [900, 1100], "gain_db": [-6.1, -5.9]}]}
+    ]
+  }
+]
+"#
+    (std.bytes.Bytes.into_str(move b) ?? "", test_json)
+}
+
+fn run_render_file(
+    file: str,
+    out_path: str,
+    input_wav: Option<str>,
+    sig_name: str,
+    seconds_s: str,
+    rate_u: u64,
+    freq_s: str,
+    amp_s: str,
+    seed: u64,
+    tail_s: str,
+    block: u64,
+    bpm_opt: Option<str>,
+    sidechain: Option<str>,
+    set_vals: Vec<str>,
+    at_vals: Vec<str>,
+    tap: Option<str>,
+    align: bool,
+    offline: bool,
+    audition: bool,
+    g: GlobalOpts,
+) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, mud_runtime.DlKernel } fails { mud_core.MudError } {
+    let c = mud_compiler.compile_file(file)?
+    let sec = parse_f64_opt("--seconds", seconds_s)?
+    let rate = rate_u.to_u32()
+    let freq = parse_f64_opt("--freq", freq_s)?
+    let amp = parse_f64_opt("--amp", amp_s)?.to_f32()
+    let tail = parse_f64_opt("--tail", tail_s)?
+
+    let input = match input_wav {
+        .Some(in_wav) => mud_core.read_wav(in_wav)?,
+        .None => mud_core.generate_signal(sig_name, sec, rate, freq, amp, seed)?,
+    }
+    input.append_tail(tail)?
+    let side: Option<mud_core.Audio> = match sidechain {
+        .Some(sp) => .Some(mud_core.read_wav(sp)?),
+        .None => .None,
+    }
+    let bpm: Option<f64> = match bpm_opt {
+        .Some(bs) => .Some(parse_f64_opt("--bpm", bs)?),
+        .None => .None,
+    }
+    let rr = mud_runtime.render(c, input, side, mud_runtime.RenderOptions {
+        block,
+        bpm,
+        set: set_vals.clone(),
+        at: at_vals.clone(),
+        tap: tap.clone(),
+        align: audition || align,
+        offline,
+    })?
+
+    if audition {
+        try { std.sys.Fs.make_dir_all(out_path)? } catch {
+            std.sys.IoError { .. } => fail mud_core.err("IO", "failed to create '$out_path'")
+        }
+        let cmp = mud_lab.analyze_compare(input, rr.audio)?
+        mud_core.write_wav(std.path.join(out_path, "dry.wav"), input)?
+        mud_core.write_wav(std.path.join(out_path, "wet.wav"), rr.audio)?
+        mud_core.write_wav(std.path.join(out_path, "matched.wav"), cmp.matched_b)?
+        mud_core.write_wav(std.path.join(out_path, "diff.wav"), cmp.difference)?
+        let spec = mud_lab.analyze_spectrum(rr.audio, 4096, "stereo", [])?
+        mud_plots.save_spectrum_plot(spec, "${c.name} AUDITION SPECTRUM", std.path.join(out_path, "spectrum.png"))?
+        let sg_dry = mud_lab.analyze_spectrogram(input, 1024, 256, "stereo")?
+        let sg_wet = mud_lab.analyze_spectrogram(rr.audio, 1024, 256, "stereo")?
+        mud_core.write_bytes(std.path.join(out_path, "spectrogram.png"), mud_plots.render_diff_spectrogram_png(sg_dry, sg_wet, "${c.name} WET VS DRY SPECTROGRAM"))?
+        let rep = AuditionReportJson {
+            plugin: c.name.clone(),
+            dir: out_path.clone(),
+            rate: rr.audio.rate,
+            frames: rr.audio.frames(),
+            latency_samples: rr.latency_samples,
+            dry_lufs: cmp.a_lufs,
+            wet_lufs: cmp.b_lufs,
+            lufs_delta: cmp.lufs_delta,
+            diff_rms_dbfs: cmp.diff_rms_dbfs,
+            correlation: cmp.correlation,
+            process_ms: rr.process_ms,
+            faults: rr.faults,
+            files: ["dry.wav", "wet.wav", "matched.wav", "diff.wav", "spectrum.png", "spectrogram.png", "report.json"],
+        }
+        let rep_json = std.json.encode(rep)
+        mud_core.write_text_file(std.path.join(out_path, "report.json"), "$rep_json\n")?
+        if g.is_json() {
+            println(rep_json)
+        } else if !g.quiet {
+            println("audition ${c.name} -> $out_path  dry=${mud_core.format_f64(cmp.a_lufs, 2)} LUFS  wet=${mud_core.format_f64(cmp.b_lufs, 2)} LUFS  diff_rms=${mud_core.format_f64(cmp.diff_rms_dbfs, 2)} dBFS  corr=${mud_core.format_f64(cmp.correlation, 3)}  ${mud_core.format_f64(rr.process_ms, 2)}ms  faults=${rr.faults}")
+            println("  files: dry.wav  wet.wav  matched.wav  diff.wav  spectrum.png  spectrogram.png  report.json")
+        }
+    } else {
+        mud_core.write_wav(out_path, rr.audio)?
+        let m = mud_core.measure_loudness(rr.audio.left, rr.audio.right, rr.audio.rate)
+        if g.is_json() {
+            println(std.json.encode(RenderReportJson {
+                name: c.name.clone(),
+                output: out_path.clone(),
+                frames: rr.audio.frames(),
+                rate: rr.audio.rate,
+                latency_samples: rr.latency_samples,
+                faults: rr.faults,
+                process_ms: rr.process_ms,
+                compile_ms: rr.compile_ms,
+                cache_hit: rr.cache_hit,
+                lufs: m.lufs,
+                peak_dbfs: m.peak_dbfs,
+                rms_dbfs: m.rms_dbfs,
+            }))
+        } else if !g.quiet {
+            println("${c.name} -> $out_path (${rr.audio.frames()} frames @ ${rr.audio.rate} Hz, ${mud_core.format_f64(m.lufs, 2)} LUFS, peak ${mud_core.format_f64(m.peak_dbfs, 2)} dBFS, ${mud_core.format_f64(rr.process_ms, 2)}ms, cache=${if rr.cache_hit { "hit" } else { "miss" }}, faults=${rr.faults})")
+        }
+    }
+}
+
+fn bench_row_of(name: str, r: mud_runtime.BenchCaseResult) -> BenchRowJson {
+    BenchRowJson {
+        plugin: name.clone(),
+        rate: r.rate,
+        block: r.block,
+        iterations: r.iterations,
+        budget_us: r.budget_us,
+        mean_us: r.mean_us,
+        p50_us: r.p50_us,
+        p95_us: r.p95_us,
+        p99_us: r.p99_us,
+        max_us: r.max_us,
+        cpu_pct: r.cpu_pct,
+        deadline_misses: r.deadline_misses,
+        faults: r.faults,
+    }
+}
+
+fn run_cmd(cmd: MudCmd, g: GlobalOpts) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, mud_runtime.DlKernel } fails { mud_core.MudError } {
+    match cmd {
+        .Init { dir, name, code, vendor, kind } => {
+            let pname = name.clone() ?? (if dir == "." { "Sound" } else { path_basename(dir) })
+            let pcode = code.clone() ?? mud_core.generate_plugin_code(std.perf.now_ns())
+            if !mud_core.is_valid_plugin_code(pcode) {
+                fail cli_err("PLUGIN_CODE", "invalid plugin code '$pcode'", "must be 4 alphanumeric characters starting with A-Z (e.g. 'Orbt')")
+            }
+            let _ = mud_core.parse_plugin_kind(kind)?
+            try { std.sys.Fs.make_dir_all(dir)? } catch {
+                std.sys.IoError { .. } => fail mud_core.err("IO", "failed to create '$dir'")
+            }
+            let pair = starter_source(pname, pcode, kind)
+            let toml = "name = \"$pname\"\nversion = \"0.1.0\"\nvendor = \"$vendor\"\nkind = \"$kind\"\n"
+            mud_core.write_text_file(std.path.join(dir, "Sound.mud"), pair.0)?
+            mud_core.write_text_file(std.path.join(dir, "Sound.test.json"), pair.1)?
+            mud_core.write_text_file(std.path.join(dir, "mud.toml"), toml)?
+            if g.is_json() {
+                println(std.json.encode(InitReport { dir: dir.clone(), name: pname, code: pcode, kind: kind.clone(), files: ["Sound.mud", "Sound.test.json", "mud.toml"] }))
+            } else if !g.quiet {
+                println("initialized $pname ($pcode, $kind) in $dir")
+                println("  next: cd $dir && mud check Sound.mud && mud test Sound.mud")
+            }
+            0u8
+        },
+        .New { file, code } => {
+            let stem = path_stem(file)
+            let pcode = code.clone() ?? mud_core.generate_plugin_code(std.perf.now_ns())
+            if !mud_core.is_valid_plugin_code(pcode) {
+                fail cli_err("PLUGIN_CODE", "invalid plugin code '$pcode'", "must be 4 alphanumeric characters starting with A-Z")
+            }
+            let mud_src = "plugin $stem { code: \"$pcode\" }\n\nparams {\n    drive = 0dB in 0dB..24dB\n    mix   = 1   in 0..1\n}\n\nfn process(x) {\n    let k = gain(drive)\n    let inv = 1 / sqrt(k)\n    lerp(x, tanh(x * k) * inv, mix)\n}\n"
+            mud_core.write_text_file(file, mud_src)?
+            if g.is_json() {
+                println(std.json.encode(NewReport { file: file.clone(), name: stem, code: pcode }))
+            } else if !g.quiet {
+                println("created $file ($pcode)")
+            }
+            0u8
+        },
+        .Check { files } => {
+            if files.is_empty() { fail cli_err("ARGS", "missing FILE operand", "usage: mud check FILE.mud [MORE.mud...]") }
+            let seen: Map<str, str> = Map.new()
+            let infos: Vec<CheckPluginInfo> = []
+            let first_params: u64 = 0
+            for path in files {
+                let c = mud_compiler.compile_file(path)?
+                let key = mud_core.ascii_lower(c.code)
+                if seen.get_view(key) is .Some(prev) {
+                    fail mud_core.err_hint("PLUGIN_CONFLICT", "plugin code '${c.code}' in '$path' conflicts with '$prev' (bundle IDs ignore case)", "choose a distinct 4-character plugin code")
+                }
+                seen.insert(key, path.clone())
+                if infos.is_empty() { first_params = c.params.len() }
+                infos.push(CheckPluginInfo {
+                    name: c.name.clone(),
+                    code: c.code.clone(),
+                    latency_samples: c.latency_samples,
+                    oversample: c.oversample,
+                    kernel_hash: c.kernel_hash.clone(),
+                })
+            }
+            if g.is_json() {
+                println(std.json.encode(CheckReport { checked: infos.len(), plugins: move infos }))
+            } else if !g.quiet {
+                if infos.len() == 1 {
+                    let p = infos[0]
+                    println("ok ${p.name} (${p.code})  params=$first_params  os=${p.oversample}x  latency=${p.latency_samples}  hash=${p.kernel_hash[0..12]}")
+                } else {
+                    println("ok checked ${infos.len()} plugins (0 conflicts)")
+                }
+            }
+            0u8
+        },
+        .Explain { file, symbol } => {
+            let c = mud_compiler.compile_file(file)?
+            if symbol is .Some(sym) {
+                for p in c.params {
+                    if p.id == sym {
+                        if g.is_json() {
+                            println(std.json.encode(ParamDetailJson {
+                                id: p.id.clone(),
+                                unit: p.ty.label(),
+                                default_val: p.default_val.to_f64(),
+                                min: p.min_val.to_f64(),
+                                max: p.max_val.to_f64(),
+                                smooth_ms: p.smooth_ms.to_f64(),
+                            }))
+                        } else {
+                            println("param ${p.id}: ${p.ty.label()} = ${p.default_val} in ${p.min_val}..${p.max_val} smooth ${p.smooth_ms}ms")
+                        }
+                        return 0u8
+                    }
+                }
+                for s in c.symbols {
+                    if s.name == sym {
+                        if g.is_json() {
+                            println(std.json.encode(SymbolRowJson { name: s.name.clone(), kind: s.kind.clone(), ty: s.ty.clone(), file: s.file.clone(), line: s.line }))
+                        } else {
+                            println("${s.kind} ${s.name}: ${s.ty}  (${s.file}:${s.line})")
+                        }
+                        return 0u8
+                    }
+                }
+                let scands: Vec<str> = []
+                for s in c.symbols { scands.push(s.name.clone()) }
+                let hint = match mud_core.closest_match(sym, scands, 2) {
+                    .Some(near) => "did you mean '$near'? run `mud symbols $file` to list all symbols",
+                    .None => "run `mud symbols $file` to list all declared symbols",
+                }
+                fail cli_err("NO_MATCH", "symbol '$sym' not found in ${c.name}", hint)
+            }
+            if g.is_json() {
+                println(mud_compiler.explain_json(c))
+            } else {
+                println("${c.name} (${c.code})  oversample=${c.oversample}x  latency=${c.latency_samples} samples (os=${c.fixed_latency}, spectral=${c.spectral_latency})  tail=${mud_core.format_f64(c.tail_seconds, 2)}s")
+                for p in c.params {
+                    if !p.choices.is_empty() {
+                        let lbls: Vec<str> = []
+                        for ch in p.choices { lbls.push("${ch.label}=${ch.value}") }
+                        println("  param ${pad_right(p.id, 14)} Choice  default=${p.default_val}  { ${std.text.join(lbls, ", ")} }")
+                    } else {
+                        println("  param ${pad_right(p.id, 14)} ${pad_right(p.ty.label(), 5)}  default=${p.default_val}  range=${p.min_val}..${p.max_val}  smooth=${p.smooth_ms}ms")
+                    }
+                }
+                for st in c.spectral_stages {
+                    let okind = match st.output { .Mask => "mask", .Complex => "complex", .Bells => "bellGain" }
+                    println("  spectral ${pad_right(st.name, 11)} fft=${st.fft_size}  overlap=${st.overlap}  hop=${st.hop_samples}  out=$okind  latency=${st.latency_samples}")
+                }
+                if !c.observations.is_empty() {
+                    println("  observe  ${std.text.join(c.observations, ", ")}")
+                }
+                println("  kernel   ${c.kernel_hash[0..16]}  midi=${if c.midi { "yes" } else { "no" }}  sidechain=${c.sidechains}  stereo_link=${if c.reads_other { "yes" } else { "no" }}")
+            }
+            0u8
+        },
+        .Symbols { file, query } => {
+            let c = mud_compiler.compile_file(file)?
+            let q = query ?? ""
+            if g.is_json() {
+                let rows: Vec<SymbolRowJson> = []
+                for s in c.symbols {
+                    if !q.is_empty() && !s.name.contains(q) { continue }
+                    rows.push(SymbolRowJson { name: s.name.clone(), kind: s.kind.clone(), ty: s.ty.clone(), file: s.file.clone(), line: s.line })
+                }
+                println(std.json.encode(rows))
+            } else {
+                for s in c.symbols {
+                    if !q.is_empty() && !s.name.contains(q) { continue }
+                    println("${pad_right(s.kind, 9)} ${pad_right(s.name, 18)} ${pad_right(s.ty, 7)} ${s.file}:${s.line}")
+                }
+            }
+            0u8
+        },
+        .Render { sub } => {
+            match sub {
+                .Generate { signal, out, seconds, rate, freq, amp, seed } => {
+                    let sec = parse_f64_opt("--seconds", seconds)?
+                    let fr = parse_f64_opt("--freq", freq)?
+                    let am = parse_f64_opt("--amp", amp)?.to_f32()
+                    let a = mud_core.generate_signal(signal, sec, rate.to_u32(), fr, am, seed)?
+                    mud_core.write_wav(out, a)?
+                    let m = mud_core.measure_loudness(a.left, a.right, a.rate)
+                    if g.is_json() {
+                        println(std.json.encode(GenerateReportJson { output: out.clone(), signal: signal.clone(), frames: a.frames(), rate: a.rate, lufs: m.lufs, peak_dbfs: m.peak_dbfs }))
+                    } else if !g.quiet {
+                        println("wrote $out (${a.frames()} frames @ ${a.rate} Hz, ${mud_core.format_f64(m.lufs, 2)} LUFS, peak ${mud_core.format_f64(m.peak_dbfs, 2)} dBFS)")
+                    }
+                },
+                .File { file, out, input, signal, seconds, rate, freq, amp, seed, tail, block, bpm, sidechain, set, at, tap, align, offline } => {
+                    run_render_file(file, out, input, signal, seconds, rate, freq, amp, seed, tail, block, bpm, sidechain, set, at, tap, align, offline, false, g)?
+                },
+                .Audition { file, out, input, signal, seconds, rate, freq, amp, seed, tail, block, bpm, sidechain, set, at, tap, offline } => {
+                    run_render_file(file, out, input, signal, seconds, rate, freq, amp, seed, tail, block, bpm, sidechain, set, at, tap, true, offline, true, g)?
+                },
+            }
+            0u8
+        },
+        .Analyze { sub } => {
+            match sub {
+                .Wav { wav } => {
+                    let a = mud_core.read_wav(wav)?
+                    let m = mud_core.measure_loudness(a.left, a.right, a.rate)
+                    if g.is_json() {
+                        println(std.json.encode(LoudnessJson {
+                            file: wav.clone(),
+                            frames: a.frames(),
+                            rate: a.rate,
+                            lufs: m.lufs,
+                            true_peak_dbtp: m.true_peak_dbtp,
+                            peak_dbfs: m.peak_dbfs,
+                            rms_dbfs: m.rms_dbfs,
+                            correlation: m.correlation,
+                            clipped_samples: m.clipped_samples,
+                        }))
+                    } else {
+                        println("$wav: ${a.frames()} frames @ ${a.rate} Hz  LUFS=${mud_core.format_f64(m.lufs, 2)}  TP=${mud_core.format_f64(m.true_peak_dbtp, 2)} dBTP  RMS=${mud_core.format_f64(m.rms_dbfs, 2)} dBFS  corr=${mud_core.format_f64(m.correlation, 3)}  clips=${m.clipped_samples}")
+                    }
+                },
+                .Spectrum { wav, fft, channel, hz, plot } => {
+                    let a = mud_core.read_wav(wav)?
+                    let hzl = parse_hz_list(hz)?
+                    let rep = mud_lab.analyze_spectrum(a, fft, channel, hzl)?
+                    if plot is .Some(p) { mud_plots.save_spectrum_plot(rep, "SPECTRUM $wav", p)? }
+                    if g.is_json() {
+                        let pts: Vec<FreqPointJson> = []
+                        for qp in rep.query_points { pts.push(FreqPointJson { hz: qp.0, db: qp.1 }) }
+                        println(std.json.encode(SpectrumJson { peak_hz: rep.peak_hz, peak_dbfs: rep.peak_dbfs, coherence: rep.coherence, mono_loss_db: rep.mono_loss_db, points: move pts }))
+                    } else {
+                        println("spectrum $wav: peak=${mud_core.format_f64(rep.peak_hz, 1)} Hz (${mud_core.format_f64(rep.peak_dbfs, 2)} dBFS)  coherence=${mud_core.format_f64(rep.coherence, 3)}  mono_loss=${mud_core.format_f64(rep.mono_loss_db, 2)} dB")
+                        for qp in rep.query_points {
+                            println("  ${mud_core.format_f64(qp.0, 1)} Hz: ${mud_core.format_f64(qp.1, 2)} dBFS")
+                        }
+                    }
+                },
+                .Spectrogram { wav, against, diff: _, fft, hop, channel, plot } => {
+                    let a = mud_core.read_wav(wav)?
+                    let sg = mud_lab.analyze_spectrogram(a, fft, hop, channel)?
+                    if against is .Some(bpath) {
+                        let b = mud_core.read_wav(bpath)?
+                        let sgb = mud_lab.analyze_spectrogram(b, fft, hop, channel)?
+                        if plot is .Some(p) {
+                            mud_core.write_bytes(p, mud_plots.render_diff_spectrogram_png(sg, sgb, "DIFF $bpath VS $wav"))?
+                        }
+                        if g.is_json() {
+                            println(std.json.encode(SpectrogramJson { mode: "diff", rows: sg.rows, bins: sg.bins, fft: sg.fft_size, hop: sg.hop, rate: sg.rate }))
+                        } else {
+                            println("spectrogram diff $wav vs $bpath: ${sg.rows}x${sg.bins} (fft=${sg.fft_size}, hop=${sg.hop})")
+                        }
+                    } else {
+                        if plot is .Some(p) {
+                            mud_core.write_bytes(p, mud_plots.render_spectrogram_png(sg, "SPECTROGRAM $wav"))?
+                        }
+                        if g.is_json() {
+                            println(std.json.encode(SpectrogramJson { mode: "single", rows: sg.rows, bins: sg.bins, fft: sg.fft_size, hop: sg.hop, rate: sg.rate }))
+                        } else {
+                            println("spectrogram $wav: ${sg.rows}x${sg.bins} (fft=${sg.fft_size}, hop=${sg.hop})")
+                        }
+                    }
+                },
+                .Harmonics { wav, freq, channel, plot } => {
+                    let a = mud_core.read_wav(wav)?
+                    let fr = parse_f64_opt("--freq", freq)?
+                    let rep = mud_lab.analyze_harmonics(a, fr, channel)?
+                    if plot is .Some(p) { mud_core.write_bytes(p, mud_plots.render_harmonics_png(rep, "HARMONICS $wav"))? }
+                    if g.is_json() {
+                        println(std.json.encode(HarmonicsJson { fundamental_hz: rep.fundamental_hz, fundamental_dbfs: rep.fundamental_dbfs, thd_pct: rep.thd_pct, thd_db: rep.thd_db, thdn_pct: rep.thdn_pct }))
+                    } else {
+                        println("harmonics $wav @ ${mud_core.format_f64(rep.fundamental_hz, 1)} Hz: THD=${mud_core.format_f64(rep.thd_pct, 3)}% (${mud_core.format_f64(rep.thd_db, 2)} dB)  THD+N=${mud_core.format_f64(rep.thdn_pct, 3)}%")
+                    }
+                },
+                .Response { file, fft, rate, amp, channel, set, hz, plot } => {
+                    let c = mud_compiler.compile_file(file)?
+                    let eng = mud_runtime.load_engine(c)?
+                    let am = parse_f64_opt("--amp", amp)?.to_f32()
+                    let hzl = parse_hz_list(hz)?
+                    let rep = mud_lab.analyze_response(c, eng, fft, rate.to_u32(), set, am, channel)?
+                    mud_runtime.unload_engine(eng)
+                    if plot is .Some(p) { mud_plots.save_response_plot(rep, "RESPONSE ${c.name}", p)? }
+                    let bin_hz = rep.rate.to_f64() / rep.fft_size.to_f64()
+                    let bins = rep.freqs.len()
+                    if g.is_json() {
+                        let pts: Vec<ResponsePointJson> = []
+                        for f in hzl {
+                            let idx = std.f64.round(f / bin_hz).to_u64()
+                            let cl = if idx >= bins { bins - 1 } else { idx }
+                            pts.push(ResponsePointJson { hz: rep.freqs[cl], gain_db: rep.mag_db[cl], phase_rad: rep.phase_rad[cl], group_delay_ms: rep.group_delay_ms[cl] })
+                        }
+                        println(std.json.encode(ResponseJson { plugin: c.name.clone(), rate: rep.rate, fft: rep.fft_size, latency_samples: rep.latency_samples, bins, points: move pts }))
+                    } else {
+                        println("response ${c.name}: $bins bins @ ${rep.rate} Hz, latency=${rep.latency_samples} samples")
+                        for f in hzl {
+                            let idx = std.f64.round(f / bin_hz).to_u64()
+                            let cl = if idx >= bins { bins - 1 } else { idx }
+                            println("  ${mud_core.format_f64(rep.freqs[cl], 1)} Hz: gain=${mud_core.format_f64(rep.mag_db[cl], 2)} dB  phase=${mud_core.format_f64(rep.phase_rad[cl], 3)} rad  gd=${mud_core.format_f64(rep.group_delay_ms[cl], 3)} ms")
+                        }
+                    }
+                },
+                .Decay { wav, rt60: _, period_ms, start_ms, plot } => {
+                    let a = mud_core.read_wav(wav)?
+                    let pms: Option<f64> = match period_ms {
+                        .Some(s) => .Some(parse_f64_opt("--period-ms", s)?),
+                        .None => .None,
+                    }
+                    let sms = parse_f64_opt("--start-ms", start_ms)?
+                    let rep = mud_lab.analyze_decay(a, pms, sms)
+                    if plot is .Some(p) { mud_core.write_bytes(p, mud_plots.render_decay_png(rep, "DECAY $wav"))? }
+                    if g.is_json() {
+                        println(std.json.encode(DecayJson { rt60_seconds: rep.rt60_seconds, peak_ms: rep.peak_ms }))
+                    } else {
+                        println("decay $wav: RT60=${mud_core.format_f64(rep.rt60_seconds, 3)}s  peak=${mud_core.format_f64(rep.peak_ms, 2)}ms")
+                    }
+                },
+                .Compare { a: apath, b: bpath, match_out, difference } => {
+                    let a = mud_core.read_wav(apath)?
+                    let b = mud_core.read_wav(bpath)?
+                    let rep = mud_lab.analyze_compare(a, b)?
+                    if match_out is .Some(mp) { mud_core.write_wav(mp, rep.matched_b)? }
+                    if difference is .Some(dp) { mud_core.write_wav(dp, rep.difference)? }
+                    if g.is_json() {
+                        println(std.json.encode(CompareJson {
+                            a_lufs: rep.a_lufs,
+                            b_lufs: rep.b_lufs,
+                            lufs_delta: rep.lufs_delta,
+                            rms_delta_db: rep.rms_delta_db,
+                            diff_rms_dbfs: rep.diff_rms_dbfs,
+                            diff_peak_dbfs: rep.diff_peak_dbfs,
+                            correlation: rep.correlation,
+                        }))
+                    } else {
+                        println("compare: A=${mud_core.format_f64(rep.a_lufs, 2)} LUFS  B=${mud_core.format_f64(rep.b_lufs, 2)} LUFS  delta=${mud_core.format_f64(rep.lufs_delta, 2)} LU  diff_rms=${mud_core.format_f64(rep.diff_rms_dbfs, 2)} dBFS  corr=${mud_core.format_f64(rep.correlation, 4)}")
+                    }
+                },
+            }
+            0u8
+        },
+        .Test { file, suite, only_case } => {
+            let c = mud_compiler.compile_file(file)?
+            let resolved_suite: Option<str> = match suite {
+                .Some(s) => .Some(s.clone()),
+                .None => {
+                    let cand = if file.ends_with(".mud") {
+                        let base: view str = file[0..(file.len() - 4)]
+                        "${base}.test.json"
+                    } else { "" }
+                    if !cand.is_empty() && (std.sys.Fs.exists(cand) ?? false) { .Some(cand) } else { .None }
+                },
+            }
+            let rep = mud_lab.run_test_suite(c, resolved_suite.clone(), only_case.clone())?
+            if only_case is .Some(want) {
+                if rep.cases.is_empty() {
+                    fail cli_err("NO_MATCH", "no test case named '$want' matched", "check the `name` field in ${resolved_suite ?? "<Stem>.test.json"}")
+                }
+            }
+            if g.is_json() {
+                let cs: Vec<TestCaseJson> = []
+                for co in rep.cases { cs.push(TestCaseJson { name: co.name.clone(), passed: co.passed, detail: co.detail.clone() }) }
+                println(std.json.encode(TestSuiteJson { ok: rep.failed == 0, plugin: rep.plugin.clone(), passed: rep.passed, failed: rep.failed, cases: move cs }))
+            } else {
+                for co in rep.cases {
+                    if !g.quiet || !co.passed {
+                        let tag = if co.passed { "PASS" } else { "FAIL" }
+                        println("[$tag] ${co.name}  (${co.detail})")
+                    }
+                }
+                println("${rep.plugin}: ${rep.passed} passed, ${rep.failed} failed")
+            }
+            if rep.failed > 0 { 1u8 } else { 0u8 }
+        },
+        .Bench { file, rate, block, iterations, set, automate, matrix } => {
+            let c = mud_compiler.compile_file(file)?
+            let eng = mud_runtime.load_engine(c)?
+            if matrix {
+                let rates: [u32; 4] = [44100u32, 48000u32, 96000u32, 192000u32]
+                let blocks: [u64; 4] = [16u64, 32u64, 64u64, 128u64]
+                let rows: Vec<BenchRowJson> = []
+                for sr in rates {
+                    for blk in blocks {
+                        let r = mud_runtime.bench_case(c, eng, sr, blk, iterations, set, automate)?
+                        if g.is_json() {
+                            rows.push(bench_row_of(c.name, r))
+                        } else {
+                            println("${pad_right(c.name, 12)} ${pad_right("${r.rate}Hz/${r.block}", 13)} mean=${mud_core.format_f64(r.mean_us, 2)}us  p99=${mud_core.format_f64(r.p99_us, 2)}us  max=${mud_core.format_f64(r.max_us, 2)}us  cpu=${mud_core.format_f64(r.cpu_pct, 2)}%  misses=${r.deadline_misses}  faults=${r.faults}")
+                        }
+                    }
+                }
+                if g.is_json() { println(std.json.encode(rows)) }
+            } else {
+                let r = mud_runtime.bench_case(c, eng, rate.to_u32(), block, iterations, set, automate)?
+                if g.is_json() {
+                    println(std.json.encode(bench_row_of(c.name, r)))
+                } else {
+                    println("${c.name} @ ${r.rate}Hz / ${r.block} frames (${r.iterations} callbacks, budget ${mud_core.format_f64(r.budget_us, 1)}us)")
+                    println("  mean=${mud_core.format_f64(r.mean_us, 2)}us  p50=${mud_core.format_f64(r.p50_us, 2)}us  p95=${mud_core.format_f64(r.p95_us, 2)}us  p99=${mud_core.format_f64(r.p99_us, 2)}us  max=${mud_core.format_f64(r.max_us, 2)}us  cpu=${mud_core.format_f64(r.cpu_pct, 2)}%  misses=${r.deadline_misses}  faults=${r.faults}")
+                }
+            }
+            mud_runtime.unload_engine(eng)
+            0u8
+        },
+        .Ui { file, out } => {
+            let c = mud_compiler.compile_file(file)?
+            let v = mud_view.compile_view(c)?
+            if out.ends_with(".d.ts") { mud_core.write_text_file(out, v.dts)? }
+            else { mud_core.write_text_file(out, v.html)? }
+            if g.is_json() { println(std.json.encode(OkOutputJson { output: out.clone() })) }
+            else if !g.quiet { println("wrote $out (${v.width}x${v.height})") }
+            0u8
+        },
+        .Web { file, out } => {
+            let c = mud_compiler.compile_file(file)?
+            let p = mud_host.bundle_web(c, out)?
+            if g.is_json() { println(std.json.encode(OkOutputJson { output: p })) }
+            else if !g.quiet { println("wrote $p") }
+            0u8
+        },
+        .Build { file, out, jobs } => {
+            let c = mud_compiler.compile_file(file)?
+            let p = mud_host.build_desktop(c, out, jobs)?
+            if g.is_json() { println(std.json.encode(OkOutputJson { output: p })) }
+            else if !g.quiet { println("built desktop plugin in $p") }
+            0u8
+        },
+        .Portable { file, out } => {
+            let c = mud_compiler.compile_file(file)?
+            let p = mud_host.export_portable(c, out)?
+            if g.is_json() { println(std.json.encode(OkOutputJson { output: p })) }
+            else if !g.quiet { println("exported portable project to $p") }
+            0u8
+        },
+        .Validate { file, dist } => {
+            let c = mud_compiler.compile_file(file)?
+            let msg = mud_host.validate_product(c, dist)?
+            if g.is_json() { println(std.json.encode(OkMessageJson { message: msg })) }
+            else { println(msg) }
+            0u8
+        },
+        .Bootstrap { tools } => {
+            let d = mud_host.bootstrap_tools(tools)?
+            if g.is_json() { println(std.json.encode(OkOutputJson { output: d })) }
+            else if !g.quiet { println("bootstrapped build tools in $d") }
+            0u8
+        },
+        .Doctor {} => {
+            let j = mud_host.doctor_json()
+            if g.is_json() {
+                println(j)
+            } else {
+                let cur = std.json.Cursor.new(j)
+                let has_blood = cur.bool_or("blood", false) ?? false
+                let blood_bin = cur.str_or("blood_bin", "blood") ?? "blood"
+                let has_cmake = cur.bool_or("cmake", false) ?? false
+                let has_ninja = cur.bool_or("ninja", false) ?? false
+                let has_clang = cur.bool_or("clangxx", false) ?? false
+                let has_auval = cur.bool_or("auval", false) ?? false
+                let has_juce = cur.bool_or("juce_cached", false) ?? false
+                println("MUD ${mud_core.VERSION} doctor")
+                println("  blood     ${if has_blood { "ok" } else { "missing" }}  ($blood_bin)")
+                println("  clang++   ${if has_clang { "ok" } else { "missing" }}")
+                println("  cmake     ${if has_cmake { "ok" } else { "missing" }}")
+                println("  ninja     ${if has_ninja { "ok" } else { "missing" }}")
+                println("  auval     ${if has_auval { "ok" } else { "n/a" }}")
+                println("  JUCE      ${if has_juce { "ok (.tools/JUCE)" } else { "not cached — run `mud bootstrap` for desktop builds" }}")
+            }
+            0u8
+        },
+        .Guide { topic } => {
+            print_guide(topic, g.is_json())?
+            0u8
+        },
+        .Lang { query } => {
+            print_lang(query, g.is_json())?
+            0u8
+        },
+        .Describe { verb } => {
+            match verb_help(verb) {
+                .Some(txt) => {
+                    if g.is_json() { println(std.json.encode(OkMessageJson { message: txt })) }
+                    else { println(txt) }
+                },
+                .None => {
+                    let hint = match mud_core.closest_match(verb, all_verbs(), 2) {
+                        .Some(near) => "did you mean `mud describe $near`?",
+                        .None => "run `mud --help` to see all verbs",
+                    }
+                    fail cli_err("UNKNOWN_CMD", "unknown verb '$verb'", hint)
+                },
+            }
+            0u8
+        },
+        .Lsp {} => {
+            mud_lsp.run_lsp_stdio()
+            0u8
+        },
+        .Serve {} => {
+            mud_lsp.run_serve_stdio()
+            0u8
+        },
+    }
+}
+
+fn emit_error(e: mud_core.MudError, g: GlobalOpts) needs { std.sys.Stdio } {
+    match g.format {
+        .Json => println(std.json.encode(ErrorEnvelope { error: e.clone() })),
+        .Compact => eprintln("error: ${e.format_compact()}"),
+        .Tty => eprintln(e.format_tty()),
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, mud_runtime.DlKernel } {
+        let raw_args = std.os.args()
+        let g = GlobalOpts {}
+        let clean_args: Vec<str> = try {
+            let pair = parse_global_prefix(raw_args)?
+            g = pair.0
+            pair.1
+        } catch {
+            e => {
+                emit_error(e, g)
+                return 2u8
+            }
+        }
+        // Empty argv prints short help cleanly (exit 0)
+        let effective: Vec<str> = if clean_args.is_empty() { ["--help"] } else { move clean_args }
+        let parsed: MudCmd = try {
+            cli.parse_versioned<MudCmd>("mud", mud_core.VERSION, effective)?
+        } catch {
+            u => {
+                if u.code == 0u8 {
+                    return cli.report(u)
+                }
+                if g.is_json() {
+                    println(std.json.encode(CliErrorEnvelope {
+                        error: CliErrorDetail { code: "CLI_USAGE", message: u.message.trim(), usage: u.usage.clone() },
+                    }))
+                    return u.code
+                }
+                return cli.report(u)
+            }
+        }
+        try {
+            run_cmd(parsed, g)?
+        } catch {
+            e => {
+                emit_error(e, g)
+                if is_cli_error(e) { 2u8 } else { 1u8 }
+            }
+        }
+    }
+}

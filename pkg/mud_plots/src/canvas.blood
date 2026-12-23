@@ -1,0 +1,188 @@
+namespace mud_plots
+
+// Direct RGBA8 framebuffer with alpha blending, antialiased lines, colormaps, and crisp built-in 5x7 bitmap font.
+
+@derive(Copy)
+pub struct Color {
+    pub r: u8
+    pub g: u8
+    pub b: u8
+    pub a: u8
+}
+
+pub fn rgb(r: u8, g: u8, b: u8) -> Color { Color { r, g, b, a: 255u8 } }
+pub fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color { Color { r, g, b, a } }
+
+pub struct Canvas {
+    pub width: u64
+    pub height: u64
+    pub pixels: Vec<u8>
+}
+
+pub fn Canvas.new(width: u64, height: u64, bg: Color) -> Canvas {
+    let total = width * height * 4
+    let pixels: Vec<u8> = Vec.with_capacity(total)
+    for _ in 0..(width * height) {
+        pixels.push(bg.r)
+        pixels.push(bg.g)
+        pixels.push(bg.b)
+        pixels.push(bg.a)
+    }
+    Canvas { width, height, pixels: move pixels }
+}
+
+pub fn Canvas.blend_px(mut c: Canvas, x: i64, y: i64, col: Color) {
+    if x < 0 || y < 0 { return }
+    let ux = x.to_u64()
+    let uy = y.to_u64()
+    if ux >= c.width || uy >= c.height { return }
+    let off = (uy * c.width + ux) * 4
+    let a = col.a.to_u32()
+    if a == 255u32 {
+        c.pixels[off] = col.r
+        c.pixels[off + 1] = col.g
+        c.pixels[off + 2] = col.b
+        c.pixels[off + 3] = 255u8
+    } else if a > 0u32 {
+        let inv = 255u32 - a
+        c.pixels[off] = ((col.r.to_u32() * a + c.pixels[off].to_u32() * inv) / 255u32).to_u8()
+        c.pixels[off + 1] = ((col.g.to_u32() * a + c.pixels[off + 1].to_u32() * inv) / 255u32).to_u8()
+        c.pixels[off + 2] = ((col.b.to_u32() * a + c.pixels[off + 2].to_u32() * inv) / 255u32).to_u8()
+        c.pixels[off + 3] = 255u8
+    }
+}
+
+pub fn Canvas.fill_rect(mut c: Canvas, x: i64, y: i64, w: i64, h: i64, col: Color) {
+    if w <= 0 || h <= 0 { return }
+    for yy in y..(y + h) {
+        for xx in x..(x + w) {
+            c.blend_px(xx, yy, col)
+        }
+    }
+}
+
+pub fn Canvas.draw_line(mut c: Canvas, x0: i64, y0: i64, x1: i64, y1: i64, col: Color, thickness: i64) {
+    let dx = if x1 >= x0 { x1 - x0 } else { x0 - x1 }
+    let dy = if y1 >= y0 { y1 - y0 } else { y0 - y1 }
+    let sx = if x0 < x1 { 1i64 } else { -1i64 }
+    let sy = if y0 < y1 { 1i64 } else { -1i64 }
+    let err = dx - dy
+    let x = x0
+    let y = y0
+    let rad = if thickness > 1 { thickness / 2 } else { 0i64 }
+    loop {
+        if rad == 0 {
+            c.blend_px(x, y, col)
+        } else {
+            for oy in (-rad)..=rad {
+                for ox in (-rad)..=rad {
+                    c.blend_px(x + ox, y + oy, col)
+                }
+            }
+        }
+        if x == x1 && y == y1 { break }
+        let e2 = err * 2
+        if e2 > -dy { err -= dy; x += sx }
+        if e2 < dx { err += dx; y += sy }
+    }
+}
+
+// Compact 5x7 ASCII bitmap font (each row is 5 bits, MSB on left)
+fn glyph_rows(ch: u8) -> [u8; 7] {
+    let c = if ch >= 'a' && ch <= 'z' { ch - 32u8 } else { ch }
+    if c == '0' { [14u8, 17u8, 19u8, 21u8, 25u8, 17u8, 14u8] }
+    else if c == '1' { [4u8, 12u8, 4u8, 4u8, 4u8, 4u8, 14u8] }
+    else if c == '2' { [14u8, 17u8, 1u8, 6u8, 8u8, 16u8, 31u8] }
+    else if c == '3' { [14u8, 17u8, 1u8, 6u8, 1u8, 17u8, 14u8] }
+    else if c == '4' { [2u8, 6u8, 10u8, 18u8, 31u8, 2u8, 2u8] }
+    else if c == '5' { [31u8, 16u8, 30u8, 1u8, 1u8, 17u8, 14u8] }
+    else if c == '6' { [6u8, 8u8, 16u8, 30u8, 17u8, 17u8, 14u8] }
+    else if c == '7' { [31u8, 1u8, 2u8, 4u8, 8u8, 8u8, 8u8] }
+    else if c == '8' { [14u8, 17u8, 17u8, 14u8, 17u8, 17u8, 14u8] }
+    else if c == '9' { [14u8, 17u8, 17u8, 15u8, 1u8, 2u8, 12u8] }
+    else if c == 'A' { [14u8, 17u8, 17u8, 31u8, 17u8, 17u8, 17u8] }
+    else if c == 'B' { [30u8, 17u8, 17u8, 30u8, 17u8, 17u8, 30u8] }
+    else if c == 'C' { [14u8, 17u8, 16u8, 16u8, 16u8, 17u8, 14u8] }
+    else if c == 'D' { [30u8, 17u8, 17u8, 17u8, 17u8, 17u8, 30u8] }
+    else if c == 'E' { [31u8, 16u8, 16u8, 30u8, 16u8, 16u8, 31u8] }
+    else if c == 'F' { [31u8, 16u8, 16u8, 30u8, 16u8, 16u8, 16u8] }
+    else if c == 'G' { [14u8, 17u8, 16u8, 23u8, 17u8, 17u8, 15u8] }
+    else if c == 'H' { [17u8, 17u8, 17u8, 31u8, 17u8, 17u8, 17u8] }
+    else if c == 'I' { [14u8, 4u8, 4u8, 4u8, 4u8, 4u8, 14u8] }
+    else if c == 'J' { [7u8, 2u8, 2u8, 2u8, 2u8, 18u8, 12u8] }
+    else if c == 'K' { [17u8, 18u8, 20u8, 24u8, 20u8, 18u8, 17u8] }
+    else if c == 'L' { [16u8, 16u8, 16u8, 16u8, 16u8, 16u8, 31u8] }
+    else if c == 'M' { [17u8, 27u8, 21u8, 21u8, 17u8, 17u8, 17u8] }
+    else if c == 'N' { [17u8, 25u8, 21u8, 19u8, 17u8, 17u8, 17u8] }
+    else if c == 'O' { [14u8, 17u8, 17u8, 17u8, 17u8, 17u8, 14u8] }
+    else if c == 'P' { [30u8, 17u8, 17u8, 30u8, 16u8, 16u8, 16u8] }
+    else if c == 'Q' { [14u8, 17u8, 17u8, 17u8, 21u8, 18u8, 13u8] }
+    else if c == 'R' { [30u8, 17u8, 17u8, 30u8, 20u8, 18u8, 17u8] }
+    else if c == 'S' { [15u8, 16u8, 16u8, 14u8, 1u8, 1u8, 30u8] }
+    else if c == 'T' { [31u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8] }
+    else if c == 'U' { [17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 14u8] }
+    else if c == 'V' { [17u8, 17u8, 17u8, 17u8, 17u8, 10u8, 4u8] }
+    else if c == 'W' { [17u8, 17u8, 17u8, 21u8, 21u8, 27u8, 17u8] }
+    else if c == 'X' { [17u8, 17u8, 10u8, 4u8, 10u8, 17u8, 17u8] }
+    else if c == 'Y' { [17u8, 17u8, 10u8, 4u8, 4u8, 4u8, 4u8] }
+    else if c == 'Z' { [31u8, 1u8, 2u8, 4u8, 8u8, 16u8, 31u8] }
+    else if c == '-' { [0u8, 0u8, 0u8, 31u8, 0u8, 0u8, 0u8] }
+    else if c == '+' { [0u8, 4u8, 4u8, 31u8, 4u8, 4u8, 0u8] }
+    else if c == '.' { [0u8, 0u8, 0u8, 0u8, 0u8, 12u8, 12u8] }
+    else if c == ':' { [0u8, 12u8, 12u8, 0u8, 12u8, 12u8, 0u8] }
+    else if c == '/' { [1u8, 2u8, 2u8, 4u8, 8u8, 8u8, 16u8] }
+    else if c == '%' { [25u8, 25u8, 2u8, 4u8, 8u8, 19u8, 19u8] }
+    else if c == '(' { [2u8, 4u8, 8u8, 8u8, 8u8, 4u8, 2u8] }
+    else if c == ')' { [8u8, 4u8, 2u8, 2u8, 2u8, 4u8, 8u8] }
+    else if c == '=' { [0u8, 0u8, 31u8, 0u8, 31u8, 0u8, 0u8] }
+    else { [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8] }
+}
+
+pub fn Canvas.draw_text(mut c: Canvas, x: i64, y: i64, text: str, scale: i64, col: Color) {
+    let b: [u8] = text
+    let cx = x
+    let sc = if scale < 1 { 1i64 } else { scale }
+    for ch in b {
+        let rows = glyph_rows(ch)
+        for ry in 0..7u64 {
+            let bits = rows[ry]
+            for rx in 0..5u64 {
+                if ((bits >> (4u64 - rx).to_u8()) & 1u8) != 0u8 {
+                    c.fill_rect(cx + rx.to_i64() * sc, y + ry.to_i64() * sc, sc, sc, col)
+                }
+            }
+        }
+        cx += 6 * sc
+    }
+}
+
+pub fn inferno_color(t_in: f64) -> Color {
+    let t = std.f64.clamp(t_in, 0.0, 1.0)
+    // Smooth dark-blue -> purple -> amber -> bright yellow inferno palette
+    let r = if t < 0.35 {
+        12.0 + (t / 0.35) * 110.0
+    } else if t < 0.75 {
+        122.0 + ((t - 0.35) / 0.4) * 125.0
+    } else {
+        247.0 + ((t - 0.75) / 0.25) * 8.0
+    }
+    let g = if t < 0.4 {
+        18.0 + (t / 0.4) * 32.0
+    } else if t < 0.8 {
+        50.0 + ((t - 0.4) / 0.4) * 155.0
+    } else {
+        205.0 + ((t - 0.8) / 0.2) * 48.0
+    }
+    let b = if t < 0.35 {
+        32.0 + (t / 0.35) * 95.0
+    } else if t < 0.7 {
+        127.0 - ((t - 0.35) / 0.35) * 85.0
+    } else {
+        42.0 + ((t - 0.7) / 0.3) * 165.0
+    }
+    rgb(
+        std.f64.clamp(r, 0.0, 255.0).to_u8(),
+        std.f64.clamp(g, 0.0, 255.0).to_u8(),
+        std.f64.clamp(b, 0.0, 255.0).to_u8(),
+    )
+}

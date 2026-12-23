@@ -1,18 +1,19 @@
-// Tempo-synced echo. The unit of beat is milliseconds.
+// Tempo-synced echo. ctx.beat is in milliseconds.
 // Ratio 0.75 is a dotted eighth. 0.5 is straight and 1/3 is a triplet.
-plugin Pulse "Wpls" {
-    param ratio: Float = 0.75 in 0.125..2;
-    param manual: ms = 375ms in 10ms..2000ms smooth 25ms;
-    param feedback: Float = 0.36 in 0..0.72 smooth 15ms;
-    param mix: Float = 0.35 in 0..1 smooth 12ms;
-    buffer line = 2s;
-    tail 60s;
-    process {
-        let tapTime = select(hasTempo, min(2s, beat * ratio), manual);
-        let echo = read(line, tapTime);
-        write(line, input + echo * feedback);
-        observe delayed = echo;
-        output = lerp(input, echo, mix);
-    }
+plugin Pulse { code: "Wpls", tail: 60s }
+
+params {
+    ratio    = 0.75  in 0.125..2    { smooth: 0ms }
+    manual   = 375ms in 10ms..2000ms { smooth: 25ms }
+    feedback = 0.36  in 0..0.72     { smooth: 15ms }
+    mix      = 0.35  in 0..1        { smooth: 12ms }
 }
 
+state line = delay(2s)
+
+fn process(x, ctx) {
+    let tap_time = if ctx.has_tempo { min(2s, ctx.beat * ratio) } else { manual }
+    let echo = tap("delayed", line.at(tap_time))
+    line.push(x + echo * feedback)
+    lerp(x, echo, mix)
+}

@@ -1,0 +1,17 @@
+namespace mud_plots
+
+test "native png and svg spectrum plots" {
+    let a = mud_core.generate_signal("sine", 0.2, 48000, 1000.0, 0.5f32, 1)?
+    let spec = mud_lab.analyze_spectrum(a, 4096, "left", [])?
+    let png = render_spectrum_png(spec, "SPECTRUM 1KHZ")
+    assert png.len() > 200
+    assert png[0] == 137u8 && png[1] == 'P' && png[2] == 'N' && png[3] == 'G'
+
+    let svg = render_spectrum_svg(spec, "SPECTRUM 1KHZ")
+    assert svg.starts_with("<svg ")
+    assert svg.contains("</svg>")
+
+    let sg = mud_lab.analyze_spectrogram(a, 512, 256, "left")?
+    let sg_png = render_spectrogram_png(sg, "SPECTROGRAM")
+    assert sg_png[0] == 137u8 && sg_png[1] == 'P'
+}

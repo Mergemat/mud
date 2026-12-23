@@ -1,0 +1,57 @@
+namespace mud_plots
+
+// Native RGBA8 PNG encoder using std.compress.deflate.deflate_zlib + IEEE CRC-32.
+
+fn crc32_ieee(data: [u8]) -> u32 {
+    let crc: u32 = 0xffffffffu32
+    for b in data {
+        crc = crc ^ b.to_u32()
+        for _ in 0..8u64 {
+            let mask = if (crc & 1u32) != 0u32 { 0xedb88320u32 } else { 0u32 }
+            crc = (crc >> 1u32) ^ mask
+        }
+    }
+    crc ^ 0xffffffffu32
+}
+
+fn push_chunk(mut out: std.bytes.Bytes, tag: [u8], body: [u8]) {
+    out.push_u32_be(body.len().to_u32())
+    let crc_buf = std.bytes.Bytes.with_capacity(4 + body.len())
+    crc_buf.push_bytes(tag)
+    crc_buf.push_bytes(body)
+    let crc = crc32_ieee(crc_buf.view_of())
+    out.push_bytes(crc_buf.view_of())
+    out.push_u32_be(crc)
+}
+
+pub fn encode_png_rgba(width: u32, height: u32, rgba: [u8]) -> Vec<u8> {
+    let w = width.to_u64()
+    let h = height.to_u64()
+    let row_bytes = w * 4
+    let raw = std.bytes.Bytes.with_capacity(h * (1 + row_bytes))
+    for y in 0..h {
+        raw.push_byte(0u8) // filter type 0 (None)
+        let off = y * row_bytes
+        raw.push_bytes(rgba[off..(off + row_bytes)])
+    }
+    let compressed = std.compress.deflate.deflate_zlib(raw.view_of())
+
+    let out = std.bytes.Bytes.with_capacity(compressed.len() + 64)
+    // PNG signature
+    let sig: [u8; 8] = [137u8, 80u8, 78u8, 71u8, 13u8, 10u8, 26u8, 10u8]
+    out.push_bytes(sig)
+
+    let ihdr = std.bytes.Bytes.with_capacity(13)
+    ihdr.push_u32_be(width)
+    ihdr.push_u32_be(height)
+    ihdr.push_byte(8u8) // bit depth
+    ihdr.push_byte(6u8) // color type RGBA
+    ihdr.push_byte(0u8) // compression
+    ihdr.push_byte(0u8) // filter
+    ihdr.push_byte(0u8) // interlace
+    push_chunk(mut out, "IHDR", ihdr.view_of())
+    push_chunk(mut out, "IDAT", compressed)
+    let empty: [u8; 0] = []
+    push_chunk(mut out, "IEND", empty)
+    std.bytes.Bytes.into_vec(move out)
+}

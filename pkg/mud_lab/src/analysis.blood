@@ -1,0 +1,518 @@
+namespace mud_lab
+
+pub struct SpectrumReport {
+    pub rate: u32
+    pub fft_size: u64
+    pub peak_hz: f64
+    pub peak_dbfs: f64
+    pub freqs: Vec<f64>
+    pub mag_db: Vec<f64>
+    pub query_points: Vec<(f64, f64)>
+    pub coherence: f64
+    pub mono_loss_db: f64
+}
+
+fn pick_channel(a: mud_core.Audio, ch: str) -> Vec<f32> {
+    if ch == "right" {
+        a.right.clone()
+    } else if ch == "stereo" {
+        let out: Vec<f32> = Vec.with_capacity(a.left.len())
+        for i in 0..a.left.len() {
+            out.push((a.left[i] + a.right[i]) * 0.5f32)
+        }
+        out
+    } else {
+        a.left.clone()
+    }
+}
+
+pub fn analyze_spectrum(
+    a: mud_core.Audio,
+    fft_size: u64,
+    channel: str,
+    query_hz: [f64],
+) -> SpectrumReport fails { mud_core.MudError } {
+    let plan = mud_core.FftPlan.new(fft_size)?
+    let win = mud_core.hann_window(fft_size)
+    let win_sum = 0.0
+    for w in win { win_sum += w }
+    let norm = if win_sum > 0.0 { 2.0 / win_sum } else { 1.0 }
+
+    let xs = pick_channel(a, channel)
+    let bins = fft_size / 2 + 1
+    let acc_pow: Vec<f64> = Vec.with_capacity(bins)
+    for _ in 0..bins { acc_pow.push(0.0) }
+
+    let hop = if fft_size >= 4 { fft_size / 2 } else { 1u64 }
+    let re: Vec<f64> = Vec.with_capacity(fft_size)
+    let im: Vec<f64> = Vec.with_capacity(fft_size)
+    for _ in 0..fft_size { re.push(0.0); im.push(0.0) }
+
+    let frames_done: u64 = 0
+    let pos: u64 = 0
+    while pos + fft_size <= xs.len() || (frames_done == 0 && pos < xs.len()) {
+        for i in 0..fft_size {
+            let s = if pos + i < xs.len() { xs[pos + i].to_f64() } else { 0.0 }
+            re[i] = s * win[i]
+            im[i] = 0.0
+        }
+        plan.transform(mut re, mut im, false)
+        for k in 0..bins {
+            let sc = if k == 0 || k == bins - 1 { norm * 0.5 } else { norm }
+            let m = std.f64.hypot(re[k], im[k]) * sc
+            acc_pow[k] = acc_pow[k] + m * m
+        }
+        frames_done += 1
+        if pos + fft_size >= xs.len() { break }
+        pos += hop
+    }
+    let inv_f = if frames_done > 0 { 1.0 / frames_done.to_f64() } else { 1.0 }
+
+    let freqs: Vec<f64> = Vec.with_capacity(bins)
+    let mag_db: Vec<f64> = Vec.with_capacity(bins)
+    let peak_hz = 0.0
+    let peak_dbfs = -300.0
+    let bin_hz = a.rate.to_f64() / fft_size.to_f64()
+    for k in 0..bins {
+        let f = k.to_f64() * bin_hz
+        let mag = std.f64.sqrt(acc_pow[k] * inv_f)
+        let db = mud_core.db_from_linear(mag)
+        freqs.push(f)
+        mag_db.push(db)
+        if k > 0 && db > peak_dbfs {
+            peak_dbfs = db
+            peak_hz = f
+        }
+    }
+
+    let qpts: Vec<(f64, f64)> = []
+    for hz in query_hz {
+        let idx = std.f64.round(hz / bin_hz).to_u64()
+        let clamped = if idx >= bins { bins - 1 } else { idx }
+        qpts.push((freqs[clamped], mag_db[clamped]))
+    }
+
+    // Stereo coherence & mono fold-down loss
+    let e_l = 0.0
+    let e_r = 0.0
+    let e_m = 0.0
+    let dot = 0.0
+    for i in 0..a.left.len() {
+        let l = a.left[i].to_f64()
+        let r = a.right[i].to_f64()
+        let m = 0.5 * (l + r)
+        e_l += l * l
+        e_r += r * r
+        e_m += m * m
+        dot += l * r
+    }
+    let denom = std.f64.sqrt(e_l * e_r)
+    let coh = if denom > 1.0e-18 { std.f64.clamp(dot / denom, -1.0, 1.0) } else { 1.0 }
+    let avg_st = 0.5 * (e_l + e_r)
+    let mono_loss = if avg_st > 1.0e-18 && e_m > 1.0e-18 {
+        10.0 * std.f64.log10(e_m / avg_st)
+    } else {
+        0.0
+    }
+
+    SpectrumReport {
+        rate: a.rate,
+        fft_size,
+        peak_hz,
+        peak_dbfs,
+        freqs: move freqs,
+        mag_db: move mag_db,
+        query_points: move qpts,
+        coherence: coh,
+        mono_loss_db: mono_loss,
+    }
+}
+
+pub struct SpectrogramReport {
+    pub rate: u32
+    pub fft_size: u64
+    pub hop: u64
+    pub rows: u64
+    pub bins: u64
+    pub times: Vec<f64>
+    pub freqs: Vec<f64>
+    // Flattened rows * bins in dBFS
+    pub db_grid: Vec<f32>
+}
+
+pub fn analyze_spectrogram(
+    a: mud_core.Audio,
+    fft_size: u64,
+    hop_in: u64,
+    channel: str,
+) -> SpectrogramReport fails { mud_core.MudError } {
+    let plan = mud_core.FftPlan.new(fft_size)?
+    let win = mud_core.hann_window(fft_size)
+    let win_sum = 0.0
+    for w in win { win_sum += w }
+    let norm = if win_sum > 0.0 { 2.0 / win_sum } else { 1.0 }
+
+    let xs = pick_channel(a, channel)
+    let hop = if hop_in > 0 { hop_in } else if fft_size >= 4 { fft_size / 4 } else { 1u64 }
+    let bins = fft_size / 2 + 1
+    let times: Vec<f64> = []
+    let freqs: Vec<f64> = Vec.with_capacity(bins)
+    let bin_hz = a.rate.to_f64() / fft_size.to_f64()
+    for k in 0..bins { freqs.push(k.to_f64() * bin_hz) }
+
+    let grid: Vec<f32> = []
+    let re: Vec<f64> = Vec.with_capacity(fft_size)
+    let im: Vec<f64> = Vec.with_capacity(fft_size)
+    for _ in 0..fft_size { re.push(0.0); im.push(0.0) }
+
+    let pos: u64 = 0
+    let rows: u64 = 0
+    while pos < xs.len() {
+        times.push(pos.to_f64() / a.rate.to_f64())
+        for i in 0..fft_size {
+            let s = if pos + i < xs.len() { xs[pos + i].to_f64() } else { 0.0 }
+            re[i] = s * win[i]
+            im[i] = 0.0
+        }
+        plan.transform(mut re, mut im, false)
+        for k in 0..bins {
+            let sc = if k == 0 || k == bins - 1 { norm * 0.5 } else { norm }
+            let m = std.f64.hypot(re[k], im[k]) * sc
+            grid.push(mud_core.db_from_linear(m).to_f32())
+        }
+        rows += 1
+        if pos + fft_size >= xs.len() { break }
+        pos += hop
+    }
+    SpectrogramReport { rate: a.rate, fft_size, hop, rows, bins, times: move times, freqs: move freqs, db_grid: move grid }
+}
+
+pub struct HarmonicsReport {
+    pub fundamental_hz: f64
+    pub fundamental_dbfs: f64
+    pub thd_pct: f64
+    pub thd_db: f64
+    pub thdn_pct: f64
+    pub thdn_db: f64
+    pub partials: Vec<(u64, f64, f64)>
+}
+
+pub fn analyze_harmonics(a: mud_core.Audio, freq_hz: f64, channel: str) -> HarmonicsReport fails { mud_core.MudError } {
+    let fft_size: u64 = 16384
+    let spec = analyze_spectrum(a, fft_size, channel, [])?
+    let bin_hz = a.rate.to_f64() / fft_size.to_f64()
+    let bins = spec.mag_db.len()
+
+    let fund_bin = std.f64.round(freq_hz / bin_hz).to_u64()
+    let fund_lin = peak_around(spec.mag_db, fund_bin, 3)
+    let fund_db = mud_core.db_from_linear(fund_lin)
+
+    let harm_pow = 0.0
+    let partials: Vec<(u64, f64, f64)> = []
+    partials.push((1u64, freq_hz, 0.0))
+    for h in 2..=10u64 {
+        let fh = freq_hz * h.to_f64()
+        if fh >= a.rate.to_f64() * 0.49 { break }
+        let hb = std.f64.round(fh / bin_hz).to_u64()
+        let hl = peak_around(spec.mag_db, hb, 2)
+        harm_pow += hl * hl
+        let rel_db = mud_core.db_from_linear(hl) - fund_db
+        partials.push((h, fh, rel_db))
+    }
+
+    let total_pow = 0.0
+    for k in 1..bins {
+        let dist = if k > fund_bin { k - fund_bin } else { fund_bin - k }
+        if dist > 4 {
+            let lin = mud_core.linear_from_db(spec.mag_db[k])
+            total_pow += lin * lin
+        }
+    }
+
+    let fund_p = fund_lin * fund_lin
+    let thd_ratio = if fund_p > 1.0e-18 { std.f64.sqrt(harm_pow / fund_p) } else { 0.0 }
+    let thdn_ratio = if fund_p > 1.0e-18 { std.f64.sqrt(total_pow / fund_p) } else { 0.0 }
+
+    HarmonicsReport {
+        fundamental_hz: freq_hz,
+        fundamental_dbfs: fund_db,
+        thd_pct: thd_ratio * 100.0,
+        thd_db: mud_core.db_from_linear(thd_ratio),
+        thdn_pct: thdn_ratio * 100.0,
+        thdn_db: mud_core.db_from_linear(thdn_ratio),
+        partials: move partials,
+    }
+}
+
+fn peak_around(mag_db: [f64], center: u64, radius: u64) -> f64 {
+    let n = mag_db.len()
+    if n == 0 { return 0.0 }
+    let lo = if center > radius { center - radius } else { 0u64 }
+    let hi = if center + radius < n { center + radius } else { n - 1 }
+    let best_db = -300.0
+    for k in lo..=hi {
+        if mag_db[k] > best_db { best_db = mag_db[k] }
+    }
+    mud_core.linear_from_db(best_db)
+}
+
+pub struct ResponseReport {
+    pub rate: u32
+    pub fft_size: u64
+    pub latency_samples: u64
+    pub freqs: Vec<f64>
+    pub mag_db: Vec<f64>
+    pub phase_rad: Vec<f64>
+    pub group_delay_ms: Vec<f64>
+}
+
+pub fn analyze_response(
+    c: mud_compiler.Compiled,
+    eng: mud_runtime.LoadedEngine,
+    fft_size: u64,
+    rate: u32,
+    set_args: [str],
+    amp: f32,
+    channel: str,
+) -> ResponseReport needs { mud_runtime.DlKernel } fails { mud_core.MudError } {
+    let plan = mud_core.FftPlan.new(fft_size)?
+    let dur = fft_size.to_f64() / rate.to_f64()
+    let imp = mud_core.generate_signal("impulse", dur, rate, 1000.0, amp, 1)?
+    let res = mud_runtime.render_with_engine(c, eng, imp, .None, mud_runtime.RenderOptions {
+        set: set_args.to_vec(),
+        align: true,
+    })?
+    let xs = pick_channel(res.audio, channel)
+    let re: Vec<f64> = Vec.with_capacity(fft_size)
+    let im: Vec<f64> = Vec.with_capacity(fft_size)
+    let inv_amp = if amp != 0.0f32 { 1.0 / amp.to_f64() } else { 1.0 }
+    for i in 0..fft_size {
+        let s = if i < xs.len() { xs[i].to_f64() * inv_amp } else { 0.0 }
+        re.push(s)
+        im.push(0.0)
+    }
+    plan.transform(mut re, mut im, false)
+
+    let bins = fft_size / 2 + 1
+    let freqs: Vec<f64> = Vec.with_capacity(bins)
+    let mag_db: Vec<f64> = Vec.with_capacity(bins)
+    let phase: Vec<f64> = Vec.with_capacity(bins)
+    let gd: Vec<f64> = Vec.with_capacity(bins)
+    let bin_hz = rate.to_f64() / fft_size.to_f64()
+    let dw = std.f64.TAU * bin_hz
+
+    for k in 0..bins {
+        freqs.push(k.to_f64() * bin_hz)
+        mag_db.push(mud_core.db_from_linear(std.f64.hypot(re[k], im[k])))
+        phase.push(std.f64.atan2(im[k], re[k]))
+    }
+    for k in 0..bins {
+        let dphi = if k == 0 {
+            0.0
+        } else {
+            let d = phase[k] - phase[k - 1]
+            let wrapped = d - std.f64.TAU * std.f64.round(d / std.f64.TAU)
+            wrapped
+        }
+        gd.push((-dphi / dw) * 1000.0)
+    }
+    ResponseReport {
+        rate,
+        fft_size,
+        latency_samples: res.latency_samples,
+        freqs: move freqs,
+        mag_db: move mag_db,
+        phase_rad: move phase,
+        group_delay_ms: move gd,
+    }
+}
+
+pub struct DecayReport {
+    pub rt60_seconds: f64
+    pub peak_ms: f64
+    pub curve_ms: Vec<f64>
+    pub curve_db: Vec<f64>
+    pub taps: Vec<(f64, f64)>
+}
+
+pub fn analyze_decay(a: mud_core.Audio, period_ms: Option<f64>, start_ms: f64) -> DecayReport {
+    let n = a.frames()
+    let sr = a.rate.to_f64()
+    if n == 0 || sr <= 0.0 {
+        return DecayReport { rt60_seconds: 0.0, peak_ms: 0.0, curve_ms: [], curve_db: [], taps: [] }
+    }
+    // Schroeder backward integration of energy
+    let energy: Vec<f64> = Vec.with_capacity(n)
+    let peak_idx: u64 = 0
+    let peak_e = 0.0
+    for i in 0..n {
+        let l = a.left[i].to_f64()
+        let r = a.right[i].to_f64()
+        let e = 0.5 * (l * l + r * r)
+        if e > peak_e { peak_e = e; peak_idx = i }
+        energy.push(e)
+    }
+    let edc: Vec<f64> = Vec.with_capacity(n)
+    for _ in 0..n { edc.push(0.0) }
+    let acc = 0.0
+    let i = n
+    while i > 0 {
+        i -= 1
+        acc += energy[i]
+        edc[i] = acc
+    }
+    let ref_e = if peak_idx < n && edc[peak_idx] > 0.0 { edc[peak_idx] } else { 1.0 }
+
+    let t5: f64 = -1.0
+    let t25: f64 = -1.0
+    let t35: f64 = -1.0
+    let step = if n > 400 { n / 400 } else { 1u64 }
+    let curve_ms: Vec<f64> = []
+    let curve_db: Vec<f64> = []
+
+    for j in peak_idx..n {
+        let db = if edc[j] > 1.0e-30 { 10.0 * std.f64.log10(edc[j] / ref_e) } else { -120.0 }
+        let ms = (j - peak_idx).to_f64() * 1000.0 / sr
+        if t5 < 0.0 && db <= -5.0 { t5 = ms / 1000.0 }
+        if t25 < 0.0 && db <= -25.0 { t25 = ms / 1000.0 }
+        if t35 < 0.0 && db <= -35.0 { t35 = ms / 1000.0 }
+        if ((j - peak_idx) % step) == 0u64 {
+            curve_ms.push(ms)
+            curve_db.push(db)
+        }
+    }
+    let rt60 = if t5 >= 0.0 && t35 > t5 {
+        (t35 - t5) * 2.0
+    } else if t5 >= 0.0 && t25 > t5 {
+        (t25 - t5) * 3.0
+    } else {
+        0.0
+    }
+
+    let taps: Vec<(f64, f64)> = []
+    if period_ms is .Some(pms) {
+        if pms > 0.0 {
+            let t = start_ms
+            let dur_ms = n.to_f64() * 1000.0 / sr
+            while t < dur_ms && taps.len() < 32 {
+                let s0 = std.f64.round(t * sr * 0.001).to_u64()
+                let s1 = std.f64.round((t + pms) * sr * 0.001).to_u64()
+                let end = if s1 > n { n } else { s1 }
+                let pk = 0.0
+                for k in s0..end {
+                    let v = std.f64.max(std.f64.abs(a.left[k].to_f64()), std.f64.abs(a.right[k].to_f64()))
+                    if v > pk { pk = v }
+                }
+                taps.push((t, mud_core.db_from_linear(pk)))
+                t += pms
+            }
+        }
+    }
+
+    DecayReport {
+        rt60_seconds: rt60,
+        peak_ms: peak_idx.to_f64() * 1000.0 / sr,
+        curve_ms: move curve_ms,
+        curve_db: move curve_db,
+        taps: move taps,
+    }
+}
+
+pub struct CompareReport {
+    pub a_lufs: f64
+    pub b_lufs: f64
+    pub lufs_delta: f64
+    pub rms_delta_db: f64
+    pub diff_rms_dbfs: f64
+    pub diff_peak_dbfs: f64
+    pub correlation: f64
+    pub matched_b: mud_core.Audio
+    pub difference: mud_core.Audio
+}
+
+pub fn analyze_compare(a: mud_core.Audio, b: mud_core.Audio) -> CompareReport fails { mud_core.MudError } {
+    if a.rate != b.rate {
+        fail mud_core.err("COMPARE", "sample rates must match (${a.rate} vs ${b.rate})")
+    }
+    let n = if a.frames() < b.frames() { a.frames() } else { b.frames() }
+    let ma = mud_core.measure_loudness(a.left, a.right, a.rate)
+    let mb = mud_core.measure_loudness(b.left, b.right, b.rate)
+
+    let gain_db = if ma.lufs > -100.0 && mb.lufs > -100.0 { ma.lufs - mb.lufs } else { 0.0 }
+    let gain_lin = mud_core.linear_from_db(gain_db).to_f32()
+
+    let ml: Vec<f32> = Vec.with_capacity(n)
+    let mr: Vec<f32> = Vec.with_capacity(n)
+    let dl: Vec<f32> = Vec.with_capacity(n)
+    let dr: Vec<f32> = Vec.with_capacity(n)
+    let dot = 0.0
+    let ea = 0.0
+    let eb = 0.0
+    let ed = 0.0
+    let dp = 0.0
+
+    for i in 0..n {
+        let al = a.left[i].to_f64()
+        let ar = a.right[i].to_f64()
+        let bl = b.left[i].to_f64()
+        let br = b.right[i].to_f64()
+        ml.push(b.left[i] * gain_lin)
+        mr.push(b.right[i] * gain_lin)
+        let dif_l = bl - al
+        let dif_r = br - ar
+        dl.push(dif_l.to_f32())
+        dr.push(dif_r.to_f32())
+        dot += al * bl + ar * br
+        ea += al * al + ar * ar
+        eb += bl * bl + br * br
+        ed += dif_l * dif_l + dif_r * dif_r
+        let ad = std.f64.max(std.f64.abs(dif_l), std.f64.abs(dif_r))
+        if ad > dp { dp = ad }
+    }
+    let denom = std.f64.sqrt(ea * eb)
+    let corr = if denom > 1.0e-18 { std.f64.clamp(dot / denom, -1.0, 1.0) } else { 1.0 }
+    let diff_rms = if n > 0 { std.f64.sqrt(ed / (2.0 * n.to_f64())) } else { 0.0 }
+
+    CompareReport {
+        a_lufs: ma.lufs,
+        b_lufs: mb.lufs,
+        lufs_delta: mb.lufs - ma.lufs,
+        rms_delta_db: mb.rms_dbfs - ma.rms_dbfs,
+        diff_rms_dbfs: mud_core.db_from_linear(diff_rms),
+        diff_peak_dbfs: mud_core.db_from_linear(dp),
+        correlation: corr,
+        matched_b: mud_core.Audio { rate: a.rate, left: move ml, right: move mr },
+        difference: mud_core.Audio { rate: a.rate, left: move dl, right: move dr },
+    }
+}
+
+pub fn measure_band(dry: mud_core.Audio, wet: mud_core.Audio, lo_hz: f64, hi_hz: f64) -> (f64, f64) fails { mud_core.MudError } {
+    let fft: u64 = 4096
+    let sd = analyze_spectrum(dry, fft, "left", [])?
+    let sw = analyze_spectrum(wet, fft, "left", [])?
+    let dry_in = 0.0
+    let wet_in = 0.0
+    let wet_out = 0.0
+    for k in 1..sw.freqs.len() {
+        let f = sw.freqs[k]
+        let pd = mud_core.linear_from_db(sd.mag_db[k])
+        let pw = mud_core.linear_from_db(sw.mag_db[k])
+        if f >= lo_hz && f <= hi_hz {
+            dry_in += pd * pd
+            wet_in += pw * pw
+        } else {
+            wet_out += pw * pw
+        }
+    }
+    let gain_db = if dry_in > 1.0e-24 && wet_in > 1.0e-24 {
+        10.0 * std.f64.log10(wet_in / dry_in)
+    } else {
+        -300.0
+    }
+    let outside_db = if wet_in > 1.0e-24 && wet_out > 1.0e-24 {
+        10.0 * std.f64.log10(wet_out / wet_in)
+    } else {
+        -300.0
+    }
+    (gain_db, outside_db)
+}

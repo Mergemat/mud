@@ -1,0 +1,427 @@
+namespace mud_core
+
+pub struct Audio {
+    pub rate: u32
+    pub left: Vec<f32>
+    pub right: Vec<f32>
+}
+
+pub fn Audio.frames(a: Audio) -> u64 {
+    a.left.len()
+}
+
+pub fn Audio.duration_seconds(a: Audio) -> f64 {
+    if a.rate == 0 { 0.0 } else { a.left.len().to_f64() / a.rate.to_f64() }
+}
+
+pub fn Audio.silence(frames: u64, rate: u32) -> Audio {
+    let l: Vec<f32> = Vec.with_capacity(frames)
+    let r: Vec<f32> = Vec.with_capacity(frames)
+    for _ in 0..frames {
+        l.push(0.0f32)
+        r.push(0.0f32)
+    }
+    Audio { rate, left: move l, right: move r }
+}
+
+pub fn Audio.append_tail(mut a: Audio, tail_seconds: f64) fails { MudError } {
+    if tail_seconds < 0.0 || !std.f64.is_finite(tail_seconds) {
+        fail err("AUDIO", "tail duration must be a non-negative finite number")
+    }
+    if tail_seconds == 0.0 { return }
+    let extra = std.f64.round(tail_seconds * a.rate.to_f64()).to_u64()
+    a.left.reserve(extra)
+    a.right.reserve(extra)
+    for _ in 0..extra {
+        a.left.push(0.0f32)
+        a.right.push(0.0f32)
+    }
+}
+
+pub fn Audio.slice_frames(a: Audio, start: u64, end: u64) -> Audio {
+    let n = a.left.len()
+    let s = if start > n { n } else { start }
+    let e = if end > n { n } else if end < s { s } else { end }
+    let count = e - s
+    let l: Vec<f32> = Vec.with_capacity(count)
+    let r: Vec<f32> = Vec.with_capacity(count)
+    for i in s..e {
+        l.push(a.left[i])
+        r.push(a.right[i])
+    }
+    Audio { rate: a.rate, left: move l, right: move r }
+}
+
+@derive(Copy)
+pub struct TimeWindow {
+    pub start: f64
+    pub end: f64
+}
+
+pub fn parse_window(spec: str) -> TimeWindow fails { MudError } {
+    let sep = try { spec.find("..")? } catch {
+        NotFound => fail err("WINDOW", "expected START..END in seconds, got '$spec'")
+    }
+    let a_s: view str = spec[0..sep]
+    let b_s: view str = spec[(sep + 2)..spec.len()]
+    let start = try { std.num.parse_f64(a_s.to_owned())? } catch {
+        std.Malformed { .. } => fail err("WINDOW", "invalid window start in '$spec'")
+    }
+    let end = try { std.num.parse_f64(b_s.to_owned())? } catch {
+        std.Malformed { .. } => fail err("WINDOW", "invalid window end in '$spec'")
+    }
+    if !std.f64.is_finite(start) || !std.f64.is_finite(end) || start < 0.0 || end <= start {
+        fail err("WINDOW", "window must satisfy 0 <= start < end: '$spec'")
+    }
+    TimeWindow { start, end }
+}
+
+// Fast deterministic PRNG (SplitMix64) for reproducible noise and demo audio.
+@overflow(wrap)
+fn next_u64(mut state: u64) -> u64 {
+    state = state + 0x9e3779b97f4a7c15u64
+    let z = state
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9u64
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebu64
+    z ^ (z >> 31)
+}
+
+fn next_unit_f64(mut state: u64) -> f64 {
+    let bits = next_u64(mut state) >> 11
+    let u = bits.to_f64() * (1.0 / 9007199254740992.0)
+    u * 2.0 - 1.0
+}
+
+pub fn generate_signal(signal: str, seconds: f64, rate: u32, freq: f64, amp: f32, seed: u64) -> Audio fails { MudError } {
+    if !std.f64.is_finite(seconds) || seconds <= 0.0 {
+        fail err("SIGNAL", "duration must be positive")
+    }
+    if rate < 8000 || rate > 768000 {
+        fail err("SIGNAL", "sample rate must be between 8000 and 768000 Hz")
+    }
+    let n = std.f64.round(seconds * rate.to_f64()).to_u64()
+    if n == 0 {
+        fail err("SIGNAL", "signal length must be at least 1 frame")
+    }
+    let l: Vec<f32> = Vec.with_capacity(n)
+    let r: Vec<f32> = Vec.with_capacity(n)
+    let sr = rate.to_f64()
+    let a64 = amp.to_f64()
+
+    if signal == "silence" {
+        return Audio.silence(n, rate)
+    } else if signal == "impulse" {
+        for i in 0..n {
+            let v = if i == 0 { amp } else { 0.0f32 }
+            l.push(v)
+            r.push(v)
+        }
+    } else if signal == "sine" {
+        let w = std.f64.TAU * freq / sr
+        for i in 0..n {
+            let v = (a64 * std.f64.sin(w * i.to_f64())).to_f32()
+            l.push(v)
+            r.push(v)
+        }
+    } else if signal == "square" {
+        let w = std.f64.TAU * freq / sr
+        for i in 0..n {
+            let s = std.f64.sin(w * i.to_f64())
+            let v = if s >= 0.0 { amp } else { -amp }
+            l.push(v)
+            r.push(v)
+        }
+    } else if signal == "two-tone" {
+        let w1 = std.f64.TAU * freq / sr
+        let w2 = std.f64.TAU * (freq * 1.1875) / sr
+        for i in 0..n {
+            let t = i.to_f64()
+            let v = (a64 * 0.5 * (std.f64.sin(w1 * t) + std.f64.sin(w2 * t))).to_f32()
+            l.push(v)
+            r.push(v)
+        }
+    } else if signal == "sweep" {
+        let f0 = 20.0
+        let f1 = std.f64.min(20000.0, sr * 0.45)
+        let dur = n.to_f64() / sr
+        let k = std.f64.ln(f1 / f0) / dur
+        let coeff = std.f64.TAU * f0 / k
+        for i in 0..n {
+            let t = i.to_f64() / sr
+            let ph = coeff * (std.f64.exp(k * t) - 1.0)
+            let v = (a64 * std.f64.sin(ph)).to_f32()
+            l.push(v)
+            r.push(v)
+        }
+    } else if signal == "noise" {
+        let st = seed
+        for _ in 0..n {
+            let v = (a64 * next_unit_f64(mut st)).to_f32()
+            l.push(v)
+            r.push(v)
+        }
+    } else if signal == "stereo-noise" {
+        let st_l = seed
+        let st_r = seed ^ 0x517cc1b727220a95u64
+        for _ in 0..n {
+            l.push((a64 * next_unit_f64(mut st_l)).to_f32())
+            r.push((a64 * next_unit_f64(mut st_r)).to_f32())
+        }
+    } else if signal == "pink" {
+        // Paul Kellet's refined 7-stage pink noise filter
+        let st = seed
+        let b0: f64 = 0.0
+        let b1: f64 = 0.0
+        let b2: f64 = 0.0
+        let b3: f64 = 0.0
+        let b4: f64 = 0.0
+        let b5: f64 = 0.0
+        let b6: f64 = 0.0
+        for _ in 0..n {
+            let w = next_unit_f64(mut st)
+            b0 = 0.99886 * b0 + w * 0.0555179
+            b1 = 0.99332 * b1 + w * 0.0750759
+            b2 = 0.96900 * b2 + w * 0.1538520
+            b3 = 0.86650 * b3 + w * 0.3104856
+            b4 = 0.55000 * b4 + w * 0.5329522
+            b5 = -0.7616 * b5 - w * 0.0168980
+            let pink = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.11
+            b6 = w * 0.115926
+            let v = (a64 * pink).to_f32()
+            l.push(v)
+            r.push(v)
+        }
+    } else if signal == "demo" {
+        // Rich musical stereo test clip: chords, bass pulse, transient percussion and air
+        let st = seed ^ 0x1337u64
+        let chord_l: [f64; 4] = [220.0, 261.6256, 329.6276, 440.0]
+        let chord_r: [f64; 4] = [220.3, 261.2, 330.1, 439.5]
+        for i in 0..n {
+            let t = i.to_f64() / sr
+            let beat_pos = t * 2.0 - std.f64.floor(t * 2.0)
+            let kick_env = std.f64.exp(-beat_pos * 18.0)
+            let kick_f = 48.0 + 110.0 * std.f64.exp(-beat_pos * 35.0)
+            let kick = std.f64.sin(std.f64.TAU * kick_f * beat_pos * 0.5) * kick_env * 0.42
+            let hat_env = std.f64.exp(-(t * 4.0 - std.f64.floor(t * 4.0)) * 55.0)
+            let hat = next_unit_f64(mut st) * hat_env * 0.08
+            let pad_env = 0.55 + 0.45 * std.f64.sin(std.f64.TAU * 0.25 * t)
+            let sl = kick + hat
+            let sr_s = kick - hat * 0.8
+            for k in 0..4u64 {
+                let g = 0.12 * pad_env / (1.0 + k.to_f64() * 0.35)
+                sl += std.f64.sin(std.f64.TAU * chord_l[k] * t) * g
+                sr_s += std.f64.sin(std.f64.TAU * chord_r[k] * t) * g
+            }
+            l.push((a64 * sl).to_f32())
+            r.push((a64 * sr_s).to_f32())
+        }
+    } else {
+        fail err("SIGNAL", "unknown signal '$signal' (expected sine, impulse, demo, sweep, noise, stereo-noise, pink, two-tone, square, silence)")
+    }
+    Audio { rate, left: move l, right: move r }
+}
+
+// --- WAV encode / decode (zero external dependencies) ---
+
+pub fn encode_wav_f32(a: Audio) -> Vec<u8> {
+    let frames = a.left.len()
+    let data_bytes = (frames * 8).to_u32()
+    let riff_size = 36u32.saturating_add(data_bytes)
+    let out = std.bytes.Bytes.with_capacity(44 + frames * 8)
+    out.push_str("RIFF")
+    out.push_u32_le(riff_size)
+    out.push_str("WAVE")
+    out.push_str("fmt ")
+    out.push_u32_le(16u32)
+    out.push_u16_le(3u16) // IEEE float
+    out.push_u16_le(2u16) // stereo
+    out.push_u32_le(a.rate)
+    out.push_u32_le(a.rate * 8u32) // byte rate
+    out.push_u16_le(8u16) // block align
+    out.push_u16_le(32u16) // bits per sample
+    out.push_str("data")
+    out.push_u32_le(data_bytes)
+    for i in 0..frames {
+        out.push_u32_le(std.f32.to_bits(a.left[i]))
+        out.push_u32_le(std.f32.to_bits(a.right[i]))
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+pub fn encode_wav_pcm16(a: Audio) -> Vec<u8> {
+    let frames = a.left.len()
+    let data_bytes = (frames * 4).to_u32()
+    let riff_size = 36u32.saturating_add(data_bytes)
+    let out = std.bytes.Bytes.with_capacity(44 + frames * 4)
+    out.push_str("RIFF")
+    out.push_u32_le(riff_size)
+    out.push_str("WAVE")
+    out.push_str("fmt ")
+    out.push_u32_le(16u32)
+    out.push_u16_le(1u16) // PCM
+    out.push_u16_le(2u16)
+    out.push_u32_le(a.rate)
+    out.push_u32_le(a.rate * 4u32)
+    out.push_u16_le(4u16)
+    out.push_u16_le(16u16)
+    out.push_str("data")
+    out.push_u32_le(data_bytes)
+    for i in 0..frames {
+        let sl = std.f32.clamp(a.left[i], -1.0f32, 1.0f32)
+        let sr = std.f32.clamp(a.right[i], -1.0f32, 1.0f32)
+        let il = std.f64.round(sl.to_f64() * 32767.0).to_i16()
+        let ir = std.f64.round(sr.to_f64() * 32767.0).to_i16()
+        out.push_u16_le(il.to_u16())
+        out.push_u16_le(ir.to_u16())
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+fn read_u16_le(d: [u8], off: u64) -> u16 {
+    d[off].to_u16() | (d[off + 1].to_u16() << 8)
+}
+
+fn read_u32_le(d: [u8], off: u64) -> u32 {
+    d[off].to_u32() | (d[off + 1].to_u32() << 8) | (d[off + 2].to_u32() << 16) | (d[off + 3].to_u32() << 24)
+}
+
+fn eq_tag(d: [u8], off: u64, tag: [u8]) -> bool {
+    if off + 4 > d.len() { return false }
+    d[off] == tag[0] && d[off + 1] == tag[1] && d[off + 2] == tag[2] && d[off + 3] == tag[3]
+}
+
+pub fn decode_wav(bytes: [u8]) -> Audio fails { MudError } {
+    if bytes.len() < 44 || !eq_tag(bytes, 0, "RIFF") || !eq_tag(bytes, 8, "WAVE") {
+        fail err("WAV", "not a valid RIFF WAVE file")
+    }
+    let pos: u64 = 12
+    let fmt_tag: u16 = 0
+    let channels: u16 = 0
+    let rate: u32 = 0
+    let bits: u16 = 0
+    let have_fmt = false
+    let data_off: u64 = 0
+    let data_len: u64 = 0
+    let have_data = false
+
+    while pos + 8 <= bytes.len() {
+        let sz = read_u32_le(bytes, pos + 4).to_u64()
+        let body = pos + 8
+        if body > bytes.len() { break }
+        let avail = bytes.len() - body
+        let chunk_len = if sz > avail { avail } else { sz }
+        if eq_tag(bytes, pos, "fmt ") {
+            if chunk_len < 16 { fail err("WAV", "truncated fmt chunk") }
+            fmt_tag = read_u16_le(bytes, body)
+            channels = read_u16_le(bytes, body + 2)
+            rate = read_u32_le(bytes, body + 4)
+            bits = read_u16_le(bytes, body + 14)
+            if fmt_tag == 0xfffeu16 && chunk_len >= 40 {
+                // WAVE_FORMAT_EXTENSIBLE: subformat first 2 bytes at offset 24
+                fmt_tag = read_u16_le(bytes, body + 24)
+            }
+            have_fmt = true
+        } else if eq_tag(bytes, pos, "data") {
+            data_off = body
+            data_len = chunk_len
+            have_data = true
+            break
+        }
+        let step = sz + (sz & 1u64)
+        if body + step <= pos { break }
+        pos = body + step
+    }
+
+    if !have_fmt || !have_data || channels == 0 || rate == 0 {
+        fail err("WAV", "missing fmt or data chunk in WAV")
+    }
+    let bytes_per_sample = (bits / 8).to_u64()
+    if bytes_per_sample == 0 { fail err("WAV", "invalid bit depth $bits") }
+    let frame_bytes = bytes_per_sample * channels.to_u64()
+    let frames = data_len / frame_bytes
+    let left: Vec<f32> = Vec.with_capacity(frames)
+    let right: Vec<f32> = Vec.with_capacity(frames)
+
+    for i in 0..frames {
+        let base = data_off + i * frame_bytes
+        let s0 = decode_sample(bytes, base, fmt_tag, bits)?
+        let s1 = if channels >= 2 {
+            decode_sample(bytes, base + bytes_per_sample, fmt_tag, bits)?
+        } else {
+            s0
+        }
+        left.push(s0)
+        right.push(s1)
+    }
+    Audio { rate, left: move left, right: move right }
+}
+
+fn decode_sample(d: [u8], off: u64, fmt_tag: u16, bits: u16) -> f32 fails { MudError } {
+    if fmt_tag == 3u16 && bits == 32u16 {
+        let raw = read_u32_le(d, off)
+        std.f32.from_bits(raw)
+    } else if fmt_tag == 1u16 && bits == 16u16 {
+        let v = read_u16_le(d, off).to_i16()
+        v.to_f32() / 32768.0f32
+    } else if fmt_tag == 1u16 && bits == 24u16 {
+        let raw = d[off].to_u32() | (d[off + 1].to_u32() << 8) | (d[off + 2].to_u32() << 16)
+        let signed = if (raw & 0x800000u32) != 0u32 {
+            (raw | 0xff000000u32).to_i32()
+        } else {
+            raw.to_i32()
+        }
+        signed.to_f32() / 8388608.0f32
+    } else if fmt_tag == 1u16 && bits == 32u16 {
+        let v = read_u32_le(d, off).to_i32()
+        (v.to_f64() / 2147483648.0).to_f32()
+    } else if fmt_tag == 1u16 && bits == 8u16 {
+        (d[off].to_f32() - 128.0f32) / 128.0f32
+    } else {
+        fail err("WAV", "unsupported WAV format tag=$fmt_tag bits=$bits")
+    }
+}
+
+pub fn read_wav(path: str) -> Audio needs { std.sys.Fs } fails { MudError } {
+    let bytes = try { std.sys.Fs.read(path)? } catch {
+        std.sys.IoError { .. } => fail err("IO", "failed to read WAV file '$path'")
+    }
+    decode_wav(bytes)?
+}
+
+pub fn write_wav(path: str, a: Audio) needs { std.sys.Fs } fails { MudError } {
+    ensure_parent_dir(path)?
+    let bytes = encode_wav_f32(a)
+    try { std.sys.Fs.write(path, bytes)? } catch {
+        std.sys.IoError { .. } => fail err("IO", "failed to write WAV file '$path'")
+    }
+}
+
+pub fn write_wav_pcm16(path: str, a: Audio) needs { std.sys.Fs } fails { MudError } {
+    ensure_parent_dir(path)?
+    let bytes = encode_wav_pcm16(a)
+    try { std.sys.Fs.write(path, bytes)? } catch {
+        std.sys.IoError { .. } => fail err("IO", "failed to write PCM16 WAV '$path'")
+    }
+}
+
+pub fn ensure_parent_dir(path: str) needs { std.sys.Fs } fails { MudError } {
+    let parent = try { std.path.parent(path)? } catch { NotFound => return }
+    if parent.is_empty() || parent == "." { return }
+    try { std.sys.Fs.make_dir_all(parent)? } catch {
+        std.sys.IoError { .. } => fail err("IO", "failed to create directory '$parent'")
+    }
+}
+
+pub fn write_bytes(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { MudError } {
+    ensure_parent_dir(path)?
+    try { std.sys.Fs.write(path, bytes)? } catch {
+        std.sys.IoError { .. } => fail err("IO", "failed to write '$path'")
+    }
+}
+
+pub fn write_text_file(path: str, text: str) needs { std.sys.Fs } fails { MudError } {
+    ensure_parent_dir(path)?
+    try { std.sys.write_text(path, text)? } catch {
+        std.sys.IoError { .. } => fail err("IO", "failed to write '$path'")
+    }
+}

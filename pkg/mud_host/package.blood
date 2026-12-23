@@ -1,0 +1,9 @@
+Package {
+    name: "mud_host"
+    deps: [
+        Dep { name: "mud_core" }
+        Dep { name: "mud_compiler" }
+        Dep { name: "mud_runtime", allow_ffi: true }
+        Dep { name: "mud_view" }
+    ]
+}

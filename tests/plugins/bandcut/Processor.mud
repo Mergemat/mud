@@ -1,26 +1,29 @@
 // A local peak on either side opens the same cut in both channels.
-fn linked(k: Float) -> Float {
-    return max(binMag(k), otherBinMag(k));
+fn linked(bin, k) {
+    max(bin.mag_at(k), bin.other_mag_at(k))
 }
 
-fn gate(level: Float, threshold: Float) -> Float {
-    return clamp((level - threshold) / threshold, 0, 1);
+fn gate(level, threshold) {
+    clamp((level - threshold) / threshold, 0, 1)
 }
 
-state reduction = 0;
-spectral 2048 {
-    let threshold = lerp(0.009, 0.001, sensitivity);
+state reduction = 0
+
+@spectral(fft: 2048, overlap: 4)
+fn process(bin, ctx) {
+    let threshold = lerp(0.009, 0.001, sensitivity)
     // Hold the cut across the whole lobe as a tone moves between bins.
-    let center = max(linked(bin), max(linked(bin - 1), linked(bin + 1)));
-    let inner = max(linked(bin - 2), linked(bin + 2));
-    let outer = max(linked(bin - 3), linked(bin + 3));
-    let shoulders = max(gate(inner, threshold) * 0.75, gate(outer, threshold) * 0.25);
-    let target = max(gate(center, threshold), shoulders);
-    let rise = 1 - exp(-(hop / 8ms));
-    let fall = 1 - exp(-(hop / release));
-    reduction = lerp(reduction, target, select(target > reduction, rise, fall));
+    let center = max(linked(bin, bin.index), max(linked(bin, bin.index - 1), linked(bin, bin.index + 1)))
+    let inner = max(linked(bin, bin.index - 2), linked(bin, bin.index + 2))
+    let outer = max(linked(bin, bin.index - 3), linked(bin, bin.index + 3))
+    let shoulders = max(gate(inner, threshold) * 0.75, gate(outer, threshold) * 0.25)
+    let target = max(gate(center, threshold), shoulders)
+    let rise = 1 - exp(-(ctx.hop / 8ms))
+    let fall = 1 - exp(-(ctx.hop / release))
+    let coeff = if target > reduction { rise } else { fall }
+    reduction = lerp(reduction, target, coeff)
 
-    let distance = abs(frequency - focus) / focus;
-    let band = clamp(2 - 5 * distance / span, 0, 1);
-    mask = lerp(1, gain(-depth * reduction * band), mix);
+    let distance = abs(bin.freq - focus) / focus
+    let band = clamp(2 - 5 * distance / span, 0, 1)
+    lerp(1, gain(-depth * reduction * band), mix)
 }

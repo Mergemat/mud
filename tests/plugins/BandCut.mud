@@ -1,6 +1,5 @@
 // Stereo gate fixture for host, web, automation and spectrum checks.
-plugin BandCut "Wbct" {
-    include "bandcut/Model.mud";
-    include "bandcut/Processor.mud";
-    view "bandcut/View.html";
-}
+plugin BandCut { code: "Wbct", view: "bandcut/View.html" }
+
+use "bandcut/Model.mud"
+use "bandcut/Processor.mud"

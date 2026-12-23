@@ -1,0 +1,7 @@
+Package {
+    name: "mud_lsp"
+    deps: [
+        Dep { name: "mud_core" }
+        Dep { name: "mud_compiler" }
+    ]
+}

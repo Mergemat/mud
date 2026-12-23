@@ -1,0 +1,138 @@
+namespace mud_core
+
+// Reusable zero-allocation radix-2 Cooley-Tukey FFT plan.
+pub struct FftPlan {
+    pub n: u64
+    pub bitrev: Vec<u64>
+    pub cos_tab: Vec<f64>
+    pub sin_tab: Vec<f64>
+}
+
+pub fn is_power_of_two(n: u64) -> bool {
+    n >= 1 && (n & (n - 1)) == 0
+}
+
+pub fn FftPlan.new(n: u64) -> FftPlan fails { MudError } {
+    if !is_power_of_two(n) || n < 2 {
+        fail err("FFT", "FFT size must be a power of two >= 2, got $n")
+    }
+    let bits: u64 = 0
+    let tmp = n
+    while tmp > 1 {
+        bits += 1
+        tmp = tmp >> 1
+    }
+    let bitrev: Vec<u64> = Vec.with_capacity(n)
+    for i in 0..n {
+        let rev: u64 = 0
+        let x = i
+        for _ in 0..bits {
+            rev = (rev << 1) | (x & 1u64)
+            x = x >> 1
+        }
+        bitrev.push(rev)
+    }
+    let half = n / 2
+    let cos_tab: Vec<f64> = Vec.with_capacity(half)
+    let sin_tab: Vec<f64> = Vec.with_capacity(half)
+    let inv_n = -std.f64.TAU / n.to_f64()
+    for k in 0..half {
+        let ang = inv_n * k.to_f64()
+        let sc = std.f64.sin_cos(ang)
+        sin_tab.push(sc.0)
+        cos_tab.push(sc.1)
+    }
+    FftPlan { n, bitrev: move bitrev, cos_tab: move cos_tab, sin_tab: move sin_tab }
+}
+
+pub fn FftPlan.transform(plan: FftPlan, mut re: [f64], mut im: [f64], inverse: bool) {
+    let n = plan.n
+    // Bit-reversal permutation
+    for i in 0..n {
+        let j = plan.bitrev[i]
+        if i < j {
+            let tr = re[i]
+            re[i] = re[j]
+            re[j] = tr
+            let ti = im[i]
+            im[i] = im[j]
+            im[j] = ti
+        }
+    }
+    let sign = if inverse { -1.0 } else { 1.0 }
+    let len: u64 = 2
+    while len <= n {
+        let half = len / 2
+        let stride = n / len
+        let base: u64 = 0
+        while base < n {
+            for j in 0..half {
+                let tw = j * stride
+                let wr = plan.cos_tab[tw]
+                let wi = plan.sin_tab[tw] * sign
+                let u_idx = base + j
+                let v_idx = u_idx + half
+                let vr = re[v_idx]
+                let vi = im[v_idx]
+                let tr = wr * vr - wi * vi
+                let ti = wr * vi + wi * vr
+                re[v_idx] = re[u_idx] - tr
+                im[v_idx] = im[u_idx] - ti
+                re[u_idx] = re[u_idx] + tr
+                im[u_idx] = im[u_idx] + ti
+            }
+            base += len
+        }
+        len = len << 1
+    }
+    if inverse {
+        let inv = 1.0 / n.to_f64()
+        for i in 0..n {
+            re[i] = re[i] * inv
+            im[i] = im[i] * inv
+        }
+    }
+}
+
+pub fn hann_window(n: u64) -> Vec<f64> {
+    let w: Vec<f64> = Vec.with_capacity(n)
+    if n <= 1 {
+        for _ in 0..n { w.push(1.0) }
+        return w
+    }
+    let scale = std.f64.TAU / n.to_f64()
+    for i in 0..n {
+        w.push(0.5 * (1.0 - std.f64.cos(scale * i.to_f64())))
+    }
+    w
+}
+
+pub fn mud_analysis_window(n: u64) -> Vec<f64> {
+    let w: Vec<f64> = Vec.with_capacity(n)
+    let sum = 0.0
+    for i in 0..n {
+        let x = std.f64.PI * (i.to_f64() + 0.5) / n.to_f64()
+        let v = std.f64.pow(std.f64.sin(x), 1.25) * (1.0 + 0.14 * std.f64.cos(2.0 * x))
+        w.push(v)
+        sum += v
+    }
+    let scale = if sum > 0.0 { (0.5 * n.to_f64()) / sum } else { 1.0 }
+    for i in 0..n { w[i] = w[i] * scale }
+    w
+}
+
+pub fn mud_synthesis_window(n: u64) -> Vec<f64> {
+    // Tapers the newest 7/16 of the transform
+    let w: Vec<f64> = Vec.with_capacity(n)
+    let start = (n * 9) / 16
+    let span = n - start
+    for i in 0..n {
+        if i < start {
+            w.push(0.0)
+        } else {
+            let x = std.f64.PI * ((i - start).to_f64() + 0.5) / span.to_f64()
+            w.push(std.f64.sin(x) * std.f64.sin(x))
+        }
+    }
+    w
+}

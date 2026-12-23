@@ -1,0 +1,243 @@
+namespace mud_compiler
+
+@derive(Copy, Eq)
+pub enum MudType {
+    Float,
+    Hz,
+    Ms,
+    Db,
+    Bool,
+}
+
+pub fn MudType.label(t: MudType) -> str {
+    match t {
+        .Float => "Float",
+        .Hz => "Hz",
+        .Ms => "ms",
+        .Db => "dB",
+        .Bool => "Bool",
+    }
+}
+
+pub fn parse_mud_type(s: str) -> Option<MudType> {
+    if s == "Float" || s == "Signal" || s == "Mask" { .Some(.Float) }
+    else if s == "Hz" { .Some(.Hz) }
+    else if s == "ms" { .Some(.Ms) }
+    else if s == "dB" || s == "Bell" { .Some(.Db) }
+    else if s == "Bool" { .Some(.Bool) }
+    else { .None }
+}
+
+pub struct Choice {
+    pub label: str
+    pub value: f32
+}
+
+pub struct Param {
+    pub id: str
+    pub label: Option<str>
+    pub ty: MudType
+    pub default_val: f32
+    pub min_val: f32
+    pub max_val: f32
+    pub smooth_ms: f32
+    pub logarithmic: bool = false
+    pub step: f32 = 0.0f32
+    pub version: u32 = 1u32
+    pub choices: Vec<Choice>
+    pub file: str = ""
+    pub line: u64 = 1
+    pub column: u64 = 1
+}
+
+pub struct NameSpan {
+    pub text: str
+    pub file: str
+    pub span: mud_core.Span
+}
+
+@derive(Copy)
+pub struct LiteralVal {
+    pub value: f64
+    pub ty: MudType
+}
+
+pub enum OfflineSpec {
+    None,
+    Fixed(u64),
+    Param(NameSpan),
+}
+
+pub enum SettingSpec {
+    Fixed(u64),
+    Select { param: NameSpan, offline: OfflineSpec },
+}
+
+pub struct WindowSpec {
+    pub size: SettingSpec
+    pub overlap: SettingSpec
+    pub spread: bool
+}
+
+pub enum StateInit {
+    Scalar(LiteralVal),
+    Delay(f32),
+    Phasor,
+    Model(str),
+    Impulse(str),
+}
+
+pub struct StateDecl {
+    pub name: NameSpan
+    pub init: StateInit
+}
+
+pub enum ExprKind {
+    Lit(LiteralVal),
+    StrLit(str),
+    Var(str),
+    Unary { op: str, inner: Box<Expr> },
+    Binary { op: str, lhs: Box<Expr>, rhs: Box<Expr> },
+    Call { callee: str, args: Vec<Expr> },
+    Field { recv: Box<Expr>, name: str },
+    Method { recv: Box<Expr>, name: str, args: Vec<Expr> },
+    IfExpr { cond: Box<Expr>, then_stmts: Vec<Stmt>, else_stmts: Vec<Stmt> },
+    Tuple2 { left: Box<Expr>, right: Box<Expr> },
+}
+
+pub struct Expr {
+    pub file: str
+    pub span: mud_core.Span
+    pub kind: ExprKind
+}
+
+pub enum StmtKind {
+    State(StateDecl),
+    LetBind { name: NameSpan, ann: Option<MudType>, expr: Expr },
+    Assign { name: NameSpan, expr: Expr },
+    Return(Expr),
+    ExprStmt(Expr),
+    TailExpr(Expr),
+}
+
+pub struct Stmt {
+    pub file: str
+    pub span: mud_core.Span
+    pub kind: StmtKind
+}
+
+pub struct FnParam {
+    pub name: NameSpan
+    pub ty_name: Option<str>
+}
+
+pub struct FnDecl {
+    pub name: NameSpan
+    pub params: Vec<FnParam>
+    pub ret_ty: Option<str>
+    pub spectral: Option<WindowSpec>
+    pub body: Vec<Stmt>
+}
+
+pub struct PluginAst {
+    pub name: NameSpan
+    pub code: NameSpan
+    pub entry_file: str
+    pub params: Vec<Param>
+    pub states: Vec<StateDecl>
+    pub functions: Vec<FnDecl>
+    pub scripts: Vec<str>
+    pub view: Option<str>
+    pub tail_seconds: f64
+    pub declared_latency: Option<u64>
+    pub oversample: Option<SettingSpec>
+    pub sources: Map<str, str>
+}
+
+// --- Neural model IR (validated from JSON) ---
+
+pub enum ModelLayer {
+    Linear { rows: u64, cols: u64, weight: Vec<f32>, bias: Vec<f32> },
+    Gru { hidden: u64, inputs: u64, weight_ih: Vec<f32>, weight_hh: Vec<f32>, bias_ih: Vec<f32>, bias_hh: Vec<f32> },
+    Lstm { hidden: u64, inputs: u64, weight_ih: Vec<f32>, weight_hh: Vec<f32>, bias_ih: Vec<f32>, bias_hh: Vec<f32> },
+    Tanh,
+    Relu,
+    Sigmoid,
+}
+
+pub struct ModelData {
+    pub name: str
+    pub path: str
+    pub hash: str
+    pub inputs: u64
+    pub state_len: u64
+    pub layers: Vec<ModelLayer>
+}
+
+pub struct ImpulseData {
+    pub name: str
+    pub path: str
+    pub rate: u32
+    pub left: Vec<f32>
+    pub right: Vec<f32>
+}
+
+// --- Checked & lowered IR ---
+
+@derive(Copy, Eq)
+pub enum SpectralOutKind {
+    Mask,
+    Complex,
+    Bells,
+}
+
+pub struct StageInfo {
+    pub name: str
+    pub fft_size: u64
+    pub overlap: u64
+    pub hop_samples: u64
+    pub output: SpectralOutKind
+    pub fft_param: Option<str>
+    pub overlap_param: Option<str>
+    pub latency_samples: u64
+    pub spread: bool
+}
+
+pub struct SymbolInfo {
+    pub name: str
+    pub kind: str
+    pub ty: str
+    pub file: str
+    pub line: u64
+}
+
+pub struct Compiled {
+    pub name: str
+    pub code: str
+    pub entry_file: str
+    pub params: Vec<Param>
+    pub observations: Vec<str>
+    pub stems: Vec<str>
+    pub sidechains: u64
+    pub midi: bool
+    pub midi_output: bool
+    pub reads_other: bool
+    pub sample: bool
+    pub oversample: u64
+    pub oversample_param: Option<str>
+    pub oversample_offline: Option<u64>
+    pub oversample_offline_param: Option<str>
+    pub fft_size: u64
+    pub spectral_stages: Vec<StageInfo>
+    pub tail_seconds: f64
+    pub latency_samples: u64
+    pub fixed_latency: u64
+    pub spectral_latency: u64
+    pub view: Option<str>
+    pub scripts: Vec<str>
+    pub analysis: Vec<(str, str, str)>
+    pub symbols: Vec<SymbolInfo>
+    pub kernel_blood: str
+    pub kernel_hash: str
+    pub plugin_hpp: str
+}
