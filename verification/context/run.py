@@ -21,41 +21,41 @@ ENC = tiktoken.get_encoding("o200k_base")
 CASES = {
     "help": "--help",
     "view.new": "new View.html",
-    "find.fields": "find fields",
-    "find.syntax": "find syntax",
-    "find.dsp": "find dsp",
-    "find.ui": "find ui",
-    "find.api": "find api",
-    "find.interactions": "find interactions",
-    "find.outside": "find outside_db",
-    "find.mono": "find mono",
-    "find.player": "find transport",
-    "find.export": "find export",
-    "find.timeline": "find timeline",
-    "find.layouts": "find layouts",
-    "find.tail": "find tail",
-    "find.snapshot": "find snapshot",
-    "find.validate": "find validate",
-    "find.bench": "find bench",
+    "find.fields": "search fields",
+    "find.syntax": "search syntax",
+    "find.dsp": "search dsp",
+    "find.ui": "search ui",
+    "find.api": "search api",
+    "find.interactions": "search interactions",
+    "find.outside": "search outside_db",
+    "find.mono": "search mono",
+    "find.player": "search transport",
+    "find.export": "search export",
+    "find.timeline": "search timeline",
+    "find.layouts": "search layouts",
+    "find.tail": "search tail",
+    "find.snapshot": "search snapshot",
+    "find.validate": "search validate",
+    "find.bench": "search bench",
     "editor.types": "ui Parallax.mud --out MUD.d.ts",
     "editor.html": "ui Parallax.mud --out static.html",
-    "find.drag": "find gestures",
-    "find.controls": "find controls",
-    "find.player_state": "find player-state",
-    "find.codes": "find codes",
+    "find.drag": "search gestures",
+    "find.controls": "search controls",
+    "find.player_state": "search player-state",
+    "find.codes": "search codes",
     "transport.new": "new Strip.html --transport",
-    "fields.phase": "find spectrum phase",
-    "fields.gain": "find probe gain",
-    "fields.gain_json": "find probe gain --json --fields matches.path",
-    "fields.loudness": "find analyze lufs",
-    "fields.compare": "find compare bands.gain_db",
-    "find.assertions": "find assertions",
-    "find.meter": "find meter",
-    "find.onSpectrum": "find MUD.onSpectrum",
-    "find.delay": "find delay",
-    "find.spectrum": "find spectrum",
-    "find.spectrogram": "find spectrogram",
-    "find.test": "find test",
+    "fields.phase": "search analyze spectrum phase",
+    "fields.gain": "search analyze probe gain",
+    "fields.gain_json": "search analyze probe gain --json --fields matches.path",
+    "fields.loudness": "search analyze lufs",
+    "fields.compare": "search analyze compare bands.gain_db",
+    "find.assertions": "search assertions",
+    "find.meter": "search meter",
+    "find.onSpectrum": "search MUD.onSpectrum",
+    "find.delay": "search delay",
+    "find.spectrum": "search spectrum",
+    "find.spectrogram": "search spectrogram",
+    "find.test": "search test",
     "small.check": "check Trim.mud",
     "bad.check": "check Invalid.mud",
     "small.symbol": "inspect Trim.mud trim",
@@ -75,26 +75,24 @@ CASES = {
     "levels.cap": "analyze demo.wav --full --budget 2200",
     "levels.json.cap": "analyze demo.wav --json --full --budget 2200",
     "levels.three": "analyze demo.wav --fields lufs,true_peak_dbtp,rms_dbfs",
-    "spectrum": "spectrum demo.wav --channel stereo",
-    "spectrum.json": "spectrum demo.wav --channel stereo --json",
-    "spectrum.tone": "spectrum demo.wav --channel stereo --hz 3000",
-    "spectrum.points": "spectrum demo.wav --channel stereo --hz 200,1000,6000,16000 --json --fields points.hz,points.dbfs",
-    "spectrum.full": "spectrum demo.wav --channel stereo --json --full",
-    "spectrogram": "spectrogram demo.wav",
-    "spectrogram.json": "spectrogram demo.wav --json",
-    "spectrogram.grid": "spectrogram demo.wav --page 80,10,3,8 --json --fields dbfs,selection",
-    "spectrogram.time": "spectrogram demo.wav --at 0.3,0.5 --hz 440,8200 --json --fields points.time_s,points.hz,points.dbfs",
-    "spectrogram.sparse": "spectrogram demo.wav --json --fields dbfs.80.10,dbfs.82.17",
-    "spectrogram.saved": "spectrogram demo.wav --save time.json --json --fields summary.loudest.time_s",
+    "spectrum": "analyze spectrum demo.wav --channel stereo",
+    "spectrum.json": "analyze spectrum demo.wav --channel stereo --json",
+    "spectrum.tone": "analyze spectrum demo.wav --channel stereo --hz 3000",
+    "spectrum.points": "analyze spectrum demo.wav --channel stereo --hz 200,1000,6000,16000 --json --fields points.hz,points.dbfs",
+    "spectrum.full": "analyze spectrum demo.wav --channel stereo --json --full",
+    "spectrogram": "analyze spectrogram demo.wav",
+    "spectrogram.json": "analyze spectrogram demo.wav --json",
+    "spectrogram.grid": "analyze spectrogram demo.wav --page 80,10,3,8 --json --fields dbfs,selection",
+    "spectrogram.time": "analyze spectrogram demo.wav --at 0.3,0.5 --hz 440,8200 --json --fields points.time_s,points.hz,points.dbfs",
+    "spectrogram.sparse": "analyze spectrogram demo.wav --json --fields dbfs.80.10,dbfs.82.17",
+    "spectrogram.saved": "analyze spectrogram demo.wav --save time.json --json --fields summary.loudest.time_s",
     "test": "test Trim.mud",
     "test.named": 'test Parallax.mud --case "dry path retains the input impulse"',
     "test.window": 'test Sideways.mud --case "Collapse to mono after the width ramp" --json --fields cases.0.windows.1.values.side_peak',
     "test.stress": "test Trim.mud --json --fields stress.case,stress.frame,stress.peak_dbfs",
     "test.replay": "test Trim.mud --replay 48000/31 --json --fields stress_peak",
-    "probe": "probe Trim.mud --hz 220,880,4000 --db -18",
+    "probe": "analyze probe Trim.mud --hz 220,880,4000 --db -18",
 }
-SHIP_KEYS = {"help", "skill", "skill.syntax", "tiny.symbols.twice", "tiny.symbols.twice.json",
-             "tiny.inspect", "tiny.inspect.json"}
 
 
 def count(body):
@@ -135,7 +133,7 @@ def main(mud):
         shutil.copyfile(ROOT / "tests/plugins/Parallax.test.json", tmp / "Parallax.test.json")
         shutil.copytree(ROOT / "tests/plugins/parallax", tmp / "parallax")
         (tmp / "Invalid.mud").write_text('plugin Invalid "Winv" { process { output = input + 440Hz; } }\n')
-        subprocess.run([mud, "-q", "generate", "demo", "--seconds", "10", "--rate", "48000", "--out", "demo.wav"],
+        subprocess.run([mud, "-q", "render", "generate", "demo", "--seconds", "10", "--rate", "48000", "--out", "demo.wav"],
                        check=True, cwd=tmp)
         rows = {key: contents(mud, args, tmp) for key, args in CASES.items()}
         view_source = count((tmp / "View.html").read_bytes())
@@ -150,10 +148,6 @@ def main(mud):
         # The multi-megabyte matrix stays on disk. Its size is included
         # separately and it is never counted as tool text.
     defaults = [r for r in rows.values() if "--full" not in r["args"] or "--budget" in r["args"]]
-    ship = json.loads((ROOT / "reports/ship.json").read_text())
-    other = {row["id"]: dict(bytes=row["stdout_bytes"], command=row["command"])
-             for row in ship["commands"] if row["id"] in SHIP_KEYS}
-    assert set(other) == SHIP_KEYS
     return dict(schema="mud.context.v1", platform=platform.system(), machine=platform.machine(),
                 compiler_sha256=hashlib.sha256(mud.read_bytes()).hexdigest(),
                 tiktoken=version("tiktoken"), encoding=ENC.name,
@@ -162,8 +156,8 @@ def main(mud):
                 cases=rows, summary_cases=len(defaults), maximum_bytes=max(r["bytes"] for r in defaults),
                 median_tokens=statistics.median(r["tokens"] for r in defaults),
                 spectrogram={"on_disk_bytes": saved_bytes, "cells": 1875*513},
-                editable_view=view_source, project_types=types, editor_html=preview, ship_stdout=other,
-                guide={p.name: count(p.read_bytes()) for p in sorted((ROOT / "skills" / "mud").glob("*.md"))})
+                editable_view=view_source, project_types=types, editor_html=preview,
+                guide={p.name: count(p.read_bytes()) for p in sorted((ROOT / "skills" / "mud").rglob("*.md"))})
 
 
 if __name__ == "__main__":

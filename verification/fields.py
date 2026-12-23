@@ -20,20 +20,20 @@ INDEX = ROOT / "src/result_fields.tsv"
 # Run in a new working directory with the checked-in examples. A suffix is
 # one way to obtain a field, not a claim that this is its only prerequisite.
 CASES = [
-    ("guide start", ""),
+    ("guide", ""),
     ("lang", ""),
-    ("lang search filter", "search"),
-    ("lang describe lowpass", "describe"),
-    ("lang complete Trim.mud --at 1:1", "complete"),
-    ("examples", ""),
-    ("examples run linked-mask --bench", "run --bench"),
+    ("lang search filter", ""),
+    ("lang describe lowpass", ""),
+    ("lang list", ""),
+    ("lang complete Trim.mud --at 1:1", ""),
     ("explain BandCut.mud", ""),
     ("try Trim.mud --expr tanh(input) --compare --bench", "--compare --bench"),
     ("commands --category audio", ""),
     ("search loudness", ""),
     ("describe bench", ""),
     ("describe --errors", "--errors"),
-    ("find spectral peaks", ""),
+    ("search --docs callback timing", "--docs"),
+    ("search analyze spectrum phase", "COMMAND FIELD"),
     ("doctor", ""),
     ("init Glow", ""),
     ("init Glow", ""),  # Exercise kept[] on a second invocation.
@@ -42,6 +42,8 @@ CASES = [
     ("new View.html", "View.html"),
     ("new Strip.html --transport", "--transport"),
     ("check Trim.mud", ""),
+    ("check Checks.mud", "Checks.mud"),
+    ("analyze Checks.mud", "Checks.mud (replace NAME with your report name)"),
     ("check BandCut.mud", "spectral"),
     ("check Drive.mud", ""),
     ("check Trim.mud Filter.mud", "multiple"),
@@ -63,63 +65,70 @@ CASES = [
     ("edit Filter.mud residual --expr 'input - y'", ""),
     ("ui Filter.mud --out View.d.ts", ".d.ts"),
     ("ui Filter.mud --out Tile.html", ".html"),
-    ("emit Filter.mud --out sdk", ""),
-    ("generate demo --seconds 3.5 --out demo.wav", ""),
-    ("generate sine --freq 997 --seconds 1 --out sine.wav", ""),
+    ("render generate demo --seconds 3.5 --out demo.wav", ""),
+    ("render generate sine --freq 997 --seconds 1 --out sine.wav", ""),
     ("render Filter.mud --input demo.wav --out wet.wav", ""),
     ("render Drive.mud --input demo.wav --offline --out bounce.wav", "--offline"),
     ("analyze demo.wav", ""),
+    ("analyze demo.wav --window 0..0.1,0.2..0.3", "--window 0..0.1,0.2..0.3"),
     ("analyze demo.wav --at 0.2,0.8 --plot levels.svg", "--at"),
+    ("analyze sine.wav --channel left", "--channel"),
+    ("analyze sine.wav --freq 997", "--freq"),
+    ("analyze wet.wav --against demo.wav", "--against"),
+    ("analyze sine.wav --bands 800..1200", "--bands"),
+    ("analyze sine.wav --freq 997 --bands 800..1200", "--freq --bands"),
+    ("analyze wet.wav --against demo.wav --bands 300..700,700..2000", "--against --bands"),
+    ("analyze wet.wav --against demo.wav --expr 'abs(input-sidechain)'", "--expr --against"),
     ("render Filter.mud --input demo.wav --align --out trim.wav --tail 0.2 --trim-tail -90", "--tail --trim-tail"),
     ("render MIDI.mud --at 0:@note60=100 --seconds 0.1 --midi-out notes.mid --out notes.wav", "--midi-out"),
-    ("spectrum demo.wav --fft 1024", ""),
-    ("spectrum demo.wav --fft 1024 --hz 440,3000", "--hz"),
-    ("spectrum demo.wav --fft 1024 --against wet.wav", "--against"),
-    ("spectrum demo.wav --fft 1024 --hz 440,3000 --against wet.wav", "--against --hz"),
-    ("spectrum demo.wav --fft 1024 --channel stereo", "--channel stereo"),
-    ("spectrum demo.wav --fft 1024 --hz 440,3000 --channel stereo", "--channel stereo --hz"),
-    ("spectrum demo.wav --fft 1024 --channel stereo --against wet.wav", "--channel stereo --against"),
-    ("spectrum demo.wav --fft 1024 --hz 440,3000 --channel stereo --against wet.wav", "--channel stereo --against --hz"),
-    ("spectrogram demo.wav --fft 512", ""),
-    ("spectrogram demo.wav --fft 512 --at 0.2,0.7 --hz 440,8000", "--at --hz"),
-    ("spectrogram demo.wav --fft 512 --page 1,2,3,4", "--page"),
-    ("response Filter.mud --fft 4096", ""),
-    ("response Filter.mud --fft 4096 --hz 220,5000", "--hz"),
-    ("harmonics sine.wav --freq 997", ""),
-    ("focus demo.wav --offset 0.5 --seconds 0.2 --low 1200 --high 6000 --out focus.wav", ""),
-    ("listen demo.wav --offset 0.3 --seconds 0.3 --out clip.wav", ""),
+    ("analyze spectrum demo.wav --fft 1024", ""),
+    ("analyze spectrum demo.wav --fft 1024 --hz 440,3000", "--hz"),
+    ("analyze spectrum demo.wav --fft 1024 --against wet.wav", "--against"),
+    ("analyze spectrum demo.wav --fft 1024 --hz 440,3000 --against wet.wav", "--against --hz"),
+    ("analyze spectrum demo.wav --fft 1024 --channel stereo", "--channel stereo"),
+    ("analyze spectrum demo.wav --fft 1024 --hz 440,3000 --channel stereo", "--channel stereo --hz"),
+    ("analyze spectrum demo.wav --fft 1024 --channel stereo --against wet.wav", "--channel stereo --against"),
+    ("analyze spectrum demo.wav --fft 1024 --hz 440,3000 --channel stereo --against wet.wav", "--channel stereo --against --hz"),
+    ("analyze spectrogram demo.wav --fft 512", ""),
+    ("analyze spectrogram demo.wav --fft 512 --at 0.2,0.7 --hz 440,8000", "--at --hz"),
+    ("analyze spectrogram demo.wav --fft 512 --page 1,2,3,4", "--page"),
+    ("analyze response Filter.mud --fft 4096", ""),
+    ("analyze response Filter.mud --fft 4096 --hz 220,5000", "--hz"),
+    ("analyze harmonics sine.wav --freq 997", ""),
+    ("render focus demo.wav --offset 0.5 --seconds 0.2 --low 1200 --high 6000 --out focus.wav", ""),
+    ("render listen demo.wav --offset 0.3 --seconds 0.3 --out clip.wav", ""),
     ("render Parallax.mud --signal impulse --seconds 2 --out echo.wav", ""),
-    ("decay echo.wav", ""),
-    ("decay echo.wav --rt60", "--rt60"),
+    ("analyze decay echo.wav", ""),
+    ("analyze decay echo.wav --rt60", "--rt60"),
     ("analyze demo.wav --window 0.1..1", "--window"),
-    ("spectrum demo.wav --window 0.1..1", "--window"),
-    ("spectrogram demo.wav --window 0.1..1", "--window"),
-    ("harmonics sine.wav --freq 997 --window 0.1..0.9", "--window"),
-    ("decay demo.wav --window 0.1..1", "--window"),
-    ("decay echo.wav --period-ms 275 --start-ms 260", "--period-ms"),
-    ("compare demo.wav wet.wav", ""),
-    ("compare wet.wav demo.wav", ""),
-    ("compare demo.wav wet.wav --hz 440,8000", "--hz"),
-    ("compare demo.wav wet.wav --bands 100..500,3000..8000", "--bands"),
-    ("compare demo.wav wet.wav --window 0.1..0.4,0.6..0.9", "--window"),
-    ("compare demo.wav wet.wav --window 0.1..0.4 --bands 300..500,1000..2000", "--window --bands"),
-    ("compare demo.wav wet.wav --match m.wav", "--match"),
-    ("compare demo.wav wet.wav --difference d.wav", "--difference"),
+    ("analyze spectrum demo.wav --window 0.1..1", "--window"),
+    ("analyze spectrogram demo.wav --window 0.1..1", "--window"),
+    ("analyze harmonics sine.wav --freq 997 --window 0.1..0.9", "--window"),
+    ("analyze decay demo.wav --window 0.1..1", "--window"),
+    ("analyze decay echo.wav --period-ms 275 --start-ms 260", "--period-ms"),
+    ("analyze compare demo.wav wet.wav", ""),
+    ("analyze compare wet.wav demo.wav", ""),
+    ("analyze compare demo.wav wet.wav --hz 440,8000", "--hz"),
+    ("analyze compare demo.wav wet.wav --bands 100..500,3000..8000", "--bands"),
+    ("analyze compare demo.wav wet.wav --window 0.1..0.4,0.6..0.9", "--window"),
+    ("analyze compare demo.wav wet.wav --window 0.1..0.4 --bands 300..500,1000..2000", "--window --bands"),
+    ("analyze compare demo.wav wet.wav --match m.wav", "--match"),
+    ("analyze compare demo.wav wet.wav --difference d.wav", "--difference"),
     ("test Trim.mud", ""),
     ("test Trim.mud --replay 48000/31", "--replay"),
     ("test Sideways.mud --case 'Collapse to mono after the width ramp'", "--case"),
-    ("probe Filter.mud --hz 220,5000 --db -9", ""),
-    ("probe Filter.mud --hz 220,5000 --db -9 --vary cutoff=1500,2200", "--vary"),
-    ("probe Filter.mud --hz 220,5000 --together", "--together"),
-    ("probe Filter.mud --hz 220 --rate 48000,96000", "--rate"),
-    ("sweep Filter.mud --vary cutoff=1500,2200 --input demo.wav", ""),
-    ("sweep Filter.mud --vary cutoff=1500,2200 --input demo.wav --clips pairs", "--clips"),
+    ("analyze probe Filter.mud --hz 220,5000 --db -9", ""),
+    ("analyze probe Filter.mud --hz 220,5000 --db -9 --vary cutoff=1500,2200", "--vary"),
+    ("analyze probe Filter.mud --hz 220,5000 --together", "--together"),
+    ("analyze probe Filter.mud --hz 220 --rate 48000,96000", "--rate"),
+    ("analyze sweep Filter.mud --vary cutoff=1500,2200 --input demo.wav", ""),
+    ("analyze sweep Filter.mud --vary cutoff=1500,2200 --input demo.wav --clips pairs", "--clips"),
     ("bench Filter.mud --iterations 512 --block 128 --automate", ""),
     ("bench BandCut.mud --iterations 64 --unpaced", "spectral"),
     ("bench Filter.mud --matrix --iterations 32 --automate", "--matrix"),
     ("bench QualityGrid.mud --iterations 64 --automate --unpaced", "--automate"),
-    ("audition Filter.mud --input demo.wav --out heard", ""),
-    ("audition Drive.mud --input demo.wav --offline --out heard-bounce", "--offline"),
+    ("render audition Filter.mud --input demo.wav --out heard", ""),
+    ("render audition Drive.mud --input demo.wav --offline --out heard-bounce", "--offline"),
     ("snapshot Filter.mud --time 0.7 --no-image", ""),
     ("snapshot Filter.mud --time 0.7 --canvas --no-image", "--canvas"),
     ("snapshot Filter.mud --time 0.7 --out shot.png", "--out"),
@@ -192,8 +201,7 @@ def replay(mud, cwd, args, original):
     # Python walk over the full output. Leave commands with side effects,
     # volatile timers and UI state to their dedicated checks.
     if args[0] not in {"inspect", "check", "symbols", "affected", "references", "graph",
-                        "analyze", "spectrum", "response", "spectrogram", "harmonics",
-                        "compare", "decay", "probe", "sweep"}:
+                        "analyze"}:
         return 0
     if any(name in args for name in ("--match", "--difference", "--clips")):
         return 0
@@ -217,6 +225,10 @@ def catalog(mud, fixtures, exercise=False):
             raise ValueError(f"No result from {command}")
         for key, kind in columns(result):
             hint = "--plot" if key == "plot" else option
+            if command == "analyze spectrogram" and key.split(".")[0] == "edge":
+                hint = "--plot"
+            if command in {"analyze spectrum", "analyze response"} and key.split(".")[0] == "points":
+                hint = option.replace("--hz", "--hz 440,3000")
             if key.endswith((".capture", ".capture_frames")):
                 hint = "--capture"
             if ".choices" in key:
@@ -229,19 +241,24 @@ def catalog(mud, fixtures, exercise=False):
         path = Path(tmp)
         for entry in (ROOT / "tests/plugins").iterdir():
             (path / entry.name).symlink_to(entry)
+        (path / "Checks.mud").write_text("measure { report NAME = list(1,2,3); }")
         (path / "exercise.js").write_text("return MUD.params.length;\n")
         (path / "MIDI.mud").write_text('plugin MIDI "Midi" { process { sendNote(1, 60, midiVelocity(0)); output=input; } }')
         for case, option in CASES:
             args = shlex.split(case)
-            if not option and args[0] in {"spectrum", "spectrogram", "compare", "harmonics", "response",
-                                         "focus", "decay", "probe", "sweep"}:
-                args += ["--plot", args[0] + ".svg"]
+            mode = len(args) > 1 and (
+                (args[0] in {"analyze", "render"} and args[1] in {"spectrum", "spectrogram", "compare", "harmonics", "response",
+                                             "focus", "decay", "probe", "sweep", "generate", "listen", "audition"})
+                or (args[0] == "lang" and args[1] in {"search", "describe", "list", "complete"})
+            )
+            if mode and args[0] != "lang" and not option and args[1] not in {"generate", "listen", "audition"}:
+                args += ["--plot", args[1] + ".svg"]
             cmd = [mud, "--json", "--full", *args]
             proc = subprocess.run(cmd, cwd=path, capture_output=True, timeout=90)
             if proc.returncode:
                 raise RuntimeError(f"{case}: {proc.stderr.decode()[-250:]}")
             result = json.loads(proc.stdout)
-            add(args[0], result, option)
+            add(" ".join(args[:2]) if mode else args[0], result, option)
             if exercise:
                 replayed += replay(mud, path, args, result)
     if exercise:

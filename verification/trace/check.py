@@ -149,7 +149,7 @@ def main():
             except Exception as exc:
                 raise RuntimeError(f'{name}: {exc}') from exc
         if args.out:
-            run('generate', 'demo', '--rate', '48000', '--seconds', '6', '--out', 'demo.wav')
+            run('render', 'generate', 'demo', '--rate', '48000', '--seconds', '6', '--out', 'demo.wav')
             (here/'read.js').write_text("return {...document.querySelector('#reading').dataset}")
             live = run('snapshot', SOURCE, '--input', 'demo.wav', '--time', '5.8',
                        '--history', '5.8', '--script', 'read.js', '--out', args.out.resolve(),

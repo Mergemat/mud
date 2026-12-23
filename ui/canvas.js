@@ -147,7 +147,6 @@ window.MUDCanvas = (n, ctx, target, run, invalidate, reading, signal, uniforms) 
     arc(x,y,r,a,b){ if (painting) path.arc(x,y,Math.abs(r),a,b); },
     text(t,x,y,size) { if(painting) {ctx.font=Math.max(1,Math.min(size,1024))+'px sans-serif';paint('fillText',t,x,y);} },
     value(v,x,y,size) { c.text(v.toFixed(2),x,y,size); },
-    wave:i=>signal().audio?.output[0][c.index(i,4096)]??0,
   };
   let painting=false, depth=0;
   for (const op of ['translate','rotate','scale']) {

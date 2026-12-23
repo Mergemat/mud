@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MUD · Spectrogram</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#e4ecf5;background:#0c141f;font:14px system-ui,sans-serif;font-variant-numeric:tabular-nums;color-scheme:dark}
+main{max-width:1800px;margin:auto;padding:clamp(10px,2vw,30px)}
+header,nav,.levels,figcaption{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,figcaption{justify-content:space-between}
+h1{margin:0;font-size:17px;font-weight:650}
+small,.note,.scale,output,footer{font-size:12px;color:#a5b5c7}
+nav{margin:14px 0 9px;gap:9px 18px}
+fieldset{display:flex;align-items:center;gap:4px;padding:0;margin:0;border:0;min-width:0}
+legend{float:left;margin-right:4px;font-size:12px;color:#b6c5d8}
+input,button{font:inherit;accent-color:#66d9f7}
+button,input[type=number]{height:30px;padding:0 7px;border:1px solid #35475c;background:#142132;border-radius:6px;color:inherit;font-size:13px}
+button{cursor:pointer;min-width:29px;touch-action:manipulation}
+button:hover{background:#223b51}button:disabled{opacity:.45}
+input[type=number]{width:76px;text-align:right;appearance:textfield}
+input::-webkit-inner-spin-button{appearance:none}
+input:invalid{border-color:#ff9379}
+.levels{gap:9px 18px;padding:10px 0;border-block:1px solid #29394a}
+.levels label{display:flex;align-items:center;gap:8px;font-size:12px}
+.levels input[type=range]{margin:0;width:clamp(68px,12vw,200px)}
+.levels input[type=number]{width:52px;height:26px}
+.scale{display:flex;align-items:center;gap:7px;flex:1;min-width:185px}
+#palette{flex:1;height:12px;border-radius:3px;touch-action:none;cursor:ew-resize}
+figure{margin:14px 0}
+figcaption{padding-left:51px;font-weight:600;font-size:14px;gap:4px;overflow-wrap:anywhere}
+figcaption output{color:#9de4ff;font-weight:500}
+canvas{display:block;width:100%;height:clamp(190px,30vw,520px);touch-action:none;cursor:crosshair}
+figure:only-child canvas{height:clamp(290px,48vw,750px)}
+.note{margin:10px 0 0}
+footer{line-height:1.65}code{display:block;color:#b6d9f0;user-select:all;word-break:break-word}
+:focus-visible{outline:2px solid #66d9f7}
+@media(max-width:790px){nav{gap:8px}fieldset{gap:3px}fieldset input[type=number]{width:65px}legend{margin:0}nav button{font-size:12px;padding:0 6px}}
+@media(max-width:675px){fieldset{width:100%}.levels label{width:100%}.levels input[type=range]{flex:1}figcaption{padding-left:0}legend{width:62px}fieldset input[type=number]{width:70px;flex:1}}
+</style>
+<main>
+<header><h1>MUD · Spectrogram</h1><small id="info"></small></header>
+<nav aria-label="Zoom">
+<fieldset><legend>Time (s)</legend><input aria-label="Start seconds" id="t0" type="number" step="any">–<input aria-label="End seconds" id="t1" type="number" step="any">
+<button data-axis="0" data-step="2" aria-label="Zoom out in time">−</button><button data-axis="0" data-step=".5" aria-label="Zoom in on time">+</button></fieldset>
+<fieldset><legend>Band (Hz)</legend><input aria-label="Minimum frequency" id="f0" type="number" step="any">–<input aria-label="Maximum frequency" id="f1" type="number" step="any">
+<button data-axis="1" data-step="2" aria-label="Zoom out in frequency">−</button><button data-axis="1" data-step=".5" aria-label="Zoom in on frequency">+</button></fieldset>
+<button id="undo" disabled>Back</button><button id="reset">Reset</button>
+</nav>
+<div class="levels">
+<label>Floor<input type="range" id="floor"><input type="number" aria-label="Floor dBFS" id="floorValue" step="any"></label>
+<label>Ceiling<input type="range" id="ceiling"><input type="number" aria-label="Ceiling dBFS" id="ceilingValue" step="any"></label>
+<div class="scale"><span id="min"></span><div id="palette" title="Drag to shift the dB range"></div><span id="max"></span> dBFS</div>
+</div>
+<p id="help" class="note">Drag on a plot to zoom. Shift-drag to pan. Drag the color scale to move both levels.</p>
+<div id="graphs"></div>
+<footer>Display settings for a fresh full-resolution plot<code id="flags"></code><span id="note"></span></footer>
+</main>
+<script id="data" type="application/json">/*MAPS*/</script>
+<script>/*VIEWER*/</script>
+</html>

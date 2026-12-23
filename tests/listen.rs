@@ -9,7 +9,14 @@ use std::{
 fn run(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_mud"))
         .current_dir(dir)
-        .args(["listen", "stereo.wav", "--out", "clip.wav", "--json"])
+        .args([
+            "render",
+            "listen",
+            "stereo.wav",
+            "--out",
+            "clip.wav",
+            "--json",
+        ])
         .args(args)
         .output()
         .unwrap()
@@ -64,6 +71,14 @@ fn sample_gain_and_float_headroom() {
     let (v, s) = clip(d, &["--peak", "0.75", "--seconds", "0.25"]);
     assert_eq!(v["gain"], 1.5);
     assert!(s.as_chunks::<2>().0.iter().all(|lr| lr == &[24576, -12288]));
+    for flag in [&["--peak", "-1"][..], &["--peak=-2.5"]] {
+        let (v, samples) = clip(d, &[flag, &["--seconds", "0.25"]].concat());
+        let db = if flag.len() == 2 { -1. } else { -2.5 };
+        let target = 10f64.powf(db / 20.);
+        assert!((v["peak"].as_f64().unwrap() - target).abs() <= 0.5 / 32768.);
+        assert!((v["gain"].as_f64().unwrap() - 2. * target).abs() < 1e-10);
+        assert!((2 * i32::from(samples[1]) + i32::from(samples[0])).abs() <= 1);
+    }
     let (v, s) = clip(d, &["--preview", "--offset", "0.75"]);
     assert_eq!(v["frames"], 12000);
     assert!(v["gain_db"].as_f64().unwrap() < -6.);
@@ -82,6 +97,34 @@ fn sample_gain_and_float_headroom() {
     assert_eq!(v["peak"], 0.);
     assert_eq!(v["gain"], 1.);
     assert!(s.iter().all(|x| *x == 0));
+}
+
+#[test]
+fn previews_keep_the_source_rate_unless_a_rate_is_requested() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    for rate in [44100, 96000] {
+        input(d, rate, |i| {
+            if i == rate as usize / 2 {
+                [0.5, -0.25]
+            } else {
+                [0., 0.]
+            }
+        });
+        for options in [&["--preview"][..], &["--peak", "0.5"]] {
+            let (v, samples) = clip(
+                d,
+                &[options, &["--offset", "0.25", "--seconds", "0.5"]].concat(),
+            );
+            assert_eq!(v["source_rate"], rate);
+            assert_eq!(v["rate"], rate);
+            assert_eq!(v["frames"], rate / 2);
+            let impulse = rate as usize / 4;
+            for (i, pair) in samples.as_chunks::<2>().0.iter().enumerate() {
+                assert_eq!(*pair, if i == impulse { [16384, -8192] } else { [0, 0] });
+            }
+        }
+    }
 }
 
 #[test]

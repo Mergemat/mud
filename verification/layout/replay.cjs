@@ -18,7 +18,7 @@ const probe = ['page.js','replay.js'].map(name =>
   fs.readFileSync(path.join(root, 'ui/runner', name), 'utf8')).join('\n');
 
 function fixtures() {
-  mud('generate', 'demo', '--rate', '48000', '--seconds', '10', '--amp', '0.5', '--out', 'demo.wav');
+  mud('render', 'generate', 'demo', '--rate', '48000', '--seconds', '10', '--amp', '0.5', '--out', 'demo.wav');
   mud('web', path.join(root, 'tests/plugins/Trace.mud'), '--input', 'demo.wav', '--out', 'Trace.html');
 
   // Odd source rate, a long lookahead and a non-default tempo and control.
@@ -28,7 +28,7 @@ function fixtures() {
     '  spectral 8192 spread { mask = trim * bpm / 120; }',
     '}'
   ].join('\n'));
-  mud('generate', 'stereo-noise', '--rate', '191999', '--seconds', '0.055', '--amp', '0.31', '--out', 'dry.wav');
+  mud('render', 'generate', 'stereo-noise', '--rate', '191999', '--seconds', '0.055', '--amp', '0.31', '--out', 'dry.wav');
   const signal = fs.readFileSync(file('dry.wav'));
   assert.equal(signal.toString('ascii', 50, 54), 'data');
   signal.writeFloatLE(1.75, signal.length - 8);

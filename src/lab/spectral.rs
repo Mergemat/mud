@@ -278,22 +278,8 @@ pub fn spectrum(samples: &[f32], rate: u32, fft_size: usize) -> Result<Value> {
     spectrum_impl(samples, None, rate, fft_size, true)
 }
 
-/// Identical measurements without allocating or serializing dense bin arrays.
-pub fn spectrum_summary(samples: &[f32], rate: u32, fft_size: usize) -> Result<Value> {
-    spectrum_impl(samples, None, rate, fft_size, false)
-}
-
 pub fn stereo_spectrum(left: &[f32], right: &[f32], rate: u32, fft_size: usize) -> Result<Value> {
     spectrum_impl(left, Some(right), rate, fft_size, true)
-}
-
-pub fn stereo_spectrum_summary(
-    left: &[f32],
-    right: &[f32],
-    rate: u32,
-    fft_size: usize,
-) -> Result<Value> {
-    spectrum_impl(left, Some(right), rate, fft_size, false)
 }
 
 fn spectrum_impl(
@@ -309,7 +295,19 @@ fn spectrum_impl(
     }
     validate_grid(samples.len(), rate, fft_size, 4_194_304)?;
     check_finite(samples)?;
-    let width = fft_size.min(samples.len());
+    spectrum_from(&mut Channels(samples, right), rate, fft_size, dense)
+}
+
+/// Scan overlapping windows with bounded storage even for a multi-hour WAV.
+pub fn spectrum_from(
+    source: &mut impl WindowSource,
+    rate: u32,
+    fft_size: usize,
+    dense: bool,
+) -> Result<Value> {
+    let len = source.frames();
+    validate_grid(len, rate, fft_size, 4_194_304)?;
+    let width = fft_size.min(len);
     let window = hann(width);
     let coherent_sum = window.iter().sum();
     let mut fft = Transform::new(fft_size);
@@ -319,7 +317,7 @@ fn spectrum_impl(
     } else {
         Vec::new()
     };
-    let tracking = samples.len() > width;
+    let tracking = len > width;
     let mut frame = if tracking {
         vec![0.; powers.len()]
     } else {
@@ -327,13 +325,34 @@ fn spectrum_impl(
     };
     let mut tracks = vec![reports::Track::default(); frame.len()];
     let mut windows = 0usize;
-    let mut spatial = right.map(|r| (r, vec![stereo::Bin::default(); powers.len()]));
+    let mut spatial = None;
+    let mut covered = 0;
+    let mut energy = [0.; 2];
     // Compare raw powers in the loop. Interior amplitudes count both
     // sides of the spectrum, so their raw power threshold is four times lower.
     let threshold = 10f64.powf(stereo::SUPPORT_DBFS / 10.) * coherent_sum * coherent_sum;
-    for start in starts(samples.len(), width) {
-        if let Some((r, bins)) = &mut spatial {
-            fft.stereo(samples, r, &window, start);
+    for start in starts(len, width) {
+        let (left, right) = source.read_window(start..start + width)?;
+        ensure!(
+            left.len() == width && right.is_none_or(|r| r.len() == width),
+            "invalid spectrum window"
+        );
+        if windows == 0 && right.is_some() {
+            spatial = Some(vec![stereo::Bin::default(); powers.len()]);
+        }
+        ensure!(
+            spatial.is_some() == right.is_some(),
+            "channel layout changed during analysis"
+        );
+        // Count the overlap once, in sample order, for the unwindowed clip RMS.
+        for (sum, channel) in energy.iter_mut().zip(std::iter::once(left).chain(right)) {
+            for &v in &channel[covered - start..] {
+                *sum += f64::from(v).powi(2);
+            }
+        }
+        covered = start + width;
+        if let Some((r, bins)) = right.zip(spatial.as_mut()) {
+            fft.stereo(left, r, &window, 0);
             for (k, bin) in bins.iter_mut().enumerate() {
                 let min_power = if k == 0 || k == fft_size / 2 {
                     threshold
@@ -355,7 +374,7 @@ fn spectrum_impl(
                 }
             }
         } else {
-            fft.mono(&samples[start..start + width], &window);
+            fft.mono(left, &window);
             for (k, (power, z)) in powers.iter_mut().zip(&fft.bins).enumerate() {
                 let magnitude = z.norm_sqr();
                 *power += magnitude;
@@ -393,10 +412,12 @@ fn spectrum_impl(
     ) {
         report["secondary_dbc"] = json!(next - first);
     }
-    let energy = |a: &[f32]| a.iter().map(|&x| f64::from(x).powi(2)).sum::<f64>();
-    let left = energy(samples);
-    let total = right.map_or(left, |r| 0.5 * (left + energy(r)));
-    let clip_rms = db((total / samples.len() as f64).sqrt());
+    let total = if spatial.is_some() {
+        (energy[0] + energy[1]) * 0.5
+    } else {
+        energy[0]
+    };
+    let clip_rms = db((total / len as f64).sqrt());
     report["clip_rms_dbfs"] = json!(clip_rms);
     if let Some((actual, weighted)) = clip_rms.zip(report["rms_dbfs"].as_f64())
         && (actual - weighted).abs() >= 3.
@@ -406,7 +427,7 @@ fn spectrum_impl(
     let mut v = json!({
         "sample_rate": rate, "fft_size": fft_size, "bin_hz": bin_hz,
         "window": "hann", "window_frames": width, "windows": windows,
-        "frames_used": samples.len(),
+        "frames_used": len,
         "peak_bin": peak.map(|p| p.center),
         "peak_hz": peak.map(|p| p.bin * bin_hz), "peak_dbfs": peak.and_then(|p| db(p.level)),
         "summary": report
@@ -414,7 +435,7 @@ fn spectrum_impl(
     if tracking {
         v["tracks"] = Value::Array(partials);
     }
-    if let Some((_, bins)) = spatial {
+    if let Some(bins) = spatial {
         stereo::report(&mut v, &bins, &powers, coherent_sum, windows, dense);
     }
     if !dense {
@@ -444,21 +465,6 @@ fn spectrum_impl(
     v["dbfs"] = Value::from(dbfs);
     v["hold_dbfs"] = Value::from(hold);
     Ok(v)
-}
-
-/// A regular, full-window STFT for visualizations. No implicit time-axis thinning.
-pub fn spectrogram(samples: &[f32], rate: u32, fft_size: usize, hop: usize) -> Result<Value> {
-    time_map(
-        samples,
-        None,
-        rate,
-        fft_size,
-        TimeQuery {
-            hop: Some(hop),
-            detail: TimeDetail::Full,
-            ..Default::default()
-        },
-    )
 }
 
 /// An explicit hop requests complete windows. Automatic hops include
@@ -664,7 +670,7 @@ pub trait WindowSource {
     fn read_window(&mut self, span: std::ops::Range<usize>) -> Result<(&[f32], Option<&[f32]>)>;
 }
 
-struct Channels<'a>(&'a [f32], Option<&'a [f32]>);
+pub(super) struct Channels<'a>(pub(super) &'a [f32], pub(super) Option<&'a [f32]>);
 impl WindowSource for Channels<'_> {
     fn frames(&self) -> usize {
         self.0.len()

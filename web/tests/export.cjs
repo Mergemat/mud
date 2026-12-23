@@ -23,7 +23,7 @@ function fixture(name, rate, frames, changes, bpm = 0, mono = false) {
   const wav = file(name + '.wav'), page = file(name + '.html'), schema = file(name);
   // Use the native WAV writer for the input. Make the end asymmetric and
   // over range so missing drain frames and audition clipping are visible.
-  cli('generate', 'stereo-noise', '--rate', rate, '--seconds', frames / rate, '--out', wav);
+  cli('render', 'generate', 'stereo-noise', '--rate', rate, '--seconds', frames / rate, '--out', wav);
   const raw = fs.readFileSync(wav);
   assert.equal(raw.length, 58 + frames * 8);
   raw.writeFloatLE(-0, 58);

@@ -10,7 +10,7 @@ From the expanded MUD folder run the following in a shell.
 ```sh
 export PATH="$PWD/bin:$PATH"
 mud doctor
-mud find process
+mud search process
 ```
 
 Use `mud setup` if the native build tools are missing. The first setup
@@ -18,9 +18,9 @@ and WebAssembly build require internet access. The Apple command line
 tools provide the C++ compiler. The editor extension is included as a
 VSIX. Use “Extensions: Install from VSIX” in Visual Studio Code.
 
-The CLI includes the [MUD skill](share/doc/mud/SKILL.md) and its references.
+The CLI includes the [MUD skill](skills/mud/SKILL.md) and its references.
 Create a project with `mud init MyEffect`. In the project directory, run
-`mud test Sound.mud` and `mud audition Sound.mud` to test and hear the effect.
+`mud test Sound.mud` and `mud render audition Sound.mud` to test and hear the effect.
 
 ## Open the complete kit
 

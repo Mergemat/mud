@@ -22,6 +22,11 @@ async function test() {
   });
   const grammar = await registry.loadGrammar(scopeName);
   const lines = [
+    'measure {',
+    '  for i in 0..inputCount { report peak = max(abs(samples(read(i)))); }',
+    '  let tone = sine(220Hz, 1s);',
+    '}',
+    'fn sine(t: Float) -> Float { return sin(t); }',
     'plugin Delay "Wdly" {',
     '  oversample 4;',
     '  fn quarter() -> ms { return select(hasTempo, beat, 500ms); }',
@@ -29,7 +34,8 @@ async function test() {
     '  param time: ms = .24s in 1ms..900ms smooth 20ms;',
     '  fn scale(x: Float) -> Float { return x * 3e-3; }',
     '  view "ui//test.html";',
-    '  process { observe wet = scale(gain(gain) * input); output = wet; } // input',
+    '  model tube "weights.json";',
+    '  process { let f = pitchHz(input, 65Hz, 900Hz); let c = pitchConfidence(); let k = nearestNote(62.4, 60, 4095); observe wet = tube(scale(gain(gain) * input)); output = wet; } // input',
     '}',
     'plugin Prism "Wpri" {',
     '  fn linked(k: Float) -> Float { return max(binMag(k), otherBinMag(k)); }',
@@ -63,6 +69,9 @@ async function test() {
     }
   }
   for (const [word, scope] of [
+    ['measure', 'keyword.control'], ['report', 'storage.type'], ['peak', 'variable.other.definition'],
+    ['inputCount', 'variable.language'], ['samples', 'support.function.builtin'],
+    ['sine', 'support.function.builtin'], ['sine', 'entity.name.function.mud'],
     ['Delay', 'entity.name.type'], ['time', 'variable.other.definition'],
     ['observe', 'storage.type'], ['wet', 'variable.other.definition'],
     ['.24', 'constant.numeric'], ['s', 'keyword.other.unit'], ['..', 'keyword.operator'],
@@ -73,6 +82,8 @@ async function test() {
     ['oversample', 'keyword.control'], ['4', 'constant.numeric'], ['bpm', 'variable.parameter'],
     ['beat', 'variable.other.definition'], ['beat', 'variable.language'], ['bpm', 'variable.language'],
     ['hasTempo', 'variable.language'],
+    ['model', 'storage.type'], ['tube', 'variable.other.definition'],
+    ['pitchHz', 'support.function.builtin'], ['pitchConfidence', 'support.function.builtin'], ['nearestNote', 'support.function.builtin'],
     ['binReal', 'entity.name.function.call'], ['frequency', 'variable.other.definition'],
     ['linked', 'entity.name.function.mud'], ['otherBinMag', 'entity.name.function.call'],
     ...['bin', 'hop', 'frequency', 'resolution', 'magnitude', 'real', 'imag', 'otherMagnitude',

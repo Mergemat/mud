@@ -42,13 +42,14 @@ def entry(file):
 
 def common():
     cli = DIST / "MUD"
-    skill = cli / "share/doc/mud"
-    for item in [cli / "bin/mud", *files(skill)]:
+    for item in [cli / "bin/mud", *files(cli / "skills/mud"), *files(cli / "share/doc/mud")]:
         yield item.relative_to(cli).as_posix(), *entry(item)
-    vsix = DIST / "mud-language-0.1.0.vsix"
+    ext = json.loads((ROOT / "editors/vscode/package.json").read_text())
+    version = ext["version"]
+    vsix = DIST / f"{ext['name']}-{version}.vsix"
     with zipfile.ZipFile(vsix) as archive:
         pkg = json.loads(archive.read("extension/package.json"))
-        require(pkg["name"] == "mud-language" and pkg["version"] == "0.1.0", vsix)
+        require(pkg["name"] == ext["name"] and pkg["version"] == version, vsix)
     yield vsix.name, *entry(vsix)
     yield "START.md", *entry(HERE / "listen/START.md")
 

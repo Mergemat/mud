@@ -1,7 +1,12 @@
 use super::*;
 use crate::sdk;
 
-fn probe(t: &Tools, editor: bool, arch: &str) -> Result<(PathBuf, bool)> {
+fn probe(
+    t: &Tools,
+    editor: bool,
+    arch: &str,
+    config: crate::toolchain::Build,
+) -> Result<(PathBuf, bool)> {
     let mut key = blake3::Hasher::new();
     key.update(cache::signature(t)?.as_bytes())
         .update(&[editor as u8])
@@ -19,7 +24,11 @@ fn probe(t: &Tools, editor: bool, arch: &str) -> Result<(PathBuf, bool)> {
     let resources = Resources::stage(sdk::VALIDATE)?;
     let temp = tempfile::tempdir_in(&cache)?;
     let build = temp.path().join("probe");
-    let log = Log::new(dest.with_extension("log"))?;
+    config.stage(format_args!(
+        "Building {arch} validation host with up to {} jobs",
+        config.jobs
+    ));
+    let log = Log::new(dest.with_extension("log"), config)?;
     log.configure(
         t,
         &resources.file("host/validate"),
@@ -30,12 +39,7 @@ fn probe(t: &Tools, editor: bool, arch: &str) -> Result<(PathBuf, bool)> {
             format!("-DMUD_PROBE_EDITOR={}", u8::from(editor)),
         ],
     )?;
-    log.run(
-        t.command()?
-            .arg("--build")
-            .arg(&build)
-            .args(["--parallel", &jobs()]),
-    )?;
+    log.run(t.command()?.arg("--build").arg(&build))?;
     fs::rename(build.join("mud-probe"), &dest)?;
     Ok((dest, true))
 }
@@ -139,6 +143,7 @@ pub fn validate(
     capture: Option<&Path>,
     rehearsal: Option<Value>,
     arch: Option<&str>,
+    config: crate::toolchain::Build,
 ) -> Result<Value> {
     let started = Instant::now();
     let dir = dir.canonicalize()?;
@@ -158,7 +163,6 @@ pub fn validate(
         "midi_output",
         "kind",
         "presets",
-        "sidechain",
         "sidechains",
         "stems",
         "latency_samples",
@@ -202,16 +206,16 @@ pub fn validate(
         job["notes"] = Value::Array(phrase);
     }
     let editor = offline || job.get("editor_reference").is_some();
-    let t = Tools::setup()?;
+    let t = Tools::setup(config.progress)?;
     let arch = arch.unwrap_or(if cfg!(target_arch = "aarch64") {
         "arm64"
     } else {
         "x86_64"
     });
-    let (exe, built) = probe(&t, editor, arch)?;
+    let (exe, built) = probe(&t, editor, arch, config)?;
     let _lock = export_lock(&t, &out, name)?;
-    let mut report = json!({"architecture":arch,"name":name,"code":meta["code"],"bpm":bpm,"latency_samples":meta["latency_samples"],"rate":48000,"block":128,"frames":24000,"parameters":meta["params"].as_array().unwrap().len(),"reference":!offline,"compiled_probe":built,"ok":true});
-    for (format, ext) in [("vst3", "vst3"), ("au", "component")] {
+    let run_format = |format: &str, ext: &str| -> Result<Value> {
+        config.stage(format_args!("Validating {name} {format} on {arch}"));
         let mut spec = job.clone();
         product(
             &out.join(format!("{name}.{ext}")),
@@ -249,10 +253,14 @@ pub fn validate(
         ensure!(data["ok"] == true, "{format} host failed");
         data["receipt"] = json!(true);
         data["elapsed_ms"] = json!(start.elapsed().as_secs_f64() * 1000.);
-        if offline {
-            return Ok(data);
-        }
-        report[format] = data;
+        Ok(data)
+    };
+    if offline {
+        return run_format("vst3", "vst3");
+    }
+    let mut report = json!({"architecture":arch,"name":name,"code":meta["code"],"bpm":bpm,"latency_samples":meta["latency_samples"],"rate":48000,"block":128,"frames":24000,"parameters":meta["params"].as_array().unwrap().len(),"reference":true,"compiled_probe":built,"ok":true});
+    for (format, ext) in [("vst3", "vst3"), ("au", "component")] {
+        report[format] = run_format(format, ext)?;
     }
     report["seconds"] = json!(started.elapsed().as_secs_f64());
     Ok(report)

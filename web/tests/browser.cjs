@@ -76,7 +76,7 @@ async function test(browserName) {
         if (window.MUD !== editor.MUD) throw Error('separate bridge');
         const host = Object.getOwnPropertyDescriptor(editor, Symbol.for('mud.host'));
         const keys = ['name','params','values','native','tempo','drag','begin','set','end','subscribe','onAudio','onSpectrum',
-          'ready','capture','validate','apply','session','onEdit','isEditing','onFrame'];
+          'ready','capture','validate','apply','session','onEdit','isEditing'];
         if (Reflect.ownKeys(MUD).sort().join() !== keys.sort().join() || MUD.native || !Object.isFrozen(MUD))
           throw Error('unexpected MUD API');
         if (!host || host.enumerable || host.writable || host.configurable || !Object.isFrozen(host.value))

@@ -29,7 +29,13 @@ pub(crate) fn completions(file: &Path, at: &str, entry: Option<&Path>) -> Result
     let file = file.canonicalize()?;
     let root = entry.unwrap_or(&file).canonicalize()?;
     let mut project = Project::open(&root, &Buffers::new());
-    project.compile(&root, &HashMap::new());
+    let is_plan = project
+        .docs
+        .get(&file)
+        .is_some_and(|doc| crate::measure::source_is_plan(&doc.text));
+    if !is_plan {
+        project.compile(&root, &HashMap::new());
+    }
     let doc = project
         .docs
         .get(&file)
@@ -44,9 +50,12 @@ pub(crate) fn completions(file: &Path, at: &str, entry: Option<&Path>) -> Result
         .char_indices()
         .nth(column - 1)
         .map_or(text.len(), |(i, _)| i);
-    let scope = doc
-        .scope(offset)
-        .map_or("plugin", |i| doc.symbols[i].role.as_str());
+    let scope = if crate::measure::source_is_plan(&doc.text) {
+        "measure"
+    } else {
+        doc.scope(offset)
+            .map_or("plugin", |i| doc.symbols[i].role.as_str())
+    };
     let items = project.complete(doc, offset, true);
     Ok(
         json!({"file":file,"line":line,"column":column,"context":scope,"count":items.as_array().unwrap().len(),"items":items}),
@@ -163,6 +172,18 @@ impl Server {
         let mut fragments = vec![];
         for (file, b) in &self.files {
             let doc = Doc::new(file, b.uri.clone(), b.text.clone());
+            if crate::measure::source_is_plan(&doc.text) {
+                if let Err(e) = crate::measure::check_source(file, &doc.text)
+                    && let Some(err) = e.downcast_ref::<compiler::Diagnostic>()
+                {
+                    diagnostics
+                        .entry(file.clone())
+                        .or_default()
+                        .push(doc.diagnostic(err));
+                }
+                self.projects.push(Project::open(file, &self.files));
+                continue;
+            }
             if doc.symbols.iter().any(|s| s.role == "plugin") {
                 entries.push(file)
             } else {

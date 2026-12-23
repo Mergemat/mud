@@ -18,7 +18,7 @@ RATE, FRAMES, WIDTH, PERIOD = 48000, 24_000_000, 1024, 65536
 LIMIT = 2_000_000 // (WIDTH // 2 + 1)
 HOP = math.ceil(FRAMES / LIMIT)
 FLASH = 3500 * HOP + 2100  # A single full-scale sample between windows.
-BASE = "spectrogram clip.wav --channel stereo --fft 1024 --json "
+BASE = "analyze spectrogram clip.wav --channel stereo --fft 1024 --json "
 CASES = {
     "rectangle": "--page 3100,95,3,4 --fields selection,dbfs",
     "point": "--at 0.019,250.71,499.9 --hz 4500 --fields points",

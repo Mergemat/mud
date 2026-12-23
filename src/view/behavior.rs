@@ -102,31 +102,24 @@ impl Program {
         {
             return Err(at.error("duplicate or shadowed name, or more than 64 handlers"));
         }
-        let start = *at;
-        for native in [true, false] {
-            let mut f = Body {
-                at: start,
-                params,
-                ctx: &ctx,
-                native,
-                vars: self.fields.clone(),
-                work: 0,
-                usage: Usage::default(),
-                depth: 0,
-            };
-            let body = f.block(1)?;
-            if f.work > 65536 {
-                return Err(at.error("callback exceeds 65536 operations after expanding loops"));
-            }
-            if native {
-                self.native
-                    .push_str(&format!("template<class C> void f{index}(C& c) {body}\n"));
-                self.usage.push(f.usage);
-            } else {
-                self.web.push_str(&format!("function f{index}(c) {body}\n"));
-            }
-            *at = f.at;
+        let mut f = Body {
+            at: *at,
+            params,
+            ctx: &ctx,
+            vars: self.fields.clone(),
+            work: 0,
+            usage: Usage::default(),
+            depth: 0,
+        };
+        let Dual(native, web) = f.block(1)?;
+        if f.work > 65536 {
+            return Err(at.error("callback exceeds 65536 operations after expanding loops"));
         }
+        self.native
+            .push_str(&format!("template<class C> void f{index}(C& c) {native}\n"));
+        self.web.push_str(&format!("function f{index}(c) {web}\n"));
+        self.usage.push(f.usage);
+        *at = f.at;
         Ok(())
     }
     pub fn state_size(&self) -> (usize, usize) {
@@ -189,25 +182,40 @@ fn count(at: &mut Cursor<'_>, limit: usize) -> Result<usize> {
     Ok(n as usize)
 }
 
+struct Dual(String, String);
+impl Dual {
+    fn same(s: impl Into<String>) -> Self {
+        let s = s.into();
+        Self(s.clone(), s)
+    }
+    fn push_both(&mut self, s: &str) {
+        self.0.push_str(s);
+        self.1.push_str(s);
+    }
+    fn push(&mut self, other: &Self) {
+        self.0.push_str(&other.0);
+        self.1.push_str(&other.1);
+    }
+}
+
 struct Body<'a, 'b> {
     at: Cursor<'a>,
     params: &'b [Param],
     ctx: &'b str,
-    native: bool,
     vars: BTreeMap<String, Var>,
     work: usize,
     usage: Usage,
     depth: usize,
 }
 impl Body<'_, '_> {
-    fn block(&mut self, scale: usize) -> Result<String> {
+    fn block(&mut self, scale: usize) -> Result<Dual> {
         token(&mut self.at, "{")?;
         self.depth += 1;
         if self.depth > 24 || scale > 65536 {
             return Err(self.at.error("callback block or loop limit exceeded"));
         }
         let scope = self.vars.clone();
-        let mut out = String::from("{\n");
+        let mut out = Dual::same("{\n");
         while !take(&mut self.at, "}")? {
             let name = ident(&mut self.at)?;
             self.work += scale;
@@ -221,10 +229,12 @@ impl Body<'_, '_> {
                     token(&mut self.at, "(")?;
                     let cond = self.expr(0, 0)?;
                     token(&mut self.at, ")")?;
-                    out += &format!("if({cond}){}", self.block(scale)?);
+                    let then_block = self.block(scale)?;
+                    out.0 += &format!("if({}){}", cond.0, then_block.0);
+                    out.1 += &format!("if({}){}", cond.1, then_block.1);
                     if take(&mut self.at, "else")? {
-                        out += "else ";
-                        out += &self.block(scale)?;
+                        out.push_both("else ");
+                        out.push(&self.block(scale)?);
                     }
                     continue;
                 }
@@ -234,11 +244,17 @@ impl Body<'_, '_> {
                     let i = ident(&mut self.at)?;
                     self.declare(&i, false)?;
                     token(&mut self.at, "=")?;
-                    token(&mut self.at, "0")?;
+                    let start = number(&mut self.at)?;
                     token(&mut self.at, ";")?;
                     token(&mut self.at, &i)?;
                     token(&mut self.at, "<")?;
                     let n = count(&mut self.at, 16384)?;
+                    if start < 0. || start.fract() != 0. || start >= n as f64 {
+                        return Err(self
+                            .at
+                            .error("use a nonnegative integer start below the loop bound"));
+                    }
+                    let start = start as usize;
                     token(&mut self.at, ";")?;
                     let prefix = take(&mut self.at, "++")?;
                     token(&mut self.at, &i)?;
@@ -246,11 +262,9 @@ impl Body<'_, '_> {
                         token(&mut self.at, "++")?;
                     }
                     token(&mut self.at, ")")?;
-                    let ty = if self.native { "double" } else { "let" };
-                    out += &format!(
-                        "for({ty} v_{i}=0;v_{i}<{n};++v_{i}){}",
-                        self.block(scale * n)?
-                    );
+                    let body = self.block(scale * (n - start))?;
+                    out.0 += &format!("for(double v_{i}={start};v_{i}<{n};++v_{i}){}", body.0);
+                    out.1 += &format!("for(let v_{i}={start};v_{i}<{n};++v_{i}){}", body.1);
                     self.vars.remove(&i);
                     continue;
                 }
@@ -262,10 +276,10 @@ impl Body<'_, '_> {
                     token(&mut self.at, "=")?;
                     let val = self.expr(0, 0)?;
                     self.declare(&id, name == "let")?;
-                    let ty = if self.native { "double" } else { "let" };
-                    out += &format!("{ty} v_{id}={val}");
+                    out.0 += &format!("double v_{id}={}", val.0);
+                    out.1 += &format!("let v_{id}={}", val.1);
                 }
-                "return" => out += "return",
+                "return" => out.push_both("return"),
                 _ if name == self.ctx => {
                     token(&mut self.at, ".")?;
                     let method = ident(&mut self.at)?;
@@ -296,7 +310,8 @@ impl Body<'_, '_> {
                         self.usage.draws = true;
                     }
                     let args = self.args(&method, n, 0)?;
-                    out += &format!("c.{method}({args})");
+                    out.0 += &format!("c.{method}({})", args.0);
+                    out.1 += &format!("c.{method}({})", args.1);
                 }
                 _ => {
                     let var = self.variable(&name)?;
@@ -306,19 +321,29 @@ impl Body<'_, '_> {
                     self.usage.effect |= var.field;
                     let left = self.access(&name, var, 0)?;
                     self.at.skip()?;
-                    let op = ["+=", "-=", "*=", "/=", "="]
+                    let op = ["+=", "-=", "*=", "/=", "%=", "="]
                         .into_iter()
                         .find(|s| self.at.eat(s))
                         .ok_or_else(|| self.at.error("expected assignment"))?;
-                    out += &format!("{left}{op}{}", self.expr(0, 0)?);
+                    let right = self.expr(0, 0)?;
+                    if op == "%=" {
+                        // Evaluate an indexed assignment target just once.
+                        out.0 += &format!(
+                            "{{auto& dst={};dst=std::fmod(double(dst),double({}));}}",
+                            left.0, right.0
+                        );
+                    } else {
+                        out.0 += &format!("{}{op}{}", left.0, right.0);
+                    }
+                    out.1 += &format!("{}{op}{}", left.1, right.1);
                 }
             }
             token(&mut self.at, ";")?;
-            out += ";\n";
+            out.push_both(";\n");
         }
         self.vars = scope;
         self.depth -= 1;
-        out += "}\n";
+        out.push_both("}\n");
         Ok(out)
     }
 
@@ -348,20 +373,21 @@ impl Body<'_, '_> {
             .copied()
             .ok_or_else(|| self.at.error(format!("unknown variable {name}")))
     }
-    fn access(&mut self, name: &str, v: Var, depth: usize) -> Result<String> {
-        let mut out = format!("v_{name}");
+    fn access(&mut self, name: &str, v: Var, depth: usize) -> Result<Dual> {
+        let mut out = Dual::same(format!("v_{name}"));
         if v.size > 0 {
             token(&mut self.at, "[")?;
             let k = self.expr(0, depth + 1)?;
             token(&mut self.at, "]")?;
-            out += &format!("[c.index({k},{})]", v.size);
+            out.0 += &format!("[c.index({},{})]", k.0, v.size);
+            out.1 += &format!("[c.index({},{})]", k.1, v.size);
         }
         Ok(out)
     }
 
-    fn args(&mut self, method: &str, n: usize, depth: usize) -> Result<String> {
+    fn args(&mut self, method: &str, n: usize, depth: usize) -> Result<Dual> {
         token(&mut self.at, "(")?;
-        let mut args = vec![];
+        let (mut native, mut web) = (Vec::with_capacity(n), Vec::with_capacity(n));
         for k in 0..n {
             if k != 0 {
                 token(&mut self.at, ",")?;
@@ -372,7 +398,8 @@ impl Body<'_, '_> {
                 let id = ident(&mut self.at)?;
                 if owner == self.ctx && id == "param" {
                     self.usage.bound = true;
-                    args.push("c.param".to_owned());
+                    native.push("c.param".to_owned());
+                    web.push("c.param".to_owned());
                     continue;
                 }
                 if owner != "params" {
@@ -388,7 +415,9 @@ impl Body<'_, '_> {
                 if method != "set" {
                     self.usage.params.insert(i);
                 }
-                args.push(i.to_string());
+                let s = i.to_string();
+                native.push(s.clone());
+                web.push(s);
             } else if k == 0 && method == "text" {
                 self.at.skip()?;
                 let s = self.at.quoted()?;
@@ -399,16 +428,20 @@ impl Body<'_, '_> {
                 {
                     return Err(self.at.error("expected plain text up to 512 bytes"));
                 }
-                args.push(serde_json::to_string(s)?);
+                let quoted = serde_json::to_string(s)?;
+                native.push(quoted.clone());
+                web.push(quoted);
             } else {
-                args.push(self.expr(0, depth + 1)?);
+                let arg = self.expr(0, depth + 1)?;
+                native.push(arg.0);
+                web.push(arg.1);
             }
         }
         token(&mut self.at, ")")?;
-        Ok(args.join(","))
+        Ok(Dual(native.join(","), web.join(",")))
     }
 
-    fn expr(&mut self, min: u8, depth: usize) -> Result<String> {
+    fn expr(&mut self, min: u8, depth: usize) -> Result<Dual> {
         if depth > 40 {
             return Err(self.at.error("expression too deep"));
         }
@@ -416,17 +449,19 @@ impl Body<'_, '_> {
         let mut left = if self.at.eat("(") {
             let x = self.expr(0, depth + 1)?;
             token(&mut self.at, ")")?;
-            format!("({x})")
+            Dual(format!("({})", x.0), format!("({})", x.1))
         } else if self.at.eat("-") {
-            format!("(-{})", self.expr(7, depth + 1)?)
+            let x = self.expr(7, depth + 1)?;
+            Dual(format!("(-{})", x.0), format!("(-{})", x.1))
         } else if self.at.eat("!") {
-            format!("((!{})?1.0:0.0)", self.expr(7, depth + 1)?)
+            let x = self.expr(7, depth + 1)?;
+            Dual(format!("((!{})?1.0:0.0)", x.0), format!("((!{})?1.0:0.0)", x.1))
         } else if self
             .at
             .rest()
             .starts_with(|c: char| c.is_ascii_digit() || c == '.')
         {
-            format!("{:?}", number(&mut self.at)?)
+            Dual::same(format!("{:?}", number(&mut self.at)?))
         } else {
             let name = ident(&mut self.at)?;
             if name == self.ctx || name == "Math" {
@@ -434,49 +469,53 @@ impl Body<'_, '_> {
                 let f = ident(&mut self.at)?;
                 if name == "Math" {
                     if f == "PI" {
-                        "3.141592653589793".to_owned()
+                        Dual::same("3.141592653589793")
                     } else {
                         let n = match f.as_str() {
-                            "sin" | "cos" | "tan" | "sqrt" | "abs" | "floor" | "ceil" | "exp"
-                            | "log" | "log2" | "log10" | "asin" | "acos" | "atan" | "tanh" => 1,
+                            "sin" | "cos" | "tan" | "sqrt" | "abs" | "floor" | "ceil" | "round"
+                            | "exp" | "log" | "log2" | "log10" | "asin" | "acos" | "atan"
+                            | "tanh" => 1,
                             "min" | "max" | "pow" | "atan2" | "hypot" => 2,
                             _ => return Err(self.at.error(format!("unsupported Math.{f}"))),
                         };
                         let args = self.args(&f, n, depth)?;
-                        if self.native {
+                        let cpp = if f == "round" {
+                            // JS rounds ties toward +infinity. modf preserves negative
+                            // zero and avoids rounding x + 0.5 across a boundary.
+                            format!(
+                                "([](double x){{double i; double f=std::modf(x,&i); return f>=0.5?i+1:(f< -0.5?i-1:i);}})({})",
+                                args.0
+                            )
+                        } else {
                             let op = match f.as_str() {
                                 "min" => "fmin",
                                 "max" => "fmax",
                                 _ => &f,
                             };
-                            format!("double(std::{op}({args}))")
-                        } else {
-                            format!("Math.{f}({args})")
-                        }
+                            format!("double(std::{op}({}))", args.0)
+                        };
+                        Dual(cpp, format!("Math.{f}({})", args.1))
                     }
                 } else {
                     match f.as_str() {
                         "dt" | "time" => {
                             self.usage.clock = true;
-                            format!("c.{f}")
+                            Dual::same(format!("c.{f}"))
                         }
-                        "width" | "height" | "x" | "y" | "down" | "wheel" | "key" | "shift" => {
-                            format!("c.{f}")
-                        }
-                        "minHz" | "maxHz" | "minDb" | "maxDb" | "strokeWidth" | "attackMs"
-                        | "releaseMs" | "smoothOctaves" => format!("c.{f}"),
-                        "clipMs" => "c.clipMs".into(),
+                        "width" | "height" | "x" | "y" | "down" | "wheel" | "key" | "shift"
+                        | "minHz" | "maxHz" | "minDb" | "maxDb" | "strokeWidth" | "attackMs"
+                        | "releaseMs" | "smoothOctaves" | "clipMs" => Dual::same(format!("c.{f}")),
                         "clipPeak" | "clipMax" | "clipMin" | "clipRms" => {
                             let args = self.args(&f, 1, depth)?;
-                            format!("c.{f}({args})")
+                            Dual(format!("c.{f}({})", args.0), format!("c.{f}({})", args.1))
                         }
                         "signal" => {
                             self.usage.scalar = true;
-                            format!("c.{f}")
+                            Dual::same(format!("c.{f}"))
                         }
                         "rms" | "peak" | "rate" | "correlation" | "live" | "endFrame" => {
                             self.usage.audio = true;
-                            format!("c.{f}")
+                            Dual::same(format!("c.{f}"))
                         }
                         "band" | "sample" | "history" | "frequency" | "binHz" | "intensity"
                         | "envelope" | "hold" => {
@@ -503,16 +542,15 @@ impl Body<'_, '_> {
                                 _ => 1,
                             };
                             let args = self.args(&f, n, depth)?;
-                            format!("c.{f}({args})")
+                            Dual(format!("c.{f}({})", args.0), format!("c.{f}({})", args.1))
                         }
                         "get" | "normalized" | "read" | "midiNote" | "input" | "output"
-                        | "delta" | "wave" => {
+                        | "delta" => {
                             self.usage.notes |= f == "midiNote";
-                            self.usage.audio |=
-                                matches!(f.as_str(), "input" | "output" | "delta" | "wave");
+                            self.usage.audio |= matches!(f.as_str(), "input" | "output" | "delta");
                             self.usage.fft |= matches!(f.as_str(), "input" | "output" | "delta");
                             let args = self.args(&f, 1, depth)?;
-                            format!("c.{f}({args})")
+                            Dual(format!("c.{f}({})", args.0), format!("c.{f}({})", args.1))
                         }
                         _ => return Err(self.at.error(format!("unknown Canvas2D field {f}"))),
                     }
@@ -540,6 +578,7 @@ impl Body<'_, '_> {
                 ("-", 5),
                 ("*", 6),
                 ("/", 6),
+                ("%", 6),
             ]
             .into_iter()
             .find(|(op, p)| *p >= min && self.at.rest().starts_with(op)) else {
@@ -553,9 +592,21 @@ impl Body<'_, '_> {
             };
             let right = self.expr(p + 1, depth + 1)?;
             left = if p <= 4 {
-                format!("(({left}{op}{right})?1.0:0.0)")
+                Dual(
+                    format!("(({}{op}{})?1.0:0.0)", left.0, right.0),
+                    format!("(({}{op}{})?1.0:0.0)", left.1, right.1),
+                )
+            } else if op == "%" {
+                // JavaScript remainder truncates toward zero, including for fractions.
+                Dual(
+                    format!("std::fmod(double({}),double({}))", left.0, right.0),
+                    format!("({}%{})", left.1, right.1),
+                )
             } else {
-                format!("({left}{op}{right})")
+                Dual(
+                    format!("({}{op}{})", left.0, right.0),
+                    format!("({}{op}{})", left.1, right.1),
+                )
             };
         }
         Err(self.at.error("expression is too long"))

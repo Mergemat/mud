@@ -6,7 +6,7 @@ pub(crate) mod performance;
 mod wav;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
-pub(crate) use wav::Windows;
+pub(crate) use wav::{Input, Windows};
 
 pub(crate) const MAX_FRAMES: usize = 24_000_000;
 

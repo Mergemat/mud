@@ -44,7 +44,7 @@ def render(args, directory, rate, count, seconds, first=None):
     # Different amplitudes mean a shared state or shared output cannot pass by coincidence.
     for lane in range(count):
         src = directory / f"input-{lane}.wav"
-        host.mud(args, "generate", "demo", "--seconds", str(seconds), "--rate", str(rate),
+        host.mud(args, "render", "generate", "demo", "--seconds", str(seconds), "--rate", str(rate),
                   "--amp", str(0.5 - lane * 0.04), "--out", src)
         for stage, name in enumerate(ORDER):
             output = directory / (f"final-{lane}.wav" if stage == len(ORDER) - 1 else f"{name}-{lane}.wav")

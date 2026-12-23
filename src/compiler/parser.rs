@@ -126,6 +126,7 @@ impl Reader<'_> {
 }
 
 mod banks;
+pub mod measure;
 
 struct Parser {
     loops: Vec<banks::Iteration>,
@@ -629,14 +630,8 @@ impl Parser {
                     let name = self.name()?;
                     let names = self.bank(name.clone())?;
                     self.expect("=")?;
-                    let ms = self.literal(Some(Type::Ms))?.value;
+                    let ms = self.buffer_size(&name)?.value;
                     self.expect(";")?;
-                    if ms <= 0.0 || ms > 60_000.0 {
-                        return Err(name.span.error(
-                            "BUFFER_SIZE",
-                            "buffer length must be positive and no longer than 60s",
-                        ));
-                    }
                     plugin
                         .decls
                         .extend(names.into_iter().map(|name| Decl::Buffer { name, ms }));
@@ -747,6 +742,16 @@ impl Parser {
         }
         Ok(())
     }
+    fn buffer_size(&mut self, name: &Name) -> Result<Literal> {
+        let size = self.literal(Some(Type::Ms))?;
+        if size.value <= 0.0 || size.value > 60_000.0 {
+            return Err(name.span.error(
+                "BUFFER_SIZE",
+                "buffer length must be positive and no longer than 60s",
+            ));
+        }
+        Ok(size)
+    }
     fn body(&mut self) -> Result<Vec<Stmt>> {
         let mut body = vec![];
         self.statements(&mut body)?;
@@ -774,12 +779,13 @@ impl Parser {
                     self.iteration(body)?;
                     continue;
                 }
-                "state" => {
+                "state" | "buffer" => {
                     if !self.loops.is_empty() {
                         return Err(word
                             .span
-                            .error("STATE", "declare a state bank before the loop"));
+                            .error("STATE", "declare a state or buffer bank before the loop"));
                     }
+                    let buffer = word.text == "buffer";
                     let name = self.name()?;
                     let names = self.bank(name)?;
                     if names.len() + body.len() > 4096 {
@@ -787,20 +793,28 @@ impl Parser {
                             .span
                             .error("STMT_LIMIT", "too many statements including bank elements"));
                     }
-                    let ty = if self.take(":") {
+                    let ty = if !buffer && self.take(":") {
                         Some(self.ty()?)
                     } else {
                         None
                     };
                     self.expect("=")?;
                     let span = self.peek().span.clone();
-                    let initial = self.literal(ty)?;
+                    let initial = if buffer {
+                        self.buffer_size(&word)?
+                    } else {
+                        self.literal(ty)?
+                    };
                     let expr_end = self.tokens[self.pos - 1].span.end;
                     self.expect(";")?;
                     for name in names {
                         body.push(Stmt {
                             name,
-                            kind: Statement::State(initial),
+                            kind: if buffer {
+                                Statement::Buffer(initial.value)
+                            } else {
+                                Statement::State(initial)
+                            },
                             expr_start: span.start,
                             expr_end,
                             expr: Expr {

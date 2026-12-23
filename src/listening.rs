@@ -1,7 +1,7 @@
 //! Native agent-facing listening passes. Audio is never played automatically.
 pub(crate) mod clip;
 use crate::audio::{MAX_WINDOWS, Window};
-use crate::{Audio, Render, audio, lab, plots, protect};
+use crate::{Audio, RenderRequest, audio, lab, plots, protect};
 use anyhow::{Context, Result, ensure};
 pub use clip::Clip;
 use serde_json::{Value, json};
@@ -30,7 +30,7 @@ pub struct Focus {
     #[arg(long, default_value = "out/focus.wav")]
     out: PathBuf,
     /// Write the spectrum of the excerpt, overlaid with the original
-    #[arg(long, visible_alias = "image")]
+    #[arg(long)]
     plot: Option<PathBuf>,
 }
 
@@ -137,7 +137,7 @@ pub(crate) fn listening_clip(a: &Audio, b: &Audio, event: f64) -> (Audio, Value)
     )
 }
 
-fn destination(root: &Render, name: &str) -> Result<PathBuf> {
+fn destination(root: &RenderRequest, name: &str) -> Result<PathBuf> {
     if let Some(dir) = &root.out {
         ensure!(
             !dir.exists()
@@ -161,6 +161,7 @@ pub struct Comparison<'a> {
     pub dense: bool,
     pub windows: &'a [Window],
     pub local: bool,
+    pub wet_history: bool,
 }
 
 /// Shared by explicit WAV comparisons and full auditions.
@@ -173,6 +174,7 @@ pub fn comparison(a: &Audio, b: &Audio, query: Comparison<'_>) -> Result<Value> 
         dense,
         windows,
         local,
+        wet_history,
     } = query;
     ensure!(a.rate == b.rate, "sample rates differ");
     let nyquist = f64::from(a.rate) * 0.5;
@@ -206,7 +208,7 @@ pub fn comparison(a: &Audio, b: &Audio, query: Comparison<'_>) -> Result<Value> 
     if local {
         return Ok(value);
     }
-    if let Value::Object(full) = lab::compare(l, r, a.rate)? {
+    if let Value::Object(full) = lab::compare_with_history(l, r, a.rate, wet_history)? {
         value.as_object_mut().unwrap().extend(full);
     }
     let map = lab::difference_map(l, r, a.rate)?;
@@ -241,7 +243,7 @@ pub fn comparison(a: &Audio, b: &Audio, query: Comparison<'_>) -> Result<Value> 
     Ok(value)
 }
 
-pub fn audition(r: &Render, dry: &Audio, wet: &Audio, mut report: Value) -> Result<Value> {
+pub fn audition(r: &RenderRequest, dry: &Audio, wet: &Audio, mut report: Value) -> Result<Value> {
     let name = report["name"].as_str().context("missing plugin name")?;
     let dir = destination(r, name)?;
     let parent = audio::parent_dir(&dir);
@@ -250,11 +252,12 @@ pub fn audition(r: &Render, dry: &Audio, wet: &Audio, mut report: Value) -> Resu
         .prefix(".mud-pass-")
         .tempdir_in(parent)?;
     let path = |file: &str| tmp.path().join(file);
-    let mut cmp = comparison(
+    let cmp = comparison(
         dry,
         wet,
         Comparison {
             plot: Some(&path("change.png")),
+            wet_history: true,
             ..Default::default()
         },
     )?;
@@ -289,7 +292,6 @@ pub fn audition(r: &Render, dry: &Audio, wet: &Audio, mut report: Value) -> Resu
     } else {
         "dry, wet"
     });
-    cmp["b"]["history"] = lab::meter_history(&wet.left, &wet.right, wet.rate)?;
     plots::waveform(Path::new("wet.wav"), &cmp["b"], wet, &path("levels.png"))?;
     let ch = "stereo";
     let fft = (wet.rate as usize / 8)
@@ -312,7 +314,17 @@ pub fn audition(r: &Render, dry: &Audio, wet: &Audio, mut report: Value) -> Resu
             ..Default::default()
         },
     )?;
-    let edge = plots::spectrogram(&stft, &path("time.png"), &wet.left, Some(&wet.right), true)?;
+    let edge = plots::SpectrogramView::default().draw(
+        &path("time.png"),
+        plots::Spectrogram {
+            name: Path::new("wet.wav"),
+            audio: wet,
+            channel: "stereo",
+            window: None,
+            grid: &stft,
+            fixed: None,
+        },
+    )?;
     report["stereo"] = spectrum["stereo"].take();
     report["dir"] = json!(dir);
     report["files"] = json!(files);

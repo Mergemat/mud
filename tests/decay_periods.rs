@@ -27,7 +27,7 @@ fn fixture(rate: u32, left: &[f32], right: &[f32]) -> tempfile::TempDir {
 fn run(path: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_mud"))
         .current_dir(path)
-        .args(["decay", "test.wav"])
+        .args(["analyze", "decay", "test.wav"])
         .args(args)
         .output()
         .unwrap()

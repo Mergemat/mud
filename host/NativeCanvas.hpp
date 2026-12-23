@@ -106,7 +106,6 @@ public:
 #endif
         return 0.;
     }
-    double wave(double i) const {return frame ? frame->samples[2][index(i,4096)] : 0.;}
     double get(size_t i) const { return i<parameterCount ? source.read(i) : 0.; }
     double normalized(size_t i) const { return i<parameterCount ? source.controls[i]->getValue() : 0.; }
     void uniform(double i, double v) {

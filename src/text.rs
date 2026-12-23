@@ -265,13 +265,14 @@ pub(crate) fn workload(out: &mut String, w: &Value) {
 }
 
 pub fn format(action: &Action, v: &Value) -> String {
+    use crate::{Analysis, Output};
     use Action::*;
     let s = |k: &str| val(v, k);
     let f = |k: &str| decimal(&v[k], 2);
     let dst = || path(&v["output"]);
     match action {
         Check { .. } => String::new(),
-        Examples { .. } | Try(_) => crate::examples::text(v),
+        Try(_) => crate::trial::text(v),
         Explain(_) => {
             let w = &v["workload"];
             let mut out = format!(
@@ -305,34 +306,57 @@ pub fn format(action: &Action, v: &Value) -> String {
             out
         }
         Lang { .. } => crate::lang::text(v),
-        Guide { .. } => s("text"),
-        Commands { .. } | Search { .. } | Describe { .. } => crate::catalog::format(action, v),
-        Find { .. } => {
+        Guide => s("text"),
+        Commands { .. } | Describe { .. } => crate::catalog::format(action, v),
+        Search { docs: true, .. } if v["text"].is_string() => s("text"),
+        Search { .. } => {
             let mut out = String::new();
-            for item in array(&v["matches"]) {
+            let matches = array(&v["matches"]);
+            for item in matches {
                 out.push_str(&val(item, "path"));
-                if let Some(detail) = item["type"]
-                    .as_str()
-                    .or_else(|| item["detail"].as_str())
-                    .filter(|s| !s.is_empty())
+                if item["category"] != "docs"
+                    && let Some(detail) = item["type"]
+                        .as_str()
+                        .or_else(|| item["summary"].as_str())
+                        .filter(|s| !s.is_empty())
                 {
                     let _ = write!(out, "  {detail}");
                 }
-                if let Some(example) = item["example"].as_str() {
+                if item["type"].is_string()
+                    && let Some(example) = item["example"].as_str()
+                {
                     let _ = write!(out, "  {example}");
                 }
                 out.push('\n');
             }
+            if let Some(name) = matches
+                .iter()
+                .find_map(|row| row["path"].as_str()?.strip_prefix("mud "))
+            {
+                let _ = writeln!(out, "Usage and example    mud describe {name}");
+            }
+            if matches.iter().any(|row| row["category"] == "docs") {
+                out.push_str("Read a section with mud search --docs WORDS.\n");
+            }
             if out.is_empty() {
-                "No matches. Try a shorter term or mud --help.".into()
+                "No matches. Try fewer words or run mud guide.".into()
             } else {
                 out
             }
         }
         Setup | Update { .. } | SelfInstall { .. } => s("message"),
-        Decay { .. } => crate::decay::summary(v),
-        Probe(_) => crate::experiments::probe_text(v),
-        Sweep(_) => crate::experiments::sweep_text(v),
+        Analyze {
+            mode: Some(Analysis::Decay { .. }),
+            ..
+        } => crate::decay::summary(v),
+        Analyze {
+            mode: Some(Analysis::Probe(_)),
+            ..
+        } => crate::experiments::probe_text(v),
+        Analyze {
+            mode: Some(Analysis::Sweep(_)),
+            ..
+        } => crate::experiments::sweep_text(v),
         Init { .. } => {
             let mut lines = vec![format!(
                 "{}  {}  {}",
@@ -348,6 +372,9 @@ pub fn format(action: &Action, v: &Value) -> String {
                         paths.iter().map(show).collect::<Vec<_>>().join("  ")
                     ));
                 }
+            }
+            if !array(&v["created"]).is_empty() {
+                lines.push("For multi-stage DSP, split stages into dsp/ files. See mud search --docs \"DSP modules\".".into());
             }
             lines.push(s("next"));
             lines.join("\n")
@@ -634,15 +661,28 @@ pub fn format(action: &Action, v: &Value) -> String {
                 format!("\n{}", s("script"))
             }
         ),
-        Generate { .. } | Listen(_) => {
+        Render {
+            mode: Some(Output::Generate { .. }),
+            ..
+        }
+        | Render {
+            mode: Some(Output::Listen(_)),
+            ..
+        } => {
             let mut line = format!("{}  {} frames  {} Hz", dst(), s("frames"), s("rate"));
             if v.get("format").is_some_and(|format| format == "pcm16") {
                 line.push_str(&format!("  PCM16  {} dB gain", f("gain_db")));
             }
             line
         }
-        Audition(_) => audition(v),
-        Focus(_) => format!(
+        Render {
+            mode: Some(Output::Audition(_)),
+            ..
+        } => audition(v),
+        Render {
+            mode: Some(Output::Focus(_)),
+            ..
+        } => format!(
             "{}  {}–{}s  {}–{} Hz  Δ {} Hz  shoulder {} Hz\n{} dBFS RMS  {} dBFS peak at {}s source  {} of stereo energy{}",
             dst(),
             decimal(&v["offset_s"], 6),
@@ -657,7 +697,7 @@ pub fn format(action: &Action, v: &Value) -> String {
             percent(&v["energy_share"]),
             notices(v)
         ),
-        Render(_) => {
+        Render { mode: None, .. } => {
             let mut out = format!(
                 "{}  {} frames  {} Hz  {} faults  {} ms DSP\n{}",
                 dst(),
@@ -685,7 +725,41 @@ pub fn format(action: &Action, v: &Value) -> String {
             tail(&mut out, v);
             out
         }
-        Analyze { .. } if v["points"].is_array() => {
+        Analyze { mode: None, .. } if v["windows"].is_array() => {
+            let mut out = String::new();
+            for row in array(&v["windows"]) {
+                if row["points"].is_array()
+                    || row["periodic"].is_object()
+                    || row["bands"].is_array()
+                    || row["reference_rms"].is_number()
+                {
+                    let _ = writeln!(
+                        out,
+                        "{}..{} s  {}",
+                        val(row, "start_s"),
+                        val(row, "end_s"),
+                        format(action, row)
+                    );
+                    continue;
+                }
+                let _ = writeln!(
+                    out,
+                    "{}..{} s  RMS {}  peak {}  {} frames",
+                    val(row, "start_s"),
+                    val(row, "end_s"),
+                    decimal(&row["rms"], 6),
+                    decimal(&row["peak"], 6),
+                    val(row, "frames")
+                );
+            }
+            out.trim_end().into()
+        }
+        Analyze { mode: None, .. }
+            if v["metrics"].is_object() || v["max_third_difference"].is_object() =>
+        {
+            crate::measure::summary(v)
+        }
+        Analyze { mode: None, .. } if v["points"].is_array() => {
             let mut out = String::from(
                 "interval s             L peak    R peak   RMS dBFS   LUFS-M    corr   width",
             );
@@ -705,19 +779,30 @@ pub fn format(action: &Action, v: &Value) -> String {
             }
             out
         }
-        Analyze { .. } => format!(
+        Analyze { mode: None, .. } => format!(
             "{} Hz  {} s\n{}",
             s("sample_rate"),
             decimal(&v["seconds"], 6),
             metrics(v, false)
         ),
-        Spectrum { .. } | Response { .. } if v["points"].is_array() => frequency_rows(v),
-        Spectrum { hz, .. }
-            if hz.len() == 1 && (v["stereo"].is_object() || v["reference"].is_object()) =>
-        {
+        Analyze {
+            mode: Some(Analysis::Spectrum { .. }),
+            ..
+        }
+        | Analyze {
+            mode: Some(Analysis::Response { .. }),
+            ..
+        } if v["points"].is_array() => frequency_rows(v),
+        Analyze {
+            mode: Some(Analysis::Spectrum { hz, .. }),
+            ..
+        } if hz.len() == 1 && (v["stereo"].is_object() || v["reference"].is_object()) => {
             frequency_rows(v)
         }
-        Spectrum { hz, .. } if hz.len() == 1 => format!(
+        Analyze {
+            mode: Some(Analysis::Spectrum { hz, .. }),
+            ..
+        } if hz.len() == 1 => format!(
             "{}  {} Hz  {} dBFS  bin {}  requested {} Hz  Δ {} Hz",
             s("channel"),
             s("hz"),
@@ -726,9 +811,18 @@ pub fn format(action: &Action, v: &Value) -> String {
             s("requested_hz"),
             s("bin_hz")
         ),
-        Spectrum { .. } => spectrum(v),
-        Spectrogram { .. } => spectrogram(v),
-        Response { hz, .. } if hz.len() == 1 => format!(
+        Analyze {
+            mode: Some(Analysis::Spectrum { .. }),
+            ..
+        } => spectrum(v),
+        Analyze {
+            mode: Some(Analysis::Spectrogram { .. }),
+            ..
+        } => spectrogram(v),
+        Analyze {
+            mode: Some(Analysis::Response { hz, .. }),
+            ..
+        } if hz.len() == 1 => format!(
             "{}  {} Hz  {} dB  {}°  group delay {} samples  requested {} Hz{}",
             s("channel"),
             s("hz"),
@@ -738,10 +832,19 @@ pub fn format(action: &Action, v: &Value) -> String {
             s("requested_hz"),
             notices(&v["summary"])
         ),
-        Response { .. } => response(v),
-        Harmonics { .. } => harmonics(v),
-        Compare { .. } => compare(v),
-        Test { case, .. } => {
+        Analyze {
+            mode: Some(Analysis::Response { .. }),
+            ..
+        } => response(v),
+        Analyze {
+            mode: Some(Analysis::Harmonics { .. }),
+            ..
+        } => harmonics(v),
+        Analyze {
+            mode: Some(Analysis::Compare { .. }),
+            ..
+        } => compare(v),
+        Test { case, file, .. } => {
             let mut out = if case.is_some() {
                 format!("{}  1 named case passed  {} faults", s("name"), s("faults"))
             } else if v["replay"] == true {
@@ -771,6 +874,43 @@ pub fn format(action: &Action, v: &Value) -> String {
                     val(stress, "frame"),
                     val(stress, "case")
                 );
+                if stress["over_full_scale"] == true {
+                    let _ = write!(
+                        out,
+                        "\n! HEADROOM  {} samples above 0 dBFS in this case. Check output gain before playback.",
+                        val(stress, "over_samples")
+                    );
+                    for key in ["initial", "target"] {
+                        if let Some(params) = stress[key].as_object().filter(|m| !m.is_empty()) {
+                            let _ = write!(out, "\n  {key}");
+                            for (id, value) in params.iter().take(8) {
+                                let _ = write!(out, "  {id}={}", decimal(value, 6));
+                            }
+                            if params.len() > 8 {
+                                let _ = write!(out, "  … --fields stress.{key}");
+                            }
+                        }
+                    }
+                    if v["replay"] != true {
+                        let file = file.to_string_lossy();
+                        let arg = if file
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || b"-_./".contains(&c))
+                        {
+                            file.into_owned()
+                        } else if cfg!(windows) {
+                            format!("\"{file}\"")
+                        } else {
+                            format!("'{}'", file.replace('\'', "'\\''"))
+                        };
+                        let _ = write!(
+                            out,
+                            "\n  mud test {} --replay {} --out out/stress.wav",
+                            arg,
+                            val(stress, "case")
+                        );
+                    }
+                }
                 if v["silent"] == true {
                     out.push_str("\n! Silent stress output. Check the stimulus before relying on these results.");
                 }
@@ -896,7 +1036,11 @@ pub fn format(action: &Action, v: &Value) -> String {
             }
             out
         }
-        Doctor | Serve | Lsp => details(v, usize::MAX),
+        Doctor => format!(
+            "{}\nSDK  MUD_TOOLS_DIR    Kernels  MUD_CACHE\nParallel jobs  --jobs overrides MUD_JOBS, then CMAKE_BUILD_PARALLEL_LEVEL",
+            details(v, usize::MAX).trim_end()
+        ),
+        Serve | Lsp => unreachable!(),
     }
 }
 
@@ -1132,7 +1276,7 @@ fn spectrum(v: &Value) -> String {
     if let Some(bias) = summary["window_bias_db"].as_f64() {
         let _ = write!(
             out,
-            "\n! Hann RMS differs from clip by {bias:+.2} dB. Check edge transients with spectrogram"
+            "\n! Hann RMS differs from clip by {bias:+.2} dB. Check edge transients with analyze spectrogram"
         );
     }
     let _ = write!(

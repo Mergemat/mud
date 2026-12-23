@@ -256,7 +256,7 @@ void validate(const var& job, DynamicObject& result) {
         auto stereo = AudioChannelSet::stereo();
         AudioProcessor::BusesLayout layout {{stereo}, {stereo}};
         if (outputOnly) layout.inputBuses.clear();
-        const int keys=std::max(int(job["sidechains"]),job["sidechain"] ? 1 : 0);
+        const int keys=int(job["sidechains"]);
         const int stems=job["stems"].size();
         for (int j=0;j<keys;++j) layout.inputBuses.add(stereo);
         for (int j=0;j<stems;++j) layout.outputBuses.add(stereo);
@@ -328,7 +328,7 @@ void validate(const var& job, DynamicObject& result) {
     if (job.hasProperty("ports_reference")) {
         open();
         auto renderPorts = [&](bool checkMidi=false) {
-        const int keys=std::max(int(job["sidechains"]), job["sidechain"] ? 1 : 0);
+        const int keys=int(job["sidechains"]);
         int sent=0;
         Buffer routed(2,frames);
         for (int pos=0;pos<frames;pos+=block) {

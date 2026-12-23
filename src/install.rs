@@ -19,7 +19,7 @@ fn executable(prefix: &Path) -> PathBuf {
 }
 const MARK: &str = ".mud-install-v1";
 
-const PORTABLE: &str = "share/doc/mud";
+const DOCS: &str = "share/doc/mud";
 const SKILL: &str = "skills/mud";
 const DATA: &str = "share/mud";
 
@@ -55,7 +55,7 @@ pub fn data_root() -> Result<PathBuf> {
         if let Some(root) = version_root(prefix) {
             return Ok(root.to_owned());
         }
-        if prefix.join(PORTABLE).join(MARK).is_file() {
+        if prefix.join(DOCS).join(MARK).is_file() {
             return Ok(prefix.join(DATA));
         }
     }
@@ -85,11 +85,19 @@ pub fn managed_prefix(launcher: &Path) -> Result<PathBuf> {
         return Ok(root.parent().unwrap().parent().unwrap().to_owned());
     }
     ensure!(
-        prefix.join(PORTABLE).join(MARK).is_file(),
+        prefix.join(DOCS).join(MARK).is_file(),
         "No MUD install receipt. Update this copy using its original installer."
     );
-    verify_files(&exe, &prefix.join(PORTABLE))?;
+    verify_files(prefix)?;
     Ok(prefix.to_owned())
+}
+
+fn skill_hint(dir: &Path) -> String {
+    format!(
+        "Bundled MUD skill at {}\n\
+         Copy or symlink this directory to ~/.agents/skills/mud, ~/.config/opencode/skills/mud or ~/.claude/skills/mud, then run mud guide.",
+        dir.display()
+    )
 }
 
 pub fn install(prefix: Option<&Path>) -> Result<Value> {
@@ -106,13 +114,9 @@ pub fn install(prefix: Option<&Path>) -> Result<Value> {
     }
     publish(&prefix, &binary)?;
     let exe = executable(&prefix);
-    let skill = prefix.join(PORTABLE).join("SKILL.md");
-    let message = format!(
-        "Installed {}\nBundled skill {}\nRun mud guide to get started.",
-        exe.display(),
-        skill.display()
-    );
-    Ok(json!({"message":message,"executable":exe,"skill":skill}))
+    let dir = prefix.join(SKILL);
+    let message = format!("Installed {}\n{}", exe.display(), skill_hint(&dir));
+    Ok(json!({"message":message,"executable":exe,"skill":dir.join("SKILL.md")}))
 }
 
 fn ordinary(dir: &Path) -> Result<()> {
@@ -147,64 +151,112 @@ fn lock(prefix: &Path) -> Result<fs::File> {
     }
 }
 
-fn verify_files(exe: &Path, docs: &Path) -> Result<()> {
+// Compare fixed directories with the receipt. Never follow a path supplied
+// by the receipt, and refuse to replace even an empty unmanaged directory.
+fn verify_files(prefix: &Path) -> Result<()> {
+    let exe = executable(prefix);
+    let skill = prefix.join(SKILL);
+    let docs = prefix.join(DOCS);
+    for dir in [
+        &prefix.join("share"),
+        docs.parent().unwrap(),
+        &docs,
+        skill.parent().unwrap(),
+        &skill,
+    ] {
+        ordinary(dir)?;
+    }
     let mut previous = BTreeMap::<String, String>::new();
     if docs.is_dir() {
         let mark = docs.join(MARK);
         ensure!(
             !mark.is_symlink() && mark.is_file(),
-            "Unrecognized skill directory at {}",
+            "Unrecognized MUD directory at {}",
             docs.display()
         );
         previous = serde_json::from_slice(&fs::read(mark)?).context("Invalid MUD receipt")?;
         ensure!(previous.contains_key("mud"), "Invalid MUD receipt");
-        for entry in fs::read_dir(docs)? {
-            let path = entry?.path();
-            let name = path
-                .file_name()
-                .unwrap()
-                .to_str()
-                .context("Invalid skill filename")?;
-            if name == MARK {
-                continue;
-            }
-            ensure!(
-                name != "mud"
-                    && path.is_file()
-                    && !path.is_symlink()
-                    && previous.get(name) == Some(&checksum(&path)?),
-                "Unrecognized or locally changed skill file {}",
-                path.display()
-            );
-        }
-        ensure!(
-            fs::read_dir(docs)?.count() == previous.len(),
-            "Missing managed skill file in {}",
-            docs.display()
-        );
+        verify_directory(&docs, "", &mut previous)?;
     }
+    if skill != docs && skill.exists() {
+        ensure!(
+            previous.contains_key("skills/mud/SKILL.md"),
+            "Unrecognized skill directory at {}",
+            skill.display()
+        );
+        verify_directory(&skill, "skills/mud/", &mut previous)?;
+    }
+    let binary = previous.remove("mud");
+    ensure!(
+        previous.is_empty(),
+        "Missing managed MUD file in {}",
+        prefix.display()
+    );
     ensure!(
         !exe.is_symlink()
-            && (!exe.try_exists()?
-                || (exe.is_file() && previous.get("mud") == Some(&checksum(exe)?))),
+            && (!exe.try_exists()? || (exe.is_file() && binary == Some(checksum(&exe)?))),
         "Another executable already exists at {}. Choose a fresh --prefix.",
         exe.display()
     );
     Ok(())
 }
 
-fn stage(binary: &Path, exe: &Path, staged: &Path) -> Result<()> {
-    fs::create_dir(staged)?;
-    fs::copy(binary, exe)?;
-    let mut files = BTreeMap::from([("mud", checksum(exe)?)]);
-    for (name, body) in find::REFERENCES.iter().copied().chain([
-        ("SKILL.md", find::SKILL),
-        ("LICENSE", include_str!("../LICENSE")),
-    ]) {
-        fs::write(staged.join(name), body)?;
-        files.insert(name, sha(body.as_bytes()));
+fn verify_directory(
+    dir: &Path,
+    base: &str,
+    remaining: &mut BTreeMap<String, String>,
+) -> Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        let name = path
+            .file_name()
+            .unwrap()
+            .to_str()
+            .context("Invalid skill filename")?;
+        if base.is_empty() && name == MARK {
+            continue;
+        }
+        if base == "skills/mud/" && name == "references" {
+            ordinary(&path)?;
+            verify_directory(&path, "skills/mud/references/", remaining)?;
+            continue;
+        }
+        let key = format!("{base}{name}");
+        ensure!(
+            key != "mud"
+                && !path.is_symlink()
+                && path.is_file()
+                && remaining.remove(&key) == Some(checksum(&path)?),
+            "Unrecognized or locally changed skill file {}",
+            path.display()
+        );
     }
-    fs::write(staged.join(MARK), serde_json::to_vec(&files)?)?;
+    Ok(())
+}
+
+fn stage(binary: &Path, prefix: &Path) -> Result<()> {
+    let exe = executable(prefix);
+    let docs = prefix.join(DOCS);
+    let skill = prefix.join(SKILL);
+    fs::create_dir_all(exe.parent().unwrap())?;
+    fs::create_dir_all(&docs)?;
+    fs::create_dir_all(skill.join("references"))?;
+    fs::copy(binary, &exe)?;
+    let license = include_str!("../LICENSE");
+    fs::write(docs.join("LICENSE"), license)?;
+    let mut files = BTreeMap::from([
+        ("mud".to_owned(), checksum(&exe)?),
+        ("LICENSE".to_owned(), sha(license.as_bytes())),
+    ]);
+    for (name, body) in find::REFERENCES
+        .iter()
+        .copied()
+        .chain([("SKILL.md", include_str!("../skills/mud/SKILL.md"))])
+    {
+        fs::write(skill.join(name), body)?;
+        files.insert(format!("{SKILL}/{name}"), sha(body.as_bytes()));
+    }
+    fs::write(docs.join(MARK), serde_json::to_vec(&files)?)?;
     Ok(())
 }
 
@@ -233,7 +285,7 @@ fn verify_release(dir: &Path) -> Result<()> {
         "Incomplete MUD version at {}",
         dir.display()
     );
-    verify_files(&exe, &docs)
+    verify_files(dir)
 }
 
 fn prepare_version(versions: &Path, binary: &Path) -> Result<PathBuf> {
@@ -256,9 +308,7 @@ fn prepare_version(versions: &Path, binary: &Path) -> Result<PathBuf> {
     } else {
         let work = tempfile::tempdir_in(versions)?;
         let dir = work.path();
-        fs::create_dir(dir.join("bin"))?;
-        fs::create_dir(dir.join("skills"))?;
-        stage(binary, &executable(dir), &dir.join(SKILL))?;
+        stage(binary, dir)?;
         self_check(dir)?;
         fs::rename(dir, &dest)?;
     }
@@ -343,7 +393,6 @@ fn install_user(prefix: &Path, binary: &Path) -> Result<Value> {
     let versions = root.join("versions");
     let launcher = executable(prefix);
     let current = root.join("current");
-    let old_docs = prefix.join(PORTABLE);
     for path in [
         prefix,
         &prefix.join("share"),
@@ -364,127 +413,80 @@ fn install_user(prefix: &Path, binary: &Path) -> Result<Value> {
         && launcher.is_file()
         && checksum(&launcher)? == checksum(&executable(&current))?;
     ensure!(
-        !launcher.is_symlink() || linked,
+        linked || !launcher.try_exists()?,
         "Another launcher exists at {}",
         launcher.display()
     );
-    let legacy = !linked && launcher.try_exists()?;
-    if legacy {
-        ordinary(old_docs.parent().unwrap())?;
-        ordinary(&old_docs)?;
-        verify_files(&launcher, &old_docs)?;
-    }
     fs::create_dir_all(&versions)?;
     fs::create_dir_all(launcher.parent().unwrap())?;
     let version = prepare_version(&versions, binary)?;
-    let mut backup = None;
-    let link = prefix.parent().unwrap().join(".agents/skills/mud");
-    let mut remove_link = false;
-    if legacy {
-        // Preserve the old, receipt-checked binary and its exact guide.
-        let dir = tempfile::Builder::new()
-            .prefix("legacy-")
-            .tempdir_in(&versions)?;
-        fs::create_dir(dir.path().join("bin"))?;
-        fs::create_dir(dir.path().join("skills"))?;
-        fs::copy(&launcher, executable(dir.path()))?;
-        // Only retire the exact link created by the old installer.
-        #[cfg(unix)]
-        {
-            remove_link = fs::read_link(&link).is_ok_and(|target| target == old_docs);
-        }
-        #[cfg(windows)]
-        {
-            remove_link = junction::exists(&link).unwrap_or(false)
-                && link.canonicalize()? == old_docs.canonicalize()?;
-        }
-        let dest = dir.path().join(SKILL);
-        fs::rename(&old_docs, &dest)?;
-        backup = Some(dir.keep().join(SKILL));
+    if !linked || active.as_deref() != Some(version.canonicalize()?.as_path()) {
+        activate(&root, &version, &launcher)?;
     }
-    if (!linked || active.as_deref() != Some(version.canonicalize()?.as_path()))
-        && let Err(error) = activate(&root, &version, &launcher)
-    {
-        if let Some(dest) = backup {
-            fs::rename(&dest, &old_docs).with_context(|| {
-                format!(
-                    "Could not restore the previous skill from {}",
-                    dest.display()
-                )
-            })?;
-        }
-        return Err(error);
-    }
-    let skill = current.join(SKILL).join("SKILL.md");
-    let mut message = format!(
-        "Installed MUD {} in {}\nCommand {}\nBundled skill {}\nRun mud guide to get started.",
+    let dir = current.join(SKILL);
+    let message = format!(
+        "Installed MUD {} in {}\nCommand {}\n{}",
         env!("MUD_BUILD_VERSION"),
         version.display(),
         launcher.display(),
-        skill.display()
+        skill_hint(&dir)
     );
-    if remove_link {
-        #[cfg(unix)]
-        let result = fs::remove_file(&link);
-        #[cfg(windows)]
-        let result = fs::remove_dir(&link);
-        if let Err(error) = result {
-            message.push_str(&format!(
-                "\nCould not remove the old skill link {}. {error}",
-                link.display()
-            ));
-        }
-    }
     Ok(
-        json!({"message":message,"executable":launcher,"skill":skill,"root":root,"version_dir":version}),
+        json!({"message":message,"executable":launcher,"skill":dir.join("SKILL.md"),"root":root,"version_dir":version}),
     )
 }
 
-fn publish(prefix: &Path, binary: &Path) -> Result<()> {
-    let docs = prefix.join(PORTABLE);
-    let exe = executable(prefix);
-    for dir in [
-        prefix,
-        exe.parent().unwrap(),
-        &prefix.join("share"),
-        docs.parent().unwrap(),
-        &docs,
-    ] {
-        ordinary(dir)?;
+fn restore(backup: Vec<(PathBuf, PathBuf)>) -> Result<()> {
+    for (from, to) in backup.into_iter().rev() {
+        fs::rename(&from, to).with_context(|| {
+            format!(
+                "Could not restore the previous installation from {}",
+                from.display()
+            )
+        })?;
     }
+    Ok(())
+}
+
+fn publish(prefix: &Path, binary: &Path) -> Result<()> {
+    let exe = executable(prefix);
+    ordinary(prefix)?;
+    ordinary(exe.parent().unwrap())?;
     fs::create_dir_all(prefix)?;
     let _guard = lock(prefix)?;
-    verify_files(&exe, &docs)?;
+    verify_files(prefix)?;
     let work = tempfile::Builder::new()
         .prefix(".install-mud-")
         .tempdir_in(prefix)?;
     let temp = work.path();
-    let staged = temp.join("skill");
-    stage(binary, &temp.join("mud"), &staged)?;
+    let staged = temp.join("kit");
+    stage(binary, &staged)?;
     let mut rollback: Vec<(PathBuf, PathBuf)> = vec![];
     let result = (|| -> Result<()> {
-        for (name, dest) in [("skill", &docs), ("mud", &exe)] {
+        for (name, dest) in [
+            ("skill", prefix.join(SKILL)),
+            ("docs", prefix.join(DOCS)),
+            ("mud", exe),
+        ] {
             fs::create_dir_all(dest.parent().unwrap())?;
             if dest.try_exists()? {
                 let old = temp.join(format!("old-{name}"));
-                fs::rename(dest, &old)?;
+                fs::rename(&dest, &old)?;
                 rollback.push((old, dest.clone()));
             }
-            let staged = temp.join(name);
-            fs::rename(&staged, dest)?;
-            rollback.push((dest.clone(), staged));
+            let source = staged.join(dest.strip_prefix(prefix)?);
+            fs::rename(&source, &dest)?;
+            rollback.push((dest, source));
         }
         self_check(prefix)
     })();
-    if result.is_err() {
-        for (from, to) in rollback.into_iter().rev() {
-            if let Err(error) = fs::rename(from, to) {
-                anyhow::bail!(
-                    "Rollback failed ({error}). Previous files kept in {}",
-                    work.keep().display()
-                )
-            }
-        }
+    if result.is_err()
+        && let Err(error) = restore(rollback)
+    {
+        anyhow::bail!(
+            "Rollback failed ({error}). Previous files kept in {}",
+            work.keep().display()
+        )
     }
     result
 }
@@ -583,6 +585,6 @@ mod tests {
             fs::read(prefix.join("bin/mud")).unwrap(),
             fs::read(good).unwrap()
         );
-        assert!(prefix.join("share/doc/mud/SKILL.md").exists());
+        assert!(prefix.join("skills/mud/SKILL.md").exists());
     }
 }

@@ -38,7 +38,7 @@ fn resolve(
         "spectrogram" => "Spectrogram",
         _ => "Readout",
     };
-    if (node["type"] != kind && node["type"] != "Canvas")
+    if (node["type"] != "Canvas" && !(kind == "Readout" && node["type"] == "Readout"))
         || node["signalKind"]
             .as_str()
             .is_some_and(|required| required != op)
@@ -109,14 +109,6 @@ pub(super) fn link(ast: &Plugin, program: &mut Program) -> Result<Plan> {
                 format!("duplicate analysis name {}", name.text),
             ));
         }
-    }
-    if let Some(path) = &ast.view
-        && path.extension().is_some_and(|ext| ext == "tsx")
-    {
-        return Err(Span::initial(path).error(
-            "VIEW",
-            "rename the editor to .mudx and update the view declaration",
-        ));
     }
     if let Some(path) = &ast.view
         && path.extension().is_some_and(|ext| ext == "mudx")

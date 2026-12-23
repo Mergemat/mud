@@ -10,6 +10,7 @@ mod bands;
 mod difference;
 mod dynamics;
 mod focus;
+mod measure;
 mod room;
 mod spectral;
 mod temporal;
@@ -18,10 +19,11 @@ mod tones;
 pub use difference::{DifferenceMap, difference_map, supported_delta};
 pub use dynamics::{compare_window, history_rows, meter_history};
 pub use focus::{Band, compare_bands, focus_stats, isolate};
+pub use measure::{StreamStats, blackman_harris, measure};
 pub use room::room_decay;
 pub use spectral::{
-    PageScope, STEREO_FIELDS, TimeDetail, TimePage, TimeQuery, WindowSource, response, spectrogram,
-    spectrum, spectrum_summary, stereo_spectrum, stereo_spectrum_summary, time_map, time_map_from,
+    PageScope, STEREO_FIELDS, TimeDetail, TimePage, TimeQuery, WindowSource, response, spectrum,
+    spectrum_from, stereo_spectrum, time_map, time_map_from,
 };
 pub use temporal::period_metrics;
 pub use tones::{carriers, harmonics};
@@ -400,14 +402,18 @@ pub fn match_level(left: &Value, right: &Value) -> (Option<f64>, &'static str) {
     }
 }
 
-/// Compare time-aligned stereo signals. Gain adjusts B to match A. Difference
-/// statistics always refer to the untouched inputs unless prefixed with matched_.
-pub fn compare(a: (&[f32], &[f32]), b: (&[f32], &[f32]), rate: u32) -> Result<Value> {
+fn compare_levels(
+    a: (&[f32], &[f32]),
+    b: (&[f32], &[f32]),
+    rate: u32,
+    a_analysis: Analysis,
+    b_analysis: Analysis,
+) -> Result<(Value, Value, Value)> {
     check_stereo(a.0, a.1, rate)?;
     check_stereo(b.0, b.1, rate)?;
     ensure!(a.0.len() == b.0.len(), "comparison requires equal lengths");
-    let left = analyze(a.0, a.1, rate)?;
-    let right = analyze(b.0, b.1, rate)?;
+    let left = a_analysis.measure(a.0, a.1, rate)?;
+    let right = b_analysis.measure(b.0, b.1, rate)?;
     ensure!(
         left["non_finite"] == 0 && right["non_finite"] == 0,
         "comparison requires finite samples"
@@ -430,15 +436,47 @@ pub fn compare(a: (&[f32], &[f32]), b: (&[f32], &[f32]), rate: u32) -> Result<Va
     }
     let rms = (energy / n).sqrt();
     let matched_rms = gain.map(|_| (matched / n).sqrt());
-    Ok(json!({
+    let summary = json!({
         "sample_rate": rate, "frames": a.0.len(),
         "difference_rms": rms, "difference_dbfs": db(rms),
         "difference_peak": peak, "difference_peak_dbfs": db(peak),
         "correlation": coefficient(dot, n*rms_a*rms_a, n*rms_b*rms_b),
         "match_method": method, "match_gain_db": gain_db, "match_gain": gain,
         "matched_difference_rms": matched_rms,
-        "matched_difference_dbfs": matched_rms.and_then(db),
-        "changes":dynamics::changes(a,b,rate), "spectral_change":bands::compare(a,b,rate),
-        "a": left, "b": right
-    }))
+        "matched_difference_dbfs": matched_rms.and_then(db)
+    });
+    Ok((summary, left, right))
+}
+
+/// Difference and loudness-matched residual summary without spectral or dynamics passes.
+pub fn compare_summary(a: (&[f32], &[f32]), b: (&[f32], &[f32]), rate: u32) -> Result<Value> {
+    let query = Analysis::selected(["rms", "lufs"].into_iter());
+    Ok(compare_levels(a, b, rate, query, query)?.0)
+}
+
+/// Compare time-aligned stereo signals. Gain adjusts B to match A. Difference
+/// statistics always refer to the untouched inputs unless prefixed with matched_.
+pub fn compare(a: (&[f32], &[f32]), b: (&[f32], &[f32]), rate: u32) -> Result<Value> {
+    compare_with_history(a, b, rate, false)
+}
+
+/// Compare time-aligned stereo signals, optionally including B's loudness history
+/// in the same EBU R128 pass.
+pub fn compare_with_history(
+    a: (&[f32], &[f32]),
+    b: (&[f32], &[f32]),
+    rate: u32,
+    b_history: bool,
+) -> Result<Value> {
+    let b_query = if b_history {
+        Analysis::REPORT
+    } else {
+        Analysis::SUMMARY
+    };
+    let (mut report, left, right) = compare_levels(a, b, rate, Analysis::SUMMARY, b_query)?;
+    report["changes"] = dynamics::changes(a, b, rate);
+    report["spectral_change"] = bands::compare(a, b, rate);
+    report["a"] = left;
+    report["b"] = right;
+    Ok(report)
 }

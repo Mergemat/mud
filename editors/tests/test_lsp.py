@@ -14,8 +14,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SCRATCH = ROOT / ".tools" / "editor"
 BENCH = "--bench" in sys.argv
-if "--live" in sys.argv:
-    sys.argv.remove("--live")
 
 SOURCE = '''plugin Tide "Wtde" {
     param trim: dB = -6dB in -48dB..12dB smooth 8ms;

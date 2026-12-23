@@ -76,7 +76,7 @@ exceeded the elapsed budget, plus two blocks elsewhere in the cycle.
 The historical [paired experiment](../../reports/chain-spread.json) changed one DSP
 declaration, `spectral 2048 {` to `spectral 2048 spread {`. It also used a
 separate bundle identity for the local variant. The schedule used for that run added 64 samples, 0.333 ms at 192 kHz.
-[Current scheduling](../../skills/mud/spectral.md#callback-timing) spreads a 2048-point stage automatically without extra latency. A byte comparison matched all
+[Current scheduling](../../skills/mud/references/spectral.md#callback-timing) spreads a 2048-point stage automatically without extra latency. A byte comparison matched all
 15,359,488 overlapping stereo frames from the two Lumen processors
 after this shift. Parallax uses a moving delay downstream, so each
 complete chain is checked against its own offline reference. Both

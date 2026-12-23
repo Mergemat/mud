@@ -104,7 +104,7 @@ fn split<const N: usize>(
     }
 }
 
-pub(super) struct Input {
+pub(crate) struct Input {
     file: File,
     format: Format,
     data: u64,
@@ -113,7 +113,7 @@ pub(super) struct Input {
 }
 
 impl Input {
-    pub(super) fn open(path: &Path) -> Result<Self> {
+    pub(crate) fn open(path: &Path) -> Result<Self> {
         let mut file =
             File::open(path).with_context(|| format!("opening WAV {}", path.display()))?;
         let extent = hound::read_wave_header(&mut file)?.min(file.metadata()?.len());
@@ -154,12 +154,35 @@ impl Input {
         }
         bail!("missing WAV data")
     }
+    /// Unlike a buffered selection, an interval for streaming may span the entire file.
+    pub(crate) fn range(&self, window: Option<super::Window>) -> Result<Range<usize>> {
+        let Some(w) = window else {
+            return Ok(0..self.frames());
+        };
+        ensure!(
+            w.start >= 0. && w.start < w.end && w.end.is_finite(),
+            "invalid input window"
+        );
+        let frame = |s| super::nearest_frame(s, self.rate());
+        let span = frame(w.start)..frame(w.end);
+        ensure!(
+            !span.is_empty(),
+            "window contains no samples at {} Hz",
+            self.rate()
+        );
+        ensure!(
+            span.end <= self.frames(),
+            "window {}..{} exceeds input duration {:.9} s ({} frames at {} Hz)",
+            w.start,
+            w.end,
+            self.frames() as f64 / f64::from(self.rate()),
+            self.frames(),
+            self.rate()
+        );
+        Ok(span)
+    }
     pub(super) fn selection(&self, window: Option<super::Window>) -> Result<Range<usize>> {
-        let span = window
-            .map(|w| w.frames(self.rate()))
-            .transpose()?
-            .unwrap_or(0..self.frames());
-        ensure!(span.end <= self.frames(), "window exceeds input duration");
+        let span = self.range(window)?;
         ensure!(
             (1..=super::MAX_FRAMES).contains(&span.len()),
             "selection must contain 1..{} frames",
@@ -167,14 +190,14 @@ impl Input {
         );
         Ok(span)
     }
-    pub(super) fn frames(&self) -> usize {
+    pub(crate) fn frames(&self) -> usize {
         self.frames
     }
-    pub(super) fn rate(&self) -> u32 {
+    pub(crate) fn rate(&self) -> u32 {
         self.format.rate
     }
 
-    pub(super) fn read(&mut self, frames: Range<usize>, output: &mut Audio) -> Result<()> {
+    pub(crate) fn read(&mut self, frames: Range<usize>, output: &mut Audio) -> Result<()> {
         self.decode(frames.clone(), output)?;
         self.validate(&output.left, &output.right, frames.start)
     }
@@ -251,7 +274,7 @@ impl<'a> Windows<'a> {
         window: Option<super::Window>,
     ) -> Result<Self> {
         let file = Input::open(path)?;
-        let selection = file.selection(window)?;
+        let selection = file.range(window)?;
         ensure!(
             matches!(channels, "left" | "right" | "stereo"),
             "channel must be left, right or stereo"

@@ -16,14 +16,14 @@ import tiktoken
 ROOT = Path(__file__).resolve().parents[2]
 WORK = {
     "levels": "analyze wet.wav --fields lufs,true_peak_dbtp,rms_dbfs,correlation",
-    "spectrum": "spectrum wet.wav --channel stereo --hz 200,1000,6000,16000 --fields points.hz,points.dbfs",
-    "grid": "spectrogram wet.wav --page 80,10,3,8 --fields dbfs,selection",
-    "times": "spectrogram wet.wav --at 0.3,0.5 --hz 440,8200 --fields points.time_s,points.hz,points.dbfs",
-    "compare": "compare dry.wav wet.wav --fields difference_dbfs,match_gain_db,spectral_change.largest_shift",
-    "power_plot": "spectrum wet.wav --channel stereo --plot stereo.png --fields plot",
-    "time_plot": "spectrogram wet.wav --plot time.png --fields summary.loudest.time_s",
-    "time_json": "spectrogram wet.wav --save time.json --fields summary.loudest.time_s",
-    "change_plot": "compare dry.wav wet.wav --plot delta.png --fields difference_dbfs,match_gain_db",
+    "spectrum": "analyze spectrum wet.wav --channel stereo --hz 200,1000,6000,16000 --fields points.hz,points.dbfs",
+    "grid": "analyze spectrogram wet.wav --page 80,10,3,8 --fields dbfs,selection",
+    "times": "analyze spectrogram wet.wav --at 0.3,0.5 --hz 440,8200 --fields points.time_s,points.hz,points.dbfs",
+    "compare": "analyze compare dry.wav wet.wav --fields difference_dbfs,match_gain_db,spectral_change.largest_shift",
+    "power_plot": "analyze spectrum wet.wav --channel stereo --plot stereo.png --fields plot",
+    "time_plot": "analyze spectrogram wet.wav --plot time.png --fields summary.loudest.time_s",
+    "time_json": "analyze spectrogram wet.wav --save time.json --fields summary.loudest.time_s",
+    "change_plot": "analyze compare dry.wav wet.wav --plot delta.png --fields difference_dbfs,match_gain_db",
 }
 
 
@@ -42,7 +42,7 @@ def run(mud, count):
     with tempfile.TemporaryDirectory(prefix="mud-analysis-") as name:
         cwd = Path(name)
         # Generate the two files rather than depending on a private cache.
-        cmd = [mud, "--json", "--full", "audition", ROOT / "tests/plugins/BandCut.mud", "--out", "session"]
+        cmd = [mud, "--json", "--full", "render", "audition", ROOT / "tests/plugins/BandCut.mud", "--out", "session"]
         data = json.loads(subprocess.check_output(cmd, cwd=cwd, env=env))
         folder = cwd / "session"
         if not data["ok"] or data["frames"] != 480000 or data["rate"] != 48000 or not data["aligned"]:

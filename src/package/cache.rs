@@ -41,6 +41,8 @@ pub(super) fn prepare(t: &Tools, log: &Log) -> Result<(PathBuf, PathBuf)> {
     let dest = root.join(&key);
     let sdk = dest.join("sdk");
     if !dest.exists() {
+        log.config
+            .stage("Preparing the shared JUCE SDK for this toolchain");
         let tmp = tempfile::tempdir_in(&root)?;
         let build = tmp.path().join("helper");
         let stage = tmp.path().join("publish");

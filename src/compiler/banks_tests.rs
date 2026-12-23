@@ -51,6 +51,105 @@ fn banks_expand_like_individual_voices() {
 }
 
 #[test]
+fn private_buffers_match_flat_delay_lines_and_reset_independently() {
+    let helper = r#"
+        buffer shared = 2ms;
+        fn cascade(x: Float) -> Float {
+            buffer lines[2] = 1ms;
+            let mut y = x;
+            for i in 0..2 {
+                let prev = read(lines[i], 1 / samplerate);
+                write(lines[i], y);
+                y = prev;
+            }
+            return y;
+        }
+        fn nested(x: Float) -> Float { return cascade(x); }
+        process {
+            let prev = read(shared, 1 / samplerate);
+            write(shared, input);
+            output = nested(input) + 0.25 * nested(prev);
+        }
+    "#;
+    let flat = r#"
+        buffer x = 2ms;
+        process {
+            output = read(x, 2 / samplerate) + 0.25 * read(x, 3 / samplerate);
+            write(x, input);
+        }
+    "#;
+    check_native(
+        [("private_lines", patch(helper)), ("flat", patch(flat))],
+        r#"
+#include <cassert>
+int main() {
+    private_lines::Kernel a;
+    flat::Kernel b;
+    for(int rate : {44100, 48000, 96000}) {
+        a.prepare(rate);
+        b.prepare(rate);
+        for(int pass=0;pass<2;++pass) {
+            a.reset(); b.reset();
+            float l[64]{}, r[64]{}, x[64]{}, y[64]{};
+            for(int i=0;i<64;++i) { l[i]=x[i]=(i%7)*0.125f; r[i]=y[i]=0.5f-i/128.f; }
+            for(int i=0;i<64;i+=2) a.process(l+i,r+i,2,nullptr);
+            b.process(x,y,64,nullptr);
+            for(int i=0;i<64;++i) {
+                assert(std::abs(l[i]-x[i])<1e-5f);
+                assert(std::abs(r[i]-y[i])<1e-5f);
+            }
+        }
+    }
+}"#,
+    );
+}
+
+#[test]
+fn private_buffers_enforce_scope_writes_and_expanded_limits() {
+    for (body, code) in [
+        (
+            "fn f()->Float {buffer x=1s;return read(x,1ms);} process{output=f();}",
+            "WRITE_COUNT",
+        ),
+        (
+            "fn f()->Float {buffer x=1s;write(x,0);write(x,1);return 1;} process{output=f();}",
+            "WRITE_COUNT",
+        ),
+        (
+            "fn f()->Float {buffer x=1s;write(x,1ms);return 1;} process{output=f();}",
+            "UNIT_MISMATCH",
+        ),
+        (
+            "fn f()->Float {buffer x=61s;write(x,0);return 1;} process{output=f();}",
+            "BUFFER_SIZE",
+        ),
+        (
+            "buffer x=1s; fn f()->Float {return read(x,1ms);} process{output=f();write(x,input);}",
+            "EFFECT",
+        ),
+        (
+            "buffer x=1s; fn f()->Float {write(x,1);return 0;} process{output=f();write(x,input);}",
+            "EFFECT",
+        ),
+        (
+            "fn f()->Float {buffer x=1s;write(x,0);return 1;} spectral 256 {mask=f();}",
+            "SPECTRAL",
+        ),
+        ("process{buffer x=1s;output=input;}", "BUFFER"),
+        (
+            "oversample 2; fn f()->Float {buffer x=31s;write(x,0);return 1;} process {output=f()+f();}",
+            "BUFFER_LIMIT",
+        ),
+        (
+            "buffer line=60s; fn f()->Float {buffer x=31s;write(x,0);return 1;} process {write(line,0);output=f()+f();}",
+            "BUFFER_LIMIT",
+        ),
+    ] {
+        rejects(&patch(body), code);
+    }
+}
+
+#[test]
 fn banks_and_lookahead_are_bounded() {
     for (body, code) in [
         ("state a[0]=0; process{output=0;}", "BANK_SIZE"),

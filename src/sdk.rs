@@ -100,6 +100,12 @@ pub fn toolchain() -> Result<PathBuf> {
     Ok(crate::install::data_root()?.join("sdk"))
 }
 
+pub fn toolchain_dir() -> Result<PathBuf> {
+    let dir = toolchain()?;
+    fs::create_dir_all(&dir)?;
+    Ok(dir.canonicalize()?)
+}
+
 pub struct Resources {
     base: PathBuf,
     // Dropping the staged source directory must precede releasing the lock.
@@ -141,25 +147,11 @@ impl Resources {
         }
         let temp = tempfile::tempdir()?;
         Self::write(temp.path(), files)?;
-        #[cfg(unix)]
-        if files
-            .iter()
-            .any(|(n, _)| n.starts_with("web/") || n.starts_with("ui/"))
-        {
-            Self::cache_link(temp.path())?;
-        }
         Ok(Self {
             base: temp.path().to_owned(),
             _staging: Some(temp),
             _lock: None,
         })
-    }
-    #[cfg(unix)]
-    fn cache_link(base: &Path) -> Result<()> {
-        let tools = toolchain()?;
-        fs::create_dir_all(&tools)?;
-        std::os::unix::fs::symlink(tools.canonicalize()?, base.join(".tools"))?;
-        Ok(())
     }
     pub fn native(name: &str, code: &str) -> Result<Self> {
         if let Some(dev) = Self::dev() {

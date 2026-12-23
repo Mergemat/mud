@@ -13,7 +13,7 @@ import soundfile as sf
 def measure(mud, path, rate, size, stereo, fields):
     sf.write(path, stereo, rate, subtype="FLOAT")
     return json.loads(subprocess.check_output([
-        mud, "spectrum", path, "--channel", "stereo", "--fft", str(size),
+        mud, "analyze", "spectrum", path, "--channel", "stereo", "--fft", str(size),
         "--fields", fields, "--json", "--full",
     ]))
 

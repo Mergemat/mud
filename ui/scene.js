@@ -235,15 +235,11 @@
       el.setAttribute('role', 'group');
       const p = params.get(n.bind);
       el.setAttribute('aria-label', p ? p.label ?? p.id : [n.source, n.channel, n.metric].filter(Boolean).join(' '));
-    } else if (n.source) {
-      el.setAttribute('role', 'img');
-      el.setAttribute('aria-label', [n.source, n.channel, n.type].filter(Boolean).join(' '));
     }
     stage.append(el);
     return el;
   }
 
-  const clamp = x => Math.max(0, Math.min(1, x));
   const unit = p => p.choices || !p.unit || p.unit === 'Float' ? '' : ' ' + p.unit;
   const db = power => Math.max(-144, 10 * Math.log10(power));
   let audio, spectrum, observations;
@@ -373,18 +369,9 @@
   // Six seconds at 30 columns/s. Match NativeAnalysis's logarithmic rows:
   // take the strongest bin in a wide band, the nearest in an empty band.
   const columns = 180, rows = 256;
-  const histories = [];
   let lastColumn = 0;
   // One aligned rolling history for all Canvas readers.
   const waterfall = [];
-  if (scene.canvasHistory) histories.push({
-    clear() { waterfall.length = 0; },
-    append(bands, step, shift) {
-      for (let i=1;i<shift;i++) waterfall.push(null);
-      waterfall.push(bands);
-      if (waterfall.length>columns) waterfall.splice(0,waterfall.length-columns);
-    }
-  });
   function historyValue(x, hz) {
     if(!spectrum || !(x>=0 && x<columns && hz>0 && hz<=spectrum.rate*.5))return -144;
     const row=Math.round(Math.log2(Math.max(1,hz/spectrum.binHz))*(rows-1)/11);
@@ -392,7 +379,7 @@
   }
   function advance(frame) {
     if (frame.discontinuity || frame.stopped) {
-      for (const history of histories) history.clear();
+      waterfall.length = 0;
       lastColumn = 0;
     }
     if (!spectrum) return;
@@ -409,7 +396,9 @@
       while (lo <= hi) max = Math.max(max, bins[lo++]);
       bands[i] = max;
     }
-    for (const history of histories) history.append(bands, step, shift);
+    for (let i = 1; i < shift; i++) waterfall.push(null);
+    waterfall.push(bands);
+    if (waterfall.length > columns) waterfall.splice(0, waterfall.length - columns);
   }
 
   const transparent = '#00000000';
@@ -526,7 +515,7 @@
     if (changed) invalidate();
   });
 
-  if (needsTaps) MUD.onFrame(frame => {
+  if (needsTaps) MUD.subscribe(frame => {
     observations = frame.observations;
     invalidate();
   });
@@ -537,7 +526,7 @@
       for (const unsubscribe of subscriptions) unsubscribe();
       subscriptions = [];
       audio = spectrum = null;
-      for (const history of histories) history.clear();
+      waterfall.length = 0;
       lastColumn = 0;
       invalidate();
       return;
@@ -551,7 +540,7 @@
     if (needsSpectrum) subscriptions.push(MUD.onSpectrum(frame => {
       spectrum = frame.validFrames ? frame : null;
       peaks.clear();
-      if (histories.length) advance(frame);
+      if (scene.canvasHistory) advance(frame);
       invalidate();
     }));
   }

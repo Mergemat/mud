@@ -1,7 +1,8 @@
 MUD	The command could not complete.	Read the message, check arguments with mud describe COMMAND --full and check prerequisites with mud doctor.
 IO PATH EXTERNAL_FILE	A source or asset cannot be read.	Check the path relative to the declaring file and make sure the asset is inside the project.
-SYNTAX CHARACTER IDENTIFIER STRING LITERAL NUMBER EXPRESSION DECLARATION	The parser rejected a token or declaration.	Start at the first reported line. Check delimiters, quotes, units and the preceding statement.
-UNKNOWN_NAME UNKNOWN_FUNCTION	A name is unavailable in this scope.	Check spelling, declaration order, imports and scope. Use mud lang search NAME for DSP or mud find NAME for documentation. Declare per-bin state inside a named spectral block.
+MEASUREMENT	Invalid offline measurement.	Check the line and argument types. Run mud lang list --context measure or mud search --docs "Measurement plans".
+SYNTAX CHARACTER IDENTIFIER STRING LITERAL NUMBER ORDINAL EXPRESSION DECLARATION BANK_SIZE BANK_INDEX LOOP_INDEX LOOP_RANGE	The parser rejected a token or declaration.	Start at the first reported line. Check delimiters, quotes, units and the preceding statement.
+UNKNOWN_NAME UNKNOWN_FUNCTION	A name is unavailable in this scope.	Check spelling, declaration order, imports and scope. Use mud lang search NAME for DSP or mud search --docs WORDS for documentation. Declare per-bin state inside a named spectral block.
 TYPE UNIT UNIT_MISMATCH NUMERIC VALUE ARITY	An expression or argument has the wrong type, unit or argument count.	Check argument order and units with mud lang describe NAME.
 DUPLICATE DUPLICATE_LABEL RESERVED	A declaration conflicts with another name or a reserved identifier.	Inspect mud symbols and give each declaration a unique name and label.
 ASSIGN_TARGET EFFECT LOOP_EFFECT WRITE_COUNT STATE	A statement writes to an invalid target or performs an unsupported state change.	Check the write site, the state's scope and how often it is updated.
@@ -13,13 +14,13 @@ BUFFER BUFFER_SIZE BUFFER_LIMIT STATE_LIMIT WORK_LIMIT OBSERVE_LIMIT	A buffer, s
 PARAM_ID PARAM_LABEL PARAM_TYPE PARAM_COLLISION PARAM_LIMIT PARAM_VERSION	The parameter declaration conflicts with the host interface.	Check IDs, labels, types and introduction versions. Preserve released automation IDs.
 PARAM_DEFAULT PARAM_LOG PARAM_RANGE PARAM_STEP SMOOTH_RANGE CHOICE	A control has incompatible limits, choices, defaults or smoothing.	Choose an in-range default, valid step and positive logarithmic bounds.
 PLUGIN_CODE PLUGIN_CONFLICT	Plugin identity is invalid or conflicts with another product.	Use a unique four-character code for a new product. Preserve existing product codes.
-LATENCY_RANGE TAIL_RANGE QUALITY OVERSAMPLE OVERSAMPLE_BUFFER	The declared timing or quality setting is unsupported.	Check units, supported factors and every selectable path in mud guide language.
-FFT_SIZE FFT_OVERLAP SPECTRAL	The transform configuration or bin program is invalid.	Check the FFT size, overlap and output assignments in mud guide spectral.
+LATENCY_RANGE TAIL_RANGE QUALITY OVERSAMPLE OVERSAMPLE_BUFFER	The declared timing or quality setting is unsupported.	Check units, supported factors and every selectable path in mud search --docs oversampling.
+FFT_SIZE FFT_OVERLAP SPECTRAL	The transform configuration or bin program is invalid.	Check the FFT size, overlap and output assignments in mud search --docs spectral execution.
 MIDI ROUTING SIDECHAIN STEM TRANSPORT	The signal routing or host input is unavailable.	Match the plugin kind, declared buses and host inputs to the signal being read.
 PITCH IMPULSE SAMPLE	The detector, impulse or sample configuration is invalid.	Check the input, resource and bounds specified by the diagnostic.
 MODEL_FILE MODEL_JSON MODEL_SHAPE MODEL_VERSION	The model format or dimensions are invalid.	Validate the referenced model file, version, layer sizes and weights.
 ANALYSIS_CHANNEL ANALYSIS_DUPLICATE ANALYSIS_KIND ANALYSIS_LIMIT ANALYSIS_NAME ANALYSIS_SOURCE ANALYSIS_TYPE	An editor analysis stream is invalid.	Check the stream name, input, channel and matching view binding.
-VIEW	An editor declaration, component or binding failed validation.	Check the indicated file and position with mud guide views and regenerate bindings with mud ui.
+VIEW	An editor declaration, component or binding failed validation.	Check the indicated file and position with mud search --docs MUDX and regenerate bindings with mud ui.
 SCRIPT VIEW_SCRIPT UI_SCRIPT UI_PAGE UI_PROMISE UI_CONSOLE	The editor or test script failed.	Inspect the first failing statement and reproduce with mud snapshot using the same input and settings.
 UI_BRIDGE UI_PLAYER UI_NAVIGATION UI_LOAD UI_RESOURCE UI_TIMEOUT UI_SNAPSHOT UI_RUNNER WEB_PLAY	The editor or exported player could not finish the requested action.	Check resources, runner prerequisites and the failing capture or playback step.
 UI_SET UI_JSON UI_IO UI_USAGE	The UI runner rejected an input or path.	Check parameter IDs, serialized values and access to input and output files.

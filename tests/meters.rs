@@ -1,22 +1,12 @@
 //! Inspect actual files from the public CLI so a calibrated FFT cannot
 //! silently turn into misleading colors or a clipped plot.
+mod common;
 use resvg::tiny_skia::Pixmap;
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 
 fn run(dir: &Path, args: &[&str]) -> Value {
-    let output = Command::new(env!("CARGO_BIN_EXE_mud"))
-        .current_dir(dir)
-        .args(args)
-        .arg("--json")
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{args:?} {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    serde_json::from_slice(&output.stdout).unwrap()
+    common::ok(dir, args)
 }
 
 fn wav(path: &Path, sample: impl Fn(usize) -> f64) {
@@ -56,6 +46,7 @@ fn no_false_energy_in_silent_windows_even_below_minus_160_dbfs() {
         let result = run(
             d,
             &[
+                "analyze",
                 "spectrogram",
                 "gated.wav",
                 "--plot",
@@ -139,7 +130,14 @@ fn low_level_history_tracks_a_real_step_and_retains_hot_float_headroom() {
     assert!(svg.contains(">12</text>") && !svg.contains("Sample peak  4.00"));
     run(
         d,
-        &["compare", "step.wav", "over.wav", "--plot", "change.svg"],
+        &[
+            "analyze",
+            "compare",
+            "step.wav",
+            "over.wav",
+            "--plot",
+            "change.svg",
+        ],
     );
     let svg = fs::read_to_string(d.join("change.svg")).unwrap();
     assert!(svg.contains(">20</text>"));
@@ -156,6 +154,7 @@ fn unsupported_ratios_are_absent_and_clamped_cuts_have_a_bound() {
     let multi = run(
         d,
         &[
+            "analyze",
             "spectrum",
             "wet.wav",
             "--against",
@@ -179,6 +178,7 @@ fn unsupported_ratios_are_absent_and_clamped_cuts_have_a_bound() {
     let single = run(
         d,
         &[
+            "analyze",
             "spectrum",
             "dry.wav",
             "--against",
@@ -193,6 +193,7 @@ fn unsupported_ratios_are_absent_and_clamped_cuts_have_a_bound() {
     let cut = run(
         d,
         &[
+            "analyze",
             "compare",
             "wet.wav",
             "dry.wav",
@@ -278,21 +279,29 @@ fn default_meter_summaries_fit_without_losing_timing_or_energy() {
     let d = dir.path();
     run(
         d,
-        &["generate", "demo", "--seconds", "10", "--out", "take.wav"],
+        &[
+            "render",
+            "generate",
+            "demo",
+            "--seconds",
+            "10",
+            "--out",
+            "take.wav",
+        ],
     );
     for args in [
         &["analyze", "take.wav"][..],
         &["analyze", "take.wav", "--at", "0.3,1,3.45"],
-        &["spectrum", "take.wav", "--channel", "stereo"],
-        &["spectrogram", "take.wav"],
-        &["spectrogram", "take.wav", "--hop", "1700"],
+        &["analyze", "spectrum", "take.wav", "--channel", "stereo"],
+        &["analyze", "spectrogram", "take.wav"],
+        &["analyze", "spectrogram", "take.wav", "--hop", "1700"],
     ] {
         let data = run(d, args);
         assert!(data.get("truncated").is_none(), "{args:?} {data}");
         assert_eq!(data["sample_rate"], 48000);
-        match args[0] {
-            "analyze" if args.len() > 2 => assert_eq!(data["points"].as_array().unwrap().len(), 3),
-            "analyze" => {
+        match args[1] {
+            "take.wav" if args.len() > 2 => assert_eq!(data["points"].as_array().unwrap().len(), 3),
+            "take.wav" => {
                 assert!(data["history"]["loudest_momentary"]["lufs"].is_number());
                 assert!(data["true_peak_dbtp"].is_number());
                 assert!(data["dynamics"]["warnings"].is_array());
@@ -337,7 +346,7 @@ fn response_keeps_isolated_bins_and_never_joins_across_nulls() {
     .unwrap();
     // Exactly 512 samples of delay. X[k](1+(-1)^k)/2 has zeros at odd k.
     let args = [
-        "response", "Even.mud", "--rate", "16000", "--fft", "1024", "--plot",
+        "analyze", "response", "Even.mud", "--rate", "16000", "--fft", "1024", "--plot",
     ];
     let actual = run(d, &[&args[..], &["comb.svg", "--full"]].concat());
     for key in ["magnitude_db", "phase_deg", "group_delay_samples"] {
@@ -383,6 +392,7 @@ fn partials_above_the_requested_carrier_retain_their_real_levels() {
     let levels = run(
         d,
         &[
+            "analyze",
             "harmonics",
             "weak.wav",
             "--freq",
@@ -490,6 +500,7 @@ fn adaptive_map_separates_bass_notes_and_short_high_frequency_bursts() {
         tone(i, 92., -12.) + tone(i, 108., -12.) + burst
     });
     let args = [
+        "analyze",
         "spectrogram",
         "detail.wav",
         "--channel",
@@ -547,6 +558,7 @@ fn spectrogram_marks_single_sample_edges_even_between_fft_windows() {
     }
     writer.finalize().unwrap();
     let args = [
+        "analyze",
         "spectrogram",
         "edges.wav",
         "--fft",

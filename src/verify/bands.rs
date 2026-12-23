@@ -1,4 +1,4 @@
-//! Gain checks use the aligned passbands from "compare --bands". Outside
+//! Gain checks use the aligned passbands from "analyze compare --bands". Outside
 //! power is a separate measurement on the exact output interval.
 use super::{Audio, Case, Value, audio, lab};
 use anyhow::{Context, Result, ensure};

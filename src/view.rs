@@ -276,10 +276,7 @@ impl Scene<'_, '_> {
                     if let Some(err) = e.downcast_mut::<crate::compiler::Diagnostic>()
                         && err.file == modules::UI
                     {
-                        err.file = at.path.display().to_string();
-                        let prefix = &at.source[..at.pos];
-                        err.line = prefix.bytes().filter(|&c| c == b'\n').count() + 1;
-                        err.column = prefix.rsplit('\n').next().unwrap().chars().count() + 1;
+                        at.relocate(err);
                     }
                     e
                 });
@@ -340,10 +337,7 @@ impl Scene<'_, '_> {
             if let Some(Scalar::Analysis(name)) = props.get("source") {
                 value.as_object_mut().unwrap().remove("source");
                 (self.resolve)(name, &mut value).map_err(|mut err| {
-                    err.file = at.path.display().to_string();
-                    let prefix = &at.source[..at.pos];
-                    err.line = prefix.bytes().filter(|b| *b == b'\n').count() + 1;
-                    err.column = prefix.rsplit('\n').next().unwrap().chars().count() + 1;
+                    at.relocate(&mut err);
                     err
                 })?;
             }

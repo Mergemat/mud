@@ -43,7 +43,7 @@ def check(mud, out):
         return obj
 
     plugin = ROOT / "tests/plugins/BandCut.mud"
-    probe = call("probe", plugin, "--rate", ",".join(map(str, RATES)), "--db", "-24",
+    probe = call("analyze", "probe", plugin, "--rate", ",".join(map(str, RATES)), "--db", "-24",
                  "--hz", ",".join(map(str, TONES)), "--together", "--window", "0.006..0.02,0.40..0.50")
     assert len(probe["rows"]) == len(RATES) * len(TONES) * 2
     findings = []
@@ -102,4 +102,3 @@ if __name__ == "__main__":
     options = cli.parse_args()
     options.out.mkdir(parents=True, exist_ok=True)
     print(json.dumps(check(Path(shutil.which(options.mud)).resolve(), options.out.resolve()), indent=2))
-

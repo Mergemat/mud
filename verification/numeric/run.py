@@ -155,7 +155,7 @@ class MUDCase(unittest.TestCase):
 
     def test_response(self):
         size = 4096
-        obj = self.cli("response", PLUGINS / "delay.mud", "--rate", self.rate,
+        obj = self.cli("analyze", "response", PLUGINS / "delay.mud", "--rate", self.rate,
                        "--fft", size, "--set", "mix=1")
         h, delay = ref.delay_response(self.rate * ref.LAG_MS / 1000, size)
         self.check("Hz", obj["hz"], np.fft.rfftfreq(size, 1 / self.rate), 0.002)
@@ -167,14 +167,14 @@ class MUDCase(unittest.TestCase):
 
     def test_gain_response(self):
         size = 1024
-        obj = self.cli("response", PLUGINS / "gain.mud", "--rate", self.rate,
+        obj = self.cli("analyze", "response", PLUGINS / "gain.mud", "--rate", self.rate,
                        "--fft", size, "--set", "level=-17.25")
         self.check("flat magnitude dB", obj["magnitude_db"], np.full(size // 2 + 1, -17.25), 0.0001)
         self.check("phase deg", obj["phase_deg"], np.zeros(size // 2 + 1), 0.001, degrees=True)
 
     def test_generated_sine(self):
         path = self.work / "sine.wav"
-        self.cli("generate", "sine", "--rate", self.rate, "--seconds", 1,
+        self.cli("render", "generate", "sine", "--rate", self.rate, "--seconds", 1,
                  "--freq", 997, "--amp", 0.375, "--out", path)
         x = self.read_output(path, self.rate)
         for channel in (0, 1):
@@ -226,7 +226,7 @@ class MUDCase(unittest.TestCase):
         w = 2 * np.pi * np.arange(size) / size
         y = ref.as_wav(0.375 * np.cos(137 * w + 0.2) + 0.125 * np.sin(683 * w))
         x = np.column_stack((y, y))
-        obj = self.cli("spectrum", self.write_input(x), "--fft", size)
+        obj = self.cli("analyze", "spectrum", self.write_input(x), "--fft", size)
         self.check("Hz", obj["hz"], np.fft.rfftfreq(size, 1 / self.rate), 0.002)
         # The contract names the response field but leaves the spectrum field open.
         field = next((k for k in ("magnitude_db", "magnitude_dbfs", "dbfs", "db") if k in obj), None)
@@ -243,7 +243,7 @@ class MUDCase(unittest.TestCase):
     def test_harmonics(self):
         w = 2 * np.pi * 1000 * np.arange(self.rate) / self.rate
         y = ref.as_wav(0.5 * np.sin(w) + 0.05 * np.cos(2 * w) - 0.025 * np.sin(3 * w))
-        obj = self.cli("harmonics", self.write_input(np.column_stack((y, y))), "--freq", 1000)
+        obj = self.cli("analyze", "harmonics", self.write_input(np.column_stack((y, y))), "--freq", 1000)
         amplitudes = ref.bin_spectrum(y)
         ratio = np.linalg.norm(amplitudes[2000::1000]) / amplitudes[1000]
         if "thd_db" in obj:

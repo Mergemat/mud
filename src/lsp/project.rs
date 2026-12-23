@@ -87,7 +87,7 @@ impl Project {
             !s.local()
                 && doc.name(s) == name
                 && if call {
-                    matches!(s.role.as_str(), "fn" | "spectral" | "impulse")
+                    matches!(s.role.as_str(), "fn" | "spectral" | "impulse" | "model")
                 } else {
                     matches!(s.role.as_str(), "param" | "state" | "buffer")
                 }
@@ -273,6 +273,13 @@ impl Project {
                 "edit":{"changes":{(d.uri.clone()):[{"range":range,"newText":replacement}]}}}]);
         }
         let at = offset(&d.text, &p["position"]);
+        let lookup = |name: &str| {
+            if crate::measure::source_is_plan(&d.text) {
+                language::MEASUREMENTS.get(name)
+            } else {
+                language::lookup(name)
+            }
+        };
         if method == "textDocument/signatureHelp" {
             let mut depth = 0;
             let mut argument = 0;
@@ -286,7 +293,7 @@ impl Project {
                         let skip = usize::from(i >= 2 && d.token(i - 2) == "|>");
                         let (detail, notes) = if let Some((doc, s)) = self.resolve(d, i - 1) {
                             self.describe(doc, s)
-                        } else if let Some(e) = language::lookup(name).filter(|e| e.callable()) {
+                        } else if let Some(e) = lookup(name).filter(|e| e.callable()) {
                             (e.signature.to_owned(), e.description.to_owned())
                         } else {
                             continue;
@@ -345,7 +352,7 @@ impl Project {
         let (detail, notes) = if let Some((doc, s)) = target {
             self.describe(doc, s)
         } else {
-            let Some(entry) = language::lookup(name) else {
+            let Some(entry) = lookup(name) else {
                 return Value::Null;
             };
             (

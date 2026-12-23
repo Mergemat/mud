@@ -65,7 +65,7 @@ pub fn build(
     let mut audio = Some(if let Some(path) = inputs.first() {
         Audio::read(path)?
     } else {
-        Audio::generate("demo", 10., 48000, 1000., 0.5, 1)?
+        crate::product::demo_loop()?
     });
     let mut frames = audio.as_ref().unwrap().frames();
     let rate = audio.as_ref().unwrap().rate.to_string();
@@ -150,7 +150,7 @@ pub fn build(
                     frames += clip.frames();
                     ensure!(
                         frames <= MAX_FRAMES,
-                        "combined demo audio exceeds {MAX_FRAMES} frames, shorten the loops with mud listen"
+                        "combined demo audio exceeds {MAX_FRAMES} frames, shorten the loops with mud render listen"
                     );
                     write!(
                         page,

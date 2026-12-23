@@ -24,7 +24,7 @@ CASES = {
 def run(exe, args, cwd):
     with tempfile.TemporaryFile() as output:
         t = time.perf_counter_ns()
-        with subprocess.Popen([exe, "spectrogram", "clip.wav", *args.split()], cwd=cwd, stdout=output) as proc:
+        with subprocess.Popen([exe, "analyze", "spectrogram", "clip.wav", *args.split()], cwd=cwd, stdout=output) as proc:
             _, status, usage = os.wait4(proc.pid, 0)
             proc.returncode = os.waitstatus_to_exitcode(status)
             elapsed = time.perf_counter_ns() - t
@@ -47,7 +47,7 @@ def compare(before, after, repeats):
         method="Alternating order after one warmup. Independent CLI processes. Median wall and CPU ms. Median peak RSS in bytes.",
         cases={})
     with tempfile.TemporaryDirectory() as root:
-        subprocess.run([after, "-q", "generate", "demo", "--rate", "48000", "--seconds", "24",
+        subprocess.run([after, "-q", "render", "generate", "demo", "--rate", "48000", "--seconds", "24",
                         "--out", "clip.wav"], cwd=root, check=True)
         for key, args in CASES.items():
             expected = run(before, args, root)[0]
@@ -75,4 +75,3 @@ if __name__ == "__main__":
     args = p.parse_args()
     os.environ.pop("MUD_ROOT", None)
     print(json.dumps(compare(args.before.resolve(), args.after.resolve(), args.repeat), indent=2))
-

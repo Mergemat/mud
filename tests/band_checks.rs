@@ -1,23 +1,10 @@
 //! One real stereo fixture, two gain changes, multiple time and frequency selections.
+mod common;
 use serde_json::{Value, json};
-use std::path::Path;
-use std::process::Command;
+use std::{path::Path, process::Command};
 
 fn call(dir: &Path, args: &[&str], success: bool) -> Value {
-    let r = Command::new(env!("CARGO_BIN_EXE_mud"))
-        .current_dir(dir)
-        .args(["--json", "--full"])
-        .args(args)
-        .output()
-        .unwrap();
-    assert_eq!(
-        r.status.success(),
-        success,
-        "{args:?}: {} {}",
-        String::from_utf8_lossy(&r.stdout),
-        String::from_utf8_lossy(&r.stderr)
-    );
-    let v: Value = serde_json::from_slice(if success { &r.stdout } else { &r.stderr }).unwrap();
+    let v = common::full_call(dir, args, success);
     if success { v } else { v["error"].clone() }
 }
 
@@ -40,6 +27,7 @@ fn wav_checks_match_the_cli_comparison_at_each_window_and_channel() {
     call(
         d,
         &[
+            "render",
             "generate",
             "stereo-noise",
             "--out",
@@ -86,6 +74,7 @@ fn wav_checks_match_the_cli_comparison_at_each_window_and_channel() {
     let expected = call(
         d,
         &[
+            "analyze",
             "compare",
             dry,
             "wet.wav",
@@ -123,6 +112,7 @@ fn wav_checks_match_the_cli_comparison_at_each_window_and_channel() {
         call(
             d,
             &[
+                "analyze",
                 "compare",
                 dry,
                 "wet.wav",
@@ -205,7 +195,11 @@ fn unsupported_or_silent_inputs_cannot_satisfy_a_gain_check() {
         json!({"name":"bad","signal":"noise","bands":many}),
         "16 distinct",
     );
-    call(d, &["generate", "sine", "--out", "tone.wav"], true);
+    call(
+        d,
+        &["render", "generate", "sine", "--out", "tone.wav"],
+        true,
+    );
     for (extra, why) in [
         (json!({"signal":"noise"}), "exactly one"),
         (json!({"amp":1}), "generated"),

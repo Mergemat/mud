@@ -1,5 +1,5 @@
 //! Inline only functions with private state, after checking call depth and
-//! expanded work. Each call site gets independent persistent cells. Ordinary
+//! expanded work. Each call site gets independent cells and delay lines. Ordinary
 //! functions remain shared and the existing kernel handles reset and migration.
 use super::ir::*;
 use super::{Result, Span, ast::Literal};
@@ -12,16 +12,18 @@ pub(super) fn expand(p: &mut Program, at: &Span) -> Result<()> {
         at,
         functions: &p.functions,
         states: &mut p.states,
+        buffers: &mut p.buffers,
         limit: if p.fft_size > 0 { 64 } else { 2048 },
         output: Vec::new(),
     };
-    expander.block(&p.body, 0, None)?;
+    expander.block(&p.body, 0, 0, None)?;
     p.body = expander.output;
     Ok(())
 }
 struct Expander<'a> {
     functions: &'a [Function],
     states: &'a mut Vec<Literal>,
+    buffers: &'a mut Vec<f32>,
     limit: usize,
     output: Vec<Inst>,
     at: &'a Span,
@@ -31,6 +33,7 @@ impl Expander<'_> {
         &mut self,
         body: &[Inst],
         base: usize,
+        buffer_base: usize,
         args: Option<&[Value]>,
     ) -> Result<Option<Value>> {
         let mut temps = Vec::with_capacity(body.len());
@@ -45,6 +48,9 @@ impl Expander<'_> {
             match &mut next {
                 Inst::Def(dest, op) => {
                     op.visit_mut(map);
+                    if let Op::Read(id, _) = op {
+                        *id += buffer_base;
+                    }
                     if let Op::Call(id, values) = op {
                         let f = &self.functions[*id];
                         if f.stateful {
@@ -56,7 +62,16 @@ impl Expander<'_> {
                                 ));
                             }
                             self.states.extend_from_slice(&f.cells);
-                            *op = Op::Copy(self.block(&f.body, start, Some(values))?.unwrap());
+                            let first = self.buffers.len();
+                            if first + f.buffers.len() > 2048 {
+                                return Err(self.at.error(
+                                    "BUFFER_LIMIT",
+                                    "expanded program exceeds 2048 delay buffers",
+                                ));
+                            }
+                            self.buffers.extend_from_slice(&f.buffers);
+                            *op =
+                                Op::Copy(self.block(&f.body, start, first, Some(values))?.unwrap());
                         }
                     }
                     dest.slot = Slot::Temp(self.output.len());
@@ -75,10 +90,11 @@ impl Expander<'_> {
                     map(v);
                 }
                 Inst::Send(_, _, args) => args.iter_mut().for_each(map),
-                Inst::Observe(_, v)
-                | Inst::Output(v)
-                | Inst::BinOutput(_, v)
-                | Inst::Write(_, v) => map(v),
+                Inst::Write(id, v) => {
+                    *id += buffer_base;
+                    map(v);
+                }
+                Inst::Observe(_, v) | Inst::Output(v) | Inst::BinOutput(_, v) => map(v),
             }
             temps.push(self.output.len());
             self.output.push(next);

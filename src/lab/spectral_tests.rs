@@ -1,6 +1,6 @@
 //! Regression tests for bounded reports, including a direct DFT reference.
 
-use super::{Value, json, response, spectrogram, spectrum};
+use super::{TimeDetail, TimeQuery, Value, json, response, spectrum, time_map};
 use std::f64::consts::TAU;
 
 const RATE: u32 = 48000;
@@ -197,7 +197,19 @@ fn direct_dft_checks_weighted_power_shape_and_padded_single_row() {
         }
         near(&s["band_power_pct"][i], 100. * expected / total, 1e-10);
     }
-    let g = spectrogram(&x, rate, n, usize::MAX).unwrap()["summary"].take();
+    let g = time_map(
+        &x,
+        None,
+        rate,
+        n,
+        TimeQuery {
+            hop: Some(usize::MAX),
+            detail: TimeDetail::Full,
+            ..Default::default()
+        },
+    )
+    .unwrap()["summary"]
+        .take();
     assert_eq!(g["slices"].as_array().unwrap().len(), 1);
     let slice = &g["slices"][0];
     near(&slice["start_s"], 0., 0.);
@@ -218,7 +230,18 @@ fn slices_and_events_locate_level_and_frequency_changes() {
     x.extend(tones(n * 2, &[(18000., 1e-6)]));
     x.extend(vec![0.; n * 2]);
     x.push(0.99); // Outside the final complete window.
-    let g = spectrogram(&x, RATE, n, n).unwrap();
+    let g = time_map(
+        &x,
+        None,
+        RATE,
+        n,
+        TimeQuery {
+            hop: Some(n),
+            detail: TimeDetail::Full,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     let s = &g["summary"];
     assert_eq!(g["unused_tail_frames"], 1);
     assert_eq!(s["silent"], false);
@@ -259,7 +282,18 @@ fn a_gain_step_and_a_silent_gap_are_not_adjacent_spectral_changes() {
     x.extend(tones(1024, &[(750., 0.8)]));
     x.extend([0.; 1024]);
     x.extend(tones(1024, &[(7500., 0.2)]));
-    let report = spectrogram(&x, RATE, 1024, 1024).unwrap();
+    let report = time_map(
+        &x,
+        None,
+        RATE,
+        1024,
+        TimeQuery {
+            hop: Some(1024),
+            detail: TimeDetail::Full,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     let s = &report["summary"];
     assert_eq!(s["silent_windows"], 1);
     assert!(s["largest_change"].is_null());
@@ -281,7 +315,18 @@ fn silence_keeps_timestamps_but_has_no_measurable_spectral_shape() {
     ] {
         assert_eq!(s.get(k), Some(&Value::Null));
     }
-    let g = spectrogram(&x, RATE, 256, 77).unwrap();
+    let g = time_map(
+        &x,
+        None,
+        RATE,
+        256,
+        TimeQuery {
+            hop: Some(77),
+            detail: TimeDetail::Full,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     let s = &g["summary"];
     assert_eq!(s["silent"], true);
     assert_eq!(s["silent_windows"], g["frames"]);
@@ -433,7 +478,20 @@ fn exact_projection_matches_full_map_and_long_default_hop_is_bounded() {
     assert!(compact.get("dbfs").is_none());
     assert!(compact["hop"].as_u64().unwrap() > 256);
     assert!(compact["frames"].as_u64().unwrap() * 513 <= 2_000_000);
-    assert!(spectrogram(&x, RATE, 1024, 256).is_err());
+    assert!(
+        time_map(
+            &x,
+            None,
+            RATE,
+            1024,
+            TimeQuery {
+                hop: Some(256),
+                detail: TimeDetail::Full,
+                ..Default::default()
+            },
+        )
+        .is_err()
+    );
     for p in compact["points"].as_array().unwrap() {
         let i = p["frame"].as_u64().unwrap() as usize;
         let k = p["bin"].as_u64().unwrap() as usize;

@@ -24,7 +24,7 @@ fn setup(source: &str) -> tempfile::TempDir {
 fn run(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_mud"))
         .current_dir(dir)
-        .args(["probe", "Test.mud"])
+        .args(["analyze", "probe", "Test.mud"])
         .args(args)
         .output()
         .unwrap()

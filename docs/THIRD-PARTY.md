@@ -2,7 +2,7 @@
 
 MUD’s own source code and examples use the [MIT License](../LICENSE). You can sell your plugins and keep their source private. Include MUD’s copyright and permission notice with copies or substantial portions of MUD that you distribute. A plugin’s third-party dependencies have their own terms.
 
-Use [mud package](../skills/mud/products.md#installers-and-signing) for native installers, Developer ID signing, Apple notarization and Windows Authenticode. See [Apple’s signing requirements](https://developer.apple.com/documentation/security/resolving-common-notarization-issues) and [Microsoft SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool).
+Use [mud package](../skills/mud/references/products.md#installers-and-signing) for native installers, Developer ID signing, Apple notarization and Windows Authenticode. See [Apple’s signing requirements](https://developer.apple.com/documentation/security/resolving-common-notarization-issues) and [Microsoft SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool).
 
 Mac builds use ad hoc signatures for local testing. To create a signed DMG on macOS, configure a Developer ID Application identity and a [notarytool keychain profile](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow). Run the following from the MUD checkout with your plugin paths. This uploads a copy to Apple for notarization and staples the accepted ticket to the disk image. Keep the signed original bundles inside that image.
 

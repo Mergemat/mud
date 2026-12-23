@@ -322,10 +322,8 @@ fn quality_contract() {
         ))
     };
     let c = compile_str(&body(choices, "quality offline 8")).unwrap();
-    assert_eq!(
-        (c.oversample, c.latency_samples, c.oversample_offline),
-        (4, 76, Some(8))
-    );
+    assert_eq!((c.oversample, c.latency_samples), (4, 76));
+    assert_eq!(c.offline_quality.get("quality"), Some(&QualityValue::Fixed(8)));
     assert_eq!(c.oversample_param.as_deref(), Some("quality"));
     assert_eq!(c.params[0].choices[1].label, "Good");
     for decl in [

@@ -2,7 +2,7 @@
 //! are checked against the parser without running the commands they describe.
 use crate::{Action, Cli, find};
 use anyhow::{Context, Result, ensure};
-use clap::{Arg, Command, CommandFactory};
+use clap::{Arg, Command, CommandFactory, FromArgMatches};
 use serde_json::{Value, json};
 use std::{any::TypeId, fmt::Write, path::PathBuf};
 
@@ -10,13 +10,15 @@ const EXAMPLES: &[(&str, &[&str])] = &[
     (
         "learn",
         &[
-            "guide spectral",
-            "examples show spectral",
+            "guide",
+            "lang",
+            "lang search lowpass",
             "lang describe binMag",
+            "lang list --context measure",
+            "lang complete Sound.mud --at 1:1",
             "commands --category audio",
             "search loudness",
             "describe bench --full",
-            "find spectral peaks",
         ],
     ),
     (
@@ -41,26 +43,26 @@ const EXAMPLES: &[(&str, &[&str])] = &[
             "affected Sound.mud amount",
             "references Sound.mud amount",
             "edit Sound.mud output --expr input",
-            "try Sound.mud --expr tanh(input) --compare --bench",
+            "try Sound.mud --expr input --compare --bench",
         ],
     ),
     (
         "audio",
         &[
-            "generate demo --out dry.wav",
+            "render generate demo --out dry.wav",
             "render Sound.mud --input dry.wav --out wet.wav",
-            "audition Sound.mud",
-            "listen wet.wav --out clip.wav",
-            "focus wet.wav --offset 0.2",
+            "render audition Sound.mud",
+            "render listen wet.wav --out clip.wav",
+            "render focus wet.wav --offset 0.2",
             "analyze wet.wav",
-            "spectrum wet.wav --hz 1000",
-            "spectrogram wet.wav --plot out/map.svg",
-            "response Sound.mud --hz 1000",
-            "harmonics wet.wav --freq 1000",
-            "compare dry.wav wet.wav",
-            "probe Sound.mud --hz 1000",
-            "sweep Sound.mud --vary amount=0,0.5,1",
-            "decay wet.wav --rt60",
+            "analyze spectrum wet.wav --hz 1000",
+            "analyze spectrogram dry.wav --against wet.wav --channel stereo --diff --plot out/pair.png",
+            "analyze response Sound.mud --hz 1000",
+            "analyze harmonics wet.wav --freq 1000",
+            "analyze compare dry.wav wet.wav",
+            "analyze probe Sound.mud --hz 1000",
+            "analyze sweep Sound.mud --vary amount=0,0.5,1",
+            "analyze decay wet.wav --rt60",
             "test Sound.mud",
             "bench Sound.mud --rate 48000 --block 64 --automate",
         ],
@@ -82,16 +84,88 @@ const EXAMPLES: &[(&str, &[&str])] = &[
     ("tools", &["serve", "lsp"]),
 ];
 
-fn entries() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
-    EXAMPLES.iter().flat_map(|&(group, examples)| {
+// Resolve local defaults only when showing native build help. In particular,
+// constructing the search catalog must not require an installation or a HOME.
+fn build_help(cmd: Command) -> Command {
+    let settings = || -> Result<String> {
+        let sdk = crate::sdk::toolchain()?;
+        let cache = crate::native::cache_dir()?;
+        let jobs = crate::toolchain::Build::new(None, false)?.jobs;
+        let installed = crate::toolchain::installed(&sdk);
+        let next = if installed && !cfg!(target_os = "macos") {
+            "mud doctor to check system CMake"
+        } else {
+            crate::toolchain::next_step(installed)
+        };
+        Ok(format!(
+            "SDK    {}  (MUD_TOOLS_DIR)\nCache  {}  (MUD_CACHE)\nJobs   {jobs} by default\nNext   {next}",
+            sdk.display(),
+            cache.display()
+        ))
+    };
+    let mut footer = settings().unwrap_or_else(|e| format!("Build defaults unavailable. {e}"));
+    if let Some(help) = cmd.get_after_help() {
+        let _ = write!(footer, "\n\n{help}");
+    }
+    cmd.after_help(footer)
+}
+
+// Point directly to the same command in the offline reference. Keep this
+// footer out of describe --full, which already includes the example.
+fn help_link(cmd: Command, parent: &str) -> Command {
+    if cmd.is_hide_set() {
+        return cmd;
+    }
+    let name = format!("{parent}{}", cmd.get_name());
+    let mut footer = cmd
+        .get_after_help()
+        .map(|help| format!("{help}\n\n"))
+        .unwrap_or_default();
+    let _ = write!(footer, "Usage and example    mud describe {name}");
+    let prefix = format!("{name} ");
+    cmd.after_help(footer)
+        .mut_subcommands(|child| help_link(child, &prefix))
+}
+
+pub fn parse() -> clap::error::Result<Cli> {
+    // Offer topic discovery on usage errors too. Keep the command signature
+    // in the machine-readable catalog free of explanatory prose.
+    let mut cmd = Cli::command().mut_subcommand("guide", |guide| guide.override_usage(
+        "mud guide [OPTIONS]\n\nFor one topic use mud search --docs WORDS. For a command use mud describe COMMAND."
+    ));
+    if std::env::args_os()
+        .skip(1)
+        .any(|arg| arg == "--help" || arg == "-h" || arg == "help")
+    {
+        cmd = cmd
+            .mut_subcommands(|child| help_link(child, ""))
+            .mut_subcommand("build", |build| build.defer(build_help));
+    }
+    Cli::from_arg_matches_mut(&mut cmd.try_get_matches()?)
+}
+
+pub(super) fn entries(
+    cli: &Command,
+) -> impl Iterator<Item = (&'static str, &'static str, &'static str)> + '_ {
+    EXAMPLES.iter().flat_map(move |&(group, examples)| {
         examples.iter().map(move |&example| {
-            (
-                group,
-                example.split_ascii_whitespace().next().unwrap(),
-                example,
-            )
+            let mut name = example.split_ascii_whitespace().next().unwrap();
+            // A required subcommand (ci build) also illustrates its parent.
+            if let Some(cmd) = cli.find_subcommand(name)
+                && !cmd.is_subcommand_required_set()
+                && let Some(second) = example.split_ascii_whitespace().nth(1)
+                && cmd.find_subcommand(second).is_some()
+            {
+                name = &example[..name.len() + 1 + second.len()];
+            }
+            (group, name, example)
         })
     })
+}
+
+pub(super) fn lookup<'a>(root: &'a Command, path: &str) -> Option<&'a Command> {
+    path.split_ascii_whitespace()
+        .try_fold(root, |cmd, n| cmd.find_subcommand(n))
 }
 
 fn summary(cmd: &Command) -> String {
@@ -102,13 +176,14 @@ pub fn commands(category: Option<&str>, full: bool) -> Result<Value> {
     let mut cli = Cli::command();
     cli.build();
     let mut rows = vec![];
-    for (group, name, example) in entries() {
+    for (group, name, example) in entries(&cli) {
+        if !full && name.contains(' ') {
+            continue;
+        }
         if category.is_some_and(|filter| !filter.eq_ignore_ascii_case(group)) {
             continue;
         }
-        let cmd = cli
-            .find_subcommand(name)
-            .context("Missing command definition")?;
+        let cmd = lookup(&cli, name).context("Missing command definition")?;
         rows.push(if full {
             spec(cmd, name, group, example, true)?
         } else {
@@ -120,41 +195,6 @@ pub fn commands(category: Option<&str>, full: bool) -> Result<Value> {
         "Unknown category. Run mud commands to list the categories."
     );
     Ok(json!({"count":rows.len(), "commands":rows}))
-}
-
-pub fn search(words: &[String]) -> Result<Value> {
-    let query = words.join(" ").trim().to_ascii_lowercase();
-    ensure!((2..=256).contains(&query.len()), "Use mud search WORDS");
-    let keys = query
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect::<Vec<_>>();
-    ensure!(!keys.is_empty(), "Use mud search WORDS");
-    let cli = Cli::command();
-    let mut hits = vec![];
-    for (group, name, example) in entries() {
-        let cmd = cli
-            .find_subcommand(name)
-            .context("Missing command definition")?;
-        let about = summary(cmd);
-        let mut text = format!("{group} {about}");
-        for arg in cmd
-            .get_arguments()
-            .filter(|a| !a.is_global_set() && !a.is_hide_set())
-        {
-            let Some(flag) = arg.get_long() else { continue };
-            let help = arg.get_help().map(ToString::to_string).unwrap_or_default();
-            let _ = write!(text, " {flag} {help}");
-        }
-        let rank = find::score(&query, &keys, name, &text);
-        if rank > 0 {
-            let hit = json!({"name":name,"category":group,"summary":about,"example":format!("mud {example}")});
-            hits.push((rank, hit));
-        }
-    }
-    hits.sort_by_key(|(rank, _)| std::cmp::Reverse(*rank));
-    let rows = hits.into_iter().map(|(_, row)| row).collect::<Vec<_>>();
-    Ok(json!({"query":query,"count":rows.len(),"matches":rows}))
 }
 
 fn parameter(a: &Arg) -> Value {
@@ -209,6 +249,7 @@ fn spec(cmd: &Command, name: &str, group: &str, example: &str, full: bool) -> Re
                 let hint = a
                     .get_default_values()
                     .first()
+                    .filter(|_| a.get_action().takes_values())
                     .map(|v| format!("={}", v.to_string_lossy()))
                     .unwrap_or_default();
                 format!("--{flag}{hint}")
@@ -237,6 +278,9 @@ fn spec(cmd: &Command, name: &str, group: &str, example: &str, full: bool) -> Re
                 .map(parameter)
                 .collect::<Vec<_>>()
         );
+        if name == "build" {
+            command = build_help(command);
+        }
         spec["help"] = json!(command.render_long_help().to_string());
     } else {
         spec["more"] = json!(format!("mud describe {name} --full"));
@@ -258,8 +302,9 @@ pub fn describe(name: &str, full: bool) -> Result<Value> {
             entry.name
         );
     }
-    let (group, _, example) = entries()
-        .find(|&(_, n, _)| n == first)
+    let (group, _, example) = entries(&cli)
+        .find(|&(_, n, _)| n == name)
+        .or_else(|| entries(&cli).find(|&(_, n, _)| n == first))
         .context("Unknown command. Run mud commands or mud search WORDS.")?;
     let mut cmd = &cli;
     for part in name.split_ascii_whitespace() {
@@ -313,22 +358,7 @@ pub fn format(action: &Action, v: &Value) -> String {
                     let _ = write!(out, " {}", string(&row["name"]));
                 }
             }
-        }
-        Action::Search { .. } => {
-            for row in v["matches"].as_array().unwrap() {
-                let _ = writeln!(
-                    out,
-                    "{:<14} {:<9} {}",
-                    string(&row["name"]),
-                    string(&row["category"]),
-                    string(&row["summary"])
-                );
-            }
-            if out.is_empty() {
-                out.push_str(
-                    "No matching commands. Try mud find WORDS for DSP symbols and guide sections.",
-                );
-            }
+            out.push_str("\n\nUse mud describe COMMAND for usage, an example and result fields.");
         }
         Action::Describe { errors: true, .. } => {
             let _ = writeln!(
@@ -358,16 +388,8 @@ pub fn format(action: &Action, v: &Value) -> String {
                 let _ = write!(
                     out,
                     "\nOptions  {}",
-                    flags
-                        .iter()
-                        .take(8)
-                        .map(string)
-                        .collect::<Vec<_>>()
-                        .join(" ")
+                    flags.iter().map(string).collect::<Vec<_>>().join(" ")
                 );
-                if flags.len() > 8 {
-                    let _ = write!(out, "  +{} more", flags.len() - 8);
-                }
             }
             let _ = writeln!(out, "\nExample  {}", string(&v["example"]));
             if let Some(fields) = v["result_fields"].as_array() {
@@ -382,17 +404,34 @@ pub fn format(action: &Action, v: &Value) -> String {
                     );
                 }
             } else if let Some(keys) = v["result_keys"].as_array() {
-                let _ = writeln!(
-                    out,
-                    "Results  {}",
-                    keys.iter()
-                        .take(12)
-                        .map(string)
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                );
-                if keys.len() > 12 {
-                    let _ = writeln!(out, "         +{} more", keys.len() - 12);
+                // Keep the first screen useful even for commands with hundreds
+                // of fields. Alphabetical truncation hid rms, peak and timing.
+                let name = string(&v["name"]);
+                let fields = match name {
+                    "analyze" => "rms,peak,lufs,true_peak_dbtp,clipped_samples,correlation",
+                    "analyze compare" => "difference_peak,difference_rms,correlation",
+                    "analyze spectrum" => "hz,dbfs",
+                    "render" => "metrics.rms,metrics.peak,latency_samples,faults",
+                    "bench" => {
+                        "mean_budget_pct,p999_budget_pct,max_budget_pct,deadline_misses,faults"
+                    }
+                    _ => "",
+                };
+                if fields.is_empty() {
+                    let _ = writeln!(
+                        out,
+                        "Results  {}",
+                        keys.iter()
+                            .take(12)
+                            .map(string)
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    );
+                } else {
+                    let _ = writeln!(out, "Select   --fields {fields}");
+                }
+                if !fields.is_empty() || keys.len() > 12 {
+                    let _ = writeln!(out, "Find     mud search {name} FIELD");
                 }
             }
             if let Some(more) = v["more"].as_str() {
@@ -418,11 +457,29 @@ mod tests {
             .map(|c| c.get_name())
             .collect::<BTreeSet<_>>();
         let mut documented = BTreeSet::new();
-        for (_, name, example) in entries() {
+        for (_, name, example) in entries(&cli) {
             assert!(documented.insert(name));
             Cli::try_parse_from(std::iter::once("mud").chain(example.split_ascii_whitespace()))
                 .unwrap_or_else(|e| panic!("{example}: {e}"));
         }
-        assert_eq!(public, documented);
+        for cmd in cli.get_subcommands().filter(|cmd| !cmd.is_hide_set()) {
+            for child in cmd.get_subcommands().filter(|cmd| !cmd.is_hide_set()) {
+                let name = format!("{} {}", cmd.get_name(), child.get_name());
+                let spec = describe(&name, false).unwrap();
+                let example = string(&spec["example"]);
+                let prefix = format!("mud {name}");
+                assert!(
+                    example == prefix || example.starts_with(&format!("{prefix} ")),
+                    "{name} returned {example}"
+                );
+            }
+        }
+        assert_eq!(
+            public,
+            documented
+                .into_iter()
+                .filter(|n| !n.contains(' '))
+                .collect()
+        );
     }
 }

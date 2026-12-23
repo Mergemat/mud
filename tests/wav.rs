@@ -49,7 +49,14 @@ fn listen(root: &Path, input: &[u8], args: &[&str]) -> Output {
     fs::write(root.join("input.wav"), input).unwrap();
     Command::new(env!("CARGO_BIN_EXE_mud"))
         .current_dir(root)
-        .args(["listen", "input.wav", "--out", "result.wav", "--json"])
+        .args([
+            "render",
+            "listen",
+            "input.wav",
+            "--out",
+            "result.wav",
+            "--json",
+        ])
         .args(args)
         .output()
         .unwrap()
@@ -153,7 +160,7 @@ fn partial_frames_bad_subtypes_and_numerical_faults_preserve_the_destination() {
 fn measure(root: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_mud"))
         .current_dir(root)
-        .args(["spectrogram", "input.wav", "--json", "--full"])
+        .args(["analyze", "spectrogram", "input.wav", "--json", "--full"])
         .args(args)
         .output()
         .unwrap()
@@ -239,7 +246,7 @@ fn local_queries_validate_requested_windows_while_global_measures_check_every_sa
     for args in [&["--page", "0,0,1,2"][..], &["--at", "0", "--hz", "500"]] {
         let output = Command::new(env!("CARGO_BIN_EXE_mud"))
             .current_dir(d)
-            .args(["spectrogram", "input.wav", "--json"])
+            .args(["analyze", "spectrogram", "input.wav", "--json"])
             .args(args)
             .output()
             .unwrap();
@@ -269,4 +276,71 @@ fn local_queries_validate_requested_windows_while_global_measures_check_every_sa
         );
     }
     assert!(!d.join("plot.png").exists() && !d.join("file.json").exists());
+}
+
+#[test]
+fn offline_windows_can_seek_beyond_the_buffered_clip_limit() {
+    use std::io::{Seek, SeekFrom, Write};
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    // Keep one known sample in the last second of a sparse hour-long mono file.
+    let mut header = mud(16, 16, 1, false, &[]);
+    let data = header.windows(4).position(|w| w == b"data").unwrap() + 8;
+    header.truncate(data);
+    let bytes = 3600 * 48000 * 2u32;
+    header[4..8].copy_from_slice(&(bytes + data as u32 - 8).to_le_bytes());
+    header[data - 4..].copy_from_slice(&bytes.to_le_bytes());
+    let mut f = fs::File::create(dir.join("long.wav")).unwrap();
+    f.write_all(&header).unwrap();
+    f.seek(SeekFrom::Current((bytes - 2).into())).unwrap();
+    f.write_all(&16384i16.to_le_bytes()).unwrap();
+    drop(f);
+    fs::write(
+        dir.join("Last.mud"),
+        "measure {
+        let count = windows(0, 1s);
+        let x = read(0,(count-1)*1s,count*1s);
+        let s = stats(x);
+        report windows_in_file = count;
+        report peak = s.peak;
+        report frame = s.peak_frame;
+    }",
+    )
+    .unwrap();
+    for args in [
+        &[
+            "long.wav",
+            "--window",
+            "3599..3600",
+            "--channel",
+            "left",
+            "--expect",
+            "peak=0.5..0.5",
+            "--expect",
+            "peak_frame=47999..47999",
+        ][..],
+        &[
+            "Last.mud",
+            "--input",
+            "long.wav",
+            "--expect",
+            "metrics.windows_in_file.mean=3600..3600",
+            "--expect",
+            "metrics.peak.max=0.5..0.5",
+            "--expect",
+            "metrics.frame.min=47999..47999",
+        ],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_mud"))
+            .current_dir(dir)
+            .arg("analyze")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?} {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }

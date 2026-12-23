@@ -1,57 +1,50 @@
-//! Search the same declarations that drive the CLI, offline skill and measurements.
-use crate::Cli;
+//! Search the same declarations that drive the CLI, reference and measurements.
+use crate::{Cli, catalog};
 use anyhow::{Context, Result, ensure};
 use clap::CommandFactory;
 use serde_json::{Value, json};
 
-pub const SKILL: &str = include_str!("../skills/mud/SKILL.md");
+const REFERENCE: &str = include_str!("../skills/mud/references/reference.md");
+const LANGUAGE: &str = include_str!("../skills/mud/references/language.md");
+
 pub const REFERENCES: &[(&str, &str)] = &[
-    ("start.md", include_str!("../skills/mud/start.md")),
-    ("language.md", include_str!("../skills/mud/language.md")),
-    ("spectral.md", include_str!("../skills/mud/spectral.md")),
-    ("views.md", include_str!("../skills/mud/views.md")),
-    ("audio.md", include_str!("../skills/mud/audio.md")),
-    ("products.md", include_str!("../skills/mud/products.md")),
-    ("html.md", include_str!("../skills/mud/html.md")),
+    (
+        "references/start.md",
+        include_str!("../skills/mud/references/start.md"),
+    ),
+    ("references/language.md", LANGUAGE),
+    (
+        "references/spectral.md",
+        include_str!("../skills/mud/references/spectral.md"),
+    ),
+    (
+        "references/views.md",
+        include_str!("../skills/mud/references/views.md"),
+    ),
+    (
+        "references/audio.md",
+        include_str!("../skills/mud/references/audio.md"),
+    ),
+    (
+        "references/products.md",
+        include_str!("../skills/mud/references/products.md"),
+    ),
+    (
+        "references/html.md",
+        include_str!("../skills/mud/references/html.md"),
+    ),
+    ("references/reference.md", REFERENCE),
 ];
 
-/// Read the exact pages shipped with this executable, even in an empty workspace.
-pub fn guide(topic: Option<&str>, section: Option<&str>) -> Result<Value> {
-    let overview = topic.is_none();
-    let topic = topic.unwrap_or("skill").to_ascii_lowercase();
-    let key = topic.strip_suffix(".md").unwrap_or(&topic);
-    let (key, section) = match (key, section) {
-        ("build", None) => ("products", Some("Build")),
-        _ => (key, section),
-    };
-    let (file, page) = if key == "skill" {
-        (
-            "SKILL.md",
-            &SKILL[SKILL.find("\n# ").context("Missing skill heading")? + 1..],
-        )
-    } else {
-        REFERENCES
-            .iter()
-            .copied()
-            .find(|(name, _)| name.strip_suffix(".md") == Some(key))
-            .context("Unknown topic. Run mud guide --help for the list of topics.")?
-    };
-    let text = if let Some(title) = section {
-        let (heading, body) = sections(page)
-            .find(|(heading, _)| heading.eq_ignore_ascii_case(title))
-            .with_context(|| {
-                format!("Unknown section. Run mud guide {key} to see the headings.")
-            })?;
-        format!("## {heading}\n\n{body}")
-    } else {
-        let guide = if overview {
-            page.split_once("\n## ").map_or(page, |p| p.0)
-        } else {
-            page
-        };
-        guide.trim_end().to_owned()
-    };
-    Ok(json!({"file":file,"text":text}))
+pub fn guide() -> Value {
+    json!({"file":"references/reference.md","text":REFERENCE.trim_end()})
+}
+
+pub fn language() -> Result<Value> {
+    let (title, body) = sections(LANGUAGE)
+        .find(|(title, _)| *title == "DSP in one page")
+        .context("Missing language reference")?;
+    Ok(json!({"file":"references/language.md", "text":format!("## {title}\n\n{body}")}))
 }
 
 fn sections(page: &str) -> impl Iterator<Item = (&str, &str)> {
@@ -69,6 +62,12 @@ fn words(s: &str) -> impl Iterator<Item = &str> {
 pub(super) fn score(query: &str, keys: &[&str], label: &str, text: &str) -> usize {
     let name = label.to_ascii_lowercase();
     let body = text.to_ascii_lowercase();
+    // Match an identifier as a unit before scoring its individual words.
+    // Otherwise MUD_CACHE can rank the install page on the word "MUD".
+    let identifier = query.contains('_')
+        && body
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .any(|word| word == query);
     let mut weight = 0;
     let mut matched = 0;
     for &key in keys {
@@ -89,8 +88,10 @@ pub(super) fn score(query: &str, keys: &[&str], label: &str, text: &str) -> usiz
     }
     if name == query || name.replace(' ', "-") == query {
         100 + weight
+    } else if identifier {
+        60 + weight
     } else if keys.len() > 1 && matched == keys.len() {
-        weight + 15
+        weight + 15 + if body.contains(query) { 4 } else { 0 }
     } else if keys.len() > 1 && matched == 1 && weight == 2 {
         // Ignore a lone incidental mention in a multi-word query.
         0
@@ -99,68 +100,111 @@ pub(super) fn score(query: &str, keys: &[&str], label: &str, text: &str) -> usiz
     }
 }
 
-pub fn run(args: &[String]) -> Result<Value> {
+pub fn run(args: &[String], docs: bool) -> Result<Value> {
     let query = args.join(" ").trim().to_ascii_lowercase();
-    ensure!(
-        (2..=256).contains(&query.len()),
-        "use mud find WORDS or mud find COMMAND FIELD"
-    );
-    let cli = Cli::command();
-    let parts = query.split_whitespace().collect::<Vec<_>>();
-    if let [name, field] = parts.as_slice()
-        && cli.find_subcommand(name).is_some()
-        && let Some(result) = selectors(name, field)?
-        && (result["count"] != 0 || field.contains(['.', '_']))
-    {
-        return Ok(result);
-    }
-    let mut keys = words(&query).filter(|w| w.len() > 1).collect::<Vec<_>>();
+    ensure!((2..=256).contains(&query.len()), "use mud search WORDS");
+    let mut keys = words(&query).collect::<Vec<_>>();
     keys.sort_unstable();
     keys.dedup();
-    let score = |label: &str, text: &str| score(&query, &keys, label, text);
+    ensure!(!keys.is_empty() || query == "|>", "use mud search WORDS");
+    let rank = |label: &str, text: &str| score(&query, &keys, label, text);
     let mut hits = Vec::new();
-    for cmd in cli.get_subcommands() {
-        let name = cmd.get_name();
-        let about = cmd.get_about().map(ToString::to_string).unwrap_or_default();
-        let mut best = score(name, &about);
-        let mut detail = about;
-        for arg in cmd.get_arguments().filter(|a| !a.is_global_set()) {
-            let Some(flag) = arg.get_long() else { continue };
-            let help = arg.get_help().map(ToString::to_string).unwrap_or_default();
-            let rank = score(&format!("{name} {flag}"), &help);
-            if rank > best {
-                best = rank;
-                detail = format!("--{flag}  {help}");
+    if !docs {
+        let cli = Cli::command();
+        // A complete command name takes precedence over a result field.
+        if let Some((command, field)) = query.rsplit_once(' ')
+            && catalog::lookup(&cli, &query).is_none()
+            && catalog::lookup(&cli, command).is_some_and(|cmd| !cmd.is_hide_set())
+            && let Some(result) = selectors(command, field)?
+            && (result["count"] != 0 || field.contains(['.', '_']))
+        {
+            return Ok(result);
+        }
+        for (group, name, example) in catalog::entries(&cli) {
+            let cmd = catalog::lookup(&cli, name).context("Missing command definition")?;
+            let about = cmd.get_about().map(ToString::to_string).unwrap_or_default();
+            let about_rank = rank(name, &about);
+            let mut best = about_rank;
+            let mut summary = about.clone();
+            let mut terms = format!("{group} {about}");
+            for arg in cmd
+                .get_arguments()
+                .filter(|a| !a.is_global_set() && !a.is_hide_set())
+            {
+                let Some(flag) = arg.get_long() else { continue };
+                let help = arg.get_help().map(ToString::to_string).unwrap_or_default();
+                terms.push_str(&format!(" {flag} {help}"));
+                let score = rank(&format!("{name} {flag}"), &help);
+                if score > best {
+                    best = score;
+                    summary = format!("--{flag}  {help}");
+                }
+            }
+            best = best.max(rank(name, &terms));
+            // Prefer a command whose short description covers the whole query
+            // over a section with one heading word and incidental mentions.
+            if keys.len() > 1 && about_rank >= 15 {
+                best += 10;
+            }
+            if best > 0 {
+                hits.push((
+                    best,
+                    json!({"path":format!("mud {name}"),"name":name,
+                    "category":group,"summary":summary,"example":format!("mud {example}")}),
+                ));
             }
         }
-        if best > 0 {
-            hits.push((best, format!("mud {name}"), detail));
+        for entry in mud::language::ENTRIES
+            .values()
+            .chain(mud::language::MEASUREMENTS.values())
+        {
+            let signature = entry.signature;
+            let detail = entry.description;
+            let score = rank(entry.name, &format!("{signature} {detail}"));
+            if score > 0 {
+                hits.push((
+                    score + 1,
+                    json!({"path":signature,"name":entry.name,
+                    "category":"language","summary":detail,"example":entry.example}),
+                ));
+            }
         }
     }
+    let mut best = None;
     for &(file, doc) in REFERENCES {
         for (heading, body) in sections(doc) {
-            let rank = score(heading, &format!("{file} {body}"));
-            if rank > 0 {
-                hits.push((rank, format!("{file}  {heading}"), String::new()));
+            let score = rank(heading, &format!("{file} {body}"));
+            if score == 0 {
+                continue;
             }
+            if docs && best.is_none_or(|(top, _, _, _)| score > top) {
+                best = Some((score, file, heading, body));
+            }
+            // Keep the same fields on every row so column selection works
+            // when a query matches both reference sections and commands.
+            let summary = body
+                .split("```")
+                .step_by(2)
+                .flat_map(str::lines)
+                .find(|line| !line.is_empty() && !line.starts_with('|'))
+                .and_then(|line| line.split_inclusive(". ").next())
+                .unwrap_or(heading)
+                .trim();
+            hits.push((
+                score,
+                json!({"path":format!("{file}  {heading}"), "name":heading, "category":"docs",
+                    "summary":summary, "example":format!("mud search --docs {heading:?}")}),
+            ));
         }
     }
-    // Search signatures and hover text from the same vocabulary as the LSP.
-    // Keep exact symbol names prominent and avoid fabricating keyword aliases.
-    for entry in mud::language::ENTRIES.values() {
-        let signature = entry.signature;
-        let detail = entry.description;
-        let rank = score(entry.name, &format!("{signature} {detail}"));
-        if rank > 0 {
-            hits.push((rank + 1, signature.to_owned(), detail.to_owned()));
-        }
+    hits.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    let matches = hits.into_iter().map(|(_, row)| row).collect::<Vec<_>>();
+    let mut report = json!({"query":query, "count":matches.len(), "matches":matches});
+    if let Some((_, file, heading, body)) = best {
+        report["file"] = json!(file);
+        report["text"] = json!(format!("## {heading}\n\n{body}"));
     }
-    hits.sort_by_key(|h| std::cmp::Reverse(h.0));
-    let matches = hits
-        .into_iter()
-        .map(|(_, path, detail)| json!({"path":path,"detail":detail}))
-        .collect::<Vec<_>>();
-    Ok(json!({"query":query,"count":matches.len(),"matches":matches}))
+    Ok(report)
 }
 
 pub(super) fn selectors(command: &str, term: &str) -> Result<Option<Value>> {
@@ -245,7 +289,7 @@ mod tests {
             ("aftertouch", "midiPressure("),
             ("clap", "mud build"),
         ] {
-            let report = run(&[query.to_owned()]).unwrap();
+            let report = run(&[query.to_owned()], false).unwrap();
             let hits = report["matches"].as_array().unwrap();
             assert!(
                 hits.iter()
@@ -260,6 +304,20 @@ mod tests {
     fn reference_examples_compile() {
         for &(source, doc) in REFERENCES {
             for (topic, text) in sections(doc) {
+                if topic == "DSP modules" {
+                    // Compile the files together. The CLI test also compares their output.
+                    let dir = tempfile::tempdir().unwrap();
+                    let mut files = text.split("```mud\n").skip(1);
+                    for path in ["Sound.mud", "dsp/Level.mud"] {
+                        let file = dir.path().join(path);
+                        let code = files.next().unwrap().split_once("```").unwrap().0;
+                        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                        std::fs::write(file, code).unwrap();
+                    }
+                    assert!(files.next().is_none());
+                    mud::compiler::compile(&dir.path().join("Sound.mud")).unwrap();
+                    continue;
+                }
                 for chunk in text.split("```mud\n").skip(1) {
                     let (code, _) = chunk.split_once("```").unwrap();
                     let code = if code.starts_with("fn linked(") {
@@ -276,7 +334,11 @@ mod tests {
                     if code.contains("view \"View.mudx\";") {
                         let dir = tempfile::tempdir().unwrap();
                         let file = dir.path().join("Level.mud");
-                        let markup = sections(include_str!("../skills/mud/views.md"))
+                        let views = REFERENCES
+                            .iter()
+                            .find_map(|&(name, text)| (name == "references/views.md").then_some(text))
+                            .unwrap();
+                        let markup = sections(views)
                             .find(|(heading, _)| *heading == "Meter")
                             .unwrap()
                             .1
@@ -289,6 +351,9 @@ mod tests {
                         std::fs::write(&file, code).unwrap();
                         std::fs::write(dir.path().join("View.mudx"), markup).unwrap();
                         mud::compiler::compile(&file).unwrap();
+                    } else if crate::measure::source_is_plan(&code) {
+                        crate::measure::check_source(std::path::Path::new(source), &code)
+                            .unwrap_or_else(|e| panic!("{source} {topic}: {e:?}"));
                     } else {
                         mud::compiler::compile_str(&code)
                             .unwrap_or_else(|e| panic!("{source} {topic}: {e:?}"));
@@ -298,27 +363,43 @@ mod tests {
         }
     }
     #[test]
-    fn skill_examples_use_current_syntax() {
+    fn on_demand_workflows_use_current_syntax() {
         use clap::{Parser, error::ErrorKind};
-        let skill = include_str!("../skills/mud/SKILL.md");
-        for block in skill.split("```").skip(1).step_by(2) {
-            let (lang, body) = block.split_once('\n').unwrap();
-            match lang {
-                "sh" => {
-                    for cmd in body.lines().filter(|line| line.starts_with("mud ")) {
-                        if let Err(e) = Cli::try_parse_from(cmd.split_ascii_whitespace()) {
-                            assert_eq!(e.kind(), ErrorKind::DisplayHelp, "{cmd}\n{e}");
+        let topics = [
+            "Audio quality",
+            "Comparing renders",
+            "Spectrogram",
+            "Signal flow",
+            "Custom checks",
+            "Make failures repeatable",
+            "Run a controlled comparison",
+            "Tone, dynamics and nonlinear processing",
+            "Stereo and frequency",
+            "Arrivals, echoes and room decay",
+            "Crackles, pitch jumps and automation",
+            "Play instruments and exercise external inputs",
+            "Review the actual pixels",
+            "Verify the deliverable",
+        ];
+        for topic in topics {
+            let page = run(&[topic.to_owned()], true).unwrap();
+            let section = page["text"].as_str().unwrap();
+            assert!(section.starts_with(&format!("## {topic}\n")), "{topic}");
+            for block in section.split("```").skip(1).step_by(2) {
+                let (lang, body) = block.split_once('\n').unwrap();
+                match lang {
+                    "sh" => {
+                        for cmd in body.lines().filter(|line| line.starts_with("mud ")) {
+                            if let Err(e) = Cli::try_parse_from(cmd.split_ascii_whitespace()) {
+                                assert_eq!(e.kind(), ErrorKind::DisplayHelp, "{cmd}\n{e}");
+                            }
                         }
                     }
+                    "json" => {
+                        serde_json::from_str::<Value>(body).unwrap();
+                    }
+                    _ => {}
                 }
-                "json" => {
-                    serde_json::from_str::<Value>(body).unwrap();
-                }
-                "mud" => {
-                    mud::compiler::compile_str(&format!("plugin Example \"Sk01\" {{ {body} }}"))
-                        .unwrap();
-                }
-                _ => {}
             }
         }
     }
@@ -326,15 +407,15 @@ mod tests {
     #[test]
     fn skill_references_and_sections_resolve() {
         let skill = include_str!("../skills/mud/SKILL.md");
-        for file in skill
-            .split('`')
+        let linked = skill
+            .split("](")
             .skip(1)
-            .step_by(2)
+            .map(|link| link.split(['#', ')']).next().unwrap())
             .filter(|s| s.ends_with(".md"))
-        {
-            assert!(REFERENCES.iter().any(|&(name, _)| name == file), "{file}");
-        }
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(linked, REFERENCES.iter().map(|&(name, _)| name).collect());
         for &(file, doc) in REFERENCES {
+            assert!(file.starts_with("references/"), "{file}");
             for (heading, body) in sections(doc) {
                 assert_eq!(body.matches("```").count() % 2, 0, "{file} {heading}");
             }

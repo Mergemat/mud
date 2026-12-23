@@ -128,6 +128,7 @@ pub(super) struct Function {
     // the call graph so even helpers taking only constants run inside the FFT.
     pub stateful: bool,
     pub cells: Vec<Literal>,
+    pub buffers: Vec<f32>,
     pub uses_bins: bool,
     pub reads_other: bool,
     pub args: Vec<Type>,

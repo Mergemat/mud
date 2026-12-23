@@ -11,13 +11,11 @@ product has been built.
 From the repository root with the build dependencies provisioned, run
 
 ```sh
-python3 host/test_build.py
 ./mud build tests/plugins/Parallax.mud --out dist
 ./mud validate tests/plugins/Parallax.mud --editor --out dist
-host/check-bridge.sh Parallax Wprx reports/native-editor.png
 ```
 
-Use [packaged validation](../skills/mud/products.md#native-validation) to exercise the shipped AUv2
+Use [packaged validation](../skills/mud/references/products.md#native-validation) to exercise the shipped AUv2
 and VST3 with the same public API as a custom view. The optional `--editor`
 check runs both WKWebViews in separate hidden hosts and compares automated
 audio against the offline processor. Run `python3 -B host/test_validate.py`
@@ -165,7 +163,7 @@ AUv2 bypass transitions, state recall and explicit resets.
 
 ## Developer builds
 
-The CLI invokes `scripts/build-plugin.sh GEN_DIR NAME CODE OUT_DIR`.
+`mud build FILE` builds native desktop bundles directly via CMake and Ninja.
 An advisory lock serializes builds for a product. Unchanged headers retain
 their modification times so DSP and editor edits reuse compiled JUCE modules.
 Artifacts are staged and locally signed before replacing matching bundles.
@@ -175,10 +173,9 @@ Distribution signing and notarization are separate steps.
 `MUD_TOOLS_DIR` defaults to `.tools` in the project. `MUD_JUCE_DIR` overrides
 the JUCE checkout. CMake and Ninja are located in `.tools/py/bin` or PATH.
 `MUD_JOBS` controls build parallelism and defaults to six.
-Native logs live under `.tools/native/CHECKOUT/NAME-CODE/` as `build.log` and
-`bridge.log`. Worktrees can share the same tools. Each CMake cache is keyed
-by the resolved source root. Run `python3 host/build.py cache Parallax Wprx`
-to locate the current checkout's native build directory.
+Native logs live under `.tools/native/CHECKOUT/NAME-CODE/` as `build.log`.
+Worktrees can share the same tools. Each CMake cache is keyed by the resolved
+source root and build inputs.
 
 The first package build stores a private, relocatable JUCE package under
 `.tools/native/shared-v1/`. It uses the local JUCE checkout, CMake, Ninja and
@@ -194,9 +191,6 @@ timestamp are built locally. Unrecognized compiler options bypass reuse.
 Concurrent builds publish complete files under per-key locks. A damaged object
 is rebuilt on demand. To reclaim disk space, remove `.tools/native/` while all
 builds are idle. The next build repopulates it.
-
-Run `python3 -B -m unittest host.test_share` to exercise these guards with
-small source fixtures. This test uses Clang without compiling JUCE.
 
 Review the [JUCE licensing terms](https://github.com/juce-framework/JUCE/blob/677fe413279636cbd764e2a4a1b9a266e390c489/LICENSE.md)
 before distributing a compiled product.

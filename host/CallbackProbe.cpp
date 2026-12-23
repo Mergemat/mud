@@ -1,4 +1,4 @@
-// Linked only into MUDBridgeQA. Count ordinary, array and over-aligned C++
+// Linked into host verification harnesses. Count ordinary, array and over-aligned C++
 // allocations on the calling thread. This does not intercept raw C mallocs.
 #include <cstdlib>
 #include <new>

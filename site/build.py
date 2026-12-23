@@ -121,7 +121,7 @@ def measurements(out):
     # Publish the CLI's own figures and read the annotations from the same run.
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)/'pass'
-        mud('audition', PLUGINS/'C60/Sound.mud', '--out', folder)
+        mud('render', 'audition', PLUGINS/'C60/Sound.mud', '--out', folder)
         report = json.loads((folder/'report.json').read_text())
         if not (report['ok'] and report['aligned'] and not report['faults']
                 and report['compare']['match_method'] == 'lufs'):
@@ -135,13 +135,13 @@ def measurements(out):
     loudest = report['spectrogram']['loudest']
     peak = comparison['detail']['peak']
     spectrum = report['spectrum']
-    response = json.loads(mud('response', ROOT/'tests/plugins/Filter.mud', '--hz', '1000', '--fft', '32768',
+    response = json.loads(mud('analyze', 'response', ROOT/'tests/plugins/Filter.mud', '--hz', '1000', '--fft', '32768',
                               '--plot', out/'phase.png', '--json', '--full'))
     with tempfile.TemporaryDirectory() as temp:
         tone = Path(temp)/'tone.wav'
         mud('render', PLUGINS/'C60/Sound.mud', '--signal', 'sine', '--freq', '997', '--amp', '0.5',
             '--seconds', '1', '--align', '--set', 'wow=0', '--set', 'flutter=0', '--out', tone)
-        harmonics = json.loads(mud('harmonics', tone, '--freq', '997', '--plot', out/'harmonics.png',
+        harmonics = json.loads(mud('analyze', 'harmonics', tone, '--freq', '997', '--plot', out/'harmonics.png',
                                    '--json', '--full'))
     if not (harmonics['ok'] and response['ok']):
         raise ValueError('Invalid plugin measurements')

@@ -69,7 +69,7 @@ fn fetch(name: &str, dest: &Path, max_bytes: u64) -> Result<()> {
     Ok(())
 }
 
-fn apply(release: &Release, archive: &Path, prefix: &Path) -> Result<()> {
+fn apply(release: &Release, archive: &Path, prefix: &Path) -> Result<String> {
     ensure!(
         checksum(archive)? == release.sha256,
         "MUD archive SHA-256 mismatch. Retry after the release finishes publishing."
@@ -100,8 +100,10 @@ fn apply(release: &Release, archive: &Path, prefix: &Path) -> Result<()> {
     if !install::is_user_prefix(prefix) {
         installer.arg("--prefix").arg(prefix);
     }
-    command_output(&mut installer)?;
-    Ok(())
+    let output = command_output(&mut installer)?;
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .trim_end()
+        .to_owned())
 }
 
 pub fn run(check: bool) -> Result<Value> {
@@ -132,12 +134,9 @@ pub fn run(check: bool) -> Result<Value> {
         let prefix = install::managed_prefix(&exe)?;
         let path = work.path().join("MUD-CLI.zip");
         fetch("MUD-CLI.zip", &path, 64 * 1024 * 1024)?;
-        apply(&release, &path, &prefix)?;
+        let installed = apply(&release, &path, &prefix)?;
         exe = prefix.join("bin/mud").canonicalize()?;
-        format!(
-            "Installed MUD {latest} at {}. Run mud guide to get started.",
-            exe.display()
-        )
+        installed
     } else {
         match status {
             "development" => format!(

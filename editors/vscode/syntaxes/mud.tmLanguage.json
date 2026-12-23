@@ -2,7 +2,31 @@
   "name": "MUD",
   "scopeName": "source.mud",
   "fileTypes": ["mud"],
+  "repository": {
+    "measurement": {
+      "patterns": [
+        { "match": "\\b(report)\\s+([A-Za-z_][A-Za-z_0-9]*)",
+          "captures": {
+            "1": { "name": "storage.type.mud" },
+            "2": { "name": "variable.other.definition.mud" }
+          }
+        },
+        { "name": "variable.language.mud", "match": "\\b(inputCount|coeff)\\b" },
+        { "name": "support.function.builtin.mud", "match": "\\b(read|windows|render|signal|sine|sines|slice|stats|periodic|spectrum|partials|band|instantHz|decay|room|fit|list|range|at|mask|rollingMax|corr|quantile|noise|impulse|silence|sweep|samples|left|right|frames|rate|max|min|sum|mean|median|sd|rms|argmax|length|diff|cumsum|center|sin|cos|abs|sqrt|floor|ceil|round|log2|log10|exp|db|amp|pow|hypot|atan2|select)(?=\\s*\\()" },
+        { "begin": "\\{", "end": "\\}", "patterns": [{ "include": "#measurement" }] },
+        { "include": "$self" }
+      ]
+    }
+  },
   "patterns": [
+    {
+      "name": "meta.measure.mud",
+      "begin": "\\b(measure)\\s*\\{",
+      "beginCaptures": { "1": { "name": "keyword.control.mud" } },
+      "end": "\\}",
+      "endCaptures": { "0": { "name": "punctuation.section.block.mud" } },
+      "patterns": [{ "include": "#measurement" }]
+    },
     { "name": "comment.line.double-slash.mud", "match": "//.*$" },
     {
       "name": "string.quoted.double.mud",
@@ -25,7 +49,7 @@
       }
     },
     {
-      "match": "\\b(param|state|buffer|let(?:\\s+mut)?|observe|stem|impulse|for)\\s+([A-Za-z_][A-Za-z_0-9]*)",
+      "match": "\\b(param|state|buffer|let(?:\\s+mut)?|observe|stem|impulse|model|for)\\s+([A-Za-z_][A-Za-z_0-9]*)",
       "captures": {
         "1": { "name": "storage.type.mud" },
         "2": { "name": "variable.other.definition.mud" }
@@ -44,7 +68,7 @@
         { "include": "$self" }
       ]
     },
-    { "name": "keyword.control.mud", "match": "\\b(plugin|param|state|buffer|fn|let|observe|process|oversample|offline|overlap|return|in|smooth|tail|analysis|version|step|impulse|stem|latency|for|mut|view|include|script)\\b" },
+    { "name": "keyword.control.mud", "match": "\\b(plugin|param|state|buffer|fn|let|observe|process|oversample|offline|overlap|return|in|smooth|tail|analysis|version|step|impulse|model|stem|latency|for|mut|view|include|script)\\b" },
     { "name": "storage.type.primitive.mud", "match": "\\b(Float|Hz|ms|dB|Bool|Choice)\\b" },
     { "name": "constant.language.mud", "match": "\\b(true|false|pi|tau)\\b" },
     { "name": "variable.language.mud", "match": "\\b(input|other|sidechain|otherSidechain|channel|samplerate|output)\\b" },
@@ -56,7 +80,7 @@
         "2": { "name": "keyword.other.unit.mud" }
       }
     },
-    { "name": "support.function.builtin.mud", "match": "\\b(read|write|gain|sin|cos|tan|atan|atan2|exp|exp2|sqrt|tanh|abs|min|max|clamp|lerp|pow|floor|ceil|round|fract|log|log2|log10|select|phasor|midiNote|midiCC|midiKey|midiVelocity|midiChannel|midiBend|midiPressure|midiPolyPressure|midiSlide|sendNote|sendCC|saw|square|lowpass|highpass|bandpass|envelope|compressorGain|sampleRoot|sampleAt|sampleDuration|sampleVoice)(?=\\s*\\()" },
+    { "name": "support.function.builtin.mud", "match": "\\b(read|write|gain|sin|cos|tan|atan|atan2|exp|exp2|sqrt|tanh|abs|min|max|clamp|lerp|pow|floor|ceil|round|fract|log|log2|log10|select|phasor|midiNote|midiCC|midiKey|midiVelocity|midiChannel|midiBend|midiPressure|midiPolyPressure|midiSlide|sendNote|sendCC|saw|square|lowpass|highpass|bandpass|envelope|compressorGain|sampleRoot|sampleAt|sampleDuration|sampleVoice|pitchHz|pitchConfidence|nearestNote)(?=\\s*\\()" },
     { "name": "entity.name.function.call.mud", "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=\\s*\\()" },
     { "name": "variable.parameter.mud", "match": "\\b[A-Za-z_][A-Za-z_0-9]*(?=\\s*:)" },
     { "name": "keyword.operator.mud", "match": "\\.\\.|\\|>|->|==|!=|<=|>=|&&|\\|\\||[-+*/%=<>!]" },

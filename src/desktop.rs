@@ -100,15 +100,32 @@ impl Formats {
     }
 }
 
+#[derive(Default, Clone, Copy, clap::Args)]
+pub struct Targets {
+    /// Build both Apple Silicon and Intel slices on macOS
+    #[arg(long)]
+    pub universal: bool,
+    /// Local target. Cross builds use MUD_TOOLCHAINS/<target>.cmake
+    #[arg(long, value_enum, conflicts_with_all = ["universal", "all"])]
+    pub target: Option<Target>,
+    /// Build all four desktop targets locally. Requires a Mac with cross toolchains
+    #[arg(long, conflicts_with = "universal")]
+    pub all: bool,
+}
+
 pub fn local(
     c: &Compiled,
     out: &Path,
     vendor: &str,
-    universal: bool,
-    target: Option<Target>,
-    all: bool,
+    targets: Targets,
     formats: Formats,
+    config: crate::toolchain::Build,
 ) -> Result<Value> {
+    let Targets {
+        universal,
+        target,
+        all,
+    } = targets;
     let supports_aax = |t: Target| matches!(t, Target::MacosUniversal | Target::WindowsX64);
     ensure!(
         !formats.aax || all || target.map_or(cfg!(any(windows, target_os = "macos")), supports_aax),
@@ -116,10 +133,10 @@ pub fn local(
     );
     if !all && target.is_none() {
         if cfg!(target_os = "macos") {
-            return product::build(c, out, vendor, universal, formats);
+            return product::build(c, out, vendor, universal, formats, config);
         }
         ensure!(!universal, "--universal requires macOS");
-        return portable::build(c, out, vendor, None, formats);
+        return portable::build(c, out, vendor, None, formats, config);
     }
     let targets = if all { &TARGETS[..] } else { target.as_slice() };
     if targets.iter().any(|t| *t != Target::MacosUniversal) {
@@ -142,7 +159,7 @@ pub fn local(
             ..formats
         };
         let report = if t == Target::MacosUniversal {
-            product::build(c, &dir, vendor, true, formats)?
+            product::build(c, &dir, vendor, true, formats, config)?
         } else {
             portable::build(
                 c,
@@ -150,6 +167,7 @@ pub fn local(
                 vendor,
                 toolchain.as_deref().map(|file| (t, file)),
                 formats,
+                config,
             )?
         };
         if !all {

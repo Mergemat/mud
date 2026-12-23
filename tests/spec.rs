@@ -36,10 +36,20 @@ fn published_programs_compile() {
     for (name, text) in [
         ("README", include_str!("../README.md")),
         ("SPEC", include_str!("../docs/SPEC.md")),
-        ("language", include_str!("../skills/mud/language.md")),
-        ("spectral", include_str!("../skills/mud/spectral.md")),
+        (
+            "language",
+            include_str!("../skills/mud/references/language.md"),
+        ),
+        (
+            "spectral",
+            include_str!("../skills/mud/references/spectral.md"),
+        ),
     ] {
-        for program in examples(text).filter(|s| s.starts_with("plugin ")) {
+        // File-backed examples are checked together by reference_examples_compile
+        // and rendered by the DSP modules CLI test.
+        for program in
+            examples(text).filter(|s| s.starts_with("plugin ") && !s.contains("include \""))
+        {
             mud::compiler::compile_str(program)
                 .unwrap_or_else(|e| panic!("{name} {} {e:?}", program.lines().next().unwrap()));
             count += 1;

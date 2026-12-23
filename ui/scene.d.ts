@@ -79,7 +79,7 @@ interface Canvas2D {
     readonly x:number; readonly y:number; readonly down:number;
     readonly wheel:number; readonly key:number; readonly shift:number;
     readonly rate:number; readonly rms:number; readonly peak:number; readonly correlation:number;
-    input(bin:number):number; output(bin:number):number; delta(bin:number):number; wave(sample:number):number;
+    input(bin:number):number; output(bin:number):number; delta(bin:number):number;
     readonly param:Param;
     get(p:Param):number; normalized(p:Param):number; set(p:Param, value:number):void;
     uniform(slot:number, value:number):void; read(slot:number):number;

@@ -227,7 +227,11 @@ pub(super) fn validate(at: Cursor<'_>, tag: &str, props: &Props, children: bool)
                 return Err(at.error("Panel dimensions must be integers in 1..4096"));
             }
         }
-        "Text" => require("text")?,
+        "Text" if !props.contains_key("text") => {
+            return Err(
+                at.error(r#"<Text> needs text. Add text="Label" or put Label between the tags."#)
+            );
+        }
         "Value" | "Drag" | "Knob" | "Slider" | "Toggle" | "Select" => require("bind")?,
         "XYPad" => {
             require("bindX")?;

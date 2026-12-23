@@ -18,14 +18,14 @@ pub struct Clip {
     /// Duration in seconds (shortens at EOF)
     #[arg(long, default_value_t = 4.)]
     seconds: f64,
-    /// Stereo PCM16 at 48 kHz. Otherwise keep original rate and float headroom
+    /// Write stereo PCM16 at the source sample rate instead of float32
     #[arg(long)]
     preview: bool,
-    /// PCM16 output rate in Hz, e.g. 24000 for speech models. Implies --preview
+    /// Explicitly resample to this rate in Hz. Implies --preview
     #[arg(long)]
     rate: Option<u32>,
-    /// Set the stereo sample peak (0..1, linear). Implies --preview
-    #[arg(long)]
+    /// Set the stereo sample peak in linear units (0 < peak <= 1) or negative dBFS, e.g. --peak -1. Implies --preview
+    #[arg(long, allow_negative_numbers = true)]
     peak: Option<f64>,
     #[arg(long, default_value = "out/clip.wav")]
     out: PathBuf,
@@ -42,11 +42,15 @@ impl Clip {
             summary["output"] = json!(self.out);
             return Ok(summary);
         }
-        let target = self.rate.unwrap_or(48000);
-        audio::check_rate(target)?;
+        if let Some(rate) = self.rate {
+            audio::check_rate(rate)?;
+        }
+        let peak = self
+            .peak
+            .map(|p| if p < 0. { 10f64.powf(p / 20.) } else { p });
         ensure!(
-            self.peak.is_none_or(|p| p > 0. && p <= 1.),
-            "--peak must be greater than 0 and at most 1"
+            peak.is_none_or(|p| p > 0. && p <= 1.),
+            "--peak needs a linear amplitude greater than 0 up to 1, or negative dBFS (e.g. --peak -1)"
         );
         ensure!(
             self.out
@@ -56,11 +60,13 @@ impl Clip {
         );
         let (mut a, frames) =
             Audio::read_region(&self.file, self.offset, Some(self.seconds), |source, _| {
-                let pad = radius(source, target);
+                let pad = self.rate.map_or(0, |target| radius(source, target));
                 (pad, pad)
             })?;
         let source = a.rate;
-        if source != target {
+        if let Some(target) = self.rate
+            && source != target
+        {
             a = convert(&a, frames, target)?;
         }
         let mut summary = a.summary();
@@ -76,8 +82,7 @@ impl Clip {
             1.
         } else {
             let ceiling = 32767. / 32768.;
-            self.peak
-                .map_or_else(|| (ceiling / max).min(1.), |p| p.min(ceiling) / max)
+            peak.map_or_else(|| (ceiling / max).min(1.), |p| p.min(ceiling) / max)
         };
         let encoded_peak = pcm16(&self.out, &a, gain)?;
         summary["output"] = json!(self.out);
@@ -134,8 +139,7 @@ fn kernel(half: usize, cutoff: f64, phase: f64) -> Vec<f64> {
     let mut taps = Vec::with_capacity(half * 2);
     for i in 0..2 * half {
         let x = (i + 1) as f64 - half as f64 - phase;
-        let u = PI * x / half as f64;
-        let w = 0.35875 + 0.48829 * u.cos() + 0.14128 * (2. * u).cos() + 0.01168 * (3. * u).cos();
+        let w = mud::lab::blackman_harris(0.5 + 0.5 * x / half as f64);
         let c = if x == 0. {
             cutoff
         } else {

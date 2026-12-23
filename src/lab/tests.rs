@@ -16,6 +16,85 @@ fn near(value: &Value, expected: f64, tolerance: f64) {
 }
 
 #[test]
+fn measure_locates_edges_and_compares_their_magnitudes() {
+    let wet = [0., 0., 0., 1., 1., 1., 1., 1.];
+    let dry = wet.map(|v| v * 0.25);
+    let v = measure(&wet, Some(&dry), SR, None, None, &[]).unwrap();
+    near(&v["mean"], 0.625, 0.);
+    assert_eq!(v["peak_frame"], 3);
+    assert_eq!(v["max_step"]["frame"], 3);
+    near(&v["max_step"]["at_s"], 3. / SR as f64, 1e-16);
+    near(&v["max_step"]["ratio"], 4., 0.);
+    assert_eq!(v["max_third_difference"]["frame"], 4);
+    near(&v["max_third_difference"]["delta"], 2., 0.);
+    near(&v["max_third_difference"]["ratio"], 4., 0.);
+    near(&v["gain_db"], 12.0412, 1e-5);
+}
+
+#[test]
+fn measure_resolves_fractional_periods_and_known_modulation() {
+    let tone = |t: f64| (TAU * 220. * t).sin();
+    let clean = signal(48000, tone);
+    let am = signal(48000, |t| tone(t) * (1. + 0.1 * (TAU * 5. * t).sin()));
+    let read = |x: &[f32]| measure(x, None, SR, Some(220.), None, &[]).unwrap()["periodic"].clone();
+    let v = read(&clean);
+    assert_eq!(v["cycles"], 219);
+    assert_eq!(v["margin_frames"], 24);
+    near(&v["level_range_db"], 0., 1e-5);
+    near(&v["residual_fraction"], 0., 1e-11);
+    near(&v["off_harmonic_fraction"], 0., 1e-11);
+    let v = read(&am);
+    near(&v["level_range_db"], 1.72, 0.03);
+    near(&v["residual_fraction"], 0.005 / 1.005, 0.00005);
+}
+
+#[test]
+fn measure_separates_interharmonics_and_tracks_band_centres() {
+    let dry = signal(24000, |t| (TAU * 400. * t).sin());
+    let wet = signal(24000, |t| {
+        (TAU * 400. * t).sin() + 0.5 * (TAU * 450. * t).sin()
+    });
+    let bands = [Band(360., 500.), Band(900., 1100.)];
+    let v = measure(&wet, Some(&dry), SR, Some(200.), Some(12.), &bands).unwrap();
+    let p = &v["periodic"];
+    assert_eq!(p["cycles"], 100);
+    assert_eq!(p["margin_frames"], 0);
+    near(&p["off_harmonic_fraction"], 0.2, 1e-6);
+    near(&p["residual_fraction"], 0.2, 1e-6);
+    let b = &v["bands"][0];
+    near(&b["power_pct"], 100., 1e-6);
+    near(&b["centroid_hz"], 410., 1e-5);
+    near(&b["shift_hz"], 10., 1e-5);
+    near(&b["harmonic_centroid_hz"], 400., 1e-5);
+    assert!(v["bands"][1]["centroid_hz"].is_null());
+    assert!(v["bands"][1]["shift_hz"].is_null());
+}
+
+#[test]
+fn measure_reports_undefined_values_and_rejects_invalid_selections() {
+    let x = [0.; 2400];
+    let v = measure(&x, Some(&x), SR, Some(200.), None, &[Band(100., 300.)]).unwrap();
+    assert_eq!(v["periodic"]["silent_cycles"], 10);
+    for key in ["level_range_db", "residual_fraction", "off_harmonic_db"] {
+        assert!(v["periodic"][key].is_null());
+    }
+    assert!(v["bands"][0]["centroid_hz"].is_null());
+    assert!(v["max_step"]["ratio"].is_null());
+    assert!(v["gain_db"].is_null());
+    for hz in [0., f64::NAN, 20., 24000.] {
+        assert!(measure(&x, None, SR, Some(hz), None, &[]).is_err());
+    }
+    for guard in [0., 100.] {
+        assert!(measure(&x, None, SR, Some(200.), Some(guard), &[]).is_err());
+    }
+    for band in [Band(1., 5.), Band(0., 25000.)] {
+        assert!(measure(&x, None, SR, None, None, &[band]).is_err());
+    }
+    assert!(measure(&x[..3], None, SR, None, None, &[]).is_err());
+    assert!(measure(&x, Some(&x[1..]), SR, None, None, &[]).is_err());
+}
+
+#[test]
 fn constant_dc_and_fault_handling() {
     let data = analyze(&[0., f32::NAN, 1.1, 0.2], &[0., 1., f32::INFINITY, 0.1], SR).unwrap();
     assert_eq!(data["non_finite"], 2);
@@ -212,7 +291,18 @@ fn fft_and_stft_with_dc_and_nyquist_scaling() {
     near(&s["peak_hz"], 1500., 1e-6);
     near(&s["dbfs"][32], -12.0412, 1e-5);
     near(&s["peak_dbfs"], -12.0412, 1e-5);
-    let stft = spectrogram(&samples, SR, 1024, 512).unwrap();
+    let stft = time_map(
+        &samples,
+        None,
+        SR,
+        1024,
+        TimeQuery {
+            hop: Some(512),
+            detail: TimeDetail::Full,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     assert_eq!(stft["frames"], 5);
     assert_eq!(stft["bins"], 513);
     near(&stft["dbfs"][1][32], -12.0412, 1e-5);
@@ -360,8 +450,34 @@ fn invalid_arguments_are_reported_before_processing() {
     assert!(harmonics(&[1.; 1024], SR, 24000.).is_err());
     assert!(harmonics(&[1.; 1024], SR, 0.2).is_err());
     assert!(harmonics(&[0.; 1024], SR, 997.).is_err());
-    assert!(spectrogram(&[1.], SR, 256, 0).is_err());
-    assert!(spectrogram(&[1.; 16384], SR, 4096, 1).is_err());
+    assert!(
+        time_map(
+            &[1.],
+            None,
+            SR,
+            256,
+            TimeQuery {
+                hop: Some(0),
+                detail: TimeDetail::Full,
+                ..Default::default()
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        time_map(
+            &[1.; 16384],
+            None,
+            SR,
+            4096,
+            TimeQuery {
+                hop: Some(1),
+                detail: TimeDetail::Full,
+                ..Default::default()
+            }
+        )
+        .is_err()
+    );
     assert!(compare((&[0.], &[0.]), (&[0., 0.], &[0., 0.]), SR).is_err());
 }
 
@@ -593,7 +709,7 @@ fn spectral_tracks_distinguish_drift_dropouts_and_secondary_partials() {
             }
     });
     let full = spectrum(&samples, SR, 8192).unwrap();
-    let compact = spectrum_summary(&samples, SR, 8192).unwrap();
+    let compact = spectrum_from(&mut super::spectral::Channels(&samples, None), SR, 8192, false).unwrap();
     assert_eq!(full["summary"], compact["summary"]);
     assert_eq!(full["tracks"], compact["tracks"]);
     assert!(compact.get("dbfs").is_none());
@@ -603,13 +719,20 @@ fn spectral_tracks_distinguish_drift_dropouts_and_secondary_partials() {
     near(&full["summary"]["secondary_dbc"], -23., 0.6);
     let opposite: Vec<_> = samples.iter().map(|x| -x).collect();
     let both = stereo_spectrum(&samples, &opposite, SR, 8192).unwrap();
-    let brief = stereo_spectrum_summary(&samples, &opposite, SR, 8192).unwrap();
+    let brief = spectrum_from(
+        &mut super::spectral::Channels(&samples, Some(&opposite)),
+        SR,
+        8192,
+        false,
+    )
+    .unwrap();
     for name in ["stereo", "summary", "tracks"] {
         assert_eq!(brief[name], both[name]);
     }
     assert!(brief.get("left_dbfs").is_none());
-    let short = spectrum_summary(&samples, SR, 1 << 20).unwrap();
+    let short =
+        spectrum_from(&mut super::spectral::Channels(&samples, None), SR, 1 << 20, false).unwrap();
     assert_eq!(short["windows"], 1);
     assert!(short.get("tracks").is_none());
-    assert!(spectrum_summary(&samples, SR, 1 << 23).is_err());
+    assert!(spectrum_from(&mut super::spectral::Channels(&samples, None), SR, 1 << 23, false).is_err());
 }

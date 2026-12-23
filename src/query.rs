@@ -129,33 +129,17 @@ fn symbol<'a>(c: &'a Compiled, name: &str) -> Result<&'a Value> {
 }
 pub fn affected(c: &Compiled, name: &str, only_direct: bool) -> Result<Value> {
     let defs = c.symbols.as_array().unwrap();
-    if !matches!(name, "channel" | "samplerate" | "bpm" | "beat" | "hasTempo")
-        && !(matches!(name, "input" | "other")
-            && (c.fft_size == 0
-                || c.spectral_stages
-                    .first()
-                    .is_some_and(|s| s.name != "spectral")))
-        && !(c.fft_size != 0
-            && matches!(
-                name,
-                "bin"
-                    | "frequency"
-                    | "resolution"
-                    | "hop"
-                    | "magnitude"
-                    | "real"
-                    | "imag"
-                    | "otherMagnitude"
-                    | "otherReal"
-                    | "otherImag"
-                    | "binMag"
-                    | "binReal"
-                    | "binImag"
-                    | "otherBinMag"
-                    | "otherBinReal"
-                    | "otherBinImag"
-            ))
-    {
+    let has_process = c.fft_size == 0
+        || c.spectral_stages
+            .first()
+            .is_some_and(|s| s.name != "spectral");
+    let builtin = mud::language::lookup(name).is_some_and(|e| match e.family {
+        "value" if matches!(name, "pi" | "tau" | "true" | "false") => false,
+        "value" => e.available("spectral") || has_process,
+        "bin-value" | "bin-read" => c.fft_size != 0,
+        _ => false,
+    });
+    if !builtin {
         symbol(c, name)?;
     }
     let mut reverse = BTreeMap::<&str, Vec<&str>>::new();

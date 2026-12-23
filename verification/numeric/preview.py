@@ -15,7 +15,7 @@ import soundfile as sf
 
 
 def run(tool, source, dest, *args):
-    p = subprocess.run([tool, "listen", source, "--out", dest, *args, "--json"],
+    p = subprocess.run([tool, "render", "listen", source, "--out", dest, *args, "--json"],
                        check=True, capture_output=True)
     assert len(p.stdout) < 1025 and not p.stderr
     return json.loads(p.stdout)

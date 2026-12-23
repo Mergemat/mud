@@ -1,5 +1,5 @@
-// Editor API: mud find api. Use mud ui Name.mud --out MUD.d.ts for project types.
-// For playback controls and WAV export see mud find transport.
+// Editor API: mud search --docs api. Use mud ui Name.mud --out MUD.d.ts for project types.
+// For playback controls and WAV export see mud search --docs web player transport.
 // The document and the native interface speak actual units, never normalized values.
 ((schema) => {
   'use strict';
@@ -460,7 +460,6 @@
       publish();
     },
     end,
-    onFrame(callback) { return window.MUD.subscribe(callback); },
     subscribe(callback) {
       handlers.add(callback);
       callback(state());

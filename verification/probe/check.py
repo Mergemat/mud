@@ -68,7 +68,7 @@ def check(binary, plugin, args, cwd):
         return result
 
     def probe(rates, windows):
-        return run("probe", plugin, "--hz", args.hz, "--db", args.db,
+        return run("analyze", "probe", plugin, "--hz", args.hz, "--db", args.db,
                    "--rate", ",".join(map(str, rates)), "--window", ",".join(windows))
 
     result = probe(RATES, WINDOWS)
@@ -79,7 +79,7 @@ def check(binary, plugin, args, cwd):
         # Continue past the last window by more than the declared latency.
         latency = result["latency_by_rate"][i]
         seconds = .6 + latency / rate
-        run("generate", "sine", "--freq", args.hz, "--amp", 10**(args.db/20),
+        run("render", "generate", "sine", "--freq", args.hz, "--amp", 10**(args.db/20),
             "--seconds", seconds, "--rate", rate, "--out", "dry.wav")
         render = run("render", plugin, "--align", "--input", "dry.wav", "--out", "wet.wav", "--block", 73)
         assert render["latency_samples"] == latency
@@ -102,7 +102,7 @@ def check(binary, plugin, args, cwd):
     assert gain_error < .0002 and phase_error < .002, (gain_error, phase_error)
 
     # A separate exercise mirrors the eight simultaneous tones in the trial.
-    chord = ("probe", plugin, "--together", "--hz", ",".join(map(str, TONES)), "--db", "-26", "--rate")
+    chord = ("analyze", "probe", plugin, "--together", "--hz", ",".join(map(str, TONES)), "--db", "-26", "--rate")
     grid = run(*chord, ",".join(map(str, RATES)))
     for i, rate in enumerate(RATES):
         ref = run(*chord, rate)

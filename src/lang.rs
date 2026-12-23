@@ -7,18 +7,23 @@ use std::path::PathBuf;
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Find DSP symbols by name, description or example
+    /// Find DSP and measurement symbols by name, description or example
     Search {
         #[arg(required = true)]
         words: Vec<String>,
-        #[arg(long,value_parser=["plugin","process","spectral","fn","spectral-fn"])]
+        #[arg(long,value_parser=["plugin","process","spectral","fn","spectral-fn","measure"])]
         context: Option<String>,
     },
-    /// Show signature, units, valid contexts, execution and a usage example
-    Describe { name: String },
-    /// List DSP symbols, optionally limited to a particular scope
+    /// Look up exact names together, e.g. mud lang describe input other channel
+    Describe {
+        #[arg(required = true, value_name = "NAME")]
+        names: Vec<String>,
+        #[arg(long,value_parser=["plugin","process","spectral","fn","spectral-fn","measure"])]
+        context: Option<String>,
+    },
+    /// List DSP and measurement symbols, optionally limited to a particular scope
     List {
-        #[arg(long,value_parser=["plugin","process","spectral","fn","spectral-fn"])]
+        #[arg(long,value_parser=["plugin","process","spectral","fn","spectral-fn","measure"])]
         context: Option<String>,
     },
     /// Ask the editor for completions at a cursor, even in incomplete code
@@ -36,21 +41,51 @@ pub enum Command {
     },
 }
 
-pub fn describe(entry: &language::Entry) -> Value {
+fn describe(entry: &language::Entry) -> Value {
     let mut v = json!(entry);
     v["execution"] = json!(entry.execution());
     v
 }
 
+// Prefer DSP for names shared with offline programs unless a scope was requested.
+fn entries(context: Option<&str>) -> impl Iterator<Item = &'static language::Entry> + '_ {
+    ENTRIES
+        .values()
+        .chain(
+            language::MEASUREMENTS
+                .values()
+                .filter(move |e| context.is_some() || language::lookup(e.name).is_none()),
+        )
+        .filter(move |e| context.is_none_or(|k| e.available(k)))
+}
+
+fn suggestion(name: &str, context: Option<&str>) -> Option<&'static str> {
+    language::suggestion(name, entries(context).map(|e| e.name))
+}
+
+fn scope_arg(context: Option<&str>) -> String {
+    context.map_or_else(String::new, |k| format!(" --context {k}"))
+}
+
 pub fn run(action: &Command, full: bool) -> Result<Value> {
     let (query, context) = match action {
-        Command::Describe { name } => {
-            let entry=language::lookup(name).with_context(||{
-                if let Some(k)=language::suggestion(name,ENTRIES.keys().copied()){
-                    format!("Unknown DSP symbol '{name}'. Did you mean '{k}'? Run mud lang describe {k}.")
-                }else{format!("Unknown DSP symbol '{name}'. Use mud lang search WORDS or mud symbols FILE.")}
-            })?;
-            return Ok(describe(entry));
+        Command::Describe { names, context } => {
+            let scope = context.as_deref();
+            let lookup = |name: &String| {
+                entries(scope).find(|e| e.name == name).map(describe).with_context(|| {
+                let suffix = scope_arg(scope);
+                if let Some(k) = suggestion(name, scope) {
+                    format!("Unknown symbol '{name}'. Did you mean '{k}'? Run mud lang describe {k}{suffix}.")
+                } else {
+                    format!("Unknown symbol '{name}'. Use mud lang list{suffix}.")
+                }
+            })
+            };
+            if let [name] = names.as_slice() {
+                return lookup(name);
+            }
+            let items = names.iter().map(lookup).collect::<Result<Vec<_>>>()?;
+            return Ok(json!({"context":context, "count":items.len(), "items":items}));
         }
         Command::Complete {
             file,
@@ -82,8 +117,8 @@ pub fn run(action: &Command, full: bool) -> Result<Value> {
             let query = words.join(" ").trim().to_ascii_lowercase();
             ensure!(
                 (1..=256).contains(&query.len())
-                    && query.bytes().any(|c| c.is_ascii_alphanumeric()),
-                "Provide a DSP symbol or search term"
+                    && (query == "|>" || query.bytes().any(|c| c.is_ascii_alphanumeric())),
+                "Provide a language symbol or search term"
             );
             (query, context)
         }
@@ -94,10 +129,7 @@ pub fn run(action: &Command, full: bool) -> Result<Value> {
         .filter(|k| !k.is_empty())
         .collect::<Vec<_>>();
     let mut hits = vec![];
-    for entry in ENTRIES
-        .values()
-        .filter(|e| context.as_deref().is_none_or(|key| e.available(key)))
-    {
+    for entry in entries(context.as_deref()) {
         let score = if query.is_empty() {
             1
         } else {
@@ -123,7 +155,12 @@ pub fn run(action: &Command, full: bool) -> Result<Value> {
     if !query.is_empty()
         && let Some((_, top)) = hits.first_mut()
     {
-        let entry = language::lookup(top["name"].as_str().unwrap()).unwrap();
+        let table = if top["contexts"][0] == "measure" {
+            &language::MEASUREMENTS
+        } else {
+            &ENTRIES
+        };
+        let entry = &table[top["name"].as_str().unwrap()];
         *top = describe(entry);
     }
     let count = hits.len();
@@ -139,13 +176,7 @@ pub fn run(action: &Command, full: bool) -> Result<Value> {
         ));
     }
     if items.is_empty()
-        && let Some(s) = language::suggestion(
-            &query,
-            ENTRIES
-                .values()
-                .filter(|e| context.as_deref().is_none_or(|k| e.available(k)))
-                .map(|e| e.name),
-        )
+        && let Some(s) = suggestion(&query, context.as_deref())
     {
         v["suggestion"] = json!(s);
     }
@@ -175,9 +206,10 @@ pub fn text(v: &Value) -> String {
     }
     let items = v["items"].as_array().unwrap();
     if items.is_empty() {
+        let suffix = scope_arg(v["context"].as_str());
         return v["suggestion"].as_str().map_or_else(
-            || "No matches in this context. Try mud lang list.".into(),
-            |s| format!("Did you mean {s}? Run mud lang describe {s}."),
+            || format!("No matches in this context. Try mud lang list{suffix}."),
+            |s| format!("Did you mean {s}? Run mud lang describe {s}{suffix}."),
         );
     }
     let mut lines = items

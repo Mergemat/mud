@@ -10,7 +10,7 @@ cargo test --locked --test sweep
 cargo test --release --locked --test sweep
 ```
 
-Python 3 on macOS or Linux is sufficient. The script keeps scratch files and the native kernel cache under `.tools/batchperf`. It runs standalone executables without the checkout launcher, warms both builds, alternates their execution order and compares every full JSON report and A/B WAV against the initial serial run. An independent sample-offset control and tempo automation render and an impulse response must also match. `mud sweep` accepts a fixed BPM per invocation. Automation is exercised with `mud render`.
+Python 3 on macOS or Linux is sufficient. The script keeps scratch files and the native kernel cache under `.tools/batchperf`. It runs standalone executables without the checkout launcher, warms both builds, alternates their execution order and compares every full JSON report and A/B WAV against the initial serial run. An independent sample-offset control and tempo automation render and an impulse response must also match. `mud analyze sweep` accepts a fixed BPM per invocation. Automation is exercised with `mud render`.
 
 Each case reports medians of five warm launches. `--rounds N` changes this count, with at least 25 samples for the tiny sweep. Wall time includes process launch, source I/O, rendering, metering, report serialization and requested clip writes. CPU time sums user and system time across workers. Peak RSS is measured per child via `wait4` and reported in MiB. Post-run JSON parsing and file comparisons are outside the measured interval.
 

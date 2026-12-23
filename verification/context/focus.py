@@ -31,7 +31,7 @@ def measure(executables, repeats):
             ("high_resolution", "223.234", ".25", 32768),
             ("end", "499.75", "1", 4096),
         ]:
-            command = (f"focus clip.wav --offset {offset} --seconds {duration} --fft {fft} "
+            command = (f"render focus clip.wav --offset {offset} --seconds {duration} --fft {fft} "
                        "--low 2600 --high 9200 --out result.wav --json --full")
             costs = {k: [] for k, _ in executables}
             expected = None

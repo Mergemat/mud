@@ -27,13 +27,13 @@ LEVELS = {
     "render_levels": "render Trim.mud --input clip.wav --out result.wav --json --fields faults,metrics.lufs,metrics.peak_dbfs",
 }
 SPECTROGRAM = {
-    "matrix": "spectrogram clip.wav --json --full --fields dbfs",
-    "page": "spectrogram clip.wav --json --page 80,10,3,8 --fields dbfs,selection",
-    "cells": "spectrogram clip.wav --json --fields dbfs.80.10,dbfs.82.17",
-    "at": "spectrogram clip.wav --json --at 0.5,2.2 --hz 1000,3200 --fields points",
-    "summary": "spectrogram clip.wav --json --fields frames,bins,summary.loudest",
-    "page_default": "spectrogram clip.wav --json --page 80,10,3,8",
-    "point_default": "spectrogram clip.wav --json --at 0.5 --hz 1500",
+    "matrix": "analyze spectrogram clip.wav --json --full --fields dbfs",
+    "page": "analyze spectrogram clip.wav --json --page 80,10,3,8 --fields dbfs,selection",
+    "cells": "analyze spectrogram clip.wav --json --fields dbfs.80.10,dbfs.82.17",
+    "at": "analyze spectrogram clip.wav --json --at 0.5,2.2 --hz 1000,3200 --fields points",
+    "summary": "analyze spectrogram clip.wav --json --fields frames,bins,summary.loudest",
+    "page_default": "analyze spectrogram clip.wav --json --page 80,10,3,8",
+    "point_default": "analyze spectrogram clip.wav --json --at 0.5 --hz 1500",
 }
 
 
@@ -101,7 +101,7 @@ def benchmark(after, before, repeats):
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         shutil.copy(ROOT / "tests/plugins/Trim.mud",root)
-        subprocess.run([after, "-q", "generate", "demo", "--rate", "48000", "--seconds", "24",
+        subprocess.run([after, "-q", "render", "generate", "demo", "--rate", "48000", "--seconds", "24",
                         "--out", "clip.wav"], cwd=root, check=True)
         report["input_sha256"] = digest(root / "clip.wav")
         for key, cmd in cases.items():

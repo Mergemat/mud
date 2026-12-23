@@ -1,21 +1,8 @@
 //! Check stereo excitation, case selection and captures through MUD's public CLI.
+mod common;
+use common::full_call as invoke;
 use mud::compiler::compile_str;
-use serde_json::Value;
-use std::{fs, path::Path, process::Command};
-
-fn invoke(dir: &Path, args: &[&str], success: bool) -> Value {
-    let r = Command::new(env!("CARGO_BIN_EXE_mud"))
-        .current_dir(dir)
-        .args(["--json", "--full"])
-        .args(args)
-        .output()
-        .unwrap();
-    assert_eq!(r.status.success(), success, "{args:?}: {r:?}");
-    let data = if success { r.stdout } else { r.stderr };
-    let report: Value = serde_json::from_slice(&data).unwrap();
-    assert_eq!(report["ok"], success);
-    report
-}
+use std::fs;
 
 #[test]
 fn side_only_feedback_faults_report_a_reproducible_stereo_case() {

@@ -29,7 +29,7 @@ def run(args, folder):
     source = ROOT / "tests/plugins/Ember.mud"
     cli("emit", source, "--out", "kernel")
     metadata = json.loads((folder / "kernel/metadata.json").read_text())
-    cli("generate", "noise", "--seed", "43", "--amp", "0.45", "--seconds", "2",
+    cli("render", "generate", "noise", "--seed", "43", "--amp", "0.45", "--seconds", "2",
         "--rate", "96000", "--out", "noise.wav")
     riff = (folder / "noise.wav").read_bytes()
     verify(riff[8:16] == b"WAVEfmt " and struct.unpack_from("<HHIIHH", riff, 20) ==

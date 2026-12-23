@@ -66,10 +66,8 @@ def record(mud, name, code, refresh):
         "--sizes", "320x568,390x690,568x320,640x400,900x560,1440x900")
     cli("reactive", "snapshot", source, *at, *clock, "--canvas", "--out", out / "reactive.png", "--scale", "1")
     run("emit.txt", mud, "emit", source, "--out", DIST / (name + "-source"))
-    run("audition.txt", mud, "audition", source, *clock, "--out", audition)
-    cli("preview", "listen", audition / "clip.wav", "--preview", "--out", audition / "preview.wav")
-    if name in ("Parallax", "BandCut"):
-        run("bridge.json", ROOT / "host/check-bridge.sh", name, code, out / "native.png")
+    run("audition.txt", mud, "render", "audition", source, *clock, "--out", audition)
+    cli("preview", "render", "listen", audition / "clip.wav", "--preview", "--out", audition / "preview.wav")
     run("host-current.json", ROOT / "verification/host/run.py", "--local-au", "--plugin", name, "--mud", mud)
     run("pluginval-vst3.log", ROOT / ".tools/validator/pluginval.app/Contents/MacOS/pluginval",
         "--timeout-ms", "120000", "--strictness-level", "10", "--random-seed", "424242",

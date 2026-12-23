@@ -1,19 +1,9 @@
+mod common;
 use serde_json::Value;
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 
 fn run(dir: &Path, args: &[&str]) -> Value {
-    let r = Command::new(env!("CARGO_BIN_EXE_mud"))
-        .current_dir(dir)
-        .args(["--json", "--full"])
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        r.status.success(),
-        "{args:?}: {}",
-        String::from_utf8_lossy(&r.stderr)
-    );
-    serde_json::from_slice(&r.stdout).unwrap()
+    common::full_ok(dir, args)
 }
 
 fn render(body: &str, events: &[&str], block: &str) -> Vec<f32> {

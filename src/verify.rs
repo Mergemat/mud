@@ -251,7 +251,7 @@ impl Benchmark<'_> {
         "realtime":realtime,"realtime_x":deadline/mean,"mean_budget_pct":100.*mean/deadline,"deadline_ns":deadline,
         "p999_budget_pct":100.*stats["p999"].as_f64().unwrap()/deadline,
         "max_budget_pct":100.*stats["max"].as_f64().unwrap()/deadline,
-        "midi_events_per_cycle":events.len(),"sidechain_active":compiled.sidechain,
+        "midi_events_per_cycle":events.len(),"sidechain_active":compiled.sidechains > 0,
         "output_peak":peak,"silent":peak==0.,"over_full_scale_frames":clipped,
         "deadline_misses":misses,"faults":faults,"checksum":checksum,"scope":"in-process stereo kernel only"});
         #[cfg(target_os = "macos")]
@@ -278,7 +278,7 @@ impl Benchmark<'_> {
     }
 }
 
-type Expectations = BTreeMap<String, [f64; 2]>;
+pub(crate) type Expectations = BTreeMap<String, [f64; 2]>;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -506,12 +506,21 @@ fn check_metrics<'a>(
         metrics["latency_samples"] = json!(latency);
         metrics["faults"] = json!(faults);
     }
+    check_bounds(label, expect, &metrics, start)
+}
+
+pub(crate) fn check_bounds<'a>(
+    label: &str,
+    expect: &'a Expectations,
+    metrics: &Value,
+    start: usize,
+) -> Result<BTreeMap<&'a str, f64>> {
     let mut values = BTreeMap::new();
     for (id, [lo, hi]) in expect {
         ensure!(lo <= hi, "{label}: {id} lower bound {lo} exceeds {hi}");
         let v = id
             .split('.')
-            .try_fold(&metrics, |x, key| match key.parse::<usize>() {
+            .try_fold(metrics, |x, key| match key.parse::<usize>() {
                 Ok(i) => x.get(i),
                 Err(_) => x.get(key),
             })

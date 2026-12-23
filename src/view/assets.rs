@@ -47,7 +47,8 @@ pub(super) fn embed(
         _ => return Ok(()),
     };
     let name = node.as_object_mut().unwrap().remove("src").unwrap();
-    let path = assets.local(at, name.as_str().unwrap(), ext)?;
+    let name = name.as_str().unwrap();
+    let path = assets.local(at, name, ext)?;
     if !path.is_file() {
         return Err(at.error("expected a regular asset file"));
     }
@@ -57,11 +58,14 @@ pub(super) fn embed(
         .and_then(|file| file.take(LIMIT as u64 + 1).read_to_end(&mut data))
         .map_err(|e| at.error(e))?;
     if data.len() > LIMIT {
-        return Err(at.error("asset source exceeds 2 MiB"));
+        return Err(at.error(format!(
+            "asset source exceeds 2 MiB. Reduce the size of {name} before embedding"
+        )));
     }
 
     // Charge at least a fixed amount per layer. Highly compressible images
     // and tiny repeated meshes still cost decoded storage and rendering work.
+    let previous = *bytes;
     let file = Cursor::new(&path, "");
     if ext == "png" {
         let pixels = png(file, &data)?;
@@ -76,7 +80,10 @@ pub(super) fn embed(
         *bytes += node.to_string().len().max(128 * 1024);
     }
     if *bytes > LIMIT {
-        return Err(at.error("expanded props and assets exceed 2 MiB"));
+        return Err(at.error(format!(
+            "expanded props and assets exceed 2 MiB. {name} needs {} bytes with {} left. Each instance counts. Reduce the asset or use fewer layers",
+            *bytes - previous, LIMIT.saturating_sub(previous)
+        )));
     }
     Ok(())
 }
@@ -323,11 +330,16 @@ mod tests {
                 .to_string()
                 .contains("view folder")
         );
+        let error = panel(&file, &mesh.repeat(16)).unwrap_err().to_string();
         assert!(
-            panel(&file, &mesh.repeat(16))
-                .unwrap_err()
-                .to_string()
-                .contains("2 MiB")
+            error.contains("2 MiB") && error.contains("local.obj needs 131072 bytes"),
+            "{error}"
+        );
+        fs::write(views.join("local.obj"), vec![0; 2 * 1024 * 1024 + 1])?;
+        let error = panel(&file, mesh).unwrap_err().to_string();
+        assert!(
+            error.contains("source exceeds 2 MiB") && error.contains("local.obj"),
+            "{error}"
         );
         Ok(())
     }

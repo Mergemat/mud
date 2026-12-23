@@ -9,6 +9,46 @@ use std::{
     process::Command,
 };
 
+/// Per request so a JSON-RPC build cannot change the next caller's environment.
+#[derive(Clone, Copy)]
+pub struct Build {
+    pub jobs: u32,
+    pub progress: bool,
+}
+
+impl Build {
+    pub fn new(jobs: Option<u32>, progress: bool) -> Result<Self> {
+        let mut limit = jobs;
+        for name in ["MUD_JOBS", "CMAKE_BUILD_PARALLEL_LEVEL"] {
+            if limit.is_none()
+                && let Ok(s) = env::var(name)
+                && !s.is_empty()
+            {
+                limit = Some(
+                    s.parse::<u32>()
+                        .ok()
+                        .filter(|n| *n > 0)
+                        .with_context(|| format!("{name} must be a positive integer"))?,
+                );
+            }
+        }
+        Ok(Self {
+            jobs: limit.unwrap_or(6),
+            progress,
+        })
+    }
+
+    pub fn stage(self, message: impl std::fmt::Display) {
+        if self.progress {
+            eprintln!("mud  {message}");
+        }
+    }
+
+    pub fn configure(self, cmd: &mut Command) {
+        cmd.env("CMAKE_BUILD_PARALLEL_LEVEL", self.jobs.to_string());
+    }
+}
+
 pub fn sha(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
@@ -35,11 +75,18 @@ struct Archive<'a> {
     entry: &'a str,
 }
 impl Archive<'_> {
-    fn install(&self, root: &Path) -> Result<PathBuf> {
+    fn install(&self, root: &Path, progress: bool) -> Result<PathBuf> {
         let dest = root.join(self.name);
         let tool = dest.join(self.entry);
         if tool.is_file() {
             return Ok(tool);
+        }
+        if progress {
+            eprintln!(
+                "mud  Preparing {} in {} (MUD_TOOLS_DIR)",
+                self.name,
+                root.display()
+            );
         }
         fs::create_dir_all(root)?;
         let _lock = lock(&root.join(format!("{}.lock", self.name)))?;
@@ -111,27 +158,42 @@ const NINJA: Archive = Archive {
     digest: "c99048673aa765960a99cf10c6ddb9f1fad506099ff0a0e137ad8960a88f321b",
     entry: "ninja",
 };
-pub fn ready(root: &Path) -> bool {
-    if !cfg!(target_os = "macos") {
-        return juce_path(root).join(JUCE.entry).is_file()
-            && command_output(Command::new("cmake").arg("--version")).is_ok();
+// Help may inspect installed files, but only doctor should run the system CMake.
+pub fn installed(root: &Path) -> bool {
+    if !juce_path(root).join(JUCE.entry).is_file() {
+        return false;
     }
-    [JUCE, CMAKE, NINJA]
-        .iter()
-        .all(|a| root.join(a.name).join(a.entry).is_file())
+    !cfg!(target_os = "macos")
+        || [CMAKE, NINJA]
+            .iter()
+            .all(|a| root.join(a.name).join(a.entry).is_file())
 }
+
+pub fn ready(root: &Path) -> bool {
+    installed(root)
+        && (cfg!(target_os = "macos")
+            || command_output(Command::new("cmake").arg("--version")).is_ok())
+}
+
+pub fn next_step(ready: bool) -> &'static str {
+    if ready {
+        "mud build Sound.mud"
+    } else {
+        "mud setup"
+    }
+}
+
 fn juce_path(root: &Path) -> PathBuf {
     env::var_os("MUD_JUCE_DIR")
-        .or_else(|| env::var_os("MUD_JUCE"))
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join(JUCE.name))
 }
 
-pub fn juce() -> Result<PathBuf> {
+pub fn juce(progress: bool) -> Result<PathBuf> {
     let root = std::path::absolute(sdk::toolchain()?)?;
     let path = juce_path(&root);
     if path == root.join(JUCE.name) {
-        JUCE.install(&root)?;
+        JUCE.install(&root, progress)?;
     }
     ensure!(
         path.join(JUCE.entry).is_file(),
@@ -148,12 +210,12 @@ pub struct Tools {
     pub ninja: PathBuf,
 }
 impl Tools {
-    pub fn setup() -> Result<Self> {
+    pub fn setup(progress: bool) -> Result<Self> {
         ensure!(cfg!(target_os = "macos"), "Native builds require macOS");
         let root = std::path::absolute(sdk::toolchain()?)?;
-        let juce = juce()?;
-        let cmake = CMAKE.install(&root)?;
-        let ninja = NINJA.install(&root)?;
+        let juce = juce(progress)?;
+        let cmake = CMAKE.install(&root, progress)?;
+        let ninja = NINJA.install(&root, progress)?;
         Ok(Self {
             root,
             juce: juce.canonicalize()?,
@@ -205,7 +267,7 @@ pub fn wasi() -> Result<PathBuf> {
         digest,
         entry: "bin/clang++",
     }
-    .install(&sdk::toolchain()?.join("web"))
+    .install(&sdk::toolchain()?.join("web"), false)
 }
 
 pub(crate) fn tree(path: &Path) -> Result<String> {
@@ -250,7 +312,7 @@ pub fn clap_extensions() -> Result<PathBuf> {
             url: "https://codeload.github.com/free-audio/clap-juce-extensions/tar.gz/cacbc07d54a86f35c2c4430ab37cdb57b6b746da",
             digest: "ab7242138944255c96a0899b12b435cf930f9c9727cb82acf4d56db3eb9812d1",
             entry: "CMakeLists.txt",
-        }.install(stage.path())?;
+        }.install(stage.path(), false)?;
         let tree = top.parent().unwrap();
         for lib in [
             Archive {
@@ -266,7 +328,7 @@ pub fn clap_extensions() -> Result<PathBuf> {
                 entry: "CMakeLists.txt",
             },
         ] {
-            lib.install(stage.path())?;
+            lib.install(stage.path(), false)?;
             let path = tree.join("clap-libs").join(lib.name);
             if path.exists() {
                 fs::remove_dir(&path)?;

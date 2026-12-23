@@ -17,6 +17,7 @@ mod lower;
 mod model;
 pub use model::ModelInfo;
 mod parser;
+pub use parser::measure as measurement;
 mod schedule;
 mod stages;
 pub use schedule::explain;
@@ -66,7 +67,7 @@ pub struct Param {
     pub choices: Vec<Choice>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(untagged)]
 pub enum QualityValue {
     Fixed(usize),
@@ -124,8 +125,6 @@ pub struct Compiled {
     pub reads_other: bool,
     #[serde(skip)]
     pub independent_channels: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub sidechain: bool,
     pub sidechains: usize,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub stems: Vec<String>,
@@ -160,8 +159,6 @@ pub struct Compiled {
     pub oversample: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub oversample_param: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub oversample_offline: Option<usize>,
     pub fft_size: usize,
     /// One record per active call in evaluation order, including repeated calls.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -368,7 +365,6 @@ fn finish_with(
         header: emit::kernel(&ir),
         reads_other: ir.reads_other,
         independent_channels: ir.independent_channels(),
-        sidechain: ir.sidechains > 0,
         sidechains: ir.sidechains,
         stems: ir
             .stems
@@ -389,10 +385,6 @@ fn finish_with(
         },
         oversample: ir.oversample,
         oversample_param: ir.selector.map(|i| ir.params[i].id.clone()),
-        oversample_offline: ir.selector.and_then(|i| match ir.settings[&i] {
-            Some(ir::Bounce::Fixed(f)) => Some(f),
-            _ => None,
-        }),
         offline_quality,
         fft_size: spectral_stages
             .iter()

@@ -302,7 +302,7 @@ struct Parameter {
         }
         writeln!(code, "}};")?;
     }
-    if c.sidechain {
+    if c.sidechains > 0 {
         writeln!(code, "#define MUD_SIDECHAIN {}", c.sidechains)?;
     }
     if !c.stems.is_empty() {
@@ -445,13 +445,22 @@ pub fn build(
     vendor: &str,
     universal: bool,
     formats: crate::desktop::Formats,
+    config: crate::toolchain::Build,
 ) -> Result<Value> {
     let now = Instant::now();
     fs::create_dir_all(out)?;
     let out = out.canonicalize()?;
     let gen_dir = tempfile::tempdir()?;
     emit(c, gen_dir.path(), vendor)?;
-    crate::package::build(gen_dir.path(), &c.name, &c.code, &out, universal, formats)?;
+    crate::package::build(
+        gen_dir.path(),
+        &c.name,
+        &c.code,
+        &out,
+        universal,
+        formats,
+        config,
+    )?;
     let products = ["vst3", "component", "app"]
         .into_iter()
         .chain(formats.extra().map(|(ext, _)| ext))
@@ -470,7 +479,7 @@ pub fn build(
 }
 
 // Use the same demo level in the player and standalone snapshot.
-fn demo_loop() -> Result<Audio> {
+pub(crate) fn demo_loop() -> Result<Audio> {
     Audio::generate("demo", 10., 48000, 1000., 0.5, 1)
 }
 
@@ -730,7 +739,7 @@ pub fn snapshot(
     };
     let resources = Resources::stage(sdk::VIEW)?;
     let mut cmd = Command::new(resources.file("ui/runner/run.sh"));
-    cmd.env("MUD_TOOLS_DIR", sdk::toolchain()?.canonicalize()?)
+    cmd.env("MUD_TOOLS_DIR", sdk::toolchain_dir()?)
         .arg(&page);
     if let Some(sizes) = &capture.sizes {
         cmd.arg("--sizes").arg(sizes.replace('×', "x"));
@@ -897,6 +906,9 @@ fn frames(c: &Compiled, sets: &[String], replay: &Replay) -> Result<(Value, f64)
 
 #[derive(clap::Args)]
 pub struct Validation {
+    /// Maximum parallel jobs for the native validator. Defaults to MUD_JOBS, then CMAKE_BUILD_PARALLEL_LEVEL, then 6
+    #[arg(short = 'j', long, conflicts_with = "web", value_parser = clap::value_parser!(u32).range(1..))]
+    jobs: Option<u32>,
     /// An HTML player to check instead of the native product directory
     #[arg(long, conflicts_with = "out")]
     web: Option<PathBuf>,
@@ -934,7 +946,12 @@ pub struct Validation {
 /// Exercise the actual bundles in separate, process-local hosts. Inputs and
 /// references are generated in Rust, including the same untrimmed latency a
 /// DAW receives. No component installation or audio device is needed.
-pub fn validate(c: &Compiled, settings: &Validation, vendor: &str) -> Result<Value> {
+pub fn validate(
+    c: &Compiled,
+    settings: &Validation,
+    vendor: &str,
+    display: &crate::protocol::Display,
+) -> Result<Value> {
     let out = &settings.out;
     let web = settings.web.as_deref();
     if web.is_none() && !cfg!(target_os = "macos") {
@@ -942,7 +959,13 @@ pub fn validate(c: &Compiled, settings: &Validation, vendor: &str) -> Result<Val
             settings.capture.is_none() && settings.bpm.is_none() && settings.arch.is_none(),
             "Portable validation supports --editor. --arch, --capture and --bpm require macOS."
         );
-        return crate::portable::validate(c, out, vendor, settings.editor);
+        return crate::portable::validate(
+            c,
+            out,
+            vendor,
+            settings.editor,
+            display.build_settings(settings.jobs)?,
+        );
     }
     let bpm = settings.bpm;
     let play = settings.play || settings.timeline.is_some();
@@ -1035,7 +1058,7 @@ pub fn validate(c: &Compiled, settings: &Validation, vendor: &str) -> Result<Val
         measure(signal.clone(), &offline_reference, &changes)?;
     }
     let sample_check = settings.editor && c.scene.is_some() && c.sample;
-    let ports = web.is_none() && (c.sidechain || c.midi || c.midi_output || sample_check);
+    let ports = web.is_none() && (c.sidechains > 0 || c.midi || c.midi_output || sample_check);
     let ports_reference = dir.join("ports.wav");
     if ports {
         let events = crate::audio::performance::phrase(signal.frames());
@@ -1152,6 +1175,7 @@ pub fn validate(c: &Compiled, settings: &Validation, vendor: &str) -> Result<Val
             capture.as_ref().map(|(d, _)| d.path()),
             None,
             settings.arch.as_deref(),
+            display.build_settings(settings.jobs)?,
         )?
     };
     ensure!(
@@ -1183,7 +1207,7 @@ pub fn validate(c: &Compiled, settings: &Validation, vendor: &str) -> Result<Val
         let runner = Resources::stage(sdk::VIEW)?;
         let mut cmd = Command::new(runner.file("ui/runner/run.sh"));
         let player = player.canonicalize()?;
-        cmd.env("MUD_TOOLS_DIR", sdk::toolchain()?.canonicalize()?)
+        cmd.env("MUD_TOOLS_DIR", sdk::toolchain_dir()?)
             .arg(&player)
             .arg("--play")
             .arg("--export-input")

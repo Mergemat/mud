@@ -4,7 +4,6 @@ mod catalog;
 mod decay;
 mod demo;
 mod desktop;
-mod examples;
 mod experiments;
 mod find;
 mod install;
@@ -12,6 +11,7 @@ mod installer;
 mod lang;
 mod listening;
 mod lsp;
+mod measure;
 mod movie;
 mod native;
 mod package;
@@ -25,6 +25,7 @@ mod rehearsal;
 mod sdk;
 mod text;
 mod toolchain;
+mod trial;
 mod update;
 mod verify;
 mod web;
@@ -47,20 +48,17 @@ use std::{
     about = "Compile, audition and measure MUD plugins",
     override_help = concat!("MUD ",env!("MUD_BUILD_VERSION"),"   mud <command> [options]
 
-Learn     guide [TOPIC]   commands   search WORDS...   describe COMMAND [--full] [--json]
-          describe --errors   find WORDS...   find COMMAND FIELD
-DSP       lang (sample and FFT execution)   lang search WORDS   lang describe NAME   lang list   lang complete FILE --at LINE:COLUMN
-Start     init [DIR]   new Name.mud   new View.mudx   doctor   setup   update   self-install
-          examples [search|show|run]   init DIR --example spectral   try FILE --expr EXPR --compare --bench
-Source    check   inspect   explain   symbols   graph   affected   references   edit
-Audio     generate   render   audition   listen   focus   analyze   spectrum   spectrogram
-          response   harmonics   compare   probe   sweep   decay   test   bench
-Product   snapshot   web   build   package   validate   rehearse   portable   ci   ui
-Tools     serve   lsp
+Agents    Read the MUD skill in full or run mud guide.
+Start     mud doctor   mud init Glow   mud check Sound.mud
+Audio     mud render   mud analyze   mud test   mud bench
+Ship      mud build   mud validate   mud package
+Discover  mud commands   mud search WORDS   mud describe COMMAND   mud describe --errors
+Language  mud lang   mud lang search WORDS   mud lang describe NAME...
 
-mud guide   →   mud init Glow   →   cd Glow   →   mud check Sound.mud   →   mud audition Sound.mud
-mud COMMAND --help   for options
-Audio reports start with a summary. --full expands it. --fields selects exact values.\n--json   --save out/result.json   --budget BYTES   -q")
+Use only MUD for audio analysis and verification. No Python or external audio tools.
+For sound quality, run mud search --docs audio quality.
+Use mud describe COMMAND for flags and an example. Use mud search COMMAND FIELD for a result path.
+Use mud search --docs WORDS for the matching guide section. Reports support --fields, --json and --save.")
 )]
 struct Cli {
     #[command(subcommand)]
@@ -81,13 +79,8 @@ enum CiAction {
 
 #[derive(Subcommand)]
 enum Action {
-    /// Search, print or run complete DSP examples offline
-    Examples {
-        #[command(subcommand)]
-        action: Option<examples::Command>,
-    },
     /// Try an expression in memory. Compare and benchmark without writing project files
-    Try(examples::Trial),
+    Try(trial::Trial),
     /// Start a plugin project with a bare processor, native editor and settings
     Init {
         /// Project directory (created if missing)
@@ -105,9 +98,6 @@ enum Action {
         /// Creator shown by plugin browsers. Stored in mud.toml
         #[arg(long)]
         vendor: Option<String>,
-        /// Start an effect from a runnable processor. List with mud examples
-        #[arg(long)]
-        example: Option<String>,
         /// Add a GitHub Actions workflow for mud ci build
         #[arg(long)]
         ci: bool,
@@ -124,16 +114,8 @@ enum Action {
         #[arg(long, conflicts_with_all = ["code","transport"])]
         library: bool,
     },
-    /// Print the offline plugin guide to DSP, spectral processing, editors, testing and delivery
-    #[command(
-        after_help = "Examples: mud guide   |   mud guide spectral   |   mud guide spectral \"Callback timing\""
-    )]
-    Guide {
-        /// start, language, spectral, audio, views, html, products, build or skill
-        topic: Option<String>,
-        /// Heading from mud find, within the selected topic
-        section: Option<String>,
-    },
+    /// Print the offline reference for DSP, measurements, callback timing, editors and errors
+    Guide,
     /// Discover DSP syntax, execution rules and editor completions offline
     Lang {
         #[command(subcommand)]
@@ -145,8 +127,14 @@ enum Action {
         #[arg(long)]
         category: Option<String>,
     },
-    /// Find commands by name, task or option. For DSP symbols and guides use mud find
+    /// Search commands, documentation and symbols, or look up result fields
+    #[command(
+        after_help = "Examples\n  mud search loudness\n  mud search --docs callback timing\n  mud search analyze spectrum phase"
+    )]
     Search {
+        /// Read the best matching reference section, including its examples
+        #[arg(long)]
+        docs: bool,
         #[arg(required = true)]
         words: Vec<String>,
     },
@@ -158,11 +146,6 @@ enum Action {
         /// List diagnostic codes and what to check before retrying
         #[arg(long, conflicts_with = "command")]
         errors: bool,
-    },
-    /// Search tools and skill references, or find result paths with mud find spectrum phase
-    Find {
-        #[arg(required = true)]
-        words: Vec<String>,
     },
     /// Install native plugin build dependencies in the MUD cache
     Setup,
@@ -178,7 +161,7 @@ enum Action {
         #[arg(long)]
         prefix: Option<PathBuf>,
     },
-    /// Type and real-time checks. Multiple entries also check for conflicting plugin codes
+    /// Check plugins and measurement files. Multiple entries also check for conflicting plugin codes
     Check { file: PathBuf, others: Vec<PathBuf> },
     /// Explain the compiled execution schedule, stereo sharing, latency and repeated work
     Explain(query::Explain),
@@ -247,15 +230,11 @@ enum Action {
         file: PathBuf,
         #[command(flatten)]
         formats: desktop::Formats,
-        /// Build both Apple Silicon and Intel slices on macOS
-        #[arg(long)]
-        universal: bool,
-        /// Local target. Cross builds use MUD_TOOLCHAINS/<target>.cmake
-        #[arg(long, value_enum, conflicts_with_all = ["universal", "all"])]
-        target: Option<desktop::Target>,
-        /// Build all four desktop targets locally. Requires a Mac with cross toolchains
-        #[arg(long, conflicts_with = "universal")]
-        all: bool,
+        #[command(flatten)]
+        targets: desktop::Targets,
+        /// Maximum parallel jobs. Defaults to MUD_JOBS, then CMAKE_BUILD_PARALLEL_LEVEL, then 6
+        #[arg(short = 'j', long, value_parser = clap::value_parser!(u32).range(1..))]
+        jobs: Option<u32>,
         #[arg(long, default_value = "dist")]
         out: PathBuf,
     },
@@ -311,169 +290,25 @@ enum Action {
         #[command(flatten)]
         replay: product::Replay,
     },
-    /// Measure gain, phase, distortion and dynamics across tones and levels
-    Probe(experiments::Probe),
-    /// Compare parameter combinations in one native run
-    Sweep(experiments::Sweep),
-    /// Generate a stereo float WAV from a named source
-    Generate {
-        signal: String,
-        #[arg(long)]
-        out: PathBuf,
+    /// Render plugin audio, generate signals or audition a matched A/B clip
+    #[command(args_conflicts_with_subcommands = true)]
+    Render {
+        #[command(subcommand)]
+        mode: Option<Output>,
         #[command(flatten)]
-        source: Source,
+        request: Option<RenderRequest>,
     },
-    /// Render plugin audio to a WAV with a source, tap or automation
-    Render(Render),
-    /// Render and compare a plugin. Returns figures and a matched A/B clip
-    Audition(Render),
-    /// Extract and measure a time and frequency region of stereo audio
-    Focus(listening::Focus),
-    /// Measure echo timing and room reverberation time (--rt60)
-    Decay {
-        file: PathBuf,
-        /// Measure START..END seconds. Times in the result are relative to START
-        #[arg(long, value_name = "START..END")]
-        window: Option<audio::Window>,
-        /// Fit broadband and octave RT60 and measure L/R arrival in an impulse recording
-        #[arg(long, conflicts_with = "period_ms")]
-        rt60: bool,
-        /// Analyze each successive interval, e.g. 410 for a 410 ms delay
-        #[arg(long)]
-        period_ms: Option<f64>,
-        /// Begin the first interval here, in milliseconds from the selected start
-        #[arg(long, requires = "period_ms", default_value_t = 0.)]
-        start_ms: f64,
-        #[arg(long, visible_alias = "image")]
-        plot: Option<PathBuf>,
-    },
-    /// Loudness, true peak, spectrum summary and stereo statistics
+    /// Analyze a WAV or run a .mud measurement. Loudness, spectrum, custom DSP and batch statistics
+    ///
+    /// Use only MUD for audio analysis and verification. No Python or external audio tools.
+    /// For sound quality, run mud search --docs audio quality.
+    #[command(args_conflicts_with_subcommands = true)]
     Analyze {
-        file: PathBuf,
-        /// Measure START..END seconds. Times in the result are relative to START
-        #[arg(long, value_name = "START..END")]
-        window: Option<audio::Window>,
-        /// Inspect local levels and phase at one or more times in seconds
-        #[arg(long, value_delimiter = ',')]
-        at: Vec<f64>,
-        /// Write a labeled PNG or SVG summary
-        #[arg(long, visible_alias = "image")]
-        plot: Option<PathBuf>,
+        #[command(subcommand)]
+        mode: Option<Analysis>,
+        #[command(flatten)]
+        request: Option<measure::Options>,
     },
-    /// Measure spectral peaks, frequency drift, persistence and secondary partials
-    Spectrum {
-        file: PathBuf,
-        /// Measure START..END seconds. Times in the result are relative to START
-        #[arg(long, value_name = "START..END")]
-        window: Option<audio::Window>,
-        /// Overlay a reference signal at the same sample rate
-        #[arg(long)]
-        against: Option<PathBuf>,
-        /// Hann FFT size, power of two from 16 to 4194304
-        #[arg(long, default_value_t = 4096)]
-        fft: usize,
-        /// Query the nearest bins to these frequencies
-        #[arg(long, value_delimiter = ',')]
-        hz: Vec<f64>,
-        /// left, right, or stereo for cross-channel phase, coherence and mono loss
-        #[arg(long, default_value = "left")]
-        channel: String,
-        /// Write a labeled PNG or SVG summary
-        #[arg(long, visible_alias = "image")]
-        plot: Option<PathBuf>,
-    },
-    /// Time versus frequency bins
-    Spectrogram {
-        file: PathBuf,
-        /// Measure START..END seconds. Times in the result are relative to START
-        #[arg(long, value_name = "START..END")]
-        window: Option<audio::Window>,
-        /// Fixed FFT for both data and image. Default data uses 1024, image uses multiple scales.
-        #[arg(long)]
-        fft: Option<usize>,
-        /// Window step in samples. Defaults to FFT/4, increased for long files
-        #[arg(long)]
-        hop: Option<usize>,
-        /// Matrix slice with zero-based offsets and counts. Example 40,10,3,8
-        #[arg(long, value_name="ROW,BIN,ROWS,BINS",conflicts_with_all=["at","hz"])]
-        page: Option<lab::TimePage>,
-        /// Times in seconds. Pair with --hz for nearest measured cells
-        #[arg(long, value_delimiter = ',')]
-        at: Vec<f64>,
-        /// Frequencies to look up at each time
-        #[arg(long, value_delimiter = ',')]
-        hz: Vec<f64>,
-        /// left, right, or stereo for the average of both channel powers
-        #[arg(long, default_value = "left")]
-        channel: String,
-        /// Write a labeled PNG or SVG summary
-        #[arg(long, visible_alias = "image")]
-        plot: Option<PathBuf>,
-    },
-    /// Impulse-response magnitude, phase and group delay
-    Response {
-        file: PathBuf,
-        /// Simulate host tempo in quarter notes per minute. Unset uses the processor fallback
-        #[arg(long,value_parser=crate::audio::tempo_value)]
-        bpm: Option<f64>,
-
-        #[arg(long, default_value_t = 8192)]
-        fft: usize,
-        /// Query the nearest bins to these frequencies
-        #[arg(long, value_delimiter = ',')]
-        hz: Vec<f64>,
-        #[arg(long, default_value_t = 48000)]
-        rate: u32,
-        #[arg(long)]
-        set: Vec<String>,
-        #[arg(long, default_value_t = 1.0)]
-        amp: f32,
-        #[arg(long, default_value = "left")]
-        channel: String,
-        /// Write a labeled PNG or SVG summary
-        #[arg(long, visible_alias = "image")]
-        plot: Option<PathBuf>,
-    },
-    /// Measure harmonic distortion (THD, THD+N) and partials of a steady tone
-    Harmonics {
-        file: PathBuf,
-        /// Measure START..END seconds. Times in the result are relative to START
-        #[arg(long, value_name = "START..END")]
-        window: Option<audio::Window>,
-        #[arg(long, default_value_t = 1000.)]
-        freq: f64,
-        #[arg(long, default_value = "left")]
-        channel: String,
-        /// Write a labeled PNG or SVG summary
-        #[arg(long, visible_alias = "image")]
-        plot: Option<PathBuf>,
-    },
-    /// Compare aligned audio and optionally write matched B or raw B minus A
-    Compare {
-        a: PathBuf,
-        b: PathBuf,
-        /// Inspect specific frequencies in the stereo Welch comparison
-        #[arg(long, value_delimiter = ',')]
-        hz: Vec<f64>,
-        /// Measure passbands in Hz using the same filters as focus, e.g. 3000..5000,11000..18500
-        #[arg(long, value_delimiter = ',')]
-        bands: Vec<lab::Band>,
-        /// FFT length for --bands (default 4096)
-        #[arg(long, requires = "bands")]
-        fft: Option<usize>,
-        /// RMS change in exact regions of the aligned WAVs in seconds, e.g. 0.103..0.115,0.6..0.68
-        #[arg(long, value_delimiter = ',')]
-        window: Vec<audio::Window>,
-        #[arg(long = "match")]
-        matched: Option<PathBuf>,
-        #[arg(long)]
-        difference: Option<PathBuf>,
-        /// Write a labeled PNG or SVG summary
-        #[arg(long, visible_alias = "image")]
-        plot: Option<PathBuf>,
-    },
-    /// Extract part of a WAV, optionally as a portable PCM16 preview
-    Listen(listening::Clip),
     /// Verify reset, block boundaries, parameters and optional test suite
     Test {
         file: PathBuf,
@@ -581,8 +416,167 @@ impl Source {
     }
 }
 
+#[derive(Subcommand)]
+enum Analysis {
+    /// Measure gain, phase, distortion and dynamics across tones and levels
+    Probe(experiments::Probe),
+    /// Compare parameter combinations in one native run
+    Sweep(experiments::Sweep),
+    /// Measure echo timing and room reverberation time (--rt60)
+    Decay {
+        file: PathBuf,
+        /// Measure START..END seconds. Times in the result are relative to START
+        #[arg(long, value_name = "START..END")]
+        window: Option<audio::Window>,
+        /// Fit broadband and octave RT60 and measure L/R arrival in an impulse recording
+        #[arg(long, conflicts_with = "period_ms")]
+        rt60: bool,
+        /// Analyze each successive interval, e.g. 410 for a 410 ms delay
+        #[arg(long)]
+        period_ms: Option<f64>,
+        /// Begin the first interval here, in milliseconds from the selected start
+        #[arg(long, requires = "period_ms", default_value_t = 0.)]
+        start_ms: f64,
+        #[arg(long)]
+        plot: Option<PathBuf>,
+    },
+    /// Measure spectral peaks, frequency drift, persistence and secondary partials
+    Spectrum {
+        file: PathBuf,
+        /// Measure START..END seconds. Times in the result are relative to START
+        #[arg(long, value_name = "START..END")]
+        window: Option<audio::Window>,
+        /// Overlay a reference signal at the same sample rate
+        #[arg(long)]
+        against: Option<PathBuf>,
+        /// Hann FFT size, power of two from 16 to 4194304
+        #[arg(long, default_value_t = 4096)]
+        fft: usize,
+        /// Query nearest bins. One frequency uses --fields dbfs, several use --fields points.dbfs
+        #[arg(long, value_delimiter = ',')]
+        hz: Vec<f64>,
+        /// left, right, or stereo for cross-channel phase, coherence and mono loss
+        #[arg(long, default_value = "left")]
+        channel: String,
+        /// Write a labeled PNG or SVG summary
+        #[arg(long)]
+        plot: Option<PathBuf>,
+    },
+    /// Inspect one WAV or compare two on a shared scale. Use --diff for magnitude changes
+    Spectrogram {
+        file: PathBuf,
+        /// Measure START..END seconds. Times in the result are relative to START
+        #[arg(long, value_name = "START..END")]
+        window: Option<audio::Window>,
+        /// Fixed FFT for both data and image. Default data uses 1024, image uses multiple scales.
+        #[arg(long)]
+        fft: Option<usize>,
+        /// Window step in samples. Defaults to FFT/4, increased for long files
+        #[arg(long)]
+        hop: Option<usize>,
+        /// Matrix slice with zero-based offsets and counts. Example 40,10,3,8
+        #[arg(long, value_name="ROW,BIN,ROWS,BINS",conflicts_with_all=["at","hz"])]
+        page: Option<lab::TimePage>,
+        /// Times in seconds. Pair with --hz for nearest measured cells
+        #[arg(long, value_delimiter = ',')]
+        at: Vec<f64>,
+        /// Frequencies to look up at each time
+        #[arg(long, value_delimiter = ',')]
+        hz: Vec<f64>,
+        /// left, right, or stereo for the average of both channel powers
+        #[arg(long, default_value = "left")]
+        channel: String,
+        #[command(flatten)]
+        view: plots::SpectrogramView,
+        /// Write a PNG, SVG or interactive HTML spectrogram. Measure the strongest edge
+        #[arg(long)]
+        plot: Option<PathBuf>,
+    },
+    /// Impulse-response magnitude, phase and group delay
+    Response {
+        file: PathBuf,
+        /// Simulate host tempo in quarter notes per minute. Unset uses the processor fallback
+        #[arg(long,value_parser=crate::audio::tempo_value)]
+        bpm: Option<f64>,
+
+        #[arg(long, default_value_t = 8192)]
+        fft: usize,
+        /// Query nearest bins. One frequency uses --fields magnitude_db, several use --fields points.magnitude_db
+        #[arg(long, value_delimiter = ',')]
+        hz: Vec<f64>,
+        #[arg(long, default_value_t = 48000)]
+        rate: u32,
+        #[arg(long)]
+        set: Vec<String>,
+        #[arg(long, default_value_t = 1.0)]
+        amp: f32,
+        #[arg(long, default_value = "left")]
+        channel: String,
+        /// Write a labeled PNG or SVG summary
+        #[arg(long)]
+        plot: Option<PathBuf>,
+    },
+    /// Measure harmonic distortion (THD, THD+N) and partials of a steady tone
+    Harmonics {
+        file: PathBuf,
+        /// Measure START..END seconds. Times in the result are relative to START
+        #[arg(long, value_name = "START..END")]
+        window: Option<audio::Window>,
+        #[arg(long, default_value_t = 1000.)]
+        freq: f64,
+        #[arg(long, default_value = "left")]
+        channel: String,
+        /// Write a labeled PNG or SVG summary
+        #[arg(long)]
+        plot: Option<PathBuf>,
+    },
+    /// Compare aligned audio and optionally write matched B or raw B minus A
+    Compare {
+        a: PathBuf,
+        b: PathBuf,
+        /// Inspect specific frequencies in the stereo Welch comparison
+        #[arg(long, value_delimiter = ',')]
+        hz: Vec<f64>,
+        /// Measure passbands in Hz using the same filters as render focus, e.g. 3000..5000,11000..18500
+        #[arg(long, value_delimiter = ',')]
+        bands: Vec<lab::Band>,
+        /// FFT length for --bands (default 4096)
+        #[arg(long, requires = "bands")]
+        fft: Option<usize>,
+        /// RMS change in exact regions of the aligned WAVs in seconds, e.g. 0.103..0.115,0.6..0.68
+        #[arg(long, value_delimiter = ',')]
+        window: Vec<audio::Window>,
+        #[arg(long = "match")]
+        matched: Option<PathBuf>,
+        #[arg(long)]
+        difference: Option<PathBuf>,
+        /// Write a labeled PNG or SVG summary
+        #[arg(long)]
+        plot: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum Output {
+    /// Generate a stereo float WAV from a named source
+    Generate {
+        signal: String,
+        #[arg(long)]
+        out: PathBuf,
+        #[command(flatten)]
+        source: Source,
+    },
+    /// Review sound quality with a matched A/B clip, dry and wet WAVs and plots
+    Audition(Box<RenderRequest>),
+    /// Extract and measure a time and frequency region of stereo audio
+    Focus(listening::Focus),
+    /// Extract a WAV clip at the source sample rate unless --rate is specified
+    Listen(listening::Clip),
+}
+
 #[derive(Args)]
-struct Render {
+#[group(args = ["file"])]
+struct RenderRequest {
     file: PathBuf,
     /// Save outgoing note and CC events to a Standard MIDI file
     #[arg(long)]
@@ -674,7 +668,7 @@ fn protect_editor(c: &compiler::Compiled, out: &Path) -> Result<()> {
     Ok(())
 }
 
-fn render(r: &Render, review: bool, display: &protocol::Display) -> Result<Value> {
+fn render(r: &RenderRequest, review: bool, display: &protocol::Display) -> Result<Value> {
     let out = r.out.as_deref().unwrap_or(Path::new("out/render.wav"));
     audio::check_block(r.block)?;
     let c = compiler::compile(&r.file)?;
@@ -895,14 +889,11 @@ fn checked(c: &compiler::Compiled) -> Value {
     if c.midi {
         v["midi"] = json!(true);
     }
-    if c.sidechain {
-        v["sidechain"] = json!(true);
+    if c.sidechains > 0 {
+        v["sidechains"] = json!(c.sidechains);
     }
     if let Some(id) = &c.oversample_param {
         v["oversample_param"] = json!(id);
-    }
-    if let Some(factor) = c.oversample_offline {
-        v["oversample_offline"] = json!(factor);
     }
     v
 }
@@ -914,24 +905,15 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             display.protect_input(&args.file)?;
             query::explain(args)?
         }
-        Probe(args) => experiments::probe(args)?,
-        Sweep(args) => {
-            if let Some(bank) = &args.presets {
-                display.protect_input(bank)?;
-            }
-            experiments::sweep(args)?
-        }
-        Examples { action } => examples::run(action.as_ref())?,
         Try(t) => {
             display.protect_input(&t.file)?;
             if let Some(p) = &t.input {
                 display.protect_input(p)?;
             }
-            examples::trial(t)?
+            trial::run(t)?
         }
         Init {
             dir,
-            example,
             name,
             code,
             vendor,
@@ -944,7 +926,6 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             vendor.as_deref(),
             *kind,
             *ci,
-            example.as_deref(),
         )?,
         New {
             file,
@@ -952,9 +933,9 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             transport,
             library,
         } => project::new_file(file, code.as_deref(), *transport, *library)?,
-        Guide { topic, section } => find::guide(topic.as_deref(), section.as_deref())?,
+        Guide => find::guide(),
         Commands { category } => catalog::commands(category.as_deref(), display.needs("commands"))?,
-        Search { words } => catalog::search(words)?,
+        Search { words, docs } => find::run(words, *docs)?,
         Describe { errors: true, .. } => catalog::errors(),
         Describe { command, .. } => catalog::describe(
             &command.join(" "),
@@ -971,18 +952,20 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             }
             lang::run(action, display.needs("items"))?
         }
-        Lang { action: None } => find::guide(Some("language"), Some("DSP in one page"))?,
-        Find { words } => find::run(words)?,
+        Lang { action: None } => find::language()?,
         Update { check } => update::run(*check)?,
         SelfInstall { prefix } => install::install(prefix.as_deref())?,
         Setup => {
             if cfg!(target_os = "macos") {
-                toolchain::Tools::setup()?;
+                toolchain::Tools::setup(display.progress())?;
             } else {
                 product::command_output(std::process::Command::new("cmake").arg("--version"))?;
-                toolchain::juce()?;
+                toolchain::juce(display.progress())?;
             }
             json!({"message":"Native build dependencies ready. Run mud build FILE."})
+        }
+        Check { file, others } if others.is_empty() && measure::is_plan(file) => {
+            measure::check_file(file)?
         }
         Check { file, others } if others.is_empty() => {
             project::vendor(file)?;
@@ -993,13 +976,24 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             checked(&program)
         }
         Check { file, others } => {
-            let paths = std::iter::once(file).chain(others);
-            for path in paths.clone() {
-                project::vendor(path)?;
+            let mut plugins = Vec::new();
+            let mut measurements = 0;
+            for path in std::iter::once(file).chain(others) {
                 display.protect_input(path)?;
+                if measure::is_plan(path) {
+                    measure::check_file(path)?;
+                    measurements += 1;
+                } else {
+                    project::vendor(path)?;
+                    plugins.push(path.as_path());
+                }
             }
-            compiler::check_collection(paths.map(PathBuf::as_path))?;
-            json!({"plugins":1 + others.len()})
+            compiler::check_collection(plugins.iter().copied())?;
+            let mut result = json!({"plugins": plugins.len()});
+            if measurements > 0 {
+                result["measurements"] = json!(measurements);
+            }
+            result
         }
         Inspect {
             file,
@@ -1057,14 +1051,20 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
         Build {
             file,
             out,
-            universal,
             formats,
-            target,
-            all,
+            targets,
+            jobs,
         } => {
             let c = compiler::compile(file)?;
             let vendor = project::vendor(file)?;
-            desktop::local(&c, out, &vendor, *universal, *target, *all, *formats)?
+            desktop::local(
+                &c,
+                out,
+                &vendor,
+                *targets,
+                *formats,
+                display.build_settings(*jobs)?,
+            )?
         }
         Rehearse {
             file,
@@ -1092,6 +1092,7 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
                     &vendor,
                     false,
                     desktop::Formats::default(),
+                    display.build_settings(None)?,
                 )?;
             }
             let mut report = rehearsal::run(&c, options, &vendor)?;
@@ -1101,9 +1102,12 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             }
             report
         }
-        Validate { file, options } => {
-            product::validate(&compiler::compile(file)?, options, &project::vendor(file)?)?
-        }
+        Validate { file, options } => product::validate(
+            &compiler::compile(file)?,
+            options,
+            &project::vendor(file)?,
+            display,
+        )?,
 
         Ui { file, out } => {
             let c = compiler::compile(file)?;
@@ -1149,10 +1153,14 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             script,
             replay,
         } => product::snapshot(file, capture, set, script.as_deref(), replay)?,
-        Generate {
-            signal,
-            out,
-            source,
+        Render {
+            mode:
+                Some(Output::Generate {
+                    signal,
+                    out,
+                    source,
+                }),
+            ..
         } => {
             let audio = source.generate(signal)?;
             audio.write(out)?;
@@ -1161,16 +1169,50 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             v["signal"] = json!(signal);
             v
         }
-        Render(r) => render(r, false, display)?,
-        Audition(r) => render(r, true, display)?,
-        Focus(r) => listening::focus(r)?,
-        Decay {
-            file,
-            window,
-            plot,
-            period_ms,
-            rt60,
-            start_ms,
+        Render {
+            mode: None,
+            request,
+        } => render(
+            request.as_ref().context("choose a plugin or render mode")?,
+            false,
+            display,
+        )?,
+        Render {
+            mode: Some(Output::Audition(r)),
+            ..
+        } => render(r, true, display)?,
+        Render {
+            mode: Some(Output::Focus(r)),
+            ..
+        } => listening::focus(r)?,
+        Render {
+            mode: Some(Output::Listen(request)),
+            ..
+        } => request.write()?,
+        Analyze {
+            mode: Some(Analysis::Probe(args)),
+            ..
+        } => experiments::probe(args)?,
+        Analyze {
+            mode: Some(Analysis::Sweep(args)),
+            ..
+        } => {
+            if let Some(bank) = &args.presets {
+                display.protect_input(bank)?;
+            }
+            experiments::sweep(args)?
+        }
+        Analyze {
+            mode:
+                Some(Analysis::Decay {
+                    file,
+                    window,
+                    plot,
+                    period_ms,
+                    rt60,
+                    start_ms,
+                }),
+            ..
         } => {
             let a = Audio::selected(file, *window)?;
             let mut v = decay::measure(&a)?;
@@ -1188,48 +1230,26 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             v
         }
         Analyze {
-            file,
-            at,
-            plot,
-            window,
-        } => {
-            let a = Audio::selected(file, *window)?;
-            let mut v = display
-                .analysis(!at.is_empty(), plot.is_some())
-                .measure(&a.left, &a.right, a.rate)?;
-            if !at.is_empty() {
-                let seconds = a.frames() as f64 / a.rate as f64;
-                ensure!(
-                    at.len() <= 64 && at.iter().all(|x| *x >= 0. && *x < seconds),
-                    "choose up to 64 times from 0 to before {seconds:.6}s"
-                );
-                let rows = v["history"]["rows"].as_array().unwrap();
-                v["points"] = Value::Array(
-                    at.iter()
-                        .map(|t| {
-                            let k = rows.partition_point(|x| x["end_s"].as_f64().unwrap() <= *t);
-                            let mut row = rows[k].clone();
-                            row["requested_s"] = json!(t);
-                            row
-                        })
-                        .collect(),
-                );
-            }
-            if let Some(p) = plot {
-                protect(file, p)?;
-                plots::waveform(file, &v, &a, p)?;
-                v["plot"] = json!(p);
-            }
-            v
-        }
-        Spectrum {
-            file,
-            window,
-            against,
-            fft,
-            hz,
-            channel: ch,
-            plot,
+            mode: None,
+            request,
+        } => measure::run(
+            request
+                .as_ref()
+                .context("choose a WAV, .mud measurement or analysis mode")?,
+            display,
+        )?,
+        Analyze {
+            mode:
+                Some(Analysis::Spectrum {
+                    file,
+                    window,
+                    against,
+                    fft,
+                    hz,
+                    channel: ch,
+                    plot,
+                }),
+            ..
         } => {
             let compact = plot.is_none()
                 && hz.is_empty()
@@ -1237,21 +1257,18 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
                     .iter()
                     .chain(lab::STEREO_FIELDS)
                     .any(|key| display.needs(key));
-            let measure = |a: &Audio| match ch.as_str() {
-                "left" | "right" if compact => lab::spectrum_summary(channel(a, ch)?, a.rate, *fft),
-                "stereo" if compact => {
-                    lab::stereo_spectrum_summary(&a.left, &a.right, a.rate, *fft)
-                }
-                "stereo" => lab::stereo_spectrum(&a.left, &a.right, a.rate, *fft),
-                "left" | "right" => lab::spectrum(channel(a, ch)?, a.rate, *fft),
-                _ => bail!("spectrum channel must be left, right or stereo"),
+            let measure = |path: &Path| -> Result<Value> {
+                let mut input = audio::Windows::open(path, ch, *window)?;
+                let rate = input.rate();
+                lab::spectrum_from(&mut input, rate, *fft, !compact)
             };
-            let a = Audio::selected(file, *window)?;
-            let mut v = measure(&a)?;
+            let mut v = measure(file)?;
             if let Some(path) = against {
-                let b = Audio::selected(path, *window)?;
-                ensure!(b.rate == a.rate, "reference must have the same sample rate");
-                let mut reference = measure(&b)?;
+                let mut reference = measure(path)?;
+                ensure!(
+                    reference["sample_rate"] == v["sample_rate"],
+                    "reference must have the same sample rate"
+                );
                 reference["source"] = json!(path);
                 if let Some(dest) = plot {
                     protect(path, dest)?;
@@ -1260,16 +1277,21 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             }
             with_plot(v, hz, file, ch, plot.as_deref(), plots::spectrum)?
         }
-        Spectrogram {
-            file,
-            window,
-            fft,
-            hop,
-            page,
-            at,
-            hz,
-            channel: ch,
-            plot,
+        Analyze {
+            mode:
+                Some(Analysis::Spectrogram {
+                    file,
+                    window,
+                    view,
+                    fft,
+                    hop,
+                    page,
+                    at,
+                    hz,
+                    channel: ch,
+                    plot,
+                }),
+            ..
         } => {
             let adaptive = fft.is_none() && hop.is_none();
             let fft = fft.unwrap_or(1024);
@@ -1310,7 +1332,17 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
                 };
                 let mut result = lab::time_map(signal, right, decoded.rate, fft, query)?;
                 let crop = page.map(|p| p.from_dense(&result)).transpose()?;
-                let mut edge = plots::spectrogram(&result, path, signal, right, adaptive)?;
+                let mut edge = view.draw(
+                    path,
+                    plots::Spectrogram {
+                        name: file,
+                        audio: &decoded,
+                        channel: ch,
+                        window: *window,
+                        grid: &result,
+                        fixed: (!adaptive).then_some((fft, *hop)),
+                    },
+                )?;
                 if edge.is_object() && right.is_none() {
                     edge["channel"] = json!(ch);
                 }
@@ -1330,12 +1362,16 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
                 v
             }
         }
-        Harmonics {
-            file,
-            window,
-            freq,
-            channel: ch,
-            plot,
+        Analyze {
+            mode:
+                Some(Analysis::Harmonics {
+                    file,
+                    window,
+                    freq,
+                    channel: ch,
+                    plot,
+                }),
+            ..
         } => {
             let a = Audio::selected(file, *window)?;
             let signal = channel(&a, ch)?;
@@ -1344,16 +1380,20 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
                 plots::harmonics(file, v, ch, path, signal)
             })?
         }
-        Response {
-            file,
-            bpm,
-            fft,
-            hz,
-            rate,
-            set,
-            amp,
-            channel: ch,
-            plot,
+        Analyze {
+            mode:
+                Some(Analysis::Response {
+                    file,
+                    bpm,
+                    fft,
+                    hz,
+                    rate,
+                    set,
+                    amp,
+                    channel: ch,
+                    plot,
+                }),
+            ..
         } => {
             audio::check_fft(*fft)?;
             audio::check_rate(*rate)?;
@@ -1393,16 +1433,20 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             );
             with_plot(bins, hz, file, ch, plot.as_deref(), plots::response)?
         }
-        Compare {
-            a,
-            b,
-            hz,
-            bands,
-            fft,
-            window,
-            matched,
-            difference,
-            plot,
+        Analyze {
+            mode:
+                Some(Analysis::Compare {
+                    a,
+                    b,
+                    hz,
+                    bands,
+                    fft,
+                    window,
+                    matched,
+                    difference,
+                    plot,
+                }),
+            ..
         } => {
             let x = Audio::read(a)?;
             let mut y = Audio::read(b)?;
@@ -1440,6 +1484,7 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
                     dense: display.needs("detail"),
                     windows: window,
                     local,
+                    wet_history: false,
                 },
             )?;
             if matched.is_some() {
@@ -1468,7 +1513,6 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
             }
             v
         }
-        Listen(request) => request.write()?,
         Test {
             file,
             suite,
@@ -1519,6 +1563,8 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
         }
         Doctor => {
             let tools = sdk::toolchain()?;
+            let ready = toolchain::ready(&tools);
+            let jobs = display.build_settings(None)?.jobs;
             let formats = match std::env::consts::OS {
                 "macos" => vec!["AUv2", "VST3", "standalone", "WebAudio"],
                 "linux" => vec!["VST3", "standalone", "WebAudio"],
@@ -1528,25 +1574,35 @@ fn execute(action: &Action, display: &protocol::Display) -> Result<Value> {
                 "optional_formats":if cfg!(any(windows,target_os="macos")) {vec!["CLAP","AAX"]} else {vec!["CLAP"]},
                 "native":native::ready(),
                 "sdk":tools, "cache":native::cache_dir()?,
-                "plugin_deps":toolchain::ready(&tools),
+                "plugin_deps":ready,"jobs":jobs,
+                "next":toolchain::next_step(ready),
                 "lsp":true,"editor":"native MUDX, optional HTML (WebKit on macOS)","audio":"mono or stereo WAV, 8–192 kHz","formats":formats})
         }
         Serve | Lsp => bail!("a protocol cannot start another server"),
     };
     if let Analyze {
-        window: Some(w), ..
+        mode: Some(Analysis::Spectrum {
+            window: Some(w), ..
+        }),
+        ..
     }
-    | Spectrum {
-        window: Some(w), ..
+    | Analyze {
+        mode: Some(Analysis::Spectrogram {
+            window: Some(w), ..
+        }),
+        ..
     }
-    | Spectrogram {
-        window: Some(w), ..
+    | Analyze {
+        mode: Some(Analysis::Decay {
+            window: Some(w), ..
+        }),
+        ..
     }
-    | Decay {
-        window: Some(w), ..
-    }
-    | Harmonics {
-        window: Some(w), ..
+    | Analyze {
+        mode: Some(Analysis::Harmonics {
+            window: Some(w), ..
+        }),
+        ..
     } = action
     {
         v["region"] = json!({"start_s":w.start,"end_s":w.end});
@@ -1562,7 +1618,7 @@ fn entry() -> Result<()> {
     {
         return package::launch();
     }
-    let cli = match Cli::try_parse() {
+    let cli = match catalog::parse() {
         Ok(c) => c,
         Err(err) if err.use_stderr() => return Err(anyhow::anyhow!("{err}")),
         Err(e) => {

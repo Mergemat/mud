@@ -23,19 +23,22 @@ pub use validate::validate;
 struct Log {
     file: File,
     path: PathBuf,
+    config: crate::toolchain::Build,
 }
 impl Log {
-    fn new(path: PathBuf) -> Result<Self> {
+    fn new(path: PathBuf, config: crate::toolchain::Build) -> Result<Self> {
+        config.stage(format_args!("Build log  {}", path.display()));
         Ok(Self {
             file: File::create(&path)?,
             path,
+            config,
         })
     }
     fn run(&self, cmd: &mut Command) -> Result<()> {
+        self.config.configure(cmd);
         let status = cmd
             .stdout(self.file.try_clone()?)
             .stderr(self.file.try_clone()?)
-            .env("CMAKE_BUILD_PARALLEL_LEVEL", jobs())
             .status()?;
         if !status.success() {
             let bytes = fs::read(&self.path)?;
@@ -64,9 +67,6 @@ impl Log {
                 .args(options),
         )
     }
-}
-fn jobs() -> String {
-    env::var("MUD_JOBS").unwrap_or_else(|_| "6".into())
 }
 fn receipt(dir: &Path, meta: &Value) -> Result<Value> {
     let mut r = json!({"version":1,"compiler":env!("MUD_BUILD_VERSION"),"plugin_version":meta["plugin_version"],"vendor":meta["vendor"],"kernel_hash":meta["kernel_hash"],"editor_hash":meta["editor_hash"]});
@@ -339,8 +339,14 @@ pub fn build(
     out: &Path,
     universal: bool,
     formats: crate::desktop::Formats,
+    config: crate::toolchain::Build,
 ) -> Result<()> {
-    let t = Tools::setup()?;
+    config.stage(format_args!(
+        "Building {name} with up to {} jobs in {}",
+        config.jobs,
+        out.display()
+    ));
+    let t = Tools::setup(config.progress)?;
     let resources = Resources::native(name, code)?;
     let host = resources.file("host").canonicalize()?;
     let meta: Value = serde_json::from_slice(&fs::read(gen_dir.join("metadata.json"))?)?;
@@ -352,11 +358,11 @@ pub fn build(
         .join(format!("{name}-{code}"));
     fs::create_dir_all(&base)?;
     let _guard = lock(&base.join("build.lock"))?;
-    let log = Log::new(base.join("build.log"))?;
+    let log = Log::new(base.join("build.log"), config)?;
     let shader = shaders(&host, &base, &log, &meta)?;
-    let (config, objects) = cache::prepare(&t, &log)?;
+    let (juce_config, objects) = cache::prepare(&t, &log)?;
     let mut options = vec![
-        format!("-DJUCE_DIR={}", config.display()),
+        format!("-DJUCE_DIR={}", juce_config.display()),
         format!("-DMUD_SHARED={}", objects.display()),
         format!("-DMUD_CLI={}", env::current_exe()?.display()),
         format!(
@@ -393,14 +399,17 @@ pub fn build(
         }
     }
     if !build.join("build.ninja").is_file() {
+        config.stage(format_args!("Configuring {name}"));
         log.configure(&t, &host, &build, &options)?;
     }
-    log.run(t.command()?.arg("--build").arg(&build).args([
-        "--target",
-        "MUDProduct_All",
-        "--parallel",
-        &jobs(),
-    ]))?;
+    config.stage(format_args!("Compiling {name}"));
+    log.run(
+        t.command()?
+            .arg("--build")
+            .arg(&build)
+            .args(["--target", "MUDProduct_All"]),
+    )?;
+    config.stage(format_args!("Signing and publishing {name}"));
     let _publish = export_lock(&t, out, name)?;
     sign_and_publish(&build, gen_dir, &meta, out, &log, universal, formats)
 }

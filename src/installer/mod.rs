@@ -40,7 +40,9 @@ fn setting(key: &str) -> Result<String> {
     env::var(key)
         .ok()
         .filter(|v| !v.trim().is_empty())
-        .with_context(|| format!("Set {key} for distribution signing. See mud find signing"))
+        .with_context(|| {
+            format!("Set {key} for distribution signing. See mud search --docs signing")
+        })
 }
 
 fn run_tool(cmd: &mut Command) -> Result<()> {
@@ -104,13 +106,15 @@ pub fn run(options: &Options, display: &Display) -> Result<Value> {
         &c,
         &root.join("build"),
         &vendor,
-        ext == "pkg",
-        None,
-        false,
+        desktop::Targets {
+            universal: ext == "pkg",
+            ..Default::default()
+        },
         desktop::Formats {
             clap: options.clap,
             aax: false,
         },
+        display.build_settings(None)?,
     )?;
     let files: Vec<PathBuf> = serde_json::from_value(report["products"].clone())?;
     let output = root.join(format!("installer.{ext}"));

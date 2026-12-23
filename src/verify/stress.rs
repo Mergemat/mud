@@ -110,6 +110,7 @@ pub(super) fn keys(c: &Compiled, frames: usize, rate: u32) -> Result<Vec<Audio>>
 struct Peak {
     case: StressId,
     frames: usize,
+    over_samples: usize,
     frame: usize,
     channel: &'static str,
     value: f32,
@@ -157,12 +158,14 @@ impl Stress {
             id.key()
         );
         let (mut value, mut frame, mut channel) = (0f32, 0, "left");
+        let mut over_samples = 0;
         for (i, (&l, &r)) in probe.left.iter().zip(&probe.right).enumerate() {
             ensure!(
                 l.is_finite() && r.is_finite(),
                 "non-finite output at frame {i}. Reproduce with --replay {}",
                 id.key()
             );
+            over_samples += usize::from(l.abs() > 1.) + usize::from(r.abs() > 1.);
             let (level, side) = if r.abs() > l.abs() {
                 (r.abs(), "right")
             } else {
@@ -180,6 +183,7 @@ impl Stress {
             self.highest = Some(Peak {
                 case: id,
                 frames,
+                over_samples,
                 frame,
                 channel,
                 value,
@@ -204,9 +208,10 @@ impl Stress {
         } else {
             0
         });
-        result["sidechain_active"] = json!(c.sidechain);
+        result["sidechain_active"] = json!(c.sidechains > 0);
         let output_only = performance::output_only(c)?;
         result["stress"] = json!({"case":id.key(),"rate":id.rate,"block":id.block(),"frames":p.frames,
+            "over_samples":p.over_samples,"over_full_scale":p.over_samples > 0,
             "signal":if output_only {"silence"} else {id.signal()},"layout":if id.stereo { "stereo" } else { "dual-mono" },
             "amp":if output_only {0.} else {AMPLITUDE},"seed":SEED,"frame":(p.value>0.).then_some(p.frame),
             "time_s":(p.value>0.).then_some(p.frame as f64 / id.rate as f64),

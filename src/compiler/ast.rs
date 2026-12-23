@@ -174,6 +174,7 @@ pub(super) struct Stmt {
 #[derive(Clone, Copy)]
 pub(super) enum Statement {
     State(Literal),
+    Buffer(f32),
     Let(Option<Type>),
     Mutable(Option<Type>),
     Assign,

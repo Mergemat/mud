@@ -1,4 +1,4 @@
-// Preset banks have the same JSON representation as mud sweep --presets.
+// Preset banks have the same JSON representation as mud analyze sweep --presets.
 window.MUDPresets = function MUDPresets(bank = []) {
   const entries = new Map();
   function put(name, settings) {

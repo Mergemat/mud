@@ -480,24 +480,27 @@ pub fn response(file: &Path, v: &Value, ch: &str, dest: &Path) -> Result<()> {
 }
 
 fn heat(x: f64) -> [u8; 3] {
-    const C: [[f64; 3]; 10] = [
+    // Keep quiet texture blue. Reserve the high-luminance end of the
+    // scale for strong partials. The same ramp backs all export formats.
+    const C: [[f64; 3]; 11] = [
         [3., 8., 18.],
-        [7., 19., 43.],
-        [14., 37., 74.],
-        [34., 54., 98.],
-        [80., 65., 108.],
-        [152., 64., 74.],
-        [213., 85., 39.],
-        [246., 140., 38.],
-        [255., 205., 89.],
-        [255., 252., 202.],
+        [4., 11., 23.],
+        [5., 17., 35.],
+        [9., 28., 56.],
+        [17., 46., 84.],
+        [50., 65., 87.],
+        [115., 77., 55.],
+        [192., 88., 19.],
+        [249., 129., 7.],
+        [255., 214., 48.],
+        [255., 255., 232.],
     ];
     let f = x.clamp(0., 1.) * (C.len() - 1) as f64;
     let i = (f as usize).min(C.len() - 2);
     std::array::from_fn(|j| (C[i][j] + (C[i + 1][j] - C[i][j]) * (f - i as f64)).round() as u8)
 }
 mod spectrogram;
-pub use spectrogram::spectrogram;
+pub use spectrogram::{Spectrogram, SpectrogramView};
 
 mod levels;
 pub use levels::waveform;
@@ -858,4 +861,75 @@ pub fn sweep(file: &Path, v: &Value, dest: &Path) -> Result<()> {
     );
     f.text(969., 798., "Worst 100 ms", 16, CYAN, "start");
     f.finish(dest)
+}
+
+/// Preserve the extrema of each pixel column, including isolated outliers.
+pub fn observations(file: &Path, values: &Value, duration: Option<f64>, dest: &Path) -> Result<()> {
+    let rows = values.as_object().context("missing measurement series")?;
+    ensure!((1..=16).contains(&rows.len()), "plot 1..16 reports at once");
+    let title = format!("{}  /  Measurements", label(file));
+    let mut fig = Figure::new(&title, 88 + rows.len() as u32 * 214);
+    fig.text(L, 40., &title, 23, INK, "start");
+    for (row, (key, series)) in rows.iter().enumerate() {
+        let v = array(series);
+        ensure!(!v.is_empty(), "empty series {key}");
+        let (mut lo, mut hi) = (num(&v[0]), num(&v[0]));
+        for x in v {
+            lo = lo.min(num(x));
+            hi = hi.max(num(x));
+        }
+        let pad = ((hi - lo) * 0.08).max(hi.abs() * 1e-5).max(1e-12);
+        let y = Y {
+            top: 92. + row as f64 * 214.,
+            height: 140.,
+            lo: lo - pad,
+            hi: hi + pad,
+        };
+        ensure!((y.hi - y.lo).is_finite(), "plot range overflow");
+        y.grid(&mut fig, 4);
+        if let Some(seconds) = duration {
+            fig.time(y, seconds, true);
+        }
+        fig.chart_title(y, key);
+        fig.text(
+            L + W,
+            y.top - 17.,
+            &format!("{} values    min {lo:.6}    max {hi:.6}", v.len()),
+            15,
+            MUTED,
+            "end",
+        );
+        let bins = v.len().min(W as usize);
+        let mut last = None;
+        for i in 0..bins {
+            let slice = &v[i * v.len() / bins..(i + 1) * v.len() / bins];
+            let x = L + W * i as f64 / (bins - 1).max(1) as f64;
+            let top = slice.iter().map(num).fold(f64::NEG_INFINITY, f64::max);
+            let bottom = slice.iter().map(num).fold(f64::INFINITY, f64::min);
+            if let Some((px, py)) = last {
+                fig.line(px, py, x, y.y(num(&slice[0])), CYAN);
+            }
+            if bins == 1 {
+                fig.line(x, y.y(top), L + W, y.y(top), CYAN);
+            }
+            fig.line(x, y.y(top), x, y.y(bottom), CYAN);
+            last = Some((x, y.y(num(slice.last().unwrap()))));
+        }
+        if duration.is_some() {
+            continue;
+        }
+        let ticks = (v.len() - 1).min(4);
+        for i in 0..=ticks {
+            let k = (v.len() - 1) * i / ticks.max(1);
+            fig.text(
+                L + W * k as f64 / (v.len() - 1).max(1) as f64,
+                y.bottom() + 21.,
+                &format!("#{k}"),
+                14,
+                MUTED,
+                "middle",
+            );
+        }
+    }
+    fig.finish(dest)
 }

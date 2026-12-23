@@ -119,7 +119,7 @@ pub fn comparison(a: &Audio, b: &Audio, v: &Value, m: &DifferenceMap, dest: &Pat
     fig.text(L + W + 23., delta.bottom() + 28., "Hz", 14, MUTED, "start");
     fig.text(L, 531., "B−A", 17, INK, "start");
     let map = Heatmap::new(548., 392, nyq);
-    let data = spectrogram::adaptive(&map, a.frames(), |i| {
+    let data = spectrogram::adaptive(&map, a.rate, a.frames(), |i| {
         (
             b.left[i] as f64 - a.left[i] as f64,
             b.right[i] as f64 - a.right[i] as f64,

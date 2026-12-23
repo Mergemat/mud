@@ -61,7 +61,7 @@ impl Symbol {
     pub fn kind(&self) -> (i32, i32) {
         match self.role.as_str() {
             "plugin" => (2, 9),
-            "fn" | "process" | "spectral" | "impulse" => (12, 3),
+            "fn" | "process" | "spectral" | "impulse" | "model" => (12, 3),
             "param" => (7, 10),
             "buffer" => (18, 6),
             "output" => (8, 5),
@@ -74,7 +74,7 @@ impl Symbol {
     }
     pub fn local(&self) -> bool {
         matches!(self.role.as_str(), "observe" | "arg" | "let" | "stem")
-            || (self.role == "state" && self.owner.is_some())
+            || (matches!(self.role.as_str(), "state" | "buffer") && self.owner.is_some())
     }
 }
 pub struct Doc {
@@ -137,7 +137,7 @@ impl Doc {
             }
             let next = self.token(i + 1);
             let after = self.token(i + 2);
-            if matches!(role, "include" | "script" | "view" | "model") && next.starts_with('"') {
+            if matches!(role, "include" | "script" | "view") && next.starts_with('"') {
                 let link = p
                     .parent()
                     .unwrap_or(Path::new("."))
@@ -156,6 +156,7 @@ impl Doc {
                     | "let"
                     | "observe"
                     | "impulse"
+                    | "model"
                     | "stem"
             ) || role == "spectral"
                 && word(next)
@@ -225,7 +226,7 @@ impl Doc {
             } else if role == "arg" {
                 sym.range.end = self.tokens.get(i + 2).map_or(t.end, |r| r.end);
             }
-            if role == "impulse" && after.starts_with('"') {
+            if matches!(role, "impulse" | "model") && after.starts_with('"') {
                 let link = p
                     .parent()
                     .unwrap_or(Path::new("."))

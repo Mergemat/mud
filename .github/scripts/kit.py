@@ -17,7 +17,7 @@ cli = kit / "bin" / binary
 version = subprocess.check_output([cli, "--version"], text=True).strip()
 if version != "mud " + os.environ["GITHUB_REF_NAME"].removeprefix("v"):
     sys.exit(f"Unexpected release version: {version}")
-if not (kit / "share/doc/mud/SKILL.md").is_file():
+if not (kit / "skills/mud/SKILL.md").is_file():
     sys.exit("Missing skill")
 with tempfile.TemporaryDirectory() as temp:
     home = Path(temp) / "test home"
@@ -29,8 +29,8 @@ with tempfile.TemporaryDirectory() as temp:
     current = home / ".local/share/mud/current"
     if (home / ".agents").exists() or not installed.samefile(current / "bin" / binary):
         sys.exit("Unexpected user installation layout")
-    guide = subprocess.check_output([installed, "guide", "spectral"], env=env, encoding="utf-8")
-    if guide.strip() != (current / "skills/mud/spectral.md").read_text(encoding="utf-8").strip():
+    guide = subprocess.check_output([installed, "guide"], env=env, encoding="utf-8")
+    if guide.strip() != (current / "skills/mud/references/reference.md").read_text(encoding="utf-8").strip():
         sys.exit("Installed guide does not match the CLI")
     # Keep the verification kernel out of the release archive.
     os.environ["MUD_CACHE"] = str(Path(temp) / "cache")
@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory() as temp:
     subprocess.run([cli, "check", "Sound.mud"], cwd=project, check=True)
     if platform == "macos-x64":
         # Rosetta can run the CLI, but the runner's compiler may be ARM-only.
-        audio = ["generate", "demo", "--seconds", "1"]
+        audio = ["render", "generate", "demo", "--seconds", "1"]
     else:
         audio = ["render", "Sound.mud", "--signal", "impulse"]
     subprocess.run([cli, *audio, "--out", "test.wav"], cwd=project, check=True)

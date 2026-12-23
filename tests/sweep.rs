@@ -1,7 +1,9 @@
 //! Exercise the native offline batch path with and without helper threads.
 //! A one-condition sweep is the serial reference on every machine.
+mod common;
+use common::full_call as call;
 use serde_json::{Value, json};
-use std::{fs, path::Path, process::Command};
+use std::{fs, process::Command};
 
 const PROCESSOR: &str = r#"plugin Memory "WMem" {
     oversample 2;
@@ -17,25 +19,6 @@ const PROCESSOR: &str = r#"plugin Memory "WMem" {
     }
 }"#;
 
-fn call(dir: &Path, args: &[&str], success: bool) -> Value {
-    let out = Command::new(env!("CARGO_BIN_EXE_mud"))
-        .current_dir(dir)
-        .args(["--full", "--json"])
-        .args(args)
-        .output()
-        .unwrap();
-    assert_eq!(
-        out.status.success(),
-        success,
-        "{args:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let report: Value =
-        serde_json::from_slice(if success { &out.stdout } else { &out.stderr }).unwrap();
-    assert_eq!(report["ok"], success);
-    report
-}
-
 #[test]
 fn parallel_rows_and_clips_match_fresh_serial_instances() {
     let tmp = tempfile::tempdir().unwrap();
@@ -46,6 +29,7 @@ fn parallel_rows_and_clips_match_fresh_serial_instances() {
         call(
             dir,
             &[
+                "render",
                 "generate",
                 signal,
                 "--seconds",
@@ -69,6 +53,7 @@ fn parallel_rows_and_clips_match_fresh_serial_instances() {
     ];
     fs::write(dir.join("bank.json"), serde_json::to_vec(&presets).unwrap()).unwrap();
     let common = [
+        "analyze",
         "sweep",
         "Memory.mud",
         "--bpm",
@@ -143,6 +128,7 @@ fn later_source_errors_do_not_publish_a_partial_bank() {
     fs::write(dir.join("Memory.mud"), PROCESSOR).unwrap();
     fs::create_dir(dir.join("out")).unwrap();
     let args = [
+        "analyze",
         "sweep",
         "Memory.mud",
         "--signal",
@@ -191,6 +177,7 @@ fn worst_fold_retains_the_window_and_preset_even_if_it_falls_outside_the_table()
     rows.push(json!({"name":"Second null","set":{"flip":1}}));
     fs::write(d.join("fold.json"), serde_json::to_vec(&rows).unwrap()).unwrap();
     let args = [
+        "analyze",
         "sweep",
         "Fold.mud",
         "--signal",
@@ -260,6 +247,7 @@ fn worst_fold_retains_the_window_and_preset_even_if_it_falls_outside_the_table()
     let no_loss = call(
         d,
         &[
+            "analyze",
             "sweep",
             "Fold.mud",
             "--vary",

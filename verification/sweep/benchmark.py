@@ -88,7 +88,7 @@ def check_controls(cwd, programs, effect):
                                          "--bpm", "110", "--at", "0.13:@bpm=92", "--block", "73",
                                          "--at", "0.07:mix=0.5", "--out", "automated.wav"])
         render = json.loads(data)
-        response, _ = invoke(cwd, executable, ["response", effect, "--hz", "80,450,1000,9600"])
+        response, _ = invoke(cwd, executable, ["analyze", "response", effect, "--hz", "80,450,1000,9600"])
         results.append((render["metrics"], (cwd / "automated.wav").read_bytes(), response))
         (cwd / "automated.wav").unlink()
     assert results[0] == results[1], "automated render or impulse response differs"
@@ -100,21 +100,11 @@ def run(cwd, programs, args):
     for name, signal, rate, seconds in [
         ("a", "noise", "44100", "0.73"), ("b", "sine", "96000", "0.57")
     ]:
-        invoke(cwd, programs[0], ["generate", signal, "--seconds", seconds, "--rate", rate,
+        invoke(cwd, programs[0], ["render", "generate", signal, "--seconds", seconds, "--rate", rate,
                                   "--out", name + ".wav"])
     jobs = {}
-    if args.gnaw:
-        effect = ROOT / "dist/AgentTrials/p/Gnaw.mud"
-        shutil.copyfile(ROOT / "out/meter/demo.wav", cwd / "demo.wav")
-        shutil.copyfile(ROOT / "out/meter/gnaw.presets.json", cwd / "bank.json")
-        bank = [effect, "--presets", "bank.json"]
-        jobs.update(gnaw=bank + ["--input", "demo.wav"],
-                    gnaw_clips=bank + ["--input", "demo.wav", "--clips", "pairs"],
-                    gnaw_mixed=bank + ["--input", "a.wav", "--input", "b.wav", "--tail", ".07",
-                                       "--block", "73", "--bpm", "139.25", "--clips", "pairs"])
-    else:
-        effect = bandcut
-        invoke(cwd, programs[0], ["generate", "demo", "--seconds", "10", "--out", "demo.wav"])
+    effect = bandcut
+    invoke(cwd, programs[0], ["render", "generate", "demo", "--seconds", "10", "--out", "demo.wav"])
     jobs.update(
         trim=[trim, "--input", "demo.wav", "--vary", "trim=-24,-18,-12,-9,-6,-3,0,1,2,3,4,5"],
         bandcut_mixed=[bandcut, "--input", "a.wav", "--input", "b.wav", "--vary", "depth=0,6,12,18",
@@ -124,7 +114,7 @@ def run(cwd, programs, args):
         tiny=[trim, "--signal", "sine", "--seconds", ".005", "--vary", "trim=-3,3"],
     )
     check_controls(cwd, programs, effect)
-    return {name: compare(cwd, programs, ["sweep", *job], max(25, args.rounds) if name == "tiny" else args.rounds)
+    return {name: compare(cwd, programs, ["analyze", "sweep", *job], max(25, args.rounds) if name == "tiny" else args.rounds)
             for name, job in jobs.items()}
 
 
@@ -133,7 +123,6 @@ def main():
     parser.add_argument("--baseline", default="mud")
     parser.add_argument("--mud", required=True)
     parser.add_argument("--rounds", default=5, type=int)
-    parser.add_argument("--gnaw", action="store_true", help="Include the local 12-preset AgentTrials session.")
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("--rounds must be positive")

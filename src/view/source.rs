@@ -99,18 +99,25 @@ impl<'a> Cursor<'a> {
         }
     }
 
-    pub fn error(&self, message: impl ToString) -> anyhow::Error {
+    pub fn relocate(&self, err: &mut Diagnostic) {
         let prefix = &self.source[..self.pos];
-        Diagnostic {
+        err.file = self.path.display().to_string();
+        err.line = prefix.bytes().filter(|&c| c == b'\n').count() + 1;
+        err.column = prefix.rsplit('\n').next().unwrap().chars().count() + 1;
+    }
+
+    pub fn error(&self, message: impl ToString) -> anyhow::Error {
+        let mut err = Diagnostic {
             code: "VIEW".into(),
-            file: self.path.display().to_string(),
-            line: prefix.bytes().filter(|&c| c == b'\n').count() + 1,
+            file: String::new(),
+            line: 1,
             end_column: None,
             advice: None,
-            column: prefix.rsplit('\n').next().unwrap().chars().count() + 1,
+            column: 1,
             message: message.to_string(),
-        }
-        .into()
+        };
+        self.relocate(&mut err);
+        err.into()
     }
 
     pub fn rest(&self) -> &'a str {

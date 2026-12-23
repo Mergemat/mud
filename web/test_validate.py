@@ -10,11 +10,9 @@ import sys
 import tempfile
 import unittest
 
-from sdk import CACHE
-
-
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
+CACHE = (ROOT / ".tools" / "web").resolve()
 MUD = ROOT / "target/release/mud"
 
 
@@ -43,8 +41,8 @@ class Validation(unittest.TestCase):
                        TMPDIR=tmp.name, NODE_COMPILE_CACHE=str(cls.work / "node-cache"))
         # The embedded listening loop is deliberately unrelated to the validator probe.
         cls.dry, cls.loop = cls.work / "dry.wav", cls.work / "loop.wav"
-        cls.cli("generate", "demo", "--seconds", "0.5", "--amp", "0.4", "--out", cls.dry)
-        cls.cli("generate", "sine", "--rate", "44100", "--seconds", "0.1", "--out", cls.loop)
+        cls.cli("render", "generate", "demo", "--seconds", "0.5", "--amp", "0.4", "--out", cls.dry)
+        cls.cli("render", "generate", "sine", "--rate", "44100", "--seconds", "0.1", "--out", cls.loop)
         cls.bandcut = cls.build("BandCut")
         cls.pulse = cls.build("Pulse", "--bpm", "96")
         cls.ember = cls.build("Ember")

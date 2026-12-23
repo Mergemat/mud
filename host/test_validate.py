@@ -68,10 +68,6 @@ class ValidateTests(unittest.TestCase):
     def cli(self, *args, **kwargs):
         return self.invoke(MUD, *args, "--json", "--full", **kwargs)
 
-    def direct(self, *extra, metadata=None, failure=None):
-        return self.invoke(sys.executable, "-B", ROOT / "host/check.py", "--metadata", metadata or self.meta,
-                           "--out", self.out, *extra, failure=failure)
-
     def source(self, body):
         self.file.write_text('plugin _Silent "Wqz0" {\n' + body + '\nview "Face.html";\n}\n')
         self.face.write_text("<!doctype html><head></head><body>First view</body>")
@@ -155,8 +151,6 @@ process { output = tanh(input * 8); }
         self.verified(0, 0)
         self.assertFalse(self.verified(0, 0, embedded=True)["compiled_probe"])
         self.verified(0, 0, editor=True, embedded=True)
-        report = self.direct()
-        self.assertTrue(report["ok"] and not report["reference"])
         for suffix in ("vst3", "component", "app"):
             receipt = self.out / f"_Silent.{suffix}/Contents/Resources/MUD.json"
             payload = receipt.read_text()
@@ -207,14 +201,6 @@ process { output = tanh(input * 8); }
         self.cli("emit", self.file, "--out", self.generated)
         self.cli("build", self.file, "--out", self.out)
         self.verified(72, 1, editor=True, embedded=True)
-        # A correct default render is not evidence that editor automation
-        # reached the processor. Supply it as the wrong automated reference.
-        dry, default = self.work / "dry.wav", self.work / "default.wav"
-        self.cli("generate", "demo", "--seconds", "0.5", "--rate", "48000", "--out", dry)
-        self.cli("render", self.file, "--input", dry, "--bpm", "120", "--out", default)
-        self.direct("--editor-reference", default, failure="requires")
-        self.direct("--input", dry, "--reference", default, "--editor-reference", default,
-                    failure="PCM mismatch")
 
         # Repackage a view whose public spectrum is wrong at 18 kHz. Its DSP
         # still passes, so the failed bin must come from the loaded web view.
@@ -235,27 +221,12 @@ process { output = tanh(input * 8); }
 
     def test_fault_injection(self):
         self.build(SILENT)
-        dry = self.work / "dry.wav"
-        self.cli("generate", "demo", "--seconds", "0.5", "--rate", "48000", "--out", dry)
-        self.direct("--input", dry, failure="together")
-        self.direct("--input", dry, "--reference", dry, failure="PCM mismatch")
-        wrong = self.work / "different.json"
-        meta = json.loads(self.meta.read_text())
-        for changes, message in ((dict(code="Wxxx"), "code"),
-                                 (dict(latency_samples=256), "latency"),
-                                 (dict(latency_samples=135248), "Invalid MUD parameters or latency"),
-                                 (dict(editor_hash="a" * 64), "stale"),
-                                 (dict(params=[dict(id="gain", min=0, max=1, default=0.5)]), "parameter")):
-            with self.subTest(expected=message):
-                wrong.write_text(json.dumps(dict(meta, **changes)))
-                self.direct(metadata=wrong, failure=message)
-
         # Touch only a disposable fixture. The signed resource seal must reject it.
         receipt = self.out / "_Silent.component/Contents/Resources/MUD.json"
         original = receipt.read_bytes()
         try:
             receipt.write_bytes(original + b" ")
-            self.direct(failure="signature")
+            self.cli("validate", self.file, "--out", self.out, failure="signature")
         finally:
             receipt.write_bytes(original)
         self.verified(0, 0)

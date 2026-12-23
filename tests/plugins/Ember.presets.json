@@ -1,6 +1,0 @@
-[
-  {"name":"Dry", "set":{"mix":0,"trim":0}},
-  {"name":"Velvet", "set":{"drive":5,"bias":0.12,"mix":0.65,"trim":-1.25}},
-  {"name":"Tilt", "set":{"drive":13,"bias":0.45,"mix":0.75,"trim":-2.8}},
-  {"name":"Crush", "set":{"drive":27,"bias":-0.38,"mix":1,"trim":-4}}
-]

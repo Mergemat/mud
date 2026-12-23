@@ -27,12 +27,18 @@ impl Entry {
         self.contexts.contains(&context)
     }
     pub fn callable(&self) -> bool {
-        self.signature.contains('(')
+        self.family != "operator" && self.signature.contains('(')
     }
     pub fn bin_only(&self) -> bool {
         self.available("spectral") && !self.available("process") && !self.available("plugin")
     }
     pub fn execution(&self) -> &'static str {
+        if self.name == "|>" {
+            return "Same calls and evaluation order as nested functions. See mud search --docs Pipes.";
+        }
+        if self.available("measure") {
+            return "Offline only. Run a measure block with mud analyze Checks.mud. See mud search --docs \"Measurement plans\".";
+        }
         match self.name {
             "spectral" => {
                 "Each call owns a stereo FFT and history. Reuse a let for multiple consumers. Inspect the selected hop and latency with mud explain."
@@ -96,7 +102,9 @@ fn parse(line: &'static str) -> Entry {
         .try_into()
         .expect("language.tsv columns");
     let mut parameters = Vec::new();
-    let result = if let Some((_, args)) = signature.split_once('(') {
+    let result = if family == "operator" {
+        None
+    } else if let Some((_, args)) = signature.split_once('(') {
         let (args, suffix) = args.split_once(')').expect("closed signature");
         let mut optional = false;
         for arg in args.split(',') {
@@ -114,6 +122,9 @@ fn parse(line: &'static str) -> Entry {
                 });
             }
             optional |= arg.contains('[');
+            if arg.ends_with(']') {
+                optional = false;
+            }
         }
         suffix.strip_prefix(" -> ")
     } else {
@@ -131,17 +142,19 @@ fn parse(line: &'static str) -> Entry {
     }
 }
 
-pub static ENTRIES: LazyLock<BTreeMap<&str, Entry>> = LazyLock::new(|| {
+pub static ENTRIES: LazyLock<BTreeMap<&str, Entry>> =
+    LazyLock::new(|| table(include_str!("language.tsv")));
+pub static MEASUREMENTS: LazyLock<BTreeMap<&str, Entry>> =
+    LazyLock::new(|| table(include_str!("measurement.tsv")));
+
+fn table(source: &'static str) -> BTreeMap<&'static str, Entry> {
     let mut map = BTreeMap::new();
-    for line in include_str!("language.tsv")
-        .lines()
-        .filter(|l| !l.starts_with('#'))
-    {
+    for line in source.lines().filter(|l| !l.starts_with('#')) {
         let e = parse(line);
         assert!(map.insert(e.name, e).is_none(), "duplicate language entry");
     }
     map
-});
+}
 
 pub fn lookup(name: &str) -> Option<&'static Entry> {
     ENTRIES.get(name)

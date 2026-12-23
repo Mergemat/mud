@@ -100,12 +100,11 @@ impl Settings {
 pub struct Probe {
     file: PathBuf,
     /// Comma-separated frequencies. Without this flag use five reference tones
-    #[arg(long, visible_alias = "freq", value_delimiter = ',')]
+    #[arg(long, value_delimiter = ',')]
     hz: Vec<f64>,
     /// Peak dBFS per tone, comma-separated
     #[arg(
         long,
-        visible_alias = "levels",
         value_delimiter = ',',
         allow_hyphen_values = true,
         default_value = "-12"
@@ -129,15 +128,12 @@ pub struct Probe {
     #[command(flatten)]
     settings: Settings,
     /// Write a gain versus frequency figure
-    #[arg(long, visible_alias = "image")]
+    #[arg(long)]
     plot: Option<PathBuf>,
 }
 
 fn phase(angle: f64) -> f64 {
     (angle.to_degrees() + 180.).rem_euclid(360.) - 180.
-}
-fn db(value: f64) -> Option<f64> {
-    (value > 0. && value.is_finite()).then(|| 20. * value.log10())
 }
 fn stimulus(tones: &[f64], amp: f64, frames: usize, rate: u32) -> Audio {
     use std::f64::consts::{PI, TAU};
@@ -243,7 +239,7 @@ fn measure_window(
         let (a, b) = dry[idx];
         let measure = |(x, y): (f64, f64)| {
             let audible = x > peak * 1e-10 && x > 1e-14;
-            json!({"amplitude":x,"dbfs":db(x),"gain_db":if audible {db(x/a)}else{None},"phase_deg":audible.then(||phase(y-b))})
+            json!({"amplitude":x,"dbfs":lab::db(x),"gain_db":if audible {lab::db(x/a)}else{None},"phase_deg":audible.then(||phase(y-b))})
         };
         row["hz"] = json!(h);
         row["left"] = measure(l[idx]);
@@ -433,7 +429,7 @@ pub struct Sweep {
     #[command(flatten)]
     settings: Settings,
     /// Compare loudness, peak and stereo metrics in setting order
-    #[arg(long, visible_alias = "image")]
+    #[arg(long)]
     plot: Option<PathBuf>,
 }
 
@@ -950,7 +946,7 @@ pub fn probe_text(v: &Value) -> String {
     }
     out
 }
-pub(crate) fn worst_mono_text(v: &Value) -> Option<String> {
+fn worst_mono_text(v: &Value) -> Option<String> {
     let loss = if v["mono_null"] == true {
         "null".to_owned()
     } else if v["loss_db"].as_f64()? >= 0.01 {

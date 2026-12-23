@@ -14,23 +14,45 @@ struct Peak {
     power: f64,
 }
 
-pub(super) fn draw(fig: &mut Figure, rate: f64, signal: &[f32], right: Option<&[f32]>) -> Value {
+pub(super) fn draw(
+    fig: Option<&mut Figure>,
+    rate: f64,
+    signal: &[f32],
+    right: Option<&[f32]>,
+) -> Value {
     let mut peaks = vec![Peak::default(); WIDTH];
     measure(signal, false, &mut peaks);
     if let Some(r) = right {
         measure(r, true, &mut peaks);
     }
+    let strongest =
+        peaks.iter().copied().fold(
+            Peak::default(),
+            |a, b| if b.ratio > a.ratio { b } else { a },
+        );
+    if let Some(fig) = fig {
+        strip(fig, &peaks);
+    }
+    if strongest.ratio <= 1. {
+        return Value::Null;
+    }
+    json!({
+        "frame":strongest.frame, "time_s":strongest.frame as f64 / rate,
+        "contrast_db":10. * strongest.ratio.log10(),
+        "marked":10. * strongest.ratio.log10() >= MARK_DB,
+        "level_dbfs":10. * strongest.power.log10(),
+        "channel":if right.is_none() {"selected"} else if strongest.second {"right"} else {"left"}
+    })
+}
+
+fn strip(fig: &mut Figure, peaks: &[Peak]) {
     // Keep the original time and frequency grid. Quiet edges stay below
     // the orange ticks, which remain visible in a downscaled overview.
     fig.text(L - 12., 17., "Edges", 14, MUTED, "end");
     fig.line(L, 22., L + W, 22., GRID);
     let mut path = String::new();
     let mut marks = String::new();
-    let mut strongest = Peak::default();
     for (i, peak) in peaks.iter().enumerate() {
-        if peak.ratio > strongest.ratio {
-            strongest = *peak;
-        }
         let db = 10. * peak.ratio.log10();
         if db <= 6. {
             continue;
@@ -45,16 +67,6 @@ pub(super) fn draw(fig: &mut Figure, rate: f64, signal: &[f32], right: Option<&[
         fig.0,
         r#"<path d="{path}" stroke="{CYAN}" stroke-width=".5"/><path d="{marks}" stroke="{ORANGE}" stroke-width="2"/>"#
     );
-    if strongest.ratio <= 1. {
-        return Value::Null;
-    }
-    json!({
-        "frame":strongest.frame, "time_s":strongest.frame as f64 / rate,
-        "contrast_db":10. * strongest.ratio.log10(),
-        "marked":10. * strongest.ratio.log10() >= MARK_DB,
-        "level_dbfs":10. * strongest.power.log10(),
-        "channel":if right.is_none() {"selected"} else if strongest.second {"right"} else {"left"}
-    })
 }
 
 fn measure(signal: &[f32], second: bool, peaks: &mut [Peak]) {

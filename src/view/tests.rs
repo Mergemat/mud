@@ -126,6 +126,7 @@ fn rejects_invalid_nodes_at_the_use_site() {
         (r#"<Path width={10} height={10} d="M1 L2 3"/>"#, "Path"),
         (r#"<Path d="M0 12 H96"/>"#, "width and height"),
         (r#"<Path width={96} height={24} d="M0 12 H96"/>"#, "L x y"),
+        (r#"<Text width={40} height={10}/>"#, "between the tags"),
         (
             r#"<Text width={40} height={10} className="absent">音量</Text>"#,
             "absent",
@@ -402,6 +403,37 @@ fn metal_sources_are_bounded_utf8_and_stay_in_the_view_directory() {
 }
 
 #[test]
+fn canvas_remainder_uses_multiplicative_precedence_on_both_backends() {
+    let scene = view(
+        r#"
+        function draw(c: Canvas2D) {
+            for (let i=0; i<21; i++) {
+                let x = 1 + i*2 % 5;
+                x %= -2.5;
+                if (i%5==0) { c.fillRect(i,x,1,4); }
+            }
+        }
+        export default function View(){return <Panel width={80} height={60}>
+            <Canvas width={80} height={60} onDraw={draw}/>
+        </Panel>}
+    "#,
+        "",
+    )
+    .unwrap();
+    let native = scene["cpp"].as_str().unwrap();
+    let js = scene["js"].as_str().unwrap();
+    assert!(
+        native.contains("1.0+std::fmod(double((v_i*2.0)),double(5.0))"),
+        "{native}"
+    );
+    assert!(native.contains("std::fmod(double(v_i),double(5.0))==0.0"));
+    assert!(native.contains("std::fmod(double(dst),double((-2.5)))"));
+    assert!(js.contains("1.0+((v_i*2.0)%5.0)"));
+    assert!(js.contains("(v_i%5.0)==0.0"));
+    assert!(js.contains("v_x%=(-2.5)"));
+}
+
+#[test]
 fn compiled_canvas_separates_input_update_and_paint() {
     let source = r#"
         let angle=1;
@@ -434,6 +466,17 @@ fn compiled_canvas_separates_input_update_and_paint() {
             .unwrap()
             .contains("new Float32Array(16)")
     );
+    let rounded = view(
+        &source
+            .replace("i=0", "i=1")
+            .replace("Math.sin", "Math.round"),
+        "",
+    )
+    .unwrap();
+    for (key, op) in [("cpp", "std::modf"), ("js", "Math.round")] {
+        let code = rounded[key].as_str().unwrap();
+        assert!(code.contains("v_i=1;v_i<16") && code.contains(op), "{code}");
+    }
     for (a, b) in [
         ("onDraw={draw}", "onDraw={edit}"),
         ("onFrame={update}", "onFrame={draw}"),
@@ -446,6 +489,9 @@ fn compiled_canvas_separates_input_update_and_paint() {
         ("angle+=c.dt;", "while(true) {}"),
         ("Float32Array(16)", "Float32Array(9999999)"),
         ("i<16", "i<1000000"),
+        ("i=0", "i=-1"),
+        ("i=0", "i=0.5"),
+        ("i=0", "i=16"),
         ("i<16", "i<c.width"),
         ("points[i]", "i"),
         ("Math.sin", "Math.unknown"),

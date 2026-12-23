@@ -19,7 +19,7 @@ pub fn check(c: &Compiled) -> Result<bool> {
     for shader in shaders {
         ensure!(
             shader["spirv"].is_string(),
-            "portable builds need .wgsl shaders, see mud find shader"
+            "portable builds need .wgsl shaders, see mud search --docs shader"
         );
         vulkan = true;
     }
@@ -67,8 +67,15 @@ pub fn build(
     vendor: &str,
     cross: Option<(crate::desktop::Target, &Path)>,
     formats: crate::desktop::Formats,
+    config: crate::toolchain::Build,
 ) -> Result<Value> {
     check(c)?;
+    config.stage(format_args!(
+        "Building {} with up to {} jobs in {}",
+        c.name,
+        config.jobs,
+        out.display()
+    ));
     fs::create_dir_all(out)?;
     let base = std::path::absolute(out)?;
     let folder = base.join(match cross {
@@ -109,7 +116,7 @@ pub fn build(
         None => folder.join("build"),
     };
     let tools = if cfg!(target_os = "macos") {
-        Some(crate::toolchain::Tools::setup()?)
+        Some(crate::toolchain::Tools::setup(config.progress)?)
     } else {
         None
     };
@@ -118,6 +125,7 @@ pub fn build(
         None => Ok(Command::new("cmake")),
     };
     let mut cmd = cmake()?;
+    config.configure(&mut cmd);
     if let Some((target, file)) = cross {
         cmd.args(["-G", "Ninja"])
             .arg("--toolchain")
@@ -133,11 +141,13 @@ pub fn build(
         .arg("-DMUD_PORTABLE_TESTS=ON")
         .arg(format!(
             "-DMUD_JUCE={}",
-            crate::toolchain::juce()?.display()
+            crate::toolchain::juce(config.progress)?.display()
         ));
+    config.stage(format_args!("Configuring {}", c.name));
     product::command_output(&mut cmd)
-        .context("install CMake and JUCE 8 or set MUD_JUCE to its source checkout")?;
+        .context("install CMake and JUCE 8 or set MUD_JUCE_DIR to its source checkout")?;
     let mut compile = cmake()?;
+    config.configure(&mut compile);
     compile.arg("--build").arg(&build).args([
         "--config",
         "Release",
@@ -148,6 +158,7 @@ pub fn build(
     for (_, kind) in formats.extra() {
         compile.arg(format!("MUDProduct_{kind}"));
     }
+    config.stage(format_args!("Compiling {}", c.name));
     product::command_output(&mut compile)?;
     let windows = cross.map_or(cfg!(windows), |(target, _)| {
         target == crate::desktop::Target::WindowsX64
@@ -178,7 +189,13 @@ fn fingerprint(src: &Path, files: &[std::path::PathBuf; 2]) -> Result<Value> {
     }))
 }
 
-pub fn validate(c: &Compiled, out: &Path, vendor: &str, editor: bool) -> Result<Value> {
+pub fn validate(
+    c: &Compiled,
+    out: &Path,
+    vendor: &str,
+    editor: bool,
+    config: crate::toolchain::Build,
+) -> Result<Value> {
     let folder = std::path::absolute(out)?.join(format!("{}-portable", c.name));
     let guard = fs::File::open(folder.join(".mud-build-v1")).context("Run mud build first")?;
     guard.lock()?;
@@ -195,9 +212,14 @@ pub fn validate(c: &Compiled, out: &Path, vendor: &str, editor: bool) -> Result<
             && crate::toolchain::tree(&folder.join("src"))? == expected["sources"],
         "Products or source changed. Run mud build again."
     );
+    config.stage(format_args!(
+        "Preparing validation host with up to {} jobs",
+        config.jobs
+    ));
+    let mut cmd = Command::new("cmake");
+    config.configure(&mut cmd);
     product::command_output(
-        Command::new("cmake")
-            .arg("--build")
+        cmd.arg("--build")
             .arg(&build)
             .args(["--config", "Release", "--target", "MUDSmoke"]),
     )?;
@@ -208,6 +230,7 @@ pub fn validate(c: &Compiled, out: &Path, vendor: &str, editor: bool) -> Result<
     let host = build
         .join("validation")
         .join(format!("MUDSmoke{}", std::env::consts::EXE_SUFFIX));
+    config.stage(format_args!("Validating {} VST3", c.name));
     let result = crate::package::request(
         Command::new(host)
             .arg(&files[0])

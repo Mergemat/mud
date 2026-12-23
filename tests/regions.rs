@@ -6,7 +6,7 @@ use std::process::{Command, Output};
 fn run(dir: &Path, windows: &str, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_mud"))
         .current_dir(dir)
-        .args(["compare", "a.wav", "b.wav", "--window", windows])
+        .args(["analyze", "compare", "a.wav", "b.wav", "--window", windows])
         .args(args)
         .output()
         .unwrap()
@@ -219,8 +219,8 @@ fn cropped_focus_keeps_the_source_fft_grid_and_reads_only_its_context() {
         Command::new(env!("CARGO_BIN_EXE_mud"))
             .current_dir(d)
             .args([
-                "focus", "clip.wav", "--fft", "1024", "--low", "900", "--high", "7800", "--out",
-                "out.wav", "--json", "--full",
+                "render", "focus", "clip.wav", "--fft", "1024", "--low", "900", "--high", "7800",
+                "--out", "out.wav", "--json", "--full",
             ])
             .args(extra)
             .output()

@@ -4,9 +4,18 @@ fn snippet(item: &mut Value, text: &str) {
     item["insertText"] = json!(text);
     item["insertTextFormat"] = json!(2);
 }
-fn pattern(pattern: &str, text: &str) -> bool {
-    Regex::new(pattern).unwrap().is_match(text)
-}
+
+static RE_TYPES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r":\s*\w*$").unwrap());
+static RE_BUFFER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b(read|write)\s*\(\s*\w*$").unwrap());
+static RE_OVERSAMPLE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^oversample\s+[0-9]*$").unwrap());
+static RE_OVERLAP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\boverlap\s+\w*$").unwrap());
+static RE_OFFLINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\boffline\s+\w*$").unwrap());
+static RE_SPECTRAL_SIZE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^spectral\s+(?:[a-zA-Z_]\w*\s+)?[0-9]*$").unwrap());
+static RE_SPECTRAL_OPT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^spectral\s+(?:[a-zA-Z_]\w*\s+)?(\d{2,4})\s+([A-Za-z_]*)$").unwrap());
 
 impl Project {
     pub fn complete(&self, d: &Doc, at: usize, snippets: bool) -> Value {
@@ -16,6 +25,12 @@ impl Project {
                 .is_some_and(|i| d.token(i).starts_with("//") || d.token(i).starts_with('"'))
         {
             return json!([]);
+        }
+        if crate::measure::source_is_plan(&d.text) {
+            return Value::Array(language::MEASUREMENTS.values().map(|entry|{
+                json!({"label":entry.name,"detail":entry.signature,"documentation":entry.description,
+                "kind":if entry.callable(){3}else{14}})
+            }).collect());
         }
         let prefix = &d.text[..at];
         let line = prefix
@@ -34,9 +49,9 @@ impl Project {
         let helper = pure
             && (self.spectral() || current.is_some_and(|s| self.bin_helpers.contains(d.name(s))));
         let inside = scope.is_some();
-        let types = pattern(r":\s*\w*$", line);
+        let types = RE_TYPES.is_match(line);
         let param = types && line.starts_with("param ");
-        let buffer = pattern(r"\b(read|write)\s*\(\s*\w*$", line);
+        let buffer = RE_BUFFER.is_match(line);
         let has = |role: &str| self.items().any(|(_, s)| s.role == role);
         let global = |name: &str| {
             self.items()
@@ -45,19 +60,19 @@ impl Project {
         let os = has("oversample");
         let process = has("process");
         let bins = self.spectral();
-        if !inside && pattern(r"^oversample\s+[0-9]*$", line) {
+        if !inside && RE_OVERSAMPLE.is_match(line) {
             let end = if tail.starts_with(';') { "" } else { ";" };
             return Value::Array([1,2,4,8,16,32].map(|n|json!({"label":n.to_string(),"kind":12,"insertText":format!("{n}{end}"),"detail":format!("Process at {n}× the host rate")})).to_vec());
         }
         if spectral {
-            if pattern(r"\boverlap\s+\w*$", line) {
+            if RE_OVERLAP.is_match(line) {
                 return Value::Array(
                     [4, 8, 16]
                         .map(|n| json!({"label":n.to_string(),"kind":12}))
                         .to_vec(),
                 );
             }
-            if pattern(r"\boffline\s+\w*$", line) {
+            if RE_OFFLINE.is_match(line) {
                 return Value::Array(
                     self.items()
                         .filter(|(_, s)| s.role == "param" && s.header.contains("Choice"))
@@ -65,14 +80,10 @@ impl Project {
                         .collect(),
                 );
             }
-            if pattern(r"^spectral\s+(?:[a-zA-Z_]\w*\s+)?[0-9]*$", line) {
+            if RE_SPECTRAL_SIZE.is_match(line) {
                 return Value::Array([64,128,256,512,1024,2048,4096,8192].map(|n|json!({"label":n.to_string(),"kind":12,"sortText":format!("{n:04}"),"detail":format!("{} bins, {} samples per hop, {} samples of latency for resynthesis, zero for bellGain",n/2+1,n/4,n/2)})).to_vec());
             }
-            if let Some(c) =
-                Regex::new(r"^spectral\s+(?:[a-zA-Z_]\w*\s+)?(\d{2,4})\s+([A-Za-z_]*)$")
-                    .unwrap()
-                    .captures(line)
-            {
+            if let Some(c) = RE_SPECTRAL_OPT.captures(line) {
                 let n = c[1].parse::<usize>().unwrap();
                 let mut picks = vec![];
                 if "spread".starts_with(&c[2]) {
@@ -113,6 +124,7 @@ impl Project {
             for entry in language::ENTRIES.values() {
                 let k = entry.name;
                 let kind = match entry.family {
+                    "operator" => continue,
                     "type" => 7,
                     "keyword" => 14,
                     "output" => 5,
@@ -129,7 +141,6 @@ impl Project {
                 if k == "mut" && line.trim() != "let"
                     || k == "state" && spectral && d.name(current.unwrap()) == "spectral"
                     || k == "oversample" && os
-                    || k == "spectral" && process
                     || bins && !inside && matches!(k, "process" | "buffer")
                     || matches!(
                         k,
@@ -165,7 +176,7 @@ impl Project {
                     }
                 } else if !matches!(
                     role,
-                    "fn" | "param" | "state" | "buffer" | "spectral" | "impulse"
+                    "fn" | "param" | "state" | "buffer" | "spectral" | "impulse" | "model"
                 ) || pure && (role != "fn" || current.is_some_and(|x| std::ptr::eq(x, s)))
                 {
                     continue;
@@ -176,7 +187,7 @@ impl Project {
                         && role == "fn"
                         && self.bin_helpers.contains(doc.name(s))
                     || spectral && !bins && !s.local() && role == "state"
-                    || spectral && matches!(role, "buffer" | "spectral" | "impulse")
+                    || spectral && matches!(role, "buffer" | "spectral" | "impulse" | "model")
                     || role == "spectral" && doc.name(s) == "spectral"
                 {
                     continue;

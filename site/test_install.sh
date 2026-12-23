@@ -30,12 +30,16 @@ cd "$tmp"
     unset MUD_PREFIX MUD_CACHE MUD_TOOLS_DIR
     export HOME="$tmp/empty home"
     mkdir "$HOME"
-    sh "$site/install.sh"
+    sh "$site/install.sh" > install.log
+    grep -Fx "Bundled MUD skill at $HOME/.local/share/mud/current/skills/mud" install.log
+    grep -F "Copy or symlink" install.log | grep -F "run mud guide"
     sh "$site/install.sh"
     test -L "$HOME/.local/bin/mud"
     test ! -e "$HOME/.agents"
+    test ! -e "$HOME/.config/opencode"
+    test ! -e "$HOME/.claude"
     cmp "$HOME/.local/share/mud/current/skills/mud/SKILL.md" "$root/skills/mud/SKILL.md"
-    "$HOME/.local/bin/mud" guide spectral "Callback timing" | grep -q 'workload'
+    "$HOME/.local/bin/mud" search --docs "Callback timing" | grep -q 'workload'
     "$HOME/.local/bin/mud" describe bench --full | grep -q 'deadline_misses'
 )
 sh "$site/install.sh"
@@ -52,16 +56,16 @@ mud init Glow
 cd Glow
 test ! -e AGENTS.md
 test ! -e .agents
-cmp "$MUD_PREFIX/share/doc/mud/SKILL.md" "$root/skills/mud/SKILL.md"
+cmp "$MUD_PREFIX/skills/mud/SKILL.md" "$root/skills/mud/SKILL.md"
 for page in "$site"/*.md; do test ! -e "$page"; done
 mud check Sound.mud
-mud find reverb | grep -q 'mud decay'
+mud search reverb | grep -q 'mud analyze decay'
 mud render Sound.mud --signal impulse --seconds 1 --out room.wav
-mud decay room.wav --rt60 --fields rt60.left.frame,rt60.right.frame >/dev/null
+mud analyze decay room.wav --rt60 --fields rt60.left.frame,rt60.right.frame >/dev/null
 test ! -e "$site/docs.html"
 sed '/^    process/,$d' Sound.mud > edited.mud
 echo '    oversample 4;' >> edited.mud
-awk '/^```mud$/ {block=1; next} /^```$/ && block {exit} block' "$MUD_PREFIX/share/doc/mud/start.md" >> edited.mud
+awk '/^```mud$/ {block=1; next} /^```$/ && block {exit} block' "$MUD_PREFIX/skills/mud/references/start.md" >> edited.mud
 echo '}' >> edited.mud
 mv edited.mud Sound.mud
 if test "${MUD_TEST_NATIVE:-0}" = 1; then
@@ -69,7 +73,7 @@ if test "${MUD_TEST_NATIVE:-0}" = 1; then
     mud validate Sound.mud --editor
 fi
 mud test Sound.mud
-mud audition Sound.mud --out out/first
+mud render audition Sound.mud --out out/first
 mud web Sound.mud --out Glow.html
 test -s Glow.html
 test -s View.mudx

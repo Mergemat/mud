@@ -220,7 +220,9 @@ public:
         setLatencySamples(Kernel::latencyAt(rate));
         hostBpm.store(0.f, std::memory_order_relaxed);
         for (size_t i = 0; i < parameterCount; ++i) committed[i] = read(i);
+#if !defined(MUD_NATIVE_VIEW)
         scope.prepare(rate);
+#endif
         spectrum.prepare(rate, getLatencySamples());
         prepared = true;
     }
@@ -239,7 +241,9 @@ public:
             for (auto& pair : surround) pair->reset();
 #endif
         }
+#if !defined(MUD_NATIVE_VIEW)
         scope.reset();
+#endif
         spectrum.reset();
     }
     void releaseResources() override {
@@ -247,7 +251,9 @@ public:
         clearNotes();
 #endif
         prepared = false;
+#if !defined(MUD_NATIVE_VIEW)
         scope.reset();
+#endif
         spectrum.reset();
     }
 
@@ -407,9 +413,10 @@ public:
     static_assert(std::atomic<float>::is_always_lock_free);
     std::atomic<float> hostBpm { 0.0f };
     Automation<parameterCount> automation;
-    Scope scope;
 #if defined(MUD_NATIVE_VIEW)
     Observations observations;
+#else
+    Scope scope;
 #endif
     SpectrumQueue spectrum;
     std::array<RangedAudioParameter*, parameterCount> controls {};

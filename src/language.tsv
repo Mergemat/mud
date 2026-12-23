@@ -1,15 +1,16 @@
 # name	family	contexts	signature	example	description
+|>	operator	process spectral fn spectral-fn measure	x |> f(a) |> g	x |> abs |> sqrt	Pipe the left side into the first argument of the next call. This chain means g(f(x, a)). Arithmetic and comparisons bind first.
 plugin	keyword	plugin	plugin	plugin Echo "Echo" { process { output = input; } }	Declare one plugin with a name and a four-character code starting with an uppercase letter.
-param	keyword	plugin	param	param mix: Float = 1 in 0..1 smooth 10ms;	Expose a host control. An optional quoted display name follows its stable automation ID.
+param	keyword	plugin	param	param mix "Wet Mix": Float = 1 in 0..1 smooth 10ms;	Expose a host control. The optional display label after the stable ID uses 1–31 ASCII characters. Use deg for degrees.
 in	keyword	plugin	in	param mix: Float = 1 in 0..1 smooth 10ms;	Set the inclusive parameter range, for example in 0..1.
 smooth	keyword	plugin	smooth	param mix: Float = 1 in 0..1 smooth 10ms;	Set the time used to smooth parameter changes.
-state	keyword	plugin spectral fn spectral-fn	state	state last = 0;	Declare persistent per-channel state. Assignments take effect immediately. Each bin and channel keeps a separate value across FFT frames. Use up to 64 state declarations. Helper state belongs to the call site.
-buffer	keyword	plugin	buffer	buffer memory = 500ms;	Allocate a private delay line per channel with a fixed duration.
+state	keyword	plugin spectral fn spectral-fn	state	state last = 0;	Declare persistent per-channel state. Save the previous value in a let before assigning. Each bin and channel keeps a separate value across FFT frames. Use up to 64 state declarations. Helper state belongs to the call site.
+buffer	keyword	plugin fn	buffer	buffer memory = 500ms;	Allocate a fixed-duration delay line per channel. Declare it inside a sample function for a private delay per call site. Read taps with read and advance with one write.
 fn	keyword	plugin	fn	fn half(x: Float) -> Float { return x * 0.5; }	Define a typed function. Each call site gets independent local state. A spectral helper can read both immutable input spectra and the current channel. Pass parameters explicitly. Local state is per call site, bin and channel.
 return	keyword	fn spectral-fn	return	return x * 0.5;	Return the typed function result.
 process	keyword	plugin	process	process { output = input; }	Run once per sample for each channel, with both original inputs available.
 oversample	keyword	plugin	oversample	oversample 2;	Run the processor at 1× to 32×. Use a fixed power of two or a Choice parameter, e.g. oversample quality offline 8; Oversampling can reduce aliasing from nonlinear operations and costs additional CPU. Use offline with a factor or another Choice for bounces.
-spectral	keyword	plugin	spectral	spectral 2048 overlap 4 { mask = 1; }	Use spectral name N for a callable transform or spectral N as the entry point. Choose a power of two from 64 to 8192. Use a size or Choice and optional overlap 4, 8 or 16. Each can have an offline value or menu. Each call owns a stereo FFT. Reuse a let for parallel outputs. Put per-bin state inside a named stage. See mud inspect FILE --fields workload. Host rates above 50 and 100 kHz expand the FFT and hop together within the 65536-point limit. See mud guide spectral "Stereo spectral processing" for a working alignment check.
+spectral	keyword	plugin	spectral	spectral 2048 overlap 4 { mask = 1; }	Use spectral name N for a callable transform or spectral N as the entry point. Choose a power of two from 64 to 8192. Use a size or Choice and optional overlap 4, 8 or 16. Each can have an offline value or menu. Each call owns a stereo FFT. Reuse a let for parallel outputs. Put per-bin state inside a named stage. See mud inspect FILE --fields workload. Host rates above 50 and 100 kHz expand the FFT and hop together within the 65536-point limit. See mud search --docs "Stereo spectral processing" for a working alignment check.
 let	keyword	process spectral fn spectral-fn	let	let wet = tanh(input);	Bind a local value, optionally with a type annotation.
 observe	keyword	process	observe	observe wet = tanh(input);	Bind a read-only local in process and expose its value to render --tap.
 output	keyword	process	output	output = input;	Assign the current channel's output sample.
@@ -17,8 +18,8 @@ tail	keyword	plugin	tail	tail 2s;	Report an effect's decay time to the host, for
 script	keyword	plugin	script	script "Test.js";	Load a local .js file or mud:compare, mud:history or mud:presets before the editor.
 view	keyword	plugin	view	view "View.mudx";	Use a local .mudx file for a native scene, or .html for a browser editor.
 analysis	keyword	plugin	analysis	analysis { level = peak(output); }	Name read-only display sources such as before = spectrum(input); inside this block.
-include	keyword	plugin	include	include "Filter.mud";	Insert declarations from a relative MUD file inside the plugin.
-Float	type	plugin process spectral fn spectral-fn	Float	0.5	A dimensionless floating-point value.
+include	keyword	plugin	include	include "dsp/Filter.mud";	Split DSP stages into modules. Include declarations inside the plugin without another plugin wrapper. Files share one scope. Check the entry file.
+Float	type	plugin process spectral fn spectral-fn	Float	0.5	A dimensionless floating-point value. Divide a percentage by 100 to get a fraction.
 Hz	type	plugin process spectral fn spectral-fn	Hz	440Hz	Frequency in hertz.
 ms	type	plugin process spectral fn spectral-fn	ms	20ms	Duration in milliseconds. The literal 1s is equivalent to 1000ms.
 dB	type	plugin process spectral fn spectral-fn	dB	-3dB	Level in decibels. Use gain(level) to get a linear multiplier.
@@ -26,14 +27,14 @@ Bool	type	plugin process spectral fn spectral-fn	Bool	true	A truth value, either
 input	value	process	input: Float	input	The original sample of the current channel.
 sidechain	value	process	sidechain: Float	sidechain	Current channel of the external stereo key. sidechain(1) to sidechain(4) select auxiliary buses. Zero when disconnected.
 otherSidechain	value	process	otherSidechain: Float	otherSidechain	Opposite channel of the external stereo key. Use otherSidechain(1) to otherSidechain(4) to select a bus.
-other	value	process	other: Float	other	The original sample of the opposite channel.
+other	value	process	other: Float	other	The original sample of the opposite channel. For linked stereo processing, derive the same control signal from both channels in either order.
 channel	value	process spectral spectral-fn	channel: Float	channel	The current channel index, 0 or 1.
 samplerate	value	process spectral fn spectral-fn	samplerate: Hz	samplerate	Processing sample rate. With oversampling, this is the host rate times the factor.
 bpm	value	process spectral fn spectral-fn	bpm: Float	bpm	Host tempo in quarter notes per minute. Defaults to 120 when tempo is unavailable.
 beat	value	process spectral fn spectral-fn	beat: ms	beat	Duration of one quarter note. At 120 BPM this is 500ms. Use beat * 0.5 for an eighth note.
 hasTempo	value	process spectral fn spectral-fn	hasTempo: Bool	hasTempo	True when the host supplies valid tempo or render receives --bpm. False at fallback tempo.
 pi	value	process spectral fn spectral-fn	pi: Float	pi	The constant π.
-tau	value	process spectral fn spectral-fn	tau: Float	tau	One turn in radians, 2π.
+tau	value	process spectral fn spectral-fn	tau: Float	tau	One turn in radians, 2π. Multiply degrees by tau / 360 to convert to radians.
 true	value	process spectral fn spectral-fn	true: Bool	true	The Boolean value true.
 false	value	process spectral fn spectral-fn	false: Bool	false	The Boolean value false.
 sendNote	function	process	sendNote(channel, key, velocity)	sendNote(1, midiKey(0), midiVelocity(0));	Route MIDI output. A positive velocity (0–1) starts a note. Zero closes it. Use channels 1–16.
@@ -57,16 +58,16 @@ log2	builtin	process spectral fn spectral-fn	log2(x: Float) -> Float	log2(0.5)	B
 log10	builtin	process spectral fn spectral-fn	log10(x: Float) -> Float	log10(0.5)	Base-10 logarithm.
 max	builtin	process spectral fn spectral-fn	max(a, b)	max(0, input)	The larger of two values.
 min	builtin	process spectral fn spectral-fn	min(a, b)	min(1, input)	The smaller of two values.
-phasor	builtin	process	phasor(frequency: Hz) -> Float	phasor(440Hz)	Generate a phase ramp. Each call site owns its phase.
+phasor	builtin	process	phasor(frequency: Hz) -> Float	phasor(440Hz)	Generate a phase ramp in turns from 0 up to 1. Each call site owns its phase.
 pow	builtin	process spectral fn spectral-fn	pow(base: Float, exponent: Float) -> Float	pow(2, 0.5)	Raise base to a power.
-read	builtin	process	read(buffer, delay: ms) -> Float	read(memory, 250ms)	Read a causal, linearly interpolated delay tap.
+read	builtin	process fn	read(buffer, delay: ms) -> Float	read(memory, 250ms)	Read a causal, linearly interpolated delay tap. Functions can only read their own local buffers.
 round	builtin	process spectral fn spectral-fn	round(x: Float) -> Float	round(0.5)	Round to the nearest integer.
 select	builtin	process spectral fn spectral-fn	select(condition: Bool, a, b)	select(input > 0, input, 0)	Choose a when true or b when false. Both branches evaluate. Guard divisors and logarithms at their inputs.
 sin	builtin	process spectral fn spectral-fn	sin(x: Float) -> Float	sin(0.5)	Sine of an angle in radians.
 sqrt	builtin	process spectral fn spectral-fn	sqrt(x: Float) -> Float	sqrt(0.5)	Square root.
 tan	builtin	process spectral fn spectral-fn	tan(x: Float) -> Float	tan(0.5)	Tangent of an angle in radians.
 tanh	builtin	process spectral fn spectral-fn	tanh(x: Float) -> Float	tanh(0.5)	Hyperbolic tangent.
-write	builtin	process	write(buffer, sample: Float)	write(memory, input);	Write and advance a delay line once per frame.
+write	builtin	process fn	write(buffer, sample: Float)	write(memory, x);	Write and advance a delay line once per frame. Functions can only write their own local buffers.
 latency	keyword	plugin	latency	latency 64;	Declare algorithmic latency in host samples, e.g. latency 240; for a lookahead processor.
 for	keyword	process spectral fn spectral-fn	for	for i in 0..4 { sum = sum + midiVelocity(i); }	Repeat a fixed number of times, e.g. for i in 0..8 { ... }.
 mut	keyword	process spectral fn spectral-fn	mut	let mut sum = 0;	Reassign a local accumulator declared with let mut.

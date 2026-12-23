@@ -1,37 +1,11 @@
 //! Black-box checks for the interface an editor or agent actually sees.
+mod common;
+use common::{fail, json_output as invoke, ok};
 use serde_json::{Value, json};
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Stdio};
 use std::{fs, str};
-
-fn invoke(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_mud"))
-        .current_dir(dir)
-        .arg("--json")
-        .args(args)
-        .output()
-        .unwrap()
-}
-fn ok(dir: &Path, args: &[&str]) -> Value {
-    let r = invoke(dir, args);
-    assert!(
-        r.status.success(),
-        "{args:?}: {}",
-        String::from_utf8_lossy(&r.stderr)
-    );
-    assert!(r.stderr.is_empty());
-    let v: Value = serde_json::from_slice(&r.stdout).unwrap();
-    assert_eq!(v["ok"], true);
-    v
-}
-fn fail(dir: &Path, args: &[&str]) -> Value {
-    let r = invoke(dir, args);
-    assert!(!r.status.success() && r.stdout.is_empty(), "{args:?}");
-    let v: Value = serde_json::from_slice(&r.stderr).unwrap();
-    assert_eq!(v["ok"], false);
-    v["error"].clone()
-}
 
 #[test]
 fn quality_is_one_plugin_parameter_for_host_render_and_analysis() {
@@ -43,7 +17,7 @@ fn quality_is_one_plugin_parameter_for_host_render_and_analysis() {
         json!({"label":"High","value":4.0})
     );
     assert_eq!(meta["oversample_param"], "quality");
-    assert_eq!(meta["oversample_offline"], 8);
+    assert_eq!(meta["offline_quality"]["quality"], 8);
     assert_eq!(meta["latency_samples"], 76);
     for value in ["quality=3", "quality=Missing"] {
         assert!(
@@ -55,6 +29,7 @@ fn quality_is_one_plugin_parameter_for_host_render_and_analysis() {
     let result = ok(
         &project,
         &[
+            "analyze",
             "probe",
             src,
             "--hz",
@@ -91,6 +66,7 @@ fn quality_is_one_plugin_parameter_for_host_render_and_analysis() {
     let result = ok(
         &project,
         &[
+            "analyze",
             "sweep",
             src,
             "--presets",
@@ -159,7 +135,7 @@ fn init_creates_a_local_workflow_with_the_bare_new_processor() {
     assert_eq!(r["name"], "SoftClip");
     assert_eq!(r["code"], "Sc23");
     assert_eq!(r["source"], "soft-clip/Sound.mud");
-    assert_eq!(r["next"], "cd soft-clip && mud audition Sound.mud");
+    assert_eq!(r["next"], "cd soft-clip && mud render audition Sound.mud");
     assert_eq!(
         r["created"],
         json!(["Sound.mud", "View.mudx", "mud.toml", ".gitignore"])
@@ -168,10 +144,10 @@ fn init_creates_a_local_workflow_with_the_bare_new_processor() {
     let view = fs::read_to_string(d.join("View.mudx")).unwrap();
     for heading in ["Style", "Signals UI"] {
         assert!(
-            view.contains(&format!("mud guide views {heading:?}"))
-                || view.contains(&format!("mud guide views {heading}."))
+            view.contains(&format!("mud search --docs {heading:?}"))
+                || view.contains(&format!("mud search --docs {heading}."))
         );
-        assert!(plain(root, &["guide", "views", heading]).starts_with(&format!("## {heading}")));
+        assert!(plain(root, &["search", "--docs", heading]).starts_with(&format!("## {heading}")));
     }
     assert!(!d.join("AGENTS.md").exists() && !d.join(".agents").exists());
     assert_eq!(
@@ -189,7 +165,7 @@ fn init_creates_a_local_workflow_with_the_bare_new_processor() {
     );
     ok(&d, &["check", "Sound.mud"]);
     assert_eq!(ok(&d, &["inspect", "Sound.mud"])["code"], "Sc23");
-    assert!(plain(&d, &["find", "init"]).contains("mud init"));
+    assert!(plain(&d, &["search", "init"]).contains("mud init"));
 }
 
 #[test]
@@ -235,7 +211,7 @@ fn starter_and_inspector_bind_values_without_artwork() {
                 .any(|n| n["type"] == "Value" && n["bind"] == "amount")
         );
     }
-    let views = include_str!("../skills/mud/views.md");
+    let views = include_str!("../skills/mud/references/views.md");
     for topic in [
         "View",
         "MUDX",
@@ -341,7 +317,7 @@ fn init_reuses_the_entry_and_respects_edited_files() {
     assert_eq!(second["code"], first["code"]);
     assert_eq!(second["created"], json!([]));
     assert_eq!(second["kept"], first["created"]);
-    assert_eq!(second["next"], "mud audition Sound.mud");
+    assert_eq!(second["next"], "mud render audition Sound.mud");
     assert_eq!(fs::read_to_string(skill).unwrap(), "custom skill\n");
     assert_eq!(fs::read_to_string(&f).unwrap(), edited);
     assert_eq!(
@@ -380,10 +356,11 @@ fn init_from_current_directory_handles_names_with_spaces() {
     fs::create_dir(&d).unwrap();
     let r = ok(&d, &["init"]);
     assert_eq!(r["source"], "Sound.mud");
-    assert_eq!(r["next"], "mud audition Sound.mud");
+    assert_eq!(r["next"], "mud render audition Sound.mud");
     let summary = plain(tmp.path(), &["init", "3 echo taps"]);
     assert!(
-        summary.contains("kept") && summary.contains("cd '3 echo taps' && mud audition Sound.mud")
+        summary.contains("kept")
+            && summary.contains("cd '3 echo taps' && mud render audition Sound.mud")
     );
     assert!(plain(&d, &["init", "--fields", "code"]).contains(r["code"].as_str().unwrap()));
     assert!(plain(&d, &["init", "--budget", "128"]).len() <= 128);
@@ -400,7 +377,7 @@ fn new_is_exclusive_and_outputs_do_not_destroy_sources() {
     fail(d, &["new", "Two.mud", "--code", "a\"{}"]);
     fail(d, &["new", "Three.mud", "--save", "Three.mud"]);
     assert!(!d.join("Two.mud").exists() && !d.join("Three.mud").exists());
-    fail(d, &["generate", "sine", "--out", "One.mud"]);
+    fail(d, &["render", "generate", "sine", "--out", "One.mud"]);
     assert_eq!(fs::read(d.join("One.mud")).unwrap(), initial);
     fail(d, &["check", "One.mud", "--fields", "not_a_field"]);
     fail(d, &["render", "One.mud", "--set", "amount=NaN"]);
@@ -455,14 +432,14 @@ fn codes_are_fresh_for_new_projects_and_stable_after_creation() {
 fn result_path_lookup_is_offline_bounded_and_returns_usable_selectors() {
     let tmp = tempfile::tempdir().unwrap();
     let d = tmp.path();
-    let r = ok(d, &["find", "compare", "bands.gain-db"]);
+    let r = ok(d, &["search", "analyze", "compare", "bands.gain-db"]);
     assert_eq!(
         r["matches"][0],
         json!({"path":"bands.gain_db","type":"number[]","example":"--bands"})
     );
-    let text = plain(d, &["find", "spectrogram", "points.time_s"]);
+    let text = plain(d, &["search", "analyze", "spectrogram", "points.time_s"]);
     assert!(text.contains("points.time_s  number[]  --at --hz"));
-    let r = ok(d, &["find", "analyze", "fields", "--full"]);
+    let r = ok(d, &["search", "analyze", "fields", "--full"]);
     assert!(
         r["matches"]
             .as_array()
@@ -470,20 +447,37 @@ fn result_path_lookup_is_offline_bounded_and_returns_usable_selectors() {
             .iter()
             .all(|v| !v["path"].as_str().unwrap().contains('.'))
     );
-    let r = ok(d, &["find", "compare", "db", "--budget", "512"]);
+    let r = ok(
+        d,
+        &["search", "analyze", "compare", "db", "--budget", "512"],
+    );
     assert_eq!(r["truncated"], true);
     assert!(r["matches"].as_array().unwrap().len() >= 2);
-    assert!(plain(d, &["find", "compare", "db", "--budget", "192"]).len() <= 192);
-    let stereo = ok(d, &["find", "spectrum", "points.rl_phase_deg"]);
-    assert_eq!(stereo["matches"][0]["example"], "--channel stereo --hz");
-    let r = ok(d, &["find", "analyze", "unknown_field"]);
+    assert!(
+        plain(
+            d,
+            &["search", "analyze", "compare", "db", "--budget", "192"]
+        )
+        .len()
+            <= 192
+    );
+    let stereo = ok(d, &["search", "analyze", "spectrum", "points.rl_phase_deg"]);
+    assert_eq!(
+        stereo["matches"][0]["example"],
+        "--channel stereo --hz 440,3000"
+    );
+    let edge = ok(d, &["search", "analyze", "spectrogram", "edge"]);
+    assert_eq!(edge["matches"][0]["path"], "edge");
+    assert_eq!(edge["matches"][0]["example"], "--plot");
+    let r = ok(d, &["search", "analyze", "unknown_field"]);
     assert_eq!(r["count"], 0);
-    assert_eq!(ok(d, &["find", "unknown_cmd", "xyzzyzzz"])["count"], 0);
+    assert_eq!(ok(d, &["search", "unknown_cmd", "xyzzyzzz"])["count"], 0);
     assert_eq!(fs::read_dir(d).unwrap().count(), 0);
     let r = ok(
         d,
         &[
-            "find",
+            "search",
+            "analyze",
             "spectrum",
             "points.dbfs",
             "--fields",
@@ -491,10 +485,11 @@ fn result_path_lookup_is_offline_bounded_and_returns_usable_selectors() {
         ],
     );
     let field = r["matches.path"][0].as_str().unwrap();
-    ok(d, &["generate", "sine", "--out", "tone.wav"]);
+    ok(d, &["render", "generate", "sine", "--out", "tone.wav"]);
     let y = ok(
         d,
         &[
+            "analyze",
             "spectrum",
             "tone.wav",
             "--channel",
@@ -506,6 +501,140 @@ fn result_path_lookup_is_offline_bounded_and_returns_usable_selectors() {
         ],
     );
     assert_eq!(y[field].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn field_errors_give_a_selection_that_works_on_the_same_input() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    ok(d, &["init", "."]);
+    ok(
+        d,
+        &[
+            "render",
+            "generate",
+            "sine",
+            "--seconds",
+            "1",
+            "--out",
+            "tone.wav",
+        ],
+    );
+    for (args, wrong, correct) in [
+        (
+            &["analyze", "tone.wav", "--window", "0..0.2"][..],
+            "windows.peak",
+            "peak",
+        ),
+        (
+            &["analyze", "tone.wav", "--window", "0..0.2,0.4..0.6"],
+            "rms",
+            "windows.rms",
+        ),
+        (
+            &["analyze", "tone.wav"],
+            "history.correlation",
+            "history.rows.correlation",
+        ),
+        (
+            &["analyze", "tone.wav"],
+            "metrics.true_peak_dbtp",
+            "true_peak_dbtp",
+        ),
+        (
+            &["analyze", "spectrum", "tone.wav", "--hz", "440"],
+            "points.dbfs",
+            "dbfs",
+        ),
+        (
+            &["analyze", "spectrum", "tone.wav", "--hz", "440"],
+            "dbfs.12",
+            "dbfs",
+        ),
+        (
+            &["render", "Sound.mud", "--input", "tone.wav"],
+            "rms",
+            "metrics.rms",
+        ),
+    ] {
+        let error = fail(d, &[args, &["--fields", wrong]].concat());
+        let msg = error["message"].as_str().unwrap();
+        assert!(
+            msg.contains(&format!("--fields {correct}")),
+            "{args:?} {msg}"
+        );
+        let selected = ok(d, &[args, &["--fields", correct]].concat());
+        assert!(selected.get(correct).is_some(), "{args:?}");
+    }
+    for (args, hint) in [
+        (
+            &["analyze", "spectrogram", "tone.wav", "--fields", "edge"][..],
+            "--plot",
+        ),
+        (
+            &[
+                "analyze",
+                "tone.wav",
+                "--channel",
+                "left",
+                "--fields",
+                "dynamics.timeline",
+            ],
+            "plain WAV",
+        ),
+        (
+            &[
+                "analyze", "compare", "tone.wav", "tone.wav", "--fields", "gain_db",
+            ],
+            "windows.gain_db",
+        ),
+    ] {
+        let error = fail(d, args);
+        assert!(error["message"].as_str().unwrap().contains(hint), "{error}");
+    }
+}
+
+#[test]
+fn compact_descriptions_show_flags_and_usable_fields() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    ok(d, &["init", "."]);
+    ok(d, &["render", "generate", "sine", "--out", "dry.wav"]);
+    for (name, last_flag) in [
+        ("render", "--out"),
+        ("analyze", "--expect"),
+        ("analyze spectrum", "--hz"),
+        ("analyze compare", "--difference"),
+        ("bench", "--automate"),
+    ] {
+        let guide = plain(d, &["describe", name]);
+        assert!(
+            guide.contains(last_flag) && !guide.contains("=false"),
+            "{guide}"
+        );
+        assert!(
+            guide.contains(&format!("mud search {name} FIELD")),
+            "{guide}"
+        );
+        let cmd = guide
+            .lines()
+            .find_map(|l| l.strip_prefix("Example  mud "))
+            .unwrap();
+        let fields = guide
+            .lines()
+            .find_map(|l| l.strip_prefix("Select   --fields "))
+            .unwrap();
+        let mut args = cmd.split_ascii_whitespace().collect::<Vec<_>>();
+        args.extend(["--fields", fields]);
+        if name == "bench" {
+            args.extend(["--iterations", "100"]);
+        }
+        let report = ok(d, &args);
+        assert!(
+            fields.split(',').all(|key| report.get(key).is_some()),
+            "{report}"
+        );
+    }
 }
 
 #[test]
@@ -625,7 +754,15 @@ fn an_explicit_byte_limit_wins_even_when_details_are_requested() {
     let d = tmp.path();
     ok(
         d,
-        &["generate", "demo", "--seconds", "2", "--out", "demo.wav"],
+        &[
+            "render",
+            "generate",
+            "demo",
+            "--seconds",
+            "2",
+            "--out",
+            "demo.wav",
+        ],
     );
     let expanded = invoke(d, &["analyze", "demo.wav", "--full"]);
     assert!(expanded.stdout.len() > 4096);
@@ -696,6 +833,7 @@ fn compact_coordinates_distinguish_samples_and_both_sides_of_a_boundary() {
     ok(
         d,
         &[
+            "render",
             "generate",
             "sine",
             "--freq",
@@ -709,6 +847,7 @@ fn compact_coordinates_distinguish_samples_and_both_sides_of_a_boundary() {
     let rows = ok(
         d,
         &[
+            "analyze",
             "compare",
             "dry.wav",
             "dry.wav",
@@ -728,6 +867,7 @@ fn compact_coordinates_distinguish_samples_and_both_sides_of_a_boundary() {
             d,
             &[
                 &[
+                    "analyze",
                     "spectrogram",
                     "dry.wav",
                     "--fft",
@@ -764,18 +904,29 @@ fn analyzer_summaries_advertise_expansion_and_queries_are_lossless() {
     fs::write(d.join("Trim.mud"), include_str!("plugins/Trim.mud")).unwrap();
     plain(
         d,
-        &["generate", "sine", "--seconds", "0.5", "--out", "tone.wav"],
+        &[
+            "render",
+            "generate",
+            "sine",
+            "--seconds",
+            "0.5",
+            "--out",
+            "tone.wav",
+        ],
     );
     for args in [
         &["analyze", "tone.wav"][..],
-        &["spectrum", "tone.wav"],
-        &["spectrogram", "tone.wav"],
-        &["harmonics", "tone.wav"],
-        &["decay", "tone.wav", "--period-ms", "25"],
-        &["compare", "tone.wav", "tone.wav"],
-        &["focus", "tone.wav", "--low", "500", "--high", "1500"],
-        &["probe", "Trim.mud", "--hz", "250,1000"],
+        &["analyze", "spectrum", "tone.wav"],
+        &["analyze", "spectrogram", "tone.wav"],
+        &["analyze", "harmonics", "tone.wav"],
+        &["analyze", "decay", "tone.wav", "--period-ms", "25"],
+        &["analyze", "compare", "tone.wav", "tone.wav"],
         &[
+            "render", "focus", "tone.wav", "--low", "500", "--high", "1500",
+        ],
+        &["analyze", "probe", "Trim.mud", "--hz", "250,1000"],
+        &[
+            "analyze",
             "sweep",
             "Trim.mud",
             "--vary",
@@ -783,19 +934,30 @@ fn analyzer_summaries_advertise_expansion_and_queries_are_lossless() {
             "--input",
             "tone.wav",
         ],
-        &["response", "Trim.mud"],
+        &["analyze", "response", "Trim.mud"],
         &["bench", "Trim.mud", "--iterations", "100"],
         &["test", "Trim.mud"],
         &["render", "Trim.mud", "--input", "tone.wav"],
-        &["audition", "Trim.mud", "--input", "tone.wav"],
+        &["render", "audition", "Trim.mud", "--input", "tone.wav"],
     ] {
         let text = plain(d, args);
         let data = ok(d, args);
         let hint = data["hint"].as_str().unwrap_or_default();
-        assert!(
-            hint.starts_with("Use --full") && text.lines().any(|s| s == hint),
-            "{args:?} {text}"
-        );
+        if args == ["analyze", "tone.wav"] {
+            assert!(
+                hint.contains("--at")
+                    && hint.contains("--fields history.rows.0")
+                    && hint.contains("--save"),
+                "{hint}"
+            );
+            assert!(
+                ok(d, &[args, &["--fields", "history.rows.0"]].concat())["history.rows.0"]
+                    .is_object()
+            );
+        } else {
+            assert!(hint.starts_with("Use --full"), "{args:?} {text}");
+        }
+        assert!(text.lines().any(|s| s == hint), "{args:?} {text}");
         assert!(
             !hint.contains("null") && data["truncated"] != true,
             "{args:?}"
@@ -805,21 +967,21 @@ fn analyzer_summaries_advertise_expansion_and_queries_are_lossless() {
             "{args:?}"
         );
     }
-    let brief = ok(d, &["spectrum", "tone.wav"]);
+    let brief = ok(d, &["analyze", "spectrum", "tone.wav"]);
     assert!(brief["hint"].as_str().unwrap().contains("2049"));
     assert!(brief.get("dbfs").is_none());
-    let single = ok(d, &["spectrum", "tone.wav", "--hz", "440"]);
+    let single = ok(d, &["analyze", "spectrum", "tone.wav", "--hz", "440"]);
     assert!(single["hint"].as_str().unwrap().contains("single-bin"));
-    let all = ok(d, &["spectrum", "tone.wav", "--full"]);
+    let all = ok(d, &["analyze", "spectrum", "tone.wav", "--full"]);
     assert!(all.get("hint").is_none());
-    let bins = ok(d, &["spectrum", "tone.wav", "--fields", "dbfs"]);
+    let bins = ok(d, &["analyze", "spectrum", "tone.wav", "--fields", "dbfs"]);
     assert_eq!(bins, json!({"ok":true, "dbfs":all["dbfs"]}));
     assert_eq!(bins["dbfs"].as_array().unwrap().len(), 2049);
     let hz = (1..=64)
         .map(|n| (n * 100).to_string())
         .collect::<Vec<_>>()
         .join(",");
-    let points = ok(d, &["spectrum", "tone.wav", "--hz", &hz]);
+    let points = ok(d, &["analyze", "spectrum", "tone.wav", "--hz", &hz]);
     assert_eq!(points["points"].as_array().unwrap().len(), 64);
     for point in points["points"].as_array().unwrap() {
         assert_eq!(
@@ -836,6 +998,7 @@ fn bins_are_selectable_and_summaries_are_bounded() {
     ok(
         d,
         &[
+            "render",
             "generate",
             "sine",
             "--out",
@@ -849,7 +1012,8 @@ fn bins_are_selectable_and_summaries_are_bounded() {
     let r = invoke(
         d,
         &[
-            "spectrum", "tone.wav", "--fft", "4096", "--save", "all.json", "--budget", "128",
+            "analyze", "spectrum", "tone.wav", "--fft", "4096", "--save", "all.json", "--budget",
+            "128",
         ],
     );
     assert!(r.status.success() && r.stdout.len() <= 128);
@@ -857,12 +1021,24 @@ fn bins_are_selectable_and_summaries_are_bounded() {
     assert_eq!(v["ok"], true);
     let all: Value = serde_json::from_slice(&fs::read(d.join("all.json")).unwrap()).unwrap();
     assert_eq!(all["hz"].as_array().unwrap().len(), 2049);
-    let f = ok(d, &["spectrum", "tone.wav", "--fields", "dbfs.64,hz.64"]);
+    let f = ok(
+        d,
+        &[
+            "analyze",
+            "spectrum",
+            "tone.wav",
+            "--fields",
+            "dbfs.64,hz.64",
+        ],
+    );
     assert_eq!(f["hz.64"], 750.);
     assert_eq!(f["dbfs.64"], all["dbfs"][64]);
     assert!((f["dbfs.64"].as_f64().unwrap() + 6.0206).abs() < 0.001);
-    fail(d, &["listen", "tone.wav", "--out", "tone.wav"]);
-    assert_eq!(ok(d, &["spectrum", "tone.wav"])["arrays_omitted"], true);
+    fail(d, &["render", "listen", "tone.wav", "--out", "tone.wav"]);
+    assert_eq!(
+        ok(d, &["analyze", "spectrum", "tone.wav"])["arrays_omitted"],
+        true
+    );
 }
 
 #[test]
@@ -919,6 +1095,7 @@ fn shared_kernel_meets_declared_audio_contracts() {
     let response = ok(
         d,
         &[
+            "analyze",
             "response",
             "tests/plugins/Trim.mud",
             "--set",
@@ -1028,6 +1205,7 @@ fn bounded_tail_search_keeps_late_echoes_but_never_trims_the_source() {
     let full = ok(
         d,
         &[
+            "render",
             "audition",
             "Echo.mud",
             "--signal",
@@ -1107,19 +1285,19 @@ fn small_queries_expose_help_and_keep_json_opt_in() {
     assert!(plain(d, &["check", "P.mud"]).is_empty());
     assert!(plain(d, &["inspect", "P.mud"]).contains("latency 128"));
     for name in [
-        "probe",
-        "sweep",
-        "decay",
+        "analyze probe",
+        "analyze sweep",
+        "analyze decay",
         "validate",
-        "spectrum",
-        "spectrogram",
-        "focus",
+        "analyze spectrum",
+        "analyze spectrogram",
+        "render focus",
         "analyze",
-        "compare",
-        "response",
-        "harmonics",
-        "audition",
-        "find",
+        "analyze compare",
+        "analyze response",
+        "analyze harmonics",
+        "render audition",
+        "search",
         "build",
         "snapshot",
         "render",
@@ -1131,7 +1309,13 @@ fn small_queries_expose_help_and_keep_json_opt_in() {
         "new",
         "edit",
     ] {
-        let text = plain(d, &[name, "--help"]);
+        let text = plain(
+            d,
+            &name
+                .split_whitespace()
+                .chain(["--help"])
+                .collect::<Vec<_>>(),
+        );
         assert!(text.contains(&format!("mud {name}")), "{text}");
     }
     assert_eq!(
@@ -1146,7 +1330,7 @@ fn small_queries_expose_help_and_keep_json_opt_in() {
     assert_eq!(r["before"], "amt");
     assert_eq!(fs::read_to_string(d.join("P.mud")).unwrap(), PLUGIN);
     assert!(plain(d, &["inspect", "P.mud", "mask", "-q"]).is_empty());
-    assert_eq!(ok(d, &["find", "xyzzyzzz"])["count"], 0);
+    assert_eq!(ok(d, &["search", "xyzzyzzz"])["count"], 0);
     let err = fail(d, &["inspect", "P.mud", "--fields", "params.0.smooth"]);
     assert!(err["message"].as_str().unwrap().contains("smooth_ms"));
 }
@@ -1159,6 +1343,7 @@ fn measurement_text_and_figures_can_be_used_without_exposing_raw_arrays() {
     plain(
         d,
         &[
+            "render",
             "generate",
             "sine",
             "--freq",
@@ -1181,27 +1366,28 @@ fn measurement_text_and_figures_can_be_used_without_exposing_raw_arrays() {
             &["LUFS", "dBTP", "correlation", "loudest"][..],
         ),
         (
-            vec!["spectrum", "wet.wav", "--against", "dry.wav"],
+            vec!["analyze", "spectrum", "wet.wav", "--against", "dry.wav"],
             &["peaks", "centroid", "rolloff", "power"][..],
         ),
         (
-            vec!["spectrogram", "wet.wav"],
+            vec!["analyze", "spectrogram", "wet.wav"],
             &["loudest", "brightest", "centroid"][..],
         ),
         (
-            vec!["response", "P.mud"],
+            vec!["analyze", "response", "P.mud"],
             &["phase", "delay samples", "spectral_processor"][..],
         ),
         (
-            vec!["harmonics", "wet.wav", "--freq", "750"],
+            vec!["analyze", "harmonics", "wet.wav", "--freq", "750"],
             &["THD", "THD+N", "residual"][..],
         ),
         (
-            vec!["compare", "dry.wav", "wet.wav"],
+            vec!["analyze", "compare", "dry.wav", "wet.wav"],
             &["lag", "relative", "residual"][..],
         ),
         (
             vec![
+                "render",
                 "focus",
                 "wet.wav",
                 "--low",
@@ -1226,6 +1412,7 @@ fn measurement_text_and_figures_can_be_used_without_exposing_raw_arrays() {
     let v = ok(
         d,
         &[
+            "analyze",
             "spectrum",
             "wet.wav",
             "--against",
@@ -1244,6 +1431,7 @@ fn measurement_text_and_figures_can_be_used_without_exposing_raw_arrays() {
     let r = invoke(
         d,
         &[
+            "analyze",
             "spectrum",
             "wet.wav",
             "--against",
@@ -1259,10 +1447,17 @@ fn measurement_text_and_figures_can_be_used_without_exposing_raw_arrays() {
     );
     let before = fs::read(d.join("wet.wav")).unwrap();
     fail(d, &["analyze", "wet.wav", "--plot", "wet.wav"]);
-    fail(d, &["focus", "wet.wav", "--out", "wet.wav"]);
+    fail(d, &["render", "focus", "wet.wav", "--out", "wet.wav"]);
     fail(
         d,
-        &["compare", "wet.wav", "dry.wav", "--difference", "wet.wav"],
+        &[
+            "analyze",
+            "compare",
+            "wet.wav",
+            "dry.wav",
+            "--difference",
+            "wet.wav",
+        ],
     );
     assert_eq!(fs::read(d.join("wet.wav")).unwrap(), before);
 }
@@ -1273,6 +1468,7 @@ fn audition_is_aligned_reproducible_and_preserves_previous_passes() {
     let d = tmp.path();
     fs::write(d.join("P.mud"), PLUGIN).unwrap();
     let args = [
+        "render",
         "audition",
         "P.mud",
         "--signal",
@@ -1313,6 +1509,7 @@ fn audition_is_aligned_reproducible_and_preserves_previous_passes() {
     fail(
         d,
         &[
+            "render",
             "audition",
             "P.mud",
             "--out",
@@ -1373,6 +1570,7 @@ fn real_audio_replay_reaches_the_embedded_editor_without_a_daw() {
     ok(
         d,
         &[
+            "render",
             "generate",
             "sine",
             "--freq",
@@ -1423,6 +1621,7 @@ fn real_audio_replay_reaches_the_embedded_editor_without_a_daw() {
     ok(
         d,
         &[
+            "render",
             "generate",
             "sine",
             "--rate",
@@ -1499,6 +1698,7 @@ fn snapshot_matches_continuous_render_and_only_pads_at_eof() {
     ok(
         d,
         &[
+            "render",
             "generate",
             "sine",
             "--freq",
@@ -1553,6 +1753,7 @@ fn simultaneous_probes_compensate_latency_and_resolve_fractional_frequencies() {
     let d = tmp.path();
     fs::write(d.join("P.mud"), PLUGIN).unwrap();
     let flags = [
+        "analyze",
         "probe",
         "P.mud",
         "--hz",
@@ -1593,6 +1794,7 @@ fn simultaneous_probes_compensate_latency_and_resolve_fractional_frequencies() {
     let section = ok(
         d,
         &[
+            "analyze",
             "probe",
             "P.mud",
             "--vary",
@@ -1628,7 +1830,10 @@ fn simultaneous_probes_compensate_latency_and_resolve_fractional_frequencies() {
             "amount=0,0.1,0.2,0.3,0.4",
         ],
     ] {
-        fail(d, &[&["probe", "P.mud"][..], options.as_slice()].concat());
+        fail(
+            d,
+            &[&["analyze", "probe", "P.mud"][..], options.as_slice()].concat(),
+        );
     }
 }
 #[test]
@@ -1647,9 +1852,18 @@ fn independent_grid_matches_wavs_and_resets_state() {
     .unwrap();
     ok(
         d,
-        &["generate", "demo", "--seconds", "0.6", "--out", "dry.wav"],
+        &[
+            "render",
+            "generate",
+            "demo",
+            "--seconds",
+            "0.6",
+            "--out",
+            "dry.wav",
+        ],
     );
     let args = [
+        "analyze",
         "sweep",
         "G.mud",
         "--input",
@@ -1689,10 +1903,11 @@ fn independent_grid_matches_wavs_and_resets_state() {
             .contains("Parameter sweep")
     );
     assert!(plain(d, &args).len() <= 1024);
-    fail(d, &["sweep", "G.mud"]);
+    fail(d, &["analyze", "sweep", "G.mud"]);
     fail(
         d,
         &[
+            "analyze",
             "sweep",
             "G.mud",
             "--vary",
@@ -1733,7 +1948,17 @@ fn echo_spacing_and_decay_from_rendered_impulse() {
             "ir.wav",
         ],
     );
-    let v = ok(d, &["decay", "ir.wav", "--plot", "decay.svg", "--full"]);
+    let v = ok(
+        d,
+        &[
+            "analyze",
+            "decay",
+            "ir.wav",
+            "--plot",
+            "decay.svg",
+            "--full",
+        ],
+    );
     assert_eq!(v["regular_spacing_frames"], 4800.);
     assert_eq!(v["events"][1]["frame"], 4800);
     assert!((v["crossings"]["db60"]["elapsed_ms"].as_f64().unwrap() - 900.).abs() < 0.1);
@@ -1742,12 +1967,13 @@ fn echo_spacing_and_decay_from_rendered_impulse() {
             .unwrap()
             .contains("Remaining energy")
     );
-    let short = ok(d, &["decay", "ir.wav"]);
+    let short = ok(d, &["analyze", "decay", "ir.wav"]);
     assert_eq!(short["regular_spacing_ms"], 100.);
     assert!(short["decay_ms"]["db60"].is_number());
     let picked = ok(
         d,
         &[
+            "analyze",
             "decay",
             "ir.wav",
             "--fields",
@@ -1760,7 +1986,7 @@ fn echo_spacing_and_decay_from_rendered_impulse() {
         picked["events.1.elapsed_ms"]
     );
     assert_eq!(picked["first_ms_channel_db"], short["first_ms_channel_db"]);
-    assert!(plain(d, &["decay", "ir.wav"]).len() <= 1024);
+    assert!(plain(d, &["analyze", "decay", "ir.wav"]).len() <= 1024);
     assert!(
         fail(d, &["validate", "E.mud"])["message"]
             .as_str()
@@ -1832,6 +2058,7 @@ fn simulated_tempo_is_sample_accurate_across_blocks_and_passes() {
     let probe = ok(
         d,
         &[
+            "analyze",
             "probe",
             "Clock.mud",
             "--bpm",
@@ -1861,6 +2088,7 @@ fn a_stereo_comparison_has_precise_points_even_when_console_output_is_small() {
     ok(
         d,
         &[
+            "render",
             "generate",
             "sine",
             "--freq",
@@ -1875,7 +2103,7 @@ fn a_stereo_comparison_has_precise_points_even_when_console_output_is_small() {
         d,
         &["render", "Trim.mud", "--input", "a.wav", "--out", "b.wav"],
     );
-    let common = ["compare", "a.wav", "b.wav", "--hz", "16000,9000"];
+    let common = ["analyze", "compare", "a.wav", "b.wav", "--hz", "16000,9000"];
     let v = ok(
         d,
         &[&common[..], &["--plot", "map.svg", "--save", "map.json"]].concat(),
@@ -1890,14 +2118,24 @@ fn a_stereo_comparison_has_precise_points_even_when_console_output_is_small() {
     assert_eq!(data["detail"]["hz"].as_array().unwrap().len(), 16385);
     assert!(data["detail"]["peak"]["at_s"].is_number());
     let plot = fs::read_to_string(d.join("map.svg")).unwrap();
-    assert!(plot.contains("data:image/png;base64,") && plot.contains("B relative to A"));
-    assert!(!plot.contains("NaN"));
+    assert!(plot.contains("B relative to A"));
+    // "NaN" is a legal substring of base64. Check the SVG numbers and
+    // validate the embedded PNG as pixels instead of searching its bytes.
+    let (before, image) = plot.split_once("data:image/png;base64,").unwrap();
+    let (payload, after) = image.split_once('"').unwrap();
+    assert!(!before.contains("NaN") && !after.contains("NaN"));
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let png = STANDARD.decode(payload).unwrap();
+    resvg::tiny_skia::Pixmap::decode_png(&png).unwrap();
     let output = invoke(d, &[&common[..], &["--budget", "512"]].concat());
     assert!(output.status.success() && output.stdout.len() <= 512);
     let short: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(short["points"][0]["residual_dbfs"].is_number());
-    fail(d, &["compare", "a.wav", "b.wav", "--hz", "24000.5"]);
-    fail(d, &["compare", "a.wav", "b.wav", "--hz", "NaN"]);
+    fail(
+        d,
+        &["analyze", "compare", "a.wav", "b.wav", "--hz", "24000.5"],
+    );
+    fail(d, &["analyze", "compare", "a.wav", "b.wav", "--hz", "NaN"]);
 }
 
 #[test]
@@ -1907,6 +2145,7 @@ fn reports_use_frame_bounds_for_local_loudness_and_handle_missing_overtones() {
     ok(
         d,
         &[
+            "render",
             "generate",
             "sine",
             "--freq",
@@ -1946,6 +2185,7 @@ fn reports_use_frame_bounds_for_local_loudness_and_handle_missing_overtones() {
     let summary = plain(
         d,
         &[
+            "analyze",
             "harmonics",
             "x.wav",
             "--freq",
@@ -1969,6 +2209,7 @@ fn inspect_locations_and_transfer_curves_without_loading_dense_matrices() {
     ok(
         d,
         &[
+            "render",
             "generate",
             "sine",
             "--out",
@@ -1982,6 +2223,7 @@ fn inspect_locations_and_transfer_curves_without_loading_dense_matrices() {
         ],
     );
     let args = [
+        "analyze",
         "spectrogram",
         "tone.wav",
         "--at",
@@ -2052,6 +2294,7 @@ fn inspect_locations_and_transfer_curves_without_loading_dense_matrices() {
     let gap = ok(
         d,
         &[
+            "analyze",
             "spectrogram",
             "tone.wav",
             "--at",
@@ -2074,11 +2317,15 @@ fn inspect_locations_and_transfer_curves_without_loading_dense_matrices() {
         &["--at", "NaN", "--hz", "0"],
         &["--hop", "0"],
     ] {
-        fail(d, &[&["spectrogram", "tone.wav"][..], pair].concat());
+        fail(
+            d,
+            &[&["analyze", "spectrogram", "tone.wav"][..], pair].concat(),
+        );
     }
     let m = ok(
         d,
         &[
+            "analyze",
             "spectrum",
             "tone.wav",
             "--against",
@@ -2095,6 +2342,7 @@ fn inspect_locations_and_transfer_curves_without_loading_dense_matrices() {
     let single = ok(
         d,
         &[
+            "analyze",
             "spectrum",
             "tone.wav",
             "--against",
@@ -2111,6 +2359,7 @@ fn inspect_locations_and_transfer_curves_without_loading_dense_matrices() {
     let rows = ok(
         d,
         &[
+            "analyze",
             "response",
             "Gain.mud",
             "--hz",
@@ -2231,6 +2480,7 @@ fn named_presets_and_mixed_rate_sweeps_match_independent_renders() {
         ok(
             d,
             &[
+                "render",
                 "generate",
                 "sine",
                 "--freq",
@@ -2245,6 +2495,7 @@ fn named_presets_and_mixed_rate_sweeps_match_independent_renders() {
         );
     }
     let args = [
+        "analyze",
         "sweep",
         "F.mud",
         "--input",
@@ -2322,7 +2573,11 @@ fn named_presets_and_mixed_rate_sweeps_match_independent_renders() {
     let mixed = ok(d, &[&args[..], &signals].concat());
     let generated = ok(
         d,
-        &[&["sweep", "F.mud", "--presets", "bank.json"][..], &signals].concat(),
+        &[
+            &["analyze", "sweep", "F.mud", "--presets", "bank.json"][..],
+            &signals,
+        ]
+        .concat(),
     );
     assert_eq!(mixed["input_count"], 4);
     assert_eq!(mixed["count"], 8);
@@ -2401,6 +2656,7 @@ fn stereo_spectra_preserve_cancellation_and_keep_reference_bins_aligned() {
     wav("wet.wav", -1.);
     wav("dry.wav", 1.);
     let args = [
+        "analyze",
         "spectrum",
         "wet.wav",
         "--against",
@@ -2454,6 +2710,7 @@ fn stereo_spectra_preserve_cancellation_and_keep_reference_bins_aligned() {
     let map = ok(
         d,
         &[
+            "analyze",
             "spectrogram",
             "wet.wav",
             "--channel",
@@ -2514,6 +2771,7 @@ fn compare_bands_reports_focus_levels_with_out_of_order_times_and_a_plot() {
         ok(
             dir,
             &[
+                "render",
                 "generate",
                 "sine",
                 "--seconds",
@@ -2527,7 +2785,7 @@ fn compare_bands_reports_focus_levels_with_out_of_order_times_and_a_plot() {
             ],
         );
     }
-    let input = ["compare", "dry.wav", "wet.wav"];
+    let input = ["analyze", "compare", "dry.wav", "wet.wav"];
     let args = [
         &input[..],
         &[
@@ -2601,19 +2859,27 @@ fn plots_keep_the_original_timeline_and_leave_reports_in_the_cli() {
     assert!(!levels.contains("46.81 dB"));
     ok(
         d,
-        &["spectrogram", audio, "--plot", "image.svg", "--hop", "256"],
+        &[
+            "analyze",
+            "spectrogram",
+            audio,
+            "--plot",
+            "image.svg",
+            "--hop",
+            "256",
+        ],
     );
     let sparse = fs::read_to_string(&plot).unwrap();
-    let warnings = plain(d, &["spectrogram", audio, "--hop", "256"]);
+    let warnings = plain(d, &["analyze", "spectrogram", audio, "--hop", "256"]);
     assert!(
         warnings.contains("128 tail") && warnings.contains("0.999979s"),
         "{warnings}"
     );
     assert!(sparse.contains("1.00s") && sparse.contains("url(#gap)"));
-    ok(d, &["spectrogram", audio, "--plot", "image.svg"]);
+    ok(d, &["analyze", "spectrogram", audio, "--plot", "image.svg"]);
     let full = fs::read_to_string(&plot).unwrap();
     assert!(!full.contains("Loudest") && !full.contains("url(#gap)"));
-    let text = plain(d, &["spectrum", audio]);
+    let text = plain(d, &["analyze", "spectrum", audio]);
     assert!(text.contains("clip RMS -46.81") && text.contains("Hann RMS"));
     assert!(!text.contains("11.72 Hz / "));
 }
@@ -2624,9 +2890,17 @@ fn spectrogram_pages_match_points_and_never_guess_the_grid() {
     let d = dir.path();
     ok(
         d,
-        &["generate", "demo", "--seconds", "10", "--out", "long.wav"],
+        &[
+            "render",
+            "generate",
+            "demo",
+            "--seconds",
+            "10",
+            "--out",
+            "long.wav",
+        ],
     );
-    let mut args = vec!["spectrogram", "long.wav", "--channel", "stereo"];
+    let mut args = vec!["analyze", "spectrogram", "long.wav", "--channel", "stereo"];
     for expected in [256, 511] {
         if expected == 511 {
             args.extend(["--hop", "511"]);
@@ -2673,6 +2947,7 @@ fn spectrogram_pages_match_points_and_never_guess_the_grid() {
     let capped = ok(
         d,
         &[
+            "analyze",
             "spectrogram",
             "long.wav",
             "--page",
@@ -2686,7 +2961,10 @@ fn spectrogram_pages_match_points_and_never_guess_the_grid() {
     assert_eq!(capped["selection"]["windows"]["count"], received);
     assert_eq!(capped["selection"]["windows"]["next"], 7 + received);
     assert_eq!(capped["rows_omitted"], 32 - received);
-    let short = ok(d, &["spectrogram", "long.wav", "--page", "0,510,1,10"]);
+    let short = ok(
+        d,
+        &["analyze", "spectrogram", "long.wav", "--page", "0,510,1,10"],
+    );
     assert_eq!(short["selection"]["bins"]["count"], 3);
     assert_eq!(short["dbfs"][0].as_array().unwrap().len(), 3);
     for page in [
@@ -2697,11 +2975,12 @@ fn spectrogram_pages_match_points_and_never_guess_the_grid() {
         "1,2,3,4,5",
         "0,514,1,2",
     ] {
-        fail(d, &["spectrogram", "long.wav", "--page", page]);
+        fail(d, &["analyze", "spectrogram", "long.wav", "--page", page]);
     }
     fail(
         d,
         &[
+            "analyze",
             "spectrogram",
             "long.wav",
             "--page",
@@ -2711,6 +2990,90 @@ fn spectrogram_pages_match_points_and_never_guess_the_grid() {
             "--hz",
             "1000",
         ],
+    );
+}
+
+#[test]
+fn multiple_analysis_windows_match_individual_calls_in_input_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    ok(
+        d,
+        &[
+            "render",
+            "generate",
+            "demo",
+            "--seconds",
+            "1.2",
+            "--out",
+            "gesture.wav",
+        ],
+    );
+    let args = ["analyze", "gesture.wav", "--window", "0.74..0.86,0.2..0.38"];
+    let rows = ok(d, &args);
+    assert_eq!(rows["windows"][0]["start_s"], 0.74);
+    assert_eq!(rows["windows"][1]["end_s"], 0.38);
+    let text = plain(d, &args);
+    assert!(
+        text.contains("0.74..0.86") && text.contains("RMS"),
+        "{text}"
+    );
+    for mode in [
+        &[][..],
+        &["--expr", "input * 0.5"],
+        &["--against", "gesture.wav"],
+    ] {
+        let many = ok(
+            d,
+            &[
+                args.as_slice(),
+                mode,
+                &[
+                    "--window",
+                    "0.74..0.86",
+                    "--fields",
+                    "windows.rms,windows.0.peak",
+                    "--save",
+                    "report.json",
+                ],
+            ]
+            .concat(),
+        );
+        let saved: Value =
+            serde_json::from_slice(&fs::read(d.join("report.json")).unwrap()).unwrap();
+        for (i, w) in ["0.74..0.86", "0.2..0.38", "0.74..0.86"].iter().enumerate() {
+            let one = ok(d, &[&args[..3], &[*w, "--full"], mode].concat());
+            assert!(one["region"].is_object());
+            assert_eq!(many["windows.rms"][i], one["rms"]);
+            assert_eq!(saved["windows"][i]["peak"], one["peak"]);
+        }
+        assert_eq!(many["windows.0.peak"], saved["windows"][0]["peak"]);
+    }
+    let projected = ok(d, &[args.as_slice(), &["--fields", "windows.rms"]].concat());
+    assert_eq!(projected["windows.rms"][0], rows["windows"][0]["rms"]);
+    let error = fail(d, &[args.as_slice(), &["--window", "1.28..1.44"]].concat());
+    assert!(
+        error.to_string().contains("1.28..1.44") && error.to_string().contains("1.200"),
+        "{error}"
+    );
+    fail(d, &[args.as_slice(), &["--plot", "no.png"]].concat());
+    assert!(!d.join("no.png").exists());
+    fail(
+        d,
+        &[args.as_slice(), &["--expect", "windows.0.peak=2..3"]].concat(),
+    );
+    assert!(
+        fail(
+            d,
+            &[
+                "analyze",
+                "gesture.wav",
+                "--window",
+                &["0..0.1"; 17].join(",")
+            ]
+        )
+        .to_string()
+        .contains("16 windows")
     );
 }
 
@@ -2731,7 +3094,18 @@ fn peak_case_replays_through_the_public_render_interface() {
     let suite = ok(d, &["test", "Edge.mud", "--out", "worst.wav", "--full"]);
     let stress = &suite["stress"];
     assert_eq!(suite["checks"], 36);
+    assert_eq!(stress["over_full_scale"], true);
+    let summary = plain(d, &["test", "Edge.mud"]);
+    assert!(
+        summary.contains("HEADROOM")
+            && summary.contains("amount=")
+            && summary.contains("mud test Edge.mud --replay"),
+        "{summary}"
+    );
     let key = stress["case"].as_str().unwrap();
+    let compact = ok(d, &["test", "Edge.mud", "--replay", key]);
+    assert_eq!(compact["stress"]["over_full_scale"], true);
+    assert_eq!(compact["stress"]["over_samples"], stress["over_samples"]);
     let replay = ok(
         d,
         &[
@@ -2791,12 +3165,13 @@ fn peak_case_replays_through_the_public_render_interface() {
             "analyze",
             "explicit.wav",
             "--fields",
-            "peak,peak_frame,peak_dbfs",
+            "peak,peak_frame,peak_dbfs,over_samples",
         ],
     );
     assert_eq!(measured["peak_frame"], stress["frame"]);
     assert_eq!(measured["peak"], suite["stress_peak"]);
     assert_eq!(measured["peak_dbfs"], stress["peak_dbfs"]);
+    assert_eq!(measured["over_samples"], stress["over_samples"]);
     for key in ["48000/1", "1000/31", "48000/abc", "0", "48000/99999"] {
         fail(
             d,
@@ -3065,6 +3440,7 @@ fn decimal_half_frames_align_measurement_automation_and_audio() {
     let tone = ok(
         d,
         &[
+            "render",
             "generate",
             "sine",
             "--rate",
@@ -3084,6 +3460,7 @@ fn decimal_half_frames_align_measurement_automation_and_audio() {
     let measured = ok(
         d,
         &[
+            "analyze",
             "compare",
             "quarter.wav",
             "quarter.wav",
@@ -3151,6 +3528,7 @@ fn decimal_half_frames_align_measurement_automation_and_audio() {
             let r = ok(
                 d,
                 &[
+                    "render",
                     cmd,
                     "edge.wav",
                     "--offset",
@@ -3198,6 +3576,7 @@ fn sidechain_is_separate_from_main_input_and_padded_with_silence() {
     ok(
         d,
         &[
+            "render",
             "generate",
             "sine",
             "--amp",
@@ -3393,7 +3772,7 @@ fn scalar_readouts_preserve_both_channels_and_support_dynamic_quality() {
     );
     fs::write(
         d.join("read.js"),
-        "let v; const stop=MUD.onFrame(f=>v=f.observations); stop(); return v;",
+        "let v; const stop=MUD.subscribe(f=>v=f.observations); stop(); return v;",
     )
     .unwrap();
     let result = ok(
@@ -3415,12 +3794,17 @@ fn scalar_readouts_preserve_both_channels_and_support_dynamic_quality() {
 }
 
 #[test]
-fn skill_gain_assertion_detects_a_broken_control() {
+fn skill_points_to_a_regression_that_detects_a_broken_control() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     ok(root, &["init", "Orbit"]);
     let project = root.join("Orbit");
-    let suite = include_str!("../skills/mud/SKILL.md")
+    assert!(
+        include_str!("../skills/mud/SKILL.md")
+            .contains("mud search --docs \"Make failures repeatable\"")
+    );
+    let example = plain(root, &["search", "--docs", "Make failures repeatable"]);
+    let suite = example
         .split("```json\n")
         .skip(1)
         .map(|block| block.split_once("```").unwrap().0)
@@ -3440,33 +3824,194 @@ fn skill_gain_assertion_detects_a_broken_control() {
 }
 
 #[test]
-fn find_searches_commands_and_skill_references_offline() {
+fn measure_runs_the_audio_guide_examples_and_checks_results_before_projection() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    for heading in ["Custom measurements", "Custom signals"] {
+        let section = plain(d, &["search", "--docs", heading]);
+        let code = section
+            .split_once("```mud\n")
+            .unwrap()
+            .1
+            .split_once("```")
+            .unwrap()
+            .0;
+        let name = code.split_whitespace().nth(1).unwrap();
+        fs::write(d.join(format!("{name}.mud")), code).unwrap();
+        let commands = section
+            .rsplit_once("```sh\n")
+            .unwrap()
+            .1
+            .split_once("```")
+            .unwrap()
+            .0;
+        for line in commands.lines() {
+            let args: Vec<_> = line
+                .strip_prefix("mud ")
+                .unwrap()
+                .split_whitespace()
+                .collect();
+            ok(d, &args);
+        }
+    }
+    let v = ok(
+        d,
+        &[
+            "analyze",
+            "partials.wav",
+            "--expr",
+            "select(abs(input) > 0.25, 1, 0)",
+            "--expect",
+            "mean=0.48..0.51",
+            "--fields",
+            "max",
+        ],
+    );
+    assert_eq!(v["max"], 1.);
+    assert!(v.get("mean").is_none());
+    let v = ok(
+        d,
+        &[
+            "analyze",
+            "tone.wav",
+            "--against",
+            "tone.wav",
+            "--channel",
+            "right",
+            "--expr",
+            "abs(input - sidechain)",
+            "--window",
+            "0.1..0.2",
+            "--expect",
+            "peak=0..0",
+        ],
+    );
+    assert_eq!(v["channel"], "right");
+    assert_eq!(v["peak"], 0.);
+    assert_eq!(v["region"]["start_s"], 0.1);
+    let v = ok(
+        d,
+        &[
+            "analyze",
+            "tone.wav",
+            "--plugin",
+            "Crossings.mud",
+            "--window",
+            "0.5..1",
+        ],
+    );
+    assert_eq!(v["last"], 110.);
+    ok(
+        d,
+        &[
+            "analyze",
+            "partials.wav",
+            "--bands",
+            "150..520",
+            "--expect",
+            "bands.0.centroid_hz=263..265",
+        ],
+    );
+    let why = fail(d, &["analyze", "tone.wav", "--expect", "peak=0..0.1"]);
+    assert!(
+        why["message"].as_str().unwrap().contains("peak was"),
+        "{why}"
+    );
+    for arg in [
+        "mean",
+        "min=2..1",
+        "peak=NaN..1",
+        "unknown=0..1",
+        "periodic.cycles=0..1",
+    ] {
+        fail(d, &["analyze", "tone.wav", "--expect", arg]);
+    }
+    for expr in ["input; output = 1", "sidechain", "input / 0"] {
+        fail(d, &["analyze", "tone.wav", "--expr", expr]);
+    }
+    fail(
+        d,
+        &[
+            "analyze",
+            "tone.wav",
+            "--against",
+            "tone.wav",
+            "--expr",
+            "input-sidechain",
+            "--expect",
+            "rms_dbfs=-200..0",
+        ],
+    );
+    ok(
+        d,
+        &[
+            "render",
+            "generate",
+            "sine",
+            "--seconds",
+            "0.1",
+            "--out",
+            "short.wav",
+        ],
+    );
+    fail(d, &["analyze", "tone.wav", "--against", "short.wav"]);
+}
+
+#[test]
+fn measure_is_discoverable_without_source_or_a_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    assert!(plain(d, &["guide"]).contains("mud analyze"));
+    for term in [
+        "interharmonic",
+        "pulsing",
+        "third difference",
+        "custom DSP",
+        "stateful",
+        "transient",
+        "null test",
+    ] {
+        assert!(plain(d, &["search", term]).contains("analyze"), "{term}");
+    }
+    let desc = ok(d, &["describe", "analyze", "--full"]);
+    assert!(
+        desc["result_fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["path"] == "periodic.residual_db")
+    );
+    assert!(plain(d, &["search", "analyze", "residual"]).contains("residual_db"));
+}
+
+#[test]
+fn search_finds_commands_symbols_and_documentation_offline() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
     for (phrase, hit) in [
-        ("room reverb", "mud decay"),
+        ("room reverb", "mud analyze decay"),
         ("reverberation time", "--rt60"),
-        ("stereo phase", "mud spectrum"),
+        ("stereo phase", "mud analyze spectrum"),
         ("shader", "views.md  Shader"),
         ("delay", "language.md  Delay buffer"),
         ("pitch", "language.md  Pitch tracking"),
-        ("harmonic distortion", "mud harmonics"),
-        ("spectral peaks", "mud spectrum"),
-        ("frequency drift", "mud spectrum"),
-        ("peak persistence", "mud spectrum"),
+        ("harmonic distortion", "mud analyze harmonics"),
+        ("spectral peaks", "mud analyze spectrum"),
+        ("frequency drift", "mud analyze spectrum"),
+        ("peak persistence", "mud analyze spectrum"),
         ("cpu", "mud bench"),
         ("clicks", "audio.md  Edges"),
     ] {
-        let text = plain(d, &["find", phrase]);
+        let text = plain(d, &["search", phrase]);
         assert!(text.contains(hit), "{phrase} -> {text}");
         assert!(text.len() < 1024);
-        let mut args = vec!["find"];
+        let mut args = vec!["search"];
         args.extend(phrase.split_whitespace());
         assert_eq!(plain(d, &args), text);
         assert!(ok(d, &args)["matches"].as_array().unwrap().len() <= 5);
     }
     let help = plain(d, &["--help"]);
-    assert!(help.contains("guide [TOPIC]"));
+    assert!(help.contains("mud guide") && !help.contains("[TOPIC]"));
     assert!(help.contains("describe --errors"));
     assert!(!invoke(d, &["skill"]).status.success());
     assert_eq!(fs::read_dir(d).unwrap().count(), 0);
@@ -3482,6 +4027,23 @@ fn command_catalog_uses_the_cli_and_its_result_fields() {
     assert!(rows.iter().any(|r| r["name"] == "render"));
     let search = ok(d, &["search", "callback", "budget"]);
     assert_eq!(search["matches"][0]["name"], "bench");
+    let cols = ok(
+        d,
+        &[
+            "search",
+            "loudness",
+            "--fields",
+            "matches.category,matches.summary,matches.example",
+        ],
+    );
+    let categories = cols["matches.category"].as_array().unwrap();
+    assert!(categories.contains(&json!("audio")));
+    let doc = categories.iter().position(|c| c == "docs").unwrap();
+    assert!(!cols["matches.summary"][doc].as_str().unwrap().is_empty());
+    assert_eq!(
+        cols["matches.example"][doc],
+        "mud search --docs \"Loudness\""
+    );
     assert_eq!(
         plain(d, &["search", "loudness"]),
         plain(d, &["search", "LOUDNESS"])
@@ -3527,7 +4089,7 @@ fn command_catalog_uses_the_cli_and_its_result_fields() {
             .unwrap()
             .iter()
             .any(|e| e["code"] == "UNKNOWN_FUNCTION"
-                && e["fix"].as_str().unwrap().contains("mud find"))
+                && e["fix"].as_str().unwrap().contains("mud search"))
     );
     for args in [
         &["describe", "unknown"][..],
@@ -3540,38 +4102,114 @@ fn command_catalog_uses_the_cli_and_its_result_fields() {
 }
 
 #[test]
-fn guide_reads_the_bundled_workflow_and_reference_sections_offline() {
+fn dsp_modules_are_discoverable_and_the_documented_split_preserves_audio() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    assert!(plain(d, &["init"]).contains("DSP modules"));
+    assert!(plain(d, &["lang", "search", "modules"]).contains("include"));
+    let docs = plain(d, &["search", "--docs", "modules"]);
+    assert!(docs.starts_with("## DSP modules"), "{docs}");
+    let mut sources = docs
+        .split("```mud\n")
+        .skip(1)
+        .map(|s| s.split_once("```").unwrap().0);
+    let entry = sources.next().unwrap();
+    let stage = sources.next().unwrap();
+    fs::create_dir(d.join("dsp")).unwrap();
+    fs::write(d.join("dsp/Level.mud"), stage).unwrap();
+    fs::write(d.join("Sound.mud"), entry).unwrap();
+    fs::write(
+        d.join("Flat.mud"),
+        entry.replace(r#"include "dsp/Level.mud";"#, stage),
+    )
+    .unwrap();
+    for src in ["Sound.mud", "Flat.mud"] {
+        ok(d, &["check", src]);
+        ok(
+            d,
+            &[
+                "render",
+                src,
+                "--signal",
+                "stereo-noise",
+                "--seed",
+                "367",
+                "--tap",
+                "envelope",
+                "--out",
+                &format!("{src}.wav"),
+            ],
+        );
+    }
+    let diff = ok(
+        d,
+        &[
+            "analyze",
+            "compare",
+            "Sound.mud.wav",
+            "Flat.mud.wav",
+            "--fields",
+            "difference_peak",
+        ],
+    );
+    assert_eq!(diff["difference_peak"].as_f64(), Some(0.));
+}
+
+#[test]
+fn guide_reads_only_technical_reference_pages_offline() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
-    let workflow = plain(d, &["guide"]);
-    assert!(workflow.starts_with("# MUD\n"));
-    assert!(workflow.contains("mud guide start") && workflow.contains("mud bench"));
-    assert_eq!(workflow, plain(d, &["guide", "--full"]));
+    let reference = plain(d, &["guide"]);
+    assert!(reference.starts_with("# MUD\n"));
+    assert!(reference.contains("mud search --docs") && reference.contains("mud bench"));
     assert_eq!(
-        plain(d, &["guide", "build"]),
-        plain(d, &["guide", "products", "Build"])
+        reference.trim(),
+        include_str!("../skills/mud/references/reference.md").trim()
     );
-    let page = plain(d, &["guide", "spectral"]);
-    assert_eq!(
-        page.trim(),
-        include_str!("../skills/mud/spectral.md").trim()
-    );
-    let section = ok(d, &["guide", "spectral.md", "Callback timing"]);
+    assert_eq!(ok(d, &["guide"])["file"], "references/reference.md");
+    assert!(!plain(d, &["guide", "--help"]).contains("skill"));
+    assert!(!plain(d, &["guide", "--help"]).contains("[TOPIC]"));
+    for old in [
+        &["guide", "skill"][..],
+        &["guide", "SKILL.md"],
+        &["guide", "audio"],
+        &["find", "peaks"],
+    ] {
+        assert!(!invoke(d, old).status.success(), "{old:?}");
+    }
+    assert!(reference.contains("## Spectral execution"));
+    assert!(plain(d, &["search", "custom", "checks"]).contains("audio.md  Custom checks"));
+    let quality = plain(d, &["search", "--docs", "audio", "quality"]);
+    assert_eq!(quality, plain(d, &["search", "--docs", "sound quality"]));
+    assert!(quality.contains("mud render audition") && quality.contains("--diff"));
+    for args in [
+        &["--help"][..],
+        &["guide"],
+        &["search", "--docs", "Measurement plans"],
+        &["analyze", "--help"],
+    ] {
+        let text = plain(d, args);
+        assert!(
+            text.lines()
+                .take(10)
+                .any(|line| line.contains("Use only MUD")
+                    && line.contains("No Python or external audio tools")),
+            "{args:?} should explain the native audio workflow up front"
+        );
+    }
+    assert_eq!(reference, plain(d, &["guide", "--full"]));
+    let section = ok(d, &["search", "--docs", "callback", "timing"]);
     let text = section["text"].as_str().unwrap();
     assert!(text.starts_with("## Callback timing") && text.contains("--fields workload"));
-    assert!(page.contains(text) && !text.contains("## Complex bins"));
-    assert!(
-        fail(d, &["guide", "../audio"])["message"]
-            .as_str()
-            .unwrap()
-            .contains("topic")
+    assert!(include_str!("../skills/mud/references/spectral.md").contains(text));
+    assert_eq!(section["file"], "references/spectral.md");
+    assert_eq!(
+        text,
+        plain(d, &["search", "--docs", "Callback timing"]).trim()
     );
-    assert!(
-        fail(d, &["guide", "spectral", "unknown"])["message"]
-            .as_str()
-            .unwrap()
-            .contains("section")
-    );
+    assert!(plain(d, &["search", "--docs", "fft", "hop"]).starts_with("## Hop and latency"));
+    assert!(plain(d, &["search", "--docs", "build"]).starts_with("## Build"));
+    assert_eq!(ok(d, &["search", "--docs", "zzzxnoresults"])["count"], 0);
     assert_eq!(fs::read_dir(d).unwrap().count(), 0);
 }
 
@@ -3600,7 +4238,7 @@ fn measured_room_impulse_has_independent_arrivals_and_projectable_fits() {
         }
     }
     writer.finalize().unwrap();
-    let args = ["decay", "room.wav", "--rt60"];
+    let args = ["analyze", "decay", "room.wav", "--rt60"];
     let result = ok(d, &args);
     assert_eq!(result["rt60"]["left"]["ms"], 5.);
     assert_eq!(result["rt60"]["right"]["ms"], 8.);
@@ -3610,6 +4248,7 @@ fn measured_room_impulse_has_independent_arrivals_and_projectable_fits() {
     let fields = ok(
         d,
         &[
+            "analyze",
             "decay",
             "room.wav",
             "--rt60",
@@ -3625,11 +4264,21 @@ fn measured_room_impulse_has_independent_arrivals_and_projectable_fits() {
         fields["rt60.bands.t30_r_squared"].as_array().unwrap().len(),
         7
     );
-    let full = ok(d, &["decay", "room.wav", "--rt60", "--full"]);
+    let full = ok(d, &["analyze", "decay", "room.wav", "--rt60", "--full"]);
     assert!(full["crossings"].is_object());
     assert!(full["rt60"]["bands"][0].get("t30_r_squared").is_some());
-    assert!(plain(d, &["find", "decay", "rt60"]).contains("--rt60"));
-    fail(d, &["decay", "room.wav", "--rt60", "--period-ms", "50"]);
+    assert!(plain(d, &["search", "analyze", "decay", "rt60"]).contains("--rt60"));
+    fail(
+        d,
+        &[
+            "analyze",
+            "decay",
+            "room.wav",
+            "--rt60",
+            "--period-ms",
+            "50",
+        ],
+    );
 }
 
 #[test]
@@ -3639,6 +4288,7 @@ fn measurement_windows_use_one_frame_range_for_streams_and_references() {
     ok(
         d,
         &[
+            "render",
             "generate",
             "sine",
             "--freq",
@@ -3651,24 +4301,24 @@ fn measurement_windows_use_one_frame_range_for_streams_and_references() {
             "tone.wav",
         ],
     );
-    for command in ["analyze", "spectrogram", "spectrum", "decay", "harmonics"] {
+    for mode in ["", "spectrogram", "spectrum", "decay", "harmonics"] {
+        let mut command = vec!["analyze"];
+        if !mode.is_empty() {
+            command.push(mode);
+        }
+        command.extend(["tone.wav", "--window"]);
         let result = ok(
             d,
-            &[
-                command,
-                "tone.wav",
-                "--window",
-                "0.25..1.25",
-                "--fields",
-                "region",
-            ],
+            &[command.as_slice(), &["0.25..1.25", "--fields", "region"]].concat(),
         );
         assert_eq!(result["region"], json!({"start_s":0.25,"end_s":1.25}));
-        fail(d, &[command, "tone.wav", "--window", "1..2.1"]);
+        command.push("1..2.1");
+        fail(d, &command);
     }
     let v = ok(
         d,
         &[
+            "analyze",
             "spectrum",
             "tone.wav",
             "--against",
@@ -3683,6 +4333,7 @@ fn measurement_windows_use_one_frame_range_for_streams_and_references() {
     assert_eq!(v["reference.frames_used"], 48000);
     assert_eq!(v["tracks.persistence"][0], 1.);
     let options = [
+        "analyze",
         "spectrogram",
         "tone.wav",
         "--window",
@@ -3860,30 +4511,34 @@ fn language_search_signatures_completions_and_errors_agree() {
     assert_eq!(fs::read_to_string(d.join(file)).unwrap(), original);
 }
 
+fn spectral_gain_source(d: &Path) -> String {
+    let guide = plain(d, &["search", "--docs", "Stereo spectral processing"]);
+    guide
+        .split_once("```mud\n")
+        .unwrap()
+        .1
+        .split_once("```")
+        .unwrap()
+        .0
+        .to_owned()
+}
+
 #[test]
 fn first_spectral_example_teaches_alignment_without_picking_a_detector() {
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path();
-    let hint = plain(d, &["examples", "search", "spectral"]);
-    assert!(hint.contains("mud init . --example spectral"));
-    assert!(hint.contains("mud guide spectral \"Stereo spectral processing\""));
-    let source = plain(d, &["examples", "show", "spectral"]);
-    let body = source.split_once('{').unwrap().1.trim();
-    for page in [
-        plain(d, &["lang"]),
-        plain(d, &["guide", "spectral", "Stereo spectral processing"]),
-    ] {
-        assert!(page.contains(body), "{page}");
-    }
+    let source = spectral_gain_source(d);
+    assert!(plain(d, &["lang"]).contains(source.trim()));
+    assert!(source.contains("mask = amount;") && source.contains("input |> scale"));
     for page in [
         plain(d, &["--help"]),
         plain(d, &["guide"]),
-        plain(d, &["guide", "spectral"]),
+        plain(d, &["search", "--docs", "Spectral execution"]),
         plain(d, &["lang"]),
     ] {
-        assert!(!page.contains("--example linked-mask") && !page.contains("let target ="));
+        assert!(!page.contains("let target ="));
     }
-    ok(d, &["init", ".", "--example", "spectral"]);
+    fs::write(d.join("Sound.mud"), source).unwrap();
     let file = "Sound.mud";
     let plan = ok(d, &["explain", file, "--symbol", "scale"]);
     let stages = plan["workload"]["stages"].as_array().unwrap();
@@ -3921,27 +4576,269 @@ fn first_spectral_example_teaches_alignment_without_picking_a_detector() {
 }
 
 #[test]
-fn runnable_examples_share_their_source_and_explain_the_emitted_schedule() {
-    let dir = tempfile::tempdir().unwrap();
-    let d = dir.path();
-    let hits = ok(d, &["examples", "search", "spectral", "suppression"]);
-    assert_eq!(hits["examples"][0]["name"], "linked-mask");
-    let recipe = plain(d, &["examples", "show", "resonance"]);
-    assert!(recipe.contains("otherBinMag") && recipe.contains("observe removed"));
-    for item in ok(d, &["examples"])["examples"].as_array().unwrap() {
-        let id = item["name"].as_str().unwrap();
-        let text = plain(d, &["examples", "show", id]);
-        mud::compiler::compile_str(&text).unwrap();
-        let run = ok(d, &["examples", "run", id]);
-        assert_eq!(text.trim(), run["source"].as_str().unwrap().trim());
-        assert_eq!(run["audio"]["frames"], 48000);
-        assert!(run["comparison"]["difference_rms"].as_f64().unwrap() > 0.0);
+fn targeted_queries_cover_parameter_syntax_dependencies_and_replay() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    for (topic, answer) in [
+        ("parameters", "Choice = Stereo"),
+        ("Choice", "Choice = Stereo"),
+        ("Choices", "--set mode=Mono"),
+        ("choice parameter", "params.mode"),
+        ("MUD_CACHE", "MUD_TOOLS_DIR"),
+        ("MUD_TOOLS_DIR", "MUD_CACHE"),
+        ("jobs", "CMAKE_BUILD_PARALLEL_LEVEL"),
+        ("parallel", "MUD_JOBS"),
+        ("plugin_deps", "mud setup"),
+        ("dependencies", "mud setup"),
+        ("plugin dependencies", "mud setup"),
+        ("project metadata", "mud.toml"),
+        ("regression", "Name.test.json"),
+        ("stress replay", "stress.over_samples"),
+        ("analysis windows", "windows.rms"),
+        ("band measurement", "Filter before slicing"),
+    ] {
+        let result = plain(d, &["search", "--docs", topic]);
+        assert!(result.contains(answer), "{topic}: {result}");
+    }
+    let err = fail(d, &["guide", "spectral.md"]);
+    assert!(err.to_string().contains("mud search --docs"), "{err}");
+    let fields = ok(d, &["search", "analyze", "windows.rms"]);
+    assert_eq!(fields["matches"][0]["example"], "--window 0..0.1,0.2..0.3");
+}
+
+#[test]
+fn band_reference_filters_before_cutting_through_a_nearby_tone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let entry = plain(d, &["lang", "describe", "band"]);
+    assert!(entry.contains("Filter before slicing"), "{entry}");
+    let page = plain(d, &["search", "--docs", "band"]);
+    let program = page
+        .split_once("```mud\n")
+        .unwrap()
+        .1
+        .split_once("```")
+        .unwrap()
+        .0;
+    fs::write(d.join("Checks.mud"), program).unwrap();
+    // 1502 Hz completes 751 cycles in the render, but 300.4 in the slice.
+    // Filtering the 200 ms slice instead would leak into the passband.
+    for (frequency, out) in [("1000", "dry.wav"), ("1502", "wet.wav")] {
+        ok(
+            d,
+            &[
+                "render",
+                "generate",
+                "sine",
+                "--seconds",
+                "0.5",
+                "--freq",
+                frequency,
+                "--amp",
+                "0.25",
+                "--out",
+                out,
+            ],
+        );
+    }
+    let result = ok(
+        d,
+        &[
+            "analyze",
+            "Checks.mud",
+            "--input",
+            "dry.wav",
+            "--input",
+            "wet.wav",
+            "--fields",
+            "values",
+        ],
+    );
+    let values = &result["values"];
+    let dry = values["dry_rms"][0].as_f64().unwrap();
+    assert!((dry - 0.25 / 2f64.sqrt()).abs() < 1e-5, "{values}");
+    assert!(values["wet_rms"][0].as_f64().unwrap() < 1e-5, "{values}");
+}
+
+#[test]
+fn build_and_validation_share_the_reported_compiler_limit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let run = |jobs: &str, cmake: &str| {
+        Command::new(env!("CARGO_BIN_EXE_mud"))
+            .current_dir(d)
+            .env("MUD_JOBS", jobs)
+            .env("CMAKE_BUILD_PARALLEL_LEVEL", cmake)
+            .env_remove("MUD_JUCE_DIR")
+            .env_remove("MUD_JUCE")
+            .env("MUD_TOOLS_DIR", d.join("tools"))
+            .args(["doctor", "--json", "--fields", "sdk,jobs,plugin_deps,next"])
+            .output()
+            .unwrap()
+    };
+    for (jobs, cmake, limit) in [("", "", 6), ("", "4", 4), ("2", "4", 2), ("3", "bad", 3)] {
+        let r = run(jobs, cmake);
+        assert!(r.status.success() && r.stderr.is_empty(), "{r:?}");
+        let result: Value = serde_json::from_slice(&r.stdout).unwrap();
+        assert_eq!(result["jobs"], limit);
+        assert_eq!(result["sdk"], json!(d.join("tools")));
+        assert_eq!(result["next"], "mud setup");
+        assert_eq!(result["plugin_deps"], false);
+    }
+    for (jobs, cmake, name) in [
+        ("0", "4", "MUD_JOBS"),
+        ("", "bad", "CMAKE_BUILD_PARALLEL_LEVEL"),
+    ] {
+        let r = run(jobs, cmake);
+        assert!(!r.status.success() && String::from_utf8_lossy(&r.stderr).contains(name));
+    }
+    for command in ["build", "validate"] {
+        let help = plain(d, &[command, "--help"]);
+        assert!(
+            help.contains("--jobs") && help.contains("MUD_JOBS"),
+            "{help}"
+        );
+        assert!(
+            !invoke(d, &[command, "Sound.mud", "--jobs", "0"])
+                .status
+                .success()
+        );
+    }
+    for args in [
+        &["build", "--help"][..],
+        &["help", "build"],
+        &["describe", "build", "--full"],
+    ] {
+        let r = Command::new(env!("CARGO_BIN_EXE_mud"))
+            .current_dir(d)
+            .env_remove("MUD_JUCE_DIR")
+            .env_remove("MUD_JUCE")
+            .env("MUD_TOOLS_DIR", d.join("tools"))
+            .env("MUD_CACHE", d.join("kernel cache"))
+            .env_remove("MUD_JOBS")
+            .env("CMAKE_BUILD_PARALLEL_LEVEL", "3")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(r.status.success() && r.stderr.is_empty(), "{r:?}");
+        let page = String::from_utf8(r.stdout).unwrap();
+        assert!(
+            page.contains(d.join("tools").to_str().unwrap())
+                && page.contains(d.join("kernel cache").to_str().unwrap())
+                && page.contains("3 by default")
+                && page.contains("mud setup"),
+            "{page}"
+        );
+    }
+    assert!(!d.join("tools").exists() && !d.join("kernel cache").exists());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn build_announces_the_job_limit_and_sdk_only_for_plain_output() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    ok(d, &["init", "Gain"]);
+    let sdk = d.join("private sdk");
+    // An incomplete local checkout fails before any download or native build.
+    fs::create_dir_all(sdk.join("JUCE")).unwrap();
+    let run = |args: &[&str]| {
+        let r = Command::new(env!("CARGO_BIN_EXE_mud"))
+            .current_dir(d.join("Gain"))
+            .env("MUD_JOBS", "2")
+            .env("CMAKE_BUILD_PARALLEL_LEVEL", "3")
+            .env("MUD_TOOLS_DIR", &sdk)
+            .env_remove("MUD_JUCE")
+            .env_remove("MUD_JUCE_DIR")
+            .args(["build", "Sound.mud", "--jobs", "4"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!r.status.success() && r.stdout.is_empty(), "{r:?}");
+        let text = String::from_utf8(r.stderr).unwrap();
+        assert!(text.contains("Incomplete tool installation"), "{text}");
+        text
+    };
+    let out = run(&[]);
+    assert!(
+        out.contains("4 jobs") && out.contains("Preparing JUCE") && out.contains("private sdk"),
+        "{out}"
+    );
+    for mode in [&["--json"][..], &["-q"], &["--fields", "products"]] {
+        let out = run(mode);
+        assert!(
+            !out.contains("4 jobs") && !out.contains("Preparing JUCE"),
+            "{out}"
+        );
+    }
+}
+
+#[test]
+fn command_discovery_leads_to_a_working_invocation_without_a_starter_catalog() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    for args in [
+        &["examples"][..],
+        &["describe", "examples"],
+        &["init", "Unused", "--example", "spectral"],
+    ] {
+        assert!(!invoke(d, args).status.success(), "{args:?}");
     }
     assert_eq!(fs::read_dir(d).unwrap().count(), 0);
-    ok(d, &["init", "Tame", "--example", "linked-mask"]);
-    let file = "Tame/Sound.mud";
-    let original = fs::read_to_string(d.join(file)).unwrap();
-    fail(d, &["init", "Tame", "--example", "delay"]);
+    assert!(!plain(d, &["init", "--help"]).contains("--example"));
+    for page in [
+        plain(d, &["--help"]),
+        plain(d, &["commands"]),
+        plain(d, &["guide"]),
+        include_str!("../skills/mud/SKILL.md").to_string(),
+    ] {
+        assert!(page.contains("mud describe COMMAND"));
+        assert!(!page.contains("mud examples"));
+    }
+    for args in [
+        &["search", "spectral", "peaks"][..],
+        &["analyze", "spectrum", "--help"],
+    ] {
+        assert!(plain(d, args).contains("mud describe analyze spectrum"));
+    }
+    let spec = ok(d, &["describe", "analyze", "spectrum"]);
+    let example = spec["example"].as_str().unwrap();
+    assert!(plain(d, &["describe", "analyze", "spectrum"]).contains(example));
+    ok(
+        d,
+        &[
+            "render", "generate", "sine", "--freq", "1000", "--out", "wet.wav",
+        ],
+    );
+    let args = example
+        .strip_prefix("mud ")
+        .unwrap()
+        .split_ascii_whitespace()
+        .collect::<Vec<_>>();
+    let result = ok(d, &args);
+    assert_eq!(result["requested_hz"], 1000.);
+    assert!((result["peak_hz"].as_f64().unwrap() - 1000.).abs() < 0.1);
+}
+
+#[test]
+fn explain_and_trial_share_the_emitted_schedule_without_editing_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    let file = "Sound.mud";
+    let original = r#"plugin Schedule "Sch1" {
+        spectral remove 2048 overlap 4 {
+            state depth = 0;
+            let rise = 1 - exp(-(hop / 8ms));
+            let peak = max(magnitude, otherMagnitude);
+            depth = lerp(depth, peak, rise);
+            mask = gain(-6dB * depth);
+        }
+        process {
+            let removed = input |> remove;
+            output = input - removed;
+        }
+    }"#;
+    fs::write(d.join(file), original).unwrap();
     let plan = ok(d, &["explain", file, "--rate", "96000", "--block", "32"]);
     let inspect = ok(d, &["inspect", file, "--rate", "96000", "--block", "32"]);
     assert_eq!(plan["workload"], inspect["workload"]);
@@ -4129,4 +5026,586 @@ fn paced_bench_keeps_the_audio_and_counts_late_finishes() {
         ok(d, &[&tiny[..], &["--unpaced"]].concat())["realtime"],
         false
     );
+}
+
+fn guide_program(dir: &Path, heading: &str, path: &str) {
+    let text = plain(dir, &["search", "--docs", heading]);
+    let body = text
+        .split_once("```mud\n")
+        .unwrap()
+        .1
+        .split_once("```")
+        .unwrap()
+        .0;
+    fs::write(dir.join(path), body).unwrap();
+    assert_eq!(ok(dir, &["check", path])["kind"], "measurement");
+}
+
+#[test]
+fn skill_points_to_a_runnable_check_for_both_gain_programs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let section = plain(d, &["search", "--docs", "Custom checks"]);
+    assert!(include_str!("../skills/mud/SKILL.md").contains("mud search --docs \"Custom checks\""));
+    let program = section
+        .split_once("```mud\n")
+        .unwrap()
+        .1
+        .split_once("```")
+        .unwrap()
+        .0;
+    let commands = section
+        .split_once("```sh\n")
+        .unwrap()
+        .1
+        .split_once("```")
+        .unwrap()
+        .0;
+    ok(d, &["init", "Gain"]);
+    fs::create_dir(d.join("Spectral")).unwrap();
+    fs::write(d.join("Spectral/Sound.mud"), spectral_gain_source(d)).unwrap();
+    for name in ["Gain", "Spectral"] {
+        let project = d.join(name);
+        fs::write(project.join("Checks.mud"), program).unwrap();
+        for command in commands.lines() {
+            let args = command
+                .strip_prefix("mud ")
+                .unwrap()
+                .split_ascii_whitespace()
+                .collect::<Vec<_>>();
+            let result = ok(&project, &args);
+            if args[0] == "analyze" {
+                let gain = result["metrics"]["gain_db"]["mean"].as_f64().unwrap();
+                assert!((gain + 6.0206).abs() < 0.001);
+            }
+        }
+    }
+}
+
+#[test]
+fn offline_measurements_are_discoverable_in_an_empty_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let roots = ok(d, &["commands", "--category", "audio"]);
+    assert_eq!(
+        roots["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["name"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["render", "analyze", "test", "bench"]
+    );
+    for old in [
+        "lab", "measure", "audition", "compare", "spectrum", "generate", "probe", "decay",
+    ] {
+        assert!(!invoke(d, &[old, "--help"]).status.success(), "{old}");
+    }
+    assert_eq!(
+        ok(d, &["describe", "analyze", "spectrum"])["name"],
+        "analyze spectrum"
+    );
+    assert!(plain(d, &["guide"]).contains("Measurement plans"));
+    assert!(plain(d, &["lang", "describe", "read", "--context", "measure"]).contains("WAV"));
+    assert!(plain(d, &["lang", "describe", "read"]).contains("buffer"));
+    assert!(plain(d, &["lang", "search", "vibrato", "--context", "measure"]).contains("instantHz"));
+    guide_program(d, "Measurement plans", "Checks.mud");
+    guide_program(d, "Model fitting", "Fit.mud");
+    guide_program(d, "Long recordings", "Scan.mud");
+    let hints = ok(
+        d,
+        &[
+            "lang",
+            "complete",
+            "Checks.mud",
+            "--at",
+            "2:5",
+            "--prefix",
+            "part",
+        ],
+    );
+    assert_eq!(hints["context"], "measure");
+    assert_eq!(hints["items"][0]["label"], "partials");
+    fs::write(
+        d.join("Gain.mud"),
+        r#"plugin Gain "Gabc" {
+        param gain: Float = 1 in 0..2;
+        process { output = gain * input; }
+    }"#,
+    )
+    .unwrap();
+    let a = ok(
+        d,
+        &[
+            "analyze",
+            "Checks.mud",
+            "--plugin",
+            "Gain.mud",
+            "--set",
+            "gain=0.5",
+            "--plot",
+            "out/check.svg",
+            "--save",
+            "out/check.json",
+            "--expect",
+            "metrics.gain_db.max=-6.03..-6.02",
+        ],
+    );
+    let batch = ok(d, &["check", "Checks.mud", "Gain.mud", "Scan.mud"]);
+    assert_eq!(batch["plugins"], 1);
+    assert_eq!(batch["measurements"], 2);
+    assert!(plain(d, &["search", "analyze", "median"]).contains("metrics.NAME.median"));
+    assert_eq!(a["renders"], 3);
+    assert_eq!(a["metrics"]["gain_db"]["count"], 3);
+    assert!(a.get("values").is_none());
+    let saved: Value =
+        serde_json::from_slice(&fs::read(d.join("out/check.json")).unwrap()).unwrap();
+    assert_eq!(a["metrics"], saved["metrics"]);
+    assert_eq!(saved["values"]["frequency_hz"], json!([220., 440., 880.]));
+    assert!(
+        fs::read_to_string(d.join("out/check.svg"))
+            .unwrap()
+            .contains("gain_db")
+    );
+    ok(
+        d,
+        &[
+            "analyze",
+            "Fit.mud",
+            "--expect",
+            "metrics.slope.mean=1.99999..2.00001",
+            "--expect",
+            "metrics.error.max=0..0.000001",
+        ],
+    );
+    ok(
+        d,
+        &[
+            "render",
+            "generate",
+            "sine",
+            "--freq",
+            "220",
+            "--seconds",
+            "2",
+            "--out",
+            "in.wav",
+        ],
+    );
+    ok(
+        d,
+        &[
+            "analyze",
+            "Scan.mud",
+            "--input",
+            "in.wav",
+            "--input",
+            "in.wav",
+            "--expect",
+            "metrics.peak_hz.count=4..4",
+            "--expect",
+            "metrics.peak_hz.max=220..220",
+        ],
+    );
+}
+
+#[test]
+fn offline_diagnostics_precede_io_and_numeric_failures_are_actionable() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    for bad in [
+        "sine(440, 1)",
+        "stats(3)",
+        "fit(list(1),list(0),list(2),samples(read(0)))",
+        "missing(x)",
+        "unknown",
+        "read(0)",
+    ] {
+        fs::write(
+            d.join("Bad.mud"),
+            format!("measure {{\n report x = {bad};\n}}"),
+        )
+        .unwrap();
+        for command in [
+            &["check", "Bad.mud"][..],
+            &["analyze", "Bad.mud", "--input", "missing.wav"],
+        ] {
+            let e = fail(d, command);
+            assert_eq!(e["code"], "MEASUREMENT", "{e}");
+            assert_eq!(e["line"], 2, "{e}");
+        }
+    }
+    for bad in [
+        "1/0",
+        "sqrt(-1)",
+        "list(1,2)+list(2,3,4)",
+        "at(list(1),1)",
+        "range(1e9)",
+        "corr(list(1,1),list(1,2))",
+        "at(diff(list(1)),0)",
+        "mean(mask(range(3),range(3)>10))",
+    ] {
+        fs::write(d.join("Bad.mud"), format!("measure {{report x = {bad};}}")).unwrap();
+        let why = fail(d, &["analyze", "Bad.mud"]);
+        assert!(why["message"].as_str().unwrap().contains("line 1"), "{why}");
+    }
+    fs::write(
+        d.join("Bad.mud"),
+        r#"plugin Bad "Badd" { process { output = render(input); } }"#,
+    )
+    .unwrap();
+    fail(d, &["check", "Bad.mud"]);
+    fs::write(d.join("Bad.mud"), "measure {report x = 1;}").unwrap();
+    fail(
+        d,
+        &[
+            "analyze",
+            "Bad.mud",
+            "--expect",
+            "metrics.x.min=0..0",
+            "--fields",
+            "renders",
+        ],
+    );
+    fail(d, &["analyze", "Bad.mud", "--save", "Bad.mud"]);
+    ok(d, &["check", "Bad.mud"]);
+}
+
+#[test]
+fn offline_spectral_math_has_known_controls() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    fs::write(
+        d.join("Controls.mud"),
+        r#"measure {
+        let a = sines(list(240,480),list(0.6,0.2),list(0,0),1s,48000);
+        let stereo = signal(a, a*0.5, 48000);
+        let p = partials(stereo, 240, 2);
+        let h = instantHz(stereo,210,270,20);
+        let isolated = band(stereo,210,270,20);
+        let s = spectrum(stereo);
+        report phase = at(s.phase,240);
+        report peak = max(s.magnitude);
+        report ratio = at(p.db,1)-at(p.db,0);
+        report detected = median(slice(h,12000,36000,48));
+        report filtered = rms(samples(slice(isolated,250ms,750ms)));
+        report diff = rollingMax(diff(list(1,3,2,10,11)),1);
+        report correlation = corr(samples(stereo),a);
+    }"#,
+    )
+    .unwrap();
+    let result = ok(
+        d,
+        &[
+            "analyze",
+            "Controls.mud",
+            "--channel",
+            "right",
+            "--full",
+            "--expect",
+            "metrics.phase.min=-1.571..-1.570",
+            "--expect",
+            "metrics.peak.min=0.299..0.301",
+            "--expect",
+            "metrics.ratio.mean=-9.55..-9.54",
+            "--expect",
+            "metrics.detected.min=239.99..240.01",
+            "--expect",
+            "metrics.filtered.min=0.212..0.213",
+            "--expect",
+            "metrics.correlation.min=0.9999..1.0001",
+        ],
+    );
+    assert_eq!(result["values"]["diff"], json!([2., 8., 8., 8.]));
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("verification/analysis/Periodic.mud");
+    ok(d, &["check", path.to_str().unwrap()]);
+}
+
+#[test]
+fn continuous_measurements_retain_state_across_io_boundaries() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    fs::write(
+        d.join("Counter.mud"),
+        r#"plugin Counter "Cntr" {
+        state count = 0;
+        process { count = count + 1; output = count; }
+    }"#,
+    )
+    .unwrap();
+    ok(
+        d,
+        &[
+            "render",
+            "generate",
+            "sine",
+            "--seconds",
+            "3",
+            "--out",
+            "x.wav",
+        ],
+    );
+    let a = ok(
+        d,
+        &[
+            "analyze",
+            "x.wav",
+            "--plugin",
+            "Counter.mud",
+            "--expect",
+            "last=144000..144000",
+        ],
+    );
+    assert_eq!(a["max_step"]["delta"], 1.);
+    assert_eq!(a["max_third_difference"]["delta"], 0.);
+    ok(
+        d,
+        &[
+            "analyze",
+            "x.wav",
+            "--expr",
+            "abs(input-sidechain)",
+            "--against",
+            "x.wav",
+            "--expect",
+            "peak=0..0",
+        ],
+    );
+}
+
+#[test]
+fn offline_window_counts_use_the_same_absolute_clock_as_reads_and_slices() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    ok(
+        d,
+        &[
+            "render",
+            "generate",
+            "sine",
+            "--rate",
+            "44100",
+            "--seconds",
+            "1",
+            "--out",
+            "take.wav",
+        ],
+    );
+    fs::write(
+        d.join("Grid.mud"),
+        r#"measure {
+        let x = read(0);
+        for i in 0..windows(0,1ms) {
+            let block = read(0,i*1ms,(i+1)*1ms);
+            report size = frames(block);
+        }
+        for i in 0..windows(0,20ms,5ms) {
+            let a = i*5ms;
+            let b = a+20ms;
+            let window = read(0,a,b);
+            let clip = slice(x,a,(i+4)*5ms);
+            report overlap = frames(window);
+            report mismatch = max(abs(samples(window)-samples(clip)));
+        }
+        report longer = windows(0,1.1s);
+        report partial = windows(0,300ms);
+    }"#,
+    )
+    .unwrap();
+    let data = ok(d, &["analyze", "Grid.mud", "--input", "take.wav", "--full"]);
+    let sizes = data["values"]["size"].as_array().unwrap();
+    assert_eq!(sizes.len(), 1000);
+    for (i, size) in sizes.iter().enumerate() {
+        // The absolute boundaries are multiples of 44.1 frames, ties up.
+        let frame = |i: usize| (441 * i + 5) / 10;
+        assert_eq!(size.as_f64(), Some((frame(i + 1) - frame(i)) as f64), "{i}");
+    }
+    let stats = &data["metrics"];
+    assert_eq!(stats["overlap"]["count"], 197);
+    assert_eq!(stats["overlap"]["min"], 882.);
+    assert_eq!(stats["overlap"]["max"], 882.);
+    assert_eq!(stats["mismatch"]["max"], 0.);
+    assert_eq!(stats["longer"]["max"], 0.);
+    assert_eq!(stats["partial"]["max"], 3.);
+    for expr in [
+        "windows(0,0ms)",
+        "windows(0,20ms,0ms)",
+        "windows(0,1s,0.01ms)",
+    ] {
+        fs::write(
+            d.join("Invalid.mud"),
+            format!("measure {{ report n = {expr}; }}"),
+        )
+        .unwrap();
+        fail(d, &["analyze", "Invalid.mud", "--input", "take.wav"]);
+    }
+}
+
+#[test]
+fn offline_decay_distinguishes_discrete_echoes_and_a_known_reverb_slope() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    fs::write(
+        d.join("Tail.mud"),
+        r#"measure {
+        let sr = 48000;
+        let t = range(sr);
+        let clicks = (t % 2400 == 0) * pow(0.75, floor(t/2400));
+        let echoes = decay(signal(clicks, sr));
+        let tail = room(signal(amp(-100*t/sr),sr));
+        report taps = echoes.event_count;
+        report delay_ms = echoes.regular_spacing_ms;
+        report rt60_s = list(tail.t20_seconds,tail.t30_seconds);
+    }"#,
+    )
+    .unwrap();
+    ok(
+        d,
+        &[
+            "analyze",
+            "Tail.mud",
+            "--expect",
+            "metrics.taps.mean=20..20",
+            "--expect",
+            "metrics.delay_ms.max=50..50",
+            "--expect",
+            "metrics.rt60_s.min=0.5999..0.6001",
+            "--expect",
+            "metrics.rt60_s.max=0.5999..0.6001",
+        ],
+    );
+}
+
+#[test]
+fn grouped_symbol_lookups_match_individual_entries_in_order() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let names = ["read", "signal", "slice"];
+    let batch = ok(
+        d,
+        &[
+            "lang",
+            "describe",
+            "read",
+            "signal",
+            "slice",
+            "--context",
+            "measure",
+        ],
+    );
+    assert_eq!(batch["count"], names.len());
+    for (i, name) in names.iter().enumerate() {
+        let mut entry = ok(d, &["lang", "describe", name, "--context", "measure"]);
+        entry.as_object_mut().unwrap().remove("ok");
+        assert_eq!(batch["items"][i], entry);
+    }
+    let text = plain(d, &["lang", "describe", "input", "other", "channel"]);
+    for name in ["input:", "other:", "channel:"] {
+        assert!(text.contains(name), "{text}");
+    }
+    let err = fail(
+        d,
+        &[
+            "lang",
+            "describe",
+            "read",
+            "specturm",
+            "--context",
+            "measure",
+        ],
+    );
+    assert!(
+        err["message"]
+            .as_str()
+            .unwrap()
+            .contains("spectrum --context measure")
+    );
+}
+
+#[test]
+fn offline_language_diagnostics_and_typos_stay_in_the_selected_context() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    let args = ["lang", "describe", "signal", "--context", "measure"];
+    let params = ok(d, &args)["parameters"].clone();
+    assert_eq!(params[1]["optional"], true);
+    assert_eq!(params[2]["name"], "rate");
+    assert_eq!(params[2]["optional"], false);
+    let hint = "mud lang describe spectrum --context measure";
+    let error = fail(d, &["lang", "describe", "specturm", "--context", "measure"]);
+    assert!(error["message"].as_str().unwrap().contains(hint), "{error}");
+    assert!(plain(d, &["lang", "search", "specturm", "--context", "measure"]).contains(hint));
+    for (expr, signature) in [
+        ("specturm(sine(220,1s))", "spectrum(x: Audio"),
+        ("read(0,1,2)", "start: Time"),
+        ("sine(440,1)", "duration: Time"),
+    ] {
+        fs::write(
+            d.join("Bad.mud"),
+            format!("measure {{ let x = {expr}; report ok = 1; }}"),
+        )
+        .unwrap();
+        let error = fail(d, &["check", "Bad.mud"]);
+        assert!(
+            error["message"].as_str().unwrap().contains(signature),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn first_examples_show_pipes_and_measurement_chains_match_nested_calls() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    assert!(plain(d, &["search", "--docs", "Measurement plans"]).contains("dry |> render(64)"));
+    assert!(plain(d, &["lang"]).contains("read(0) |> samples |> abs |> max"));
+    assert!(plain(d, &["lang"]).contains("input |> scale"));
+    assert!(plain(d, &["lang", "describe", "|>"]).contains("g(f(x, a))"));
+    for term in ["pipe", "|>"] {
+        let search = ok(d, &["lang", "search", term, "--context", "measure"]);
+        assert_eq!(search["items"][0]["name"], "|>");
+    }
+    fs::write(
+        d.join("Pipe.mud"),
+        r#"measure {
+        let x = sine(440Hz, 1s, 0.5);
+        let y = x |> slice(500ms, 1s) |> samples;
+        report piped = y |> rms |> db;
+        report nested = db(rms(samples(slice(x, 500ms, 1s))));
+        report ratio = 0.25 / 0.5 |> db;
+        report multiple = list(1,2,3) |> at(1);
+    }"#,
+    )
+    .unwrap();
+    let result = ok(
+        d,
+        &[
+            "analyze",
+            "Pipe.mud",
+            "--full",
+            "--expect",
+            "metrics.ratio.mean=-6.021..-6.02",
+        ],
+    );
+    assert_eq!(result["values"]["piped"], result["values"]["nested"]);
+    assert_eq!(result["values"]["multiple"], json!([2.]));
+    ok(
+        d,
+        &[
+            "render",
+            "generate",
+            "sine",
+            "--seconds",
+            "0.1",
+            "--out",
+            "x.wav",
+        ],
+    );
+    let measure = |expr| {
+        ok(
+            d,
+            &["analyze", "x.wav", "--expr", expr, "--fields", "peak,rms"],
+        )
+    };
+    assert_eq!(measure("input * 0.5 |> abs"), measure("abs(input * 0.5)"));
 }

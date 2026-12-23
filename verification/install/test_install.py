@@ -43,6 +43,7 @@ class PortableInstall(unittest.TestCase):
         self.workspace = self.root / "empty project"
         self.prefix = self.root / "local prefix"
         self.docs = self.prefix / "share/doc/mud"
+        self.skill = self.prefix / "skills/mud"
         self.exe = self.prefix / "bin/mud"
         self.tmp = self.root / "scratch"
         for folder in (self.home, self.workspace, self.tmp):
@@ -73,22 +74,24 @@ class PortableInstall(unittest.TestCase):
                          success=success)
 
     def verify_layout(self):
-        skill_files = {p.name: p for p in (ROOT / "skills" / "mud").glob("*.md")}
-        skill_files["LICENSE"] = ROOT / "LICENSE"
-        self.assertIn("SKILL.md", skill_files)
+        skill_files = {p.relative_to(ROOT).as_posix(): p for p in (ROOT / "skills/mud").rglob("*.md")}
+        self.assertIn("skills/mud/SKILL.md", skill_files)
         expected = {self.exe, self.exe.parent, self.docs, self.docs.parent, self.docs.parent.parent,
-                    self.docs / MARKER, *(self.docs / name for name in skill_files)}
+                    self.docs / MARKER, self.docs / "LICENSE", self.skill, self.skill.parent,
+                    self.skill / "references", *(self.prefix / name for name in skill_files)}
         self.assertEqual(set(self.prefix.rglob("*")), expected)
         self.assertFalse(any(p.is_symlink() for p in expected))
         self.assertTrue(os.access(self.exe, os.X_OK))
         self.assertEqual(digest(self.exe), digest(BUILT))
         self.assertFalse(self.exe.samefile(BUILT))
         manifest = json.loads((self.docs / MARKER).read_text())
-        self.assertEqual(set(manifest), {"mud", *skill_files})
+        self.assertEqual(set(manifest), {"mud", "LICENSE", *skill_files})
         self.assertEqual(manifest["mud"], digest(self.exe))
+        self.assertEqual(manifest["LICENSE"], digest(ROOT / "LICENSE"))
+        self.assertEqual(digest(self.docs / "LICENSE"), digest(ROOT / "LICENSE"))
         for name, source in skill_files.items():
             self.assertEqual(manifest[name], digest(source))
-            self.assertEqual(digest(self.docs / name), digest(source))
+            self.assertEqual(digest(self.prefix / name), digest(source))
         for path in expected:
             if path.is_file():
                 content = path.read_bytes()
@@ -98,10 +101,21 @@ class PortableInstall(unittest.TestCase):
         self.assertFalse((self.home / ".local").exists())
         self.assertFalse((self.home / "Library/Caches/mud-lang/sdk").exists())
 
+    def verify_skill_hint(self, message, directory):
+        self.assertIn(f"Bundled MUD skill at {directory}\n", message)
+        self.assertIn("Copy or symlink this directory", message)
+        for target in (".agents/skills/mud", ".config/opencode/skills/mud", ".claude/skills/mud"):
+            self.assertIn("~/" + target, message)
+            self.assertFalse(os.path.lexists(self.home / target))
+        self.assertIn("run mud guide", message)
+        self.assertIn("No Python or external audio tools", (directory / "SKILL.md").read_text())
+        self.assertEqual({p.name for p in directory.iterdir()}, {"SKILL.md", "references"})
+        self.assertTrue((directory / "references/audio.md").is_file())
+
     def test_portable_layout_and_reinstall(self):
-        self.install()
+        self.verify_skill_hint(self.install(), self.skill)
         self.verify_layout()
-        self.install()
+        self.verify_skill_hint(self.install(), self.skill)
         self.verify_layout()
 
     def test_upgrade_retains_unrelated_prefix_files(self):
@@ -119,28 +133,29 @@ class PortableInstall(unittest.TestCase):
         self.install()
         self.assertEqual(digest(self.exe), digest(BUILT))
         self.assertFalse(old.exists())
-        self.assertEqual(digest(self.docs / "SKILL.md"), digest(ROOT / "skills/mud/SKILL.md"))
+        self.assertEqual(digest(self.skill / "SKILL.md"), digest(ROOT / "skills/mud/SKILL.md"))
         for neighbor in neighbors:
             self.assertEqual(neighbor.read_text(), "leave untouched")
 
     def test_init_with_the_executable_alone(self):
         self.install()
         # An author may receive only the CLI and start outside any checkout.
-        self.prefix.joinpath("share").rename(self.root / "skill")
+        self.prefix.joinpath("share").rename(self.root / "share")
+        self.prefix.joinpath("skills").rename(self.root / "skills")
         report = json.loads(self.call("mud", "init", "--json"))
         self.assertEqual(report["source"], "Sound.mud")
         self.assertFalse((self.workspace / "AGENTS.md").exists())
         self.assertFalse((self.workspace / ".agents").exists())
-        self.assertIn("mud decay", self.call("mud", "find", "rt60"))
-        self.assertIn("mud guide start", self.call("mud", "guide"))
+        self.assertIn("mud analyze decay", self.call("mud", "search", "rt60"))
+        self.assertIn("mud search --docs", self.call("mud", "guide"))
         self.assertIn("mask = amount", self.call("mud", "lang"))
-        self.assertIn("mud init . --example spectral", self.call("mud", "examples", "search", "spectral"))
-        self.assertIn("observe difference", self.call("mud", "examples", "show", "spectral"))
-        self.assertIn("observe removed", self.call("mud", "examples", "show", "resonance"))
-        self.assertIn("otherMagnitude", self.call("mud", "examples", "show", "linked-mask"))
+        self.assertIn("observe difference", self.call("mud", "search", "--docs", "Stereo spectral processing"))
+        self.assertIn("mud describe COMMAND", self.call("mud", "commands"))
+        self.assertIn("mud describe analyze spectrum", self.call("mud", "search", "spectral", "peaks"))
+        self.assertIn("mud analyze spectrum wet.wav --hz 1000", self.call("mud", "describe", "analyze", "spectrum"))
         self.assertIn("Hz", self.call("mud", "lang", "search", "lowpass"))
         self.assertIn("per channel", self.call("mud", "explain", report["source"]))
-        self.assertIn("FFT", self.call("mud", "guide", "spectral", "Callback timing"))
+        self.assertIn("FFT", self.call("mud", "search", "--docs", "Callback timing"))
         self.assertIn("deadline_misses", self.call("mud", "describe", "bench", "--full"))
         self.assertEqual(self.call("mud", "check", report["source"]), "")
         self.assertEqual(json.loads(self.call("mud", "init", "--json"))["created"], [])
@@ -156,8 +171,8 @@ class PortableInstall(unittest.TestCase):
         info = json.loads(self.call("mud", "doctor", "--json", "--full"))
         self.assertTrue(info["ok"] and info["lsp"])
         self.assertFalse(info["plugin_deps"])
-        self.assertIn("mud find", (moved / "share/doc/mud/SKILL.md").read_text())
-        self.assertIn("render", self.call("mud", "find", "render"))
+        self.assertIn("mud search", (moved / "skills/mud/SKILL.md").read_text())
+        self.assertIn("render", self.call("mud", "search", "render"))
         self.call("mud", "new", "Portable.mud")
         self.assertEqual(self.call("mud", "check", "Portable.mud"), "")
         effect = json.loads(self.call("mud", "inspect", "Portable.mud", "--json"))
@@ -175,7 +190,7 @@ class PortableInstall(unittest.TestCase):
     def test_embedded_language_server(self):
         self.install()
         request = {"jsonrpc": "2.0", "id": 1, "method": "initialize"}
-        self.assertIn("html.md  MUD.onSpectrum", self.call("mud", "find", "MUD.onSpectrum"))
+        self.assertIn("html.md  MUD.onSpectrum", self.call("mud", "search", "MUD.onSpectrum"))
         payload = json.dumps(dict(request, params={"capabilities": {}}))
         stream = f"Content-Length: {len(payload)}\r\n\r\n{payload}"
         reply = self.call("mud", "lsp", stdin=stream)
@@ -193,8 +208,8 @@ class PortableInstall(unittest.TestCase):
         self.expect_refusal()
 
     def test_skill_collision(self):
-        self.docs.mkdir(parents=True)
-        (self.docs / "SKILL.md").write_text("owned by someone else")
+        self.skill.mkdir(parents=True)
+        (self.skill / "SKILL.md").write_text("owned by someone else")
         self.expect_refusal()
 
     def test_modified_executable(self):
@@ -204,12 +219,17 @@ class PortableInstall(unittest.TestCase):
 
     def test_modified_skill(self):
         self.install()
-        (self.docs / "SKILL.md").write_text("my own notes")
+        (self.skill / "SKILL.md").write_text("my own notes")
         self.expect_refusal()
 
     def test_extra_file_in_skill(self):
         self.install()
-        (self.docs / "notes.txt").write_text("private notes")
+        (self.skill / "references/notes.txt").write_text("private notes")
+        self.expect_refusal()
+
+    def test_missing_reference(self):
+        self.install()
+        (self.skill / "references/audio.md").unlink()
         self.expect_refusal()
 
     def test_new_release_skill_name_conflicts_with_unmanaged_file(self):
@@ -217,9 +237,9 @@ class PortableInstall(unittest.TestCase):
         # The old release didn't ship spectral.md, but the user created it.
         marker = self.docs / MARKER
         inventory = json.loads(marker.read_text())
-        del inventory["spectral.md"]
+        del inventory["skills/mud/references/spectral.md"]
         marker.write_text(json.dumps(inventory))
-        (self.docs / "spectral.md").write_text("user-authored spectral notes")
+        (self.skill / "references/spectral.md").write_text("user-authored spectral notes")
         self.expect_refusal()
 
     def test_corrupt_or_unrecognized_receipts(self):
@@ -240,7 +260,8 @@ class PortableInstall(unittest.TestCase):
 
     def test_symlinked_receipt_or_managed_file(self):
         self.install()
-        for path in (self.docs / MARKER, self.docs / "SKILL.md", self.exe):
+        for path in (self.docs / MARKER, self.skill / "SKILL.md", self.skill / "references/audio.md",
+                     self.skill / "references", self.exe):
             with self.subTest(path=path.name):
                 detached = self.root / path.name
                 path.rename(detached)
@@ -250,7 +271,7 @@ class PortableInstall(unittest.TestCase):
                 detached.rename(path)
 
     def test_symlink_destinations_and_ancestors(self):
-        for relative in ("bin", "share", "share/doc", "bin/mud", "share/doc/mud"):
+        for relative in ("bin", "share", "share/doc", "bin/mud", "share/doc/mud", "skills", "skills/mud"):
             with self.subTest(relative=relative):
                 dest = self.prefix / relative
                 dest.parent.mkdir(parents=True, exist_ok=True)
@@ -272,18 +293,19 @@ class PortableInstall(unittest.TestCase):
             report = json.loads(self.call(BUILT, "self-install", *args, "--json", "--full"))
             skill = root / "current/skills/mud/SKILL.md"
             self.assertEqual(Path(report["skill"]), skill)
+            self.verify_skill_hint(report["message"], skill.parent)
             self.assertEqual(Path(report["executable"]), exe)
             self.assertTrue(exe.is_symlink() and (root / "current").is_symlink())
             self.assertEqual(exe.resolve(), Path(report["version_dir"]) / "bin/mud")
             self.assertEqual(skill.resolve().parent.parent.parent.parent, root / "versions")
             self.assertEqual(digest(skill), digest(ROOT / "skills/mud/SKILL.md"))
-            self.assertEqual({f.name for f in skill.parent.glob("*.md")},
-                             {f.name for f in (ROOT / "skills/mud").glob("*.md")})
+            self.assertEqual({f.relative_to(skill.parent) for f in skill.parent.rglob("*")},
+                             {f.relative_to(ROOT / "skills/mud") for f in (ROOT / "skills/mud").rglob("*")})
             self.assertEqual(len(list((root / "versions").iterdir())), 1)
             self.assertEqual(set(self.home.iterdir()), {prefix})
             self.assertEqual(set(prefix.iterdir()), {prefix / "share", prefix / "bin"})
         self.assertEqual(list(self.workspace.iterdir()), [])
-        self.assertIn("mud find", self.call("mud", "guide"))
+        self.assertIn("mud search", self.call("mud", "guide"))
         info = json.loads(self.call("mud", "doctor", "--json"))
         self.assertEqual(Path(info["sdk"]), root / "sdk")
         self.assertEqual(Path(info["cache"]), root / "cache")
@@ -299,20 +321,17 @@ class PortableInstall(unittest.TestCase):
         self.assertEqual(Path(overridden["cache"]), self.tmp / "cache")
         self.assertEqual(Path(overridden["sdk"]), self.tmp / "tools")
 
-    def test_legacy_installer_link_is_retired_and_files_preserved(self):
-        prefix = self.home / ".local"
-        self.install()
-        self.prefix.rename(prefix)
-        docs = prefix / "share/doc/mud"
+    def test_linking_the_advertised_directory_preserves_all_references(self):
+        output = self.call(BUILT, "self-install")
+        skill = self.home / ".local/share/mud/current/skills/mud"
+        self.verify_skill_hint(output, skill)
         link = self.home / ".agents/skills/mud"
         link.parent.mkdir(parents=True)
-        link.symlink_to(docs)
-        self.call(BUILT, "self-install", "--prefix", prefix)
-        self.assertFalse(link.is_symlink() or docs.exists())
-        legacy, = (prefix / "share/mud/versions").glob("legacy-*")
-        self.assertEqual(digest(legacy / "bin/mud"), digest(BUILT))
-        self.assertEqual(digest(legacy / "skills/mud/SKILL.md"), digest(ROOT / "skills/mud/SKILL.md"))
-        self.assertTrue((prefix / "bin/mud").is_symlink())
+        link.symlink_to(skill, target_is_directory=True)
+        self.call(BUILT, "self-install")
+        self.assertEqual(link.readlink(), skill)
+        for page in (ROOT / "skills/mud").rglob("*.md"):
+            self.assertEqual(digest(link / page.relative_to(ROOT / "skills/mud")), digest(page))
 
     def test_custom_agent_files_are_left_alone(self):
         skills = self.home / ".agents/skills"

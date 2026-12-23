@@ -1,5 +1,5 @@
-// Drag handles input. Edit its children for appearance. Run mud guide views Style.
-// For meters and spectra, run mud guide views "Signals UI".
+// Drag handles input. Edit its children for appearance. Run mud search --docs Style.
+// For meters and spectra, run mud search --docs "Signals UI".
 export default function View() {
     return <Panel width={320} height={120}>
         <Drag x={32} y={32} width={256} height={56} bind={params.amount}>

@@ -6,15 +6,12 @@ use rustfft::{Fft, FftPlanner, num_complex::Complex64};
 use serde_json::{Value, json};
 use std::{f64::consts::PI, sync::Arc};
 
-const WIDTH: usize = 1050;
-const HEIGHT: usize = 350;
 const FLOOR: f64 = -160.;
 pub(super) const INPUT_GATE: f64 = -120.;
 const SUPPORT: f64 = -96.;
 type Stereo<'a> = (&'a [f32], &'a [f32]);
 
-/// Frequency arrays include DC and Nyquist. Cells are row-major in ascending
-/// log frequency, with the first sample at the left and DC at the bottom.
+/// Frequency arrays include DC and Nyquist.
 pub struct DifferenceMap {
     pub summary: Value,
     pub hz: Vec<f64>,
@@ -22,9 +19,6 @@ pub struct DifferenceMap {
     pub b_dbfs: Vec<f64>,
     pub residual_dbfs: Vec<f64>,
     pub delta_db: Vec<Option<f64>>,
-    pub width: usize,
-    pub height: usize,
-    pub cells: Vec<f32>,
 }
 
 impl DifferenceMap {
@@ -194,9 +188,6 @@ fn spectrum(a: Stereo<'_>, b: Stereo<'_>, rate: u32, mut grid: Grid) -> Differen
         b_dbfs: Vec::with_capacity(bins),
         residual_dbfs: Vec::with_capacity(bins),
         delta_db: Vec::with_capacity(bins),
-        width: WIDTH,
-        height: HEIGHT,
-        cells: Vec::new(),
     };
     let mut strongest = FLOOR;
     for (k, p) in powers.iter().enumerate() {
@@ -296,24 +287,11 @@ fn heat(a: Stereo<'_>, b: Stereo<'_>, rate: u32, mut grid: Grid, map: &mut Diffe
     map.summary["hop_frames"] = json!(hop);
     map.summary["peak"] = Value::Null;
     if a == b {
-        map.cells = vec![FLOOR as f32; WIDTH * HEIGHT];
         return;
     }
-    let nyq = rate as f64 * 0.5;
     let step = rate as f64 / n as f64;
-    let pos = |k: f64| {
-        ((HEIGHT - 1) as f64 * (k.max(0.) * step / 50.).ln_1p() / (nyq / 50.).ln_1p() + 0.5)
-            as usize
-    };
-    let ranges = (0..=n / 2)
-        .map(|k| {
-            let lo = pos(k as f64 - 0.5).min(HEIGHT - 1);
-            let hi = pos(k as f64 + 0.5).clamp(pos(k as f64) + 1, HEIGHT);
-            lo..hi
-        })
-        .collect::<Vec<_>>();
+    let bins = n / 2 + 1;
     let mut x = vec![Complex64::default(); n];
-    let mut power = vec![0.; WIDTH * HEIGHT];
     let last = a.0.len() - 1;
     let mut peak = 0.;
     let mut peak_energy = 0.;
@@ -321,14 +299,11 @@ fn heat(a: Stereo<'_>, b: Stereo<'_>, rate: u32, mut grid: Grid, map: &mut Diffe
     let mut peak_hz = None;
     let norm = 1. / (n as f64 / 2.).powi(2);
     for center in (0..last).step_by(hop).chain(std::iter::once(last)) {
-        let left = center.saturating_sub(1) / hop * hop;
-        let right = (center + hop).min(last);
-        let mut col = [0f64; HEIGHT];
         grid.run(&mut x, a, Some(b), center);
         let mut sum = 0.;
         let mut max = 0.;
         let mut index = 0;
-        for (k, rows) in ranges.iter().enumerate() {
+        for k in 0..bins {
             let (j, sided) = pair(k, n);
             let value = (x[k].norm_sqr() + x[j].norm_sqr()) * sided;
             // Compare bin energy but display the calibrated peak level.
@@ -337,9 +312,6 @@ fn heat(a: Stereo<'_>, b: Stereo<'_>, rate: u32, mut grid: Grid, map: &mut Diffe
             if energy > max {
                 max = energy;
                 index = k;
-            }
-            for v in &mut col[rows.clone()] {
-                *v = v.max(value);
             }
         }
         if max > peak_energy {
@@ -352,7 +324,7 @@ fn heat(a: Stereo<'_>, b: Stereo<'_>, rate: u32, mut grid: Grid, map: &mut Diffe
             peak_center = center;
             // Broadband clicks have no single meaningful frequency. A tonal
             // peak needs 3% of the bin power and 16x the average bin power.
-            let tone = max > 0.03 * sum && max * ranges.len() as f64 > 16. * sum;
+            let tone = max > 0.03 * sum && max * bins as f64 > 16. * sum;
             peak_hz = tone.then(|| {
                 // Three-bin Hann main-lobe estimate on complete windows.
                 let delta = if index > 1
@@ -369,22 +341,7 @@ fn heat(a: Stereo<'_>, b: Stereo<'_>, rate: u32, mut grid: Grid, map: &mut Diffe
                 step * (index as f64 + delta)
             });
         }
-        let boundary = |i: usize, j: usize| {
-            ((i + j) as f64 * 0.5 * (WIDTH - 1) as f64 / last.max(1) as f64 + 0.5) as usize
-        };
-        let lo = boundary(left, center).min(WIDTH - 1);
-        let hi = if center == last {
-            WIDTH
-        } else {
-            boundary(center, right).max(boundary(center, center) + 1)
-        };
-        for (row, &v) in power.as_chunks_mut::<WIDTH>().0.iter_mut().zip(&col) {
-            for p in &mut row[lo..hi] {
-                *p = f64::max(*p, v);
-            }
-        }
     }
-    map.cells = power.into_iter().map(|v| level(v * norm) as f32).collect();
     if level(peak * norm) > FLOOR {
         let frame = peak_frame(a, b, peak_center, n);
         map.summary["peak"] = json!({"frame":frame,"at_s":frame as f64/rate as f64,
@@ -486,8 +443,6 @@ mod tests {
     fn silence_unity_and_low_support() {
         let zero = vec![0f32; 10001];
         let m = difference_map((&zero, &zero), (&zero, &zero), RATE).unwrap();
-        assert_eq!((m.width, m.height, m.cells.len()), (1050, 350, 367500));
-        assert!(m.cells.iter().all(|x| *x == -160.));
         assert!(m.delta_db.iter().all(Option::is_none));
         assert_eq!(m.hz[0], 0.);
         assert_eq!(*m.hz.last().unwrap(), 24000.);
@@ -566,15 +521,7 @@ mod tests {
                 1e-9,
             );
             assert!(m.summary["peak"]["hz"].is_null());
-            let col = (j as f64 * (WIDTH - 1) as f64 / (n - 1).max(1) as f64).round() as usize;
-            assert!(
-                m.cells
-                    .as_chunks::<WIDTH>()
-                    .0
-                    .iter()
-                    .all(|row| row[col] > -100.),
-                "n={n} j={j}"
-            );
+            assert!(m.summary["peak"]["dbfs"].as_f64().unwrap() > -100.);
             // Endpoints of a long Hann window are effectively nulled. The
             // time map above must still report them, including the last frame.
             if n == 8193 && (j == 0 || j == n - 1) {
@@ -582,17 +529,11 @@ mod tests {
             } else {
                 assert!(m.residual_dbfs.iter().all(|x| *x > FLOOR));
             }
-            let peak = m.cells.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-            near(
-                m.summary["peak"]["dbfs"].as_f64().unwrap(),
-                peak as f64,
-                1e-5,
-            );
         }
     }
 
     #[test]
-    fn all_pixels_receive_data_and_extremes_remain_finite() {
+    fn rates_and_extremes_remain_finite() {
         for rate in [8000, 44100, 48000, 192000, 384000] {
             let mut rng = 742u32;
             let noise = (0..5621)
@@ -603,14 +544,14 @@ mod tests {
                 .collect::<Vec<_>>();
             let z = vec![0f32; noise.len()];
             let m = difference_map((&z, &z), (&noise, &noise), rate).unwrap();
-            assert!(m.cells.iter().all(|x| x.is_finite() && *x > FLOOR as f32));
+            assert!(m.summary["peak"]["dbfs"].as_f64().unwrap() > FLOOR);
             assert!(m.summary["peak"]["hz"].is_null());
             assert_eq!(*m.hz.last().unwrap(), rate as f64 * 0.5);
         }
         let huge = [f32::MAX; 128];
         let tiny = [f32::MIN; 128];
         let m = difference_map((&huge, &tiny), (&tiny, &huge), RATE).unwrap();
-        assert!(m.cells.iter().all(|x| x.is_finite()));
+        assert!(m.summary["peak"]["dbfs"].as_f64().unwrap().is_finite());
         assert!(
             m.a_dbfs
                 .iter()

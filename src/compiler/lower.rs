@@ -304,6 +304,17 @@ pub(super) fn lower(ast: &Plugin) -> Result<Program> {
     lower_body(ast, spectrum)
 }
 
+fn check_delay_storage(durations: &[f32], oversample: usize, at: &Span) -> Result<()> {
+    let delay_ms: f64 = durations.iter().copied().map(f64::from).sum();
+    if delay_ms * oversample as f64 > 120_000.0 {
+        return Err(at.error(
+            "BUFFER_LIMIT",
+            "buffer duration times oversampling factor exceeds 120s per channel",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Program> {
     let spectral = spectrum.is_some();
     let mut program = Program {
@@ -328,7 +339,6 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
     let mut host_ids = HashMap::new();
     let mut labels = HashMap::new();
     let empty = BTreeSet::new();
-    let mut budget = 0.0f64;
     let mut functions = vec![];
     let mut stages = vec![];
     for decl in &ast.decls {
@@ -458,13 +468,6 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
                         "delay buffers need a fixed sample rate. Use a fixed oversample factor",
                     ));
                 }
-                budget += f64::from(*ms) * program.oversample as f64;
-                if budget > 120_000.0 {
-                    return Err(name.span.error(
-                        "BUFFER_LIMIT",
-                        "buffer duration times oversampling factor exceeds 120s per channel",
-                    ));
-                }
                 let idx = program.buffers.len();
                 program.buffers.push(*ms);
                 (Binding::Buffer(idx), "buffer", "Buffer")
@@ -528,6 +531,7 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
                 program.functions.push(Function {
                     stateful: false,
                     cells: Vec::new(),
+                    buffers: Vec::new(),
                     uses_bins: false,
                     reads_other: false,
                     args: args.iter().map(|a| a.1).collect(),
@@ -540,6 +544,8 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
         globals.insert(name.text.clone(), binding);
         program.symbols.push(symbol(name, kind, ty, &empty));
     }
+    let shared_buffers = program.buffers.len();
+    check_delay_storage(&program.buffers, program.oversample, &ast.name.span)?;
     for (index, (name, args, body)) in functions.iter().enumerate() {
         let mut context = Body::new(&globals, &program.functions, true);
         // A named stage imports its helpers transitively. Check those helpers
@@ -561,6 +567,8 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
         }
         let mut deps = BTreeSet::new();
         let mut cells = Vec::new();
+        let mut buffers = Vec::new();
+        let mut written = Vec::new();
         let mut returned = false;
         for stmt in body.iter() {
             if returned {
@@ -580,6 +588,21 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
                     }
                 }
                 Statement::Assign if context.rebind(&stmt.name, value)? => {}
+                Statement::Buffer(ms) => {
+                    if context.spectral {
+                        return Err(stmt
+                            .name
+                            .span
+                            .error("SPECTRAL", "delay buffers require a sample function"));
+                    }
+                    context.free(&stmt.name)?;
+                    context
+                        .locals
+                        .insert(stmt.name.text.clone(), Binding::Buffer(buffers.len()));
+                    buffers.push(ms);
+                    written.push(false);
+                }
+                Statement::Write => context.write_buffer(stmt, value, &mut written)?,
                 Statement::State(initial) => {
                     context.free(&stmt.name)?;
                     context.locals.insert(
@@ -613,13 +636,24 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
                     returned = true;
                 }
                 _ => {
-                    return Err(stmt
-                        .name
-                        .span
-                        .error("EFFECT", "functions allow local state, let and return"));
+                    return Err(stmt.name.span.error(
+                        "EFFECT",
+                        "functions allow private state and buffers, let and return",
+                    ));
                 }
             }
             deps.append(&mut context.deps);
+        }
+        for stmt in body
+            .iter()
+            .filter(|s| matches!(s.kind, Statement::Buffer(_)))
+        {
+            if !written[context.buffer(&stmt.name.text, &stmt.name.span)?] {
+                return Err(stmt.name.span.error(
+                    "WRITE_COUNT",
+                    format!("buffer '{}' is never written", stmt.name.text),
+                ));
+            }
         }
         if !returned {
             return Err(name
@@ -646,6 +680,7 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
         // Models and transforms also own per-call storage. Expand their
         // callers before assigning offsets or scheduling channel pairs.
         program.functions[index].stateful = !cells.is_empty()
+            || !buffers.is_empty()
             || ops.iter().any(|op| {
                 matches!(
                     op,
@@ -666,6 +701,7 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
                 )
             });
         program.functions[index].cells = cells;
+        program.functions[index].buffers = buffers;
         program.functions[index].uses_bins = uses_bins;
         program.functions[index].reads_other = reads_other;
         program.functions[index].body = ops;
@@ -776,6 +812,12 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
             Statement::State(_) => {
                 return Err(at.error("STATE", "declare state at plugin scope or inside fn"));
             }
+            Statement::Buffer(_) => {
+                return Err(at.error(
+                    "BUFFER",
+                    "declare a buffer at plugin scope or inside a sample fn",
+                ));
+            }
             Statement::Observe | Statement::Stem => {
                 if spectral {
                     return Err(at.error(
@@ -865,20 +907,7 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
                 context.ops.push(Inst::State(*idx, value));
             }
             Statement::Send => unreachable!(),
-            Statement::Write => {
-                let id = context.buffer(&name.text, at)?;
-                if written[id] {
-                    return Err(at.error(
-                        "WRITE_COUNT",
-                        "a delay buffer must be written exactly once per sample",
-                    ));
-                }
-                written[id] = true;
-                expect_type(&stmt.expr.span, Float, value.ty)?;
-                // The statement advances the ring immediately. Earlier lets
-                // retain their snapshots, while later reads see the new cursor.
-                context.ops.push(Inst::Write(id, value));
-            }
+            Statement::Write => context.write_buffer(stmt, value, &mut written)?,
             Statement::Return => {
                 return Err(at.error(
                     "EFFECT",
@@ -948,6 +977,10 @@ pub(super) fn lower_body(ast: &Plugin, spectrum: Option<Spectrum>) -> Result<Pro
         &functions.iter().map(|f| f.0).collect::<Vec<_>>(),
     )?;
     super::instances::expand(&mut program, &ast.name.span)?;
+    // Count each instantiated private ring as well as plugin-level storage.
+    if program.buffers.len() != shared_buffers {
+        check_delay_storage(&program.buffers, program.oversample, &ast.name.span)?;
+    }
     if spectral {
         specialize_bin_reads(&mut program);
     }
@@ -1267,11 +1300,36 @@ impl<'a> Body<'a> {
         value
     }
     fn buffer(&self, name: &str, at: &Span) -> Result<usize> {
-        if let Some(Binding::Buffer(idx)) = self.globals.get(name) {
+        let scope = if self.pure {
+            &self.locals
+        } else {
+            self.globals
+        };
+        if let Some(Binding::Buffer(idx)) = scope.get(name) {
             Ok(*idx)
+        } else if self.pure && matches!(self.globals.get(name), Some(Binding::Buffer(_))) {
+            Err(at.error(
+                "EFFECT",
+                format!("declare '{name}' inside this function for a private delay line"),
+            ))
         } else {
             Err(at.error("BUFFER", format!("'{name}' is not a delay buffer")))
         }
+    }
+    fn write_buffer(&mut self, stmt: &Stmt, value: Value, written: &mut [bool]) -> Result<()> {
+        let name = &stmt.name;
+        let id = self.buffer(&name.text, &name.span)?;
+        if written[id] {
+            return Err(name.span.error(
+                "WRITE_COUNT",
+                "a delay buffer must be written exactly once per sample",
+            ));
+        }
+        written[id] = true;
+        expect_type(&stmt.expr.span, Float, value.ty)?;
+        // The write advances the ring immediately. Earlier lets retain their snapshots.
+        self.ops.push(Inst::Write(id, value));
+        Ok(())
     }
     fn unknown(&self, name: &str, at: &Span, call: bool) -> super::Diagnostic {
         use crate::language;
@@ -1770,10 +1828,10 @@ impl<'a> Body<'a> {
             return Ok(self.def(self.functions[idx].result, rate, Op::Call(idx, values)));
         };
         arity(n)?;
-        if self.pure && matches!(op, "phasor" | "read" | "write") {
+        if self.pure && op == "phasor" {
             return Err(at.error(
                 "EFFECT",
-                format!("'{op}' uses per-channel state and is unavailable in pure functions"),
+                "'phasor' uses per-channel state and is unavailable in pure functions",
             ));
         }
         if op == "read" {
@@ -1783,7 +1841,9 @@ impl<'a> Body<'a> {
                     .error("BUFFER", "expected a buffer name as the first argument"));
             };
             let id = self.buffer(buffer, &args[0].span)?;
-            self.deps.insert(buffer.clone());
+            if !self.pure {
+                self.deps.insert(buffer.clone());
+            }
             let delay = self.expr(&args[1])?;
             expect_type(&args[1].span, Ms, delay.ty)?;
             return Ok(self.def(Float, Rate::Channel, Op::Read(id, delay)));
