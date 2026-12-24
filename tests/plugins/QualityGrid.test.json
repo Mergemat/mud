@@ -2,14 +2,14 @@
   {
     "name": "Live focus",
     "signal": "sine", "freq": 3200, "align": true,
-    "expect": {"latency_samples": [2120,2120], "faults": [0,0]},
+    "expect": {"latency_samples": [4168,4168], "faults": [0,0]},
     "bands": [{"hz": [3000,3400], "gain_db": [-9.1,-8.5]}]
   },
   {
     "name": "Bounce focus with independent live settings",
     "signal": "sine", "freq": 3200, "offline": true, "align": true,
     "set": ["rate=Off", "window=Short", "density=Normal"],
-    "expect": {"latency_samples": [2120,2120], "faults": [0,0]},
+    "expect": {"latency_samples": [4168,4168], "faults": [0,0]},
     "bands": [{"hz": [3000,3400], "gain_db": [-9.1,-8.5]}]
   },
   {
@@ -23,7 +23,7 @@
     "signal": "sine", "freq": 1000, "amp": 0.25, "align": true, "block": 31,
     "set": ["mix=0"],
     "at": ["0.12:rate=Quad", "0.25:window=Short", "0.36:density=Dense", "0.48:rate=Double", "0.5:window=Deep"],
-    "expect": {"faults": [0,0], "latency_samples": [2120,2120]},
+    "expect": {"faults": [0,0], "latency_samples": [4168,4168]},
     "bands": [{"hz": [980,1020], "gain_db": [-0.01,0.01]}]
   }
 ]

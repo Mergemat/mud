@@ -255,7 +255,7 @@ Settings:
 
 Return modes (tail expression of @spectral fn):
   mask_expr           // Float linear gain (unity = 1.0, exact COLA sqrt-Hann!)
-  bell(gain_db)       // dB gain clamped -48..+12 dB -> linear mask (0 latency)
+  bell(gain_db)       // dB gain clamped -48..+12 dB -> linear mask
   complex(re, im)     // direct complex FFT bin resynthesis
 
 Bin & context fields:
@@ -264,7 +264,7 @@ Bin & context fields:
   ctx.rate (Hz), ctx.hop (ms), ctx.fft_size, ctx.hop_samples, ctx.channel (0|1)
 
 Latency & performance:
-  - Resynthesis latency = N / 2 host samples (2048 -> 1024). Use --align in render/test.
+  - Resynthesis latency = N host samples (2048 -> 2048). Use --align in render/test.
   - Analysis window, synthesis window, and FFT twiddle tables compute ONCE in reset().
   - Expressions independent of bin/state (e.g. gain(threshold), 1 - exp(-(ctx.hop / release)))
     hoist automatically outside the 2*bins inner loop!
@@ -378,7 +378,7 @@ Write fast .mud:
 | `1000hz` or `-6db` fails | Unit suffixes are case-sensitive: `Hz`, `kHz`, `ms`, `s`, `dB` |
 | Forgetting `{ smooth: 0ms }` on attack/release | Continuous params smooth at 10ms by default; set `{ smooth: 0ms }` for block-hoisted filter/env coeffs |
 | Calling spectral stage twice | Each `x |> stage` allocates an independent FFT stream; bind `let wet = x |> stage` once |
-| Unaligned spectral compare | STFT resynthesis adds N/2 latency (4x oversample adds 72 samples); pass `--align` to `mud render` / `.test.json` |
+| Unaligned spectral compare | STFT resynthesis adds N samples of latency (4x oversample adds 72 samples); pass `--align` to `mud render` / `.test.json` |
 | `line.at(ms)` after `line.push(x)` | Read all delay taps with `.at(ms)` BEFORE calling `.push(x)` once per sample |
 | Missing `tail` on delay/reverb | Declare `tail: 4s` in `plugin Name { ... }`, and pass `--tail 4` to extend offline `mud render` |"#)
     }

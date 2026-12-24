@@ -1527,10 +1527,7 @@ fn finish_compile(ast: PluginAst, allow_fs: bool) -> Compiled needs { std.sys.Fs
     let max_fft: u64 = 0
     let stage_infos: Vec<StageInfo> = []
     for st in prog.stages {
-        let slat = match st.output {
-            .Bells => 0u64,
-            .Mask | .Complex => st.fft_max / 2,
-        }
+        let slat = st.fft_max
         spec_lat += slat
         if st.fft_default > max_fft { max_fft = st.fft_default }
         let fp: Option<str> = if st.fft_param is .Some(i) { .Some(prog.params[i].id.clone()) } else { .None }

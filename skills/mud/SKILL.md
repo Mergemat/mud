@@ -28,7 +28,7 @@ Build VST3 plugins and standalone apps on Windows x64, Linux x64/arm64 and Apple
 | `let k = gain(drive); let inv = 1 / sqrt(k)` | calling `gain(drive)` twice or `/ sqrt(k)` in 4× loop | Hoisted automatically once per host frame; multiply `* inv` in inner path |
 | `let wet = x \|> stage` (reuse `wet`) | calling `stage` twice | Each `stage` call allocates an independent FFT stream |
 | Read all `line.at(ms)` taps BEFORE `line.push(x)` | `push` before `at` | `push` advances the circular write pointer |
-| `--align` on oversampled/spectral renders | comparing unaligned wet vs dry | 4× oversample = 72 samples; 2048-pt STFT = 1024 samples latency |
+| `--align` on oversampled/spectral renders | comparing unaligned wet vs dry | 4× oversample = 72 samples; 2048-pt STFT = 2048 samples latency |
 
 ## Everyday `.mud` language & built-ins card
 

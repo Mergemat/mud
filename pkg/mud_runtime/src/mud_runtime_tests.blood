@@ -73,10 +73,58 @@ test "compile and execute BandCut.mud spectral STFT processor" {
         let sig = mud_core.generate_signal("sine", 0.3, 48000, 3200.0, 0.5f32, 1)?
         let res = render(c, sig, .None, RenderOptions { align: true })?
         assert res.faults == 0
-        assert res.latency_samples == 1024
+        assert res.latency_samples == 2048
         let steady = res.audio.slice_frames(4800, 12000)
         let m = mud_core.measure_loudness(steady.left, steady.right, steady.rate)
         // Focused 3200Hz tone should be noticeably attenuated relative to -9.03 dBFS input RMS
         assert m.rms_dbfs < -13.0
+    }
+}
+
+test "spectral impulse delay matches reported latency and aligns to frame 0" {
+    provide { std.sys.Host, DlKernel } {
+        let src = "plugin SpecUnity { code: \"Suni\" }\n@spectral(fft: 2048, overlap: 4)\nfn process(bin) { 1.0 }\n"
+        let c = mud_compiler.compile_str(src)?
+        let imp = mud_core.generate_signal("impulse", 0.1, 48000, 1000.0, 1.0f32, 1)?
+        let raw = render(c, imp, .None, RenderOptions { align: false })?
+        let aligned = render(c, imp, .None, RenderOptions { align: true })?
+        assert raw.faults == 0 && aligned.faults == 0
+        assert raw.latency_samples == 2048
+        let raw_peak: u64 = 0
+        let raw_max = 0.0f32
+        for i in 0..raw.audio.frames() {
+            let v = std.f32.abs(raw.audio.left[i])
+            if v > raw_max { raw_max = v; raw_peak = i }
+        }
+        let al_peak: u64 = 0
+        let al_max = 0.0f32
+        for i in 0..aligned.audio.frames() {
+            let v = std.f32.abs(aligned.audio.left[i])
+            if v > al_max { al_max = v; al_peak = i }
+        }
+        assert raw_peak == 2048 && raw_max > 0.99f32
+        assert al_peak == 0 && al_max > 0.99f32
+    }
+}
+
+test "large kernel past 512 SSA temporaries compiles and executes cleanly" {
+    provide { std.sys.Host, DlKernel } {
+        let b = std.bytes.Bytes.with_capacity(16384)
+        b.push_str("plugin LargeDsp { code: \"Ldsp\", tail: 64ms }\n")
+        b.push_str("params {\n    drive = 0.5 in 0..1 { smooth: 12ms }\n    tone = 0.5 in 0..1 { smooth: 12ms }\n}\n")
+        b.push_str("state {\n    line = delay(64ms)\n    prev = 0\n}\n")
+        b.push_str("fn process(l, r, ctx) {\n    let acc = (l + r) * 0.5\n")
+        for i in 0..160u64 {
+            b.push_str("    let v_${i} = select(acc > 0.1, clamp(lerp(acc, sin(acc + drive * 0.1 + ${i}.0 * 0.001), 0.5), -1, 1), tanh(acc * (1.0 + tone * 0.1)))\n")
+            b.push_str("    acc = v_${i} * 0.99 + prev * 0.01\n")
+        }
+        b.push_str("    prev = acc\n    let d = line.at(10ms)\n    line.push(acc + d * 0.1)\n    (acc, acc)\n}\n")
+        let src = std.bytes.Bytes.into_str(move b) ?? ""
+        let c = mud_compiler.compile_str(src)?
+        let sig = mud_core.generate_signal("sine", 0.05, 48000, 440.0, 0.5f32, 1)?
+        let res = render(c, sig, .None, RenderOptions {})?
+        assert res.faults == 0
+        let m = mud_core.measure_loudness(res.audio.left, res.audio.right, res.audio.rate)
+        assert m.peak > 0.01
     }
 }

@@ -80,7 +80,7 @@ state {
 - **Spectral functions (`@spectral`):**
   - `@spectral(fft: 2048, overlap: 4, offline_fft: ..., offline_overlap: ..., spread: true) fn process(bin, ctx)` — top-level STFT plugin (`fft` in `64..8192` pow2 or Choice param, `overlap` in `4..16` pow2 or Choice param).
   - `@spectral(...) fn stage_name(bin, ctx)` — callable spectral stage invoked as `x |> stage_name` or `stage_name(x)`.
-  - Return value selects resynthesis mode: `Float` (linear mask, exact COLA unity at `1.0`), `bell(gain_db)` (`-48..+12 dB`, `0` latency), or `complex(re, im)`.
+  - Return value selects resynthesis mode: `Float` (linear mask, exact COLA unity at `1.0`), `bell(gain_db)` (`-48..+12 dB` linear mask), or `complex(re, im)`.
 
 ## 6. Context objects, locals, branchless `if`, and observations
 
@@ -114,7 +114,7 @@ Precedence (tightest first): postfix `.field`/`.method()` → `- !` → `* / %` 
 ## 8. Execution model, latency & Kernel C ABI
 
 - **Oversampling (`oversample`):** linear-phase polyphase halfband FIR cascades (`32`-tap primary + `8`-tap secondary). Resampling latency: `0` (1×), `64` (2×), `72` (4×), `76` (8×), `78` (16×), `79` (32×) host samples.
-- **Spectral (`@spectral`):** overlap-add STFT using precomputed COLA sqrt-Hann analysis/synthesis windows (`ana * syn = Hann * (2 / overlap)`) and precomputed radix-2 twiddles for exact unity (`0.000 dB`) at mask `1.0`. Latency: `N / 2` host samples for mask/complex, `0` for `bell(dB)`.
+- **Spectral (`@spectral`):** overlap-add STFT using precomputed COLA sqrt-Hann analysis/synthesis windows (`ana * syn = Hann * (2 / overlap)`) and precomputed radix-2 twiddles for exact unity (`0.000 dB`) at mask `1.0`. Latency: `N` host samples (`fft_max`).
 - **Fault protection:** non-finite outputs/states are clamped to `0.0` and increment the callback fault counter.
 - **Kernel C ABI (`@export`, zero heap allocations):**
 

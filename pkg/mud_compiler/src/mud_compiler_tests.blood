@@ -240,3 +240,16 @@ test "diagnostic aliases and unknown name fallbacks" {
     assert legacy_var_hint("imagOut").is_some()
     assert legacy_var_hint("ordinary").is_none()
 }
+
+test "spectral latency matches full FFT frame size across output modes" {
+    provide { std.sys.Fs.Empty } {
+        let mask_c = compile_str("plugin Sm { code: \"Smsk\" }\n@spectral(fft: 2048, overlap: 4)\nfn process(bin) { 1.0 }")?
+        let bell_c = compile_str("plugin Sb { code: \"Sbel\" }\n@spectral(fft: 2048, overlap: 4)\nfn process(bin) { bell(0dB) }")?
+        let cplx_c = compile_str("plugin Sc { code: \"Scmp\" }\n@spectral(fft: 2048, overlap: 4)\nfn process(bin) { complex(bin.real, bin.imag) }")?
+        let named_c = compile_str("plugin Sn { code: \"Snam\" }\n@spectral(fft: 1024, overlap: 8)\nfn st(bin) { 1.0 }\nfn process(x) { x |> st }")?
+        assert mask_c.latency_samples == 2048 && mask_c.spectral_latency == 2048
+        assert bell_c.latency_samples == 2048 && bell_c.spectral_latency == 2048
+        assert cplx_c.latency_samples == 2048 && cplx_c.spectral_latency == 2048
+        assert named_c.latency_samples == 1024 && named_c.spectral_latency == 1024
+    }
+}

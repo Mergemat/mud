@@ -132,16 +132,29 @@ fn check_bands_block(
     dry: mud_core.Audio,
     wet: mud_core.Audio,
     mut errs: Vec<str>,
-) fails { mud_core.MudError } {
+) {
     let c = bands_cur
     loop {
         let nx = c.next_elem() ?? .None
         let .Some(bc) = nx else { break }
-        let hz_c = try { bc.field("hz")? } catch { std.json.Bad { .. } => continue }
-        let .Some(hz_pair) = read_f64_pair(hz_c) else { continue }
+        let hz_c = try { bc.field("hz")? } catch {
+            std.json.Bad { .. } => {
+                errs.push("band check missing 'hz' pair")
+                continue
+            },
+        }
+        let .Some(hz_pair) = read_f64_pair(hz_c) else {
+            errs.push("band check 'hz' must be a [lo, hi] pair")
+            continue
+        }
         let lo_hz = hz_pair.0
         let hi_hz = hz_pair.1
-        let bm = measure_band(dry, wet, lo_hz, hi_hz)?
+        let bm = try { measure_band(dry, wet, lo_hz, hi_hz)? } catch {
+            mud_core.MudError { message, .. } => {
+                errs.push("band[${lo_hz}..${hi_hz}]: $message")
+                continue
+            },
+        }
         if (bc.opt_field("gain_db") ?? .None) is .Some(gc) {
             if read_f64_pair(gc) is .Some(gp) {
                 check_range("band[${lo_hz}..${hi_hz}].gain_db", bm.0, gp.0, gp.1, mut errs)
@@ -161,6 +174,7 @@ pub fn run_test_suite(
     only_case: Option<str>,
 ) -> SuiteReport needs { std.sys.Env, std.sys.Fs, std.sys.Process, mud_runtime.DlKernel } fails { mud_core.MudError } {
     let eng = mud_runtime.load_engine(c)?
+    defer { mud_runtime.unload_engine(eng) }
     let cases: Vec<CaseOutcome> = []
     if only_case.is_none() {
         let builtins = run_builtin_invariants(c, eng)?
@@ -169,14 +183,8 @@ pub fn run_test_suite(
 
     if suite_path is .Some(spath) {
         let text = try { std.sys.Fs.read_text(spath)? } catch {
-            std.sys.IoError { .. } => {
-                mud_runtime.unload_engine(eng)
-                fail mud_core.err("IO", "failed to read test suite '$spath'")
-            },
-            std.Malformed { .. } => {
-                mud_runtime.unload_engine(eng)
-                fail mud_core.err("IO", "invalid UTF-8 in '$spath'")
-            },
+            std.sys.IoError { .. } => fail mud_core.err("IO", "failed to read test suite '$spath'"),
+            std.Malformed { .. } => fail mud_core.err("IO", "invalid UTF-8 in '$spath'"),
         }
         let root = std.json.Cursor.new(text)
         loop {
@@ -213,7 +221,7 @@ pub fn run_test_suite(
                 check_expect_block(ec, m, rr.latency_samples, rr.faults, mut errs)
             }
             if (item.opt_field("bands") ?? .None) is .Some(bc) {
-                check_bands_block(bc, dry, rr.audio, mut errs)?
+                check_bands_block(bc, dry, rr.audio, mut errs)
             }
             if (item.opt_field("windows") ?? .None) is .Some(wc) {
                 let wcur = wc
@@ -231,7 +239,7 @@ pub fn run_test_suite(
                         check_expect_block(ec, mw, rr.latency_samples, rr.faults, mut errs)
                     }
                     if (witem.opt_field("bands") ?? .None) is .Some(bc) {
-                        check_bands_block(bc, dry_w, wet_w, mut errs)?
+                        check_bands_block(bc, dry_w, wet_w, mut errs)
                     }
                 }
             }
@@ -243,7 +251,6 @@ pub fn run_test_suite(
         }
     }
 
-    mud_runtime.unload_engine(eng)
     let passed: u64 = 0
     let failed: u64 = 0
     for c_out in cases {

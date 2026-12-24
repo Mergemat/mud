@@ -3,7 +3,7 @@
     "name": "loud 1 kHz tone stays near unity while quiet tone is gated down",
     "signal": "sine", "freq": 1000, "amp": 0.5, "rate": 48000, "seconds": 0.35,
     "set": ["threshold=-30", "floor=-24", "mix=1"], "align": true,
-    "expect": {"latency_samples": [1024, 1024], "faults": [0, 0]},
+    "expect": {"latency_samples": [2048, 2048], "faults": [0, 0]},
     "windows": [
       {"start": 0.1, "end": 0.3, "bands": [{"hz": [900, 1100], "gain_db": [-1.5, 1.5]}]}
     ]

@@ -487,9 +487,16 @@ pub fn analyze_compare(a: mud_core.Audio, b: mud_core.Audio) -> CompareReport fa
 }
 
 pub fn measure_band(dry: mud_core.Audio, wet: mud_core.Audio, lo_hz: f64, hi_hz: f64) -> (f64, f64) fails { mud_core.MudError } {
+    if !std.f64.is_finite(lo_hz) || !std.f64.is_finite(hi_hz) || lo_hz > hi_hz {
+        fail mud_core.err("BAND", "invalid frequency band [${lo_hz}..${hi_hz}] Hz")
+    }
+    if dry.frames() == 0 || wet.frames() == 0 {
+        fail mud_core.err("BAND", "empty audio window for band [${lo_hz}..${hi_hz}] Hz")
+    }
     let fft: u64 = 4096
     let sd = analyze_spectrum(dry, fft, "left", [])?
     let sw = analyze_spectrum(wet, fft, "left", [])?
+    let in_bins: u64 = 0
     let dry_in = 0.0
     let wet_in = 0.0
     let wet_out = 0.0
@@ -498,21 +505,37 @@ pub fn measure_band(dry: mud_core.Audio, wet: mud_core.Audio, lo_hz: f64, hi_hz:
         let pd = mud_core.linear_from_db(sd.mag_db[k])
         let pw = mud_core.linear_from_db(sw.mag_db[k])
         if f >= lo_hz && f <= hi_hz {
+            in_bins += 1
             dry_in += pd * pd
             wet_in += pw * pw
         } else {
             wet_out += pw * pw
         }
     }
+    if in_bins == 0 {
+        let bin_hz = wet.rate.to_f64() / fft.to_f64()
+        fail mud_core.err(
+            "BAND",
+            "no FFT bin falls in [${lo_hz}..${hi_hz}] Hz (fft=$fft, rate=${wet.rate} Hz, step=${mud_core.format_f64(bin_hz, 2)} Hz)",
+        )
+    }
     let gain_db = if dry_in > 1.0e-24 && wet_in > 1.0e-24 {
         10.0 * std.f64.log10(wet_in / dry_in)
-    } else {
+    } else if dry_in > 1.0e-24 {
         -300.0
+    } else if wet_in > 1.0e-24 {
+        300.0
+    } else {
+        0.0
     }
     let outside_db = if wet_in > 1.0e-24 && wet_out > 1.0e-24 {
         10.0 * std.f64.log10(wet_out / wet_in)
-    } else {
+    } else if wet_in > 1.0e-24 {
         -300.0
+    } else if wet_out > 1.0e-24 {
+        300.0
+    } else {
+        0.0
     }
     (gain_db, outside_db)
 }

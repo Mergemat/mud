@@ -59,7 +59,7 @@ state {
 - **Spectral functions:**
   - `@spectral(fft: 2048, overlap: 4, offline_fft: ..., offline_overlap: ..., spread: true) fn process(bin, ctx) { ... }` → top-level STFT plugin.
   - `@spectral(fft: 2048, overlap: 4) fn gate(bin, ctx) { ... }` → callable stage (`x |> gate` or `gate(x)`).
-  - Return value selects output mode: `Float` (linear mask, exact COLA unity at `1.0`), `bell(gain_db)` (`-48..+12 dB`, 0 latency), or `complex(re, im)`.
+  - Return value selects output mode: `Float` (linear mask, exact COLA unity at `1.0`), `bell(gain_db)` (`-48..+12 dB` linear mask), or `complex(re, im)`.
 
 ## Context objects
 

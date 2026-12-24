@@ -44,3 +44,54 @@ test "run real Prism.test.json and Orbit.test.json suites" {
         assert r_orbit.passed >= 4
     }
 }
+
+test "measure_band rejects bands with no FFT bin and flags out-of-band energy" {
+    // At 96 kHz with fft=4096, bin spacing is 23.4375 Hz so [437, 443] contains zero bins.
+    let s96 = mud_core.generate_signal("sine", 0.2, 96000, 440.0, 0.5f32, 1)?
+    let empty_96 = try {
+        let _ = measure_band(s96, s96, 437.0, 443.0)?
+        false
+    } catch {
+        mud_core.MudError { code, .. } => code == "BAND"
+    }
+    assert empty_96
+
+    // At 48 kHz with fft=4096, bin spacing is 11.71875 Hz so [437, 443] also contains zero bins.
+    let s48 = mud_core.generate_signal("sine", 0.2, 48000, 1000.0, 0.5f32, 1)?
+    let empty_48 = try {
+        let _ = measure_band(s48, s48, 437.0, 443.0)?
+        false
+    } catch {
+        mud_core.MudError { code, .. } => code == "BAND"
+    }
+    assert empty_48
+
+    // Inverted band must also fail.
+    let inverted = try {
+        let _ = measure_band(s48, s48, 500.0, 400.0)?
+        false
+    } catch {
+        mud_core.MudError { code, .. } => code == "BAND"
+    }
+    assert inverted
+
+    // Valid band containing a bin where all energy is outside the band must report positive outside_db.
+    let silent_band = measure_band(s48, s48, 430.0, 450.0)?
+    assert silent_band.1 > 0.0
+}
+
+test "test suite fails frequency check when no FFT bin falls in band" {
+    provide { std.sys.Host, mud_runtime.DlKernel } {
+        let trim = mud_compiler.compile_file("tests/plugins/Trim.mud")?
+        let tmp_dir = std.sys.Env.var("TMPDIR") ?? (std.sys.Env.var("TEMP") ?? "/tmp")
+        let suite_path = std.path.join(tmp_dir, "mud_empty_band_check.test.json")
+        let suite_json = "[{\"name\":\"empty band must fail\",\"signal\":\"sine\",\"freq\":440,\"rate\":96000,\"seconds\":0.15,\"bands\":[{\"hz\":[437,443],\"outside_db\":[-300,-45]}]}]"
+        mud_core.write_text_file(suite_path, suite_json)?
+        defer { std.sys.Fs.remove(suite_path) ?? () }
+        let rep = run_test_suite(trim, .Some(suite_path.clone()), .Some("empty band must fail"))?
+        assert rep.failed == 1
+        assert rep.passed == 0
+        assert rep.cases.len() == 1
+        assert rep.cases[0].detail.contains("no FFT bin")
+    }
+}
