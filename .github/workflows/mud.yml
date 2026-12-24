@@ -4,15 +4,23 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   test:
-    name: Build, test, and verify MUD CLI
-    runs-on: macos-15
-    timeout-minutes: 15
+    name: Build and test · ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-26, platform: macos-arm64 }
+          - { runner: ubuntu-24.04, platform: linux-x64 }
+          - { runner: ubuntu-24.04-arm, platform: linux-arm64 }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -21,23 +29,73 @@ jobs:
         env:
           BLOOD_VERSION: '0.0.21'
         run: |
-          curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v${BLOOD_VERSION}/tools/install/install.sh" -o "$RUNNER_TEMP/install.sh"
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/anomalyco/blood/v${BLOOD_VERSION}/tools/install/install.sh" -o "$RUNNER_TEMP/install.sh"
           sh "$RUNNER_TEMP/install.sh" --version "$BLOOD_VERSION"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            echo MACOSX_DEPLOYMENT_TARGET=15.0 >> "$GITHUB_ENV"
+            command -v ninja || brew install ninja
+          fi
       - name: Check and lint
         run: |
           blood check
           blood lint
+          node --test site/release.test.mjs
       - name: Run unit tests
         run: blood test
-      - name: Build CLI
+      - name: Build CLI and verify version
         run: |
           mkdir -p build
           blood build mud.main --opt 3 -o build/mud
-          ./build/mud --version
+          tag="v$(./build/mud --version)"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "$tag" ]]; then
+            echo "Expected $tag, got $GITHUB_REF_NAME"
+            exit 1
+          fi
+          echo "TAG=$tag" >> "$GITHUB_ENV"
       - name: Check, test, and benchmark plugins
         run: |
           ./build/mud check tests/plugins/Prism.mud tests/plugins/Orbit.mud tests/plugins/Neural.mud
           ./build/mud test tests/plugins/Prism.mud
           ./build/mud test tests/plugins/Orbit.mud
           ./build/mud bench tests/plugins/Orbit.mud --iterations 2000
+      - name: Package and test a clean installation
+        env:
+          MUD_TEST_NATIVE: ${{ runner.os == 'macOS' && '1' || '0' }}
+        run: |
+          scripts/package.sh "$TAG"
+          scripts/installer.sh "$TAG" "$GITHUB_REPOSITORY"
+          bash site/test_install.sh
+      - uses: actions/upload-artifact@v7
+        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        with:
+          name: kit-${{ matrix.platform }}
+          path: |
+            kits/MUD-CLI*
+            kits/*.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  release:
+    name: Publish tested kits
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency: mud-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: kit-*
+          path: kits
+          merge-multiple: true
+      - name: Verify archives and publish the website installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/publish.sh "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY"

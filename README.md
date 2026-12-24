@@ -6,7 +6,7 @@ Describe the effect or instrument you want in your DAW. Your agent writes the DS
 
 ## Get started
 
-Install the latest release on an Apple Silicon Mac.
+Install MUD on Apple Silicon or Linux (x64 and arm64). Native plugin builds require macOS.
 
 ```sh
 curl -fsSL https://mud.omarov.sh/install.sh | sh
@@ -18,7 +18,7 @@ Or paste this prompt into your coding agent.
 Set up MUD from https://mud.omarov.sh/ and read its bundled skill.
 ```
 
-For other platforms, see [release downloads](https://github.com/Mergemat/mud/releases/latest). To build this branch from source, install [Blood 0.0.21](https://github.com/anomalyco/blood/tree/v0.0.21#get-started) and run `./mud guide`.
+The [release](https://github.com/Mergemat/mud/releases/latest) includes the compiler. For a source checkout, install [Blood 0.0.21](https://github.com/anomalyco/blood/tree/v0.0.21#get-started) and run `./mud guide`.
 
 ## Inside a plugin
 

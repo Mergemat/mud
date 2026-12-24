@@ -49,24 +49,27 @@ or project examples change.
 The build records native previews with `mud rehearse` and generates plots from the CLI. Install FFmpeg with libx264 or set `FFMPEG` to its path.
 Publish from a fresh directory to exclude stale files.
 
-## Check the result
-
-```sh
-sh site/test_install.sh
-python3 -B web/test.py --browser
-node site/test.cjs
-```
-
-The shell test blocks Python, pip, Cargo and rustc, installs in a private prefix, runs the tutorial through snapshot
-and checks reinstall, executable collision and archive corruption. Set `MUD_TEST_NATIVE=1` to include a native build and editor validation. The web
-suite installs the project's cached Playwright browsers. The site test uses
-them to exercise toolbar resizing, measurement selection and responsive layouts. Captures go in `out/mud/`.
-
 ## Release MUD
 
-Bump the CLI version in `Cargo.toml`, refresh `Cargo.lock` and push the matching stable tag. [CI](../.github/workflows/mud.yml) tests the CLI archives on release tags and checks the Apple Silicon installer in a temporary prefix. Pull requests run tests. Branch pushes do not run CI. It publishes [five CLI archives](../README.md#download-mud), the VS Code extension, installer, release manifest and checksums. The [Low Fidelity plugins](https://github.com/Mergemat/low-fidelity#releases) have independent versions and releases.
+The [workflow](../.github/workflows/mud.yml) builds the CLI and tests fresh installs on Apple Silicon, Linux x64 and Linux arm64. The macOS job also builds Orbit from the installed SDK and validates its VST3 with pluginval.
 
-The installer pins its download to the tag. The [release handler](api/release.js) serves the latest stable assets to `mud update` and the public install command. Allow a minute for the edge cache to refresh. CLI releases do not require a website deploy.
+1. Update `VERSION` in [mud_core.blood](../pkg/mud_core/src/mud_core.blood) and push to main.
+2. Check the three platform jobs. A manual workflow run also saves the tested kits without publishing.
+3. Tag the tested commit with `v` followed by the CLI version and push that tag. A mismatched tag fails before publication.
+
+Only the publish job has write access. It checks all three archives, generates the installer with their pinned hashes, and publishes them together with `release.json` and `SHA256SUMS`. The [release handler](api/release.js) follows the latest GitHub release. Allow a minute for the edge cache to refresh. No site deploy is needed.
+
+For a local installer test, use Blood 0.0.21 in its default location and run from a clean checkout.
+
+```sh
+./mud guide
+tag="v$(./mud --version)"
+scripts/package.sh "$tag"
+scripts/installer.sh "$tag" Mergemat/mud
+bash site/test_install.sh
+```
+
+Set `MUD_TEST_NATIVE=1` on macOS to include the native build. The test uses a private install prefix, checks reinstall and corruption handling, and runs a DSP test and a portable export outside the repository.
 
 ## Deploy to Vercel
 
@@ -92,7 +95,7 @@ After a release, verify a fresh installation with the published script.
 prefix=$(mktemp -d)
 curl -fsSL https://mud.omarov.sh/install.sh | MUD_PREFIX="$prefix" sh
 "$prefix/bin/mud" --version
-"$prefix/bin/mud" update --check
+"$prefix/bin/mud" test "$prefix/share/mud/current/skills/mud/examples/delay.mud"
 ```
 
 The CLI kit is ad hoc signed. See [distribution and signing](../docs/THIRD-PARTY.md)

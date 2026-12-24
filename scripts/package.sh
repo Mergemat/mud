@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Run from a clean checkout after building and testing build/mud.
+set -euo pipefail
+version=$(build/mud --version)
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "v$version" == "$1" ]] ||
+    { echo "Expected tag v$version, got $1" >&2; exit 1; }
+case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64) asset=MUD-CLI.zip; codesign --verify --strict build/mud ;;
+    Linux-x86_64) asset=MUD-CLI-linux-x64.tar.gz ;;
+    Linux-aarch64) asset=MUD-CLI-linux-arm64.tar.gz ;;
+    *) echo "Unsupported build machine" >&2; exit 1 ;;
+esac
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+kit="$stage/MUD"
+mkdir -p "$kit/bin" "$kit/libexec" "$kit/skills" kits
+install -m 755 scripts/mud-launcher.sh "$kit/bin/mud"
+install -m 755 build/mud "$kit/libexec/mud"
+cp -R host docs LICENSE "$kit/"
+cp -R skills/mud "$kit/skills/"
+# The DSP compiler is needed at runtime, including its std-store and notices.
+cp -Rp "$HOME/.blood/default/" "$kit/toolchain"
+"$kit/toolchain/blood" --version
+out=$PWD/kits
+if [[ $asset == *.zip ]]; then
+    ditto -c -k --norsrc --keepParent "$kit" "$out/$asset"
+    shasum -a 256 build/mud | cut -d' ' -f1 > "$out/binary.sha256"
+else
+    tar -C "$stage" -czf "$out/$asset" MUD
+fi
+(cd "$out" && shasum -a 256 "$asset" > "$asset.sha256")
