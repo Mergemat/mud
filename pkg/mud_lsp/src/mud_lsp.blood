@@ -58,8 +58,9 @@ pub fn handle_lsp_message(
     } else if method == "textDocument/didChange" {
         if (cur.opt_field("params") ?? .None) is .Some(pc) {
             let uri = if (pc.opt_field("textDocument") ?? .None) is .Some(td) { td.str_or("uri", "") ?? "" } else { "" }
-            if (pc.opt_field("contentChanges") ?? .None) is .Some(cc) {
-                let first = cc.next_elem() ?? .None
+            if (pc.opt_field("contentChanges") ?? .None) is .Some(changes) {
+                let cursor = changes
+                let first = cursor.next_elem() ?? .None
                 if first is .Some(ch) {
                     let text = ch.str_or("text", "") ?? ""
                     docs.insert(uri.clone(), text.clone())

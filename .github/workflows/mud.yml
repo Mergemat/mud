@@ -14,22 +14,29 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Install toolchain
+        env:
+          BLOOD_VERSION: '0.0.21'
         run: |
-          curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-          sh install.sh
+          curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v${BLOOD_VERSION}/tools/install/install.sh" -o "$RUNNER_TEMP/install.sh"
+          sh "$RUNNER_TEMP/install.sh" --version "$BLOOD_VERSION"
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
-      - name: Check, lint, test, and build CLI
+      - name: Check and lint
         run: |
           blood check
           blood lint
-          blood test
+      - name: Run unit tests
+        run: blood test
+      - name: Build CLI
+        run: |
           mkdir -p build
           blood build mud.main --opt 3 -o build/mud
           ./build/mud --version
+      - name: Check, test, and benchmark plugins
+        run: |
           ./build/mud check tests/plugins/Prism.mud tests/plugins/Orbit.mud tests/plugins/Neural.mud
           ./build/mud test tests/plugins/Prism.mud
           ./build/mud test tests/plugins/Orbit.mud
