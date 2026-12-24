@@ -20,7 +20,7 @@ Or paste this prompt into your coding agent.
 Set up MUD from https://mud.omarov.sh/ and read its bundled skill.
 ```
 
-[Build VST3 plugins and standalone apps](docs/PORTABLE.md) on Windows, Linux and macOS. macOS also builds Audio Units. For Windows and Linux native builds, use the [latest successful main build](https://github.com/Mergemat/mud/actions/workflows/mud.yml?query=branch%3Amain+is%3Asuccess) until the release kits are updated.
+[Build VST3 plugins and standalone apps](docs/PORTABLE.md) on Windows, Linux and macOS. macOS also builds Audio Units.
 
 ## Inside a plugin
 
