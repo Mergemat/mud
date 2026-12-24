@@ -6,11 +6,13 @@ Describe the effect or instrument you want in your DAW. Your agent writes the DS
 
 ## Get started
 
-Install MUD on Apple Silicon or Linux (x64 and arm64). Native plugin builds require macOS.
+**macOS (Apple Silicon) and Linux (x64 or arm64)**
 
 ```sh
 curl -fsSL https://mud.omarov.sh/install.sh | sh
 ```
+
+**Windows x64** · Extract the [Windows ZIP](https://github.com/Mergemat/mud/releases/latest/download/MUD-CLI-windows-x64.zip) and run `.\MUD\bin\mud.cmd guide` in PowerShell. For DSP compilation, install [LLVM and the Visual Studio C++ build tools](https://github.com/anomalyco/blood/blob/HEAD/docs/windows-bootstrap.md#what-you-need).
 
 Or paste this prompt into your coding agent.
 
@@ -18,7 +20,7 @@ Or paste this prompt into your coding agent.
 Set up MUD from https://mud.omarov.sh/ and read its bundled skill.
 ```
 
-The [release](https://github.com/Mergemat/mud/releases/latest) includes the compiler. For a source checkout, install [Blood 0.0.21](https://github.com/anomalyco/blood/tree/v0.0.21#get-started) and run `./mud guide`.
+The [release](https://github.com/Mergemat/mud/releases/latest) includes the Blood compiler and agent skill. Native plugin builds require macOS. Windows and Linux support offline DSP and testing.
 
 ## Inside a plugin
 

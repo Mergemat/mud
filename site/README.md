@@ -51,15 +51,15 @@ Publish from a fresh directory to exclude stale files.
 
 ## Release MUD
 
-The [workflow](../.github/workflows/mud.yml) builds the CLI and tests fresh installs on Apple Silicon, Linux x64 and Linux arm64. The macOS job also builds Orbit from the installed SDK and validates its VST3 with pluginval.
+The [workflow](../.github/workflows/mud.yml) builds the CLI and tests fresh installs on Apple Silicon, Linux x64, Linux arm64 and Windows x64. All jobs use the same stable Blood version resolved at the start of the run. The macOS job also builds Orbit from the installed SDK and validates its VST3 with pluginval.
 
 1. Update `VERSION` in [mud_core.blood](../pkg/mud_core/src/mud_core.blood) and push to main.
-2. Check the three platform jobs. A manual workflow run also saves the tested kits without publishing.
+2. Check the four platform jobs. A manual workflow run also saves the tested kits without publishing.
 3. Tag the tested commit with `v` followed by the CLI version and push that tag. A mismatched tag fails before publication.
 
-Only the publish job has write access. It checks all three archives, generates the installer with their pinned hashes, and publishes them together with `release.json` and `SHA256SUMS`. The [release handler](api/release.js) follows the latest GitHub release. Allow a minute for the edge cache to refresh. No site deploy is needed.
+Only the publish job has write access. It checks all four archives, generates the installer with their pinned hashes, and publishes them together with `release.json` and `SHA256SUMS`. The [release handler](api/release.js) follows the latest GitHub release. Allow a minute for the edge cache to refresh. No site deploy is needed.
 
-For a local installer test, use Blood 0.0.21 in its default location and run from a clean checkout.
+For a local macOS or Linux installer test, use the latest stable Blood release in its default location and run from a clean checkout.
 
 ```sh
 ./mud guide
