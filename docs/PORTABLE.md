@@ -1,62 +1,44 @@
-# Desktop Builds & Portable Export
+# Native builds
 
-MUD compiles `.mud` DSP kernels into native static libraries (`libmud_kernel.a`) with a minimal C++ metadata header (`plugin.hpp`), linked into JUCE 8 to produce native VST3, AU (macOS), and Standalone plugins.
-
-## Prerequisites
-
-Run `mud doctor` to check your machine:
+Run these commands in the project directory on the machine you’re targeting. The CLI, bundled compiler and host must come from the same kit.
 
 ```sh
-./mud doctor
+mud doctor
+mud bootstrap
+mud build Sound.mud --out dist
+mud validate Sound.mud --dist dist
 ```
 
-| Tool | Required for |
-|---|---|
-| `clang++` / `cmake` / `ninja` | Building native JUCE desktop plugins |
-| JUCE 8 + `pluginval` | Fetched and SHA-256 verified via `mud bootstrap` into `.tools/` (or set `MUD_JUCE_DIR`) |
+Every platform needs CMake 3.22 or newer. Bootstrap verifies the SDK archives and caches them under `.tools`. Set `MUD_TOOLS_DIR` to share that cache across projects. Use `MUD_JUCE_DIR` to select an existing JUCE checkout.
 
-## Build & validate locally
+| Build machine | Toolchain | Products in `dist` |
+|---|---|---|
+| Windows x64 | LLVM, Visual Studio C++ build tools and Windows SDK | VST3, standalone EXE and DSP DLL |
+| Linux x64 or arm64 | Clang, Ninja and the desktop libraries below | VST3 and standalone executable |
+| macOS Apple Silicon | Xcode Command Line Tools and Ninja | VST3, Audio Unit and standalone app |
 
-```sh
-./mud bootstrap                              # one-time pinned JUCE + pluginval download
-./mud build Sound.mud --out dist -j 6        # builds VST3, AU (macOS), and Standalone
-./mud validate Sound.mud --dist dist         # runs pluginval (strictness 5) on dist/<Name>.vst3
-```
+**Windows** — Run `MUD\bin\mud.cmd` directly or add the kit’s `bin` directory to PATH. Bootstrap fetches the WebView2 SDK. The editor needs the WebView2 Runtime. Copy the whole `.vst3` directory into your DAW’s scan path. Its DSP DLL lives inside the bundle. For the standalone app, keep the matching `mud_*.dll` beside the EXE.
 
-## Portable export
-
-Export a self-contained directory containing `generated/libmud_kernel.a`, `generated/plugin.hpp`, `generated/metadata.json`, `generated/editor.html`, and `generated/editor.d.ts`:
+**Linux** — On Ubuntu 24.04, install the desktop dependencies with
 
 ```sh
-./mud portable Sound.mud --out out/portable
-```
-
-Configure and build with CMake against any local JUCE 8 checkout:
-
-```sh
-cmake -S host -B out/build \
-  -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DMUD_JUCE=/path/to/JUCE \
-  -DMUD_NAME=Orbit -DMUD_CODE=Orbt \
-  -DMUD_KERNEL_LIB=out/portable/generated/libmud_kernel.a
-cmake --build out/build --parallel 6
-```
-
-### Linux system packages (Debian/Ubuntu)
-
-```sh
-apt-get install build-essential clang cmake ninja-build pkg-config \
+sudo apt-get install build-essential clang cmake ninja-build pkg-config \
   libasound2-dev libfreetype6-dev libfontconfig1-dev libx11-dev \
   libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev \
-  libxrandr-dev libxrender-dev libgl1-mesa-dev libxkbcommon-dev libvulkan-dev
+  libxrandr-dev libxrender-dev libgl1-mesa-dev libwebkit2gtk-4.1-dev
 ```
 
-## Views & browser previews
+**Validation** — The validator loads the VST3 in a separate process. Windows, macOS and Linux x64 use pluginval at strictness 5. Linux arm64 builds a native JUCE host that checks plugin identity, restores state and processes variable block sizes at three sample rates. For headless Linux CI, install `xvfb` and `xauth` and run `xvfb-run -a mud validate Sound.mud --dist dist`.
+
+## Use the host directly
+
+`mud portable` exports the native DSP library, C++ adapter, metadata and editor. The export targets the current OS and CPU. Use the same CMake project as `mud build`. From a source checkout, run
 
 ```sh
-./mud ui Sound.mud --out out/editor.html     # compile .mudx / WGSL view to HTML
-./mud ui Sound.mud --out out/editor.d.ts     # emit TypeScript MudParams + MudBridge definitions
-./mud web Sound.mud --out out/play.html      # bundle standalone browser preview
+mud portable Sound.mud --out out/portable
+cmake -S host -B out/native -DMUD_GENERATED=out/portable/generated -DMUD_JUCE=.tools/JUCE -DMUD_TOOLS=.tools -DCMAKE_BUILD_TYPE=Release
+cmake --build out/native --config Release --parallel 4
+cmake --install out/native --config Release --prefix dist
 ```
 
-See [THIRD-PARTY.md](THIRD-PARTY.md) for JUCE and third-party licensing terms.
+Review [third-party licenses and distribution requirements](THIRD-PARTY.md) before shipping a product.

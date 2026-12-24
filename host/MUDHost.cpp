@@ -20,6 +20,7 @@
  #include "Observations.hpp"
 #else
  #include <juce_gui_extra/juce_gui_extra.h>
+ #include "EditorBridge.hpp"
 #endif
 
 namespace mud::host {
@@ -731,6 +732,7 @@ public:
             .withNativeIntegrationEnabled()
             .withKeepPageLoadedWhenBrowserIsHidden()
             .withResourceProvider(resource)
+            .withUserScript(editorBridge)
             .withEventListener("mudEdit", [this](const var& event) { edit(event); })) {
         setOpaque(true);
         addAndMakeVisible(browser);

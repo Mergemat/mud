@@ -69,7 +69,7 @@ jobs:
         run: |
           blood check
           blood lint
-          node --test site/release.test.mjs
+          node --test site/release.test.mjs host/EditorBridge.test.mjs
       - name: Run unit tests
         run: blood test
       - name: Build CLI and verify version

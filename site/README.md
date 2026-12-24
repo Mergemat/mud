@@ -51,7 +51,7 @@ Publish from a fresh directory to exclude stale files.
 
 ## Release MUD
 
-The [workflow](../.github/workflows/mud.yml) builds the CLI and tests fresh installs on Apple Silicon, Linux x64, Linux arm64 and Windows x64. All jobs use the same stable Blood version resolved at the start of the run. The macOS job also builds Orbit from the installed SDK and validates its VST3 with pluginval.
+The [workflow](../.github/workflows/mud.yml) builds the CLI and tests fresh installs on Apple Silicon, Linux x64, Linux arm64 and Windows x64. All jobs use the same stable Blood version resolved at the start of the run. Each job builds Orbit from the installed kit, moves the VST3 to a different folder and validates it there.
 
 1. Update `VERSION` in [mud_core.blood](../pkg/mud_core/src/mud_core.blood) and push to main.
 2. Check the four platform jobs. A manual workflow run also saves the tested kits without publishing.
@@ -69,7 +69,7 @@ scripts/installer.sh "$tag" Mergemat/mud
 bash site/test_install.sh
 ```
 
-Set `MUD_TEST_NATIVE=1` on macOS to include the native build. The test uses a private install prefix, checks reinstall and corruption handling, and runs a DSP test and a portable export outside the repository.
+Set `MUD_TEST_NATIVE=1` on macOS or Linux to include the native build. The test uses a private install prefix, checks reinstall and corruption handling, and runs a DSP test and a portable export outside the repository.
 
 ## Deploy to Vercel
 

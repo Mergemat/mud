@@ -41,10 +41,10 @@ MUD's built-in WGSL translator emits WebGPU WGSL, Metal MSL 2.3, and SPIR-V 1.0 
 
 ```sh
 mud doctor                           # verify local toolchain, clang++, cmake, ninja, JUCE
-mud bootstrap                        # fetch & SHA-256 verify pinned JUCE + pluginval into .tools/
-mud build Sound.mud --out dist -j 6  # compile libmud_kernel.a + JUCE VST3/AU/Standalone
-mud validate Sound.mud --dist dist   # run pluginval (strictness 5) on dist/<Name>.vst3
-mud portable Sound.mud --out out/p   # export self-contained staticlib + plugin.hpp + metadata
+mud bootstrap                        # verify and cache the platform SDK and validator
+mud build Sound.mud --out dist -j 6  # build VST3 and standalone, plus AU on macOS
+mud validate Sound.mud --dist dist   # load and test dist/<Name>.vst3
+mud portable Sound.mud --out out/p   # export native DSP, plugin.hpp and metadata
 ```
 
 Set `MUD_JUCE_DIR=/path/to/JUCE` to reuse an existing JUCE 8 checkout instead of `.tools/JUCE`.

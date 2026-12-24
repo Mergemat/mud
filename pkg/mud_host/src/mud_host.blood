@@ -43,33 +43,58 @@ fn cmake(args: [str]) needs { std.sys.Process } fails { mud_core.MudError } {
     if !r.0 { fail mud_core.err("CMAKE", "CMake failed:\n${r.2}\n${r.1}") }
 }
 
+@derive(std.Json)
+struct Doctor {
+    version: str
+    blood: bool
+    blood_bin: str
+    cmake: bool
+    ninja: bool
+    clangxx: bool
+    auval: bool
+    juce_cached: bool
+    validator: str
+    validator_cached: bool
+}
+
+fn validator_path() -> str needs { std.sys.Env } {
+    let relative = match std.os.target() {
+        .MacOs => "pluginval/pluginval.app/Contents/MacOS/pluginval",
+        .Windows => "pluginval/pluginval.exe",
+        _ => if linux_arm() { "probe/mud-probe" } else { "pluginval/pluginval" },
+    }
+    std.path.join(tools_dir(), relative)
+}
+
 pub fn doctor_json() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let blood = mud_runtime.find_blood_bin()
-    let has_blood = has_tool(blood) || (std.sys.Fs.exists(blood) ?? false)
-    let has_cmake = has_tool("cmake")
-    let has_ninja = has_tool("ninja")
-    let has_clang = has_tool("clang++")
-    let has_auval = std.os.target() is .MacOs && has_tool("auval")
-    let has_juce = std.sys.Fs.exists(std.path.join(juce_dir(), "CMakeLists.txt")) ?? false
-    let out = std.bytes.Bytes.with_capacity(256)
-    out.push_str("{\"version\":")
-    out.push_str(mud_core.json_escape(mud_core.VERSION))
-    out.push_str(",\"blood\":")
-    out.push_str(if has_blood { "true" } else { "false" })
-    out.push_str(",\"blood_bin\":")
-    out.push_str(mud_core.json_escape(blood))
-    out.push_str(",\"cmake\":")
-    out.push_str(if has_cmake { "true" } else { "false" })
-    out.push_str(",\"ninja\":")
-    out.push_str(if has_ninja { "true" } else { "false" })
-    out.push_str(",\"clangxx\":")
-    out.push_str(if has_clang { "true" } else { "false" })
-    out.push_str(",\"auval\":")
-    out.push_str(if has_auval { "true" } else { "false" })
-    out.push_str(",\"juce_cached\":")
-    out.push_str(if has_juce { "true" } else { "false" })
-    out.push_byte('}')
-    std.bytes.Bytes.into_str(move out) ?? "{}"
+    let validator = validator_path()
+    std.json.encode(Doctor {
+        version: mud_core.VERSION,
+        blood: (std.sys.Fs.exists(blood) ?? false) || has_tool(blood),
+        blood_bin: blood,
+        cmake: has_tool("cmake"),
+        ninja: has_tool("ninja"),
+        clangxx: has_tool("clang++"),
+        auval: std.os.target() is .MacOs && has_tool("auval"),
+        juce_cached: std.sys.Fs.exists(std.path.join(juce_dir(), "CMakeLists.txt")) ?? false,
+        validator: validator.clone(),
+        validator_cached: std.sys.Fs.exists(validator) ?? false,
+    })
+}
+
+@derive(std.Json)
+struct Product {
+    name: str
+    code: str
+    vendor: str = "MUD"
+    editor_kind: str = "web"
+    kind: str
+    kernel: str
+    plugin_version: str = "0.1.0"
+    shader: bool = false
+    midi: bool
+    midi_output: bool
 }
 
 pub fn export_portable(
@@ -84,7 +109,10 @@ pub fn export_portable(
     let windows = std.os.target() is .Windows
     let kernel = if windows { "mud_${c.kernel_hash[0..24]}.dll" } else { "libmud_kernel.a" }
     let kind = if c.midi { "instrument" } else { "effect" }
-    let meta = "{\"name\":${mud_core.json_escape(c.name)},\"code\":${mud_core.json_escape(c.code)},\"vendor\":\"MUD\",\"editor_kind\":\"web\",\"kind\":\"$kind\",\"kernel\":\"$kernel\",\"plugin_version\":\"0.1.0\",\"shader\":false,\"midi\":${if c.midi { "true" } else { "false" }},\"midi_output\":${if c.midi_output { "true" } else { "false" }}}\n"
+    let meta = std.json.encode(Product {
+        name: c.name.clone(), code: c.code.clone(), kind, kernel: kernel.clone(),
+        midi: c.midi, midi_output: c.midi_output,
+    })
     mud_core.write_text_file(std.path.join(gen_dir, "metadata.json"), meta)?
     mud_core.write_text_file(std.path.join(gen_dir, "kernel.blood"), c.kernel_blood)?
     let editor = "namespace mud { static constexpr char editorHTML[] = ${mud_core.json_escape(view.html)}; }\n"
@@ -118,7 +146,7 @@ pub fn build_desktop(
         args.push("Ninja")
     }
     cmake(args)?
-    let j = if jobs > 0 { jobs } else { 4u64 }
+    let j = if jobs > 0 { jobs } else { 6u64 }
     cmake(["--build", build_dir.clone(), "--config", "Release", "--parallel", "$j"])?
     cmake(["--install", build_dir, "--config", "Release", "--prefix", absolute(out_dir)?])?
     out_dir.clone()
@@ -140,12 +168,7 @@ pub fn validate_product(c: mud_compiler.Compiled, dist_dir: str) -> str needs { 
     if !(std.sys.Fs.exists(vst3) ?? false) {
         fail mud_core.err("VALIDATE", "VST3 bundle not found at '$vst3'. Run `mud build` first.")
     }
-    let validator = match std.os.target() {
-        .MacOs => "pluginval/pluginval.app/Contents/MacOS/pluginval",
-        .Windows => "pluginval/pluginval.exe",
-        _ => if linux_arm() { "probe/mud-probe" } else { "pluginval/pluginval" },
-    }
-    let bin = std.path.join(tools_dir(), validator)
+    let bin = validator_path()
     if !(std.sys.Fs.exists(bin) ?? false) {
         fail mud_core.err("VALIDATE", "Missing validator at '$bin'. Run `mud bootstrap` first.")
     }

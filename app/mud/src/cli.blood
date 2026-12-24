@@ -556,7 +556,7 @@ pub enum MudCmd {
         @cli.Command(long: "out", help: "Output HTML path", default: "out/play.html")
         out: str,
     },
-    /// Compile native DSP staticlib + JUCE VST3/AU/Standalone
+    /// Build VST3 and standalone, plus AU on macOS
     Build {
         @cli.Command(positional: true, help: "Plugin .mud file")
         file: str,
@@ -565,21 +565,21 @@ pub enum MudCmd {
         @cli.Command(short: "j", long: "jobs", help: "Parallel CMake jobs", default: "6")
         jobs: u64,
     },
-    /// Export self-contained native staticlib + C++ host project
+    /// Export the native DSP library and C++ adapter
     Portable {
         @cli.Command(positional: true, help: "Plugin .mud file")
         file: str,
         @cli.Command(long: "out", help: "Output directory", default: "out/portable")
         out: str,
     },
-    /// Validate built VST3 bundle with pluginval
+    /// Load and test a built VST3 bundle
     Validate {
         @cli.Command(positional: true, help: "Plugin .mud file")
         file: str,
         @cli.Command(long: "dist", help: "Built product directory", default: "dist")
         dist: str,
     },
-    /// Download and verify pinned JUCE + pluginval into .tools
+    /// Prepare the platform SDK and VST3 validator
     Bootstrap {
         @cli.Command(long: "tools", help: "Tools directory", default: ".tools")
         tools: str,

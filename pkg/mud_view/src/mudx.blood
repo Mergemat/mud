@@ -47,6 +47,7 @@ pub fn render_dts(c: mud_compiler.Compiled) -> str {
     out.push_str("export interface MudBridge {\n")
     out.push_str("  get<K extends keyof MudParams>(id: K): number;\n")
     out.push_str("  set<K extends keyof MudParams>(id: K, value: number): void;\n")
+    out.push_str("  begin(id: keyof MudParams): void;\n  end(id: keyof MudParams): void;\n")
     out.push_str("  onChange(fn: (params: MudParams) => void): void;\n")
     out.push_str("}\n")
     std.bytes.Bytes.into_str(move out) ?? ""
@@ -63,11 +64,42 @@ pub fn render_default_editor_html(c: mud_compiler.Compiled, width: u64, height: 
     out.push_str(".ctrl input{width:100%;accent-color:#ffd070}</style></head><body>\n")
     out.push_str("<h1>${c.name} <small style=\"color:#6b8299\">${c.code}</small></h1>\n<div class=\"grid\">\n")
     for p in c.params {
-        let lbl = match p.label { .Some(s) => s, .None => p.id.clone() }
+        let label = match p.label { .Some(s) => s, .None => p.id.clone() }
+        let lbl = label.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
         out.push_str("<div class=\"ctrl\"><label><span>$lbl</span><span id=\"v_${p.id}\">${mud_core.format_f64(p.default_val.to_f64(), 2)} ${p.ty.label()}</span></label>")
-        out.push_str("<input type=\"range\" min=\"${p.min_val}\" max=\"${p.max_val}\" step=\"any\" value=\"${p.default_val}\" oninput=\"mudSet('${p.id}',this.value,'${p.ty.label()}')\"></div>\n")
+        out.push_str("<input type=\"range\" name=\"${p.id}\" data-unit=\"${p.ty.label()}\" min=\"${p.min_val}\" max=\"${p.max_val}\" step=\"any\" value=\"${p.default_val}\"></div>\n")
     }
-    out.push_str("</div><script>function mudSet(id,v,u){document.getElementById('v_'+id).textContent=Number(v).toFixed(2)+' '+u;if(window.mudBridge&&window.mudBridge.set)window.mudBridge.set(id,Number(v));}</script>\n</body></html>\n")
+    out.push_str(r#"</div><script>
+const bridge = window.mudBridge
+const controls = document.querySelectorAll('.ctrl input')
+function display(input) {
+    document.getElementById('v_' + input.name).textContent =
+        input.valueAsNumber.toFixed(2) + ' ' + input.dataset.unit
+}
+for (const input of controls) {
+    input.onpointerdown = event => {
+        input.setPointerCapture(event.pointerId)
+        input.dragging = true
+        bridge?.begin(input.name)
+    }
+    input.onlostpointercapture = () => {
+        input.dragging = false
+        bridge?.end(input.name)
+    }
+    input.oninput = () => {
+        display(input)
+        bridge?.set(input.name, input.valueAsNumber)
+    }
+}
+bridge?.onChange(values => {
+    for (const input of controls) {
+        if (input.dragging || !Number.isFinite(values[input.name])) continue
+        input.value = values[input.name]
+        display(input)
+    }
+})
+</script></body></html>
+"#)
     std.bytes.Bytes.into_str(move out) ?? ""
 }
 

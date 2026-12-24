@@ -12,8 +12,8 @@ sha256sum --check SHA256SUMS
 test "$(jq -r .version release.json)" = "${tag#v}"
 cat > notes.md <<'NOTES'
 Build audio plugins with your coding agent. The CLI includes the Blood compiler,
-the MUD agent skill and examples. Native VST3, Audio Unit and standalone builds
-require macOS on Apple Silicon. Windows x64 and Linux support offline DSP and testing.
+the MUD agent skill and examples. Build VST3 plugins and standalone apps on
+Windows x64, Linux x64 or arm64, and macOS on Apple Silicon. macOS also builds Audio Units.
 
 ```sh
 curl -fsSL https://mud.omarov.sh/install.sh | sh

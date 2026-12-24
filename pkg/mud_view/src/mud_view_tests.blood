@@ -23,5 +23,7 @@ test "translate real Crystal.wgsl and Orbit/Prism views" {
         assert v.width == 760 && v.height == 390
         assert v.html.contains("Orbit")
         assert v.dts.contains("drive: number")
+        assert v.html.contains("bridge?.onChange")
+        assert v.html.contains("bridge?.set(input.name, input.valueAsNumber)")
     }
 }

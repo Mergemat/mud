@@ -77,7 +77,13 @@ pub fn build_kernel_artifact(
         mud_core.write_text_file(kern_path, c.kernel_blood)?
     }
     mud_core.ensure_parent_dir(out_path)?
-    let staged = std.path.join(work_dir, "artifact_${emit_kind}_${std.perf.now_ns()}")
+    let stem = std.path.join(work_dir, "artifact_${emit_kind}_${std.perf.now_ns()}")
+    let dll = std.os.target() is .Windows && emit_kind == "cdylib"
+    let staged = if dll { "${stem}.dll" } else { stem.clone() }
+    defer {
+        std.sys.Fs.remove(staged) ?? ()
+        if dll { std.sys.Fs.remove("${stem}.lib") ?? () }
+    }
 
     let blood_bin = find_blood_bin()
     let cmd = std.sys.command(blood_bin)
@@ -113,7 +119,12 @@ pub fn build_kernel_artifact(
 pub fn load_engine(c: mud_compiler.Compiled) -> LoadedEngine needs { std.sys.Env, std.sys.Fs, std.sys.Process, DlKernel } fails { mud_core.MudError } {
     let cdir = cache_dir()
     let lib_dir = std.path.join(cdir, "bin")
-    let lib_path = std.path.join(lib_dir, "libmud_${c.kernel_hash[0..24]}.dylib")
+    let suffix = match std.os.target() {
+        .Windows => "dll",
+        .MacOs => "dylib",
+        _ => "so",
+    }
+    let lib_path = std.path.join(lib_dir, "libmud_${c.kernel_hash[0..24]}.$suffix")
     let cached = std.sys.Fs.exists(lib_path) ?? false
     let compile_ms = 0.0
     if !cached {

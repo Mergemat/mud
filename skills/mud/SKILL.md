@@ -5,7 +5,7 @@ description: Write, test, benchmark, and ship native audio plugins with MUD (the
 
 # MUD
 
-Audio DSP compiler & native plugin toolkit (`mud` CLI). Compiles 6-keyword `.mud` directly into zero-allocation native DSP kernels (`cdylib` for instant offline render/test/bench; `staticlib` for native JUCE VST3/AU/Standalone).
+Build VST3 plugins and standalone apps on Windows x64, Linux x64/arm64 and Apple Silicon. macOS also produces Audio Units. Run `mud bootstrap` once, then `mud build Sound.mud` and `mud validate Sound.mud`. Copy the entire VST3 bundle. Keep the Windows standalone EXE beside its DSP DLL.
 
 - **Use only `mud`** for audio generation, processing, loudness/spectrum/spectrogram/harmonics/RT60 analysis, plotting, and testing — no external audio scripts or tools needed.
 - **Stop on first failure:** `mud check` → `mud test` → `mud render audition` → `mud bench` → `mud build`. Exit codes: `0` ok, `1` compile/runtime/test fail, `2` CLI usage error (or zero `--case` matches).

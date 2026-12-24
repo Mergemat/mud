@@ -697,14 +697,23 @@ fn run_cmd(cmd: MudCmd, g: GlobalOpts) -> u8 needs { std.sys.Env, std.sys.Fs, st
                 let has_ninja = cur.bool_or("ninja", false) ?? false
                 let has_clang = cur.bool_or("clangxx", false) ?? false
                 let has_auval = cur.bool_or("auval", false) ?? false
+                let has_validator = cur.bool_or("validator_cached", false) ?? false
                 let has_juce = cur.bool_or("juce_cached", false) ?? false
                 println("MUD ${mud_core.VERSION} doctor")
                 println("  blood     ${if has_blood { "ok" } else { "missing" }}  ($blood_bin)")
                 println("  clang++   ${if has_clang { "ok" } else { "missing" }}")
                 println("  cmake     ${if has_cmake { "ok" } else { "missing" }}")
-                println("  ninja     ${if has_ninja { "ok" } else { "missing" }}")
-                println("  auval     ${if has_auval { "ok" } else { "n/a" }}")
-                println("  JUCE      ${if has_juce { "ok (.tools/JUCE)" } else { "not cached — run `mud bootstrap` for desktop builds" }}")
+                if std.os.target() is .Windows {
+                    println("  host      Visual Studio C++ and Windows SDK required")
+                } else {
+                    println("  ninja     ${if has_ninja { "ok" } else { "missing" }}")
+                }
+                if std.os.target() is .MacOs {
+                    println("  auval     ${if has_auval { "ok" } else { "missing" }}")
+                }
+                println("  JUCE      ${if has_juce { "ok" } else { "missing" }}")
+                println("  validator ${if has_validator { "ok" } else { "missing" }}")
+                if !has_juce || !has_validator { println("Run 'mud bootstrap' for desktop builds.") }
             }
             0u8
         },

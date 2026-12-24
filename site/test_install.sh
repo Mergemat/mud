@@ -45,4 +45,9 @@ if [[ ${MUD_TEST_NATIVE:-0} == 1 ]]; then
     mkdir scanned
     mv "native products/Orbit.vst3" scanned/
     mud validate "$root/tests/plugins/Orbit.mud" --dist scanned
+    mkdir -p invalid/Orbit.vst3
+    if mud validate "$root/tests/plugins/Orbit.mud" --dist invalid > invalid.log 2>&1; then
+        echo "Validation accepted an empty VST3 bundle"
+        exit 1
+    fi
 fi

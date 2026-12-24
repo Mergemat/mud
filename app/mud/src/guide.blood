@@ -88,7 +88,7 @@ Inner loop:
   mud test Sound.mud                           invariants + Sound.test.json
   mud render audition Sound.mud --out out/ab   dry/wet/matched/diff WAVs + plots
   mud bench Sound.mud --rate 48000 --block 64  callback timing & CPU budget
-  mud build Sound.mud                          native JUCE VST3/AU/Standalone
+  mud build Sound.mud                          VST3 and standalone, plus AU on macOS
 
 5 core laws:
   1. Units inferred from literals: Float, Hz (kHz), ms (s), dB, Bool. Continuous params smooth at 10ms by default.
@@ -299,10 +299,10 @@ Commands:
   mud ui Sound.mud --out out/editor.html      compile editor HTML
   mud ui Sound.mud --out out/editor.d.ts      emit typed MudParams / MudBridge TypeScript defs
   mud web Sound.mud --out out/play.html       bundle standalone browser preview
-  mud bootstrap                               fetch pinned JUCE + pluginval into .tools/
-  mud build Sound.mud --out dist -j 6         build VST3 / AU / Standalone linking libmud_kernel.a
-  mud portable Sound.mud --out out/port       export self-contained staticlib + C++ project
-  mud validate Sound.mud --dist dist          validate VST3 with pluginval (strictness 5)"##)
+  mud bootstrap                               prepare the platform SDK and validator
+  mud build Sound.mud --out dist -j 6         build VST3 and standalone, plus AU on macOS
+  mud portable Sound.mud --out out/port       export the native DSP library and C++ adapter
+  mud validate Sound.mud --dist dist          load and test the VST3 bundle"##)
     }
     if topic == "perf" {
         return .Some(r#"MUD DSP kernel performance
@@ -601,7 +601,8 @@ example:
     if verb == "build" {
         return .Some(r#"usage: mud build FILE.mud [--out DIR] [-j JOBS]
 
-Compile native DSP staticlib (libmud_kernel.a) and build JUCE VST3/AU/Standalone via CMake+Ninja.
+Build a VST3 and standalone app for this machine. macOS also builds an Audio Unit.
+On Windows, keep the standalone EXE and DSP DLL together. Copy the entire VST3 bundle.
 
 flags:
   --out DIR       output directory (default: dist)
@@ -613,7 +614,7 @@ example:
     if verb == "portable" {
         return .Some(r#"usage: mud portable FILE.mud [--out DIR]
 
-Export a self-contained native staticlib + plugin.hpp + metadata + editor directory for external JUCE builds.
+Export a native DSP library, plugin.hpp, metadata and editor files for external JUCE builds.
 
 example:
   mud portable Sound.mud --out out/portable"#)
@@ -621,7 +622,7 @@ example:
     if verb == "validate" {
         return .Some(r#"usage: mud validate FILE.mud [--dist DIR]
 
-Validate the built VST3 bundle in DIR with pluginval (strictness level 5).
+Load and test the VST3 in DIR with pluginval (level 5) or the JUCE probe on Linux arm64.
 
 example:
   mud validate Sound.mud --dist dist"#)
@@ -629,7 +630,7 @@ example:
     if verb == "bootstrap" {
         return .Some(r#"usage: mud bootstrap [--tools DIR]
 
-Download and SHA-256 verify pinned JUCE + pluginval into DIR (default: .tools).
+Verify and cache JUCE and the platform validator. Set MUD_TOOLS_DIR to reuse a custom directory.
 
 example:
   mud bootstrap"#)

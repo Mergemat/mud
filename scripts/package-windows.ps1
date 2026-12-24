@@ -37,6 +37,11 @@ try {
     mud test "$plugins\Orbit.mud"
     mud bench "$plugins\Orbit.mud" --iterations 2000
     mud test MUD\skills\mud\examples\delay.mud
+    mud portable "$plugins\Orbit.mud" --out export
+    $product = Get-Content export\generated\metadata.json -Raw | ConvertFrom-Json
+    if ($product.kernel -notlike 'mud_*.dll' -or !(Test-Path "export\generated\$($product.kernel)")) {
+        throw 'Portable DSP library missing'
+    }
     mud bootstrap
     mud build "$plugins\Orbit.mud" --out ".\native products" -j 3
     $bundle = '.\native products\Orbit.vst3'
@@ -48,6 +53,7 @@ try {
     New-Item -ItemType Directory scanned | Out-Null
     Move-Item $bundle scanned
     mud validate "$plugins\Orbit.mud" --dist scanned
+    if ($LASTEXITCODE -ne 0) { throw 'VST3 validation failed' }
     mud init .\Projects\Glow
     mud check .\Projects\Glow\Sound.mud
     mud ui "$plugins\Prism.mud" --out .\out\editor.html

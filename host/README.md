@@ -1,75 +1,14 @@
 # Native host
 
-The Rust compiler and offline rendering library work independently of JUCE.
-This directory uses JUCE 8 for the macOS AUv2, VST3 and standalone adapters.
-The DSP is the same generated `kernel.hpp` used by the renderer. The editor and
-its scripts are embedded in `plugin.hpp`. Neither header is needed after a
-product has been built.
+The CLI and portable exports use the same JUCE project. See [native builds](../docs/PORTABLE.md) for prerequisites and commands.
 
-## Build and verify
+`metadata.json` supplies the plugin identity, MIDI settings and DSP library. The generated `plugin.hpp` binds the Blood ABI and embeds the editor. `EditorBridge.js` connects editor gestures and host automation through JUCE’s resource provider.
 
-From the repository root with the build dependencies provisioned, run
+The common CMake target owns the VST3 and standalone wrappers. Platform files in `platform/` handle the remaining differences.
 
-```sh
-./mud build tests/plugins/Parallax.mud --out dist
-./mud validate tests/plugins/Parallax.mud --editor --out dist
-```
-
-Use [packaged validation](../skills/mud/references/products.md#native-validation) to exercise the shipped AUv2
-and VST3 with the same public API as a custom view. The optional `--editor`
-check runs both WKWebViews in separate hidden hosts and compares automated
-audio against the offline processor. Run `python3 -B host/test_validate.py`
-for regression tests using temporary bundles.
-
-The linker exposes only `GetPluginFactory`, `bundleEntry` and `bundleExit` for
-VST3, and the AU factory named in `Info.plist` for AUv2. Keep these export lists
-when changing CMake options. macOS can merge weak C++ symbols across a host
-and plugin that each link JUCE, mixing incompatible static data and crashing
-an editor on its first WebKit message. The editor check verifies both export
-lists with `nm` before loading each product.
-
-The optional screenshot captures the actual native WKWebView. This check
-requires a graphical macOS session. It uses an offscreen panel and opens no
-audio device. It reuses the cached build matching the name and code. Rebuild
-before checking a source change. The check is separate from loading the final
-bundles in a host or validator.
-
-The bridge probe checks ID-based recall after reordering the saved values and
-rejects malformed state and unrelated product codes. It opens and closes the
-editor twice, verifies the public MUD API receives native state, and exercises
-a complete browser gesture followed by host automation. It also verifies that
-closing the editor during a drag ends the gesture. For a processor with no
-parameters it reports `parameter_roundtrip: false`. After priming the declared
-latency, it compares the first 512 frames at 48 kHz against the browser's
-two peaks and all 256 waveform values within 1e-6 absolute or relative
-tolerance. If the interval is silent, `signal_verified` is false because
-the host suppresses repeated silent frames.
-
-The probe also checks the following behavior.
-
-- **Analysis.** `spectrum_verified` compares every sample in four 4096-frame
-  histories with the originals, byte for byte. Dry input leads the matching
-  output by the reported plugin latency in the host buffers. The browser
-  receives both at the same position in its history. The test uses a stereo
-  tone with opposing polarities and checks the input, output and difference
-  at FFT bin 64 against a direct Hann-windowed DFT within 0.001 dB. It also
-  checks subscription cancellation and clearing after the callbacks stop.
-  For the maximum delay, the probe switches the live editor to 192 kHz
-  before capturing its first aligned window. Other effects use 48 kHz.
-  The report records this rate as `history_rate`.
-- **Transport.** `queue_verified` covers a muted output with active mono
-  input, a sample-rate switch partway through a packet, overflow, visibility,
-  the longest supported analysis delay, a 192 kHz burst spanning two updates
-  and a concurrent producer and reader.
-- **Bypass.** `bypass_verified` checks empty buffers, mono and stereo, repeated
-  ring wraps in one callback, exact dry delay and resets. A second instance
-  verifies that resuming a delayed effect preserves the wet timeline.
-- **Heap.** The probe pauses the message loop and checks 512 blocks of 128
-  samples with analysis active, including queue saturation. The allocation
-  counter also covers the bypass and transition tests. It counts ordinary,
-  array and over-aligned C++ operator new on the calling thread. Direct malloc
-  calls, other threads and work outside the processor callback are outside
-  its scope.
+- Windows loads the native DSP from the module directory when creating a processor. Copy it into the bundle before JUCE scans the VST3 for its manifest.
+- Linux hides the linked archive’s symbols to isolate plugins in the same DAW.
+- macOS adds AUv2 and restricts exported symbols to the format entry points. Sharing JUCE symbols between plugins can mix their private state.
 
 ## Live analysis
 
@@ -160,37 +99,3 @@ AUv2 bypass transitions, state recall and explicit resets.
 - The native browser loads its embedded page from the JUCE resource provider
   and restricts navigation to that document. Custom views run JavaScript.
   Build and open only trusted views. The browser is outside the audio callback.
-
-## Developer builds
-
-`mud build FILE` builds native desktop bundles directly via CMake and Ninja.
-An advisory lock serializes builds for a product. Unchanged headers retain
-their modification times so DSP and editor edits reuse compiled JUCE modules.
-Artifacts are staged and locally signed before replacing matching bundles.
-The script does not install into the system or user plug-in directories.
-Distribution signing and notarization are separate steps.
-
-`MUD_TOOLS_DIR` defaults to `.tools` in the project. `MUD_JUCE_DIR` overrides
-the JUCE checkout. CMake and Ninja are located in `.tools/py/bin` or PATH.
-`MUD_JOBS` controls build parallelism and defaults to six.
-Native logs live under `.tools/native/CHECKOUT/NAME-CODE/` as `build.log`.
-Worktrees can share the same tools. Each CMake cache is keyed by the resolved
-source root and build inputs.
-
-The first package build stores a private, relocatable JUCE package under
-`.tools/native/shared-v1/`. It uses the local JUCE checkout, CMake, Ninja and
-AppleClang. No system installation is required. MUD hashes the JUCE source tree,
-toolchain identity and build settings, then checks the stored package before use.
-A change selects a separate snapshot. A damaged snapshot stops the build with
-the exact directory to clear once other builds finish.
-
-Different effects can reuse JUCE objects when the compiler options and Clang's
-expanded source match. Each build still emits its own Ninja dependency files.
-The effect's DSP, editor, plugin wrappers, name-sensitive modules and compilation
-timestamp are built locally. Unrecognized compiler options bypass reuse.
-Concurrent builds publish complete files under per-key locks. A damaged object
-is rebuilt on demand. To reclaim disk space, remove `.tools/native/` while all
-builds are idle. The next build repopulates it.
-
-Review the [JUCE licensing terms](https://github.com/juce-framework/JUCE/blob/677fe413279636cbd764e2a4a1b9a266e390c489/LICENSE.md)
-before distributing a compiled product.

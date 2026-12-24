@@ -39,7 +39,6 @@ else()
 endif()
 
 set_property(DIRECTORY PROPERTY JUCE_COMPANY_NAME "${MUD_VENDOR}")
-set(MUD_MIDI_OUT "${MUD_MIDI_OUTPUT}")
 include(PluginKind.cmake)
 juce_add_plugin(MUDProduct
     VERSION "${MUD_PLUGIN_VERSION}"
@@ -62,8 +61,16 @@ juce_add_plugin(MUDProduct
     MICROPHONE_PERMISSION_TEXT "Enable live input to process audio with ${MUD_NAME}."
     COPY_PLUGIN_AFTER_BUILD FALSE)
 mud_add_clap("${MUD_CODE}")
+if(MUD_KIND STREQUAL "instrument" OR MUD_KIND STREQUAL "generator")
+    target_compile_definitions(MUDProduct PRIVATE MUD_OUTPUT_ONLY=1)
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS EditorBridge.js)
+file(READ "EditorBridge.js" script)
+file(CONFIGURE OUTPUT "EditorBridge.hpp"
+    CONTENT [=[static constexpr auto editorBridge = R"JS(@script@)JS";]=] @ONLY)
 target_sources(MUDProduct PRIVATE MUDHost.cpp)
-target_include_directories(MUDProduct PRIVATE "${MUD_GENERATED}" "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(MUDProduct PRIVATE
+    "${CMAKE_CURRENT_BINARY_DIR}" "${MUD_GENERATED}" "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_features(MUDProduct PUBLIC cxx_std_17)
 target_compile_definitions(MUDProduct PUBLIC
     JUCE_WEB_BROWSER=${browser} JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0

@@ -5,7 +5,16 @@
 #ifdef _WIN32
 #include <windows.h>
 typedef HMODULE dl_handle_t;
-static dl_handle_t dl_open_lib(const char* p) { return LoadLibraryA(p); }
+static dl_handle_t dl_open_lib(const char* p) {
+    int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, p, -1, NULL, 0);
+    if (!n) return NULL;
+    wchar_t* path = malloc((size_t)n * sizeof(*path));
+    if (!path) return NULL;
+    HMODULE lib = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, p, -1, path, n)
+        ? LoadLibraryW(path) : NULL;
+    free(path);
+    return lib;
+}
 static void* dl_sym_lib(dl_handle_t h, const char* s) { return (void*)GetProcAddress(h, s); }
 static void dl_close_lib(dl_handle_t h) { if (h) FreeLibrary(h); }
 #else
