@@ -405,7 +405,7 @@ pub fn write_wav_pcm16(path: str, a: Audio) needs { std.sys.Fs } fails { MudErro
 }
 
 pub fn ensure_parent_dir(path: str) needs { std.sys.Fs } fails { MudError } {
-    let parent = try { std.path.parent(path)? } catch { NotFound => return }
+    let parent = try { std.path.parent_in(std.path.host_flavor(), path)? } catch { NotFound => return }
     if parent.is_empty() || parent == "." { return }
     try { std.sys.Fs.make_dir_all(parent)? } catch {
         std.sys.IoError { .. } => fail err("IO", "failed to create directory '$parent'")

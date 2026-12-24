@@ -9,10 +9,7 @@ fn eprintln(s: str) needs { std.sys.Stdio } {
 }
 
 fn path_basename(p: str) -> str {
-    let parts = p.split("/")
-    if parts.is_empty() { return "Sound" }
-    let last = parts[parts.len() - 1]
-    if last.is_empty() { "Sound" } else { last.clone() }
+    std.path.file_name_in(std.path.host_flavor(), p) ?? "Sound"
 }
 
 fn path_stem(p: str) -> str {

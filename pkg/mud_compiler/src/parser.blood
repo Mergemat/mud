@@ -117,16 +117,6 @@ fn Parser.parse_signed_lit(mut p: Parser) -> LiteralVal fails { mud_core.MudErro
     LiteralVal { value: v, ty: tok.num_ty }
 }
 
-fn resolve_rel(base_file: str, rel: str) -> str {
-    if rel.starts_with("/") || rel.starts_with("mud:") { return rel.clone() }
-    let parent = try { std.path.parent(base_file)? } catch { NotFound => "." }
-    if parent == "." || parent.is_empty() {
-        rel.clone()
-    } else {
-        std.path.normalize(std.path.join(parent, rel))
-    }
-}
-
 fn title_case_id(id: str) -> str {
     let b: [u8] = id
     if b.is_empty() { return id.clone() }
@@ -380,10 +370,10 @@ fn Parser.parse_state_entry(mut p: Parser) -> StateDecl fails { mud_core.MudErro
             .Phasor
         } else if ctor.text == "model" || ctor.text == "Model" {
             let mtok = p.expect(.Str, "model JSON path")?
-            .Model(resolve_rel(p.file, mtok.text))
+            .Model(mud_core.resolve_asset(p.file, mtok.text))
         } else if ctor.text == "impulse" || ctor.text == "Impulse" {
             let itok = p.expect(.Str, "impulse WAV path")?
-            .Impulse(resolve_rel(p.file, itok.text))
+            .Impulse(mud_core.resolve_asset(p.file, itok.text))
         } else {
             let hint = match mud_core.closest_match(ctor.text, ["delay", "phasor", "model", "impulse"], 2) {
                 .Some(near) => "did you mean `$near(...)`?",
@@ -806,12 +796,12 @@ fn Parser.parse_plugin_header(mut p: Parser, mut ast: PluginAst) fails { mud_cor
             else { os_offline = .Param(p.expect_ident()?) }
         } else if k.text == "view" {
             let vt = p.expect(.Str, "view file path")?
-            ast.view = .Some(resolve_rel(p.file, vt.text))
+            ast.view = .Some(mud_core.resolve_asset(p.file, vt.text))
         } else if k.text == "scripts" {
             let _ = p.expect(.LBracket, "'['")?
             while p.peek_kind() != .RBracket && p.peek_kind() != .Eof {
                 let st = p.expect(.Str, "script path")?
-                ast.scripts.push(resolve_rel(p.file, st.text))
+                ast.scripts.push(mud_core.resolve_asset(p.file, st.text))
                 if p.peek_kind() == .Comma { let _ = p.advance() } else { break }
             }
             let _ = p.expect(.RBracket, "']'")?
@@ -855,7 +845,7 @@ fn parse_top_items(
             if !allow_fs {
                 fail p.err_at("INCLUDE", "`use` requires a file path", path_tok.span, "compile from disk with `mud check FILE.mud`")
             }
-            let full = resolve_rel(p.file, path_tok.text)
+            let full = mud_core.resolve_asset(p.file, path_tok.text)
             if visited.contains(full) {
                 fail p.err_at("INCLUDE_CYCLE", "cyclic `use` of '$full'", path_tok.span, "remove the circular `use`")
             }

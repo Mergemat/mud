@@ -91,8 +91,7 @@ pub fn compile_view(c: mud_compiler.Compiled) -> CompiledView needs { std.sys.Fs
     let shaders: Vec<CompiledShader> = []
     let wgsl_ref = find_attr_str(text, "shader", "")
     if wgsl_ref.ends_with(".wgsl") {
-        let parent = try { std.path.parent(vpath)? } catch { NotFound => "." }
-        let spath = if parent == "." || parent.is_empty() { wgsl_ref } else { std.path.normalize(std.path.join(parent, wgsl_ref)) }
+        let spath = mud_core.resolve_asset(vpath, wgsl_ref)
         if std.sys.Fs.exists(spath) ?? false {
             let wsrc = try { std.sys.Fs.read_text(spath)? } catch {
                 std.sys.IoError { .. } => fail mud_core.err("WGSL", "cannot read shader '$spath'"),

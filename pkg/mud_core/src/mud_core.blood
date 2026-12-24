@@ -2,6 +2,13 @@ namespace mud_core
 
 pub const VERSION: str = "0.0.1"
 
+pub fn resolve_asset(base_file: str, rel: str) -> str {
+    let flavor = std.path.host_flavor()
+    if rel.starts_with("mud:") || std.path.is_abs_in(flavor, rel) { return rel.clone() }
+    let parent = try { std.path.parent_in(flavor, base_file)? } catch { NotFound => "." }
+    std.path.normalize_in(flavor, std.path.join_in(flavor, parent, rel))
+}
+
 @derive(std.Json)
 pub struct MudError {
     pub code: str

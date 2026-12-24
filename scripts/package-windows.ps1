@@ -37,6 +37,10 @@ try {
     mud test "$plugins\Orbit.mud"
     mud bench "$plugins\Orbit.mud" --iterations 2000
     mud test MUD\skills\mud\examples\delay.mud
+    mud init .\Projects\Glow
+    mud check .\Projects\Glow\Sound.mud
+    mud ui "$plugins\Prism.mud" --out .\out\editor.html
+    if (!(Test-Path .\out\editor.html)) { throw 'Missing editor preview' }
 } finally {
     Pop-Location
 }
