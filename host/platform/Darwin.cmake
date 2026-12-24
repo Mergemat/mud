@@ -46,12 +46,12 @@ if(TARGET MUDProduct_AAX)
     endforeach()
 endif()
 
-# Ninja invokes the linker directly. Its signature covers the Mach-O file
-# alone. Seal the finished bundles, including the app's resources, like JUCE
-# already does for VST3. Xcode manages its own signing identities.
+# The linker only signs Mach-O images. Sign the entire bundle after JUCE
+# finishes writing resources, including the VST3 moduleinfo.json manifest.
+# Xcode manages its own signing identities.
 if(NOT CMAKE_GENERATOR STREQUAL "Xcode")
     find_program(MUD_CODESIGN codesign REQUIRED)
-    foreach(target MUDProduct_AU MUDProduct_Standalone)
+    foreach(target MUDProduct_AU MUDProduct_Standalone MUDProduct_VST3)
         add_custom_command(TARGET ${target} POST_BUILD
             COMMAND "${MUD_CODESIGN}" --force --sign - --timestamp=none "$<TARGET_BUNDLE_DIR:${target}>"
             COMMAND "${MUD_CODESIGN}" --verify --strict "$<TARGET_BUNDLE_DIR:${target}>"

@@ -90,13 +90,13 @@ if(NOT WIN32)
     set_source_files_properties(MUDHost.cpp PROPERTIES COMPILE_OPTIONS
         "-fno-math-errno;-fno-trapping-math;-ffp-contract=on")
 endif()
-include("platform/${CMAKE_SYSTEM_NAME}.cmake")
 include(Automation.cmake)
 
 # The manifest helper loads the finished plugin, including its local dependencies.
 if(NOT CMAKE_CROSSCOMPILING)
     juce_enable_vst3_manifest_step(MUDProduct)
 endif()
+include("platform/${CMAKE_SYSTEM_NAME}.cmake")
 foreach(format IN LISTS formats)
     set(target MUDProduct_${format})
     if(format STREQUAL "Standalone" AND NOT APPLE)
