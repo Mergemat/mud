@@ -464,7 +464,6 @@ pub enum AnalyzeCmd {
 @derive(cli.Command)
 @cli.Command(
     name: "mud",
-    version: "0.7.0",
     about: "Audio DSP compiler & native plugin toolkit",
     after_help: "Global flags (before or after verb): --json · --format=tty|compact|json · --quiet · -V · --completions SHELL\nNew to MUD? Run `mud guide` (language/CLI), `mud guide lang` (builtins & units), or `mud guide list`."
 )

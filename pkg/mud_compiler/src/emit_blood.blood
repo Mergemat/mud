@@ -1437,7 +1437,7 @@ pub fn emit_plugin_hpp(prog: LoweredProgram, total_lat: u64, analysis: [(str, st
 
     out.push_str("\nnamespace mud {\n")
     out.push_str("struct Kernel final {\n")
-    out.push_str("    struct Transport { double ppq = 0.0; bool playing = false; int top = 4; int bottom = 4; double start = 0.0; double end = 0.0; bool looping = false; double bar = 0.0; };\n")
+    out.push_str("    struct Transport { double ppq = 0.0; bool valid = false; bool playing = false; int top = 4; int bottom = 4; double start = 0.0; double end = 0.0; bool looping = false; double bar = 0.0; };\n")
     out.push_str("    struct MidiOutput { struct Ev { int frame; uint8_t data[3]; }; Ev events[256]{}; int count = 0; bool dropped = false; void begin() noexcept { count = 0; dropped = false; } };\n")
     out.push_str("    static constexpr int latencySamples = ${total_lat};\n")
     out.push_str("    static int latencyAt(double rate) noexcept { return mud_kernel_latency(rate); }\n")

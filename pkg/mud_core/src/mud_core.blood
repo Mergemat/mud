@@ -1,6 +1,6 @@
 namespace mud_core
 
-pub const VERSION: str = "0.7.0"
+pub const VERSION: str = "0.0.1"
 
 @derive(std.Json)
 pub struct MudError {

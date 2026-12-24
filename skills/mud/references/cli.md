@@ -6,7 +6,7 @@ Global flags work before or after any verb:
 - `--json` — machine-readable JSON on stdout (and structured `{"ok":false,"error":{...}}` on errors).
 - `--format=tty|compact|json` — diagnostic format (`tty` with source carets, `compact` single-line, `json`).
 - `--quiet` / `-q` — suppress non-essential status lines.
-- `-V` / `--version` — print `mud 0.7.0`.
+- `-V` / `--version` — print the installed CLI version.
 
 Exit codes: `0` success · `1` compile, runtime, audio, or test failure · `2` CLI usage error (unknown verb/flag, missing operand, bad number, or `--case` matching 0 cases).
 

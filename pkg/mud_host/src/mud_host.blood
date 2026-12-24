@@ -71,7 +71,8 @@ pub fn export_portable(
     let meta = "{\"name\":${mud_core.json_escape(c.name)},\"code\":${mud_core.json_escape(c.code)},\"vendor\":\"MUD\",\"editor_kind\":\"native\",\"kind\":\"effect\",\"plugin_version\":\"0.1.0\",\"shader\":false,\"midi\":${if c.midi { "true" } else { "false" }},\"midi_output\":${if c.midi_output { "true" } else { "false" }}}\n"
     mud_core.write_text_file(std.path.join(gen_dir, "metadata.json"), meta)?
     mud_core.write_text_file(std.path.join(gen_dir, "kernel.blood"), c.kernel_blood)?
-    mud_core.write_text_file(std.path.join(gen_dir, "plugin.hpp"), c.plugin_hpp)?
+    let editor = "namespace mud { static constexpr char editorHTML[] = ${mud_core.json_escape(view.html)}; }\n"
+    mud_core.write_text_file(std.path.join(gen_dir, "plugin.hpp"), "${c.plugin_hpp}$editor")?
     mud_core.write_text_file(std.path.join(gen_dir, "editor.html"), view.html)?
     mud_core.write_text_file(std.path.join(gen_dir, "editor.d.ts"), view.dts)?
 
@@ -88,15 +89,20 @@ pub fn build_desktop(
     let build_dir = std.path.join("out/build", c.name)
     let _ = export_portable(c, build_dir)?
 
-    let juce_dir = std.sys.Env.var("MUD_JUCE_DIR") ?? ".tools/JUCE"
+    let root = std.sys.Env.var("MUD_ROOT") ?? "."
+    let cwd = run_cmd("pwd", [], .None)?
+    if !cwd.0 { fail mud_core.err("BUILD", "cannot resolve project directory") }
+    let project = cwd.1.trim()
+    let juce_path = std.sys.Env.var("MUD_JUCE_DIR") ?? ".tools/JUCE"
+    let juce_dir = if juce_path.starts_with("/") { juce_path } else { std.path.join(project, juce_path) }
     if !(std.sys.Fs.exists(std.path.join(juce_dir, "CMakeLists.txt")) ?? false) {
         fail mud_core.err("HOST", "JUCE not found at '$juce_dir'. Run `mud bootstrap` first.")
     }
-    let gen_dir = std.path.join(build_dir, "generated")
+    let gen_dir = std.path.join(project, std.path.join(build_dir, "generated"))
     let lib_path = std.path.join(gen_dir, "libmud_kernel.a")
 
     let cfg_args: Vec<str> = [
-        "-S", "host",
+        "-S", std.path.join(root, "host"),
         "-B", build_dir.clone(),
         "-G", "Ninja",
         "-DCMAKE_BUILD_TYPE=Release",
@@ -105,6 +111,7 @@ pub fn build_desktop(
         "-DMUD_CODE=${c.code}",
         "-DMUD_KERNEL_LIB=$lib_path",
         "-DMUD_MIDI=${if c.midi { "TRUE" } else { "FALSE" }}",
+        "-DMUD_KIND=${if c.midi { "instrument" } else { "effect" }}",
         "-DMUD_MIDI_OUT=${if c.midi_output { "TRUE" } else { "FALSE" }}",
     ]
     let r1 = run_cmd("cmake", cfg_args, .None)?
@@ -116,6 +123,14 @@ pub fn build_desktop(
 
     try { std.sys.Fs.make_dir_all(out_dir)? } catch {
         std.sys.IoError { .. } => fail mud_core.err("IO", "failed to create '$out_dir'")
+    }
+    let products = std.path.join(build_dir, "MUDProduct_artefacts/Release")
+    for (format, suffix) in [("VST3", "vst3"), ("AU", "component"), ("Standalone", "app")] {
+        let bundle = "${c.name}.$suffix"
+        let src = std.path.join(std.path.join(products, format), bundle)
+        let dst = std.path.join(out_dir, bundle)
+        let copy = run_cmd("ditto", [src, dst], .None)?
+        if !copy.0 { fail mud_core.err("BUILD", "failed to stage $bundle: ${copy.2}") }
     }
     out_dir.clone()
 }

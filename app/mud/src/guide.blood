@@ -59,7 +59,7 @@ pub fn print_guide(topic: str, as_json: bool) needs { std.sys.Stdio } fails { mu
 
 fn guide_body(topic: str) -> Option<str> {
     if topic.is_empty() || topic == "overview" {
-        return .Some(r#"MUD guide (0.7.0 — Audio DSP compiler & native plugin toolkit)
+        return .Some(r#"MUD guide — Audio DSP compiler & native plugin toolkit
 
 6 keywords: plugin, param (params {}), state (state {}), fn (@spectral fn), let, if/else (+ use)
 
