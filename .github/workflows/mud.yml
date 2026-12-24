@@ -121,12 +121,15 @@ jobs:
       - name: Check, test and build Windows CLI
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
+          $env:BLOOD_BIN = (Get-Command blood.exe).Source
+          $env:MUD_CACHE_DIR = "$env:RUNNER_TEMP\mud-cache"
           blood --version
           blood check
           blood lint
-          blood test
           New-Item -ItemType Directory build
           blood build mud.main --opt 3 -o build/mud.exe
+          .\build\mud.exe test tests/plugins/Orbit.mud
+          blood test
       - name: Package and test the extracted Windows kit
         run: ./scripts/package-windows.ps1
       - uses: actions/upload-artifact@v7
