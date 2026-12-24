@@ -207,3 +207,36 @@ fn process(ctx) { 0.0 }"#)?
         assert !generator.has_audio_input && !generator.midi
     }
 }
+
+test "lexer prefers paired punctuation and preserves token spans" {
+    let tokens = lex("<test>", "=== != <= >= && || .. -> |> += -= *= /= -")?
+    let expected: Vec<TokKind> = [
+        .EqEq, .Eq, .BangEq, .LtEq, .GtEq, .AndAnd, .OrOr, .DotDot, .Arrow,
+        .PipeGt, .PlusEq, .MinusEq, .StarEq, .SlashEq, .Minus, .Eof,
+    ]
+    assert tokens.len() == expected.len()
+    for i in 0..expected.len() {
+        assert tokens[i].kind == expected[i]
+        assert tokens[i].span.end - tokens[i].span.start == tokens[i].text.len()
+    }
+    assert tokens[1].span.start == 2
+}
+
+test "math aliases share constant folding and kernel emission" {
+    provide { std.sys.Fs.Empty } {
+        for name in ["wrap", "fract"] {
+            let src = "plugin Wrap { code: \"Wrap\" }\nfn process(x) { $name(x) + $name(-0.25) }"
+            let c = compile_str(src)?
+            assert c.kernel_blood.contains("mud_fract(inp)")
+            assert c.kernel_blood.contains(" + 0.75)")
+        }
+    }
+}
+
+test "diagnostic aliases and unknown name fallbacks" {
+    assert unknown_fn_hint("fromDb", []) == unknown_fn_hint("dbToGain", [])
+    assert unknown_fn_hint("myFlter", ["myFilter"]).contains("myFilter")
+    assert legacy_var_hint("imagOut") == legacy_var_hint("mask")
+    assert legacy_var_hint("imagOut").is_some()
+    assert legacy_var_hint("ordinary").is_none()
+}

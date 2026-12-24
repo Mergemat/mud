@@ -20,12 +20,14 @@ pub fn MudType.label(t: MudType) -> str {
 }
 
 pub fn parse_mud_type(s: str) -> Option<MudType> {
-    if s == "Float" || s == "Signal" || s == "Mask" { .Some(.Float) }
-    else if s == "Hz" { .Some(.Hz) }
-    else if s == "ms" { .Some(.Ms) }
-    else if s == "dB" || s == "Bell" { .Some(.Db) }
-    else if s == "Bool" { .Some(.Bool) }
-    else { .None }
+    match s {
+        "Float" | "Signal" | "Mask" => .Some(.Float),
+        "Hz" => .Some(.Hz),
+        "ms" => .Some(.Ms),
+        "dB" | "Bell" => .Some(.Db),
+        "Bool" => .Some(.Bool),
+        _ => .None,
+    }
 }
 
 pub struct Choice {

@@ -218,35 +218,42 @@ pub fn lex(file: str, src: str) -> Vec<Token> fails { mud_core.MudError } {
                 while i < n && is_alnum(b[i]) { i += 1; col += 1 }
                 let unit_view: view str = src[ustart..i]
                 let unit = unit_view.to_owned()
-                if unit == "Hz" { ty = .Hz }
-                else if unit == "kHz" { ty = .Hz; scale = 1000.0 }
-                else if unit == "ms" { ty = .Ms }
-                else if unit == "s" { ty = .Ms; scale = 1000.0 }
-                else if unit == "dB" { ty = .Db }
-                else {
-                    let lo = mud_core.ascii_lower(unit)
-                    let hint = if lo == "hz" { "did you mean 'Hz'? (unit suffixes are case-sensitive)" }
-                        else if lo == "khz" { "did you mean 'kHz'? (unit suffixes are case-sensitive)" }
-                        else if lo == "db" { "did you mean 'dB'? (unit suffixes are case-sensitive)" }
-                        else if lo == "sec" || lo == "secs" { "use 's' for seconds (e.g. 1s = 1000ms)" }
-                        else if lo == "msec" { "use 'ms' for milliseconds" }
-                        else {
-                            match mud_core.closest_match(unit, ["Hz", "kHz", "ms", "s", "dB"], 2) {
+                ty = match unit {
+                    "Hz" => .Hz,
+                    "kHz" => {
+                        scale = 1000.0
+                        .Hz
+                    },
+                    "ms" => .Ms,
+                    "s" => {
+                        scale = 1000.0
+                        .Ms
+                    },
+                    "dB" => .Db,
+                    _ => {
+                        let hint = match mud_core.ascii_lower(unit) {
+                            "hz" => "did you mean 'Hz'? (unit suffixes are case-sensitive)",
+                            "khz" => "did you mean 'kHz'? (unit suffixes are case-sensitive)",
+                            "db" => "did you mean 'dB'? (unit suffixes are case-sensitive)",
+                            "sec" | "secs" => "use 's' for seconds (e.g. 1s = 1000ms)",
+                            "msec" => "use 'ms' for milliseconds",
+                            _ => match mud_core.closest_match(unit, ["Hz", "kHz", "ms", "s", "dB"], 2) {
                                 .Some(near) => "did you mean '$near'? valid unit suffixes: Hz, kHz, ms, s, dB",
                                 .None => "valid unit suffixes are Hz, kHz, ms, s, and dB",
-                            }
+                            },
                         }
-                    fail mud_core.err_diag(
-                        "lex",
-                        "UNIT",
-                        "unknown unit suffix '$unit'",
-                        file,
-                        sline,
-                        ucol,
-                        i - ustart,
-                        src,
-                        hint,
-                    )
+                        fail mud_core.err_diag(
+                            "lex",
+                            "UNIT",
+                            "unknown unit suffix '$unit'",
+                            file,
+                            sline,
+                            ucol,
+                            i - ustart,
+                            src,
+                            hint,
+                        )
+                    },
                 }
             }
             let raw_view: view str = src[start..i]
@@ -275,21 +282,22 @@ pub fn lex(file: str, src: str) -> Vec<Token> fails { mud_core.MudError } {
         // Two-char punctuation
         if i + 1 < n {
             let c2 = b[i + 1]
-            let two: Option<TokKind> =
-                if c == '=' && c2 == '=' { .Some(.EqEq) }
-                else if c == '!' && c2 == '=' { .Some(.BangEq) }
-                else if c == '<' && c2 == '=' { .Some(.LtEq) }
-                else if c == '>' && c2 == '=' { .Some(.GtEq) }
-                else if c == '&' && c2 == '&' { .Some(.AndAnd) }
-                else if c == '|' && c2 == '|' { .Some(.OrOr) }
-                else if c == '.' && c2 == '.' { .Some(.DotDot) }
-                else if c == '-' && c2 == '>' { .Some(.Arrow) }
-                else if c == '|' && c2 == '>' { .Some(.PipeGt) }
-                else if c == '+' && c2 == '=' { .Some(.PlusEq) }
-                else if c == '-' && c2 == '=' { .Some(.MinusEq) }
-                else if c == '*' && c2 == '=' { .Some(.StarEq) }
-                else if c == '/' && c2 == '=' { .Some(.SlashEq) }
-                else { .None }
+            let two: Option<TokKind> = match (c, c2) {
+                ('=', '=') => .Some(.EqEq),
+                ('!', '=') => .Some(.BangEq),
+                ('<', '=') => .Some(.LtEq),
+                ('>', '=') => .Some(.GtEq),
+                ('&', '&') => .Some(.AndAnd),
+                ('|', '|') => .Some(.OrOr),
+                ('.', '.') => .Some(.DotDot),
+                ('-', '>') => .Some(.Arrow),
+                ('|', '>') => .Some(.PipeGt),
+                ('+', '=') => .Some(.PlusEq),
+                ('-', '=') => .Some(.MinusEq),
+                ('*', '=') => .Some(.StarEq),
+                ('/', '=') => .Some(.SlashEq),
+                _ => .None,
+            }
             if two is .Some(tk) {
                 let tv: view str = src[start..(start + 2)]
                 i += 2
@@ -304,28 +312,29 @@ pub fn lex(file: str, src: str) -> Vec<Token> fails { mud_core.MudError } {
         }
 
         // Single-char punctuation
-        let one: Option<TokKind> =
-            if c == '{' { .Some(.LBrace) }
-            else if c == '}' { .Some(.RBrace) }
-            else if c == '(' { .Some(.LParen) }
-            else if c == ')' { .Some(.RParen) }
-            else if c == '[' { .Some(.LBracket) }
-            else if c == ']' { .Some(.RBracket) }
-            else if c == ';' { .Some(.Semi) }
-            else if c == ':' { .Some(.Colon) }
-            else if c == ',' { .Some(.Comma) }
-            else if c == '.' { .Some(.Dot) }
-            else if c == '@' { .Some(.At) }
-            else if c == '=' { .Some(.Eq) }
-            else if c == '<' { .Some(.Lt) }
-            else if c == '>' { .Some(.Gt) }
-            else if c == '+' { .Some(.Plus) }
-            else if c == '-' { .Some(.Minus) }
-            else if c == '*' { .Some(.Star) }
-            else if c == '/' { .Some(.Slash) }
-            else if c == '%' { .Some(.Percent) }
-            else if c == '!' { .Some(.Bang) }
-            else { .None }
+        let one: Option<TokKind> = match c {
+            '{' => .Some(.LBrace),
+            '}' => .Some(.RBrace),
+            '(' => .Some(.LParen),
+            ')' => .Some(.RParen),
+            '[' => .Some(.LBracket),
+            ']' => .Some(.RBracket),
+            ';' => .Some(.Semi),
+            ':' => .Some(.Colon),
+            ',' => .Some(.Comma),
+            '.' => .Some(.Dot),
+            '@' => .Some(.At),
+            '=' => .Some(.Eq),
+            '<' => .Some(.Lt),
+            '>' => .Some(.Gt),
+            '+' => .Some(.Plus),
+            '-' => .Some(.Minus),
+            '*' => .Some(.Star),
+            '/' => .Some(.Slash),
+            '%' => .Some(.Percent),
+            '!' => .Some(.Bang),
+            _ => .None,
+        }
         if one is .Some(tk) {
             let tv: view str = src[start..(start + 1)]
             i += 1
@@ -339,12 +348,14 @@ pub fn lex(file: str, src: str) -> Vec<Token> fails { mud_core.MudError } {
         }
 
         let bad_ch: view str = src[start..(start + 1)]
-        let hint = if c == '\'' { "MUD string literals use double quotes \"...\"" }
-            else if c == '?' { "use `if cond { a } else { b }` instead of ternary `?:`" }
-            else if c == '#' { "use // for line comments" }
-            else if c == '&' { "logical AND is '&&' (no bitwise '&')" }
-            else if c == '|' { "logical OR is '||' and pipe is '|>' (no bitwise '|')" }
-            else { "remove or replace this character" }
+        let hint = match c {
+            '\'' => "MUD string literals use double quotes \"...\"",
+            '?' => "use `if cond { a } else { b }` instead of ternary `?:`",
+            '#' => "use // for line comments",
+            '&' => "logical AND is '&&' (no bitwise '&')",
+            '|' => "logical OR is '||' and pipe is '|>' (no bitwise '|')",
+            _ => "remove or replace this character",
+        }
         fail mud_core.err_diag("lex", "LEX", "unexpected character '${bad_ch}'", file, sline, scol, 1, src, hint)
     }
 

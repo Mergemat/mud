@@ -81,64 +81,36 @@ fn emit_op(mut out: std.bytes.Bytes, op: IrOp, in_spectral: bool) {
                 out.push_str("($la $bo $rb)")
             }
         },
-        .Math { name, args } => {
-            if name == "gain" && args.len() == 1 {
-                // 10^(x/20) == exp(x * ln(10)/20): exact to f64 precision and ~4x faster than pow()
-                out.push_str("std.f64.exp((${emit_val(args[0], in_spectral)}) * 0.11512925464970229)")
-            } else if name == "db" && args.len() == 1 {
-                out.push_str("mud_db(${emit_val(args[0], in_spectral)})")
-            } else if name == "select" && args.len() == 3 {
-                out.push_str("(if ${emit_val(args[0], in_spectral)} { ${emit_val(args[1], in_spectral)} } else { ${emit_val(args[2], in_spectral)} })")
-            } else if name == "lerp" && args.len() == 3 {
-                out.push_str("std.f64.lerp(${emit_val(args[0], in_spectral)}, ${emit_val(args[1], in_spectral)}, ${emit_val(args[2], in_spectral)})")
-            } else if name == "clamp" && args.len() == 3 {
-                out.push_str("mud_clamp(${emit_val(args[0], in_spectral)}, ${emit_val(args[1], in_spectral)}, ${emit_val(args[2], in_spectral)})")
-            } else if name == "min" && args.len() == 2 {
-                out.push_str("std.f64.min(${emit_val(args[0], in_spectral)}, ${emit_val(args[1], in_spectral)})")
-            } else if name == "max" && args.len() == 2 {
-                out.push_str("std.f64.max(${emit_val(args[0], in_spectral)}, ${emit_val(args[1], in_spectral)})")
-            } else if name == "abs" && args.len() == 1 {
-                out.push_str("std.f64.abs(${emit_val(args[0], in_spectral)})")
-            } else if name == "sqrt" && args.len() == 1 {
-                out.push_str("std.f64.sqrt(std.f64.max(0.0, ${emit_val(args[0], in_spectral)}))")
-            } else if name == "sin" && args.len() == 1 {
-                out.push_str("std.f64.sin(${emit_val(args[0], in_spectral)})")
-            } else if name == "cos" && args.len() == 1 {
-                out.push_str("std.f64.cos(${emit_val(args[0], in_spectral)})")
-            } else if name == "tan" && args.len() == 1 {
-                out.push_str("std.f64.tan(${emit_val(args[0], in_spectral)})")
-            } else if name == "tanh" && args.len() == 1 {
-                out.push_str("std.f64.tanh(${emit_val(args[0], in_spectral)})")
-            } else if name == "atan" && args.len() == 1 {
-                out.push_str("std.f64.atan(${emit_val(args[0], in_spectral)})")
-            } else if name == "atan2" && args.len() == 2 {
-                out.push_str("std.f64.atan2(${emit_val(args[0], in_spectral)}, ${emit_val(args[1], in_spectral)})")
-            } else if name == "exp" && args.len() == 1 {
-                out.push_str("std.f64.exp(${emit_val(args[0], in_spectral)})")
-            } else if name == "log" && args.len() == 1 {
-                out.push_str("std.f64.ln(std.f64.max(1.0e-30, ${emit_val(args[0], in_spectral)}))")
-            } else if name == "log2" && args.len() == 1 {
-                out.push_str("std.f64.log2(std.f64.max(1.0e-30, ${emit_val(args[0], in_spectral)}))")
-            } else if name == "log10" && args.len() == 1 {
-                out.push_str("std.f64.log10(std.f64.max(1.0e-30, ${emit_val(args[0], in_spectral)}))")
-            } else if name == "pow" && args.len() == 2 {
-                out.push_str("std.f64.pow(${emit_val(args[0], in_spectral)}, ${emit_val(args[1], in_spectral)})")
-            } else if name == "floor" && args.len() == 1 {
-                out.push_str("std.f64.floor(${emit_val(args[0], in_spectral)})")
-            } else if name == "ceil" && args.len() == 1 {
-                out.push_str("std.f64.ceil(${emit_val(args[0], in_spectral)})")
-            } else if name == "round" && args.len() == 1 {
-                out.push_str("std.f64.round(${emit_val(args[0], in_spectral)})")
-            } else if name == "sign" && args.len() == 1 {
-                out.push_str("mud_sign(${emit_val(args[0], in_spectral)})")
-            } else if name == "fract" && args.len() == 1 {
-                out.push_str("mud_fract(${emit_val(args[0], in_spectral)})")
-            } else if name == "wrap" && args.len() == 1 {
-                out.push_str("mud_fract(${emit_val(args[0], in_spectral)})")
-            } else if name == "smoothstep" && args.len() == 3 {
-                out.push_str("std.f64.smoothstep(${emit_val(args[0], in_spectral)}, ${emit_val(args[1], in_spectral)}, ${emit_val(args[2], in_spectral)})")
-            } else {
-                out.push_str("0.0")
+        .Math { op: math, args } => {
+            let x = emit_val(args[0], in_spectral)
+            match math {
+                // 10^(x/20) == exp(x * ln(10)/20).
+                .Gain => out.push_str("std.f64.exp(($x) * 0.11512925464970229)"),
+                .Db => out.push_str("mud_db($x)"),
+                .Select => out.push_str("(if $x { ${emit_val(args[1], in_spectral)} } else { ${emit_val(args[2], in_spectral)} })"),
+                .Lerp => out.push_str("std.f64.lerp($x, ${emit_val(args[1], in_spectral)}, ${emit_val(args[2], in_spectral)})"),
+                .Clamp => out.push_str("mud_clamp($x, ${emit_val(args[1], in_spectral)}, ${emit_val(args[2], in_spectral)})"),
+                .Smoothstep => out.push_str("std.f64.smoothstep($x, ${emit_val(args[1], in_spectral)}, ${emit_val(args[2], in_spectral)})"),
+                .Min => out.push_str("std.f64.min($x, ${emit_val(args[1], in_spectral)})"),
+                .Max => out.push_str("std.f64.max($x, ${emit_val(args[1], in_spectral)})"),
+                .Abs => out.push_str("std.f64.abs($x)"),
+                .Sqrt => out.push_str("std.f64.sqrt(std.f64.max(0.0, $x))"),
+                .Sin => out.push_str("std.f64.sin($x)"),
+                .Cos => out.push_str("std.f64.cos($x)"),
+                .Tan => out.push_str("std.f64.tan($x)"),
+                .Tanh => out.push_str("std.f64.tanh($x)"),
+                .Atan => out.push_str("std.f64.atan($x)"),
+                .Atan2 => out.push_str("std.f64.atan2($x, ${emit_val(args[1], in_spectral)})"),
+                .Exp => out.push_str("std.f64.exp($x)"),
+                .Log => out.push_str("std.f64.ln(std.f64.max(1.0e-30, $x))"),
+                .Log2 => out.push_str("std.f64.log2(std.f64.max(1.0e-30, $x))"),
+                .Log10 => out.push_str("std.f64.log10(std.f64.max(1.0e-30, $x))"),
+                .Pow => out.push_str("std.f64.pow($x, ${emit_val(args[1], in_spectral)})"),
+                .Floor => out.push_str("std.f64.floor($x)"),
+                .Ceil => out.push_str("std.f64.ceil($x)"),
+                .Round => out.push_str("std.f64.round($x)"),
+                .Sign => out.push_str("mud_sign($x)"),
+                .Fract => out.push_str("mud_fract($x)"),
             }
         },
         .ReadBuf { buf_idx, delay_ms } => {
@@ -816,22 +788,12 @@ fn mud_fft(mut state: [f64], re_off: u64, im_off: u64, twr_off: u64, twi_off: u6
                     out.push_byte('\n')
                 },
                 .BinOut { field, v } => {
-                    if field == "mask" {
-                        out.push_str("            mask_out = ")
-                        out.push_str(emit_val(v, true))
-                        out.push_byte('\n')
-                    } else if field == "realOut" {
-                        out.push_str("            re_out = ")
-                        out.push_str(emit_val(v, true))
-                        out.push_byte('\n')
-                    } else if field == "imagOut" {
-                        out.push_str("            im_out = ")
-                        out.push_str(emit_val(v, true))
-                        out.push_byte('\n')
-                    } else if field == "bellGain" {
-                        out.push_str("            mask_out = std.f64.exp(mud_clamp(")
-                        out.push_str(emit_val(v, true))
-                        out.push_str(", -48.0, 12.0) * 0.11512925464970229)\n")
+                    let value = emit_val(v, true)
+                    match field {
+                        .Mask => out.push_str("            mask_out = $value\n"),
+                        .Real => out.push_str("            re_out = $value\n"),
+                        .Imag => out.push_str("            im_out = $value\n"),
+                        .BellGain => out.push_str("            mask_out = std.f64.exp(mud_clamp($value, -48.0, 12.0) * 0.11512925464970229)\n"),
                     }
                 },
                 _ => (),

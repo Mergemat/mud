@@ -52,7 +52,7 @@ pub enum IrOp {
     Copy(Val),
     Unary { op: str, v: Val },
     Binary { op: str, a: Val, b: Val, scale: f64 },
-    Math { name: str, args: Vec<Val> },
+    Math { op: MathOp, args: Vec<Val> },
     ReadBuf { buf_idx: u64, delay_ms: Val },
     Phasor { phase_idx: u64, freq_hz: Val },
     MidiNote { key: Val },
@@ -63,6 +63,9 @@ pub enum IrOp {
     BinMag { other: bool, bin_val: Val },
 }
 
+@derive(Copy)
+pub enum BinField { Mask, BellGain, Real, Imag }
+
 pub enum IrInst {
     Def { dst: Val, op: IrOp },
     SetState { state_idx: u64, v: Val },
@@ -70,7 +73,7 @@ pub enum IrInst {
     Observe { obs_idx: u64, v: Val },
     Output { v: Val },
     OutputStereo { l: Val, r: Val },
-    BinOut { field: str, v: Val },
+    BinOut { field: BinField, v: Val },
     SendMidi { is_cc: bool, a: Val, b: Val, c: Val },
 }
 
@@ -141,12 +144,14 @@ enum LowerVal {
 }
 
 fn oversample_latency(factor: u64) -> u64 {
-    if factor <= 1 { 0 }
-    else if factor == 2 { 64 }
-    else if factor == 4 { 72 }
-    else if factor == 8 { 76 }
-    else if factor == 16 { 78 }
-    else { 79 }
+    match factor {
+        0 | 1 => 0,
+        2 => 64,
+        4 => 72,
+        8 => 76,
+        16 => 78,
+        _ => 79,
+    }
 }
 
 fn find_param_idx(params: [Param], name: str) -> Option<u64> {
@@ -386,59 +391,47 @@ fn lookup_obj(ctx: LowerCtx, local_objs: Map<str, LocalObj>, name: str) -> Optio
     ctx.global_objs.lookup(name)
 }
 
-fn fold_math_const(name: str, args: [Val]) -> Option<f64> {
+priv fn fold_math_const(op: MathOp, args: [Val]) -> Option<f64> {
     for a in args {
         if a.kind != .Const { return .None }
     }
-    if name == "gain" && args.len() == 1 {
-        return .Some(std.f64.exp(args[0].const_f64 * 0.11512925464970229))
+    let x = args[0].const_f64
+    let value = match op {
+        .Gain => std.f64.exp(x * 0.11512925464970229),
+        .Db => {
+            let a = std.f64.abs(x)
+            if a <= 1.0e-15 { -300.0 } else { 20.0 * std.f64.log10(a) }
+        },
+        .Select => if x != 0.0 { args[1].const_f64 } else { args[2].const_f64 },
+        .Lerp => std.f64.lerp(x, args[1].const_f64, args[2].const_f64),
+        .Clamp => {
+            let lo = args[1].const_f64
+            let hi = args[2].const_f64
+            if lo > hi { lo } else if x < lo { lo } else if x > hi { hi } else { x }
+        },
+        .Smoothstep => std.f64.smoothstep(x, args[1].const_f64, args[2].const_f64),
+        .Min => std.f64.min(x, args[1].const_f64),
+        .Max => std.f64.max(x, args[1].const_f64),
+        .Abs => std.f64.abs(x),
+        .Sqrt => std.f64.sqrt(std.f64.max(0.0, x)),
+        .Sin => std.f64.sin(x),
+        .Cos => std.f64.cos(x),
+        .Tan => std.f64.tan(x),
+        .Tanh => std.f64.tanh(x),
+        .Atan => std.f64.atan(x),
+        .Atan2 => std.f64.atan2(x, args[1].const_f64),
+        .Exp => std.f64.exp(x),
+        .Log => std.f64.ln(std.f64.max(1.0e-30, x)),
+        .Log2 => std.f64.log2(std.f64.max(1.0e-30, x)),
+        .Log10 => std.f64.log10(std.f64.max(1.0e-30, x)),
+        .Pow => std.f64.pow(x, args[1].const_f64),
+        .Floor => std.f64.floor(x),
+        .Ceil => std.f64.ceil(x),
+        .Round => std.f64.round(x),
+        .Sign => if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 },
+        .Fract => x - std.f64.floor(x),
     }
-    if name == "db" && args.len() == 1 {
-        let a = std.f64.abs(args[0].const_f64)
-        return .Some(if a <= 1.0e-15 { -300.0 } else { 20.0 * std.f64.log10(a) })
-    }
-    if name == "abs" && args.len() == 1 { return .Some(std.f64.abs(args[0].const_f64)) }
-    if name == "sqrt" && args.len() == 1 { return .Some(std.f64.sqrt(std.f64.max(0.0, args[0].const_f64))) }
-    if name == "sin" && args.len() == 1 { return .Some(std.f64.sin(args[0].const_f64)) }
-    if name == "cos" && args.len() == 1 { return .Some(std.f64.cos(args[0].const_f64)) }
-    if name == "tan" && args.len() == 1 { return .Some(std.f64.tan(args[0].const_f64)) }
-    if name == "tanh" && args.len() == 1 { return .Some(std.f64.tanh(args[0].const_f64)) }
-    if name == "atan" && args.len() == 1 { return .Some(std.f64.atan(args[0].const_f64)) }
-    if name == "exp" && args.len() == 1 { return .Some(std.f64.exp(args[0].const_f64)) }
-    if name == "log" && args.len() == 1 { return .Some(std.f64.ln(std.f64.max(1.0e-30, args[0].const_f64))) }
-    if name == "log2" && args.len() == 1 { return .Some(std.f64.log2(std.f64.max(1.0e-30, args[0].const_f64))) }
-    if name == "log10" && args.len() == 1 { return .Some(std.f64.log10(std.f64.max(1.0e-30, args[0].const_f64))) }
-    if name == "floor" && args.len() == 1 { return .Some(std.f64.floor(args[0].const_f64)) }
-    if name == "ceil" && args.len() == 1 { return .Some(std.f64.ceil(args[0].const_f64)) }
-    if name == "round" && args.len() == 1 { return .Some(std.f64.round(args[0].const_f64)) }
-    if name == "sign" && args.len() == 1 {
-        let x = args[0].const_f64
-        return .Some(if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 })
-    }
-    if (name == "fract" || name == "wrap") && args.len() == 1 {
-        let x = args[0].const_f64
-        return .Some(x - std.f64.floor(x))
-    }
-    if name == "min" && args.len() == 2 { return .Some(std.f64.min(args[0].const_f64, args[1].const_f64)) }
-    if name == "max" && args.len() == 2 { return .Some(std.f64.max(args[0].const_f64, args[1].const_f64)) }
-    if name == "atan2" && args.len() == 2 { return .Some(std.f64.atan2(args[0].const_f64, args[1].const_f64)) }
-    if name == "pow" && args.len() == 2 { return .Some(std.f64.pow(args[0].const_f64, args[1].const_f64)) }
-    if name == "clamp" && args.len() == 3 {
-        let x = args[0].const_f64
-        let lo = args[1].const_f64
-        let hi = args[2].const_f64
-        return .Some(if lo > hi { lo } else if x < lo { lo } else if x > hi { hi } else { x })
-    }
-    if name == "lerp" && args.len() == 3 {
-        return .Some(std.f64.lerp(args[0].const_f64, args[1].const_f64, args[2].const_f64))
-    }
-    if name == "select" && args.len() == 3 {
-        return .Some(if args[0].const_f64 != 0.0 { args[1].const_f64 } else { args[2].const_f64 })
-    }
-    if name == "smoothstep" && args.len() == 3 {
-        return .Some(std.f64.smoothstep(args[0].const_f64, args[1].const_f64, args[2].const_f64))
-    }
-    .None
+    .Some(value)
 }
 
 fn LowerCtx.emit_select(mut ctx: LowerCtx, mut insts: Vec<IrInst>, cond: Val, a: Val, b: Val, file: str, sp: mud_core.Span) -> Val fails { mud_core.MudError } {
@@ -449,7 +442,7 @@ fn LowerCtx.emit_select(mut ctx: LowerCtx, mut insts: Vec<IrInst>, cond: Val, a:
     if cond.kind == .Const {
         return if cond.const_f64 != 0.0 { a } else { b }
     }
-    ctx.emit(mut insts, out_ty, .Math { name: "select", args: [cond, a, b] })
+    ctx.emit(mut insts, out_ty, .Math { op: .Select, args: [cond, a, b] })
 }
 
 fn LowerCtx.lower_scalar(
@@ -504,9 +497,12 @@ fn LowerCtx.lower_expr(
                 }
                 fail ctx.diag("TYPE", "'$name' is an object handle, not a scalar value", expr.file, expr.span, ohint)
             }
-            if name == "pi" { return .Scalar(val_const(.Float, std.f64.PI)) }
-            if name == "tau" { return .Scalar(val_const(.Float, std.f64.TAU)) }
-            if name == "e" { return .Scalar(val_const(.Float, std.f64.E)) }
+            match name {
+                "pi" => return .Scalar(val_const(.Float, std.f64.PI)),
+                "tau" => return .Scalar(val_const(.Float, std.f64.TAU)),
+                "e" => return .Scalar(val_const(.Float, std.f64.E)),
+                _ => (),
+            }
             if legacy_var_hint(name) is .Some(lhint) {
                 fail ctx.diag("UNBOUND", "unknown identifier '$name'", expr.file, expr.span, lhint)
             }
@@ -528,71 +524,71 @@ fn LowerCtx.lower_expr(
                 _ => fail ctx.diag("TYPE", "field access '.$name' requires a named object (`ctx`, `bin`)", expr.file, expr.span, "write e.g. `ctx.rate` or `bin.freq`"),
             }
             let .Some(obj) = lookup_obj(ctx, local_objs, rname) else {
-                let hint = if rname == "ctx" { "add `ctx` to this function's parameter list: `fn ...(..., ctx)`" }
-                    else if rname == "bin" { "use `bin` inside `@spectral(...) fn name(bin, ctx)`" }
-                    else if rname == "midi" { "add `midi` to `fn process(midi, ctx)`" }
-                    else { "check that '$rname' is declared or passed as a parameter" }
+                let hint = match rname {
+                    "ctx" => "add `ctx` to this function's parameter list: `fn ...(..., ctx)`",
+                    "bin" => "use `bin` inside `@spectral(...) fn name(bin, ctx)`",
+                    "midi" => "add `midi` to `fn process(midi, ctx)`",
+                    _ => "check that '$rname' is declared or passed as a parameter",
+                }
                 fail ctx.diag("UNBOUND", "unknown object '$rname' in '$rname.$name'", recv.view().file, recv.view().span, hint)
             }
             match obj {
-                .Ctx => {
-                    if name == "rate" { return .Scalar(val_slot(.Hz, .SampleRate, 0)) }
-                    if name == "bpm" { return .Scalar(val_slot(.Float, .Tempo, 0)) }
-                    if name == "beat" { return .Scalar(val_slot(.Ms, .Beat, 0)) }
-                    if name == "has_tempo" { return .Scalar(val_slot(.Bool, .HasTempo, 0)) }
-                    if name == "ppq" { return .Scalar(val_slot(.Float, .Ppq, 0)) }
-                    if name == "channel" { return .Scalar(val_slot(.Float, .Channel, 0)) }
-                    if !ctx.in_spectral {
-                        if name == "other" {
-                            ctx.prog.reads_other = true
-                            return .Scalar(val_slot(.Float, .Other, 0))
-                        }
-                        if name == "side" {
-                            if ctx.prog.sidechains < 1 { ctx.prog.sidechains = 1 }
-                            return .Scalar(val_slot(.Float, .Side, 0))
-                        }
-                        if name == "other_side" {
-                            if ctx.prog.sidechains < 1 { ctx.prog.sidechains = 1 }
-                            return .Scalar(val_slot(.Float, .OtherSide, 0))
-                        }
-                        if name == "hop" || name == "fft_size" || name == "hop_samples" {
-                            fail ctx.diag("MODE", "`ctx.$name` is only available inside a @spectral function", expr.file, expr.span, "move this logic into `@spectral(...) fn`")
-                        }
-                    } else {
-                        if name == "hop" { return .Scalar(val_slot(.Ms, .HopMs, 0)) }
-                        if name == "fft_size" { return .Scalar(val_slot(.Float, .FftSize, 0)) }
-                        if name == "hop_samples" { return .Scalar(val_slot(.Float, .HopSamples, 0)) }
-                        if name == "other" || name == "side" || name == "other_side" {
-                            fail ctx.diag("MODE", "`ctx.$name` is sample-rate only and unavailable inside @spectral", expr.file, expr.span, "use `bin.mag` / `bin.other_mag` inside `@spectral`")
-                        }
-                    }
-                    let hint = match mud_core.closest_match(name, ctx_field_names(ctx.in_spectral), 2) {
-                        .Some(near) => "did you mean `ctx.$near`?",
-                        .None => if ctx.in_spectral {
-                            "valid ctx fields: rate, bpm, beat, has_tempo, ppq, channel, hop, fft_size, hop_samples"
-                        } else {
-                            "valid ctx fields: rate, bpm, beat, has_tempo, ppq, channel, other, side, other_side"
-                        },
-                    }
-                    fail ctx.diag("FIELD", "unknown field '$name' on `ctx`", expr.file, expr.span, hint)
-                },
-                .Bin => {
-                    if name == "index" { return .Scalar(val_slot(.Float, .Bin, 0)) }
-                    if name == "freq" { return .Scalar(val_slot(.Hz, .Frequency, 0)) }
-                    if name == "mag" { return .Scalar(val_slot(.Float, .Magnitude, 0)) }
-                    if name == "other_mag" {
+                .Ctx => match name {
+                    "rate" => .Scalar(val_slot(.Hz, .SampleRate, 0)),
+                    "bpm" => .Scalar(val_slot(.Float, .Tempo, 0)),
+                    "beat" => .Scalar(val_slot(.Ms, .Beat, 0)),
+                    "has_tempo" => .Scalar(val_slot(.Bool, .HasTempo, 0)),
+                    "ppq" => .Scalar(val_slot(.Float, .Ppq, 0)),
+                    "channel" => .Scalar(val_slot(.Float, .Channel, 0)),
+                    "hop" | "fft_size" | "hop_samples" if !ctx.in_spectral => {
+                        fail ctx.diag("MODE", "`ctx.$name` is only available inside a @spectral function", expr.file, expr.span, "move this logic into `@spectral(...) fn`")
+                    },
+                    "hop" => .Scalar(val_slot(.Ms, .HopMs, 0)),
+                    "fft_size" => .Scalar(val_slot(.Float, .FftSize, 0)),
+                    "hop_samples" => .Scalar(val_slot(.Float, .HopSamples, 0)),
+                    "other" | "side" | "other_side" if ctx.in_spectral => {
+                        fail ctx.diag("MODE", "`ctx.$name` is sample-rate only and unavailable inside @spectral", expr.file, expr.span, "use `bin.mag` / `bin.other_mag` inside `@spectral`")
+                    },
+                    "other" => {
                         ctx.prog.reads_other = true
-                        return .Scalar(val_slot(.Float, .OtherMagnitude, 0))
-                    }
-                    if name == "real" { return .Scalar(val_slot(.Float, .RealIn, 0)) }
-                    if name == "imag" { return .Scalar(val_slot(.Float, .ImagIn, 0)) }
-                    if name == "peak_index" { return .Scalar(val_slot(.Float, .PeakBin, 0)) }
-                    if name == "peak_freq" { return .Scalar(val_slot(.Hz, .PeakHz, 0)) }
-                    let hint = match mud_core.closest_match(name, bin_field_names(), 2) {
-                        .Some(near) => "did you mean `bin.$near`?",
-                        .None => "valid bin fields: index, freq, mag, other_mag, real, imag, peak_index, peak_freq (methods: mag_at(k), other_mag_at(k))",
-                    }
-                    fail ctx.diag("FIELD", "unknown field '$name' on `bin`", expr.file, expr.span, hint)
+                        .Scalar(val_slot(.Float, .Other, 0))
+                    },
+                    "side" | "other_side" => {
+                        if ctx.prog.sidechains < 1 { ctx.prog.sidechains = 1 }
+                        let slot: SlotKind = if name == "side" { .Side } else { .OtherSide }
+                        .Scalar(val_slot(.Float, slot, 0))
+                    },
+                    _ => {
+                        let hint = match mud_core.closest_match(name, ctx_field_names(ctx.in_spectral), 2) {
+                            .Some(near) => "did you mean `ctx.$near`?",
+                            .None => if ctx.in_spectral {
+                                "valid ctx fields: rate, bpm, beat, has_tempo, ppq, channel, hop, fft_size, hop_samples"
+                            } else {
+                                "valid ctx fields: rate, bpm, beat, has_tempo, ppq, channel, other, side, other_side"
+                            },
+                        }
+                        fail ctx.diag("FIELD", "unknown field '$name' on `ctx`", expr.file, expr.span, hint)
+                    },
+                },
+                .Bin => match name {
+                    "index" => .Scalar(val_slot(.Float, .Bin, 0)),
+                    "freq" => .Scalar(val_slot(.Hz, .Frequency, 0)),
+                    "mag" => .Scalar(val_slot(.Float, .Magnitude, 0)),
+                    "other_mag" => {
+                        ctx.prog.reads_other = true
+                        .Scalar(val_slot(.Float, .OtherMagnitude, 0))
+                    },
+                    "real" => .Scalar(val_slot(.Float, .RealIn, 0)),
+                    "imag" => .Scalar(val_slot(.Float, .ImagIn, 0)),
+                    "peak_index" => .Scalar(val_slot(.Float, .PeakBin, 0)),
+                    "peak_freq" => .Scalar(val_slot(.Hz, .PeakHz, 0)),
+                    _ => {
+                        let hint = match mud_core.closest_match(name, bin_field_names(), 2) {
+                            .Some(near) => "did you mean `bin.$near`?",
+                            .None => "valid bin fields: index, freq, mag, other_mag, real, imag, peak_index, peak_freq (methods: mag_at(k), other_mag_at(k))",
+                        }
+                        fail ctx.diag("FIELD", "unknown field '$name' on `bin`", expr.file, expr.span, hint)
+                    },
                 },
                 _ => {
                     fail ctx.diag("FIELD", "object '$rname' has no field '.$name'", expr.file, expr.span, "call a method on '$rname' instead (e.g. .at(ms), .push(x), .step(freq), .run(x), .note(k))")
@@ -605,9 +601,11 @@ fn LowerCtx.lower_expr(
                 _ => fail ctx.diag("TYPE", "method call '.$name(...)' requires a named state or parameter object", expr.file, expr.span, "declare `state tape = delay(1s)` then call `tape.at(ms)`"),
             }
             let .Some(obj) = lookup_obj(ctx, local_objs, rname) else {
-                let hint = if rname == "midi" { "add `midi` to `fn process(midi, ctx)`" }
-                    else if rname == "bin" { "use `bin` inside `@spectral(...) fn stage(bin, ctx)`" }
-                    else { "declare `state $rname = delay(1s)` / `phasor()` / `model(\"...\")` / `impulse(\"...\")`" }
+                let hint = match rname {
+                    "midi" => "add `midi` to `fn process(midi, ctx)`",
+                    "bin" => "use `bin` inside `@spectral(...) fn stage(bin, ctx)`",
+                    _ => "declare `state $rname = delay(1s)` / `phasor()` / `model(\"...\")` / `impulse(\"...\")`",
+                }
                 fail ctx.diag("UNBOUND", "unknown object '$rname' in '$rname.$name(...)'", recv.view().file, recv.view().span, hint)
             }
             match obj {
@@ -776,70 +774,76 @@ fn LowerCtx.lower_expr(
             let a = ctx.lower_scalar(lhs.view(), locals, local_states, local_objs, mut insts)?
             let b = ctx.lower_scalar(rhs.view(), locals, local_states, local_objs, mut insts)?
             let scale: f64 = 1.0
-            let out_ty: MudType = if op == "&&" || op == "||" {
-                if a.ty != .Bool || b.ty != .Bool {
-                    fail ctx.diag("UNIT", "logical '$op' requires Bool operands, got ${a.ty.label()} and ${b.ty.label()}", expr.file, expr.span, "use comparisons (<, <=, >, >=, ==, !=) to produce Bool")
-                }
-                .Bool
-            } else if op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=" {
-                if a.ty != b.ty && a.ty != .Float && b.ty != .Float {
-                    fail ctx.diag("UNIT", "cannot compare ${a.ty.label()} and ${b.ty.label()} with '$op'", expr.file, expr.span, "convert both sides to the same unit first")
-                }
-                .Bool
-            } else if op == "+" || op == "-" || op == "%" {
-                if a.ty == .Bool || b.ty == .Bool {
-                    fail ctx.diag("UNIT", "cannot apply '$op' to Bool", expr.file, expr.span, "use `if cond { 1 } else { 0 }` to convert Bool to Float")
-                }
-                if a.ty == b.ty { a.ty }
-                else if a.ty == .Float { b.ty }
-                else if b.ty == .Float { a.ty }
-                else {
-                    fail ctx.diag("UNIT", "cannot combine ${a.ty.label()} and ${b.ty.label()} with '$op'", expr.file, expr.span, "both operands must share a unit (Hz, ms, dB, or Float)")
-                }
-            } else if op == "*" {
-                if a.ty == .Bool || b.ty == .Bool {
-                    fail ctx.diag("UNIT", "cannot multiply Bool", expr.file, expr.span, "use `if cond { x } else { 0 }` instead of multiplying by Bool")
-                }
-                if (a.ty == .Hz && b.ty == .Ms) || (a.ty == .Ms && b.ty == .Hz) {
-                    scale = 0.001
-                    .Float
-                } else if a.ty == .Float { b.ty }
-                else if b.ty == .Float { a.ty }
-                else {
-                    fail ctx.diag("UNIT", "cannot multiply ${a.ty.label()} by ${b.ty.label()}", expr.file, expr.span, "only Float*T, T*Float, and Hz*ms (-> Float cycles) are valid")
-                }
-            } else if op == "/" {
-                if a.ty == .Bool || b.ty == .Bool {
-                    fail ctx.diag("UNIT", "cannot divide Bool", expr.file, expr.span, "")
-                }
-                if a.ty == b.ty { .Float }
-                else if b.ty == .Float { a.ty }
-                else if a.ty == .Float && b.ty == .Hz { scale = 1000.0; .Ms }
-                else if a.ty == .Float && b.ty == .Ms { scale = 1000.0; .Hz }
-                else {
-                    fail ctx.diag("UNIT", "cannot divide ${a.ty.label()} by ${b.ty.label()}", expr.file, expr.span, "valid divisions: T/T -> Float, T/Float -> T, Float/Hz -> ms, Float/ms -> Hz")
-                }
-            } else {
-                .Float
+            let out_ty: MudType = match op {
+                "&&" | "||" => {
+                    if a.ty != .Bool || b.ty != .Bool {
+                        fail ctx.diag("UNIT", "logical '$op' requires Bool operands, got ${a.ty.label()} and ${b.ty.label()}", expr.file, expr.span, "use comparisons (<, <=, >, >=, ==, !=) to produce Bool")
+                    }
+                    .Bool
+                },
+                "==" | "!=" | "<" | "<=" | ">" | ">=" => {
+                    if a.ty != b.ty && a.ty != .Float && b.ty != .Float {
+                        fail ctx.diag("UNIT", "cannot compare ${a.ty.label()} and ${b.ty.label()} with '$op'", expr.file, expr.span, "convert both sides to the same unit first")
+                    }
+                    .Bool
+                },
+                "+" | "-" | "%" => {
+                    if a.ty == .Bool || b.ty == .Bool {
+                        fail ctx.diag("UNIT", "cannot apply '$op' to Bool", expr.file, expr.span, "use `if cond { 1 } else { 0 }` to convert Bool to Float")
+                    }
+                    if a.ty == b.ty { a.ty }
+                    else if a.ty == .Float { b.ty }
+                    else if b.ty == .Float { a.ty }
+                    else {
+                        fail ctx.diag("UNIT", "cannot combine ${a.ty.label()} and ${b.ty.label()} with '$op'", expr.file, expr.span, "both operands must share a unit (Hz, ms, dB, or Float)")
+                    }
+                },
+                "*" => {
+                    if a.ty == .Bool || b.ty == .Bool {
+                        fail ctx.diag("UNIT", "cannot multiply Bool", expr.file, expr.span, "use `if cond { x } else { 0 }` instead of multiplying by Bool")
+                    }
+                    if (a.ty == .Hz && b.ty == .Ms) || (a.ty == .Ms && b.ty == .Hz) {
+                        scale = 0.001
+                        .Float
+                    } else if a.ty == .Float { b.ty }
+                    else if b.ty == .Float { a.ty }
+                    else {
+                        fail ctx.diag("UNIT", "cannot multiply ${a.ty.label()} by ${b.ty.label()}", expr.file, expr.span, "only Float*T, T*Float, and Hz*ms (-> Float cycles) are valid")
+                    }
+                },
+                "/" => {
+                    if a.ty == .Bool || b.ty == .Bool {
+                        fail ctx.diag("UNIT", "cannot divide Bool", expr.file, expr.span, "")
+                    }
+                    if a.ty == b.ty { .Float }
+                    else if b.ty == .Float { a.ty }
+                    else if a.ty == .Float && b.ty == .Hz { scale = 1000.0; .Ms }
+                    else if a.ty == .Float && b.ty == .Ms { scale = 1000.0; .Hz }
+                    else {
+                        fail ctx.diag("UNIT", "cannot divide ${a.ty.label()} by ${b.ty.label()}", expr.file, expr.span, "valid divisions: T/T -> Float, T/Float -> T, Float/Hz -> ms, Float/ms -> Hz")
+                    }
+                },
+                _ => .Float,
             }
             if a.kind == .Const && b.kind == .Const {
                 let x = a.const_f64
                 let y = b.const_f64
-                let folded: Option<f64> =
-                    if op == "+" { .Some(x + y) }
-                    else if op == "-" { .Some(x - y) }
-                    else if op == "*" { .Some(x * y * scale) }
-                    else if op == "/" && y != 0.0 { .Some((x * scale) / y) }
-                    else if op == "%" && y != 0.0 { .Some(x - y * std.f64.floor(x / y)) }
-                    else if op == "<" { .Some(if x < y { 1.0 } else { 0.0 }) }
-                    else if op == "<=" { .Some(if x <= y { 1.0 } else { 0.0 }) }
-                    else if op == ">" { .Some(if x > y { 1.0 } else { 0.0 }) }
-                    else if op == ">=" { .Some(if x >= y { 1.0 } else { 0.0 }) }
-                    else if op == "==" { .Some(if x == y { 1.0 } else { 0.0 }) }
-                    else if op == "!=" { .Some(if x != y { 1.0 } else { 0.0 }) }
-                    else if op == "&&" { .Some(if x != 0.0 && y != 0.0 { 1.0 } else { 0.0 }) }
-                    else if op == "||" { .Some(if x != 0.0 || y != 0.0 { 1.0 } else { 0.0 }) }
-                    else { .None }
+                let folded: Option<f64> = match op {
+                    "+" => .Some(x + y),
+                    "-" => .Some(x - y),
+                    "*" => .Some(x * y * scale),
+                    "/" if y != 0.0 => .Some((x * scale) / y),
+                    "%" if y != 0.0 => .Some(x - y * std.f64.floor(x / y)),
+                    "<" => .Some(if x < y { 1.0 } else { 0.0 }),
+                    "<=" => .Some(if x <= y { 1.0 } else { 0.0 }),
+                    ">" => .Some(if x > y { 1.0 } else { 0.0 }),
+                    ">=" => .Some(if x >= y { 1.0 } else { 0.0 }),
+                    "==" => .Some(if x == y { 1.0 } else { 0.0 }),
+                    "!=" => .Some(if x != y { 1.0 } else { 0.0 }),
+                    "&&" => .Some(if x != 0.0 && y != 0.0 { 1.0 } else { 0.0 }),
+                    "||" => .Some(if x != 0.0 || y != 0.0 { 1.0 } else { 0.0 }),
+                    _ => .None,
+                }
                 if folded is .Some(fv) {
                     if std.f64.is_finite(fv) {
                         return .Scalar(val_const(out_ty, fv))
@@ -1005,7 +1009,7 @@ fn LowerCtx.lower_expr(
                 let extra = ctx.collect_callable_names()
                 fail ctx.diag("UNKNOWN_FN", "unknown function '$callee'", expr.file, expr.span, unknown_fn_hint(callee, extra))
             }
-            if !is_math_builtin(callee) {
+            let .Some(op) = spec.math else {
                 fail ctx.diag("MODE", "'$callee' cannot be called here", expr.file, expr.span, "usage: ${spec.sig}")
             }
             if args.len() != spec.arity {
@@ -1015,46 +1019,55 @@ fn LowerCtx.lower_expr(
             for a in args {
                 vals.push(ctx.lower_scalar(a, locals, local_states, local_objs, mut insts)?)
             }
-            if callee == "gain" {
-                if vals[0].ty != .Db && vals[0].ty != .Float {
-                    fail ctx.diag("UNIT", "gain() expects dB (or Float), got ${vals[0].ty.label()}", args[0].file, args[0].span, "pass a dB value such as `gain(drive)` or `gain(-6dB)`")
-                }
-            } else if callee == "select" {
-                if vals[0].ty != .Bool {
-                    fail ctx.diag("UNIT", "select() condition must be Bool, got ${vals[0].ty.label()}", args[0].file, args[0].span, "use a comparison like `x > 0` or `if cond { a } else { b }`")
-                }
-                if vals[1].ty != vals[2].ty && vals[1].ty != .Float && vals[2].ty != .Float {
-                    fail ctx.diag("UNIT", "select() arms disagree: ${vals[1].ty.label()} vs ${vals[2].ty.label()}", expr.file, expr.span, "both arms must share a unit")
-                }
-            } else if callee == "min" || callee == "max" {
-                if vals[0].ty != vals[1].ty && vals[0].ty != .Float && vals[1].ty != .Float {
-                    fail ctx.diag("UNIT", "$callee() operands disagree: ${vals[0].ty.label()} vs ${vals[1].ty.label()}", expr.file, expr.span, "both arguments must share a unit")
-                }
-            } else if callee == "clamp" {
-                if (vals[0].ty != vals[1].ty && vals[0].ty != .Float && vals[1].ty != .Float)
-                    || (vals[0].ty != vals[2].ty && vals[0].ty != .Float && vals[2].ty != .Float) {
-                    fail ctx.diag("UNIT", "clamp() arguments must have compatible units", expr.file, expr.span, "signature: clamp(x: T, lo: T, hi: T) -> T")
-                }
-            } else if callee == "lerp" {
-                if vals[0].ty != vals[1].ty && vals[0].ty != .Float && vals[1].ty != .Float {
-                    fail ctx.diag("UNIT", "lerp() endpoints disagree: ${vals[0].ty.label()} vs ${vals[1].ty.label()}", expr.file, expr.span, "signature: lerp(a: T, b: T, t: Float) -> T")
-                }
-                if vals[2].ty != .Float {
-                    fail ctx.diag("UNIT", "lerp() blend factor must be dimensionless Float, got ${vals[2].ty.label()}", args[2].file, args[2].span, "pass a 0..1 Float mix factor")
-                }
+            let out_ty: MudType = match op {
+                .Gain => {
+                    if vals[0].ty != .Db && vals[0].ty != .Float {
+                        fail ctx.diag("UNIT", "gain() expects dB (or Float), got ${vals[0].ty.label()}", args[0].file, args[0].span, "pass a dB value such as `gain(drive)` or `gain(-6dB)`")
+                    }
+                    .Float
+                },
+                .Select => {
+                    if vals[0].ty != .Bool {
+                        fail ctx.diag("UNIT", "select() condition must be Bool, got ${vals[0].ty.label()}", args[0].file, args[0].span, "use a comparison like `x > 0` or `if cond { a } else { b }`")
+                    }
+                    if vals[1].ty != vals[2].ty && vals[1].ty != .Float && vals[2].ty != .Float {
+                        fail ctx.diag("UNIT", "select() arms disagree: ${vals[1].ty.label()} vs ${vals[2].ty.label()}", expr.file, expr.span, "both arms must share a unit")
+                    }
+                    if vals[1].ty != .Float { vals[1].ty } else { vals[2].ty }
+                },
+                .Min | .Max => {
+                    if vals[0].ty != vals[1].ty && vals[0].ty != .Float && vals[1].ty != .Float {
+                        fail ctx.diag("UNIT", "$callee() operands disagree: ${vals[0].ty.label()} vs ${vals[1].ty.label()}", expr.file, expr.span, "both arguments must share a unit")
+                    }
+                    if vals[0].ty != .Float { vals[0].ty } else { vals[1].ty }
+                },
+                .Clamp => {
+                    if (vals[0].ty != vals[1].ty && vals[0].ty != .Float && vals[1].ty != .Float)
+                        || (vals[0].ty != vals[2].ty && vals[0].ty != .Float && vals[2].ty != .Float) {
+                        fail ctx.diag("UNIT", "clamp() arguments must have compatible units", expr.file, expr.span, "signature: clamp(x: T, lo: T, hi: T) -> T")
+                    }
+                    vals[0].ty
+                },
+                .Lerp => {
+                    if vals[0].ty != vals[1].ty && vals[0].ty != .Float && vals[1].ty != .Float {
+                        fail ctx.diag("UNIT", "lerp() endpoints disagree: ${vals[0].ty.label()} vs ${vals[1].ty.label()}", expr.file, expr.span, "signature: lerp(a: T, b: T, t: Float) -> T")
+                    }
+                    if vals[2].ty != .Float {
+                        fail ctx.diag("UNIT", "lerp() blend factor must be dimensionless Float, got ${vals[2].ty.label()}", args[2].file, args[2].span, "pass a 0..1 Float mix factor")
+                    }
+                    if vals[0].ty != .Float { vals[0].ty } else { vals[1].ty }
+                },
+                .Db => .Db,
+                .Abs => vals[0].ty,
+                .Smoothstep | .Sqrt | .Sin | .Cos | .Tan | .Tanh | .Atan | .Atan2
+                | .Exp | .Log | .Log2 | .Log10 | .Pow | .Floor | .Ceil | .Round | .Sign | .Fract => .Float,
             }
-            let out_ty: MudType = if callee == "gain" { .Float }
-                else if callee == "db" { .Db }
-                else if callee == "select" { if vals[1].ty != .Float { vals[1].ty } else { vals[2].ty } }
-                else if callee == "min" || callee == "max" || callee == "lerp" { if vals[0].ty != .Float { vals[0].ty } else { vals[1].ty } }
-                else if callee == "abs" || callee == "clamp" { vals[0].ty }
-                else { .Float }
-            if fold_math_const(callee, vals) is .Some(cv) {
+            if fold_math_const(op, vals) is .Some(cv) {
                 if std.f64.is_finite(cv) {
                     return .Scalar(val_const(out_ty, cv))
                 }
             }
-            .Scalar(ctx.emit(mut insts, out_ty, .Math { name: callee.clone(), args: move vals }))
+            .Scalar(ctx.emit(mut insts, out_ty, .Math { op, args: move vals }))
         },
     }
 }
@@ -1153,16 +1166,16 @@ fn emit_spectral_return(
             if v.ty != .Float {
                 fail ctx.diag("UNIT", "@spectral mask return must be Float, got ${v.ty.label()}", file, sp, "return a linear mask (`Float`), `bell(gain_db)`, or `complex(re, im)`")
             }
-            insts.push(.BinOut { field: "mask", v })
+            insts.push(.BinOut { field: .Mask, v })
             .Mask
         },
         .Bell(v) => {
-            insts.push(.BinOut { field: "bellGain", v })
+            insts.push(.BinOut { field: .BellGain, v })
             .Bells
         },
         .Complex(re, im) => {
-            insts.push(.BinOut { field: "realOut", v: re })
-            insts.push(.BinOut { field: "imagOut", v: im })
+            insts.push(.BinOut { field: .Real, v: re })
+            insts.push(.BinOut { field: .Imag, v: im })
             .Complex
         },
         .Tuple2(_, _) => {

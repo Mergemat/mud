@@ -3,43 +3,74 @@ namespace mud_compiler
 // Single source of truth for MUD built-in DSP functions, objects, and diagnostic hints.
 // Shared by the compiler checker, `mud lang`, and `mud-lsp`.
 
+@derive(Copy)
+pub enum MathOp {
+    Gain,
+    Db,
+    Select,
+    Lerp,
+    Clamp,
+    Smoothstep,
+    Min,
+    Max,
+    Abs,
+    Sqrt,
+    Sin,
+    Cos,
+    Tan,
+    Tanh,
+    Atan,
+    Atan2,
+    Exp,
+    Log,
+    Log2,
+    Log10,
+    Pow,
+    Floor,
+    Ceil,
+    Round,
+    Sign,
+    Fract,
+}
+
 pub struct BuiltinSpec {
     pub name: str
     pub sig: str
     pub arity: u64
     pub context: str
     pub summary: str
+    pub math: Option<MathOp> = .None
 }
 
 pub fn all_builtins() -> Vec<BuiltinSpec> {
     [
-        BuiltinSpec { name: "gain", sig: "gain(x: dB | Float) -> Float", arity: 1, context: "both", summary: "dB to linear amplitude: 10^(x/20)" },
-        BuiltinSpec { name: "db", sig: "db(x: Float) -> dB", arity: 1, context: "both", summary: "linear amplitude to dBFS: 20*log10(|x|), floored at -300dB" },
-        BuiltinSpec { name: "select", sig: "select(cond: Bool, a: T, b: T) -> T", arity: 3, context: "both", summary: "branchless conditional (equivalent to `if cond { a } else { b }`)" },
-        BuiltinSpec { name: "lerp", sig: "lerp(a: T, b: T, t: Float) -> T", arity: 3, context: "both", summary: "linear blend a + (b - a) * t" },
-        BuiltinSpec { name: "clamp", sig: "clamp(x: T, lo: T, hi: T) -> T", arity: 3, context: "both", summary: "clamp x into [lo, hi]" },
-        BuiltinSpec { name: "smoothstep", sig: "smoothstep(e0: Float, e1: Float, x: Float) -> Float", arity: 3, context: "both", summary: "cubic Hermite ramp in [0, 1]" },
-        BuiltinSpec { name: "min", sig: "min(a: T, b: T) -> T", arity: 2, context: "both", summary: "minimum of two same-unit values" },
-        BuiltinSpec { name: "max", sig: "max(a: T, b: T) -> T", arity: 2, context: "both", summary: "maximum of two same-unit values" },
-        BuiltinSpec { name: "abs", sig: "abs(x: T) -> T", arity: 1, context: "both", summary: "absolute value (preserves unit)" },
-        BuiltinSpec { name: "sqrt", sig: "sqrt(x: Float) -> Float", arity: 1, context: "both", summary: "square root (clamps x >= 0)" },
-        BuiltinSpec { name: "sin", sig: "sin(rad: Float) -> Float", arity: 1, context: "both", summary: "sine (radians)" },
-        BuiltinSpec { name: "cos", sig: "cos(rad: Float) -> Float", arity: 1, context: "both", summary: "cosine (radians)" },
-        BuiltinSpec { name: "tan", sig: "tan(rad: Float) -> Float", arity: 1, context: "both", summary: "tangent (radians)" },
-        BuiltinSpec { name: "tanh", sig: "tanh(x: Float) -> Float", arity: 1, context: "both", summary: "hyperbolic tangent soft clipper" },
-        BuiltinSpec { name: "atan", sig: "atan(x: Float) -> Float", arity: 1, context: "both", summary: "arctangent (radians)" },
-        BuiltinSpec { name: "atan2", sig: "atan2(y: Float, x: Float) -> Float", arity: 2, context: "both", summary: "two-argument arctangent (radians)" },
-        BuiltinSpec { name: "exp", sig: "exp(x: Float) -> Float", arity: 1, context: "both", summary: "natural exponential e^x" },
-        BuiltinSpec { name: "log", sig: "log(x: Float) -> Float", arity: 1, context: "both", summary: "natural logarithm ln(max(1e-30, x))" },
-        BuiltinSpec { name: "log2", sig: "log2(x: Float) -> Float", arity: 1, context: "both", summary: "base-2 logarithm (clamped >= 1e-30)" },
-        BuiltinSpec { name: "log10", sig: "log10(x: Float) -> Float", arity: 1, context: "both", summary: "base-10 logarithm (clamped >= 1e-30)" },
-        BuiltinSpec { name: "pow", sig: "pow(a: Float, b: Float) -> Float", arity: 2, context: "both", summary: "power a^b (prefer gain(dB) for 10^(x/20))" },
-        BuiltinSpec { name: "floor", sig: "floor(x: Float) -> Float", arity: 1, context: "both", summary: "round down to integer" },
-        BuiltinSpec { name: "ceil", sig: "ceil(x: Float) -> Float", arity: 1, context: "both", summary: "round up to integer" },
-        BuiltinSpec { name: "round", sig: "round(x: Float) -> Float", arity: 1, context: "both", summary: "round to nearest integer" },
-        BuiltinSpec { name: "sign", sig: "sign(x: Float) -> Float", arity: 1, context: "both", summary: "-1, 0, or 1" },
-        BuiltinSpec { name: "fract", sig: "fract(x: Float) -> Float", arity: 1, context: "both", summary: "fractional part x - floor(x) in [0, 1)" },
-        BuiltinSpec { name: "wrap", sig: "wrap(x: Float) -> Float", arity: 1, context: "both", summary: "wrap into [0, 1) (alias of fract)" },
+        BuiltinSpec { name: "gain", math: .Some(.Gain), sig: "gain(x: dB | Float) -> Float", arity: 1, context: "both", summary: "dB to linear amplitude: 10^(x/20)" },
+        BuiltinSpec { name: "db", math: .Some(.Db), sig: "db(x: Float) -> dB", arity: 1, context: "both", summary: "linear amplitude to dBFS: 20*log10(|x|), floored at -300dB" },
+        BuiltinSpec { name: "select", math: .Some(.Select), sig: "select(cond: Bool, a: T, b: T) -> T", arity: 3, context: "both", summary: "branchless conditional (equivalent to `if cond { a } else { b }`)" },
+        BuiltinSpec { name: "lerp", math: .Some(.Lerp), sig: "lerp(a: T, b: T, t: Float) -> T", arity: 3, context: "both", summary: "linear blend a + (b - a) * t" },
+        BuiltinSpec { name: "clamp", math: .Some(.Clamp), sig: "clamp(x: T, lo: T, hi: T) -> T", arity: 3, context: "both", summary: "clamp x into [lo, hi]" },
+        BuiltinSpec { name: "smoothstep", math: .Some(.Smoothstep), sig: "smoothstep(e0: Float, e1: Float, x: Float) -> Float", arity: 3, context: "both", summary: "cubic Hermite ramp in [0, 1]" },
+        BuiltinSpec { name: "min", math: .Some(.Min), sig: "min(a: T, b: T) -> T", arity: 2, context: "both", summary: "minimum of two same-unit values" },
+        BuiltinSpec { name: "max", math: .Some(.Max), sig: "max(a: T, b: T) -> T", arity: 2, context: "both", summary: "maximum of two same-unit values" },
+        BuiltinSpec { name: "abs", math: .Some(.Abs), sig: "abs(x: T) -> T", arity: 1, context: "both", summary: "absolute value (preserves unit)" },
+        BuiltinSpec { name: "sqrt", math: .Some(.Sqrt), sig: "sqrt(x: Float) -> Float", arity: 1, context: "both", summary: "square root (clamps x >= 0)" },
+        BuiltinSpec { name: "sin", math: .Some(.Sin), sig: "sin(rad: Float) -> Float", arity: 1, context: "both", summary: "sine (radians)" },
+        BuiltinSpec { name: "cos", math: .Some(.Cos), sig: "cos(rad: Float) -> Float", arity: 1, context: "both", summary: "cosine (radians)" },
+        BuiltinSpec { name: "tan", math: .Some(.Tan), sig: "tan(rad: Float) -> Float", arity: 1, context: "both", summary: "tangent (radians)" },
+        BuiltinSpec { name: "tanh", math: .Some(.Tanh), sig: "tanh(x: Float) -> Float", arity: 1, context: "both", summary: "hyperbolic tangent soft clipper" },
+        BuiltinSpec { name: "atan", math: .Some(.Atan), sig: "atan(x: Float) -> Float", arity: 1, context: "both", summary: "arctangent (radians)" },
+        BuiltinSpec { name: "atan2", math: .Some(.Atan2), sig: "atan2(y: Float, x: Float) -> Float", arity: 2, context: "both", summary: "two-argument arctangent (radians)" },
+        BuiltinSpec { name: "exp", math: .Some(.Exp), sig: "exp(x: Float) -> Float", arity: 1, context: "both", summary: "natural exponential e^x" },
+        BuiltinSpec { name: "log", math: .Some(.Log), sig: "log(x: Float) -> Float", arity: 1, context: "both", summary: "natural logarithm ln(max(1e-30, x))" },
+        BuiltinSpec { name: "log2", math: .Some(.Log2), sig: "log2(x: Float) -> Float", arity: 1, context: "both", summary: "base-2 logarithm (clamped >= 1e-30)" },
+        BuiltinSpec { name: "log10", math: .Some(.Log10), sig: "log10(x: Float) -> Float", arity: 1, context: "both", summary: "base-10 logarithm (clamped >= 1e-30)" },
+        BuiltinSpec { name: "pow", math: .Some(.Pow), sig: "pow(a: Float, b: Float) -> Float", arity: 2, context: "both", summary: "power a^b (prefer gain(dB) for 10^(x/20))" },
+        BuiltinSpec { name: "floor", math: .Some(.Floor), sig: "floor(x: Float) -> Float", arity: 1, context: "both", summary: "round down to integer" },
+        BuiltinSpec { name: "ceil", math: .Some(.Ceil), sig: "ceil(x: Float) -> Float", arity: 1, context: "both", summary: "round up to integer" },
+        BuiltinSpec { name: "round", math: .Some(.Round), sig: "round(x: Float) -> Float", arity: 1, context: "both", summary: "round to nearest integer" },
+        BuiltinSpec { name: "sign", math: .Some(.Sign), sig: "sign(x: Float) -> Float", arity: 1, context: "both", summary: "-1, 0, or 1" },
+        BuiltinSpec { name: "fract", math: .Some(.Fract), sig: "fract(x: Float) -> Float", arity: 1, context: "both", summary: "fractional part x - floor(x) in [0, 1)" },
+        BuiltinSpec { name: "wrap", math: .Some(.Fract), sig: "wrap(x: Float) -> Float", arity: 1, context: "both", summary: "wrap into [0, 1) (alias of fract)" },
         BuiltinSpec { name: "tap", sig: "tap(\"name\", x: T) -> T  (or x |> tap(\"name\"))", arity: 2, context: "sample", summary: "record observation/meter tap and pass value through" },
         BuiltinSpec { name: "bell", sig: "bell(gain_db: dB) -> Bell", arity: 1, context: "spectral", summary: "return dB spectral gain bell (-48..+12 dB) from @spectral fn" },
         BuiltinSpec { name: "complex", sig: "complex(re: Float, im: Float) -> Complex", arity: 2, context: "spectral", summary: "return raw complex FFT bin (re, im) from @spectral fn" },
@@ -58,51 +89,38 @@ pub fn lookup_builtin(name: str) -> Option<BuiltinSpec> {
 }
 
 pub fn is_math_builtin(name: str) -> bool {
-    name == "gain" || name == "db" || name == "select" || name == "lerp" || name == "clamp"
-        || name == "smoothstep" || name == "min" || name == "max" || name == "abs" || name == "sqrt"
-        || name == "sin" || name == "cos" || name == "tan" || name == "tanh" || name == "atan"
-        || name == "atan2" || name == "exp" || name == "log" || name == "log2" || name == "log10"
-        || name == "pow" || name == "floor" || name == "ceil" || name == "round" || name == "sign"
-        || name == "fract" || name == "wrap"
+    lookup_builtin(name) is .Some(spec) && spec.math.is_some()
 }
 
 pub fn unknown_fn_hint(name: str, extra_names: [str]) -> str {
-    if name == "read" || name == "write" {
-        return "delay lines are state objects: `state line = delay(1s)`, then `line.at(ms)` and `line.push(x)`"
+    match name {
+        "read" | "write" => "delay lines are state objects: `state line = delay(1s)`, then `line.at(ms)` and `line.push(x)`",
+        "phasor" => "declare a phasor with `state osc = phasor()`, then call `osc.step(freq)`",
+        "midiNote" | "midiKey" | "midiVelocity" => "pass `midi` to `fn process(midi, ctx)` and call `midi.note(key)`",
+        "midiCC" => "pass `midi` to `fn process(midi, ctx)` and call `midi.cc(cc)`",
+        "binMag" | "otherBinMag" => "use `bin.mag_at(k)` or `bin.other_mag_at(k)` inside `@spectral(...) fn`",
+        "lowpass" | "highpass" | "onepole" | "bandpass" | "biquad" => "MUD compiles primitive math; write a reusable filter fn: `fn lp(x, fc, ctx) { state y = 0; let p = exp(-tau * (fc / ctx.rate)); y += (1 - p) * (x - y); y }` (see `mud guide lang`)",
+        "envelope" | "compressorGain" | "follower" => "write a reusable envelope follower fn with `state env = 0` and `let c = if lvl > env { att } else { rel }` (see `mud guide lang`)",
+        "ln" => "did you mean `log(x)`? (`log` is the natural logarithm in MUD)",
+        "fabs" => "did you mean `abs(x)`?",
+        "mix" => "did you mean `lerp(a, b, t)`?",
+        "dbToGain" | "db2lin" | "fromDb" => "did you mean `gain(db)`?",
+        "gainToDb" | "lin2db" | "toDb" => "did you mean `db(x)`?",
+        "fmod" | "mod" => "use the `%` operator (`a % b`) instead",
+        "clamp01" | "saturate" => "use `clamp(x, 0, 1)`",
+        "sinf" => "did you mean `sin(x)`?",
+        "cosf" => "did you mean `cos(x)`?",
+        "tanf" => "did you mean `tan(x)`?",
+        "tanhf" => "did you mean `tanh(x)`?",
+        "sqrtf" => "did you mean `sqrt(x)`?",
+        "expf" => "did you mean `exp(x)`?",
+        "powf" => "did you mean `pow(a, b)`?",
+        "logf" => "did you mean `log(x)`?",
+        _ => closest_fn_hint(name, extra_names),
     }
-    if name == "phasor" {
-        return "declare a phasor with `state osc = phasor()`, then call `osc.step(freq)`"
-    }
-    if name == "midiNote" || name == "midiKey" || name == "midiVelocity" {
-        return "pass `midi` to `fn process(midi, ctx)` and call `midi.note(key)`"
-    }
-    if name == "midiCC" {
-        return "pass `midi` to `fn process(midi, ctx)` and call `midi.cc(cc)`"
-    }
-    if name == "binMag" || name == "otherBinMag" {
-        return "use `bin.mag_at(k)` or `bin.other_mag_at(k)` inside `@spectral(...) fn`"
-    }
-    if name == "lowpass" || name == "highpass" || name == "onepole" || name == "bandpass" || name == "biquad" {
-        return "MUD compiles primitive math; write a reusable filter fn: `fn lp(x, fc, ctx) { state y = 0; let p = exp(-tau * (fc / ctx.rate)); y += (1 - p) * (x - y); y }` (see `mud guide lang`)"
-    }
-    if name == "envelope" || name == "compressorGain" || name == "follower" {
-        return "write a reusable envelope follower fn with `state env = 0` and `let c = if lvl > env { att } else { rel }` (see `mud guide lang`)"
-    }
-    if name == "ln" { return "did you mean `log(x)`? (`log` is the natural logarithm in MUD)" }
-    if name == "fabs" { return "did you mean `abs(x)`?" }
-    if name == "mix" { return "did you mean `lerp(a, b, t)`?" }
-    if name == "dbToGain" || name == "db2lin" || name == "fromDb" { return "did you mean `gain(db)`?" }
-    if name == "gainToDb" || name == "lin2db" || name == "toDb" { return "did you mean `db(x)`?" }
-    if name == "fmod" || name == "mod" { return "use the `%` operator (`a % b`) instead" }
-    if name == "clamp01" || name == "saturate" { return "use `clamp(x, 0, 1)`" }
-    if name == "sinf" { return "did you mean `sin(x)`?" }
-    if name == "cosf" { return "did you mean `cos(x)`?" }
-    if name == "tanf" { return "did you mean `tan(x)`?" }
-    if name == "tanhf" { return "did you mean `tanh(x)`?" }
-    if name == "sqrtf" { return "did you mean `sqrt(x)`?" }
-    if name == "expf" { return "did you mean `exp(x)`?" }
-    if name == "powf" { return "did you mean `pow(a, b)`?" }
-    if name == "logf" { return "did you mean `log(x)`?" }
+}
+
+priv fn closest_fn_hint(name: str, extra_names: [str]) -> str {
     let cands: Vec<str> = []
     for b in all_builtins() {
         if b.context != "state" { cands.push(b.name.clone()) }
@@ -115,31 +133,31 @@ pub fn unknown_fn_hint(name: str, extra_names: [str]) -> str {
 }
 
 pub fn legacy_var_hint(name: str) -> Option<str> {
-    if name == "input" { return .Some("pass audio explicitly: `fn process(x) { ... }` or `fn process(l, r) { ... }`") }
-    if name == "output" { return .Some("return the output directly as the last expression of `fn process(...)` (or `(l, r)` for stereo)") }
-    if name == "other" { return .Some("use `fn process(l, r)` for explicit stereo, or `ctx.other` in `fn process(x, ctx)`") }
-    if name == "sidechain" { return .Some("pass `side` as a parameter: `fn process(x, side)` or use `ctx.side`") }
-    if name == "otherSidechain" { return .Some("pass `side_l, side_r` in `fn process(l, r, side_l, side_r)` or use `ctx.other_side`") }
-    if name == "samplerate" { return .Some("use `ctx.rate` (add `ctx` to your function parameters)") }
-    if name == "bpm" { return .Some("use `ctx.bpm` (add `ctx` to your function parameters)") }
-    if name == "beat" { return .Some("use `ctx.beat` (add `ctx` to your function parameters)") }
-    if name == "hasTempo" { return .Some("use `ctx.has_tempo` (add `ctx` to your function parameters)") }
-    if name == "ppq" { return .Some("use `ctx.ppq` (add `ctx` to your function parameters)") }
-    if name == "channel" { return .Some("use `fn process(l, r)` for stereo, or `ctx.channel` in `fn process(x, ctx)`") }
-    if name == "frequency" { return .Some("use `bin.freq` inside `@spectral(...) fn stage(bin, ctx)`") }
-    if name == "magnitude" { return .Some("use `bin.mag` inside `@spectral(...) fn stage(bin, ctx)`") }
-    if name == "otherMagnitude" { return .Some("use `bin.other_mag` inside `@spectral(...) fn stage(bin, ctx)`") }
-    if name == "real" { return .Some("use `bin.real` inside `@spectral(...) fn stage(bin, ctx)`") }
-    if name == "imag" { return .Some("use `bin.imag` inside `@spectral(...) fn stage(bin, ctx)`") }
-    if name == "peakBin" { return .Some("use `bin.peak_index` inside `@spectral(...) fn stage(bin, ctx)`") }
-    if name == "peakHz" { return .Some("use `bin.peak_freq` inside `@spectral(...) fn stage(bin, ctx)`") }
-    if name == "hop" { return .Some("use `ctx.hop` inside `@spectral(...) fn stage(bin, ctx)`") }
-    if name == "fftSize" { return .Some("use `ctx.fft_size` inside `@spectral(...) fn stage(bin, ctx)`") }
-    if name == "hopSamples" { return .Some("use `ctx.hop_samples` inside `@spectral(...) fn stage(bin, ctx)`") }
-    if name == "mask" || name == "bellGain" || name == "realOut" || name == "imagOut" {
-        return .Some("return the mask (`Float`), `bell(gain_db)`, or `complex(re, im)` directly from `@spectral(...) fn`")
+    match name {
+        "input" => .Some("pass audio explicitly: `fn process(x) { ... }` or `fn process(l, r) { ... }`"),
+        "output" => .Some("return the output directly as the last expression of `fn process(...)` (or `(l, r)` for stereo)"),
+        "other" => .Some("use `fn process(l, r)` for explicit stereo, or `ctx.other` in `fn process(x, ctx)`"),
+        "sidechain" => .Some("pass `side` as a parameter: `fn process(x, side)` or use `ctx.side`"),
+        "otherSidechain" => .Some("pass `side_l, side_r` in `fn process(l, r, side_l, side_r)` or use `ctx.other_side`"),
+        "samplerate" => .Some("use `ctx.rate` (add `ctx` to your function parameters)"),
+        "bpm" => .Some("use `ctx.bpm` (add `ctx` to your function parameters)"),
+        "beat" => .Some("use `ctx.beat` (add `ctx` to your function parameters)"),
+        "hasTempo" => .Some("use `ctx.has_tempo` (add `ctx` to your function parameters)"),
+        "ppq" => .Some("use `ctx.ppq` (add `ctx` to your function parameters)"),
+        "channel" => .Some("use `fn process(l, r)` for stereo, or `ctx.channel` in `fn process(x, ctx)`"),
+        "frequency" => .Some("use `bin.freq` inside `@spectral(...) fn stage(bin, ctx)`"),
+        "magnitude" => .Some("use `bin.mag` inside `@spectral(...) fn stage(bin, ctx)`"),
+        "otherMagnitude" => .Some("use `bin.other_mag` inside `@spectral(...) fn stage(bin, ctx)`"),
+        "real" => .Some("use `bin.real` inside `@spectral(...) fn stage(bin, ctx)`"),
+        "imag" => .Some("use `bin.imag` inside `@spectral(...) fn stage(bin, ctx)`"),
+        "peakBin" => .Some("use `bin.peak_index` inside `@spectral(...) fn stage(bin, ctx)`"),
+        "peakHz" => .Some("use `bin.peak_freq` inside `@spectral(...) fn stage(bin, ctx)`"),
+        "hop" => .Some("use `ctx.hop` inside `@spectral(...) fn stage(bin, ctx)`"),
+        "fftSize" => .Some("use `ctx.fft_size` inside `@spectral(...) fn stage(bin, ctx)`"),
+        "hopSamples" => .Some("use `ctx.hop_samples` inside `@spectral(...) fn stage(bin, ctx)`"),
+        "mask" | "bellGain" | "realOut" | "imagOut" => .Some("return the mask (`Float`), `bell(gain_db)`, or `complex(re, im)` directly from `@spectral(...) fn`"),
+        _ => .None,
     }
-    .None
 }
 
 pub fn ctx_field_names(in_spectral: bool) -> Vec<str> {
