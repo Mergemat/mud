@@ -1,0 +1,42 @@
+#Requires -Version 7.4
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$version = & .\build\mud.exe --version
+if ($version -notmatch '^\d+\.\d+\.\d+$' -or
+    ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version")) {
+    throw "Expected tag v$version, got $env:GITHUB_REF_NAME"
+}
+
+$stage = Join-Path $env:RUNNER_TEMP 'stage'
+$kit = Join-Path $stage 'MUD'
+New-Item -ItemType Directory -Path "$kit\bin", "$kit\libexec", "$kit\skills", kits | Out-Null
+Copy-Item scripts\mud.cmd "$kit\bin"
+Copy-Item build\mud.exe "$kit\libexec"
+Copy-Item -Recurse skills\mud "$kit\skills"
+Copy-Item -Recurse docs, LICENSE $kit
+Move-Item "$env:RUNNER_TEMP\blood" "$kit\toolchain"
+
+$asset = 'MUD-CLI-windows-x64.zip'
+$zip = Join-Path $PWD "kits\$asset"
+[IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip)
+$hash = (Get-FileHash $zip).Hash.ToLowerInvariant()
+[IO.File]::WriteAllText("$zip.sha256", "$hash  $asset`n")
+
+# Run outside the checkout, without the CI toolchain or a warm DSP cache.
+$install = Join-Path $env:RUNNER_TEMP 'MUD test install'
+[IO.Compression.ZipFile]::ExtractToDirectory($zip, $install)
+$env:MUD_CACHE_DIR = Join-Path $install 'cache'
+$env:PATH = "$install\MUD\bin;$env:PATH"
+$plugins = Join-Path $PWD 'tests\plugins'
+Push-Location $install
+try {
+    if ((mud --version) -ne $version) { throw 'CLI version mismatch' }
+    if (!(Test-Path MUD\skills\mud\SKILL.md)) { throw 'Missing MUD skill' }
+    mud check "$plugins\Prism.mud" "$plugins\Orbit.mud" "$plugins\Neural.mud"
+    mud test "$plugins\Prism.mud"
+    mud test "$plugins\Orbit.mud"
+    mud bench "$plugins\Orbit.mud" --iterations 2000
+    mud test MUD\skills\mud\examples\delay.mud
+} finally {
+    Pop-Location
+}

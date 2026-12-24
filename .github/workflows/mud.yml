@@ -10,7 +10,26 @@ permissions:
   contents: read
 
 jobs:
+  toolchain:
+    name: Resolve stable Blood
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      version: ${{ steps.stable.outputs.version }}
+      windows_sha: ${{ steps.stable.outputs.windows_sha }}
+    steps:
+      - id: stable
+        run: |
+          curl -fsSL --retry 3 https://anoma.ly/release/blood/cli/stable.json -o stable.json
+          version=$(jq -er '.release.version' stable.json)
+          sha=$(jq -er '.release.targets["windows-x64"].sha256' stable.json)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$sha" =~ ^[0-9a-f]{64}$ ]]
+          echo "Blood $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "windows_sha=$sha" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: toolchain
     name: Build and test · ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
@@ -27,7 +46,7 @@ jobs:
           persist-credentials: false
       - name: Install toolchain
         env:
-          BLOOD_VERSION: '0.0.21'
+          BLOOD_VERSION: ${{ needs.toolchain.outputs.version }}
         run: |
           curl -fsSL --retry 3 "https://raw.githubusercontent.com/anomalyco/blood/v${BLOOD_VERSION}/tools/install/install.sh" -o "$RUNNER_TEMP/install.sh"
           sh "$RUNNER_TEMP/install.sh" --version "$BLOOD_VERSION"
@@ -77,10 +96,52 @@ jobs:
           compression-level: 0
           retention-days: 7
 
+  windows:
+    name: Build and test · windows-x64
+    needs: toolchain
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install Blood and verify the archive
+        env:
+          BLOOD_VERSION: ${{ needs.toolchain.outputs.version }}
+          BLOOD_SHA: ${{ needs.toolchain.outputs.windows_sha }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $v = $env:BLOOD_VERSION
+          $zip = "$env:RUNNER_TEMP\blood.zip"
+          curl.exe -fsSL --retry 3 "https://github.com/anomalyco/blood/releases/download/v$v/blood-$v-windows-x86_64.zip" -o $zip
+          if ((Get-FileHash $zip).Hash -ne $env:BLOOD_SHA) { throw 'Invalid Blood archive' }
+          Expand-Archive $zip "$env:RUNNER_TEMP\blood"
+          "$env:RUNNER_TEMP\blood\bin" >> $env:GITHUB_PATH
+      - name: Check, test and build Windows CLI
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          blood --version
+          blood check
+          blood lint
+          blood test
+          New-Item -ItemType Directory build
+          blood build mud.main --opt 3 -o build/mud.exe
+      - name: Package and test the extracted Windows kit
+        run: ./scripts/package-windows.ps1
+      - uses: actions/upload-artifact@v7
+        if: github.event_name != 'pull_request'
+        with:
+          name: kit-windows-x64
+          path: kits/MUD-CLI-windows-x64.zip*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
   release:
     name: Publish tested kits
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: test
+    needs: [test, windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency: mud-release
