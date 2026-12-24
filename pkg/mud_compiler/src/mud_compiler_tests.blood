@@ -193,3 +193,17 @@ test "rich diagnostics with source lines, carets, hints and fuzzy matches" {
         assert arity.contains("clamp(x: T, lo: T, hi: T)")
     }
 }
+
+test "desktop routing distinguishes a MIDI-controlled effect from an instrument" {
+    provide { std.sys.Fs.Empty } {
+        let effect = compile_str(r#"plugin Gate { code: "Gate" }
+fn process(x, midi) { x * midi.note(60) }"#)?
+        let instrument = compile_str(r#"plugin Keys { code: "Keys" }
+fn process(midi, ctx) { midi.note(60) }"#)?
+        let generator = compile_str(r#"plugin Signal { code: "Sgnl" }
+fn process(ctx) { 0.0 }"#)?
+        assert effect.has_audio_input && effect.midi
+        assert !instrument.has_audio_input && instrument.midi
+        assert !generator.has_audio_input && !generator.midi
+    }
+}

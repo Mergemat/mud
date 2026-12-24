@@ -38,6 +38,9 @@ if [[ ${MUD_TEST_NATIVE:-0} == 1 ]]; then
     if [[ $(uname -s) == Darwin ]]; then
         test -x "native products/Orbit.component/Contents/MacOS/Orbit"
         test -x "native products/Orbit.app/Contents/MacOS/Orbit"
+        for bundle in "native products/Orbit."{vst3,component,app}; do
+            codesign --verify --strict "$bundle"
+        done
     else
         test -x "native products/Orbit"
         test -s "native products/Orbit.vst3/Contents/"*-linux/Orbit.so

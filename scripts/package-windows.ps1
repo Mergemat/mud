@@ -50,9 +50,21 @@ try {
         !(Test-Path '.\native products\Orbit.exe') -or !(Test-Path '.\native products\mud_*.dll')) {
         throw 'Incomplete Windows plugin or standalone application'
     }
+    # Rebuild with only the DSP expression changed. The previous DLL must
+    # be replaced in both products, even if the C++ wrapper did not change.
+    $old = (Get-FileHash "$module\$($product.kernel)").Hash
+    Copy-Item -Recurse "$plugins\orbit" .
+    (Get-Content "$plugins\Orbit.mud" -Raw).Replace('tanh(x * k)', 'tanh(x * k * 0.9)') |
+        Set-Content Orbit.mud -NoNewline
+    mud build Orbit.mud --out ".\native products" -j 3
+    $updated = (Get-FileHash "out\build\Orbit\generated\$($product.kernel)").Hash
+    if ($old -eq $updated -or (Get-FileHash "$module\$($product.kernel)").Hash -ne $updated -or
+        (Get-FileHash "native products\$($product.kernel)").Hash -ne $updated) {
+        throw 'Stale DSP after incremental build'
+    }
     New-Item -ItemType Directory scanned | Out-Null
     Move-Item $bundle scanned
-    mud validate "$plugins\Orbit.mud" --dist scanned
+    mud validate Orbit.mud --dist scanned
     if ($LASTEXITCODE -ne 0) { throw 'VST3 validation failed' }
     mud init .\Projects\Glow
     mud check .\Projects\Glow\Sound.mud

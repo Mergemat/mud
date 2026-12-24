@@ -107,8 +107,8 @@ pub fn export_portable(
     }
     let view = mud_view.compile_view(c)?
     let windows = std.os.target() is .Windows
-    let kernel = if windows { "mud_${c.kernel_hash[0..24]}.dll" } else { "libmud_kernel.a" }
-    let kind = if c.midi { "instrument" } else { "effect" }
+    let kernel = if windows { "mud_${c.name}_${c.code}.dll" } else { "libmud_kernel.a" }
+    let kind = if c.has_audio_input { "effect" } else if c.midi { "instrument" } else { "generator" }
     let meta = std.json.encode(Product {
         name: c.name.clone(), code: c.code.clone(), kind, kernel: kernel.clone(),
         midi: c.midi, midi_output: c.midi_output,

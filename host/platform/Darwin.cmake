@@ -45,3 +45,16 @@ if(TARGET MUDProduct_AAX)
         target_link_options(MUDProduct_AAX PRIVATE "LINKER:-exported_symbol,_ACF${entry}")
     endforeach()
 endif()
+
+# Ninja invokes the linker directly. Its signature covers the Mach-O file
+# alone. Seal the finished bundles, including the app's resources, like JUCE
+# already does for VST3. Xcode manages its own signing identities.
+if(NOT CMAKE_GENERATOR STREQUAL "Xcode")
+    find_program(MUD_CODESIGN codesign REQUIRED)
+    foreach(target MUDProduct_AU MUDProduct_Standalone)
+        add_custom_command(TARGET ${target} POST_BUILD
+            COMMAND "${MUD_CODESIGN}" --force --sign - --timestamp=none "$<TARGET_BUNDLE_DIR:${target}>"
+            COMMAND "${MUD_CODESIGN}" --verify --strict "$<TARGET_BUNDLE_DIR:${target}>"
+            VERBATIM)
+    endforeach()
+endif()

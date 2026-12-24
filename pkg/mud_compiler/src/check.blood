@@ -110,6 +110,7 @@ pub struct LoweredProgram {
     pub oversample_offline: Option<u64>
     pub oversample_offline_param: Option<u64>
     pub sidechains: u64
+    pub has_audio_input: bool
     pub midi: bool
     pub midi_output: bool
     pub reads_other: bool
@@ -1285,6 +1286,7 @@ pub fn lower_plugin(ast: PluginAst, allow_fs: bool) -> LoweredProgram needs { st
         oversample_offline: os_off_fixed,
         oversample_offline_param: os_off_param,
         sidechains: 0,
+        has_audio_input: is_top_spectral,
         midi: false,
         midi_output: false,
         reads_other: false,
@@ -1416,6 +1418,7 @@ pub fn lower_plugin(ast: PluginAst, allow_fs: bool) -> LoweredProgram needs { st
                 audio_params.push(fp.clone())
             }
         }
+        ctx.prog.has_audio_input = !audio_params.is_empty() || ctx.prog.sidechains > 0
         if audio_params.len() == 1 {
             p_locals.insert(audio_params[0].name.text.clone(), val_slot(.Float, .Input, 0))
         } else if audio_params.len() == 2 {
@@ -1551,6 +1554,7 @@ fn finish_compile(ast: PluginAst, allow_fs: bool) -> Compiled needs { std.sys.Fs
         observations: move prog.observations,
         stems: move prog.stems,
         sidechains: prog.sidechains,
+        has_audio_input: prog.has_audio_input,
         midi: prog.midi,
         midi_output: prog.midi_output,
         reads_other: prog.reads_other,

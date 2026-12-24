@@ -219,6 +219,7 @@ pub struct Compiled {
     pub observations: Vec<str>
     pub stems: Vec<str>
     pub sidechains: u64
+    pub has_audio_input: bool
     pub midi: bool
     pub midi_output: bool
     pub reads_other: bool
