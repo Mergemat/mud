@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.22)
+project(MUDProbe LANGUAGES C CXX)
+set(JUCE_MODULES_ONLY ON)
+add_subdirectory("${JUCE_DIR}" juce EXCLUDE_FROM_ALL)
+add_executable(mud-probe VST3.cpp)
+target_compile_features(mud-probe PRIVATE cxx_std_17)
+target_compile_definitions(mud-probe PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_USE_CURL=0)
+target_link_libraries(mud-probe PRIVATE juce::juce_audio_processors_headless)

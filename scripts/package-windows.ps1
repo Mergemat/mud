@@ -13,7 +13,7 @@ New-Item -ItemType Directory -Path "$kit\bin", "$kit\libexec", "$kit\skills", ki
 Copy-Item scripts\mud.cmd "$kit\bin"
 Copy-Item build\mud.exe "$kit\libexec"
 Copy-Item -Recurse skills\mud "$kit\skills"
-Copy-Item -Recurse docs, LICENSE $kit
+Copy-Item -Recurse host, docs, LICENSE $kit
 Move-Item "$env:RUNNER_TEMP\blood" "$kit\toolchain"
 
 $asset = 'MUD-CLI-windows-x64.zip'
@@ -37,6 +37,17 @@ try {
     mud test "$plugins\Orbit.mud"
     mud bench "$plugins\Orbit.mud" --iterations 2000
     mud test MUD\skills\mud\examples\delay.mud
+    mud bootstrap
+    mud build "$plugins\Orbit.mud" --out ".\native products" -j 3
+    $bundle = '.\native products\Orbit.vst3'
+    $module = "$bundle\Contents\x86_64-win"
+    if (!(Test-Path "$module\Orbit.vst3") -or !(Test-Path "$module\mud_*.dll") -or
+        !(Test-Path '.\native products\Orbit.exe') -or !(Test-Path '.\native products\mud_*.dll')) {
+        throw 'Incomplete Windows plugin or standalone application'
+    }
+    New-Item -ItemType Directory scanned | Out-Null
+    Move-Item $bundle scanned
+    mud validate "$plugins\Orbit.mud" --dist scanned
     mud init .\Projects\Glow
     mud check .\Projects\Glow\Sound.mud
     mud ui "$plugins\Prism.mud" --out .\out\editor.html

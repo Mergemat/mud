@@ -217,7 +217,7 @@ public:
             // be prepared. Never propagate an allocation exception into a DAW.
             return;
         }
-        setLatencySamples(Kernel::latencyAt(rate));
+        setLatencySamples(kernel.latencyAt(rate));
         hostBpm.store(0.f, std::memory_order_relaxed);
         for (size_t i = 0; i < parameterCount; ++i) committed[i] = read(i);
 #if !defined(MUD_NATIVE_VIEW)
@@ -621,7 +621,7 @@ private:
         void prepare(double rate) {
             dsp.prepare(rate);
             if constexpr (Kernel::latencySamples > 0) {
-                bypassRing.assign(4 * Kernel::latencyAt(rate), 0.0f);
+                bypassRing.assign(4 * dsp.latencyAt(rate), 0.0f);
                 bypassHead = 0;
             }
         }
@@ -722,6 +722,12 @@ class Editor final : public AudioProcessorEditor, private Timer {
 public:
     explicit Editor(Processor& p) : AudioProcessorEditor(p), source(p),
         browser(WebBrowserComponent::Options()
+           #if JUCE_WINDOWS
+            .withBackend(WebBrowserComponent::Options::Backend::webview2)
+            .withWinWebView2Options(WebBrowserComponent::Options::WinWebView2()
+                .withUserDataFolder(File::getSpecialLocation(File::userApplicationDataDirectory)
+                    .getChildFile("MUD").getChildFile("WebView2").getChildFile(JucePlugin_Name)))
+           #endif
             .withNativeIntegrationEnabled()
             .withKeepPageLoadedWhenBrowserIsHidden()
             .withResourceProvider(resource)

@@ -1,17 +1,7 @@
 namespace mud_host
 
-// Desktop JUCE plugin builds (linking native staticlib DSP kernels), portable export,
-// tool bootstrapping (replaces scripts/bootstrap.py), AU/VST3 validation (replaces scripts/check-au.py),
-// web preview bundling, and toolchain diagnostics.
-
-const JUCE_REV: str = "677fe413279636cbd764e2a4a1b9a266e390c489"
-const JUCE_SHA: str = "74c68b885860506b2289a5a3fded557c53ed21aeeb6bde9d505304618b8c5f53"
-const PLUGINVAL_URL: str = "https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip"
-const PLUGINVAL_SHA: str = "3c4c533bda0c5059eea3ddaea752d757ee2025041f0f47e6bcb0e87f6082b29f"
-
-fn run_cmd(prog: str, args: [str], cwd: Option<str>) -> (bool, str, str) needs { std.sys.Process } fails { mud_core.MudError } {
+fn run_cmd(prog: str, args: [str]) -> (bool, str, str) needs { std.sys.Process } fails { mud_core.MudError } {
     let cmd = std.sys.command(prog)
-    if cwd is .Some(d) { std.sys.in_dir(mut cmd, d) }
     for a in args { std.sys.arg(mut cmd, a) }
     let res = try { std.sys.run_bytes(cmd, 4 * 1024 * 1024)? } catch {
         std.sys.IoError { .. } => fail mud_core.err("PROC", "failed to spawn '$prog'")
@@ -24,10 +14,33 @@ fn run_cmd(prog: str, args: [str], cwd: Option<str>) -> (bool, str, str) needs {
 }
 
 fn has_tool(name: str) -> bool needs { std.sys.Process } {
-    let r = try { run_cmd("which", [name.clone()], .None)? } catch {
+    let r = try { run_cmd(if std.os.target() is .Windows { "where.exe" } else { "which" }, [name.clone()])? } catch {
         mud_core.MudError { .. } => return false
     }
     r.0
+}
+
+fn tools_dir() -> str needs { std.sys.Env } {
+    std.sys.Env.var("MUD_TOOLS_DIR") ?? ".tools"
+}
+
+fn juce_dir() -> str needs { std.sys.Env } {
+    std.sys.Env.var("MUD_JUCE_DIR") ?? std.path.join(tools_dir(), "JUCE")
+}
+
+fn host_dir() -> str needs { std.sys.Env } {
+    std.path.join(std.sys.Env.var("MUD_ROOT") ?? ".", "host")
+}
+
+fn absolute(path: str) -> str needs { std.sys.Fs } fails { mud_core.MudError } {
+    try { std.sys.Fs.resolve(path)? } catch {
+        std.sys.IoError { .. } => fail mud_core.err("PATH", "Cannot resolve '$path'")
+    }
+}
+
+fn cmake(args: [str]) needs { std.sys.Process } fails { mud_core.MudError } {
+    let r = run_cmd("cmake", args)?
+    if !r.0 { fail mud_core.err("CMAKE", "CMake failed:\n${r.2}\n${r.1}") }
 }
 
 pub fn doctor_json() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
@@ -36,8 +49,8 @@ pub fn doctor_json() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let has_cmake = has_tool("cmake")
     let has_ninja = has_tool("ninja")
     let has_clang = has_tool("clang++")
-    let has_auval = has_tool("auval")
-    let has_juce = std.sys.Fs.exists(".tools/JUCE/CMakeLists.txt") ?? false
+    let has_auval = std.os.target() is .MacOs && has_tool("auval")
+    let has_juce = std.sys.Fs.exists(std.path.join(juce_dir(), "CMakeLists.txt")) ?? false
     let out = std.bytes.Bytes.with_capacity(256)
     out.push_str("{\"version\":")
     out.push_str(mud_core.json_escape(mud_core.VERSION))
@@ -68,7 +81,10 @@ pub fn export_portable(
         std.sys.IoError { .. } => fail mud_core.err("IO", "failed to create '$gen_dir'")
     }
     let view = mud_view.compile_view(c)?
-    let meta = "{\"name\":${mud_core.json_escape(c.name)},\"code\":${mud_core.json_escape(c.code)},\"vendor\":\"MUD\",\"editor_kind\":\"native\",\"kind\":\"effect\",\"plugin_version\":\"0.1.0\",\"shader\":false,\"midi\":${if c.midi { "true" } else { "false" }},\"midi_output\":${if c.midi_output { "true" } else { "false" }}}\n"
+    let windows = std.os.target() is .Windows
+    let kernel = if windows { "mud_${c.kernel_hash[0..24]}.dll" } else { "libmud_kernel.a" }
+    let kind = if c.midi { "instrument" } else { "effect" }
+    let meta = "{\"name\":${mud_core.json_escape(c.name)},\"code\":${mud_core.json_escape(c.code)},\"vendor\":\"MUD\",\"editor_kind\":\"web\",\"kind\":\"$kind\",\"kernel\":\"$kernel\",\"plugin_version\":\"0.1.0\",\"shader\":false,\"midi\":${if c.midi { "true" } else { "false" }},\"midi_output\":${if c.midi_output { "true" } else { "false" }}}\n"
     mud_core.write_text_file(std.path.join(gen_dir, "metadata.json"), meta)?
     mud_core.write_text_file(std.path.join(gen_dir, "kernel.blood"), c.kernel_blood)?
     let editor = "namespace mud { static constexpr char editorHTML[] = ${mud_core.json_escape(view.html)}; }\n"
@@ -76,8 +92,8 @@ pub fn export_portable(
     mud_core.write_text_file(std.path.join(gen_dir, "editor.html"), view.html)?
     mud_core.write_text_file(std.path.join(gen_dir, "editor.d.ts"), view.dts)?
 
-    let lib_path = std.path.join(gen_dir, "libmud_kernel.a")
-    let _ = mud_runtime.build_kernel_artifact(c, "staticlib", lib_path, "3")?
+    let lib_path = std.path.join(gen_dir, kernel)
+    let _ = mud_runtime.build_kernel_artifact(c, if windows { "cdylib" } else { "staticlib" }, lib_path, "3")?
     out_dir.clone()
 }
 
@@ -86,103 +102,61 @@ pub fn build_desktop(
     out_dir: str,
     jobs: u64,
 ) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
+    let juce = juce_dir()
+    if !(std.sys.Fs.exists(std.path.join(juce, "CMakeLists.txt")) ?? false) {
+        fail mud_core.err("HOST", "JUCE not found at '$juce'. Run `mud bootstrap` first.")
+    }
     let build_dir = std.path.join("out/build", c.name)
     let _ = export_portable(c, build_dir)?
-
-    let root = std.sys.Env.var("MUD_ROOT") ?? "."
-    let cwd = run_cmd("pwd", [], .None)?
-    if !cwd.0 { fail mud_core.err("BUILD", "cannot resolve project directory") }
-    let project = cwd.1.trim()
-    let juce_path = std.sys.Env.var("MUD_JUCE_DIR") ?? ".tools/JUCE"
-    let juce_dir = if juce_path.starts_with("/") { juce_path } else { std.path.join(project, juce_path) }
-    if !(std.sys.Fs.exists(std.path.join(juce_dir, "CMakeLists.txt")) ?? false) {
-        fail mud_core.err("HOST", "JUCE not found at '$juce_dir'. Run `mud bootstrap` first.")
-    }
-    let gen_dir = std.path.join(project, std.path.join(build_dir, "generated"))
-    let lib_path = std.path.join(gen_dir, "libmud_kernel.a")
-
-    let cfg_args: Vec<str> = [
-        "-S", std.path.join(root, "host"),
-        "-B", build_dir.clone(),
-        "-G", "Ninja",
-        "-DCMAKE_BUILD_TYPE=Release",
-        "-DMUD_JUCE=$juce_dir",
-        "-DMUD_NAME=${c.name}",
-        "-DMUD_CODE=${c.code}",
-        "-DMUD_KERNEL_LIB=$lib_path",
-        "-DMUD_MIDI=${if c.midi { "TRUE" } else { "FALSE" }}",
-        "-DMUD_KIND=${if c.midi { "instrument" } else { "effect" }}",
-        "-DMUD_MIDI_OUT=${if c.midi_output { "TRUE" } else { "FALSE" }}",
+    let args: Vec<str> = [
+        "-S", host_dir(), "-B", build_dir.clone(), "-DCMAKE_BUILD_TYPE=Release",
+        "-DMUD_JUCE=${absolute(juce)?}", "-DMUD_TOOLS=${absolute(tools_dir())?}",
     ]
-    let r1 = run_cmd("cmake", cfg_args, .None)?
-    if !r1.0 { fail mud_core.err("CMAKE", "CMake configure failed:\n${r1.2}\n${r1.1}") }
-
-    let j = if jobs > 0 { jobs } else { 6u64 }
-    let r2 = run_cmd("cmake", ["--build", build_dir.clone(), "--parallel", "$j"], .None)?
-    if !r2.0 { fail mud_core.err("BUILD", "CMake build failed:\n${r2.2}\n${r2.1}") }
-
-    try { std.sys.Fs.make_dir_all(out_dir)? } catch {
-        std.sys.IoError { .. } => fail mud_core.err("IO", "failed to create '$out_dir'")
+    // Visual Studio selects the installed MSVC toolset and Windows SDK.
+    if !(std.os.target() is .Windows) {
+        args.push("-G")
+        args.push("Ninja")
     }
-    let products = std.path.join(build_dir, "MUDProduct_artefacts/Release")
-    for (format, suffix) in [("VST3", "vst3"), ("AU", "component"), ("Standalone", "app")] {
-        let bundle = "${c.name}.$suffix"
-        let src = std.path.join(std.path.join(products, format), bundle)
-        let dst = std.path.join(out_dir, bundle)
-        let copy = run_cmd("ditto", [src, dst], .None)?
-        if !copy.0 { fail mud_core.err("BUILD", "failed to stage $bundle: ${copy.2}") }
-    }
+    cmake(args)?
+    let j = if jobs > 0 { jobs } else { 4u64 }
+    cmake(["--build", build_dir.clone(), "--config", "Release", "--parallel", "$j"])?
+    cmake(["--install", build_dir, "--config", "Release", "--prefix", absolute(out_dir)?])?
     out_dir.clone()
 }
 
-pub fn bootstrap_tools(tools_dir: str) -> str needs { std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
-    try { std.sys.Fs.make_dir_all(tools_dir)? } catch {
-        std.sys.IoError { .. } => fail mud_core.err("IO", "failed to create tools dir '$tools_dir'")
-    }
-    let juce_cmake = std.path.join(tools_dir, "JUCE/CMakeLists.txt")
-    if !(std.sys.Fs.exists(juce_cmake) ?? false) {
-        let tgz = std.path.join(tools_dir, "juce.tgz")
-        let url = "https://codeload.github.com/juce-framework/JUCE/tar.gz/$JUCE_REV"
-        let r = run_cmd("curl", ["-fsSL", "--retry", "3", "-o", tgz.clone(), url], .None)?
-        if !r.0 { fail mud_core.err("BOOTSTRAP", "failed to download JUCE:\n${r.2}") }
-        let sha_r = run_cmd("shasum", ["-a", "256", tgz.clone()], .None)?
-        if !sha_r.0 || !sha_r.1.starts_with(JUCE_SHA) {
-            fail mud_core.err("BOOTSTRAP", "SHA-256 mismatch for juce.tgz")
-        }
-        let juce_dest = std.path.join(tools_dir, "JUCE")
-        try { std.sys.Fs.make_dir_all(juce_dest)? } catch {
-            std.sys.IoError { .. } => fail mud_core.err("IO", "failed to create '$juce_dest'")
-        }
-        let ex = run_cmd("tar", ["-xzf", tgz.clone(), "--strip-components=1", "-C", juce_dest], .None)?
-        if !ex.0 { fail mud_core.err("BOOTSTRAP", "failed to extract JUCE:\n${ex.2}") }
-    }
-    let pv_app = std.path.join(tools_dir, "pluginval.app")
-    if !(std.sys.Fs.exists(pv_app) ?? false) {
-        let zip = std.path.join(tools_dir, "pluginval.zip")
-        let r = run_cmd("curl", ["-fsSL", "--retry", "3", "-o", zip.clone(), PLUGINVAL_URL.clone()], .None)?
-        if !r.0 { fail mud_core.err("BOOTSTRAP", "failed to download pluginval:\n${r.2}") }
-        let sha_r = run_cmd("shasum", ["-a", "256", zip.clone()], .None)?
-        if !sha_r.0 || !sha_r.1.starts_with(PLUGINVAL_SHA) {
-            fail mud_core.err("BOOTSTRAP", "SHA-256 mismatch for pluginval.zip")
-        }
-        let ux = run_cmd("ditto", ["-xk", zip.clone(), tools_dir.clone()], .None)?
-        if !ux.0 { fail mud_core.err("BOOTSTRAP", "failed to unzip pluginval:\n${ux.2}") }
-    }
-    tools_dir.clone()
+fn linux_arm() -> bool {
+    std.os.target() is .Linux && std.os.host_cpu() is .Aarch64
 }
 
-pub fn validate_product(c: mud_compiler.Compiled, dist_dir: str) -> str needs { std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
-    let vst3 = std.path.join(dist_dir, "${c.name}.vst3")
+pub fn bootstrap_tools(dir: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
+    let dest = if dir == ".tools" { tools_dir() } else { dir.clone() }
+    cmake(["-DMUD_TOOLS=${absolute(dest)?}", "-DMUD_LINUX_ARM=${if linux_arm() { "ON" } else { "OFF" }}",
+        "-P", std.path.join(host_dir(), "Bootstrap.cmake")])?
+    dest
+}
+
+pub fn validate_product(c: mud_compiler.Compiled, dist_dir: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
+    let vst3 = absolute(std.path.join(dist_dir, "${c.name}.vst3"))?
     if !(std.sys.Fs.exists(vst3) ?? false) {
         fail mud_core.err("VALIDATE", "VST3 bundle not found at '$vst3'. Run `mud build` first.")
     }
-    let pv_bin = ".tools/pluginval.app/Contents/MacOS/pluginval"
-    if std.sys.Fs.exists(pv_bin) ?? false {
-        let r = run_cmd(pv_bin, ["--strictness-level", "5", "--validate", vst3.clone()], .None)?
-        if !r.0 { fail mud_core.err("VALIDATE", "pluginval failed:\n${r.2}\n${r.1}") }
-        return "validated $vst3 with pluginval"
+    let validator = match std.os.target() {
+        .MacOs => "pluginval/pluginval.app/Contents/MacOS/pluginval",
+        .Windows => "pluginval/pluginval.exe",
+        _ => if linux_arm() { "probe/mud-probe" } else { "pluginval/pluginval" },
     }
-    "verified $vst3 exists (install pluginval via `mud bootstrap` for full strictness checks)"
+    let bin = std.path.join(tools_dir(), validator)
+    if !(std.sys.Fs.exists(bin) ?? false) {
+        fail mud_core.err("VALIDATE", "Missing validator at '$bin'. Run `mud bootstrap` first.")
+    }
+    let args: Vec<str> = if linux_arm() {
+        [vst3.clone(), c.name.clone()]
+    } else {
+        ["--strictness-level", "5", "--validate", vst3.clone()]
+    }
+    let r = run_cmd(bin, args)?
+    if !r.0 { fail mud_core.err("VALIDATE", "VST3 validation failed:\n${r.2}\n${r.1}") }
+    "validated $vst3 with ${if linux_arm() { "MUD VST3 probe" } else { "pluginval" }}"
 }
 
 pub fn bundle_web(c: mud_compiler.Compiled, out_path: str) -> str needs { std.sys.Fs } fails { mud_core.MudError } {

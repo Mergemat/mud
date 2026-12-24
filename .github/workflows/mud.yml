@@ -55,6 +55,16 @@ jobs:
             echo MACOSX_DEPLOYMENT_TARGET=15.0 >> "$GITHUB_ENV"
             command -v ninja || brew install ninja
           fi
+      - name: Install Linux desktop dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ninja-build libasound2-dev \
+            libfreetype6-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev \
+            libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libgl1-mesa-dev \
+            libwebkit2gtk-4.1-dev xvfb xauth
+          echo CC=clang >> "$GITHUB_ENV"
+          echo CXX=clang++ >> "$GITHUB_ENV"
       - name: Check and lint
         run: |
           blood check
@@ -80,13 +90,18 @@ jobs:
           ./build/mud bench tests/plugins/Orbit.mud --iterations 2000
       - name: Package and test a clean installation
         env:
-          MUD_TEST_NATIVE: ${{ runner.os == 'macOS' && '1' || '0' }}
+          MUD_TEST_NATIVE: '1'
+          CMAKE_BUILD_PARALLEL_LEVEL: '3'
         run: |
           scripts/package.sh "$TAG"
           scripts/installer.sh "$TAG" "$GITHUB_REPOSITORY"
-          bash site/test_install.sh
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run -a bash site/test_install.sh
+          else
+            bash site/test_install.sh
+          fi
       - uses: actions/upload-artifact@v7
-        if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+        if: github.event_name != 'pull_request'
         with:
           name: kit-${{ matrix.platform }}
           path: |
@@ -100,7 +115,7 @@ jobs:
     name: Build and test · windows-x64
     needs: toolchain
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v7

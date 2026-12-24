@@ -1,47 +1,61 @@
 cmake_minimum_required(VERSION 3.22)
-if(NOT DEFINED MUD_PLUGIN_VERSION)
-    set(MUD_PLUGIN_VERSION "0.1.0")
-endif()
-project(MUDProduct VERSION ${MUD_PLUGIN_VERSION} LANGUAGES C CXX OBJC OBJCXX)
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-    message(FATAL_ERROR "The MUD host currently targets macOS")
-endif()
+project(MUDProduct LANGUAGES C CXX)
+
+set(MUD_GENERATED "${CMAKE_CURRENT_BINARY_DIR}/generated" CACHE PATH "Output from mud portable")
+set(MUD_JUCE "" CACHE PATH "JUCE source tree")
+set(MUD_TOOLS "" CACHE PATH "SDK dependencies from mud bootstrap")
+set(manifest "${MUD_GENERATED}/metadata.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${manifest}")
+file(READ "${manifest}" metadata)
+foreach(key name code vendor kind plugin_version midi midi_output editor_kind shader kernel)
+    string(TOUPPER "${key}" field)
+    string(JSON MUD_${field} GET "${metadata}" ${key})
+endforeach()
 if(NOT MUD_NAME MATCHES "^[a-zA-Z_][a-zA-Z0-9_]*$" OR
    NOT MUD_CODE MATCHES "^[A-Z][a-zA-Z0-9][a-zA-Z0-9][a-zA-Z0-9]$")
     message(FATAL_ERROR "Expected a plugin identifier and four-character code")
 endif()
 
-if(MUD_SHARED)
-    find_package(JUCE CONFIG REQUIRED NO_DEFAULT_PATH)
-else()
+set(formats VST3 Standalone)
+set(browser 1)
+set(webview2 FALSE)
+if(MUD_EDITOR_KIND STREQUAL "native")
+    set(MUD_NATIVE_VIEW TRUE)
+    set(browser 0)
+endif()
+if(APPLE)
+    enable_language(OBJC OBJCXX)
+    list(APPEND formats AU)
+elseif(WIN32)
+    set(webview2 ${browser})
+    set(JUCE_WEBVIEW2_PACKAGE_LOCATION "${MUD_TOOLS}")
+elseif(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR "Unsupported MUD platform: ${CMAKE_SYSTEM_NAME}")
+endif()
+if(MUD_JUCE)
     add_subdirectory("${MUD_JUCE}" juce EXCLUDE_FROM_ALL)
+else()
+    find_package(JUCE CONFIG REQUIRED)
 endif()
-# Vendor controls the display name independently of plugin identity.
-if(NOT DEFINED MUD_VENDOR)
-    set(MUD_VENDOR "MUD")
-endif()
-# Inherit the name so even JUCE option names (e.g. FORMATS) work as brands.
+
 set_property(DIRECTORY PROPERTY JUCE_COMPANY_NAME "${MUD_VENDOR}")
-set(MUD_BROWSER 1)
-if(MUD_NATIVE_VIEW)
-    set(MUD_BROWSER 0)
-endif()
-if(NOT DEFINED MUD_MIDI_OUT)
-    set(MUD_MIDI_OUT FALSE)
-endif()
+set(MUD_MIDI_OUT "${MUD_MIDI_OUTPUT}")
 include(PluginKind.cmake)
 juce_add_plugin(MUDProduct
+    VERSION "${MUD_PLUGIN_VERSION}"
     BUNDLE_ID "audio.mud.fx.${MUD_CODE}"
     PLUGIN_MANUFACTURER_CODE MudA
     PLUGIN_CODE "${MUD_CODE}"
     PRODUCT_NAME "${MUD_NAME}"
     AU_EXPORT_PREFIX "MudA${MUD_CODE}AU"
     AU_SANDBOX_SAFE TRUE
-    FORMATS AU VST3 Standalone ${MUD_EXTRA_FORMATS}
+    FORMATS ${formats} ${MUD_EXTRA_FORMATS}
+    VST3_AUTO_MANIFEST FALSE
     ${MUD_FORMAT}
     NEEDS_MIDI_INPUT ${MUD_MIDI}
-    NEEDS_MIDI_OUTPUT ${MUD_MIDI_OUT}
-    NEEDS_WEB_BROWSER ${MUD_BROWSER}
+    NEEDS_MIDI_OUTPUT ${MUD_MIDI_OUTPUT}
+    NEEDS_WEB_BROWSER ${browser}
+    NEEDS_WEBVIEW2 ${webview2}
     NEEDS_CURL FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
     MICROPHONE_PERMISSION_ENABLED TRUE
@@ -49,67 +63,39 @@ juce_add_plugin(MUDProduct
     COPY_PLUGIN_AFTER_BUILD FALSE)
 mud_add_clap("${MUD_CODE}")
 target_sources(MUDProduct PRIVATE MUDHost.cpp)
-# Match the offline Clang kernel's floating-point contract. Keep NaN checks.
-set_source_files_properties(MUDHost.cpp PROPERTIES COMPILE_OPTIONS
-    "-fno-math-errno;-fno-trapping-math;-ffp-contract=on")
-target_include_directories(MUDProduct PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+target_include_directories(MUDProduct PRIVATE "${MUD_GENERATED}" "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_features(MUDProduct PUBLIC cxx_std_17)
 target_compile_definitions(MUDProduct PUBLIC
-    JUCE_WEB_BROWSER=${MUD_BROWSER} JUCE_USE_CURL=0
-    JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_USE_FLAC=0 JUCE_USE_OGGVORBIS=0)
+    JUCE_WEB_BROWSER=${browser} JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0
+    JUCE_USE_FLAC=0 JUCE_USE_OGGVORBIS=0)
 target_link_libraries(MUDProduct
     PRIVATE juce::juce_audio_utils juce::juce_gui_extra
     PUBLIC juce::juce_recommended_config_flags)
-if(DEFINED MUD_KERNEL_LIB AND EXISTS "${MUD_KERNEL_LIB}")
-    target_link_libraries(MUDProduct PRIVATE "${MUD_KERNEL_LIB}")
+set(kernel "${MUD_GENERATED}/${MUD_KERNEL}")
+if(NOT EXISTS "${kernel}")
+    message(FATAL_ERROR "Missing native DSP library: ${kernel}")
 endif()
-
-if(MUD_NATIVE_VIEW)
-    target_compile_definitions(MUDProduct PRIVATE MUD_NATIVE_VIEW=1)
-    target_link_libraries(MUDProduct PRIVATE "-framework Accelerate")
-    if(MUD_SHADER)
-        set_source_files_properties(MUDHost.cpp PROPERTIES LANGUAGE OBJCXX)
-        set_property(SOURCE MUDHost.cpp APPEND PROPERTY COMPILE_OPTIONS "-fno-objc-arc")
-        target_compile_definitions(MUDProduct PRIVATE MUD_SHADER=1)
-        target_link_libraries(MUDProduct PRIVATE "-framework Metal")
+if(NOT WIN32)
+    if(NOT MUD_KERNEL STREQUAL "libmud_kernel.a")
+        message(FATAL_ERROR "Export the DSP for ${CMAKE_SYSTEM_NAME} with mud portable")
     endif()
+    target_link_libraries(MUDProduct PRIVATE "${kernel}")
+    set_source_files_properties(MUDHost.cpp PROPERTIES COMPILE_OPTIONS
+        "-fno-math-errno;-fno-trapping-math;-ffp-contract=on")
 endif()
-
-# Only the shared-code target can reuse JUCE implementation objects. All
-# format wrappers, their definitions and their linked images stay local.
-if(MUD_CLI AND MUD_SHARED AND CMAKE_GENERATOR STREQUAL "Ninja")
-    foreach(lang C CXX OBJC OBJCXX)
-        if(CMAKE_${lang}_COMPILER_ID STREQUAL "AppleClang")
-            set_property(TARGET MUDProduct PROPERTY ${lang}_COMPILER_LAUNCHER
-                "${MUD_CLI};__compile;${MUD_SHARED};${JUCE_MODULES_DIR}")
-        endif()
-    endforeach()
-endif()
-
-# Preserve exported format entry points and drop unused static module code.
-foreach(wrapper AU VST3 Standalone)
-    target_link_options(MUDProduct_${wrapper} PRIVATE "LINKER:-dead_strip,-dead_strip_dylibs,-x")
-endforeach()
-
-# A host can carry another copy of JUCE. Exporting C++ weak symbols lets
-# the loader merge code that refers to different per-image static data,
-# which can crash an editor as soon as it receives a WebKit message.
-target_link_options(MUDProduct_VST3 PRIVATE
-    "LINKER:-exported_symbol,_GetPluginFactory"
-    "LINKER:-exported_symbol,_bundleEntry"
-    "LINKER:-exported_symbol,_bundleExit")
-target_link_options(MUDProduct_AU PRIVATE "LINKER:-exported_symbol,_MudA${MUD_CODE}AUFactory")
-
-# Explicit opt-in. This reuses the exact product's compiled module and editor.
-add_executable(MUDBridgeQA EXCLUDE_FROM_ALL BridgeQA.mm CallbackProbe.cpp)
-target_include_directories(MUDBridgeQA PRIVATE $<TARGET_PROPERTY:MUDProduct,INCLUDE_DIRECTORIES>)
-target_link_libraries(MUDBridgeQA PRIVATE MUDProduct "-framework WebKit")
-target_compile_definitions(MUDBridgeQA PRIVATE JucePlugin_Build_Standalone=1)
-
+include("platform/${CMAKE_SYSTEM_NAME}.cmake")
 include(Automation.cmake)
 
-if(TARGET MUDProduct_AAX)
-    foreach(entry CanUnloadNow GetClassFactory GetSDKVersion RegisterComponent RegisterPlugin Shutdown Startup)
-        target_link_options(MUDProduct_AAX PRIVATE "LINKER:-exported_symbol,_ACF${entry}")
-    endforeach()
+# The manifest helper loads the finished plugin, including its local dependencies.
+if(NOT CMAKE_CROSSCOMPILING)
+    juce_enable_vst3_manifest_step(MUDProduct)
 endif()
+foreach(format IN LISTS formats)
+    set(target MUDProduct_${format})
+    if(format STREQUAL "Standalone" AND NOT APPLE)
+        install(TARGETS ${target} RUNTIME DESTINATION .)
+    else()
+        set(bundle "$<TARGET_GENEX_EVAL:${target},$<TARGET_PROPERTY:${target},JUCE_PLUGIN_ARTEFACT_FILE>>")
+        install(DIRECTORY "${bundle}" DESTINATION . USE_SOURCE_PERMISSIONS)
+    endif()
+endforeach()

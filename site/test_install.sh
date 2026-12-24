@@ -34,9 +34,15 @@ if sh install.sh; then echo 'Accepted corrupt archive'; exit 1; fi
 test "$(mud --version)" = "$version"
 if [[ ${MUD_TEST_NATIVE:-0} == 1 ]]; then
     mud bootstrap
-    mud build "$root/tests/plugins/Orbit.mud" --out dist -j 4
-    test -x dist/Orbit.component/Contents/MacOS/Orbit
-    test -x dist/Orbit.app/Contents/MacOS/Orbit
-    test -x .tools/pluginval.app/Contents/MacOS/pluginval
-    mud validate "$root/tests/plugins/Orbit.mud" --dist dist
+    mud build "$root/tests/plugins/Orbit.mud" --out "native products" -j 3
+    if [[ $(uname -s) == Darwin ]]; then
+        test -x "native products/Orbit.component/Contents/MacOS/Orbit"
+        test -x "native products/Orbit.app/Contents/MacOS/Orbit"
+    else
+        test -x "native products/Orbit"
+        test -s "native products/Orbit.vst3/Contents/"*-linux/Orbit.so
+    fi
+    mkdir scanned
+    mv "native products/Orbit.vst3" scanned/
+    mud validate "$root/tests/plugins/Orbit.mud" --dist scanned
 fi
