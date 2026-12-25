@@ -1,5 +1,0 @@
-[
-  {"name":"dry path retains the input impulse","signal":"impulse","set":["mix=0"],"expect":{"peak":[0.5,0.5],"faults":[0,0]}},
-  {"name":"stationary tap returns the driven impulse","signal":"impulse","set":["drift=0"],"tap":"echo","expect":{"peak":[0.52408,0.52411],"rms":[0.00249,0.00252]}},
-  {"name":"default performance stays stereo and leaves headroom","signal":"demo","seconds":10,"expect":{"lufs":[-23.38,-23.28],"true_peak_dbtp":[-10.11,-9.98],"correlation":[0.46,0.49],"clipped_samples":[0,0]}}
-]

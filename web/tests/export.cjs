@@ -19,7 +19,7 @@ const cli = (...args) => JSON.parse(execFileSync(process.env.MUD || path.join(ro
 
 function fixture(name, rate, frames, changes, bpm = 0, mono = false) {
   const local = file(name + '.mud');
-  const source = fs.existsSync(local) ? local : path.join(root, 'tests/plugins', name + '.mud');
+  const source = fs.existsSync(local) ? local : path.join(root, 'skills/mud/examples', name + '.mud');
   const wav = file(name + '.wav'), page = file(name + '.html'), schema = file(name);
   // Use the native WAV writer for the input. Make the end asymmetric and
   // over range so missing drain frames and audition clipping are visible.
@@ -83,14 +83,14 @@ async function main() {
     'plugin Broken "Wbro" { param d: Float = 0 in 0..1; process { output = input / d; } }');
   fs.writeFileSync(file('Glass.mud'), 'plugin Glass "Wgss" { spectral 8192 spread { mask = 1; } }');
   const tests = [
-    fixture('BandCut', 44100, 17993, {depth: 17, focus: 1750}),
-    fixture('Ember', 96000, 21317, {drive: 19, bias: -.33, trim: 3}),
-    fixture('Pulse', 48000, 35011, {ratio: .25, mix: .8}, 90),
-    fixture('Trim', 192000, 997, {trim: 6}, 0, true),
+    fixture('spectral_gate', 44100, 17993, {threshold: -25, floor: -17}),
+    fixture('saturator', 96000, 21317, {drive: 19, bias: -.33, trim: 3}),
+    fixture('delay', 48000, 35011, {sync: .5, mix: .8}, 90),
+    fixture('gain', 192000, 997, {trim: 6}, 0, true),
     fixture('Glass', 12345, 197, {}),
     fixture('Broken', 8000, 557, {})
   ];
-  assert.equal(tests[0].delay, 1024);
+  assert.equal(tests[0].delay, 2048);
   assert.ok(tests[1].delay > 0);
   assert.equal(tests[4].delay, 4096);
   for (const t of tests) {

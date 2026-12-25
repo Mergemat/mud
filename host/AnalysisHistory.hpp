@@ -5,8 +5,8 @@
 
 namespace mud::host {
 
-// Up to sixteen spectral barriers and a fixed resampling delay.
-inline constexpr int maxLatencySamples = 16 * 8192 + 79;
+// Up to sixteen spread spectral stages and a fixed resampling delay.
+inline constexpr int maxLatencySamples = 16 * (8192 + 8192 / 4) + 79;
 
 // Consumer-owned in both editor backends. After a gap the first wet samples
 // have no matching input. Omit them, even when Delay isn't a packet multiple.

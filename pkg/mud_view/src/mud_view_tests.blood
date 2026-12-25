@@ -1,29 +1,231 @@
 namespace mud_view
 
-test "translate WGSL shader to WebGPU, Metal MSL 2.3 and SPIR-V" {
-    let src = "fn mud(uv: vec2f) -> vec4f { return vec4f(uv, u.params[0] + u.output[u32(uv.x * 2048.)], 1.); }"
-    let sh = compile_wgsl("ok.wgsl", src, 1u32, 1u32, false)?
-    assert sh.spirv_hex.starts_with("0723020300010000")
-    assert sh.metal.starts_with(MSL_HEADER)
-    assert sh.metal.contains("[[buffer(0)]]")
-    assert sh.metal.contains("float4 mud(")
-    assert sh.web.contains("@fragment fn mudFragment")
+test "compile a layer with a dynamic spectrum read" {
+    provide { std.sys.Host } {
+        let src = "fn mud(uv: vec2f) -> vec4f { return vec4f(uv, u.params[0] + u.output[u32(uv.x * 2048.)], 1.); }"
+        let sh = compile_wgsl("ok.wgsl", src, 1u32, 1u32, false)?
+        assert sh.gpu.contains("\"fft\":true")
+        assert sh.gpu.contains("\"spectra\":2") && sh.gpu.contains("\"discard\":false")
+        assert sh.metal.starts_with(MSL_HEADER)
+        assert sh.metal.contains("[[buffer(0)]]")
+        assert sh.metal.contains("mudFragment")
+        assert sh.wgsl.contains("@fragment fn mudFragment")
+    }
 }
 
-test "translate real Crystal.wgsl and Orbit/Prism views" {
+test "shader reflection preserves discarded pixels and requests only the used analysis" {
     provide { std.sys.Host } {
-        let crystal = std.sys.Fs.read_text("tests/plugins/prism/Crystal.wgsl")?
-        let sh = compile_wgsl("tests/plugins/prism/Crystal.wgsl", crystal, 2u32, 1u32, false)?
-        assert sh.metal.contains("float2x2 rotation(float angle)")
-        assert sh.metal.contains("fragment float4 mudFragment")
-        assert sh.spirv_hex.starts_with("0723020300010000")
+        let sh = compile_wgsl("skip.wgsl", "fn skip(x:f32) { if x < 0.5 { discard; } }\nfn mud(uv:vec2f)->vec4f { skip(uv.x); return vec4f(u.peakHz); }",1u32,1u32,false)?
+        assert sh.gpu.contains("\"spectra\":8") && sh.gpu.contains("\"discard\":true")
+        let both = compile_wgsl("both.wgsl", "fn mud(uv:vec2f)->vec4f { return vec4f(u.input[0]+u.delta[1]); }",1u32,1u32,false)?
+        assert both.gpu.contains("\"spectra\":5")
+    }
+}
 
-        let orbit = mud_compiler.compile_file("tests/plugins/Orbit.mud")?
-        let v = compile_view(orbit)?
-        assert v.width == 760 && v.height == 390
-        assert v.html.contains("Orbit")
-        assert v.dts.contains("drive: number")
-        assert v.html.contains("bridge?.onChange")
-        assert v.html.contains("bridge?.set(input.name, input.valueAsNumber)")
+fn view_fixture(name: str, ids: [str]) -> mud_compiler.Compiled needs { std.sys.Fs } fails { mud_core.MudError } {
+    let src = "plugin Test { code: \"Tgui\", view: \"tests/fixtures/${name}.mudx\" }\n"
+    for id in ids { src = "${src}param $id = 0.5 in 0..1\n" }
+    mud_compiler.compile_str("${src}fn process(x) { x }")?
+}
+
+test "translate a matrix shader and two-axis parameter bindings" {
+    provide { std.sys.Host } {
+        let matrix = std.sys.Fs.read_text("tests/fixtures/Matrix.wgsl")?
+        let sh = compile_wgsl("tests/fixtures/Matrix.wgsl", matrix, 2u32, 1u32, false)?
+        assert sh.metal.contains("float2x2")
+        assert sh.metal.contains("mudFragment")
+
+        let plugin = view_fixture("Bindings",["drive","mix"])?
+        let v = compile_view(plugin)?
+        assert v.width == 320 && v.height == 200
+        let scene = native_scene(v,plugin.params)
+        assert scene.contains("\"bindX\":\"drive\"")
+        assert scene.contains("\"type\":\"XYPad\"")
+        assert scene.contains("\"bindY\":\"mix\"")
+        assert !scene.contains("<script>")
+    }
+}
+
+test "native layer resources, two-stage feedback, texture, and supersampling" {
+    provide { std.sys.Host } {
+        let src = r#"
+            // @binding and @fragment here are ordinary comments.
+            fn color(p:vec2f) -> vec4f { return mudPrevious(p) + mudImage(p); }
+            fn mud (uv:vec2f) -> vec4f {
+                if passInfo.index == 0u { return color(uv); }
+                return mudSource(uv);
+            }
+        "#
+        let compiled = compile_wgsl("feedback.wgsl",src,4u32,2u32,true)?
+        assert compiled.metal.starts_with("// MUD WGSL v1\n// MUD feedback\n")
+        for slot in ["buffer(0)", "buffer(1)", "texture(2)", "texture(3)", "sampler(4)", "texture(5)"] {
+            assert compiled.metal.contains(slot)
+        }
+        assert compiled.spirv_hex.starts_with("0723020300010300")
+        assert compiled.spirv_hex.len() > 1024
+        assert compiled.wgsl.contains("mudPixel(p.xy - b)")
+        for bad in [
+            "// fn mud(uv:vec2f) -> vec4f {}",
+            "fn mud(uv: vec3f) -> vec4f { return vec4f(1.); }",
+            "@fragment fn other() {} fn mud(p: vec2f) -> vec4f { return vec4f(0.); }",
+            "@group(1) @binding(0) var x: texture_2d<f32>; fn mud(p: vec2f) -> vec4f { return vec4f(0.); }",
+        ] {
+            let refused = try { let _ = compile_wgsl("invalid.wgsl",bad,1u32,1u32,false)?; false }
+                catch { mud_core.MudError { .. } => true }
+            assert refused
+        }
+    }
+}
+
+test "native exports select only their platform shader and preserve parameter IDs" {
+    provide { std.sys.Host } {
+        let c = view_fixture("Compute",["drive"])?
+        let mac = compile_for(c,.Metal)?
+        assert mac.shaders.len() == 1 && mac.shaders[0].spirv.is_empty()
+        let scene = native_scene(mac,c.params)
+        assert scene.contains("\"type\":\"Shader\"")
+        assert scene.contains("\"bind\":\"drive\"")
+        assert scene.contains("mudFragment") && !scene.contains("<script>")
+        let vk = compile_for(c,.Vulkan)?
+        assert vk.shaders[0].source.is_empty()
+        assert vk.shaders[0].spirv.starts_with("07230203")
+    }
+}
+
+test "Naga reports WGSL coordinates in the original layer file" {
+    provide { std.sys.Host } {
+        let bad = "fn mud(uv: vec2f) -> vec4f {\n    return missing_color;\n}"
+        let rejected = try {
+            let _ = compile_wgsl("missing.wgsl",bad,1u32,1u32,false)?
+            false
+        } catch {
+            mud_core.MudError {file,line,column,message,..} =>
+                file == "missing.wgsl" && line == 2 && column == 12 && message.contains("missing_color")
+        }
+        assert rejected
+    }
+}
+
+test "Naga selects an entry and specializes constants by explicit id" {
+    provide { std.sys.Host } {
+        let src = r#"
+            @id(12) override lanes: u32;
+            @compute @workgroup_size(lanes) fn chosen() {}
+            @compute @workgroup_size(1) fn other() {}
+        "#
+        let (msl,words,_) = translate("kernel.wgsl",src,.Both,0,"chosen","12=16","")?
+        assert msl.contains("chosen") && !msl.contains("kernel void other")
+        assert msl.contains("max_total_threads_per_threadgroup(16)")
+        assert words.starts_with("0723020300010300")
+        for value in ["","lanes=16","12=16,12=4","12=0","12=nan"] {
+            let rejected = try { let _ = translate("kernel.wgsl",src,.Both,0,"chosen",value,"")?; false }
+                catch { mud_core.MudError { .. } => true }
+            assert rejected
+        }
+    }
+}
+
+test "Naga external textures reserve three Metal planes and parameters" {
+    provide { std.sys.Host } {
+        let src = r#"
+            @group(0) @binding(2) var frame: texture_external;
+            @fragment fn paint() -> @location(0) vec4f {
+                return textureLoad(frame,vec2i(0));
+            }
+        "#
+        let (msl,words,_) = translate("frame.wgsl",src,.Metal,0,"","","")?
+        assert words.is_empty()
+        for slot in ["texture(2)", "texture(3)", "texture(4)", "buffer(2)"] {
+            assert msl.contains(slot)
+        }
+    }
+}
+
+test "MUDX reflects arbitrary binding groups and ordered compute kernels" {
+    provide { std.sys.Host } {
+        let plugin = view_fixture("Compute",["drive"])?
+        let view = compile_view(plugin)?
+        let layer = view.shaders[0]
+        assert layer.images.len() == 2 && layer.passes == 8
+        assert layer.source.contains("kernel void fill")
+        assert layer.source.contains("kernel void scaleBins")
+        assert layer.spirv.starts_with("07230203")
+        assert layer.gpu.contains("\"audio\":false")
+        assert layer.gpu.contains("\"fft\":false")
+        assert layer.gpu.contains("\"threads\":[8,1,1]")
+        assert layer.gpu.contains("\"param\":0")
+        assert layer.gpu.contains("\"sizes\":[32]")
+        assert layer.gpu.contains("\"shared\":[32]")
+        let scene = native_scene(view,plugin.params)
+        assert scene.split("\"type\":\"Slider\"").len() == 2
+        assert scene.contains("\"x\":176") && scene.contains("\"text\":\"Drive\"")
+        let other = compile_wgsl("three.wgsl","fn mud(p: vec2f) -> vec4f { return vec4f(p,0.,1.); }",3u32,13u32,false)?
+        assert other.wgsl.contains("j < 3u")
+    }
+}
+
+test "missing resources, undeclared kernels and invalid MUDX bindings are errors" {
+    provide { std.sys.Host } {
+        let src = "@group(0) @binding(0) var<uniform> gain: f32; fn mud(p: vec2f) -> vec4f { return vec4f(gain); }"
+        for request in [
+            r#"{"args":[]}"#,
+            r#"{"args":[{"kind":"Texture","name":"gain"}]}"#,
+            r#"{"args":[{"kind":"Uniform","name":"gain","value":"params.missing"}]}"#,
+            r#"{"args":[{"kind":"Uniform","name":"gain","value":"0,1"}]}"#,
+            r#"{"args":[{"kind":"Uniform","name":"gain","value":"1"},{"kind":"Compute","name":"missing"}]}"#,
+        ] {
+            let rejected = try {
+                let _ = compile_layer("layer.wgsl",src,1u32,1u32,false,.Both,LayerOptions { request: request.clone() })?
+                false
+            } catch { mud_core.MudError { .. } => true }
+            assert rejected
+        }
+    }
+}
+
+test "native scenes preserve labels and meter nodes without shaders" {
+    provide { std.sys.Host } {
+        let plugin = view_fixture("Bindings",["drive","mix"])?
+        let view = compile_view(plugin)?
+        let scene = native_scene(view,plugin.params)
+        assert view.shaders.is_empty()
+        assert scene.contains("\"type\":\"Readout\"") && scene.contains("\"type\":\"Spectrum\"")
+        assert scene.contains("Stereo monitor") && !scene.contains("<html")
+    }
+}
+
+test "resolve imported and inline events without shipping source in the scene" {
+    provide { std.sys.Host } {
+        let plugin = view_fixture("Callbacks",["mix"])?
+        let view = compile_view(plugin)?
+        let scene = native_scene(view,plugin.params)
+        assert scene.contains("\"type\":\"Button\"")
+        for name in ["onClick","onDraw","onFrame","onPointerDown","onPointerMove","onPointerUp","onDoubleClick","onWheel","onKeyDown"] {
+            assert scene.contains("\"$name\":")
+        }
+        assert scene.contains("\"canvasClock\":true")
+        assert scene.contains("\"canvasFFT\":false")
+        assert view.cpp.contains("#define MUD_CANVAS 1")
+        assert view.cpp.contains("struct CanvasProgram") && view.cpp.contains("c.set(c.param,")
+        assert view.cpp.contains("visible_elapsed=false")
+        assert !scene.contains("CanvasProgram") && !scene.contains("switchView")
+        let plain = view_fixture("Bindings",["drive","mix"])?
+        assert compile_view(plain)?.cpp.is_empty()
+    }
+}
+
+test "a repeated shader reuses code while keeping its placement and specialization" {
+    provide { std.sys.Host } {
+        let cache = LayerCache { images: Map.new(), programs: Map.new() }
+        let tag = Tag { attrs: Map.new(), line: 1 }
+        tag.attrs.insert("src","Matrix.wgsl")
+        let file = "tests/fixtures/Bindings.mudx"
+        let first = shader_layer(tag,file,256,128,.Both,[],mut cache)?
+        tag.attrs.insert("x","256")
+        let next = shader_layer(tag,file,256,128,.Both,[],mut cache)?
+        assert first.source == next.source && first.x != next.x && cache.programs.len() == 1
+        tag.attrs.insert("samples","2")
+        let second = shader_layer(tag,file,256,128,.Both,[],mut cache)?
+        assert second.source != first.source && cache.programs.len() == 2
     }
 }

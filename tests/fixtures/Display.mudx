@@ -1,0 +1,10 @@
+let spectrum = 0;
+
+export function switchView() {
+    spectrum = 1 - spectrum;
+}
+
+export function paint(c: Canvas2D) {
+    c.color(spectrum, .4, 1 - spectrum, 1);
+    c.fillRect(0, 0, c.width, c.height);
+}

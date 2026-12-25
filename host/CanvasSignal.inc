@@ -9,8 +9,10 @@ private:
     String metric;
     Colour ink, track, base, finishColour;
     std::vector<Colour> palette;
-    Image rasterImage;
-    std::unique_ptr<Image::BitmapData> pixels;
+    Image rasterImage, historyImage;
+    std::optional<Image::BitmapData> pixels;
+    std::uint64_t drawnHistory=0, drawnStream=0;
+    double drawnRate=0;
     struct Memory { double value = 0, expiry = 0; bool ready = false; };
     std::vector<Memory> envelopes, holds;
     std::uint64_t segment = 0;
@@ -60,9 +62,15 @@ public:
     double sample(double i) const {
         return frame ? frame->samples[(lane==0 ? 0 : 2) + side][index(i,4096)] : 0.;
     }
-    double history(double x, double hz) const {
+    double lastHz=-1, lastRate=-1;
+    int lastRow=-1;
+    double history(double x, double hz) {
         if (!frame || !(x>=0 && x<AnalysisFrame::columns) || !std::isfinite(hz)) return -144.;
-        return frame->historyHz(int(x), hz);
+        if (lastHz!=hz || lastRate!=frame->rate) {
+            lastHz=hz; lastRate=frame->rate;
+            lastRow=frame->historyRow(hz);
+        }
+        return frame->history(int(x),lastRow);
     }
     // Peak over all in-band bins plus linearly interpolated boundaries.
     // A delta plot selects by magnitude, retaining the sign of a reduction.
@@ -89,6 +97,10 @@ public:
         const double ms = value > cell->value ? attack : release;
         const double weight = !cell->ready || !(ms > 0) ? 1. : -std::expm1(-dt*1000./ms);
         cell->value += (value-cell->value)*weight;
+        if (followSpectrum) {
+            if (std::abs(cell->value-value)*height < .01) cell->value = value;
+            else settling = true;
+        }
         cell->ready = true;
         return cell->value;
     }
@@ -113,9 +125,7 @@ public:
     }
     // A scalar raster is a general drawing primitive. Map its normalized
     // samples through the layer's three-colour palette and composite once.
-    void raster(double w, double h) {
-        pixels.reset();
-        if (!(w>=1 && h>=1 && w*h<=65536)) return;
+    void initPalette() {
         if (palette.empty()) {
             const auto mid = events.hasProperty("endColor") ? finishColour : base.interpolatedWith(ink,.5f);
             for (int i=0;i<256;++i) {
@@ -123,9 +133,42 @@ public:
                 palette.push_back(t<.5f ? base.interpolatedWith(mid,2*t) : mid.interpolatedWith(ink,2*t-1));
             }
         }
+    }
+    void waveformPath() {
+        plotEnvelope(path, AnalysisFrame::size, [this](int i) {
+            return juce::Point<float>(safe(i*width/(AnalysisFrame::size-1)), safe(height*unit(.5-.5*sample(i))));
+        });
+    }
+    void drawHistory() {
+        if (!frame) return;
+        constexpr int w=AnalysisFrame::columns, h=AnalysisFrame::rows;
+        const bool reset=historyImage.isNull() || drawnStream!=frame->streamRevision || drawnRate!=frame->rate;
+        const int n=reset ? w : int(std::min<std::uint64_t>(w,frame->historyRevision-drawnHistory));
+        if (n) {
+            initPalette();
+            if (historyImage.isNull()) historyImage=Image(Image::ARGB,w,h,false,SoftwareImageType());
+            Image::BitmapData dst(historyImage,Image::BitmapData::readWrite);
+            for (int y=0;y<h;++y) {
+                auto* row=dst.getLinePointer(y);
+                if (n<w) std::memmove(row,row+4*n,4*(w-n));
+                const auto sourceRow=frame->historyRow(frequency(1.-double(y)/(h-1)));
+                for (int x=w-n;x<w;++x)
+                    dst.setPixelColour(x,y,palette[size_t(intensity(frame->history(x,sourceRow))*255+.5)]);
+            }
+            drawnStream=frame->streamRevision;
+            drawnHistory=frame->historyRevision;
+            drawnRate=frame->rate;
+        }
+        graphics->setOpacity(style.opacity);
+        graphics->drawImage(historyImage,Rectangle<float>(0,0,float(width),float(height)),RectanglePlacement::stretchToFit);
+    }
+    void raster(double w, double h) {
+        pixels.reset();
+        if (!(w>=1 && h>=1 && w*h<=65536)) return;
+        initPalette();
         if (rasterImage.getWidth()!=int(w) || rasterImage.getHeight()!=int(h))
             rasterImage=Image(Image::ARGB,int(w),int(h),true);
-        pixels=std::make_unique<Image::BitmapData>(rasterImage,Image::BitmapData::writeOnly);
+        pixels.emplace(rasterImage,Image::BitmapData::writeOnly);
         for (int i=0;i<int(h);++i) std::memset(pixels->getLinePointer(i),0,size_t(int(w))*4);
     }
     void pixel(double x, double y, double value) {

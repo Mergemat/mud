@@ -1,7 +1,7 @@
 #pragma once
 
 // Image and Mesh are message-thread layers. The compiler has already
-// decoded, normalized and bounded all geometry. Keep ui/assets.js in sync.
+// decoded, normalized and bounded all geometry.
 namespace mud::host {
 class NativeAsset {
     using Uniforms = std::array<float, 64>;
@@ -144,16 +144,19 @@ private:
             const int top = int(std::clamp(std::min({a.y,b.y,c.y}), 0., double(rows)));
             const int right = int(std::ceil(std::clamp(std::max({a.x,b.x,c.x}), 0., double(cols))));
             const int bottom = int(std::ceil(std::clamp(std::max({a.y,b.y,c.y}), 0., double(rows))));
+            const auto inv=1.0/area;
+            const auto pixel=ink.getPixelARGB();
             for (int y = top; y < bottom; ++y) {
+                auto* row=reinterpret_cast<PixelARGB*>(pixels.getLinePointer(y));
                 for (int x = left; x < right; ++x) {
                     const double px = x+.5-a.x, py = y+.5-a.y;
-                    const double s = (px*v.y-py*v.x)/area, t = (py*u.x-px*u.y)/area;
+                    const double s = (px*v.y-py*v.x)*inv, t = (py*u.x-px*u.y)*inv;
                     if (s < -1.e-9 || t < -1.e-9 || s+t > 1.000000001) continue;
                     const float z = float(a.z + s*u.z + t*v.z);
                     auto& nearest = zBuffer[size_t(y*cols+x)];
                     if (z <= nearest) continue;
                     nearest = z;
-                    pixels.setPixelColour(x, y, ink);
+                    row[x]=pixel;
                 }
             }
         }

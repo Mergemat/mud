@@ -1,9 +1,0 @@
-[
-  {
-    "name": "Dry path stays aligned across live quality changes",
-    "signal": "sine", "freq": 375, "amp": 0.5, "rate": 48000, "seconds": 0.5,
-    "set": ["mix=0"], "at": ["0.12:quality=Eco", "0.26:quality=Ultra"], "align": true,
-    "expect": {"latency_samples": [76,76], "faults": [0,0]},
-    "windows": [{"start": 0.05, "end": 0.45, "bands": [{"hz": [350,400], "gain_db": [-0.01,0.01]}, {"hz": [350,400], "outside_db": [-300,-75]}]}]
-  }
-]

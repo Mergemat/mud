@@ -30,7 +30,7 @@ plugin Name {
     latency: 240,                           // explicit host latency override (samples)
     oversample: 4 | qualityParam,           // fixed 1|2|4|8|16|32 (pow2) or Choice param
     offline_oversample: 8 | bounceParam,    // optional bounce-time override
-    view: "View.mudx",                      // native .mudx or browser .html editor
+    view: "View.mudx",                      // native .mudx editor
     scripts: ["mud:presets"],               // optional editor scripts
 }
 ```
@@ -114,7 +114,9 @@ Precedence (tightest first): postfix `.field`/`.method()` → `- !` → `* / %` 
 ## 8. Execution model, latency & Kernel C ABI
 
 - **Oversampling (`oversample`):** linear-phase polyphase halfband FIR cascades (`32`-tap primary + `8`-tap secondary). Resampling latency: `0` (1×), `64` (2×), `72` (4×), `76` (8×), `78` (16×), `79` (32×) host samples.
-- **Spectral (`@spectral`):** overlap-add STFT using precomputed COLA sqrt-Hann analysis/synthesis windows (`ana * syn = Hann * (2 / overlap)`) and precomputed radix-2 twiddles for exact unity (`0.000 dB`) at mask `1.0`. Latency: `N` host samples (`fft_max`).
+- **Spectral (`@spectral`):** overlap-add STFT using precomputed COLA sqrt-Hann analysis/synthesis windows (`ana * syn = Hann * (2 / overlap)`) and precomputed radix-2 twiddles for exact unity (`0.000 dB`) at mask `1.0`. The kernel packs both real channels into one complex transform. When both channels use the same real gain, the kernel can apply it to the packed spectrum directly. At 1× with a fixed window of at least 1024 samples and a fixed overlap, it starts the first FFT passes before the hop and finishes the last inverse passes as their outputs become due. Each stage reserves its largest live or offline window in host samples. Switching to a shorter window keeps that latency and uses the available delay to split the forward transform, bin processing and inverse transform across the hop.
+- **Scheduling** with `spread: true` reserves an additional quarter of the maximum window so even the longest transform can be split. A 2048-point stage then reports 2560 samples of latency. The stage snapshots controls at the hop boundary. The scheduler works at eighth-hop intervals, pairing steps for four-sample hops. It writes the completed frame at three quarters of a hop so that a later quality change preserves that frame. The default keeps the original latency.
+- **Bounce settings** accept fixed powers of two or independent Choice parameters for `offline_fft`, `offline_overlap` and `offline_oversample`. Omitted settings follow playback. Offline rendering leaves the live parameter values intact.
 - **Fault protection:** non-finite outputs/states are clamped to `0.0` and increment the callback fault counter.
 - **Kernel C ABI (`@export`, zero heap allocations):**
 

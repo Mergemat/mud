@@ -1,10 +1,23 @@
 #pragma once
+#include <optional>
 // Generated handlers run outside the audio callback. A Canvas can reuse
 // editor state or request independent storage for its bound instance.
 namespace mud::host {
 class NativeCanvas final : public juce::Component {
 public:
     Rectangle<float> bounds;
+    bool dirty=false, uniformsChanged=false;
+    bool followSpectrum=false, settling=false;
+    std::uint64_t lastSpectrumFrame=0;
+    std::function<void()> sharedRepaint;
+    bool isLocal() const { return local != nullptr; }
+    bool draws() const { return events.hasProperty("onDraw"); }
+    void invalidate() {
+        if (!dirty && !uniformsChanged) return;
+        if (dirty && local) repaint();
+        if ((uniformsChanged || !local) && sharedRepaint) sharedRepaint();
+        dirty=uniformsChanged=false;
+    }
     double x=0, y=0, down=0, wheel=0, key=0, shift=0, width, height;
 #ifdef MUD_HAS_SAMPLE
     std::shared_ptr<const SampleSlot::Preview> clipView;
@@ -37,6 +50,7 @@ public:
           source(p), actions(a), local(layer["state"].toString() == "local" ? std::make_unique<CanvasProgram>() : nullptr),
           program(local ? *local : handlers), custom(uniforms), events(layer) {
         initSignals(layer);
+        followSpectrum = bool(layer["followSpectrum"]);
 #ifdef MUD_HAS_SAMPLE
         source.samples.snapshot(clipRevision,clipView);
         clipMs=clipView->duration;
@@ -47,7 +61,7 @@ public:
         if (layer.hasProperty("id")) setComponentID(layer["id"].toString());
         setTitle(layer.getProperty("label","Canvas").toString());
         bool interactive = false;
-        for (auto id : {"onPointerDown","onPointerMove","onPointerUp","onDoubleClick","onKeyDown","onWheel"})
+        for (auto id : {"onClick","onPointerDown","onPointerMove","onPointerUp","onDoubleClick","onKeyDown","onWheel"})
             interactive |= layer.hasProperty(id);
         setInterceptsMouseClicks(interactive,false);
         setWantsKeyboardFocus(layer.hasProperty("onKeyDown"));
@@ -63,7 +77,12 @@ public:
     void mouseDown(const MouseEvent& e) override { down=1; pointer(e,"onPointerDown"); }
     void mouseDrag(const MouseEvent& e) override { pointer(e,"onPointerMove"); }
     void mouseMove(const MouseEvent& e) override { pointer(e,"onPointerMove"); }
-    void mouseUp(const MouseEvent& e) override { down=0; pointer(e,"onPointerUp"); finish(); }
+    void mouseUp(const MouseEvent& e) override {
+        const bool clicked = down && events.hasProperty("onClick") && e.mouseWasClicked()
+                             && getLocalBounds().contains(e.getPosition());
+        down=0; pointer(e,"onPointerUp"); finish();
+        if (clicked) run("onClick");
+    }
     void mouseDoubleClick(const MouseEvent& e) override { pointer(e,"onDoubleClick"); }
     void mouseWheelMove(const MouseEvent& e, const MouseWheelDetails& d) override {
         wheel=d.deltaY; pointer(e,"onWheel"); wheel=0;
@@ -79,7 +98,8 @@ public:
     void run(const char* name) {
         const int handler=int(events[name]);
         if (handler) program.run(handler,*this);
-        if (auto* parent=getParentComponent()) parent->repaint();
+        dirty |= bool(events["drawPointer"]);
+        invalidate();
     }
     void tick(double t,double step,const AnalysisFrame* current) {
         time=t; dt=step; frame=current;
@@ -91,8 +111,16 @@ public:
             rate=frame->rate; rms=frame->outputLevels.rms; peak=frame->outputLevels.peak;
             correlation=frame->outputLevels.correlation;
         }
+        const bool newSpectrum = frame && (frame->streamRevision != segment ||
+            frame->endFrame != lastSpectrumFrame || frame->live != bool(live));
         updateSignals();
-        program.run(int(events["onFrame"]),*this);
+        if (!followSpectrum || newSpectrum || settling) {
+            if (frame) lastSpectrumFrame = frame->endFrame;
+            settling = false;
+            program.run(int(events["onFrame"]),*this);
+        }
+        if (bool(events["drawClock"])) repaint();
+        invalidate();
     }
     static size_t index(double value,size_t size) {
         return value>=0 && value<double(size) ? size_t(value) : 0;
@@ -110,7 +138,10 @@ public:
     double normalized(size_t i) const { return i<parameterCount ? source.controls[i]->getValue() : 0.; }
     void uniform(double i, double v) {
         if (i>=0 && i<double(custom.size()) && std::floor(i)==i)
-            custom[size_t(i)] = std::isfinite(v) && std::abs(v)<=std::numeric_limits<float>::max() ? float(v) : 0.f;
+        {
+            const float next=std::isfinite(v) && std::abs(v)<=std::numeric_limits<float>::max() ? float(v) : 0.f;
+            uniformsChanged |= std::exchange(custom[size_t(i)],next)!=next;
+        }
     }
     double read(double i) const {
         return i>=0 && i<double(custom.size()) && std::floor(i)==i ? custom[size_t(i)] : 0.;
@@ -125,6 +156,7 @@ public:
     #include "CanvasSignal.inc"
 
     void render(Graphics& g) {
+        if (!events.hasProperty("onDraw")) return;
         Graphics::ScopedSaveState saved(g);
         g.addTransform(AffineTransform::translation(bounds.getX(),bounds.getY()));
         if (!g.reduceClipRegion(0,0,int(std::ceil(width)),int(std::ceil(height)))) return;
@@ -300,6 +332,7 @@ private:
 
     // Soften the coverage mask before applying the current paint. Downsample
     // large radii for bounded work and preserve the sharp source on glows.
+    Image mask;
     void drawMask(const Path& shape, float radius, juce::Point<float> offset) {
         if (radius<=0) {
             graphics->fillPath(shape, AffineTransform::translation(offset));
@@ -311,7 +344,8 @@ private:
         const auto step=std::max({1.f,radius/2.f,area.getWidth()/1024.f,area.getHeight()/1024.f});
         const int w=std::max(3,int(std::ceil(area.getWidth()/step)));
         const int h=std::max(3,int(std::ceil(area.getHeight()/step)));
-        Image mask(Image::SingleChannel,w,h,true);
+        if (mask.getWidth()!=w || mask.getHeight()!=h) mask=Image(Image::SingleChannel,w,h,true);
+        else mask.clear(mask.getBounds());
         {
             Graphics g(mask);
             g.setColour(Colours::white);

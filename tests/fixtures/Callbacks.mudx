@@ -1,0 +1,34 @@
+import { switchView, paint } from "./Display.mudx";
+
+let elapsed = 0;
+function advance(c: Canvas2D) { elapsed += c.dt; }
+function draw(c: Canvas2D) {
+    c.color(.3, .8, .9, 1);
+    c.fillRect(0, 0, c.width * c.get(c.param), c.height);
+}
+function press(c: Canvas2D) { c.set(c.param, .1); }
+function drag(c: Canvas2D) { if (c.down) { c.set(c.param, c.x / c.width); } }
+function release(c: Canvas2D) { c.set(c.param, .3); }
+const reset = (c: Canvas2D) => { c.set(c.param, .5); };
+function scroll(c: Canvas2D) { c.set(c.param, c.get(c.param) + c.wheel); }
+function key(c: Canvas2D) { if (elapsed > 0 && c.key == 65) { c.set(c.param, .9); } }
+
+function Display({onClick}: {onClick: Handler}) {
+    return <Button id="spectrum" label="Switch view" width={100} height={50} onClick={onClick}>
+        <Canvas width={100} height={50} onDraw={paint} />
+    </Button>;
+}
+
+export default function View() {
+    return <Panel width={320} height={180} background="#18283e">
+        <Display onClick={switchView} />
+        <Canvas x={10} y={140} width={100} height={30} id="mute" label="Mute" bind={params.mix}
+            onClick={(c) => { c.set(c.param, 0); }} />
+        <Canvas id="pad" label="Mix" width={200} height={50} x={110} bind={params.mix}
+            onFrame={advance} onDraw={draw} onPointerDown={press} onPointerMove={drag}
+            onPointerUp={release} onDoubleClick={reset} onWheel={scroll} onKeyDown={key} />
+        <Slider x={10} y={80} width={300} height={50} bind={params.mix}>
+            <Value width={150} height={50} bind={params.mix} />
+        </Slider>
+    </Panel>;
+}

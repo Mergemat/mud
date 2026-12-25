@@ -1,6 +1,6 @@
 namespace mud_compiler
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, Hash)
 pub enum MudType {
     Float,
     Hz,
@@ -71,7 +71,7 @@ pub enum OfflineSpec {
 }
 
 pub enum SettingSpec {
-    Fixed(u64),
+    Fixed { value: u64, offline: OfflineSpec },
     Select { param: NameSpan, offline: OfflineSpec },
 }
 

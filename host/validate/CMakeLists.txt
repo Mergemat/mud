@@ -4,7 +4,7 @@ set(JUCE_MODULES_ONLY ON CACHE BOOL "" FORCE)
 add_subdirectory("${JUCE_DIR}" juce EXCLUDE_FROM_ALL)
 add_executable(mud-probe Probe.cpp)
 target_compile_features(mud-probe PRIVATE cxx_std_17)
-option(MUD_PROBE_EDITOR "Host a packaged editor in a private WebKit surface" OFF)
+option(MUD_PROBE_EDITOR "Host a packaged editor offscreen" OFF)
 target_compile_definitions(mud-probe PRIVATE
     MUD_PROBE_EDITOR=$<BOOL:${MUD_PROBE_EDITOR}>
     JUCE_PLUGINHOST_AU=1 JUCE_PLUGINHOST_VST3=1 JUCE_USE_CURL=0
@@ -13,7 +13,7 @@ target_link_libraries(mud-probe PRIVATE juce::juce_audio_formats)
 if(MUD_PROBE_EDITOR)
     target_sources(mud-probe PRIVATE Editor.mm)
     target_link_libraries(mud-probe PRIVATE
-        juce::juce_audio_processors "-framework WebKit" "-framework CoreAudioKit")
+        juce::juce_audio_processors "-framework CoreAudioKit")
 else()
     target_link_libraries(mud-probe PRIVATE juce::juce_audio_processors_headless)
 endif()

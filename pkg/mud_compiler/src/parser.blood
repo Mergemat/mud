@@ -663,6 +663,14 @@ fn Parser.parse_primary(mut p: Parser) -> Expr fails { mud_core.MudError } {
     fail p.err_hint("PARSE", "expected expression, found ${p.peek_display()}", "expected a number, identifier, `if`, call, or `(`")
 }
 
+fn Parser.quality_number(mut p: Parser) -> u64 fails { mud_core.MudError } {
+    let tok = p.advance()
+    if tok.num_ty != .Float || tok.num_val < 1.0 || tok.num_val > 8192.0 || std.f64.floor(tok.num_val) != tok.num_val {
+        fail p.err_at("QUALITY", "expected a positive integer without a unit", tok.span, "use a power of two")
+    }
+    tok.num_val.to_u64()
+}
+
 // Parse `@spectral(fft: 2048, overlap: 4, offline_fft: ..., offline_overlap: ..., spread: true)`
 fn Parser.parse_spectral_attr(mut p: Parser) -> WindowSpec fails { mud_core.MudError } {
     let _ = p.expect(.At, "'@'")?
@@ -683,16 +691,16 @@ fn Parser.parse_spectral_attr(mut p: Parser) -> WindowSpec fails { mud_core.MudE
         let k = p.expect_ident()?
         let _ = p.expect(.Colon, "':'")?
         if k.text == "fft" {
-            if p.peek_kind() == .Number { fft_fixed = .Some(p.advance().num_val.to_u64()) }
+            if p.peek_kind() == .Number { fft_fixed = .Some(p.quality_number()?) }
             else { fft_param = .Some(p.expect_ident()?) }
         } else if k.text == "offline_fft" {
-            if p.peek_kind() == .Number { off_fft = .Fixed(p.advance().num_val.to_u64()) }
+            if p.peek_kind() == .Number { off_fft = .Fixed(p.quality_number()?) }
             else { off_fft = .Param(p.expect_ident()?) }
         } else if k.text == "overlap" {
-            if p.peek_kind() == .Number { ov_fixed = .Some(p.advance().num_val.to_u64()) }
+            if p.peek_kind() == .Number { ov_fixed = .Some(p.quality_number()?) }
             else { ov_param = .Some(p.expect_ident()?) }
         } else if k.text == "offline_overlap" {
-            if p.peek_kind() == .Number { off_ov = .Fixed(p.advance().num_val.to_u64()) }
+            if p.peek_kind() == .Number { off_ov = .Fixed(p.quality_number()?) }
             else { off_ov = .Param(p.expect_ident()?) }
         } else if k.text == "spread" {
             let lit = p.parse_signed_lit()?
@@ -713,11 +721,11 @@ fn Parser.parse_spectral_attr(mut p: Parser) -> WindowSpec fails { mud_core.MudE
 
     let size_spec: SettingSpec = match fft_param {
         .Some(nm) => .Select { param: nm, offline: off_fft },
-        .None => .Fixed(fft_fixed ?? 2048u64),
+        .None => .Fixed { value: fft_fixed ?? 2048u64, offline: off_fft },
     }
     let ov_spec: SettingSpec = match ov_param {
         .Some(nm) => .Select { param: nm, offline: off_ov },
-        .None => .Fixed(ov_fixed ?? 4u64),
+        .None => .Fixed { value: ov_fixed ?? 4u64, offline: off_ov },
     }
     WindowSpec { size: size_spec, overlap: ov_spec, spread }
 }
@@ -789,10 +797,10 @@ fn Parser.parse_plugin_header(mut p: Parser, mut ast: PluginAst) fails { mud_cor
             let lit = p.parse_signed_lit()?
             ast.declared_latency = .Some(lit.value.to_u64())
         } else if k.text == "oversample" {
-            if p.peek_kind() == .Number { os_fixed = .Some(p.advance().num_val.to_u64()) }
+            if p.peek_kind() == .Number { os_fixed = .Some(p.quality_number()?) }
             else { os_param = .Some(p.expect_ident()?) }
         } else if k.text == "offline_oversample" {
-            if p.peek_kind() == .Number { os_offline = .Fixed(p.advance().num_val.to_u64()) }
+            if p.peek_kind() == .Number { os_offline = .Fixed(p.quality_number()?) }
             else { os_offline = .Param(p.expect_ident()?) }
         } else if k.text == "view" {
             let vt = p.expect(.Str, "view file path")?
@@ -822,7 +830,9 @@ fn Parser.parse_plugin_header(mut p: Parser, mut ast: PluginAst) fails { mud_cor
     if os_param is .Some(op) {
         ast.oversample = .Some(.Select { param: op, offline: os_offline })
     } else if os_fixed is .Some(ofv) {
-        ast.oversample = .Some(.Fixed(ofv))
+        ast.oversample = .Some(.Fixed { value: ofv, offline: os_offline })
+    } else if !(os_offline is .None) {
+        ast.oversample = .Some(.Fixed { value: 1, offline: os_offline })
     }
 }
 

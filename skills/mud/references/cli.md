@@ -39,7 +39,7 @@ Exit codes: `0` success · `1` compile, runtime, audio, or test failure · `2` C
 - `mud test FILE.mud [--suite JSON] [--case NAME]`
   Runs 3 built-in invariants + auto-discovered `<Stem>.test.json`.
 - `mud bench FILE.mud [--rate 48000] [--block 128] [--iterations 5000] [--set K=V]... [--automate] [--matrix]`
-- `mud ui FILE.mud --out FILE.html|.d.ts` · `mud web FILE.mud --out FILE.html`
+- `mud ui FILE.mud --out FILE.json`
 - `mud doctor` · `mud bootstrap [--tools .tools]` · `mud build FILE.mud [--out dist] [-j 6]` · `mud portable FILE.mud --out DIR` · `mud validate FILE.mud --dist dist`
 - `mud guide [TOPIC|list]` · `mud lang [NAME|list]` · `mud describe VERB` · `mud lsp` · `mud serve`
 

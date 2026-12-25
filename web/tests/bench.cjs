@@ -10,7 +10,7 @@ module.exports = function bench({ name, params, dsp, input, engine, bpm }) {
   assert.equal(seconds, 10);
   // Avoid crossing VM contexts or deinterleaving in the timed hot path.
   const Engine = new Function(engine + '\nreturn MUDEngine;')();
-  const bridge = fs.readFileSync(path.join(__dirname, '../../ui/bridge.js'), 'utf8');
+  const bridge = fs.readFileSync(path.join(__dirname, '../bridge.js'), 'utf8');
   const ui = { addEventListener() {}, dispatchEvent() {} };
   new Function('window', 'CustomEvent', bridge.replace('__MUD_SCHEMA__', JSON.stringify({ name, params })))(
     ui, class {});

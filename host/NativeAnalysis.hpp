@@ -1,5 +1,6 @@
 #pragma once
 #include "Scope.hpp"
+#include "ShaderData.hpp"
 #if JUCE_MAC
  #include <Accelerate/Accelerate.h>
 #endif
@@ -29,6 +30,28 @@ struct AnalysisFrame {
     bool live = false, discontinuity = true;
 
     AnalysisFrame() noexcept { clear(); }
+
+    // Each mailbox slot remembers its own waterfall revision. Only copy
+    // columns appended since this particular slot last belonged to the worker.
+    void publishFrom(const AnalysisFrame& src, unsigned plot, bool scroll, bool waveform) noexcept {
+        if (waveform) samples=src.samples;
+        if (plot & shader::Input) input=src.input;
+        if (plot & shader::Output) output=src.output;
+        if (plot & shader::Delta) delta=src.delta;
+        if (scroll) {
+            const auto count = streamRevision == src.streamRevision ?
+                std::min<std::uint64_t>(columns, src.historyRevision-historyRevision) : columns;
+            for (int i=1; i<=int(count); ++i) {
+                const int column=(columns+src.head-i)%columns;
+                waterfall[column]=src.waterfall[column];
+            }
+        }
+        head=src.head;
+        inputLevels=src.inputLevels; outputLevels=src.outputLevels;
+        rate=src.rate; endFrame=src.endFrame; validFrames=src.validFrames;
+        live=src.live; discontinuity=src.discontinuity;
+        historyRevision=src.historyRevision; streamRevision=src.streamRevision;
+    }
 
     float history(int x, int y) const noexcept {
         if (x < 0 || x >= columns || y < 0 || y >= rows) return AnalysisLevels::floorDb;
@@ -217,7 +240,8 @@ public:
         }
     }
 
-    void configure(bool spectrum, bool waterfall) {
+    void configure(unsigned spectrum, bool waterfall, bool waveform = true) {
+        samples = waveform;
         plot = spectrum;
         scroll = waterfall;
         if (plot || scroll) {
@@ -264,23 +288,26 @@ public:
         result.live = true;
         result.endFrame = ring.endFrame;
         result.validFrames = int(std::min<std::uint64_t>(ring.endFrame, ring.size));
-        for (int i = 0; i < 4; ++i) {
+        if (samples) for (int i = 0; i < 4; ++i) {
             const auto& lane = ring.history[i];
             std::rotate_copy(lane.begin(), lane.begin() + ring.head, lane.end(), result.samples[i].begin());
         }
-        const int start = ring.size - result.validFrames;
+        // Until the first wrap, valid frames form a prefix. Afterwards every
+        // slot is valid and the level statistics are independent of order.
         auto measure = [&](int lane, AnalysisFrame::Spectrum& bins) {
-            auto m = analysis::levels(result.samples[lane].data() + start,
-                                      result.samples[lane + 1].data() + start, result.validFrames);
-            if (plot) {
-                if (ring.audible) m.peakHz = fft->measure(result.samples, 0, lane, result.rate, bins);
+            auto m = analysis::levels(ring.history[lane].data(),
+                                      ring.history[lane + 1].data(), result.validFrames);
+            const unsigned needed = lane == 0 ? (shader::Input | shader::Delta)
+                                               : (shader::Output | shader::Delta | shader::PeakHz);
+            if (plot & needed) {
+                if (ring.audible) m.peakHz = fft->measure(ring.history, ring.head, lane, result.rate, bins);
                 else bins.fill(AnalysisLevels::floorDb);
             }
             return m;
         };
         result.inputLevels = measure(0, result.input);
         result.outputLevels = measure(2, result.output);
-        if (plot)
+        if (plot & shader::Delta)
             for (int i = 0; i < result.bins; ++i) result.delta[i] = result.output[i] - result.input[i];
         return true;
     }
@@ -317,7 +344,8 @@ private:
     std::unique_ptr<analysis::Transform> fft;
     std::uint64_t segment = 0, stream = 0;
     double lastPacket = 0, holdMs = 120, phase = 0;
-    bool plot = false, scroll = false;
+    unsigned plot = 0;
+    bool scroll = false, samples = true;
     std::array<int, AnalysisFrame::rows> edges {}, nearest {};
 };
 
@@ -330,11 +358,12 @@ public:
     explicit NativeAnalysis(SpectrumQueue& q) : juce::Thread("MUD analysis"), source(q) {}
     ~NativeAnalysis() override { stop(); }
 
-    void demand(bool wanted, bool visible, bool spectrum = true, bool waterfall = true) {
+    void demand(bool wanted, bool visible, unsigned spectrum = shader::All, bool waterfall = true, bool waveform = true) {
         const bool next = wanted && visible;
-        if (next == requested && spectrum == plot && waterfall == scroll) return;
+        if (next == requested && spectrum == plot && waterfall == scroll && waveform == samples) return;
         stop();
         requested = next;
+        samples = waveform;
         plot = spectrum;
         scroll = waterfall;
         start();
@@ -365,7 +394,7 @@ private:
         if (!requested || paused) return;
         if (!engine) engine = std::make_unique<AnalysisStream<Delay>>();
         if (!frames) frames = std::make_unique<AnalysisFrame[]>(2);
-        engine->configure(plot, scroll);
+        engine->configure(plot, scroll, samples);
         if (frames[current].live) publish(engine->frame());
         source.listen(true);
         if (!startThread(Priority::low)) source.listen(false);
@@ -389,11 +418,13 @@ private:
     }
     void publish(const AnalysisFrame& value) noexcept {
         const int slot = mailbox.exchange(writing, std::memory_order_acq_rel) & 1;
-        frames[slot] = value;
+        frames[slot].publishFrom(value, plot, scroll, samples);
         mailbox.store(slot | pending, std::memory_order_release);
     }
     SpectrumQueue& source;
-    bool requested = false, paused = false, plot = false, scroll = false;
+    bool samples = true;
+    unsigned plot = 0;
+    bool requested = false, paused = false, scroll = false;
     std::unique_ptr<AnalysisStream<Delay>> engine;
     std::unique_ptr<AnalysisFrame[]> frames;
     static constexpr int writing = -1, pending = 2;

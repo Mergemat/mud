@@ -17,19 +17,10 @@ if(NOT MUD_NAME MATCHES "^[a-zA-Z_][a-zA-Z0-9_]*$" OR
 endif()
 
 set(formats VST3 Standalone)
-set(browser 1)
-set(webview2 FALSE)
-if(MUD_EDITOR_KIND STREQUAL "native")
-    set(MUD_NATIVE_VIEW TRUE)
-    set(browser 0)
-endif()
 if(APPLE)
     enable_language(OBJC OBJCXX)
     list(APPEND formats AU)
-elseif(WIN32)
-    set(webview2 ${browser})
-    set(JUCE_WEBVIEW2_PACKAGE_LOCATION "${MUD_TOOLS}")
-elseif(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+elseif(NOT WIN32 AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     message(FATAL_ERROR "Unsupported MUD platform: ${CMAKE_SYSTEM_NAME}")
 endif()
 if(MUD_JUCE)
@@ -53,8 +44,6 @@ juce_add_plugin(MUDProduct
     ${MUD_FORMAT}
     NEEDS_MIDI_INPUT ${MUD_MIDI}
     NEEDS_MIDI_OUTPUT ${MUD_MIDI_OUTPUT}
-    NEEDS_WEB_BROWSER ${browser}
-    NEEDS_WEBVIEW2 ${webview2}
     NEEDS_CURL FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
     MICROPHONE_PERMISSION_ENABLED TRUE
@@ -64,19 +53,25 @@ mud_add_clap("${MUD_CODE}")
 if(MUD_KIND STREQUAL "instrument" OR MUD_KIND STREQUAL "generator")
     target_compile_definitions(MUDProduct PRIVATE MUD_OUTPUT_ONLY=1)
 endif()
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS EditorBridge.js)
-file(READ "EditorBridge.js" script)
-file(CONFIGURE OUTPUT "EditorBridge.hpp"
-    CONTENT [=[static constexpr auto editorBridge = R"JS(@script@)JS";]=] @ONLY)
 target_sources(MUDProduct PRIVATE MUDHost.cpp)
+target_compile_definitions(MUDProduct PRIVATE MUD_NATIVE_VIEW=1)
+juce_add_binary_data(MUDScene NAMESPACE MUDScene HEADER_NAME MUDScene.h
+    SOURCES "${MUD_GENERATED}/editor.json")
+set_target_properties(MUDScene PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(MUDProduct PRIVATE MUDScene)
+if(MUD_SHADER AND NOT APPLE)
+    find_package(Vulkan 1.1 REQUIRED)
+    target_compile_definitions(MUDProduct PRIVATE MUD_SHADER=1 MUD_VULKAN=1)
+    target_link_libraries(MUDProduct PRIVATE Vulkan::Vulkan)
+endif()
 target_include_directories(MUDProduct PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}" "${MUD_GENERATED}" "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_features(MUDProduct PUBLIC cxx_std_17)
 target_compile_definitions(MUDProduct PUBLIC
-    JUCE_WEB_BROWSER=${browser} JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0
+    JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0
     JUCE_USE_FLAC=0 JUCE_USE_OGGVORBIS=0)
 target_link_libraries(MUDProduct
-    PRIVATE juce::juce_audio_utils juce::juce_gui_extra
+    PRIVATE juce::juce_audio_utils
     PUBLIC juce::juce_recommended_config_flags)
 set(kernel "${MUD_GENERATED}/${MUD_KERNEL}")
 if(NOT EXISTS "${kernel}")
@@ -106,3 +101,23 @@ foreach(format IN LISTS formats)
         install(DIRECTORY "${bundle}" DESTINATION . USE_SOURCE_PERMISSIONS)
     endif()
 endforeach()
+
+if(MUD_SHADER_TEST AND MUD_SHADER)
+    add_executable(MUDShaderTest EXCLUDE_FROM_ALL "${MUD_SHADER_TEST}")
+    target_include_directories(MUDShaderTest PRIVATE $<TARGET_PROPERTY:MUDProduct,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(MUDShaderTest PRIVATE MUD_SHADER=1 JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1)
+    target_link_libraries(MUDShaderTest PRIVATE MUDProduct)
+    if(APPLE)
+        set_source_files_properties("${MUD_SHADER_TEST}" PROPERTIES LANGUAGE OBJCXX)
+        target_link_libraries(MUDShaderTest PRIVATE "-framework Metal" "-framework IOSurface" "-framework Accelerate")
+    else()
+        target_link_libraries(MUDShaderTest PRIVATE Vulkan::Vulkan)
+    endif()
+endif()
+
+if(MUD_SAMPLE_TEST)
+    add_executable(MUDSampleTest EXCLUDE_FROM_ALL "${MUD_SAMPLE_TEST}")
+    target_include_directories(MUDSampleTest PRIVATE $<TARGET_PROPERTY:MUDProduct,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(MUDSampleTest PRIVATE JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1)
+    target_link_libraries(MUDSampleTest PRIVATE MUDProduct)
+endif()

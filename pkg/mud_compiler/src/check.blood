@@ -2,7 +2,7 @@ namespace mud_compiler
 
 // Straight-line, unit-checked, call-site-expanded DSP IR ready for kernel codegen.
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, Hash)
 pub enum SlotKind {
     Const,
     SampleRate,
@@ -31,7 +31,7 @@ pub enum SlotKind {
     PeakHz,
 }
 
-@derive(Copy)
+@derive(Copy, Eq, Hash)
 pub struct Val {
     pub ty: MudType
     pub kind: SlotKind
@@ -48,6 +48,7 @@ fn val_slot(ty: MudType, kind: SlotKind, idx: u64) -> Val {
     Val { ty, kind, idx, const_f32: 0.0f32, const_f64: 0.0 }
 }
 
+@derive(Eq, Hash)
 pub enum IrOp {
     Copy(Val),
     Unary { op: str, v: Val },
@@ -84,6 +85,10 @@ pub struct LoweredStage {
     pub fft_param: Option<u64>
     pub overlap_default: u64
     pub overlap_param: Option<u64>
+    pub fft_offline: Option<u64>
+    pub fft_offline_param: Option<u64>
+    pub overlap_offline: Option<u64>
+    pub overlap_offline_param: Option<u64>
     pub spread: bool
     pub output: SpectralOutKind
     pub states: Vec<f32>
@@ -168,56 +173,44 @@ fn resolve_setting(
     max_v: u64,
     code: str,
 ) -> (u64, u64, Option<u64>, Option<u64>, Option<u64>) fails { mud_core.MudError } {
+    let (live, offline) = match spec {
+        .Fixed { value, offline } => (OfflineSpec.Fixed(value), offline.clone()),
+        .Select { param, offline } => (OfflineSpec.Param(param.clone()), offline.clone()),
+    }
+    let a = resolve_quality(live, params, min_v, max_v, code)?
+    let b = resolve_quality(offline, params, min_v, max_v, code)?
+    let maximum = if a.1 > b.1 { a.1 } else { b.1 }
+    (a.0, maximum, a.2, if b.0 > 0 && b.2.is_none() { .Some(b.0) } else { .None }, b.2)
+}
+
+fn resolve_quality(spec: OfflineSpec, params: [Param], lo: u64, hi: u64, code: str)
+    -> (u64, u64, Option<u64>) fails { mud_core.MudError } {
     match spec {
+        .None => (0, 0, .None),
         .Fixed(v) => {
-            if v < min_v || v > max_v || !mud_core.is_power_of_two(v) {
-                fail mud_core.err(code, "setting value $v must be a power of two in $min_v..$max_v")
+            if v < lo || v > hi || !mud_core.is_power_of_two(v) {
+                fail mud_core.err(code, "setting value $v must be a power of two in $lo..$hi")
             }
-            (v, v, .None, .None, .None)
+            (v, v, .None)
         },
-        .Select { param, offline } => {
-            let pidx = match find_param_idx(params, param.text) {
+        .Param(param) => {
+            let idx = match find_param_idx(params, param.text) {
                 .Some(i) => i,
                 .None => fail mud_core.err_at(code, "unknown choice parameter '${param.text}'", param.file, param.span.line, param.span.column),
             }
-            let p = params[pidx]
+            let p = params[idx]
             if p.choices.is_empty() {
                 fail mud_core.err_at(code, "parameter '${param.text}' must be a Choice", param.file, param.span.line, param.span.column)
             }
-            let max_c: u64 = 1
+            let maximum: u64 = 0
             for c in p.choices {
                 let cv = c.value.to_u64()
-                if cv < min_v || cv > max_v || !mud_core.is_power_of_two(cv) {
-                    fail mud_core.err_at(code, "choice '${c.label}'=$cv out of allowed power-of-two range $min_v..$max_v", param.file, param.span.line, param.span.column)
+                if cv.to_f32() != c.value || cv < lo || cv > hi || !mud_core.is_power_of_two(cv) {
+                    fail mud_core.err_at(code, "choice '${c.label}'=$cv out of allowed power-of-two range $lo..$hi", param.file, param.span.line, param.span.column)
                 }
-                if cv > max_c { max_c = cv }
+                if cv > maximum { maximum = cv }
             }
-            let def_v = p.default_val.to_u64()
-            let off_fixed: Option<u64> = .None
-            let off_param: Option<u64> = .None
-            match offline {
-                .None => (),
-                .Fixed(fv) => {
-                    if fv < min_v || fv > max_v || !mud_core.is_power_of_two(fv) {
-                        fail mud_core.err(code, "offline override $fv invalid")
-                    }
-                    if fv > max_c { max_c = fv }
-                    off_fixed = .Some(fv)
-                },
-                .Param(op) => {
-                    let oi = match find_param_idx(params, op.text) {
-                        .Some(idx) => idx,
-                        .None => fail mud_core.err_at(code, "unknown offline parameter '${op.text}'", op.file, op.span.line, op.span.column),
-                    }
-                    let op_p = params[oi]
-                    for c in op_p.choices {
-                        let cv = c.value.to_u64()
-                        if cv > max_c { max_c = cv }
-                    }
-                    off_param = .Some(oi)
-                },
-            }
-            (def_v, max_c, .Some(pidx), off_fixed, off_param)
+            (p.default_val.to_u64(), maximum, .Some(idx))
         },
     }
 }
@@ -235,6 +228,7 @@ struct LowerCtx {
     global_states: Map<str, u64>
     global_objs: Map<str, LocalObj>
     stage_stereo_calls: Map<u64, u64>
+    expressions: Map<IrOp, Val>
     next_temp: u64
     call_depth: u64
     in_spectral: bool
@@ -257,8 +251,26 @@ fn LowerCtx.alloc_temp(mut ctx: LowerCtx, ty: MudType) -> Val {
     val_slot(ty, .Temp, idx)
 }
 
+// Temporary values are immutable within one straight-line stage. Never
+// merge mutable state reads, buffer accesses or operations with effects.
+fn reusable(op: IrOp) -> bool {
+    match op {
+        .Copy(v) | .Unary { v, .. } => v.kind != .State,
+        .Binary { a, b, .. } => a.kind != .State && b.kind != .State,
+        .Math { args, .. } => {
+            for a in args { if a.kind == .State { return false } }
+            true
+        },
+        .BinMag { bin_val, .. } => bin_val.kind != .State,
+        _ => false,
+    }
+}
+
 fn LowerCtx.emit(mut ctx: LowerCtx, mut insts: Vec<IrInst>, ty: MudType, op: IrOp) -> Val {
+    let pure = reusable(op)
+    if pure && ctx.expressions.lookup(op) is .Some(v) && v.ty == ty { return v }
     let dst = ctx.alloc_temp(ty)
+    if pure { ctx.expressions.insert(op.clone(), dst) }
     insts.push(.Def { dst, op: op.clone() })
     dst
 }
@@ -1323,6 +1335,7 @@ pub fn lower_plugin(ast: PluginAst, allow_fs: bool) -> LoweredProgram needs { st
         global_states: Map.new(),
         global_objs: Map.new(),
         stage_stereo_calls: Map.new(),
+        expressions: Map.new(),
         next_temp: 0,
         call_depth: 0,
         in_spectral: false,
@@ -1357,6 +1370,7 @@ pub fn lower_plugin(ast: PluginAst, allow_fs: bool) -> LoweredProgram needs { st
                 let rv = ctx.lower_block(f.body, mut s_locals, mut s_states, mut s_objs, mut s_insts, true)?
                 let out_kind = emit_spectral_return(ctx, rv, mut s_insts, f.name.file, f.name.span)?
                 ctx.in_spectral = false
+                ctx.expressions.clear()
                 let idx = ctx.prog.stages.len()
                 ctx.stage_name_map.insert(f.name.text.clone(), idx)
                 ctx.prog.stages.push(LoweredStage {
@@ -1366,6 +1380,8 @@ pub fn lower_plugin(ast: PluginAst, allow_fs: bool) -> LoweredProgram needs { st
                     fft_param: sres.2,
                     overlap_default: ores.0,
                     overlap_param: ores.2,
+                    fft_offline: sres.3, fft_offline_param: sres.4,
+                    overlap_offline: ores.3, overlap_offline_param: ores.4,
                     spread: win.spread,
                     output: out_kind,
                     states: ctx.spectral_states.clone(),
@@ -1402,6 +1418,8 @@ pub fn lower_plugin(ast: PluginAst, allow_fs: bool) -> LoweredProgram needs { st
             fft_param: sres.2,
             overlap_default: ores.0,
             overlap_param: ores.2,
+            fft_offline: sres.3, fft_offline_param: sres.4,
+            overlap_offline: ores.3, overlap_offline_param: ores.4,
             spread: win.spread,
             output: out_kind,
             states: ctx.spectral_states.clone(),
@@ -1516,6 +1534,10 @@ pub fn check_collection(paths: [str]) needs { std.sys.Fs } fails { mud_core.MudE
     }
 }
 
+fn stage_latency(st: LoweredStage) -> u64 {
+    st.fft_max + if st.spread { st.fft_max / 4 } else { 0u64 }
+}
+
 fn finish_compile(ast: PluginAst, allow_fs: bool) -> Compiled needs { std.sys.Fs } fails { mud_core.MudError } {
     let view = ast.view.clone()
     let scripts = ast.scripts.clone()
@@ -1527,7 +1549,7 @@ fn finish_compile(ast: PluginAst, allow_fs: bool) -> Compiled needs { std.sys.Fs
     let max_fft: u64 = 0
     let stage_infos: Vec<StageInfo> = []
     for st in prog.stages {
-        let slat = st.fft_max
+        let slat = stage_latency(st)
         spec_lat += slat
         if st.fft_default > max_fft { max_fft = st.fft_default }
         let fp: Option<str> = if st.fft_param is .Some(i) { .Some(prog.params[i].id.clone()) } else { .None }
@@ -1643,6 +1665,7 @@ pub fn explain_json(c: Compiled) -> str {
         out.push_u64(s.overlap)
         out.push_str(",\"hop_samples\":")
         out.push_u64(s.hop_samples)
+        out.push_str(if s.spread { ",\"spread\":true" } else { ",\"spread\":false" })
         out.push_str(",\"output\":")
         out.push_str(mud_core.json_escape(okind))
         out.push_str(",\"latency_samples\":")

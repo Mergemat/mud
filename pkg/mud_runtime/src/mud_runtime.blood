@@ -34,7 +34,7 @@ pub fn find_blood_bin() -> str needs { std.sys.Env, std.sys.Fs } {
     "blood"
 }
 
-fn cache_dir() -> str needs { std.sys.Env } {
+pub fn cache_dir() -> str needs { std.sys.Env } {
     if std.sys.Env.var("MUD_CACHE_DIR") is .Some(d) {
         if !d.is_empty() { return d }
     }
@@ -55,6 +55,43 @@ pub struct LoadedEngine {
     pub compile_ms: f64
 }
 
+// A cache directory can be shared with other tools. Only completed MUD
+// products are eligible. Ignore staging files, symlinks and unknown names.
+fn cache_product(name: str, juce: bool) -> bool {
+    if juce {
+        if name.len() != 66 || !name.ends_with(".o") { return false }
+    } else if name.starts_with("libmud_") {
+        if name.len() <= 31 { return false }
+        for i in 7..31u64 { if !std.text.is_ascii_hexdigit(std.text.byte(name,i)) { return false } }
+        let ext = name[31..name.len()]
+        return ext == ".so" || ext == ".dylib" || ext == ".dll"
+    } else {
+        if name.len() <= 64 { return false }
+        if std.text.byte(name,64) != '_' { return false }
+        let suffix = name[64..name.len()]
+        if suffix != "_libmud_kernel.a" && !(suffix.starts_with("_mud_") && suffix.ends_with(".dll")) { return false }
+    }
+    for i in 0..64u64 { if !std.text.is_ascii_hexdigit(std.text.byte(name,i)) { return false } }
+    true
+}
+
+// Scan only on a miss and evict in batches, so most builds need no stats.
+// Failed removals (e.g. an open Windows DLL) are retried on a later miss.
+fn prune_products(dir: str, juce: bool, limit: u64) needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(dir) ?? []
+    if entries.len() < limit { return }
+    let files: Vec<(i64, str)> = []
+    for entry in entries {
+        if entry.kind != .File || !cache_product(entry.name, juce) { continue }
+        let path = std.path.join(dir, entry.name)
+        let info = try { std.sys.Fs.stat(path)? } catch { std.sys.IoError { .. } => continue }
+        if info.kind == .File { files.push((info.modified.ns, path)) }
+    }
+    if files.len() < limit { return }
+    files.sort_by_key { file => file.0 }
+    for i in 0..(files.len() - limit * 3 / 4) { std.sys.Fs.remove(files[i].1) ?? () }
+}
+
 pub fn build_kernel_artifact(
     c: mud_compiler.Compiled,
     emit_kind: str,
@@ -63,27 +100,21 @@ pub fn build_kernel_artifact(
 ) -> f64 needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
     let t0 = std.perf.now_ns()
     let cdir = cache_dir()
-    let work_dir = std.path.join(cdir, "src_${c.kernel_hash[0..16]}")
-    let src_dir = std.path.join(work_dir, "src")
-    try { std.sys.Fs.make_dir_all(src_dir)? } catch {
-        std.sys.IoError { .. } => fail mud_core.err("CACHE", "failed to create kernel cache dir '$src_dir'")
-    }
-    let pkg_path = std.path.join(work_dir, "package.blood")
-    let kern_path = std.path.join(src_dir, "kernel.blood")
-    if !(std.sys.Fs.exists(pkg_path) ?? false) {
-        mud_core.write_text_file(pkg_path, kernel_pkg_manifest())?
-    }
-    if !(std.sys.Fs.exists(kern_path) ?? false) {
-        mud_core.write_text_file(kern_path, c.kernel_blood)?
-    }
     mud_core.ensure_parent_dir(out_path)?
-    let stem = std.path.join(work_dir, "artifact_${emit_kind}_${std.perf.now_ns()}")
-    let dll = std.os.target() is .Windows && emit_kind == "cdylib"
-    let staged = if dll { "${stem}.dll" } else { stem.clone() }
-    defer {
-        std.sys.Fs.remove(staged) ?? ()
-        if dll { std.sys.Fs.remove("${stem}.lib") ?? () }
+    prune_products(std.path.join(cdir, "bin"), false, 256)
+    let seed = std.sys.Fs.temp_seed("kernel")
+    let work_dir = std.os.temp_name(cdir, "kernel", seed.0, seed.1)
+    try { std.sys.Fs.create_dir(work_dir)? } catch {
+        std.sys.IoError { .. } => fail mud_core.err("CACHE", "cannot create kernel workspace '$work_dir'")
     }
+    defer { std.sys.Fs.remove_tree(work_dir) ?? () }
+    let kern_path = std.path.join(work_dir, "src/kernel.blood")
+    mud_core.ensure_parent_dir(kern_path)?
+    mud_core.write_text_file(std.path.join(work_dir, "package.blood"), kernel_pkg_manifest())?
+    mud_core.write_text_file(kern_path, c.kernel_blood)?
+    let dll = std.os.target() is .Windows && emit_kind == "cdylib"
+    let filename = if dll { "artifact.dll" } else { "artifact" }
+    let staged = std.path.join(work_dir, filename)
 
     let blood_bin = find_blood_bin()
     let cmd = std.sys.command(blood_bin)
@@ -95,7 +126,7 @@ pub fn build_kernel_artifact(
     std.sys.arg(mut cmd, "--opt")
     std.sys.arg(mut cmd, opt_level)
     std.sys.arg(mut cmd, "-o")
-    std.sys.arg(mut cmd, staged.clone())
+    std.sys.arg(mut cmd, filename)
 
     let res = try { std.sys.run_bytes(cmd, 1024 * 1024)? } catch {
         std.sys.IoError { .. } => fail mud_core.err("BUILD", "failed to launch '$blood_bin' to compile DSP kernel")
@@ -116,6 +147,12 @@ pub fn build_kernel_artifact(
     dt
 }
 
+pub fn juce_cache() -> str needs { std.sys.Fs, std.sys.Env } {
+    let dir = std.path.join(cache_dir(), "juce")
+    prune_products(dir, true, 256)
+    dir
+}
+
 pub fn load_engine(c: mud_compiler.Compiled) -> LoadedEngine needs { std.sys.Env, std.sys.Fs, std.sys.Process, DlKernel } fails { mud_core.MudError } {
     let cdir = cache_dir()
     let lib_dir = std.path.join(cdir, "bin")
@@ -129,6 +166,7 @@ pub fn load_engine(c: mud_compiler.Compiled) -> LoadedEngine needs { std.sys.Env
     let compile_ms = 0.0
     if !cached {
         let tmp_path = "${lib_path}.tmp.${std.perf.now_ns()}"
+        defer { std.sys.Fs.remove(tmp_path) ?? () }
         compile_ms = build_kernel_artifact(c, "cdylib", tmp_path, "3")?
         try { std.sys.Fs.rename(tmp_path, lib_path)? } catch {
             std.sys.IoError { .. } => {
@@ -198,27 +236,6 @@ pub fn apply_settings(c: mud_compiler.Compiled, set_args: [str]) -> Vec<f32> fai
         }
     }
     vals
-}
-
-pub fn apply_offline_quality(c: mud_compiler.Compiled, mut vals: Vec<f32>) {
-    if c.oversample_param is .Some(pname) {
-        let pidx: Option<u64> = .None
-        for i in 0..c.params.len() {
-            if c.params[i].id == pname { pidx = .Some(i); break }
-        }
-        if pidx is .Some(idx) {
-            if c.oversample_offline is .Some(fv) {
-                vals[idx] = fv.to_f32()
-            } else if c.oversample_offline_param is .Some(src_name) {
-                for j in 0..c.params.len() {
-                    if c.params[j].id == src_name {
-                        vals[idx] = vals[j]
-                        break
-                    }
-                }
-            }
-        }
-    }
 }
 
 @derive(Copy, Eq)
@@ -343,7 +360,6 @@ pub fn render_with_engine(
 ) -> RenderResult needs { DlKernel } fails { mud_core.MudError } {
     let block = if opts.block < 1 { 128u64 } else { opts.block }
     let params = apply_settings(c, opts.set)?
-    if opts.offline { apply_offline_quality(c, mut params) }
     let events = parse_events(c, opts.at, input.rate)?
 
     let tap_idx: i32 = -1i32
@@ -368,6 +384,7 @@ pub fn render_with_engine(
     for _ in 0..st_len { state.push(0.0) }
 
     DlKernel.reset(eng.handle, mut state, rate_f)
+    if opts.offline { state[12u64] = 1.0 }
     if opts.bpm is .Some(b) {
         DlKernel.set_tempo(eng.handle, mut state, b, 1i32)
     }
@@ -392,10 +409,6 @@ pub fn render_with_engine(
         for _ in 0..total_frames { tap_l.push(0.0f32); tap_r.push(0.0f32) }
     }
 
-    let blk_l: Vec<f32> = Vec.with_capacity(block)
-    let blk_r: Vec<f32> = Vec.with_capacity(block)
-    let blk_tl: Vec<f32> = Vec.with_capacity(block)
-    let blk_tr: Vec<f32> = Vec.with_capacity(block)
     let blk_sl: Vec<f32> = Vec.with_capacity(block)
     let blk_sr: Vec<f32> = Vec.with_capacity(block)
 
@@ -422,33 +435,18 @@ pub fn render_with_engine(
         if ev_i < events.len() && events[ev_i].frame < end {
             end = events[ev_i].frame
         }
-        let n = end - pos
-        blk_l.clear()
-        blk_r.clear()
-        blk_tl.clear()
-        blk_tr.clear()
         blk_sl.clear()
         blk_sr.clear()
-        for k in 0..n {
-            blk_l.push(out_l[pos + k])
-            blk_r.push(out_r[pos + k])
-            if tap_idx >= 0i32 { blk_tl.push(0.0f32); blk_tr.push(0.0f32) }
-            if side is .Some(sa) {
-                let si = pos + k
+        if side is .Some(sa) {
+            for si in pos..end {
                 blk_sl.push(if si < sa.left.len() { sa.left[si] } else { 0.0f32 })
                 blk_sr.push(if si < sa.right.len() { sa.right[si] } else { 0.0f32 })
             }
         }
-        let fdelta: u64 = DlKernel.process(eng.handle, mut state, mut blk_l, mut blk_r, params, mut blk_tl, mut blk_tr, tap_idx, blk_sl, blk_sr)
-        faults += fdelta
-        for k in 0..n {
-            out_l[pos + k] = blk_l[k]
-            out_r[pos + k] = blk_r[k]
-            if tap_idx >= 0i32 {
-                tap_l[pos + k] = blk_tl[k]
-                tap_r[pos + k] = blk_tr[k]
-            }
-        }
+        let start_tap = if tap_idx >= 0i32 { pos } else { 0u64 }
+        let end_tap = if tap_idx >= 0i32 { end } else { 0u64 }
+        faults += DlKernel.process(eng.handle, mut state, mut out_l[pos..end], mut out_r[pos..end],
+            params, mut tap_l[start_tap..end_tap], mut tap_r[start_tap..end_tap], tap_idx, blk_sl, blk_sr)
         pos = end
     }
 

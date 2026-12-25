@@ -3,10 +3,6 @@ if(NOT MUD_KERNEL STREQUAL "mud_${MUD_NAME}_${MUD_CODE}.dll")
 endif()
 target_compile_options(MUDProduct PRIVATE /utf-8 /bigobj)
 target_compile_definitions(MUDProduct PRIVATE MUD_KERNEL_DLL="${MUD_KERNEL}")
-if(webview2)
-    target_compile_definitions(MUDProduct PUBLIC JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1)
-endif()
-
 # A DSP-only edit can leave all C++ inputs unchanged. Stage the DLL even
 # on incremental builds that skip the linker and its POST_BUILD commands.
 foreach(format IN LISTS formats)

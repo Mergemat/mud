@@ -542,18 +542,22 @@ pub enum MudCmd {
         @cli.Command(long: "matrix", help: "Run full 44.1/48/96/192 kHz x 16/32/64/128 matrix")
         matrix: bool,
     },
-    /// Compile .mudx view & WGSL shaders to HTML or TypeScript .d.ts
+    /// Compile a standalone WGSL module to native Metal or Vulkan SPIR-V
+    Shader {
+        @cli.Command(positional: true, help: "WGSL module with entry points")
+        file: str,
+        @cli.Command(long: "entry", help: "Specialize a single entry point", default: "")
+        entry: str,
+        @cli.Command(long: "constants", help: "Comma-separated override name=value or id=value pairs", default: "")
+        constants: str,
+        @cli.Command(long: "out", help: "Output .metal or .spv path", default: "out/shader.metal")
+        out: str,
+    },
+    /// Compile .mudx to a native .json scene
     Ui {
         @cli.Command(positional: true, help: "Plugin .mud file")
         file: str,
-        @cli.Command(long: "out", help: "Output .html or .d.ts path", default: "out/editor.html")
-        out: str,
-    },
-    /// Bundle standalone browser preview HTML
-    Web {
-        @cli.Command(positional: true, help: "Plugin .mud file")
-        file: str,
-        @cli.Command(long: "out", help: "Output HTML path", default: "out/play.html")
+        @cli.Command(long: "out", help: "Native editor scene", default: "out/editor.json")
         out: str,
     },
     /// Build VST3 and standalone, plus AU on macOS
@@ -675,7 +679,7 @@ pub fn all_verbs() -> Vec<str> {
     [
         "init", "new", "check", "explain", "inspect", "symbols",
         "render", "analyze", "test", "bench",
-        "ui", "web", "build", "portable", "validate",
+        "ui", "shader", "build", "portable", "validate",
         "bootstrap", "doctor", "guide", "lang", "describe",
         "lsp", "serve",
     ]

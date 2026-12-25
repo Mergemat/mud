@@ -3,7 +3,7 @@ namespace mud_compiler
 // Single source of truth for MUD built-in DSP functions, objects, and diagnostic hints.
 // Shared by the compiler checker, `mud lang`, and `mud-lsp`.
 
-@derive(Copy)
+@derive(Copy, Eq, Hash)
 pub enum MathOp {
     Gain,
     Db,
@@ -43,49 +43,51 @@ pub struct BuiltinSpec {
 }
 
 pub fn all_builtins() -> Vec<BuiltinSpec> {
-    [
-        BuiltinSpec { name: "gain", math: .Some(.Gain), sig: "gain(x: dB | Float) -> Float", arity: 1, context: "both", summary: "dB to linear amplitude: 10^(x/20)" },
-        BuiltinSpec { name: "db", math: .Some(.Db), sig: "db(x: Float) -> dB", arity: 1, context: "both", summary: "linear amplitude to dBFS: 20*log10(|x|), floored at -300dB" },
-        BuiltinSpec { name: "select", math: .Some(.Select), sig: "select(cond: Bool, a: T, b: T) -> T", arity: 3, context: "both", summary: "branchless conditional (equivalent to `if cond { a } else { b }`)" },
-        BuiltinSpec { name: "lerp", math: .Some(.Lerp), sig: "lerp(a: T, b: T, t: Float) -> T", arity: 3, context: "both", summary: "linear blend a + (b - a) * t" },
-        BuiltinSpec { name: "clamp", math: .Some(.Clamp), sig: "clamp(x: T, lo: T, hi: T) -> T", arity: 3, context: "both", summary: "clamp x into [lo, hi]" },
-        BuiltinSpec { name: "smoothstep", math: .Some(.Smoothstep), sig: "smoothstep(e0: Float, e1: Float, x: Float) -> Float", arity: 3, context: "both", summary: "cubic Hermite ramp in [0, 1]" },
-        BuiltinSpec { name: "min", math: .Some(.Min), sig: "min(a: T, b: T) -> T", arity: 2, context: "both", summary: "minimum of two same-unit values" },
-        BuiltinSpec { name: "max", math: .Some(.Max), sig: "max(a: T, b: T) -> T", arity: 2, context: "both", summary: "maximum of two same-unit values" },
-        BuiltinSpec { name: "abs", math: .Some(.Abs), sig: "abs(x: T) -> T", arity: 1, context: "both", summary: "absolute value (preserves unit)" },
-        BuiltinSpec { name: "sqrt", math: .Some(.Sqrt), sig: "sqrt(x: Float) -> Float", arity: 1, context: "both", summary: "square root (clamps x >= 0)" },
-        BuiltinSpec { name: "sin", math: .Some(.Sin), sig: "sin(rad: Float) -> Float", arity: 1, context: "both", summary: "sine (radians)" },
-        BuiltinSpec { name: "cos", math: .Some(.Cos), sig: "cos(rad: Float) -> Float", arity: 1, context: "both", summary: "cosine (radians)" },
-        BuiltinSpec { name: "tan", math: .Some(.Tan), sig: "tan(rad: Float) -> Float", arity: 1, context: "both", summary: "tangent (radians)" },
-        BuiltinSpec { name: "tanh", math: .Some(.Tanh), sig: "tanh(x: Float) -> Float", arity: 1, context: "both", summary: "hyperbolic tangent soft clipper" },
-        BuiltinSpec { name: "atan", math: .Some(.Atan), sig: "atan(x: Float) -> Float", arity: 1, context: "both", summary: "arctangent (radians)" },
-        BuiltinSpec { name: "atan2", math: .Some(.Atan2), sig: "atan2(y: Float, x: Float) -> Float", arity: 2, context: "both", summary: "two-argument arctangent (radians)" },
-        BuiltinSpec { name: "exp", math: .Some(.Exp), sig: "exp(x: Float) -> Float", arity: 1, context: "both", summary: "natural exponential e^x" },
-        BuiltinSpec { name: "log", math: .Some(.Log), sig: "log(x: Float) -> Float", arity: 1, context: "both", summary: "natural logarithm ln(max(1e-30, x))" },
-        BuiltinSpec { name: "log2", math: .Some(.Log2), sig: "log2(x: Float) -> Float", arity: 1, context: "both", summary: "base-2 logarithm (clamped >= 1e-30)" },
-        BuiltinSpec { name: "log10", math: .Some(.Log10), sig: "log10(x: Float) -> Float", arity: 1, context: "both", summary: "base-10 logarithm (clamped >= 1e-30)" },
-        BuiltinSpec { name: "pow", math: .Some(.Pow), sig: "pow(a: Float, b: Float) -> Float", arity: 2, context: "both", summary: "power a^b (prefer gain(dB) for 10^(x/20))" },
-        BuiltinSpec { name: "floor", math: .Some(.Floor), sig: "floor(x: Float) -> Float", arity: 1, context: "both", summary: "round down to integer" },
-        BuiltinSpec { name: "ceil", math: .Some(.Ceil), sig: "ceil(x: Float) -> Float", arity: 1, context: "both", summary: "round up to integer" },
-        BuiltinSpec { name: "round", math: .Some(.Round), sig: "round(x: Float) -> Float", arity: 1, context: "both", summary: "round to nearest integer" },
-        BuiltinSpec { name: "sign", math: .Some(.Sign), sig: "sign(x: Float) -> Float", arity: 1, context: "both", summary: "-1, 0, or 1" },
-        BuiltinSpec { name: "fract", math: .Some(.Fract), sig: "fract(x: Float) -> Float", arity: 1, context: "both", summary: "fractional part x - floor(x) in [0, 1)" },
-        BuiltinSpec { name: "wrap", math: .Some(.Fract), sig: "wrap(x: Float) -> Float", arity: 1, context: "both", summary: "wrap into [0, 1) (alias of fract)" },
-        BuiltinSpec { name: "tap", sig: "tap(\"name\", x: T) -> T  (or x |> tap(\"name\"))", arity: 2, context: "sample", summary: "record observation/meter tap and pass value through" },
-        BuiltinSpec { name: "bell", sig: "bell(gain_db: dB) -> Bell", arity: 1, context: "spectral", summary: "return dB spectral gain bell (-48..+12 dB) from @spectral fn" },
-        BuiltinSpec { name: "complex", sig: "complex(re: Float, im: Float) -> Complex", arity: 2, context: "spectral", summary: "return raw complex FFT bin (re, im) from @spectral fn" },
-        BuiltinSpec { name: "delay", sig: "state line = delay(1s)  ->  line.at(ms), line.push(x)", arity: 1, context: "state", summary: "circular delay line with linear interpolation" },
-        BuiltinSpec { name: "phasor", sig: "state osc = phasor()  ->  osc.step(freq: Hz)", arity: 0, context: "state", summary: "[0, 1) phase accumulator advancing at freq Hz" },
-        BuiltinSpec { name: "model", sig: "state net = model(\"weights.json\")  ->  net.run(x, ...)", arity: 1, context: "state", summary: "neural network (Linear/GRU/LSTM/activations) from JSON" },
-        BuiltinSpec { name: "impulse", sig: "state ir = impulse(\"hall.wav\")  ->  ir.run(x)", arity: 1, context: "state", summary: "partitioned stereo convolution impulse response from WAV" },
-    ]
+    let result: Vec<BuiltinSpec> = []
+    for name in ["gain", "db", "select", "lerp", "clamp", "smoothstep", "min", "max", "abs", "sqrt", "sin", "cos", "tan", "tanh", "atan", "atan2", "exp", "log", "log2", "log10", "pow", "floor", "ceil", "round", "sign", "fract", "wrap", "tap", "bell", "complex", "delay", "phasor", "model", "impulse"] {
+        if lookup_builtin(name) is .Some(spec) { result.push(spec) }
+    }
+    result
 }
 
 pub fn lookup_builtin(name: str) -> Option<BuiltinSpec> {
-    for b in all_builtins() {
-        if b.name == name { return .Some(b.clone()) }
+    match name {
+        "gain" => .Some(BuiltinSpec { name: "gain", math: .Some(.Gain), sig: "gain(x: dB | Float) -> Float", arity: 1, context: "both", summary: "dB to linear amplitude: 10^(x/20)" }),
+        "db" => .Some(BuiltinSpec { name: "db", math: .Some(.Db), sig: "db(x: Float) -> dB", arity: 1, context: "both", summary: "linear amplitude to dBFS: 20*log10(|x|), floored at -300dB" }),
+        "select" => .Some(BuiltinSpec { name: "select", math: .Some(.Select), sig: "select(cond: Bool, a: T, b: T) -> T", arity: 3, context: "both", summary: "branchless conditional (equivalent to `if cond { a } else { b }`)" }),
+        "lerp" => .Some(BuiltinSpec { name: "lerp", math: .Some(.Lerp), sig: "lerp(a: T, b: T, t: Float) -> T", arity: 3, context: "both", summary: "linear blend a + (b - a) * t" }),
+        "clamp" => .Some(BuiltinSpec { name: "clamp", math: .Some(.Clamp), sig: "clamp(x: T, lo: T, hi: T) -> T", arity: 3, context: "both", summary: "clamp x into [lo, hi]" }),
+        "smoothstep" => .Some(BuiltinSpec { name: "smoothstep", math: .Some(.Smoothstep), sig: "smoothstep(e0: Float, e1: Float, x: Float) -> Float", arity: 3, context: "both", summary: "cubic Hermite ramp in [0, 1]" }),
+        "min" => .Some(BuiltinSpec { name: "min", math: .Some(.Min), sig: "min(a: T, b: T) -> T", arity: 2, context: "both", summary: "minimum of two same-unit values" }),
+        "max" => .Some(BuiltinSpec { name: "max", math: .Some(.Max), sig: "max(a: T, b: T) -> T", arity: 2, context: "both", summary: "maximum of two same-unit values" }),
+        "abs" => .Some(BuiltinSpec { name: "abs", math: .Some(.Abs), sig: "abs(x: T) -> T", arity: 1, context: "both", summary: "absolute value (preserves unit)" }),
+        "sqrt" => .Some(BuiltinSpec { name: "sqrt", math: .Some(.Sqrt), sig: "sqrt(x: Float) -> Float", arity: 1, context: "both", summary: "square root (clamps x >= 0)" }),
+        "sin" => .Some(BuiltinSpec { name: "sin", math: .Some(.Sin), sig: "sin(rad: Float) -> Float", arity: 1, context: "both", summary: "sine (radians)" }),
+        "cos" => .Some(BuiltinSpec { name: "cos", math: .Some(.Cos), sig: "cos(rad: Float) -> Float", arity: 1, context: "both", summary: "cosine (radians)" }),
+        "tan" => .Some(BuiltinSpec { name: "tan", math: .Some(.Tan), sig: "tan(rad: Float) -> Float", arity: 1, context: "both", summary: "tangent (radians)" }),
+        "tanh" => .Some(BuiltinSpec { name: "tanh", math: .Some(.Tanh), sig: "tanh(x: Float) -> Float", arity: 1, context: "both", summary: "hyperbolic tangent soft clipper" }),
+        "atan" => .Some(BuiltinSpec { name: "atan", math: .Some(.Atan), sig: "atan(x: Float) -> Float", arity: 1, context: "both", summary: "arctangent (radians)" }),
+        "atan2" => .Some(BuiltinSpec { name: "atan2", math: .Some(.Atan2), sig: "atan2(y: Float, x: Float) -> Float", arity: 2, context: "both", summary: "two-argument arctangent (radians)" }),
+        "exp" => .Some(BuiltinSpec { name: "exp", math: .Some(.Exp), sig: "exp(x: Float) -> Float", arity: 1, context: "both", summary: "natural exponential e^x" }),
+        "log" => .Some(BuiltinSpec { name: "log", math: .Some(.Log), sig: "log(x: Float) -> Float", arity: 1, context: "both", summary: "natural logarithm ln(max(1e-30, x))" }),
+        "log2" => .Some(BuiltinSpec { name: "log2", math: .Some(.Log2), sig: "log2(x: Float) -> Float", arity: 1, context: "both", summary: "base-2 logarithm (clamped >= 1e-30)" }),
+        "log10" => .Some(BuiltinSpec { name: "log10", math: .Some(.Log10), sig: "log10(x: Float) -> Float", arity: 1, context: "both", summary: "base-10 logarithm (clamped >= 1e-30)" }),
+        "pow" => .Some(BuiltinSpec { name: "pow", math: .Some(.Pow), sig: "pow(a: Float, b: Float) -> Float", arity: 2, context: "both", summary: "power a^b (prefer gain(dB) for 10^(x/20))" }),
+        "floor" => .Some(BuiltinSpec { name: "floor", math: .Some(.Floor), sig: "floor(x: Float) -> Float", arity: 1, context: "both", summary: "round down to integer" }),
+        "ceil" => .Some(BuiltinSpec { name: "ceil", math: .Some(.Ceil), sig: "ceil(x: Float) -> Float", arity: 1, context: "both", summary: "round up to integer" }),
+        "round" => .Some(BuiltinSpec { name: "round", math: .Some(.Round), sig: "round(x: Float) -> Float", arity: 1, context: "both", summary: "round to nearest integer" }),
+        "sign" => .Some(BuiltinSpec { name: "sign", math: .Some(.Sign), sig: "sign(x: Float) -> Float", arity: 1, context: "both", summary: "-1, 0, or 1" }),
+        "fract" => .Some(BuiltinSpec { name: "fract", math: .Some(.Fract), sig: "fract(x: Float) -> Float", arity: 1, context: "both", summary: "fractional part x - floor(x) in [0, 1)" }),
+        "wrap" => .Some(BuiltinSpec { name: "wrap", math: .Some(.Fract), sig: "wrap(x: Float) -> Float", arity: 1, context: "both", summary: "wrap into [0, 1) (alias of fract)" }),
+        "tap" => .Some(BuiltinSpec { name: "tap", sig: "tap(\"name\", x: T) -> T  (or x |> tap(\"name\"))", arity: 2, context: "sample", summary: "record observation/meter tap and pass value through" }),
+        "bell" => .Some(BuiltinSpec { name: "bell", sig: "bell(gain_db: dB) -> Bell", arity: 1, context: "spectral", summary: "return dB spectral gain bell (-48..+12 dB) from @spectral fn" }),
+        "complex" => .Some(BuiltinSpec { name: "complex", sig: "complex(re: Float, im: Float) -> Complex", arity: 2, context: "spectral", summary: "return raw complex FFT bin (re, im) from @spectral fn" }),
+        "delay" => .Some(BuiltinSpec { name: "delay", sig: "state line = delay(1s)  ->  line.at(ms), line.push(x)", arity: 1, context: "state", summary: "circular delay line with linear interpolation" }),
+        "phasor" => .Some(BuiltinSpec { name: "phasor", sig: "state osc = phasor()  ->  osc.step(freq: Hz)", arity: 0, context: "state", summary: "[0, 1) phase accumulator advancing at freq Hz" }),
+        "model" => .Some(BuiltinSpec { name: "model", sig: "state net = model(\"weights.json\")  ->  net.run(x, ...)", arity: 1, context: "state", summary: "neural network (Linear/GRU/LSTM/activations) from JSON" }),
+        "impulse" => .Some(BuiltinSpec { name: "impulse", sig: "state ir = impulse(\"hall.wav\")  ->  ir.run(x)", arity: 1, context: "state", summary: "partitioned stereo convolution impulse response from WAV" }),
+        _ => .None,
     }
-    .None
 }
 
 pub fn is_math_builtin(name: str) -> bool {

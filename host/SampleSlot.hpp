@@ -1,5 +1,6 @@
 #pragma once
 #include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_events/juce_events.h>
 #include "SampleStream.hpp"
 
 namespace mud::host {
@@ -42,9 +43,12 @@ private:
         std::unique_ptr<SampleStream> stream;
     };
     std::unique_ptr<Clip> owned;
-    std::vector<std::unique_ptr<Clip>> retired;
     std::atomic<const Clip*> active{};
     std::atomic<unsigned> readers{};
+    static constexpr unsigned waiting = 1u << 31;
+    SampleSignal drained;
+    juce::WaitableEvent restored{true};
+    std::atomic<bool> restoring{};
     static_assert(decltype(active)::is_always_lock_free && decltype(readers)::is_always_lock_free);
     mutable juce::CriticalSection lock;
     String path, label;
@@ -98,21 +102,33 @@ private:
         std::unique_ptr<Clip> next;
         try { if (file.isNotEmpty()) next = decode(file); }
         catch (const std::exception&) {}
-        const juce::ScopedLock l(lock);
-        if (id != revision) return;
-        const auto name = file.fromLastOccurrenceOf(juce::File::getSeparatorString(),false,false);
-        if (!next && file.isNotEmpty() && !restore) {
-            label = "Load failed" + (path.isEmpty() ? String{} : " - keeping " + juce::File(path).getFileName());
-            return;
+        std::unique_ptr<Clip> previous;
+        {
+            const juce::ScopedLock l(lock);
+            if (id != revision) return;
+            const auto name = file.fromLastOccurrenceOf(juce::File::getSeparatorString(),false,false);
+            if (!next && file.isNotEmpty() && !restore && !restoring.load()) {
+                label = "Load failed" + (path.isEmpty() ? String{} : " - keeping " + juce::File(path).getFileName());
+                return;
+            }
+            path = file;
+            label = next || file.isEmpty() ? name : "Missing: " + name;
+            previous = std::move(owned);
+            owned = std::move(next);
+            active.store(owned.get());
+            ++published;
+            if (restoring.exchange(false)) restored.signal();
         }
-        path = file;
-        label = next || file.isEmpty() ? name : "Missing: " + name;
-        if (owned) retired.push_back(std::move(owned));
-        owned = std::move(next);
-        ++published;
-        // Sequential consistency pairs publication and the reader count.
-        active.store(owned.get());
-        if (readers.load() == 0) retired.clear();
+        // The single loader owns the retired clip until the last reader
+        // leaves. Never join a decoder on the audio thread or under lock.
+        if (!previous) return;
+        auto count = readers.load();
+        while (count) {
+            if (readers.compare_exchange_weak(count, count | waiting)) {
+                drained.wait();
+                break;
+            }
+        }
     }
     std::atomic<unsigned> published{1};
 public:
@@ -137,12 +153,23 @@ public:
     }
     void restore(const String& file) {
         unsigned id;
-        { const juce::ScopedLock l(lock); id=++revision; }
-        load(file,id,true);
+        {
+            const juce::ScopedLock l(lock);
+            id=++revision;
+            path=file;
+            label=file.isEmpty() ? String{} : "Loading...";
+            restored.reset();
+            restoring.store(true);
+            active.store(nullptr);
+        }
+        pool.addJob([this,file,id] { load(file,id,true); });
     }
     struct Block {
         SampleSlot& owner;
         Block(SampleSlot& slot,Kernel& kernel,bool offline) noexcept : owner(slot) {
+            // A bounce must include the recalled media from frame zero.
+            // A live block sees silence until the loader publishes the clip.
+            if (offline && owner.restoring.load()) owner.restored.wait();
             ++owner.readers;
             if (const auto* clip=owner.active.load()) {
                 if (auto* stream=clip->stream.get()) {
@@ -160,7 +187,11 @@ public:
                 kernel.setSample(data.getReadPointer(0),data.getReadPointer(1),data.getNumSamples(),clip->rate);
             } else kernel.setSample(nullptr,nullptr,0,0);
         }
-        ~Block() { --owner.readers; }
+        Block(const Block&) = delete;
+        ~Block() {
+            if (owner.readers.fetch_sub(1) == (waiting | 1u) && (owner.readers.fetch_and(~waiting) & waiting))
+                owner.drained.post();
+        }
     };
 };
 }

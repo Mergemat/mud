@@ -22,6 +22,7 @@ Every `.mud` file lowers to a straight-line, zero-allocation native DSP kernel (
 6. **Hop-invariant hoisting:** `@spectral` expressions independent of `bin`/`state` run **once per STFT hop** instead of `2 * (N/2 + 1)` times.
 7. **Precomputed spectral tables:** COLA sqrt-Hann analysis/synthesis windows and radix-2 FFT twiddles are filled once in `mud_kernel_reset()`. FFT stage `len=2` is multiply-free; `sqrt(re*re + im*im)` replaces branchy `hypot`.
 8. **Slice-hoisted halfband FIRs:** polyphase 32-tap / 8-tap oversampling filters slice the ring window once per sample for LLVM vectorization.
+9. **Spectral scheduling** splits FFT passes across a hop when a shorter window leaves enough delay. For a fixed window, enabling `spread: true` reserves an additional quarter-window of latency for scheduling. Both modes capture controls at the hop boundary.
 
 ## Writing fast `.mud`
 
@@ -39,4 +40,4 @@ mud bench Sound.mud --rate 48000 --block 64 --automate --set quality=Ultra
 mud bench Sound.mud --matrix --iterations 1000 --json
 ```
 
-Check `p99_us`, `max_us`, `cpu_pct`, `deadline_misses`, and `faults`. On STFT plugins (`@spectral`), `p50` reflects non-hop callbacks (`~0.3 us`) while `p95`/`p99` reflect hop callbacks (where FFT + bin loop run).
+Check `p99_us`, `max_us`, `cpu_pct`, `deadline_misses`, and `faults`. With small blocks an FFT hop can occur in fewer than 1% of callbacks. Inspect the maximum and miss count even when the 99th percentile looks good. The timer includes OS scheduling delays.

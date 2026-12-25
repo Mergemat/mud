@@ -10,7 +10,7 @@ pub fn guide_topics() -> Vec<(str, str)> {
         ("cli", "All CLI verbs, subcommands, flags, exit codes & JSON schemas"),
         ("test", "Built-in invariants & .test.json suite schema (expect, bands, windows)"),
         ("spectral", "@spectral functions, bin/ctx fields, bell/complex, latency & hoisting"),
-        ("ui", ".mudx layout, WGSL struct MUD shader contract, mud ui/web & JUCE build"),
+        ("ui", ".mudx layout, WGSL struct MUD shader contract, mud ui & JUCE build"),
         ("perf", "Zero-alloc native kernels, explicit stereo, hoisting & callback budgets"),
         ("errors", "Compiler & runtime diagnostic codes, causes & fixes"),
         ("traps", "Common DSP & .mud pitfalls and what MUD deliberately omits"),
@@ -192,8 +192,8 @@ Verbs:
   analyze compare      A.wav B.wav [--match WAV] [--difference WAV]
   test FILE.mud    [--suite JSON] [--case NAME] (auto-discovers <Stem>.test.json)
   bench FILE.mud   [--rate R] [--block B] [--iterations N] [--set K=V]... [--automate] [--matrix]
-  ui FILE.mud      --out FILE.html|.d.ts
-  web FILE.mud     --out FILE.html
+  ui FILE.mud      --out FILE.json
+  shader FILE.wgsl --out FILE.metal|.spv
   build FILE.mud   [--out DIR] [-j N]
   portable FILE    [--out DIR]
   validate FILE    [--dist DIR]
@@ -276,7 +276,7 @@ Latency & performance:
         return .Some(r##"MUD views (.mudx), WGSL shaders & desktop builds
 
 Attach a view in the plugin header:
-  plugin Orbit { code: "Orbt", view: "View.mudx" }   // or view: "View.html"
+  plugin Orbit { code: "Orbt", view: "View.mudx" }
 
 Minimal View.mudx:
   export default function View() {
@@ -285,9 +285,34 @@ Minimal View.mudx:
       </Panel>;
   }
 
-WGSL shader contract (emits WebGPU + Metal MSL 2.3 + SPIR-V 1.0):
-  Implement:  fn mud(uv: vec2f) -> vec4f { ... }
-  Do NOT add custom @vertex/@fragment entry points or @group/@binding declarations.
+Native events
+  let active = false;
+  function switchView() { active = !active; }
+  function paint(c: Canvas2D) {
+      c.color(active, .4, .8, 1);
+      c.fillRect(0, 0, c.width, c.height);
+  }
+  <Button width={100} height={50} label="Switch view" onClick={switchView}>
+      <Canvas width={100} height={50} onDraw={paint} />
+  </Button>
+  Declare state and functions outside View. Place the Button inside Panel.
+  Canvas also accepts onFrame, onClick, onPointerDown, onPointerMove,
+  onPointerUp, onDoubleClick, onWheel and onKeyDown. Use c.set(params.id, v)
+  in input handlers. Keep onDraw read-only. Build the plugin to run events.
+
+Native WGSL layers (Metal on macOS, Vulkan SPIR-V 1.3 on Linux and Windows)
+  Implement fn mud(uv: vec2f) -> vec4f { ... } in Glow.wgsl.
+  Add ordinary WGSL @group / @binding declarations. Match uniforms, storage
+  buffers and images by name. Compute steps run in order before the first pass.
+  <Shader src="Field.wgsl" passes={8} constants="lanes=8">
+      <Texture name="albedo" src="Cloud.png" />
+      <Uniform name="settings" value="params.drive, 0.25, 1, 1" />
+      <Buffer name="bins" bytes={4096} />
+      <Compute entry="simulate" x={16} y={16} />
+  </Shader>
+  Without x or y the dispatch covers the layer. With x alone y and z are 1.
+  Use literal MUDX controls with bind={params.drive}. Unbound parameters get
+  stock controls. Custom JavaScript callbacks are not executed.
   Predefined storage buffer `u: MUD`:
     u.resolution: vec2f, u.time: f32, u.rate: f32, u.paramCount: u32, u.live: u32
     u.rms, u.peak, u.correlation, u.monoLoss, u.peakHz: f32
@@ -296,9 +321,9 @@ WGSL shader contract (emits WebGPU + Metal MSL 2.3 + SPIR-V 1.0):
     u.custom: array<f32, 64>
 
 Commands:
-  mud ui Sound.mud --out out/editor.html      compile editor HTML
-  mud ui Sound.mud --out out/editor.d.ts      emit typed MudParams / MudBridge TypeScript defs
-  mud web Sound.mud --out out/play.html       bundle standalone browser preview
+  mud ui Sound.mud --out out/editor.json      inspect native scene and both shader targets
+  mud shader GPU.wgsl --out out/GPU.metal     compile standalone WGSL with entry points
+  mud shader GPU.wgsl --out out/GPU.spv       write Vulkan 1.1 SPIR-V
   mud bootstrap                               prepare the platform SDK and validator
   mud build Sound.mud --out dist -j 6         build VST3 and standalone, plus AU on macOS
   mud portable Sound.mud --out out/port       export the native DSP library and C++ adapter
@@ -582,21 +607,23 @@ flags:
 example:
   mud bench Sound.mud --rate 48000 --block 64 --automate"#)
     }
-    if verb == "ui" {
-        return .Some(r#"usage: mud ui FILE.mud [--out FILE.html|.d.ts]
+    if verb == "shader" {
+        return .Some(r#"usage: mud shader FILE.wgsl [--entry NAME] [--constants KEY=VALUE,...] [--out FILE.metal|.spv]
 
-Compile the plugin's .mudx view (and WGSL shaders) to standalone HTML or TypeScript definitions (.d.ts).
-
-example:
-  mud ui Sound.mud --out out/editor.html"#)
+Compile a standalone WGSL module with its own vertex, fragment or compute entry points.
+The bundled Naga tool resolves overrides at build time. The default output is out/shader.metal. Use .spv for Vulkan 1.1.
+--entry selects a single pipeline and fixes its overrides to their supplied or default values.
+--constants accepts numeric or boolean values keyed by explicit @id or WGSL name.
+Example: mud shader GPU.wgsl --entry main --constants 3=16,enabled=true --out GPU.spv
+For a <Shader src="Glow.wgsl" /> layer with fn mud, run mud check Sound.mud instead."#)
     }
-    if verb == "web" {
-        return .Some(r#"usage: mud web FILE.mud [--out FILE.html]
+    if verb == "ui" {
+        return .Some(r#"usage: mud ui FILE.mud [--out FILE.json]
 
-Bundle a standalone browser preview HTML for the plugin.
+Export a native editor scene with Metal and Vulkan shaders.
+The default output is out/editor.json.
 
-example:
-  mud web Sound.mud --out out/play.html"#)
+  mud ui Sound.mud --out out/editor.json"#)
     }
     if verb == "build" {
         return .Some(r#"usage: mud build FILE.mud [--out DIR] [-j JOBS]

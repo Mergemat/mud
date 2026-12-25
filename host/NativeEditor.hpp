@@ -1,14 +1,44 @@
 #pragma once
+#include "MUDScene.h"
 #include "NativeActions.hpp"
 #include "NativeAssets.hpp"
 namespace mud::host {
 static Colour sceneColour(const var& value, Colour fallback = Colours::transparentBlack) {
     if (!value.isString()) return fallback;
-    const auto hex = value.toString().substring(1);
+    auto hex = value.toString().substring(1);
+    if (hex.length() == 3 || hex.length() == 4) {
+        String expanded;
+        for (auto c : hex) expanded << c << c;
+        hex = expanded;
+    }
     const auto n = static_cast<uint32>(hex.getHexValue64());
     return Colour(hex.length() == 8 ? ((n >> 8) | (n << 24)) : n | 0xff000000u);
 }
 
+}
+
+// Keep the endpoints and both extrema in input order for each column.
+// Narrow peaks survive even when hundreds of samples share the same pixel.
+namespace mud::host {
+template<class PointAt>
+static void plotEnvelope(Path& path, int count, PointAt pointAt) {
+    auto start=pointAt(0);
+    path.startNewSubPath(start);
+    int first=0;
+    while (first<count) {
+        const auto column=std::floor(pointAt(first).x);
+        int low=first, high=first, next=first+1;
+        for (;next<count && std::floor(pointAt(next).x)==column;++next) {
+            if (pointAt(next).y<pointAt(low).y) low=next;
+            if (pointAt(next).y>pointAt(high).y) high=next;
+        }
+        if (low>high) std::swap(low,high);
+        if (low) path.lineTo(pointAt(low));
+        if (high!=low) path.lineTo(pointAt(high));
+        if (next==count && high!=count-1) path.lineTo(pointAt(count-1));
+        first=next;
+    }
+}
 }
 
 #ifdef MUD_CANVAS
@@ -68,7 +98,7 @@ public:
             source.set(index, parameters[index].initial);
             if (paired < parameterCount) source.set(paired, parameters[paired].initial);
             actions.finish(index, paired);
-            if (auto* parent = getParentComponent()) parent->repaint();
+            repaint();
             return;
         }
         if (mode == Mode::menu) return showMenu();
@@ -101,6 +131,16 @@ public:
         repaint();
     }
     void paint(Graphics& g) override {
+        if (paired < parameterCount) {
+            const auto x = param.getValue() * getWidth();
+            const auto y = (1.f - source.controls[paired]->getValue()) * getHeight();
+            g.setColour(Colour(0x7597edce));
+            g.drawLine(x, 0, x, float(getHeight()));
+            g.drawLine(0, y, float(getWidth()), y);
+            g.setColour(Colour(0xffa1f8cd));
+            g.fillEllipse(x - 6, y - 6, 12.f, 12.f);
+            g.drawEllipse(x - 10, y - 10, 20.f, 20.f, 1.f);
+        }
         if (keyboardFocus && hasKeyboardFocus(false)) {
             g.setColour(Colours::black);
             g.drawRect(getLocalBounds(), 3);
@@ -241,7 +281,7 @@ private:
         if (!dragging && !actions.begin(index)) return;
         source.set(index, physical);
         if (!dragging) actions.finish(index);
-        if (auto* parent = getParentComponent()) parent->repaint();
+        repaint();
     }
 
     // Choice ranges use consecutive indices for increment/decrement. The
@@ -316,7 +356,7 @@ public:
                 edits.finish(index);
             }
             sync();
-            if (auto* parent = getParentComponent()) parent->repaint();
+            repaint();
         };
     }
     bool isOn() const { return processor.controls[index]->getValue() >= .5f; }
@@ -358,7 +398,7 @@ public:
 };
 
 struct SceneNode {
-    explicit SceneNode(const var& n)
+    SceneNode(const var& n, [[maybe_unused]] Processor& owner, [[maybe_unused]] size_t ordinal)
         : type(n["type"].toString()), bounds(float(n["x"]), float(n["y"]), float(n["width"]), float(n["height"])),
           fill(sceneColour(n["fill"])), end(sceneColour(n["endColor"], fill)),
           ink(sceneColour(n["color"], Colours::white)), stroke(sceneColour(n["stroke"])),
@@ -370,7 +410,11 @@ struct SceneNode {
         for (size_t i = 0; i < parameterCount; ++i)
             if (id == parameters[i].id) { index = i; break; }
 
-        if (type == "Box") {
+        if (type == "Spectrum") {
+            minDb = float(n.getProperty("minDb", -96.f));
+            maxDb = float(n.getProperty("maxDb", 0.f));
+            shape.preallocateSpace(AnalysisFrame::bins * 3 + 16);
+        } else if (type == "Box") {
             const float radius = n["radius"];
             if (radius > 0) shape.addRoundedRectangle(bounds, radius);
             else shape.addRectangle(bounds);
@@ -382,10 +426,19 @@ struct SceneNode {
         } else if (type == "Image" || type == "Mesh") {
             asset = std::make_unique<NativeAsset>(n, ink);
         } else if (type == "Shader") {
-#ifdef MUD_VULKAN
-            shader = std::make_unique<NativeShader>(n["spirv"].toString(), n);
-#elif defined(MUD_SHADER)
-            shader = std::make_unique<NativeShader>(source, n);
+#ifdef MUD_SHADER
+            // Only the message thread leases programs. Overlapping editors
+            // need separate mutable state, even for the same scene node.
+            auto& programs = owner.shaderPrograms;
+            if (programs.size() <= ordinal) programs.resize(ordinal + 1);
+            auto& entry = programs[ordinal];
+            if (!entry || entry.use_count() != 1 || !entry->compiled)
+                entry = std::make_shared<ShaderProgram>();
+           #ifdef MUD_VULKAN
+            shader = std::make_unique<NativeShader>(n["spirv"].toString(), n, entry);
+           #else
+            shader = std::make_unique<NativeShader>(source, n, entry);
+           #endif
 #endif
         } else if (type == "Text" || type == "Readout" || type == "Value") {
             const auto align = n["align"].toString();
@@ -450,30 +503,55 @@ struct SceneNode {
 
     void draw(Graphics& g, Processor& processor, const AnalysisFrame* frame,
               const std::array<float,64>& uniforms) {
-        if (asset) { asset->draw(g, bounds, uniforms); return; }
         if (type != "Path" && !g.clipRegionIntersects(bounds.expanded(thickness).getSmallestIntegerContainer()))
             return;
+        if (asset) { asset->draw(g, bounds, uniforms); return; }
         if (type == "Text" || type == "Readout" || type == "Value") {
             g.setFont(font);
             g.setColour(ink);
             g.drawText(label(processor, frame), bounds, justification, false);
+        } else if (type == "Spectrum" && frame && frame->live) {
+            const auto& bins = source == "input" ? frame->input : source == "delta" ? frame->delta : frame->output;
+            const float range = bounds.getHeight() / (maxDb - minDb);
+            static const auto positions = [] {
+                AnalysisFrame::Spectrum result {};
+                const auto factor = 1.f / std::log2(float(result.size()-1));
+                for (size_t i=1;i<result.size();++i) result[i]=std::log2(float(i))*factor;
+                return result;
+            }();
+            shape.clear();
+            plotEnvelope(shape, int(bins.size())-1, [&](int index) {
+                const auto i = size_t(index+1);
+                return juce::Point<float>(bounds.getX() + bounds.getWidth() * positions[i],
+                                    bounds.getY() + (maxDb - std::clamp(bins[i], minDb, maxDb)) * range);
+            });
+            g.setColour(ink);
+            g.strokePath(shape, PathStrokeType(thickness));
+            if (!fill.isTransparent()) {
+                shape.lineTo(bounds.getBottomRight());
+                shape.lineTo(bounds.getBottomLeft());
+                shape.closeSubPath();
+                g.setColour(fill);
+                g.fillPath(shape);
+            }
         } else if (type == "Shader") {
             g.setColour(fill);
             g.fillRect(bounds);
 #ifdef MUD_SHADER
             shader->draw(g, bounds);
 #endif
-        } else if (!shape.isEmpty()) drawShape(g);
+        } else if (type != "Spectrum" && !shape.isEmpty()) drawShape(g);
     }
 
     String type;
     juce::Point<float> compactOffset;
     Rectangle<float> bounds;
     Colour fill, end, ink, stroke;
-    float thickness;
+    float thickness, minDb = -96, maxDb = 0;
     String source, metric, channel, text, status, suffix;
     int decimals, tapIndex;
     float previousTap = 0;
+    bool plot = false;
     size_t index = parameterCount;
     std::unique_ptr<NativeAsset> asset;
     Path shape;
@@ -519,6 +597,7 @@ class Editor final : public AudioProcessorEditor, private Timer
     std::unique_ptr<ThreadPool> presetSaves;
     using SafeEditor = Component::SafePointer<Editor>;
     String lastPreset, lastSample;
+    unsigned presetRevision = 0;
     bool tracksPrograms=false, tracksSample=false;
 
     void pickProgram(int index) {
@@ -601,7 +680,7 @@ class Editor final : public AudioProcessorEditor, private Timer
 #endif
 public:
     explicit Editor(Processor& p) : AudioProcessorEditor(p), source(p) {
-        const auto scene = JSON::parse(String::fromUTF8(editorScene));
+        static const auto scene = JSON::parse(String::fromUTF8(MUDScene::editor_json, MUDScene::editor_jsonSize));
         setComponentID("mud-native");
         setMouseClickGrabsKeyboardFocus(false);
         setTitle(p.getName());
@@ -614,10 +693,12 @@ public:
         setOpaque(background.isOpaque());
         int cadence = 0;
         bool historyEnabled = false;
+        waveform = scene.getProperty("canvasSamples", false);
+        fft = unsigned(int(scene.getProperty("canvasSpectra",bool(scene["canvasFFT"]) ? int(shader::All) : 0)));
         if (auto* nodes = scene["nodes"].getArray()) {
             layers.reserve(size_t(nodes->size()));
             for (const auto& n : *nodes) {
-                auto& node = layers.emplace_back(n);
+                auto& node = layers.emplace_back(n, p, layers.size());
                 node.compactOffset={float(n["compactX"]),float(n["compactY"])};
                 const auto registerChild=[&](Component& child) {
                     if (compactWidth) offsets.emplace(&child,node.compactOffset);
@@ -630,12 +711,13 @@ public:
 #ifdef MUD_CANVAS
                 if (node.type=="Canvas") {
                     auto canvas = std::make_unique<NativeCanvas>(source, actions, program, n, node.bounds, uniforms);
+                    canvas->sharedRepaint=[this]{ repaintShared(); };
                     registerChild(*canvas);
                     canvases.push_back(std::move(canvas));
                     if (node.index < parameterCount) watched[node.index] = true;
-                    if (bool(n["usesAudio"])) plotBounds = plotBounds.getUnion(node.bounds);
+                    node.plot = bool(n["usesAudio"]) && !bool(n["followSpectrum"]);
+                    needsAudio |= bool(n["usesAudio"]);
                     history |= bool(scene["canvasHistory"]);
-                    fft |= bool(scene["canvasFFT"]) || node.metric == "peakHz";
                     taps |= node.source == "tap";
                     continue;
                 }
@@ -682,15 +764,14 @@ public:
                         // Share the compiled callback state without adding an
                         // interactive Canvas, paint layer or animation loop.
                         auto context = std::make_shared<NativeCanvas>(source, actions, program, n, node.bounds, uniforms);
+                        context->sharedRepaint=[this]{ repaintShared(); };
                         button->onClick = [this, context, start = Time::getMillisecondCounterHiRes()] {
                             const double t = rehearsing ? rehearsalTime :
                                 (Time::getMillisecondCounterHiRes() - start) * .001;
                             context->tick(t, 0, currentFrame());
                             context->run("onClick");
-                            repaint();
                         };
-                        if (bool(n["usesAudio"])) plotBounds = plotBounds.getUnion(node.bounds);
-                        fft |= bool(scene["canvasFFT"]);
+                        needsAudio |= bool(n["usesAudio"]);
                         history |= bool(scene["canvasHistory"]);
                     }
 #endif
@@ -705,12 +786,19 @@ public:
                     labels.push_back(std::move(label));
                 }
                 if (node.index < parameterCount) watched[node.index] = true;
-                fft |= node.metric == "peakHz" || node.type == "Shader";
+                const bool shaderAudio = node.type=="Shader" && bool(n["gpu"].getProperty("audio",true));
+               #ifdef MUD_SHADER
+                if (shaderAudio) fft |= shader::spectrumDemand(n["gpu"]);
+               #endif
+                if (node.type == "Spectrum" || node.metric == "peakHz")
+                    fft |= node.source == "input" ? shader::Input : node.source == "delta" ? shader::Delta :
+                           node.type == "Spectrum" ? shader::Output : shader::PeakHz;
                 taps |= node.source == "tap";
-                if (node.type == "Shader" || (node.type == "Readout" && node.source != "tap"))
-                    plotBounds = plotBounds.getUnion(node.bounds);
+                node.plot = node.type == "Spectrum" || (node.type == "Readout" && node.source != "tap");
+                needsAudio |= shaderAudio || node.plot;
             }
         }
+        if (tracksPrograms) watched.fill(true);
         setResizable(true, false);
         const int alternateW=compactWidth ? compactWidth : width;
         const int alternateH=compactHeight ? compactHeight : height;
@@ -729,7 +817,7 @@ public:
         // A GUI timer and a display refresh have independent phases. Drive
         // moving scenes from the display, keeping a watchdog for host peers
         // which never deliver a vblank notification.
-        if (!rehearsing && (cadence > 0 || taps || !plotBounds.isEmpty() || bool(scene["canvasNotes"]))) {
+        if (!rehearsing && (cadence > 0 || taps || needsAudio || bool(scene["canvasNotes"]))) {
             refresh = VBlankAttachment(this,[this] {
                 lastRefresh=Time::getMillisecondCounterHiRes();
                 advanceScene();
@@ -805,9 +893,21 @@ public:
     }
 
 private:
+    void repaintLayer(const SceneNode& layer) {
+        const auto shift=compact ? layer.compactOffset : juce::Point<float>{};
+        repaint((layer.bounds+shift).transformedBy(transform).getSmallestIntegerContainer().expanded(1));
+    }
+#ifdef MUD_CANVAS
+    void repaintShared() {
+        for (auto& canvas : canvases)
+            if (!canvas->isLocal() && canvas->draws()) canvas->repaint();
+        for (auto& layer : layers) if (layer.asset) repaintLayer(layer);
+    }
+#endif
     const AnalysisFrame* currentFrame() const {
         if (manual) return &manual->frame();
-        return analysis ? &analysis->frame() : nullptr;
+        static const AnalysisFrame empty;
+        return analysis ? &analysis->frame() : &empty;
     }
     void listen(bool active) {
         if (active == visible) return;
@@ -828,14 +928,14 @@ private:
             return;
         }
         if (rehearsing) rehearsal.attach(*this);
-        if (!plotBounds.isEmpty()) {
+        if (needsAudio) {
             if (rehearsing) {
                 manual = std::make_unique<AnalysisStream<Kernel::latencySamples>>();
-                manual->configure(fft, history);
+                manual->configure(fft, history, waveform);
                 source.spectrum.listen(true);
             } else {
                 analysis = std::make_unique<Analyser>(source.spectrum);
-                analysis->demand(true, true, fft, history);
+                analysis->demand(true, true, fft, history, waveform);
             }
             silent = false;
         }
@@ -854,18 +954,22 @@ private:
         Values now {};
         for (size_t i = 0; i < parameterCount; ++i) if (watched[i]) now[i] = source.read(i);
         for (auto& c : targets) {
-            if (previous[c->index] != now[c->index])
+            if (previous[c->index] != now[c->index]) {
+                c->repaint();
                 if (auto* handler = c->getAccessibilityHandler())
                     handler->notifyAccessibilityEvent(AccessibilityEvent::valueChanged);
+            }
         }
         bool changed = previous != now;
 #ifdef MUD_MIDI
         const auto currentNotes=source.noteRevision.load(std::memory_order_acquire);
         changed |= std::exchange(lastNoteRevision,currentNotes)!=currentNotes;
 #endif
-        if (tracksPrograms) {
+        bool presetChanged = false;
+        if (tracksPrograms && (changed || source.presetRevision.load()!=presetRevision)) {
+            presetRevision=source.presetRevision.load();
             auto label=source.presetLabel();
-            changed |= label!=lastPreset;
+            presetChanged = label!=lastPreset;
             lastPreset=std::move(label);
         }
 #ifdef MUD_HAS_SAMPLE
@@ -875,7 +979,13 @@ private:
             lastSample=std::move(label);
         }
 #endif
-        if (changed) for (auto& button : buttons) button->sync();
+        if (changed) {
+            for (auto& button : buttons) button->sync();
+           #ifdef MUD_CANVAS
+            // A callback can read any of its reflected parameter IDs.
+            for (auto& canvas : canvases) if (canvas->draws()) canvas->repaint();
+           #endif
+        }
         bool plotsChanged = manual && manual->update(source.spectrum, rehearsalTime * 1000.);
         if (analysis && analysis->poll()) {
             const auto& frame = analysis->frame();
@@ -890,7 +1000,6 @@ private:
         lastTick=nowSec;
         elapsedTime=rehearsing ? rehearsalTime : elapsedTime+step;
         if (runFrame) for (auto& canvas:canvases) canvas->tick(elapsedTime,step,currentFrame());
-        changed |= canvasClock;
 #endif
 #ifdef MUD_SHADER
         // Offline rendering submits once per requested capture, even when the
@@ -898,20 +1007,25 @@ private:
         if (!rehearsing) for (auto& layer : layers) {
             if (!layer.shader) continue;
             const auto size = layer.bounds.transformedBy(transform);
-            const auto* display = Desktop::getInstance().getDisplays().getDisplayForRect(getScreenBounds());
-            const auto pixels = display ? display->scale : 1.;
-            plotsChanged |= layer.shader->tick(size.getWidth() * pixels, size.getHeight() * pixels,
-                                                source.controls, *currentFrame(), -1., uniforms);
+            if (layer.shader->tick(size.getWidth() * pixelScale, size.getHeight() * pixelScale,
+                                                source.controls, *currentFrame(), -1., uniforms)) repaintLayer(layer);
         }
 #endif
-        if (taps) for (auto& layer : layers) {
+        // Invalidate in scene coordinates, including compact-layout offsets.
+        // A shader's audio inputs never require repainting its old frame.
+        if (changed || plotsChanged || presetChanged || taps) for (auto& layer : layers) {
+            bool redraw = (layer.plot && plotsChanged) || (presetChanged && layer.status=="preset");
+            if (layer.index < parameterCount)
+                redraw |= now[layer.index] != previous[layer.index];
             if (layer.source == "tap") {
                 const float next = source.observations.read(layer.tapIndex);
-                changed |= std::exchange(layer.previousTap, next) != next;
+                redraw |= std::exchange(layer.previousTap, next) != next;
             }
+           #ifdef MUD_HAS_SAMPLE
+            redraw |= changed && layer.status=="sample";
+           #endif
+            if (redraw) repaintLayer(layer);
         }
-        if (changed || (compact && plotsChanged)) repaint();
-        else if (plotsChanged) repaint(plotBounds.transformedBy(transform).getSmallestIntegerContainer().expanded(1));
         previous = now;
     }
 
@@ -923,10 +1037,16 @@ private:
     std::unique_ptr<AnalysisStream<Kernel::latencySamples>> manual;
     using Analyser = NativeAnalysis<Kernel::latencySamples>;
     std::unique_ptr<Analyser> analysis;
-    Rectangle<float> plotBounds;
+    bool needsAudio = false;
     std::array<bool, parameterCount> watched {};
     Values previous {};
-    bool visible = false, history = false, fft = false, taps = false, silent = false;
+#ifdef MUD_SHADER
+    float pixelScale = 1.f;
+    NativeScaleFactorNotifier scaleChanges {this, [this](float scale) { pixelScale = scale; }};
+#endif
+    bool waveform = false;
+    unsigned fft = 0;
+    bool visible = false, history = false, taps = false, silent = false;
     int wideWidth=0, wideHeight=0, compactWidth=0, compactHeight=0;
     bool compact=false;
     std::map<Component*,juce::Point<float>> offsets;

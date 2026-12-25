@@ -97,8 +97,15 @@ pub fn measure_loudness(left: [f32], right: [f32], rate: u32) -> LoudnessMetrics
     let e_r = 0.0
     let clipped: u64 = 0
 
-    let kw_l: Vec<f64> = Vec.with_capacity(n)
-    let kw_r: Vec<f64> = Vec.with_capacity(n)
+    // Stream the 400 ms BS.1770 gate through a bounded energy ring.
+    // Keep the separately rounded 100 ms hop for nonstandard sample rates.
+    let blk = std.num.min(n, std.num.max(1u64, std.f64.round(0.4 * sr).to_u64()))
+    let hop = std.num.max(1u64, std.f64.round(0.1 * sr).to_u64())
+    let energy: Vec<f64> = Vec.with_capacity(blk)
+    let block_z: Vec<f64> = Vec.with_capacity(1 + (n - blk) / hop)
+    let sum = 0.0
+    let cursor: u64 = 0
+    let boundary = blk
 
     for i in 0..n {
         let l = left[i].to_f64()
@@ -117,44 +124,25 @@ pub fn measure_loudness(left: [f32], right: [f32], rate: u32) -> LoudnessMetrics
         e_r += r * r
         let fl = hp_l.step(sh_l.step(l))
         let fr = hp_r.step(sh_r.step(r))
-        kw_l.push(fl)
-        kw_r.push(fr)
+        let power = fl * fl + fr * fr
+        if i < blk { energy.push(power) }
+        else {
+            sum -= energy[cursor]
+            energy[cursor] = power
+        }
+        sum += power
+        cursor += 1
+        if cursor == blk { cursor = 0 }
+        if i + 1 == boundary {
+            block_z.push(std.f64.max(0.0, sum) / blk.to_f64())
+            boundary += hop
+        }
     }
 
     let rms = std.f64.sqrt(sum_sq / (2.0 * n.to_f64()))
     let dc = (sum_l + sum_r) / (2.0 * n.to_f64())
     let denom = std.f64.sqrt(e_l * e_r)
     let corr = if denom > 1.0e-18 { std.f64.clamp(dot_lr / denom, -1.0, 1.0) } else { 1.0 }
-
-    // 400 ms blocks with 75% overlap (100 ms hop) per ITU-R BS.1770-4
-    let block_len = std.f64.round(0.4 * sr).to_u64()
-    let hop_len = std.f64.round(0.1 * sr).to_u64()
-    let blk = if block_len < 1 { 1u64 } else { block_len }
-    let hop = if hop_len < 1 { 1u64 } else { hop_len }
-
-    let block_z: Vec<f64> = []
-    if n >= blk {
-        let pos: u64 = 0
-        while pos + blk <= n {
-            let acc_l = 0.0
-            let acc_r = 0.0
-            for j in pos..(pos + blk) {
-                acc_l += kw_l[j] * kw_l[j]
-                acc_r += kw_r[j] * kw_r[j]
-            }
-            let z = (acc_l + acc_r) / blk.to_f64()
-            block_z.push(z)
-            pos += hop
-        }
-    } else {
-        let acc_l = 0.0
-        let acc_r = 0.0
-        for j in 0..n {
-            acc_l += kw_l[j] * kw_l[j]
-            acc_r += kw_r[j] * kw_r[j]
-        }
-        block_z.push((acc_l + acc_r) / n.to_f64())
-    }
 
     // Absolute gate at -70 LUFS
     let abs_sum = 0.0
@@ -220,6 +208,10 @@ fn true_peak_channel(xs: [f32]) -> f64 {
             let y0 = if i > 0 { xs[i - 1].to_f64() } else { y1 }
             let y2 = xs[i + 1].to_f64()
             let y3 = if i + 2 < n { xs[i + 2].to_f64() } else { y2 }
+            // The sum of absolute Catmull-Rom weights is 1+t*(1-t),
+            // at most 1.25. A raw sample maximum alone is not a safe bound.
+            let local = std.f64.max(std.f64.max(std.f64.abs(y0), a), std.f64.max(std.f64.abs(y2), std.f64.abs(y3)))
+            if local * 1.25 <= best { continue }
             for sub in 1..4u64 {
                 let t = sub.to_f64() * 0.25
                 let t2 = t * t

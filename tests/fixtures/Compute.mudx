@@ -1,0 +1,15 @@
+<Panel width={320} height={200} background="#101010">
+    <Shader src="Field.wgsl" width={320} height={120} passes={8} constants="lanes=8">
+        <Texture name="hot" src="Red.png" />
+        <Texture name="cold" src="Blue.png" />
+        <Uniform name="palette" value="params.drive, 0.25, 0.5, 1" />
+        <Buffer name="bins" bytes={32} />
+        <Compute entry="fill" x={1} />
+        <Compute entry="scaleBins" x={1} />
+    </Shader>
+    <Slider bind={params.drive} x={12} y={132} width={296} height={52}>
+        <Box width={296} height={52} radius={7} fill="#282a39" />
+        <Text x={14} width={150} height={52}>Drive</Text>
+        <Value x={164} width={118} height={52} bind={params.drive} align="right" />
+    </Slider>
+</Panel>

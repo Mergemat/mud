@@ -57,26 +57,9 @@ fn process(l, r) {
     }
 }
 
-test "compile all real test plugins and examples on disk" {
+test "compile the examples shipped with the MUD skill" {
     provide { std.sys.Host } {
         let plugins: Vec<str> = [
-            "tests/plugins/Trim.mud",
-            "tests/plugins/Filter.mud",
-            "tests/plugins/Ember.mud",
-            "tests/plugins/Orbit.mud",
-            "tests/plugins/Drive.mud",
-            "tests/plugins/Halo.mud",
-            "tests/plugins/Prism.mud",
-            "tests/plugins/Pulse.mud",
-            "tests/plugins/Sideways.mud",
-            "tests/plugins/Keyed.mud",
-            "tests/plugins/Parallax.mud",
-            "tests/plugins/BandCut.mud",
-            "tests/plugins/QualityGrid.mud",
-            "tests/plugins/Neural.mud",
-            "tests/plugins/Strata.mud",
-            "tests/plugins/Trace.mud",
-            "tests/plugins/Workshop.mud",
             "skills/mud/examples/gain.mud",
             "skills/mud/examples/saturator.mud",
             "skills/mud/examples/compressor.mud",
@@ -251,5 +234,19 @@ test "spectral latency matches full FFT frame size across output modes" {
         assert bell_c.latency_samples == 2048 && bell_c.spectral_latency == 2048
         assert cplx_c.latency_samples == 2048 && cplx_c.spectral_latency == 2048
         assert named_c.latency_samples == 1024 && named_c.spectral_latency == 1024
+    }
+}
+
+test "quality controls reject fractional sizes and invalid offline choices" {
+    provide { std.sys.Fs.Empty } {
+        for settings in ["fft: 256.5", "offline_fft: 500", "offline_overlap: 2", "fft: 512Hz", "offline_fft: menu"] {
+            let rejected = try {
+                let _ = compile_str("plugin Test { code: \"Tset\" }\nparam menu = A { A: 128, B: 224 }\n@spectral($settings)\nfn process(bin) { 1 }")?
+                false
+            } catch {
+                mud_core.MudError { code, .. } => code == "QUALITY" || code == "FFT_SIZE" || code == "FFT_OVERLAP"
+            }
+            assert rejected
+        }
     }
 }

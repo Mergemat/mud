@@ -37,10 +37,6 @@ fetch(JUCE "https://codeload.github.com/juce-framework/JUCE/tar.gz/${rev}"
     "JUCE-${rev}" CMakeLists.txt)
 set(pluginval "https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval")
 if(WIN32)
-    fetch(Microsoft.Web.WebView2
-        "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.3485.44/microsoft.web.webview2.1.0.3485.44.nupkg"
-        bc09150b179246ac90189649b13be8e6b11b3ac200e817e18df106e1f3cf489e
-        "" build/native/x64/WebView2LoaderStatic.lib)
     fetch(pluginval "${pluginval}_Windows.zip"
         c08e61ce3b96db41636f8ec7e76f4c7e2c13ebdac7fa1b5a1f52b4f32ec715ab
         "" pluginval.exe)

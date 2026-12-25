@@ -2,7 +2,7 @@
 
 The CLI and portable exports use the same JUCE project. See [native builds](../docs/PORTABLE.md) for prerequisites and commands.
 
-`metadata.json` supplies the plugin identity, MIDI settings and DSP library. The generated `plugin.hpp` binds the Blood ABI and embeds the editor. `EditorBridge.js` connects editor gestures and host automation through JUCE’s resource provider.
+`metadata.json` supplies the plugin identity, MIDI settings and DSP library. The generated `plugin.hpp` binds the Blood ABI. All plugins embed `editor.json` through JUCE binary data. Their native editor uses Metal on macOS or Vulkan 1.1 on Windows and Linux. Vulkan builds require development headers and a loader. See the [shader compiler](../docs/SHADERS.md) for the layer interface.
 
 The common CMake target owns the VST3 and standalone wrappers. Platform files in `platform/` handle the remaining differences.
 
@@ -12,46 +12,10 @@ The common CMake target owns the VST3 and standalone wrappers. Platform files in
 
 ## Live analysis
 
-The basic meters publish both peaks after each render call. While the editor
-is busy, the audio thread accumulates the largest value on each channel and
-the latest 256 mono trace points. Two preallocated slots let the message
-thread take ownership of a coherent batch in one atomic operation. Closing,
-resetting or changing rate invalidates queued readings. A short final block
-can update its peaks even if it produces no decimated trace point. The
-[meter regression](../verification/host/EDITORS.md#meter-regression) exercises
-both packaged formats.
-
-The first `MUD.onAudio(fn)` or `MUD.onSpectrum(fn)` subscriber enables one
-shared stream. Call the returned function to unsubscribe. Closing or hiding the
-editor stops capture. The normal scope and meters work independently.
-
-The callback copies four full-rate lanes into a preallocated single-producer,
-single-consumer queue. It duplicates mono into left and right. Only complete
-256-frame packets containing the input and output of the same processing call
-are published. The queue holds 32,768 frames. A stalled editor can lose data
-without waiting on the audio thread. A packet carries its sample rate and a
-segment number, so a reset, overflow or rate change starts a fresh history.
-
-The message thread assembles 4096 frames per lane. For a delayed processor it
-holds back the dry input by `latency_samples` and skips the unmatched wet
-samples after starting a new segment. The first update after a gap has
-`discontinuity: true` and zero padding for missing history. As long as either
-input or output has signal, the editor timer runs every 34 ms. Above
-96 kHz, active full-rate subscriptions use a 16 ms timer so successive
-4,096-frame windows usually overlap even at 192 kHz. `endFrame` counts
-aligned pairs in the current segment. A late UI tick may still skip pairs.
-The public bridge reports such gaps as `gapFrames` and marks a segment
-boundary with `discontinuity`. Above 96 kHz a late update can carry up to
-two windows or 50 ms into later ticks, whichever is smaller. Larger backlogs
-drain in a single tick to keep the view close to the live signal.
-A full silent history or an idle transport clears the display once.
-
-The native `mudState` event carries optional `analysis` data. Its `rate` is
-in Hz and `head` is the next write index. `data` is base64 of four planar
-4096-frame arrays of little-endian float32 samples in dry left, dry right,
-wet left, wet right order. An explicit null clears the display. The browser
-unpacks the samples and computes the optional display FFT. This display work
-is independent of any FFT used by the effect itself.
+The audio thread publishes paired dry and processed samples into a bounded
+queue. A native worker tracks meters, signal history and the display FFT.
+The editor refreshes from the display clock and drops visual frames when busy.
+Shader commands and image uploads run outside the audio callback.
 
 ## Host latency and bypass
 
@@ -80,9 +44,8 @@ clears the flag during initialization and state recall. An explicit
 is serialized in the AU's state and leaves user parameter IDs and count
 unchanged. VST3 uses JUCE's regular `processBlockBypassed` path.
 
-When updating JUCE, run `verification/host/run.py --plugin BandCut --local-au`
-on newly built bundles. It verifies the wrapper's reset sequence through real
-AUv2 bypass transitions, state recall and explicit resets.
+When updating JUCE, verify the reset sequence on a freshly built Audio Unit
+with nonzero latency. Check bypass transitions, state recall and explicit resets.
 
 ## Boundaries
 
@@ -93,9 +56,3 @@ AUv2 bypass transitions, state recall and explicit resets.
 - At the start of each block the processor copies the atomic parameters into a
   fixed array. Sample smoothing runs inside the generated kernel. Mono and
   stereo layouts require matching input and output channel counts.
-- Stereo output peaks and a decimated mono trace move through a bounded
-  single-producer/single-consumer FIFO. The UI refreshes at roughly 30 or 60 Hz and may
-  drop visual frames while busy. Use the lab for audio analysis.
-- The native browser loads its embedded page from the JUCE resource provider
-  and restricts navigation to that document. Custom views run JavaScript.
-  Build and open only trusted views. The browser is outside the audio callback.

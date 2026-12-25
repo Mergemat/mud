@@ -1,9 +1,54 @@
 #pragma once
 #include <atomic>
-#include <chrono>
+#include <cerrno>
 #include <thread>
+#if JUCE_MAC
+ #include <dispatch/dispatch.h>
+#elif JUCE_WINDOWS
+ #include <juce_core/native/juce_BasicNativeHeaders.h>
+#else
+ #include <semaphore.h>
+#endif
 
 namespace mud::host {
+// The live reader only posts. WaitableEvent::signal takes a mutex, so
+// use an OS semaphore on paths that can wake a worker from processBlock.
+class SampleSignal {
+public:
+    SampleSignal(const SampleSignal&) = delete;
+    SampleSignal& operator=(const SampleSignal&) = delete;
+   #if JUCE_MAC
+    SampleSignal() : handle(dispatch_semaphore_create(0)) {
+        if (!handle) throw std::bad_alloc();
+    }
+    ~SampleSignal() {
+       #if !OS_OBJECT_USE_OBJC || !__has_feature(objc_arc)
+        if (handle) dispatch_release(handle);
+       #endif
+    }
+    void post() noexcept { dispatch_semaphore_signal(handle); }
+    void wait() { dispatch_semaphore_wait(handle, DISPATCH_TIME_FOREVER); }
+private:
+    dispatch_semaphore_t handle;
+   #elif JUCE_WINDOWS
+    SampleSignal() : handle(CreateSemaphoreW(nullptr,0,LONG_MAX,nullptr)) {
+        if (!handle) throw std::bad_alloc();
+    }
+    ~SampleSignal() { CloseHandle(handle); }
+    void post() noexcept { ReleaseSemaphore(handle,1,nullptr); }
+    void wait() { WaitForSingleObject(handle,INFINITE); }
+private:
+    HANDLE handle;
+   #else
+    SampleSignal() { if (sem_init(&handle,0,0)) throw std::bad_alloc(); }
+    ~SampleSignal() { sem_destroy(&handle); }
+    void post() noexcept { sem_post(&handle); }
+    void wait() { while (sem_wait(&handle) && errno == EINTR) {} }
+private:
+    sem_t handle;
+   #endif
+};
+
 // One decoder on a background thread, one audio reader. Every page includes
 // both sinc wings. Readers lease a page through the end of interpolation.
 class SampleStream {
@@ -17,6 +62,8 @@ class SampleStream {
     std::unique_ptr<juce::AudioFormatReader> decoder;
     std::atomic<bool> stopping{false};
     std::thread worker;
+    SampleSignal work;
+    juce::WaitableEvent decoded;
     // Source page -> slot, or a loading state. Arbitrary grain heads can
     // coexist even if their positions differ by an exact cache length.
     std::unique_ptr<std::atomic<int>[]> location;
@@ -100,15 +147,14 @@ class SampleStream {
         return ok;
     }
     void run() {
-        while (!stopping.load()) {
+        for (;;) {
+            work.wait();
+            if (stopping.load()) return;
             const auto head=take.load();
-            if (head==put.load()) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(2));
-                continue;
-            }
             const int index=requests[head%capacity];
             take.store(head+1);
             fill(index);
+            decoded.signal();
         }
     }
     void request(int index) noexcept {
@@ -118,6 +164,7 @@ class SampleStream {
         location[index].store(pending);
         requests[tail%capacity]=index;
         put.store(tail+1);
+        work.post();
     }
 public:
     const int frames;
@@ -140,12 +187,12 @@ public:
     }
     ~SampleStream() {
         stopping.store(true);
-        if (worker.joinable()) worker.join();
+        if (worker.joinable()) { work.post(); worker.join(); }
     }
     static const float* acquire(void* ptr,int c,int centre,int& begin,int& length) noexcept {
         auto& s=*static_cast<SampleStream*>(ptr);
         const int index=centre/size;
-        for (int attempt=0;;++attempt) {
+        for (;;) {
             int expected=index;
             const int slot=s.location[index].load();
             if (slot>=0 && s.pages[slot].tag.compare_exchange_strong(expected,reading)) {
@@ -156,8 +203,7 @@ public:
             if (slot==failed) return nullptr;
             s.request(index);
             // Never wait in a live callback, even on an uncached random seek.
-            if (!s.offline || attempt>=1000) return nullptr;
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            if (!s.offline || !s.decoded.wait(1000)) return nullptr;
         }
         auto& page=s.pages[s.leased];
         page.used.store(++s.clock);

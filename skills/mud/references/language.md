@@ -22,7 +22,7 @@ plugin Name {
     latency: 240,                           // optional explicit host latency override (samples)
     oversample: 4 | qualityParam,           // fixed 1|2|4|8|16|32 (pow2) or Choice param
     offline_oversample: 8 | bounceParam,    // optional bounce-time override
-    view: "View.mudx",                      // optional native .mudx or browser .html editor
+    view: "View.mudx",                      // optional native .mudx editor
     scripts: ["mud:presets"],               // optional editor scripts
 }
 
@@ -58,6 +58,7 @@ state {
   - `fn process(midi, ctx)` / `fn process(ctx)` / `fn process()` → instrument or generator returning `Float` or `(l, r)`.
 - **Spectral functions:**
   - `@spectral(fft: 2048, overlap: 4, offline_fft: ..., offline_overlap: ..., spread: true) fn process(bin, ctx) { ... }` → top-level STFT plugin.
+  - The largest live or offline window sets the stage latency. Enable `spread: true` to split a hop across callbacks when block size permits. This adds one quarter of that window to the reported latency. Smaller windows can already use the delay reserved for larger choices.
   - `@spectral(fft: 2048, overlap: 4) fn gate(bin, ctx) { ... }` → callable stage (`x |> gate` or `gate(x)`).
   - Return value selects output mode: `Float` (linear mask, exact COLA unity at `1.0`), `bell(gain_db)` (`-48..+12 dB` linear mask), or `complex(re, im)`.
 

@@ -1,0 +1,49 @@
+namespace mud_view
+
+// Place the stock parameter controls below the authored content. NativeEditor owns
+// hit testing, host gestures, accessibility and value formatting.
+pub fn native_scene(view: CompiledView, params: [mud_compiler.Param]) -> str {
+    let nodes: Vec<str> = []
+    let bottom = view.bottom
+    for item in view.items {
+        if !item.json.is_empty() {
+            nodes.push(item.json.clone())
+            continue
+        }
+        let layer = view.shaders[item.index]
+        let src = mud_core.json_escape(layer.src)
+        let code = mud_core.json_escape(layer.source)
+        let fill = mud_core.json_escape(layer.fill)
+        let image = mud_core.json_escape(layer.image)
+        let images = std.json.encode(layer.images)
+        let bounds = "\"x\":${layer.x},\"y\":${layer.y},\"width\":${layer.width},\"height\":${layer.height}"
+        let props = "\"scale\":${layer.scale},\"fps\":${layer.fps},\"passes\":${layer.passes},\"fill\":$fill"
+        nodes.push("{\"type\":\"Shader\",$bounds,$props,\"src\":$src,\"source\":$code,\"spirv\":\"${layer.spirv}\",\"image\":$image,\"images\":$images,\"gpu\":${layer.gpu}}")
+        let edge = std.f64.min(view.height.to_f64(),std.f64.max(0.0,layer.y + layer.height))
+        bottom = std.num.max(bottom,std.f64.ceil(edge).to_u64())
+    }
+    let stock: Vec<u64> = []
+    for i in 0..params.len() {
+        let found = for id in view.bound { if id == params[i].id { break true } } else { false }
+        if !found { stock.push(i) }
+    }
+    let cols = std.num.max(1,view.width / 190)
+    let cell = view.width / cols
+    let rows = (stock.len()+cols-1)/cols
+    let height = std.num.max(view.height,bottom+rows*56)
+    for i in 0..stock.len() {
+        let p = params[stock[i]]
+        let x = (i%cols)*cell+8
+        let y = height-rows*56+(i/cols)*56+4
+        let w = std.num.max(18,cell)-16
+        let bind = mud_core.json_escape(p.id)
+        let text = mud_core.json_escape(p.label ?? p.id.clone())
+        let area = "\"x\":$x,\"y\":$y,\"width\":$w,\"height\":48"
+        nodes.push("{\"type\":\"Box\",$area,\"fill\":\"#1d2430\",\"radius\":6}")
+        nodes.push("{\"type\":\"Text\",\"text\":$text,\"x\":${x+6},\"y\":$y,\"width\":$w,\"height\":22,\"fontSize\":13}")
+        nodes.push("{\"type\":\"Value\",\"bind\":$bind,\"x\":${x+6},\"y\":${y+22},\"width\":$w,\"height\":22,\"color\":\"#80d9ee\",\"decimals\":2}")
+        let control = if p.choices.is_empty() { "Slider" } else { "Select" }
+        nodes.push("{\"type\":\"$control\",\"bind\":$bind,$area}")
+    }
+    "{\"width\":${view.width},\"height\":$height,\"background\":${mud_core.json_escape(view.background)}${view.options},\"nodes\":[${std.text.join(nodes,",")}]}"
+}

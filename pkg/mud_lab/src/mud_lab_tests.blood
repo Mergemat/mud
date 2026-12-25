@@ -31,17 +31,14 @@ test "schroeder rt60 decay measurement" {
     assert dec.rt60_seconds > 0.42 && dec.rt60_seconds < 0.58
 }
 
-test "run real Prism.test.json and Orbit.test.json suites" {
+test "run the bundled delay, saturator and spectral gate suites" {
     provide { std.sys.Host, mud_runtime.DlKernel } {
-        let prism = mud_compiler.compile_file("tests/plugins/Prism.mud")?
-        let r_prism = run_test_suite(prism, .Some("tests/plugins/Prism.test.json"), .None)?
-        assert r_prism.failed == 0
-        assert r_prism.passed >= 4
-
-        let orbit = mud_compiler.compile_file("tests/plugins/Orbit.mud")?
-        let r_orbit = run_test_suite(orbit, .Some("tests/plugins/Orbit.test.json"), .None)?
-        assert r_orbit.failed == 0
-        assert r_orbit.passed >= 4
+        for name in ["delay", "saturator", "spectral_gate"] {
+            let base = "skills/mud/examples/$name"
+            let c = mud_compiler.compile_file("${base}.mud")?
+            let report = run_test_suite(c, .Some("${base}.test.json"), .None)?
+            assert report.failed == 0 && report.passed >= 4
+        }
     }
 }
 
@@ -82,7 +79,7 @@ test "measure_band rejects bands with no FFT bin and flags out-of-band energy" {
 
 test "test suite fails frequency check when no FFT bin falls in band" {
     provide { std.sys.Host, mud_runtime.DlKernel } {
-        let trim = mud_compiler.compile_file("tests/plugins/Trim.mud")?
+        let trim = mud_compiler.compile_file("skills/mud/examples/gain.mud")?
         let tmp_dir = std.sys.Env.var("TMPDIR") ?? (std.sys.Env.var("TEMP") ?? "/tmp")
         let suite_path = std.path.join(tmp_dir, "mud_empty_band_check.test.json")
         let suite_json = "[{\"name\":\"empty band must fail\",\"signal\":\"sine\",\"freq\":440,\"rate\":96000,\"seconds\":0.15,\"bands\":[{\"hz\":[437,443],\"outside_db\":[-300,-45]}]}]"

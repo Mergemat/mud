@@ -311,6 +311,7 @@ fn run_cmd(cmd: MudCmd, g: GlobalOpts) -> u8 needs { std.sys.Env, std.sys.Fs, st
             let first_params: u64 = 0
             for path in files {
                 let c = mud_compiler.compile_file(path)?
+                if c.view is .Some(_) { let _ = mud_view.compile_view(c)? }
                 let key = mud_core.ascii_lower(c.code)
                 if seen.get_view(key) is .Some(prev) {
                     fail mud_core.err_hint("PLUGIN_CONFLICT", "plugin code '${c.code}' in '$path' conflicts with '$prev' (bundle IDs ignore case)", "choose a distinct 4-character plugin code")
@@ -642,20 +643,19 @@ fn run_cmd(cmd: MudCmd, g: GlobalOpts) -> u8 needs { std.sys.Env, std.sys.Fs, st
             mud_runtime.unload_engine(eng)
             0u8
         },
+        .Shader { file, entry, constants, out } => {
+            mud_view.compile_shader_file(file, out, mud_view.ShaderOptions { entry: entry.clone(), constants: constants.clone() })?
+            if g.is_json() { println(std.json.encode(OkOutputJson { output: out.clone() })) }
+            else if !g.quiet { println("wrote $out") }
+            0u8
+        },
         .Ui { file, out } => {
             let c = mud_compiler.compile_file(file)?
             let v = mud_view.compile_view(c)?
-            if out.ends_with(".d.ts") { mud_core.write_text_file(out, v.dts)? }
-            else { mud_core.write_text_file(out, v.html)? }
+            if !out.ends_with(".json") { fail mud_core.err("VIEW","expected .json for the native editor scene") }
+            mud_core.write_text_file(out, mud_view.native_scene(v,c.params))?
             if g.is_json() { println(std.json.encode(OkOutputJson { output: out.clone() })) }
             else if !g.quiet { println("wrote $out (${v.width}x${v.height})") }
-            0u8
-        },
-        .Web { file, out } => {
-            let c = mud_compiler.compile_file(file)?
-            let p = mud_host.bundle_web(c, out)?
-            if g.is_json() { println(std.json.encode(OkOutputJson { output: p })) }
-            else if !g.quiet { println("wrote $p") }
             0u8
         },
         .Build { file, out, jobs } => {

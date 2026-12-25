@@ -88,13 +88,21 @@ struct Product {
     name: str
     code: str
     vendor: str = "MUD"
-    editor_kind: str = "web"
+    editor_kind: str = "native"
     kind: str
     kernel: str
     plugin_version: str = "0.1.0"
     shader: bool = false
     midi: bool
     midi_output: bool
+}
+
+fn write_changed(path: str, content: str) needs { std.sys.Fs } fails { mud_core.MudError } {
+    let same = try { std.sys.Fs.read_text(path)? == content } catch {
+        std.sys.IoError { .. } => false,
+        std.Malformed { .. } => false,
+    }
+    if !same { mud_core.write_text_file(path, content)? }
 }
 
 pub fn export_portable(
@@ -105,23 +113,51 @@ pub fn export_portable(
     try { std.sys.Fs.make_dir_all(gen_dir)? } catch {
         std.sys.IoError { .. } => fail mud_core.err("IO", "failed to create '$gen_dir'")
     }
-    let view = mud_view.compile_view(c)?
+    let target: mud_view.Target = if std.os.target() is .MacOs { .Metal } else { .Vulkan }
+    let view = mud_view.compile_for(c, target)?
     let windows = std.os.target() is .Windows
     let kernel = if windows { "mud_${c.name}_${c.code}.dll" } else { "libmud_kernel.a" }
     let kind = if c.has_audio_input { "effect" } else if c.midi { "instrument" } else { "generator" }
     let meta = std.json.encode(Product {
+        shader: !view.shaders.is_empty(),
         name: c.name.clone(), code: c.code.clone(), kind, kernel: kernel.clone(),
         midi: c.midi, midi_output: c.midi_output,
     })
-    mud_core.write_text_file(std.path.join(gen_dir, "metadata.json"), meta)?
-    mud_core.write_text_file(std.path.join(gen_dir, "kernel.blood"), c.kernel_blood)?
-    let editor = "namespace mud { static constexpr char editorHTML[] = ${mud_core.json_escape(view.html)}; }\n"
-    mud_core.write_text_file(std.path.join(gen_dir, "plugin.hpp"), "${c.plugin_hpp}$editor")?
-    mud_core.write_text_file(std.path.join(gen_dir, "editor.html"), view.html)?
-    mud_core.write_text_file(std.path.join(gen_dir, "editor.d.ts"), view.dts)?
+    write_changed(std.path.join(gen_dir, "metadata.json"), meta)?
+    write_changed(std.path.join(gen_dir, "kernel.blood"), c.kernel_blood)?
+    write_changed(std.path.join(gen_dir, "editor.json"),mud_view.native_scene(view,c.params))?
+    write_changed(std.path.join(gen_dir, "plugin.hpp"),"${c.plugin_hpp}\n${view.cpp}")?
 
     let lib_path = std.path.join(gen_dir, kernel)
-    let _ = mud_runtime.build_kernel_artifact(c, if windows { "cdylib" } else { "staticlib" }, lib_path, "3")?
+    let kind_lib = if windows { "cdylib" } else { "staticlib" }
+    let blood = mud_runtime.find_blood_bin()
+    let version = run_cmd(blood, ["--version"])?
+    if !version.0 { fail mud_core.err("BUILD", "cannot identify compiler '$blood'") }
+    let arch = if std.os.host_cpu() is .Aarch64 { "arm64" } else { "x64" }
+    let os = match std.os.target() { .Windows => "win", .MacOs => "mac", _ => "linux" }
+    let key = mud_core.blake3_hex("${c.kernel_hash}:$os:$arch:$kind_lib:3:$blood:${version.1}:${version.2}")
+    let cached = std.path.join(mud_runtime.cache_dir(), "bin/${key}_$kernel")
+    if !(std.sys.Fs.exists(cached) ?? false) {
+        let tmp = "$cached.${std.perf.now_ns()}"
+        defer { std.sys.Fs.remove(tmp) ?? () }
+        let _ = mud_runtime.build_kernel_artifact(c, kind_lib, tmp, "3")?
+        try { std.sys.Fs.rename(tmp, cached)? } catch {
+            std.sys.IoError { .. } => if !(std.sys.Fs.exists(cached) ?? false) {
+                fail mud_core.err("CACHE", "cannot publish '$cached'")
+            }
+        }
+    }
+    let same = try { std.sys.Fs.read(lib_path)? == std.sys.Fs.read(cached)? } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if !same {
+        let tmp = "$lib_path.${std.perf.now_ns()}"
+        defer { std.sys.Fs.remove(tmp) ?? () }
+        try {
+            let _ = std.sys.Fs.copy_file(cached, tmp)?
+            std.sys.Fs.rename(tmp, lib_path)?
+        } catch { std.sys.IoError { .. } => fail mud_core.err("IO", "cannot install '$lib_path'") }
+    }
     out_dir.clone()
 }
 
@@ -140,6 +176,9 @@ pub fn build_desktop(
         "-S", host_dir(), "-B", build_dir.clone(), "-DCMAKE_BUILD_TYPE=Release",
         "-DMUD_JUCE=${absolute(juce)?}", "-DMUD_TOOLS=${absolute(tools_dir())?}",
     ]
+    if std.os.target() is .MacOs {
+        args.push("-DMUD_SHARED=${absolute(mud_runtime.juce_cache())?}")
+    }
     // Visual Studio selects the installed MSVC toolset and Windows SDK.
     if !(std.os.target() is .Windows) {
         args.push("-G")
@@ -180,10 +219,4 @@ pub fn validate_product(c: mud_compiler.Compiled, dist_dir: str) -> str needs { 
     let r = run_cmd(bin, args)?
     if !r.0 { fail mud_core.err("VALIDATE", "VST3 validation failed:\n${r.2}\n${r.1}") }
     "validated $vst3 with ${if linux_arm() { "MUD VST3 probe" } else { "pluginval" }}"
-}
-
-pub fn bundle_web(c: mud_compiler.Compiled, out_path: str) -> str needs { std.sys.Fs } fails { mud_core.MudError } {
-    let view = mud_view.compile_view(c)?
-    mud_core.write_text_file(out_path, view.html)?
-    out_path.clone()
 }

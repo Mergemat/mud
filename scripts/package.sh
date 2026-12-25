@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Run from a clean checkout after building and testing build/mud.
+# Run from a clean checkout after building and testing build/mud and build/mud-naga.
 set -euo pipefail
 version=$(build/mud --version)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "v$version" == "$1" ]] ||
     { echo "Expected tag v$version, got $1" >&2; exit 1; }
 case "$(uname -s)-$(uname -m)" in
-    Darwin-arm64) asset=MUD-CLI.zip; codesign --verify --strict build/mud ;;
+    Darwin-arm64) asset=MUD-CLI.zip; codesign --verify --strict build/mud build/mud-naga ;;
     Linux-x86_64) asset=MUD-CLI-linux-x64.tar.gz ;;
     Linux-aarch64) asset=MUD-CLI-linux-arm64.tar.gz ;;
     *) echo "Unsupported build machine" >&2; exit 1 ;;
@@ -16,6 +16,8 @@ kit="$stage/MUD"
 mkdir -p "$kit/bin" "$kit/libexec" "$kit/skills" kits
 install -m 755 scripts/mud-launcher.sh "$kit/bin/mud"
 install -m 755 build/mud "$kit/libexec/mud"
+install -m 755 build/mud-naga "$kit/libexec/mud-naga"
+node scripts/naga-notices.mjs "$kit/NAGA-NOTICES.txt"
 cp -R host docs LICENSE "$kit/"
 cp -R skills/mud "$kit/skills/"
 # The DSP compiler is needed at runtime, including its std-store and notices.

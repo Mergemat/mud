@@ -3,8 +3,6 @@
 set -euo pipefail
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 case "$1" in
-    runner) source="$root/ui/runner/main.mm"
-        frameworks=(AppKit WebKit JavaScriptCore) ;;
     movie) source="$root/host/Movie.mm"
         frameworks=(Foundation AVFoundation CoreMedia CoreVideo CoreGraphics ImageIO) ;;
     *) exit 2 ;;

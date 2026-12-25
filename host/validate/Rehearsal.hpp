@@ -9,7 +9,7 @@ struct OffscreenScene : HostedEditor {
         : HostedEditor(p, job["scene"]["width"], job["scene"]["height"]) {
         until([&] { return locate(panel.contentView); },
               "No native rehearsal peer. Rebuild the plugin with the current MUD version");
-        require(!findView(panel.contentView) && !panel.keyWindow && !panel.mainWindow,
+        require(!panel.keyWindow && !panel.mainWindow,
                 "Expected a noninteractive native scene");
     }
 

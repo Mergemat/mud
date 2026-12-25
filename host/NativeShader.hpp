@@ -4,6 +4,7 @@
 #import <Metal/Metal.h>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace mud::host::shader {
 
@@ -36,12 +37,13 @@ fragment float4 mudFragment(float4 pos [[position]], constant MUD& u [[buffer(0)
 struct Pipeline final {
     id<MTLDevice> device = nil;
     id<MTLRenderPipelineState> state = nil, feedback = nil;
+    id<MTLLibrary> library = nil;
     std::string error;
 
     Pipeline() = default;
     Pipeline(const Pipeline&) = delete;
     Pipeline& operator=(const Pipeline&) = delete;
-    ~Pipeline() { [state release]; [feedback release]; [device release]; }
+    ~Pipeline() { [library release]; [state release]; [feedback release]; [device release]; }
 
     bool compile(const std::string& source) {
         device = MTLCreateSystemDefaultDevice();
@@ -59,7 +61,7 @@ struct Pipeline final {
             return false;
         }
         NSError* problem = nil;
-        id<MTLLibrary> library = [device newLibraryWithSource:text options:nil error:&problem];
+        library = [device newLibraryWithSource:text options:nil error:&problem];
         if (library) {
             auto* descriptor = [[[MTLRenderPipelineDescriptor alloc] init] autorelease];
             descriptor.vertexFunction = [[library newFunctionWithName:@"mudVertex"] autorelease];
@@ -72,7 +74,6 @@ struct Pipeline final {
                 descriptor.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA16Float;
                 feedback = [device newRenderPipelineStateWithDescriptor:descriptor error:&problem];
             }
-            [library release];
             if (state && (!multipass || feedback)) return true;
         }
         const auto* message = problem.localizedDescription.UTF8String;
@@ -86,7 +87,9 @@ struct Pipeline final {
 
 #ifdef MUD_SHADER
 #include "NativeAnalysis.hpp"
-#include "ShaderData.hpp"
+#include "ShaderPlan.hpp"
+#include "ShaderImage.hpp"
+#import <IOSurface/IOSurface.h>
 #include <juce_graphics/juce_graphics.h>
 #include <cstring>
 #include <new>
@@ -98,64 +101,155 @@ namespace mud::host::shader {
 // simulation state. Any subsequent HDR passes use separate scratch images.
 // Only the display texture and readback data need a ring of in-flight slots.
 struct Resources final {
-    explicit Resources(unsigned count) : passes(count) {}
-    const unsigned passes;
+    Plan plan;
     std::array<id<MTLTexture>, 4> images {};
     id<MTLTexture> asset = nil;
     id<MTLSamplerState> sampler = nil;
+    std::vector<id<MTLTexture>> textures;
+    std::vector<id<MTLBuffer>> storage;
+    std::vector<id<MTLComputePipelineState>> kernels;
+    std::vector<NSUInteger> offsets;
+    NSUInteger length = sizeof(Uniforms);
     std::uint32_t frame = 0;
     double lastTime = 0;
+    bool clearStorage = false;
 
+    Resources() = default;
     Resources(const Resources&) = delete;
     Resources& operator=(const Resources&) = delete;
     ~Resources() {
         [asset release];
         [sampler release];
-        for (auto texture : images) [texture release];
+        resetFrameState();
+        for (auto texture : textures) [texture release];
+        for (auto kernel : kernels) [kernel release];
     }
 
-    // Decode PNG and create immutable resources on the compiler thread.
-    bool load(id<MTLDevice> device, const juce::String& url) {
-        if (passes == 1 && url.isEmpty()) return true;
-        auto* desc = [[[MTLSamplerDescriptor alloc] init] autorelease];
-        desc.minFilter = desc.magFilter = MTLSamplerMinMagFilterLinear;
-        desc.sAddressMode = desc.tAddressMode = MTLSamplerAddressModeClampToEdge;
-        sampler = [device newSamplerStateWithDescriptor:desc];
-        if (!sampler) return false;
-        if (url.isEmpty()) return true;
-        juce::MemoryOutputStream bytes;
-        if (!juce::Base64::convertFromBase64(bytes, url.fromFirstOccurrenceOf(",", false, false))) return false;
-        const auto image = juce::ImageFileFormat::loadFrom(bytes.getData(), bytes.getDataSize());
-        if (image.isNull()) return false;
-        const auto w = image.getWidth(), h = image.getHeight();
-        auto* texture = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
-            width:w height:h mipmapped:NO];
-        texture.usage = MTLTextureUsageShaderRead;
-        asset = [device newTextureWithDescriptor:texture];
-        if (!asset) return false;
-        juce::Image::BitmapData pixels(image, juce::Image::BitmapData::readOnly);
-        std::vector<std::uint8_t> rgba(size_t(w) * h * 4);
-        auto* dest = rgba.data();
-        for (int y = 0; y < h; ++y)
-            for (int x = 0; x < w; ++x) {
-                auto c = pixels.getPixelColour(x, y);
-                *dest++ = c.getRed();
-                *dest++ = c.getGreen();
-                *dest++ = c.getBlue();
-                *dest++ = c.getAlpha();
+    // Compiled pipelines and input textures survive editor close. In-flight
+    // Metal commands retain their own resources until the GPU is done.
+    void resetFrameState() {
+        for (auto& image : images) { [image release]; image = nil; }
+        for (auto& buffer : storage) { [buffer release]; buffer = nil; }
+        clearStorage = false;
+        frame = 0;
+        lastTime = 0;
+    }
+
+    bool allocateStorage(id<MTLDevice> device) {
+        for (size_t i = 0; i < storage.size(); ++i) {
+            const auto& r = plan.resources[i];
+            if (r.kind != Resource::Buffer) continue;
+            if (r.bytes > device.maxBufferLength) return false;
+            storage[i] = [device newBufferWithLength:r.bytes options:MTLResourceStorageModePrivate];
+            if (!storage[i]) return false;
+            clearStorage = true;
+        }
+        return true;
+    }
+
+    static id<MTLTexture> upload(id<MTLDevice> device, PixelData& pixels) {
+        auto* desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+            width:pixels.width height:pixels.height mipmapped:NO];
+        desc.usage = MTLTextureUsageShaderRead;
+        auto texture = [device newTextureWithDescriptor:desc];
+        [texture replaceRegion:MTLRegionMake2D(0, 0, pixels.width, pixels.height) mipmapLevel:0
+            withBytes:pixels.rgba.data() bytesPerRow:pixels.width * 4];
+        std::vector<uint8_t>().swap(pixels.rgba);
+        return texture;
+    }
+
+    bool load(const Pipeline& pipeline, const juce::var& node) {
+        if (!readPlan(plan, node)) return false;
+        auto device = pipeline.device;
+        if (plan.needsSampler()) {
+            auto* desc = [[[MTLSamplerDescriptor alloc] init] autorelease];
+            desc.minFilter = desc.magFilter = MTLSamplerMinMagFilterLinear;
+            desc.sAddressMode = desc.tAddressMode = MTLSamplerAddressModeClampToEdge;
+            sampler = [device newSamplerStateWithDescriptor:desc];
+            if (!sampler) return false;
+        }
+        if (plan.asset.width && !(asset = upload(device, plan.asset))) return false;
+        textures.resize(plan.resources.size());
+        storage.resize(plan.resources.size());
+        offsets.resize(plan.resources.size());
+        for (size_t i = 0; i < plan.resources.size(); ++i) {
+            auto& r = plan.resources[i];
+            if (r.kind == Resource::Uniform) {
+                length = (length + 255) & ~NSUInteger(255);
+                offsets[i] = length;
+                length += (NSUInteger(r.bytes) + 15) & ~NSUInteger(15);
+            } else if (r.kind == Resource::Texture) {
+                if (!(textures[i] = upload(device, r.image))) return false;
             }
-        [asset replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0
-            withBytes:rgba.data() bytesPerRow:w * 4];
+        }
+        for (const auto& step : plan.kernels) {
+            auto name = [NSString stringWithUTF8String:step.metal.c_str()];
+            auto fn = [[pipeline.library newFunctionWithName:name] autorelease];
+            if (!fn) return false;
+            auto kernel = [device newComputePipelineStateWithFunction:fn error:nullptr];
+            if (!kernel) return false;
+            kernels.push_back(kernel);
+            const auto& t = step.threads;
+            if (uint64_t(t[0]) * t[1] * t[2] > kernel.maxTotalThreadsPerThreadgroup) return false;
+        }
+        return length <= device.maxBufferLength;
+    }
+
+    void update(id<MTLBuffer> block, const std::vector<float>& params) const {
+        for (size_t i = 0; i < plan.resources.size(); ++i) {
+            const auto& r = plan.resources[i];
+            if (r.kind == Resource::Uniform)
+                r.update(static_cast<uint8_t*>(block.contents) + offsets[i], params);
+        }
+    }
+
+    // A serial encoder orders dependent dispatches and keeps bindings live.
+    bool compute(id<MTLCommandBuffer> buffer, id<MTLBuffer> uniforms, id<MTLTexture> previous,
+                 NSUInteger w, NSUInteger h, float dt) const {
+        if (kernels.empty()) return true;
+        auto enc = [buffer computeCommandEncoder];
+        if (!enc) return false;
+        [enc setBuffer:uniforms offset:0 atIndex:0];
+        if (plan.passes > 1) {
+            const PassInfo metadata {0, plan.passes, frame, dt};
+            [enc setBytes:&metadata length:sizeof(metadata) atIndex:1];
+            [enc setTexture:previous atIndex:2];
+            [enc setTexture:previous atIndex:3];
+        }
+        if (sampler) [enc setSamplerState:sampler atIndex:4];
+        if (asset) [enc setTexture:asset atIndex:5];
+        if (!plan.sizes.empty()) [enc setBytes:plan.sizes.data() length:4*plan.sizes.size() atIndex:30];
+        for (size_t i = 0; i < plan.resources.size(); ++i) {
+            const auto& r = plan.resources[i];
+            if (!(r.stages & 2)) continue;
+            switch (r.kind) {
+                case Resource::Uniform: [enc setBuffer:uniforms offset:offsets[i] atIndex:r.slot]; break;
+                case Resource::Buffer: [enc setBuffer:storage[i] offset:0 atIndex:r.slot]; break;
+                case Resource::Texture: [enc setTexture:textures[i] atIndex:r.slot]; break;
+                case Resource::Sampler: [enc setSamplerState:sampler atIndex:r.slot]; break;
+            }
+        }
+        for (size_t j = 0; j < kernels.size(); ++j) {
+            [enc setComputePipelineState:kernels[j]];
+            const auto& step = plan.kernels[j];
+            for (size_t i = 0; i < step.shared.size(); ++i)
+                [enc setThreadgroupMemoryLength:step.shared[i] atIndex:i];
+            const auto g = step.grid(unsigned(w), unsigned(h));
+            const auto& t = step.threads;
+            [enc dispatchThreadgroups:MTLSizeMake(g[0], g[1], g[2])
+                 threadsPerThreadgroup:MTLSizeMake(t[0], t[1], t[2])];
+        }
+        [enc endEncoding];
         return true;
     }
 
     bool resize(id<MTLDevice> device, NSUInteger w, NSUInteger h) {
-        if (passes == 1 || (images[0].width == w && images[0].height == h)) return true;
+        if (plan.passes == 1 || (images[0].width == w && images[0].height == h)) return true;
         auto* desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
             width:w height:h mipmapped:NO];
         desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
         desc.storageMode = MTLStorageModePrivate;
-        for (unsigned i = 0; i < passes; ++i) {
+        for (unsigned i = 0; i < plan.surfaces(); ++i) {
             [images[i] release];
             images[i] = [device newTextureWithDescriptor:desc];
             if (!images[i]) return false;
@@ -177,6 +271,14 @@ struct Resources final {
     bool encode(id<MTLCommandBuffer> buffer, const Pipeline& pipeline,
                 id<MTLBuffer> uniforms, id<MTLTexture> display, double time) {
         if (!resize(pipeline.device, display.width, display.height)) return false;
+        if (clearStorage) {
+            auto clearBuffers = [buffer blitCommandEncoder];
+            if (!clearBuffers) return false;
+            for (auto b : storage) if (b) [clearBuffers fillBuffer:b range:NSMakeRange(0,b.length) value:0];
+            [clearBuffers endEncoding];
+            clearStorage = false;
+        }
+        const auto passes = plan.passes;
         const auto previous = images[1 - (frame & 1)];
         if (passes > 1 && frame == 0) {
             auto init = [buffer renderCommandEncoderWithDescriptor:clear(previous)];
@@ -185,10 +287,13 @@ struct Resources final {
         }
         auto source = previous;
         const auto dt = frame ? float(std::clamp(time - lastTime, 0., .1)) : 0.f;
+        if (!compute(buffer, uniforms, previous, display.width, display.height, dt)) return false;
         for (unsigned i = 0; i < passes; ++i) {
             const bool finalPass = i + 1 == passes;
-            auto target = finalPass ? display : images[i ? i + 1 : frame & 1];
-            auto render = [buffer renderCommandEncoderWithDescriptor:clear(target)];
+            auto target = finalPass ? display : images[Plan::output(i, frame & 1)];
+            auto pass = clear(target);
+            if (!plan.discard) pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+            auto render = [buffer renderCommandEncoderWithDescriptor:pass];
             if (!render) return false;
             [render setRenderPipelineState:finalPass ? pipeline.state : pipeline.feedback];
             [render setFragmentBuffer:uniforms offset:0 atIndex:0];
@@ -200,6 +305,17 @@ struct Resources final {
             }
             if (sampler) [render setFragmentSamplerState:sampler atIndex:4];
             if (asset) [render setFragmentTexture:asset atIndex:5];
+            if (!plan.sizes.empty()) [render setFragmentBytes:plan.sizes.data() length:4*plan.sizes.size() atIndex:30];
+            for (size_t index = 0; index < plan.resources.size(); ++index) {
+                const auto& r = plan.resources[index];
+                if (!(r.stages & 1)) continue;
+                switch (r.kind) {
+                    case Resource::Uniform: [render setFragmentBuffer:uniforms offset:offsets[index] atIndex:r.slot]; break;
+                    case Resource::Buffer: [render setFragmentBuffer:storage[index] offset:0 atIndex:r.slot]; break;
+                    case Resource::Texture: [render setFragmentTexture:textures[index] atIndex:r.slot]; break;
+                    case Resource::Sampler: [render setFragmentSamplerState:sampler atIndex:r.slot]; break;
+                }
+            }
             [render drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
             [render endEncoding];
             source = target;
@@ -217,6 +333,8 @@ struct Slot final {
     id<MTLBuffer> uniforms = nil, pixels = nil;
     id<MTLCommandBuffer> command = nil;
     NSUInteger width = 0, height = 0, stride = 0;
+    juce::Image image;
+    bool direct = false;
     std::uint64_t serial = 0;
 
     Slot() = default;
@@ -224,61 +342,91 @@ struct Slot final {
     Slot& operator=(const Slot&) = delete;
     ~Slot() { [command release]; [texture release]; [uniforms release]; [pixels release]; }
 
-    bool prepare(id<MTLDevice> device, NSUInteger w, NSUInteger h) {
-        if (!uniforms)
-            uniforms = [device newBufferWithLength:sizeof(Uniforms) options:MTLResourceStorageModeShared];
+    bool prepare(id<MTLDevice> device, NSUInteger w, NSUInteger h, NSUInteger length) {
+        if (!uniforms) {
+            uniforms = [device newBufferWithLength:length options:MTLResourceStorageModeShared];
+            if (!uniforms) return false;
+            new (uniforms.contents) Uniforms{};
+        }
         if (width != w || height != h) {
             [texture release];
             [pixels release];
+            pixels = nil;
+            texture = nil;
+            image = {};
             width = w;
             height = h;
             stride = (width * 4 + 255) & ~NSUInteger(255);
             auto* desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
                 width:width height:height mipmapped:NO];
             desc.usage = MTLTextureUsageRenderTarget;
-            desc.storageMode = MTLStorageModePrivate;
-            texture = [device newTextureWithDescriptor:desc];
-            pixels = [device newBufferWithLength:stride * height options:MTLResourceStorageModeShared];
+            // On unified memory render directly into an IOSurface. Discrete
+            // devices can still blit to a mapped staging buffer without a CPU copy.
+            if (@available(macOS 10.15, *)) {
+                if (device.hasUnifiedMemory) {
+                    auto surface = IOSurfaceCreate((CFDictionaryRef)@{
+                        (id)kIOSurfaceWidth:@(width), (id)kIOSurfaceHeight:@(height),
+                        (id)kIOSurfaceBytesPerElement:@4, (id)kIOSurfaceBytesPerRow:@(stride),
+                        (id)kIOSurfacePixelFormat:@(0x42475241u) });
+                    if (surface) {
+                        desc.storageMode = MTLStorageModeShared;
+                        texture = [device newTextureWithDescriptor:desc iosurface:surface plane:0];
+                        CFRelease(surface);
+                    }
+                }
+            }
+            direct = texture!=nil;
+            if (!direct) {
+                desc.storageMode = MTLStorageModePrivate;
+                texture = [device newTextureWithDescriptor:desc];
+                pixels = [device newBufferWithLength:stride * height options:MTLResourceStorageModeShared];
+            }
+            if (!texture || (!direct && !pixels)) return false;
+            void* data = direct ? IOSurfaceGetBaseAddress(texture.iosurface) : pixels.contents;
+            if (!data) return false;
+            id backing = direct ? (id)texture : (id)pixels;
+            std::shared_ptr<void> owner([backing retain], [](void* p){ [(id)p release]; });
+            image = juce::Image(*new ShaderImage(std::move(owner), data, int(stride), int(w), int(h)));
         }
-        return uniforms && pixels && texture;
+        return uniforms && image.isValid();
     }
 
     bool submit(id<MTLCommandQueue> queue, const Pipeline& pipeline, Resources& resources, double time) {
         auto buffer = [queue commandBuffer];
         if (!resources.encode(buffer, pipeline, uniforms, texture, time)) return false;
-        auto blit = [buffer blitCommandEncoder];
-        if (!blit) return false;
-        [blit copyFromTexture:texture sourceSlice:0 sourceLevel:0
-            sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(width, height, 1)
-            toBuffer:pixels destinationOffset:0 destinationBytesPerRow:stride
-            destinationBytesPerImage:stride * height];
-        [blit endEncoding];
+        if (!direct) {
+            auto blit = [buffer blitCommandEncoder];
+            if (!blit) return false;
+            [blit copyFromTexture:texture sourceSlice:0 sourceLevel:0
+                sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(width, height, 1)
+                toBuffer:pixels destinationOffset:0 destinationBytesPerRow:stride
+                destinationBytesPerImage:stride * height];
+            [blit endEncoding];
+        }
         command = [buffer retain];
         [buffer commit];
         return true;
     }
 
-    void copyTo(juce::Image& image) const {
-        static_assert(JUCE_LITTLE_ENDIAN && sizeof(juce::PixelARGB) == 4);
-        if (image.getWidth() != int(width) || image.getHeight() != int(height))
-            image = juce::Image(juce::Image::ARGB, int(width), int(height), false, juce::SoftwareImageType());
-        juce::Image::BitmapData dest(image, juce::Image::BitmapData::writeOnly);
-        const auto* src = static_cast<const std::uint8_t*>(pixels.contents);
-        for (NSUInteger y = 0; y < height; ++y)
-            std::memcpy(dest.getLinePointer(int(y)), src + y * stride, width * 4);
-    }
 };
 
 } // namespace mud::host::shader
 
 namespace mud::host {
 
+struct ShaderProgram {
+    shader::Pipeline pipeline;
+    shader::Resources resources;
+    bool compiled = false;
+};
+
 class NativeShader final : private juce::Thread {
 public:
-    explicit NativeShader(const juce::String& text, const juce::var& node = {})
-        : juce::Thread("MUD Metal compiler"), source(text.toStdString()), image(node["image"].toString()),
-          scale(node.getProperty("scale", 1.)), period(1000. / double(node.getProperty("fps", 30))),
-          resources(unsigned(int(node.getProperty("passes", 1)))) {
+    NativeShader(const juce::String& text, const juce::var& node, std::shared_ptr<ShaderProgram> program)
+        : juce::Thread("MUD Metal compiler"), cached(std::move(program)),
+          pipeline(cached->pipeline), resources(cached->resources),
+          source(cached->compiled ? std::string{} : text.toStdString()), config(node),
+          scale(node.getProperty("scale", 1.)), period(1000. / double(node.getProperty("fps", 30))) {
         if (!startThread(Priority::low)) failed = true;
     }
 
@@ -286,6 +434,7 @@ public:
         // A host can unload this binary immediately after closing its editor.
         // Join the compiler only. GPU work has no plugin-owned callbacks.
         stopThread(-1);
+        resources.resetFrameState();
         [queue release];
     }
 
@@ -315,11 +464,14 @@ public:
                     slot.command = nil;
                     if (slot.serial > displayed && (!newest || slot.serial > newest->serial)) newest = &slot;
                 }
-                if (!spare) spare = &slot;
+
             }
             if (newest) {
-                newest->copyTo(bitmap);
+                bitmap = newest->image;
                 displayed = newest->serial;
+            }
+            for (auto& slot : slots) {
+                if (!slot.command && slot.image.getReferenceCount() <= 1) { spare = &slot; break; }
             }
             const double now = juce::Time::getMillisecondCounterHiRes();
             // Preserve fractional deadlines over timer jitter. Drop backlog
@@ -328,10 +480,14 @@ public:
                 if (submitted == 0) start = now;
                 nextFrame = (now - nextFrame >= period ? now : nextFrame) + period;
                 const auto [w, h] = shader::extent(width * scale, height * scale);
-                if (spare->prepare(pipeline.device, w, h)) {
-                    auto& u = *new (spare->uniforms.contents) shader::Uniforms{};
+                if (spare->prepare(pipeline.device, w, h, resources.length)) {
+                    auto& u = *static_cast<shader::Uniforms*>(spare->uniforms.contents);
                     const double time = offline ? rehearsalTime : (now - start) * 0.001;
-                    shader::pack(u, w, h, time, controls, frame, custom);
+                    shader::pack(u, w, h, time, controls, frame, custom, resources.plan.spectra);
+                    if (!resources.plan.resources.empty()) {
+                        shader::capture(params, controls);
+                        resources.update(spare->uniforms, params);
+                    }
                     spare->serial = ++submitted;
                     failed = !spare->submit(queue, pipeline, resources, time);
                     if (offline && !failed) {
@@ -340,7 +496,7 @@ public:
                         [spare->command release];
                         spare->command = nil;
                         if (!failed) {
-                            spare->copyTo(bitmap);
+                            bitmap = spare->image;
                             displayed = spare->serial;
                         }
                         return !failed;
@@ -360,17 +516,23 @@ public:
 private:
     void run() override {
         @autoreleasepool {
-            if (!pipeline.compile(source) || !resources.load(pipeline.device, image)) return;
+            if (!cached->compiled) {
+                if (!pipeline.compile(source) || !resources.load(pipeline, config)) return;
+                cached->compiled = true;
+            }
+            if (!resources.allocateStorage(pipeline.device)) return;
             queue = [pipeline.device newCommandQueue];
             if (queue) ready.store(true, std::memory_order_release);
         }
     }
 
+    std::shared_ptr<ShaderProgram> cached;
+    shader::Pipeline& pipeline;
+    shader::Resources& resources;
     const std::string source;
-    const juce::String image;
+    const juce::var config;
+    std::vector<float> params;
     const double scale, period;
-    shader::Pipeline pipeline;
-    shader::Resources resources;
     id<MTLCommandQueue> queue = nil;
     std::atomic<bool> ready { false };
     bool failed = false;

@@ -51,7 +51,7 @@ Publish from a fresh directory to exclude stale files.
 
 ## Release MUD
 
-The [workflow](../.github/workflows/mud.yml) builds the CLI and tests fresh installs on Apple Silicon, Linux x64, Linux arm64 and Windows x64. All jobs use the same stable Blood version resolved at the start of the run. Each job builds Orbit from the installed kit, moves the VST3 to a different folder and validates it there.
+The [workflow](../.github/workflows/mud.yml) builds the CLI and tests fresh installs on Apple Silicon, Linux x64, Linux arm64 and Windows x64. All jobs use the same stable Blood version resolved at the start of the run. Each job builds the bundled saturator, moves the VST3 to a different folder and validates it there.
 
 1. Update `VERSION` in [mud_core.blood](../pkg/mud_core/src/mud_core.blood) and push to main.
 2. Check the four platform jobs. A manual workflow run also saves the tested kits without publishing.

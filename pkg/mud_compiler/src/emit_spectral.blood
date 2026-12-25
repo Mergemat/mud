@@ -1,0 +1,582 @@
+namespace mud_compiler
+
+fn quality_expr(def: u64, param: Option<u64>, fixed: Option<u64>, bounce: Option<u64>, lo: u64, hi: u64) -> str {
+    if param.is_none() && fixed.is_none() && bounce.is_none() { return "${def}u64" }
+    let live = if param is .Some(i) { "tgt[${i}u64]" } else { "${def}.0" }
+    let selected = if fixed is .Some(n) { "(if offline { ${n}.0 } else { $live })" }
+        else if bounce is .Some(j) { "(if offline { tgt[${j}u64] } else { $live })" }
+        else { live.clone() }
+    // Reject malformed host values before using them for strides or array offsets.
+    "{ let v = $selected; let q = if v >= ${lo}.0 && v <= ${hi}.0 { v.to_u64() } else { 0u64 }; if q > 0u64 && q.to_f64() == v && (q & (q - 1u64)) == 0u64 { q } else { ${def}u64 } }"
+}
+
+// Twiddles are stored in butterfly order. The forward DIT reads bit-reversed
+// samples, the inverse DIF produces them, so neither needs a permutation pass.
+// Specialise each radix-2 pass to its stride. The transform's scratch
+// slice is checked once by the caller. Constant limits let LLVM prove the
+// vector loads and stores stay within it, including on shorter live sizes.
+fn emit_fft(mut out: std.bytes.Bytes, si: u64, n: u64, tw: u64, dynamic: bool, edges: bool) {
+    let width = n / 16
+    for inverse in [false,true] {
+        let name = if inverse { "inverse" } else { "forward" }
+        let extra = std.bytes.Bytes.new()
+        out.push_str("fn fft_${name}_first_$si(mut state: [f64], n: u64) {\n")
+        let half = if inverse { n / 2 } else { 2u64 }
+        while half > 1 && half < n {
+            // Split between the 32- and 64-point passes. Every allowed
+            // transform includes both, even when its size changes live.
+            if half == (if inverse { 16u64 } else { 32u64 }) {
+                out.push_str("}\nfn fft_${name}_last_$si(mut state: [f64], n: u64) {\n")
+            }
+            let block = 2 * half
+            let op = if inverse { r#"                std.simd.f64x2.store_slice(a + c, mut state, k)
+                std.simd.f64x2.store_slice(b + d, mut state, IM + k)
+                std.simd.f64x2.store_slice((a - c) * wr - (b - d) * wi, mut state, k + HALF)
+                std.simd.f64x2.store_slice((b - d) * wr + (a - c) * wi, mut state, IM + k + HALF)
+"# } else { r#"                let tr = c * wr + d * wi
+                let ti = d * wr - c * wi
+                std.simd.f64x2.store_slice(a + tr, mut state, k)
+                std.simd.f64x2.store_slice(b + ti, mut state, IM + k)
+                std.simd.f64x2.store_slice(a - tr, mut state, k + HALF)
+                std.simd.f64x2.store_slice(b - ti, mut state, IM + k + HALF)
+"# }
+            let code = r#"    for stripe in 0..STRIPES {
+        for group in FIRST..LAST {
+            for pair in 0..PAIRS {
+                let j = pair * 2u64
+                let k = stripe * WIDTH + group * BLOCK + j
+                let a = std.simd.f64x2.load_slice(state, k)
+                let b = std.simd.f64x2.load_slice(state, IM + k)
+                let c = std.simd.f64x2.load_slice(state, k + HALF)
+                let d = std.simd.f64x2.load_slice(state, IM + k + HALF)
+                let wr = std.simd.f64x2.load_slice(state, WR + j)
+                let wi = std.simd.f64x2.load_slice(state, WI + j)
+OPS            }
+        }
+    }
+"#
+            let groups = if dynamic { "(n / ${block}u64)" } else { "${n / block}u64" }
+            let pass = code.replace("WIDTH","${width}u64").replace("OPS",op).replace("PAIRS","${half / 2}u64")
+                .replace("BLOCK","${block}u64").replace("HALF","${half}u64").replace("IM","${n}u64")
+                .replace("WR","${tw + 2 * half}u64").replace("WI","${tw + 3 * half}u64")
+            if edges && block < width {
+                // In bit-reversed order, the last 16 inputs occupy the
+                // last lane of each stripe. Only the last group
+                // depends on them. For the inverse, only the first group
+                // contributes to the first 16 outputs.
+                let striped = pass.replace("STRIPES", "16u64")
+                let limit = width / block
+                let boundary = if inverse { 0u64 } else { limit - 1 }
+                out.push_str(striped.replace("FIRST","${boundary}u64").replace("LAST","${boundary + 1}u64"))
+                extra.push_str(striped.replace("FIRST",if inverse { "1u64" } else { "0u64" })
+                    .replace("LAST",if inverse { "${limit}u64" } else { "${limit-1}u64" }))
+            } else {
+                out.push_str(pass.replace("STRIPES","1u64").replace("FIRST","0u64").replace("LAST",groups))
+            }
+            half = if inverse { half / 2 } else { half * 2 }
+        }
+        out.push_str("}\n")
+        if edges {
+            out.push_str("fn fft_${name}_tail_$si(mut state: [f64]) {\n")
+            out.push_str(std.bytes.Bytes.into_str(move extra) ?? "")
+            out.push_str("}\n")
+        }
+    }
+}
+
+fn uses_slot(insts: [IrInst], kind: SlotKind) -> bool {
+    for inst in insts {
+        match inst {
+            .Def { op, .. } => {
+                match op {
+                    .Copy(v) | .Unary { v, .. } => if v.kind == kind { return true },
+                    .Binary { a, b, .. } => if a.kind == kind || b.kind == kind { return true },
+                    .Math { args, .. } => { for a in args { if a.kind == kind { return true } } },
+                    .BinMag { bin_val, .. } => if kind == .Magnitude || bin_val.kind == kind { return true },
+                    _ => (),
+                }
+            },
+            .SetState { v, .. } | .BinOut { v, .. } => if v.kind == kind { return true },
+            _ => (),
+        }
+    }
+    false
+}
+
+// A fixed integer neighbour has no fractional part. Keep the general
+// interpolator for fractional, dynamic and arbitrary bin expressions.
+fn neighbour(op: IrOp, offsets: Map<u64, (bool,u64)>, pad: u64) -> Option<str> {
+    if op is .BinMag { other, bin_val } {
+        let base = if other { "oth_mags" } else { "cur_mags" }
+        if bin_val.kind == .Bin { return .Some("state[$base + k]") }
+        if bin_val.kind == .Temp && offsets.lookup(bin_val.idx) is .Some(offset) {
+            let d = offset.1
+            let sign = if offset.0 { "+" } else { "-" }
+            if d <= pad { return .Some("state[$base + k $sign ${d}u64]") }
+            let idx = if offset.0 { "if k + ${d}u64 < bins { k + ${d}u64 } else { bins - 1u64 }" }
+                else { "if k >= ${d}u64 { k - ${d}u64 } else { 0u64 }" }
+            return .Some("state[$base + ($idx)]")
+        }
+    }
+    .None
+}
+
+// Two channels with the same mask and identical initial per-bin states
+// only need one evaluation. Prove each magnitude read is consumed exclusively
+// as max(left[k],right[k]) or min(left[k],right[k]) at the same index.
+fn linked_mask(st: LoweredStage) -> bool {
+    if st.output == .Complex || uses_slot(st.insts, .Channel)
+        || uses_slot(st.insts, .RealIn) || uses_slot(st.insts, .ImagIn) { return false }
+    let inputs: Map<u64, (bool, str)> = Map.new()
+    for inst in st.insts {
+        match inst {
+            .Def { dst, op } => {
+                match op {
+                    .BinMag { other, bin_val: v } => {
+                        if channel_read(v, inputs) { return false }
+                        let key = match v.kind {
+                            .Bin => "k",
+                            .Temp => "t${v.idx}",
+                            .Const => "c${v.const_f64}",
+                            _ => return false,
+                        }
+                        inputs.insert(dst.idx, (other, key))
+                    },
+                    .Math { op: math, args } => {
+                        if (math == .Max || math == .Min) && args.len() == 2 {
+                            let a = args[0]
+                            let b = args[1]
+                            if (a.kind == .Magnitude && b.kind == .OtherMagnitude)
+                                || (b.kind == .Magnitude && a.kind == .OtherMagnitude) { continue }
+                            if a.kind == .Temp && b.kind == .Temp && inputs.lookup(a.idx) is .Some(x)
+                                && inputs.lookup(b.idx) is .Some(y) && x.0 != y.0 && x.1 == y.1 { continue }
+                        }
+                        for v in args { if channel_read(v, inputs) { return false } }
+                    },
+                    .Copy(v) | .Unary { v, .. } => if channel_read(v, inputs) { return false },
+                    .Binary { a, b, .. } => if channel_read(a, inputs) || channel_read(b, inputs) { return false },
+                    _ => return false,
+                }
+            },
+            .BinOut { v, .. } | .SetState { v, .. } => if channel_read(v, inputs) { return false },
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn channel_read(v: Val, inputs: Map<u64, (bool, str)>) -> bool {
+    v.kind == .Magnitude || v.kind == .OtherMagnitude || (v.kind == .Temp && inputs.lookup(v.idx).is_some())
+}
+
+fn emit_stage(mut out: std.bytes.Bytes, st: LoweredStage, si: u64, np: u64, max_os: u64) {
+    let n = st.fft_max
+    let bins = n / 2 + 1
+    let latency = stage_latency(st)
+    let ring = n * max_os * if st.spread { 2u64 } else { 1u64 }
+    // Shorter choices can use the delay reserved by the largest window.
+    let dynamic = st.fft_param.is_some() || st.fft_offline_param.is_some() || st.fft_offline.is_some()
+    let schedule = st.spread || st.fft_default < n || dynamic
+    // Fixed windows can use both halves of a hop without adding any
+    // latency. Variable windows already have their own scheduler.
+    let edges = !schedule && n >= 1024 && max_os == 1 && st.overlap_param.is_none()
+        && st.overlap_offline.is_none() && st.overlap_offline_param.is_none()
+    let header = 12u64 + if schedule { np } else { 0u64 }
+    let linked = linked_mask(st)
+    // With integer reads, max(L[k],R[k]) commutes with neighbour
+    // lookup. Fractional interpolation and min() need both input tables.
+    let shared_max = linked
+    let offsets: Map<u64, (bool,u64)> = Map.new()
+    let pad = 0u64
+    let hop_inv: Set<u64> = Set.new()
+    for inst in st.insts {
+        match inst {
+            .Def { dst, op } => {
+                if op is .Binary { op: sign, a, b, .. } {
+                    if a.kind == .Bin && b.kind == .Const && b.const_f64 >= 0.0 && b.const_f64 <= 8192.0 {
+                        let d = b.const_f64.to_u64()
+                        if d.to_f64() == b.const_f64 && (sign == "+" || sign == "-") {
+                            offsets.insert(dst.idx, (sign == "+", d))
+                        }
+                    }
+                }
+                if op is .BinMag { bin_val: v, .. } && v.kind != .Bin {
+                    if v.kind == .Temp && offsets.lookup(v.idx) is .Some(offset) {
+                        // Replicate the edge bins once per hop for small
+                        // constant offsets. Distant reads still clamp.
+                        if offset.1 <= 16 && offset.1 > pad { pad = offset.1 }
+                    } else { shared_max = false }
+                }
+                if op is .Math { op: .Min, .. } { shared_max = false }
+                if op_is_invariant(op, hop_inv, .Hop) {
+                    let _ = hop_inv.insert(dst.idx)
+                }
+            },
+            _ => (),
+        }
+    }
+    let channel = ring * 2 + n * 2 + 2 * pad + bins * (1 + st.states.len())
+    let tables = header + channel * 2
+    // Windows and permutations for all N occupy [N,2N) in each table.
+    let total = tables + 6 * n
+    emit_fft(mut out, si, n, tables - header - 2 * ring, dynamic, edges)
+    let peak = uses_slot(st.insts, .PeakBin) || uses_slot(st.insts, .PeakHz)
+    let mags = peak || uses_slot(st.insts, .Magnitude) || uses_slot(st.insts, .OtherMagnitude)
+    let params = if np > 0 { ", pv: [f64]" } else { "" }
+    let args = if np > 0 { ", pv" } else { "" }
+    out.push_str("const STAGE_${si}_TOTAL: u64 = ${total}u64\n")
+    let code = r#"
+fn reset_ID(mut state: [f64], sb: u64) {
+    let tw = sb + TABLE
+    let half = 1u64
+    while half < MAX_N {
+        for k in 0..half {
+            let sc = std.f64.sin_cos(std.f64.PI * k.to_f64() / half.to_f64())
+            state[tw + half * 2u64 + k] = sc.1
+            state[tw + half * 3u64 + k] = sc.0
+        }
+        half = half << 1
+    }
+    let n = MAX_N
+    while n >= MIN_N {
+        let win = tw + 2u64 * MAX_N + n
+        let rev = win + 2u64 * MAX_N
+        let j = 0u64
+        for i in 0..n {
+            state[win + i] = std.f64.sin(std.f64.PI * (i.to_f64() + 0.5) / n.to_f64())
+            state[rev + i] = j.to_f64()
+            let bit = n >> 1
+            while (j & bit) != 0u64 { j = j ^ bit; bit = bit >> 1 }
+            j = j ^ bit
+        }
+        n = n >> 1
+    }
+    init_bins_ID(mut state, sb)
+}
+
+fn configure_ID(mut state: [f64], sb: u64, n: u64, overlap: u64, os: u64) {
+    let hop = n / overlap
+    let delay = LATENCY * os
+    if state[sb + 2u64] != n.to_f64() || state[sb + 3u64] != hop.to_f64() || state[sb + 4u64] != delay.to_f64() {
+        if state[sb + 2u64] > 0.0 { init_bins_ID(mut state, sb) }
+        state[sb + 1u64] = 0.0
+        state[sb + 2u64] = n.to_f64()
+        state[sb + 3u64] = hop.to_f64()
+        state[sb + 4u64] = delay.to_f64()
+        state[sb + 5u64] = 2.0 * state[sb + TABLE + 2u64 * MAX_N + n]
+        state[sb + 6u64] = 0.0
+    }
+}
+
+fn stage_step_ID(mut state: [f64], sb: u64, ch: u64, x: f64, sr: f64, tempo_bpm: f64, has_tempo: bool, ppq: f64PARAMS) -> f64 {
+    let cb = sb + HEADER + ch * CHANNEL
+    let pos = state[sb].to_u64()
+    state[cb + pos] = x
+    let y = state[cb + RING + pos]
+    state[cb + RING + pos] = 0.0
+    if ch == 1u64 {
+        let next = (pos + 1u64) & (RING - 1u64)
+        state[sb] = next.to_f64()
+        let hop = state[sb + 3u64].to_u64()
+        let tick = state[sb + 1u64].to_u64() + 1u64
+        if tick == hop {
+            state[sb + 1u64] = 0.0
+            state[sb + 7u64] = next.to_f64()
+            let n = WINDOW_SIZE
+            window_ID(mut state, sb, next, (n >> 1) - FRONT, n >> 1)
+            START_JOB
+        } else {
+            state[sb + 1u64] = tick.to_f64()
+            CONTINUE_JOB
+        }
+    }
+    y
+}
+
+fn window_ID(mut state: [f64], sb: u64, next: u64, first: u64, end: u64) {
+    let n = WINDOW_SIZE
+    let start = next + RING - n
+    let a = sb + HEADER
+    let b = a + CHANNEL
+    let re = a + 2u64 * RING
+    let im = re + MAX_N
+    let tw = sb + TABLE
+    let win = tw + 2u64 * MAX_N + n
+    let rev = win + 2u64 * MAX_N
+    // Fuse the size-two butterfly with windowing and bit reversal.
+    let half = n >> 1
+    for j in first..end {
+        let i = state[rev + j].to_u64()
+        let k = (start + j) & (RING - 1u64)
+        let m = (k + half) & (RING - 1u64)
+        let x = state[a + k] * state[win + j]
+        let y = state[a + m] * state[win + j + half]
+        let u = state[b + k] * state[win + j]
+        let v = state[b + m] * state[win + j + half]
+        state[re + i] = x + y
+        state[re + i + 1u64] = x - y
+        state[im + i] = u + v
+        state[im + i + 1u64] = u - v
+    }
+}
+
+fn stage_forward_ID(mut state: [f64], sb: u64) {
+    let n = WINDOW_SIZE
+    let re = sb + HEADER + 2u64 * RING
+    let im = re + MAX_N
+    let tw = sb + TABLE
+    // One complex transform for two real signals, Z = FFT(left + i*right).
+    fft_forward_last_ID(mut state[re..tw + 2u64 * MAX_N], n)
+    UNPACK
+    EXTEND
+    PEAK_SCAN
+}
+
+fn stage_inverse_ID(mut state: [f64], sb: u64) {
+    let n = WINDOW_SIZE
+    let re = sb + HEADER + 2u64 * RING
+    let im = re + MAX_N
+    let tw = sb + TABLE
+    PACK_BINS
+    fft_inverse_first_ID(mut state[re..tw + 2u64 * MAX_N], n)
+}
+
+fn overlap_ID(mut state: [f64], sb: u64, first: u64, end: u64) {
+    let n = WINDOW_SIZE
+    let start = state[sb + 7u64].to_u64() + state[sb + 4u64].to_u64() - n
+    let a = sb + HEADER + RING
+    let b = a + CHANNEL
+    let re = a + RING
+    let im = re + MAX_N
+    let tw = sb + TABLE
+    let win = tw + 2u64 * MAX_N + n
+    let rev = win + 2u64 * MAX_N
+    let scale = 2.0 * state[sb + 3u64] / (n.to_f64() * n.to_f64())
+    let half = n >> 1
+    for j in first..end {
+        let i = state[rev + j].to_u64()
+        let k = (start + j) & (RING - 1u64)
+        let m = (k + half) & (RING - 1u64)
+        let w = state[win + j] * scale
+        let z = state[win + j + half] * scale
+        state[a + k] += (state[re + i] + state[re + i + 1u64]) * w
+        state[a + m] += (state[re + i] - state[re + i + 1u64]) * z
+        state[b + k] += (state[im + i] + state[im + i + 1u64]) * w
+        state[b + m] += (state[im + i] - state[im + i + 1u64]) * z
+    }
+}
+"#
+    // A common real gain multiplies Z[k] and Z[N-k] directly. Splitting
+    // and repacking the stereo spectra would cancel out for this case.
+    let split = if linked { "" } else { r#"state[re + k] = lr
+        state[im + k] = li
+        state[re + CHANNEL + k] = rr
+        state[im + CHANNEL + k] = ri"# }
+    let unpack = if linked && !mags { "" } else { r#"let bins = (n >> 1) + 1u64
+    for k in 0..bins {
+        let j = (n - k) & (n - 1u64)
+        let lr = 0.5 * (state[re + k] + state[re + j])
+        let li = 0.5 * (state[im + k] - state[im + j])
+        let rr = 0.5 * (state[im + k] + state[im + j])
+        let ri = 0.5 * (state[re + j] - state[re + k])
+        SPLIT
+        MAGNITUDES
+    }"#.replace("SPLIT",split) }
+    let pack = if linked { "" } else { r#"for k in 0..((n >> 1) + 1u64) {
+        let j = (n - k) & (n - 1u64)
+        let lr = state[re + k]
+        let li = state[im + k]
+        let rr = state[re + CHANNEL + k]
+        let ri = state[im + CHANNEL + k]
+        state[re + k] = lr - ri
+        state[im + k] = rr + li
+        state[re + j] = lr + ri
+        state[im + j] = rr - li
+    }"# }
+    let magnitude = if mags && shared_max { r#"let sc = if k == j { state[sb + 5u64] * 0.5 } else { state[sb + 5u64] }
+        state[im + MAX_N + PAD + k] = std.f64.sqrt(std.f64.max(lr * lr + li * li, rr * rr + ri * ri)) * sc"# }
+        else if mags { r#"let sc = if k == j { state[sb + 5u64] * 0.5 } else { state[sb + 5u64] }
+        state[im + MAX_N + PAD + k] = std.f64.sqrt(lr * lr + li * li) * sc
+        state[im + CHANNEL + MAX_N + PAD + k] = std.f64.sqrt(rr * rr + ri * ri) * sc"# } else { "" }
+    let extend = if pad == 0 { "" } else { r#"for side in 0..SIDES {
+        let first = im + MAX_N + PAD + side * CHANNEL
+        let last = first + bins - 1u64
+        for d in 1..PAD + 1u64 {
+            state[first - d] = state[first]
+            state[last + d] = state[last]
+        }
+    }"#.replace("SIDES",if shared_max { "1u64" } else { "2u64" }) }
+    let peak_mag = if shared_max { "state[im + MAX_N + PAD + k]" } else { "std.f64.max(state[im + MAX_N + PAD + k], state[im + CHANNEL + MAX_N + PAD + k])" }
+    let scan = if peak { r#"let best = -1.0
+    for k in 1..bins {
+        let mag = PEAK_MAG
+        if mag > best { best = mag; state[sb + 11u64] = k.to_f64() }
+    }"#.replace("PEAK_MAG",peak_mag) } else { "" }
+    let immediate = r#"fft_forward_first_ID(mut SCRATCH, n)
+            stage_forward_ID(mut state, sb)
+            stage_bins_ID(mut state, sb, 0u64, 2u64, sr, tempo_bpm, has_tempo, ppqARGS)
+            stage_inverse_ID(mut state, sb)
+            fft_inverse_last_ID(mut SCRATCH, n)
+            overlap_ID(mut state, sb, 0u64, FRONT)"#
+    let start = if schedule { r#"if state[sb + 4u64] > state[sb + 2u64] {
+                state[sb + 6u64] = 1.0
+                state[sb + 8u64] = tempo_bpm
+                state[sb + 9u64] = if has_tempo { 1.0 } else { 0.0 }
+                state[sb + 10u64] = ppq
+                SNAPSHOT
+                if hop == 4u64 { fft_forward_first_ID(mut SCRATCH, n) }
+            } else {
+                IMMEDIATE
+            }"#.replace("IMMEDIATE", immediate) } else { immediate.clone() }
+    let bin_phase = if linked { "phase == 4u64" } else { "phase == 3u64 || phase == 4u64" }
+    let front = if edges { "16u64" } else { "(n >> 1)" }
+    // Consume the remaining inverse results before reusing the scratch
+    // for input. Both halves preserve the original sample deadlines.
+    let scheduled = if edges { r#"if tick == FRONT {
+                fft_inverse_tail_ID(mut SCRATCH)
+                overlap_ID(mut state, sb, FRONT, MAX_N >> 1)
+            } else if tick == hop - FRONT {
+                window_ID(mut state, sb, next + FRONT, 0u64, (MAX_N >> 1) - FRONT)
+                fft_forward_tail_ID(mut SCRATCH)
+            }"# } else if schedule { r#"if state[sb + 6u64] > 0.0 && (tick & ((hop - 1u64) >> 3)) == 0u64 {
+                // Eight phases per hop, paired for the minimum four-sample hop.
+                let n = WINDOW_SIZE
+                let first = (tick << 3) / hop
+                let count = if hop == 4u64 { 2u64 } else { 1u64 }
+                for phase in first..first + count {
+                    if phase == 1u64 {
+                        fft_forward_first_ID(mut SCRATCH, n)
+                    } else if phase == 2u64 {
+                        stage_forward_ID(mut state, sb)
+                    } else if BIN_PHASE {
+                        READ_SAVED
+                        stage_bins_ID(mut state, sb, phase - 3u64, phase - 2u64, sr, state[sb + 8u64], state[sb + 9u64] > 0.5, state[sb + 10u64]SAVED)
+                    } else if phase == 5u64 {
+                        stage_inverse_ID(mut state, sb)
+                    } else if phase == 6u64 {
+                        // Publish at 3/4 hop as before. A quality change
+                        // after this point must retain the completed frame.
+                        fft_inverse_last_ID(mut SCRATCH, n)
+                        overlap_ID(mut state, sb, 0u64, n >> 1)
+                        state[sb + 6u64] = 0.0
+                    }
+                }
+            }"#.replace("BIN_PHASE", bin_phase) } else { "" }
+    let snapshot = if np > 0 { "for pi in 0..${np}u64 { state[sb + 12u64 + pi] = pv[pi] }" } else { "" }
+    let restore = if np > 0 { "let saved: [f64; $np] = [0.0; $np]\n                    for pi in 0..${np}u64 { saved[pi] = state[sb + 12u64 + pi] }" } else { "" }
+    let saved = if np > 0 { ", saved" } else { "" }
+    let minimum = if dynamic { 64u64 } else { n }
+    let window_size = if dynamic { "state[sb + 2u64].to_u64()" } else { "${n}u64" }
+    out.push_str(code.replace("START_JOB", start).replace("CONTINUE_JOB", scheduled)
+        .replace("SCRATCH", "state[sb + HEADER + 2u64 * RING..sb + TABLE + 2u64 * MAX_N]")
+        .replace("WINDOW_SIZE", window_size).replace("FRONT",front).replace("UNPACK", unpack).replace("PACK_BINS", pack)
+        .replace("MAGNITUDES", magnitude).replace("PEAK_SCAN", scan)
+        .replace("EXTEND",extend).replace("PAD","${pad}u64")
+        .replace("SNAPSHOT", snapshot).replace("READ_SAVED", restore).replace("SAVED", saved).replace("PARAMS", params).replace("ARGS", args)
+        .replace("_ID", "_$si").replace("RING", "${ring}u64").replace("MAX_N", "${n}u64")
+        .replace("MIN_N", "${minimum}u64").replace("TABLE", "${tables}u64").replace("LATENCY", "${latency}u64")
+        .replace("HEADER", "${header}u64").replace("CHANNEL", "${channel}u64"))
+    let states = st.states.len()
+    let mag = header + ring * 2 + n * 2 + pad
+    out.push_str("fn init_bins_${si}(mut state: [f64], sb: u64) {\n")
+    if states > 0 {
+        out.push_str("    for ch in 0..2u64 {\n        for k in 0..${bins}u64 {\n")
+        out.push_str("            let base = sb + ${mag + bins + pad}u64 + ch * ${channel}u64 + k * ${states}u64\n")
+        for i in 0..states { out.push_str("            state[base + ${i}u64] = ${f64_lit(st.states[i])}\n") }
+        out.push_str("        }\n    }\n")
+    }
+    out.push_str("}\n\n")
+    out.push_str("fn stage_bins_${si}(mut state: [f64], sb: u64, first: u64, end: u64, sr: f64, tempo_bpm: f64, has_tempo: bool, ppq: f64${params}) {\n")
+    out.push_str("    let n = $window_size\n")
+    out.push_str(r#"    let bins = (n >> 1) + 1u64
+    let fft_f = n.to_f64()
+    let hop_f = state[sb + 3u64]
+    let hop_ms = hop_f * 1000.0 / sr
+    let bin_hz_step = sr / fft_f
+    let peak_bin_f = state[sb + 11u64]
+    let peak_hz_f = peak_bin_f * bin_hz_step
+"#)
+
+    let sp = plan_temps(st.insts, hop_inv)
+    if sp.hoisted_f64 > 0 { out.push_str("    let hf: [f64; ${sp.hoisted_f64}] = [0.0; ${sp.hoisted_f64}]\n") }
+    if sp.hoisted_bool > 0 { out.push_str("    let hb: [bool; ${sp.hoisted_bool}] = [false; ${sp.hoisted_bool}]\n") }
+    if sp.local_f64 > 0 { out.push_str("    let tf: [f64; ${sp.local_f64}] = [0.0; ${sp.local_f64}]\n") }
+    if sp.local_bool > 0 { out.push_str("    let tb: [bool; ${sp.local_bool}] = [false; ${sp.local_bool}]\n") }
+    // Hoist expressions shared by the bins of this hop.
+    for inst in st.insts {
+        match inst {
+            .Def { dst, op } => {
+                if hop_inv.contains(dst.idx) {
+                    out.push_str("    ${temp_ref(sp, dst.idx)} = ")
+                    emit_op(mut out, op, true, sp)
+                    out.push_byte('\n')
+                }
+            },
+            _ => (),
+        }
+    }
+
+    if linked { out.push_str("    {\n        let ch = 0u64\n") }
+    else { out.push_str("    for ch in first..end {\n") }
+    out.push_str("        let ch_f = ch.to_f64()\n")
+    out.push_str("        let re_off = sb + ${header + 2 * ring}u64 + ch * ${channel}u64\n")
+    out.push_str("        let im_off = re_off + ${n}u64\n")
+    out.push_str("        let cur_mags = sb + ${mag}u64 + ch * ${channel}u64\n")
+    if shared_max { out.push_str("        let oth_mags = cur_mags\n") }
+    else { out.push_str("        let oth_mags = sb + ${mag}u64 + (1u64 - ch) * ${channel}u64\n") }
+    out.push_str("        let bstate_off = cur_mags + ${bins + pad}u64\n")
+    out.push_str("        for k in 0..bins {\n")
+    out.push_str("            let bin_f = k.to_f64()\n")
+    out.push_str("            let freq_hz = bin_f * bin_hz_step\n")
+    out.push_str("            let mag_cur = state[cur_mags + k]\n")
+    out.push_str("            let mag_oth = state[oth_mags + k]\n")
+    out.push_str("            let re_in = state[re_off + k]\n")
+    out.push_str("            let im_in = state[im_off + k]\n")
+    out.push_str("            let bin_state_base = bstate_off + k * ${states}u64\n")
+    out.push_str("            let mask_out: f64 = 1.0\n")
+    out.push_str("            let re_out: f64 = re_in\n")
+    out.push_str("            let im_out: f64 = im_in\n")
+    for inst in st.insts {
+        match inst {
+            .Def { dst, op } => {
+                if !hop_inv.contains(dst.idx) {
+                    out.push_str("            ${temp_ref(sp, dst.idx)} = ")
+                    if neighbour(op, offsets, pad) is .Some(expr) { out.push_str(expr) }
+                    else { emit_op(mut out, op, true, sp) }
+                    out.push_byte('\n')
+                }
+            },
+            .SetState { state_idx, v } => {
+                out.push_str("            state[bin_state_base + ${state_idx}u64] = ")
+                out.push_str(emit_val(v, true, sp))
+                out.push_byte('\n')
+            },
+            .BinOut { field, v } => {
+                let value = emit_val(v, true, sp)
+                match field {
+                    .Mask => out.push_str("            mask_out = $value\n"),
+                    .Real => out.push_str("            re_out = $value\n"),
+                    .Imag => out.push_str("            im_out = $value\n"),
+                    .BellGain => out.push_str("            mask_out = std.f64.exp(mud_clamp($value, -48.0, 12.0) * 0.11512925464970229)\n"),
+                }
+            },
+            _ => (),
+        }
+    }
+    match st.output {
+        .Mask | .Bells => {
+            out.push_str("            state[re_off + k] = re_in * mask_out\n")
+            out.push_str("            state[im_off + k] = im_in * mask_out\n")
+            if linked {
+                out.push_str("            if k > 0u64 && k < bins - 1u64 {\n")
+                out.push_str("                state[re_off + n - k] *= mask_out\n")
+                out.push_str("                state[im_off + n - k] *= mask_out\n            }\n")
+            }
+        },
+        .Complex => {
+            out.push_str("            state[re_off + k] = re_out\n")
+            out.push_str("            state[im_off + k] = if k == 0u64 || k == bins - 1u64 { 0.0 } else { im_out }\n")
+        },
+    }
+    out.push_str("        }\n    }\n}\n\n")
+}

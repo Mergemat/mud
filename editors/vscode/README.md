@@ -10,8 +10,8 @@ Inside an empty plugin, choose `beatDelay` for a quarter-note echo or `oversampl
 
 Use `observe wet = tanh(input);` to name a signal, then read it in `output = wet;`. Hover over `wet` for the `--tap wet` option that renders the signal separately.
 
-Choose the `spectral` completion inside a plugin for a working FFT block. The size picker offers powers of two from 64 to 8192. Hover over the block to see its latency. Inside the block, try `binMag(bin + 0.5)`, `atan2(imag, real)` or the paired `realOut` and `imagOut` completion. The BandCut example uses per-bin state across successive frames.
+Choose the `spectral` completion inside a plugin for a working FFT block. The size picker offers powers of two from 64 to 8192. Hover over the block to see its latency. Inside the block, try `binMag(bin + 0.5)`, `atan2(imag, real)` or the paired `realOut` and `imagOut` completion.
 
-Try **Go to Definition** on a call to `linked` in BandCut. The helper reads the two input spectra with `binMag` and `otherBinMag`. In a spectral plugin, completion and semantic highlighting recognize these reads across includes. Pass parameters and state to helpers as arguments.
+Try **Go to Definition** on a call to `linked` in the [spectral gate](../../skills/mud/examples/spectral_gate.mud). The helper reads the two input spectra with `bin.mag_at(k)` and `bin.other_mag_at(k)`. Pass parameters and state to helpers as arguments.
 
 After updating MUD, run **MUD: Restart Language Server**. The **MUD** output channel shows launch and service errors. Restricted Mode keeps syntax highlighting available and leaves the executable stopped.

@@ -22,8 +22,4 @@ Set up MUD from https://mud.omarov.sh/ and read its bundled skill.
 
 [Build VST3 plugins and standalone apps](docs/PORTABLE.md) on Windows, Linux and macOS. macOS also builds Audio Units.
 
-## Inside a plugin
-
-[Orbit](tests/plugins/Orbit.mud) is a saturator with two automatable parameters. Its [editor](tests/plugins/orbit/View.mudx) maps horizontal movement to drive and vertical movement to mix. Its [test](tests/plugins/Orbit.test.json) checks that moving drive at 0% mix leaves the dry signal unchanged.
-
-[Agent skill](skills/mud/SKILL.md) · [Build instructions](docs/PORTABLE.md) · [Examples](skills/mud/examples) · [License](LICENSE)
+[Agent skill](skills/mud/SKILL.md) · [Build instructions](docs/PORTABLE.md) · [Native shaders and source builds](docs/SHADERS.md) · [Examples](skills/mud/examples) · [License](LICENSE)

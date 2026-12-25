@@ -1,0 +1,15 @@
+[package]
+name = "mud-naga"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[dependencies]
+naga = { version = "=31.0.1", default-features = false, features = ["wgsl-in", "msl-out", "spv-out"] }
+# Reuse the SPIR-V enums already pulled in by Naga.
+spirv = "0.4"
+serde_json = "1"
+
+[profile.release]
+strip = true

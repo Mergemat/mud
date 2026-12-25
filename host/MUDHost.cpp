@@ -10,18 +10,12 @@
 #include <cstring>
 #include <vector>
 #include "plugin.hpp"
-#include "Scope.hpp"
 #include "Automation.hpp"
 #ifdef MUD_HAS_SAMPLE
  #include "SampleSlot.hpp"
 #endif
-#if defined(MUD_NATIVE_VIEW)
  #include "NativeAnalysis.hpp"
  #include "Observations.hpp"
-#else
- #include <juce_gui_extra/juce_gui_extra.h>
- #include "EditorBridge.hpp"
-#endif
 
 namespace mud::host {
 using namespace juce;
@@ -136,10 +130,12 @@ public:
         const Batch transaction(*this);
         for (size_t i=0; i<parameterCount; ++i) set(i,programs[index].values[i]);
         selected.store(index);
+        ++presetRevision;
     }
     const String getProgramName(int index) override {
         return index>=0 && index<getNumPrograms() ? String(programs[index].name) : String{};
     }
+    std::atomic<unsigned> presetRevision{};
     String presetLabel() {
         const auto index = selected.load();
         if (index < 0) { const ScopedLock lock(sessionLock); return customName; }
@@ -152,9 +148,14 @@ public:
         const ScopedLock lock(sessionLock);
         customName = name;
         selected.store(-1);
+        ++presetRevision;
     }
 #ifdef MUD_HAS_SAMPLE
     SampleSlot samples;
+#endif
+#ifdef MUD_SHADER
+    // Stable layer order in the embedded scene. No GPU work at audio startup.
+    std::vector<std::shared_ptr<struct ShaderProgram>> shaderPrograms;
 #endif
     void changeProgramName(int, const String&) override {}
     bool hasEditor() const override { return true; }
@@ -221,9 +222,6 @@ public:
         setLatencySamples(kernel.latencyAt(rate));
         hostBpm.store(0.f, std::memory_order_relaxed);
         for (size_t i = 0; i < parameterCount; ++i) committed[i] = read(i);
-#if !defined(MUD_NATIVE_VIEW)
-        scope.prepare(rate);
-#endif
         spectrum.prepare(rate, getLatencySamples());
         prepared = true;
     }
@@ -242,9 +240,6 @@ public:
             for (auto& pair : surround) pair->reset();
 #endif
         }
-#if !defined(MUD_NATIVE_VIEW)
-        scope.reset();
-#endif
         spectrum.reset();
     }
     void releaseResources() override {
@@ -252,9 +247,6 @@ public:
         clearNotes();
 #endif
         prepared = false;
-#if !defined(MUD_NATIVE_VIEW)
-        scope.reset();
-#endif
         spectrum.reset();
     }
 
@@ -346,7 +338,7 @@ public:
         const Batch transaction(*this);
         const int index = state->getIntAttribute("program");
         if (index<0) userPreset(state->getStringAttribute("userPreset","User"));
-        else selected.store(index < getNumPrograms() ? index : 0);
+        else { selected.store(index < getNumPrograms() ? index : 0); ++presetRevision; }
         if (auBypass && state->hasAttribute("auBypass"))
             auBypass->restore(state->getBoolAttribute("auBypass"));
         // A control introduced after this snapshot must start from its
@@ -414,11 +406,7 @@ public:
     static_assert(std::atomic<float>::is_always_lock_free);
     std::atomic<float> hostBpm { 0.0f };
     Automation<parameterCount> automation;
-#if defined(MUD_NATIVE_VIEW)
     Observations observations;
-#else
-    Scope scope;
-#endif
     SpectrumQueue spectrum;
     std::array<RangedAudioParameter*, parameterCount> controls {};
 private:
@@ -517,6 +505,7 @@ private:
         midi.clear();
 #endif
         process(buffer, bypassed, cursor, buffer.getNumSamples()-cursor);
+        if (prepared && buffer.getNumSamples() && buffer.getNumChannels()) observations.publish(kernel, bypassed);
 #if JucePlugin_ProducesMidiOutput
         midi.clear();
         for (int i=0;i<outgoing.count;++i) {
@@ -544,27 +533,20 @@ private:
         }
         for (int end=offset+count; offset<end;) {
             int frames=end-offset;
-            for (size_t j=0;j<automation.size;++j) {
-                auto& lane=automation.lanes[j];
-                const auto i=size_t(lane.id);
-                const auto v=controls[i]->convertFrom0to1(lane.sample(offset,frames));
-                values[i]=parameters[i].count ? parameters[i].choices[int(v)].value : v;
-            }
-            processSpan(buffer,bypassed,offset,frames,values);
+            const auto* params=automation.read(values,offset,frames,[this](size_t i,float normal) {
+                const auto v=controls[i]->convertFrom0to1(normal);
+                return parameters[i].count ? parameters[i].choices[int(v)].value : v;
+            });
+            processSpan(buffer,bypassed,offset,frames,params,params!=values.data());
             offset+=frames;
         }
-#if defined(MUD_NATIVE_VIEW)
-        observations.publish(kernel, bypassed);
-#endif
     }
-    void processSpan(AudioBuffer<float>& buffer, bool bypassed, int offset, int count, const Values& current) noexcept {
+    void processSpan(AudioBuffer<float>& buffer, bool bypassed, int offset, int count, const float* values, bool ramp) noexcept {
         // A bounce may override the live selection without changing the
         // host parameter, preset or automation lane.
-#ifdef MUD_OFFLINE_QUALITY
-        auto values=current;
-        if (isNonRealtime()) Kernel::applyOffline(values.data());
-#else
-        const auto& values=current;
+        kernel.setOffline(isNonRealtime());
+#ifdef MUD_SURROUND
+        for (auto& pair : surround) pair->dsp.setOffline(isNonRealtime());
 #endif
         auto* left = buffer.getWritePointer(0, offset);
         auto* right = getMainBusNumOutputChannels() > 1 ? buffer.getWritePointer(1, offset) : nullptr;
@@ -593,13 +575,13 @@ private:
         }
 #endif
         spectrum.process(left, right, count, [&]() noexcept {
-            mainPair.process(left, right, count, values, bypassed);
+            mainPair.process(left, right, count, values, ramp, bypassed);
         });
 #ifdef MUD_SURROUND
         int ch = 2;
         for (auto& pair : surround) {
             if (ch+1>=buffer.getNumChannels()) break;
-            pair->process(buffer.getWritePointer(ch,offset), buffer.getWritePointer(ch+1,offset), count, values, bypassed);
+            pair->process(buffer.getWritePointer(ch,offset), buffer.getWritePointer(ch+1,offset), count, values, ramp, bypassed);
             ch += 2;
         }
 #endif
@@ -608,9 +590,6 @@ private:
         // after advancing the wet processor during latency-matched bypass.
         if (bypassed)
             for (int i=getMainBusNumOutputChannels(); i<output; ++i) buffer.clear(i,offset,count);
-#endif
-#if !defined(MUD_NATIVE_VIEW)
-        scope.push(left, right ? right : left, count);
 #endif
     }
 
@@ -631,15 +610,15 @@ private:
             std::fill(bypassRing.begin(), bypassRing.end(), 0.0f);
             bypassHead = 0;
         }
-        void process(float* left, float* right, int count, const Values& values, bool bypassed) noexcept {
+        void process(float* left, float* right, int count, const float* values, bool ramp, bool bypassed) noexcept {
             if constexpr (Kernel::latencySamples > 0)
-                advanceDry(left, right, count, values, bypassed);
-            if (!bypassed) dsp.process(left, right, count, values.data());
+                advanceDry(left, right, count, values, ramp, bypassed);
+            if (!bypassed) dsp.process(left, right, count, values, nullptr, nullptr, -1, ramp);
         }
         // JUCE delegates latency compensation to the plugin during bypass. Always
         // feed the dry ring, including active blocks. Keep the wet DSP state moving
         // on scratch audio during bypass so resuming doesn't replay old overlap.
-        void advanceDry(float* left, float* right, int count, const Values& values, bool bypassed) noexcept {
+        void advanceDry(float* left, float* right, int count, const float* values, bool ramp, bool bypassed) noexcept {
             const int latency = int(bypassRing.size()/4);
             if (!latency) return;
             auto* base = bypassRing.data();
@@ -652,7 +631,7 @@ private:
                 if (bypassed) {
                     std::copy_n(left + offset, n, scratchL);
                     if (right) std::copy_n(right + offset, n, scratchR);
-                    dsp.process(scratchL, right ? scratchR : nullptr, n, values.data());
+                    dsp.process(scratchL, right ? scratchR : nullptr, n, values + (ramp ? size_t(offset)*parameterCount : 0), nullptr, nullptr, -1, ramp);
 #ifdef MUD_SIDECHAIN
                     dsp.advanceSidechain(n);
 #endif
@@ -704,263 +683,9 @@ static bool presented(const juce::Component& viewComponent) {
    #endif
 }
 
-#if defined(MUD_NATIVE_VIEW)
 } // namespace mud::host
 #include "NativeEditor.hpp"
 namespace mud::host {
-#else
-// Only the compiled, in-memory document may navigate a native-enabled view.
-class LocalBrowser final : public WebBrowserComponent {
-public:
-    using WebBrowserComponent::WebBrowserComponent;
-    bool pageAboutToLoad(const String& url) override {
-        return url == getResourceProviderRoot() || url == "about:blank";
-    }
-    void newWindowAttemptingToLoad(const String&) override {}
-};
-
-class Editor final : public AudioProcessorEditor, private Timer {
-public:
-    explicit Editor(Processor& p) : AudioProcessorEditor(p), source(p),
-        browser(WebBrowserComponent::Options()
-           #if JUCE_WINDOWS
-            .withBackend(WebBrowserComponent::Options::Backend::webview2)
-            .withWinWebView2Options(WebBrowserComponent::Options::WinWebView2()
-                .withUserDataFolder(File::getSpecialLocation(File::userApplicationDataDirectory)
-                    .getChildFile("MUD").getChildFile("WebView2").getChildFile(JucePlugin_Name)))
-           #endif
-            .withNativeIntegrationEnabled()
-            .withKeepPageLoadedWhenBrowserIsHidden()
-            .withResourceProvider(resource)
-            .withUserScript(editorBridge)
-            .withEventListener("mudEdit", [this](const var& event) { edit(event); })) {
-        setOpaque(true);
-        addAndMakeVisible(browser);
-        setResizable(true, true);
-        setResizeLimits(640, 400, 2400, 1600);
-        setSize(900, 560);
-        browser.goToURL(WebBrowserComponent::getResourceProviderRoot());
-        startTimer(34);
-    }
-
-    ~Editor() override {
-        stopTimer();
-        ++page;
-        source.scope.setActive(false);
-        analysis.show(false);
-        finishEdits();
-    }
-    void paint(Graphics& g) override { g.fillAll(Colours::black); }
-    void resized() override { browser.setBounds(getLocalBounds()); }
-    void visibilityChanged() override {
-        if (!isShowing()) {
-            source.scope.setActive(false);
-            analysis.show(false);
-            finishEdits();
-        }
-    }
-    void parentHierarchyChanged() override {
-        // AU can move the same editor into a fresh native view on an
-        // immediate reopen, without changing the component's visible bit.
-        visibilityChanged();
-    }
-
-private:
-    static std::optional<WebBrowserComponent::Resource> resource(const String& path) {
-        if (path != "/") return std::nullopt;
-        const auto* bytes = reinterpret_cast<const std::byte*>(editorHTML);
-        return WebBrowserComponent::Resource{{bytes, bytes + std::strlen(editorHTML)}, "text/html"};
-    }
-
-    void finishEdits() {
-        for (size_t i = 0; i < parameterCount; ++i)
-            if (std::exchange(dragging[i], false)) source.controls[i]->endChangeGesture();
-    }
-
-    void edit(const var& event) {
-        if (!event.isObject()) return;
-        const auto type = event["type"].toString();
-        if (type == "ready") {
-            finishEdits();
-            ++page;
-            pending = freshFrame = false;
-            sequence = 0;
-            source.scope.reset();
-            analysis.demand(false, presented(*this));
-            ready = true;
-            send(true);
-            return;
-        }
-        if (type == "spectrum") {
-            const auto value = event["value"];
-            if (ready && (value.isInt() || value.isDouble() || value.isInt64())) {
-                const double v = value;
-                if (v == 0 || v == 1) {
-                    analysis.demand(v == 1, presented(*this));
-                    sent = false; // Acknowledge the subscription even before the next audio block.
-                }
-            }
-            return;
-        }
-        if (type == "session") {
-            if (ready && event["value"].isString()) source.saveSession(event["value"].toString());
-            return;
-        }
-        if (type == "apply") {
-            auto* patch = event["value"].getDynamicObject();
-            if (!ready || !patch) return;
-            const auto& entries = patch->getProperties();
-            std::array<bool, parameterCount> used {};
-            Values next {};
-            for (int j = 0; j < entries.size(); ++j) {
-                const auto key = entries.getName(j).toString();
-                const auto v = entries.getValueAt(j);
-                if (!(v.isDouble() || v.isInt() || v.isInt64())) return;
-                const double raw = v;
-                size_t i = 0;
-                while (i < parameterCount && key != parameters[i].id) ++i;
-                if (i == parameterCount || !std::isfinite(raw)) return;
-                const auto& spec = parameters[i];
-                const float value = static_cast<float>(raw);
-                if (value < spec.minimum || value > spec.maximum ||
-                    (spec.count && spec.choices[spec.index(value)].value != value)) return;
-                next[i] = value;
-                used[i] = true;
-            }
-            const auto state = event["session"];
-            if (state.isString()) {
-                const auto json = state.toString();
-                if (json.getNumBytesAsUTF8() > 65536 || !JSON::parse(json).isObject()) return;
-            }
-            const Processor::Batch transaction(source);
-            for (size_t i = 0; i < parameterCount; ++i) {
-                if (!used[i]) continue;
-                if (!dragging[i]) source.controls[i]->beginChangeGesture();
-                source.set(i, next[i]);
-                if (!dragging[i]) source.controls[i]->endChangeGesture();
-            }
-            if (state.isString()) source.saveSession(state.toString());
-            sequence = static_cast<int>(event["sequence"]);
-            sent = false;
-            return;
-        }
-        const auto id = event["id"].toString();
-        for (size_t i = 0; i < parameterCount; ++i) {
-            if (id != parameters[i].id) continue;
-            auto& control = *source.controls[i];
-            if (type == "begin") {
-                if (!std::exchange(dragging[i], true)) control.beginChangeGesture();
-            } else if (type == "end") {
-                if (std::exchange(dragging[i], false)) control.endChangeGesture();
-                // The browser deliberately ignores host changes while dragging.
-                // A final refresh must deliver any automation it missed.
-                sent = false;
-            } else if (type == "set") {
-                const auto value = event["value"];
-                if (!(value.isDouble() || value.isInt() || value.isInt64())) return;
-                if (!dragging[i]) control.beginChangeGesture();
-                source.set(i, static_cast<double>(value));
-                if (!dragging[i]) {
-                    control.endChangeGesture();
-                    sent = false;
-                }
-            }
-            break;
-        }
-    }
-
-    void timerCallback() override {
-        send(false);
-        const int interval = analysis.intervalMs();
-        if (getTimerInterval() != interval) startTimer(interval);
-    }
-    void send(bool force) {
-        const bool visible = ready && presented(*this);
-        source.scope.setActive(visible);
-        analysis.show(visible);
-        if (!visible) {
-            if (ready) finishEdits();
-            sent = freshFrame = false;
-            return;
-        }
-
-        if (source.scope.drain(frame, freshFrame)) {
-            freshFrame = true;
-            lastFrame = Time::getMillisecondCounter();
-        } else if (Time::getMillisecondCounter() - lastFrame > frame.holdMs) {
-            // A stopped transport delivers no callbacks. Hold the trace through
-            // normal large-block gaps and clear it once the transport is idle.
-            frame = {};
-            freshFrame = false;
-        }
-        const auto spectrum = analysis.poll(Time::getMillisecondCounterHiRes(), !pending);
-        if (pending) return;
-
-        Values now;
-        for (size_t i = 0; i < parameterCount; ++i) now[i] = source.read(i);
-        // A short silent block can leave older samples in the trace. Keep
-        // updating it until the entire rolling window has gone quiet.
-        const auto silent = frame.left == 0 && frame.right == 0 &&
-            std::all_of(frame.samples.begin(), frame.samples.end(), [](float sample) { return sample == 0; });
-        auto bpm = source.hostBpm.load(std::memory_order_relaxed);
-        const auto revision = source.restores.load();
-        const bool restored = force || revision != lastRestore;
-        if (!spectrum && !restored && sent && now == previous && bpm == previousBpm && silent == wasSilent && (!freshFrame || silent)) return;
-        previousBpm = bpm;
-        previous = now;
-        sent = true;
-        freshFrame = false;
-        wasSilent = silent;
-        auto values = std::make_unique<DynamicObject>();
-        for (size_t i = 0; i < parameterCount; ++i)
-            values->setProperty(parameters[i].id, now[i]);
-        Array<var> samples;
-        samples.ensureStorageAllocated(static_cast<int>(frame.samples.size()));
-        for (float value : frame.samples) samples.add(value);
-        auto payload = std::make_unique<DynamicObject>();
-        payload->setProperty("values", var(values.release()));
-        if (sequence) payload->setProperty("sequence", sequence);
-        if (restored) {
-            payload->setProperty("session", source.session());
-            lastRestore = revision;
-        }
-        payload->setProperty("bpm", bpm);
-        payload->setProperty("peak", Array<var>{frame.left, frame.right});
-        payload->setProperty("scope", std::move(samples));
-        if (spectrum) payload->setProperty("analysis", *spectrum);
-        // JUCE's emitEventIfBrowserIsVisible enqueues an evaluation without
-        // exposing its completion. Invoke the same backend event with a JSON
-        // string argument so only one state can be in flight per document.
-        const auto json = JSON::toString(var(payload.release()), true);
-        const auto script = "window.__JUCE__.backend.emitByBackend('mudState',"
-            + JSON::toString(var(json), true) + ");true;";
-        pending = true;
-        browser.evaluateJavascript(script, [self = Component::SafePointer<Editor>(this), id = page]
-                                   (WebBrowserComponent::EvaluationResult result) {
-            if (auto* editor = self.getComponent(); editor && editor->page == id) {
-                editor->pending = false;
-                if (result.getError()) { editor->sent = false; editor->lastRestore = ~0u; }
-            }
-        });
-    }
-
-    Processor& source;
-    std::array<bool, parameterCount> dragging {};
-    float previousBpm = 0.f;
-    Values previous {};
-    Scope::Frame frame;
-    SpectrumView<Kernel::latencySamples> analysis { source.spectrum };
-    uint32 lastFrame = 0;
-    int sequence = 0;
-    unsigned lastRestore = ~0u;
-    std::uint64_t page = 0;
-    bool pending = false, freshFrame = false;
-    bool ready = false, sent = false, wasSilent = true;
-    LocalBrowser browser;
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Editor)
-};
-
-#endif
 
 AudioProcessorEditor* Processor::createEditor() { return new Editor(*this); }
 } // namespace mud::host

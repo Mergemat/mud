@@ -8,6 +8,9 @@
 
 namespace mud::host::shader {
 
+// Reflected by mud-naga. Delta needs both FFTs but only one output array.
+enum Spectra : unsigned { Input = 1, Output = 2, Delta = 4, PeakHz = 8, All = 7 };
+
 // MSL float2 has eight-byte alignment. Every subsequent field is scalar.
 struct alignas(8) Uniforms {
     float width, height, time, rate;
@@ -38,7 +41,7 @@ inline std::pair<unsigned, unsigned> extent(double width, double height) {
 template <class Controls, class Frame>
 inline void pack(Uniforms& u, unsigned w, unsigned h, double time,
                  const Controls& controls, const Frame& frame,
-                 const std::array<float, 64>& custom = {}) {
+                 const std::array<float, 64>& custom = {}, unsigned spectra = All) {
     u.width = float(w);
     u.height = float(h);
     u.time = float(time);
@@ -51,9 +54,9 @@ inline void pack(Uniforms& u, unsigned w, unsigned h, double time,
     u.correlation = frame.outputLevels.correlation;
     u.monoLoss = frame.outputLevels.monoLoss;
     u.peakHz = frame.outputLevels.peakHz;
-    u.input = frame.input;
-    u.output = frame.output;
-    u.delta = frame.delta;
+    if (spectra & Input) u.input = frame.input;
+    if (spectra & Output) u.output = frame.output;
+    if (spectra & Delta) u.delta = frame.delta;
     u.custom = custom;
 }
 

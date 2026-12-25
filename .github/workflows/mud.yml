@@ -62,16 +62,22 @@ jobs:
           sudo apt-get install -y --no-install-recommends ninja-build libasound2-dev \
             libfreetype6-dev libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev \
             libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libgl1-mesa-dev \
-            libwebkit2gtk-4.1-dev xvfb xauth
+            libvulkan-dev mesa-vulkan-drivers spirv-tools xvfb xauth
           echo CC=clang >> "$GITHUB_ENV"
           echo CXX=clang++ >> "$GITHUB_ENV"
+      - name: Build native view and shader tool
+        run: scripts/build-naga.sh
       - name: Check and lint
         run: |
           blood check
           blood lint
-          node --test site/release.test.mjs host/EditorBridge.test.mjs
+          node --test site/release.test.mjs
       - name: Run unit tests
-        run: blood test
+        run: |
+          blood test
+          c++ -std=c++17 -O2 tests/Automation.cpp -o "$RUNNER_TEMP/mud-automation"
+          "$RUNNER_TEMP/mud-automation"
+          cargo test --locked --release --manifest-path tools/mud-naga/Cargo.toml --target-dir target/mud-naga
       - name: Build CLI and verify version
         run: |
           mkdir -p build
@@ -82,12 +88,14 @@ jobs:
             exit 1
           fi
           echo "TAG=$tag" >> "$GITHUB_ENV"
-      - name: Check, test, and benchmark plugins
+      - name: Validate native shader fixtures
+        if: runner.os == 'Linux'
+        run: scripts/test-shaders.sh
+      - name: Check the bundled examples
         run: |
-          ./build/mud check tests/plugins/Prism.mud tests/plugins/Orbit.mud tests/plugins/Neural.mud
-          ./build/mud test tests/plugins/Prism.mud
-          ./build/mud test tests/plugins/Orbit.mud
-          ./build/mud bench tests/plugins/Orbit.mud --iterations 2000
+          ./build/mud check skills/mud/examples/*.mud
+          for source in skills/mud/examples/*.mud; do ./build/mud test "$source"; done
+          ./build/mud bench skills/mud/examples/saturator.mud --iterations 2000
       - name: Package and test a clean installation
         env:
           MUD_TEST_NATIVE: '1'
@@ -142,8 +150,10 @@ jobs:
           blood check
           blood lint
           New-Item -ItemType Directory build
+          cargo build --locked --release --manifest-path tools/mud-naga/Cargo.toml --target-dir target
+          Copy-Item target/release/mud-naga.exe build/
           blood build mud.main --opt 3 -o build/mud.exe
-          .\build\mud.exe test tests/plugins/Orbit.mud
+          .\build\mud.exe test skills/mud/examples/saturator.mud
           blood test
       - name: Package and test the extracted Windows kit
         run: ./scripts/package-windows.ps1

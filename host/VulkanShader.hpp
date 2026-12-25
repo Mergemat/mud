@@ -1,8 +1,10 @@
 #pragma once
-#include "ShaderData.hpp"
+#include "ShaderPlan.hpp"
 #include <vulkan/vulkan.h>
 #include <charconv>
 #include <cstring>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -12,10 +14,27 @@
 namespace mud::host::shader {
 
 class VulkanPass final {
-    VkInstance instance {};
+    // A published image may outlive its render targets during a resize.
+    struct Driver {
+        VkInstance instance {};
+        VkDevice device {};
+        VkPhysicalDevice gpu {};
+        VkPhysicalDeviceLimits limits {};
+        VkQueue queue {};
+        VkPipelineCache pipelines {};
+        std::mutex submit;
+        uint32_t family = 0;
+        bool compute = false;
+        ~Driver() {
+            if (pipelines) vkDestroyPipelineCache(device,pipelines,nullptr);
+            if (device) vkDestroyDevice(device,nullptr);
+            if (instance) vkDestroyInstance(instance,nullptr);
+        }
+    };
+    std::shared_ptr<Driver> driver;
     VkPhysicalDevice gpu {};
     VkDevice device {};
-    VkQueue queue {};
+    VkFence done {};
     VkCommandPool commands {};
     VkCommandBuffer frames[2] {};
     VkShaderModule module {};
@@ -39,13 +58,40 @@ class VulkanPass final {
         VkDeviceMemory memory {};
         VkImageView view {};
         VkFramebuffer framebuffer {};
+        bool mapped = false;
     };
     struct Stage {
-        Buffer info;
         VkDescriptorSet sets[2] {};
     };
-    Buffer data, pixels;
-    Texture target, asset;
+    Plan plan;
+    VkPhysicalDeviceLimits limits {};
+    std::vector<Buffer> buffers;
+    std::vector<Texture> textures;
+    std::vector<VkPipeline> kernels;
+    uint32_t stride = 0;
+    Buffer data, metadata;
+    VkPipelineStageFlags storageStages = 0;
+    struct Surface {
+        std::shared_ptr<Driver> owner;
+        Buffer pixels;
+        Texture target;
+        uint8_t* bytes = nullptr;
+        int stride = 0;
+        ~Surface() {
+            auto d = owner->device;
+            if (pixels.mapped) vkUnmapMemory(d, pixels.memory);
+            vkDestroyBuffer(d,pixels.buffer,nullptr);
+            vkFreeMemory(d,pixels.memory,nullptr);
+            if (target.mapped) vkUnmapMemory(d,target.memory);
+            vkDestroyFramebuffer(d,target.framebuffer,nullptr);
+            vkDestroyImageView(d,target.view,nullptr);
+            vkDestroyImage(d,target.image,nullptr);
+            vkFreeMemory(d,target.memory,nullptr);
+        }
+    };
+    std::shared_ptr<Surface> surfaces[2];
+    bool direct = false;
+    Texture asset;
     std::vector<Texture> layers;
     std::vector<Stage> stages;
     VkExtent2D size {};
@@ -77,7 +123,12 @@ class VulkanPass final {
         if (vkCreateBuffer(device, &info, nullptr, &b.buffer)) return false;
         VkMemoryRequirements req;
         vkGetBufferMemoryRequirements(device, b.buffer, &req);
-        return allocate(req, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, b.memory)
+        if (usage & VK_BUFFER_USAGE_TRANSFER_DST_BIT && usage & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)
+            return allocate(req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, b.memory)
+                && !vkBindBufferMemory(device, b.buffer, b.memory, 0);
+        constexpr auto host = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        return ((usage == VK_BUFFER_USAGE_TRANSFER_DST_BIT && allocate(req, host | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, b.memory))
+                || allocate(req, host, b.memory))
             && !vkBindBufferMemory(device, b.buffer, b.memory, 0)
             && !vkMapMemory(device, b.memory, 0, bytes, 0, &b.mapped);
     }
@@ -97,14 +148,13 @@ class VulkanPass final {
     }
 
     void resetTarget() {
-        release(target);
+        for (auto& surface : surfaces) surface.reset();
         for (auto& layer : layers) release(layer);
-        release(pixels);
         size = {};
     }
 
     bool texture(Texture& t, VkExtent2D dimensions, VkFormat type, VkImageUsageFlags usage,
-                 VkRenderPass pass = VK_NULL_HANDLE) {
+                 VkRenderPass pass = VK_NULL_HANDLE, bool linear = false) {
         VkImageCreateInfo image {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         image.imageType = VK_IMAGE_TYPE_2D;
         image.format = type;
@@ -112,10 +162,13 @@ class VulkanPass final {
         image.mipLevels = image.arrayLayers = 1;
         image.samples = VK_SAMPLE_COUNT_1_BIT;
         image.usage = usage;
+        if (linear) image.tiling = VK_IMAGE_TILING_LINEAR;
         if (vkCreateImage(device, &image, nullptr, &t.image)) return false;
         VkMemoryRequirements req;
         vkGetImageMemoryRequirements(device, t.image, &req);
-        if (!allocate(req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, t.memory)
+        const auto flags = linear ? (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
+                                    | VK_MEMORY_PROPERTY_HOST_CACHED_BIT) : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+        if (!allocate(req, flags, t.memory)
             || vkBindImageMemory(device, t.image, t.memory, 0)) return false;
         VkImageViewCreateInfo vi {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
         vi.image = t.image;
@@ -138,7 +191,14 @@ class VulkanPass final {
         VkSubmitInfo batch {VK_STRUCTURE_TYPE_SUBMIT_INFO};
         batch.commandBufferCount = 1;
         batch.pCommandBuffers = &cmd;
-        return !vkQueueSubmit(queue, 1, &batch, VK_NULL_HANDLE) && !vkQueueWaitIdle(queue);
+        if (vkResetFences(device,1,&done)) return false;
+        {
+            // Vulkan requires external synchronisation of a shared queue.
+            // Each layer waits on its own fence outside the submit lock.
+            std::lock_guard lock(driver->submit);
+            if (vkQueueSubmit(driver->queue,1,&batch,done)) return false;
+        }
+        return !vkWaitForFences(device,1,&done,VK_TRUE,UINT64_MAX);
     }
 
     // Initialize a sampled texture before recording the reusable draw commands.
@@ -168,12 +228,14 @@ class VulkanPass final {
         change.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         change.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         change.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                              0, 0, nullptr, 0, nullptr, 1, &change);
         return !vkEndCommandBuffer(cmd) && submit(cmd);
     }
 
-    bool upload(VkExtent2D dimensions, const uint8_t* bytes) {
+    bool upload(Texture& asset, PixelData& image) {
+        const VkExtent2D dimensions {image.width, image.height};
+        const auto* bytes = image.rgba.data();
         if (!texture(asset, dimensions, rgba, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT))
             return false;
         Buffer staging;
@@ -184,24 +246,57 @@ class VulkanPass final {
             ok = initialize(asset, dimensions, staging.buffer);
         }
         release(staging);
+        std::vector<uint8_t>().swap(image.rgba);
         return ok;
+    }
+
+    bool makeSurface(int i) {
+        auto& s = surfaces[i];
+        s = std::make_shared<Surface>();
+        s->owner = driver;
+        const auto usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        if (!texture(s->target,size,format,usage,display.pass,direct)) return false;
+        if (direct) {
+            VkImageSubresource sub {VK_IMAGE_ASPECT_COLOR_BIT,0,0};
+            VkSubresourceLayout layoutInfo {};
+            vkGetImageSubresourceLayout(device,s->target.image,&sub,&layoutInfo);
+            void* dataPtr = nullptr;
+            if (vkMapMemory(device,s->target.memory,0,VK_WHOLE_SIZE,0,&dataPtr)) return false;
+            s->bytes=static_cast<uint8_t*>(dataPtr)+layoutInfo.offset;
+            s->stride=int(layoutInfo.rowPitch);
+            s->target.mapped=true;
+        } else {
+            if (!buffer(s->pixels,size_t(size.width)*size.height*4,VK_BUFFER_USAGE_TRANSFER_DST_BIT)) return false;
+            s->stride=int(size.width)*4;
+            s->bytes=static_cast<uint8_t*>(s->pixels.mapped);
+        }
+        return true;
     }
 
     bool resize(unsigned width, unsigned height) {
         resetTarget();
         frame = 0;
         size = {width, height};
-        if (!texture(target, size, format, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-                     display.pass) || !buffer(pixels, width * height * 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT))
-            return false;
+        // A linear colour attachment can be presented directly on UMA.
+        // Otherwise the GPU copies to a cached host mapping. Neither path
+        // needs to copy a completed frame on the message thread.
+        VkImageFormatProperties props {};
+        direct = !vkGetPhysicalDeviceImageFormatProperties(gpu,format,VK_IMAGE_TYPE_2D,
+                    VK_IMAGE_TILING_LINEAR,VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT,0,&props)
+                && width<=props.maxExtent.width && height<=props.maxExtent.height;
+#ifdef MUD_VULKAN_TEST
+        direct = false; // The raw readback API requires tightly packed rows.
+#endif
+        if (direct && (!makeSurface(0) || !makeSurface(1))) direct=false;
+        if (!direct && (!makeSurface(0) || !makeSurface(1))) return false;
         if (passes > 1) {
-            layers.resize(passes);
+            layers.resize(plan.surfaces());
             for (auto& layer : layers)
                 if (!texture(layer, size, half, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
                              | VK_IMAGE_USAGE_TRANSFER_DST_BIT, intermediate.pass)) return false;
             if (!initialize(layers[1], size)) return false;
         }
-        return !vkResetCommandPool(device, commands, 0) && record(0) && (passes == 1 || record(1));
+        return !vkResetCommandPool(device, commands, 0) && record(0) && record(1);
     }
 
     void bindStage(const Stage& stage, uint32_t parity, uint32_t source) {
@@ -224,8 +319,8 @@ class VulkanPass final {
         VkDescriptorBufferInfo block {data.buffer, 0, sizeof(Uniforms)};
         write(0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &block, nullptr);
         if (passes > 1) {
-            VkDescriptorBufferInfo info {stage.info.buffer, 0, sizeof(PassInfo)};
-            write(1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, &info, nullptr);
+            VkDescriptorBufferInfo info {metadata.buffer, 0, sizeof(PassInfo)};
+            write(1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, &info, nullptr);
             sampled(2, layers[1 - parity]);
             sampled(3, layers[source]);
         }
@@ -234,12 +329,24 @@ class VulkanPass final {
             write(4, VK_DESCRIPTOR_TYPE_SAMPLER, nullptr, &filter);
         }
         if (asset.view) sampled(5, asset);
+        for (size_t i = 0; i < plan.resources.size(); ++i) {
+            const auto& r = plan.resources[i];
+            if (r.kind == Resource::Texture) sampled(r.binding, textures[i]);
+            else if (r.kind == Resource::Sampler) {
+                VkDescriptorImageInfo filter {sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
+                write(r.binding, VK_DESCRIPTOR_TYPE_SAMPLER, nullptr, &filter);
+            } else {
+                VkDescriptorBufferInfo buf {buffers[i].buffer, 0, r.bytes};
+                write(r.binding, descriptor(r.kind), &buf, nullptr);
+            }
+        }
     }
 
-    // Record both sides of the history swap once per size. Each pass has its
-    // own descriptor set, so no descriptors change while commands are live.
+    // Descriptor sets are indexed by the source texture and history parity.
+    // Per-pass offsets select a small aligned record from a single buffer.
     bool record(uint32_t parity) {
         auto cmd = frames[parity];
+        const auto& target = surfaces[parity]->target;
         VkCommandBufferBeginInfo begin {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         if (vkBeginCommandBuffer(cmd, &begin)) return false;
         VkRenderPassBeginInfo draw {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
@@ -250,36 +357,88 @@ class VulkanPass final {
         VkViewport viewport {0, 0, float(size.width), float(size.height), 0, 1};
         vkCmdSetViewport(cmd, 0, 1, &viewport);
         vkCmdSetScissor(cmd, 0, 1, &draw.renderArea);
-        uint32_t source = 1 - parity;
+        uint32_t source = passes == 1 ? 0 : 1 - parity;
+        for (uint32_t i = 0; i < stages.size(); ++i) bindStage(stages[i], parity, i);
+        auto bind = [&](VkPipelineBindPoint point, uint32_t pass) {
+            const uint32_t offset = stride * pass;
+            vkCmdBindDescriptorSets(cmd, point, pipelineLayout, 0, 1, &stages[source].sets[parity],
+                                    passes > 1 ? 1 : 0, &offset);
+        };
+        // Persistent storage can be written by the previous frame. Queue
+        // completion alone does not specify a device memory dependency.
+        if (storageStages) {
+            VkMemoryBarrier previous {VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+            previous.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+            previous.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+            vkCmdPipelineBarrier(cmd, storageStages, storageStages,
+                0, 1, &previous, 0, nullptr, 0, nullptr);
+        }
+        for (size_t i = 0; i < kernels.size(); ++i) {
+            const auto grid = plan.kernels[i].grid(size.width, size.height);
+            for (int dim = 0; dim < 3; ++dim)
+                if (grid[dim] > limits.maxComputeWorkGroupCount[dim]) return false;
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, kernels[i]);
+            bind(VK_PIPELINE_BIND_POINT_COMPUTE, 0);
+            vkCmdDispatch(cmd, grid[0], grid[1], grid[2]);
+            VkMemoryBarrier barrier {VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+            barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+            barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                0, 1, &barrier, 0, nullptr, 0, nullptr);
+        }
         for (uint32_t i = 0; i < passes; ++i) {
-            const auto& stage = stages[i];
-            bindStage(stage, parity, source);
+            bind(VK_PIPELINE_BIND_POINT_GRAPHICS, i);
             const bool final = i + 1 == passes;
             const auto& pipeline = final ? display : intermediate;
             draw.renderPass = pipeline.pass;
-            if (!final) source = i == 0 ? parity : i + 1;
+            if (!final) source = Plan::output(i, parity);
+            if (i > 0) {
+                // Finish sampling before reusing a scratch attachment. Order
+                // writes to any user storage shared by successive passes too.
+                VkMemoryBarrier barrier {VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+                barrier.srcAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+                barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT
+                                      | VK_ACCESS_SHADER_WRITE_BIT;
+                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                    VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                    0, 1, &barrier, 0, nullptr, 0, nullptr);
+            }
             draw.framebuffer = final ? target.framebuffer : layers[source].framebuffer;
             vkCmdBeginRenderPass(cmd, &draw, VK_SUBPASS_CONTENTS_INLINE);
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.handle);
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1,
-                                    &stage.sets[parity], 0, nullptr);
             vkCmdDraw(cmd, 3, 1, 0, 0);
             vkCmdEndRenderPass(cmd);
         }
-        VkBufferImageCopy copy {};
-        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        copy.imageExtent = {size.width, size.height, 1};
-        vkCmdCopyImageToBuffer(cmd, target.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, pixels.buffer, 1, &copy);
-        VkMemoryBarrier host {VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-        host.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        host.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
-        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
-                             0, 1, &host, 0, nullptr, 0, nullptr);
+        if (direct) {
+            VkImageMemoryBarrier host {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+            host.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            host.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+            host.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            host.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+            host.srcQueueFamilyIndex = host.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            host.image = target.image;
+            host.subresourceRange = colourRange;
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                                 0, 0, nullptr, 0, nullptr, 1, &host);
+        } else {
+            VkBufferImageCopy copy {};
+            copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            copy.imageExtent = {size.width, size.height, 1};
+            vkCmdCopyImageToBuffer(cmd, target.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                   surfaces[parity]->pixels.buffer, 1, &copy);
+            VkMemoryBarrier host {VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+            host.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            host.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                                 0, 1, &host, 0, nullptr, 0, nullptr);
+        }
         return !vkEndCommandBuffer(cmd);
     }
 
-    bool makeDevice() {
-        // Naga emits SPV_KHR_storage_buffer_storage_class, core in 1.1.
+    static bool createDriver(Driver& out, bool compute) {
+        auto& instance = out.instance;
+        // The WGSL backend emits SPIR-V 1.3 with StorageBuffer pointers.
         VkApplicationInfo app {VK_STRUCTURE_TYPE_APPLICATION_INFO};
         app.apiVersion = VK_API_VERSION_1_1;
         VkInstanceCreateInfo info {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
@@ -298,37 +457,83 @@ class VulkanPass final {
             vkGetPhysicalDeviceQueueFamilyProperties(candidate, &count, props.data());
             for (uint32_t i = 0; i < count; ++i) {
                 if (!(props[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)) continue;
+                if (compute && !(props[i].queueFlags & VK_QUEUE_COMPUTE_BIT)) continue;
                 float priority = 0.5f;
                 VkDeviceQueueCreateInfo q {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
                 q.queueFamilyIndex = i;
                 q.queueCount = 1;
                 q.pQueuePriorities = &priority;
                 VkDeviceCreateInfo d {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+                VkPhysicalDeviceFeatures supported {}, features {};
+                vkGetPhysicalDeviceFeatures(candidate, &supported);
+                features.fragmentStoresAndAtomics = supported.fragmentStoresAndAtomics;
+                features.robustBufferAccess = supported.robustBufferAccess;
+                d.pEnabledFeatures = &features;
                 d.queueCreateInfoCount = 1;
                 d.pQueueCreateInfos = &q;
-                if (vkCreateDevice(candidate, &d, nullptr, &device)) continue;
-                gpu = candidate;
-                vkGetDeviceQueue(device, i, 0, &queue);
-                VkCommandPoolCreateInfo cp {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
-                cp.queueFamilyIndex = i;
-                if (vkCreateCommandPool(device, &cp, nullptr, &commands)) return false;
-                VkCommandBufferAllocateInfo a {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-                a.commandPool = commands;
-                a.commandBufferCount = passes > 1 ? 2 : 1;
-                return !vkAllocateCommandBuffers(device, &a, frames);
+                if (vkCreateDevice(candidate, &d, nullptr, &out.device)) continue;
+                out.family = i;
+                out.gpu = candidate;
+                out.limits = properties.limits;
+                out.compute = (props[i].queueFlags & VK_QUEUE_COMPUTE_BIT) != 0;
+                vkGetDeviceQueue(out.device, i, 0, &out.queue);
+                VkPipelineCacheCreateInfo cache {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+                // A pipeline cache is optional, including on low-memory devices.
+                VkPipelineCache handle {};
+                if (!vkCreatePipelineCache(out.device,&cache,nullptr,&handle)) out.pipelines = handle;
+                return true;
             }
         }
         return false;
     }
 
+    bool makeDevice() {
+        // Weak ownership lets the last pass (or displayed image) release
+        // the driver before the host unloads this plugin.
+        static std::weak_ptr<Driver> shared;
+        static std::mutex creation;
+        {
+            std::lock_guard lock(creation);
+            driver = shared.lock();
+            if (!driver || (!plan.kernels.empty() && !driver->compute)) {
+                driver = std::make_shared<Driver>();
+                if (!createDriver(*driver,!plan.kernels.empty())) return false;
+                shared = driver;
+            }
+        }
+        device = driver->device;
+        gpu = driver->gpu;
+        limits = driver->limits;
+        VkCommandPoolCreateInfo cp {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+        cp.queueFamilyIndex = driver->family;
+        if (vkCreateCommandPool(device, &cp, nullptr, &commands)) return false;
+        VkCommandBufferAllocateInfo a {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        a.commandPool = commands;
+        a.commandBufferCount = 2;
+        VkFenceCreateInfo f {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        return !vkCreateFence(device,&f,nullptr,&done) && !vkAllocateCommandBuffers(device, &a, frames);
+    }
+
+    static VkDescriptorType descriptor(Resource::Kind kind) {
+        switch (kind) {
+            case Resource::Texture: return VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+            case Resource::Sampler: return VK_DESCRIPTOR_TYPE_SAMPLER;
+            case Resource::Uniform: return VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+            default: return VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        }
+    }
+
     bool bindData() {
         if (!buffer(data, sizeof(Uniforms), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) return false;
-        const uint32_t copies = passes > 1 ? 2 : 1;
-        const uint32_t sets = copies * passes;
+        constexpr uint32_t copies = 2;
+        stages.resize(std::max(1u, plan.surfaces()));
+        const uint32_t sets = copies * uint32_t(stages.size());
+        const VkShaderStageFlags all = VK_SHADER_STAGE_FRAGMENT_BIT |
+            (plan.kernels.empty() ? 0u : uint32_t(VK_SHADER_STAGE_COMPUTE_BIT));
         std::vector<VkDescriptorSetLayoutBinding> bindings;
         std::vector<VkDescriptorPoolSize> capacity;
-        auto add = [&](uint32_t slot, VkDescriptorType type) {
-            bindings.push_back({slot, type, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr});
+        auto add = [&](uint32_t slot, VkDescriptorType type, VkShaderStageFlags usage = 0) {
+            bindings.push_back({slot, type, 1, usage ? usage : all, nullptr});
             for (auto& pool : capacity) {
                 if (pool.type != type) continue;
                 pool.descriptorCount += sets;
@@ -338,11 +543,14 @@ class VulkanPass final {
         };
         add(0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
         if (passes > 1) {
-            add(1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER);
+            stride = uint32_t(std::max<VkDeviceSize>(sizeof(PassInfo), limits.minUniformBufferOffsetAlignment));
+            if (passes > UINT32_MAX / stride || !buffer(metadata, size_t(stride) * passes,
+                                                        VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)) return false;
+            add(1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC);
             add(2, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
             add(3, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
         }
-        if (passes > 1 || asset.view) {
+        if (plan.needsSampler()) {
             add(4, VK_DESCRIPTOR_TYPE_SAMPLER);
             VkSamplerCreateInfo filter {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
             filter.magFilter = filter.minFilter = VK_FILTER_LINEAR;
@@ -350,6 +558,28 @@ class VulkanPass final {
             if (vkCreateSampler(device, &filter, nullptr, &sampler)) return false;
         }
         if (asset.view) add(5, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE);
+        textures.resize(plan.resources.size());
+        buffers.resize(plan.resources.size());
+        for (size_t i = 0; i < plan.resources.size(); ++i) {
+            auto& r = plan.resources[i];
+            auto usage = ((r.stages & 1) ? VK_SHADER_STAGE_FRAGMENT_BIT : 0)
+                       | ((r.stages & 2) ? VK_SHADER_STAGE_COMPUTE_BIT : 0);
+            add(r.binding, descriptor(r.kind), usage);
+            if (r.kind == Resource::Texture) {
+                if (!upload(textures[i], r.image)) return false;
+            } else if (r.kind != Resource::Sampler) {
+                const bool uniform = r.kind == Resource::Uniform;
+                if (r.bytes > (uniform ? limits.maxUniformBufferRange : limits.maxStorageBufferRange)) return false;
+                if (uniform) {
+                    if (!buffer(buffers[i],r.bytes,VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)) return false;
+                    std::memset(buffers[i].mapped,0,r.bytes);
+                } else {
+                    if (r.stages & 1) storageStages |= VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+                    if (r.stages & 2) storageStages |= VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+                }
+            }
+        }
+        if (!prepareStorage()) return false;
         VkDescriptorSetLayoutCreateInfo l {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
         l.bindingCount = uint32_t(bindings.size());
         l.pBindings = bindings.data();
@@ -364,16 +594,28 @@ class VulkanPass final {
         a.descriptorPool = descriptors;
         a.descriptorSetCount = copies;
         a.pSetLayouts = layouts;
-        stages.resize(passes);
         for (auto& stage : stages) {
-            if (passes > 1 && !buffer(stage.info, sizeof(PassInfo), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT))
-                return false;
             if (vkAllocateDescriptorSets(device, &a, stage.sets)) return false;
         }
         VkPipelineLayoutCreateInfo pl {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         pl.setLayoutCount = 1;
         pl.pSetLayouts = &layout;
-        return !vkCreatePipelineLayout(device, &pl, nullptr, &pipelineLayout);
+        if (vkCreatePipelineLayout(device, &pl, nullptr, &pipelineLayout)) return false;
+        for (const auto& step : plan.kernels) {
+            const auto& t = step.threads;
+            if (uint64_t(t[0]) * t[1] * t[2] > limits.maxComputeWorkGroupInvocations) return false;
+            for (int j = 0; j < 3; ++j) if (t[j] > limits.maxComputeWorkGroupSize[j]) return false;
+            VkComputePipelineCreateInfo ci {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+            ci.layout = pipelineLayout;
+            ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+            ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+            ci.stage.module = module;
+            ci.stage.pName = step.entry.c_str();
+            VkPipeline kernel {};
+            if (vkCreateComputePipelines(device, driver->pipelines, 1, &ci, nullptr, &kernel)) return false;
+            kernels.push_back(kernel);
+        }
+        return true;
     }
 
     bool makePipeline(Pipeline& out, VkFormat type) {
@@ -381,7 +623,7 @@ class VulkanPass final {
         VkAttachmentDescription attachment {};
         attachment.format = type;
         attachment.samples = VK_SAMPLE_COUNT_1_BIT;
-        attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        attachment.loadOp = plan.discard ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         attachment.finalLayout = sampled ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         VkAttachmentReference ref {0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
@@ -441,7 +683,7 @@ class VulkanPass final {
         p.pDynamicState = &dyn;
         p.layout = pipelineLayout;
         p.renderPass = out.pass;
-        return !vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &p, nullptr, &out.handle);
+        return !vkCreateGraphicsPipelines(device, driver->pipelines, 1, &p, nullptr, &out.handle);
     }
 
 public:
@@ -450,12 +692,14 @@ public:
     VulkanPass& operator=(const VulkanPass&) = delete;
     ~VulkanPass() {
         if (device) {
-            vkDeviceWaitIdle(device);
             vkDestroyCommandPool(device, commands, nullptr);
             resetTarget();
             release(asset);
             vkDestroySampler(device, sampler, nullptr);
-            for (auto& stage : stages) release(stage.info);
+            release(metadata);
+            for (auto& b : buffers) release(b);
+            for (auto& t : textures) release(t);
+            for (auto k : kernels) vkDestroyPipeline(device, k, nullptr);
             for (auto* p : {&display, &intermediate}) {
                 vkDestroyPipeline(device, p->handle, nullptr);
                 vkDestroyRenderPass(device, p->pass, nullptr);
@@ -465,17 +709,47 @@ public:
             vkDestroyDescriptorPool(device, descriptors, nullptr);
             vkDestroyDescriptorSetLayout(device, layout, nullptr);
             release(data);
-            vkDestroyDevice(device, nullptr);
+            vkDestroyFence(device,done,nullptr);
         }
-        if (instance) vkDestroyInstance(instance, nullptr);
+
     }
 
-    bool init(const std::string& hex, uint32_t count = 1, VkExtent2D dimensions = {},
-              const std::vector<uint8_t>& image = {}) {
-        if (count < 1 || count > 4) return false;
-        passes = count;
-        if (!image.empty() && (!dimensions.width || !dimensions.height
-            || size_t(dimensions.width) * dimensions.height * 4 != image.size())) return false;
+    // No frame is in flight after render returns. Release mutable resources
+    // on close, retaining immutable textures, modules, and pipelines only.
+    void closeEditor() {
+        resetTarget();
+        frame = 0;
+        lastTime = 0;
+        for (size_t i=0;i<buffers.size();++i)
+            if (plan.resources[i].kind == Resource::Buffer) release(buffers[i]);
+    }
+
+    bool prepareStorage() {
+        for (size_t i=0;i<buffers.size();++i) {
+            const auto& r = plan.resources[i];
+            if (r.kind == Resource::Buffer && !buffer(buffers[i], r.bytes,
+                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT)) return false;
+        }
+        if (storageStages) {
+            auto cmd=frames[0];
+            VkCommandBufferBeginInfo begin {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+            if (vkResetCommandPool(device,commands,0) || vkBeginCommandBuffer(cmd,&begin)) return false;
+            for (size_t i=0;i<buffers.size();++i)
+                if (plan.resources[i].kind==Resource::Buffer)
+                    vkCmdFillBuffer(cmd,buffers[i].buffer,0,VK_WHOLE_SIZE,0);
+            VkMemoryBarrier init {VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+            init.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
+            init.dstAccessMask=VK_ACCESS_SHADER_READ_BIT|VK_ACCESS_SHADER_WRITE_BIT;
+            vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,storageStages,0,1,&init,0,nullptr,0,nullptr);
+            if (vkEndCommandBuffer(cmd) || !submit(cmd)) return false;
+        }
+        return true;
+    }
+
+    bool init(const std::string& hex, Plan config = {}) {
+        plan = std::move(config);
+        passes = plan.passes;
+        if (!passes) return false;
         if (hex.size() < 40 || hex.size() % 8) return false;
         std::vector<uint32_t> code(hex.size() / 8);
         const char* ptr = hex.data();
@@ -489,29 +763,44 @@ public:
         info.codeSize = code.size() * sizeof(uint32_t);
         info.pCode = code.data();
         return !vkCreateShaderModule(device, &info, nullptr, &module)
-            && (image.empty() || upload(dimensions, image.data()))
+            && (!plan.asset.width || upload(asset, plan.asset))
             && bindData() && makePipeline(display, format)
             && (passes == 1 || makePipeline(intermediate, half));
     }
 
     const uint8_t* render(const Uniforms& uniforms) { return render(uniforms, uniforms.time); }
 
-    const uint8_t* render(const Uniforms& uniforms, double time) {
+    const uint8_t* render(const Uniforms& uniforms, double time, const std::vector<float>& params = {}) {
         unsigned w = unsigned(uniforms.width), h = unsigned(uniforms.height);
         if (!w || !h || w > maxAxis || h > maxAxis || w * h > maxPixels) return nullptr;
         if ((size.width != w || size.height != h) && !resize(w, h)) return nullptr;
-        std::memcpy(data.mapped, &uniforms, sizeof(uniforms));
+        if (plan.spectra == All || !frame) std::memcpy(data.mapped, &uniforms, sizeof(uniforms));
+        else {
+            std::memcpy(data.mapped, &uniforms, offsetof(Uniforms,input));
+            auto* dst = static_cast<uint8_t*>(data.mapped);
+            if (plan.spectra & Input) std::memcpy(dst+offsetof(Uniforms,input),uniforms.input.data(),sizeof(uniforms.input));
+            if (plan.spectra & Output) std::memcpy(dst+offsetof(Uniforms,output),uniforms.output.data(),sizeof(uniforms.output));
+            if (plan.spectra & Delta) std::memcpy(dst+offsetof(Uniforms,delta),uniforms.delta.data(),sizeof(uniforms.delta));
+            std::memcpy(static_cast<uint8_t*>(data.mapped)+offsetof(Uniforms,custom),
+                        uniforms.custom.data(), sizeof(uniforms.custom));
+        }
+        for (size_t i = 0; i < plan.resources.size(); ++i)
+            if (plan.resources[i].kind == Resource::Uniform)
+                plan.resources[i].update(buffers[i].mapped, params);
         if (passes > 1) {
             const float dt = frame ? float(std::clamp(time - lastTime, 0., 0.1)) : 0.f;
             for (uint32_t i = 0; i < passes; ++i) {
                 const PassInfo info {i, passes, frame, dt};
-                std::memcpy(stages[i].info.mapped, &info, sizeof(info));
+                std::memcpy(static_cast<uint8_t*>(metadata.mapped) + stride * i, &info, sizeof(info));
             }
         }
-        if (!submit(frames[passes == 1 ? 0 : frame & 1])) return nullptr;
+        if (surfaces[frame & 1].use_count()!=1 || !submit(frames[frame & 1])) return nullptr;
         lastTime = time;
         ++frame;
-        return static_cast<const uint8_t*>(pixels.mapped);
+        return surfaces[(frame-1)&1]->bytes;
+    }
+    auto completedSurface() const {
+        return surfaces[(frame-1)&1];
     }
 };
 
@@ -519,20 +808,24 @@ public:
 
 #ifndef MUD_VULKAN_TEST
 #include "NativeAnalysis.hpp"
+#include "ShaderImage.hpp"
 #include <juce_graphics/juce_graphics.h>
 #include <condition_variable>
-#include <mutex>
 #include <thread>
 
 namespace mud::host {
 
+struct ShaderProgram {
+    shader::VulkanPass pass;
+    bool compiled = false;
+};
+
 class NativeShader final {
 public:
-    explicit NativeShader(const juce::String& hex, const juce::var& n = {})
-        : scale(n.getProperty("scale", 1.)), period(1000. / double(n.getProperty("fps", 30))) {
-        if (hex.isEmpty()) { failed = true; return; }
-        worker = std::thread([this, code = hex.toStdString(), passes = int(n.getProperty("passes", 1)),
-                              image = n["image"].toString()] { run(code, passes, image); });
+    NativeShader(const juce::String& hex, const juce::var& n, std::shared_ptr<ShaderProgram> program)
+        : cached(std::move(program)), scale(n.getProperty("scale", 1.)), period(1000. / double(n.getProperty("fps", 30))),
+          spectra(shader::spectrumDemand(n["gpu"])) {
+        worker = std::thread([this, code = cached->compiled ? std::string{} : hex.toStdString(), n] { run(code, n); });
     }
     ~NativeShader() {
         if (!worker.joinable()) return;
@@ -553,7 +846,7 @@ public:
         if (failed || pending) return false;
         const double now = juce::Time::getMillisecondCounterHiRes();
         bool repaint = false;
-        if (!completed.empty() && !offline) {
+        if (completed.isValid()) {
             publish();
             repaint = true;
         }
@@ -563,7 +856,8 @@ public:
             nextFrame = (now - nextFrame >= period ? now : nextFrame) + period;
             const auto [w, h] = shader::extent(width * scale, height * scale);
             requestTime = offline ? rehearsalTime : (now - start) * 0.001;
-            shader::pack(request, w, h, requestTime, controls, frame, custom);
+            shader::pack(request, w, h, requestTime, controls, frame, custom, spectra);
+            shader::capture(params, controls);
             pending = true;
             changed.notify_one();
             if (offline) {
@@ -584,43 +878,18 @@ public:
 
 private:
     void publish() {
-        static_assert(JUCE_LITTLE_ENDIAN && sizeof(juce::PixelARGB) == 4);
-        const auto w = int(request.width), h = int(request.height);
-        if (bitmap.getWidth() != w || bitmap.getHeight() != h)
-            bitmap = juce::Image(juce::Image::ARGB, w, h, false, juce::SoftwareImageType());
-        juce::Image::BitmapData dest(bitmap, juce::Image::BitmapData::writeOnly);
-        for (int y = 0; y < h; ++y)
-            std::memcpy(dest.getLinePointer(y), completed.data() + y * w * 4, w * 4);
-        completed.clear();
+        // JUCE move assignment swaps references. Drop the former front
+        // image here so the next submission can reuse its mapped storage.
+        bitmap = completed;
+        completed = {};
     }
 
-    static bool prepare(shader::VulkanPass& pass, const std::string& code, int passes, const juce::String& image) {
-        if (image.isEmpty()) return pass.init(code, passes);
-        constexpr auto prefix = "data:image/png;base64,";
-        juce::MemoryOutputStream bytes;
-        if (!image.startsWith(prefix)
-            || !juce::Base64::convertFromBase64(bytes, image.fromFirstOccurrenceOf(",", false, false)))
-            return false;
-        juce::MemoryInputStream stream(bytes.getData(), bytes.getDataSize(), false);
-        auto decoded = juce::PNGImageFormat().decodeImage(stream);
-        if (decoded.isNull()) return false;
-        juce::Image::BitmapData pixels(decoded, juce::Image::BitmapData::readOnly);
-        std::vector<uint8_t> rgba(size_t(pixels.width) * pixels.height * 4);
-        auto* dest = rgba.data();
-        for (int y = 0; y < pixels.height; ++y) for (int x = 0; x < pixels.width; ++x) {
-            // JUCE stores premultiplied pixels. getPixelColour returns straight RGBA.
-            auto c = pixels.getPixelColour(x, y);
-            *dest++ = c.getRed();
-            *dest++ = c.getGreen();
-            *dest++ = c.getBlue();
-            *dest++ = c.getAlpha();
-        }
-        return pass.init(code, passes, {uint32_t(pixels.width), uint32_t(pixels.height)}, rgba);
-    }
-
-    void run(const std::string& code, int passes, const juce::String& image) {
-        shader::VulkanPass pass;
-        const bool ready = prepare(pass, code, passes, image);
+    void run(const std::string& code, const juce::var& node) {
+        auto& pass = cached->pass;
+        shader::Plan plan;
+        const bool ready = cached->compiled ? pass.prepareStorage()
+            : shader::readPlan(plan, node) && pass.init(code, std::move(plan));
+        cached->compiled = ready;
         std::unique_lock lock(mutex);
         failed = !ready;
         while (!failed) {
@@ -628,22 +897,32 @@ private:
             if (quit) break;
             // The UI leaves request and completed untouched while pending.
             lock.unlock();
-            const auto* result = pass.render(request, requestTime);
-            if (result) completed.assign(result, result + size_t(request.width * request.height) * 4);
+            const auto* result = pass.render(request, requestTime, params);
+            if (result) {
+                auto surface = pass.completedSurface();
+                completed = juce::Image(*new shader::ShaderImage(surface,surface->bytes,surface->stride,
+                                                             int(request.width),int(request.height)));
+            }
             lock.lock();
             failed = !result;
             pending = false;
             changed.notify_one();
         }
         changed.notify_one();
+        lock.unlock();
+        if (ready) pass.closeEditor();
+        if (failed) cached->compiled = false;
     }
 
+    const std::shared_ptr<ShaderProgram> cached;
     const double scale, period;
+    const unsigned spectra;
     std::thread worker;
     std::mutex mutex;
     std::condition_variable changed;
     shader::Uniforms request {};
-    std::vector<uint8_t> completed;
+    std::vector<float> params;
+    juce::Image completed;
     bool pending = false, failed = false, quit = false;
     double nextFrame = 0, start = 0, requestTime = 0;
     juce::Image bitmap;

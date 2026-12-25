@@ -143,7 +143,7 @@ The MUD kernel compiler automatically performs:
 | Render & audition | `mud render FILE --out out/w.wav [--input WAV \| --signal S] [--set K=V] [--at SEC:TGT=V] [--tap OBS] [--align] [--offline]` · `mud render audition FILE --out out/ab` · `mud render generate SIGNAL --out out/s.wav` |
 | Analyze & plot | `mud analyze WAV` · `mud analyze spectrum WAV [--hz F1,F2] [--plot PNG\|SVG]` · `mud analyze spectrogram WAV [--against B.wav] [--plot PNG]` · `mud analyze harmonics WAV [--freq HZ] [--plot PNG]` · `mud analyze response FILE.mud [--hz F1,F2] [--plot PNG\|SVG]` · `mud analyze decay WAV [--period-ms M] [--plot PNG]` · `mud analyze compare A.wav B.wav [--match WAV] [--difference WAV]` |
 | Test & benchmark | `mud test FILE.mud [--suite JSON] [--case NAME]` · `mud bench FILE.mud [--rate 48000] [--block 64] [--iterations 5000] [--automate] [--matrix]` |
-| Views & ship | `mud ui FILE.mud --out out/editor.html\|.d.ts` · `mud web FILE.mud --out out/play.html` · `mud doctor` · `mud bootstrap` · `mud build FILE.mud [--out dist] [-j 6]` · `mud portable FILE.mud --out out/port` · `mud validate FILE.mud --dist dist` |
+| Views & ship | `mud ui FILE.mud --out out/editor.json` · `mud doctor` · `mud bootstrap` · `mud build FILE.mud [--out dist] [-j 6]` · `mud portable FILE.mud --out out/port` · `mud validate FILE.mud --dist dist` |
 
 **Signals:** `sine`, `impulse`, `demo`, `sweep`, `noise`, `stereo-noise`, `pink`, `two-tone`, `square`, `silence`.
 **`--at` events:** `0.5:mix=0`, `1.0:@bpm=120`, `2.0:@bpm=off`, `0.1:@note60=110`, `0.4:@cc1=64`.
@@ -168,7 +168,7 @@ The MUD kernel compiler automatically performs:
 
 `expect` keys (`[min, max]`): `rms`, `rms_dbfs`, `peak`, `peak_dbfs`, `lufs`, `true_peak_dbtp`, `correlation`, `clipped_samples`, `latency_samples`, `faults`. `bands` keys: `hz: [lo, hi]`, `gain_db: [lo, hi]`, `outside_db: [lo, hi]`.
 
-**Views & WGSL:** declare `view: "View.mudx"` (or `"View.html"`) in `plugin Name { ... }`. In `.wgsl`, implement ONLY `fn mud(uv: vec2f) -> vec4f` (no custom `@vertex`/`@fragment`/`@group` bindings); MUD injects `u: MUD` (`resolution`, `time`, `rate`, `paramCount`, `live`, `rms`, `peak`, `correlation`, `monoLoss`, `peakHz`, `params[256]`, `input[2049]`, `output[2049]`, `delta[2049]`, `custom[64]`) and translates to WebGPU, Metal MSL 2.3, and SPIR-V 1.0.
+**Views & WGSL:** declare `view: "View.mudx"` in `plugin Name { ... }`. In `.wgsl`, implement `fn mud(uv: vec2f) -> vec4f`. Add named `Texture`, `Uniform`, `Buffer` and `Compute` children to a Shader layer to supply WGSL resources and schedule kernels. MUD injects `u: MUD` (`resolution`, `time`, `rate`, `paramCount`, `live`, `rms`, `peak`, `correlation`, `monoLoss`, `peakHz`, `params[256]`, `input[2049]`, `output[2049]`, `delta[2049]`, `custom[64]`) and uses the bundled Naga tool to compile the layer for Metal on macOS or Vulkan on Linux and Windows. Use `mud ui Sound.mud --out out/editor.json` to inspect both targets. Standalone WGSL modules with entry points use `mud shader file.wgsl --out out/file.metal` or `.spv`.
 
 ## Traps
 

@@ -1,0 +1,158 @@
+namespace mud_view
+
+struct Child {
+    kind: str
+    attrs: Map<str, str>
+    line: u64
+}
+
+struct Tag {
+    children: Vec<Child> = []
+    attrs: Map<str, str>
+    line: u64
+}
+
+fn tag_error(path: str, line: u64, message: str) -> mud_core.MudError {
+    mud_core.err_at("VIEW", message, path, line, 1)
+}
+
+fn Tag.number(t: Tag, path: str, key: str, fallback: f64, lo: f64, hi: f64) -> f64 fails { mud_core.MudError } {
+    let .Some(raw) = t.attrs.lookup(key) else { return fallback }
+    let n = std.num.parse_f64(raw) ?? (lo - 1.0)
+    if !std.f64.is_finite(n) || n < lo || n > hi {
+        fail tag_error(path, t.line, "$key must be a number in $lo..$hi")
+    }
+    n
+}
+
+fn Tag.integer(t: Tag, path: str, key: str, fallback: u64, hi: u64) -> u64 fails { mud_core.MudError } {
+    let n = t.number(path, key, fallback.to_f64(), 1.0, hi.to_f64())?
+    if n != std.f64.floor(n) { fail tag_error(path, t.line, "$key must be an integer") }
+    n.to_u64()
+}
+
+@derive(std.Json)
+struct Input {
+    kind: str
+    name: str
+    image: u64
+    bytes: u64
+    value: str
+    x: u64
+    y: u64
+    z: u64
+}
+
+@derive(std.Json)
+struct Layout {
+    params: Vec<str>
+    args: Vec<Input>
+}
+
+// A view may place the same shader or texture in many controls. Keep the
+// cache local to this compilation, so edits never need invalidation.
+struct LayerCache {
+    images: Map<str, str>
+    programs: Map<str, (str,str,str)>
+}
+
+fn png(path: str, asset: str, line: u64, mut cache: LayerCache) -> str needs { std.sys.Fs } fails { mud_core.MudError } {
+    let name = mud_core.resolve_asset(path,asset)
+    if cache.images.lookup(name) is .Some(url) { return url.clone() }
+    let data = try { std.sys.Fs.read(name)? } catch {
+        std.sys.IoError { .. } => fail tag_error(path,line,"cannot read shader texture '$name'")
+    }
+    if data.len() < 8 || data[0] != 137u8 || data[1] != 'P' || data[2] != 'N' || data[3] != 'G' {
+        fail tag_error(path,line,"expected PNG texture '$name'")
+    }
+    let url = "data:image/png;base64,${std.enc.base64_str(data, .Standard)}"
+    cache.images.insert(name,url.clone())
+    move url
+}
+
+fn Child.count(c: Child, path: str, key: str, fallback: u64) -> u64 fails { mud_core.MudError } {
+    let .Some(raw) = c.attrs.lookup(key) else { return fallback }
+    let n = std.num.parse_u64(raw) ?? 0
+    if n == 0 || n > 4294967295 { fail tag_error(path,c.line,"$key must be a positive u32") }
+    n
+}
+
+pub struct ShaderLayer {
+    pub images: Vec<str>
+    pub gpu: str
+    pub src: str
+    pub source: str
+    pub spirv: str = ""
+    pub image: str
+    pub fill: str
+    pub x: f64
+    pub y: f64
+    pub width: f64
+    pub height: f64
+    pub scale: f64
+    pub fps: u64
+    pub passes: u64
+}
+
+fn shader_layer(t: Tag, path: str, w: u64, h: u64, target: Target, params: [mud_compiler.Param], mut cache: LayerCache) -> ShaderLayer needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
+    let src = t.attrs.lookup("src") ?? ""
+    if !src.ends_with(".wgsl") && !src.ends_with(".metal") { fail tag_error(path, t.line, "expected <Shader src=\"file.wgsl\" />") }
+    let file = mud_core.resolve_asset(path, src)
+    let source = try { std.sys.Fs.read_text(file)? } catch {
+        std.sys.IoError { .. } => fail tag_error(path, t.line, "cannot read shader '$file'"),
+        std.Malformed { .. } => fail tag_error(path, t.line, "invalid UTF-8 in shader '$file'"),
+    }
+    let samples = t.integer(path,"samples",1,4294967295)?
+    let passes = t.integer(path,"passes",1,4294967295)?
+    let image = if t.attrs.lookup("image") is .Some(asset) { png(path,asset,t.line,mut cache)? } else { "" }
+    let images: Vec<str> = []
+    let args: Vec<Input> = []
+    let ids: Vec<str> = []
+    for p in params { ids.push(p.id.clone()) }
+    for child in t.children {
+        let compute = child.kind == "Compute"
+        let key = if compute { "entry" } else { "name" }
+        let .Some(name) = child.attrs.lookup(key) else { fail tag_error(path,child.line,"missing $key") }
+        let index = images.len()
+        if child.kind == "Texture" {
+            let .Some(asset) = child.attrs.lookup("src") else { fail tag_error(path,child.line,"missing texture src") }
+            images.push(png(path,asset,child.line,mut cache)?)
+        }
+        let x = child.count(path,"x",0)?
+        let y = child.count(path,"y",if x == 0 { 0 } else { 1 })?
+        args.push(Input { kind: child.kind.clone(), name: name.clone(), image: index,
+            value: child.attrs.lookup("value") ?? "", bytes: child.count(path,"bytes",0)?,
+            x, y, z: child.count(path,"z",1)? })
+    }
+    let constants = t.attrs.lookup("constants") ?? ""
+    let (metal,spirv,gpu) = if src.ends_with(".metal") {
+        if target == .Vulkan { fail tag_error(path,t.line,"Metal source is macOS-only. Use WGSL for Vulkan.") }
+        if passes > 1 || samples > 1 || !image.is_empty() || !args.is_empty() || !constants.is_empty() {
+            fail tag_error(path, t.line, "custom layer resources and passes require WGSL")
+        }
+        (source.clone(),"","{}")
+    } else {
+        let request = std.json.encode(Layout { params: move ids, args: move args })
+        let parts: Vec<str> = [file.clone(),constants.clone(),"$samples","$passes","${image.is_empty()}",request.clone()]
+        let key = std.json.encode(parts)
+        if cache.programs.lookup(key) is .Some(code) {
+            code.clone()
+        } else {
+            let sh = compile_layer(file,source,samples.to_u32(),passes.to_u32(),!image.is_empty(),target,
+                LayerOptions { request, constants, textures: !images.is_empty() })?
+            let code = (move sh.metal,move sh.spirv_hex,move sh.gpu)
+            cache.programs.insert(key,code.clone())
+            move code
+        }
+    }
+    ShaderLayer {
+        src, source: move metal, spirv, passes, image, images: move images, gpu,
+        fill: t.attrs.lookup("fill") ?? "#00000000",
+        x: t.number(path, "x", 0.0, -65536.0, 65536.0)?,
+        y: t.number(path, "y", 0.0, -65536.0, 65536.0)?,
+        width: t.number(path, "width", w.to_f64(), 1.0, 16384.0)?,
+        height: t.number(path, "height", h.to_f64(), 1.0, 16384.0)?,
+        scale: t.number(path,"scale",1.0,1e-38,3.4028234e38)?,
+        fps: t.integer(path,"fps",30,2147483647)?,
+    }
+}

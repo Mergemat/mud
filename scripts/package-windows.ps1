@@ -11,7 +11,8 @@ $stage = Join-Path $env:RUNNER_TEMP 'stage'
 $kit = Join-Path $stage 'MUD'
 New-Item -ItemType Directory -Path "$kit\bin", "$kit\libexec", "$kit\skills", kits | Out-Null
 Copy-Item scripts\mud.cmd "$kit\bin"
-Copy-Item build\mud.exe "$kit\libexec"
+Copy-Item build\mud.exe, build\mud-naga.exe "$kit\libexec"
+node scripts/naga-notices.mjs "$kit\NAGA-NOTICES.txt"
 Copy-Item -Recurse skills\mud "$kit\skills"
 Copy-Item -Recurse host, docs, LICENSE $kit
 Move-Item "$env:RUNNER_TEMP\blood" "$kit\toolchain"
@@ -23,53 +24,55 @@ $hash = (Get-FileHash $zip).Hash.ToLowerInvariant()
 [IO.File]::WriteAllText("$zip.sha256", "$hash  $asset`n")
 
 # Run outside the checkout, without the CI toolchain or a warm DSP cache.
+$sampleTest = Join-Path $PWD 'tests\SampleSlot.cpp'
 $install = Join-Path $env:RUNNER_TEMP 'MUD test install'
 [IO.Compression.ZipFile]::ExtractToDirectory($zip, $install)
 $env:MUD_CACHE_DIR = Join-Path $install 'cache'
 $env:PATH = "$install\MUD\bin;$env:PATH"
-$plugins = Join-Path $PWD 'tests\plugins'
+$examples = Join-Path $install 'MUD\skills\mud\examples'
 Push-Location $install
 try {
     if ((mud --version) -ne $version) { throw 'CLI version mismatch' }
     if (!(Test-Path MUD\skills\mud\SKILL.md)) { throw 'Missing MUD skill' }
-    mud check "$plugins\Prism.mud" "$plugins\Orbit.mud" "$plugins\Neural.mud"
-    mud test "$plugins\Prism.mud"
-    mud test "$plugins\Orbit.mud"
-    mud bench "$plugins\Orbit.mud" --iterations 2000
-    mud test MUD\skills\mud\examples\delay.mud
-    mud portable "$plugins\Orbit.mud" --out export
+    mud check "$examples\delay.mud" "$examples\saturator.mud" "$examples\spectral_gate.mud"
+    mud test "$examples\delay.mud"
+    mud test "$examples\saturator.mud"
+    mud bench "$examples\saturator.mud" --iterations 2000
+    mud portable "$examples\saturator.mud" --out export
     $product = Get-Content export\generated\metadata.json -Raw | ConvertFrom-Json
     if ($product.kernel -notlike 'mud_*.dll' -or !(Test-Path "export\generated\$($product.kernel)")) {
         throw 'Portable DSP library missing'
     }
     mud bootstrap
-    mud build "$plugins\Orbit.mud" --out ".\native products" -j 3
-    $bundle = '.\native products\Orbit.vst3'
+    mud build "$examples\saturator.mud" --out ".\native products" -j 3
+    cmake -S MUD\host -B out\build\Saturator "-DMUD_SAMPLE_TEST=$sampleTest"
+    cmake --build out\build\Saturator --config Release --target MUDSampleTest --parallel 3
+    & .\out\build\Saturator\Release\MUDSampleTest.exe
+    $bundle = '.\native products\Saturator.vst3'
     $module = "$bundle\Contents\x86_64-win"
-    if (!(Test-Path "$module\Orbit.vst3") -or !(Test-Path "$module\mud_*.dll") -or
-        !(Test-Path '.\native products\Orbit.exe') -or !(Test-Path '.\native products\mud_*.dll')) {
+    if (!(Test-Path "$module\Saturator.vst3") -or !(Test-Path "$module\mud_*.dll") -or
+        !(Test-Path '.\native products\Saturator.exe') -or !(Test-Path '.\native products\mud_*.dll')) {
         throw 'Incomplete Windows plugin or standalone application'
     }
     # Rebuild with only the DSP expression changed. The previous DLL must
     # be replaced in both products, even if the C++ wrapper did not change.
     $old = (Get-FileHash "$module\$($product.kernel)").Hash
-    Copy-Item -Recurse "$plugins\orbit" .
-    (Get-Content "$plugins\Orbit.mud" -Raw).Replace('tanh(x * k)', 'tanh(x * k * 0.9)') |
-        Set-Content Orbit.mud -NoNewline
-    mud build Orbit.mud --out ".\native products" -j 3
-    $updated = (Get-FileHash "out\build\Orbit\generated\$($product.kernel)").Hash
+    (Get-Content "$examples\saturator.mud" -Raw).Replace('tanh(x + off)', 'tanh(x * 0.9 + off)') |
+        Set-Content Saturator.mud -NoNewline
+    mud build Saturator.mud --out ".\native products" -j 3
+    $updated = (Get-FileHash "out\build\Saturator\generated\$($product.kernel)").Hash
     if ($old -eq $updated -or (Get-FileHash "$module\$($product.kernel)").Hash -ne $updated -or
         (Get-FileHash "native products\$($product.kernel)").Hash -ne $updated) {
         throw 'Stale DSP after incremental build'
     }
     New-Item -ItemType Directory scanned | Out-Null
     Move-Item $bundle scanned
-    mud validate Orbit.mud --dist scanned
+    mud validate Saturator.mud --dist scanned
     if ($LASTEXITCODE -ne 0) { throw 'VST3 validation failed' }
     mud init .\Projects\Glow
     mud check .\Projects\Glow\Sound.mud
-    mud ui "$plugins\Prism.mud" --out .\out\editor.html
-    if (!(Test-Path .\out\editor.html)) { throw 'Missing editor preview' }
+    mud ui "$examples\delay.mud" --out .\out\editor.json
+    if (!(Test-Path .\out\editor.json)) { throw 'Missing native editor' }
 } finally {
     Pop-Location
 }
