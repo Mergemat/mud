@@ -1,0 +1,98 @@
+namespace mud_compiler
+
+// The process ABI already shares kernel state with both clients. Reserve a
+// count and pairs of (frame, packed message) only in MIDI-producing kernels.
+const MIDI_CAPACITY: u64 = 2048u64
+
+pub fn midi_output_offset(params: u64, observations: u64) -> u64 {
+    KERNEL_HEADER + 2 * params + observations + 256
+}
+
+fn midi_output_len(sends: u64) -> u64 {
+    if sends == 0 { 0u64 } else { 1 + 2 * MIDI_CAPACITY + sends }
+}
+
+fn emit_midi_kernel(mut out: std.bytes.Bytes, sends: u64) {
+    out.push_str("const MIDI_QUEUE: u64 = MIDI_OFF + 256u64\n")
+    out.push_str("const MIDI_LIMIT: u64 = ${MIDI_CAPACITY}u64\n")
+    out.push_str("const MIDI_LAST: u64 = MIDI_QUEUE + ${midi_output_len(sends) - sends}u64\n")
+    out.push_str(r#"
+fn queue_midi(mut state: [f64], frame: u64, message: u64) -> bool {
+    let count = state[MIDI_QUEUE].to_u64()
+    if count == MIDI_LIMIT { return false }
+    let entry = MIDI_QUEUE + 1u64 + 2u64 * count
+    state[entry] = frame.to_f64()
+    state[entry + 1u64] = message.to_f64()
+    state[MIDI_QUEUE] = (count + 1u64).to_f64()
+    true
+}
+
+// Each call site drives a monophonic note or a controller. Keep the
+// last delivered message across blocks. Retry on overflow.
+fn send_midi(mut state: [f64], frame: u64, site: u64, cc: bool, channel: f64, number: f64, value: f64) -> u64 {
+    if !std.f64.is_finite(channel) || !std.f64.is_finite(number) || !std.f64.is_finite(value) { return 1u64 }
+    let ch = (std.f64.clamp(channel, 1.0, 16.0) + 0.5).to_u64() - 1u64
+    let key = (std.f64.clamp(number, 0.0, 127.0) + 0.5).to_u64()
+    let scaled = if value <= 1.0 { value * 127.0 } else { value }
+    let v = (std.f64.clamp(scaled, 0.0, 127.0) + 0.5).to_u64()
+    let status = if cc { 176u64 } else { 144u64 }
+    let message = ((status + ch) << 16) + (key << 8) + v
+    let previous = state[MIDI_LAST + site].to_u64()
+    if previous == message { return 0u64 }
+    if !cc && previous != 0u64 {
+        let off = ((previous >> 8) << 8) - (16u64 << 16)
+        if !queue_midi(mut state, frame, off) { return 1u64 }
+        state[MIDI_LAST + site] = 0.0
+    }
+    if cc || v > 0u64 {
+        if !queue_midi(mut state, frame, message) { return 1u64 }
+        state[MIDI_LAST + site] = message.to_f64()
+    }
+    0u64
+}
+"#)
+}
+
+fn emit_midi_send(mut out: std.bytes.Bytes, plan: TempPlan, site: u64, cc: bool, a: Val, b: Val, c: Val) {
+    let args = "${emit_val(a, false, plan)}, ${emit_val(b, false, plan)}, ${emit_val(c, false, plan)}"
+    out.push_str("        if ch == 0u64 && first_subsample { faults += send_midi(mut state, frame, ${site}u64, $cc, $args) }\n")
+}
+
+fn emit_midi_adapter(mut out: std.bytes.Bytes, prog: LoweredProgram) {
+    let base = midi_output_offset(prog.params.len(), prog.observations.len())
+    out.push_str("    static constexpr size_t midiQueue = $base;\n")
+    out.push_str("    static constexpr int midiCapacity = $MIDI_CAPACITY, midiSites = ${prog.midi_sends};\n")
+    out.push_str(r#"    struct MidiOutput {
+        struct Ev { int frame; uint8_t data[3]; };
+        Ev events[midiCapacity]{};
+        bool held[16][128]{};
+        int count = 0, offset = 0;
+        bool dropped = false;
+        void begin() noexcept { count = offset = 0; dropped = false; }
+        void push(int frame, uint8_t status, uint8_t key, uint8_t value) noexcept {
+            if (count == midiCapacity) { dropped = true; return; }
+            events[count++] = {frame, {status, key, value}};
+            if ((status & 0xf0) == 0x90) held[status & 15][key] = true;
+            if ((status & 0xf0) == 0x80) held[status & 15][key] = false;
+        }
+        void release() noexcept {
+            for (int ch = 0; ch < 16; ++ch)
+                for (int key = 0; key < 128; ++key)
+                    if (held[ch][key]) push(0, uint8_t(0x80 + ch), uint8_t(key), 0);
+        }
+    };
+    MidiOutput* events = nullptr;
+    void resetMidiOutput() noexcept {
+        if (state.empty()) return;
+        for (int i = 0; i < midiSites; ++i) state[midiQueue + 1 + 2*midiCapacity + i] = 0;
+    }
+    void collectMidi(int frames) noexcept {
+        for (size_t i = 0; i < size_t(state[midiQueue]); ++i) {
+            const auto entry = midiQueue + 1 + i * 2;
+            const auto msg = uint32_t(state[entry + 1]);
+            events->push(events->offset + int(state[entry]), uint8_t(msg >> 16), uint8_t(msg >> 8), uint8_t(msg));
+        }
+        events->offset += frames;
+    }
+"#)
+}

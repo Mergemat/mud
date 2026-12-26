@@ -1,157 +1,84 @@
 ---
 name: mud
-description: Write, test, benchmark, and ship native audio plugins with MUD (the `mud` CLI). Write DSP in `.mud`, optional views in `.mudx`/WGSL, and suites in `.test.json`. Use for audio effects, MIDI instruments, generators, STFT spectral processors, neural models, WAV analysis/plotting, callback benchmarking, and JUCE VST3/AU/Standalone builds.
+description: Write, test, benchmark, and build native audio plugins with the MUD CLI. Use for .mud DSP, .mudx editors, WGSL shaders, .test.json suites, MIDI instruments, spectral processing, neural models, WAV analysis, and JUCE VST3, AU and standalone builds.
 ---
 
 # MUD
 
-Build VST3 plugins and standalone apps on Windows x64, Linux x64/arm64 and Apple Silicon. macOS also produces Audio Units. Run `mud bootstrap` once, then `mud build Sound.mud` and `mud validate Sound.mud`. Copy the entire VST3 bundle. Keep the Windows standalone EXE beside its DSP DLL.
+Use the CLI and skill from the same kit. Run `mud --version`, `mud --help-all` and `mud guide list` to inspect the installed commands and offline topics. Use `mud <verb> -h` for flags. In a source checkout, invoke `./mud` from the repository root to use the checkout's compiler and guides.
 
-- **Use only `mud`** for audio generation, processing, loudness/spectrum/spectrogram/harmonics/RT60 analysis, plotting, and testing — no external audio scripts or tools needed.
-- **Stop on first failure:** `mud check` → `mud test` → `mud render audition` → `mud bench` → `mud build`. Exit codes: `0` ok, `1` compile/runtime/test fail, `2` CLI usage error (or zero `--case` matches).
-- **Inner loop:** edit `Sound.mud`, run `mud check Sound.mud && mud test Sound.mud`. For audio QA, run `mud render audition Sound.mud --out out/ab` (use a fresh dir per take), listen to `dry.wav` vs `matched.wav`, and inspect `spectrum.png` + `spectrogram.png`.
-- **Perf gate:** run `mud bench Sound.mud --rate 48000 --block 64 --automate` before finishing (budget is `1333.3 us`; aim for `0` misses and `0` faults).
+## Start a project
 
-## Write this
-
-| Write | Not | Why |
-|---|---|---|
-| `plugin Name { code: "Ab12" }` (flat file) | `plugin Name "Ab12" { ... }` | Flat top-level layout, no outer wrapper block, semicolons optional |
-| `param drive = 12dB in 0dB..30dB` | `param drive "Drive": dB = ... smooth 10ms;` | Unit inferred from literals, Title Case label & `10ms` smoothing automatic |
-| `fn process(x)` / `fn process(l, r)` | `process { output = input; }` | Explicit audio I/O & tail-expression returns; `(l, r)` runs ONE stereo pass |
-| `state line = delay(1s)` → `line.at(ms)` / `line.push(x)` | `buffer line = 1s;` / `read`/`write` | Unified `state` for scalars, delays, phasors, models, and impulses |
-| `if cond { a } else { b }` | `if (cond) { state = x }` | Branchless expression (both arms evaluate; no state writes inside branches) |
-| `ctx.rate`, `ctx.beat`, `midi.note(k)`, `bin.freq` | `samplerate`, `beat`, `midiNote(k)`, `frequency` | Explicit context objects (`ctx`, `midi`, `bin`), zero magic globals |
-| `// comment` | `/* comment */` | Block comments are refused (`BLOCK_COMMENT`) |
-| Unrolled helper `fn` calls | `for` / `while` loops | No runtime loops; every `fn` call site owns private `state`/`delay`/`phasor` |
-| `{ smooth: 0ms }` on attack/release params | default 10ms smooth on filter/env coeffs | Unsmoothed params unlock block-level hoisting of `exp(-1 / (ctx.rate * attack))` |
-| `let k = gain(drive); let inv = 1 / sqrt(k)` | calling `gain(drive)` twice or `/ sqrt(k)` in 4× loop | Hoisted automatically once per host frame; multiply `* inv` in inner path |
-| `let wet = x \|> stage` (reuse `wet`) | calling `stage` twice | Each `stage` call allocates an independent FFT stream |
-| Read all `line.at(ms)` taps BEFORE `line.push(x)` | `push` before `at` | `push` advances the circular write pointer |
-| `--align` on oversampled/spectral renders | comparing unaligned wet vs dry | 4× oversample = 72 samples; 2048-pt STFT = 2048 samples latency |
-
-## Everyday `.mud` language & built-ins card
-
-6 keywords: `plugin`, `param` (`params {}`), `state` (`state {}`), `fn` (`@spectral fn`), `let`, `if`/`else` (+ `use`). Same as `mud guide lang` (`mud lang <name>` prints any single signature):
-
-```text
-Header:  plugin Name { code: "Ab12", tail: 4s, latency: 240, oversample: 4|qParam,
-                       offline_oversample: 8|offParam, view: "View.mudx", scripts: ["mud:presets"] }
-         use "rel.mud"                      // splice shared params/state/fns (newline-delimited; `;` optional)
-Params:  param drive = 12dB in 0dB..30dB { smooth: 15ms, log: true, step: 0.1, label: "Drive" }
-         param mode  = High { Eco: 1, Normal: 2, High: 4, Ultra: 8 }     // Choice (smooth: 0ms)
-         param wide  = true                                               // Bool   (smooth: 0ms)
-         params { ... }                     // group multiple params without repeating `param`
-State:   state x = 0                        // f64 scalar (per-channel in sample, per-bin in @spectral)
-         state line = delay(1s)             // line.at(ms) / line.read(ms), line.push(x)
-         state osc  = phasor()              // osc.step(freq: Hz) -> [0, 1)
-         state net  = model("weights.json") // net.run(x, ...)
-         state ir   = impulse("hall.wav")   // ir.run(x)
-         state { ... }                      // grouped; local `state` inside `fn` is private per call site
-Entry:   fn process(x)              { ... }         // per-channel mono effect -> Float
-         fn process(l, r)           { ... (ol, or) }// explicit stereo (1 pass!) -> (Float, Float)
-         fn process(x, side, ctx)   { ... }         // sidechain (`side`, or `side_l, side_r`) + ctx
-         fn process(midi, ctx)      { ... }         // MIDI synth -> Float or (Float, Float)
-         @spectral(fft: 2048, overlap: 4) fn process(bin, ctx) { ... }  // top-level STFT
-         @spectral(fft: 2048, overlap: 4) fn gate(bin, ctx) { ... }     // callable stage: `x |> gate`
-Objects: ctx:  rate (Hz), bpm, beat (ms), has_tempo (Bool), ppq, channel (0|1)
-               sample: other, side, other_side  |  spectral: hop (ms), fft_size, hop_samples
-         midi: midi.note(key), midi.cc(cc), midi.send_note(ch, k, v), midi.send_cc(ch, cc, v)
-         bin:  index, freq (Hz), mag, other_mag, real, imag, peak_index, peak_freq (Hz),
-               bin.mag_at(k), bin.other_mag_at(k)
-Units:   Float, Hz (kHz), ms (s), dB, Bool (inferred from literals; case-sensitive suffixes!)
-         T±T->T | Float*T->T | T/Float->T | T/T->Float | Hz*ms->Float (x0.001) | Float/Hz->ms | Float/ms->Hz
-         gain(dB|Float)->Float | db(Float)->dB | == != < <= > >= -> Bool | ! && || -> Bool
-Math:    gain db select lerp clamp smoothstep min max abs sqrt sin cos tan tanh atan atan2
-         exp log log2 log10 pow floor ceil round sign fract wrap   |   Constants: pi, tau, e
-Inline:  tap("name", expr) or expr |> tap("name")   |   Spectral returns: Float (mask), bell(dB), complex(re, im)
-         let x = ... (mutable; += -= *= /=)   |   if cond { a } else { b }   |   x |> f(a) == f(x, a)
+```sh
+mud new Orbit
+cd Orbit
+mud check
+mud lint
+mud test
 ```
 
-## Idiomatic high-performance DSP recipes
+`mud new` creates `Sound.mud`, `Sound.test.json` and `mud.toml`. Use `--instrument` for a MIDI synth or `--generator` for a source without audio input. In a directory containing `mud.toml`, commands with an optional plugin path default to `Sound.mud`. Elsewhere pass the file explicitly.
 
-All recipes compile cleanly, auto-hoist invariants, and run `< 2 us` per 64-frame stereo block (full runnable files + `.test.json` in `examples/`):
+- Edit the existing project in place. Keep its four-character plugin code stable. Choose a distinct code for a new plugin.
+- Run `mud check` after edits to catch syntax, units and attached view errors. Pass several plugin files together to detect code collisions.
+- Run `mud lint --json` and inspect `findings`. Warnings exit 0. Review unread or hidden controls, unused code, disconnected delays and tests without assertions.
+- Run `mud test` for the three built-in checks and the sibling test suite. Update tests when changing the starter DSP. A stale `trim` setting will fail if you remove that control.
+- Fix failures before relying on later results. Exit 1 indicates a failed operation or test. Exit 2 indicates invalid usage, including a test filter that matched no cases. Check reported DSP faults even after exit 0.
+
+## Inspect the plugin
+
+| Command | Use |
+|---|---|
+| `mud map [FILE] --kind param` | List parameter names, types and source locations. Other filters are `state`, `fn` and `spectral`. |
+| `mud show [FILE]` | Check defaults, latency, spectral stages, taps and kernel hash. |
+| `mud show [FILE] NAME` | Inspect a parameter, locate a state or read numbered function source. |
+| `mud guide lang` | Look up syntax, units, state, context objects and DSP recipes. |
+| `mud guide lang list` · `mud guide lang gain` | List built-ins or look up one signature. Other queries search names and summaries. |
+
+For automation, use `--json`. A choice control reports `Choice` and `mud show` includes `choices` and `default_choice`. Use the option label in `--set`. See [CLI and testing](references/cli.md).
+
+## Write DSP
+
+This complete effect can be saved as `Drive.mud`. Run `mud check Drive.mud`, `mud lint Drive.mud` and `mud test Drive.mud`.
 
 ```mud
-// 1-pole low-pass (private state per call site)
-fn lp1(x, fc, ctx) {
-    state y = 0
-    let a = 1 - exp(-tau * (min(fc, ctx.rate * 0.45) / ctx.rate))
-    y += a * (x - y)
-    y
+plugin Drive { code: "Mdrv", oversample: 4 }
+
+params {
+    drive = 12dB in 0dB..30dB
+    mix = 0.8 in 0..1
 }
 
-// 14 Hz DC blocker (alpha hoists once per block!)
 state dc = 0
-let dc_a = 1 - exp(-tau * (14Hz / ctx.rate))
-dc += dc_a * (sig - dc)
-let clean = sig - dc
 
-// Stereo-linked feed-forward compressor (explicit stereo = ONE pass, detector runs once!)
-fn follow(x, att, rel) {
-    state env = 0
-    let p = if x > env { att } else { rel }
-    env = x + p * (env - x)
-    env
-}
-fn process(l, r, ctx) {
-    let att = exp(-1 / (ctx.rate * attack))              // attack/release have { smooth: 0ms } -> block-hoisted!
-    let rel = exp(-1 / (ctx.rate * release))
-    let env = max(abs(l), abs(r)) |> follow(att, rel)
-    let over = max(0dB, db(max(env, 1e-6)) - threshold)
-    let gr = tap("reduction", gain(-over * (1 - 1 / ratio)))
-    (lerp(l, l * gr, mix), lerp(r, r * gr, mix))
-}
-
-// Modulated delay line (read all taps BEFORE push once; declare `tail: 8s` in plugin header)
-state { line = delay(2s); lfo = phasor() }
-let echo = line.at(clamp(time + drift * sin(tau * lfo.step(0.35Hz)), 1ms, 1990ms))
-line.push(x + tanh(echo * feedback))
-
-// Linked 2048-pt STFT stage (exact COLA unity at mask=1; hop-invariants hoist out of 2050-bin loop)
-fn linked(bin, k) { max(bin.mag_at(k), bin.other_mag_at(k)) }
-@spectral(fft: 2048, overlap: 4)
-fn process(bin, ctx) {
-    let thresh = gain(threshold)                         // hoisted once per hop
-    let att = 1 - exp(-(ctx.hop / 6ms))                  // hoisted once per hop
-    let rel = 1 - exp(-(ctx.hop / release))              // hoisted once per hop
-    let lvl = max(linked(bin, bin.index), max(linked(bin, bin.index - 1), linked(bin, bin.index + 1)))
-    let open = clamp((lvl - thresh * 0.5) / max(thresh * 0.5, 1e-6), 0, 1)
-    lerp(1, lerp(gain(floor), 1, open), mix)
+fn process(x, ctx) {
+    let k = gain(drive)
+    let alpha = 1 - exp(-tau * (14Hz / ctx.rate))
+    let shaped = tanh(x * k) / sqrt(k)
+    dc += alpha * (shaped - dc)
+    let wet = tap("wet", shaped - dc)
+    lerp(x, wet, mix)
 }
 ```
 
-## Performance model (automatic compiler optimizations)
+- Declare `plugin`, `param`, shared `state` and `fn` at file scope. Group declarations with `params { ... }` or `state { ... }`. Use `use "shared.mud"` for files and `//` for comments.
+- A parameter's literals determine its unit. Use `Hz`, `kHz`, `ms`, `s` and `dB` with exact case. Convert dB to amplitude with `gain`. Continuous controls default to 10 ms smoothing. Choose `smooth: 0ms` only when abrupt changes are appropriate.
+- `fn process(x)` runs per channel. For linked stereo, use `fn process(l, r)` and return a pair. Add `ctx` for host fields. Use `fn process(midi, ctx)` for a synth and `fn process()` for a generator.
+- Return the final expression. Both arms of `if` run. Calculate the value first and write state outside the branches. Use helper functions for repeated operations. DSP has no runtime loops.
+- A helper can declare local `state` inside its body. Each call site owns its local state. Read delay taps with `line.at(250ms)` before `line.push(x)`. A push advances the write pointer.
+- For STFT processing use `@spectral(fft: 2048, overlap: 4)` on `fn process(bin, ctx)` or a named stage. Bind a stage result once and reuse it. Use distinct stage declarations for independent processing.
+- Inspect reported latency with `mud show`. Fixed 4× oversampling adds 72 samples. A fixed 2048-point stage adds 2048 samples, or 2560 with `spread: true`. Quality selectors and explicit latency declarations can change the reported total.
+- Use `param bypass = false` and `if bypass { x } else { wet }` for a switch. Set it with `--set bypass=true`.
+- For sample-domain convolution, declare `state ir = impulse("hall.wav")` and call `ir.run(x)`. Rebuild after replacing the WAV. Set the host tail and include enough silence in test renders.
+- To forward MIDI, use `midi.send_note(1, 64, midi.note(60))` or `midi.send_cc(1, 11, midi.cc(1))` in a function with a `midi` argument. Send once per voice outside branches. Inspect `midi_events` in `mud render --json`.
 
-The MUD kernel compiler automatically performs:
-1. **Constant folding** at compile time (`gain(-9dB)`, `tau * 14Hz` become `f64` literals).
-2. **Fast `gain()`** via `exp(x * 0.11512925464970229)` (~4× faster than `pow(10, x/20)`).
-3. **Block-invariant hoisting:** expressions of `ctx.rate` + `{ smooth: 0ms }` params run **once per callback block**.
-4. **Frame-invariant hoisting:** expressions of smoothed params run **once per host frame** (not `2 * oversample` times).
-5. **Single-pass explicit stereo:** `fn process(l, r)` emits one straight-line stereo body (no `for ch in 0..2` loop; shared detectors run once per frame).
-6. **Hop-invariant hoisting:** `@spectral` expressions independent of `bin`/`state` run **once per STFT hop** (not `2 * bins` times).
-7. **Precomputed spectral tables:** COLA sqrt-Hann windows & radix-2 FFT twiddles compute **once in `reset()`** (zero trig calls per hop).
+See [language and models](references/language.md), [diagnostics](references/errors.md), `mud guide spectral` and `mud guide traps`.
 
-## The CLI
+## Test and listen
 
-`mud --help` / `mud <verb> -h` / `mud describe <verb>`. Global flags work before or after the verb: `--json`, `--format=tty|compact|json`, `--quiet`, `-V`.
+`mud test` checks reset determinism, 31 vs 128 frame blocks and a 44.1/48/96 kHz stress grid. It discovers `<Stem>.test.json`. Use `--suite PATH` to override it or `--case NAME` to run matching cases without the built-ins.
 
-| Goal | Command |
-|---|---|
-| Start & check | `mud init [DIR] [--kind effect\|instrument\|generator]` · `mud new FILE.mud` · `mud check FILE...` |
-| Inspect & lookup | `mud explain FILE [--symbol NAME]` · `mud symbols FILE [--query Q]` · `mud lang [NAME]` · `mud guide [TOPIC\|list]` |
-| Render & audition | `mud render FILE --out out/w.wav [--input WAV \| --signal S] [--set K=V] [--at SEC:TGT=V] [--tap OBS] [--align] [--offline]` · `mud render audition FILE --out out/ab` · `mud render generate SIGNAL --out out/s.wav` |
-| Analyze & plot | `mud analyze WAV` · `mud analyze spectrum WAV [--hz F1,F2] [--plot PNG\|SVG]` · `mud analyze spectrogram WAV [--against B.wav] [--plot PNG]` · `mud analyze harmonics WAV [--freq HZ] [--plot PNG]` · `mud analyze response FILE.mud [--hz F1,F2] [--plot PNG\|SVG]` · `mud analyze decay WAV [--period-ms M] [--plot PNG]` · `mud analyze compare A.wav B.wav [--match WAV] [--difference WAV]` |
-| Test & benchmark | `mud test FILE.mud [--suite JSON] [--case NAME]` · `mud bench FILE.mud [--rate 48000] [--block 64] [--iterations 5000] [--automate] [--matrix]` |
-| Views & ship | `mud ui FILE.mud --out out/editor.json` · `mud doctor` · `mud bootstrap` · `mud build FILE.mud [--out dist] [-j 6]` · `mud portable FILE.mud --out out/port` · `mud validate FILE.mud --dist dist` |
-
-**Signals:** `sine`, `impulse`, `demo`, `sweep`, `noise`, `stereo-noise`, `pink`, `two-tone`, `square`, `silence`.
-**`--at` events:** `0.5:mix=0`, `1.0:@bpm=120`, `2.0:@bpm=off`, `0.1:@note60=110`, `0.4:@cc1=64`.
-**`audition` outputs:** `dry.wav`, `wet.wav`, `matched.wav`, `diff.wav`, `spectrum.png`, `spectrogram.png` (orange=boost, blue=cut), `report.json`.
-
-## Tests (`.test.json`) & views (`.mudx` / WGSL)
-
-`mud test Sound.mud` runs 3 built-in invariants (reset determinism, block-31 vs block-128 invariance, 44.1/48/96 kHz stress) + auto-discovered `<Stem>.test.json`:
+This suite targets [the bundled compressor](examples/compressor.mud). The first window checks compression and the second checks that the dry signal returns after automation.
 
 ```json
 [{
@@ -166,30 +93,31 @@ The MUD kernel compiler automatically performs:
 }]
 ```
 
-`expect` keys (`[min, max]`): `rms`, `rms_dbfs`, `peak`, `peak_dbfs`, `lufs`, `true_peak_dbtp`, `correlation`, `clipped_samples`, `latency_samples`, `faults`. `bands` keys: `hz: [lo, hi]`, `gain_db: [lo, hi]`, `outside_db: [lo, hi]`.
+For the Orbit effect, run the following from the project directory. Use a fresh output directory for each audition.
 
-**Views & WGSL:** declare `view: "View.mudx"` in `plugin Name { ... }`. In `.wgsl`, implement `fn mud(uv: vec2f) -> vec4f`. Add named `Texture`, `Uniform`, `Buffer` and `Compute` children to a Shader layer to supply WGSL resources and schedule kernels. MUD injects `u: MUD` (`resolution`, `time`, `rate`, `paramCount`, `live`, `rms`, `peak`, `correlation`, `monoLoss`, `peakHz`, `params[256]`, `input[2049]`, `output[2049]`, `delta[2049]`, `custom[64]`) and uses the bundled Naga tool to compile the layer for Metal on macOS or Vulkan on Linux and Windows. Use `mud ui Sound.mud --out out/editor.json` to inspect both targets. Standalone WGSL modules with entry points use `mud shader file.wgsl --out out/file.metal` or `.spv`.
+```sh
+mud audition --set trim=-6 -o out/ab
+mud generate sine --freq 440 --seconds 3 -o out/tone.wav
+mud render --input out/tone.wav --set trim=-6 --align -o out/wet.wav
+mud analyze harmonics out/wet.wav --freq 440 --time 1..2 -o out/harmonics.png
+mud analyze spectrogram out/wet.wav --against out/tone.wav --db=-12..12 -o out/diff.png
+mud analyze response --set trim=-6 --hz 1000 -o out/response.svg
+```
 
-## Traps
+- Expect roughly −6 dB of gain at 1 kHz and near-zero group delay for this trim effect.
+- Listen to `dry.wav` and `matched.wav` in the audition directory. Inspect `report.json`, `spectrum.png` and `spectrogram.png`. The raw difference is wet minus dry.
+- Audition compensates latency automatically. For render use `--align`. In tests set `"align": true`. To capture an echo or release, add silence with `--tail SEC` when rendering or auditioning.
+- For a note-triggered instrument, send note-on and note-off events. Try `mud audition --signal silence --at 0.1:@note60=110 --at 1:@note60=0 -o out/note` in a MIDI project.
+- Use a steady sine for harmonics. Use an impulse response to investigate phase, ringing and group delay. Repeat nonlinear measurements at lower amplitudes. See `mud guide render`, `mud guide analyze` and `mud guide test`.
 
-| You see | Fix |
-|---|---|
-| `UNKNOWN_FN` (`lowpass`, `compressorGain`, `ln`, `mix`) | MUD compiles primitive math — write a 4-line `fn` helper, or use `log`/`lerp`/`gain`/`db` (`mud lang`) |
-| `UNIT` on `f + t` or `param f = 100Hz in 20Hz..10ms` | Match units (`Hz`/`kHz`, `ms`/`s`, `dB`, `Float`, `Bool`); convert dB via `gain()`, divide like units for ratios |
-| `BRANCH_EFFECT` inside `if`/`else` | DSP `if` is branchless (both arms evaluate); compute the value with `if`/`else` and assign `state` outside |
-| `READONLY` assigning to a `param` | Bind a local `let x = drive` instead; params are host-controlled read-only inputs |
-| `MODE` (`ctx.hop` in `process`, `delay` in `@spectral`) | Keep sample ops in `fn process` and bin ops in `@spectral fn`; compose via `x \|> stage` |
-| `PLUGIN_CONFLICT` across two files | Bundle IDs fold case — choose distinct 4-char codes starting with `A-Z` |
-| Wet/dry diff is huge on an oversampled or spectral plugin | Pass `--align` (`"align": true` in `.test.json`) to compensate reported latency |
-| Spectral tone between bin centers loses level | Take a 3-bin lobe peak `max(linked(bin, bin.index), max(linked(bin, bin.index - 1), linked(bin, bin.index + 1)))` |
-| `mud test --case X` exits `2` | Zero cases matched `X`; check the exact `"name"` string in `.test.json` |
+## Benchmark and build
 
-## Where to read next
+Run `mud bench --rate 48000 --block 64 --automate --json`. At that setting the callback budget is about 1333 µs. Inspect `p99_us`, `max_us`, `deadline_misses` and `faults`. Aim for zero misses and faults. Timing depends on the machine, signal path and settings. See [performance](references/perf.md) and `mud guide perf`.
 
-| Need | Read |
-|---|---|
-| One topic, offline | `mud guide overview\|lang\|cli\|test\|spectral\|ui\|perf\|errors\|traps` |
-| Exact built-in signature | `mud lang [NAME]` |
-| Exact CLI flags & JSON fields | `mud describe <verb>` or `mud <verb> -h` |
-| Working, benchmarked plugins | `examples/` (`gain`, `saturator`, `compressor`, `delay`, `spectral_gate`, `synth`) |
-| Full grammar, error codes, perf, UI | `references/{language,errors,cli,perf,ui}.md` |
+For a custom editor, set `view: "View.mudx"` in the plugin header. Check bindings and WGSL with `mud check`. Build and open the plugin to test interaction. See [views and shaders](references/ui.md) and `mud guide ui`.
+
+Run `mud doctor` to check tools. Installed desktop kits include JUCE and a VST3 validator. Use `mud build --validate` for VST3 and standalone builds, plus AU on macOS. Validation covers the VST3. Copy the whole VST3 bundle and keep the Windows standalone EXE with its DSP DLL. For a C++ host, use `mud build --portable`. See `mud guide build`.
+
+## Example sources
+
+[Gain](examples/gain.mud) is a minimal effect. [Saturator](examples/saturator.mud), [compressor](examples/compressor.mud), [delay](examples/delay.mud), [spectral gate](examples/spectral_gate.mud) and [synth](examples/synth.mud) each have a sibling test suite.

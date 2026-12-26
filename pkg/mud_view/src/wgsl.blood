@@ -169,28 +169,3 @@ fn translate(path: str,src: str,target: Target,lines: u64,entry: str,constants: 
     }
     (move metal,move hex,move gpu)
 }
-
-pub struct ShaderOptions {
-    pub entry: str
-    pub constants: str
-}
-
-pub fn compile_shader_file(file: str, out: str, options: ShaderOptions)
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
-    let src = try { std.sys.Fs.read_text(file)? } catch {
-        std.sys.IoError { .. } => fail mud_core.err("IO", "cannot read '$file'"),
-        std.Malformed { .. } => fail mud_core.err("WGSL", "invalid UTF-8 in '$file'"),
-    }
-    let target: Target = if out.ends_with(".spv") { .Vulkan } else if out.ends_with(".metal") { .Metal }
-        else { fail mud_core.err("WGSL","expected a .metal or .spv output") }
-    let (metal,hex,_) = translate(file,src,target,0,options.entry,options.constants,"")?
-    if target == .Metal { mud_core.write_text_file(out,metal)?; return }
-    let bytes: Vec<u8> = []
-    for i in 0..(hex.len()/8) {
-        let word = try { std.num.parse_u64_radix(hex[(i*8)..(i*8+8)],16u8)? } catch {
-            _ => fail mud_core.err("WGSL","invalid SPIR-V output")
-        }
-        bytes.push_u32_le(word.to_u32())
-    }
-    mud_core.write_bytes(out,bytes)?
-}

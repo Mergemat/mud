@@ -107,7 +107,7 @@ function product(args, meta, bpm) {
   const attrs = /^data-bpm="(\d+(?:\.\d+)?)" data-rate="(\d+)"$/.exec(loop.toString('latin1'));
   check(attrs && Number(attrs[2]) >= 8000 && Number(attrs[2]) <= 192000, 'Invalid web loop metadata. ' + rebuild);
   check(Number(attrs[1]) === bpm, 'Preview tempo is ' + (Number(attrs[1]) || 'unset') +
-    ', expected ' + (bpm || 'unset') + '. Use the same --bpm for mud web and mud validate.');
+    ', expected ' + (bpm || 'unset') + '. Use the same --bpm for rendering and playback.');
   if (receipt.transport_sha256) {
     const custom = field(page, '<iframe id="transport" title="Playback controls" srcdoc="',
       '"></iframe>', 52 * MiB, 'transport');

@@ -21,7 +21,7 @@ fn mud(uv: vec2f) -> vec4f {
 }
 ```
 
-Run `mud check Sound.mud` to compile the attached view. Use `mud ui Sound.mud --out out/editor.json` to inspect both targets. Desktop builds embed only the current platform's shader and use the native editor. macOS compiles the generated Metal source when it creates the pipeline. Linux and Windows use Vulkan and require its headers and loader to build.
+Run `mud check Sound.mud` to check the attached view and compile its shaders for both targets. Desktop builds embed only the current platform's shader and use the native editor. macOS compiles the generated Metal source when it creates the pipeline. Linux and Windows use Vulkan and require its headers and loader to build.
 
 ## Native editor
 
@@ -82,7 +82,7 @@ Bind a parameter with `bind={params.mix}`. Use `c.get(c.param)` to read it or `c
 
 MUD compiles a numeric TypeScript subset to C++ during export. It supports numeric and boolean state, fixed `Float32Array` and `Float64Array` buffers, local variables, conditions, bounded `for` loops and Canvas2D operations. The plugin runs these callbacks on the UI thread. Use `state="local"` for a canvas that needs private state. Arbitrary JavaScript, DOM APIs and dynamic JSX rendering are outside this subset.
 
-`mud check` resolves handler names, bindings and legal operations. `mud ui` emits scene data and handler IDs. Build the plugin to run the handlers. The [callback fixture](../tests/fixtures/Callbacks.mudx) exercises all event types. On macOS build `host/validate` with `MUD_PROBE_EDITOR=ON` and run `node scripts/test-callbacks.mjs path/to/mud-probe`. The script builds the test bundle in a temporary directory, replays the events offscreen and removes the directory.
+`mud check` resolves handler names, bindings and legal operations. Build the plugin to run the handlers. The [callback fixture](../tests/fixtures/Callbacks.mudx) exercises all event types. On macOS build `host/validate` with `MUD_PROBE_EDITOR=ON` and run `node scripts/test-callbacks.mjs path/to/mud-probe`. The script builds the test bundle in a temporary directory, replays the events offscreen and removes the directory.
 
 
 The built-in Waveform and Spectrogram use two Canvas2D operations. `c.waveformPath()` appends the sample extrema for each display column to the current path. Call `c.stroke(width)` to draw it. `c.drawHistory()` updates and draws the cached waterfall using the layer’s frequency range, decibel range and palette. Use `c.sample(i)` and `c.history(x, hz)` for custom drawings.
@@ -117,31 +117,19 @@ The [compute test](../tests/fixtures/Compute.mudx) uses [two kernels](../tests/f
 - `passes` accepts a positive 32-bit count. Above one pass, `passInfo` supplies index, count, frame and dt. `mudPrevious(uv)` reads the previous frame's first pass. `mudSource(uv)` reads the last intermediate result or the same history on pass zero. Resizing clears history. The renderer reuses two history textures and up to two scratch textures.
 - `x`, `y`, `width`, `height`, `fill`, `scale`, `fps` and `samples` control placement, pacing and quality. The 1, 2 and 4 sample paths are specialized. Other positive counts use a sampling loop. Refresh is limited by the display and available GPU time. Render targets retain the editor's safety budget of 4096 pixels per axis and 2,359,296 total pixels.
 
-Bindings are subject to device limits. The editor supports sampled 2D PNGs, filtering samplers, uniforms and storage buffers. Standalone modules can declare their own graphics stages and other resource types. The CLI does not provide a runtime for those modules.
+Bindings are subject to device limits. The editor supports sampled 2D PNGs, filtering samplers, uniforms and storage buffers.
 
-## Compile a standalone module
+## Shader compiler fixtures
 
-Standalone programs declare their own entry points and resource bindings. These commands run from the repository root.
-
-```sh
-./mud shader tests/shaders/Graphics.wgsl --out out/graphics.metal
-./mud shader tests/shaders/Compute.wgsl --out out/compute.spv
-```
-
-Naga resolves overrides at shader build time. Supply values for required overrides, and optionally select one entry point. Use a numeric key for an explicit `@id` and a name for other overrides. Numeric and boolean values are accepted.
-
-```sh
-./mud shader tests/shaders/Workgroup.wgsl --entry main --constants 3=16 --out out/fixed.spv
-./mud shader tests/shaders/Specialization.wgsl --entry dispatch --constants width=32,0=true --out out/fixed.metal
-```
-
-## Standalone native interface
+The shader tests exercise the bundled Naga compiler directly with standalone WGSL modules. These fixtures have their own entry points and resource bindings.
 
 - Vulkan preserves descriptor sets and bindings. MUD targets Vulkan 1.1. The [Vulkan adapter](../tools/mud-naga/src/vulkan.rs) handles two differences in Naga 31's output. It removes host layout annotations from workgroup-only types and exposes the Vulkan sample mask as an array of one word. Use distinct aggregate types for workgroup and host buffers.
 - For Metal, check the emitted function names and parameter attributes. Naga emits `main` as `main_`. Within each stage and resource class the adapter tries slot `8 * group + binding`, then the first free slot. Buffer 29 is reserved for immediate data. Buffer 30 carries Naga's generated `_mslBufferSizes` structure, with a 32-bit byte count per runtime-sized resource in declaration order. Bind threadgroup memory for each threadgroup argument in the generated kernel. External textures use three texture planes and a parameter buffer on Metal. Naga 31 does not support them on Vulkan.
 - The device must support the emitted shader's features. The [unsupported fixtures](../tests/shaders/unsupported) document WGSL syntax rejected by the pinned Naga version, including raw buffer views, the linear indexing extension and the subgroup extension directive. The [portable examples](../tests/shaders) use typed arrays, explicit index arithmetic and supported subgroup built-ins.
 
 ## Building from source
+
+The workspace pins Blood 0.0.23. Install it once with `blood toolchain install 0.0.23` before running `./mud`. Packaged kits already include the compiler.
 
 The checkout launcher builds the helper on demand. Contributors need Cargo and Rust 1.88 or later. Installed SDK users need neither. From the repository root, run the following to build the helper first and test it with Blood.
 

@@ -16,13 +16,74 @@ test "native png and svg spectrum plots" {
     assert sg_png[0] == 137u8 && sg_png[1] == 'P'
 }
 
-test "bitmap glyphs fold lowercase and leave unsupported bytes blank" {
-    let upper = glyph_rows('A')
-    let lower = glyph_rows('a')
-    let blank = glyph_rows('?')
-    assert upper[3] == 31
-    for i in 0u64..7 {
-        assert lower[i] == upper[i]
-        assert blank[i] == 0
+test "plot labels use proportional metrics and separate upper and lowercase glyphs" {
+    assert text_width("111") < text_width("WWW")
+    assert plot_glyph('H') != plot_glyph('h')
+}
+
+test "spectrogram color scales follow magnitude and difference direction" {
+    let scale = PlotScale { min_hz: 0.0, max_hz: 24000.0, min_db: -80.0, max_db: -10.0 }
+    let low = spectral_color(-80.0, scale, false)
+    let high = spectral_color(-10.0, scale, false)
+    assert low.r == 0 && low.g == 0 && low.b == 0
+    assert high.r == 255 && high.g == 255 && high.b == 255
+    let diff = PlotScale { min_hz: 100.0, max_hz: 500.0, min_db: -6.0, max_db: 12.0 }
+    let cut = spectral_color(-3.0, diff, true)
+    let boost = spectral_color(6.0, diff, true)
+    assert cut.b > cut.r && boost.r > boost.b && boost.r == cut.b
+    assert std.f64.abs(from_mel(mel(440.0)) - 440.0) < 0.00001
+}
+
+test "spectrogram pixels interpolate on zoom and preserve peaks on reduction" {
+    let grid = [-90.0f32, -60.0f32, -10.0f32, -80.0f32]
+    assert band_value(grid, 0, footprint(0.25, 0.75, 4)) == -75.0
+    assert band_value(grid, 0, footprint(0.0, 4.0, 4)) == -10.0
+}
+
+test "harmonic spectrum keeps narrow peaks and resolves fractional bins" {
+    let spectrum = [-120.0f64, -100.0, -12.0, -80.0, -100.0]
+    assert trace_level(spectrum, 1.0, 4.0) == -12.0
+    assert trace_level(spectrum, 2.5, 0.1) == -46.0
+}
+
+test "response zoom maps both linear and log axes back to frequency" {
+    for low in [0.0f64, 20.0, 800.0] {
+        let s = PlotScale { min_hz: low, max_hz: 1100.0, min_db: -6.0, max_db: 6.0 }
+        for t in [0.0f64, 0.25, 0.5, 1.0] {
+            assert std.f64.abs(s.position(s.frequency(t))-t) < 0.000001
+        }
     }
+}
+
+test "response axes keep flat traces visible and ignore phase at nulls" {
+    let flat = mud_lab.ResponsePoint { hz: 60.0, gain_db: 0.0, phase_rad: 0.0, group_delay_ms: 0.0 }
+    let null_pt = mud_lab.ResponsePoint { hz: 100.0, gain_db: -150.0, phase_rad: 3.1, group_delay_ms: 9999.0 }
+    for row in [1u64, 2] {
+        let a = response_axis([flat, null_pt], row)
+        assert a.low < 0.0 && a.high > 0.0 && a.high < 0.1
+        assert std.f64.abs(a.pixel(0.0, 800)-400.0) < 0.000001
+    }
+}
+
+test "impulse reduction keeps opposite peaks in sample order and preserves edges" {
+    let samples = [0.0f32, 1.0, -0.8, 0.0, 0.0, -0.6, 0.5, 0.0]
+    let w = ImpulseWindow { first: 0, end: 8 }
+    let vertices = impulse_vertices(samples, w, 2)
+    assert vertices.len() == 8
+    for i in 0..8u64 { assert vertices[i] == i }
+    let zoom = impulse_vertices(samples, ImpulseWindow { first: 1, end: 6 }, 1632)
+    assert zoom.len() == 5 && zoom[0] == 1 && zoom[4] == 5
+}
+
+test "impulse display follows local ringing and leaves distant repeats for time zoom" {
+    let samples = [0.0f32; 128]
+    samples[38] = -0.02f32
+    samples[44] = 1.0f32
+    samples[55] = -0.1f32
+    samples[60] = 0.001f32
+    samples[90] = 0.3f32
+    let w = impulse_window(samples, 44)
+    assert w.first == 22 && w.end == 72
+    let short = impulse_window([1.0f32, 0.0], 0)
+    assert short.first == 0 && short.end == 2
 }

@@ -1,0 +1,94 @@
+namespace mud_lab
+
+// The runner evaluates the case and each of its immediate windows. A stimulus,
+// automation event or frequency range by itself never checks the output.
+fn has_bounds(value: std.json.Cursor) -> bool {
+    let c = value
+    for _ in 0..2 {
+        let .Some(bound) = c.next_elem() ?? .None else { return false }
+        let _ = bound.as_f64() ?? return false
+    }
+    true
+}
+
+fn has_band_bounds(item: std.json.Cursor, key: str) -> bool {
+    let .Some(value) = item.opt_field(key) ?? .None else { return false }
+    has_bounds(value)
+}
+
+fn has_checks(item: std.json.Cursor) -> bool {
+    if (item.opt_field("expect") ?? .None) is .Some(exp) {
+        let fields = exp
+        loop {
+            let .Some(f) = fields.next_field() ?? .None else { break }
+            if test_metric(f.key_str() ?? "").is_some() && has_bounds(f.value) { return true }
+        }
+    }
+    if (item.opt_field("bands") ?? .None) is .Some(bands) {
+        let items = bands
+        loop {
+            let .Some(band) = items.next_elem() ?? .None else { break }
+            if has_band_bounds(band, "hz") && (has_band_bounds(band, "gain_db") || has_band_bounds(band, "outside_db")) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+fn case_has_checks(item: std.json.Cursor) -> bool {
+    if has_checks(item) { return true }
+    if (item.opt_field("windows") ?? .None) is .Some(windows) {
+        let items = windows
+        loop {
+            let .Some(window) = items.next_elem() ?? .None else { break }
+            if has_checks(window) { return true }
+        }
+    }
+    false
+}
+
+fn lint_suite_text(path: str, text: str) -> Vec<mud_compiler.LintFinding> fails { mud_core.MudError } {
+    let findings: Vec<mud_compiler.LintFinding> = []
+    let bytes: [u8] = text
+    let root = std.json.Cursor.new(text)
+    let at: u64 = 0
+    let line: u64 = 1
+    let column: u64 = 1
+    let index: u64 = 0
+    loop {
+        let next = try { root.next_elem()? } catch {
+            e => {
+                let pos = e.location(text)
+                fail mud_core.err_at("SUITE", "invalid test suite: ${e.format()}", path, pos.line, pos.column)
+            },
+        }
+        let .Some(item) = next else { break }
+        index += 1
+        if case_has_checks(item) { continue }
+        // Child cursor offsets start at zero. The parent is just past this case.
+        let size = (item.raw() ?? []).len()
+        let valid = (item.kind() ?? .Null) is .Object
+        let name = item.str_or("name", "case $index") ?? "case $index"
+        let start = root.offset() - size
+        while at < start {
+            if bytes[at] == '\n' { line += 1; column = 1 }
+            else { column += 1 }
+            at += 1
+        }
+        if !valid {
+            fail mud_core.err_at("SUITE", "expected a test case object", path, line, column)
+        }
+        findings.push(mud_compiler.LintFinding {
+            rule: "assertless_test", file: path.clone(), line, column,
+            message: "test '$name' renders audio without checking it",
+            suggestion: "add a metric range in expect or a band limit to the case or a window",
+        })
+    }
+    if !root.at_end() { fail mud_core.err("SUITE", "unexpected content after test cases in '$path'") }
+    move findings
+}
+
+pub fn lint_suite(path: str) -> Vec<mud_compiler.LintFinding> needs { std.sys.Fs } fails { mud_core.MudError } {
+    lint_suite_text(path, read_suite(path)?)?
+}

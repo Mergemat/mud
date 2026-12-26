@@ -1,6 +1,6 @@
 namespace mud_plots
 
-// Direct RGBA8 framebuffer with alpha blending, antialiased lines, colormaps, and crisp built-in 5x7 bitmap font.
+// Direct RGBA8 framebuffer with alpha blending, line drawing and portable antialiased text.
 
 @derive(Copy)
 pub struct Color {
@@ -87,104 +87,38 @@ pub fn Canvas.draw_line(mut c: Canvas, x0: i64, y0: i64, x1: i64, y1: i64, col: 
     }
 }
 
-// Compact 5x7 ASCII bitmap font (each row is 5 bits, MSB on left)
-fn glyph_rows(ch: u8) -> [u8; 7] {
-    let c = if ch >= 'a' && ch <= 'z' { ch - 32 } else { ch }
-    match c {
-        '0' => [14, 17, 19, 21, 25, 17, 14],
-        '1' => [4, 12, 4, 4, 4, 4, 14],
-        '2' => [14, 17, 1, 6, 8, 16, 31],
-        '3' => [14, 17, 1, 6, 1, 17, 14],
-        '4' => [2, 6, 10, 18, 31, 2, 2],
-        '5' => [31, 16, 30, 1, 1, 17, 14],
-        '6' => [6, 8, 16, 30, 17, 17, 14],
-        '7' => [31, 1, 2, 4, 8, 8, 8],
-        '8' => [14, 17, 17, 14, 17, 17, 14],
-        '9' => [14, 17, 17, 15, 1, 2, 12],
-        'A' => [14, 17, 17, 31, 17, 17, 17],
-        'B' => [30, 17, 17, 30, 17, 17, 30],
-        'C' => [14, 17, 16, 16, 16, 17, 14],
-        'D' => [30, 17, 17, 17, 17, 17, 30],
-        'E' => [31, 16, 16, 30, 16, 16, 31],
-        'F' => [31, 16, 16, 30, 16, 16, 16],
-        'G' => [14, 17, 16, 23, 17, 17, 15],
-        'H' => [17, 17, 17, 31, 17, 17, 17],
-        'I' => [14, 4, 4, 4, 4, 4, 14],
-        'J' => [7, 2, 2, 2, 2, 18, 12],
-        'K' => [17, 18, 20, 24, 20, 18, 17],
-        'L' => [16, 16, 16, 16, 16, 16, 31],
-        'M' => [17, 27, 21, 21, 17, 17, 17],
-        'N' => [17, 25, 21, 19, 17, 17, 17],
-        'O' => [14, 17, 17, 17, 17, 17, 14],
-        'P' => [30, 17, 17, 30, 16, 16, 16],
-        'Q' => [14, 17, 17, 17, 21, 18, 13],
-        'R' => [30, 17, 17, 30, 20, 18, 17],
-        'S' => [15, 16, 16, 14, 1, 1, 30],
-        'T' => [31, 4, 4, 4, 4, 4, 4],
-        'U' => [17, 17, 17, 17, 17, 17, 14],
-        'V' => [17, 17, 17, 17, 17, 10, 4],
-        'W' => [17, 17, 17, 21, 21, 27, 17],
-        'X' => [17, 17, 10, 4, 10, 17, 17],
-        'Y' => [17, 17, 10, 4, 4, 4, 4],
-        'Z' => [31, 1, 2, 4, 8, 16, 31],
-        '-' => [0, 0, 0, 31, 0, 0, 0],
-        '+' => [0, 4, 4, 31, 4, 4, 0],
-        '.' => [0, 0, 0, 0, 0, 12, 12],
-        ':' => [0, 12, 12, 0, 12, 12, 0],
-        '/' => [1, 2, 2, 4, 8, 8, 16],
-        '%' => [25, 25, 2, 4, 8, 19, 19],
-        '(' => [2, 4, 8, 8, 8, 4, 2],
-        ')' => [8, 4, 2, 2, 2, 4, 8],
-        '=' => [0, 0, 31, 0, 31, 0, 0],
-        _ => [0, 0, 0, 0, 0, 0, 0],
+fn text_width(text: str) -> i64 {
+    let chars: [u8] = text
+    let width = 0i64
+    for ch in chars {
+        let data = plot_glyph(ch)
+        let glyph: [u8] = data
+        width += (glyph[0] - 'A').to_i64()
     }
+    width
 }
 
-pub fn Canvas.draw_text(mut c: Canvas, x: i64, y: i64, text: str, scale: i64, col: Color) {
-    let b: [u8] = text
-    let cx = x
-    let sc = if scale < 1 { 1i64 } else { scale }
-    for ch in b {
-        let rows = glyph_rows(ch)
-        for ry in 0..7u64 {
-            let bits = rows[ry]
-            for rx in 0..5u64 {
-                if ((bits >> (4u64 - rx).to_u8()) & 1u8) != 0u8 {
-                    c.fill_rect(cx + rx.to_i64() * sc, y + ry.to_i64() * sc, sc, sc, col)
-                }
+pub fn Canvas.draw_text(mut c: Canvas, x: i64, y: i64, text: str, col: Color) {
+    c.label_until(x, y, text, col, c.width.to_i64())
+}
+
+fn Canvas.label_until(mut c: Canvas, x: i64, y: i64, text: str, col: Color, limit: i64) {
+    let chars: [u8] = text
+    let pen = x
+    for ch in chars {
+        let data = plot_glyph(ch)
+        let glyph: [u8] = data
+        let advance = (glyph[0] - 'A').to_i64()
+        if pen + advance > limit { break }
+        let width = (glyph[1] - 'A').to_u64()
+        let left = pen + (glyph[2] - 'A').to_i64() - 8
+        let top = y + 16 - ((glyph[3] - 'A').to_i64() - 8)
+        for i in 4..glyph.len() {
+            let alpha = (glyph[i] - 'A') * 17u8
+            if alpha > 0 {
+                c.blend_px(left + ((i-4) % width).to_i64(), top + ((i-4) / width).to_i64(), rgba(col.r, col.g, col.b, alpha))
             }
         }
-        cx += 6 * sc
+        pen += advance
     }
-}
-
-pub fn inferno_color(t_in: f64) -> Color {
-    let t = std.f64.clamp(t_in, 0.0, 1.0)
-    // Smooth dark-blue -> purple -> amber -> bright yellow inferno palette
-    let r = if t < 0.35 {
-        12.0 + (t / 0.35) * 110.0
-    } else if t < 0.75 {
-        122.0 + ((t - 0.35) / 0.4) * 125.0
-    } else {
-        247.0 + ((t - 0.75) / 0.25) * 8.0
-    }
-    let g = if t < 0.4 {
-        18.0 + (t / 0.4) * 32.0
-    } else if t < 0.8 {
-        50.0 + ((t - 0.4) / 0.4) * 155.0
-    } else {
-        205.0 + ((t - 0.8) / 0.2) * 48.0
-    }
-    let b = if t < 0.35 {
-        32.0 + (t / 0.35) * 95.0
-    } else if t < 0.7 {
-        127.0 - ((t - 0.35) / 0.35) * 85.0
-    } else {
-        42.0 + ((t - 0.7) / 0.3) * 165.0
-    }
-    rgb(
-        std.f64.clamp(r, 0.0, 255.0).to_u8(),
-        std.f64.clamp(g, 0.0, 255.0).to_u8(),
-        std.f64.clamp(b, 0.0, 255.0).to_u8(),
-    )
 }

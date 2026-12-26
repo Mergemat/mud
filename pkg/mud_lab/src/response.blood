@@ -1,0 +1,148 @@
+namespace mud_lab
+
+pub struct ResponseReport {
+    pub impulse: Vec<f32>
+    pub peak_index: u64
+    pub amp: f64
+    pub channel: str
+    pub settings: Vec<str>
+    pub rate: u32
+    pub fft_size: u64
+    pub latency_samples: u64
+    pub freqs: Vec<f64>
+    pub mag_db: Vec<f64>
+    pub phase_rad: Vec<f64>
+    pub group_delay_ms: Vec<f64>
+}
+
+@derive(Copy)
+pub struct ResponsePoint {
+    pub hz: f64
+    pub gain_db: f64
+    pub phase_rad: f64
+    pub group_delay_ms: f64
+}
+
+fn response_point(hz: f64, re: f64, im: f64, tr: f64, ti: f64, ms_per_sample: f64) -> ResponsePoint {
+    let power = re*re + im*im
+    let dot = tr*re + ti*im
+    ResponsePoint {
+        hz, gain_db: mud_core.db_from_linear(std.f64.sqrt(power)),
+        phase_rad: std.f64.atan2(im, re),
+        group_delay_ms: if power > 0.0 { ms_per_sample * dot / power } else { 0.0 },
+    }
+}
+
+// Phase and group delay are undefined at a spectral null.
+pub fn ResponsePoint.valid_phase(p: ResponsePoint) -> bool { p.gain_db > -120.0 }
+
+pub fn ResponseReport.bin(r: ResponseReport, k: u64) -> ResponsePoint {
+    ResponsePoint { hz: r.freqs[k], gain_db: r.mag_db[k], phase_rad: r.phase_rad[k], group_delay_ms: r.group_delay_ms[k] }
+}
+
+// Evaluate the same finite response at an arbitrary probe frequency.
+// The signed sample index preserves both reported latency and pre-ringing.
+pub fn ResponseReport.probe(r: ResponseReport, hz: f64) -> ResponsePoint {
+    let omega = -std.f64.TAU * hz / r.rate.to_f64()
+    let re = 0.0
+    let im = 0.0
+    let tr = 0.0
+    let ti = 0.0
+    for i in 0..r.impulse.len() {
+        if r.impulse[i] == 0.0f32 { continue }
+        let t = i.to_f64() - r.latency_samples.to_f64()
+        let wave = std.f64.sin_cos(omega*t)
+        let sample = r.impulse[i].to_f64() / r.amp
+        let real = sample * wave.1
+        let imag = sample * wave.0
+        re += real
+        im += imag
+        tr += t * real
+        ti += t * imag
+    }
+    response_point(hz, re, im, tr, ti, 1000.0 / r.rate.to_f64())
+}
+
+pub fn ResponseReport.peak_offset(r: ResponseReport) -> i64 {
+    r.peak_index.to_i64() - r.latency_samples.to_i64()
+}
+
+pub fn ResponseReport.has_phase(r: ResponseReport, k: u64) -> bool {
+    r.bin(k).valid_phase()
+}
+
+pub fn analyze_response(
+    c: mud_compiler.Compiled,
+    eng: mud_runtime.LoadedEngine,
+    fft_size: u64,
+    rate: u32,
+    set_args: [str],
+    amp: f32,
+    channel: str,
+) -> ResponseReport needs { mud_runtime.DlKernel } fails { mud_core.MudError } {
+    if !std.f32.is_finite(amp) || amp <= 0.0f32 {
+        fail mud_core.err("RESPONSE", "impulse amplitude must be positive and finite")
+    }
+    if channel != "left" && channel != "right" && channel != "stereo" {
+        fail mud_core.err("CHANNEL", "expected left, right or stereo")
+    }
+    let plan = mud_core.FftPlan.new(fft_size)?
+    let dur = (fft_size + c.latency_samples).to_f64() / rate.to_f64()
+    let imp = mud_core.generate_signal("impulse", dur, rate, 1000.0, amp, 1)?
+    let res = mud_runtime.render_with_engine(c, eng, imp, .None, mud_runtime.RenderOptions {
+        set: set_args.to_vec(),
+        align: false,
+    })?
+    if res.faults > 0 { fail mud_core.err("RESPONSE", "${res.faults} DSP faults during impulse measurement") }
+    let xs = pick_channel(res.audio, channel)
+    let re: Vec<f64> = Vec.with_capacity(fft_size)
+    let im: Vec<f64> = Vec.with_capacity(fft_size)
+    // Move time zero to the reported latency without discarding pre-ringing.
+    // Folding negative times to the end preserves their phase at every FFT bin.
+    for _ in 0..fft_size { re.push(0.0); im.push(0.0) }
+    // Group delay is the real part of FFT(t * h) / FFT(h). Using the
+    // signed time of each tap avoids ambiguity when phase wraps between bins.
+    let time_re: Vec<f64> = Vec.with_capacity(fft_size)
+    let time_im: Vec<f64> = Vec.with_capacity(fft_size)
+    for _ in 0..fft_size { time_re.push(0.0); time_im.push(0.0) }
+    let offset = fft_size - (res.latency_samples % fft_size)
+    let peak_index = 0u64
+    for i in 0..xs.len() {
+        if std.f32.abs(xs[i]) > std.f32.abs(xs[peak_index]) { peak_index = i }
+        let index = (i + offset) % fft_size
+        let sample = xs[i].to_f64() / amp.to_f64()
+        re[index] += sample
+        time_re[index] += (i.to_f64() - res.latency_samples.to_f64()) * sample
+    }
+    if xs.is_empty() || xs[peak_index] == 0.0f32 {
+        fail mud_core.err_hint("RESPONSE", "no impulse response in the measurement window", "increase --fft or check the plugin settings")
+    }
+    plan.transform(mut time_re, mut time_im, false)
+    plan.transform(mut re, mut im, false)
+
+    let bins = fft_size / 2 + 1
+    let freqs: Vec<f64> = Vec.with_capacity(bins)
+    let mag_db: Vec<f64> = Vec.with_capacity(bins)
+    let phase: Vec<f64> = Vec.with_capacity(bins)
+    let gd: Vec<f64> = Vec.with_capacity(bins)
+    let bin_hz = rate.to_f64() / fft_size.to_f64()
+    let ms_per_sample = 1000.0 / rate.to_f64()
+
+    for k in 0..bins {
+        freqs.push(k.to_f64() * bin_hz)
+        let pt = response_point(freqs[k], re[k], im[k], time_re[k], time_im[k], ms_per_sample)
+        mag_db.push(pt.gain_db)
+        phase.push(pt.phase_rad)
+        gd.push(pt.group_delay_ms)
+    }
+    ResponseReport {
+        impulse: move xs, peak_index, amp: amp.to_f64(), channel: channel.clone(), settings: set_args.to_vec(),
+        rate,
+        fft_size,
+        latency_samples: res.latency_samples,
+        freqs: move freqs,
+        mag_db: move mag_db,
+        phase_rad: move phase,
+        group_delay_ms: move gd,
+    }
+}

@@ -1,0 +1,208 @@
+namespace mud_compiler
+
+// Prepare just the rates the live and offline quality controls can select.
+fn ir_factors(prog: LoweredProgram) -> Vec<u64> {
+    let factors: Vec<u64> = []
+    let factor = 1u64
+    while factor <= prog.oversample_max {
+        let used = factor == prog.oversample_default || prog.oversample_offline == .Some(factor)
+        for selector in [prog.oversample_param, prog.oversample_offline_param] {
+            if selector is .Some(i) {
+                for choice in prog.params[i].choices {
+                    if choice.value.to_u64() == factor { used = true }
+                }
+            }
+        }
+        if used { factors.push(factor) }
+        factor *= 2
+    }
+    factors
+}
+
+fn ir_directory_len(prog: LoweredProgram) -> u64 {
+    if prog.ir_streams.is_empty() { return 0 }
+    // Shared 256-point complex FFT workspace, twiddles, bit reversal,
+    // current table index and one stream address per quality setting.
+    1152 + 1 + prog.ir_streams.len() * ir_factors(prog).len()
+}
+
+// A single literal per channel keeps large IRs out of the parser's AST.
+// Preserve every f32 bit and include the asset in the kernel cache key.
+fn ir_hex(samples: [f32]) -> str {
+    let hex = std.bytes.Bytes.with_capacity(8 * samples.len())
+    for sample in samples {
+        let bits = std.f32.to_bits(sample).to_u64()
+        for i in 0..8u64 {
+            hex.push_byte(std.enc.hex_digit_lower((bits >> (28u64 - 4u64*i)) & 15u64))
+        }
+    }
+    std.bytes.Bytes.into_str(move hex) ?? ""
+}
+
+fn emit_convolution(mut out: std.bytes.Bytes, prog: LoweredProgram, scratch: u64) {
+    let id = prog.stages.len()
+    let factors = ir_factors(prog)
+    let count = prog.ir_streams.len()
+    emit_fft(mut out, id, 256, 512, false, false)
+    out.push_str("const IR_FFT: u64 = ${scratch}u64\nconst IR_DIR: u64 = ${scratch + 1152}u64\n")
+    out.push_str(IR_KERNEL.replace("_FFTID", "_$id"))
+    for i in 0..prog.impulses.len() {
+        let ir = prog.impulses[i]
+        out.push_str("const IR_L_$i: str = \"${ir_hex(ir.left)}\"\n")
+        if ir.left != ir.right { out.push_str("const IR_R_$i: str = \"${ir_hex(ir.right)}\"\n") }
+    }
+    out.push_str("fn ir_layout(mut state: [f64], rate: f64, base: u64) -> u64 {\n")
+    out.push_str("    let cursor = base\n    if state.len() > 1u64 { ir_init_fft(mut state) }\n")
+    for f in 0..factors.len() {
+        for j in 0..count {
+            let stream = prog.ir_streams[j]
+            let ir = prog.impulses[stream.0]
+            let side = if stream.1 && ir.left != ir.right { "R" } else { "L" }
+            let entry = 1 + f * count + j
+            out.push_str("    cursor = ir_prepare(mut state, cursor, IR_DIR + ${entry}u64, IR_${side}_${stream.0}, rate * ${factors[f]}.0 / ${ir.rate}.0)\n")
+        }
+    }
+    out.push_str("    cursor\n}\n")
+    out.push_str("fn ir_select(mut state: [f64], factor: u64) {\n    let table = IR_DIR + 1u64\n")
+    for f in 1..factors.len() {
+        out.push_str("    if factor == ${factors[f]}u64 { table += ${f*count}u64 }\n")
+    }
+    out.push_str("    if state[IR_DIR] == table.to_f64() { return }\n    state[IR_DIR] = table.to_f64()\n")
+    // Reset the short history and invalidate the long history in constant time.
+    out.push_str("    for j in 0..${count}u64 {\n        let b = state[table+j].to_u64()\n        for k in 1..4u64 { state[b+k] = 0.0 }\n        for k in 132..516u64 { state[b+k] = 0.0 }\n    }\n}\n")
+}
+
+const IR_KERNEL: str = r#"
+fn ir_init_fft(mut state: [f64]) {
+    let half = 2u64
+    while half < 256u64 {
+        for j in 0..half {
+            let sc = std.f64.sin_cos(std.f64.PI * j.to_f64() / half.to_f64())
+            state[IR_FFT + 512u64 + 2u64*half + j] = sc.1
+            state[IR_FFT + 512u64 + 3u64*half + j] = sc.0
+        }
+        half *= 2u64
+    }
+    for j in 0..128u64 {
+        let rev = 0u64
+        for bit in 0..7u64 { rev = (rev << 1) | ((j >> bit) & 1u64) }
+        state[IR_FFT + 1024u64 + j] = (rev * 2u64).to_f64()
+    }
+}
+
+// The back half of every time block is zero. Fuse the first radix-2
+// butterfly with bit reversal, then retain the positive frequencies.
+fn ir_forward(mut state: [f64], src: u64, dest: u64) {
+    for j in 0..128u64 {
+        let k = IR_FFT + state[IR_FFT + 1024u64 + j].to_u64()
+        let x = state[src+j]
+        state[k] = x
+        state[k+1u64] = x
+        state[k+256u64] = 0.0
+        state[k+257u64] = 0.0
+    }
+    fft_forward_first_FFTID(mut state[IR_FFT..IR_FFT+1024u64], 256u64)
+    fft_forward_last_FFTID(mut state[IR_FFT..IR_FFT+1024u64], 256u64)
+    for k in 0..129u64 {
+        state[dest+k] = state[IR_FFT+k]
+        state[dest+129u64+k] = state[IR_FFT+256u64+k]
+    }
+}
+
+// Stream layout: four counters, 128 direct taps, input ring, next tail
+// block, overlap, then the filter and input frequency-domain delay lines.
+fn ir_prepare(mut state: [f64], b: u64, entry: u64, data: [u8], ratio: f64) -> u64 {
+    let frames = data.len() / 8u64
+    let length = 1u64 + std.f64.ceil((frames-1u64).to_f64() * ratio).to_u64()
+    let parts = (length - 1u64) / 128u64
+    let end = b + 516u64 + parts * 516u64
+    if state.len() <= 1u64 { return end }
+    state[entry] = b.to_f64()
+    state[b] = length.to_f64()
+    // Preserve the weight and time of each tap at the working sample
+    // rate. Split fractional delays between adjacent samples.
+    for i in 0..frames {
+        let bits = 0u32
+        for k in 0..8u64 {
+            let c = data[8u64*i+k].to_u32()
+            let nibble = if c >= 97u32 { c - 87u32 } else { c - 48u32 }
+            bits = (bits << 4) | nibble
+        }
+        let x = std.f32.from_bits(bits).to_f64()
+        let t = i.to_f64() * ratio
+        let j = t.to_u64()
+        let frac = t - j.to_f64()
+        let addr = if j < 128u64 { b + 4u64 + j } else { b + 388u64 + j }
+        state[addr] += x * (1.0 - frac)
+        if frac > 0.0 {
+            let next = if j == 127u64 { b + 516u64 } else { addr + 1u64 }
+            state[next] += x * frac
+        }
+    }
+    // Expand in reverse so the spectra may overwrite the decoded taps.
+    let p = parts
+    while p > 0u64 {
+        p -= 1u64
+        ir_forward(mut state, b + 516u64 + 128u64*p, b + 516u64 + 258u64*p)
+    }
+    end
+}
+
+fn ir_tail(mut state: [f64], b: u64, parts: u64) {
+    let slot = state[b+2u64].to_u64()
+    let valid = state[b+3u64].to_u64()
+    if valid < parts { valid += 1u64 }
+    let filters = b + 516u64
+    let history = filters + 258u64 * parts
+    ir_forward(mut state, b+132u64, history + 258u64*slot)
+    for k in 0..129u64 {
+        state[IR_FFT+k] = 0.0
+        state[IR_FFT+256u64+k] = 0.0
+    }
+    let index = slot
+    for p in 0..valid {
+        let h = filters + 258u64*p
+        let x = history + 258u64*index
+        for k in 0..129u64 {
+            let a = state[h+k]
+            let c = state[h+129u64+k]
+            let u = state[x+k]
+            let v = state[x+129u64+k]
+            state[IR_FFT+k] += a*u - c*v
+            state[IR_FFT+256u64+k] += a*v + c*u
+        }
+        index = if index == 0u64 { parts-1u64 } else { index-1u64 }
+    }
+    state[b+2u64] = if slot+1u64 == parts { 0.0 } else { (slot+1u64).to_f64() }
+    state[b+3u64] = valid.to_f64()
+    for k in 1..128u64 {
+        state[IR_FFT+256u64-k] = state[IR_FFT+k]
+        state[IR_FFT+512u64-k] = -state[IR_FFT+256u64+k]
+    }
+    fft_inverse_first_FFTID(mut state[IR_FFT..IR_FFT+1024u64], 256u64)
+    fft_inverse_last_FFTID(mut state[IR_FFT..IR_FFT+1024u64], 256u64)
+    for j in 0..128u64 {
+        let k = IR_FFT + state[IR_FFT+1024u64+j].to_u64()
+        let a = state[k] / 256.0
+        let c = state[k+1u64] / 256.0
+        state[b+260u64+j] = a + c + state[b+388u64+j]
+        state[b+388u64+j] = a - c
+    }
+}
+
+fn ir_tick(mut state: [f64], stream: u64, sample: f64) -> f64 {
+    let table = state[IR_DIR].to_u64()
+    let b = state[table + stream].to_u64()
+    let length = state[b].to_u64()
+    let pos = state[b+1u64].to_u64()
+    state[b+132u64+pos] = sample
+    let y = state[b+260u64+pos]
+    let head = if length < 128u64 { length } else { 128u64 }
+    for j in 0..head {
+        y += state[b+4u64+j] * state[b+132u64+((pos+128u64-j) & 127u64)]
+    }
+    if pos == 127u64 && length > 128u64 { ir_tail(mut state, b, (length-1u64)/128u64) }
+    state[b+1u64] = ((pos+1u64) & 127u64).to_f64()
+    y
+}
+"#

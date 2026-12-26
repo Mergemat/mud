@@ -19,9 +19,11 @@ install -m 755 build/mud "$kit/libexec/mud"
 install -m 755 build/mud-naga "$kit/libexec/mud-naga"
 node scripts/naga-notices.mjs "$kit/NAGA-NOTICES.txt"
 cp -R host docs LICENSE "$kit/"
+cmake "-DMUD_SDK=$kit/sdk" -P scripts/desktop-sdk.cmake
 cp -R skills/mud "$kit/skills/"
 # The DSP compiler is needed at runtime, including its std-store and notices.
-cp -Rp "$HOME/.blood/default/" "$kit/toolchain"
+compiler=$(sh scripts/blood-version.sh)
+cp -Rp "$HOME/.blood/toolchains/v$compiler/" "$kit/toolchain"
 "$kit/toolchain/blood" --version
 out=$PWD/kits
 if [[ $asset == *.zip ]]; then

@@ -33,7 +33,13 @@ pub fn analyze_spectrum(
     query_hz: [f64],
 ) -> SpectrumReport fails { mud_core.MudError } {
     let plan = mud_core.FftPlan.new(fft_size)?
-    let win = mud_core.hann_window(fft_size)
+    windowed_spectrum(a, plan, mud_core.hann_window(fft_size), channel, query_hz)
+}
+
+fn windowed_spectrum(
+    a: mud_core.Audio, plan: mud_core.FftPlan, win: [f64], channel: str, query_hz: [f64],
+) -> SpectrumReport {
+    let fft_size = win.len()
     let win_sum = 0.0
     for w in win { win_sum += w }
     let norm = if win_sum > 0.0 { 2.0 / win_sum } else { 1.0 }
@@ -129,6 +135,9 @@ pub fn analyze_spectrum(
 }
 
 pub struct SpectrogramReport {
+    pub start_frame: u64
+    pub frames: u64
+    pub channel: str
     pub rate: u32
     pub fft_size: u64
     pub hop: u64
@@ -136,7 +145,7 @@ pub struct SpectrogramReport {
     pub bins: u64
     pub times: Vec<f64>
     pub freqs: Vec<f64>
-    // Flattened rows * bins in dBFS
+    // One rows * bins plane in dBFS per displayed channel, left first.
     pub db_grid: Vec<f32>
 }
 
@@ -146,45 +155,67 @@ pub fn analyze_spectrogram(
     hop_in: u64,
     channel: str,
 ) -> SpectrogramReport fails { mud_core.MudError } {
+    analyze_spectrogram_span(a, fft_size, hop_in, channel, 0, a.frames())?
+}
+
+pub fn analyze_spectrogram_span(
+    a: mud_core.Audio, fft_size: u64, hop_in: u64, channel: str, first: u64, end: u64,
+) -> SpectrogramReport fails { mud_core.MudError } {
+    if first >= end || end > a.frames() { fail mud_core.err("WINDOW", "empty or invalid spectrogram time range") }
+    let frames = end - first
+    if fft_size < 4 || fft_size > 1048576 {
+        fail mud_core.err("FFT", "spectrogram FFT size must be a power of two between 4 and 1048576")
+    }
     let plan = mud_core.FftPlan.new(fft_size)?
     let win = mud_core.hann_window(fft_size)
     let win_sum = 0.0
     for w in win { win_sum += w }
     let norm = if win_sum > 0.0 { 2.0 / win_sum } else { 1.0 }
 
-    let xs = pick_channel(a, channel)
-    let hop = if hop_in > 0 { hop_in } else if fft_size >= 4 { fft_size / 4 } else { 1u64 }
+    let selected = if channel == "auto" { if a.mono { "mono" } else { "both" } } else { channel.clone() }
+    if selected != "left" && selected != "right" && selected != "both" && selected != "stereo" && selected != "mono" {
+        fail mud_core.err("CHANNEL", "expected auto, both, left, right, mono or stereo")
+    }
+    let planes = if selected == "both" { 2u64 } else { 1u64 }
+    let hop = if hop_in > 0 { hop_in } else if fft_size >= 8 { fft_size / 8 } else { 1u64 }
     let bins = fft_size / 2 + 1
-    let times: Vec<f64> = []
+    let rows = 1 + (frames - 1) / hop
+    let times: Vec<f64> = Vec.with_capacity(rows)
+    for r in 0..rows { times.push((first + r * hop).to_f64() / a.rate.to_f64()) }
     let freqs: Vec<f64> = Vec.with_capacity(bins)
     let bin_hz = a.rate.to_f64() / fft_size.to_f64()
     for k in 0..bins { freqs.push(k.to_f64() * bin_hz) }
 
-    let grid: Vec<f32> = []
+    let grid: Vec<f32> = Vec.with_capacity(rows * bins * planes)
     let re: Vec<f64> = Vec.with_capacity(fft_size)
     let im: Vec<f64> = Vec.with_capacity(fft_size)
     for _ in 0..fft_size { re.push(0.0); im.push(0.0) }
-
-    let pos: u64 = 0
-    let rows: u64 = 0
-    while pos < xs.len() {
-        times.push(pos.to_f64() / a.rate.to_f64())
-        for i in 0..fft_size {
-            let s = if pos + i < xs.len() { xs[pos + i].to_f64() } else { 0.0 }
-            re[i] = s * win[i]
-            im[i] = 0.0
+    for plane in 0..planes {
+        let right = plane == 1 || selected == "right"
+        let fold = selected == "stereo" || selected == "mono"
+        for r in 0..rows {
+            // Center each frame on its timestamp, including transients at sample zero.
+            let start = (first + r * hop).to_i64() - (fft_size / 2).to_i64()
+            for i in 0..fft_size {
+                let j = start + i.to_i64()
+                let sample = 0.0f32
+                if j >= 0 && j.to_u64() < a.frames() {
+                    let idx = j.to_u64()
+                    sample = if fold { (a.left[idx] + a.right[idx]) * 0.5f32 }
+                        else if right { a.right[idx] } else { a.left[idx] }
+                }
+                re[i] = sample.to_f64() * win[i]
+                im[i] = 0.0
+            }
+            plan.transform(mut re, mut im, false)
+            for k in 0..bins {
+                let sc = if k == 0 || k == bins - 1 { norm * 0.5 } else { norm }
+                let m = std.f64.hypot(re[k], im[k]) * sc
+                grid.push(mud_core.db_from_linear(m).to_f32())
+            }
         }
-        plan.transform(mut re, mut im, false)
-        for k in 0..bins {
-            let sc = if k == 0 || k == bins - 1 { norm * 0.5 } else { norm }
-            let m = std.f64.hypot(re[k], im[k]) * sc
-            grid.push(mud_core.db_from_linear(m).to_f32())
-        }
-        rows += 1
-        if pos + fft_size >= xs.len() { break }
-        pos += hop
     }
-    SpectrogramReport { rate: a.rate, fft_size, hop, rows, bins, times: move times, freqs: move freqs, db_grid: move grid }
+    SpectrogramReport { start_frame: first, frames, channel: selected, rate: a.rate, fft_size, hop, rows, bins, times: move times, freqs: move freqs, db_grid: move grid }
 }
 
 pub struct HarmonicsReport {
@@ -195,136 +226,6 @@ pub struct HarmonicsReport {
     pub thdn_pct: f64
     pub thdn_db: f64
     pub partials: Vec<(u64, f64, f64)>
-}
-
-pub fn analyze_harmonics(a: mud_core.Audio, freq_hz: f64, channel: str) -> HarmonicsReport fails { mud_core.MudError } {
-    let fft_size: u64 = 16384
-    let spec = analyze_spectrum(a, fft_size, channel, [])?
-    let bin_hz = a.rate.to_f64() / fft_size.to_f64()
-    let bins = spec.mag_db.len()
-
-    let fund_bin = std.f64.round(freq_hz / bin_hz).to_u64()
-    let fund_lin = peak_around(spec.mag_db, fund_bin, 3)
-    let fund_db = mud_core.db_from_linear(fund_lin)
-
-    let harm_pow = 0.0
-    let partials: Vec<(u64, f64, f64)> = []
-    partials.push((1u64, freq_hz, 0.0))
-    for h in 2..=10u64 {
-        let fh = freq_hz * h.to_f64()
-        if fh >= a.rate.to_f64() * 0.49 { break }
-        let hb = std.f64.round(fh / bin_hz).to_u64()
-        let hl = peak_around(spec.mag_db, hb, 2)
-        harm_pow += hl * hl
-        let rel_db = mud_core.db_from_linear(hl) - fund_db
-        partials.push((h, fh, rel_db))
-    }
-
-    let total_pow = 0.0
-    for k in 1..bins {
-        let dist = if k > fund_bin { k - fund_bin } else { fund_bin - k }
-        if dist > 4 {
-            let lin = mud_core.linear_from_db(spec.mag_db[k])
-            total_pow += lin * lin
-        }
-    }
-
-    let fund_p = fund_lin * fund_lin
-    let thd_ratio = if fund_p > 1.0e-18 { std.f64.sqrt(harm_pow / fund_p) } else { 0.0 }
-    let thdn_ratio = if fund_p > 1.0e-18 { std.f64.sqrt(total_pow / fund_p) } else { 0.0 }
-
-    HarmonicsReport {
-        fundamental_hz: freq_hz,
-        fundamental_dbfs: fund_db,
-        thd_pct: thd_ratio * 100.0,
-        thd_db: mud_core.db_from_linear(thd_ratio),
-        thdn_pct: thdn_ratio * 100.0,
-        thdn_db: mud_core.db_from_linear(thdn_ratio),
-        partials: move partials,
-    }
-}
-
-fn peak_around(mag_db: [f64], center: u64, radius: u64) -> f64 {
-    let n = mag_db.len()
-    if n == 0 { return 0.0 }
-    let lo = if center > radius { center - radius } else { 0u64 }
-    let hi = if center + radius < n { center + radius } else { n - 1 }
-    let best_db = -300.0
-    for k in lo..=hi {
-        if mag_db[k] > best_db { best_db = mag_db[k] }
-    }
-    mud_core.linear_from_db(best_db)
-}
-
-pub struct ResponseReport {
-    pub rate: u32
-    pub fft_size: u64
-    pub latency_samples: u64
-    pub freqs: Vec<f64>
-    pub mag_db: Vec<f64>
-    pub phase_rad: Vec<f64>
-    pub group_delay_ms: Vec<f64>
-}
-
-pub fn analyze_response(
-    c: mud_compiler.Compiled,
-    eng: mud_runtime.LoadedEngine,
-    fft_size: u64,
-    rate: u32,
-    set_args: [str],
-    amp: f32,
-    channel: str,
-) -> ResponseReport needs { mud_runtime.DlKernel } fails { mud_core.MudError } {
-    let plan = mud_core.FftPlan.new(fft_size)?
-    let dur = fft_size.to_f64() / rate.to_f64()
-    let imp = mud_core.generate_signal("impulse", dur, rate, 1000.0, amp, 1)?
-    let res = mud_runtime.render_with_engine(c, eng, imp, .None, mud_runtime.RenderOptions {
-        set: set_args.to_vec(),
-        align: true,
-    })?
-    let xs = pick_channel(res.audio, channel)
-    let re: Vec<f64> = Vec.with_capacity(fft_size)
-    let im: Vec<f64> = Vec.with_capacity(fft_size)
-    let inv_amp = if amp != 0.0f32 { 1.0 / amp.to_f64() } else { 1.0 }
-    for i in 0..fft_size {
-        let s = if i < xs.len() { xs[i].to_f64() * inv_amp } else { 0.0 }
-        re.push(s)
-        im.push(0.0)
-    }
-    plan.transform(mut re, mut im, false)
-
-    let bins = fft_size / 2 + 1
-    let freqs: Vec<f64> = Vec.with_capacity(bins)
-    let mag_db: Vec<f64> = Vec.with_capacity(bins)
-    let phase: Vec<f64> = Vec.with_capacity(bins)
-    let gd: Vec<f64> = Vec.with_capacity(bins)
-    let bin_hz = rate.to_f64() / fft_size.to_f64()
-    let dw = std.f64.TAU * bin_hz
-
-    for k in 0..bins {
-        freqs.push(k.to_f64() * bin_hz)
-        mag_db.push(mud_core.db_from_linear(std.f64.hypot(re[k], im[k])))
-        phase.push(std.f64.atan2(im[k], re[k]))
-    }
-    for k in 0..bins {
-        let dphi = if k == 0 {
-            0.0
-        } else {
-            let d = phase[k] - phase[k - 1]
-            let wrapped = d - std.f64.TAU * std.f64.round(d / std.f64.TAU)
-            wrapped
-        }
-        gd.push((-dphi / dw) * 1000.0)
-    }
-    ResponseReport {
-        rate,
-        fft_size,
-        latency_samples: res.latency_samples,
-        freqs: move freqs,
-        mag_db: move mag_db,
-        phase_rad: move phase,
-        group_delay_ms: move gd,
-    }
 }
 
 pub struct DecayReport {

@@ -2,9 +2,18 @@
 # The platform compiler and spirv-val are test oracles only.
 set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
-mud=${MUD_BIN:-"$root/mud"}
+naga=${MUD_NAGA:-"$root/build/mud-naga"}
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/mud-shaders.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
+
+# Standalone fixtures use zero layer lines. The helper writes hex SPIR-V
+# words on the first line, followed by any generated Metal source.
+compile_spirv() {
+    "$naga" spv 0 "${2:-}" "${3:-}" < "$1" > "$tmp/words" || return 1
+    node -e 'const hex = require("node:fs").readFileSync(0, "utf8").trim();
+        process.stdout.write(Buffer.from(hex, "hex").swap32())' < "$tmp/words"
+}
+
 if [ "$(uname)" = Darwin ]; then
     clang++ -std=c++17 -framework Metal -framework Foundation \
         "$root/host/CheckShader.mm" -o "$tmp/check"
@@ -28,36 +37,36 @@ for shader do
     echo "Checking $shader"
     name=$(basename "$shader" .wgsl)
     if [ "$fixtures" = true ] && [ "$name" = Workgroup ]; then
-        "$mud" shader "$shader" --entry main --constants 3=16 --out "$tmp/module.metal"
+        "$naga" metal 0 main 3=16 < "$shader" > "$tmp/translated"
     else
-        "$mud" shader "$shader" --out "$tmp/module.metal"
+        "$naga" metal 0 < "$shader" > "$tmp/translated"
     fi
+    sed '1d' "$tmp/translated" > "$tmp/module.metal"
+    test -s "$tmp/module.metal"
     if [ -x "$tmp/check" ]; then "$tmp/check" --module "$tmp/module.metal"; fi
     if [ -x "$tmp/readback" ]; then
         case "$name" in
             Workgroup|Pointers|Views|Arithmetic) "$tmp/readback" "$name" "$tmp/module.metal" ;;
         esac
     fi
-    "$mud" shader "$shader" --out "$tmp/module.spv"
+    compile_spirv "$shader" > "$tmp/module.spv"
     spirv-val --target-env vulkan1.1 "$tmp/module.spv"
 done
 
 if [ "$fixtures" = true ]; then
-    "$mud" shader "$root/tests/shaders/Bounds.wgsl" --entry main \
-        --constants width=12,large=true --out "$tmp/fixed.spv"
+    compile_spirv "$root/tests/shaders/Bounds.wgsl" main width=12,large=true > "$tmp/fixed.spv"
     spirv-val --target-env vulkan1.1 "$tmp/fixed.spv"
-    if "$mud" shader "$root/tests/shaders/Workgroup.wgsl" --entry main \
-        --constants 3=-1 --out "$tmp/invalid.spv" >"$tmp/rejection" 2>&1; then
+    if compile_spirv "$root/tests/shaders/Workgroup.wgsl" main 3=-1 >"$tmp/invalid.spv" 2>"$tmp/rejection"; then
         echo "Unsigned override accepted a negative value" >&2
         exit 1
     fi
     grep -q "doesn't fit in destination" "$tmp/rejection"
     for shader in "$root"/tests/shaders/unsupported/*.wgsl; do
-        if "$mud" shader "$shader" --out "$tmp/rejected.spv" >"$tmp/rejection" 2>&1; then
+        if compile_spirv "$shader" >"$tmp/rejected.spv" 2>"$tmp/rejection"; then
             echo "Naga now accepts $shader. Move it into the positive fixtures." >&2
             exit 1
         fi
-        grep -q "WGSL:" "$tmp/rejection"
-        test ! -e "$tmp/rejected.spv"
+        grep -Eq '^[0-9]+[[:space:]][0-9]+[[:space:]]' "$tmp/rejection"
+        test ! -s "$tmp/rejected.spv"
     done
 fi

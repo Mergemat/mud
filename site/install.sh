@@ -39,7 +39,7 @@ fi
 tmp=$(mktemp -d "$root/.install.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 1' INT TERM HUP
-echo "Downloading MUD ${version}..."
+echo "Downloading MUD ${version} with JUCE and the VST3 validator..."
 curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' "$base/$asset" -o "$tmp/$asset"
 cd "$tmp"
 case "$asset" in
@@ -54,6 +54,12 @@ case "$asset" in
 esac
 [ "$(MUD/bin/mud --version)" = "$version" ]
 [ -s MUD/skills/mud/SKILL.md ]
+[ -s MUD/sdk/JUCE/CMakeLists.txt ]
+case "$asset" in
+    MUD-CLI.zip) [ -x MUD/sdk/pluginval/pluginval.app/Contents/MacOS/pluginval ] ;;
+    MUD-CLI-linux-x64.tar.gz) [ -x MUD/sdk/pluginval/pluginval ] ;;
+    MUD-CLI-linux-arm64.tar.gz) [ -x MUD/sdk/probe/mud-probe ] ;;
+esac
 MUD/toolchain/blood --version
 # Switch only after verifying the entire kit. Leave previous installs intact.
 dest=versions/$version-$hash

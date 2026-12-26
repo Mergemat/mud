@@ -17,6 +17,69 @@ test "compare loudness matching and difference" {
     assert cmp.correlation > 0.999
 }
 
+test "response preserves the leading tap of a latency-compensated symmetric filter" {
+    provide { std.sys.Host, mud_runtime.DlKernel } {
+        let c = mud_compiler.compile_str(r#"plugin Symmetric { code: "Sy01", latency: 1 }
+state prev = 0
+state older = 0
+fn process(x) {
+    let y = 0.25 * (x + older) + 0.5 * prev
+    older = prev
+    prev = x
+    y
+}"#)?
+        let eng = mud_runtime.load_engine(c)?
+        defer { mud_runtime.unload_engine(eng) }
+        let r = analyze_response(c, eng, 1024, 48000, [], 0.5f32, "left")?
+        assert r.latency_samples == 1
+        assert r.peak_index == 1 && r.peak_offset() == 0
+        assert r.impulse[0] == 0.125f32
+        assert !r.has_phase(512)
+        assert !r.probe(24000.0).valid_phase()
+        assert std.f64.abs(r.probe(12000.0).gain_db - r.mag_db[256]) < 0.000001
+        let pt = r.probe(6000.5)
+        let gain = 0.5 + 0.5 * std.f64.cos(std.f64.TAU * pt.hz / 48000.0)
+        assert pt.hz == 6000.5
+        assert std.f64.abs(pt.gain_db - mud_core.db_from_linear(gain)) < 0.000001
+        assert std.f64.abs(pt.phase_rad) < 0.000001
+        assert std.f64.abs(pt.group_delay_ms) < 0.000001
+        assert std.f64.abs(r.mag_db[0]) < 0.0001
+        assert std.f64.abs(r.mag_db[256] + 6.0206) < 0.0001
+        assert std.f64.abs(r.phase_rad[256]) < 0.0001
+        assert std.f64.abs(r.group_delay_ms[256]) < 0.0001
+    }
+}
+
+test "response measures a one millisecond delay across phase wraps" {
+    provide { std.sys.Host, mud_runtime.DlKernel } {
+        let c = mud_compiler.compile_str(r#"plugin Lag { code: "Lag1" }
+state line = delay(10ms)
+fn process(x) {
+    let y = line.at(1ms)
+    line.push(x)
+    y
+}"#)?
+        let eng = mud_runtime.load_engine(c)?
+        defer { mud_runtime.unload_engine(eng) }
+        let missed = try {
+            let _ = analyze_response(c, eng, 32, 48000, [], 1.0f32, "left")?
+            false
+        } catch {
+            mud_core.MudError { code, .. } => code == "RESPONSE"
+        }
+        assert missed
+        // The 48-sample delay occupies more than half of a 64-sample window.
+        for size in [64u64, 1024] {
+            let r = analyze_response(c, eng, size, 48000, [], 1.0f32, "left")?
+            assert r.peak_offset() == 48
+            let pt = r.probe(250.0)
+            assert std.f64.abs(pt.phase_rad + std.f64.PI/2.0) < 0.000001
+            assert std.f64.abs(pt.group_delay_ms - 1.0) < 0.000001
+            for delay in r.group_delay_ms { assert std.f64.abs(delay - 1.0) < 0.0001 }
+        }
+    }
+}
+
 test "schroeder rt60 decay measurement" {
     // Exponentially decaying noise with exact 0.5 s RT60 (-60 dB at t=0.5s => amplitude exp(-6.907755 * t / 0.5))
     let a = mud_core.generate_signal("noise", 1.0, 48000, 1000.0, 0.5f32, 42)?
@@ -91,4 +154,76 @@ test "test suite fails frequency check when no FFT bin falls in band" {
         assert rep.cases.len() == 1
         assert rep.cases[0].detail.contains("no FFT bin")
     }
+}
+
+test "spectrogram zoom keeps the source time, window context and independent channels" {
+    let a = mud_core.generate_signal("sine", 0.25, 48000, 750.0, 0.5f32, 1)?
+    for i in 0..a.frames() { a.right[i] = 0.0f32 }
+    let full = analyze_spectrogram(a, 2048, 256, "left")?
+    let zoom = analyze_spectrogram_span(a, 2048, 256, "auto", 3072, 3584)?
+    assert zoom.channel == "both" && zoom.rows == 2 && zoom.frames == 512
+    assert zoom.times[0] == 3072.0 / 48000.0
+    assert zoom.db_grid[32] == full.db_grid[12 * full.bins + 32]
+    assert std.f64.abs(zoom.db_grid[32].to_f64() + 6.0206) < 0.01
+    assert zoom.db_grid[zoom.rows * zoom.bins + 32] <= -299.0f32
+    a.mono = true
+    let mono = analyze_spectrogram(a, 2048, 0, "auto")?
+    assert mono.channel == "mono" && mono.db_grid.len() == mono.rows * mono.bins
+}
+
+test "clean tones between FFT bins have negligible THD+N" {
+    for freq in [1000.0f64, 443.75] {
+        let a = mud_core.generate_signal("sine", 0.37, 48000, freq, 0.5f32, 1)?
+        let r = analyze_harmonics(a, freq, "left")?
+        assert std.f64.abs(r.fundamental_dbfs + 6.0206) < 0.001
+        assert r.thdn_pct < 0.00001 && r.thd_pct < 0.00001
+    }
+}
+
+test "harmonics distinguish a second harmonic from a nearby unrelated tone and DC" {
+    let a = mud_core.generate_signal("sine", 0.8, 48000, 1000.0, 0.5f32, 1)?
+    for i in 0..a.frames() {
+        let w = std.f64.TAU * i.to_f64() / 48000.0
+        a.left[i] += (0.1 + 0.015 * std.f64.cos(2000.0*w) + 0.02 * std.f64.sin(1010.0*w)).to_f32()
+    }
+    let r = analyze_harmonics(a, 1000.0, "left")?
+    assert std.f64.abs(r.thd_pct - 3.0) < 0.001
+    assert std.f64.abs(r.thdn_pct - 5.0) < 0.001
+    assert std.f64.abs(r.partials[1].2 + 30.4576) < 0.001
+    assert analyze_harmonics(a, 1000.0, "right")?.thdn_pct < 0.00001
+}
+
+test "harmonics exclude Nyquist and reject absent fundamentals" {
+    let a = mud_core.generate_signal("sine", 0.1, 48000, 6000.0, 0.5f32, 1)?
+    assert analyze_harmonics(a, 6000.0, "left")?.partials.len() == 3
+    let silent = mud_core.Audio.silence(4800, 48000)
+    for freq in [0.0f64, 10.0, 1000.0, 24000.0] {
+        let rejected = try {
+            let _ = analyze_harmonics(silent, freq, "left")?
+            false
+        } catch {
+            mud_core.MudError { code, .. } => code == "HARMONICS"
+        }
+        assert rejected
+    }
+}
+
+test "assertless_test recognizes metric and band checks in a case or window" {
+    let text = r#"[
+  {"name":"stimulus only", "signal":"sine"},
+  {"expect":{"peak":[0,1]}},
+  {"bands":[{"hz":[60,200],"gain_db":[-1,1]}]},
+  {"windows":[{"expect":{"faults":[0,0]}}]},
+  {"windows":[{"bands":[{"hz":[20,500],"outside_db":[-60,-30]}]}]},
+  {"expect":{"unknown":[0,1]},"windows":[{"bands":[{"hz":[20,200]}]}]},
+  {"expect":{"rms":[]}}, {"name":"blank","windows":[]}
+]"#
+    let findings = lint_suite_text("Drive.test.json", text)?
+    assert findings.len() == 4
+    assert findings[0].rule == "assertless_test" && findings[0].file == "Drive.test.json"
+    assert findings[0].line == 2 && findings[0].column == 3
+    assert findings[0].message.contains("stimulus only")
+    assert findings[1].line == 7 && findings[1].column == 3
+    assert findings[2].line == 8 && findings[2].column == 3
+    assert findings[3].line == 8 && findings[3].column == 26
 }

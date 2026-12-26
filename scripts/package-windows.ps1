@@ -15,6 +15,7 @@ Copy-Item build\mud.exe, build\mud-naga.exe "$kit\libexec"
 node scripts/naga-notices.mjs "$kit\NAGA-NOTICES.txt"
 Copy-Item -Recurse skills\mud "$kit\skills"
 Copy-Item -Recurse host, docs, LICENSE $kit
+cmake "-DMUD_SDK=$kit/sdk" -P scripts/desktop-sdk.cmake
 Move-Item "$env:RUNNER_TEMP\blood" "$kit\toolchain"
 
 $asset = 'MUD-CLI-windows-x64.zip'
@@ -28,6 +29,8 @@ $sampleTest = Join-Path $PWD 'tests\SampleSlot.cpp'
 $install = Join-Path $env:RUNNER_TEMP 'MUD test install'
 [IO.Compression.ZipFile]::ExtractToDirectory($zip, $install)
 $env:MUD_CACHE_DIR = Join-Path $install 'cache'
+$env:BLOOD_CACHE_DIR = Join-Path $install 'ambient-blood-cache'
+Remove-Item Env:BLOOD_BIN -ErrorAction SilentlyContinue
 $env:PATH = "$install\MUD\bin;$env:PATH"
 $examples = Join-Path $install 'MUD\skills\mud\examples'
 Push-Location $install
@@ -38,12 +41,18 @@ try {
     mud test "$examples\delay.mud"
     mud test "$examples\saturator.mud"
     mud bench "$examples\saturator.mud" --iterations 2000
-    mud portable "$examples\saturator.mud" --out export
+    mud build --portable "$examples\saturator.mud" --out export
+    if ((Test-Path "$env:BLOOD_CACHE_DIR\v1\ws") -or
+        (Get-ChildItem -Force -Directory $env:MUD_CACHE_DIR -Filter '.kernel.*')) {
+        throw 'Compiler workspace survived DSP build'
+    }
     $product = Get-Content export\generated\metadata.json -Raw | ConvertFrom-Json
     if ($product.kernel -notlike 'mud_*.dll' -or !(Test-Path "export\generated\$($product.kernel)")) {
         throw 'Portable DSP library missing'
     }
-    mud bootstrap
+    if (!(Test-Path 'MUD\sdk\JUCE\CMakeLists.txt') -or !(Test-Path 'MUD\sdk\pluginval\pluginval.exe')) {
+        throw 'Incomplete desktop SDK'
+    }
     mud build "$examples\saturator.mud" --out ".\native products" -j 3
     cmake -S MUD\host -B out\build\Saturator "-DMUD_SAMPLE_TEST=$sampleTest"
     cmake --build out\build\Saturator --config Release --target MUDSampleTest --parallel 3
@@ -59,7 +68,7 @@ try {
     $old = (Get-FileHash "$module\$($product.kernel)").Hash
     (Get-Content "$examples\saturator.mud" -Raw).Replace('tanh(x + off)', 'tanh(x * 0.9 + off)') |
         Set-Content Saturator.mud -NoNewline
-    mud build Saturator.mud --out ".\native products" -j 3
+    mud build Saturator.mud --out ".\native products" -j 3 --validate
     $updated = (Get-FileHash "out\build\Saturator\generated\$($product.kernel)").Hash
     if ($old -eq $updated -or (Get-FileHash "$module\$($product.kernel)").Hash -ne $updated -or
         (Get-FileHash "native products\$($product.kernel)").Hash -ne $updated) {
@@ -67,12 +76,12 @@ try {
     }
     New-Item -ItemType Directory scanned | Out-Null
     Move-Item $bundle scanned
-    mud validate Saturator.mud --dist scanned
+    # Exercise the relocated bundle without rebuilding it.
+    & .\MUD\sdk\pluginval\pluginval.exe --strictness-level 5 --validate (Resolve-Path 'scanned\Saturator.vst3').Path
     if ($LASTEXITCODE -ne 0) { throw 'VST3 validation failed' }
-    mud init .\Projects\Glow
+    mud new .\Projects\Glow
     mud check .\Projects\Glow\Sound.mud
-    mud ui "$examples\delay.mud" --out .\out\editor.json
-    if (!(Test-Path .\out\editor.json)) { throw 'Missing native editor' }
+    if (!(Test-Path .\out\build\Saturator\generated\editor.json)) { throw 'Missing native editor' }
 } finally {
     Pop-Location
 }

@@ -1,5 +1,5 @@
 if(NOT MUD_KERNEL STREQUAL "mud_${MUD_NAME}_${MUD_CODE}.dll")
-    message(FATAL_ERROR "Export the Windows DSP with mud portable on Windows")
+    message(FATAL_ERROR "Export the Windows DSP with mud build --portable on Windows")
 endif()
 target_compile_options(MUDProduct PRIVATE /utf-8 /bigobj)
 target_compile_definitions(MUDProduct PRIVATE MUD_KERNEL_DLL="${MUD_KERNEL}")

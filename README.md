@@ -20,6 +20,8 @@ Or paste this prompt into your coding agent.
 Set up MUD from https://mud.omarov.sh/ and read its bundled skill.
 ```
 
+The kit includes JUCE and the VST3 validator. Once the system build tools are installed, you can build and validate plugins offline.
+
 [Build VST3 plugins and standalone apps](docs/PORTABLE.md) on Windows, Linux and macOS. macOS also builds Audio Units.
 
 [Agent skill](skills/mud/SKILL.md) · [Build instructions](docs/PORTABLE.md) · [Native shaders and source builds](docs/SHADERS.md) · [Examples](skills/mud/examples) · [License](LICENSE)

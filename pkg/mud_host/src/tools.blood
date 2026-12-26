@@ -1,0 +1,123 @@
+namespace mud_host
+
+struct DesktopTools {
+    cmake: str
+    ninja: str
+}
+
+// Reject old CMake installations before configuring a project. Compare the
+// numeric version reported by the tool, not the spelling of its directory.
+fn tool_version(name: str, path: str) -> u64 needs { std.sys.Process } {
+    let result = try { run_cmd(path, ["--version"])? } catch {
+        mud_core.MudError { .. } => return 0
+    }
+    if !result.0 { return 0 }
+    let output = result.1.trim()
+    if name == "cmake" {
+        output = std.text.strip_prefix(output, "cmake version ") ?? ""
+    }
+    if output.is_empty() { return 0 }
+    let parts = output.lines()[0].split(".")
+    if parts.len() < 2 { return 0 }
+    let major = std.num.parse_u64(parts[0]) ?? 0u64
+    let minor = std.num.parse_u64(parts[1]) ?? 0u64
+    let patch = if parts.len() >= 3 { std.num.parse_u64(parts[2]) ?? 0u64 } else { 0u64 }
+    if major == 0 || major > 9999 || minor > 9999 || patch > 9999 { return 0 }
+    if name == "cmake" && (major < 3 || (major == 3 && minor < 22)) { return 0 }
+    major * 100000000 + minor * 10000 + patch
+}
+
+fn sdk_tool(root: str, name: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let best = ""
+    let highest = 0u64
+    let exe = if std.os.target() is .Windows { "$name.exe" } else { name.clone() }
+    let paths: Vec<str> = [exe.clone(), "bin/$exe"]
+    if name == "cmake" && std.os.target() is .MacOs {
+        paths.push("CMake.app/Contents/bin/cmake")
+    }
+    for entry in std.sys.Fs.list(root) ?? [] {
+        if entry.name != name && !entry.name.starts_with("$name-") { continue }
+        let dir = std.path.join(root, entry.name)
+        for rel in paths {
+            if std.sys.which(std.path.join(dir, rel), .BinaryOnly) is .Some(path) {
+                let version = tool_version(name, path)
+                if version > highest {
+                    highest = version
+                    best = path.clone()
+                }
+            }
+        }
+    }
+    best
+}
+
+fn desktop_tool(name: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if std.sys.which(name, .BinaryOnly) is .Some(path) {
+        if tool_version(name, path) > 0 { return std.sys.Fs.resolve(path) ?? path.clone() }
+    }
+    let sdk = tools_dir()
+    if std.path.is_abs(sdk) || std.sys.Env.var_non_empty("MUD_TOOLS_DIR").is_some() {
+        let tool = sdk_tool(std.sys.Fs.resolve(sdk) ?? sdk.clone(), name)
+        if !tool.is_empty() { return tool }
+    }
+    if std.sys.Env.var_non_empty("HOME") is .Some(home) && std.path.is_abs(home) {
+        let local = std.path.join(home, ".local/share/mud/sdk")
+        if local != sdk { return sdk_tool(local, name) }
+    }
+    ""
+}
+
+fn desktop_tools() -> DesktopTools needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    DesktopTools {
+        cmake: desktop_tool("cmake"),
+        ninja: if std.os.target() is .Windows { "" } else { desktop_tool("ninja") },
+    }
+}
+
+priv fn missing_tools(cmake_ok: bool, ninja_ok: bool) -> Vec<str> {
+    let issues: Vec<str> = []
+    if !cmake_ok { issues.push("Add CMake 3.22 or newer to PATH.") }
+    if !(std.os.target() is .Windows) && !ninja_ok { issues.push("Add Ninja to PATH.") }
+    issues
+}
+
+@derive(std.Json)
+pub struct Doctor {
+    version: str
+    blood: bool
+    blood_bin: str
+    cmake: bool
+    ninja: bool
+    clangxx: bool
+    auval: bool
+    juce_cached: bool
+    validator: str
+    validator_cached: bool
+}
+
+pub fn doctor() -> Doctor needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let tools = desktop_tools()
+    let blood = mud_runtime.find_blood_bin()
+    let validator = validator_path()
+    Doctor {
+        version: mud_core.VERSION,
+        blood: std.sys.which(blood, .BinaryOnly).is_some(),
+        blood_bin: blood,
+        cmake: !tools.cmake.is_empty(),
+        ninja: if std.os.target() is .Windows { std.sys.which("ninja", .BinaryOnly).is_some() } else { !tools.ninja.is_empty() },
+        clangxx: std.sys.which("clang++", .BinaryOnly).is_some(),
+        auval: std.os.target() is .MacOs && std.sys.which("auval", .BinaryOnly).is_some(),
+        juce_cached: std.sys.Fs.exists(std.path.join(juce_dir(), "CMakeLists.txt")) ?? false,
+        validator: validator.clone(),
+        validator_cached: std.sys.which(validator, .BinaryOnly).is_some(),
+    }
+}
+
+pub fn Doctor.issues(d: Doctor) -> Vec<str> {
+    let issues = missing_tools(d.cmake, d.ninja)
+    if !d.blood { issues.push("Check BLOOD_BIN or reinstall MUD to restore the compiler.") }
+    if !d.clangxx { issues.push("Add clang++ to PATH.") }
+    if !d.juce_cached { issues.push("Set MUD_JUCE_DIR to a JUCE checkout or reinstall MUD.") }
+    if !d.validator_cached { issues.push("Check MUD_TOOLS_DIR or reinstall MUD to enable --validate.") }
+    issues
+}

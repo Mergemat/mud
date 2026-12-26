@@ -30,6 +30,7 @@ pub fn parse_mud_type(s: str) -> Option<MudType> {
     }
 }
 
+@derive(std.Json)
 pub struct Choice {
     pub label: str
     pub value: f32
@@ -47,9 +48,15 @@ pub struct Param {
     pub step: f32 = 0.0f32
     pub version: u32 = 1u32
     pub choices: Vec<Choice>
+    pub default_choice: str = ""
     pub file: str = ""
     pub line: u64 = 1
     pub column: u64 = 1
+}
+
+// Choice controls carry Float values in the DSP, but expose a named menu to users.
+pub fn Param.display_type(p: Param) -> str {
+    if p.choices.is_empty() { p.ty.label() } else { "Choice" }
 }
 
 pub struct NameSpan {
@@ -134,6 +141,7 @@ pub struct FnParam {
 }
 
 pub struct FnDecl {
+    pub span: mud_core.Span
     pub name: NameSpan
     pub params: Vec<FnParam>
     pub ret_ty: Option<str>
@@ -205,6 +213,7 @@ pub struct StageInfo {
     pub spread: bool
 }
 
+@derive(std.Json)
 pub struct SymbolInfo {
     pub name: str
     pub kind: str

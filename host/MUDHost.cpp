@@ -513,6 +513,8 @@ private:
             midi.addEvent(event.data,3,event.frame);
         }
         kernel.events=nullptr;
+        if (bypassed || outgoing.dropped) kernel.resetMidiOutput();
+        if (outgoing.dropped) releaseKeys=true;
 #endif
     }
     void process(AudioBuffer<float>& buffer, bool bypassed, int offset, int count) noexcept {

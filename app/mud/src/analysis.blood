@@ -1,0 +1,264 @@
+namespace mud
+
+fn plot_range(flag: str, raw: Option<str>, lo: f64, hi: f64) -> (f64, f64) fails { mud_core.MudError } {
+    if raw is .Some(s) {
+        let cut = try { s.find("..")? } catch {
+            NotFound => fail cli_err("BAD_VALUE", "invalid range '$s' for $flag", "use $flag=LOW..HIGH")
+        }
+        let a = parse_f64_opt(flag, s[0..cut])?
+        let b = parse_f64_opt(flag, s[(cut+2)..s.len()])?
+        if !std.f64.is_finite(a) || !std.f64.is_finite(b) || a >= b {
+            fail cli_err("BAD_VALUE", "invalid range '$s' for $flag", "use two increasing finite values")
+        }
+        return (a, b)
+    }
+    (lo, hi)
+}
+
+fn plot_frames(frames: u64, rate: f64, time: Option<str>) -> (u64, u64) fails { mud_core.MudError } {
+    let span = plot_range("--time", time, 0.0, frames.to_f64() / rate)?
+    if span.0 < 0.0 || span.1 > frames.to_f64() / rate {
+        fail cli_err("BAD_VALUE", "--time exceeds the available audio", "choose a range within 0..${frames.to_f64() / rate} seconds")
+    }
+    let first = std.f64.round(span.0 * rate).to_u64()
+    let end = std.f64.round(span.1 * rate).to_u64()
+    if first >= end { fail cli_err("BAD_VALUE", "empty time range", "select at least one sample") }
+    (first, end)
+}
+
+fn plot_scale(rate: f64, hz: Option<str>, db: Option<str>, min_db: f64, max_db: f64) -> mud_plots.PlotScale fails { mud_core.MudError } {
+    let band = plot_range("--hz", hz, 0.0, rate * 0.5)?
+    if band.0 < 0.0 || band.1 > rate * 0.5 || band.1 - band.0 < 0.001 {
+        fail cli_err("BAD_VALUE", "invalid frequency range", "choose a band within 0..${rate * 0.5} Hz")
+    }
+    let levels = plot_range("--db", db, min_db, max_db)?
+    if levels.0 < -300.0 || levels.1 > 300.0 || levels.1 - levels.0 < 0.01 {
+        fail cli_err("BAD_VALUE", "invalid magnitude range", "choose a range within -300..300 dB")
+    }
+    mud_plots.PlotScale { min_hz: band.0, max_hz: band.1, min_db: levels.0, max_db: levels.1 }
+}
+
+fn run_spectrogram(
+    wav: str, against: Option<str>, match_out: Option<str>, difference: Option<str>,
+    time: Option<str>, hz: Option<str>, db: Option<str>, fft: u64, hop: u64,
+    channel: str, plot: Option<str>, g: GlobalOpts,
+) needs { std.sys.Fs, std.sys.Stdio } fails { mud_core.MudError } {
+    let input = mud_core.read_wav(wav)?
+    let name = std.path.file_name_in(std.path.host_flavor(), wav) ?? wav.clone()
+    let rate = input.rate.to_f64()
+    let frames = input.frames()
+    let selected = channel.clone()
+    let reference: Option<mud_core.Audio> = .None
+    if against is .Some(path) {
+        let other = mud_core.read_wav(path)?
+        if other.rate != input.rate { fail mud_core.err("COMPARE", "sample rates must match") }
+        if other.frames() < frames { frames = other.frames() }
+        if selected == "auto" && !other.mono { selected = "both" }
+        reference = .Some(move other)
+    }
+    let diff = against.is_some()
+    let span = plot_frames(frames, rate, time)?
+    let first = span.0
+    let end = span.1
+    let scale = if diff { plot_scale(rate, hz, db, -18.0, 18.0)? } else { plot_scale(rate, hz, db, -90.0, 0.0)? }
+    if diff && (scale.min_db >= 0.0 || scale.max_db <= 0.0) {
+        fail cli_err("BAD_VALUE", "difference scale must span zero", "use e.g. --db=-12..12 with --against")
+    }
+    // For short zooms, increase the frame density unless an explicit hop was requested.
+    let stride = if time.is_some() && hop == 0 && (end - first) / 1024 < fft / 8 {
+        1 + (end - first - 1) / 1024
+    } else { hop }
+    let sg = mud_lab.analyze_spectrogram_span(input, fft, stride, selected, first, end)?
+    let report = SpectrogramJson {
+        channel: sg.channel.clone(), mode: if diff { "diff" } else { "single" },
+        rows: sg.rows, bins: sg.bins, fft: sg.fft_size, hop: sg.hop, rate: sg.rate,
+        start_s: first.to_f64() / rate, end_s: end.to_f64() / rate,
+        min_hz: scale.min_hz, max_hz: scale.max_hz, min_db: scale.min_db, max_db: scale.max_db,
+    }
+    if reference is .Some(other) {
+        let cmp = mud_lab.analyze_compare(other.slice_frames(first, end), input.slice_frames(first, end))?
+        report.comparison = .Some(CompareJson {
+            a_lufs: cmp.a_lufs, b_lufs: cmp.b_lufs, lufs_delta: cmp.lufs_delta,
+            rms_delta_db: cmp.rms_delta_db, diff_rms_dbfs: cmp.diff_rms_dbfs,
+            diff_peak_dbfs: cmp.diff_peak_dbfs, correlation: cmp.correlation,
+        })
+        if plot is .Some(p) {
+            let baseline = mud_lab.analyze_spectrogram_span(other, fft, sg.hop, sg.channel, first, end)?
+            let ref_name = std.path.file_name_in(std.path.host_flavor(), against ?? "") ?? ""
+            mud_core.write_bytes(p, mud_plots.spectrogram_png(sg, baseline, true, "$name   /   $ref_name", scale))?
+        }
+        if match_out is .Some(p) { mud_core.write_wav(p, cmp.matched_b)? }
+        if difference is .Some(p) { mud_core.write_wav(p, cmp.difference)? }
+    } else if plot is .Some(p) {
+        mud_core.write_bytes(p, mud_plots.spectrogram_png(sg, sg, false, name, scale))?
+    }
+    if g.is_json() {
+        println(std.json.encode(report))
+    } else if !g.quiet {
+        let label = match against { .Some(path) => "$wav vs $path", .None => wav.clone() }
+        let dest = match plot { .Some(p) => " -> $p", .None => "" }
+        if g.out.active() {
+            println(g.out.receipt("spectrogram", label, plot ?? ""))
+            println(g.out.row("resolution", "${report.rows} × ${sg.bins} · FFT ${sg.fft_size} · hop ${sg.hop}", 16, .Faint))
+        } else { println("spectrogram $label: ${report.rows}x${sg.bins} (fft=${sg.fft_size}, hop=${sg.hop})$dest") }
+        if report.comparison is .Some(cmp) {
+            if g.out.active() {
+                println(g.out.row("comparison", "${mud_core.format_f64(cmp.lufs_delta, 2)} LU · difference RMS ${mud_core.format_f64(cmp.diff_rms_dbfs, 2)} dBFS · correlation ${mud_core.format_f64(cmp.correlation, 4)}", 16, .Faint))
+            } else { println("  delta=${mud_core.format_f64(cmp.lufs_delta, 2)} LU  diff_rms=${mud_core.format_f64(cmp.diff_rms_dbfs, 2)} dBFS  corr=${mud_core.format_f64(cmp.correlation, 4)}") }
+        }
+    }
+}
+
+fn run_harmonics(
+    wav: str, freq: str, time: Option<str>, hz: Option<str>, db: Option<str>,
+    channel: str, plot: Option<str>, g: GlobalOpts,
+) needs { std.sys.Fs, std.sys.Stdio } fails { mud_core.MudError } {
+    let a = mud_core.read_wav(wav)?
+    let rate = a.rate.to_f64()
+    let span = plot_frames(a.frames(), rate, time)?
+    let scale = plot_scale(rate, hz, db, -160.0, 0.0)?
+    let clip = if time.is_some() { a.slice_frames(span.0, span.1) } else { move a }
+    let rep = mud_lab.analyze_harmonics(clip, parse_f64_opt("--freq", freq)?, channel)?
+    if plot is .Some(p) {
+        let name = std.path.file_name_in(std.path.host_flavor(), wav) ?? wav.clone()
+        let spec = mud_lab.harmonic_spectrum(clip, channel)?
+        let side = if channel == "stereo" { "Mono" } else if channel == "left" { "Left" } else { "Right" }
+        let meta = "$side     ${clip.rate} Hz     ${mud_core.format_f64(span.0.to_f64()/rate, 3)} - ${mud_core.format_f64(span.1.to_f64()/rate, 3)} s"
+        mud_core.write_bytes(p, mud_plots.render_harmonics_png(rep, spec, scale, name, meta))?
+    }
+    if g.is_json() {
+        let partials: Vec<PartialJson> = []
+        for h in rep.partials {
+            partials.push(PartialJson { order: h.0, hz: h.1, dbc: h.2, dbfs: rep.fundamental_dbfs + h.2 })
+        }
+        println(std.json.encode(HarmonicsJson {
+            channel: channel.clone(), rate: clip.rate, start_s: span.0.to_f64()/rate, end_s: span.1.to_f64()/rate,
+            min_hz: scale.min_hz, max_hz: scale.max_hz, min_db: scale.min_db, max_db: scale.max_db,
+            fundamental_hz: rep.fundamental_hz, fundamental_dbfs: rep.fundamental_dbfs,
+            thd_pct: rep.thd_pct, thd_db: rep.thd_db, thdn_pct: rep.thdn_pct, thdn_db: rep.thdn_db,
+            partials: move partials,
+        }))
+    } else if !g.quiet {
+        let dest = match plot { .Some(p) => " -> $p", .None => "" }
+        if g.out.active() {
+            println(g.out.receipt("harmonics", wav, plot ?? ""))
+            println(g.out.row("fundamental", "${mud_core.format_f64(rep.fundamental_hz, 1)} Hz", 16, .Faint))
+            println(g.out.row("THD", mud_plots.distortion_value(rep.thd_pct, rep.thd_db), 16, .Title))
+            println(g.out.row("THD+N", mud_plots.distortion_value(rep.thdn_pct, rep.thdn_db), 16, .Title))
+        } else { println("harmonics $wav @ ${mud_core.format_f64(rep.fundamental_hz, 1)} Hz: THD ${mud_plots.distortion_value(rep.thd_pct, rep.thd_db)}  THD+N ${mud_plots.distortion_value(rep.thdn_pct, rep.thdn_db)}$dest") }
+    }
+}
+
+fn run_response(
+    file: Option<str>, fft: u64, rate: u64, amp: str, channel: str, set: [str],
+    hz: [str], db: Option<str>, view: str, time: Option<str>, plot: Option<str>, g: GlobalOpts,
+) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, mud_runtime.DlKernel } fails { mud_core.MudError } {
+    let source = project_file(file, "analyze response")?
+    if rate < 8000 || rate > 768000 { fail cli_err("BAD_VALUE", "invalid --rate", "use 8000 to 768000 Hz") }
+    if view != "all" && view != "impulse" && view != "gain" && view != "phase" && view != "delay" {
+        fail cli_err("BAD_VALUE", "unknown response view '$view'", "choose all, impulse, gain, phase or delay")
+    }
+    if time.is_some() && view != "all" && view != "impulse" {
+        fail cli_err("BAD_VALUE", "--time applies to the impulse plot", "use --view impulse or --view all")
+    }
+    let level = parse_f64_opt("--amp", amp)?.to_f32()
+    let band: Option<str> = .None
+    let queries: Vec<str> = []
+    for token in hz {
+        if token.contains("..") {
+            if band.is_some() { fail cli_err("BAD_VALUE", "multiple --hz ranges", "use one range and optional comma-separated probe frequencies") }
+            band = .Some(token.clone())
+        } else { queries.push(token.clone()) }
+    }
+    let scale = plot_scale(rate.to_f64(), band, db, -12.0, 12.0)?
+    if !band.is_some() {
+        scale.min_hz = 20.0
+        scale.max_hz = std.f64.min(20000.0, rate.to_f64() * 0.5)
+    }
+    let freqs = parse_hz_list(queries)?
+    if freqs.is_empty() {
+        if band.is_some() {
+            for i in 1..=6u64 {
+                let t = i.to_f64() / 7.0
+                let f = scale.frequency(t)
+                let step = std.f64.pow(10.0, std.f64.floor(std.f64.log10(f-scale.frequency(t-0.1))))
+                freqs.push(std.f64.round(f/step)*step)
+            }
+        } else {
+            for f in [60.0f64, 250.0, 1000.0, 4000.0, 10000.0, 16000.0] {
+                if f <= scale.max_hz { freqs.push(f) }
+            }
+        }
+    }
+    for f in freqs {
+        if f > rate.to_f64()*0.5 { fail cli_err("BAD_VALUE", "probe above Nyquist", "choose --hz values up to ${rate/2} Hz") }
+    }
+    let c = mud_compiler.compile_file(source)?
+    let eng = mud_runtime.load_engine(c)?
+    defer { mud_runtime.unload_engine(eng) }
+    let rep = mud_lab.analyze_response(c, eng, fft, rate.to_u32(), set, level, channel)?
+    let window = mud_plots.impulse_window(rep.impulse, rep.peak_index)
+    let latency = rep.latency_samples.to_f64()
+    let sr = rep.rate.to_f64()
+    if time.is_some() {
+        let span = plot_range("--time", time, 0.0, 0.0)?
+        let first = std.f64.round(span.0*sr) + latency
+        let end = std.f64.round(span.1*sr) + latency
+        if first < 0.0 || end > rep.impulse.len().to_f64() || end-first < 2.0 {
+            fail cli_err("BAD_VALUE", "invalid impulse range", "select at least two samples within ${-latency/sr}..${(rep.impulse.len().to_f64()-latency)/sr} seconds or increase --fft")
+        }
+        window = mud_plots.ImpulseWindow { first: first.to_u64(), end: end.to_u64() }
+    }
+    let probes: Vec<mud_lab.ResponsePoint> = []
+    for f in freqs { probes.push(rep.probe(f)) }
+    if plot.is_some() || g.is_json() {
+        let data = mud_plots.response_view(rep, scale, probes, db.is_some())
+        scale = data.scale
+        if plot is .Some(path) {
+            if queries.is_empty() { mud_plots.save_response_plot(rep, data, view, window, [], c.name, path)? }
+            else { mud_plots.save_response_plot(rep, data, view, window, probes, c.name, path)? }
+        }
+    }
+    let dbfs = mud_core.db_from_linear(rep.amp)
+    if g.is_json() {
+        let pts: Vec<ResponsePointJson> = []
+        for pt in probes {
+            pts.push(ResponsePointJson {
+                hz: pt.hz, gain_db: pt.gain_db,
+                phase_rad: if pt.valid_phase() { .Some(pt.phase_rad) } else { .None },
+                group_delay_ms: if pt.valid_phase() { .Some(pt.group_delay_ms) } else { .None },
+            })
+        }
+        println(std.json.encode(ResponseJson {
+            view: view.clone(), start_s: (window.first.to_f64()-latency)/sr, end_s: (window.end.to_f64()-latency)/sr,
+            plugin: c.name.clone(), rate: rep.rate, fft, latency_samples: rep.latency_samples,
+            bins: rep.freqs.len(), amp: rep.amp, impulse_dbfs: dbfs, channel: channel.clone(),
+            settings: set.to_vec(), peak_offset_samples: rep.peak_offset(),
+            min_hz: scale.min_hz, max_hz: scale.max_hz, min_db: scale.min_db, max_db: scale.max_db,
+            points: move pts,
+        }))
+    } else if !g.quiet {
+        let dest = match plot { .Some(p) => " -> $p", .None => "" }
+        if g.out.active() {
+            println(g.out.receipt("response", c.name, plot ?? ""))
+            println(g.out.row("audio", "$rate Hz · $channel · ${mud_core.format_f64(dbfs, 2)} dBFS impulse · ${rep.latency_samples} samples latency (compensated)", 12, .Faint))
+        } else { println("response ${c.name}: $rate Hz, $channel, impulse=${mud_core.format_f64(dbfs, 2)} dBFS, latency=${rep.latency_samples} samples (compensated)$dest") }
+        let narrow = g.out.active() && g.out.width < 60
+        if !narrow { println(g.out.paint(.Info, "  Hz             gain (dB)   phase (rad)   group delay (ms)")) }
+        for pt in probes {
+            let phase = if pt.valid_phase() { mud_core.format_f64(pt.phase_rad, 3) } else { "-" }
+            let delay = if pt.valid_phase() { mud_core.format_f64(pt.group_delay_ms, 3) } else { "-" }
+            let digits = 1u64
+            let factor = 10.0
+            while digits < 6 && std.f64.abs(pt.hz*factor-std.f64.round(pt.hz*factor)) > 0.000001 {
+                digits += 1
+                factor *= 10.0
+            }
+            if narrow {
+                println(g.out.row("${mud_core.format_f64(pt.hz, digits)} Hz", "${mud_core.format_f64(pt.gain_db, 2)} dB · $phase rad · $delay ms", 15, .Title))
+                continue
+            }
+            println("  ${pad_right(mud_core.format_f64(pt.hz, digits), 15)}${pad_right(mud_core.format_f64(pt.gain_db, 2), 12)}${pad_right(phase, 14)}$delay")
+        }
+    }
+}

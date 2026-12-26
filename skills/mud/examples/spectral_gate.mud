@@ -1,5 +1,5 @@
 // Linked stereo 2048-point STFT spectral gate.
-// Hop-invariant terms hoist automatically outside the 2050-bin inner loop.
+// Each 2048-point real FFT has 1025 bins per channel, including DC and Nyquist.
 plugin SpectralGate { code: "Msgt" }
 
 params {

@@ -1,0 +1,150 @@
+namespace mud_plots
+
+// Half-open indices into the unshifted capture. Only the labels subtract
+// the reported latency, so a zoom never truncates the FFT input.
+@derive(Copy)
+pub struct ImpulseWindow {
+    pub first: u64
+    pub end: u64
+}
+
+// Follow the local decay until 16 consecutive samples stay below -40 dB
+// relative to the peak. A distant repeat need not shrink the main transient.
+pub fn impulse_window(xs: [f32], peak: u64) -> ImpulseWindow {
+    let threshold = std.f32.abs(xs[peak])*0.01f32
+    let first = peak
+    let end = peak+1
+    let last = peak
+    while first > 0 && last-first < 16 {
+        first -= 1
+        if std.f32.abs(xs[first]) >= threshold { last = first }
+    }
+    last = peak
+    while end < xs.len() && end-last <= 16 {
+        if std.f32.abs(xs[end]) >= threshold { last = end }
+        end += 1
+    }
+    ImpulseWindow { first, end }
+}
+
+// Retain both extrema in chronological order in each pixel column, even
+// for a single-sample spike in a long capture. Close zooms keep every sample.
+fn impulse_vertices(xs: [f32], w: ImpulseWindow, width: u64) -> Vec<u64> {
+    let count = w.end-w.first
+    let bins = if count < width { count } else { width }
+    let out: Vec<u64> = []
+    for i in 0..bins {
+        let first = w.first + i*count/bins
+        let end = w.first + (i+1)*count/bins
+        let low = first
+        let high = first
+        for j in (first+1)..end {
+            if xs[j] < xs[low] { low = j }
+            if xs[j] > xs[high] { high = j }
+        }
+        out.push(first)
+        if low != first && low < high { out.push(low) }
+        if high != first { out.push(high) }
+        if low > high { out.push(low) }
+        if end-1 != out[out.len()-1] { out.push(end-1) }
+    }
+    out
+}
+
+fn ResponsePlot.impulse(mut p: ResponsePlot, r: mud_lab.ResponseReport, w: ImpulseWindow, single: bool) {
+    let indices = impulse_vertices(r.impulse, w, 1632)
+    let top = 150i64
+    let h = if single { 780i64 } else { 448i64 }
+    let peak = w.first
+    let low = 0.0
+    let high = 0.0
+    for i in indices {
+        low = std.f64.min(low, r.impulse[i].to_f64())
+        high = std.f64.max(high, r.impulse[i].to_f64())
+        if std.f32.abs(r.impulse[i]) > std.f32.abs(r.impulse[peak]) { peak = i }
+    }
+    let level = std.f64.abs(r.impulse[peak].to_f64())
+    // Fit both polarities and the zero line. A one-sided decay can use
+    // the full height without losing the signed amplitude reference.
+    let lo = if level > 0.0 { std.f64.floor(low*4.0/level).to_i64() } else { -4i64 }
+    let hi = if level > 0.0 { std.f64.ceil(high*4.0/level).to_i64() } else { 4i64 }
+    let unit = (h-48)*4/(hi-lo)
+    let mid = top+24+hi*unit/4
+    let offset = peak.to_i64() - r.latency_samples.to_i64()
+    let ms = 1000.0/r.rate.to_f64()
+    let start = (w.first.to_f64() - r.latency_samples.to_f64())*ms
+    let span = (w.end-w.first-1).to_f64()*ms
+    let dx = 1632.0 / (w.end-w.first-1).to_f64()
+    let col = cyan_color()
+    p.label(112, 106, "Impulse response", col)
+    p.label(350, 106, "Amplitude relative to visible peak", muted_color())
+    if level > 0.0 {
+        let db = mud_core.format_f64(mud_core.db_from_linear(level), 2)
+        p.right(1744, 106, "Peak   $db dBFS     $offset samples   /   ${mud_core.format_f64(offset.to_f64()*ms, 3)} ms", amber_color())
+    } else { p.right(1744, 106, "Silence in selection", muted_color()) }
+    p.box(112, top, 1633, h+1, rgb(4,8,14))
+    let step = tick_step(span, 12.0)
+    let base = std.f64.ceil(start/step-1.0e-8)
+    let prev = 0i64
+    for i in 0..=12u64 {
+        let t = (base+i.to_f64())*step
+        let x = 112 + std.f64.round(1632.0*(t-start)/span).to_i64()
+        if x > 1744 { break }
+        p.box(x, top, 1, h, if std.f64.abs(t) < step*0.001 { rgb(67, 80, 100) } else { grid_color() })
+        let label = mud_core.format_f64(t, tick_precision(step))
+        let left = x-text_width(label)/2
+        if left > prev+12 {
+            p.label(left, top+h+17, label, muted_color())
+            prev = left+text_width(label)
+        }
+    }
+    let caption = "Time from reported latency (ms)"
+    p.label(928-text_width(caption)/2, top+h+55, caption, muted_color())
+    for i in lo..=hi {
+        let y = mid - i*unit/4
+        let bold = i%2 == 0 || i == lo || i == hi
+        let color = if i == 0 { rgb(80,97,117) } else if bold { grid_color() } else { rgb(21,28,39) }
+        p.box(104, y, 1641, 1, color)
+        p.right(90, y-8, mud_core.format_f64(i.to_f64()/4.0, 2), muted_color())
+    }
+
+    // Linear connections preserve the measured sign and add no overshoot.
+    let path = ""
+    let last_x = 112.0f64
+    let last_y = mid.to_f64()
+    let scale = if level > 0.0 { unit.to_f64()/level } else { 0.0 }
+    for i in indices {
+        let x = 112.0 + (i-w.first).to_f64()*dx
+        let y = mid.to_f64()-r.impulse[i].to_f64()*scale
+        if p.vector {
+            let cmd = if i == w.first { "M" } else { "L" }
+            path.push("$cmd${mud_core.format_f64(x,2)} ${mud_core.format_f64(y,2)}")
+        } else if i != w.first {
+            for j in std.f64.ceil(last_x).to_i64()..std.f64.ceil(x).to_i64() {
+                let t = (j.to_f64()-last_x)/(x-last_x)
+                let edge = std.f64.round(last_y+(y-last_y)*t).to_i64()
+                let a = if edge < mid { edge } else { mid }
+                let b = if edge > mid { edge } else { mid }
+                for k in a..b {
+                    let alpha = 10.0 + 52.0*std.f64.abs((k-mid).to_f64())/unit.to_f64()
+                    p.canvas.blend_px(j, k, rgba(col.r,col.g,col.b,alpha.to_u8()))
+                }
+            }
+            p.canvas.smooth_line(last_x, last_y, x, y, col)
+        }
+        last_x = x
+        last_y = y
+    }
+    if p.vector {
+        let ink = paint(col)
+        p.svg.push("<linearGradient id=\"impulse\" gradientUnits=\"userSpaceOnUse\" x1=\"0\" y1=\"${mid-unit}\" x2=\"0\" y2=\"${mid+unit}\"><stop stop-color=\"$ink\" stop-opacity=\"0.24\"/><stop offset=\"0.5\" stop-color=\"$ink\" stop-opacity=\"0.04\"/><stop offset=\"1\" stop-color=\"$ink\" stop-opacity=\"0.24\"/></linearGradient>\n")
+        p.svg.push("<path d=\"$path L1744 ${mid}H112Z\" fill=\"url(#impulse)\"/>\n")
+        p.svg.push("<path d=\"$path\" fill=\"none\" stroke=\"${paint(col)}\" stroke-width=\"3\" stroke-linejoin=\"round\"/>\n")
+    }
+    if level > 0.0 {
+        let x = 112 + std.f64.round((peak-w.first).to_f64()*dx).to_i64()
+        let y = if r.impulse[peak] > 0.0f32 { mid-unit } else { mid+unit }
+        p.dot(x, y, 7, amber_color())
+        p.dot(x, y, 3, bg_color())
+    }
+}

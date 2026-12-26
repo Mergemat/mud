@@ -59,7 +59,7 @@ pub enum IrOp {
     MidiNote { key: Val },
     MidiCc { cc: Val },
     Infer { model_idx: u64, hidden_off: u64, args: Vec<Val> },
-    Convolve { imp_idx: u64, sig: Val },
+    Convolve { stream: u64, sig: Val },
     StageCall { stage_idx: u64, sig: Val, stereo_ch: i64 },
     BinMag { other: bool, bin_val: Val },
 }
@@ -75,7 +75,7 @@ pub enum IrInst {
     Output { v: Val },
     OutputStereo { l: Val, r: Val },
     BinOut { field: BinField, v: Val },
-    SendMidi { is_cc: bool, a: Val, b: Val, c: Val },
+    SendMidi { site: u64, is_cc: bool, a: Val, b: Val, c: Val },
 }
 
 pub struct LoweredStage {
@@ -108,6 +108,7 @@ pub struct LoweredProgram {
     pub models: Vec<ModelData>
     pub model_hidden_total: u64
     pub impulses: Vec<ImpulseData>
+    pub ir_streams: Vec<(u64, bool)> // asset index and right channel
     pub stages: Vec<LoweredStage>
     pub is_top_spectral: bool
     pub top_stage_idx: u64
@@ -120,7 +121,7 @@ pub struct LoweredProgram {
     pub sidechains: u64
     pub has_audio_input: bool
     pub midi: bool
-    pub midi_output: bool
+    pub midi_sends: u64
     pub reads_other: bool
     pub sample: bool
     pub tail_seconds: f64
@@ -137,7 +138,7 @@ enum LocalObj {
     Delay(u64),
     Phasor(u64),
     Model(u64, u64), // (model_idx, hidden_off)
-    Impulse(u64),
+    Impulse(u64, u64),
 }
 
 enum LowerVal {
@@ -216,6 +217,7 @@ fn resolve_quality(spec: OfflineSpec, params: [Param], lo: u64, hi: u64, code: s
 }
 
 struct LowerCtx {
+    lint: LintUsage
     prog: LoweredProgram
     allow_fs: bool
     sources: Map<str, str>
@@ -224,6 +226,7 @@ struct LowerCtx {
     stage_name_map: Map<str, u64>
     model_path_cache: Map<str, u64>
     imp_path_cache: Map<str, u64>
+    ir_calls: Vec<u64>
     obs_name_map: Map<str, u64>
     global_states: Map<str, u64>
     global_objs: Map<str, LocalObj>
@@ -311,6 +314,12 @@ fn LowerCtx.load_impulse_cached(mut ctx: LowerCtx, name: str, path: str, file: s
         fail ctx.diag("IO", "impulse loading requires filesystem access", file, sp, "compile from a file path on disk")
     }
     let wav = mud_core.read_wav(path)?
+    if wav.left.is_empty() { fail ctx.diag("WAV", "empty impulse response", file, sp, "provide at least one frame") }
+    for i in 0..wav.left.len() {
+        if !std.f32.is_finite(wav.left[i]) || !std.f32.is_finite(wav.right[i]) {
+            fail ctx.diag("WAV", "non-finite impulse response", file, sp, "use finite WAV samples")
+        }
+    }
     let ii = ctx.prog.impulses.len()
     ctx.prog.impulses.push(ImpulseData { name: name.clone(), path: path.clone(), rate: wav.rate, left: move wav.left, right: move wav.right })
     ctx.imp_path_cache.insert(path.clone(), ii)
@@ -346,6 +355,7 @@ fn LowerCtx.alloc_state_decl(
             }
             let bidx = ctx.prog.buffers_ms.len()
             ctx.prog.buffers_ms.push(ms)
+            if ctx.lint.enabled { ctx.lint.delays.push(sd.name.clone()) }
             target_objs.insert(nm.clone(), .Delay(bidx))
         },
         .Phasor => {
@@ -367,7 +377,9 @@ fn LowerCtx.alloc_state_decl(
                 fail ctx.diag("MODE", "`impulse(...)` state cannot be declared inside a @spectral function", sd.name.file, sd.name.span, "declare `state ir = impulse(\"...\")` in sample-rate `fn process`")
             }
             let iidx = ctx.load_impulse_cached(nm, path, sd.name.file, sd.name.span)?
-            target_objs.insert(nm.clone(), .Impulse(iidx))
+            let id = ctx.ir_calls.len()
+            ctx.ir_calls.push(0)
+            target_objs.insert(nm.clone(), .Impulse(iidx, id))
         },
     }
 }
@@ -457,6 +469,23 @@ fn LowerCtx.emit_select(mut ctx: LowerCtx, mut insts: Vec<IrInst>, cond: Val, a:
     ctx.emit(mut insts, out_ty, .Math { op: .Select, args: [cond, a, b] })
 }
 
+// Share decoded WAV data, never filter history. An implicit stereo call
+// processes both channels. Explicit stereo calls on a handle alternate L/R.
+fn LowerCtx.convolve(mut ctx: LowerCtx, asset: u64, id: u64, sig: Val, expr: Expr, mut insts: Vec<IrInst>) -> Val fails { mud_core.MudError } {
+    if ctx.in_spectral { fail ctx.diag("MODE", "convolution requires sample input", expr.file, expr.span, "call the impulse in sample-rate process") }
+    if ctx.in_branch { fail ctx.diag("BRANCH_EFFECT", "cannot convolve inside branchless if", expr.file, expr.span, "bind the result before if") }
+    if sig.ty != .Float { fail ctx.diag("UNIT", "convolution expects Float audio", expr.file, expr.span, "pass a dimensionless sample") }
+    let stream = ctx.prog.ir_streams.len()
+    if ctx.prog.is_explicit_stereo {
+        ctx.prog.ir_streams.push((asset, ctx.ir_calls[id] % 2 == 1))
+        ctx.ir_calls[id] += 1
+    } else {
+        ctx.prog.ir_streams.push((asset, false))
+        ctx.prog.ir_streams.push((asset, true))
+    }
+    ctx.emit(mut insts, .Float, .Convolve { stream, sig })
+}
+
 fn LowerCtx.lower_scalar(
     mut ctx: LowerCtx,
     expr: Expr,
@@ -486,7 +515,10 @@ fn LowerCtx.lower_expr(
         .Lit(lit) => .Scalar(val_const(lit.ty, lit.value)),
         .StrLit(_) => fail ctx.diag("TYPE", "unexpected string literal in DSP expression", expr.file, expr.span, "strings are only valid in `tap(\"name\", x)` or `state` constructors"),
         .Var(name) => {
-            if locals.lookup(name) is .Some(v) { return .Scalar(v) }
+            if locals.lookup(name) is .Some(v) {
+                if ctx.lint.enabled { ctx.lint.read_local(name, ctx.call_depth) }
+                return .Scalar(v)
+            }
             if local_states.lookup(name) is .Some(si) {
                 return .Scalar(val_slot(.Float, .State, si))
             }
@@ -494,6 +526,7 @@ fn LowerCtx.lower_expr(
                 return .Scalar(val_slot(.Float, .State, si))
             }
             if find_param_idx(ctx.prog.params, name) is .Some(pi) {
+                if ctx.lint.enabled { ctx.lint.params.push((ctx.lint.owner, pi)) }
                 let pt = ctx.prog.params[pi].ty
                 return .Scalar(val_slot(pt, .Param, pi))
             }
@@ -505,7 +538,7 @@ fn LowerCtx.lower_expr(
                     .Delay(_) => "read/write a delay with `$name.at(ms)` and `$name.push(x)`",
                     .Phasor(_) => "advance a phasor with `$name.step(freq)`",
                     .Model(_, _) => "run a model with `$name.run(x)`",
-                    .Impulse(_) => "convolve with `$name.run(x)`",
+                    .Impulse(_, _) => "convolve with `$name.run(x)`",
                 }
                 fail ctx.diag("TYPE", "'$name' is an object handle, not a scalar value", expr.file, expr.span, ohint)
             }
@@ -678,16 +711,13 @@ fn LowerCtx.lower_expr(
                     }
                     fail ctx.diag("METHOD", "model '$rname' has no method '.$name()'", expr.file, expr.span, "use `$rname.run(x, ...)`")
                 },
-                .Impulse(iidx) => {
+                .Impulse(iidx, id) => {
                     if name == "run" || name == "convolve" {
-                        if ctx.in_branch {
-                            fail ctx.diag("BRANCH_EFFECT", "cannot run impulse '$rname' inside branchless `if`/`else`", expr.file, expr.span, "run `$rname.run(x)` outside `if`/`else`")
-                        }
                         if args.len() != 1 {
                             fail ctx.diag("ARITY", "impulse '$rname' expects 1 input, got ${args.len()}", expr.file, expr.span, "use `$rname.run(x)`")
                         }
                         let sig = ctx.lower_scalar(args[0], locals, local_states, local_objs, mut insts)?
-                        return .Scalar(ctx.emit(mut insts, .Float, .Convolve { imp_idx: iidx, sig }))
+                        return .Scalar(ctx.convolve(iidx, id, sig, expr, mut insts)?)
                     }
                     fail ctx.diag("METHOD", "impulse '$rname' has no method '.$name()'", expr.file, expr.span, "use `$rname.run(x)`")
                 },
@@ -709,11 +739,21 @@ fn LowerCtx.lower_expr(
                         return .Scalar(ctx.emit(mut insts, .Float, .MidiCc { cc: c }))
                     }
                     if name == "send_note" || name == "send_cc" {
-                        ctx.prog.midi_output = true
-                        let a = if args.len() > 0 { ctx.lower_scalar(args[0], locals, local_states, local_objs, mut insts)? } else { val_const(.Float, 0.0) }
-                        let b = if args.len() > 1 { ctx.lower_scalar(args[1], locals, local_states, local_objs, mut insts)? } else { val_const(.Float, 0.0) }
-                        let c = if args.len() > 2 { ctx.lower_scalar(args[2], locals, local_states, local_objs, mut insts)? } else { val_const(.Float, 0.0) }
-                        insts.push(.SendMidi { is_cc: name == "send_cc", a, b, c })
+                        if ctx.in_branch {
+                            fail ctx.diag("BRANCH_EFFECT", "cannot send MIDI inside branchless if", expr.file, expr.span, "select the velocity or value first, then call midi.$name outside if")
+                        }
+                        if args.len() != 3 {
+                            fail ctx.diag("ARITY", "midi.$name expects 3 arguments", expr.file, expr.span, "supply channel (1..16), number (0..127) and value")
+                        }
+                        let a = ctx.lower_scalar(args[0], locals, local_states, local_objs, mut insts)?
+                        let b = ctx.lower_scalar(args[1], locals, local_states, local_objs, mut insts)?
+                        let c = ctx.lower_scalar(args[2], locals, local_states, local_objs, mut insts)?
+                        if a.ty != .Float || b.ty != .Float || c.ty != .Float {
+                            fail ctx.diag("UNIT", "midi.$name arguments must be dimensionless", expr.file, expr.span, "use numeric channel, number and value")
+                        }
+                        let site = ctx.prog.midi_sends
+                        ctx.prog.midi_sends += 1
+                        insts.push(.SendMidi { site, is_cc: name == "send_cc", a, b, c })
                         return .Void
                     }
                     fail ctx.diag("METHOD", "midi has no method '.$name()'", expr.file, expr.span, "valid midi methods: `midi.note(key)`, `midi.cc(cc)`, `midi.send_note(...)`, `midi.send_cc(...)`")
@@ -921,12 +961,12 @@ fn LowerCtx.lower_expr(
                         }
                         return .Scalar(ctx.emit(mut insts, .Float, .Infer { model_idx: midx, hidden_off: hoff, args: move vals }))
                     },
-                    .Impulse(iidx) => {
+                    .Impulse(iidx, id) => {
                         if args.len() != 1 {
                             fail ctx.diag("ARITY", "impulse '$callee' expects 1 input, got ${args.len()}", expr.file, expr.span, "call `$callee.run(x)`")
                         }
                         let sig = ctx.lower_scalar(args[0], locals, local_states, local_objs, mut insts)?
-                        return .Scalar(ctx.emit(mut insts, .Float, .Convolve { imp_idx: iidx, sig }))
+                        return .Scalar(ctx.convolve(iidx, id, sig, expr, mut insts)?)
                     },
                     .Phasor(pidx) => {
                         if args.len() != 1 {
@@ -961,6 +1001,7 @@ fn LowerCtx.lower_expr(
             }
             // User helper function inline expansion (private state/delay/phasor per call site!)
             if ctx.fn_map.lookup(callee) is .Some(fidx) {
+                if ctx.lint.enabled { ctx.lint.calls.push((ctx.lint.owner, fidx)) }
                 if ctx.call_depth >= 64 {
                     fail ctx.diag("RECURSION", "call depth exceeded 64 in '$callee'", expr.file, expr.span, "MUD functions expand inline and cannot recurse")
                 }
@@ -1095,6 +1136,7 @@ fn LowerCtx.lower_block(
 ) -> LowerVal needs { std.sys.Fs } fails { mud_core.MudError } {
     let result: LowerVal = .Void
     let has_value = false
+    let scope = ctx.lint.locals.len()
     for st in stmts {
         match st.kind {
             .State(sd) => {
@@ -1116,6 +1158,15 @@ fn LowerCtx.lower_block(
                         )
                     }
                     v = Val { ty: want, kind: v.kind, idx: v.idx, const_f32: v.const_f32, const_f64: v.const_f64 }
+                }
+                if ctx.lint.enabled {
+                    if !locals.contains(name.text) && !local_states.contains(name.text) &&
+                        !ctx.global_states.contains(name.text) && find_param_idx(ctx.prog.params, name.text).is_some() {
+                        ctx.lint.pending.push((ctx.lint.owner, lint_at(name, "shadowed_param",
+                            "local '${name.text}' hides the plugin parameter",
+                            "rename the local to keep the control accessible")))
+                    }
+                    ctx.lint.locals.push(LintLocal { name: name.clone(), depth: ctx.call_depth, read: false })
                 }
                 locals.insert(name.text.clone(), v)
             },
@@ -1152,10 +1203,15 @@ fn LowerCtx.lower_block(
                 has_value = true
             },
             .ExprStmt(expr) => {
-                let _ = ctx.lower_expr(expr, locals, local_states, local_objs, mut insts)?
+                let start = insts.len()
+                let value = ctx.lower_expr(expr, locals, local_states, local_objs, mut insts)?
+                if ctx.lint.enabled && !(value is .Void) && pure_statement(insts, start) {
+                    ctx.lint.discarded(st, expr)
+                }
             },
         }
     }
+    if ctx.lint.enabled { ctx.lint.end_scope(scope) }
     if require_value && !has_value {
         if !stmts.is_empty() {
             let last = stmts[stmts.len() - 1]
@@ -1217,7 +1273,34 @@ fn bind_spectral_params(
     }
 }
 
+pub fn PluginAst.symbols(ast: PluginAst) -> Vec<SymbolInfo> {
+    let symbols: Vec<SymbolInfo> = []
+    for p in ast.params {
+        symbols.push(SymbolInfo { name: p.id.clone(), kind: "param", ty: p.display_type(), file: if p.file.is_empty() { ast.entry_file.clone() } else { p.file.clone() }, line: p.line })
+    }
+    for s in ast.states {
+        let st_ty = match s.init {
+            .Scalar(lit) => lit.ty.label(),
+            .Delay(_) => "Delay",
+            .Phasor => "Phasor",
+            .Model(_) => "Model",
+            .Impulse(_) => "Impulse",
+        }
+        symbols.push(SymbolInfo { name: s.name.text.clone(), kind: "state", ty: st_ty, file: s.name.file.clone(), line: s.name.span.line })
+    }
+    for f in ast.functions {
+        let fkind = if f.spectral.is_some() { "spectral" } else { "fn" }
+        let fty = match f.ret_ty { .Some(s) => s.clone(), .None => "Float" }
+        symbols.push(SymbolInfo { name: f.name.text.clone(), kind: fkind, ty: fty, file: f.name.file.clone(), line: f.name.span.line })
+    }
+    symbols
+}
+
 pub fn lower_plugin(ast: PluginAst, allow_fs: bool) -> LoweredProgram needs { std.sys.Fs } fails { mud_core.MudError } {
+    lower_impl(ast, allow_fs, false)?.0
+}
+
+priv fn lower_impl(ast: PluginAst, allow_fs: bool, lint: bool) -> (LoweredProgram, LintUsage) needs { std.sys.Fs } fails { mud_core.MudError } {
     if ast.params.len() > 256 {
         fail mud_core.err("LIMIT", "too many parameters (max 256)")
     }
@@ -1260,25 +1343,7 @@ pub fn lower_plugin(ast: PluginAst, allow_fs: bool) -> LoweredProgram needs { st
         os_off_param = r.4
     }
 
-    let symbols: Vec<SymbolInfo> = []
-    for p in ast.params {
-        symbols.push(SymbolInfo { name: p.id.clone(), kind: "param", ty: p.ty.label(), file: if p.file.is_empty() { ast.entry_file.clone() } else { p.file.clone() }, line: p.line })
-    }
-    for s in ast.states {
-        let st_ty = match s.init {
-            .Scalar(lit) => lit.ty.label(),
-            .Delay(_) => "Delay",
-            .Phasor => "Phasor",
-            .Model(_) => "Model",
-            .Impulse(_) => "Impulse",
-        }
-        symbols.push(SymbolInfo { name: s.name.text.clone(), kind: "state", ty: st_ty, file: s.name.file.clone(), line: s.name.span.line })
-    }
-    for f in ast.functions {
-        let fkind = if f.spectral.is_some() { "spectral" } else { "fn" }
-        let fty = match f.ret_ty { .Some(s) => s.clone(), .None => "Float" }
-        symbols.push(SymbolInfo { name: f.name.text.clone(), kind: fkind, ty: fty, file: f.name.file.clone(), line: f.name.span.line })
-    }
+    let symbols = ast.symbols()
 
     let fn_map: Map<str, u64> = Map.new()
     for i in 0..ast.functions.len() {
@@ -1301,6 +1366,7 @@ pub fn lower_plugin(ast: PluginAst, allow_fs: bool) -> LoweredProgram needs { st
         models: [],
         model_hidden_total: 0,
         impulses: [],
+        ir_streams: [],
         stages: [],
         is_top_spectral,
         top_stage_idx: 0,
@@ -1313,7 +1379,7 @@ pub fn lower_plugin(ast: PluginAst, allow_fs: bool) -> LoweredProgram needs { st
         sidechains: 0,
         has_audio_input: is_top_spectral,
         midi: false,
-        midi_output: false,
+        midi_sends: 0,
         reads_other: false,
         sample: false,
         tail_seconds: ast.tail_seconds,
@@ -1323,6 +1389,7 @@ pub fn lower_plugin(ast: PluginAst, allow_fs: bool) -> LoweredProgram needs { st
     }
 
     let ctx = LowerCtx {
+        lint: LintUsage { enabled: lint, owner: 0, params: [], calls: [], delays: [], locals: [], pending: [] },
         prog: move prog,
         allow_fs,
         sources: ast.sources.clone(),
@@ -1331,6 +1398,7 @@ pub fn lower_plugin(ast: PluginAst, allow_fs: bool) -> LoweredProgram needs { st
         stage_name_map: Map.new(),
         model_path_cache: Map.new(),
         imp_path_cache: Map.new(),
+        ir_calls: [],
         obs_name_map: Map.new(),
         global_states: Map.new(),
         global_objs: Map.new(),
@@ -1358,6 +1426,7 @@ pub fn lower_plugin(ast: PluginAst, allow_fs: bool) -> LoweredProgram needs { st
     for f in ast.functions {
         if f.name.text != "process" {
             if f.spectral is .Some(win) {
+                ctx.lint.owner = ctx.prog.stages.len() + 1
                 let sres = resolve_setting(win.size, ctx.prog.params, 64, 8192, "FFT_SIZE")?
                 let ores = resolve_setting(win.overlap, ctx.prog.params, 4, 16, "FFT_OVERLAP")?
                 ctx.in_spectral = true
@@ -1392,6 +1461,7 @@ pub fn lower_plugin(ast: PluginAst, allow_fs: bool) -> LoweredProgram needs { st
     }
 
     // Lower entry point: fn process(...)
+    ctx.lint.owner = 0
     let proc_fn = ast.functions[proc_i].clone()
     if proc_fn.spectral is .Some(win) {
         let sres = resolve_setting(win.size, ctx.prog.params, 64, 8192, "FFT_SIZE")?
@@ -1509,7 +1579,7 @@ pub fn lower_plugin(ast: PluginAst, allow_fs: bool) -> LoweredProgram needs { st
         ctx.prog.insts = move p_insts
     }
 
-    move ctx.prog
+    (move ctx.prog, move ctx.lint)
 }
 
 pub fn compile_file(path: str) -> Compiled needs { std.sys.Fs } fails { mud_core.MudError } {
@@ -1588,7 +1658,7 @@ fn finish_compile(ast: PluginAst, allow_fs: bool) -> Compiled needs { std.sys.Fs
         sidechains: prog.sidechains,
         has_audio_input: prog.has_audio_input,
         midi: prog.midi,
-        midi_output: prog.midi_output,
+        midi_output: prog.midi_sends > 0,
         reads_other: prog.reads_other,
         sample: prog.sample,
         oversample: prog.oversample_default,
@@ -1632,7 +1702,13 @@ pub fn explain_json(c: Compiled) -> str {
         out.push_str("{\"id\":")
         out.push_str(mud_core.json_escape(p.id))
         out.push_str(",\"unit\":")
-        out.push_str(mud_core.json_escape(p.ty.label()))
+        out.push_str(mud_core.json_escape(p.display_type()))
+        if !p.choices.is_empty() {
+            out.push_str(",\"default_choice\":")
+            out.push_str(mud_core.json_escape(p.default_choice))
+            out.push_str(",\"choices\":")
+            out.push_str(std.json.encode(p.choices))
+        }
         out.push_str(",\"default\":")
         out.push_str(mud_core.format_f64(p.default_val.to_f64(), 6))
         out.push_str(",\"min\":")

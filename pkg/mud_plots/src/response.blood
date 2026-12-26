@@ -1,0 +1,351 @@
+namespace mud_plots
+
+// Keep all three panels on one frequency axis. Use a linear scale for
+// narrow zooms and bands that include DC.
+fn PlotScale.log_axis(s: PlotScale) -> bool {
+    s.min_hz > 0.0 && s.max_hz / s.min_hz >= 4.0
+}
+
+pub fn PlotScale.frequency(s: PlotScale, t: f64) -> f64 {
+    if s.log_axis() { s.min_hz * std.f64.pow(s.max_hz/s.min_hz, t) }
+    else { s.min_hz + (s.max_hz-s.min_hz)*t }
+}
+
+fn PlotScale.position(s: PlotScale, f: f64) -> f64 {
+    if s.log_axis() { std.f64.ln(f/s.min_hz) / std.f64.ln(s.max_hz/s.min_hz) }
+    else { (f-s.min_hz) / (s.max_hz-s.min_hz) }
+}
+
+pub struct ResponseView {
+    pub scale: PlotScale
+    pub points: Vec<mud_lab.ResponsePoint>
+    gain_step: f64
+}
+
+fn reading(p: mud_lab.ResponsePoint, row: u64) -> f64 {
+    if row == 0 { p.gain_db } else if row == 1 { p.phase_rad } else { p.group_delay_ms }
+}
+
+@derive(Copy)
+struct Axis {
+    low: f64
+    high: f64
+    step: f64
+}
+
+fn response_axis(points: [mud_lab.ResponsePoint], row: u64) -> Axis {
+    let low = 1.0e30
+    let high = -1.0e30
+    for pt in points {
+        if row > 0 && !pt.valid_phase() { continue }
+        let value = reading(pt, row)
+        low = std.f64.min(low, value)
+        high = std.f64.max(high, value)
+    }
+    if high < low { low = 0.0; high = 0.0 }
+    let min_span = if row == 0 { 1.0 } else { 0.04 }
+    let span = std.f64.max(high-low, min_span)
+    let step = tick_step(span, 5.0)
+    let center = (low+high)*0.5
+    let a = std.f64.floor((center-span*0.5)/step + 1.0e-8)*step
+    let b = std.f64.ceil((center+span*0.5)/step - 1.0e-8)*step
+    Axis { low: a, high: b, step }
+}
+
+pub fn response_view(rep: mud_lab.ResponseReport, scale: PlotScale, probes: [mud_lab.ResponsePoint], fixed_gain: bool) -> ResponseView {
+    let series: Vec<mud_lab.ResponsePoint> = []
+    // Bound the cost of the additional direct transforms for long tails.
+    let density = std.f64.min(1000.0, 16000000.0/rep.impulse.len().to_f64())
+    let prev = 0.0
+    series.push(rep.probe(scale.min_hz))
+    // Keep every in-band FFT bin. Fill wide gaps at the low end and in
+    // narrow zooms directly from the captured impulse, including both edges.
+    for k in 1..rep.freqs.len() {
+        let f = rep.freqs[k]
+        if f <= scale.min_hz { continue }
+        let last = f >= scale.max_hz
+        let pos = if last { 1.0 } else { scale.position(f) }
+        let segments = std.f64.ceil((pos-prev)*density).to_u64()
+        for i in 1..segments {
+            let t = prev + (pos-prev) * i.to_f64()/segments.to_f64()
+            series.push(rep.probe(scale.frequency(t)))
+        }
+        if last {
+            series.push(rep.probe(scale.max_hz))
+            break
+        }
+        series.push(rep.bin(k))
+        prev = pos
+    }
+    // Include the exact marker vertices even when the caller requested
+    // probes in descending order. Preserve that order in the readout.
+    for pt in probes {
+        if pt.hz <= scale.min_hz || pt.hz >= scale.max_hz { continue }
+        let k = series.len()
+        series.push(pt)
+        while k > 0 && series[k-1].hz > pt.hz {
+            series[k] = series[k-1]
+            k -= 1
+        }
+        series[k] = pt
+    }
+    let range = scale
+    let gain_step = tick_step(scale.max_db-scale.min_db, 5.0)
+    if !fixed_gain {
+        let axis = response_axis(series, 0)
+        range.min_db = axis.low
+        range.max_db = axis.high + 0.0
+        gain_step = axis.step
+    }
+    ResponseView { scale: range, points: move series, gain_step }
+}
+
+// Raster and vector exports use the same coordinates, ticks and trace breaks.
+struct ResponsePlot {
+    vector: bool
+    canvas: Canvas
+    svg: str
+}
+
+fn fit_caption(text: str, limit: i64) -> str {
+    if text_width(text) <= limit { return text.clone() }
+    let out = std.bytes.Bytes.new()
+    let chars: [u8] = text
+    let width = text_width("...")
+    for ch in chars {
+        let data = plot_glyph(ch)
+        let glyph: [u8] = data
+        width += (glyph[0]-'A').to_i64()
+        if width > limit { break }
+        if ch < 128 { out.push_byte(ch) }
+    }
+    out.push_str("...")
+    std.bytes.Bytes.into_str(move out) ?? ""
+}
+
+fn paint(col: Color) -> str { "rgb(${col.r},${col.g},${col.b})" }
+
+fn ResponsePlot.label(mut p: ResponsePlot, x: i64, y: i64, text: str, col: Color) {
+    if p.vector {
+        p.svg.push("<text x=\"$x\" y=\"${y+16}\" fill=\"${paint(col)}\">${svg_escape(text)}</text>\n")
+    } else { p.canvas.draw_text(x, y, text, col) }
+}
+
+fn ResponsePlot.right(mut p: ResponsePlot, x: i64, y: i64, text: str, col: Color) {
+    p.label(x-text_width(text), y, text, col)
+}
+
+fn ResponsePlot.box(mut p: ResponsePlot, x: i64, y: i64, w: i64, h: i64, col: Color) {
+    if p.vector {
+        p.svg.push("<rect x=\"$x\" y=\"$y\" width=\"$w\" height=\"$h\" fill=\"${paint(col)}\"/>\n")
+    } else { p.canvas.fill_rect(x, y, w, h, col) }
+}
+
+fn ResponsePlot.dot(mut p: ResponsePlot, x: i64, y: i64, radius: i64, col: Color) {
+    if p.vector {
+        p.svg.push("<circle cx=\"$x\" cy=\"$y\" r=\"$radius\" fill=\"${paint(col)}\"/>\n")
+        return
+    }
+    for j in (-radius)..=radius {
+        for i in (-radius)..=radius {
+            let coverage = std.f64.clamp(radius.to_f64()+0.5-std.f64.sqrt((i*i+j*j).to_f64()), 0.0, 1.0)
+            p.canvas.blend_px(x+i, y+j, rgba(col.r, col.g, col.b, (255.0*coverage).to_u8()))
+        }
+    }
+}
+
+// Walk the major axis, blending fractional edge coverage on the minor axis.
+fn Canvas.smooth_line(mut c: Canvas, x: f64, y: f64, x2: f64, y2: f64, col: Color) {
+    let steep = std.f64.abs(y2-y) > std.f64.abs(x2-x)
+    let a = if steep { y } else { x }
+    let b = if steep { y2 } else { x2 }
+    let first = std.f64.round(std.f64.min(a,b)).to_i64()
+    let last = std.f64.round(std.f64.max(a,b)).to_i64()
+    for i in first..=last {
+        let t = if a == b { 0.0 } else { std.f64.clamp((i.to_f64()-a)/(b-a), 0.0, 1.0) }
+        let mid = if steep { x+(x2-x)*t } else { y+(y2-y)*t }
+        let center = std.f64.round(mid).to_i64()
+        for j in (center-2)..=(center+2) {
+            let d = std.f64.abs(j.to_f64()-mid)
+            let alpha = (255.0*std.f64.clamp(2.0-d, 0.0, 1.0)).to_u8()
+            let ink = rgba(col.r, col.g, col.b, alpha)
+            if steep { c.blend_px(j, i, ink) } else { c.blend_px(i, j, ink) }
+        }
+    }
+}
+
+fn response_ink(row: u64) -> Color {
+    if row == 0 { rgb(255, 174, 58) } else if row == 1 { rgb(80, 173, 255) } else { rgb(58, 217, 190) }
+}
+
+fn ResponsePlot.frequencies(mut p: ResponsePlot, s: PlotScale, y: i64, h: i64, labels: bool) {
+    let ticks: Vec<f64> = []
+    let step = tick_step(s.max_hz-s.min_hz, 11.0)
+    if s.log_axis() {
+        let base = std.f64.pow(10.0, std.f64.floor(std.f64.log10(s.min_hz)))
+        while base <= s.max_hz && base > 0.0 {
+            for j in 1..10u64 {
+                let f = base*j.to_f64()
+                if f > s.min_hz && f < s.max_hz {
+                    let x = 112 + std.f64.round(1632.0*s.position(f)).to_i64()
+                    p.box(x, y, 1, h, rgb(21, 28, 39))
+                    if j == 1 || j == 2 || j == 5 || s.max_hz/s.min_hz < 30.0 { ticks.push(f) }
+                }
+            }
+            base *= 10.0
+        }
+    } else {
+        let base = std.f64.floor(s.min_hz/step)
+        for i in 1..=12u64 {
+            let f = (base+i.to_f64())*step
+            if f < s.max_hz { ticks.push(f) }
+        }
+    }
+    let prev = 112i64
+    let gap = if step < 1.0 { 165i64 } else { 100i64 }
+    for f in ticks {
+        let x = 112 + std.f64.round(1632.0*s.position(f)).to_i64()
+        if x-prev < gap || 1744-x < gap { continue }
+        p.box(x, y, 1, h, grid_color())
+        if labels {
+            let label = if s.log_axis() || step >= 1000.0 { hz_label(f, 0) } else { mud_core.format_f64(f, tick_precision(step)) }
+            p.label(x-text_width(label)/2, y+h+20, label, muted_color())
+        }
+        prev = x
+    }
+    for edge in [s.min_hz, s.max_hz] {
+        let x = if edge == s.min_hz { 112i64 } else { 1744i64 }
+        p.box(x, y, 1, h, grid_color())
+        if labels {
+            let label = if s.log_axis() || step >= 1000.0 { hz_label(edge, tick_precision(step)) }
+                else { mud_core.format_f64(edge, tick_precision(step)) }
+            let start = std.f64.clamp((x-text_width(label)/2).to_f64(), 60.0, (1790-text_width(label)).to_f64()).to_i64()
+            p.label(start, y+h+20, label, muted_color())
+        }
+    }
+    if labels { p.label(16, y+h+20, "Hz", muted_color()) }
+}
+
+fn Axis.pixel(a: Axis, value: f64, h: i64) -> f64 {
+    h.to_f64() * std.f64.clamp((a.high-value)/(a.high-a.low), 0.0, 1.0)
+}
+
+fn ResponsePlot.panel(mut p: ResponsePlot, v: ResponseView, probes: [mud_lab.ResponsePoint], row: u64, single: bool) {
+    let y = if single { 150i64 } else { 720i64 + row.to_i64()*528 }
+    let h = if single { 800i64 } else { 452i64 }
+    let col = response_ink(row)
+    let name = if row == 0 { "Gain (dB)" } else if row == 1 { "Phase (rad)" } else { "Group delay (ms)" }
+    let a = if row == 0 {
+        Axis { low: v.scale.min_db, high: v.scale.max_db, step: v.gain_step }
+    } else { response_axis(v.points, row) }
+    p.label(112, y-42, name, col)
+    p.box(112, y, 1633, h+1, rgb(4, 8, 14))
+    p.frequencies(v.scale, y, h, single || row == 2)
+    for value in [a.low, a.high] {
+        let py = y + std.f64.round(a.pixel(value, h)).to_i64()
+        let digits = if std.f64.abs(value/a.step - std.f64.round(value/a.step)) < 1.0e-6 { tick_precision(a.step) } else { 2u64 }
+        p.box(104, py, 1641, 1, grid_color())
+        p.right(90, py-8, mud_core.format_f64(value, digits), muted_color())
+    }
+    let base = std.f64.ceil(a.low/a.step-1.0e-8)
+    for i in 0..=6u64 {
+        let value = (base+i.to_f64())*a.step
+        if value > a.high+a.step*1.0e-8 { break }
+        let py = y + std.f64.round(a.pixel(value, h)).to_i64()
+        if py < y+27 || py > y+h-27 { continue }
+        p.box(104, py, 1641, 1, if value == 0.0 { rgb(72, 84, 103) } else { grid_color() })
+        p.right(90, py-8, mud_core.format_f64(value, tick_precision(a.step)), muted_color())
+    }
+
+    let path = ""
+    let fill = ""
+    let connected = false
+    let prev_x = 0.0f64
+    let prev_y = 0.0
+    let prev_v = 0.0
+    let run_start = 0.0f64
+    // Break both outlines and fills at wraps and undefined phase.
+    for pass in 0..(if p.vector { 1u64 } else { 2u64 }) {
+        connected = false
+        for pt in v.points {
+            let val = reading(pt, row)
+            let valid = if row == 0 { val >= a.low-1.0e-8 && val <= a.high+1.0e-8 } else { pt.valid_phase() }
+            if !valid || (row == 1 && std.f64.abs(val-prev_v) > std.f64.PI) {
+                if p.vector && connected { fill.push("L${prev_x} ${y+h}H${run_start}Z") }
+                connected = false
+                if !valid { continue }
+            }
+            let x = 112.0 + 1632.0*v.scale.position(pt.hz)
+            let py = y.to_f64() + a.pixel(val, h)
+            if p.vector {
+                let cmd = if connected { "L" } else { "M" }
+                let vertex = "$cmd${mud_core.format_f64(x,2)} ${mud_core.format_f64(py,2)}"
+                path.push(vertex)
+                fill.push(vertex)
+                if !connected { run_start = x }
+            } else if connected {
+                if pass == 0 {
+                    for j in std.f64.ceil(prev_x).to_i64()..std.f64.ceil(x).to_i64() {
+                        let t = (j.to_f64()-prev_x)/(x-prev_x)
+                        let top = std.f64.ceil(prev_y+(py-prev_y)*t).to_i64()
+                        for k in top..(y+h) {
+                            let alpha = ((y+h-k).to_f64()*55.0/h.to_f64()+6.0).to_u8()
+                            p.canvas.blend_px(j, k, rgba(col.r,col.g,col.b,alpha))
+                        }
+                    }
+                } else { p.canvas.smooth_line(prev_x, prev_y, x, py, col) }
+            }
+            prev_x = x
+            prev_y = py
+            prev_v = val
+            connected = true
+        }
+    }
+    if p.vector {
+        if connected { fill.push("L${prev_x} ${y+h}H${run_start}Z") }
+        let ink = paint(col)
+        p.svg.push("<linearGradient id=\"fade$row\" gradientUnits=\"userSpaceOnUse\" x1=\"0\" y1=\"$y\" x2=\"0\" y2=\"${y+h}\"><stop stop-color=\"$ink\" stop-opacity=\"0.24\"/><stop offset=\"1\" stop-color=\"$ink\" stop-opacity=\"0.024\"/></linearGradient>\n")
+        p.svg.push("<path fill=\"url(#fade$row)\" d=\"$fill\"/><path fill=\"none\" stroke=\"$ink\" stroke-width=\"3\" stroke-linejoin=\"round\" d=\"$path\"/>\n")
+    }
+    for pt in probes {
+        if pt.hz < v.scale.min_hz || pt.hz > v.scale.max_hz || (row > 0 && !pt.valid_phase()) { continue }
+        let val = reading(pt,row)
+        if val < a.low-1.0e-8 || val > a.high+1.0e-8 { continue }
+        let x = 112 + std.f64.round(1632.0*v.scale.position(pt.hz)).to_i64()
+        let py = y + std.f64.round(a.pixel(val, h)).to_i64()
+        p.dot(x, py, 7, col)
+        p.dot(x, py, 4, bg_color())
+    }
+}
+
+pub fn save_response_plot(
+    rep: mud_lab.ResponseReport, v: ResponseView, view: str, window: ImpulseWindow, probes: [mud_lab.ResponsePoint], title: str, path: str,
+) needs { std.sys.Fs } fails { mud_core.MudError } {
+    let vector = path.ends_with(".svg")
+    let single = view != "all"
+    let height = if single { 1080i64 } else { 2356i64 }
+    let p = ResponsePlot {
+        vector,
+        canvas: if vector { Canvas.new(0, 0, bg_color()) } else { Canvas.new(1800, height.to_u64(), bg_color()) },
+        svg: r##"<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="HEIGHT" viewBox="0 0 1800 HEIGHT" font-family="Inter, sans-serif" font-size="22"><rect width="1800" height="HEIGHT" fill="#0f1219"/>"##.replace("HEIGHT", "$height"),
+    }
+    let side = if rep.channel == "stereo" { "Mono" } else if rep.channel == "right" { "Right" } else { "Left" }
+    p.label(34, 29, "Response", amber_color())
+    p.label(185, 29, fit_caption(title, 810), ink_color())
+    p.right(1766, 29, "$side     ${rep.rate} Hz     FFT ${rep.fft_size}     Impulse ${mud_core.format_f64(mud_core.db_from_linear(rep.amp),2)} dBFS", muted_color())
+    p.box(0, 75, 1800, 1, grid_color())
+    if !single || view == "impulse" { p.impulse(rep, window, single) }
+    for row in 0..3u64 {
+        let name = if row == 0 { "gain" } else if row == 1 { "phase" } else { "delay" }
+        if !single || view == name { p.panel(v, probes, row, single) }
+    }
+    p.box(0, height-60, 1800, 1, grid_color())
+    let ms = rep.latency_samples.to_f64()*1000.0/rep.rate.to_f64()
+    p.label(34, height-38, "Latency compensated     ${rep.latency_samples} samples   /   ${mud_core.format_f64(ms,3)} ms", muted_color())
+    let settings = if rep.settings.is_empty() { "Default parameters" } else { std.text.join(rep.settings, "     ") }
+    p.right(1766, height-38, fit_caption(settings, 1020), muted_color())
+    if vector {
+        p.svg.push("</svg>\n")
+        mud_core.write_text_file(path, p.svg)?
+    } else { mud_core.write_bytes(path, encode_png_rgba(1800, height.to_u32(), p.canvas.pixels))? }
+}

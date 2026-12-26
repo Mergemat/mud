@@ -1,0 +1,122 @@
+namespace mud_lab
+
+// A steeper taper keeps the display sidelobes of strong off-bin test
+// tones from masking weaker harmonics. The fit does not depend on FFT size.
+fn harmonic_window(n: u64) -> Vec<f64> {
+    let weights = mud_core.hann_window(n)
+    for i in 0..n {
+        let w = weights[i] * weights[i]
+        weights[i] = w * w
+    }
+    weights
+}
+
+pub fn harmonic_spectrum(a: mud_core.Audio, channel: str) -> SpectrumReport fails { mud_core.MudError } {
+    let size = 8192u64
+    while size > a.frames() && size > 2 { size /= 2 }
+    let plan = mud_core.FftPlan.new(size)?
+    windowed_spectrum(a, plan, harmonic_window(size), channel, [])
+}
+
+struct ToneFit {
+    dc: f64
+    sine: f64
+    cosine: f64
+}
+
+// Weighted least squares, including an intercept. Subtracting the weighted
+// means leaves a 2x2 system even for non-integer periods and arbitrary phase.
+fn fit_tone(xs: [f64], weights: [f64], sum_w: f64, omega: f64) -> ToneFit fails { mud_core.MudError } {
+    let sx = 0.0
+    let ss = 0.0
+    let sc = 0.0
+    let x_sin = 0.0
+    let x_cos = 0.0
+    let sin2 = 0.0
+    let cos2 = 0.0
+    let cross = 0.0
+    for i in 0..xs.len() {
+        let wave = std.f64.sin_cos(omega * i.to_f64())
+        let ws = weights[i] * wave.0
+        let wc = weights[i] * wave.1
+        sx += weights[i] * xs[i]
+        ss += ws
+        sc += wc
+        x_sin += ws * xs[i]
+        x_cos += wc * xs[i]
+        sin2 += ws * wave.0
+        cos2 += wc * wave.1
+        cross += ws * wave.1
+    }
+    sin2 -= ss * ss / sum_w
+    cos2 -= sc * sc / sum_w
+    cross -= ss * sc / sum_w
+    x_sin -= ss * sx / sum_w
+    x_cos -= sc * sx / sum_w
+    let det = sin2 * cos2 - cross * cross
+    if det <= 1.0e-12 * sum_w * sum_w {
+        fail mud_core.err("HARMONICS", "frequency too close to DC or Nyquist for this selection")
+    }
+    let sine = (x_sin * cos2 - x_cos * cross) / det
+    let cosine = (x_cos * sin2 - x_sin * cross) / det
+    ToneFit { dc: (sx - ss * sine - sc * cosine) / sum_w, sine, cosine }
+}
+
+pub fn analyze_harmonics(a: mud_core.Audio, freq_hz: f64, channel: str) -> HarmonicsReport fails { mud_core.MudError } {
+    let rate = a.rate.to_f64()
+    if !std.f64.is_finite(freq_hz) || freq_hz <= 0.0 || freq_hz >= rate * 0.5 {
+        fail mud_core.err("HARMONICS", "fundamental must be above DC and below Nyquist")
+    }
+    if channel != "left" && channel != "right" && channel != "stereo" {
+        fail mud_core.err("CHANNEL", "expected left, right or stereo")
+    }
+    if a.duration_seconds() * freq_hz < 12.0 {
+        fail mud_core.err_hint("HARMONICS", "selection contains fewer than 12 cycles", "select a longer steady tone")
+    }
+    let samples = pick_channel(a, channel)
+    let xs: Vec<f64> = Vec.with_capacity(samples.len())
+    let weights = harmonic_window(samples.len())
+    let sum_w = 0.0
+    for i in 0..samples.len() {
+        xs.push(samples[i].to_f64())
+        sum_w += weights[i]
+    }
+    let omega = std.f64.TAU * freq_hz / rate
+    let tone = fit_tone(xs, weights, sum_w, omega)?
+    let peak = std.f64.hypot(tone.sine, tone.cosine)
+    if !std.f64.is_finite(peak) || peak < 1.0e-12 {
+        fail mud_core.err_hint("HARMONICS", "no measurable fundamental at $freq_hz Hz", "check --freq and the selected channel")
+    }
+    // Measure the entire residual without an FFT notch that can retain
+    // leakage or hide nearby non-harmonic tones.
+    let signal = 0.0
+    let residual = 0.0
+    for i in 0..xs.len() {
+        let wave = std.f64.sin_cos(omega * i.to_f64())
+        let y = tone.sine * wave.0 + tone.cosine * wave.1
+        xs[i] -= y + tone.dc
+        signal += weights[i] * y * y
+        residual += weights[i] * xs[i] * xs[i]
+    }
+    let harm_power = 0.0
+    let partials: Vec<(u64, f64, f64)> = [(1u64, freq_hz, 0.0)]
+    for h in 2..=10u64 {
+        let hz = freq_hz * h.to_f64()
+        if hz >= rate * 0.5 { break }
+        let harmonic = fit_tone(xs, weights, sum_w, omega * h.to_f64())?
+        let ratio = std.f64.hypot(harmonic.sine, harmonic.cosine) / peak
+        harm_power += ratio * ratio
+        partials.push((h, hz, mud_core.db_from_linear(ratio)))
+    }
+    let thd = std.f64.sqrt(harm_power)
+    let thdn = std.f64.sqrt(residual / signal)
+    HarmonicsReport {
+        fundamental_hz: freq_hz,
+        fundamental_dbfs: mud_core.db_from_linear(peak),
+        thd_pct: thd * 100.0,
+        thd_db: mud_core.db_from_linear(thd),
+        thdn_pct: thdn * 100.0,
+        thdn_db: mud_core.db_from_linear(thdn),
+        partials: move partials,
+    }
+}

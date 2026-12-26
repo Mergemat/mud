@@ -1,7 +1,7 @@
 namespace mud_compiler
 
 // Single source of truth for MUD built-in DSP functions, objects, and diagnostic hints.
-// Shared by the compiler checker, `mud lang`, and `mud-lsp`.
+// Shared by the compiler checker, `mud guide lang`, and `mud lsp`.
 
 @derive(Copy, Eq, Hash)
 pub enum MathOp {
@@ -85,7 +85,7 @@ pub fn lookup_builtin(name: str) -> Option<BuiltinSpec> {
         "delay" => .Some(BuiltinSpec { name: "delay", sig: "state line = delay(1s)  ->  line.at(ms), line.push(x)", arity: 1, context: "state", summary: "circular delay line with linear interpolation" }),
         "phasor" => .Some(BuiltinSpec { name: "phasor", sig: "state osc = phasor()  ->  osc.step(freq: Hz)", arity: 0, context: "state", summary: "[0, 1) phase accumulator advancing at freq Hz" }),
         "model" => .Some(BuiltinSpec { name: "model", sig: "state net = model(\"weights.json\")  ->  net.run(x, ...)", arity: 1, context: "state", summary: "neural network (Linear/GRU/LSTM/activations) from JSON" }),
-        "impulse" => .Some(BuiltinSpec { name: "impulse", sig: "state ir = impulse(\"hall.wav\")  ->  ir.run(x)", arity: 1, context: "state", summary: "partitioned stereo convolution impulse response from WAV" }),
+        "impulse" => .Some(BuiltinSpec { name: "impulse", sig: "state ir = impulse(\"hall.wav\")  ->  ir.run(x)", arity: 1, context: "state", summary: "WAV convolution with a direct head and partitioned FFT tail. Adds zero latency." }),
         _ => .None,
     }
 }
@@ -129,8 +129,8 @@ priv fn closest_fn_hint(name: str, extra_names: [str]) -> str {
     }
     for e in extra_names { cands.push(e.clone()) }
     match mud_core.closest_match(name, cands, 2) {
-        .Some(near) => "did you mean `$near`? run `mud lang` for all built-in DSP functions",
-        .None => "run `mud lang` to list all built-in DSP functions, or declare `fn $name(...) { ... }`",
+        .Some(near) => "did you mean `$near`? run `mud guide lang list` for all built-in DSP functions",
+        .None => "run `mud guide lang list` to list all built-in DSP functions, or declare `fn $name(...) { ... }`",
     }
 }
 

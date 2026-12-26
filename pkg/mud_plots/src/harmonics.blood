@@ -1,0 +1,158 @@
+namespace mud_plots
+
+fn Canvas.right_text(mut c: Canvas, x: i64, y: i64, text: str, color: Color) {
+    c.draw_text(x - text_width(text), y, text, color)
+}
+
+// Use the strongest bin in each column when fitting a large spectrum to the
+// canvas. Linear interpolation in dB is only used for sub-bin display steps.
+fn trace_level(values: [f64], x: f64, step: f64) -> f64 {
+    let span = footprint(x - step*0.5, x + step*0.5, values.len())
+    let v = values[span.first]
+    if span.blend >= 0.0 { return v + span.blend * (values[span.last] - v) }
+    for i in (span.first+1)..=span.last { v = std.f64.max(v, values[i]) }
+    v
+}
+
+fn harmonic_grid(mut c: Canvas, s: PlotScale, x: i64, y: i64, w: i64, h: i64) {
+    c.fill_rect(x, y, w+1, h+1, rgb(4, 8, 14))
+    let dx = tick_step(s.max_hz - s.min_hz, 13.0)
+    let dy = tick_step(s.max_db - s.min_db, 9.0)
+    let base_x = std.f64.ceil(s.min_hz/dx)
+    let base_y = std.f64.ceil(s.min_db/dy)
+    let prev = -1i64
+    for i in 0..=14u64 {
+        let f = (base_x + i.to_f64()) * dx
+        if f > s.max_hz { break }
+        let tx = x + std.f64.round(w.to_f64() * (f-s.min_hz)/(s.max_hz-s.min_hz)).to_i64()
+        c.fill_rect(tx, y, 1, h, rgb(26, 32, 42))
+        let label = if dx >= 1000.0 { hz_label(f, 0) } else { mud_core.format_f64(f, tick_precision(dx)) }
+        let lx = tx - text_width(label)/2
+        if lx > prev + 10 {
+            c.draw_text(lx, y+h+21, label, muted_color())
+            prev = lx + text_width(label)
+        }
+    }
+    for i in 0..=10u64 {
+        let v = (base_y + i.to_f64()) * dy
+        if v > s.max_db { break }
+        let ty = y + std.f64.round(h.to_f64() * (s.max_db-v)/(s.max_db-s.min_db)).to_i64()
+        c.fill_rect(x-8, ty, w+9, 1, grid_color())
+        c.right_text(x-19, ty-8, mud_core.format_f64(v, tick_precision(dy)), muted_color())
+    }
+    c.draw_text(20, y-49, "dBFS", muted_color())
+    c.draw_text(26, y+h+21, "Hz", muted_color())
+}
+
+fn harmonic_trace(mut c: Canvas, spec: mud_lab.SpectrumReport, s: PlotScale, x: i64, y: i64, w: i64, h: i64) {
+    let bin_hz = spec.rate.to_f64()/spec.fft_size.to_f64()
+    let step = (s.max_hz-s.min_hz)/bin_hz/w.to_f64()
+    let first = s.min_hz/bin_hz
+    let ys: Vec<f64> = Vec.with_capacity(w.to_u64()+1)
+    for i in 0..=w {
+        let db = trace_level(spec.mag_db, first + i.to_f64()*step, step)
+        let t = std.f64.clamp((s.max_db-db)/(s.max_db-s.min_db), 0.0, 1.0)
+        let py = t*h.to_f64()
+        ys.push(py)
+        for j in std.f64.ceil(py).to_i64()..h {
+            let alpha = 30.0 + 115.0 * (1.0 - (j.to_f64()-py)/h.to_f64())
+            c.blend_px(x+i, y+j, rgba(17, 102, 188, alpha.to_u8()))
+        }
+    }
+    // Subpixel line coverage is especially important on near-vertical peaks.
+    // Draw after the fill so adjacent columns cannot paint over the trace.
+    for i in 1..ys.len() {
+        let a = ys[i-1]
+        let b = ys[i]
+        if a >= h.to_f64() && b >= h.to_f64() { continue }
+        let lo = std.f64.max(0.0, std.f64.floor(std.f64.min(a, b))-3.0).to_i64()
+        let hi = std.f64.min(h.to_f64(), std.f64.ceil(std.f64.max(a, b))+3.0).to_i64()
+        let slope = b-a
+        for row in lo..=hi {
+            let dy = row.to_f64()-a
+            for dx in -2i64..=3i64 {
+                let t = std.f64.clamp((dx.to_f64()+slope*dy)/(1.0+slope*slope), 0.0, 1.0)
+                let u = dx.to_f64()-t
+                let v = dy-slope*t
+                let distance = std.f64.sqrt(u*u+v*v)
+                let core = std.f64.clamp(1.45-distance, 0.0, 1.0)
+                let glow = std.f64.clamp(1.0-distance/3.0, 0.0, 1.0)
+                let alpha = (220.0*core + 35.0*glow).to_u8()
+                if alpha > 0 { c.blend_px(x+i.to_i64()-1+dx, y+row, rgba(74, 171, 255, alpha)) }
+            }
+        }
+    }
+}
+
+fn mark_partials(mut c: Canvas, rep: mud_lab.HarmonicsReport, s: PlotScale, x: i64, y: i64, w: i64, h: i64) {
+    let prev = -100i64
+    for p in rep.partials {
+        let level = rep.fundamental_dbfs + p.2
+        if p.1 < s.min_hz || p.1 > s.max_hz || level < s.min_db || level > s.max_db { continue }
+        let px = x + std.f64.round(w.to_f64()*(p.1-s.min_hz)/(s.max_hz-s.min_hz)).to_i64()
+        let py = y + std.f64.round(h.to_f64()*(s.max_db-level)/(s.max_db-s.min_db)).to_i64()
+        let color = if p.0 == 1 { rgb(255, 232, 149) } else { amber_color() }
+        for dy in -7i64..=7i64 {
+            for dx in -7i64..=7i64 {
+                let r = std.f64.sqrt((dx*dx+dy*dy).to_f64())
+                if r < 7.0 {
+                    c.blend_px(px+dx, py+dy, mix_color(rgb(4, 8, 14), color, 5.5-r))
+                }
+            }
+        }
+        let label = "H${p.0}"
+        if px - prev > 52 && px > x+21 && px < x+w-21 {
+            c.draw_text(px-text_width(label)/2, py-39, label, color)
+            prev = px
+        }
+    }
+}
+
+fn harmonic_readout(mut c: Canvas, rep: mud_lab.HarmonicsReport, x: i64, top: i64) {
+    c.draw_text(x, top, "Order", muted_color())
+    c.right_text(x+192, top, "Hz", muted_color())
+    c.right_text(x+326, top, "dBc", muted_color())
+    c.fill_rect(x, top+37, 326, 1, grid_color())
+    for p in rep.partials {
+        let y = top + 59 + (p.0.to_i64()-1)*62
+        let digits = if p.1 % 1.0 == 0.0 { 0u64 } else { 2u64 }
+        c.draw_text(x, y, "H${p.0}", if p.0 == 1 { rgb(255, 232, 149) } else { amber_color() })
+        c.right_text(x+192, y, mud_core.format_f64(p.1, digits), muted_color())
+        let value = if p.2 <= -300.0 { "< -300" } else { mud_core.format_f64(p.2, 2) }
+        c.right_text(x+326, y, value, ink_color())
+        c.fill_rect(x, y+39, 326, 1, grid_color())
+    }
+}
+
+pub fn distortion_value(percent: f64, db: f64) -> str {
+    let value = if percent > 0.0 && percent < 0.001 { "<0.001" } else { mud_core.format_f64(percent, 3) }
+    "$value%  (${mud_core.format_f64(db, 2)} dB)"
+}
+
+pub fn render_harmonics_png(
+    rep: mud_lab.HarmonicsReport, spec: mud_lab.SpectrumReport, scale: PlotScale, title: str, meta: str,
+) -> Vec<u8> {
+    let c = Canvas.new(1830, 934, bg_color())
+    c.draw_text(32, 28, "Harmonics", amber_color())
+    c.label_until(198, 28, title, ink_color(), 960)
+    c.right_text(1796, 28, "$meta     FFT ${spec.fft_size}", muted_color())
+    c.fill_rect(0, 73, 1830, 1, grid_color())
+
+    let x = 102i64
+    let y = 156i64
+    let w = 1300i64
+    let h = 632i64
+    harmonic_grid(mut c, scale, x, y, w, h)
+    harmonic_trace(mut c, spec, scale, x, y, w, h)
+    mark_partials(mut c, rep, scale, x, y, w, h)
+    c.fill_rect(1436, 100, 1, 722, grid_color())
+    harmonic_readout(mut c, rep, 1470, 108)
+    c.fill_rect(0, 856, 1830, 1, grid_color())
+    c.draw_text(32, 886, "Fundamental", muted_color())
+    c.draw_text(194, 886, "${mud_core.format_f64(rep.fundamental_hz, 2)} Hz     ${mud_core.format_f64(rep.fundamental_dbfs, 2)} dBFS", ink_color())
+    c.draw_text(690, 886, "THD", muted_color())
+    c.draw_text(762, 886, distortion_value(rep.thd_pct, rep.thd_db), ink_color())
+    c.draw_text(1270, 886, "THD+N", muted_color())
+    c.draw_text(1378, 886, distortion_value(rep.thdn_pct, rep.thdn_db), ink_color())
+    encode_png_rgba(c.width.to_u32(), c.height.to_u32(), c.pixels)
+}

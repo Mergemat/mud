@@ -1,6 +1,6 @@
 namespace mud_core
 
-pub const VERSION: str = "0.0.1"
+pub const VERSION: str = "0.0.2"
 
 pub fn resolve_asset(base_file: str, rel: str) -> str {
     let flavor = std.path.host_flavor()

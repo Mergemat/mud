@@ -1,4 +1,3 @@
-// Editor API: mud search --docs api. Use mud ui Name.mud --out MUD.d.ts for project types.
 // For playback controls and WAV export see mud search --docs web player transport.
 // The document and the native interface speak actual units, never normalized values.
 ((schema) => {

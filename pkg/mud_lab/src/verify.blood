@@ -37,7 +37,7 @@ pub fn run_builtin_invariants(
         detail: "faults=${r1.faults + r2.faults}, max_diff=$max_diff",
     })
 
-    // 2. Block-boundary invariance (block 31 vs block 256)
+    // 2. Block-boundary invariance (block 31 vs block 128)
     let rb = mud_runtime.render_with_engine(c, eng, sig, .None, mud_runtime.RenderOptions { block: 31 })?
     let bdiff = 0.0f32
     for i in 0..r1.audio.frames() {
@@ -100,6 +100,32 @@ fn read_f64_pair(cur: std.json.Cursor) -> Option<(f64, f64)> {
     .Some((lo, hi))
 }
 
+fn read_suite(path: str) -> str needs { std.sys.Fs } fails { mud_core.MudError } {
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => fail mud_core.err("IO", "failed to read test suite '$path'"),
+        std.Malformed { .. } => fail mud_core.err("IO", "invalid UTF-8 in '$path'"),
+    }
+}
+
+// Keep the accepted keys in one place for both the runner and lint.
+enum TestMetric { Rms, RmsDbfs, Peak, PeakDbfs, Lufs, TruePeak, Correlation, Clipped, Latency, Faults }
+
+fn test_metric(key: str) -> Option<TestMetric> {
+    match key {
+        "rms" => .Some(.Rms),
+        "rms_dbfs" => .Some(.RmsDbfs),
+        "peak" => .Some(.Peak),
+        "peak_dbfs" => .Some(.PeakDbfs),
+        "lufs" => .Some(.Lufs),
+        "true_peak_dbtp" => .Some(.TruePeak),
+        "correlation" => .Some(.Correlation),
+        "clipped_samples" => .Some(.Clipped),
+        "latency_samples" => .Some(.Latency),
+        "faults" => .Some(.Faults),
+        _ => .None,
+    }
+}
+
 fn check_expect_block(
     exp_cur: std.json.Cursor,
     m: mud_core.LoudnessMetrics,
@@ -112,18 +138,21 @@ fn check_expect_block(
         let nf = c.next_field() ?? .None
         let .Some(field) = nf else { break }
         let .Some(pair) = read_f64_pair(field.value) else { continue }
-        let lo = pair.0
-        let hi = pair.1
-        if field.key_eq("rms") { check_range("rms", m.rms, lo, hi, mut errs) }
-        else if field.key_eq("rms_dbfs") { check_range("rms_dbfs", m.rms_dbfs, lo, hi, mut errs) }
-        else if field.key_eq("peak") { check_range("peak", m.peak, lo, hi, mut errs) }
-        else if field.key_eq("peak_dbfs") { check_range("peak_dbfs", m.peak_dbfs, lo, hi, mut errs) }
-        else if field.key_eq("lufs") { check_range("lufs", m.lufs, lo, hi, mut errs) }
-        else if field.key_eq("true_peak_dbtp") { check_range("true_peak_dbtp", m.true_peak_dbtp, lo, hi, mut errs) }
-        else if field.key_eq("correlation") { check_range("correlation", m.correlation, lo, hi, mut errs) }
-        else if field.key_eq("clipped_samples") { check_range("clipped_samples", m.clipped_samples.to_f64(), lo, hi, mut errs) }
-        else if field.key_eq("latency_samples") { check_range("latency_samples", lat.to_f64(), lo, hi, mut errs) }
-        else if field.key_eq("faults") { check_range("faults", faults.to_f64(), lo, hi, mut errs) }
+        let key = field.key_str() ?? continue
+        let .Some(metric) = test_metric(key) else { continue }
+        let got = match metric {
+            .Rms => m.rms,
+            .RmsDbfs => m.rms_dbfs,
+            .Peak => m.peak,
+            .PeakDbfs => m.peak_dbfs,
+            .Lufs => m.lufs,
+            .TruePeak => m.true_peak_dbtp,
+            .Correlation => m.correlation,
+            .Clipped => m.clipped_samples.to_f64(),
+            .Latency => lat.to_f64(),
+            .Faults => faults.to_f64(),
+        }
+        check_range(key, got, pair.0, pair.1, mut errs)
     }
 }
 
@@ -182,10 +211,7 @@ pub fn run_test_suite(
     }
 
     if suite_path is .Some(spath) {
-        let text = try { std.sys.Fs.read_text(spath)? } catch {
-            std.sys.IoError { .. } => fail mud_core.err("IO", "failed to read test suite '$spath'"),
-            std.Malformed { .. } => fail mud_core.err("IO", "invalid UTF-8 in '$spath'"),
-        }
+        let text = read_suite(spath)?
         let root = std.json.Cursor.new(text)
         loop {
             let nx = root.next_elem() ?? .None

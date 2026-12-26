@@ -1,0 +1,180 @@
+namespace mud_compiler
+
+@derive(std.Json)
+pub struct LintFinding {
+    pub rule: str
+    pub severity: str = "warning"
+    pub file: str
+    pub line: u64
+    pub column: u64
+    pub message: str
+    pub suggestion: str
+}
+
+// Helpers expand inline. Record resolved indices before their names disappear.
+// Owner 0 is process, other owners are named spectral stage indices plus one.
+// Those stages are lowered eagerly, even when process never calls them.
+struct LintUsage {
+    enabled: bool
+    owner: u64
+    params: Vec<(u64, u64)>
+    calls: Vec<(u64, u64)>
+    delays: Vec<NameSpan>
+    locals: Vec<LintLocal>
+    pending: Vec<(u64, LintFinding)>
+}
+
+struct LintLocal {
+    name: NameSpan
+    depth: u64
+    read: bool
+}
+
+fn LintUsage.read_local(mut usage: LintUsage, id: str, depth: u64) {
+    let i = usage.locals.len()
+    while i > 0 {
+        i -= 1
+        if usage.locals[i].depth != depth { break }
+        if usage.locals[i].name.text == id {
+            usage.locals[i].read = true
+            break
+        }
+    }
+}
+
+fn LintUsage.end_scope(mut usage: LintUsage, start: u64) {
+    while usage.locals.len() > start {
+        let v = usage.locals.pop() ?? break
+        if v.read || v.name.text.starts_with("_") { continue }
+        usage.pending.push((usage.owner, lint_at(v.name, "unused_local",
+            "local '${v.name.text}' is never read", "use the value or prefix the name with _ to discard it")))
+    }
+}
+
+// Inspect the expanded statement, including any inlined helper. A discarded
+// value can still advance an oscillator, write state, emit MIDI or feed a tap.
+fn pure_statement(insts: [IrInst], start: u64) -> bool {
+    for i in start..insts.len() {
+        let .Def { op, .. } = insts[i] else { return false }
+        match op {
+            .Copy(_) | .Unary { .. } | .Binary { .. } | .Math { .. } | .ReadBuf { .. }
+            | .MidiNote { .. } | .MidiCc { .. } | .BinMag { .. } => (),
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn LintUsage.discarded(mut usage: LintUsage, st: Stmt, expr: Expr) {
+    let what = match expr.kind {
+        .Call { callee, .. } => "result of '$callee'",
+        .Method { name, .. } => "result of '.$name'",
+        _ => "expression result",
+    }
+    usage.pending.push((usage.owner, LintFinding {
+        rule: "unused_pure_result", file: st.file.clone(), line: st.span.line, column: st.span.column,
+        message: "$what is discarded", suggestion: "use the result in the signal path or remove the expression",
+    }))
+}
+
+fn lint_at(name: NameSpan, rule: str, message: str, suggestion: str) -> LintFinding {
+    LintFinding {
+        rule: rule.clone(), file: name.file.clone(), line: name.span.line,
+        column: name.span.column, message: message.clone(), suggestion: suggestion.clone(),
+    }
+}
+
+fn collect_io(insts: [IrInst], mut owners: Set<u64>, mut reads: Set<u64>, mut writes: Set<u64>) {
+    for inst in insts {
+        match inst {
+            .Def { op, .. } => match op {
+                .StageCall { stage_idx, .. } => { let _ = owners.insert(stage_idx + 1) },
+                .ReadBuf { buf_idx, .. } => { let _ = reads.insert(buf_idx) },
+                _ => (),
+            },
+            .WriteBuf { buf_idx, .. } => { let _ = writes.insert(buf_idx) },
+            _ => (),
+        }
+    }
+}
+
+fn lint_ast(ast: PluginAst, allow_fs: bool) -> Vec<LintFinding> needs { std.sys.Fs } fails { mud_core.MudError } {
+    let (prog, usage) = lower_impl(ast, allow_fs, true)?
+    let owners: Set<u64> = Set.new()
+    let _ = owners.insert(0)
+    let params: Set<u64> = Set.new()
+    let helpers: Set<u64> = Set.new()
+    let stages: Set<str> = Set.new()
+    let reads: Set<u64> = Set.new()
+    let writes: Set<u64> = Set.new()
+    collect_io(prog.insts, mut owners, mut reads, mut writes)
+    if prog.is_top_spectral { let _ = owners.insert(prog.top_stage_idx + 1) }
+    for i in 0..prog.stages.len() {
+        if !owners.contains(i + 1) { continue }
+        let s = prog.stages[i]
+        collect_io(s.insts, mut owners, mut reads, mut writes)
+        let _ = stages.insert(s.name.clone())
+        for slot in [s.fft_param, s.fft_offline_param, s.overlap_param, s.overlap_offline_param] {
+            if slot is .Some(idx) { let _ = params.insert(idx) }
+        }
+    }
+    for slot in [prog.oversample_param, prog.oversample_offline_param] {
+        if slot is .Some(idx) { let _ = params.insert(idx) }
+    }
+    for (owner, idx) in usage.params {
+        if owners.contains(owner) { let _ = params.insert(idx) }
+    }
+    for (owner, idx) in usage.calls {
+        if owners.contains(owner) { let _ = helpers.insert(idx) }
+    }
+
+    let findings: Vec<LintFinding> = []
+    for i in 0..prog.params.len() {
+        if params.contains(i) { continue }
+        let p = prog.params[i]
+        findings.push(LintFinding {
+            rule: "unused_param", file: p.file.clone(), line: p.line, column: p.column,
+            message: "parameter '${p.id}' is never read by the DSP",
+            suggestion: "use '${p.id}' in the signal path or remove the control",
+        })
+    }
+    for i in 0..ast.functions.len() {
+        let name = ast.functions[i].name
+        // A shared library can export helpers for other plugins.
+        if name.file != ast.entry_file || name.text == "process" || helpers.contains(i) || stages.contains(name.text) { continue }
+        findings.push(lint_at(name, "unused_fn", "function '${name.text}' is unreachable from process",
+            "call '${name.text}' from the signal path or remove it"))
+    }
+    // Each inline expansion gets its own buffer. Report each declaration once.
+    let seen: Set<str> = Set.new()
+    for i in 0..usage.delays.len() {
+        let read = reads.contains(i)
+        let write = writes.contains(i)
+        if read && write { continue }
+        let name = usage.delays[i]
+        if !seen.insert("${name.file}:${name.span.start}") { continue }
+        let id = name.text
+        if read {
+            findings.push(lint_at(name, "unwritten_delay", "delay '$id' always reads silence because nothing writes to it",
+                "call $id.push(x) each sample to feed the delay"))
+        } else if write {
+            findings.push(lint_at(name, "unread_delay", "delay '$id' is written but never read",
+                "read from $id.at(time) or remove the delay"))
+        } else {
+            findings.push(lint_at(name, "unused_delay", "delay '$id' is never used",
+                "remove the unused buffer or connect it to the signal path"))
+        }
+    }
+    let reported: Set<str> = Set.new()
+    for (owner, f) in usage.pending {
+        if owners.contains(owner) && reported.insert("${f.file}:${f.line}:${f.column}:${f.rule}") {
+            findings.push(f.clone())
+        }
+    }
+    findings.sort_by_key { f => (f.file.clone(), f.line, f.column) }
+    move findings
+}
+
+pub fn lint_file(path: str) -> Vec<LintFinding> needs { std.sys.Fs } fails { mud_core.MudError } {
+    lint_ast(parse_plugin_file(path)?, true)?
+}

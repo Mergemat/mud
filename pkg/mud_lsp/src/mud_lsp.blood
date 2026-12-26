@@ -1,6 +1,6 @@
 namespace mud_lsp
 
-// Compact LSP (Content-Length framed) and newline JSON-RPC 2.0 server for MUD.
+// MUD language server with Content-Length framing.
 
 pub fn frame_message(body: str) -> str {
     "Content-Length: ${body.len()}\r\n\r\n$body"
@@ -135,38 +135,5 @@ pub fn run_lsp_stdio() needs { std.sys.Fs, std.sys.Stdio } {
             }
         }
         if got == 0u64 { break }
-    }
-}
-
-pub fn handle_rpc_line(line: str) -> str needs { std.sys.Fs } {
-    let cur = std.json.Cursor.new(line)
-    let method = cur.str_or("method", "") ?? ""
-    let id_raw = if (cur.opt_field("id") ?? .None) is .Some(ic) {
-        std.text.from_utf8_lossy(ic.raw() ?? [])
-    } else {
-        "null"
-    }
-    if method == "check" || method == "explain" {
-        let file = if (cur.opt_field("params") ?? .None) is .Some(pc) { pc.str_or("file", "") ?? "" } else { "" }
-        let res = try {
-            let c = mud_compiler.compile_file(file)?
-            "{\"jsonrpc\":\"2.0\",\"id\":$id_raw,\"result\":${mud_compiler.explain_json(c)}}"
-        } catch {
-            e => "{\"jsonrpc\":\"2.0\",\"id\":$id_raw,\"error\":{\"code\":-32000,\"message\":${mud_core.json_escape(e.format())}}}"
-        }
-        return res
-    }
-    "{\"jsonrpc\":\"2.0\",\"id\":$id_raw,\"error\":{\"code\":-32601,\"message\":\"unknown method\"}}"
-}
-
-pub fn run_serve_stdio() needs { std.sys.Fs, std.sys.Stdio } {
-    let buf = std.bytes.Bytes.new()
-    while (std.sys.Stdio.read_in(mut buf) ?? 0u64) > 0u64 {}
-    let text = std.text.from_utf8_lossy(buf.view_of())
-    for line in text.lines() {
-        let t = line.trim()
-        if t.is_empty() { continue }
-        let rep = handle_rpc_line(t)
-        std.sys.Stdio.write_out("$rep\n") ?? ()
     }
 }

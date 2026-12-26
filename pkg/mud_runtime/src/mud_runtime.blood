@@ -92,6 +92,41 @@ fn prune_products(dir: str, juce: bool, limit: u64) needs { std.sys.Fs } {
     for i in 0..(files.len() - limit * 3 / 4) { std.sys.Fs.remove(files[i].1) ?? () }
 }
 
+// The bundled compiler must never follow a host workspace pin or inherit a
+// developer's database. Preserve the toolchain environment (PATH, SDKROOT, etc.).
+fn compiler_command(cache: str) -> std.sys.Command needs { std.sys.Env, std.sys.Fs } {
+    let cmd = std.sys.command(find_blood_bin())
+    let env: Vec<str> = []
+    for pair in std.sys.Env.vars() {
+        match std.text.ascii_lower_str(pair.0) {
+            "blood_db" | "blood_toolchain" | "blood_offline" => continue,
+            "blood_cache_dir" => if !cache.is_empty() { continue },
+            _ => (),
+        }
+        env.push("${pair.0}=${pair.1}")
+    }
+    env.push("BLOOD_TOOLCHAIN=local")
+    env.push("BLOOD_OFFLINE=1")
+    if !cache.is_empty() { env.push("BLOOD_CACHE_DIR=$cache") }
+    cmd.env = .Some(move env)
+    cmd
+}
+
+pub fn kernel_cache_key(hash: str, kind: str, opt: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
+    let cmd = compiler_command("")
+    std.sys.arg(mut cmd, "--version")
+    let result = try { std.sys.run_bytes(cmd, 16384)? } catch {
+        std.sys.IoError { .. } => fail mud_core.err("BUILD", "cannot identify compiler '${cmd.program}'")
+    }
+    if !(result.status is .Code(0)) {
+        fail mud_core.err("BUILD", "cannot identify compiler '${cmd.program}'")
+    }
+    let version = std.text.from_utf8_lossy(result.stdout)
+    let arch = if std.os.host_cpu() is .Aarch64 { "arm64" } else { "x64" }
+    let os = match std.os.target() { .Windows => "win", .MacOs => "mac", _ => "linux" }
+    mud_core.blake3_hex("$hash:$os:$arch:$kind:$opt:${cmd.program}:$version")
+}
+
 pub fn build_kernel_artifact(
     c: mud_compiler.Compiled,
     emit_kind: str,
@@ -103,11 +138,16 @@ pub fn build_kernel_artifact(
     mud_core.ensure_parent_dir(out_path)?
     prune_products(std.path.join(cdir, "bin"), false, 256)
     let seed = std.sys.Fs.temp_seed("kernel")
-    let work_dir = std.os.temp_name(cdir, "kernel", seed.0, seed.1)
-    try { std.sys.Fs.create_dir(work_dir)? } catch {
-        std.sys.IoError { .. } => fail mud_core.err("CACHE", "cannot create kernel workspace '$work_dir'")
+    let scratch = std.os.temp_name(cdir, "kernel", seed.0, seed.1)
+    try { std.sys.Fs.create_dir(scratch)? } catch {
+        std.sys.IoError { .. } => fail mud_core.err("CACHE", "cannot create kernel workspace '$scratch'")
     }
-    defer { std.sys.Fs.remove_tree(work_dir) ?? () }
+    defer { std.sys.Fs.remove_tree(scratch) ?? () }
+    // Blood 0.0.23 requires its workspace store outside the source tree.
+    let root = try { std.sys.Fs.resolve(scratch)? } catch {
+        std.sys.IoError { .. } => fail mud_core.err("CACHE", "cannot resolve '$scratch'")
+    }
+    let work_dir = std.path.join(root, "project")
     let kern_path = std.path.join(work_dir, "src/kernel.blood")
     mud_core.ensure_parent_dir(kern_path)?
     mud_core.write_text_file(std.path.join(work_dir, "package.blood"), kernel_pkg_manifest())?
@@ -116,8 +156,7 @@ pub fn build_kernel_artifact(
     let filename = if dll { "artifact.dll" } else { "artifact" }
     let staged = std.path.join(work_dir, filename)
 
-    let blood_bin = find_blood_bin()
-    let cmd = std.sys.command(blood_bin)
+    let cmd = compiler_command(std.path.join(root, "cache"))
     std.sys.in_dir(mut cmd, work_dir)
     std.sys.arg(mut cmd, "build")
     std.sys.arg(mut cmd, "mud_kernel")
@@ -129,7 +168,7 @@ pub fn build_kernel_artifact(
     std.sys.arg(mut cmd, filename)
 
     let res = try { std.sys.run_bytes(cmd, 1024 * 1024)? } catch {
-        std.sys.IoError { .. } => fail mud_core.err("BUILD", "failed to launch '$blood_bin' to compile DSP kernel")
+        std.sys.IoError { .. } => fail mud_core.err("BUILD", "failed to launch '${cmd.program}' to compile DSP kernel")
     }
     let ok = match res.status {
         .Code(code) => code == 0u8,
@@ -161,7 +200,8 @@ pub fn load_engine(c: mud_compiler.Compiled) -> LoadedEngine needs { std.sys.Env
         .MacOs => "dylib",
         _ => "so",
     }
-    let lib_path = std.path.join(lib_dir, "libmud_${c.kernel_hash[0..24]}.$suffix")
+    let key = kernel_cache_key(c.kernel_hash, "cdylib", "3")?
+    let lib_path = std.path.join(lib_dir, "libmud_${key[0..24]}.$suffix")
     let cached = std.sys.Fs.exists(lib_path) ?? false
     let compile_ms = 0.0
     if !cached {
@@ -196,6 +236,10 @@ pub fn unload_engine(eng: LoadedEngine) needs { DlKernel } {
 // --- Parameter & Automation Event Parsing ---
 
 pub fn parse_param_value(p: mud_compiler.Param, raw: str) -> f32 fails { mud_core.MudError } {
+    if p.ty == .Bool {
+        if raw == "true" { return 1.0f32 }
+        if raw == "false" { return 0.0f32 }
+    }
     for ch in p.choices {
         if ch.label == raw { return ch.value }
     }
@@ -341,7 +385,16 @@ pub struct RenderOptions {
     pub offline: bool = false
 }
 
+@derive(Copy, std.Json)
+pub struct MidiEvent {
+    pub frame: u64
+    pub status: u64
+    pub number: u64
+    pub value: u64
+}
+
 pub struct RenderResult {
+    pub midi_events: Vec<MidiEvent>
     pub audio: mud_core.Audio
     pub latency_samples: u64
     pub faults: u64
@@ -361,6 +414,8 @@ pub fn render_with_engine(
     let block = if opts.block < 1 { 128u64 } else { opts.block }
     let params = apply_settings(c, opts.set)?
     let events = parse_events(c, opts.at, input.rate)?
+    let midi_events: Vec<MidiEvent> = []
+    let queue = mud_compiler.midi_output_offset(c.params.len(), c.observations.len())
 
     let tap_idx: i32 = -1i32
     if opts.tap is .Some(tname) {
@@ -447,6 +502,15 @@ pub fn render_with_engine(
         let end_tap = if tap_idx >= 0i32 { end } else { 0u64 }
         faults += DlKernel.process(eng.handle, mut state, mut out_l[pos..end], mut out_r[pos..end],
             params, mut tap_l[start_tap..end_tap], mut tap_r[start_tap..end_tap], tap_idx, blk_sl, blk_sr)
+        if c.midi_output {
+            for j in 0..state[queue].to_u64() {
+                let entry = queue + 1 + 2 * j
+                let frame = pos + state[entry].to_u64()
+                if frame >= orig_frames { continue }
+                let msg = state[entry + 1].to_u64()
+                midi_events.push(MidiEvent { frame, status: msg >> 16, number: (msg >> 8) & 127u64, value: msg & 127u64 })
+            }
+        }
         pos = end
     }
 
@@ -464,6 +528,7 @@ pub fn render_with_engine(
 
     RenderResult {
         audio: move aligned,
+        midi_events: move midi_events,
         latency_samples: lat,
         faults,
         process_ms,

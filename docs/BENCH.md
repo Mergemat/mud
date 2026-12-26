@@ -8,7 +8,7 @@ MUD benchmarks compiled native DSP kernels (`--opt 3`, zero heap allocation) dir
 # Tight DAW buffer (48 kHz / 64 frames -> 1333.3 us callback budget)
 ./mud bench skills/mud/examples/compressor.mud --rate 48000 --block 64 --iterations 5000
 
-# Measure parameter-smoothing / quality-switching cost
+# Exercise parameter changes every block
 ./mud bench skills/mud/examples/saturator.mud --rate 48000 --block 64 --automate
 
 # Full 16-cell matrix (44.1 / 48 / 96 / 192 kHz x 16 / 32 / 64 / 128 frames) as JSON
@@ -32,11 +32,11 @@ Read `p99_us`, `max_us`, `deadline_misses` and `faults` alongside the mean. The 
 | Pass | What it eliminates |
 |---|---|
 | Compile-time constant folding | Pure constant expressions (`gain(-9dB)`, `tau * 14Hz`) fold to `f64` literals before codegen |
-| Fast `gain(dB)` | Lowers to `exp(x * 0.11512925464970229)` (`ln(10)/20`), ~4× faster than `pow(10, x/20)` |
-| Block-invariant hoisting | Expressions of `ctx.rate`, tempo, and `{ smooth: 0ms }` params run once per callback block |
-| Frame-invariant hoisting | Expressions of smoothed params run once per host frame (outside stereo & oversample loops) |
-| Single-pass explicit stereo | `fn process(l, r)` compiles to one straight-line stereo body (no channel loop; linked detectors run once) |
-| Hop-invariant hoisting | `@spectral` expressions independent of `bin`/`state` run once per hop |
+| `gain(dB)` | Converts dB to amplitude using `exp(x * ln(10) / 20)` |
+| Block-invariant hoisting | Eligible pure expressions of rate and tempo can run once per callback block |
+| Frame-invariant hoisting | Eligible parameter expressions can run once per host frame, including controls with `smooth: 0ms` |
+| Single-pass explicit stereo | `fn process(l, r)` compiles to one straight-line stereo body with shared detector work once per inner sample |
+| Hop-invariant hoisting | Eligible spectral expressions independent of bin, channel and mutable state can run once per hop |
 | Precomputed STFT tables | COLA sqrt-Hann analysis/synthesis windows and radix-2 FFT twiddles compute once in `reset()` |
 | Packed stereo FFT | A forward and inverse transform cover both channels. Identical real masks apply directly to each mirrored pair of complex bins. |
 | Fixed-window scheduling | At 1×, large fixed windows move part of the transform to either side of the hop boundary without adding latency. |

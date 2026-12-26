@@ -1,12 +1,12 @@
 namespace mud_plots
 
-fn bg_color() -> Color { rgb(12u8, 20u8, 31u8) }
-fn grid_color() -> Color { rgb(42u8, 55u8, 73u8) }
+fn bg_color() -> Color { rgb(15u8, 18u8, 25u8) }
+fn grid_color() -> Color { rgb(45u8, 52u8, 66u8) }
 fn ink_color() -> Color { rgb(228u8, 236u8, 245u8) }
-fn muted_color() -> Color { rgb(165u8, 181u8, 199u8) }
-fn amber_color() -> Color { rgb(255u8, 208u8, 112u8) }
-fn cyan_color() -> Color { rgb(102u8, 217u8, 247u8) }
-fn orange_color() -> Color { rgb(255u8, 147u8, 121u8) }
+fn muted_color() -> Color { rgb(155u8, 168u8, 188u8) }
+fn amber_color() -> Color { rgb(255u8, 171u8, 56u8) }
+fn cyan_color() -> Color { rgb(94u8, 181u8, 248u8) }
+fn orange_color() -> Color { rgb(250u8, 119u8, 54u8) }
 
 fn svg_escape(s: str) -> str {
     s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -21,15 +21,15 @@ pub fn render_spectrum_png(spec: mud_lab.SpectrumReport, title: str) -> Vec<u8> 
     let pw: i64 = 1060
     let ph: i64 = 380
 
-    c.draw_text(left, 20, title, 2, ink_color())
-    c.draw_text(left + 640, 22, "PEAK ${mud_core.format_f64(spec.peak_hz, 1)}HZ  ${mud_core.format_f64(spec.peak_dbfs, 1)}DBFS", 2, amber_color())
+    c.draw_text(left, 20, title, ink_color())
+    c.draw_text(left + 640, 22, "PEAK ${mud_core.format_f64(spec.peak_hz, 1)}HZ  ${mud_core.format_f64(spec.peak_dbfs, 1)}DBFS", amber_color())
 
     // Grid lines (-120..0 dB)
     for step in 0..=6i64 {
         let db = -120.0 + step.to_f64() * 20.0
         let y = top + ph - ((step * ph) / 6)
         c.draw_line(left, y, left + pw, y, grid_color(), 1)
-        c.draw_text(14, y - 6, "${mud_core.format_f64(db, 0)}", 2, muted_color())
+        c.draw_text(14, y - 6, "${mud_core.format_f64(db, 0)}", muted_color())
     }
     // Log-frequency vertical ticks (20 Hz .. 20 kHz)
     let log_min = std.f64.log10(20.0)
@@ -40,7 +40,7 @@ pub fn render_spectrum_png(spec: mud_lab.SpectrumReport, title: str) -> Vec<u8> 
         let t = (std.f64.log10(ticks[i]) - log_min) / (log_max - log_min)
         let x = left + std.f64.round(t * pw.to_f64()).to_i64()
         c.draw_line(x, top, x, top + ph, grid_color(), 1)
-        c.draw_text(x - 14, top + ph + 16, tlabels[i], 2, muted_color())
+        c.draw_text(x - 14, top + ph + 16, tlabels[i], muted_color())
     }
 
     // Plot curve
@@ -87,41 +87,6 @@ pub fn render_spectrum_svg(spec: mud_lab.SpectrumReport, title: str) -> str {
     std.bytes.Bytes.into_str(move out) ?? ""
 }
 
-pub fn render_spectrogram_png(sg: mud_lab.SpectrogramReport, title: str) -> Vec<u8> {
-    let w: u64 = 1200
-    let h: u64 = 560
-    let c = Canvas.new(w, h, bg_color())
-    let left: i64 = 90
-    let top: i64 = 60
-    let pw: i64 = 1040
-    let ph: i64 = 430
-
-    c.draw_text(left, 20, title, 2, ink_color())
-    if sg.rows > 0 && sg.bins > 1 {
-        let log_min = std.f64.log10(20.0)
-        let log_max = std.f64.log10(std.f64.min(20000.0, sg.rate.to_f64() * 0.5))
-        let bin_hz = sg.rate.to_f64() / sg.fft_size.to_f64()
-        for py in 0..ph {
-            let fy = 1.0 - (py.to_f64() / ph.to_f64())
-            let freq = std.f64.pow(10.0, log_min + fy * (log_max - log_min))
-            let b = std.f64.round(freq / bin_hz).to_u64()
-            let bc = if b >= sg.bins { sg.bins - 1 } else { b }
-            for px in 0..pw {
-                let r = (px.to_u64() * sg.rows) / pw.to_u64()
-                let rc = if r >= sg.rows { sg.rows - 1 } else { r }
-                let db = sg.db_grid[rc * sg.bins + bc].to_f64()
-                let t = (db + 110.0) / 110.0
-                c.blend_px(left + px, top + py, inferno_color(t))
-            }
-        }
-    }
-    // Axis labels
-    c.draw_text(14, top, "20K", 2, muted_color())
-    c.draw_text(14, top + ph / 2, "600", 2, muted_color())
-    c.draw_text(14, top + ph - 14, "20HZ", 2, muted_color())
-    encode_png_rgba(w.to_u32(), h.to_u32(), c.pixels)
-}
-
 pub fn render_decay_png(dec: mud_lab.DecayReport, title: str) -> Vec<u8> {
     let w: u64 = 1200
     let h: u64 = 480
@@ -131,13 +96,13 @@ pub fn render_decay_png(dec: mud_lab.DecayReport, title: str) -> Vec<u8> {
     let pw: i64 = 1050
     let ph: i64 = 350
 
-    c.draw_text(left, 20, title, 2, ink_color())
-    c.draw_text(left + 700, 20, "RT60 ${mud_core.format_f64(dec.rt60_seconds, 3)}S", 2, cyan_color())
+    c.draw_text(left, 20, title, ink_color())
+    c.draw_text(left + 700, 20, "RT60 ${mud_core.format_f64(dec.rt60_seconds, 3)}S", cyan_color())
     for step in 0..=4i64 {
         let db = -80.0 + step.to_f64() * 20.0
         let y = top + ph - ((step * ph) / 4)
         c.draw_line(left, y, left + pw, y, grid_color(), 1)
-        c.draw_text(18, y - 6, "${mud_core.format_f64(db, 0)}", 2, muted_color())
+        c.draw_text(18, y - 6, "${mud_core.format_f64(db, 0)}", muted_color())
     }
     if dec.curve_ms.len() > 1 {
         let max_ms = dec.curve_ms[dec.curve_ms.len() - 1]
@@ -156,120 +121,10 @@ pub fn render_decay_png(dec: mud_lab.DecayReport, title: str) -> Vec<u8> {
     encode_png_rgba(w.to_u32(), h.to_u32(), c.pixels)
 }
 
-pub fn render_harmonics_png(hrep: mud_lab.HarmonicsReport, title: str) -> Vec<u8> {
-    let w: u64 = 1200
-    let h: u64 = 480
-    let c = Canvas.new(w, h, bg_color())
-    let left: i64 = 90
-    let top: i64 = 60
-    let pw: i64 = 1050
-    let ph: i64 = 350
-
-    c.draw_text(left, 20, title, 2, ink_color())
-    c.draw_text(left + 640, 20, "THD ${mud_core.format_f64(hrep.thd_pct, 3)}%  THDN ${mud_core.format_f64(hrep.thdn_pct, 3)}%", 2, orange_color())
-    for step in 0..=6i64 {
-        let db = -120.0 + step.to_f64() * 20.0
-        let y = top + ph - ((step * ph) / 6)
-        c.draw_line(left, y, left + pw, y, grid_color(), 1)
-        c.draw_text(14, y - 6, "${mud_core.format_f64(db, 0)}", 2, muted_color())
-    }
-    let n = hrep.partials.len()
-    if n > 0 {
-        let slot = pw / n.to_i64()
-        let bar_w = if slot > 20 { slot - 16 } else { slot }
-        for i in 0..n {
-            let p = hrep.partials[i]
-            let ty = std.f64.clamp((p.2 + 120.0) / 120.0, 0.0, 1.0)
-            let bh = std.f64.round(ty * ph.to_f64()).to_i64()
-            let bx = left + i.to_i64() * slot + 8
-            c.fill_rect(bx, top + ph - bh, bar_w, bh, if i == 0 { amber_color() } else { orange_color() })
-            c.draw_text(bx + 4, top + ph + 14, "H${p.0}", 2, muted_color())
-        }
-    }
-    encode_png_rgba(w.to_u32(), h.to_u32(), c.pixels)
-}
-
 pub fn save_spectrum_plot(spec: mud_lab.SpectrumReport, title: str, path: str) needs { std.sys.Fs } fails { mud_core.MudError } {
     if path.ends_with(".svg") {
         mud_core.write_text_file(path, render_spectrum_svg(spec, title))?
     } else {
         mud_core.write_bytes(path, render_spectrum_png(spec, title))?
     }
-}
-
-pub fn save_response_plot(rep: mud_lab.ResponseReport, title: str, path: str) needs { std.sys.Fs } fails { mud_core.MudError } {
-    // Convert ResponseReport into a SpectrumReport shape for unified log-freq plotting
-    let peak_hz = 0.0
-    let peak_db = -300.0
-    for k in 1..rep.freqs.len() {
-        if rep.mag_db[k] > peak_db {
-            peak_db = rep.mag_db[k]
-            peak_hz = rep.freqs[k]
-        }
-    }
-    let spec = mud_lab.SpectrumReport {
-        rate: rep.rate,
-        fft_size: rep.fft_size,
-        peak_hz,
-        peak_dbfs: peak_db,
-        freqs: rep.freqs.clone(),
-        mag_db: rep.mag_db.clone(),
-        query_points: [],
-        coherence: 1.0,
-        mono_loss_db: 0.0,
-    }
-    save_spectrum_plot(spec, title, path)?
-}
-
-pub fn render_diff_spectrogram_png(a: mud_lab.SpectrogramReport, b: mud_lab.SpectrogramReport, title: str) -> Vec<u8> {
-    let w: u64 = 1200
-    let h: u64 = 560
-    let c = Canvas.new(w, h, bg_color())
-    let left: i64 = 90
-    let top: i64 = 60
-    let pw: i64 = 1040
-    let ph: i64 = 430
-
-    c.draw_text(left, 20, title, 2, ink_color())
-    c.draw_text(left + 680, 20, "ORANGE=BOOST  BLUE=CUT", 2, muted_color())
-    let rows = if a.rows < b.rows { a.rows } else { b.rows }
-    let bins = if a.bins < b.bins { a.bins } else { b.bins }
-    if rows > 0 && bins > 1 {
-        let log_min = std.f64.log10(20.0)
-        let log_max = std.f64.log10(std.f64.min(20000.0, a.rate.to_f64() * 0.5))
-        let bin_hz = a.rate.to_f64() / a.fft_size.to_f64()
-        for py in 0..ph {
-            let fy = 1.0 - (py.to_f64() / ph.to_f64())
-            let freq = std.f64.pow(10.0, log_min + fy * (log_max - log_min))
-            let bi = std.f64.round(freq / bin_hz).to_u64()
-            let bc = if bi >= bins { bins - 1 } else { bi }
-            for px in 0..pw {
-                let r = (px.to_u64() * rows) / pw.to_u64()
-                let rc = if r >= rows { rows - 1 } else { r }
-                let da = a.db_grid[rc * a.bins + bc].to_f64()
-                let db = b.db_grid[rc * b.bins + bc].to_f64()
-                let delta = std.f64.clamp((db - da) / 18.0, -1.0, 1.0)
-                let col = if delta >= 0.0 {
-                    let t = delta
-                    rgb(
-                        (18.0 + t * 237.0).to_u8(),
-                        (26.0 + t * 124.0).to_u8(),
-                        (38.0 + t * 40.0).to_u8(),
-                    )
-                } else {
-                    let t = -delta
-                    rgb(
-                        (18.0 + t * 40.0).to_u8(),
-                        (26.0 + t * 165.0).to_u8(),
-                        (38.0 + t * 212.0).to_u8(),
-                    )
-                }
-                c.blend_px(left + px, top + py, col)
-            }
-        }
-    }
-    c.draw_text(14, top, "20K", 2, muted_color())
-    c.draw_text(14, top + ph / 2, "600", 2, muted_color())
-    c.draw_text(14, top + ph - 14, "20HZ", 2, muted_color())
-    encode_png_rgba(w.to_u32(), h.to_u32(), c.pixels)
 }

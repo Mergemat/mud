@@ -11,22 +11,21 @@ permissions:
 
 jobs:
   toolchain:
-    name: Resolve stable Blood
+    name: Read pinned Blood version
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     outputs:
-      version: ${{ steps.stable.outputs.version }}
-      windows_sha: ${{ steps.stable.outputs.windows_sha }}
+      version: ${{ steps.pin.outputs.version }}
     steps:
-      - id: stable
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: pin
         run: |
-          curl -fsSL --retry 3 https://anoma.ly/release/blood/cli/stable.json -o stable.json
-          version=$(jq -er '.release.version' stable.json)
-          sha=$(jq -er '.release.targets["windows-x64"].sha256' stable.json)
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$sha" =~ ^[0-9a-f]{64}$ ]]
+          version=$(sh scripts/blood-version.sh)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           echo "Blood $version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "windows_sha=$sha" >> "$GITHUB_OUTPUT"
 
   test:
     needs: toolchain
@@ -132,7 +131,7 @@ jobs:
       - name: Install Blood and verify the archive
         env:
           BLOOD_VERSION: ${{ needs.toolchain.outputs.version }}
-          BLOOD_SHA: ${{ needs.toolchain.outputs.windows_sha }}
+          BLOOD_SHA: 5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $v = $env:BLOOD_VERSION

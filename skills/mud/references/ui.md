@@ -2,7 +2,7 @@
 
 ## Attaching a view
 
-Declare `view: "View.mudx"` in `plugin Name { ... }`. The audio processor always runs identically with the editor closed.
+Declare `view: "View.mudx"` in `plugin Name { ... }`. Keep audio processing in `Sound.mud` so it can run with the editor closed.
 
 ```mudx
 export default function View() {
@@ -12,7 +12,16 @@ export default function View() {
 }
 ```
 
-Use `mud ui Sound.mud --out out/editor.json` to inspect the native scene. Desktop builds include just the target platform’s shader. Controls without an authored binding receive stock controls. Imports from local .mudx modules and mud/ui resolve at build time. Use native callbacks for interactive drawing.
+Save this as `Glow.wgsl` beside `View.mudx`.
+
+```wgsl
+fn mud(uv: vec2f) -> vec4f {
+    let glow = 1.0 - smoothstep(0.0, 0.6, distance(uv, vec2f(0.5)));
+    return vec4f(0.04, 0.12 + 0.2 * glow, 0.22 + 0.5 * glow, 1.0);
+}
+```
+
+Use `mud check Sound.mud` to validate the view and both shader targets. Desktop builds include just the target platform’s shader. Parameters without a control or an input handler that writes to them receive stock controls. Imports from local .mudx modules and mud/ui resolve at build time. Use native callbacks for interactive drawing.
 
 State belongs to one open editor. A button can change a variable and the next draw sees its new value. This example switches between two colors.
 
@@ -54,19 +63,17 @@ Bind a parameter with `bind={params.mix}`. Use `c.get(c.param)` to read it or `c
 
 MUD compiles a numeric TypeScript subset to C++ during export. It supports numeric and boolean state, fixed `Float32Array` and `Float64Array` buffers, local variables, conditions, bounded `for` loops and Canvas2D operations. The plugin runs these callbacks on the UI thread. Use `state="local"` for a canvas that needs private state. Arbitrary JavaScript, DOM APIs and dynamic JSX rendering are outside this subset.
 
-`mud check` resolves handler names, bindings and legal operations. `mud ui` emits scene data and handler IDs. Build the plugin to run the handlers.
+`mud check` resolves handler names, bindings and legal operations. Build the plugin to run the handlers.
 
 
 ## WGSL shader contract
 
 MUD uses its bundled Naga tool at build time to generate native Metal source on macOS and Vulkan 1.1 SPIR-V 1.3 on Linux and Windows. A layer uses a relative `src` path and accepts `x`, `y`, `width`, `height`, `scale`, `fps`, `fill`, `samples` (positive integer), `passes` (positive integer) and `image` (PNG). Multiple passes expose `passInfo`, `mudPrevious(uv)` and `mudSource(uv)`. An image enables `mudImage(uv)`.
 
-For standalone modules with their own entry points and resource bindings, run `mud shader file.wgsl --out out/file.metal` or choose `.spv`. For a MUDX layer follow the host interface below.
-
-- Implement **`fn mud(uv: vec2f) -> vec4f`** (normalized UV `[0..1]`, returns straight RGBA. MUD premultiplies alpha and saturates).
+- Implement **`fn mud(uv: vec2f) -> vec4f`** (normalized UV `[0..1]`, returns straight RGBA. MUD saturates the color and premultiplies RGB by alpha).
 - Use @group and @binding declarations with `<Texture name="photo" src="Photo.png" />`, `<Uniform name="tint" value="params.drive,0,0,1" />` or `<Buffer name="bins" bytes={4096} />` inside Shader. Values are 32-bit words in WGSL layout order with normalized live parameters. Pad struct fields explicitly. Filterable 2D PNGs use mudSampler. Declare any number of inputs within device limits.
 - Place `@compute` entry points in the same file. Schedule them in order using `<Compute entry="update" x={16} y={4} />` inside Shader. Omit x and y to cover the layer. Supply override constants on Shader as `constants="width=16,active=true"`. Each kernel runs before the first fragment pass.
-- Predefined read-only storage buffer `u: MUD`:
+- MUD supplies the read-only storage buffer `u: MUD` at group 0, binding 0. The following declaration is for reference. Omit it from your shader.
   ```wgsl
   struct MUD {
       resolution: vec2f,
@@ -85,10 +92,8 @@ For standalone modules with their own entry points and resource bindings, run `m
 
 ```sh
 mud doctor                           # verify local toolchain, clang++, cmake, ninja, JUCE
-mud bootstrap                        # verify and cache the platform SDK and validator
-mud build Sound.mud --out dist -j 6  # build VST3 and standalone, plus AU on macOS
-mud validate Sound.mud --dist dist   # load and test dist/<Name>.vst3
-mud portable Sound.mud --out out/p   # export native DSP, plugin.hpp and metadata
+mud build Sound.mud -o dist -j 6 --validate  # build desktop products and test the VST3
+mud build --portable Sound.mud --out out/p   # export native DSP, plugin.hpp and metadata
 ```
 
-Set `MUD_JUCE_DIR=/path/to/JUCE` to reuse an existing JUCE 8 checkout instead of `.tools/JUCE`.
+The installed kit includes JUCE and the VST3 validator. Set `MUD_JUCE_DIR=/path/to/JUCE` to use a different JUCE 8 checkout.

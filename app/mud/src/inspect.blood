@@ -1,0 +1,122 @@
+namespace mud
+
+// Measure cells before coloring. Only the options column can wrap, so source
+// paths stay copyable. Fall back to stacked rows if the columns cannot fit.
+fn Terminal.columns(t: Terminal, rows: [Vec<str>], inks: [Ink], wrap_last: bool) -> Option<str> {
+    let last = inks.len() - 1
+    let widths: Vec<u64> = []
+    let total: u64 = 2
+    for i in 0..inks.len() {
+        let width: u64 = 0
+        for row in rows {
+            let cells = std.text.str_width(inline_text(row[i]))
+            if cells > width { width = cells }
+        }
+        widths.push(width)
+        total += width
+    }
+    let gap: u64 = 2
+    let margin = total - widths[last] + gap * last
+    if total + gap * last > t.width {
+        if !wrap_last || margin + min_column_width(rows, last) > t.width { return .None }
+    }
+    while gap < 6 && total + (gap + 1) * last <= t.width { gap += 1 }
+    let lines: Vec<str> = []
+    for i in 0..rows.len() {
+        let line = "  "
+        for j in 0..inks.len() {
+            let cell = inline_text(rows[i][j])
+            if j == last && margin + std.text.str_width(cell) > t.width {
+                line.push(t.wrap(cell, margin))
+            } else {
+                line.push(t.paint(if i == 0 { .Faint } else { inks[j] }, cell))
+            }
+            if j < last { line.push(std.text.repeat(" ", widths[j] - std.text.str_width(cell) + gap)) }
+        }
+        lines.push(move line)
+    }
+    .Some(std.text.join(lines, "\n"))
+}
+
+fn min_column_width(rows: [Vec<str>], last: u64) -> u64 {
+    let width = std.text.str_width(rows[0][last])
+    for row in rows {
+        for word in row[last].split(" ") {
+            let n = std.text.str_width(word)
+            if n > width { width = n }
+        }
+    }
+    width
+}
+
+fn Terminal.symbols(t: Terminal, symbols: [mud_compiler.SymbolInfo]) -> str {
+    let rows: Vec<Vec<str>> = [["kind", "name", "type", "source"]]
+    for s in symbols {
+        rows.push([s.kind.clone(), s.name.clone(), s.ty.clone(), "${s.file}:${s.line}"])
+    }
+    if t.columns(rows, [.Muted, .Title, .Info, .Muted], false) is .Some(table) { return table }
+    let lines: Vec<str> = []
+    for s in symbols {
+        lines.push(t.row(s.kind, "${s.name}  ${s.ty}", 12, .Title))
+        lines.push("    ${t.paint(.Muted, "${s.file}:${s.line}")}")
+    }
+    std.text.join(lines, "\n")
+}
+
+fn concise_number(s: str) -> str {
+    std.text.strip_suffix(s, ".0") ?? s.clone()
+}
+
+fn param_default(p: mud_compiler.Param) -> str {
+    if !p.choices.is_empty() { return p.default_choice.clone() }
+    if p.ty == .Bool { return if p.default_val == 0.0f32 { "false" } else { "true" } }
+    concise_number("${p.default_val}")
+}
+
+fn param_range(p: mud_compiler.Param, values: bool) -> str {
+    if p.ty == .Bool { return "false, true" }
+    if p.choices.is_empty() {
+        return "${concise_number("${p.min_val}")}..${concise_number("${p.max_val}")}"
+    }
+    let labels: Vec<str> = []
+    for ch in p.choices {
+        labels.push(if values { "${ch.label}=${concise_number("${ch.value}")}" } else { ch.label.clone() })
+    }
+    std.text.join(labels, ", ")
+}
+
+fn param_smooth(p: mud_compiler.Param) -> str {
+    if p.ty == .Bool || !p.choices.is_empty() { return "—" }
+    "${concise_number("${p.smooth_ms}")} ms"
+}
+
+fn Terminal.parameter(t: Terminal, p: mud_compiler.Param) -> str {
+    let text = "${p.display_type()} · default ${param_default(p)}"
+    if !p.choices.is_empty() {
+        return "${t.row(p.id, text, 12, .Title)}\n${t.row("options", param_range(p, true), 12, .Faint)}"
+    }
+    if p.ty != .Bool {
+        text.push(" · ${param_range(p, false)} · smooth ${param_smooth(p)}")
+    }
+    t.row(p.id, text, 12, .Title)
+}
+
+fn Terminal.parameters(t: Terminal, params: [mud_compiler.Param]) -> str {
+    let rows: Vec<Vec<str>> = [["parameter", "type", "default", "smooth", "range / options"]]
+    for p in params {
+        rows.push([p.id.clone(), p.display_type(), param_default(p), param_smooth(p), param_range(p, false)])
+    }
+    if t.columns(rows, [.Title, .Info, .Title, .Muted, .Muted], true) is .Some(table) { return table }
+    let lines: Vec<str> = []
+    for p in params { lines.push(t.parameter(p)) }
+    std.text.join(lines, "\n")
+}
+
+fn Terminal.audio_summary(t: Terminal, c: mud_compiler.Compiled) -> str {
+    let audio = "${c.oversample}× oversampling · ${c.latency_samples} samples latency"
+    if c.spectral_latency > 0 && c.fixed_latency > 0 {
+        audio.push(" (${c.fixed_latency} fixed + ${c.spectral_latency} spectral)")
+    }
+    audio.push(" · ${concise_number("${c.tail_seconds}")} s tail")
+    "  ${t.wrap(audio, 2)}"
+}

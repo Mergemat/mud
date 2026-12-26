@@ -250,3 +250,130 @@ test "quality controls reject fractional sizes and invalid offline choices" {
         }
     }
 }
+
+test "lint follows inlined helpers, shadowing and reachable spectral stages" {
+    provide { std.sys.Fs.Empty } {
+        let src = r#"plugin Gate { code: "Gate" }
+param wet = 1 in 0..1
+param dry = 0 in 0..1
+param amount = 1 in 0..1
+fn unused(x) { x * dry }
+@spectral(fft: 512)
+fn disconnected(bin) { unused(bin.mag) }
+fn apply(wet) { wet * amount }
+@spectral(fft: 512)
+fn connected(bin) { apply(bin.mag) }
+fn process(x) { x |> connected }"#
+        let findings = lint_ast(parse_plugin_str("Gate.mud", src, false)?, false)?
+        assert findings.len() == 4
+        assert findings[0].rule == "unused_param" && findings[0].line == 2 && findings[0].column == 7
+        assert findings[1].rule == "unused_param" && findings[1].line == 3
+        assert findings[2].rule == "unused_fn" && findings[2].line == 5
+        assert findings[3].rule == "unused_fn" && findings[3].line == 7
+    }
+}
+
+test "lint counts live and offline quality selectors as DSP uses" {
+    provide { std.sys.Fs.Empty } {
+        let src = r#"plugin Quality { code: "Qual", oversample: live, offline_oversample: bounce }
+param live = A { A: 1, B: 2 }
+param bounce = A { A: 2, B: 4 }
+param fft = A { A: 512, B: 1024 }
+param off = A { A: 1024, B: 2048 }
+param hop = A { A: 4, B: 8 }
+param extra = A { A: 8, B: 16 }
+@spectral(fft: fft, offline_fft: off, overlap: hop, offline_overlap: extra)
+fn process(bin) { 1 }"#
+        let findings = lint_ast(parse_plugin_str("Quality.mud", src, false)?, false)?
+        assert findings.is_empty()
+    }
+}
+
+test "lint tracks delay aliases and reports repeated inline declarations once" {
+    provide { std.sys.Fs.Empty } {
+        let src = r#"plugin Echo { code: "Echo" }
+state used = delay(1s)
+state idle = delay(1s)
+state sink = delay(1s)
+fn echo(line, x) {
+    let tap = line.read(250ms)
+    line.write(x)
+    tap
+}
+fn broken(x) {
+    state empty = delay(1s)
+    x + empty.at(100ms)
+}
+fn process(x) {
+    sink.push(x)
+    echo(used, x) + broken(x) + broken(x)
+}"#
+        let findings = lint_ast(parse_plugin_str("Echo.mud", src, false)?, false)?
+        assert findings.len() == 3
+        assert findings[0].rule == "unused_delay" && findings[0].line == 3
+        assert findings[1].rule == "unread_delay" && findings[1].line == 4
+        assert findings[2].rule == "unwritten_delay" && findings[2].line == 11
+    }
+}
+
+test "lint reports discarded pure results and unused locals across branches and inlining" {
+    provide { std.sys.Fs.Empty } {
+        let src = r#"plugin Shape { code: "Shpe" }
+fn clip(x) {
+    let dry = x
+    tanh(x)
+    x
+}
+fn process(x) {
+    let dry = x
+    let _meter = abs(x)
+    let wet = if x > 0 { let dry = clip(x); dry } else { clip(x) }
+    wet
+}"#
+        let findings = lint_ast(parse_plugin_str("Shape.mud", src, false)?, false)?
+        assert findings.len() == 3
+        assert findings[0].rule == "unused_local" && findings[0].line == 3
+        assert findings[1].rule == "unused_pure_result" && findings[1].line == 4
+        assert findings[2].rule == "unused_local" && findings[2].line == 8
+    }
+}
+
+test "lint allows intentional discards and statements with side effects" {
+    provide { std.sys.Fs.Empty } {
+        let src = r#"plugin Meter { code: "Metr" }
+state phase = phasor()
+fn remember(x) {
+    state last = 0
+    last = x
+    last
+}
+fn process(x) {
+    let _ = abs(x)
+    remember(x)
+    phase.step(440Hz)
+    tap("level", x)
+    x
+}"#
+        let findings = lint_ast(parse_plugin_str("Meter.mud", src, false)?, false)?
+        assert findings.is_empty()
+    }
+}
+
+test "shadowed_param reports the binding once and respects helper scope" {
+    provide { std.sys.Fs.Empty } {
+        let src = r#"plugin Drive { code: "Driv" }
+param drive = 2 in 1..8
+fn shape(x) {
+    let drive = 3
+    tanh(x * drive)
+}
+fn twice(drive) {
+    let drive = drive * 2
+    drive
+}
+fn process(x) { shape(x) + shape(x) + twice(drive) }"#
+        let findings = lint_ast(parse_plugin_str("Drive.mud", src, false)?, false)?
+        assert findings.len() == 1
+        assert findings[0].rule == "shadowed_param" && findings[0].line == 4 && findings[0].column == 9
+    }
+}

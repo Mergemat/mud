@@ -1,6 +1,7 @@
 namespace mud_core
 
 pub struct Audio {
+    pub mono: bool = false
     pub rate: u32
     pub left: Vec<f32>
     pub right: Vec<f32>
@@ -49,7 +50,7 @@ pub fn Audio.slice_frames(a: Audio, start: u64, end: u64) -> Audio {
         l.push(a.left[i])
         r.push(a.right[i])
     }
-    Audio { rate: a.rate, left: move l, right: move r }
+    Audio { rate: a.rate, mono: a.mono, left: move l, right: move r }
 }
 
 @derive(Copy)
@@ -353,7 +354,7 @@ pub fn decode_wav(bytes: [u8]) -> Audio fails { MudError } {
         left.push(s0)
         right.push(s1)
     }
-    Audio { rate, left: move left, right: move right }
+    Audio { rate, mono: channels == 1, left: move left, right: move right }
 }
 
 fn decode_sample(d: [u8], off: u64, fmt_tag: u16, bits: u16) -> f32 fails { MudError } {

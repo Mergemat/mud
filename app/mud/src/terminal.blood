@@ -1,0 +1,189 @@
+namespace mud
+
+// Only the terminal boundary owns styles. An inactive stream preserves the
+// original plain text, including redirected diagnostics and completion scripts.
+@derive(Copy)
+pub struct Terminal {
+    width: u64 = 0
+    color: bool = false
+    rgb: bool = false
+}
+
+enum Ink { Title, Muted, Faint, Accent, Good, Bad, Warn, Info }
+
+fn plain_environment() -> bool needs { std.sys.Env } {
+    if std.sys.Env.var_non_empty("NO_COLOR").is_some() || (std.sys.Env.var("TERM") ?? "") == "dumb" { return true }
+    for key in ["CI", "AGENT", "MUD_AGENT", "BLOOD_AGENT", "CLAUDECODE", "CLAUDE_CODE",
+                "OPENCODE", "CODEX_CI", "CODEX_SANDBOX", "CODEX_THREAD_ID", "CURSOR_AGENT",
+                "AIDER_MODEL", "AMP_CURRENT_THREAD_ID", "GEMINI_CLI", "GOOSE_MODE", "WINDSURF_AGENT"] {
+        if std.sys.Env.var_non_empty(key) is .Some(value) {
+            if value != "0" && std.text.ascii_lower_str(value) != "false" { return true }
+        }
+    }
+    false
+}
+
+fn terminal(fd: i32, format: OutputFormat) -> Terminal needs { std.sys.Env, std.sys.Stdio, std.os.Libc } {
+    if format != .Tty || !std.sys.Stdio.is_tty(fd) || plain_environment() { return Terminal {} }
+    let cols = try { std.os.term_winsize(fd)?.cols.to_u64() } catch { std.os.Errno { .. } => 0u64 }
+    if cols == 0 { cols = std.num.parse_u64(std.sys.Env.var("COLUMNS") ?? "") ?? 80u64 }
+    let depth = std.sys.Env.var("COLORTERM") ?? ""
+    Terminal {
+        width: if cols < 32 { 32 } else if cols > 120 { 120 } else { cols },
+        color: (std.sys.Env.var("CLICOLOR") ?? "") != "0",
+        rgb: depth == "truecolor" || depth == "24bit",
+    }
+}
+
+fn Terminal.active(t: Terminal) -> bool { t.width > 0 }
+
+// Filenames, test descriptions and diagnostics can come from untrusted files.
+fn inline_text(s: str) -> str {
+    let out = ""
+    for ch in std.text.chars(s) {
+        if ch < 32 || (ch >= 127 && ch < 160) { out.push(" ") }
+        else { std.text.push_char(mut out, ch) }
+    }
+    out
+}
+
+fn Terminal.paint(t: Terminal, ink: Ink, s: str) -> str {
+    if !t.active() { return s.clone() }
+    let text = inline_text(s)
+    if !t.color || text.is_empty() { return text }
+    let code = match ink {
+        .Title => "1",
+        .Muted => if t.rgb { "38;2;153;148;140" } else { "90" },
+        .Faint => if t.rgb { "38;2;91;87;81" } else { "90" },
+        .Accent => if t.rgb { "38;2;255;40;68" } else { "31" },
+        .Good => if t.rgb { "1;38;2;169;184;148" } else { "1;32" },
+        .Bad => if t.rgb { "1;38;2;255;40;68" } else { "1;91" },
+        .Warn => if t.rgb { "1;38;2;227;171;85" } else { "1;33" },
+        .Info => if t.rgb { "38;2;147;174;196" } else { "36" },
+    }
+    "\x1b[${code}m$text\x1b[0m"
+}
+
+fn Terminal.header(t: Terminal, title: str, note: str) -> str {
+    if !t.active() { return title.clone() }
+    let label = t.paint(.Title, title)
+    let used = std.text.str_width(title) + std.text.str_width(note)
+    if !note.is_empty() && used + 2 <= t.width {
+        label.push(std.text.repeat(" ", t.width - used))
+        label.push(t.paint(.Muted, note))
+    }
+    label.push("\n")
+    label.push(t.paint(.Accent, "━━━━━"))
+    label.push(t.paint(.Faint, std.text.repeat("─", t.width - 5)))
+    label
+}
+
+// Wrap on words before adding ANSI, preserving copyable flags and paths.
+fn Terminal.row(t: Terminal, label: str, detail: str, indent: u64, ink: Ink) -> str {
+    let name = inline_text(label)
+    let used = 2 + std.text.str_width(name)
+    let out = "  ${t.paint(ink, name)}"
+    if detail.is_empty() { return out }
+    let margin = indent
+    for word in detail.split(" ") {
+        if margin + std.text.str_width(word) > t.width { margin = 4; break }
+    }
+    if used < margin { out.push(std.text.repeat(" ", margin - used)) }
+    else { out.push("\n${std.text.repeat(" ", margin)}") }
+    out.push(t.wrap(detail, margin))
+    out
+}
+
+fn Terminal.wrap(t: Terminal, detail: str, margin: u64) -> str {
+    let out = ""
+    let line = ""
+    for word in inline_text(detail).split(" ") {
+        if word.is_empty() { continue }
+        if !line.is_empty() && margin + std.text.str_width(line) + 1 + std.text.str_width(word) > t.width {
+            out.push(t.paint(.Muted, line))
+            out.push("\n${std.text.repeat(" ", margin)}")
+            line = ""
+        }
+        if !line.is_empty() { line.push(" ") }
+        line.push(word)
+    }
+    out.push(t.paint(.Muted, line))
+    out
+}
+
+fn Terminal.receipt(t: Terminal, action: str, subject: str, dest: str) -> str {
+    if !t.active() { return "$action $subject -> $dest" }
+    let line = "${t.paint(.Good, action)}  ${t.paint(.Title, subject)}"
+    if !dest.is_empty() {
+        let cells = std.text.str_width(action) + std.text.str_width(subject) + std.text.str_width(dest) + 7
+        line.push(if cells > t.width { "\n  " } else { "  " })
+        line.push(t.paint(.Muted, "→ $dest"))
+    }
+    line
+}
+
+fn Terminal.created(t: Terminal, name: str, kind: str, dir: str, files: [str]) -> str {
+    let lines: Vec<str> = []
+    if t.active() {
+        lines.push("${t.receipt("created", name, "")}  ${t.paint(.Muted, kind)}")
+        if dir != "." && dir != name { lines.push("  ${t.paint(.Muted, dir)}") }
+        let notes = ["plugin source", "DSP tests", "project settings"]
+        for i in 0..files.len() {
+            let branch = if i + 1 == files.len() { "╰╴" } else { "├╴" }
+            let note = if t.width >= 40 && i < notes.len() { t.paint(.Muted, notes[i]) } else { "" }
+            lines.push("  ${t.paint(.Faint, branch)}${pad_right(files[i], 18)}$note".trim_end())
+        }
+        lines.push("")
+    } else {
+        lines.push("created MUD $kind '$name' in $dir")
+        lines.push("\nNext steps:")
+    }
+    let steps: Vec<str> = []
+    if dir != "." {
+        let target = if dir.contains(" ") { "\"$dir\"" } else { dir.clone() }
+        steps.push("cd $target")
+    }
+    steps.push("mud check")
+    steps.push("mud test")
+    steps.push("mud build")
+    for i in 0..steps.len() {
+        let label = if i == 0 { "next    " } else { "        " }
+        let prefix = if t.active() { t.paint(.Faint, label) } else { "" }
+        lines.push("  $prefix${t.paint(.Title, steps[i])}")
+    }
+    std.text.join(lines, "\n")
+}
+
+fn Terminal.benchmark(t: Terminal, r: mud_runtime.BenchCaseResult, matrix: bool) -> str {
+    let ink: Ink = if r.faults > 0 { .Bad } else if r.deadline_misses > 0 { .Warn } else { .Title }
+    let times = "mean ${mud_core.format_f64(r.mean_us, 2)}"
+    if !matrix {
+        times.push(" · p50 ${mud_core.format_f64(r.p50_us, 2)} · p95 ${mud_core.format_f64(r.p95_us, 2)}")
+    }
+    times.push(" · p99 ${mud_core.format_f64(r.p99_us, 2)} · max ${mud_core.format_f64(r.max_us, 2)} µs")
+    let meters = "${mud_core.format_f64(r.cpu_pct, 2)}% CPU · ${r.deadline_misses} misses · ${r.faults} faults"
+    if matrix { return t.row("${r.rate}/${r.block}", "$times · $meters", 15, ink) }
+    let setup = "${r.rate} Hz · ${r.block} frames · ${r.iterations} callbacks · ${mud_core.format_f64(r.budget_us, 1)} µs budget"
+    std.text.join([t.row("audio", setup, 12, .Faint), t.row("timing", times, 12, .Faint), t.row("load", meters, 12, ink)], "\n")
+}
+
+fn Terminal.clean(t: Terminal, verb: str, paths: [str]) -> str {
+    if !t.active() { return "ok: $verb" }
+    t.receipt("clean", if paths.len() == 1 { paths[0].clone() } else { "${paths.len()} files" }, "")
+}
+
+fn Terminal.lint_finding(t: Terminal, f: mud_compiler.LintFinding) -> str {
+    let site = "${f.file}:${f.line}:${f.column}"
+    if !t.active() {
+        return inline_text("$site: ${f.severity} lint[${f.rule}]: ${f.message} | hint: ${f.suggestion}")
+    }
+    let label = "${t.paint(.Warn, f.severity)}  ${t.paint(.Title, f.rule)}"
+    let gap = std.text.str_width(f.severity) + 2 + std.text.str_width(f.rule)
+    if gap + 2 + std.text.str_width(site) <= t.width {
+        label.push(std.text.repeat(" ", t.width - gap - std.text.str_width(site)))
+    } else { label.push("\n  ") }
+    label.push(t.paint(.Muted, site))
+    label.push("\n  ${t.wrap(f.message, 2)}\n")
+    label.push(t.row("hint", f.suggestion, 8, .Info))
+    label
+}
