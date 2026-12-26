@@ -273,56 +273,68 @@ test "kernel eviction keeps unrelated files, drafts, and directories" {
     }
 }
 
-test "packed stereo masks match independent channels including mirrored bins and endpoints" {
-    provide { std.sys.Host, DlKernel } {
-        let sig = mud_core.generate_signal("noise", 0.1, 48000, 1000.0, 0.5f32, 17)?
-        for i in 0..sig.frames() {
-            sig.right[i] = if i % 2 == 0 { -0.3f32 } else { 0.15f32 }
-        }
-        for expr in [
-            "max(bin.mag_at(bin.index + 2), bin.other_mag_at(bin.index + 2))",
-            "max(bin.mag_at(bin.index + 0.5), bin.other_mag_at(bin.index + 0.5))",
-            "min(bin.mag, bin.other_mag)"
-        ] {
-            let prefix = "plugin Test { code: \"Tbin\" }\n@spectral(fft: 256, overlap: 8)\nfn process(bin, ctx) { let m = $expr\n"
-            let packed = mud_compiler.compile_str("${prefix}0.25 + 3*m }")?
-            let separate = mud_compiler.compile_str("${prefix}0.25 + 3*m + 0*ctx.channel }")?
-            let a = render(packed, sig, .None, RenderOptions { block: 17, align: true })?
-            let b = render(separate, sig, .None, RenderOptions { block: 64, align: true })?
-            assert a.faults == 0 && b.faults == 0 && a.latency_samples == 256
-            for i in 0..sig.frames() {
-                assert std.f32.abs(a.audio.left[i]-b.audio.left[i]) < 0.000001f32
-                assert std.f32.abs(a.audio.right[i]-b.audio.right[i]) < 0.000001f32
-            }
-        }
+// Each configuration compiles two native kernels. Give each pair its own test budget.
+fn compare_stereo_mask(expr: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, DlKernel } fails { mud_core.MudError } {
+    let sig = mud_core.generate_signal("noise", 0.1, 48000, 1000.0, 0.5f32, 17)?
+    for i in 0..sig.frames() {
+        sig.right[i] = if i % 2 == 0 { -0.3f32 } else { 0.15f32 }
+    }
+    let prefix = "plugin Test { code: \"Tbin\" }\n@spectral(fft: 256, overlap: 8)\nfn process(bin, ctx) { let m = $expr\n"
+    let packed = mud_compiler.compile_str("${prefix}0.25 + 3*m }")?
+    let separate = mud_compiler.compile_str("${prefix}0.25 + 3*m + 0*ctx.channel }")?
+    let a = render(packed, sig, .None, RenderOptions { block: 17, align: true })?
+    let b = render(separate, sig, .None, RenderOptions { block: 64, align: true })?
+    assert a.faults == 0 && b.faults == 0 && a.latency_samples == 256
+    for i in 0..sig.frames() {
+        assert std.f32.abs(a.audio.left[i]-b.audio.left[i]) < 0.000001f32
+        assert std.f32.abs(a.audio.right[i]-b.audio.right[i]) < 0.000001f32
     }
 }
 
-test "fixed windows agree with the unsplit transform across block and hop boundaries" {
-    provide { std.sys.Host, DlKernel } {
-        let sig = mud_core.generate_signal("noise", 0.4, 48000, 1000.0, 0.5f32, 41)?
-        for i in 0..sig.frames() { sig.right[i] = sig.left[sig.frames() - 1 - i] }
-        for setting in ["fft: 1024, overlap: 16", "fft: 2048, overlap: 4", "fft: 8192, overlap: 8"] {
-            let src = "plugin Timing { code: \"Tfft\" }\n@spectral($setting)\nfn process(bin, ctx) { 0.4 + 0.3*ctx.channel + 0.1*bin.mag }"
-            let fixed = mud_compiler.compile_str(src)?
-            let reference = mud_compiler.compile_str(src.replace(setting, "$setting, offline_overlap: 8"))?
-            assert reference.kernel_hash != fixed.kernel_hash
-            let a = render(fixed, sig, .None, RenderOptions { block: 31, align: true })?
-            let b = render(reference, sig, .None, RenderOptions { block: 127, align: true })?
-            assert a.faults == 0 && b.faults == 0 && a.latency_samples == b.latency_samples
-            for i in 0..sig.frames() {
-                assert std.f32.abs(a.audio.left[i]-b.audio.left[i]) < 0.000001f32
-                assert std.f32.abs(a.audio.right[i]-b.audio.right[i]) < 0.000001f32
-            }
-        }
+test "packed stereo integer bin reads match independent channels" {
+    provide { std.sys.Host, DlKernel } { compare_stereo_mask("max(bin.mag_at(bin.index + 2), bin.other_mag_at(bin.index + 2))")? }
+}
+
+test "packed stereo interpolated bin reads match independent channels" {
+    provide { std.sys.Host, DlKernel } { compare_stereo_mask("max(bin.mag_at(bin.index + 0.5), bin.other_mag_at(bin.index + 0.5))")? }
+}
+
+test "packed stereo magnitudes match independent channels including mirrored bins and endpoints" {
+    provide { std.sys.Host, DlKernel } { compare_stereo_mask("min(bin.mag, bin.other_mag)")? }
+}
+
+fn compare_fixed_window(setting: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, DlKernel } fails { mud_core.MudError } {
+    let sig = mud_core.generate_signal("noise", 0.4, 48000, 1000.0, 0.5f32, 41)?
+    for i in 0..sig.frames() { sig.right[i] = sig.left[sig.frames() - 1 - i] }
+    let src = "plugin Timing { code: \"Tfft\" }\n@spectral($setting)\nfn process(bin, ctx) { 0.4 + 0.3*ctx.channel + 0.1*bin.mag }"
+    let fixed = mud_compiler.compile_str(src)?
+    let reference = mud_compiler.compile_str(src.replace(setting, "$setting, offline_overlap: 8"))?
+    assert reference.kernel_hash != fixed.kernel_hash
+    let a = render(fixed, sig, .None, RenderOptions { block: 31, align: true })?
+    let b = render(reference, sig, .None, RenderOptions { block: 127, align: true })?
+    assert a.faults == 0 && b.faults == 0 && a.latency_samples == b.latency_samples
+    for i in 0..sig.frames() {
+        assert std.f32.abs(a.audio.left[i]-b.audio.left[i]) < 0.000001f32
+        assert std.f32.abs(a.audio.right[i]-b.audio.right[i]) < 0.000001f32
     }
 }
 
-test "spread transforms and padded neighbours match interpolated reads at both edges" {
-    provide { std.sys.Host, DlKernel } {
-        let sig = mud_core.generate_signal("noise", 0.13, 48000, 1000.0, 0.5f32, 25)?
-        for i in 0..sig.frames() { sig.right[i] = if i % 2 == 0 { -0.2f32 } else { 0.7f32 } }
-        let src = r#"plugin Edges { code: "Edgs" }
+test "fixed 1024-point FFT matches the unsplit transform across block and hop boundaries" {
+    provide { std.sys.Host, DlKernel } { compare_fixed_window("fft: 1024, overlap: 16")? }
+}
+
+test "fixed 2048-point FFT matches the unsplit transform across block and hop boundaries" {
+    provide { std.sys.Host, DlKernel } { compare_fixed_window("fft: 2048, overlap: 4")? }
+}
+
+test "fixed 8192-point FFT matches the unsplit transform across block and hop boundaries" {
+    provide { std.sys.Host, DlKernel } { compare_fixed_window("fft: 8192, overlap: 8")? }
+}
+
+fn compare_spread_edges(setting: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, DlKernel } fails { mud_core.MudError } {
+    let sig = mud_core.generate_signal("noise", 0.13, 48000, 1000.0, 0.5f32, 25)?
+    for i in 0..sig.frames() { sig.right[i] = if i % 2 == 0 { -0.2f32 } else { 0.7f32 } }
+    let src = r#"plugin Edges { code: "Edgs" }
 param radius = 16 in 1..32
 state env = 0.5
 @spectral(fft: 2048, overlap: 4)
@@ -333,20 +345,29 @@ fn process(bin, ctx) {
     env = lerp(env, lo + hi + far, 0.8)
     0.1 + env + bin.peak_index / ctx.fft_size
 }"#
-        for setting in ["fft: 64, overlap: 16", "fft: 128, overlap: 16", "fft: 2048, overlap: 4"] {
-            let direct = src.replace("fft: 2048, overlap: 4",setting)
-            let slow = direct.replace(" - 16)", " - radius)").replace(" + 16)", " + radius)").replace(" + 17)", " + radius + 1)")
-            let fast = direct.replace(setting,"$setting, spread: true")
-            let a = render(mud_compiler.compile_str(slow)?, sig, .None, RenderOptions { block: 53, align: true })?
-            let b = render(mud_compiler.compile_str(fast)?, sig, .None, RenderOptions { block: 13, align: true })?
-            assert a.faults == 0 && b.faults == 0
-            assert b.latency_samples == a.latency_samples + a.latency_samples / 4
-            for i in 0..sig.frames() {
-                assert std.f32.abs(a.audio.left[i]-b.audio.left[i]) < 0.000001f32
-                assert std.f32.abs(a.audio.right[i]-b.audio.right[i]) < 0.000001f32
-            }
-        }
+    let direct = src.replace("fft: 2048, overlap: 4",setting)
+    let slow = direct.replace(" - 16)", " - radius)").replace(" + 16)", " + radius)").replace(" + 17)", " + radius + 1)")
+    let fast = direct.replace(setting,"$setting, spread: true")
+    let a = render(mud_compiler.compile_str(slow)?, sig, .None, RenderOptions { block: 53, align: true })?
+    let b = render(mud_compiler.compile_str(fast)?, sig, .None, RenderOptions { block: 13, align: true })?
+    assert a.faults == 0 && b.faults == 0
+    assert b.latency_samples == a.latency_samples + a.latency_samples / 4
+    for i in 0..sig.frames() {
+        assert std.f32.abs(a.audio.left[i]-b.audio.left[i]) < 0.000001f32
+        assert std.f32.abs(a.audio.right[i]-b.audio.right[i]) < 0.000001f32
     }
+}
+
+test "spread 64-point FFT and padded neighbours match interpolated reads at both edges" {
+    provide { std.sys.Host, DlKernel } { compare_spread_edges("fft: 64, overlap: 16")? }
+}
+
+test "spread 128-point FFT and padded neighbours match interpolated reads at both edges" {
+    provide { std.sys.Host, DlKernel } { compare_spread_edges("fft: 128, overlap: 16")? }
+}
+
+test "spread 2048-point FFT and padded neighbours match interpolated reads at both edges" {
+    provide { std.sys.Host, DlKernel } { compare_spread_edges("fft: 2048, overlap: 4")? }
 }
 
 test "a late overlap change preserves the completed spectral frame" {
