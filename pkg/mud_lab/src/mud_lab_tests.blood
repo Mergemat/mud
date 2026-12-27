@@ -227,3 +227,28 @@ test "assertless_test recognizes metric and band checks in a case or window" {
     assert findings[2].line == 8 && findings[2].column == 3
     assert findings[3].line == 8 && findings[3].column == 26
 }
+
+test "waveform levels measure only selected frames and locate the first absolute peak" {
+    let xs = [1.0f32, 0.0, -0.5, 0.5, 0.0, -1.0]
+    let r = analyze_waveform(xs, 1, 5)?
+    assert r.min == -0.5 && r.max == 0.5
+    assert r.peak_frame == 2 && r.peak == 0.5
+    assert std.f64.abs(r.peak_dbfs+6.0206) < 0.0001
+    assert std.f64.abs(r.rms_dbfs+9.0309) < 0.0001
+    let single = analyze_waveform(xs, 4, 5)?
+    assert single.peak_frame == 4 && single.rms == 0.0 && single.peak_dbfs == -300.0
+}
+
+test "waveform rejects empty windows and non-finite samples" {
+    let xs = [std.f32.from_bits(0x7fc00000u32), 0.25f32]
+    assert analyze_waveform(xs, 1, 2)?.min == 0.25
+    for end in [0u64, 2, 3] {
+        let rejected = try {
+            let _ = analyze_waveform(xs, 0, end)?
+            false
+        } catch {
+            mud_core.MudError { code, .. } => if end == 2 { code == "WAV" } else { code == "WINDOW" }
+        }
+        assert rejected
+    }
+}

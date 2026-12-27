@@ -29,7 +29,7 @@ Each topic also accepts `--json` and returns `topic` and `content`.
 | `mud guide lang` | Language syntax and DSP recipes. Use `mud guide lang list` for all signatures or `mud guide lang NAME` for a lookup or search. |
 | `mud guide project` | Project creation, `check`, `lint`, `map`, `show`, global options and LSP |
 | `mud guide render` | `generate`, `render`, `audition`, signals, parameter automation, MIDI and latency alignment |
-| `mud guide analyze` | Spectrogram ranges, WAV comparison, harmonic measurements and impulse response |
+| `mud guide analyze` | Waveform zoom, spectrogram ranges, WAV comparison, harmonic measurements and impulse response |
 | `mud guide test` | Test selection, invariants and suite schema |
 | `mud guide perf` | `bench`, callback budgets and DSP optimizations |
 | `mud guide ui` | Native scenes and WGSL compilation |

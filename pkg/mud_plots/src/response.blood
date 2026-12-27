@@ -100,85 +100,11 @@ pub fn response_view(rep: mud_lab.ResponseReport, scale: PlotScale, probes: [mud
     ResponseView { scale: range, points: move series, gain_step }
 }
 
-// Raster and vector exports use the same coordinates, ticks and trace breaks.
-struct ResponsePlot {
-    vector: bool
-    canvas: Canvas
-    svg: str
-}
-
-fn fit_caption(text: str, limit: i64) -> str {
-    if text_width(text) <= limit { return text.clone() }
-    let out = std.bytes.Bytes.new()
-    let chars: [u8] = text
-    let width = text_width("...")
-    for ch in chars {
-        let data = plot_glyph(ch)
-        let glyph: [u8] = data
-        width += (glyph[0]-'A').to_i64()
-        if width > limit { break }
-        if ch < 128 { out.push_byte(ch) }
-    }
-    out.push_str("...")
-    std.bytes.Bytes.into_str(move out) ?? ""
-}
-
-fn paint(col: Color) -> str { "rgb(${col.r},${col.g},${col.b})" }
-
-fn ResponsePlot.label(mut p: ResponsePlot, x: i64, y: i64, text: str, col: Color) {
-    if p.vector {
-        p.svg.push("<text x=\"$x\" y=\"${y+16}\" fill=\"${paint(col)}\">${svg_escape(text)}</text>\n")
-    } else { p.canvas.draw_text(x, y, text, col) }
-}
-
-fn ResponsePlot.right(mut p: ResponsePlot, x: i64, y: i64, text: str, col: Color) {
-    p.label(x-text_width(text), y, text, col)
-}
-
-fn ResponsePlot.box(mut p: ResponsePlot, x: i64, y: i64, w: i64, h: i64, col: Color) {
-    if p.vector {
-        p.svg.push("<rect x=\"$x\" y=\"$y\" width=\"$w\" height=\"$h\" fill=\"${paint(col)}\"/>\n")
-    } else { p.canvas.fill_rect(x, y, w, h, col) }
-}
-
-fn ResponsePlot.dot(mut p: ResponsePlot, x: i64, y: i64, radius: i64, col: Color) {
-    if p.vector {
-        p.svg.push("<circle cx=\"$x\" cy=\"$y\" r=\"$radius\" fill=\"${paint(col)}\"/>\n")
-        return
-    }
-    for j in (-radius)..=radius {
-        for i in (-radius)..=radius {
-            let coverage = std.f64.clamp(radius.to_f64()+0.5-std.f64.sqrt((i*i+j*j).to_f64()), 0.0, 1.0)
-            p.canvas.blend_px(x+i, y+j, rgba(col.r, col.g, col.b, (255.0*coverage).to_u8()))
-        }
-    }
-}
-
-// Walk the major axis, blending fractional edge coverage on the minor axis.
-fn Canvas.smooth_line(mut c: Canvas, x: f64, y: f64, x2: f64, y2: f64, col: Color) {
-    let steep = std.f64.abs(y2-y) > std.f64.abs(x2-x)
-    let a = if steep { y } else { x }
-    let b = if steep { y2 } else { x2 }
-    let first = std.f64.round(std.f64.min(a,b)).to_i64()
-    let last = std.f64.round(std.f64.max(a,b)).to_i64()
-    for i in first..=last {
-        let t = if a == b { 0.0 } else { std.f64.clamp((i.to_f64()-a)/(b-a), 0.0, 1.0) }
-        let mid = if steep { x+(x2-x)*t } else { y+(y2-y)*t }
-        let center = std.f64.round(mid).to_i64()
-        for j in (center-2)..=(center+2) {
-            let d = std.f64.abs(j.to_f64()-mid)
-            let alpha = (255.0*std.f64.clamp(2.0-d, 0.0, 1.0)).to_u8()
-            let ink = rgba(col.r, col.g, col.b, alpha)
-            if steep { c.blend_px(j, i, ink) } else { c.blend_px(i, j, ink) }
-        }
-    }
-}
-
 fn response_ink(row: u64) -> Color {
     if row == 0 { rgb(255, 174, 58) } else if row == 1 { rgb(80, 173, 255) } else { rgb(58, 217, 190) }
 }
 
-fn ResponsePlot.frequencies(mut p: ResponsePlot, s: PlotScale, y: i64, h: i64, labels: bool) {
+fn Plot.frequencies(mut p: Plot, s: PlotScale, y: i64, h: i64, labels: bool) {
     let ticks: Vec<f64> = []
     let step = tick_step(s.max_hz-s.min_hz, 11.0)
     if s.log_axis() {
@@ -230,7 +156,7 @@ fn Axis.pixel(a: Axis, value: f64, h: i64) -> f64 {
     h.to_f64() * std.f64.clamp((a.high-value)/(a.high-a.low), 0.0, 1.0)
 }
 
-fn ResponsePlot.panel(mut p: ResponsePlot, v: ResponseView, probes: [mud_lab.ResponsePoint], row: u64, single: bool) {
+fn Plot.panel(mut p: Plot, v: ResponseView, probes: [mud_lab.ResponsePoint], row: u64, single: bool) {
     let y = if single { 150i64 } else { 720i64 + row.to_i64()*528 }
     let h = if single { 800i64 } else { 452i64 }
     let col = response_ink(row)
@@ -293,7 +219,7 @@ fn ResponsePlot.panel(mut p: ResponsePlot, v: ResponseView, probes: [mud_lab.Res
                             p.canvas.blend_px(j, k, rgba(col.r,col.g,col.b,alpha))
                         }
                     }
-                } else { p.canvas.smooth_line(prev_x, prev_y, x, py, col) }
+                } else { p.canvas.smooth_line(prev_x, prev_y, x, py, col, 3.0) }
             }
             prev_x = x
             prev_y = py
@@ -324,11 +250,7 @@ pub fn save_response_plot(
     let vector = path.ends_with(".svg")
     let single = view != "all"
     let height = if single { 1080i64 } else { 2356i64 }
-    let p = ResponsePlot {
-        vector,
-        canvas: if vector { Canvas.new(0, 0, bg_color()) } else { Canvas.new(1800, height.to_u64(), bg_color()) },
-        svg: r##"<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="HEIGHT" viewBox="0 0 1800 HEIGHT" font-family="Inter, sans-serif" font-size="22"><rect width="1800" height="HEIGHT" fill="#0f1219"/>"##.replace("HEIGHT", "$height"),
-    }
+    let p = Plot.new(height, vector)
     let side = if rep.channel == "stereo" { "Mono" } else if rep.channel == "right" { "Right" } else { "Left" }
     p.label(34, 29, "Response", amber_color())
     p.label(185, 29, fit_caption(title, 810), ink_color())
@@ -344,8 +266,5 @@ pub fn save_response_plot(
     p.label(34, height-38, "Latency compensated     ${rep.latency_samples} samples   /   ${mud_core.format_f64(ms,3)} ms", muted_color())
     let settings = if rep.settings.is_empty() { "Default parameters" } else { std.text.join(rep.settings, "     ") }
     p.right(1766, height-38, fit_caption(settings, 1020), muted_color())
-    if vector {
-        p.svg.push("</svg>\n")
-        mud_core.write_text_file(path, p.svg)?
-    } else { mud_core.write_bytes(path, encode_png_rgba(1800, height.to_u32(), p.canvas.pixels))? }
+    p.save(path)?
 }

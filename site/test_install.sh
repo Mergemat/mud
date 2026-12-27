@@ -81,7 +81,7 @@ for verb in new check lint test build map show bench render generate audition an
     check_command_help "$verb"
 done
 check_command_help guide lang
-for subcommand in spectrogram harmonics response; do
+for subcommand in waveform spectrogram harmonics response; do
     check_command_help analyze "$subcommand"
 done
 if grep -Eq '  mud (describe|ui|shader|validate|portable|bootstrap|serve|lang)( |$)' commands.txt; then exit 1; fi
@@ -107,7 +107,7 @@ grep -q 'mud guide render' "$kit/skills/mud/SKILL.md"
 for verb in generate render audition; do
     grep -q "mud $verb " render.guide
 done
-for subcommand in spectrogram harmonics response; do
+for subcommand in waveform spectrogram harmonics response; do
     grep -q "mud analyze $subcommand " analyze.guide
 done
 grep -q -- '--db=-85..-15' analyze.guide
@@ -218,6 +218,12 @@ mud new echo
     test "$(mud generate sine --freq 440)" = 'generated sine -> out/signal.wav'
     test "$(mud render --input out/signal.wav --set trim=-6 -o wet.wav)" = 'rendered echo -> wet.wav'
     test -s wet.wav
+    mud analyze waveform wet.wav --against out/signal.wav --time 0.1..0.11 -o pair.svg --json > pair.json
+    grep -q 'Reference overview' pair.svg
+    grep -Fq '"frames":480' pair.json
+    grep -Fq '"peak_frame":' pair.json
+    mud analyze waveform wet.wav --against out/signal.wav --view overlay --time 0..0.001 -o overlay.png
+    test -s overlay.png
     mud analyze spectrogram wet.wav --against out/signal.wav --match matched.wav --difference residual.wav -o diff.png --json > cmp.json
     grep -Eq '"lufs_delta":-(5\.99|6\.0)' cmp.json
     grep -Eq '"correlation":(1|0\.999)' cmp.json

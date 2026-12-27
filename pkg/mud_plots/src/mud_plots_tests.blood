@@ -65,13 +65,12 @@ test "response axes keep flat traces visible and ignore phase at nulls" {
     }
 }
 
-test "impulse reduction keeps opposite peaks in sample order and preserves edges" {
+test "waveform and impulse reduction keeps opposite peaks in sample order and preserves edges" {
     let samples = [0.0f32, 1.0, -0.8, 0.0, 0.0, -0.6, 0.5, 0.0]
-    let w = ImpulseWindow { first: 0, end: 8 }
-    let vertices = impulse_vertices(samples, w, 2)
+    let vertices = sample_vertices(samples, 0, 8, 2)
     assert vertices.len() == 8
     for i in 0..8u64 { assert vertices[i] == i }
-    let zoom = impulse_vertices(samples, ImpulseWindow { first: 1, end: 6 }, 1632)
+    let zoom = sample_vertices(samples, 1, 6, 1632)
     assert zoom.len() == 5 && zoom[0] == 1 && zoom[4] == 5
 }
 
@@ -86,4 +85,23 @@ test "impulse display follows local ringing and leaves distant repeats for time 
     assert w.first == 22 && w.end == 72
     let short = impulse_window([1.0f32, 0.0], 0)
     assert short.first == 0 && short.end == 2
+}
+
+test "waveform amplitude labels preserve half ticks and handle silence" {
+    assert wave_limit(0.0) == 1.0
+    assert wave_limit(0.46) == 0.5
+    assert wave_tick(0.25, 0.5) == "0.25"
+    assert wave_tick(-0.015, 0.03) == "-0.015"
+    assert wave_limit(1.2) >= 1.2
+}
+
+test "waveform reduction keeps isolated extrema and the selected edges" {
+    let xs = [0.0f32; 10000]
+    xs[4200] = 1.0f32
+    xs[4300] = -1.0f32
+    let v = sample_vertices(xs, 100, 9900, 1)
+    assert v.len() == 4
+    assert v[0] == 100 && v[1] == 4200 && v[2] == 4300 && v[3] == 9899
+    let single = sample_vertices(xs, 4300, 4301, 1632)
+    assert single.len() == 1 && single[0] == 4300
 }

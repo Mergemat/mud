@@ -145,6 +145,20 @@ pub struct AuditionReportJson {
 }
 
 @derive(std.Json)
+pub struct WaveformJson {
+    pub rate: u32
+    pub channel: str
+    pub view: str
+    pub scale: str
+    pub start_s: f64
+    pub end_s: f64
+    pub start_frame: u64
+    pub frames: u64
+    pub input: mud_lab.WaveformLevels
+    pub reference: Option<mud_lab.WaveformLevels> = .None
+}
+
+@derive(std.Json)
 pub struct SpectrogramJson {
     pub start_s: f64
     pub end_s: f64
@@ -281,6 +295,23 @@ pub struct ValidatedBuildJson {
 /// Subcommands for `mud analyze`
 @derive(cli.Command)
 pub enum AnalyzeCmd {
+    /// Measure and plot the signed samples of one WAV or an aligned pair
+    Waveform {
+        @cli.Command(positional: true, help: "Input WAV file")
+        wav: str,
+        @cli.Command(long: "against", help: "Aligned reference WAV at the same sample rate")
+        against: Option<str>,
+        @cli.Command(long: "time", help: "Time range in seconds, e.g. 1.2..1.25")
+        time: Option<str>,
+        @cli.Command(long: "channel", help: "Channel: left|right|mono (stereo folds to mono)", default: "left")
+        channel: str,
+        @cli.Command(long: "view", help: "Comparison layout: stacked|overlay", default: "stacked")
+        view: str,
+        @cli.Command(long: "scale", help: "Amplitude axes: shared|independent", default: "shared")
+        scale: str,
+        @cli.Command(short: "o", long: "out", alias: "plot", help: "Save waveform PNG or SVG")
+        plot: Option<str>,
+    },
     /// Time-frequency spectrogram or wet-vs-dry difference spectrogram PNG
     Spectrogram {
         @cli.Command(positional: true, help: "Input WAV file")
@@ -488,7 +519,7 @@ pub enum MudCmd {
         @cli.Command(long: "offline", help: "Use offline quality selectors")
         offline: bool,
     },
-    /// Analyze spectrograms, harmonics or plugin response
+    /// Analyze waveforms, spectrograms, harmonics or plugin response
     Analyze {
         sub: AnalyzeCmd,
     },

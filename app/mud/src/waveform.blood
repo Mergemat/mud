@@ -1,0 +1,88 @@
+namespace mud
+
+// Keep only one plane per file. Fold in place so a long comparison does
+// not allocate a third full-length channel or copy the selected window.
+fn read_waveform_channel(path: str, channel: str) -> (u32, Vec<f32>) needs { std.sys.Fs } fails { mud_core.MudError } {
+    let a = mud_core.read_wav(path)?
+    if channel == "right" { return (a.rate, move a.right) }
+    if channel == "mono" && !a.mono {
+        for i in 0..a.frames() { a.left[i] = 0.5f32*a.left[i] + 0.5f32*a.right[i] }
+    }
+    (a.rate, move a.left)
+}
+
+fn waveform_readout(term: Terminal, role: str, levels: mud_lab.WaveformLevels) -> str {
+    let detail = "peak ${mud_core.format_f64(levels.peak_dbfs, 2)} dBFS at frame ${levels.peak_frame}, RMS ${mud_core.format_f64(levels.rms_dbfs, 2)} dBFS"
+    if term.active() { term.row(role, detail, 14, .Title) } else { "  $role: $detail" }
+}
+
+fn run_waveform(
+    wav: str, against: Option<str>, time: Option<str>, channel: str, view: str,
+    scale: str, plot: Option<str>, g: GlobalOpts,
+) needs { std.sys.Fs, std.sys.Stdio } fails { mud_core.MudError } {
+    let side = if channel == "stereo" { "mono" } else { channel.clone() }
+    if side != "left" && side != "right" && side != "mono" {
+        fail cli_err("BAD_VALUE", "unknown channel '$channel'", "choose left, right or mono")
+    }
+    if view != "stacked" && view != "overlay" {
+        fail cli_err("BAD_VALUE", "unknown waveform view '$view'", "choose stacked or overlay")
+    }
+    if scale != "shared" && scale != "independent" {
+        fail cli_err("BAD_VALUE", "unknown amplitude scale '$scale'", "choose shared or independent")
+    }
+    if view == "overlay" && !against.is_some() {
+        fail cli_err("BAD_VALUE", "overlay needs a reference", "supply --against REF.wav")
+    }
+    if scale == "independent" && (view == "overlay" || !against.is_some()) {
+        fail cli_err("BAD_VALUE", "independent axes need two stacked traces", "use --against REF.wav --view stacked")
+    }
+    if plot is .Some(path) {
+        let lower = mud_core.ascii_lower(path)
+        if !lower.ends_with(".png") && !lower.ends_with(".svg") {
+            fail cli_err("BAD_VALUE", "unknown waveform output format", "use a .png or .svg filename")
+        }
+    }
+    let (rate, input) = read_waveform_channel(wav, side)?
+    let frames = input.len()
+    let reference: Vec<f32> = []
+    if against is .Some(path) {
+        let other = read_waveform_channel(path, side)?
+        if other.0 != rate { fail mud_core.err("COMPARE", "sample rates must match") }
+        frames = std.num.min(frames, other.1.len())
+        reference = move other.1
+    }
+    let (first, end) = plot_frames(frames, rate.to_f64(), time)?
+    let report = WaveformJson {
+        rate, channel: side.clone(), view: view.clone(), scale: scale.clone(),
+        start_frame: first, frames: end-first,
+        start_s: first.to_f64()/rate.to_f64(), end_s: end.to_f64()/rate.to_f64(),
+        input: mud_lab.analyze_waveform(input, first, end)?,
+    }
+    if against.is_some() { report.reference = .Some(mud_lab.analyze_waveform(reference, first, end)?) }
+    if plot is .Some(path) {
+        let traces: Vec<mud_plots.WaveformTrace> = []
+        if report.reference is .Some(levels) {
+            let name = std.path.file_name_in(std.path.host_flavor(), against ?? "") ?? ""
+            traces.push(mud_plots.WaveformTrace { name: inline_text(name), samples: move reference, levels })
+        }
+        let name = std.path.file_name_in(std.path.host_flavor(), wav) ?? wav.clone()
+        traces.push(mud_plots.WaveformTrace { name: inline_text(name), samples: move input, levels: report.input })
+        let layout: mud_plots.WaveformLayout = if view == "overlay" { .Overlay } else if scale == "independent" { .Independent } else { .Stacked }
+        mud_plots.save_waveform_plot(traces, rate, side, frames, first, end, layout, path)?
+    }
+    if g.is_json() {
+        println(std.json.encode(report))
+    } else if !g.quiet {
+        let label = match against { .Some(path) => "$wav vs $path", .None => wav.clone() }
+        let info = "$rate Hz, $side, ${report.frames} frames"
+        if g.out.active() {
+            println(g.out.receipt("waveform", label, plot ?? ""))
+            println(g.out.row("audio", info, 14, .Faint))
+        } else {
+            let dest = match plot { .Some(p) => " -> $p", .None => "" }
+            println("waveform $label: $info$dest")
+        }
+        if report.reference is .Some(levels) { println(waveform_readout(g.out, "reference", levels)) }
+        println(waveform_readout(g.out, "input", report.input))
+    }
+}

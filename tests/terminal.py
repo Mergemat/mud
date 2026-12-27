@@ -47,7 +47,7 @@ assert "\x1b" not in terminal("doctor", CLICOLOR="0")
 assert json.loads(terminal("doctor", "--json"))["blood"]
 assert json.loads(terminal("bench", "--bad-flag", "--json", status=2))["error"]
 for width in (40, 60, 80, 120):
-    for args in [("--help",), ("--help-all",), ("analyze", "response", "-h")]:
+    for args in [("--help",), ("--help-all",), ("analyze", "response", "-h"), ("analyze", "waveform", "-h")]:
         text = terminal(*args, width=width)
         assert "\x1b[" in text and "━━━━━" in text
         lines = re.sub(r"\x1b\[[\d;]*m", "", text).splitlines()

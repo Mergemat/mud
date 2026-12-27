@@ -1,0 +1,41 @@
+namespace mud_lab
+
+@derive(Copy, std.Json)
+pub struct WaveformLevels {
+    pub min: f64
+    pub max: f64
+    pub peak: f64
+    pub peak_frame: u64
+    pub peak_dbfs: f64
+    pub rms: f64
+    pub rms_dbfs: f64
+}
+
+// Measure the original samples before display reduction. Keep the first
+// absolute frame of a tied peak so its timestamp is stable across zooms.
+pub fn analyze_waveform(xs: [f32], first: u64, end: u64) -> WaveformLevels fails { mud_core.MudError } {
+    if first >= end || end > xs.len() {
+        fail mud_core.err("WINDOW", "empty or invalid waveform time range")
+    }
+    let low = xs[first].to_f64()
+    let high = low
+    let peak = 0.0
+    let peak_frame = first
+    let sum = 0.0
+    for i in first..end {
+        let sample = xs[i].to_f64()
+        if !std.f64.is_finite(sample) { fail mud_core.err("WAV", "non-finite sample at frame $i") }
+        low = std.f64.min(low, sample)
+        high = std.f64.max(high, sample)
+        if std.f64.abs(sample) > peak {
+            peak = std.f64.abs(sample)
+            peak_frame = i
+        }
+        sum += sample*sample
+    }
+    let rms = std.f64.sqrt(sum/(end-first).to_f64())
+    WaveformLevels {
+        min: low, max: high, peak, peak_frame, peak_dbfs: mud_core.db_from_linear(peak),
+        rms, rms_dbfs: mud_core.db_from_linear(rms),
+    }
+}

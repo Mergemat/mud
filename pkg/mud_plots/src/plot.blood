@@ -1,0 +1,114 @@
+namespace mud_plots
+
+// Raster and vector exports use the same coordinates, ticks and trace breaks.
+struct Plot {
+    vector: bool
+    canvas: Canvas
+    svg: str
+}
+
+fn fit_caption(text: str, limit: i64) -> str {
+    if text_width(text) <= limit { return text.clone() }
+    let out = std.bytes.Bytes.new()
+    let chars: [u8] = text
+    let width = text_width("...")
+    for ch in chars {
+        let data = plot_glyph(ch)
+        let glyph: [u8] = data
+        width += (glyph[0]-'A').to_i64()
+        if width > limit { break }
+        if ch < 128 { out.push_byte(ch) }
+    }
+    out.push_str("...")
+    std.bytes.Bytes.into_str(move out) ?? ""
+}
+
+fn paint(col: Color) -> str { "rgb(${col.r},${col.g},${col.b})" }
+
+fn Plot.label(mut p: Plot, x: i64, y: i64, text: str, col: Color) {
+    if p.vector {
+        p.svg.push("<text x=\"$x\" y=\"${y+16}\" fill=\"${paint(col)}\">${svg_escape(text)}</text>\n")
+    } else { p.canvas.draw_text(x, y, text, col) }
+}
+
+fn Plot.right(mut p: Plot, x: i64, y: i64, text: str, col: Color) {
+    p.label(x-text_width(text), y, text, col)
+}
+
+fn Plot.box(mut p: Plot, x: i64, y: i64, w: i64, h: i64, col: Color) {
+    if p.vector {
+        p.svg.push("<rect x=\"$x\" y=\"$y\" width=\"$w\" height=\"$h\" fill=\"${paint(col)}\"/>\n")
+    } else { p.canvas.fill_rect(x, y, w, h, col) }
+}
+
+fn Plot.dot(mut p: Plot, x: i64, y: i64, radius: i64, col: Color) {
+    if p.vector {
+        p.svg.push("<circle cx=\"$x\" cy=\"$y\" r=\"$radius\" fill=\"${paint(col)}\"/>\n")
+        return
+    }
+    for j in (-radius)..=radius {
+        for i in (-radius)..=radius {
+            let coverage = std.f64.clamp(radius.to_f64()+0.5-std.f64.sqrt((i*i+j*j).to_f64()), 0.0, 1.0)
+            p.canvas.blend_px(x+i, y+j, rgba(col.r, col.g, col.b, (255.0*coverage).to_u8()))
+        }
+    }
+}
+
+// Walk the major axis, blending fractional edge coverage on the minor axis.
+fn Canvas.smooth_line(mut c: Canvas, x: f64, y: f64, x2: f64, y2: f64, col: Color, width: f64) {
+    let steep = std.f64.abs(y2-y) > std.f64.abs(x2-x)
+    let a = if steep { y } else { x }
+    let b = if steep { y2 } else { x2 }
+    let first = std.f64.round(std.f64.min(a,b)).to_i64()
+    let last = std.f64.round(std.f64.max(a,b)).to_i64()
+    for i in first..=last {
+        let t = if a == b { 0.0 } else { std.f64.clamp((i.to_f64()-a)/(b-a), 0.0, 1.0) }
+        let mid = if steep { x+(x2-x)*t } else { y+(y2-y)*t }
+        let center = std.f64.round(mid).to_i64()
+        for j in (center-2)..=(center+2) {
+            let d = std.f64.abs(j.to_f64()-mid)
+            let alpha = (255.0*std.f64.clamp((width+1.0)*0.5-d, 0.0, 1.0)).to_u8()
+            let ink = rgba(col.r, col.g, col.b, alpha)
+            if steep { c.blend_px(j, i, ink) } else { c.blend_px(i, j, ink) }
+        }
+    }
+}
+
+fn Plot.new(height: i64, vector: bool) -> Plot {
+    Plot {
+        vector,
+        canvas: if vector { Canvas.new(0, 0, bg_color()) } else { Canvas.new(1800, height.to_u64(), bg_color()) },
+        svg: r##"<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="HEIGHT" viewBox="0 0 1800 HEIGHT" font-family="Inter, sans-serif" font-size="22"><rect width="1800" height="HEIGHT" fill="#0f1219"/>"##.replace("HEIGHT", "$height"),
+    }
+}
+
+fn Plot.save(mut p: Plot, path: str) needs { std.sys.Fs } fails { mud_core.MudError } {
+    if p.vector {
+        p.svg.push("</svg>\n")
+        mud_core.write_text_file(path, p.svg)?
+    } else { mud_core.write_bytes(path, encode_png_rgba(1800, p.canvas.height.to_u32(), p.canvas.pixels))? }
+}
+
+// Retain both extrema in chronological order in each pixel column, even
+// for a single-sample spike in a long capture. Close zooms keep every sample.
+fn sample_vertices(xs: [f32], start: u64, stop: u64, width: u64) -> Vec<u64> {
+    let count = stop-start
+    let bins = if count < width { count } else { width }
+    let out: Vec<u64> = []
+    for i in 0..bins {
+        let first = start + i*count/bins
+        let end = start + (i+1)*count/bins
+        let low = first
+        let high = first
+        for j in (first+1)..end {
+            if xs[j] < xs[low] { low = j }
+            if xs[j] > xs[high] { high = j }
+        }
+        out.push(first)
+        if low != first && low < high { out.push(low) }
+        if high != first { out.push(high) }
+        if low > high { out.push(low) }
+        if end-1 != out[out.len()-1] { out.push(end-1) }
+    }
+    out
+}

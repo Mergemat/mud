@@ -1,0 +1,190 @@
+namespace mud_plots
+
+@derive(Copy, Eq)
+pub enum WaveformLayout { Stacked, Independent, Overlay }
+
+pub struct WaveformTrace {
+    pub name: str
+    pub samples: Vec<f32>
+    pub levels: mud_lab.WaveformLevels
+}
+
+@derive(Copy)
+struct WavePanel {
+    first: u64
+    end: u64
+    top: i64
+    height: i64
+    limit: f64
+}
+
+// A symmetric axis leaves the zero line in the same place on every panel.
+// Round outwards to a readable mark, including for float WAVs above 0 dBFS.
+fn wave_limit(peak: f64) -> f64 {
+    if peak == 0.0 { return 1.0 }
+    let unit = std.f64.pow(10.0, std.f64.floor(std.f64.log10(peak)))
+    // A float sample at 0.1 is slightly above the decimal tick.
+    std.f64.ceil(peak/unit-0.000001)*unit
+}
+
+fn wave_tick(value: f64, limit: f64) -> str {
+    if value == 0.0 { return "0" }
+    if limit < 0.01 || limit >= 1000.0 {
+        let power = std.f64.floor(std.f64.log10(limit))
+        let mantissa = value/std.f64.pow(10.0, power)
+        return "${mud_core.format_f64(mantissa, 1)}e${power.to_i64()}"
+    }
+    // The mid tick can require an extra decimal (e.g. 0.25 for 0.5).
+    mud_core.format_f64(value, tick_precision(limit)+1)
+}
+
+fn Plot.wave_grid(mut p: Plot, w: WavePanel, rate: f64, times: bool) {
+    p.box(112, w.top, 1633, w.height+1, rgb(4,8,14))
+    let start = w.first.to_f64()/rate
+    let span = (w.end-w.first).to_f64()/rate
+    let step = tick_step(span, 16.0)
+    let base = std.f64.ceil(start/step-1.0e-8)
+    let prev = 0i64
+    for i in 0..=16u64 {
+        let t = (base+i.to_f64())*step
+        let x = 112 + std.f64.round(1632.0*(t-start)/span).to_i64()
+        if x > 1744 { break }
+        p.box(x, w.top, 1, w.height, grid_color())
+        if !times { continue }
+        let label = mud_core.format_f64(t, tick_precision(step))
+        let width = text_width(label)
+        let left = std.num.min(x-width/2, 1788-width)
+        if left > prev+14 {
+            p.label(left, w.top+w.height+14, label, muted_color())
+            prev = left+width
+        }
+    }
+    for i in -2i64..=2i64 {
+        let y = w.top+w.height/2-i*(w.height-28)/4
+        p.box(104, y, 1641, 1, if i == 0 { rgb(80,97,117) } else { grid_color() })
+        p.right(94, y-8, wave_tick(w.limit*i.to_f64()*0.5, w.limit), muted_color())
+    }
+}
+
+fn Plot.wave_trace(mut p: Plot, w: WavePanel, xs: [f32], col: Color, width: f64) {
+    let indices = sample_vertices(xs, w.first, w.end, 1632)
+    // The right edge is the exclusive end time, even for a one-frame zoom.
+    let dx = 1632.0/(w.end-w.first).to_f64()
+    let mid = (w.top+w.height/2).to_f64()
+    let scale = (w.height-28).to_f64()*0.5/w.limit
+    let path = ""
+    let last_x = 0.0
+    let last_y = 0.0
+    for i in indices {
+        let x = 112.0+(i-w.first).to_f64()*dx
+        let y = mid-xs[i].to_f64()*scale
+        if p.vector {
+            let cmd = if i == w.first { "M" } else { "L" }
+            path.push("$cmd${mud_core.format_f64(x,2)} ${mud_core.format_f64(y,2)}")
+        } else if i != w.first {
+            p.canvas.smooth_line(last_x, last_y, x, y, col, width)
+        }
+        if dx >= 10.0 {
+            p.dot(std.f64.round(x).to_i64(), std.f64.round(y).to_i64(), 4, col)
+        }
+        last_x = x
+        last_y = y
+    }
+    if p.vector {
+        p.svg.push("<path d=\"$path\" fill=\"none\" stroke=\"${paint(col)}\" stroke-width=\"$width\" stroke-linejoin=\"round\"/>\n")
+    }
+}
+
+// Apply opacity to the entire trace once. Blending each segment separately
+// would cover the reference wherever many cycles fall in one pixel.
+fn Plot.wave_overlay(mut p: Plot, w: WavePanel, xs: [f32]) {
+    if p.vector { p.svg.push("<g opacity=\"0.667\">") }
+    let under = p.canvas.pixels.clone()
+    p.wave_trace(w, xs, amber_color(), 2.0)
+    if p.vector { p.svg.push("</g>\n"); return }
+    let stride = p.canvas.width*4
+    for i in (w.top.to_u64()*stride)..((w.top+w.height).to_u64()*stride) {
+        p.canvas.pixels[i] = ((under[i].to_u32()+2*p.canvas.pixels[i].to_u32())/3).to_u8()
+    }
+}
+
+fn Plot.wave_legend(mut p: Plot, trace: WaveformTrace, role: str, col: Color, left: i64, right: i64, y: i64) {
+    let rms = mud_core.format_f64(trace.levels.rms_dbfs, 1)
+    let peak = mud_core.format_f64(trace.levels.peak_dbfs, 1)
+    let levels = "RMS  $rms     Peak  $peak dBFS"
+    p.label(left, y, role, col)
+    let x = left+text_width(role)+22
+    p.label(x, y, fit_caption(trace.name, right-x-text_width(levels)-32), ink_color())
+    p.right(right, y, levels, muted_color())
+}
+
+pub fn save_waveform_plot(
+    traces: [WaveformTrace], rate: u32, channel: str, frames: u64, first: u64, end: u64,
+    layout: WaveformLayout, path: str,
+) needs { std.sys.Fs } fails { mud_core.MudError } {
+    let pair = traces.len() == 2
+    if !pair && (traces.len() != 1 || layout != .Stacked) {
+        fail mud_core.err("WAVEFORM", "expected one waveform or a reference and an input")
+    }
+    for trace in traces {
+        if rate == 0 || first >= end || end > frames || frames > trace.samples.len() {
+            fail mud_core.err("WINDOW", "invalid waveform plot range")
+        }
+    }
+    let p = Plot.new(1080, mud_core.ascii_lower(path).ends_with(".svg"))
+    let overlay = layout == .Overlay
+    let independent = layout == .Independent
+    let overview = first > 0 || end < frames
+    let sr = rate.to_f64()
+    let digits = std.num.max(3u64, tick_precision(1.0/sr))
+    let start_s = mud_core.format_f64(first.to_f64()/sr, digits)
+    let end_s = mud_core.format_f64(end.to_f64()/sr, digits)
+    let side = if channel == "mono" { "Mono" } else if channel == "right" { "Right" } else { "Left" }
+    let mode = if !pair { "Amplitude" } else if overlay { "Overlay" } else if independent { "Stacked, independent scales" } else { "Stacked, shared scale" }
+    p.label(34, 29, "Waveform", amber_color())
+    p.label(185, 29, "$mode     /     Time (s)", muted_color())
+    p.right(1766, 29, "$side     $rate Hz     ${end-first} frames     $start_s - $end_s s", muted_color())
+    p.box(0, 75, 1800, 1, grid_color())
+
+    let bottom = if overview { 732i64 } else { 1012i64 }
+    let height = if pair && !overlay { (bottom-148-84)/2 } else { bottom-148 }
+    let peak = traces[0].levels.peak
+    if pair { peak = std.f64.max(peak, traces[1].levels.peak) }
+    for i in 0..traces.len() {
+        let top = if overlay { 148i64 } else { 148+i.to_i64()*(height+84) }
+        let w = WavePanel {
+            first, end, top, height,
+            limit: wave_limit(if independent { traces[i].levels.peak } else { peak }),
+        }
+        let role = if pair && i == 0 { "Reference" } else { "Input" }
+        let col = if i == 0 { cyan_color() } else { amber_color() }
+        let left = if overlay && i == 1 { 964i64 } else { 112i64 }
+        let right = if overlay && i == 0 { 892i64 } else { 1744i64 }
+        p.wave_legend(traces[i], role, col, left, right, top-43)
+        if overlay && i == 1 {
+            p.wave_overlay(w, traces[i].samples)
+        } else {
+            p.wave_grid(w, sr, overlay || i+1 == traces.len())
+            p.wave_trace(w, traces[i].samples, col, if overlay { 3.0 } else { 1.6 })
+        }
+    }
+    if overview {
+        let full = mud_lab.analyze_waveform(traces[0].samples, 0, frames)?
+        let w = WavePanel { first: 0, end: frames, top: 852, height: 160, limit: wave_limit(full.peak) }
+        p.label(112, 808, if pair { "Reference overview" } else { "Input overview" }, cyan_color())
+        p.right(1744, 808, "Selection     $start_s - $end_s s", muted_color())
+        p.wave_grid(w, sr, true)
+        p.wave_trace(w, traces[0].samples, rgb(68,127,179), 1.5)
+        let dx = 1632.0/frames.to_f64()
+        let x = 112+std.f64.round(first.to_f64()*dx).to_i64()
+        let right = 112+std.f64.round(end.to_f64()*dx).to_i64()
+        // Even a single sample on a long recording gets a visible locator.
+        p.box(x-1, w.top, 2, w.height, ink_color())
+        if right > x {
+            p.box(right-1, w.top, 2, w.height, ink_color())
+            p.box(x, w.top, right-x, 2, ink_color())
+            p.box(x, w.top+w.height-2, right-x, 2, ink_color())
+        }
+    }
+    p.save(path)?
+}

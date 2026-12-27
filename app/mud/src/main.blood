@@ -534,6 +534,9 @@ fn run_cmd(cmd: MudCmd, g: GlobalOpts) -> u8 needs { std.sys.Env, std.sys.Fs, st
         },
         .Analyze { sub } => {
             match sub {
+                .Waveform { wav, against, time, channel, view, scale, plot } => {
+                    run_waveform(wav, against, time, channel, view, scale, plot, g)?
+                },
                 .Spectrogram { wav, against, match_out, difference, time, hz, db, fft, hop, channel, plot } => {
                     run_spectrogram(wav, against, match_out, difference, time, hz, db, fft, hop, channel, plot, g)?
                 },

@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import wave
+import xml.etree.ElementTree as ET
 
 root = Path(__file__).resolve().parents[1]
 cli = sys.argv[1] if len(sys.argv) > 1 else str(root / "mud")
@@ -36,6 +37,38 @@ def wav(name, data, rate=48000):
     with wave.open(str(work / name), "wb") as file:
         file.setparams((len(data[0]), 2, rate, 0, "NONE", ""))
         file.writeframes(b"".join(struct.pack("<" + "h" * len(row), *row) for row in data))
+
+
+def waveforms():
+    wav("dry & raw.wav", [(16384, -16384)] * 96)
+    wav("wet.wav", [(0, 32767)] * 48 + [(8192, -4096)] * 48 + [(32767, 0)])
+    args = ("analyze", "waveform", "wet.wav")
+    pair = (*args, "--against", "dry & raw.wav")
+    whole = mud(*pair)
+    assert whole["frames"] == 96 and whole["input"]["peak_frame"] == 48
+    assert whole["reference"]["rms"] == 0.5 and whole["input"]["peak"] == 0.25
+    detail = (*pair, "--time", "0.001..0.002", "--channel", "right")
+    report = mud(*detail, "--plot", "pair.svg")
+    assert report["start_frame"] == 48 and report["frames"] == 48
+    assert report["input"]["max"] == -0.125 and report["reference"]["min"] == -0.5
+    svg = ET.parse(work / "pair.svg").getroot()
+    assert "dry & raw.wav" in list(svg.itertext()) and "Reference overview" in list(svg.itertext())
+    assert len(svg.findall("{*}path")) == 3
+    assert len(svg.findall("{*}circle")) == 2 * 48 + 96
+    assert mud(*detail, "--scale", "independent")["input"] == report["input"]
+    overlay = mud(*detail, "--view", "overlay", "-o", "overlay.png")
+    assert overlay["reference"] == report["reference"]
+    assert (work / "overlay.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+    single = mud(*args, "--time", "0.001..0.00102", "--channel", "mono")
+    assert single["frames"] == 1 and single["input"]["rms"] == 0.0625
+    assert single["reference"] is None
+    for flags in [("--time", "0..1"), ("--time", "0..0.000001"), ("--channel", "bad"),
+                  ("--view", "bad"), ("--scale", "bad"), ("-o", "plot.jpg"),
+                  ("--view", "overlay", "--scale", "independent")]:
+        assert mud(*pair, *flags, status=2)["error"]["code"] == "BAD_VALUE"
+    assert mud(*args, "--view", "overlay", status=2)["error"]["code"] == "BAD_VALUE"
+    wav("other.wav", [(0,)] * 48, rate=44100)
+    assert mud(*args, "--against", "other.wav", status=1)["error"]["code"] == "COMPARE"
 
 
 def switches():
@@ -158,7 +191,8 @@ int main() {
 
 with tempfile.TemporaryDirectory(prefix="mud-dsp-") as directory:
     work = Path(directory)
+    waveforms()
     switches()
     convolution()
     midi()
-    print("Verified Boolean controls, stereo convolution and MIDI output")
+    print("Verified waveforms, Boolean controls, stereo convolution and MIDI output")

@@ -8,7 +8,7 @@ pub fn guide_topics() -> Vec<(str, str)> {
         ("lang", "Syntax, units, state, context objects and DSP recipes"),
         ("project", "Create, check, lint and inspect plugins, global flags and exit codes"),
         ("render", "Generate test signals, render WAVs, automate controls and audition A/B audio"),
-        ("analyze", "Spectrograms, WAV comparisons, harmonics, phase and group delay"),
+        ("analyze", "Waveforms, spectrograms, WAV comparisons, harmonics, phase and group delay"),
         ("test", "Built-in invariants & .test.json suite schema (expect, bands, windows)"),
         ("spectral", "@spectral functions, bin/ctx fields, bell/complex, latency and stage storage"),
         ("ui", ".mudx layout, native editor scenes and WGSL shaders"),
@@ -308,6 +308,29 @@ See mud guide analyze for plots."#)
 Use -o, --out or --plot to save a plot. Omit the path for measurements only.
 Use --json for numeric results. For WAVs, --time selects the audio measured.
 --hz and --db zoom the display without filtering the audio.
+
+mud analyze waveform WAV [-o PNG|SVG]
+  --time START..END    absolute seconds, default whole clip or shared duration
+  --channel CHANNEL    left (default), right or mono. The stereo alias folds to mono.
+  --against REF.wav    aligned reference at the same sample rate
+  --view VIEW          stacked (default) or overlay for a comparison
+  --scale SCALE        shared (default) or independent for two stacked traces
+
+Use --time to zoom in. Bounds round to the nearest frame and the end is
+exclusive. A close zoom shows individual samples. Longer spans keep both
+extrema in each display column. The overview marks the selected window.
+For a pair, blue shows the reference and orange shows the input. Both
+start at frame zero and stop at the shorter length. The overview follows
+the reference. Independent scales change only the axes.
+
+Peak and RMS use all samples in the selection. JSON includes signed min
+and max, linear and dBFS levels and the absolute zero-based peak_frame
+for input and, with --against, reference.
+
+Use the aligned WAVs from mud guide render.
+  mud analyze waveform dry.wav --time 0.1..0.11 -o detail.svg
+  mud analyze waveform wet.wav --against dry.wav --time 0.1..0.12 -o pair.png
+  mud analyze waveform wet.wav --against dry.wav --view overlay --time 0..0.001 -o samples.svg
 
 mud analyze spectrogram WAV [-o PNG]
   --time START..END    absolute seconds, default whole clip or shared duration

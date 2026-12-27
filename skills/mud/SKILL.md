@@ -99,12 +99,14 @@ For the Orbit effect, run the following from the project directory. Use a fresh 
 mud audition --set trim=-6 -o out/ab
 mud generate sine --freq 440 --seconds 3 -o out/tone.wav
 mud render --input out/tone.wav --set trim=-6 --align -o out/wet.wav
+mud analyze waveform out/wet.wav --against out/tone.wav --time 1..1.01 -o out/waveform.svg
 mud analyze harmonics out/wet.wav --freq 440 --time 1..2 -o out/harmonics.png
 mud analyze spectrogram out/wet.wav --against out/tone.wav --db=-12..12 -o out/diff.png
 mud analyze response --set trim=-6 --hz 1000 -o out/response.svg
 ```
 
 - Expect roughly −6 dB of gain at 1 kHz and near-zero group delay for this trim effect.
+- Use `mud analyze waveform` to compare attacks on a shared amplitude scale. Add `--view overlay` to check alignment, or `--scale independent` to inspect quieter detail in stacked plots. Select a shorter `--time` range to see individual samples.
 - Listen to `dry.wav` and `matched.wav` in the audition directory. Inspect `report.json`, `spectrum.png` and `spectrogram.png`. The raw difference is wet minus dry.
 - Audition compensates latency automatically. For render use `--align`. In tests set `"align": true`. To capture an echo or release, add silence with `--tail SEC` when rendering or auditioning.
 - For a note-triggered instrument, send note-on and note-off events. Try `mud audition --signal silence --at 0.1:@note60=110 --at 1:@note60=0 -o out/note` in a MIDI project.

@@ -27,32 +27,8 @@ pub fn impulse_window(xs: [f32], peak: u64) -> ImpulseWindow {
     ImpulseWindow { first, end }
 }
 
-// Retain both extrema in chronological order in each pixel column, even
-// for a single-sample spike in a long capture. Close zooms keep every sample.
-fn impulse_vertices(xs: [f32], w: ImpulseWindow, width: u64) -> Vec<u64> {
-    let count = w.end-w.first
-    let bins = if count < width { count } else { width }
-    let out: Vec<u64> = []
-    for i in 0..bins {
-        let first = w.first + i*count/bins
-        let end = w.first + (i+1)*count/bins
-        let low = first
-        let high = first
-        for j in (first+1)..end {
-            if xs[j] < xs[low] { low = j }
-            if xs[j] > xs[high] { high = j }
-        }
-        out.push(first)
-        if low != first && low < high { out.push(low) }
-        if high != first { out.push(high) }
-        if low > high { out.push(low) }
-        if end-1 != out[out.len()-1] { out.push(end-1) }
-    }
-    out
-}
-
-fn ResponsePlot.impulse(mut p: ResponsePlot, r: mud_lab.ResponseReport, w: ImpulseWindow, single: bool) {
-    let indices = impulse_vertices(r.impulse, w, 1632)
+fn Plot.impulse(mut p: Plot, r: mud_lab.ResponseReport, w: ImpulseWindow, single: bool) {
+    let indices = sample_vertices(r.impulse, w.first, w.end, 1632)
     let top = 150i64
     let h = if single { 780i64 } else { 448i64 }
     let peak = w.first
@@ -130,7 +106,7 @@ fn ResponsePlot.impulse(mut p: ResponsePlot, r: mud_lab.ResponseReport, w: Impul
                     p.canvas.blend_px(j, k, rgba(col.r,col.g,col.b,alpha.to_u8()))
                 }
             }
-            p.canvas.smooth_line(last_x, last_y, x, y, col)
+            p.canvas.smooth_line(last_x, last_y, x, y, col, 3.0)
         }
         last_x = x
         last_y = y
