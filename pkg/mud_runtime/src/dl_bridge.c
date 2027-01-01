@@ -16,7 +16,9 @@ static dl_handle_t dl_open_lib(const char* p) {
     return lib;
 }
 static void* dl_sym_lib(dl_handle_t h, const char* s) { return (void*)GetProcAddress(h, s); }
-static void dl_close_lib(dl_handle_t h) { if (h) FreeLibrary(h); }
+/* Blood cdylib DLLs register runtime/TLS/exception handlers on Windows that run
+   at process teardown; keep loaded Blood DLLs mapped until process exit. */
+static void dl_close_lib(dl_handle_t h) { (void)h; }
 #else
 #include <dlfcn.h>
 typedef void* dl_handle_t;

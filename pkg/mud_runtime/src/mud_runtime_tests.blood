@@ -2,7 +2,7 @@ namespace mud_runtime
 
 test "compile, introspect, render, and bench a Blood plugin" {
     provide { std.sys.Host, std.os.Libc, DlKernel } {
-        let base = std.sys.Env.var("TMPDIR") ?? "/tmp"
+        let base = std.sys.Env.var("TMPDIR") ?? (std.sys.Env.var("TEMP") ?? "/tmp")
         let seed = std.sys.Fs.temp_seed("mud-rt-test")
         let dir = std.os.temp_name(base, "mud-rt-test", seed.0, seed.1)
         std.sys.Fs.create_dir(dir)?

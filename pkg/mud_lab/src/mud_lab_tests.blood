@@ -18,7 +18,7 @@ test "compare loudness matching and difference" {
 }
 
 fn compile_inline(name: str, src: str) -> mud_runtime.CompiledPlugin needs { std.sys.Env, std.sys.Fs, std.sys.Process, mud_runtime.DlKernel } fails { mud_core.MudError } {
-    let base = std.sys.Env.var("TMPDIR") ?? "/tmp"
+    let base = std.sys.Env.var("TMPDIR") ?? (std.sys.Env.var("TEMP") ?? "/tmp")
     let seed = std.sys.Fs.temp_seed("mud-lab-test")
     let dir = std.os.temp_name(base, "mud-lab-test", seed.0, seed.1)
     try { std.sys.Fs.create_dir(dir)? } catch {
@@ -121,14 +121,28 @@ test "schroeder rt60 decay measurement" {
     assert dec.rt60_seconds > 0.42 && dec.rt60_seconds < 0.58
 }
 
-test "run the bundled delay, saturator and spectral gate suites" {
+fn run_bundled_suite(name: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, mud_runtime.DlKernel } fails { mud_core.MudError } {
+    let base = "skills/mud/examples/$name"
+    let c = mud_runtime.compile_plugin("${base}.blood")?
+    let report = run_test_suite(c, .Some("${base}.test.json"), .None)?
+    assert report.failed == 0 && report.passed >= 4
+}
+
+test "run the bundled delay suite" {
     provide { std.sys.Host, std.os.Libc, mud_runtime.DlKernel } {
-        for name in ["delay", "saturator", "spectral_gate"] {
-            let base = "skills/mud/examples/$name"
-            let c = mud_runtime.compile_plugin("${base}.blood")?
-            let report = run_test_suite(c, .Some("${base}.test.json"), .None)?
-            assert report.failed == 0 && report.passed >= 4
-        }
+        run_bundled_suite("delay")?
+    }
+}
+
+test "run the bundled saturator suite" {
+    provide { std.sys.Host, std.os.Libc, mud_runtime.DlKernel } {
+        run_bundled_suite("saturator")?
+    }
+}
+
+test "run the bundled spectral gate suite" {
+    provide { std.sys.Host, std.os.Libc, mud_runtime.DlKernel } {
+        run_bundled_suite("spectral_gate")?
     }
 }
 

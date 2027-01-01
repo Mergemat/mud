@@ -6,11 +6,14 @@ namespace mud {
 // Resolve only the DLL next to the loaded module. A DAW's working directory,
 // application directory and PATH are unrelated to the installed VST3 bundle.
 class KernelLibrary {
-    juce::DynamicLibrary library;
+    static juce::DynamicLibrary& sharedLibrary() {
+        static juce::DynamicLibrary instance(path());
+        return instance;
+    }
 
     template <typename Function>
     Function bind(const char* symbol) {
-        auto address = library.getFunction(symbol);
+        auto address = sharedLibrary().getFunction(symbol);
         if (!address) throw std::runtime_error(std::string("Missing DSP export: ") + symbol);
         return reinterpret_cast<Function>(address);
     }
@@ -21,7 +24,7 @@ class KernelLibrary {
     }
 
 protected:
-    KernelLibrary() : library(path()) {}
+    KernelLibrary() = default;
     #define MUD_BIND(symbol) decltype(&::symbol) symbol = bind<decltype(&::symbol)>(#symbol)
     MUD_BIND(mud_kernel_latency);
     MUD_BIND(mud_kernel_create);

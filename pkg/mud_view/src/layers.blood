@@ -82,15 +82,18 @@ fn compile_shader_spec(
             if inp.src.is_empty() { fail mud_core.err("VIEW", "missing texture src for '${inp.name}'") }
             images.push(png(base_path, inp.src, mut cache)?)
         }
+        let gx = inp.x
+        let gy = if inp.y == 0u64 && gx > 0u64 { 1u64 } else { inp.y }
+        let gz = if inp.z == 0u64 { 1u64 } else { inp.z }
         args.push(Input {
             kind: inp.kind.clone(),
             name: inp.name.clone(),
             image: index,
             value: inp.value.clone(),
             bytes: inp.bytes,
-            x: inp.x,
-            y: inp.y,
-            z: inp.z,
+            x: gx,
+            y: gy,
+            z: gz,
         })
     }
     let (metal, spirv, gpu) = if sh.src.ends_with(".metal") {
