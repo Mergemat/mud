@@ -7,8 +7,10 @@ namespace mud {
 // application directory and PATH are unrelated to the installed VST3 bundle.
 class KernelLibrary {
     static juce::DynamicLibrary& sharedLibrary() {
-        static juce::DynamicLibrary instance(path());
-        return instance;
+        // Blood cdylib DLLs register process-level runtime/TLS handlers on
+        // Windows; keep the kernel DLL mapped until process exit.
+        static auto* instance = new juce::DynamicLibrary(path());
+        return *instance;
     }
 
     template <typename Function>
