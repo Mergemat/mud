@@ -66,13 +66,16 @@ test "unit helpers and biquad" {
 test "delay line exact integer delay" {
     let dl = DelayLine.new(100.0)
     dl.prepare(1000.0)
+    let checked = 0u64
     for i in 0..20u64 {
         let out = dl.read_samples(4.0)
         dl.push(i.to_f64() + 1.0)
         if i >= 4u64 {
             assert(std.f64.abs(out - ((i - 4u64).to_f64() + 1.0)) < 1.0e-9)
+            checked += 1u64
         }
     }
+    assert(checked == 16u64)
 }
 
 test "stft unity reconstruction" {

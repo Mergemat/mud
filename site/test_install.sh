@@ -25,6 +25,7 @@ test "$(mud --version)" = "$version"
 kit="$MUD_PREFIX/share/mud/current"
 cmp "$kit/skills/mud/SKILL.md" "$root/skills/mud/SKILL.md"
 cmp "$kit/libexec/mud" "$root/build/mud"
+test -s "$kit/lib/mud/package.blood"
 "$kit/toolchain/blood" --version | grep -Fq "blood $(sh "$root/scripts/blood-version.sh") "
 # Missing tools should produce specific fixes, without reporting optional auval.
 mkdir "$tmp/minimal"
@@ -32,7 +33,7 @@ ln -s "$(command -v clang++)" "$tmp/minimal/clang++"
 (
     export MUD_ROOT="$kit" BLOOD_BIN="$kit/toolchain/blood" PATH="$tmp/minimal"
     if "$kit/libexec/mud" doctor > missing.txt; then exit 1; else test "$?" = 1; fi
-    if "$kit/libexec/mud" build "$kit/skills/mud/examples/gain.mud" 2> missing-build.txt; then exit 1; else test "$?" = 1; fi
+    if "$kit/libexec/mud" build "$kit/skills/mud/examples/gain.blood" 2> missing-build.txt; then exit 1; else test "$?" = 1; fi
     test ! -e out
 )
 for report in missing.txt missing-build.txt; do
@@ -57,7 +58,7 @@ printf '%s\n' '#!/bin/sh' 'exit 1' > "$tmp/minimal/ninja"
 chmod +x "$tmp/minimal/"{cmake,ninja}
 test "$(PATH="$tmp/minimal:$PATH" mud doctor)" = "Ready to build desktop plugins."
 test -z "$(mud doctor -q)"
-python3 "$root/tests/terminal.py"
+python3 "$root/tests/terminal.py" "$(command -v mud)"
 cmp "$kit/libexec/mud-naga" "$root/build/mud-naga"
 test -s "$kit/NAGA-NOTICES.txt"
 test -s "$kit/sdk/JUCE/LICENSE.md"
@@ -77,14 +78,13 @@ check_command_help() {
     [[ $help == "usage: mud $*"*$'\nglobal: '* ]]
     grep -Fq "  mud $*" commands.txt
 }
-for verb in new check lint test build map show bench render generate audition analyze doctor lsp guide; do
+for verb in new check lint test build show bench render generate audition analyze doctor guide; do
     check_command_help "$verb"
 done
-check_command_help guide lang
 for subcommand in waveform spectrogram harmonics response; do
     check_command_help analyze "$subcommand"
 done
-if grep -Eq '  mud (describe|ui|shader|validate|portable|bootstrap|serve|lang)( |$)' commands.txt; then exit 1; fi
+if grep -Eq '  mud (describe|ui|shader|validate|portable|bootstrap|serve|lang|map|lsp)( |$)' commands.txt; then exit 1; fi
 mud build -h | grep -q -- '--validate'
 mud build -h | grep -q -- '--portable'
 if mud lang 2>usage.log; then exit 1; else test "$?" = 2; fi
@@ -93,25 +93,17 @@ if mud bootstrap 2>usage.log; then exit 1; else test "$?" = 2; fi
 if mud portable 2>usage.log; then exit 1; else test "$?" = 2; fi
 if mud validate 2>usage.log; then exit 1; else test "$?" = 2; fi
 if mud ui 2>usage.log; then exit 1; else test "$?" = 2; fi
+if mud map 2>usage.log; then exit 1; else test "$?" = 2; fi
+if mud lsp 2>usage.log; then exit 1; else test "$?" = 2; fi
 if mud describe render 2>usage.log; then exit 1; else test "$?" = 2; fi
 mud guide list --json > topics.json
-for topic in lang project render analyze test perf ui build; do
-    grep -q "\"name\":\"$topic\"" topics.json
+for topic in overview dsp params ui testing perf; do
+    grep -q "\"$topic\"" topics.json
     mud guide "$topic" > "$topic.guide"
     mud guide "$topic" --json > "$topic.json"
     grep -q "\"topic\":\"$topic\"" "$topic.json"
     test -s "$topic.guide"
 done
-grep -q 'mud guide analyze' "$kit/skills/mud/SKILL.md"
-grep -q 'mud guide render' "$kit/skills/mud/SKILL.md"
-for verb in generate render audition; do
-    grep -q "mud $verb " render.guide
-done
-for subcommand in waveform spectrogram harmonics response; do
-    grep -q "mud analyze $subcommand " analyze.guide
-done
-grep -q -- '--db=-85..-15' analyze.guide
-grep -q -- '--at SEC:ID=VALUE' render.guide
 if mud analyze spectrogram --bad-flag 2>usage.log; then exit 1; else test "$?" = 2; fi
 grep -q '^usage: mud analyze spectrogram ' usage.log
 if mud --json bench --bad-flag >usage.json; then exit 1; else test "$?" = 2; fi
@@ -134,7 +126,7 @@ echo "$BLOOD_CACHE_DIR" > "$HOME/failed-cache"
 exit 1
 SH
 chmod +x test-compiler
-if TEST_VERSION=fail BLOOD_DB="$tmp/foreign-db" BLOOD_BIN="$tmp/test-compiler" mud test "$kit/skills/mud/examples/delay.mud" 2>failure.log; then
+if TEST_VERSION=fail BLOOD_DB="$tmp/foreign-db" BLOOD_BIN="$tmp/test-compiler" mud test "$kit/skills/mud/examples/delay.blood" 2>failure.log; then
     echo 'Expected compiler failure'; exit 1
 fi
 test -s "$HOME/failed-cache"
@@ -145,8 +137,8 @@ test ! -e "$(dirname "$(cat "$HOME/failed-cache")")"
     export MUD_CACHE_DIR="relative cache"
     for TEST_VERSION in before before after after; do
         export TEST_VERSION
-        mud test "$kit/skills/mud/examples/gain.mud" > /dev/null
-        mud build --portable "$kit/skills/mud/examples/gain.mud" -o cache-export > /dev/null
+        mud test "$kit/skills/mud/examples/gain.blood" > /dev/null
+        mud build --portable "$kit/skills/mud/examples/gain.blood" -o cache-export > /dev/null
     done
     printf 'before\nbefore\nafter\nafter\n' | cmp - "$HOME/compiles"
     test -z "$(find "$MUD_CACHE_DIR" -maxdepth 1 -name '.kernel.*' -print -quit)"
@@ -160,7 +152,7 @@ mud new echo
     grep -q -- "--portable.*--validate" usage.log
     test ! -e out/portable && test ! -e dist
     test "$(mud build --portable)" = 'exported portable project to out/portable'
-    for file in libmud_kernel.a kernel.blood plugin.hpp metadata.json editor.json; do
+    for file in libmud_kernel.a plugin.hpp metadata.json editor.json; do
         test -s "out/portable/generated/$file"
     done
     test ! -e dist && test ! -e out/build
@@ -168,13 +160,7 @@ mud new echo
     grep -Fq '"output":"custom export"' portable.json
     cmp out/portable/generated/libmud_kernel.a "custom export/generated/libmud_kernel.a"
     mud show --json | grep -q '"kernel_hash"'
-    mud show trim | grep -q '^param trim: dB'
-    test "$(mud show process)" = '5 | fn process(x) {
-6 |     x * gain(trim)
-7 | }'
-    test "$(mud map --kind param | awk '{print $2}')" = trim
-    test "$(mud map --kind state --json)" = '[]'
-    if mud map --kind unknown; then echo 'Accepted invalid declaration kind'; exit 1; fi
+    mud show trim | grep -q 'trim'
     test "$(mud render)" = 'rendered echo -> out/render.wav'
     test -s out/render.wav
     mud analyze response -o response.svg
@@ -236,54 +222,88 @@ mud new echo
     for product in dry.wav wet.wav matched.wav diff.wav spectrum.png spectrogram.png report.json; do
         test -s "ab/$product"
     done
-    mud render Sound.mud --json --out explicit.wav | grep -q '"cache_hit"'
-    printf 'plugin Fault { code: "Falt" }\nfn process(x) { exp(1000 + x) }\n' > Fault.mud
-    mud render Fault.mud --seconds 0.1 --quiet -o fault.wav >quiet.log 2>fault.log
+    mud render src/plugin.blood --json --out explicit.wav | grep -q '"cache_hit"'
+    cat > Fault.blood <<'BLOOD'
+namespace plugin
+
+pub struct Fault {}
+
+impl mud.Plugin for Fault {
+    fn spec() -> mud.PluginSpec { mud.PluginSpec { name: "Fault", code: "Falt" } }
+    fn new() -> Fault { Fault {} }
+    fn prepare(mut _p: Fault, _rate: f64) {}
+    fn reset(mut _p: Fault) {}
+    fn process(mut _p: Fault, mut ctx: mud.Frame) {
+        let y = std.f64.exp(1000.0 + ctx.left)
+        ctx.left = y
+        ctx.right = y
+    }
+}
+BLOOD
+    mud render Fault.blood --seconds 0.1 --quiet -o fault.wav >quiet.log 2>fault.log
     test ! -s quiet.log
     grep -Eq 'warning: [1-9][0-9]* DSP faults' fault.log
-    mud render Fault.mud --seconds 0.1 --json -o fault.wav | grep -Eq '"faults":[1-9]'
+    mud render Fault.blood --seconds 0.1 --json -o fault.wav | grep -Eq '"faults":[1-9]'
 )
-printf 'plugin Modular { code: "Tmod" }\nuse "helpers.mud"\nfn process(x) { scale(x) }\n' > modular.mud
-printf '// Helper\nfn scale(x) { if x > 0 { x } else { 0 } }\nfn next(x) { x }\n' > helpers.mud
-test "$(mud show modular.mud scale)" = '2 | fn scale(x) { if x > 0 { x } else { 0 } }'
-mud show modular.mud scale --json | grep -q '"source":"fn scale(x)'
-mud map modular.mud --kind fn > functions.txt
-grep -Fq 'helpers.mud:2' functions.txt
-mud show "$kit/skills/mud/examples/spectral_gate.mud" process > spectral.txt
-grep -Fq '| @spectral(' spectral.txt
 if mud new echo; then echo 'Overwrote an existing project'; exit 1; fi
 if mud new invalid --instrument --generator; then echo 'Accepted conflicting starters'; exit 1; fi
 test ! -e invalid
 mkdir keys
 (cd keys && mud new --instrument && mud check)
 mud new tone --generator
-mud check tone/Sound.mud
-# Create the two view inputs in the disposable install directory.
+mud check tone/src/plugin.blood
+# Exercise WGSL compute + multi-pass shader compilation via mud.View.
 cp -R "$root/tests/fixtures" views
-cat > events.mud <<'MUD'
-plugin Events { code: "Tevt", view: "views/Callbacks.mudx" }
-param mix = 0.5 in 0..1
-fn process(x) { x * mix }
-MUD
-cat > shader.mud <<'MUD'
-plugin Shader { code: "Tgpu", view: "views/Compute.mudx" }
-param drive = 0.5 in 0..1
-fn process(x) { x * drive }
-MUD
-example="$kit/skills/mud/examples/saturator.mud"
-test "$(mud check events.mud shader.mud "$example")" = "ok: check"
-mud build --portable events.mud --out "event export"
-grep -q '"onClick":' "event export/generated/editor.json"
-grep -q 'struct CanvasProgram' "event export/generated/plugin.hpp"
-if grep -q 'CanvasProgram' "event export/generated/editor.json"; then exit 1; fi
-mud build --portable shader.mud --out compute
+cat > shader.blood <<'BLOOD'
+namespace plugin
+
+pub struct Shader {}
+
+impl mud.Plugin for Shader {
+    fn spec() -> mud.PluginSpec {
+        mud.PluginSpec {
+            name: "Shader",
+            code: "Tgpu",
+            params: [mud.Param.float("drive", 0.5, 0.0, 1.0)],
+        }
+    }
+    fn new() -> Shader { Shader {} }
+    fn prepare(mut _p: Shader, _rate: f64) {}
+    fn reset(mut _p: Shader) {}
+    fn process(mut _p: Shader, mut ctx: mud.Frame) {
+        let d = ctx.param(0)
+        ctx.left *= d
+        ctx.right *= d
+    }
+}
+
+pub fn view() -> mud.View {
+    let v = mud.View.new(320, 120, mud.ViewOpts { background: "#0c141f" })
+    v.shader("views/Field.wgsl", 0.0, 0.0, 320.0, 120.0, mud.ShaderOpts {
+        passes: 8u64,
+        constants: "lanes=8",
+        inputs: [
+            mud.ShaderInput { kind: "Texture", name: "hot", src: "views/Red.png" },
+            mud.ShaderInput { kind: "Texture", name: "cold", src: "views/Blue.png" },
+            mud.ShaderInput { kind: "Uniform", name: "palette", value: "params.drive, 0.25, 0.5, 1" },
+            mud.ShaderInput { kind: "Buffer", name: "bins", bytes: 32u64 },
+            mud.ShaderInput { kind: "Compute", name: "fill", x: 1u64 },
+            mud.ShaderInput { kind: "Compute", name: "scaleBins", x: 1u64 },
+        ],
+    })
+    v
+}
+BLOOD
+example="$kit/skills/mud/examples/saturator.blood"
+test "$(mud check shader.blood "$example")" = "ok: check"
+mud build --portable shader.blood --out compute
 grep -q '"type":"Shader"' compute/generated/editor.json
 if mud shader "$root/tests/shaders/Graphics.wgsl" 2>usage.log; then exit 1; else test "$?" = 2; fi
 grep -q "unrecognized subcommand 'shader'" usage.log
-mud test "$kit/skills/mud/examples/delay.mud"
+mud test "$kit/skills/mud/examples/delay.blood"
 python3 "$root/tests/documentation.py" "$kit"
 python3 "$root/tests/dsp.py" "$(command -v mud)"
-mud build --portable "$kit/skills/mud/examples/gain.mud" --out export
+mud build --portable "$kit/skills/mud/examples/gain.blood" --out export
 test -s export/generated/libmud_kernel.a
 test ! -e "$BLOOD_CACHE_DIR/v1/ws"
 test -z "$(find "$MUD_CACHE_DIR" -maxdepth 1 -name '.kernel.*' -print -quit)"

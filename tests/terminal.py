@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import pty
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -13,7 +14,7 @@ import tempfile
 import termios
 
 root = Path(__file__).resolve().parents[1]
-cli = sys.argv[1] if len(sys.argv) > 1 else str(root / "mud")
+cli = sys.argv[1] if len(sys.argv) > 1 else (shutil.which("mud") or str(root / "mud"))
 
 base = {k: os.environ[k] for k in ("HOME", "PATH") if k in os.environ}
 if "MUD_CACHE_DIR" in os.environ:

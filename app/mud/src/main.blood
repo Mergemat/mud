@@ -673,6 +673,7 @@ fn run_cmd(cmd: MudCmd, g: GlobalOpts) -> u8 needs { std.sys.Env, std.sys.Fs, st
         },
         .Build { file, out, jobs, validate, portable } => {
             let source = project_file(file, "build")?
+            if !portable { mud_host.check_desktop_tools()? }
             let c = mud_runtime.compile_plugin(source)?
             let p = if portable {
                 mud_host.export_portable(c, out ?? "out/portable")?

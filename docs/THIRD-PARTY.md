@@ -10,7 +10,7 @@ The SDK bundles `mud-naga`, a build-time tool using [Naga](https://crates.io/cra
 
 The desktop adapter in `host/` uses [JUCE](https://github.com/juce-framework/JUCE/tree/677fe413279636cbd764e2a4a1b9a266e390c489) 8.0.18. JUCE offers [commercial and AGPLv3 licensing](https://juce.com/legal/juce-8-licence/). Review JUCE’s terms before distributing built plugin binaries. See `sdk/JUCE/LICENSE.md` and the bundled SDK notices (including VST3). Apple frameworks and platform toolchains have separate terms.
 
-The compiler, offline kernel runner, analysis lab, plot renderer, WGSL shader translator, and LSP operate independently of JUCE.
+The `mud` Blood SDK, offline kernel runner, analysis lab, plot renderer, and WGSL shader translator operate independently of JUCE.
 
 The kit includes the JUCE source tree and its notices in `sdk/JUCE`. See the [AGPLv3 text](licenses/AGPL-3.0.txt). On Linux arm64 the kit includes the MUD validator in `sdk/probe` and its build files and source in `host/probe`.
 

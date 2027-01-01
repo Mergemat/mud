@@ -11,9 +11,12 @@ cd kits
 sha256sum --check SHA256SUMS
 test "$(jq -r .version release.json)" = "${tag#v}"
 cat > notes.md <<'NOTES'
-Build audio plugins with your coding agent. The CLI includes the Blood compiler,
-the MUD agent skill, examples, JUCE source and the VST3 validator. Build VST3 plugins and standalone apps on
-Windows x64, Linux x64 or arm64, and macOS on Apple Silicon. macOS also builds Audio Units.
+Build native audio plugins in Blood with your coding agent. The kit includes the
+`mud` CLI, the pinned Blood compiler, the bundled `mud` Blood DSP & UI library
+(`lib/mud/`), `mud-naga` (WGSL → Metal/SPIR-V), the MUD agent skill, examples,
+JUCE source, and the VST3 validator. Build VST3 plugins and standalone apps on
+Windows x64, Linux x64 or arm64, and macOS on Apple Silicon. macOS also builds
+Audio Units.
 
 ```sh
 curl -fsSL https://mud.omarov.sh/install.sh | sh

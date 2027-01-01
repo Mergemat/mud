@@ -1,13 +1,13 @@
 namespace mud_core
 
 test "resolve assets relative to the source on the host platform" {
-    assert resolve_asset("plugins/View.mudx", "mud:presets") == "mud:presets"
+    assert resolve_asset("plugins/plugin.blood", "mud:presets") == "mud:presets"
     if std.path.host_flavor() is .Windows {
-        assert resolve_asset("D:\\plugins\\Neural.mud", "neural/memory.json") == "D:\\plugins\\neural\\memory.json"
-        assert resolve_asset("D:\\plugins\\View.mudx", "E:\\Crystal.wgsl") == "E:\\Crystal.wgsl"
+        assert resolve_asset("D:\\plugins\\plugin.blood", "neural/memory.json") == "D:\\plugins\\neural\\memory.json"
+        assert resolve_asset("D:\\plugins\\plugin.blood", "E:\\Crystal.wgsl") == "E:\\Crystal.wgsl"
     } else {
-        assert resolve_asset("/plugins/Neural.mud", "neural/memory.json") == "/plugins/neural/memory.json"
-        assert resolve_asset("/plugins/View.mudx", "/Crystal.wgsl") == "/Crystal.wgsl"
+        assert resolve_asset("/plugins/plugin.blood", "neural/memory.json") == "/plugins/neural/memory.json"
+        assert resolve_asset("/plugins/plugin.blood", "/Crystal.wgsl") == "/Crystal.wgsl"
     }
 }
 

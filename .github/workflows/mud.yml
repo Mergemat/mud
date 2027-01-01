@@ -64,7 +64,7 @@ jobs:
             libvulkan-dev mesa-vulkan-drivers spirv-tools xvfb xauth
           echo CC=clang >> "$GITHUB_ENV"
           echo CXX=clang++ >> "$GITHUB_ENV"
-      - name: Build native view and shader tool
+      - name: Build WGSL shader tool
         run: scripts/build-naga.sh
       - name: Check and lint
         run: |
@@ -80,7 +80,7 @@ jobs:
       - name: Build CLI and verify version
         run: |
           mkdir -p build
-          blood build mud.main --opt 3 -o build/mud
+          blood build mud_cli.main --opt 3 -o build/mud
           tag="v$(./build/mud --version)"
           if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "$tag" ]]; then
             echo "Expected $tag, got $GITHUB_REF_NAME"
@@ -92,9 +92,9 @@ jobs:
         run: scripts/test-shaders.sh
       - name: Check the bundled examples
         run: |
-          ./build/mud check skills/mud/examples/*.mud
-          for source in skills/mud/examples/*.mud; do ./build/mud test "$source"; done
-          ./build/mud bench skills/mud/examples/saturator.mud --iterations 2000
+          ./build/mud check skills/mud/examples/*.blood
+          for source in skills/mud/examples/*.blood; do ./build/mud test "$source"; done
+          ./build/mud bench skills/mud/examples/saturator.blood --iterations 2000
       - name: Package and test a clean installation
         env:
           MUD_TEST_NATIVE: '1'
@@ -151,8 +151,8 @@ jobs:
           New-Item -ItemType Directory build
           cargo build --locked --release --manifest-path tools/mud-naga/Cargo.toml --target-dir target
           Copy-Item target/release/mud-naga.exe build/
-          blood build mud.main --opt 3 -o build/mud.exe
-          .\build\mud.exe test skills/mud/examples/saturator.mud
+          blood build mud_cli.main --opt 3 -o build/mud.exe
+          .\build\mud.exe test skills/mud/examples/saturator.blood
           blood test
       - name: Package and test the extracted Windows kit
         run: ./scripts/package-windows.ps1

@@ -23,13 +23,6 @@ binary for local build paths, so keep the Rust path remapping flags.
 git clone https://github.com/Mergemat/low-fidelity.git ../low-fidelity
 npm ci --prefix site
 mkdir -p dist
-RUSTFLAGS="--remap-path-prefix=$HOME=/build --remap-path-prefix=$PWD=/mud -C strip=symbols" cargo build --release --locked
-npm ci --prefix editors/vscode --omit=dev --ignore-scripts
-(
-  cd editors/vscode
-  npx --yes @vscode/vsce@4.1.1 package \
-    --out ../../dist/mud-language-0.1.0.vsix
-)
 python3 site/build.py
 open dist/site/index.html
 ```
@@ -95,7 +88,7 @@ After a release, verify a fresh installation with the published script.
 prefix=$(mktemp -d)
 curl -fsSL https://mud.omarov.sh/install.sh | MUD_PREFIX="$prefix" sh
 "$prefix/bin/mud" --version
-"$prefix/bin/mud" test "$prefix/share/mud/current/skills/mud/examples/delay.mud"
+"$prefix/bin/mud" test "$prefix/share/mud/current/skills/mud/examples/delay.blood"
 ```
 
 The CLI kit is ad hoc signed. See [distribution and signing](../docs/THIRD-PARTY.md)

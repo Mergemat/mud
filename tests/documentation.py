@@ -45,70 +45,52 @@ with tempfile.TemporaryDirectory(prefix="mud-docs-") as directory:
                 assert (doc.parent / link).is_file(), (doc, link)
 
     guides = {}
-    for item in report("guide", "list")["topics"]:
-        topic = item["name"]
+    for topic in report("guide", "list")["topics"]:
         content = run("guide", topic)
         assert content and report("guide", topic) == {"topic": topic, "content": content}, topic
         guides[topic] = content
     assert run("guide") == guides["overview"]
     cli_doc = (skill / "references/cli.md").read_text()
     assert set(re.findall(r"^\| `mud guide (\w+)`", cli_doc, re.M)) == guides.keys()
-    builtins = report("guide", "lang", "list")["builtins"]
-    for entry in builtins:
-        assert report("guide", "lang", entry["name"]) == entry, entry["name"]
 
-    sources = sorted(examples.glob("*.mud"))
-    assert sources and report("lint", *sources)["warnings"] == 0
-    delay = examples / "delay.mud"
-    mapped = report("map", delay, "--kind", "param")
-    sync = next(p for p in mapped if p["name"] == "sync")
+    sources = sorted(examples.glob("*.blood"))
+    assert len(sources) >= 6
+    assert report("check", *sources)["checked"] == len(sources)
+    assert report("lint", *sources)["warnings"] == 0
+
+    delay = examples / "delay.blood"
     detail = report("show", delay, "sync")
     whole = next(p for p in report("show", delay)["params"] if p["id"] == "sync")
-    assert sync["ty"] == detail["unit"] == whole["unit"] == "Choice"
+    assert detail["unit"] == whole["unit"] == "Choice"
     assert detail["choices"] == whole["choices"] and detail["default_choice"] == whole["default_choice"]
-    assert detail["default_val"] == whole["default"]
+    assert detail["default_val"] == whole["default_val"]
 
-    for i, suite in enumerate([
-        fenced(instructions, "json"),
-        snippet(guides["test"], "mix.test.json"),
-    ]):
-        path = work / f"mix{i}.test.json"
-        path.write_text(suite)
-        cases = json.loads(suite)
-        result = report("test", examples / "compressor.mud", "--suite", path)
-        assert cases and result["passed"] == 3 + len(cases), result
+    # Verify the .test.json snippet in `mud guide testing` against gain.blood
+    suite = snippet(guides["testing"], "Add a `<Stem>.test.json` (or `plugin.test.json` in a project) for functional assertions:")
+    suite_path = work / "gain.test.json"
+    suite_path.write_text(suite)
+    cases = json.loads(suite)
+    result = report("test", examples / "gain.blood", "--suite", suite_path)
+    assert cases and result["passed"] == 3 + len(cases), result
 
-    mask = snippet(guides["spectral"], "A complete spectral plugin")
-    stage = snippet(guides["spectral"], "Named stage")
-    for source, latency in [
-        (fenced(instructions, "mud"), 72),
-        (snippet(guides["overview"], "Sound.mud:"), 72),
-        (snippet(guides["lang"], "Sound.mud:"), 76),
-        (mask, 2048),
-        (mask.split("@spectral")[0] + stage, 2048),
-    ]:
-        (work / "Sound.mud").write_text(source + "\n")
-        assert report("check", "Sound.mud")["plugins"][0]["latency_samples"] == latency
-        assert report("lint", "Sound.mud")["warnings"] == 0
-        run("test", "Sound.mud")
+    # Verify the Blood plugin example in SKILL.md (4x oversampled -> 72 samples latency)
+    skill_plugin = fenced(instructions, "blood")
+    (work / "Drive.blood").write_text(skill_plugin + "\n")
+    assert report("check", "Drive.blood")["plugins"][0]["latency_samples"] == 72
+    assert report("lint", "Drive.blood")["warnings"] == 0
+    run("test", "Drive.blood")
 
-    language = (skill / "references/language.md").read_text()
-    (work / "weights.json").write_text(fenced(language, "json"))
-    (work / "Half.mud").write_text(fenced(language.split("## Neural models")[1], "mud"))
-    point = report("analyze", "response", "Half.mud", "--hz", "1000")["points"][0]
-    assert abs(point["gain_db"] + 6.02) < 0.01, point
+    # Verify the overview guide starter plugin
+    overview_plugin = snippet(guides["overview"], "Minimal Blood plugin (`src/plugin.blood`):")
+    (work / "Gain.blood").write_text(overview_plugin + "\n")
+    assert report("check", "Gain.blood")["plugins"][0]["latency_samples"] == 0
+    assert report("lint", "Gain.blood")["warnings"] == 0
+    run("test", "Gain.blood")
 
-    ui = guides["ui"]
-    reference = (skill / "references/ui.md").read_text()
-    (work / "Sound.mud").write_text(snippet(ui, "Sound.mud"))
-    for view, shader in [
-        (snippet(ui, "Minimal View.mudx:"), snippet(ui, "Glow.wgsl beside View.mudx")),
-        (snippet(ui, "Native events"), ""),
-        (fenced(reference, "mudx"), fenced(reference, "wgsl")),
-        (fenced(reference, "tsx"), ""),
-    ]:
-        (work / "View.mudx").write_text(view)
-        (work / "Glow.wgsl").write_text(shader)
-        run("check", "Sound.mud")
+    # Verify the Blood UI snippet from references/ui.md attached to Drive.blood
+    ui_ref = (skill / "references/ui.md").read_text()
+    ui_fn = fenced(ui_ref, "blood")
+    (work / "DriveUi.blood").write_text(skill_plugin + "\n\n" + ui_fn + "\n")
+    assert report("check", "DriveUi.blood")["plugins"][0]["latency_samples"] == 72
 
-    print(f"Verified {len(guides)} guides, {len(builtins)} built-ins and the skill examples")
+    print(f"Verified {len(guides)} guides, {len(sources)} Blood examples, and skill snippets")

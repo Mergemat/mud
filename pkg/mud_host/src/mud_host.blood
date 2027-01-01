@@ -143,12 +143,7 @@ pub fn export_portable(
     out_dir.clone()
 }
 
-pub fn build_desktop(
-    c: mud_runtime.CompiledPlugin,
-    out_dir: str,
-    jobs: u64,
-    validate: bool,
-) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
+pub fn check_desktop_tools() needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
     let juce = juce_dir()
     if !(std.sys.Fs.exists(std.path.join(juce, "CMakeLists.txt")) ?? false) {
         fail mud_core.err("HOST", "JUCE not found at '$juce'. Check MUD_JUCE_DIR or reinstall the MUD SDK.")
@@ -156,6 +151,17 @@ pub fn build_desktop(
     let tools = desktop_tools()
     let issues = missing_tools(!tools.cmake.is_empty(), !tools.ninja.is_empty())
     if !issues.is_empty() { fail mud_core.err("HOST", std.text.join(issues, "\n")) }
+}
+
+pub fn build_desktop(
+    c: mud_runtime.CompiledPlugin,
+    out_dir: str,
+    jobs: u64,
+    validate: bool,
+) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
+    check_desktop_tools()?
+    let juce = juce_dir()
+    let tools = desktop_tools()
     let build_dir = std.path.join("out/build", c.spec.name)
     let _ = export_portable(c, build_dir)?
     let args: Vec<str> = [

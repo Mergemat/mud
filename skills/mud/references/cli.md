@@ -22,24 +22,18 @@ Each topic also accepts `--json` and returns `topic` and `content`.
 
 | Topic | Look up |
 |---|---|
-| `mud guide overview` | Starter effect and development workflow |
-| `mud guide spectral` | STFT settings, stage storage and latency |
-| `mud guide errors` | Diagnostic codes and fixes |
-| `mud guide traps` | Common DSP and verification mistakes |
-| `mud guide lang` | Language syntax and DSP recipes. Use `mud guide lang list` for all signatures or `mud guide lang NAME` for a lookup or search. |
-| `mud guide project` | Project creation, `check`, `lint`, `map`, `show`, global options and LSP |
-| `mud guide render` | `generate`, `render`, `audition`, signals, parameter automation, MIDI and latency alignment |
-| `mud guide analyze` | Waveform zoom, spectrogram ranges, WAV comparison, harmonic measurements and impulse response |
-| `mud guide test` | Test selection, invariants and suite schema |
-| `mud guide perf` | `bench`, callback budgets and DSP optimizations |
-| `mud guide ui` | Native scenes and WGSL compilation |
-| `mud guide build` | Toolchain setup, desktop builds, portable exports and validation |
+| `mud guide overview` | Workflow, minimal Blood plugin, and core CLI commands |
+| `mud guide dsp` | `mud` Blood DSP library: filters, delays, oscillators, STFT, convolver, oversampling |
+| `mud guide params` | `PluginSpec`, `Param` constructors, smoothing, choices, MIDI, sidechain, presets |
+| `mud guide ui` | Declarative Blood native UI (`mud.View`) and WGSL GPU shaders |
+| `mud guide testing` | Built-in invariants, `.test.json` suites, audition, and analysis tools |
+| `mud guide perf` | Zero-alloc real-time rules, callback benchmarking, and CPU budgets |
 
 ## Inspecting a plugin
 
-`mud map --json` lists parsed declarations. Filter by `--kind param`, `state`, `fn` or `spectral`. Run `mud check` to validate types and attached views. In a project, use `mud show NAME` to inspect a declaration or `mud show` for the compiled plugin.
+Run `mud check` to compile Blood plugins, validate `PluginSpec` metadata, check custom views and WGSL shaders, and verify plugin code uniqueness. In a project, use `mud show` for the compiled plugin metadata or `mud show PARAM_ID` to inspect a single parameter.
 
-For choice controls, map uses `ty: "Choice"` and show uses `unit: "Choice"`. In show JSON, `default` on a plugin parameter and `default_val` on a single parameter are numeric. `default_choice` is the selected label and `choices` lists each label and value.
+For choice controls, `show` uses `unit: "Choice"`. In `show --json`, `default_val` is numeric, `default_choice` is the selected label, and `choices` lists each label and value.
 
 ## Rendered MIDI
 
@@ -47,21 +41,9 @@ For choice controls, map uses `ty: "Choice"` and show uses `unit: "Choice"`. In 
 
 ## `mud lint [FILE...] [--suite JSON]`
 
-Defaults to `Sound.mud` in a project. Lint follows DSP calls from `process` without editing files or rendering audio. Lint also reads each plugin’s sibling `<Stem>.test.json` if present. Pass `--suite JSON` with a single plugin to override discovery. Use `mud check` for views and plugin code collisions.
+Defaults to `src/plugin.blood` in a project. Lint checks plugin metadata hygiene (such as duplicate/missing labels, range bounds, or smoothing configuration) and verifies each plugin's sibling `<Stem>.test.json` (or `plugin.test.json` in a project) for assertless test cases. Pass `--suite JSON` with a single plugin to override discovery.
 
-| Rule | What to inspect |
-|---|---|
-| `unused_param` | The DSP never reads this control. Live and offline quality selectors count as reads. |
-| `shadowed_param` | A local `let` hides a plugin parameter of the same name. Rename the local. |
-| `assertless_test` | A test renders audio without checking a known `expect` metric or a band limit (`gain_db` or `outside_db` with `hz`). Checks in `windows` count. |
-| `unused_fn` | No call from `process` reaches this helper or spectral stage. Shared files may define extra helpers. |
-| `unused_local` | A local binding is never read. Prefix intentional discards with `_`. |
-| `unused_pure_result` | A standalone expression like `tanh(x)` discards its result. Use the result in the signal path. |
-| `unused_delay` | The delay has no reader or writer. |
-| `unwritten_delay` | The delay only returns silence. Feed it with `.push(x)`. |
-| `unread_delay` | The delay receives samples but nothing reads them. Check `.at(time)`. |
-
-Warnings exit 0 and stay visible with `-q`. Use `mud lint --json` for `checked`, `warnings` and `findings`. Each finding includes `rule`, `severity`, `file`, `line`, `column`, `message` and `suggestion`. DSP compilation errors exit 1.
+Warnings exit 0 and stay visible with `-q`. Use `mud lint --json` for `checked`, `warnings` and `findings`. Each finding includes `rule`, `severity`, `file`, `line`, `column`, `message` and `suggestion`. Compilation errors exit 1.
 
 ## `mud.toml`
 
@@ -72,17 +54,17 @@ vendor = "MUD"
 kind = "effect"
 ```
 
-`mud new` writes the project manifest. Use `--instrument` or `--generator` to create the corresponding starter.
+`mud new` writes the project manifest alongside `src/plugin.blood` and `plugin.test.json`. Use `--instrument` or `--generator` to create the corresponding starter.
 
 ## `.test.json` schema
 
-Use an array of cases. The [compressor example](../SKILL.md) runs against the bundled DSP. Generated test signals use seed 1. Time windows are in seconds. Audio measurements use the selected window, while latency and faults refer to the whole render. Set explicit fault bounds to require zero faults in a custom case.
+Use an array of cases. Generated test signals use seed 1. Time windows are in seconds. Audio measurements use the selected window, while latency and faults refer to the whole render. Set explicit fault bounds to require zero faults in a custom case.
 
 | Field | Default | Meaning |
 |---|---|---|
 | `name` | `"unnamed"` | Case label (matched by `--case`) |
 | `signal`, `freq`, `amp`, `rate`, `seconds`, `block` | `"sine"`, `1000`, `0.5`, `48000`, `1.0`, `128` | Stimulus & block size |
-| `align`, `offline`, `tap` | `false`, `false`, `null` | Latency compensation, bounce selectors, `tap("name", ...)` observation |
+| `align`, `offline`, `tap` | `false`, `false`, `null` | Latency compensation, bounce mode (`ctx.offline`), named tap observation |
 | `set`, `at` | `[]`, `[]` | Parameter settings & timed events (`"0.5:mix=0"`, `"0.1:@note60=110"`) |
 | `expect` | `{}` | Metric bounds `[min, max]`: `rms`, `rms_dbfs`, `peak`, `peak_dbfs`, `lufs`, `true_peak_dbtp`, `correlation`, `clipped_samples`, `latency_samples`, `faults` |
 | `bands` | `[]` | `[{"hz":[lo,hi], "gain_db":[lo,hi], "outside_db":[lo,hi]}]` |

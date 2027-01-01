@@ -4,7 +4,7 @@ Run these commands in the project directory on the machine you’re targeting. T
 
 ```sh
 mud doctor
-mud build Sound.mud --out dist --validate
+mud build src/plugin.blood --out dist --validate
 ```
 
 MUD includes JUCE and the VST3 validator in the kit’s `sdk` directory. All projects use that copy, including the first build. Builds and validation work offline with the platform tools installed. Every platform needs CMake 3.22 or newer. Use `MUD_TOOLS_DIR` to select a different SDK directory or `MUD_JUCE_DIR` for an existing JUCE checkout.
@@ -32,7 +32,7 @@ sudo apt-get install build-essential clang cmake ninja-build pkg-config \
   libxrandr-dev libxrender-dev libgl1-mesa-dev libvulkan-dev
 ```
 
-**Validation** — With `--validate`, the build loads the resulting VST3 in a separate process. A validation failure returns exit code 1. Windows, macOS and Linux x64 use pluginval at strictness 5. Linux arm64 builds a native JUCE host that checks plugin identity, restores state and processes variable block sizes at three sample rates. For headless Linux CI, install `xvfb` and `xauth` and run `xvfb-run -a mud build Sound.mud --out dist --validate`.
+**Validation** — With `--validate`, the build loads the resulting VST3 in a separate process. A validation failure returns exit code 1. Windows, macOS and Linux x64 use pluginval at strictness 5. Linux arm64 builds a native JUCE host that checks plugin identity, restores state and processes variable block sizes at three sample rates. For headless Linux CI, install `xvfb` and `xauth` and run `xvfb-run -a mud build src/plugin.blood --out dist --validate`.
 
 ## Building MUD from source
 
@@ -43,7 +43,7 @@ Contributors can prepare a checkout once with `cmake -DMUD_SDK=build/sdk -P scri
 `mud build --portable` exports the native DSP library, C++ adapter, metadata and editor. The export targets the current OS and CPU. It skips the JUCE build and writes to `out/portable/generated` by default. You can use the exported files in your own C++ project or with the same CMake project as `mud build`. From a source checkout, run
 
 ```sh
-mud build --portable Sound.mud --out out/portable
+mud build --portable src/plugin.blood --out out/portable
 cmake -S host -B out/native -DMUD_GENERATED=out/portable/generated -DMUD_JUCE="$PWD/build/sdk/JUCE" -DCMAKE_BUILD_TYPE=Release
 cmake --build out/native --config Release --parallel 4
 cmake --install out/native --config Release --prefix dist

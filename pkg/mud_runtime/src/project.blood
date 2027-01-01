@@ -40,9 +40,9 @@ pub fn find_sdk_dir() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } 
         let pkg_cand = std.path.join(root, "pkg/mud")
         if std.sys.Fs.exists(std.path.join(pkg_cand, "package.blood")) ?? false { return pkg_cand }
     }
-    let exe = try { std.sys.Process.self_path()? } catch { std.sys.IoError { .. } => "" }
-    if !exe.is_empty() {
-        let dir = std.path.parent(exe) ?? ""
+    let exe: Option<str> = try { .Some(std.sys.Process.self_path()?) } catch { std.sys.IoError { .. } => .None }
+    if exe is .Some(exe_path) && !exe_path.is_empty() {
+        let dir = std.path.parent(exe_path) ?? ""
         let up = std.path.parent(dir) ?? ""
         for cand in [std.path.join(up, "lib/mud"), std.path.join(up, "pkg/mud"), std.path.join(dir, "lib/mud")] {
             if std.sys.Fs.exists(std.path.join(cand, "package.blood")) ?? false { return cand.clone() }
