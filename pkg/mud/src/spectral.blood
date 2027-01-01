@@ -1,0 +1,214 @@
+namespace mud
+
+// Zero-allocation radix-2 Cooley-Tukey FFT and Hann-windowed overlap-add STFT.
+
+pub struct Fft {
+    pub size: u64 = 0u64
+    rev: Vec<u64> = []
+    cos_tw: Vec<f64> = []
+    sin_tw: Vec<f64> = []
+}
+
+pub fn Fft.new(size: u64) -> Fft {
+    let n = next_pow2(if size < 4u64 { 4u64 } else { size })
+    let bits: u64 = 0u64
+    let tmp = n
+    while tmp > 1u64 { bits += 1u64; tmp = tmp >> 1 }
+    let rev: Vec<u64> = Vec.with_capacity(n)
+    for i in 0..n {
+        let r: u64 = 0u64
+        for b in 0..bits { r = (r << 1) | ((i >> b) & 1u64) }
+        rev.push(r)
+    }
+    let cos_tw: Vec<f64> = Vec.with_capacity(n)
+    let sin_tw: Vec<f64> = Vec.with_capacity(n)
+    for _ in 0..n { cos_tw.push(0.0); sin_tw.push(0.0) }
+    let half: u64 = 1u64
+    while half < n {
+        for j in 0..half {
+            let angle = PI * j.to_f64() / half.to_f64()
+            let sc = std.f64.sin_cos(angle)
+            cos_tw[half + j] = sc.1
+            sin_tw[half + j] = sc.0
+        }
+        half = half << 1
+    }
+    Fft { size: n, rev: move rev, cos_tw: move cos_tw, sin_tw: move sin_tw }
+}
+
+pub fn Fft.transform(f: Fft, mut re: [f64], mut im: [f64], inverse: bool) {
+    let n = f.size
+    if n < 2u64 || re.len() < n || im.len() < n { return }
+    for i in 0..n {
+        let j = f.rev[i]
+        if i < j {
+            let tr = re[i]; re[i] = re[j]; re[j] = tr
+            let ti = im[i]; im[i] = im[j]; im[j] = ti
+        }
+    }
+    let sign = if inverse { 1.0 } else { -1.0 }
+    let half: u64 = 1u64
+    while half < n {
+        let step = half << 1
+        let k: u64 = 0u64
+        while k < n {
+            for j in 0..half {
+                let wr = f.cos_tw[half + j]
+                let wi = sign * f.sin_tw[half + j]
+                let i0 = k + j
+                let i1 = i0 + half
+                let xr = re[i1]
+                let xi = im[i1]
+                let tr = wr * xr - wi * xi
+                let ti = wr * xi + wi * xr
+                re[i1] = re[i0] - tr
+                im[i1] = im[i0] - ti
+                re[i0] = re[i0] + tr
+                im[i0] = im[i0] + ti
+            }
+            k += step
+        }
+        half = step
+    }
+    if inverse {
+        let inv = 1.0 / n.to_f64()
+        for i in 0..n {
+            re[i] *= inv
+            im[i] *= inv
+        }
+    }
+}
+
+pub fn Fft.forward(f: Fft, mut re: [f64], mut im: [f64]) {
+    f.transform(mut re, mut im, false)
+}
+
+pub fn Fft.inverse(f: Fft, mut re: [f64], mut im: [f64]) {
+    f.transform(mut re, mut im, true)
+}
+
+fn next_pow2(v: u64) -> u64 {
+    let n: u64 = 1u64
+    while n < v { n = n << 1 }
+    n
+}
+
+/// Mono Hann-windowed overlap-add STFT engine (zero heap allocations after `prepare`).
+/// Latency is `fft_size` samples.
+pub struct Stft {
+    pub fft_size: u64 = 1024u64
+    pub overlap: u64 = 4u64
+    pub hop: u64 = 256u64
+    pub bins: u64 = 513u64
+    fft: Fft = Fft {}
+    win: Vec<f64> = []
+    norm: f64 = 1.0
+    in_ring: Vec<f64> = []
+    out_ring: Vec<f64> = []
+    pub re: Vec<f64> = []
+    pub im: Vec<f64> = []
+    pos: u64 = 0u64
+    hop_count: u64 = 0u64
+    mask: u64 = 1023u64
+}
+
+pub fn Stft.new(fft_size: u64 = 1024u64, overlap: u64 = 4u64) -> Stft {
+    let n = next_pow2(if fft_size < 16u64 { 16u64 } else { fft_size })
+    let ov = if overlap < 2u64 { 2u64 } else if overlap > 8u64 { 8u64 } else { overlap }
+    let hop = if n / ov < 1u64 { 1u64 } else { n / ov }
+    Stft { fft_size: n, overlap: ov, hop, bins: n / 2u64 + 1u64, mask: n - 1u64 }
+}
+
+pub fn Stft.prepare(mut s: Stft) {
+    let n = s.fft_size
+    s.fft = Fft.new(n)
+    s.win = Vec.with_capacity(n)
+    let win_sq_sum = 0.0
+    for i in 0..n {
+        let w = 0.5 * (1.0 - std.f64.cos(TAU * i.to_f64() / n.to_f64()))
+        s.win.push(w)
+        win_sq_sum += w * w
+    }
+    // Perfect COLA scaling for Hann analysis + Hann synthesis windows.
+    s.norm = if win_sq_sum > 0.0 { s.hop.to_f64() / win_sq_sum } else { 1.0 }
+    s.in_ring = Vec.with_capacity(n)
+    s.out_ring = Vec.with_capacity(n)
+    s.re = Vec.with_capacity(n)
+    s.im = Vec.with_capacity(n)
+    for _ in 0..n {
+        s.in_ring.push(0.0)
+        s.out_ring.push(0.0)
+        s.re.push(0.0)
+        s.im.push(0.0)
+    }
+    s.mask = n - 1u64
+    s.pos = 0u64
+    s.hop_count = 0u64
+}
+
+pub fn Stft.reset(mut s: Stft) {
+    for i in 0..s.in_ring.len() {
+        s.in_ring[i] = 0.0
+        s.out_ring[i] = 0.0
+        s.re[i] = 0.0
+        s.im[i] = 0.0
+    }
+    s.pos = 0u64
+    s.hop_count = 0u64
+}
+
+pub fn Stft.latency(s: Stft) -> u64 { s.fft_size }
+
+pub fn Stft.bin_hz(s: Stft, bin: u64, rate: f64) -> f64 {
+    bin.to_f64() * rate / s.fft_size.to_f64()
+}
+
+pub fn Stft.magnitude(s: Stft, bin: u64) -> f64 {
+    let r = s.re[bin]
+    let i = s.im[bin]
+    std.f64.sqrt(r * r + i * i)
+}
+
+pub fn Stft.scale_bin(mut s: Stft, bin: u64, gain: f64) {
+    s.re[bin] *= gain
+    s.im[bin] *= gain
+}
+
+/// Push one input sample and pop one output sample.
+/// Whenever a hop completes, `on_frame` is invoked with `s.re[0..bins]` and `s.im[0..bins]`
+/// containing the forward FFT bins; edit them in place for synthesis.
+pub fn Stft.tick(mut s: Stft, x: f64, on_frame: |mut Stft| -> () from { on_frame }) -> f64 {
+    let n = s.fft_size
+    if s.in_ring.len() < n { return 0.0 }
+    let out = s.out_ring[s.pos]
+    s.out_ring[s.pos] = 0.0
+    s.in_ring[s.pos] = x
+    s.pos = (s.pos + 1u64) & s.mask
+    s.hop_count += 1u64
+    if s.hop_count >= s.hop {
+        s.hop_count = 0u64
+        // Windowed analysis from oldest to newest sample.
+        for i in 0..n {
+            let idx = (s.pos + i) & s.mask
+            s.re[i] = s.in_ring[idx] * s.win[i]
+            s.im[i] = 0.0
+        }
+        s.fft.forward(mut s.re, mut s.im)
+        on_frame(mut s)
+        // Enforce Hermitian symmetry so IFFT output is real.
+        let half = n / 2u64
+        s.im[0] = 0.0
+        s.im[half] = 0.0
+        for k in 1..half {
+            s.re[n - k] = s.re[k]
+            s.im[n - k] = -s.im[k]
+        }
+        s.fft.inverse(mut s.re, mut s.im)
+        let norm = s.norm
+        for i in 0..n {
+            let idx = (s.pos + i) & s.mask
+            s.out_ring[idx] += s.re[i] * s.win[i] * norm
+        }
+    }
+    out
+}

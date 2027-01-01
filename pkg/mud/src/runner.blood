@@ -1,0 +1,501 @@
+namespace mud
+
+// Audio-thread frame context, generic Runner<P>, and C ABI bridge functions.
+
+pub const MAX_PARAMS: u64 = 128u64
+pub const MAX_OBSERVATIONS: u64 = 64u64
+pub const MAX_MIDI_OUT: u64 = 2048u64
+
+/// Per-sample processing context passed to `Plugin.process(mut p, mut ctx)`.
+/// Zero heap allocations; all arrays are fixed-size stack/inline buffers.
+pub struct Frame {
+    pub left: f64 = 0.0
+    pub right: f64 = 0.0
+    pub side_left: f64 = 0.0
+    pub side_right: f64 = 0.0
+    pub rate: f64 = 48000.0
+    pub bpm: f64 = 120.0
+    pub has_tempo: bool = false
+    pub ppq: f64 = 0.0
+    pub offline: bool = false
+    pub frame_index: u64 = 0u64
+    pub first_subsample: bool = true
+
+    param_vals: [f64; 128] = [0.0; 128]
+    param_count: u64 = 0u64
+    notes: [f64; 128] = [0.0; 128]
+    ccs: [f64; 128] = [0.0; 128]
+    pitch_bend_val: f64 = 0.0
+    aftertouch_val: f64 = 0.0
+
+    obs_vals: [f64; 64] = [0.0; 64]
+    obs_count: u64 = 0u64
+    tap_target: i32 = -1i32
+    tap_l: f64 = 0.0
+    tap_r: f64 = 0.0
+
+    // Per-frame outgoing MIDI staging (flushed to Runner's queue)
+    midi_out_n: u64 = 0u64
+    midi_out_msgs: [u64; 16] = [0u64; 16]
+    midi_faults: u64 = 0u64
+}
+
+pub fn Frame.param(f: Frame, idx: u64) -> f64 {
+    if idx < f.param_count { f.param_vals[idx] } else { 0.0 }
+}
+
+pub fn Frame.param_bool(f: Frame, idx: u64) -> bool {
+    f.param(idx) >= 0.5
+}
+
+pub fn Frame.note(f: Frame, key: u64) -> f64 {
+    if key < 128u64 { f.notes[key] } else { 0.0 }
+}
+
+pub fn Frame.cc(f: Frame, num: u64) -> f64 {
+    if num < 128u64 { f.ccs[num] } else { 0.0 }
+}
+
+pub fn Frame.pitch_bend(f: Frame) -> f64 { f.pitch_bend_val }
+
+pub fn Frame.aftertouch(f: Frame) -> f64 { f.aftertouch_val }
+
+pub fn Frame.beat_ms(f: Frame) -> f64 {
+    if f.bpm > 0.0 { 60000.0 / f.bpm } else { 500.0 }
+}
+
+pub fn Frame.observe(mut f: Frame, idx: u64, value: f64) {
+    if idx < f.obs_count && std.f64.is_finite(value) {
+        f.obs_vals[idx] = value
+    }
+}
+
+pub fn Frame.tap(mut f: Frame, idx: u64, l: f64, r: f64) {
+    if idx < f.obs_count {
+        let mono = 0.5 * (l + r)
+        if std.f64.is_finite(mono) { f.obs_vals[idx] = mono }
+        if f.tap_target == idx.to_i32() {
+            f.tap_l = l
+            f.tap_r = r
+        }
+    }
+}
+
+/// Queue a MIDI note message (channel 1..16, key 0..127, velocity 0..1 or 0..127).
+pub fn Frame.send_note(mut f: Frame, channel: u64, key: u64, velocity: f64) {
+    if !f.first_subsample { return }
+    if !std.f64.is_finite(velocity) { f.midi_faults += 1u64; return }
+    let ch = if channel < 1u64 { 0u64 } else if channel > 16u64 { 15u64 } else { channel - 1u64 }
+    let k = if key > 127u64 { 127u64 } else { key }
+    let scaled = if velocity <= 1.0 { velocity * 127.0 } else { velocity }
+    let v = clamp(scaled + 0.5, 0.0, 127.0).to_u64()
+    let status = if v > 0u64 { 144u64 + ch } else { 128u64 + ch }
+    let msg = (status << 16) | (k << 8) | v
+    if f.midi_out_n < 16u64 {
+        f.midi_out_msgs[f.midi_out_n] = msg
+        f.midi_out_n += 1u64
+    } else {
+        f.midi_faults += 1u64
+    }
+}
+
+/// Queue a MIDI CC message (channel 1..16, cc 0..127, value 0..1 or 0..127).
+pub fn Frame.send_cc(mut f: Frame, channel: u64, cc: u64, value: f64) {
+    if !f.first_subsample { return }
+    if !std.f64.is_finite(value) { f.midi_faults += 1u64; return }
+    let ch = if channel < 1u64 { 0u64 } else if channel > 16u64 { 15u64 } else { channel - 1u64 }
+    let c = if cc > 127u64 { 127u64 } else { cc }
+    let scaled = if value <= 1.0 { value * 127.0 } else { value }
+    let v = clamp(scaled + 0.5, 0.0, 127.0).to_u64()
+    let status = 176u64 + ch
+    let msg = (status << 16) | (c << 8) | v
+    if f.midi_out_n < 16u64 {
+        f.midi_out_msgs[f.midi_out_n] = msg
+        f.midi_out_n += 1u64
+    } else {
+        f.midi_faults += 1u64
+    }
+}
+
+/// Complete real-time engine wrapping a user `Plugin` with smoothing, oversampling,
+/// fault clamping, MIDI in/out, and observations.
+pub struct Runner<P> {
+    pub plugin: P
+    pub base_rate: f64 = 48000.0
+    pub oversample: u64 = 1u64
+    pub param_count: u64 = 0u64
+    pub obs_count: u64 = 0u64
+    pub midi_out_enabled: bool = false
+    param_defaults: [f64; 128] = [0.0; 128]
+    param_smooth_ms: [f64; 128] = [0.0; 128]
+    param_coeff: [f64; 128] = [1.0; 128]
+    param_cur: [f64; 128] = [0.0; 128]
+    param_init: bool = false
+    os_l: Oversampler = Oversampler {}
+    os_r: Oversampler = Oversampler {}
+    os_tl: Oversampler = Oversampler {}
+    os_tr: Oversampler = Oversampler {}
+    ctx: Frame = Frame {}
+    // Outgoing MIDI ring for last process() block: pairs (frame, packed_msg)
+    midi_out_count: u64 = 0u64
+    midi_out_buf: Vec<u64> = []
+}
+
+fn calc_latency(spec: PluginSpec, rate: f64) -> i32 {
+    let ms_lat = if spec.latency_ms > 0.0 && rate > 0.0 {
+        std.f64.round(spec.latency_ms * 0.001 * rate).to_u64()
+    } else { 0u64 }
+    let total = spec.latency_samples + ms_lat + oversample_latency(spec.oversample)
+    total.to_i32()
+}
+
+pub fn Runner.create<P: Plugin>(rate: f64) -> Runner<P> {
+    let spec = Plugin.spec<P>()
+    let np = if spec.params.len() > MAX_PARAMS { MAX_PARAMS } else { spec.params.len() }
+    let no = if spec.observations.len() > MAX_OBSERVATIONS { MAX_OBSERVATIONS } else { spec.observations.len() }
+    let os = if spec.oversample >= 8u64 { 8u64 } else if spec.oversample >= 4u64 { 4u64 } else if spec.oversample >= 2u64 { 2u64 } else { 1u64 }
+    let midi_cap = if spec.midi_out { MAX_MIDI_OUT * 2u64 } else { 0u64 }
+    let midi_buf: Vec<u64> = Vec.with_capacity(midi_cap)
+    for _ in 0..midi_cap { midi_buf.push(0u64) }
+    let r = Runner<P> {
+        plugin: Plugin.new<P>(),
+        base_rate: if rate > 0.0 { rate } else { 48000.0 },
+        oversample: os,
+        param_count: np,
+        obs_count: no,
+        midi_out_enabled: spec.midi_out,
+        os_l: Oversampler.new(os),
+        os_r: Oversampler.new(os),
+        os_tl: Oversampler.new(os),
+        os_tr: Oversampler.new(os),
+        midi_out_buf: move midi_buf,
+    }
+    for i in 0..np {
+        let def = spec.params[i].default_val.to_f64()
+        let sm = spec.params[i].smooth_ms.to_f64()
+        r.param_defaults[i] = def
+        r.param_cur[i] = def
+        r.param_smooth_ms[i] = sm
+        r.param_coeff[i] = one_pole_coeff(sm, r.base_rate)
+    }
+    r.ctx.param_count = np
+    r.ctx.obs_count = no
+    r.ctx.rate = r.base_rate * os.to_f64()
+    r.plugin.prepare(r.base_rate * os.to_f64())
+    r.reset(r.base_rate)
+    r
+}
+
+pub fn Runner.reset<P: Plugin>(mut r: Runner<P>, rate: f64) {
+    let sr = if rate > 0.0 { rate } else { r.base_rate }
+    let rate_changed = sr != r.base_rate
+    r.base_rate = sr
+    let proc_rate = sr * r.oversample.to_f64()
+    r.ctx.rate = proc_rate
+    for i in 0..r.param_count {
+        r.param_cur[i] = r.param_defaults[i]
+        r.param_coeff[i] = one_pole_coeff(r.param_smooth_ms[i], sr)
+        r.ctx.param_vals[i] = r.param_defaults[i]
+    }
+    r.param_init = false
+    for i in 0..128u64 {
+        r.ctx.notes[i] = 0.0
+        r.ctx.ccs[i] = 0.0
+    }
+    r.ctx.pitch_bend_val = 0.0
+    r.ctx.aftertouch_val = 0.0
+    for i in 0..r.obs_count { r.ctx.obs_vals[i] = 0.0 }
+    r.ctx.bpm = 120.0
+    r.ctx.has_tempo = false
+    r.ctx.ppq = 0.0
+    r.midi_out_count = 0u64
+    r.os_l.reset()
+    r.os_r.reset()
+    r.os_tl.reset()
+    r.os_tr.reset()
+    if rate_changed {
+        r.plugin.prepare(proc_rate)
+    }
+    r.plugin.reset()
+}
+
+pub fn Runner.set_offline<P: Plugin>(mut r: Runner<P>, offline: bool) {
+    r.ctx.offline = offline
+}
+
+pub fn Runner.set_tempo<P: Plugin>(mut r: Runner<P>, bpm: f64, valid: bool, ppq: f64) {
+    r.ctx.bpm = if valid && std.f64.is_finite(bpm) && bpm > 0.0 { bpm } else { 120.0 }
+    r.ctx.has_tempo = valid
+    r.ctx.ppq = if std.f64.is_finite(ppq) { ppq } else { 0.0 }
+}
+
+pub fn Runner.set_midi<P: Plugin>(mut r: Runner<P>, index: i32, value: f32) {
+    let v = value.to_f64()
+    if !std.f64.is_finite(v) { return }
+    if index >= 0i32 && index < 128i32 {
+        r.ctx.notes[index.to_u64()] = clamp(v, 0.0, 1.0)
+    } else if index >= 128i32 && index < 256i32 {
+        let cc = (index - 128i32).to_u64()
+        r.ctx.ccs[cc] = clamp(v, 0.0, 1.0)
+        // CC 120 (all sound off) / CC 123 (all notes off)
+        if (cc == 120u64 || cc == 123u64) && v >= 0.0 {
+            for k in 0..128u64 { r.ctx.notes[k] = 0.0 }
+        }
+    } else if index == 256i32 {
+        r.ctx.pitch_bend_val = clamp(v, -1.0, 1.0)
+    } else if index == 257i32 {
+        r.ctx.aftertouch_val = clamp(v, 0.0, 1.0)
+    }
+}
+
+pub fn Runner.note_level<P: Plugin>(r: Runner<P>, key: i32) -> f32 {
+    if key >= 0i32 && key < 128i32 { r.ctx.notes[key.to_u64()].to_f32() } else { 0.0f32 }
+}
+
+pub fn Runner.observations<P: Plugin>(r: Runner<P>, mut out: [f32]) -> i32 {
+    let n = if r.obs_count < out.len() { r.obs_count } else { out.len() }
+    for i in 0..n { out[i] = r.ctx.obs_vals[i].to_f32() }
+    n.to_i32()
+}
+
+pub fn Runner.midi_out<P: Plugin>(r: Runner<P>, mut out: [u64]) -> i32 {
+    let pairs = r.midi_out_count
+    let max_pairs = out.len() / 2u64
+    let n = if pairs < max_pairs { pairs } else { max_pairs }
+    for i in 0..(n * 2u64) { out[i] = r.midi_out_buf[i] }
+    n.to_i32()
+}
+
+pub fn Runner.reset_midi_out<P: Plugin>(mut r: Runner<P>) {
+    r.midi_out_count = 0u64
+}
+
+fn Runner.eval_sample<P: Plugin>(
+    mut r: Runner<P>,
+    l: f64,
+    r_in: f64,
+    sl: f64,
+    sr: f64,
+    frame_idx: u64,
+    first_sub: bool,
+    mut faults: u64,
+) -> (f64, f64, f64, f64) {
+    r.ctx.left = l
+    r.ctx.right = r_in
+    r.ctx.side_left = sl
+    r.ctx.side_right = sr
+    r.ctx.frame_index = frame_idx
+    r.ctx.first_subsample = first_sub
+    r.ctx.tap_l = 0.0
+    r.ctx.tap_r = 0.0
+    r.ctx.midi_out_n = 0u64
+    r.ctx.midi_faults = 0u64
+
+    r.plugin.process(mut r.ctx)
+
+    faults += r.ctx.midi_faults
+    if r.midi_out_enabled && r.ctx.midi_out_n > 0u64 {
+        for m in 0..r.ctx.midi_out_n {
+            if r.midi_out_count < MAX_MIDI_OUT {
+                let off = r.midi_out_count * 2u64
+                r.midi_out_buf[off] = frame_idx
+                r.midi_out_buf[off + 1u64] = r.ctx.midi_out_msgs[m]
+                r.midi_out_count += 1u64
+            } else {
+                faults += 1u64
+            }
+        }
+    }
+
+    let ol = r.ctx.left
+    let or = r.ctx.right
+    if !std.f64.is_finite(ol) { ol = 0.0; faults += 1u64 }
+    if !std.f64.is_finite(or) { or = 0.0; faults += 1u64 }
+    let tl = r.ctx.tap_l
+    let tr = r.ctx.tap_r
+    if !std.f64.is_finite(tl) { tl = 0.0 }
+    if !std.f64.is_finite(tr) { tr = 0.0 }
+    (ol, or, tl, tr)
+}
+
+pub fn Runner.process<P: Plugin>(
+    mut r: Runner<P>,
+    mut left: [f32],
+    mut right: [f32],
+    params: [f32],
+    mut tap_l: [f32],
+    mut tap_r: [f32],
+    tap_index: i32,
+    side_l: [f32],
+    side_r: [f32],
+) -> u64 {
+    let n = left.len()
+    let np = r.param_count
+    let has_right = right.len() >= n
+    let have_tap = tap_index >= 0i32 && tap_l.len() >= n && tap_r.len() >= n
+    let have_side = side_l.len() >= n && side_r.len() >= n
+    let ramped = np > 0u64 && params.len() >= np * n && n > 1u64
+    r.ctx.tap_target = if have_tap { tap_index } else { -1i32 }
+    r.midi_out_count = 0u64
+
+    if !r.param_init && np > 0u64 && params.len() >= np {
+        for pi in 0..np {
+            let v = params[pi].to_f64()
+            let clean = if std.f64.is_finite(v) { v } else { r.param_defaults[pi] }
+            r.param_cur[pi] = clean
+            r.ctx.param_vals[pi] = clean
+        }
+        r.param_init = true
+    }
+
+    let faults: u64 = 0u64
+    let os = r.oversample
+
+    for i in 0..n {
+        if np > 0u64 {
+            let p_base = if ramped { i * np } else { 0u64 }
+            if p_base + np <= params.len() {
+                for pi in 0..np {
+                    let tgt_raw = params[p_base + pi].to_f64()
+                    let tgt = if std.f64.is_finite(tgt_raw) { tgt_raw } else { r.param_defaults[pi] }
+                    let c = r.param_coeff[pi]
+                    let cur = r.param_cur[pi]
+                    let next = if c >= 1.0 { tgt } else {
+                        let v = cur + c * (tgt - cur)
+                        if std.f64.abs(tgt - v) < 1.0e-14 * std.f64.max(1.0, std.f64.abs(tgt)) { tgt } else { v }
+                    }
+                    r.param_cur[pi] = next
+                    r.ctx.param_vals[pi] = next
+                }
+            }
+        }
+        let il = left[i].to_f64()
+        let ir = if has_right { right[i].to_f64() } else { il }
+        let sl = if have_side { side_l[i].to_f64() } else { 0.0 }
+        let sr = if have_side { side_r[i].to_f64() } else { 0.0 }
+
+        if os <= 1u64 {
+            let y = r.eval_sample(il, ir, sl, sr, i, true, mut faults)
+            left[i] = y.0.to_f32()
+            if has_right { right[i] = y.1.to_f32() }
+            if have_tap { tap_l[i] = y.2.to_f32(); tap_r[i] = y.3.to_f32() }
+        } else {
+            r.os_l.upsample(il)
+            r.os_r.upsample(ir)
+            for k in 0..os {
+                let y = r.eval_sample(r.os_l.get(k), r.os_r.get(k), sl, sr, i, k == 0u64, mut faults)
+                r.os_l.set(k, y.0)
+                r.os_r.set(k, y.1)
+                if have_tap {
+                    r.os_tl.set(k, y.2)
+                    r.os_tr.set(k, y.3)
+                }
+            }
+            left[i] = r.os_l.downsample().to_f32()
+            if has_right { right[i] = r.os_r.downsample().to_f32() }
+            if have_tap {
+                tap_l[i] = r.os_tl.downsample().to_f32()
+                tap_r[i] = r.os_tr.downsample().to_f32()
+            }
+        }
+    }
+    faults
+}
+
+// --- Generic C ABI Entry Point Helpers (called by generated __mud_abi.blood) ---
+
+fn copy_str_to_buf(text: str, mut buf: [u8]) -> u64 {
+    let bytes: [u8] = text
+    let n = bytes.len()
+    let copy_n = if n < buf.len() { n } else { buf.len() }
+    for i in 0..copy_n { buf[i] = bytes[i] }
+    n
+}
+
+pub fn abi_describe<P: Plugin>(mut buf: [u8]) -> u64 {
+    let json = std.json.encode(Plugin.spec<P>())
+    copy_str_to_buf(json, mut buf)
+}
+
+pub fn abi_view_json(view: Option<View>, mut buf: [u8]) -> u64 {
+    match view {
+        .Some(v) => copy_str_to_buf(std.json.encode(v), mut buf),
+        .None => 0u64,
+    }
+}
+
+pub fn abi_latency<P: Plugin>(rate: f64) -> i32 {
+    calc_latency(Plugin.spec<P>(), rate)
+}
+
+pub fn abi_create<P: Plugin + std.Portable + std.Storable>(rate: f64) -> u64 {
+    std.hot.box_new_shared(Runner.create<P>(rate))
+}
+
+pub fn abi_destroy<P: Plugin + std.Storable>(handle: u64) {
+    if handle != 0u64 { std.hot.box_drop<Runner<P>>(handle) }
+}
+
+pub fn abi_reset<P: Plugin + std.Storable>(handle: u64, rate: f64) {
+    if handle == 0u64 { return }
+    std.hot.with_box_mut<Runner<P>, ()>(handle) { mut r => r.reset(rate) }
+}
+
+pub fn abi_set_offline<P: Plugin + std.Storable>(handle: u64, offline: i32) {
+    if handle == 0u64 { return }
+    std.hot.with_box_mut<Runner<P>, ()>(handle) { mut r => r.set_offline(offline != 0i32) }
+}
+
+pub fn abi_set_tempo<P: Plugin + std.Storable>(handle: u64, bpm: f64, valid: i32, ppq: f64) {
+    if handle == 0u64 { return }
+    std.hot.with_box_mut<Runner<P>, ()>(handle) { mut r => r.set_tempo(bpm, valid != 0i32, ppq) }
+}
+
+pub fn abi_set_midi<P: Plugin + std.Storable>(handle: u64, index: i32, value: f32) {
+    if handle == 0u64 { return }
+    std.hot.with_box_mut<Runner<P>, ()>(handle) { mut r => r.set_midi(index, value) }
+}
+
+pub fn abi_note_level<P: Plugin + std.Storable>(handle: u64, key: i32) -> f32 {
+    if handle == 0u64 { return 0.0f32 }
+    std.hot.with_box<Runner<P>, f32>(handle) { r => r.note_level(key) }
+}
+
+pub fn abi_observations<P: Plugin + std.Storable>(handle: u64, mut out: [f32]) -> i32 {
+    if handle == 0u64 { return 0i32 }
+    let r = std.hot.box_take<Runner<P>>(handle)
+    let n = r.observations(mut out)
+    std.hot.box_put<Runner<P>>(handle, move r)
+    n
+}
+
+pub fn abi_midi_out<P: Plugin + std.Storable>(handle: u64, mut out: [u64]) -> i32 {
+    if handle == 0u64 { return 0i32 }
+    let r = std.hot.box_take<Runner<P>>(handle)
+    let n = r.midi_out(mut out)
+    std.hot.box_put<Runner<P>>(handle, move r)
+    n
+}
+
+pub fn abi_reset_midi_out<P: Plugin + std.Storable>(handle: u64) {
+    if handle == 0u64 { return }
+    std.hot.with_box_mut<Runner<P>, ()>(handle) { mut r => r.reset_midi_out() }
+}
+
+pub fn abi_process<P: Plugin + std.Storable>(
+    handle: u64,
+    mut left: [f32],
+    mut right: [f32],
+    params: [f32],
+    mut tap_l: [f32],
+    mut tap_r: [f32],
+    tap_index: i32,
+    side_l: [f32],
+    side_r: [f32],
+) -> u64 {
+    if handle == 0u64 { return 0u64 }
+    let r = std.hot.box_take<Runner<P>>(handle)
+    let faults = r.process(mut left, mut right, params, mut tap_l, mut tap_r, tap_index, side_l, side_r)
+    std.hot.box_put<Runner<P>>(handle, move r)
+    faults
+}

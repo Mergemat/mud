@@ -1,0 +1,47 @@
+namespace plugin
+
+pub struct Compressor {
+    env: mud.EnvelopeFollower = mud.EnvelopeFollower.new()
+}
+
+impl mud.Plugin for Compressor {
+    fn spec() -> mud.PluginSpec {
+        mud.PluginSpec {
+            name: "Compressor",
+            code: "Comp",
+            observations: ["gr"],
+            params: [
+                mud.Param.db("threshold", -18.0, -60.0, 0.0, mud.ParamOpts { label: "Threshold" }),
+                mud.Param.float("ratio", 4.0, 1.0, 20.0, mud.ParamOpts { label: "Ratio" }),
+                mud.Param.ms("attack", 10.0, 0.5, 100.0, mud.ParamOpts { label: "Attack" }),
+                mud.Param.ms("release", 120.0, 10.0, 1000.0, mud.ParamOpts { label: "Release" }),
+                mud.Param.db("makeup", 0.0, -12.0, 24.0, mud.ParamOpts { label: "Makeup" }),
+                mud.Param.float("mix", 1.0, 0.0, 1.0, mud.ParamOpts { label: "Mix" }),
+            ],
+        }
+    }
+
+    fn new() -> Compressor { Compressor {} }
+    fn prepare(mut _p: Compressor, _rate: f64) {}
+    fn reset(mut p: Compressor) { p.env.reset() }
+
+    fn process(mut p: Compressor, mut ctx: mud.Frame) {
+        let thresh = ctx.param(0)
+        let ratio = ctx.param(1)
+        let att = ctx.param(2)
+        let rel = ctx.param(3)
+        let makeup = mud.db_to_gain(ctx.param(4))
+        let mix = ctx.param(5)
+
+        let det = std.f64.max(std.f64.abs(ctx.left), std.f64.abs(ctx.right))
+        let level = p.env.tick(det, att, rel, ctx.rate)
+        let level_db = mud.gain_to_db(level)
+        let over = std.f64.max(0.0, level_db - thresh)
+        let gr_db = over * (1.0 - 1.0 / ratio)
+        let gain = mud.db_to_gain(-gr_db) * makeup
+        ctx.observe(0, -gr_db)
+
+        ctx.left = mud.lerp(ctx.left, ctx.left * gain, mix)
+        ctx.right = mud.lerp(ctx.right, ctx.right * gain, mix)
+    }
+}

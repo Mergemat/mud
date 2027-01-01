@@ -17,12 +17,12 @@ fi
 bin="$MUD_ROOT/build/mud"
 if [ ! -x "$bin" ] || [ -n "$(find "$MUD_ROOT/pkg" "$MUD_ROOT/app" "$MUD_ROOT/workspace.blood" -type f -newer "$bin" -print -quit 2>/dev/null)" ]; then
     mkdir -p "$MUD_ROOT/build"
-    (cd "$MUD_ROOT" && "$BLOOD_BIN" build mud.main --opt 3 -o "$bin" >/dev/null)
+    (cd "$MUD_ROOT" && "$BLOOD_BIN" build mud_cli.main --opt 3 -o "$bin" >/dev/null)
 fi
 if [ -z "${MUD_NAGA:-}" ]; then
     tool="$MUD_ROOT/tools/mud-naga"
     helper="$MUD_ROOT/build/mud-naga"
-    if [ ! -x "$helper" ] || [ -n "$(find "$MUD_ROOT/ui/library.mudx" "$tool/src" "$tool/Cargo.toml" "$tool/Cargo.lock" -type f -newer "$helper" -print -quit)" ]; then
+    if [ ! -x "$helper" ] || [ -n "$(find "$tool/src" "$tool/Cargo.toml" "$tool/Cargo.lock" -type f -newer "$helper" -print -quit)" ]; then
         "$MUD_ROOT/scripts/build-naga.sh" >&2
     fi
 fi

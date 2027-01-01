@@ -1,0 +1,185 @@
+namespace mud
+
+// Linear-phase half-band FIR cascade oversampler (1x, 2x, 4x, 8x).
+// Uses mirrored circular buffers for branch-free inner dot products and exact integer latency.
+
+const HB_PRIMARY: [f64; 32] = [
+    -1.5180090486e-05,  2.8648355510e-05, -5.4759875638e-05,  9.5576964668e-05,
+    -1.5652968432e-04,  2.4430514895e-04, -3.6698370241e-04,  5.3416995797e-04,
+    -7.5711810496e-04,  1.0488546686e-03, -1.4243058395e-03,  1.9004441565e-03,
+    -2.4964737240e-03,  3.2340893522e-03, -4.1378508322e-03,  5.2357553504e-03,
+    -6.5601030365e-03,  8.1488350406e-03, -1.0047580115e-02,  1.2312854640e-02,
+    -1.5017094091e-02,  1.8256748095e-02, -2.2165693343e-02,  2.6938294992e-02,
+    -3.2871108502e-02,  4.0443222970e-02, -5.0484318286e-02,  6.4566850662e-02,
+    -8.6070373654e-02,  1.2379988283e-01, -2.1007655561e-01,  6.3591349125e-01,
+]
+
+const HB_SECONDARY: [f64; 8] = [
+    -6.9586807513e-05,  6.3625822077e-04, -3.1285376754e-03,  1.0907661170e-02,
+    -3.0377596617e-02,  7.3627963662e-02, -1.7468906939e-01,  6.2309288979e-01,
+]
+
+/// Reported integer latency (in base-rate samples) for a given oversample factor.
+pub fn oversample_latency(factor: u64) -> u64 {
+    if factor <= 1u64 { 0u64 }
+    else if factor == 2u64 { 64u64 }
+    else if factor == 4u64 { 72u64 }
+    else if factor == 8u64 { 76u64 }
+    else { 0u64 }
+}
+
+struct Hb32 {
+    up_buf: [f64; 128] = [0.0; 128]
+    up_pos: u64 = 0u64
+    dn_buf: [f64; 128] = [0.0; 128]
+    dn_dir: [f64; 32] = [0.0; 32]
+    dn_pos: u64 = 0u64
+}
+
+fn Hb32.reset(mut s: Hb32) {
+    for i in 0..128u64 { s.up_buf[i] = 0.0; s.dn_buf[i] = 0.0 }
+    for i in 0..32u64 { s.dn_dir[i] = 0.0 }
+    s.up_pos = 0u64
+    s.dn_pos = 0u64
+}
+
+fn Hb32.upsample(mut s: Hb32, x: f64) -> (f64, f64) {
+    let pos = (s.up_pos + 63u64) & 63u64
+    s.up_pos = pos
+    s.up_buf[pos] = x
+    s.up_buf[pos + 64u64] = x
+    let even = s.up_buf[pos + 32u64]
+    let odd = 0.0
+    for j in 0..32u64 {
+        odd += HB_PRIMARY[j] * (s.up_buf[pos + j] + s.up_buf[pos + 63u64 - j])
+    }
+    (even, odd)
+}
+
+fn Hb32.downsample(mut s: Hb32, even: f64, odd_in: f64) -> f64 {
+    let pos = s.dn_pos & 63u64
+    let dir_i = pos & 31u64
+    let odd = 0.0
+    for j in 0..32u64 {
+        odd += HB_PRIMARY[j] * (s.dn_buf[pos + j] + s.dn_buf[pos + 63u64 - j])
+    }
+    let res = 0.5 * s.dn_dir[dir_i] + 0.5 * odd
+    s.dn_dir[dir_i] = even
+    let npos = (pos + 63u64) & 63u64
+    s.dn_pos = npos
+    s.dn_buf[npos] = odd_in
+    s.dn_buf[npos + 64u64] = odd_in
+    res
+}
+
+struct Hb8 {
+    up_buf: [f64; 32] = [0.0; 32]
+    up_pos: u64 = 0u64
+    dn_buf: [f64; 32] = [0.0; 32]
+    dn_dir: [f64; 8] = [0.0; 8]
+    dn_pos: u64 = 0u64
+}
+
+fn Hb8.reset(mut s: Hb8) {
+    for i in 0..32u64 { s.up_buf[i] = 0.0; s.dn_buf[i] = 0.0 }
+    for i in 0..8u64 { s.dn_dir[i] = 0.0 }
+    s.up_pos = 0u64
+    s.dn_pos = 0u64
+}
+
+fn Hb8.upsample(mut s: Hb8, x: f64) -> (f64, f64) {
+    let pos = (s.up_pos + 15u64) & 15u64
+    s.up_pos = pos
+    s.up_buf[pos] = x
+    s.up_buf[pos + 16u64] = x
+    let even = s.up_buf[pos + 8u64]
+    let odd = 0.0
+    for j in 0..8u64 {
+        odd += HB_SECONDARY[j] * (s.up_buf[pos + j] + s.up_buf[pos + 15u64 - j])
+    }
+    (even, odd)
+}
+
+fn Hb8.downsample(mut s: Hb8, even: f64, odd_in: f64) -> f64 {
+    let pos = s.dn_pos & 15u64
+    let dir_i = pos & 7u64
+    let odd = 0.0
+    for j in 0..8u64 {
+        odd += HB_SECONDARY[j] * (s.dn_buf[pos + j] + s.dn_buf[pos + 15u64 - j])
+    }
+    let res = 0.5 * s.dn_dir[dir_i] + 0.5 * odd
+    s.dn_dir[dir_i] = even
+    let npos = (pos + 15u64) & 15u64
+    s.dn_pos = npos
+    s.dn_buf[npos] = odd_in
+    s.dn_buf[npos + 16u64] = odd_in
+    res
+}
+
+/// Mono 1x/2x/4x/8x oversampler (zero heap allocations).
+pub struct Oversampler {
+    pub factor: u64 = 1u64
+    s0: Hb32 = Hb32 {}
+    s1: Hb8 = Hb8 {}
+    s2: Hb8 = Hb8 {}
+    buf: [f64; 8] = [0.0; 8]
+    tmp: [f64; 8] = [0.0; 8]
+}
+
+pub fn Oversampler.new(factor: u64) -> Oversampler {
+    let f = if factor >= 8u64 { 8u64 } else if factor >= 4u64 { 4u64 } else if factor >= 2u64 { 2u64 } else { 1u64 }
+    Oversampler { factor: f }
+}
+
+pub fn Oversampler.reset(mut o: Oversampler) {
+    o.s0.reset()
+    o.s1.reset()
+    o.s2.reset()
+    for i in 0..8u64 { o.buf[i] = 0.0; o.tmp[i] = 0.0 }
+}
+
+pub fn Oversampler.latency(o: Oversampler) -> u64 {
+    oversample_latency(o.factor)
+}
+
+/// Upsample one sample into `o.buf[0..o.factor]`.
+pub fn Oversampler.upsample(mut o: Oversampler, x: f64) {
+    o.buf[0] = x
+    if o.factor <= 1u64 { return }
+    let p0 = o.s0.upsample(x)
+    o.buf[0] = p0.0
+    o.buf[1] = p0.1
+    if o.factor == 2u64 { return }
+    for k in 0..2u64 {
+        let p1 = o.s1.upsample(o.buf[k])
+        o.tmp[2u64 * k] = p1.0
+        o.tmp[2u64 * k + 1u64] = p1.1
+    }
+    for k in 0..4u64 { o.buf[k] = o.tmp[k] }
+    if o.factor == 4u64 { return }
+    for k in 0..4u64 {
+        let p2 = o.s2.upsample(o.buf[k])
+        o.tmp[2u64 * k] = p2.0
+        o.tmp[2u64 * k + 1u64] = p2.1
+    }
+    for k in 0..8u64 { o.buf[k] = o.tmp[k] }
+}
+
+/// Decimate `o.buf[0..o.factor]` back down to one base-rate sample.
+pub fn Oversampler.downsample(mut o: Oversampler) -> f64 {
+    if o.factor <= 1u64 { return o.buf[0] }
+    if o.factor == 8u64 {
+        for k in 0..4u64 {
+            o.buf[k] = o.s2.downsample(o.buf[2u64 * k], o.buf[2u64 * k + 1u64])
+        }
+    }
+    if o.factor >= 4u64 {
+        for k in 0..2u64 {
+            o.buf[k] = o.s1.downsample(o.buf[2u64 * k], o.buf[2u64 * k + 1u64])
+        }
+    }
+    o.s0.downsample(o.buf[0], o.buf[1])
+}
+
+pub fn Oversampler.get(o: Oversampler, i: u64) -> f64 { o.buf[i] }
+pub fn Oversampler.set(mut o: Oversampler, i: u64, v: f64) { o.buf[i] = v }

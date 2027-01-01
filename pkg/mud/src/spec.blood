@@ -1,0 +1,239 @@
+namespace mud
+
+/// Plugin category reported to DAW hosts (VST3 / AU / Standalone).
+@derive(Copy, Eq, std.Json)
+pub enum PluginKind {
+    Effect,
+    Instrument,
+    Generator,
+}
+
+pub fn PluginKind.as_str(k: PluginKind) -> str {
+    match k {
+        .Effect => "effect",
+        .Instrument => "instrument",
+        .Generator => "generator",
+    }
+}
+
+/// Physical unit / display type for a host-automatable parameter.
+@derive(Copy, Eq, std.Json)
+pub enum ParamUnit {
+    Float,
+    Hz,
+    Ms,
+    Sec,
+    Db,
+    Percent,
+    Semi,
+    Bool,
+    Choice,
+}
+
+pub fn ParamUnit.label(u: ParamUnit) -> str {
+    match u {
+        .Float => "Float",
+        .Hz => "Hz",
+        .Ms => "ms",
+        .Sec => "s",
+        .Db => "dB",
+        .Percent => "%",
+        .Semi => "st",
+        .Bool => "Bool",
+        .Choice => "Choice",
+    }
+}
+
+@derive(std.Json)
+pub struct Choice {
+    pub label: str
+    pub value: f32
+}
+
+pub fn choice(label: str, value: f32) -> Choice {
+    Choice { label: label.clone(), value }
+}
+
+/// Optional metadata for parameter constructors.
+pub struct ParamOpts {
+    pub label: str = ""
+    pub smooth_ms: f32 = 10.0f32
+    pub step: f32 = 0.0f32
+    pub logarithmic: bool = false
+    pub version: i32 = 1i32
+}
+
+/// Host-automatable parameter definition.
+@derive(std.Json)
+pub struct Param {
+    pub id: str
+    pub label: str = ""
+    pub unit: ParamUnit = .Float
+    pub default_val: f32 = 0.0f32
+    pub min_val: f32 = 0.0f32
+    pub max_val: f32 = 1.0f32
+    pub step: f32 = 0.0f32
+    pub smooth_ms: f32 = 10.0f32
+    pub logarithmic: bool = false
+    pub version: i32 = 1i32
+    pub choices: Vec<Choice> = []
+    pub default_choice: str = ""
+}
+
+pub fn Param.display_label(p: Param) -> str {
+    if p.label.is_empty() { p.id.clone() } else { p.label.clone() }
+}
+
+pub fn Param.display_type(p: Param) -> str {
+    if !p.choices.is_empty() { "Choice" } else { p.unit.label() }
+}
+
+fn make_param(id: str, unit: ParamUnit, def: f64, lo: f64, hi: f64, opts: ParamOpts) -> Param {
+    Param {
+        id: id.clone(),
+        label: opts.label.clone(),
+        unit,
+        default_val: def.to_f32(),
+        min_val: lo.to_f32(),
+        max_val: hi.to_f32(),
+        step: opts.step,
+        smooth_ms: opts.smooth_ms,
+        logarithmic: opts.logarithmic,
+        version: opts.version,
+        choices: [],
+        default_choice: "",
+    }
+}
+
+pub fn Param.float(id: str, def: f64, lo: f64, hi: f64, opts: ParamOpts = ParamOpts {}) -> Param {
+    make_param(id, .Float, def, lo, hi, opts)
+}
+
+pub fn Param.db(id: str, def: f64, lo: f64, hi: f64, opts: ParamOpts = ParamOpts {}) -> Param {
+    make_param(id, .Db, def, lo, hi, opts)
+}
+
+pub fn Param.hz(id: str, def: f64, lo: f64, hi: f64, opts: ParamOpts = ParamOpts { logarithmic: true }) -> Param {
+    let log = opts.logarithmic && lo > 0.0
+    make_param(id, .Hz, def, lo, hi, ParamOpts {
+        label: opts.label.clone(),
+        smooth_ms: opts.smooth_ms,
+        step: opts.step,
+        logarithmic: log,
+        version: opts.version,
+    })
+}
+
+pub fn Param.ms(id: str, def: f64, lo: f64, hi: f64, opts: ParamOpts = ParamOpts {}) -> Param {
+    make_param(id, .Ms, def, lo, hi, opts)
+}
+
+pub fn Param.sec(id: str, def: f64, lo: f64, hi: f64, opts: ParamOpts = ParamOpts {}) -> Param {
+    make_param(id, .Sec, def, lo, hi, opts)
+}
+
+pub fn Param.percent(id: str, def: f64, opts: ParamOpts = ParamOpts {}) -> Param {
+    make_param(id, .Percent, def, 0.0, 100.0, opts)
+}
+
+pub fn Param.semi(id: str, def: f64, lo: f64, hi: f64, opts: ParamOpts = ParamOpts {}) -> Param {
+    make_param(id, .Semi, def, lo, hi, opts)
+}
+
+pub fn Param.toggle(id: str, def: bool, opts: ParamOpts = ParamOpts { smooth_ms: 0.0f32, step: 1.0f32 }) -> Param {
+    Param {
+        id: id.clone(),
+        label: opts.label.clone(),
+        unit: .Bool,
+        default_val: if def { 1.0f32 } else { 0.0f32 },
+        min_val: 0.0f32,
+        max_val: 1.0f32,
+        step: 1.0f32,
+        smooth_ms: 0.0f32,
+        logarithmic: false,
+        version: opts.version,
+        choices: [],
+        default_choice: "",
+    }
+}
+
+pub fn Param.choice(id: str, default_label: str, items: [Choice], opts: ParamOpts = ParamOpts { smooth_ms: 0.0f32 }) -> Param {
+    let choices: Vec<Choice> = []
+    let lo = 0.0f32
+    let hi = 0.0f32
+    let def_v = 0.0f32
+    let found_def = false
+    for i in 0..items.len() {
+        let ch = items[i]
+        if i == 0 {
+            lo = ch.value
+            hi = ch.value
+            def_v = ch.value
+        } else {
+            if ch.value < lo { lo = ch.value }
+            if ch.value > hi { hi = ch.value }
+        }
+        if ch.label == default_label {
+            def_v = ch.value
+            found_def = true
+        }
+        choices.push(Choice { label: ch.label.clone(), value: ch.value })
+    }
+    let resolved_label = if found_def {
+        default_label.clone()
+    } else if !choices.is_empty() {
+        choices[0].label.clone()
+    } else {
+        ""
+    }
+    Param {
+        id: id.clone(),
+        label: opts.label.clone(),
+        unit: .Choice,
+        default_val: def_v,
+        min_val: lo,
+        max_val: hi,
+        step: 0.0f32,
+        smooth_ms: 0.0f32,
+        logarithmic: false,
+        version: opts.version,
+        choices: move choices,
+        default_choice: resolved_label,
+    }
+}
+
+/// Factory preset.
+@derive(std.Json)
+pub struct Preset {
+    pub name: str
+    pub values: Vec<f32>
+}
+
+/// Complete plugin specification returned by `Plugin.spec()`.
+@derive(std.Json)
+pub struct PluginSpec {
+    pub name: str
+    pub code: str
+    pub vendor: str = "MUD"
+    pub version: str = "0.1.0"
+    pub kind: PluginKind = .Effect
+    pub params: Vec<Param> = []
+    pub observations: Vec<str> = []
+    pub oversample: u64 = 1u64
+    pub latency_samples: u64 = 0u64
+    pub latency_ms: f64 = 0.0
+    pub tail_seconds: f64 = 0.0
+    pub midi_in: bool = false
+    pub midi_out: bool = false
+    pub sidechains: u64 = 0u64
+    pub presets: Vec<Preset> = []
+}
+
+/// Core trait implemented by every MUD audio plugin.
+pub trait Plugin {
+    fn spec() -> PluginSpec
+    fn new() -> Self
+    fn prepare(mut p: Self, rate: f64)
+    fn reset(mut p: Self)
+    fn process(mut p: Self, mut ctx: Frame)
+}

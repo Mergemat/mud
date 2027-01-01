@@ -1,4 +1,4 @@
-namespace mud
+namespace mud_cli
 
 // CLI command definitions and typed JSON output schemas for MUD.
 
@@ -73,17 +73,7 @@ pub struct LintReport {
     pub ok: bool = true
     pub checked: u64
     pub warnings: u64
-    pub findings: Vec<mud_compiler.LintFinding>
-}
-
-@derive(std.Json)
-pub struct FunctionSourceJson {
-    pub source: str
-    pub name: str
-    pub kind: str
-    pub ty: str
-    pub file: str
-    pub line: u64
+    pub findings: Vec<mud_core.LintFinding>
 }
 
 @derive(std.Json)
@@ -96,7 +86,26 @@ pub struct ParamDetailJson {
     pub max: f64
     pub smooth_ms: f64
     @std.Json(omit_empty: true) pub default_choice: str = ""
-    @std.Json(omit_empty: true) pub choices: Vec<mud_compiler.Choice> = []
+    @std.Json(omit_empty: true) pub choices: Vec<mud.Choice> = []
+}
+
+@derive(std.Json)
+pub struct ShowPluginJson {
+    pub name: str
+    pub code: str
+    pub vendor: str
+    pub version: str
+    pub kind: str
+    pub oversample: u64
+    pub latency_samples: u64
+    pub tail_seconds: f64
+    pub midi_in: bool
+    pub midi_out: bool
+    pub sidechains: u64
+    pub observations: Vec<str>
+    pub kernel_hash: str
+    pub has_view: bool
+    pub params: Vec<ParamDetailJson>
 }
 
 @derive(std.Json)
@@ -354,9 +363,9 @@ pub enum AnalyzeCmd {
         @cli.Command(short: "o", long: "out", alias: "plot", help: "Save annotated spectrum PNG")
         plot: Option<str>,
     },
-    /// Measure impulse frequency response, phase, and group delay of a .mud plugin
+    /// Measure impulse frequency response, phase, and group delay of a Blood plugin
     Response {
-        @cli.Command(positional: true, help: "Plugin .mud file (default: Sound.mud in a project)")
+        @cli.Command(positional: true, help: "Plugin .blood file or directory (default: src/plugin.blood in a project)")
         file: Option<str>,
         @cli.Command(long: "fft", help: "Impulse FFT size", default: "8192")
         fft: u64,
@@ -381,11 +390,11 @@ pub enum AnalyzeCmd {
     },
 }
 
-/// Audio DSP compiler & native plugin toolkit
+/// Blood-native audio DSP & native plugin toolkit
 @derive(cli.Command)
 @cli.Command(name: "mud")
 pub enum MudCmd {
-    /// Create a plugin project (Sound.mud, Sound.test.json, mud.toml)
+    /// Create a Blood plugin project (src/plugin.blood, plugin.test.json, mud.toml)
     New {
         @cli.Command(positional: true, value_name: "PATH", help: "Project directory", default: ".")
         dir: str,
@@ -400,35 +409,28 @@ pub enum MudCmd {
         @cli.Command(long: "generator", help: "Create a signal generator")
         generator: bool,
     },
-    /// Lex, parse, unit-check & validate .mud files and code collisions
+    /// Compile and validate Blood plugins, specs, views, WGSL shaders, and plugin codes
     Check {
-        @cli.Command(positional: true, help: ".mud files to check (default: Sound.mud in a project)")
+        @cli.Command(positional: true, help: ".blood files or project directories to check")
         files: Vec<str>,
     },
-    /// Find DSP issues and tests without assertions
+    /// Find plugin spec issues and tests without assertions
     Lint {
-        @cli.Command(positional: true, help: ".mud files to lint (default: Sound.mud in a project)")
+        @cli.Command(positional: true, help: ".blood files or project directories to lint")
         files: Vec<str>,
         @cli.Command(long: "suite", help: "Explicit .test.json path (auto-discovers <Stem>.test.json)")
         suite: Option<str>,
     },
-    /// Show plugin metadata, parameter details or function source
+    /// Show plugin metadata or parameter details
     Show {
-        @cli.Command(positional: true, help: "Plugin .mud file or project symbol")
+        @cli.Command(positional: true, help: "Plugin .blood file, directory, or parameter ID")
         target: Option<str>,
-        @cli.Command(positional: true, help: "Symbol in the specified file")
+        @cli.Command(positional: true, help: "Parameter ID in the specified plugin")
         name: Option<str>,
     },
-    /// List plugin declarations and source locations
-    Map {
-        @cli.Command(positional: true, help: "Plugin .mud file (default: Sound.mud in a project)")
-        file: Option<str>,
-        @cli.Command(long: "kind", help: "Filter by param, state, fn or spectral")
-        kind: Option<str>,
-    },
-    /// Render a .mud plugin offline to a WAV file
+    /// Render a Blood plugin offline to a WAV file
     Render {
-        @cli.Command(positional: true, help: "Plugin .mud file")
+        @cli.Command(positional: true, help: "Plugin .blood file or directory")
         file: Option<str>,
         @cli.Command(short: "o", long: "out", help: "Output WAV path", default: "out/render.wav")
         out: str,
@@ -450,7 +452,7 @@ pub enum MudCmd {
         tail: str,
         @cli.Command(long: "block", help: "Host callback block size", default: "128")
         block: u64,
-        @cli.Command(long: "bpm", help: "Host tempo in BPM (sets hasTempo=true)")
+        @cli.Command(long: "bpm", help: "Host tempo in BPM (sets has_tempo=true)")
         bpm: Option<str>,
         @cli.Command(long: "sidechain", help: "External sidechain WAV path")
         sidechain: Option<str>,
@@ -458,11 +460,11 @@ pub enum MudCmd {
         set: Vec<str>,
         @cli.Command(long: "at", help: "Timed automation SEC:TARGET=VAL (repeatable)")
         at: Vec<str>,
-        @cli.Command(long: "tap", help: "Capture the output of a named tap() instead of main output")
+        @cli.Command(long: "tap", help: "Capture the output of a named tap instead of main output")
         tap: Option<str>,
         @cli.Command(long: "align", help: "Compensate reported plugin latency")
         align: bool,
-        @cli.Command(long: "offline", help: "Use offline/bounce quality selectors")
+        @cli.Command(long: "offline", help: "Set ctx.offline = true")
         offline: bool,
     },
     /// Generate a reference test WAV signal
@@ -484,7 +486,7 @@ pub enum MudCmd {
     },
     /// Render a latency-aligned A/B bundle with WAVs, plots and a report
     Audition {
-        @cli.Command(positional: true, help: "Plugin .mud file")
+        @cli.Command(positional: true, help: "Plugin .blood file or directory")
         file: Option<str>,
         @cli.Command(short: "o", long: "out", help: "Output directory", default: "out/audition")
         out: str,
@@ -514,9 +516,9 @@ pub enum MudCmd {
         set: Vec<str>,
         @cli.Command(long: "at", help: "Timed automation SEC:TARGET=VAL (repeatable)")
         at: Vec<str>,
-        @cli.Command(long: "tap", help: "Capture the output of a named tap()")
+        @cli.Command(long: "tap", help: "Capture the output of a named tap")
         tap: Option<str>,
-        @cli.Command(long: "offline", help: "Use offline quality selectors")
+        @cli.Command(long: "offline", help: "Set ctx.offline = true")
         offline: bool,
     },
     /// Analyze waveforms, spectrograms, harmonics or plugin response
@@ -525,7 +527,7 @@ pub enum MudCmd {
     },
     /// Run built-in DSP invariants and .test.json suites
     Test {
-        @cli.Command(positional: true, help: "Plugin .mud file (default: Sound.mud in a project)")
+        @cli.Command(positional: true, help: "Plugin .blood file or directory")
         file: Option<str>,
         @cli.Command(long: "suite", help: "Explicit .test.json path (auto-discovers <Stem>.test.json)")
         suite: Option<str>,
@@ -534,7 +536,7 @@ pub enum MudCmd {
     },
     /// Callback latency & CPU budget profiler on compiled native kernels
     Bench {
-        @cli.Command(positional: true, help: "Plugin .mud file (default: Sound.mud in a project)")
+        @cli.Command(positional: true, help: "Plugin .blood file or directory")
         file: Option<str>,
         @cli.Command(long: "rate", help: "Sample rate in Hz", default: "48000")
         rate: u64,
@@ -551,7 +553,7 @@ pub enum MudCmd {
     },
     /// Build desktop plugins or export native DSP for C++ integration
     Build {
-        @cli.Command(positional: true, help: "Plugin .mud file (default: Sound.mud in a project)")
+        @cli.Command(positional: true, help: "Plugin .blood file or directory")
         file: Option<str>,
         @cli.Command(short: "o", long: "out", help: "Output directory (dist or out/portable)")
         out: Option<str>,
@@ -568,11 +570,9 @@ pub enum MudCmd {
     Guide {
         @cli.Command(positional: true, help: "Guide topic or 'list'", default: "overview")
         topic: str,
-        @cli.Command(positional: true, help: "For lang only, a built-in name, search term or 'list'")
+        @cli.Command(positional: true, help: "Optional search query")
         query: Option<str>,
     },
-    /// Start Content-Length framed LSP server on stdio
-    Lsp {},
 }
 
 pub fn cli_err(code: str, message: str, hint: str) -> mud_core.MudError {
@@ -591,7 +591,6 @@ pub fn parse_f64_opt(flag: str, raw: str) -> f64 fails { mud_core.MudError } {
     }
 }
 
-// Strip global --json / --quiet / --format flags anywhere in argv so they work before or after verbs.
 pub fn parse_global_prefix(args: [str], mut g: GlobalOpts) -> Vec<str> fails { mud_core.MudError } {
     let rest: Vec<str> = []
     let i: u64 = 0

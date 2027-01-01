@@ -1,0 +1,160 @@
+namespace mud
+
+struct TestGain {}
+
+impl Plugin for TestGain {
+    fn spec() -> PluginSpec {
+        PluginSpec {
+            name: "TestGain",
+            code: "Tgai",
+            params: [Param.db("gain", 0.0, -48.0, 12.0, ParamOpts { smooth_ms: 0.0f32 })],
+        }
+    }
+    fn new() -> TestGain { TestGain {} }
+    fn prepare(mut _p: TestGain, _rate: f64) {}
+    fn reset(mut _p: TestGain) {}
+    fn process(mut _p: TestGain, mut ctx: Frame) {
+        let g = db_to_gain(ctx.param(0))
+        ctx.left *= g
+        ctx.right *= g
+    }
+}
+
+struct TestOversample {}
+
+impl Plugin for TestOversample {
+    fn spec() -> PluginSpec {
+        PluginSpec {
+            name: "TestOs",
+            code: "Toss",
+            oversample: 4u64,
+        }
+    }
+    fn new() -> TestOversample { TestOversample {} }
+    fn prepare(mut _p: TestOversample, _rate: f64) {}
+    fn reset(mut _p: TestOversample) {}
+    fn process(mut _p: TestOversample, mut _ctx: Frame) {}
+}
+
+@budget(max_heap_allocs: 0)
+fn process_rt_budget(handle: u64, mut l: [f32], mut r: [f32], p: [f32]) -> u64 {
+    let empty: [f32; 0] = []
+    let etl: [f32; 0] = []
+    let etr: [f32; 0] = []
+    abi_process<TestGain>(handle, mut l, mut r, p, mut etl, mut etr, -1i32, empty, empty)
+}
+
+test "unit helpers and biquad" {
+    assert(std.f64.abs(db_to_gain(0.0) - 1.0) < 1.0e-9)
+    assert(std.f64.abs(db_to_gain(-6.0205999) - 0.5) < 1.0e-4)
+    assert(std.f64.abs(midi_to_hz(69.0) - 440.0) < 1.0e-9)
+    assert(std.f64.abs(midi_to_hz(60.0) - 261.625565) < 1.0e-4)
+
+    let lp = Biquad.new()
+    lp.set_lowpass(1000.0, 0.7071, 48000.0)
+    let y = 0.0
+    for _ in 0..2000u64 { y = lp.tick(1.0) }
+    assert(std.f64.abs(y - 1.0) < 1.0e-5)
+
+    let svf = Svf.new()
+    svf.set(1000.0, 0.7071, 48000.0)
+    let sy = 0.0
+    for _ in 0..2000u64 { sy = svf.lowpass(1.0) }
+    assert(std.f64.abs(sy - 1.0) < 1.0e-5)
+}
+
+test "delay line exact integer delay" {
+    let dl = DelayLine.new(100.0)
+    dl.prepare(1000.0)
+    for i in 0..20u64 {
+        let out = dl.read_samples(4.0)
+        dl.push(i.to_f64() + 1.0)
+        if i >= 4u64 {
+            assert(std.f64.abs(out - ((i - 4u64).to_f64() + 1.0)) < 1.0e-9)
+        }
+    }
+}
+
+test "stft unity reconstruction" {
+    let stft = Stft.new(256u64, 4u64)
+    stft.prepare()
+    let max_err = 0.0
+    for i in 0..2048u64 {
+        let x = std.f64.sin(TAU * 440.0 * i.to_f64() / 48000.0)
+        let y = stft.tick(x) { mut _s => () }
+        if i >= 512u64 {
+            let ref_x = std.f64.sin(TAU * 440.0 * (i - 256u64).to_f64() / 48000.0)
+            let err = std.f64.abs(y - ref_x)
+            if err > max_err { max_err = err }
+        }
+    }
+    assert(max_err < 1.0e-6)
+}
+
+test "convolver matches direct FIR across head and FFT tail" {
+    let ir: Vec<f64> = Vec.with_capacity(300)
+    for i in 0..300u64 { ir.push(0.0) }
+    ir[0] = 0.5
+    ir[10] = -0.25
+    ir[200] = 0.75
+    let conv = Convolver.new()
+    conv.prepare(ir, 48000.0, 48000.0)
+    for i in 0..320u64 {
+        let x = if i == 0u64 { 1.0 } else { 0.0 }
+        let y = conv.tick(x)
+        let expected = if i == 0u64 { 0.5 } else if i == 10u64 { -0.25 } else if i == 200u64 { 0.75 } else { 0.0 }
+        assert(std.f64.abs(y - expected) < 1.0e-9)
+    }
+}
+
+test "oversampler impulse latency matches reported latency" {
+    for factor in [2u64, 4u64, 8u64] {
+        let os = Oversampler.new(factor)
+        let peak_idx = 0u64
+        let peak_val = 0.0
+        for i in 0..128u64 {
+            os.upsample(if i == 0u64 { 1.0 } else { 0.0 })
+            let y = os.downsample()
+            if std.f64.abs(y) > peak_val {
+                peak_val = std.f64.abs(y)
+                peak_idx = i
+            }
+        }
+        assert(peak_idx == oversample_latency(factor))
+        assert(std.f64.abs(peak_val - 1.0) < 0.05)
+    }
+}
+
+test "runner zero-alloc RT budget and C ABI describe" {
+    let empty_buf: [u8; 0] = []
+    let need = abi_describe<TestGain>(mut empty_buf)
+    assert(need > 20u64)
+    let buf: Vec<u8> = Vec.with_capacity(need)
+    for _ in 0..need { buf.push(0u8) }
+    let written = abi_describe<TestGain>(mut buf)
+    assert(written == need)
+    let json = std.text.from_utf8_lossy(buf)
+    assert(json.contains("TestGain"))
+
+    let h = abi_create<TestGain>(48000.0)
+    assert(h != 0u64)
+    let l: [f32; 16] = [1.0f32; 16]
+    let r: [f32; 16] = [-1.0f32; 16]
+    let p: [f32; 1] = [-6.0206f32]
+    let faults = process_rt_budget(h, mut l, mut r, p)
+    assert(faults == 0u64)
+    assert(std.f32.abs(l[0] - 0.5f32) < 1.0e-4f32)
+    assert(std.f32.abs(r[15] + 0.5f32) < 1.0e-4f32)
+    abi_destroy<TestGain>(h)
+}
+
+test "view builder produces valid JSON" {
+    let v = View.new(640, 320)
+    v.text("Drive", 20.0, 16.0, 200.0, 24.0)
+    v.knob("gain", 24.0, 64.0, 80.0, 80.0)
+    v.shader("meter.wgsl", 120.0, 64.0, 200.0, 80.0)
+    let json = std.json.encode(v)
+    assert(json.contains("Knob"))
+    assert(json.contains("meter.wgsl"))
+    assert(v.bound.len() == 1u64)
+}

@@ -1,0 +1,110 @@
+namespace plugin
+
+// 16-voice polyphonic PolyBLEP sawtooth synth with per-voice ADSR & Cytomic SVF.
+// Demonstrates full Blood structs, loops, and arrays unavailable in legacy .mud.
+
+@derive(Copy)
+struct Voice {
+    osc: mud.Phasor
+    env: mud.Adsr
+    vel: f64
+    key: u64
+}
+
+fn make_voice() -> Voice {
+    Voice {
+        osc: mud.Phasor.new(),
+        env: mud.Adsr.new(4.0, 120.0, 0.85, 180.0),
+        vel: 0.0,
+        key: 0u64,
+    }
+}
+
+pub struct Synth {
+    voices: [Voice; 16]
+    filter: mud.Svf
+}
+
+impl mud.Plugin for Synth {
+    fn spec() -> mud.PluginSpec {
+        mud.PluginSpec {
+            name: "Synth",
+            code: "Synt",
+            kind: .Instrument,
+            midi_in: true,
+            tail_seconds: 2.0,
+            params: [
+                mud.Param.hz("cutoff", 2400.0, 120.0, 14000.0, mud.ParamOpts { label: "Cutoff", smooth_ms: 15.0f32 }),
+                mud.Param.float("res", 0.9, 0.5, 8.0, mud.ParamOpts { label: "Resonance" }),
+                mud.Param.ms("release", 180.0, 10.0, 1500.0, mud.ParamOpts { label: "Release", smooth_ms: 0.0f32 }),
+                mud.Param.db("level", -6.0, -36.0, 0.0, mud.ParamOpts { label: "Level" }),
+            ],
+        }
+    }
+
+    fn new() -> Synth {
+        let v = make_voice()
+        Synth { voices: [v; 16], filter: mud.Svf.new() }
+    }
+    fn prepare(mut _p: Synth, _rate: f64) {}
+
+    fn reset(mut p: Synth) {
+        for i in 0..16u64 {
+            p.voices[i].osc.reset()
+            p.voices[i].env.reset()
+            p.voices[i].vel = 0.0
+            p.voices[i].key = 0u64
+        }
+        p.filter.reset()
+    }
+
+    fn process(mut p: Synth, mut ctx: mud.Frame) {
+        let cutoff = ctx.param(0)
+        let res = ctx.param(1)
+        let rel = ctx.param(2)
+        let level = mud.db_to_gain(ctx.param(3))
+
+        // Match held MIDI notes (C2..C7) to polyphonic voices.
+        for key in 36..96u64 {
+            let v = ctx.note(key)
+            if v > 0.0 {
+                let assigned = false
+                for i in 0..16u64 {
+                    if p.voices[i].key == key && p.voices[i].env.is_active() {
+                        p.voices[i].vel = v
+                        assigned = true
+                        break
+                    }
+                }
+                if !assigned {
+                    for i in 0..16u64 {
+                        if !p.voices[i].env.is_active() {
+                            p.voices[i].key = key
+                            p.voices[i].vel = v
+                            p.voices[i].osc.reset()
+                            break
+                        }
+                    }
+                }
+            }
+        }
+
+        let sum = 0.0
+        for i in 0..16u64 {
+            let k = p.voices[i].key
+            let gate = k > 0u64 && ctx.note(k) > 0.0
+            p.voices[i].env.release_ms = rel
+            let e = p.voices[i].env.tick(gate, ctx.rate)
+            if p.voices[i].env.is_active() {
+                let freq = mud.midi_to_hz(k.to_f64())
+                let saw = p.voices[i].osc.saw(freq, ctx.rate)
+                sum += saw * e * p.voices[i].vel
+            }
+        }
+
+        p.filter.set(cutoff, res, ctx.rate)
+        let y = std.f64.tanh(p.filter.lowpass(sum * 0.4)) * level
+        ctx.left = y
+        ctx.right = y
+    }
+}

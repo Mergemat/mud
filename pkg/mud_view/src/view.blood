@@ -1,0 +1,65 @@
+namespace mud_view
+
+pub struct SceneItem {
+    json: str = ""
+    index: u64 = 0
+}
+
+pub struct CompiledView {
+    pub width: u64
+    pub height: u64
+    pub background: str
+    pub title: str
+    pub shaders: Vec<ShaderLayer>
+    pub items: Vec<SceneItem> = []
+    bottom: u64 = 0
+    pub bound: Vec<str> = []
+}
+
+pub fn compile_view(c: mud_runtime.CompiledPlugin) -> CompiledView needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
+    compile_for(c, .Both)?
+}
+
+pub fn compile_for(c: mud_runtime.CompiledPlugin, target: Target) -> CompiledView needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
+    if c.view_json.is_empty() {
+        return CompiledView { width: 720, height: 380, background: "#0c141f", title: c.spec.name.clone(), shaders: [] }
+    }
+    let spec: mud.View = try { std.json.decode<mud.View>(c.view_json)? } catch {
+        e => fail mud_core.err("VIEW", "invalid View JSON returned by plugin: ${e.format()}")
+    }
+    if spec.width == 0u64 || spec.height == 0u64 {
+        fail mud_core.err("VIEW", "view width and height must be positive")
+    }
+    // Verify every bound parameter ID exists in PluginSpec.
+    for bid in spec.bound {
+        let found = false
+        for p in c.spec.params {
+            if p.id == bid { found = true; break }
+        }
+        if !found {
+            fail mud_core.err("VIEW", "view binds unknown parameter '$bid'")
+        }
+    }
+    let view = CompiledView {
+        width: spec.width,
+        height: spec.height,
+        background: spec.background.clone(),
+        title: c.spec.name.clone(),
+        shaders: [],
+        bottom: std.num.min(spec.height, spec.bottom),
+        bound: spec.bound.clone(),
+    }
+    let base_path = std.path.join(c.project.root_dir, "plugin.blood")
+    let cache = LayerCache { images: Map.new(), programs: Map.new() }
+    for item in spec.items {
+        if item.is_shader {
+            if item.shader is .Some(sh) {
+                view.items.push(SceneItem { index: view.shaders.len() })
+                view.shaders.push(compile_shader_spec(sh, base_path, target, c.spec.params, mut cache)?)
+            }
+        } else if !item.node_json.is_empty() {
+            view.items.push(SceneItem { json: item.node_json.clone() })
+        }
+    }
+    move view
+}

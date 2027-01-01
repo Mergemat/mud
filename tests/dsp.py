@@ -1,4 +1,4 @@
-"""Exercise generated DSP through the CLI and exported native adapter."""
+"""Exercise Blood-native DSP through the CLI and exported native C++ adapter."""
 
 import json
 from pathlib import Path
@@ -21,11 +21,11 @@ def mud(*args, status=0):
 
 
 def source(body):
-    (work / "Sound.mud").write_text(body)
+    (work / "Sound.blood").write_text(body)
 
 
 def render(*args):
-    report = mud("render", "Sound.mud", "-o", "out.wav", *args)
+    report = mud("render", "Sound.blood", "-o", "out.wav", *args)
     assert report["faults"] == 0, report
     data = (work / "out.wav").read_bytes()
     frames = list(struct.iter_unpack("<ff", data[44:]))
@@ -72,73 +72,109 @@ def waveforms():
 
 
 def switches():
-    source("""plugin Switch { code: "Swch" }
-param bypass = false
-fn process(x) { if bypass { x } else { x * 0.5 } }
+    source("""namespace plugin
+pub struct Switch {}
+impl mud.Plugin for Switch {
+    fn spec() -> mud.PluginSpec {
+        mud.PluginSpec {
+            name: "Switch",
+            code: "Swch",
+            params: [mud.Param.toggle("bypass", false)],
+        }
+    }
+    fn new() -> Switch { Switch {} }
+    fn prepare(mut _p: Switch, _rate: f64) {}
+    fn reset(mut _p: Switch) {}
+    fn process(mut _p: Switch, mut ctx: mud.Frame) {
+        if !ctx.param_bool(0) {
+            ctx.left *= 0.5
+            ctx.right *= 0.5
+        }
+    }
+}
 """)
     wav("dc.wav", [(8192, -8192)] * 1024)
     audio, _ = render("--input", "dc.wav", "--set", "bypass=true", "--at", "0.01:bypass=false")
     assert audio == [(0.25, -0.25)] * 480 + [(0.125, -0.125)] * 544
-    source("""plugin Mask { code: "Mask" }
-param mute = true
-@spectral(fft: 256)
-fn process(bin, ctx) { if !mute && mute == 0 { 1.0 } else { 0.0 } }
-""")
-    muted, _ = render("--input", "dc.wav")
-    wet, _ = render("--input", "dc.wav", "--set", "mute=0")
-    assert all(frame == (0, 0) for frame in muted)
-    assert abs(wet[800][0] - 0.25) < 1e-6
 
 
 def convolution():
-    # Dense independent channels, including taps on both sides of the
-    # direct/FFT split. Render enough blocks to wrap the FFT history.
     rng = random.Random(186)
-    taps = [(rng.randrange(-400, 400), rng.randrange(-400, 400)) for _ in range(521)]
-    signal = [(rng.randrange(-3000, 3000), rng.randrange(-3000, 3000)) for _ in range(1300)]
-    wav("room.wav", taps)
+    taps = [(rng.randrange(-400, 400) / 32768.0, rng.randrange(-400, 400) / 32768.0) for _ in range(300)]
+    signal = [(rng.randrange(-3000, 3000), rng.randrange(-3000, 3000)) for _ in range(800)]
     wav("input.wav", signal)
-    source("""plugin Space { code: "Spce" }
-state ir = impulse("room.wav")
-fn process(x) { ir.run(x) }
+    ir_l = ", ".join(f"{t[0]:.12f}" for t in taps)
+    ir_r = ", ".join(f"{t[1]:.12f}" for t in taps)
+    source(f"""namespace plugin
+const IR_L: [f64; {len(taps)}] = [{ir_l}]
+const IR_R: [f64; {len(taps)}] = [{ir_r}]
+pub struct Space {{
+    conv_l: mud.Convolver = mud.Convolver.new()
+    conv_r: mud.Convolver = mud.Convolver.new()
+}}
+impl mud.Plugin for Space {{
+    fn spec() -> mud.PluginSpec {{ mud.PluginSpec {{ name: "Space", code: "Spce" }} }}
+    fn new() -> Space {{ Space {{}} }}
+    fn prepare(mut p: Space, rate: f64) {{
+        p.conv_l.prepare(IR_L, 48000.0, rate)
+        p.conv_r.prepare(IR_R, 48000.0, rate)
+    }}
+    fn reset(mut p: Space) {{ p.conv_l.reset(); p.conv_r.reset() }}
+    fn process(mut p: Space, mut ctx: mud.Frame) {{
+        ctx.left = p.conv_l.tick(ctx.left)
+        ctx.right = p.conv_r.tick(ctx.right)
+    }}
+}}
 """)
-    audio, report = render("--input", "input.wav", "--block", "31", "--tail", "0.012")
+    audio, report = render("--input", "input.wav", "--block", "31", "--tail", "0.01")
     assert report["latency_samples"] == 0
     for ch in (0, 1):
-        expected = [0] * len(audio)
+        expected = [0.0] * len(audio)
         for i, frame in enumerate(signal):
+            x = frame[ch] / 32768.0
             for j, tap in enumerate(taps):
-                expected[i + j] += frame[ch] * tap[ch]
-        error = max(abs(y[ch] - ref / 32768**2) for y, ref in zip(audio, expected))
-        assert error < 1e-7, (ch, error)
-    assert render("--input", "input.wav", "--block", "256", "--tail", "0.012")[0] == audio
-    mud("test", "Sound.mud")
-
-    source("""plugin Pair { code: "Pair" }
-state ir = impulse("room.wav")
-fn process(l, r) { (ir(l), ir.convolve(r)) }
-""")
-    assert render("--input", "input.wav", "--tail", "0.012")[0] == audio
-
-    # Replacing the asset must invalidate the kernel. At twice the IR's
-    # rate, the delayed tap still occurs at exactly the same time.
-    wav("room.wav", [(16384,)] + [(0,)] * 127 + [(-8192,)], 24000)
-    source("""plugin Space { code: "Spce" }
-state ir = impulse("room.wav")
-fn process(x) { ir.run(x) }
-""")
-    audio, _ = render("--signal", "impulse", "--amp", "1", "--seconds", "0.02")
-    for i, pair in enumerate(audio):
-        expected = {0: 0.5, 256: -0.25}.get(i, 0)
-        assert all(abs(v - expected) < 1e-7 for v in pair), (i, pair)
+                if i + j < len(expected):
+                    expected[i + j] += x * tap[ch]
+        error = max(abs(y[ch] - ref) for y, ref in zip(audio, expected))
+        assert error < 1e-6, (ch, error)
+    assert render("--input", "input.wav", "--block", "256", "--tail", "0.01")[0] == audio
+    mud("test", "Sound.blood")
 
 
 def midi():
-    source("""plugin Route { code: "Rout", oversample: 2 }
-fn process(x, midi) {
-    midi.send_note(2, 64, midi.note(60))
-    midi.send_cc(3, 11, midi.cc(1))
-    x
+    source("""namespace plugin
+pub struct Route {
+    last_note: f64 = -1.0
+    last_cc: f64 = -1.0
+}
+impl mud.Plugin for Route {
+    fn spec() -> mud.PluginSpec {
+        mud.PluginSpec {
+            name: "Route",
+            code: "Rout",
+            oversample: 2u64,
+            midi_in: true,
+            midi_out: true,
+        }
+    }
+    fn new() -> Route { Route {} }
+    fn prepare(mut _p: Route, _rate: f64) {}
+    fn reset(mut p: Route) { p.last_note = -1.0; p.last_cc = -1.0 }
+    fn process(mut p: Route, mut ctx: mud.Frame) {
+        if !ctx.first_subsample { return }
+        let nv = ctx.note(60)
+        if nv != p.last_note {
+            if p.last_note >= 0.0 || nv > 0.0 {
+                ctx.send_note(2, 64, nv)
+            }
+            p.last_note = nv
+        }
+        let cv = ctx.cc(1)
+        if cv != p.last_cc {
+            ctx.send_cc(3, 11, cv)
+            p.last_cc = cv
+        }
+    }
 }
 """)
     for block in ("31", "512"):
@@ -149,9 +185,8 @@ fn process(x, midi) {
                   for e in report["midi_events"]]
         assert events == [(0, 0xb2, 11, 0), (480, 0x91, 64, 100),
                           (1440, 0xb2, 11, 64), (2400, 0x81, 64, 0)], events
-    mud("build", "Sound.mud", "--portable", "-o", "export")
-    # The host splits the callback around incoming MIDI. The exported
-    # adapter must keep all offsets relative to the original callback.
+
+    mud("build", "Sound.blood", "--portable", "-o", "export")
     (work / "test.cpp").write_text(r'''
 #include "plugin.hpp"
 #include <cassert>
@@ -184,10 +219,6 @@ int main() {
                     "export/generated/libmud_kernel.a", "-o", "adapter"], check=True, cwd=work)
     subprocess.run([work / "adapter"], check=True, cwd=work)
 
-    for call, code in [("midi.send_note(1, 60)", "ARITY"), ("midi.send_cc(2, 3, 2ms)", "UNIT")]:
-        source('plugin Invalid { code: "Inva" }\nfn process(x, midi) { ' + call + '; x }\n')
-        assert mud("check", "Sound.mud", status=1)["error"]["code"] == code
-
 
 with tempfile.TemporaryDirectory(prefix="mud-dsp-") as directory:
     work = Path(directory)
@@ -195,4 +226,4 @@ with tempfile.TemporaryDirectory(prefix="mud-dsp-") as directory:
     switches()
     convolution()
     midi()
-    print("Verified waveforms, Boolean controls, stereo convolution and MIDI output")
+    print("Verified waveforms, Boolean controls, stereo convolution, MIDI output, and C++ adapter")

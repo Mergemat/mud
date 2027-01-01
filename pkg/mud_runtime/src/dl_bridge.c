@@ -25,14 +25,21 @@ static void* dl_sym_lib(dl_handle_t h, const char* s) { return dlsym(h, s); }
 static void dl_close_lib(dl_handle_t h) { if (h) dlclose(h); }
 #endif
 
-typedef uint64_t (*fn_state_len)(double);
+typedef uint64_t (*fn_describe)(uint8_t*, size_t);
+typedef uint64_t (*fn_view)(uint8_t*, size_t);
 typedef int32_t  (*fn_latency)(double);
-typedef void     (*fn_reset)(double*, size_t, double);
-typedef void     (*fn_set_tempo)(double*, size_t, double, int32_t);
-typedef void     (*fn_set_midi)(double*, size_t, int32_t, float);
-typedef int32_t  (*fn_observations)(const double*, size_t, float*, size_t);
+typedef uint64_t (*fn_create)(double);
+typedef void     (*fn_destroy)(uint64_t);
+typedef void     (*fn_reset)(uint64_t, double);
+typedef void     (*fn_set_offline)(uint64_t, int32_t);
+typedef void     (*fn_set_tempo)(uint64_t, double, int32_t, double);
+typedef void     (*fn_set_midi)(uint64_t, int32_t, float);
+typedef float    (*fn_note_level)(uint64_t, int32_t);
+typedef int32_t  (*fn_observations)(uint64_t, float*, size_t);
+typedef int32_t  (*fn_midi_out)(uint64_t, uint64_t*, size_t);
+typedef void     (*fn_reset_midi_out)(uint64_t);
 typedef uint64_t (*fn_process)(
-    double*, size_t,
+    uint64_t,
     float*, size_t,
     float*, size_t,
     const float*, size_t,
@@ -45,12 +52,19 @@ typedef uint64_t (*fn_process)(
 
 typedef struct {
     dl_handle_t lib;
-    fn_state_len state_len;
+    fn_describe describe;
+    fn_view view;
     fn_latency latency;
+    fn_create create;
+    fn_destroy destroy;
     fn_reset reset;
+    fn_set_offline set_offline;
     fn_set_tempo set_tempo;
     fn_set_midi set_midi;
+    fn_note_level note_level;
     fn_observations observations;
+    fn_midi_out midi_out;
+    fn_reset_midi_out reset_midi_out;
     fn_process process;
 } MudKernelLib;
 
@@ -61,14 +75,21 @@ uint64_t mud_dl_open(const char* path) {
     MudKernelLib* k = (MudKernelLib*)calloc(1, sizeof(MudKernelLib));
     if (!k) { dl_close_lib(lib); return 0; }
     k->lib = lib;
-    k->state_len = (fn_state_len)dl_sym_lib(lib, "mud_kernel_state_len");
+    k->describe = (fn_describe)dl_sym_lib(lib, "mud_kernel_describe");
+    k->view = (fn_view)dl_sym_lib(lib, "mud_kernel_view");
     k->latency = (fn_latency)dl_sym_lib(lib, "mud_kernel_latency");
+    k->create = (fn_create)dl_sym_lib(lib, "mud_kernel_create");
+    k->destroy = (fn_destroy)dl_sym_lib(lib, "mud_kernel_destroy");
     k->reset = (fn_reset)dl_sym_lib(lib, "mud_kernel_reset");
+    k->set_offline = (fn_set_offline)dl_sym_lib(lib, "mud_kernel_set_offline");
     k->set_tempo = (fn_set_tempo)dl_sym_lib(lib, "mud_kernel_set_tempo");
     k->set_midi = (fn_set_midi)dl_sym_lib(lib, "mud_kernel_set_midi");
+    k->note_level = (fn_note_level)dl_sym_lib(lib, "mud_kernel_note_level");
     k->observations = (fn_observations)dl_sym_lib(lib, "mud_kernel_observations");
+    k->midi_out = (fn_midi_out)dl_sym_lib(lib, "mud_kernel_midi_out");
+    k->reset_midi_out = (fn_reset_midi_out)dl_sym_lib(lib, "mud_kernel_reset_midi_out");
     k->process = (fn_process)dl_sym_lib(lib, "mud_kernel_process");
-    if (!k->state_len || !k->latency || !k->reset || !k->process) {
+    if (!k->describe || !k->latency || !k->create || !k->destroy || !k->reset || !k->process) {
         dl_close_lib(lib);
         free(k);
         return 0;
@@ -83,39 +104,74 @@ void mud_dl_close(uint64_t handle) {
     free(k);
 }
 
-uint64_t mud_dl_state_len(uint64_t handle, double rate) {
+uint64_t mud_dl_describe(uint64_t handle, uint8_t* buf, size_t len) {
     MudKernelLib* k = (MudKernelLib*)(uintptr_t)handle;
-    return k ? k->state_len(rate) : 0;
+    return (k && k->describe) ? k->describe(buf, len) : 0;
+}
+
+uint64_t mud_dl_view(uint64_t handle, uint8_t* buf, size_t len) {
+    MudKernelLib* k = (MudKernelLib*)(uintptr_t)handle;
+    return (k && k->view) ? k->view(buf, len) : 0;
 }
 
 int32_t mud_dl_latency(uint64_t handle, double rate) {
     MudKernelLib* k = (MudKernelLib*)(uintptr_t)handle;
-    return k ? k->latency(rate) : 0;
+    return (k && k->latency) ? k->latency(rate) : 0;
 }
 
-void mud_dl_reset(uint64_t handle, double* st, size_t st_len, double rate) {
+uint64_t mud_dl_create(uint64_t handle, double rate) {
     MudKernelLib* k = (MudKernelLib*)(uintptr_t)handle;
-    if (k && k->reset) k->reset(st, st_len, rate);
+    return (k && k->create) ? k->create(rate) : 0;
 }
 
-void mud_dl_set_tempo(uint64_t handle, double* st, size_t st_len, double bpm, int32_t valid) {
+void mud_dl_destroy(uint64_t handle, uint64_t inst) {
     MudKernelLib* k = (MudKernelLib*)(uintptr_t)handle;
-    if (k && k->set_tempo) k->set_tempo(st, st_len, bpm, valid);
+    if (k && k->destroy && inst) k->destroy(inst);
 }
 
-void mud_dl_set_midi(uint64_t handle, double* st, size_t st_len, int32_t index, float value) {
+void mud_dl_reset(uint64_t handle, uint64_t inst, double rate) {
     MudKernelLib* k = (MudKernelLib*)(uintptr_t)handle;
-    if (k && k->set_midi) k->set_midi(st, st_len, index, value);
+    if (k && k->reset && inst) k->reset(inst, rate);
 }
 
-int32_t mud_dl_observations(uint64_t handle, const double* st, size_t st_len, float* out, size_t out_len) {
+void mud_dl_set_offline(uint64_t handle, uint64_t inst, int32_t offline) {
     MudKernelLib* k = (MudKernelLib*)(uintptr_t)handle;
-    return (k && k->observations) ? k->observations(st, st_len, out, out_len) : 0;
+    if (k && k->set_offline && inst) k->set_offline(inst, offline);
+}
+
+void mud_dl_set_tempo(uint64_t handle, uint64_t inst, double bpm, int32_t valid, double ppq) {
+    MudKernelLib* k = (MudKernelLib*)(uintptr_t)handle;
+    if (k && k->set_tempo && inst) k->set_tempo(inst, bpm, valid, ppq);
+}
+
+void mud_dl_set_midi(uint64_t handle, uint64_t inst, int32_t index, float value) {
+    MudKernelLib* k = (MudKernelLib*)(uintptr_t)handle;
+    if (k && k->set_midi && inst) k->set_midi(inst, index, value);
+}
+
+float mud_dl_note_level(uint64_t handle, uint64_t inst, int32_t key) {
+    MudKernelLib* k = (MudKernelLib*)(uintptr_t)handle;
+    return (k && k->note_level && inst) ? k->note_level(inst, key) : 0.0f;
+}
+
+int32_t mud_dl_observations(uint64_t handle, uint64_t inst, float* out, size_t out_len) {
+    MudKernelLib* k = (MudKernelLib*)(uintptr_t)handle;
+    return (k && k->observations && inst) ? k->observations(inst, out, out_len) : 0;
+}
+
+int32_t mud_dl_midi_out(uint64_t handle, uint64_t inst, uint64_t* out, size_t out_len) {
+    MudKernelLib* k = (MudKernelLib*)(uintptr_t)handle;
+    return (k && k->midi_out && inst) ? k->midi_out(inst, out, out_len) : 0;
+}
+
+void mud_dl_reset_midi_out(uint64_t handle, uint64_t inst) {
+    MudKernelLib* k = (MudKernelLib*)(uintptr_t)handle;
+    if (k && k->reset_midi_out && inst) k->reset_midi_out(inst);
 }
 
 uint64_t mud_dl_process(
     uint64_t handle,
-    double* st, size_t st_len,
+    uint64_t inst,
     float* l, size_t l_len,
     float* r, size_t r_len,
     const float* p, size_t p_len,
@@ -126,6 +182,6 @@ uint64_t mud_dl_process(
     const float* sr, size_t sr_len
 ) {
     MudKernelLib* k = (MudKernelLib*)(uintptr_t)handle;
-    if (!k) return 0;
-    return k->process(st, st_len, l, l_len, r, r_len, p, p_len, tl, tl_len, tr, tr_len, tap_index, sl, sl_len, sr, sr_len);
+    if (!k || !k->process || !inst) return 0;
+    return k->process(inst, l, l_len, r, r_len, p, p_len, tl, tl_len, tr, tr_len, tap_index, sl, sl_len, sr, sr_len);
 }

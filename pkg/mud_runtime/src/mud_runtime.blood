@@ -3,15 +3,22 @@ namespace mud_runtime
 pub extern service DlKernel {
     fn open(path: std.ffi.CStr) -> u64 = "mud_dl_open"
     fn close(handle: u64) = "mud_dl_close"
-    fn state_len(handle: u64, rate: f64) -> u64 = "mud_dl_state_len"
+    fn describe(handle: u64, mut buf: [u8]) -> u64 = "mud_dl_describe"
+    fn view(handle: u64, mut buf: [u8]) -> u64 = "mud_dl_view"
     fn latency(handle: u64, rate: f64) -> i32 = "mud_dl_latency"
-    fn reset(handle: u64, mut st: [f64], rate: f64) = "mud_dl_reset"
-    fn set_tempo(handle: u64, mut st: [f64], bpm: f64, valid: i32) = "mud_dl_set_tempo"
-    fn set_midi(handle: u64, mut st: [f64], index: i32, value: f32) = "mud_dl_set_midi"
-    fn observations(handle: u64, st: [f64], mut out: [f32]) -> i32 = "mud_dl_observations"
+    fn create(handle: u64, rate: f64) -> u64 = "mud_dl_create"
+    fn destroy(handle: u64, inst: u64) = "mud_dl_destroy"
+    fn reset(handle: u64, inst: u64, rate: f64) = "mud_dl_reset"
+    fn set_offline(handle: u64, inst: u64, offline: i32) = "mud_dl_set_offline"
+    fn set_tempo(handle: u64, inst: u64, bpm: f64, valid: i32, ppq: f64) = "mud_dl_set_tempo"
+    fn set_midi(handle: u64, inst: u64, index: i32, value: f32) = "mud_dl_set_midi"
+    fn note_level(handle: u64, inst: u64, key: i32) -> f32 = "mud_dl_note_level"
+    fn observations(handle: u64, inst: u64, mut out: [f32]) -> i32 = "mud_dl_observations"
+    fn midi_out(handle: u64, inst: u64, mut out: [u64]) -> i32 = "mud_dl_midi_out"
+    fn reset_midi_out(handle: u64, inst: u64) = "mud_dl_reset_midi_out"
     fn process(
         handle: u64,
-        mut st: [f64],
+        inst: u64,
         mut l: [f32],
         mut r: [f32],
         p: [f32],
@@ -44,10 +51,6 @@ pub fn cache_dir() -> str needs { std.sys.Env } {
     "/tmp/mud-blood-cache"
 }
 
-fn kernel_pkg_manifest() -> str {
-    "Package {\n    name: \"mud_kernel\"\n    ffi: Ffi { symbols: [\"mud_kernel_*\"] }\n}\n"
-}
-
 pub struct LoadedEngine {
     pub handle: u64
     pub hash: str
@@ -55,28 +58,24 @@ pub struct LoadedEngine {
     pub compile_ms: f64
 }
 
-// A cache directory can be shared with other tools. Only completed MUD
-// products are eligible. Ignore staging files, symlinks and unknown names.
 fn cache_product(name: str, juce: bool) -> bool {
     if juce {
         if name.len() != 66 || !name.ends_with(".o") { return false }
     } else if name.starts_with("libmud_") {
         if name.len() <= 31 { return false }
-        for i in 7..31u64 { if !std.text.is_ascii_hexdigit(std.text.byte(name,i)) { return false } }
+        for i in 7..31u64 { if !std.text.is_ascii_hexdigit(std.text.byte(name, i)) { return false } }
         let ext = name[31..name.len()]
         return ext == ".so" || ext == ".dylib" || ext == ".dll"
     } else {
         if name.len() <= 64 { return false }
-        if std.text.byte(name,64) != '_' { return false }
+        if std.text.byte(name, 64) != '_' { return false }
         let suffix = name[64..name.len()]
         if suffix != "_libmud_kernel.a" && !(suffix.starts_with("_mud_") && suffix.ends_with(".dll")) { return false }
     }
-    for i in 0..64u64 { if !std.text.is_ascii_hexdigit(std.text.byte(name,i)) { return false } }
+    for i in 0..64u64 { if !std.text.is_ascii_hexdigit(std.text.byte(name, i)) { return false } }
     true
 }
 
-// Scan only on a miss and evict in batches, so most builds need no stats.
-// Failed removals (e.g. an open Windows DLL) are retried on a later miss.
 fn prune_products(dir: str, juce: bool, limit: u64) needs { std.sys.Fs } {
     let entries = std.sys.Fs.list(dir) ?? []
     if entries.len() < limit { return }
@@ -92,8 +91,6 @@ fn prune_products(dir: str, juce: bool, limit: u64) needs { std.sys.Fs } {
     for i in 0..(files.len() - limit * 3 / 4) { std.sys.Fs.remove(files[i].1) ?? () }
 }
 
-// The bundled compiler must never follow a host workspace pin or inherit a
-// developer's database. Preserve the toolchain environment (PATH, SDKROOT, etc.).
 fn compiler_command(cache: str) -> std.sys.Command needs { std.sys.Env, std.sys.Fs } {
     let cmd = std.sys.command(find_blood_bin())
     let env: Vec<str> = []
@@ -127,8 +124,26 @@ pub fn kernel_cache_key(hash: str, kind: str, opt: str) -> str needs { std.sys.E
     mud_core.blake3_hex("$hash:$os:$arch:$kind:$opt:${cmd.program}:$version")
 }
 
-pub fn build_kernel_artifact(
-    c: mud_compiler.Compiled,
+fn copy_sdk_tree(sdk_dir: str, dest_dir: str) needs { std.sys.Fs } fails { mud_core.MudError } {
+    let pkg_src = std.path.join(sdk_dir, "package.blood")
+    let pkg_txt = try { std.sys.Fs.read_text(pkg_src)? } catch {
+        std.sys.IoError { .. } => fail mud_core.err("SDK", "cannot read '$pkg_src'"),
+        std.Malformed { .. } => fail mud_core.err("SDK", "invalid UTF-8 in '$pkg_src'"),
+    }
+    mud_core.write_text_file(std.path.join(dest_dir, "package.blood"), pkg_txt)?
+    let sdk_files: Vec<SourceFile> = []
+    collect_blood_files(std.path.join(sdk_dir, "src"), "", mut sdk_files)?
+    for sf in sdk_files {
+        let out_p = std.path.join(std.path.join(dest_dir, "src"), sf.rel_path)
+        mud_core.ensure_parent_dir(out_p)?
+        mud_core.write_text_file(out_p, sf.text)?
+    }
+}
+
+/// Stage a Blood workspace with the bundled `mud` SDK + user plugin sources + ABI shim
+/// and build a `cdylib` or `staticlib`.
+pub fn build_project_artifact(
+    proj: PluginProject,
     emit_kind: str,
     out_path: str,
     opt_level: str,
@@ -137,29 +152,45 @@ pub fn build_kernel_artifact(
     let cdir = cache_dir()
     mud_core.ensure_parent_dir(out_path)?
     prune_products(std.path.join(cdir, "bin"), false, 256)
-    let seed = std.sys.Fs.temp_seed("kernel")
-    let scratch = std.os.temp_name(cdir, "kernel", seed.0, seed.1)
+    let seed = std.sys.Fs.temp_seed("plugin")
+    let scratch = std.os.temp_name(cdir, "plugin", seed.0, seed.1)
     try { std.sys.Fs.create_dir(scratch)? } catch {
-        std.sys.IoError { .. } => fail mud_core.err("CACHE", "cannot create kernel workspace '$scratch'")
+        std.sys.IoError { .. } => fail mud_core.err("CACHE", "cannot create build workspace '$scratch'")
     }
     defer { std.sys.Fs.remove_tree(scratch) ?? () }
-    // Blood 0.0.23 requires its workspace store outside the source tree.
+
     let root = try { std.sys.Fs.resolve(scratch)? } catch {
         std.sys.IoError { .. } => fail mud_core.err("CACHE", "cannot resolve '$scratch'")
     }
-    let work_dir = std.path.join(root, "project")
-    let kern_path = std.path.join(work_dir, "src/kernel.blood")
-    mud_core.ensure_parent_dir(kern_path)?
-    mud_core.write_text_file(std.path.join(work_dir, "package.blood"), kernel_pkg_manifest())?
-    mud_core.write_text_file(kern_path, c.kernel_blood)?
+    let ws_dir = std.path.join(root, "ws")
+    let sdk_dest = std.path.join(ws_dir, "mud")
+    let plug_dir = std.path.join(ws_dir, "plugin")
+
+    mud_core.write_text_file(
+        std.path.join(ws_dir, "workspace.blood"),
+        "Workspace {\n    members: [\"mud\", \"plugin\"]\n}\n",
+    )?
+    copy_sdk_tree(proj.sdk_dir, sdk_dest)?
+
+    mud_core.write_text_file(
+        std.path.join(plug_dir, "package.blood"),
+        "Package {\n    name: \"plugin\"\n    deps: [Dep { name: \"mud\" }]\n    ffi: Ffi { symbols: [\"mud_kernel_*\"] }\n}\n",
+    )?
+    for sf in proj.sources {
+        let dest = std.path.join(std.path.join(plug_dir, "src"), sf.rel_path)
+        mud_core.ensure_parent_dir(dest)?
+        mud_core.write_text_file(dest, sf.text)?
+    }
+    mud_core.write_text_file(std.path.join(plug_dir, "src/__mud_abi.blood"), proj.abi_source)?
+
     let dll = std.os.target() is .Windows && emit_kind == "cdylib"
     let filename = if dll { "artifact.dll" } else { "artifact" }
-    let staged = std.path.join(work_dir, filename)
+    let staged = std.path.join(ws_dir, filename)
 
     let cmd = compiler_command(std.path.join(root, "cache"))
-    std.sys.in_dir(mut cmd, work_dir)
+    std.sys.in_dir(mut cmd, ws_dir)
     std.sys.arg(mut cmd, "build")
-    std.sys.arg(mut cmd, "mud_kernel")
+    std.sys.arg(mut cmd, "plugin")
     std.sys.arg(mut cmd, "--emit")
     std.sys.arg(mut cmd, emit_kind)
     std.sys.arg(mut cmd, "--opt")
@@ -167,23 +198,24 @@ pub fn build_kernel_artifact(
     std.sys.arg(mut cmd, "-o")
     std.sys.arg(mut cmd, filename)
 
-    let res = try { std.sys.run_bytes(cmd, 1024 * 1024)? } catch {
-        std.sys.IoError { .. } => fail mud_core.err("BUILD", "failed to launch '${cmd.program}' to compile DSP kernel")
+    let res = try { std.sys.run_bytes(cmd, 2 * 1024 * 1024)? } catch {
+        std.sys.IoError { .. } => fail mud_core.err("BUILD", "failed to launch '${cmd.program}' to compile plugin")
     }
     let ok = match res.status {
         .Code(code) => code == 0u8,
         _ => false,
     }
     if !ok {
-        let stderr_s = std.text.from_utf8_lossy(res.stderr)
-        let stdout_s = std.text.from_utf8_lossy(res.stdout)
-        fail mud_core.err("KERNEL_BUILD", "DSP kernel compilation failed:\n$stderr_s\n$stdout_s")
+        let stderr_s = std.text.from_utf8_lossy(res.stderr).trim()
+        let stdout_s = std.text.from_utf8_lossy(res.stdout).trim()
+        let detail = if !stderr_s.is_empty() && !stdout_s.is_empty() { "$stderr_s\n$stdout_s" }
+            else if !stderr_s.is_empty() { stderr_s } else { stdout_s }
+        fail mud_core.err("BLOOD_BUILD", "Blood compilation failed:\n$detail")
     }
     try { let _ = std.sys.Fs.copy_file(staged, out_path)? } catch {
-        std.sys.IoError { .. } => fail mud_core.err("IO", "failed to copy compiled kernel to '$out_path'")
+        std.sys.IoError { .. } => fail mud_core.err("IO", "failed to copy compiled artifact to '$out_path'")
     }
-    let dt = (std.perf.now_ns() - t0).to_f64() / 1000000.0
-    dt
+    (std.perf.now_ns() - t0).to_f64() / 1000000.0
 }
 
 pub fn juce_cache() -> str needs { std.sys.Fs, std.sys.Env } {
@@ -192,41 +224,17 @@ pub fn juce_cache() -> str needs { std.sys.Fs, std.sys.Env } {
     dir
 }
 
-pub fn load_engine(c: mud_compiler.Compiled) -> LoadedEngine needs { std.sys.Env, std.sys.Fs, std.sys.Process, DlKernel } fails { mud_core.MudError } {
-    let cdir = cache_dir()
-    let lib_dir = std.path.join(cdir, "bin")
-    let suffix = match std.os.target() {
-        .Windows => "dll",
-        .MacOs => "dylib",
-        _ => "so",
-    }
-    let key = kernel_cache_key(c.kernel_hash, "cdylib", "3")?
-    let lib_path = std.path.join(lib_dir, "libmud_${key[0..24]}.$suffix")
-    let cached = std.sys.Fs.exists(lib_path) ?? false
-    let compile_ms = 0.0
-    if !cached {
-        let tmp_path = "${lib_path}.tmp.${std.perf.now_ns()}"
-        defer { std.sys.Fs.remove(tmp_path) ?? () }
-        compile_ms = build_kernel_artifact(c, "cdylib", tmp_path, "3")?
-        try { std.sys.Fs.rename(tmp_path, lib_path)? } catch {
-            std.sys.IoError { .. } => {
-                // Another process may have raced us; if lib_path exists, use it
-                if !(std.sys.Fs.exists(lib_path) ?? false) {
-                    fail mud_core.err("CACHE", "failed to move compiled kernel into cache '$lib_path'")
-                }
-            }
-        }
-    }
+pub fn load_engine(c: CompiledPlugin) -> LoadedEngine needs { DlKernel } fails { mud_core.MudError } {
     let handle: u64 = provide { std.mem.Arena } {
-        let cpath = try { std.ffi.CStr.from_str(lib_path)? } catch {
-            std.Malformed { .. } => fail mud_core.err("DLOPEN", "invalid path '$lib_path'")
+        let cpath = try { std.ffi.CStr.from_str(c.cdylib_path)? } catch {
+            std.Malformed { .. } => fail mud_core.err("DLOPEN", "invalid path '${c.cdylib_path}'")
         }
         DlKernel.open(cpath)
     }
     if handle == 0u64 {
-        fail mud_core.err("DLOPEN", "failed to load compiled DSP kernel '$lib_path'")
+        fail mud_core.err("DLOPEN", "failed to load compiled plugin '${c.cdylib_path}'")
     }
-    LoadedEngine { handle, hash: c.kernel_hash.clone(), cached, compile_ms }
+    LoadedEngine { handle, hash: c.kernel_hash.clone(), cached: c.cache_hit, compile_ms: c.compile_ms }
 }
 
 pub fn unload_engine(eng: LoadedEngine) needs { DlKernel } {
@@ -235,8 +243,8 @@ pub fn unload_engine(eng: LoadedEngine) needs { DlKernel } {
 
 // --- Parameter & Automation Event Parsing ---
 
-pub fn parse_param_value(p: mud_compiler.Param, raw: str) -> f32 fails { mud_core.MudError } {
-    if p.ty == .Bool {
+pub fn parse_param_value(p: mud.Param, raw: str) -> f32 fails { mud_core.MudError } {
+    if p.unit == .Bool {
         if raw == "true" { return 1.0f32 }
         if raw == "false" { return 0.0f32 }
     }
@@ -253,13 +261,13 @@ pub fn parse_param_value(p: mud_compiler.Param, raw: str) -> f32 fails { mud_cor
     vf
 }
 
-pub fn default_params(c: mud_compiler.Compiled) -> Vec<f32> {
-    let out: Vec<f32> = Vec.with_capacity(c.params.len())
-    for p in c.params { out.push(p.default_val) }
+pub fn default_params(c: CompiledPlugin) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(c.spec.params.len())
+    for p in c.spec.params { out.push(p.default_val) }
     out
 }
 
-pub fn apply_settings(c: mud_compiler.Compiled, set_args: [str]) -> Vec<f32> fails { mud_core.MudError } {
+pub fn apply_settings(c: CompiledPlugin, set_args: [str]) -> Vec<f32> fails { mud_core.MudError } {
     let vals = default_params(c)
     for spec in set_args {
         let eq = try { spec.find("=")? } catch {
@@ -268,9 +276,9 @@ pub fn apply_settings(c: mud_compiler.Compiled, set_args: [str]) -> Vec<f32> fai
         let id = spec[0..eq].trim()
         let raw = spec[(eq + 1)..spec.len()].trim()
         let found = false
-        for i in 0..c.params.len() {
-            if c.params[i].id == id {
-                vals[i] = parse_param_value(c.params[i], raw)?
+        for i in 0..c.spec.params.len() {
+            if c.spec.params[i].id == id {
+                vals[i] = parse_param_value(c.spec.params[i], raw)?
                 found = true
                 break
             }
@@ -299,7 +307,7 @@ pub struct AutoEvent {
     pub val: f64
 }
 
-pub fn parse_events(c: mud_compiler.Compiled, at_args: [str], rate: u32) -> Vec<AutoEvent> fails { mud_core.MudError } {
+pub fn parse_events(c: CompiledPlugin, at_args: [str], rate: u32) -> Vec<AutoEvent> fails { mud_core.MudError } {
     let out: Vec<AutoEvent> = []
     for spec in at_args {
         let colon = try { spec.find(":")? } catch {
@@ -351,9 +359,9 @@ pub fn parse_events(c: mud_compiler.Compiled, at_args: [str], rate: u32) -> Vec<
             out.push(AutoEvent { frame, kind: .MidiCc, idx: cc, val: std.f64.clamp(norm, 0.0, 1.0) })
         } else {
             let found = false
-            for i in 0..c.params.len() {
-                if c.params[i].id == target {
-                    let pv = parse_param_value(c.params[i], raw)?
+            for i in 0..c.spec.params.len() {
+                if c.spec.params[i].id == target {
+                    let pv = parse_param_value(c.spec.params[i], raw)?
                     out.push(AutoEvent { frame, kind: .Param, idx: i, val: pv.to_f64() })
                     found = true
                     break
@@ -362,7 +370,6 @@ pub fn parse_events(c: mud_compiler.Compiled, at_args: [str], rate: u32) -> Vec<
             if !found { fail mud_core.err("EVENT", "unknown automation target '$target'") }
         }
     }
-    // Insertion sort by frame (stable)
     for i in 1..out.len() {
         let cur = out[i]
         let j = i
@@ -405,7 +412,7 @@ pub struct RenderResult {
 }
 
 pub fn render_with_engine(
-    c: mud_compiler.Compiled,
+    c: CompiledPlugin,
     eng: LoadedEngine,
     input: mud_core.Audio,
     side: Option<mud_core.Audio>,
@@ -415,13 +422,12 @@ pub fn render_with_engine(
     let params = apply_settings(c, opts.set)?
     let events = parse_events(c, opts.at, input.rate)?
     let midi_events: Vec<MidiEvent> = []
-    let queue = mud_compiler.midi_output_offset(c.params.len(), c.observations.len())
 
     let tap_idx: i32 = -1i32
     if opts.tap is .Some(tname) {
         let found = false
-        for i in 0..c.observations.len() {
-            if c.observations[i] == tname {
+        for i in 0..c.spec.observations.len() {
+            if c.spec.observations[i] == tname {
                 tap_idx = i.to_i32()
                 found = true
                 break
@@ -431,17 +437,18 @@ pub fn render_with_engine(
     }
 
     let rate_f = input.rate.to_f64()
-    let st_len: u64 = DlKernel.state_len(eng.handle, rate_f)
     let lat_i32: i32 = DlKernel.latency(eng.handle, rate_f)
     let lat = if lat_i32 > 0i32 { lat_i32.to_u64() } else { 0u64 }
 
-    let state: Vec<f64> = Vec.with_capacity(st_len)
-    for _ in 0..st_len { state.push(0.0) }
+    let inst = DlKernel.create(eng.handle, rate_f)
+    if inst == 0u64 {
+        fail mud_core.err("RUNTIME", "failed to instantiate plugin '${c.spec.name}'")
+    }
+    defer { DlKernel.destroy(eng.handle, inst) }
 
-    DlKernel.reset(eng.handle, mut state, rate_f)
-    if opts.offline { state[12u64] = 1.0 }
+    DlKernel.set_offline(eng.handle, inst, if opts.offline { 1i32 } else { 0i32 })
     if opts.bpm is .Some(b) {
-        DlKernel.set_tempo(eng.handle, mut state, b, 1i32)
+        DlKernel.set_tempo(eng.handle, inst, b, 1i32, 0.0)
     }
 
     let orig_frames = input.frames()
@@ -466,6 +473,10 @@ pub fn render_with_engine(
 
     let blk_sl: Vec<f32> = Vec.with_capacity(block)
     let blk_sr: Vec<f32> = Vec.with_capacity(block)
+    let midi_scratch: Vec<u64> = Vec.with_capacity(if c.spec.midi_out { mud.MAX_MIDI_OUT * 2u64 } else { 0u64 })
+    if c.spec.midi_out {
+        for _ in 0..(mud.MAX_MIDI_OUT * 2u64) { midi_scratch.push(0u64) }
+    }
 
     let faults: u64 = 0
     let ev_i: u64 = 0
@@ -473,15 +484,14 @@ pub fn render_with_engine(
     let t0 = std.perf.now_ns()
 
     while pos < total_frames {
-        // Apply all events at or before current frame
         while ev_i < events.len() && events[ev_i].frame <= pos {
             let ev = events[ev_i]
             match ev.kind {
                 .Param => params[ev.idx] = ev.val.to_f32(),
-                .Tempo => DlKernel.set_tempo(eng.handle, mut state, ev.val, 1i32),
-                .TempoOff => DlKernel.set_tempo(eng.handle, mut state, 120.0, 0i32),
-                .MidiNote => DlKernel.set_midi(eng.handle, mut state, ev.idx.to_i32(), ev.val.to_f32()),
-                .MidiCc => DlKernel.set_midi(eng.handle, mut state, (128u64 + ev.idx).to_i32(), ev.val.to_f32()),
+                .Tempo => DlKernel.set_tempo(eng.handle, inst, ev.val, 1i32, 0.0),
+                .TempoOff => DlKernel.set_tempo(eng.handle, inst, 120.0, 0i32, 0.0),
+                .MidiNote => DlKernel.set_midi(eng.handle, inst, ev.idx.to_i32(), ev.val.to_f32()),
+                .MidiCc => DlKernel.set_midi(eng.handle, inst, (128u64 + ev.idx).to_i32(), ev.val.to_f32()),
             }
             ev_i += 1
         }
@@ -500,15 +510,26 @@ pub fn render_with_engine(
         }
         let start_tap = if tap_idx >= 0i32 { pos } else { 0u64 }
         let end_tap = if tap_idx >= 0i32 { end } else { 0u64 }
-        faults += DlKernel.process(eng.handle, mut state, mut out_l[pos..end], mut out_r[pos..end],
-            params, mut tap_l[start_tap..end_tap], mut tap_r[start_tap..end_tap], tap_idx, blk_sl, blk_sr)
-        if c.midi_output {
-            for j in 0..state[queue].to_u64() {
-                let entry = queue + 1 + 2 * j
-                let frame = pos + state[entry].to_u64()
+        faults += DlKernel.process(
+            eng.handle, inst,
+            mut out_l[pos..end], mut out_r[pos..end],
+            params,
+            mut tap_l[start_tap..end_tap], mut tap_r[start_tap..end_tap],
+            tap_idx, blk_sl, blk_sr,
+        )
+        if c.spec.midi_out {
+            let count = DlKernel.midi_out(eng.handle, inst, mut midi_scratch)
+            let n_ev = if count > 0i32 { count.to_u64() } else { 0u64 }
+            for j in 0..n_ev {
+                let frame = pos + midi_scratch[j * 2u64]
                 if frame >= orig_frames { continue }
-                let msg = state[entry + 1].to_u64()
-                midi_events.push(MidiEvent { frame, status: msg >> 16, number: (msg >> 8) & 127u64, value: msg & 127u64 })
+                let msg = midi_scratch[j * 2u64 + 1u64]
+                midi_events.push(MidiEvent {
+                    frame,
+                    status: (msg >> 16) & 255u64,
+                    number: (msg >> 8) & 127u64,
+                    value: msg & 127u64,
+                })
             }
         }
         pos = end
@@ -539,11 +560,11 @@ pub fn render_with_engine(
 }
 
 pub fn render(
-    c: mud_compiler.Compiled,
+    c: CompiledPlugin,
     input: mud_core.Audio,
     side: Option<mud_core.Audio>,
     opts: RenderOptions,
-) -> RenderResult needs { std.sys.Env, std.sys.Fs, std.sys.Process, DlKernel } fails { mud_core.MudError } {
+) -> RenderResult needs { DlKernel } fails { mud_core.MudError } {
     let eng = load_engine(c)?
     let res = try { render_with_engine(c, eng, input, side, opts)? } catch {
         e => {
@@ -573,7 +594,7 @@ pub struct BenchCaseResult {
 }
 
 pub fn bench_case(
-    c: mud_compiler.Compiled,
+    c: CompiledPlugin,
     eng: LoadedEngine,
     rate: u32,
     block: u64,
@@ -583,15 +604,16 @@ pub fn bench_case(
 ) -> BenchCaseResult needs { DlKernel } fails { mud_core.MudError } {
     let params_a = apply_settings(c, set_args)?
     let params_b = default_params(c)
-    for i in 0..c.params.len() {
-        let p = c.params[i]
+    for i in 0..c.spec.params.len() {
+        let p = c.spec.params[i]
         params_b[i] = (p.min_val + p.max_val) * 0.5f32
     }
     let rate_f = rate.to_f64()
-    let st_len: u64 = DlKernel.state_len(eng.handle, rate_f)
-    let state: Vec<f64> = Vec.with_capacity(st_len)
-    for _ in 0..st_len { state.push(0.0) }
-    DlKernel.reset(eng.handle, mut state, rate_f)
+    let inst = DlKernel.create(eng.handle, rate_f)
+    if inst == 0u64 {
+        fail mud_core.err("RUNTIME", "failed to instantiate plugin '${c.spec.name}'")
+    }
+    defer { DlKernel.destroy(eng.handle, inst) }
 
     let l: Vec<f32> = Vec.with_capacity(block)
     let r: Vec<f32> = Vec.with_capacity(block)
@@ -604,10 +626,9 @@ pub fn bench_case(
         r.push(v)
     }
 
-    // Warmup
     let warmup = if iterations > 20 { 20u64 } else { 4u64 }
     for _ in 0..warmup {
-        let _ = DlKernel.process(eng.handle, mut state, mut l, mut r, params_a, mut empty_tl, mut empty_tr, -1i32, empty_side, empty_side)
+        let _ = DlKernel.process(eng.handle, inst, mut l, mut r, params_a, mut empty_tl, mut empty_tr, -1i32, empty_side, empty_side)
     }
 
     let budget_us = (block.to_f64() / rate_f) * 1000000.0
@@ -625,9 +646,9 @@ pub fn bench_case(
         let use_b = automate && ((it & 1u64) == 1u64)
         let t0 = std.perf.now_ns()
         let fd: u64 = if use_b {
-            DlKernel.process(eng.handle, mut state, mut l, mut r, params_b, mut empty_tl, mut empty_tr, -1i32, empty_side, empty_side)
+            DlKernel.process(eng.handle, inst, mut l, mut r, params_b, mut empty_tl, mut empty_tr, -1i32, empty_side, empty_side)
         } else {
-            DlKernel.process(eng.handle, mut state, mut l, mut r, params_a, mut empty_tl, mut empty_tr, -1i32, empty_side, empty_side)
+            DlKernel.process(eng.handle, inst, mut l, mut r, params_a, mut empty_tl, mut empty_tr, -1i32, empty_side, empty_side)
         }
         let dt_us = (std.perf.now_ns() - t0).to_f64() / 1000.0
         faults += fd

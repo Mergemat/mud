@@ -1,9 +1,8 @@
-//! Build-time bridge. The view command lowers MUDX to native nodes and C++.
+//! Build-time WGSL shader bridge.
 //! WGSL comes in on stdin. stdout is a line of SPIR-V
 //! words in the editor's hex format, optional layer JSON, then Metal source.
 //! Either part may be empty. No intermediate files or runtime shader tools.
 mod layer;
-mod view;
 mod vulkan;
 use naga::{
     AddressSpace, Module, Scalar, SourceLocation, StorageAccess, TypeInner, VectorSize,
@@ -252,9 +251,6 @@ fn constants(text: &str) -> Result<PipelineConstants> {
 fn run() -> Result<()> {
     let mut args = env::args().skip(1);
     let target = args.next().ok_or("expected metal, spv or both")?;
-    if target == "view" {
-        return view::compile(&args.next().ok_or("expected MUDX path")?);
-    }
     let lines: u32 = args.next().ok_or("expected layer line count")?.parse()?;
     let entry = args.next().unwrap_or_default();
     let capabilities = match target.as_str() {

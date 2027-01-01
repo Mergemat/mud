@@ -17,16 +17,36 @@ test "compare loudness matching and difference" {
     assert cmp.correlation > 0.999
 }
 
+fn compile_inline(name: str, src: str) -> mud_runtime.CompiledPlugin needs { std.sys.Env, std.sys.Fs, std.sys.Process, mud_runtime.DlKernel } fails { mud_core.MudError } {
+    let base = std.sys.Env.var("TMPDIR") ?? "/tmp"
+    let seed = std.sys.Fs.temp_seed("mud-lab-test")
+    let dir = std.os.temp_name(base, "mud-lab-test", seed.0, seed.1)
+    try { std.sys.Fs.create_dir(dir)? } catch {
+        std.sys.IoError { .. } => fail mud_core.err("IO", "failed to create temp dir")
+    }
+    defer { std.sys.Fs.remove_tree(dir) ?? () }
+    let path = std.path.join(dir, "$name.blood")
+    mud_core.write_text_file(path, src)?
+    mud_runtime.compile_plugin(path)?
+}
+
 test "response preserves the leading tap of a latency-compensated symmetric filter" {
-    provide { std.sys.Host, mud_runtime.DlKernel } {
-        let c = mud_compiler.compile_str(r#"plugin Symmetric { code: "Sy01", latency: 1 }
-state prev = 0
-state older = 0
-fn process(x) {
-    let y = 0.25 * (x + older) + 0.5 * prev
-    older = prev
-    prev = x
-    y
+    provide { std.sys.Host, std.os.Libc, mud_runtime.DlKernel } {
+        let c = compile_inline("Symmetric", r#"namespace plugin
+pub struct Symmetric { prev: f64 = 0.0, older: f64 = 0.0 }
+impl mud.Plugin for Symmetric {
+    fn spec() -> mud.PluginSpec { mud.PluginSpec { name: "Symmetric", code: "Sy01", latency_samples: 1 } }
+    fn new() -> Symmetric { Symmetric {} }
+    fn prepare(mut _p: Symmetric, _rate: f64) {}
+    fn reset(mut p: Symmetric) { p.prev = 0.0; p.older = 0.0 }
+    fn process(mut p: Symmetric, mut ctx: mud.Frame) {
+        let x = ctx.left
+        let y = 0.25 * (x + p.older) + 0.5 * p.prev
+        p.older = p.prev
+        p.prev = x
+        ctx.left = y
+        ctx.right = y
+    }
 }"#)?
         let eng = mud_runtime.load_engine(c)?
         defer { mud_runtime.unload_engine(eng) }
@@ -51,13 +71,20 @@ fn process(x) {
 }
 
 test "response measures a one millisecond delay across phase wraps" {
-    provide { std.sys.Host, mud_runtime.DlKernel } {
-        let c = mud_compiler.compile_str(r#"plugin Lag { code: "Lag1" }
-state line = delay(10ms)
-fn process(x) {
-    let y = line.at(1ms)
-    line.push(x)
-    y
+    provide { std.sys.Host, std.os.Libc, mud_runtime.DlKernel } {
+        let c = compile_inline("Lag", r#"namespace plugin
+pub struct Lag { line: mud.DelayLine = mud.DelayLine.new(10.0) }
+impl mud.Plugin for Lag {
+    fn spec() -> mud.PluginSpec { mud.PluginSpec { name: "Lag", code: "Lag1" } }
+    fn new() -> Lag { Lag {} }
+    fn prepare(mut p: Lag, rate: f64) { p.line.prepare(rate) }
+    fn reset(mut p: Lag) { p.line.reset() }
+    fn process(mut p: Lag, mut ctx: mud.Frame) {
+        let y = p.line.read(1.0, ctx.rate)
+        p.line.push(ctx.left)
+        ctx.left = y
+        ctx.right = y
+    }
 }"#)?
         let eng = mud_runtime.load_engine(c)?
         defer { mud_runtime.unload_engine(eng) }
@@ -95,10 +122,10 @@ test "schroeder rt60 decay measurement" {
 }
 
 test "run the bundled delay, saturator and spectral gate suites" {
-    provide { std.sys.Host, mud_runtime.DlKernel } {
+    provide { std.sys.Host, std.os.Libc, mud_runtime.DlKernel } {
         for name in ["delay", "saturator", "spectral_gate"] {
             let base = "skills/mud/examples/$name"
-            let c = mud_compiler.compile_file("${base}.mud")?
+            let c = mud_runtime.compile_plugin("${base}.blood")?
             let report = run_test_suite(c, .Some("${base}.test.json"), .None)?
             assert report.failed == 0 && report.passed >= 4
         }
@@ -141,8 +168,8 @@ test "measure_band rejects bands with no FFT bin and flags out-of-band energy" {
 }
 
 test "test suite fails frequency check when no FFT bin falls in band" {
-    provide { std.sys.Host, mud_runtime.DlKernel } {
-        let trim = mud_compiler.compile_file("skills/mud/examples/gain.mud")?
+    provide { std.sys.Host, std.os.Libc, mud_runtime.DlKernel } {
+        let trim = mud_runtime.compile_plugin("skills/mud/examples/gain.blood")?
         let tmp_dir = std.sys.Env.var("TMPDIR") ?? (std.sys.Env.var("TEMP") ?? "/tmp")
         let suite_path = std.path.join(tmp_dir, "mud_empty_band_check.test.json")
         let suite_json = "[{\"name\":\"empty band must fail\",\"signal\":\"sine\",\"freq\":440,\"rate\":96000,\"seconds\":0.15,\"bands\":[{\"hz\":[437,443],\"outside_db\":[-300,-45]}]}]"

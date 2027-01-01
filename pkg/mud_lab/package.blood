@@ -2,7 +2,7 @@ Package {
     name: "mud_lab"
     deps: [
         Dep { name: "mud_core" }
-        Dep { name: "mud_compiler" }
+        Dep { name: "mud" }
         Dep { name: "mud_runtime", allow_ffi: true }
     ]
     ffi: Ffi { symbols: ["mud_dl_*"] }

@@ -1,386 +1,65 @@
 namespace mud_runtime
 
-test "gain matches the requested decibel change" {
-    provide { std.sys.Host, DlKernel } {
-        let c = mud_compiler.compile_file("skills/mud/examples/gain.mud")?
-        let sig = mud_core.generate_signal("sine", 0.2, 48000, 1000.0, 0.5f32, 1)?
-        let res = render(c, sig, .None, RenderOptions { set: ["trim=-6"] })?
-        assert res.faults == 0
-        assert res.latency_samples == 0
-        let m = mud_core.measure_loudness(res.audio.left, res.audio.right, res.audio.rate)
-        // -6 dB on 0.5 peak -> ~0.2506 peak (~ -12.02 dBFS)
-        assert std.f64.abs(m.peak_dbfs - (-12.04)) < 0.15
-    }
-}
-
-test "delay reads the impulse at the requested channel offset" {
-    provide { std.sys.Host, DlKernel } {
-        let c = mud_compiler.compile_str(r#"plugin Test { code: "Tdly" }
-state line = delay(400ms)
-fn process(x, ctx) {
-    let echo = line.at(160ms + 80ms * ctx.channel)
-    line.push(x)
-    echo * 0.5
-}"#)?
-        let sig = mud_core.generate_signal("impulse", 0.4, 48000, 1000.0, 0.5f32, 1)?
-        let res = render(c, sig, .None, RenderOptions {})?
-        assert res.faults == 0
-        assert res.audio.left[7680] == 0.25f32 && res.audio.right[7680] == 0.0f32
-        assert res.audio.right[11520] == 0.25f32 && res.audio.left[11520] == 0.0f32
-    }
-}
-
-test "4x oversampling preserves the aligned dry signal" {
-    provide { std.sys.Host, DlKernel } {
-        let c = mud_compiler.compile_file("skills/mud/examples/saturator.mud")?
-        let sig = mud_core.generate_signal("sine", 0.2, 48000, 375.0, 0.5f32, 1)?
-        let res = render(c, sig, .None, RenderOptions { set: ["mix=0"], align: true })?
-        assert res.faults == 0
-        assert res.latency_samples == 72
-        let steady = res.audio.slice_frames(2400, 7200)
-        let m = mud_core.measure_loudness(steady.left, steady.right, steady.rate)
-        // Dry mix=0 should preserve 0.5 amplitude (-6.02 dBFS peak)
-        assert std.f64.abs(m.peak - 0.5) < 0.01
-    }
-}
-
-test "a recurrent model retains state after an impulse" {
-    provide { std.sys.Host, DlKernel } {
-        let tmp = std.sys.Env.var("TMPDIR") ?? (std.sys.Env.var("TEMP") ?? "/tmp")
-        let id = "gru_${std.perf.now_ns()}"
-        let weights = std.path.join(tmp,"${id}.json")
-        let source = std.path.join(tmp,"${id}.mud")
-        mud_core.write_text_file(weights, r#"{"version":1,"inputs":1,"layers":[{"type":"gru",
-            "weight_ih":[[0],[0],[1]],"weight_hh":[[0],[0],[0]],"bias_ih":[0,0,0],"bias_hh":[0,0,0]}]}"#)?
-        defer { std.sys.Fs.remove(weights) ?? () }
-        mud_core.write_text_file(source, "plugin Test { code: \"Tgru\" }\nstate memory = model(\"${id}.json\")\nfn process(x) { memory.run(x) }")?
-        defer { std.sys.Fs.remove(source) ?? () }
-        let c = mud_compiler.compile_file(source)?
-        let sig = mud_core.generate_signal("impulse", 0.02, 48000, 1000.0, 0.5f32, 1)?
-        let res = render(c, sig, .None, RenderOptions {})?
-        assert res.faults == 0
-        // Recurrent path outlasts 1-sample impulse
-        let tail = res.audio.slice_frames(2, 20)
-        let m = mud_core.measure_loudness(tail.left, tail.right, tail.rate)
-        assert m.peak > 0.01
-    }
-}
-
-test "MIDI events change gain at their sample offsets" {
-    provide { std.sys.Host, DlKernel } {
-        let c = mud_compiler.compile_str(r#"plugin Test { code: "Tmid" }
-fn process(x, midi, ctx) { x * (1 - 0.8 * midi.note(60)) }"#)?
-        let sig = mud_core.generate_signal("sine", 0.5, 48000, 1000.0, 0.5f32, 1)?
-        let res = render(c, sig, .None, RenderOptions { at: ["0.1:@note60=127", "0.3:@note60=0"] })?
-        assert res.faults == 0
-        let before = res.audio.slice_frames(480, 4320)
-        let ducked = res.audio.slice_frames(8640, 12960)
-        let mb = mud_core.measure_loudness(before.left, before.right, before.rate)
-        let md = mud_core.measure_loudness(ducked.left, ducked.right, ducked.rate)
-        assert mb.rms_dbfs - md.rms_dbfs > 10.0
-    }
-}
-
-test "spectral masks attenuate the selected band" {
-    provide { std.sys.Host, DlKernel } {
-        let c = mud_compiler.compile_str(r#"plugin Test { code: "Tfft" }
-@spectral(fft: 2048, overlap: 4)
-fn process(bin) { if abs(bin.freq - 3200Hz) < 500Hz { gain(-9dB) } else { 1 } }"#)?
-        let sig = mud_core.generate_signal("sine", 0.3, 48000, 3200.0, 0.5f32, 1)?
-        let res = render(c, sig, .None, RenderOptions { align: true })?
-        assert res.faults == 0
-        assert res.latency_samples == 2048
-        let steady = res.audio.slice_frames(4800, 12000)
-        let m = mud_core.measure_loudness(steady.left, steady.right, steady.rate)
-        assert std.f64.abs(m.rms_dbfs + 18.03) < 0.1
-    }
-}
-
-test "spectral impulse delay matches reported latency and aligns to frame 0" {
-    provide { std.sys.Host, DlKernel } {
-        let src = "plugin SpecUnity { code: \"Suni\" }\n@spectral(fft: 2048, overlap: 4)\nfn process(bin) { 1.0 }\n"
-        let c = mud_compiler.compile_str(src)?
-        let imp = mud_core.generate_signal("impulse", 0.1, 48000, 1000.0, 1.0f32, 1)?
-        let raw = render(c, imp, .None, RenderOptions { align: false })?
-        let aligned = render(c, imp, .None, RenderOptions { align: true })?
-        assert raw.faults == 0 && aligned.faults == 0
-        assert raw.latency_samples == 2048
-        let raw_peak: u64 = 0
-        let raw_max = 0.0f32
-        for i in 0..raw.audio.frames() {
-            let v = std.f32.abs(raw.audio.left[i])
-            if v > raw_max { raw_max = v; raw_peak = i }
-        }
-        let al_peak: u64 = 0
-        let al_max = 0.0f32
-        for i in 0..aligned.audio.frames() {
-            let v = std.f32.abs(aligned.audio.left[i])
-            if v > al_max { al_max = v; al_peak = i }
-        }
-        assert raw_peak == 2048 && raw_max > 0.99f32
-        assert al_peak == 0 && al_max > 0.99f32
-    }
-}
-
-test "large kernel past 512 SSA temporaries compiles and executes cleanly" {
-    provide { std.sys.Host, DlKernel } {
-        let b = std.bytes.Bytes.with_capacity(16384)
-        b.push_str("plugin LargeDsp { code: \"Ldsp\", tail: 64ms }\n")
-        b.push_str("params {\n    drive = 0.5 in 0..1 { smooth: 12ms }\n    tone = 0.5 in 0..1 { smooth: 12ms }\n}\n")
-        b.push_str("state {\n    line = delay(64ms)\n    prev = 0\n}\n")
-        b.push_str("fn process(l, r, ctx) {\n    let acc = (l + r) * 0.5\n")
-        for i in 0..160u64 {
-            b.push_str("    let v_${i} = select(acc > 0.1, clamp(lerp(acc, sin(acc + drive * 0.1 + ${i}.0 * 0.001), 0.5), -1, 1), tanh(acc * (1.0 + tone * 0.1)))\n")
-            b.push_str("    acc = v_${i} * 0.99 + prev * 0.01\n")
-        }
-        b.push_str("    prev = acc\n    let d = line.at(10ms)\n    line.push(acc + d * 0.1)\n    (acc, acc)\n}\n")
-        let src = std.bytes.Bytes.into_str(move b) ?? ""
-        let c = mud_compiler.compile_str(src)?
-        let sig = mud_core.generate_signal("sine", 0.05, 48000, 440.0, 0.5f32, 1)?
-        let res = render(c, sig, .None, RenderOptions {})?
-        assert res.faults == 0
-        let m = mud_core.measure_loudness(res.audio.left, res.audio.right, res.audio.rate)
-        assert m.peak > 0.01
-    }
-}
-
-test "spread STFT preserves stereo isolation and live and offline choices" {
-    provide { std.sys.Host, DlKernel } {
-        let c = mud_compiler.compile_str(r#"plugin Spread { code: "Sprd" }
-params {
-    window = Tiny { Tiny: 64, Small: 128 }
-    density = Fast { Normal: 4, Fast: 16 }
-    bounce = Deep { Tiny: 64, Deep: 256 }
-    hops = Quick { Normal: 4, Quick: 8 }
-}
-@spectral(fft: window, overlap: density, offline_fft: bounce, offline_overlap: hops, spread: true)
-fn process(bin, ctx) {
-    (ctx.fft_size + ctx.hop_samples) / 512 * (1 + ctx.channel)
-}"#)?
-        let input = mud_core.generate_signal("impulse", 0.05, 48000, 1000.0, 1.0f32, 1)?
-        input.right[0] = 0.0f32
-        input.right[73] = -0.25f32
-        let live = render(c, input, .None, RenderOptions { block: 17 })?
-        let alternate = render(c, input, .None, RenderOptions { block: 1, set: ["window=Small", "density=Normal"] })?
-        let bounce = render(c, input, .None, RenderOptions { offline: true, block: 31 })?
-        assert live.latency_samples == 320 && alternate.latency_samples == 320 && bounce.latency_samples == 320
-        assert live.faults == 0 && alternate.faults == 0 && bounce.faults == 0
-        for i in 0..live.audio.frames() {
-            let l = if i == 320 { 1.0f32 } else { 0.0f32 }
-            let r = if i == 393 { -0.5f32 } else { 0.0f32 }
-            assert std.f32.abs(live.audio.left[i] - l * 68.0f32 / 512.0f32) < 0.00001f32
-            assert std.f32.abs(live.audio.right[i] - r * 68.0f32 / 512.0f32) < 0.00001f32
-            assert std.f32.abs(alternate.audio.left[i] - l * 160.0f32 / 512.0f32) < 0.00001f32
-            assert std.f32.abs(bounce.audio.left[i] - l * 288.0f32 / 512.0f32) < 0.00001f32
-            assert std.f32.abs(bounce.audio.right[i] - r * 288.0f32 / 512.0f32) < 0.00001f32
-        }
-    }
-}
-
-test "fixed FFT and overlap overrides use reserved latency and one linked mask" {
-    provide { std.sys.Host, DlKernel } {
-        let c = mud_compiler.compile_str(r#"plugin Fixed { code: "Fxsd" }
-@spectral(fft: 128, overlap: 4, offline_fft: 512, offline_overlap: 16)
-fn process(bin, ctx) { (ctx.fft_size + ctx.hop_samples) / 1024 }"#)?
-        let input = mud_core.generate_signal("impulse", 0.05, 48000, 1000.0, 1.0f32, 1)?
-        let live = render(c, input, .None, RenderOptions {})?
-        let bounce = render(c, input, .None, RenderOptions { offline: true })?
-        assert live.latency_samples == 512 && bounce.latency_samples == 512
-        assert std.f32.abs(live.audio.left[512] - 160.0f32 / 1024.0f32) < 0.00001f32
-        assert std.f32.abs(bounce.audio.right[512] - 544.0f32 / 1024.0f32) < 0.00001f32
-    }
-}
-
-test "packed host automation matches single-frame processing with smoothing" {
-    provide { std.sys.Host, DlKernel } {
-        let c = mud_compiler.compile_str(r#"plugin Ramps { code: "Rmpa" }
-params {
-    a = 0 in 0..1 { smooth: 10ms }
-    b = 1 in 0..1 { smooth: 0ms }
-}
-fn process(x) { x * (a + b * 0.5) }"#)?
-        let eng = load_engine(c)?
-        let st: Vec<f64> = []
-        for _ in 0..DlKernel.state_len(eng.handle, 48000.0) { st.push(0.0) }
-        let rows: Vec<f32> = []
-        let l: Vec<f32> = []
-        let r: Vec<f32> = []
-        for i in 0..64u64 {
-            let x = i.to_f32() / 63.0f32
-            rows.push(x)
-            rows.push(1.0f32 - x)
-            l.push(0.5f32)
-            r.push(-0.25f32)
-        }
-        let tl: Vec<f32> = []
-        let tr: Vec<f32> = []
-        let side: Vec<f32> = []
-        DlKernel.reset(eng.handle, mut st, 48000.0)
-        let faults = DlKernel.process(eng.handle, mut st, mut l, mut r, rows, mut tl, mut tr, -1i32, side, side)
-        DlKernel.reset(eng.handle, mut st, 48000.0)
-        for i in 0..64u64 {
-            let x = [0.5f32]
-            let y = [-0.25f32]
-            faults += DlKernel.process(eng.handle, mut st, mut x, mut y, rows[(2*i)..(2*i+2)], mut tl, mut tr, -1i32, side, side)
-            assert l[i] == x[0] && r[i] == y[0]
-        }
-        unload_engine(eng)
-        assert faults == 0 && l[0] != l[63]
-    }
-}
-
-test "inlined math is shared without merging reads across a state write" {
-    provide { std.sys.Host, DlKernel } {
-        let c = mud_compiler.compile_str(r#"plugin Common { code: "Cmon" }
-state last = 0
-fn shape(x) { tanh(x * 2) }
-fn process(x) {
-    let before = last * 2
-    last = x
-    let after = last * 2
-    shape(x) - shape(x) + after - before
-}"#)?
-        assert c.kernel_blood.split("std.f64.tanh(").len() == 2
-        let imp = mud_core.generate_signal("impulse", 0.01, 48000, 1000.0, 0.25f32, 1)?
-        let out = render(c, imp, .None, RenderOptions {})?
-        assert out.audio.left[0] == 0.5f32 && out.audio.left[1] == -0.5f32
-    }
-}
-
-test "kernel eviction keeps unrelated files, drafts, and directories" {
-    provide { std.sys.Host } {
-        let seed = std.sys.Fs.temp_seed("prune")
-        let tmp = std.sys.Env.var("TMPDIR") ?? (std.sys.Env.var("TEMP") ?? "/tmp")
-        let dir = std.os.temp_name(tmp,"prune",seed.0,seed.1)
+test "compile, introspect, render, and bench a Blood plugin" {
+    provide { std.sys.Host, std.os.Libc, DlKernel } {
+        let base = std.sys.Env.var("TMPDIR") ?? "/tmp"
+        let seed = std.sys.Fs.temp_seed("mud-rt-test")
+        let dir = std.os.temp_name(base, "mud-rt-test", seed.0, seed.1)
         std.sys.Fs.create_dir(dir)?
         defer { std.sys.Fs.remove_tree(dir) ?? () }
-        let digest = mud_core.blake3_hex("test")
-        let draft = std.path.join(dir, "libmud_${digest[0..24]}.so.tmp.1")
-        let unrelated = std.path.join(dir, "libmud_unrelated.so")
-        let subdir = std.path.join(dir, "${digest}_libmud_kernel.a")
-        mud_core.write_text_file(draft, "other build")?
-        mud_core.write_text_file(unrelated, "keep")?
-        std.sys.Fs.create_dir(subdir)?
-        for i in 0..6u64 {
-            let hash = mud_core.blake3_hex("$i")
-            mud_core.write_text_file(std.path.join(dir,"libmud_${hash[0..24]}.so"),"test")?
+        let src_path = std.path.join(dir, "Gain.blood")
+        let src = r#"namespace plugin
+
+pub struct Gain {}
+
+impl mud.Plugin for Gain {
+    fn spec() -> mud.PluginSpec {
+        mud.PluginSpec {
+            name: "Gain",
+            code: "Gain",
+            params: [
+                mud.Param.db("trim", 0.0, -48.0, 12.0, mud.ParamOpts { label: "Trim", smooth_ms: 0.0f32 }),
+            ],
+            observations: ["level"],
         }
-        prune_products(dir,false,4)
-        assert std.sys.Fs.list(dir)?.len() == 6
-        assert std.sys.Fs.exists(draft)? && std.sys.Fs.exists(unrelated)? && std.sys.Fs.exists(subdir)?
-        assert cache_product("${digest}_mud_Test_Abcd.dll",false)
-        assert cache_product("${digest}.o",true) && !cache_product("${digest}.o.12",true)
+    }
+    fn new() -> Gain { Gain {} }
+    fn prepare(mut _p: Gain, _rate: f64) {}
+    fn reset(mut _p: Gain) {}
+    fn process(mut _p: Gain, mut ctx: mud.Frame) {
+        let g = mud.db_to_gain(ctx.param(0))
+        ctx.left *= g
+        ctx.right *= g
+        ctx.tap(0, ctx.left, ctx.right)
     }
 }
 
-// Each configuration compiles two native kernels. Give each pair its own test budget.
-fn compare_stereo_mask(expr: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, DlKernel } fails { mud_core.MudError } {
-    let sig = mud_core.generate_signal("noise", 0.1, 48000, 1000.0, 0.5f32, 17)?
-    for i in 0..sig.frames() {
-        sig.right[i] = if i % 2 == 0 { -0.3f32 } else { 0.15f32 }
-    }
-    let prefix = "plugin Test { code: \"Tbin\" }\n@spectral(fft: 256, overlap: 8)\nfn process(bin, ctx) { let m = $expr\n"
-    let packed = mud_compiler.compile_str("${prefix}0.25 + 3*m }")?
-    let separate = mud_compiler.compile_str("${prefix}0.25 + 3*m + 0*ctx.channel }")?
-    let a = render(packed, sig, .None, RenderOptions { block: 17, align: true })?
-    let b = render(separate, sig, .None, RenderOptions { block: 64, align: true })?
-    assert a.faults == 0 && b.faults == 0 && a.latency_samples == 256
-    for i in 0..sig.frames() {
-        assert std.f32.abs(a.audio.left[i]-b.audio.left[i]) < 0.000001f32
-        assert std.f32.abs(a.audio.right[i]-b.audio.right[i]) < 0.000001f32
-    }
+pub fn view() -> mud.View {
+    let v = mud.View.new(400, 200)
+    v.knob("trim", 40.0, 40.0, 80.0, 80.0)
+    v
 }
+"#
+        mud_core.write_text_file(src_path, src)?
+        let c = compile_plugin(src_path)?
+        assert c.spec.name == "Gain"
+        assert c.spec.code == "Gain"
+        assert c.spec.params.len() == 1u64
+        assert c.view_json.contains("Knob")
 
-test "packed stereo integer bin reads match independent channels" {
-    provide { std.sys.Host, DlKernel } { compare_stereo_mask("max(bin.mag_at(bin.index + 2), bin.other_mag_at(bin.index + 2))")? }
-}
+        let sig = mud_core.generate_signal("sine", 0.05, 48000, 1000.0, 0.5f32, 1)?
+        let rr = render(c, sig, .None, RenderOptions { set: ["trim=-6.0206"] })?
+        assert rr.faults == 0u64
+        let peak = 0.0f32
+        for x in rr.audio.left {
+            let a = std.f32.abs(x)
+            if a > peak { peak = a }
+        }
+        assert std.f32.abs(peak - 0.25f32) < 0.01f32
 
-test "packed stereo interpolated bin reads match independent channels" {
-    provide { std.sys.Host, DlKernel } { compare_stereo_mask("max(bin.mag_at(bin.index + 0.5), bin.other_mag_at(bin.index + 0.5))")? }
-}
-
-test "packed stereo magnitudes match independent channels including mirrored bins and endpoints" {
-    provide { std.sys.Host, DlKernel } { compare_stereo_mask("min(bin.mag, bin.other_mag)")? }
-}
-
-fn compare_fixed_window(setting: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, DlKernel } fails { mud_core.MudError } {
-    let sig = mud_core.generate_signal("noise", 0.4, 48000, 1000.0, 0.5f32, 41)?
-    for i in 0..sig.frames() { sig.right[i] = sig.left[sig.frames() - 1 - i] }
-    let src = "plugin Timing { code: \"Tfft\" }\n@spectral($setting)\nfn process(bin, ctx) { 0.4 + 0.3*ctx.channel + 0.1*bin.mag }"
-    let fixed = mud_compiler.compile_str(src)?
-    let reference = mud_compiler.compile_str(src.replace(setting, "$setting, offline_overlap: 8"))?
-    assert reference.kernel_hash != fixed.kernel_hash
-    let a = render(fixed, sig, .None, RenderOptions { block: 31, align: true })?
-    let b = render(reference, sig, .None, RenderOptions { block: 127, align: true })?
-    assert a.faults == 0 && b.faults == 0 && a.latency_samples == b.latency_samples
-    for i in 0..sig.frames() {
-        assert std.f32.abs(a.audio.left[i]-b.audio.left[i]) < 0.000001f32
-        assert std.f32.abs(a.audio.right[i]-b.audio.right[i]) < 0.000001f32
-    }
-}
-
-test "fixed 1024-point FFT matches the unsplit transform across block and hop boundaries" {
-    provide { std.sys.Host, DlKernel } { compare_fixed_window("fft: 1024, overlap: 16")? }
-}
-
-test "fixed 2048-point FFT matches the unsplit transform across block and hop boundaries" {
-    provide { std.sys.Host, DlKernel } { compare_fixed_window("fft: 2048, overlap: 4")? }
-}
-
-test "fixed 8192-point FFT matches the unsplit transform across block and hop boundaries" {
-    provide { std.sys.Host, DlKernel } { compare_fixed_window("fft: 8192, overlap: 8")? }
-}
-
-fn compare_spread_edges(setting: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process, DlKernel } fails { mud_core.MudError } {
-    let sig = mud_core.generate_signal("noise", 0.13, 48000, 1000.0, 0.5f32, 25)?
-    for i in 0..sig.frames() { sig.right[i] = if i % 2 == 0 { -0.2f32 } else { 0.7f32 } }
-    let src = r#"plugin Edges { code: "Edgs" }
-param radius = 16 in 1..32
-state env = 0.5
-@spectral(fft: 2048, overlap: 4)
-fn process(bin, ctx) {
-    let lo = bin.mag_at(bin.index - 16)
-    let hi = bin.other_mag_at(bin.index + 16)
-    let far = bin.mag_at(bin.index + 17)
-    env = lerp(env, lo + hi + far, 0.8)
-    0.1 + env + bin.peak_index / ctx.fft_size
-}"#
-    let direct = src.replace("fft: 2048, overlap: 4",setting)
-    let slow = direct.replace(" - 16)", " - radius)").replace(" + 16)", " + radius)").replace(" + 17)", " + radius + 1)")
-    let fast = direct.replace(setting,"$setting, spread: true")
-    let a = render(mud_compiler.compile_str(slow)?, sig, .None, RenderOptions { block: 53, align: true })?
-    let b = render(mud_compiler.compile_str(fast)?, sig, .None, RenderOptions { block: 13, align: true })?
-    assert a.faults == 0 && b.faults == 0
-    assert b.latency_samples == a.latency_samples + a.latency_samples / 4
-    for i in 0..sig.frames() {
-        assert std.f32.abs(a.audio.left[i]-b.audio.left[i]) < 0.000001f32
-        assert std.f32.abs(a.audio.right[i]-b.audio.right[i]) < 0.000001f32
-    }
-}
-
-test "spread 64-point FFT and padded neighbours match interpolated reads at both edges" {
-    provide { std.sys.Host, DlKernel } { compare_spread_edges("fft: 64, overlap: 16")? }
-}
-
-test "spread 128-point FFT and padded neighbours match interpolated reads at both edges" {
-    provide { std.sys.Host, DlKernel } { compare_spread_edges("fft: 128, overlap: 16")? }
-}
-
-test "spread 2048-point FFT and padded neighbours match interpolated reads at both edges" {
-    provide { std.sys.Host, DlKernel } { compare_spread_edges("fft: 2048, overlap: 4")? }
-}
-
-test "a late overlap change preserves the completed spectral frame" {
-    provide { std.sys.Host, DlKernel } {
-        let c = mud_compiler.compile_str(r#"plugin Hop { code: "Thop" }
-param density = Normal { Normal: 4, Fast: 8 }
-@spectral(fft: 128, offline_fft: 256, overlap: density)
-fn process(bin) { 1.0 }"#)?
-        let sig = mud_core.generate_signal("impulse", 0.02, 48000, 1000.0, 1.0f32, 1)?
-        // The last window containing the impulse ends on frame 127. Its
-        // overlap-add is due on frame 151, before the change at frame 154.
-        let result = render(c, sig, .None, RenderOptions { block: 31, at: ["0.0032:density=Fast"] })?
-        assert result.latency_samples == 256 && result.faults == 0
-        assert std.f32.abs(result.audio.left[256] - 1.0f32) < 0.000001f32
+        let hpp = emit_plugin_hpp(c)
+        assert hpp.contains("mud_kernel_create")
+        assert hpp.contains("mud_kernel_process")
+        assert hpp.contains("\"trim\"")
     }
 }

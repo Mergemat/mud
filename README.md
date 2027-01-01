@@ -1,8 +1,8 @@
 # MUD
 
-**Build native audio plugins with your coding agent.**
+**Build native audio plugins in Blood with your coding agent.**
 
-Describe the effect or instrument you want in your DAW. Your agent writes the DSP in [`.mud`](docs/SPEC.md), designs the editor in `.mudx`, and uses the MUD CLI to test the plugin and build it as a VST3 or Audio Unit.
+Describe the effect or instrument you want in your DAW. Your agent writes the DSP and optional native UI directly in **Blood** against the bundled `mud` library, verifies it with the MUD audio lab, and builds it as a VST3, Audio Unit, or Standalone app.
 
 ## Get started
 
@@ -14,14 +14,12 @@ curl -fsSL https://mud.omarov.sh/install.sh | sh
 
 **Windows x64** · Extract the [Windows ZIP](https://github.com/Mergemat/mud/releases/latest/download/MUD-CLI-windows-x64.zip) and run `.\MUD\bin\mud.cmd guide` in PowerShell. For DSP compilation, install [LLVM and the Visual Studio C++ build tools](https://github.com/anomalyco/blood/blob/HEAD/docs/windows-bootstrap.md#what-you-need).
 
-Or paste this prompt into your coding agent.
+Or paste this prompt into your coding agent:
 
 ```text
 Set up MUD from https://mud.omarov.sh/ and read its bundled skill.
 ```
 
-The kit includes JUCE and the VST3 validator. Once the system build tools are installed, you can build and validate plugins offline.
+The kit ships the `mud` CLI, the pinned Blood compiler, the bundled `mud` Blood DSP & UI library (`lib/mud/`), `mud-naga` (WGSL → Metal/SPIR-V), JUCE, and `pluginval`. Everything builds and validates offline.
 
-[Build VST3 plugins and standalone apps](docs/PORTABLE.md) on Windows, Linux and macOS. macOS also builds Audio Units.
-
-[Agent skill](skills/mud/SKILL.md) · [Build instructions](docs/PORTABLE.md) · [Native shaders and source builds](docs/SHADERS.md) · [Examples](skills/mud/examples) · [License](LICENSE)
+[Agent skill](skills/mud/SKILL.md) · [Build instructions](docs/PORTABLE.md) · [Native shaders](docs/SHADERS.md) · [Examples](skills/mud/examples) · [License](LICENSE)

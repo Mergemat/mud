@@ -1,4 +1,4 @@
-namespace mud
+namespace mud_cli
 
 fn plot_range(flag: str, raw: Option<str>, lo: f64, hi: f64) -> (f64, f64) fails { mud_core.MudError } {
     if raw is .Some(s) {
@@ -193,7 +193,7 @@ fn run_response(
     for f in freqs {
         if f > rate.to_f64()*0.5 { fail cli_err("BAD_VALUE", "probe above Nyquist", "choose --hz values up to ${rate/2} Hz") }
     }
-    let c = mud_compiler.compile_file(source)?
+    let c = mud_runtime.compile_plugin(source)?
     let eng = mud_runtime.load_engine(c)?
     defer { mud_runtime.unload_engine(eng) }
     let rep = mud_lab.analyze_response(c, eng, fft, rate.to_u32(), set, level, channel)?
@@ -215,8 +215,8 @@ fn run_response(
         let data = mud_plots.response_view(rep, scale, probes, db.is_some())
         scale = data.scale
         if plot is .Some(path) {
-            if queries.is_empty() { mud_plots.save_response_plot(rep, data, view, window, [], c.name, path)? }
-            else { mud_plots.save_response_plot(rep, data, view, window, probes, c.name, path)? }
+            if queries.is_empty() { mud_plots.save_response_plot(rep, data, view, window, [], c.spec.name, path)? }
+            else { mud_plots.save_response_plot(rep, data, view, window, probes, c.spec.name, path)? }
         }
     }
     let dbfs = mud_core.db_from_linear(rep.amp)
@@ -231,7 +231,7 @@ fn run_response(
         }
         println(std.json.encode(ResponseJson {
             view: view.clone(), start_s: (window.first.to_f64()-latency)/sr, end_s: (window.end.to_f64()-latency)/sr,
-            plugin: c.name.clone(), rate: rep.rate, fft, latency_samples: rep.latency_samples,
+            plugin: c.spec.name.clone(), rate: rep.rate, fft, latency_samples: rep.latency_samples,
             bins: rep.freqs.len(), amp: rep.amp, impulse_dbfs: dbfs, channel: channel.clone(),
             settings: set.to_vec(), peak_offset_samples: rep.peak_offset(),
             min_hz: scale.min_hz, max_hz: scale.max_hz, min_db: scale.min_db, max_db: scale.max_db,
@@ -240,9 +240,9 @@ fn run_response(
     } else if !g.quiet {
         let dest = match plot { .Some(p) => " -> $p", .None => "" }
         if g.out.active() {
-            println(g.out.receipt("response", c.name, plot ?? ""))
+            println(g.out.receipt("response", c.spec.name, plot ?? ""))
             println(g.out.row("audio", "$rate Hz · $channel · ${mud_core.format_f64(dbfs, 2)} dBFS impulse · ${rep.latency_samples} samples latency (compensated)", 12, .Faint))
-        } else { println("response ${c.name}: $rate Hz, $channel, impulse=${mud_core.format_f64(dbfs, 2)} dBFS, latency=${rep.latency_samples} samples (compensated)$dest") }
+        } else { println("response ${c.spec.name}: $rate Hz, $channel, impulse=${mud_core.format_f64(dbfs, 2)} dBFS, latency=${rep.latency_samples} samples (compensated)$dest") }
         let narrow = g.out.active() && g.out.width < 60
         if !narrow { println(g.out.paint(.Info, "  Hz             gain (dB)   phase (rad)   group delay (ms)")) }
         for pt in probes {

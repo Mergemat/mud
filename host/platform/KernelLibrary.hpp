@@ -24,11 +24,16 @@ protected:
     KernelLibrary() : library(path()) {}
     #define MUD_BIND(symbol) decltype(&::symbol) symbol = bind<decltype(&::symbol)>(#symbol)
     MUD_BIND(mud_kernel_latency);
-    MUD_BIND(mud_kernel_state_len);
+    MUD_BIND(mud_kernel_create);
+    MUD_BIND(mud_kernel_destroy);
     MUD_BIND(mud_kernel_reset);
+    MUD_BIND(mud_kernel_set_offline);
     MUD_BIND(mud_kernel_set_tempo);
     MUD_BIND(mud_kernel_set_midi);
+    MUD_BIND(mud_kernel_note_level);
     MUD_BIND(mud_kernel_observations);
+    MUD_BIND(mud_kernel_midi_out);
+    MUD_BIND(mud_kernel_reset_midi_out);
     MUD_BIND(mud_kernel_process);
     #undef MUD_BIND
 };

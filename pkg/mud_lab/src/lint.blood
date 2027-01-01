@@ -48,8 +48,8 @@ fn case_has_checks(item: std.json.Cursor) -> bool {
     false
 }
 
-fn lint_suite_text(path: str, text: str) -> Vec<mud_compiler.LintFinding> fails { mud_core.MudError } {
-    let findings: Vec<mud_compiler.LintFinding> = []
+fn lint_suite_text(path: str, text: str) -> Vec<mud_core.LintFinding> fails { mud_core.MudError } {
+    let findings: Vec<mud_core.LintFinding> = []
     let bytes: [u8] = text
     let root = std.json.Cursor.new(text)
     let at: u64 = 0
@@ -79,7 +79,7 @@ fn lint_suite_text(path: str, text: str) -> Vec<mud_compiler.LintFinding> fails 
         if !valid {
             fail mud_core.err_at("SUITE", "expected a test case object", path, line, column)
         }
-        findings.push(mud_compiler.LintFinding {
+        findings.push(mud_core.LintFinding {
             rule: "assertless_test", file: path.clone(), line, column,
             message: "test '$name' renders audio without checking it",
             suggestion: "add a metric range in expect or a band limit to the case or a window",
@@ -89,6 +89,49 @@ fn lint_suite_text(path: str, text: str) -> Vec<mud_compiler.LintFinding> fails 
     move findings
 }
 
-pub fn lint_suite(path: str) -> Vec<mud_compiler.LintFinding> needs { std.sys.Fs } fails { mud_core.MudError } {
+pub fn lint_suite(path: str) -> Vec<mud_core.LintFinding> needs { std.sys.Fs } fails { mud_core.MudError } {
     lint_suite_text(path, read_suite(path)?)?
+}
+
+/// Lint a compiled Blood plugin's metadata and preset configuration.
+pub fn lint_plugin(c: mud_runtime.CompiledPlugin) -> Vec<mud_core.LintFinding> {
+    let findings: Vec<mud_core.LintFinding> = []
+    let file = c.project.entry_path.clone()
+    let seen_lower: Map<str, str> = Map.new()
+    for p in c.spec.params {
+        let lo = mud_core.ascii_lower(p.id)
+        if seen_lower.lookup(lo) is .Some(prev) {
+            findings.push(mud_core.LintFinding {
+                rule: "param_case_collision", file: file.clone(),
+                message: "parameter '${p.id}' collides case-insensitively with '$prev'",
+                suggestion: "choose distinct parameter IDs that differ beyond letter case",
+            })
+        } else {
+            seen_lower.insert(lo, p.id.clone())
+        }
+        if p.smooth_ms < 0.0f32 {
+            findings.push(mud_core.LintFinding {
+                rule: "negative_smooth", file: file.clone(),
+                message: "parameter '${p.id}' has negative smooth_ms (${p.smooth_ms})",
+                suggestion: "set smooth_ms to 0.0 or a positive value in milliseconds",
+            })
+        }
+    }
+    for pr in c.spec.presets {
+        if pr.values.len() != c.spec.params.len() {
+            findings.push(mud_core.LintFinding {
+                rule: "preset_arity", file: file.clone(),
+                message: "preset '${pr.name}' has ${pr.values.len()} values for ${c.spec.params.len()} parameters",
+                suggestion: "provide one default f32 value per declared parameter",
+            })
+        }
+    }
+    if c.spec.kind == .Instrument && !c.spec.midi_in {
+        findings.push(mud_core.LintFinding {
+            rule: "instrument_without_midi", file: file.clone(),
+            message: "instrument plugin '${c.spec.name}' has midi_in = false",
+            suggestion: "set midi_in: true in PluginSpec so DAWs route MIDI notes to the plugin",
+        })
+    }
+    move findings
 }

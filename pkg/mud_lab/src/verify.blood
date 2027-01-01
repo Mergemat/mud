@@ -15,7 +15,7 @@ pub struct SuiteReport {
 
 // Built-in DSP invariants: reset determinism, block-size invariance, zero faults across rates.
 pub fn run_builtin_invariants(
-    c: mud_compiler.Compiled,
+    c: mud_runtime.CompiledPlugin,
     eng: mud_runtime.LoadedEngine,
 ) -> Vec<CaseOutcome> needs { mud_runtime.DlKernel } fails { mud_core.MudError } {
     let out: Vec<CaseOutcome> = []
@@ -198,7 +198,7 @@ fn check_bands_block(
 }
 
 pub fn run_test_suite(
-    c: mud_compiler.Compiled,
+    c: mud_runtime.CompiledPlugin,
     suite_path: Option<str>,
     only_case: Option<str>,
 ) -> SuiteReport needs { std.sys.Env, std.sys.Fs, std.sys.Process, mud_runtime.DlKernel } fails { mud_core.MudError } {
@@ -282,5 +282,5 @@ pub fn run_test_suite(
     for c_out in cases {
         if c_out.passed { passed += 1 } else { failed += 1 }
     }
-    SuiteReport { plugin: c.name.clone(), passed, failed, cases: move cases }
+    SuiteReport { plugin: c.spec.name.clone(), passed, failed, cases: move cases }
 }

@@ -1,0 +1,72 @@
+namespace plugin
+
+pub struct SpectralGate {
+    stft_l: mud.Stft = mud.Stft.new(2048u64, 4u64)
+    stft_r: mud.Stft = mud.Stft.new(2048u64, 4u64)
+    dry_l: mud.DelayLine = mud.DelayLine.new(100.0)
+    dry_r: mud.DelayLine = mud.DelayLine.new(100.0)
+}
+
+impl mud.Plugin for SpectralGate {
+    fn spec() -> mud.PluginSpec {
+        mud.PluginSpec {
+            name: "SpectralGate",
+            code: "Spgt",
+            latency_samples: 2048u64,
+            params: [
+                mud.Param.db("threshold", -30.0, -80.0, 0.0, mud.ParamOpts { label: "Threshold" }),
+                mud.Param.db("floor", -24.0, -60.0, 0.0, mud.ParamOpts { label: "Floor" }),
+                mud.Param.float("mix", 1.0, 0.0, 1.0, mud.ParamOpts { label: "Mix" }),
+            ],
+        }
+    }
+
+    fn new() -> SpectralGate { SpectralGate {} }
+
+    fn prepare(mut p: SpectralGate, rate: f64) {
+        p.stft_l.prepare()
+        p.stft_r.prepare()
+        p.dry_l.prepare(rate)
+        p.dry_r.prepare(rate)
+    }
+
+    fn reset(mut p: SpectralGate) {
+        p.stft_l.reset()
+        p.stft_r.reset()
+        p.dry_l.reset()
+        p.dry_r.reset()
+    }
+
+    fn process(mut p: SpectralGate, mut ctx: mud.Frame) {
+        let thresh_db = ctx.param(0)
+        let floor_gain = mud.db_to_gain(ctx.param(1))
+        let mix = ctx.param(2)
+        // Reference bin magnitude normalization for a 2048-point Hann window (coherent gain = N/4 = 512).
+        let scale = 1.0 / 512.0
+
+        let wet_l = p.stft_l.tick(ctx.left) { mut s =>
+            for k in 0..s.bins {
+                let db = mud.gain_to_db(s.magnitude(k) * scale)
+                let open = mud.smoothstep(thresh_db - 6.0, thresh_db + 6.0, db)
+                let g = mud.lerp(floor_gain, 1.0, open)
+                s.scale_bin(k, g)
+            }
+        }
+        let wet_r = p.stft_r.tick(ctx.right) { mut s =>
+            for k in 0..s.bins {
+                let db = mud.gain_to_db(s.magnitude(k) * scale)
+                let open = mud.smoothstep(thresh_db - 6.0, thresh_db + 6.0, db)
+                let g = mud.lerp(floor_gain, 1.0, open)
+                s.scale_bin(k, g)
+            }
+        }
+
+        let dl = p.dry_l.read_samples(2048.0)
+        let dr = p.dry_r.read_samples(2048.0)
+        p.dry_l.push(ctx.left)
+        p.dry_r.push(ctx.right)
+
+        ctx.left = mud.lerp(dl, wet_l, mix)
+        ctx.right = mud.lerp(dr, wet_r, mix)
+    }
+}

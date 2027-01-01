@@ -1,0 +1,423 @@
+namespace mud
+
+pub const PI: f64 = 3.14159265358979323846
+pub const TAU: f64 = 6.28318530717958647692
+
+// --- Math & Unit Conversions ---
+
+pub fn db_to_gain(db: f64) -> f64 {
+    std.f64.exp(db * 0.11512925464970229)
+}
+
+pub fn gain_to_db(x: f64) -> f64 {
+    let ax = std.f64.abs(x)
+    if ax <= 1.0e-15 { -300.0 } else { 20.0 * std.f64.log10(ax) }
+}
+
+pub fn midi_to_hz(note: f64) -> f64 {
+    440.0 * std.f64.pow(2.0, (note - 69.0) / 12.0)
+}
+
+pub fn ms_to_samples(ms: f64, rate: f64) -> f64 {
+    ms * 0.001 * rate
+}
+
+pub fn one_pole_coeff(time_ms: f64, rate: f64) -> f64 {
+    if time_ms <= 0.0 || rate <= 0.0 { return 1.0 }
+    1.0 - std.f64.exp(-1.0 / (rate * time_ms * 0.001))
+}
+
+pub fn one_pole_pole(time_ms: f64, rate: f64) -> f64 {
+    if time_ms <= 0.0 || rate <= 0.0 { return 0.0 }
+    std.f64.exp(-1.0 / (rate * time_ms * 0.001))
+}
+
+pub fn freq_coeff(hz: f64, rate: f64) -> f64 {
+    if rate <= 0.0 { return 1.0 }
+    let f = clamp(hz, 0.0, rate * 0.49)
+    1.0 - std.f64.exp(-TAU * f / rate)
+}
+
+pub fn clamp(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+pub fn lerp(a: f64, b: f64, t: f64) -> f64 {
+    a + (b - a) * t
+}
+
+pub fn smoothstep(e0: f64, e1: f64, x: f64) -> f64 {
+    if e1 == e0 { return if x < e0 { 0.0 } else { 1.0 } }
+    let t = clamp((x - e0) / (e1 - e0), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+pub fn fract(x: f64) -> f64 {
+    x - std.f64.floor(x)
+}
+
+pub fn fmod(x: f64, y: f64) -> f64 {
+    if y == 0.0 { 0.0 } else { x - y * std.f64.trunc(x / y) }
+}
+
+pub fn soft_clip(x: f64) -> f64 {
+    std.f64.tanh(x)
+}
+
+pub fn sanitize(x: f64) -> f64 {
+    if std.f64.is_finite(x) { x } else { 0.0 }
+}
+
+// --- Phasor & Anti-Aliased Oscillators ---
+
+@derive(Copy)
+pub struct Phasor {
+    pub phase: f64 = 0.0
+}
+
+pub fn Phasor.new() -> Phasor {
+    Phasor { phase: 0.0 }
+}
+
+pub fn Phasor.with_phase(initial_phase: f64) -> Phasor {
+    Phasor { phase: fract(initial_phase) }
+}
+
+pub fn Phasor.reset(mut p: Phasor) {
+    p.phase = 0.0
+}
+
+pub fn Phasor.step(mut p: Phasor, freq_hz: f64, rate: f64) -> f64 {
+    let cur = p.phase
+    if rate > 0.0 {
+        let next = cur + freq_hz / rate
+        p.phase = next - std.f64.floor(next)
+    }
+    cur
+}
+
+pub fn Phasor.sine(mut p: Phasor, freq_hz: f64, rate: f64) -> f64 {
+    std.f64.sin(TAU * p.step(freq_hz, rate))
+}
+
+pub fn Phasor.saw(mut p: Phasor, freq_hz: f64, rate: f64) -> f64 {
+    let t = p.step(freq_hz, rate)
+    let dt = if rate > 0.0 { std.f64.abs(freq_hz) / rate } else { 0.0 }
+    (2.0 * t - 1.0) - poly_blep(t, dt)
+}
+
+pub fn Phasor.square(mut p: Phasor, freq_hz: f64, rate: f64, pw: f64 = 0.5) -> f64 {
+    let t = p.step(freq_hz, rate)
+    let w = clamp(pw, 0.02, 0.98)
+    let dt = if rate > 0.0 { std.f64.abs(freq_hz) / rate } else { 0.0 }
+    let v = if t < w { 1.0 } else { -1.0 }
+    let t2 = t - w
+    let shifted = if t2 < 0.0 { t2 + 1.0 } else { t2 }
+    v + poly_blep(t, dt) - poly_blep(shifted, dt)
+}
+
+pub fn Phasor.triangle(mut p: Phasor, freq_hz: f64, rate: f64) -> f64 {
+    let t = p.step(freq_hz, rate)
+    1.0 - 4.0 * std.f64.abs(t - 0.5)
+}
+
+fn poly_blep(t: f64, dt: f64) -> f64 {
+    if dt <= 0.0 { return 0.0 }
+    if t < dt {
+        let u = t / dt
+        return u + u - u * u - 1.0
+    }
+    if t > 1.0 - dt {
+        let u = (t - 1.0) / dt
+        return u * u + u + u + 1.0
+    }
+    0.0
+}
+
+// --- ADSR Envelope ---
+
+@derive(Copy, Eq)
+pub enum EnvStage {
+    Idle,
+    Attack,
+    Decay,
+    Sustain,
+    Release,
+}
+
+@derive(Copy)
+pub struct Adsr {
+    pub stage: EnvStage = .Idle
+    pub value: f64 = 0.0
+    pub attack_ms: f64 = 5.0
+    pub decay_ms: f64 = 120.0
+    pub sustain: f64 = 0.7
+    pub release_ms: f64 = 200.0
+    prev_gate: bool = false
+}
+
+pub fn Adsr.new(attack_ms: f64 = 5.0, decay_ms: f64 = 120.0, sustain: f64 = 0.7, release_ms: f64 = 200.0) -> Adsr {
+    Adsr { attack_ms, decay_ms, sustain, release_ms }
+}
+
+pub fn Adsr.reset(mut e: Adsr) {
+    e.stage = .Idle
+    e.value = 0.0
+    e.prev_gate = false
+}
+
+pub fn Adsr.is_active(e: Adsr) -> bool {
+    e.stage != .Idle
+}
+
+pub fn Adsr.tick(mut e: Adsr, gate: bool, rate: f64) -> f64 {
+    if gate && !e.prev_gate {
+        e.stage = .Attack
+    } else if !gate && e.prev_gate && e.stage != .Idle {
+        e.stage = .Release
+    }
+    e.prev_gate = gate
+
+    match e.stage {
+        .Idle => {
+            e.value = 0.0
+        },
+        .Attack => {
+            let n = std.f64.max(1.0, e.attack_ms * 0.001 * rate)
+            e.value += 1.0 / n
+            if e.value >= 1.0 {
+                e.value = 1.0
+                e.stage = .Decay
+            }
+        },
+        .Decay => {
+            let c = one_pole_coeff(std.f64.max(0.1, e.decay_ms), rate)
+            let target = clamp(e.sustain, 0.0, 1.0)
+            e.value += c * (target - e.value)
+            if std.f64.abs(e.value - target) < 1.0e-4 {
+                e.value = target
+                e.stage = .Sustain
+            }
+        },
+        .Sustain => {
+            e.value = clamp(e.sustain, 0.0, 1.0)
+        },
+        .Release => {
+            let c = one_pole_coeff(std.f64.max(0.1, e.release_ms), rate)
+            e.value -= c * e.value
+            if e.value < 1.0e-5 {
+                e.value = 0.0
+                e.stage = .Idle
+            }
+        },
+    }
+    e.value
+}
+
+// --- Envelope Follower & Manual Smoother ---
+
+@derive(Copy)
+pub struct EnvelopeFollower {
+    pub value: f64 = 0.0
+}
+
+pub fn EnvelopeFollower.new() -> EnvelopeFollower { EnvelopeFollower {} }
+
+pub fn EnvelopeFollower.reset(mut f: EnvelopeFollower) { f.value = 0.0 }
+
+pub fn EnvelopeFollower.tick(mut f: EnvelopeFollower, x: f64, attack_ms: f64, release_ms: f64, rate: f64) -> f64 {
+    let level = std.f64.abs(x)
+    let pole = if level > f.value { one_pole_pole(attack_ms, rate) } else { one_pole_pole(release_ms, rate) }
+    f.value = level + pole * (f.value - level)
+    f.value
+}
+
+@derive(Copy)
+pub struct Smoothed {
+    pub value: f64 = 0.0
+    pub target: f64 = 0.0
+    coeff: f64 = 1.0
+}
+
+pub fn Smoothed.new(initial: f64) -> Smoothed {
+    Smoothed { value: initial, target: initial, coeff: 1.0 }
+}
+
+pub fn Smoothed.prepare(mut s: Smoothed, time_ms: f64, rate: f64) {
+    s.coeff = one_pole_coeff(time_ms, rate)
+}
+
+pub fn Smoothed.reset(mut s: Smoothed, value: f64) {
+    s.value = value
+    s.target = value
+}
+
+pub fn Smoothed.tick(mut s: Smoothed, target: f64) -> f64 {
+    s.target = target
+    s.value += s.coeff * (target - s.value)
+    if std.f64.abs(target - s.value) < 1.0e-14 * std.f64.max(1.0, std.f64.abs(target)) {
+        s.value = target
+    }
+    s.value
+}
+
+// --- Deterministic PRNG Noise ---
+
+@derive(Copy)
+pub struct Noise {
+    state: u64 = 0x9e3779b97f4a7c15u64
+    seed: u64 = 0x9e3779b97f4a7c15u64
+}
+
+pub fn Noise.new(seed: u64) -> Noise {
+    let s = if seed == 0u64 { 0x9e3779b97f4a7c15u64 } else { seed ^ 0x9e3779b97f4a7c15u64 }
+    Noise { state: s, seed: s }
+}
+
+pub fn Noise.reset(mut n: Noise) {
+    n.state = n.seed
+}
+
+@overflow(wrap)
+pub fn Noise.white(mut n: Noise) -> f64 {
+    let x = n.state
+    x = x ^ (x << 13)
+    x = x ^ (x >> 7)
+    x = x ^ (x << 17)
+    n.state = x
+    let u = ((x >> 11).to_f64()) * (1.0 / 9007199254740992.0)
+    u * 2.0 - 1.0
+}
+
+// --- Zero-Alloc Ring-Buffer Delay Line ---
+
+pub struct DelayLine {
+    buf: Vec<f64> = []
+    max_ms: f64 = 1000.0
+    write_pos: u64 = 0u64
+    cap: u64 = 1u64
+}
+
+pub fn DelayLine.new(max_ms: f64) -> DelayLine {
+    DelayLine { buf: [0.0], max_ms: std.f64.max(1.0, max_ms), write_pos: 0u64, cap: 1u64 }
+}
+
+pub fn DelayLine.prepare(mut d: DelayLine, rate: f64) {
+    let needed = std.f64.ceil(d.max_ms * 0.001 * rate).to_u64() + 4u64
+    let cap = if needed < 4u64 { 4u64 } else { needed }
+    d.buf = Vec.with_capacity(cap)
+    for _ in 0..cap { d.buf.push(0.0) }
+    d.cap = cap
+    d.write_pos = 0u64
+}
+
+pub fn DelayLine.reset(mut d: DelayLine) {
+    for i in 0..d.buf.len() { d.buf[i] = 0.0 }
+    d.write_pos = 0u64
+}
+
+pub fn DelayLine.push(mut d: DelayLine, sample: f64) {
+    if d.cap == 0u64 { return }
+    d.buf[d.write_pos] = sample
+    d.write_pos += 1u64
+    if d.write_pos >= d.cap { d.write_pos = 0u64 }
+}
+
+/// Read delayed sample at `delay_samples` (linear interpolation).
+/// Designed for causal `let y = dl.read(ms, rate); dl.push(x)` where `read_samples(N)`
+/// returns the sample pushed `N` steps ago (`N >= 1`).
+pub fn DelayLine.read_samples(d: DelayLine, delay_samples: f64) -> f64 {
+    if d.cap <= 1u64 { return 0.0 }
+    let max_d = (d.cap - 2u64).to_f64()
+    let ds = clamp(delay_samples, 1.0, max_d)
+    let whole = std.f64.floor(ds).to_u64()
+    let frac = ds - whole.to_f64()
+    let i0 = (d.write_pos + d.cap - (whole % d.cap)) % d.cap
+    let i1 = if i0 == 0u64 { d.cap - 1u64 } else { i0 - 1u64 }
+    d.buf[i0] * (1.0 - frac) + d.buf[i1] * frac
+}
+
+/// Read delayed sample at `delay_ms` with linear interpolation.
+pub fn DelayLine.read(d: DelayLine, delay_ms: f64, rate: f64) -> f64 {
+    d.read_samples(delay_ms * 0.001 * rate)
+}
+
+/// Read delayed sample at `delay_samples` with 4-point Hermite cubic interpolation.
+pub fn DelayLine.read_cubic_samples(d: DelayLine, delay_samples: f64) -> f64 {
+    if d.cap < 4u64 { return d.read_samples(delay_samples) }
+    let max_d = (d.cap - 3u64).to_f64()
+    let ds = clamp(delay_samples, 2.0, max_d)
+    let whole = std.f64.floor(ds).to_u64()
+    let f = ds - whole.to_f64()
+    let i0 = (d.write_pos + d.cap - (whole % d.cap)) % d.cap
+    let im1 = if i0 + 1u64 >= d.cap { 0u64 } else { i0 + 1u64 }
+    let i1 = if i0 == 0u64 { d.cap - 1u64 } else { i0 - 1u64 }
+    let i2 = if i1 == 0u64 { d.cap - 1u64 } else { i1 - 1u64 }
+    let ym1 = d.buf[im1]
+    let y0 = d.buf[i0]
+    let y1 = d.buf[i1]
+    let y2 = d.buf[i2]
+    let c0 = y0
+    let c1 = 0.5 * (y1 - ym1)
+    let c2 = ym1 - 2.5 * y0 + 2.0 * y1 - 0.5 * y2
+    let c3 = 0.5 * (y2 - ym1) + 1.5 * (y0 - y1)
+    ((c3 * f + c2) * f + c1) * f + c0
+}
+
+pub fn DelayLine.read_cubic(d: DelayLine, delay_ms: f64, rate: f64) -> f64 {
+    d.read_cubic_samples(delay_ms * 0.001 * rate)
+}
+
+// --- Schroeder Allpass & Damped Comb (Reverb Building Blocks) ---
+
+pub struct Allpass {
+    delay: DelayLine
+    delay_ms: f64
+}
+
+pub fn Allpass.new(delay_ms: f64) -> Allpass {
+    Allpass { delay: DelayLine.new(delay_ms + 2.0), delay_ms }
+}
+
+pub fn Allpass.prepare(mut a: Allpass, rate: f64) {
+    a.delay.prepare(rate)
+}
+
+pub fn Allpass.reset(mut a: Allpass) {
+    a.delay.reset()
+}
+
+pub fn Allpass.tick(mut a: Allpass, x: f64, g: f64, rate: f64) -> f64 {
+    let delayed = a.delay.read(a.delay_ms, rate)
+    let v = x + delayed * g
+    a.delay.push(v)
+    delayed - v * g
+}
+
+pub struct Comb {
+    delay: DelayLine
+    delay_ms: f64
+    filter_state: f64 = 0.0
+}
+
+pub fn Comb.new(delay_ms: f64) -> Comb {
+    Comb { delay: DelayLine.new(delay_ms + 2.0), delay_ms }
+}
+
+pub fn Comb.prepare(mut c: Comb, rate: f64) {
+    c.delay.prepare(rate)
+    c.filter_state = 0.0
+}
+
+pub fn Comb.reset(mut c: Comb) {
+    c.delay.reset()
+    c.filter_state = 0.0
+}
+
+pub fn Comb.tick(mut c: Comb, x: f64, feedback: f64, damp: f64, rate: f64) -> f64 {
+    let out = c.delay.read(c.delay_ms, rate)
+    let d = clamp(damp, 0.0, 0.99)
+    c.filter_state = out * (1.0 - d) + c.filter_state * d
+    c.delay.push(x + c.filter_state * feedback)
+    out
+}

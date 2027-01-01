@@ -1,0 +1,232 @@
+namespace mud
+
+// Declarative Native UI Builder for MUD.
+// Emits a typed ViewSpec serialized as JSON; `mud_view` compiles any WGSL shaders
+// via `mud-naga` and merges auto-generated controls for unbound parameters into `editor.json`.
+
+@derive(std.Json)
+pub struct ShaderInput {
+    pub kind: str
+    pub name: str
+    pub src: str = ""
+    pub value: str = ""
+    pub bytes: u64 = 0u64
+    pub x: u64 = 0u64
+    pub y: u64 = 0u64
+    pub z: u64 = 1u64
+}
+
+@derive(std.Json)
+pub struct ShaderSpec {
+    pub src: str
+    pub x: f64
+    pub y: f64
+    pub width: f64
+    pub height: f64
+    pub scale: f64 = 1.0
+    pub fps: u64 = 30u64
+    pub samples: u64 = 1u64
+    pub passes: u64 = 1u64
+    pub fill: str = "#00000000"
+    pub image: str = ""
+    pub constants: str = ""
+    pub inputs: Vec<ShaderInput> = []
+}
+
+@derive(std.Json)
+pub struct ViewItem {
+    pub is_shader: bool = false
+    pub node_json: str = ""
+    pub shader: Option<ShaderSpec> = .None
+}
+
+@derive(std.Json)
+pub struct View {
+    pub width: u64
+    pub height: u64
+    pub background: str = "#0c141f"
+    pub bottom: u64 = 0u64
+    pub bound: Vec<str> = []
+    pub items: Vec<ViewItem> = []
+}
+
+pub struct ViewOpts {
+    pub background: str = "#0c141f"
+}
+
+pub struct BoxOpts {
+    pub fill: str = "#1d2430"
+    pub stroke: str = ""
+    pub stroke_width: f64 = 1.0
+    pub radius: f64 = 0.0
+}
+
+pub struct TextOpts {
+    pub color: str = "#eef3fa"
+    pub size: f64 = 14.0
+    pub align: str = "left"
+    pub weight: str = "regular"
+}
+
+pub struct ValueOpts {
+    pub color: str = "#80d9ee"
+    pub size: f64 = 13.0
+    pub decimals: u64 = 2u64
+    pub align: str = "left"
+}
+
+pub struct ReadoutOpts {
+    pub source: str = "output"
+    pub metric: str = "rms"
+    pub channel: str = "stereo"
+    pub tap: str = ""
+    pub color: str = "#80d9ee"
+    pub size: f64 = 13.0
+    pub decimals: u64 = 1u64
+}
+
+pub struct SpectrumOpts {
+    pub stroke: str = "#58a6ff"
+    pub fill: str = "#58a6ff22"
+    pub stroke_width: f64 = 1.5
+    pub source: str = "output"
+}
+
+pub struct ControlOpts {
+    pub orientation: str = "horizontal"
+    pub label: str = ""
+}
+
+pub struct ShaderOpts {
+    pub scale: f64 = 1.0
+    pub fps: u64 = 30u64
+    pub samples: u64 = 1u64
+    pub passes: u64 = 1u64
+    pub fill: str = "#00000000"
+    pub image: str = ""
+    pub constants: str = ""
+    pub inputs: Vec<ShaderInput> = []
+}
+
+fn jstr(s: str) -> str {
+    std.json.encode(s)
+}
+
+fn track_bottom(mut v: View, y: f64, h: f64) {
+    let edge = std.f64.min(v.height.to_f64(), std.f64.max(0.0, y + h))
+    let b = std.f64.ceil(edge).to_u64()
+    if b > v.bottom { v.bottom = b }
+}
+
+fn mark_bound(mut v: View, id: str) {
+    for cur in v.bound {
+        if cur == id { return }
+    }
+    v.bound.push(id.clone())
+}
+
+pub fn View.new(width: u64, height: u64, opts: ViewOpts = ViewOpts {}) -> View {
+    View { width, height, background: opts.background.clone() }
+}
+
+pub fn View.box(mut v: View, x: f64, y: f64, width: f64, height: f64, opts: BoxOpts = BoxOpts {}) {
+    track_bottom(mut v, y, height)
+    let extra = if !opts.stroke.is_empty() {
+        ",\"stroke\":${jstr(opts.stroke)},\"strokeWidth\":${opts.stroke_width}"
+    } else { "" }
+    let json = "{\"type\":\"Box\",\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height,\"fill\":${jstr(opts.fill)},\"radius\":${opts.radius}$extra}"
+    v.items.push(ViewItem { node_json: json })
+}
+
+pub fn View.ellipse(mut v: View, x: f64, y: f64, width: f64, height: f64, opts: BoxOpts = BoxOpts {}) {
+    track_bottom(mut v, y, height)
+    let extra = if !opts.stroke.is_empty() {
+        ",\"stroke\":${jstr(opts.stroke)},\"strokeWidth\":${opts.stroke_width}"
+    } else { "" }
+    let json = "{\"type\":\"Ellipse\",\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height,\"fill\":${jstr(opts.fill)}$extra}"
+    v.items.push(ViewItem { node_json: json })
+}
+
+pub fn View.path(mut v: View, d: str, x: f64, y: f64, width: f64, height: f64, opts: BoxOpts = BoxOpts {}) {
+    track_bottom(mut v, y, height)
+    let extra = if !opts.stroke.is_empty() {
+        ",\"stroke\":${jstr(opts.stroke)},\"strokeWidth\":${opts.stroke_width}"
+    } else { "" }
+    let json = "{\"type\":\"Path\",\"d\":${jstr(d)},\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height,\"fill\":${jstr(opts.fill)}$extra}"
+    v.items.push(ViewItem { node_json: json })
+}
+
+pub fn View.text(mut v: View, text: str, x: f64, y: f64, width: f64, height: f64, opts: TextOpts = TextOpts {}) {
+    track_bottom(mut v, y, height)
+    let json = "{\"type\":\"Text\",\"text\":${jstr(text)},\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height,\"color\":${jstr(opts.color)},\"fontSize\":${opts.size},\"align\":${jstr(opts.align)},\"fontWeight\":${jstr(opts.weight)}}"
+    v.items.push(ViewItem { node_json: json })
+}
+
+pub fn View.value(mut v: View, bind: str, x: f64, y: f64, width: f64, height: f64, opts: ValueOpts = ValueOpts {}) {
+    track_bottom(mut v, y, height)
+    let json = "{\"type\":\"Value\",\"bind\":${jstr(bind)},\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height,\"color\":${jstr(opts.color)},\"fontSize\":${opts.size},\"decimals\":${opts.decimals},\"align\":${jstr(opts.align)}}"
+    v.items.push(ViewItem { node_json: json })
+}
+
+pub fn View.readout(mut v: View, x: f64, y: f64, width: f64, height: f64, opts: ReadoutOpts = ReadoutOpts {}) {
+    track_bottom(mut v, y, height)
+    let tap_part = if !opts.tap.is_empty() { ",\"tap\":${jstr(opts.tap)}" } else { "" }
+    let json = "{\"type\":\"Readout\",\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height,\"source\":${jstr(opts.source)},\"metric\":${jstr(opts.metric)},\"channel\":${jstr(opts.channel)},\"color\":${jstr(opts.color)},\"fontSize\":${opts.size},\"decimals\":${opts.decimals}$tap_part}"
+    v.items.push(ViewItem { node_json: json })
+}
+
+pub fn View.spectrum(mut v: View, x: f64, y: f64, width: f64, height: f64, opts: SpectrumOpts = SpectrumOpts {}) {
+    track_bottom(mut v, y, height)
+    let json = "{\"type\":\"Spectrum\",\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height,\"stroke\":${jstr(opts.stroke)},\"fill\":${jstr(opts.fill)},\"strokeWidth\":${opts.stroke_width},\"source\":${jstr(opts.source)}}"
+    v.items.push(ViewItem { node_json: json })
+}
+
+pub fn View.knob(mut v: View, bind: str, x: f64, y: f64, width: f64, height: f64) {
+    track_bottom(mut v, y, height)
+    mark_bound(mut v, bind.clone())
+    let json = "{\"type\":\"Knob\",\"bind\":${jstr(bind)},\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height}"
+    v.items.push(ViewItem { node_json: json })
+}
+
+pub fn View.slider(mut v: View, bind: str, x: f64, y: f64, width: f64, height: f64, opts: ControlOpts = ControlOpts {}) {
+    track_bottom(mut v, y, height)
+    mark_bound(mut v, bind.clone())
+    let json = "{\"type\":\"Slider\",\"bind\":${jstr(bind)},\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height,\"orientation\":${jstr(opts.orientation)}}"
+    v.items.push(ViewItem { node_json: json })
+}
+
+pub fn View.select(mut v: View, bind: str, x: f64, y: f64, width: f64, height: f64) {
+    track_bottom(mut v, y, height)
+    mark_bound(mut v, bind.clone())
+    let json = "{\"type\":\"Select\",\"bind\":${jstr(bind)},\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height}"
+    v.items.push(ViewItem { node_json: json })
+}
+
+pub fn View.toggle(mut v: View, bind: str, x: f64, y: f64, width: f64, height: f64, opts: ControlOpts = ControlOpts {}) {
+    track_bottom(mut v, y, height)
+    mark_bound(mut v, bind.clone())
+    let lbl = if opts.label.is_empty() { "" } else { ",\"label\":${jstr(opts.label)}" }
+    let json = "{\"type\":\"Toggle\",\"bind\":${jstr(bind)},\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height$lbl}"
+    v.items.push(ViewItem { node_json: json })
+}
+
+pub fn View.xy_pad(mut v: View, bind_x: str, bind_y: str, x: f64, y: f64, width: f64, height: f64) {
+    track_bottom(mut v, y, height)
+    mark_bound(mut v, bind_x.clone())
+    mark_bound(mut v, bind_y.clone())
+    let json = "{\"type\":\"XYPad\",\"bindX\":${jstr(bind_x)},\"bindY\":${jstr(bind_y)},\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height}"
+    v.items.push(ViewItem { node_json: json })
+}
+
+pub fn View.shader(mut v: View, src: str, x: f64, y: f64, width: f64, height: f64, opts: ShaderOpts = ShaderOpts {}) {
+    track_bottom(mut v, y, height)
+    v.items.push(ViewItem {
+        is_shader: true,
+        shader: .Some(ShaderSpec {
+            src: src.clone(), x, y, width, height,
+            scale: opts.scale, fps: opts.fps, samples: opts.samples, passes: opts.passes,
+            fill: opts.fill.clone(), image: opts.image.clone(), constants: opts.constants.clone(),
+            inputs: opts.inputs.clone(),
+        }),
+    })
+}

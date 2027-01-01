@@ -1,0 +1,180 @@
+namespace mud
+
+// Zero-latency uniform partitioned FFT convolver.
+// Direct 128-tap FIR head + 256-point overlap-save FFT tail (zero heap allocs in `tick`).
+
+const CONV_BLK: u64 = 128u64
+const CONV_FFT: u64 = 256u64
+const CONV_BINS: u64 = 129u64
+
+pub struct Convolver {
+    length: u64 = 0u64
+    parts: u64 = 0u64
+    pos: u64 = 0u64
+    slot: u64 = 0u64
+    valid: u64 = 0u64
+    head: [f64; 128] = [0.0; 128]
+    in_ring: [f64; 128] = [0.0; 128]
+    out_buf: [f64; 128] = [0.0; 128]
+    overlap: [f64; 128] = [0.0; 128]
+    fft: Fft = Fft {}
+    work_re: Vec<f64> = []
+    work_im: Vec<f64> = []
+    // Partitioned filter spectra: parts * 129
+    filt_re: Vec<f64> = []
+    filt_im: Vec<f64> = []
+    // Input spectrum ring: parts * 129
+    hist_re: Vec<f64> = []
+    hist_im: Vec<f64> = []
+}
+
+pub fn Convolver.new() -> Convolver { Convolver {} }
+
+/// Prepare the convolver with impulse response `ir` recorded at `ir_rate`,
+/// resampled to `target_rate` if rates differ.
+pub fn Convolver.prepare(mut c: Convolver, ir: [f64], ir_rate: f64, target_rate: f64) {
+    c.fft = Fft.new(CONV_FFT)
+    c.work_re = Vec.with_capacity(CONV_FFT)
+    c.work_im = Vec.with_capacity(CONV_FFT)
+    for _ in 0..CONV_FFT { c.work_re.push(0.0); c.work_im.push(0.0) }
+    for i in 0..CONV_BLK {
+        c.head[i] = 0.0
+        c.in_ring[i] = 0.0
+        c.out_buf[i] = 0.0
+        c.overlap[i] = 0.0
+    }
+    if ir.is_empty() || ir_rate <= 0.0 || target_rate <= 0.0 {
+        c.length = 0u64
+        c.parts = 0u64
+        c.filt_re = []
+        c.filt_im = []
+        c.hist_re = []
+        c.hist_im = []
+        c.pos = 0u64
+        c.slot = 0u64
+        c.valid = 0u64
+        return
+    }
+    let ratio = target_rate / ir_rate
+    let out_len = 1u64 + std.f64.ceil((ir.len() - 1u64).to_f64() * ratio).to_u64()
+    let taps: Vec<f64> = Vec.with_capacity(out_len + 1u64)
+    for _ in 0..(out_len + 1u64) { taps.push(0.0) }
+    for i in 0..ir.len() {
+        let t = i.to_f64() * ratio
+        let j = t.to_u64()
+        let frac = t - j.to_f64()
+        if j < taps.len() { taps[j] += ir[i] * (1.0 - frac) }
+        if frac > 0.0 && j + 1u64 < taps.len() { taps[j + 1u64] += ir[i] * frac }
+    }
+    c.length = out_len
+    let head_n = if out_len < CONV_BLK { out_len } else { CONV_BLK }
+    for i in 0..head_n { c.head[i] = taps[i] }
+    let parts = if out_len > CONV_BLK { (out_len - 1u64) / CONV_BLK } else { 0u64 }
+    c.parts = parts
+    let total_bins = parts * CONV_BINS
+    c.filt_re = Vec.with_capacity(total_bins)
+    c.filt_im = Vec.with_capacity(total_bins)
+    c.hist_re = Vec.with_capacity(total_bins)
+    c.hist_im = Vec.with_capacity(total_bins)
+    for _ in 0..total_bins {
+        c.filt_re.push(0.0)
+        c.filt_im.push(0.0)
+        c.hist_re.push(0.0)
+        c.hist_im.push(0.0)
+    }
+    for p in 0..parts {
+        for i in 0..CONV_FFT { c.work_re[i] = 0.0; c.work_im[i] = 0.0 }
+        let base = CONV_BLK + p * CONV_BLK
+        for i in 0..CONV_BLK {
+            let idx = base + i
+            if idx < out_len { c.work_re[i] = taps[idx] }
+        }
+        c.fft.forward(mut c.work_re, mut c.work_im)
+        let off = p * CONV_BINS
+        for k in 0..CONV_BINS {
+            c.filt_re[off + k] = c.work_re[k]
+            c.filt_im[off + k] = c.work_im[k]
+        }
+    }
+    c.pos = 0u64
+    c.slot = 0u64
+    c.valid = 0u64
+}
+
+pub fn Convolver.reset(mut c: Convolver) {
+    for i in 0..CONV_BLK {
+        c.in_ring[i] = 0.0
+        c.out_buf[i] = 0.0
+        c.overlap[i] = 0.0
+    }
+    for i in 0..c.hist_re.len() {
+        c.hist_re[i] = 0.0
+        c.hist_im[i] = 0.0
+    }
+    c.pos = 0u64
+    c.slot = 0u64
+    c.valid = 0u64
+}
+
+fn Convolver.run_tail(mut c: Convolver) {
+    let parts = c.parts
+    if parts == 0u64 { return }
+    let slot = c.slot
+    if c.valid < parts { c.valid += 1u64 }
+    for i in 0..CONV_BLK {
+        c.work_re[i] = c.in_ring[i]
+        c.work_im[i] = 0.0
+    }
+    for i in CONV_BLK..CONV_FFT {
+        c.work_re[i] = 0.0
+        c.work_im[i] = 0.0
+    }
+    c.fft.forward(mut c.work_re, mut c.work_im)
+    let soff = slot * CONV_BINS
+    for k in 0..CONV_BINS {
+        c.hist_re[soff + k] = c.work_re[k]
+        c.hist_im[soff + k] = c.work_im[k]
+        c.work_re[k] = 0.0
+        c.work_im[k] = 0.0
+    }
+    let idx = slot
+    for p in 0..c.valid {
+        let foff = p * CONV_BINS
+        let hoff = idx * CONV_BINS
+        for k in 0..CONV_BINS {
+            let a = c.filt_re[foff + k]
+            let b = c.filt_im[foff + k]
+            let u = c.hist_re[hoff + k]
+            let v = c.hist_im[hoff + k]
+            c.work_re[k] += a * u - b * v
+            c.work_im[k] += a * v + b * u
+        }
+        idx = if idx == 0u64 { parts - 1u64 } else { idx - 1u64 }
+    }
+    for k in 1..CONV_BLK {
+        c.work_re[CONV_FFT - k] = c.work_re[k]
+        c.work_im[CONV_FFT - k] = -c.work_im[k]
+    }
+    c.fft.inverse(mut c.work_re, mut c.work_im)
+    for i in 0..CONV_BLK {
+        c.out_buf[i] = c.work_re[i] + c.overlap[i]
+        c.overlap[i] = c.work_re[CONV_BLK + i]
+    }
+    c.slot = if slot + 1u64 == parts { 0u64 } else { slot + 1u64 }
+}
+
+pub fn Convolver.tick(mut c: Convolver, x: f64) -> f64 {
+    if c.length == 0u64 { return x }
+    let pos = c.pos
+    c.in_ring[pos] = x
+    let y = c.out_buf[pos]
+    let head_n = if c.length < CONV_BLK { c.length } else { CONV_BLK }
+    for j in 0..head_n {
+        y += c.head[j] * c.in_ring[(pos + CONV_BLK - j) & 127u64]
+    }
+    if pos == 127u64 && c.parts > 0u64 {
+        c.run_tail()
+    }
+    c.pos = (pos + 1u64) & 127u64
+    y
+}

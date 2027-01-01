@@ -13,11 +13,13 @@ esac
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 kit="$stage/MUD"
-mkdir -p "$kit/bin" "$kit/libexec" "$kit/skills" kits
+mkdir -p "$kit/bin" "$kit/libexec" "$kit/lib" "$kit/skills" kits
 install -m 755 scripts/mud-launcher.sh "$kit/bin/mud"
 install -m 755 build/mud "$kit/libexec/mud"
 install -m 755 build/mud-naga "$kit/libexec/mud-naga"
 node scripts/naga-notices.mjs "$kit/NAGA-NOTICES.txt"
+cp -R pkg/mud "$kit/lib/mud"
+rm -f "$kit/lib/mud/src/"*_tests.blood
 cp -R host docs LICENSE "$kit/"
 cmake "-DMUD_SDK=$kit/sdk" -P scripts/desktop-sdk.cmake
 cp -R skills/mud "$kit/skills/"

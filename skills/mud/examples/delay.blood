@@ -1,0 +1,68 @@
+namespace plugin
+
+pub struct Delay {
+    line_l: mud.DelayLine = mud.DelayLine.new(2000.0)
+    line_r: mud.DelayLine = mud.DelayLine.new(2000.0)
+    tone_l: mud.OnePole = mud.OnePole.new()
+    tone_r: mud.OnePole = mud.OnePole.new()
+}
+
+impl mud.Plugin for Delay {
+    fn spec() -> mud.PluginSpec {
+        mud.PluginSpec {
+            name: "Delay",
+            code: "Dlay",
+            tail_seconds: 2.0,
+            params: [
+                mud.Param.ms("time", 250.0, 1.0, 1800.0, mud.ParamOpts { label: "Time", smooth_ms: 25.0f32 }),
+                mud.Param.choice("sync", "Off", [
+                    mud.choice("Off", 0.0f32),
+                    mud.choice("Eighth", 0.5f32),
+                    mud.choice("DottedEighth", 0.75f32),
+                    mud.choice("Quarter", 1.0f32),
+                ], mud.ParamOpts { label: "Sync" }),
+                mud.Param.float("feedback", 0.4, 0.0, 0.92, mud.ParamOpts { label: "Feedback" }),
+                mud.Param.hz("tone", 6000.0, 400.0, 20000.0, mud.ParamOpts { label: "Tone" }),
+                mud.Param.float("mix", 0.35, 0.0, 1.0, mud.ParamOpts { label: "Mix" }),
+            ],
+        }
+    }
+
+    fn new() -> Delay { Delay {} }
+
+    fn prepare(mut p: Delay, rate: f64) {
+        p.line_l.prepare(rate)
+        p.line_r.prepare(rate)
+    }
+
+    fn reset(mut p: Delay) {
+        p.line_l.reset()
+        p.line_r.reset()
+        p.tone_l.reset()
+        p.tone_r.reset()
+    }
+
+    fn process(mut p: Delay, mut ctx: mud.Frame) {
+        let sync = ctx.param(1)
+        let ms = if sync > 0.0 {
+            mud.clamp(ctx.beat_ms() * sync, 1.0, 1800.0)
+        } else {
+            ctx.param(0)
+        }
+        let fb = ctx.param(2)
+        let cutoff = ctx.param(3)
+        let mix = ctx.param(4)
+
+        p.tone_l.set_cutoff(cutoff, ctx.rate)
+        p.tone_r.set_cutoff(cutoff, ctx.rate)
+
+        let wet_l = p.tone_l.lowpass(p.line_l.read(ms, ctx.rate))
+        let wet_r = p.tone_r.lowpass(p.line_r.read(ms, ctx.rate))
+
+        p.line_l.push(ctx.left + wet_l * fb)
+        p.line_r.push(ctx.right + wet_r * fb)
+
+        ctx.left = mud.lerp(ctx.left, wet_l, mix)
+        ctx.right = mud.lerp(ctx.right, wet_r, mix)
+    }
+}

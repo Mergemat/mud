@@ -9,10 +9,12 @@ if ($version -notmatch '^\d+\.\d+\.\d+$' -or
 
 $stage = Join-Path $env:RUNNER_TEMP 'stage'
 $kit = Join-Path $stage 'MUD'
-New-Item -ItemType Directory -Path "$kit\bin", "$kit\libexec", "$kit\skills", kits | Out-Null
+New-Item -ItemType Directory -Path "$kit\bin", "$kit\libexec", "$kit\lib", "$kit\skills", kits | Out-Null
 Copy-Item scripts\mud.cmd "$kit\bin"
 Copy-Item build\mud.exe, build\mud-naga.exe "$kit\libexec"
 node scripts/naga-notices.mjs "$kit\NAGA-NOTICES.txt"
+Copy-Item -Recurse pkg\mud "$kit\lib\mud"
+Remove-Item "$kit\lib\mud\src\*_tests.blood" -ErrorAction SilentlyContinue
 Copy-Item -Recurse skills\mud "$kit\skills"
 Copy-Item -Recurse host, docs, LICENSE $kit
 cmake "-DMUD_SDK=$kit/sdk" -P scripts/desktop-sdk.cmake
@@ -37,11 +39,11 @@ Push-Location $install
 try {
     if ((mud --version) -ne $version) { throw 'CLI version mismatch' }
     if (!(Test-Path MUD\skills\mud\SKILL.md)) { throw 'Missing MUD skill' }
-    mud check "$examples\delay.mud" "$examples\saturator.mud" "$examples\spectral_gate.mud"
-    mud test "$examples\delay.mud"
-    mud test "$examples\saturator.mud"
-    mud bench "$examples\saturator.mud" --iterations 2000
-    mud build --portable "$examples\saturator.mud" --out export
+    mud check "$examples\delay.blood" "$examples\saturator.blood" "$examples\spectral_gate.blood"
+    mud test "$examples\delay.blood"
+    mud test "$examples\saturator.blood"
+    mud bench "$examples\saturator.blood" --iterations 2000
+    mud build --portable "$examples\saturator.blood" --out export
     if ((Test-Path "$env:BLOOD_CACHE_DIR\v1\ws") -or
         (Get-ChildItem -Force -Directory $env:MUD_CACHE_DIR -Filter '.kernel.*')) {
         throw 'Compiler workspace survived DSP build'
@@ -53,7 +55,7 @@ try {
     if (!(Test-Path 'MUD\sdk\JUCE\CMakeLists.txt') -or !(Test-Path 'MUD\sdk\pluginval\pluginval.exe')) {
         throw 'Incomplete desktop SDK'
     }
-    mud build "$examples\saturator.mud" --out ".\native products" -j 3
+    mud build "$examples\saturator.blood" --out ".\native products" -j 3
     cmake -S MUD\host -B out\build\Saturator "-DMUD_SAMPLE_TEST=$sampleTest"
     cmake --build out\build\Saturator --config Release --target MUDSampleTest --parallel 3
     & .\out\build\Saturator\Release\MUDSampleTest.exe
@@ -66,9 +68,9 @@ try {
     # Rebuild with only the DSP expression changed. The previous DLL must
     # be replaced in both products, even if the C++ wrapper did not change.
     $old = (Get-FileHash "$module\$($product.kernel)").Hash
-    (Get-Content "$examples\saturator.mud" -Raw).Replace('tanh(x + off)', 'tanh(x * 0.9 + off)') |
-        Set-Content Saturator.mud -NoNewline
-    mud build Saturator.mud --out ".\native products" -j 3 --validate
+    (Get-Content "$examples\saturator.blood" -Raw).Replace('dry_l * drive + off', 'dry_l * drive * 0.9 + off') |
+        Set-Content Saturator.blood -NoNewline
+    mud build Saturator.blood --out ".\native products" -j 3 --validate
     $updated = (Get-FileHash "out\build\Saturator\generated\$($product.kernel)").Hash
     if ($old -eq $updated -or (Get-FileHash "$module\$($product.kernel)").Hash -ne $updated -or
         (Get-FileHash "native products\$($product.kernel)").Hash -ne $updated) {
@@ -80,7 +82,7 @@ try {
     & .\MUD\sdk\pluginval\pluginval.exe --strictness-level 5 --validate (Resolve-Path 'scanned\Saturator.vst3').Path
     if ($LASTEXITCODE -ne 0) { throw 'VST3 validation failed' }
     mud new .\Projects\Glow
-    mud check .\Projects\Glow\Sound.mud
+    mud check .\Projects\Glow\src\plugin.blood
     if (!(Test-Path .\out\build\Saturator\generated\editor.json)) { throw 'Missing native editor' }
 } finally {
     Pop-Location

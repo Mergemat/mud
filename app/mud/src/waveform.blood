@@ -1,4 +1,4 @@
-namespace mud
+namespace mud_cli
 
 // Keep only one plane per file. Fold in place so a long comparison does
 // not allocate a third full-length channel or copy the selected window.

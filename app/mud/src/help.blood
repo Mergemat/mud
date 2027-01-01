@@ -1,6 +1,5 @@
-namespace mud
+namespace mud_cli
 
-// One synopsis per command for the menu, -h, --help-all and usage errors.
 struct CommandHelp {
     name: str
     args: str
@@ -12,21 +11,18 @@ priv fn entry(name: str, args: str, flags: str, summary: str) -> CommandHelp {
     CommandHelp { name: name.clone(), args: args.clone(), flags: flags.clone(), summary: summary.clone() }
 }
 
-const LANG_ARGS: str = "[NAME|list]"
-
 fn commands() -> Vec<CommandHelp> {
     let out = "-o=VAL --out=VAL"
     let plot = "$out --plot=VAL"
     let audio = "$out --seconds=VAL --rate=VAL --freq=VAL --amp=VAL --seed=VAL"
     let render = "--input=VAL --signal=VAL $audio --tail=VAL --block=VAL --bpm=VAL --sidechain=VAL --set=VAL... --at=VAL... --tap=VAL"
     [
-        entry("new", "[PATH] [--name NAME] [--instrument | --generator]", "--name=VAL --code=VAL --vendor=VAL --instrument --generator", "create a plugin project (--instrument, --generator)"),
-        entry("check", "[FILE...]", "", "check types, units, views and plugin codes"),
-        entry("lint", "[FILE...] [--suite JSON]", "--suite=VAL", "find DSP issues and tests without assertions"),
+        entry("new", "[PATH] [--name NAME] [--instrument | --generator]", "--name=VAL --code=VAL --vendor=VAL --instrument --generator", "create a Blood plugin project (--instrument, --generator)"),
+        entry("check", "[FILE...]", "", "compile and validate Blood plugins, views, shaders and codes"),
+        entry("lint", "[FILE...] [--suite JSON]", "--suite=VAL", "find plugin metadata issues and unchecked tests"),
         entry("test", "[FILE] [--suite JSON] [--case NAME]", "--suite=VAL --case=VAL", "run DSP checks and test suites (--case, --suite)"),
         entry("build", "[FILE] [-o DIR] [-j JOBS] [--validate | --portable]", "$out -j=VAL --jobs=VAL --validate --portable", "build desktop plugins and apps (--validate, --portable)"),
-        entry("map", "[FILE] [--kind param|state|fn|spectral]", "--kind=VAL", "list declarations and source locations (--kind)"),
-        entry("show", "[FILE] [NAME]", "", "show plugin metadata, parameter details or function source"),
+        entry("show", "[FILE] [PARAM]", "", "show plugin metadata or parameter details"),
         entry("bench", "[FILE] [--rate HZ] [--block FRAMES] [--iterations N] [--set ID=VAL]... [--automate] [--matrix]", "--rate=VAL --block=VAL --iterations=VAL --set=VAL... --automate --matrix", "measure callback time and CPU use (--automate, --matrix)"),
         entry("render", "[FILE] [--input WAV | --signal SIGNAL] [-o WAV]", "$render --align --offline", "render a plugin to WAV (--input, --signal, -o)"),
         entry("generate", "SIGNAL [-o WAV]", audio, "generate a test signal as WAV"),
@@ -37,9 +33,7 @@ fn commands() -> Vec<CommandHelp> {
         entry("analyze harmonics", "WAV [--freq HZ] [--time START..END] [--hz LOW..HIGH] [--db MIN..MAX] [-o PNG]", "--freq=VAL --time=VAL --hz=VAL --db=VAL --channel=VAL $plot", ""),
         entry("analyze response", "[FILE] [--fft N] [--rate HZ] [--amp A] [--channel CHANNEL] [--set ID=VAL]... [--view all|impulse|gain|phase|delay] [--time START..END] [--hz HZ,...|LOW..HIGH] [--db MIN..MAX] [-o PNG|SVG]", "--fft=VAL --rate=VAL --amp=VAL --channel=VAL --set=VAL... --view=VAL --time=VAL --hz=VAL... --db=VAL $plot", ""),
         entry("doctor", "", "", ""),
-        entry("lsp", "", "", ""),
         entry("guide", "[TOPIC|list]", "", ""),
-        entry("guide lang", LANG_ARGS, "", ""),
     ]
 }
 
@@ -56,8 +50,7 @@ pub fn short_help(verb: str) -> Option<str> {
     for cmd in commands() {
         if cmd.name == verb {
             let flags = if cmd.flags.is_empty() { "" } else { "\nflags: ${cmd.flags}" }
-            let lookup = if verb == "guide" { "\n       mud guide lang $LANG_ARGS" } else { "" }
-            return .Some("${cmd.usage()}$lookup$flags\nglobal: ${global_flags()}")
+            return .Some("${cmd.usage()}$flags\nglobal: ${global_flags()}")
         }
     }
     .None
@@ -71,7 +64,7 @@ pub fn root_help(all: bool) -> str {
             match cmd.name {
                 "new" => text.push("\nEveryday\n"),
                 "render" => text.push("\nAudio\n"),
-                "doctor" => text.push("\nTools and services\n"),
+                "doctor" => text.push("\nTools\n"),
                 "guide" => text.push("\nReference\n"),
                 _ => (),
             }
@@ -85,16 +78,15 @@ pub fn root_help(all: bool) -> str {
     }
     if all {
         text.push("\nGlobal flags: ${global_flags()}, -V, --version, --completions SHELL\n")
-        text.push("In a project, [FILE] defaults to Sound.mud. Use 'mud <verb> -h' for flags and 'mud guide list' for examples.")
+        text.push("In a project, [FILE] defaults to src/plugin.blood. Use 'mud <verb> -h' for flags and 'mud guide list' for topics.")
     } else {
         text.push("\nflags: --json · --format=tty|compact|json · -q, --quiet · -V\n")
         text.push("more:  mud <verb> -h · mud --help-all (${std.text.join(more, " ")})\n")
-        text.push("New to MUD? Run `mud guide` (overview), `mud guide lang` (language), or `mud guide list` (all topics).")
+        text.push("New to MUD? Run `mud guide` (overview), `mud guide dsp` (Blood DSP API), or `mud guide list` (all topics).")
     }
     text
 }
 
-// Prefer a more specific synopsis when the first two words match.
 pub fn command_help(args: [str], all: bool) -> str {
     if args.len() > 1 {
         if short_help("${args[0]} ${args[1]}") is .Some(help) { return help }
@@ -105,23 +97,20 @@ pub fn command_help(args: [str], all: bool) -> str {
     root_help(all)
 }
 
-// Compact terminal captions leave room for the most useful flags on wide displays.
 fn CommandHelp.caption(cmd: CommandHelp) -> (str, str) {
     match cmd.name {
-        "new" => ("create a plugin project", "--instrument --generator"),
-        "check" => ("types, units, views and codes", ""),
-        "lint" => ("DSP issues and unchecked tests", "--suite"),
+        "new" => ("create a Blood plugin project", "--instrument --generator"),
+        "check" => ("compile, validate views & codes", ""),
+        "lint" => ("spec issues and unchecked tests", "--suite"),
         "test" => ("DSP checks and test suites", "--case --suite"),
         "build" => ("native plugins and apps", "--validate --portable"),
-        "map" => ("declarations and locations", "--kind"),
-        "show" => ("metadata, parameters and source", ""),
+        "show" => ("metadata and parameters", ""),
         "bench" => ("callback time and CPU use", "--automate --matrix"),
         "render" => ("process audio to WAV", "--input --signal -o"),
         "generate" => ("create a test signal", "--seconds --freq -o"),
         "audition" => ("matched A/B audio and plots", "--input -o"),
         "analyze" => ("waveforms, spectra and response", "--time --hz --db"),
-        "guide" => ("offline reference", ""),
-        "guide lang" => ("language and built-in DSP functions", ""),
+        "guide" => ("offline Blood DSP & UI reference", ""),
         _ => (cmd.summary.clone(), ""),
     }
 }
@@ -138,18 +127,17 @@ fn Terminal.help(t: Terminal, args: [str], all: bool) -> str {
             rows.push(t.header("mud ${cmd.name}", cmd.caption().0))
             rows.push("")
             rows.push(t.row("usage", "mud ${cmd.name} ${cmd.args}", 12, .Faint))
-            if cmd.name == "guide" { rows.push(t.row("", "mud guide lang $LANG_ARGS", 12, .Faint)) }
             if !cmd.flags.is_empty() { rows.push(t.row("flags", cmd.flags, 12, .Faint)) }
             rows.push(t.row("global", global_flags(), 12, .Faint))
             return std.text.join(rows, "\n")
         }
     }
-    rows.push(t.header("mud ${mud_core.VERSION}", if all { "all commands" } else { "native audio plugins" }))
+    rows.push(t.header("mud ${mud_core.VERSION}", if all { "all commands" } else { "Blood-native audio plugins" }))
     for cmd in menu {
         if !all && cmd.summary.is_empty() { continue }
         let group = match cmd.name {
             "new" => "project",
-            "map" => "inspect",
+            "show" => "inspect",
             "render" => "audio",
             "doctor" => "tools",
             "guide" => "reference",

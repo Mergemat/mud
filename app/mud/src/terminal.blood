@@ -1,4 +1,4 @@
-namespace mud
+namespace mud_cli
 
 // Only the terminal boundary owns styles. An inactive stream preserves the
 // original plain text, including redirected diagnostics and completion scripts.
@@ -172,7 +172,7 @@ fn Terminal.clean(t: Terminal, verb: str, paths: [str]) -> str {
     t.receipt("clean", if paths.len() == 1 { paths[0].clone() } else { "${paths.len()} files" }, "")
 }
 
-fn Terminal.lint_finding(t: Terminal, f: mud_compiler.LintFinding) -> str {
+fn Terminal.lint_finding(t: Terminal, f: mud_core.LintFinding) -> str {
     let site = "${f.file}:${f.line}:${f.column}"
     if !t.active() {
         return inline_text("$site: ${f.severity} lint[${f.rule}]: ${f.message} | hint: ${f.suggestion}")

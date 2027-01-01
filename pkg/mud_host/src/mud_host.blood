@@ -89,7 +89,7 @@ fn write_changed(path: str, content: str) needs { std.sys.Fs } fails { mud_core.
 }
 
 pub fn export_portable(
-    c: mud_compiler.Compiled,
+    c: mud_runtime.CompiledPlugin,
     out_dir: str,
 ) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
     let gen_dir = std.path.join(out_dir, "generated")
@@ -99,26 +99,30 @@ pub fn export_portable(
     let target: mud_view.Target = if std.os.target() is .MacOs { .Metal } else { .Vulkan }
     let view = mud_view.compile_for(c, target)?
     let windows = std.os.target() is .Windows
-    let kernel = if windows { "mud_${c.name}_${c.code}.dll" } else { "libmud_kernel.a" }
-    let kind = if c.has_audio_input { "effect" } else if c.midi { "instrument" } else { "generator" }
+    let kernel = if windows { "mud_${c.spec.name}_${c.spec.code}.dll" } else { "libmud_kernel.a" }
     let meta = std.json.encode(Product {
         shader: !view.shaders.is_empty(),
-        name: c.name.clone(), code: c.code.clone(), kind, kernel: kernel.clone(),
-        midi: c.midi, midi_output: c.midi_output,
+        name: c.spec.name.clone(),
+        code: c.spec.code.clone(),
+        vendor: c.spec.vendor.clone(),
+        plugin_version: c.spec.version.clone(),
+        kind: c.spec.kind.as_str(),
+        kernel: kernel.clone(),
+        midi: c.spec.midi_in,
+        midi_output: c.spec.midi_out,
     })
     write_changed(std.path.join(gen_dir, "metadata.json"), meta)?
-    write_changed(std.path.join(gen_dir, "kernel.blood"), c.kernel_blood)?
-    write_changed(std.path.join(gen_dir, "editor.json"),mud_view.native_scene(view,c.params))?
-    write_changed(std.path.join(gen_dir, "plugin.hpp"),"${c.plugin_hpp}\n${view.cpp}")?
+    write_changed(std.path.join(gen_dir, "editor.json"), mud_view.native_scene(view, c.spec.params))?
+    write_changed(std.path.join(gen_dir, "plugin.hpp"), mud_runtime.emit_plugin_hpp(c))?
 
     let lib_path = std.path.join(gen_dir, kernel)
     let kind_lib = if windows { "cdylib" } else { "staticlib" }
-    let key = mud_runtime.kernel_cache_key(c.kernel_hash, kind_lib, "3")?
+    let key = mud_runtime.kernel_cache_key(c.project.source_hash, kind_lib, "3")?
     let cached = std.path.join(mud_runtime.cache_dir(), "bin/${key}_$kernel")
     if !(std.sys.Fs.exists(cached) ?? false) {
         let tmp = "$cached.${std.perf.now_ns()}"
         defer { std.sys.Fs.remove(tmp) ?? () }
-        let _ = mud_runtime.build_kernel_artifact(c, kind_lib, tmp, "3")?
+        let _ = mud_runtime.build_project_artifact(c.project, kind_lib, tmp, "3")?
         try { std.sys.Fs.rename(tmp, cached)? } catch {
             std.sys.IoError { .. } => if !(std.sys.Fs.exists(cached) ?? false) {
                 fail mud_core.err("CACHE", "cannot publish '$cached'")
@@ -140,7 +144,7 @@ pub fn export_portable(
 }
 
 pub fn build_desktop(
-    c: mud_compiler.Compiled,
+    c: mud_runtime.CompiledPlugin,
     out_dir: str,
     jobs: u64,
     validate: bool,
@@ -152,7 +156,7 @@ pub fn build_desktop(
     let tools = desktop_tools()
     let issues = missing_tools(!tools.cmake.is_empty(), !tools.ninja.is_empty())
     if !issues.is_empty() { fail mud_core.err("HOST", std.text.join(issues, "\n")) }
-    let build_dir = std.path.join("out/build", c.name)
+    let build_dir = std.path.join("out/build", c.spec.name)
     let _ = export_portable(c, build_dir)?
     let args: Vec<str> = [
         "-S", host_dir(), "-B", build_dir.clone(), "-DCMAKE_BUILD_TYPE=Release",
@@ -179,8 +183,8 @@ fn linux_arm() -> bool {
     std.os.target() is .Linux && std.os.host_cpu() is .Aarch64
 }
 
-fn validate_product(c: mud_compiler.Compiled, dist_dir: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
-    let vst3 = absolute(std.path.join(dist_dir, "${c.name}.vst3"))?
+fn validate_product(c: mud_runtime.CompiledPlugin, dist_dir: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
+    let vst3 = absolute(std.path.join(dist_dir, "${c.spec.name}.vst3"))?
     if !(std.sys.Fs.exists(vst3) ?? false) {
         fail mud_core.err("VALIDATE", "Build did not produce a VST3 bundle at '$vst3'.")
     }
@@ -189,7 +193,7 @@ fn validate_product(c: mud_compiler.Compiled, dist_dir: str) needs { std.sys.Env
         fail mud_core.err("VALIDATE", "Missing validator at '$bin'. Check MUD_TOOLS_DIR or reinstall the MUD SDK.")
     }
     let args: Vec<str> = if linux_arm() {
-        [vst3.clone(), c.name.clone()]
+        [vst3.clone(), c.spec.name.clone()]
     } else {
         ["--strictness-level", "5", "--validate", vst3.clone()]
     }

@@ -72,7 +72,7 @@ pub fn ResponseReport.has_phase(r: ResponseReport, k: u64) -> bool {
 }
 
 pub fn analyze_response(
-    c: mud_compiler.Compiled,
+    c: mud_runtime.CompiledPlugin,
     eng: mud_runtime.LoadedEngine,
     fft_size: u64,
     rate: u32,

@@ -1,0 +1,25 @@
+namespace plugin
+
+pub struct Gain {}
+
+impl mud.Plugin for Gain {
+    fn spec() -> mud.PluginSpec {
+        mud.PluginSpec {
+            name: "Gain",
+            code: "Gain",
+            params: [
+                mud.Param.db("trim", 0.0, -48.0, 12.0, mud.ParamOpts { label: "Gain" }),
+            ],
+        }
+    }
+
+    fn new() -> Gain { Gain {} }
+    fn prepare(mut _p: Gain, _rate: f64) {}
+    fn reset(mut _p: Gain) {}
+
+    fn process(mut _p: Gain, mut ctx: mud.Frame) {
+        let g = mud.db_to_gain(ctx.param(0))
+        ctx.left *= g
+        ctx.right *= g
+    }
+}

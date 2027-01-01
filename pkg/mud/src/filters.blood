@@ -1,0 +1,233 @@
+namespace mud
+
+// --- One-Pole Filter ---
+
+@derive(Copy)
+pub struct OnePole {
+    pub z: f64 = 0.0
+    a: f64 = 1.0
+}
+
+pub fn OnePole.new() -> OnePole { OnePole {} }
+
+pub fn OnePole.reset(mut f: OnePole) { f.z = 0.0 }
+
+pub fn OnePole.set_cutoff(mut f: OnePole, hz: f64, rate: f64) {
+    f.a = freq_coeff(hz, rate)
+}
+
+pub fn OnePole.lowpass(mut f: OnePole, x: f64) -> f64 {
+    f.z += f.a * (x - f.z)
+    f.z
+}
+
+pub fn OnePole.highpass(mut f: OnePole, x: f64) -> f64 {
+    f.z += f.a * (x - f.z)
+    x - f.z
+}
+
+// --- DC Blocker (5 Hz high-pass) ---
+
+@derive(Copy)
+pub struct DcBlocker {
+    x1: f64 = 0.0
+    y1: f64 = 0.0
+    r: f64 = 0.9993
+}
+
+pub fn DcBlocker.new() -> DcBlocker { DcBlocker {} }
+
+pub fn DcBlocker.prepare(mut d: DcBlocker, rate: f64) {
+    d.r = if rate > 0.0 { std.f64.exp(-TAU * 5.0 / rate) } else { 0.9993 }
+    d.reset()
+}
+
+pub fn DcBlocker.reset(mut d: DcBlocker) {
+    d.x1 = 0.0
+    d.y1 = 0.0
+}
+
+pub fn DcBlocker.tick(mut d: DcBlocker, x: f64) -> f64 {
+    let y = x - d.x1 + d.r * d.y1
+    d.x1 = x
+    d.y1 = y
+    y
+}
+
+// --- Transposed Direct Form II Biquad (RBJ Cookbook) ---
+
+@derive(Copy)
+pub struct Biquad {
+    b0: f64 = 1.0
+    b1: f64 = 0.0
+    b2: f64 = 0.0
+    a1: f64 = 0.0
+    a2: f64 = 0.0
+    s1: f64 = 0.0
+    s2: f64 = 0.0
+}
+
+pub fn Biquad.new() -> Biquad { Biquad {} }
+
+pub fn Biquad.reset(mut f: Biquad) {
+    f.s1 = 0.0
+    f.s2 = 0.0
+}
+
+pub fn Biquad.set_raw(mut f: Biquad, b0: f64, b1: f64, b2: f64, a0: f64, a1: f64, a2: f64) {
+    let inv = if std.f64.abs(a0) > 1.0e-30 { 1.0 / a0 } else { 1.0 }
+    f.b0 = b0 * inv
+    f.b1 = b1 * inv
+    f.b2 = b2 * inv
+    f.a1 = a1 * inv
+    f.a2 = a2 * inv
+}
+
+pub fn Biquad.set_lowpass(mut f: Biquad, hz: f64, q: f64, rate: f64) {
+    if rate <= 0.0 { return }
+    let w0 = TAU * clamp(hz, 1.0, rate * 0.49) / rate
+    let sc = std.f64.sin_cos(w0)
+    let alpha = sc.0 / (2.0 * std.f64.max(0.05, q))
+    let b1 = 1.0 - sc.1
+    f.set_raw(b1 * 0.5, b1, b1 * 0.5, 1.0 + alpha, -2.0 * sc.1, 1.0 - alpha)
+}
+
+pub fn Biquad.set_highpass(mut f: Biquad, hz: f64, q: f64, rate: f64) {
+    if rate <= 0.0 { return }
+    let w0 = TAU * clamp(hz, 1.0, rate * 0.49) / rate
+    let sc = std.f64.sin_cos(w0)
+    let alpha = sc.0 / (2.0 * std.f64.max(0.05, q))
+    let b0 = (1.0 + sc.1) * 0.5
+    f.set_raw(b0, -(1.0 + sc.1), b0, 1.0 + alpha, -2.0 * sc.1, 1.0 - alpha)
+}
+
+pub fn Biquad.set_bandpass(mut f: Biquad, hz: f64, q: f64, rate: f64) {
+    if rate <= 0.0 { return }
+    let w0 = TAU * clamp(hz, 1.0, rate * 0.49) / rate
+    let sc = std.f64.sin_cos(w0)
+    let alpha = sc.0 / (2.0 * std.f64.max(0.05, q))
+    f.set_raw(alpha, 0.0, -alpha, 1.0 + alpha, -2.0 * sc.1, 1.0 - alpha)
+}
+
+pub fn Biquad.set_notch(mut f: Biquad, hz: f64, q: f64, rate: f64) {
+    if rate <= 0.0 { return }
+    let w0 = TAU * clamp(hz, 1.0, rate * 0.49) / rate
+    let sc = std.f64.sin_cos(w0)
+    let alpha = sc.0 / (2.0 * std.f64.max(0.05, q))
+    f.set_raw(1.0, -2.0 * sc.1, 1.0, 1.0 + alpha, -2.0 * sc.1, 1.0 - alpha)
+}
+
+pub fn Biquad.set_peaking(mut f: Biquad, hz: f64, q: f64, gain_db: f64, rate: f64) {
+    if rate <= 0.0 { return }
+    let w0 = TAU * clamp(hz, 1.0, rate * 0.49) / rate
+    let sc = std.f64.sin_cos(w0)
+    let alpha = sc.0 / (2.0 * std.f64.max(0.05, q))
+    let a = std.f64.pow(10.0, gain_db / 40.0)
+    f.set_raw(1.0 + alpha * a, -2.0 * sc.1, 1.0 - alpha * a, 1.0 + alpha / a, -2.0 * sc.1, 1.0 - alpha / a)
+}
+
+pub fn Biquad.set_low_shelf(mut f: Biquad, hz: f64, q: f64, gain_db: f64, rate: f64) {
+    if rate <= 0.0 { return }
+    let w0 = TAU * clamp(hz, 1.0, rate * 0.49) / rate
+    let sc = std.f64.sin_cos(w0)
+    let a = std.f64.pow(10.0, gain_db / 40.0)
+    let alpha = sc.0 / (2.0 * std.f64.max(0.05, q))
+    let two_sqrt_a_alpha = 2.0 * std.f64.sqrt(a) * alpha
+    let ap1 = a + 1.0
+    let am1 = a - 1.0
+    f.set_raw(
+        a * (ap1 - am1 * sc.1 + two_sqrt_a_alpha),
+        2.0 * a * (am1 - ap1 * sc.1),
+        a * (ap1 - am1 * sc.1 - two_sqrt_a_alpha),
+        ap1 + am1 * sc.1 + two_sqrt_a_alpha,
+        -2.0 * (am1 + ap1 * sc.1),
+        ap1 + am1 * sc.1 - two_sqrt_a_alpha,
+    )
+}
+
+pub fn Biquad.set_high_shelf(mut f: Biquad, hz: f64, q: f64, gain_db: f64, rate: f64) {
+    if rate <= 0.0 { return }
+    let w0 = TAU * clamp(hz, 1.0, rate * 0.49) / rate
+    let sc = std.f64.sin_cos(w0)
+    let a = std.f64.pow(10.0, gain_db / 40.0)
+    let alpha = sc.0 / (2.0 * std.f64.max(0.05, q))
+    let two_sqrt_a_alpha = 2.0 * std.f64.sqrt(a) * alpha
+    let ap1 = a + 1.0
+    let am1 = a - 1.0
+    f.set_raw(
+        a * (ap1 + am1 * sc.1 + two_sqrt_a_alpha),
+        -2.0 * a * (am1 + ap1 * sc.1),
+        a * (ap1 + am1 * sc.1 - two_sqrt_a_alpha),
+        ap1 - am1 * sc.1 + two_sqrt_a_alpha,
+        2.0 * (am1 - ap1 * sc.1),
+        ap1 - am1 * sc.1 - two_sqrt_a_alpha,
+    )
+}
+
+pub fn Biquad.set_allpass(mut f: Biquad, hz: f64, q: f64, rate: f64) {
+    if rate <= 0.0 { return }
+    let w0 = TAU * clamp(hz, 1.0, rate * 0.49) / rate
+    let sc = std.f64.sin_cos(w0)
+    let alpha = sc.0 / (2.0 * std.f64.max(0.05, q))
+    f.set_raw(1.0 - alpha, -2.0 * sc.1, 1.0 + alpha, 1.0 + alpha, -2.0 * sc.1, 1.0 - alpha)
+}
+
+pub fn Biquad.tick(mut f: Biquad, x: f64) -> f64 {
+    let y = f.b0 * x + f.s1
+    f.s1 = f.b1 * x - f.a1 * y + f.s2
+    f.s2 = f.b2 * x - f.a2 * y
+    y
+}
+
+// --- Cytomic TPT State-Variable Filter (Modulation-Safe) ---
+
+@derive(Copy)
+pub struct SvfOut {
+    pub low: f64
+    pub band: f64
+    pub high: f64
+    pub notch: f64
+}
+
+@derive(Copy)
+pub struct Svf {
+    ic1eq: f64 = 0.0
+    ic2eq: f64 = 0.0
+    a1: f64 = 0.0
+    a2: f64 = 0.0
+    a3: f64 = 0.0
+    k: f64 = 1.4142135623730951
+}
+
+pub fn Svf.new() -> Svf { Svf {} }
+
+pub fn Svf.reset(mut f: Svf) {
+    f.ic1eq = 0.0
+    f.ic2eq = 0.0
+}
+
+pub fn Svf.set(mut f: Svf, hz: f64, q: f64, rate: f64) {
+    if rate <= 0.0 { return }
+    let fc = clamp(hz, 1.0, rate * 0.49)
+    let g = std.f64.tan(PI * fc / rate)
+    let k = 1.0 / std.f64.max(0.05, q)
+    f.k = k
+    f.a1 = 1.0 / (1.0 + g * (g + k))
+    f.a2 = g * f.a1
+    f.a3 = g * f.a2
+}
+
+pub fn Svf.tick(mut f: Svf, x: f64) -> SvfOut {
+    let v3 = x - f.ic2eq
+    let v1 = f.a1 * f.ic1eq + f.a2 * v3
+    let v2 = f.ic2eq + f.a2 * f.ic1eq + f.a3 * v3
+    f.ic1eq = 2.0 * v1 - f.ic1eq
+    f.ic2eq = 2.0 * v2 - f.ic2eq
+    let hp = x - f.k * v1 - v2
+    SvfOut { low: v2, band: v1, high: hp, notch: x - f.k * v1 }
+}
+
+pub fn Svf.lowpass(mut f: Svf, x: f64) -> f64 { f.tick(x).low }
+pub fn Svf.bandpass(mut f: Svf, x: f64) -> f64 { f.tick(x).band }
+pub fn Svf.highpass(mut f: Svf, x: f64) -> f64 { f.tick(x).high }
+pub fn Svf.notch(mut f: Svf, x: f64) -> f64 { f.tick(x).notch }

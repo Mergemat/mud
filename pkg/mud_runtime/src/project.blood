@@ -1,0 +1,565 @@
+namespace mud_runtime
+
+pub struct SourceFile {
+    pub rel_path: str
+    pub abs_path: str
+    pub text: str
+}
+
+pub struct PluginProject {
+    pub root_dir: str
+    pub entry_path: str
+    pub sources: Vec<SourceFile>
+    pub namespace_name: str
+    pub plugin_type: str
+    pub has_view: bool
+    pub abi_source: str
+    pub source_hash: str
+    pub sdk_dir: str
+}
+
+pub struct CompiledPlugin {
+    pub project: PluginProject
+    pub spec: mud.PluginSpec
+    pub view_json: str
+    pub latency_samples: u64
+    pub kernel_hash: str
+    pub cdylib_path: str
+    pub compile_ms: f64
+    pub cache_hit: bool
+}
+
+/// Locate the bundled `mud` Blood SDK library directory.
+pub fn find_sdk_dir() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
+    if std.sys.Env.var_non_empty("MUD_SDK_LIB_DIR") is .Some(d) {
+        if std.sys.Fs.exists(std.path.join(d, "package.blood")) ?? false { return d }
+    }
+    if std.sys.Env.var_non_empty("MUD_ROOT") is .Some(root) {
+        let lib_cand = std.path.join(root, "lib/mud")
+        if std.sys.Fs.exists(std.path.join(lib_cand, "package.blood")) ?? false { return lib_cand }
+        let pkg_cand = std.path.join(root, "pkg/mud")
+        if std.sys.Fs.exists(std.path.join(pkg_cand, "package.blood")) ?? false { return pkg_cand }
+    }
+    let exe = try { std.sys.Process.self_path()? } catch { std.sys.IoError { .. } => "" }
+    if !exe.is_empty() {
+        let dir = std.path.parent(exe) ?? ""
+        let up = std.path.parent(dir) ?? ""
+        for cand in [std.path.join(up, "lib/mud"), std.path.join(up, "pkg/mud"), std.path.join(dir, "lib/mud")] {
+            if std.sys.Fs.exists(std.path.join(cand, "package.blood")) ?? false { return cand.clone() }
+        }
+    }
+    for cand in ["lib/mud", "pkg/mud"] {
+        if std.sys.Fs.exists(std.path.join(cand, "package.blood")) ?? false {
+            return std.sys.Fs.resolve(cand) ?? cand.clone()
+        }
+    }
+    fail mud_core.err_hint("SDK", "cannot locate the bundled 'mud' Blood library (expected lib/mud or pkg/mud)", "set MUD_ROOT or MUD_SDK_LIB_DIR")
+}
+
+fn collect_blood_files(dir: str, prefix: str, mut out: Vec<SourceFile>) needs { std.sys.Fs } fails { mud_core.MudError } {
+    let entries = try { std.sys.Fs.list(dir)? } catch {
+        std.sys.IoError { .. } => fail mud_core.err("IO", "failed to list directory '$dir'")
+    }
+    // Sort deterministically by entry name
+    let names: Vec<str> = []
+    let is_dir_map: Map<str, bool> = Map.new()
+    for e in entries {
+        if e.name.starts_with(".") { continue }
+        names.push(e.name.clone())
+        is_dir_map.insert(e.name.clone(), e.kind == .Dir)
+    }
+    names.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    for name in names {
+        let full = std.path.join(dir, name)
+        let rel = if prefix.is_empty() { name.clone() } else { "$prefix/$name" }
+        let is_dir = is_dir_map.lookup(name) ?? false
+        if is_dir {
+            collect_blood_files(full, rel, mut out)?
+        } else if name.ends_with(".blood") && !name.ends_with("_tests.blood") && name != "package.blood" && name != "workspace.blood" && name != "__mud_abi.blood" {
+            let text = try { std.sys.Fs.read_text(full)? } catch {
+                std.sys.IoError { .. } => fail mud_core.err("IO", "failed to read '$full'"),
+                std.Malformed { .. } => fail mud_core.err("IO", "invalid UTF-8 in '$full'"),
+            }
+            out.push(SourceFile { rel_path: rel, abs_path: full, text })
+        }
+    }
+}
+
+fn strip_line_comment(line: str) -> str {
+    let b: [u8] = line
+    let in_str = false
+    let esc = false
+    let i: u64 = 0u64
+    while i < b.len() {
+        let c = b[i]
+        if in_str {
+            if esc { esc = false }
+            else if c == '\\' { esc = true }
+            else if c == '"' { in_str = false }
+        } else {
+            if c == '"' { in_str = true }
+            else if c == '/' && i + 1u64 < b.len() && b[i + 1u64] == '/' {
+                let v: view str = line[0..i]
+                return v.to_owned()
+            }
+        }
+        i += 1u64
+    }
+    line.clone()
+}
+
+fn take_ident_from(s: str, start: u64) -> str {
+    let b: [u8] = s
+    let i = start
+    while i < b.len() && (b[i] == ' ' || b[i] == '\t') { i += 1u64 }
+    let begin = i
+    while i < b.len() {
+        let c = b[i]
+        let ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.'
+        if !ok { break }
+        i += 1u64
+    }
+    let v: view str = s[begin..i]
+    v.to_owned()
+}
+
+fn scan_plugin_entry(sources: [SourceFile]) -> (str, str, bool) fails { mud_core.MudError } {
+    let ns = ""
+    let plugin_ty = ""
+    let has_view = false
+    for sf in sources {
+        for raw_line in sf.text.lines() {
+            let line = strip_line_comment(raw_line).trim()
+            if line.is_empty() { continue }
+            if ns.is_empty() && line.starts_with("namespace ") {
+                ns = take_ident_from(line, 10u64)
+            }
+            if line.starts_with("impl ") && line.contains("Plugin") {
+                if (line.find(" for ") ?? 999999u64) < line.len() {
+                    let pos = (line.find(" for ") ?? 0u64) + 5u64
+                    let candidate = take_ident_from(line, pos)
+                    if !candidate.is_empty() {
+                        if !plugin_ty.is_empty() && plugin_ty != candidate {
+                            fail mud_core.err("PLUGIN", "multiple `impl mud.Plugin` declarations found ('$plugin_ty' and '$candidate')")
+                        }
+                        plugin_ty = candidate
+                    }
+                }
+            }
+            if line.starts_with("pub fn view(") || line.starts_with("pub fn view (") {
+                has_view = true
+            }
+        }
+    }
+    if ns.is_empty() {
+        fail mud_core.err_hint("PLUGIN", "missing `namespace <name>` declaration in plugin source", "add `namespace plugin` at the top of your .blood file")
+    }
+    if plugin_ty.is_empty() {
+        fail mud_core.err_hint("PLUGIN", "no `impl mud.Plugin for <Type>` found in plugin source", "implement `impl mud.Plugin for MyPlugin { ... }`")
+    }
+    (ns, plugin_ty, has_view)
+}
+
+fn generate_abi_shim(ns: str, ty: str, has_view: bool) -> str {
+    let view_expr = if has_view { ".Some(view())" } else { "Option<mud.View>.None" }
+    let out = std.bytes.Bytes.with_capacity(2048)
+    out.push_str("namespace $ns\n\n")
+    out.push_str("@export(\"mud_kernel_describe\")\npub fn __mud_abi_describe(mut buf: [u8]) -> u64 {\n    mud.abi_describe<$ty>(mut buf)\n}\n\n")
+    out.push_str("@export(\"mud_kernel_view\")\npub fn __mud_abi_view(mut buf: [u8]) -> u64 {\n    mud.abi_view_json($view_expr, mut buf)\n}\n\n")
+    out.push_str("@export(\"mud_kernel_latency\")\npub fn __mud_abi_latency(rate: f64) -> i32 {\n    mud.abi_latency<$ty>(rate)\n}\n\n")
+    out.push_str("@export(\"mud_kernel_create\")\npub fn __mud_abi_create(rate: f64) -> u64 {\n    mud.abi_create<$ty>(rate)\n}\n\n")
+    out.push_str("@export(\"mud_kernel_destroy\")\npub fn __mud_abi_destroy(handle: u64) {\n    mud.abi_destroy<$ty>(handle)\n}\n\n")
+    out.push_str("@export(\"mud_kernel_reset\")\npub fn __mud_abi_reset(handle: u64, rate: f64) {\n    mud.abi_reset<$ty>(handle, rate)\n}\n\n")
+    out.push_str("@export(\"mud_kernel_set_offline\")\npub fn __mud_abi_set_offline(handle: u64, offline: i32) {\n    mud.abi_set_offline<$ty>(handle, offline)\n}\n\n")
+    out.push_str("@export(\"mud_kernel_set_tempo\")\npub fn __mud_abi_set_tempo(handle: u64, bpm: f64, valid: i32, ppq: f64) {\n    mud.abi_set_tempo<$ty>(handle, bpm, valid, ppq)\n}\n\n")
+    out.push_str("@export(\"mud_kernel_set_midi\")\npub fn __mud_abi_set_midi(handle: u64, index: i32, value: f32) {\n    mud.abi_set_midi<$ty>(handle, index, value)\n}\n\n")
+    out.push_str("@export(\"mud_kernel_note_level\")\npub fn __mud_abi_note_level(handle: u64, key: i32) -> f32 {\n    mud.abi_note_level<$ty>(handle, key)\n}\n\n")
+    out.push_str("@export(\"mud_kernel_observations\")\npub fn __mud_abi_observations(handle: u64, mut out: [f32]) -> i32 {\n    mud.abi_observations<$ty>(handle, mut out)\n}\n\n")
+    out.push_str("@export(\"mud_kernel_midi_out\")\npub fn __mud_abi_midi_out(handle: u64, mut out: [u64]) -> i32 {\n    mud.abi_midi_out<$ty>(handle, mut out)\n}\n\n")
+    out.push_str("@export(\"mud_kernel_reset_midi_out\")\npub fn __mud_abi_reset_midi_out(handle: u64) {\n    mud.abi_reset_midi_out<$ty>(handle)\n}\n\n")
+    out.push_str("@export(\"mud_kernel_process\")\npub fn __mud_abi_process(\n    handle: u64,\n    mut left: [f32],\n    mut right: [f32],\n    params: [f32],\n    mut tap_l: [f32],\n    mut tap_r: [f32],\n    tap_index: i32,\n    side_l: [f32],\n    side_r: [f32],\n) -> u64 {\n    mud.abi_process<$ty>(handle, mut left, mut right, params, mut tap_l, mut tap_r, tap_index, side_l, side_r)\n}\n")
+    std.bytes.Bytes.into_str(move out) ?? ""
+}
+
+fn hash_sdk_and_sources(sdk_dir: str, sources: [SourceFile], abi: str) -> str needs { std.sys.Fs } fails { mud_core.MudError } {
+    let sdk_files: Vec<SourceFile> = []
+    let sdk_src = std.path.join(sdk_dir, "src")
+    collect_blood_files(sdk_src, "sdk", mut sdk_files)?
+    let acc = std.bytes.Bytes.with_capacity(4096)
+    acc.push_str("MUD-BLOOD-v1\n")
+    for sf in sdk_files {
+        acc.push_str("SDK:${sf.rel_path}\n")
+        acc.push_str(sf.text)
+        acc.push_str("\n---\n")
+    }
+    for sf in sources {
+        acc.push_str("SRC:${sf.rel_path}\n")
+        acc.push_str(sf.text)
+        acc.push_str("\n---\n")
+    }
+    acc.push_str("ABI:\n")
+    acc.push_str(abi)
+    let raw = std.bytes.Bytes.into_str(move acc) ?? ""
+    mud_core.blake3_hex(raw)
+}
+
+/// Discover a Blood plugin from a `.blood` file, `mud.toml`, or project directory.
+pub fn discover_project(target: str) -> PluginProject needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
+    let resolved = try { std.sys.Fs.resolve(target)? } catch {
+        std.sys.IoError { .. } => fail mud_core.err("IO", "cannot find plugin path '$target'")
+    }
+    let info = try { std.sys.Fs.stat(resolved)? } catch {
+        std.sys.IoError { .. } => fail mud_core.err("IO", "cannot stat '$target'")
+    }
+    let root_dir = ""
+    let entry_path = resolved.clone()
+    let sources: Vec<SourceFile> = []
+
+    if info.kind == .Dir {
+        root_dir = resolved.clone()
+        let src_dir = std.path.join(root_dir, "src")
+        if std.sys.Fs.exists(src_dir) ?? false {
+            collect_blood_files(src_dir, "", mut sources)?
+        } else {
+            collect_blood_files(root_dir, "", mut sources)?
+        }
+        if !sources.is_empty() { entry_path = sources[0].abs_path.clone() }
+    } else if target.ends_with("mud.toml") {
+        root_dir = std.path.parent(resolved) ?? "."
+        let src_dir = std.path.join(root_dir, "src")
+        if std.sys.Fs.exists(src_dir) ?? false {
+            collect_blood_files(src_dir, "", mut sources)?
+        } else {
+            collect_blood_files(root_dir, "", mut sources)?
+        }
+        if !sources.is_empty() { entry_path = sources[0].abs_path.clone() }
+    } else {
+        if !target.ends_with(".blood") {
+            fail mud_core.err_hint("PLUGIN", "expected a .blood file or plugin directory, got '$target'", "pass src/plugin.blood or a directory containing mud.toml")
+        }
+        let parent = std.path.parent(resolved) ?? "."
+        let parent_name = std.path.file_name_in(std.path.host_flavor(), parent) ?? ""
+        let grand = std.path.parent(parent) ?? ""
+        if parent_name == "src" && !grand.is_empty() && (std.sys.Fs.exists(std.path.join(grand, "mud.toml")) ?? false) {
+            root_dir = grand
+            collect_blood_files(parent, "", mut sources)?
+        } else {
+            root_dir = parent
+            let text = try { std.sys.Fs.read_text(resolved)? } catch {
+                std.sys.IoError { .. } => fail mud_core.err("IO", "failed to read '$target'"),
+                std.Malformed { .. } => fail mud_core.err("IO", "invalid UTF-8 in '$target'"),
+            }
+            let fname = std.path.file_name_in(std.path.host_flavor(), resolved) ?? "plugin.blood"
+            sources.push(SourceFile { rel_path: fname, abs_path: resolved.clone(), text })
+        }
+    }
+
+    if sources.is_empty() {
+        fail mud_core.err_hint("PLUGIN", "no .blood source files found in '$target'", "create src/plugin.blood implementing `mud.Plugin`")
+    }
+
+    let (ns, ty, has_view) = scan_plugin_entry(sources)?
+    let abi_source = generate_abi_shim(ns, ty, has_view)
+    let sdk_dir = find_sdk_dir()?
+    let source_hash = hash_sdk_and_sources(sdk_dir, sources, abi_source)?
+
+    PluginProject {
+        root_dir,
+        entry_path,
+        sources: move sources,
+        namespace_name: ns,
+        plugin_type: ty,
+        has_view,
+        abi_source,
+        source_hash,
+        sdk_dir,
+    }
+}
+
+fn validate_spec(spec: mud.PluginSpec, entry_path: str) fails { mud_core.MudError } {
+    if !mud_core.is_valid_ident(spec.name) {
+        fail mud_core.err_at("SPEC", "invalid plugin name '${spec.name}' (must be an identifier)", entry_path, 1, 1)
+    }
+    if !mud_core.is_valid_plugin_code(spec.code) {
+        fail mud_core.err_at("SPEC", "invalid plugin code '${spec.code}' (must be 4 alphanumeric chars starting with A-Z)", entry_path, 1, 1)
+    }
+    if spec.oversample != 1u64 && spec.oversample != 2u64 && spec.oversample != 4u64 && spec.oversample != 8u64 {
+        fail mud_core.err_at("SPEC", "oversample must be 1, 2, 4, or 8 (got ${spec.oversample})", entry_path, 1, 1)
+    }
+    if spec.params.len() > mud.MAX_PARAMS {
+        fail mud_core.err_at("SPEC", "too many parameters (${spec.params.len()} > ${mud.MAX_PARAMS})", entry_path, 1, 1)
+    }
+    let seen_p: Set<str> = Set.new()
+    for p in spec.params {
+        if !mud_core.is_valid_ident(p.id) {
+            fail mud_core.err_at("SPEC", "invalid parameter id '${p.id}'", entry_path, 1, 1)
+        }
+        if seen_p.contains(p.id) {
+            fail mud_core.err_at("SPEC", "duplicate parameter id '${p.id}'", entry_path, 1, 1)
+        }
+        seen_p.insert(p.id.clone())
+        if p.min_val > p.max_val {
+            fail mud_core.err_at("SPEC", "parameter '${p.id}' min (${p.min_val}) > max (${p.max_val})", entry_path, 1, 1)
+        }
+        if p.default_val < p.min_val || p.default_val > p.max_val {
+            fail mud_core.err_at("SPEC", "parameter '${p.id}' default (${p.default_val}) outside [${p.min_val}, ${p.max_val}]", entry_path, 1, 1)
+        }
+        if p.logarithmic && p.min_val <= 0.0f32 {
+            fail mud_core.err_at("SPEC", "logarithmic parameter '${p.id}' requires min > 0", entry_path, 1, 1)
+        }
+    }
+    if spec.observations.len() > mud.MAX_OBSERVATIONS {
+        fail mud_core.err_at("SPEC", "too many observations (${spec.observations.len()} > ${mud.MAX_OBSERVATIONS})", entry_path, 1, 1)
+    }
+}
+
+fn query_dl_json(handle: u64, is_view: bool) -> str needs { DlKernel } fails { mud_core.MudError } {
+    let empty: [u8; 0] = []
+    let needed = if is_view { DlKernel.view(handle, mut empty) } else { DlKernel.describe(handle, mut empty) }
+    if needed == 0u64 { return "" }
+    let buf: Vec<u8> = Vec.with_capacity(needed)
+    for _ in 0..needed { buf.push(0u8) }
+    let _ = if is_view { DlKernel.view(handle, mut buf) } else { DlKernel.describe(handle, mut buf) }
+    std.text.from_utf8_lossy(buf)
+}
+
+/// Compile (with caching) and introspect a Blood plugin.
+pub fn compile_plugin(target: str) -> CompiledPlugin needs { std.sys.Env, std.sys.Fs, std.sys.Process, DlKernel } fails { mud_core.MudError } {
+    let proj = discover_project(target)?
+    let cdir = cache_dir()
+    let lib_dir = std.path.join(cdir, "bin")
+    let suffix = match std.os.target() {
+        .Windows => "dll",
+        .MacOs => "dylib",
+        _ => "so",
+    }
+    let key = kernel_cache_key(proj.source_hash, "cdylib", "3")?
+    let lib_path = std.path.join(lib_dir, "libmud_${key[0..24]}.$suffix")
+    let cached = std.sys.Fs.exists(lib_path) ?? false
+    let compile_ms = 0.0
+    if !cached {
+        let tmp_path = "${lib_path}.tmp.${std.perf.now_ns()}"
+        defer { std.sys.Fs.remove(tmp_path) ?? () }
+        compile_ms = build_project_artifact(proj, "cdylib", tmp_path, "3")?
+        try { std.sys.Fs.rename(tmp_path, lib_path)? } catch {
+            std.sys.IoError { .. } => {
+                if !(std.sys.Fs.exists(lib_path) ?? false) {
+                    fail mud_core.err("CACHE", "failed to move compiled plugin into cache '$lib_path'")
+                }
+            }
+        }
+    }
+    let handle: u64 = provide { std.mem.Arena } {
+        let cpath = try { std.ffi.CStr.from_str(lib_path)? } catch {
+            std.Malformed { .. } => fail mud_core.err("DLOPEN", "invalid path '$lib_path'")
+        }
+        DlKernel.open(cpath)
+    }
+    if handle == 0u64 {
+        fail mud_core.err("DLOPEN", "failed to load compiled plugin '$lib_path'")
+    }
+    defer { DlKernel.close(handle) }
+
+    let spec_json = query_dl_json(handle, false)?
+    if spec_json.is_empty() {
+        fail mud_core.err("SPEC", "plugin returned empty metadata from mud_kernel_describe")
+    }
+    let spec: mud.PluginSpec = try { std.json.decode<mud.PluginSpec>(spec_json)? } catch {
+        e => fail mud_core.err("SPEC", "invalid PluginSpec JSON from plugin: ${e.format()}")
+    }
+    validate_spec(spec, proj.entry_path)?
+
+    let view_json = query_dl_json(handle, true)?
+    let lat_i32 = DlKernel.latency(handle, 48000.0)
+    let latency_samples = if lat_i32 > 0i32 { lat_i32.to_u64() } else { 0u64 }
+
+    CompiledPlugin {
+        project: move proj,
+        spec: move spec,
+        view_json,
+        latency_samples,
+        kernel_hash: key,
+        cdylib_path: lib_path,
+        compile_ms,
+        cache_hit: cached,
+    }
+}
+
+/// Generate C++ adapter header (`plugin.hpp`) for `host/MUDHost.cpp`.
+pub fn emit_plugin_hpp(c: CompiledPlugin) -> str {
+    let spec = c.spec
+    let out = std.bytes.Bytes.with_capacity(4096)
+    out.push_str("// Generated by MUD (${mud_core.VERSION})\n")
+    out.push_str("#pragma once\n")
+    out.push_str("#include <array>\n#include <cstddef>\n#include <cstdint>\n#include <vector>\n\n")
+    out.push_str("extern \"C\" {\n")
+    out.push_str("int32_t  mud_kernel_latency(double rate);\n")
+    out.push_str("uint64_t mud_kernel_create(double rate);\n")
+    out.push_str("void     mud_kernel_destroy(uint64_t handle);\n")
+    out.push_str("void     mud_kernel_reset(uint64_t handle, double rate);\n")
+    out.push_str("void     mud_kernel_set_offline(uint64_t handle, int32_t offline);\n")
+    out.push_str("void     mud_kernel_set_tempo(uint64_t handle, double bpm, int32_t valid, double ppq);\n")
+    out.push_str("void     mud_kernel_set_midi(uint64_t handle, int32_t index, float value);\n")
+    out.push_str("float    mud_kernel_note_level(uint64_t handle, int32_t key);\n")
+    out.push_str("int32_t  mud_kernel_observations(uint64_t handle, float* out_ptr, size_t out_len);\n")
+    out.push_str("int32_t  mud_kernel_midi_out(uint64_t handle, uint64_t* out_ptr, size_t out_len);\n")
+    out.push_str("void     mud_kernel_reset_midi_out(uint64_t handle);\n")
+    out.push_str("uint64_t mud_kernel_process(uint64_t handle, float* l_ptr, size_t l_len, float* r_ptr, size_t r_len, const float* p_ptr, size_t p_len, float* tl_ptr, size_t tl_len, float* tr_ptr, size_t tr_len, int32_t tap_index, const float* sl_ptr, size_t sl_len, const float* sr_ptr, size_t sr_len);\n")
+    out.push_str("}\n\n")
+
+    if spec.midi_in { out.push_str("#define MUD_MIDI 1\n") }
+    if spec.sidechains > 0u64 { out.push_str("#define MUD_SIDECHAIN ${spec.sidechains}\n") }
+    if !spec.observations.is_empty() { out.push_str("#define MUD_OBSERVATIONS ${spec.observations.len()}\n") }
+
+    out.push_str("#ifdef MUD_KERNEL_DLL\n#include \"platform/KernelLibrary.hpp\"\n#else\nnamespace mud { struct KernelLibrary {}; }\n#endif\n")
+    out.push_str("\nnamespace mud {\n")
+    out.push_str("struct Kernel final : private KernelLibrary {\n")
+    out.push_str("    struct Transport { double ppq = 0.0; bool valid = false; bool playing = false; int top = 4; int bottom = 4; double start = 0.0; double end = 0.0; bool looping = false; double bar = 0.0; };\n")
+    if spec.midi_out {
+        out.push_str("    static constexpr int midiCapacity = 2048;\n")
+        out.push_str(r#"    struct MidiOutput {
+        struct Ev { int frame; uint8_t data[3]; };
+        Ev events[midiCapacity]{};
+        bool held[16][128]{};
+        int count = 0, offset = 0;
+        bool dropped = false;
+        void begin() noexcept { count = offset = 0; dropped = false; }
+        void push(int frame, uint8_t status, uint8_t key, uint8_t value) noexcept {
+            if (count == midiCapacity) { dropped = true; return; }
+            events[count++] = {frame, {status, key, value}};
+            if ((status & 0xf0) == 0x90) held[status & 15][key] = true;
+            if ((status & 0xf0) == 0x80) held[status & 15][key] = false;
+        }
+        void release() noexcept {
+            for (int ch = 0; ch < 16; ++ch)
+                for (int key = 0; key < 128; ++key)
+                    if (held[ch][key]) push(0, uint8_t(0x80 + ch), uint8_t(key), 0);
+        }
+    };
+    MidiOutput* events = nullptr;
+    uint64_t midiScratch[midiCapacity * 2]{};
+    void resetMidiOutput() noexcept {
+        if (handle) mud_kernel_reset_midi_out(handle);
+    }
+    void collectMidi(int frames) noexcept {
+        if (!handle || !events) return;
+        const int n = mud_kernel_midi_out(handle, midiScratch, midiCapacity * 2);
+        for (int i = 0; i < n; ++i) {
+            const uint64_t frame = midiScratch[i * 2];
+            const uint64_t msg = midiScratch[i * 2 + 1];
+            events->push(events->offset + int(frame), uint8_t((msg >> 16) & 255), uint8_t((msg >> 8) & 127), uint8_t(msg & 127));
+        }
+        events->offset += frames;
+    }
+"#)
+    }
+    out.push_str("    static constexpr int latencySamples = ${c.latency_samples};\n")
+    out.push_str("    int latencyAt(double rate) const noexcept { return mud_kernel_latency(rate); }\n")
+    out.push_str("    void setOffline(bool offline) noexcept { if (handle) mud_kernel_set_offline(handle, offline ? 1 : 0); }\n")
+    out.push_str("    uint64_t handle = 0;\n")
+    out.push_str("    double sampleRate = 48000.0;\n")
+    out.push_str("    uint64_t faults = 0;\n")
+    out.push_str("    Transport transport{};\n")
+    out.push_str("    const float* sideL = nullptr;\n")
+    out.push_str("    const float* sideR = nullptr;\n")
+    out.push_str("    std::array<float, 64> obsBuf{};\n")
+    out.push_str("    Kernel() = default;\n")
+    out.push_str("    ~Kernel() { if (handle) { mud_kernel_destroy(handle); handle = 0; } }\n")
+    out.push_str("    Kernel(const Kernel&) = delete;\n")
+    out.push_str("    Kernel& operator=(const Kernel&) = delete;\n")
+    out.push_str("    void prepare(double rate) {\n")
+    out.push_str("        sampleRate = rate;\n")
+    out.push_str("        if (handle) { mud_kernel_destroy(handle); handle = 0; }\n")
+    out.push_str("        handle = mud_kernel_create(rate);\n")
+    out.push_str("        faults = 0;\n")
+    out.push_str("    }\n")
+    out.push_str("    void reset() noexcept {\n")
+    out.push_str("        faults = 0;\n")
+    out.push_str("        if (handle) mud_kernel_reset(handle, sampleRate);\n")
+    out.push_str("    }\n")
+    out.push_str("    void setTempo(double bpm, bool valid) noexcept {\n")
+    out.push_str("        if (handle) mud_kernel_set_tempo(handle, bpm, valid ? 1 : 0, transport.ppq);\n")
+    out.push_str("    }\n")
+    out.push_str("    void setTransport(const Transport& t) noexcept { transport = t; }\n")
+    out.push_str("    Transport position() const noexcept { return transport; }\n")
+    out.push_str("    void setMidi(int index, float val) noexcept {\n")
+    out.push_str("        const int number = index & 511;\n")
+    out.push_str("        if (handle && number < 258) mud_kernel_set_midi(handle, number, val);\n")
+    out.push_str("    }\n")
+    out.push_str("    float noteLevel(int key) const noexcept { return handle && key >= 0 && key < 128 ? mud_kernel_note_level(handle, key) : 0.0f; }\n")
+    out.push_str("    void setSidechain(const float* l, const float* r, int = 0) noexcept { sideL = l; sideR = r ? r : l; }\n")
+    out.push_str("    void advanceSidechain(int n) noexcept { if (sideL) sideL += n; if (sideR) sideR += n; }\n")
+    out.push_str("    float observation(int idx) const noexcept {\n")
+    out.push_str("        return idx >= 0 && idx < ${spec.observations.len()} ? obsBuf[size_t(idx)] : 0.0f;\n")
+    out.push_str("    }\n")
+    out.push_str("    void process(float* l, float* r, int n, const float* p, float* tl = nullptr, float* tr = nullptr, int tap = -1, bool ramp = false) noexcept {\n")
+    out.push_str("        if (!handle || n <= 0) return;\n")
+    out.push_str("        const size_t nf = static_cast<size_t>(n);\n")
+    out.push_str("        faults += mud_kernel_process(handle, l, nf, r, r ? nf : 0, p, p ? ${spec.params.len()} * (ramp ? nf : 1) : 0, tl, tl ? nf : 0, tr, tr ? nf : 0, tap, sideL, sideL ? nf : 0, sideR, sideR ? nf : 0);\n")
+    if !spec.observations.is_empty() {
+        out.push_str("        mud_kernel_observations(handle, obsBuf.data(), ${spec.observations.len()});\n")
+    }
+    if spec.midi_out {
+        out.push_str("        if (events) collectMidi(n);\n")
+    }
+    out.push_str("    }\n")
+    out.push_str("};\n\n")
+    out.push_str("struct Choice { const char* label; float value; };\n")
+    out.push_str("struct Parameter {\n")
+    out.push_str("    const char* id; const char* label; const char* unit;\n")
+    out.push_str("    float initial; float minimum; float maximum; float step; bool logarithmic; int version;\n")
+    out.push_str("    const Choice* choices; int count;\n")
+    out.push_str("    int index(float v) const noexcept {\n")
+    out.push_str("        int best = 0; float bd = 1e30f;\n")
+    out.push_str("        for (int i = 0; i < count; ++i) { float d = choices[i].value > v ? choices[i].value - v : v - choices[i].value; if (d < bd) { bd = d; best = i; } }\n")
+    out.push_str("        return best;\n")
+    out.push_str("    }\n")
+    out.push_str("};\n")
+    for pi in 0..spec.params.len() {
+        let p = spec.params[pi]
+        if !p.choices.is_empty() {
+            out.push_str("static constexpr Choice choices_${pi}[] = {")
+            for ch in p.choices {
+                out.push_str("{${mud_core.json_escape(ch.label)}, ${f32_lit(ch.value)}f}, ")
+            }
+            out.push_str("};\n")
+        }
+    }
+    out.push_str("static constexpr std::array<Parameter, ${spec.params.len()}> parameters = {{\n")
+    for pi in 0..spec.params.len() {
+        let p = spec.params[pi]
+        let lbl = p.display_label()
+        let cptr = if p.choices.is_empty() { "nullptr" } else { "choices_${pi}" }
+        out.push_str("    {${mud_core.json_escape(p.id)}, ${mud_core.json_escape(lbl)}, ${mud_core.json_escape(p.unit.label())}, ${f32_lit(p.default_val)}f, ${f32_lit(p.min_val)}f, ${f32_lit(p.max_val)}f, ${f32_lit(p.step)}f, ${if p.logarithmic { "true" } else { "false" }}, ${p.version}, $cptr, ${p.choices.len()}},\n")
+    }
+    out.push_str("}};\n")
+    out.push_str("static constexpr double tailSeconds = ${mud_core.format_f64(spec.tail_seconds, 6)};\n")
+    out.push_str("struct Program { const char* name; std::array<float, ${spec.params.len()}> values; };\n")
+    out.push_str("static constexpr Program programs[] = {\n")
+    out.push_str("    {\"Default\", {")
+    for pi in 0..spec.params.len() {
+        if pi > 0u64 { out.push_str(", ") }
+        out.push_str("${f32_lit(spec.params[pi].default_val)}f")
+    }
+    out.push_str("}},\n")
+    for pr in spec.presets {
+        if pr.values.len() == spec.params.len() {
+            out.push_str("    {${mud_core.json_escape(pr.name)}, {")
+            for pi in 0..pr.values.len() {
+                if pi > 0u64 { out.push_str(", ") }
+                out.push_str("${f32_lit(pr.values[pi])}f")
+            }
+            out.push_str("}},\n")
+        }
+    }
+    out.push_str("};\n")
+    out.push_str("} // namespace mud\n")
+    std.bytes.Bytes.into_str(move out) ?? ""
+}
+
+fn f32_lit(v: f32) -> str {
+    let x = v.to_f64()
+    if !std.f64.is_finite(x) { return "0.0" }
+    let s = "$x"
+    if s.contains(".") || s.contains("e") || s.contains("E") { s } else { "${s}.0" }
+}

@@ -1,0 +1,66 @@
+namespace plugin
+
+pub struct Saturator {
+    dc_l: mud.DcBlocker = mud.DcBlocker.new()
+    dc_r: mud.DcBlocker = mud.DcBlocker.new()
+}
+
+impl mud.Plugin for Saturator {
+    fn spec() -> mud.PluginSpec {
+        mud.PluginSpec {
+            name: "Saturator",
+            code: "Satr",
+            oversample: 4u64,
+            params: [
+                mud.Param.db("drive", 6.0, 0.0, 36.0, mud.ParamOpts { label: "Drive", smooth_ms: 15.0f32 }),
+                mud.Param.float("bias", 0.0, -0.5, 0.5, mud.ParamOpts { label: "Bias", smooth_ms: 15.0f32 }),
+                mud.Param.float("mix", 1.0, 0.0, 1.0, mud.ParamOpts { label: "Mix", smooth_ms: 10.0f32 }),
+                mud.Param.db("trim", 0.0, -24.0, 12.0, mud.ParamOpts { label: "Output", smooth_ms: 15.0f32 }),
+            ],
+        }
+    }
+
+    fn new() -> Saturator { Saturator {} }
+
+    fn prepare(mut p: Saturator, rate: f64) {
+        p.dc_l.prepare(rate)
+        p.dc_r.prepare(rate)
+    }
+
+    fn reset(mut p: Saturator) {
+        p.dc_l.reset()
+        p.dc_r.reset()
+    }
+
+    fn process(mut p: Saturator, mut ctx: mud.Frame) {
+        let drive = mud.db_to_gain(ctx.param(0))
+        let off = ctx.param(1)
+        let mix = ctx.param(2)
+        let out_gain = mud.db_to_gain(ctx.param(3))
+
+        let dry_l = ctx.left
+        let dry_r = ctx.right
+
+        let shaped_l = p.dc_l.tick(std.f64.tanh(dry_l * drive + off)) * 0.72
+        let shaped_r = p.dc_r.tick(std.f64.tanh(dry_r * drive + off)) * 0.72
+
+        ctx.left = mud.lerp(dry_l, shaped_l, mix) * out_gain
+        ctx.right = mud.lerp(dry_r, shaped_r, mix) * out_gain
+    }
+}
+
+pub fn view() -> mud.View {
+    let v = mud.View.new(640, 300, mud.ViewOpts { background: "#0d1117" })
+    v.text("SATURATOR", 24.0, 18.0, 220.0, 28.0, mud.TextOpts { size: 18.0, color: "#f0f6fc" })
+    v.spectrum(24.0, 56.0, 592.0, 96.0)
+    let ids = ["drive", "bias", "mix", "trim"]
+    let labels = ["DRIVE", "BIAS", "MIX", "OUTPUT"]
+    for i in 0..ids.len() {
+        let x = 24.0 + i.to_f64() * 150.0
+        v.box(x, 168.0, 140.0, 108.0, mud.BoxOpts { fill: "#161b22", radius: 8.0 })
+        v.text(labels[i], x + 10.0, 174.0, 120.0, 18.0, mud.TextOpts { size: 11.0, color: "#8b949e", align: "center" })
+        v.knob(ids[i], x + 40.0, 194.0, 60.0, 54.0)
+        v.value(ids[i], x + 10.0, 250.0, 120.0, 20.0, mud.ValueOpts { align: "center" })
+    }
+    v
+}
