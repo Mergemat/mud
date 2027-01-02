@@ -14,7 +14,10 @@ Copy-Item scripts\mud.cmd "$kit\bin"
 Copy-Item build\mud.exe, build\mud-naga.exe "$kit\libexec"
 node scripts/naga-notices.mjs "$kit\NAGA-NOTICES.txt"
 Copy-Item -Recurse pkg\mud "$kit\lib\mud"
-Remove-Item "$kit\lib\mud\src\*_tests.blood" -ErrorAction SilentlyContinue
+Copy-Item -Recurse pkg\mud_core "$kit\lib\mud_core"
+Copy-Item -Recurse pkg\mud_plugin "$kit\lib\mud_plugin"
+Copy-Item -Recurse pkg\mud_ui "$kit\lib\mud_ui"
+Remove-Item "$kit\lib\mud\src\*_tests.blood", "$kit\lib\mud_core\src\*_tests.blood", "$kit\lib\mud_plugin\src\*_tests.blood", "$kit\lib\mud_ui\src\*_tests.blood" -ErrorAction SilentlyContinue
 Copy-Item -Recurse skills\mud "$kit\skills"
 Copy-Item -Recurse host, docs, LICENSE $kit
 cmake "-DMUD_SDK=$kit/sdk" -P scripts/desktop-sdk.cmake
@@ -51,7 +54,7 @@ try {
     if ($product.kernel -notlike 'mud_*.dll' -or !(Test-Path "export\generated\$($product.kernel)")) {
         throw 'Portable DSP library missing'
     }
-    if (!(Test-Path 'MUD\sdk\JUCE\CMakeLists.txt') -or !(Test-Path 'MUD\sdk\pluginval\pluginval.exe')) {
+    if (!(Test-Path 'MUD\sdk\clap\include\clap\clap.h') -or !(Test-Path 'MUD\sdk\clap-wrapper\CMakeLists.txt') -or !(Test-Path 'MUD\sdk\pluginval\pluginval.exe')) {
         throw 'Incomplete desktop SDK'
     }
     mud build "$examples\saturator.blood" --out ".\native products" -j 3

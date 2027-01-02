@@ -2,7 +2,7 @@
 
 **Build native audio plugins in Blood with your coding agent.**
 
-Describe the effect or instrument you want in your DAW. Your agent writes the DSP and optional native UI directly in **Blood** against the bundled `mud` library, verifies it with the MUD audio lab, and builds it as a VST3, Audio Unit, or Standalone app.
+Describe the effect or instrument you want in your DAW. Your agent writes the DSP and optional native UI directly in **Blood** against the bundled `mud` library, verifies it with the MUD audio lab, and builds it as a CLAP, VST3, Audio Unit (AUv2), or Standalone app.
 
 ## Get started
 
@@ -20,6 +20,6 @@ Or paste this prompt into your coding agent:
 Set up MUD from https://mud.omarov.sh/ and read its bundled skill.
 ```
 
-The kit ships the `mud` CLI, the pinned Blood compiler, the bundled `mud` Blood DSP & UI library (`lib/mud/`), `mud-naga` (WGSL → Metal/SPIR-V), JUCE, and `pluginval`. Everything builds and validates offline.
+The kit ships the `mud` CLI, the pinned Blood compiler, the bundled Blood DSP, CLAP runtime, and RGBA UI libraries (`lib/`), `mud-naga` (WGSL → Metal/SPIR-V), MIT `clap` + `clap-wrapper`, and `pluginval`. Everything builds and validates offline.
 
 [Agent skill](skills/mud/SKILL.md) · [Build instructions](docs/PORTABLE.md) · [Native shaders](docs/SHADERS.md) · [Examples](skills/mud/examples) · [License](LICENSE)

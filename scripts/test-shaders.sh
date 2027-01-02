@@ -18,7 +18,7 @@ readback=""
 if [ "$(uname)" = Darwin ]; then
     mkdir -p "$root/build"
     check="$root/build/check-shader"
-    if [ ! -x "$check" ] || [ "$root/host/CheckShader.mm" -nt "$check" ] || [ "$root/host/NativeShader.hpp" -nt "$check" ]; then
+    if [ ! -x "$check" ] || [ "$root/host/CheckShader.mm" -nt "$check" ]; then
         check_tmp="$check.$$"
         clang++ -std=c++17 -framework Metal -framework Foundation \
             "$root/host/CheckShader.mm" -o "$check_tmp"

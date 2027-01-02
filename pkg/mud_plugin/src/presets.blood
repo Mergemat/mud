@@ -896,3 +896,47 @@ pub fn PresetManager.discovery_json(m: PresetManager) -> str {
     out.push_str("]")
     std.bytes.Bytes.into_str(move out) ?? "[]"
 }
+
+/// Export PresetCatalog JSON matching `pkg/mud_ui`'s automatic PresetChromeBar schema 1:1.
+pub fn PresetManager.catalog_json(m: PresetManager, current_values: [f32]) -> str {
+    let dirty = m.is_dirty(current_values)
+    let is_user = m.active.scope == .User && !m.active.file_path.is_empty()
+    let out = std.bytes.Bytes.with_capacity(1024)
+    out.push_str("{\"active_scope\":${mud_core.json_escape(m.active.scope.as_str())}")
+    out.push_str(",\"active_id\":${mud_core.json_escape(m.active.id)}")
+    out.push_str(",\"active_name\":${mud_core.json_escape(m.active.name)}")
+    out.push_str(",\"active_category\":${mud_core.json_escape(m.active.category)}")
+    out.push_str(",\"dirty\":${if dirty { "true" } else { "false" }}")
+    out.push_str(",\"can_save_in_place\":${if is_user { "true" } else { "false" }}")
+    out.push_str(",\"can_rename_delete\":${if is_user { "true" } else { "false" }}")
+    out.push_str(",\"factory\":[")
+    for i in 0..m.factory.len() {
+        if i > 0u64 { out.push_str(",") }
+        let rec = m.factory[i]
+        out.push_str("{\"id\":${mud_core.json_escape(rec.id)},\"name\":${mud_core.json_escape(rec.name)},\"category\":${mud_core.json_escape(rec.category)}}")
+    }
+    out.push_str("],\"user\":[")
+    for i in 0..m.user.len() {
+        if i > 0u64 { out.push_str(",") }
+        let rec = m.user[i]
+        out.push_str("{\"id\":${mud_core.json_escape(rec.id)},\"name\":${mud_core.json_escape(rec.name)},\"category\":${mud_core.json_escape(rec.category)}}")
+    }
+    out.push_str("]}")
+    std.bytes.Bytes.into_str(move out) ?? "{}"
+}
+
+pub fn split_category_and_name(raw: str) -> (str, str) {
+    let trimmed = raw.trim()
+    let last_slash: i64 = -1i64
+    let b: [u8] = trimmed
+    for i in 0..b.len() {
+        if b[i] == '/' || b[i] == '\\' { last_slash = i.to_i64() }
+    }
+    if last_slash >= 0i64 {
+        let s = last_slash.to_u64()
+        let cat_v: view str = trimmed[0..s]
+        let name_v: view str = trimmed[(s + 1u64)..b.len()]
+        return (cat_v.to_owned().trim(), name_v.to_owned().trim())
+    }
+    ("", trimmed)
+}

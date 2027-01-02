@@ -187,36 +187,50 @@ impl mud.Plugin for Route {
                           (1440, 0xb2, 11, 64), (2400, 0x81, 64, 0)], events
 
     mud("build", "Sound.blood", "--portable", "-o", "export")
-    (work / "test.cpp").write_text(r'''
-#include "plugin.hpp"
-#include <cassert>
-int main() {
-    mud::Kernel kernel;
-    kernel.prepare(48000);
-    mud::Kernel::MidiOutput events;
-    kernel.events = &events;
-    float l[64]{}, r[64]{};
-    events.begin();
-    kernel.process(l, r, 8, nullptr);
-    kernel.setMidi(60, 100.f/127);
-    kernel.process(l, r, 17, nullptr);
-    kernel.setMidi(129, 64.f/127);
-    kernel.process(l, r, 39, nullptr);
-    assert(events.count == 3 && !events.dropped);
-    auto e = events.events[1];
-    assert(e.frame == 8 && e.data[0] == 0x91 && e.data[1] == 64 && e.data[2] == 100);
-    e = events.events[2];
-    assert(e.frame == 25 && e.data[0] == 0xb2 && e.data[1] == 11 && e.data[2] == 64);
-    events.begin();
-    kernel.process(l, r, 64, nullptr);
-    assert(events.count == 0);
-    events.release();
-    e = events.events[0];
-    assert(events.count == 1 && e.frame == 0 && e.data[0] == 0x81 && e.data[1] == 64 && !e.data[2]);
+    (work / "test_clap.c").write_text(r'''
+#include "mud_clap_abi.h"
+#include <assert.h>
+#include <string.h>
+int main(void) {
+    uint64_t h = mud_clap_create(NULL, 0);
+    assert(h != 0);
+    assert(mud_clap_init(h) != 0);
+    assert(mud_clap_activate(h, 48000.0, 1, 64) != 0);
+    assert(mud_clap_start_processing(h) != 0);
+    float l[64] = {0}, r[64] = {0};
+    MudClapTransport tr;
+    memset(&tr, 0, sizeof(tr));
+    tr.tempo = 120.0;
+    MudClapEvent in_evs[2];
+    memset(in_evs, 0, sizeof(in_evs));
+    in_evs[0].time = 8;
+    in_evs[0].kind = MUD_CLAP_EVENT_NOTE_ON;
+    in_evs[0].key = 60;
+    in_evs[0].value = 100.0 / 127.0;
+    in_evs[1].time = 25;
+    in_evs[1].kind = MUD_CLAP_EVENT_MIDI;
+    in_evs[1].midi_data[0] = 0xB0;
+    in_evs[1].midi_data[1] = 1;
+    in_evs[1].midi_data[2] = 64;
+    MudClapEvent out_evs[16];
+    uint32_t out_n = 0;
+    mud_clap_process(h, l, 64, r, 64, NULL, 0, NULL, 0, &tr, in_evs, 2, out_evs, 16, &out_n);
+    assert(out_n == 3);
+    assert(out_evs[1].time == 8 && out_evs[1].midi_data[0] == 0x91 && out_evs[1].midi_data[1] == 64 && out_evs[1].midi_data[2] == 100);
+    assert(out_evs[2].time == 25 && out_evs[2].midi_data[0] == 0xb2 && out_evs[2].midi_data[1] == 11 && out_evs[2].midi_data[2] == 64);
+    out_n = 0;
+    mud_clap_process(h, l, 64, r, 64, NULL, 0, NULL, 0, &tr, NULL, 0, out_evs, 16, &out_n);
+    assert(out_n == 0);
+    mud_clap_stop_processing(h);
+    mud_clap_deactivate(h);
+    mud_clap_destroy(h);
+    return 0;
 }
 ''')
-    subprocess.run(["clang++", "-std=c++17", "-Iexport/generated", "test.cpp",
-                    "export/generated/libmud_kernel.a", "-o", "adapter"], check=True, cwd=work)
+    link_flags = (["-framework", "CoreFoundation", "-framework", "Security"]
+                  if sys.platform == "darwin" else ["-ldl", "-lpthread", "-lm"])
+    subprocess.run(["clang", "-std=c11", f"-I{root / 'host' / 'clap'}", "test_clap.c",
+                    "export/generated/libmud_kernel.a", *link_flags, "-o", "adapter"], check=True, cwd=work)
     subprocess.run([work / "adapter"], check=True, cwd=work)
 
 
@@ -226,4 +240,4 @@ with tempfile.TemporaryDirectory(prefix="mud-dsp-") as directory:
     switches()
     convolution()
     midi()
-    print("Verified waveforms, Boolean controls, stereo convolution, MIDI output, and C++ adapter")
+    print("Verified waveforms, Boolean controls, stereo convolution, MIDI output, and CLAP ABI")

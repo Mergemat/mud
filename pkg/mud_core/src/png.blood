@@ -1,0 +1,42 @@
+namespace mud_core
+
+// Native RGBA8 PNG encoder using std.compress.deflate.deflate_zlib_level + hardware IEEE CRC-32.
+
+fn png_push_chunk(mut out: std.bytes.Bytes, tag: [u8], body: [u8]) {
+    out.push_u32_be(body.len().to_u32())
+    out.push_bytes(tag)
+    out.push_bytes(body)
+    let crc = std.hash.crc32_from(std.hash.crc32_from(0u32, tag), body)
+    out.push_u32_be(crc)
+}
+
+pub fn encode_png_rgba(width: u32, height: u32, rgba: [u8]) -> Vec<u8> {
+    let w = width.to_u64()
+    let h = height.to_u64()
+    let row_bytes = w * 4
+    let raw = std.bytes.Bytes.with_capacity(h * (1 + row_bytes))
+    for y in 0..h {
+        raw.push_byte(0u8) // filter type 0 (None)
+        let off = y * row_bytes
+        raw.push_bytes(rgba[off..(off + row_bytes)])
+    }
+    let compressed = std.compress.deflate.deflate_zlib_level(raw.view_of(), 2u8)
+
+    let out = std.bytes.Bytes.with_capacity(compressed.len() + 64)
+    let sig: [u8; 8] = [137u8, 80u8, 78u8, 71u8, 13u8, 10u8, 26u8, 10u8]
+    out.push_bytes(sig)
+
+    let ihdr = std.bytes.Bytes.with_capacity(13)
+    ihdr.push_u32_be(width)
+    ihdr.push_u32_be(height)
+    ihdr.push_byte(8u8) // bit depth
+    ihdr.push_byte(6u8) // color type RGBA
+    ihdr.push_byte(0u8) // compression
+    ihdr.push_byte(0u8) // filter
+    ihdr.push_byte(0u8) // interlace
+    png_push_chunk(mut out, "IHDR", ihdr.view_of())
+    png_push_chunk(mut out, "IDAT", compressed)
+    let empty: [u8; 0] = []
+    png_push_chunk(mut out, "IEND", empty)
+    std.bytes.Bytes.into_vec(move out)
+}

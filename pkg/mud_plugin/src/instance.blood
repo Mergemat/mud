@@ -1001,3 +1001,210 @@ pub fn clap_abi_gui_attach<P: mud.Plugin + std.Storable>(handle: u64, cb: ClapGu
         inst.gui.attach(cb)
     }
 }
+
+pub fn clap_abi_params_json<P: mud.Plugin>(mut buf: [u8]) -> u64 {
+    write_str_buf(std.json.encode(mud.Plugin.spec<P>().params), mut buf)
+}
+
+pub fn clap_abi_param_get_plain<P: mud.Plugin + std.Storable>(
+    handle: u64,
+    param_idx: u32,
+    mut out_val: f64,
+) -> u32 {
+    if handle == 0u64 { return 0u32 }
+    let idx = param_idx.to_u64()
+    let inst = std.hot.box_take<ClapPluginInstance<P>>(handle)
+    let ok = idx < inst.param_count
+    if ok { out_val = inst.param_values[idx] }
+    std.hot.box_put<ClapPluginInstance<P>>(handle, move inst)
+    if ok { 1u32 } else { 0u32 }
+}
+
+pub fn clap_abi_param_set_plain<P: mud.Plugin + std.Storable>(
+    handle: u64,
+    param_idx: u32,
+    val: f64,
+    mut out_clap_val: f64,
+) -> u32 {
+    if handle == 0u64 { return 0u32 }
+    let idx = param_idx.to_u64()
+    let inst = std.hot.box_take<ClapPluginInstance<P>>(handle)
+    let ok = idx < inst.param_count
+    if ok {
+        let p = inst.spec.params[idx]
+        let clamped = if std.f64.is_finite(val) {
+            std.f64.clamp(val, p.min_val.to_f64(), p.max_val.to_f64())
+        } else { p.default_val.to_f64() }
+        let clap_v = dsp_to_clap_value(p, clamped.to_f32())
+        let dsp_v = clap_to_dsp_value(p, clap_v).to_f64()
+        inst.param_values[idx] = dsp_v
+        out_clap_val = clap_v
+    }
+    std.hot.box_put<ClapPluginInstance<P>>(handle, move inst)
+    if ok { 1u32 } else { 0u32 }
+}
+
+pub fn clap_abi_preset_catalog_json<P: mud.Plugin + std.Storable>(
+    handle: u64,
+    mut buf: [u8],
+) -> u64 {
+    if handle == 0u64 { return 0u64 }
+    let inst = std.hot.box_take<ClapPluginInstance<P>>(handle)
+    let vals = inst.current_values_vec()
+    let json = inst.presets.catalog_json(vals)
+    std.hot.box_put<ClapPluginInstance<P>>(handle, move inst)
+    write_str_buf(json, mut buf)
+}
+
+/// Execute a PresetChromeBar action against the pure-Blood PresetManager.
+/// Returns bitmask: bit 0 (1) = parameter values changed, bit 1 (2) = out_buf populated.
+pub fn clap_abi_preset_action<P: mud.Plugin + std.Storable>(
+    handle: u64,
+    action: [u8],
+    arg: [u8],
+    mut out_buf: [u8],
+    mut out_len: u64,
+) -> i32 needs { std.sys.Fs } {
+    out_len = 0u64
+    if handle == 0u64 { return 0i32 }
+    let act = std.text.from_utf8_lossy(action).trim()
+    let arg_s = std.text.from_utf8_lossy(arg)
+    let inst = std.hot.box_take<ClapPluginInstance<P>>(handle)
+    let flags = 0i32
+    let extra = ""
+
+    if act == "prev" {
+        let vals = inst.presets.prev()
+        inst.apply_values_vec(vals)
+        flags = flags | 1i32
+    } else if act == "next" {
+        let vals = inst.presets.next()
+        inst.apply_values_vec(vals)
+        flags = flags | 1i32
+    } else if act == "init" {
+        let vals = inst.presets.load_init()
+        inst.apply_values_vec(vals)
+        flags = flags | 1i32
+    } else if act == "load" {
+        if inst.presets.load_by_id(arg_s) is .Some(vals) {
+            inst.apply_values_vec(vals)
+            flags = flags | 1i32
+        }
+    } else if act == "save" {
+        let cur = inst.current_values_vec()
+        let _ = inst.presets.save(cur)
+    } else if act == "save_as" {
+        let cur = inst.current_values_vec()
+        let (cat, name) = split_category_and_name(arg_s)
+        let _ = inst.presets.save_as(name, cat, "", "", cur, true)
+    } else if act == "rename" {
+        let cur = inst.current_values_vec()
+        let (cat, name) = split_category_and_name(arg_s)
+        let use_cat = if cat.is_empty() { inst.presets.active.category.clone() } else { cat }
+        let _ = inst.presets.rename_active(name, use_cat, cur, true)
+    } else if act == "delete" {
+        let _ = inst.presets.delete_active()
+    } else if act == "rescan" {
+        inst.presets.rescan()
+    } else if act == "copy" {
+        let cur = inst.current_values_vec()
+        extra = inst.presets.copy_json(cur)
+        flags = flags | 2i32
+    } else if act == "paste" {
+        if inst.presets.paste_json(arg_s) is .Some(vals) {
+            inst.apply_values_vec(vals)
+            flags = flags | 1i32
+        }
+    } else if act == "reveal" {
+        if !inst.presets.user_dir.is_empty() {
+            let _ = try { std.sys.Fs.make_dir_all(inst.presets.user_dir)?; true } catch { _ => false }
+            extra = inst.presets.user_dir.clone()
+            flags = flags | 2i32
+        }
+    }
+
+    std.hot.box_put<ClapPluginInstance<P>>(handle, move inst)
+    if (flags & 2i32) != 0i32 {
+        out_len = write_str_buf(extra, mut out_buf)
+    }
+    flags
+}
+
+fn lin_to_db(x: f32) -> f32 {
+    if !std.f32.is_finite(x) || x <= 1.0e-7f32 { return -144.0f32 }
+    let db = 20.0 * std.f64.log10(x.to_f64())
+    std.f64.clamp(db, -144.0, 24.0).to_f32()
+}
+
+pub fn clap_abi_analysis_pop<P: mud.Plugin + std.Storable>(
+    handle: u64,
+    mut out_snap: ClapAnalysisOut,
+) -> u32 {
+    if handle == 0u64 { return 0u32 }
+    let inst = std.hot.box_take<ClapPluginInstance<P>>(handle)
+    let popped = inst.analysis.pop_latest()
+    std.hot.box_put<ClapPluginInstance<P>>(handle, move inst)
+    let .Some(s) = popped else { return 0u32 }
+
+    let in_rms_lin = std.f64.sqrt(0.5 * (s.in_rms_l.to_f64() * s.in_rms_l.to_f64() + s.in_rms_r.to_f64() * s.in_rms_r.to_f64())).to_f32()
+    let in_pk_lin = if s.in_peak_l > s.in_peak_r { s.in_peak_l } else { s.in_peak_r }
+    let out_rms_lin = std.f64.sqrt(0.5 * (s.out_rms_l.to_f64() * s.out_rms_l.to_f64() + s.out_rms_r.to_f64() * s.out_rms_r.to_f64())).to_f32()
+    let out_pk_lin = if s.out_peak_l > s.out_peak_r { s.out_peak_l } else { s.out_peak_r }
+
+    // Stereo correlation & mono loss from output waveform snapshot
+    let dot = 0.0
+    let e_l = 0.0
+    let e_r = 0.0
+    let mono_e = 0.0
+    let wc = if s.wave_count.to_u64() <= ANALYSIS_WAVE_LEN { s.wave_count.to_u64() } else { ANALYSIS_WAVE_LEN }
+    for i in 0..wc {
+        let wl = s.wave_l[i].to_f64()
+        let wr = s.wave_r[i].to_f64()
+        dot += wl * wr
+        e_l += wl * wl
+        e_r += wr * wr
+        let m = 0.5 * (wl + wr)
+        mono_e += m * m
+    }
+    let has_corr = e_l > 1.0e-12 && e_r > 1.0e-12
+    let corr = if has_corr { std.f64.clamp(dot / std.f64.sqrt(e_l * e_r), -1.0, 1.0).to_f32() } else { 0.0f32 }
+    let avg_e = 0.5 * (e_l + e_r)
+    let mono_null = avg_e > 1.0e-12 && mono_e < 1.0e-14
+    let mono_loss = if avg_e > 1.0e-12 && !mono_null {
+        std.f64.clamp(10.0 * std.f64.log10(avg_e / mono_e), 0.0, 144.0).to_f32()
+    } else { 0.0f32 }
+
+    let res = ClapAnalysisOut {
+        live: 1i32,
+        has_in_corr: 0i32,
+        in_mono_null: 0i32,
+        has_out_corr: if has_corr { 1i32 } else { 0i32 },
+        out_mono_null: if mono_null { 1i32 } else { 0i32 },
+        tap_count: s.obs_count,
+        wave_count: s.wave_count,
+        sample_rate: s.sample_rate.to_f64(),
+        in_rms: lin_to_db(in_rms_lin),
+        in_rms_l: lin_to_db(s.in_rms_l),
+        in_rms_r: lin_to_db(s.in_rms_r),
+        in_peak: lin_to_db(in_pk_lin),
+        in_peak_l: lin_to_db(s.in_peak_l),
+        in_peak_r: lin_to_db(s.in_peak_r),
+        in_corr: 0.0f32,
+        in_mono_loss: 0.0f32,
+        in_peak_hz: 0.0f32,
+        out_rms: lin_to_db(out_rms_lin),
+        out_rms_l: lin_to_db(s.out_rms_l),
+        out_rms_r: lin_to_db(s.out_rms_r),
+        out_peak: lin_to_db(out_pk_lin),
+        out_peak_l: lin_to_db(s.out_peak_l),
+        out_peak_r: lin_to_db(s.out_peak_r),
+        out_corr: corr,
+        out_mono_loss: mono_loss,
+        out_peak_hz: 0.0f32,
+        taps: s.observations,
+        wave_l: s.wave_l,
+        wave_r: s.wave_r,
+    }
+    out_snap = res
+    1u32
+}

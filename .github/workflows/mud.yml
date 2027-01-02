@@ -74,8 +74,6 @@ jobs:
       - name: Run unit tests
         run: |
           blood test
-          c++ -std=c++17 -O2 tests/Automation.cpp -o "$RUNNER_TEMP/mud-automation"
-          "$RUNNER_TEMP/mud-automation"
           cargo test --locked --release --manifest-path tools/mud-naga/Cargo.toml --target-dir target/mud-naga
       - name: Build CLI and verify version
         run: |

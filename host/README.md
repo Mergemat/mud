@@ -1,60 +1,22 @@
-# Native host
+# Native CLAP-first host (`host/clap` + `host/ui`)
 
-The CLI and portable exports use the same JUCE project. See [native builds](../docs/PORTABLE.md) for prerequisites and commands.
+The CLI and portable exports share the MIT CLAP-first host in `host/clap/` and the 3-OS embedded child-view shims in `host/ui/`. See [native builds](../docs/PORTABLE.md) for prerequisites and commands.
 
-`metadata.json` supplies the plugin identity, MIDI settings and DSP library. The generated `plugin.hpp` binds the Blood ABI. All plugins embed `editor.json` and `presets.json` through JUCE binary data (`MUDScene` and `MUDPresets`). Their native editor uses Metal on macOS or Vulkan 1.1 on Windows and Linux. Vulkan builds require development headers and a loader. See the [shader compiler](../docs/SHADERS.md) for the layer interface.
+## Architecture
 
-The common CMake target owns the VST3 and standalone wrappers. Platform files in `platform/` handle the remaining differences.
+- **`pkg/mud_plugin` (pure Blood):** Implements the CLAP v1.2 plugin instance lifecycle, audio/note ports, sample-accurate event handling with chunked linear/log parameter ramps, dynamic latency tracking with latency-matched dry bypass, UTF-8 JSON `mud.state` v1 serialization, `.mudpreset` v1 `PresetManager`, and lock-free SPSC audio analysis ring (`AnalysisRing`).
+- **`pkg/mud_ui` (pure Blood):** Renders all 13 `mud.View` node types (`Box`, `Ellipse`, `Path`, `Text`, `Value`, `Readout`, `Spectrum`, `Knob`, `Slider`, `Select`, `Toggle`, `XYPad`, `Shader`) plus the automatic 36 px top `PresetChromeBar` into premultiplied RGBA8 HiDPI framebuffers with static background caching, inline text editing, hierarchical popup menus, and atomic undo/redo.
+- **`host/clap/`:** Thin C11 CLAP entry shim (`mud_clap_shim.c`), `CLAP_EXT_GUI` bridge (`mud_gui_bridge.c`), binary asset embedding (`embed_data.cmake`), `clap-wrapper` build rules (`CMakeLists.txt`) producing `.clap`, `.vst3`, `.component` (AUv2 on macOS), and Standalone apps, plus `mud-clap-probe` (`probe.c`).
+- **`host/ui/`:** Minimal native child-view shims (`macos_view.mm` using dynamically allocated per-plugin `NSView` classes via `objc_allocateClassPair` + offscreen Metal WGSL shader runner, `win32_view.c` using per-plugin `WNDCLASSEXW` child `HWND`, and `x11_view.c` using X11 child windows with CLAP timer/fd support).
 
-- Windows loads the native DSP from the module directory when creating a processor. Copy it into the bundle before JUCE scans the VST3 for its manifest.
-- Linux hides the linked archive’s symbols to isolate plugins in the same DAW.
-- macOS adds AUv2 and restricts exported symbols to the format entry points. Sharing JUCE symbols between plugins can mix their private state.
+## Platform notes
 
-## Live analysis
+- **macOS:** Builds `.clap`, `.vst3`, `.component` (AUv2), and `.app` (Standalone). Each plugin allocates a collision-free Objective-C `NSView` subclass at runtime keyed by plugin ID so multiple MUD plugins coexist safely in Logic Pro and other AU/CLAP hosts.
+- **Windows:** Builds `.clap`, `.vst3`, and Standalone `.exe` alongside the Blood `cdylib` DLL (`mud_<Name>_<Code>.dll`), permanently pinned via `GET_MODULE_HANDLE_EX_FLAG_PIN` so host `FreeLibrary` calls never unload process-level Blood runtime state.
+- **Linux:** Builds `.clap`, `.vst3`, and Standalone executable with X11 embedded views and `CLAP_EXT_TIMER_SUPPORT` ticks.
 
-The audio thread publishes paired dry and processed samples into a bounded
-queue. A native worker tracks meters, signal history and the display FFT.
-The editor refreshes from the display clock and drops visual frames when busy.
-Shader commands and image uploads run outside the audio callback.
+## Host latency, bypass, and state
 
-## Host latency and bypass
-
-The processor tells JUCE the generated kernel's latency in samples.
-Each spectral stage reserves half its largest scaled window.
-A 4096-point stage adds 2048 frames at 48 kHz and 4096 at 96 kHz.
-Scheduling fits within that delay. The processor reports the total again
-when the host changes rate, including compensation for parallel paths.
-The editor aligns its input history using this same delay.
-
-During preparation a delayed effect reserves a stereo dry delay and scratch storage.
-The dry delay advances on every block. During bypass the processor outputs
-delayed input and keeps the wet processor running on scratch data.
-This costs DSP time during bypass and permits sample-aligned switching.
-A zero-latency effect passes dry audio through during bypass.
-
-An explicit processor reset clears both the wet state and dry delay. The first
-`latency_samples` bypass frames after reset contain zeros.
-
-The pinned JUCE AUv2 wrapper calls `Reset` synchronously when an initialized
-unit enters bypass. For a delayed AUv2 effect, the adapter supplies a private
-`getBypassParameter()` for the wrapper's bypass property. Its atomic flag
-identifies that one implicit reset so the delay stays primed. The adapter
-clears the flag during initialization and state recall. An explicit
-`AudioUnitReset` still clears the pipeline even while bypassed. The property
-is serialized in the AU's state and leaves user parameter IDs and count
-unchanged. VST3 uses JUCE's regular `processBlockBypassed` path.
-
-When updating JUCE, verify the reset sequence on a freshly built Audio Unit
-with nonzero latency. Check bypass transitions, state recall and explicit resets.
-
-## Boundaries
-
-- Parameters use their declared IDs, a linear host range and physical values in
-  state. The editor can choose any mapping from a gesture to a physical value.
-  DAW session state is serialized as versioned UTF-8 JSON (`mud.state` v1)
-  storing live parameter values by stable ID, session data, and informational
-  preset provenance/baseline independently of on-disk `.mudpreset` files. Delay
-  memory and temporary UI state are intentionally omitted.
-- At the start of each block the processor copies the atomic parameters into a
-  fixed array. Sample smoothing runs inside the generated kernel. Mono and
-  stereo layouts require matching input and output channel counts.
+- Parameters use stable IDs, physical values in DSP/UI space, and CLAP enum indices for choice parameters.
+- DAW session state is serialized as versioned UTF-8 JSON (`mud.state` v1) storing live parameter values by stable ID, bypass state, session data, and preset provenance/baseline independently of on-disk `.mudpreset` files.
+- Latency-matched dry bypass keeps the wet DSP warm during bypass and applies an equal-delay dry path with click-free crossfades; explicit `reset()` clears both wet and dry delay state.

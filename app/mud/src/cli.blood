@@ -582,7 +582,7 @@ pub enum MudCmd {
         @cli.Command(long: "portable", conflicts: "validate", help: "Export the native DSP library and C++ adapter only")
         portable: bool,
     },
-    /// Check local compiler, CMake, Ninja, Clang & JUCE toolchain
+    /// Check local compiler, CMake, Ninja, Clang & CLAP SDK toolchain
     Doctor {},
     /// Offline reference by topic (run mud guide list)
     Guide {

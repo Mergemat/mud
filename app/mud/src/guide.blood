@@ -74,7 +74,7 @@ const GUIDE_OVERVIEW: str = r#"MUD — Blood-Native Audio Plugin Toolkit
 
 Write your DSP and optional native UI in Blood against the bundled `mud` library.
 MUD compiles your plugin to native code, verifies real-time invariants, runs audio
-tests and plots, and builds VST3 / AU / Standalone plugins via JUCE.
+tests and plots, and builds CLAP / VST3 / AU / Standalone plugins via MIT clap + clap-wrapper.
 
 Workflow:
   mud new Echo                # creates mud.toml, src/plugin.blood, plugin.test.json
@@ -214,7 +214,7 @@ each parameter's `smooth_ms` (default 10ms, 0ms for toggles & choices)."#
 const GUIDE_UI: str = r##"Native UI (`mud.View`) and WGSL Shaders
 
 If you omit `pub fn view()`, MUD generates a clean stock control panel automatically.
-To author a custom native JUCE UI, add `pub fn view() -> mud.View` in your plugin:
+To author a custom native UI, add `pub fn view() -> mud.View` in your plugin:
 
   pub fn view() -> mud.View {
       let v = mud.View.new(640, 320, mud.ViewOpts { background: "#0d1117" })

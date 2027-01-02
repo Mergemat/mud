@@ -321,6 +321,57 @@ int main(int argc, char** argv) {
     printf("  state JSON: %zu bytes (mud.state v1 round-trip OK)\n", mb.len);
     free(mb.data);
 
+    // Probe CLAP_EXT_GUI (API support, creation, size, resize, destruction).
+    const clap_plugin_gui_t* gui = (const clap_plugin_gui_t*)plug->get_extension(plug, CLAP_EXT_GUI);
+    if (!gui) {
+        fprintf(stderr, "FAIL: missing CLAP_EXT_GUI extension\n");
+        plug->stop_processing(plug); plug->deactivate(plug); plug->destroy(plug);
+        entry->deinit(); close_mod(mod); return 1;
+    }
+#if defined(__APPLE__)
+    const char* expected_api = CLAP_WINDOW_API_COCOA;
+#elif defined(_WIN32)
+    const char* expected_api = CLAP_WINDOW_API_WIN32;
+#else
+    const char* expected_api = CLAP_WINDOW_API_X11;
+#endif
+    if (!gui->is_api_supported(plug, expected_api, false)) {
+        fprintf(stderr, "FAIL: CLAP_EXT_GUI does not support %s\n", expected_api);
+        plug->stop_processing(plug); plug->deactivate(plug); plug->destroy(plug);
+        entry->deinit(); close_mod(mod); return 1;
+    }
+    const char* pref_api = NULL;
+    bool pref_floating = true;
+    if (!gui->get_preferred_api(plug, &pref_api, &pref_floating) || !pref_api || pref_floating) {
+        fprintf(stderr, "FAIL: CLAP_EXT_GUI get_preferred_api failed\n");
+        plug->stop_processing(plug); plug->deactivate(plug); plug->destroy(plug);
+        entry->deinit(); close_mod(mod); return 1;
+    }
+    if (!gui->create(plug, expected_api, false)) {
+        fprintf(stderr, "FAIL: CLAP_EXT_GUI create failed\n");
+        plug->stop_processing(plug); plug->deactivate(plug); plug->destroy(plug);
+        entry->deinit(); close_mod(mod); return 1;
+    }
+    uint32_t gw = 0, gh = 0;
+    if (!gui->get_size(plug, &gw, &gh) || gw < 160 || gh < 120) {
+        fprintf(stderr, "FAIL: CLAP_EXT_GUI invalid size (%ux%u)\n", gw, gh);
+        gui->destroy(plug); plug->stop_processing(plug); plug->deactivate(plug); plug->destroy(plug);
+        entry->deinit(); close_mod(mod); return 1;
+    }
+    if (!gui->can_resize(plug) || !gui->set_size(plug, gw + 40, gh + 20)) {
+        fprintf(stderr, "FAIL: CLAP_EXT_GUI resize failed\n");
+        gui->destroy(plug); plug->stop_processing(plug); plug->deactivate(plug); plug->destroy(plug);
+        entry->deinit(); close_mod(mod); return 1;
+    }
+    uint32_t gw2 = 0, gh2 = 0;
+    if (!gui->get_size(plug, &gw2, &gh2) || gw2 != gw + 40 || gh2 != gh + 20) {
+        fprintf(stderr, "FAIL: CLAP_EXT_GUI resized size mismatch (%ux%u)\n", gw2, gh2);
+        gui->destroy(plug); plug->stop_processing(plug); plug->deactivate(plug); plug->destroy(plug);
+        entry->deinit(); close_mod(mod); return 1;
+    }
+    gui->destroy(plug);
+    printf("  GUI (%s): %ux%u -> resized %ux%u (CLAP_EXT_GUI OK)\n", pref_api, gw, gh, gw2, gh2);
+
     plug->stop_processing(plug);
     plug->deactivate(plug);
     plug->destroy(plug);

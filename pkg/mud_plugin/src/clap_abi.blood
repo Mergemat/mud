@@ -117,6 +117,39 @@ pub struct ClapTransport {
     pub song_pos_beats: f64 = 0.0
 }
 
+@repr(C) @derive(Copy)
+pub struct ClapAnalysisOut {
+    pub live: i32 = 0i32
+    pub has_in_corr: i32 = 0i32
+    pub in_mono_null: i32 = 0i32
+    pub has_out_corr: i32 = 0i32
+    pub out_mono_null: i32 = 0i32
+    pub tap_count: u32 = 0u32
+    pub wave_count: u32 = 0u32
+    pub sample_rate: f64 = 48000.0
+    pub in_rms: f32 = -144.0f32
+    pub in_rms_l: f32 = -144.0f32
+    pub in_rms_r: f32 = -144.0f32
+    pub in_peak: f32 = -144.0f32
+    pub in_peak_l: f32 = -144.0f32
+    pub in_peak_r: f32 = -144.0f32
+    pub in_corr: f32 = 0.0f32
+    pub in_mono_loss: f32 = 0.0f32
+    pub in_peak_hz: f32 = 0.0f32
+    pub out_rms: f32 = -144.0f32
+    pub out_rms_l: f32 = -144.0f32
+    pub out_rms_r: f32 = -144.0f32
+    pub out_peak: f32 = -144.0f32
+    pub out_peak_l: f32 = -144.0f32
+    pub out_peak_r: f32 = -144.0f32
+    pub out_corr: f32 = 0.0f32
+    pub out_mono_loss: f32 = 0.0f32
+    pub out_peak_hz: f32 = 0.0f32
+    pub taps: [f32; 64] = [0.0f32; 64]
+    pub wave_l: [f32; 128] = [0.0f32; 128]
+    pub wave_r: [f32; 128] = [0.0f32; 128]
+}
+
 /// Clean `clap_plugin_gui` C callback vtable so Track 2's Blood RGBA UI and
 /// 3-OS window shims attach without modifying the CLAP audio core.
 /// When `attached == 0`, the runtime operates in headless mode cleanly.

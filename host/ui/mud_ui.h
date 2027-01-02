@@ -186,6 +186,19 @@ void mud_ui_set_shader_frame(
 void mud_ui_notify_params_changed(uint64_t handle);
 void mud_ui_notify_presets_changed(uint64_t handle);
 
+/* Query parsed Shader nodes (e.g. for offscreen Metal WGSL rendering on macOS).
+ * Writes shader source bytes into out_src (up to out_src_len) and returns full byte length. */
+uint32_t mud_ui_shader_count(uint64_t handle);
+uint64_t mud_ui_shader_info(
+    uint64_t  handle,
+    uint32_t  shader_index,
+    uint32_t* out_width,
+    uint32_t* out_height,
+    uint32_t* out_fps,
+    uint8_t*  out_src,
+    size_t    out_src_len
+);
+
 #ifdef __cplusplus
 }
 #endif

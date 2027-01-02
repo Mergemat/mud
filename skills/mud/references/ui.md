@@ -1,6 +1,6 @@
 # Native UI (`mud.View`) and WGSL Shaders
 
-Add an optional `pub fn view() -> mud.View` function in your plugin to build a custom native JUCE editor. If omitted, MUD automatically generates clean stock controls for all parameters.
+Add an optional `pub fn view() -> mud.View` function in your plugin to build a custom native editor rendered by `pkg/mud_ui`. If omitted, MUD automatically generates clean stock controls for all parameters.
 
 ## Builder API
 

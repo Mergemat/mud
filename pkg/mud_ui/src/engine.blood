@@ -1511,5 +1511,5 @@ pub fn UiEngine.render_frame(mut e: UiEngine) -> Framebuffer {
 /// Render current UI state straight into a PNG byte buffer (RGBA8).
 pub fn UiEngine.render_png(mut e: UiEngine) -> Vec<u8> {
     let fb = e.render_frame()
-    mud_plots.encode_png_rgba(fb.width.to_u32(), fb.height.to_u32(), fb.pixels)
+    mud_core.encode_png_rgba(fb.width.to_u32(), fb.height.to_u32(), fb.pixels)
 }

@@ -100,16 +100,32 @@ elseif(MUD_KIND STREQUAL "generator")
     set(MUD_AU_TYPE "augn")
 endif()
 
-add_library(MUDProduct_impl STATIC
+set(MUD_UI_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../ui")
+set(MUD_IMPL_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/mud_clap_shim.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/mud_gui_bridge.c"
     "${embedded_c}"
 )
+if(APPLE)
+    list(APPEND MUD_IMPL_SOURCES
+        "${CMAKE_CURRENT_SOURCE_DIR}/mud_gui_os_macos.mm"
+        "${MUD_UI_DIR}/macos_view.mm"
+    )
+elseif(WIN32)
+    list(APPEND MUD_IMPL_SOURCES "${MUD_UI_DIR}/win32_view.c")
+else()
+    list(APPEND MUD_IMPL_SOURCES "${MUD_UI_DIR}/x11_view.c")
+endif()
+
+add_library(MUDProduct_impl STATIC ${MUD_IMPL_SOURCES})
 set_target_properties(MUDProduct_impl PROPERTIES
     C_STANDARD 11
+    CXX_STANDARD 17
     POSITION_INDEPENDENT_CODE ON
 )
 target_include_directories(MUDProduct_impl PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${MUD_UI_DIR}"
 )
 target_compile_definitions(MUDProduct_impl PRIVATE
     MUD_PLUGIN_ID="${MUD_CLAP_ID}"
@@ -121,14 +137,28 @@ target_compile_definitions(MUDProduct_impl PRIVATE
 target_link_libraries(MUDProduct_impl PUBLIC clap clap-wrapper-extensions)
 
 if(WIN32)
-    target_compile_definitions(MUDProduct_impl PRIVATE MUD_KERNEL_DLL="${MUD_KERNEL}")
+    target_compile_definitions(MUDProduct_impl PRIVATE
+        MUD_KERNEL_DLL="${MUD_KERNEL}"
+        MUD_PLATFORM_VIEW_NO_DIRECT_UI_LINK=1
+    )
+    target_link_libraries(MUDProduct_impl PUBLIC user32 gdi32 shell32)
 else()
     target_link_libraries(MUDProduct_impl PUBLIC "${kernel}")
     if(APPLE)
-        # Blood stdlib on macOS uses Security/CoreFoundation for TLS/OS queries.
-        target_link_libraries(MUDProduct_impl PUBLIC "-framework CoreFoundation" "-framework Security")
+        # Zero JUCE / WebKit / DiscRecording: only minimal Cocoa/Metal/CoreGraphics + Blood Security/CF.
+        target_link_libraries(MUDProduct_impl PUBLIC
+            "-framework AppKit"
+            "-framework CoreGraphics"
+            "-framework QuartzCore"
+            "-framework Metal"
+            "-framework Foundation"
+            "-framework CoreFoundation"
+            "-framework Security"
+        )
     elseif(UNIX)
-        target_link_libraries(MUDProduct_impl PUBLIC dl pthread m)
+        find_package(X11 REQUIRED)
+        target_include_directories(MUDProduct_impl PRIVATE ${X11_INCLUDE_DIR})
+        target_link_libraries(MUDProduct_impl PUBLIC ${X11_LIBRARIES} dl pthread m)
     endif()
 endif()
 

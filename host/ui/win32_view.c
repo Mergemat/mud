@@ -27,6 +27,8 @@ struct MudPlatformView {
     uint32_t logical_h;
     double   scale;
     uint32_t target_fps;
+    void   (*on_before_tick)(void*);
+    void*    tick_ctx;
 
     char     class_name_utf8[96];
     wchar_t  class_name_w[96];
@@ -261,6 +263,8 @@ MudPlatformView* mud_platform_view_create(const MudPlatformViewConfig* cfg) {
     st->logical_h = cfg->initial_height ? cfg->initial_height : 336u;
     st->scale = cfg->initial_scale > 0.0 ? cfg->initial_scale : 1.0;
     st->target_fps = cfg->target_fps ? cfg->target_fps : 60u;
+    st->on_before_tick = cfg->on_before_tick;
+    st->tick_ctx = cfg->tick_ctx;
     st->hinst = GetModuleHandleW(NULL);
 
     char clean[41];
@@ -367,6 +371,7 @@ void mud_platform_view_hide(MudPlatformView* view) {
 
 void mud_platform_view_tick(MudPlatformView* view) {
     if (!view || !view->ui_handle || !view->api.tick_and_render) return;
+    if (view->on_before_tick) view->on_before_tick(view->tick_ctx);
     const uint32_t pw = (uint32_t)llround((double)view->logical_w * view->scale);
     const uint32_t ph = (uint32_t)llround((double)view->logical_h * view->scale);
     const uint32_t w = pw > 0 ? pw : 1u;

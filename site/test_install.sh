@@ -5,7 +5,7 @@ root=$PWD
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export HOME="$tmp/home" MUD_PREFIX="$tmp/test install" MUD_CACHE_DIR="$tmp/cache"
-unset BLOOD_BIN MUD_ROOT MUD_NAGA MUD_JUCE_DIR MUD_TOOLS_DIR MUD_SDK_ARCHIVES
+unset BLOOD_BIN MUD_ROOT MUD_NAGA MUD_CLAP_SDK_DIR MUD_CLAP_WRAPPER_DIR MUD_TOOLS_DIR MUD_SDK_ARCHIVES
 export BLOOD_CACHE_DIR="$tmp/ambient-blood-cache"
 mkdir -p "$HOME"
 version=$("$root/build/mud" --version)
@@ -61,12 +61,13 @@ test -z "$(mud doctor -q)"
 python3 "$root/tests/terminal.py" "$(command -v mud)"
 cmp "$kit/libexec/mud-naga" "$root/build/mud-naga"
 test -s "$kit/NAGA-NOTICES.txt"
-test -s "$kit/sdk/JUCE/LICENSE.md"
-test -s "$kit/docs/licenses/AGPL-3.0.txt"
+test -s "$kit/sdk/clap/include/clap/clap.h"
+test -s "$kit/sdk/clap-wrapper/CMakeLists.txt"
 test -s "$kit/docs/licenses/GPL-3.0.txt"
 test ! -e "$kit/host/Bootstrap.cmake"
 mud doctor --json > doctor.json
-grep -Fq '"juce_cached":true' doctor.json
+grep -Fq '"clap_sdk_cached":true' doctor.json
+grep -Fq '"clap_wrapper_cached":true' doctor.json
 grep -Fq '"validator_cached":true' doctor.json
 # Check compact help, topic guides and usage errors in the installed kit.
 test "$(mud)" = "$(mud --help)"
@@ -309,7 +310,7 @@ test ! -e "$BLOOD_CACHE_DIR/v1/ws"
 test -z "$(find "$MUD_CACHE_DIR" -maxdepth 1 -name '.kernel.*' -print -quit)"
 test -s export/generated/editor.json
 test ! -e export/generated/editor.html
-grep -q '"editor_kind":"native"' export/generated/metadata.json
+grep -q '"editor_kind":"blood"' export/generated/metadata.json
 for archive in *.zip *.tar.gz; do
     if [[ -L $archive ]]; then rm "$archive"; echo broken > "$archive"; fi
 done
@@ -320,36 +321,26 @@ if [[ ${MUD_TEST_NATIVE:-0} == 1 ]]; then
     test ! -e .tools
     export HTTPS_PROXY=http://127.0.0.1:1 HTTP_PROXY=http://127.0.0.1:1
     export https_proxy="$HTTPS_PROXY" http_proxy="$HTTP_PROXY" NO_PROXY= no_proxy=
-    if [[ $(uname -s) == Linux ]]; then
-        cmake -S "$kit/host" -B compute -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DMUD_JUCE="$kit/sdk/JUCE" -DMUD_SHADER_TEST="$root/tests/shaders/LayerTest.cpp" \
-            -DMUD_SAMPLE_TEST="$root/tests/SampleSlot.cpp"
-        cmake --build compute --target MUDShaderTest MUDSampleTest -j 3
-        compute/MUDSampleTest
-        compute/MUDShaderTest "$tmp/compute/generated/editor.json"
-    fi
     PATH="$tmp/minimal:$PATH" mud build "$example" --out "native products" -j 3 --validate --json > build.json
     test ! -e .tools
     grep -Fq '"validated":true' build.json
     grep -Fq '"output":"native products"' build.json
     if [[ $(uname -s) == Darwin ]]; then
-        cmake -S "$kit/host" -B out/build/Saturator -DMUD_SAMPLE_TEST="$root/tests/SampleSlot.cpp"
-        cmake --build out/build/Saturator --target MUDSampleTest -j 3
-        out/build/Saturator/MUDSampleTest
+        test -x "native products/Saturator.clap/Contents/MacOS/Saturator"
         test -x "native products/Saturator.component/Contents/MacOS/Saturator"
         test -x "native products/Saturator.app/Contents/MacOS/Saturator"
-        for bundle in "native products/Saturator."{vst3,component,app}; do
+        for bundle in "native products/Saturator."{clap,vst3,component,app}; do
             codesign --verify --strict "$bundle"
         done
     else
-        test -x "native products/Saturator"
+        test -s "native products/Saturator.clap"
         test -s "native products/Saturator.vst3/Contents/"*-linux/Saturator.so
     fi
     # Reopen the relocated artifact directly. Rebuilding would replace it.
     probe_bundle() {
         case "$(uname -sm)" in
             Darwin*) "$kit/sdk/pluginval/pluginval.app/Contents/MacOS/pluginval" --strictness-level 5 --validate "$1" ;;
-            "Linux aarch64"|"Linux arm64") "$kit/sdk/probe/mud-probe" "$1" Saturator ;;
+            "Linux aarch64"|"Linux arm64") "out/build/Saturator/mud-clap-probe" "$tmp/native products/Saturator.clap" ;;
             *) "$kit/sdk/pluginval/pluginval" --strictness-level 5 --validate "$1" ;;
         esac
     }

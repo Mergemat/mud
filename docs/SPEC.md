@@ -1,6 +1,6 @@
 # MUD Blood SDK & Plugin Specification
 
-MUD plugins are written directly in **Blood** against the bundled `mud` DSP & UI library (`lib/mud/` in kits, `pkg/mud/` in source checkouts). MUD compiles each plugin to zero-allocation native audio kernels (`cdylib` for offline rendering, verification, analysis, and benchmarking; `staticlib` or `cdylib` for JUCE VST3/AU/Standalone builds).
+MUD plugins are written directly in **Blood** against the bundled `mud` DSP & UI library (`lib/mud/` in kits, `pkg/mud/` in source checkouts). MUD compiles each plugin to zero-allocation native audio kernels (`cdylib` for offline rendering, verification, analysis, and benchmarking; `staticlib` or `cdylib` with `mud_plugin` + `mud_ui` for CLAP/VST3/AUv2/Standalone builds).
 
 ## 1. Project layout
 
@@ -85,9 +85,9 @@ impl mud.Plugin for Drive {
 
 ## 5. Native UI (`mud.View`) & WGSL shaders
 
-Define an optional `pub fn view() -> mud.View` to declare a custom native JUCE editor (`box`, `ellipse`, `path`, `text`, `value`, `readout`, `spectrum`, `knob`, `slider`, `select`, `toggle`, `xy_pad`, and `shader`). The native host automatically renders a top preset bar above every plugin view (both stock and custom). Any unbound parameter gets a stock control appended automatically. See [SHADERS.md](SHADERS.md) for WGSL GPU layers and compute passes.
+Define an optional `pub fn view() -> mud.View` to declare a custom native editor (`box`, `ellipse`, `path`, `text`, `value`, `readout`, `spectrum`, `knob`, `slider`, `select`, `toggle`, `xy_pad`, and `shader`) rendered by `pkg/mud_ui`. The native host automatically renders a top preset bar above every plugin view (both stock and custom). Any unbound parameter gets a stock control appended automatically. See [SHADERS.md](SHADERS.md) for WGSL GPU layers and compute passes.
 
 ## 6. Verification & native packaging
 
 - `mud test` enforces three built-in invariants (reset determinism, 31 vs 128 block-boundary invariance, and 44.1/48/96 kHz stress grid) plus any `.test.json` functional assertions.
-- `mud build` compiles the kernel and links it into JUCE (`host/MUDHost.cpp`) to produce VST3, Audio Unit (macOS), and Standalone apps. See [PORTABLE.md](PORTABLE.md).
+- `mud build` compiles the pure-Blood CLAP+UI runtime (`mud_plugin` + `mud_ui`) and links it with MIT `clap` + `clap-wrapper` (`host/clap/` + `host/ui/`) to produce CLAP, VST3, Audio Unit (macOS), and Standalone apps. See [PORTABLE.md](PORTABLE.md).

@@ -26,6 +26,8 @@ struct MudPlatformView {
     uint32_t logical_h = 336;
     double   scale = 1.0;
     uint32_t target_fps = 60;
+    void   (*on_before_tick)(void*) = nullptr;
+    void*    tick_ctx = nullptr;
 
     std::string class_name;
     NSView*     ns_view = nil;
@@ -319,6 +321,8 @@ MudPlatformView* mud_platform_view_create(const MudPlatformViewConfig* cfg) {
         st->logical_h = cfg->initial_height ? cfg->initial_height : 336u;
         st->scale = cfg->initial_scale > 0.0 ? cfg->initial_scale : 1.0;
         st->target_fps = cfg->target_fps ? cfg->target_fps : 60u;
+        st->on_before_tick = cfg->on_before_tick;
+        st->tick_ctx = cfg->tick_ctx;
         st->color_space = CGColorSpaceCreateDeviceRGB();
 
         Class cls = mud_register_unique_view_class(cfg->plugin_id, st->class_name);
@@ -439,6 +443,7 @@ void mud_platform_view_hide(MudPlatformView* view) {
 
 void mud_platform_view_tick(MudPlatformView* view) {
     if (!view || !view->ui_handle || !view->api.tick_and_render) return;
+    if (view->on_before_tick) view->on_before_tick(view->tick_ctx);
     const uint32_t pw = std::max(1u, static_cast<uint32_t>(std::lround(view->logical_w * view->scale)));
     const uint32_t ph = std::max(1u, static_cast<uint32_t>(std::lround(view->logical_h * view->scale)));
     const size_t need = static_cast<size_t>(pw) * static_cast<size_t>(ph) * 4u;

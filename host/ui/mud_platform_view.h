@@ -45,6 +45,9 @@ typedef struct MudPlatformViewConfig {
     uint32_t        target_fps;
     /* Optional API table; pass NULL to bind directly to mud_ui_* symbols. */
     const MudUiApi* api;
+    /* Optional hook invoked at the start of every render tick (e.g. Metal shaders). */
+    void (*on_before_tick)(void* tick_ctx);
+    void*           tick_ctx;
 } MudPlatformViewConfig;
 
 typedef struct MudPlatformView MudPlatformView;

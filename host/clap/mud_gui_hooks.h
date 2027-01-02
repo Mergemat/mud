@@ -1,5 +1,6 @@
 #pragma once
 
+#include "mud_clap_abi.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -8,17 +9,41 @@
 extern "C" {
 #endif
 
-// Clean `clap_plugin_gui` callback vtable for Track 2's Blood RGBA UI and
-// 3-OS window shims (macOS NSView / Windows HWND / Linux X11).
-// When no UI callbacks are registered (`attached == 0`), the CLAP host runs
-// cleanly in headless mode (`get_extension(CLAP_EXT_GUI)` returns NULL).
+// Host services passed by `mud_clap_shim.c` into the concrete `CLAP_EXT_GUI` bridge.
+// Every method is thread-safe (wait-free on the hot path or synchronized against
+// the CLAP audio thread).
+typedef struct mud_gui_host {
+    void*       host_ctx;
+    const char* plugin_id;
+    const char* plugin_name;
 
+    uint64_t (*get_params_json)(void* host_ctx, uint8_t* out_buf, size_t out_cap);
+    double   (*get_param_plain)(void* host_ctx, uint32_t param_index);
+    void     (*set_param_begin)(void* host_ctx, uint32_t param_index);
+    void     (*set_param_value)(void* host_ctx, uint32_t param_index, double plain_value);
+    void     (*set_param_end)(void* host_ctx, uint32_t param_index);
+    size_t   (*get_preset_catalog_json)(void* host_ctx, uint8_t* out_buf, size_t out_cap);
+    int32_t  (*preset_action)(
+        void*       host_ctx,
+        const char* action,
+        const char* arg,
+        uint8_t*    out_buf,
+        size_t      out_cap,
+        uint64_t*   out_len
+    );
+    int32_t  (*get_analysis_snapshot)(void* host_ctx, MudClapAnalysisOut* out_snap);
+    int32_t  (*request_resize)(void* host_ctx, uint32_t width, uint32_t height);
+    void*    (*resolve_blood_symbol)(const char* sym_name);
+} mud_gui_host_t;
+
+// Concrete `clap_plugin_gui` callback vtable connecting `host/clap` to
+// `pkg/mud_ui` + `host/ui/` 3-OS embedded child-view shims.
 typedef struct mud_gui_callbacks {
     uint32_t attached;
     uint32_t default_width;
     uint32_t default_height;
     uint32_t resizable;
-    void* user_data;
+    void*    user_data;
 
     bool (*is_api_supported)(void* user_data, const char* api, bool is_floating);
     bool (*get_size)(void* user_data, uint32_t* width, uint32_t* height);
@@ -30,18 +55,24 @@ typedef struct mud_gui_callbacks {
     bool (*hide)(void* user_data);
     void (*destroy)(void* user_data);
     void (*on_timer)(void* user_data);
+    void (*notify_params_changed)(void* user_data);
+    void (*notify_presets_changed)(void* user_data);
 } mud_gui_callbacks_t;
 
-// Factory hook for Track 2: called when a plugin instance creates its GUI.
+// Factory hook called when a plugin instance creates its `CLAP_EXT_GUI`.
 typedef bool (*mud_gui_factory_fn)(
-    uint64_t plugin_handle,
-    const uint8_t* editor_json,
-    size_t editor_json_len,
-    mud_gui_callbacks_t* out_callbacks
+    uint64_t              plugin_handle,
+    const mud_gui_host_t* gui_host,
+    const uint8_t*        editor_json,
+    size_t                editor_json_len,
+    mud_gui_callbacks_t*  out_callbacks
 );
 
 // Register a global GUI factory before or during plugin initialization.
 void mud_gui_set_factory(mud_gui_factory_fn factory);
+
+// Built-in `pkg/mud_ui` + `host/ui/` bridge registration (invoked by `mud_clap_entry_init`).
+void mud_gui_bridge_register(void);
 
 // Optional direct access to embedded `editor.json` and `presets.json`.
 const uint8_t* mud_embedded_editor_data(size_t* out_len);

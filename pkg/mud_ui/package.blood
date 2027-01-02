@@ -3,7 +3,6 @@ Package {
     deps: [
         Dep { name: "mud_core" }
         Dep { name: "mud" }
-        Dep { name: "mud_plots" }
     ]
     ffi: Ffi {
         symbols: ["mud_ui_*", "mud_ui_cb_*"]

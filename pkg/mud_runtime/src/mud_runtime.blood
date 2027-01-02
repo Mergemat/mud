@@ -60,30 +60,27 @@ pub struct LoadedEngine {
     pub compile_ms: f64
 }
 
-fn cache_product(name: str, juce: bool) -> bool {
-    if juce {
-        if name.len() != 66 || !name.ends_with(".o") { return false }
-    } else if name.starts_with("libmud_") {
+fn cache_product(name: str) -> bool {
+    if name.starts_with("libmud_") {
         if name.len() <= 31 { return false }
         for i in 7..31u64 { if !std.text.is_ascii_hexdigit(std.text.byte(name, i)) { return false } }
         let ext = name[31..name.len()]
         return ext == ".so" || ext == ".dylib" || ext == ".dll" || ext == ".meta.json"
-    } else {
-        if name.len() <= 64 { return false }
-        if std.text.byte(name, 64) != '_' { return false }
-        let suffix = name[64..name.len()]
-        if suffix != "_libmud_kernel.a" && !(suffix.starts_with("_mud_") && suffix.ends_with(".dll")) { return false }
     }
+    if name.len() <= 64 { return false }
+    if std.text.byte(name, 64) != '_' { return false }
+    let suffix = name[64..name.len()]
+    if suffix != "_libmud_kernel.a" && !(suffix.starts_with("_mud_") && suffix.ends_with(".dll")) { return false }
     for i in 0..64u64 { if !std.text.is_ascii_hexdigit(std.text.byte(name, i)) { return false } }
     true
 }
 
-fn prune_products(dir: str, juce: bool, limit: u64) needs { std.sys.Fs } {
+fn prune_products(dir: str, limit: u64) needs { std.sys.Fs } {
     let entries = std.sys.Fs.list(dir) ?? []
     if entries.len() < limit { return }
     let files: Vec<(i64, str)> = []
     for entry in entries {
-        if entry.kind != .File || !cache_product(entry.name, juce) { continue }
+        if entry.kind != .File || !cache_product(entry.name) { continue }
         let path = std.path.join(dir, entry.name)
         let info = try { std.sys.Fs.stat(path)? } catch { std.sys.IoError { .. } => continue }
         if info.kind == .File { files.push((info.modified.ns, path)) }
@@ -342,7 +339,7 @@ pub fn build_project_artifact(
     let t0 = std.perf.now_ns()
     let cdir = cache_dir()
     mud_core.ensure_parent_dir(out_path)?
-    prune_products(std.path.join(cdir, "bin"), false, 512)
+    prune_products(std.path.join(cdir, "bin"), 512)
 
     let blood_cache = std.path.join(cdir, "blood")
     try { std.sys.Fs.make_dir_all(blood_cache)? } catch {
@@ -431,6 +428,36 @@ fn find_sibling_pkg(sdk_dir: str, name: str) -> str needs { std.sys.Fs } fails {
     fail mud_core.err("SDK", "cannot locate bundled '$name' Blood package next to '$sdk_dir'")
 }
 
+fn collect_pkg_src_files(dir: str, prefix: str, mut out: Vec<SourceFile>) needs { std.sys.Fs } fails { mud_core.MudError } {
+    let entries = try { std.sys.Fs.list(dir)? } catch {
+        std.sys.IoError { .. } => fail mud_core.err("IO", "failed to list directory '$dir'")
+    }
+    let names: Vec<str> = []
+    let is_dir_map: Map<str, bool> = Map.new()
+    for e in entries {
+        if e.name.starts_with(".") { continue }
+        names.push(e.name.clone())
+        is_dir_map.insert(e.name.clone(), e.kind == .Dir)
+    }
+    names.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    for name in names {
+        let full = std.path.join(dir, name)
+        let rel = if prefix.is_empty() { name.clone() } else { "$prefix/$name" }
+        let is_dir = is_dir_map.lookup(name) ?? false
+        if is_dir {
+            collect_pkg_src_files(full, rel, mut out)?
+        } else if (name.ends_with(".blood") && !name.ends_with("_tests.blood") && name != "package.blood" && name != "workspace.blood")
+            || name.ends_with(".c") || name.ends_with(".h")
+        {
+            let text = try { std.sys.Fs.read_text(full)? } catch {
+                std.sys.IoError { .. } => fail mud_core.err("IO", "failed to read '$full'"),
+                std.Malformed { .. } => fail mud_core.err("IO", "invalid UTF-8 in '$full'"),
+            }
+            out.push(SourceFile { rel_path: rel, abs_path: full, text })
+        }
+    }
+}
+
 fn sync_pkg_tree(pkg_dir: str, dest_dir: str) needs { std.sys.Fs } fails { mud_core.MudError } {
     let pkg_src = std.path.join(pkg_dir, "package.blood")
     let pkg_txt = try { std.sys.Fs.read_text(pkg_src)? } catch {
@@ -441,7 +468,7 @@ fn sync_pkg_tree(pkg_dir: str, dest_dir: str) needs { std.sys.Fs } fails { mud_c
     write_if_changed(std.path.join(dest_dir, "package.blood"), pkg_txt)?
     let dest_src = std.path.join(dest_dir, "src")
     let files: Vec<SourceFile> = []
-    collect_blood_files(std.path.join(pkg_dir, "src"), "", mut files)?
+    collect_pkg_src_files(std.path.join(pkg_dir, "src"), "", mut files)?
     let keep: Set<str> = Set.new()
     for sf in files { keep.insert(sf.rel_path.clone()) }
     if std.sys.Fs.exists(dest_src) ?? false {
@@ -454,8 +481,8 @@ fn sync_pkg_tree(pkg_dir: str, dest_dir: str) needs { std.sys.Fs } fails { mud_c
     }
 }
 
-/// Stage a Blood workspace with `mud_core` + `mud` + `mud_plugin` + user plugin + `__mud_clap.blood`
-/// and build a self-contained pure-Blood CLAP runtime `staticlib` or `cdylib`.
+/// Stage a Blood workspace with `mud_core` + `mud` + `mud_plugin` + `mud_ui` + user plugin + `__mud_clap.blood`
+/// and build a self-contained pure-Blood CLAP+UI runtime `staticlib` or `cdylib`.
 pub fn build_clap_artifact(
     proj: PluginProject,
     emit_kind: str,
@@ -465,7 +492,7 @@ pub fn build_clap_artifact(
     let t0 = std.perf.now_ns()
     let cdir = cache_dir()
     mud_core.ensure_parent_dir(out_path)?
-    prune_products(std.path.join(cdir, "bin"), false, 512)
+    prune_products(std.path.join(cdir, "bin"), 512)
 
     let blood_cache = std.path.join(cdir, "blood")
     try { std.sys.Fs.make_dir_all(blood_cache)? } catch {
@@ -479,20 +506,22 @@ pub fn build_clap_artifact(
 
     let core_src = find_sibling_pkg(proj.sdk_dir, "mud_core")?
     let plug_rt_src = find_sibling_pkg(proj.sdk_dir, "mud_plugin")?
+    let ui_rt_src = find_sibling_pkg(proj.sdk_dir, "mud_ui")?
 
     write_if_changed(
         std.path.join(ws_dir, "workspace.blood"),
-        "Workspace {\n    members: [\"mud_core\", \"mud\", \"mud_plugin\", \"plugin\"]\n}\n",
+        "Workspace {\n    members: [\"mud_core\", \"mud\", \"mud_plugin\", \"mud_ui\", \"plugin\"]\n}\n",
     )?
     sync_pkg_tree(core_src, std.path.join(ws_dir, "mud_core"))?
     sync_sdk_tree(proj.sdk_dir, proj.sdk_hash, std.path.join(ws_dir, "mud"))?
     sync_pkg_tree(plug_rt_src, std.path.join(ws_dir, "mud_plugin"))?
+    sync_pkg_tree(ui_rt_src, std.path.join(ws_dir, "mud_ui"))?
 
     let plug_dir = std.path.join(ws_dir, "plugin")
     let plug_src = std.path.join(plug_dir, "src")
     write_if_changed(
         std.path.join(plug_dir, "package.blood"),
-        "Package {\n    name: \"plugin\"\n    deps: [Dep { name: \"mud\" }, Dep { name: \"mud_plugin\" }]\n    ffi: Ffi { symbols: [\"mud_clap_*\"] }\n}\n",
+        "Package {\n    name: \"plugin\"\n    deps: [Dep { name: \"mud\" }, Dep { name: \"mud_plugin\" }, Dep { name: \"mud_ui\", allow_ffi: true }]\n    ffi: Ffi { symbols: [\"mud_clap_*\", \"mud_ui_*\", \"mud_ui_cb_*\"] }\n}\n",
     )?
     let keep_plug: Set<str> = Set.new()
     for sf in proj.sources { keep_plug.insert(sf.rel_path.clone()) }
@@ -550,24 +579,25 @@ pub fn build_clap_artifact(
 
 pub fn clap_runtime_hash(proj: PluginProject) -> str needs { std.sys.Fs } fails { mud_core.MudError } {
     let acc = std.bytes.Bytes.with_capacity(8192)
-    acc.push_str("MUD-CLAP-RT-v1\n")
+    acc.push_str("MUD-CLAP-UI-RT-v2\n")
     acc.push_str(proj.source_hash)
     acc.push_str("\n")
     acc.push_str(proj.clap_abi_source)
     let plug_rt_dir = find_sibling_pkg(proj.sdk_dir, "mud_plugin")?
     let files: Vec<SourceFile> = []
-    collect_blood_files(std.path.join(plug_rt_dir, "src"), "", mut files)?
+    collect_pkg_src_files(std.path.join(plug_rt_dir, "src"), "", mut files)?
     for sf in files {
         acc.push_str("RT:${sf.rel_path}\n")
         acc.push_str(sf.text)
     }
+    let ui_rt_dir = find_sibling_pkg(proj.sdk_dir, "mud_ui")?
+    let ui_files: Vec<SourceFile> = []
+    collect_pkg_src_files(std.path.join(ui_rt_dir, "src"), "", mut ui_files)?
+    for sf in ui_files {
+        acc.push_str("UI:${sf.rel_path}\n")
+        acc.push_str(sf.text)
+    }
     mud_core.blake3_hex(std.bytes.Bytes.into_str(move acc) ?? "")
-}
-
-pub fn juce_cache() -> str needs { std.sys.Fs, std.sys.Env } {
-    let dir = std.path.join(cache_dir(), "juce")
-    prune_products(dir, true, 256)
-    dir
 }
 
 pub fn load_engine(c: CompiledPlugin) -> LoadedEngine needs { DlKernel } fails { mud_core.MudError } {

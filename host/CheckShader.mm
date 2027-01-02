@@ -1,7 +1,6 @@
-// No JUCE or Xcode Metal toolchain required. Compile exactly the same
-// fragment wrapper and render pipeline that the editor will use.
-#define MUD_CHECK_SHADER 1
-#include "NativeShader.hpp"
+// Standalone macOS Metal WGSL/MSL shader compiler validator (no Xcode Metal toolchain required).
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
 #include <dispatch/dispatch.h>
 #include <fstream>
 #include <iostream>
@@ -10,6 +9,30 @@
 #include <vector>
 
 namespace {
+
+constexpr auto kMudMslPrefix = R"METAL(
+#include <metal_stdlib>
+using namespace metal;
+struct MUD {
+    float2 resolution;
+    float time, rate;
+    uint paramCount, live;
+    float rms, peak, correlation, monoLoss, peakHz;
+    float params[256], input[2049], output[2049], delta[2049], custom[64];
+};
+vertex float4 mudVertex(uint i [[vertex_id]]) {
+    return float4(i == 1 ? 3.0f : -1.0f, i == 2 ? 3.0f : -1.0f, 0.0f, 1.0f);
+}
+#line 1 "Shader.metal"
+)METAL";
+
+constexpr auto kMudMslSuffix = R"METAL(
+#line 1 "MUD.metal"
+fragment float4 mudFragment(float4 pos [[position]], constant MUD& u [[buffer(0)]]) {
+    float4 colour = saturate(mud(pos.xy / u.resolution, u));
+    return float4(colour.rgb * colour.a, colour.a);
+}
+)METAL";
 
 void checkModule(id<MTLDevice> device, const std::string& source, std::string& errorOut) {
     auto* text = [[[NSString alloc] initWithBytes:source.data() length:source.size()
@@ -31,7 +54,7 @@ void checkModule(id<MTLDevice> device, const std::string& source, std::string& e
 void checkPipeline(id<MTLDevice> device, const std::string& source, std::string& errorOut) {
     const auto code = source.rfind("// MUD WGSL v1\n", 0) == 0
         ? source
-        : mud::host::shader::prefix + source + mud::host::shader::suffix;
+        : std::string(kMudMslPrefix) + source + kMudMslSuffix;
     auto* text = [[[NSString alloc] initWithBytes:code.data() length:code.size()
         encoding:NSUTF8StringEncoding] autorelease];
     if (!text) {

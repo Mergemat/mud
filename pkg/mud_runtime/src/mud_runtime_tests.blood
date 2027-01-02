@@ -57,12 +57,10 @@ pub fn view() -> mud.View {
         }
         assert std.f32.abs(peak - 0.25f32) < 0.01f32
 
-        let hpp = emit_plugin_hpp(c)
-        assert hpp.contains("mud_kernel_create")
-        assert hpp.contains("mud_kernel_process")
-        assert hpp.contains("\"trim\"")
-        assert hpp.contains("pluginCode = \"Gain\"")
-        assert !hpp.contains("Program programs[]")
+        assert c.project.clap_abi_source.contains("mud_clap_create")
+        assert c.project.clap_abi_source.contains("mud_clap_process")
+        assert c.project.clap_abi_source.contains("mud_clap_params_json")
+        assert c.project.clap_abi_source.contains("mud_clap_preset_action")
     }
 }
 
@@ -338,9 +336,9 @@ test "sdk hash cache invalidates when an SDK file changes" {
         let h3 = cached_sdk_hash(dir)?
         assert h3 != h1
 
-        assert cache_product("libmud_0123456789abcdef01234567.meta.json", false)
-        assert cache_product("libmud_0123456789abcdef01234567.dylib", false)
-        assert !cache_product("libmud_0123456789abcdef01234567.dylib.tmp.123", false)
+        assert cache_product("libmud_0123456789abcdef01234567.meta.json")
+        assert cache_product("libmud_0123456789abcdef01234567.dylib")
+        assert !cache_product("libmud_0123456789abcdef01234567.dylib.tmp.123")
     }
 }
 

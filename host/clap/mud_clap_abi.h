@@ -58,6 +58,38 @@ typedef struct MudClapTransport {
     double song_pos_beats;
 } MudClapTransport;
 
+typedef struct MudClapAnalysisOut {
+    int32_t live;
+    int32_t has_in_corr;
+    int32_t in_mono_null;
+    int32_t has_out_corr;
+    int32_t out_mono_null;
+    uint32_t tap_count;
+    uint32_t wave_count;
+    double sample_rate;
+    float in_rms;
+    float in_rms_l;
+    float in_rms_r;
+    float in_peak;
+    float in_peak_l;
+    float in_peak_r;
+    float in_corr;
+    float in_mono_loss;
+    float in_peak_hz;
+    float out_rms;
+    float out_rms_l;
+    float out_rms_r;
+    float out_peak;
+    float out_peak_l;
+    float out_peak_r;
+    float out_corr;
+    float out_mono_loss;
+    float out_peak_hz;
+    float taps[64];
+    float wave_l[128];
+    float wave_r[128];
+} MudClapAnalysisOut;
+
 enum {
     MUD_CLAP_EVENT_NOTE_ON = 0,
     MUD_CLAP_EVENT_NOTE_OFF = 1,
@@ -112,6 +144,12 @@ uint64_t mud_clap_state_save(uint64_t handle, uint8_t* out_ptr, size_t out_len);
 uint32_t mud_clap_state_load(uint64_t handle, const uint8_t* data_ptr, size_t data_len);
 uint32_t mud_clap_preset_load(uint64_t handle, uint32_t location_kind, const uint8_t* loc_ptr, size_t loc_len, const uint8_t* key_ptr, size_t key_len);
 uint64_t mud_clap_presets_discovery_json(uint64_t handle, uint8_t* out_ptr, size_t out_len);
+uint64_t mud_clap_params_json(uint8_t* out_ptr, size_t out_len);
+uint32_t mud_clap_param_get_plain(uint64_t handle, uint32_t param_idx, double* out_val);
+uint32_t mud_clap_param_set_plain(uint64_t handle, uint32_t param_idx, double value, double* out_clap_val);
+uint64_t mud_clap_preset_catalog_json(uint64_t handle, uint8_t* out_ptr, size_t out_len);
+int32_t  mud_clap_preset_action(uint64_t handle, const uint8_t* act_ptr, size_t act_len, const uint8_t* arg_ptr, size_t arg_len, uint8_t* out_ptr, size_t out_len, uint64_t* out_written);
+uint32_t mud_clap_analysis_pop(uint64_t handle, MudClapAnalysisOut* out_snap);
 #endif
 
 // Entry point symbols linked by `mud_clap_entry.cpp`.

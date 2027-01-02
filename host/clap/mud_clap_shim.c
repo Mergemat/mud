@@ -1,13 +1,17 @@
 // Thin C11 CLAP v1.2 entry shim bridging MIT `clap` + `clap-wrapper` to the
-// pure-Blood `pkg/mud_plugin` runtime. Zero JUCE dependencies.
+// pure-Blood `pkg/mud_plugin` runtime and `pkg/mud_ui` + `host/ui` GUI bridge.
+// Zero JUCE dependencies.
 
 #include "mud_clap_abi.h"
 #include "mud_gui_hooks.h"
 
 #include <clap/clap.h>
+#include <clap/ext/gui.h>
 #include <clap/ext/preset-load.h>
+#include <clap/ext/timer-support.h>
 #include <clap/factory/preset-discovery.h>
 
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -16,6 +20,8 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#else
+#include <pthread.h>
 #endif
 
 // Embedded generated assets from `embed_data.cmake`.
@@ -32,6 +38,34 @@ const uint8_t* mud_embedded_editor_data(size_t* out_len) {
 const uint8_t* mud_embedded_presets_data(size_t* out_len) {
     if (out_len) *out_len = mud_embedded_presets_json_len;
     return mud_embedded_presets_json;
+}
+
+// --- Cross-platform lightweight mutex ---
+
+#ifdef _WIN32
+typedef CRITICAL_SECTION MudMutex;
+static inline void mud_mutex_init(MudMutex* m)    { InitializeCriticalSection(m); }
+static inline void mud_mutex_destroy(MudMutex* m) { DeleteCriticalSection(m); }
+static inline void mud_mutex_lock(MudMutex* m)    { EnterCriticalSection(m); }
+static inline void mud_mutex_unlock(MudMutex* m)  { LeaveCriticalSection(m); }
+#else
+typedef pthread_mutex_t MudMutex;
+static inline void mud_mutex_init(MudMutex* m)    { pthread_mutex_init(m, NULL); }
+static inline void mud_mutex_destroy(MudMutex* m) { pthread_mutex_destroy(m); }
+static inline void mud_mutex_lock(MudMutex* m)    { pthread_mutex_lock(m); }
+static inline void mud_mutex_unlock(MudMutex* m)  { pthread_mutex_unlock(m); }
+#endif
+
+static inline uint64_t f64_to_bits(double v) {
+    uint64_t b = 0;
+    memcpy(&b, &v, sizeof(b));
+    return b;
+}
+
+static inline double bits_to_f64(uint64_t b) {
+    double v = 0.0;
+    memcpy(&v, &b, sizeof(v));
+    return v;
 }
 
 // --- Windows Blood cdylib loader with permanent DLL pinning ---
@@ -73,14 +107,33 @@ typedef struct MudClapVtable {
     uint32_t (*state_load)(uint64_t, const uint8_t*, size_t);
     uint32_t (*preset_load)(uint64_t, uint32_t, const uint8_t*, size_t, const uint8_t*, size_t);
     uint64_t (*presets_discovery_json)(uint64_t, uint8_t*, size_t);
+    uint64_t (*params_json)(uint8_t*, size_t);
+    uint32_t (*param_get_plain)(uint64_t, uint32_t, double*);
+    uint32_t (*param_set_plain)(uint64_t, uint32_t, double, double*);
+    uint64_t (*preset_catalog_json)(uint64_t, uint8_t*, size_t);
+    int32_t  (*preset_action)(uint64_t, const uint8_t*, size_t, const uint8_t*, size_t, uint8_t*, size_t, uint64_t*);
+    uint32_t (*analysis_pop)(uint64_t, MudClapAnalysisOut*);
 } MudClapVtable;
 
 static MudClapVtable g_rt = {0};
 static bool g_rt_loaded = false;
 static mud_gui_factory_fn g_gui_factory = NULL;
+#if defined(MUD_KERNEL_DLL) && defined(_WIN32)
+static HMODULE g_blood_mod = NULL;
+#endif
 
 void mud_gui_set_factory(mud_gui_factory_fn factory) {
     g_gui_factory = factory;
+}
+
+static void* resolve_blood_symbol_impl(const char* sym_name) {
+    if (!sym_name) return NULL;
+#if defined(MUD_KERNEL_DLL) && defined(_WIN32)
+    return g_blood_mod ? (void*)GetProcAddress(g_blood_mod, sym_name) : NULL;
+#else
+    (void)sym_name;
+    return NULL;
+#endif
 }
 
 static bool load_blood_runtime(void) {
@@ -110,6 +163,7 @@ static bool load_blood_runtime(void) {
 
     HMODULE mod = LoadLibraryW(path);
     if (!mod) return false;
+    g_blood_mod = mod;
 
     // Permanently pin the Blood DLL so DAW FreeLibrary calls never unload TLS state.
     HMODULE pinned = NULL;
@@ -150,6 +204,12 @@ static bool load_blood_runtime(void) {
     BIND_RT(state_load, "mud_clap_state_load");
     BIND_RT(preset_load, "mud_clap_preset_load");
     BIND_RT(presets_discovery_json, "mud_clap_presets_discovery_json");
+    BIND_RT(params_json, "mud_clap_params_json");
+    BIND_RT(param_get_plain, "mud_clap_param_get_plain");
+    BIND_RT(param_set_plain, "mud_clap_param_set_plain");
+    BIND_RT(preset_catalog_json, "mud_clap_preset_catalog_json");
+    BIND_RT(preset_action, "mud_clap_preset_action");
+    BIND_RT(analysis_pop, "mud_clap_analysis_pop");
     #undef BIND_RT
     g_rt_loaded = true;
     return true;
@@ -183,6 +243,12 @@ static bool load_blood_runtime(void) {
     g_rt.state_load = mud_clap_state_load;
     g_rt.preset_load = mud_clap_preset_load;
     g_rt.presets_discovery_json = mud_clap_presets_discovery_json;
+    g_rt.params_json = mud_clap_params_json;
+    g_rt.param_get_plain = mud_clap_param_get_plain;
+    g_rt.param_set_plain = mud_clap_param_set_plain;
+    g_rt.preset_catalog_json = mud_clap_preset_catalog_json;
+    g_rt.preset_action = mud_clap_preset_action;
+    g_rt.analysis_pop = mud_clap_analysis_pop;
     g_rt_loaded = true;
     return true;
 #endif
@@ -227,30 +293,253 @@ static const clap_plugin_descriptor_t g_descriptor = {
     .features = g_plugin_features,
 };
 
-// --- Per-Instance Wrapper ---
+// --- UI -> Host/Audio Lock-Free Parameter Gesture Ring ---
 
 #define MUD_MAX_CLAP_EVENTS 2048
+#define MUD_UI_QUEUE_CAP    512  // power of 2
+#define MUD_MAX_PARAMS_C    128
+
+enum {
+    MUD_UI_GESTURE_BEGIN = 1,
+    MUD_UI_GESTURE_VALUE = 2,
+    MUD_UI_GESTURE_END   = 3,
+};
+
+typedef struct MudUiGestureItem {
+    uint32_t kind;
+    uint32_t param_id;
+    double   clap_value;
+} MudUiGestureItem;
+
+typedef struct MudAnalysisSeqlock {
+    _Atomic uint32_t   seq;
+    MudClapAnalysisOut data;
+} MudAnalysisSeqlock;
+
+// --- Per-Instance Wrapper ---
 
 typedef struct MudClapInstance {
-    clap_plugin_t plugin;
-    const clap_host_t* host;
-    const clap_host_latency_t* host_latency;
-    const clap_host_params_t* host_params;
-    uint64_t handle;
-    bool is_offline;
+    clap_plugin_t                   plugin;
+    const clap_host_t*              host;
+    const clap_host_latency_t*      host_latency;
+    const clap_host_params_t*       host_params;
+    const clap_host_gui_t*          host_gui;
+    const clap_host_timer_support_t* host_timer;
+    uint64_t                        handle;
+    bool                            is_offline;
+
+    // Guards `self->handle` so concurrent audio + main/UI threads never race
+    // on Blood `std.hot.box_take` / `box_put`. Hot UI reads use wait-free caches below.
+    MudMutex rt_mutex;
+
+    // Wait-free plain parameter cache for 60 Hz UI reads
+    uint32_t          user_param_count;
+    _Atomic uint64_t  plain_params[MUD_MAX_PARAMS_C];
+
+    // Lock-free SPSC queue for UI -> CLAP host gesture & value emission
+    MudUiGestureItem  ui_q[MUD_UI_QUEUE_CAP];
+    _Atomic uint32_t  ui_q_write;
+    _Atomic uint32_t  ui_q_read;
+
+    // Lock-free seqlock carrying latest audio analysis snapshot to 60 Hz UI thread
+    MudAnalysisSeqlock analysis_ex;
 
     // Pre-allocated RT event staging arrays (zero allocations in process())
     MudClapEvent in_events[MUD_MAX_CLAP_EVENTS];
     MudClapEvent out_events[MUD_MAX_CLAP_EVENTS];
 
-    // Pre-allocated scratch buffers if host passes separate in/out pointers
+    // Pre-allocated scratch buffers
     float* scratch_l;
     float* scratch_r;
     size_t scratch_cap;
 
-    // Pluggable Track 2 GUI callbacks
+    // Live CLAP_EXT_GUI callbacks and optional CLAP host timer
+    mud_gui_host_t      gui_host;
     mud_gui_callbacks_t gui;
+    clap_id             gui_timer_id;
+    bool                gui_timer_registered;
+    _Atomic bool        latency_dirty;
 } MudClapInstance;
+
+static void sync_plain_param_cache_locked(MudClapInstance* self) {
+    for (uint32_t i = 0; i < self->user_param_count && i < MUD_MAX_PARAMS_C; ++i) {
+        double v = 0.0;
+        if (g_rt.param_get_plain(self->handle, i, &v)) {
+            atomic_store_explicit(&self->plain_params[i], f64_to_bits(v), memory_order_relaxed);
+        }
+    }
+}
+
+static bool ui_queue_push(MudClapInstance* self, uint32_t kind, uint32_t param_id, double clap_value) {
+    const uint32_t w = atomic_load_explicit(&self->ui_q_write, memory_order_relaxed);
+    const uint32_t r = atomic_load_explicit(&self->ui_q_read, memory_order_acquire);
+    if ((w - r) >= MUD_UI_QUEUE_CAP) return false;
+    self->ui_q[w & (MUD_UI_QUEUE_CAP - 1u)] = (MudUiGestureItem){
+        .kind = kind,
+        .param_id = param_id,
+        .clap_value = clap_value,
+    };
+    atomic_store_explicit(&self->ui_q_write, w + 1u, memory_order_release);
+    return true;
+}
+
+static void drain_ui_queue_to_host(MudClapInstance* self, const clap_output_events_t* out) {
+    if (!out || !out->try_push) return;
+    uint32_t r = atomic_load_explicit(&self->ui_q_read, memory_order_relaxed);
+    const uint32_t w = atomic_load_explicit(&self->ui_q_write, memory_order_acquire);
+    while (r != w) {
+        const MudUiGestureItem item = self->ui_q[r & (MUD_UI_QUEUE_CAP - 1u)];
+        if (item.kind == MUD_UI_GESTURE_BEGIN || item.kind == MUD_UI_GESTURE_END) {
+            clap_event_param_gesture_t ge;
+            memset(&ge, 0, sizeof(ge));
+            ge.header.size = sizeof(ge);
+            ge.header.time = 0;
+            ge.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+            ge.header.type = (item.kind == MUD_UI_GESTURE_BEGIN)
+                ? CLAP_EVENT_PARAM_GESTURE_BEGIN
+                : CLAP_EVENT_PARAM_GESTURE_END;
+            ge.param_id = item.param_id;
+            if (!out->try_push(out, &ge.header)) break;
+        } else if (item.kind == MUD_UI_GESTURE_VALUE) {
+            clap_event_param_value_t ve;
+            memset(&ve, 0, sizeof(ve));
+            ve.header.size = sizeof(ve);
+            ve.header.time = 0;
+            ve.header.space_id = CLAP_CORE_EVENT_SPACE_ID;
+            ve.header.type = CLAP_EVENT_PARAM_VALUE;
+            ve.param_id = item.param_id;
+            ve.cookie = NULL;
+            ve.note_id = -1;
+            ve.port_index = -1;
+            ve.channel = -1;
+            ve.key = -1;
+            ve.value = item.clap_value;
+            if (!out->try_push(out, &ve.header)) break;
+        }
+        ++r;
+    }
+    atomic_store_explicit(&self->ui_q_read, r, memory_order_release);
+}
+
+static void publish_analysis_seqlock(MudClapInstance* self, const MudClapAnalysisOut* snap) {
+    uint32_t s = atomic_load_explicit(&self->analysis_ex.seq, memory_order_relaxed);
+    atomic_store_explicit(&self->analysis_ex.seq, s + 1u, memory_order_release);
+    self->analysis_ex.data = *snap;
+    atomic_store_explicit(&self->analysis_ex.seq, s + 2u, memory_order_release);
+}
+
+static int32_t read_analysis_seqlock(MudClapInstance* self, MudClapAnalysisOut* out) {
+    if (!self || !out) return 0;
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        uint32_t s1 = atomic_load_explicit(&self->analysis_ex.seq, memory_order_acquire);
+        if (s1 == 0u || (s1 & 1u) != 0u) return 0;
+        MudClapAnalysisOut tmp = self->analysis_ex.data;
+        uint32_t s2 = atomic_load_explicit(&self->analysis_ex.seq, memory_order_acquire);
+        if (s1 == s2) {
+            *out = tmp;
+            return tmp.live ? 1 : 0;
+        }
+    }
+    return 0;
+}
+
+// --- `mud_gui_host_t` Callbacks ---
+
+static uint64_t gui_host_get_params_json(void* host_ctx, uint8_t* out_buf, size_t out_cap) {
+    (void)host_ctx;
+    if (!g_rt.params_json) return 0;
+    return g_rt.params_json(out_buf, out_cap);
+}
+
+static double gui_host_get_param_plain(void* host_ctx, uint32_t param_index) {
+    MudClapInstance* self = (MudClapInstance*)host_ctx;
+    if (!self || param_index >= self->user_param_count || param_index >= MUD_MAX_PARAMS_C) return 0.0;
+    return bits_to_f64(atomic_load_explicit(&self->plain_params[param_index], memory_order_relaxed));
+}
+
+static void gui_host_set_param_begin(void* host_ctx, uint32_t param_index) {
+    MudClapInstance* self = (MudClapInstance*)host_ctx;
+    if (!self || param_index >= self->user_param_count) return;
+    ui_queue_push(self, MUD_UI_GESTURE_BEGIN, param_index, 0.0);
+    if (self->host_params && self->host_params->request_flush) {
+        self->host_params->request_flush(self->host);
+    }
+}
+
+static void gui_host_set_param_value(void* host_ctx, uint32_t param_index, double plain_value) {
+    MudClapInstance* self = (MudClapInstance*)host_ctx;
+    if (!self || param_index >= self->user_param_count || param_index >= MUD_MAX_PARAMS_C) return;
+    double clap_val = plain_value;
+    mud_mutex_lock(&self->rt_mutex);
+    if (g_rt.param_set_plain(self->handle, param_index, plain_value, &clap_val)) {
+        double actual_plain = plain_value;
+        g_rt.param_get_plain(self->handle, param_index, &actual_plain);
+        atomic_store_explicit(&self->plain_params[param_index], f64_to_bits(actual_plain), memory_order_relaxed);
+    }
+    mud_mutex_unlock(&self->rt_mutex);
+    ui_queue_push(self, MUD_UI_GESTURE_VALUE, param_index, clap_val);
+    if (self->host_params && self->host_params->request_flush) {
+        self->host_params->request_flush(self->host);
+    }
+}
+
+static void gui_host_set_param_end(void* host_ctx, uint32_t param_index) {
+    MudClapInstance* self = (MudClapInstance*)host_ctx;
+    if (!self || param_index >= self->user_param_count) return;
+    ui_queue_push(self, MUD_UI_GESTURE_END, param_index, 0.0);
+    if (self->host_params && self->host_params->request_flush) {
+        self->host_params->request_flush(self->host);
+    }
+}
+
+static size_t gui_host_get_preset_catalog_json(void* host_ctx, uint8_t* out_buf, size_t out_cap) {
+    MudClapInstance* self = (MudClapInstance*)host_ctx;
+    if (!self || !out_buf || out_cap == 0) return 0;
+    mud_mutex_lock(&self->rt_mutex);
+    uint64_t n = g_rt.preset_catalog_json(self->handle, out_buf, out_cap);
+    mud_mutex_unlock(&self->rt_mutex);
+    return (size_t)(n <= out_cap ? n : out_cap);
+}
+
+static int32_t gui_host_preset_action(
+    void*       host_ctx,
+    const char* action,
+    const char* arg,
+    uint8_t*    out_buf,
+    size_t      out_cap,
+    uint64_t*   out_len
+) {
+    MudClapInstance* self = (MudClapInstance*)host_ctx;
+    if (!self || !action) return 0;
+    uint64_t written = 0;
+    mud_mutex_lock(&self->rt_mutex);
+    int32_t flags = g_rt.preset_action(
+        self->handle,
+        (const uint8_t*)action, strlen(action),
+        arg ? (const uint8_t*)arg : NULL, arg ? strlen(arg) : 0,
+        out_buf, out_cap, &written
+    );
+    if ((flags & 1) != 0) {
+        sync_plain_param_cache_locked(self);
+    }
+    mud_mutex_unlock(&self->rt_mutex);
+    if (out_len) *out_len = written;
+    if ((flags & 1) != 0 && self->host_params && self->host_params->rescan) {
+        self->host_params->rescan(self->host, CLAP_PARAM_RESCAN_VALUES);
+    }
+    return flags;
+}
+
+static int32_t gui_host_get_analysis_snapshot(void* host_ctx, MudClapAnalysisOut* out_snap) {
+    MudClapInstance* self = (MudClapInstance*)host_ctx;
+    return read_analysis_seqlock(self, out_snap);
+}
+
+static int32_t gui_host_request_resize(void* host_ctx, uint32_t width, uint32_t height) {
+    MudClapInstance* self = (MudClapInstance*)host_ctx;
+    if (!self || !self->host_gui || !self->host_gui->request_resize) return 0;
+    return self->host_gui->request_resize(self->host, width, height) ? 1 : 0;
+}
 
 static size_t collect_clap_events(const clap_input_events_t* in, MudClapEvent* dst, size_t cap) {
     if (!in || !in->size || !in->get) return 0;
@@ -330,7 +619,6 @@ static size_t collect_clap_events(const clap_input_events_t* in, MudClapEvent* d
                 break;
         }
     }
-    // Insertion-sort by sample offset (O(N) when already sorted; prevents host ordering bugs).
     for (size_t i = 1; i < count; ++i) {
         MudClapEvent key = dst[i];
         size_t j = i;
@@ -347,7 +635,10 @@ static size_t collect_clap_events(const clap_input_events_t* in, MudClapEvent* d
 
 static uint32_t ext_audio_ports_count(const clap_plugin_t* plugin, bool is_input) {
     MudClapInstance* self = (MudClapInstance*)plugin->plugin_data;
-    return g_rt.audio_ports_count(self->handle, is_input ? 1u : 0u);
+    mud_mutex_lock(&self->rt_mutex);
+    uint32_t n = g_rt.audio_ports_count(self->handle, is_input ? 1u : 0u);
+    mud_mutex_unlock(&self->rt_mutex);
+    return n;
 }
 
 static bool ext_audio_ports_get(
@@ -359,7 +650,10 @@ static bool ext_audio_ports_get(
     MudClapInstance* self = (MudClapInstance*)plugin->plugin_data;
     MudClapAudioPortInfo raw;
     memset(&raw, 0, sizeof(raw));
-    if (!g_rt.audio_ports_get(self->handle, index, is_input ? 1u : 0u, &raw)) return false;
+    mud_mutex_lock(&self->rt_mutex);
+    uint32_t ok = g_rt.audio_ports_get(self->handle, index, is_input ? 1u : 0u, &raw);
+    mud_mutex_unlock(&self->rt_mutex);
+    if (!ok) return false;
     memset(info, 0, sizeof(*info));
     info->id = raw.id;
     strncpy(info->name, raw.name, CLAP_NAME_SIZE - 1);
@@ -379,7 +673,10 @@ static const clap_plugin_audio_ports_t g_ext_audio_ports = {
 
 static uint32_t ext_note_ports_count(const clap_plugin_t* plugin, bool is_input) {
     MudClapInstance* self = (MudClapInstance*)plugin->plugin_data;
-    return g_rt.note_ports_count(self->handle, is_input ? 1u : 0u);
+    mud_mutex_lock(&self->rt_mutex);
+    uint32_t n = g_rt.note_ports_count(self->handle, is_input ? 1u : 0u);
+    mud_mutex_unlock(&self->rt_mutex);
+    return n;
 }
 
 static bool ext_note_ports_get(
@@ -391,7 +688,10 @@ static bool ext_note_ports_get(
     MudClapInstance* self = (MudClapInstance*)plugin->plugin_data;
     MudClapNotePortInfo raw;
     memset(&raw, 0, sizeof(raw));
-    if (!g_rt.note_ports_get(self->handle, index, is_input ? 1u : 0u, &raw)) return false;
+    mud_mutex_lock(&self->rt_mutex);
+    uint32_t ok = g_rt.note_ports_get(self->handle, index, is_input ? 1u : 0u, &raw);
+    mud_mutex_unlock(&self->rt_mutex);
+    if (!ok) return false;
     memset(info, 0, sizeof(*info));
     info->id = raw.id;
     info->supported_dialects = raw.supported_dialects;
@@ -409,7 +709,10 @@ static const clap_plugin_note_ports_t g_ext_note_ports = {
 
 static uint32_t ext_params_count(const clap_plugin_t* plugin) {
     MudClapInstance* self = (MudClapInstance*)plugin->plugin_data;
-    return g_rt.params_count(self->handle);
+    mud_mutex_lock(&self->rt_mutex);
+    uint32_t n = g_rt.params_count(self->handle);
+    mud_mutex_unlock(&self->rt_mutex);
+    return n;
 }
 
 static bool ext_params_get_info(
@@ -420,7 +723,10 @@ static bool ext_params_get_info(
     MudClapInstance* self = (MudClapInstance*)plugin->plugin_data;
     MudClapParamInfo raw;
     memset(&raw, 0, sizeof(raw));
-    if (!g_rt.params_get_info(self->handle, param_index, &raw)) return false;
+    mud_mutex_lock(&self->rt_mutex);
+    uint32_t ok = g_rt.params_get_info(self->handle, param_index, &raw);
+    mud_mutex_unlock(&self->rt_mutex);
+    if (!ok) return false;
     memset(info, 0, sizeof(*info));
     info->id = raw.id;
     info->flags = raw.flags;
@@ -437,7 +743,10 @@ static bool ext_params_get_value(const clap_plugin_t* plugin, clap_id param_id, 
     if (!out_value) return false;
     MudClapInstance* self = (MudClapInstance*)plugin->plugin_data;
     double val = 0.0;
-    if (!g_rt.params_get_value(self->handle, param_id, &val)) return false;
+    mud_mutex_lock(&self->rt_mutex);
+    uint32_t ok = g_rt.params_get_value(self->handle, param_id, &val);
+    mud_mutex_unlock(&self->rt_mutex);
+    if (!ok) return false;
     *out_value = val;
     return true;
 }
@@ -451,9 +760,12 @@ static bool ext_params_value_to_text(
 ) {
     if (!out_buffer || out_buffer_capacity == 0) return false;
     MudClapInstance* self = (MudClapInstance*)plugin->plugin_data;
-    return g_rt.params_value_to_text(
+    mud_mutex_lock(&self->rt_mutex);
+    uint32_t ok = g_rt.params_value_to_text(
         self->handle, param_id, value, (uint8_t*)out_buffer, (size_t)out_buffer_capacity
-    ) != 0;
+    );
+    mud_mutex_unlock(&self->rt_mutex);
+    return ok != 0;
 }
 
 static bool ext_params_text_to_value(
@@ -465,10 +777,12 @@ static bool ext_params_text_to_value(
     if (!param_value_text || !out_value) return false;
     MudClapInstance* self = (MudClapInstance*)plugin->plugin_data;
     double val = 0.0;
-    if (!g_rt.params_text_to_value(
-            self->handle, param_id, (const uint8_t*)param_value_text, strlen(param_value_text), &val)) {
-        return false;
-    }
+    mud_mutex_lock(&self->rt_mutex);
+    uint32_t ok = g_rt.params_text_to_value(
+        self->handle, param_id, (const uint8_t*)param_value_text, strlen(param_value_text), &val
+    );
+    mud_mutex_unlock(&self->rt_mutex);
+    if (!ok) return false;
     *out_value = val;
     return true;
 }
@@ -478,10 +792,15 @@ static void ext_params_flush(
     const clap_input_events_t* in,
     const clap_output_events_t* out
 ) {
-    (void)out;
     MudClapInstance* self = (MudClapInstance*)plugin->plugin_data;
     const size_t n = collect_clap_events(in, self->in_events, MUD_MAX_CLAP_EVENTS);
-    g_rt.params_flush(self->handle, n > 0 ? self->in_events : NULL, n);
+    mud_mutex_lock(&self->rt_mutex);
+    if (n > 0) {
+        g_rt.params_flush(self->handle, self->in_events, n);
+        sync_plain_param_cache_locked(self);
+    }
+    mud_mutex_unlock(&self->rt_mutex);
+    drain_ui_queue_to_host(self, out);
 }
 
 static const clap_plugin_params_t g_ext_params = {
@@ -497,7 +816,10 @@ static const clap_plugin_params_t g_ext_params = {
 
 static uint32_t ext_latency_get(const clap_plugin_t* plugin) {
     MudClapInstance* self = (MudClapInstance*)plugin->plugin_data;
-    return g_rt.latency_get(self->handle);
+    mud_mutex_lock(&self->rt_mutex);
+    uint32_t lat = g_rt.latency_get(self->handle);
+    mud_mutex_unlock(&self->rt_mutex);
+    return lat;
 }
 
 static const clap_plugin_latency_t g_ext_latency = {
@@ -506,7 +828,10 @@ static const clap_plugin_latency_t g_ext_latency = {
 
 static uint32_t ext_tail_get(const clap_plugin_t* plugin) {
     MudClapInstance* self = (MudClapInstance*)plugin->plugin_data;
-    return g_rt.tail_get(self->handle);
+    mud_mutex_lock(&self->rt_mutex);
+    uint32_t tail = g_rt.tail_get(self->handle);
+    mud_mutex_unlock(&self->rt_mutex);
+    return tail;
 }
 
 static const clap_plugin_tail_t g_ext_tail = {
@@ -534,11 +859,20 @@ static const clap_plugin_render_t g_ext_render = {
 static bool ext_state_save(const clap_plugin_t* plugin, const clap_ostream_t* stream) {
     if (!stream || !stream->write) return false;
     MudClapInstance* self = (MudClapInstance*)plugin->plugin_data;
+    mud_mutex_lock(&self->rt_mutex);
     const uint64_t needed = g_rt.state_save(self->handle, NULL, 0);
-    if (needed == 0 || needed > (16u * 1024u * 1024u)) return false;
+    if (needed == 0 || needed > (16u * 1024u * 1024u)) {
+        mud_mutex_unlock(&self->rt_mutex);
+        return false;
+    }
     uint8_t* buf = (uint8_t*)malloc((size_t)needed);
-    if (!buf) return false;
+    if (!buf) {
+        mud_mutex_unlock(&self->rt_mutex);
+        return false;
+    }
     g_rt.state_save(self->handle, buf, (size_t)needed);
+    mud_mutex_unlock(&self->rt_mutex);
+
     size_t written = 0;
     bool ok = true;
     while (written < (size_t)needed) {
@@ -570,10 +904,21 @@ static bool ext_state_load(const clap_plugin_t* plugin, const clap_istream_t* st
         if (n == 0) break;
         len += (size_t)n;
     }
+    mud_mutex_lock(&self->rt_mutex);
     const bool ok = g_rt.state_load(self->handle, len > 0 ? buf : NULL, len) != 0;
+    if (ok) sync_plain_param_cache_locked(self);
+    mud_mutex_unlock(&self->rt_mutex);
     free(buf);
-    if (ok && self->host_params && self->host_params->rescan) {
-        self->host_params->rescan(self->host, CLAP_PARAM_RESCAN_VALUES);
+    if (ok) {
+        if (self->host_params && self->host_params->rescan) {
+            self->host_params->rescan(self->host, CLAP_PARAM_RESCAN_VALUES);
+        }
+        if (self->gui.attached && self->gui.notify_params_changed) {
+            self->gui.notify_params_changed(self->gui.user_data);
+        }
+        if (self->gui.attached && self->gui.notify_presets_changed) {
+            self->gui.notify_presets_changed(self->gui.user_data);
+        }
     }
     return ok;
 }
@@ -596,9 +941,20 @@ static bool ext_preset_load_from_location(
     const size_t loc_len = location ? strlen(location) : 0;
     const uint8_t* key_ptr = load_key ? (const uint8_t*)load_key : NULL;
     const size_t key_len = load_key ? strlen(load_key) : 0;
+    mud_mutex_lock(&self->rt_mutex);
     const bool ok = g_rt.preset_load(self->handle, location_kind, loc_ptr, loc_len, key_ptr, key_len) != 0;
-    if (ok && self->host_params && self->host_params->rescan) {
-        self->host_params->rescan(self->host, CLAP_PARAM_RESCAN_VALUES);
+    if (ok) sync_plain_param_cache_locked(self);
+    mud_mutex_unlock(&self->rt_mutex);
+    if (ok) {
+        if (self->host_params && self->host_params->rescan) {
+            self->host_params->rescan(self->host, CLAP_PARAM_RESCAN_VALUES);
+        }
+        if (self->gui.attached && self->gui.notify_params_changed) {
+            self->gui.notify_params_changed(self->gui.user_data);
+        }
+        if (self->gui.attached && self->gui.notify_presets_changed) {
+            self->gui.notify_presets_changed(self->gui.user_data);
+        }
     }
     return ok;
 }
@@ -607,41 +963,88 @@ static const clap_plugin_preset_load_t g_ext_preset_load = {
     .from_location = ext_preset_load_from_location,
 };
 
-// --- GUI Hook Extension (wired when Track 2 registers a GUI factory; NULL when headless) ---
+// --- Timer Support Extension (drives 60 Hz UI ticks on Linux X11 / CLAP hosts) ---
+
+static void ext_timer_on_timer(const clap_plugin_t* plugin, clap_id timer_id) {
+    MudClapInstance* self = (MudClapInstance*)plugin->plugin_data;
+    if (self->gui_timer_registered && timer_id == self->gui_timer_id) {
+        if (self->gui.attached && self->gui.on_timer) {
+            self->gui.on_timer(self->gui.user_data);
+        }
+    }
+}
+
+static const clap_plugin_timer_support_t g_ext_timer_support = {
+    .on_timer = ext_timer_on_timer,
+};
+
+// --- GUI Extension (`CLAP_EXT_GUI` wired to `pkg/mud_ui` + `host/ui/`) ---
+
+static const char* platform_window_api(void) {
+#if defined(__APPLE__)
+    return CLAP_WINDOW_API_COCOA;
+#elif defined(_WIN32)
+    return CLAP_WINDOW_API_WIN32;
+#else
+    return CLAP_WINDOW_API_X11;
+#endif
+}
 
 static bool ext_gui_is_api_supported(const clap_plugin_t* plugin, const char* api, bool is_floating) {
     MudClapInstance* self = (MudClapInstance*)plugin->plugin_data;
-    if (!self->gui.attached || !self->gui.is_api_supported) return false;
-    return self->gui.is_api_supported(self->gui.user_data, api, is_floating);
+    if (self->gui.attached && self->gui.is_api_supported) {
+        return self->gui.is_api_supported(self->gui.user_data, api, is_floating);
+    }
+    if (!g_gui_factory || is_floating || !api) return false;
+    return strcmp(api, platform_window_api()) == 0;
 }
 
 static bool ext_gui_get_preferred_api(const clap_plugin_t* plugin, const char** api, bool* is_floating) {
     MudClapInstance* self = (MudClapInstance*)plugin->plugin_data;
-    if (!self->gui.attached) return false;
+    if (!self->gui.attached && !g_gui_factory) return false;
     if (is_floating) *is_floating = false;
-#if defined(__APPLE__)
-    if (api) *api = CLAP_WINDOW_API_COCOA;
-#elif defined(_WIN32)
-    if (api) *api = CLAP_WINDOW_API_WIN32;
-#else
-    if (api) *api = CLAP_WINDOW_API_X11;
-#endif
+    if (api) *api = platform_window_api();
     return true;
 }
 
 static bool ext_gui_create(const clap_plugin_t* plugin, const char* api, bool is_floating) {
     MudClapInstance* self = (MudClapInstance*)plugin->plugin_data;
-    if (!self->gui.attached) {
-        if (!g_gui_factory) return false;
-        if (!g_gui_factory(self->handle, mud_embedded_editor_json, mud_embedded_editor_json_len, &self->gui)) {
-            return false;
+    if (!ext_gui_is_api_supported(plugin, api, is_floating)) return false;
+    if (self->gui.attached) {
+        // Recreate cleanly if a host calls create() without destroy().
+        if (self->gui.destroy) self->gui.destroy(self->gui.user_data);
+        memset(&self->gui, 0, sizeof(self->gui));
+    }
+    if (!g_gui_factory) return false;
+    if (!g_gui_factory(
+            self->handle,
+            &self->gui_host,
+            mud_embedded_editor_json,
+            mud_embedded_editor_json_len,
+            &self->gui)) {
+        memset(&self->gui, 0, sizeof(self->gui));
+        return false;
+    }
+    if (!self->gui.attached) return false;
+#if defined(__linux__)
+    if (self->host_timer && self->host_timer->register_timer && !self->gui_timer_registered) {
+        clap_id tid = CLAP_INVALID_ID;
+        if (self->host_timer->register_timer(self->host, 16u, &tid)) {
+            self->gui_timer_id = tid;
+            self->gui_timer_registered = true;
         }
     }
-    return ext_gui_is_api_supported(plugin, api, is_floating);
+#endif
+    return true;
 }
 
 static void ext_gui_destroy(const clap_plugin_t* plugin) {
     MudClapInstance* self = (MudClapInstance*)plugin->plugin_data;
+    if (self->gui_timer_registered && self->host_timer && self->host_timer->unregister_timer) {
+        self->host_timer->unregister_timer(self->host, self->gui_timer_id);
+    }
+    self->gui_timer_registered = false;
+    self->gui_timer_id = CLAP_INVALID_ID;
     if (self->gui.attached && self->gui.destroy) {
         self->gui.destroy(self->gui.user_data);
     }
@@ -697,7 +1100,14 @@ static bool ext_gui_set_size(const clap_plugin_t* plugin, uint32_t width, uint32
 static bool ext_gui_set_parent(const clap_plugin_t* plugin, const clap_window_t* window) {
     MudClapInstance* self = (MudClapInstance*)plugin->plugin_data;
     if (!window || !self->gui.attached || !self->gui.set_parent) return false;
-    return self->gui.set_parent(self->gui.user_data, window->api, window->ptr);
+#if defined(__APPLE__)
+    void* handle = window->cocoa;
+#elif defined(_WIN32)
+    void* handle = window->win32;
+#else
+    void* handle = (void*)(uintptr_t)window->x11;
+#endif
+    return self->gui.set_parent(self->gui.user_data, window->api, handle);
 }
 
 static bool ext_gui_set_transient(const clap_plugin_t* plugin, const clap_window_t* window) {
@@ -748,19 +1158,37 @@ static bool plugin_init(const clap_plugin_t* plugin) {
     if (self->host && self->host->get_extension) {
         self->host_latency = (const clap_host_latency_t*)self->host->get_extension(self->host, CLAP_EXT_LATENCY);
         self->host_params = (const clap_host_params_t*)self->host->get_extension(self->host, CLAP_EXT_PARAMS);
+        self->host_gui = (const clap_host_gui_t*)self->host->get_extension(self->host, CLAP_EXT_GUI);
+        self->host_timer = (const clap_host_timer_support_t*)self->host->get_extension(self->host, CLAP_EXT_TIMER_SUPPORT);
     }
-    return g_rt.init(self->handle) != 0;
+    mud_mutex_lock(&self->rt_mutex);
+    bool ok = g_rt.init(self->handle) != 0;
+    // Count user params (excluding synthetic CLAP bypass param if present)
+    uint32_t total = g_rt.params_count(self->handle);
+    uint32_t user_n = 0;
+    for (uint32_t i = 0; i < total; ++i) {
+        MudClapParamInfo pi;
+        memset(&pi, 0, sizeof(pi));
+        if (g_rt.params_get_info(self->handle, i, &pi) && (pi.flags & CLAP_PARAM_IS_BYPASS) == 0u) {
+            user_n++;
+        }
+    }
+    self->user_param_count = user_n <= MUD_MAX_PARAMS_C ? user_n : MUD_MAX_PARAMS_C;
+    sync_plain_param_cache_locked(self);
+    mud_mutex_unlock(&self->rt_mutex);
+    return ok;
 }
 
 static void plugin_destroy(const clap_plugin_t* plugin) {
     MudClapInstance* self = (MudClapInstance*)plugin->plugin_data;
-    if (self->gui.attached && self->gui.destroy) {
-        self->gui.destroy(self->gui.user_data);
-    }
+    ext_gui_destroy(plugin);
+    mud_mutex_lock(&self->rt_mutex);
     if (self->handle) {
         g_rt.destroy(self->handle);
         self->handle = 0;
     }
+    mud_mutex_unlock(&self->rt_mutex);
+    mud_mutex_destroy(&self->rt_mutex);
     free(self->scratch_l);
     free(self->scratch_r);
     free(self);
@@ -786,43 +1214,58 @@ static bool plugin_activate(
         self->scratch_r = nr;
         self->scratch_cap = cap;
     }
-    return g_rt.activate(self->handle, sample_rate, min_frames_count, max_frames_count) != 0;
+    mud_mutex_lock(&self->rt_mutex);
+    bool ok = g_rt.activate(self->handle, sample_rate, min_frames_count, max_frames_count) != 0;
+    mud_mutex_unlock(&self->rt_mutex);
+    return ok;
 }
 
 static void plugin_deactivate(const clap_plugin_t* plugin) {
     MudClapInstance* self = (MudClapInstance*)plugin->plugin_data;
+    mud_mutex_lock(&self->rt_mutex);
     g_rt.deactivate(self->handle);
+    mud_mutex_unlock(&self->rt_mutex);
 }
 
 static bool plugin_start_processing(const clap_plugin_t* plugin) {
     MudClapInstance* self = (MudClapInstance*)plugin->plugin_data;
-    return g_rt.start_processing(self->handle) != 0;
+    mud_mutex_lock(&self->rt_mutex);
+    bool ok = g_rt.start_processing(self->handle) != 0;
+    mud_mutex_unlock(&self->rt_mutex);
+    return ok;
 }
 
 static void plugin_stop_processing(const clap_plugin_t* plugin) {
     MudClapInstance* self = (MudClapInstance*)plugin->plugin_data;
+    mud_mutex_lock(&self->rt_mutex);
     g_rt.stop_processing(self->handle);
+    mud_mutex_unlock(&self->rt_mutex);
 }
 
 static void plugin_reset(const clap_plugin_t* plugin) {
     MudClapInstance* self = (MudClapInstance*)plugin->plugin_data;
+    mud_mutex_lock(&self->rt_mutex);
     g_rt.reset(self->handle);
+    mud_mutex_unlock(&self->rt_mutex);
 }
 
 static clap_process_status plugin_process(const clap_plugin_t* plugin, const clap_process_t* process) {
     MudClapInstance* self = (MudClapInstance*)plugin->plugin_data;
     if (!process) return CLAP_PROCESS_ERROR;
 
+    // Emit any UI-originated parameter gestures/values to the host DAW first.
+    drain_ui_queue_to_host(self, process->out_events);
+
     const uint32_t frames = process->frames_count;
     const size_t in_ev_n = collect_clap_events(process->in_events, self->in_events, MUD_MAX_CLAP_EVENTS);
 
-    if (frames == 0) {
-        if (in_ev_n > 0) g_rt.params_flush(self->handle, self->in_events, in_ev_n);
-        return CLAP_PROCESS_CONTINUE;
-    }
-
-    if (process->audio_outputs_count == 0 || !process->audio_outputs || !process->audio_outputs[0].data32) {
-        if (in_ev_n > 0) g_rt.params_flush(self->handle, self->in_events, in_ev_n);
+    if (frames == 0 || process->audio_outputs_count == 0 || !process->audio_outputs || !process->audio_outputs[0].data32) {
+        if (in_ev_n > 0) {
+            mud_mutex_lock(&self->rt_mutex);
+            g_rt.params_flush(self->handle, self->in_events, in_ev_n);
+            sync_plain_param_cache_locked(self);
+            mud_mutex_unlock(&self->rt_mutex);
+        }
         return CLAP_PROCESS_CONTINUE;
     }
 
@@ -851,7 +1294,6 @@ static clap_process_status plugin_process(const clap_plugin_t* plugin, const cla
         }
     }
 
-    // Optional sidechain bus (audio_inputs[1] for effects, or audio_inputs[0] for instruments).
     const float* side_l = NULL;
     const float* side_r = NULL;
     size_t side_l_len = 0;
@@ -893,6 +1335,11 @@ static clap_process_status plugin_process(const clap_plugin_t* plugin, const cla
     }
 
     uint32_t out_ev_count = 0;
+    MudClapAnalysisOut snap;
+    bool has_snap = false;
+    bool lat_changed = false;
+
+    mud_mutex_lock(&self->rt_mutex);
     const int32_t status = g_rt.process(
         self->handle,
         out_l, (size_t)frames,
@@ -904,6 +1351,20 @@ static clap_process_status plugin_process(const clap_plugin_t* plugin, const cla
         self->out_events, MUD_MAX_CLAP_EVENTS,
         &out_ev_count
     );
+    if (in_ev_n > 0) {
+        sync_plain_param_cache_locked(self);
+    }
+    if (g_rt.analysis_pop(self->handle, &snap)) {
+        has_snap = true;
+    }
+    if (g_rt.take_latency_changed(self->handle)) {
+        lat_changed = true;
+    }
+    mud_mutex_unlock(&self->rt_mutex);
+
+    if (has_snap) {
+        publish_analysis_seqlock(self, &snap);
+    }
 
     // Emit any outgoing MIDI events into `process->out_events`.
     if (out_ev_count > 0 && process->out_events && process->out_events->try_push) {
@@ -929,9 +1390,11 @@ static clap_process_status plugin_process(const clap_plugin_t* plugin, const cla
         }
     }
 
-    // Request main-thread callback if dynamic latency changed.
-    if (g_rt.take_latency_changed(self->handle) && self->host && self->host->request_callback) {
-        self->host->request_callback(self->host);
+    if (lat_changed) {
+        atomic_store_explicit(&self->latency_dirty, true, memory_order_release);
+        if (self->host && self->host->request_callback) {
+            self->host->request_callback(self->host);
+        }
     }
 
     return (clap_process_status)status;
@@ -948,6 +1411,7 @@ static const void* plugin_get_extension(const clap_plugin_t* plugin, const char*
     if (strcmp(id, CLAP_EXT_STATE) == 0) return &g_ext_state;
     if (strcmp(id, CLAP_EXT_RENDER) == 0) return &g_ext_render;
     if (strcmp(id, CLAP_EXT_PRESET_LOAD) == 0) return &g_ext_preset_load;
+    if (strcmp(id, CLAP_EXT_TIMER_SUPPORT) == 0) return &g_ext_timer_support;
     if (strcmp(id, CLAP_EXT_GUI) == 0) {
         return (g_gui_factory || self->gui.attached) ? &g_ext_gui : NULL;
     }
@@ -956,8 +1420,10 @@ static const void* plugin_get_extension(const clap_plugin_t* plugin, const char*
 
 static void plugin_on_main_thread(const clap_plugin_t* plugin) {
     MudClapInstance* self = (MudClapInstance*)plugin->plugin_data;
-    if (self->host_latency && self->host_latency->changed) {
-        self->host_latency->changed(self->host);
+    if (atomic_exchange_explicit(&self->latency_dirty, false, memory_order_acq_rel)) {
+        if (self->host_latency && self->host_latency->changed) {
+            self->host_latency->changed(self->host);
+        }
     }
     if (self->gui.attached && self->gui.on_timer) {
         self->gui.on_timer(self->gui.user_data);
@@ -990,15 +1456,33 @@ static const clap_plugin_t* factory_create_plugin(
 
     MudClapInstance* self = (MudClapInstance*)calloc(1, sizeof(MudClapInstance));
     if (!self) return NULL;
+    mud_mutex_init(&self->rt_mutex);
     self->host = host;
+    self->gui_timer_id = CLAP_INVALID_ID;
     self->handle = g_rt.create(
         mud_embedded_presets_json_len > 0 ? mud_embedded_presets_json : NULL,
         mud_embedded_presets_json_len
     );
     if (!self->handle) {
+        mud_mutex_destroy(&self->rt_mutex);
         free(self);
         return NULL;
     }
+
+    self->gui_host.host_ctx = self;
+    self->gui_host.plugin_id = g_descriptor.id;
+    self->gui_host.plugin_name = g_descriptor.name;
+    self->gui_host.get_params_json = gui_host_get_params_json;
+    self->gui_host.get_param_plain = gui_host_get_param_plain;
+    self->gui_host.set_param_begin = gui_host_set_param_begin;
+    self->gui_host.set_param_value = gui_host_set_param_value;
+    self->gui_host.set_param_end = gui_host_set_param_end;
+    self->gui_host.get_preset_catalog_json = gui_host_get_preset_catalog_json;
+    self->gui_host.preset_action = gui_host_preset_action;
+    self->gui_host.get_analysis_snapshot = gui_host_get_analysis_snapshot;
+    self->gui_host.request_resize = gui_host_request_resize;
+    self->gui_host.resolve_blood_symbol = resolve_blood_symbol_impl;
+
     self->plugin.desc = &g_descriptor;
     self->plugin.plugin_data = self;
     self->plugin.init = plugin_init;
@@ -1124,7 +1608,9 @@ static const clap_preset_discovery_factory_t g_preset_factory = {
 
 bool mud_clap_entry_init(const char* plugin_path) {
     (void)plugin_path;
-    return load_blood_runtime();
+    if (!load_blood_runtime()) return false;
+    mud_gui_bridge_register();
+    return true;
 }
 
 void mud_clap_entry_deinit(void) {}
