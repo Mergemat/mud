@@ -85,7 +85,7 @@ impl mud.Plugin for Drive {
 
 ## 5. Native UI (`mud.View`) & WGSL shaders
 
-Define an optional `pub fn view() -> mud.View` to declare a custom native JUCE editor (`box`, `ellipse`, `path`, `text`, `value`, `readout`, `spectrum`, `knob`, `slider`, `select`, `toggle`, `xy_pad`, `preset_bar`, and `shader`). Stock auto-generated views include a preset bar automatically; custom views opt in via `v.preset_bar(...)`. Any unbound parameter gets a stock control appended automatically. See [SHADERS.md](SHADERS.md) for WGSL GPU layers and compute passes.
+Define an optional `pub fn view() -> mud.View` to declare a custom native JUCE editor (`box`, `ellipse`, `path`, `text`, `value`, `readout`, `spectrum`, `knob`, `slider`, `select`, `toggle`, `xy_pad`, and `shader`). The native host automatically renders a top preset bar above every plugin view (both stock and custom). Any unbound parameter gets a stock control appended automatically. See [SHADERS.md](SHADERS.md) for WGSL GPU layers and compute passes.
 
 ## 6. Verification & native packaging
 

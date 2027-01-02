@@ -335,45 +335,31 @@ private:
 class SceneButton final : public ToggleButton {
 public:
     static String actionAccessibleTitle(const String& action) {
-        if (action == "saveA")        return "Save A";
-        if (action == "saveB")        return "Save B";
-        if (action == "recallA")      return "Recall A";
-        if (action == "recallB")      return "Recall B";
-        if (action == "undo")         return "Undo";
-        if (action == "redo")         return "Redo";
-        if (action == "presetPrev")   return "Previous Preset";
-        if (action == "presetNext")   return "Next Preset";
-        if (action == "presetMenu")   return "Preset Menu";
-        if (action == "presetSave")   return "Save Preset";
-        if (action == "presetSaveAs") return "Save Preset As";
-        if (action == "presetRename") return "Rename Preset";
-        if (action == "presetDelete") return "Delete Preset";
-        if (action == "presetInit")   return "Initialize Preset";
-        if (action == "presetCopy")   return "Copy Preset";
-        if (action == "presetPaste")  return "Paste Preset";
-        if (action == "presetImport") return "Import Preset";
-        if (action == "presetExport") return "Export Preset";
-        if (action == "presetReveal") return "Reveal Presets Folder";
-        if (action == "presetRescan") return "Rescan Presets";
-        if (action == "sampleOpen")   return "Load Sample";
-        if (action == "sampleClear")  return "Clear Sample";
+        if (action == "saveA")       return "Save A";
+        if (action == "saveB")       return "Save B";
+        if (action == "recallA")     return "Recall A";
+        if (action == "recallB")     return "Recall B";
+        if (action == "undo")        return "Undo";
+        if (action == "redo")        return "Redo";
+        if (action == "sampleOpen")  return "Load Sample";
+        if (action == "sampleClear") return "Clear Sample";
         return action;
     }
 
     SceneButton(Processor& source, NativeActions& edits, const var& node, size_t i, Rectangle<float> area)
-        : bounds(area), index(i), toggle(node["type"] == "Toggle"), actionName(node["action"].toString()), processor(source) {
+        : bounds(area), index(i), toggle(node["type"] == "Toggle"), processor(source) {
+        const auto action = node["action"].toString();
         setClickingTogglesState(false);
         setToggleable(toggle);
-        setComponentID(node.getProperty("id", index < parameterCount ? String(parameters[index].id) : actionName).toString());
+        setComponentID(node.getProperty("id", index < parameterCount ? String(parameters[index].id) : action).toString());
         const String fallbackTitle = index < parameterCount
             ? String::fromUTF8(parameters[index].label)
-            : actionAccessibleTitle(actionName);
+            : actionAccessibleTitle(action);
         setMouseClickGrabsKeyboardFocus(false);
         setTitle(node.getProperty("label", fallbackTitle).toString());
         if (toggle) setDescription(parameters[index].id);
-        else if (actionName == "presetMenu") setDescription(source.presetLabel());
         sync();
-        onClick = [this, &source, &edits, action = actionName, value = float(node["value"])] {
+        onClick = [this, &source, &edits, action, value = float(node["value"])] {
             if (index == parameterCount) edits.perform(action);
             else if (edits.begin(index)) {
                 const auto& p = parameters[index];
@@ -387,7 +373,6 @@ public:
     bool isOn() const { return processor.controls[index]->getValue() >= .5f; }
     void sync() {
         if (toggle) setToggleState(isOn(), dontSendNotification);
-        else if (actionName == "presetMenu") setDescription(processor.presetLabel());
     }
     std::unique_ptr<AccessibilityHandler> createAccessibilityHandler() override {
         if (!toggle) return Button::createAccessibilityHandler();
@@ -420,7 +405,6 @@ public:
     const Rectangle<float> bounds;
     const size_t index;
     const bool toggle;
-    const String actionName;
     Processor& processor;
 };
 
@@ -496,7 +480,6 @@ struct SceneNode {
     }
 
     String label(Processor& processor, const AnalysisFrame* frame) const {
-        if (status == "preset") return processor.presetLabel();
 #ifdef MUD_HAS_SAMPLE
         if (status == "sample") {
             const auto label = processor.samples.description();
@@ -596,8 +579,7 @@ public:
     SceneLabel(const SceneNode& layer, std::function<String()> read)
         : bounds(layer.bounds), value(std::move(read)) {
         setInterceptsMouseClicks(false, false);
-        if (layer.status == "preset") setTitle("Current Preset");
-        else if (layer.status == "sample") setTitle("Current Sample");
+        if (layer.status == "sample") setTitle("Current Sample");
         else if (layer.type == "Value") setTitle(String::fromUTF8(parameters[layer.index].label));
         else if (layer.type == "Readout") setTitle((layer.source + " " + layer.channel).trim() + " " + layer.metric);
     }
@@ -617,6 +599,162 @@ private:
     std::function<String()> value;
 };
 
+// Compact host-owned preset chrome bar rendered automatically above every plugin view.
+class PresetChromeBar final : public juce::Component {
+public:
+    static constexpr int heightPx = 36;
+
+    std::function<void()> onPrev;
+    std::function<void()> onNext;
+    std::function<void(juce::Component*)> onMenu;
+    std::function<void()> onSave;
+
+    explicit PresetChromeBar(const String& pluginTitle)
+        : titleText(pluginTitle),
+          prevBtn("<", "Previous Preset", "mud.preset.prev", false, false),
+          menuBtn("Init", "Preset Menu", "mud.preset.menu", true, false),
+          nextBtn(">", "Next Preset", "mud.preset.next", false, false),
+          saveBtn("Save", "Save Preset", "mud.preset.save", false, true) {
+        setComponentID("mud.preset.bar");
+        setTitle("Preset Bar");
+        setOpaque(true);
+        prevBtn.onClick = [this] { if (onPrev) onPrev(); };
+        nextBtn.onClick = [this] { if (onNext) onNext(); };
+        menuBtn.onClick = [this] { if (onMenu) onMenu(&menuBtn); };
+        saveBtn.onClick = [this] { if (onSave) onSave(); };
+        addAndMakeVisible(prevBtn);
+        addAndMakeVisible(menuBtn);
+        addAndMakeVisible(nextBtn);
+        addAndMakeVisible(saveBtn);
+    }
+
+    void setPresetLabel(const String& label) {
+        menuBtn.setDisplayText(label);
+    }
+
+    void paint(Graphics& g) override {
+        g.fillAll(Colour(0xff101723));
+        g.setColour(Colour(0xff243146));
+        g.fillRect(0, getHeight() - 1, getWidth(), 1);
+        if (!titleBounds.isEmpty()) {
+            g.setColour(Colour(0xff9fb0c8));
+            g.setFont(Font(FontOptions(13.0f, Font::bold)));
+            g.drawText(titleText, titleBounds, Justification::centredLeft, true);
+        }
+    }
+
+    void resized() override {
+        const int w = getWidth();
+        const int h = getHeight();
+        const int padX = 8;
+        const int padY = 5;
+        const int btnH = std::max(18, h - padY * 2);
+        const int gap = 4;
+        const int navW = 26;
+        const int saveW = 48;
+
+        const bool showTitle = w >= 400;
+        const int titleW = showTitle ? std::clamp(w / 4, 84, 160) : 0;
+        titleBounds = showTitle ? Rectangle<int>(padX, 0, titleW, h - 1) : Rectangle<int>{};
+
+        const int rightEdge = w - padX;
+        const int minStartX = showTitle ? (padX + titleW + 8) : padX;
+        const int available = std::max(120, rightEdge - minStartX);
+        const int menuW = std::clamp(available - (navW * 2 + saveW + gap * 3), 80, 320);
+        const int clusterW = navW + gap + menuW + gap + navW + gap + saveW;
+        const int startX = showTitle ? std::max(minStartX, rightEdge - clusterW)
+                                     : std::max(padX, (w - clusterW) / 2);
+
+        int x = startX;
+        prevBtn.setBounds(x, padY, navW, btnH);
+        x += navW + gap;
+        menuBtn.setBounds(x, padY, menuW, btnH);
+        x += menuW + gap;
+        nextBtn.setBounds(x, padY, navW, btnH);
+        x += navW + gap;
+        saveBtn.setBounds(x, padY, saveW, btnH);
+    }
+
+private:
+    class ChromeButton final : public juce::Button {
+    public:
+        ChromeButton(const String& text, const String& accessibleTitle, const String& cid,
+                     bool menuStyle, bool accentStyle)
+            : Button(text), isMenu(menuStyle), isAccent(accentStyle) {
+            setComponentID(cid);
+            setTitle(accessibleTitle);
+            if (isMenu) setDescription(text);
+            setWantsKeyboardFocus(true);
+            setMouseClickGrabsKeyboardFocus(false);
+            setMouseCursor(MouseCursor::PointingHandCursor);
+        }
+
+        void setDisplayText(const String& text) {
+            if (getButtonText() == text) return;
+            setButtonText(text);
+            if (isMenu) setDescription(text);
+            repaint();
+            if (auto* handler = getAccessibilityHandler())
+                handler->notifyAccessibilityEvent(AccessibilityEvent::titleChanged);
+        }
+
+        bool keyPressed(const KeyPress& key) override {
+            if (key.isKeyCode(KeyPress::spaceKey) || key.isKeyCode(KeyPress::returnKey)) {
+                triggerClick();
+                return true;
+            }
+            return Button::keyPressed(key);
+        }
+
+        void paintButton(Graphics& g, bool highlighted, bool down) override {
+            const auto r = getLocalBounds().toFloat().reduced(0.5f);
+            const Colour bg = down ? Colour(0xff2c3b52)
+                            : highlighted ? Colour(0xff233044)
+                            : Colour(0xff182232);
+            g.setColour(bg);
+            g.fillRoundedRectangle(r, 5.0f);
+            g.setColour(highlighted ? Colour(0xff3b4f6e) : Colour(0xff29384f));
+            g.drawRoundedRectangle(r, 5.0f, 1.0f);
+
+            g.setFont(Font(FontOptions(12.5f, isAccent ? Font::bold : Font::plain)));
+            g.setColour(isAccent ? Colour(0xff80d9ee) : Colour(0xffeef3fa));
+            if (isMenu) {
+                const int chevronSpace = 18;
+                g.drawText(getButtonText(), getLocalBounds().withTrimmedLeft(8).withTrimmedRight(chevronSpace),
+                           Justification::centredLeft, true);
+                const float cx = float(getWidth() - 10);
+                const float cy = float(getHeight()) * 0.5f;
+                Path chevron;
+                chevron.startNewSubPath(cx - 3.5f, cy - 1.5f);
+                chevron.lineTo(cx, cy + 2.5f);
+                chevron.lineTo(cx + 3.5f, cy - 1.5f);
+                g.setColour(Colour(0xff80d9ee));
+                g.strokePath(chevron, PathStrokeType(1.4f, PathStrokeType::mitered, PathStrokeType::rounded));
+            } else {
+                g.drawText(getButtonText(), getLocalBounds(), Justification::centred, false);
+            }
+
+            if (hasKeyboardFocus(false)) {
+                g.setColour(Colours::black);
+                g.drawRoundedRectangle(r, 5.0f, 2.5f);
+                g.setColour(Colours::white);
+                g.drawRoundedRectangle(r.reduced(1.0f), 4.0f, 1.0f);
+            }
+        }
+
+    private:
+        const bool isMenu;
+        const bool isAccent;
+    };
+
+    String titleText;
+    Rectangle<int> titleBounds;
+    ChromeButton prevBtn;
+    ChromeButton menuBtn;
+    ChromeButton nextBtn;
+    ChromeButton saveBtn;
+};
+
 class Editor final : public AudioProcessorEditor, private Timer
 #ifdef MUD_HAS_SAMPLE
     , public FileDragAndDropTarget
@@ -626,7 +764,7 @@ class Editor final : public AudioProcessorEditor, private Timer
     using SafeEditor = Component::SafePointer<Editor>;
     String lastPreset, lastSample;
     unsigned presetRevision = 0;
-    bool tracksPrograms=false, tracksSample=false;
+    bool tracksSample = false;
 
     struct PresetMenuBranch {
         std::map<String, PresetMenuBranch> folders;
@@ -658,11 +796,18 @@ class Editor final : public AudioProcessorEditor, private Timer
         }
     };
 
+    void syncPresetChrome() {
+        presetRevision = source.presetRevision();
+        lastPreset = source.presetLabel();
+        presetBar.setPresetLabel(lastPreset);
+    }
+
     void applyPresetValues(const Values& values, bool programChanged) {
         actions.applyValuesAtomic(values);
         source.updateHostDisplay(programChanged
             ? AudioProcessor::ChangeDetails{}.withProgramChanged(true)
             : AudioProcessor::ChangeDetails{}.withNonParameterStateChanged(true));
+        syncPresetChrome();
         for (auto& button : buttons) button->sync();
         repaint();
     }
@@ -676,7 +821,7 @@ class Editor final : public AudioProcessorEditor, private Timer
         const auto res = source.presets.saveUserPresetAs(name, category, source.currentValues(), allowOverwrite, &err);
         if (res == SavePresetResult::Saved) {
             source.updateHostDisplay(AudioProcessor::ChangeDetails{}.withNonParameterStateChanged(true));
-            for (auto& button : buttons) button->sync();
+            syncPresetChrome();
             repaint();
             return;
         }
@@ -726,7 +871,7 @@ class Editor final : public AudioProcessorEditor, private Timer
             const auto res = safe->source.presets.renameActiveUserPreset(newName, &err);
             if (res == SavePresetResult::Saved) {
                 safe->source.updateHostDisplay(AudioProcessor::ChangeDetails{}.withNonParameterStateChanged(true));
-                for (auto& button : safe->buttons) button->sync();
+                safe->syncPresetChrome();
                 safe->repaint();
             } else {
                 safe->showPresetError("Could Not Rename Preset", err.isNotEmpty() ? err : String("Rename failed."));
@@ -747,7 +892,7 @@ class Editor final : public AudioProcessorEditor, private Timer
                 String err;
                 if (safe->source.presets.deleteActiveUserPreset(&err)) {
                     safe->source.updateHostDisplay(AudioProcessor::ChangeDetails{}.withNonParameterStateChanged(true));
-                    for (auto& button : safe->buttons) button->sync();
+                    safe->syncPresetChrome();
                     safe->repaint();
                 } else {
                     safe->showPresetError("Could Not Delete Preset", err.isNotEmpty() ? err : String("Delete failed."));
@@ -779,59 +924,48 @@ class Editor final : public AudioProcessorEditor, private Timer
         });
     }
 
-    void presetAction(const String& action) {
-        if (action == "presetPrev" || action == "presetNext") {
-            Values next {};
-            if (source.presets.stepPreset(action == "presetNext" ? 1 : -1, next)) {
-                const auto scope = source.presets.getActiveState().scope;
-                applyPresetValues(next, scope == PresetScope::Init || scope == PresetScope::Factory);
-            }
-            return;
+    void stepPreset(int delta) {
+        Values next {};
+        if (source.presets.stepPreset(delta, next)) {
+            const auto scope = source.presets.getActiveState().scope;
+            applyPresetValues(next, scope == PresetScope::Init || scope == PresetScope::Factory);
         }
-        if (action == "presetInit") {
-            Values next {};
-            source.presets.loadInit(next);
-            applyPresetValues(next, true);
-            return;
-        }
-        if (action == "presetSave") {
-            String err;
-            const auto res = source.presets.saveCurrentUserPreset(source.currentValues(), &err);
-            if (res == SavePresetResult::Saved) {
-                source.updateHostDisplay(AudioProcessor::ChangeDetails{}.withNonParameterStateChanged(true));
-                for (auto& button : buttons) button->sync();
-                repaint();
-            } else if (res == SavePresetResult::NeedsSaveAs) {
-                showSaveAsDialog();
-            } else {
-                showPresetError("Could Not Save Preset", err);
-            }
-            return;
-        }
-        if (action == "presetSaveAs") { showSaveAsDialog(); return; }
-        if (action == "presetRename") { showRenameDialog(); return; }
-        if (action == "presetDelete") { confirmDeletePreset(); return; }
-        if (action == "presetCopy") {
-            SystemClipboard::copyTextToClipboard(source.presets.exportToClipboardText(source.currentValues()));
-            return;
-        }
-        if (action == "presetPaste") {
-            Values next {};
-            String err;
-            if (source.presets.importFromJsonText(SystemClipboard::getTextFromClipboard(), next, &err))
-                applyPresetValues(next, false);
-            else
-                showPresetError("Could Not Paste Preset", err.isNotEmpty() ? err : String("Clipboard does not contain a valid preset."));
-            return;
-        }
-        if (action == "presetImport") { importExportPresetFile(false); return; }
-        if (action == "presetExport") { importExportPresetFile(true); return; }
-        if (action == "presetReveal") { source.presets.revealUserPresetsFolder(); return; }
-        if (action == "presetRescan") { source.presets.rescanUserPresets(); repaint(); return; }
+    }
 
-        if (action != "presetMenu") return;
+    void loadInitPreset() {
+        Values next {};
+        source.presets.loadInit(next);
+        applyPresetValues(next, true);
+    }
 
-        // Refresh user catalog before opening menu so newly dropped files appear immediately.
+    void savePreset() {
+        String err;
+        const auto res = source.presets.saveCurrentUserPreset(source.currentValues(), &err);
+        if (res == SavePresetResult::Saved) {
+            source.updateHostDisplay(AudioProcessor::ChangeDetails{}.withNonParameterStateChanged(true));
+            syncPresetChrome();
+            repaint();
+        } else if (res == SavePresetResult::NeedsSaveAs) {
+            showSaveAsDialog();
+        } else {
+            showPresetError("Could Not Save Preset", err);
+        }
+    }
+
+    void copyPresetToClipboard() {
+        SystemClipboard::copyTextToClipboard(source.presets.exportToClipboardText(source.currentValues()));
+    }
+
+    void pastePresetFromClipboard() {
+        Values next {};
+        String err;
+        if (source.presets.importFromJsonText(SystemClipboard::getTextFromClipboard(), next, &err))
+            applyPresetValues(next, false);
+        else
+            showPresetError("Could Not Paste Preset", err.isNotEmpty() ? err : String("Clipboard does not contain a valid preset."));
+    }
+
+    void showPresetMenu(juce::Component* target) {
         source.presets.rescanUserPresets();
         const auto active = source.presets.getActiveState();
         const auto factoryList = source.presets.getFactoryPresets();
@@ -907,7 +1041,9 @@ class Editor final : public AudioProcessorEditor, private Timer
        #endif
         menu.addItem(kCmdRescan, "Rescan Presets", true, false);
 
-        menu.showMenuAsync(PopupMenu::Options().withParentComponent(this),
+        auto options = PopupMenu::Options().withParentComponent(this).withDeletionCheck(*this);
+        if (target != nullptr) options = options.withTargetComponent(*target).withMinimumWidth(target->getWidth());
+        menu.showMenuAsync(options,
             [safe = SafeEditor(this), ids = std::move(idLookup)](int chosen) {
                 if (!safe || chosen <= 0) return;
                 if (chosen >= kCatalogBase) {
@@ -922,17 +1058,17 @@ class Editor final : public AudioProcessorEditor, private Timer
                     return;
                 }
                 switch (chosen) {
-                    case kCmdInit:   safe->presetAction("presetInit"); break;
-                    case kCmdSave:   safe->presetAction("presetSave"); break;
-                    case kCmdSaveAs: safe->presetAction("presetSaveAs"); break;
-                    case kCmdRename: safe->presetAction("presetRename"); break;
-                    case kCmdDelete: safe->presetAction("presetDelete"); break;
-                    case kCmdCopy:   safe->presetAction("presetCopy"); break;
-                    case kCmdPaste:  safe->presetAction("presetPaste"); break;
-                    case kCmdImport: safe->presetAction("presetImport"); break;
-                    case kCmdExport: safe->presetAction("presetExport"); break;
-                    case kCmdReveal: safe->presetAction("presetReveal"); break;
-                    case kCmdRescan: safe->presetAction("presetRescan"); break;
+                    case kCmdInit:   safe->loadInitPreset(); break;
+                    case kCmdSave:   safe->savePreset(); break;
+                    case kCmdSaveAs: safe->showSaveAsDialog(); break;
+                    case kCmdRename: safe->showRenameDialog(); break;
+                    case kCmdDelete: safe->confirmDeletePreset(); break;
+                    case kCmdCopy:   safe->copyPresetToClipboard(); break;
+                    case kCmdPaste:  safe->pastePresetFromClipboard(); break;
+                    case kCmdImport: safe->importExportPresetFile(false); break;
+                    case kCmdExport: safe->importExportPresetFile(true); break;
+                    case kCmdReveal: safe->source.presets.revealUserPresetsFolder(); break;
+                    case kCmdRescan: safe->source.presets.rescanUserPresets(); safe->syncPresetChrome(); safe->repaint(); break;
                     default: break;
                 }
             });
@@ -961,12 +1097,20 @@ class Editor final : public AudioProcessorEditor, private Timer
     }
 #endif
 public:
-    explicit Editor(Processor& p) : AudioProcessorEditor(p), source(p) {
+    explicit Editor(Processor& p) : AudioProcessorEditor(p), source(p), presetBar(p.getName()) {
         static const auto scene = JSON::parse(String::fromUTF8(MUDScene::editor_json, MUDScene::editor_jsonSize));
         setComponentID("mud-native");
         setMouseClickGrabsKeyboardFocus(false);
         setTitle(p.getName());
         setFocusContainerType(FocusContainerType::keyboardFocusContainer);
+        actions.enableHistory();
+        presetBar.onPrev = [this] { stepPreset(-1); };
+        presetBar.onNext = [this] { stepPreset(1); };
+        presetBar.onMenu = [this](juce::Component* target) { showPresetMenu(target); };
+        presetBar.onSave = [this] { savePreset(); };
+        addAndMakeVisible(presetBar);
+        syncPresetChrome();
+
         width = wideWidth = scene["width"];
         height = wideHeight = scene["height"];
         compactWidth = scene["compactWidth"];
@@ -974,7 +1118,6 @@ public:
         background = sceneColour(scene["background"], Colours::black);
         setOpaque(background.isOpaque());
         int cadence = 0;
-        bool historyEnabled = false;
         waveform = scene.getProperty("canvasSamples", false);
         fft = unsigned(int(scene.getProperty("canvasSpectra",bool(scene["canvasFFT"]) ? int(shader::All) : 0)));
         if (auto* nodes = scene["nodes"].getArray()) {
@@ -986,7 +1129,6 @@ public:
                     if (compactWidth) offsets.emplace(&child,node.compactOffset);
                     addAndMakeVisible(child);
                 };
-                tracksPrograms |= node.status=="preset";
                 tracksSample |= node.status=="sample";
                 if (node.type == "Shader")
                     cadence = std::max(cadence, int(n.getProperty("fps", 30)));
@@ -1031,15 +1173,7 @@ public:
                     attach(y, Mode::vertical, parameterCount, false);
                 } else if (node.type == "Action" || node.type == "Button" || node.type == "Toggle") {
                     const auto action=n["action"].toString();
-                    if (!historyEnabled && n.hasProperty("action") && !action.startsWith("sample")) {
-                        actions.enableHistory();
-                        historyEnabled = true;
-                    }
                     auto button = std::make_unique<SceneButton>(source, actions, n, node.index, node.bounds);
-                    if (action.startsWith("preset")) {
-                        tracksPrograms = true;
-                        button->onClick = [this, action] { presetAction(action); };
-                    }
 #ifdef MUD_HAS_SAMPLE
                     if (action=="sampleOpen") button->onClick=[this]{chooseSample();};
                     if (action=="sampleClear") button->onClick=[this]{openSample({});};
@@ -1083,13 +1217,16 @@ public:
                 needsAudio |= shaderAudio || node.plot;
             }
         }
-        if (tracksPrograms) watched.fill(true);
+        // Host chrome preset bar always tracks all parameters for live `*` dirty status.
+        watched.fill(true);
         setResizable(true, false);
-        const int alternateW=compactWidth ? compactWidth : width;
-        const int alternateH=compactHeight ? compactHeight : height;
-        setResizeLimits(std::max(1,std::min(width,alternateW)/2),std::max(1,std::min(height,alternateH)/2),
-                        3*std::max(width,alternateW),3*std::max(height,alternateH));
-        setSize(width, height);
+        const int alternateW = compactWidth ? compactWidth : width;
+        const int alternateH = compactHeight ? compactHeight : height;
+        setResizeLimits(std::max(1, std::min(width, alternateW) / 2),
+                        std::max(1, std::min(height, alternateH) / 2) + PresetChromeBar::heightPx,
+                        3 * std::max(width, alternateW),
+                        3 * std::max(height, alternateH) + PresetChromeBar::heightPx);
+        setSize(width, height + PresetChromeBar::heightPx);
 #ifdef MUD_CANVAS
         // Draw-only controls observe parameter changes without repainting
         // every tick. Only linked frame callbacks or clock reads animate.
@@ -1109,7 +1246,7 @@ public:
             });
             startTimer(16);
         }
-        else if (!rehearsing && (tracksSample || tracksPrograms || std::any_of(watched.begin(), watched.end(), [](bool b) { return b; })))
+        else if (!rehearsing)
             startTimer(16);
     }
 
@@ -1129,13 +1266,17 @@ public:
     }
 
     void resized() override {
-        const auto fit=[&](int w,int h){ return std::min(float(getWidth())/w,float(getHeight())/h); };
-        compact=compactWidth && compactHeight && fit(compactWidth,compactHeight)>fit(wideWidth,wideHeight);
-        width=compact ? compactWidth : wideWidth;
-        height=compact ? compactHeight : wideHeight;
-        const float scale = fit(width,height);
-        transform = AffineTransform::scale(scale).translated(0.5f * (getWidth() - width * scale),
-                                                            0.5f * (getHeight() - height * scale));
+        const int chromeH = PresetChromeBar::heightPx;
+        presetBar.setBounds(0, 0, getWidth(), chromeH);
+        const int canvasH = std::max(1, getHeight() - chromeH);
+        const auto fit = [&](int w, int h) { return std::min(float(getWidth()) / w, float(canvasH) / h); };
+        compact = compactWidth && compactHeight && fit(compactWidth, compactHeight) > fit(wideWidth, wideHeight);
+        width = compact ? compactWidth : wideWidth;
+        height = compact ? compactHeight : wideHeight;
+        const float scale = fit(width, height);
+        transform = AffineTransform::scale(scale).translated(
+            0.5f * (getWidth() - width * scale),
+            float(chromeH) + 0.5f * (canvasH - height * scale));
         const auto viewport = Rectangle<float>(0, 0, float(width), float(height));
         const auto layout = [&](auto& group) {
             for (auto& item : group) {
@@ -1153,6 +1294,7 @@ public:
 
     void paint(Graphics& g) override {
         g.fillAll(background);
+        g.reduceClipRegion(0, PresetChromeBar::heightPx, getWidth(), std::max(0, getHeight() - PresetChromeBar::heightPx));
         g.addTransform(transform);
         g.reduceClipRegion(0, 0, width, height);
         const auto* frame = currentFrame();
@@ -1249,14 +1391,12 @@ private:
         const auto currentNotes=source.noteRevision.load(std::memory_order_acquire);
         changed |= std::exchange(lastNoteRevision,currentNotes)!=currentNotes;
 #endif
-        bool presetChanged = false;
-        if (tracksPrograms && (changed || source.presetRevision() != presetRevision)) {
+        if (changed || source.presetRevision() != presetRevision) {
             presetRevision = source.presetRevision();
             auto label = source.presetLabel();
-            presetChanged = label != lastPreset;
-            lastPreset = std::move(label);
-            if (presetChanged) {
-                for (auto& button : buttons) button->sync();
+            if (label != lastPreset) {
+                lastPreset = std::move(label);
+                presetBar.setPresetLabel(lastPreset);
             }
         }
 #ifdef MUD_HAS_SAMPLE
@@ -1300,8 +1440,8 @@ private:
 #endif
         // Invalidate in scene coordinates, including compact-layout offsets.
         // A shader's audio inputs never require repainting its old frame.
-        if (changed || plotsChanged || presetChanged || taps) for (auto& layer : layers) {
-            bool redraw = (layer.plot && plotsChanged) || (presetChanged && layer.status=="preset");
+        if (changed || plotsChanged || taps) for (auto& layer : layers) {
+            bool redraw = (layer.plot && plotsChanged);
             if (layer.index < parameterCount)
                 redraw |= now[layer.index] != previous[layer.index];
             if (layer.source == "tap") {
@@ -1341,6 +1481,7 @@ private:
     Colour background;
     AffineTransform transform;
     NativeActions actions {source};
+    PresetChromeBar presetBar;
 #ifdef MUD_CANVAS
     CanvasProgram program;
     bool canvasClock = false;

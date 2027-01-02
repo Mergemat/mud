@@ -68,8 +68,7 @@ impl mud.Plugin for Saturator {
 
 pub fn view() -> mud.View {
     let v = mud.View.new(640, 300, mud.ViewOpts { background: "#0d1117" })
-    v.text("SATURATOR", 24.0, 16.0, 180.0, 30.0, mud.TextOpts { size: 18.0, color: "#f0f6fc" })
-    v.preset_bar(216.0, 16.0, 400.0, 30.0)
+    v.text("SATURATOR", 24.0, 18.0, 220.0, 28.0, mud.TextOpts { size: 18.0, color: "#f0f6fc" })
     v.spectrum(24.0, 56.0, 592.0, 96.0)
     let ids = ["drive", "bias", "mix", "trim"]
     let labels = ["DRIVE", "BIAS", "MIX", "OUTPUT"]

@@ -108,21 +108,6 @@ pub struct ShaderOpts {
     pub inputs: Vec<ShaderInput> = []
 }
 
-pub struct PresetBarOpts {
-    pub fill: str = "#161d29"
-    pub stroke: str = "#2a3548"
-    pub button_fill: str = "#1f2938"
-    pub text_color: str = "#eef3fa"
-    pub accent_color: str = "#80d9ee"
-    pub radius: f64 = 6.0
-    pub show_save: bool = true
-}
-
-pub struct ActionOpts {
-    pub label: str = ""
-    pub id: str = ""
-}
-
 fn jstr(s: str) -> str {
     std.json.encode(s)
 }
@@ -244,79 +229,4 @@ pub fn View.shader(mut v: View, src: str, x: f64, y: f64, width: f64, height: f6
             inputs: opts.inputs.clone(),
         }),
     })
-}
-
-/// Interactive host/UI action hit region (e.g. `presetPrev`, `presetNext`, `presetMenu`, `presetSave`, `undo`, `redo`).
-pub fn View.action(mut v: View, action: str, x: f64, y: f64, width: f64, height: f64, opts: ActionOpts = ActionOpts {}) {
-    track_bottom(mut v, y, height)
-    let lbl = if opts.label.is_empty() { "" } else { ",\"label\":${jstr(opts.label)}" }
-    let cid = if opts.id.is_empty() { "" } else { ",\"id\":${jstr(opts.id)}" }
-    let json = "{\"type\":\"Action\",\"action\":${jstr(action)},\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height$lbl$cid}"
-    v.items.push(ViewItem { node_json: json })
-}
-
-/// Dynamic text readout displaying the active preset name (including `*` when modified).
-pub fn View.preset_label(mut v: View, x: f64, y: f64, width: f64, height: f64, opts: TextOpts = TextOpts {}) {
-    track_bottom(mut v, y, height)
-    let json = "{\"type\":\"Text\",\"text\":\"Init\",\"status\":\"preset\",\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height,\"color\":${jstr(opts.color)},\"fontSize\":${opts.size},\"align\":${jstr(opts.align)},\"fontWeight\":${jstr(opts.weight)}}"
-    v.items.push(ViewItem { node_json: json })
-}
-
-/// Complete horizontal preset bar with Prev/Next navigation, active preset menu, and optional Save button.
-pub fn View.preset_bar(mut v: View, x: f64, y: f64, width: f64, height: f64, opts: PresetBarOpts = PresetBarOpts {}) {
-    track_bottom(mut v, y, height)
-    let pad = 3.0
-    let gap = 4.0
-    let inner_h = std.f64.max(16.0, height - pad * 2.0)
-    let btn_w = std.f64.min(28.0, std.f64.max(20.0, inner_h))
-    let save_w = if opts.show_save { std.f64.min(54.0, std.f64.max(40.0, width * 0.16)) } else { 0.0 }
-    let inner_y = y + pad
-    let r = std.f64.max(0.0, opts.radius - 1.5)
-    let font_sz = std.f64.min(13.0, std.f64.max(10.0, inner_h * 0.52))
-
-    // Outer container
-    v.box(x, y, width, height, BoxOpts {
-        fill: opts.fill.clone(),
-        stroke: opts.stroke.clone(),
-        stroke_width: 1.0,
-        radius: opts.radius,
-    })
-
-    // Previous preset button
-    let prev_x = x + pad
-    v.box(prev_x, inner_y, btn_w, inner_h, BoxOpts { fill: opts.button_fill.clone(), radius: r })
-    v.text("<", prev_x, inner_y, btn_w, inner_h, TextOpts { color: opts.text_color.clone(), size: font_sz, align: "center" })
-    v.action("presetPrev", prev_x, inner_y, btn_w, inner_h, ActionOpts { label: "Previous Preset", id: "preset.prev" })
-
-    // Next preset button
-    let next_x = prev_x + btn_w + gap
-    v.box(next_x, inner_y, btn_w, inner_h, BoxOpts { fill: opts.button_fill.clone(), radius: r })
-    v.text(">", next_x, inner_y, btn_w, inner_h, TextOpts { color: opts.text_color.clone(), size: font_sz, align: "center" })
-    v.action("presetNext", next_x, inner_y, btn_w, inner_h, ActionOpts { label: "Next Preset", id: "preset.next" })
-
-    // Preset selector menu
-    let menu_x = next_x + btn_w + gap
-    let right_reserved = if opts.show_save { save_w + gap + pad } else { pad }
-    let menu_w = std.f64.max(40.0, (x + width - right_reserved) - menu_x)
-    v.box(menu_x, inner_y, menu_w, inner_h, BoxOpts { fill: opts.button_fill.clone(), radius: r })
-    let chevron_w = 16.0
-    v.preset_label(menu_x + 8.0, inner_y, std.f64.max(16.0, menu_w - chevron_w - 8.0), inner_h, TextOpts {
-        color: opts.text_color.clone(),
-        size: font_sz,
-        align: "left",
-    })
-    v.text("v", menu_x + menu_w - chevron_w, inner_y, chevron_w, inner_h, TextOpts {
-        color: opts.accent_color.clone(),
-        size: std.f64.max(9.0, font_sz - 2.0),
-        align: "center",
-    })
-    v.action("presetMenu", menu_x, inner_y, menu_w, inner_h, ActionOpts { label: "Preset Menu", id: "preset.menu" })
-
-    // Save preset button
-    if opts.show_save {
-        let save_x = x + width - pad - save_w
-        v.box(save_x, inner_y, save_w, inner_h, BoxOpts { fill: opts.button_fill.clone(), radius: r })
-        v.text("Save", save_x, inner_y, save_w, inner_h, TextOpts { color: opts.accent_color.clone(), size: font_sz, align: "center" })
-        v.action("presetSave", save_x, inner_y, save_w, inner_h, ActionOpts { label: "Save Preset", id: "preset.save" })
-    }
 }

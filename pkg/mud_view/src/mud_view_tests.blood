@@ -7,7 +7,7 @@ test "wgsl compilation and native scene generation" {
         assert compiled.metal.contains("MUD WGSL v1")
         assert compiled.spirv_hex.starts_with("07230203")
 
-        let v = CompiledView { width: 640, height: 240, background: "#0c141f", title: "Demo", is_stock: true, shaders: [] }
+        let v = CompiledView { width: 640, height: 240, background: "#0c141f", title: "Demo", shaders: [] }
         let params: Vec<mud.Param> = [
             mud.Param.db("gain", 0.0, -24.0, 12.0),
             mud.Param.choice("mode", "Clean", [mud.choice("Clean", 0.0f32), mud.choice("Warm", 1.0f32)]),
@@ -16,14 +16,7 @@ test "wgsl compilation and native scene generation" {
         assert scene.contains("\"Slider\"")
         assert scene.contains("\"Select\"")
         assert scene.contains("\"gain\"")
-        assert scene.contains("\"presetMenu\"")
-        assert scene.contains("\"presetPrev\"")
-        assert scene.contains("\"presetNext\"")
-        assert scene.contains("\"presetSave\"")
-        assert scene.contains("\"status\":\"preset\"")
-
-        let custom = CompiledView { width: 640, height: 240, background: "#0c141f", title: "Custom", is_stock: false, shaders: [] }
-        let custom_scene = native_scene(custom, params)
-        assert !custom_scene.contains("\"presetMenu\"")
+        assert !scene.contains("\"presetMenu\"")
+        assert !scene.contains("\"status\":\"preset\"")
     }
 }

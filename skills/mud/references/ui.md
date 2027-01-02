@@ -21,8 +21,10 @@ pub fn view() -> mud.View {
 
 - **Primitives**: `v.box`, `v.ellipse`, `v.path`, `v.text`
 - **Live Readouts**: `v.value(param_id, ...)`, `v.readout(...)`, `v.spectrum(...)`
-- **Controls**: `v.knob(param_id, ...)`, `v.slider(param_id, ...)`, `v.select(param_id, ...)`, `v.toggle(param_id, ...)`, `v.xy_pad(id_x, id_y, ...)`, `v.preset_bar(x, y, w, h, mud.PresetBarOpts { ... })`
+- **Controls**: `v.knob(param_id, ...)`, `v.slider(param_id, ...)`, `v.select(param_id, ...)`, `v.toggle(param_id, ...)`, `v.xy_pad(id_x, id_y, ...)`
 - **GPU Shaders**: `v.shader("meter.wgsl", x, y, w, h, mud.ShaderOpts { ... })`
+
+The native host renders a top preset chrome bar automatically above every plugin view.
 
 ## WGSL Shaders
 

@@ -154,16 +154,11 @@ test "runner zero-alloc RT budget and C ABI describe" {
 test "view builder produces valid JSON" {
     let v = View.new(640, 320)
     v.text("Drive", 20.0, 16.0, 200.0, 24.0)
-    v.preset_bar(240.0, 14.0, 380.0, 28.0)
     v.knob("gain", 24.0, 64.0, 80.0, 80.0)
     v.shader("meter.wgsl", 120.0, 64.0, 200.0, 80.0)
     let json = std.json.encode(v)
     assert(json.contains("Knob"))
     assert(json.contains("meter.wgsl"))
-    assert(json.contains("presetMenu"))
-    assert(json.contains("presetPrev"))
-    assert(json.contains("presetNext"))
-    assert(json.contains("presetSave"))
     assert(v.bound.len() == 1u64)
 }
 
