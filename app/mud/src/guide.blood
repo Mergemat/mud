@@ -160,6 +160,8 @@ Frame Context (`ctx: mud.Frame`):
   ctx.note(k), ctx.cc(n)      MIDI note velocity (0..1) and CC value (0..1)
   ctx.pitch_bend()            MIDI pitch bend (-1..1), ctx.aftertouch() (0..1)
   ctx.observe(i, val)         Publish meter/readout value for observation i
+  ctx.telemetry(slot, val)    Publish zero-alloc f32 telemetry (0..31) to UI `on_frame`
+  ctx.telemetry_f64(slot, v)  Publish f64 telemetry (converted to f32) to UI `on_frame`
   ctx.tap(i, l, r)            Publish tap audio for `--tap <name>` inspection
   ctx.send_note(ch, k, vel)   Queue outgoing MIDI note (requires midi_out: true)
   ctx.send_cc(ch, cc, val)    Queue outgoing MIDI CC (requires midi_out: true)"#
@@ -232,15 +234,29 @@ Available widgets on `mud.View`:
   v.value(param_id, x, y, w, h, ValueOpts)
   v.readout(x, y, w, h, ReadoutOpts { source, metric, tap, ... })
   v.spectrum(x, y, w, h, SpectrumOpts)
-  v.knob(param_id, x, y, w, h)      v.slider(param_id, x, y, w, h, ControlOpts)
+  v.canvas(id, x, y, w, h, CanvasOpts)
+  v.button(id, x, y, w, h, ButtonOpts { label, toggle, active, style, ... })
+  v.knob(param_id, x, y, w, h, KnobOpts { taper, skew, knee, reversed, transparent, ... })
+  v.slider(param_id, x, y, w, h, SliderOpts { orientation, taper, skew, knee, reversed, transparent, ... })
   v.select(param_id, x, y, w, h)    v.toggle(param_id, x, y, w, h, ControlOpts)
   v.xy_pad(id_x, id_y, x, y, w, h)
+  v.begin_group(id, GroupOpts) / v.end_group()
+  v.begin_popover(id, x, y, w, h, PopoverOpts) / v.end_popover()
   v.shader("meter.wgsl", x, y, w, h, ShaderOpts)
 
-The native host automatically renders a top preset bar above every plugin view.
-Any parameter not bound in `view()` gets a stock control appended below. WGSL shaders
-implement `fn mud(uv: vec2f) -> vec4f` and are compiled to Metal + SPIR-V by
-`mud-naga` at check/build time."##
+Optional Pure-Blood UI Controller (`impl mud.UiController for MyUi`):
+  - `on_frame(mut ui, mut ctx)`: 60 Hz tick reading `ctx.param(id)` & `ctx.telemetry(slot)`
+    (published from audio `Frame.telemetry(slot, val)`), updating node text/visibility/opacity/disabled,
+    and writing `ctx.set_uniform(slot, val)` -> WGSL `u.custom[0..63]`.
+  - `on_click(mut ui, mut ctx, button_id)`: handle `v.button(...)` clicks & popover toggles.
+  - `on_pointer(mut ui, mut ctx, canvas_id, ev)`: handle `Down`/`Drag`/`Up`/`Hover`/`Leave`/`Wheel` on `v.canvas(...)`.
+  - `draw_canvas(ui, ctx, canvas_id, mut painter)`: crisp AA vector/text drawing via `mud.CanvasPainter`.
+
+The native host automatically renders a top preset bar above every plugin view (presets are
+strictly automatic host chrome). Any unbound parameter gets a stock control appended below.
+WGSL shaders support fullscreen `fn mud(uv: vec2f) -> vec4f`, `@compute` passes, persistent
+`@group(1)` storage buffers, `u.params[256]`, and `u.custom[64]` across macOS (Metal) and
+Windows/Linux (dynamically loaded Vulkan 1.1; zero SDK link dependency)."##
 
 const GUIDE_TESTING: str = r#"Verification, Testing & Audio Analysis
 

@@ -33,8 +33,6 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shellapi.h>
-#else
-#include <dlfcn.h>
 #endif
 
 #ifdef __APPLE__
@@ -99,7 +97,8 @@ static void mud_os_reveal_directory(const char* path_utf8) {
 #else
     char cmd[1024];
     snprintf(cmd, sizeof(cmd), "xdg-open '%s' >/dev/null 2>&1 &", path_utf8);
-    (void)system(cmd);
+    int rc = system(cmd);
+    (void)rc;
 #endif
 }
 #endif
@@ -130,8 +129,8 @@ typedef struct MudUiFullApi {
     void     (*notify_presets_changed)(uint64_t);
     uint32_t (*shader_count)(uint64_t);
     uint64_t (*shader_info)(uint64_t, uint32_t, uint32_t*, uint32_t*, uint32_t*, uint8_t*, size_t);
-    /* Optional Track B export (`mud_ui_get_custom_uniforms`) — NULL when not yet linked. */
-    uint32_t (*get_custom_uniforms)(uint64_t, float*, uint32_t);
+    int32_t  (*get_custom_uniforms)(uint64_t, float*);
+    void     (*set_telemetry)(uint64_t, const float*, size_t);
 } MudUiFullApi;
 
 static bool resolve_ui_full_api(const mud_gui_host_t* host, MudUiFullApi* out) {
@@ -160,13 +159,9 @@ static bool resolve_ui_full_api(const mud_gui_host_t* host, MudUiFullApi* out) {
     BIND_UI(notify_presets_changed, "mud_ui_notify_presets_changed");
     BIND_UI(shader_count, "mud_ui_shader_count");
     BIND_UI(shader_info, "mud_ui_shader_info");
+    BIND_UI(get_custom_uniforms, "mud_ui_get_custom_uniforms");
+    BIND_UI(set_telemetry, "mud_ui_set_telemetry");
     #undef BIND_UI
-    {
-        void* opt_custom = host->resolve_blood_symbol("mud_ui_get_custom_uniforms");
-        if (opt_custom) {
-            memcpy(&out->get_custom_uniforms, &opt_custom, sizeof(out->get_custom_uniforms));
-        }
-    }
     return true;
 #else
     (void)host;
@@ -183,14 +178,8 @@ static bool resolve_ui_full_api(const mud_gui_host_t* host, MudUiFullApi* out) {
     out->notify_presets_changed = mud_ui_notify_presets_changed;
     out->shader_count = mud_ui_shader_count;
     out->shader_info = mud_ui_shader_info;
-    {
-#ifdef RTLD_DEFAULT
-        void* opt_custom = dlsym(RTLD_DEFAULT, "mud_ui_get_custom_uniforms");
-        if (opt_custom) {
-            memcpy(&out->get_custom_uniforms, &opt_custom, sizeof(out->get_custom_uniforms));
-        }
-#endif
-    }
+    out->get_custom_uniforms = mud_ui_get_custom_uniforms;
+    out->set_telemetry = mud_ui_set_telemetry;
     return true;
 #endif
 }
@@ -1041,6 +1030,7 @@ typedef struct MudGuiBridge {
     MudBridgeShaderSlot*  shaders;
     uint32_t              shader_count;
     MudShaderUniforms     shader_uniforms;
+    bool                  had_telemetry;
 } MudGuiBridge;
 
 static double monotonic_seconds(void) {
@@ -1249,13 +1239,28 @@ static void bridge_populate_custom_uniforms(const MudGuiBridge* b, float out_cus
     if (g_custom_uniforms_hook) {
         (void)g_custom_uniforms_hook(b->ui_handle, out_custom, MUD_SHADER_MAX_CUSTOM, g_custom_uniforms_user_data);
     } else if (b && b->ui_api.get_custom_uniforms && b->ui_handle) {
-        (void)b->ui_api.get_custom_uniforms(b->ui_handle, out_custom, MUD_SHADER_MAX_CUSTOM);
+        (void)b->ui_api.get_custom_uniforms(b->ui_handle, out_custom);
     }
 }
 
 static void bridge_on_before_tick(void* ctx) {
     MudGuiBridge* b = (MudGuiBridge*)ctx;
-    if (!b || !b->view || b->shader_count == 0u || !b->shaders) return;
+    if (!b || !b->ui_handle) return;
+
+    // Push latest wait-free audio->UI custom telemetry (up to 32 floats) before `mud_ui_tick_and_render`.
+    if (b->host && b->host->read_telemetry && b->ui_api.set_telemetry) {
+        float telem_buf[32];
+        const uint32_t telem_n = b->host->read_telemetry(b->host->host_ctx, telem_buf, 32u);
+        if (telem_n > 0u) {
+            b->ui_api.set_telemetry(b->ui_handle, telem_buf, (size_t)telem_n);
+            b->had_telemetry = true;
+        } else if (b->had_telemetry) {
+            b->ui_api.set_telemetry(b->ui_handle, telem_buf, 0u);
+            b->had_telemetry = false;
+        }
+    }
+
+    if (!b->view || b->shader_count == 0u || !b->shaders) return;
 
     const double now = monotonic_seconds();
     b->last_tick_sec = now;

@@ -32,6 +32,7 @@ typedef struct mud_gui_host {
         uint64_t*   out_len
     );
     int32_t  (*get_analysis_snapshot)(void* host_ctx, MudClapAnalysisOut* out_snap);
+    uint32_t (*read_telemetry)(void* host_ctx, float* out_buf, size_t max_count);
     int32_t  (*request_resize)(void* host_ctx, uint32_t width, uint32_t height);
     void*    (*resolve_blood_symbol)(const char* sym_name);
 } mud_gui_host_t;

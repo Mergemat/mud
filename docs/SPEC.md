@@ -83,9 +83,16 @@ impl mud.Plugin for Drive {
 - **Filters:** `OnePole`, `DcBlocker`, `Biquad` (RBJ), `Svf` (Cytomic TPT).
 - **Time & spectral:** `DelayLine` (linear & cubic Hermite), `Allpass`, `Comb`, `Fft`, `Stft` (Hann overlap-add), `Convolver` (zero-latency partitioned FFT).
 
-## 5. Native UI (`mud.View`) & WGSL shaders
+## 5. Native UI (`mud.View`), `mud.UiController` & 3-OS WGSL shaders
 
-Define an optional `pub fn view() -> mud.View` to declare a custom native editor (`box`, `ellipse`, `path`, `text`, `value`, `readout`, `spectrum`, `knob`, `slider`, `select`, `toggle`, `xy_pad`, and `shader`) rendered by `pkg/mud_ui`. The native host automatically renders a top preset bar above every plugin view (both stock and custom). Any unbound parameter gets a stock control appended automatically. See [SHADERS.md](SHADERS.md) for WGSL GPU layers and compute passes.
+Define an optional `pub fn view() -> mud.View` to declare a custom native editor rendered by `pkg/mud_ui`:
+- **Primitives & readouts:** `box`, `ellipse`, `path`, `text`, `value`, `readout`, `spectrum`.
+- **Interactive controls:** `knob` & `slider` (supporting `KnobOpts` / `SliderOpts` with `taper` (`"linear"`, `"log"`, `"power"`), `skew`, `knee`, `reversed`, and `transparent` hit-only overlays), `select`, `toggle`, `xy_pad`, `button`, and `canvas`.
+- **Layering & popovers:** `begin_group`/`end_group` (`GroupOpts`) for coordinated visibility/opacity/disabled/z-index control, and `begin_popover`/`end_popover` (`PopoverOpts`) for anchored floating overlays with pointer blocking and outside-click dismissal.
+- **Pure-Blood controller (`impl mud.UiController`):** Optional stateful controller receiving 60 Hz `on_frame(mut ui, mut ctx)` (with real-time audio→UI `Frame.telemetry(slot, val)` / `ctx.telemetry(slot)` up to 32 floats and live `ctx.set_uniform(slot, val)` writing WGSL `u.custom[64]`), `on_click(mut ui, mut ctx, button_id)`, `on_pointer(mut ui, mut ctx, canvas_id, ev)`, and `draw_canvas(ui, ctx, canvas_id, mut painter)` using `CanvasPainter`.
+- **3-OS WGSL GPU shaders (`v.shader`):** Supports fullscreen fragment shaders, `@compute` passes, persistent `@group(1)` storage/uniform buffers, normalized `u.params[256]`, and `u.custom[64]` across macOS (Metal) and Windows/Linux (dynamically loaded Vulkan 1.1 with zero SDK dependency; gracefully skipped if no Vulkan driver is present). See [SHADERS.md](SHADERS.md).
+
+The native host automatically renders a top preset bar above every plugin view (both stock and custom — presets remain strictly automatic host chrome). Any unbound parameter gets a stock control appended automatically.
 
 ## 6. Verification & native packaging
 

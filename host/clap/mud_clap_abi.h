@@ -150,6 +150,7 @@ uint32_t mud_clap_param_set_plain(uint64_t handle, uint32_t param_idx, double va
 uint64_t mud_clap_preset_catalog_json(uint64_t handle, uint8_t* out_ptr, size_t out_len);
 int32_t  mud_clap_preset_action(uint64_t handle, const uint8_t* act_ptr, size_t act_len, const uint8_t* arg_ptr, size_t arg_len, uint8_t* out_ptr, size_t out_len, uint64_t* out_written);
 uint32_t mud_clap_analysis_pop(uint64_t handle, MudClapAnalysisOut* out_snap);
+uint32_t mud_clap_telemetry_read(uint64_t handle, float* out_ptr, size_t out_len);
 #endif
 
 // Entry point symbols linked by `mud_clap_entry.cpp`.

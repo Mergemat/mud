@@ -156,6 +156,7 @@ typedef struct MudClapVtable {
     uint64_t (*preset_catalog_json)(uint64_t, uint8_t*, size_t);
     int32_t  (*preset_action)(uint64_t, const uint8_t*, size_t, const uint8_t*, size_t, uint8_t*, size_t, uint64_t*);
     uint32_t (*analysis_pop)(uint64_t, MudClapAnalysisOut*);
+    uint32_t (*telemetry_read)(uint64_t, float*, size_t);
 } MudClapVtable;
 
 static MudClapVtable g_rt = {0};
@@ -260,6 +261,7 @@ static bool load_blood_runtime(void) {
     BIND_RT(preset_catalog_json, "mud_clap_preset_catalog_json");
     BIND_RT(preset_action, "mud_clap_preset_action");
     BIND_RT(analysis_pop, "mud_clap_analysis_pop");
+    BIND_RT(telemetry_read, "mud_clap_telemetry_read");
     #undef BIND_RT
     g_rt_loaded = true;
     return true;
@@ -299,6 +301,7 @@ static bool load_blood_runtime(void) {
     g_rt.preset_catalog_json = mud_clap_preset_catalog_json;
     g_rt.preset_action = mud_clap_preset_action;
     g_rt.analysis_pop = mud_clap_analysis_pop;
+    g_rt.telemetry_read = mud_clap_telemetry_read;
     g_rt_loaded = true;
     return true;
 #endif
@@ -348,6 +351,7 @@ static const clap_plugin_descriptor_t g_descriptor = {
 #define MUD_MAX_CLAP_EVENTS 2048
 #define MUD_UI_QUEUE_CAP    512  // power of 2
 #define MUD_MAX_PARAMS_C    128
+#define MUD_MAX_TELEMETRY_C 32
 
 enum {
     MUD_UI_GESTURE_BEGIN = 1,
@@ -365,6 +369,12 @@ typedef struct MudAnalysisSeqlock {
     mud_atomic_u32     seq;
     MudClapAnalysisOut data;
 } MudAnalysisSeqlock;
+
+typedef struct MudTelemetrySeqlock {
+    mud_atomic_u32 seq;
+    uint32_t       count;
+    float          values[MUD_MAX_TELEMETRY_C];
+} MudTelemetrySeqlock;
 
 // --- Per-Instance Wrapper ---
 
@@ -391,8 +401,9 @@ typedef struct MudClapInstance {
     mud_atomic_u32    ui_q_write;
     mud_atomic_u32    ui_q_read;
 
-    // Lock-free seqlock carrying latest audio analysis snapshot to 60 Hz UI thread
-    MudAnalysisSeqlock analysis_ex;
+    // Lock-free seqlock carrying latest audio analysis snapshot & custom telemetry to 60 Hz UI thread
+    MudAnalysisSeqlock  analysis_ex;
+    MudTelemetrySeqlock telemetry_ex;
 
     // Pre-allocated RT event staging arrays (zero allocations in process())
     MudClapEvent in_events[MUD_MAX_CLAP_EVENTS];
@@ -493,6 +504,40 @@ static int32_t read_analysis_seqlock(MudClapInstance* self, MudClapAnalysisOut* 
     return 0;
 }
 
+static void publish_telemetry_seqlock(MudClapInstance* self, const float* vals, uint32_t count) {
+    uint32_t n = count <= MUD_MAX_TELEMETRY_C ? count : MUD_MAX_TELEMETRY_C;
+    uint32_t s = mud_a32_load_rlx(&self->telemetry_ex.seq);
+    mud_a32_store_rel(&self->telemetry_ex.seq, s + 1u);
+    self->telemetry_ex.count = n;
+    if (n > 0u && vals) {
+        memcpy(self->telemetry_ex.values, vals, (size_t)n * sizeof(float));
+    }
+    mud_a32_store_rel(&self->telemetry_ex.seq, s + 2u);
+}
+
+static uint32_t read_telemetry_seqlock(MudClapInstance* self, float* out, size_t max_count) {
+    if (!self || !out || max_count == 0u) return 0u;
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        uint32_t s1 = mud_a32_load_acq(&self->telemetry_ex.seq);
+        if (s1 == 0u || (s1 & 1u) != 0u) return 0u;
+        uint32_t cnt = self->telemetry_ex.count;
+        if (cnt > MUD_MAX_TELEMETRY_C) cnt = MUD_MAX_TELEMETRY_C;
+        float tmp[MUD_MAX_TELEMETRY_C];
+        if (cnt > 0u) {
+            memcpy(tmp, self->telemetry_ex.values, (size_t)cnt * sizeof(float));
+        }
+        uint32_t s2 = mud_a32_load_acq(&self->telemetry_ex.seq);
+        if (s1 == s2) {
+            uint32_t n = (size_t)cnt <= max_count ? cnt : (uint32_t)max_count;
+            if (n > 0u) {
+                memcpy(out, tmp, (size_t)n * sizeof(float));
+            }
+            return n;
+        }
+    }
+    return 0u;
+}
+
 // --- `mud_gui_host_t` Callbacks ---
 
 static uint64_t gui_host_get_params_json(void* host_ctx, uint8_t* out_buf, size_t out_cap) {
@@ -583,6 +628,11 @@ static int32_t gui_host_preset_action(
 static int32_t gui_host_get_analysis_snapshot(void* host_ctx, MudClapAnalysisOut* out_snap) {
     MudClapInstance* self = (MudClapInstance*)host_ctx;
     return read_analysis_seqlock(self, out_snap);
+}
+
+static uint32_t gui_host_read_telemetry(void* host_ctx, float* out_buf, size_t max_count) {
+    MudClapInstance* self = (MudClapInstance*)host_ctx;
+    return read_telemetry_seqlock(self, out_buf, max_count);
 }
 
 static int32_t gui_host_request_resize(void* host_ctx, uint32_t width, uint32_t height) {
@@ -1267,6 +1317,9 @@ static bool plugin_activate(
     mud_mutex_lock(&self->rt_mutex);
     bool ok = g_rt.activate(self->handle, sample_rate, min_frames_count, max_frames_count) != 0;
     mud_mutex_unlock(&self->rt_mutex);
+    if (ok) {
+        publish_telemetry_seqlock(self, NULL, 0u);
+    }
     return ok;
 }
 
@@ -1297,6 +1350,7 @@ static void plugin_reset(const clap_plugin_t* plugin) {
     mud_mutex_lock(&self->rt_mutex);
     g_rt.reset(self->handle);
     mud_mutex_unlock(&self->rt_mutex);
+    publish_telemetry_seqlock(self, NULL, 0u);
 }
 
 static clap_process_status plugin_process(const clap_plugin_t* plugin, const clap_process_t* process) {
@@ -1387,6 +1441,8 @@ static clap_process_status plugin_process(const clap_plugin_t* plugin, const cla
     uint32_t out_ev_count = 0;
     MudClapAnalysisOut snap;
     bool has_snap = false;
+    float telem_buf[MUD_MAX_TELEMETRY_C];
+    uint32_t telem_n = 0u;
     bool lat_changed = false;
 
     mud_mutex_lock(&self->rt_mutex);
@@ -1407,6 +1463,9 @@ static clap_process_status plugin_process(const clap_plugin_t* plugin, const cla
     if (g_rt.analysis_pop(self->handle, &snap)) {
         has_snap = true;
     }
+    if (g_rt.telemetry_read) {
+        telem_n = g_rt.telemetry_read(self->handle, telem_buf, MUD_MAX_TELEMETRY_C);
+    }
     if (g_rt.take_latency_changed(self->handle)) {
         lat_changed = true;
     }
@@ -1414,6 +1473,9 @@ static clap_process_status plugin_process(const clap_plugin_t* plugin, const cla
 
     if (has_snap) {
         publish_analysis_seqlock(self, &snap);
+    }
+    if (telem_n > 0u) {
+        publish_telemetry_seqlock(self, telem_buf, telem_n);
     }
 
     // Emit any outgoing MIDI events into `process->out_events`.
@@ -1530,6 +1592,7 @@ static const clap_plugin_t* factory_create_plugin(
     self->gui_host.get_preset_catalog_json = gui_host_get_preset_catalog_json;
     self->gui_host.preset_action = gui_host_preset_action;
     self->gui_host.get_analysis_snapshot = gui_host_get_analysis_snapshot;
+    self->gui_host.read_telemetry = gui_host_read_telemetry;
     self->gui_host.request_resize = gui_host_request_resize;
     self->gui_host.resolve_blood_symbol = resolve_blood_symbol_impl;
 

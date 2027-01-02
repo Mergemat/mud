@@ -101,9 +101,9 @@ impl mud.Plugin for Drive {
 - **Zero-alloc audio thread**: Allocate `DelayLine`, `Stft`, `Convolver`, and `Vec` buffers in `prepare(mut p, rate)`. Never allocate in `process(mut p, mut ctx)`.
 - **Reset everything**: Clear all filter/delay/oscillator/envelope state in `reset(mut p)` so `mud test` reset determinism passes bit-for-bit.
 
-## Optional Custom Native UI
+## Optional Custom Native UI & 3-OS WGSL Shaders
 
-Omit `pub fn view()` to get automatic stock controls for every parameter. To design a custom native editor (with optional WGSL GPU shaders), add `pub fn view() -> mud.View`:
+Omit `pub fn view()` to get automatic stock controls for every parameter. To design a custom native editor (with interactive `canvas`, `button`, `begin_group`/`end_group`, `begin_popover`/`end_popover`, custom `KnobOpts`/`SliderOpts` taper & transparent overlays, optional `impl mud.UiController` with `Frame.telemetry` → `u.custom[64]`, and 3-OS Metal/Vulkan `@compute` + `@group(1)` WGSL shaders), add `pub fn view() -> mud.View` (presets remain strictly automatic host chrome):
 
 ```blood
 pub fn view() -> mud.View {
