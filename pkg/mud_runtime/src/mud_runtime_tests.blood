@@ -264,15 +264,20 @@ impl mud.Plugin for MetaGain {
         assert std.sys.Fs.exists(std.path.join(cache_dir(), "sdk-hash.json")) ?? false
         assert std.sys.Fs.exists(std.path.join(cache_dir(), "blood")) ?? false
 
-        // Remove the compiled cdylib; a warm metadata-only check must hit the sidecar
-        // without recompiling or dlopening the shared library.
-        std.sys.Fs.remove(cold.cdylib_path) ?? ()
-        assert !(std.sys.Fs.exists(cold.cdylib_path) ?? true)
+        // Remove the compiled cdylib on POSIX (Windows intentionally keeps Blood
+        // cdylibs mapped until process exit, so DeleteFile cannot unlink them in-process).
+        let can_unlink_lib = !(std.os.target() is .Windows)
+        if can_unlink_lib {
+            std.sys.Fs.remove(cold.cdylib_path) ?? ()
+            assert !(std.sys.Fs.exists(cold.cdylib_path) ?? true)
+        }
 
         let warm = compile_plugin_meta(src_path)?
         assert warm.cache_hit
         assert warm.compile_ms == 0.0
-        assert !(std.sys.Fs.exists(warm.cdylib_path) ?? true)
+        if can_unlink_lib {
+            assert !(std.sys.Fs.exists(warm.cdylib_path) ?? true)
+        }
         assert warm.kernel_hash == cold.kernel_hash
         assert warm.spec.name == cold.spec.name
         assert warm.spec.code == cold.spec.code

@@ -20,15 +20,19 @@ fn run_command(mut cmd: std.sys.Command, args: [str]) -> (bool, str, str) needs 
     (ok, std.text.from_utf8_lossy(res.stdout), std.text.from_utf8_lossy(res.stderr))
 }
 
-fn tools_dir() -> str needs { std.sys.Env } {
-    std.sys.Env.var("MUD_TOOLS_DIR") ?? std.path.join(std.sys.Env.var("MUD_ROOT") ?? ".", "build/sdk")
+fn tools_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var_non_empty("MUD_TOOLS_DIR") is .Some(d) { return d }
+    let root = std.sys.Env.var("MUD_ROOT") ?? "."
+    let kit_sdk = std.path.join(root, "sdk")
+    if std.sys.Fs.exists(kit_sdk) ?? false { return kit_sdk }
+    std.path.join(root, "build/sdk")
 }
 
-fn clap_sdk_dir() -> str needs { std.sys.Env } {
+fn clap_sdk_dir() -> str needs { std.sys.Env, std.sys.Fs } {
     std.sys.Env.var("MUD_CLAP_SDK_DIR") ?? std.path.join(tools_dir(), "clap")
 }
 
-fn clap_wrapper_dir() -> str needs { std.sys.Env } {
+fn clap_wrapper_dir() -> str needs { std.sys.Env, std.sys.Fs } {
     std.sys.Env.var("MUD_CLAP_WRAPPER_DIR") ?? std.path.join(tools_dir(), "clap-wrapper")
 }
 
@@ -62,7 +66,7 @@ fn cmake(tools: DesktopTools, args: [str]) needs { std.sys.Env, std.sys.Process 
     if !r.0 { fail mud_core.err("CMAKE", "CMake failed:\n${r.2}\n${r.1}") }
 }
 
-fn validator_path() -> str needs { std.sys.Env } {
+fn validator_path() -> str needs { std.sys.Env, std.sys.Fs } {
     let relative = match std.os.target() {
         .MacOs => "pluginval/pluginval.app/Contents/MacOS/pluginval",
         .Windows => "pluginval/pluginval.exe",
