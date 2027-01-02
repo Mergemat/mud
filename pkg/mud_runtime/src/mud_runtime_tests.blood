@@ -521,9 +521,12 @@ impl mud.UiController for CustomUiCtrl {
         assert parsed_view.items[1].node_json.contains("\"type\":\"Button\"")
         assert parsed_view.items[2].node_json.contains("\"type\":\"Canvas\"")
 
-        // Verify full CLAP+UI staticlib artifact compiles cleanly with `CustomUiCtrl` wired in!
-        let lib_out = std.path.join(dir, "libcustom_ui.a")
-        let _ = build_clap_artifact(proj, "staticlib", lib_out, "dev")?
+        // Verify full CLAP+UI artifact compiles cleanly with `CustomUiCtrl` wired in
+        // (Windows uses cdylib DLL; macOS/Linux use staticlib, matching `pkg/mud_host`).
+        let windows = std.os.target() is .Windows
+        let kind_lib = if windows { "cdylib" } else { "staticlib" }
+        let lib_out = std.path.join(dir, if windows { "custom_ui.dll" } else { "libcustom_ui.a" })
+        let _ = build_clap_artifact(proj, kind_lib, lib_out, "dev")?
         assert std.sys.Fs.exists(lib_out) ?? false
     }
 }
