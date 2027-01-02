@@ -1,0 +1,668 @@
+namespace mud_runtime
+
+// Canonical `.mudpreset` (UTF-8 JSON, v1) parser, serializer, directory discovery,
+// validation, runtime resolver, and host factory preset bundler.
+
+pub const PRESET_FORMAT: str = "mud.preset"
+pub const PRESET_VERSION: u64 = 1u64
+
+@derive(std.Json)
+pub struct PresetPluginId {
+    pub code: str = ""
+    pub name: str = ""
+    pub vendor: str = ""
+    pub version: str = ""
+}
+
+@derive(std.Json)
+pub struct PresetMeta {
+    pub name: str
+    pub category: str = ""
+    pub author: str = ""
+    pub tags: Vec<str> = []
+    pub notes: str = ""
+}
+
+@derive(std.Json)
+pub struct MudPreset {
+    pub format: str = "mud.preset"
+    pub version: u64 = 1u64
+    pub plugin: PresetPluginId = PresetPluginId {}
+    pub meta: PresetMeta
+    pub params: Vec<mud.PresetEntry> = []
+    pub source: str = ""
+}
+
+pub fn MudPreset.qualified_name(p: MudPreset) -> str {
+    if p.meta.category.is_empty() { p.meta.name.clone() }
+    else { "${p.meta.category}/${p.meta.name}" }
+}
+
+pub fn preset_from_spec(spec: mud.PluginSpec, p: mud.Preset, source_path: str) -> MudPreset {
+    let author = if p.author.is_empty() { spec.vendor.clone() } else { p.author.clone() }
+    MudPreset {
+        format: PRESET_FORMAT,
+        version: PRESET_VERSION,
+        plugin: PresetPluginId {
+            code: spec.code.clone(),
+            name: spec.name.clone(),
+            vendor: spec.vendor.clone(),
+            version: spec.version.clone(),
+        },
+        meta: PresetMeta {
+            name: p.name.clone(),
+            category: p.category.clone(),
+            author,
+            tags: p.tags.clone(),
+            notes: p.notes.clone(),
+        },
+        params: p.params.clone(),
+        source: source_path.clone(),
+    }
+}
+
+pub fn init_preset(spec: mud.PluginSpec) -> MudPreset {
+    let entries: Vec<mud.PresetEntry> = []
+    for p in spec.params {
+        let val: mud.PresetValue = if p.unit == .Bool {
+            .Bool(p.default_val >= 0.5f32)
+        } else if !p.choices.is_empty() {
+            .Choice(p.default_choice.clone())
+        } else {
+            .Number(p.default_val.to_f64())
+        }
+        entries.push(mud.PresetEntry { id: p.id.clone(), value: val })
+    }
+    MudPreset {
+        format: PRESET_FORMAT,
+        version: PRESET_VERSION,
+        plugin: PresetPluginId {
+            code: spec.code.clone(),
+            name: spec.name.clone(),
+            vendor: spec.vendor.clone(),
+            version: spec.version.clone(),
+        },
+        meta: PresetMeta {
+            name: "Init",
+            category: "",
+            author: spec.vendor.clone(),
+            tags: [],
+            notes: "Default parameter values",
+        },
+        params: move entries,
+        source: "<init>",
+    }
+}
+
+fn json_err(source: str, text: str, e: std.json.Bad, context: str) -> mud_core.MudError {
+    let pos = e.location(text)
+    mud_core.err_at("PRESET", "$context: ${e.format()}", source, pos.line, pos.column)
+}
+
+fn expect_str_field(cur: std.json.Cursor, field: str, source: str, text: str) -> str fails { mud_core.MudError } {
+    try { cur.as_str()? } catch {
+        e => fail json_err(source, text, e, "invalid '$field' string in preset")
+    }
+}
+
+/// Parse canonical `.mudpreset` v1 UTF-8 JSON.
+pub fn parse_mudpreset(
+    text: str,
+    source_path: str,
+    default_name: str = "",
+    default_category: str = "",
+) -> MudPreset fails { mud_core.MudError } {
+    let root = std.json.Cursor.new(text)
+    let root_kind = try { root.kind()? } catch {
+        e => fail json_err(source_path, text, e, "invalid preset JSON")
+    }
+    if !(root_kind is .Object) {
+        fail mud_core.err_at("PRESET", "preset root must be a JSON object", source_path, 1, 1)
+    }
+
+    let format = ""
+    let has_format = false
+    let version = 0u64
+    let has_version = false
+    let plugin = PresetPluginId {}
+    let meta_name = ""
+    let meta_category = ""
+    let meta_author = ""
+    let meta_tags: Vec<str> = []
+    let meta_notes = ""
+    let has_params = false
+    let params: Vec<mud.PresetEntry> = []
+
+    let fields = root
+    loop {
+        let nf = try { fields.next_field()? } catch {
+            e => fail json_err(source_path, text, e, "invalid preset JSON")
+        }
+        let .Some(f) = nf else { break }
+        let key = try { f.key_str()? } catch {
+            e => fail json_err(source_path, text, e, "invalid preset JSON key")
+        }
+        if key == "format" {
+            format = expect_str_field(f.value, "format", source_path, text)?
+            has_format = true
+        } else if key == "version" {
+            let vk = try { f.value.kind()? } catch {
+                e => fail json_err(source_path, text, e, "invalid 'version' in preset")
+            }
+            if !(vk is .Number) {
+                fail mud_core.err_at("PRESET", "preset 'version' must be integer 1", source_path, 1, 1)
+            }
+            let raw_v = try { f.value.as_f64()? } catch {
+                e => fail json_err(source_path, text, e, "invalid 'version' in preset")
+            }
+            if !std.f64.is_finite(raw_v) || raw_v != 1.0 {
+                fail mud_core.err_at("PRESET", "unsupported preset version '$raw_v' (expected 1)", source_path, 1, 1)
+            }
+            version = 1u64
+            has_version = true
+        } else if key == "plugin" {
+            let pk = try { f.value.kind()? } catch {
+                e => fail json_err(source_path, text, e, "invalid 'plugin' in preset")
+            }
+            if !(pk is .Object) {
+                fail mud_core.err_at("PRESET", "preset 'plugin' must be a JSON object", source_path, 1, 1)
+            }
+            let pcur = f.value
+            loop {
+                let pnf = try { pcur.next_field()? } catch {
+                    e => fail json_err(source_path, text, e, "invalid 'plugin' object in preset")
+                }
+                let .Some(pf) = pnf else { break }
+                let pk_name = try { pf.key_str()? } catch {
+                    e => fail json_err(source_path, text, e, "invalid 'plugin' key")
+                }
+                if pk_name == "code" || pk_name == "id" {
+                    let v = expect_str_field(pf.value, "plugin.$pk_name", source_path, text)?
+                    if !v.is_empty() { plugin.code = v }
+                } else if pk_name == "name" {
+                    plugin.name = expect_str_field(pf.value, "plugin.name", source_path, text)?
+                } else if pk_name == "vendor" {
+                    plugin.vendor = expect_str_field(pf.value, "plugin.vendor", source_path, text)?
+                } else if pk_name == "version" {
+                    plugin.version = expect_str_field(pf.value, "plugin.version", source_path, text)?
+                }
+            }
+        } else if key == "meta" {
+            let mk = try { f.value.kind()? } catch {
+                e => fail json_err(source_path, text, e, "invalid 'meta' in preset")
+            }
+            if !(mk is .Object) {
+                fail mud_core.err_at("PRESET", "preset 'meta' must be a JSON object", source_path, 1, 1)
+            }
+            let mcur = f.value
+            loop {
+                let mnf = try { mcur.next_field()? } catch {
+                    e => fail json_err(source_path, text, e, "invalid 'meta' object in preset")
+                }
+                let .Some(mf) = mnf else { break }
+                let mk_name = try { mf.key_str()? } catch {
+                    e => fail json_err(source_path, text, e, "invalid 'meta' key")
+                }
+                if mk_name == "name" {
+                    meta_name = expect_str_field(mf.value, "meta.name", source_path, text)?
+                } else if mk_name == "category" {
+                    meta_category = expect_str_field(mf.value, "meta.category", source_path, text)?
+                } else if mk_name == "author" {
+                    meta_author = expect_str_field(mf.value, "meta.author", source_path, text)?
+                } else if mk_name == "notes" {
+                    meta_notes = expect_str_field(mf.value, "meta.notes", source_path, text)?
+                } else if mk_name == "tags" {
+                    let tk = try { mf.value.kind()? } catch {
+                        e => fail json_err(source_path, text, e, "invalid 'meta.tags' in preset")
+                    }
+                    if !(tk is .Array) {
+                        fail mud_core.err_at("PRESET", "preset 'meta.tags' must be an array of strings", source_path, 1, 1)
+                    }
+                    let tcur = mf.value
+                    loop {
+                        let te = try { tcur.next_elem()? } catch {
+                            e => fail json_err(source_path, text, e, "invalid 'meta.tags' element")
+                        }
+                        let .Some(el) = te else { break }
+                        meta_tags.push(expect_str_field(el, "meta.tags[]", source_path, text)?)
+                    }
+                }
+            }
+        } else if key == "params" {
+            let pk = try { f.value.kind()? } catch {
+                e => fail json_err(source_path, text, e, "invalid 'params' in preset")
+            }
+            if !(pk is .Object) {
+                fail mud_core.err_at("PRESET", "preset 'params' must be a JSON object", source_path, 1, 1)
+            }
+            has_params = true
+            let seen_keys: Set<str> = Set.new()
+            let pcur = f.value
+            loop {
+                let pnf = try { pcur.next_field()? } catch {
+                    e => fail json_err(source_path, text, e, "invalid 'params' object in preset")
+                }
+                let .Some(pf) = pnf else { break }
+                let pid = try { pf.key_str()? } catch {
+                    e => fail json_err(source_path, text, e, "invalid parameter key in preset")
+                }
+                if seen_keys.contains(pid) {
+                    fail mud_core.err_at("PRESET", "duplicate parameter '$pid' in preset", source_path, 1, 1)
+                }
+                seen_keys.insert(pid.clone())
+                let vk = try { pf.value.kind()? } catch {
+                    e => fail json_err(source_path, text, e, "invalid value for parameter '$pid'")
+                }
+                let val: mud.PresetValue = match vk {
+                    .Bool => {
+                        let b = try { pf.value.as_bool()? } catch {
+                            e => fail json_err(source_path, text, e, "invalid boolean for '$pid'")
+                        }
+                        .Bool(b)
+                    },
+                    .Str => {
+                        let s = expect_str_field(pf.value, "params.$pid", source_path, text)?
+                        .Choice(s)
+                    },
+                    .Number => {
+                        let n = try { pf.value.as_f64()? } catch {
+                            e => fail json_err(source_path, text, e, "invalid number for '$pid'")
+                        }
+                        if !std.f64.is_finite(n) {
+                            fail mud_core.err_at("PRESET", "non-finite value for parameter '$pid'", source_path, 1, 1)
+                        }
+                        .Number(n)
+                    },
+                    _ => fail mud_core.err_at("PRESET", "parameter '$pid' must be a number, boolean, or choice string", source_path, 1, 1),
+                }
+                params.push(mud.PresetEntry { id: pid, value: val })
+            }
+        }
+    }
+    if !fields.at_end() {
+        fail mud_core.err_at("PRESET", "unexpected trailing content after preset JSON object", source_path, 1, 1)
+    }
+    if !has_format || format != PRESET_FORMAT {
+        fail mud_core.err_at("PRESET", "preset must declare \"format\": \"mud.preset\" (got '$format')", source_path, 1, 1)
+    }
+    if !has_version || version != PRESET_VERSION {
+        fail mud_core.err_at("PRESET", "preset must declare \"version\": 1", source_path, 1, 1)
+    }
+    if !has_params {
+        fail mud_core.err_at("PRESET", "preset is missing required 'params' object", source_path, 1, 1)
+    }
+
+    let final_name = if meta_name.trim().is_empty() { default_name.trim() } else { meta_name.trim() }
+    let final_cat = if meta_category.trim().is_empty() { default_category.trim() } else { meta_category.trim() }
+
+    MudPreset {
+        format: PRESET_FORMAT,
+        version: PRESET_VERSION,
+        plugin,
+        meta: PresetMeta {
+            name: final_name,
+            category: final_cat,
+            author: meta_author,
+            tags: move meta_tags,
+            notes: meta_notes,
+        },
+        params: move params,
+        source: source_path.clone(),
+    }
+}
+
+fn collect_preset_files(dir: str, rel_cat: str, mut out: Vec<MudPreset>) needs { std.sys.Fs } fails { mud_core.MudError } {
+    let entries = try { std.sys.Fs.list(dir)? } catch {
+        std.sys.IoError { .. } => fail mud_core.err("IO", "failed to list preset directory '$dir'")
+    }
+    let names: Vec<str> = []
+    let is_dir_map: Map<str, bool> = Map.new()
+    for e in entries {
+        if e.name.starts_with(".") { continue }
+        names.push(e.name.clone())
+        is_dir_map.insert(e.name.clone(), e.kind == .Dir)
+    }
+    names.sort_by { a, b =>
+        let la = mud_core.ascii_lower(a)
+        let lb = mud_core.ascii_lower(b)
+        if la < lb { .Less } else if la > lb { .Greater }
+        else if a < b { .Less } else if a > b { .Greater } else { .Equal }
+    }
+    for name in names {
+        let full = std.path.join(dir, name)
+        let is_dir = is_dir_map.lookup(name) ?? false
+        if is_dir {
+            let sub_cat = if rel_cat.is_empty() { name.clone() } else { "$rel_cat/$name" }
+            collect_preset_files(full, sub_cat, mut out)?
+        } else if name.ends_with(".mudpreset") {
+            let stem_v: view str = name[0..(name.len() - 10u64)]
+            let stem = stem_v.to_owned()
+            let text = try { std.sys.Fs.read_text(full)? } catch {
+                std.sys.IoError { .. } => fail mud_core.err("IO", "failed to read preset '$full'"),
+                std.Malformed { .. } => fail mud_core.err("PRESET", "invalid UTF-8 in preset '$full'"),
+            }
+            let preset = parse_mudpreset(text, full, stem, rel_cat)?
+            out.push(move preset)
+        }
+    }
+}
+
+/// Discover `presets/**/*.mudpreset` inside a plugin project directory.
+pub fn discover_project_presets(root_dir: str) -> Vec<MudPreset> needs { std.sys.Fs } fails { mud_core.MudError } {
+    let presets_dir = std.path.join(root_dir, "presets")
+    let exists = std.sys.Fs.exists(presets_dir) ?? false
+    if !exists { return [] }
+    let info = try { std.sys.Fs.stat(presets_dir)? } catch {
+        std.sys.IoError { .. } => return []
+    }
+    if info.kind != .Dir { return [] }
+    let out: Vec<MudPreset> = []
+    collect_preset_files(presets_dir, "", mut out)?
+    move out
+}
+
+fn find_param_index(params: [mud.Param], id: str) -> Option<u64> {
+    for i in 0..params.len() {
+        if params[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+/// Strictly validate all factory presets (inline `spec.presets` + `presets/**/*.mudpreset`).
+/// Never silently drops invalid presets.
+pub fn validate_factory_presets(spec: mud.PluginSpec, presets: [MudPreset]) fails { mud_core.MudError } {
+    let param_ids: Vec<str> = []
+    for p in spec.params { param_ids.push(p.id.clone()) }
+
+    let seen_presets: Map<str, str> = Map.new()
+    for pr in presets {
+        let src = if pr.source.is_empty() { "<spec>" } else { pr.source.clone() }
+        let pname = pr.meta.name.trim()
+        if pname.is_empty() {
+            fail mud_core.err_at("PRESET", "factory preset has an empty name", src, 1, 1)
+        }
+        if mud_core.ascii_lower(pname) == "init" {
+            fail mud_core.err_at("PRESET", "factory preset name '$pname' is reserved for the built-in Init preset", src, 1, 1)
+        }
+        if !pr.plugin.code.is_empty() && pr.plugin.code != spec.code {
+            fail mud_core.err_at("PRESET", "preset '$pname' targets plugin code '${pr.plugin.code}', expected '${spec.code}'", src, 1, 1)
+        }
+        let key = "${mud_core.ascii_lower(pr.meta.category.trim())}/${mud_core.ascii_lower(pname)}"
+        if seen_presets.lookup(key) is .Some(prev) {
+            fail mud_core.err_at("PRESET", "duplicate factory preset '${pr.qualified_name()}' (also defined in $prev)", src, 1, 1)
+        }
+        seen_presets.insert(key, src.clone())
+
+        let seen_param: Set<str> = Set.new()
+        for entry in pr.params {
+            if seen_param.contains(entry.id) {
+                fail mud_core.err_at("PRESET", "preset '${pr.qualified_name()}' specifies parameter '${entry.id}' more than once", src, 1, 1)
+            }
+            seen_param.insert(entry.id.clone())
+            let .Some(idx) = find_param_index(spec.params, entry.id) else {
+                let hint = match mud_core.closest_match(entry.id, param_ids, 2) {
+                    .Some(near) => "did you mean '$near'?",
+                    .None => "use one of the parameter IDs declared in PluginSpec.params",
+                }
+                let e = mud_core.err_at("PRESET", "preset '${pr.qualified_name()}' references unknown parameter '${entry.id}'", src, 1, 1)
+                e.hint = hint
+                fail e
+            }
+            let p = spec.params[idx]
+            match entry.value {
+                .Bool(b) => {
+                    if p.unit != .Bool {
+                        fail mud_core.err_at("PRESET", "preset '${pr.qualified_name()}' assigns boolean '$b' to non-boolean parameter '${p.id}' (${p.display_type()})", src, 1, 1)
+                    }
+                },
+                .Choice(lbl) => {
+                    if p.choices.is_empty() {
+                        fail mud_core.err_at("PRESET", "preset '${pr.qualified_name()}' assigns choice string '$lbl' to non-choice parameter '${p.id}' (${p.display_type()})", src, 1, 1)
+                    }
+                    let matched = false
+                    let labels: Vec<str> = []
+                    for ch in p.choices {
+                        if ch.label == lbl { matched = true; break }
+                        labels.push(ch.label.clone())
+                    }
+                    if !matched {
+                        let hint = match mud_core.closest_match(lbl, labels, 2) {
+                            .Some(near) => "did you mean '$near'?",
+                            .None => "valid choices: ${std.text.join(labels, ", ")}",
+                        }
+                        let e = mud_core.err_at("PRESET", "preset '${pr.qualified_name()}' has unknown choice '$lbl' for parameter '${p.id}'", src, 1, 1)
+                        e.hint = hint
+                        fail e
+                    }
+                },
+                .Number(n) => {
+                    if !std.f64.is_finite(n) {
+                        fail mud_core.err_at("PRESET", "preset '${pr.qualified_name()}' has non-finite value for parameter '${p.id}'", src, 1, 1)
+                    }
+                    if p.unit == .Bool {
+                        if n != 0.0 && n != 1.0 {
+                            fail mud_core.err_at("PRESET", "preset '${pr.qualified_name()}' assigns $n to toggle parameter '${p.id}' (expected true/false or 0/1)", src, 1, 1)
+                        }
+                    } else if !p.choices.is_empty() {
+                        let matched = false
+                        for ch in p.choices {
+                            if std.f64.abs(ch.value.to_f64() - n) < 1.0e-5 { matched = true; break }
+                        }
+                        if !matched {
+                            fail mud_core.err_at("PRESET", "preset '${pr.qualified_name()}' assigns $n to choice parameter '${p.id}', which does not match any choice value", src, 1, 1)
+                        }
+                    } else if n < p.min_val.to_f64() || n > p.max_val.to_f64() {
+                        fail mud_core.err_at("PRESET", "preset '${pr.qualified_name()}' sets '${p.id}' to $n outside [${p.min_val}, ${p.max_val}]", src, 1, 1)
+                    }
+                },
+            }
+        }
+    }
+}
+
+/// Resolve a `.mudpreset` against `PluginSpec` using forward/backward compatibility rules:
+/// - Missing parameters initialize to declared defaults (never inheriting prior state).
+/// - Unknown parameter IDs are ignored safely.
+/// - Out-of-range numeric values are clamped to `[min_val, max_val]`.
+pub fn preset_to_values(spec: mud.PluginSpec, preset: MudPreset) -> Vec<f32> {
+    let vals: Vec<f32> = Vec.with_capacity(spec.params.len())
+    for p in spec.params { vals.push(p.default_val) }
+    for entry in preset.params {
+        let .Some(i) = find_param_index(spec.params, entry.id) else { continue }
+        let p = spec.params[i]
+        match entry.value {
+            .Bool(b) => {
+                if p.unit == .Bool {
+                    vals[i] = if b { p.max_val } else { p.min_val }
+                }
+            },
+            .Choice(lbl) => {
+                if !p.choices.is_empty() {
+                    let found = false
+                    for ch in p.choices {
+                        if ch.label == lbl { vals[i] = ch.value; found = true; break }
+                    }
+                    if !found {
+                        let lo = mud_core.ascii_lower(lbl)
+                        for ch in p.choices {
+                            if mud_core.ascii_lower(ch.label) == lo { vals[i] = ch.value; break }
+                        }
+                    }
+                }
+            },
+            .Number(n) => {
+                if !std.f64.is_finite(n) { continue }
+                if p.unit == .Bool {
+                    vals[i] = if n >= 0.5 { p.max_val } else { p.min_val }
+                } else if !p.choices.is_empty() {
+                    let clamped = std.f64.clamp(n, p.min_val.to_f64(), p.max_val.to_f64()).to_f32()
+                    let best = p.choices[0].value
+                    let best_d = std.f32.abs(best - clamped)
+                    for ch in p.choices {
+                        let d = std.f32.abs(ch.value - clamped)
+                        if d < best_d { best_d = d; best = ch.value }
+                    }
+                    vals[i] = best
+                } else {
+                    vals[i] = std.f64.clamp(n, p.min_val.to_f64(), p.max_val.to_f64()).to_f32()
+                }
+            },
+        }
+    }
+    vals
+}
+
+fn choice_label_for_value(p: mud.Param, v: f32) -> str {
+    if p.choices.is_empty() { return "" }
+    let best = p.choices[0].label.clone()
+    let best_d = std.f32.abs(p.choices[0].value - v)
+    for ch in p.choices {
+        let d = std.f32.abs(ch.value - v)
+        if d < best_d {
+            best_d = d
+            best = ch.label.clone()
+        }
+    }
+    best
+}
+
+fn format_json_f32(v: f32) -> str {
+    if !std.f32.is_finite(v) { return "0" }
+    "$v"
+}
+
+/// Encode a preset in canonical `.mudpreset` v1 UTF-8 JSON with full plugin identity,
+/// metadata, and ID-keyed parameter values.
+pub fn encode_mudpreset(spec: mud.PluginSpec, preset: MudPreset) -> str {
+    let vals = preset_to_values(spec, preset)
+    let author = if preset.meta.author.is_empty() { spec.vendor.clone() } else { preset.meta.author.clone() }
+    let out = std.bytes.Bytes.with_capacity(512)
+    out.push_str("{\n")
+    out.push_str("  \"format\": \"mud.preset\",\n")
+    out.push_str("  \"version\": 1,\n")
+    out.push_str("  \"plugin\": {\n")
+    out.push_str("    \"code\": ${mud_core.json_escape(spec.code)},\n")
+    out.push_str("    \"name\": ${mud_core.json_escape(spec.name)},\n")
+    out.push_str("    \"vendor\": ${mud_core.json_escape(spec.vendor)},\n")
+    out.push_str("    \"version\": ${mud_core.json_escape(spec.version)}\n")
+    out.push_str("  },\n")
+    out.push_str("  \"meta\": {\n")
+    out.push_str("    \"name\": ${mud_core.json_escape(preset.meta.name)},\n")
+    out.push_str("    \"category\": ${mud_core.json_escape(preset.meta.category)},\n")
+    out.push_str("    \"author\": ${mud_core.json_escape(author)},\n")
+    out.push_str("    \"tags\": [")
+    for i in 0..preset.meta.tags.len() {
+        if i > 0u64 { out.push_str(", ") }
+        out.push_str(mud_core.json_escape(preset.meta.tags[i]))
+    }
+    out.push_str("],\n")
+    out.push_str("    \"notes\": ${mud_core.json_escape(preset.meta.notes)}\n")
+    out.push_str("  },\n")
+    out.push_str("  \"params\": {")
+    if !spec.params.is_empty() { out.push_str("\n") }
+    for i in 0..spec.params.len() {
+        let p = spec.params[i]
+        let v = vals[i]
+        out.push_str("    ${mud_core.json_escape(p.id)}: ")
+        if p.unit == .Bool {
+            out.push_str(if v >= 0.5f32 { "true" } else { "false" })
+        } else if !p.choices.is_empty() {
+            out.push_str(mud_core.json_escape(choice_label_for_value(p, v)))
+        } else {
+            out.push_str(format_json_f32(v))
+        }
+        if i + 1u64 < spec.params.len() { out.push_str(",") }
+        out.push_str("\n")
+    }
+    out.push_str(if spec.params.is_empty() { "}\n" } else { "  }\n" })
+    out.push_str("}")
+    std.bytes.Bytes.into_str(move out) ?? "{}"
+}
+
+/// Encode all factory presets as a JSON array of canonical `.mudpreset` v1 objects for host bundling.
+pub fn encode_factory_presets_bundle(spec: mud.PluginSpec, presets: [MudPreset]) -> str {
+    let out = std.bytes.Bytes.with_capacity(1024)
+    out.push_str("[\n")
+    for i in 0..presets.len() {
+        if i > 0u64 { out.push_str(",\n") }
+        out.push_str(encode_mudpreset(spec, presets[i]))
+    }
+    out.push_str("\n]\n")
+    std.bytes.Bytes.into_str(move out) ?? "[]\n"
+}
+
+/// Resolve a `--preset <name|path>` selector to a `MudPreset`.
+/// Checks: `"Init"` -> file path -> factory preset (`"Category/Name"` or `"Name"`).
+pub fn resolve_preset(c: CompiledPlugin, selector: str, base_dir: str = "") -> MudPreset needs { std.sys.Fs } fails { mud_core.MudError } {
+    let trimmed = selector.trim()
+    if trimmed.is_empty() {
+        fail mud_core.err("PRESET", "preset selector cannot be empty")
+    }
+    if mud_core.ascii_lower(trimmed) == "init" {
+        return init_preset(c.spec)
+    }
+
+    // Check file path on disk (exact, or relative to base_dir).
+    let file_cand = ""
+    if std.sys.Fs.exists(trimmed) ?? false {
+        let info = try { std.sys.Fs.stat(trimmed)? } catch { std.sys.IoError { .. } => fail mud_core.err("IO", "cannot stat '$trimmed'") }
+        if info.kind == .File { file_cand = trimmed.clone() }
+    } else if !base_dir.is_empty() && !std.path.is_abs(trimmed) {
+        let joined = std.path.join(base_dir, trimmed)
+        if std.sys.Fs.exists(joined) ?? false {
+            let info = try { std.sys.Fs.stat(joined)? } catch { std.sys.IoError { .. } => fail mud_core.err("IO", "cannot stat '$joined'") }
+            if info.kind == .File { file_cand = joined }
+        }
+    }
+    if !file_cand.is_empty() || trimmed.ends_with(".mudpreset") {
+        let path = if file_cand.is_empty() { trimmed.clone() } else { file_cand }
+        let text = try { std.sys.Fs.read_text(path)? } catch {
+            std.sys.IoError { .. } => fail mud_core.err("PRESET", "cannot read preset file '$path'"),
+            std.Malformed { .. } => fail mud_core.err("PRESET", "invalid UTF-8 in preset file '$path'"),
+        }
+        let fname = std.path.file_name_in(std.path.host_flavor(), path) ?? path.clone()
+        let stem = if fname.ends_with(".mudpreset") {
+            let sv: view str = fname[0..(fname.len() - 10u64)]
+            sv.to_owned()
+        } else { fname }
+        let pr = parse_mudpreset(text, path, stem, "")?
+        if !pr.plugin.code.is_empty() && pr.plugin.code != c.spec.code {
+            fail mud_core.err("PRESET", "preset '$path' targets plugin code '${pr.plugin.code}', expected '${c.spec.code}'")
+        }
+        return pr
+    }
+
+    // Match factory preset by "Category/Name" first, then by "Name".
+    let want = mud_core.ascii_lower(trimmed)
+    for pr in c.presets {
+        if mud_core.ascii_lower(pr.qualified_name()) == want {
+            return pr.clone()
+        }
+    }
+    let matches: Vec<MudPreset> = []
+    for pr in c.presets {
+        if mud_core.ascii_lower(pr.meta.name) == want {
+            matches.push(pr.clone())
+        }
+    }
+    if matches.len() == 1u64 {
+        return matches[0].clone()
+    }
+    if matches.len() > 1u64 {
+        let opts: Vec<str> = []
+        for m in matches { opts.push(m.qualified_name()) }
+        fail mud_core.err_hint(
+            "PRESET",
+            "ambiguous preset name '$trimmed' matches multiple categories",
+            "specify one of: ${std.text.join(opts, ", ")}",
+        )
+    }
+
+    let names: Vec<str> = ["Init"]
+    for pr in c.presets { names.push(pr.qualified_name()) }
+    let hint = match mud_core.closest_match(trimmed, names, 3) {
+        .Some(near) => "did you mean '$near'? available: ${std.text.join(names, ", ")}",
+        .None => "available presets: ${std.text.join(names, ", ")} (or pass a .mudpreset file path)",
+    }
+    fail mud_core.err_hint("PRESET", "preset '$trimmed' not found in ${c.spec.name}", hint)
+}

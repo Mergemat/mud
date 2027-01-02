@@ -90,6 +90,15 @@ pub struct ParamDetailJson {
 }
 
 @derive(std.Json)
+pub struct ShowPresetSummaryJson {
+    pub name: str
+    pub category: str
+    pub author: str
+    pub tags: Vec<str> = []
+    pub notes: str = ""
+}
+
+@derive(std.Json)
 pub struct ShowPluginJson {
     pub name: str
     pub code: str
@@ -106,6 +115,7 @@ pub struct ShowPluginJson {
     pub kernel_hash: str
     pub has_view: bool
     pub params: Vec<ParamDetailJson>
+    pub presets: Vec<ShowPresetSummaryJson> = []
 }
 
 @derive(std.Json)
@@ -375,6 +385,8 @@ pub enum AnalyzeCmd {
         amp: str,
         @cli.Command(long: "channel", help: "Channel: left|right|stereo", default: "left")
         channel: str,
+        @cli.Command(long: "preset", help: "Load factory preset name or .mudpreset file before --set")
+        preset: Option<str>,
         @cli.Command(long: "set", help: "Set parameter ID=VAL (repeatable)")
         set: Vec<str>,
         @cli.Command(long: "db", help: "Gain axis limits in dB, e.g. --db=-12..12")
@@ -421,12 +433,14 @@ pub enum MudCmd {
         @cli.Command(long: "suite", help: "Explicit .test.json path (auto-discovers <Stem>.test.json)")
         suite: Option<str>,
     },
-    /// Show plugin metadata or parameter details
+    /// Show plugin metadata, parameter details, or a preset
     Show {
         @cli.Command(positional: true, help: "Plugin .blood file, directory, or parameter ID")
         target: Option<str>,
         @cli.Command(positional: true, help: "Parameter ID in the specified plugin")
         name: Option<str>,
+        @cli.Command(long: "preset", help: "Inspect a factory preset name, Init, or .mudpreset file")
+        preset: Option<str>,
     },
     /// Render a Blood plugin offline to a WAV file
     Render {
@@ -456,6 +470,8 @@ pub enum MudCmd {
         bpm: Option<str>,
         @cli.Command(long: "sidechain", help: "External sidechain WAV path")
         sidechain: Option<str>,
+        @cli.Command(long: "preset", help: "Load factory preset name, Init, or .mudpreset file before --set")
+        preset: Option<str>,
         @cli.Command(long: "set", help: "Set parameter ID=VAL (repeatable)")
         set: Vec<str>,
         @cli.Command(long: "at", help: "Timed automation SEC:TARGET=VAL (repeatable)")
@@ -512,6 +528,8 @@ pub enum MudCmd {
         bpm: Option<str>,
         @cli.Command(long: "sidechain", help: "External sidechain WAV path")
         sidechain: Option<str>,
+        @cli.Command(long: "preset", help: "Load factory preset name, Init, or .mudpreset file before --set")
+        preset: Option<str>,
         @cli.Command(long: "set", help: "Set parameter ID=VAL (repeatable)")
         set: Vec<str>,
         @cli.Command(long: "at", help: "Timed automation SEC:TARGET=VAL (repeatable)")

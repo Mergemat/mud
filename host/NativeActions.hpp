@@ -9,6 +9,7 @@ public:
     explicit NativeActions(Processor& p) : source(p) {}
 
     void enableHistory() {
+        if (enabled) return;
         enabled = true;
         for (size_t i = 0; i < parameterCount; ++i) order[i] = i;
         std::sort(order.begin(), order.end(), [](size_t a, size_t b) {
@@ -17,6 +18,38 @@ public:
         for (size_t i = 0; i < parameterCount; ++i) {
             position[order[i]] = int(i);
             ids.add(parameters[order[i]].id);
+        }
+    }
+
+    // Apply a full parameter snapshot (e.g. preset load/paste/init) with proper
+    // host gestures and a single atomic undo step when history is enabled.
+    void applyValuesAtomic(const Values& next) {
+        Array<var> inverse;
+        std::array<bool, parameterCount> changed {};
+        for (size_t i = 0; i < parameterCount; ++i) {
+            const auto current = source.read(i);
+            const auto& p = parameters[i];
+            const bool differs = p.count > 0 ? (p.index(current) != p.index(next[i])) : (current != next[i]);
+            if (!differs) continue;
+            changed[i] = true;
+            if (enabled) {
+                inverse.add(position[i]);
+                inverse.add(current);
+            }
+        }
+        {
+            const Processor::Batch transaction(source);
+            for (size_t i = 0; i < parameterCount; ++i) {
+                if (!changed[i]) continue;
+                source.controls[i]->beginChangeGesture();
+                source.set(i, next[i]);
+                source.controls[i]->endChangeGesture();
+            }
+        }
+        if (enabled && !inverse.isEmpty()) {
+            sync();
+            remember(std::move(inverse));
+            persist();
         }
     }
 

@@ -117,13 +117,25 @@ pub fn lint_plugin(c: mud_runtime.CompiledPlugin) -> Vec<mud_core.LintFinding> {
             })
         }
     }
-    for pr in c.spec.presets {
-        if pr.values.len() != c.spec.params.len() {
+    let seen_preset_names: Map<str, str> = Map.new()
+    for pr in c.presets {
+        let pfile = if pr.source.is_empty() { file.clone() } else { pr.source.clone() }
+        if pr.params.is_empty() {
             findings.push(mud_core.LintFinding {
-                rule: "preset_arity", file: file.clone(),
-                message: "preset '${pr.name}' has ${pr.values.len()} values for ${c.spec.params.len()} parameters",
-                suggestion: "provide one default f32 value per declared parameter",
+                rule: "empty_preset", file: pfile.clone(),
+                message: "preset '${pr.qualified_name()}' defines no parameter overrides (identical to Init)",
+                suggestion: "set one or more parameter IDs in the preset or remove it",
             })
+        }
+        let name_lo = mud_core.ascii_lower(pr.meta.name)
+        if seen_preset_names.lookup(name_lo) is .Some(prev) {
+            findings.push(mud_core.LintFinding {
+                rule: "duplicate_preset_name", file: pfile.clone(),
+                message: "preset '${pr.qualified_name()}' shares its name with '$prev'",
+                suggestion: "give factory presets distinct names so --preset <name> resolves unambiguously",
+            })
+        } else {
+            seen_preset_names.insert(name_lo, pr.qualified_name())
         }
     }
     if c.spec.kind == .Instrument && !c.spec.midi_in {

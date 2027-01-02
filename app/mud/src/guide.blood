@@ -182,8 +182,20 @@ Declare metadata in `Plugin.spec() -> mud.PluginSpec`:
       sidechains: 0,             // number of stereo sidechain buses
       observations: ["gr"],      // named taps/readouts (indexed 0..N-1)
       params: [ ... ],
-      presets: [ mud.Preset { name: "Warm", values: [6.0f32, 0.0f32] } ],
+      presets: [
+          mud.Preset.new("Warm")
+              .category("Saturation")
+              .set("drive", 12.0)
+              .set("mix", 0.8),
+      ],
   }
+
+Factory presets can be declared inline with `mud.Preset.new(name)` (`.category(...)`,
+`.author(...)`, `.tag(...)`, `.notes(...)`, `.set(id, val)`, `.set_bool(id, val)`,
+`.set_choice(id, label)`) or placed as plain-text UTF-8 JSON `.mudpreset` files under
+`presets/**/*.mudpreset` in a project directory (subfolder path = default category).
+Missing parameters initialize to declared defaults; unknown IDs fail `mud check` for
+factory presets and are ignored safely when loading external `.mudpreset` files.
 
 Parameter constructors (all accept optional `mud.ParamOpts { label, smooth_ms, step, logarithmic, version }`):
   mud.Param.float(id, def, lo, hi, opts)
@@ -223,11 +235,13 @@ Available widgets on `mud.View`:
   v.knob(param_id, x, y, w, h)      v.slider(param_id, x, y, w, h, ControlOpts)
   v.select(param_id, x, y, w, h)    v.toggle(param_id, x, y, w, h, ControlOpts)
   v.xy_pad(id_x, id_y, x, y, w, h)
+  v.preset_bar(x, y, w, h, PresetBarOpts)
   v.shader("meter.wgsl", x, y, w, h, ShaderOpts)
 
-Any parameter not bound in `view()` automatically gets a stock control appended below.
-WGSL shaders implement `fn mud(uv: vec2f) -> vec4f` and are compiled to Metal + SPIR-V
-by `mud-naga` at check/build time."##
+Stock auto-generated views include a preset bar automatically; custom `pub fn view()`
+layouts opt in via `v.preset_bar(...)`. Any parameter not bound in `view()` gets a
+stock control appended below. WGSL shaders implement `fn mud(uv: vec2f) -> vec4f` and
+are compiled to Metal + SPIR-V by `mud-naga` at check/build time."##
 
 const GUIDE_TESTING: str = r#"Verification, Testing & Audio Analysis
 
@@ -250,9 +264,10 @@ Add a `<Stem>.test.json` (or `plugin.test.json` in a project) for functional ass
   ]
 
 Audio inspection commands:
-  mud render --signal demo -o out/wet.wav --set drive=12
-  mud audition --signal demo -o out/ab
-  mud analyze response -o out/response.png --hz 100,1000,8000
+  mud show --preset "Warm"
+  mud render --signal demo -o out/wet.wav --preset "Warm" --set drive=12
+  mud audition --signal demo -o out/ab --preset presets/Warm.mudpreset
+  mud analyze response -o out/response.png --preset "Warm" --hz 100,1000,8000
   mud analyze harmonics out/wet.wav --freq 1000 -o out/thd.png
   mud analyze spectrogram out/wet.wav --against out/dry.wav -o out/diff.png
   mud analyze waveform out/wet.wav --against out/dry.wav -o out/wave.svg

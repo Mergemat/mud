@@ -10,6 +10,7 @@ pub struct CompiledView {
     pub height: u64
     pub background: str
     pub title: str
+    pub is_stock: bool = true
     pub shaders: Vec<ShaderLayer>
     pub items: Vec<SceneItem> = []
     bottom: u64 = 0
@@ -22,7 +23,7 @@ pub fn compile_view(c: mud_runtime.CompiledPlugin) -> CompiledView needs { std.s
 
 pub fn compile_for(c: mud_runtime.CompiledPlugin, target: Target) -> CompiledView needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
     if c.view_json.is_empty() {
-        return CompiledView { width: 720, height: 380, background: "#0c141f", title: c.spec.name.clone(), shaders: [] }
+        return CompiledView { width: 720, height: 380, background: "#0c141f", title: c.spec.name.clone(), is_stock: true, shaders: [] }
     }
     let spec: mud.View = try { std.json.decode<mud.View>(c.view_json)? } catch {
         e => fail mud_core.err("VIEW", "invalid View JSON returned by plugin: ${e.format()}")
@@ -45,6 +46,7 @@ pub fn compile_for(c: mud_runtime.CompiledPlugin, target: Target) -> CompiledVie
         height: spec.height,
         background: spec.background.clone(),
         title: c.spec.name.clone(),
+        is_stock: false,
         shaders: [],
         bottom: std.num.min(spec.height, spec.bottom),
         bound: spec.bound.clone(),

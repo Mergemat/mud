@@ -61,5 +61,165 @@ pub fn view() -> mud.View {
         assert hpp.contains("mud_kernel_create")
         assert hpp.contains("mud_kernel_process")
         assert hpp.contains("\"trim\"")
+        assert hpp.contains("pluginCode = \"Gain\"")
+        assert !hpp.contains("Program programs[]")
+    }
+}
+
+test "mudpreset v1 parse, serialize, forward/backward rules, and validation" {
+    let spec = mud.PluginSpec {
+        name: "TestFx",
+        code: "Tfxx",
+        vendor: "MUD",
+        version: "1.0.0",
+        params: [
+            mud.Param.db("drive", 6.0, 0.0, 24.0),
+            mud.Param.toggle("bypass", false),
+            mud.Param.choice("mode", "Clean", [
+                mud.choice("Clean", 0.0f32),
+                mud.choice("Tape", 1.0f32),
+            ]),
+        ],
+    }
+
+    // Round-trip encode -> parse -> resolve
+    let pr = preset_from_spec(spec, mud.Preset.new("Warm")
+        .category("Analog")
+        .tag("tape")
+        .notes("Smooth highs")
+        .set("drive", 12.5)
+        .set_bool("bypass", true)
+        .set_choice("mode", "Tape"), "test.blood")
+    validate_factory_presets(spec, [pr.clone()])?
+    let json = encode_mudpreset(spec, pr)
+    assert json.contains("\"format\": \"mud.preset\"")
+    assert json.contains("\"version\": 1")
+    assert json.contains("\"code\": \"Tfxx\"")
+    assert json.contains("\"mode\": \"Tape\"")
+    assert json.contains("\"bypass\": true")
+
+    let parsed = parse_mudpreset(json, "warm.mudpreset")?
+    assert parsed.meta.name == "Warm"
+    assert parsed.meta.category == "Analog"
+    assert parsed.meta.tags.len() == 1u64 && parsed.meta.tags[0] == "tape"
+    let vals = preset_to_values(spec, parsed)
+    assert std.f32.abs(vals[0] - 12.5f32) < 1.0e-5f32
+    assert vals[1] == 1.0f32
+    assert vals[2] == 1.0f32
+
+    // Forward/backward runtime rules: missing -> default, unknown ignored, out-of-range clamped
+    let partial = parse_mudpreset(r#"{
+        "format": "mud.preset",
+        "version": 1,
+        "plugin": { "code": "Tfxx" },
+        "meta": { "name": "Partial" },
+        "params": { "drive": 99.0, "future_knob": 42.0 }
+    }"#, "partial.mudpreset")?
+    let pvals = preset_to_values(spec, partial)
+    assert pvals[0] == 24.0f32 // clamped to max
+    assert pvals[1] == 0.0f32  // missing -> declared default (false)
+    assert pvals[2] == 0.0f32  // missing -> declared default (Clean)
+
+    // Strict factory validation rejects unknown param IDs, out-of-range values, reserved Init, duplicates
+    let bad_unknown = try {
+        validate_factory_presets(spec, [preset_from_spec(spec, mud.Preset.new("Bad").set("driv", 6.0), "test.blood")])?
+        false
+    } catch { mud_core.MudError { code, hint, .. } => code == "PRESET" && hint.contains("drive") }
+    assert bad_unknown
+
+    let bad_range = try {
+        validate_factory_presets(spec, [preset_from_spec(spec, mud.Preset.new("OOB").set("drive", 50.0), "test.blood")])?
+        false
+    } catch { mud_core.MudError { code, .. } => code == "PRESET" }
+    assert bad_range
+
+    let bad_init = try {
+        validate_factory_presets(spec, [preset_from_spec(spec, mud.Preset.new("init").set("drive", 6.0), "test.blood")])?
+        false
+    } catch { mud_core.MudError { code, .. } => code == "PRESET" }
+    assert bad_init
+
+    let bad_dup = try {
+        validate_factory_presets(spec, [
+            preset_from_spec(spec, mud.Preset.new("Same").category("Cat").set("drive", 6.0), "a.mudpreset"),
+            preset_from_spec(spec, mud.Preset.new("same").category("cat").set("drive", 8.0), "b.mudpreset"),
+        ])?
+        false
+    } catch { mud_core.MudError { code, .. } => code == "PRESET" }
+    assert bad_dup
+
+    let bad_ver = try {
+        let _ = parse_mudpreset("{\"format\":\"mud.preset\",\"version\":2,\"params\":{}}", "v2.mudpreset")?
+        false
+    } catch { mud_core.MudError { code, .. } => code == "PRESET" }
+    assert bad_ver
+}
+
+test "auto-discover presets/**/*.mudpreset and resolve by name, category, or path" {
+    provide { std.sys.Host, std.os.Libc, DlKernel } {
+        let base = std.sys.Env.var("TMPDIR") ?? (std.sys.Env.var("TEMP") ?? "/tmp")
+        let seed = std.sys.Fs.temp_seed("mud-preset-proj")
+        let dir = std.os.temp_name(base, "mud-preset-proj", seed.0, seed.1)
+        std.sys.Fs.create_dir(dir)?
+        defer { std.sys.Fs.remove_tree(dir) ?? () }
+
+        mud_core.write_text_file(std.path.join(dir, "mud.toml"), "name = \"GainBox\"\nversion = \"0.1.0\"\nvendor = \"MUD\"\nkind = \"effect\"\n")?
+        mud_core.write_text_file(std.path.join(dir, "src/plugin.blood"), r#"namespace plugin
+pub struct GainBox {}
+impl mud.Plugin for GainBox {
+    fn spec() -> mud.PluginSpec {
+        mud.PluginSpec {
+            name: "GainBox",
+            code: "Gbox",
+            params: [mud.Param.db("trim", 0.0, -48.0, 12.0, mud.ParamOpts { smooth_ms: 0.0f32 })],
+            presets: [mud.Preset.new("InlineBoost").category("Boost").set("trim", 6.0)],
+        }
+    }
+    fn new() -> GainBox { GainBox {} }
+    fn prepare(mut _p: GainBox, _rate: f64) {}
+    fn reset(mut _p: GainBox) {}
+    fn process(mut _p: GainBox, mut ctx: mud.Frame) {
+        let g = mud.db_to_gain(ctx.param(0))
+        ctx.left *= g
+        ctx.right *= g
+    }
+}
+"#)?
+        mud_core.write_text_file(std.path.join(dir, "presets/Utility/Half.mudpreset"), r#"{
+  "format": "mud.preset",
+  "version": 1,
+  "plugin": { "code": "Gbox" },
+  "meta": { "name": "Half" },
+  "params": { "trim": -6.0206 }
+}"#)?
+        mud_core.write_text_file(std.path.join(dir, "presets/Utility/OverrideCat.mudpreset"), r#"{
+  "format": "mud.preset",
+  "version": 1,
+  "meta": { "name": "Quiet", "category": "CustomCat" },
+  "params": { "trim": -12.0 }
+}"#)?
+
+        let c = compile_plugin(dir)?
+        assert c.presets.len() == 3u64
+        let half = resolve_preset(c, "Utility/Half")?
+        assert half.meta.category == "Utility"
+        let quiet = resolve_preset(c, "Quiet")?
+        assert quiet.meta.category == "CustomCat"
+        let init = resolve_preset(c, "Init")?
+        assert init.meta.name == "Init" && preset_to_values(c.spec, init)[0] == 0.0f32
+
+        let bundle = encode_factory_presets_bundle(c.spec, c.presets)
+        assert bundle.contains("\"InlineBoost\"")
+        assert bundle.contains("\"Half\"")
+        assert bundle.contains("\"Quiet\"")
+
+        let sig = mud_core.generate_signal("sine", 0.05, 48000, 1000.0, 0.5f32, 1)?
+        let rr = render(c, sig, .None, RenderOptions { base_params: .Some(preset_to_values(c.spec, half)) })?
+        let peak = 0.0f32
+        for x in rr.audio.left {
+            let a = std.f32.abs(x)
+            if a > peak { peak = a }
+        }
+        assert std.f32.abs(peak - 0.25f32) < 0.01f32
     }
 }

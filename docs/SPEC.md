@@ -9,6 +9,7 @@ A MUD plugin is either a single `.blood` file or a project directory created by 
 ```text
 MyPlugin/
 ├── mud.toml            # name, version, vendor, kind (effect | instrument | generator)
+├── presets/            # optional factory .mudpreset files (subfolders = categories)
 ├── src/
 │   └── plugin.blood    # namespace + struct implementing mud.Plugin + optional pub fn view()
 └── plugin.test.json    # optional audio verification suite
@@ -68,11 +69,12 @@ impl mud.Plugin for Drive {
 - **Oversampling:** `oversample` accepts `1`, `2`, `4`, or `8`. `mud.Runner<P>` runs a zero-alloc linear-phase half-band FIR cascade and automatically adds its exact integer latency (`0`, `64`, `72`, or `76` samples).
 - **Real-time rules:** Pre-allocate `DelayLine`, `Stft`, `Convolver`, and any buffers in `prepare(mut p, rate)`. Perform zero heap allocations in `process(mut p, mut ctx)`. Clear all DSP state in `reset(mut p)` so reset determinism passes bit-for-bit.
 
-## 3. Parameters & metadata (`mud.PluginSpec`)
+## 3. Parameters, presets & metadata (`mud.PluginSpec`)
 
 - Constructors: `mud.Param.float`, `db`, `hz`, `ms`, `sec`, `percent`, `semi`, `toggle`, and `choice`.
 - Options (`mud.ParamOpts`): `label`, `smooth_ms` (default `10.0f32`, `0.0f32` for toggles/choices), `step`, `logarithmic`, `version`.
 - Host capabilities: `kind` (`.Effect`, `.Instrument`, `.Generator`), `latency_samples`, `latency_ms`, `tail_seconds`, `midi_in`, `midi_out`, `sidechains`, `observations`, and `presets`.
+- **Presets (`.mudpreset` v1):** Plain-text UTF-8 JSON (`"format": "mud.preset"`, `"version": 1`, `"plugin"`, `"meta"`, and ID-keyed `"params"`). Author factory presets either in `presets/**/*.mudpreset` (subfolder path = category unless overridden in `meta.category`) or inline via `mud.Preset.new("Name").category("Cat").set("id", val)` / `.set_bool(...)` / `.set_choice(...)`. Missing params always initialize to declared defaults; unknown IDs fail validation in factory presets and are ignored safely in user/external presets.
 
 ## 4. DSP primitives (`mud.*`)
 
@@ -83,7 +85,7 @@ impl mud.Plugin for Drive {
 
 ## 5. Native UI (`mud.View`) & WGSL shaders
 
-Define an optional `pub fn view() -> mud.View` to declare a custom native JUCE editor (`box`, `ellipse`, `path`, `text`, `value`, `readout`, `spectrum`, `knob`, `slider`, `select`, `toggle`, `xy_pad`, and `shader`). Any unbound parameter gets a stock control appended automatically. See [SHADERS.md](SHADERS.md) for WGSL GPU layers and compute passes.
+Define an optional `pub fn view() -> mud.View` to declare a custom native JUCE editor (`box`, `ellipse`, `path`, `text`, `value`, `readout`, `spectrum`, `knob`, `slider`, `select`, `toggle`, `xy_pad`, `preset_bar`, and `shader`). Stock auto-generated views include a preset bar automatically; custom views opt in via `v.preset_bar(...)`. Any unbound parameter gets a stock control appended automatically. See [SHADERS.md](SHADERS.md) for WGSL GPU layers and compute passes.
 
 ## 6. Verification & native packaging
 

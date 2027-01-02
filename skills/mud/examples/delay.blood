@@ -25,6 +25,21 @@ impl mud.Plugin for Delay {
                 mud.Param.hz("tone", 6000.0, 400.0, 20000.0, mud.ParamOpts { label: "Tone" }),
                 mud.Param.float("mix", 0.35, 0.0, 1.0, mud.ParamOpts { label: "Mix" }),
             ],
+            presets: [
+                mud.Preset.new("Slapback")
+                    .category("Short")
+                    .set("time", 110.0)
+                    .set_choice("sync", "Off")
+                    .set("feedback", 0.15)
+                    .set("tone", 4500.0)
+                    .set("mix", 0.3),
+                mud.Preset.new("Dotted Eighth")
+                    .category("Rhythmic")
+                    .set_choice("sync", "DottedEighth")
+                    .set("feedback", 0.55)
+                    .set("tone", 3200.0)
+                    .set("mix", 0.4),
+            ],
         }
     }
 

@@ -9,6 +9,7 @@ pub struct SourceFile {
 pub struct PluginProject {
     pub root_dir: str
     pub entry_path: str
+    pub is_project_dir: bool = false
     pub sources: Vec<SourceFile>
     pub namespace_name: str
     pub plugin_type: str
@@ -21,6 +22,7 @@ pub struct PluginProject {
 pub struct CompiledPlugin {
     pub project: PluginProject
     pub spec: mud.PluginSpec
+    pub presets: Vec<MudPreset> = []
     pub view_json: str
     pub latency_samples: u64
     pub max_latency_samples: u64
@@ -216,10 +218,12 @@ pub fn discover_project(target: str) -> PluginProject needs { std.sys.Env, std.s
     }
     let root_dir = ""
     let entry_path = resolved.clone()
+    let is_project_dir = false
     let sources: Vec<SourceFile> = []
 
     if info.kind == .Dir {
         root_dir = resolved.clone()
+        is_project_dir = true
         let src_dir = std.path.join(root_dir, "src")
         if std.sys.Fs.exists(src_dir) ?? false {
             collect_blood_files(src_dir, "", mut sources)?
@@ -229,6 +233,7 @@ pub fn discover_project(target: str) -> PluginProject needs { std.sys.Env, std.s
         if !sources.is_empty() { entry_path = sources[0].abs_path.clone() }
     } else if target.ends_with("mud.toml") {
         root_dir = std.path.parent(resolved) ?? "."
+        is_project_dir = true
         let src_dir = std.path.join(root_dir, "src")
         if std.sys.Fs.exists(src_dir) ?? false {
             collect_blood_files(src_dir, "", mut sources)?
@@ -245,9 +250,11 @@ pub fn discover_project(target: str) -> PluginProject needs { std.sys.Env, std.s
         let grand = std.path.parent(parent) ?? ""
         if parent_name == "src" && !grand.is_empty() && (std.sys.Fs.exists(std.path.join(grand, "mud.toml")) ?? false) {
             root_dir = grand
+            is_project_dir = true
             collect_blood_files(parent, "", mut sources)?
         } else {
             root_dir = parent
+            is_project_dir = std.sys.Fs.exists(std.path.join(root_dir, "mud.toml")) ?? false
             let text = try { std.sys.Fs.read_text(resolved)? } catch {
                 std.sys.IoError { .. } => fail mud_core.err("IO", "failed to read '$target'"),
                 std.Malformed { .. } => fail mud_core.err("IO", "invalid UTF-8 in '$target'"),
@@ -269,6 +276,7 @@ pub fn discover_project(target: str) -> PluginProject needs { std.sys.Env, std.s
     PluginProject {
         root_dir,
         entry_path,
+        is_project_dir,
         sources: move sources,
         namespace_name: ns,
         plugin_type: ty,
@@ -372,6 +380,18 @@ pub fn compile_plugin(target: str) -> CompiledPlugin needs { std.sys.Env, std.sy
     }
     validate_spec(spec, proj.entry_path)?
 
+    let presets: Vec<MudPreset> = []
+    for pr in spec.presets {
+        presets.push(preset_from_spec(spec, pr, proj.entry_path))
+    }
+    if proj.is_project_dir {
+        let disk_presets = discover_project_presets(proj.root_dir)?
+        for dp in move disk_presets {
+            presets.push(move dp)
+        }
+    }
+    validate_factory_presets(spec, presets)?
+
     let view_json = query_dl_json(handle, true)?
     let lat_i32 = DlKernel.latency(handle, 48000.0)
     let latency_samples = if lat_i32 > 0i32 { lat_i32.to_u64() } else { 0u64 }
@@ -381,6 +401,7 @@ pub fn compile_plugin(target: str) -> CompiledPlugin needs { std.sys.Env, std.sy
     CompiledPlugin {
         project: move proj,
         spec: move spec,
+        presets: move presets,
         view_json,
         latency_samples,
         max_latency_samples,
@@ -545,25 +566,10 @@ pub fn emit_plugin_hpp(c: CompiledPlugin) -> str {
     }
     out.push_str("}};\n")
     out.push_str("static constexpr double tailSeconds = ${mud_core.format_f64(spec.tail_seconds, 6)};\n")
-    out.push_str("struct Program { const char* name; std::array<float, ${spec.params.len()}> values; };\n")
-    out.push_str("static constexpr Program programs[] = {\n")
-    out.push_str("    {\"Default\", {")
-    for pi in 0..spec.params.len() {
-        if pi > 0u64 { out.push_str(", ") }
-        out.push_str("${f32_lit(spec.params[pi].default_val)}f")
-    }
-    out.push_str("}},\n")
-    for pr in spec.presets {
-        if pr.values.len() == spec.params.len() {
-            out.push_str("    {${mud_core.json_escape(pr.name)}, {")
-            for pi in 0..pr.values.len() {
-                if pi > 0u64 { out.push_str(", ") }
-                out.push_str("${f32_lit(pr.values[pi])}f")
-            }
-            out.push_str("}},\n")
-        }
-    }
-    out.push_str("};\n")
+    out.push_str("static constexpr const char* pluginCode = ${mud_core.json_escape(spec.code)};\n")
+    out.push_str("static constexpr const char* pluginName = ${mud_core.json_escape(spec.name)};\n")
+    out.push_str("static constexpr const char* pluginVendor = ${mud_core.json_escape(spec.vendor)};\n")
+    out.push_str("static constexpr const char* pluginVersion = ${mud_core.json_escape(spec.version)};\n")
     out.push_str("} // namespace mud\n")
     std.bytes.Bytes.into_str(move out) ?? ""
 }

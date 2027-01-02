@@ -5,6 +5,26 @@ namespace mud_view
 pub fn native_scene(view: CompiledView, params: [mud.Param]) -> str {
     let nodes: Vec<str> = []
     let bottom = view.bottom
+    if view.is_stock {
+        // Default header + preset bar for auto-generated stock views.
+        // Custom `pub fn view()` layouts opt in explicitly via `v.preset_bar(...)`.
+        let w = view.width.to_f64()
+        let bar_h: f64 = 30.0
+        let bar_y: f64 = 8.0
+        let title_w = std.f64.min(200.0, std.f64.max(80.0, w * 0.3))
+        let title = mud_core.json_escape(view.title)
+        nodes.push("{\"type\":\"Text\",\"text\":$title,\"x\":12,\"y\":$bar_y,\"width\":$title_w,\"height\":$bar_h,\"color\":\"#eef3fa\",\"fontSize\":15,\"align\":\"left\",\"weight\":600}")
+        let pbx = title_w + 16.0
+        let pbw = std.f64.max(200.0, w - pbx - 12.0)
+        let stock_bar = mud.View.new(view.width, view.height)
+        stock_bar.preset_bar(pbx, bar_y, pbw, bar_h)
+        for item in stock_bar.items {
+            if !item.node_json.is_empty() {
+                nodes.push(item.node_json.clone())
+            }
+        }
+        bottom = std.num.max(bottom, 48u64)
+    }
     for item in view.items {
         if !item.json.is_empty() {
             nodes.push(item.json.clone())
@@ -30,11 +50,16 @@ pub fn native_scene(view: CompiledView, params: [mud.Param]) -> str {
     let cols = std.num.max(1, view.width / 190)
     let cell = view.width / cols
     let rows = (stock.len() + cols - 1) / cols
-    let height = std.num.max(view.height, bottom + rows * 56)
+    let height = if view.is_stock {
+        std.num.max(120u64, bottom + rows * 56 + 8)
+    } else {
+        std.num.max(view.height, bottom + rows * 56)
+    }
+    let stock_y0 = if view.is_stock { bottom } else { height - rows * 56 }
     for i in 0..stock.len() {
         let p = params[stock[i]]
         let x = (i % cols) * cell + 8
-        let y = height - rows * 56 + (i / cols) * 56 + 4
+        let y = stock_y0 + (i / cols) * 56 + 4
         let w = std.num.max(18, cell) - 16
         let bind = mud_core.json_escape(p.id)
         let text = mud_core.json_escape(p.display_label())

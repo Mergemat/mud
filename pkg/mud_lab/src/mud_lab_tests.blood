@@ -293,3 +293,91 @@ test "waveform rejects empty windows and non-finite samples" {
         assert rejected
     }
 }
+
+test "test suite supports preset field by factory name and .mudpreset path" {
+    provide { std.sys.Host, std.os.Libc, mud_runtime.DlKernel } {
+        let c = compile_inline("PresetGain", r#"namespace plugin
+pub struct PresetGain {}
+impl mud.Plugin for PresetGain {
+    fn spec() -> mud.PluginSpec {
+        mud.PluginSpec {
+            name: "PresetGain",
+            code: "Pgan",
+            params: [mud.Param.db("trim", 0.0, -48.0, 12.0, mud.ParamOpts { smooth_ms: 0.0f32 })],
+            presets: [mud.Preset.new("Half").category("Util").set("trim", -6.0206)],
+        }
+    }
+    fn new() -> PresetGain { PresetGain {} }
+    fn prepare(mut _p: PresetGain, _rate: f64) {}
+    fn reset(mut _p: PresetGain) {}
+    fn process(mut _p: PresetGain, mut ctx: mud.Frame) {
+        let g = mud.db_to_gain(ctx.param(0))
+        ctx.left *= g
+        ctx.right *= g
+    }
+}"#)?
+        let tmp_dir = std.sys.Env.var("TMPDIR") ?? (std.sys.Env.var("TEMP") ?? "/tmp")
+        let seed = std.sys.Fs.temp_seed("mud-suite-preset")
+        let dir = std.os.temp_name(tmp_dir, "mud-suite-preset", seed.0, seed.1)
+        std.sys.Fs.create_dir(dir)?
+        defer { std.sys.Fs.remove_tree(dir) ?? () }
+
+        mud_core.write_text_file(std.path.join(dir, "quarter.mudpreset"), r#"{
+  "format": "mud.preset",
+  "version": 1,
+  "plugin": { "code": "Pgan" },
+  "meta": { "name": "Quarter" },
+  "params": { "trim": -12.0412 }
+}"#)?
+        let suite_path = std.path.join(dir, "suite.test.json")
+        mud_core.write_text_file(suite_path, r#"[
+  {
+    "name": "factory preset halves signal",
+    "signal": "sine", "freq": 1000, "amp": 0.5, "rate": 48000, "seconds": 0.1,
+    "preset": "Half",
+    "expect": {"faults": [0, 0], "peak": [0.245, 0.255]}
+  },
+  {
+    "name": "external mudpreset file quarters signal",
+    "signal": "sine", "freq": 1000, "amp": 0.5, "rate": 48000, "seconds": 0.1,
+    "preset": "quarter.mudpreset",
+    "expect": {"faults": [0, 0], "peak": [0.12, 0.13]}
+  }
+]"#)?
+        let rep = run_test_suite(c, .Some(suite_path), .None)?
+        assert rep.failed == 0 && rep.passed == 5
+    }
+}
+
+test "lint_plugin warns on empty presets and duplicate names across categories" {
+    provide { std.sys.Host, std.os.Libc, mud_runtime.DlKernel } {
+        let c = compile_inline("LintPreset", r#"namespace plugin
+pub struct LintPreset {}
+impl mud.Plugin for LintPreset {
+    fn spec() -> mud.PluginSpec {
+        mud.PluginSpec {
+            name: "LintPreset",
+            code: "Lprs",
+            params: [mud.Param.db("trim", 0.0, -48.0, 12.0)],
+            presets: [
+                mud.Preset.new("Blank"),
+                mud.Preset.new("Warm").category("A").set("trim", -3.0),
+                mud.Preset.new("Warm").category("B").set("trim", -6.0),
+            ],
+        }
+    }
+    fn new() -> LintPreset { LintPreset {} }
+    fn prepare(mut _p: LintPreset, _rate: f64) {}
+    fn reset(mut _p: LintPreset) {}
+    fn process(mut _p: LintPreset, mut _ctx: mud.Frame) {}
+}"#)?
+        let findings = lint_plugin(c)
+        let saw_empty = false
+        let saw_dup = false
+        for f in findings {
+            if f.rule == "empty_preset" { saw_empty = true }
+            if f.rule == "duplicate_preset_name" { saw_dup = true }
+        }
+        assert saw_empty && saw_dup
+    }
+}

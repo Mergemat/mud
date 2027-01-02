@@ -2,7 +2,7 @@
 
 The CLI and portable exports use the same JUCE project. See [native builds](../docs/PORTABLE.md) for prerequisites and commands.
 
-`metadata.json` supplies the plugin identity, MIDI settings and DSP library. The generated `plugin.hpp` binds the Blood ABI. All plugins embed `editor.json` through JUCE binary data. Their native editor uses Metal on macOS or Vulkan 1.1 on Windows and Linux. Vulkan builds require development headers and a loader. See the [shader compiler](../docs/SHADERS.md) for the layer interface.
+`metadata.json` supplies the plugin identity, MIDI settings and DSP library. The generated `plugin.hpp` binds the Blood ABI. All plugins embed `editor.json` and `presets.json` through JUCE binary data (`MUDScene` and `MUDPresets`). Their native editor uses Metal on macOS or Vulkan 1.1 on Windows and Linux. Vulkan builds require development headers and a loader. See the [shader compiler](../docs/SHADERS.md) for the layer interface.
 
 The common CMake target owns the VST3 and standalone wrappers. Platform files in `platform/` handle the remaining differences.
 
@@ -51,8 +51,10 @@ with nonzero latency. Check bypass transitions, state recall and explicit resets
 
 - Parameters use their declared IDs, a linear host range and physical values in
   state. The editor can choose any mapping from a gesture to a physical value.
-  A versioned MUDState XML document stores parameter values by ID, along with
-  the plugin code. Delay memory and temporary UI state are intentionally omitted.
+  DAW session state is serialized as versioned UTF-8 JSON (`mud.state` v1)
+  storing live parameter values by stable ID, session data, and informational
+  preset provenance/baseline independently of on-disk `.mudpreset` files. Delay
+  memory and temporary UI state are intentionally omitted.
 - At the start of each block the processor copies the atomic parameters into a
   fixed array. Sample smoothing runs inside the generated kernel. Mono and
   stereo layouts require matching input and output channel counts.

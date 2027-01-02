@@ -17,6 +17,23 @@ impl mud.Plugin for Saturator {
                 mud.Param.float("mix", 1.0, 0.0, 1.0, mud.ParamOpts { label: "Mix", smooth_ms: 10.0f32 }),
                 mud.Param.db("trim", 0.0, -24.0, 12.0, mud.ParamOpts { label: "Output", smooth_ms: 15.0f32 }),
             ],
+            presets: [
+                mud.Preset.new("Warm Tape")
+                    .category("Analog")
+                    .tag("warm")
+                    .notes("Subtle even-harmonic tape warmth")
+                    .set("drive", 10.0)
+                    .set("bias", 0.08)
+                    .set("mix", 0.75)
+                    .set("trim", -2.0),
+                mud.Preset.new("Overdrive")
+                    .category("Heavy")
+                    .tag("crunch")
+                    .set("drive", 24.0)
+                    .set("bias", 0.0)
+                    .set("mix", 1.0)
+                    .set("trim", -6.0),
+            ],
         }
     }
 
@@ -51,7 +68,8 @@ impl mud.Plugin for Saturator {
 
 pub fn view() -> mud.View {
     let v = mud.View.new(640, 300, mud.ViewOpts { background: "#0d1117" })
-    v.text("SATURATOR", 24.0, 18.0, 220.0, 28.0, mud.TextOpts { size: 18.0, color: "#f0f6fc" })
+    v.text("SATURATOR", 24.0, 16.0, 180.0, 30.0, mud.TextOpts { size: 18.0, color: "#f0f6fc" })
+    v.preset_bar(216.0, 16.0, 400.0, 30.0)
     v.spectrum(24.0, 56.0, 592.0, 96.0)
     let ids = ["drive", "bias", "mix", "trim"]
     let labels = ["DRIVE", "BIAS", "MIX", "OUTPUT"]

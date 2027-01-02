@@ -1,7 +1,6 @@
 namespace mud_core
 
 test "resolve assets relative to the source on the host platform" {
-    assert resolve_asset("plugins/plugin.blood", "mud:presets") == "mud:presets"
     if std.path.host_flavor() is .Windows {
         assert resolve_asset("D:\\plugins\\plugin.blood", "neural/memory.json") == "D:\\plugins\\neural\\memory.json"
         assert resolve_asset("D:\\plugins\\plugin.blood", "E:\\Crystal.wgsl") == "E:\\Crystal.wgsl"

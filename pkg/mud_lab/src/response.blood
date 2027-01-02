@@ -79,6 +79,7 @@ pub fn analyze_response(
     set_args: [str],
     amp: f32,
     channel: str,
+    base_params: Option<Vec<f32>> = .None,
 ) -> ResponseReport needs { mud_runtime.DlKernel } fails { mud_core.MudError } {
     if !std.f32.is_finite(amp) || amp <= 0.0f32 {
         fail mud_core.err("RESPONSE", "impulse amplitude must be positive and finite")
@@ -90,6 +91,7 @@ pub fn analyze_response(
     let dur = (fft_size + c.latency_samples).to_f64() / rate.to_f64()
     let imp = mud_core.generate_signal("impulse", dur, rate, 1000.0, amp, 1)?
     let res = mud_runtime.render_with_engine(c, eng, imp, .None, mud_runtime.RenderOptions {
+        base_params: base_params.clone(),
         set: set_args.to_vec(),
         align: false,
     })?

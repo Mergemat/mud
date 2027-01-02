@@ -150,7 +150,7 @@ fn run_harmonics(
 }
 
 fn run_response(
-    file: Option<str>, fft: u64, rate: u64, amp: str, channel: str, set: [str],
+    file: Option<str>, fft: u64, rate: u64, amp: str, channel: str, preset: Option<str>, set: [str],
     hz: [str], db: Option<str>, view: str, time: Option<str>, plot: Option<str>, g: GlobalOpts,
 ) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, mud_runtime.DlKernel } fails { mud_core.MudError } {
     let source = project_file(file, "analyze response")?
@@ -194,9 +194,16 @@ fn run_response(
         if f > rate.to_f64()*0.5 { fail cli_err("BAD_VALUE", "probe above Nyquist", "choose --hz values up to ${rate/2} Hz") }
     }
     let c = mud_runtime.compile_plugin(source)?
+    let base_params: Option<Vec<f32>> = match preset {
+        .Some(psel) => {
+            let pr = mud_runtime.resolve_preset(c, psel)?
+            .Some(mud_runtime.preset_to_values(c.spec, pr))
+        },
+        .None => .None,
+    }
     let eng = mud_runtime.load_engine(c)?
     defer { mud_runtime.unload_engine(eng) }
-    let rep = mud_lab.analyze_response(c, eng, fft, rate.to_u32(), set, level, channel)?
+    let rep = mud_lab.analyze_response(c, eng, fft, rate.to_u32(), set, level, channel, base_params)?
     let window = mud_plots.impulse_window(rep.impulse, rep.peak_index)
     let latency = rep.latency_samples.to_f64()
     let sr = rep.rate.to_f64()

@@ -211,6 +211,7 @@ pub fn run_test_suite(
     }
 
     if suite_path is .Some(spath) {
+        let suite_dir = std.path.parent(spath) ?? ""
         let text = read_suite(spath)?
         let root = std.json.Cursor.new(text)
         loop {
@@ -229,12 +230,21 @@ pub fn run_test_suite(
             let align = item.bool_or("align", false) ?? false
             let offline = item.bool_or("offline", false) ?? false
             let tap = item.opt_str("tap") ?? .None
+            let preset_opt = item.opt_str("preset") ?? .None
+            let base_params: Option<Vec<f32>> = match preset_opt {
+                .Some(psel) => {
+                    let pr = mud_runtime.resolve_preset(c, psel, suite_dir)?
+                    .Some(mud_runtime.preset_to_values(c.spec, pr))
+                },
+                .None => .None,
+            }
             let set_args: Vec<str> = if (item.opt_field("set") ?? .None) is .Some(sc) { parse_str_array(sc) } else { [] }
             let at_args: Vec<str> = if (item.opt_field("at") ?? .None) is .Some(ac) { parse_str_array(ac) } else { [] }
 
             let dry = mud_core.generate_signal(sig_name, seconds, rate, freq, amp, 1)?
             let rr = mud_runtime.render_with_engine(c, eng, dry, .None, mud_runtime.RenderOptions {
                 block,
+                base_params: move base_params,
                 set: move set_args,
                 at: move at_args,
                 tap,

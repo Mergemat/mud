@@ -10,17 +10,22 @@
 #include <cstring>
 #include <vector>
 #include "plugin.hpp"
+#include "MUDPresets.h"
 #include "Automation.hpp"
 #ifdef MUD_HAS_SAMPLE
  #include "SampleSlot.hpp"
 #endif
- #include "NativeAnalysis.hpp"
- #include "Observations.hpp"
+#include "NativeAnalysis.hpp"
+#include "Observations.hpp"
 
 namespace mud::host {
 using namespace juce;
 constexpr auto parameterCount = parameters.size();
 using Values = std::array<float, parameterCount>;
+} // namespace mud::host
+#include "PresetManager.hpp"
+
+namespace mud::host {
 
 // JUCE AUv2 invokes Reset synchronously on entering bypass. The host must
 // still be able to clear the pipeline with an explicit AudioUnitReset. Use
@@ -123,33 +128,27 @@ public:
     bool producesMidi() const override { return JucePlugin_ProducesMidiOutput!=0; }
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return tailSeconds; }
-    int getNumPrograms() override { return int(std::size(programs)); }
-    int getCurrentProgram() override { return std::max(0,selected.load()); }
+    int getNumPrograms() override { return presets.getNumPrograms(); }
+    int getCurrentProgram() override { return presets.getCurrentProgramIndex(); }
     void setCurrentProgram(int index) override {
         if (index < 0 || index >= getNumPrograms()) return;
+        if (presets.shouldIgnoreHostProgramChange(index)) return;
+        Values next {};
+        if (!presets.selectFactoryProgram(index, next)) return;
         const Batch transaction(*this);
-        for (size_t i=0; i<parameterCount; ++i) set(i,programs[index].values[i]);
-        selected.store(index);
-        ++presetRevision;
+        for (size_t i = 0; i < parameterCount; ++i) set(i, next[i]);
     }
     const String getProgramName(int index) override {
-        return index>=0 && index<getNumPrograms() ? String(programs[index].name) : String{};
+        return presets.getProgramName(index);
     }
-    std::atomic<unsigned> presetRevision{};
-    String presetLabel() {
-        const auto index = selected.load();
-        if (index < 0) { const ScopedLock lock(sessionLock); return customName; }
-        for (size_t i=0; i<parameterCount; ++i)
-            if (std::abs(read(i) - programs[index].values[i]) > 1.e-6f * (parameters[i].maximum-parameters[i].minimum))
-                return getProgramName(index) + " *";
-        return getProgramName(index);
+    Values currentValues() const noexcept {
+        Values v {};
+        for (size_t i = 0; i < parameterCount; ++i) v[i] = read(i);
+        return v;
     }
-    void userPreset(const String& name) {
-        const ScopedLock lock(sessionLock);
-        customName = name;
-        selected.store(-1);
-        ++presetRevision;
-    }
+    unsigned presetRevision() const noexcept { return presets.getRevision(); }
+    String presetLabel() const { return presets.displayLabel(currentValues()); }
+    PresetManager presets { String::fromUTF8(MUDPresets::presets_json, MUDPresets::presets_jsonSize) };
 #ifdef MUD_HAS_SAMPLE
     SampleSlot samples;
 #endif
@@ -258,107 +257,43 @@ public:
         dispatch(buffer, midi, true);
     }
 
-    // Store physical values by stable ID. Reordering declarations preserves state.
+    // Clean UTF-8 JSON DAW state (`mud.state` v1): live parameter values by stable ID,
+    // session state, and informational preset provenance/baseline (decoupled from .mudpreset files).
     void getStateInformation(MemoryBlock& dest) override {
-        XmlElement state("MUDState");
-        state.setAttribute("version", 2);
-        if (auBypass) state.setAttribute("auBypass", auBypass->get());
-        state.setAttribute("product", static_cast<int>(JucePlugin_PluginCode));
-        for (size_t i = 0; i < parameterCount; ++i) {
-            auto* entry = state.createNewChildElement("Value");
-            entry->setAttribute("id", parameters[i].id);
-            entry->setAttribute("v", static_cast<double>(read(i)));
-        }
-        state.setAttribute("program",selected.load());
-        if (selected.load()<0) state.setAttribute("userPreset",presetLabel());
-#ifdef MUD_HAS_SAMPLE
-        state.setAttribute("sample",samples.reference());
-#endif
-        const auto saved = session();
-        if (saved != "{}") state.setAttribute("session", saved);
-        copyXmlToBinary(state, dest);
+        const auto live = currentValues();
+        const auto savedSession = session();
+        const bool hasBypass = auBypass != nullptr;
+        const bool bypassVal = hasBypass && auBypass->get();
+       #ifdef MUD_HAS_SAMPLE
+        const auto sampleRef = samples.reference();
+       #else
+        const String sampleRef;
+       #endif
+        const auto utf8 = presets.serializeDawState(live, savedSession, hasBypass, bypassVal, sampleRef);
+        dest.replaceAll(utf8.toRawUTF8(), utf8.getNumBytesAsUTF8());
     }
 
-    // DAW state references the original path. Exported presets instead
-    // collect their media beside the preset so the folder can travel.
-    static bool savePreset(const File& file, const MemoryBlock& snapshot) {
-        auto state=getXmlFromBinary(snapshot.getData(),int(snapshot.getSize()));
-        if (!state) return false;
-        File collected;
-#ifdef MUD_HAS_SAMPLE
-        const auto path=state->getStringAttribute("sample");
-        state->removeAttribute("sample");
-        if (path.isNotEmpty()) {
-            if (!File::isAbsolutePath(path)) return false;
-            const File original(path);
-            if (!original.existsAsFile()) return false;
-            const auto folder=file.getParentDirectory();
-            auto asset=folder.getChildFile(original.getFileName());
-            if (asset.isSymbolicLink() || (asset!=original && !asset.hasIdenticalContentTo(original)))
-                asset=folder.getNonexistentChildFile(original.getFileNameWithoutExtension(),original.getFileExtension());
-            if (!asset.existsAsFile()) {
-                if (!original.copyFileTo(asset)) return false;
-                collected=asset;
-            }
-            state->setAttribute("sampleFile",asset.getFileName());
-        }
-#endif
-        MemoryBlock encoded;
-        copyXmlToBinary(*state,encoded);
-        if (file.replaceWithData(encoded.getData(),encoded.getSize())) return true;
-        if (collected!=File{}) collected.deleteFile();
-        return false;
-    }
-    bool openPreset(const File& file) {
-        MemoryBlock data;
-        if (file.getSize()<=0 || file.getSize()>16*1024*1024 || !file.loadFileAsData(data)) return false;
-        return recall(data.getData(),int(data.getSize()),&file);
-    }
     void setStateInformation(const void* data, int size) override {
-        recall(data,size,nullptr);
-    }
-    bool recall(const void* data, int size, const File* preset) {
-        if (data == nullptr || size <= 0 || size > 16 * 1024 * 1024) return false;
-        const auto state = getXmlFromBinary(data, size);
-        if (!state || !state->hasTagName("MUDState") || state->getIntAttribute("version") < 1
-            || state->getIntAttribute("version") > 2
-            || state->getIntAttribute("product") != static_cast<int>(JucePlugin_PluginCode)) return false;
-#ifdef MUD_HAS_SAMPLE
-        auto path=state->getStringAttribute("sample");
-        if (state->hasAttribute("sampleFile")) {
-            const auto name=state->getStringAttribute("sampleFile");
-            if (!preset || name.isEmpty() || name=="." || name==".." || name.containsAnyOf("/\\:")) return false;
-            const auto asset=preset->getSiblingFile(name);
-            if (asset.isSymbolicLink() || !asset.hasFileExtension("wav;aif;aiff")) return false;
-            path=asset.getFullPathName();
-        } else if (preset && path.isNotEmpty() && state->getIntAttribute("version")>=2) return false;
-        samples.restore(path);
-#else
-        ignoreUnused(preset);
-#endif
-        const Batch transaction(*this);
-        const int index = state->getIntAttribute("program");
-        if (index<0) userPreset(state->getStringAttribute("userPreset","User"));
-        else { selected.store(index < getNumPrograms() ? index : 0); ++presetRevision; }
-        if (auBypass && state->hasAttribute("auBypass"))
-            auBypass->restore(state->getBoolAttribute("auBypass"));
-        // A control introduced after this snapshot must start from its
-        // declared default, independently of the previously loaded sound.
-        Values restored{};
-        for (size_t i=0;i<parameterCount;++i) restored[i]=parameters[i].initial;
-        for (const auto* entry : state->getChildWithTagNameIterator("Value")) {
-            const auto id = entry->getStringAttribute("id");
-            for (size_t i = 0; i < parameterCount; ++i) {
-                if (id == parameters[i].id) {
-                    const auto value=entry->getDoubleAttribute("v",parameters[i].initial);
-                    if (std::isfinite(value)) restored[i]=float(std::clamp(value,double(parameters[i].minimum),double(parameters[i].maximum)));
-                    break;
-                }
-            }
+        if (data == nullptr || size <= 0 || size > PresetManager::kMaxFileBytes) return;
+        const auto text = String::fromUTF8(static_cast<const char*>(data), size);
+        Values restored {};
+        String restoredSession;
+        bool hasBypass = false;
+        bool bypassVal = false;
+        String sampleRef;
+        if (!presets.deserializeDawState(text, restored, restoredSession, hasBypass, bypassVal, sampleRef))
+            return;
+       #ifdef MUD_HAS_SAMPLE
+        samples.restore(sampleRef);
+       #else
+        ignoreUnused(sampleRef);
+       #endif
+        {
+            const Batch transaction(*this);
+            if (auBypass && hasBypass) auBypass->restore(bypassVal);
+            for (size_t i = 0; i < parameterCount; ++i) set(i, restored[i]);
         }
-        for (size_t i=0;i<parameterCount;++i) set(i,restored[i]);
-        saveSession(state->getStringAttribute("session", "{}"), true);
-        return true;
+        saveSession(restoredSession, true);
     }
 
     // Session JSON is only touched by editor and state serialization calls.
@@ -411,8 +346,6 @@ public:
     SpectrumQueue spectrum;
     std::array<RangedAudioParameter*, parameterCount> controls {};
 private:
-    std::atomic<int> selected{};
-    String customName;
     mutable CriticalSection sessionLock;
     String sessionData { "{}" };
     std::atomic<unsigned> writers { 0 }, revision { 0 };

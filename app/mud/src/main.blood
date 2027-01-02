@@ -250,6 +250,7 @@ fn run_render_file(
     block: u64,
     bpm_opt: Option<str>,
     sidechain: Option<str>,
+    preset_opt: Option<str>,
     set_vals: Vec<str>,
     at_vals: Vec<str>,
     tap: Option<str>,
@@ -259,6 +260,13 @@ fn run_render_file(
     g: GlobalOpts,
 ) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, mud_runtime.DlKernel } fails { mud_core.MudError } {
     let c = mud_runtime.compile_plugin(file)?
+    let base_params: Option<Vec<f32>> = match preset_opt {
+        .Some(psel) => {
+            let pr = mud_runtime.resolve_preset(c, psel)?
+            .Some(mud_runtime.preset_to_values(c.spec, pr))
+        },
+        .None => .None,
+    }
     let sec = parse_f64_opt("--seconds", seconds_s)?
     let rate = rate_u.to_u32()
     let freq = parse_f64_opt("--freq", freq_s)?
@@ -281,6 +289,7 @@ fn run_render_file(
     let rr = mud_runtime.render(c, input, side, mud_runtime.RenderOptions {
         block,
         bpm,
+        base_params: move base_params,
         set: set_vals.clone(),
         at: at_vals.clone(),
         tap: tap.clone(),
@@ -408,6 +417,50 @@ fn show_param(c: mud_runtime.CompiledPlugin, sym: str, g: GlobalOpts) needs { st
     fail cli_err("NO_MATCH", "parameter '$sym' not found in ${c.spec.name}", hint)
 }
 
+fn show_preset(c: mud_runtime.CompiledPlugin, selector: str, g: GlobalOpts) needs { std.sys.Fs, std.sys.Stdio } fails { mud_core.MudError } {
+    let pr = mud_runtime.resolve_preset(c, selector)?
+    if g.is_json() {
+        println(mud_runtime.encode_mudpreset(c.spec, pr))
+        return
+    }
+    let vals = mud_runtime.preset_to_values(c.spec, pr)
+    if g.out.active() {
+        let subtitle = if pr.meta.category.is_empty() { c.spec.name.clone() } else { "${c.spec.name} · ${pr.meta.category}" }
+        println(g.out.header(pr.meta.name, subtitle))
+        if !pr.meta.author.is_empty() { println(g.out.row("author", pr.meta.author, 12, .Muted)) }
+        if !pr.meta.tags.is_empty() { println(g.out.row("tags", std.text.join(pr.meta.tags, ", "), 12, .Muted)) }
+        if !pr.meta.notes.is_empty() { println(g.out.row("notes", pr.meta.notes, 12, .Muted)) }
+    } else {
+        let cat = if pr.meta.category.is_empty() { "" } else { " [${pr.meta.category}]" }
+        println("preset ${pr.meta.name}$cat (${c.spec.name})")
+        if !pr.meta.author.is_empty() { println("  author   ${pr.meta.author}") }
+        if !pr.meta.tags.is_empty() { println("  tags     ${std.text.join(pr.meta.tags, ", ")}") }
+        if !pr.meta.notes.is_empty() { println("  notes    ${pr.meta.notes}") }
+    }
+    for i in 0..c.spec.params.len() {
+        let p = c.spec.params[i]
+        let v = vals[i]
+        let rendered = if p.unit == .Bool {
+            if v >= 0.5f32 { "true" } else { "false" }
+        } else if !p.choices.is_empty() {
+            let best = p.choices[0].label.clone()
+            let bd = std.f32.abs(p.choices[0].value - v)
+            for ch in p.choices {
+                let d = std.f32.abs(ch.value - v)
+                if d < bd { bd = d; best = ch.label.clone() }
+            }
+            best
+        } else {
+            concise_number("$v")
+        }
+        if g.out.active() {
+            println(g.out.row(p.id, rendered, 14, .Title))
+        } else {
+            println("  ${pad_right(p.id, 14)} = $rendered")
+        }
+    }
+}
+
 fn run_cmd(cmd: MudCmd, g: GlobalOpts) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, mud_runtime.DlKernel } fails { mud_core.MudError } {
     match cmd {
         .New { dir, name, code, vendor, instrument, generator } => {
@@ -497,14 +550,14 @@ fn run_cmd(cmd: MudCmd, g: GlobalOpts) -> u8 needs { std.sys.Env, std.sys.Fs, st
             }
             0u8
         },
-        .Show { target, name } => {
+        .Show { target, name, preset } => {
             let is_path = match target {
                 .Some(arg) => arg.ends_with(".blood") || (std.sys.Fs.exists(arg) ?? false),
                 .None => true,
             }
             if !is_path {
                 if target is .Some(sym) {
-                    if name.is_some() { fail cli_err("ARGS", "expected a .blood file or project before the parameter name", "") }
+                    if name.is_some() || preset.is_some() { fail cli_err("ARGS", "expected a .blood file or project before the parameter name", "") }
                     let c = mud_runtime.compile_plugin(project_file(.None, "show")?)?
                     show_param(c, sym, g)?
                     return 0u8
@@ -512,6 +565,11 @@ fn run_cmd(cmd: MudCmd, g: GlobalOpts) -> u8 needs { std.sys.Env, std.sys.Fs, st
             }
             let file = project_file(target, "show")?
             let c = mud_runtime.compile_plugin(file)?
+            if preset is .Some(psel) {
+                if name.is_some() { fail cli_err("ARGS", "cannot combine --preset with a parameter name", "") }
+                show_preset(c, psel, g)?
+                return 0u8
+            }
             if name is .Some(sym) {
                 show_param(c, sym, g)?
                 return 0u8
@@ -519,6 +577,16 @@ fn run_cmd(cmd: MudCmd, g: GlobalOpts) -> u8 needs { std.sys.Env, std.sys.Fs, st
             if g.is_json() {
                 let ps: Vec<ParamDetailJson> = []
                 for p in c.spec.params { ps.push(param_detail_json(p)) }
+                let prs: Vec<ShowPresetSummaryJson> = []
+                for pr in c.presets {
+                    prs.push(ShowPresetSummaryJson {
+                        name: pr.meta.name.clone(),
+                        category: pr.meta.category.clone(),
+                        author: pr.meta.author.clone(),
+                        tags: pr.meta.tags.clone(),
+                        notes: pr.meta.notes.clone(),
+                    })
+                }
                 println(std.json.encode(ShowPluginJson {
                     name: c.spec.name.clone(),
                     code: c.spec.code.clone(),
@@ -535,6 +603,7 @@ fn run_cmd(cmd: MudCmd, g: GlobalOpts) -> u8 needs { std.sys.Env, std.sys.Fs, st
                     kernel_hash: c.kernel_hash.clone(),
                     has_view: !c.view_json.is_empty(),
                     params: move ps,
+                    presets: move prs,
                 }))
             } else {
                 if g.out.active() {
@@ -551,6 +620,13 @@ fn run_cmd(cmd: MudCmd, g: GlobalOpts) -> u8 needs { std.sys.Env, std.sys.Fs, st
                         }
                         println("  param ${pad_right(p.id, 14)} $detail")
                     }
+                }
+                if !c.presets.is_empty() {
+                    let pnames: Vec<str> = []
+                    for pr in c.presets { pnames.push(pr.qualified_name()) }
+                    let plist = std.text.join(pnames, ", ")
+                    if g.out.active() { println(g.out.row("presets", plist, 18, .Title)) }
+                    else { println("  presets  $plist") }
                 }
                 if !c.spec.observations.is_empty() {
                     let taps = std.text.join(c.spec.observations, ", ")
@@ -577,14 +653,14 @@ fn run_cmd(cmd: MudCmd, g: GlobalOpts) -> u8 needs { std.sys.Env, std.sys.Fs, st
             }
             0u8
         },
-        .Render { file, out, input, signal, seconds, rate, freq, amp, seed, tail, block, bpm, sidechain, set, at, tap, align, offline } => {
+        .Render { file, out, input, signal, seconds, rate, freq, amp, seed, tail, block, bpm, sidechain, preset, set, at, tap, align, offline } => {
             let source = project_file(file, "render")?
-            run_render_file(source, out, input, signal, seconds, rate, freq, amp, seed, tail, block, bpm, sidechain, set, at, tap, align, offline, false, g)?
+            run_render_file(source, out, input, signal, seconds, rate, freq, amp, seed, tail, block, bpm, sidechain, preset, set, at, tap, align, offline, false, g)?
             0u8
         },
-        .Audition { file, out, input, signal, seconds, rate, freq, amp, seed, tail, block, bpm, sidechain, set, at, tap, offline } => {
+        .Audition { file, out, input, signal, seconds, rate, freq, amp, seed, tail, block, bpm, sidechain, preset, set, at, tap, offline } => {
             let source = project_file(file, "audition")?
-            run_render_file(source, out, input, signal, seconds, rate, freq, amp, seed, tail, block, bpm, sidechain, set, at, tap, true, offline, true, g)?
+            run_render_file(source, out, input, signal, seconds, rate, freq, amp, seed, tail, block, bpm, sidechain, preset, set, at, tap, true, offline, true, g)?
             0u8
         },
         .Analyze { sub } => {
@@ -598,8 +674,8 @@ fn run_cmd(cmd: MudCmd, g: GlobalOpts) -> u8 needs { std.sys.Env, std.sys.Fs, st
                 .Harmonics { wav, freq, time, hz, db, channel, plot } => {
                     run_harmonics(wav, freq, time, hz, db, channel, plot, g)?
                 },
-                .Response { file, fft, rate, amp, channel, set, hz, db, view, time, plot } => {
-                    run_response(file, fft, rate, amp, channel, set, hz, db, view, time, plot, g)?
+                .Response { file, fft, rate, amp, channel, preset, set, hz, db, view, time, plot } => {
+                    run_response(file, fft, rate, amp, channel, preset, set, hz, db, view, time, plot, g)?
                 },
             }
             0u8

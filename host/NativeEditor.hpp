@@ -334,21 +334,46 @@ private:
 
 class SceneButton final : public ToggleButton {
 public:
+    static String actionAccessibleTitle(const String& action) {
+        if (action == "saveA")        return "Save A";
+        if (action == "saveB")        return "Save B";
+        if (action == "recallA")      return "Recall A";
+        if (action == "recallB")      return "Recall B";
+        if (action == "undo")         return "Undo";
+        if (action == "redo")         return "Redo";
+        if (action == "presetPrev")   return "Previous Preset";
+        if (action == "presetNext")   return "Next Preset";
+        if (action == "presetMenu")   return "Preset Menu";
+        if (action == "presetSave")   return "Save Preset";
+        if (action == "presetSaveAs") return "Save Preset As";
+        if (action == "presetRename") return "Rename Preset";
+        if (action == "presetDelete") return "Delete Preset";
+        if (action == "presetInit")   return "Initialize Preset";
+        if (action == "presetCopy")   return "Copy Preset";
+        if (action == "presetPaste")  return "Paste Preset";
+        if (action == "presetImport") return "Import Preset";
+        if (action == "presetExport") return "Export Preset";
+        if (action == "presetReveal") return "Reveal Presets Folder";
+        if (action == "presetRescan") return "Rescan Presets";
+        if (action == "sampleOpen")   return "Load Sample";
+        if (action == "sampleClear")  return "Clear Sample";
+        return action;
+    }
+
     SceneButton(Processor& source, NativeActions& edits, const var& node, size_t i, Rectangle<float> area)
-        : bounds(area), index(i), toggle(node["type"] == "Toggle"), processor(source) {
-        const auto action = node["action"].toString();
+        : bounds(area), index(i), toggle(node["type"] == "Toggle"), actionName(node["action"].toString()), processor(source) {
         setClickingTogglesState(false);
         setToggleable(toggle);
-        setComponentID(node.getProperty("id", index < parameterCount ? String(parameters[index].id) : action).toString());
-        const String title = index < parameterCount ? String::fromUTF8(parameters[index].label) :
-            action == "saveA" ? "Save A" : action == "saveB" ? "Save B" :
-            action == "recallA" ? "Recall A" : action == "recallB" ? "Recall B" :
-            action == "undo" ? "Undo" : "Redo";
+        setComponentID(node.getProperty("id", index < parameterCount ? String(parameters[index].id) : actionName).toString());
+        const String fallbackTitle = index < parameterCount
+            ? String::fromUTF8(parameters[index].label)
+            : actionAccessibleTitle(actionName);
         setMouseClickGrabsKeyboardFocus(false);
-        setTitle(node.getProperty("label", title).toString());
+        setTitle(node.getProperty("label", fallbackTitle).toString());
         if (toggle) setDescription(parameters[index].id);
+        else if (actionName == "presetMenu") setDescription(source.presetLabel());
         sync();
-        onClick = [this, &source, &edits, action, value = float(node["value"])] {
+        onClick = [this, &source, &edits, action = actionName, value = float(node["value"])] {
             if (index == parameterCount) edits.perform(action);
             else if (edits.begin(index)) {
                 const auto& p = parameters[index];
@@ -362,6 +387,7 @@ public:
     bool isOn() const { return processor.controls[index]->getValue() >= .5f; }
     void sync() {
         if (toggle) setToggleState(isOn(), dontSendNotification);
+        else if (actionName == "presetMenu") setDescription(processor.presetLabel());
     }
     std::unique_ptr<AccessibilityHandler> createAccessibilityHandler() override {
         if (!toggle) return Button::createAccessibilityHandler();
@@ -394,6 +420,7 @@ public:
     const Rectangle<float> bounds;
     const size_t index;
     const bool toggle;
+    const String actionName;
     Processor& processor;
 };
 
@@ -569,8 +596,10 @@ public:
     SceneLabel(const SceneNode& layer, std::function<String()> read)
         : bounds(layer.bounds), value(std::move(read)) {
         setInterceptsMouseClicks(false, false);
-        if (layer.type == "Value") setTitle(String::fromUTF8(parameters[layer.index].label));
-        if (layer.type == "Readout") setTitle((layer.source + " " + layer.channel).trim() + " " + layer.metric);
+        if (layer.status == "preset") setTitle("Current Preset");
+        else if (layer.status == "sample") setTitle("Current Sample");
+        else if (layer.type == "Value") setTitle(String::fromUTF8(parameters[layer.index].label));
+        else if (layer.type == "Readout") setTitle((layer.source + " " + layer.channel).trim() + " " + layer.metric);
     }
     const Rectangle<float> bounds;
 private:
@@ -594,66 +623,319 @@ class Editor final : public AudioProcessorEditor, private Timer
 #endif
 {
     std::unique_ptr<FileChooser> chooser;
-    std::unique_ptr<ThreadPool> presetSaves;
     using SafeEditor = Component::SafePointer<Editor>;
     String lastPreset, lastSample;
     unsigned presetRevision = 0;
     bool tracksPrograms=false, tracksSample=false;
 
-    void pickProgram(int index) {
-        source.setCurrentProgram(index);
-        source.updateHostDisplay(AudioProcessor::ChangeDetails{}.withProgramChanged(true));
+    struct PresetMenuBranch {
+        std::map<String, PresetMenuBranch> folders;
+        std::vector<std::pair<int, const PresetEntry*>> items;
+
+        void insert(const String& category, int menuId, const PresetEntry* entry) {
+            if (category.isEmpty()) {
+                items.emplace_back(menuId, entry);
+                return;
+            }
+            const int slash = category.indexOfChar('/');
+            if (slash < 0) {
+                folders[category].items.emplace_back(menuId, entry);
+            } else {
+                const auto head = category.substring(0, slash);
+                const auto tail = category.substring(slash + 1);
+                folders[head].insert(tail, menuId, entry);
+            }
+        }
+
+        void populate(PopupMenu& menu, const String& activeId) const {
+            for (const auto& [folderName, branch] : folders) {
+                PopupMenu sub;
+                branch.populate(sub, activeId);
+                menu.addSubMenu(folderName, sub);
+            }
+            for (const auto& [menuId, entry] : items)
+                menu.addItem(menuId, entry->name, true, entry->id == activeId);
+        }
+    };
+
+    void applyPresetValues(const Values& values, bool programChanged) {
+        actions.applyValuesAtomic(values);
+        source.updateHostDisplay(programChanged
+            ? AudioProcessor::ChangeDetails{}.withProgramChanged(true)
+            : AudioProcessor::ChangeDetails{}.withNonParameterStateChanged(true));
+        for (auto& button : buttons) button->sync();
         repaint();
     }
-    void presetFile(bool save) {
-        auto folder=File::getSpecialLocation(File::userApplicationDataDirectory)
-            .getChildFile("MUD").getChildFile("Presets").getChildFile(source.getName());
-        if (save) folder.createDirectory();
-        chooser=std::make_unique<FileChooser>(save ? "Save preset" : "Open preset",folder,"*.mudpreset");
-        chooser->launchAsync(FileBrowserComponent::canSelectFiles | (save ?
-                FileBrowserComponent::saveMode | FileBrowserComponent::warnAboutOverwriting :
-                FileBrowserComponent::openMode), [safe=SafeEditor(this),save](const FileChooser& fc) {
-            if (!safe || fc.getResult()==File{}) return;
-            const auto file=fc.getResult().withFileExtension("mudpreset");
-            auto& p=safe->source;
-            auto finish=[safe,file,save](bool ok) {
-                if (!safe) return;
-                if (ok) {
-                    safe->source.userPreset(file.getFileNameWithoutExtension());
-                    safe->source.updateHostDisplay(AudioProcessor::ChangeDetails{}.withNonParameterStateChanged(true));
-                    safe->repaint();
-                } else AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon,
-                    "Preset error", "Could not "+String(save ? "save " : "open ")+file.getFileName());
-            };
-            if (save) {
-                MemoryBlock data;
-                p.getStateInformation(data);
-                // Copying a long clip must not stall message-thread drawing.
-                if (!safe->presetSaves) safe->presetSaves=std::make_unique<ThreadPool>(1);
-                safe->presetSaves->addJob([file,data=std::move(data),finish] {
-                    const bool ok=Processor::savePreset(file,data);
-                    MessageManager::callAsync([finish,ok]{ finish(ok); });
-                });
-            } else finish(p.openPreset(file));
-        });
+
+    void showPresetError(const String& title, const String& message) {
+        AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon, title, message);
     }
-    void presetAction(const String& action) {
-        const int count=source.getNumPrograms();
-        if (action!="presetMenu") {
-            pickProgram((source.getCurrentProgram() + (action=="presetNext" ? 1 : count-1)) % count);
+
+    void performSaveAs(const String& name, const String& category, bool allowOverwrite) {
+        String err;
+        const auto res = source.presets.saveUserPresetAs(name, category, source.currentValues(), allowOverwrite, &err);
+        if (res == SavePresetResult::Saved) {
+            source.updateHostDisplay(AudioProcessor::ChangeDetails{}.withNonParameterStateChanged(true));
+            for (auto& button : buttons) button->sync();
+            repaint();
             return;
         }
-        PopupMenu menu;
-        for (int i=0;i<count;++i)
-            menu.addItem(i+1,source.getProgramName(i),true,source.presetLabel()==source.getProgramName(i));
-        menu.addSeparator();
-        menu.addItem(count+1,"Open preset...");
-        menu.addItem(count+2,"Save preset as...");
-        menu.showMenuAsync(PopupMenu::Options().withParentComponent(this),[safe=SafeEditor(this),count](int id) {
-            if (!safe || !id) return;
-            if (id<=count) safe->pickProgram(id-1);
-            else safe->presetFile(id==count+2);
+        if (res == SavePresetResult::AlreadyExists) {
+            AlertWindow::showOkCancelBox(
+                MessageBoxIconType::QuestionIcon,
+                "Overwrite Preset",
+                "A preset named '" + name + "' already exists. Overwrite it?",
+                "Overwrite", "Cancel", this,
+                ModalCallbackFunction::create([safe = SafeEditor(this), name, category](int result) {
+                    if (safe && result == 1) safe->performSaveAs(name, category, true);
+                }));
+            return;
+        }
+        showPresetError("Could Not Save Preset", err.isNotEmpty() ? err : String("Failed to save preset."));
+    }
+
+    void showSaveAsDialog() {
+        const auto active = source.presets.getActiveState();
+        const auto defaultName = active.scope == PresetScope::Init ? String("My Preset") : active.name;
+        auto* dlg = new AlertWindow("Save Preset As", "Enter a name and optional category (e.g. Bass or Synth/Pads).",
+                                    MessageBoxIconType::NoIcon, this);
+        dlg->addTextEditor("name", defaultName, "Preset name:");
+        dlg->addTextEditor("category", active.category, "Category (optional):");
+        dlg->addButton("Save", 1, KeyPress(KeyPress::returnKey));
+        dlg->addButton("Cancel", 0, KeyPress(KeyPress::escapeKey));
+        dlg->enterModalState(true, ModalCallbackFunction::create([safe = SafeEditor(this), dlg](int result) {
+            if (!safe || result != 1) return;
+            const auto name = dlg->getTextEditorContents("name").trim();
+            const auto category = dlg->getTextEditorContents("category").trim();
+            safe->performSaveAs(name, category, false);
+        }), true);
+    }
+
+    void showRenameDialog() {
+        if (!source.presets.canRenameOrDeleteActive()) return;
+        const auto active = source.presets.getActiveState();
+        auto* dlg = new AlertWindow("Rename Preset", "Enter a new name for '" + active.name + "'.",
+                                    MessageBoxIconType::NoIcon, this);
+        dlg->addTextEditor("name", active.name, "New name:");
+        dlg->addButton("Rename", 1, KeyPress(KeyPress::returnKey));
+        dlg->addButton("Cancel", 0, KeyPress(KeyPress::escapeKey));
+        dlg->enterModalState(true, ModalCallbackFunction::create([safe = SafeEditor(this), dlg](int result) {
+            if (!safe || result != 1) return;
+            const auto newName = dlg->getTextEditorContents("name").trim();
+            String err;
+            const auto res = safe->source.presets.renameActiveUserPreset(newName, &err);
+            if (res == SavePresetResult::Saved) {
+                safe->source.updateHostDisplay(AudioProcessor::ChangeDetails{}.withNonParameterStateChanged(true));
+                for (auto& button : safe->buttons) button->sync();
+                safe->repaint();
+            } else {
+                safe->showPresetError("Could Not Rename Preset", err.isNotEmpty() ? err : String("Rename failed."));
+            }
+        }), true);
+    }
+
+    void confirmDeletePreset() {
+        if (!source.presets.canRenameOrDeleteActive()) return;
+        const auto active = source.presets.getActiveState();
+        AlertWindow::showOkCancelBox(
+            MessageBoxIconType::WarningIcon,
+            "Delete Preset",
+            "Delete user preset '" + active.name + "'?",
+            "Delete", "Cancel", this,
+            ModalCallbackFunction::create([safe = SafeEditor(this)](int result) {
+                if (!safe || result != 1) return;
+                String err;
+                if (safe->source.presets.deleteActiveUserPreset(&err)) {
+                    safe->source.updateHostDisplay(AudioProcessor::ChangeDetails{}.withNonParameterStateChanged(true));
+                    for (auto& button : safe->buttons) button->sync();
+                    safe->repaint();
+                } else {
+                    safe->showPresetError("Could Not Delete Preset", err.isNotEmpty() ? err : String("Delete failed."));
+                }
+            }));
+    }
+
+    void importExportPresetFile(bool isExport) {
+        auto folder = source.presets.userDirectory();
+        if (isExport) folder.createDirectory();
+        chooser = std::make_unique<FileChooser>(isExport ? "Export Preset" : "Import Preset", folder, "*.mudpreset");
+        const int flags = FileBrowserComponent::canSelectFiles | (isExport
+            ? (FileBrowserComponent::saveMode | FileBrowserComponent::warnAboutOverwriting)
+            : FileBrowserComponent::openMode);
+        chooser->launchAsync(flags, [safe = SafeEditor(this), isExport](const FileChooser& fc) {
+            if (!safe || fc.getResult() == File{}) return;
+            const auto file = isExport ? fc.getResult().withFileExtension("mudpreset") : fc.getResult();
+            String err;
+            if (isExport) {
+                if (!safe->source.presets.exportToFile(file, safe->source.currentValues(), &err))
+                    safe->showPresetError("Could Not Export Preset", err);
+            } else {
+                Values next {};
+                if (safe->source.presets.importFromFile(file, next, &err))
+                    safe->applyPresetValues(next, false);
+                else
+                    safe->showPresetError("Could Not Import Preset", err);
+            }
         });
+    }
+
+    void presetAction(const String& action) {
+        if (action == "presetPrev" || action == "presetNext") {
+            Values next {};
+            if (source.presets.stepPreset(action == "presetNext" ? 1 : -1, next)) {
+                const auto scope = source.presets.getActiveState().scope;
+                applyPresetValues(next, scope == PresetScope::Init || scope == PresetScope::Factory);
+            }
+            return;
+        }
+        if (action == "presetInit") {
+            Values next {};
+            source.presets.loadInit(next);
+            applyPresetValues(next, true);
+            return;
+        }
+        if (action == "presetSave") {
+            String err;
+            const auto res = source.presets.saveCurrentUserPreset(source.currentValues(), &err);
+            if (res == SavePresetResult::Saved) {
+                source.updateHostDisplay(AudioProcessor::ChangeDetails{}.withNonParameterStateChanged(true));
+                for (auto& button : buttons) button->sync();
+                repaint();
+            } else if (res == SavePresetResult::NeedsSaveAs) {
+                showSaveAsDialog();
+            } else {
+                showPresetError("Could Not Save Preset", err);
+            }
+            return;
+        }
+        if (action == "presetSaveAs") { showSaveAsDialog(); return; }
+        if (action == "presetRename") { showRenameDialog(); return; }
+        if (action == "presetDelete") { confirmDeletePreset(); return; }
+        if (action == "presetCopy") {
+            SystemClipboard::copyTextToClipboard(source.presets.exportToClipboardText(source.currentValues()));
+            return;
+        }
+        if (action == "presetPaste") {
+            Values next {};
+            String err;
+            if (source.presets.importFromJsonText(SystemClipboard::getTextFromClipboard(), next, &err))
+                applyPresetValues(next, false);
+            else
+                showPresetError("Could Not Paste Preset", err.isNotEmpty() ? err : String("Clipboard does not contain a valid preset."));
+            return;
+        }
+        if (action == "presetImport") { importExportPresetFile(false); return; }
+        if (action == "presetExport") { importExportPresetFile(true); return; }
+        if (action == "presetReveal") { source.presets.revealUserPresetsFolder(); return; }
+        if (action == "presetRescan") { source.presets.rescanUserPresets(); repaint(); return; }
+
+        if (action != "presetMenu") return;
+
+        // Refresh user catalog before opening menu so newly dropped files appear immediately.
+        source.presets.rescanUserPresets();
+        const auto active = source.presets.getActiveState();
+        const auto factoryList = source.presets.getFactoryPresets();
+        const auto userList = source.presets.getUserPresets();
+
+        enum MenuCmd {
+            kCmdInit = 1,
+            kCmdSave,
+            kCmdSaveAs,
+            kCmdRename,
+            kCmdDelete,
+            kCmdCopy,
+            kCmdPaste,
+            kCmdImport,
+            kCmdExport,
+            kCmdReveal,
+            kCmdRescan,
+            kCatalogBase = 1000
+        };
+
+        std::vector<String> idLookup;
+        auto allocCatalogId = [&](const String& presetId) -> int {
+            const int id = kCatalogBase + int(idLookup.size());
+            idLookup.push_back(presetId);
+            return id;
+        };
+
+        PopupMenu menu;
+        menu.addItem(kCmdInit, "Init", true, active.scope == PresetScope::Init);
+
+        if (!factoryList.empty()) {
+            menu.addSeparator();
+            menu.addSectionHeader("Factory");
+            PresetMenuBranch root;
+            for (const auto& entry : factoryList)
+                root.insert(entry.category, allocCatalogId(entry.id), &entry);
+            root.populate(menu, active.id);
+        }
+
+        menu.addSeparator();
+        menu.addSectionHeader("User");
+        if (userList.empty()) {
+            menu.addItem(-1, "(No user presets)", false, false);
+        } else {
+            PresetMenuBranch root;
+            for (const auto& entry : userList)
+                root.insert(entry.category, allocCatalogId(entry.id), &entry);
+            root.populate(menu, active.id);
+        }
+
+        const bool isUser = source.presets.canRenameOrDeleteActive();
+        menu.addSeparator();
+        menu.addItem(kCmdSave, source.presets.canSaveInPlace() ? "Save" : "Save...", true, false);
+        menu.addItem(kCmdSaveAs, "Save As...", true, false);
+        menu.addItem(kCmdRename, "Rename...", isUser, false);
+        menu.addItem(kCmdDelete, "Delete...", isUser, false);
+
+        menu.addSeparator();
+        menu.addItem(kCmdCopy, "Copy Preset", true, false);
+        menu.addItem(kCmdPaste, "Paste Preset", true, false);
+
+        menu.addSeparator();
+        menu.addItem(kCmdImport, "Import Preset...", true, false);
+        menu.addItem(kCmdExport, "Export Preset...", true, false);
+
+        menu.addSeparator();
+       #if JUCE_MAC
+        menu.addItem(kCmdReveal, "Reveal in Finder", true, false);
+       #elif JUCE_WINDOWS
+        menu.addItem(kCmdReveal, "Show in Explorer", true, false);
+       #else
+        menu.addItem(kCmdReveal, "Open Presets Folder", true, false);
+       #endif
+        menu.addItem(kCmdRescan, "Rescan Presets", true, false);
+
+        menu.showMenuAsync(PopupMenu::Options().withParentComponent(this),
+            [safe = SafeEditor(this), ids = std::move(idLookup)](int chosen) {
+                if (!safe || chosen <= 0) return;
+                if (chosen >= kCatalogBase) {
+                    const size_t idx = size_t(chosen - kCatalogBase);
+                    if (idx < ids.size()) {
+                        Values next {};
+                        if (safe->source.presets.loadById(ids[idx], next)) {
+                            const auto scope = safe->source.presets.getActiveState().scope;
+                            safe->applyPresetValues(next, scope == PresetScope::Init || scope == PresetScope::Factory);
+                        }
+                    }
+                    return;
+                }
+                switch (chosen) {
+                    case kCmdInit:   safe->presetAction("presetInit"); break;
+                    case kCmdSave:   safe->presetAction("presetSave"); break;
+                    case kCmdSaveAs: safe->presetAction("presetSaveAs"); break;
+                    case kCmdRename: safe->presetAction("presetRename"); break;
+                    case kCmdDelete: safe->presetAction("presetDelete"); break;
+                    case kCmdCopy:   safe->presetAction("presetCopy"); break;
+                    case kCmdPaste:  safe->presetAction("presetPaste"); break;
+                    case kCmdImport: safe->presetAction("presetImport"); break;
+                    case kCmdExport: safe->presetAction("presetExport"); break;
+                    case kCmdReveal: safe->presetAction("presetReveal"); break;
+                    case kCmdRescan: safe->presetAction("presetRescan"); break;
+                    default: break;
+                }
+            });
     }
 #ifdef MUD_HAS_SAMPLE
     void openSample(const String& path) {
@@ -749,12 +1031,15 @@ public:
                     attach(y, Mode::vertical, parameterCount, false);
                 } else if (node.type == "Action" || node.type == "Button" || node.type == "Toggle") {
                     const auto action=n["action"].toString();
-                    if (!historyEnabled && n.hasProperty("action") && !action.startsWith("preset") && !action.startsWith("sample")) {
+                    if (!historyEnabled && n.hasProperty("action") && !action.startsWith("sample")) {
                         actions.enableHistory();
                         historyEnabled = true;
                     }
                     auto button = std::make_unique<SceneButton>(source, actions, n, node.index, node.bounds);
-                    if (action.startsWith("preset")) button->onClick=[this,action]{presetAction(action);};
+                    if (action.startsWith("preset")) {
+                        tracksPrograms = true;
+                        button->onClick = [this, action] { presetAction(action); };
+                    }
 #ifdef MUD_HAS_SAMPLE
                     if (action=="sampleOpen") button->onClick=[this]{chooseSample();};
                     if (action=="sampleClear") button->onClick=[this]{openSample({});};
@@ -829,7 +1114,6 @@ public:
     }
 
     ~Editor() override {
-        if (presetSaves) presetSaves->removeAllJobs(false,-1);
         stopTimer();
         refresh=VBlankAttachment{};
         listen(false);
@@ -966,11 +1250,14 @@ private:
         changed |= std::exchange(lastNoteRevision,currentNotes)!=currentNotes;
 #endif
         bool presetChanged = false;
-        if (tracksPrograms && (changed || source.presetRevision.load()!=presetRevision)) {
-            presetRevision=source.presetRevision.load();
-            auto label=source.presetLabel();
-            presetChanged = label!=lastPreset;
-            lastPreset=std::move(label);
+        if (tracksPrograms && (changed || source.presetRevision() != presetRevision)) {
+            presetRevision = source.presetRevision();
+            auto label = source.presetLabel();
+            presetChanged = label != lastPreset;
+            lastPreset = std::move(label);
+            if (presetChanged) {
+                for (auto& button : buttons) button->sync();
+            }
         }
 #ifdef MUD_HAS_SAMPLE
         if (tracksSample) {

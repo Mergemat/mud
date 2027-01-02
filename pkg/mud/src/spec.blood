@@ -202,11 +202,76 @@ pub fn Param.choice(id: str, default_label: str, items: [Choice], opts: ParamOpt
     }
 }
 
-/// Factory preset.
+/// Typed parameter value stored in an ID-keyed factory preset.
+@derive(std.Json)
+pub enum PresetValue {
+    Number(f64),
+    Bool(bool),
+    Choice(str),
+}
+
+/// Single ID-keyed parameter assignment inside a factory preset.
+@derive(std.Json)
+pub struct PresetEntry {
+    pub id: str
+    pub value: PresetValue
+}
+
+/// ID-keyed factory preset authored inline in `PluginSpec` (alongside `presets/**/*.mudpreset`).
 @derive(std.Json)
 pub struct Preset {
     pub name: str
-    pub values: Vec<f32>
+    pub category: str = ""
+    pub author: str = ""
+    pub tags: Vec<str> = []
+    pub notes: str = ""
+    pub params: Vec<PresetEntry> = []
+}
+
+pub fn Preset.new(name: str) -> Preset {
+    Preset { name: name.clone() }
+}
+
+pub fn Preset.category(p: Preset, category: str) -> Preset {
+    let out = p.clone()
+    out.category = category.clone()
+    out
+}
+
+pub fn Preset.author(p: Preset, author: str) -> Preset {
+    let out = p.clone()
+    out.author = author.clone()
+    out
+}
+
+pub fn Preset.tag(p: Preset, tag: str) -> Preset {
+    let out = p.clone()
+    out.tags.push(tag.clone())
+    out
+}
+
+pub fn Preset.notes(p: Preset, notes: str) -> Preset {
+    let out = p.clone()
+    out.notes = notes.clone()
+    out
+}
+
+pub fn Preset.set(p: Preset, id: str, value: f64) -> Preset {
+    let out = p.clone()
+    out.params.push(PresetEntry { id: id.clone(), value: .Number(value) })
+    out
+}
+
+pub fn Preset.set_bool(p: Preset, id: str, value: bool) -> Preset {
+    let out = p.clone()
+    out.params.push(PresetEntry { id: id.clone(), value: .Bool(value) })
+    out
+}
+
+pub fn Preset.set_choice(p: Preset, id: str, label: str) -> Preset {
+    let out = p.clone()
+    out.params.push(PresetEntry { id: id.clone(), value: .Choice(label.clone()) })
+    out
 }
 
 /// Complete plugin specification returned by `Plugin.spec()`.

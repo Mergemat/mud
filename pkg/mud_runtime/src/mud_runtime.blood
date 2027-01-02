@@ -269,8 +269,8 @@ pub fn default_params(c: CompiledPlugin) -> Vec<f32> {
     out
 }
 
-pub fn apply_settings(c: CompiledPlugin, set_args: [str]) -> Vec<f32> fails { mud_core.MudError } {
-    let vals = default_params(c)
+pub fn apply_settings_from(c: CompiledPlugin, base: [f32], set_args: [str]) -> Vec<f32> fails { mud_core.MudError } {
+    let vals = base.to_vec()
     for spec in set_args {
         let eq = try { spec.find("=")? } catch {
             NotFound => fail mud_core.err("PARAM", "expected id=value in --set '$spec'")
@@ -289,7 +289,11 @@ pub fn apply_settings(c: CompiledPlugin, set_args: [str]) -> Vec<f32> fails { mu
             fail mud_core.err("PARAM", "unknown parameter '$id'")
         }
     }
-    vals
+    move vals
+}
+
+pub fn apply_settings(c: CompiledPlugin, set_args: [str]) -> Vec<f32> fails { mud_core.MudError } {
+    apply_settings_from(c, default_params(c), set_args)?
 }
 
 @derive(Copy, Eq)
@@ -387,6 +391,7 @@ pub fn parse_events(c: CompiledPlugin, at_args: [str], rate: u32) -> Vec<AutoEve
 pub struct RenderOptions {
     pub block: u64 = 128
     pub bpm: Option<f64> = .None
+    pub base_params: Option<Vec<f32>> = .None
     pub set: Vec<str> = []
     pub at: Vec<str> = []
     pub tap: Option<str> = .None
@@ -421,7 +426,11 @@ pub fn render_with_engine(
     opts: RenderOptions,
 ) -> RenderResult needs { DlKernel } fails { mud_core.MudError } {
     let block = if opts.block < 1 { 128u64 } else { opts.block }
-    let params = apply_settings(c, opts.set)?
+    let base = match opts.base_params {
+        .Some(bp) => bp.clone(),
+        .None => default_params(c),
+    }
+    let params = apply_settings_from(c, base, opts.set)?
     let events = parse_events(c, opts.at, input.rate)?
     let midi_events: Vec<MidiEvent> = []
 

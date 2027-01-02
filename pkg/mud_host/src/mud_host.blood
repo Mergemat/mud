@@ -113,6 +113,7 @@ pub fn export_portable(
     })
     write_changed(std.path.join(gen_dir, "metadata.json"), meta)?
     write_changed(std.path.join(gen_dir, "editor.json"), mud_view.native_scene(view, c.spec.params))?
+    write_changed(std.path.join(gen_dir, "presets.json"), mud_runtime.encode_factory_presets_bundle(c.spec, c.presets))?
     write_changed(std.path.join(gen_dir, "plugin.hpp"), mud_runtime.emit_plugin_hpp(c))?
 
     let lib_path = std.path.join(gen_dir, kernel)

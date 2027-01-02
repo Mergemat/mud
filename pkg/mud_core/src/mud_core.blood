@@ -4,7 +4,7 @@ pub const VERSION: str = "0.0.4"
 
 pub fn resolve_asset(base_file: str, rel: str) -> str {
     let flavor = std.path.host_flavor()
-    if rel.starts_with("mud:") || std.path.is_abs_in(flavor, rel) { return rel.clone() }
+    if std.path.is_abs_in(flavor, rel) { return rel.clone() }
     let parent = try { std.path.parent_in(flavor, base_file)? } catch { NotFound => "." }
     std.path.normalize_in(flavor, std.path.join_in(flavor, parent, rel))
 }
@@ -319,19 +319,6 @@ fn unquote_toml_str(s: str) -> str {
     } else {
         s.clone()
     }
-}
-
-pub fn load_project_config(dir: str) -> ProjectConfig needs { std.sys.Fs } fails { MudError } {
-    let path = std.path.join(dir, "mud.toml")
-    let exists = std.sys.Fs.exists(path) ?? false
-    if !exists {
-        return ProjectConfig {}
-    }
-    let text = try { std.sys.Fs.read_text(path)? } catch {
-        std.sys.IoError { .. } => fail err("IO", "failed to read $path"),
-        std.Malformed { .. } => fail err("IO", "invalid UTF-8 in $path"),
-    }
-    parse_mud_toml(text)?
 }
 
 pub fn blake3_hex(data: [u8]) -> str {

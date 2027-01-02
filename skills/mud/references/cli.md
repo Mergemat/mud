@@ -65,7 +65,7 @@ Use an array of cases. Generated test signals use seed 1. Time windows are in se
 | `name` | `"unnamed"` | Case label (matched by `--case`) |
 | `signal`, `freq`, `amp`, `rate`, `seconds`, `block` | `"sine"`, `1000`, `0.5`, `48000`, `1.0`, `128` | Stimulus & block size |
 | `align`, `offline`, `tap` | `false`, `false`, `null` | Latency compensation, bounce mode (`ctx.offline`), named tap observation |
-| `set`, `at` | `[]`, `[]` | Parameter settings & timed events (`"0.5:mix=0"`, `"0.1:@note60=110"`) |
+| `preset`, `set`, `at` | `null`, `[]`, `[]` | Factory preset name or `.mudpreset` path, parameter overrides (`"mix=0.5"`), & timed events (`"0.5:mix=0"`, `"0.1:@note60=110"`) |
 | `expect` | `{}` | Metric bounds `[min, max]`: `rms`, `rms_dbfs`, `peak`, `peak_dbfs`, `lufs`, `true_peak_dbtp`, `correlation`, `clipped_samples`, `latency_samples`, `faults` |
 | `bands` | `[]` | `[{"hz":[lo,hi], "gain_db":[lo,hi], "outside_db":[lo,hi]}]` |
 | `windows` | `[]` | `[{"start":s0, "end":s1, "expect":{...}, "bands":[...]}]` |
