@@ -404,3 +404,486 @@ test "offscreen PNG renders and warm frame timing for Saturator and Delay exampl
         }
     }
 }
+
+// --- Custom Interactive Pure-Blood UI Primitives Tests ---
+
+@derive(Copy)
+struct ExpressiveFluid {
+    film: f64 = 0.0
+    core: f64 = 0.0
+    film_v: f64 = 0.0
+    core_v: f64 = 0.0
+    ready: bool = false
+}
+
+fn ExpressiveFluid.step(mut f: ExpressiveFluid, target: f64, dt: f64) -> (f64, f64, f64) {
+    if !f.ready {
+        f.film = target
+        f.core = target
+        f.ready = true
+    }
+    let torque = 93.0 * (f.film - f.core) + 6.0 * (f.film_v - f.core_v)
+    f.film_v += dt * (290.0 * (target - f.film) - 23.0 * f.film_v - 0.22 * torque)
+    f.core_v += dt * (torque - 5.0 * f.core_v)
+    f.film += dt * f.film_v
+    f.core += dt * f.core_v
+    let swirl = std.f64.tanh(0.18 * f.core_v + 0.8 * (f.film - f.core))
+    (f.film, f.core, swirl)
+}
+
+@derive(Copy)
+struct PitchDemoController {
+    settings_open: bool = false
+    key_mask: u32 = 0x00FF_FFFFu32 // 24-key mini-piano (2 octaves C3..B4), all enabled initially
+    hovered_key: i32 = -1i32
+    last_drag_count: u64 = 0u64
+    fluid: ExpressiveFluid = ExpressiveFluid {}
+}
+
+fn is_sharp_pc(pc: i32) -> bool {
+    pc == 1i32 || pc == 3i32 || pc == 6i32 || pc == 8i32 || pc == 10i32
+}
+
+fn pitch_note_name(midi: i32) -> str {
+    let names = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"]
+    let pc = ((midi % 12i32) + 12i32) % 12i32
+    let oct = midi / 12i32 - 1i32
+    "${names[pc.to_u64()]}$oct"
+}
+
+fn piano_hit_key(x: f64, y: f64, w: f64, h: f64) -> i32 {
+    if x < 0.0 || y < 0.0 || x > w || y > h { return -1i32 }
+    let white_w = w / 14.0
+    let black_h = h * 0.58
+    let black_w = white_w * 0.58
+    let sharp_offsets = [1.0f64, 2.0, 4.0, 5.0, 6.0]
+    let sharp_pcs = [1i32, 3i32, 6i32, 8i32, 10i32]
+    let nat_pcs = [0i32, 2i32, 4i32, 5i32, 7i32, 9i32, 11i32]
+
+    // Check black keys first in upper zone so accidentals take priority over naturals.
+    if y <= black_h {
+        for oct in 0..2u64 {
+            for i in 0..5u64 {
+                let cx = (oct.to_f64() * 7.0 + sharp_offsets[i]) * white_w
+                if x >= cx - black_w * 0.5 && x <= cx + black_w * 0.5 {
+                    return (oct.to_i32() * 12i32) + sharp_pcs[i]
+                }
+            }
+        }
+    }
+    let wi = std.f64.floor(x / white_w).to_i32()
+    if wi < 0i32 || wi >= 14i32 { return -1i32 }
+    let oct = wi / 7i32
+    let slot = wi % 7i32
+    oct * 12i32 + nat_pcs[slot.to_u64()]
+}
+
+impl mud.UiController for PitchDemoController {
+    fn new() -> PitchDemoController { PitchDemoController {} }
+
+    fn on_frame(mut ui: PitchDemoController, mut ctx: mud.UiContext) {
+        let retune_ms = ctx.param("retune")
+        let turn = mud.taper_to_norm(retune_ms, 0.0, 180.0, "log", 1.0, 2.0, true)
+        let (film, core, swirl) = ui.fluid.step(turn, ctx.dt)
+        ctx.set_uniform_f64(3u64, film)
+        ctx.set_uniform_f64(4u64, core)
+        ctx.set_uniform_f64(5u64, swirl)
+        ctx.set_uniform_f64(12u64, turn)
+
+        let pitch_midi = ctx.telemetry_f64(0u64)
+        let target_midi = ctx.telemetry_f64(1u64)
+        let cents = ctx.telemetry_f64(2u64)
+        ctx.set_uniform_f64(0u64, pitch_midi)
+        ctx.set_uniform_f64(1u64, cents)
+        ctx.set_uniform_f64(2u64, target_midi)
+
+        if pitch_midi > 0.5 {
+            let note_lbl = pitch_note_name(std.f64.round(pitch_midi).to_i32())
+            let sign = if cents >= 0.05 { "+" } else if cents <= -0.05 { "−" } else { "" }
+            let abs_c = mud_core.format_f64(std.f64.abs(cents), 1u64)
+            ctx.set_text("pitch_readout", "$note_lbl  $sign${abs_c}¢")
+            ctx.set_color("pitch_readout", mud.hex("#b1c6ff"))
+        } else {
+            ctx.set_text("pitch_readout", "—")
+            ctx.set_color("pitch_readout", mud.hex("#8b949e"))
+        }
+
+        let midi_mode = ctx.param_bool("midi_mode")
+        ctx.set_opacity("scale_controls", if midi_mode { 0.35 } else { 1.0 })
+        ctx.set_disabled("scale_controls", midi_mode)
+    }
+
+    fn on_click(mut ui: PitchDemoController, mut ctx: mud.UiContext, button_id: str) {
+        if button_id == "settings_btn" {
+            ui.settings_open = !ctx.is_visible("settings")
+            ctx.set_visible("settings", ui.settings_open)
+            ctx.set_active("settings_btn", ui.settings_open)
+        } else if button_id == "reset_keys" {
+            ui.key_mask = 0x00FF_FFFFu32
+            ctx.set_param("key_mask", ui.key_mask.to_f64())
+            ctx.request_repaint()
+        }
+    }
+
+    fn on_pointer(mut ui: PitchDemoController, mut ctx: mud.UiContext, canvas_id: str, ev: mud.PointerEvent) {
+        if canvas_id != "piano" { return }
+        if ev.kind == .Leave {
+            ui.hovered_key = -1i32
+            ctx.request_repaint()
+            return
+        }
+        let k = piano_hit_key(ev.x, ev.y, ctx.canvas_width, ctx.canvas_height)
+        if ev.kind == .Hover {
+            if ui.hovered_key != k {
+                ui.hovered_key = k
+                ctx.request_repaint()
+            }
+        } else if ev.kind == .Down && k >= 0i32 && k < 24i32 {
+            let bit = 1u32 << k.to_u32()
+            ui.key_mask = ui.key_mask ^ bit
+            ctx.begin_param("key_mask")
+            ctx.set_param("key_mask", ui.key_mask.to_f64())
+            ctx.request_repaint()
+        } else if ev.kind == .Drag {
+            ui.last_drag_count += 1u64
+            ui.hovered_key = k
+            ctx.request_repaint()
+        } else if ev.kind == .Up {
+            ctx.end_param("key_mask")
+        }
+    }
+
+    fn draw_canvas(ui: PitchDemoController, ctx: mud.UiContext, canvas_id: str, mut p: mud.CanvasPainter) {
+        if canvas_id != "piano" { return }
+        let w = p.width
+        let h = p.height
+        let white_w = w / 14.0
+        let black_h = h * 0.58
+        let black_w = white_w * 0.58
+        let nat_pcs = [0i32, 2i32, 4i32, 5i32, 7i32, 9i32, 11i32]
+        let sharp_offsets = [1.0f64, 2.0, 4.0, 5.0, 6.0]
+        let sharp_pcs = [1i32, 3i32, 6i32, 8i32, 10i32]
+        let target_note = std.f64.round(ctx.telemetry_f64(1u64)).to_i32()
+        let heard_note = std.f64.round(ctx.telemetry_f64(0u64)).to_i32()
+
+        // 1. White keys
+        for oct in 0..2u64 {
+            for i in 0..7u64 {
+                let key = oct.to_i32() * 12i32 + nat_pcs[i]
+                let midi = 48i32 + key // C3..B4
+                let enabled = (ui.key_mask & (1u32 << key.to_u32())) != 0u32
+                let lit = target_note == midi
+                let x = (oct.to_f64() * 7.0 + i.to_f64()) * white_w + 1.0
+                let fill = if lit {
+                    mud.hex("#b1c6ff")
+                } else if enabled {
+                    if ui.hovered_key == key { mud.hex("#555964") } else { mud.hex("#454850") }
+                } else {
+                    mud.hex("#292b31")
+                }
+                p.fill_rounded_rect(x, 0.0, white_w - 2.0, h, 3.0, fill)
+                if nat_pcs[i] == 0i32 {
+                    let lbl = if oct == 0u64 { "C3" } else { "C4" }
+                    let tc = if lit { mud.hex("#101114") } else { mud.hex("#d0d3db") }
+                    p.draw_text(lbl, x, h - 18.0, white_w - 2.0, 14.0, 11.0, tc, "center", false)
+                }
+                if heard_note == midi && !lit {
+                    p.fill_circle(x + (white_w - 2.0) * 0.5, h - 24.0, 3.0, mud.hex("#f2f3f5"))
+                }
+            }
+        }
+        // 2. Black keys
+        for oct in 0..2u64 {
+            for i in 0..5u64 {
+                let key = oct.to_i32() * 12i32 + sharp_pcs[i]
+                let midi = 48i32 + key
+                let enabled = (ui.key_mask & (1u32 << key.to_u32())) != 0u32
+                let lit = target_note == midi
+                let cx = (oct.to_f64() * 7.0 + sharp_offsets[i]) * white_w
+                let fill = if lit {
+                    mud.hex("#b1c6ff")
+                } else if enabled {
+                    mud.hex("#0b0c0f")
+                } else {
+                    mud.hex("#1c1d22")
+                }
+                p.fill_rounded_rect(cx - black_w * 0.5, 0.0, black_w, black_h, 2.5, fill)
+                if lit || ui.hovered_key == key {
+                    p.stroke_rounded_rect(cx - black_w * 0.5, 0.0, black_w, black_h, 2.5, 1.2, mud.hex("#80d9ee"))
+                }
+            }
+        }
+    }
+}
+
+fn pitch_demo_params() -> Vec<mud.Param> {
+    [
+        mud.Param.ms("retune", 10.0, 0.0, 180.0, mud.ParamOpts { label: "Retune", step: 1.0f32 }),
+        mud.Param.percent("tracking", 50.0, mud.ParamOpts { label: "Tracking" }),
+        mud.Param.hz("reference", 440.0, 415.0, 466.0, mud.ParamOpts { label: "A4 Ref", logarithmic: false }),
+        mud.Param.choice("mode", "Live", [
+            mud.choice("Live", 0.0f32),
+            mud.choice("Low Latency", 1.0f32),
+            mud.choice("Studio", 2.0f32),
+        ], mud.ParamOpts { label: "Mode" }),
+        mud.Param.choice("scale", "Chromatic", [
+            mud.choice("Chromatic", 0.0f32),
+            mud.choice("Major", 1.0f32),
+            mud.choice("Minor", 2.0f32),
+        ], mud.ParamOpts { label: "Scale" }),
+        mud.Param.toggle("link", true, mud.ParamOpts { label: "Link Octaves" }),
+        mud.Param.toggle("midi_mode", false, mud.ParamOpts { label: "MIDI Mode" }),
+        mud.Param.float("key_mask", 16777215.0, 0.0, 16777215.0, mud.ParamOpts { label: "Key Mask", step: 1.0f32 }),
+    ]
+}
+
+fn pitch_demo_editor_json() -> str {
+    let v = mud.View.new(680u64, 340u64, mud.ViewOpts { background: "#0e0f12" })
+    // Purely static chrome (no id/group -> cached in StaticCache!)
+    v.box(0.0, 0.0, 680.0, 52.0, mud.BoxOpts { fill: "#141519" })
+    v.text("PITCH DEMO", 20.0, 12.0, 160.0, 28.0, mud.TextOpts { size: 17.0, color: "#e3e5ec", weight: "bold" })
+    v.box(16.0, 64.0, 180.0, 148.0, mud.BoxOpts { fill: "#17181c", stroke: "#262932", radius: 8.0 })
+    v.text("RETUNE", 26.0, 72.0, 160.0, 18.0, mud.TextOpts { size: 11.0, color: "#aaaeb9", align: "center" })
+    v.box(208.0, 64.0, 456.0, 148.0, mud.BoxOpts { fill: "#13151a", stroke: "#252935", radius: 8.0 })
+
+    // Logarithmic 0..180ms Retune knob with 2ms knee & reversed 180->0 sweep
+    v.knob("retune", 64.0, 92.0, 84.0, 84.0, mud.KnobOpts { taper: "log", knee: 2.0, reversed: true })
+    v.value("retune", 26.0, 182.0, 160.0, 22.0, mud.ValueOpts { color: "#f2f3f5", size: 14.0, decimals: 0u64, align: "center" })
+
+    // Dynamic 60fps pitch & cents readout
+    v.text("—", 224.0, 92.0, 424.0, 60.0, mud.TextOpts { id: "pitch_readout", size: 34.0, color: "#b1c6ff", align: "center", weight: "bold" })
+
+    // Header gear Button + MIDI toggle
+    v.toggle("midi_mode", 470.0, 12.0, 120.0, 28.0, mud.ControlOpts { label: "MIDI Mode" })
+    v.button("settings_btn", 602.0, 12.0, 62.0, 28.0, mud.ButtonOpts {
+        label: "Gear",
+        icon_path: "M 6 2 L 8 2 L 8.5 4 L 10.5 4.8 L 12 3.5 L 13.5 5 L 12.2 6.5 L 13 8.5 L 15 9 L 15 11 L 13 11.5 L 12.2 13.5 L 13.5 15 L 12 16.5 L 10.5 15.2 L 8.5 16 L 8 18 L 6 18 L 5.5 16 L 3.5 15.2 L 2 16.5 L 0.5 15 L 1.8 13.5 L 1 11.5 L -1 11 L -1 9 L 1 8.5 L 1.8 6.5 L 0.5 5 L 2 3.5 L 3.5 4.8 L 5.5 4 Z",
+        toggle: true,
+        style: "default",
+        radius: 6.0,
+    })
+
+    // Scale controls group (dimmed & disabled automatically in MIDI mode)
+    v.begin_group("scale_controls")
+    v.select("scale", 16.0, 222.0, 140.0, 26.0)
+    v.toggle("link", 166.0, 222.0, 130.0, 26.0, mud.ControlOpts { label: "Link Octaves" })
+    v.button("reset_keys", 584.0, 222.0, 80.0, 26.0, mud.ButtonOpts { label: "Reset", style: "default" })
+    v.canvas("piano", 16.0, 256.0, 648.0, 74.0)
+    v.end_group()
+
+    // Anchored Settings popover (starts hidden, renders on z_index 20 above everything!)
+    v.begin_popover("settings", 412.0, 48.0, 252.0, 152.0, mud.PopoverOpts {
+        fill: "#202127",
+        stroke: "#3c4354",
+        radius: 8.0,
+        visible: false,
+        dismiss_outside: true,
+        anchor_button: "settings_btn",
+        z_index: 20i32,
+    })
+    v.text("Tracking", 428.0, 60.0, 100.0, 18.0, mud.TextOpts { size: 12.0, color: "#eef3fa", weight: "bold" })
+    v.slider("tracking", 428.0, 80.0, 220.0, 24.0)
+    v.text("Mode", 428.0, 112.0, 80.0, 18.0, mud.TextOpts { size: 12.0, color: "#aaaeb9" })
+    v.select("mode", 428.0, 132.0, 116.0, 26.0)
+    v.text("A4 Ref", 558.0, 112.0, 80.0, 18.0, mud.TextOpts { size: 12.0, color: "#aaaeb9" })
+    v.knob("reference", 568.0, 130.0, 56.0, 56.0)
+    v.end_popover()
+
+    let nodes: Vec<str> = []
+    for it in v.items {
+        if !it.node_json.is_empty() { nodes.push(it.node_json.clone()) }
+    }
+    "{\"width\":680,\"height\":340,\"background\":\"#0e0f12\",\"nodes\":[${std.text.join(nodes, ",")}]}"
+}
+
+test "Canvas piano hit-testing, Button popover toggle, on_frame uniforms, telemetry, dimming, and StaticCache" {
+    provide { std.sys.Host } {
+        let params = pitch_demo_params()
+        let eng = UiEngine.create(pitch_demo_editor_json(), params, "Pitch Demo")?
+        let ctrl = PitchDemoController.new()
+        eng.set_preset_catalog(PresetCatalog {
+            active_scope: "factory",
+            active_id: "factory:Lead Vocal",
+            active_name: "Lead Vocal",
+            dirty: false,
+            factory: [
+                PresetCatalogItem { id: "factory:Lead Vocal", name: "Lead Vocal", category: "Vocals" },
+                PresetCatalogItem { id: "factory:Hard Tune", name: "Hard Tune", category: "Effects" },
+            ],
+        })
+
+        // 1. Supply live audio->UI telemetry (C#4 = MIDI 61, target C#4 = 61, +12.0 cents) and step on_frame
+        // First tick initializes the fluid spring at default 10ms (turn ~ 0.60); then snap Retune -> 0ms (turn = 1.0).
+        eng.set_telemetry([61.0f32, 61.0f32, 12.0f32, 1.0f32])
+        let _ = eng.tick_controller(mut ctrl, 1.0 / 60.0)
+        eng.set_param_cached(0u64, 0.0)
+        let prev_film = -1.0f32
+        let moved_frames = 0u64
+        for _ in 0..20u64 {
+            let _ = eng.tick_controller(mut ctrl, 1.0 / 60.0)
+            let u: [f32; 64] = [0.0f32; 64]
+            eng.get_custom_uniforms(mut u)
+            if prev_film >= 0.0f32 && std.f32.abs(u[3] - prev_film) > 1.0e-4f32 {
+                moved_frames += 1u64
+            }
+            prev_film = u[3]
+        }
+        let u_final: [f32; 64] = [0.0f32; 64]
+        eng.get_custom_uniforms(mut u_final)
+        assert std.f32.abs(u_final[0] - 61.0f32) < 1.0e-4f32 // pitch MIDI
+        assert std.f32.abs(u_final[1] - 12.0f32) < 1.0e-4f32 // cents
+        assert std.f32.abs(u_final[2] - 61.0f32) < 1.0e-4f32 // target MIDI
+        assert std.f32.abs(u_final[12] - 1.0f32) < 1.0e-4f32 // reversed 0ms turn == 1.0
+        assert moved_frames >= 5u64 // fluid physics integrated smoothly across frames
+        assert u_final[3] > 0.7f32  // outer film approaching 1.0
+
+        // Verify dynamic readout text override was set to "C♯4  +12.0¢"
+        assert eng.overrides.lookup("pitch_readout") is .Some(ov) && ov.has_text && ov.text == "C♯4  +12.0¢"
+
+        // 2. Render initial frame & verify StaticCache caches static background alongside dynamic Canvas
+        let fb1 = eng.render_frame_with(ctrl)
+        assert eng.cache.cache_builds == 1u64
+        assert count_non_bg_pixels(fb1, parse_hex_color("#0e0f12", rgb(14u8, 15u8, 18u8))) > 20000u64
+
+        // 3. Click white key C3 (leftmost key in piano canvas: canvas at y=256+36=292, x=16..664)
+        let piano_y_low = PRESET_BAR_HEIGHT + 256.0 + 58.0
+        let piano_c3_x = 16.0 + 18.0
+        assert (ctrl.key_mask & 1u32) != 0u32
+        assert eng.handle_mouse_with(MouseInput { kind: MOUSE_DOWN, button: BUTTON_LEFT, x: piano_c3_x, y: piano_y_low }, mut ctrl)
+        assert (ctrl.key_mask & 1u32) == 0u32 // C3 toggled off!
+        // Drag across piano & release -> verifies pointer capture + Drag + Up + gesture end
+        assert eng.handle_mouse_with(MouseInput { kind: MOUSE_MOVE, button: BUTTON_LEFT, x: piano_c3_x + 40.0, y: piano_y_low }, mut ctrl)
+        assert ctrl.last_drag_count == 1u64
+        assert eng.handle_mouse_with(MouseInput { kind: MOUSE_UP, button: BUTTON_LEFT, x: piano_c3_x + 40.0, y: piano_y_low }, mut ctrl)
+
+        // Click upper half of C#3 black key -> must toggle bit 1 (accidental), NOT bit 0/2!
+        let white_w = 648.0 / 14.0
+        let cs3_x = 16.0 + white_w // center of C#3 black key
+        let piano_y_high = PRESET_BAR_HEIGHT + 256.0 + 18.0
+        assert (ctrl.key_mask & 2u32) != 0u32
+        assert eng.handle_mouse_with(MouseInput { kind: MOUSE_DOWN, button: BUTTON_LEFT, x: cs3_x, y: piano_y_high }, mut ctrl)
+        assert eng.handle_mouse_with(MouseInput { kind: MOUSE_UP, button: BUTTON_LEFT, x: cs3_x, y: piano_y_high }, mut ctrl)
+        assert (ctrl.key_mask & 2u32) == 0u32 // C#3 toggled off!
+
+        // Re-render and verify StaticCache HIT (no rebuild!) while Canvas updated cleanly
+        let fb2 = eng.render_frame_with(ctrl)
+        assert eng.cache.cache_builds == 1u64
+        assert eng.cache.cache_hits >= 1u64
+        assert fb2.pixels != fb1.pixels
+
+        // 4. Click gear Button to open Settings popover -> verify popover controls become interactive!
+        let gear_x = 602.0 + 31.0
+        let gear_y = PRESET_BAR_HEIGHT + 12.0 + 14.0
+        assert eng.handle_mouse_with(MouseInput { kind: MOUSE_DOWN, button: BUTTON_LEFT, x: gear_x, y: gear_y }, mut ctrl)
+        assert eng.handle_mouse_with(MouseInput { kind: MOUSE_UP, button: BUTTON_LEFT, x: gear_x, y: gear_y }, mut ctrl)
+        assert ctrl.settings_open
+        assert eng.overrides.lookup("settings") is .Some(sov) && sov.has_visible && sov.visible
+
+        // Click Tracking slider inside open Settings popover (x=428..648, y=80..104 -> jump near 80%)
+        let sl_x = 428.0 + 220.0 * 0.8
+        let sl_y = PRESET_BAR_HEIGHT + 80.0 + 12.0
+        let _ = eng.take_actions()
+        assert eng.handle_mouse_with(MouseInput { kind: MOUSE_DOWN, button: BUTTON_LEFT, x: sl_x, y: sl_y }, mut ctrl)
+        assert eng.handle_mouse_with(MouseInput { kind: MOUSE_UP, button: BUTTON_LEFT, x: sl_x, y: sl_y }, mut ctrl)
+        assert eng.get_param_cached(1u64) > 70.0 // Tracking slider inside popover responded!
+
+        // Render offscreen PNG snapshot WITH open Settings popover + lit piano + dynamic readout + PresetChromeBar!
+        let proof_png = eng.render_png_with(ctrl)
+        assert proof_png.len() > 3000u64
+        assert proof_png[0] == 137u8 && proof_png[1] == 'P' && proof_png[2] == 'N' && proof_png[3] == 'G'
+
+        // 5. Click outside Settings popover -> auto-dismisses cleanly!
+        assert eng.handle_mouse_with(MouseInput { kind: MOUSE_DOWN, button: BUTTON_LEFT, x: 40.0, y: PRESET_BAR_HEIGHT + 100.0 }, mut ctrl)
+        let _ = eng.handle_mouse_with(MouseInput { kind: MOUSE_UP, button: BUTTON_LEFT, x: 40.0, y: PRESET_BAR_HEIGHT + 100.0 }, mut ctrl)
+        assert eng.overrides.lookup("settings") is .Some(sov2) && !sov2.visible
+
+        // 6. Toggle MIDI Mode ON -> on_frame dims (0.35) & disables scale_controls + piano!
+        eng.set_param_cached(6u64, 1.0) // midi_mode = true
+        let _ = eng.tick_controller(mut ctrl, 1.0 / 60.0)
+        assert eng.overrides.lookup("scale_controls") is .Some(sc_ov) && sc_ov.disabled && std.f64.abs(sc_ov.opacity - 0.35) < 1.0e-4
+
+        // Clicking piano while disabled must NOT mutate key_mask!
+        let mask_before = ctrl.key_mask
+        let _ = eng.handle_mouse_with(MouseInput { kind: MOUSE_DOWN, button: BUTTON_LEFT, x: piano_c3_x, y: piano_y_low }, mut ctrl)
+        let _ = eng.handle_mouse_with(MouseInput { kind: MOUSE_UP, button: BUTTON_LEFT, x: piano_c3_x, y: piano_y_low }, mut ctrl)
+        assert ctrl.key_mask == mask_before
+
+        // Render dimmed MIDI-mode PNG snapshot too (verifies alpha-composited dimmed group!)
+        let dimmed_png = eng.render_png_with(ctrl)
+        assert dimmed_png.len() > 2500u64
+
+        // Optional: write proof PNGs when MUD_UI_PROOF_DIR is set
+        if std.sys.Env.var("MUD_UI_PROOF_DIR") is .Some(dir) {
+            if !dir.is_empty() {
+                std.sys.Fs.make_dir_all(dir) ?? ()
+                std.sys.Fs.write(std.path.join(dir, "custom_ui_popover.png"), proof_png)?
+                std.sys.Fs.write(std.path.join(dir, "custom_ui_midi_dimmed.png"), dimmed_png)?
+            }
+        }
+    }
+}
+
+test "logarithmic 0-10ms and 0-180ms knob taper round-trip and drag precision" {
+    // 1. 0..10 ms log knob (knee = 0.5 ms) round-trip across range
+    let p10 = mud.Param.ms("fast_retune", 1.0, 0.0, 10.0, mud.ParamOpts { label: "Fast Retune" })
+    let v10 = mud.View.new(240u64, 160u64)
+    v10.knob("fast_retune", 80.0, 40.0, 80.0, 80.0, mud.KnobOpts { taper: "log", knee: 0.5 })
+    let j10 = "{\"width\":240,\"height\":160,\"background\":\"#0d1117\",\"nodes\":[${v10.items[0].node_json}]}"
+    let eng10 = UiEngine.create(j10, [p10.clone()], "TaperTest")?
+    let nd10 = eng10.scene.nodes[0]
+    for sample in [0.0f64, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0] {
+        let n = node_to_norm(nd10, p10, sample)
+        let back = node_from_norm(nd10, p10, n)
+        assert std.f64.abs(back - sample) < 1.0e-9
+    }
+    // Verify low-end resolution: 0..2 ms occupies > 50% of knob travel!
+    assert node_to_norm(nd10, p10, 2.0) > 0.5
+
+    // Drag upward 36px (20% of 180px drag travel) from 0 ms -> stays crisp in low ms range (< 1.0 ms!)
+    eng10.set_param_cached(0u64, 0.0)
+    let kx = 120.0
+    let ky = PRESET_BAR_HEIGHT + 80.0
+    assert eng10.handle_mouse(MouseInput { kind: MOUSE_DOWN, button: BUTTON_LEFT, x: kx, y: ky })
+    assert eng10.handle_mouse(MouseInput { kind: MOUSE_MOVE, button: BUTTON_LEFT, x: kx, y: ky - 36.0 })
+    assert eng10.handle_mouse(MouseInput { kind: MOUSE_UP, button: BUTTON_LEFT, x: kx, y: ky - 36.0 })
+    let after_drag = eng10.get_param_cached(0u64)
+    assert after_drag > 0.3 && after_drag < 0.8 // linear would have jumped to 2.0 ms!
+
+    // 2. 0..180 ms reversed knee=2.0 log knob (PitchPlease Retune exact curve!)
+    let t0 = mud.taper_to_norm(0.0, 0.0, 180.0, "log", 1.0, 2.0, true)
+    let t10 = mud.taper_to_norm(10.0, 0.0, 180.0, "log", 1.0, 2.0, true)
+    let t180 = mud.taper_to_norm(180.0, 0.0, 180.0, "log", 1.0, 2.0, true)
+    assert std.f64.abs(t0 - 1.0) < 1.0e-9
+    assert std.f64.abs(t180 - 0.0) < 1.0e-9
+    // 0..10 ms occupies ~39.7% of the reversed sweep (1.0 - 0.3972 = 0.6028)
+    assert t10 > 0.59 && t10 < 0.61
+    assert std.f64.abs(mud.taper_from_norm(t10, 0.0, 180.0, "log", 1.0, 2.0, true) - 10.0) < 1.0e-9
+}
+
+test "C ABI custom uniforms and telemetry round-trip with UiController" {
+    provide { UiHostCb } {
+        let params = pitch_demo_params()
+        let ej = pitch_demo_editor_json()
+        let pj = std.json.encode(params)
+        let title = "Pitch ABI"
+        let ej_b: [u8] = ej
+        let pj_b: [u8] = pj
+        let ti_b: [u8] = title
+        let handle = abi_create_with<PitchDemoController>(ej_b, pj_b, ti_b, .None)
+        assert handle != 0u64
+
+        abi_set_telemetry_with<PitchDemoController>(handle, [64.0f32, 64.0f32, -7.5f32, 1.0f32])
+        let fb = Vec.filled(680u64 * 376u64 * 4u64, 0u8)
+        let dr = CDirtyRect { x: 0i32, y: 0i32, width: 0i32, height: 0i32, changed: 0i32 }
+        let updated = abi_tick_and_render_with<PitchDemoController>(handle, mut fb, 680u32, 376u32, mut dr)
+        assert updated == 1i32 && dr.changed == 1i32
+
+        let custom = CCustomUniforms { values: [0.0f32; 64] }
+        assert abi_get_custom_uniforms_with<PitchDemoController>(handle, mut custom) == 1i32
+        assert std.f32.abs(custom.values[0] - 64.0f32) < 1.0e-4f32
+        assert std.f32.abs(custom.values[1] - (-7.5f32)) < 1.0e-4f32
+        assert std.f32.abs(custom.values[2] - 64.0f32) < 1.0e-4f32
+
+        abi_destroy_with<PitchDemoController>(handle)
+    }
+}

@@ -1,7 +1,7 @@
 namespace mud_ui
 
-// Exact `editor.json` scene parser & data structures supporting all 13 active `mud.View` node types:
-// Box, Ellipse, Path, Text, Value, Readout, Spectrum, Knob, Slider, Select, Toggle, XYPad, Shader.
+// Exact `editor.json` scene parser & data structures supporting all 15 active `mud.View` node types:
+// Box, Ellipse, Path, Text, Value, Readout, Spectrum, Knob, Slider, Select, Toggle, XYPad, Shader, Canvas, Button.
 
 @derive(Copy, Eq)
 pub enum NodeKind {
@@ -18,10 +18,23 @@ pub enum NodeKind {
     Toggle,
     XYPad,
     Shader,
+    Canvas,
+    Button,
 }
 
 pub struct SceneNode {
     pub kind: NodeKind
+    pub id: str = ""
+    pub group: str = ""
+    pub z_index: i32 = 0i32
+    pub visible: bool = true
+    pub opacity: f64 = 1.0
+    pub disabled: bool = false
+    pub blocks_pointer: bool = false
+    pub dismiss_outside: bool = false
+    pub anchor_button: str = ""
+    pub shadow: bool = false
+
     pub x: f64 = 0.0
     pub y: f64 = 0.0
     pub width: f64 = 0.0
@@ -33,6 +46,9 @@ pub struct SceneNode {
     pub fill: Color = Color { r: 0u8, g: 0u8, b: 0u8, a: 0u8 }
     pub end_color: Color = Color { r: 0u8, g: 0u8, b: 0u8, a: 0u8 }
     pub has_end_color: bool = false
+    pub has_fill: bool = false
+    pub has_color: bool = false
+    pub has_stroke: bool = false
     pub color: Color = Color { r: 238u8, g: 243u8, b: 250u8, a: 255u8 }
     pub stroke: Color = Color { r: 0u8, g: 0u8, b: 0u8, a: 0u8 }
     pub stroke_width: f64 = 1.0
@@ -47,8 +63,13 @@ pub struct SceneNode {
     pub suffix: str = ""
     pub has_suffix: bool = false
 
-    // Path
+    // Path / Button icon
     pub path_d: str = ""
+    pub icon_path: str = ""
+    pub button_toggle: bool = false
+    pub button_active: bool = false
+    pub button_style: str = "default"
+    pub interactive: bool = true
 
     // Binding & controls
     pub bind: str = ""
@@ -59,6 +80,11 @@ pub struct SceneNode {
     pub param_y_idx: i64 = -1i64
     pub orientation: str = "horizontal"
     pub label: str = ""
+    pub taper: str = ""
+    pub skew: f64 = 1.0
+    pub knee: f64 = 0.0
+    pub reversed: bool = false
+    pub transparent: bool = false
 
     // Readout / Spectrum
     pub source: str = "output"
@@ -177,6 +203,37 @@ pub fn param_from_norm(p: mud.Param, norm: f64) -> f64 {
     std.f64.clamp(v, lo, hi)
 }
 
+fn node_uses_custom_taper(node: SceneNode) -> bool {
+    !node.taper.is_empty() || std.f64.abs(node.skew - 1.0) > 1.0e-6 || node.knee > 0.0 || node.reversed
+}
+
+/// Convert physical parameter value to normalized UI position [0, 1], respecting node taper/skew/knee/reversed.
+pub fn node_to_norm(node: SceneNode, p: mud.Param, physical: f64) -> f64 {
+    if !node_uses_custom_taper(node) || !p.choices.is_empty() || p.unit == .Bool {
+        return param_to_norm(p, physical)
+    }
+    let lo = p.min_val.to_f64()
+    let hi = p.max_val.to_f64()
+    let taper = if node.taper.is_empty() && p.logarithmic && lo > 0.0 { "log" } else { node.taper }
+    mud.taper_to_norm(physical, lo, hi, taper, node.skew, node.knee, node.reversed)
+}
+
+/// Convert normalized UI position [0, 1] back to physical parameter value, respecting node taper/skew/knee/reversed and step.
+pub fn node_from_norm(node: SceneNode, p: mud.Param, norm: f64) -> f64 {
+    if !node_uses_custom_taper(node) || !p.choices.is_empty() || p.unit == .Bool {
+        return param_from_norm(p, norm)
+    }
+    let lo = p.min_val.to_f64()
+    let hi = p.max_val.to_f64()
+    let taper = if node.taper.is_empty() && p.logarithmic && lo > 0.0 { "log" } else { node.taper }
+    let v = mud.taper_from_norm(norm, lo, hi, taper, node.skew, node.knee, node.reversed)
+    let step = p.step.to_f64()
+    if step > 0.0 {
+        v = lo + std.f64.round((v - lo) / step) * step
+    }
+    std.f64.clamp(v, lo, hi)
+}
+
 pub fn param_choice_index(p: mud.Param, physical: f64) -> u64 {
     if p.choices.is_empty() { return 0u64 }
     let best = 0u64
@@ -272,6 +329,10 @@ fn json_as_str(cur: std.json.Cursor, fallback: str) -> str {
     try { cur.as_str()? } catch { std.json.Bad { .. } => fallback.clone() }
 }
 
+fn json_as_bool(cur: std.json.Cursor, fallback: bool) -> bool {
+    try { cur.as_bool()? } catch { std.json.Bad { .. } => fallback }
+}
+
 fn parse_node_kind(name: str) -> Option<NodeKind> {
     if name == "Box" { .Some(.Box) }
     else if name == "Ellipse" { .Some(.Ellipse) }
@@ -286,6 +347,8 @@ fn parse_node_kind(name: str) -> Option<NodeKind> {
     else if name == "Toggle" { .Some(.Toggle) }
     else if name == "XYPad" { .Some(.XYPad) }
     else if name == "Shader" { .Some(.Shader) }
+    else if name == "Canvas" { .Some(.Canvas) }
+    else if name == "Button" { .Some(.Button) }
     else { .None }
 }
 
@@ -337,6 +400,34 @@ pub fn parse_editor_scene(editor_json: str, params: [mud.Param]) -> Scene fails 
         }
     }
 
+    // Stably sort nodes by z_index ascending so higher z-layers (e.g. popovers)
+    // render on top and receive hit-tests first while preserving declaration order within each layer.
+    let n_nodes = scene.nodes.len()
+    let has_z = for i in 0..n_nodes {
+        if scene.nodes[i].z_index != 0i32 { break true }
+    } else { false }
+    if has_z && n_nodes > 1u64 {
+        let order: Vec<u64> = Vec.with_capacity(n_nodes)
+        for i in 0..n_nodes { order.push(i) }
+        let i = 1u64
+        while i < n_nodes {
+            let key_idx = order[i]
+            let key_z = scene.nodes[key_idx].z_index
+            let j = i
+            while j > 0u64 && scene.nodes[order[j - 1u64]].z_index > key_z {
+                order[j] = order[j - 1u64]
+                j -= 1u64
+            }
+            order[j] = key_idx
+            i += 1u64
+        }
+        let sorted: Vec<SceneNode> = Vec.with_capacity(n_nodes)
+        for idx in order {
+            sorted.push(scene.nodes[idx].clone())
+        }
+        scene.nodes = move sorted
+    }
+
     // Detect Select controls that overlay a Value node bound to the same param (stock card pattern)
     // so Select does not double-draw the value text on top of the Value node.
     for i in 0..scene.nodes.len() {
@@ -365,6 +456,7 @@ pub fn parse_editor_scene(editor_json: str, params: [mud.Param]) -> Scene fails 
 fn parse_scene_node(el: std.json.Cursor, params: [mud.Param], mut shader_count: u64) -> Option<SceneNode> {
     let type_name = ""
     let node = SceneNode { kind: .Box }
+    let has_fill = false
     let has_color = false
     let has_stroke = false
     let has_decimals = false
@@ -376,6 +468,46 @@ fn parse_scene_node(el: std.json.Cursor, params: [mud.Param], mut shader_count: 
         let key = try { f.key_str()? } catch { std.json.Bad { .. } => continue }
         if key == "type" {
             type_name = json_as_str(f.value, "")
+        } else if key == "id" {
+            node.id = json_as_str(f.value, "")
+        } else if key == "group" {
+            node.group = json_as_str(f.value, "")
+        } else if key == "zIndex" {
+            node.z_index = std.f64.round(json_as_f64(f.value, 0.0)).to_i32()
+        } else if key == "visible" {
+            node.visible = json_as_bool(f.value, true)
+        } else if key == "opacity" {
+            node.opacity = std.f64.clamp(json_as_f64(f.value, 1.0), 0.0, 1.0)
+        } else if key == "disabled" {
+            node.disabled = json_as_bool(f.value, false)
+        } else if key == "blocksPointer" {
+            node.blocks_pointer = json_as_bool(f.value, false)
+        } else if key == "dismissOutside" {
+            node.dismiss_outside = json_as_bool(f.value, false)
+        } else if key == "anchorButton" {
+            node.anchor_button = json_as_str(f.value, "")
+        } else if key == "shadow" {
+            node.shadow = json_as_bool(f.value, false)
+        } else if key == "interactive" {
+            node.interactive = json_as_bool(f.value, true)
+        } else if key == "iconPath" {
+            node.icon_path = json_as_str(f.value, "")
+        } else if key == "toggle" {
+            node.button_toggle = json_as_bool(f.value, false)
+        } else if key == "active" {
+            node.button_active = json_as_bool(f.value, false)
+        } else if key == "style" {
+            node.button_style = json_as_str(f.value, "default")
+        } else if key == "taper" {
+            node.taper = json_as_str(f.value, "")
+        } else if key == "skew" {
+            node.skew = json_as_f64(f.value, 1.0)
+        } else if key == "knee" {
+            node.knee = json_as_f64(f.value, 0.0)
+        } else if key == "reversed" {
+            node.reversed = json_as_bool(f.value, false)
+        } else if key == "transparent" {
+            node.transparent = json_as_bool(f.value, false)
         } else if key == "x" {
             node.x = json_as_f64(f.value, 0.0)
         } else if key == "y" {
@@ -390,6 +522,7 @@ fn parse_scene_node(el: std.json.Cursor, params: [mud.Param], mut shader_count: 
             node.compact_y = json_as_f64(f.value, 0.0)
         } else if key == "fill" {
             node.fill = parse_hex_color(json_as_str(f.value, ""), transparent())
+            has_fill = true
         } else if key == "endColor" {
             let s = json_as_str(f.value, "")
             if !s.is_empty() {
@@ -466,6 +599,9 @@ fn parse_scene_node(el: std.json.Cursor, params: [mud.Param], mut shader_count: 
 
     let .Some(kind) = parse_node_kind(type_name) else { return .None }
     node.kind = kind
+    node.has_fill = has_fill
+    node.has_color = has_color
+    node.has_stroke = has_stroke
 
     if !node.has_end_color {
         node.end_color = node.fill
@@ -475,6 +611,9 @@ fn parse_scene_node(el: std.json.Cursor, params: [mud.Param], mut shader_count: 
     }
     if (kind == .Value || kind == .Readout) && !has_font_size {
         node.font_size = 13.0
+    }
+    if kind == .Button && !has_font_size {
+        node.font_size = 12.5
     }
     if (kind == .Value || kind == .Readout) && !has_color {
         node.color = parse_hex_color("#80d9ee", rgb(128u8, 217u8, 238u8))
@@ -501,10 +640,19 @@ fn parse_scene_node(el: std.json.Cursor, params: [mud.Param], mut shader_count: 
         shader_count += 1u64
     }
 
-    node.is_static = match kind {
+    let is_plain_static_shape = match kind {
         .Box | .Ellipse | .Path | .Text => true,
         _ => false,
     }
+    node.is_static = is_plain_static_shape
+        && node.id.is_empty()
+        && node.group.is_empty()
+        && node.visible
+        && node.opacity >= 0.999
+        && !node.disabled
+        && node.z_index == 0i32
+        && !node.blocks_pointer
+        && !node.shadow
     .Some(move node)
 }
 

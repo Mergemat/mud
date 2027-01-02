@@ -107,7 +107,8 @@ fn ui_glyph(ch: u8) -> str {
     }
 }
 
-/// Normalize UTF-8 text into printable glyph indices (mapping `—` -> 127, `∞` -> 128).
+/// Normalize UTF-8 text into printable glyph indices:
+/// 127 = em/en-dash (`—`/`–`), 128 = `∞`, 129 = `¢`, 130 = `♯`, 131 = `♭`, 132 = `−`, 133 = `°`.
 fn decode_glyph_codes(text: str) -> Vec<u8> {
     let bytes: [u8] = text
     let out: Vec<u8> = Vec.with_capacity(bytes.len())
@@ -118,13 +119,33 @@ fn decode_glyph_codes(text: str) -> Vec<u8> {
         if b < 128u8 {
             out.push(b)
             i += 1u64
-        } else if i + 2u64 < n && b == 0xe2u8 && bytes[i + 1u64] == 0x80u8 && bytes[i + 2u64] == 0x94u8 {
-            // U+2014 em-dash
+        } else if i + 1u64 < n && b == 0xc2u8 && bytes[i + 1u64] == 0xa2u8 {
+            // U+00A2 cents sign ¢
+            out.push(129u8)
+            i += 2u64
+        } else if i + 1u64 < n && b == 0xc2u8 && bytes[i + 1u64] == 0xb0u8 {
+            // U+00B0 degree °
+            out.push(133u8)
+            i += 2u64
+        } else if i + 2u64 < n && b == 0xe2u8 && bytes[i + 1u64] == 0x80u8 && (bytes[i + 2u64] == 0x94u8 || bytes[i + 2u64] == 0x93u8) {
+            // U+2014 em-dash / U+2013 en-dash
             out.push(127u8)
             i += 3u64
         } else if i + 2u64 < n && b == 0xe2u8 && bytes[i + 1u64] == 0x88u8 && bytes[i + 2u64] == 0x9eu8 {
             // U+221E infinity
             out.push(128u8)
+            i += 3u64
+        } else if i + 2u64 < n && b == 0xe2u8 && bytes[i + 1u64] == 0x88u8 && bytes[i + 2u64] == 0x92u8 {
+            // U+2212 minus sign −
+            out.push(132u8)
+            i += 3u64
+        } else if i + 2u64 < n && b == 0xe2u8 && bytes[i + 1u64] == 0x99u8 && bytes[i + 2u64] == 0xafu8 {
+            // U+266F musical sharp ♯
+            out.push(130u8)
+            i += 3u64
+        } else if i + 2u64 < n && b == 0xe2u8 && bytes[i + 1u64] == 0x99u8 && bytes[i + 2u64] == 0xadu8 {
+            // U+266D musical flat ♭
+            out.push(131u8)
             i += 3u64
         } else {
             // Skip multi-byte UTF-8 sequence safely
@@ -141,6 +162,11 @@ fn decode_glyph_codes(text: str) -> Vec<u8> {
 fn glyph_advance_native(code: u8) -> f64 {
     if code == 127u8 { return 14.0 }
     if code == 128u8 { return 16.0 }
+    if code == 129u8 { return 12.5 }
+    if code == 130u8 { return 13.0 }
+    if code == 131u8 { return 11.0 }
+    if code == 132u8 { return 12.0 }
+    if code == 133u8 { return 9.0 }
     let g: [u8] = ui_glyph(code)
     (g[0] - 'A').to_f64()
 }
@@ -218,7 +244,7 @@ fn sample_glyph_bilinear(glyph: [u8], gw: u64, gh: u64, sx: f64, sy: f64) -> f64
 fn draw_special_glyph(mut fb: Framebuffer, code: u8, pen_x: f64, baseline_y: f64, scale: f64, col: Color, bold: bool) {
     let thick = std.f64.max(1.2, (if bold { 2.2 } else { 1.6 }) * scale)
     if code == 127u8 {
-        // Em-dash —
+        // Em/en-dash —
         let y = baseline_y - 5.5 * scale
         fb.draw_aa_line(pen_x + 1.0 * scale, y, pen_x + 12.5 * scale, y, thick, col)
     } else if code == 128u8 {
@@ -227,6 +253,36 @@ fn draw_special_glyph(mut fb: Framebuffer, code: u8, pen_x: f64, baseline_y: f64
         let cy = baseline_y - 5.5 * scale
         fb.stroke_ellipse(RectF { x: pen_x + 1.0 * scale, y: cy - r, w: r * 2.0, h: r * 2.0 }, thick, col)
         fb.stroke_ellipse(RectF { x: pen_x + 1.0 * scale + r * 1.85, y: cy - r, w: r * 2.0, h: r * 2.0 }, thick, col)
+    } else if code == 129u8 {
+        // Cents sign ¢
+        let cx = pen_x + 6.2 * scale
+        let cy = baseline_y - 5.4 * scale
+        let r = 4.2 * scale
+        fb.draw_arc(cx, cy, r, 0.55, 2.0 * UI_PI - 0.55, thick, col)
+        fb.draw_aa_line(cx, cy - 6.8 * scale, cx, cy + 6.8 * scale, thick * 0.9, col)
+    } else if code == 130u8 {
+        // Musical sharp ♯
+        let x0 = pen_x + 3.6 * scale
+        let x1 = pen_x + 9.0 * scale
+        let top = baseline_y - 14.0 * scale
+        let bot = baseline_y + 1.5 * scale
+        fb.draw_aa_line(x0, top, x0, bot, thick * 0.85, col)
+        fb.draw_aa_line(x1, top - 1.2 * scale, x1, bot - 1.2 * scale, thick * 0.85, col)
+        fb.draw_aa_line(pen_x + 1.2 * scale, baseline_y - 8.5 * scale, pen_x + 11.4 * scale, baseline_y - 10.6 * scale, thick * 1.1, col)
+        fb.draw_aa_line(pen_x + 1.2 * scale, baseline_y - 3.0 * scale, pen_x + 11.4 * scale, baseline_y - 5.1 * scale, thick * 1.1, col)
+    } else if code == 131u8 {
+        // Musical flat ♭
+        let sx = pen_x + 2.8 * scale
+        fb.draw_aa_line(sx, baseline_y - 15.0 * scale, sx, baseline_y - 0.5 * scale, thick * 0.9, col)
+        fb.draw_arc(sx + 1.8 * scale, baseline_y - 4.2 * scale, 3.6 * scale, -1.35, 1.35, thick * 0.95, col)
+    } else if code == 132u8 {
+        // Minus sign −
+        let y = baseline_y - 5.5 * scale
+        fb.draw_aa_line(pen_x + 1.8 * scale, y, pen_x + 10.2 * scale, y, thick, col)
+    } else if code == 133u8 {
+        // Degree °
+        let r = 2.4 * scale
+        fb.stroke_ellipse(RectF { x: pen_x + 2.0 * scale, y: baseline_y - 14.5 * scale, w: r * 2.0, h: r * 2.0 }, thick * 0.85, col)
     }
 }
 
@@ -268,7 +324,7 @@ pub fn Framebuffer.draw_text_aligned(
     let extra = if bold { 0.45 * scale } else { 0.0 }
 
     for code in codes {
-        if code == 127u8 || code == 128u8 {
+        if code >= 127u8 {
             draw_special_glyph(mut fb, code, pen_x, baseline_y, scale, col, bold)
             pen_x += glyph_advance_native(code) * scale + extra
             continue

@@ -4,6 +4,7 @@ namespace mud
 
 pub const MAX_PARAMS: u64 = 128u64
 pub const MAX_OBSERVATIONS: u64 = 64u64
+pub const MAX_TELEMETRY: u64 = 32u64
 pub const MAX_MIDI_OUT: u64 = 2048u64
 
 /// Per-sample processing context passed to `Plugin.process(mut p, mut ctx)`.
@@ -30,6 +31,8 @@ pub struct Frame {
 
     obs_vals: [f64; 64] = [0.0; 64]
     obs_count: u64 = 0u64
+    telemetry_vals: [f32; 32] = [0.0f32; 32]
+    telemetry_written: u64 = 0u64
     tap_target: i32 = -1i32
     tap_l: f64 = 0.0
     tap_r: f64 = 0.0
@@ -76,6 +79,26 @@ pub fn Frame.set_latency(mut f: Frame, samples: u64) {
 pub fn Frame.observe(mut f: Frame, idx: u64, value: f64) {
     if idx < f.obs_count && std.f64.is_finite(value) {
         f.obs_vals[idx] = value
+    }
+}
+
+/// Publish a real-time f32 telemetry value (slot 0..31) for the UI's `on_frame(ctx)`
+/// with zero heap allocations (e.g. detected pitch Hz, target note, cents error, gate).
+pub fn Frame.telemetry(mut f: Frame, slot: u64, value: f32) {
+    if slot < MAX_TELEMETRY && std.f32.is_finite(value) {
+        f.telemetry_vals[slot] = value
+        if slot + 1u64 > f.telemetry_written {
+            f.telemetry_written = slot + 1u64
+        }
+    }
+}
+
+pub fn Frame.telemetry_f64(mut f: Frame, slot: u64, value: f64) {
+    if slot < MAX_TELEMETRY && std.f64.is_finite(value) {
+        f.telemetry_vals[slot] = value.to_f32()
+        if slot + 1u64 > f.telemetry_written {
+            f.telemetry_written = slot + 1u64
+        }
     }
 }
 
@@ -236,6 +259,8 @@ fn RunnerInner.reset<P: Plugin + std.Storable>(mut st: RunnerInner<P>, rate: f64
     st.ctx.pitch_bend_val = 0.0
     st.ctx.aftertouch_val = 0.0
     for i in 0..st.obs_count { st.ctx.obs_vals[i] = 0.0 }
+    for i in 0..MAX_TELEMETRY { st.ctx.telemetry_vals[i] = 0.0f32 }
+    st.ctx.telemetry_written = 0u64
     st.ctx.bpm = 120.0
     st.ctx.has_tempo = false
     st.ctx.ppq = 0.0
@@ -302,6 +327,16 @@ fn RunnerInner.observations<P: Plugin>(st: RunnerInner<P>, mut out: [f32]) -> i3
 
 pub fn Runner.observations<P: Plugin>(r: Runner<P>, mut out: [f32]) -> i32 {
     r.inner[0].observations(mut out)
+}
+
+fn RunnerInner.telemetry<P: Plugin>(st: RunnerInner<P>, mut out: [f32]) -> u64 {
+    let n = if st.ctx.telemetry_written < out.len() { st.ctx.telemetry_written } else { out.len() }
+    for i in 0..n { out[i] = st.ctx.telemetry_vals[i] }
+    n
+}
+
+pub fn Runner.telemetry<P: Plugin>(r: Runner<P>, mut out: [f32]) -> u64 {
+    r.inner[0].telemetry(mut out)
 }
 
 fn RunnerInner.midi_out<P: Plugin>(st: RunnerInner<P>, mut out: [u64]) -> i32 {
@@ -609,6 +644,14 @@ pub fn abi_observations<P: Plugin + std.Storable>(handle: u64, mut out: [f32]) -
     let n = r.observations(mut out)
     std.hot.box_put<Runner<P>>(handle, move r)
     n
+}
+
+pub fn abi_telemetry<P: Plugin + std.Storable>(handle: u64, mut out: [f32]) -> u32 {
+    if handle == 0u64 { return 0u32 }
+    let r = std.hot.box_take<Runner<P>>(handle)
+    let n = r.telemetry(mut out)
+    std.hot.box_put<Runner<P>>(handle, move r)
+    n.to_u32()
 }
 
 pub fn abi_midi_out<P: Plugin + std.Storable>(handle: u64, mut out: [u64]) -> i32 {

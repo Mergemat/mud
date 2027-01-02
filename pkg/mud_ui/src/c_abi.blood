@@ -1,6 +1,9 @@
 namespace mud_ui
 
 // C ABI exports (`mud_ui_*`) matching `host/ui/mud_ui.h` 1:1.
+// Generic `*_with<C: mud.UiController>` entry points allow compiled plugins to attach
+// an optional pure-Blood `UiController` with zero runtime overhead; non-generic `abi_*`
+// wrappers default to `mud.NoopController`.
 
 @repr(C) @derive(Copy)
 pub struct CMouseEvent {
@@ -30,6 +33,12 @@ pub struct CDirtyRect {
     pub width: i32
     pub height: i32
     pub changed: i32
+}
+
+/// Flat `@repr(C)` 64-float wrapper matching C `float out_f32_64[64]` / `float*` ABI 1:1.
+@repr(C)
+pub struct CCustomUniforms {
+    pub values: [f32; 64]
 }
 
 @repr(C) @derive(Copy)
@@ -81,6 +90,11 @@ pub extern service UiHostCb {
         mut taps: [f32],
     ) -> i32 = "mud_ui_cb_get_analysis"
     fn request_resize(handle: u64, width: u32, height: u32) -> i32 = "mud_ui_cb_request_resize"
+}
+
+pub struct UiSession<C> {
+    pub engine: UiEngine
+    pub controller: C
 }
 
 fn slice_to_str(bytes: [u8]) -> str {
@@ -184,7 +198,9 @@ fn pull_host_state(mut e: UiEngine) needs { UiHostCb } {
     }
 }
 
-pub fn abi_create(
+// --- Generic `UiController`-aware C ABI Entry Points ---
+
+pub fn abi_create_with<C: mud.UiController + std.Portable + std.Storable>(
     editor_json: [u8],
     params_json: [u8],
     plugin_title: [u8],
@@ -198,40 +214,41 @@ pub fn abi_create(
     engine.cb_handle = UiHostCb.store(host_callbacks)
     pull_preset_catalog(mut engine)
     pull_host_state(mut engine)
-    std.hot.box_new_shared(move engine)
+    let sess = UiSession<C> { engine: move engine, controller: mud.UiController.new<C>() }
+    std.hot.box_new_shared(move sess)
 }
 
-pub fn abi_destroy(handle: u64) needs { UiHostCb } {
+pub fn abi_destroy_with<C: mud.UiController + std.Storable>(handle: u64) needs { UiHostCb } {
     if handle == 0u64 { return }
-    let cb = std.hot.with_box<UiEngine, u64>(handle) { e => e.cb_handle }
+    let cb = std.hot.with_box<UiSession<C>, u64>(handle) { s => s.engine.cb_handle }
     if cb != 0u64 { UiHostCb.free_cb(cb) }
-    std.hot.box_drop<UiEngine>(handle)
+    std.hot.box_drop<UiSession<C>>(handle)
 }
 
-pub fn abi_get_size(handle: u64, mut out_w: u32, mut out_h: u32) {
+pub fn abi_get_size_with<C: mud.UiController + std.Storable>(handle: u64, mut out_w: u32, mut out_h: u32) {
     if handle == 0u64 {
         out_w = 0u32
         out_h = 0u32
         return
     }
-    let sz = std.hot.with_box<UiEngine, (u32, u32)>(handle) { e => e.get_size() }
+    let sz = std.hot.with_box<UiSession<C>, (u32, u32)>(handle) { s => s.engine.get_size() }
     out_w = sz.0
     out_h = sz.1
 }
 
-pub fn abi_set_size(handle: u64, width: u32, height: u32) {
+pub fn abi_set_size_with<C: mud.UiController + std.Storable>(handle: u64, width: u32, height: u32) {
     if handle == 0u64 { return }
-    std.hot.with_box_mut<UiEngine, ()>(handle) { mut e => e.set_size(width, height) }
+    std.hot.with_box_mut<UiSession<C>, ()>(handle) { mut s => s.engine.set_size(width, height) }
 }
 
-pub fn abi_set_scale(handle: u64, scale: f64) {
+pub fn abi_set_scale_with<C: mud.UiController + std.Storable>(handle: u64, scale: f64) {
     if handle == 0u64 { return }
-    std.hot.with_box_mut<UiEngine, ()>(handle) { mut e => e.set_scale(scale) }
+    std.hot.with_box_mut<UiSession<C>, ()>(handle) { mut s => s.engine.set_scale(scale) }
 }
 
-pub fn abi_mouse_event(handle: u64, ev: CMouseEvent) -> i32 needs { UiHostCb } {
+pub fn abi_mouse_event_with<C: mud.UiController + std.Storable>(handle: u64, ev: CMouseEvent) -> i32 needs { UiHostCb } {
     if handle == 0u64 { return 0i32 }
-    let e = std.hot.box_take<UiEngine>(handle)
+    let sess = std.hot.box_take<UiSession<C>>(handle)
     let inp = MouseInput {
         kind: ev.kind,
         button: ev.button,
@@ -242,15 +259,15 @@ pub fn abi_mouse_event(handle: u64, ev: CMouseEvent) -> i32 needs { UiHostCb } {
         clicks: ev.clicks,
         mods: ev.mods,
     }
-    let changed = e.handle_mouse(inp)
-    flush_host_actions(mut e)
-    std.hot.box_put<UiEngine>(handle, move e)
+    let changed = sess.engine.handle_mouse_with(inp, mut sess.controller)
+    flush_host_actions(mut sess.engine)
+    std.hot.box_put<UiSession<C>>(handle, move sess)
     if changed { 1i32 } else { 0i32 }
 }
 
-pub fn abi_key_event(handle: u64, ev: CKeyEvent) -> i32 needs { UiHostCb } {
+pub fn abi_key_event_with<C: mud.UiController + std.Storable>(handle: u64, ev: CKeyEvent) -> i32 needs { UiHostCb } {
     if handle == 0u64 { return 0i32 }
-    let e = std.hot.box_take<UiEngine>(handle)
+    let sess = std.hot.box_take<UiSession<C>>(handle)
     let tlen = std.num.min(ev.text_len.to_u64(), 32u64)
     let txt_bytes: Vec<u8> = Vec.with_capacity(tlen)
     for i in 0..tlen { txt_bytes.push(ev.text_utf8[i]) }
@@ -261,13 +278,13 @@ pub fn abi_key_event(handle: u64, ev: CKeyEvent) -> i32 needs { UiHostCb } {
         mods: ev.mods,
         text: move txt,
     }
-    let handled = e.handle_key(inp)
-    flush_host_actions(mut e)
-    std.hot.box_put<UiEngine>(handle, move e)
+    let handled = sess.engine.handle_key_with(inp, mut sess.controller)
+    flush_host_actions(mut sess.engine)
+    std.hot.box_put<UiSession<C>>(handle, move sess)
     if handled { 1i32 } else { 0i32 }
 }
 
-pub fn abi_tick_and_render(
+pub fn abi_tick_and_render_with<C: mud.UiController + std.Storable>(
     handle: u64,
     mut rgba_out: [u8],
     width: u32,
@@ -283,21 +300,32 @@ pub fn abi_tick_and_render(
         dirty_out = CDirtyRect { x: 0i32, y: 0i32, width: 0i32, height: 0i32, changed: 0i32 }
         return 0i32
     }
-    let e = std.hot.box_take<UiEngine>(handle)
-    pull_host_state(mut e)
-    if !e.dirty && e.frame_count > 0u64 {
-        std.hot.box_put<UiEngine>(handle, move e)
+    let sess = std.hot.box_take<UiSession<C>>(handle)
+    pull_host_state(mut sess.engine)
+
+    let now_ns = std.perf.now_ns()
+    let dt = if sess.engine.last_tick_ns == 0u64 || now_ns <= sess.engine.last_tick_ns {
+        1.0 / 60.0
+    } else {
+        std.f64.clamp((now_ns - sess.engine.last_tick_ns).to_f64() * 1.0e-9, 0.0, 0.1)
+    }
+    sess.engine.last_tick_ns = now_ns
+    let _ = sess.engine.tick_controller(mut sess.controller, dt)
+    flush_host_actions(mut sess.engine)
+
+    if !sess.engine.dirty && sess.engine.frame_count > 0u64 {
+        std.hot.box_put<UiSession<C>>(handle, move sess)
         dirty_out = CDirtyRect { x: 0i32, y: 0i32, width: 0i32, height: 0i32, changed: 0i32 }
         return 0i32
     }
     let fb = Framebuffer.new(width.to_u64(), height.to_u64())
-    let dr = e.render_into(mut fb)
+    let dr = sess.engine.render_into_with(mut fb, sess.controller)
     let i = 0u64
     while i < need {
         rgba_out[i] = fb.pixels[i]
         i += 1u64
     }
-    std.hot.box_put<UiEngine>(handle, move e)
+    std.hot.box_put<UiSession<C>>(handle, move sess)
     dirty_out = CDirtyRect {
         x: dr.x.to_i32(),
         y: dr.y.to_i32(),
@@ -308,7 +336,7 @@ pub fn abi_tick_and_render(
     1i32
 }
 
-pub fn abi_set_shader_frame(
+pub fn abi_set_shader_frame_with<C: mud.UiController + std.Storable>(
     handle: u64,
     shader_index: u32,
     pixels: [u8],
@@ -317,33 +345,33 @@ pub fn abi_set_shader_frame(
     pixel_format: i32,
 ) {
     if handle == 0u64 { return }
-    std.hot.with_box_mut<UiEngine, ()>(handle) { mut e =>
-        e.set_shader_frame(shader_index.to_u64(), pixels, width.to_u64(), height.to_u64(), pixel_format != 0i32)
+    std.hot.with_box_mut<UiSession<C>, ()>(handle) { mut s =>
+        s.engine.set_shader_frame(shader_index.to_u64(), pixels, width.to_u64(), height.to_u64(), pixel_format != 0i32)
     }
 }
 
-pub fn abi_notify_params_changed(handle: u64) needs { UiHostCb } {
+pub fn abi_notify_params_changed_with<C: mud.UiController + std.Storable>(handle: u64) needs { UiHostCb } {
     if handle == 0u64 { return }
-    let e = std.hot.box_take<UiEngine>(handle)
-    pull_host_state(mut e)
-    e.dirty = true
-    std.hot.box_put<UiEngine>(handle, move e)
+    let sess = std.hot.box_take<UiSession<C>>(handle)
+    pull_host_state(mut sess.engine)
+    sess.engine.dirty = true
+    std.hot.box_put<UiSession<C>>(handle, move sess)
 }
 
-pub fn abi_notify_presets_changed(handle: u64) needs { UiHostCb } {
+pub fn abi_notify_presets_changed_with<C: mud.UiController + std.Storable>(handle: u64) needs { UiHostCb } {
     if handle == 0u64 { return }
-    let e = std.hot.box_take<UiEngine>(handle)
-    pull_preset_catalog(mut e)
-    e.dirty = true
-    std.hot.box_put<UiEngine>(handle, move e)
+    let sess = std.hot.box_take<UiSession<C>>(handle)
+    pull_preset_catalog(mut sess.engine)
+    sess.engine.dirty = true
+    std.hot.box_put<UiSession<C>>(handle, move sess)
 }
 
-pub fn abi_shader_count(handle: u64) -> u32 {
+pub fn abi_shader_count_with<C: mud.UiController + std.Storable>(handle: u64) -> u32 {
     if handle == 0u64 { return 0u32 }
-    std.hot.with_box<UiEngine, u32>(handle) { e => e.scene.shader_count.to_u32() }
+    std.hot.with_box<UiSession<C>, u32>(handle) { s => s.engine.scene.shader_count.to_u32() }
 }
 
-pub fn abi_shader_info(
+pub fn abi_shader_info_with<C: mud.UiController + std.Storable>(
     handle: u64,
     shader_index: u32,
     mut out_w: u32,
@@ -356,12 +384,12 @@ pub fn abi_shader_info(
     out_fps = 30u32
     if handle == 0u64 { return 0u64 }
     let target_idx = shader_index.to_i64()
-    let e = std.hot.box_take<UiEngine>(handle)
+    let sess = std.hot.box_take<UiSession<C>>(handle)
     let found_src = ""
     let fw = 0u32
     let fh = 0u32
     let ffps = 30u32
-    for node in e.scene.nodes {
+    for node in sess.engine.scene.nodes {
         if node.kind == .Shader && node.shader_index == target_idx {
             let sc = if node.shader_scale > 0.0 { node.shader_scale } else { 1.0 }
             let rw = std.f64.max(1.0, std.f64.round(node.width * sc))
@@ -373,7 +401,7 @@ pub fn abi_shader_info(
             break
         }
     }
-    std.hot.box_put<UiEngine>(handle, move e)
+    std.hot.box_put<UiSession<C>>(handle, move sess)
     out_w = fw
     out_h = fh
     out_fps = ffps
@@ -382,4 +410,112 @@ pub fn abi_shader_info(
     let copy_n = if n < out_src.len() { n } else { out_src.len() }
     for i in 0..copy_n { out_src[i] = b[i] }
     n
+}
+
+pub fn abi_get_custom_uniforms_with<C: mud.UiController + std.Storable>(
+    handle: u64,
+    mut out_f32_64: CCustomUniforms,
+) -> i32 {
+    if handle == 0u64 { return 0i32 }
+    let sess = std.hot.box_take<UiSession<C>>(handle)
+    sess.engine.get_custom_uniforms(mut out_f32_64.values)
+    std.hot.box_put<UiSession<C>>(handle, move sess)
+    1i32
+}
+
+pub fn abi_set_telemetry_with<C: mud.UiController + std.Storable>(
+    handle: u64,
+    values: [f32],
+) {
+    if handle == 0u64 { return }
+    let sess = std.hot.box_take<UiSession<C>>(handle)
+    sess.engine.set_telemetry(values)
+    std.hot.box_put<UiSession<C>>(handle, move sess)
+}
+
+// --- Non-generic default wrappers (NoopController) ---
+
+pub fn abi_create(
+    editor_json: [u8],
+    params_json: [u8],
+    plugin_title: [u8],
+    host_callbacks: Option<std.ffi.Ptr<u8>>,
+) -> u64 needs { UiHostCb } {
+    abi_create_with<mud.NoopController>(editor_json, params_json, plugin_title, host_callbacks)
+}
+
+pub fn abi_destroy(handle: u64) needs { UiHostCb } {
+    abi_destroy_with<mud.NoopController>(handle)
+}
+
+pub fn abi_get_size(handle: u64, mut out_w: u32, mut out_h: u32) {
+    abi_get_size_with<mud.NoopController>(handle, mut out_w, mut out_h)
+}
+
+pub fn abi_set_size(handle: u64, width: u32, height: u32) {
+    abi_set_size_with<mud.NoopController>(handle, width, height)
+}
+
+pub fn abi_set_scale(handle: u64, scale: f64) {
+    abi_set_scale_with<mud.NoopController>(handle, scale)
+}
+
+pub fn abi_mouse_event(handle: u64, ev: CMouseEvent) -> i32 needs { UiHostCb } {
+    abi_mouse_event_with<mud.NoopController>(handle, ev)
+}
+
+pub fn abi_key_event(handle: u64, ev: CKeyEvent) -> i32 needs { UiHostCb } {
+    abi_key_event_with<mud.NoopController>(handle, ev)
+}
+
+pub fn abi_tick_and_render(
+    handle: u64,
+    mut rgba_out: [u8],
+    width: u32,
+    height: u32,
+    mut dirty_out: CDirtyRect,
+) -> i32 needs { UiHostCb } {
+    abi_tick_and_render_with<mud.NoopController>(handle, mut rgba_out, width, height, mut dirty_out)
+}
+
+pub fn abi_set_shader_frame(
+    handle: u64,
+    shader_index: u32,
+    pixels: [u8],
+    width: u32,
+    height: u32,
+    pixel_format: i32,
+) {
+    abi_set_shader_frame_with<mud.NoopController>(handle, shader_index, pixels, width, height, pixel_format)
+}
+
+pub fn abi_notify_params_changed(handle: u64) needs { UiHostCb } {
+    abi_notify_params_changed_with<mud.NoopController>(handle)
+}
+
+pub fn abi_notify_presets_changed(handle: u64) needs { UiHostCb } {
+    abi_notify_presets_changed_with<mud.NoopController>(handle)
+}
+
+pub fn abi_shader_count(handle: u64) -> u32 {
+    abi_shader_count_with<mud.NoopController>(handle)
+}
+
+pub fn abi_shader_info(
+    handle: u64,
+    shader_index: u32,
+    mut out_w: u32,
+    mut out_h: u32,
+    mut out_fps: u32,
+    mut out_src: [u8],
+) -> u64 {
+    abi_shader_info_with<mud.NoopController>(handle, shader_index, mut out_w, mut out_h, mut out_fps, mut out_src)
+}
+
+pub fn abi_get_custom_uniforms(handle: u64, mut out_f32_64: CCustomUniforms) -> i32 {
+    abi_get_custom_uniforms_with<mud.NoopController>(handle, mut out_f32_64)
+}
+
+pub fn abi_set_telemetry(handle: u64, values: [f32]) {
+    abi_set_telemetry_with<mud.NoopController>(handle, values)
 }

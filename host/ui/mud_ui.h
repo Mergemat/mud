@@ -199,6 +199,13 @@ uint64_t mud_ui_shader_info(
     size_t    out_src_len
 );
 
+/* Copy the 64 custom shader uniforms (u.custom[0..63]) updated by the plugin's UI controller `on_frame`.
+ * `out_f32_64` must point to a buffer of at least 64 floats. Returns 1 on success, 0 on invalid handle. */
+int32_t mud_ui_get_custom_uniforms(uint64_t handle, float* out_f32_64);
+
+/* Supply real-time audio->UI custom telemetry floats (up to 32 channels) for `on_frame(ctx)`. */
+void mud_ui_set_telemetry(uint64_t handle, const float* values, size_t count);
+
 #ifdef __cplusplus
 }
 #endif

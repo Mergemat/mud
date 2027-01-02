@@ -7,6 +7,7 @@ namespace mud_plugin
 pub const ANALYSIS_SLOTS: u64 = 16u64
 pub const ANALYSIS_WAVE_LEN: u64 = 128u64
 pub const ANALYSIS_OBS_LEN: u64 = 64u64
+pub const ANALYSIS_TELEMETRY_LEN: u64 = 32u64
 
 // Per-slot word layout (u32 words):
 //  0: in_peak_l (f32 bits)
@@ -27,14 +28,17 @@ pub const ANALYSIS_OBS_LEN: u64 = 64u64
 // 15: note_mask_hi_lo (u32)
 // 16: note_mask_hi_hi (u32)
 // 17: seq (u32)
-// 18..82: observations[64] (f32 bits)
-// 82..210: wave_l[128] (f32 bits)
-// 210..338: wave_r[128] (f32 bits)
-const SLOT_HEADER_WORDS: u64 = 18u64
-const SLOT_OBS_OFF: u64 = 18u64
-const SLOT_WAVE_L_OFF: u64 = 82u64
-const SLOT_WAVE_R_OFF: u64 = 210u64
-const SLOT_STRIDE: u64 = 338u64
+// 18: telemetry_count (u32)
+// 19..83: observations[64] (f32 bits)
+// 83..211: wave_l[128] (f32 bits)
+// 211..339: wave_r[128] (f32 bits)
+// 339..371: telemetry[32] (f32 bits)
+const SLOT_HEADER_WORDS: u64 = 19u64
+const SLOT_OBS_OFF: u64 = 19u64
+const SLOT_WAVE_L_OFF: u64 = 83u64
+const SLOT_WAVE_R_OFF: u64 = 211u64
+const SLOT_TELEM_OFF: u64 = 339u64
+const SLOT_STRIDE: u64 = 371u64
 
 @derive(Copy)
 pub struct AnalysisSnapshot {
@@ -51,12 +55,14 @@ pub struct AnalysisSnapshot {
     pub bypassed: u32 = 0u32
     pub obs_count: u32 = 0u32
     pub wave_count: u32 = 0u32
+    pub telemetry_count: u32 = 0u32
     pub note_mask_lo: u64 = 0u64
     pub note_mask_hi: u64 = 0u64
     pub seq: u32 = 0u32
     pub observations: [f32; 64] = [0.0f32; 64]
     pub wave_l: [f32; 128] = [0.0f32; 128]
     pub wave_r: [f32; 128] = [0.0f32; 128]
+    pub telemetry: [f32; 32] = [0.0f32; 32]
 }
 
 /// Lock-free Single-Producer Single-Consumer ring buffer.
@@ -118,6 +124,7 @@ pub fn AnalysisRing.try_push(r: AnalysisRing, snap: AnalysisSnapshot) -> bool {
     r.words[base + 10u64].store(snap.bypassed, .Relaxed)
     let oc = if snap.obs_count.to_u64() <= ANALYSIS_OBS_LEN { snap.obs_count } else { ANALYSIS_OBS_LEN.to_u32() }
     let wc = if snap.wave_count.to_u64() <= ANALYSIS_WAVE_LEN { snap.wave_count } else { ANALYSIS_WAVE_LEN.to_u32() }
+    let tc = if snap.telemetry_count.to_u64() <= ANALYSIS_TELEMETRY_LEN { snap.telemetry_count } else { ANALYSIS_TELEMETRY_LEN.to_u32() }
     r.words[base + 11u64].store(oc, .Relaxed)
     r.words[base + 12u64].store(wc, .Relaxed)
     r.words[base + 13u64].store((snap.note_mask_lo & 0xFFFF_FFFFu64).to_u32(), .Relaxed)
@@ -125,6 +132,7 @@ pub fn AnalysisRing.try_push(r: AnalysisRing, snap: AnalysisSnapshot) -> bool {
     r.words[base + 15u64].store((snap.note_mask_hi & 0xFFFF_FFFFu64).to_u32(), .Relaxed)
     r.words[base + 16u64].store((snap.note_mask_hi >> 32).to_u32(), .Relaxed)
     r.words[base + 17u64].store(snap.seq, .Relaxed)
+    r.words[base + 18u64].store(tc, .Relaxed)
 
     for i in 0..oc.to_u64() {
         r.words[base + SLOT_OBS_OFF + i].store(std.f32.to_bits(snap.observations[i]), .Relaxed)
@@ -132,6 +140,9 @@ pub fn AnalysisRing.try_push(r: AnalysisRing, snap: AnalysisSnapshot) -> bool {
     for i in 0..wc.to_u64() {
         r.words[base + SLOT_WAVE_L_OFF + i].store(std.f32.to_bits(snap.wave_l[i]), .Relaxed)
         r.words[base + SLOT_WAVE_R_OFF + i].store(std.f32.to_bits(snap.wave_r[i]), .Relaxed)
+    }
+    for i in 0..tc.to_u64() {
+        r.words[base + SLOT_TELEM_OFF + i].store(std.f32.to_bits(snap.telemetry[i]), .Relaxed)
     }
 
     r.write_idx.value.store(w.wrapping_add(1u64), .Release)
@@ -160,18 +171,23 @@ pub fn AnalysisRing.try_pop(r: AnalysisRing) -> Option<AnalysisSnapshot> {
         bypassed: r.words[base + 10u64].load(.Relaxed),
         obs_count: r.words[base + 11u64].load(.Relaxed),
         wave_count: r.words[base + 12u64].load(.Relaxed),
+        telemetry_count: r.words[base + 18u64].load(.Relaxed),
         note_mask_lo: r.words[base + 13u64].load(.Relaxed).to_u64() | (r.words[base + 14u64].load(.Relaxed).to_u64() << 32),
         note_mask_hi: r.words[base + 15u64].load(.Relaxed).to_u64() | (r.words[base + 16u64].load(.Relaxed).to_u64() << 32),
         seq: r.words[base + 17u64].load(.Relaxed),
     }
     let oc = if snap.obs_count.to_u64() <= ANALYSIS_OBS_LEN { snap.obs_count.to_u64() } else { ANALYSIS_OBS_LEN }
     let wc = if snap.wave_count.to_u64() <= ANALYSIS_WAVE_LEN { snap.wave_count.to_u64() } else { ANALYSIS_WAVE_LEN }
+    let tc = if snap.telemetry_count.to_u64() <= ANALYSIS_TELEMETRY_LEN { snap.telemetry_count.to_u64() } else { ANALYSIS_TELEMETRY_LEN }
     for i in 0..oc {
         snap.observations[i] = std.f32.from_bits(r.words[base + SLOT_OBS_OFF + i].load(.Relaxed))
     }
     for i in 0..wc {
         snap.wave_l[i] = std.f32.from_bits(r.words[base + SLOT_WAVE_L_OFF + i].load(.Relaxed))
         snap.wave_r[i] = std.f32.from_bits(r.words[base + SLOT_WAVE_R_OFF + i].load(.Relaxed))
+    }
+    for i in 0..tc {
+        snap.telemetry[i] = std.f32.from_bits(r.words[base + SLOT_TELEM_OFF + i].load(.Relaxed))
     }
 
     r.read_idx.value.store(rd.wrapping_add(1u64), .Release)
@@ -188,4 +204,44 @@ pub fn AnalysisRing.pop_latest(r: AnalysisRing) -> Option<AnalysisSnapshot> {
         }
     }
     latest
+}
+
+/// Lock-free atomic audio->UI telemetry channel (32 f32 slots).
+/// Audio thread writes zero-alloc Relaxed/Release stores; UI thread reads latest values at 60fps.
+pub struct AtomicTelemetry {
+    count: std.sync.Atomic<u32>
+    slots: Vec<std.sync.Atomic<u32>>
+}
+
+pub fn AtomicTelemetry.new() -> AtomicTelemetry {
+    AtomicTelemetry {
+        count: std.sync.Atomic.new(0u32),
+        slots: Vec.zeroed_atomic_u32(ANALYSIS_TELEMETRY_LEN),
+    }
+}
+
+pub fn AtomicTelemetry.reset(t: AtomicTelemetry) {
+    for i in 0..ANALYSIS_TELEMETRY_LEN {
+        t.slots[i].store(0u32, .Relaxed)
+    }
+    t.count.store(0u32, .Release)
+}
+
+pub fn AtomicTelemetry.publish(t: AtomicTelemetry, vals: [f32], count: u64) {
+    let n = if count < ANALYSIS_TELEMETRY_LEN { count } else { ANALYSIS_TELEMETRY_LEN }
+    let lim = if n < vals.len() { n } else { vals.len() }
+    for i in 0..lim {
+        t.slots[i].store(std.f32.to_bits(vals[i]), .Relaxed)
+    }
+    t.count.store(lim.to_u32(), .Release)
+}
+
+pub fn AtomicTelemetry.read(t: AtomicTelemetry, mut out: [f32]) -> u32 {
+    let cnt = t.count.load(.Acquire).to_u64()
+    let capped = if cnt < ANALYSIS_TELEMETRY_LEN { cnt } else { ANALYSIS_TELEMETRY_LEN }
+    let lim = if capped < out.len() { capped } else { out.len() }
+    for i in 0..lim {
+        out[i] = std.f32.from_bits(t.slots[i].load(.Relaxed))
+    }
+    lim.to_u32()
 }

@@ -97,6 +97,24 @@ pub struct UiEngine {
     pub pressed_chrome: ChromeButtonId = .None
     drag: DragState = DragState {}
 
+    // Pure-Blood UiController runtime state
+    pub overrides: Map<str, NodeOverride> = Map.new()
+    pub custom_uniforms: [f32; 64] = [0.0f32; 64]
+    pub telemetry: [f32; 32] = [0.0f32; 32]
+    pub telemetry_count: u64 = 0u64
+    pub has_explicit_telemetry: bool = false
+    pub time_sec: f64 = 0.0
+    pub last_tick_ns: u64 = 0u64
+    pub pointer_x: f64 = 0.0
+    pub pointer_y: f64 = 0.0
+    pub pointer_down: bool = false
+    pub pressed_button: i64 = -1i64
+    pub captured_canvas: i64 = -1i64
+    prev_canvas_x: f64 = 0.0
+    prev_canvas_y: f64 = 0.0
+    pub ctrl_gesture_keys: Vec<u64> = []
+    pub ctrl_gesture_starts: Vec<f64> = []
+
     pub dirty: bool = true
     pub frame_count: u64 = 0u64
     pub pending_actions: Vec<HostAction> = []
@@ -301,7 +319,14 @@ pub fn UiEngine.perform_redo(mut e: UiEngine) -> bool {
 
 fn is_interactive_kind(k: NodeKind) -> bool {
     match k {
-        .Knob | .Slider | .Select | .Toggle | .XYPad => true,
+        .Knob | .Slider | .Select | .Toggle | .XYPad | .Button | .Canvas => true,
+        _ => false,
+    }
+}
+
+fn is_keyboard_focusable(node: SceneNode) -> bool {
+    match node.kind {
+        .Knob | .Slider | .Select | .Toggle | .XYPad | .Button => true,
         _ => false,
     }
 }
@@ -314,7 +339,15 @@ fn node_logical_rect(node: SceneNode, lxf: ViewTransform) -> RectF {
     scene_rect_to_px(node, lxf)
 }
 
+fn canvas_local_pos(node: SceneNode, lxf: ViewTransform, lx: f64, ly: f64) -> (f64, f64) {
+    let r = node_logical_rect(node, lxf)
+    let cx = (lx - r.x) * (node.width / std.f64.max(1.0, r.w))
+    let cy = (ly - r.y) * (node.height / std.f64.max(1.0, r.h))
+    (cx, cy)
+}
+
 /// Top-most interactive control hit test in logical coordinates.
+/// Respects z-order, dynamic visibility, disabled state, and popover pointer blocking.
 pub fn UiEngine.hit_test_control(e: UiEngine, lx: f64, ly: f64) -> i64 {
     if ly < PRESET_BAR_HEIGHT { return -1i64 }
     let lxf = logical_view_transform(e)
@@ -322,11 +355,20 @@ pub fn UiEngine.hit_test_control(e: UiEngine, lx: f64, ly: f64) -> i64 {
     while i > 0u64 {
         i -= 1u64
         let node = e.scene.nodes[i]
-        if !is_interactive_kind(node.kind) { continue }
+        if !e.effective_visible(node) { continue }
         let r = node_logical_rect(node, lxf)
-        if r.contains(lx, ly) {
-            return i.to_i64()
+        if !r.contains(lx, ly) { continue }
+        if node.blocks_pointer {
+            // Popover panel background blocks pointer events from reaching controls underneath.
+            return -1i64
         }
+        if !is_interactive_kind(node.kind) { continue }
+        if node.kind == .Canvas && !node.interactive { continue }
+        if e.effective_disabled(node) {
+            // Disabled controls absorb hits so clicks don't pass through unexpectedly.
+            return -1i64
+        }
+        return i.to_i64()
     }
     -1i64
 }
@@ -438,22 +480,101 @@ fn UiEngine.commit_inline_text_edit(mut e: UiEngine) {
     e.dirty = true
 }
 
+fn make_pointer_event(
+    kind: mud.PointerKind,
+    cx: f64,
+    cy: f64,
+    dx: f64,
+    dy: f64,
+    ev: MouseInput,
+) -> mud.PointerEvent {
+    mud.PointerEvent {
+        kind,
+        x: cx,
+        y: cy,
+        dx,
+        dy,
+        wheel_dx: ev.wheel_dx,
+        wheel_dy: ev.wheel_dy,
+        button: ev.button,
+        clicks: ev.clicks,
+        shift: (ev.mods & MOD_SHIFT) != 0u32,
+        ctrl: (ev.mods & MOD_CTRL) != 0u32,
+        alt: (ev.mods & MOD_ALT) != 0u32,
+        meta: (ev.mods & MOD_META) != 0u32,
+    }
+}
+
+fn UiEngine.dismiss_popovers_outside(mut e: UiEngine, lx: f64, ly: f64) -> bool {
+    let lxf = logical_view_transform(e)
+    let dismissed = false
+    for i in 0..e.scene.nodes.len() {
+        let node = e.scene.nodes[i]
+        if !node.dismiss_outside || node.group.is_empty() { continue }
+        if !e.effective_visible(node) { continue }
+        let panel_r = node_logical_rect(node, lxf)
+        if panel_r.contains(lx, ly) { continue }
+        let on_anchor = false
+        if !node.anchor_button.is_empty() {
+            for j in 0..e.scene.nodes.len() {
+                let an = e.scene.nodes[j]
+                if an.id == node.anchor_button && e.effective_visible(an) {
+                    if node_logical_rect(an, lxf).contains(lx, ly) {
+                        on_anchor = true
+                        break
+                    }
+                }
+            }
+        }
+        if !on_anchor {
+            let _ = e.set_node_visible(node.group, false)
+            if !node.anchor_button.is_empty() {
+                let _ = e.set_node_active(node.anchor_button, false)
+            }
+            dismissed = true
+        }
+    }
+    dismissed
+}
+
 /// Process a mouse event (logical coordinates relative to top-left of plugin window).
 /// Returns true if the event caused state/visual changes.
 pub fn UiEngine.handle_mouse(mut e: UiEngine, ev: MouseInput) -> bool {
+    let noop = mud.NoopController {}
+    e.handle_mouse_with(ev, mut noop)
+}
+
+/// Process a mouse event with an active pure-Blood `UiController`.
+pub fn UiEngine.handle_mouse_with<C: mud.UiController>(mut e: UiEngine, ev: MouseInput, mut ctrl: C) -> bool {
     let lw = e.logical_w.to_f64()
     let lh = e.logical_h.to_f64()
     let bar_layout = layout_preset_bar(lw)
+    let lxf = logical_view_transform(e)
+    if lxf.scale_total > 1.0e-6 {
+        e.pointer_x = (ev.x - lxf.offset_x) / lxf.scale_total
+        e.pointer_y = (ev.y - lxf.offset_y) / lxf.scale_total
+    }
 
     if ev.kind == MOUSE_LEAVE {
+        e.pointer_down = false
+        let changed = false
+        if e.hovered_node >= 0 && e.hovered_node.to_u64() < e.scene.nodes.len() {
+            let prev_n = e.scene.nodes[e.hovered_node.to_u64()]
+            if prev_n.kind == .Canvas && prev_n.interactive && e.captured_canvas < 0 {
+                let ctx = e.build_ui_context(0.0, prev_n.width, prev_n.height)
+                let pev = make_pointer_event(.Leave, -1.0, -1.0, 0.0, 0.0, ev)
+                ctrl.on_pointer(mut ctx, prev_n.id, pev)
+                if e.apply_ui_context(ctx) { changed = true }
+            }
+        }
         if e.hovered_node != -1i64 || e.hovered_chrome != .None {
             e.hovered_node = -1i64
             e.hovered_chrome = .None
             e.cache.chrome_valid = false
             e.dirty = true
-            return true
+            changed = true
         }
-        return false
+        return changed
     }
 
     if ev.kind == MOUSE_MOVE {
@@ -463,6 +584,20 @@ pub fn UiEngine.handle_mouse(mut e: UiEngine, ev: MouseInput) -> bool {
                 return true
             }
             return false
+        }
+        if e.captured_canvas >= 0 && e.captured_canvas.to_u64() < e.scene.nodes.len() {
+            let cnode = e.scene.nodes[e.captured_canvas.to_u64()]
+            let (cx, cy) = canvas_local_pos(cnode, lxf, ev.x, ev.y)
+            let dx = cx - e.prev_canvas_x
+            let dy = cy - e.prev_canvas_y
+            e.prev_canvas_x = cx
+            e.prev_canvas_y = cy
+            let ctx = e.build_ui_context(0.0, cnode.width, cnode.height)
+            let pev = make_pointer_event(.Drag, cx, cy, dx, dy, ev)
+            ctrl.on_pointer(mut ctx, cnode.id, pev)
+            let _ = e.apply_ui_context(ctx)
+            e.dirty = true
+            return true
         }
         if e.drag.active {
             let fine = ((ev.mods & MOD_SHIFT) != 0u32) || ((ev.mods & MOD_META) != 0u32)
@@ -475,7 +610,6 @@ pub fn UiEngine.handle_mouse(mut e: UiEngine, ev: MouseInput) -> bool {
             let ni = e.drag.node_idx
             if ni >= 0 && ni.to_u64() < e.scene.nodes.len() {
                 let node = e.scene.nodes[ni.to_u64()]
-                let lxf = logical_view_transform(e)
                 let r = node_logical_rect(node, lxf)
                 if node.kind == .Knob {
                     e.drag.norm_x = std.f64.clamp(e.drag.norm_x - dy / 180.0, 0.0, 1.0)
@@ -491,7 +625,11 @@ pub fn UiEngine.handle_mouse(mut e: UiEngine, ev: MouseInput) -> bool {
                 }
                 if e.drag.param_idx >= 0 && e.drag.param_idx.to_u64() < e.params.len() {
                     let u = e.drag.param_idx.to_u64()
-                    let phys = param_from_norm(e.params[u], e.drag.norm_x)
+                    let phys = if node.kind == .Knob || node.kind == .Slider {
+                        node_from_norm(node, e.params[u], e.drag.norm_x)
+                    } else {
+                        param_from_norm(e.params[u], e.drag.norm_x)
+                    }
                     emit_param_value(mut e, u, phys)
                 }
                 if e.drag.param_y_idx >= 0 && e.drag.param_y_idx.to_u64() < e.params.len() {
@@ -504,19 +642,43 @@ pub fn UiEngine.handle_mouse(mut e: UiEngine, ev: MouseInput) -> bool {
             return true
         }
 
+        let prev_hov = e.hovered_node
         let next_chrome = hit_test_preset_bar(bar_layout, ev.x, ev.y)
         let next_node = if next_chrome == .None { e.hit_test_control(ev.x, ev.y) } else { -1i64 }
-        let changed = next_chrome != e.hovered_chrome || next_node != e.hovered_node
+        let changed = next_chrome != e.hovered_chrome || next_node != prev_hov
         if next_chrome != e.hovered_chrome {
             e.hovered_chrome = next_chrome
             e.cache.chrome_valid = false
         }
         e.hovered_node = next_node
+
+        // Notify previous canvas on pointer leave
+        if prev_hov >= 0 && prev_hov != next_node && prev_hov.to_u64() < e.scene.nodes.len() {
+            let pn = e.scene.nodes[prev_hov.to_u64()]
+            if pn.kind == .Canvas && pn.interactive {
+                let ctx = e.build_ui_context(0.0, pn.width, pn.height)
+                let pev = make_pointer_event(.Leave, -1.0, -1.0, 0.0, 0.0, ev)
+                ctrl.on_pointer(mut ctx, pn.id, pev)
+                if e.apply_ui_context(ctx) { changed = true }
+            }
+        }
+        // Notify hovered canvas on pointer hover
+        if next_node >= 0 && next_node.to_u64() < e.scene.nodes.len() {
+            let nn = e.scene.nodes[next_node.to_u64()]
+            if nn.kind == .Canvas && nn.interactive {
+                let (cx, cy) = canvas_local_pos(nn, lxf, ev.x, ev.y)
+                let ctx = e.build_ui_context(0.0, nn.width, nn.height)
+                let pev = make_pointer_event(.Hover, cx, cy, 0.0, 0.0, ev)
+                ctrl.on_pointer(mut ctx, nn.id, pev)
+                if e.apply_ui_context(ctx) { changed = true }
+            }
+        }
         if changed { e.dirty = true }
         return changed
     }
 
     if ev.kind == MOUSE_UP {
+        e.pointer_down = false
         if e.pressed_chrome != .None {
             let pressed = e.pressed_chrome
             e.pressed_chrome = .None
@@ -543,6 +705,40 @@ pub fn UiEngine.handle_mouse(mut e: UiEngine, ev: MouseInput) -> bool {
             e.dirty = true
             return true
         }
+        if e.captured_canvas >= 0 {
+            let ci = e.captured_canvas
+            e.captured_canvas = -1i64
+            if ci.to_u64() < e.scene.nodes.len() {
+                let cnode = e.scene.nodes[ci.to_u64()]
+                let (cx, cy) = canvas_local_pos(cnode, lxf, ev.x, ev.y)
+                let ctx = e.build_ui_context(0.0, cnode.width, cnode.height)
+                let pev = make_pointer_event(.Up, cx, cy, 0.0, 0.0, ev)
+                ctrl.on_pointer(mut ctx, cnode.id, pev)
+                let _ = e.apply_ui_context(ctx)
+            }
+            e.end_dangling_ctrl_gestures()
+            e.dirty = true
+            return true
+        }
+        if e.pressed_button >= 0 {
+            let bi = e.pressed_button
+            e.pressed_button = -1i64
+            e.dirty = true
+            if bi.to_u64() < e.scene.nodes.len() {
+                let bnode = e.scene.nodes[bi.to_u64()]
+                let br = node_logical_rect(bnode, lxf)
+                if br.contains(ev.x, ev.y) && e.effective_visible(bnode) && !e.effective_disabled(bnode) {
+                    if bnode.button_toggle {
+                        let next_act = !e.effective_active(bnode)
+                        let _ = e.set_node_active(bnode.id, next_act)
+                    }
+                    let ctx = e.build_ui_context(0.0, bnode.width, bnode.height)
+                    ctrl.on_click(mut ctx, bnode.id)
+                    let _ = e.apply_ui_context(ctx)
+                }
+            }
+            return true
+        }
         if e.drag.active {
             e.finish_drag()
             return true
@@ -555,6 +751,13 @@ pub fn UiEngine.handle_mouse(mut e: UiEngine, ev: MouseInput) -> bool {
         let hit = e.hit_test_control(ev.x, ev.y)
         if hit < 0 { return false }
         let node = e.scene.nodes[hit.to_u64()]
+        if node.kind == .Canvas && node.interactive {
+            let (cx, cy) = canvas_local_pos(node, lxf, ev.x, ev.y)
+            let ctx = e.build_ui_context(0.0, node.width, node.height)
+            let pev = make_pointer_event(.Wheel, cx, cy, 0.0, 0.0, ev)
+            ctrl.on_pointer(mut ctx, node.id, pev)
+            return e.apply_ui_context(ctx)
+        }
         let fine = ((ev.mods & MOD_SHIFT) != 0u32) || ((ev.mods & MOD_META) != 0u32)
         let delta = if std.f64.abs(ev.wheel_dy) >= std.f64.abs(ev.wheel_dx) { ev.wheel_dy } else { ev.wheel_dx }
         if std.f64.abs(delta) < 1.0e-6 { return false }
@@ -562,7 +765,11 @@ pub fn UiEngine.handle_mouse(mut e: UiEngine, ev: MouseInput) -> bool {
         if p_idx < 0 || p_idx.to_u64() >= e.params.len() { return false }
         let u = p_idx.to_u64()
         let p = e.params[u]
-        let cur_norm = param_to_norm(p, e.param_values[u])
+        let cur_norm = if node.kind == .Knob || node.kind == .Slider {
+            node_to_norm(node, p, e.param_values[u])
+        } else {
+            param_to_norm(p, e.param_values[u])
+        }
         let step = if !p.choices.is_empty() {
             if p.choices.len() > 1u64 { 1.0 / (p.choices.len() - 1u64).to_f64() } else { 1.0 }
         } else if fine {
@@ -571,12 +778,18 @@ pub fn UiEngine.handle_mouse(mut e: UiEngine, ev: MouseInput) -> bool {
             0.03
         }
         let dir = if delta > 0.0 { 1.0 } else { -1.0 }
-        let next_phys = param_from_norm(p, std.f64.clamp(cur_norm + dir * step, 0.0, 1.0))
+        let next_n = std.f64.clamp(cur_norm + dir * step, 0.0, 1.0)
+        let next_phys = if node.kind == .Knob || node.kind == .Slider {
+            node_from_norm(node, p, next_n)
+        } else {
+            param_from_norm(p, next_n)
+        }
         e.apply_single_param_atomic(u, next_phys)
         return true
     }
 
     if ev.kind == MOUSE_DOWN {
+        e.pointer_down = true
         // 1. Active popup menu takes priority
         if e.popup.open {
             let target = e.popup.target
@@ -600,7 +813,10 @@ pub fn UiEngine.handle_mouse(mut e: UiEngine, ev: MouseInput) -> bool {
             }
         }
 
-        // 3. Preset chrome bar buttons
+        // 3. Auto-dismiss popovers when clicking outside them (and outside their anchor button)
+        let dismissed_popover = e.dismiss_popovers_outside(ev.x, ev.y)
+
+        // 4. Preset chrome bar buttons
         let chrome_hit = hit_test_preset_bar(bar_layout, ev.x, ev.y)
         if chrome_hit != .None && ev.button == BUTTON_LEFT {
             e.pressed_chrome = chrome_hit
@@ -610,7 +826,7 @@ pub fn UiEngine.handle_mouse(mut e: UiEngine, ev: MouseInput) -> bool {
             return true
         }
 
-        // 4. Scene controls
+        // 5. Scene controls
         let hit = e.hit_test_control(ev.x, ev.y)
         if hit < 0 {
             if e.focused_node != -1i64 {
@@ -618,12 +834,35 @@ pub fn UiEngine.handle_mouse(mut e: UiEngine, ev: MouseInput) -> bool {
                 e.dirty = true
                 return true
             }
-            return false
+            return dismissed_popover
         }
-        e.focused_node = hit
         let node = e.scene.nodes[hit.to_u64()]
-        let lxf = logical_view_transform(e)
         let r = node_logical_rect(node, lxf)
+
+        // Interactive Canvas: capture pointer & invoke controller.on_pointer(Down)
+        if node.kind == .Canvas {
+            let (cx, cy) = canvas_local_pos(node, lxf, ev.x, ev.y)
+            e.captured_canvas = hit
+            e.prev_canvas_x = cx
+            e.prev_canvas_y = cy
+            let ctx = e.build_ui_context(0.0, node.width, node.height)
+            let pev = make_pointer_event(.Down, cx, cy, 0.0, 0.0, ev)
+            ctrl.on_pointer(mut ctx, node.id, pev)
+            let _ = e.apply_ui_context(ctx)
+            e.dirty = true
+            return true
+        }
+
+        // Interactive Button: arm press on left click (fires on_click on release inside bounds)
+        if node.kind == .Button {
+            if ev.button != BUTTON_LEFT { return dismissed_popover }
+            e.focused_node = hit
+            e.pressed_button = hit
+            e.dirty = true
+            return true
+        }
+
+        e.focused_node = hit
 
         // Right-click opens inline text editor for numeric/choice parameters
         if ev.button == BUTTON_RIGHT {
@@ -635,10 +874,10 @@ pub fn UiEngine.handle_mouse(mut e: UiEngine, ev: MouseInput) -> bool {
                 e.dirty = true
                 return true
             }
-            return false
+            return dismissed_popover
         }
 
-        if ev.button != BUTTON_LEFT { return false }
+        if ev.button != BUTTON_LEFT { return dismissed_popover }
 
         // Double-click or Alt-click resets control to default value
         if ev.clicks >= 2i32 || (ev.mods & MOD_ALT) != 0u32 {
@@ -695,12 +934,12 @@ pub fn UiEngine.handle_mouse(mut e: UiEngine, ev: MouseInput) -> bool {
             return true
         }
 
-        // Begin drag for Knob, Slider, or XYPad
+        // Begin drag for Knob or Slider (respecting taper/skew/knee/reversed!)
         if node.kind == .Knob || node.kind == .Slider {
-            if node.param_idx < 0 || node.param_idx.to_u64() >= e.params.len() { return false }
+            if node.param_idx < 0 || node.param_idx.to_u64() >= e.params.len() { return dismissed_popover }
             let u = node.param_idx.to_u64()
             let cur = e.param_values[u]
-            let norm = param_to_norm(e.params[u], cur)
+            let norm = node_to_norm(node, e.params[u], cur)
             emit_param_begin(mut e, u)
             e.drag = DragState {
                 active: true,
@@ -723,7 +962,7 @@ pub fn UiEngine.handle_mouse(mut e: UiEngine, ev: MouseInput) -> bool {
                     std.f64.clamp((ev.x - r.x) / std.f64.max(1.0, r.w), 0.0, 1.0)
                 }
                 e.drag.norm_x = target_norm
-                emit_param_value(mut e, u, param_from_norm(e.params[u], target_norm))
+                emit_param_value(mut e, u, node_from_norm(node, e.params[u], target_norm))
             }
             e.dirty = true
             return true
@@ -732,7 +971,7 @@ pub fn UiEngine.handle_mouse(mut e: UiEngine, ev: MouseInput) -> bool {
         if node.kind == .XYPad {
             let px = node.param_x_idx
             let py = node.param_y_idx
-            if px < 0 || py < 0 || px.to_u64() >= e.params.len() || py.to_u64() >= e.params.len() { return false }
+            if px < 0 || py < 0 || px.to_u64() >= e.params.len() || py.to_u64() >= e.params.len() { return dismissed_popover }
             let ux = px.to_u64()
             let uy = py.to_u64()
             let cur_x = e.param_values[ux]
@@ -768,6 +1007,12 @@ pub fn UiEngine.handle_mouse(mut e: UiEngine, ev: MouseInput) -> bool {
 
 /// Handle keyboard event (key down, text input). Returns true if handled.
 pub fn UiEngine.handle_key(mut e: UiEngine, ev: KeyInput) -> bool {
+    let noop = mud.NoopController {}
+    e.handle_key_with(ev, mut noop)
+}
+
+/// Handle keyboard event with an active pure-Blood `UiController`.
+pub fn UiEngine.handle_key_with<C: mud.UiController>(mut e: UiEngine, ev: KeyInput, mut ctrl: C) -> bool {
     if ev.kind == KEY_EVENT_UP { return false }
     let lw = e.logical_w.to_f64()
     let lh = e.logical_h.to_f64()
@@ -860,11 +1105,12 @@ pub fn UiEngine.handle_key(mut e: UiEngine, ev: KeyInput) -> bool {
         return e.perform_redo()
     }
 
-    // 4. Tab cycles keyboard focus across interactive controls
+    // 4. Tab cycles keyboard focus across interactive visible enabled controls
     if ev.key_code == KEY_TAB {
         let controls: Vec<i64> = []
         for i in 0..e.scene.nodes.len() {
-            if is_interactive_kind(e.scene.nodes[i].kind) {
+            let nd = e.scene.nodes[i]
+            if is_keyboard_focusable(nd) && e.effective_visible(nd) && !e.effective_disabled(nd) {
                 controls.push(i.to_i64())
             }
         }
@@ -886,9 +1132,19 @@ pub fn UiEngine.handle_key(mut e: UiEngine, ev: KeyInput) -> bool {
         return true
     }
 
-    // 5. Escape clears focus / cancels drag
+    // 5. Escape clears focus / cancels drag / dismisses open popovers
     if ev.key_code == KEY_ESCAPE {
         if e.drag.active { e.finish_drag(); return true }
+        let closed_pop = false
+        for i in 0..e.scene.nodes.len() {
+            let nd = e.scene.nodes[i]
+            if nd.dismiss_outside && !nd.group.is_empty() && e.effective_visible(nd) {
+                let _ = e.set_node_visible(nd.group, false)
+                if !nd.anchor_button.is_empty() { let _ = e.set_node_active(nd.anchor_button, false) }
+                closed_pop = true
+            }
+        }
+        if closed_pop { return true }
         if e.focused_node >= 0 { e.focused_node = -1i64; e.dirty = true; return true }
         return false
     }
@@ -898,8 +1154,20 @@ pub fn UiEngine.handle_key(mut e: UiEngine, ev: KeyInput) -> bool {
         return false
     }
     let node = e.scene.nodes[e.focused_node.to_u64()]
+    if !e.effective_visible(node) || e.effective_disabled(node) { return false }
     let lxf = logical_view_transform(e)
     let r = node_logical_rect(node, lxf)
+
+    if node.kind == .Button && (ev.key_code == KEY_SPACE || ev.key_code == KEY_ENTER) {
+        if node.button_toggle {
+            let _ = e.set_node_active(node.id, !e.effective_active(node))
+        }
+        let ctx = e.build_ui_context(0.0, node.width, node.height)
+        ctrl.on_click(mut ctx, node.id)
+        let _ = e.apply_ui_context(ctx)
+        e.dirty = true
+        return true
+    }
 
     if node.kind == .Toggle && (ev.key_code == KEY_SPACE || ev.key_code == KEY_ENTER) {
         if node.param_idx >= 0 && node.param_idx.to_u64() < e.params.len() {
@@ -946,32 +1214,37 @@ pub fn UiEngine.handle_key(mut e: UiEngine, ev: KeyInput) -> bool {
     } else {
         0.01
     }
-    let cur_norm = param_to_norm(p, e.param_values[u])
+    let use_taper = node.kind == .Knob || node.kind == .Slider
+    let cur_norm = if use_taper { node_to_norm(node, p, e.param_values[u]) } else { param_to_norm(p, e.param_values[u]) }
 
     if ev.key_code == KEY_LEFT || ev.key_code == KEY_DOWN {
-        e.apply_single_param_atomic(u, param_from_norm(p, std.f64.clamp(cur_norm - step, 0.0, 1.0)))
+        let nn = std.f64.clamp(cur_norm - step, 0.0, 1.0)
+        e.apply_single_param_atomic(u, if use_taper { node_from_norm(node, p, nn) } else { param_from_norm(p, nn) })
         return true
     }
     if ev.key_code == KEY_RIGHT || ev.key_code == KEY_UP {
-        e.apply_single_param_atomic(u, param_from_norm(p, std.f64.clamp(cur_norm + step, 0.0, 1.0)))
+        let nn = std.f64.clamp(cur_norm + step, 0.0, 1.0)
+        e.apply_single_param_atomic(u, if use_taper { node_from_norm(node, p, nn) } else { param_from_norm(p, nn) })
         return true
     }
     if ev.key_code == KEY_PAGE_UP {
         let big = if !p.choices.is_empty() { step } else { step * 10.0 }
-        e.apply_single_param_atomic(u, param_from_norm(p, std.f64.clamp(cur_norm + big, 0.0, 1.0)))
+        let nn = std.f64.clamp(cur_norm + big, 0.0, 1.0)
+        e.apply_single_param_atomic(u, if use_taper { node_from_norm(node, p, nn) } else { param_from_norm(p, nn) })
         return true
     }
     if ev.key_code == KEY_PAGE_DOWN {
         let big = if !p.choices.is_empty() { step } else { step * 10.0 }
-        e.apply_single_param_atomic(u, param_from_norm(p, std.f64.clamp(cur_norm - big, 0.0, 1.0)))
+        let nn = std.f64.clamp(cur_norm - big, 0.0, 1.0)
+        e.apply_single_param_atomic(u, if use_taper { node_from_norm(node, p, nn) } else { param_from_norm(p, nn) })
         return true
     }
     if ev.key_code == KEY_HOME {
-        e.apply_single_param_atomic(u, param_from_norm(p, 0.0))
+        e.apply_single_param_atomic(u, if use_taper { node_from_norm(node, p, 0.0) } else { param_from_norm(p, 0.0) })
         return true
     }
     if ev.key_code == KEY_END {
-        e.apply_single_param_atomic(u, param_from_norm(p, 1.0))
+        e.apply_single_param_atomic(u, if use_taper { node_from_norm(node, p, 1.0) } else { param_from_norm(p, 1.0) })
         return true
     }
     if ev.key_code == KEY_BACKSPACE || ev.key_code == KEY_DELETE {
@@ -1323,8 +1596,174 @@ fn draw_xypad_node(mut fb: Framebuffer, r: RectF, scale: f64, nx: f64, ny: f64, 
     fb.clip = prev_clip
 }
 
+fn draw_dynamic_node_into<C: mud.UiController>(
+    e: UiEngine,
+    ctrl: C,
+    mut fb: Framebuffer,
+    node_idx: u64,
+    node: SceneNode,
+    xf: ViewTransform,
+    origin_x: f64,
+    origin_y: f64,
+) {
+    let r0 = scene_rect_to_px(node, xf)
+    let r = RectF { x: r0.x - origin_x, y: r0.y - origin_y, w: r0.w, h: r0.h }
+    let disabled = e.effective_disabled(node)
+    let is_hov = !disabled && e.hovered_node == node_idx.to_i64()
+    let is_foc = !disabled && e.focused_node == node_idx.to_i64()
+    let is_act = !disabled && e.drag.active && e.drag.node_idx == node_idx.to_i64()
+
+    match node.kind {
+        .Box => {
+            let rad = node.radius * xf.scale_total
+            if node.shadow {
+                let sh = RectF { x: r.x + 2.0 * xf.scale_total, y: r.y + 5.0 * xf.scale_total, w: r.w, h: r.h }
+                fb.fill_rounded_rect(sh, rad + 2.0 * xf.scale_total, rgba(0u8, 0u8, 0u8, 128u8), rgba(0u8, 0u8, 0u8, 128u8))
+            }
+            if !node.fill.is_transparent() || !node.end_color.is_transparent() {
+                fb.fill_rounded_rect(r, rad, node.fill, node.end_color)
+            }
+            if !node.stroke.is_transparent() && node.stroke_width > 0.0 {
+                fb.stroke_rounded_rect(r, rad, node.stroke_width * xf.scale_total, node.stroke)
+            }
+        },
+        .Ellipse => {
+            if !node.fill.is_transparent() || !node.end_color.is_transparent() {
+                fb.fill_ellipse(r, node.fill, node.end_color)
+            }
+            if !node.stroke.is_transparent() && node.stroke_width > 0.0 {
+                fb.stroke_ellipse(r, node.stroke_width * xf.scale_total, node.stroke)
+            }
+        },
+        .Path => {
+            let vp = parse_svg_path(node.path_d, r.x, r.y, xf.scale_total)
+            if !node.fill.is_transparent() || !node.end_color.is_transparent() {
+                fb.fill_path(vp, node.fill, node.end_color, r.y, r.h)
+            }
+            if !node.stroke.is_transparent() && node.stroke_width > 0.0 {
+                fb.stroke_path(vp, node.stroke_width * xf.scale_total, node.stroke)
+            }
+        },
+        .Text => {
+            let txt = e.effective_text_override(node) ?? node.text.clone()
+            let col = e.effective_color(node)
+            fb.draw_text_aligned(txt, r, node.font_size * xf.scale_total, col, node.align, node.bold, false)
+        },
+        .Value => {
+            let col = e.effective_color(node)
+            if e.effective_text_override(node) is .Some(ov_txt) {
+                fb.draw_text_aligned(ov_txt, r, node.font_size * xf.scale_total, col, node.align, node.bold, false)
+            } else if node.param_idx >= 0 && node.param_idx.to_u64() < e.params.len() {
+                let u = node.param_idx.to_u64()
+                let txt = format_param_value(e.params[u], e.param_values[u], node.decimals, node.suffix, node.has_suffix)
+                fb.draw_text_aligned(txt, r, node.font_size * xf.scale_total, col, node.align, node.bold, false)
+            }
+        },
+        .Readout => {
+            let col = e.effective_color(node)
+            let txt = e.effective_text_override(node) ?? format_readout_text(node, e.analysis)
+            fb.draw_text_aligned(txt, r, node.font_size * xf.scale_total, col, node.align, node.bold, false)
+        },
+        .Spectrum => {
+            draw_spectrum_node(mut fb, node, r, xf.scale_total, e.analysis)
+        },
+        .Knob => {
+            if !node.transparent {
+                let norm = if node.param_idx >= 0 && node.param_idx.to_u64() < e.params.len() {
+                    let u = node.param_idx.to_u64()
+                    node_to_norm(node, e.params[u], e.param_values[u])
+                } else { 0.0 }
+                draw_knob_node(mut fb, r, xf.scale_total, norm, is_hov, is_act, is_foc)
+            }
+        },
+        .Slider => {
+            if !node.transparent {
+                let norm = if node.param_idx >= 0 && node.param_idx.to_u64() < e.params.len() {
+                    let u = node.param_idx.to_u64()
+                    node_to_norm(node, e.params[u], e.param_values[u])
+                } else { 0.0 }
+                draw_slider_node(mut fb, node, r, xf.scale_total, norm, is_hov, is_act, is_foc)
+            }
+        },
+        .Select => {
+            if !node.transparent {
+                let lbl = if node.param_idx >= 0 && node.param_idx.to_u64() < e.params.len() {
+                    let u = node.param_idx.to_u64()
+                    format_param_value(e.params[u], e.param_values[u], 0u64, "", true)
+                } else { "" }
+                draw_select_node(mut fb, node, r, xf.scale_total, lbl, is_hov, is_foc)
+            }
+        },
+        .Toggle => {
+            if !node.transparent {
+                let is_on = if node.param_idx >= 0 && node.param_idx.to_u64() < e.params.len() {
+                    let u = node.param_idx.to_u64()
+                    param_to_norm(e.params[u], e.param_values[u]) >= 0.5
+                } else { false }
+                let lbl = if !node.label.is_empty() {
+                    node.label.clone()
+                } else if node.param_idx >= 0 && node.param_idx.to_u64() < e.params.len() {
+                    e.params[node.param_idx.to_u64()].display_label()
+                } else { "" }
+                draw_toggle_node(mut fb, node, r, xf.scale_total, is_on, lbl, is_hov, is_foc)
+            }
+        },
+        .XYPad => {
+            let nx = if node.param_x_idx >= 0 && node.param_x_idx.to_u64() < e.params.len() {
+                let u = node.param_x_idx.to_u64()
+                param_to_norm(e.params[u], e.param_values[u])
+            } else { 0.5 }
+            let ny = if node.param_y_idx >= 0 && node.param_y_idx.to_u64() < e.params.len() {
+                let u = node.param_y_idx.to_u64()
+                param_to_norm(e.params[u], e.param_values[u])
+            } else { 0.5 }
+            draw_xypad_node(mut fb, r, xf.scale_total, nx, ny, is_hov, is_foc)
+        },
+        .Shader => {
+            if !node.fill.is_transparent() {
+                fb.fill_rect_i(r.to_enclosing_i(), node.fill)
+            }
+            if node.shader_index >= 0 && node.shader_index.to_u64() < e.shader_frames.len() {
+                let sf = e.shader_frames[node.shader_index.to_u64()]
+                if sf.width > 0u64 && sf.height > 0u64 {
+                    fb.composite_shader_frame(sf.pixels, sf.width, sf.height, sf.is_bgra, r)
+                }
+            }
+        },
+        .Button => {
+            let lbl = e.effective_text_override(node) ?? node.label.clone()
+            let has_col_ov = !node.id.is_empty() && (match e.overrides.lookup(node.id) {
+                .Some(ov) => ov.has_color,
+                .None => false,
+            })
+            let fg_ov = e.effective_color(node)
+            let is_pressed = !disabled && e.pressed_button == node_idx.to_i64()
+            let is_active = e.effective_active(node)
+            draw_button_node(mut fb, node, r, xf.scale_total, lbl, fg_ov, ButtonVisualState {
+                has_fg_override: has_col_ov,
+                hovered: is_hov,
+                pressed: is_pressed,
+                active: is_active,
+                focused: is_foc,
+            })
+        },
+        .Canvas => {
+            let ctx = e.build_ui_context(0.0, node.width, node.height)
+            let painter = mud.CanvasPainter.new(node.width, node.height)
+            ctrl.draw_canvas(ctx, node.id, mut painter)
+            replay_canvas_painter(mut fb, painter, r)
+        },
+    }
+}
+
 /// Render a full frame into `fb` (reusing static background layer cache & cached chrome bar!).
 pub fn UiEngine.render_into(mut e: UiEngine, mut fb: Framebuffer) -> RectI {
+    let noop = mud.NoopController {}
+    e.render_into_with(mut fb, noop)
+}
+
+/// Render a full frame into `fb` with an active pure-Blood `UiController`.
+pub fn UiEngine.render_into_with<C: mud.UiController>(mut e: UiEngine, mut fb: Framebuffer, ctrl: C) -> RectI {
     let pw = fb.width
     let ph = fb.height
     if pw == 0u64 || ph == 0u64 { return RectI { x: 0, y: 0, w: 0, h: 0 } }
@@ -1401,87 +1840,31 @@ pub fn UiEngine.render_into(mut e: UiEngine, mut fb: Framebuffer) -> RectI {
                 run_cursor += 1u64
                 continue
             }
-            // Fallback if run was clipped empty
             i += 1u64
             continue
         }
 
-        let r = scene_rect_to_px(node, xf)
-        let is_hov = e.hovered_node == i.to_i64()
-        let is_foc = e.focused_node == i.to_i64()
-        let is_act = e.drag.active && e.drag.node_idx == i.to_i64()
+        if !e.effective_visible(node) {
+            i += 1u64
+            continue
+        }
+        let eff_op = e.effective_opacity(node)
+        if eff_op <= 0.004 {
+            i += 1u64
+            continue
+        }
 
-        match node.kind {
-            .Value => {
-                if node.param_idx >= 0 && node.param_idx.to_u64() < e.params.len() {
-                    let u = node.param_idx.to_u64()
-                    let txt = format_param_value(e.params[u], e.param_values[u], node.decimals, node.suffix, node.has_suffix)
-                    fb.draw_text_aligned(txt, r, node.font_size * xf.scale_total, node.color, node.align, node.bold, false)
-                }
-            },
-            .Readout => {
-                let txt = format_readout_text(node, e.analysis)
-                fb.draw_text_aligned(txt, r, node.font_size * xf.scale_total, node.color, node.align, node.bold, false)
-            },
-            .Spectrum => {
-                draw_spectrum_node(mut fb, node, r, xf.scale_total, e.analysis)
-            },
-            .Knob => {
-                let norm = if node.param_idx >= 0 && node.param_idx.to_u64() < e.params.len() {
-                    let u = node.param_idx.to_u64()
-                    param_to_norm(e.params[u], e.param_values[u])
-                } else { 0.0 }
-                draw_knob_node(mut fb, r, xf.scale_total, norm, is_hov, is_act, is_foc)
-            },
-            .Slider => {
-                let norm = if node.param_idx >= 0 && node.param_idx.to_u64() < e.params.len() {
-                    let u = node.param_idx.to_u64()
-                    param_to_norm(e.params[u], e.param_values[u])
-                } else { 0.0 }
-                draw_slider_node(mut fb, node, r, xf.scale_total, norm, is_hov, is_act, is_foc)
-            },
-            .Select => {
-                let lbl = if node.param_idx >= 0 && node.param_idx.to_u64() < e.params.len() {
-                    let u = node.param_idx.to_u64()
-                    format_param_value(e.params[u], e.param_values[u], 0u64, "", true)
-                } else { "" }
-                draw_select_node(mut fb, node, r, xf.scale_total, lbl, is_hov, is_foc)
-            },
-            .Toggle => {
-                let is_on = if node.param_idx >= 0 && node.param_idx.to_u64() < e.params.len() {
-                    let u = node.param_idx.to_u64()
-                    param_to_norm(e.params[u], e.param_values[u]) >= 0.5
-                } else { false }
-                let lbl = if !node.label.is_empty() {
-                    node.label.clone()
-                } else if node.param_idx >= 0 && node.param_idx.to_u64() < e.params.len() {
-                    e.params[node.param_idx.to_u64()].display_label()
-                } else { "" }
-                draw_toggle_node(mut fb, node, r, xf.scale_total, is_on, lbl, is_hov, is_foc)
-            },
-            .XYPad => {
-                let nx = if node.param_x_idx >= 0 && node.param_x_idx.to_u64() < e.params.len() {
-                    let u = node.param_x_idx.to_u64()
-                    param_to_norm(e.params[u], e.param_values[u])
-                } else { 0.5 }
-                let ny = if node.param_y_idx >= 0 && node.param_y_idx.to_u64() < e.params.len() {
-                    let u = node.param_y_idx.to_u64()
-                    param_to_norm(e.params[u], e.param_values[u])
-                } else { 0.5 }
-                draw_xypad_node(mut fb, r, xf.scale_total, nx, ny, is_hov, is_foc)
-            },
-            .Shader => {
-                if !node.fill.is_transparent() {
-                    fb.fill_rect_i(r.to_enclosing_i(), node.fill)
-                }
-                if node.shader_index >= 0 && node.shader_index.to_u64() < e.shader_frames.len() {
-                    let sf = e.shader_frames[node.shader_index.to_u64()]
-                    if sf.width > 0u64 && sf.height > 0u64 {
-                        fb.composite_shader_frame(sf.pixels, sf.width, sf.height, sf.is_bgra, r)
-                    }
-                }
-            },
-            _ => (),
+        if eff_op >= 0.999 {
+            draw_dynamic_node_into(e, ctrl, mut fb, i, node, xf, 0.0, 0.0)
+        } else {
+            let r = scene_rect_to_px(node, xf)
+            let pad = std.f64.ceil((node.stroke_width + 8.0) * xf.scale_total)
+            let box_i = RectF { x: r.x - pad, y: r.y - pad, w: r.w + pad * 2.0, h: r.h + pad * 2.0 }.to_enclosing_i().intersect(fb.clip)
+            if !box_i.is_empty() {
+                let tmp = Framebuffer.new(box_i.w.to_u64(), box_i.h.to_u64())
+                draw_dynamic_node_into(e, ctrl, mut tmp, i, node, xf, box_i.x.to_f64(), box_i.y.to_f64())
+                fb.blit_layer_alpha(tmp, box_i.x, box_i.y, eff_op)
+            }
         }
         i += 1u64
     }
@@ -1502,14 +1885,24 @@ pub fn UiEngine.render_into(mut e: UiEngine, mut fb: Framebuffer) -> RectI {
 
 /// Allocate a physical-sized framebuffer, render the current UI state into it, and return it.
 pub fn UiEngine.render_frame(mut e: UiEngine) -> Framebuffer {
+    let noop = mud.NoopController {}
+    e.render_frame_with(noop)
+}
+
+pub fn UiEngine.render_frame_with<C: mud.UiController>(mut e: UiEngine, ctrl: C) -> Framebuffer {
     let (pw, ph) = e.phys_size()
     let fb = Framebuffer.new(pw, ph)
-    let _ = e.render_into(mut fb)
+    let _ = e.render_into_with(mut fb, ctrl)
     move fb
 }
 
 /// Render current UI state straight into a PNG byte buffer (RGBA8).
 pub fn UiEngine.render_png(mut e: UiEngine) -> Vec<u8> {
     let fb = e.render_frame()
+    mud_core.encode_png_rgba(fb.width.to_u32(), fb.height.to_u32(), fb.pixels)
+}
+
+pub fn UiEngine.render_png_with<C: mud.UiController>(mut e: UiEngine, ctrl: C) -> Vec<u8> {
+    let fb = e.render_frame_with(ctrl)
     mud_core.encode_png_rgba(fb.width.to_u32(), fb.height.to_u32(), fb.pixels)
 }

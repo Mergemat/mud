@@ -1,0 +1,549 @@
+namespace mud
+
+// First-class optional pure-Blood Plugin UI Controller API.
+// Plugins that only need static declarative `mud.View` controls do NOT need to implement `UiController`.
+// Expressive plugins implement `impl mud.UiController for MyUi` to drive:
+// - 60fps `on_frame` custom shader uniforms (`u.custom[0..63]`), dynamic readouts, and group dimming/visibility
+// - Interactive `Button` clicks (`on_click`) and `Canvas` pointer events (`on_pointer`)
+// - Crisp anti-aliased custom vector/text rendering (`draw_canvas`)
+
+pub const MAX_CUSTOM_UNIFORMS: u64 = 64u64
+pub const MAX_UI_TELEMETRY: u64 = 32u64
+
+@derive(Copy, Eq)
+pub struct UiColor {
+    pub r: u8 = 255u8
+    pub g: u8 = 255u8
+    pub b: u8 = 255u8
+    pub a: u8 = 255u8
+}
+
+pub fn rgb(r: u8, g: u8, b: u8) -> UiColor {
+    UiColor { r, g, b, a: 255u8 }
+}
+
+pub fn rgba(r: u8, g: u8, b: u8, a: u8) -> UiColor {
+    UiColor { r, g, b, a }
+}
+
+pub fn UiColor.with_alpha(c: UiColor, a: u8) -> UiColor {
+    UiColor { r: c.r, g: c.g, b: c.b, a }
+}
+
+fn hex_nibble(ch: u8) -> i64 {
+    if ch >= '0' && ch <= '9' { (ch - '0').to_i64() }
+    else if ch >= 'a' && ch <= 'f' { (ch - 'a').to_i64() + 10i64 }
+    else if ch >= 'A' && ch <= 'F' { (ch - 'A').to_i64() + 10i64 }
+    else { -1i64 }
+}
+
+fn hex_byte(hi: u8, lo: u8) -> Option<u8> {
+    let a = hex_nibble(hi)
+    let b = hex_nibble(lo)
+    if a < 0 || b < 0 { .None } else { .Some((a * 16i64 + b).to_u8()) }
+}
+
+/// Parse CSS hex string (`#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA`) into `UiColor`.
+pub fn hex(text: str) -> UiColor {
+    let trimmed = text.trim()
+    let b: [u8] = trimmed
+    if b.len() < 4 || b[0] != '#' { return UiColor { r: 255u8, g: 255u8, b: 255u8, a: 255u8 } }
+    let n = b.len() - 1u64
+    if n == 3u64 {
+        let r = hex_nibble(b[1])
+        let g = hex_nibble(b[2])
+        let bl = hex_nibble(b[3])
+        if r >= 0 && g >= 0 && bl >= 0 {
+            return UiColor { r: (r * 17).to_u8(), g: (g * 17).to_u8(), b: (bl * 17).to_u8(), a: 255u8 }
+        }
+    } else if n == 4u64 {
+        let r = hex_nibble(b[1])
+        let g = hex_nibble(b[2])
+        let bl = hex_nibble(b[3])
+        let a = hex_nibble(b[4])
+        if r >= 0 && g >= 0 && bl >= 0 && a >= 0 {
+            return UiColor { r: (r * 17).to_u8(), g: (g * 17).to_u8(), b: (bl * 17).to_u8(), a: (a * 17).to_u8() }
+        }
+    } else if n == 6u64 {
+        if hex_byte(b[1], b[2]) is .Some(r) && hex_byte(b[3], b[4]) is .Some(g) && hex_byte(b[5], b[6]) is .Some(bl) {
+            return UiColor { r, g, b: bl, a: 255u8 }
+        }
+    } else if n == 8u64 {
+        if hex_byte(b[1], b[2]) is .Some(r) && hex_byte(b[3], b[4]) is .Some(g)
+            && hex_byte(b[5], b[6]) is .Some(bl) && hex_byte(b[7], b[8]) is .Some(a)
+        {
+            return UiColor { r, g, b: bl, a }
+        }
+    }
+    UiColor { r: 255u8, g: 255u8, b: 255u8, a: 255u8 }
+}
+
+// --- Pointer Events for Canvas Nodes ---
+
+@derive(Copy, Eq)
+pub enum PointerKind {
+    Down,
+    Drag,
+    Up,
+    Hover,
+    Leave,
+    Wheel,
+}
+
+@derive(Copy)
+pub struct PointerEvent {
+    pub kind: PointerKind = .Hover
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub dx: f64 = 0.0
+    pub dy: f64 = 0.0
+    pub wheel_dx: f64 = 0.0
+    pub wheel_dy: f64 = 0.0
+    pub button: i32 = 0i32
+    pub clicks: i32 = 1i32
+    pub shift: bool = false
+    pub ctrl: bool = false
+    pub alt: bool = false
+    pub meta: bool = false
+}
+
+// --- Anti-Aliased Canvas Painter Command Stream ---
+
+@derive(Copy, Eq)
+pub enum DrawCmdKind {
+    FillRect,
+    StrokeRect,
+    FillRoundedRect,
+    StrokeRoundedRect,
+    FillEllipse,
+    StrokeEllipse,
+    Line,
+    Arc,
+    FillPath,
+    StrokePath,
+    FillPolyline,
+    StrokePolyline,
+    Text,
+    PushClip,
+    PopClip,
+}
+
+pub struct DrawCmd {
+    pub kind: DrawCmdKind
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub w: f64 = 0.0
+    pub h: f64 = 0.0
+    pub r: f64 = 0.0
+    pub a0: f64 = 0.0
+    pub a1: f64 = 0.0
+    pub stroke_width: f64 = 1.0
+    pub color: UiColor = UiColor {}
+    pub color2: UiColor = UiColor {}
+    pub text: str = ""
+    pub align: str = "left"
+    pub bold: bool = false
+    pub closed: bool = false
+    pub pts: Vec<(f64, f64)> = []
+}
+
+/// Ergonomic canvas drawing surface in canvas-local design coordinates `[0..width] x [0..height]`.
+/// Commands are executed directly by `pkg/mud_ui` using SDF anti-aliased shapes, SVG path rasterizer,
+/// and Inter typography with automatic HiDPI scaling & opacity compositing.
+pub struct CanvasPainter {
+    pub width: f64 = 0.0
+    pub height: f64 = 0.0
+    pub cmds: Vec<DrawCmd> = []
+}
+
+pub fn CanvasPainter.new(width: f64, height: f64) -> CanvasPainter {
+    CanvasPainter { width, height, cmds: [] }
+}
+
+pub fn CanvasPainter.fill_rect(mut p: CanvasPainter, x: f64, y: f64, w: f64, h: f64, color: UiColor) {
+    p.cmds.push(DrawCmd { kind: .FillRect, x, y, w, h, color, color2: color })
+}
+
+pub fn CanvasPainter.stroke_rect(mut p: CanvasPainter, x: f64, y: f64, w: f64, h: f64, stroke_width: f64, color: UiColor) {
+    p.cmds.push(DrawCmd { kind: .StrokeRect, x, y, w, h, stroke_width, color })
+}
+
+pub fn CanvasPainter.fill_rounded_rect(mut p: CanvasPainter, x: f64, y: f64, w: f64, h: f64, radius: f64, color: UiColor) {
+    p.cmds.push(DrawCmd { kind: .FillRoundedRect, x, y, w, h, r: radius, color, color2: color })
+}
+
+pub fn CanvasPainter.fill_rounded_rect_grad(
+    mut p: CanvasPainter,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    radius: f64,
+    top_color: UiColor,
+    bot_color: UiColor,
+) {
+    p.cmds.push(DrawCmd { kind: .FillRoundedRect, x, y, w, h, r: radius, color: top_color, color2: bot_color })
+}
+
+pub fn CanvasPainter.stroke_rounded_rect(
+    mut p: CanvasPainter,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    radius: f64,
+    stroke_width: f64,
+    color: UiColor,
+) {
+    p.cmds.push(DrawCmd { kind: .StrokeRoundedRect, x, y, w, h, r: radius, stroke_width, color })
+}
+
+pub fn CanvasPainter.fill_circle(mut p: CanvasPainter, cx: f64, cy: f64, radius: f64, color: UiColor) {
+    p.cmds.push(DrawCmd {
+        kind: .FillEllipse,
+        x: cx - radius,
+        y: cy - radius,
+        w: radius * 2.0,
+        h: radius * 2.0,
+        color,
+        color2: color,
+    })
+}
+
+pub fn CanvasPainter.stroke_circle(mut p: CanvasPainter, cx: f64, cy: f64, radius: f64, stroke_width: f64, color: UiColor) {
+    p.cmds.push(DrawCmd {
+        kind: .StrokeEllipse,
+        x: cx - radius,
+        y: cy - radius,
+        w: radius * 2.0,
+        h: radius * 2.0,
+        stroke_width,
+        color,
+    })
+}
+
+pub fn CanvasPainter.fill_ellipse(mut p: CanvasPainter, x: f64, y: f64, w: f64, h: f64, color: UiColor) {
+    p.cmds.push(DrawCmd { kind: .FillEllipse, x, y, w, h, color, color2: color })
+}
+
+pub fn CanvasPainter.stroke_ellipse(mut p: CanvasPainter, x: f64, y: f64, w: f64, h: f64, stroke_width: f64, color: UiColor) {
+    p.cmds.push(DrawCmd { kind: .StrokeEllipse, x, y, w, h, stroke_width, color })
+}
+
+pub fn CanvasPainter.draw_line(mut p: CanvasPainter, x0: f64, y0: f64, x1: f64, y1: f64, width: f64, color: UiColor) {
+    p.cmds.push(DrawCmd { kind: .Line, x: x0, y: y0, w: x1, h: y1, stroke_width: width, color })
+}
+
+pub fn CanvasPainter.draw_arc(
+    mut p: CanvasPainter,
+    cx: f64,
+    cy: f64,
+    radius: f64,
+    start_rad: f64,
+    end_rad: f64,
+    width: f64,
+    color: UiColor,
+) {
+    p.cmds.push(DrawCmd { kind: .Arc, x: cx, y: cy, r: radius, a0: start_rad, a1: end_rad, stroke_width: width, color })
+}
+
+pub fn CanvasPainter.fill_path(mut p: CanvasPainter, d: str, x: f64, y: f64, color: UiColor) {
+    p.cmds.push(DrawCmd { kind: .FillPath, x, y, color, color2: color, text: d.clone() })
+}
+
+pub fn CanvasPainter.stroke_path(mut p: CanvasPainter, d: str, x: f64, y: f64, stroke_width: f64, color: UiColor) {
+    p.cmds.push(DrawCmd { kind: .StrokePath, x, y, stroke_width, color, text: d.clone() })
+}
+
+pub fn CanvasPainter.fill_polyline(mut p: CanvasPainter, pts: [(f64, f64)], color: UiColor) {
+    p.cmds.push(DrawCmd { kind: .FillPolyline, color, color2: color, closed: true, pts: pts.to_vec() })
+}
+
+pub fn CanvasPainter.stroke_polyline(
+    mut p: CanvasPainter,
+    pts: [(f64, f64)],
+    closed: bool,
+    stroke_width: f64,
+    color: UiColor,
+) {
+    p.cmds.push(DrawCmd { kind: .StrokePolyline, stroke_width, color, closed, pts: pts.to_vec() })
+}
+
+pub fn CanvasPainter.draw_text(
+    mut p: CanvasPainter,
+    text: str,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    size: f64,
+    color: UiColor,
+    align: str = "left",
+    bold: bool = false,
+) {
+    p.cmds.push(DrawCmd {
+        kind: .Text,
+        x,
+        y,
+        w,
+        h,
+        r: size,
+        color,
+        text: text.clone(),
+        align: align.clone(),
+        bold,
+    })
+}
+
+pub fn CanvasPainter.push_clip(mut p: CanvasPainter, x: f64, y: f64, w: f64, h: f64) {
+    p.cmds.push(DrawCmd { kind: .PushClip, x, y, w, h })
+}
+
+pub fn CanvasPainter.pop_clip(mut p: CanvasPainter) {
+    p.cmds.push(DrawCmd { kind: .PopClip })
+}
+
+// --- UI Context Passed to `UiController` Callbacks ---
+
+@derive(Copy, Eq)
+pub enum UiOpKind {
+    ParamBegin,
+    ParamSet,
+    ParamEnd,
+    ParamSetAtomic,
+    SetText,
+    ClearText,
+    SetColor,
+    SetVisible,
+    SetOpacity,
+    SetDisabled,
+    SetActive,
+}
+
+pub struct UiOp {
+    pub kind: UiOpKind
+    pub target_id: str = ""
+    pub param_idx: u64 = 0u64
+    pub fval: f64 = 0.0
+    pub bval: bool = false
+    pub text: str = ""
+    pub color: UiColor = UiColor {}
+}
+
+pub struct UiContext {
+    pub dt: f64 = 0.016666666666666666
+    pub time: f64 = 0.0
+    pub frame: u64 = 0u64
+    pub pointer_x: f64 = 0.0
+    pub pointer_y: f64 = 0.0
+    pub pointer_down: bool = false
+    pub canvas_width: f64 = 0.0
+    pub canvas_height: f64 = 0.0
+    pub analysis_live: bool = false
+    pub sample_rate: f64 = 48000.0
+
+    pub param_ids: Vec<str> = []
+    pub param_vals: Vec<f64> = []
+    pub param_norms: Vec<f64> = []
+    pub param_mins: Vec<f64> = []
+    pub param_maxs: Vec<f64> = []
+    pub telemetry_vals: [f32; 32] = [0.0f32; 32]
+    pub telemetry_len: u64 = 0u64
+    pub custom_uniforms: [f32; 64] = [0.0f32; 64]
+    pub uniforms_dirty: bool = false
+    pub visible_map: Map<str, bool> = Map.new()
+    pub active_map: Map<str, bool> = Map.new()
+    pub active_gestures: Vec<u64> = []
+    pub ops: Vec<UiOp> = []
+    pub repaint_requested: bool = false
+}
+
+pub fn UiContext.find_param(ctx: UiContext, id: str) -> i64 {
+    for i in 0..ctx.param_ids.len() {
+        if ctx.param_ids[i] == id { return i.to_i64() }
+    }
+    -1i64
+}
+
+pub fn UiContext.param_count(ctx: UiContext) -> u64 {
+    ctx.param_vals.len()
+}
+
+pub fn UiContext.param_at(ctx: UiContext, idx: u64) -> f64 {
+    if idx < ctx.param_vals.len() { ctx.param_vals[idx] } else { 0.0 }
+}
+
+pub fn UiContext.param(ctx: UiContext, id: str) -> f64 {
+    let idx = ctx.find_param(id)
+    if idx >= 0 { ctx.param_vals[idx.to_u64()] } else { 0.0 }
+}
+
+pub fn UiContext.param_norm_at(ctx: UiContext, idx: u64) -> f64 {
+    if idx < ctx.param_norms.len() { ctx.param_norms[idx] } else { 0.0 }
+}
+
+pub fn UiContext.param_norm(ctx: UiContext, id: str) -> f64 {
+    let idx = ctx.find_param(id)
+    if idx >= 0 { ctx.param_norms[idx.to_u64()] } else { 0.0 }
+}
+
+pub fn UiContext.param_bool(ctx: UiContext, id: str) -> bool {
+    ctx.param(id) >= 0.5
+}
+
+pub fn UiContext.param_int(ctx: UiContext, id: str) -> i64 {
+    std.f64.round(ctx.param(id)).to_i64()
+}
+
+fn is_gesture_active(ctx: UiContext, idx: u64) -> bool {
+    for g in ctx.active_gestures {
+        if g == idx { return true }
+    }
+    false
+}
+
+pub fn UiContext.begin_param_at(mut ctx: UiContext, idx: u64) {
+    if idx >= ctx.param_vals.len() { return }
+    if !is_gesture_active(ctx, idx) {
+        ctx.active_gestures.push(idx)
+        ctx.ops.push(UiOp { kind: .ParamBegin, param_idx: idx })
+    }
+}
+
+pub fn UiContext.begin_param(mut ctx: UiContext, id: str) {
+    let idx = ctx.find_param(id)
+    if idx >= 0 { ctx.begin_param_at(idx.to_u64()) }
+}
+
+pub fn UiContext.set_param_at(mut ctx: UiContext, idx: u64, value: f64) {
+    if idx >= ctx.param_vals.len() || !std.f64.is_finite(value) { return }
+    let lo = ctx.param_mins[idx]
+    let hi = ctx.param_maxs[idx]
+    let clamped = if hi > lo { std.f64.clamp(value, lo, hi) } else { value }
+    ctx.param_vals[idx] = clamped
+    if hi > lo { ctx.param_norms[idx] = std.f64.clamp((clamped - lo) / (hi - lo), 0.0, 1.0) }
+    if is_gesture_active(ctx, idx) {
+        ctx.ops.push(UiOp { kind: .ParamSet, param_idx: idx, fval: clamped })
+    } else {
+        ctx.ops.push(UiOp { kind: .ParamSetAtomic, param_idx: idx, fval: clamped })
+    }
+}
+
+pub fn UiContext.set_param(mut ctx: UiContext, id: str, value: f64) {
+    let idx = ctx.find_param(id)
+    if idx >= 0 { ctx.set_param_at(idx.to_u64(), value) }
+}
+
+pub fn UiContext.end_param_at(mut ctx: UiContext, idx: u64) {
+    if idx >= ctx.param_vals.len() { return }
+    let next: Vec<u64> = []
+    let found = false
+    for g in ctx.active_gestures {
+        if g == idx { found = true } else { next.push(g) }
+    }
+    if found {
+        ctx.active_gestures = move next
+        ctx.ops.push(UiOp { kind: .ParamEnd, param_idx: idx })
+    }
+}
+
+pub fn UiContext.end_param(mut ctx: UiContext, id: str) {
+    let idx = ctx.find_param(id)
+    if idx >= 0 { ctx.end_param_at(idx.to_u64()) }
+}
+
+pub fn UiContext.telemetry(ctx: UiContext, slot: u64) -> f32 {
+    if slot < MAX_UI_TELEMETRY { ctx.telemetry_vals[slot] } else { 0.0f32 }
+}
+
+pub fn UiContext.telemetry_f64(ctx: UiContext, slot: u64) -> f64 {
+    ctx.telemetry(slot).to_f64()
+}
+
+pub fn UiContext.telemetry_count(ctx: UiContext) -> u64 {
+    ctx.telemetry_len
+}
+
+pub fn UiContext.uniform(ctx: UiContext, slot: u64) -> f32 {
+    if slot < MAX_CUSTOM_UNIFORMS { ctx.custom_uniforms[slot] } else { 0.0f32 }
+}
+
+pub fn UiContext.set_uniform(mut ctx: UiContext, slot: u64, value: f32) {
+    if slot < MAX_CUSTOM_UNIFORMS && std.f32.is_finite(value) {
+        if std.f32.to_bits(ctx.custom_uniforms[slot]) != std.f32.to_bits(value) {
+            ctx.custom_uniforms[slot] = value
+            ctx.uniforms_dirty = true
+        }
+    }
+}
+
+pub fn UiContext.set_uniform_f64(mut ctx: UiContext, slot: u64, value: f64) {
+    if std.f64.is_finite(value) {
+        ctx.set_uniform(slot, value.to_f32())
+    }
+}
+
+pub fn UiContext.set_text(mut ctx: UiContext, id: str, text: str) {
+    ctx.ops.push(UiOp { kind: .SetText, target_id: id.clone(), text: text.clone() })
+}
+
+pub fn UiContext.clear_text(mut ctx: UiContext, id: str) {
+    ctx.ops.push(UiOp { kind: .ClearText, target_id: id.clone() })
+}
+
+pub fn UiContext.set_color(mut ctx: UiContext, id: str, color: UiColor) {
+    ctx.ops.push(UiOp { kind: .SetColor, target_id: id.clone(), color })
+}
+
+pub fn UiContext.set_visible(mut ctx: UiContext, id: str, visible: bool) {
+    ctx.visible_map.insert(id.clone(), visible)
+    ctx.ops.push(UiOp { kind: .SetVisible, target_id: id.clone(), bval: visible })
+}
+
+pub fn UiContext.is_visible(ctx: UiContext, id: str) -> bool {
+    ctx.visible_map.lookup(id) ?? true
+}
+
+pub fn UiContext.set_opacity(mut ctx: UiContext, id: str, opacity: f64) {
+    ctx.ops.push(UiOp { kind: .SetOpacity, target_id: id.clone(), fval: std.f64.clamp(opacity, 0.0, 1.0) })
+}
+
+pub fn UiContext.set_disabled(mut ctx: UiContext, id: str, disabled: bool) {
+    ctx.ops.push(UiOp { kind: .SetDisabled, target_id: id.clone(), bval: disabled })
+}
+
+pub fn UiContext.set_active(mut ctx: UiContext, id: str, active: bool) {
+    ctx.active_map.insert(id.clone(), active)
+    ctx.ops.push(UiOp { kind: .SetActive, target_id: id.clone(), bval: active })
+}
+
+pub fn UiContext.is_active(ctx: UiContext, id: str) -> bool {
+    ctx.active_map.lookup(id) ?? false
+}
+
+pub fn UiContext.request_repaint(mut ctx: UiContext) {
+    ctx.repaint_requested = true
+}
+
+/// Optional pure-Blood UI controller trait.
+/// Implement `impl mud.UiController for MyUi` alongside `pub fn view()` to add custom interactive
+/// canvases, button handlers, popovers, 60fps shader uniforms, and live telemetry readouts.
+pub trait UiController {
+    fn new() -> Self
+    fn on_frame(mut ui: Self, mut ctx: UiContext)
+    fn on_click(mut ui: Self, mut ctx: UiContext, button_id: str)
+    fn on_pointer(mut ui: Self, mut ctx: UiContext, canvas_id: str, ev: PointerEvent)
+    fn draw_canvas(ui: Self, ctx: UiContext, canvas_id: str, mut painter: CanvasPainter)
+}
+
+/// Default zero-overhead controller used automatically for plugins without a custom `UiController`.
+@derive(Copy)
+pub struct NoopController {}
+
+impl UiController for NoopController {
+    fn new() -> NoopController { NoopController {} }
+    fn on_frame(mut _ui: NoopController, mut _ctx: UiContext) {}
+    fn on_click(mut _ui: NoopController, mut _ctx: UiContext, _button_id: str) {}
+    fn on_pointer(mut _ui: NoopController, mut _ctx: UiContext, _canvas_id: str, _ev: PointerEvent) {}
+    fn draw_canvas(_ui: NoopController, _ctx: UiContext, _canvas_id: str, mut _painter: CanvasPainter) {}
+}

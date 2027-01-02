@@ -3,6 +3,64 @@ namespace mud
 // Declarative Native UI Builder for MUD.
 // Emits a typed ViewSpec serialized as JSON; `mud_view` compiles any WGSL shaders
 // via `mud-naga` and merges auto-generated controls for unbound parameters into `editor.json`.
+// Presets remain strictly automatic host chrome (no preset widgets belong in `mud.View`).
+
+/// Map physical parameter value in `[lo, hi]` to normalized UI position in `[0, 1]`.
+/// Supported curves:
+/// - `""` or `"linear"`: linear interpolation
+/// - `"log"`: shifted-logarithmic curve `ln(1 + (v - lo) / knee) / ln(1 + (hi - lo) / knee)` when `knee > 0`
+///   or `lo <= 0` (default knee = 2% of span); pure `log2(v / lo) / log2(hi / lo)` when `knee <= 0 && lo > 0`
+/// - `"power"`: power skew `((v - lo) / (hi - lo))^skew` (e.g. `skew = 0.5` expands the low end)
+pub fn taper_to_norm(phys: f64, lo: f64, hi: f64, taper: str, skew: f64, knee: f64, reversed: bool) -> f64 {
+    if hi <= lo { return 0.0 }
+    let v = std.f64.clamp(phys, lo, hi)
+    let span = hi - lo
+    let t = if taper == "log" {
+        if knee > 0.0 {
+            let denom = std.f64.ln(1.0 + span / knee)
+            if denom > 1.0e-12 { std.f64.ln(1.0 + (v - lo) / knee) / denom } else { (v - lo) / span }
+        } else if lo > 0.0 {
+            std.f64.log2(v / lo) / std.f64.log2(hi / lo)
+        } else {
+            let k = span * 0.02
+            std.f64.ln(1.0 + (v - lo) / k) / std.f64.ln(1.0 + span / k)
+        }
+    } else if taper == "power" || (taper.is_empty() && skew > 0.0 && std.f64.abs(skew - 1.0) > 1.0e-6) {
+        let lin = std.f64.clamp((v - lo) / span, 0.0, 1.0)
+        let s = if skew > 1.0e-4 { skew } else { 1.0 }
+        std.f64.pow(lin, s)
+    } else {
+        (v - lo) / span
+    }
+    let clamped = std.f64.clamp(t, 0.0, 1.0)
+    if reversed { 1.0 - clamped } else { clamped }
+}
+
+/// Inverse of `taper_to_norm`: map normalized UI position in `[0, 1]` back to physical `[lo, hi]`.
+pub fn taper_from_norm(norm: f64, lo: f64, hi: f64, taper: str, skew: f64, knee: f64, reversed: bool) -> f64 {
+    if hi <= lo { return lo }
+    let raw = std.f64.clamp(norm, 0.0, 1.0)
+    let t = if reversed { 1.0 - raw } else { raw }
+    let span = hi - lo
+    let v = if taper == "log" {
+        if knee > 0.0 {
+            let log_span = std.f64.ln(1.0 + span / knee)
+            lo + knee * (std.f64.exp(t * log_span) - 1.0)
+        } else if lo > 0.0 {
+            lo * std.f64.pow(hi / lo, t)
+        } else {
+            let k = span * 0.02
+            let log_span = std.f64.ln(1.0 + span / k)
+            lo + k * (std.f64.exp(t * log_span) - 1.0)
+        }
+    } else if taper == "power" || (taper.is_empty() && skew > 0.0 && std.f64.abs(skew - 1.0) > 1.0e-6) {
+        let s = if skew > 1.0e-4 { skew } else { 1.0 }
+        lo + span * std.f64.pow(t, 1.0 / s)
+    } else {
+        lo + t * span
+    }
+    std.f64.clamp(v, lo, hi)
+}
 
 @derive(std.Json)
 pub struct ShaderInput {
@@ -41,6 +99,15 @@ pub struct ViewItem {
 }
 
 @derive(std.Json)
+pub struct ViewGroup {
+    pub id: str = ""
+    pub z_index: i32 = 0i32
+    pub visible: bool = true
+    pub opacity: f64 = 1.0
+    pub disabled: bool = false
+}
+
+@derive(std.Json)
 pub struct View {
     pub width: u64
     pub height: u64
@@ -48,10 +115,20 @@ pub struct View {
     pub bottom: u64 = 0u64
     pub bound: Vec<str> = []
     pub items: Vec<ViewItem> = []
+    pub groups: Vec<ViewGroup> = []
 }
 
 pub struct ViewOpts {
     pub background: str = "#0c141f"
+}
+
+pub struct NodeOpts {
+    pub id: str = ""
+    pub visible: bool = true
+    pub opacity: f64 = 1.0
+    pub disabled: bool = false
+    pub transparent: bool = false
+    pub z_index: i32 = 0i32
 }
 
 pub struct BoxOpts {
@@ -59,6 +136,11 @@ pub struct BoxOpts {
     pub stroke: str = ""
     pub stroke_width: f64 = 1.0
     pub radius: f64 = 0.0
+    pub id: str = ""
+    pub visible: bool = true
+    pub opacity: f64 = 1.0
+    pub disabled: bool = false
+    pub z_index: i32 = 0i32
 }
 
 pub struct TextOpts {
@@ -66,6 +148,11 @@ pub struct TextOpts {
     pub size: f64 = 14.0
     pub align: str = "left"
     pub weight: str = "regular"
+    pub id: str = ""
+    pub visible: bool = true
+    pub opacity: f64 = 1.0
+    pub disabled: bool = false
+    pub z_index: i32 = 0i32
 }
 
 pub struct ValueOpts {
@@ -73,6 +160,11 @@ pub struct ValueOpts {
     pub size: f64 = 13.0
     pub decimals: u64 = 2u64
     pub align: str = "left"
+    pub id: str = ""
+    pub visible: bool = true
+    pub opacity: f64 = 1.0
+    pub disabled: bool = false
+    pub z_index: i32 = 0i32
 }
 
 pub struct ReadoutOpts {
@@ -83,6 +175,11 @@ pub struct ReadoutOpts {
     pub color: str = "#80d9ee"
     pub size: f64 = 13.0
     pub decimals: u64 = 1u64
+    pub id: str = ""
+    pub visible: bool = true
+    pub opacity: f64 = 1.0
+    pub disabled: bool = false
+    pub z_index: i32 = 0i32
 }
 
 pub struct SpectrumOpts {
@@ -90,11 +187,95 @@ pub struct SpectrumOpts {
     pub fill: str = "#58a6ff22"
     pub stroke_width: f64 = 1.5
     pub source: str = "output"
+    pub id: str = ""
+    pub visible: bool = true
+    pub opacity: f64 = 1.0
+    pub disabled: bool = false
+    pub z_index: i32 = 0i32
+}
+
+pub struct KnobOpts {
+    pub id: str = ""
+    pub taper: str = ""
+    pub skew: f64 = 1.0
+    pub knee: f64 = 0.0
+    pub reversed: bool = false
+    pub transparent: bool = false
+    pub visible: bool = true
+    pub opacity: f64 = 1.0
+    pub disabled: bool = false
+    pub z_index: i32 = 0i32
+}
+
+pub struct SliderOpts {
+    pub orientation: str = "horizontal"
+    pub id: str = ""
+    pub taper: str = ""
+    pub skew: f64 = 1.0
+    pub knee: f64 = 0.0
+    pub reversed: bool = false
+    pub transparent: bool = false
+    pub visible: bool = true
+    pub opacity: f64 = 1.0
+    pub disabled: bool = false
+    pub z_index: i32 = 0i32
 }
 
 pub struct ControlOpts {
     pub orientation: str = "horizontal"
     pub label: str = ""
+    pub id: str = ""
+    pub transparent: bool = false
+    pub visible: bool = true
+    pub opacity: f64 = 1.0
+    pub disabled: bool = false
+    pub z_index: i32 = 0i32
+}
+
+@derive(Copy)
+pub struct CanvasOpts {
+    pub interactive: bool = true
+    pub visible: bool = true
+    pub opacity: f64 = 1.0
+    pub disabled: bool = false
+    pub z_index: i32 = 0i32
+}
+
+pub struct ButtonOpts {
+    pub label: str = ""
+    pub icon_path: str = ""
+    pub toggle: bool = false
+    pub active: bool = false
+    pub style: str = "default"
+    pub fill: str = ""
+    pub stroke: str = ""
+    pub color: str = ""
+    pub radius: f64 = 6.0
+    pub size: f64 = 12.5
+    pub visible: bool = true
+    pub opacity: f64 = 1.0
+    pub disabled: bool = false
+    pub z_index: i32 = 0i32
+}
+
+@derive(Copy)
+pub struct GroupOpts {
+    pub visible: bool = true
+    pub opacity: f64 = 1.0
+    pub disabled: bool = false
+    pub z_index: i32 = 0i32
+}
+
+pub struct PopoverOpts {
+    pub fill: str = "#1c222e"
+    pub stroke: str = "#38465e"
+    pub stroke_width: f64 = 1.0
+    pub radius: f64 = 8.0
+    pub shadow: bool = true
+    pub visible: bool = false
+    pub dismiss_outside: bool = true
+    pub anchor_button: str = ""
+    pub z_index: i32 = 20i32
 }
 
 pub struct ShaderOpts {
@@ -125,8 +306,125 @@ fn mark_bound(mut v: View, id: str) {
     v.bound.push(id.clone())
 }
 
+struct MetaArgs {
+    id: str
+    visible: bool
+    opacity: f64
+    disabled: bool
+    z_index: i32
+}
+
+struct TaperArgs {
+    taper: str
+    skew: f64
+    knee: f64
+    reversed: bool
+    transparent: bool
+}
+
+fn common_meta_json(v: View, m: MetaArgs) -> str {
+    let out = std.bytes.Bytes.with_capacity(96u64)
+    if !m.id.is_empty() {
+        out.push_str(",\"id\":${jstr(m.id)}")
+    }
+    let grp_id = ""
+    let eff_z = m.z_index
+    let eff_vis = m.visible
+    let eff_op = m.opacity
+    let eff_dis = m.disabled
+    if !v.groups.is_empty() {
+        let g = v.groups[v.groups.len() - 1u64]
+        grp_id = g.id.clone()
+        if g.z_index > eff_z { eff_z = g.z_index }
+        if !g.visible { eff_vis = false }
+        eff_op = eff_op * g.opacity
+        if g.disabled { eff_dis = true }
+    }
+    if !grp_id.is_empty() {
+        out.push_str(",\"group\":${jstr(grp_id)}")
+    }
+    if eff_z != 0i32 {
+        out.push_str(",\"zIndex\":$eff_z")
+    }
+    if !eff_vis {
+        out.push_str(",\"visible\":false")
+    }
+    if eff_op < 0.9999 {
+        out.push_str(",\"opacity\":${std.f64.clamp(eff_op, 0.0, 1.0)}")
+    }
+    if eff_dis {
+        out.push_str(",\"disabled\":true")
+    }
+    std.bytes.Bytes.into_str(move out) ?? ""
+}
+
+fn taper_json(t: TaperArgs) -> str {
+    let out = std.bytes.Bytes.with_capacity(96u64)
+    if !t.taper.is_empty() {
+        out.push_str(",\"taper\":${jstr(t.taper)}")
+    }
+    if std.f64.abs(t.skew - 1.0) > 1.0e-6 {
+        out.push_str(",\"skew\":${t.skew}")
+    }
+    if t.knee > 0.0 {
+        out.push_str(",\"knee\":${t.knee}")
+    }
+    if t.reversed {
+        out.push_str(",\"reversed\":true")
+    }
+    if t.transparent {
+        out.push_str(",\"transparent\":true")
+    }
+    std.bytes.Bytes.into_str(move out) ?? ""
+}
+
 pub fn View.new(width: u64, height: u64, opts: ViewOpts = ViewOpts {}) -> View {
     View { width, height, background: opts.background.clone() }
+}
+
+/// Begin a named logical layer group. Child nodes inherit `group`, `z_index`, `visible`, `opacity`, `disabled`
+/// and can be toggled/dimmed/disabled as one unit via `ctx.set_visible(id, ...)`, `ctx.set_opacity(id, ...)`,
+/// or `ctx.set_disabled(id, ...)`.
+pub fn View.begin_group(mut v: View, id: str, opts: GroupOpts = GroupOpts {}) {
+    v.groups.push(ViewGroup {
+        id: id.clone(),
+        z_index: opts.z_index,
+        visible: opts.visible,
+        opacity: std.f64.clamp(opts.opacity, 0.0, 1.0),
+        disabled: opts.disabled,
+    })
+}
+
+pub fn View.end_group(mut v: View) {
+    if !v.groups.is_empty() {
+        let _ = v.groups.pop() ?? ViewGroup {}
+    }
+}
+
+/// Begin a toggleable anchored popover layer (starts hidden by default, renders on `z_index: 20`,
+/// blocks pointer bleed-through to underlying controls, and optionally dismisses on outside click).
+/// Add normal `Text`/`Knob`/`Slider`/`Select`/`Toggle`/`Button`/`Canvas` nodes inside, then call `end_popover()`.
+pub fn View.begin_popover(mut v: View, id: str, x: f64, y: f64, width: f64, height: f64, opts: PopoverOpts = PopoverOpts {}) {
+    v.groups.push(ViewGroup {
+        id: id.clone(),
+        z_index: opts.z_index,
+        visible: opts.visible,
+        opacity: 1.0,
+        disabled: false,
+    })
+    let meta = common_meta_json(v, MetaArgs { id: "${id}.panel", visible: opts.visible, opacity: 1.0, disabled: false, z_index: opts.z_index })
+    let stroke_part = if !opts.stroke.is_empty() {
+        ",\"stroke\":${jstr(opts.stroke)},\"strokeWidth\":${opts.stroke_width}"
+    } else { "" }
+    let shadow_part = if opts.shadow { ",\"shadow\":true" } else { "" }
+    let dismiss_part = if opts.dismiss_outside { ",\"dismissOutside\":true" } else { "" }
+    let anchor_part = if !opts.anchor_button.is_empty() { ",\"anchorButton\":${jstr(opts.anchor_button)}" } else { "" }
+    let json = "{\"type\":\"Box\",\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height,\"fill\":${jstr(opts.fill)},\"radius\":${opts.radius},\"blocksPointer\":true$stroke_part$shadow_part$dismiss_part$anchor_part$meta}"
+    v.items.push(ViewItem { node_json: json })
+}
+
+pub fn View.end_popover(mut v: View) {
+    v.end_group()
 }
 
 pub fn View.box(mut v: View, x: f64, y: f64, width: f64, height: f64, opts: BoxOpts = BoxOpts {}) {
@@ -134,7 +432,8 @@ pub fn View.box(mut v: View, x: f64, y: f64, width: f64, height: f64, opts: BoxO
     let extra = if !opts.stroke.is_empty() {
         ",\"stroke\":${jstr(opts.stroke)},\"strokeWidth\":${opts.stroke_width}"
     } else { "" }
-    let json = "{\"type\":\"Box\",\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height,\"fill\":${jstr(opts.fill)},\"radius\":${opts.radius}$extra}"
+    let meta = common_meta_json(v, MetaArgs { id: opts.id.clone(), visible: opts.visible, opacity: opts.opacity, disabled: opts.disabled, z_index: opts.z_index })
+    let json = "{\"type\":\"Box\",\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height,\"fill\":${jstr(opts.fill)},\"radius\":${opts.radius}$extra$meta}"
     v.items.push(ViewItem { node_json: json })
 }
 
@@ -143,7 +442,8 @@ pub fn View.ellipse(mut v: View, x: f64, y: f64, width: f64, height: f64, opts: 
     let extra = if !opts.stroke.is_empty() {
         ",\"stroke\":${jstr(opts.stroke)},\"strokeWidth\":${opts.stroke_width}"
     } else { "" }
-    let json = "{\"type\":\"Ellipse\",\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height,\"fill\":${jstr(opts.fill)}$extra}"
+    let meta = common_meta_json(v, MetaArgs { id: opts.id.clone(), visible: opts.visible, opacity: opts.opacity, disabled: opts.disabled, z_index: opts.z_index })
+    let json = "{\"type\":\"Ellipse\",\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height,\"fill\":${jstr(opts.fill)}$extra$meta}"
     v.items.push(ViewItem { node_json: json })
 }
 
@@ -152,69 +452,112 @@ pub fn View.path(mut v: View, d: str, x: f64, y: f64, width: f64, height: f64, o
     let extra = if !opts.stroke.is_empty() {
         ",\"stroke\":${jstr(opts.stroke)},\"strokeWidth\":${opts.stroke_width}"
     } else { "" }
-    let json = "{\"type\":\"Path\",\"d\":${jstr(d)},\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height,\"fill\":${jstr(opts.fill)}$extra}"
+    let meta = common_meta_json(v, MetaArgs { id: opts.id.clone(), visible: opts.visible, opacity: opts.opacity, disabled: opts.disabled, z_index: opts.z_index })
+    let json = "{\"type\":\"Path\",\"d\":${jstr(d)},\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height,\"fill\":${jstr(opts.fill)}$extra$meta}"
     v.items.push(ViewItem { node_json: json })
 }
 
 pub fn View.text(mut v: View, text: str, x: f64, y: f64, width: f64, height: f64, opts: TextOpts = TextOpts {}) {
     track_bottom(mut v, y, height)
-    let json = "{\"type\":\"Text\",\"text\":${jstr(text)},\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height,\"color\":${jstr(opts.color)},\"fontSize\":${opts.size},\"align\":${jstr(opts.align)},\"fontWeight\":${jstr(opts.weight)}}"
+    let meta = common_meta_json(v, MetaArgs { id: opts.id.clone(), visible: opts.visible, opacity: opts.opacity, disabled: opts.disabled, z_index: opts.z_index })
+    let json = "{\"type\":\"Text\",\"text\":${jstr(text)},\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height,\"color\":${jstr(opts.color)},\"fontSize\":${opts.size},\"align\":${jstr(opts.align)},\"fontWeight\":${jstr(opts.weight)}$meta}"
     v.items.push(ViewItem { node_json: json })
 }
 
 pub fn View.value(mut v: View, bind: str, x: f64, y: f64, width: f64, height: f64, opts: ValueOpts = ValueOpts {}) {
     track_bottom(mut v, y, height)
-    let json = "{\"type\":\"Value\",\"bind\":${jstr(bind)},\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height,\"color\":${jstr(opts.color)},\"fontSize\":${opts.size},\"decimals\":${opts.decimals},\"align\":${jstr(opts.align)}}"
+    let meta = common_meta_json(v, MetaArgs { id: opts.id.clone(), visible: opts.visible, opacity: opts.opacity, disabled: opts.disabled, z_index: opts.z_index })
+    let json = "{\"type\":\"Value\",\"bind\":${jstr(bind)},\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height,\"color\":${jstr(opts.color)},\"fontSize\":${opts.size},\"decimals\":${opts.decimals},\"align\":${jstr(opts.align)}$meta}"
     v.items.push(ViewItem { node_json: json })
 }
 
 pub fn View.readout(mut v: View, x: f64, y: f64, width: f64, height: f64, opts: ReadoutOpts = ReadoutOpts {}) {
     track_bottom(mut v, y, height)
     let tap_part = if !opts.tap.is_empty() { ",\"tap\":${jstr(opts.tap)}" } else { "" }
-    let json = "{\"type\":\"Readout\",\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height,\"source\":${jstr(opts.source)},\"metric\":${jstr(opts.metric)},\"channel\":${jstr(opts.channel)},\"color\":${jstr(opts.color)},\"fontSize\":${opts.size},\"decimals\":${opts.decimals}$tap_part}"
+    let meta = common_meta_json(v, MetaArgs { id: opts.id.clone(), visible: opts.visible, opacity: opts.opacity, disabled: opts.disabled, z_index: opts.z_index })
+    let json = "{\"type\":\"Readout\",\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height,\"source\":${jstr(opts.source)},\"metric\":${jstr(opts.metric)},\"channel\":${jstr(opts.channel)},\"color\":${jstr(opts.color)},\"fontSize\":${opts.size},\"decimals\":${opts.decimals}$tap_part$meta}"
     v.items.push(ViewItem { node_json: json })
 }
 
 pub fn View.spectrum(mut v: View, x: f64, y: f64, width: f64, height: f64, opts: SpectrumOpts = SpectrumOpts {}) {
     track_bottom(mut v, y, height)
-    let json = "{\"type\":\"Spectrum\",\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height,\"stroke\":${jstr(opts.stroke)},\"fill\":${jstr(opts.fill)},\"strokeWidth\":${opts.stroke_width},\"source\":${jstr(opts.source)}}"
+    let meta = common_meta_json(v, MetaArgs { id: opts.id.clone(), visible: opts.visible, opacity: opts.opacity, disabled: opts.disabled, z_index: opts.z_index })
+    let json = "{\"type\":\"Spectrum\",\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height,\"stroke\":${jstr(opts.stroke)},\"fill\":${jstr(opts.fill)},\"strokeWidth\":${opts.stroke_width},\"source\":${jstr(opts.source)}$meta}"
     v.items.push(ViewItem { node_json: json })
 }
 
-pub fn View.knob(mut v: View, bind: str, x: f64, y: f64, width: f64, height: f64) {
+/// Interactive custom-drawing region rendered onto `mud_ui`'s RGBA8 framebuffer at 60fps
+/// via `UiController.draw_canvas` and receiving pointer events via `UiController.on_pointer`.
+pub fn View.canvas(mut v: View, id: str, x: f64, y: f64, width: f64, height: f64, opts: CanvasOpts = CanvasOpts {}) {
     track_bottom(mut v, y, height)
-    mark_bound(mut v, bind.clone())
-    let json = "{\"type\":\"Knob\",\"bind\":${jstr(bind)},\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height}"
+    let meta = common_meta_json(v, MetaArgs { id: id.clone(), visible: opts.visible, opacity: opts.opacity, disabled: opts.disabled, z_index: opts.z_index })
+    let inter = if opts.interactive { "" } else { ",\"interactive\":false" }
+    let json = "{\"type\":\"Canvas\",\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height$inter$meta}"
     v.items.push(ViewItem { node_json: json })
 }
 
-pub fn View.slider(mut v: View, bind: str, x: f64, y: f64, width: f64, height: f64, opts: ControlOpts = ControlOpts {}) {
+/// Interactive trigger or toggle button invoking `UiController.on_click(ctx, id)`.
+pub fn View.button(mut v: View, id: str, x: f64, y: f64, width: f64, height: f64, opts: ButtonOpts = ButtonOpts {}) {
     track_bottom(mut v, y, height)
-    mark_bound(mut v, bind.clone())
-    let json = "{\"type\":\"Slider\",\"bind\":${jstr(bind)},\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height,\"orientation\":${jstr(opts.orientation)}}"
+    let meta = common_meta_json(v, MetaArgs { id: id.clone(), visible: opts.visible, opacity: opts.opacity, disabled: opts.disabled, z_index: opts.z_index })
+    let extra = std.bytes.Bytes.with_capacity(128u64)
+    if !opts.label.is_empty() { extra.push_str(",\"label\":${jstr(opts.label)}") }
+    if !opts.icon_path.is_empty() { extra.push_str(",\"iconPath\":${jstr(opts.icon_path)}") }
+    if opts.toggle { extra.push_str(",\"toggle\":true") }
+    if opts.active { extra.push_str(",\"active\":true") }
+    if opts.style != "default" && !opts.style.is_empty() { extra.push_str(",\"style\":${jstr(opts.style)}") }
+    if !opts.fill.is_empty() { extra.push_str(",\"fill\":${jstr(opts.fill)}") }
+    if !opts.stroke.is_empty() { extra.push_str(",\"stroke\":${jstr(opts.stroke)}") }
+    if !opts.color.is_empty() { extra.push_str(",\"color\":${jstr(opts.color)}") }
+    extra.push_str(",\"radius\":${opts.radius},\"fontSize\":${opts.size}")
+    let ex_s = std.bytes.Bytes.into_str(move extra) ?? ""
+    let json = "{\"type\":\"Button\",\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height$ex_s$meta}"
     v.items.push(ViewItem { node_json: json })
 }
 
-pub fn View.select(mut v: View, bind: str, x: f64, y: f64, width: f64, height: f64) {
+pub fn View.knob(mut v: View, bind: str, x: f64, y: f64, width: f64, height: f64, opts: KnobOpts = KnobOpts {}) {
     track_bottom(mut v, y, height)
-    mark_bound(mut v, bind.clone())
-    let json = "{\"type\":\"Select\",\"bind\":${jstr(bind)},\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height}"
+    mark_bound(mut v, bind)
+    let meta = common_meta_json(v, MetaArgs { id: opts.id.clone(), visible: opts.visible, opacity: opts.opacity, disabled: opts.disabled, z_index: opts.z_index })
+    let tap = taper_json(TaperArgs { taper: opts.taper.clone(), skew: opts.skew, knee: opts.knee, reversed: opts.reversed, transparent: opts.transparent })
+    let json = "{\"type\":\"Knob\",\"bind\":${jstr(bind)},\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height$tap$meta}"
+    v.items.push(ViewItem { node_json: json })
+}
+
+pub fn View.slider(mut v: View, bind: str, x: f64, y: f64, width: f64, height: f64, opts: SliderOpts = SliderOpts {}) {
+    track_bottom(mut v, y, height)
+    mark_bound(mut v, bind)
+    let meta = common_meta_json(v, MetaArgs { id: opts.id.clone(), visible: opts.visible, opacity: opts.opacity, disabled: opts.disabled, z_index: opts.z_index })
+    let tap = taper_json(TaperArgs { taper: opts.taper.clone(), skew: opts.skew, knee: opts.knee, reversed: opts.reversed, transparent: opts.transparent })
+    let json = "{\"type\":\"Slider\",\"bind\":${jstr(bind)},\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height,\"orientation\":${jstr(opts.orientation)}$tap$meta}"
+    v.items.push(ViewItem { node_json: json })
+}
+
+pub fn View.select(mut v: View, bind: str, x: f64, y: f64, width: f64, height: f64, opts: NodeOpts = NodeOpts {}) {
+    track_bottom(mut v, y, height)
+    mark_bound(mut v, bind)
+    let meta = common_meta_json(v, MetaArgs { id: opts.id.clone(), visible: opts.visible, opacity: opts.opacity, disabled: opts.disabled, z_index: opts.z_index })
+    let tr = if opts.transparent { ",\"transparent\":true" } else { "" }
+    let json = "{\"type\":\"Select\",\"bind\":${jstr(bind)},\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height$tr$meta}"
     v.items.push(ViewItem { node_json: json })
 }
 
 pub fn View.toggle(mut v: View, bind: str, x: f64, y: f64, width: f64, height: f64, opts: ControlOpts = ControlOpts {}) {
     track_bottom(mut v, y, height)
-    mark_bound(mut v, bind.clone())
+    mark_bound(mut v, bind)
     let lbl = if opts.label.is_empty() { "" } else { ",\"label\":${jstr(opts.label)}" }
-    let json = "{\"type\":\"Toggle\",\"bind\":${jstr(bind)},\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height$lbl}"
+    let tr = if opts.transparent { ",\"transparent\":true" } else { "" }
+    let meta = common_meta_json(v, MetaArgs { id: opts.id.clone(), visible: opts.visible, opacity: opts.opacity, disabled: opts.disabled, z_index: opts.z_index })
+    let json = "{\"type\":\"Toggle\",\"bind\":${jstr(bind)},\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height$lbl$tr$meta}"
     v.items.push(ViewItem { node_json: json })
 }
 
-pub fn View.xy_pad(mut v: View, bind_x: str, bind_y: str, x: f64, y: f64, width: f64, height: f64) {
+pub fn View.xy_pad(mut v: View, bind_x: str, bind_y: str, x: f64, y: f64, width: f64, height: f64, opts: NodeOpts = NodeOpts {}) {
     track_bottom(mut v, y, height)
-    mark_bound(mut v, bind_x.clone())
-    mark_bound(mut v, bind_y.clone())
-    let json = "{\"type\":\"XYPad\",\"bindX\":${jstr(bind_x)},\"bindY\":${jstr(bind_y)},\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height}"
+    mark_bound(mut v, bind_x)
+    mark_bound(mut v, bind_y)
+    let meta = common_meta_json(v, MetaArgs { id: opts.id.clone(), visible: opts.visible, opacity: opts.opacity, disabled: opts.disabled, z_index: opts.z_index })
+    let json = "{\"type\":\"XYPad\",\"bindX\":${jstr(bind_x)},\"bindY\":${jstr(bind_y)},\"x\":$x,\"y\":$y,\"width\":$width,\"height\":$height$meta}"
     v.items.push(ViewItem { node_json: json })
 }
 
