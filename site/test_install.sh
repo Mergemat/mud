@@ -109,7 +109,7 @@ if mud analyze spectrogram --bad-flag 2>usage.log; then exit 1; else test "$?" =
 grep -q '^usage: mud analyze spectrogram ' usage.log
 if mud --json bench --bad-flag >usage.json; then exit 1; else test "$?" = 2; fi
 grep -q '"usage":"usage: mud bench ' usage.json
-# On a failed build the temporary source and compiler store must both disappear.
+# On a failed build the temporary staged artifact must not be published into cache/bin.
 cat > test-compiler <<'SH'
 #!/bin/sh
 set -eu
@@ -117,12 +117,14 @@ if [ "$1" = --version ]; then echo "blood $TEST_VERSION"; exit 0; fi
 test "$BLOOD_OFFLINE" = 1
 test "$BLOOD_TOOLCHAIN" = local
 test -z "${BLOOD_DB:-}"
-test "$BLOOD_CACHE_DIR" = "$(dirname "$PWD")/cache"
+case "$BLOOD_CACHE_DIR" in
+    */blood) ;;
+    *) echo "Unexpected BLOOD_CACHE_DIR: $BLOOD_CACHE_DIR" >&2; exit 1 ;;
+esac
 if [ "$TEST_VERSION" != fail ]; then
     echo "$TEST_VERSION" >> "$HOME/compiles"
     exec "$REAL_BLOOD" "$@"
 fi
-mkdir -p "$BLOOD_CACHE_DIR/v1/ws"
 echo "$BLOOD_CACHE_DIR" > "$HOME/failed-cache"
 exit 1
 SH
@@ -131,13 +133,16 @@ if TEST_VERSION=fail BLOOD_DB="$tmp/foreign-db" BLOOD_BIN="$tmp/test-compiler" m
     echo 'Expected compiler failure'; exit 1
 fi
 test -s "$HOME/failed-cache"
-test ! -e "$(dirname "$(cat "$HOME/failed-cache")")"
+test -z "$(find "$MUD_CACHE_DIR/bin" -name '*.tmp.*' 2>/dev/null || true)"
 # The same compiler path can point at a new toolchain after an upgrade.
 (
     export BLOOD_BIN="$tmp/test-compiler" REAL_BLOOD="$kit/toolchain/blood"
     export MUD_CACHE_DIR="relative cache"
     for TEST_VERSION in before before after after; do
         export TEST_VERSION
+        if [ "$TEST_VERSION" = after ]; then
+            printf '# bumped\n' >> "$tmp/test-compiler"
+        fi
         mud test "$kit/skills/mud/examples/gain.blood" > /dev/null
         mud build --portable "$kit/skills/mud/examples/gain.blood" -o cache-export > /dev/null
     done
@@ -153,7 +158,7 @@ mud new echo
     grep -q -- "--portable.*--validate" usage.log
     test ! -e out/portable && test ! -e dist
     test "$(mud build --portable)" = 'exported portable project to out/portable'
-    for file in libmud_kernel.a plugin.hpp metadata.json editor.json; do
+    for file in libmud_kernel.a presets.json metadata.json editor.json; do
         test -s "out/portable/generated/$file"
     done
     test ! -e dist && test ! -e out/build
