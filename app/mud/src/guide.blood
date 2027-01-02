@@ -255,7 +255,14 @@ Audio inspection commands:
   mud analyze response -o out/response.png --hz 100,1000,8000
   mud analyze harmonics out/wet.wav --freq 1000 -o out/thd.png
   mud analyze spectrogram out/wet.wav --against out/dry.wav -o out/diff.png
-  mud analyze waveform out/wet.wav --against out/dry.wav -o out/wave.svg"#
+  mud analyze waveform out/wet.wav --against out/dry.wav -o out/wave.svg
+
+Difference plots use the input minus the reference in dB for each FFT bin.
+The PNG uses uniform integer cell pixels so every selected frame and bin is
+drawn independently without smoothing or noise gating. A 2D bivariate scale
+maps signed change to hue (cyan cut, neutral unchanged, orange boost) and
+max(input, reference) to brightness, continuing toward lighter highlights
+beyond the dB scale."#
 
 const GUIDE_PERF: str = r#"Real-Time Safety & Performance
 

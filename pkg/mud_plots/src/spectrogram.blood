@@ -10,23 +10,84 @@ pub struct PlotScale {
 
 fn mix_color(a: Color, b: Color, f: f64) -> Color {
     let t = std.f64.clamp(f, 0.0, 1.0)
-    rgb((a.r.to_f64() * (1.0-t) + b.r.to_f64() * t).to_u8(),
-        (a.g.to_f64() * (1.0-t) + b.g.to_f64() * t).to_u8(),
-        (a.b.to_f64() * (1.0-t) + b.b.to_f64() * t).to_u8())
+    rgb(std.f64.round(a.r.to_f64() * (1.0-t) + b.r.to_f64() * t).to_u8(),
+        std.f64.round(a.g.to_f64() * (1.0-t) + b.g.to_f64() * t).to_u8(),
+        std.f64.round(a.b.to_f64() * (1.0-t) + b.b.to_f64() * t).to_u8())
 }
 
-// The scale bar and the signal share this exact transfer function.
+// Neutral obsidian-graphite background (r == b) so unchanged signals carry zero
+// color cast and tiny directional tints remain symmetric at the noise floor.
+fn difference_bg() -> Color { rgb(10, 11, 10) }
+
+// Perceptual signal-level luminance curve across the full dynamic range.
+// Monotonic and strictly positive all the way down to -inf dBFS: never gates data.
+fn level_weight(level_db: f64) -> f64 {
+    if level_db >= -4.0 { return 1.0 }
+    if level_db >= -96.0 {
+        let u = (level_db + 96.0) / 92.0
+        return 0.04 + 0.96 * std.f64.pow(u, 2.7)
+    }
+    0.04 / (1.0 + (-96.0 - level_db) / 60.0)
+}
+
+// Color represents the signed change. Smoothly leaves neutral silver-slate at 0 dB
+// (no discontinuity), saturates to vivid cyan/orange at the scale endpoints, and
+// continues brightening into luminous ice-cyan / pale-gold beyond the scale.
 fn spectral_color(db: f64, scale: PlotScale, diff: bool) -> Color {
     let black = rgb(0, 0, 0)
     if diff {
-        if db < 0.0 { return mix_color(black, rgb(59, 191, 255), db / scale.min_db) }
-        return mix_color(black, rgb(255, 137, 28), db / scale.max_db)
+        let bg = difference_bg()
+        let neutral = mix_color(bg, rgb(194, 198, 194), 0.50)
+        if db == 0.0 { return neutral }
+        let cut = db < 0.0
+        let t = db / (if cut { scale.min_db } else { scale.max_db })
+        let vivid = if cut { rgb(44, 206, 255) } else { rgb(255, 142, 44) }
+        let high = if cut { rgb(196, 252, 255) } else { rgb(255, 248, 196) }
+        if t <= 1.0 { return mix_color(neutral, vivid, std.f64.pow(t, 0.82)) }
+        return mix_color(vivid, high, 1.0 - 1.0 / (0.65 * (t - 1.0) + 1.0))
     }
     let t = std.f64.clamp((db - scale.min_db) / (scale.max_db - scale.min_db), 0.0, 1.0)
     let colors = [black, rgb(3, 10, 20), rgb(10, 28, 52), rgb(32, 48, 68), rgb(81, 60, 45),
         rgb(144, 68, 12), rgb(218, 82, 0), rgb(255, 137, 0), rgb(255, 207, 32), rgb(255, 249, 145), rgb(255, 255, 255)]
     let i = std.f64.min(t * 10.0, 9.0).to_u64()
     mix_color(colors[i], colors[i+1], t * 10.0 - i.to_f64())
+}
+
+// Perceptual bivariate colormap:
+//   - Luminance tracks max(input, reference) across -96..0 dBFS (never gated to zero).
+//   - Unchanged bins render as crisp neutral silver-slate so harmonic structure stays unbroken.
+//   - Signed differences shift smoothly into cyan (cut) or orange (boost) and continue
+//     toward luminous ice-cyan / pale-gold beyond the scale endpoints.
+fn difference_color(input: f64, reference: f64, scale: PlotScale) -> Color {
+    let bg = difference_bg()
+    let level = std.f64.max(input, reference)
+    let w = level_weight(level)
+    // Unchanged bins fade cleanly to bg at -96 dBFS while keeping strong harmonics
+    // visible as a neutral silver-slate skeleton (r == b).
+    let sig_u = std.f64.clamp((level + 96.0) / 92.0, 0.0, 1.0)
+    let neutral = mix_color(bg, rgb(194, 198, 194), std.f64.pow(sig_u, 2.7) * 0.50)
+    let d = input - reference
+    if d == 0.0 { return neutral }
+    let cut = d < 0.0
+    let span = if cut { -scale.min_db } else { scale.max_db }
+    let t = std.f64.abs(d) / span
+    let vivid = if cut { rgb(44, 206, 255) } else { rgb(255, 142, 44) }
+    let high = if cut { rgb(196, 252, 255) } else { rgb(255, 248, 196) }
+    let col = if t <= 1.0 {
+        let u = std.f64.pow(t, 0.82)
+        mix_color(neutral, mix_color(bg, vivid, w), u)
+    } else {
+        let over = 1.0 - 1.0 / (0.65 * (t - 1.0) + 1.0)
+        mix_color(bg, mix_color(vivid, high, over), w)
+    }
+    // Preserve directional sign in 8-bit RGB even for tiny changes far below -100 dBFS.
+    if cut && col.b <= col.r {
+        return rgb(col.r, col.g, if col.r < 255u8 { col.r + 1u8 } else { 255u8 })
+    }
+    if !cut && col.r <= col.b {
+        return rgb(if col.b < 255u8 { col.b + 1u8 } else { 255u8 }, col.g, col.b)
+    }
+    col
 }
 
 // A linear low end and a logarithmic high end keep musical overtones readable.
@@ -72,6 +133,67 @@ fn pixel_db(s: mud_lab.SpectrogramReport, plane: u64, x: Footprint, y: Footprint
     v
 }
 
+// The difference view uses a linear frequency axis with uniform integer pixel
+// multiples per cell (cell_w x cell_h) so every frame and bin owns an identical
+// rectangle with zero moire, banding, or bin merging.
+@derive(Copy)
+struct DifferenceGrid {
+    rows: u64
+    first: u64
+    bins: u64
+    cell_w: u64
+    cell_h: u64
+    width: u64
+    height: u64
+}
+
+fn difference_grid(s: mud_lab.SpectrogramReport, rows: u64, scale: PlotScale) -> DifferenceGrid {
+    let step = s.rate.to_f64() / s.fft_size.to_f64()
+    let first = std.f64.ceil(scale.min_hz/step).to_u64()
+    let last = std.num.min(s.bins-1, (scale.max_hz/step).to_u64())
+    // For a sub-bin zoom, show the nearest measured frequency.
+    if first > last {
+        first = std.f64.round((scale.min_hz + scale.max_hz)/(2.0*step)).to_u64()
+        last = first
+    }
+    let bins = last-first+1
+    let target_w = 2100u64
+    let min_w = 1200u64
+    let max_cw = std.num.max(1u64, target_w / rows)
+    let cell_w = if rows * max_cw < min_w { std.num.max(max_cw, (min_w + rows - 1) / rows) } else { max_cw }
+    if rows * cell_w * bins > 8000000u64 {
+        cell_w = std.num.max(1u64, 8000000u64 / (rows * bins))
+    }
+    let width = rows * cell_w
+    let target_h = if s.channel == "both" { 680u64 } else { 960u64 }
+    let cell_h = std.num.max(1u64, target_h / bins)
+    if width * bins * cell_h > 8000000u64 {
+        cell_h = std.num.max(1u64, 8000000u64 / (width * bins))
+    }
+    let height = bins * cell_h
+    DifferenceGrid { rows, first, bins, cell_w, cell_h, width, height }
+}
+
+fn draw_difference(
+    mut c: Canvas, sg: mud_lab.SpectrogramReport, reference: mud_lab.SpectrogramReport,
+    plane: u64, scale: PlotScale, grid: DifferenceGrid, left: i64, top: i64,
+) {
+    let a = if sg.channel == "both" { plane * sg.rows } else { 0u64 }
+    let b = if reference.channel == "both" { plane * reference.rows } else { 0u64 }
+    let cw = grid.cell_w.to_i64()
+    let ch = grid.cell_h.to_i64()
+    for r in 0..grid.rows {
+        let x = left + (r * grid.cell_w).to_i64()
+        for i in 0..grid.bins {
+            let k = grid.first + i
+            let input = sg.db_grid[(a+r)*sg.bins+k].to_f64()
+            let baseline = reference.db_grid[(b+r)*reference.bins+k].to_f64()
+            let y = top + ((grid.bins - 1 - i) * grid.cell_h).to_i64()
+            c.fill_rect(x, y, cw, ch, difference_color(input, baseline, scale))
+        }
+    }
+}
+
 fn tick_step(span: f64, count: f64) -> f64 {
     let raw = span / count
     let power = std.f64.pow(10.0, std.f64.floor(std.f64.log10(raw)))
@@ -97,12 +219,22 @@ fn hz_label(hz: f64, digits: u64) -> str {
     mud_core.format_f64(hz, digits)
 }
 
-fn frequency_axis(mut c: Canvas, right: i64, top: i64, height: i64, scale: PlotScale) {
+fn frequency_axis(mut c: Canvas, right: i64, top: i64, height: i64, scale: PlotScale, grid: DifferenceGrid, hz: f64) {
+    let linear = hz > 0.0
     let low = mel(scale.min_hz)
     let high = mel(scale.max_hz)
+    if linear && grid.bins <= 12 {
+        for i in 0..grid.bins {
+            let pos = (i.to_f64()+0.5)/grid.bins.to_f64()
+            let y = top + height - std.f64.round(pos * height.to_f64()).to_i64()
+            c.fill_rect(right, y, 9, 1, muted_color())
+            c.draw_text(right+17, y-8, hz_label((grid.first+i).to_f64()*hz, 2), muted_color())
+        }
+        return
+    }
     let ticks: Vec<f64> = []
     let step = tick_step(scale.max_hz - scale.min_hz, 12.0)
-    if high - low > 1.2 {
+    if !linear && high - low > 1.2 {
         for f in [100.0f64, 300.0, 500.0, 1000.0, 1500.0, 2000.0, 3000.0, 5000.0, 7000.0, 10000.0, 15000.0, 20000.0, 30000.0, 40000.0, 50000.0, 70000.0, 100000.0, 150000.0, 200000.0, 300000.0] {
             if f > scale.min_hz && f < scale.max_hz { ticks.push(f) }
         }
@@ -120,7 +252,9 @@ fn frequency_axis(mut c: Canvas, right: i64, top: i64, height: i64, scale: PlotS
     }
     let last = top + height - 10
     for f in ticks {
-        let y = top + std.f64.round(height.to_f64() * (high - mel(f)) / (high - low)).to_i64()
+        let pos = if linear { 1.0 - (f/hz-grid.first.to_f64()+0.5)/grid.bins.to_f64() }
+            else { (high - mel(f)) / (high - low) }
+        let y = top + std.f64.round(height.to_f64() * pos).to_i64()
         if y < top + 36 || y > last - 26 { continue }
         c.fill_rect(right, y, 9, 1, muted_color())
         c.draw_text(right+17, y-8, hz_label(f, tick_precision(step)), muted_color())
@@ -128,15 +262,19 @@ fn frequency_axis(mut c: Canvas, right: i64, top: i64, height: i64, scale: PlotS
     }
 }
 
-fn time_axis(mut c: Canvas, left: i64, bottom: i64, width: i64, start: f64, duration: f64) {
-    let step = tick_step(duration, if start + duration >= 100.0 || duration < 0.1 { 12.0 } else { 22.0 })
+fn time_axis(mut c: Canvas, left: i64, bottom: i64, width: i64, start: f64, duration: f64, hop_s: f64) {
+    // A frame timestamp belongs at its cell center, even when the final
+    // hop extends beyond the selected audio.
+    let step = tick_step(duration, if start + duration >= 100.0 || duration < 0.1 { 12.0 } else if hop_s > 0.0 { 16.0 } else { 22.0 })
     let base = std.f64.ceil(start * 5.0 / step)
     let prev = -100i64
     for i in 0..115u64 {
         let index = base + i.to_f64()
         let seconds = index * step / 5.0
         if seconds > start + duration + step * 0.00001 { break }
-        let x = left + std.f64.round((seconds-start) / duration * width.to_f64()).to_i64()
+        let pos = (seconds-start + 0.5*hop_s) / duration
+        if pos > 1.0 + 0.000001 { break }
+        let x = left + std.f64.round(pos * width.to_f64()).to_i64()
         let major = index.to_u64() % 5 == 0
         c.fill_rect(x, bottom, 1, if major { 12 } else { 6 }, if major { muted_color() } else { grid_color() })
         if major {
@@ -152,20 +290,19 @@ fn time_axis(mut c: Canvas, left: i64, bottom: i64, width: i64, start: f64, dura
     c.draw_text(left + width + 50, bottom+23, "s", muted_color())
 }
 
-fn level_axis(mut c: Canvas, x: i64, top: i64, height: i64, scale: PlotScale, diff: bool) {
+fn level_axis(mut c: Canvas, x: i64, top: i64, height: i64, scale: PlotScale) {
     let span = scale.max_db - scale.min_db
-    c.draw_text(x-2, top-43, if diff { "dB" } else { "dBFS" }, ink_color())
+    c.draw_text(x-2, top-43, "dBFS", ink_color())
     for i in 0..height {
         let db = scale.max_db - span * i.to_f64() / (height-1).to_f64()
-        c.fill_rect(x, top+i, 12, 1, spectral_color(db, scale, diff))
+        c.fill_rect(x, top+i, 12, 1, spectral_color(db, scale, false))
     }
     let step = tick_step(span, height.to_f64()/43.0)
     for db in [scale.max_db, scale.min_db] {
         let y = if db == scale.max_db { top } else { top + height - 1 }
-        let sign = if diff && db > 0.0 { "+" } else { "" }
         let digits = if db % 1.0 == 0.0 { 0u64 } else { 2u64 }
         c.fill_rect(x+12, y, 8, 1, muted_color())
-        c.draw_text(x+28, y-8, "$sign${mud_core.format_f64(db, digits)}", ink_color())
+        c.draw_text(x+28, y-8, mud_core.format_f64(db, digits), ink_color())
     }
     let first = std.f64.floor(scale.max_db/step)
     for i in 0..=28u64 {
@@ -173,10 +310,76 @@ fn level_axis(mut c: Canvas, x: i64, top: i64, height: i64, scale: PlotScale, di
         if v < scale.min_db { break }
         let y = top + std.f64.round((scale.max_db-v) / span * (height-1).to_f64()).to_i64()
         if y < top + 31 || y > top + height - 31 { continue }
-        let sign = if diff && v > 0.0 { "+" } else { "" }
         c.fill_rect(x+12, y, 8, 1, muted_color())
-        c.draw_text(x+28, y-8, "$sign${mud_core.format_f64(v, tick_precision(step))}", muted_color())
+        c.draw_text(x+28, y-8, mud_core.format_f64(v, tick_precision(step)), muted_color())
     }
+}
+
+// 2D bivariate legend for difference plots:
+//   - Vertical axis: signed change (delta dB), with over-range highlight caps.
+//   - Horizontal axis: signal level max(input, reference) from -96 to 0 dBFS.
+fn bivariate_legend(mut c: Canvas, x: i64, top: i64, height: i64, scale: PlotScale) {
+    let w = 104i64
+    let cap = if height >= 200 { 16i64 } else { 0i64 }
+    let main_top = top + cap
+    let main_h = height - 2 * cap
+    let span = scale.max_db - scale.min_db
+    c.draw_text(x + w/2 - text_width("dBFS")/2, top-43, "dBFS", muted_color())
+    c.draw_text(x+w+14, top-43, "dB", ink_color())
+    c.fill_rect(x-1, top-1, w+2, height+2, grid_color())
+    for ly in 0..height {
+        let delta = if cap > 0 && ly < cap {
+            scale.max_db * 2.5
+        } else if cap > 0 && ly >= height - cap {
+            scale.min_db * 2.5
+        } else {
+            scale.max_db - span * (ly - cap).to_f64() / std.num.max(1i64, main_h - 1).to_f64()
+        }
+        for lx in 0..w {
+            let lvl = -96.0 + 96.0 * lx.to_f64() / (w - 1).to_f64()
+            let col = if delta >= 0.0 {
+                difference_color(lvl, lvl - delta, scale)
+            } else {
+                difference_color(lvl + delta, lvl, scale)
+            }
+            c.blend_px(x + lx, top + ly, col)
+        }
+    }
+    if cap > 0 {
+        c.fill_rect(x, main_top - 1, w, 1, bg_color())
+        c.fill_rect(x, main_top + main_h, w, 1, bg_color())
+    }
+    // Zero-difference hairline ticks on both edges of the legend
+    let zero_y = main_top + std.f64.round(scale.max_db / span * (main_h - 1).to_f64()).to_i64()
+    c.fill_rect(x - 6, zero_y, 5, 1, muted_color())
+    c.fill_rect(x + w + 1, zero_y, 8, 1, ink_color())
+    // Vertical delta dB ticks
+    let step = if span >= 24.0 && span <= 60.0 { 6.0 } else { tick_step(span, 10.0) }
+    for db in [scale.max_db, scale.min_db] {
+        let y = if db == scale.max_db { main_top } else { main_top + main_h - 1 }
+        let sign = if db > 0.0 { "+" } else { "" }
+        let digits = if db % 1.0 == 0.0 { 0u64 } else { 2u64 }
+        c.fill_rect(x+w+1, y, 8, 1, muted_color())
+        c.draw_text(x+w+16, y-8, "$sign${mud_core.format_f64(db, digits)}", ink_color())
+    }
+    let first = std.f64.floor(scale.max_db / step)
+    for i in 0..=28u64 {
+        let v = (first - i.to_f64()) * step
+        if v < scale.min_db { break }
+        let y = main_top + std.f64.round((scale.max_db - v) / span * (main_h - 1).to_f64()).to_i64()
+        if y < main_top + 28 || y > main_top + main_h - 28 { continue }
+        let sign = if v > 0.0 { "+" } else { "" }
+        c.fill_rect(x+w+1, y, 8, 1, muted_color())
+        c.draw_text(x+w+16, y-8, "$sign${mud_core.format_f64(v, tick_precision(step))}", if v == 0.0 { ink_color() } else { muted_color() })
+    }
+    // Horizontal signal-level ticks (-96, -48, 0 dBFS) below the 2D legend
+    let bottom = top + height
+    c.fill_rect(x, bottom+1, 1, 8, muted_color())
+    c.draw_text(x - text_width("-96")/2, bottom+23, "-96", muted_color())
+    c.fill_rect(x + w/2, bottom+1, 1, 8, muted_color())
+    c.draw_text(x + w/2 - text_width("-48")/2, bottom+23, "-48", muted_color())
+    c.fill_rect(x + w - 1, bottom+1, 1, 8, muted_color())
+    c.draw_text(x + w - 1 - text_width("0")/2, bottom+23, "0", ink_color())
 }
 
 pub fn spectrogram_png(
@@ -184,52 +387,85 @@ pub fn spectrogram_png(
     diff: bool, title: str, scale: PlotScale,
 ) -> Vec<u8> {
     let planes = if sg.channel == "both" { 2u64 } else { 1u64 }
-    let ph = if planes == 2 { 536i64 } else { 768i64 }
-    let pw = 1776i64
+    let grid = difference_grid(sg, std.num.min(sg.rows, reference.rows), scale)
+    let ph = if diff { grid.height.to_i64() } else if planes == 2 { 536i64 } else { 768i64 }
+    let pw = if diff { grid.width.to_i64() } else { 1776i64 }
     let left = 52i64
-    let top = 76i64
-    let height = ph * planes.to_i64() + (planes.to_i64()-1) * 4
+    let top = if diff { 110i64 } else { 76i64 }
+    let gap = if diff { 20i64 } else { 4i64 }
+    let height = ph * planes.to_i64() + (planes.to_i64()-1) * gap
     let bottom = top + height
     let right = left + pw
-    let c = Canvas.new(2060, (bottom+68).to_u64(), bg_color())
+    let pad_right = if diff { 312i64 } else { 232i64 }
+    let c = Canvas.new((right+pad_right).to_u64(), (bottom+72).to_u64(), bg_color())
     let rate = sg.rate.to_f64()
     let frames = if diff && reference.frames < sg.frames { reference.frames } else { sg.frames }
     let duration = frames.to_f64() / rate
     let start = sg.start_frame.to_f64() / rate
     let label = if diff { "Difference" } else { "Spectrogram" }
     c.draw_text(left, 27, label, if diff { cyan_color() } else { amber_color() })
-    c.label_until(left+190, 27, title, ink_color(), right-660)
-    let meta = "${sg.rate} Hz      FFT ${sg.fft_size}      Hop ${sg.hop}      ${mud_core.format_f64(start, 3)} - ${mud_core.format_f64(start + duration, 3)} s"
-    c.draw_text(right-text_width(meta)-20, 27, meta, muted_color())
+    let digits = if diff { std.num.max(3u64, tick_precision(duration / 10.0)) } else { 3u64 }
+    let meta = "${sg.rate} Hz      FFT ${sg.fft_size}      Hop ${sg.hop}      ${mud_core.format_f64(start, digits)} - ${mud_core.format_f64(start + duration, digits)} s"
+    let meta_x = right-text_width(meta)-20
+    c.draw_text(left+190, 27, fit_caption(title, meta_x-left-222), ink_color())
+    c.draw_text(meta_x, 27, meta, muted_color())
+    if diff {
+        c.fill_rect(left, 67, 16, 16, spectral_color(scale.min_db, scale, true))
+        c.draw_text(left+26, 68, "Cut", ink_color())
+        c.fill_rect(left+88, 67, 16, 16, spectral_color(0.0, scale, true))
+        c.draw_text(left+114, 68, "Same", ink_color())
+        c.fill_rect(left+196, 67, 16, 16, spectral_color(scale.max_db, scale, true))
+        c.draw_text(left+222, 68, "Boost", ink_color())
+        let times = if grid.rows == 1 { "1 frame" } else { "${grid.rows} frames" }
+        let bands = if grid.bins == 1 { "1 bin" } else { "${grid.bins} bins" }
+        let summary = "$times  x  $bands  (${grid.cell_w}x${grid.cell_h} px/bin)     /     Linear Hz     /     Unfiltered bivariate"
+        c.draw_text(left+324, 68, fit_caption(summary, right - left - 332), muted_color())
+    }
     c.draw_text(right+17, top-43, "Hz", ink_color())
-    let xs: Vec<Footprint> = Vec.with_capacity(pw.to_u64())
+    let xs: Vec<Footprint> = []
     let dx = frames.to_f64() / (pw.to_f64() * sg.hop.to_f64())
-    for x in 0..pw { xs.push(footprint(x.to_f64() * dx, (x+1).to_f64() * dx, sg.rows)) }
+    if !diff {
+        for x in 0..pw { xs.push(footprint(x.to_f64() * dx, (x+1).to_f64() * dx, sg.rows)) }
+    }
     let high = mel(scale.max_hz)
     let dy = (high - mel(scale.min_hz)) / ph.to_f64()
     let bins_per_hz = sg.fft_size.to_f64() / rate
     for plane in 0..planes {
-        let y0 = top + plane.to_i64() * (ph+4)
+        let y0 = top + plane.to_i64() * (ph+gap)
         let label_ch = if plane == 1 || sg.channel == "right" { "R" } else if sg.channel == "mono" || sg.channel == "stereo" { "M" } else { "L" }
         c.draw_text(18, y0 + ph/2 - 8, label_ch, muted_color())
         c.fill_rect(left-1, y0-1, pw+2, ph+2, grid_color())
-        for y in 0..ph {
-            let hi = from_mel(high - y.to_f64() * dy) * bins_per_hz
-            let lo = from_mel(high - (y+1).to_f64() * dy) * bins_per_hz
-            let band = footprint(lo, hi, sg.bins)
-            for x in 0..pw {
-                let time = xs[x.to_u64()]
-                let db = pixel_db(sg, plane, time, band)
-                if diff {
-                    let baseline = pixel_db(reference, plane, time, band)
-                    db = std.f64.max(db, -100.0) - std.f64.max(baseline, -100.0)
+        if diff {
+            draw_difference(mut c, sg, reference, plane, scale, grid, left, y0)
+        } else {
+            for y in 0..ph {
+                let hi = from_mel(high - y.to_f64() * dy) * bins_per_hz
+                let lo = from_mel(high - (y+1).to_f64() * dy) * bins_per_hz
+                let band = footprint(lo, hi, sg.bins)
+                for x in 0..pw {
+                    let db = pixel_db(sg, plane, xs[x.to_u64()], band)
+                    c.blend_px(left+x, y0+y, spectral_color(db, scale, false))
                 }
-                c.blend_px(left + x, y0 + y, spectral_color(db, scale, diff))
             }
         }
-        frequency_axis(mut c, right, y0, ph, scale)
+        frequency_axis(mut c, right, y0, ph, scale, grid, if diff { rate/sg.fft_size.to_f64() } else { 0.0 })
     }
-    time_axis(mut c, left, bottom, pw, start, duration)
-    level_axis(mut c, right+119, top, height, scale, diff)
+    if diff && grid.rows <= 12 {
+        for r in 0..grid.rows {
+            let label_s = mud_core.format_f64(sg.times[r], std.num.max(3u64, tick_precision(sg.hop.to_f64()/rate)))
+            let x = left + ((2*r+1)*grid.width/(2*grid.rows)).to_i64()
+            c.fill_rect(x, bottom, 1, 12, muted_color())
+            c.draw_text(x-text_width(label_s)/2, bottom+23, label_s, muted_color())
+        }
+        c.draw_text(right+50, bottom+23, "s", muted_color())
+    } else {
+        let hop_s = if diff { sg.hop.to_f64()/rate } else { 0.0 }
+        time_axis(mut c, left, bottom, pw, start, if diff { grid.rows.to_f64()*hop_s } else { duration }, hop_s)
+    }
+    if diff {
+        bivariate_legend(mut c, right+124, top, height, scale)
+    } else {
+        level_axis(mut c, right+119, top, height, scale)
+    }
     encode_png_rgba(c.width.to_u32(), c.height.to_u32(), c.pixels)
 }

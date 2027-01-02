@@ -34,6 +34,45 @@ test "spectrogram color scales follow magnitude and difference direction" {
     assert std.f64.abs(from_mel(mel(440.0)) - 440.0) < 0.00001
 }
 
+test "difference colors retain quiet, tiny and out-of-scale changes" {
+    let scale = PlotScale { min_hz: 0.0, max_hz: 24000.0, min_db: -18.0, max_db: 18.0 }
+    let cut = difference_color(-300.0, -299.99999, scale)
+    let boost = difference_color(-175.0, -181.0, scale)
+    let same_quiet = difference_color(-175.0, -175.0, scale)
+    let same_loud = difference_color(-12.0, -12.0, scale)
+    assert same_quiet.r == difference_bg().r && same_quiet.b == difference_bg().b
+    assert same_loud.r == same_loud.b && same_loud.r > same_quiet.r
+    assert cut.b > same_quiet.b && cut.b > cut.r
+    assert boost.r > same_quiet.r && boost.r > boost.b
+    assert difference_color(-12.0, -120.0, scale).g > difference_color(-12.0, -30.0, scale).g
+}
+
+test "difference grid keeps every frame and bin independent including adjacent opposite changes" {
+    let a = mud_core.generate_signal("sine", 0.05, 48000, 750.0, 0.5f32, 1)?
+    let s = mud_lab.analyze_spectrogram(a, 8, 1, "both")?
+    let ref = mud_lab.analyze_spectrogram(a, 8, 1, "both")?
+    let scale = PlotScale { min_hz: 0.0, max_hz: 24000.0, min_db: -18.0, max_db: 18.0 }
+    let grid = difference_grid(s, s.rows, scale)
+    assert grid.width == 2400 && grid.bins == 5 && grid.height >= grid.bins
+    assert grid.width == grid.rows * grid.cell_w && grid.height == grid.bins * grid.cell_h
+    let end = s.db_grid.len()-1
+    s.db_grid[end] = -130.0f32
+    ref.db_grid[end] = -140.0f32
+    s.db_grid[end-1] = -140.0f32
+    ref.db_grid[end-1] = -130.0f32
+    let c = Canvas.new(grid.width, grid.height, difference_bg())
+    draw_difference(mut c, s, ref, 1, scale, grid, 0, 0)
+    let x = grid.width-1
+    let y = grid.cell_h
+    assert c.pixels[4*x] > c.pixels[4*x+2]
+    let next = 4*(grid.width*y+x)
+    assert c.pixels[next] < c.pixels[next+2]
+    assert c.pixels[4*(x-1)] == c.pixels[4*(x-1)+2]
+    let full = mud_lab.analyze_spectrogram(a, 4096, 256, "both")?
+    let large = difference_grid(full, full.rows, scale)
+    assert large.height >= 2049 && large.first == 0 && large.bins == 2049
+}
+
 test "spectrogram pixels interpolate on zoom and preserve peaks on reduction" {
     let grid = [-90.0f32, -60.0f32, -10.0f32, -80.0f32]
     assert band_value(grid, 0, footprint(0.25, 0.75, 4)) == -75.0
