@@ -24,7 +24,16 @@
 static void* open_clap_module(const char* path, char* resolved_out, size_t resolved_cap) {
 #ifdef _WIN32
     snprintf(resolved_out, resolved_cap, "%s", path);
-    return (void*)LoadLibraryA(path);
+    int n = MultiByteToWideChar(CP_UTF8, 0, path, -1, NULL, 0);
+    if (n <= 0) return NULL;
+    wchar_t* wpath = (wchar_t*)malloc((size_t)n * sizeof(wchar_t));
+    if (!wpath) return NULL;
+    HMODULE mod = NULL;
+    if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, n) > 0) {
+        mod = LoadLibraryW(wpath);
+    }
+    free(wpath);
+    return (void*)mod;
 #else
     struct stat st;
     if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
@@ -132,6 +141,8 @@ static int64_t mem_read(const clap_istream_t* stream, void* buffer, uint64_t siz
 }
 
 int main(int argc, char** argv) {
+    setvbuf(stdout, NULL, _IONBF, 0);
+    setvbuf(stderr, NULL, _IONBF, 0);
     if (argc < 2) {
         fprintf(stderr, "usage: mud-clap-probe <path/to/Plugin.clap>\n");
         return 2;
@@ -142,7 +153,7 @@ int main(int argc, char** argv) {
 #ifndef _WIN32
         fprintf(stderr, "FAIL: dlopen(%s): %s\n", resolved, dlerror());
 #else
-        fprintf(stderr, "FAIL: LoadLibrary(%s)\n", resolved);
+        fprintf(stderr, "FAIL: LoadLibraryW(%s): err=%lu\n", resolved, (unsigned long)GetLastError());
 #endif
         return 1;
     }

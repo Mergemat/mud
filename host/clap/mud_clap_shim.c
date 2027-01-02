@@ -13,6 +13,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -204,7 +205,10 @@ static bool load_blood_runtime(void) {
     wcscat(path, dll_w);
 
     HMODULE mod = LoadLibraryW(path);
-    if (!mod) return false;
+    if (!mod) {
+        fprintf(stderr, "mud_clap: LoadLibraryW failed (err=%lu)\n", (unsigned long)GetLastError());
+        return false;
+    }
     g_blood_mod = mod;
 
     // Permanently pin the Blood DLL so DAW FreeLibrary calls never unload TLS state.
@@ -218,7 +222,10 @@ static bool load_blood_runtime(void) {
     #define BIND_RT(field, sym) \
         do { \
             FARPROC _p = GetProcAddress(mod, sym); \
-            if (!_p) return false; \
+            if (!_p) { \
+                fprintf(stderr, "mud_clap: missing Blood export '%s'\n", sym); \
+                return false; \
+            } \
             memcpy(&g_rt.field, &_p, sizeof(g_rt.field)); \
         } while (0)
     BIND_RT(create, "mud_clap_create");

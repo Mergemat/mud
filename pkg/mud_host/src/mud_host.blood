@@ -17,7 +17,16 @@ fn run_command(mut cmd: std.sys.Command, args: [str]) -> (bool, str, str) needs 
         .Code(c) => c == 0u8,
         _ => false,
     }
-    (ok, std.text.from_utf8_lossy(res.stdout), std.text.from_utf8_lossy(res.stderr))
+    let stderr_s = std.text.from_utf8_lossy(res.stderr)
+    if !ok && stderr_s.trim().is_empty() {
+        let code_desc = match res.status {
+            .Code(c) => "exit code $c",
+            .Signal(s) => "signal $s",
+            _ => "terminated abnormally",
+        }
+        stderr_s = "($code_desc)"
+    }
+    (ok, std.text.from_utf8_lossy(res.stdout), stderr_s)
 }
 
 fn tools_dir() -> str needs { std.sys.Env, std.sys.Fs } {

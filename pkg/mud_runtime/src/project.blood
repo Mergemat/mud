@@ -223,7 +223,19 @@ fn generate_clap_abi_shim(ns: str, ty: str) -> str {
     out.push_str("@export(\"mud_clap_preset_catalog_json\")\npub fn __mud_clap_preset_catalog_json(handle: u64, mut buf: [u8]) -> u64 {\n    mud_plugin.clap_abi_preset_catalog_json<$ty>(handle, mut buf)\n}\n\n")
     out.push_str("@export(\"mud_clap_preset_action\")\npub fn __mud_clap_preset_action(handle: u64, action: [u8], arg: [u8], mut out_buf: [u8], mut out_len: u64) -> i32 {\n    provide { std.sys.SystemFs } {\n        mud_plugin.clap_abi_preset_action<$ty>(handle, action, arg, mut out_buf, mut out_len)\n    }\n}\n\n")
     out.push_str("@export(\"mud_clap_analysis_pop\")\npub fn __mud_clap_analysis_pop(handle: u64, mut out_snap: mud_plugin.ClapAnalysisOut) -> u32 {\n    mud_plugin.clap_abi_analysis_pop<$ty>(handle, mut out_snap)\n}\n\n")
-    out.push_str("pub fn __mud_ui_anchor() -> u32 { mud_ui.c_mud_ui_shader_count(0u64) }\n")
+    out.push_str("@export(\"mud_ui_create\")\npub fn __mud_ui_create(editor_json: [u8], params_json: [u8], plugin_title: [u8], host_callbacks: Option<std.ffi.Ptr<u8>>) -> u64 {\n    provide { mud_ui.UiHostCb } {\n        mud_ui.abi_create(editor_json, params_json, plugin_title, host_callbacks)\n    }\n}\n\n")
+    out.push_str("@export(\"mud_ui_destroy\")\npub fn __mud_ui_destroy(handle: u64) {\n    provide { mud_ui.UiHostCb } {\n        mud_ui.abi_destroy(handle)\n    }\n}\n\n")
+    out.push_str("@export(\"mud_ui_get_size\")\npub fn __mud_ui_get_size(handle: u64, mut out_w: u32, mut out_h: u32) {\n    mud_ui.abi_get_size(handle, mut out_w, mut out_h)\n}\n\n")
+    out.push_str("@export(\"mud_ui_set_size\")\npub fn __mud_ui_set_size(handle: u64, width: u32, height: u32) {\n    mud_ui.abi_set_size(handle, width, height)\n}\n\n")
+    out.push_str("@export(\"mud_ui_set_scale\")\npub fn __mud_ui_set_scale(handle: u64, scale: f64) {\n    mud_ui.abi_set_scale(handle, scale)\n}\n\n")
+    out.push_str("@export(\"mud_ui_mouse_event\")\npub fn __mud_ui_mouse_event(handle: u64, ev: mud_ui.CMouseEvent) -> i32 {\n    provide { mud_ui.UiHostCb } {\n        mud_ui.abi_mouse_event(handle, ev)\n    }\n}\n\n")
+    out.push_str("@export(\"mud_ui_key_event\")\npub fn __mud_ui_key_event(handle: u64, ev: mud_ui.CKeyEvent) -> i32 {\n    provide { mud_ui.UiHostCb } {\n        mud_ui.abi_key_event(handle, ev)\n    }\n}\n\n")
+    out.push_str("@export(\"mud_ui_tick_and_render\")\npub fn __mud_ui_tick_and_render(handle: u64, mut rgba_out: [u8], width: u32, height: u32, mut dirty_out: mud_ui.CDirtyRect) -> i32 {\n    provide { mud_ui.UiHostCb } {\n        mud_ui.abi_tick_and_render(handle, mut rgba_out, width, height, mut dirty_out)\n    }\n}\n\n")
+    out.push_str("@export(\"mud_ui_set_shader_frame\")\npub fn __mud_ui_set_shader_frame(handle: u64, shader_index: u32, pixels: [u8], width: u32, height: u32, pixel_format: i32) {\n    mud_ui.abi_set_shader_frame(handle, shader_index, pixels, width, height, pixel_format)\n}\n\n")
+    out.push_str("@export(\"mud_ui_notify_params_changed\")\npub fn __mud_ui_notify_params_changed(handle: u64) {\n    provide { mud_ui.UiHostCb } {\n        mud_ui.abi_notify_params_changed(handle)\n    }\n}\n\n")
+    out.push_str("@export(\"mud_ui_notify_presets_changed\")\npub fn __mud_ui_notify_presets_changed(handle: u64) {\n    provide { mud_ui.UiHostCb } {\n        mud_ui.abi_notify_presets_changed(handle)\n    }\n}\n\n")
+    out.push_str("@export(\"mud_ui_shader_count\")\npub fn __mud_ui_shader_count(handle: u64) -> u32 {\n    mud_ui.abi_shader_count(handle)\n}\n\n")
+    out.push_str("@export(\"mud_ui_shader_info\")\npub fn __mud_ui_shader_info(handle: u64, shader_index: u32, mut out_w: u32, mut out_h: u32, mut out_fps: u32, mut out_src: [u8]) -> u64 {\n    mud_ui.abi_shader_info(handle, shader_index, mut out_w, mut out_h, mut out_fps, mut out_src)\n}\n")
     std.bytes.Bytes.into_str(move out) ?? ""
 }
 

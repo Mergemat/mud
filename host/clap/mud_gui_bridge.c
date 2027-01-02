@@ -118,7 +118,10 @@ static bool resolve_ui_full_api(const mud_gui_host_t* host, MudUiFullApi* out) {
     #define BIND_UI(field, sym) \
         do { \
             void* _p = host->resolve_blood_symbol(sym); \
-            if (!_p) return false; \
+            if (!_p) { \
+                fprintf(stderr, "mud_gui: missing Blood UI export '%s'\n", sym); \
+                return false; \
+            } \
             memcpy(&out->field, &_p, sizeof(out->field)); \
         } while (0)
     BIND_UI(create, "mud_ui_create");

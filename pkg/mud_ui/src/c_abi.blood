@@ -62,7 +62,7 @@ pub struct CAnalysisHeader {
     pub out_peak_hz: f32
 }
 
-extern service UiHostCb {
+pub extern service UiHostCb {
     fn store(raw_ptr: Option<std.ffi.Ptr<u8>>) -> u64 = "mud_ui_cb_store"
     fn free_cb(handle: u64) = "mud_ui_cb_free"
     fn has_get_param(handle: u64) -> i32 = "mud_ui_cb_has_get_param"
@@ -184,38 +184,31 @@ fn pull_host_state(mut e: UiEngine) needs { UiHostCb } {
     }
 }
 
-@export("mud_ui_create")
-pub fn c_mud_ui_create(
+pub fn abi_create(
     editor_json: [u8],
     params_json: [u8],
     plugin_title: [u8],
     host_callbacks: Option<std.ffi.Ptr<u8>>,
-) -> u64 {
-    provide { UiHostCb } {
-        let ej = slice_to_str(editor_json)
-        let pj = slice_to_str(params_json)
-        let title = slice_to_str(plugin_title)
-        let params = parse_params_json(pj)
-        let engine = try { UiEngine.create(ej, params, title)? } catch { mud_core.MudError { .. } => return 0u64 }
-        engine.cb_handle = UiHostCb.store(host_callbacks)
-        pull_preset_catalog(mut engine)
-        pull_host_state(mut engine)
-        std.hot.box_new_shared(move engine)
-    }
+) -> u64 needs { UiHostCb } {
+    let ej = slice_to_str(editor_json)
+    let pj = slice_to_str(params_json)
+    let title = slice_to_str(plugin_title)
+    let params = parse_params_json(pj)
+    let engine = try { UiEngine.create(ej, params, title)? } catch { mud_core.MudError { .. } => return 0u64 }
+    engine.cb_handle = UiHostCb.store(host_callbacks)
+    pull_preset_catalog(mut engine)
+    pull_host_state(mut engine)
+    std.hot.box_new_shared(move engine)
 }
 
-@export("mud_ui_destroy")
-pub fn c_mud_ui_destroy(handle: u64) {
+pub fn abi_destroy(handle: u64) needs { UiHostCb } {
     if handle == 0u64 { return }
-    provide { UiHostCb } {
-        let cb = std.hot.with_box<UiEngine, u64>(handle) { e => e.cb_handle }
-        if cb != 0u64 { UiHostCb.free_cb(cb) }
-        std.hot.box_drop<UiEngine>(handle)
-    }
+    let cb = std.hot.with_box<UiEngine, u64>(handle) { e => e.cb_handle }
+    if cb != 0u64 { UiHostCb.free_cb(cb) }
+    std.hot.box_drop<UiEngine>(handle)
 }
 
-@export("mud_ui_get_size")
-pub fn c_mud_ui_get_size(handle: u64, mut out_w: u32, mut out_h: u32) {
+pub fn abi_get_size(handle: u64, mut out_w: u32, mut out_h: u32) {
     if handle == 0u64 {
         out_w = 0u32
         out_h = 0u32
@@ -226,70 +219,61 @@ pub fn c_mud_ui_get_size(handle: u64, mut out_w: u32, mut out_h: u32) {
     out_h = sz.1
 }
 
-@export("mud_ui_set_size")
-pub fn c_mud_ui_set_size(handle: u64, width: u32, height: u32) {
+pub fn abi_set_size(handle: u64, width: u32, height: u32) {
     if handle == 0u64 { return }
     std.hot.with_box_mut<UiEngine, ()>(handle) { mut e => e.set_size(width, height) }
 }
 
-@export("mud_ui_set_scale")
-pub fn c_mud_ui_set_scale(handle: u64, scale: f64) {
+pub fn abi_set_scale(handle: u64, scale: f64) {
     if handle == 0u64 { return }
     std.hot.with_box_mut<UiEngine, ()>(handle) { mut e => e.set_scale(scale) }
 }
 
-@export("mud_ui_mouse_event")
-pub fn c_mud_ui_mouse_event(handle: u64, ev: CMouseEvent) -> i32 {
+pub fn abi_mouse_event(handle: u64, ev: CMouseEvent) -> i32 needs { UiHostCb } {
     if handle == 0u64 { return 0i32 }
-    provide { UiHostCb } {
-        let e = std.hot.box_take<UiEngine>(handle)
-        let inp = MouseInput {
-            kind: ev.kind,
-            button: ev.button,
-            x: ev.x,
-            y: ev.y,
-            wheel_dx: ev.wheel_dx,
-            wheel_dy: ev.wheel_dy,
-            clicks: ev.clicks,
-            mods: ev.mods,
-        }
-        let changed = e.handle_mouse(inp)
-        flush_host_actions(mut e)
-        std.hot.box_put<UiEngine>(handle, move e)
-        if changed { 1i32 } else { 0i32 }
+    let e = std.hot.box_take<UiEngine>(handle)
+    let inp = MouseInput {
+        kind: ev.kind,
+        button: ev.button,
+        x: ev.x,
+        y: ev.y,
+        wheel_dx: ev.wheel_dx,
+        wheel_dy: ev.wheel_dy,
+        clicks: ev.clicks,
+        mods: ev.mods,
     }
+    let changed = e.handle_mouse(inp)
+    flush_host_actions(mut e)
+    std.hot.box_put<UiEngine>(handle, move e)
+    if changed { 1i32 } else { 0i32 }
 }
 
-@export("mud_ui_key_event")
-pub fn c_mud_ui_key_event(handle: u64, ev: CKeyEvent) -> i32 {
+pub fn abi_key_event(handle: u64, ev: CKeyEvent) -> i32 needs { UiHostCb } {
     if handle == 0u64 { return 0i32 }
-    provide { UiHostCb } {
-        let e = std.hot.box_take<UiEngine>(handle)
-        let tlen = std.num.min(ev.text_len.to_u64(), 32u64)
-        let txt_bytes: Vec<u8> = Vec.with_capacity(tlen)
-        for i in 0..tlen { txt_bytes.push(ev.text_utf8[i]) }
-        let txt = slice_to_str(txt_bytes)
-        let inp = KeyInput {
-            kind: ev.kind,
-            key_code: ev.key_code,
-            mods: ev.mods,
-            text: move txt,
-        }
-        let handled = e.handle_key(inp)
-        flush_host_actions(mut e)
-        std.hot.box_put<UiEngine>(handle, move e)
-        if handled { 1i32 } else { 0i32 }
+    let e = std.hot.box_take<UiEngine>(handle)
+    let tlen = std.num.min(ev.text_len.to_u64(), 32u64)
+    let txt_bytes: Vec<u8> = Vec.with_capacity(tlen)
+    for i in 0..tlen { txt_bytes.push(ev.text_utf8[i]) }
+    let txt = slice_to_str(txt_bytes)
+    let inp = KeyInput {
+        kind: ev.kind,
+        key_code: ev.key_code,
+        mods: ev.mods,
+        text: move txt,
     }
+    let handled = e.handle_key(inp)
+    flush_host_actions(mut e)
+    std.hot.box_put<UiEngine>(handle, move e)
+    if handled { 1i32 } else { 0i32 }
 }
 
-@export("mud_ui_tick_and_render")
-pub fn c_mud_ui_tick_and_render(
+pub fn abi_tick_and_render(
     handle: u64,
     mut rgba_out: [u8],
     width: u32,
     height: u32,
     mut dirty_out: CDirtyRect,
-) -> i32 {
+) -> i32 needs { UiHostCb } {
     if handle == 0u64 || width == 0u32 || height == 0u32 {
         dirty_out = CDirtyRect { x: 0i32, y: 0i32, width: 0i32, height: 0i32, changed: 0i32 }
         return 0i32
@@ -299,35 +283,32 @@ pub fn c_mud_ui_tick_and_render(
         dirty_out = CDirtyRect { x: 0i32, y: 0i32, width: 0i32, height: 0i32, changed: 0i32 }
         return 0i32
     }
-    provide { UiHostCb } {
-        let e = std.hot.box_take<UiEngine>(handle)
-        pull_host_state(mut e)
-        if !e.dirty && e.frame_count > 0u64 {
-            std.hot.box_put<UiEngine>(handle, move e)
-            dirty_out = CDirtyRect { x: 0i32, y: 0i32, width: 0i32, height: 0i32, changed: 0i32 }
-            return 0i32
-        }
-        let fb = Framebuffer.new(width.to_u64(), height.to_u64())
-        let dr = e.render_into(mut fb)
-        let i = 0u64
-        while i < need {
-            rgba_out[i] = fb.pixels[i]
-            i += 1u64
-        }
+    let e = std.hot.box_take<UiEngine>(handle)
+    pull_host_state(mut e)
+    if !e.dirty && e.frame_count > 0u64 {
         std.hot.box_put<UiEngine>(handle, move e)
-        dirty_out = CDirtyRect {
-            x: dr.x.to_i32(),
-            y: dr.y.to_i32(),
-            width: dr.w.to_i32(),
-            height: dr.h.to_i32(),
-            changed: 1i32,
-        }
-        1i32
+        dirty_out = CDirtyRect { x: 0i32, y: 0i32, width: 0i32, height: 0i32, changed: 0i32 }
+        return 0i32
     }
+    let fb = Framebuffer.new(width.to_u64(), height.to_u64())
+    let dr = e.render_into(mut fb)
+    let i = 0u64
+    while i < need {
+        rgba_out[i] = fb.pixels[i]
+        i += 1u64
+    }
+    std.hot.box_put<UiEngine>(handle, move e)
+    dirty_out = CDirtyRect {
+        x: dr.x.to_i32(),
+        y: dr.y.to_i32(),
+        width: dr.w.to_i32(),
+        height: dr.h.to_i32(),
+        changed: 1i32,
+    }
+    1i32
 }
 
-@export("mud_ui_set_shader_frame")
-pub fn c_mud_ui_set_shader_frame(
+pub fn abi_set_shader_frame(
     handle: u64,
     shader_index: u32,
     pixels: [u8],
@@ -341,36 +322,28 @@ pub fn c_mud_ui_set_shader_frame(
     }
 }
 
-@export("mud_ui_notify_params_changed")
-pub fn c_mud_ui_notify_params_changed(handle: u64) {
+pub fn abi_notify_params_changed(handle: u64) needs { UiHostCb } {
     if handle == 0u64 { return }
-    provide { UiHostCb } {
-        let e = std.hot.box_take<UiEngine>(handle)
-        pull_host_state(mut e)
-        e.dirty = true
-        std.hot.box_put<UiEngine>(handle, move e)
-    }
+    let e = std.hot.box_take<UiEngine>(handle)
+    pull_host_state(mut e)
+    e.dirty = true
+    std.hot.box_put<UiEngine>(handle, move e)
 }
 
-@export("mud_ui_notify_presets_changed")
-pub fn c_mud_ui_notify_presets_changed(handle: u64) {
+pub fn abi_notify_presets_changed(handle: u64) needs { UiHostCb } {
     if handle == 0u64 { return }
-    provide { UiHostCb } {
-        let e = std.hot.box_take<UiEngine>(handle)
-        pull_preset_catalog(mut e)
-        e.dirty = true
-        std.hot.box_put<UiEngine>(handle, move e)
-    }
+    let e = std.hot.box_take<UiEngine>(handle)
+    pull_preset_catalog(mut e)
+    e.dirty = true
+    std.hot.box_put<UiEngine>(handle, move e)
 }
 
-@export("mud_ui_shader_count")
-pub fn c_mud_ui_shader_count(handle: u64) -> u32 {
+pub fn abi_shader_count(handle: u64) -> u32 {
     if handle == 0u64 { return 0u32 }
     std.hot.with_box<UiEngine, u32>(handle) { e => e.scene.shader_count.to_u32() }
 }
 
-@export("mud_ui_shader_info")
-pub fn c_mud_ui_shader_info(
+pub fn abi_shader_info(
     handle: u64,
     shader_index: u32,
     mut out_w: u32,
