@@ -220,6 +220,17 @@ make_clapfirst_plugins(
     ${standalone_args}
 )
 
+if(UNIX AND NOT APPLE)
+    # Keep embedded Blood runtime TLS/exit hooks safe across DAW/validator dlclose(),
+    # matching Windows permanent DLL pinning and macOS ObjC image retention.
+    if(TARGET MUDProduct_clap)
+        target_link_options(MUDProduct_clap PRIVATE "-Wl,-z,nodelete")
+    endif()
+    if(TARGET MUDProduct_vst3)
+        target_link_options(MUDProduct_vst3 PRIVATE "-Wl,-z,nodelete")
+    endif()
+endif()
+
 # CommandLineTools-only macOS standalone using clap-wrapper's CoreAudio/CoreMIDI
 # host and AppDelegate without requiring Xcode's `ibtool`.
 if(APPLE AND MUD_BUILD_STANDALONE AND MUD_MACOS_NO_IBTOOL)

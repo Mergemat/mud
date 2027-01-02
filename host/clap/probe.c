@@ -174,7 +174,9 @@ int main(int argc, char** argv) {
         fprintf(stderr, "FAIL: invalid plugin descriptor\n");
         entry->deinit(); close_mod(mod); return 1;
     }
-    printf("CLAP: %s (%s) v%s by %s\n", desc->name, desc->id, desc->version ? desc->version : "", desc->vendor ? desc->vendor : "");
+    char plugin_name[256];
+    snprintf(plugin_name, sizeof(plugin_name), "%s", desc->name);
+    printf("CLAP: %s (%s) v%s by %s\n", plugin_name, desc->id, desc->version ? desc->version : "", desc->vendor ? desc->vendor : "");
 
     const clap_plugin_t* plug = factory->create_plugin(factory, &g_host, desc->id);
     if (!plug || !plug->init(plug)) {
@@ -388,6 +390,6 @@ int main(int argc, char** argv) {
     plug->destroy(plug);
     entry->deinit();
     close_mod(mod);
-    printf("PASS: %s\n", desc->name);
+    printf("PASS: %s\n", plugin_name);
     return 0;
 }
