@@ -2,11 +2,9 @@
 # Builds CLAP (.clap), VST3 (.vst3), AUv2 (.component on macOS), and Standalone.
 
 cmake_minimum_required(VERSION 3.22)
-if(MSVC)
-    cmake_policy(SET CMP0091 NEW)
-    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL" CACHE STRING "" FORCE)
-    set(SMTG_USE_STATIC_CRT OFF CACHE BOOL "" FORCE)
-endif()
+cmake_policy(SET CMP0091 NEW)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL" CACHE STRING "" FORCE)
+set(SMTG_USE_STATIC_CRT OFF CACHE BOOL "" FORCE)
 project(MUDClapProduct LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 11)

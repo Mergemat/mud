@@ -326,10 +326,18 @@ if [[ ${MUD_TEST_NATIVE:-0} == 1 ]]; then
     test ! -e .tools
     export HTTPS_PROXY=http://127.0.0.1:1 HTTP_PROXY=http://127.0.0.1:1
     export https_proxy="$HTTPS_PROXY" http_proxy="$HTTP_PROXY" NO_PROXY= no_proxy=
-    PATH="$tmp/minimal:$PATH" mud build "$example" --out "native products" -j 3 --validate --json > build.json
+    if ! PATH="$tmp/minimal:$PATH" mud build "$example" --out "native products" -j 3 --validate --json > build.json; then
+        echo "=== mud build --validate failed; build.json ===" >&2
+        cat build.json >&2 || true
+        ls -laR "native products" >&2 || true
+        exit 1
+    fi
     test ! -e .tools
-    grep -Fq '"validated":true' build.json
-    grep -Fq '"output":"native products"' build.json
+    if ! grep -Fq '"validated":true' build.json || ! grep -Fq '"output":"native products"' build.json; then
+        echo "=== unexpected build.json ===" >&2
+        cat build.json >&2 || true
+        exit 1
+    fi
     if [[ $(uname -s) == Darwin ]]; then
         test -x "native products/Saturator.clap/Contents/MacOS/Saturator"
         test -x "native products/Saturator.component/Contents/MacOS/Saturator"
@@ -338,8 +346,11 @@ if [[ ${MUD_TEST_NATIVE:-0} == 1 ]]; then
             codesign --verify --strict "$bundle"
         done
     else
-        test -s "native products/Saturator.clap"
-        test -s "native products/Saturator.vst3/Contents/"*-linux/Saturator.so
+        if ! test -s "native products/Saturator.clap" || ! test -s "native products/Saturator.vst3/Contents/"*-linux/Saturator.so; then
+            echo "=== missing expected Linux artifacts ===" >&2
+            ls -laR "native products" >&2 || true
+            exit 1
+        fi
     fi
     # Reopen the relocated artifact directly. Rebuilding would replace it.
     case "$(uname -sm)" in

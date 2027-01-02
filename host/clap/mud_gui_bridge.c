@@ -2,6 +2,10 @@
 // Zero JUCE dependencies. Works across macOS (NSView + Metal WGSL shaders),
 // Windows (HWND + pinned Blood DLL), and Linux (X11 + CLAP timer).
 
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "mud_gui_hooks.h"
 #include "mud_platform_view.h"
 #include "mud_ui.h"
