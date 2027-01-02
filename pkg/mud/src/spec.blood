@@ -222,6 +222,8 @@ pub struct PluginSpec {
     pub oversample: u64 = 1u64
     pub latency_samples: u64 = 0u64
     pub latency_ms: f64 = 0.0
+    pub max_latency_samples: u64 = 0u64
+    pub max_latency_ms: f64 = 0.0
     pub tail_seconds: f64 = 0.0
     pub midi_in: bool = false
     pub midi_out: bool = false

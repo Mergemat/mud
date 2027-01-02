@@ -29,6 +29,8 @@ protected:
     KernelLibrary() = default;
     #define MUD_BIND(symbol) decltype(&::symbol) symbol = bind<decltype(&::symbol)>(#symbol)
     MUD_BIND(mud_kernel_latency);
+    MUD_BIND(mud_kernel_max_latency);
+    MUD_BIND(mud_kernel_current_latency);
     MUD_BIND(mud_kernel_create);
     MUD_BIND(mud_kernel_destroy);
     MUD_BIND(mud_kernel_reset);

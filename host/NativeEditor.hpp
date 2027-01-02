@@ -930,7 +930,7 @@ private:
         if (rehearsing) rehearsal.attach(*this);
         if (needsAudio) {
             if (rehearsing) {
-                manual = std::make_unique<AnalysisStream<Kernel::latencySamples>>();
+                manual = std::make_unique<AnalysisStream<Kernel::maxLatencySamples>>();
                 manual->configure(fft, history, waveform);
                 source.spectrum.listen(true);
             } else {
@@ -1034,8 +1034,8 @@ private:
     NativeRehearsal rehearsal;
     const bool rehearsing = NativeRehearsal::requested();
     double rehearsalTime = 0, rehearsalDelta = 0;
-    std::unique_ptr<AnalysisStream<Kernel::latencySamples>> manual;
-    using Analyser = NativeAnalysis<Kernel::latencySamples>;
+    std::unique_ptr<AnalysisStream<Kernel::maxLatencySamples>> manual;
+    using Analyser = NativeAnalysis<Kernel::maxLatencySamples>;
     std::unique_ptr<Analyser> analysis;
     bool needsAudio = false;
     std::array<bool, parameterCount> watched {};

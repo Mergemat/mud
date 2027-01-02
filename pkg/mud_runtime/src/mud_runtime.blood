@@ -6,6 +6,8 @@ pub extern service DlKernel {
     fn describe(handle: u64, mut buf: [u8]) -> u64 = "mud_dl_describe"
     fn view(handle: u64, mut buf: [u8]) -> u64 = "mud_dl_view"
     fn latency(handle: u64, rate: f64) -> i32 = "mud_dl_latency"
+    fn max_latency(handle: u64, rate: f64) -> i32 = "mud_dl_max_latency"
+    fn current_latency(handle: u64, inst: u64) -> i32 = "mud_dl_current_latency"
     fn create(handle: u64, rate: f64) -> u64 = "mud_dl_create"
     fn destroy(handle: u64, inst: u64) = "mud_dl_destroy"
     fn reset(handle: u64, inst: u64, rate: f64) = "mud_dl_reset"
@@ -517,6 +519,25 @@ pub fn render_with_engine(
             mut tap_l[start_tap..end_tap], mut tap_r[start_tap..end_tap],
             tap_idx, blk_sl, blk_sr,
         )
+        let cur_lat_i32 = DlKernel.current_latency(eng.handle, inst)
+        if cur_lat_i32 >= 0i32 {
+            let cur_lat = cur_lat_i32.to_u64()
+            if cur_lat != lat {
+                if opts.align && cur_lat > lat {
+                    let extra = cur_lat - lat
+                    for _ in 0..extra {
+                        out_l.push(0.0f32)
+                        out_r.push(0.0f32)
+                        if tap_idx >= 0i32 {
+                            tap_l.push(0.0f32)
+                            tap_r.push(0.0f32)
+                        }
+                    }
+                    total_frames += extra
+                }
+                lat = cur_lat
+            }
+        }
         if c.spec.midi_out {
             let count = DlKernel.midi_out(eng.handle, inst, mut midi_scratch)
             let n_ev = if count > 0i32 { count.to_u64() } else { 0u64 }

@@ -23,6 +23,7 @@ pub struct CompiledPlugin {
     pub spec: mud.PluginSpec
     pub view_json: str
     pub latency_samples: u64
+    pub max_latency_samples: u64
     pub kernel_hash: str
     pub cdylib_path: str
     pub compile_ms: f64
@@ -167,6 +168,8 @@ fn generate_abi_shim(ns: str, ty: str, has_view: bool) -> str {
     out.push_str("@export(\"mud_kernel_describe\")\npub fn __mud_abi_describe(mut buf: [u8]) -> u64 {\n    mud.abi_describe<$ty>(mut buf)\n}\n\n")
     out.push_str("@export(\"mud_kernel_view\")\npub fn __mud_abi_view(mut buf: [u8]) -> u64 {\n    mud.abi_view_json($view_expr, mut buf)\n}\n\n")
     out.push_str("@export(\"mud_kernel_latency\")\npub fn __mud_abi_latency(rate: f64) -> i32 {\n    mud.abi_latency<$ty>(rate)\n}\n\n")
+    out.push_str("@export(\"mud_kernel_max_latency\")\npub fn __mud_abi_max_latency(rate: f64) -> i32 {\n    mud.abi_max_latency<$ty>(rate)\n}\n\n")
+    out.push_str("@export(\"mud_kernel_current_latency\")\npub fn __mud_abi_current_latency(handle: u64) -> i32 {\n    mud.abi_current_latency<$ty>(handle)\n}\n\n")
     out.push_str("@export(\"mud_kernel_create\")\npub fn __mud_abi_create(rate: f64) -> u64 {\n    mud.abi_create<$ty>(rate)\n}\n\n")
     out.push_str("@export(\"mud_kernel_destroy\")\npub fn __mud_abi_destroy(handle: u64) {\n    mud.abi_destroy<$ty>(handle)\n}\n\n")
     out.push_str("@export(\"mud_kernel_reset\")\npub fn __mud_abi_reset(handle: u64, rate: f64) {\n    mud.abi_reset<$ty>(handle, rate)\n}\n\n")
@@ -372,12 +375,15 @@ pub fn compile_plugin(target: str) -> CompiledPlugin needs { std.sys.Env, std.sy
     let view_json = query_dl_json(handle, true)?
     let lat_i32 = DlKernel.latency(handle, 48000.0)
     let latency_samples = if lat_i32 > 0i32 { lat_i32.to_u64() } else { 0u64 }
+    let max_lat_i32 = DlKernel.max_latency(handle, 48000.0)
+    let max_latency_samples = if max_lat_i32 > 0i32 && max_lat_i32.to_u64() > latency_samples { max_lat_i32.to_u64() } else { latency_samples }
 
     CompiledPlugin {
         project: move proj,
         spec: move spec,
         view_json,
         latency_samples,
+        max_latency_samples,
         kernel_hash: key,
         cdylib_path: lib_path,
         compile_ms,
@@ -394,6 +400,8 @@ pub fn emit_plugin_hpp(c: CompiledPlugin) -> str {
     out.push_str("#include <array>\n#include <cstddef>\n#include <cstdint>\n#include <vector>\n\n")
     out.push_str("extern \"C\" {\n")
     out.push_str("int32_t  mud_kernel_latency(double rate);\n")
+    out.push_str("int32_t  mud_kernel_max_latency(double rate);\n")
+    out.push_str("int32_t  mud_kernel_current_latency(uint64_t handle);\n")
     out.push_str("uint64_t mud_kernel_create(double rate);\n")
     out.push_str("void     mud_kernel_destroy(uint64_t handle);\n")
     out.push_str("void     mud_kernel_reset(uint64_t handle, double rate);\n")
@@ -454,7 +462,10 @@ pub fn emit_plugin_hpp(c: CompiledPlugin) -> str {
 "#)
     }
     out.push_str("    static constexpr int latencySamples = ${c.latency_samples};\n")
+    out.push_str("    static constexpr int maxLatencySamples = ${c.max_latency_samples};\n")
     out.push_str("    int latencyAt(double rate) const noexcept { return mud_kernel_latency(rate); }\n")
+    out.push_str("    int maxLatencyAt(double rate) const noexcept { return mud_kernel_max_latency(rate); }\n")
+    out.push_str("    int currentLatency() const noexcept { return handle ? mud_kernel_current_latency(handle) : 0; }\n")
     out.push_str("    void setOffline(bool offline) noexcept { if (handle) mud_kernel_set_offline(handle, offline ? 1 : 0); }\n")
     out.push_str("    uint64_t handle = 0;\n")
     out.push_str("    double sampleRate = 48000.0;\n")

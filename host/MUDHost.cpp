@@ -84,7 +84,7 @@ public:
     }
     Processor() : AudioProcessor(routing()) {
         setLatencySamples(Kernel::latencySamples);
-        if constexpr (Kernel::latencySamples > 0)
+        if constexpr (Kernel::maxLatencySamples > 0)
             if (wrapperType == wrapperType_AudioUnit) auBypass = std::make_unique<AUBypass>();
         for (size_t i = 0; i < parameterCount; ++i) {
             const auto& p = parameters[i];
@@ -219,10 +219,11 @@ public:
             // be prepared. Never propagate an allocation exception into a DAW.
             return;
         }
-        setLatencySamples(kernel.latencyAt(rate));
+        activeLatency = kernel.latencyAt(rate);
+        setLatencySamples(activeLatency);
         hostBpm.store(0.f, std::memory_order_relaxed);
         for (size_t i = 0; i < parameterCount; ++i) committed[i] = read(i);
-        spectrum.prepare(rate, getLatencySamples());
+        spectrum.prepare(rate, activeLatency);
         prepared = true;
     }
 
@@ -527,7 +528,7 @@ private:
         }
         ScopedNoDenormals noDenormals;
         Values values {};
-        if (!bypassed || Kernel::latencySamples != 0) {
+        if (!bypassed || Kernel::maxLatencySamples != 0) {
             const auto version = revision.load();
             for (size_t i = 0; i < parameterCount; ++i) values[i] = read(i);
             if (writers.load() || revision.load() != version) values = committed;
@@ -579,6 +580,18 @@ private:
         spectrum.process(left, right, count, [&]() noexcept {
             mainPair.process(left, right, count, values, ramp, bypassed);
         });
+        if constexpr (Kernel::maxLatencySamples > Kernel::latencySamples) {
+            const int nextLatency = kernel.currentLatency();
+            if (nextLatency != activeLatency) {
+                activeLatency = nextLatency;
+                mainPair.setBypassLatency(activeLatency);
+#ifdef MUD_SURROUND
+                for (auto& pair : surround) pair->setBypassLatency(activeLatency);
+#endif
+                spectrum.latency = activeLatency;
+                setLatencySamples(activeLatency);
+            }
+        }
 #ifdef MUD_SURROUND
         int ch = 2;
         for (auto& pair : surround) {
@@ -598,13 +611,27 @@ private:
     struct Pair {
         Kernel dsp;
         std::vector<float> bypassRing;
+        int maxBypassLatency = 0;
+        int bypassLatency = 0;
         int bypassHead = 0;
 
         void prepare(double rate) {
             dsp.prepare(rate);
-            if constexpr (Kernel::latencySamples > 0) {
-                bypassRing.assign(4 * dsp.latencyAt(rate), 0.0f);
+            if constexpr (Kernel::maxLatencySamples > 0) {
+                maxBypassLatency = std::max(0, dsp.maxLatencyAt(rate));
+                bypassLatency = std::clamp(dsp.latencyAt(rate), 0, maxBypassLatency);
+                bypassRing.assign(size_t(4) * size_t(maxBypassLatency), 0.0f);
                 bypassHead = 0;
+            }
+        }
+        void setBypassLatency(int lat) noexcept {
+            if constexpr (Kernel::maxLatencySamples > 0) {
+                const int clamped = std::clamp(lat, 0, maxBypassLatency);
+                if (clamped != bypassLatency) {
+                    bypassLatency = clamped;
+                    std::fill(bypassRing.begin(), bypassRing.end(), 0.0f);
+                    bypassHead = 0;
+                }
             }
         }
         void reset() noexcept {
@@ -613,7 +640,7 @@ private:
             bypassHead = 0;
         }
         void process(float* left, float* right, int count, const float* values, bool ramp, bool bypassed) noexcept {
-            if constexpr (Kernel::latencySamples > 0)
+            if constexpr (Kernel::maxLatencySamples > 0)
                 advanceDry(left, right, count, values, ramp, bypassed);
             if (!bypassed) dsp.process(left, right, count, values, nullptr, nullptr, -1, ramp);
         }
@@ -621,15 +648,16 @@ private:
         // feed the dry ring, including active blocks. Keep the wet DSP state moving
         // on scratch audio during bypass so resuming doesn't replay old overlap.
         void advanceDry(float* left, float* right, int count, const float* values, bool ramp, bool bypassed) noexcept {
-            const int latency = int(bypassRing.size()/4);
-            if (!latency) return;
+            const int latency = bypassLatency;
+            if (!latency || maxBypassLatency <= 0) return;
             auto* base = bypassRing.data();
-            auto* scratchL = base + 2 * latency;
-            auto* scratchR = scratchL + latency;
+            const int stride = maxBypassLatency;
+            auto* scratchL = base + 2 * stride;
+            auto* scratchR = scratchL + stride;
             for (int offset = 0; offset < count;) {
                 const int n = std::min(latency - bypassHead, count - offset);
                 auto* dryL = base + bypassHead;
-                auto* dryR = dryL + latency;
+                auto* dryR = base + stride + bypassHead;
                 if (bypassed) {
                     std::copy_n(left + offset, n, scratchL);
                     if (right) std::copy_n(right + offset, n, scratchR);
@@ -657,6 +685,7 @@ private:
 #ifdef MUD_SURROUND
     std::vector<std::unique_ptr<Pair>> surround;
 #endif
+    int activeLatency = Kernel::latencySamples;
     bool prepared = false;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Processor)
 };

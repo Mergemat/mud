@@ -30,6 +30,8 @@ static void dl_close_lib(dl_handle_t h) { if (h) dlclose(h); }
 typedef uint64_t (*fn_describe)(uint8_t*, size_t);
 typedef uint64_t (*fn_view)(uint8_t*, size_t);
 typedef int32_t  (*fn_latency)(double);
+typedef int32_t  (*fn_max_latency)(double);
+typedef int32_t  (*fn_current_latency)(uint64_t);
 typedef uint64_t (*fn_create)(double);
 typedef void     (*fn_destroy)(uint64_t);
 typedef void     (*fn_reset)(uint64_t, double);
@@ -57,6 +59,8 @@ typedef struct {
     fn_describe describe;
     fn_view view;
     fn_latency latency;
+    fn_max_latency max_latency;
+    fn_current_latency current_latency;
     fn_create create;
     fn_destroy destroy;
     fn_reset reset;
@@ -80,6 +84,8 @@ uint64_t mud_dl_open(const char* path) {
     k->describe = (fn_describe)dl_sym_lib(lib, "mud_kernel_describe");
     k->view = (fn_view)dl_sym_lib(lib, "mud_kernel_view");
     k->latency = (fn_latency)dl_sym_lib(lib, "mud_kernel_latency");
+    k->max_latency = (fn_max_latency)dl_sym_lib(lib, "mud_kernel_max_latency");
+    k->current_latency = (fn_current_latency)dl_sym_lib(lib, "mud_kernel_current_latency");
     k->create = (fn_create)dl_sym_lib(lib, "mud_kernel_create");
     k->destroy = (fn_destroy)dl_sym_lib(lib, "mud_kernel_destroy");
     k->reset = (fn_reset)dl_sym_lib(lib, "mud_kernel_reset");
@@ -119,6 +125,18 @@ uint64_t mud_dl_view(uint64_t handle, uint8_t* buf, size_t len) {
 int32_t mud_dl_latency(uint64_t handle, double rate) {
     MudKernelLib* k = (MudKernelLib*)(uintptr_t)handle;
     return (k && k->latency) ? k->latency(rate) : 0;
+}
+
+int32_t mud_dl_max_latency(uint64_t handle, double rate) {
+    MudKernelLib* k = (MudKernelLib*)(uintptr_t)handle;
+    if (!k) return 0;
+    if (k->max_latency) return k->max_latency(rate);
+    return k->latency ? k->latency(rate) : 0;
+}
+
+int32_t mud_dl_current_latency(uint64_t handle, uint64_t inst) {
+    MudKernelLib* k = (MudKernelLib*)(uintptr_t)handle;
+    return (k && k->current_latency && inst) ? k->current_latency(inst) : -1;
 }
 
 uint64_t mud_dl_create(uint64_t handle, double rate) {

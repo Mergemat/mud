@@ -38,6 +38,8 @@ pub struct Frame {
     midi_out_n: u64 = 0u64
     midi_out_msgs: [u64; 16] = [0u64; 16]
     midi_faults: u64 = 0u64
+    // Optional dynamic latency reported by plugin in base-rate samples (-1 = use static spec).
+    latency_override: i32 = -1i32
 }
 
 pub fn Frame.param(f: Frame, idx: u64) -> f64 {
@@ -62,6 +64,13 @@ pub fn Frame.aftertouch(f: Frame) -> f64 { f.aftertouch_val }
 
 pub fn Frame.beat_ms(f: Frame) -> f64 {
     if f.bpm > 0.0 { 60000.0 / f.bpm } else { 500.0 }
+}
+
+/// Update dynamic plugin latency (in base-rate samples, excluding oversampling FIR).
+/// Call when a mode parameter changes; declare `max_latency_ms` / `max_latency_samples`
+/// in `PluginSpec` so hosts pre-allocate bypass delay buffers off the audio thread.
+pub fn Frame.set_latency(mut f: Frame, samples: u64) {
+    f.latency_override = samples.to_i32()
 }
 
 pub fn Frame.observe(mut f: Frame, idx: u64, value: f64) {
@@ -126,6 +135,8 @@ pub struct Runner<P> {
     pub param_count: u64 = 0u64
     pub obs_count: u64 = 0u64
     pub midi_out_enabled: bool = false
+    base_latency: i32 = 0i32
+    cur_latency: i32 = 0i32
     param_defaults: [f64; 128] = [0.0; 128]
     param_smooth_ms: [f64; 128] = [0.0; 128]
     param_coeff: [f64; 128] = [1.0; 128]
@@ -147,6 +158,15 @@ fn calc_latency(spec: PluginSpec, rate: f64) -> i32 {
     } else { 0u64 }
     let total = spec.latency_samples + ms_lat + oversample_latency(spec.oversample)
     total.to_i32()
+}
+
+fn calc_max_latency(spec: PluginSpec, rate: f64) -> i32 {
+    let base = calc_latency(spec, rate)
+    let ms_lat = if spec.max_latency_ms > 0.0 && rate > 0.0 {
+        std.f64.round(spec.max_latency_ms * 0.001 * rate).to_u64()
+    } else { 0u64 }
+    let cand = (spec.max_latency_samples + ms_lat + oversample_latency(spec.oversample)).to_i32()
+    if cand > base { cand } else { base }
 }
 
 pub fn Runner.create<P: Plugin>(rate: f64) -> Runner<P> {
@@ -181,6 +201,8 @@ pub fn Runner.create<P: Plugin>(rate: f64) -> Runner<P> {
     r.ctx.param_count = np
     r.ctx.obs_count = no
     r.ctx.rate = r.base_rate * os.to_f64()
+    r.base_latency = calc_latency(spec, r.base_rate)
+    r.cur_latency = r.base_latency
     r.plugin.prepare(r.base_rate * os.to_f64())
     r.reset(r.base_rate)
     r
@@ -208,6 +230,9 @@ pub fn Runner.reset<P: Plugin>(mut r: Runner<P>, rate: f64) {
     r.ctx.bpm = 120.0
     r.ctx.has_tempo = false
     r.ctx.ppq = 0.0
+    r.ctx.latency_override = -1i32
+    r.base_latency = calc_latency(Plugin.spec<P>(), sr)
+    r.cur_latency = r.base_latency
     r.midi_out_count = 0u64
     r.os_l.reset()
     r.os_r.reset()
@@ -270,6 +295,10 @@ pub fn Runner.reset_midi_out<P: Plugin>(mut r: Runner<P>) {
     r.midi_out_count = 0u64
 }
 
+pub fn Runner.current_latency<P: Plugin>(r: Runner<P>) -> i32 {
+    r.cur_latency
+}
+
 fn Runner.eval_sample<P: Plugin>(
     mut r: Runner<P>,
     l: f64,
@@ -292,6 +321,10 @@ fn Runner.eval_sample<P: Plugin>(
     r.ctx.midi_faults = 0u64
 
     r.plugin.process(mut r.ctx)
+
+    if r.ctx.latency_override >= 0i32 {
+        r.cur_latency = r.ctx.latency_override + oversample_latency(r.oversample).to_i32()
+    }
 
     faults += r.ctx.midi_faults
     if r.midi_out_enabled && r.ctx.midi_out_n > 0u64 {
@@ -426,6 +459,15 @@ pub fn abi_view_json(view: Option<View>, mut buf: [u8]) -> u64 {
 
 pub fn abi_latency<P: Plugin>(rate: f64) -> i32 {
     calc_latency(Plugin.spec<P>(), rate)
+}
+
+pub fn abi_max_latency<P: Plugin>(rate: f64) -> i32 {
+    calc_max_latency(Plugin.spec<P>(), rate)
+}
+
+pub fn abi_current_latency<P: Plugin + std.Storable>(handle: u64) -> i32 {
+    if handle == 0u64 { return 0i32 }
+    std.hot.with_box<Runner<P>, i32>(handle) { r => r.current_latency() }
 }
 
 pub fn abi_create<P: Plugin + std.Portable + std.Storable>(rate: f64) -> u64 {
