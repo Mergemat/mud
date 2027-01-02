@@ -13,6 +13,7 @@
 #include <windowsx.h>
 
 #include "mud_platform_view.h"
+#include "vulkan_shader.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -398,6 +399,22 @@ void mud_platform_view_tick(MudPlatformView* view) {
         view->has_frame = 1;
         if (view->hwnd) InvalidateRect(view->hwnd, NULL, FALSE);
     }
+}
+
+int32_t mud_platform_view_push_shader_frame(
+    MudPlatformView* view,
+    uint32_t         shader_index,
+    const uint8_t*   pixels,
+    size_t           pixels_len,
+    uint32_t         width,
+    uint32_t         height,
+    int32_t          pixel_format
+) {
+    if (!view || !view->ui_handle || !view->api.set_shader_frame || !pixels || width == 0u || height == 0u) {
+        return 0;
+    }
+    view->api.set_shader_frame(view->ui_handle, shader_index, pixels, pixels_len, width, height, pixel_format);
+    return 1;
 }
 
 int mud_platform_view_get_fd(const MudPlatformView* view) { (void)view; return -1; }

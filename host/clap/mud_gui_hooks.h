@@ -74,6 +74,16 @@ void mud_gui_set_factory(mud_gui_factory_fn factory);
 // Built-in `pkg/mud_ui` + `host/ui/` bridge registration (invoked by `mud_clap_entry_init`).
 void mud_gui_bridge_register(void);
 
+// Optional hook supplying up to 64 custom shader uniforms (`u.custom[64]`) per frame.
+// Returns number of floats written (<= max_count). Unwritten slots remain zeroed.
+typedef uint32_t (*mud_gui_custom_uniforms_fn)(
+    uint64_t ui_handle,
+    float*   out_custom,
+    uint32_t max_count,
+    void*    user_data
+);
+void mud_gui_set_custom_uniforms_hook(mud_gui_custom_uniforms_fn fn, void* user_data);
+
 // Optional direct access to embedded `editor.json` and `presets.json`.
 const uint8_t* mud_embedded_editor_data(size_t* out_len);
 const uint8_t* mud_embedded_presets_data(size_t* out_len);

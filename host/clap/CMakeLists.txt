@@ -116,9 +116,15 @@ if(APPLE)
         "${MUD_UI_DIR}/macos_view.mm"
     )
 elseif(WIN32)
-    list(APPEND MUD_IMPL_SOURCES "${MUD_UI_DIR}/win32_view.c")
+    list(APPEND MUD_IMPL_SOURCES
+        "${MUD_UI_DIR}/win32_view.c"
+        "${MUD_UI_DIR}/vulkan_shader.c"
+    )
 else()
-    list(APPEND MUD_IMPL_SOURCES "${MUD_UI_DIR}/x11_view.c")
+    list(APPEND MUD_IMPL_SOURCES
+        "${MUD_UI_DIR}/x11_view.c"
+        "${MUD_UI_DIR}/vulkan_shader.c"
+    )
 endif()
 
 add_library(MUDProduct_impl STATIC ${MUD_IMPL_SOURCES})

@@ -464,6 +464,22 @@ void mud_platform_view_tick(MudPlatformView* view) {
     }
 }
 
+int32_t mud_platform_view_push_shader_frame(
+    MudPlatformView* view,
+    uint32_t         shader_index,
+    const uint8_t*   pixels,
+    size_t           pixels_len,
+    uint32_t         width,
+    uint32_t         height,
+    int32_t          pixel_format
+) {
+    if (!view || !view->ui_handle || !view->api.set_shader_frame || !pixels || width == 0 || height == 0) {
+        return 0;
+    }
+    view->api.set_shader_frame(view->ui_handle, shader_index, pixels, pixels_len, width, height, pixel_format);
+    return 1;
+}
+
 int mud_platform_view_get_fd(const MudPlatformView*) { return -1; }
 
 void* mud_platform_view_get_native_handle(const MudPlatformView* view) {
@@ -475,22 +491,37 @@ const char* mud_platform_view_get_class_name(const MudPlatformView* view) {
 }
 
 // --- Zero-JUCE Metal Shader Offscreen Runner (WGSL-translated MSL -> mud_ui_set_shader_frame) ---
+// Supports @compute passes, persistent @group(1) storage buffers, uniform buffers, runtime buffer
+// sizes, and the full 25,912-byte MUD uniform buffer (normalized u.params[] + u.custom[64]).
 
-struct MudMacShader {
-    id<MTLDevice>              device = nil;
-    id<MTLCommandQueue>        queue = nil;
-    id<MTLRenderPipelineState> pipeline = nil;
-    id<MTLTexture>             target = nil;
-    uint32_t                   tex_w = 0;
-    uint32_t                   tex_h = 0;
-    std::vector<uint8_t>       readback;
+struct MudMacResource {
+    uint32_t                           kind = MUD_SHADER_RES_BUFFER;
+    uint32_t                           metal_slot = 0;
+    uint32_t                           stages = 0;
+    uint32_t                           bytes = 0;
+    id<MTLBuffer>                      buffer = nil;
+    std::vector<MudShaderUniformWord>  values;
 };
 
-struct alignas(8) MudMetalUniforms {
-    float width, height, time, rate;
-    uint32_t paramCount, live;
-    float rms, peak, correlation, monoLoss, peakHz;
-    float params[256];
+struct MudMacKernel {
+    id<MTLComputePipelineState> pso = nil;
+    uint32_t                    threads[3] = {1u, 1u, 1u};
+    uint32_t                    groups[3] = {1u, 1u, 1u};
+    std::vector<uint32_t>       shared_bytes;
+};
+
+struct MudMacShader {
+    id<MTLDevice>               device = nil;
+    id<MTLCommandQueue>         queue = nil;
+    id<MTLRenderPipelineState>  pipeline = nil;
+    id<MTLBuffer>               uniform_buf = nil;
+    id<MTLTexture>              target = nil;
+    uint32_t                    tex_w = 0;
+    uint32_t                    tex_h = 0;
+    std::vector<MudMacResource> resources;
+    std::vector<MudMacKernel>   kernels;
+    std::vector<uint32_t>       sizes;
+    std::vector<uint8_t>        readback;
 };
 
 static constexpr const char* kMudMslPrefix = R"METAL(
@@ -502,6 +533,10 @@ struct MUD {
     uint paramCount, live;
     float rms, peak, correlation, monoLoss, peakHz;
     float params[256];
+    float input[2049];
+    float output[2049];
+    float delta[2049];
+    float custom[64];
 };
 vertex float4 mudVertex(uint i [[vertex_id]]) {
     return float4(i == 1 ? 3.0f : -1.0f, i == 2 ? 3.0f : -1.0f, 0.0f, 1.0f);
@@ -509,41 +544,177 @@ vertex float4 mudVertex(uint i [[vertex_id]]) {
 )METAL";
 
 static constexpr const char* kMudMslSuffix = R"METAL(
-fragment float4 mudFragment(float4 pos [[position]], constant MUD& u [[buffer(0)]]) {
+fragment float4 mudFragment(float4 pos [[position]], device const MUD& u [[buffer(0)]]) {
     float4 c = saturate(mud(pos.xy / u.resolution, u));
     return float4(c.rgb * c.a, c.a);
 }
 )METAL";
 
-MudMacShader* mud_macos_shader_create(const char* metal_source, size_t source_len) {
-    if (!metal_source || source_len == 0) return nullptr;
+static void mud_mac_update_uniform_resources(MudMacShader* shader, const MudShaderUniforms* uniforms) {
+    if (!shader || !uniforms) return;
+    for (auto& res : shader->resources) {
+        if (res.kind != MUD_SHADER_RES_UNIFORM || !res.buffer || res.values.empty()) continue;
+        uint32_t* dst = static_cast<uint32_t*>([res.buffer contents]);
+        if (!dst) continue;
+        const size_t max_words = static_cast<size_t>(res.bytes) / sizeof(uint32_t);
+        const size_t n = std::min(res.values.size(), max_words);
+        for (size_t i = 0; i < n; ++i) {
+            const auto& w = res.values[i];
+            if (w.is_param) {
+                const float fv = (w.param_index < MUD_SHADER_MAX_PARAMS) ? uniforms->params[w.param_index] : 0.0f;
+                uint32_t bits = 0;
+                std::memcpy(&bits, &fv, sizeof(bits));
+                dst[i] = bits;
+            } else {
+                dst[i] = w.bits;
+            }
+        }
+    }
+}
+
+MudMacShader* mud_macos_shader_create(const MudShaderDesc* desc) {
+    if (!desc || !desc->metal_source || desc->metal_source_len == 0) return nullptr;
     @autoreleasepool {
         id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
         if (!dev) return nullptr;
-        std::string src(metal_source, source_len);
+
+        std::string src(desc->metal_source, desc->metal_source_len);
         const std::string code = (src.rfind("// MUD WGSL v1\n", 0) == 0)
             ? src
             : (std::string(kMudMslPrefix) + src + kMudMslSuffix);
-        NSString* ns = [[[NSString alloc] initWithBytes:code.data() length:code.size() encoding:NSUTF8StringEncoding] autorelease];
+        NSString* ns = [[[NSString alloc] initWithBytes:code.data()
+                                                 length:code.size()
+                                               encoding:NSUTF8StringEncoding] autorelease];
         if (!ns) { [dev release]; return nullptr; }
+
         NSError* err = nil;
         id<MTLLibrary> lib = [dev newLibraryWithSource:ns options:nil error:&err];
-        if (!lib) { [dev release]; return nullptr; }
+        if (!lib) {
+            if (err) {
+                std::fprintf(stderr, "mud_metal: shader library compile failed: %s\n",
+                             [[err localizedDescription] UTF8String]);
+            }
+            [dev release];
+            return nullptr;
+        }
+
         id<MTLFunction> vf = [[lib newFunctionWithName:@"mudVertex"] autorelease];
         id<MTLFunction> ff = [[lib newFunctionWithName:@"mudFragment"] autorelease];
-        MTLRenderPipelineDescriptor* desc = [[[MTLRenderPipelineDescriptor alloc] init] autorelease];
-        desc.vertexFunction = vf;
-        desc.fragmentFunction = ff;
-        desc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
-        id<MTLRenderPipelineState> pso = (vf && ff) ? [dev newRenderPipelineStateWithDescriptor:desc error:&err] : nil;
-        [lib release];
-        if (!pso) { [dev release]; return nullptr; }
+        MTLRenderPipelineDescriptor* rdesc = [[[MTLRenderPipelineDescriptor alloc] init] autorelease];
+        rdesc.vertexFunction = vf;
+        rdesc.fragmentFunction = ff;
+        rdesc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+        id<MTLRenderPipelineState> pso = (vf && ff)
+            ? [dev newRenderPipelineStateWithDescriptor:rdesc error:&err]
+            : nil;
+        if (!pso) {
+            if (err) {
+                std::fprintf(stderr, "mud_metal: render pipeline failed: %s\n",
+                             [[err localizedDescription] UTF8String]);
+            }
+            [lib release];
+            [dev release];
+            return nullptr;
+        }
+
         id<MTLCommandQueue> q = [dev newCommandQueue];
-        if (!q) { [pso release]; [dev release]; return nullptr; }
+        if (!q) {
+            [pso release];
+            [lib release];
+            [dev release];
+            return nullptr;
+        }
+
+        id<MTLBuffer> ubuf = [dev newBufferWithLength:sizeof(MudShaderUniforms)
+                                              options:MTLResourceStorageModeShared];
+        if (!ubuf) {
+            [q release];
+            [pso release];
+            [lib release];
+            [dev release];
+            return nullptr;
+        }
+        std::memset([ubuf contents], 0, sizeof(MudShaderUniforms));
+
         auto* sh = new MudMacShader();
         sh->device = dev;
         sh->queue = q;
         sh->pipeline = pso;
+        sh->uniform_buf = ubuf;
+
+        if (desc->sizes && desc->size_count > 0) {
+            sh->sizes.assign(desc->sizes, desc->sizes + desc->size_count);
+        }
+
+        // Allocate persistent @group(1) storage and uniform buffers (zero-initialized).
+        if (desc->resources && desc->resource_count > 0) {
+            sh->resources.reserve(desc->resource_count);
+            for (uint32_t i = 0; i < desc->resource_count; ++i) {
+                const auto& r = desc->resources[i];
+                if (r.kind != MUD_SHADER_RES_BUFFER && r.kind != MUD_SHADER_RES_UNIFORM) continue;
+                const uint32_t raw_bytes = r.bytes > 0u ? r.bytes : 16u;
+                const uint32_t alloc_bytes = (raw_bytes + 15u) & ~15u;
+                id<MTLBuffer> buf = [dev newBufferWithLength:alloc_bytes
+                                                     options:MTLResourceStorageModeShared];
+                if (!buf) {
+                    [lib release];
+                    mud_macos_shader_destroy(sh);
+                    return nullptr;
+                }
+                std::memset([buf contents], 0, alloc_bytes);
+
+                MudMacResource mr;
+                mr.kind = r.kind;
+                mr.metal_slot = r.metal_slot;
+                mr.stages = r.stages;
+                mr.bytes = raw_bytes;
+                mr.buffer = buf;
+                if (r.values && r.value_count > 0) {
+                    mr.values.assign(r.values, r.values + r.value_count);
+                }
+                sh->resources.push_back(std::move(mr));
+            }
+        }
+
+        // Compile @compute pipelines declared in editor.json.
+        if (desc->kernels && desc->kernel_count > 0) {
+            sh->kernels.reserve(desc->kernel_count);
+            for (uint32_t i = 0; i < desc->kernel_count; ++i) {
+                const auto& k = desc->kernels[i];
+                const char* fn_name = (k.metal_name && k.metal_name[0]) ? k.metal_name : k.entry_name;
+                if (!fn_name || !fn_name[0]) {
+                    [lib release];
+                    mud_macos_shader_destroy(sh);
+                    return nullptr;
+                }
+                NSString* ns_name = [NSString stringWithUTF8String:fn_name];
+                id<MTLFunction> cf = ns_name ? [[lib newFunctionWithName:ns_name] autorelease] : nil;
+                err = nil;
+                id<MTLComputePipelineState> cpso = cf
+                    ? [dev newComputePipelineStateWithFunction:cf error:&err]
+                    : nil;
+                if (!cpso) {
+                    std::fprintf(stderr, "mud_metal: compute pipeline '%s' failed: %s\n",
+                                 fn_name, err ? [[err localizedDescription] UTF8String] : "missing function");
+                    [lib release];
+                    mud_macos_shader_destroy(sh);
+                    return nullptr;
+                }
+
+                MudMacKernel mk;
+                mk.pso = cpso;
+                for (int d = 0; d < 3; ++d) {
+                    mk.threads[d] = k.threads[d] > 0u ? k.threads[d] : 1u;
+                    mk.groups[d] = k.groups[d] > 0u ? k.groups[d] : 1u;
+                }
+                if (k.shared_bytes && k.shared_count > 0) {
+                    mk.shared_bytes.assign(k.shared_bytes, k.shared_bytes + k.shared_count);
+                }
+                sh->kernels.push_back(std::move(mk));
+            }
+        }
+
+        [lib release];
         return sh;
     }
 }
@@ -551,7 +722,16 @@ MudMacShader* mud_macos_shader_create(const char* metal_source, size_t source_le
 void mud_macos_shader_destroy(MudMacShader* shader) {
     if (!shader) return;
     @autoreleasepool {
+        for (auto& k : shader->kernels) {
+            [k.pso release];
+            k.pso = nil;
+        }
+        for (auto& r : shader->resources) {
+            [r.buffer release];
+            r.buffer = nil;
+        }
         [shader->target release];
+        [shader->uniform_buf release];
         [shader->pipeline release];
         [shader->queue release];
         [shader->device release];
@@ -559,17 +739,27 @@ void mud_macos_shader_destroy(MudMacShader* shader) {
     }
 }
 
-int32_t mud_macos_shader_render(
-    MudMacShader*    shader,
-    MudPlatformView* view,
-    uint32_t         shader_index,
-    uint32_t         width,
-    uint32_t         height,
-    float            time_sec,
-    const float*     params,
-    uint32_t         param_count
+void mud_macos_shader_reset(MudMacShader* shader) {
+    if (!shader) return;
+    for (auto& r : shader->resources) {
+        if (r.buffer && r.bytes > 0u) {
+            std::memset([r.buffer contents], 0, [r.buffer length]);
+        }
+    }
+}
+
+int32_t mud_macos_shader_render_bgra(
+    MudMacShader*            shader,
+    uint32_t                 width,
+    uint32_t                 height,
+    const MudShaderUniforms* uniforms,
+    uint8_t*                 out_bgra,
+    size_t                   out_cap
 ) {
-    if (!shader || !view || !view->ui_handle || !view->api.set_shader_frame || width == 0 || height == 0) return 0;
+    if (!shader || !uniforms || width == 0 || height == 0) return 0;
+    const size_t frame_bytes = static_cast<size_t>(width) * static_cast<size_t>(height) * 4u;
+    if (out_bgra && out_cap < frame_bytes) return 0;
+
     @autoreleasepool {
         if (!shader->target || shader->tex_w != width || shader->tex_h != height) {
             [shader->target release];
@@ -583,47 +773,123 @@ int32_t mud_macos_shader_render(
             if (!shader->target) return 0;
             shader->tex_w = width;
             shader->tex_h = height;
-            shader->readback.resize(static_cast<size_t>(width) * static_cast<size_t>(height) * 4u);
+            shader->readback.resize(frame_bytes);
         }
 
-        MudMetalUniforms u {};
-        u.width = static_cast<float>(width);
-        u.height = static_cast<float>(height);
-        u.time = time_sec;
-        u.rate = 48000.0f;
-        u.paramCount = param_count < 256u ? param_count : 256u;
-        if (params) {
-            for (uint32_t i = 0; i < u.paramCount; ++i) u.params[i] = params[i];
-        }
+        // Upload full 25,912-byte MUD uniform buffer (via MTLBuffer, avoiding Metal's 4 KB setBytes limit).
+        MudShaderUniforms* dst_u = static_cast<MudShaderUniforms*>([shader->uniform_buf contents]);
+        std::memcpy(dst_u, uniforms, sizeof(MudShaderUniforms));
+        if (dst_u->resolution[0] <= 0.0f) dst_u->resolution[0] = static_cast<float>(width);
+        if (dst_u->resolution[1] <= 0.0f) dst_u->resolution[1] = static_cast<float>(height);
+        if (dst_u->rate <= 0.0f) dst_u->rate = 48000.0f;
+
+        mud_mac_update_uniform_resources(shader, dst_u);
 
         id<MTLCommandBuffer> cb = [shader->queue commandBuffer];
+        if (!cb) return 0;
+
+        // 1. Dispatch all @compute passes before the fragment pass.
+        if (!shader->kernels.empty()) {
+            id<MTLComputeCommandEncoder> cenc = [cb computeCommandEncoder];
+            if (!cenc) return 0;
+            for (const auto& k : shader->kernels) {
+                [cenc setComputePipelineState:k.pso];
+                [cenc setBuffer:shader->uniform_buf offset:0 atIndex:0];
+                for (const auto& r : shader->resources) {
+                    if ((r.stages & MUD_SHADER_STAGE_COMPUTE) != 0u && r.buffer) {
+                        [cenc setBuffer:r.buffer offset:0 atIndex:r.metal_slot];
+                    }
+                }
+                if (!shader->sizes.empty()) {
+                    [cenc setBytes:shader->sizes.data()
+                            length:shader->sizes.size() * sizeof(uint32_t)
+                           atIndex:30];
+                }
+                for (size_t si = 0; si < k.shared_bytes.size(); ++si) {
+                    if (k.shared_bytes[si] > 0u) {
+                        [cenc setThreadgroupMemoryLength:k.shared_bytes[si] atIndex:si];
+                    }
+                }
+                [cenc dispatchThreadgroups:MTLSizeMake(k.groups[0], k.groups[1], k.groups[2])
+                     threadsPerThreadgroup:MTLSizeMake(k.threads[0], k.threads[1], k.threads[2])];
+            }
+            [cenc endEncoding];
+        }
+
+        // 2. Render fullscreen fragment pass into offscreen BGRA8 texture.
         MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
         rp.colorAttachments[0].texture = shader->target;
         rp.colorAttachments[0].loadAction = MTLLoadActionClear;
         rp.colorAttachments[0].clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
         rp.colorAttachments[0].storeAction = MTLStoreActionStore;
 
-        id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rp];
-        if (!enc) return 0;
-        [enc setRenderPipelineState:shader->pipeline];
-        [enc setFragmentBytes:&u length:sizeof(u) atIndex:0];
-        [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
-        [enc endEncoding];
+        id<MTLRenderCommandEncoder> renc = [cb renderCommandEncoderWithDescriptor:rp];
+        if (!renc) return 0;
+        [renc setRenderPipelineState:shader->pipeline];
+        [renc setFragmentBuffer:shader->uniform_buf offset:0 atIndex:0];
+        for (const auto& r : shader->resources) {
+            if ((r.stages & MUD_SHADER_STAGE_FRAGMENT) != 0u && r.buffer) {
+                [renc setFragmentBuffer:r.buffer offset:0 atIndex:r.metal_slot];
+            }
+        }
+        if (!shader->sizes.empty()) {
+            [renc setFragmentBytes:shader->sizes.data()
+                            length:shader->sizes.size() * sizeof(uint32_t)
+                           atIndex:30];
+        }
+        [renc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [renc endEncoding];
+
         [cb commit];
         [cb waitUntilCompleted];
         if (cb.status != MTLCommandBufferStatusCompleted) return 0;
 
-        [shader->target getBytes:shader->readback.data()
+        uint8_t* read_dst = out_bgra ? out_bgra : shader->readback.data();
+        [shader->target getBytes:read_dst
                      bytesPerRow:static_cast<NSUInteger>(width) * 4u
                       fromRegion:MTLRegionMake2D(0, 0, width, height)
                      mipmapLevel:0];
-        view->api.set_shader_frame(
-            view->ui_handle, shader_index,
-            shader->readback.data(), shader->readback.size(),
-            width, height, MUD_UI_PIXEL_FORMAT_BGRA8_PREMUL
-        );
         return 1;
     }
+}
+
+int32_t mud_macos_shader_render(
+    MudMacShader*            shader,
+    MudPlatformView*         view,
+    uint32_t                 shader_index,
+    uint32_t                 width,
+    uint32_t                 height,
+    const MudShaderUniforms* uniforms
+) {
+    if (!shader || !view || !uniforms || width == 0 || height == 0) return 0;
+    const size_t frame_bytes = static_cast<size_t>(width) * static_cast<size_t>(height) * 4u;
+    if (shader->readback.size() < frame_bytes) {
+        shader->readback.resize(frame_bytes);
+    }
+    if (!mud_macos_shader_render_bgra(shader, width, height, uniforms, shader->readback.data(), shader->readback.size())) {
+        return 0;
+    }
+    return mud_platform_view_push_shader_frame(
+        view, shader_index,
+        shader->readback.data(), frame_bytes,
+        width, height, MUD_UI_PIXEL_FORMAT_BGRA8_PREMUL
+    );
+}
+
+size_t mud_macos_shader_read_buffer(
+    const MudMacShader* shader,
+    uint32_t            resource_index,
+    void*               out_buf,
+    size_t              out_cap
+) {
+    if (!shader || resource_index >= shader->resources.size()) return 0;
+    const auto& r = shader->resources[resource_index];
+    if (!r.buffer || r.bytes == 0u) return 0;
+    const size_t n = std::min(static_cast<size_t>(r.bytes), out_cap);
+    if (out_buf && n > 0u) {
+        std::memcpy(out_buf, [r.buffer contents], n);
+    }
+    return r.bytes;
 }
 
 } // extern "C"
