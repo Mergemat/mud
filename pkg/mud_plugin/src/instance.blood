@@ -1117,7 +1117,7 @@ pub fn clap_abi_preset_action<P: mud.Plugin + std.Storable>(
         }
     } else if act == "reveal" {
         if !inst.presets.user_dir.is_empty() {
-            let _ = try { std.sys.Fs.make_dir_all(inst.presets.user_dir)?; true } catch { _ => false }
+            let _ = try { std.sys.Fs.make_dir_all(inst.presets.user_dir)?; true } catch { std.sys.IoError { .. } => false }
             extra = inst.presets.user_dir.clone()
             flags = flags | 2i32
         }

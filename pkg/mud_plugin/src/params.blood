@@ -181,7 +181,7 @@ pub fn param_text_to_value(p: mud.Param, text: str) -> Option<f64> {
                 return .Some(i.to_f64())
             }
         }
-        let parsed: Option<f64> = try { .Some(std.num.parse_f64(trimmed)?) } catch { _ => .None }
+        let parsed: Option<f64> = try { .Some(std.num.parse_f64(trimmed)?) } catch { std.Malformed { .. } => .None }
         if parsed is .Some(n) && std.f64.is_finite(n) {
             return .Some(std.f64.clamp(std.f64.round(n), 0.0, (p.choices.len() - 1u64).to_f64()))
         }
@@ -189,7 +189,7 @@ pub fn param_text_to_value(p: mud.Param, text: str) -> Option<f64> {
     }
     let (num_str, suffix) = strip_numeric_prefix(trimmed)
     if num_str.is_empty() { return .None }
-    let raw: f64 = try { std.num.parse_f64(num_str)? } catch { _ => return .None }
+    let raw: f64 = try { std.num.parse_f64(num_str)? } catch { std.Malformed { .. } => return .None }
     if !std.f64.is_finite(raw) { return .None }
     let suf = mud_core.ascii_lower(suffix)
     let scaled = match p.unit {

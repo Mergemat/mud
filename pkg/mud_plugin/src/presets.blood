@@ -103,7 +103,7 @@ pub fn is_windows_reserved_name(raw: str) -> bool {
         let dot = trimmed.find(".")?
         let v: view str = trimmed[0..dot]
         v.to_owned().trim()
-    } catch { _ => trimmed }
+    } catch { NotFound => trimmed }
     let lo = mud_core.ascii_lower(base)
     if lo == "con" || lo == "prn" || lo == "aux" || lo == "nul" { return true }
     if lo.len() == 4u64 && (lo.starts_with("com") || lo.starts_with("lpt")) {
@@ -267,21 +267,21 @@ pub fn encode_mudpreset_json(
 pub fn decode_params_object(spec: mud.PluginSpec, pcur: std.json.Cursor, mut vals: Vec<f32>) -> bool {
     let cur = pcur
     loop {
-        let nf = try { cur.next_field()? } catch { _ => return false }
+        let nf = try { cur.next_field()? } catch { std.json.Bad { .. } => return false }
         let .Some(pf) = nf else { break }
-        let pid = try { pf.key_str()? } catch { _ => return false }
+        let pid = try { pf.key_str()? } catch { std.json.Bad { .. } => return false }
         let .Some(idx) = find_param_idx(spec, pid) else { continue }
         let p = spec.params[idx]
-        let vk = try { pf.value.kind()? } catch { _ => continue }
+        let vk = try { pf.value.kind()? } catch { std.json.Bad { .. } => continue }
         match vk {
             .Bool => {
-                let b = try { pf.value.as_bool()? } catch { _ => continue }
+                let b = try { pf.value.as_bool()? } catch { std.json.Bad { .. } => continue }
                 if p.unit == .Bool {
                     vals[idx] = if b { p.max_val } else { p.min_val }
                 }
             },
             .Str => {
-                let lbl = try { pf.value.as_str()? } catch { _ => continue }
+                let lbl = try { pf.value.as_str()? } catch { std.json.Bad { .. } => continue }
                 if !p.choices.is_empty() {
                     let matched = false
                     for ch in p.choices {
@@ -296,7 +296,7 @@ pub fn decode_params_object(spec: mud.PluginSpec, pcur: std.json.Cursor, mut val
                 }
             },
             .Number => {
-                let n = try { pf.value.as_f64()? } catch { _ => continue }
+                let n = try { pf.value.as_f64()? } catch { std.json.Bad { .. } => continue }
                 if !std.f64.is_finite(n) { continue }
                 if p.unit == .Bool {
                     vals[idx] = if n >= 0.5 { p.max_val } else { p.min_val }
@@ -321,7 +321,7 @@ pub fn decode_mudpreset_cursor(
     default_category: str,
     file_path: str,
 ) -> Option<PresetRecord> {
-    let rk = try { root.kind()? } catch { _ => return .None }
+    let rk = try { root.kind()? } catch { std.json.Bad { .. } => return .None }
     if !(rk is .Object) { return .None }
 
     let fmt = ""
@@ -337,52 +337,56 @@ pub fn decode_mudpreset_cursor(
 
     let cur = root
     loop {
-        let nf = try { cur.next_field()? } catch { _ => return .None }
+        let nf = try { cur.next_field()? } catch { std.json.Bad { .. } => return .None }
         let .Some(f) = nf else { break }
-        let key = try { f.key_str()? } catch { _ => return .None }
+        let key = try { f.key_str()? } catch { std.json.Bad { .. } => return .None }
         if key == "format" {
-            fmt = try { f.value.as_str()? } catch { _ => return .None }
+            fmt = try { f.value.as_str()? } catch { std.json.Bad { .. } => return .None }
         } else if key == "version" {
-            let v = try { f.value.as_f64()? } catch { _ => return .None }
+            let v = try { f.value.as_f64()? } catch { std.json.Bad { .. } => return .None }
             if v == 1.0 { version_ok = true }
         } else if key == "plugin" {
-            let pk = try { f.value.kind()? } catch { _ => continue }
+            let pk = try { f.value.kind()? } catch { std.json.Bad { .. } => continue }
             if pk is .Object {
                 let pc = f.value
                 loop {
-                    let pnf = try { pc.next_field()? } catch { _ => break }
+                    let pnf = try { pc.next_field()? } catch { std.json.Bad { .. } => break }
                     let .Some(pf) = pnf else { break }
-                    let pk_name = try { pf.key_str()? } catch { _ => break }
+                    let pk_name = try { pf.key_str()? } catch { std.json.Bad { .. } => break }
                     if pk_name == "code" || pk_name == "id" {
-                        let c = try { pf.value.as_str()? } catch { _ => "" }
-                        if !c.is_empty() { plugin_code = c }
+                        let c_opt: Option<str> = try { .Some(pf.value.as_str()?) } catch { std.json.Bad { .. } => .None }
+                        if c_opt is .Some(c) && !c.is_empty() { plugin_code = c }
                     }
                 }
             }
         } else if key == "meta" {
-            let mk = try { f.value.kind()? } catch { _ => continue }
+            let mk = try { f.value.kind()? } catch { std.json.Bad { .. } => continue }
             if mk is .Object {
                 let mc = f.value
                 loop {
-                    let mnf = try { mc.next_field()? } catch { _ => break }
+                    let mnf = try { mc.next_field()? } catch { std.json.Bad { .. } => break }
                     let .Some(mf) = mnf else { break }
-                    let mkey = try { mf.key_str()? } catch { _ => break }
+                    let mkey = try { mf.key_str()? } catch { std.json.Bad { .. } => break }
                     if mkey == "name" {
-                        meta_name = try { mf.value.as_str()? } catch { _ => "" }
+                        let v_opt: Option<str> = try { .Some(mf.value.as_str()?) } catch { std.json.Bad { .. } => .None }
+                        if v_opt is .Some(v) { meta_name = v }
                     } else if mkey == "category" {
-                        meta_category = try { mf.value.as_str()? } catch { _ => "" }
+                        let v_opt: Option<str> = try { .Some(mf.value.as_str()?) } catch { std.json.Bad { .. } => .None }
+                        if v_opt is .Some(v) { meta_category = v }
                     } else if mkey == "author" {
-                        meta_author = try { mf.value.as_str()? } catch { _ => "" }
+                        let v_opt: Option<str> = try { .Some(mf.value.as_str()?) } catch { std.json.Bad { .. } => .None }
+                        if v_opt is .Some(v) { meta_author = v }
                     } else if mkey == "notes" {
-                        meta_notes = try { mf.value.as_str()? } catch { _ => "" }
+                        let v_opt: Option<str> = try { .Some(mf.value.as_str()?) } catch { std.json.Bad { .. } => .None }
+                        if v_opt is .Some(v) { meta_notes = v }
                     } else if mkey == "tags" {
-                        let tk = try { mf.value.kind()? } catch { _ => continue }
+                        let tk = try { mf.value.kind()? } catch { std.json.Bad { .. } => continue }
                         if tk is .Array {
                             let tc = mf.value
                             loop {
-                                let te = try { tc.next_elem()? } catch { _ => break }
+                                let te = try { tc.next_elem()? } catch { std.json.Bad { .. } => break }
                                 let .Some(el) = te else { break }
-                                let ts = try { el.as_str()? } catch { _ => continue }
+                                let ts = try { el.as_str()? } catch { std.json.Bad { .. } => continue }
                                 meta_tags.push(ts)
                             }
                         }
@@ -390,7 +394,7 @@ pub fn decode_mudpreset_cursor(
                 }
             }
         } else if key == "params" {
-            let pk = try { f.value.kind()? } catch { _ => return .None }
+            let pk = try { f.value.kind()? } catch { std.json.Bad { .. } => return .None }
             if !(pk is .Object) { return .None }
             if !decode_params_object(spec, f.value, mut vals) { return .None }
             has_params = true
@@ -479,11 +483,11 @@ pub fn PresetManager.load_factory_bundle(mut m: PresetManager, bundle_json: str)
     let trimmed = bundle_json.trim()
     if trimmed.is_empty() { return }
     let cur = std.json.Cursor.new(trimmed)
-    let k = try { cur.kind()? } catch { _ => return }
+    let k = try { cur.kind()? } catch { std.json.Bad { .. } => return }
     if !(k is .Array) { return }
     let idx = 0u64
     loop {
-        let ne = try { cur.next_elem()? } catch { _ => break }
+        let ne = try { cur.next_elem()? } catch { std.json.Bad { .. } => break }
         let .Some(el) = ne else { break }
         idx += 1u64
         if decode_mudpreset_cursor(m.spec, el, .Factory, "Preset $idx", "", "") is .Some(rec) {
@@ -521,7 +525,10 @@ fn scan_user_dir_rec(
         } else if name.ends_with(".mudpreset") {
             let stem_v: view str = name[0..(name.len() - 10u64)]
             let stem = stem_v.to_owned()
-            let text_opt: Option<str> = try { .Some(std.sys.Fs.read_text(full)?) } catch { _ => .None }
+            let text_opt: Option<str> = try { .Some(std.sys.Fs.read_text(full)?) } catch {
+                std.sys.IoError { .. } => .None,
+                std.Malformed { .. } => .None,
+            }
             if text_opt is .Some(txt) {
                 if decode_mudpreset_text(spec, txt, .User, stem, rel_cat, full) is .Some(rec) {
                     out.push(move rec)
@@ -676,7 +683,7 @@ fn target_preset_path(user_dir: str, category: str, name: str) -> str {
 fn write_preset_durable(path: str, json: str) -> bool needs { std.sys.Fs } {
     let parent = std.path.parent(path) ?? ""
     if !parent.is_empty() {
-        let ok_dir = try { std.sys.Fs.make_dir_all(parent)?; true } catch { _ => false }
+        let ok_dir = try { std.sys.Fs.make_dir_all(parent)?; true } catch { std.sys.IoError { .. } => false }
         if !ok_dir { return false }
     }
     let bytes: [u8] = json
@@ -684,7 +691,7 @@ fn write_preset_durable(path: str, json: str) -> bool needs { std.sys.Fs } {
         std.sys.Fs.write_durable(path, bytes, .Stable)?
         true
     } catch {
-        _ => false
+        std.sys.IoError { .. } => false
     }
 }
 
@@ -817,7 +824,7 @@ pub fn PresetManager.delete_active(mut m: PresetManager) -> bool needs { std.sys
     if m.active.scope != .User || m.active.file_path.is_empty() {
         return false
     }
-    let ok = try { std.sys.Fs.remove(m.active.file_path)?; true } catch { _ => false }
+    let ok = try { std.sys.Fs.remove(m.active.file_path)?; true } catch { std.sys.IoError { .. } => false }
     if !ok { return false }
     m.active.scope = .Init
     m.active.id = "init"
@@ -862,7 +869,10 @@ pub fn PresetManager.load_clap_location(
         return m.load_by_id(key)
     }
     if location_kind == CLAP_PRESET_LOCATION_FILE && !location.is_empty() {
-        let txt: str = try { std.sys.Fs.read_text(location)? } catch { _ => return .None }
+        let txt: str = try { std.sys.Fs.read_text(location)? } catch {
+            std.sys.IoError { .. } => return .None,
+            std.Malformed { .. } => return .None,
+        }
         let fname = std.path.file_name_in(std.path.host_flavor(), location) ?? "Imported"
         let stem = if fname.ends_with(".mudpreset") {
             let sv: view str = fname[0..(fname.len() - 10u64)]

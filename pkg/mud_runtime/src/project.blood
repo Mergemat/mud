@@ -287,7 +287,7 @@ fn cached_sdk_hash(sdk_dir: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys
         std.Malformed { .. } => .None,
     }
     if txt_opt is .Some(txt) {
-        let cached_opt: Option<SdkHashCache> = try { .Some(std.json.decode<SdkHashCache>(txt)?) } catch { _ => .None }
+        let cached_opt: Option<SdkHashCache> = try { .Some(std.json.decode<SdkHashCache>(txt)?) } catch { std.json.Bad { .. } => .None }
         if cached_opt is .Some(cached) {
             if cached.sdk_dir == resolved_sdk && cached.files.len() == stamps.len() {
                 let matched = true
@@ -492,7 +492,7 @@ fn read_meta_sidecar(path: str) -> Option<PluginMetaSidecar> needs { std.sys.Fs 
         std.Malformed { .. } => return .None,
     }
     let meta: PluginMetaSidecar = try { std.json.decode<PluginMetaSidecar>(text)? } catch {
-        _ => return .None,
+        std.json.Bad { .. } => return .None,
     }
     if meta.version != 1u64 { return .None }
     .Some(move meta)

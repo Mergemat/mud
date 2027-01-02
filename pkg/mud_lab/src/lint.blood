@@ -119,18 +119,19 @@ pub fn lint_plugin(c: mud_runtime.CompiledPlugin) -> Vec<mud_core.LintFinding> {
     }
     let seen_preset_names: Map<str, str> = Map.new()
     for pr in c.presets {
-        let pfile = if pr.source.is_empty() { file.clone() } else { pr.source.clone() }
         if pr.params.is_empty() {
+            let pfile = if pr.source.is_empty() { file.clone() } else { pr.source.clone() }
             findings.push(mud_core.LintFinding {
-                rule: "empty_preset", file: pfile.clone(),
+                rule: "empty_preset", file: pfile,
                 message: "preset '${pr.qualified_name()}' defines no parameter overrides (identical to Init)",
                 suggestion: "set one or more parameter IDs in the preset or remove it",
             })
         }
         let name_lo = mud_core.ascii_lower(pr.meta.name)
         if seen_preset_names.lookup(name_lo) is .Some(prev) {
+            let pfile = if pr.source.is_empty() { file.clone() } else { pr.source.clone() }
             findings.push(mud_core.LintFinding {
-                rule: "duplicate_preset_name", file: pfile.clone(),
+                rule: "duplicate_preset_name", file: pfile,
                 message: "preset '${pr.qualified_name()}' shares its name with '$prev'",
                 suggestion: "give factory presets distinct names so --preset <name> resolves unambiguously",
             })

@@ -32,7 +32,7 @@ pub fn PresetCatalog.display_label(c: PresetCatalog) -> str {
 
 pub fn parse_preset_catalog(json: str) -> PresetCatalog {
     if json.trim().is_empty() { return PresetCatalog {} }
-    try { std.json.decode<PresetCatalog>(json)? } catch { _ => PresetCatalog {} }
+    try { std.json.decode<PresetCatalog>(json)? } catch { std.json.Bad { .. } => PresetCatalog {} }
 }
 
 @derive(Copy, Eq)

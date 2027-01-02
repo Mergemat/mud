@@ -100,6 +100,7 @@ pub fn doctor() -> Doctor needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let tools = desktop_tools()
     let blood = mud_runtime.find_blood_bin()
     let validator = validator_path()
+    let linux_arm64 = std.os.target() is .Linux && std.os.host_cpu() is .Aarch64
     Doctor {
         version: mud_core.VERSION,
         blood: std.sys.which(blood, .BinaryOnly).is_some(),
@@ -110,8 +111,8 @@ pub fn doctor() -> Doctor needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
         auval: std.os.target() is .MacOs && std.sys.which("auval", .BinaryOnly).is_some(),
         clap_sdk_cached: std.sys.Fs.exists(std.path.join(clap_sdk_dir(), "include/clap/clap.h")) ?? false,
         clap_wrapper_cached: std.sys.Fs.exists(std.path.join(clap_wrapper_dir(), "CMakeLists.txt")) ?? false,
-        validator: validator.clone(),
-        validator_cached: std.sys.which(validator, .BinaryOnly).is_some(),
+        validator: if linux_arm64 { "mud-clap-probe" } else { validator.clone() },
+        validator_cached: linux_arm64 || std.sys.which(validator, .BinaryOnly).is_some(),
     }
 }
 

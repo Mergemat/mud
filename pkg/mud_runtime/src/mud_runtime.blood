@@ -109,7 +109,7 @@ fn compiler_command(cache: str) -> std.sys.Command needs { std.sys.Env, std.sys.
 }
 
 fn write_text_atomic(path: str, contents: str) needs { std.sys.Fs, std.sys.Process } {
-    let ok_dir = try { mud_core.ensure_parent_dir(path)?; true } catch { _ => false }
+    let ok_dir = try { mud_core.ensure_parent_dir(path)?; true } catch { mud_core.MudError { .. } => false }
     if !ok_dir { return }
     let tmp = "${path}.tmp.${std.sys.Process.pid()}.${std.perf.now_ns()}"
     let wrote = try { std.sys.write_text(tmp, contents)?; true } catch { std.sys.IoError { .. } => false }
@@ -180,7 +180,7 @@ fn cached_blood_version(prog: str) -> str needs { std.sys.Env, std.sys.Fs, std.s
             std.Malformed { .. } => .None,
         }
         if txt_opt is .Some(txt) {
-            let cached_opt: Option<BloodVersionCache> = try { .Some(std.json.decode<BloodVersionCache>(txt)?) } catch { _ => .None }
+            let cached_opt: Option<BloodVersionCache> = try { .Some(std.json.decode<BloodVersionCache>(txt)?) } catch { std.json.Bad { .. } => .None }
             if cached_opt is .Some(cached) {
                 if cached.path == resolved_path && cached.len == stamp_len && cached.mtime_ns == stamp_mtime {
                     return cached.version

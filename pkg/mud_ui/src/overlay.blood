@@ -273,7 +273,7 @@ pub fn PopupMenuState.handle_hover(mut m: PopupMenuState, lx: f64, ly: f64, view
                 if sub_id >= 0 {
                     let sub_u = sub_id.to_u64()
                     while m.visible_stack.len() > si + 1u64 {
-                        let _ = try { m.visible_stack.pop()? } catch { _ => break }
+                        let _ = m.visible_stack.pop() ?? 0u64
                     }
                     let ir = pane_item_rect(m.panes[pidx], hit.to_u64())
                     let sub_r = compute_pane_rect(m.panes[sub_u].items, m.panes[pidx].rect.x + m.panes[pidx].rect.w - 2.0, ir.y - 4.0, 150.0, view_w, view_h)
@@ -289,7 +289,7 @@ pub fn PopupMenuState.handle_hover(mut m: PopupMenuState, lx: f64, ly: f64, view
                 }
             } else if m.visible_stack.len() > si + 1u64 {
                 while m.visible_stack.len() > si + 1u64 {
-                    let _ = try { m.visible_stack.pop()? } catch { _ => break }
+                    let _ = m.visible_stack.pop() ?? 0u64
                 }
                 m.panes[pidx].open_sub_item = -1i64
                 return true
@@ -377,7 +377,7 @@ pub fn PopupMenuState.handle_key(mut m: PopupMenuState, key_code: i32, view_w: f
     }
     if key_code == KEY_LEFT {
         if m.visible_stack.len() > 1u64 {
-            let _ = try { m.visible_stack.pop()? } catch { _ => 0u64 }
+            let _ = m.visible_stack.pop() ?? 0u64
         }
         return .None
     }

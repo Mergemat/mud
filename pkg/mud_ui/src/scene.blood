@@ -245,7 +245,7 @@ pub fn parse_param_input(p: mud.Param, raw: str) -> Option<f64> {
             work = sub.to_owned().trim()
         }
     }
-    let v = try { std.num.parse_f64(work)? } catch { _ => return .None }
+    let v = try { std.num.parse_f64(work)? } catch { std.Malformed { .. } => return .None }
     if !std.f64.is_finite(v) { return .None }
     if !p.choices.is_empty() {
         let idx = param_choice_index(p, v)
@@ -265,11 +265,11 @@ fn find_param_idx(params: [mud.Param], id: str) -> i64 {
 }
 
 fn json_as_f64(cur: std.json.Cursor, fallback: f64) -> f64 {
-    try { cur.as_f64()? } catch { _ => fallback }
+    try { cur.as_f64()? } catch { std.json.Bad { .. } => fallback }
 }
 
 fn json_as_str(cur: std.json.Cursor, fallback: str) -> str {
-    try { cur.as_str()? } catch { _ => fallback.clone() }
+    try { cur.as_str()? } catch { std.json.Bad { .. } => fallback.clone() }
 }
 
 fn parse_node_kind(name: str) -> Option<NodeKind> {
@@ -309,7 +309,7 @@ pub fn parse_editor_scene(editor_json: str, params: [mud.Param]) -> Scene fails 
             e => fail mud_core.err("UI", "invalid editor.json field: ${e.format()}")
         }
         let .Some(f) = nf else { break }
-        let key = try { f.key_str()? } catch { _ => continue }
+        let key = try { f.key_str()? } catch { std.json.Bad { .. } => continue }
         if key == "width" {
             let w = json_as_f64(f.value, 720.0)
             if w > 0.0 { scene.width = std.f64.round(w).to_u64() }
@@ -328,7 +328,7 @@ pub fn parse_editor_scene(editor_json: str, params: [mud.Param]) -> Scene fails 
         } else if key == "nodes" {
             let arr = f.value
             loop {
-                let ne = try { arr.next_elem()? } catch { _ => break }
+                let ne = try { arr.next_elem()? } catch { std.json.Bad { .. } => break }
                 let .Some(el) = ne else { break }
                 if parse_scene_node(el, params, mut scene.shader_count) is .Some(node) {
                     scene.nodes.push(move node)
@@ -371,9 +371,9 @@ fn parse_scene_node(el: std.json.Cursor, params: [mud.Param], mut shader_count: 
     let has_font_size = false
     let cur = el
     loop {
-        let nf = try { cur.next_field()? } catch { _ => break }
+        let nf = try { cur.next_field()? } catch { std.json.Bad { .. } => break }
         let .Some(f) = nf else { break }
-        let key = try { f.key_str()? } catch { _ => continue }
+        let key = try { f.key_str()? } catch { std.json.Bad { .. } => continue }
         if key == "type" {
             type_name = json_as_str(f.value, "")
         } else if key == "x" {
@@ -511,5 +511,5 @@ fn parse_scene_node(el: std.json.Cursor, params: [mud.Param], mut shader_count: 
 /// Parse a JSON array of `mud.Param` definitions (as returned by `PluginSpec.params` or C ABI).
 pub fn parse_params_json(params_json: str) -> Vec<mud.Param> {
     if params_json.trim().is_empty() { return [] }
-    try { std.json.decode<Vec<mud.Param>>(params_json)? } catch { _ => [] }
+    try { std.json.decode<Vec<mud.Param>>(params_json)? } catch { std.json.Bad { .. } => [] }
 }

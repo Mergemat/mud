@@ -85,7 +85,7 @@ extern service UiHostCb {
 
 fn slice_to_str(bytes: [u8]) -> str {
     if bytes.is_empty() { return "" }
-    try { std.text.from_utf8_slice(bytes)? } catch { _ => "" }
+    std.text.from_utf8_lossy(bytes)
 }
 
 fn flush_host_actions(mut e: UiEngine) needs { UiHostCb } {
@@ -196,7 +196,7 @@ pub fn c_mud_ui_create(
         let pj = slice_to_str(params_json)
         let title = slice_to_str(plugin_title)
         let params = parse_params_json(pj)
-        let engine = try { UiEngine.create(ej, params, title)? } catch { _ => return 0u64 }
+        let engine = try { UiEngine.create(ej, params, title)? } catch { mud_core.MudError { .. } => return 0u64 }
         engine.cb_handle = UiHostCb.store(host_callbacks)
         pull_preset_catalog(mut engine)
         pull_host_state(mut engine)

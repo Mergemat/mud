@@ -337,19 +337,33 @@ if [[ ${MUD_TEST_NATIVE:-0} == 1 ]]; then
         test -s "native products/Saturator.vst3/Contents/"*-linux/Saturator.so
     fi
     # Reopen the relocated artifact directly. Rebuilding would replace it.
-    probe_bundle() {
-        case "$(uname -sm)" in
-            Darwin*) "$kit/sdk/pluginval/pluginval.app/Contents/MacOS/pluginval" --strictness-level 5 --validate "$1" ;;
-            "Linux aarch64"|"Linux arm64") "out/build/Saturator/mud-clap-probe" "$tmp/native products/Saturator.clap" ;;
-            *) "$kit/sdk/pluginval/pluginval" --strictness-level 5 --validate "$1" ;;
-        esac
-    }
-    mkdir scanned
-    mv "native products/Saturator.vst3" scanned/
-    probe_bundle "$tmp/scanned/Saturator.vst3"
-    mkdir -p invalid/Saturator.vst3
-    if probe_bundle "$tmp/invalid/Saturator.vst3" > invalid.log 2>&1; then
-        echo "Validation accepted an empty VST3 bundle"
-        exit 1
-    fi
+    case "$(uname -sm)" in
+        "Linux aarch64"|"Linux arm64")
+            mkdir scanned
+            mv "native products/Saturator.clap" scanned/
+            "out/build/Saturator/mud-clap-probe" "$tmp/scanned/Saturator.clap"
+            mkdir -p invalid
+            touch invalid/Saturator.clap
+            if "out/build/Saturator/mud-clap-probe" "$tmp/invalid/Saturator.clap" > invalid.log 2>&1; then
+                echo "Validation accepted an invalid CLAP plugin"
+                exit 1
+            fi
+            ;;
+        *)
+            probe_bundle() {
+                case "$(uname -sm)" in
+                    Darwin*) "$kit/sdk/pluginval/pluginval.app/Contents/MacOS/pluginval" --strictness-level 5 --validate "$1" ;;
+                    *) "$kit/sdk/pluginval/pluginval" --strictness-level 5 --validate "$1" ;;
+                esac
+            }
+            mkdir scanned
+            mv "native products/Saturator.vst3" scanned/
+            probe_bundle "$tmp/scanned/Saturator.vst3"
+            mkdir -p invalid/Saturator.vst3
+            if probe_bundle "$tmp/invalid/Saturator.vst3" > invalid.log 2>&1; then
+                echo "Validation accepted an empty VST3 bundle"
+                exit 1
+            fi
+            ;;
+    esac
 fi

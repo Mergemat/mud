@@ -113,8 +113,9 @@ static bool resolve_ui_full_api(const mud_gui_host_t* host, MudUiFullApi* out) {
     if (!host || !host->resolve_blood_symbol) return false;
     #define BIND_UI(field, sym) \
         do { \
-            out->field = (typeof(out->field))host->resolve_blood_symbol(sym); \
-            if (!out->field) return false; \
+            void* _p = host->resolve_blood_symbol(sym); \
+            if (!_p) return false; \
+            memcpy(&out->field, &_p, sizeof(out->field)); \
         } while (0)
     BIND_UI(create, "mud_ui_create");
     BIND_UI(destroy, "mud_ui_destroy");

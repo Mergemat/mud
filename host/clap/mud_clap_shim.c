@@ -11,7 +11,6 @@
 #include <clap/ext/timer-support.h>
 #include <clap/factory/preset-discovery.h>
 
-#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -22,6 +21,7 @@
 #include <windows.h>
 #else
 #include <pthread.h>
+#include <stdatomic.h>
 #endif
 
 // Embedded generated assets from `embed_data.cmake`.
@@ -48,12 +48,54 @@ static inline void mud_mutex_init(MudMutex* m)    { InitializeCriticalSection(m)
 static inline void mud_mutex_destroy(MudMutex* m) { DeleteCriticalSection(m); }
 static inline void mud_mutex_lock(MudMutex* m)    { EnterCriticalSection(m); }
 static inline void mud_mutex_unlock(MudMutex* m)  { LeaveCriticalSection(m); }
+
+typedef volatile LONG64 mud_atomic_u64;
+typedef volatile LONG   mud_atomic_u32;
+static inline uint64_t mud_a64_load(const mud_atomic_u64* p) {
+    return (uint64_t)InterlockedCompareExchange64((volatile LONG64*)p, 0, 0);
+}
+static inline void mud_a64_store(mud_atomic_u64* p, uint64_t v) {
+    InterlockedExchange64(p, (LONG64)v);
+}
+static inline uint32_t mud_a32_load_acq(const mud_atomic_u32* p) {
+    return (uint32_t)InterlockedCompareExchange((volatile LONG*)p, 0, 0);
+}
+static inline uint32_t mud_a32_load_rlx(const mud_atomic_u32* p) {
+    return (uint32_t)InterlockedCompareExchange((volatile LONG*)p, 0, 0);
+}
+static inline void mud_a32_store_rel(mud_atomic_u32* p, uint32_t v) {
+    InterlockedExchange(p, (LONG)v);
+}
+static inline uint32_t mud_a32_xchg(mud_atomic_u32* p, uint32_t v) {
+    return (uint32_t)InterlockedExchange(p, (LONG)v);
+}
 #else
 typedef pthread_mutex_t MudMutex;
 static inline void mud_mutex_init(MudMutex* m)    { pthread_mutex_init(m, NULL); }
 static inline void mud_mutex_destroy(MudMutex* m) { pthread_mutex_destroy(m); }
 static inline void mud_mutex_lock(MudMutex* m)    { pthread_mutex_lock(m); }
 static inline void mud_mutex_unlock(MudMutex* m)  { pthread_mutex_unlock(m); }
+
+typedef _Atomic uint64_t mud_atomic_u64;
+typedef _Atomic uint32_t mud_atomic_u32;
+static inline uint64_t mud_a64_load(const mud_atomic_u64* p) {
+    return atomic_load_explicit((_Atomic uint64_t*)p, memory_order_relaxed);
+}
+static inline void mud_a64_store(mud_atomic_u64* p, uint64_t v) {
+    atomic_store_explicit(p, v, memory_order_relaxed);
+}
+static inline uint32_t mud_a32_load_acq(const mud_atomic_u32* p) {
+    return atomic_load_explicit((_Atomic uint32_t*)p, memory_order_acquire);
+}
+static inline uint32_t mud_a32_load_rlx(const mud_atomic_u32* p) {
+    return atomic_load_explicit((_Atomic uint32_t*)p, memory_order_relaxed);
+}
+static inline void mud_a32_store_rel(mud_atomic_u32* p, uint32_t v) {
+    atomic_store_explicit(p, v, memory_order_release);
+}
+static inline uint32_t mud_a32_xchg(mud_atomic_u32* p, uint32_t v) {
+    return atomic_exchange_explicit(p, v, memory_order_acq_rel);
+}
 #endif
 
 static inline uint64_t f64_to_bits(double v) {
@@ -175,8 +217,9 @@ static bool load_blood_runtime(void) {
 
     #define BIND_RT(field, sym) \
         do { \
-            g_rt.field = (typeof(g_rt.field))(void*)GetProcAddress(mod, sym); \
-            if (!g_rt.field) return false; \
+            FARPROC _p = GetProcAddress(mod, sym); \
+            if (!_p) return false; \
+            memcpy(&g_rt.field, &_p, sizeof(g_rt.field)); \
         } while (0)
     BIND_RT(create, "mud_clap_create");
     BIND_RT(destroy, "mud_clap_destroy");
@@ -312,7 +355,7 @@ typedef struct MudUiGestureItem {
 } MudUiGestureItem;
 
 typedef struct MudAnalysisSeqlock {
-    _Atomic uint32_t   seq;
+    mud_atomic_u32     seq;
     MudClapAnalysisOut data;
 } MudAnalysisSeqlock;
 
@@ -334,12 +377,12 @@ typedef struct MudClapInstance {
 
     // Wait-free plain parameter cache for 60 Hz UI reads
     uint32_t          user_param_count;
-    _Atomic uint64_t  plain_params[MUD_MAX_PARAMS_C];
+    mud_atomic_u64    plain_params[MUD_MAX_PARAMS_C];
 
     // Lock-free SPSC queue for UI -> CLAP host gesture & value emission
     MudUiGestureItem  ui_q[MUD_UI_QUEUE_CAP];
-    _Atomic uint32_t  ui_q_write;
-    _Atomic uint32_t  ui_q_read;
+    mud_atomic_u32    ui_q_write;
+    mud_atomic_u32    ui_q_read;
 
     // Lock-free seqlock carrying latest audio analysis snapshot to 60 Hz UI thread
     MudAnalysisSeqlock analysis_ex;
@@ -358,35 +401,35 @@ typedef struct MudClapInstance {
     mud_gui_callbacks_t gui;
     clap_id             gui_timer_id;
     bool                gui_timer_registered;
-    _Atomic bool        latency_dirty;
+    mud_atomic_u32      latency_dirty;
 } MudClapInstance;
 
 static void sync_plain_param_cache_locked(MudClapInstance* self) {
     for (uint32_t i = 0; i < self->user_param_count && i < MUD_MAX_PARAMS_C; ++i) {
         double v = 0.0;
         if (g_rt.param_get_plain(self->handle, i, &v)) {
-            atomic_store_explicit(&self->plain_params[i], f64_to_bits(v), memory_order_relaxed);
+            mud_a64_store(&self->plain_params[i], f64_to_bits(v));
         }
     }
 }
 
 static bool ui_queue_push(MudClapInstance* self, uint32_t kind, uint32_t param_id, double clap_value) {
-    const uint32_t w = atomic_load_explicit(&self->ui_q_write, memory_order_relaxed);
-    const uint32_t r = atomic_load_explicit(&self->ui_q_read, memory_order_acquire);
+    const uint32_t w = mud_a32_load_rlx(&self->ui_q_write);
+    const uint32_t r = mud_a32_load_acq(&self->ui_q_read);
     if ((w - r) >= MUD_UI_QUEUE_CAP) return false;
     self->ui_q[w & (MUD_UI_QUEUE_CAP - 1u)] = (MudUiGestureItem){
         .kind = kind,
         .param_id = param_id,
         .clap_value = clap_value,
     };
-    atomic_store_explicit(&self->ui_q_write, w + 1u, memory_order_release);
+    mud_a32_store_rel(&self->ui_q_write, w + 1u);
     return true;
 }
 
 static void drain_ui_queue_to_host(MudClapInstance* self, const clap_output_events_t* out) {
     if (!out || !out->try_push) return;
-    uint32_t r = atomic_load_explicit(&self->ui_q_read, memory_order_relaxed);
-    const uint32_t w = atomic_load_explicit(&self->ui_q_write, memory_order_acquire);
+    uint32_t r = mud_a32_load_rlx(&self->ui_q_read);
+    const uint32_t w = mud_a32_load_acq(&self->ui_q_write);
     while (r != w) {
         const MudUiGestureItem item = self->ui_q[r & (MUD_UI_QUEUE_CAP - 1u)];
         if (item.kind == MUD_UI_GESTURE_BEGIN || item.kind == MUD_UI_GESTURE_END) {
@@ -418,23 +461,23 @@ static void drain_ui_queue_to_host(MudClapInstance* self, const clap_output_even
         }
         ++r;
     }
-    atomic_store_explicit(&self->ui_q_read, r, memory_order_release);
+    mud_a32_store_rel(&self->ui_q_read, r);
 }
 
 static void publish_analysis_seqlock(MudClapInstance* self, const MudClapAnalysisOut* snap) {
-    uint32_t s = atomic_load_explicit(&self->analysis_ex.seq, memory_order_relaxed);
-    atomic_store_explicit(&self->analysis_ex.seq, s + 1u, memory_order_release);
+    uint32_t s = mud_a32_load_rlx(&self->analysis_ex.seq);
+    mud_a32_store_rel(&self->analysis_ex.seq, s + 1u);
     self->analysis_ex.data = *snap;
-    atomic_store_explicit(&self->analysis_ex.seq, s + 2u, memory_order_release);
+    mud_a32_store_rel(&self->analysis_ex.seq, s + 2u);
 }
 
 static int32_t read_analysis_seqlock(MudClapInstance* self, MudClapAnalysisOut* out) {
     if (!self || !out) return 0;
     for (int attempt = 0; attempt < 4; ++attempt) {
-        uint32_t s1 = atomic_load_explicit(&self->analysis_ex.seq, memory_order_acquire);
+        uint32_t s1 = mud_a32_load_acq(&self->analysis_ex.seq);
         if (s1 == 0u || (s1 & 1u) != 0u) return 0;
         MudClapAnalysisOut tmp = self->analysis_ex.data;
-        uint32_t s2 = atomic_load_explicit(&self->analysis_ex.seq, memory_order_acquire);
+        uint32_t s2 = mud_a32_load_acq(&self->analysis_ex.seq);
         if (s1 == s2) {
             *out = tmp;
             return tmp.live ? 1 : 0;
@@ -454,7 +497,7 @@ static uint64_t gui_host_get_params_json(void* host_ctx, uint8_t* out_buf, size_
 static double gui_host_get_param_plain(void* host_ctx, uint32_t param_index) {
     MudClapInstance* self = (MudClapInstance*)host_ctx;
     if (!self || param_index >= self->user_param_count || param_index >= MUD_MAX_PARAMS_C) return 0.0;
-    return bits_to_f64(atomic_load_explicit(&self->plain_params[param_index], memory_order_relaxed));
+    return bits_to_f64(mud_a64_load(&self->plain_params[param_index]));
 }
 
 static void gui_host_set_param_begin(void* host_ctx, uint32_t param_index) {
@@ -474,7 +517,7 @@ static void gui_host_set_param_value(void* host_ctx, uint32_t param_index, doubl
     if (g_rt.param_set_plain(self->handle, param_index, plain_value, &clap_val)) {
         double actual_plain = plain_value;
         g_rt.param_get_plain(self->handle, param_index, &actual_plain);
-        atomic_store_explicit(&self->plain_params[param_index], f64_to_bits(actual_plain), memory_order_relaxed);
+        mud_a64_store(&self->plain_params[param_index], f64_to_bits(actual_plain));
     }
     mud_mutex_unlock(&self->rt_mutex);
     ui_queue_push(self, MUD_UI_GESTURE_VALUE, param_index, clap_val);
@@ -1391,7 +1434,7 @@ static clap_process_status plugin_process(const clap_plugin_t* plugin, const cla
     }
 
     if (lat_changed) {
-        atomic_store_explicit(&self->latency_dirty, true, memory_order_release);
+        mud_a32_store_rel(&self->latency_dirty, 1u);
         if (self->host && self->host->request_callback) {
             self->host->request_callback(self->host);
         }
@@ -1420,7 +1463,7 @@ static const void* plugin_get_extension(const clap_plugin_t* plugin, const char*
 
 static void plugin_on_main_thread(const clap_plugin_t* plugin) {
     MudClapInstance* self = (MudClapInstance*)plugin->plugin_data;
-    if (atomic_exchange_explicit(&self->latency_dirty, false, memory_order_acq_rel)) {
+    if (mud_a32_xchg(&self->latency_dirty, 0u) != 0u) {
         if (self->host_latency && self->host_latency->changed) {
             self->host_latency->changed(self->host);
         }

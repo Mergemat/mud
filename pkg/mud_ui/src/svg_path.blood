@@ -223,8 +223,8 @@ fn SvgScanner.next_f64(mut sc: SvgScanner) -> Option<f64> {
         if !exp_dig { sc.pos = exp_pos }
     }
     let slice = sc.data[start..sc.pos]
-    let s = try { std.text.from_utf8_slice(slice)? } catch { _ => return .None }
-    let v = try { std.num.parse_f64(s)? } catch { _ => return .None }
+    let s = try { std.text.from_utf8_slice(slice)? } catch { std.Malformed { .. } => return .None }
+    let v = try { std.num.parse_f64(s)? } catch { std.Malformed { .. } => return .None }
     .Some(v)
 }
 

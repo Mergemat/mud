@@ -93,7 +93,7 @@ pub fn encode_state_json(
 pub fn decode_state_json(spec: mud.PluginSpec, text: str) -> Option<DecodedState> {
     if text.is_empty() || text.len() > MAX_STATE_BYTES { return .None }
     let root = std.json.Cursor.new(text)
-    let rk = try { root.kind()? } catch { _ => return .None }
+    let rk = try { root.kind()? } catch { std.json.Bad { .. } => return .None }
     if !(rk is .Object) { return .None }
 
     let fmt = ""
@@ -107,64 +107,67 @@ pub fn decode_state_json(spec: mud.PluginSpec, text: str) -> Option<DecodedState
 
     let cur = root
     loop {
-        let nf = try { cur.next_field()? } catch { _ => return .None }
+        let nf = try { cur.next_field()? } catch { std.json.Bad { .. } => return .None }
         let .Some(f) = nf else { break }
-        let key = try { f.key_str()? } catch { _ => return .None }
+        let key = try { f.key_str()? } catch { std.json.Bad { .. } => return .None }
         if key == "format" {
-            fmt = try { f.value.as_str()? } catch { _ => return .None }
+            fmt = try { f.value.as_str()? } catch { std.json.Bad { .. } => return .None }
         } else if key == "version" {
-            let v = try { f.value.as_f64()? } catch { _ => return .None }
+            let v = try { f.value.as_f64()? } catch { std.json.Bad { .. } => return .None }
             if v == 1.0 { ver_ok = true }
         } else if key == "plugin" {
-            let pk = try { f.value.kind()? } catch { _ => continue }
+            let pk = try { f.value.kind()? } catch { std.json.Bad { .. } => continue }
             if pk is .Object {
                 let pc = f.value
                 loop {
-                    let pnf = try { pc.next_field()? } catch { _ => break }
+                    let pnf = try { pc.next_field()? } catch { std.json.Bad { .. } => break }
                     let .Some(pf) = pnf else { break }
-                    let pkey = try { pf.key_str()? } catch { _ => break }
+                    let pkey = try { pf.key_str()? } catch { std.json.Bad { .. } => break }
                     if pkey == "code" || pkey == "id" {
-                        let c = try { pf.value.as_str()? } catch { _ => "" }
-                        if !c.is_empty() { plugin_code = c }
+                        let c_opt: Option<str> = try { .Some(pf.value.as_str()?) } catch { std.json.Bad { .. } => .None }
+                        if c_opt is .Some(c) && !c.is_empty() { plugin_code = c }
                     }
                 }
             }
         } else if key == "bypass" {
-            let bk = try { f.value.kind()? } catch { _ => continue }
+            let bk = try { f.value.kind()? } catch { std.json.Bad { .. } => continue }
             if bk is .Bool {
-                out.bypass = try { f.value.as_bool()? } catch { _ => false }
+                out.bypass = try { f.value.as_bool()? } catch { std.json.Bad { .. } => false }
                 out.has_bypass = true
             }
         } else if key == "session" {
-            let sk = try { f.value.kind()? } catch { _ => continue }
+            let sk = try { f.value.kind()? } catch { std.json.Bad { .. } => continue }
             if sk is .Str {
-                let s = try { f.value.as_str()? } catch { _ => "{}" }
+                let s = try { f.value.as_str()? } catch { std.json.Bad { .. } => "{}" }
                 if s.len() <= 65536u64 { out.session_json = s }
             }
         } else if key == "preset" {
-            let pk = try { f.value.kind()? } catch { _ => continue }
+            let pk = try { f.value.kind()? } catch { std.json.Bad { .. } => continue }
             if pk is .Object {
                 out.has_preset = true
                 let pc = f.value
                 loop {
-                    let pnf = try { pc.next_field()? } catch { _ => break }
+                    let pnf = try { pc.next_field()? } catch { std.json.Bad { .. } => break }
                     let .Some(pf) = pnf else { break }
-                    let pkey = try { pf.key_str()? } catch { _ => break }
+                    let pkey = try { pf.key_str()? } catch { std.json.Bad { .. } => break }
                     if pkey == "scope" {
-                        let s = try { pf.value.as_str()? } catch { _ => "init" }
+                        let s = try { pf.value.as_str()? } catch { std.json.Bad { .. } => "init" }
                         out.preset_scope = parse_preset_scope(s)
                     } else if pkey == "id" {
-                        out.preset_id = try { pf.value.as_str()? } catch { _ => "init" }
+                        out.preset_id = try { pf.value.as_str()? } catch { std.json.Bad { .. } => "init" }
                     } else if pkey == "name" {
-                        out.preset_name = try { pf.value.as_str()? } catch { _ => "Init" }
+                        out.preset_name = try { pf.value.as_str()? } catch { std.json.Bad { .. } => "Init" }
                     } else if pkey == "category" {
-                        out.preset_category = try { pf.value.as_str()? } catch { _ => "" }
+                        let v_opt: Option<str> = try { .Some(pf.value.as_str()?) } catch { std.json.Bad { .. } => .None }
+                        if v_opt is .Some(v) { out.preset_category = v }
                     } else if pkey == "author" {
-                        out.preset_author = try { pf.value.as_str()? } catch { _ => "" }
+                        let v_opt: Option<str> = try { .Some(pf.value.as_str()?) } catch { std.json.Bad { .. } => .None }
+                        if v_opt is .Some(v) { out.preset_author = v }
                     } else if pkey == "path" {
-                        out.preset_path = try { pf.value.as_str()? } catch { _ => "" }
+                        let v_opt: Option<str> = try { .Some(pf.value.as_str()?) } catch { std.json.Bad { .. } => .None }
+                        if v_opt is .Some(v) { out.preset_path = v }
                     } else if pkey == "baseline" {
-                        let bk = try { pf.value.kind()? } catch { _ => continue }
+                        let bk = try { pf.value.kind()? } catch { std.json.Bad { .. } => continue }
                         if bk is .Object {
                             let _ = decode_params_object(spec, pf.value, mut out.preset_baseline)
                         }
@@ -172,7 +175,7 @@ pub fn decode_state_json(spec: mud.PluginSpec, text: str) -> Option<DecodedState
                 }
             }
         } else if key == "params" {
-            let pk = try { f.value.kind()? } catch { _ => return .None }
+            let pk = try { f.value.kind()? } catch { std.json.Bad { .. } => return .None }
             if !(pk is .Object) { return .None }
             if !decode_params_object(spec, f.value, mut out.values) { return .None }
             has_params = true
