@@ -502,7 +502,7 @@ fn run_cmd(cmd: MudCmd, g: GlobalOpts) -> u8 needs { std.sys.Env, std.sys.Fs, st
             let seen: Map<str, str> = Map.new()
             let infos: Vec<CheckPluginInfo> = []
             for path in paths {
-                let c = mud_runtime.compile_plugin(path)?
+                let c = mud_runtime.compile_plugin_meta(path)?
                 if !c.view_json.is_empty() { let _ = mud_view.compile_view(c)? }
                 let key = mud_core.ascii_lower(c.spec.code)
                 if seen.get_view(key) is .Some(prev) {
@@ -533,7 +533,7 @@ fn run_cmd(cmd: MudCmd, g: GlobalOpts) -> u8 needs { std.sys.Env, std.sys.Fs, st
             }
             let findings: Vec<mud_core.LintFinding> = []
             for path in paths {
-                let c = mud_runtime.compile_plugin(path)?
+                let c = mud_runtime.compile_plugin_meta(path)?
                 let batch = mud_lab.lint_plugin(c)
                 for f in move batch { findings.push(move f) }
                 if test_suite_path(path, suite) is .Some(spath) {
@@ -558,13 +558,13 @@ fn run_cmd(cmd: MudCmd, g: GlobalOpts) -> u8 needs { std.sys.Env, std.sys.Fs, st
             if !is_path {
                 if target is .Some(sym) {
                     if name.is_some() || preset.is_some() { fail cli_err("ARGS", "expected a .blood file or project before the parameter name", "") }
-                    let c = mud_runtime.compile_plugin(project_file(.None, "show")?)?
+                    let c = mud_runtime.compile_plugin_meta(project_file(.None, "show")?)?
                     show_param(c, sym, g)?
                     return 0u8
                 }
             }
             let file = project_file(target, "show")?
-            let c = mud_runtime.compile_plugin(file)?
+            let c = mud_runtime.compile_plugin_meta(file)?
             if preset is .Some(psel) {
                 if name.is_some() { fail cli_err("ARGS", "cannot combine --preset with a parameter name", "") }
                 show_preset(c, psel, g)?
@@ -750,7 +750,7 @@ fn run_cmd(cmd: MudCmd, g: GlobalOpts) -> u8 needs { std.sys.Env, std.sys.Fs, st
         .Build { file, out, jobs, validate, portable } => {
             let source = project_file(file, "build")?
             if !portable { mud_host.check_desktop_tools()? }
-            let c = mud_runtime.compile_plugin(source)?
+            let c = mud_runtime.compile_plugin_meta(source)?
             let p = if portable {
                 mud_host.export_portable(c, out ?? "out/portable")?
             } else {
