@@ -1,0 +1,515 @@
+namespace mud_ui
+
+// Exact `editor.json` scene parser & data structures supporting all 13 active `mud.View` node types:
+// Box, Ellipse, Path, Text, Value, Readout, Spectrum, Knob, Slider, Select, Toggle, XYPad, Shader.
+
+@derive(Copy, Eq)
+pub enum NodeKind {
+    Box,
+    Ellipse,
+    Path,
+    Text,
+    Value,
+    Readout,
+    Spectrum,
+    Knob,
+    Slider,
+    Select,
+    Toggle,
+    XYPad,
+    Shader,
+}
+
+pub struct SceneNode {
+    pub kind: NodeKind
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub width: f64 = 0.0
+    pub height: f64 = 0.0
+    pub compact_x: f64 = 0.0
+    pub compact_y: f64 = 0.0
+
+    // Styling
+    pub fill: Color = Color { r: 0u8, g: 0u8, b: 0u8, a: 0u8 }
+    pub end_color: Color = Color { r: 0u8, g: 0u8, b: 0u8, a: 0u8 }
+    pub has_end_color: bool = false
+    pub color: Color = Color { r: 238u8, g: 243u8, b: 250u8, a: 255u8 }
+    pub stroke: Color = Color { r: 0u8, g: 0u8, b: 0u8, a: 0u8 }
+    pub stroke_width: f64 = 1.0
+    pub radius: f64 = 0.0
+
+    // Text / Value / Readout
+    pub text: str = ""
+    pub font_size: f64 = 14.0
+    pub align: str = "left"
+    pub bold: bool = false
+    pub decimals: u64 = 1u64
+    pub suffix: str = ""
+    pub has_suffix: bool = false
+
+    // Path
+    pub path_d: str = ""
+
+    // Binding & controls
+    pub bind: str = ""
+    pub bind_x: str = ""
+    pub bind_y: str = ""
+    pub param_idx: i64 = -1i64
+    pub param_x_idx: i64 = -1i64
+    pub param_y_idx: i64 = -1i64
+    pub orientation: str = "horizontal"
+    pub label: str = ""
+
+    // Readout / Spectrum
+    pub source: str = "output"
+    pub metric: str = "rms"
+    pub channel: str = "stereo"
+    pub tap: str = ""
+    pub tap_index: i64 = -1i64
+    pub min_db: f64 = -96.0
+    pub max_db: f64 = 0.0
+
+    // Shader metadata
+    pub shader_src: str = ""
+    pub shader_source: str = ""
+    pub shader_scale: f64 = 1.0
+    pub shader_fps: u64 = 30u64
+    pub shader_passes: u64 = 1u64
+    pub shader_index: i64 = -1i64
+
+    // Static classification & card-overlay flags
+    pub is_static: bool = false
+    pub standalone_select: bool = true
+}
+
+pub struct Scene {
+    pub width: u64 = 720u64
+    pub height: u64 = 380u64
+    pub compact_width: u64 = 0u64
+    pub compact_height: u64 = 0u64
+    pub background: Color = Color { r: 12u8, g: 20u8, b: 31u8, a: 255u8 }
+    pub nodes: Vec<SceneNode> = []
+    pub shader_count: u64 = 0u64
+}
+
+pub struct AnalysisLevels {
+    pub rms: f32 = -144.0f32
+    pub rms_l: f32 = -144.0f32
+    pub rms_r: f32 = -144.0f32
+    pub peak: f32 = -144.0f32
+    pub peak_l: f32 = -144.0f32
+    pub peak_r: f32 = -144.0f32
+    pub correlation: f32 = 0.0f32
+    pub mono_loss: f32 = 0.0f32
+    pub peak_hz: f32 = 0.0f32
+    pub has_correlation: bool = false
+    pub mono_null: bool = false
+}
+
+pub struct AnalysisSnapshot {
+    pub live: bool = false
+    pub sample_rate: f64 = 48000.0
+    pub input_levels: AnalysisLevels = AnalysisLevels {}
+    pub output_levels: AnalysisLevels = AnalysisLevels {}
+    pub input_bins: Vec<f32> = []
+    pub output_bins: Vec<f32> = []
+    pub delta_bins: Vec<f32> = []
+    pub taps: Vec<f32> = []
+}
+
+pub struct ShaderFrame {
+    pub width: u64 = 0u64
+    pub height: u64 = 0u64
+    pub is_bgra: bool = false
+    pub pixels: Vec<u8> = []
+    pub revision: u64 = 0u64
+}
+
+pub fn param_unit_suffix(p: mud.Param) -> str {
+    if !p.choices.is_empty() || p.unit == .Float || p.unit == .Bool || p.unit == .Choice {
+        return ""
+    }
+    " ${p.unit.label()}"
+}
+
+/// Convert physical parameter value to normalized [0.0, 1.0].
+pub fn param_to_norm(p: mud.Param, physical: f64) -> f64 {
+    if !p.choices.is_empty() {
+        let n = p.choices.len()
+        if n <= 1u64 { return 0.0 }
+        let idx = param_choice_index(p, physical)
+        return idx.to_f64() / (n - 1u64).to_f64()
+    }
+    let lo = p.min_val.to_f64()
+    let hi = p.max_val.to_f64()
+    if hi <= lo { return 0.0 }
+    let v = std.f64.clamp(physical, lo, hi)
+    if p.logarithmic && lo > 0.0 && hi > lo {
+        return std.f64.clamp(std.f64.log2(v / lo) / std.f64.log2(hi / lo), 0.0, 1.0)
+    }
+    std.f64.clamp((v - lo) / (hi - lo), 0.0, 1.0)
+}
+
+/// Convert normalized [0.0, 1.0] to physical parameter value (respecting step, log, choices, bool).
+pub fn param_from_norm(p: mud.Param, norm: f64) -> f64 {
+    let t = std.f64.clamp(norm, 0.0, 1.0)
+    if !p.choices.is_empty() {
+        let n = p.choices.len()
+        let idx = std.f64.round(t * (n - 1u64).to_f64()).to_u64()
+        let clamped = if idx >= n { n - 1u64 } else { idx }
+        return p.choices[clamped].value.to_f64()
+    }
+    if p.unit == .Bool {
+        return if t >= 0.5 { 1.0 } else { 0.0 }
+    }
+    let lo = p.min_val.to_f64()
+    let hi = p.max_val.to_f64()
+    if hi <= lo { return lo }
+    let v = if p.logarithmic && lo > 0.0 {
+        lo * std.f64.pow(hi / lo, t)
+    } else {
+        lo + t * (hi - lo)
+    }
+    let step = p.step.to_f64()
+    if step > 0.0 {
+        v = lo + std.f64.round((v - lo) / step) * step
+    }
+    std.f64.clamp(v, lo, hi)
+}
+
+pub fn param_choice_index(p: mud.Param, physical: f64) -> u64 {
+    if p.choices.is_empty() { return 0u64 }
+    let best = 0u64
+    let best_d = std.f64.abs(p.choices[0].value.to_f64() - physical)
+    for i in 1..p.choices.len() {
+        let d = std.f64.abs(p.choices[i].value.to_f64() - physical)
+        if d < best_d {
+            best_d = d
+            best = i
+        }
+    }
+    best
+}
+
+pub fn format_param_value(p: mud.Param, physical: f64, decimals: u64, suffix_override: str, has_suffix: bool) -> str {
+    let suf = if has_suffix { suffix_override.clone() } else { param_unit_suffix(p) }
+    if !p.choices.is_empty() {
+        let idx = param_choice_index(p, physical)
+        return "${p.choices[idx].label}$suf"
+    }
+    if p.unit == .Bool {
+        return if physical >= 0.5 { "On" } else { "Off" }
+    }
+    "${mud_core.format_f64(physical, decimals)}$suf"
+}
+
+pub fn format_param_exact(p: mud.Param, physical: f64) -> str {
+    if !p.choices.is_empty() {
+        let idx = param_choice_index(p, physical)
+        return p.choices[idx].label.clone()
+    }
+    if p.unit == .Bool {
+        return if physical >= 0.5 { "1" } else { "0" }
+    }
+    if std.f64.abs(physical) < 1.0e-7 { return "0" }
+    let rounded = std.f64.round(physical)
+    if std.f64.abs(physical - rounded) < 1.0e-5 && std.f64.abs(rounded) < 1000000.0 {
+        return mud_core.format_f64(rounded, 0u64)
+    }
+    mud_core.format_f64(physical, 3u64)
+}
+
+/// Parse user text input for a parameter (supports choice labels, optional unit suffix, floats).
+pub fn parse_param_input(p: mud.Param, raw: str) -> Option<f64> {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() { return .None }
+    let lo_in = mud_core.ascii_lower(trimmed)
+    if !p.choices.is_empty() {
+        for ch in p.choices {
+            if mud_core.ascii_lower(ch.label) == lo_in {
+                return .Some(ch.value.to_f64())
+            }
+        }
+    }
+    if p.unit == .Bool {
+        if lo_in == "on" || lo_in == "true" || lo_in == "1" { return .Some(1.0) }
+        if lo_in == "off" || lo_in == "false" || lo_in == "0" { return .Some(0.0) }
+    }
+    let work = trimmed.clone()
+    let unit = param_unit_suffix(p).trim()
+    if !unit.is_empty() {
+        let lo_u = mud_core.ascii_lower(unit)
+        if lo_in.ends_with(lo_u) && work.len() > unit.len() {
+            let cut = work.len() - unit.len()
+            let sub: view str = work[0..cut]
+            work = sub.to_owned().trim()
+        }
+    }
+    let v = try { std.num.parse_f64(work)? } catch { _ => return .None }
+    if !std.f64.is_finite(v) { return .None }
+    if !p.choices.is_empty() {
+        let idx = param_choice_index(p, v)
+        if std.f64.abs(p.choices[idx].value.to_f64() - v) > 1.0e-4 { return .None }
+        return .Some(p.choices[idx].value.to_f64())
+    }
+    let clamped = std.f64.clamp(v, p.min_val.to_f64(), p.max_val.to_f64())
+    .Some(clamped)
+}
+
+fn find_param_idx(params: [mud.Param], id: str) -> i64 {
+    if id.is_empty() { return -1i64 }
+    for i in 0..params.len() {
+        if params[i].id == id { return i.to_i64() }
+    }
+    -1i64
+}
+
+fn json_as_f64(cur: std.json.Cursor, fallback: f64) -> f64 {
+    try { cur.as_f64()? } catch { _ => fallback }
+}
+
+fn json_as_str(cur: std.json.Cursor, fallback: str) -> str {
+    try { cur.as_str()? } catch { _ => fallback.clone() }
+}
+
+fn parse_node_kind(name: str) -> Option<NodeKind> {
+    if name == "Box" { .Some(.Box) }
+    else if name == "Ellipse" { .Some(.Ellipse) }
+    else if name == "Path" { .Some(.Path) }
+    else if name == "Text" { .Some(.Text) }
+    else if name == "Value" { .Some(.Value) }
+    else if name == "Readout" { .Some(.Readout) }
+    else if name == "Spectrum" { .Some(.Spectrum) }
+    else if name == "Knob" || name == "Drag" { .Some(.Knob) }
+    else if name == "Slider" { .Some(.Slider) }
+    else if name == "Select" { .Some(.Select) }
+    else if name == "Toggle" { .Some(.Toggle) }
+    else if name == "XYPad" { .Some(.XYPad) }
+    else if name == "Shader" { .Some(.Shader) }
+    else { .None }
+}
+
+/// Parse `editor.json` produced by `mud_view.native_scene` (or direct `mud.View` node list).
+pub fn parse_editor_scene(editor_json: str, params: [mud.Param]) -> Scene fails { mud_core.MudError } {
+    let scene = Scene {}
+    if editor_json.trim().is_empty() {
+        return move scene
+    }
+    let root = std.json.Cursor.new(editor_json)
+    let rk = try { root.kind()? } catch {
+        e => fail mud_core.err("UI", "invalid editor.json: ${e.format()}")
+    }
+    if !(rk is .Object) {
+        fail mud_core.err("UI", "editor.json root must be an object")
+    }
+
+    let cur = root
+    loop {
+        let nf = try { cur.next_field()? } catch {
+            e => fail mud_core.err("UI", "invalid editor.json field: ${e.format()}")
+        }
+        let .Some(f) = nf else { break }
+        let key = try { f.key_str()? } catch { _ => continue }
+        if key == "width" {
+            let w = json_as_f64(f.value, 720.0)
+            if w > 0.0 { scene.width = std.f64.round(w).to_u64() }
+        } else if key == "height" {
+            let h = json_as_f64(f.value, 380.0)
+            if h > 0.0 { scene.height = std.f64.round(h).to_u64() }
+        } else if key == "compactWidth" {
+            let w = json_as_f64(f.value, 0.0)
+            if w > 0.0 { scene.compact_width = std.f64.round(w).to_u64() }
+        } else if key == "compactHeight" {
+            let h = json_as_f64(f.value, 0.0)
+            if h > 0.0 { scene.compact_height = std.f64.round(h).to_u64() }
+        } else if key == "background" {
+            let bg = json_as_str(f.value, "#0c141f")
+            scene.background = parse_hex_color(bg, rgb(12u8, 20u8, 31u8))
+        } else if key == "nodes" {
+            let arr = f.value
+            loop {
+                let ne = try { arr.next_elem()? } catch { _ => break }
+                let .Some(el) = ne else { break }
+                if parse_scene_node(el, params, mut scene.shader_count) is .Some(node) {
+                    scene.nodes.push(move node)
+                }
+            }
+        }
+    }
+
+    // Detect Select controls that overlay a Value node bound to the same param (stock card pattern)
+    // so Select does not double-draw the value text on top of the Value node.
+    for i in 0..scene.nodes.len() {
+        if scene.nodes[i].kind != .Select { continue }
+        let p_idx = scene.nodes[i].param_idx
+        if p_idx < 0 { continue }
+        let sx = scene.nodes[i].x
+        let sy = scene.nodes[i].y
+        let sw = scene.nodes[i].width
+        let sh = scene.nodes[i].height
+        for j in 0..scene.nodes.len() {
+            if scene.nodes[j].kind == .Value && scene.nodes[j].param_idx == p_idx {
+                let vx = scene.nodes[j].x
+                let vy = scene.nodes[j].y
+                if vx >= sx - 2.0 && vx <= sx + sw + 2.0 && vy >= sy - 2.0 && vy <= sy + sh + 2.0 {
+                    scene.nodes[i].standalone_select = false
+                    break
+                }
+            }
+        }
+    }
+
+    move scene
+}
+
+fn parse_scene_node(el: std.json.Cursor, params: [mud.Param], mut shader_count: u64) -> Option<SceneNode> {
+    let type_name = ""
+    let node = SceneNode { kind: .Box }
+    let has_color = false
+    let has_stroke = false
+    let has_decimals = false
+    let has_font_size = false
+    let cur = el
+    loop {
+        let nf = try { cur.next_field()? } catch { _ => break }
+        let .Some(f) = nf else { break }
+        let key = try { f.key_str()? } catch { _ => continue }
+        if key == "type" {
+            type_name = json_as_str(f.value, "")
+        } else if key == "x" {
+            node.x = json_as_f64(f.value, 0.0)
+        } else if key == "y" {
+            node.y = json_as_f64(f.value, 0.0)
+        } else if key == "width" {
+            node.width = json_as_f64(f.value, 0.0)
+        } else if key == "height" {
+            node.height = json_as_f64(f.value, 0.0)
+        } else if key == "compactX" {
+            node.compact_x = json_as_f64(f.value, 0.0)
+        } else if key == "compactY" {
+            node.compact_y = json_as_f64(f.value, 0.0)
+        } else if key == "fill" {
+            node.fill = parse_hex_color(json_as_str(f.value, ""), transparent())
+        } else if key == "endColor" {
+            let s = json_as_str(f.value, "")
+            if !s.is_empty() {
+                node.end_color = parse_hex_color(s, transparent())
+                node.has_end_color = true
+            }
+        } else if key == "color" {
+            node.color = parse_hex_color(json_as_str(f.value, ""), rgb(238u8, 243u8, 250u8))
+            has_color = true
+        } else if key == "stroke" {
+            node.stroke = parse_hex_color(json_as_str(f.value, ""), transparent())
+            has_stroke = true
+        } else if key == "strokeWidth" {
+            node.stroke_width = json_as_f64(f.value, 1.0)
+        } else if key == "radius" {
+            node.radius = json_as_f64(f.value, 0.0)
+        } else if key == "d" {
+            node.path_d = json_as_str(f.value, "")
+        } else if key == "text" {
+            node.text = json_as_str(f.value, "")
+        } else if key == "fontSize" {
+            node.font_size = json_as_f64(f.value, 14.0)
+            has_font_size = true
+        } else if key == "align" {
+            node.align = json_as_str(f.value, "left")
+        } else if key == "fontWeight" {
+            let fw = mud_core.ascii_lower(json_as_str(f.value, "regular"))
+            node.bold = fw == "bold" || fw == "semibold" || fw == "600" || fw == "700" || fw == "800"
+        } else if key == "weight" {
+            let w = json_as_f64(f.value, 400.0)
+            if w >= 600.0 { node.bold = true }
+        } else if key == "decimals" {
+            node.decimals = std.f64.max(0.0, json_as_f64(f.value, 1.0)).to_u64()
+            has_decimals = true
+        } else if key == "suffix" {
+            node.suffix = json_as_str(f.value, "")
+            node.has_suffix = true
+        } else if key == "bind" {
+            node.bind = json_as_str(f.value, "")
+        } else if key == "bindX" {
+            node.bind_x = json_as_str(f.value, "")
+        } else if key == "bindY" {
+            node.bind_y = json_as_str(f.value, "")
+        } else if key == "orientation" {
+            node.orientation = json_as_str(f.value, "horizontal")
+        } else if key == "label" {
+            node.label = json_as_str(f.value, "")
+        } else if key == "source" {
+            let s = json_as_str(f.value, "")
+            node.source = s.clone()
+            node.shader_source = s
+        } else if key == "src" {
+            node.shader_src = json_as_str(f.value, "")
+        } else if key == "metric" {
+            node.metric = json_as_str(f.value, "rms")
+        } else if key == "channel" {
+            node.channel = json_as_str(f.value, "stereo")
+        } else if key == "tap" {
+            node.tap = json_as_str(f.value, "")
+        } else if key == "tapIndex" {
+            node.tap_index = std.f64.round(json_as_f64(f.value, -1.0)).to_i64()
+        } else if key == "minDb" {
+            node.min_db = json_as_f64(f.value, -96.0)
+        } else if key == "maxDb" {
+            node.max_db = json_as_f64(f.value, 0.0)
+        } else if key == "scale" {
+            node.shader_scale = json_as_f64(f.value, 1.0)
+        } else if key == "fps" {
+            node.shader_fps = std.f64.max(1.0, json_as_f64(f.value, 30.0)).to_u64()
+        } else if key == "passes" {
+            node.shader_passes = std.f64.max(1.0, json_as_f64(f.value, 1.0)).to_u64()
+        }
+    }
+
+    let .Some(kind) = parse_node_kind(type_name) else { return .None }
+    node.kind = kind
+
+    if !node.has_end_color {
+        node.end_color = node.fill
+    }
+    if kind == .Value && !has_decimals {
+        node.decimals = 2u64
+    }
+    if (kind == .Value || kind == .Readout) && !has_font_size {
+        node.font_size = 13.0
+    }
+    if (kind == .Value || kind == .Readout) && !has_color {
+        node.color = parse_hex_color("#80d9ee", rgb(128u8, 217u8, 238u8))
+    }
+    if kind == .Spectrum && !has_stroke {
+        node.stroke = parse_hex_color("#58a6ff", rgb(88u8, 166u8, 255u8))
+    }
+    if kind == .Readout && !node.has_suffix {
+        if node.metric == "peakHz" {
+            node.suffix = " Hz"
+            node.has_suffix = true
+        } else if node.metric == "rms" || node.metric == "peak" || node.metric == "monoLoss" {
+            node.suffix = " dB"
+            node.has_suffix = true
+        }
+    }
+
+    node.param_idx = find_param_idx(params, node.bind)
+    node.param_x_idx = find_param_idx(params, node.bind_x)
+    node.param_y_idx = find_param_idx(params, node.bind_y)
+
+    if kind == .Shader {
+        node.shader_index = shader_count.to_i64()
+        shader_count += 1u64
+    }
+
+    node.is_static = match kind {
+        .Box | .Ellipse | .Path | .Text => true,
+        _ => false,
+    }
+    .Some(move node)
+}
+
+/// Parse a JSON array of `mud.Param` definitions (as returned by `PluginSpec.params` or C ABI).
+pub fn parse_params_json(params_json: str) -> Vec<mud.Param> {
+    if params_json.trim().is_empty() { return [] }
+    try { std.json.decode<Vec<mud.Param>>(params_json)? } catch { _ => [] }
+}

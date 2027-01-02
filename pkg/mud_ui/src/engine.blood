@@ -1,0 +1,1515 @@
+namespace mud_ui
+
+// Unified pure-Blood RGBA8 UI engine:
+// - All 13 active mud.View node types
+// - Automatic 36 px PresetChromeBar host chrome
+// - Static background layer caching (invalidated only on resize/scale/compact)
+// - Full pointer/wheel/keyboard interaction, inline text edit, hierarchical popup menu, atomic undo/redo
+// - HiDPI scale factor support (1.0x, 2.0x, etc.)
+
+pub const MOUSE_MOVE: i32 = 0i32
+pub const MOUSE_DOWN: i32 = 1i32
+pub const MOUSE_UP: i32 = 2i32
+pub const MOUSE_WHEEL: i32 = 3i32
+pub const MOUSE_LEAVE: i32 = 4i32
+
+pub const BUTTON_LEFT: i32 = 0i32
+pub const BUTTON_RIGHT: i32 = 1i32
+pub const BUTTON_MIDDLE: i32 = 2i32
+
+pub const KEY_EVENT_DOWN: i32 = 0i32
+pub const KEY_EVENT_UP: i32 = 1i32
+pub const KEY_EVENT_TEXT: i32 = 2i32
+
+@derive(Copy)
+pub struct MouseInput {
+    pub kind: i32 = 0i32
+    pub button: i32 = 0i32
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub wheel_dx: f64 = 0.0
+    pub wheel_dy: f64 = 0.0
+    pub clicks: i32 = 1i32
+    pub mods: u32 = 0u32
+}
+
+pub struct KeyInput {
+    pub kind: i32 = 0i32
+    pub key_code: i32 = 0i32
+    pub mods: u32 = 0u32
+    pub text: str = ""
+}
+
+@derive(Copy, Eq)
+pub enum HostActionKind {
+    ParamBegin,
+    ParamValue,
+    ParamEnd,
+    PresetAction,
+    RequestResize,
+}
+
+pub struct HostAction {
+    pub kind: HostActionKind
+    pub param_idx: u64 = 0u64
+    pub value: f64 = 0.0
+    pub action_name: str = ""
+    pub action_arg: str = ""
+    pub width: u32 = 0u32
+    pub height: u32 = 0u32
+}
+
+@derive(Copy)
+struct DragState {
+    active: bool = false
+    node_idx: i64 = -1i64
+    param_idx: i64 = -1i64
+    param_y_idx: i64 = -1i64
+    start_val_x: f64 = 0.0
+    start_val_y: f64 = 0.0
+    norm_x: f64 = 0.0
+    norm_y: f64 = 0.0
+    prev_x: f64 = 0.0
+    prev_y: f64 = 0.0
+}
+
+pub struct UiEngine {
+    pub plugin_title: str
+    pub scene: Scene
+    pub params: Vec<mud.Param>
+    pub param_values: Vec<f64>
+    pub catalog: PresetCatalog
+    pub analysis: AnalysisSnapshot
+    pub shader_frames: Vec<ShaderFrame>
+
+    pub logical_w: u32
+    pub logical_h: u32
+    pub dpi_scale: f64
+
+    pub cache: StaticCache
+    pub undo: UndoStack
+    pub popup: PopupMenuState
+    pub text_edit: InlineTextEdit
+
+    pub hovered_node: i64 = -1i64
+    pub focused_node: i64 = -1i64
+    pub hovered_chrome: ChromeButtonId = .None
+    pub pressed_chrome: ChromeButtonId = .None
+    drag: DragState = DragState {}
+
+    pub dirty: bool = true
+    pub frame_count: u64 = 0u64
+    pub pending_actions: Vec<HostAction> = []
+    pub cb_handle: u64 = 0u64
+}
+
+pub fn UiEngine.create(
+    editor_json: str,
+    params: [mud.Param],
+    plugin_title: str,
+) -> UiEngine fails { mud_core.MudError } {
+    let scene = parse_editor_scene(editor_json, params)?
+    let param_values: Vec<f64> = Vec.with_capacity(params.len())
+    for p in params {
+        param_values.push(p.default_val.to_f64())
+    }
+    let shader_frames: Vec<ShaderFrame> = Vec.with_capacity(scene.shader_count)
+    for _ in 0..scene.shader_count {
+        shader_frames.push(ShaderFrame {})
+    }
+    let lw = if scene.width > 0u64 { scene.width.to_u32() } else { 720u32 }
+    let lh = (if scene.height > 0u64 { scene.height } else { 380u64 } + PRESET_BAR_HEIGHT.to_u64()).to_u32()
+
+    UiEngine {
+        plugin_title: if plugin_title.is_empty() { "MUD Plugin" } else { plugin_title.clone() },
+        scene: move scene,
+        params: params.to_vec(),
+        param_values: move param_values,
+        catalog: PresetCatalog {},
+        analysis: AnalysisSnapshot {},
+        shader_frames: move shader_frames,
+        logical_w: lw,
+        logical_h: lh,
+        dpi_scale: 1.0,
+        cache: StaticCache {},
+        undo: UndoStack.new(),
+        popup: PopupMenuState {},
+        text_edit: InlineTextEdit {},
+    }
+}
+
+pub fn UiEngine.get_size(e: UiEngine) -> (u32, u32) {
+    (e.logical_w, e.logical_h)
+}
+
+pub fn UiEngine.phys_size(e: UiEngine) -> (u64, u64) {
+    let pw = std.f64.max(1.0, std.f64.round(e.logical_w.to_f64() * e.dpi_scale)).to_u64()
+    let ph = std.f64.max(1.0, std.f64.round(e.logical_h.to_f64() * e.dpi_scale)).to_u64()
+    (pw, ph)
+}
+
+pub fn UiEngine.set_size(mut e: UiEngine, w: u32, h: u32) {
+    let nw = if w < 120u32 { 120u32 } else { w }
+    let nh = if h < 80u32 { 80u32 } else { h }
+    if e.logical_w != nw || e.logical_h != nh {
+        e.logical_w = nw
+        e.logical_h = nh
+        e.cache.invalidate_all()
+        e.popup.close()
+        e.dirty = true
+    }
+}
+
+pub fn UiEngine.set_scale(mut e: UiEngine, scale: f64) {
+    let clamped = std.f64.clamp(scale, 0.5, 4.0)
+    if std.f64.abs(e.dpi_scale - clamped) > 1.0e-4 {
+        e.dpi_scale = clamped
+        e.cache.invalidate_all()
+        e.dirty = true
+    }
+}
+
+pub fn UiEngine.set_param_cached(mut e: UiEngine, idx: u64, val: f64) {
+    if idx < e.param_values.len() {
+        if std.f64.abs(e.param_values[idx] - val) > 1.0e-7 {
+            e.param_values[idx] = val
+            e.dirty = true
+        }
+    }
+}
+
+pub fn UiEngine.get_param_cached(e: UiEngine, idx: u64) -> f64 {
+    if idx < e.param_values.len() { e.param_values[idx] } else { 0.0 }
+}
+
+pub fn UiEngine.set_preset_catalog(mut e: UiEngine, cat: PresetCatalog) {
+    e.catalog = cat.clone()
+    e.cache.chrome_valid = false
+    e.dirty = true
+}
+
+pub fn UiEngine.set_preset_catalog_json(mut e: UiEngine, json: str) {
+    e.set_preset_catalog(parse_preset_catalog(json))
+}
+
+pub fn UiEngine.set_analysis(mut e: UiEngine, snap: AnalysisSnapshot) {
+    e.analysis = snap.clone()
+    e.dirty = true
+}
+
+pub fn UiEngine.set_shader_frame(
+    mut e: UiEngine,
+    shader_index: u64,
+    pixels: [u8],
+    w: u64,
+    h: u64,
+    is_bgra: bool,
+) {
+    if shader_index >= e.shader_frames.len() { return }
+    let need = w * h * 4u64
+    if w == 0u64 || h == 0u64 || pixels.len() < need { return }
+    let copy: Vec<u8> = pixels[0..need].to_vec()
+    let rev = e.shader_frames[shader_index].revision + 1u64
+    e.shader_frames[shader_index] = ShaderFrame {
+        width: w,
+        height: h,
+        is_bgra,
+        pixels: move copy,
+        revision: rev,
+    }
+    e.dirty = true
+}
+
+pub fn UiEngine.take_actions(mut e: UiEngine) -> Vec<HostAction> {
+    let out: Vec<HostAction> = []
+    for a in e.pending_actions {
+        out.push(HostAction {
+            kind: a.kind,
+            param_idx: a.param_idx,
+            value: a.value,
+            action_name: a.action_name.clone(),
+            action_arg: a.action_arg.clone(),
+            width: a.width,
+            height: a.height,
+        })
+    }
+    e.pending_actions.clear()
+    move out
+}
+
+fn emit_param_begin(mut e: UiEngine, idx: u64) {
+    e.pending_actions.push(HostAction { kind: .ParamBegin, param_idx: idx })
+}
+
+fn emit_param_value(mut e: UiEngine, idx: u64, val: f64) {
+    if idx < e.param_values.len() {
+        e.param_values[idx] = val
+    }
+    e.pending_actions.push(HostAction { kind: .ParamValue, param_idx: idx, value: val })
+    e.dirty = true
+}
+
+fn emit_param_end(mut e: UiEngine, idx: u64) {
+    e.pending_actions.push(HostAction { kind: .ParamEnd, param_idx: idx })
+}
+
+fn emit_preset_action(mut e: UiEngine, name: str, arg: str) {
+    e.pending_actions.push(HostAction {
+        kind: .PresetAction,
+        action_name: name.clone(),
+        action_arg: arg.clone(),
+    })
+    e.dirty = true
+}
+
+fn UiEngine.apply_single_param_atomic(mut e: UiEngine, idx: u64, new_val: f64) {
+    if idx >= e.params.len() { return }
+    let before = e.param_values[idx]
+    let clamped = std.f64.clamp(new_val, e.params[idx].min_val.to_f64(), e.params[idx].max_val.to_f64())
+    if std.f64.abs(before - clamped) <= 1.0e-7 { return }
+    emit_param_begin(mut e, idx)
+    emit_param_value(mut e, idx, clamped)
+    emit_param_end(mut e, idx)
+    e.undo.push_atomic([ParamDelta { param_idx: idx, before, after: clamped }])
+}
+
+pub fn UiEngine.perform_undo(mut e: UiEngine) -> bool {
+    let .Some(deltas) = e.undo.pop_undo() else { return false }
+    for d in deltas {
+        if d.param_idx < e.params.len() {
+            emit_param_begin(mut e, d.param_idx)
+            emit_param_value(mut e, d.param_idx, d.before)
+            emit_param_end(mut e, d.param_idx)
+        }
+    }
+    e.dirty = true
+    true
+}
+
+pub fn UiEngine.perform_redo(mut e: UiEngine) -> bool {
+    let .Some(deltas) = e.undo.pop_redo() else { return false }
+    for d in deltas {
+        if d.param_idx < e.params.len() {
+            emit_param_begin(mut e, d.param_idx)
+            emit_param_value(mut e, d.param_idx, d.after)
+            emit_param_end(mut e, d.param_idx)
+        }
+    }
+    e.dirty = true
+    true
+}
+
+fn is_interactive_kind(k: NodeKind) -> bool {
+    match k {
+        .Knob | .Slider | .Select | .Toggle | .XYPad => true,
+        _ => false,
+    }
+}
+
+fn logical_view_transform(e: UiEngine) -> ViewTransform {
+    compute_view_transform(e.scene, e.logical_w.to_f64(), e.logical_h.to_f64(), 1.0)
+}
+
+fn node_logical_rect(node: SceneNode, lxf: ViewTransform) -> RectF {
+    scene_rect_to_px(node, lxf)
+}
+
+/// Top-most interactive control hit test in logical coordinates.
+pub fn UiEngine.hit_test_control(e: UiEngine, lx: f64, ly: f64) -> i64 {
+    if ly < PRESET_BAR_HEIGHT { return -1i64 }
+    let lxf = logical_view_transform(e)
+    let i = e.scene.nodes.len()
+    while i > 0u64 {
+        i -= 1u64
+        let node = e.scene.nodes[i]
+        if !is_interactive_kind(node.kind) { continue }
+        let r = node_logical_rect(node, lxf)
+        if r.contains(lx, ly) {
+            return i.to_i64()
+        }
+    }
+    -1i64
+}
+
+fn UiEngine.finish_drag(mut e: UiEngine) {
+    if !e.drag.active { return }
+    let p_idx = e.drag.param_idx
+    let py_idx = e.drag.param_y_idx
+    let start_x = e.drag.start_val_x
+    let start_y = e.drag.start_val_y
+    e.drag.active = false
+    e.drag.node_idx = -1i64
+
+    let deltas: Vec<ParamDelta> = []
+    if p_idx >= 0 && p_idx.to_u64() < e.params.len() {
+        let u = p_idx.to_u64()
+        emit_param_end(mut e, u)
+        let after = e.param_values[u]
+        if std.f64.abs(after - start_x) > 1.0e-7 {
+            deltas.push(ParamDelta { param_idx: u, before: start_x, after })
+        }
+    }
+    if py_idx >= 0 && py_idx.to_u64() < e.params.len() {
+        let u = py_idx.to_u64()
+        emit_param_end(mut e, u)
+        let after = e.param_values[u]
+        if std.f64.abs(after - start_y) > 1.0e-7 {
+            deltas.push(ParamDelta { param_idx: u, before: start_y, after })
+        }
+    }
+    if !deltas.is_empty() {
+        e.undo.push_atomic(deltas)
+    }
+    e.dirty = true
+}
+
+fn UiEngine.handle_menu_choice(mut e: UiEngine, item: PopupMenuItem, target: MenuTarget, param_idx: i64) {
+    if target == .SelectParam && param_idx >= 0 && param_idx.to_u64() < e.params.len() {
+        e.apply_single_param_atomic(param_idx.to_u64(), item.param_choice_val)
+        return
+    }
+    let act = item.action_id
+    if act.starts_with("load:") {
+        let id_v: view str = act[5..act.len()]
+        emit_preset_action(mut e, "load", id_v.to_owned())
+    } else if act == "preset:init" {
+        emit_preset_action(mut e, "init", "")
+    } else if act == "preset:save" {
+        if e.catalog.can_save_in_place {
+            emit_preset_action(mut e, "save", "")
+        } else {
+            let def_name = if e.catalog.active_scope == "init" { "My Preset" } else { e.catalog.active_name.clone() }
+            e.text_edit.open_preset_prompt(.PresetSaveAs, "Save Preset As (Enter to save)", def_name, e.logical_w.to_f64())
+            e.dirty = true
+        }
+    } else if act == "preset:save_as" {
+        let def_name = if e.catalog.active_scope == "init" { "My Preset" } else { e.catalog.active_name.clone() }
+        e.text_edit.open_preset_prompt(.PresetSaveAs, "Save Preset As (Enter to save)", def_name, e.logical_w.to_f64())
+        e.dirty = true
+    } else if act == "preset:rename" {
+        e.text_edit.open_preset_prompt(.PresetRename, "Rename Preset (Enter to apply)", e.catalog.active_name.clone(), e.logical_w.to_f64())
+        e.dirty = true
+    } else if act == "preset:delete" {
+        emit_preset_action(mut e, "delete", "")
+    } else if act == "preset:copy" {
+        emit_preset_action(mut e, "copy", "")
+    } else if act == "preset:paste" {
+        emit_preset_action(mut e, "paste", "")
+    } else if act == "preset:reveal" {
+        emit_preset_action(mut e, "reveal", "")
+    } else if act == "preset:rescan" {
+        emit_preset_action(mut e, "rescan", "")
+    }
+}
+
+fn UiEngine.commit_inline_text_edit(mut e: UiEngine) {
+    if !e.text_edit.active { return }
+    let target = e.text_edit.target
+    let raw = e.text_edit.text.trim()
+    if target == .ParamValue {
+        let pi = e.text_edit.param_idx
+        if pi >= 0 && pi.to_u64() < e.params.len() {
+            let u = pi.to_u64()
+            if parse_param_input(e.params[u], raw) is .Some(v) {
+                e.apply_single_param_atomic(u, v)
+                e.text_edit.close()
+            } else {
+                e.text_edit.invalid = true
+                e.text_edit.select_all = true
+            }
+        } else {
+            e.text_edit.close()
+        }
+    } else if target == .PresetSaveAs {
+        if raw.is_empty() {
+            e.text_edit.invalid = true
+        } else {
+            emit_preset_action(mut e, "save_as", raw)
+            e.text_edit.close()
+        }
+    } else if target == .PresetRename {
+        if raw.is_empty() {
+            e.text_edit.invalid = true
+        } else {
+            emit_preset_action(mut e, "rename", raw)
+            e.text_edit.close()
+        }
+    }
+    e.dirty = true
+}
+
+/// Process a mouse event (logical coordinates relative to top-left of plugin window).
+/// Returns true if the event caused state/visual changes.
+pub fn UiEngine.handle_mouse(mut e: UiEngine, ev: MouseInput) -> bool {
+    let lw = e.logical_w.to_f64()
+    let lh = e.logical_h.to_f64()
+    let bar_layout = layout_preset_bar(lw)
+
+    if ev.kind == MOUSE_LEAVE {
+        if e.hovered_node != -1i64 || e.hovered_chrome != .None {
+            e.hovered_node = -1i64
+            e.hovered_chrome = .None
+            e.cache.chrome_valid = false
+            e.dirty = true
+            return true
+        }
+        return false
+    }
+
+    if ev.kind == MOUSE_MOVE {
+        if e.popup.open {
+            if e.popup.handle_hover(ev.x, ev.y, lw, lh) {
+                e.dirty = true
+                return true
+            }
+            return false
+        }
+        if e.drag.active {
+            let fine = ((ev.mods & MOD_SHIFT) != 0u32) || ((ev.mods & MOD_META) != 0u32)
+            let sens = if fine { 0.1 } else { 1.0 }
+            let dx = (ev.x - e.drag.prev_x) * sens
+            let dy = (ev.y - e.drag.prev_y) * sens
+            e.drag.prev_x = ev.x
+            e.drag.prev_y = ev.y
+
+            let ni = e.drag.node_idx
+            if ni >= 0 && ni.to_u64() < e.scene.nodes.len() {
+                let node = e.scene.nodes[ni.to_u64()]
+                let lxf = logical_view_transform(e)
+                let r = node_logical_rect(node, lxf)
+                if node.kind == .Knob {
+                    e.drag.norm_x = std.f64.clamp(e.drag.norm_x - dy / 180.0, 0.0, 1.0)
+                } else if node.kind == .Slider {
+                    if node.orientation == "vertical" {
+                        e.drag.norm_x = std.f64.clamp(e.drag.norm_x - dy / std.f64.max(1.0, r.h), 0.0, 1.0)
+                    } else {
+                        e.drag.norm_x = std.f64.clamp(e.drag.norm_x + dx / std.f64.max(1.0, r.w), 0.0, 1.0)
+                    }
+                } else if node.kind == .XYPad {
+                    e.drag.norm_x = std.f64.clamp(e.drag.norm_x + dx / std.f64.max(1.0, r.w), 0.0, 1.0)
+                    e.drag.norm_y = std.f64.clamp(e.drag.norm_y - dy / std.f64.max(1.0, r.h), 0.0, 1.0)
+                }
+                if e.drag.param_idx >= 0 && e.drag.param_idx.to_u64() < e.params.len() {
+                    let u = e.drag.param_idx.to_u64()
+                    let phys = param_from_norm(e.params[u], e.drag.norm_x)
+                    emit_param_value(mut e, u, phys)
+                }
+                if e.drag.param_y_idx >= 0 && e.drag.param_y_idx.to_u64() < e.params.len() {
+                    let u = e.drag.param_y_idx.to_u64()
+                    let phys = param_from_norm(e.params[u], e.drag.norm_y)
+                    emit_param_value(mut e, u, phys)
+                }
+            }
+            e.dirty = true
+            return true
+        }
+
+        let next_chrome = hit_test_preset_bar(bar_layout, ev.x, ev.y)
+        let next_node = if next_chrome == .None { e.hit_test_control(ev.x, ev.y) } else { -1i64 }
+        let changed = next_chrome != e.hovered_chrome || next_node != e.hovered_node
+        if next_chrome != e.hovered_chrome {
+            e.hovered_chrome = next_chrome
+            e.cache.chrome_valid = false
+        }
+        e.hovered_node = next_node
+        if changed { e.dirty = true }
+        return changed
+    }
+
+    if ev.kind == MOUSE_UP {
+        if e.pressed_chrome != .None {
+            let pressed = e.pressed_chrome
+            e.pressed_chrome = .None
+            e.cache.chrome_valid = false
+            let over = hit_test_preset_bar(bar_layout, ev.x, ev.y)
+            if over == pressed {
+                if pressed == .Prev {
+                    emit_preset_action(mut e, "prev", "")
+                } else if pressed == .Next {
+                    emit_preset_action(mut e, "next", "")
+                } else if pressed == .Save {
+                    if e.catalog.can_save_in_place {
+                        emit_preset_action(mut e, "save", "")
+                    } else {
+                        let def_name = if e.catalog.active_scope == "init" { "My Preset" } else { e.catalog.active_name.clone() }
+                        e.text_edit.open_preset_prompt(.PresetSaveAs, "Save Preset As (Enter to save)", def_name, lw)
+                    }
+                } else if pressed == .PresetMenu {
+                    e.popup = build_preset_popup(e.catalog, bar_layout.menu_rect, lw, lh)
+                } else if pressed == .Actions {
+                    e.popup = build_actions_popup(e.catalog, bar_layout.actions_rect, lw, lh)
+                }
+            }
+            e.dirty = true
+            return true
+        }
+        if e.drag.active {
+            e.finish_drag()
+            return true
+        }
+        return false
+    }
+
+    if ev.kind == MOUSE_WHEEL {
+        if e.popup.open || e.text_edit.active { return false }
+        let hit = e.hit_test_control(ev.x, ev.y)
+        if hit < 0 { return false }
+        let node = e.scene.nodes[hit.to_u64()]
+        let fine = ((ev.mods & MOD_SHIFT) != 0u32) || ((ev.mods & MOD_META) != 0u32)
+        let delta = if std.f64.abs(ev.wheel_dy) >= std.f64.abs(ev.wheel_dx) { ev.wheel_dy } else { ev.wheel_dx }
+        if std.f64.abs(delta) < 1.0e-6 { return false }
+        let p_idx = if node.kind == .XYPad { node.param_x_idx } else { node.param_idx }
+        if p_idx < 0 || p_idx.to_u64() >= e.params.len() { return false }
+        let u = p_idx.to_u64()
+        let p = e.params[u]
+        let cur_norm = param_to_norm(p, e.param_values[u])
+        let step = if !p.choices.is_empty() {
+            if p.choices.len() > 1u64 { 1.0 / (p.choices.len() - 1u64).to_f64() } else { 1.0 }
+        } else if fine {
+            0.005
+        } else {
+            0.03
+        }
+        let dir = if delta > 0.0 { 1.0 } else { -1.0 }
+        let next_phys = param_from_norm(p, std.f64.clamp(cur_norm + dir * step, 0.0, 1.0))
+        e.apply_single_param_atomic(u, next_phys)
+        return true
+    }
+
+    if ev.kind == MOUSE_DOWN {
+        // 1. Active popup menu takes priority
+        if e.popup.open {
+            let target = e.popup.target
+            let p_idx = e.popup.param_idx
+            if e.popup.handle_click(ev.x, ev.y, lw, lh) is .Some(chosen) {
+                e.handle_menu_choice(chosen, target, p_idx)
+            }
+            e.dirty = true
+            return true
+        }
+
+        // 2. Active inline text editor: click outside commits/dismisses
+        if e.text_edit.active {
+            if !e.text_edit.rect.contains(ev.x, ev.y) {
+                e.text_edit.close()
+                e.dirty = true
+            } else {
+                e.text_edit.select_all = false
+                e.dirty = true
+                return true
+            }
+        }
+
+        // 3. Preset chrome bar buttons
+        let chrome_hit = hit_test_preset_bar(bar_layout, ev.x, ev.y)
+        if chrome_hit != .None && ev.button == BUTTON_LEFT {
+            e.pressed_chrome = chrome_hit
+            e.hovered_chrome = chrome_hit
+            e.cache.chrome_valid = false
+            e.dirty = true
+            return true
+        }
+
+        // 4. Scene controls
+        let hit = e.hit_test_control(ev.x, ev.y)
+        if hit < 0 {
+            if e.focused_node != -1i64 {
+                e.focused_node = -1i64
+                e.dirty = true
+                return true
+            }
+            return false
+        }
+        e.focused_node = hit
+        let node = e.scene.nodes[hit.to_u64()]
+        let lxf = logical_view_transform(e)
+        let r = node_logical_rect(node, lxf)
+
+        // Right-click opens inline text editor for numeric/choice parameters
+        if ev.button == BUTTON_RIGHT {
+            let pi = if node.kind == .XYPad { node.param_x_idx } else { node.param_idx }
+            if pi >= 0 && pi.to_u64() < e.params.len() {
+                let u = pi.to_u64()
+                let initial = format_param_exact(e.params[u], e.param_values[u])
+                e.text_edit.open_param(pi, e.params[u].display_label(), initial, r.x + r.w * 0.5, r.y + r.h * 0.5, lw, lh)
+                e.dirty = true
+                return true
+            }
+            return false
+        }
+
+        if ev.button != BUTTON_LEFT { return false }
+
+        // Double-click or Alt-click resets control to default value
+        if ev.clicks >= 2i32 || (ev.mods & MOD_ALT) != 0u32 {
+            if node.kind == .XYPad {
+                let deltas: Vec<ParamDelta> = []
+                if node.param_x_idx >= 0 && node.param_x_idx.to_u64() < e.params.len() {
+                    let u = node.param_x_idx.to_u64()
+                    let before = e.param_values[u]
+                    let def = e.params[u].default_val.to_f64()
+                    if std.f64.abs(before - def) > 1.0e-7 {
+                        emit_param_begin(mut e, u)
+                        emit_param_value(mut e, u, def)
+                        emit_param_end(mut e, u)
+                        deltas.push(ParamDelta { param_idx: u, before, after: def })
+                    }
+                }
+                if node.param_y_idx >= 0 && node.param_y_idx.to_u64() < e.params.len() {
+                    let u = node.param_y_idx.to_u64()
+                    let before = e.param_values[u]
+                    let def = e.params[u].default_val.to_f64()
+                    if std.f64.abs(before - def) > 1.0e-7 {
+                        emit_param_begin(mut e, u)
+                        emit_param_value(mut e, u, def)
+                        emit_param_end(mut e, u)
+                        deltas.push(ParamDelta { param_idx: u, before, after: def })
+                    }
+                }
+                if !deltas.is_empty() { e.undo.push_atomic(deltas) }
+            } else if node.param_idx >= 0 && node.param_idx.to_u64() < e.params.len() {
+                let u = node.param_idx.to_u64()
+                e.apply_single_param_atomic(u, e.params[u].default_val.to_f64())
+            }
+            e.dirty = true
+            return true
+        }
+
+        if node.kind == .Toggle {
+            if node.param_idx >= 0 && node.param_idx.to_u64() < e.params.len() {
+                let u = node.param_idx.to_u64()
+                let p = e.params[u]
+                let is_on = param_to_norm(p, e.param_values[u]) >= 0.5
+                let next = if is_on { p.min_val.to_f64() } else { p.max_val.to_f64() }
+                e.apply_single_param_atomic(u, next)
+            }
+            return true
+        }
+
+        if node.kind == .Select {
+            if node.param_idx >= 0 && node.param_idx.to_u64() < e.params.len() {
+                let u = node.param_idx.to_u64()
+                e.popup = build_select_popup(node.param_idx, e.params[u], e.param_values[u], r, lw, lh)
+                e.dirty = true
+            }
+            return true
+        }
+
+        // Begin drag for Knob, Slider, or XYPad
+        if node.kind == .Knob || node.kind == .Slider {
+            if node.param_idx < 0 || node.param_idx.to_u64() >= e.params.len() { return false }
+            let u = node.param_idx.to_u64()
+            let cur = e.param_values[u]
+            let norm = param_to_norm(e.params[u], cur)
+            emit_param_begin(mut e, u)
+            e.drag = DragState {
+                active: true,
+                node_idx: hit,
+                param_idx: node.param_idx,
+                param_y_idx: -1i64,
+                start_val_x: cur,
+                start_val_y: 0.0,
+                norm_x: norm,
+                norm_y: 0.0,
+                prev_x: ev.x,
+                prev_y: ev.y,
+            }
+            // Jump-to-click on Slider when Shift/Cmd not held (matching NativeEditor.hpp)
+            let fine = ((ev.mods & MOD_SHIFT) != 0u32) || ((ev.mods & MOD_META) != 0u32)
+            if node.kind == .Slider && !fine {
+                let target_norm = if node.orientation == "vertical" {
+                    std.f64.clamp(1.0 - (ev.y - r.y) / std.f64.max(1.0, r.h), 0.0, 1.0)
+                } else {
+                    std.f64.clamp((ev.x - r.x) / std.f64.max(1.0, r.w), 0.0, 1.0)
+                }
+                e.drag.norm_x = target_norm
+                emit_param_value(mut e, u, param_from_norm(e.params[u], target_norm))
+            }
+            e.dirty = true
+            return true
+        }
+
+        if node.kind == .XYPad {
+            let px = node.param_x_idx
+            let py = node.param_y_idx
+            if px < 0 || py < 0 || px.to_u64() >= e.params.len() || py.to_u64() >= e.params.len() { return false }
+            let ux = px.to_u64()
+            let uy = py.to_u64()
+            let cur_x = e.param_values[ux]
+            let cur_y = e.param_values[uy]
+            emit_param_begin(mut e, ux)
+            emit_param_begin(mut e, uy)
+            let fine = ((ev.mods & MOD_SHIFT) != 0u32) || ((ev.mods & MOD_META) != 0u32)
+            let nx = if !fine { std.f64.clamp((ev.x - r.x) / std.f64.max(1.0, r.w), 0.0, 1.0) } else { param_to_norm(e.params[ux], cur_x) }
+            let ny = if !fine { std.f64.clamp(1.0 - (ev.y - r.y) / std.f64.max(1.0, r.h), 0.0, 1.0) } else { param_to_norm(e.params[uy], cur_y) }
+            e.drag = DragState {
+                active: true,
+                node_idx: hit,
+                param_idx: px,
+                param_y_idx: py,
+                start_val_x: cur_x,
+                start_val_y: cur_y,
+                norm_x: nx,
+                norm_y: ny,
+                prev_x: ev.x,
+                prev_y: ev.y,
+            }
+            if !fine {
+                emit_param_value(mut e, ux, param_from_norm(e.params[ux], nx))
+                emit_param_value(mut e, uy, param_from_norm(e.params[uy], ny))
+            }
+            e.dirty = true
+            return true
+        }
+    }
+
+    false
+}
+
+/// Handle keyboard event (key down, text input). Returns true if handled.
+pub fn UiEngine.handle_key(mut e: UiEngine, ev: KeyInput) -> bool {
+    if ev.kind == KEY_EVENT_UP { return false }
+    let lw = e.logical_w.to_f64()
+    let lh = e.logical_h.to_f64()
+    let cmd_or_ctrl = ((ev.mods & MOD_META) != 0u32) || ((ev.mods & MOD_CTRL) != 0u32)
+
+    // 1. Inline text edit captures all keyboard input
+    if e.text_edit.active {
+        if ev.kind == KEY_EVENT_TEXT {
+            e.text_edit.insert_text(ev.text)
+            e.dirty = true
+            return true
+        }
+        if ev.key_code == KEY_ESCAPE {
+            e.text_edit.close()
+            e.dirty = true
+            return true
+        }
+        if ev.key_code == KEY_ENTER {
+            e.commit_inline_text_edit()
+            return true
+        }
+        if ev.key_code == KEY_BACKSPACE {
+            e.text_edit.backspace()
+            e.dirty = true
+            return true
+        }
+        if ev.key_code == KEY_DELETE {
+            e.text_edit.delete_forward()
+            e.dirty = true
+            return true
+        }
+        if ev.key_code == KEY_LEFT {
+            e.text_edit.select_all = false
+            if e.text_edit.cursor > 0u64 { e.text_edit.cursor -= 1u64 }
+            e.dirty = true
+            return true
+        }
+        if ev.key_code == KEY_RIGHT {
+            e.text_edit.select_all = false
+            if e.text_edit.cursor < e.text_edit.text.len() { e.text_edit.cursor += 1u64 }
+            e.dirty = true
+            return true
+        }
+        if ev.key_code == KEY_HOME {
+            e.text_edit.select_all = false
+            e.text_edit.cursor = 0u64
+            e.dirty = true
+            return true
+        }
+        if ev.key_code == KEY_END {
+            e.text_edit.select_all = false
+            e.text_edit.cursor = e.text_edit.text.len()
+            e.dirty = true
+            return true
+        }
+        if cmd_or_ctrl && (ev.key_code == 97i32 || ev.key_code == 65i32) {
+            e.text_edit.select_all = true
+            e.text_edit.cursor = e.text_edit.text.len()
+            e.dirty = true
+            return true
+        }
+        if !ev.text.is_empty() && !cmd_or_ctrl {
+            e.text_edit.insert_text(ev.text)
+            e.dirty = true
+            return true
+        }
+        return true
+    }
+
+    // 2. Popup menu captures keys
+    if e.popup.open {
+        let target = e.popup.target
+        let p_idx = e.popup.param_idx
+        if e.popup.handle_key(ev.key_code, lw, lh) is .Some(chosen) {
+            e.handle_menu_choice(chosen, target, p_idx)
+        }
+        e.dirty = true
+        return true
+    }
+
+    // 3. Global Undo / Redo shortcuts
+    if cmd_or_ctrl && (ev.key_code == 122i32 || ev.key_code == 90i32) {
+        if (ev.mods & MOD_SHIFT) != 0u32 {
+            return e.perform_redo()
+        } else {
+            return e.perform_undo()
+        }
+    }
+    if cmd_or_ctrl && (ev.key_code == 121i32 || ev.key_code == 89i32) {
+        return e.perform_redo()
+    }
+
+    // 4. Tab cycles keyboard focus across interactive controls
+    if ev.key_code == KEY_TAB {
+        let controls: Vec<i64> = []
+        for i in 0..e.scene.nodes.len() {
+            if is_interactive_kind(e.scene.nodes[i].kind) {
+                controls.push(i.to_i64())
+            }
+        }
+        if controls.is_empty() { return false }
+        let cur_pos = -1i64
+        for idx in 0..controls.len() {
+            if controls[idx] == e.focused_node { cur_pos = idx.to_i64(); break }
+        }
+        let rev = (ev.mods & MOD_SHIFT) != 0u32
+        let next_pos = if cur_pos < 0 {
+            if rev { controls.len().to_i64() - 1i64 } else { 0i64 }
+        } else if rev {
+            (cur_pos - 1i64 + controls.len().to_i64()) % controls.len().to_i64()
+        } else {
+            (cur_pos + 1i64) % controls.len().to_i64()
+        }
+        e.focused_node = controls[next_pos.to_u64()]
+        e.dirty = true
+        return true
+    }
+
+    // 5. Escape clears focus / cancels drag
+    if ev.key_code == KEY_ESCAPE {
+        if e.drag.active { e.finish_drag(); return true }
+        if e.focused_node >= 0 { e.focused_node = -1i64; e.dirty = true; return true }
+        return false
+    }
+
+    // 6. Focused control keyboard navigation & editing
+    if e.focused_node < 0 || e.focused_node.to_u64() >= e.scene.nodes.len() {
+        return false
+    }
+    let node = e.scene.nodes[e.focused_node.to_u64()]
+    let lxf = logical_view_transform(e)
+    let r = node_logical_rect(node, lxf)
+
+    if node.kind == .Toggle && (ev.key_code == KEY_SPACE || ev.key_code == KEY_ENTER) {
+        if node.param_idx >= 0 && node.param_idx.to_u64() < e.params.len() {
+            let u = node.param_idx.to_u64()
+            let p = e.params[u]
+            let is_on = param_to_norm(p, e.param_values[u]) >= 0.5
+            e.apply_single_param_atomic(u, if is_on { p.min_val.to_f64() } else { p.max_val.to_f64() })
+            return true
+        }
+    }
+
+    if node.kind == .Select && (ev.key_code == KEY_SPACE || ev.key_code == KEY_ENTER) {
+        if node.param_idx >= 0 && node.param_idx.to_u64() < e.params.len() {
+            let u = node.param_idx.to_u64()
+            e.popup = build_select_popup(node.param_idx, e.params[u], e.param_values[u], r, lw, lh)
+            e.dirty = true
+            return true
+        }
+    }
+
+    let pi = if node.kind == .XYPad {
+        if ev.key_code == KEY_UP || ev.key_code == KEY_DOWN { node.param_y_idx } else { node.param_x_idx }
+    } else {
+        node.param_idx
+    }
+    if pi < 0 || pi.to_u64() >= e.params.len() { return false }
+    let u = pi.to_u64()
+    let p = e.params[u]
+
+    if ev.key_code == KEY_ENTER {
+        let initial = format_param_exact(p, e.param_values[u])
+        e.text_edit.open_param(pi, p.display_label(), initial, r.x + r.w * 0.5, r.y + r.h * 0.5, lw, lh)
+        e.dirty = true
+        return true
+    }
+
+    let fine = (ev.mods & MOD_SHIFT) != 0u32
+    let step = if p.step > 0.0f32 && p.max_val > p.min_val {
+        p.step.to_f64() / (p.max_val - p.min_val).to_f64()
+    } else if !p.choices.is_empty() && p.choices.len() > 1u64 {
+        1.0 / (p.choices.len() - 1u64).to_f64()
+    } else if fine {
+        0.001
+    } else {
+        0.01
+    }
+    let cur_norm = param_to_norm(p, e.param_values[u])
+
+    if ev.key_code == KEY_LEFT || ev.key_code == KEY_DOWN {
+        e.apply_single_param_atomic(u, param_from_norm(p, std.f64.clamp(cur_norm - step, 0.0, 1.0)))
+        return true
+    }
+    if ev.key_code == KEY_RIGHT || ev.key_code == KEY_UP {
+        e.apply_single_param_atomic(u, param_from_norm(p, std.f64.clamp(cur_norm + step, 0.0, 1.0)))
+        return true
+    }
+    if ev.key_code == KEY_PAGE_UP {
+        let big = if !p.choices.is_empty() { step } else { step * 10.0 }
+        e.apply_single_param_atomic(u, param_from_norm(p, std.f64.clamp(cur_norm + big, 0.0, 1.0)))
+        return true
+    }
+    if ev.key_code == KEY_PAGE_DOWN {
+        let big = if !p.choices.is_empty() { step } else { step * 10.0 }
+        e.apply_single_param_atomic(u, param_from_norm(p, std.f64.clamp(cur_norm - big, 0.0, 1.0)))
+        return true
+    }
+    if ev.key_code == KEY_HOME {
+        e.apply_single_param_atomic(u, param_from_norm(p, 0.0))
+        return true
+    }
+    if ev.key_code == KEY_END {
+        e.apply_single_param_atomic(u, param_from_norm(p, 1.0))
+        return true
+    }
+    if ev.key_code == KEY_BACKSPACE || ev.key_code == KEY_DELETE {
+        e.apply_single_param_atomic(u, p.default_val.to_f64())
+        return true
+    }
+    false
+}
+
+// --- Dynamic Node Renderers ---
+
+fn format_readout_text(node: SceneNode, snap: AnalysisSnapshot) -> str {
+    let suf = if node.has_suffix { node.suffix.clone() } else { "" }
+    if node.source == "tap" {
+        let v = if node.tap_index >= 0 && node.tap_index.to_u64() < snap.taps.len() {
+            snap.taps[node.tap_index.to_u64()].to_f64()
+        } else { 0.0 }
+        return "${mud_core.format_f64(v, node.decimals)}$suf"
+    }
+    if !snap.live {
+        return "—"
+    }
+    let lv = if node.source == "input" { snap.input_levels } else { snap.output_levels }
+    if node.metric == "correlation" && !lv.has_correlation {
+        return "—"
+    }
+    if node.metric == "monoLoss" && lv.mono_null {
+        return "∞$suf"
+    }
+    let val = if node.metric == "peakHz" {
+        lv.peak_hz.to_f64()
+    } else if node.metric == "monoLoss" {
+        lv.mono_loss.to_f64()
+    } else if node.metric == "correlation" {
+        lv.correlation.to_f64()
+    } else if node.metric == "peak" {
+        if node.channel == "left" { lv.peak_l.to_f64() }
+        else if node.channel == "right" { lv.peak_r.to_f64() }
+        else { lv.peak.to_f64() }
+    } else {
+        if node.channel == "left" { lv.rms_l.to_f64() }
+        else if node.channel == "right" { lv.rms_r.to_f64() }
+        else { lv.rms.to_f64() }
+    }
+    "${mud_core.format_f64(val, node.decimals)}$suf"
+}
+
+fn draw_spectrum_node(mut fb: Framebuffer, node: SceneNode, r: RectF, scale: f64, snap: AnalysisSnapshot) {
+    // Subtle dark backing + faint dB reference grid so spectrum widget looks studio-grade even when quiet
+    fb.fill_rounded_rect(r, 4.0 * scale, rgba(10u8, 15u8, 24u8, 190u8), rgba(10u8, 15u8, 24u8, 190u8))
+    fb.stroke_rounded_rect(r, 4.0 * scale, 1.0 * scale, rgba(40u8, 56u8, 80u8, 140u8))
+    let grid_col = rgba(52u8, 70u8, 96u8, 65u8)
+    for g in 1..4u64 {
+        let gy = r.y + r.h * (g.to_f64() / 4.0)
+        fb.draw_aa_line(r.x + 2.0 * scale, gy, r.x + r.w - 2.0 * scale, gy, 1.0 * scale, grid_col)
+    }
+
+    let bins = if node.source == "input" {
+        snap.input_bins
+    } else if node.source == "delta" {
+        snap.delta_bins
+    } else {
+        snap.output_bins
+    }
+    if !snap.live || bins.len() < 3u64 { return }
+
+    let n_bins = bins.len()
+    let max_idx_f = (n_bins - 1u64).to_f64()
+    let log_den = std.f64.log2(max_idx_f)
+    if log_den <= 0.0 { return }
+    let db_span = std.f64.max(1.0, node.max_db - node.min_db)
+    let y_scale = r.h / db_span
+
+    // Extrema-preserving column envelope (matches NativeEditor.hpp plotEnvelope)
+    let path = VectorPath.new()
+    let first = 1u64
+    let first_y = r.y + (node.max_db - std.f64.clamp(bins[1].to_f64(), node.min_db, node.max_db)) * y_scale
+    path.move_to(r.x, first_y)
+
+    while first < n_bins {
+        let x_first = r.x + r.w * (std.f64.log2(first.to_f64()) / log_den)
+        let col = std.f64.floor(x_first)
+        let low = first
+        let high = first
+        let low_y = r.y + (node.max_db - std.f64.clamp(bins[first].to_f64(), node.min_db, node.max_db)) * y_scale
+        let high_y = low_y
+        let next = first + 1u64
+        while next < n_bins {
+            let xn = r.x + r.w * (std.f64.log2(next.to_f64()) / log_den)
+            if std.f64.floor(xn) != col { break }
+            let yn = r.y + (node.max_db - std.f64.clamp(bins[next].to_f64(), node.min_db, node.max_db)) * y_scale
+            if yn < low_y { low = next; low_y = yn }
+            if yn > high_y { high = next; high_y = yn }
+            next += 1u64
+        }
+        let i0 = if low <= high { low } else { high }
+        let i1 = if low <= high { high } else { low }
+        let x0 = r.x + r.w * (std.f64.log2(i0.to_f64()) / log_den)
+        let y0 = r.y + (node.max_db - std.f64.clamp(bins[i0].to_f64(), node.min_db, node.max_db)) * y_scale
+        path.line_to(x0, y0)
+        if i1 != i0 {
+            let x1 = r.x + r.w * (std.f64.log2(i1.to_f64()) / log_den)
+            let y1 = r.y + (node.max_db - std.f64.clamp(bins[i1].to_f64(), node.min_db, node.max_db)) * y_scale
+            path.line_to(x1, y1)
+        }
+        first = next
+    }
+
+    let prev_clip = fb.clip
+    let clip_r = r.to_enclosing_i().intersect(prev_clip)
+    fb.set_clip(clip_r)
+
+    // Fast monotone vertical-span fill under the spectrum curve (zero general polygon scanline overhead!)
+    if !node.fill.is_transparent() && !path.subpaths.is_empty() && !clip_r.is_empty() {
+        let sp = path.subpaths[0]
+        let bot_y = std.f64.ceil(r.y + r.h).to_i64()
+        let m = sp.pts.len()
+        if m >= 2u64 {
+            for k in 0..(m - 1u64) {
+                let p0 = sp.pts[k]
+                let p1 = sp.pts[k + 1u64]
+                let x0_i = std.f64.floor(std.f64.min(p0.x, p1.x)).to_i64()
+                let x1_i = std.f64.floor(std.f64.max(p0.x, p1.x)).to_i64()
+                let lx0 = if x0_i < clip_r.x { clip_r.x } else { x0_i }
+                let lx1 = if x1_i >= clip_r.x + clip_r.w { clip_r.x + clip_r.w - 1 } else { x1_i }
+                let dx = p1.x - p0.x
+                let px = lx0
+                while px <= lx1 {
+                    let t = if std.f64.abs(dx) > 1.0e-6 {
+                        std.f64.clamp((px.to_f64() + 0.5 - p0.x) / dx, 0.0, 1.0)
+                    } else { 0.0 }
+                    let top_f = p0.y + (p1.y - p0.y) * t
+                    let top_i = std.f64.ceil(top_f).to_i64()
+                    if top_i < bot_y {
+                        fb.fill_rect_i(RectI { x: px, y: top_i, w: 1, h: bot_y - top_i }, node.fill)
+                    }
+                    px += 1
+                }
+            }
+        }
+    }
+    let stroke_col = if !node.stroke.is_transparent() { node.stroke } else { rgb(88u8, 166u8, 255u8) }
+    fb.stroke_path(path, std.f64.max(1.0, node.stroke_width * scale), stroke_col)
+
+    fb.clip = prev_clip
+}
+
+fn draw_knob_node(mut fb: Framebuffer, r: RectF, scale: f64, norm: f64, hovered: bool, active: bool, focused: bool) {
+    let cx = r.x + r.w * 0.5
+    let cy = r.y + r.h * 0.52
+    let radius = std.f64.min(r.w, r.h) * 0.44
+    if radius < 4.0 { return }
+
+    // 270 degree sweep: start at 135 deg (bottom-left), end at 405 deg (bottom-right)
+    let start_ang = 0.75 * UI_PI
+    let sweep = 1.5 * UI_PI
+    let val_ang = start_ang + std.f64.clamp(norm, 0.0, 1.0) * sweep
+
+    let track_r = radius * 0.94
+    let track_w = std.f64.max(2.2, radius * 0.14)
+    fb.draw_arc(cx, cy, track_r, start_ang, start_ang + sweep, track_w, rgb(36u8, 49u8, 68u8))
+    if norm > 0.002 {
+        let arc_col = if active { rgb(146u8, 232u8, 252u8) } else if hovered { rgb(120u8, 214u8, 245u8) } else { rgb(88u8, 196u8, 236u8) }
+        fb.draw_arc(cx, cy, track_r, start_ang, val_ang, track_w, arc_col)
+    }
+
+    // Sculpted dial cap
+    let cap_r = radius * 0.70
+    let cap_rect = RectF { x: cx - cap_r, y: cy - cap_r, w: cap_r * 2.0, h: cap_r * 2.0 }
+    let top_c = if active { rgb(56u8, 70u8, 92u8) } else if hovered { rgb(48u8, 61u8, 82u8) } else { rgb(39u8, 50u8, 68u8) }
+    let bot_c = rgb(21u8, 28u8, 40u8)
+    fb.fill_ellipse(cap_rect, top_c, bot_c)
+    let rim_col = if active || focused { rgb(128u8, 217u8, 238u8) } else if hovered { rgb(88u8, 118u8, 152u8) } else { rgb(58u8, 74u8, 98u8) }
+    fb.stroke_ellipse(cap_rect, std.f64.max(1.0, 1.2 * scale), rim_col)
+
+    // Pointer indicator line
+    let p0 = cap_r * 0.24
+    let p1 = cap_r * 0.84
+    let ca = std.f64.cos(val_ang)
+    let sa = std.f64.sin(val_ang)
+    fb.draw_aa_line(
+        cx + ca * p0, cy + sa * p0,
+        cx + ca * p1, cy + sa * p1,
+        std.f64.max(1.8, radius * 0.11),
+        rgb(232u8, 246u8, 255u8),
+    )
+
+    if focused {
+        fb.stroke_rounded_rect(r, 6.0 * scale, 1.5 * scale, rgba(128u8, 217u8, 238u8, 190u8))
+    }
+}
+
+fn draw_slider_node(mut fb: Framebuffer, node: SceneNode, r: RectF, scale: f64, norm: f64, hovered: bool, active: bool, focused: bool) {
+    let t = std.f64.clamp(norm, 0.0, 1.0)
+    let accent = if active { rgb(146u8, 232u8, 252u8) } else if hovered { rgb(118u8, 212u8, 244u8) } else { rgb(88u8, 186u8, 232u8) }
+    let track_bg = rgb(36u8, 49u8, 68u8)
+
+    if node.orientation == "vertical" {
+        let track_w = std.f64.clamp(r.w * 0.22, 4.0 * scale, 8.0 * scale)
+        let pad = 6.0 * scale
+        let track_h = std.f64.max(4.0, r.h - pad * 2.0)
+        let tx = r.x + (r.w - track_w) * 0.5
+        let ty = r.y + pad
+        fb.fill_rounded_rect(RectF { x: tx, y: ty, w: track_w, h: track_h }, track_w * 0.5, track_bg, track_bg)
+        let fill_h = track_h * t
+        if fill_h > 0.5 {
+            fb.fill_rounded_rect(RectF { x: tx, y: ty + track_h - fill_h, w: track_w, h: fill_h }, track_w * 0.5, accent, accent)
+        }
+        let thumb_r = std.f64.clamp(r.w * 0.3, 5.0 * scale, 8.0 * scale)
+        let cy = ty + track_h - fill_h
+        let cx = r.x + r.w * 0.5
+        fb.fill_ellipse(RectF { x: cx - thumb_r, y: cy - thumb_r, w: thumb_r * 2.0, h: thumb_r * 2.0 }, rgb(235u8, 244u8, 255u8), rgb(180u8, 200u8, 224u8))
+    } else if node.height >= 36.0 {
+        // Card-overlay horizontal slider (e.g. auto-generated 48px stock controls in mud_view.native_scene):
+        // Place sleek progress bar at bottom edge so it never covers Text/Value above!
+        let pad_x = 6.0 * scale
+        let bar_h = 4.0 * scale
+        let bar_w = std.f64.max(4.0, r.w - pad_x * 2.0)
+        let bx = r.x + pad_x
+        let by = r.y + r.h - bar_h - 4.0 * scale
+        fb.fill_rounded_rect(RectF { x: bx, y: by, w: bar_w, h: bar_h }, bar_h * 0.5, track_bg, track_bg)
+        let fill_w = bar_w * t
+        if fill_w > 0.5 {
+            fb.fill_rounded_rect(RectF { x: bx, y: by, w: fill_w, h: bar_h }, bar_h * 0.5, accent, accent)
+        }
+        let thumb_r = 4.0 * scale
+        let cx = bx + fill_w
+        let cy = by + bar_h * 0.5
+        fb.fill_ellipse(RectF { x: cx - thumb_r, y: cy - thumb_r, w: thumb_r * 2.0, h: thumb_r * 2.0 }, rgb(238u8, 245u8, 255u8), rgb(190u8, 214u8, 236u8))
+        if hovered || active || focused {
+            let bcol = if active || focused { rgb(128u8, 217u8, 238u8) } else { rgba(100u8, 136u8, 178u8, 160u8) }
+            fb.stroke_rounded_rect(r, 6.0 * scale, 1.2 * scale, bcol)
+        }
+        return
+    } else {
+        // Dedicated slim horizontal slider
+        let track_h = std.f64.clamp(r.h * 0.28, 4.0 * scale, 7.0 * scale)
+        let pad = 6.0 * scale
+        let track_w = std.f64.max(4.0, r.w - pad * 2.0)
+        let tx = r.x + pad
+        let ty = r.y + (r.h - track_h) * 0.5
+        fb.fill_rounded_rect(RectF { x: tx, y: ty, w: track_w, h: track_h }, track_h * 0.5, track_bg, track_bg)
+        let fill_w = track_w * t
+        if fill_w > 0.5 {
+            fb.fill_rounded_rect(RectF { x: tx, y: ty, w: fill_w, h: track_h }, track_h * 0.5, accent, accent)
+        }
+        let thumb_r = std.f64.clamp(r.h * 0.34, 5.0 * scale, 8.0 * scale)
+        let cx = tx + fill_w
+        let cy = r.y + r.h * 0.5
+        fb.fill_ellipse(RectF { x: cx - thumb_r, y: cy - thumb_r, w: thumb_r * 2.0, h: thumb_r * 2.0 }, rgb(238u8, 245u8, 255u8), rgb(185u8, 206u8, 230u8))
+    }
+
+    if focused {
+        fb.stroke_rounded_rect(r, 5.0 * scale, 1.5 * scale, rgba(128u8, 217u8, 238u8, 190u8))
+    }
+}
+
+fn draw_select_node(mut fb: Framebuffer, node: SceneNode, r: RectF, scale: f64, choice_label: str, hovered: bool, focused: bool) {
+    let rad = 5.0 * scale
+    if node.standalone_select {
+        let bg = if hovered { rgb(34u8, 46u8, 66u8) } else { rgb(25u8, 34u8, 49u8) }
+        fb.fill_rounded_rect(r, rad, bg, bg)
+        let bcol = if focused { rgb(128u8, 217u8, 238u8) } else if hovered { rgb(72u8, 96u8, 130u8) } else { rgb(46u8, 62u8, 86u8) }
+        fb.stroke_rounded_rect(r, rad, 1.0 * scale, bcol)
+        let tr = RectF { x: r.x + 8.0 * scale, y: r.y, w: std.f64.max(4.0, r.w - 24.0 * scale), h: r.h }
+        fb.draw_text_aligned(choice_label, tr, 12.5 * scale, rgb(235u8, 242u8, 250u8), "left", false, true)
+    } else if hovered || focused {
+        let bcol = if focused { rgb(128u8, 217u8, 238u8) } else { rgba(100u8, 136u8, 178u8, 170u8) }
+        fb.stroke_rounded_rect(r, 6.0 * scale, 1.2 * scale, bcol)
+    }
+    // Right-aligned dropdown chevron
+    let cx = r.x + r.w - 11.0 * scale
+    let cy = r.y + r.h * 0.5
+    let accent = if hovered || focused { rgb(128u8, 217u8, 238u8) } else { rgb(135u8, 160u8, 190u8) }
+    fb.draw_aa_line(cx - 3.5 * scale, cy - 1.5 * scale, cx, cy + 2.5 * scale, 1.5 * scale, accent)
+    fb.draw_aa_line(cx, cy + 2.5 * scale, cx + 3.5 * scale, cy - 1.5 * scale, 1.5 * scale, accent)
+}
+
+fn draw_toggle_node(mut fb: Framebuffer, node: SceneNode, r: RectF, scale: f64, is_on: bool, label: str, hovered: bool, focused: bool) {
+    let rad = 6.0 * scale
+    let bg = if is_on {
+        if hovered { rgb(34u8, 86u8, 114u8) } else { rgb(27u8, 72u8, 98u8) }
+    } else {
+        if hovered { rgb(34u8, 46u8, 65u8) } else { rgb(24u8, 33u8, 48u8) }
+    }
+    let border = if focused {
+        rgb(128u8, 217u8, 238u8)
+    } else if is_on {
+        rgb(88u8, 196u8, 232u8)
+    } else {
+        rgb(48u8, 64u8, 88u8)
+    }
+    fb.fill_rounded_rect(r, rad, bg, bg)
+    fb.stroke_rounded_rect(r, rad, 1.2 * scale, border)
+
+    // Pill indicator on left + label (or centered pill if narrow without label)
+    let pill_h = std.f64.clamp(r.h * 0.52, 10.0 * scale, 16.0 * scale)
+    let pill_w = pill_h * 1.75
+    let has_lbl = !label.is_empty() && r.w > pill_w + 18.0 * scale
+    let px = if has_lbl { r.x + 8.0 * scale } else { r.x + (r.w - pill_w) * 0.5 }
+    let py = r.y + (r.h - pill_h) * 0.5
+    let pill_bg = if is_on { rgb(88u8, 200u8, 236u8) } else { rgb(48u8, 62u8, 84u8) }
+    fb.fill_rounded_rect(RectF { x: px, y: py, w: pill_w, h: pill_h }, pill_h * 0.5, pill_bg, pill_bg)
+    let dot_r = pill_h * 0.36
+    let dot_cx = if is_on { px + pill_w - pill_h * 0.5 } else { px + pill_h * 0.5 }
+    let dot_cy = py + pill_h * 0.5
+    fb.fill_ellipse(RectF { x: dot_cx - dot_r, y: dot_cy - dot_r, w: dot_r * 2.0, h: dot_r * 2.0 }, rgb(244u8, 248u8, 255u8), rgb(210u8, 224u8, 240u8))
+
+    if has_lbl {
+        let tr = RectF {
+            x: px + pill_w + 7.0 * scale,
+            y: r.y,
+            w: std.f64.max(4.0, r.x + r.w - (px + pill_w + 11.0 * scale)),
+            h: r.h,
+        }
+        let col = if is_on { rgb(236u8, 246u8, 255u8) } else { rgb(176u8, 192u8, 212u8) }
+        fb.draw_text_aligned(label, tr, 12.0 * scale, col, "left", is_on, true)
+    }
+}
+
+fn draw_xypad_node(mut fb: Framebuffer, r: RectF, scale: f64, nx: f64, ny: f64, hovered: bool, focused: bool) {
+    let rad = 6.0 * scale
+    fb.fill_rounded_rect(r, rad, rgb(14u8, 21u8, 32u8), rgb(11u8, 17u8, 27u8))
+    let bcol = if focused { rgb(128u8, 217u8, 238u8) } else if hovered { rgb(68u8, 92u8, 124u8) } else { rgb(44u8, 60u8, 84u8) }
+    fb.stroke_rounded_rect(r, rad, 1.2 * scale, bcol)
+
+    // Subtle center grid lines
+    let grid = rgba(64u8, 88u8, 118u8, 70u8)
+    fb.draw_aa_line(r.x + r.w * 0.5, r.y + 2.0 * scale, r.x + r.w * 0.5, r.y + r.h - 2.0 * scale, 1.0 * scale, grid)
+    fb.draw_aa_line(r.x + 2.0 * scale, r.y + r.h * 0.5, r.x + r.w - 2.0 * scale, r.y + r.h * 0.5, 1.0 * scale, grid)
+
+    let cx = r.x + std.f64.clamp(nx, 0.0, 1.0) * r.w
+    let cy = r.y + (1.0 - std.f64.clamp(ny, 0.0, 1.0)) * r.h
+
+    let prev_clip = fb.clip
+    fb.set_clip(r.to_enclosing_i().intersect(prev_clip))
+
+    // Crosshairs + handle matching NativeEditor.hpp
+    let cross = rgba(151u8, 237u8, 206u8, 117u8)
+    fb.draw_aa_line(cx, r.y, cx, r.y + r.h, 1.1 * scale, cross)
+    fb.draw_aa_line(r.x, cy, r.x + r.w, cy, 1.1 * scale, cross)
+
+    let hr = 6.0 * scale
+    let or = 10.0 * scale
+    let handle_c = rgb(161u8, 248u8, 205u8)
+    fb.fill_ellipse(RectF { x: cx - hr, y: cy - hr, w: hr * 2.0, h: hr * 2.0 }, handle_c, handle_c)
+    fb.stroke_ellipse(RectF { x: cx - or, y: cy - or, w: or * 2.0, h: or * 2.0 }, 1.2 * scale, handle_c)
+
+    fb.clip = prev_clip
+}
+
+/// Render a full frame into `fb` (reusing static background layer cache & cached chrome bar!).
+pub fn UiEngine.render_into(mut e: UiEngine, mut fb: Framebuffer) -> RectI {
+    let pw = fb.width
+    let ph = fb.height
+    if pw == 0u64 || ph == 0u64 { return RectI { x: 0, y: 0, w: 0, h: 0 } }
+
+    let xf = compute_view_transform(e.scene, e.logical_w.to_f64(), e.logical_h.to_f64(), e.dpi_scale)
+
+    // 1. Ensure static background layer cache is up-to-date (invalidated only on resize/scale/compact)
+    if e.cache.is_valid_for(pw, ph, e.dpi_scale, xf.compact) {
+        e.cache.cache_hits += 1u64
+    } else {
+        e.cache.cache_misses += 1u64
+        rebuild_static_cache(mut e.cache, e.scene, pw, ph, e.dpi_scale, xf)
+    }
+
+    // 2. Ensure cached PresetChromeBar is up-to-date and blit it to top 36px
+    let bar_h_px = std.f64.max(1.0, std.f64.round(PRESET_BAR_HEIGHT * e.dpi_scale)).to_u64()
+    let preset_lbl = e.catalog.display_label()
+    let chrome_hit = e.cache.chrome_valid
+        && e.cache.chrome_key_w == pw
+        && std.f64.abs(e.cache.chrome_key_scale - e.dpi_scale) < 1.0e-6
+        && e.cache.chrome_key_label == preset_lbl
+        && e.cache.chrome_key_hover == e.hovered_chrome
+        && e.cache.chrome_key_press == e.pressed_chrome
+    if !chrome_hit {
+        let chrome_fb = Framebuffer.new(pw, bar_h_px)
+        let bar_layout = layout_preset_bar(e.logical_w.to_f64())
+        draw_preset_chrome_bar(
+            mut chrome_fb,
+            bar_layout,
+            e.dpi_scale,
+            e.plugin_title,
+            preset_lbl,
+            e.hovered_chrome,
+            e.pressed_chrome,
+        )
+        e.cache.chrome_fb = move chrome_fb
+        e.cache.chrome_valid = true
+        e.cache.chrome_key_w = pw
+        e.cache.chrome_key_scale = e.dpi_scale
+        e.cache.chrome_key_label = preset_lbl
+        e.cache.chrome_key_hover = e.hovered_chrome
+        e.cache.chrome_key_press = e.pressed_chrome
+    }
+    fb.reset_clip()
+    fb.blit_layer(e.cache.chrome_fb, 0, 0, true)
+
+    // 3. Blit opaque cached base layer (background + leading static vector nodes)
+    fb.blit_layer(e.cache.base_fb, 0, xf.chrome_h_px, true)
+
+    // 4. Composite remaining nodes in exact z-order, blitting cached static runs and drawing dynamic nodes
+    let canvas_clip = RectI {
+        x: std.f64.floor(xf.offset_x).to_i64(),
+        y: std.f64.floor(xf.offset_y).to_i64(),
+        w: std.f64.ceil(xf.scene_w * xf.scale_total).to_i64(),
+        h: std.f64.ceil(xf.scene_h * xf.scale_total).to_i64(),
+    }.intersect(RectI {
+        x: 0,
+        y: xf.chrome_h_px,
+        w: pw.to_i64(),
+        h: ph.to_i64() - xf.chrome_h_px,
+    })
+    fb.set_clip(canvas_clip)
+
+    let run_cursor = 0u64
+    let i = e.cache.base_end_node
+    let n = e.scene.nodes.len()
+    while i < n {
+        let node = e.scene.nodes[i]
+        if node.is_static {
+            if run_cursor < e.cache.runs.len() && e.cache.runs[run_cursor].start_node == i {
+                let run = e.cache.runs[run_cursor]
+                fb.blit_layer(run.fb, run.dst_x, run.dst_y, run.opaque)
+                i = run.end_node
+                run_cursor += 1u64
+                continue
+            }
+            // Fallback if run was clipped empty
+            i += 1u64
+            continue
+        }
+
+        let r = scene_rect_to_px(node, xf)
+        let is_hov = e.hovered_node == i.to_i64()
+        let is_foc = e.focused_node == i.to_i64()
+        let is_act = e.drag.active && e.drag.node_idx == i.to_i64()
+
+        match node.kind {
+            .Value => {
+                if node.param_idx >= 0 && node.param_idx.to_u64() < e.params.len() {
+                    let u = node.param_idx.to_u64()
+                    let txt = format_param_value(e.params[u], e.param_values[u], node.decimals, node.suffix, node.has_suffix)
+                    fb.draw_text_aligned(txt, r, node.font_size * xf.scale_total, node.color, node.align, node.bold, false)
+                }
+            },
+            .Readout => {
+                let txt = format_readout_text(node, e.analysis)
+                fb.draw_text_aligned(txt, r, node.font_size * xf.scale_total, node.color, node.align, node.bold, false)
+            },
+            .Spectrum => {
+                draw_spectrum_node(mut fb, node, r, xf.scale_total, e.analysis)
+            },
+            .Knob => {
+                let norm = if node.param_idx >= 0 && node.param_idx.to_u64() < e.params.len() {
+                    let u = node.param_idx.to_u64()
+                    param_to_norm(e.params[u], e.param_values[u])
+                } else { 0.0 }
+                draw_knob_node(mut fb, r, xf.scale_total, norm, is_hov, is_act, is_foc)
+            },
+            .Slider => {
+                let norm = if node.param_idx >= 0 && node.param_idx.to_u64() < e.params.len() {
+                    let u = node.param_idx.to_u64()
+                    param_to_norm(e.params[u], e.param_values[u])
+                } else { 0.0 }
+                draw_slider_node(mut fb, node, r, xf.scale_total, norm, is_hov, is_act, is_foc)
+            },
+            .Select => {
+                let lbl = if node.param_idx >= 0 && node.param_idx.to_u64() < e.params.len() {
+                    let u = node.param_idx.to_u64()
+                    format_param_value(e.params[u], e.param_values[u], 0u64, "", true)
+                } else { "" }
+                draw_select_node(mut fb, node, r, xf.scale_total, lbl, is_hov, is_foc)
+            },
+            .Toggle => {
+                let is_on = if node.param_idx >= 0 && node.param_idx.to_u64() < e.params.len() {
+                    let u = node.param_idx.to_u64()
+                    param_to_norm(e.params[u], e.param_values[u]) >= 0.5
+                } else { false }
+                let lbl = if !node.label.is_empty() {
+                    node.label.clone()
+                } else if node.param_idx >= 0 && node.param_idx.to_u64() < e.params.len() {
+                    e.params[node.param_idx.to_u64()].display_label()
+                } else { "" }
+                draw_toggle_node(mut fb, node, r, xf.scale_total, is_on, lbl, is_hov, is_foc)
+            },
+            .XYPad => {
+                let nx = if node.param_x_idx >= 0 && node.param_x_idx.to_u64() < e.params.len() {
+                    let u = node.param_x_idx.to_u64()
+                    param_to_norm(e.params[u], e.param_values[u])
+                } else { 0.5 }
+                let ny = if node.param_y_idx >= 0 && node.param_y_idx.to_u64() < e.params.len() {
+                    let u = node.param_y_idx.to_u64()
+                    param_to_norm(e.params[u], e.param_values[u])
+                } else { 0.5 }
+                draw_xypad_node(mut fb, r, xf.scale_total, nx, ny, is_hov, is_foc)
+            },
+            .Shader => {
+                if !node.fill.is_transparent() {
+                    fb.fill_rect_i(r.to_enclosing_i(), node.fill)
+                }
+                if node.shader_index >= 0 && node.shader_index.to_u64() < e.shader_frames.len() {
+                    let sf = e.shader_frames[node.shader_index.to_u64()]
+                    if sf.width > 0u64 && sf.height > 0u64 {
+                        fb.composite_shader_frame(sf.pixels, sf.width, sf.height, sf.is_bgra, r)
+                    }
+                }
+            },
+            _ => (),
+        }
+        i += 1u64
+    }
+
+    // 5. Render in-engine overlays (popup menu, inline text editor) above everything!
+    fb.reset_clip()
+    if e.popup.open {
+        draw_popup_menu(mut fb, e.popup, e.dpi_scale)
+    }
+    if e.text_edit.active {
+        draw_inline_text_edit(mut fb, e.text_edit, e.dpi_scale)
+    }
+
+    e.dirty = false
+    e.frame_count += 1u64
+    RectI { x: 0, y: 0, w: pw.to_i64(), h: ph.to_i64() }
+}
+
+/// Allocate a physical-sized framebuffer, render the current UI state into it, and return it.
+pub fn UiEngine.render_frame(mut e: UiEngine) -> Framebuffer {
+    let (pw, ph) = e.phys_size()
+    let fb = Framebuffer.new(pw, ph)
+    let _ = e.render_into(mut fb)
+    move fb
+}
+
+/// Render current UI state straight into a PNG byte buffer (RGBA8).
+pub fn UiEngine.render_png(mut e: UiEngine) -> Vec<u8> {
+    let fb = e.render_frame()
+    mud_plots.encode_png_rgba(fb.width.to_u32(), fb.height.to_u32(), fb.pixels)
+}

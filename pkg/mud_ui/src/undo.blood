@@ -1,0 +1,70 @@
+namespace mud_ui
+
+// Single-step atomic Undo/Redo stack (mirrors NativeActions.hpp semantics).
+// Each completed drag gesture (single param or paired XYPad) or preset load produces one atomic step.
+
+@derive(Copy)
+pub struct ParamDelta {
+    pub param_idx: u64
+    pub before: f64
+    pub after: f64
+}
+
+pub struct UndoEntry {
+    pub changes: Vec<ParamDelta> = []
+}
+
+pub struct UndoStack {
+    pub undo: Vec<UndoEntry> = []
+    pub redo: Vec<UndoEntry> = []
+    pub max_entries: u64 = 64u64
+}
+
+pub fn UndoStack.new() -> UndoStack {
+    UndoStack { undo: [], redo: [], max_entries: 64u64 }
+}
+
+pub fn UndoStack.push_atomic(mut s: UndoStack, changes: [ParamDelta]) {
+    if changes.is_empty() { return }
+    let has_diff = false
+    for c in changes {
+        if std.f64.abs(c.before - c.after) > 1.0e-7 {
+            has_diff = true
+            break
+        }
+    }
+    if !has_diff { return }
+    s.undo.push(UndoEntry { changes: changes.to_vec() })
+    s.redo.clear()
+    while s.undo.len() > s.max_entries {
+        let kept: Vec<UndoEntry> = Vec.with_capacity(s.max_entries)
+        for i in 1..s.undo.len() {
+            kept.push(UndoEntry { changes: s.undo[i].changes.clone() })
+        }
+        s.undo = move kept
+    }
+}
+
+pub fn UndoStack.can_undo(s: UndoStack) -> bool { !s.undo.is_empty() }
+pub fn UndoStack.can_redo(s: UndoStack) -> bool { !s.redo.is_empty() }
+
+/// Pop top undo entry, push it onto redo stack, and return the deltas to revert (apply `before`).
+pub fn UndoStack.pop_undo(mut s: UndoStack) -> Option<Vec<ParamDelta>> {
+    let entry = try { s.undo.pop()? } catch { NotFound => return .None }
+    let revert = entry.changes.clone()
+    s.redo.push(move entry)
+    .Some(move revert)
+}
+
+/// Pop top redo entry, push it onto undo stack, and return the deltas to re-apply (apply `after`).
+pub fn UndoStack.pop_redo(mut s: UndoStack) -> Option<Vec<ParamDelta>> {
+    let entry = try { s.redo.pop()? } catch { NotFound => return .None }
+    let reapply = entry.changes.clone()
+    s.undo.push(move entry)
+    .Some(move reapply)
+}
+
+pub fn UndoStack.clear(mut s: UndoStack) {
+    s.undo.clear()
+    s.redo.clear()
+}

@@ -1,0 +1,646 @@
+namespace mud_ui
+
+// Cross-platform in-engine overlay widgets:
+// 1. Hierarchical PopupMenu (supports sections, separators, checkmarks, disabled items, nested submenus).
+// 2. Inline TextEdit overlay (for exact numeric/choice value editing & Save As / Rename preset entry).
+
+@derive(Copy, Eq)
+pub enum MenuItemKind {
+    Action,
+    SectionHeader,
+    Separator,
+    Submenu,
+}
+
+@derive(Copy, Eq)
+pub enum MenuTarget {
+    None,
+    SelectParam,
+    PresetMenu,
+    ActionsMenu,
+}
+
+pub struct PopupMenuItem {
+    pub kind: MenuItemKind = .Action
+    pub label: str = ""
+    pub action_id: str = ""
+    pub param_choice_val: f64 = 0.0
+    pub enabled: bool = true
+    pub checked: bool = false
+    pub submenu_id: i64 = -1i64
+}
+
+pub struct PopupMenuPane {
+    pub items: Vec<PopupMenuItem> = []
+    pub rect: RectF = RectF { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    pub hovered_index: i64 = -1i64
+    pub open_sub_item: i64 = -1i64
+}
+
+pub struct PopupMenuState {
+    pub open: bool = false
+    pub target: MenuTarget = .None
+    pub param_idx: i64 = -1i64
+    pub anchor: RectF = RectF { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    // All panes (0 = root pane; >0 = registered submenu panes)
+    pub panes: Vec<PopupMenuPane> = []
+    // Stack of currently visible pane indices (always starts with [0] when open)
+    pub visible_stack: Vec<u64> = []
+}
+
+pub fn PopupMenuState.close(mut m: PopupMenuState) {
+    m.open = false
+    m.target = .None
+    m.param_idx = -1i64
+    m.panes.clear()
+    m.visible_stack.clear()
+}
+
+fn item_height_logical(kind: MenuItemKind) -> f64 {
+    match kind {
+        .Separator => 9.0,
+        .SectionHeader => 22.0,
+        .Action | .Submenu => 26.0,
+    }
+}
+
+fn compute_pane_rect(items: [PopupMenuItem], anchor_x: f64, anchor_y: f64, min_w: f64, view_w: f64, view_h: f64) -> RectF {
+    let w = std.f64.max(min_w, 156.0)
+    let h = 8.0
+    for it in items {
+        h += item_height_logical(it.kind)
+        if it.kind != .Separator {
+            let tw = measure_text_px(it.label, 12.5, it.kind == .SectionHeader) + 46.0
+            if tw > w { w = tw }
+        }
+    }
+    w = std.f64.min(w, std.f64.max(120.0, view_w - 16.0))
+    let max_h = std.f64.max(60.0, view_h - 12.0)
+    if h > max_h { h = max_h }
+    let x = std.f64.clamp(anchor_x, 4.0, std.f64.max(4.0, view_w - w - 4.0))
+    let y = anchor_y
+    if y + h > view_h - 4.0 {
+        y = std.f64.max(4.0, view_h - h - 4.0)
+    }
+    RectF { x, y, w, h }
+}
+
+/// Insert a categorized preset entry (e.g. `"Synth/Pads"`) into a hierarchical pane tree.
+fn insert_categorized_preset(
+    mut panes: Vec<PopupMenuPane>,
+    pane_idx: u64,
+    category: str,
+    item: PresetCatalogItem,
+    active_id: str,
+) {
+    let trimmed = category.trim()
+    if trimmed.is_empty() {
+        panes[pane_idx].items.push(PopupMenuItem {
+            kind: .Action,
+            label: item.name.clone(),
+            action_id: "load:${item.id}",
+            enabled: true,
+            checked: item.id == active_id,
+        })
+        return
+    }
+    let head = trimmed.clone()
+    let tail = ""
+    let slash_pos: Option<u64> = try { .Some(trimmed.find("/")?) } catch { NotFound => .None }
+    if slash_pos is .Some(sp) {
+        let h_v: view str = trimmed[0..sp]
+        let t_v: view str = trimmed[(sp + 1u64)..trimmed.len()]
+        head = h_v.to_owned().trim()
+        tail = t_v.to_owned().trim()
+    }
+    if head.is_empty() {
+        insert_categorized_preset(mut panes, pane_idx, tail, item, active_id)
+        return
+    }
+    // Look for existing submenu with matching folder name
+    let sub_idx = -1i64
+    for i in 0..panes[pane_idx].items.len() {
+        if panes[pane_idx].items[i].kind == .Submenu && panes[pane_idx].items[i].label == head {
+            sub_idx = panes[pane_idx].items[i].submenu_id
+            break
+        }
+    }
+    if sub_idx < 0 {
+        sub_idx = panes.len().to_i64()
+        panes.push(PopupMenuPane {})
+        panes[pane_idx].items.push(PopupMenuItem {
+            kind: .Submenu,
+            label: head,
+            enabled: true,
+            submenu_id: sub_idx,
+        })
+    }
+    insert_categorized_preset(mut panes, sub_idx.to_u64(), tail, item, active_id)
+}
+
+pub fn build_select_popup(param_idx: i64, p: mud.Param, current_val: f64, anchor: RectF, view_w: f64, view_h: f64) -> PopupMenuState {
+    let cur_idx = param_choice_index(p, current_val)
+    let items: Vec<PopupMenuItem> = []
+    for i in 0..p.choices.len() {
+        items.push(PopupMenuItem {
+            kind: .Action,
+            label: p.choices[i].label.clone(),
+            action_id: "choice:$i",
+            param_choice_val: p.choices[i].value.to_f64(),
+            enabled: true,
+            checked: i == cur_idx,
+        })
+    }
+    let rect = compute_pane_rect(items, anchor.x, anchor.y + anchor.h + 2.0, anchor.w, view_w, view_h)
+    let pane = PopupMenuPane { items: move items, rect, hovered_index: cur_idx.to_i64() }
+    PopupMenuState {
+        open: true,
+        target: .SelectParam,
+        param_idx,
+        anchor,
+        panes: [move pane],
+        visible_stack: [0u64],
+    }
+}
+
+pub fn build_preset_popup(catalog: PresetCatalog, anchor: RectF, view_w: f64, view_h: f64) -> PopupMenuState {
+    let panes: Vec<PopupMenuPane> = [PopupMenuPane {}]
+    panes[0].items.push(PopupMenuItem {
+        kind: .Action,
+        label: "Init",
+        action_id: "preset:init",
+        enabled: true,
+        checked: catalog.active_scope == "init",
+    })
+
+    if !catalog.factory.is_empty() {
+        panes[0].items.push(PopupMenuItem { kind: .Separator })
+        panes[0].items.push(PopupMenuItem { kind: .SectionHeader, label: "Factory", enabled: false })
+        for entry in catalog.factory {
+            insert_categorized_preset(mut panes, 0u64, entry.category, entry, catalog.active_id)
+        }
+    }
+
+    panes[0].items.push(PopupMenuItem { kind: .Separator })
+    panes[0].items.push(PopupMenuItem { kind: .SectionHeader, label: "User", enabled: false })
+    if catalog.user.is_empty() {
+        panes[0].items.push(PopupMenuItem { kind: .Action, label: "(No user presets)", enabled: false })
+    } else {
+        for entry in catalog.user {
+            insert_categorized_preset(mut panes, 0u64, entry.category, entry, catalog.active_id)
+        }
+    }
+
+    panes[0].items.push(PopupMenuItem { kind: .Separator })
+    let save_lbl = if catalog.can_save_in_place { "Save" } else { "Save..." }
+    panes[0].items.push(PopupMenuItem { kind: .Action, label: save_lbl, action_id: "preset:save" })
+    panes[0].items.push(PopupMenuItem { kind: .Action, label: "Save As...", action_id: "preset:save_as" })
+    panes[0].items.push(PopupMenuItem { kind: .Action, label: "Rename...", action_id: "preset:rename", enabled: catalog.can_rename_delete })
+    panes[0].items.push(PopupMenuItem { kind: .Action, label: "Delete", action_id: "preset:delete", enabled: catalog.can_rename_delete })
+
+    panes[0].rect = compute_pane_rect(panes[0].items, anchor.x, anchor.y + anchor.h + 2.0, anchor.w, view_w, view_h)
+    PopupMenuState {
+        open: true,
+        target: .PresetMenu,
+        param_idx: -1i64,
+        anchor,
+        panes: move panes,
+        visible_stack: [0u64],
+    }
+}
+
+pub fn build_actions_popup(catalog: PresetCatalog, anchor: RectF, view_w: f64, view_h: f64) -> PopupMenuState {
+    let items: Vec<PopupMenuItem> = [
+        PopupMenuItem { kind: .Action, label: "Save As...", action_id: "preset:save_as" },
+        PopupMenuItem { kind: .Action, label: "Rename...", action_id: "preset:rename", enabled: catalog.can_rename_delete },
+        PopupMenuItem { kind: .Action, label: "Delete", action_id: "preset:delete", enabled: catalog.can_rename_delete },
+        PopupMenuItem { kind: .Separator },
+        PopupMenuItem { kind: .Action, label: "Init", action_id: "preset:init" },
+        PopupMenuItem { kind: .Separator },
+        PopupMenuItem { kind: .Action, label: "Copy Preset", action_id: "preset:copy" },
+        PopupMenuItem { kind: .Action, label: "Paste Preset", action_id: "preset:paste" },
+        PopupMenuItem { kind: .Separator },
+        PopupMenuItem { kind: .Action, label: "Reveal Presets Folder", action_id: "preset:reveal" },
+        PopupMenuItem { kind: .Action, label: "Rescan Presets", action_id: "preset:rescan" },
+    ]
+    let rect = compute_pane_rect(items, anchor.x + anchor.w - 190.0, anchor.y + anchor.h + 2.0, 190.0, view_w, view_h)
+    let pane = PopupMenuPane { items: move items, rect }
+    PopupMenuState {
+        open: true,
+        target: .ActionsMenu,
+        param_idx: -1i64,
+        anchor,
+        panes: [move pane],
+        visible_stack: [0u64],
+    }
+}
+
+fn pane_item_rect(pane: PopupMenuPane, idx: u64) -> RectF {
+    let y = pane.rect.y + 4.0
+    for i in 0..idx {
+        y += item_height_logical(pane.items[i].kind)
+    }
+    let h = item_height_logical(pane.items[idx].kind)
+    RectF { x: pane.rect.x + 3.0, y, w: pane.rect.w - 6.0, h }
+}
+
+/// Update popup hover state and open/close child submenu panes at logical mouse position `(lx, ly)`.
+pub fn PopupMenuState.handle_hover(mut m: PopupMenuState, lx: f64, ly: f64, view_w: f64, view_h: f64) -> bool {
+    if !m.open { return false }
+    // Walk visible panes from top-most to root
+    let stack_n = m.visible_stack.len()
+    let si = stack_n
+    while si > 0u64 {
+        si -= 1u64
+        let pidx = m.visible_stack[si]
+        if m.panes[pidx].rect.contains(lx, ly) {
+            let hit = -1i64
+            for idx in 0..m.panes[pidx].items.len() {
+                let ir = pane_item_rect(m.panes[pidx], idx)
+                if ir.contains(lx, ly) {
+                    let it = m.panes[pidx].items[idx]
+                    if it.enabled && (it.kind == .Action || it.kind == .Submenu) {
+                        hit = idx.to_i64()
+                    }
+                    break
+                }
+            }
+            let changed = m.panes[pidx].hovered_index != hit
+            m.panes[pidx].hovered_index = hit
+            // Truncate deeper panes if hovering a different item
+            if hit >= 0 && m.panes[pidx].items[hit.to_u64()].kind == .Submenu {
+                let sub_id = m.panes[pidx].items[hit.to_u64()].submenu_id
+                if sub_id >= 0 {
+                    let sub_u = sub_id.to_u64()
+                    while m.visible_stack.len() > si + 1u64 {
+                        let _ = try { m.visible_stack.pop()? } catch { _ => break }
+                    }
+                    let ir = pane_item_rect(m.panes[pidx], hit.to_u64())
+                    let sub_r = compute_pane_rect(m.panes[sub_u].items, m.panes[pidx].rect.x + m.panes[pidx].rect.w - 2.0, ir.y - 4.0, 150.0, view_w, view_h)
+                    // Flip to left side if overlapping right edge
+                    if sub_r.x < m.panes[pidx].rect.x + m.panes[pidx].rect.w * 0.5 && m.panes[pidx].rect.x > sub_r.w + 6.0 {
+                        sub_r.x = m.panes[pidx].rect.x - sub_r.w + 2.0
+                    }
+                    m.panes[sub_u].rect = sub_r
+                    m.panes[sub_u].hovered_index = -1i64
+                    m.panes[pidx].open_sub_item = hit
+                    m.visible_stack.push(sub_u)
+                    return true
+                }
+            } else if m.visible_stack.len() > si + 1u64 {
+                while m.visible_stack.len() > si + 1u64 {
+                    let _ = try { m.visible_stack.pop()? } catch { _ => break }
+                }
+                m.panes[pidx].open_sub_item = -1i64
+                return true
+            }
+            return changed
+        }
+    }
+    false
+}
+
+/// Handle a click while popup menu is open. Returns `.Some(selected_item)` if an action was chosen,
+/// `.None` if clicked outside (closes menu) or clicked a submenu header.
+pub fn PopupMenuState.handle_click(mut m: PopupMenuState, lx: f64, ly: f64, view_w: f64, view_h: f64) -> Option<PopupMenuItem> {
+    if !m.open { return .None }
+    let _ = m.handle_hover(lx, ly, view_w, view_h)
+    let stack_n = m.visible_stack.len()
+    let si = stack_n
+    while si > 0u64 {
+        si -= 1u64
+        let pidx = m.visible_stack[si]
+        if m.panes[pidx].rect.contains(lx, ly) {
+            let h = m.panes[pidx].hovered_index
+            if h >= 0 {
+                let it = m.panes[pidx].items[h.to_u64()]
+                if it.kind == .Action && it.enabled {
+                    let chosen = PopupMenuItem {
+                        kind: it.kind,
+                        label: it.label.clone(),
+                        action_id: it.action_id.clone(),
+                        param_choice_val: it.param_choice_val,
+                        enabled: it.enabled,
+                        checked: it.checked,
+                        submenu_id: it.submenu_id,
+                    }
+                    m.close()
+                    return .Some(move chosen)
+                }
+            }
+            // Clicked inside pane on non-action or submenu: keep open
+            return .None
+        }
+    }
+    // Clicked outside all panes: dismiss
+    m.close()
+    .None
+}
+
+/// Move selection up/down/enter/escape inside the top-most visible popup pane.
+pub fn PopupMenuState.handle_key(mut m: PopupMenuState, key_code: i32, view_w: f64, view_h: f64) -> Option<PopupMenuItem> {
+    if !m.open || m.visible_stack.is_empty() { return .None }
+    let top_pidx = m.visible_stack[m.visible_stack.len() - 1u64]
+    if key_code == KEY_ESCAPE {
+        m.close()
+        return .None
+    }
+    if key_code == KEY_UP || key_code == KEY_DOWN {
+        let n = m.panes[top_pidx].items.len()
+        if n == 0u64 { return .None }
+        let dir = if key_code == KEY_DOWN { 1i64 } else { -1i64 }
+        let cur = m.panes[top_pidx].hovered_index
+        let start = if cur < 0 { if dir > 0 { 0i64 } else { n.to_i64() - 1i64 } } else { cur + dir }
+        for step in 0..n {
+            let idx = ((start + dir * step.to_i64()) % n.to_i64() + n.to_i64()) % n.to_i64()
+            let it = m.panes[top_pidx].items[idx.to_u64()]
+            if it.enabled && (it.kind == .Action || it.kind == .Submenu) {
+                m.panes[top_pidx].hovered_index = idx
+                break
+            }
+        }
+        return .None
+    }
+    if key_code == KEY_RIGHT {
+        let h = m.panes[top_pidx].hovered_index
+        if h >= 0 && m.panes[top_pidx].items[h.to_u64()].kind == .Submenu {
+            let sub_id = m.panes[top_pidx].items[h.to_u64()].submenu_id
+            if sub_id >= 0 {
+                let sub_u = sub_id.to_u64()
+                let ir = pane_item_rect(m.panes[top_pidx], h.to_u64())
+                m.panes[sub_u].rect = compute_pane_rect(m.panes[sub_u].items, m.panes[top_pidx].rect.x + m.panes[top_pidx].rect.w - 2.0, ir.y - 4.0, 150.0, view_w, view_h)
+                m.panes[sub_u].hovered_index = 0i64
+                m.visible_stack.push(sub_u)
+            }
+        }
+        return .None
+    }
+    if key_code == KEY_LEFT {
+        if m.visible_stack.len() > 1u64 {
+            let _ = try { m.visible_stack.pop()? } catch { _ => 0u64 }
+        }
+        return .None
+    }
+    if key_code == KEY_ENTER {
+        let h = m.panes[top_pidx].hovered_index
+        if h >= 0 {
+            let it = m.panes[top_pidx].items[h.to_u64()]
+            if it.kind == .Action && it.enabled {
+                let chosen = PopupMenuItem {
+                    kind: it.kind,
+                    label: it.label.clone(),
+                    action_id: it.action_id.clone(),
+                    param_choice_val: it.param_choice_val,
+                    enabled: it.enabled,
+                    checked: it.checked,
+                    submenu_id: it.submenu_id,
+                }
+                m.close()
+                return .Some(move chosen)
+            }
+        }
+    }
+    .None
+}
+
+pub fn draw_popup_menu(mut fb: Framebuffer, m: PopupMenuState, scale: f64) {
+    if !m.open { return }
+    for pidx in m.visible_stack {
+        let pane = m.panes[pidx]
+        let r = scale_rect(pane.rect, scale)
+        // Soft drop shadow
+        let shadow = RectF { x: r.x + 2.0 * scale, y: r.y + 4.0 * scale, w: r.w, h: r.h }
+        fb.fill_rounded_rect(shadow, 7.0 * scale, rgba(0u8, 0u8, 0u8, 130u8), rgba(0u8, 0u8, 0u8, 130u8))
+        // Panel background + crisp border
+        fb.fill_rounded_rect(r, 6.0 * scale, rgb(22u8, 30u8, 44u8), rgb(18u8, 25u8, 37u8))
+        fb.stroke_rounded_rect(r, 6.0 * scale, 1.0 * scale, rgb(55u8, 72u8, 98u8))
+
+        for i in 0..pane.items.len() {
+            let it = pane.items[i]
+            let ir = scale_rect(pane_item_rect(pane, i), scale)
+            if it.kind == .Separator {
+                let sy = std.f64.round(ir.y + ir.h * 0.5).to_i64()
+                fb.fill_rect_i(RectI {
+                    x: std.f64.round(ir.x + 6.0 * scale).to_i64(),
+                    y: sy,
+                    w: std.f64.max(1.0, ir.w - 12.0 * scale).to_i64(),
+                    h: std.f64.max(1.0, std.f64.round(scale)).to_i64(),
+                }, rgb(44u8, 58u8, 80u8))
+            } else if it.kind == .SectionHeader {
+                let tr = RectF { x: ir.x + 10.0 * scale, y: ir.y, w: ir.w - 20.0 * scale, h: ir.h }
+                fb.draw_text_aligned(it.label, tr, 10.5 * scale, rgb(128u8, 146u8, 172u8), "left", true, true)
+            } else {
+                let is_hov = pane.hovered_index == i.to_i64()
+                if is_hov && it.enabled {
+                    fb.fill_rounded_rect(ir, 4.0 * scale, rgb(42u8, 62u8, 92u8), rgb(42u8, 62u8, 92u8))
+                }
+                if it.checked {
+                    let cx = ir.x + 10.0 * scale
+                    let cy = ir.y + ir.h * 0.5
+                    let accent = rgb(128u8, 217u8, 238u8)
+                    fb.draw_aa_line(cx - 3.0 * scale, cy, cx - 0.5 * scale, cy + 2.8 * scale, 1.6 * scale, accent)
+                    fb.draw_aa_line(cx - 0.5 * scale, cy + 2.8 * scale, cx + 4.0 * scale, cy - 3.0 * scale, 1.6 * scale, accent)
+                }
+                let text_col = if !it.enabled {
+                    rgb(100u8, 114u8, 134u8)
+                } else if it.checked {
+                    rgb(128u8, 217u8, 238u8)
+                } else {
+                    rgb(236u8, 242u8, 250u8)
+                }
+                let tr = RectF {
+                    x: ir.x + 22.0 * scale,
+                    y: ir.y,
+                    w: std.f64.max(4.0, ir.w - 40.0 * scale),
+                    h: ir.h,
+                }
+                fb.draw_text_aligned(it.label, tr, 12.5 * scale, text_col, "left", false, true)
+                if it.kind == .Submenu {
+                    let ax = ir.x + ir.w - 11.0 * scale
+                    let ay = ir.y + ir.h * 0.5
+                    let arr_col = rgb(155u8, 175u8, 200u8)
+                    fb.draw_aa_line(ax - 2.0 * scale, ay - 3.5 * scale, ax + 2.0 * scale, ay, 1.4 * scale, arr_col)
+                    fb.draw_aa_line(ax + 2.0 * scale, ay, ax - 2.0 * scale, ay + 3.5 * scale, 1.4 * scale, arr_col)
+                }
+            }
+        }
+    }
+}
+
+// --- Inline Text Editor (parameter value entry, preset Save As, preset Rename) ---
+
+@derive(Copy, Eq)
+pub enum TextEditTarget {
+    None,
+    ParamValue,
+    PresetSaveAs,
+    PresetRename,
+}
+
+pub struct InlineTextEdit {
+    pub active: bool = false
+    pub target: TextEditTarget = .None
+    pub param_idx: i64 = -1i64
+    pub title: str = ""
+    pub text: str = ""
+    pub cursor: u64 = 0u64
+    pub select_all: bool = false
+    pub invalid: bool = false
+    pub rect: RectF = RectF { x: 0.0, y: 0.0, w: 160.0, h: 30.0 }
+}
+
+pub fn InlineTextEdit.open_param(mut ed: InlineTextEdit, param_idx: i64, title: str, initial: str, center_x: f64, center_y: f64, view_w: f64, view_h: f64) {
+    let w = 156.0
+    let h = 30.0
+    let x = std.f64.clamp(center_x - w * 0.5, 8.0, std.f64.max(8.0, view_w - w - 8.0))
+    let y = std.f64.clamp(center_y - h * 0.5, PRESET_BAR_HEIGHT + 4.0, std.f64.max(PRESET_BAR_HEIGHT + 4.0, view_h - h - 8.0))
+    ed.active = true
+    ed.target = .ParamValue
+    ed.param_idx = param_idx
+    ed.title = title.clone()
+    ed.text = initial.clone()
+    ed.cursor = initial.len()
+    ed.select_all = true
+    ed.invalid = false
+    ed.rect = RectF { x, y, w, h }
+}
+
+pub fn InlineTextEdit.open_preset_prompt(mut ed: InlineTextEdit, target: TextEditTarget, title: str, initial: str, view_w: f64) {
+    let w = std.f64.clamp(view_w * 0.5, 220.0, 320.0)
+    let h = 52.0
+    let x = std.f64.max(8.0, (view_w - w) * 0.5)
+    let y = PRESET_BAR_HEIGHT + 12.0
+    ed.active = true
+    ed.target = target
+    ed.param_idx = -1i64
+    ed.title = title.clone()
+    ed.text = initial.clone()
+    ed.cursor = initial.len()
+    ed.select_all = true
+    ed.invalid = false
+    ed.rect = RectF { x, y, w, h }
+}
+
+pub fn InlineTextEdit.close(mut ed: InlineTextEdit) {
+    ed.active = false
+    ed.target = .None
+    ed.param_idx = -1i64
+    ed.invalid = false
+}
+
+pub fn InlineTextEdit.insert_text(mut ed: InlineTextEdit, s: str) {
+    if !ed.active || s.is_empty() { return }
+    let filtered = std.bytes.Bytes.with_capacity(s.len())
+    let sb: [u8] = s
+    for c in sb {
+        if c >= 32u8 && c < 127u8 { filtered.push_byte(c) }
+    }
+    let clean = std.bytes.Bytes.into_str(move filtered) ?? ""
+    if clean.is_empty() { return }
+    if ed.select_all {
+        ed.text = clean.clone()
+        ed.cursor = clean.len()
+        ed.select_all = false
+        ed.invalid = false
+        return
+    }
+    let cur = if ed.cursor > ed.text.len() { ed.text.len() } else { ed.cursor }
+    let pre: view str = ed.text[0..cur]
+    let post: view str = ed.text[cur..ed.text.len()]
+    ed.text = "${pre}${clean}${post}"
+    ed.cursor = cur + clean.len()
+    ed.invalid = false
+}
+
+pub fn InlineTextEdit.backspace(mut ed: InlineTextEdit) {
+    if !ed.active { return }
+    if ed.select_all {
+        ed.text = ""
+        ed.cursor = 0u64
+        ed.select_all = false
+        ed.invalid = false
+        return
+    }
+    if ed.cursor == 0u64 || ed.text.is_empty() { return }
+    let cur = if ed.cursor > ed.text.len() { ed.text.len() } else { ed.cursor }
+    let pre: view str = ed.text[0..(cur - 1u64)]
+    let post: view str = ed.text[cur..ed.text.len()]
+    ed.text = "${pre}${post}"
+    ed.cursor = cur - 1u64
+    ed.invalid = false
+}
+
+pub fn InlineTextEdit.delete_forward(mut ed: InlineTextEdit) {
+    if !ed.active { return }
+    if ed.select_all {
+        ed.text = ""
+        ed.cursor = 0u64
+        ed.select_all = false
+        ed.invalid = false
+        return
+    }
+    if ed.cursor >= ed.text.len() { return }
+    let pre: view str = ed.text[0..ed.cursor]
+    let post: view str = ed.text[(ed.cursor + 1u64)..ed.text.len()]
+    ed.text = "${pre}${post}"
+    ed.invalid = false
+}
+
+pub fn draw_inline_text_edit(mut fb: Framebuffer, ed: InlineTextEdit, scale: f64) {
+    if !ed.active { return }
+    let r = scale_rect(ed.rect, scale)
+    let shadow = RectF { x: r.x + 2.0 * scale, y: r.y + 3.0 * scale, w: r.w, h: r.h }
+    fb.fill_rounded_rect(shadow, 6.0 * scale, rgba(0u8, 0u8, 0u8, 150u8), rgba(0u8, 0u8, 0u8, 150u8))
+    fb.fill_rounded_rect(r, 6.0 * scale, rgb(18u8, 25u8, 37u8), rgb(18u8, 25u8, 37u8))
+    let border_col = if ed.invalid { rgb(238u8, 86u8, 86u8) } else { rgb(128u8, 217u8, 238u8) }
+    fb.stroke_rounded_rect(r, 6.0 * scale, 1.5 * scale, border_col)
+
+    let has_header = ed.target != .ParamValue
+    let input_r = if has_header {
+        let hdr_r = RectF { x: r.x + 8.0 * scale, y: r.y + 3.0 * scale, w: r.w - 16.0 * scale, h: 16.0 * scale }
+        fb.draw_text_aligned(ed.title, hdr_r, 11.0 * scale, rgb(159u8, 176u8, 200u8), "left", true, true)
+        RectF { x: r.x + 8.0 * scale, y: r.y + 21.0 * scale, w: r.w - 16.0 * scale, h: r.h - 26.0 * scale }
+    } else {
+        RectF { x: r.x + 8.0 * scale, y: r.y + 3.0 * scale, w: r.w - 16.0 * scale, h: r.h - 6.0 * scale }
+    }
+
+    let font_px = 13.0 * scale
+    if ed.select_all && !ed.text.is_empty() {
+        let tw = std.f64.min(input_r.w, measure_text_px(ed.text, font_px, false) + 4.0 * scale)
+        fb.fill_rounded_rect(
+            RectF { x: input_r.x - 1.0 * scale, y: input_r.y + 2.0 * scale, w: tw, h: input_r.h - 4.0 * scale },
+            3.0 * scale,
+            rgba(88u8, 166u8, 255u8, 95u8),
+            rgba(88u8, 166u8, 255u8, 95u8),
+        )
+    }
+    fb.draw_text_aligned(ed.text, input_r, font_px, rgb(240u8, 246u8, 252u8), "left", false, false)
+
+    // Caret line
+    let caret_x = input_r.x + measure_prefix_px(ed.text, ed.cursor, font_px, false)
+    let clamped_cx = std.f64.min(caret_x, input_r.x + input_r.w - 1.0 * scale)
+    fb.draw_aa_line(clamped_cx, input_r.y + 4.0 * scale, clamped_cx, input_r.y + input_r.h - 4.0 * scale, 1.4 * scale, rgb(128u8, 217u8, 238u8))
+}
+
+// Canonical platform-independent key codes (shared with host/ui/mud_ui.h)
+pub const KEY_NONE: i32 = 0i32
+pub const KEY_ENTER: i32 = 13i32
+pub const KEY_ESCAPE: i32 = 27i32
+pub const KEY_BACKSPACE: i32 = 8i32
+pub const KEY_DELETE: i32 = 127i32
+pub const KEY_TAB: i32 = 9i32
+pub const KEY_SPACE: i32 = 32i32
+pub const KEY_LEFT: i32 = 256i32
+pub const KEY_RIGHT: i32 = 257i32
+pub const KEY_UP: i32 = 258i32
+pub const KEY_DOWN: i32 = 259i32
+pub const KEY_HOME: i32 = 260i32
+pub const KEY_END: i32 = 261i32
+pub const KEY_PAGE_UP: i32 = 262i32
+pub const KEY_PAGE_DOWN: i32 = 263i32
+
+// Modifier bitmask (shared with host/ui/mud_ui.h)
+pub const MOD_SHIFT: u32 = 1u32
+pub const MOD_CTRL: u32 = 2u32
+pub const MOD_ALT: u32 = 4u32
+pub const MOD_META: u32 = 8u32

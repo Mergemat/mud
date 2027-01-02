@@ -1,0 +1,208 @@
+namespace mud_ui
+
+// Automatic 36 px top PresetChromeBar host chrome (strictly host-owned, zero preset APIs in mud.View).
+// Displays Plugin Title, Prev (<), Active Preset Name + `*` dirty indicator, Next (>), Save, and Actions (...).
+
+pub const PRESET_BAR_HEIGHT: f64 = 36.0
+
+@derive(std.Json)
+pub struct PresetCatalogItem {
+    pub id: str
+    pub name: str
+    pub category: str = ""
+}
+
+@derive(std.Json)
+pub struct PresetCatalog {
+    pub active_scope: str = "init"
+    pub active_id: str = "init"
+    pub active_name: str = "Init"
+    pub active_category: str = ""
+    pub dirty: bool = false
+    pub can_save_in_place: bool = false
+    pub can_rename_delete: bool = false
+    pub factory: Vec<PresetCatalogItem> = []
+    pub user: Vec<PresetCatalogItem> = []
+}
+
+pub fn PresetCatalog.display_label(c: PresetCatalog) -> str {
+    let base = if c.active_name.is_empty() { "Init" } else { c.active_name.clone() }
+    if c.dirty { "$base *" } else { base }
+}
+
+pub fn parse_preset_catalog(json: str) -> PresetCatalog {
+    if json.trim().is_empty() { return PresetCatalog {} }
+    try { std.json.decode<PresetCatalog>(json)? } catch { _ => PresetCatalog {} }
+}
+
+@derive(Copy, Eq)
+pub enum ChromeButtonId {
+    None,
+    Prev,
+    PresetMenu,
+    Next,
+    Save,
+    Actions,
+}
+
+pub struct PresetBarLayout {
+    pub bar_rect: RectF = RectF { x: 0.0, y: 0.0, w: 0.0, h: PRESET_BAR_HEIGHT }
+    pub title_rect: RectF = RectF { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    pub prev_rect: RectF = RectF { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    pub menu_rect: RectF = RectF { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    pub next_rect: RectF = RectF { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    pub save_rect: RectF = RectF { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    pub actions_rect: RectF = RectF { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    pub show_title: bool = false
+}
+
+pub fn layout_preset_bar(logical_w: f64) -> PresetBarLayout {
+    let w = std.f64.max(120.0, logical_w)
+    let h = PRESET_BAR_HEIGHT
+    let pad_x = 8.0
+    let pad_y = 5.0
+    let btn_h = std.f64.max(18.0, h - pad_y * 2.0)
+    let gap = 4.0
+    let nav_w = 26.0
+    let save_w = 48.0
+    let act_w = 28.0
+
+    let show_title = w >= 400.0
+    let title_w = if show_title { std.f64.clamp(w * 0.25, 84.0, 160.0) } else { 0.0 }
+    let title_rect = if show_title {
+        RectF { x: pad_x, y: 0.0, w: title_w, h: h - 1.0 }
+    } else {
+        RectF { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    }
+
+    let right_edge = w - pad_x
+    let min_start = if show_title { pad_x + title_w + 8.0 } else { pad_x }
+    let available = std.f64.max(140.0, right_edge - min_start)
+    let fixed_w = nav_w * 2.0 + save_w + act_w + gap * 4.0
+    let menu_w = std.f64.clamp(available - fixed_w, 80.0, 300.0)
+    let cluster_w = fixed_w + menu_w
+    let start_x = if show_title {
+        std.f64.max(min_start, right_edge - cluster_w)
+    } else {
+        std.f64.max(pad_x, (w - cluster_w) * 0.5)
+    }
+
+    let x = start_x
+    let prev_rect = RectF { x, y: pad_y, w: nav_w, h: btn_h }
+    x += nav_w + gap
+    let menu_rect = RectF { x, y: pad_y, w: menu_w, h: btn_h }
+    x += menu_w + gap
+    let next_rect = RectF { x, y: pad_y, w: nav_w, h: btn_h }
+    x += nav_w + gap
+    let save_rect = RectF { x, y: pad_y, w: save_w, h: btn_h }
+    x += save_w + gap
+    let actions_rect = RectF { x, y: pad_y, w: act_w, h: btn_h }
+
+    PresetBarLayout {
+        bar_rect: RectF { x: 0.0, y: 0.0, w, h },
+        title_rect,
+        prev_rect,
+        menu_rect,
+        next_rect,
+        save_rect,
+        actions_rect,
+        show_title,
+    }
+}
+
+pub fn hit_test_preset_bar(layout: PresetBarLayout, lx: f64, ly: f64) -> ChromeButtonId {
+    if ly < 0.0 || ly > PRESET_BAR_HEIGHT { return .None }
+    if layout.prev_rect.contains(lx, ly) { return .Prev }
+    if layout.menu_rect.contains(lx, ly) { return .PresetMenu }
+    if layout.next_rect.contains(lx, ly) { return .Next }
+    if layout.save_rect.contains(lx, ly) { return .Save }
+    if layout.actions_rect.contains(lx, ly) { return .Actions }
+    .None
+}
+
+fn scale_rect(r: RectF, s: f64) -> RectF {
+    RectF { x: r.x * s, y: r.y * s, w: r.w * s, h: r.h * s }
+}
+
+fn draw_chrome_btn(
+    mut fb: Framebuffer,
+    logical_r: RectF,
+    scale: f64,
+    text: str,
+    hovered: bool,
+    pressed: bool,
+    is_menu: bool,
+    is_accent: bool,
+) {
+    let r = scale_rect(logical_r, scale)
+    let bg = if pressed {
+        rgb(44u8, 59u8, 82u8)
+    } else if hovered {
+        rgb(35u8, 48u8, 68u8)
+    } else {
+        rgb(24u8, 34u8, 50u8)
+    }
+    let border = if hovered {
+        rgb(59u8, 79u8, 110u8)
+    } else {
+        rgb(41u8, 56u8, 79u8)
+    }
+    let rad = 5.0 * scale
+    fb.fill_rounded_rect(r, rad, bg, bg)
+    fb.stroke_rounded_rect(r, rad, 1.0 * scale, border)
+
+    let fg = if is_accent { rgb(128u8, 217u8, 238u8) } else { rgb(238u8, 243u8, 250u8) }
+    let font_px = 12.5 * scale
+    if is_menu {
+        let chevron_space = 18.0 * scale
+        let pad_l = 8.0 * scale
+        let text_r = RectF {
+            x: r.x + pad_l,
+            y: r.y,
+            w: std.f64.max(4.0, r.w - pad_l - chevron_space),
+            h: r.h,
+        }
+        fb.draw_text_aligned(text, text_r, font_px, fg, "left", false, true)
+        let cx = r.x + r.w - 10.0 * scale
+        let cy = r.y + r.h * 0.5
+        let cw = 3.5 * scale
+        let ch = 2.0 * scale
+        let accent = rgb(128u8, 217u8, 238u8)
+        fb.draw_aa_line(cx - cw, cy - ch * 0.6, cx, cy + ch, 1.4 * scale, accent)
+        fb.draw_aa_line(cx, cy + ch, cx + cw, cy - ch * 0.6, 1.4 * scale, accent)
+    } else {
+        fb.draw_text_aligned(text, r, font_px, fg, "center", is_accent, false)
+    }
+}
+
+/// Render the entire 36 px PresetChromeBar onto `fb` (at physical scale `scale`).
+pub fn draw_preset_chrome_bar(
+    mut fb: Framebuffer,
+    layout: PresetBarLayout,
+    scale: f64,
+    plugin_title: str,
+    preset_label: str,
+    hovered: ChromeButtonId,
+    pressed: ChromeButtonId,
+) {
+    let bar_px = scale_rect(layout.bar_rect, scale)
+    fb.fill_rect_i(bar_px.to_enclosing_i(), rgb(16u8, 23u8, 35u8))
+    let div_y = std.f64.round(PRESET_BAR_HEIGHT * scale).to_i64() - std.f64.max(1.0, std.f64.round(scale)).to_i64()
+    fb.fill_rect_i(RectI {
+        x: 0,
+        y: div_y,
+        w: fb.width.to_i64(),
+        h: std.f64.max(1.0, std.f64.round(scale)).to_i64(),
+    }, rgb(36u8, 49u8, 70u8))
+
+    if layout.show_title {
+        let tr = scale_rect(layout.title_rect, scale)
+        fb.draw_text_aligned(plugin_title, tr, 13.0 * scale, rgb(159u8, 176u8, 200u8), "left", true, true)
+    }
+
+    draw_chrome_btn(mut fb, layout.prev_rect, scale, "<", hovered == .Prev, pressed == .Prev, false, false)
+    draw_chrome_btn(mut fb, layout.menu_rect, scale, preset_label, hovered == .PresetMenu, pressed == .PresetMenu, true, false)
+    draw_chrome_btn(mut fb, layout.next_rect, scale, ">", hovered == .Next, pressed == .Next, false, false)
+    draw_chrome_btn(mut fb, layout.save_rect, scale, "Save", hovered == .Save, pressed == .Save, false, true)
+    draw_chrome_btn(mut fb, layout.actions_rect, scale, "...", hovered == .Actions, pressed == .Actions, false, false)
+}
