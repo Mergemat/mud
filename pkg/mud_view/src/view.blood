@@ -50,16 +50,18 @@ pub fn compile_for(c: mud_runtime.CompiledPlugin, target: Target) -> CompiledVie
         bound: spec.bound.clone(),
     }
     let base_path = std.path.join(c.project.root_dir, "plugin.blood")
-    let cache = LayerCache { images: Map.new(), programs: Map.new() }
+    let cache = new_layer_cache()
+    let prepared: Vec<PreparedLayer> = []
     for item in spec.items {
         if item.is_shader {
             if item.shader is .Some(sh) {
-                view.items.push(SceneItem { index: view.shaders.len() })
-                view.shaders.push(compile_shader_spec(sh, base_path, target, c.spec.params, mut cache)?)
+                view.items.push(SceneItem { index: prepared.len() })
+                prepared.push(prepare_shader_spec(sh, base_path, target, c.spec.params, mut cache)?)
             }
         } else if !item.node_json.is_empty() {
             view.items.push(SceneItem { json: item.node_json.clone() })
         }
     }
+    view.shaders = finalize_shader_layers(prepared, cache)?
     move view
 }
