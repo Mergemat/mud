@@ -169,7 +169,7 @@ fn calc_max_latency(spec: PluginSpec, rate: f64) -> i32 {
     if cand > base { cand } else { base }
 }
 
-pub fn Runner.create<P: Plugin>(rate: f64) -> Runner<P> {
+pub fn Runner.create<P: Plugin + std.Storable>(rate: f64) -> Runner<P> {
     let spec = Plugin.spec<P>()
     let np = if spec.params.len() > MAX_PARAMS { MAX_PARAMS } else { spec.params.len() }
     let no = if spec.observations.len() > MAX_OBSERVATIONS { MAX_OBSERVATIONS } else { spec.observations.len() }
@@ -208,7 +208,7 @@ pub fn Runner.create<P: Plugin>(rate: f64) -> Runner<P> {
     r
 }
 
-pub fn Runner.reset<P: Plugin>(mut r: Runner<P>, rate: f64) {
+pub fn Runner.reset<P: Plugin + std.Storable>(mut r: Runner<P>, rate: f64) {
     let sr = if rate > 0.0 { rate } else { r.base_rate }
     let rate_changed = sr != r.base_rate
     r.base_rate = sr
@@ -299,7 +299,7 @@ pub fn Runner.current_latency<P: Plugin>(r: Runner<P>) -> i32 {
     r.cur_latency
 }
 
-fn Runner.eval_sample<P: Plugin>(
+fn Runner.eval_sample<P: Plugin + std.Storable>(
     mut r: Runner<P>,
     l: f64,
     r_in: f64,
@@ -351,7 +351,7 @@ fn Runner.eval_sample<P: Plugin>(
     (ol, or, tl, tr)
 }
 
-pub fn Runner.process<P: Plugin>(
+pub fn Runner.process<P: Plugin + std.Storable>(
     mut r: Runner<P>,
     mut left: [f32],
     mut right: [f32],

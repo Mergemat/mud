@@ -131,7 +131,7 @@ jobs:
       - name: Install Blood and verify the archive
         env:
           BLOOD_VERSION: ${{ needs.toolchain.outputs.version }}
-          BLOOD_SHA: 5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc
+          BLOOD_SHA: cd2afe5aeeb4a63d72cf7800b27bb349a99b069ddbae7592852778dbf9fddbec
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $v = $env:BLOOD_VERSION

@@ -89,7 +89,7 @@ The shader tests exercise the bundled Naga compiler directly with standalone WGS
 
 ## Building from source
 
-The workspace pins Blood 0.0.23. Install it once with `blood toolchain install 0.0.23` before running `./mud`. Packaged kits already include the compiler.
+The workspace pins Blood 0.0.30. Install it once with `blood toolchain install 0.0.30` before running `./mud`. Packaged kits already include the compiler.
 
 The checkout launcher builds the helper on demand. Contributors need Cargo and Rust 1.88 or later. Installed SDK users need neither. From the repository root, run the following to build the helper first and test it with Blood.
 

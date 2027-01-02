@@ -5,7 +5,7 @@ description: Build, verify, analyze, and ship native VST3/AU/Standalone audio pl
 
 # MUD — Blood-Native Audio Plugins
 
-MUD lets you write native DAW plugins directly in **Blood** (`0.0.23`) against the bundled `mud` Blood library (`lib/mud/`). MUD handles C ABI exports, parameter smoothing, linear-phase oversampling, fault clamping, offline audio verification, plots, WGSL GPU shaders, and JUCE VST3/AU/Standalone packaging.
+MUD lets you write native DAW plugins directly in **Blood** (`0.0.30`) against the bundled `mud` Blood library (`lib/mud/`). MUD handles C ABI exports, parameter smoothing, linear-phase oversampling, fault clamping, offline audio verification, plots, WGSL GPU shaders, and JUCE VST3/AU/Standalone packaging.
 
 ## Quick Workflow
 
