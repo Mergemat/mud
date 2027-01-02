@@ -126,15 +126,15 @@ pub fn Frame.send_cc(mut f: Frame, channel: u64, cc: u64, value: f64) {
     }
 }
 
-/// Complete real-time engine wrapping a user `Plugin` with smoothing, oversampling,
-/// fault clamping, MIDI in/out, and observations.
-pub struct Runner<P> {
-    pub plugin: P
-    pub base_rate: f64 = 48000.0
-    pub oversample: u64 = 1u64
-    pub param_count: u64 = 0u64
-    pub obs_count: u64 = 0u64
-    pub midi_out_enabled: bool = false
+/// Heap-backed state for `Runner<P>`, stored in a 1-element `Vec` so `Runner<P>` is a
+/// 24-byte handle and `std.hot.box_take` / `box_put` never copies full DSP state per callback.
+struct RunnerInner<P> {
+    plugin: P
+    base_rate: f64 = 48000.0
+    oversample: u64 = 1u64
+    param_count: u64 = 0u64
+    obs_count: u64 = 0u64
+    midi_out_enabled: bool = false
     base_latency: i32 = 0i32
     cur_latency: i32 = 0i32
     param_defaults: [f64; 128] = [0.0; 128]
@@ -150,6 +150,12 @@ pub struct Runner<P> {
     // Outgoing MIDI ring for last process() block: pairs (frame, packed_msg)
     midi_out_count: u64 = 0u64
     midi_out_buf: Vec<u64> = []
+}
+
+/// Complete real-time engine wrapping a user `Plugin` with smoothing, oversampling,
+/// fault clamping, MIDI in/out, and observations.
+pub struct Runner<P> {
+    inner: Vec<RunnerInner<P>>
 }
 
 fn calc_latency(spec: PluginSpec, rate: f64) -> i32 {
@@ -177,9 +183,11 @@ pub fn Runner.create<P: Plugin + std.Storable>(rate: f64) -> Runner<P> {
     let midi_cap = if spec.midi_out { MAX_MIDI_OUT * 2u64 } else { 0u64 }
     let midi_buf: Vec<u64> = Vec.with_capacity(midi_cap)
     for _ in 0..midi_cap { midi_buf.push(0u64) }
-    let r = Runner<P> {
+    let init_rate = if rate > 0.0 { rate } else { 48000.0 }
+    let inner: Vec<RunnerInner<P>> = Vec.with_capacity(1u64)
+    inner.push(RunnerInner<P> {
         plugin: Plugin.new<P>(),
-        base_rate: if rate > 0.0 { rate } else { 48000.0 },
+        base_rate: init_rate,
         oversample: os,
         param_count: np,
         obs_count: no,
@@ -189,118 +197,135 @@ pub fn Runner.create<P: Plugin + std.Storable>(rate: f64) -> Runner<P> {
         os_tl: Oversampler.new(os),
         os_tr: Oversampler.new(os),
         midi_out_buf: move midi_buf,
-    }
+    })
+    let r = Runner<P> { inner: move inner }
     for i in 0..np {
         let def = spec.params[i].default_val.to_f64()
         let sm = spec.params[i].smooth_ms.to_f64()
-        r.param_defaults[i] = def
-        r.param_cur[i] = def
-        r.param_smooth_ms[i] = sm
-        r.param_coeff[i] = one_pole_coeff(sm, r.base_rate)
+        r.inner[0].param_defaults[i] = def
+        r.inner[0].param_cur[i] = def
+        r.inner[0].param_smooth_ms[i] = sm
+        r.inner[0].param_coeff[i] = one_pole_coeff(sm, init_rate)
     }
-    r.ctx.param_count = np
-    r.ctx.obs_count = no
-    r.ctx.rate = r.base_rate * os.to_f64()
-    r.base_latency = calc_latency(spec, r.base_rate)
-    r.cur_latency = r.base_latency
-    r.plugin.prepare(r.base_rate * os.to_f64())
-    r.reset(r.base_rate)
+    r.inner[0].ctx.param_count = np
+    r.inner[0].ctx.obs_count = no
+    r.inner[0].ctx.rate = init_rate * os.to_f64()
+    r.inner[0].base_latency = calc_latency(spec, init_rate)
+    r.inner[0].cur_latency = r.inner[0].base_latency
+    r.inner[0].plugin.prepare(init_rate * os.to_f64())
+    r.inner[0].reset(init_rate)
     r
 }
 
-pub fn Runner.reset<P: Plugin + std.Storable>(mut r: Runner<P>, rate: f64) {
-    let sr = if rate > 0.0 { rate } else { r.base_rate }
-    let rate_changed = sr != r.base_rate
-    r.base_rate = sr
-    let proc_rate = sr * r.oversample.to_f64()
-    r.ctx.rate = proc_rate
-    for i in 0..r.param_count {
-        r.param_cur[i] = r.param_defaults[i]
-        r.param_coeff[i] = one_pole_coeff(r.param_smooth_ms[i], sr)
-        r.ctx.param_vals[i] = r.param_defaults[i]
+fn RunnerInner.reset<P: Plugin + std.Storable>(mut st: RunnerInner<P>, rate: f64) {
+    let sr = if rate > 0.0 { rate } else { st.base_rate }
+    let rate_changed = sr != st.base_rate
+    st.base_rate = sr
+    let proc_rate = sr * st.oversample.to_f64()
+    st.ctx.rate = proc_rate
+    for i in 0..st.param_count {
+        st.param_cur[i] = st.param_defaults[i]
+        st.param_coeff[i] = one_pole_coeff(st.param_smooth_ms[i], sr)
+        st.ctx.param_vals[i] = st.param_defaults[i]
     }
-    r.param_init = false
+    st.param_init = false
     for i in 0..128u64 {
-        r.ctx.notes[i] = 0.0
-        r.ctx.ccs[i] = 0.0
+        st.ctx.notes[i] = 0.0
+        st.ctx.ccs[i] = 0.0
     }
-    r.ctx.pitch_bend_val = 0.0
-    r.ctx.aftertouch_val = 0.0
-    for i in 0..r.obs_count { r.ctx.obs_vals[i] = 0.0 }
-    r.ctx.bpm = 120.0
-    r.ctx.has_tempo = false
-    r.ctx.ppq = 0.0
-    r.ctx.latency_override = -1i32
-    r.base_latency = calc_latency(Plugin.spec<P>(), sr)
-    r.cur_latency = r.base_latency
-    r.midi_out_count = 0u64
-    r.os_l.reset()
-    r.os_r.reset()
-    r.os_tl.reset()
-    r.os_tr.reset()
+    st.ctx.pitch_bend_val = 0.0
+    st.ctx.aftertouch_val = 0.0
+    for i in 0..st.obs_count { st.ctx.obs_vals[i] = 0.0 }
+    st.ctx.bpm = 120.0
+    st.ctx.has_tempo = false
+    st.ctx.ppq = 0.0
+    st.ctx.latency_override = -1i32
+    st.base_latency = calc_latency(Plugin.spec<P>(), sr)
+    st.cur_latency = st.base_latency
+    st.midi_out_count = 0u64
+    st.os_l.reset()
+    st.os_r.reset()
+    st.os_tl.reset()
+    st.os_tr.reset()
     if rate_changed {
-        r.plugin.prepare(proc_rate)
+        st.plugin.prepare(proc_rate)
     }
-    r.plugin.reset()
+    st.plugin.reset()
+}
+
+pub fn Runner.reset<P: Plugin + std.Storable>(mut r: Runner<P>, rate: f64) {
+    r.inner[0].reset(rate)
 }
 
 pub fn Runner.set_offline<P: Plugin>(mut r: Runner<P>, offline: bool) {
-    r.ctx.offline = offline
+    r.inner[0].ctx.offline = offline
 }
 
 pub fn Runner.set_tempo<P: Plugin>(mut r: Runner<P>, bpm: f64, valid: bool, ppq: f64) {
-    r.ctx.bpm = if valid && std.f64.is_finite(bpm) && bpm > 0.0 { bpm } else { 120.0 }
-    r.ctx.has_tempo = valid
-    r.ctx.ppq = if std.f64.is_finite(ppq) { ppq } else { 0.0 }
+    r.inner[0].ctx.bpm = if valid && std.f64.is_finite(bpm) && bpm > 0.0 { bpm } else { 120.0 }
+    r.inner[0].ctx.has_tempo = valid
+    r.inner[0].ctx.ppq = if std.f64.is_finite(ppq) { ppq } else { 0.0 }
 }
 
-pub fn Runner.set_midi<P: Plugin>(mut r: Runner<P>, index: i32, value: f32) {
+fn RunnerInner.set_midi<P: Plugin>(mut st: RunnerInner<P>, index: i32, value: f32) {
     let v = value.to_f64()
     if !std.f64.is_finite(v) { return }
     if index >= 0i32 && index < 128i32 {
-        r.ctx.notes[index.to_u64()] = clamp(v, 0.0, 1.0)
+        st.ctx.notes[index.to_u64()] = clamp(v, 0.0, 1.0)
     } else if index >= 128i32 && index < 256i32 {
         let cc = (index - 128i32).to_u64()
-        r.ctx.ccs[cc] = clamp(v, 0.0, 1.0)
+        st.ctx.ccs[cc] = clamp(v, 0.0, 1.0)
         // CC 120 (all sound off) / CC 123 (all notes off)
         if (cc == 120u64 || cc == 123u64) && v >= 0.0 {
-            for k in 0..128u64 { r.ctx.notes[k] = 0.0 }
+            for k in 0..128u64 { st.ctx.notes[k] = 0.0 }
         }
     } else if index == 256i32 {
-        r.ctx.pitch_bend_val = clamp(v, -1.0, 1.0)
+        st.ctx.pitch_bend_val = clamp(v, -1.0, 1.0)
     } else if index == 257i32 {
-        r.ctx.aftertouch_val = clamp(v, 0.0, 1.0)
+        st.ctx.aftertouch_val = clamp(v, 0.0, 1.0)
     }
 }
 
+pub fn Runner.set_midi<P: Plugin>(mut r: Runner<P>, index: i32, value: f32) {
+    r.inner[0].set_midi(index, value)
+}
+
 pub fn Runner.note_level<P: Plugin>(r: Runner<P>, key: i32) -> f32 {
-    if key >= 0i32 && key < 128i32 { r.ctx.notes[key.to_u64()].to_f32() } else { 0.0f32 }
+    if key >= 0i32 && key < 128i32 { r.inner[0].ctx.notes[key.to_u64()].to_f32() } else { 0.0f32 }
+}
+
+fn RunnerInner.observations<P: Plugin>(st: RunnerInner<P>, mut out: [f32]) -> i32 {
+    let n = if st.obs_count < out.len() { st.obs_count } else { out.len() }
+    for i in 0..n { out[i] = st.ctx.obs_vals[i].to_f32() }
+    n.to_i32()
 }
 
 pub fn Runner.observations<P: Plugin>(r: Runner<P>, mut out: [f32]) -> i32 {
-    let n = if r.obs_count < out.len() { r.obs_count } else { out.len() }
-    for i in 0..n { out[i] = r.ctx.obs_vals[i].to_f32() }
+    r.inner[0].observations(mut out)
+}
+
+fn RunnerInner.midi_out<P: Plugin>(st: RunnerInner<P>, mut out: [u64]) -> i32 {
+    let pairs = st.midi_out_count
+    let max_pairs = out.len() / 2u64
+    let n = if pairs < max_pairs { pairs } else { max_pairs }
+    for i in 0..(n * 2u64) { out[i] = st.midi_out_buf[i] }
     n.to_i32()
 }
 
 pub fn Runner.midi_out<P: Plugin>(r: Runner<P>, mut out: [u64]) -> i32 {
-    let pairs = r.midi_out_count
-    let max_pairs = out.len() / 2u64
-    let n = if pairs < max_pairs { pairs } else { max_pairs }
-    for i in 0..(n * 2u64) { out[i] = r.midi_out_buf[i] }
-    n.to_i32()
+    r.inner[0].midi_out(mut out)
 }
 
 pub fn Runner.reset_midi_out<P: Plugin>(mut r: Runner<P>) {
-    r.midi_out_count = 0u64
+    r.inner[0].midi_out_count = 0u64
 }
 
 pub fn Runner.current_latency<P: Plugin>(r: Runner<P>) -> i32 {
-    r.cur_latency
+    r.inner[0].cur_latency
 }
 
-fn Runner.eval_sample<P: Plugin + std.Storable>(
-    mut r: Runner<P>,
+fn RunnerInner.eval_sample<P: Plugin + std.Storable>(
+    mut st: RunnerInner<P>,
     l: f64,
     r_in: f64,
     sl: f64,
@@ -309,46 +334,191 @@ fn Runner.eval_sample<P: Plugin + std.Storable>(
     first_sub: bool,
     mut faults: u64,
 ) -> (f64, f64, f64, f64) {
-    r.ctx.left = l
-    r.ctx.right = r_in
-    r.ctx.side_left = sl
-    r.ctx.side_right = sr
-    r.ctx.frame_index = frame_idx
-    r.ctx.first_subsample = first_sub
-    r.ctx.tap_l = 0.0
-    r.ctx.tap_r = 0.0
-    r.ctx.midi_out_n = 0u64
-    r.ctx.midi_faults = 0u64
+    st.ctx.left = l
+    st.ctx.right = r_in
+    st.ctx.side_left = sl
+    st.ctx.side_right = sr
+    st.ctx.frame_index = frame_idx
+    st.ctx.first_subsample = first_sub
+    st.ctx.tap_l = 0.0
+    st.ctx.tap_r = 0.0
+    st.ctx.midi_out_n = 0u64
+    st.ctx.midi_faults = 0u64
 
-    r.plugin.process(mut r.ctx)
+    st.plugin.process(mut st.ctx)
 
-    if r.ctx.latency_override >= 0i32 {
-        r.cur_latency = r.ctx.latency_override + oversample_latency(r.oversample).to_i32()
+    if st.ctx.latency_override >= 0i32 {
+        st.cur_latency = st.ctx.latency_override + oversample_latency(st.oversample).to_i32()
     }
 
-    faults += r.ctx.midi_faults
-    if r.midi_out_enabled && r.ctx.midi_out_n > 0u64 {
-        for m in 0..r.ctx.midi_out_n {
-            if r.midi_out_count < MAX_MIDI_OUT {
-                let off = r.midi_out_count * 2u64
-                r.midi_out_buf[off] = frame_idx
-                r.midi_out_buf[off + 1u64] = r.ctx.midi_out_msgs[m]
-                r.midi_out_count += 1u64
+    faults += st.ctx.midi_faults
+    if st.midi_out_enabled && st.ctx.midi_out_n > 0u64 {
+        for m in 0..st.ctx.midi_out_n {
+            if st.midi_out_count < MAX_MIDI_OUT {
+                let off = st.midi_out_count * 2u64
+                st.midi_out_buf[off] = frame_idx
+                st.midi_out_buf[off + 1u64] = st.ctx.midi_out_msgs[m]
+                st.midi_out_count += 1u64
             } else {
                 faults += 1u64
             }
         }
     }
 
-    let ol = r.ctx.left
-    let or = r.ctx.right
+    let ol = st.ctx.left
+    let or = st.ctx.right
     if !std.f64.is_finite(ol) { ol = 0.0; faults += 1u64 }
     if !std.f64.is_finite(or) { or = 0.0; faults += 1u64 }
-    let tl = r.ctx.tap_l
-    let tr = r.ctx.tap_r
+    let tl = st.ctx.tap_l
+    let tr = st.ctx.tap_r
     if !std.f64.is_finite(tl) { tl = 0.0 }
     if !std.f64.is_finite(tr) { tr = 0.0 }
     (ol, or, tl, tr)
+}
+
+fn RunnerInner.process<P: Plugin + std.Storable>(
+    mut st: RunnerInner<P>,
+    mut left: [f32],
+    mut right: [f32],
+    params: [f32],
+    mut tap_l: [f32],
+    mut tap_r: [f32],
+    tap_index: i32,
+    side_l: [f32],
+    side_r: [f32],
+) -> u64 {
+    let n = left.len()
+    let np = st.param_count
+    let has_right = right.len() >= n
+    let have_tap = tap_index >= 0i32 && tap_l.len() >= n && tap_r.len() >= n
+    let have_side = side_l.len() >= n && side_r.len() >= n
+    let ramped = np > 0u64 && params.len() >= np * n && n > 1u64
+    st.ctx.tap_target = if have_tap { tap_index } else { -1i32 }
+    st.midi_out_count = 0u64
+
+    if !st.param_init && np > 0u64 && params.len() >= np {
+        for pi in 0..np {
+            let v = params[pi].to_f64()
+            let clean = if std.f64.is_finite(v) { v } else { st.param_defaults[pi] }
+            st.param_cur[pi] = clean
+            st.ctx.param_vals[pi] = clean
+        }
+        st.param_init = true
+    }
+
+    let faults: u64 = 0u64
+    if n == 0u64 { return faults }
+
+    let os = st.oversample
+    let has_params = np > 0u64 && params.len() >= np
+
+    // Hoist settled / unsmoothed constant parameters out of the per-sample loop.
+    let need_smooth = false
+    if has_params {
+        if ramped {
+            need_smooth = true
+        } else {
+            for pi in 0..np {
+                let tgt_raw = params[pi].to_f64()
+                let tgt = if std.f64.is_finite(tgt_raw) { tgt_raw } else { st.param_defaults[pi] }
+                let c = st.param_coeff[pi]
+                if c >= 1.0 || st.param_cur[pi] == tgt {
+                    st.param_cur[pi] = tgt
+                    st.ctx.param_vals[pi] = tgt
+                } else {
+                    need_smooth = true
+                }
+            }
+        }
+    }
+
+    if !need_smooth {
+        if os <= 1u64 {
+            for i in 0..n {
+                let il = left[i].to_f64()
+                let ir = if has_right { right[i].to_f64() } else { il }
+                let sl = if have_side { side_l[i].to_f64() } else { 0.0 }
+                let sr = if have_side { side_r[i].to_f64() } else { 0.0 }
+                let y = st.eval_sample(il, ir, sl, sr, i, true, mut faults)
+                left[i] = y.0.to_f32()
+                if has_right { right[i] = y.1.to_f32() }
+                if have_tap { tap_l[i] = y.2.to_f32(); tap_r[i] = y.3.to_f32() }
+            }
+        } else {
+            for i in 0..n {
+                let il = left[i].to_f64()
+                let ir = if has_right { right[i].to_f64() } else { il }
+                let sl = if have_side { side_l[i].to_f64() } else { 0.0 }
+                let sr = if have_side { side_r[i].to_f64() } else { 0.0 }
+                st.os_l.upsample(il)
+                st.os_r.upsample(ir)
+                for k in 0..os {
+                    let y = st.eval_sample(st.os_l.get(k), st.os_r.get(k), sl, sr, i, k == 0u64, mut faults)
+                    st.os_l.set(k, y.0)
+                    st.os_r.set(k, y.1)
+                    if have_tap {
+                        st.os_tl.set(k, y.2)
+                        st.os_tr.set(k, y.3)
+                    }
+                }
+                left[i] = st.os_l.downsample().to_f32()
+                if has_right { right[i] = st.os_r.downsample().to_f32() }
+                if have_tap {
+                    tap_l[i] = st.os_tl.downsample().to_f32()
+                    tap_r[i] = st.os_tr.downsample().to_f32()
+                }
+            }
+        }
+        return faults
+    }
+
+    for i in 0..n {
+        let p_base = if ramped { i * np } else { 0u64 }
+        if p_base + np <= params.len() {
+            for pi in 0..np {
+                let tgt_raw = params[p_base + pi].to_f64()
+                let tgt = if std.f64.is_finite(tgt_raw) { tgt_raw } else { st.param_defaults[pi] }
+                let c = st.param_coeff[pi]
+                let cur = st.param_cur[pi]
+                let next = if c >= 1.0 { tgt } else {
+                    let v = cur + c * (tgt - cur)
+                    if std.f64.abs(tgt - v) < 1.0e-14 * std.f64.max(1.0, std.f64.abs(tgt)) { tgt } else { v }
+                }
+                st.param_cur[pi] = next
+                st.ctx.param_vals[pi] = next
+            }
+        }
+        let il = left[i].to_f64()
+        let ir = if has_right { right[i].to_f64() } else { il }
+        let sl = if have_side { side_l[i].to_f64() } else { 0.0 }
+        let sr = if have_side { side_r[i].to_f64() } else { 0.0 }
+
+        if os <= 1u64 {
+            let y = st.eval_sample(il, ir, sl, sr, i, true, mut faults)
+            left[i] = y.0.to_f32()
+            if has_right { right[i] = y.1.to_f32() }
+            if have_tap { tap_l[i] = y.2.to_f32(); tap_r[i] = y.3.to_f32() }
+        } else {
+            st.os_l.upsample(il)
+            st.os_r.upsample(ir)
+            for k in 0..os {
+                let y = st.eval_sample(st.os_l.get(k), st.os_r.get(k), sl, sr, i, k == 0u64, mut faults)
+                st.os_l.set(k, y.0)
+                st.os_r.set(k, y.1)
+                if have_tap {
+                    st.os_tl.set(k, y.2)
+                    st.os_tr.set(k, y.3)
+                }
+            }
+            left[i] = st.os_l.downsample().to_f32()
+            if has_right { right[i] = st.os_r.downsample().to_f32() }
+            if have_tap {
+                tap_l[i] = st.os_tl.downsample().to_f32()
+                tap_r[i] = st.os_tr.downsample().to_f32()
+            }
+        }
+    }
+    faults
 }
 
 pub fn Runner.process<P: Plugin + std.Storable>(
@@ -362,77 +532,7 @@ pub fn Runner.process<P: Plugin + std.Storable>(
     side_l: [f32],
     side_r: [f32],
 ) -> u64 {
-    let n = left.len()
-    let np = r.param_count
-    let has_right = right.len() >= n
-    let have_tap = tap_index >= 0i32 && tap_l.len() >= n && tap_r.len() >= n
-    let have_side = side_l.len() >= n && side_r.len() >= n
-    let ramped = np > 0u64 && params.len() >= np * n && n > 1u64
-    r.ctx.tap_target = if have_tap { tap_index } else { -1i32 }
-    r.midi_out_count = 0u64
-
-    if !r.param_init && np > 0u64 && params.len() >= np {
-        for pi in 0..np {
-            let v = params[pi].to_f64()
-            let clean = if std.f64.is_finite(v) { v } else { r.param_defaults[pi] }
-            r.param_cur[pi] = clean
-            r.ctx.param_vals[pi] = clean
-        }
-        r.param_init = true
-    }
-
-    let faults: u64 = 0u64
-    let os = r.oversample
-
-    for i in 0..n {
-        if np > 0u64 {
-            let p_base = if ramped { i * np } else { 0u64 }
-            if p_base + np <= params.len() {
-                for pi in 0..np {
-                    let tgt_raw = params[p_base + pi].to_f64()
-                    let tgt = if std.f64.is_finite(tgt_raw) { tgt_raw } else { r.param_defaults[pi] }
-                    let c = r.param_coeff[pi]
-                    let cur = r.param_cur[pi]
-                    let next = if c >= 1.0 { tgt } else {
-                        let v = cur + c * (tgt - cur)
-                        if std.f64.abs(tgt - v) < 1.0e-14 * std.f64.max(1.0, std.f64.abs(tgt)) { tgt } else { v }
-                    }
-                    r.param_cur[pi] = next
-                    r.ctx.param_vals[pi] = next
-                }
-            }
-        }
-        let il = left[i].to_f64()
-        let ir = if has_right { right[i].to_f64() } else { il }
-        let sl = if have_side { side_l[i].to_f64() } else { 0.0 }
-        let sr = if have_side { side_r[i].to_f64() } else { 0.0 }
-
-        if os <= 1u64 {
-            let y = r.eval_sample(il, ir, sl, sr, i, true, mut faults)
-            left[i] = y.0.to_f32()
-            if has_right { right[i] = y.1.to_f32() }
-            if have_tap { tap_l[i] = y.2.to_f32(); tap_r[i] = y.3.to_f32() }
-        } else {
-            r.os_l.upsample(il)
-            r.os_r.upsample(ir)
-            for k in 0..os {
-                let y = r.eval_sample(r.os_l.get(k), r.os_r.get(k), sl, sr, i, k == 0u64, mut faults)
-                r.os_l.set(k, y.0)
-                r.os_r.set(k, y.1)
-                if have_tap {
-                    r.os_tl.set(k, y.2)
-                    r.os_tr.set(k, y.3)
-                }
-            }
-            left[i] = r.os_l.downsample().to_f32()
-            if has_right { right[i] = r.os_r.downsample().to_f32() }
-            if have_tap {
-                tap_l[i] = r.os_tl.downsample().to_f32()
-                tap_r[i] = r.os_tr.downsample().to_f32()
-            }
-        }
-    }
-    faults
+    r.inner[0].process(mut left, mut right, params, mut tap_l, mut tap_r, tap_index, side_l, side_r)
 }
 
 // --- Generic C ABI Entry Point Helpers (called by generated __mud_abi.blood) ---

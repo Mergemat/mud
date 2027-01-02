@@ -251,31 +251,72 @@ pub fn encode_wav_f32(a: Audio) -> Vec<u8> {
 
 pub fn encode_wav_pcm16(a: Audio) -> Vec<u8> {
     let frames = a.left.len()
-    let data_bytes = (frames * 4).to_u32()
+    let data_bytes = (frames * 4u64).to_u32()
     let riff_size = 36u32.saturating_add(data_bytes)
-    let out = std.bytes.Bytes.with_capacity(44 + frames * 4)
-    out.push_str("RIFF")
-    out.push_u32_le(riff_size)
-    out.push_str("WAVE")
-    out.push_str("fmt ")
-    out.push_u32_le(16u32)
-    out.push_u16_le(1u16) // PCM
-    out.push_u16_le(2u16)
-    out.push_u32_le(a.rate)
-    out.push_u32_le(a.rate * 4u32)
-    out.push_u16_le(4u16)
-    out.push_u16_le(16u16)
-    out.push_str("data")
-    out.push_u32_le(data_bytes)
-    for i in 0..frames {
-        let sl = std.f32.clamp(a.left[i], -1.0f32, 1.0f32)
-        let sr = std.f32.clamp(a.right[i], -1.0f32, 1.0f32)
-        let il = std.f64.round(sl.to_f64() * 32767.0).to_i16()
-        let ir = std.f64.round(sr.to_f64() * 32767.0).to_i16()
-        out.push_u16_le(il.to_u16())
-        out.push_u16_le(ir.to_u16())
+    let out: Vec<u8> = std.Vec.zeroed_u8(44u64 + frames * 4u64)
+    out.copy_from_str(0u64, "RIFF", 0u64, 4u64)
+    out.put_u32_le(4u64, riff_size)
+    out.copy_from_str(8u64, "WAVEfmt ", 0u64, 8u64)
+    out.put_u32_le(16u64, 16u32)
+    out.put_u16_le(20u64, 1u16) // PCM
+    out.put_u16_le(22u64, 2u16) // stereo
+    out.put_u32_le(24u64, a.rate)
+    out.put_u32_le(28u64, a.rate * 4u32)
+    out.put_u16_le(32u64, 4u16)
+    out.put_u16_le(34u64, 16u16)
+    out.copy_from_str(36u64, "data", 0u64, 4u64)
+    out.put_u32_le(40u64, data_bytes)
+    if frames == 0u64 { return out }
+
+    let left = a.left.view_of()[0..frames]
+    let right = a.right.view_of()[0..frames]
+    encode_pcm16_samples(left, right, frames, mut out)
+    out
+}
+
+fn encode_pcm16_samples(left: [f32], right: [f32], frames: u64, mut dst: [u8]) {
+    let scale = std.simd.f32x4.splat(32767.0f32)
+    let zero = std.simd.f32x4.splat(0.0f32)
+    let half = std.simd.f32x4.splat(0.5f32)
+    let neg_half = std.simd.f32x4.splat(-0.5f32)
+
+    let vec_end = frames - (frames % 4u64)
+    let i = 0u64
+    while i < vec_end {
+        let vl = std.simd.f32x4.load_slice(left, i)
+        let vr = std.simd.f32x4.load_slice(right, i)
+        // Map NaN lanes to 0 before clamping so behavior matches scalar across ARM64/x86.
+        let fl = std.simd.f32x4.clamp(std.simd.f32x4.select(vl == vl, vl, zero), -1.0f32, 1.0f32)
+        let fr = std.simd.f32x4.clamp(std.simd.f32x4.select(vr == vr, vr, zero), -1.0f32, 1.0f32)
+        let sl = std.simd.f32x4.mul(fl, scale)
+        let sr = std.simd.f32x4.mul(fr, scale)
+        let ql = std.simd.f32x4.to_i32(std.simd.f32x4.add(sl, std.simd.f32x4.select(sl >= zero, half, neg_half)))
+        let qr = std.simd.f32x4.to_i32(std.simd.f32x4.add(sr, std.simd.f32x4.select(sr >= zero, half, neg_half)))
+        let packed = std.simd.i16x8.from_array([
+            std.simd.i32x4.lane(ql, 0u64).to_i16(),
+            std.simd.i32x4.lane(qr, 0u64).to_i16(),
+            std.simd.i32x4.lane(ql, 1u64).to_i16(),
+            std.simd.i32x4.lane(qr, 1u64).to_i16(),
+            std.simd.i32x4.lane(ql, 2u64).to_i16(),
+            std.simd.i32x4.lane(qr, 2u64).to_i16(),
+            std.simd.i32x4.lane(ql, 3u64).to_i16(),
+            std.simd.i32x4.lane(qr, 3u64).to_i16(),
+        ])
+        std.simd.i16x8.store(packed, mut dst, 44u64 + i * 4u64)
+        i += 4u64
     }
-    std.bytes.Bytes.into_vec(move out)
+    while i < frames {
+        let sl = std.f32.clamp(left[i], -1.0f32, 1.0f32)
+        let sr = std.f32.clamp(right[i], -1.0f32, 1.0f32)
+        let il = std.f64.round(sl.to_f64() * 32767.0).to_i16().to_u16()
+        let ir = std.f64.round(sr.to_f64() * 32767.0).to_i16().to_u16()
+        let off = 44u64 + i * 4u64
+        dst[off] = (il & 0xffu16).to_u8()
+        dst[off + 1u64] = (il >> 8).to_u8()
+        dst[off + 2u64] = (ir & 0xffu16).to_u8()
+        dst[off + 3u64] = (ir >> 8).to_u8()
+        i += 1u64
+    }
 }
 
 fn read_u16_le(d: [u8], off: u64) -> u16 {
@@ -286,9 +327,223 @@ fn read_u32_le(d: [u8], off: u64) -> u32 {
     d[off].to_u32() | (d[off + 1].to_u32() << 8) | (d[off + 2].to_u32() << 16) | (d[off + 3].to_u32() << 24)
 }
 
+fn read_i24_le(d: [u8], off: u64) -> i32 {
+    let raw = d[off].to_u32() | (d[off + 1u64].to_u32() << 8) | (d[off + 2u64].to_u32() << 16)
+    (raw << 8).to_i32() >> 8
+}
+
 fn eq_tag(d: [u8], off: u64, tag: [u8]) -> bool {
     if off + 4 > d.len() { return false }
     d[off] == tag[0] && d[off + 1] == tag[1] && d[off + 2] == tag[2] && d[off + 3] == tag[3]
+}
+
+fn decode_wav_f32(data: [u8], channels: u64, frames: u64, mut l_dst: [f32], mut r_dst: [f32]) {
+    if channels == 2u64 {
+        let vec_end = frames - (frames % 4u64)
+        let i = 0u64
+        while i < vec_end {
+            let off = i * 8u64
+            let v0 = std.simd.f32x4.load(data, off)
+            let v1 = std.simd.f32x4.load(data, off + 16u64)
+            let vl = std.simd.f32x4.from_array([
+                std.simd.f32x4.lane(v0, 0u64),
+                std.simd.f32x4.lane(v0, 2u64),
+                std.simd.f32x4.lane(v1, 0u64),
+                std.simd.f32x4.lane(v1, 2u64),
+            ])
+            let vr = std.simd.f32x4.from_array([
+                std.simd.f32x4.lane(v0, 1u64),
+                std.simd.f32x4.lane(v0, 3u64),
+                std.simd.f32x4.lane(v1, 1u64),
+                std.simd.f32x4.lane(v1, 3u64),
+            ])
+            std.simd.f32x4.store_slice(vl, mut l_dst, i)
+            std.simd.f32x4.store_slice(vr, mut r_dst, i)
+            i += 4u64
+        }
+        while i < frames {
+            let off = i * 8u64
+            l_dst[i] = std.f32.from_bits(read_u32_le(data, off))
+            r_dst[i] = std.f32.from_bits(read_u32_le(data, off + 4u64))
+            i += 1u64
+        }
+    } else if channels == 1u64 {
+        let vec_end = frames - (frames % 4u64)
+        let i = 0u64
+        while i < vec_end {
+            let v = std.simd.f32x4.load(data, i * 4u64)
+            std.simd.f32x4.store_slice(v, mut l_dst, i)
+            std.simd.f32x4.store_slice(v, mut r_dst, i)
+            i += 4u64
+        }
+        while i < frames {
+            let s = std.f32.from_bits(read_u32_le(data, i * 4u64))
+            l_dst[i] = s
+            r_dst[i] = s
+            i += 1u64
+        }
+    } else {
+        let frame_bytes = channels * 4u64
+        for i in 0..frames {
+            let off = i * frame_bytes
+            l_dst[i] = std.f32.from_bits(read_u32_le(data, off))
+            r_dst[i] = std.f32.from_bits(read_u32_le(data, off + 4u64))
+        }
+    }
+}
+
+fn decode_wav_pcm16(data: [u8], channels: u64, frames: u64, mut l_dst: [f32], mut r_dst: [f32]) {
+    let scale = 1.0f32 / 32768.0f32
+    let vscale = std.simd.f32x8.splat(scale)
+    if channels == 2u64 {
+        let vec_end = frames - (frames % 4u64)
+        let i = 0u64
+        while i < vec_end {
+            let raw = std.simd.i16x8.load(data, i * 4u64)
+            let f = std.simd.f32x8.mul(std.simd.i32x8.to_f32(std.simd.i32x8.widen_i16(raw)), vscale)
+            let vl = std.simd.f32x4.from_array([
+                std.simd.f32x8.lane(f, 0u64),
+                std.simd.f32x8.lane(f, 2u64),
+                std.simd.f32x8.lane(f, 4u64),
+                std.simd.f32x8.lane(f, 6u64),
+            ])
+            let vr = std.simd.f32x4.from_array([
+                std.simd.f32x8.lane(f, 1u64),
+                std.simd.f32x8.lane(f, 3u64),
+                std.simd.f32x8.lane(f, 5u64),
+                std.simd.f32x8.lane(f, 7u64),
+            ])
+            std.simd.f32x4.store_slice(vl, mut l_dst, i)
+            std.simd.f32x4.store_slice(vr, mut r_dst, i)
+            i += 4u64
+        }
+        while i < frames {
+            let off = i * 4u64
+            l_dst[i] = read_u16_le(data, off).to_i16().to_f32() * scale
+            r_dst[i] = read_u16_le(data, off + 2u64).to_i16().to_f32() * scale
+            i += 1u64
+        }
+    } else if channels == 1u64 {
+        let vec_end = frames - (frames % 8u64)
+        let i = 0u64
+        while i < vec_end {
+            let raw = std.simd.i16x8.load(data, i * 2u64)
+            let f = std.simd.f32x8.mul(std.simd.i32x8.to_f32(std.simd.i32x8.widen_i16(raw)), vscale)
+            std.simd.f32x8.store_slice(f, mut l_dst, i)
+            std.simd.f32x8.store_slice(f, mut r_dst, i)
+            i += 8u64
+        }
+        while i < frames {
+            let s = read_u16_le(data, i * 2u64).to_i16().to_f32() * scale
+            l_dst[i] = s
+            r_dst[i] = s
+            i += 1u64
+        }
+    } else {
+        let frame_bytes = channels * 2u64
+        for i in 0..frames {
+            let off = i * frame_bytes
+            l_dst[i] = read_u16_le(data, off).to_i16().to_f32() * scale
+            r_dst[i] = read_u16_le(data, off + 2u64).to_i16().to_f32() * scale
+        }
+    }
+}
+
+fn decode_wav_pcm24(data: [u8], channels: u64, frames: u64, mut l_dst: [f32], mut r_dst: [f32]) {
+    let scale = 1.0f32 / 8388608.0f32
+    let vscale = std.simd.f32x4.splat(scale)
+    if channels == 2u64 {
+        let vec_end = frames - (frames % 4u64)
+        let i = 0u64
+        while i < vec_end {
+            let off = i * 6u64
+            let vl_i = std.simd.i32x4.from_array([
+                read_i24_le(data, off),
+                read_i24_le(data, off + 6u64),
+                read_i24_le(data, off + 12u64),
+                read_i24_le(data, off + 18u64),
+            ])
+            let vr_i = std.simd.i32x4.from_array([
+                read_i24_le(data, off + 3u64),
+                read_i24_le(data, off + 9u64),
+                read_i24_le(data, off + 15u64),
+                read_i24_le(data, off + 21u64),
+            ])
+            std.simd.f32x4.store_slice(std.simd.f32x4.mul(std.simd.i32x4.to_f32(vl_i), vscale), mut l_dst, i)
+            std.simd.f32x4.store_slice(std.simd.f32x4.mul(std.simd.i32x4.to_f32(vr_i), vscale), mut r_dst, i)
+            i += 4u64
+        }
+        while i < frames {
+            let off = i * 6u64
+            l_dst[i] = read_i24_le(data, off).to_f32() * scale
+            r_dst[i] = read_i24_le(data, off + 3u64).to_f32() * scale
+            i += 1u64
+        }
+    } else if channels == 1u64 {
+        let vec_end = frames - (frames % 4u64)
+        let i = 0u64
+        while i < vec_end {
+            let off = i * 3u64
+            let vi = std.simd.i32x4.from_array([
+                read_i24_le(data, off),
+                read_i24_le(data, off + 3u64),
+                read_i24_le(data, off + 6u64),
+                read_i24_le(data, off + 9u64),
+            ])
+            let vf = std.simd.f32x4.mul(std.simd.i32x4.to_f32(vi), vscale)
+            std.simd.f32x4.store_slice(vf, mut l_dst, i)
+            std.simd.f32x4.store_slice(vf, mut r_dst, i)
+            i += 4u64
+        }
+        while i < frames {
+            let s = read_i24_le(data, i * 3u64).to_f32() * scale
+            l_dst[i] = s
+            r_dst[i] = s
+            i += 1u64
+        }
+    } else {
+        let frame_bytes = channels * 3u64
+        for i in 0..frames {
+            let off = i * frame_bytes
+            l_dst[i] = read_i24_le(data, off).to_f32() * scale
+            r_dst[i] = read_i24_le(data, off + 3u64).to_f32() * scale
+        }
+    }
+}
+
+fn decode_wav_pcm32(data: [u8], channels: u64, frames: u64, mut l_dst: [f32], mut r_dst: [f32]) {
+    let scale = 1.0 / 2147483648.0
+    if channels == 1u64 {
+        for i in 0..frames {
+            let s = (read_u32_le(data, i * 4u64).to_i32().to_f64() * scale).to_f32()
+            l_dst[i] = s
+            r_dst[i] = s
+        }
+    } else {
+        let frame_bytes = channels * 4u64
+        for i in 0..frames {
+            let off = i * frame_bytes
+            l_dst[i] = (read_u32_le(data, off).to_i32().to_f64() * scale).to_f32()
+            r_dst[i] = (read_u32_le(data, off + 4u64).to_i32().to_f64() * scale).to_f32()
+        }
+    }
+}
+
+fn decode_wav_pcm8(data: [u8], channels: u64, frames: u64, mut l_dst: [f32], mut r_dst: [f32]) {
+    let scale = 1.0f32 / 128.0f32
+    if channels == 1u64 {
+        for i in 0..frames {
+            let s = (data[i].to_f32() - 128.0f32) * scale
+            l_dst[i] = s
+            r_dst[i] = s
+        }
+    } else {
+        for i in 0..frames {
+            let off = i * channels
+            l_dst[i] = (data[off].to_f32() - 128.0f32) * scale
+            r_dst[i] = (data[off + 1u64].to_f32() - 128.0f32) * scale
+        }
+    }
 }
 
 pub fn decode_wav(bytes: [u8]) -> Audio fails { MudError } {
@@ -338,48 +593,33 @@ pub fn decode_wav(bytes: [u8]) -> Audio fails { MudError } {
     }
     let bytes_per_sample = (bits / 8).to_u64()
     if bytes_per_sample == 0 { fail err("WAV", "invalid bit depth $bits") }
-    let frame_bytes = bytes_per_sample * channels.to_u64()
+    let ch = channels.to_u64()
+    let frame_bytes = bytes_per_sample * ch
     let frames = data_len / frame_bytes
-    let left: Vec<f32> = Vec.with_capacity(frames)
-    let right: Vec<f32> = Vec.with_capacity(frames)
-
-    for i in 0..frames {
-        let base = data_off + i * frame_bytes
-        let s0 = decode_sample(bytes, base, fmt_tag, bits)?
-        let s1 = if channels >= 2 {
-            decode_sample(bytes, base + bytes_per_sample, fmt_tag, bits)?
-        } else {
-            s0
-        }
-        left.push(s0)
-        right.push(s1)
-    }
-    Audio { rate, mono: channels == 1, left: move left, right: move right }
-}
-
-fn decode_sample(d: [u8], off: u64, fmt_tag: u16, bits: u16) -> f32 fails { MudError } {
-    if fmt_tag == 3u16 && bits == 32u16 {
-        let raw = read_u32_le(d, off)
-        std.f32.from_bits(raw)
-    } else if fmt_tag == 1u16 && bits == 16u16 {
-        let v = read_u16_le(d, off).to_i16()
-        v.to_f32() / 32768.0f32
-    } else if fmt_tag == 1u16 && bits == 24u16 {
-        let raw = d[off].to_u32() | (d[off + 1].to_u32() << 8) | (d[off + 2].to_u32() << 16)
-        let signed = if (raw & 0x800000u32) != 0u32 {
-            (raw | 0xff000000u32).to_i32()
-        } else {
-            raw.to_i32()
-        }
-        signed.to_f32() / 8388608.0f32
-    } else if fmt_tag == 1u16 && bits == 32u16 {
-        let v = read_u32_le(d, off).to_i32()
-        (v.to_f64() / 2147483648.0).to_f32()
-    } else if fmt_tag == 1u16 && bits == 8u16 {
-        (d[off].to_f32() - 128.0f32) / 128.0f32
-    } else {
+    let supported =
+        (fmt_tag == 3u16 && bits == 32u16) ||
+        (fmt_tag == 1u16 && (bits == 16u16 || bits == 24u16 || bits == 32u16 || bits == 8u16))
+    if !supported {
         fail err("WAV", "unsupported WAV format tag=$fmt_tag bits=$bits")
     }
+
+    let left: Vec<f32> = std.Vec.filled<f32>(frames, 0.0f32)
+    let right: Vec<f32> = std.Vec.filled<f32>(frames, 0.0f32)
+    if frames > 0u64 {
+        let data = bytes[data_off..(data_off + frames * frame_bytes)]
+        if fmt_tag == 3u16 && bits == 32u16 {
+            decode_wav_f32(data, ch, frames, mut left, mut right)
+        } else if fmt_tag == 1u16 && bits == 16u16 {
+            decode_wav_pcm16(data, ch, frames, mut left, mut right)
+        } else if fmt_tag == 1u16 && bits == 24u16 {
+            decode_wav_pcm24(data, ch, frames, mut left, mut right)
+        } else if fmt_tag == 1u16 && bits == 32u16 {
+            decode_wav_pcm32(data, ch, frames, mut left, mut right)
+        } else {
+            decode_wav_pcm8(data, ch, frames, mut left, mut right)
+        }
+    }
+    Audio { rate, mono: channels == 1, left: move left, right: move right }
 }
 
 pub fn read_wav(path: str) -> Audio needs { std.sys.Fs } fails { MudError } {

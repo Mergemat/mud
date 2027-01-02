@@ -36,12 +36,59 @@ impl Plugin for TestOversample {
     fn process(mut _p: TestOversample, mut _ctx: Frame) {}
 }
 
+struct TestSmoothedGain {}
+
+impl Plugin for TestSmoothedGain {
+    fn spec() -> PluginSpec {
+        PluginSpec {
+            name: "TestSmoothedGain",
+            code: "Tsmg",
+            params: [
+                Param.float("gain", 1.0, 0.0, 4.0, ParamOpts { smooth_ms: 5.0f32 }),
+                Param.float("offset", 0.0, -2.0, 2.0, ParamOpts { smooth_ms: 0.0f32 }),
+            ],
+            observations: ["last_gain"],
+        }
+    }
+    fn new() -> TestSmoothedGain { TestSmoothedGain {} }
+    fn prepare(mut _p: TestSmoothedGain, _rate: f64) {}
+    fn reset(mut _p: TestSmoothedGain) {}
+    fn process(mut _p: TestSmoothedGain, mut ctx: Frame) {
+        let g = ctx.param(0)
+        let off = ctx.param(1)
+        ctx.observe(0, g)
+        ctx.left = ctx.left * g + off
+        ctx.right = g
+    }
+}
+
 @budget(max_heap_allocs: 0)
 fn process_rt_budget(handle: u64, mut l: [f32], mut r: [f32], p: [f32]) -> u64 {
     let empty: [f32; 0] = []
     let etl: [f32; 0] = []
     let etr: [f32; 0] = []
     abi_process<TestGain>(handle, mut l, mut r, p, mut etl, mut etr, -1i32, empty, empty)
+}
+
+@budget(max_heap_allocs: 0)
+fn process_smoothed_rt_budget(handle: u64, mut l: [f32], mut r: [f32], p: [f32], mut obs: [f32]) -> u64 {
+    let empty: [f32; 0] = []
+    let etl: [f32; 0] = []
+    let etr: [f32; 0] = []
+    abi_set_tempo<TestSmoothedGain>(handle, 128.0, 1i32, 4.0)
+    abi_set_midi<TestSmoothedGain>(handle, 60i32, 0.8f32)
+    let faults = abi_process<TestSmoothedGain>(handle, mut l, mut r, p, mut etl, mut etr, -1i32, empty, empty)
+    let _ = abi_observations<TestSmoothedGain>(handle, mut obs)
+    let _ = abi_current_latency<TestSmoothedGain>(handle)
+    faults
+}
+
+@budget(max_heap_allocs: 0)
+fn process_oversample_rt_budget(handle: u64, mut l: [f32], mut r: [f32]) -> u64 {
+    let empty: [f32; 0] = []
+    let etl: [f32; 0] = []
+    let etr: [f32; 0] = []
+    abi_process<TestOversample>(handle, mut l, mut r, empty, mut etl, mut etr, -1i32, empty, empty)
 }
 
 test "unit helpers and biquad" {
@@ -149,6 +196,96 @@ test "runner zero-alloc RT budget and C ABI describe" {
     assert(std.f32.abs(l[0] - 0.5f32) < 1.0e-4f32)
     assert(std.f32.abs(r[15] + 0.5f32) < 1.0e-4f32)
     abi_destroy<TestGain>(h)
+}
+
+test "runner smoothing steady-state, active ramps, automation, and RT budget" {
+    let rate = 48000.0
+    let coeff = one_pole_coeff(5.0, rate)
+    let h = abi_create<TestSmoothedGain>(rate)
+    assert(h != 0u64)
+
+    let obs: [f32; 1] = [0.0f32]
+
+    // 1. Initial steady-state block: params snap on first block, zero-alloc.
+    let l1: [f32; 16] = [2.0f32; 16]
+    let r1: [f32; 16] = [0.0f32; 16]
+    let p1: [f32; 2] = [0.5f32, 0.25f32]
+    assert(process_smoothed_rt_budget(h, mut l1, mut r1, p1, mut obs) == 0u64)
+    for i in 0..16u64 {
+        assert(std.f32.to_bits(l1[i]) == std.f32.to_bits(1.25f32))
+        assert(std.f32.to_bits(r1[i]) == std.f32.to_bits(0.5f32))
+    }
+
+    // 2. Subsequent steady-state block: hoisted steady-state path, bit-exact.
+    let l2: [f32; 16] = [-3.0f32; 16]
+    let r2: [f32; 16] = [0.0f32; 16]
+    assert(process_smoothed_rt_budget(h, mut l2, mut r2, p1, mut obs) == 0u64)
+    for i in 0..16u64 {
+        let exp_l = (-3.0f64 * 0.5 + 0.25).to_f32()
+        assert(std.f32.to_bits(l2[i]) == std.f32.to_bits(exp_l))
+        assert(std.f32.to_bits(r2[i]) == std.f32.to_bits(0.5f32))
+    }
+
+    // 3. Active ramp: param 0 jumps 0.5 -> 1.5 (smoothed), param 1 jumps 0.25 -> -0.1 (unsmoothed).
+    let l3: [f32; 32] = [1.0f32; 32]
+    let r3: [f32; 32] = [0.0f32; 32]
+    let p3: [f32; 2] = [1.5f32, -0.1f32]
+    assert(process_smoothed_rt_budget(h, mut l3, mut r3, p3, mut obs) == 0u64)
+    let cur = 0.5
+    let tgt = 1.5
+    let off = (-0.1f32).to_f64()
+    for i in 0..32u64 {
+        let v = cur + coeff * (tgt - cur)
+        cur = if std.f64.abs(tgt - v) < 1.0e-14 * std.f64.max(1.0, std.f64.abs(tgt)) { tgt } else { v }
+        let exp_l = (1.0 * cur + off).to_f32()
+        let exp_r = cur.to_f32()
+        assert(std.f32.to_bits(l3[i]) == std.f32.to_bits(exp_l))
+        assert(std.f32.to_bits(r3[i]) == std.f32.to_bits(exp_r))
+    }
+    assert(r3[0] > 0.5f32 && r3[31] > r3[0] && r3[31] < 1.5f32)
+
+    // 4. Converge to target and verify re-entry into hoisted steady-state path.
+    let l4: [f32; 128] = [1.0f32; 128]
+    let r4: [f32; 128] = [0.0f32; 128]
+    for _ in 0..80u64 {
+        assert(process_smoothed_rt_budget(h, mut l4, mut r4, p3, mut obs) == 0u64)
+    }
+    let l5: [f32; 16] = [2.0f32; 16]
+    let r5: [f32; 16] = [0.0f32; 16]
+    assert(process_smoothed_rt_budget(h, mut l5, mut r5, p3, mut obs) == 0u64)
+    for i in 0..16u64 {
+        let exp_l = (2.0 * 1.5 + off).to_f32()
+        assert(std.f32.to_bits(l5[i]) == std.f32.to_bits(exp_l))
+        assert(std.f32.to_bits(r5[i]) == std.f32.to_bits(1.5f32))
+    }
+
+    // 5. Per-sample automation (ramped params, len == np * n) bit-exact.
+    let l6: [f32; 16] = [1.0f32; 16]
+    let r6: [f32; 16] = [0.0f32; 16]
+    let pr: [f32; 32] = [0.0f32; 32]
+    for i in 0..16u64 {
+        pr[i * 2u64] = (1.5 + i.to_f64() * 0.1).to_f32()
+        pr[i * 2u64 + 1u64] = if (i & 1u64) == 0u64 { 0.25f32 } else { -0.25f32 }
+    }
+    assert(process_smoothed_rt_budget(h, mut l6, mut r6, pr, mut obs) == 0u64)
+    let cur_auto = 1.5
+    for i in 0..16u64 {
+        let t_i = pr[i * 2u64].to_f64()
+        let o_i = pr[i * 2u64 + 1u64].to_f64()
+        let v = cur_auto + coeff * (t_i - cur_auto)
+        cur_auto = if std.f64.abs(t_i - v) < 1.0e-14 * std.f64.max(1.0, std.f64.abs(t_i)) { t_i } else { v }
+        assert(std.f32.to_bits(l6[i]) == std.f32.to_bits((1.0 * cur_auto + o_i).to_f32()))
+        assert(std.f32.to_bits(r6[i]) == std.f32.to_bits(cur_auto.to_f32()))
+    }
+
+    // 6. Oversampled plugin under zero-alloc RT budget.
+    let ho = abi_create<TestOversample>(rate)
+    assert(ho != 0u64)
+    let lo: [f32; 16] = [0.25f32; 16]
+    let ro: [f32; 16] = [-0.25f32; 16]
+    assert(process_oversample_rt_budget(ho, mut lo, mut ro) == 0u64)
+    abi_destroy<TestOversample>(ho)
+    abi_destroy<TestSmoothedGain>(h)
 }
 
 test "view builder produces valid JSON" {
