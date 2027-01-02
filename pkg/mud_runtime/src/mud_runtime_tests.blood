@@ -63,3 +63,123 @@ pub fn view() -> mud.View {
         assert hpp.contains("\"trim\"")
     }
 }
+
+test "metadata sidecar warm path skips dlopen and preserves spec" {
+    provide { std.sys.Host, std.os.Libc, DlKernel } {
+        let base = std.sys.Env.var("TMPDIR") ?? (std.sys.Env.var("TEMP") ?? "/tmp")
+        let seed = std.sys.Fs.temp_seed("mud-meta-test")
+        let dir = std.os.temp_name(base, "mud-meta-test", seed.0, seed.1)
+        std.sys.Fs.create_dir(dir)?
+        defer { std.sys.Fs.remove_tree(dir) ?? () }
+        let src_path = std.path.join(dir, "MetaGain.blood")
+        let src = r#"namespace plugin
+
+pub struct MetaGain {}
+
+impl mud.Plugin for MetaGain {
+    fn spec() -> mud.PluginSpec {
+        mud.PluginSpec {
+            name: "MetaGain",
+            code: "Mgn1",
+            params: [
+                mud.Param.db("trim", 0.0, -48.0, 12.0, mud.ParamOpts { label: "Trim", smooth_ms: 0.0f32 }),
+            ],
+            observations: ["rms"],
+        }
+    }
+    fn new() -> MetaGain { MetaGain {} }
+    fn prepare(mut _p: MetaGain, _rate: f64) {}
+    fn reset(mut _p: MetaGain) {}
+    fn process(mut _p: MetaGain, mut ctx: mud.Frame) {
+        let g = mud.db_to_gain(ctx.param(0))
+        ctx.left *= g
+        ctx.right *= g
+    }
+}
+"#
+        mud_core.write_text_file(src_path, src)?
+
+        let cold = compile_plugin_meta(src_path)?
+        let meta_path = meta_sidecar_path(std.path.join(cache_dir(), "bin"), cold.kernel_hash)
+        assert std.sys.Fs.exists(meta_path) ?? false
+        assert std.sys.Fs.exists(std.path.join(cache_dir(), "blood-version.json")) ?? false
+        assert std.sys.Fs.exists(std.path.join(cache_dir(), "sdk-hash.json")) ?? false
+        assert std.sys.Fs.exists(std.path.join(cache_dir(), "blood")) ?? false
+
+        // Remove the compiled cdylib; a warm metadata-only check must hit the sidecar
+        // without recompiling or dlopening the shared library.
+        std.sys.Fs.remove(cold.cdylib_path) ?? ()
+        assert !(std.sys.Fs.exists(cold.cdylib_path) ?? true)
+
+        let warm = compile_plugin_meta(src_path)?
+        assert warm.cache_hit
+        assert warm.compile_ms == 0.0
+        assert !(std.sys.Fs.exists(warm.cdylib_path) ?? true)
+        assert warm.kernel_hash == cold.kernel_hash
+        assert warm.spec.name == cold.spec.name
+        assert warm.spec.code == cold.spec.code
+        assert warm.spec.params.len() == cold.spec.params.len()
+        assert warm.view_json == cold.view_json
+        assert warm.latency_samples == cold.latency_samples
+        assert warm.max_latency_samples == cold.max_latency_samples
+
+        // Clean up the test sidecar so it does not pollute the shared cache.
+        std.sys.Fs.remove(meta_path) ?? ()
+    }
+}
+
+test "staging slots isolate concurrent locks and reuse stable paths" {
+    provide { std.sys.Host, std.os.Libc } {
+        let base = std.sys.Env.var("TMPDIR") ?? (std.sys.Env.var("TEMP") ?? "/tmp")
+        let seed = std.sys.Fs.temp_seed("mud-slot-test")
+        let dir = std.os.temp_name(base, "mud-slot-test", seed.0, seed.1)
+        std.sys.Fs.create_dir(dir)?
+        defer { std.sys.Fs.remove_tree(dir) ?? () }
+
+        let ws0 = ""
+        let ws1 = ""
+        {
+            let slot0 = acquire_stage_slot(dir, mut ws0)?
+            defer { release_stage_slot(move slot0) }
+            let slot1 = acquire_stage_slot(dir, mut ws1)?
+            defer { release_stage_slot(move slot1) }
+            assert !ws0.is_empty()
+            assert !ws1.is_empty()
+            assert ws0 != ws1
+        }
+
+        let ws_reuse = ""
+        let slot_reuse = acquire_stage_slot(dir, mut ws_reuse)?
+        defer { release_stage_slot(move slot_reuse) }
+        assert ws_reuse == ws0
+    }
+}
+
+test "sdk hash cache invalidates when an SDK file changes" {
+    provide { std.sys.Host, std.os.Libc } {
+        let base = std.sys.Env.var("TMPDIR") ?? (std.sys.Env.var("TEMP") ?? "/tmp")
+        let seed = std.sys.Fs.temp_seed("mud-sdk-hash-test")
+        let dir = std.os.temp_name(base, "mud-sdk-hash-test", seed.0, seed.1)
+        std.sys.Fs.create_dir(dir)?
+        defer { std.sys.Fs.remove_tree(dir) ?? () }
+
+        let src_dir = std.path.join(dir, "src")
+        std.sys.Fs.make_dir_all(src_dir)?
+        let f1 = std.path.join(src_dir, "a.blood")
+        let f2 = std.path.join(src_dir, "b.blood")
+        mud_core.write_text_file(f1, "namespace mud\npub fn x() -> i32 { 1 }\n")?
+        mud_core.write_text_file(f2, "namespace mud\npub fn y() -> i32 { 2 }\n")?
+
+        let h1 = cached_sdk_hash(dir)?
+        let h2 = cached_sdk_hash(dir)?
+        assert h1 == h2
+
+        mud_core.write_text_file(f2, "namespace mud\npub fn y() -> i32 { 200 }\n")?
+        let h3 = cached_sdk_hash(dir)?
+        assert h3 != h1
+
+        assert cache_product("libmud_0123456789abcdef01234567.meta.json", false)
+        assert cache_product("libmud_0123456789abcdef01234567.dylib", false)
+        assert !cache_product("libmud_0123456789abcdef01234567.dylib.tmp.123", false)
+    }
+}

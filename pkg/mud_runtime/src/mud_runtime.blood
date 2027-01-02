@@ -67,7 +67,7 @@ fn cache_product(name: str, juce: bool) -> bool {
         if name.len() <= 31 { return false }
         for i in 7..31u64 { if !std.text.is_ascii_hexdigit(std.text.byte(name, i)) { return false } }
         let ext = name[31..name.len()]
-        return ext == ".so" || ext == ".dylib" || ext == ".dll"
+        return ext == ".so" || ext == ".dylib" || ext == ".dll" || ext == ".meta.json"
     } else {
         if name.len() <= 64 { return false }
         if std.text.byte(name, 64) != '_' { return false }
@@ -111,7 +111,86 @@ fn compiler_command(cache: str) -> std.sys.Command needs { std.sys.Env, std.sys.
     cmd
 }
 
-pub fn kernel_cache_key(hash: str, kind: str, opt: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
+fn write_text_atomic(path: str, contents: str) needs { std.sys.Fs, std.sys.Process } {
+    let ok_dir = try { mud_core.ensure_parent_dir(path)?; true } catch { _ => false }
+    if !ok_dir { return }
+    let tmp = "${path}.tmp.${std.sys.Process.pid()}.${std.perf.now_ns()}"
+    let wrote = try { std.sys.write_text(tmp, contents)?; true } catch { std.sys.IoError { .. } => false }
+    if !wrote {
+        std.sys.Fs.remove(tmp) ?? ()
+        return
+    }
+    try { std.sys.Fs.rename(tmp, path)? } catch {
+        std.sys.IoError { .. } => { std.sys.Fs.remove(tmp) ?? () }
+    }
+}
+
+fn write_if_changed(path: str, contents: str) needs { std.sys.Fs } fails { mud_core.MudError } {
+    let same = try { std.sys.Fs.read_text(path)? == contents } catch {
+        std.sys.IoError { .. } => false,
+        std.Malformed { .. } => false,
+    }
+    if !same {
+        mud_core.write_text_file(path, contents)?
+    }
+}
+
+@derive(std.Json)
+struct BloodVersionCache {
+    path: str
+    len: u64
+    mtime_ns: i64
+    version: str
+}
+
+fn resolve_blood_binary(prog: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let candidate = if prog.contains("/") || prog.contains("\\") {
+        prog.clone()
+    } else {
+        match std.sys.which(prog, .BinaryOnly) {
+            .Some(p) => p,
+            .None => return .None,
+        }
+    }
+    let resolved: Option<str> = try { .Some(std.sys.Fs.resolve(candidate)?) } catch { std.sys.IoError { .. } => .None }
+    match resolved {
+        .Some(r) => .Some(r),
+        .None => .Some(candidate),
+    }
+}
+
+fn cached_blood_version(prog: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
+    let cache_path = std.path.join(cache_dir(), "blood-version.json")
+    let resolved_opt = resolve_blood_binary(prog)
+    let stamp_len: u64 = 0u64
+    let stamp_mtime: i64 = 0i64
+    let resolved_path = ""
+    let has_stamp = false
+    if resolved_opt is .Some(rp) {
+        let stat_opt: Option<std.sys.Stat> = try { .Some(std.sys.Fs.stat(rp)?) } catch { std.sys.IoError { .. } => .None }
+        if stat_opt is .Some(info) {
+            if info.kind == .File {
+                resolved_path = rp
+                stamp_len = info.len
+                stamp_mtime = info.modified.ns
+                has_stamp = true
+            }
+        }
+    }
+    if has_stamp {
+        let txt_opt: Option<str> = try { .Some(std.sys.Fs.read_text(cache_path)?) } catch {
+            std.sys.IoError { .. } => .None,
+            std.Malformed { .. } => .None,
+        }
+        if txt_opt is .Some(txt) {
+            let cached_opt: Option<BloodVersionCache> = try { .Some(std.json.decode<BloodVersionCache>(txt)?) } catch { _ => .None }
+            if cached_opt is .Some(cached) {
+                if cached.path == resolved_path && cached.len == stamp_len && cached.mtime_ns == stamp_mtime {
+                    return cached.version
+                }
+            }
+        }
+    }
     let cmd = compiler_command("")
     std.sys.arg(mut cmd, "--version")
     let result = try { std.sys.run_bytes(cmd, 16384)? } catch {
@@ -121,24 +200,134 @@ pub fn kernel_cache_key(hash: str, kind: str, opt: str) -> str needs { std.sys.E
         fail mud_core.err("BUILD", "cannot identify compiler '${cmd.program}'")
     }
     let version = std.text.from_utf8_lossy(result.stdout)
-    let arch = if std.os.host_cpu() is .Aarch64 { "arm64" } else { "x64" }
-    let os = match std.os.target() { .Windows => "win", .MacOs => "mac", _ => "linux" }
-    mud_core.blake3_hex("$hash:$os:$arch:$kind:$opt:${cmd.program}:$version")
+    if has_stamp {
+        let entry = BloodVersionCache {
+            path: resolved_path,
+            len: stamp_len,
+            mtime_ns: stamp_mtime,
+            version: version.clone(),
+        }
+        write_text_atomic(cache_path, std.json.encode(entry))
+    }
+    version
 }
 
-fn copy_sdk_tree(sdk_dir: str, dest_dir: str) needs { std.sys.Fs } fails { mud_core.MudError } {
+pub fn kernel_cache_key(hash: str, kind: str, opt: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
+    let prog = find_blood_bin()
+    let version = cached_blood_version(prog)?
+    let arch = if std.os.host_cpu() is .Aarch64 { "arm64" } else { "x64" }
+    let os = match std.os.target() { .Windows => "win", .MacOs => "mac", _ => "linux" }
+    mud_core.blake3_hex("$hash:$os:$arch:$kind:$opt:$prog:$version")
+}
+
+fn prune_stale_dir(dir: str, prefix: str, keep: Set<str>) needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(dir) ?? []
+    for entry in entries {
+        let full = std.path.join(dir, entry.name)
+        let rel = if prefix.is_empty() { entry.name.clone() } else { "$prefix/${entry.name}" }
+        if entry.kind == .Dir {
+            prune_stale_dir(full, rel, keep)
+            if (std.sys.Fs.list(full) ?? []).is_empty() {
+                std.sys.Fs.remove_tree(full) ?? ()
+            }
+        } else if !keep.contains(rel) {
+            std.sys.Fs.remove(full) ?? ()
+        }
+    }
+}
+
+fn sync_sdk_tree(sdk_dir: str, sdk_hash: str, dest_dir: str) needs { std.sys.Fs } fails { mud_core.MudError } {
     let pkg_src = std.path.join(sdk_dir, "package.blood")
     let pkg_txt = try { std.sys.Fs.read_text(pkg_src)? } catch {
         std.sys.IoError { .. } => fail mud_core.err("SDK", "cannot read '$pkg_src'"),
         std.Malformed { .. } => fail mud_core.err("SDK", "invalid UTF-8 in '$pkg_src'"),
     }
-    mud_core.write_text_file(std.path.join(dest_dir, "package.blood"), pkg_txt)?
+    write_if_changed(std.path.join(dest_dir, "package.blood"), pkg_txt)?
+    let stamp_path = std.path.join(dest_dir, ".sdk-hash")
+    let dest_src = std.path.join(dest_dir, "src")
+    let up_to_date = (std.sys.Fs.exists(dest_src) ?? false) && (try {
+        std.sys.Fs.read_text(stamp_path)? == sdk_hash
+    } catch {
+        std.sys.IoError { .. } => false,
+        std.Malformed { .. } => false,
+    })
+    if up_to_date { return }
+
     let sdk_files: Vec<SourceFile> = []
     collect_blood_files(std.path.join(sdk_dir, "src"), "", mut sdk_files)?
+    let keep: Set<str> = Set.new()
+    for sf in sdk_files { keep.insert(sf.rel_path.clone()) }
+    if std.sys.Fs.exists(dest_src) ?? false {
+        prune_stale_dir(dest_src, "", keep)
+    }
     for sf in sdk_files {
-        let out_p = std.path.join(std.path.join(dest_dir, "src"), sf.rel_path)
+        let out_p = std.path.join(dest_src, sf.rel_path)
         mud_core.ensure_parent_dir(out_p)?
-        mud_core.write_text_file(out_p, sf.text)?
+        write_if_changed(out_p, sf.text)?
+    }
+    mud_core.write_text_file(stamp_path, sdk_hash)?
+}
+
+linear enum StageSlot {
+    Locked { fd: std.os.Fd },
+    Ephemeral { root: str },
+}
+
+fn acquire_stage_slot(cdir: str, mut ws_dir_out: str) -> StageSlot needs { std.sys.Fs } fails { mud_core.MudError } {
+    let stage_root = std.path.join(cdir, "stage")
+    try { std.sys.Fs.make_dir_all(stage_root)? } catch {
+        std.sys.IoError { .. } => fail mud_core.err("CACHE", "cannot create staging root '$stage_root'")
+    }
+    for idx in 0..32u64 {
+        let lock_path = std.path.join(stage_root, "slot-${idx}.lock")
+        let fd_res = try {
+            let fd = std.sys.Fs.open(lock_path, .ReadWriteCreate)?
+            let locked = try { std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?; true } catch {
+                std.sys.IoError { .. } => false
+            }
+            if locked {
+                let raw_ws = std.path.join(std.path.join(stage_root, "slot-${idx}"), "ws")
+                let ws_ok = try { std.sys.Fs.make_dir_all(raw_ws)?; true } catch {
+                    std.sys.IoError { .. } => false
+                }
+                if ws_ok {
+                    ws_dir_out = std.sys.Fs.resolve(raw_ws) ?? raw_ws
+                    return StageSlot.Locked { fd: move fd }
+                }
+                std.sys.Fs.lock(fd, .Unlock) ?? ()
+            }
+            std.sys.Fs.close(move fd) ?? ()
+            false
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        let _ = fd_res
+    }
+    let seed = std.sys.Fs.temp_seed("plugin")
+    let scratch = std.os.temp_name(cdir, "plugin", seed.0, seed.1)
+    try { std.sys.Fs.create_dir(scratch)? } catch {
+        std.sys.IoError { .. } => fail mud_core.err("CACHE", "cannot create build workspace '$scratch'")
+    }
+    let root = try { std.sys.Fs.resolve(scratch)? } catch {
+        std.sys.IoError { .. } => fail mud_core.err("CACHE", "cannot resolve '$scratch'")
+    }
+    let ws_dir = std.path.join(root, "ws")
+    try { std.sys.Fs.make_dir_all(ws_dir)? } catch {
+        std.sys.IoError { .. } => fail mud_core.err("CACHE", "cannot create build workspace '$ws_dir'")
+    }
+    ws_dir_out = ws_dir
+    StageSlot.Ephemeral { root }
+}
+
+fn release_stage_slot(move slot: StageSlot) needs { std.sys.Fs } {
+    match move slot {
+        .Locked { fd } => {
+            std.sys.Fs.lock(fd, .Unlock) ?? ()
+            std.sys.Fs.close(move fd) ?? ()
+        },
+        .Ephemeral { root } => {
+            std.sys.Fs.remove_tree(root) ?? ()
+        },
     }
 }
 
@@ -153,50 +342,63 @@ pub fn build_project_artifact(
     let t0 = std.perf.now_ns()
     let cdir = cache_dir()
     mud_core.ensure_parent_dir(out_path)?
-    prune_products(std.path.join(cdir, "bin"), false, 256)
-    let seed = std.sys.Fs.temp_seed("plugin")
-    let scratch = std.os.temp_name(cdir, "plugin", seed.0, seed.1)
-    try { std.sys.Fs.create_dir(scratch)? } catch {
-        std.sys.IoError { .. } => fail mud_core.err("CACHE", "cannot create build workspace '$scratch'")
-    }
-    defer { std.sys.Fs.remove_tree(scratch) ?? () }
+    prune_products(std.path.join(cdir, "bin"), false, 512)
 
-    let root = try { std.sys.Fs.resolve(scratch)? } catch {
-        std.sys.IoError { .. } => fail mud_core.err("CACHE", "cannot resolve '$scratch'")
+    let blood_cache = std.path.join(cdir, "blood")
+    try { std.sys.Fs.make_dir_all(blood_cache)? } catch {
+        std.sys.IoError { .. } => fail mud_core.err("CACHE", "cannot create compiler cache '$blood_cache'")
     }
-    let ws_dir = std.path.join(root, "ws")
+    let resolved_blood_cache = std.sys.Fs.resolve(blood_cache) ?? blood_cache
+
+    let ws_dir = ""
+    let slot = acquire_stage_slot(cdir, mut ws_dir)?
+    defer { release_stage_slot(move slot) }
+
     let sdk_dest = std.path.join(ws_dir, "mud")
     let plug_dir = std.path.join(ws_dir, "plugin")
+    let plug_src = std.path.join(plug_dir, "src")
 
-    mud_core.write_text_file(
+    write_if_changed(
         std.path.join(ws_dir, "workspace.blood"),
         "Workspace {\n    members: [\"mud\", \"plugin\"]\n}\n",
     )?
-    copy_sdk_tree(proj.sdk_dir, sdk_dest)?
+    sync_sdk_tree(proj.sdk_dir, proj.sdk_hash, sdk_dest)?
 
-    mud_core.write_text_file(
+    write_if_changed(
         std.path.join(plug_dir, "package.blood"),
         "Package {\n    name: \"plugin\"\n    deps: [Dep { name: \"mud\" }]\n    ffi: Ffi { symbols: [\"mud_kernel_*\"] }\n}\n",
     )?
-    for sf in proj.sources {
-        let dest = std.path.join(std.path.join(plug_dir, "src"), sf.rel_path)
-        mud_core.ensure_parent_dir(dest)?
-        mud_core.write_text_file(dest, sf.text)?
+    let keep_plug: Set<str> = Set.new()
+    for sf in proj.sources { keep_plug.insert(sf.rel_path.clone()) }
+    keep_plug.insert("__mud_abi.blood")
+    if std.sys.Fs.exists(plug_src) ?? false {
+        prune_stale_dir(plug_src, "", keep_plug)
     }
-    mud_core.write_text_file(std.path.join(plug_dir, "src/__mud_abi.blood"), proj.abi_source)?
+    for sf in proj.sources {
+        let dest = std.path.join(plug_src, sf.rel_path)
+        mud_core.ensure_parent_dir(dest)?
+        write_if_changed(dest, sf.text)?
+    }
+    write_if_changed(std.path.join(plug_src, "__mud_abi.blood"), proj.abi_source)?
 
     let dll = std.os.target() is .Windows && emit_kind == "cdylib"
     let filename = if dll { "artifact.dll" } else { "artifact" }
     let staged = std.path.join(ws_dir, filename)
+    std.sys.Fs.remove(staged) ?? ()
+    defer { std.sys.Fs.remove(staged) ?? () }
 
-    let cmd = compiler_command(std.path.join(root, "cache"))
+    let cmd = compiler_command(resolved_blood_cache)
     std.sys.in_dir(mut cmd, ws_dir)
     std.sys.arg(mut cmd, "build")
     std.sys.arg(mut cmd, "plugin")
     std.sys.arg(mut cmd, "--emit")
     std.sys.arg(mut cmd, emit_kind)
-    std.sys.arg(mut cmd, "--opt")
-    std.sys.arg(mut cmd, opt_level)
+    if opt_level == "dev" {
+        std.sys.arg(mut cmd, "--dev")
+    } else {
+        std.sys.arg(mut cmd, "--opt")
+        std.sys.arg(mut cmd, opt_level)
+    }
     std.sys.arg(mut cmd, "-o")
     std.sys.arg(mut cmd, filename)
 

@@ -15,6 +15,7 @@ pub struct PluginProject {
     pub has_view: bool
     pub abi_source: str
     pub source_hash: str
+    pub sdk_hash: str
     pub sdk_dir: str
 }
 
@@ -184,17 +185,112 @@ fn generate_abi_shim(ns: str, ty: str, has_view: bool) -> str {
     std.bytes.Bytes.into_str(move out) ?? ""
 }
 
-fn hash_sdk_and_sources(sdk_dir: str, sources: [SourceFile], abi: str) -> str needs { std.sys.Fs } fails { mud_core.MudError } {
-    let sdk_files: Vec<SourceFile> = []
-    let sdk_src = std.path.join(sdk_dir, "src")
-    collect_blood_files(sdk_src, "sdk", mut sdk_files)?
-    let acc = std.bytes.Bytes.with_capacity(4096)
-    acc.push_str("MUD-BLOOD-v1\n")
-    for sf in sdk_files {
-        acc.push_str("SDK:${sf.rel_path}\n")
-        acc.push_str(sf.text)
+@derive(std.Json)
+struct SdkFileStamp {
+    rel_path: str
+    len: u64
+    mtime_ns: i64
+}
+
+@derive(std.Json)
+struct SdkHashCache {
+    sdk_dir: str
+    files: Vec<SdkFileStamp>
+    sdk_hash: str
+}
+
+fn collect_blood_file_stamps(
+    dir: str,
+    prefix: str,
+    mut stamps: Vec<SdkFileStamp>,
+    mut abs_paths: Vec<str>,
+) needs { std.sys.Fs } fails { mud_core.MudError } {
+    let entries = try { std.sys.Fs.list(dir)? } catch {
+        std.sys.IoError { .. } => fail mud_core.err("IO", "failed to list directory '$dir'")
+    }
+    let names: Vec<str> = []
+    let is_dir_map: Map<str, bool> = Map.new()
+    for e in entries {
+        if e.name.starts_with(".") { continue }
+        names.push(e.name.clone())
+        is_dir_map.insert(e.name.clone(), e.kind == .Dir)
+    }
+    names.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    for name in names {
+        let full = std.path.join(dir, name)
+        let rel = if prefix.is_empty() { name.clone() } else { "$prefix/$name" }
+        let is_dir = is_dir_map.lookup(name) ?? false
+        if is_dir {
+            collect_blood_file_stamps(full, rel, mut stamps, mut abs_paths)?
+        } else if name.ends_with(".blood") && !name.ends_with("_tests.blood") && name != "package.blood" && name != "workspace.blood" && name != "__mud_abi.blood" {
+            let info = try { std.sys.Fs.stat(full)? } catch {
+                std.sys.IoError { .. } => fail mud_core.err("IO", "failed to stat '$full'")
+            }
+            stamps.push(SdkFileStamp { rel_path: rel, len: info.len, mtime_ns: info.modified.ns })
+            abs_paths.push(full)
+        }
+    }
+}
+
+fn cached_sdk_hash(sdk_dir: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
+    let resolved_sdk = std.sys.Fs.resolve(sdk_dir) ?? sdk_dir.clone()
+    let sdk_src = std.path.join(resolved_sdk, "src")
+    let stamps: Vec<SdkFileStamp> = []
+    let abs_paths: Vec<str> = []
+    collect_blood_file_stamps(sdk_src, "sdk", mut stamps, mut abs_paths)?
+
+    let cache_path = std.path.join(cache_dir(), "sdk-hash.json")
+    let txt_opt: Option<str> = try { .Some(std.sys.Fs.read_text(cache_path)?) } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+    }
+    if txt_opt is .Some(txt) {
+        let cached_opt: Option<SdkHashCache> = try { .Some(std.json.decode<SdkHashCache>(txt)?) } catch { _ => .None }
+        if cached_opt is .Some(cached) {
+            if cached.sdk_dir == resolved_sdk && cached.files.len() == stamps.len() {
+                let matched = true
+                for i in 0..stamps.len() {
+                    if cached.files[i].rel_path != stamps[i].rel_path
+                        || cached.files[i].len != stamps[i].len
+                        || cached.files[i].mtime_ns != stamps[i].mtime_ns
+                    {
+                        matched = false
+                        break
+                    }
+                }
+                if matched && !cached.sdk_hash.is_empty() {
+                    return cached.sdk_hash
+                }
+            }
+        }
+    }
+
+    let acc = std.bytes.Bytes.with_capacity(65536)
+    acc.push_str("MUD-SDK-v1\n")
+    for i in 0..stamps.len() {
+        let text = try { std.sys.Fs.read_text(abs_paths[i])? } catch {
+            std.sys.IoError { .. } => fail mud_core.err("IO", "failed to read '${abs_paths[i]}'"),
+            std.Malformed { .. } => fail mud_core.err("IO", "invalid UTF-8 in '${abs_paths[i]}'"),
+        }
+        acc.push_str("SDK:${stamps[i].rel_path}\n")
+        acc.push_str(text)
         acc.push_str("\n---\n")
     }
+    let sdk_hash = mud_core.blake3_hex(std.bytes.Bytes.into_str(move acc) ?? "")
+    let entry = SdkHashCache {
+        sdk_dir: resolved_sdk,
+        files: move stamps,
+        sdk_hash: sdk_hash.clone(),
+    }
+    write_text_atomic(cache_path, std.json.encode(entry))
+    sdk_hash
+}
+
+fn hash_sdk_and_sources(sdk_dir: str, sources: [SourceFile], abi: str) -> (str, str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
+    let sdk_hash = cached_sdk_hash(sdk_dir)?
+    let acc = std.bytes.Bytes.with_capacity(4096)
+    acc.push_str("MUD-BLOOD-v2\n")
+    acc.push_str("SDK_HASH:$sdk_hash\n")
     for sf in sources {
         acc.push_str("SRC:${sf.rel_path}\n")
         acc.push_str(sf.text)
@@ -203,7 +299,7 @@ fn hash_sdk_and_sources(sdk_dir: str, sources: [SourceFile], abi: str) -> str ne
     acc.push_str("ABI:\n")
     acc.push_str(abi)
     let raw = std.bytes.Bytes.into_str(move acc) ?? ""
-    mud_core.blake3_hex(raw)
+    (sdk_hash, mud_core.blake3_hex(raw))
 }
 
 /// Discover a Blood plugin from a `.blood` file, `mud.toml`, or project directory.
@@ -264,7 +360,7 @@ pub fn discover_project(target: str) -> PluginProject needs { std.sys.Env, std.s
     let (ns, ty, has_view) = scan_plugin_entry(sources)?
     let abi_source = generate_abi_shim(ns, ty, has_view)
     let sdk_dir = find_sdk_dir()?
-    let source_hash = hash_sdk_and_sources(sdk_dir, sources, abi_source)?
+    let (sdk_hash, source_hash) = hash_sdk_and_sources(sdk_dir, sources, abi_source)?
 
     PluginProject {
         root_dir,
@@ -275,6 +371,7 @@ pub fn discover_project(target: str) -> PluginProject needs { std.sys.Env, std.s
         has_view,
         abi_source,
         source_hash,
+        sdk_hash,
         sdk_dir,
     }
 }
@@ -326,8 +423,36 @@ fn query_dl_json(handle: u64, is_view: bool) -> str needs { DlKernel } fails { m
     std.text.from_utf8_lossy(buf)
 }
 
-/// Compile (with caching) and introspect a Blood plugin.
-pub fn compile_plugin(target: str) -> CompiledPlugin needs { std.sys.Env, std.sys.Fs, std.sys.Process, DlKernel } fails { mud_core.MudError } {
+@derive(std.Json)
+struct PluginMetaSidecar {
+    version: u64 = 1u64
+    spec: mud.PluginSpec
+    view_json: str
+    latency_samples: u64
+    max_latency_samples: u64
+}
+
+fn meta_sidecar_path(lib_dir: str, key: str) -> str {
+    std.path.join(lib_dir, "libmud_${key[0..24]}.meta.json")
+}
+
+fn read_meta_sidecar(path: str) -> Option<PluginMetaSidecar> needs { std.sys.Fs } {
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => return .None,
+        std.Malformed { .. } => return .None,
+    }
+    let meta: PluginMetaSidecar = try { std.json.decode<PluginMetaSidecar>(text)? } catch {
+        _ => return .None,
+    }
+    if meta.version != 1u64 { return .None }
+    .Some(move meta)
+}
+
+fn compile_plugin_with_opt(
+    target: str,
+    opt_level: str,
+    require_cdylib: bool,
+) -> CompiledPlugin needs { std.sys.Env, std.sys.Fs, std.sys.Process, DlKernel } fails { mud_core.MudError } {
     let proj = discover_project(target)?
     let cdir = cache_dir()
     let lib_dir = std.path.join(cdir, "bin")
@@ -336,14 +461,65 @@ pub fn compile_plugin(target: str) -> CompiledPlugin needs { std.sys.Env, std.sy
         .MacOs => "dylib",
         _ => "so",
     }
-    let key = kernel_cache_key(proj.source_hash, "cdylib", "3")?
+    let key = kernel_cache_key(proj.source_hash, "cdylib", opt_level)?
     let lib_path = std.path.join(lib_dir, "libmud_${key[0..24]}.$suffix")
+    let meta_path = meta_sidecar_path(lib_dir, key)
+
+    if !require_cdylib {
+        if read_meta_sidecar(meta_path) is .Some(meta) {
+            return CompiledPlugin {
+                project: move proj,
+                spec: move meta.spec,
+                view_json: move meta.view_json,
+                latency_samples: meta.latency_samples,
+                max_latency_samples: meta.max_latency_samples,
+                kernel_hash: key,
+                cdylib_path: lib_path,
+                compile_ms: 0.0,
+                cache_hit: true,
+            }
+        }
+        if opt_level == "dev" {
+            let rel_key = kernel_cache_key(proj.source_hash, "cdylib", "3")?
+            if read_meta_sidecar(meta_sidecar_path(lib_dir, rel_key)) is .Some(meta) {
+                write_text_atomic(meta_path, std.json.encode(meta))
+                return CompiledPlugin {
+                    project: move proj,
+                    spec: move meta.spec,
+                    view_json: move meta.view_json,
+                    latency_samples: meta.latency_samples,
+                    max_latency_samples: meta.max_latency_samples,
+                    kernel_hash: key,
+                    cdylib_path: lib_path,
+                    compile_ms: 0.0,
+                    cache_hit: true,
+                }
+            }
+        }
+    }
+
     let cached = std.sys.Fs.exists(lib_path) ?? false
+    if cached {
+        if read_meta_sidecar(meta_path) is .Some(meta) {
+            return CompiledPlugin {
+                project: move proj,
+                spec: move meta.spec,
+                view_json: move meta.view_json,
+                latency_samples: meta.latency_samples,
+                max_latency_samples: meta.max_latency_samples,
+                kernel_hash: key,
+                cdylib_path: lib_path,
+                compile_ms: 0.0,
+                cache_hit: true,
+            }
+        }
+    }
+
     let compile_ms = 0.0
     if !cached {
-        let tmp_path = "${lib_path}.tmp.${std.perf.now_ns()}"
+        let tmp_path = "${lib_path}.tmp.${std.sys.Process.pid()}.${std.perf.now_ns()}"
         defer { std.sys.Fs.remove(tmp_path) ?? () }
-        compile_ms = build_project_artifact(proj, "cdylib", tmp_path, "3")?
+        compile_ms = build_project_artifact(proj, "cdylib", tmp_path, opt_level)?
         try { std.sys.Fs.rename(tmp_path, lib_path)? } catch {
             std.sys.IoError { .. } => {
                 if !(std.sys.Fs.exists(lib_path) ?? false) {
@@ -378,17 +554,36 @@ pub fn compile_plugin(target: str) -> CompiledPlugin needs { std.sys.Env, std.sy
     let max_lat_i32 = DlKernel.max_latency(handle, 48000.0)
     let max_latency_samples = if max_lat_i32 > 0i32 && max_lat_i32.to_u64() > latency_samples { max_lat_i32.to_u64() } else { latency_samples }
 
-    CompiledPlugin {
-        project: move proj,
+    let sidecar = PluginMetaSidecar {
+        version: 1u64,
         spec: move spec,
         view_json,
         latency_samples,
         max_latency_samples,
+    }
+    write_text_atomic(meta_path, std.json.encode(sidecar))
+
+    CompiledPlugin {
+        project: move proj,
+        spec: move sidecar.spec,
+        view_json: move sidecar.view_json,
+        latency_samples: sidecar.latency_samples,
+        max_latency_samples: sidecar.max_latency_samples,
         kernel_hash: key,
         cdylib_path: lib_path,
         compile_ms,
         cache_hit: cached,
     }
+}
+
+/// Compile (with caching, `--opt 3`) and introspect a Blood plugin for DSP execution.
+pub fn compile_plugin(target: str) -> CompiledPlugin needs { std.sys.Env, std.sys.Fs, std.sys.Process, DlKernel } fails { mud_core.MudError } {
+    compile_plugin_with_opt(target, "3", true)?
+}
+
+/// Compile (with caching, `--dev`) and introspect a Blood plugin for metadata-only commands.
+pub fn compile_plugin_meta(target: str) -> CompiledPlugin needs { std.sys.Env, std.sys.Fs, std.sys.Process, DlKernel } fails { mud_core.MudError } {
+    compile_plugin_with_opt(target, "dev", false)?
 }
 
 /// Generate C++ adapter header (`plugin.hpp`) for `host/MUDHost.cpp`.
