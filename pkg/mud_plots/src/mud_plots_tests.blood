@@ -144,3 +144,135 @@ test "waveform reduction keeps isolated extrema and the selected edges" {
     let single = sample_vertices(xs, 4300, 4301, 1632)
     assert single.len() == 1 && single[0] == 4300
 }
+
+fn ref_crc32_ieee(data: [u8]) -> u32 {
+    let crc = 0xffffffffu32
+    for b in data {
+        crc = crc ^ b.to_u32()
+        for _ in 0..8u64 {
+            let mask = if (crc & 1u32) != 0u32 { 0xedb88320u32 } else { 0u32 }
+            crc = (crc >> 1u32) ^ mask
+        }
+    }
+    crc ^ 0xffffffffu32
+}
+
+fn read_u32_be(data: [u8], off: u64) -> u32 {
+    (data[off].to_u32() << 24u32)
+        | (data[off + 1].to_u32() << 16u32)
+        | (data[off + 2].to_u32() << 8u32)
+        | data[off + 3].to_u32()
+}
+
+test "png encoder produces valid chunks, exact IEEE CRCs and byte-identical inflated IDAT" {
+    let w: u32 = 37
+    let h: u32 = 29
+    let rgba: Vec<u8> = Vec.with_capacity(w.to_u64() * h.to_u64() * 4)
+    for y in 0..h.to_u64() {
+        for x in 0..w.to_u64() {
+            rgba.push(((x * 7 + y * 3) & 255u64).to_u8())
+            rgba.push(((x * 13 ^ y * 5) & 255u64).to_u8())
+            rgba.push(((x + y * 11) & 255u64).to_u8())
+            rgba.push(if ((x + y) & 1u64) == 0u64 { 255u8 } else { 180u8 })
+        }
+    }
+    let expected_raw = std.bytes.Bytes.with_capacity(h.to_u64() * (1 + w.to_u64() * 4))
+    let row_bytes = w.to_u64() * 4
+    for y in 0..h.to_u64() {
+        expected_raw.push_byte(0u8)
+        let off = y * row_bytes
+        expected_raw.push_bytes(rgba[off..(off + row_bytes)])
+    }
+    let raw_bytes = std.bytes.Bytes.into_vec(move expected_raw)
+
+    let png = encode_png_rgba(w, h, rgba)
+    let sig: [u8; 8] = [137u8, 80u8, 78u8, 71u8, 13u8, 10u8, 26u8, 10u8]
+    for i in 0..8u64 { assert png[i] == sig[i] }
+
+    let pos: u64 = 8
+    let seen_ihdr = false
+    let seen_idat = false
+    let seen_iend = false
+    let idat_inflated: Vec<u8> = []
+    while pos < png.len() {
+        let clen = read_u32_be(png, pos).to_u64()
+        let tag_start = pos + 4
+        let body_start = pos + 8
+        let crc_start = body_start + clen
+        let got_crc = read_u32_be(png, crc_start)
+        let want_crc = ref_crc32_ieee(png[tag_start..crc_start])
+        assert got_crc == want_crc
+        if png[tag_start] == 'I' && png[tag_start + 1] == 'H' && png[tag_start + 2] == 'D' && png[tag_start + 3] == 'R' {
+            seen_ihdr = true
+            assert clen == 13
+            assert read_u32_be(png, body_start) == w
+            assert read_u32_be(png, body_start + 4) == h
+        } else if png[tag_start] == 'I' && png[tag_start + 1] == 'D' && png[tag_start + 2] == 'A' && png[tag_start + 3] == 'T' {
+            seen_idat = true
+            idat_inflated = std.compress.deflate.inflate_zlib(png[body_start..crc_start], std.compress.deflate.Options {})?
+        } else if png[tag_start] == 'I' && png[tag_start + 1] == 'E' && png[tag_start + 2] == 'N' && png[tag_start + 3] == 'D' {
+            seen_iend = true
+            assert clen == 0
+        }
+        pos = crc_start + 4
+    }
+    assert pos == png.len()
+    assert seen_ihdr && seen_idat && seen_iend
+    assert idat_inflated.len() == raw_bytes.len()
+    for i in 0..raw_bytes.len() {
+        assert idat_inflated[i] == raw_bytes[i]
+    }
+}
+
+test "response_view batched probes match individual probe points" {
+    let n: u64 = 1024
+    let imp: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n {
+        if i < 12 || i > 300 { imp.push(0.0f32) }
+        else {
+            let k = (i - 12).to_f64()
+            imp.push((0.5 * std.f64.exp(-k * 0.035) * std.f64.cos(k * 0.4)).to_f32())
+        }
+    }
+    let bins = n / 2 + 1
+    let freqs: Vec<f64> = Vec.with_capacity(bins)
+    let mag_db: Vec<f64> = Vec.with_capacity(bins)
+    let phase_rad: Vec<f64> = Vec.with_capacity(bins)
+    let gd: Vec<f64> = Vec.with_capacity(bins)
+    for k in 0..bins {
+        freqs.push(k.to_f64() * 48000.0 / n.to_f64())
+        mag_db.push(0.0)
+        phase_rad.push(0.0)
+        gd.push(0.0)
+    }
+    let rep = mud_lab.ResponseReport {
+        impulse: move imp,
+        peak_index: 12,
+        amp: 0.5,
+        channel: "left",
+        settings: [],
+        rate: 48000,
+        fft_size: n,
+        latency_samples: 12,
+        freqs: move freqs,
+        mag_db: move mag_db,
+        phase_rad: move phase_rad,
+        group_delay_ms: move gd,
+    }
+    // Fill FFT bins from exact probe so every vertex is consistent
+    for k in 0..bins {
+        let p = rep.probe(rep.freqs[k])
+        rep.mag_db[k] = p.gain_db
+        rep.phase_rad[k] = p.phase_rad
+        rep.group_delay_ms[k] = p.group_delay_ms
+    }
+    let scale = PlotScale { min_hz: 20.0, max_hz: 2000.0, min_db: -24.0, max_db: 24.0 }
+    let view = response_view(rep, scale, [], false)
+    assert view.points.len() > 50
+    for pt in view.points {
+        let single = rep.probe(pt.hz)
+        assert std.f64.abs(pt.gain_db - single.gain_db) <= 1.0e-9
+        assert std.f64.abs(pt.phase_rad - single.phase_rad) <= 1.0e-10
+        assert std.f64.abs(pt.group_delay_ms - single.group_delay_ms) <= 1.0e-7
+    }
+}

@@ -163,6 +163,7 @@ fn check_bands_block(
     mut errs: Vec<str>,
 ) {
     let c = bands_cur
+    let cached = BandSpectrum { rate: 0, fft_size: 0, bin_hz: 0.0, pow_dry: [], pow_wet: [] }
     loop {
         let nx = c.next_elem() ?? .None
         let .Some(bc) = nx else { break }
@@ -178,7 +179,24 @@ fn check_bands_block(
         }
         let lo_hz = hz_pair.0
         let hi_hz = hz_pair.1
-        let bm = try { measure_band(dry, wet, lo_hz, hi_hz)? } catch {
+        if !std.f64.is_finite(lo_hz) || !std.f64.is_finite(hi_hz) || lo_hz > hi_hz {
+            errs.push("band[${lo_hz}..${hi_hz}]: invalid frequency band [${lo_hz}..${hi_hz}] Hz")
+            continue
+        }
+        if dry.frames() == 0 || wet.frames() == 0 {
+            errs.push("band[${lo_hz}..${hi_hz}]: empty audio window for band [${lo_hz}..${hi_hz}] Hz")
+            continue
+        }
+        if cached.fft_size == 0 {
+            let built = try { analyze_band_spectrum(dry, wet)? } catch {
+                mud_core.MudError { message, .. } => {
+                    errs.push("band[${lo_hz}..${hi_hz}]: $message")
+                    continue
+                },
+            }
+            cached = move built
+        }
+        let bm = try { measure_band_from(cached, lo_hz, hi_hz)? } catch {
             mud_core.MudError { message, .. } => {
                 errs.push("band[${lo_hz}..${hi_hz}]: $message")
                 continue

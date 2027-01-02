@@ -40,27 +40,245 @@ pub fn ResponseReport.bin(r: ResponseReport, k: u64) -> ResponsePoint {
     ResponsePoint { hz: r.freqs[k], gain_db: r.mag_db[k], phase_rad: r.phase_rad[k], group_delay_ms: r.group_delay_ms[k] }
 }
 
+fn trimmed_impulse_span(impulse: [f32]) -> (u64, u64) {
+    let n = impulse.len()
+    let start = 0u64
+    while start < n && impulse[start] == 0.0f32 { start += 1 }
+    let end = n
+    while end > start && impulse[end - 1] == 0.0f32 { end -= 1 }
+    (start, end)
+}
+
 // Evaluate the same finite response at an arbitrary probe frequency.
 // The signed sample index preserves both reported latency and pre-ringing.
 pub fn ResponseReport.probe(r: ResponseReport, hz: f64) -> ResponsePoint {
-    let omega = -std.f64.TAU * hz / r.rate.to_f64()
+    let span = trimmed_impulse_span(r.impulse)
+    let start = span.0
+    let end = span.1
+    let sr = r.rate.to_f64()
+    let ms_per_sample = 1000.0 / sr
+    if start >= end {
+        return response_point(hz, 0.0, 0.0, 0.0, 0.0, ms_per_sample)
+    }
+    let omega = -std.f64.TAU * hz / sr
+    let half = std.f64.sin(0.5 * omega)
+    let alpha = 2.0 * half * half
+    let beta = std.f64.sin(omega)
+    let latency = r.latency_samples.to_f64()
     let re = 0.0
     let im = 0.0
     let tr = 0.0
     let ti = 0.0
-    for i in 0..r.impulse.len() {
-        if r.impulse[i] == 0.0f32 { continue }
-        let t = i.to_f64() - r.latency_samples.to_f64()
-        let wave = std.f64.sin_cos(omega*t)
-        let sample = r.impulse[i].to_f64() / r.amp
-        let real = sample * wave.1
-        let imag = sample * wave.0
-        re += real
-        im += imag
-        tr += t * real
-        ti += t * imag
+    let pos = start
+    while pos < end {
+        let chunk_end = if pos + 256 < end { pos + 256 } else { end }
+        let t0 = pos.to_f64() - latency
+        let w0 = std.f64.sin_cos(omega * t0)
+        let s = w0.0
+        let c = w0.1
+        for i in pos..chunk_end {
+            let raw = r.impulse[i]
+            if raw != 0.0f32 {
+                let sample = raw.to_f64() / r.amp
+                let t = i.to_f64() - latency
+                let real = sample * c
+                let imag = sample * s
+                re += real
+                im += imag
+                tr += t * real
+                ti += t * imag
+            }
+            let dc = alpha * c + beta * s
+            let ds = beta * c - alpha * s
+            c -= dc
+            s += ds
+        }
+        pos = chunk_end
     }
-    response_point(hz, re, im, tr, ti, 1000.0 / r.rate.to_f64())
+    response_point(hz, re, im, tr, ti, ms_per_sample)
+}
+
+// Batched frequency response evaluation: trims leading/trailing zeros once
+// and evaluates 8 frequencies per pass via 4 x f64x2 resynced coupled-form phasors.
+pub fn ResponseReport.probe_many(r: ResponseReport, freqs_hz: [f64]) -> Vec<ResponsePoint> {
+    let m = freqs_hz.len()
+    let out: Vec<ResponsePoint> = Vec.with_capacity(m)
+    if m == 0 { return out }
+    let sr = r.rate.to_f64()
+    let ms_per_sample = 1000.0 / sr
+    let span = trimmed_impulse_span(r.impulse)
+    let start = span.0
+    let end = span.1
+    if start >= end {
+        for hz in freqs_hz {
+            out.push(response_point(hz, 0.0, 0.0, 0.0, 0.0, ms_per_sample))
+        }
+        return out
+    }
+    if m == 1 {
+        out.push(r.probe(freqs_hz[0]))
+        return out
+    }
+
+    let len = end - start
+    let latency = r.latency_samples.to_f64()
+    let chunk_size: u64 = 256
+    let num_chunks = (len + chunk_size - 1) / chunk_size
+    let h_buf: Vec<f64> = Vec.with_capacity(len)
+    let th_buf: Vec<f64> = Vec.with_capacity(len)
+    let chunk_nz: Vec<bool> = Vec.with_capacity(num_chunks)
+    for _ in 0..num_chunks { chunk_nz.push(false) }
+    for j in 0..len {
+        let raw = r.impulse[start + j]
+        if raw != 0.0f32 {
+            let sample = raw.to_f64() / r.amp
+            let t = (start + j).to_f64() - latency
+            h_buf.push(sample)
+            th_buf.push(t * sample)
+            chunk_nz[j / chunk_size] = true
+        } else {
+            h_buf.push(0.0)
+            th_buf.push(0.0)
+        }
+    }
+
+    let zero_v = std.simd.f64x2.splat(0.0)
+    let base: u64 = 0
+    while base < m {
+        let rem = m - base
+        let count = if rem < 8 { rem } else { 8u64 }
+        let om: [f64; 8] = [0.0; 8]
+        let al: [f64; 8] = [0.0; 8]
+        let be: [f64; 8] = [0.0; 8]
+        for k in 0..count {
+            let w = -std.f64.TAU * freqs_hz[base + k] / sr
+            let half = std.f64.sin(0.5 * w)
+            om[k] = w
+            al[k] = 2.0 * half * half
+            be[k] = std.f64.sin(w)
+        }
+        let a0 = std.simd.f64x2.from_array([al[0], al[1]])
+        let a1 = std.simd.f64x2.from_array([al[2], al[3]])
+        let a2 = std.simd.f64x2.from_array([al[4], al[5]])
+        let a3 = std.simd.f64x2.from_array([al[6], al[7]])
+        let b0 = std.simd.f64x2.from_array([be[0], be[1]])
+        let b1 = std.simd.f64x2.from_array([be[2], be[3]])
+        let b2 = std.simd.f64x2.from_array([be[4], be[5]])
+        let b3 = std.simd.f64x2.from_array([be[6], be[7]])
+
+        let re0 = zero_v
+        let re1 = zero_v
+        let re2 = zero_v
+        let re3 = zero_v
+        let im0 = zero_v
+        let im1 = zero_v
+        let im2 = zero_v
+        let im3 = zero_v
+        let tr0 = zero_v
+        let tr1 = zero_v
+        let tr2 = zero_v
+        let tr3 = zero_v
+        let ti0 = zero_v
+        let ti1 = zero_v
+        let ti2 = zero_v
+        let ti3 = zero_v
+
+        for ci in 0..num_chunks {
+            if !chunk_nz[ci] { continue }
+            let j0 = ci * chunk_size
+            let j_end = if j0 + chunk_size < len { j0 + chunk_size } else { len }
+            let t0 = (start + j0).to_f64() - latency
+            let w0 = std.f64.sin_cos(om[0] * t0)
+            let w1 = std.f64.sin_cos(om[1] * t0)
+            let w2 = std.f64.sin_cos(om[2] * t0)
+            let w3 = std.f64.sin_cos(om[3] * t0)
+            let w4 = std.f64.sin_cos(om[4] * t0)
+            let w5 = std.f64.sin_cos(om[5] * t0)
+            let w6 = std.f64.sin_cos(om[6] * t0)
+            let w7 = std.f64.sin_cos(om[7] * t0)
+            let c0 = std.simd.f64x2.from_array([w0.1, w1.1])
+            let c1 = std.simd.f64x2.from_array([w2.1, w3.1])
+            let c2 = std.simd.f64x2.from_array([w4.1, w5.1])
+            let c3 = std.simd.f64x2.from_array([w6.1, w7.1])
+            let s0 = std.simd.f64x2.from_array([w0.0, w1.0])
+            let s1 = std.simd.f64x2.from_array([w2.0, w3.0])
+            let s2 = std.simd.f64x2.from_array([w4.0, w5.0])
+            let s3 = std.simd.f64x2.from_array([w6.0, w7.0])
+
+            for j in j0..j_end {
+                let h = h_buf[j]
+                if h != 0.0 {
+                    let hv = std.simd.f64x2.splat(h)
+                    let thv = std.simd.f64x2.splat(th_buf[j])
+                    re0 = std.simd.f64x2.fma(hv, c0, re0)
+                    im0 = std.simd.f64x2.fma(hv, s0, im0)
+                    tr0 = std.simd.f64x2.fma(thv, c0, tr0)
+                    ti0 = std.simd.f64x2.fma(thv, s0, ti0)
+                    re1 = std.simd.f64x2.fma(hv, c1, re1)
+                    im1 = std.simd.f64x2.fma(hv, s1, im1)
+                    tr1 = std.simd.f64x2.fma(thv, c1, tr1)
+                    ti1 = std.simd.f64x2.fma(thv, s1, ti1)
+                    re2 = std.simd.f64x2.fma(hv, c2, re2)
+                    im2 = std.simd.f64x2.fma(hv, s2, im2)
+                    tr2 = std.simd.f64x2.fma(thv, c2, tr2)
+                    ti2 = std.simd.f64x2.fma(thv, s2, ti2)
+                    re3 = std.simd.f64x2.fma(hv, c3, re3)
+                    im3 = std.simd.f64x2.fma(hv, s3, im3)
+                    tr3 = std.simd.f64x2.fma(thv, c3, tr3)
+                    ti3 = std.simd.f64x2.fma(thv, s3, ti3)
+                }
+                let dc0 = std.simd.f64x2.fma(a0, c0, std.simd.f64x2.mul(b0, s0))
+                let ds0 = std.simd.f64x2.sub(std.simd.f64x2.mul(b0, c0), std.simd.f64x2.mul(a0, s0))
+                c0 = std.simd.f64x2.sub(c0, dc0)
+                s0 = std.simd.f64x2.add(s0, ds0)
+
+                let dc1 = std.simd.f64x2.fma(a1, c1, std.simd.f64x2.mul(b1, s1))
+                let ds1 = std.simd.f64x2.sub(std.simd.f64x2.mul(b1, c1), std.simd.f64x2.mul(a1, s1))
+                c1 = std.simd.f64x2.sub(c1, dc1)
+                s1 = std.simd.f64x2.add(s1, ds1)
+
+                let dc2 = std.simd.f64x2.fma(a2, c2, std.simd.f64x2.mul(b2, s2))
+                let ds2 = std.simd.f64x2.sub(std.simd.f64x2.mul(b2, c2), std.simd.f64x2.mul(a2, s2))
+                c2 = std.simd.f64x2.sub(c2, dc2)
+                s2 = std.simd.f64x2.add(s2, ds2)
+
+                let dc3 = std.simd.f64x2.fma(a3, c3, std.simd.f64x2.mul(b3, s3))
+                let ds3 = std.simd.f64x2.sub(std.simd.f64x2.mul(b3, c3), std.simd.f64x2.mul(a3, s3))
+                c3 = std.simd.f64x2.sub(c3, dc3)
+                s3 = std.simd.f64x2.add(s3, ds3)
+            }
+        }
+
+        let re_a = [
+            std.simd.f64x2.lane(re0, 0), std.simd.f64x2.lane(re0, 1),
+            std.simd.f64x2.lane(re1, 0), std.simd.f64x2.lane(re1, 1),
+            std.simd.f64x2.lane(re2, 0), std.simd.f64x2.lane(re2, 1),
+            std.simd.f64x2.lane(re3, 0), std.simd.f64x2.lane(re3, 1),
+        ]
+        let im_a = [
+            std.simd.f64x2.lane(im0, 0), std.simd.f64x2.lane(im0, 1),
+            std.simd.f64x2.lane(im1, 0), std.simd.f64x2.lane(im1, 1),
+            std.simd.f64x2.lane(im2, 0), std.simd.f64x2.lane(im2, 1),
+            std.simd.f64x2.lane(im3, 0), std.simd.f64x2.lane(im3, 1),
+        ]
+        let tr_a = [
+            std.simd.f64x2.lane(tr0, 0), std.simd.f64x2.lane(tr0, 1),
+            std.simd.f64x2.lane(tr1, 0), std.simd.f64x2.lane(tr1, 1),
+            std.simd.f64x2.lane(tr2, 0), std.simd.f64x2.lane(tr2, 1),
+            std.simd.f64x2.lane(tr3, 0), std.simd.f64x2.lane(tr3, 1),
+        ]
+        let ti_a = [
+            std.simd.f64x2.lane(ti0, 0), std.simd.f64x2.lane(ti0, 1),
+            std.simd.f64x2.lane(ti1, 0), std.simd.f64x2.lane(ti1, 1),
+            std.simd.f64x2.lane(ti2, 0), std.simd.f64x2.lane(ti2, 1),
+            std.simd.f64x2.lane(ti3, 0), std.simd.f64x2.lane(ti3, 1),
+        ]
+        for k in 0..count {
+            out.push(response_point(freqs_hz[base + k], re_a[k], im_a[k], tr_a[k], ti_a[k], ms_per_sample))
+        }
+        base += 8
+    }
+    out
 }
 
 pub fn ResponseReport.peak_offset(r: ResponseReport) -> i64 {
