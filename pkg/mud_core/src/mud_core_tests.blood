@@ -45,6 +45,162 @@ test "wav f32 and pcm16 round-trip" {
     assert std.f32.abs(a.left[12] - c.left[12]) < 1.0e-3f32
 }
 
+fn build_wav_header(fmt_tag: u16, channels: u16, rate: u32, bits: u16, data_bytes: u32) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(44u64 + data_bytes.to_u64())
+    let block_align = channels * (bits / 8u16)
+    let byte_rate = rate * block_align.to_u32()
+    out.push_str("RIFF")
+    out.push_u32_le(36u32 + data_bytes)
+    out.push_str("WAVE")
+    out.push_str("fmt ")
+    out.push_u32_le(16u32)
+    out.push_u16_le(fmt_tag)
+    out.push_u16_le(channels)
+    out.push_u32_le(rate)
+    out.push_u32_le(byte_rate)
+    out.push_u16_le(block_align)
+    out.push_u16_le(bits)
+    out.push_str("data")
+    out.push_u32_le(data_bytes)
+    out
+}
+
+test "wav f32, pcm16, pcm24 decode bit-exact across odd lengths and mono/stereo" {
+    let lengths: [u64; 10] = [0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 7u64, 8u64, 17u64, 67u64]
+
+    for li in 0..lengths.len() {
+        let n = lengths[li]
+
+        // 1. IEEE f32 stereo & mono bit-exact decode
+        for ch_idx in 0..2u64 {
+            let ch: u16 = if ch_idx == 0u64 { 2u16 } else { 1u16 }
+            let out = build_wav_header(3u16, ch, 48000u32, 32u16, (n * ch.to_u64() * 4u64).to_u32())
+            let exp_l: Vec<f32> = Vec.with_capacity(n)
+            let exp_r: Vec<f32> = Vec.with_capacity(n)
+            for i in 0..n {
+                let fl = if i == 0u64 { -0.0f32 } else { ((i.to_f64() - 13.0) * 0.03125).to_f32() }
+                let fr = if ch == 2u16 { ((i.to_f64() * -0.01953125) + 0.375).to_f32() } else { fl }
+                out.push_u32_le(std.f32.to_bits(fl))
+                if ch == 2u16 { out.push_u32_le(std.f32.to_bits(fr)) }
+                exp_l.push(fl)
+                exp_r.push(fr)
+            }
+            let dec = decode_wav(std.bytes.Bytes.into_vec(move out))?
+            assert dec.frames() == n
+            assert dec.mono == (ch == 1u16)
+            for i in 0..n {
+                assert std.f32.to_bits(dec.left[i]) == std.f32.to_bits(exp_l[i])
+                assert std.f32.to_bits(dec.right[i]) == std.f32.to_bits(exp_r[i])
+            }
+        }
+
+        // 2. PCM16 stereo & mono bit-exact decode (including -32768 and 32767)
+        for ch_idx in 0..2u64 {
+            let ch: u16 = if ch_idx == 0u64 { 2u16 } else { 1u16 }
+            let out = build_wav_header(1u16, ch, 44100u32, 16u16, (n * ch.to_u64() * 2u64).to_u32())
+            let exp_l: Vec<f32> = Vec.with_capacity(n)
+            let exp_r: Vec<f32> = Vec.with_capacity(n)
+            for i in 0..n {
+                let il: i16 = if i == 0u64 { -32768i16 }
+                    else if i == 1u64 { 32767i16 }
+                    else if i == 2u64 { -1i16 }
+                    else { ((i.to_i64() * 997i64 - 16000i64) % 32767i64).to_i16() }
+                let ir: i16 = if ch == 2u16 {
+                    if i == 0u64 { 32767i16 } else if i == 1u64 { -32768i16 }
+                    else { ((i.to_i64() * -733i64 + 8192i64) % 32767i64).to_i16() }
+                } else { il }
+                out.push_u16_le(il.to_u16())
+                if ch == 2u16 { out.push_u16_le(ir.to_u16()) }
+                exp_l.push(il.to_f32() / 32768.0f32)
+                exp_r.push(ir.to_f32() / 32768.0f32)
+            }
+            let dec = decode_wav(std.bytes.Bytes.into_vec(move out))?
+            assert dec.frames() == n
+            assert dec.mono == (ch == 1u16)
+            for i in 0..n {
+                assert std.f32.to_bits(dec.left[i]) == std.f32.to_bits(exp_l[i])
+                assert std.f32.to_bits(dec.right[i]) == std.f32.to_bits(exp_r[i])
+            }
+        }
+
+        // 3. PCM24 stereo & mono bit-exact decode (including -8388608 and +8388607)
+        for ch_idx in 0..2u64 {
+            let ch: u16 = if ch_idx == 0u64 { 2u16 } else { 1u16 }
+            let out = build_wav_header(1u16, ch, 96000u32, 24u16, (n * ch.to_u64() * 3u64).to_u32())
+            let exp_l: Vec<f32> = Vec.with_capacity(n)
+            let exp_r: Vec<f32> = Vec.with_capacity(n)
+            for i in 0..n {
+                let il: i32 = if i == 0u64 { -8388608i32 }
+                    else if i == 1u64 { 8388607i32 }
+                    else if i == 2u64 { -1i32 }
+                    else { ((i.to_i64() * 196613i64 - 4000000i64) % 8388607i64).to_i32() }
+                let ir: i32 = if ch == 2u16 {
+                    if i == 0u64 { 8388607i32 } else if i == 1u64 { -8388608i32 }
+                    else { ((i.to_i64() * -131071i64 + 2000000i64) % 8388607i64).to_i32() }
+                } else { il }
+                out.push_u24_le(il.to_u32() & 0xffffffu32)
+                if ch == 2u16 { out.push_u24_le(ir.to_u32() & 0xffffffu32) }
+                exp_l.push(il.to_f32() / 8388608.0f32)
+                exp_r.push(ir.to_f32() / 8388608.0f32)
+            }
+            let dec = decode_wav(std.bytes.Bytes.into_vec(move out))?
+            assert dec.frames() == n
+            assert dec.mono == (ch == 1u16)
+            for i in 0..n {
+                assert std.f32.to_bits(dec.left[i]) == std.f32.to_bits(exp_l[i])
+                assert std.f32.to_bits(dec.right[i]) == std.f32.to_bits(exp_r[i])
+            }
+        }
+    }
+}
+
+test "wav pcm16 encode odd lengths, clamping, NaN, and round-trip" {
+    let lengths: [u64; 8] = [0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 7u64, 67u64]
+    for li in 0..lengths.len() {
+        let n = lengths[li]
+        let l: Vec<f32> = Vec.with_capacity(n)
+        let r: Vec<f32> = Vec.with_capacity(n)
+        for i in 0..n {
+            let lv = if i == 0u64 { -1.5f32 }
+                else if i == 1u64 { 1.5f32 }
+                else if i == 2u64 { std.f32.NAN }
+                else if i == 3u64 { 0.5f32 }
+                else { std.f64.sin(std.f64.TAU * 0.13 * i.to_f64()).to_f32() }
+            let rv = if i == 0u64 { 1.0f32 }
+                else if i == 1u64 { -1.0f32 }
+                else if i == 2u64 { -0.5f32 }
+                else { std.f64.cos(std.f64.TAU * 0.09 * i.to_f64()).to_f32() }
+            l.push(lv)
+            r.push(rv)
+        }
+        let a = Audio { rate: 48000u32, left: move l, right: move r }
+        let wav = encode_wav_pcm16(a)
+        assert wav.len() == 44u64 + n * 4u64
+        let dec = decode_wav(wav)?
+        assert dec.rate == 48000u32
+        assert dec.frames() == n
+        if n > 0u64 {
+            assert std.f32.to_bits(dec.left[0]) == std.f32.to_bits(-32767.0f32 / 32768.0f32)
+            assert std.f32.to_bits(dec.right[0]) == std.f32.to_bits(32767.0f32 / 32768.0f32)
+        }
+        if n > 1u64 {
+            assert std.f32.to_bits(dec.left[1]) == std.f32.to_bits(32767.0f32 / 32768.0f32)
+            assert std.f32.to_bits(dec.right[1]) == std.f32.to_bits(-32767.0f32 / 32768.0f32)
+        }
+        if n > 2u64 {
+            assert dec.left[2] == 0.0f32
+            assert std.f32.to_bits(dec.right[2]) == std.f32.to_bits(-16384.0f32 / 32768.0f32)
+        }
+        if n > 3u64 {
+            assert std.f32.to_bits(dec.left[3]) == std.f32.to_bits(16384.0f32 / 32768.0f32)
+        }
+        for i in 4..n {
+            assert std.f32.abs(a.left[i] - dec.left[i]) < 1.0e-4f32
+            assert std.f32.abs(a.right[i] - dec.right[i]) < 1.0e-4f32
+        }
+    }
+}
+
 test "fft forward and inverse round-trip" {
     let plan = FftPlan.new(256)?
     let re: Vec<f64> = []
