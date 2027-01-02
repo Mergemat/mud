@@ -21,6 +21,21 @@ struct Layout {
 struct LayerCache {
     images: Map<str, str>
     programs: Map<str, (str, str, str)>
+    pending_index: Map<str, u64>
+    pending_jobs: Vec<TranslationJob>
+    naga: NagaIdentity
+    cache_dir: str
+}
+
+fn new_layer_cache() -> LayerCache needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    LayerCache {
+        images: Map.new(),
+        programs: Map.new(),
+        pending_index: Map.new(),
+        pending_jobs: [],
+        naga: naga_identity(),
+        cache_dir: shader_cache_dir(),
+    }
 }
 
 fn png(base_path: str, asset: str, mut cache: LayerCache) -> str needs { std.sys.Fs } fails { mud_core.MudError } {
@@ -54,13 +69,32 @@ pub struct ShaderLayer {
     pub passes: u64
 }
 
-fn compile_shader_spec(
+struct PreparedLayer {
+    src: str
+    is_wgsl: bool
+    raw_metal: str
+    spirv: str
+    gpu: str
+    pending_slot: Option<u64>
+    passes: u64
+    image: str
+    images: Vec<str>
+    fill: str
+    x: f64
+    y: f64
+    width: f64
+    height: f64
+    scale: f64
+    fps: u64
+}
+
+fn prepare_shader_spec(
     sh: mud.ShaderSpec,
     base_path: str,
     target: Target,
     params: [mud.Param],
     mut cache: LayerCache,
-) -> ShaderLayer needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
+) -> PreparedLayer needs { std.sys.Fs } fails { mud_core.MudError } {
     if !sh.src.ends_with(".wgsl") && !sh.src.ends_with(".metal") {
         fail mud_core.err("VIEW", "expected .wgsl or .metal shader path, got '${sh.src}'")
     }
@@ -96,36 +130,74 @@ fn compile_shader_spec(
             z: gz,
         })
     }
-    let (metal, spirv, gpu) = if sh.src.ends_with(".metal") {
+    let is_wgsl = !sh.src.ends_with(".metal")
+    let raw_metal = ""
+    let spirv = ""
+    let gpu = "{}"
+    let pending_slot: Option<u64> = .None
+
+    if !is_wgsl {
         if target == .Vulkan { fail mud_core.err("VIEW", "Metal source is macOS-only. Use WGSL for Vulkan.") }
         if passes > 1u64 || samples > 1u64 || !image.is_empty() || !args.is_empty() || !sh.constants.is_empty() {
             fail mud_core.err("VIEW", "custom layer resources and passes require WGSL")
         }
-        (source.clone(), "", "{}")
+        raw_metal = source.clone()
     } else {
         let request = std.json.encode(Layout { params: move ids, args: move args })
-        let parts: Vec<str> = [file.clone(), sh.constants.clone(), "$samples", "$passes", "${image.is_empty()}", request.clone()]
-        let key = std.json.encode(parts)
+        let wgsl_text = build_layer_wgsl(
+            source,
+            samples.to_u32(),
+            passes.to_u32(),
+            !image.is_empty(),
+            LayerOptions { textures: !images.is_empty() },
+        )
+        let user_lines = source.split("\n").len()
+        let key = shader_cache_key(cache.naga, CacheKeySpec {
+            target,
+            lines: user_lines,
+            constants: sh.constants.clone(),
+            request: request.clone(),
+            src: wgsl_text.clone(),
+        })
         if cache.programs.lookup(key) is .Some(code) {
-            code.clone()
+            raw_metal = code.0.clone()
+            spirv = code.1.clone()
+            gpu = code.2.clone()
+        } else if cache.naga.valid && read_shader_cache(cache.cache_dir, key, target) is .Some(hit) {
+            raw_metal = hit.0.clone()
+            spirv = hit.1.clone()
+            gpu = hit.2.clone()
+            cache.programs.insert(key, move hit)
+        } else if cache.pending_index.lookup(key) is .Some(slot) {
+            pending_slot = .Some(slot)
         } else {
-            let compiled = compile_layer(
-                file, source, samples.to_u32(), passes.to_u32(), !image.is_empty(), target,
-                LayerOptions { request, constants: sh.constants.clone(), textures: !images.is_empty() },
-            )?
-            let code = (move compiled.metal, move compiled.spirv_hex, move compiled.gpu)
-            cache.programs.insert(key, code.clone())
-            move code
+            let slot = cache.pending_jobs.len()
+            let disk_key = if cache.naga.valid { key.clone() } else { "" }
+            cache.pending_jobs.push(TranslationJob {
+                path: move file,
+                src: move wgsl_text,
+                target,
+                lines: user_lines,
+                entry: "",
+                constants: sh.constants.clone(),
+                request: move request,
+                cache_key: move disk_key,
+            })
+            cache.pending_index.insert(key, slot)
+            pending_slot = .Some(slot)
         }
     }
-    ShaderLayer {
+
+    PreparedLayer {
         src: sh.src.clone(),
-        source: move metal,
+        is_wgsl,
+        raw_metal,
         spirv,
+        gpu,
+        pending_slot,
         passes,
         image,
         images: move images,
-        gpu,
         fill: sh.fill.clone(),
         x: sh.x,
         y: sh.y,
@@ -134,4 +206,41 @@ fn compile_shader_spec(
         scale: if sh.scale > 0.0 { sh.scale } else { 1.0 },
         fps: if sh.fps > 0u64 { sh.fps } else { 30u64 },
     }
+}
+
+fn finalize_shader_layers(
+    prepared: Vec<PreparedLayer>,
+    cache: LayerCache,
+) -> Vec<ShaderLayer> needs { std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
+    let compiled = translate_batch(cache.naga, cache.cache_dir, cache.pending_jobs)?
+    let out: Vec<ShaderLayer> = Vec.with_capacity(prepared.len())
+    for p in prepared {
+        let (raw_metal, spirv, gpu) = if p.pending_slot is .Some(idx) {
+            (compiled[idx].0.clone(), compiled[idx].1.clone(), compiled[idx].2.clone())
+        } else {
+            (p.raw_metal.clone(), p.spirv.clone(), p.gpu.clone())
+        }
+        let metal = if p.is_wgsl {
+            format_layer_metal(raw_metal, p.passes.to_u32())
+        } else {
+            move raw_metal
+        }
+        out.push(ShaderLayer {
+            src: p.src.clone(),
+            source: move metal,
+            spirv: move spirv,
+            passes: p.passes,
+            image: p.image.clone(),
+            images: p.images.clone(),
+            gpu: move gpu,
+            fill: p.fill.clone(),
+            x: p.x,
+            y: p.y,
+            width: p.width,
+            height: p.height,
+            scale: p.scale,
+            fps: p.fps,
+        })
+    }
+    move out
 }

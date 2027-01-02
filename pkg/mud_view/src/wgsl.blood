@@ -3,6 +3,8 @@ namespace mud_view
 // The native editor uses this marker to identify MUD layer shaders.
 pub const MSL_HEADER: str = "// MUD WGSL v1\n"
 
+const SHADER_CACHE_LIMIT: u64 = 512
+
 @derive(Copy, Eq)
 pub enum Target { Metal, Vulkan, Both }
 
@@ -78,15 +80,15 @@ struct LayerOptions {
     textures: bool = false
 }
 
-fn compile_layer(
-    path: str,
-    source: str,
-    samples: u32,
-    passes: u32,
-    image: bool,
-    target: Target,
-    options: LayerOptions,
-) -> CompiledShader needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
+fn target_name(target: Target) -> str {
+    match target {
+        .Metal => "metal",
+        .Vulkan => "spv",
+        .Both => "both",
+    }
+}
+
+fn build_layer_wgsl(source: str, samples: u32, passes: u32, image: bool, options: LayerOptions) -> str {
     let wgsl = std.bytes.Bytes.with_capacity(source.len() + 2048)
     // Keep directives first and all user diagnostics on their original lines.
     wgsl.push_str(source)
@@ -100,16 +102,305 @@ fn compile_layer(
         wgsl.push_str("    if (passInfo.index + 1u < passInfo.count) { return mud(p.xy / u.resolution); }\n")
     }
     wgsl.push_str(wgsl_frag_tail(samples))
+    std.bytes.Bytes.into_str(move wgsl) ?? ""
+}
 
-    let text = std.bytes.Bytes.into_str(move wgsl) ?? ""
-    let (code,spirv_hex,gpu) = translate(path,text,target,source.split("\n").len(),"",options.constants,options.request)?
+fn format_layer_metal(code: str, passes: u32) -> str {
     let flags = if passes > 1u32 { "// MUD feedback\n" } else { "" }
-    let metal = if code.is_empty() { "" } else { "$MSL_HEADER$flags$code" }
+    if code.is_empty() { "" } else { "$MSL_HEADER$flags$code" }
+}
+
+struct NagaIdentity {
+    exe: str
+    resolved: str
+    len: u64
+    mtime_ns: i64
+    valid: bool
+}
+
+fn naga_identity() -> NagaIdentity needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let exe = naga_path()
+    let resolved = std.sys.Fs.resolve(exe) ?? exe.clone()
+    let st = try { std.sys.Fs.stat(resolved)? } catch {
+        std.sys.IoError { .. } => return NagaIdentity {
+            exe: move exe,
+            resolved: move resolved,
+            len: 0u64,
+            mtime_ns: 0i64,
+            valid: false,
+        }
+    }
+    NagaIdentity {
+        exe: move exe,
+        resolved: move resolved,
+        len: st.len,
+        mtime_ns: st.modified.ns,
+        valid: st.kind == .File,
+    }
+}
+
+fn shader_cache_dir() -> str needs { std.sys.Env } {
+    std.path.join(mud_runtime.cache_dir(), "shaders")
+}
+
+@derive(std.Json)
+struct CacheKeyMeta {
+    v: u32
+    naga_path: str
+    naga_len: u64
+    naga_mtime_ns: i64
+    target: str
+    lines: u64
+    entry: str
+    constants: str
+    request: str
+}
+
+@derive(std.Json)
+struct CachedTranslation {
+    metal: str
+    spirv: str
+    gpu: str
+}
+
+struct CacheKeySpec {
+    target: Target
+    lines: u64
+    entry: str = ""
+    constants: str = ""
+    request: str = "{}"
+    src: str
+}
+
+fn shader_cache_key(naga: NagaIdentity, spec: CacheKeySpec) -> str {
+    let meta = std.json.encode(CacheKeyMeta {
+        v: 1u32,
+        naga_path: naga.resolved.clone(),
+        naga_len: naga.len,
+        naga_mtime_ns: naga.mtime_ns,
+        target: target_name(spec.target),
+        lines: spec.lines,
+        entry: spec.entry.clone(),
+        constants: spec.constants.clone(),
+        request: spec.request.clone(),
+    })
+    mud_core.blake3_hex("$meta\n${spec.src}")
+}
+
+fn valid_translation(target: Target, metal: str, hex: str, gpu: str) -> bool {
+    if target != .Metal && (!hex.starts_with("07230203") || hex.len() % 8 != 0) {
+        return false
+    }
+    if target != .Vulkan && metal.is_empty() {
+        return false
+    }
+    !gpu.is_empty()
+}
+
+fn read_shader_cache(dir: str, key: str, target: Target) -> Option<(str, str, str)> needs { std.sys.Fs } {
+    let path = std.path.join(dir, "$key.json")
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => return .None,
+        std.Malformed { .. } => return .None,
+    }
+    let cached = try { std.json.decode<CachedTranslation>(text)? } catch {
+        std.json.Bad { .. } => return .None,
+    }
+    if !valid_translation(target, cached.metal, cached.spirv, cached.gpu) {
+        return .None
+    }
+    .Some((move cached.metal, move cached.spirv, move cached.gpu))
+}
+
+fn write_shader_cache(dir: str, key: str, item: CachedTranslation) needs { std.sys.Fs } {
+    try { std.sys.Fs.make_dir_all(dir)? } catch {
+        std.sys.IoError { .. } => return,
+    }
+    let path = std.path.join(dir, "$key.json")
+    let seed = std.sys.Fs.temp_seed("shader")
+    let tmp = "$path.tmp.${seed.0}.${seed.1}.${std.perf.now_ns()}"
+    defer { std.sys.Fs.remove(tmp) ?? () }
+    let payload = std.json.encode(item)
+    try { std.sys.write_text(tmp, payload)? } catch {
+        std.sys.IoError { .. } => return,
+    }
+    std.sys.Fs.rename(tmp, path) ?? ()
+}
+
+fn is_shader_cache_file(name: str) -> bool {
+    if name.len() != 69 || !name.ends_with(".json") { return false }
+    for i in 0..64u64 {
+        if !std.text.is_ascii_hexdigit(std.text.byte(name, i)) { return false }
+    }
+    true
+}
+
+fn prune_shader_cache(dir: str, limit: u64) needs { std.sys.Fs } {
+    if limit == 0u64 { return }
+    let entries = std.sys.Fs.list(dir) ?? []
+    if entries.len() < limit { return }
+    let files: Vec<(i64, str)> = []
+    for entry in entries {
+        if entry.kind != .File || !is_shader_cache_file(entry.name) { continue }
+        let path = std.path.join(dir, entry.name)
+        let info = try { std.sys.Fs.stat(path)? } catch { std.sys.IoError { .. } => continue }
+        if info.kind == .File { files.push((info.modified.ns, path)) }
+    }
+    if files.len() < limit { return }
+    files.sort_by_key { file => file.0 }
+    let keep = limit * 3 / 4
+    for i in 0..(files.len() - keep) {
+        std.sys.Fs.remove(files[i].1) ?? ()
+    }
+}
+
+@derive(std.Json)
+struct NagaBatchJob {
+    target: str
+    lines: u64
+    entry: str
+    constants: str
+    request: str
+    source: str
+}
+
+@derive(std.Json)
+struct NagaBatchResult {
+    ok: bool
+    metal: str
+    spirv: str
+    gpu: str
+    error: str
+}
+
+struct TranslationJob {
+    path: str
+    src: str
+    target: Target
+    lines: u64
+    entry: str
+    constants: str
+    request: str
+    cache_key: str
+}
+
+fn wgsl_diagnostic(path: str, src: str, lines: u64, msg_raw: str) -> mud_core.MudError {
+    let msg = msg_raw.trim()
+    let fields = msg.split("\t")
+    let line = if fields.len() >= 3 { std.num.parse_u64(fields[0]) ?? 1u64 } else { 1u64 }
+    let column = if fields.len() >= 3 { std.num.parse_u64(fields[1]) ?? 1u64 } else { 1u64 }
+    let reason = if fields.len() >= 3 { fields[2].clone() } else if msg.is_empty() { "mud-naga failed" } else { msg.clone() }
+    let hint = if lines > 0 { "implement fn mud(uv: vec2f) -> vec4f" } else { "" }
+    if lines > 0 && line > lines { line = 1; column = 1 }
+    mud_core.err_diag("shader", "WGSL", reason, path, line, column, 1, src, hint)
+}
+
+fn translate_batch(
+    naga: NagaIdentity,
+    cache_dir: str,
+    jobs: [TranslationJob],
+) -> Vec<(str, str, str)> needs { std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
+    if jobs.is_empty() { return [] }
+    let wire_jobs: Vec<NagaBatchJob> = Vec.with_capacity(jobs.len())
+    for job in jobs {
+        wire_jobs.push(NagaBatchJob {
+            target: target_name(job.target),
+            lines: job.lines,
+            entry: job.entry.clone(),
+            constants: job.constants.clone(),
+            request: job.request.clone(),
+            source: job.src.clone(),
+        })
+    }
+    let cmd = std.sys.command(naga.exe)
+    std.sys.arg(mut cmd, "batch")
+    let payload = std.json.encode(wire_jobs)
+    let result = try {
+        naga_process(cmd, payload)?
+    } catch {
+        std.sys.IoError { .. } => fail mud_core.err("WGSL", "cannot run '${naga.exe}'. Rebuild mud-naga or reinstall the MUD SDK")
+    }
+    let decoded = try { std.json.decode<Vec<NagaBatchResult>>(result.stdout)? } catch {
+        std.json.Bad { .. } => fail wgsl_diagnostic(jobs[0].path, jobs[0].src, jobs[0].lines, result.stderr)
+    }
+    if decoded.len() != jobs.len() {
+        fail mud_core.err("WGSL", "incomplete mud-naga output")
+    }
+    let out: Vec<(str, str, str)> = Vec.with_capacity(jobs.len())
+    let wrote = false
+    for i in 0..jobs.len() {
+        let item = decoded[i]
+        let job = jobs[i]
+        if !item.ok {
+            fail wgsl_diagnostic(job.path, job.src, job.lines, item.error)
+        }
+        if !valid_translation(job.target, item.metal, item.spirv, item.gpu) {
+            fail mud_core.err("WGSL", "incomplete mud-naga output")
+        }
+        if naga.valid && !job.cache_key.is_empty() {
+            write_shader_cache(
+                cache_dir,
+                job.cache_key,
+                CachedTranslation {
+                    metal: item.metal.clone(),
+                    spirv: item.spirv.clone(),
+                    gpu: item.gpu.clone(),
+                },
+            )
+            wrote = true
+        }
+        out.push((item.metal.clone(), item.spirv.clone(), item.gpu.clone()))
+    }
+    if wrote {
+        prune_shader_cache(cache_dir, SHADER_CACHE_LIMIT)
+    }
+    move out
+}
+
+fn compile_layer(
+    path: str,
+    source: str,
+    samples: u32,
+    passes: u32,
+    image: bool,
+    target: Target,
+    options: LayerOptions,
+) -> CompiledShader needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
+    let text = build_layer_wgsl(source, samples, passes, image, options)
+    let lines = source.split("\n").len()
+    let naga = naga_identity()
+    let cache_dir = shader_cache_dir()
+    let key = if naga.valid {
+        shader_cache_key(naga, CacheKeySpec {
+            target,
+            lines,
+            constants: options.constants.clone(),
+            request: options.request.clone(),
+            src: text.clone(),
+        })
+    } else { "" }
+    let (code, spirv_hex, gpu) = if naga.valid && read_shader_cache(cache_dir, key, target) is .Some(hit) {
+        move hit
+    } else {
+        let jobs: Vec<TranslationJob> = [TranslationJob {
+            path: path.clone(),
+            src: text.clone(),
+            target,
+            lines,
+            entry: "",
+            constants: options.constants.clone(),
+            request: options.request.clone(),
+            cache_key: key.clone(),
+        }]
+        let results = translate_batch(naga, cache_dir, jobs)?
+        (results[0].0.clone(), results[0].1.clone(), results[0].2.clone())
+    }
+    let metal = format_layer_metal(code, passes)
     CompiledShader { spirv_hex, metal, gpu, wgsl: move text }
 }
 
 pub fn compile_wgsl(path: str, source: str, samples: u32, passes: u32, image: bool) -> CompiledShader needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
-    compile_layer(path,source,samples,passes,image,.Both,LayerOptions {})?
+    compile_layer(path, source, samples, passes, image, .Both, LayerOptions {})?
 }
 
 // Release kits put both executables in libexec. The checkout launcher
@@ -118,54 +409,17 @@ fn naga_path() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     if std.sys.Env.var("MUD_NAGA") is .Some(path) { return path.clone() }
     let name = if std.os.target() is .Windows { "mud-naga.exe" } else { "mud-naga" }
     let root = std.sys.Env.var("MUD_ROOT") ?? "."
-    let local = std.path.join(std.path.join(root,"build"),name)
+    let local = std.path.join(std.path.join(root, "build"), name)
     let exe = try { std.sys.Process.self_path()? } catch { std.sys.IoError { .. } => return move local }
-    let sibling = mud_core.resolve_asset(exe,name)
+    let sibling = mud_core.resolve_asset(exe, name)
     if exe.ends_with("/mud") || exe.ends_with("\\mud.exe") || (std.sys.Fs.exists(sibling) ?? false) { return move sibling }
     move local
 }
 
-fn naga_process(cmd: std.sys.Command,src: str) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+fn naga_process(cmd: std.sys.Command, src: str) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
     let child = std.sys.spawn_stdin(cmd)?
     try { child.write_all(src)? } catch {
         err => { child.abort(); fail err }
     }
     child.close()?
-}
-
-fn translate(path: str,src: str,target: Target,lines: u64,entry: str,constants: str,request: str) -> (str,str,str)
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
-    let exe = naga_path()
-    let cmd = std.sys.command(exe)
-    std.sys.arg(mut cmd,match target { .Metal => "metal", .Vulkan => "spv", .Both => "both" })
-    std.sys.arg(mut cmd,"$lines")
-    std.sys.arg(mut cmd,entry)
-    std.sys.arg(mut cmd,constants)
-    let result = try {
-        if lines > 0 { naga_process(cmd,"$request\n$src")? } else { naga_process(cmd,src)? }
-    } catch {
-        std.sys.IoError { .. } => fail mud_core.err("WGSL","cannot run '$exe'. Rebuild mud-naga or reinstall the MUD SDK")
-    }
-    if result.status != .Code(0u8) {
-        let msg = result.stderr.trim()
-        let fields = msg.split("\t")
-        let line = if fields.len() >= 3 { std.num.parse_u64(fields[0]) ?? 1u64 } else { 1u64 }
-        let column = if fields.len() >= 3 { std.num.parse_u64(fields[1]) ?? 1u64 } else { 1u64 }
-        let reason = if fields.len() >= 3 { fields[2].clone() } else if msg.is_empty() { "mud-naga failed" } else { msg.clone() }
-        let hint = if lines > 0 { "implement fn mud(uv: vec2f) -> vec4f" } else { "" }
-        if lines > 0 && line > lines { line = 1; column = 1 }
-        fail mud_core.err_diag("shader","WGSL",reason,path,line,column,1,src,hint)
-    }
-    // Layers add one line of reflected JSON between the hex words and Metal source.
-    let sep = try { result.stdout.find("\n")? } catch { NotFound => fail mud_core.err("WGSL","missing mud-naga output") }
-    let hex = result.stdout[0..sep].trim()
-    let rest: view str = result.stdout[(sep+1)..]
-    let (gpu,metal) = if lines > 0 {
-        let cut = try { rest.find("\n")? } catch { NotFound => fail mud_core.err("WGSL","missing layer metadata") }
-        (rest[0..cut].trim(),rest[(cut+1)..].clone())
-    } else { ("{}",rest.to_owned()) }
-    if (target != .Metal && (!hex.starts_with("07230203") || hex.len()%8 != 0)) || (target != .Vulkan && metal.is_empty()) {
-        fail mud_core.err("WGSL","incomplete mud-naga output")
-    }
-    (move metal,move hex,move gpu)
 }
