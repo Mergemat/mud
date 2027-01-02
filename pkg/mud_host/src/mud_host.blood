@@ -176,6 +176,18 @@ pub fn check_desktop_tools() needs { std.sys.Env, std.sys.Fs, std.sys.Process } 
     if !issues.is_empty() { fail mud_core.err("HOST", std.text.join(issues, "\n")) }
 }
 
+fn use_ninja_generator(tools: DesktopTools) -> bool needs { std.sys.Env, std.sys.Fs } {
+    if !(std.os.target() is .Windows) { return true }
+    if tools.ninja.is_empty() { return false }
+    if std.sys.Env.var_non_empty("CC").is_some() || std.sys.Env.var_non_empty("CXX").is_some() {
+        return true
+    }
+    let has_msvc_env = std.sys.Env.var_non_empty("INCLUDE").is_some()
+        && std.sys.Env.var_non_empty("LIB").is_some()
+    if !has_msvc_env { return false }
+    std.sys.which("cl", .BinaryOnly).is_some() || std.sys.which("clang-cl", .BinaryOnly).is_some()
+}
+
 pub fn build_desktop(
     c: mud_runtime.CompiledPlugin,
     out_dir: str,
@@ -191,13 +203,38 @@ pub fn build_desktop(
         "-S", host_dir(), "-B", build_dir.clone(), "-DCMAKE_BUILD_TYPE=Release",
         "-DMUD_SDK_DIR=${absolute(sdk)?}",
     ]
-    if !(std.os.target() is .Windows) {
+    if use_ninja_generator(tools) {
         args.push("-G")
         args.push("Ninja")
         args.push("-DCMAKE_MAKE_PROGRAM=${tools.ninja}")
     }
+    let c_launcher = std.sys.Env.var_non_empty("CMAKE_C_COMPILER_LAUNCHER")
+    let cxx_launcher = std.sys.Env.var_non_empty("CMAKE_CXX_COMPILER_LAUNCHER")
+    let objc_launcher = std.sys.Env.var_non_empty("CMAKE_OBJC_COMPILER_LAUNCHER")
+    let objcxx_launcher = std.sys.Env.var_non_empty("CMAKE_OBJCXX_COMPILER_LAUNCHER")
+    if c_launcher is .Some(l) {
+        args.push("-DCMAKE_C_COMPILER_LAUNCHER=$l")
+        if std.os.target() is .MacOs && objc_launcher.is_none() {
+            args.push("-DCMAKE_OBJC_COMPILER_LAUNCHER=$l")
+        }
+    }
+    if cxx_launcher is .Some(l) {
+        args.push("-DCMAKE_CXX_COMPILER_LAUNCHER=$l")
+        if std.os.target() is .MacOs && objcxx_launcher.is_none() {
+            args.push("-DCMAKE_OBJCXX_COMPILER_LAUNCHER=$l")
+        }
+    }
+    if objc_launcher is .Some(l) { args.push("-DCMAKE_OBJC_COMPILER_LAUNCHER=$l") }
+    if objcxx_launcher is .Some(l) { args.push("-DCMAKE_OBJCXX_COMPILER_LAUNCHER=$l") }
     cmake(tools, args)?
-    let j = if jobs > 0 { jobs } else { 6u64 }
+    let j = if jobs > 0 {
+        jobs
+    } else if std.sys.Env.var_non_empty("CMAKE_BUILD_PARALLEL_LEVEL") is .Some(raw) {
+        let parsed = std.num.parse_u64(raw.trim()) ?? 0u64
+        if parsed > 0 { parsed } else { 6u64 }
+    } else {
+        6u64
+    }
     cmake(tools, ["--build", build_dir.clone(), "--config", "Release", "--parallel", "$j"])?
     cmake(tools, ["--install", build_dir.clone(), "--config", "Release", "--prefix", absolute(out_dir)?])?
     if validate { validate_product(c, build_dir, out_dir)? }
@@ -213,8 +250,12 @@ fn validate_product(
     if !(std.sys.Fs.exists(clap_bundle) ?? false) {
         fail mud_core.err("VALIDATE", "Build did not produce a CLAP bundle at '$clap_bundle'.")
     }
-    let probe_name = if std.os.target() is .Windows { "Release/mud-clap-probe.exe" } else { "mud-clap-probe" }
-    let probe_bin = std.path.join(build_dir, probe_name)
+    let probe_bin = if std.os.target() is .Windows {
+        let single = std.path.join(build_dir, "mud-clap-probe.exe")
+        if std.sys.Fs.exists(single) ?? false { single } else { std.path.join(build_dir, "Release/mud-clap-probe.exe") }
+    } else {
+        std.path.join(build_dir, "mud-clap-probe")
+    }
     if std.sys.Fs.exists(probe_bin) ?? false {
         let pr = run_cmd(probe_bin, [clap_bundle.clone()])?
         if !pr.0 { fail mud_core.err("VALIDATE", "CLAP smoke probe failed:\n${pr.2}\n${pr.1}") }

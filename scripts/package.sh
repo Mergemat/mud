@@ -10,10 +10,16 @@ case "$(uname -s)-$(uname -m)" in
     Linux-aarch64) asset=MUD-CLI-linux-arm64.tar.gz ;;
     *) echo "Unsupported build machine" >&2; exit 1 ;;
 esac
-stage=$(mktemp -d)
-trap 'rm -rf "$stage"' EXIT
+if [[ -n ${MUD_STAGE_DIR:-} ]]; then
+    mkdir -p "$MUD_STAGE_DIR"
+    stage=$(CDPATH='' cd -- "$MUD_STAGE_DIR" && pwd -P)
+    rm -rf "$stage/MUD"
+else
+    stage=$(mktemp -d)
+    trap 'rm -rf "$stage"' EXIT
+fi
 kit="$stage/MUD"
-mkdir -p "$kit/bin" "$kit/libexec" "$kit/lib" "$kit/skills" kits
+mkdir -p "$kit/bin" "$kit/libexec" "$kit/lib" "$kit/skills"
 install -m 755 scripts/mud-launcher.sh "$kit/bin/mud"
 install -m 755 build/mud "$kit/libexec/mud"
 install -m 755 build/mud-naga "$kit/libexec/mud-naga"
@@ -30,6 +36,10 @@ cp -R skills/mud "$kit/skills/"
 compiler=$(sh scripts/blood-version.sh)
 cp -Rp "$HOME/.blood/toolchains/v$compiler/" "$kit/toolchain"
 "$kit/toolchain/blood" --version
+if [[ -n ${MUD_STAGE_DIR:-} ]]; then
+    exit 0
+fi
+mkdir -p kits
 out=$PWD/kits
 if [[ $asset == *.zip ]]; then
     ditto -c -k --norsrc --keepParent "$kit" "$out/$asset"

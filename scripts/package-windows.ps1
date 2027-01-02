@@ -1,4 +1,7 @@
 #Requires -Version 7.4
+param(
+    [switch]$SkipArchive
+)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $version = & .\build\mud.exe --version
@@ -9,7 +12,8 @@ if ($version -notmatch '^\d+\.\d+\.\d+$' -or
 
 $stage = Join-Path $env:RUNNER_TEMP 'stage'
 $kit = Join-Path $stage 'MUD'
-New-Item -ItemType Directory -Path "$kit\bin", "$kit\libexec", "$kit\lib", "$kit\skills", kits | Out-Null
+Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Path "$kit\bin", "$kit\libexec", "$kit\lib", "$kit\skills" | Out-Null
 Copy-Item scripts\mud.cmd "$kit\bin"
 Copy-Item build\mud.exe, build\mud-naga.exe "$kit\libexec"
 node scripts/naga-notices.mjs "$kit\NAGA-NOTICES.txt"
@@ -21,21 +25,41 @@ Remove-Item "$kit\lib\mud\src\*_tests.blood", "$kit\lib\mud_core\src\*_tests.blo
 Copy-Item -Recurse skills\mud "$kit\skills"
 Copy-Item -Recurse host, docs, LICENSE $kit
 cmake "-DMUD_SDK=$kit/sdk" -P scripts/desktop-sdk.cmake
-Move-Item "$env:RUNNER_TEMP\blood" "$kit\toolchain"
-
-$asset = 'MUD-CLI-windows-x64.zip'
-$zip = Join-Path $PWD "kits\$asset"
-[IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip)
-$hash = (Get-FileHash $zip).Hash.ToLowerInvariant()
-[IO.File]::WriteAllText("$zip.sha256", "$hash  $asset`n")
+Copy-Item -Recurse "$env:RUNNER_TEMP\blood" "$kit\toolchain"
 
 # Run outside the checkout, without the CI toolchain or a warm DSP cache.
 $install = Join-Path $env:RUNNER_TEMP 'MUD test install'
-[IO.Compression.ZipFile]::ExtractToDirectory($zip, $install)
+Remove-Item -Recurse -Force $install -ErrorAction SilentlyContinue
+if ($SkipArchive) {
+    New-Item -ItemType Directory -Path $install | Out-Null
+    Move-Item $kit "$install\MUD"
+} else {
+    New-Item -ItemType Directory -Force -Path kits | Out-Null
+    $asset = 'MUD-CLI-windows-x64.zip'
+    $zip = Join-Path $PWD "kits\$asset"
+    Remove-Item -Force $zip, "$zip.sha256" -ErrorAction SilentlyContinue
+    [IO.Compression.ZipFile]::CreateFromDirectory($stage, $zip)
+    $hash = (Get-FileHash $zip).Hash.ToLowerInvariant()
+    [IO.File]::WriteAllText("$zip.sha256", "$hash  $asset`n")
+    [IO.Compression.ZipFile]::ExtractToDirectory($zip, $install)
+}
+$savedPath = $env:PATH
+$savedBloodCache = $env:BLOOD_CACHE_DIR
+$savedMudCache = $env:MUD_CACHE_DIR
+$savedSdkArchives = $env:MUD_SDK_ARCHIVES
 $env:MUD_CACHE_DIR = Join-Path $install 'cache'
 $env:BLOOD_CACHE_DIR = Join-Path $install 'ambient-blood-cache'
-Remove-Item Env:BLOOD_BIN -ErrorAction SilentlyContinue
-$env:PATH = "$install\MUD\bin;$env:PATH"
+Remove-Item Env:BLOOD_BIN, Env:MUD_SDK_ARCHIVES -ErrorAction SilentlyContinue
+$bloodBinDir = Join-Path $env:RUNNER_TEMP 'blood\bin'
+$filteredPath = ($env:PATH -split ';' | Where-Object { $_ -and ($_ -ine $bloodBinDir) }) -join ';'
+$env:PATH = "$install\MUD\bin;$filteredPath"
+$buildJobs = if ($env:CMAKE_BUILD_PARALLEL_LEVEL -match '^\d+$' -and [int]$env:CMAKE_BUILD_PARALLEL_LEVEL -gt 0) {
+    [int]$env:CMAKE_BUILD_PARALLEL_LEVEL
+} elseif ($env:NUMBER_OF_PROCESSORS -match '^\d+$') {
+    [int]$env:NUMBER_OF_PROCESSORS
+} else {
+    4
+}
 $examples = Join-Path $install 'MUD\skills\mud\examples'
 Push-Location $install
 try {
@@ -57,10 +81,11 @@ try {
     if (!(Test-Path 'MUD\sdk\clap\include\clap\clap.h') -or !(Test-Path 'MUD\sdk\clap-wrapper\CMakeLists.txt') -or !(Test-Path 'MUD\sdk\pluginval\pluginval.exe')) {
         throw 'Incomplete desktop SDK'
     }
-    mud build "$examples\saturator.blood" --out ".\native products" -j 3
+    mud build "$examples\saturator.blood" --out ".\native products" -j $buildJobs
     $bundle = '.\native products\Saturator.vst3'
     $module = "$bundle\Contents\x86_64-win"
     if (!(Test-Path "$module\Saturator.vst3") -or !(Test-Path "$module\mud_*.dll") -or
+        !(Test-Path '.\native products\Saturator.clap') -or
         !(Test-Path '.\native products\Saturator.exe') -or !(Test-Path '.\native products\mud_*.dll')) {
         throw 'Incomplete Windows plugin or standalone application'
     }
@@ -69,15 +94,24 @@ try {
     $old = (Get-FileHash "$module\$($product.kernel)").Hash
     (Get-Content "$examples\saturator.blood" -Raw).Replace('dry_l * drive + off', 'dry_l * drive * 0.9 + off') |
         Set-Content Saturator.blood -NoNewline
-    mud build Saturator.blood --out ".\native products" -j 3 --validate
+    mud build Saturator.blood --out ".\native products" -j $buildJobs
     $updated = (Get-FileHash "out\build\Saturator\generated\$($product.kernel)").Hash
     if ($old -eq $updated -or (Get-FileHash "$module\$($product.kernel)").Hash -ne $updated -or
         (Get-FileHash "native products\$($product.kernel)").Hash -ne $updated) {
         throw 'Stale DSP after incremental build'
     }
     New-Item -ItemType Directory scanned | Out-Null
+    Move-Item '.\native products\Saturator.clap' scanned
+    Copy-Item ".\native products\$($product.kernel)" scanned
     Move-Item $bundle scanned
-    # Exercise the relocated bundle without rebuilding it.
+    # Exercise the relocated CLAP and VST3 bundles once without rebuilding them.
+    $probe = if (Test-Path 'out\build\Saturator\mud-clap-probe.exe') {
+        'out\build\Saturator\mud-clap-probe.exe'
+    } else {
+        'out\build\Saturator\Release\mud-clap-probe.exe'
+    }
+    & $probe (Resolve-Path 'scanned\Saturator.clap').Path
+    if ($LASTEXITCODE -ne 0) { throw 'CLAP smoke probe failed' }
     & .\MUD\sdk\pluginval\pluginval.exe --strictness-level 5 --validate (Resolve-Path 'scanned\Saturator.vst3').Path
     if ($LASTEXITCODE -ne 0) { throw 'VST3 validation failed' }
     mud new .\Projects\Glow
@@ -85,4 +119,8 @@ try {
     if (!(Test-Path .\out\build\Saturator\generated\editor.json)) { throw 'Missing native editor' }
 } finally {
     Pop-Location
+    $env:PATH = $savedPath
+    if ($null -ne $savedBloodCache) { $env:BLOOD_CACHE_DIR = $savedBloodCache } else { Remove-Item Env:BLOOD_CACHE_DIR -ErrorAction SilentlyContinue }
+    if ($null -ne $savedMudCache) { $env:MUD_CACHE_DIR = $savedMudCache } else { Remove-Item Env:MUD_CACHE_DIR -ErrorAction SilentlyContinue }
+    if ($null -ne $savedSdkArchives) { $env:MUD_SDK_ARCHIVES = $savedSdkArchives } else { Remove-Item Env:MUD_SDK_ARCHIVES -ErrorAction SilentlyContinue }
 }

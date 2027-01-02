@@ -1,7 +1,16 @@
 #!/usr/bin/env bash
-# Exercise the generated installer, including its real digest check, offline.
+# Exercise the generated installer (or a staged kit via MUD_KIT_DIR), offline.
 set -euo pipefail
 root=$PWD
+scope=${MUD_TEST_SCOPE:-full}
+case "$scope" in
+    full|native) ;;
+    *) echo "Unsupported MUD_TEST_SCOPE: $scope (expected full or native)" >&2; exit 2 ;;
+esac
+staged_kit=""
+if [[ -n ${MUD_KIT_DIR:-} ]]; then
+    staged_kit=$(CDPATH='' cd -- "$MUD_KIT_DIR" && pwd -P)
+fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export HOME="$tmp/home" MUD_PREFIX="$tmp/test install" MUD_CACHE_DIR="$tmp/cache"
@@ -9,20 +18,27 @@ unset BLOOD_BIN MUD_ROOT MUD_NAGA MUD_CLAP_SDK_DIR MUD_CLAP_WRAPPER_DIR MUD_TOOL
 export BLOOD_CACHE_DIR="$tmp/ambient-blood-cache"
 mkdir -p "$HOME"
 version=$("$root/build/mud" --version)
-sed -e "s|^base=.*|base=file://$tmp|" -e "s/--proto '=https'/--proto '=file'/" kits/install.sh > "$tmp/install.sh"
-for archive in kits/*.zip kits/*.tar.gz; do
-    if [[ -f $archive ]]; then ln -s "$root/$archive" "$tmp/"; fi
-done
-cd "$tmp"
-mkdir -p "$MUD_PREFIX/bin"
-touch "$MUD_PREFIX/bin/mud"
-if sh install.sh; then echo 'Overwrote an unrelated binary'; exit 1; fi
-rm "$MUD_PREFIX/bin/mud"
-sh install.sh
-sh install.sh
-export PATH="$MUD_PREFIX/bin:$PATH"
+if [[ -z $staged_kit ]]; then
+    sed -e "s|^base=.*|base=file://$tmp|" -e "s/--proto '=https'/--proto '=file'/" kits/install.sh > "$tmp/install.sh"
+    for archive in kits/*.zip kits/*.tar.gz; do
+        if [[ -f $archive ]]; then ln -s "$root/$archive" "$tmp/"; fi
+    done
+    cd "$tmp"
+    mkdir -p "$MUD_PREFIX/bin"
+    touch "$MUD_PREFIX/bin/mud"
+    if sh install.sh; then echo 'Overwrote an unrelated binary'; exit 1; fi
+    rm "$MUD_PREFIX/bin/mud"
+    sh install.sh
+    sh install.sh
+    export PATH="$MUD_PREFIX/bin:$PATH"
+    kit="$MUD_PREFIX/share/mud/current"
+else
+    cd "$tmp"
+    test -x "$staged_kit/bin/mud"
+    export PATH="$staged_kit/bin:$PATH"
+    kit="$staged_kit"
+fi
 test "$(mud --version)" = "$version"
-kit="$MUD_PREFIX/share/mud/current"
 cmp "$kit/skills/mud/SKILL.md" "$root/skills/mud/SKILL.md"
 cmp "$kit/libexec/mud" "$root/build/mud"
 test -s "$kit/lib/mud/package.blood"
@@ -58,7 +74,6 @@ printf '%s\n' '#!/bin/sh' 'exit 1' > "$tmp/minimal/ninja"
 chmod +x "$tmp/minimal/"{cmake,ninja}
 test "$(PATH="$tmp/minimal:$PATH" mud doctor)" = "Ready to build desktop plugins."
 test -z "$(mud doctor -q)"
-python3 "$root/tests/terminal.py" "$(command -v mud)"
 cmp "$kit/libexec/mud-naga" "$root/build/mud-naga"
 test -s "$kit/NAGA-NOTICES.txt"
 test -s "$kit/sdk/clap/include/clap/clap.h"
@@ -69,6 +84,9 @@ mud doctor --json > doctor.json
 grep -Fq '"clap_sdk_cached":true' doctor.json
 grep -Fq '"clap_wrapper_cached":true' doctor.json
 grep -Fq '"validator_cached":true' doctor.json
+example="$kit/skills/mud/examples/saturator.blood"
+if [[ $scope == full ]]; then
+python3 "$root/tests/terminal.py" "$(command -v mud)"
 # Check compact help, topic guides and usage errors in the installed kit.
 test "$(mud)" = "$(mud --help)"
 mud --help-all > commands.txt
@@ -300,7 +318,6 @@ pub fn view() -> mud.View {
     v
 }
 BLOOD
-example="$kit/skills/mud/examples/saturator.blood"
 test "$(mud check shader.blood "$example")" = "ok: check"
 mud build --portable shader.blood --out compute
 grep -q '"type":"Shader"' compute/generated/editor.json
@@ -309,6 +326,7 @@ grep -q "unrecognized subcommand 'shader'" usage.log
 mud test "$kit/skills/mud/examples/delay.blood"
 python3 "$root/tests/documentation.py" "$kit"
 python3 "$root/tests/dsp.py" "$(command -v mud)"
+fi
 mud build --portable "$kit/skills/mud/examples/gain.blood" --out export
 test -s export/generated/libmud_kernel.a
 test ! -e "$BLOOD_CACHE_DIR/v1/ws"
@@ -316,24 +334,33 @@ test -z "$(find "$MUD_CACHE_DIR" -maxdepth 1 -name '.kernel.*' -print -quit)"
 test -s export/generated/editor.json
 test ! -e export/generated/editor.html
 grep -q '"editor_kind":"blood"' export/generated/metadata.json
-for archive in *.zip *.tar.gz; do
-    if [[ -L $archive ]]; then rm "$archive"; echo broken > "$archive"; fi
-done
-if sh install.sh; then echo 'Accepted corrupt archive'; exit 1; fi
-test "$(mud --version)" = "$version"
+if [[ -z $staged_kit ]]; then
+    for archive in *.zip *.tar.gz; do
+        if [[ -L $archive ]]; then rm "$archive"; echo broken > "$archive"; fi
+    done
+    if sh install.sh; then echo 'Accepted corrupt archive'; exit 1; fi
+    test "$(mud --version)" = "$version"
+fi
 if [[ ${MUD_TEST_NATIVE:-0} == 1 ]]; then
     # Build with no project cache, using only the installed kit and system tools.
     test ! -e .tools
+    if [[ -n ${CMAKE_BUILD_PARALLEL_LEVEL:-} ]]; then
+        build_jobs=$CMAKE_BUILD_PARALLEL_LEVEL
+    elif [[ $(uname -s) == Darwin ]]; then
+        build_jobs=$(sysctl -n hw.ncpu)
+    else
+        build_jobs=$(nproc)
+    fi
     export HTTPS_PROXY=http://127.0.0.1:1 HTTP_PROXY=http://127.0.0.1:1
     export https_proxy="$HTTPS_PROXY" http_proxy="$HTTP_PROXY" NO_PROXY= no_proxy=
-    if ! PATH="$tmp/minimal:$PATH" mud build "$example" --out "native products" -j 3 --validate --json > build.json; then
-        echo "=== mud build --validate failed; build.json ===" >&2
+    if ! PATH="$tmp/minimal:$PATH" mud build "$example" --out "native products" -j "$build_jobs" --json > build.json; then
+        echo "=== mud build failed; build.json ===" >&2
         cat build.json >&2 || true
         ls -laR "native products" >&2 || true
         exit 1
     fi
     test ! -e .tools
-    if ! grep -Fq '"validated":true' build.json || ! grep -Fq '"output":"native products"' build.json; then
+    if ! grep -Fq '"output":"native products"' build.json; then
         echo "=== unexpected build.json ===" >&2
         cat build.json >&2 || true
         exit 1
@@ -352,19 +379,17 @@ if [[ ${MUD_TEST_NATIVE:-0} == 1 ]]; then
             exit 1
         fi
     fi
-    # Reopen the relocated artifact directly. Rebuilding would replace it.
+    # Validate relocated bundles once without rebuilding them.
+    mkdir scanned invalid
+    mv "native products/Saturator.clap" scanned/
+    "out/build/Saturator/mud-clap-probe" "$tmp/scanned/Saturator.clap"
+    touch invalid/Saturator.clap
+    if "out/build/Saturator/mud-clap-probe" "$tmp/invalid/Saturator.clap" > invalid.log 2>&1; then
+        echo "Validation accepted an invalid CLAP plugin"
+        exit 1
+    fi
     case "$(uname -sm)" in
-        "Linux aarch64"|"Linux arm64")
-            mkdir scanned
-            mv "native products/Saturator.clap" scanned/
-            "out/build/Saturator/mud-clap-probe" "$tmp/scanned/Saturator.clap"
-            mkdir -p invalid
-            touch invalid/Saturator.clap
-            if "out/build/Saturator/mud-clap-probe" "$tmp/invalid/Saturator.clap" > invalid.log 2>&1; then
-                echo "Validation accepted an invalid CLAP plugin"
-                exit 1
-            fi
-            ;;
+        "Linux aarch64"|"Linux arm64") ;;
         *)
             probe_bundle() {
                 case "$(uname -sm)" in
@@ -372,7 +397,6 @@ if [[ ${MUD_TEST_NATIVE:-0} == 1 ]]; then
                     *) "$kit/sdk/pluginval/pluginval" --strictness-level 5 --validate "$1" ;;
                 esac
             }
-            mkdir scanned
             mv "native products/Saturator.vst3" scanned/
             probe_bundle "$tmp/scanned/Saturator.vst3"
             mkdir -p invalid/Saturator.vst3

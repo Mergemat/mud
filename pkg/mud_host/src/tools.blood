@@ -70,7 +70,7 @@ fn desktop_tool(name: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Proce
 fn desktop_tools() -> DesktopTools needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     DesktopTools {
         cmake: desktop_tool("cmake"),
-        ninja: if std.os.target() is .Windows { "" } else { desktop_tool("ninja") },
+        ninja: desktop_tool("ninja"),
     }
 }
 
@@ -106,7 +106,7 @@ pub fn doctor() -> Doctor needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
         blood: std.sys.which(blood, .BinaryOnly).is_some(),
         blood_bin: blood,
         cmake: !tools.cmake.is_empty(),
-        ninja: if std.os.target() is .Windows { std.sys.which("ninja", .BinaryOnly).is_some() } else { !tools.ninja.is_empty() },
+        ninja: !tools.ninja.is_empty(),
         clangxx: std.sys.which("clang++", .BinaryOnly).is_some(),
         auval: std.os.target() is .MacOs && std.sys.which("auval", .BinaryOnly).is_some(),
         clap_sdk_cached: std.sys.Fs.exists(std.path.join(clap_sdk_dir(), "include/clap/clap.h")) ?? false,
