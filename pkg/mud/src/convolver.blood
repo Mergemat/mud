@@ -1,60 +1,754 @@
 namespace mud
 
-// Zero-latency uniform partitioned FFT convolver.
-// Direct 128-tap FIR head + 256-point overlap-save FFT tail (zero heap allocs in `tick`).
+// Zero-latency non-uniform Gardner partitioned FFT convolver with half-size Real-FFT,
+// incremental work spreading across ticks, and `std.simd.f64x4` SIMD kernels.
+//
+// Partition schedule (zero latency, zero heap allocations in `tick`):
+//   Head   : taps [0 .. 32)       — 32-tap mirrored-ring SIMD direct FIR
+//   Stage 0: taps [32 .. 256)     — B = 32,   up to 7 parts,  64-pt Real-FFT (sync @ 32)
+//   Stage 1: taps [256 .. 1024)   — B = 128,  up to 6 parts,  256-pt Real-FFT (spread over 128)
+//   Stage 2: taps [1024 .. 4096)  — B = 512,  up to 6 parts,  1024-pt Real-FFT (spread over 512)
+//   Stage 3: taps [4096 .. 16384) — B = 2048, up to 6 parts,  4096-pt Real-FFT (spread over 2048)
+//   Stage 4: taps [16384 .. L)    — B = 8192, unlimited parts, 16384-pt Real-FFT (spread over 8192)
 
-const CONV_BLK: u64 = 128u64
-const CONV_FFT: u64 = 256u64
-const CONV_BINS: u64 = 129u64
+const HEAD_TAPS: u64 = 32u64
+const HEAD_MASK: u64 = 31u64
 
-pub struct Convolver {
-    length: u64 = 0u64
+const S0_BLK: u64 = 32u64
+const S0_OFF: u64 = 32u64
+const S0_MAX_PARTS: u64 = 7u64
+
+const S1_BLK: u64 = 128u64
+const S1_OFF: u64 = 256u64
+const S1_MAX_PARTS: u64 = 6u64
+
+const S2_BLK: u64 = 512u64
+const S2_OFF: u64 = 1024u64
+const S2_MAX_PARTS: u64 = 6u64
+
+const S3_BLK: u64 = 2048u64
+const S3_OFF: u64 = 4096u64
+const S3_MAX_PARTS: u64 = 6u64
+
+const S4_BLK: u64 = 8192u64
+const S4_OFF: u64 = 16384u64
+
+// --- Half-Size Real-FFT (2M-point real transform via M-point complex FFT) ---
+
+struct RealFft {
+    half_n: u64 = 0u64
+    bits: u64 = 0u64
+    rev: Vec<u64> = []
+    cos_tw: Vec<f64> = []
+    sin_tw: Vec<f64> = []
+    rfft_cos: Vec<f64> = []
+    rfft_sin: Vec<f64> = []
+}
+
+fn RealFft.new(block_size: u64) -> RealFft {
+    let m = block_size
+    let bits: u64 = 0u64
+    let tmp = m
+    while tmp > 1u64 { bits += 1u64; tmp = tmp >> 1 }
+
+    let rev: Vec<u64> = Vec.with_capacity(m)
+    for i in 0..m {
+        let r: u64 = 0u64
+        for b in 0..bits { r = (r << 1) | ((i >> b) & 1u64) }
+        rev.push(r)
+    }
+
+    let cos_tw: Vec<f64> = Vec.with_capacity(m)
+    let sin_tw: Vec<f64> = Vec.with_capacity(m)
+    for _ in 0..m { cos_tw.push(0.0); sin_tw.push(0.0) }
+    let half: u64 = 1u64
+    while half < m {
+        let inv_h = PI / half.to_f64()
+        for j in 0..half {
+            let sc = std.f64.sin_cos(j.to_f64() * inv_h)
+            cos_tw[half + j] = sc.1
+            sin_tw[half + j] = sc.0
+        }
+        half = half << 1
+    }
+
+    let q = m >> 1
+    let rfft_cos: Vec<f64> = Vec.with_capacity(q)
+    let rfft_sin: Vec<f64> = Vec.with_capacity(q)
+    let inv_m = PI / m.to_f64()
+    for k in 0..q {
+        let sc = std.f64.sin_cos(k.to_f64() * inv_m)
+        rfft_cos.push(sc.1)
+        rfft_sin.push(sc.0)
+    }
+
+    RealFft {
+        half_n: m,
+        bits,
+        rev: move rev,
+        cos_tw: move cos_tw,
+        sin_tw: move sin_tw,
+        rfft_cos: move rfft_cos,
+        rfft_sin: move rfft_sin,
+    }
+}
+
+/// Pack `input[src_off .. src_off + M]` (implicitly zero-padded to `2M`) into bit-reversed complex `work`.
+@overflow(wrap)
+fn rfft_pack_bitrev(rf: RealFft, input: [f64], src_off: u64, mut work_re: [f64], mut work_im: [f64]) {
+    let m = rf.half_n
+    let q = m >> 1
+    for i in 0..q {
+        let r = rf.rev[i]
+        let idx = src_off + (i << 1)
+        work_re[r] = input[idx]
+        work_im[r] = input[idx + 1u64]
+    }
+    for i in q..m {
+        let r = rf.rev[i]
+        work_re[r] = 0.0
+        work_im[r] = 0.0
+    }
+}
+
+/// Single forward radix-2 butterfly stage (`stage` in `0..bits`).
+@overflow(wrap)
+fn fft_stage_fwd(rf: RealFft, stage: u64, mut re: [f64], mut im: [f64]) {
+    let n = rf.half_n
+    let half = 1u64 << stage
+    if half == 1u64 {
+        let k = 0u64
+        while k < n {
+            let r0 = re[k]
+            let r1 = re[k + 1u64]
+            let m0 = im[k]
+            let m1 = im[k + 1u64]
+            re[k] = r0 + r1
+            re[k + 1u64] = r0 - r1
+            im[k] = m0 + m1
+            im[k + 1u64] = m0 - m1
+            k += 2u64
+        }
+        return
+    }
+    if half == 2u64 {
+        let k = 0u64
+        while k < n {
+            let r0 = re[k]
+            let r2 = re[k + 2u64]
+            let m0 = im[k]
+            let m2 = im[k + 2u64]
+            re[k] = r0 + r2
+            re[k + 2u64] = r0 - r2
+            im[k] = m0 + m2
+            im[k + 2u64] = m0 - m2
+
+            let r1 = re[k + 1u64]
+            let r3 = re[k + 3u64]
+            let m1 = im[k + 1u64]
+            let m3 = im[k + 3u64]
+            re[k + 1u64] = r1 + m3
+            re[k + 3u64] = r1 - m3
+            im[k + 1u64] = m1 - r3
+            im[k + 3u64] = m1 + r3
+            k += 4u64
+        }
+        return
+    }
+    let step = half << 1
+    let k = 0u64
+    while k < n {
+        let j = 0u64
+        while j < half {
+            let wr = std.simd.f64x4.load_slice(rf.cos_tw, half + j)
+            let ws = std.simd.f64x4.load_slice(rf.sin_tw, half + j)
+            let i0 = k + j
+            let i1 = i0 + half
+            let r0 = std.simd.f64x4.load_slice(re, i0)
+            let m0 = std.simd.f64x4.load_slice(im, i0)
+            let r1 = std.simd.f64x4.load_slice(re, i1)
+            let m1 = std.simd.f64x4.load_slice(im, i1)
+            let tr = std.simd.f64x4.fma(ws, m1, std.simd.f64x4.mul(wr, r1))
+            let ti = std.simd.f64x4.fma(std.simd.f64x4.neg(ws), r1, std.simd.f64x4.mul(wr, m1))
+            std.simd.f64x4.store_slice(std.simd.f64x4.add(r0, tr), mut re, i0)
+            std.simd.f64x4.store_slice(std.simd.f64x4.sub(r0, tr), mut re, i1)
+            std.simd.f64x4.store_slice(std.simd.f64x4.add(m0, ti), mut im, i0)
+            std.simd.f64x4.store_slice(std.simd.f64x4.sub(m0, ti), mut im, i1)
+            j += 4u64
+        }
+        k += step
+    }
+}
+
+/// Single inverse (unscaled) radix-2 butterfly stage (`stage` in `0..bits`).
+@overflow(wrap)
+fn fft_stage_inv(rf: RealFft, stage: u64, mut re: [f64], mut im: [f64]) {
+    let n = rf.half_n
+    let half = 1u64 << stage
+    if half == 1u64 {
+        let k = 0u64
+        while k < n {
+            let r0 = re[k]
+            let r1 = re[k + 1u64]
+            let m0 = im[k]
+            let m1 = im[k + 1u64]
+            re[k] = r0 + r1
+            re[k + 1u64] = r0 - r1
+            im[k] = m0 + m1
+            im[k + 1u64] = m0 - m1
+            k += 2u64
+        }
+        return
+    }
+    if half == 2u64 {
+        let k = 0u64
+        while k < n {
+            let r0 = re[k]
+            let r2 = re[k + 2u64]
+            let m0 = im[k]
+            let m2 = im[k + 2u64]
+            re[k] = r0 + r2
+            re[k + 2u64] = r0 - r2
+            im[k] = m0 + m2
+            im[k + 2u64] = m0 - m2
+
+            let r1 = re[k + 1u64]
+            let r3 = re[k + 3u64]
+            let m1 = im[k + 1u64]
+            let m3 = im[k + 3u64]
+            re[k + 1u64] = r1 - m3
+            re[k + 3u64] = r1 + m3
+            im[k + 1u64] = m1 + r3
+            im[k + 3u64] = m1 - r3
+            k += 4u64
+        }
+        return
+    }
+    let step = half << 1
+    let k = 0u64
+    while k < n {
+        let j = 0u64
+        while j < half {
+            let wr = std.simd.f64x4.load_slice(rf.cos_tw, half + j)
+            let ws = std.simd.f64x4.load_slice(rf.sin_tw, half + j)
+            let i0 = k + j
+            let i1 = i0 + half
+            let r0 = std.simd.f64x4.load_slice(re, i0)
+            let m0 = std.simd.f64x4.load_slice(im, i0)
+            let r1 = std.simd.f64x4.load_slice(re, i1)
+            let m1 = std.simd.f64x4.load_slice(im, i1)
+            let tr = std.simd.f64x4.fma(std.simd.f64x4.neg(ws), m1, std.simd.f64x4.mul(wr, r1))
+            let ti = std.simd.f64x4.fma(ws, r1, std.simd.f64x4.mul(wr, m1))
+            std.simd.f64x4.store_slice(std.simd.f64x4.add(r0, tr), mut re, i0)
+            std.simd.f64x4.store_slice(std.simd.f64x4.sub(r0, tr), mut re, i1)
+            std.simd.f64x4.store_slice(std.simd.f64x4.add(m0, ti), mut im, i0)
+            std.simd.f64x4.store_slice(std.simd.f64x4.sub(m0, ti), mut im, i1)
+            j += 4u64
+        }
+        k += step
+    }
+}
+
+/// Unpack M-point forward complex spectrum `(work_re, work_im)` into `M + 1` Real-FFT bins
+/// at `dst_re[off..off+M+1]`, `dst_im[off..off+M+1]`.
+@overflow(wrap)
+fn rfft_unpack_fwd(
+    rf: RealFft,
+    work_re: [f64],
+    work_im: [f64],
+    mut dst_re: [f64],
+    mut dst_im: [f64],
+    off: u64,
+) {
+    let m = rf.half_n
+    let q = m >> 1
+    dst_re[off] = work_re[0] + work_im[0]
+    dst_im[off] = 0.0
+    dst_re[off + m] = work_re[0] - work_im[0]
+    dst_im[off + m] = 0.0
+    dst_re[off + q] = work_re[q]
+    dst_im[off + q] = -work_im[q]
+    for k in 1..q {
+        let mk = m - k
+        let a = work_re[k]
+        let b = work_im[k]
+        let c = work_re[mk]
+        let d = work_im[mk]
+        let er = 0.5 * (a + c)
+        let ei = 0.5 * (b - d)
+        let or_ = 0.5 * (b + d)
+        let oi = 0.5 * (c - a)
+        let cw = rf.rfft_cos[k]
+        let sw = rf.rfft_sin[k]
+        let tr = cw * or_ + sw * oi
+        let ti = cw * oi - sw * or_
+        dst_re[off + k] = er + tr
+        dst_im[off + k] = ei + ti
+        dst_re[off + mk] = er - tr
+        dst_im[off + mk] = ti - ei
+    }
+}
+
+/// Repack `M + 1` Hermitian frequency bins `(acc_re, acc_im)` directly into bit-reversed
+/// M-point complex input `(work_re, work_im)` for inverse complex FFT.
+@overflow(wrap)
+fn rfft_repack_inv_bitrev(
+    rf: RealFft,
+    acc_re: [f64],
+    acc_im: [f64],
+    mut work_re: [f64],
+    mut work_im: [f64],
+) {
+    let m = rf.half_n
+    let q = m >> 1
+    work_re[0] = 0.5 * (acc_re[0] + acc_re[m])
+    work_im[0] = 0.5 * (acc_re[0] - acc_re[m])
+    let rq = rf.rev[q]
+    work_re[rq] = acc_re[q]
+    work_im[rq] = -acc_im[q]
+    for k in 1..q {
+        let mk = m - k
+        let a = acc_re[k]
+        let b = acc_im[k]
+        let c = acc_re[mk]
+        let d = acc_im[mk]
+        let er = 0.5 * (a + c)
+        let ei = 0.5 * (b - d)
+        let ur = 0.5 * (a - c)
+        let ui = 0.5 * (b + d)
+        let cw = rf.rfft_cos[k]
+        let sw = rf.rfft_sin[k]
+        let or_ = cw * ur - sw * ui
+        let oi = cw * ui + sw * ur
+        let rk = rf.rev[k]
+        let rmk = rf.rev[mk]
+        work_re[rk] = er - oi
+        work_im[rk] = ei + or_
+        work_re[rmk] = er + oi
+        work_im[rmk] = or_ - ei
+    }
+}
+
+/// SIMD complex multiply-initialize for the first partition (`p == 0`).
+@overflow(wrap)
+fn mac_first_simd(
+    m: u64,
+    filt_re: [f64],
+    filt_im: [f64],
+    foff: u64,
+    hist_re: [f64],
+    hist_im: [f64],
+    hoff: u64,
+    mut acc_re: [f64],
+    mut acc_im: [f64],
+) {
+    let k = 0u64
+    while k < m {
+        let fr = std.simd.f64x4.load_slice(filt_re, foff + k)
+        let fi = std.simd.f64x4.load_slice(filt_im, foff + k)
+        let hr = std.simd.f64x4.load_slice(hist_re, hoff + k)
+        let hi = std.simd.f64x4.load_slice(hist_im, hoff + k)
+        let nr = std.simd.f64x4.fma(std.simd.f64x4.neg(fi), hi, std.simd.f64x4.mul(fr, hr))
+        let ni = std.simd.f64x4.fma(fi, hr, std.simd.f64x4.mul(fr, hi))
+        std.simd.f64x4.store_slice(nr, mut acc_re, k)
+        std.simd.f64x4.store_slice(ni, mut acc_im, k)
+        k += 4u64
+    }
+    acc_re[m] = filt_re[foff + m] * hist_re[hoff + m]
+    acc_im[m] = 0.0
+}
+
+/// SIMD complex multiply-accumulate for subsequent partitions (`p > 0`).
+@overflow(wrap)
+fn mac_add_simd(
+    m: u64,
+    filt_re: [f64],
+    filt_im: [f64],
+    foff: u64,
+    hist_re: [f64],
+    hist_im: [f64],
+    hoff: u64,
+    mut acc_re: [f64],
+    mut acc_im: [f64],
+) {
+    let k = 0u64
+    while k < m {
+        let fr = std.simd.f64x4.load_slice(filt_re, foff + k)
+        let fi = std.simd.f64x4.load_slice(filt_im, foff + k)
+        let hr = std.simd.f64x4.load_slice(hist_re, hoff + k)
+        let hi = std.simd.f64x4.load_slice(hist_im, hoff + k)
+        let ar = std.simd.f64x4.load_slice(acc_re, k)
+        let ai = std.simd.f64x4.load_slice(acc_im, k)
+        let nr = std.simd.f64x4.fma(std.simd.f64x4.neg(fi), hi, std.simd.f64x4.fma(fr, hr, ar))
+        let ni = std.simd.f64x4.fma(fi, hr, std.simd.f64x4.fma(fr, hi, ai))
+        std.simd.f64x4.store_slice(nr, mut acc_re, k)
+        std.simd.f64x4.store_slice(ni, mut acc_im, k)
+        k += 4u64
+    }
+    acc_re[m] += filt_re[foff + m] * hist_re[hoff + m]
+}
+
+/// Overlap-add unpacked real output from `(work_re, work_im)` into `out_buf[dst_off .. dst_off + M]` and `overlap[0..M]`.
+@overflow(wrap)
+fn ola_unpack(m: u64, work_re: [f64], work_im: [f64], mut out_buf: [f64], dst_off: u64, mut overlap: [f64]) {
+    let q = m >> 1
+    for i in 0..q {
+        let idx = i << 1
+        out_buf[dst_off + idx] = work_re[i] + overlap[idx]
+        out_buf[dst_off + idx + 1u64] = work_im[i] + overlap[idx + 1u64]
+    }
+    for i in 0..q {
+        let idx = i << 1
+        let src = q + i
+        overlap[idx] = work_re[src]
+        overlap[idx + 1u64] = work_im[src]
+    }
+}
+
+// --- Partitioned Convolution Stage ---
+
+struct ConvStage {
+    block: u64 = 0u64
+    mask: u64 = 0u64
+    bits: u64 = 0u64
     parts: u64 = 0u64
+    stride: u64 = 0u64
     pos: u64 = 0u64
     slot: u64 = 0u64
     valid: u64 = 0u64
-    head: [f64; 128] = [0.0; 128]
-    in_ring: [f64; 128] = [0.0; 128]
-    out_buf: [f64; 128] = [0.0; 128]
-    overlap: [f64; 128] = [0.0; 128]
-    fft: Fft = Fft {}
+    in_off: u64 = 0u64
+    out_off: u64 = 0u64
+    work_done: bool = true
+    work_step: u64 = 0u64
+    mac_steps: u64 = 1u64
+    work_stride_mask: u64 = 0u64
+    work_phase: u64 = 0u64
+    fft: RealFft = RealFft {}
+    // Single-buffered (block) for immediate stage, double-buffered (2*block) for delayed stages.
+    in_buf: Vec<f64> = []
+    out_buf: Vec<f64> = []
+    overlap: Vec<f64> = []
     work_re: Vec<f64> = []
     work_im: Vec<f64> = []
-    // Partitioned filter spectra: parts * 129
+    acc_re: Vec<f64> = []
+    acc_im: Vec<f64> = []
     filt_re: Vec<f64> = []
     filt_im: Vec<f64> = []
-    // Input spectrum ring: parts * 129
     hist_re: Vec<f64> = []
     hist_im: Vec<f64> = []
 }
 
+fn ConvStage.clear(mut s: ConvStage) {
+    s.block = 0u64
+    s.mask = 0u64
+    s.bits = 0u64
+    s.parts = 0u64
+    s.stride = 0u64
+    s.pos = 0u64
+    s.slot = 0u64
+    s.valid = 0u64
+    s.in_off = 0u64
+    s.out_off = 0u64
+    s.work_done = true
+    s.work_step = 0u64
+    s.mac_steps = 1u64
+    s.in_buf = []
+    s.out_buf = []
+    s.overlap = []
+    s.work_re = []
+    s.work_im = []
+    s.acc_re = []
+    s.acc_im = []
+    s.filt_re = []
+    s.filt_im = []
+    s.hist_re = []
+    s.hist_im = []
+}
+
+fn ConvStage.prepare(
+    mut s: ConvStage,
+    block: u64,
+    parts: u64,
+    taps: [f64],
+    base_offset: u64,
+    out_len: u64,
+    delayed: bool,
+    work_stride_mask: u64,
+    work_phase: u64,
+) {
+    if parts == 0u64 {
+        s.clear()
+        return
+    }
+    let rf = RealFft.new(block)
+    let bits = rf.bits
+    let stride = block + 4u64
+    let total_bins = parts * stride
+    let io_len = if delayed { block << 1 } else { block }
+
+    s.block = block
+    s.mask = block - 1u64
+    s.bits = bits
+    s.parts = parts
+    s.stride = stride
+    s.pos = 0u64
+    s.slot = 0u64
+    s.valid = 0u64
+    s.in_off = 0u64
+    s.out_off = 0u64
+    s.work_done = true
+    s.work_step = 0u64
+    s.mac_steps = 1u64
+    s.work_stride_mask = work_stride_mask
+    s.work_phase = work_phase
+    s.fft = move rf
+
+    s.in_buf = Vec.with_capacity(io_len)
+    s.out_buf = Vec.with_capacity(io_len)
+    for _ in 0..io_len {
+        s.in_buf.push(0.0)
+        s.out_buf.push(0.0)
+    }
+
+    s.overlap = Vec.with_capacity(block)
+    s.work_re = Vec.with_capacity(block)
+    s.work_im = Vec.with_capacity(block)
+    for _ in 0..block {
+        s.overlap.push(0.0)
+        s.work_re.push(0.0)
+        s.work_im.push(0.0)
+    }
+
+    s.acc_re = Vec.with_capacity(stride)
+    s.acc_im = Vec.with_capacity(stride)
+    for _ in 0..stride {
+        s.acc_re.push(0.0)
+        s.acc_im.push(0.0)
+    }
+
+    s.filt_re = Vec.with_capacity(total_bins)
+    s.filt_im = Vec.with_capacity(total_bins)
+    s.hist_re = Vec.with_capacity(total_bins)
+    s.hist_im = Vec.with_capacity(total_bins)
+    for _ in 0..total_bins {
+        s.filt_re.push(0.0)
+        s.filt_im.push(0.0)
+        s.hist_re.push(0.0)
+        s.hist_im.push(0.0)
+    }
+
+    // Precompute frequency-domain partitions with exact 1/M inverse-FFT scale baked in.
+    let inv_m = 1.0 / block.to_f64()
+    let tmp: Vec<f64> = Vec.with_capacity(block)
+    for _ in 0..block { tmp.push(0.0) }
+    for p in 0..parts {
+        let p_base = base_offset + p * block
+        for i in 0..block {
+            let idx = p_base + i
+            tmp[i] = if idx < out_len { taps[idx] } else { 0.0 }
+        }
+        rfft_pack_bitrev(s.fft, tmp, 0u64, mut s.work_re, mut s.work_im)
+        for st in 0..bits {
+            fft_stage_fwd(s.fft, st, mut s.work_re, mut s.work_im)
+        }
+        let off = p * stride
+        rfft_unpack_fwd(s.fft, s.work_re, s.work_im, mut s.filt_re, mut s.filt_im, off)
+        for k in 0..(block + 1u64) {
+            s.filt_re[off + k] *= inv_m
+            s.filt_im[off + k] *= inv_m
+        }
+    }
+}
+
+fn ConvStage.reset(mut s: ConvStage) {
+    for i in 0..s.in_buf.len() { s.in_buf[i] = 0.0 }
+    for i in 0..s.out_buf.len() { s.out_buf[i] = 0.0 }
+    for i in 0..s.overlap.len() { s.overlap[i] = 0.0 }
+    for i in 0..s.work_re.len() { s.work_re[i] = 0.0; s.work_im[i] = 0.0 }
+    for i in 0..s.acc_re.len() { s.acc_re[i] = 0.0; s.acc_im[i] = 0.0 }
+    for i in 0..s.hist_re.len() { s.hist_re[i] = 0.0; s.hist_im[i] = 0.0 }
+    s.pos = 0u64
+    s.slot = 0u64
+    s.valid = 0u64
+    s.in_off = 0u64
+    s.out_off = 0u64
+    s.work_done = true
+    s.work_step = 0u64
+    s.mac_steps = 1u64
+}
+
+@inline(never)
+@overflow(wrap)
+fn ConvStage.run_immediate_block(mut s: ConvStage) {
+    let block = s.block
+    let bits = s.bits
+    let stride = s.stride
+    let parts = s.parts
+    let slot = s.slot
+    if s.valid < parts { s.valid += 1u64 }
+
+    rfft_pack_bitrev(s.fft, s.in_buf, 0u64, mut s.work_re, mut s.work_im)
+    for st in 0..bits {
+        fft_stage_fwd(s.fft, st, mut s.work_re, mut s.work_im)
+    }
+    rfft_unpack_fwd(s.fft, s.work_re, s.work_im, mut s.hist_re, mut s.hist_im, slot * stride)
+
+    mac_first_simd(block, s.filt_re, s.filt_im, 0u64, s.hist_re, s.hist_im, slot * stride, mut s.acc_re, mut s.acc_im)
+    let h_idx = if slot == 0u64 { parts - 1u64 } else { slot - 1u64 }
+    for p in 1..s.valid {
+        mac_add_simd(block, s.filt_re, s.filt_im, p * stride, s.hist_re, s.hist_im, h_idx * stride, mut s.acc_re, mut s.acc_im)
+        h_idx = if h_idx == 0u64 { parts - 1u64 } else { h_idx - 1u64 }
+    }
+
+    rfft_repack_inv_bitrev(s.fft, s.acc_re, s.acc_im, mut s.work_re, mut s.work_im)
+    for st in 0..bits {
+        fft_stage_inv(s.fft, st, mut s.work_re, mut s.work_im)
+    }
+    ola_unpack(block, s.work_re, s.work_im, mut s.out_buf, 0u64, mut s.overlap)
+
+    s.slot = if slot + 1u64 == parts { 0u64 } else { slot + 1u64 }
+    s.pos = 0u64
+}
+
+/// Immediate synchronous stage (Stage 0, B = 32, D = 32).
+@inline(always)
+@overflow(wrap)
+fn ConvStage.tick_immediate(mut s: ConvStage, x: f64) -> f64 {
+    let pos = s.pos
+    let y = s.out_buf[pos]
+    s.in_buf[pos] = x
+    if pos == s.mask {
+        s.run_immediate_block()
+    } else {
+        s.pos = pos + 1u64
+    }
+    y
+}
+
+/// Execute one incremental slice of a delayed stage's block convolution.
+@inline(never)
+@overflow(wrap)
+fn ConvStage.step_work(mut s: ConvStage) {
+    let step = s.work_step
+    let bits = s.bits
+    let ms = s.mac_steps
+    let block = s.block
+    let stride = s.stride
+
+    if step == 0u64 {
+        let frozen_off = block - s.in_off
+        rfft_pack_bitrev(s.fft, s.in_buf, frozen_off, mut s.work_re, mut s.work_im)
+    } else if step <= bits {
+        fft_stage_fwd(s.fft, step - 1u64, mut s.work_re, mut s.work_im)
+    } else if step == bits + 1u64 {
+        rfft_unpack_fwd(s.fft, s.work_re, s.work_im, mut s.hist_re, mut s.hist_im, s.slot * stride)
+    } else if step < bits + 2u64 + ms {
+        let mi = step - (bits + 2u64)
+        let p_start = (mi * s.valid) / ms
+        let p_end = ((mi + 1u64) * s.valid) / ms
+        let slot = s.slot
+        let parts = s.parts
+        for p in p_start..p_end {
+            let h_idx = if slot >= p { slot - p } else { slot + parts - p }
+            if p == 0u64 {
+                mac_first_simd(block, s.filt_re, s.filt_im, 0u64, s.hist_re, s.hist_im, h_idx * stride, mut s.acc_re, mut s.acc_im)
+            } else {
+                mac_add_simd(block, s.filt_re, s.filt_im, p * stride, s.hist_re, s.hist_im, h_idx * stride, mut s.acc_re, mut s.acc_im)
+            }
+        }
+    } else if step == bits + 2u64 + ms {
+        rfft_repack_inv_bitrev(s.fft, s.acc_re, s.acc_im, mut s.work_re, mut s.work_im)
+    } else if step <= 2u64 * bits + 2u64 + ms {
+        let inv_stage = step - (bits + 3u64 + ms)
+        fft_stage_inv(s.fft, inv_stage, mut s.work_re, mut s.work_im)
+    } else {
+        let next_out_off = block - s.out_off
+        ola_unpack(block, s.work_re, s.work_im, mut s.out_buf, next_out_off, mut s.overlap)
+        s.slot = if s.slot + 1u64 == s.parts { 0u64 } else { s.slot + 1u64 }
+        s.work_done = true
+        return
+    }
+    s.work_step = step + 1u64
+}
+
+@inline(never)
+@overflow(wrap)
+fn ConvStage.on_delayed_boundary(mut s: ConvStage) {
+    while !s.work_done {
+        s.step_work()
+    }
+    s.out_off = s.block - s.out_off
+    s.in_off = s.block - s.in_off
+    s.work_done = false
+    s.work_step = 0u64
+    if s.valid < s.parts { s.valid += 1u64 }
+    let slots = s.block / (s.work_stride_mask + 1u64)
+    let fixed_steps = 2u64 * s.bits + 4u64
+    let max_mac = if slots > fixed_steps { slots - fixed_steps } else { 1u64 }
+    s.mac_steps = if s.valid < max_mac { s.valid } else { max_mac }
+    s.pos = 0u64
+}
+
+/// Delayed double-buffered stage (Stages 1..4, D = 2B) with spread incremental work.
+@inline(always)
+@overflow(wrap)
+fn ConvStage.tick_delayed(mut s: ConvStage, x: f64) -> f64 {
+    let pos = s.pos
+    let y = s.out_buf[s.out_off + pos]
+    s.in_buf[s.in_off + pos] = x
+    if !s.work_done && (pos & s.work_stride_mask) == s.work_phase {
+        s.step_work()
+    }
+    if pos == s.mask {
+        s.on_delayed_boundary()
+    } else {
+        s.pos = pos + 1u64
+    }
+    y
+}
+
+// --- Public Zero-Latency Gardner Convolver ---
+
+pub struct Convolver {
+    length: u64 = 0u64
+    active_stages: u64 = 0u64
+    head_pos: u64 = 0u64
+    head: [f64; 32] = [0.0; 32]
+    in_ring: [f64; 64] = [0.0; 64]
+    s0: ConvStage = ConvStage {}
+    s1: ConvStage = ConvStage {}
+    s2: ConvStage = ConvStage {}
+    s3: ConvStage = ConvStage {}
+    s4: ConvStage = ConvStage {}
+}
+
 pub fn Convolver.new() -> Convolver { Convolver {} }
+
+fn stage_part_count(out_len: u64, offset: u64, block: u64, max_parts: u64) -> u64 {
+    if out_len <= offset { return 0u64 }
+    let rem = out_len - offset
+    let needed = (rem + block - 1u64) / block
+    if max_parts > 0u64 && needed > max_parts { max_parts } else { needed }
+}
 
 /// Prepare the convolver with impulse response `ir` recorded at `ir_rate`,
 /// resampled to `target_rate` if rates differ.
 pub fn Convolver.prepare(mut c: Convolver, ir: [f64], ir_rate: f64, target_rate: f64) {
-    c.fft = Fft.new(CONV_FFT)
-    c.work_re = Vec.with_capacity(CONV_FFT)
-    c.work_im = Vec.with_capacity(CONV_FFT)
-    for _ in 0..CONV_FFT { c.work_re.push(0.0); c.work_im.push(0.0) }
-    for i in 0..CONV_BLK {
-        c.head[i] = 0.0
-        c.in_ring[i] = 0.0
-        c.out_buf[i] = 0.0
-        c.overlap[i] = 0.0
-    }
+    for i in 0..HEAD_TAPS { c.head[i] = 0.0 }
+    for i in 0..(HEAD_TAPS << 1) { c.in_ring[i] = 0.0 }
+    c.head_pos = 0u64
+
     if ir.is_empty() || ir_rate <= 0.0 || target_rate <= 0.0 {
         c.length = 0u64
-        c.parts = 0u64
-        c.filt_re = []
-        c.filt_im = []
-        c.hist_re = []
-        c.hist_im = []
-        c.pos = 0u64
-        c.slot = 0u64
-        c.valid = 0u64
+        c.active_stages = 0u64
+        c.s0.clear()
+        c.s1.clear()
+        c.s2.clear()
+        c.s3.clear()
+        c.s4.clear()
         return
     }
+
     let ratio = target_rate / ir_rate
     let out_len = 1u64 + std.f64.ceil((ir.len() - 1u64).to_f64() * ratio).to_u64()
     let taps: Vec<f64> = Vec.with_capacity(out_len + 1u64)
@@ -66,115 +760,79 @@ pub fn Convolver.prepare(mut c: Convolver, ir: [f64], ir_rate: f64, target_rate:
         if j < taps.len() { taps[j] += ir[i] * (1.0 - frac) }
         if frac > 0.0 && j + 1u64 < taps.len() { taps[j + 1u64] += ir[i] * frac }
     }
+
     c.length = out_len
-    let head_n = if out_len < CONV_BLK { out_len } else { CONV_BLK }
+    let head_n = if out_len < HEAD_TAPS { out_len } else { HEAD_TAPS }
     for i in 0..head_n { c.head[i] = taps[i] }
-    let parts = if out_len > CONV_BLK { (out_len - 1u64) / CONV_BLK } else { 0u64 }
-    c.parts = parts
-    let total_bins = parts * CONV_BINS
-    c.filt_re = Vec.with_capacity(total_bins)
-    c.filt_im = Vec.with_capacity(total_bins)
-    c.hist_re = Vec.with_capacity(total_bins)
-    c.hist_im = Vec.with_capacity(total_bins)
-    for _ in 0..total_bins {
-        c.filt_re.push(0.0)
-        c.filt_im.push(0.0)
-        c.hist_re.push(0.0)
-        c.hist_im.push(0.0)
-    }
-    for p in 0..parts {
-        for i in 0..CONV_FFT { c.work_re[i] = 0.0; c.work_im[i] = 0.0 }
-        let base = CONV_BLK + p * CONV_BLK
-        for i in 0..CONV_BLK {
-            let idx = base + i
-            if idx < out_len { c.work_re[i] = taps[idx] }
-        }
-        c.fft.forward(mut c.work_re, mut c.work_im)
-        let off = p * CONV_BINS
-        for k in 0..CONV_BINS {
-            c.filt_re[off + k] = c.work_re[k]
-            c.filt_im[off + k] = c.work_im[k]
-        }
-    }
-    c.pos = 0u64
-    c.slot = 0u64
-    c.valid = 0u64
+
+    let p0 = stage_part_count(out_len, S0_OFF, S0_BLK, S0_MAX_PARTS)
+    let p1 = stage_part_count(out_len, S1_OFF, S1_BLK, S1_MAX_PARTS)
+    let p2 = stage_part_count(out_len, S2_OFF, S2_BLK, S2_MAX_PARTS)
+    let p3 = stage_part_count(out_len, S3_OFF, S3_BLK, S3_MAX_PARTS)
+    let p4 = stage_part_count(out_len, S4_OFF, S4_BLK, 0u64)
+
+    // Phase-staggered work schedules so heavy stages never collide on the same 16/32/128-frame block:
+    //   s1 (B=128):  stride 4   (32 slots, 24 steps), phase 1
+    //   s2 (B=512):  stride 16  (32 slots, 28 steps), phase 3
+    //   s3 (B=2048): stride 64  (32 slots, 32 steps), phase 11
+    //   s4 (B=8192): stride 128 (64 slots, 44 steps @ 128k), phase 85
+    c.s0.prepare(S0_BLK, p0, taps, S0_OFF, out_len, false, 0u64, 0u64)
+    c.s1.prepare(S1_BLK, p1, taps, S1_OFF, out_len, true, 3u64, 1u64)
+    c.s2.prepare(S2_BLK, p2, taps, S2_OFF, out_len, true, 15u64, 3u64)
+    c.s3.prepare(S3_BLK, p3, taps, S3_OFF, out_len, true, 63u64, 11u64)
+    c.s4.prepare(S4_BLK, p4, taps, S4_OFF, out_len, true, 127u64, 85u64)
+
+    c.active_stages = if p4 > 0u64 { 5u64 }
+        else if p3 > 0u64 { 4u64 }
+        else if p2 > 0u64 { 3u64 }
+        else if p1 > 0u64 { 2u64 }
+        else if p0 > 0u64 { 1u64 }
+        else { 0u64 }
 }
 
 pub fn Convolver.reset(mut c: Convolver) {
-    for i in 0..CONV_BLK {
-        c.in_ring[i] = 0.0
-        c.out_buf[i] = 0.0
-        c.overlap[i] = 0.0
-    }
-    for i in 0..c.hist_re.len() {
-        c.hist_re[i] = 0.0
-        c.hist_im[i] = 0.0
-    }
-    c.pos = 0u64
-    c.slot = 0u64
-    c.valid = 0u64
+    for i in 0..(HEAD_TAPS << 1) { c.in_ring[i] = 0.0 }
+    c.head_pos = 0u64
+    if c.active_stages >= 1u64 { c.s0.reset() }
+    if c.active_stages >= 2u64 { c.s1.reset() }
+    if c.active_stages >= 3u64 { c.s2.reset() }
+    if c.active_stages >= 4u64 { c.s3.reset() }
+    if c.active_stages >= 5u64 { c.s4.reset() }
 }
 
-fn Convolver.run_tail(mut c: Convolver) {
-    let parts = c.parts
-    if parts == 0u64 { return }
-    let slot = c.slot
-    if c.valid < parts { c.valid += 1u64 }
-    for i in 0..CONV_BLK {
-        c.work_re[i] = c.in_ring[i]
-        c.work_im[i] = 0.0
-    }
-    for i in CONV_BLK..CONV_FFT {
-        c.work_re[i] = 0.0
-        c.work_im[i] = 0.0
-    }
-    c.fft.forward(mut c.work_re, mut c.work_im)
-    let soff = slot * CONV_BINS
-    for k in 0..CONV_BINS {
-        c.hist_re[soff + k] = c.work_re[k]
-        c.hist_im[soff + k] = c.work_im[k]
-        c.work_re[k] = 0.0
-        c.work_im[k] = 0.0
-    }
-    let idx = slot
-    for p in 0..c.valid {
-        let foff = p * CONV_BINS
-        let hoff = idx * CONV_BINS
-        for k in 0..CONV_BINS {
-            let a = c.filt_re[foff + k]
-            let b = c.filt_im[foff + k]
-            let u = c.hist_re[hoff + k]
-            let v = c.hist_im[hoff + k]
-            c.work_re[k] += a * u - b * v
-            c.work_im[k] += a * v + b * u
-        }
-        idx = if idx == 0u64 { parts - 1u64 } else { idx - 1u64 }
-    }
-    for k in 1..CONV_BLK {
-        c.work_re[CONV_FFT - k] = c.work_re[k]
-        c.work_im[CONV_FFT - k] = -c.work_im[k]
-    }
-    c.fft.inverse(mut c.work_re, mut c.work_im)
-    for i in 0..CONV_BLK {
-        c.out_buf[i] = c.work_re[i] + c.overlap[i]
-        c.overlap[i] = c.work_re[CONV_BLK + i]
-    }
-    c.slot = if slot + 1u64 == parts { 0u64 } else { slot + 1u64 }
-}
-
+@overflow(wrap)
 pub fn Convolver.tick(mut c: Convolver, x: f64) -> f64 {
     if c.length == 0u64 { return x }
-    let pos = c.pos
-    c.in_ring[pos] = x
-    let y = c.out_buf[pos]
-    let head_n = if c.length < CONV_BLK { c.length } else { CONV_BLK }
-    for j in 0..head_n {
-        y += c.head[j] * c.in_ring[(pos + CONV_BLK - j) & 127u64]
+    let p = (c.head_pos + HEAD_MASK) & HEAD_MASK
+    c.head_pos = p
+    c.in_ring[p] = x
+    c.in_ring[p + HEAD_TAPS] = x
+
+    let a0 = std.simd.f64x4.mul(std.simd.f64x4.load_slice(c.head, 0u64), std.simd.f64x4.load_slice(c.in_ring, p))
+    let a1 = std.simd.f64x4.mul(std.simd.f64x4.load_slice(c.head, 4u64), std.simd.f64x4.load_slice(c.in_ring, p + 4u64))
+    a0 = std.simd.f64x4.fma(std.simd.f64x4.load_slice(c.head, 8u64), std.simd.f64x4.load_slice(c.in_ring, p + 8u64), a0)
+    a1 = std.simd.f64x4.fma(std.simd.f64x4.load_slice(c.head, 12u64), std.simd.f64x4.load_slice(c.in_ring, p + 12u64), a1)
+    a0 = std.simd.f64x4.fma(std.simd.f64x4.load_slice(c.head, 16u64), std.simd.f64x4.load_slice(c.in_ring, p + 16u64), a0)
+    a1 = std.simd.f64x4.fma(std.simd.f64x4.load_slice(c.head, 20u64), std.simd.f64x4.load_slice(c.in_ring, p + 20u64), a1)
+    a0 = std.simd.f64x4.fma(std.simd.f64x4.load_slice(c.head, 24u64), std.simd.f64x4.load_slice(c.in_ring, p + 24u64), a0)
+    a1 = std.simd.f64x4.fma(std.simd.f64x4.load_slice(c.head, 28u64), std.simd.f64x4.load_slice(c.in_ring, p + 28u64), a1)
+    let y = std.simd.f64x4.reduce_add(std.simd.f64x4.add(a0, a1))
+
+    let stages = c.active_stages
+    if stages >= 1u64 {
+        y += c.s0.tick_immediate(x)
+        if stages >= 2u64 {
+            y += c.s1.tick_delayed(x)
+            if stages >= 3u64 {
+                y += c.s2.tick_delayed(x)
+                if stages >= 4u64 {
+                    y += c.s3.tick_delayed(x)
+                    if stages >= 5u64 {
+                        y += c.s4.tick_delayed(x)
+                    }
+                }
+            }
+        }
     }
-    if pos == 127u64 && c.parts > 0u64 {
-        c.run_tail()
-    }
-    c.pos = (pos + 1u64) & 127u64
     y
 }
