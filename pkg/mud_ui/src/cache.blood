@@ -1,0 +1,235 @@
+namespace mud_ui
+
+// Static background layer caching baked in from day one.
+// Contiguous runs of static vector nodes (`Box`, `Ellipse`, `Path`, `Text`) are pre-rendered once
+// into HiDPI premultiplied RGBA8 layer bitmaps and invalidated ONLY on resize, HiDPI scale,
+// or compact-layout change. Dynamic 60fps repaints simply composite cached layers + dynamic controls!
+
+pub struct StaticLayerRun {
+    pub start_node: u64
+    pub end_node: u64
+    pub dst_x: i64
+    pub dst_y: i64
+    pub opaque: bool
+    pub fb: Framebuffer
+}
+
+pub struct StaticCache {
+    pub valid: bool = false
+    pub cached_w: u64 = 0u64
+    pub cached_h: u64 = 0u64
+    pub cached_scale: f64 = 0.0
+    pub cached_compact: bool = false
+    // Background + any leading static nodes (node 0..base_end) in one full-canvas opaque layer.
+    pub base_fb: Framebuffer = Framebuffer.new(0u64, 0u64)
+    pub base_end_node: u64 = 0u64
+    // Subsequent contiguous static runs (tightly bounded transparent sprites).
+    pub runs: Vec<StaticLayerRun> = []
+    // Cached 36px PresetChromeBar strip invalidated only when bar state changes.
+    pub chrome_valid: bool = false
+    pub chrome_fb: Framebuffer = Framebuffer.new(0u64, 0u64)
+    pub chrome_key_label: str = ""
+    pub chrome_key_hover: ChromeButtonId = .None
+    pub chrome_key_press: ChromeButtonId = .None
+    pub chrome_key_w: u64 = 0u64
+    pub chrome_key_scale: f64 = 0.0
+    // Telemetry counters for verification & benchmarks
+    pub cache_hits: u64 = 0u64
+    pub cache_misses: u64 = 0u64
+    pub cache_builds: u64 = 0u64
+}
+
+pub fn StaticCache.invalidate_all(mut c: StaticCache) {
+    c.valid = false
+    c.chrome_valid = false
+    c.runs.clear()
+}
+
+pub fn StaticCache.is_valid_for(c: StaticCache, w: u64, h: u64, scale: f64, compact: bool) -> bool {
+    c.valid && c.cached_w == w && c.cached_h == h && std.f64.abs(c.cached_scale - scale) < 1.0e-6 && c.cached_compact == compact
+}
+
+/// Transform parameters mapping scene logical coordinates into physical framebuffer coordinates.
+@derive(Copy)
+pub struct ViewTransform {
+    pub scale_total: f64
+    pub offset_x: f64
+    pub offset_y: f64
+    pub compact: bool
+    pub scene_w: f64
+    pub scene_h: f64
+    pub chrome_h_px: i64
+}
+
+pub fn compute_view_transform(scene: Scene, logical_w: f64, logical_h: f64, dpi_scale: f64) -> ViewTransform {
+    let chrome_h = PRESET_BAR_HEIGHT
+    let canvas_h = std.f64.max(1.0, logical_h - chrome_h)
+    let wide_w = std.f64.max(1.0, scene.width.to_f64())
+    let wide_h = std.f64.max(1.0, scene.height.to_f64())
+    let fit_wide = std.f64.min(logical_w / wide_w, canvas_h / wide_h)
+
+    let compact = false
+    let sw = wide_w
+    let sh = wide_h
+    let fit = fit_wide
+    if scene.compact_width > 0u64 && scene.compact_height > 0u64 {
+        let cw = scene.compact_width.to_f64()
+        let ch = scene.compact_height.to_f64()
+        let fit_c = std.f64.min(logical_w / cw, canvas_h / ch)
+        if fit_c > fit_wide {
+            compact = true
+            sw = cw
+            sh = ch
+            fit = fit_c
+        }
+    }
+    let ox_log = 0.5 * (logical_w - sw * fit)
+    let oy_log = chrome_h + 0.5 * (canvas_h - sh * fit)
+    ViewTransform {
+        scale_total: fit * dpi_scale,
+        offset_x: ox_log * dpi_scale,
+        offset_y: oy_log * dpi_scale,
+        compact,
+        scene_w: sw,
+        scene_h: sh,
+        chrome_h_px: std.f64.round(chrome_h * dpi_scale).to_i64(),
+    }
+}
+
+pub fn scene_rect_to_px(node: SceneNode, xf: ViewTransform) -> RectF {
+    let sx = node.x + (if xf.compact { node.compact_x } else { 0.0 })
+    let sy = node.y + (if xf.compact { node.compact_y } else { 0.0 })
+    RectF {
+        x: xf.offset_x + sx * xf.scale_total,
+        y: xf.offset_y + sy * xf.scale_total,
+        w: node.width * xf.scale_total,
+        h: node.height * xf.scale_total,
+    }
+}
+
+/// Draw a single static vector node (`Box`, `Ellipse`, `Path`, `Text`) onto `fb` shifted by `(-origin_x, -origin_y)`.
+pub fn render_static_node(mut fb: Framebuffer, node: SceneNode, xf: ViewTransform, origin_x: f64, origin_y: f64) {
+    let r0 = scene_rect_to_px(node, xf)
+    let r = RectF { x: r0.x - origin_x, y: r0.y - origin_y, w: r0.w, h: r0.h }
+    match node.kind {
+        .Box => {
+            let rad = node.radius * xf.scale_total
+            if !node.fill.is_transparent() || !node.end_color.is_transparent() {
+                fb.fill_rounded_rect(r, rad, node.fill, node.end_color)
+            }
+            if !node.stroke.is_transparent() && node.stroke_width > 0.0 {
+                fb.stroke_rounded_rect(r, rad, node.stroke_width * xf.scale_total, node.stroke)
+            }
+        },
+        .Ellipse => {
+            if !node.fill.is_transparent() || !node.end_color.is_transparent() {
+                fb.fill_ellipse(r, node.fill, node.end_color)
+            }
+            if !node.stroke.is_transparent() && node.stroke_width > 0.0 {
+                fb.stroke_ellipse(r, node.stroke_width * xf.scale_total, node.stroke)
+            }
+        },
+        .Path => {
+            let vp = parse_svg_path(node.path_d, r.x, r.y, xf.scale_total)
+            if !node.fill.is_transparent() || !node.end_color.is_transparent() {
+                fb.fill_path(vp, node.fill, node.end_color, r.y, r.h)
+            }
+            if !node.stroke.is_transparent() && node.stroke_width > 0.0 {
+                fb.stroke_path(vp, node.stroke_width * xf.scale_total, node.stroke)
+            }
+        },
+        .Text => {
+            fb.draw_text_aligned(node.text, r, node.font_size * xf.scale_total, node.color, node.align, node.bold, false)
+        },
+        _ => (),
+    }
+}
+
+/// Build (or rebuild) all static background layers for the given physical framebuffer dimensions & transform.
+pub fn rebuild_static_cache(
+    mut cache: StaticCache,
+    scene: Scene,
+    phys_w: u64,
+    phys_h: u64,
+    dpi_scale: f64,
+    xf: ViewTransform,
+) {
+    cache.runs.clear()
+    let canvas_y0 = xf.chrome_h_px
+    let canvas_h_i = phys_h.to_i64() - canvas_y0
+    let canvas_h = if canvas_h_i > 0 { canvas_h_i.to_u64() } else { 1u64 }
+
+    // 1. Base opaque layer covering the scene canvas below PresetChromeBar.
+    let base = Framebuffer.new_filled(phys_w, canvas_h, scene.background)
+    let scene_clip = RectI {
+        x: std.f64.floor(xf.offset_x).to_i64(),
+        y: std.f64.floor(xf.offset_y).to_i64() - canvas_y0,
+        w: std.f64.ceil(xf.scene_w * xf.scale_total).to_i64(),
+        h: std.f64.ceil(xf.scene_h * xf.scale_total).to_i64(),
+    }
+    base.set_clip(scene_clip)
+
+    // Render leading contiguous static nodes straight into the opaque base layer!
+    let n = scene.nodes.len()
+    let i = 0u64
+    while i < n && scene.nodes[i].is_static {
+        render_static_node(mut base, scene.nodes[i], xf, 0.0, canvas_y0.to_f64())
+        i += 1u64
+    }
+    base.reset_clip()
+    cache.base_fb = move base
+    cache.base_end_node = i
+
+    // 2. Group every subsequent contiguous static run into its own tight-bbox cached HiDPI sprite.
+    let canvas_bounds = RectI { x: 0, y: canvas_y0, w: phys_w.to_i64(), h: canvas_h.to_i64() }
+    let full_scene_clip = RectI {
+        x: std.f64.floor(xf.offset_x).to_i64(),
+        y: std.f64.floor(xf.offset_y).to_i64(),
+        w: std.f64.ceil(xf.scene_w * xf.scale_total).to_i64(),
+        h: std.f64.ceil(xf.scene_h * xf.scale_total).to_i64(),
+    }.intersect(canvas_bounds)
+
+    while i < n {
+        if !scene.nodes[i].is_static {
+            i += 1u64
+            continue
+        }
+        let run_start = i
+        let union_r = RectI { x: 0, y: 0, w: 0, h: 0 }
+        while i < n && scene.nodes[i].is_static {
+            let nr = scene_rect_to_px(scene.nodes[i], xf)
+            let pad = std.f64.ceil(scene.nodes[i].stroke_width * xf.scale_total + 4.0)
+            let padded = RectF {
+                x: nr.x - pad,
+                y: nr.y - pad,
+                w: nr.w + pad * 2.0,
+                h: nr.h + pad * 2.0,
+            }.to_enclosing_i()
+            union_r = union_r.union_rect(padded)
+            i += 1u64
+        }
+        let run_end = i
+        let clipped = union_r.intersect(full_scene_clip)
+        if !clipped.is_empty() {
+            let sprite = Framebuffer.new(clipped.w.to_u64(), clipped.h.to_u64())
+            for k in run_start..run_end {
+                render_static_node(mut sprite, scene.nodes[k], xf, clipped.x.to_f64(), clipped.y.to_f64())
+            }
+            cache.runs.push(StaticLayerRun {
+                start_node: run_start,
+                end_node: run_end,
+                dst_x: clipped.x,
+                dst_y: clipped.y,
+                opaque: false,
+                fb: move sprite,
+            })
+        }
+    }
+
+    cache.valid = true
+    cache.cached_w = phys_w
+    cache.cached_h = phys_h
+    cache.cached_scale = dpi_scale
+    cache.cached_compact = xf.compact
+    cache.cache_builds += 1u64
+}

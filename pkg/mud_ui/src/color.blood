@@ -1,0 +1,105 @@
+namespace mud_ui
+
+// Premultiplied RGBA8 color utilities and CSS hex parser matching NativeEditor.hpp.
+
+@derive(Copy, Eq)
+pub struct Color {
+    pub r: u8
+    pub g: u8
+    pub b: u8
+    pub a: u8
+}
+
+pub fn rgb(r: u8, g: u8, b: u8) -> Color {
+    Color { r, g, b, a: 255u8 }
+}
+
+pub fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color {
+    Color { r, g, b, a }
+}
+
+pub fn transparent() -> Color {
+    Color { r: 0u8, g: 0u8, b: 0u8, a: 0u8 }
+}
+
+pub fn Color.is_transparent(c: Color) -> bool {
+    c.a == 0u8
+}
+
+pub fn Color.is_opaque(c: Color) -> bool {
+    c.a == 255u8
+}
+
+pub fn Color.with_alpha(c: Color, a: u8) -> Color {
+    Color { r: c.r, g: c.g, b: c.b, a }
+}
+
+pub fn Color.mul_alpha(c: Color, coverage: f64) -> Color {
+    let f = std.f64.clamp(coverage, 0.0, 1.0)
+    let a = std.f64.round(c.a.to_f64() * f).to_u8()
+    Color { r: c.r, g: c.g, b: c.b, a }
+}
+
+pub fn lerp_color(a: Color, b: Color, t: f64) -> Color {
+    let u = std.f64.clamp(t, 0.0, 1.0)
+    let inv = 1.0 - u
+    Color {
+        r: std.f64.round(a.r.to_f64() * inv + b.r.to_f64() * u).to_u8(),
+        g: std.f64.round(a.g.to_f64() * inv + b.g.to_f64() * u).to_u8(),
+        b: std.f64.round(a.b.to_f64() * inv + b.b.to_f64() * u).to_u8(),
+        a: std.f64.round(a.a.to_f64() * inv + b.a.to_f64() * u).to_u8(),
+    }
+}
+
+fn hex_val(ch: u8) -> i64 {
+    if ch >= '0' && ch <= '9' { (ch - '0').to_i64() }
+    else if ch >= 'a' && ch <= 'f' { (ch - 'a').to_i64() + 10i64 }
+    else if ch >= 'A' && ch <= 'F' { (ch - 'A').to_i64() + 10i64 }
+    else { -1i64 }
+}
+
+fn hex_pair(hi: u8, lo: u8) -> Option<u8> {
+    let a = hex_val(hi)
+    let b = hex_val(lo)
+    if a < 0 || b < 0 { .None } else { .Some((a * 16i64 + b).to_u8()) }
+}
+
+/// Parse `#RGB`, `#RGBA`, `#RRGGBB`, or `#RRGGBBAA` (CSS / NativeEditor format).
+pub fn parse_hex_color(text: str, fallback: Color) -> Color {
+    let trimmed = text.trim()
+    let b: [u8] = trimmed
+    if b.len() < 4 || b[0] != '#' { return fallback }
+    let n = b.len() - 1
+    if n == 3 {
+        let r = hex_val(b[1])
+        let g = hex_val(b[2])
+        let bl = hex_val(b[3])
+        if r < 0 || g < 0 || bl < 0 { return fallback }
+        Color { r: (r * 17).to_u8(), g: (g * 17).to_u8(), b: (bl * 17).to_u8(), a: 255u8 }
+    } else if n == 4 {
+        let r = hex_val(b[1])
+        let g = hex_val(b[2])
+        let bl = hex_val(b[3])
+        let a = hex_val(b[4])
+        if r < 0 || g < 0 || bl < 0 || a < 0 { return fallback }
+        Color { r: (r * 17).to_u8(), g: (g * 17).to_u8(), b: (bl * 17).to_u8(), a: (a * 17).to_u8() }
+    } else if n == 6 {
+        let .Some(r) = hex_pair(b[1], b[2]) else { return fallback }
+        let .Some(g) = hex_pair(b[3], b[4]) else { return fallback }
+        let .Some(bl) = hex_pair(b[5], b[6]) else { return fallback }
+        Color { r, g, b: bl, a: 255u8 }
+    } else if n == 8 {
+        let .Some(r) = hex_pair(b[1], b[2]) else { return fallback }
+        let .Some(g) = hex_pair(b[3], b[4]) else { return fallback }
+        let .Some(bl) = hex_pair(b[5], b[6]) else { return fallback }
+        let .Some(a) = hex_pair(b[7], b[8]) else { return fallback }
+        Color { r, g, b: bl, a }
+    } else {
+        fallback
+    }
+}
+
+/// Premultiply straight RGBA8 channel by alpha using fast integer rounding `(c * a + 127) / 255`.
+pub fn premul_ch(ch: u8, a: u8) -> u8 {
+    ((ch.to_u32() * a.to_u32() + 127u32) / 255u32).to_u8()
+}

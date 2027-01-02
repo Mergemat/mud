@@ -1,0 +1,691 @@
+namespace mud_ui
+
+// Fast pure-Blood premultiplied RGBA8 framebuffer with SDF anti-aliased primitives,
+// vertical gradients, clipping, and fast layer compositing.
+
+pub const UI_PI: f64 = 3.14159265358979323846
+
+@derive(Copy, Eq)
+pub struct RectI {
+    pub x: i64
+    pub y: i64
+    pub w: i64
+    pub h: i64
+}
+
+@derive(Copy)
+pub struct RectF {
+    pub x: f64
+    pub y: f64
+    pub w: f64
+    pub h: f64
+}
+
+pub fn rect_i(x: i64, y: i64, w: i64, h: i64) -> RectI {
+    RectI { x, y, w, h }
+}
+
+pub fn rect_f(x: f64, y: f64, w: f64, h: f64) -> RectF {
+    RectF { x, y, w, h }
+}
+
+pub fn RectI.is_empty(r: RectI) -> bool {
+    r.w <= 0 || r.h <= 0
+}
+
+pub fn RectI.right(r: RectI) -> i64 { r.x + r.w }
+pub fn RectI.bottom(r: RectI) -> i64 { r.y + r.h }
+
+pub fn RectI.intersect(a: RectI, b: RectI) -> RectI {
+    let x0 = if a.x > b.x { a.x } else { b.x }
+    let y0 = if a.y > b.y { a.y } else { b.y }
+    let x1 = if a.x + a.w < b.x + b.w { a.x + a.w } else { b.x + b.w }
+    let y1 = if a.y + a.h < b.y + b.h { a.y + a.h } else { b.y + b.h }
+    if x1 <= x0 || y1 <= y0 { RectI { x: 0, y: 0, w: 0, h: 0 } }
+    else { RectI { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } }
+}
+
+pub fn RectI.union_rect(a: RectI, b: RectI) -> RectI {
+    if a.is_empty() { return b }
+    if b.is_empty() { return a }
+    let x0 = if a.x < b.x { a.x } else { b.x }
+    let y0 = if a.y < b.y { a.y } else { b.y }
+    let x1 = if a.x + a.w > b.x + b.w { a.x + a.w } else { b.x + b.w }
+    let y1 = if a.y + a.h > b.y + b.h { a.y + a.h } else { b.y + b.h }
+    RectI { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+}
+
+pub fn RectF.contains(r: RectF, px: f64, py: f64) -> bool {
+    px >= r.x && py >= r.y && px <= r.x + r.w && py <= r.y + r.h
+}
+
+pub fn RectF.to_enclosing_i(r: RectF) -> RectI {
+    let x0 = std.f64.floor(r.x).to_i64()
+    let y0 = std.f64.floor(r.y).to_i64()
+    let x1 = std.f64.ceil(r.x + r.w).to_i64()
+    let y1 = std.f64.ceil(r.y + r.h).to_i64()
+    RectI { x: x0, y: y0, w: if x1 > x0 { x1 - x0 } else { 0 }, h: if y1 > y0 { y1 - y0 } else { 0 } }
+}
+
+/// Premultiplied RGBA8 framebuffer (`[R, G, B, A]` per pixel).
+pub struct Framebuffer {
+    pub width: u64
+    pub height: u64
+    pub pixels: Vec<u8>
+    pub clip: RectI
+}
+
+pub fn Framebuffer.new(width: u64, height: u64) -> Framebuffer {
+    let total = width * height * 4u64
+    let pixels = Vec.filled(total, 0u8)
+    Framebuffer {
+        width,
+        height,
+        pixels: move pixels,
+        clip: RectI { x: 0, y: 0, w: width.to_i64(), h: height.to_i64() },
+    }
+}
+
+pub fn Framebuffer.new_filled(width: u64, height: u64, bg: Color) -> Framebuffer {
+    let fb = Framebuffer.new(width, height)
+    fb.clear(bg)
+    move fb
+}
+
+pub fn Framebuffer.full_clip(fb: Framebuffer) -> RectI {
+    RectI { x: 0, y: 0, w: fb.width.to_i64(), h: fb.height.to_i64() }
+}
+
+pub fn Framebuffer.set_clip(mut fb: Framebuffer, r: RectI) {
+    fb.clip = r.intersect(fb.full_clip())
+}
+
+pub fn Framebuffer.reset_clip(mut fb: Framebuffer) {
+    fb.clip = fb.full_clip()
+}
+
+pub fn Framebuffer.clear(mut fb: Framebuffer, col: Color) {
+    let pr = premul_ch(col.r, col.a)
+    let pg = premul_ch(col.g, col.a)
+    let pb = premul_ch(col.b, col.a)
+    let pa = col.a
+    let n = fb.width * fb.height
+    let i = 0u64
+    while i < n {
+        let off = i * 4u64
+        fb.pixels[off] = pr
+        fb.pixels[off + 1u64] = pg
+        fb.pixels[off + 2u64] = pb
+        fb.pixels[off + 3u64] = pa
+        i += 1u64
+    }
+}
+
+/// Blend a straight-alpha Color `col` modulated by 0..255 coverage onto a premultiplied RGBA8 pixel.
+pub fn Framebuffer.blend_px_cov(mut fb: Framebuffer, x: i64, y: i64, col: Color, cov: u8) {
+    if cov == 0u8 || col.a == 0u8 { return }
+    if x < fb.clip.x || y < fb.clip.y || x >= fb.clip.x + fb.clip.w || y >= fb.clip.y + fb.clip.h {
+        return
+    }
+    let a = ((col.a.to_u32() * cov.to_u32() + 127u32) / 255u32)
+    if a == 0u32 { return }
+    let off = (y.to_u64() * fb.width + x.to_u64()) * 4u64
+    if a == 255u32 {
+        fb.pixels[off] = col.r
+        fb.pixels[off + 1u64] = col.g
+        fb.pixels[off + 2u64] = col.b
+        fb.pixels[off + 3u64] = 255u8
+    } else {
+        let sr = (col.r.to_u32() * a + 127u32) / 255u32
+        let sg = (col.g.to_u32() * a + 127u32) / 255u32
+        let sb = (col.b.to_u32() * a + 127u32) / 255u32
+        let inv = 255u32 - a
+        let dr = fb.pixels[off].to_u32()
+        let dg = fb.pixels[off + 1u64].to_u32()
+        let db = fb.pixels[off + 2u64].to_u32()
+        let da = fb.pixels[off + 3u64].to_u32()
+        fb.pixels[off] = (sr + (dr * inv + 127u32) / 255u32).to_u8()
+        fb.pixels[off + 1u64] = (sg + (dg * inv + 127u32) / 255u32).to_u8()
+        fb.pixels[off + 2u64] = (sb + (db * inv + 127u32) / 255u32).to_u8()
+        fb.pixels[off + 3u64] = (a + (da * inv + 127u32) / 255u32).to_u8()
+    }
+}
+
+pub fn Framebuffer.blend_px(mut fb: Framebuffer, x: i64, y: i64, col: Color) {
+    fb.blend_px_cov(x, y, col, 255u8)
+}
+
+pub fn Framebuffer.fill_rect_i(mut fb: Framebuffer, r: RectI, col: Color) {
+    if col.a == 0u8 { return }
+    let clipped = r.intersect(fb.clip)
+    if clipped.is_empty() { return }
+    let x0 = clipped.x.to_u64()
+    let x1 = (clipped.x + clipped.w).to_u64()
+    let y0 = clipped.y.to_u64()
+    let y1 = (clipped.y + clipped.h).to_u64()
+    if col.a == 255u8 {
+        let y = y0
+        while y < y1 {
+            let row = y * fb.width
+            let x = x0
+            while x < x1 {
+                let off = (row + x) * 4u64
+                fb.pixels[off] = col.r
+                fb.pixels[off + 1u64] = col.g
+                fb.pixels[off + 2u64] = col.b
+                fb.pixels[off + 3u64] = 255u8
+                x += 1u64
+            }
+            y += 1u64
+        }
+    } else {
+        let a = col.a.to_u32()
+        let sr = (col.r.to_u32() * a + 127u32) / 255u32
+        let sg = (col.g.to_u32() * a + 127u32) / 255u32
+        let sb = (col.b.to_u32() * a + 127u32) / 255u32
+        let inv = 255u32 - a
+        let y = y0
+        while y < y1 {
+            let row = y * fb.width
+            let x = x0
+            while x < x1 {
+                let off = (row + x) * 4u64
+                fb.pixels[off] = (sr + (fb.pixels[off].to_u32() * inv + 127u32) / 255u32).to_u8()
+                fb.pixels[off + 1u64] = (sg + (fb.pixels[off + 1u64].to_u32() * inv + 127u32) / 255u32).to_u8()
+                fb.pixels[off + 2u64] = (sb + (fb.pixels[off + 2u64].to_u32() * inv + 127u32) / 255u32).to_u8()
+                fb.pixels[off + 3u64] = (a + (fb.pixels[off + 3u64].to_u32() * inv + 127u32) / 255u32).to_u8()
+                x += 1u64
+            }
+            y += 1u64
+        }
+    }
+}
+
+/// Signed distance to a rounded rectangle centered at (cx, cy) with half-extents (hx, hy) and corner radius r.
+fn sdf_rounded_box(px: f64, py: f64, cx: f64, cy: f64, hx: f64, hy: f64, r: f64) -> f64 {
+    let qx = std.f64.abs(px - cx) - (hx - r)
+    let qy = std.f64.abs(py - cy) - (hy - r)
+    let ox = if qx > 0.0 { qx } else { 0.0 }
+    let oy = if qy > 0.0 { qy } else { 0.0 }
+    let outside = std.f64.sqrt(ox * ox + oy * oy)
+    let maxq = if qx > qy { qx } else { qy }
+    let inside = if maxq < 0.0 { maxq } else { 0.0 }
+    outside + inside - r
+}
+
+/// Anti-aliased filled rounded rectangle with optional vertical gradient (`top_col` -> `bot_col`).
+pub fn Framebuffer.fill_rounded_rect(
+    mut fb: Framebuffer,
+    r: RectF,
+    radius: f64,
+    top_col: Color,
+    bot_col: Color,
+) {
+    if r.w <= 0.0 || r.h <= 0.0 { return }
+    if top_col.a == 0u8 && bot_col.a == 0u8 { return }
+    let grad = top_col != bot_col
+    let rad = std.f64.clamp(radius, 0.0, 0.5 * std.f64.min(r.w, r.h))
+
+    // Fast path for non-rounded solid rectangle aligned to pixels.
+    if rad <= 0.01 && !grad {
+        let ri = RectI {
+            x: std.f64.round(r.x).to_i64(),
+            y: std.f64.round(r.y).to_i64(),
+            w: std.f64.round(r.w).to_i64(),
+            h: std.f64.round(r.h).to_i64(),
+        }
+        fb.fill_rect_i(ri, top_col)
+        return
+    }
+
+    let box_i = RectI {
+        x: std.f64.floor(r.x - 1.0).to_i64(),
+        y: std.f64.floor(r.y - 1.0).to_i64(),
+        w: std.f64.ceil(r.w + 2.0).to_i64(),
+        h: std.f64.ceil(r.h + 2.0).to_i64(),
+    }.intersect(fb.clip)
+    if box_i.is_empty() { return }
+
+    let cx = r.x + r.w * 0.5
+    let cy = r.y + r.h * 0.5
+    let hx = r.w * 0.5
+    let hy = r.h * 0.5
+    let inv_h = if r.h > 0.0 { 1.0 / r.h } else { 0.0 }
+
+    let inner_x0 = std.f64.ceil(r.x + rad + 1.0).to_i64()
+    let inner_x1 = std.f64.floor(r.x + r.w - rad - 1.0).to_i64()
+    let inner_y0 = std.f64.ceil(r.y + 1.0).to_i64()
+    let inner_y1 = std.f64.floor(r.y + r.h - 1.0).to_i64()
+
+    let y = box_i.y
+    let y_end = box_i.y + box_i.h
+    let x_start = box_i.x
+    let x_end = box_i.x + box_i.w
+
+    while y < y_end {
+        let py = y.to_f64() + 0.5
+        let col = if grad { lerp_color(top_col, bot_col, (py - r.y) * inv_h) } else { top_col }
+        if col.a == 0u8 { y += 1; continue }
+
+        let can_fast_span = y >= inner_y0 && y < inner_y1 && inner_x0 < inner_x1
+        let x = x_start
+        while x < x_end {
+            if can_fast_span && x >= inner_x0 && x < inner_x1 {
+                let span_end = if inner_x1 < x_end { inner_x1 } else { x_end }
+                fb.fill_rect_i(RectI { x, y, w: span_end - x, h: 1 }, col)
+                x = span_end
+                continue
+            }
+            let px = x.to_f64() + 0.5
+            let d = sdf_rounded_box(px, py, cx, cy, hx, hy, rad)
+            if d < 0.5 {
+                let cov_f = std.f64.clamp(0.5 - d, 0.0, 1.0)
+                let cov = std.f64.round(cov_f * 255.0).to_u8()
+                fb.blend_px_cov(x, y, col, cov)
+            }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+/// Anti-aliased stroked rounded rectangle outline centered on the border.
+pub fn Framebuffer.stroke_rounded_rect(
+    mut fb: Framebuffer,
+    r: RectF,
+    radius: f64,
+    stroke_width: f64,
+    col: Color,
+) {
+    if r.w <= 0.0 || r.h <= 0.0 || stroke_width <= 0.0 || col.a == 0u8 { return }
+    let rad = std.f64.clamp(radius, 0.0, 0.5 * std.f64.min(r.w, r.h))
+    let half_w = stroke_width * 0.5
+    let pad = half_w + 1.5
+
+    let box_i = RectI {
+        x: std.f64.floor(r.x - pad).to_i64(),
+        y: std.f64.floor(r.y - pad).to_i64(),
+        w: std.f64.ceil(r.w + pad * 2.0).to_i64(),
+        h: std.f64.ceil(r.h + pad * 2.0).to_i64(),
+    }.intersect(fb.clip)
+    if box_i.is_empty() { return }
+
+    let cx = r.x + r.w * 0.5
+    let cy = r.y + r.h * 0.5
+    let hx = r.w * 0.5
+    let hy = r.h * 0.5
+
+    let skip_x0 = std.f64.ceil(r.x + rad + pad).to_i64()
+    let skip_x1 = std.f64.floor(r.x + r.w - rad - pad).to_i64()
+    let skip_y0 = std.f64.ceil(r.y + pad).to_i64()
+    let skip_y1 = std.f64.floor(r.y + r.h - pad).to_i64()
+
+    let y = box_i.y
+    let y_end = box_i.y + box_i.h
+    let x_start = box_i.x
+    let x_end = box_i.x + box_i.w
+    while y < y_end {
+        let py = y.to_f64() + 0.5
+        let can_skip = y >= skip_y0 && y < skip_y1 && skip_x0 < skip_x1
+        let x = x_start
+        while x < x_end {
+            if can_skip && x >= skip_x0 && x < skip_x1 {
+                x = if skip_x1 < x_end { skip_x1 } else { x_end }
+                continue
+            }
+            let px = x.to_f64() + 0.5
+            let d = std.f64.abs(sdf_rounded_box(px, py, cx, cy, hx, hy, rad)) - half_w
+            if d < 0.5 {
+                let cov = std.f64.round(std.f64.clamp(0.5 - d, 0.0, 1.0) * 255.0).to_u8()
+                fb.blend_px_cov(x, y, col, cov)
+            }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+/// Approximate Euclidean SDF for an axis-aligned ellipse centered at (cx, cy) with radii (rx, ry).
+fn sdf_ellipse(px: f64, py: f64, cx: f64, cy: f64, rx: f64, ry: f64) -> f64 {
+    let dx = px - cx
+    let dy = py - cy
+    let nx = dx / rx
+    let ny = dy / ry
+    let k0 = std.f64.sqrt(nx * nx + ny * ny)
+    if k0 < 1.0e-9 { return -std.f64.min(rx, ry) }
+    let gx = dx / (rx * rx)
+    let gy = dy / (ry * ry)
+    let k1 = std.f64.sqrt(gx * gx + gy * gy)
+    if k1 < 1.0e-9 { return 0.0 }
+    k0 * (k0 - 1.0) / k1
+}
+
+/// Anti-aliased filled ellipse with optional vertical gradient.
+pub fn Framebuffer.fill_ellipse(mut fb: Framebuffer, r: RectF, top_col: Color, bot_col: Color) {
+    if r.w <= 0.0 || r.h <= 0.0 { return }
+    if top_col.a == 0u8 && bot_col.a == 0u8 { return }
+    let grad = top_col != bot_col
+    let rx = r.w * 0.5
+    let ry = r.h * 0.5
+    let cx = r.x + rx
+    let cy = r.y + ry
+    let inv_h = 1.0 / r.h
+
+    let box_i = RectI {
+        x: std.f64.floor(r.x - 1.0).to_i64(),
+        y: std.f64.floor(r.y - 1.0).to_i64(),
+        w: std.f64.ceil(r.w + 2.0).to_i64(),
+        h: std.f64.ceil(r.h + 2.0).to_i64(),
+    }.intersect(fb.clip)
+    if box_i.is_empty() { return }
+
+    let y = box_i.y
+    let y_end = box_i.y + box_i.h
+    while y < y_end {
+        let py = y.to_f64() + 0.5
+        let col = if grad { lerp_color(top_col, bot_col, (py - r.y) * inv_h) } else { top_col }
+        if col.a != 0u8 {
+            let x = box_i.x
+            let x_end = box_i.x + box_i.w
+            while x < x_end {
+                let px = x.to_f64() + 0.5
+                let d = sdf_ellipse(px, py, cx, cy, rx, ry)
+                if d < 0.5 {
+                    let cov = std.f64.round(std.f64.clamp(0.5 - d, 0.0, 1.0) * 255.0).to_u8()
+                    fb.blend_px_cov(x, y, col, cov)
+                }
+                x += 1
+            }
+        }
+        y += 1
+    }
+}
+
+/// Anti-aliased stroked ellipse.
+pub fn Framebuffer.stroke_ellipse(mut fb: Framebuffer, r: RectF, stroke_width: f64, col: Color) {
+    if r.w <= 0.0 || r.h <= 0.0 || stroke_width <= 0.0 || col.a == 0u8 { return }
+    let rx = r.w * 0.5
+    let ry = r.h * 0.5
+    let cx = r.x + rx
+    let cy = r.y + ry
+    let half_w = stroke_width * 0.5
+    let pad = half_w + 1.5
+
+    let box_i = RectI {
+        x: std.f64.floor(r.x - pad).to_i64(),
+        y: std.f64.floor(r.y - pad).to_i64(),
+        w: std.f64.ceil(r.w + pad * 2.0).to_i64(),
+        h: std.f64.ceil(r.h + pad * 2.0).to_i64(),
+    }.intersect(fb.clip)
+    if box_i.is_empty() { return }
+
+    let y = box_i.y
+    let y_end = box_i.y + box_i.h
+    while y < y_end {
+        let py = y.to_f64() + 0.5
+        let x = box_i.x
+        let x_end = box_i.x + box_i.w
+        while x < x_end {
+            let px = x.to_f64() + 0.5
+            let d = std.f64.abs(sdf_ellipse(px, py, cx, cy, rx, ry)) - half_w
+            if d < 0.5 {
+                let cov = std.f64.round(std.f64.clamp(0.5 - d, 0.0, 1.0) * 255.0).to_u8()
+                fb.blend_px_cov(x, y, col, cov)
+            }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+/// Anti-aliased line segment using exact capsule signed distance (round caps).
+pub fn Framebuffer.draw_aa_line(
+    mut fb: Framebuffer,
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+    width: f64,
+    col: Color,
+) {
+    if width <= 0.0 || col.a == 0u8 { return }
+    let half_w = width * 0.5
+    let pad = half_w + 1.5
+    let min_x = std.f64.min(x0, x1) - pad
+    let min_y = std.f64.min(y0, y1) - pad
+    let max_x = std.f64.max(x0, x1) + pad
+    let max_y = std.f64.max(y0, y1) + pad
+    let box_i = RectI {
+        x: std.f64.floor(min_x).to_i64(),
+        y: std.f64.floor(min_y).to_i64(),
+        w: std.f64.ceil(max_x - min_x).to_i64(),
+        h: std.f64.ceil(max_y - min_y).to_i64(),
+    }.intersect(fb.clip)
+    if box_i.is_empty() { return }
+
+    let vx = x1 - x0
+    let vy = y1 - y0
+    let len2 = vx * vx + vy * vy
+
+    let y = box_i.y
+    let y_end = box_i.y + box_i.h
+    while y < y_end {
+        let py = y.to_f64() + 0.5
+        let x = box_i.x
+        let x_end = box_i.x + box_i.w
+        while x < x_end {
+            let px = x.to_f64() + 0.5
+            let dx = px - x0
+            let dy = py - y0
+            let t = if len2 > 1.0e-12 { std.f64.clamp((dx * vx + dy * vy) / len2, 0.0, 1.0) } else { 0.0 }
+            let cx = dx - vx * t
+            let cy = dy - vy * t
+            let d = std.f64.sqrt(cx * cx + cy * cy) - half_w
+            if d < 0.5 {
+                let cov = std.f64.round(std.f64.clamp(0.5 - d, 0.0, 1.0) * 255.0).to_u8()
+                fb.blend_px_cov(x, y, col, cov)
+            }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+/// Draw a smooth anti-aliased circular arc from `start_rad` to `end_rad` (radians, 0 = +X, clockwise).
+pub fn Framebuffer.draw_arc(
+    mut fb: Framebuffer,
+    cx: f64,
+    cy: f64,
+    radius: f64,
+    start_rad: f64,
+    end_rad: f64,
+    width: f64,
+    col: Color,
+) {
+    if radius <= 0.5 || width <= 0.0 || col.a == 0u8 { return }
+    let sweep = end_rad - start_rad
+    if std.f64.abs(sweep) < 1.0e-6 { return }
+    let half_w = width * 0.5
+    let pad = radius + half_w + 1.5
+    let box_i = RectI {
+        x: std.f64.floor(cx - pad).to_i64(),
+        y: std.f64.floor(cy - pad).to_i64(),
+        w: std.f64.ceil(pad * 2.0).to_i64(),
+        h: std.f64.ceil(pad * 2.0).to_i64(),
+    }.intersect(fb.clip)
+    if box_i.is_empty() { return }
+
+    let a0 = if sweep >= 0.0 { start_rad } else { end_rad }
+    let span = std.f64.abs(sweep)
+    let cap0_x = cx + radius * std.f64.cos(a0)
+    let cap0_y = cy + radius * std.f64.sin(a0)
+    let cap1_x = cx + radius * std.f64.cos(a0 + span)
+    let cap1_y = cy + radius * std.f64.sin(a0 + span)
+    let two_pi = 2.0 * UI_PI
+
+    let r_inner = std.f64.max(0.0, radius - half_w - 1.5)
+    let r_outer = radius + half_w + 1.5
+    let r_inner2 = r_inner * r_inner
+    let r_outer2 = r_outer * r_outer
+
+    let y = box_i.y
+    let y_end = box_i.y + box_i.h
+    while y < y_end {
+        let py = y.to_f64() + 0.5
+        let dy = py - cy
+        let dy2 = dy * dy
+        let x = box_i.x
+        let x_end = box_i.x + box_i.w
+        while x < x_end {
+            let px = x.to_f64() + 0.5
+            let dx = px - cx
+            let r2 = dx * dx + dy2
+            if r2 >= r_inner2 && r2 <= r_outer2 {
+                let dist_r = std.f64.sqrt(r2)
+                let ang = std.f64.atan2(dy, dx)
+                let rel = ang - a0
+                while rel < 0.0 { rel += two_pi }
+                while rel >= two_pi { rel -= two_pi }
+                let d = if rel <= span {
+                    std.f64.abs(dist_r - radius) - half_w
+                } else {
+                    let d0 = std.f64.sqrt((px - cap0_x) * (px - cap0_x) + (py - cap0_y) * (py - cap0_y))
+                    let d1 = std.f64.sqrt((px - cap1_x) * (px - cap1_x) + (py - cap1_y) * (py - cap1_y))
+                    std.f64.min(d0, d1) - half_w
+                }
+                if d < 0.5 {
+                    let cov = std.f64.round(std.f64.clamp(0.5 - d, 0.0, 1.0) * 255.0).to_u8()
+                    fb.blend_px_cov(x, y, col, cov)
+                }
+            }
+            x += 1
+        }
+        y += 1
+    }
+}
+
+/// Fast blit of a premultiplied RGBA8 source layer onto `fb` at `(dst_x, dst_y)`.
+/// When `opaque` is true, performs direct byte copy without alpha math.
+pub fn Framebuffer.blit_layer(mut fb: Framebuffer, src: Framebuffer, dst_x: i64, dst_y: i64, opaque: bool) {
+    let dst_rect = RectI { x: dst_x, y: dst_y, w: src.width.to_i64(), h: src.height.to_i64() }.intersect(fb.clip)
+    if dst_rect.is_empty() { return }
+    let sx0 = (dst_rect.x - dst_x).to_u64()
+    let sy0 = (dst_rect.y - dst_y).to_u64()
+    let copy_w = dst_rect.w.to_u64()
+    let copy_h = dst_rect.h.to_u64()
+    let dx0 = dst_rect.x.to_u64()
+    let dy0 = dst_rect.y.to_u64()
+
+    if opaque {
+        let row = 0u64
+        while row < copy_h {
+            let s_off = ((sy0 + row) * src.width + sx0) * 4u64
+            let d_off = ((dy0 + row) * fb.width + dx0) * 4u64
+            let bytes = copy_w * 4u64
+            let i = 0u64
+            while i < bytes {
+                fb.pixels[d_off + i] = src.pixels[s_off + i]
+                i += 1u64
+            }
+            row += 1u64
+        }
+    } else {
+        let row = 0u64
+        while row < copy_h {
+            let s_base = ((sy0 + row) * src.width + sx0) * 4u64
+            let d_base = ((dy0 + row) * fb.width + dx0) * 4u64
+            let col = 0u64
+            while col < copy_w {
+                let s_off = s_base + col * 4u64
+                let sa = src.pixels[s_off + 3u64].to_u32()
+                if sa == 255u32 {
+                    let d_off = d_base + col * 4u64
+                    fb.pixels[d_off] = src.pixels[s_off]
+                    fb.pixels[d_off + 1u64] = src.pixels[s_off + 1u64]
+                    fb.pixels[d_off + 2u64] = src.pixels[s_off + 2u64]
+                    fb.pixels[d_off + 3u64] = 255u8
+                } else if sa > 0u32 {
+                    let d_off = d_base + col * 4u64
+                    let inv = 255u32 - sa
+                    let sr = src.pixels[s_off].to_u32()
+                    let sg = src.pixels[s_off + 1u64].to_u32()
+                    let sb = src.pixels[s_off + 2u64].to_u32()
+                    let dr = fb.pixels[d_off].to_u32()
+                    let dg = fb.pixels[d_off + 1u64].to_u32()
+                    let db = fb.pixels[d_off + 2u64].to_u32()
+                    let da = fb.pixels[d_off + 3u64].to_u32()
+                    let nr = sr + (dr * inv + 127u32) / 255u32
+                    let ng = sg + (dg * inv + 127u32) / 255u32
+                    let nb = sb + (db * inv + 127u32) / 255u32
+                    let na = sa + (da * inv + 127u32) / 255u32
+                    fb.pixels[d_off] = if nr > 255u32 { 255u8 } else { nr.to_u8() }
+                    fb.pixels[d_off + 1u64] = if ng > 255u32 { 255u8 } else { ng.to_u8() }
+                    fb.pixels[d_off + 2u64] = if nb > 255u32 { 255u8 } else { nb.to_u8() }
+                    fb.pixels[d_off + 3u64] = if na > 255u32 { 255u8 } else { na.to_u8() }
+                }
+                col += 1u64
+            }
+            row += 1u64
+        }
+    }
+}
+
+/// Composite a shader frame (`is_bgra == true` for Metal BGRA8 premul, `false` for RGBA8 premul)
+/// stretched cleanly into `dst` rect with bilinear filtering.
+pub fn Framebuffer.composite_shader_frame(
+    mut fb: Framebuffer,
+    src_pixels: [u8],
+    src_w: u64,
+    src_h: u64,
+    is_bgra: bool,
+    dst: RectF,
+) {
+    if src_w == 0u64 || src_h == 0u64 || dst.w <= 0.0 || dst.h <= 0.0 { return }
+    if src_pixels.len() < src_w * src_h * 4u64 { return }
+    let dst_i = dst.to_enclosing_i().intersect(fb.clip)
+    if dst_i.is_empty() { return }
+
+    let r_idx = if is_bgra { 2u64 } else { 0u64 }
+    let b_idx = if is_bgra { 0u64 } else { 2u64 }
+    let scale_x = src_w.to_f64() / dst.w
+    let scale_y = src_h.to_f64() / dst.h
+
+    let y = dst_i.y
+    let y_end = dst_i.y + dst_i.h
+    while y < y_end {
+        let sy_f = ((y.to_f64() + 0.5) - dst.y) * scale_y - 0.5
+        let sy = std.f64.clamp(std.f64.round(sy_f), 0.0, (src_h - 1u64).to_f64()).to_u64()
+        let x = dst_i.x
+        let x_end = dst_i.x + dst_i.w
+        while x < x_end {
+            let sx_f = ((x.to_f64() + 0.5) - dst.x) * scale_x - 0.5
+            let sx = std.f64.clamp(std.f64.round(sx_f), 0.0, (src_w - 1u64).to_f64()).to_u64()
+            let s_off = (sy * src_w + sx) * 4u64
+            let sa = src_pixels[s_off + 3u64].to_u32()
+            if sa > 0u32 {
+                let d_off = (y.to_u64() * fb.width + x.to_u64()) * 4u64
+                let sr = src_pixels[s_off + r_idx].to_u32()
+                let sg = src_pixels[s_off + 1u64].to_u32()
+                let sb = src_pixels[s_off + b_idx].to_u32()
+                if sa == 255u32 {
+                    fb.pixels[d_off] = sr.to_u8()
+                    fb.pixels[d_off + 1u64] = sg.to_u8()
+                    fb.pixels[d_off + 2u64] = sb.to_u8()
+                    fb.pixels[d_off + 3u64] = 255u8
+                } else {
+                    let inv = 255u32 - sa
+                    let nr = sr + (fb.pixels[d_off].to_u32() * inv + 127u32) / 255u32
+                    let ng = sg + (fb.pixels[d_off + 1u64].to_u32() * inv + 127u32) / 255u32
+                    let nb = sb + (fb.pixels[d_off + 2u64].to_u32() * inv + 127u32) / 255u32
+                    let na = sa + (fb.pixels[d_off + 3u64].to_u32() * inv + 127u32) / 255u32
+                    fb.pixels[d_off] = if nr > 255u32 { 255u8 } else { nr.to_u8() }
+                    fb.pixels[d_off + 1u64] = if ng > 255u32 { 255u8 } else { ng.to_u8() }
+                    fb.pixels[d_off + 2u64] = if nb > 255u32 { 255u8 } else { nb.to_u8() }
+                    fb.pixels[d_off + 3u64] = if na > 255u32 { 255u8 } else { na.to_u8() }
+                }
+            }
+            x += 1
+        }
+        y += 1
+    }
+}

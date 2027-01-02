@@ -1,0 +1,406 @@
+namespace mud_ui
+
+// Comprehensive unit tests for pkg/mud_ui covering all 13 node types, SVG paths,
+// static layer caching & invalidation, interactions, PresetChromeBar, hierarchical popups,
+// inline text editing, atomic undo/redo, HiDPI 2x, and real Saturator + Delay offscreen renders.
+
+fn count_non_bg_pixels(fb: Framebuffer, bg: Color) -> u64 {
+    let count = 0u64
+    let n = fb.width * fb.height
+    for i in 0..n {
+        let off = i * 4u64
+        if fb.pixels[off] != bg.r || fb.pixels[off + 1u64] != bg.g || fb.pixels[off + 2u64] != bg.b {
+            count += 1u64
+        }
+    }
+    count
+}
+
+fn saturator_params() -> Vec<mud.Param> {
+    [
+        mud.Param.db("drive", 6.0, 0.0, 36.0, mud.ParamOpts { label: "Drive", smooth_ms: 15.0f32 }),
+        mud.Param.float("bias", 0.0, -0.5, 0.5, mud.ParamOpts { label: "Bias", smooth_ms: 15.0f32 }),
+        mud.Param.float("mix", 1.0, 0.0, 1.0, mud.ParamOpts { label: "Mix", smooth_ms: 10.0f32 }),
+        mud.Param.db("trim", 0.0, -24.0, 12.0, mud.ParamOpts { label: "Output", smooth_ms: 15.0f32 }),
+    ]
+}
+
+fn saturator_editor_json() -> str {
+    // Matches skills/mud/examples/saturator.blood view() -> mud_view.native_scene exact JSON
+    let v = mud.View.new(640, 300, mud.ViewOpts { background: "#0d1117" })
+    v.text("SATURATOR", 24.0, 18.0, 220.0, 28.0, mud.TextOpts { size: 18.0, color: "#f0f6fc", weight: "bold" })
+    v.spectrum(24.0, 56.0, 592.0, 96.0)
+    let ids = ["drive", "bias", "mix", "trim"]
+    let labels = ["DRIVE", "BIAS", "MIX", "OUTPUT"]
+    for i in 0..ids.len() {
+        let x = 24.0 + i.to_f64() * 150.0
+        v.box(x, 168.0, 140.0, 108.0, mud.BoxOpts { fill: "#161b22", stroke: "#283445", radius: 8.0 })
+        v.text(labels[i], x + 10.0, 174.0, 120.0, 18.0, mud.TextOpts { size: 11.0, color: "#8b949e", align: "center" })
+        v.knob(ids[i], x + 40.0, 194.0, 60.0, 54.0)
+        v.value(ids[i], x + 10.0, 250.0, 120.0, 20.0, mud.ValueOpts { align: "center" })
+    }
+    let nodes: Vec<str> = []
+    for it in v.items {
+        if !it.node_json.is_empty() { nodes.push(it.node_json.clone()) }
+    }
+    "{\"width\":640,\"height\":300,\"background\":\"#0d1117\",\"nodes\":[${std.text.join(nodes, ",")}]}"
+}
+
+fn delay_params() -> Vec<mud.Param> {
+    [
+        mud.Param.ms("time", 250.0, 1.0, 1800.0, mud.ParamOpts { label: "Time", smooth_ms: 25.0f32 }),
+        mud.Param.choice("sync", "Off", [
+            mud.choice("Off", 0.0f32),
+            mud.choice("Eighth", 0.5f32),
+            mud.choice("DottedEighth", 0.75f32),
+            mud.choice("Quarter", 1.0f32),
+        ], mud.ParamOpts { label: "Sync" }),
+        mud.Param.float("feedback", 0.4, 0.0, 0.92, mud.ParamOpts { label: "Feedback" }),
+        mud.Param.hz("tone", 6000.0, 400.0, 20000.0, mud.ParamOpts { label: "Tone" }),
+        mud.Param.float("mix", 0.35, 0.0, 1.0, mud.ParamOpts { label: "Mix" }),
+    ]
+}
+
+fn delay_editor_json(params: [mud.Param]) -> str {
+    // Matches mud_view.native_scene for skills/mud/examples/delay.blood (no custom view -> 720x380 stock controls)
+    let width = 720u64
+    let height = 380u64
+    let cols = width / 190u64
+    let cell = width / cols
+    let rows = (params.len() + cols - 1u64) / cols
+    let nodes: Vec<str> = []
+    for i in 0..params.len() {
+        let p = params[i]
+        let x = (i % cols) * cell + 8u64
+        let y = height - rows * 56u64 + (i / cols) * 56u64 + 4u64
+        let w = cell - 16u64
+        let bind = mud_core.json_escape(p.id)
+        let text = mud_core.json_escape(p.display_label())
+        let area = "\"x\":$x,\"y\":$y,\"width\":$w,\"height\":48"
+        nodes.push("{\"type\":\"Box\",$area,\"fill\":\"#1d2430\",\"radius\":6}")
+        nodes.push("{\"type\":\"Text\",\"text\":$text,\"x\":${x + 6u64},\"y\":$y,\"width\":$w,\"height\":22,\"fontSize\":13}")
+        nodes.push("{\"type\":\"Value\",\"bind\":$bind,\"x\":${x + 6u64},\"y\":${y + 22u64},\"width\":$w,\"height\":22,\"color\":\"#80d9ee\",\"decimals\":2}")
+        let ctrl = if p.choices.is_empty() { "Slider" } else { "Select" }
+        nodes.push("{\"type\":\"$ctrl\",\"bind\":$bind,$area}")
+    }
+    "{\"width\":$width,\"height\":$height,\"background\":\"#0c141f\",\"nodes\":[${std.text.join(nodes, ",")}]}"
+}
+
+fn synthetic_analysis() -> AnalysisSnapshot {
+    let bins: Vec<f32> = Vec.with_capacity(257u64)
+    for i in 0..257u64 {
+        let x = i.to_f64() / 256.0
+        let peak = -12.0 - 42.0 * x + 14.0 * std.f64.sin(x * 18.0) * std.f64.exp(-x * 2.0)
+        bins.push(std.f64.clamp(peak, -92.0, -3.0).to_f32())
+    }
+    AnalysisSnapshot {
+        live: true,
+        sample_rate: 48000.0,
+        input_levels: AnalysisLevels { rms: -16.4f32, peak: -6.2f32, peak_hz: 440.0f32, correlation: 0.94f32, has_correlation: true },
+        output_levels: AnalysisLevels { rms: -11.8f32, rms_l: -12.0f32, rms_r: -11.6f32, peak: -3.1f32, peak_hz: 880.0f32, correlation: 0.91f32, has_correlation: true },
+        input_bins: bins.clone(),
+        output_bins: move bins,
+        delta_bins: [],
+        taps: [0.42f32, -0.25f32],
+    }
+}
+
+test "all 13 active mud.View node types parse and render non-blank" {
+    let params: Vec<mud.Param> = [
+        mud.Param.db("gain", 3.0, -24.0, 24.0, mud.ParamOpts { label: "Gain" }),
+        mud.Param.float("slider_p", 0.6, 0.0, 1.0, mud.ParamOpts { label: "Level" }),
+        mud.Param.choice("mode", "Warm", [mud.choice("Clean", 0.0f32), mud.choice("Warm", 1.0f32), mud.choice("Hot", 2.0f32)]),
+        mud.Param.toggle("bypass", true, mud.ParamOpts { label: "Active" }),
+        mud.Param.float("xy_x", 0.35, 0.0, 1.0, mud.ParamOpts { label: "Cutoff" }),
+        mud.Param.float("xy_y", 0.72, 0.0, 1.0, mud.ParamOpts { label: "Res" }),
+    ]
+    let node_list: Vec<str> = [
+        "{\"type\":\"Box\",\"x\":10,\"y\":10,\"width\":120,\"height\":60,\"fill\":\"#1d2430\",\"endColor\":\"#2a384f\",\"radius\":8,\"stroke\":\"#58a6ff\",\"strokeWidth\":1.5}",
+        "{\"type\":\"Ellipse\",\"x\":145,\"y\":10,\"width\":60,\"height\":60,\"fill\":\"#223344\",\"stroke\":\"#80d9ee\",\"strokeWidth\":2}",
+        "{\"type\":\"Path\",\"d\":\"M 0 40 C 15 0 35 0 50 40 Q 65 55 80 30 A 12 12 0 0 1 95 40 Z\",\"x\":220,\"y\":10,\"width\":100,\"height\":60,\"fill\":\"#58a6ff44\",\"stroke\":\"#80d9ee\",\"strokeWidth\":2}",
+        "{\"type\":\"Text\",\"text\":\"ALL 13 NODES\",\"x\":340,\"y\":15,\"width\":200,\"height\":24,\"color\":\"#eef3fa\",\"fontSize\":16,\"fontWeight\":\"bold\"}",
+        "{\"type\":\"Value\",\"bind\":\"gain\",\"x\":340,\"y\":42,\"width\":120,\"height\":22,\"color\":\"#80d9ee\",\"decimals\":1}",
+        "{\"type\":\"Readout\",\"x\":470,\"y\":42,\"width\":140,\"height\":22,\"source\":\"output\",\"metric\":\"rms\",\"channel\":\"stereo\",\"decimals\":1}",
+        "{\"type\":\"Spectrum\",\"x\":10,\"y\":82,\"width\":300,\"height\":80,\"stroke\":\"#58a6ff\",\"fill\":\"#58a6ff33\",\"strokeWidth\":1.5}",
+        "{\"type\":\"Knob\",\"bind\":\"gain\",\"x\":325,\"y\":85,\"width\":64,\"height\":64}",
+        "{\"type\":\"Slider\",\"bind\":\"slider_p\",\"x\":400,\"y\":92,\"width\":120,\"height\":24,\"orientation\":\"horizontal\"}",
+        "{\"type\":\"Select\",\"bind\":\"mode\",\"x\":400,\"y\":124,\"width\":120,\"height\":28}",
+        "{\"type\":\"Toggle\",\"bind\":\"bypass\",\"x\":530,\"y\":92,\"width\":96,\"height\":28,\"label\":\"Active\"}",
+        "{\"type\":\"XYPad\",\"bindX\":\"xy_x\",\"bindY\":\"xy_y\",\"x\":10,\"y\":176,\"width\":180,\"height\":130}",
+        "{\"type\":\"Shader\",\"x\":210,\"y\":176,\"width\":160,\"height\":130,\"fill\":\"#101828\",\"scale\":1.0,\"fps\":30}",
+    ]
+    let scene_json = "{\"width\":640,\"height\":320,\"background\":\"#0c141f\",\"nodes\":[${std.text.join(node_list, ",")}]}"
+
+    let engine = UiEngine.create(scene_json, params, "All13Demo")?
+    assert engine.scene.nodes.len() == 13u64
+    assert engine.scene.shader_count == 1u64
+    let sz = engine.get_size()
+    assert sz.0 == 640u32 && sz.1 == 356u32 // 320 + automatic 36px PresetChromeBar
+
+    engine.set_analysis(synthetic_analysis())
+
+    // Supply a synthetic BGRA8 Metal shader frame (magenta-cyan gradient)
+    let sw = 32u64
+    let sh = 32u64
+    let bgra = Vec.filled(sw * sh * 4u64, 0u8)
+    for y in 0..sh {
+        for x in 0..sw {
+            let off = (y * sw + x) * 4u64
+            bgra[off] = (x * 8u64).to_u8()      // B
+            bgra[off + 1u64] = (y * 8u64).to_u8() // G
+            bgra[off + 2u64] = 220u8             // R
+            bgra[off + 3u64] = 255u8             // A
+        }
+    }
+    engine.set_shader_frame(0u64, bgra, sw, sh, true)
+
+    let fb = engine.render_frame()
+    assert fb.width == 640u64 && fb.height == 356u64
+    let non_bg = count_non_bg_pixels(fb, rgb(12u8, 20u8, 31u8))
+    assert non_bg > 20000u64
+
+    // Verify BGRA -> RGBA channel swap occurred inside the Shader rect (x=210..370, y=36+176=212..342)
+    let px_off = (260u64 * fb.width + 260u64) * 4u64
+    assert fb.pixels[px_off] == 220u8 // Red channel came from BGRA byte[2]!
+    assert fb.pixels[px_off + 3u64] == 255u8
+}
+
+test "static background layer cache hits and invalidates on resize and HiDPI scale" {
+    let engine = UiEngine.create(saturator_editor_json(), saturator_params(), "Saturator")?
+    assert engine.cache.cache_builds == 0u64
+
+    // First render builds static cache
+    let _ = engine.render_frame()
+    assert engine.cache.cache_builds == 1u64
+    assert engine.cache.cache_misses == 1u64
+    assert engine.cache.cache_hits == 0u64
+    assert engine.cache.runs.len() == 4u64 // 4 card (Box + Text) static runs after Spectrum
+
+    // Subsequent dynamic repaints (param change) hit static cache without rebuilding!
+    engine.set_param_cached(0u64, 18.0)
+    let _ = engine.render_frame()
+    engine.set_param_cached(0u64, 24.0)
+    let _ = engine.render_frame()
+    assert engine.cache.cache_builds == 1u64
+    assert engine.cache.cache_hits == 2u64
+
+    // Resize invalidates and rebuilds cache
+    engine.set_size(800u32, 420u32)
+    let fb_resized = engine.render_frame()
+    assert fb_resized.width == 800u64 && fb_resized.height == 420u64
+    assert engine.cache.cache_builds == 2u64
+    assert engine.cache.cache_misses == 2u64
+
+    // HiDPI 2.0x scale invalidates and renders 2x physical pixels
+    engine.set_scale(2.0)
+    let fb_2x = engine.render_frame()
+    assert fb_2x.width == 1600u64 && fb_2x.height == 840u64
+    assert engine.cache.cache_builds == 3u64
+    let _ = engine.render_frame()
+    assert engine.cache.cache_hits == 3u64
+}
+
+test "knob drag, fine drag, double-click reset, wheel, inline text edit, and atomic undo/redo" {
+    let engine = UiEngine.create(saturator_editor_json(), saturator_params(), "Saturator")?
+    // First knob ("drive", range 0..36, default 6.0) is at scene (64, 194, 60, 54) -> logical y = 36 + 194 = 230
+    let kx = 94.0
+    let ky = 257.0
+    let hit = engine.hit_test_control(kx, ky)
+    assert hit >= 0
+    assert engine.scene.nodes[hit.to_u64()].kind == .Knob
+
+    // Drag upward by 90px (normal sensitivity: +0.5 norm -> +18 dB => 24 dB)
+    let _ = engine.handle_mouse(MouseInput { kind: MOUSE_DOWN, button: BUTTON_LEFT, x: kx, y: ky, clicks: 1 })
+    let _ = engine.handle_mouse(MouseInput { kind: MOUSE_MOVE, button: BUTTON_LEFT, x: kx, y: ky - 90.0 })
+    let _ = engine.handle_mouse(MouseInput { kind: MOUSE_UP, button: BUTTON_LEFT, x: kx, y: ky - 90.0 })
+    assert std.f64.abs(engine.get_param_cached(0u64) - 24.0) < 0.05
+    assert engine.undo.can_undo()
+
+    // Fine drag with Shift (10x finer: -90px * 0.1 = -9px -> +0.05 norm -> +1.8 dB => 25.8 dB)
+    let _ = engine.handle_mouse(MouseInput { kind: MOUSE_DOWN, button: BUTTON_LEFT, x: kx, y: ky, clicks: 1, mods: MOD_SHIFT })
+    let _ = engine.handle_mouse(MouseInput { kind: MOUSE_MOVE, button: BUTTON_LEFT, x: kx, y: ky - 90.0, mods: MOD_SHIFT })
+    let _ = engine.handle_mouse(MouseInput { kind: MOUSE_UP, button: BUTTON_LEFT, x: kx, y: ky - 90.0, mods: MOD_SHIFT })
+    assert std.f64.abs(engine.get_param_cached(0u64) - 25.8) < 0.05
+
+    // Cmd+Z undoes fine drag back to 24.0
+    assert engine.handle_key(KeyInput { kind: KEY_EVENT_DOWN, key_code: 122i32, mods: MOD_META })
+    assert std.f64.abs(engine.get_param_cached(0u64) - 24.0) < 0.05
+
+    // Cmd+Shift+Z redoes back to 25.8
+    assert engine.handle_key(KeyInput { kind: KEY_EVENT_DOWN, key_code: 122i32, mods: MOD_META | MOD_SHIFT })
+    assert std.f64.abs(engine.get_param_cached(0u64) - 25.8) < 0.05
+
+    // Right-click opens inline text edit; typing "12.5 dB" + Enter commits atomically
+    let _ = engine.handle_mouse(MouseInput { kind: MOUSE_DOWN, button: BUTTON_RIGHT, x: kx, y: ky })
+    assert engine.text_edit.active
+    let _ = engine.handle_key(KeyInput { kind: KEY_EVENT_TEXT, text: "12.5 dB" })
+    let _ = engine.handle_key(KeyInput { kind: KEY_EVENT_DOWN, key_code: KEY_ENTER })
+    assert !engine.text_edit.active
+    assert std.f64.abs(engine.get_param_cached(0u64) - 12.5) < 0.01
+
+    // Double-click resets back to default (6.0)
+    let _ = engine.handle_mouse(MouseInput { kind: MOUSE_DOWN, button: BUTTON_LEFT, x: kx, y: ky, clicks: 2 })
+    assert std.f64.abs(engine.get_param_cached(0u64) - 6.0) < 0.01
+
+    // Mouse wheel nudges upward
+    let _ = engine.handle_mouse(MouseInput { kind: MOUSE_WHEEL, x: kx, y: ky, wheel_dy: 1.0 })
+    assert engine.get_param_cached(0u64) > 6.5
+}
+
+test "XYPad paired drag produces single atomic undo step; Select popup and Toggle work" {
+    let params: Vec<mud.Param> = [
+        mud.Param.float("px", 0.5, 0.0, 1.0),
+        mud.Param.float("py", 0.5, 0.0, 1.0),
+        mud.Param.choice("mode", "Off", [mud.choice("Off", 0.0f32), mud.choice("Eighth", 0.5f32), mud.choice("Quarter", 1.0f32)]),
+        mud.Param.toggle("on", false, mud.ParamOpts { label: "Power" }),
+    ]
+    let ctrl_nodes: Vec<str> = [
+        "{\"type\":\"XYPad\",\"bindX\":\"px\",\"bindY\":\"py\",\"x\":10,\"y\":10,\"width\":100,\"height\":100}",
+        "{\"type\":\"Select\",\"bind\":\"mode\",\"x\":130,\"y\":10,\"width\":120,\"height\":28}",
+        "{\"type\":\"Toggle\",\"bind\":\"on\",\"x\":130,\"y\":50,\"width\":100,\"height\":28,\"label\":\"Power\"}",
+    ]
+    let json = "{\"width\":400,\"height\":240,\"background\":\"#0c141f\",\"nodes\":[${std.text.join(ctrl_nodes, ",")}]}"
+    let engine = UiEngine.create(json, params, "Controls")?
+
+    // Drag XYPad to (x=90, y=36+20=56) -> norm_x = 0.8, norm_y = 0.9
+    let _ = engine.handle_mouse(MouseInput { kind: MOUSE_DOWN, button: BUTTON_LEFT, x: 90.0, y: 56.0, clicks: 1 })
+    let _ = engine.handle_mouse(MouseInput { kind: MOUSE_UP, button: BUTTON_LEFT, x: 90.0, y: 56.0 })
+    assert std.f64.abs(engine.get_param_cached(0u64) - 0.8) < 0.02
+    assert std.f64.abs(engine.get_param_cached(1u64) - 0.9) < 0.02
+
+    // ONE undo reverts BOTH axes together!
+    assert engine.perform_undo()
+    assert std.f64.abs(engine.get_param_cached(0u64) - 0.5) < 0.01
+    assert std.f64.abs(engine.get_param_cached(1u64) - 0.5) < 0.01
+
+    // Toggle click switches false -> true
+    let _ = engine.handle_mouse(MouseInput { kind: MOUSE_DOWN, button: BUTTON_LEFT, x: 160.0, y: 36.0 + 64.0, clicks: 1 })
+    assert engine.get_param_cached(3u64) >= 0.5
+
+    // Select click opens popup menu, Down + Enter picks "Eighth" (0.5)
+    let _ = engine.handle_mouse(MouseInput { kind: MOUSE_DOWN, button: BUTTON_LEFT, x: 160.0, y: 36.0 + 24.0, clicks: 1 })
+    assert engine.popup.open
+    let _ = engine.handle_key(KeyInput { kind: KEY_EVENT_DOWN, key_code: KEY_DOWN })
+    let _ = engine.handle_key(KeyInput { kind: KEY_EVENT_DOWN, key_code: KEY_ENTER })
+    assert !engine.popup.open
+    assert std.f64.abs(engine.get_param_cached(2u64) - 0.5) < 0.01
+}
+
+test "PresetChromeBar prev/next/save, hierarchical Factory/User popup, and Save As prompt" {
+    let engine = UiEngine.create(saturator_editor_json(), saturator_params(), "Saturator")?
+    engine.set_preset_catalog(PresetCatalog {
+        active_scope: "factory",
+        active_id: "factory:Warm Tape",
+        active_name: "Warm Tape",
+        active_category: "Analog",
+        dirty: true,
+        can_save_in_place: false,
+        can_rename_delete: false,
+        factory: [
+            PresetCatalogItem { id: "factory:Warm Tape", name: "Warm Tape", category: "Analog" },
+            PresetCatalogItem { id: "factory:Overdrive", name: "Overdrive", category: "Heavy" },
+        ],
+        user: [
+            PresetCatalogItem { id: "user:LushPad", name: "Lush Pad", category: "Synth/Pads" },
+        ],
+    })
+    assert engine.catalog.display_label() == "Warm Tape *"
+
+    let lay = layout_preset_bar(640.0)
+    // Click Prev (<)
+    let _ = engine.handle_mouse(MouseInput { kind: MOUSE_DOWN, button: BUTTON_LEFT, x: lay.prev_rect.x + 10.0, y: 18.0 })
+    let _ = engine.handle_mouse(MouseInput { kind: MOUSE_UP, button: BUTTON_LEFT, x: lay.prev_rect.x + 10.0, y: 18.0 })
+    let acts1 = engine.take_actions()
+    assert acts1.len() == 1u64 && acts1[0].kind == .PresetAction && acts1[0].action_name == "prev"
+
+    // Click PresetMenu -> opens hierarchical popup with nested Synth/Pads submenu!
+    let _ = engine.handle_mouse(MouseInput { kind: MOUSE_DOWN, button: BUTTON_LEFT, x: lay.menu_rect.x + 20.0, y: 18.0 })
+    let _ = engine.handle_mouse(MouseInput { kind: MOUSE_UP, button: BUTTON_LEFT, x: lay.menu_rect.x + 20.0, y: 18.0 })
+    assert engine.popup.open
+    assert engine.popup.panes.len() >= 4u64 // root + Analog + Heavy + Synth + Pads!
+    let _ = engine.render_frame() // render with popup open cleanly!
+    let _ = engine.handle_key(KeyInput { kind: KEY_EVENT_DOWN, key_code: KEY_ESCAPE })
+    assert !engine.popup.open
+
+    // Click Save when factory preset active (can_save_in_place == false) -> opens inline Save As prompt!
+    let _ = engine.handle_mouse(MouseInput { kind: MOUSE_DOWN, button: BUTTON_LEFT, x: lay.save_rect.x + 15.0, y: 18.0 })
+    let _ = engine.handle_mouse(MouseInput { kind: MOUSE_UP, button: BUTTON_LEFT, x: lay.save_rect.x + 15.0, y: 18.0 })
+    assert engine.text_edit.active && engine.text_edit.target == .PresetSaveAs
+    let _ = engine.handle_key(KeyInput { kind: KEY_EVENT_TEXT, text: "My Tape" })
+    let _ = engine.handle_key(KeyInput { kind: KEY_EVENT_DOWN, key_code: KEY_ENTER })
+    assert !engine.text_edit.active
+    let acts2 = engine.take_actions()
+    assert acts2.len() == 1u64 && acts2[0].action_name == "save_as" && acts2[0].action_arg == "My Tape"
+}
+
+test "offscreen PNG renders and warm frame timing for Saturator and Delay examples" {
+    provide { std.sys.Host } {
+        // 1. Saturator (custom mud.View + automatic 36px PresetChromeBar)
+        let sat = UiEngine.create(saturator_editor_json(), saturator_params(), "Saturator")?
+        sat.set_preset_catalog(PresetCatalog {
+            active_scope: "factory",
+            active_id: "factory:Warm Tape",
+            active_name: "Warm Tape",
+            dirty: true,
+            factory: [
+                PresetCatalogItem { id: "factory:Warm Tape", name: "Warm Tape", category: "Analog" },
+                PresetCatalogItem { id: "factory:Overdrive", name: "Overdrive", category: "Heavy" },
+            ],
+        })
+        sat.set_param_cached(0u64, 14.5)
+        sat.set_param_cached(1u64, 0.12)
+        sat.set_param_cached(2u64, 0.78)
+        sat.set_param_cached(3u64, -2.5)
+        sat.set_analysis(synthetic_analysis())
+
+        let sat_png = sat.render_png()
+        assert sat_png.len() > 2000u64
+        assert sat_png[0] == 137u8 && sat_png[1] == 'P' && sat_png[2] == 'N' && sat_png[3] == 'G'
+
+        // Warm cached dynamic repaint benchmark (20 frames)
+        let fb = Framebuffer.new(640u64, 336u64)
+        let _ = sat.render_into(mut fb) // ensure cache warm
+        let hits_before = sat.cache.cache_hits
+        let timer = std.time.Timer.start()
+        for f in 0..20u64 {
+            sat.set_param_cached(0u64, 6.0 + f.to_f64() * 0.5)
+            let _ = sat.render_into(mut fb)
+        }
+        let elapsed_ms = timer.elapsed_ms().to_f64()
+        let per_frame_ms = elapsed_ms / 20.0
+        assert sat.cache.cache_hits == hits_before + 20u64
+        assert sat.cache.cache_builds == 1u64
+
+        // 2. Delay (auto-generated stock controls + automatic 36px PresetChromeBar)
+        let d_params = delay_params()
+        let dly = UiEngine.create(delay_editor_json(d_params), d_params, "Delay")?
+        dly.set_preset_catalog(PresetCatalog {
+            active_scope: "factory",
+            active_id: "factory:Dotted Eighth",
+            active_name: "Dotted Eighth",
+            dirty: false,
+            factory: [
+                PresetCatalogItem { id: "factory:Slapback", name: "Slapback", category: "Short" },
+                PresetCatalogItem { id: "factory:Dotted Eighth", name: "Dotted Eighth", category: "Rhythmic" },
+            ],
+        })
+        dly.set_param_cached(1u64, 0.75) // DottedEighth
+        let dly_png = dly.render_png()
+        assert dly_png.len() > 2000u64
+        assert dly_png[0] == 137u8 && dly_png[1] == 'P' && dly_png[2] == 'N' && dly_png[3] == 'G'
+
+        // Optional: write rendered PNGs if MUD_UI_PROOF_DIR is set (for artifact/visual verification)
+        if std.sys.Env.var("MUD_UI_PROOF_DIR") is .Some(dir) {
+            if !dir.is_empty() {
+                std.sys.Fs.make_dir_all(dir) ?? ()
+                let sat_path = std.path.join(dir, "saturator_ui.png")
+                let dly_path = std.path.join(dir, "delay_ui.png")
+                std.sys.Fs.write(sat_path, sat_png)?
+                std.sys.Fs.write(dly_path, dly_png)?
+                let bench_path = std.path.join(dir, "bench.txt")
+                let bench_line = "saturator_warm_ms_per_frame=${mud_core.format_f64(per_frame_ms, 3u64)} total_20f_ms=${mud_core.format_f64(elapsed_ms, 2u64)} cache_builds=${sat.cache.cache_builds} cache_hits=${sat.cache.cache_hits}\n"
+                std.sys.write_text(bench_path, bench_line)?
+            }
+        }
+    }
+}

@@ -1,0 +1,562 @@
+namespace mud_ui
+
+// Full SVG path (`d`) parser + curve flattener + 4x supersampled scanline AA fill & smooth stroke.
+
+@derive(Copy)
+pub struct Pt2 {
+    pub x: f64
+    pub y: f64
+}
+
+pub struct SubPath {
+    pub pts: Vec<Pt2> = []
+    pub closed: bool = false
+}
+
+pub struct VectorPath {
+    pub subpaths: Vec<SubPath> = []
+}
+
+pub fn VectorPath.new() -> VectorPath {
+    VectorPath { subpaths: [] }
+}
+
+pub fn VectorPath.is_empty(p: VectorPath) -> bool {
+    p.subpaths.is_empty()
+}
+
+pub fn VectorPath.move_to(mut p: VectorPath, x: f64, y: f64) {
+    let sp = SubPath { pts: [Pt2 { x, y }], closed: false }
+    p.subpaths.push(move sp)
+}
+
+pub fn VectorPath.line_to(mut p: VectorPath, x: f64, y: f64) {
+    if p.subpaths.is_empty() {
+        p.move_to(x, y)
+        return
+    }
+    let idx = p.subpaths.len() - 1u64
+    p.subpaths[idx].pts.push(Pt2 { x, y })
+}
+
+pub fn VectorPath.close(mut p: VectorPath) {
+    if p.subpaths.is_empty() { return }
+    let idx = p.subpaths.len() - 1u64
+    p.subpaths[idx].closed = true
+}
+
+fn flatten_quad(mut p: VectorPath, x0: f64, y0: f64, cx: f64, cy: f64, x1: f64, y1: f64, depth: u64) {
+    let mx = 0.5 * (x0 + x1)
+    let my = 0.5 * (y0 + y1)
+    let dx = cx - mx
+    let dy = cy - my
+    if depth >= 7u64 || dx * dx + dy * dy <= 0.12 {
+        p.line_to(x1, y1)
+        return
+    }
+    let x01 = 0.5 * (x0 + cx)
+    let y01 = 0.5 * (y0 + cy)
+    let x12 = 0.5 * (cx + x1)
+    let y12 = 0.5 * (cy + y1)
+    let x012 = 0.5 * (x01 + x12)
+    let y012 = 0.5 * (y01 + y12)
+    flatten_quad(mut p, x0, y0, x01, y01, x012, y012, depth + 1u64)
+    flatten_quad(mut p, x012, y012, x12, y12, x1, y1, depth + 1u64)
+}
+
+fn flatten_cubic(
+    mut p: VectorPath,
+    x0: f64, y0: f64,
+    x1: f64, y1: f64,
+    x2: f64, y2: f64,
+    x3: f64, y3: f64,
+    depth: u64,
+) {
+    let dx = x3 - x0
+    let dy = y3 - y0
+    let d1 = std.f64.abs((x1 - x3) * dy - (y1 - y3) * dx)
+    let d2 = std.f64.abs((x2 - x3) * dy - (y2 - y3) * dx)
+    let tol = 0.18
+    if depth >= 8u64 || (d1 + d2) * (d1 + d2) <= tol * (dx * dx + dy * dy + 1.0e-6) {
+        p.line_to(x3, y3)
+        return
+    }
+    let x01 = 0.5 * (x0 + x1)
+    let y01 = 0.5 * (y0 + y1)
+    let x12 = 0.5 * (x1 + x2)
+    let y12 = 0.5 * (y1 + y2)
+    let x23 = 0.5 * (x2 + x3)
+    let y23 = 0.5 * (y2 + y3)
+    let x012 = 0.5 * (x01 + x12)
+    let y012 = 0.5 * (y01 + y12)
+    let x123 = 0.5 * (x12 + x23)
+    let y123 = 0.5 * (y12 + y23)
+    let x0123 = 0.5 * (x012 + x123)
+    let y0123 = 0.5 * (y012 + y123)
+    flatten_cubic(mut p, x0, y0, x01, y01, x012, y012, x0123, y0123, depth + 1u64)
+    flatten_cubic(mut p, x0123, y0123, x123, y123, x23, y23, x3, y3, depth + 1u64)
+}
+
+fn flatten_arc(
+    mut p: VectorPath,
+    x1: f64, y1: f64,
+    rx_in: f64, ry_in: f64,
+    phi_deg: f64,
+    large_arc: bool,
+    sweep: bool,
+    x2: f64, y2: f64,
+) {
+    let rx = std.f64.abs(rx_in)
+    let ry = std.f64.abs(ry_in)
+    if rx < 1.0e-6 || ry < 1.0e-6 || (std.f64.abs(x1 - x2) < 1.0e-9 && std.f64.abs(y1 - y2) < 1.0e-9) {
+        p.line_to(x2, y2)
+        return
+    }
+    let phi = phi_deg * UI_PI / 180.0
+    let cos_p = std.f64.cos(phi)
+    let sin_p = std.f64.sin(phi)
+    let dx2 = (x1 - x2) * 0.5
+    let dy2 = (y1 - y2) * 0.5
+    let x1p = cos_p * dx2 + sin_p * dy2
+    let y1p = -sin_p * dx2 + cos_p * dy2
+
+    let lam = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry)
+    if lam > 1.0 {
+        let s = std.f64.sqrt(lam)
+        rx = rx * s
+        ry = ry * s
+    }
+
+    let rx2 = rx * rx
+    let ry2 = ry * ry
+    let x1p2 = x1p * x1p
+    let y1p2 = y1p * y1p
+    let num = std.f64.max(0.0, rx2 * ry2 - rx2 * y1p2 - ry2 * x1p2)
+    let den = rx2 * y1p2 + ry2 * x1p2
+    let coef_mag = if den > 1.0e-12 { std.f64.sqrt(num / den) } else { 0.0 }
+    let coef = if large_arc == sweep { -coef_mag } else { coef_mag }
+    let cxp = coef * (rx * y1p / ry)
+    let cyp = coef * (-ry * x1p / rx)
+
+    let cx = cos_p * cxp - sin_p * cyp + (x1 + x2) * 0.5
+    let cy = sin_p * cxp + cos_p * cyp + (y1 + y2) * 0.5
+
+    let ux = (x1p - cxp) / rx
+    let uy = (y1p - cyp) / ry
+    let vx = (-x1p - cxp) / rx
+    let vy = (-y1p - cyp) / ry
+
+    let theta1 = std.f64.atan2(uy, ux)
+    let dot = ux * vx + uy * vy
+    let cross = ux * vy - uy * vx
+    let dtheta = std.f64.atan2(cross, dot)
+    if !sweep && dtheta > 0.0 { dtheta -= 2.0 * UI_PI }
+    if sweep && dtheta < 0.0 { dtheta += 2.0 * UI_PI }
+
+    let steps = std.num.max(4u64, std.f64.ceil(std.f64.abs(dtheta) * std.f64.max(rx, ry) * 0.35).to_u64())
+    let capped = if steps > 128u64 { 128u64 } else { steps }
+    for i in 1..=capped {
+        let t = i.to_f64() / capped.to_f64()
+        let a = theta1 + dtheta * t
+        let ca = std.f64.cos(a)
+        let sa = std.f64.sin(a)
+        let px = cx + cos_p * rx * ca - sin_p * ry * sa
+        let py = cy + sin_p * rx * ca + cos_p * ry * sa
+        p.line_to(px, py)
+    }
+}
+
+struct SvgScanner {
+    data: Vec<u8>
+    pos: u64 = 0u64
+}
+
+fn is_ws_or_comma(c: u8) -> bool {
+    c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ','
+}
+
+fn is_cmd_letter(c: u8) -> bool {
+    (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+}
+
+fn SvgScanner.skip_sep(mut sc: SvgScanner) {
+    while sc.pos < sc.data.len() && is_ws_or_comma(sc.data[sc.pos]) {
+        sc.pos += 1u64
+    }
+}
+
+fn SvgScanner.has_number(mut sc: SvgScanner) -> bool {
+    sc.skip_sep()
+    if sc.pos >= sc.data.len() { return false }
+    let c = sc.data[sc.pos]
+    (c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.'
+}
+
+fn SvgScanner.next_f64(mut sc: SvgScanner) -> Option<f64> {
+    sc.skip_sep()
+    let n = sc.data.len()
+    if sc.pos >= n { return .None }
+    let start = sc.pos
+    if sc.data[sc.pos] == '+' || sc.data[sc.pos] == '-' { sc.pos += 1u64 }
+    let saw_digit = false
+    while sc.pos < n && sc.data[sc.pos] >= '0' && sc.data[sc.pos] <= '9' {
+        saw_digit = true
+        sc.pos += 1u64
+    }
+    if sc.pos < n && sc.data[sc.pos] == '.' {
+        sc.pos += 1u64
+        while sc.pos < n && sc.data[sc.pos] >= '0' && sc.data[sc.pos] <= '9' {
+            saw_digit = true
+            sc.pos += 1u64
+        }
+    }
+    if !saw_digit { sc.pos = start; return .None }
+    if sc.pos < n && (sc.data[sc.pos] == 'e' || sc.data[sc.pos] == 'E') {
+        let exp_pos = sc.pos
+        sc.pos += 1u64
+        if sc.pos < n && (sc.data[sc.pos] == '+' || sc.data[sc.pos] == '-') { sc.pos += 1u64 }
+        let exp_dig = false
+        while sc.pos < n && sc.data[sc.pos] >= '0' && sc.data[sc.pos] <= '9' {
+            exp_dig = true
+            sc.pos += 1u64
+        }
+        if !exp_dig { sc.pos = exp_pos }
+    }
+    let slice = sc.data[start..sc.pos]
+    let s = try { std.text.from_utf8_slice(slice)? } catch { _ => return .None }
+    let v = try { std.num.parse_f64(s)? } catch { _ => return .None }
+    .Some(v)
+}
+
+fn SvgScanner.next_flag(mut sc: SvgScanner) -> Option<bool> {
+    sc.skip_sep()
+    if sc.pos >= sc.data.len() { return .None }
+    let c = sc.data[sc.pos]
+    if c == '0' { sc.pos += 1u64; .Some(false) }
+    else if c == '1' { sc.pos += 1u64; .Some(true) }
+    else { .None }
+}
+
+/// Parse an SVG `d` string into flattened polylines translated by `(tx, ty)` and scaled by `scale`.
+pub fn parse_svg_path(d: str, tx: f64, ty: f64, scale: f64) -> VectorPath {
+    let bytes: [u8] = d
+    let sc = SvgScanner { data: bytes.to_vec(), pos: 0u64 }
+    let path = VectorPath.new()
+    let cx: f64 = 0.0
+    let cy: f64 = 0.0
+    let sx: f64 = 0.0
+    let sy: f64 = 0.0
+    let last_cpx: f64 = 0.0
+    let last_cpy: f64 = 0.0
+    let prev_cmd: u8 = 0u8
+    let cmd: u8 = 0u8
+
+    loop {
+        sc.skip_sep()
+        if sc.pos >= sc.data.len() { break }
+        let ch = sc.data[sc.pos]
+        if is_cmd_letter(ch) {
+            cmd = ch
+            sc.pos += 1u64
+        } else if cmd == 0u8 {
+            break
+        }
+
+        if cmd == 'Z' || cmd == 'z' {
+            path.close()
+            cx = sx
+            cy = sy
+            prev_cmd = cmd
+            cmd = 0u8
+        } else if cmd == 'M' || cmd == 'm' {
+            let .Some(px) = sc.next_f64() else { break }
+            let .Some(py) = sc.next_f64() else { break }
+            if cmd == 'm' { cx += px; cy += py } else { cx = px; cy = py }
+            sx = cx
+            sy = cy
+            path.move_to(tx + cx * scale, ty + cy * scale)
+            prev_cmd = cmd
+            cmd = if cmd == 'm' { 'l' } else { 'L' }
+        } else if cmd == 'L' || cmd == 'l' {
+            let .Some(px) = sc.next_f64() else { break }
+            let .Some(py) = sc.next_f64() else { break }
+            if cmd == 'l' { cx += px; cy += py } else { cx = px; cy = py }
+            path.line_to(tx + cx * scale, ty + cy * scale)
+            prev_cmd = cmd
+        } else if cmd == 'H' || cmd == 'h' {
+            let .Some(px) = sc.next_f64() else { break }
+            if cmd == 'h' { cx += px } else { cx = px }
+            path.line_to(tx + cx * scale, ty + cy * scale)
+            prev_cmd = cmd
+        } else if cmd == 'V' || cmd == 'v' {
+            let .Some(py) = sc.next_f64() else { break }
+            if cmd == 'v' { cy += py } else { cy = py }
+            path.line_to(tx + cx * scale, ty + cy * scale)
+            prev_cmd = cmd
+        } else if cmd == 'C' || cmd == 'c' {
+            let .Some(x1) = sc.next_f64() else { break }
+            let .Some(y1) = sc.next_f64() else { break }
+            let .Some(x2) = sc.next_f64() else { break }
+            let .Some(y2) = sc.next_f64() else { break }
+            let .Some(x3) = sc.next_f64() else { break }
+            let .Some(y3) = sc.next_f64() else { break }
+            let ax1 = if cmd == 'c' { cx + x1 } else { x1 }
+            let ay1 = if cmd == 'c' { cy + y1 } else { y1 }
+            let ax2 = if cmd == 'c' { cx + x2 } else { x2 }
+            let ay2 = if cmd == 'c' { cy + y2 } else { y2 }
+            let ax3 = if cmd == 'c' { cx + x3 } else { x3 }
+            let ay3 = if cmd == 'c' { cy + y3 } else { y3 }
+            flatten_cubic(
+                mut path,
+                tx + cx * scale, ty + cy * scale,
+                tx + ax1 * scale, ty + ay1 * scale,
+                tx + ax2 * scale, ty + ay2 * scale,
+                tx + ax3 * scale, ty + ay3 * scale,
+                0u64,
+            )
+            last_cpx = ax2
+            last_cpy = ay2
+            cx = ax3
+            cy = ay3
+            prev_cmd = cmd
+        } else if cmd == 'S' || cmd == 's' {
+            let .Some(x2) = sc.next_f64() else { break }
+            let .Some(y2) = sc.next_f64() else { break }
+            let .Some(x3) = sc.next_f64() else { break }
+            let .Some(y3) = sc.next_f64() else { break }
+            let ref_cubic = prev_cmd == 'C' || prev_cmd == 'c' || prev_cmd == 'S' || prev_cmd == 's'
+            let ax1 = if ref_cubic { 2.0 * cx - last_cpx } else { cx }
+            let ay1 = if ref_cubic { 2.0 * cy - last_cpy } else { cy }
+            let ax2 = if cmd == 's' { cx + x2 } else { x2 }
+            let ay2 = if cmd == 's' { cy + y2 } else { y2 }
+            let ax3 = if cmd == 's' { cx + x3 } else { x3 }
+            let ay3 = if cmd == 's' { cy + y3 } else { y3 }
+            flatten_cubic(
+                mut path,
+                tx + cx * scale, ty + cy * scale,
+                tx + ax1 * scale, ty + ay1 * scale,
+                tx + ax2 * scale, ty + ay2 * scale,
+                tx + ax3 * scale, ty + ay3 * scale,
+                0u64,
+            )
+            last_cpx = ax2
+            last_cpy = ay2
+            cx = ax3
+            cy = ay3
+            prev_cmd = cmd
+        } else if cmd == 'Q' || cmd == 'q' {
+            let .Some(x1) = sc.next_f64() else { break }
+            let .Some(y1) = sc.next_f64() else { break }
+            let .Some(x2) = sc.next_f64() else { break }
+            let .Some(y2) = sc.next_f64() else { break }
+            let ax1 = if cmd == 'q' { cx + x1 } else { x1 }
+            let ay1 = if cmd == 'q' { cy + y1 } else { y1 }
+            let ax2 = if cmd == 'q' { cx + x2 } else { x2 }
+            let ay2 = if cmd == 'q' { cy + y2 } else { y2 }
+            flatten_quad(
+                mut path,
+                tx + cx * scale, ty + cy * scale,
+                tx + ax1 * scale, ty + ay1 * scale,
+                tx + ax2 * scale, ty + ay2 * scale,
+                0u64,
+            )
+            last_cpx = ax1
+            last_cpy = ay1
+            cx = ax2
+            cy = ay2
+            prev_cmd = cmd
+        } else if cmd == 'T' || cmd == 't' {
+            let .Some(x2) = sc.next_f64() else { break }
+            let .Some(y2) = sc.next_f64() else { break }
+            let ref_quad = prev_cmd == 'Q' || prev_cmd == 'q' || prev_cmd == 'T' || prev_cmd == 't'
+            let ax1 = if ref_quad { 2.0 * cx - last_cpx } else { cx }
+            let ay1 = if ref_quad { 2.0 * cy - last_cpy } else { cy }
+            let ax2 = if cmd == 't' { cx + x2 } else { x2 }
+            let ay2 = if cmd == 't' { cy + y2 } else { y2 }
+            flatten_quad(
+                mut path,
+                tx + cx * scale, ty + cy * scale,
+                tx + ax1 * scale, ty + ay1 * scale,
+                tx + ax2 * scale, ty + ay2 * scale,
+                0u64,
+            )
+            last_cpx = ax1
+            last_cpy = ay1
+            cx = ax2
+            cy = ay2
+            prev_cmd = cmd
+        } else if cmd == 'A' || cmd == 'a' {
+            let .Some(rx) = sc.next_f64() else { break }
+            let .Some(ry) = sc.next_f64() else { break }
+            let .Some(rot) = sc.next_f64() else { break }
+            let .Some(la) = sc.next_flag() else { break }
+            let .Some(sw) = sc.next_flag() else { break }
+            let .Some(ex) = sc.next_f64() else { break }
+            let .Some(ey) = sc.next_f64() else { break }
+            let ax = if cmd == 'a' { cx + ex } else { ex }
+            let ay = if cmd == 'a' { cy + ey } else { ey }
+            flatten_arc(
+                mut path,
+                tx + cx * scale, ty + cy * scale,
+                rx * scale, ry * scale,
+                rot, la, sw,
+                tx + ax * scale, ty + ay * scale,
+            )
+            cx = ax
+            cy = ay
+            prev_cmd = cmd
+        } else {
+            break
+        }
+    }
+    move path
+}
+
+@derive(Copy)
+struct PathEdge {
+    x0: f64
+    y0: f64
+    x1: f64
+    y1: f64
+    dir: i32
+}
+
+/// 4x vertically supersampled scanline anti-aliased non-zero fill for `VectorPath`.
+pub fn Framebuffer.fill_path(mut fb: Framebuffer, path: VectorPath, top_col: Color, bot_col: Color, grad_y0: f64, grad_h: f64) {
+    if top_col.a == 0u8 && bot_col.a == 0u8 { return }
+    let edges: Vec<PathEdge> = []
+    let min_x = 1.0e18
+    let max_x = -1.0e18
+    let min_y = 1.0e18
+    let max_y = -1.0e18
+
+    for sp in path.subpaths {
+        let n = sp.pts.len()
+        if n < 2u64 { continue }
+        for i in 0..n {
+            let p0 = sp.pts[i]
+            let p1 = if i + 1u64 < n { sp.pts[i + 1u64] } else { sp.pts[0] }
+            if i + 1u64 == n && !sp.closed && (std.f64.abs(p0.x - p1.x) < 1.0e-9 && std.f64.abs(p0.y - p1.y) < 1.0e-9) {
+                continue
+            }
+            if std.f64.abs(p0.y - p1.y) < 1.0e-9 { continue }
+            if p0.x < min_x { min_x = p0.x }
+            if p0.x > max_x { max_x = p0.x }
+            if p1.x < min_x { min_x = p1.x }
+            if p1.x > max_x { max_x = p1.x }
+            if p0.y < min_y { min_y = p0.y }
+            if p0.y > max_y { max_y = p0.y }
+            if p1.y < min_y { min_y = p1.y }
+            if p1.y > max_y { max_y = p1.y }
+            if p0.y < p1.y {
+                edges.push(PathEdge { x0: p0.x, y0: p0.y, x1: p1.x, y1: p1.y, dir: 1i32 })
+            } else {
+                edges.push(PathEdge { x0: p1.x, y0: p1.y, x1: p0.x, y1: p0.y, dir: -1i32 })
+            }
+        }
+    }
+    if edges.is_empty() { return }
+
+    let clip_box = RectI {
+        x: std.f64.floor(min_x).to_i64(),
+        y: std.f64.floor(min_y).to_i64(),
+        w: std.f64.ceil(max_x - std.f64.floor(min_x)).to_i64() + 1,
+        h: std.f64.ceil(max_y - std.f64.floor(min_y)).to_i64() + 1,
+    }.intersect(fb.clip)
+    if clip_box.is_empty() { return }
+
+    let span_w = clip_box.w.to_u64()
+    let cov_buf = Vec.filled(span_w, 0u16)
+    let xings: Vec<(f64, i32)> = Vec.with_capacity(32u64)
+    let grad = top_col != bot_col && grad_h > 0.0
+    let inv_h = if grad_h > 0.0 { 1.0 / grad_h } else { 0.0 }
+
+    let y = clip_box.y
+    let y_end = clip_box.y + clip_box.h
+    while y < y_end {
+        for k in 0..span_w { cov_buf[k] = 0u16 }
+        let sub = 0i64
+        while sub < 4 {
+            let sy = y.to_f64() + (sub.to_f64() + 0.5) * 0.25
+            xings.clear()
+            for e in edges {
+                if sy >= e.y0 && sy < e.y1 {
+                    let t = (sy - e.y0) / (e.y1 - e.y0)
+                    let ix = e.x0 + (e.x1 - e.x0) * t
+                    xings.push((ix, e.dir))
+                }
+            }
+            // Insertion sort crossings by x (typically small count per scanline)
+            let m = xings.len()
+            let i = 1u64
+            while i < m {
+                let key = xings[i]
+                let j = i
+                while j > 0u64 && xings[j - 1u64].0 > key.0 {
+                    xings[j] = xings[j - 1u64]
+                    j -= 1u64
+                }
+                xings[j] = key
+                i += 1u64
+            }
+            let winding = 0i32
+            let idx = 0u64
+            while idx + 1u64 < m {
+                winding += xings[idx].1
+                if winding != 0i32 {
+                    let xa = xings[idx].0
+                    let xb = xings[idx + 1u64].0
+                    if xb > xa {
+                        let c0 = std.f64.floor(xa).to_i64()
+                        let c1 = std.f64.floor(xb).to_i64()
+                        let lx0 = if c0 < clip_box.x { clip_box.x } else { c0 }
+                        let lx1 = if c1 >= clip_box.x + clip_box.w { clip_box.x + clip_box.w - 1 } else { c1 }
+                        let px = lx0
+                        while px <= lx1 {
+                            let seg_l = std.f64.max(xa, px.to_f64())
+                            let seg_r = std.f64.min(xb, (px + 1).to_f64())
+                            if seg_r > seg_l {
+                                let frac = std.f64.round((seg_r - seg_l) * 64.0).to_u16()
+                                let bi = (px - clip_box.x).to_u64()
+                                cov_buf[bi] = cov_buf[bi] + frac
+                            }
+                            px += 1
+                        }
+                    }
+                }
+                idx += 1u64
+            }
+            sub += 1
+        }
+        let col = if grad { lerp_color(top_col, bot_col, (y.to_f64() + 0.5 - grad_y0) * inv_h) } else { top_col }
+        let k = 0u64
+        while k < span_w {
+            let c = cov_buf[k]
+            if c > 0u16 {
+                let cov8 = if c >= 255u16 { 255u8 } else { c.to_u8() }
+                fb.blend_px_cov(clip_box.x + k.to_i64(), y, col, cov8)
+            }
+            k += 1u64
+        }
+        y += 1
+    }
+}
+
+/// Anti-aliased stroke of every segment in `VectorPath`.
+pub fn Framebuffer.stroke_path(mut fb: Framebuffer, path: VectorPath, width: f64, col: Color) {
+    if width <= 0.0 || col.a == 0u8 { return }
+    for sp in path.subpaths {
+        let n = sp.pts.len()
+        if n < 2u64 { continue }
+        for i in 0..(n - 1u64) {
+            let a = sp.pts[i]
+            let b = sp.pts[i + 1u64]
+            fb.draw_aa_line(a.x, a.y, b.x, b.y, width, col)
+        }
+        if sp.closed && n >= 2u64 {
+            let a = sp.pts[n - 1u64]
+            let b = sp.pts[0]
+            fb.draw_aa_line(a.x, a.y, b.x, b.y, width, col)
+        }
+    }
+}
