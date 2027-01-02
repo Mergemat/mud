@@ -381,3 +381,372 @@ impl mud.Plugin for LintPreset {
         assert saw_empty && saw_dup
     }
 }
+
+fn ref_fit_tone(xs: [f64], weights: [f64], sum_w: f64, omega: f64) -> ToneFit fails { mud_core.MudError } {
+    let sx = 0.0
+    let ss = 0.0
+    let sc = 0.0
+    let x_sin = 0.0
+    let x_cos = 0.0
+    let sin2 = 0.0
+    let cos2 = 0.0
+    let cross = 0.0
+    for i in 0..xs.len() {
+        let wave = std.f64.sin_cos(omega * i.to_f64())
+        let ws = weights[i] * wave.0
+        let wc = weights[i] * wave.1
+        sx += weights[i] * xs[i]
+        ss += ws
+        sc += wc
+        x_sin += ws * xs[i]
+        x_cos += wc * xs[i]
+        sin2 += ws * wave.0
+        cos2 += wc * wave.1
+        cross += ws * wave.1
+    }
+    sin2 -= ss * ss / sum_w
+    cos2 -= sc * sc / sum_w
+    cross -= ss * sc / sum_w
+    x_sin -= ss * sx / sum_w
+    x_cos -= sc * sx / sum_w
+    let det = sin2 * cos2 - cross * cross
+    if det <= 1.0e-12 * sum_w * sum_w {
+        fail mud_core.err("HARMONICS", "frequency too close to DC or Nyquist for this selection")
+    }
+    let sine = (x_sin * cos2 - x_cos * cross) / det
+    let cosine = (x_cos * sin2 - x_sin * cross) / det
+    ToneFit { dc: (sx - ss * sine - sc * cosine) / sum_w, sine, cosine }
+}
+
+fn ref_analyze_harmonics(a: mud_core.Audio, freq_hz: f64, channel: str) -> HarmonicsReport fails { mud_core.MudError } {
+    let rate = a.rate.to_f64()
+    let samples = pick_channel(a, channel)
+    let xs: Vec<f64> = Vec.with_capacity(samples.len())
+    let weights = harmonic_window(samples.len())
+    let sum_w = 0.0
+    for i in 0..samples.len() {
+        xs.push(samples[i].to_f64())
+        sum_w += weights[i]
+    }
+    let omega = std.f64.TAU * freq_hz / rate
+    let tone = ref_fit_tone(xs, weights, sum_w, omega)?
+    let peak = std.f64.hypot(tone.sine, tone.cosine)
+    let signal = 0.0
+    let residual = 0.0
+    for i in 0..xs.len() {
+        let wave = std.f64.sin_cos(omega * i.to_f64())
+        let y = tone.sine * wave.0 + tone.cosine * wave.1
+        xs[i] -= y + tone.dc
+        signal += weights[i] * y * y
+        residual += weights[i] * xs[i] * xs[i]
+    }
+    let harm_power = 0.0
+    let partials: Vec<(u64, f64, f64)> = [(1u64, freq_hz, 0.0)]
+    for h in 2..=10u64 {
+        let hz = freq_hz * h.to_f64()
+        if hz >= rate * 0.5 { break }
+        let harmonic = ref_fit_tone(xs, weights, sum_w, omega * h.to_f64())?
+        let ratio = std.f64.hypot(harmonic.sine, harmonic.cosine) / peak
+        harm_power += ratio * ratio
+        partials.push((h, hz, mud_core.db_from_linear(ratio)))
+    }
+    let thd = std.f64.sqrt(harm_power)
+    let thdn = std.f64.sqrt(residual / signal)
+    HarmonicsReport {
+        fundamental_hz: freq_hz,
+        fundamental_dbfs: mud_core.db_from_linear(peak),
+        thd_pct: thd * 100.0,
+        thd_db: mud_core.db_from_linear(thd),
+        thdn_pct: thdn * 100.0,
+        thdn_db: mud_core.db_from_linear(thdn),
+        partials: move partials,
+    }
+}
+
+test "harmonics closed-form Dirichlet and streaming match reference across off-bin, distorted and stereo signals" {
+    // 1. Clean off-bin tone: floor preserved without cancellation
+    let clean = mud_core.generate_signal("sine", 0.37, 48000, 443.75, 0.5f32, 1)?
+    let got_clean = analyze_harmonics(clean, 443.75, "left")?
+    let ref_clean = ref_analyze_harmonics(clean, 443.75, "left")?
+    assert std.f64.abs(got_clean.fundamental_dbfs - ref_clean.fundamental_dbfs) <= 1.0e-10
+    assert std.f64.abs(got_clean.thd_pct - ref_clean.thd_pct) <= 1.0e-10
+    assert std.f64.abs(got_clean.thdn_pct - ref_clean.thdn_pct) <= 1.0e-10
+    assert got_clean.thdn_pct < 0.00001
+
+    // 2. Asymmetric stereo signal with DC, harmonics (2..9) and nearby non-harmonic tone
+    let n: u64 = 17777
+    let sr = 48000.0
+    let left: Vec<f32> = Vec.with_capacity(n)
+    let right: Vec<f32> = Vec.with_capacity(n)
+    let f0 = 997.3
+    for i in 0..n {
+        let t = std.f64.TAU * i.to_f64() / sr
+        let l = 0.07
+            + 0.45 * std.f64.sin(f0 * t + 0.3)
+            + 0.02 * std.f64.cos(2.0 * f0 * t - 0.4)
+            + 0.011 * std.f64.sin(3.0 * f0 * t + 1.1)
+            + 0.004 * std.f64.cos(5.0 * f0 * t)
+            + 0.002 * std.f64.sin(9.0 * f0 * t + 0.7)
+            + 0.015 * std.f64.sin(1013.0 * t)
+        let r = -0.03
+            + 0.35 * std.f64.sin(f0 * t + 0.8)
+            + 0.015 * std.f64.sin(2.0 * f0 * t + 0.2)
+            + 0.007 * std.f64.cos(4.0 * f0 * t)
+            + 0.009 * std.f64.sin(7.0 * f0 * t - 0.5)
+        left.push(l.to_f32())
+        right.push(r.to_f32())
+    }
+    let st = mud_core.Audio { rate: 48000, left: move left, right: move right }
+    for ch in ["left", "right", "stereo"] {
+        let got = analyze_harmonics(st, f0, ch)?
+        let want = ref_analyze_harmonics(st, f0, ch)?
+        assert got.partials.len() == want.partials.len()
+        assert std.f64.abs(got.fundamental_dbfs - want.fundamental_dbfs) <= 1.0e-10
+        assert std.f64.abs(got.thd_pct - want.thd_pct) <= 1.0e-10
+        assert std.f64.abs(got.thdn_pct - want.thdn_pct) <= 1.0e-10
+        for idx in 0..got.partials.len() {
+            let lin_got = mud_core.linear_from_db(got.partials[idx].2)
+            let lin_want = mud_core.linear_from_db(want.partials[idx].2)
+            assert std.f64.abs(lin_got - lin_want) <= 1.0e-12
+            if want.partials[idx].2 > -100.0 {
+                assert std.f64.abs(got.partials[idx].2 - want.partials[idx].2) <= 1.0e-10
+            }
+        }
+    }
+
+    // 3. Fundamental above rate/4 (max_h == 1, no harmonic partials >= 2)
+    let hi = mud_core.generate_signal("sine", 0.05, 48000, 15000.0, 0.4f32, 1)?
+    let got_hi = analyze_harmonics(hi, 15000.0, "left")?
+    let want_hi = ref_analyze_harmonics(hi, 15000.0, "left")?
+    assert got_hi.partials.len() == 1
+    assert std.f64.abs(got_hi.fundamental_dbfs - want_hi.fundamental_dbfs) <= 1.0e-10
+    assert std.f64.abs(got_hi.thdn_pct - want_hi.thdn_pct) <= 1.0e-10
+
+    // 4. Determinant guard rejects frequency too close to DC / Nyquist
+    let guard_hit = try {
+        let _ = solve_tone(1000, hann4_weight_sum(1000), 1.0e-9, 0.0, 0.0, 0.0)?
+        false
+    } catch {
+        mud_core.MudError { code, .. } => code == "HARMONICS"
+    }
+    assert guard_hit
+}
+
+fn ref_measure_band(dry: mud_core.Audio, wet: mud_core.Audio, lo_hz: f64, hi_hz: f64) -> (f64, f64) fails { mud_core.MudError } {
+    let fft: u64 = 4096
+    let sd = analyze_spectrum(dry, fft, "left", [])?
+    let sw = analyze_spectrum(wet, fft, "left", [])?
+    let dry_in = 0.0
+    let wet_in = 0.0
+    let wet_out = 0.0
+    for k in 1..sw.freqs.len() {
+        let f = sw.freqs[k]
+        let pd = mud_core.linear_from_db(sd.mag_db[k])
+        let pw = mud_core.linear_from_db(sw.mag_db[k])
+        if f >= lo_hz && f <= hi_hz {
+            dry_in += pd * pd
+            wet_in += pw * pw
+        } else {
+            wet_out += pw * pw
+        }
+    }
+    let gain_db = if dry_in > 1.0e-24 && wet_in > 1.0e-24 { 10.0 * std.f64.log10(wet_in / dry_in) }
+        else if dry_in > 1.0e-24 { -300.0 } else if wet_in > 1.0e-24 { 300.0 } else { 0.0 }
+    let outside_db = if wet_in > 1.0e-24 && wet_out > 1.0e-24 { 10.0 * std.f64.log10(wet_out / wet_in) }
+        else if wet_in > 1.0e-24 { -300.0 } else if wet_out > 1.0e-24 { 300.0 } else { 0.0 }
+    (gain_db, outside_db)
+}
+
+test "measure_band 2-real-in-1-complex STFT matches reference within 1e-12 dB" {
+    let dry = mud_core.generate_signal("noise", 0.3, 48000, 1000.0, 0.4f32, 11)?
+    let wet = mud_core.generate_signal("noise", 0.3, 48000, 1000.0, 0.4f32, 11)?
+    // Simple 1-pole lowpass + gain on wet so dry != wet across all bands
+    let z: f64 = 0.0
+    for i in 0..wet.frames() {
+        z = 0.85 * z + 0.15 * wet.left[i].to_f64()
+        wet.left[i] = (z * 1.4).to_f32()
+        wet.right[i] = wet.left[i]
+    }
+    let spec = analyze_band_spectrum(dry, wet)?
+    let bands: [(f64, f64); 5] = [
+        (50.0, 250.0),
+        (250.0, 1000.0),
+        (1000.0, 4000.0),
+        (4000.0, 12000.0),
+        (12000.0, 24000.0),
+    ]
+    for b in bands {
+        let got_cached = measure_band_from(spec, b.0, b.1)?
+        let got_direct = measure_band(dry, wet, b.0, b.1)?
+        let want = ref_measure_band(dry, wet, b.0, b.1)?
+        assert std.f64.abs(got_cached.0 - got_direct.0) == 0.0
+        assert std.f64.abs(got_cached.1 - got_direct.1) == 0.0
+        assert std.f64.abs(got_cached.0 - want.0) <= 1.0e-12
+        assert std.f64.abs(got_cached.1 - want.1) <= 1.0e-12
+    }
+
+    // Mismatched dry/wet lengths (short < 4096 vs multi-frame > 4096)
+    let short_dry = dry.slice_frames(0, 1500)
+    let got_diff = measure_band(short_dry, wet, 500.0, 2000.0)?
+    let want_diff = ref_measure_band(short_dry, wet, 500.0, 2000.0)?
+    assert std.f64.abs(got_diff.0 - want_diff.0) <= 1.0e-12
+    assert std.f64.abs(got_diff.1 - want_diff.1) <= 1.0e-12
+
+    let short_wet = wet.slice_frames(0, 1500)
+    let got_diff2 = measure_band(dry, short_wet, 500.0, 2000.0)?
+    let want_diff2 = ref_measure_band(dry, short_wet, 500.0, 2000.0)?
+    assert std.f64.abs(got_diff2.0 - want_diff2.0) <= 1.0e-12
+    assert std.f64.abs(got_diff2.1 - want_diff2.1) <= 1.0e-12
+}
+
+test "check_bands_block reuses cached band spectrum across multiple bands and preserves BAND errors" {
+    provide { std.sys.Host, std.os.Libc, mud_runtime.DlKernel } {
+        let trim = mud_runtime.compile_plugin("skills/mud/examples/gain.blood")?
+        let tmp_dir = std.sys.Env.var("TMPDIR") ?? (std.sys.Env.var("TEMP") ?? "/tmp")
+        let suite_path = std.path.join(tmp_dir, "mud_multiband_check.test.json")
+        let suite_json = r#"[
+            {"name":"multi-band pass","signal":"noise","rate":48000,"seconds":0.25,"bands":[
+                {"hz":[100,400],"gain_db":[-0.01,0.01]},
+                {"hz":[400,2000],"gain_db":[-0.01,0.01]},
+                {"hz":[2000,8000],"gain_db":[-0.01,0.01]},
+                {"hz":[8000,24000],"gain_db":[-0.01,0.01]}
+            ]},
+            {"name":"multi-band errors","signal":"sine","freq":1000,"rate":48000,"seconds":0.2,"bands":[
+                {"hz":[900,1100],"gain_db":[-0.01,0.01]},
+                {"hz":[500,400],"gain_db":[-1,1]},
+                {"hz":[437,443],"gain_db":[-1,1]}
+            ]}
+        ]"#
+        mud_core.write_text_file(suite_path, suite_json)?
+        defer { std.sys.Fs.remove(suite_path) ?? () }
+        let rep = run_test_suite(trim, .Some(suite_path.clone()), .Some("multi-band pass"))?
+        assert rep.passed == 1 && rep.failed == 0
+        let rep_err = run_test_suite(trim, .Some(suite_path.clone()), .Some("multi-band errors"))?
+        assert rep_err.passed == 0 && rep_err.failed == 1
+        assert rep_err.cases[0].detail.contains("invalid frequency band")
+        assert rep_err.cases[0].detail.contains("no FFT bin")
+    }
+}
+
+fn ref_probe(r: ResponseReport, hz: f64) -> ResponsePoint {
+    let omega = -std.f64.TAU * hz / r.rate.to_f64()
+    let re = 0.0
+    let im = 0.0
+    let tr = 0.0
+    let ti = 0.0
+    for i in 0..r.impulse.len() {
+        if r.impulse[i] == 0.0f32 { continue }
+        let t = i.to_f64() - r.latency_samples.to_f64()
+        let wave = std.f64.sin_cos(omega * t)
+        let sample = r.impulse[i].to_f64() / r.amp
+        let real = sample * wave.1
+        let imag = sample * wave.0
+        re += real
+        im += imag
+        tr += t * real
+        ti += t * imag
+    }
+    response_point(hz, re, im, tr, ti, 1000.0 / r.rate.to_f64())
+}
+
+fn wrap_phase_diff(a: f64, b: f64) -> f64 {
+    let d = a - b
+    std.f64.abs(d - std.f64.TAU * std.f64.round(d / std.f64.TAU))
+}
+
+test "response probe and SIMD probe_many match reference across tails, sparse echoes and edge cases" {
+    // 1. Long impulse with leading zeros, pre-ringing, decaying tail, sparse echo and trailing zeros
+    let n: u64 = 8192
+    let imp: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n { imp.push(0.0f32) }
+    // Pre-ringing + decaying response from index 40..1600, sparse echo at 4500..4700
+    for i in 40..1600u64 {
+        let k = (i - 40).to_f64()
+        imp[i] = (0.5 * std.f64.exp(-k * 0.008) * std.f64.cos(k * 0.17 + 0.2)).to_f32()
+    }
+    for i in 4500..4700u64 {
+        let k = (i - 4500).to_f64()
+        imp[i] = (0.12 * std.f64.exp(-k * 0.03) * std.f64.sin(k * 0.29)).to_f32()
+    }
+    let rep = ResponseReport {
+        impulse: move imp,
+        peak_index: 40,
+        amp: 0.5,
+        channel: "left",
+        settings: [],
+        rate: 48000,
+        fft_size: n,
+        latency_samples: 64,
+        freqs: [],
+        mag_db: [],
+        phase_rad: [],
+        group_delay_ms: [],
+    }
+    let freqs: [f64; 19] = [
+        0.0, 12.5, 20.13, 60.0, 123.456, 250.0, 443.75, 997.3,
+        1000.0, 2345.67, 4000.0, 6000.5, 8192.25, 10000.0, 12345.6,
+        16000.0, 19999.9, 23500.0, 24000.0,
+    ]
+    let batched = rep.probe_many(freqs)
+    assert batched.len() == freqs.len()
+    for k in 0..freqs.len() {
+        let f = freqs[k]
+        let single = rep.probe(f)
+        let want = ref_probe(rep, f)
+        assert std.f64.abs(single.gain_db - want.gain_db) <= 1.0e-9
+        assert std.f64.abs(batched[k].gain_db - want.gain_db) <= 1.0e-9
+        if want.valid_phase() {
+            assert wrap_phase_diff(single.phase_rad, want.phase_rad) <= 1.0e-10
+            assert wrap_phase_diff(batched[k].phase_rad, want.phase_rad) <= 1.0e-10
+            assert std.f64.abs(single.group_delay_ms - want.group_delay_ms) <= 1.0e-7
+            assert std.f64.abs(batched[k].group_delay_ms - want.group_delay_ms) <= 1.0e-7
+        }
+    }
+
+    // 2. Empty and single-element frequency lists
+    let empty_f: [f64; 0] = []
+    assert rep.probe_many(empty_f).is_empty()
+    let one_f = rep.probe_many([1000.0])
+    assert one_f.len() == 1 && std.f64.abs(one_f[0].gain_db - rep.probe(1000.0).gain_db) <= 1.0e-12
+
+    // 3. Empty and all-zero impulses
+    let zero_rep = ResponseReport {
+        impulse: [0.0f32; 64].to_vec(),
+        peak_index: 0,
+        amp: 1.0,
+        channel: "left",
+        settings: [],
+        rate: 48000,
+        fft_size: 64,
+        latency_samples: 0,
+        freqs: [],
+        mag_db: [],
+        phase_rad: [],
+        group_delay_ms: [],
+    }
+    let zp = zero_rep.probe_many([100.0, 1000.0])
+    assert zp.len() == 2 && zp[0].gain_db == -300.0 && zp[1].group_delay_ms == 0.0
+
+    // 4. Short tail (3 taps with leading/trailing zeros)
+    let short_rep = ResponseReport {
+        impulse: [0.0f32, 0.0, 0.25, 0.5, 0.25, 0.0, 0.0].to_vec(),
+        peak_index: 3,
+        amp: 1.0,
+        channel: "left",
+        settings: [],
+        rate: 48000,
+        fft_size: 64,
+        latency_samples: 3,
+        freqs: [],
+        mag_db: [],
+        phase_rad: [],
+        group_delay_ms: [],
+    }
+    let sp = short_rep.probe_many([1000.0, 6000.5, 12000.0])
+    for pt in sp {
+        let want = ref_probe(short_rep, pt.hz)
+        assert std.f64.abs(pt.gain_db - want.gain_db) <= 1.0e-12
+        assert wrap_phase_diff(pt.phase_rad, want.phase_rad) <= 1.0e-12
+        assert std.f64.abs(pt.group_delay_ms - want.group_delay_ms) <= 1.0e-12
+    }
+}

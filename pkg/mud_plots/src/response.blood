@@ -54,10 +54,15 @@ fn response_axis(points: [mud_lab.ResponsePoint], row: u64) -> Axis {
 
 pub fn response_view(rep: mud_lab.ResponseReport, scale: PlotScale, probes: [mud_lab.ResponsePoint], fixed_gain: bool) -> ResponseView {
     let series: Vec<mud_lab.ResponsePoint> = []
+    let probe_hz: Vec<f64> = []
+    let probe_slots: Vec<u64> = []
+    let placeholder = mud_lab.ResponsePoint { hz: 0.0, gain_db: 0.0, phase_rad: 0.0, group_delay_ms: 0.0 }
     // Bound the cost of the additional direct transforms for long tails.
     let density = std.f64.min(1000.0, 16000000.0/rep.impulse.len().to_f64())
     let prev = 0.0
-    series.push(rep.probe(scale.min_hz))
+    probe_slots.push(series.len())
+    probe_hz.push(scale.min_hz)
+    series.push(placeholder)
     // Keep every in-band FFT bin. Fill wide gaps at the low end and in
     // narrow zooms directly from the captured impulse, including both edges.
     for k in 1..rep.freqs.len() {
@@ -68,14 +73,22 @@ pub fn response_view(rep: mud_lab.ResponseReport, scale: PlotScale, probes: [mud
         let segments = std.f64.ceil((pos-prev)*density).to_u64()
         for i in 1..segments {
             let t = prev + (pos-prev) * i.to_f64()/segments.to_f64()
-            series.push(rep.probe(scale.frequency(t)))
+            probe_slots.push(series.len())
+            probe_hz.push(scale.frequency(t))
+            series.push(placeholder)
         }
         if last {
-            series.push(rep.probe(scale.max_hz))
+            probe_slots.push(series.len())
+            probe_hz.push(scale.max_hz)
+            series.push(placeholder)
             break
         }
         series.push(rep.bin(k))
         prev = pos
+    }
+    let computed = rep.probe_many(probe_hz)
+    for j in 0..probe_slots.len() {
+        series[probe_slots[j]] = computed[j]
     }
     // Include the exact marker vertices even when the caller requested
     // probes in descending order. Preserve that order in the readout.

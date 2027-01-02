@@ -1,28 +1,13 @@
 namespace mud_plots
 
-// Native RGBA8 PNG encoder using std.compress.deflate.deflate_zlib + IEEE CRC-32.
+// Native RGBA8 PNG encoder using std.compress.deflate.deflate_zlib_level + hardware IEEE CRC-32.
 
-fn crc32_table() -> [u32; 256] {
-    let table: [u32; 256] = [0u32; 256]
-    for i in 0..256u64 {
-        let crc = i.to_u32()
-        for _ in 0..8u64 {
-            let mask = if (crc & 1u32) != 0u32 { 0xedb88320u32 } else { 0u32 }
-            crc = (crc >> 1u32) ^ mask
-        }
-        table[i] = crc
-    }
-    table
-}
-
-fn push_chunk(mut out: std.bytes.Bytes, tag: [u8], body: [u8], table: [u32]) {
+fn push_chunk(mut out: std.bytes.Bytes, tag: [u8], body: [u8]) {
     out.push_u32_be(body.len().to_u32())
     out.push_bytes(tag)
     out.push_bytes(body)
-    let crc = 0xffffffffu32
-    for b in tag { crc = table[((crc ^ b.to_u32()) & 255u32).to_u64()] ^ (crc >> 8u32) }
-    for b in body { crc = table[((crc ^ b.to_u32()) & 255u32).to_u64()] ^ (crc >> 8u32) }
-    out.push_u32_be(crc ^ 0xffffffffu32)
+    let crc = std.hash.crc32_from(std.hash.crc32_from(0u32, tag), body)
+    out.push_u32_be(crc)
 }
 
 pub fn encode_png_rgba(width: u32, height: u32, rgba: [u8]) -> Vec<u8> {
@@ -35,7 +20,7 @@ pub fn encode_png_rgba(width: u32, height: u32, rgba: [u8]) -> Vec<u8> {
         let off = y * row_bytes
         raw.push_bytes(rgba[off..(off + row_bytes)])
     }
-    let compressed = std.compress.deflate.deflate_zlib(raw.view_of())
+    let compressed = std.compress.deflate.deflate_zlib_level(raw.view_of(), 2u8)
 
     let out = std.bytes.Bytes.with_capacity(compressed.len() + 64)
     // PNG signature
@@ -50,10 +35,9 @@ pub fn encode_png_rgba(width: u32, height: u32, rgba: [u8]) -> Vec<u8> {
     ihdr.push_byte(0u8) // compression
     ihdr.push_byte(0u8) // filter
     ihdr.push_byte(0u8) // interlace
-    let table = crc32_table()
-    push_chunk(mut out, "IHDR", ihdr.view_of(), table)
-    push_chunk(mut out, "IDAT", compressed, table)
+    push_chunk(mut out, "IHDR", ihdr.view_of())
+    push_chunk(mut out, "IDAT", compressed)
     let empty: [u8; 0] = []
-    push_chunk(mut out, "IEND", empty, table)
+    push_chunk(mut out, "IEND", empty)
     std.bytes.Bytes.into_vec(move out)
 }

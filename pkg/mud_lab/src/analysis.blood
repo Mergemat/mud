@@ -387,37 +387,134 @@ pub fn analyze_compare(a: mud_core.Audio, b: mud_core.Audio) -> CompareReport fa
     }
 }
 
-pub fn measure_band(dry: mud_core.Audio, wet: mud_core.Audio, lo_hz: f64, hi_hz: f64) -> (f64, f64) fails { mud_core.MudError } {
-    if !std.f64.is_finite(lo_hz) || !std.f64.is_finite(hi_hz) || lo_hz > hi_hz {
-        fail mud_core.err("BAND", "invalid frequency band [${lo_hz}..${hi_hz}] Hz")
-    }
-    if dry.frames() == 0 || wet.frames() == 0 {
-        fail mud_core.err("BAND", "empty audio window for band [${lo_hz}..${hi_hz}] Hz")
-    }
+struct BandSpectrum {
+    rate: u32
+    fft_size: u64
+    bin_hz: f64
+    pow_dry: Vec<f64>
+    pow_wet: Vec<f64>
+}
+
+// Compute mean-squared STFT bin power for dry and wet left channels in one
+// 2-real-in-1-complex FFT pass (dry in re, wet in im), reusing one FftPlan.
+fn analyze_band_spectrum(dry: mud_core.Audio, wet: mud_core.Audio) -> BandSpectrum fails { mud_core.MudError } {
     let fft: u64 = 4096
-    let sd = analyze_spectrum(dry, fft, "left", [])?
-    let sw = analyze_spectrum(wet, fft, "left", [])?
+    let plan = mud_core.FftPlan.new(fft)?
+    let win = mud_core.hann_window(fft)
+    let win_sum = 0.0
+    for w in win { win_sum += w }
+    let norm = if win_sum > 0.0 { 2.0 / win_sum } else { 1.0 }
+    let half = fft / 2
+    let bins = half + 1
+    let hop = fft / 2
+    let acc_dry: Vec<f64> = Vec.with_capacity(bins)
+    let acc_wet: Vec<f64> = Vec.with_capacity(bins)
+    for _ in 0..bins { acc_dry.push(0.0); acc_wet.push(0.0) }
+    let re: Vec<f64> = Vec.with_capacity(fft)
+    let im: Vec<f64> = Vec.with_capacity(fft)
+    for _ in 0..fft { re.push(0.0); im.push(0.0) }
+
+    let dry_len = dry.left.len()
+    let wet_len = wet.left.len()
+    let frames_dry: u64 = 0
+    let frames_wet: u64 = 0
+    let pos: u64 = 0
+    loop {
+        let do_dry = (pos + fft <= dry_len) || (frames_dry == 0 && pos < dry_len)
+        let do_wet = (pos + fft <= wet_len) || (frames_wet == 0 && pos < wet_len)
+        if !do_dry && !do_wet { break }
+        for i in 0..fft {
+            let idx = pos + i
+            let ds = if do_dry && idx < dry_len { dry.left[idx].to_f64() } else { 0.0 }
+            let ws = if do_wet && idx < wet_len { wet.left[idx].to_f64() } else { 0.0 }
+            let w = win[i]
+            re[i] = ds * w
+            im[i] = ws * w
+        }
+        plan.transform(mut re, mut im, false)
+        if do_dry && do_wet {
+            for k in 1..half {
+                let rk = re[k]
+                let ik = im[k]
+                let rc = re[fft - k]
+                let ic = im[fft - k]
+                let rx = rk + rc
+                let ix = ik - ic
+                let ry = ik + ic
+                let iy = rc - rk
+                acc_dry[k] = acc_dry[k] + (rx * rx + ix * ix)
+                acc_wet[k] = acc_wet[k] + (ry * ry + iy * iy)
+            }
+            acc_dry[half] = acc_dry[half] + re[half] * re[half]
+            acc_wet[half] = acc_wet[half] + im[half] * im[half]
+            frames_dry += 1
+            frames_wet += 1
+        } else if do_dry {
+            for k in 1..half {
+                let rk = re[k]
+                let ik = im[k]
+                let rc = re[fft - k]
+                let ic = im[fft - k]
+                let rx = rk + rc
+                let ix = ik - ic
+                acc_dry[k] = acc_dry[k] + (rx * rx + ix * ix)
+            }
+            acc_dry[half] = acc_dry[half] + re[half] * re[half]
+            frames_dry += 1
+        } else {
+            for k in 1..half {
+                let rk = re[k]
+                let ik = im[k]
+                let rc = re[fft - k]
+                let ic = im[fft - k]
+                let ry = ik + ic
+                let iy = rc - rk
+                acc_wet[k] = acc_wet[k] + (ry * ry + iy * iy)
+            }
+            acc_wet[half] = acc_wet[half] + im[half] * im[half]
+            frames_wet += 1
+        }
+        let dry_done = !do_dry || pos + fft >= dry_len
+        let wet_done = !do_wet || pos + fft >= wet_len
+        if dry_done && wet_done { break }
+        pos += hop
+    }
+
+    let scale_dry = if frames_dry > 0 { 0.25 * norm * norm / frames_dry.to_f64() } else { 0.0 }
+    let scale_wet = if frames_wet > 0 { 0.25 * norm * norm / frames_wet.to_f64() } else { 0.0 }
+    for k in 1..bins {
+        acc_dry[k] = acc_dry[k] * scale_dry
+        acc_wet[k] = acc_wet[k] * scale_wet
+    }
+    BandSpectrum {
+        rate: wet.rate,
+        fft_size: fft,
+        bin_hz: wet.rate.to_f64() / fft.to_f64(),
+        pow_dry: move acc_dry,
+        pow_wet: move acc_wet,
+    }
+}
+
+fn measure_band_from(spec: BandSpectrum, lo_hz: f64, hi_hz: f64) -> (f64, f64) fails { mud_core.MudError } {
     let in_bins: u64 = 0
     let dry_in = 0.0
     let wet_in = 0.0
     let wet_out = 0.0
-    for k in 1..sw.freqs.len() {
-        let f = sw.freqs[k]
-        let pd = mud_core.linear_from_db(sd.mag_db[k])
-        let pw = mud_core.linear_from_db(sw.mag_db[k])
+    let bins = spec.pow_wet.len()
+    for k in 1..bins {
+        let f = k.to_f64() * spec.bin_hz
         if f >= lo_hz && f <= hi_hz {
             in_bins += 1
-            dry_in += pd * pd
-            wet_in += pw * pw
+            dry_in += spec.pow_dry[k]
+            wet_in += spec.pow_wet[k]
         } else {
-            wet_out += pw * pw
+            wet_out += spec.pow_wet[k]
         }
     }
     if in_bins == 0 {
-        let bin_hz = wet.rate.to_f64() / fft.to_f64()
         fail mud_core.err(
             "BAND",
-            "no FFT bin falls in [${lo_hz}..${hi_hz}] Hz (fft=$fft, rate=${wet.rate} Hz, step=${mud_core.format_f64(bin_hz, 2)} Hz)",
+            "no FFT bin falls in [${lo_hz}..${hi_hz}] Hz (fft=${spec.fft_size}, rate=${spec.rate} Hz, step=${mud_core.format_f64(spec.bin_hz, 2)} Hz)",
         )
     }
     let gain_db = if dry_in > 1.0e-24 && wet_in > 1.0e-24 {
@@ -439,4 +536,15 @@ pub fn measure_band(dry: mud_core.Audio, wet: mud_core.Audio, lo_hz: f64, hi_hz:
         0.0
     }
     (gain_db, outside_db)
+}
+
+pub fn measure_band(dry: mud_core.Audio, wet: mud_core.Audio, lo_hz: f64, hi_hz: f64) -> (f64, f64) fails { mud_core.MudError } {
+    if !std.f64.is_finite(lo_hz) || !std.f64.is_finite(hi_hz) || lo_hz > hi_hz {
+        fail mud_core.err("BAND", "invalid frequency band [${lo_hz}..${hi_hz}] Hz")
+    }
+    if dry.frames() == 0 || wet.frames() == 0 {
+        fail mud_core.err("BAND", "empty audio window for band [${lo_hz}..${hi_hz}] Hz")
+    }
+    let spec = analyze_band_spectrum(dry, wet)?
+    measure_band_from(spec, lo_hz, hi_hz)?
 }

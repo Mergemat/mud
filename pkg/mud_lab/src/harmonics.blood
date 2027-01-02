@@ -24,42 +24,97 @@ struct ToneFit {
     cosine: f64
 }
 
-// Weighted least squares, including an intercept. Subtracting the weighted
-// means leaves a 2x2 system even for non-integer periods and arbitrary phase.
-fn fit_tone(xs: [f64], weights: [f64], sum_w: f64, omega: f64) -> ToneFit fails { mud_core.MudError } {
-    let sx = 0.0
+// Exact closed-form Dirichlet kernel sum_{k=0}^{n-1} e^{i u k} as (imag, real).
+fn dirichlet_sum(n: u64, u: f64) -> (f64, f64) {
+    let r = u - std.f64.TAU * std.f64.round(u / std.f64.TAU)
+    let denom = std.f64.sin(0.5 * r)
+    if denom == 0.0 {
+        return (0.0, n.to_f64())
+    }
+    let nf = n.to_f64()
+    let mag = std.f64.sin(0.5 * nf * r) / denom
+    let mid = std.f64.sin_cos(0.5 * (n - 1).to_f64() * r)
+    (mag * mid.0, mag * mid.1)
+}
+
+// Exact closed-form sum_{i=0}^{n-1} hann(i)^4 * (sin(phi*i), cos(phi*i))
+// via the 9 exponential terms of hann^4(theta) = sum_{m=-4}^{4} a_m e^{i m theta}.
+fn hann4_trig_sum(n: u64, phi: f64) -> (f64, f64) {
+    if n < 5 {
+        let weights = harmonic_window(n)
+        let ss = 0.0
+        let sc = 0.0
+        for i in 0..n {
+            let wave = std.f64.sin_cos(phi * i.to_f64())
+            ss += weights[i] * wave.0
+            sc += weights[i] * wave.1
+        }
+        return (ss, sc)
+    }
+    let coeffs: [f64; 9] = [
+        1.0 / 256.0,
+        -8.0 / 256.0,
+        28.0 / 256.0,
+        -56.0 / 256.0,
+        70.0 / 256.0,
+        -56.0 / 256.0,
+        28.0 / 256.0,
+        -8.0 / 256.0,
+        1.0 / 256.0,
+    ]
+    let alpha = std.f64.TAU / n.to_f64()
     let ss = 0.0
     let sc = 0.0
-    let x_sin = 0.0
-    let x_cos = 0.0
-    let sin2 = 0.0
-    let cos2 = 0.0
-    let cross = 0.0
-    for i in 0..xs.len() {
-        let wave = std.f64.sin_cos(omega * i.to_f64())
-        let ws = weights[i] * wave.0
-        let wc = weights[i] * wave.1
-        sx += weights[i] * xs[i]
-        ss += ws
-        sc += wc
-        x_sin += ws * xs[i]
-        x_cos += wc * xs[i]
-        sin2 += ws * wave.0
-        cos2 += wc * wave.1
-        cross += ws * wave.1
+    for k in 0..9u64 {
+        let m = k.to_i64() - 4
+        let d = dirichlet_sum(n, phi + m.to_f64() * alpha)
+        let c = coeffs[k]
+        ss += c * d.0
+        sc += c * d.1
     }
-    sin2 -= ss * ss / sum_w
-    cos2 -= sc * sc / sum_w
-    cross -= ss * sc / sum_w
-    x_sin -= ss * sx / sum_w
-    x_cos -= sc * sx / sum_w
+    (ss, sc)
+}
+
+fn hann4_weight_sum(n: u64) -> f64 {
+    if n >= 5 {
+        return (35.0 / 128.0) * n.to_f64()
+    }
+    let weights = harmonic_window(n)
+    let sum = 0.0
+    for w in weights { sum += w }
+    sum
+}
+
+// Weighted least squares, including an intercept, using O(1) closed-form
+// normal-matrix trig sums for hann^4.
+fn solve_tone(n: u64, sum_w: f64, omega: f64, sx: f64, x_sin: f64, x_cos: f64) -> ToneFit fails { mud_core.MudError } {
+    let s1 = hann4_trig_sum(n, omega)
+    let s2 = hann4_trig_sum(n, 2.0 * omega)
+    let ss = s1.0
+    let sc = s1.1
+    let sin2 = 0.5 * (sum_w - s2.1) - ss * ss / sum_w
+    let cos2 = 0.5 * (sum_w + s2.1) - sc * sc / sum_w
+    let cross = 0.5 * s2.0 - ss * sc / sum_w
+    let rhs_sin = x_sin - ss * sx / sum_w
+    let rhs_cos = x_cos - sc * sx / sum_w
     let det = sin2 * cos2 - cross * cross
     if det <= 1.0e-12 * sum_w * sum_w {
         fail mud_core.err("HARMONICS", "frequency too close to DC or Nyquist for this selection")
     }
-    let sine = (x_sin * cos2 - x_cos * cross) / det
-    let cosine = (x_cos * sin2 - x_sin * cross) / det
+    let sine = (rhs_sin * cos2 - rhs_cos * cross) / det
+    let cosine = (rhs_cos * sin2 - rhs_sin * cross) / det
     ToneFit { dc: (sx - ss * sine - sc * cosine) / sum_w, sine, cosine }
+}
+
+@inline
+fn channel_sample(left: [f32], right: [f32], i: u64, ch_mode: u8) -> f64 {
+    if ch_mode == 1u8 {
+        right[i].to_f64()
+    } else if ch_mode == 2u8 {
+        ((left[i] + right[i]) * 0.5f32).to_f64()
+    } else {
+        left[i].to_f64()
+    }
 }
 
 pub fn analyze_harmonics(a: mud_core.Audio, freq_hz: f64, channel: str) -> HarmonicsReport fails { mud_core.MudError } {
@@ -73,37 +128,125 @@ pub fn analyze_harmonics(a: mud_core.Audio, freq_hz: f64, channel: str) -> Harmo
     if a.duration_seconds() * freq_hz < 12.0 {
         fail mud_core.err_hint("HARMONICS", "selection contains fewer than 12 cycles", "select a longer steady tone")
     }
-    let samples = pick_channel(a, channel)
-    let xs: Vec<f64> = Vec.with_capacity(samples.len())
-    let weights = harmonic_window(samples.len())
-    let sum_w = 0.0
-    for i in 0..samples.len() {
-        xs.push(samples[i].to_f64())
-        sum_w += weights[i]
-    }
+    let ch_mode: u8 = if channel == "right" { 1u8 } else if channel == "stereo" { 2u8 } else { 0u8 }
+    let n = a.frames()
+    let sum_w = hann4_weight_sum(n)
+    let alpha = std.f64.TAU / n.to_f64()
     let omega = std.f64.TAU * freq_hz / rate
-    let tone = fit_tone(xs, weights, sum_w, omega)?
+    let half_a = std.f64.sin(0.5 * alpha)
+    let a_alpha = 2.0 * half_a * half_a
+    let b_alpha = std.f64.sin(alpha)
+    let half_w = std.f64.sin(0.5 * omega)
+    let a_omega = 2.0 * half_w * half_w
+    let b_omega = std.f64.sin(omega)
+
+    // Pass 1: stream samples with resynced coupled-form phasors to fit the fundamental.
+    let sx = 0.0
+    let x_sin = 0.0
+    let x_cos = 0.0
+    let pos: u64 = 0
+    while pos < n {
+        let end = if pos + 256 < n { pos + 256 } else { n }
+        let wa = std.f64.sin_cos(alpha * pos.to_f64())
+        let ww = std.f64.sin_cos(omega * pos.to_f64())
+        let sa = wa.0
+        let ca = wa.1
+        let sw = ww.0
+        let cw = ww.1
+        for i in pos..end {
+            let h = 0.5 * (1.0 - ca)
+            let h2 = h * h
+            let w = h2 * h2
+            let wx = w * channel_sample(a.left, a.right, i, ch_mode)
+            sx += wx
+            x_sin += wx * sw
+            x_cos += wx * cw
+
+            let dca = a_alpha * ca + b_alpha * sa
+            let dsa = b_alpha * ca - a_alpha * sa
+            ca -= dca
+            sa += dsa
+            let dcw = a_omega * cw + b_omega * sw
+            let dsw = b_omega * cw - a_omega * sw
+            cw -= dcw
+            sw += dsw
+        }
+        pos = end
+    }
+    let tone = solve_tone(n, sum_w, omega, sx, x_sin, x_cos)?
     let peak = std.f64.hypot(tone.sine, tone.cosine)
     if !std.f64.is_finite(peak) || peak < 1.0e-12 {
         fail mud_core.err_hint("HARMONICS", "no measurable fundamental at $freq_hz Hz", "check --freq and the selected channel")
     }
-    // Measure the entire residual without an FFT notch that can retain
-    // leakage or hide nearby non-harmonic tones.
+
+    let max_h = 1u64
+    for h in 2..=10u64 {
+        if freq_hz * h.to_f64() >= rate * 0.5 { break }
+        max_h = h
+    }
+
+    // Pass 2: compute residual directly (avoiding cancellation on clean off-bin tones)
+    // and accumulate harmonic projections h = 2..=max_h via Chebyshev recurrences.
     let signal = 0.0
     let residual = 0.0
-    for i in 0..xs.len() {
-        let wave = std.f64.sin_cos(omega * i.to_f64())
-        let y = tone.sine * wave.0 + tone.cosine * wave.1
-        xs[i] -= y + tone.dc
-        signal += weights[i] * y * y
-        residual += weights[i] * xs[i] * xs[i]
+    let sx_r = 0.0
+    let h_sin: [f64; 11] = [0.0; 11]
+    let h_cos: [f64; 11] = [0.0; 11]
+    pos = 0
+    while pos < n {
+        let end = if pos + 256 < n { pos + 256 } else { n }
+        let wa = std.f64.sin_cos(alpha * pos.to_f64())
+        let ww = std.f64.sin_cos(omega * pos.to_f64())
+        let sa = wa.0
+        let ca = wa.1
+        let sw = ww.0
+        let cw = ww.1
+        for i in pos..end {
+            let h = 0.5 * (1.0 - ca)
+            let h2 = h * h
+            let w = h2 * h2
+            let x = channel_sample(a.left, a.right, i, ch_mode)
+            let y = tone.sine * sw + tone.cosine * cw
+            let r = x - (y + tone.dc)
+            signal += w * y * y
+            residual += w * r * r
+            let wr = w * r
+            sx_r += wr
+            if max_h >= 2 {
+                let two_c = 2.0 * cw
+                let c_prev = 1.0
+                let c_cur = cw
+                let s_prev = 0.0
+                let s_cur = sw
+                for ord in 2..=max_h {
+                    let c_next = two_c * c_cur - c_prev
+                    let s_next = two_c * s_cur - s_prev
+                    h_cos[ord] += wr * c_next
+                    h_sin[ord] += wr * s_next
+                    c_prev = c_cur
+                    c_cur = c_next
+                    s_prev = s_cur
+                    s_cur = s_next
+                }
+            }
+
+            let dca = a_alpha * ca + b_alpha * sa
+            let dsa = b_alpha * ca - a_alpha * sa
+            ca -= dca
+            sa += dsa
+            let dcw = a_omega * cw + b_omega * sw
+            let dsw = b_omega * cw - a_omega * sw
+            cw -= dcw
+            sw += dsw
+        }
+        pos = end
     }
+
     let harm_power = 0.0
     let partials: Vec<(u64, f64, f64)> = [(1u64, freq_hz, 0.0)]
-    for h in 2..=10u64 {
+    for h in 2..=max_h {
         let hz = freq_hz * h.to_f64()
-        if hz >= rate * 0.5 { break }
-        let harmonic = fit_tone(xs, weights, sum_w, omega * h.to_f64())?
+        let harmonic = solve_tone(n, sum_w, omega * h.to_f64(), sx_r, h_sin[h], h_cos[h])?
         let ratio = std.f64.hypot(harmonic.sine, harmonic.cosine) / peak
         harm_power += ratio * ratio
         partials.push((h, hz, mud_core.db_from_linear(ratio)))
